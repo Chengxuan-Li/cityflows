@@ -1,5 +1,7 @@
 import { expect, test } from 'vitest';
 import { buildCity } from '../../src/fixtures/build-city';
+import { isDroppedLane } from '../../src/network/lane-drop';
+import { createRouteProvider } from '../../src/routing';
 import type { PlaceId, TripRequest } from '../../src/schema';
 import { createEngine } from '../../src/sim/engine';
 import { createIntersections } from '../../src/sim/intersection';
@@ -445,3 +447,343 @@ test.each([
     expect(intersections.blockedExit(0, movement)).toBe(blocked ? 'exit-full' : null);
   },
 );
+function requiredChangeFixture(turnOnRed = false, returnLane?: number, destinationBefore = false) {
+  const { city, node, road, place } = buildCity('Required changes before short stop', 1);
+  const junction = node(100, 0),
+    start = node(0, 0),
+    approach = road(start, junction, { lanes: 3 });
+  const end = node(turnOnRed ? 100 : 250, turnOnRed ? 150 : 0);
+  const fallback = road(junction, end);
+  const exit = road(junction, node(turnOnRed ? 250 : 100, turnOnRed ? 0 : 150));
+  if (turnOnRed || returnLane !== undefined) {
+    const corner = node(0, 150);
+    road(end, corner);
+    const returning = road(corner, start);
+    if (returnLane !== undefined)
+      start.turnRules.push(
+        { from: returning.id, to: approach.id, allowed: false, provenance: { source: 'authored' } },
+        {
+          from: returning.id,
+          to: approach.id,
+          fromLane: 0,
+          toLane: returnLane,
+          allowed: true,
+          provenance: { source: 'authored' },
+        },
+      );
+  }
+  if (turnOnRed) {
+    junction.control = 'signal';
+    junction.signal = {
+      offsetS: -100,
+      amberS: 0,
+      allRedS: 0,
+      turnOnRed: true,
+      phases: [
+        { durationS: 1000, groups: [] },
+        { durationS: 30, groups: [{ from: approach.id, to: exit.id }] },
+        { durationS: 30, groups: [{ from: approach.id, to: fallback.id }] },
+      ],
+    };
+  }
+  const provenance = { source: 'authored' } as const;
+  junction.turnRules.push(
+    { from: approach.id, to: exit.id, allowed: false, provenance },
+    { from: approach.id, to: exit.id, fromLane: 2, toLane: 0, allowed: true, provenance },
+  );
+  if (turnOnRed || returnLane !== undefined)
+    junction.turnRules.push(
+      { from: approach.id, to: fallback.id, allowed: false, provenance },
+      { from: approach.id, to: fallback.id, fromLane: 0, toLane: 0, allowed: true, provenance },
+    );
+  const initial = setup(city),
+    lanes = initial.roads[initial.index.road.get(approach.id)!]!.lanes;
+  const stop = Math.min(...lanes.map((i) => initial.lanes[i]!.lengthM)) - 6;
+  const trips: TripRequest[] = [],
+    closed: PlaceId[] = [];
+  for (let i = 0; i < 4; i++) {
+    const positionM = stop + 1 - i * 22;
+    place(`Queue origin ${i}`, 'gateway', junction.pos, [
+      { road: approach, lane: 1, direction: 'out', positionM },
+    ]);
+    const origin = Object.values(city.places).at(-1)!;
+    place(`Queue destination ${i}`, 'work', junction.pos, [
+      { road: approach, lane: 1, direction: 'in', positionM },
+    ]);
+    const destination = Object.values(city.places).at(-1)!;
+    destination.capacity = 0;
+    closed.push(destination.id);
+    trips.push({
+      id: `queue:${i}`,
+      personId: null,
+      originPlaceId: origin.id,
+      destinationPlaceId: destination.id,
+      departS: 100,
+      mode: 'car',
+      vehicleClass: 'truck',
+      purpose: 'through',
+      legs: [],
+    });
+  }
+  place('Subject origin', 'gateway', junction.pos, [
+    { road: approach, lane: 0, direction: 'out', positionM: stop - 15 },
+  ]);
+  const origin = Object.values(city.places).at(-1)!;
+  place('Subject destination', 'gateway', junction.pos, [
+    {
+      road: destinationBefore ? approach : exit,
+      lane: 0,
+      direction: 'in',
+      positionM: destinationBefore ? 20 : 100,
+    },
+  ]);
+  trips.push({
+    id: 'subject',
+    personId: null,
+    originPlaceId: origin.id,
+    destinationPlaceId: Object.values(city.places).at(-1)!.id,
+    departS: 101,
+    mode: 'car',
+    vehicleClass: 'car',
+    purpose: 'through',
+    legs: [],
+  });
+  const compile = () => {
+    const c = setup(city);
+    [stop + 1.5, stop + 4.5, stop].forEach((m, i) => {
+      c.lanes[lanes[i]!]!.stopM = m;
+    });
+    return c;
+  };
+  const engine = createEngine(),
+    compiled = compile();
+  engine.load({
+    compiled,
+    trips,
+    scenario: scenario(),
+    params: {
+      spawnMinGapM: 2,
+      laneChangeDistanceM: 5,
+      maxReplans: 0,
+      gridlock: { respawnS: 1e6, fadeS: 5, maxRespawns: 3 },
+      vehicleClasses: {
+        ...DEFAULT_SIM_PARAMS.vehicleClasses,
+        truck: { ...DEFAULT_SIM_PARAMS.vehicleClasses.truck, lengthM: 20 },
+      },
+    },
+  });
+  return {
+    city,
+    engine,
+    compile,
+    compiled,
+    closed,
+    stop,
+    lanes,
+    trips,
+    approach,
+    fallback,
+    exit,
+    place,
+  };
+}
+
+test('T66 a same-lane head detour stops pursuing its obsolete required change', () => {
+  const { city, compile, lanes, trips, approach, fallback, exit, place } = requiredChangeFixture(
+    false,
+    2,
+  );
+  city.nodes[approach.to]!.turnRules.push({
+    from: approach.id,
+    to: exit.id,
+    fromLane: 0,
+    toLane: 0,
+    allowed: true,
+    provenance: { source: 'authored' },
+  });
+  const blocker: PlaceId[] = [];
+  for (const direction of ['out', 'in'] as const) {
+    place(`Exit blocker ${direction}`, 'gateway', city.nodes[approach.to]!.pos, [
+      { road: fallback, lane: 0, direction, positionM: 8 },
+    ]);
+    const added = Object.values(city.places).at(-1)!;
+    if (direction === 'in') added.capacity = 0;
+    blocker.push(added.id);
+  }
+  trips.push({
+    ...trips[4]!,
+    id: 'exit-blocker',
+    originPlaceId: blocker[0]!,
+    destinationPlaceId: blocker[1]!,
+    departS: 100,
+  });
+  const compiled = compile(),
+    source = lanes[0]!,
+    target = lanes[2]!,
+    planned = compiled.movements.find(
+      (m) =>
+        m.fromLane === target &&
+        compiled.lanes[m.toLane]!.road === compiled.index.road.get(exit.id),
+    )!,
+    provider = createRouteProvider({ laneChangeDistanceM: 5 }),
+    engine = createEngine();
+  engine.load({
+    compiled,
+    trips,
+    scenario: scenario(),
+    routeProvider: {
+      route(net, costs, request) {
+        // An incumbent plan from before the car became off-target.
+        if (request.fromLane === source && request.fromPosM > 50)
+          return {
+            ok: true,
+            route: {
+              roads: [compiled.lanes[source]!.road, compiled.lanes[planned.toLane]!.road],
+              movements: [planned.idx],
+              targetLanes: [[target], [planned.toLane]],
+              costS: 1,
+            },
+          };
+        return provider.route(net, costs, request);
+      },
+    },
+    params: {
+      spawnMinGapM: 2,
+      laneChangeDistanceM: 5,
+      headDetourS: 5,
+      maxReplans: 0,
+      gridlock: { respawnS: 1e6, fadeS: 5, maxRespawns: 3 },
+      vehicleClasses: {
+        ...DEFAULT_SIM_PARAMS.vehicleClasses,
+        truck: { ...DEFAULT_SIM_PARAMS.vehicleClasses.truck, lengthM: 20 },
+      },
+    },
+  });
+  engine.step(350);
+  expect(engine.inspect(5)!.routeReason).toBe('missed_turn');
+  const field = engine.inspect(5)!.lane;
+  const departedLane = field >= 0 ? field : compiled.movements[-field - 1]!.toLane;
+  expect(compiled.lanes[departedLane]!.road).toBe(compiled.index.road.get(exit.id));
+  engine.step(500);
+  expect(engine.inspect(5)).toMatchObject({
+    state: 'completed',
+    routeReason: 'missed_turn',
+    respawns: 0,
+  });
+});
+
+test('T66 ordinary required changes wait before the shortest remaining stop line', () => {
+  const { city, engine, compile, closed, stop } = requiredChangeFixture();
+  engine.step(600);
+  expect(engine.inspect(5)!.positionM).toBeLessThanOrEqual(stop - 2 + 1e-8);
+  for (const id of closed) city.places[id]!.capacity = null;
+  const next = compile();
+  engine.patch(next);
+  for (let i = 0; i < 1500; i++) {
+    engine.step();
+    sampleConflictZones(engine, next);
+  }
+  expect(engine.inspect(5)).toMatchObject({ state: 'completed', respawns: 0 });
+});
+
+test('T66 a give-up circuit returning to the same unsolved change keeps requesting a safe gap', () => {
+  const { city, engine, compile, closed, stop, lanes } = requiredChangeFixture(false, 0);
+  engine.step(800);
+  expect(engine.inspect(5)).toMatchObject({ lane: lanes[0], routeReason: 'initial', respawns: 0 });
+  expect(engine.inspect(5)!.positionM).toBeLessThanOrEqual(stop - 2 + 1e-8);
+  for (const id of closed) city.places[id]!.capacity = null;
+  const next = compile();
+  engine.patch(next);
+  for (let step = 0; step < 1500; step++) {
+    engine.step();
+    sampleConflictZones(engine, next);
+  }
+  expect(engine.inspect(5)).toMatchObject({
+    state: 'completed',
+    routeReason: 'initial',
+    respawns: 0,
+  });
+});
+
+test('T66 a give-up bypass into a usable lane remains available', () => {
+  const { engine } = requiredChangeFixture(false, 2);
+  engine.step(1800);
+  expect(engine.inspect(5)).toMatchObject({
+    state: 'completed',
+    routeReason: 'missed_turn',
+    respawns: 0,
+  });
+});
+
+test('T66 a cyclic escape remains available after a crossed stop is already behind the car', () => {
+  const { engine, compile, lanes } = requiredChangeFixture(false, 0);
+  engine.step(250);
+  const next = compile();
+  next.lanes[lanes[2]!]!.stopM = engine.inspect(5)!.positionM - 1;
+  engine.patch(next);
+  engine.step(200);
+  expect(engine.inspect(5)!.routeReason).toBe('missed_turn');
+});
+
+test('T66 a circuit reaching its destination before the repeated junction remains available', () => {
+  const { engine } = requiredChangeFixture(false, 0, true);
+  engine.step(1800);
+  expect(engine.inspect(5)).toMatchObject({ state: 'completed', respawns: 0 });
+});
+
+test('T66 a give-up fallback must stop at its own red line after an upstream hold', () => {
+  const { engine, compiled, lanes } = requiredChangeFixture(true);
+  const source = compiled.lanes[lanes[0]!]!;
+  let stoppedAtLine = 0,
+    entered = false;
+  for (let step = 0; step < 1200; step++) {
+    engine.step();
+    const car = engine.inspect(5);
+    if (!car) continue;
+    if (
+      car.lane === source.idx &&
+      car.speedMps === 0 &&
+      source.stopM - car.positionM <= DEFAULT_SIM_PARAMS.idm.minGapM + 0.1
+    )
+      stoppedAtLine++;
+    if (car.lane < 0 && compiled.movements[-car.lane - 1]?.fromLane === source.idx) {
+      expect(stoppedAtLine).toBeGreaterThanOrEqual(10);
+      entered = true;
+      break;
+    }
+  }
+  expect(entered).toBe(true);
+});
+
+test('T66 the earlier stop follows a surviving lane when a route names a dropped lane', () => {
+  const { city, node, road } = buildCity('Dropped target stop', 1);
+  const junction = node(100, 0),
+    approach = road(node(0, 0), junction, { lanes: 2 }),
+    exit = road(junction, node(200, 0));
+  const compiled = setup(city),
+    source = compiled.roads[compiled.index.road.get(approach.id)!]!,
+    next = compiled.roads[compiled.index.road.get(exit.id)!]!;
+  const dropped =
+    compiled.lanes[
+      source.lanes.find((i) => isDroppedLane(compiled, compiled.lanes[i]!, next.idx))!
+    ]!;
+  const surviving =
+    compiled.lanes[
+      source.lanes.find((i) => !isDroppedLane(compiled, compiled.lanes[i]!, next.idx))!
+    ]!;
+  surviving.stopM = dropped.stopM - 5;
+  const movement =
+    compiled.movements[
+      dropped.out.find((i) => compiled.lanes[compiled.movements[i]!.toLane]!.road === next.idx)!
+    ]!;
+  const vehicles = createVehicles(1, compiled.lanes.length, compiled.movements.length);
+  vehicles.insert(0, dropped.idx, 10);
+  vehicles.route[0] = {
+    roads: [source.idx, next.idx],
+    movements: [movement.idx],
+    targetLanes: [[dropped.idx], [movement.toLane]],
+    costS: 1,
+  };
+  const changes = createLaneChanges(compiled, vehicles, DEFAULT_SIM_PARAMS);
+  expect(changes.stopM(0, dropped)).toBe(surviving.stopM);
+});

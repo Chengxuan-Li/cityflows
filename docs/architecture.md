@@ -1548,6 +1548,15 @@ the change up: it takes the TASK-048 fallback from its current lane (the cheapes
 movement whose landing lane routes to its destination), which now also applies when the
 route still needs another lane on this road and to a required diverge, and reroutes with
 `missed_turn`. With no such movement it keeps waiting, and gridlock recovery below applies.
+TASK-130, owner-approved bounded exception: an ordinary required change with no usable fallback,
+or whose fallback repeats the same lane-change problem, holds before the earliest stop line
+still to be crossed, retaining that hold between successive lane changes.
+At give-up, a fallback is withheld if its route returns to the same approach lane and still
+requires the same planned movement from another lane. This exception applies only while
+the required change remains possible before the crossed stop lines; the car continues
+ordinary cooperative safe-gap requests. A bypass into another usable lane, a route reaching
+its destination before the repeated junction, and existing gridlock recovery remain available.
+An upstream lane-change hold does not count as the stop at a signal needed for turn-on-red.
 TASK-076, second round (lead, after the first round's Munich trace): a discretionary (MOBIL)
 change is never proposed to a lane from which the car needs more changes to reach its route's
 target lanes than from its current lane, on any road of the route, not only the last (on

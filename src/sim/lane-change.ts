@@ -63,33 +63,72 @@ export function createLaneChanges(
     }
   }
 
-  /** Lane changes from a lane ordinal to the nearest surviving target lane of the route step. */
-  function changesToTargets(id: number, ordinal: number, step: number, finalRoad: boolean) {
+  function crossedStopM(source: CLane, target: CLane) {
+    const side = target.lane < source.lane ? 'left' : 'right';
+    let stop = source.stopM;
+    for (let next = source; next.idx !== target.idx;) {
+      next = compiled.lanes[next[side]]!;
+      stop = Math.min(stop, next.stopM);
+    }
+    return stop;
+  }
+
+  /** The nearest surviving target; tied paths protect the earliest crossed stop line. */
+  function targetLane(id: number, ordinal: number, step: number, finalRoad: boolean) {
     if (finalRoad) {
       const destination = compiled.connectors[vehicles.destination[id]!]!;
-      return Math.abs(compiled.lanes[destination.lane]!.lane - ordinal);
+      return destination.lane;
     }
     const route = vehicles.route[id]!;
     const nextRoad = route.roads[step + 1]!;
+    const road = compiled.roads[route.roads[step]!]!;
+    const source = compiled.lanes[road.lanes[ordinal]!]!;
+    if (route.targetLanes[step]!.includes(source.idx) && survives(source.idx, nextRoad))
+      return source.idx;
+    let best = -1;
     let distance = Infinity;
-    for (const target of route.targetLanes[step]!) {
-      if (!survives(target, nextRoad)) continue;
-      distance = Math.min(distance, Math.abs(compiled.lanes[target]!.lane - ordinal));
+    let stop = Infinity;
+    for (let pass = 0; pass < 2; pass++) {
+      // Compiler-clamped routes can name only dropped lanes. The second pass finds a
+      // surviving lane into the same road, as the missed-turn lane plan does.
+      for (const idx of pass === 0 ? route.targetLanes[step]! : road.lanes) {
+        if (!survives(idx, nextRoad)) continue;
+        const lane = compiled.lanes[idx]!;
+        if (
+          pass === 1 &&
+          (!allowedLanes[vehicles.vclass[id]!]![idx] ||
+            !lane.out.some((movement) => {
+              const { toLane, neverGreen } = compiled.movements[movement]!;
+              return !neverGreen && compiled.lanes[toLane]!.road === nextRoad;
+            }))
+        )
+          continue;
+        const changes = Math.abs(lane.lane - ordinal);
+        if (changes > distance) continue;
+        const boundary = crossedStopM(source, lane);
+        if (changes < distance || boundary < stop) {
+          best = idx;
+          distance = changes;
+          stop = boundary;
+        }
+      }
+      if (best !== -1) return best;
     }
-    if (distance !== Infinity) return distance;
-    // The routing lane model keeps the compiler's clamped movement from a dropped lane, so a
-    // lane-level fallback route can name only dropped lanes. Leave by the nearest surviving
-    // lane that still enters the next road; planLane then takes its movement and reroutes.
-    for (const idx of compiled.roads[route.roads[step]!]!.lanes) {
-      if (!allowedLanes[vehicles.vclass[id]!]![idx] || !survives(idx, nextRoad)) continue;
-      const lane = compiled.lanes[idx]!;
-      const enters = lane.out.some((movement) => {
-        const { toLane, neverGreen } = compiled.movements[movement]!;
-        return !neverGreen && compiled.lanes[toLane]!.road === nextRoad;
-      });
-      if (enters) distance = Math.min(distance, Math.abs(lane.lane - ordinal));
-    }
-    return distance;
+    return -1;
+  }
+
+  function changesToTargets(id: number, ordinal: number, step: number, finalRoad: boolean) {
+    const target = targetLane(id, ordinal, step, finalRoad);
+    return target === -1 ? Infinity : Math.abs(compiled.lanes[target]!.lane - ordinal);
+  }
+
+  function stopM(id: number, source: CLane, detourTarget = -1) {
+    const step = vehicles.routeStep[id]!;
+    const target =
+      detourTarget === -1
+        ? targetLane(id, source.lane, step, step === vehicles.route[id]!.roads.length - 1)
+        : detourTarget;
+    return target === -1 ? source.stopM : crossedStopM(source, compiled.lanes[target]!);
   }
 
   function acceleration(id: number, lane: CLane, leader: number) {
@@ -189,6 +228,7 @@ export function createLaneChanges(
     tick: number,
     discretionary: boolean,
     detourTarget = -1,
+    holdRequired = false,
   ) {
     const crept = creeping[id]!;
     creeping[id] = 0;
@@ -217,16 +257,28 @@ export function createLaneChanges(
       (remaining >= 0 &&
         changesNeeded > 0 &&
         remaining < changesNeeded * laneChangeDistanceM + mandatoryUrgencyM);
+    if (
+      mandatory &&
+      !finalRoad &&
+      (holdRequired || compiled.movements[route.movements[step] ?? -1]?.turn === 'diverge')
+    )
+      holding[id] = 1;
     // Held: creeping for the change, or standing at the stop position (where `stopped` counts).
-    heldS[id] = mandatory && (crept || vehicles.stopped[id]! > 0) ? heldS[id]! + params.dtS : 0;
+    const boundary = holding[id] ? stopM(id, source, detourTarget) : source.stopM;
+    const earlierHold =
+      boundary < source.stopM &&
+      vehicles.speed[id]! < 0.1 &&
+      boundary - positionM <= idm.minGapM + 0.1;
+    heldS[id] =
+      mandatory && (crept || vehicles.stopped[id]! > 0 || earlierHold)
+        ? heldS[id]! + params.dtS
+        : 0;
     if (detourTarget === -1 && !finalRoad && heldS[id]! >= params.missedTurnAfterS) {
       gaveUp[id] = 1;
       heldS[id] = 0;
       return true;
     }
     if (positionM < profile(id).lengthM || remaining < 0) return false;
-    if (mandatory && compiled.movements[route.movements[step] ?? -1]?.turn === 'diverge')
-      holding[id] = 1;
     const animating = lateralM(id, tick) !== 0;
     if (animating) {
       if (mandatory) creeping[id] = 1;
@@ -314,12 +366,17 @@ export function createLaneChanges(
       findNeighbors(lane, positionM);
       if (!safeGap(id, target, positionM, nearLeader, nearFollower)) continue;
       const source = compiled.lanes[vehicles.lane[id]!]!;
+      const held = holding[id] !== 0;
       offsetM[id] = (Math.sign(source.lane - target.lane) * (source.widthM + target.widthM)) / 2;
       startTick[id] = tick;
       creeping[id] = 0;
       holding[id] = 0;
       heldS[id] = 0;
       apply(id, lane, positionM);
+      const step = vehicles.routeStep[id]!;
+      const finalRoad = step === vehicles.route[id]!.roads.length - 1;
+      if (held && !gaveUp[id] && !finalRoad && changesToTargets(id, target.lane, step, false) > 0)
+        holding[id] = 1;
     }
     proposals.length = 0;
   }
@@ -331,6 +388,7 @@ export function createLaneChanges(
     lateralM,
     creeping,
     holding,
+    stopM,
     gaveUp,
     yieldingTo,
     /** The vehicle leaves its lane for a movement. */
