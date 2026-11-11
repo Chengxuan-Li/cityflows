@@ -50,6 +50,7 @@ export function createIntersections(
     onDecision?: IntersectionObserver;
     acceleration?: (id: number) => number;
     exitAcceleration?: (id: number) => number;
+    exitStopM?: (id: number) => number;
   } = {},
 ) {
   const continuations = compiled.movements.map((movement) => {
@@ -169,13 +170,27 @@ export function createIntersections(
       );
     const exitTail = vehicles.last(movement.toLane);
     if (exitTail !== -1) {
-      let front = vehicles.position[exitTail]! + advance(exitTail, exit.speedLimitMps);
-      const next = compiled.movements[vehicles.movement[exitTail]!];
-      if (next && !signalAllows(exitTail, next))
-        front = Math.min(
-          front,
-          Math.max(vehicles.position[exitTail]!, exit.stopM - params.idm.minGapM),
-        );
+      let front = vehicles.position[exitTail]!;
+      if (horizon > 0) {
+        front = Infinity;
+        const leader = vehicles.previous[exitTail]!;
+        let spacing = 0;
+        for (let car = exitTail; car !== -1; car = vehicles.previous[car]!) {
+          if (car !== exitTail) spacing += profile(car).lengthM + params.idm.minGapM;
+          const predictMotion = car === exitTail || car === leader;
+          let projected = Math.min(
+            predictMotion ? vehicles.position[car]! + advance(car, exit.speedLimitMps) : Infinity,
+            Math.max(vehicles.position[car]!, options.exitStopM?.(car) ?? Infinity),
+          );
+          const next = compiled.movements[vehicles.movement[car]!];
+          if (predictMotion && next && !signalAllows(car, next))
+            projected = Math.min(
+              projected,
+              Math.max(vehicles.position[car]!, exit.stopM - params.idm.minGapM),
+            );
+          front = Math.min(front, Math.max(vehicles.position[exitTail]!, projected - spacing));
+        }
+      }
       const space = front - profile(exitTail).lengthM;
       if (space < clearance) return vehicles.position[exitTail]! < clearance ? 'exit-full' : 'box';
     }

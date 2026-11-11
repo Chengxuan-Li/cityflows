@@ -6,10 +6,218 @@ import type { PlaceId, TripRequest } from '../../src/schema';
 import { createEngine } from '../../src/sim/engine';
 import { createIntersections } from '../../src/sim/intersection';
 import { createLaneChanges } from '../../src/sim/lane-change';
+import { simParamsSchema } from '../../src/schema/demand.schema';
 import { DEFAULT_SIM_PARAMS } from '../../src/sim/params';
 import { createVehicles, DRIVING } from '../../src/sim/vehicle';
 import { sampleConflictZones } from './conflict-zone-safety';
 import { scenario, setup } from './fixtures';
+
+function originPlatoon(blockedFront = false, blockedOrigins = 1, stationaryFollower = false) {
+  const { city, node, road, place } = buildCity('Queued origin beside a platoon', 130);
+  const junction = node(1000, 0),
+    street = road(node(0, 0), junction, { speedKmh: 30 }),
+    onward = road(junction, node(1300, 0), { speedKmh: 30 });
+  place('Destination', 'gateway', junction.pos, [
+    { road: onward, positionM: 250, direction: 'in' },
+  ]);
+  const destination = Object.values(city.places).at(-1)!.id;
+  const trips: TripRequest[] = [];
+  const add = (positionM: number, departS: number, goal = destination) => {
+    place(`Origin ${trips.length}`, 'gateway', junction.pos, [
+      { road: street, positionM, direction: 'out' },
+    ]);
+    trips.push({
+      id: `origin:${trips.length}`,
+      personId: null,
+      originPlaceId: Object.values(city.places).at(-1)!.id,
+      destinationPlaceId: goal,
+      departS,
+      mode: 'car',
+      vehicleClass: 'car',
+      purpose: 'through',
+      legs: [],
+    });
+  };
+  if (blockedFront) {
+    place('Closed', 'gateway', junction.pos, [{ road: street, positionM: 965, direction: 'in' }]);
+    const closed = Object.values(city.places).at(-1)!;
+    closed.capacity = 0;
+    add(965, 100, closed.id);
+    add(stationaryFollower ? 947.5 : 5, stationaryFollower ? 103 : 100);
+  } else for (let i = 0; i < 24; i++) add(5 + 13 * i, 100);
+  for (let i = 0; i < (blockedFront ? blockedOrigins : 1); i++)
+    add(960, stationaryFollower ? 100 : 210);
+  const compiled = setup(city),
+    subject = trips.length;
+  function run(originYieldS: number, originYieldAfterS = 3) {
+    const engine = createEngine();
+    engine.load({
+      compiled,
+      trips,
+      scenario: scenario(130),
+      params: {
+        originYieldS,
+        originYieldAfterS,
+        idm: { ...DEFAULT_SIM_PARAMS.idm, desiredSpeedSd: 0 },
+        gridlock: { respawnS: 1e6, fadeS: 5, maxRespawns: 3 },
+        maxReplans: 0,
+      },
+    });
+    let prefixHash: number | undefined,
+      maxBraking = 0,
+      paused = false;
+    const speeds = new Map<number, number>();
+    for (let step = 0; step < 2800; step++) {
+      engine.step();
+      if (engine.timeS === 250) prefixHash = engine.stateHash();
+      const snap = engine.snapshot();
+      for (let i = 0; i < snap.count; i++) {
+        const id = snap.id[i]!,
+          before = speeds.get(id),
+          speed = snap.speed[i]!;
+        if (before !== undefined) maxBraking = Math.max(maxBraking, (before - speed) / 0.1);
+        speeds.set(id, speed);
+      }
+      const follower = blockedFront && engine.inspect(2)!;
+      if (
+        follower &&
+        follower.speedMps < 1 &&
+        follower.positionM > 946.5 &&
+        follower.positionM <= 947.5
+      )
+        paused = true;
+    }
+    return {
+      engine,
+      departedS: engine.inspect(subject)!.departedS!,
+      maxBraking,
+      paused,
+      prefixHash,
+    };
+  }
+  return { run, subject };
+}
+
+test('T66 a ready queued origin gets a safe gap in a passing platoon', () => {
+  const { run, subject } = originPlatoon();
+  const cooperative = run(10),
+    unassisted = run(0);
+  expect(cooperative.departedS).toBeLessThanOrEqual(223);
+  expect(unassisted.departedS - cooperative.departedS).toBeGreaterThan(10);
+  expect(cooperative.maxBraking).toBeLessThanOrEqual(DEFAULT_SIM_PARAMS.mobil.safeDecelMps2 + 1e-8);
+  expect(cooperative.engine.inspect(subject)).toMatchObject({ state: 'completed', respawns: 0 });
+});
+
+test('T66 an unavailable front gap never forces admission or holds a follower forever', () => {
+  const { run, subject } = originPlatoon(true);
+  const result = run(10);
+  expect(result.paused).toBe(true);
+  expect(result.engine.inspect(subject)!.state).toBe('queued_origin');
+  expect(result.engine.inspect(2)!.positionM).toBeGreaterThan(953);
+  expect(result.maxBraking).toBeLessThanOrEqual(DEFAULT_SIM_PARAMS.mobil.safeDecelMps2 + 1e-8);
+});
+
+test('T66 saved simulations default the bounded origin hold and reject a negative bound', () => {
+  expect(simParamsSchema.parse({}).originYieldS).toBe(10);
+  expect(simParamsSchema.safeParse({ originYieldS: -1 }).success).toBe(false);
+  expect(simParamsSchema.parse({}).originYieldAfterS).toBe(45);
+  expect(simParamsSchema.safeParse({ originYieldAfterS: -1 }).success).toBe(false);
+});
+
+test('T66 ordinary short origin waits preserve the passing traffic before starvation', () => {
+  const { run } = originPlatoon();
+  const delayed = run(10, 45),
+    unassisted = run(0);
+  expect(delayed.departedS).toBeGreaterThanOrEqual(255);
+  expect(delayed.prefixHash).toBeDefined();
+  expect(delayed.prefixHash).toBe(unassisted.prefixHash);
+});
+
+test('T66 blocked origins cannot chain indefinite pauses for the same follower', () => {
+  const result = originPlatoon(true, 3, true).run(10);
+  expect(result.paused).toBe(true);
+  expect(result.engine.inspect(2)!.positionM).toBeGreaterThan(953);
+});
+
+test.each([20, 30])(
+  'T66 an origin at %im does not delay a long follower clearing its junction',
+  (originM) => {
+    const { city, node, road, place } = buildCity('Origin beside a box exit', 130);
+    const start = node(0, 0),
+      end = node(80, 0),
+      feeder = road(node(-100, 0), start),
+      street = road(start, end),
+      onward = road(end, node(200, 0));
+    const initial = setup(city),
+      feedStop = initial.lanes[initial.index.lane.get(`${feeder.id}#0`)!]!.stopM;
+    const trips: TripRequest[] = [];
+    const add = (
+      from: typeof street,
+      positionM: number,
+      into: typeof street,
+      atM: number,
+      departS: number,
+      vehicleClass: 'car' | 'truck',
+      closed = false,
+    ) => {
+      place('Origin', 'gateway', start.pos, [{ road: from, positionM, direction: 'out' }]);
+      const origin = Object.values(city.places).at(-1)!.id;
+      place('Destination', 'gateway', end.pos, [{ road: into, positionM: atM, direction: 'in' }]);
+      const destination = Object.values(city.places).at(-1)!;
+      if (closed) destination.capacity = 0;
+      trips.push({
+        id: `box-origin:${trips.length}`,
+        personId: null,
+        originPlaceId: origin,
+        destinationPlaceId: destination.id,
+        departS,
+        vehicleClass,
+        mode: 'car',
+        purpose: 'through',
+        legs: [],
+      });
+    };
+    add(street, originM, street, originM, 100, 'car', true);
+    add(feeder, feedStop - 2, onward, 80, 103, 'truck');
+    add(street, originM, onward, 80, 101, 'car');
+    const compiled = setup(city),
+      lane = compiled.index.lane.get(`${street.id}#0`)!;
+    function run(originYieldS: number) {
+      const engine = createEngine();
+      engine.load({
+        compiled,
+        trips,
+        scenario: scenario(130),
+        params: {
+          originYieldAfterS: 3,
+          originYieldS,
+          maxReplans: 0,
+          idm: { ...DEFAULT_SIM_PARAMS.idm, desiredSpeedSd: 0 },
+          gridlock: { respawnS: 1e6, fadeS: 5, maxRespawns: 3 },
+        },
+      });
+      let clearedS = 0;
+      for (let step = 0; step < 600; step++) {
+        engine.step();
+        const truck = engine.inspect(2);
+        if (
+          !clearedS &&
+          truck &&
+          truck.lane === lane &&
+          truck.positionM >= DEFAULT_SIM_PARAMS.vehicleClasses.truck.lengthM
+        )
+          clearedS = engine.timeS;
+        sampleConflictZones(engine, compiled);
+      }
+      expect(engine.inspect(3)!.state).toBe('queued_origin');
+      return clearedS;
+    }
+    const unassisted = run(0),
+      cooperative = run(10);
+    expect(unassisted).toBeGreaterThan(103);
+    expect(cooperative).toBe(unassisted);
+  },
+);
 
 function ringFixture(count = 50, spacingS = 0.5) {
   const { city, node, road, place } = buildCity('Box ring', 1);
@@ -68,6 +276,75 @@ test('T66 the boxWaitS grant fallback never admits a stopped tail by its front a
   const intersections = createIntersections(compiled, vehicles, DEFAULT_SIM_PARAMS);
   expect(intersections.blockedExit(0, movement)).toBe('box');
 });
+
+test('T66 a cooperative origin stop bounds an exit-tail progress prediction', () => {
+  const { compiled } = ringFixture(1),
+    movement = compiled.movements.find((m) => m.conflicts.length)!;
+  movement.lengthM = 50;
+  const vehicles = createVehicles(2, compiled.lanes.length, compiled.movements.length);
+  vehicles.insert(0, movement.fromLane, compiled.lanes[movement.fromLane]!.lengthM - 0.1);
+  vehicles.insert(1, movement.toLane, 6.5);
+  vehicles.state.fill(DRIVING);
+  vehicles.speedFactor.fill(1);
+  vehicles.vclass[0] = 2; // A truck cannot fit behind the paused car.
+  vehicles.speed[0] = 5;
+  vehicles.speed[1] = 1;
+  const intersections = createIntersections(compiled, vehicles, DEFAULT_SIM_PARAMS, undefined, {
+    exitAcceleration: () => 1.5,
+    exitStopM: (id) => (id === 1 ? 14 : Infinity),
+  });
+  expect(intersections.blockedExit(0, movement)).toBe('exit-full');
+  const unbounded = createIntersections(compiled, vehicles, DEFAULT_SIM_PARAMS, undefined, {
+    exitAcceleration: () => 1.5,
+  });
+  expect(unbounded.blockedExit(0, movement)).toBeNull();
+});
+
+test.each([1, 2])('T66 an origin stop also bounds %i trailing cars', (followers) => {
+  const { compiled } = ringFixture(1),
+    movement = compiled.movements.find((m) => m.conflicts.length)!;
+  movement.lengthM = 100;
+  const vehicles = createVehicles(followers + 2, compiled.lanes.length, compiled.movements.length);
+  vehicles.insert(0, movement.fromLane, compiled.lanes[movement.fromLane]!.lengthM - 0.1);
+  for (let id = 1; id <= followers + 1; id++)
+    vehicles.insert(id, movement.toLane, id === 1 ? 1 : 1.5 + (id - 1) * 6.5);
+  vehicles.state.fill(DRIVING);
+  vehicles.speedFactor.fill(1);
+  vehicles.speed[0] = 5;
+  const options = { exitAcceleration: (id: number) => (id === 1 ? 0.54 : 1.5) };
+  const unbounded = createIntersections(compiled, vehicles, DEFAULT_SIM_PARAMS, undefined, options);
+  expect(unbounded.blockedExit(0, movement)).toBeNull();
+  const bounded = createIntersections(compiled, vehicles, DEFAULT_SIM_PARAMS, undefined, {
+    ...options,
+    exitStopM: (id) => (id === followers + 1 ? 1.5 + followers * 6.5 : Infinity),
+  });
+  expect(bounded.blockedExit(0, movement)).toBe('exit-full');
+});
+
+test.each([
+  { leaderSpeed: 0, leaderAcceleration: 0, blocked: true },
+  { leaderSpeed: 3, leaderAcceleration: -3, blocked: true },
+  { leaderSpeed: 5, leaderAcceleration: 0, blocked: false },
+])(
+  'T66 an exit tail cannot forecast through its leader: %j',
+  ({ leaderSpeed, leaderAcceleration, blocked }) => {
+    const { compiled } = ringFixture(1),
+      movement = compiled.movements.find((m) => m.conflicts.length)!;
+    movement.lengthM = 100;
+    const vehicles = createVehicles(3, compiled.lanes.length, compiled.movements.length);
+    vehicles.insert(0, movement.fromLane, compiled.lanes[movement.fromLane]!.lengthM - 0.1);
+    vehicles.insert(1, movement.toLane, 1);
+    vehicles.insert(2, movement.toLane, 8);
+    vehicles.state.fill(DRIVING);
+    vehicles.speedFactor.fill(1);
+    vehicles.speed[0] = 5;
+    vehicles.speed[2] = leaderSpeed;
+    const intersections = createIntersections(compiled, vehicles, DEFAULT_SIM_PARAMS, undefined, {
+      exitAcceleration: (id) => (id === 1 ? 0.54 : leaderAcceleration),
+    });
+    expect(intersections.blockedExit(0, movement)).toBe(blocked ? 'exit-full' : null);
+  },
+);
 
 test('T66 a four-junction ring drains without gridlock recovery within ten minutes', () => {
   const { engine, compiled, trips } = loadRing();

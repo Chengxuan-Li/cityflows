@@ -20,6 +20,8 @@ export const DEFAULT_SIM_PARAMS: SimParams = {
   laneChangeDurationS: 2,
   mandatoryUrgencyM: 10,
   cooperativeYieldS: 3,
+  originYieldS: 10,
+  originYieldAfterS: 45,
   missedTurnAfterS: 30,
   headDetourS: 45,
   intersection: { decisionDistanceM: 15, gapS: 4, creepSpeedMps: 1, zoneMarginS: 1, boxWaitS: 10 },

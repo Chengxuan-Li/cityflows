@@ -135,6 +135,7 @@ function createRun({
     onDecision: intersectionObserver,
     acceleration: (id) => reservationAcceleration[id]!,
     exitAcceleration,
+    exitStopM,
   });
   const hasGrant = (id: number) => intersections.grants[id] !== -1;
   let laneChanges = createLaneChanges(compiled, vehicles, params, hasGrant);
@@ -144,7 +145,7 @@ function createRun({
   const signalEpochs = new Map<string, number>();
   const provider =
     routeProvider ?? createRouteProvider({ laneChangeDistanceM: params.laneChangeDistanceM });
-  const observedCosts = createLinkCosts(compiled, params, scenario.startS);
+  const observedCosts = createLinkCosts(compiled, params, scenario.startS, unfinishedRoadTimes);
   const costs = linkCosts ?? observedCosts.costs;
   const rerouter = createRerouter(compiled, vehicles, params, provider, costs);
   const roadEnteredS = new Float64Array(trips.length);
@@ -153,9 +154,21 @@ function createRun({
   const fallback = new Uint8Array(trips.length);
   const repeatingFallback = new Uint8Array(trips.length);
   const headDetourMovement = new Int32Array(trips.length).fill(-1);
+  const headRoutes: (
+    { version: number; destination: number; lanes: number[]; costs: number[] } | undefined
+  )[] = Array(trips.length);
   const waitingForLane = new Uint8Array(trips.length);
   const arrival = new Int32Array(trips.length).fill(-1);
   const parkingEdit = new Uint8Array(trips.length);
+  const originWaitSince = new Float64Array(trips.length).fill(NaN);
+  const originRetryAt = new Float64Array(trips.length);
+  const originYieldUntil = new Float64Array(trips.length);
+  const originYielderUntil = new Float64Array(trips.length);
+  const originSelectedTick = new Float64Array(trips.length).fill(-1);
+  const originYieldingTo = new Int32Array(trips.length).fill(-1);
+  const originYieldStop = new Float64Array(trips.length);
+  const originRequests: number[] = [];
+  const originYielders: number[] = [];
   const order = new Uint32Array(trips.length);
   const acceleration = new Float64Array(trips.length);
   const limit = new Float64Array(trips.length);
@@ -166,12 +179,45 @@ function createRun({
     return vehicles.state[id] === DRIVING && !parking.motion(id) ? acceleration[id]! : 0;
   }
 
+  function unfinishedRoadTimes(timeS: number) {
+    const ages = compiled.roads.map((): number[] => []);
+    for (const segment of vehicles.occupied) {
+      const lane = compiled.lanes[segment];
+      if (!lane) break;
+      for (let id = vehicles.first(segment); id !== -1; id = vehicles.next[id]!)
+        if (vehicles.state[id] === DRIVING && roadEnteredM[id] === 0)
+          ages[lane.road]!.push(timeS - roadEnteredS[id]!);
+    }
+    return ages;
+  }
+
+  function exitStopM(id: number) {
+    return originYieldingTo[id] !== -1 ? originYieldStop[id]! : Infinity;
+  }
+
   function routeFrom(id: number, lane: number, positionM: number) {
     return provider.route(
       compiled,
       costs,
       vehicleRouteRequest(vehicles, params, id, lane, positionM),
     );
+  }
+
+  function headRouteCost(id: number, lane: number) {
+    let cached = headRoutes[id];
+    const destination = vehicles.destination[id]!;
+    if (!cached || cached.version !== costs.version || cached.destination !== destination) {
+      cached = { version: costs.version, destination, lanes: [], costs: [] };
+      headRoutes[id] = cached;
+    }
+    let index = cached.lanes.indexOf(lane);
+    if (index === -1) {
+      const result = routeFrom(id, lane, 0);
+      index = cached.lanes.length;
+      cached.lanes.push(lane);
+      cached.costs.push(result.ok ? result.route.costS : Infinity);
+    }
+    return cached.costs[index]!;
   }
 
   function chooseParkingRoute(
@@ -228,6 +274,7 @@ function createRun({
   function planLane(id: number, lane: number, positionM: number) {
     vehicles.headDetourS[id] = 0;
     headDetourMovement[id] = -1;
+    headRoutes[id] = undefined;
     const destination = compiled.connectors[vehicles.destination[id]!]!;
     const route = vehicles.route[id]!;
     const step = vehicles.routeStep[id]!;
@@ -401,6 +448,85 @@ function createRun({
     return true;
   }
 
+  function requestOriginGap(connector: CConnector, id: number) {
+    const clear = hasSpawnGap(connector, id);
+    if (clear || params.originYieldS === 0) return clear;
+    if (Number.isNaN(originWaitSince[id])) {
+      originWaitSince[id] = time();
+      originYieldUntil[id] = 0;
+    }
+    if (time() - originWaitSince[id]! + 1e-9 < params.originYieldAfterS) return false;
+    const place = compiled.places[compiled.index.place.get(trips[id]!.originPlaceId)!]!;
+    if (place.capacity !== null) {
+      for (let car = vehicles.first(connector.lane); car !== -1; car = vehicles.next[car]!) {
+        if (vehicles.position[car]! < connector.positionM) break;
+        if (compiled.connectors[vehicles.destination[car]!]?.place === connector.place)
+          return false;
+      }
+    }
+    originRequests.push(id, connector.idx);
+    return false;
+  }
+
+  function chooseOriginYielders(timeS: number) {
+    for (const id of originYielders) originYieldingTo[id] = -1;
+    originYielders.length = 0;
+    for (let i = 0; i < originRequests.length; i += 2) {
+      const requester = originRequests[i]!,
+        connector = compiled.connectors[originRequests[i + 1]!]!;
+      if (
+        vehicles.state[requester] !== QUEUED_ORIGIN ||
+        originSelectedTick[requester] === tick ||
+        timeS - originWaitSince[requester]! + 1e-9 < params.originYieldAfterS ||
+        timeS + 1e-9 < originRetryAt[requester]! ||
+        hasSpawnGap(connector, requester)
+      )
+        continue;
+      if (originYieldUntil[requester] && timeS + 1e-9 >= originYieldUntil[requester]!) {
+        originYieldUntil[requester] = 0;
+        originRetryAt[requester] = timeS + Math.max(dtS, params.cooperativeYieldS);
+        continue;
+      }
+      const stop =
+        connector.positionM - profile(requester).lengthM - Math.max(spawnMinGapM, idm.minGapM);
+      for (let id = vehicles.first(connector.lane); id !== -1; id = vehicles.next[id]!) {
+        const distance = stop - vehicles.position[id]!,
+          speed = vehicles.speed[id]!,
+          braking = speed * dtS + (speed * speed) / (2 * profile(id).idm.bMps2);
+        if (
+          vehicles.state[id] !== DRIVING ||
+          parking.motion(id) ||
+          hasGrant(id) ||
+          laneChanges.holding[id] ||
+          laneChanges.creeping[id] ||
+          laneChanges.lateralM(id, tick) !== 0 ||
+          laneChanges.requesting(id) ||
+          laneChanges.yieldingTo[id] !== -1 ||
+          originYieldingTo[id] !== -1 ||
+          (compiled.lanes[connector.lane]!.in.length > 0 &&
+            vehicles.position[id]! < profile(id).lengthM + idm.minGapM) ||
+          (originYielderUntil[id] !== 0 &&
+            timeS + 1e-9 >= originYielderUntil[id]! &&
+            timeS + 1e-9 < originYielderUntil[id]! + Math.max(dtS, params.cooperativeYieldS)) ||
+          distance < braking ||
+          distance > braking + params.laneChangeDistanceM
+        )
+          continue;
+        originYieldingTo[id] = requester;
+        originYieldStop[id] = stop;
+        originYielders.push(id);
+        if (
+          originYielderUntil[id] === 0 ||
+          timeS + 1e-9 >= originYielderUntil[id]! + Math.max(dtS, params.cooperativeYieldS)
+        )
+          originYielderUntil[id] = timeS + params.originYieldS;
+        originSelectedTick[requester] = tick;
+        if (!originYieldUntil[requester]) originYieldUntil[requester] = timeS + params.originYieldS;
+        break;
+      }
+    }
+  }
+
   function releaseTrip(id: number, connector: CConnector, timeS: number) {
     const { lane, positionM } = connector;
     if (
@@ -444,6 +570,10 @@ function createRun({
       accounting.transition(id, DRIVING);
     }
     persons.departed(id, timeS);
+    originWaitSince[id] = NaN;
+    originRetryAt[id] = 0;
+    originYieldUntil[id] = 0;
+    originYielderUntil[id] = 0;
     return true;
   }
 
@@ -628,6 +758,24 @@ function createRun({
             ),
           );
         }
+        const originRequester = lane ? originYieldingTo[id]! : -1;
+        if (originRequester !== -1) {
+          const virtualRear = originYieldStop[id]! + idm.minGapM;
+          limit[id] = Math.min(limit[id]!, Math.max(position, originYieldStop[id]!));
+          acceleration[id] = Math.min(
+            acceleration[id]!,
+            Math.max(
+              -driving.idm.bMps2,
+              idmAcceleration(
+                driving.idm,
+                vehicles.speed[id]!,
+                desiredSpeed,
+                0,
+                virtualRear - position,
+              ),
+            ),
+          );
+        }
         // A grant removes the virtual stop line on the next step. Predict its motion
         // from physical following, including for grants awarded later in this resolve.
         // Evaluate at the capped speed: free-flow braking toward a lower limit is not a stop.
@@ -671,6 +819,7 @@ function createRun({
           movement &&
           !laneChanges.holding[id] &&
           requester === -1 &&
+          originRequester === -1 &&
           !granted &&
           (ahead === -1 ||
             intersections.grants[ahead] !== -1 ||
@@ -705,6 +854,7 @@ function createRun({
       vehicles.stopped[id] = 0;
       vehicles.junctionWaiting[id] = 0;
     });
+    chooseOriginYielders(timeS);
     // Use the resolved lanes for following distances and entry requests while positions
     // and speeds are still from the start of the step.
     prepareTravel(timeS);
@@ -776,13 +926,10 @@ function createRun({
         }
       }
       for (const idx of candidates) {
-        const result = routeFrom(id, compiled.movements[idx]!.toLane, 0);
-        if (
-          result.ok &&
-          (result.route.costS < cost || (result.route.costS === cost && idx < best))
-        ) {
+        const candidateCost = headRouteCost(id, compiled.movements[idx]!.toLane);
+        if (candidateCost < cost || (candidateCost === cost && idx < best)) {
           best = idx;
-          cost = result.route.costS;
+          cost = candidateCost;
         }
       }
       if (best === -1) continue;
@@ -1200,6 +1347,14 @@ function createRun({
     parking.patch(next);
     vehicles.headDetourS.fill(0);
     headDetourMovement.fill(-1);
+    headRoutes.fill(undefined);
+    originWaitSince.fill(NaN);
+    originRetryAt.fill(0);
+    originYieldUntil.fill(0);
+    originYielderUntil.fill(0);
+    for (const id of originYielders) originYieldingTo[id] = -1;
+    originYielders.length = 0;
+    originRequests.length = 0;
     const changes = patchChanges(before, next);
     const project = createProjector(next);
     const oldGrants = intersections.grants.slice();
@@ -1229,6 +1384,7 @@ function createRun({
       onDecision: intersectionObserver,
       acceleration: (id) => reservationAcceleration[id]!,
       exitAcceleration,
+      exitStopM,
     });
     laneChanges = createLaneChanges(next, vehicles, params, hasGrant);
     allowedLanes = vehicleClasses.map((name) =>
@@ -1419,7 +1575,8 @@ function createRun({
         intersections.signals(timeS);
         persons.step(timeS);
         walkers?.step(timeS);
-        connectors.spawn(timeS, hasSpawnGap, releaseTrip);
+        originRequests.length = 0;
+        connectors.spawn(timeS, requestOriginGap, releaseTrip);
         rerouter.updateEdits(timeS, editChecked);
         rerouter.update(timeS, (id) => {
           if (intersections.grants[id] !== -1) intersections.release(id);

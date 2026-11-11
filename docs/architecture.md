@@ -1173,10 +1173,17 @@ Missed-turn fallback candidates use that same access filter with the vehicle's a
 current lane and destination before entry; testing recovery from the candidate road alone
 would incorrectly grant origin-zone permission before the car entered it.
 
-There is no route-result cache. Graphs are cached by compiled identity/version and class;
+`RouteProvider` has no shared route-result cache. Graphs are cached by compiled identity/version and class;
 lane edges by graph identity and the provider's lane-change distance. Those caches contain
 only request-independent edges. Origin/destination zones and purpose are evaluated on each
 request after cache lookup, so local and delivery permissions cannot leak between requests.
+
+TASK-130's owner-approved engine exception reuses a head candidate's remaining route cost
+or infeasibility for the same vehicle, exit lane at position zero, destination and costs
+version. Class, purpose, speed factor and route seed are fixed for that vehicle at load.
+A new lane plan or live patch clears the reuse, and a destination or costs-version change
+replaces it. It stores no route and never reuses exit room: class/access exclusions,
+attempted movements and live exit-space checks still run before every candidate lookup.
 
 TASK-110 adds `createWalkRouter(graph: WalkGraph)` independently of `RouteProvider`. Its
 `route({ from, to, speedMps?, stepsFactor? })` accepts a place ID, dense walk-node index, or
@@ -1261,6 +1268,8 @@ interface SimParams {
   laneChangeDurationS: 2;
   mandatoryUrgencyM: 10;         // extra margin before a required change becomes forced
   cooperativeYieldS: 3;          // TASK-076: held this long, a car gets a gap from behind
+  originYieldS: 10;             // TASK-130: maximum cooperative origin pause; 0 disables
+  originYieldAfterS: 45;        // TASK-130: ready-origin starvation delay
   missedTurnAfterS: 30;          // TASK-076: held this long, it gives the change up
   headDetourS: 45;               // TASK-121: a stopped head tries another exit
   intersection: { decisionDistanceM: 15; gapS: 4; creepSpeedMps: 1.0;
@@ -1365,6 +1374,22 @@ Step sequence, in this order every step:
    connector lane; `no_route` fails the trip without spawning. TASK-112 holds person car trips
    until their access walk arrives. Local walk trips use the walker path; bus, rail and walks
    with a gateway end fail with `unsupported_mode` (T15).
+   TASK-130, owner-approved origin admission: after `originYieldAfterS` from its first failed
+   ready, meter-eligible gap check, a queued origin may ask one approaching follower to pause.
+   Metering pauses do not reset that ready episode. The follower
+   must be driving, hold no junction grant or other cooperative role, and be able to stop
+   behind the requested spawn clearance within its ordinary `bMps2`, including one reaction
+   step. On a lane with incoming movements, its rear and normal gap must already have cleared
+   the junction. It brakes for a virtual leader, and does not request junction entry while
+   yielding.
+   An attempt lasts at most `originYieldS`, then releases the follower and waits another
+   `cooperativeYieldS` before retrying. A follower has the same limit across competing origin
+   requests, followed by a cooldown of `cooperativeYieldS` (at least one step). Successful
+   release and live patches clear the request.
+   Existing readiness, throughput, arrival-queue, spawn-gap and manoeuvre guards remain in
+   force. The policy lives in the engine; internal-lot exit waits keep their existing checks.
+   Exit-space forecasts propagate this temporary stop through trailing cars and their gaps,
+   so they cannot promise room in a box through the stopped queue.
 3. Proposals, for every driving vehicle in (lane idx, position descending) order, from the
    state at the start of the step:
    - Leader: the next vehicle ahead on the same lane, else on the movement the vehicle will
@@ -1417,7 +1442,11 @@ Step sequence, in this order every step:
      its whole length past the movement (the rear of the exit lane's last vehicle, projected
      forward with its current IDM acceleration and speed cap over the candidate's time to cross, at least
      `candidate.lengthM + minGapM` along the lane) is not granted, so it waits at the stop line
-     rather than in the junction. TASK-130 replaces the front-only fallback after `boxWaitS`:
+     rather than in the junction. TASK-130 bounds that forecast by the immediate leader's
+     projected front minus its length and gap. Both projections respect current acceleration
+     and red stops; a tail cannot promise space through its stopped or braking leader.
+     Known cooperative stops propagate through all intervening vehicles and gaps.
+     TASK-130 replaces the front-only fallback after `boxWaitS`:
      after that much standing at the line, the prediction expires and the tail's current rear
      must provide the clearance. A leader already crossing on the same movement must also
      have its rear clear by the candidate's arrival. Another incoming movement claims exit
@@ -1456,7 +1485,13 @@ Congestion routing (TASK-031): requests use `routeNoise` and the stable `routeSe
 load. Road exits (including completed arrivals at connectors) record elapsed travel time;
 partial traversals are normalized by distance to a full-road estimate. Accounting updates
 the road EWMA every `linkCostIntervalS`, using the interval's mean observation or free flow
-when unobserved. A queue contributes no sample until a vehicle leaves. Only cost arrays are
+when unobserved. A queue contributes no completed-traversal sample until a vehicle leaves.
+TASK-130's owner-approved exception floors the effective cost at the median elapsed road
+time of unfinished driving traversals that entered at position zero. Partial origin starts,
+movement traversal and destination queues are excluded. The floor is recomputed only at
+the existing cost-update interval and clears as those traversals leave; the completed-sample
+EWMA is kept separately, so the floor does not feed back into its smoothing or decay.
+Only cost arrays are
 refreshed on a `LinkCosts.version` change; the topology cache is unchanged. Before proposals,
 driving vehicles check routes at `rerouteIntervalS`, with an id-based initial phase after
 departure. Checks skip movements and the final `decisionDistanceM` of a lane. A different

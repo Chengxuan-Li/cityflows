@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest';
 import { buildCity } from '../../src/fixtures/build-city';
 import type { TripRequest } from '../../src/schema';
-import { createRouteProvider } from '../../src/routing';
+import { createRouteProvider, freeFlowLinkCosts } from '../../src/routing';
 import { simParamsSchema } from '../../src/schema/demand.schema';
 import { createEngine } from '../../src/sim/engine';
 import { DEFAULT_SIM_PARAMS } from '../../src/sim/params';
@@ -202,6 +202,44 @@ test('T58 a free but lane-infeasible alternative is never taken', () => {
   engine.step(120);
   expect(checks).toBeGreaterThan(0);
   expect(engine.inspect(2)!.routeReason).toBe('initial');
+});
+
+test('T58 head costs are reused until a patch or routing costs change', () => {
+  const fixture = blockedExit(),
+    alternate = fixture.compiled.index.lane.get(`${fixture.exit.id}#1`)!,
+    costs = freeFlowLinkCosts(fixture.compiled),
+    provider = createRouteProvider(),
+    engine = createEngine();
+  const versions: number[] = [];
+  engine.load({
+    ...fixture,
+    scenario: scenario(),
+    linkCosts: costs,
+    params: { headDetourS: 5, maxReplans: 0 },
+    routeProvider: {
+      route(network, current, request) {
+        if (request.fromLane === alternate) {
+          versions.push(current.version);
+          if (current.version < 2) return { ok: false, reason: 'lane_infeasible' };
+        }
+        return provider.route(network, current, request);
+      },
+    },
+  });
+  engine.step(120);
+  expect(versions).toEqual([0]);
+  expect(engine.inspect(2)!.routeReason).toBe('initial');
+  engine.patch(fixture.compiled);
+  engine.step(120);
+  expect(versions).toEqual([0, 1]);
+  costs.version++;
+  engine.step(400);
+  expect(versions).toContain(2);
+  expect(engine.inspect(2)).toMatchObject({
+    state: 'completed',
+    routeReason: 'missed_turn',
+    respawns: 0,
+  });
 });
 
 test('T58 red time does not count toward the head detour delay', () => {

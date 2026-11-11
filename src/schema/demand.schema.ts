@@ -116,6 +116,8 @@ export const simParamsSchema = z
     laneChangeDurationS: z.number(),
     mandatoryUrgencyM: z.number(),
     cooperativeYieldS: z.number().nonnegative(),
+    originYieldS: z.number().nonnegative().default(10),
+    originYieldAfterS: z.number().nonnegative().default(45),
     missedTurnAfterS: z.number().nonnegative(),
     headDetourS: z.number().nonnegative().default(45),
     intersection: z.object({

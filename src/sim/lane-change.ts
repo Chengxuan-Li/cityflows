@@ -391,6 +391,7 @@ export function createLaneChanges(
     stopM,
     gaveUp,
     yieldingTo,
+    requesting: (id: number) => yielderOf[id] !== -1,
     /** The vehicle leaves its lane for a movement. */
     leaveLane: (id: number) => {
       offsetM[id] = 0;

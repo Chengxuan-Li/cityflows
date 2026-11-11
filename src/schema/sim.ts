@@ -25,6 +25,8 @@ export interface SimParams {
   laneChangeDurationS: number;
   mandatoryUrgencyM: number; // extra margin before a required change becomes forced
   cooperativeYieldS: number; // TASK-076: a car held this long for a mandatory change gets a gap
+  originYieldS: number; // TASK-130: maximum cooperative pause for a ready origin; 0 disables
+  originYieldAfterS: number; // TASK-130: ready-origin starvation delay before asking for a gap
   missedTurnAfterS: number; // TASK-076: then it gives up the change and takes a legal movement
   headDetourS: number;
   intersection: {

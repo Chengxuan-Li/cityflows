@@ -37,6 +37,8 @@ test('explicit vehicle parameters round-trip JSON with no speed cap', () => {
   expect(simParamsSchema.parse(JSON.parse(JSON.stringify(params)))).toEqual({
     ...params,
     headDetourS: 45,
+    originYieldS: 10,
+    originYieldAfterS: 45,
   });
 });
 
@@ -69,7 +71,11 @@ test('legacy trips and demand receive vehicle defaults at the saved-data boundar
     local: { car: 0.92, van: 0.08, truck: 0, bus: 0 },
     through: { car: 0.8, van: 0.08, truck: 0.12, bus: 0 },
   });
-  expect(simParamsSchema.parse({ vehicleLengthM: 9 })).toEqual({ headDetourS: 45 });
+  expect(simParamsSchema.parse({ vehicleLengthM: 9 })).toEqual({
+    headDetourS: 45,
+    originYieldS: 10,
+    originYieldAfterS: 45,
+  });
 });
 
 test('class shares reject empty or non-unit groups and accept bus as an explicit class', () => {

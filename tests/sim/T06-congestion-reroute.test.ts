@@ -30,7 +30,31 @@ test('T06 exit samples update a versioned EWMA and unobserved roads decay', () =
   expect(observed.costs.roadTravelTimeS[0]).toBeCloseTo(freeFlow * (1.63 * 0.7 + 2 * 0.3));
 });
 
-test('T06 a standing signal queue contributes no observation until it leaves the road', () => {
+test('T06 unfinished traversal medians floor costs without feeding back into the exit EWMA', () => {
+  const compiled = setup(bypass());
+  const pending = compiled.roads.map((): number[] => []);
+  let reads = 0;
+  const observed = createLinkCosts(compiled, DEFAULT_SIM_PARAMS, 100, () => {
+    reads++;
+    return pending;
+  });
+  const freeFlow = observed.costs.roadTravelTimeS[0]!;
+  pending[0] = [100, 4, 2, 6].map((factor) => factor * freeFlow);
+  observed.record(0, freeFlow * 3, compiled.roads[0]!.lengthM);
+  observed.update(159.9);
+  expect(reads).toBe(0);
+  observed.update(160);
+  expect(reads).toBe(1);
+  expect(observed.costs.roadTravelTimeS[0]).toBeCloseTo(freeFlow * 5);
+  pending[0] = [];
+  observed.patch(compiled);
+  observed.update(220);
+  expect(reads).toBe(2);
+  expect(observed.costs.roadTravelTimeS[0]).toBeCloseTo(freeFlow * 1.42);
+  expect(observed.costs.version).toBe(3);
+});
+
+test.each([0, 5])('T06 a standing queue floors full-road costs only (origin at %im)', (originM) => {
   const { city, node, road, place } = buildCity('Signal observation', 1);
   const junction = node(200, 0);
   const incoming = road(node(0, 0), junction);
@@ -45,7 +69,9 @@ test('T06 a standing signal queue contributes no observation until it leaves the
       { durationS: 120, groups: [{ from: incoming.id, to: outgoing.id }] },
     ],
   };
-  place('Home', 'residential', { x: 5, y: 5 }, [{ road: incoming, direction: 'out' }]);
+  place('Home', 'residential', { x: 5, y: 5 }, [
+    { road: incoming, direction: 'out', positionM: originM },
+  ]);
   place('Work', 'work', { x: 380, y: 5 }, [{ road: outgoing, direction: 'in', positionM: 150 }]);
   const compiled = setup(city);
   const engine = createEngine();
@@ -67,7 +93,9 @@ test('T06 a standing signal queue contributes no observation until it leaves the
   const freeFlow = freeFlowLinkCosts(compiled).roadTravelTimeS[roadIndex]!;
   engine.step(1200);
   expect(engine.inspect(1)!.speedMps).toBeLessThan(0.1);
-  expect(costs!.roadTravelTimeS[roadIndex]).toBe(freeFlow);
+  if (originM === 0)
+    expect(costs!.roadTravelTimeS[roadIndex]).toBeCloseTo(120 - engine.inspect(1)!.departedS!, 6);
+  else expect(costs!.roadTravelTimeS[roadIndex]).toBe(freeFlow);
   engine.step(600);
   expect(costs!.roadTravelTimeS[roadIndex]).toBeGreaterThan(freeFlow);
 });
