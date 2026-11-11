@@ -1,5 +1,5 @@
 import { headingAtDistance, pointAtDistance } from '../geo/polyline';
-import type { CConnector, CompiledCity } from '../network';
+import type { CConnector, CLane, CompiledCity } from '../network';
 import {
   createRouteProvider,
   movementPenaltyS,
@@ -134,6 +134,7 @@ function createRun({
   let intersections = createIntersections(compiled, vehicles, params, merges.canEnter, {
     onDecision: intersectionObserver,
     acceleration: (id) => reservationAcceleration[id]!,
+    exitAcceleration,
   });
   const hasGrant = (id: number) => intersections.grants[id] !== -1;
   let laneChanges = createLaneChanges(compiled, vehicles, params, hasGrant);
@@ -150,6 +151,7 @@ function createRun({
   const roadEnteredM = new Float64Array(trips.length);
   const routeReasons: VehicleDetail['routeReason'][] = Array(trips.length).fill('initial');
   const fallback = new Uint8Array(trips.length);
+  const headDetourMovement = new Int32Array(trips.length).fill(-1);
   const waitingForLane = new Uint8Array(trips.length);
   const arrival = new Int32Array(trips.length).fill(-1);
   const parkingEdit = new Uint8Array(trips.length);
@@ -158,6 +160,21 @@ function createRun({
   const limit = new Float64Array(trips.length);
   const respawning: number[] = [];
   let orderCount = 0;
+
+  function exitAcceleration(id: number) {
+    return vehicles.state[id] === DRIVING && !parking.motion(id) ? acceleration[id]! : 0;
+  }
+
+  function detourStopM(id: number, lane: CLane) {
+    const target = compiled.lanes[compiled.movements[headDetourMovement[id]!]!.fromLane]!;
+    const side = target.lane < lane.lane ? 'left' : 'right';
+    let stop = lane.stopM;
+    for (let next = lane; next.idx !== target.idx;) {
+      next = compiled.lanes[next[side]]!;
+      stop = Math.min(stop, next.stopM);
+    }
+    return stop;
+  }
 
   function routeFrom(id: number, lane: number, positionM: number) {
     return provider.route(
@@ -220,6 +237,7 @@ function createRun({
 
   function planLane(id: number, lane: number, positionM: number) {
     vehicles.headDetourS[id] = 0;
+    headDetourMovement[id] = -1;
     const destination = compiled.connectors[vehicles.destination[id]!]!;
     const route = vehicles.route[id]!;
     const step = vehicles.routeStep[id]!;
@@ -429,7 +447,8 @@ function createRun({
         const discretionary =
           intersections.grants[id] === -1 &&
           lane.stopM - vehicles.position[id]! > params.intersection.decisionDistanceM;
-        if (!laneChanges.propose(id, lane, tick, discretionary)) continue;
+        const detour = compiled.movements[headDetourMovement[id]!];
+        if (!laneChanges.propose(id, lane, tick, discretionary, detour?.fromLane)) continue;
         // Gave the change up: take the TASK-048 fallback from this lane, if there is one.
         planLane(id, lane.idx, vehicles.position[id]!);
         if (!fallback[id]) laneChanges.gaveUp[id] = 0;
@@ -482,9 +501,13 @@ function createRun({
         const destination = compiled.connectors[arrival[id]!];
         const movement = compiled.movements[vehicles.movement[id]!];
         if (laneChanges.holding[id] && intersections.grants[id] !== -1) intersections.release(id);
+        if (lane && movement && hasGrant(id) && intersections.blockedExit(id, movement))
+          intersections.release(id);
         const granted =
           intersections.grants[id] !== -1 ||
-          (movement !== undefined && intersections.continuations[movement.idx]);
+          (movement !== undefined &&
+            intersections.continuations[movement.idx] &&
+            !intersections.blockedExit(id, movement));
         let leader = ahead;
         let offset = 0;
         if (leader === -1 && path) {
@@ -526,7 +549,7 @@ function createRun({
           lane &&
           ((movement && !granted) || laneChanges.holding[id] || waitingForLane[id])
         ) {
-          stopAt = lane.stopM;
+          stopAt = headDetourMovement[id] === -1 ? lane.stopM : detourStopM(id, lane);
         }
         if (path) stopAt = intersections.zoneStop(path, position) + idm.minGapM;
         if (stopAt < obstacle) {
@@ -638,10 +661,21 @@ function createRun({
 
   function resolve(timeS: number) {
     laneChanges.resolve(tick, (id, lane, positionM) => {
+      const detour = compiled.movements[headDetourMovement[id]!];
       if (intersections.grants[id] !== -1) intersections.release(id);
       vehicles.remove(id);
       vehicles.insert(id, lane, positionM);
-      planLane(id, lane, positionM);
+      if (detour && detour.fromLane !== lane) {
+        vehicles.movement[id] = -1;
+        waitingForLane[id] = 1;
+      } else {
+        planLane(id, lane, positionM);
+        if (detour) {
+          vehicles.movement[id] = detour.idx;
+          fallback[id] = 2;
+          laneChanges.gaveUp[id] = 1;
+        }
+      }
       vehicles.stopped[id] = 0;
       vehicles.junctionWaiting[id] = 0;
     });
@@ -671,27 +705,52 @@ function createRun({
       if (intersections.red(planned.idx)) continue;
       vehicles.headDetourS[id] = vehicles.headDetourS[id]! + dtS;
       if (vehicles.headDetourS[id]! + 1e-9 < params.headDetourS) continue;
-      if (lane.out.length < 2) continue;
       const permits = roadAccessFilter(
         compiled,
         vehicleRouteRequest(vehicles, params, id, lane.idx, vehicles.position[id]!),
       );
       let best = -1;
       let cost = Infinity;
-      for (const idx of lane.out) {
-        const movement = compiled.movements[idx]!;
-        const tail = vehicles.last(movement.toLane);
-        if (
-          idx === planned.idx ||
-          movement.neverGreen ||
-          vehicles.attemptedFallbacks[id]?.has(idx) ||
-          !allowedLanes[vehicles.vclass[id]!]![movement.toLane] ||
-          !permits(compiled.lanes[movement.toLane]!.road) ||
-          (tail !== -1 && vehicles.position[tail]! < profile(id).lengthM + idm.minGapM) ||
-          intersections.blockedExit(id, movement)
-        )
-          continue;
-        const result = routeFrom(id, movement.toLane, 0);
+      const sources = [lane.idx];
+      for (const side of ['left', 'right'] as const) {
+        let next = lane[side];
+        while (next !== -1) {
+          const source = compiled.lanes[next]!;
+          if (
+            !allowedLanes[vehicles.vclass[id]!]![next] ||
+            vehicles.position[id]! > source.stopM + 1e-8 ||
+            vehicles.position[id]! < profile(id).lengthM
+          )
+            break;
+          sources.push(next);
+          next = source[side];
+        }
+      }
+      const candidates: number[] = [];
+      for (const source of sources) {
+        for (const idx of compiled.lanes[source]!.out) {
+          const movement = compiled.movements[idx]!;
+          const tail = vehicles.last(movement.toLane);
+          if (
+            idx === planned.idx ||
+            movement.neverGreen ||
+            vehicles.attemptedFallbacks[id]?.has(idx) ||
+            !allowedLanes[vehicles.vclass[id]!]![movement.toLane] ||
+            !permits(compiled.lanes[movement.toLane]!.road) ||
+            (tail !== -1 && vehicles.position[tail]! < profile(id).lengthM + idm.minGapM) ||
+            intersections.blockedExit(id, movement)
+          )
+            continue;
+          // Equal exits issue the same route request; only their lowest movement id can win.
+          const duplicate = candidates.findIndex(
+            (candidate) => compiled.movements[candidate]!.toLane === movement.toLane,
+          );
+          if (duplicate === -1) candidates.push(idx);
+          else if (idx < candidates[duplicate]!) candidates[duplicate] = idx;
+        }
+      }
+      for (const idx of candidates) {
+        const result = routeFrom(id, compiled.movements[idx]!.toLane, 0);
         if (
           result.ok &&
           (result.route.costS < cost || (result.route.costS === cost && idx < best))
@@ -702,8 +761,10 @@ function createRun({
       }
       if (best === -1) continue;
       if (hasGrant(id)) intersections.release(id);
-      vehicles.movement[id] = best;
-      fallback[id] = 2;
+      if (compiled.movements[best]!.fromLane === lane.idx) {
+        vehicles.movement[id] = best;
+        fallback[id] = 2;
+      } else headDetourMovement[id] = best;
       vehicles.headDetourS[id] = 0;
     }
   }
@@ -851,11 +912,20 @@ function createRun({
         continue;
       }
       const lane = compiled.lanes[field]!;
-      const remaining = lane.stopM - previousPosition;
+      const stopM = headDetourMovement[id] === -1 ? lane.stopM : detourStopM(id, lane);
+      const remaining = stopM - previousPosition;
       const movement = vehicles.movement[id]!;
-      const granted = intersections.continuations[movement] ? movement : intersections.grants[id]!;
+      let granted = intersections.continuations[movement] ? movement : intersections.grants[id]!;
+      if (
+        granted !== -1 &&
+        position >= lane.lengthM &&
+        intersections.blockedExit(id, compiled.movements[granted]!)
+      ) {
+        if (hasGrant(id)) intersections.release(id);
+        granted = -1;
+      }
       if ((movement !== -1 && granted === -1) || laneChanges.holding[id] || waitingForLane[id]) {
-        position = Math.min(position, Math.max(previousPosition, lane.stopM - idm.minGapM));
+        position = Math.min(position, Math.max(previousPosition, stopM - idm.minGapM));
         if (remaining <= params.intersection.decisionDistanceM) {
           vehicles.junctionWaiting[id] = vehicles.junctionWaiting[id]! + dtS;
         }
@@ -882,7 +952,7 @@ function createRun({
       vehicles.position[id] = position;
       vehicles.speed[id] = speed;
       vehicles.stopped[id] =
-        previousSpeed === 0 && speed === 0 && remaining <= idm.minGapM + 0.1
+        previousSpeed === 0 && speed === 0 && lane.stopM - previousPosition <= idm.minGapM + 0.1
           ? vehicles.stopped[id]! + dtS
           : 0;
       if (speed === 0) vehicles.waiting[id] = vehicles.waiting[id]! + dtS;
@@ -1099,6 +1169,7 @@ function createRun({
     const before = compiled;
     parking.patch(next);
     vehicles.headDetourS.fill(0);
+    headDetourMovement.fill(-1);
     const changes = patchChanges(before, next);
     const project = createProjector(next);
     const oldGrants = intersections.grants.slice();
@@ -1127,6 +1198,7 @@ function createRun({
     intersections = createIntersections(signalled, vehicles, params, merges.canEnter, {
       onDecision: intersectionObserver,
       acceleration: (id) => reservationAcceleration[id]!,
+      exitAcceleration,
     });
     laneChanges = createLaneChanges(next, vehicles, params, hasGrant);
     allowedLanes = vehicleClasses.map((name) =>

@@ -183,27 +183,43 @@ export function createLaneChanges(
   }
 
   /** Returns true when the vehicle gives its mandatory change up in this step. */
-  function propose(id: number, source: CLane, tick: number, discretionary: boolean) {
+  function propose(
+    id: number,
+    source: CLane,
+    tick: number,
+    discretionary: boolean,
+    detourTarget = -1,
+  ) {
     const crept = creeping[id]!;
     creeping[id] = 0;
     holding[id] = 0;
-    if (gaveUp[id] || (source.left === -1 && source.right === -1)) return false;
+    if ((gaveUp[id] && detourTarget === -1) || (source.left === -1 && source.right === -1))
+      return false;
     const step = vehicles.routeStep[id]!;
     const route = vehicles.route[id]!;
     const destination = compiled.connectors[vehicles.destination[id]!]!;
     const finalRoad = step === route.roads.length - 1;
-    holding[id] = Number(!finalRoad && !survives(source.idx, route.roads[step + 1]!));
+    holding[id] = Number(
+      detourTarget !== -1 || (!finalRoad && !survives(source.idx, route.roads[step + 1]!)),
+    );
     const positionM = vehicles.position[id]!;
-    const cutoff = finalRoad ? Math.min(source.lengthM, destination.positionM) : source.lengthM;
+    const cutoff =
+      finalRoad && detourTarget === -1
+        ? Math.min(source.lengthM, destination.positionM)
+        : source.lengthM;
     const remaining = cutoff - positionM;
-    const changesNeeded = changesToTargets(id, source.lane, step, finalRoad);
+    const changesNeeded =
+      detourTarget === -1
+        ? changesToTargets(id, source.lane, step, finalRoad)
+        : Math.abs(compiled.lanes[detourTarget]!.lane - source.lane);
     const mandatory =
-      remaining >= 0 &&
-      changesNeeded > 0 &&
-      remaining < changesNeeded * laneChangeDistanceM + mandatoryUrgencyM;
+      detourTarget !== -1 ||
+      (remaining >= 0 &&
+        changesNeeded > 0 &&
+        remaining < changesNeeded * laneChangeDistanceM + mandatoryUrgencyM);
     // Held: creeping for the change, or standing at the stop position (where `stopped` counts).
     heldS[id] = mandatory && (crept || vehicles.stopped[id]! > 0) ? heldS[id]! + params.dtS : 0;
-    if (!finalRoad && heldS[id]! >= params.missedTurnAfterS) {
+    if (detourTarget === -1 && !finalRoad && heldS[id]! >= params.missedTurnAfterS) {
       gaveUp[id] = 1;
       heldS[id] = 0;
       return true;
@@ -236,7 +252,10 @@ export function createLaneChanges(
         (standing ? positionM > lane.stopM + 1e-8 : lane.lengthM - positionM < idm.minGapM - 1e-8)
       )
         continue;
-      const changesAfter = changesToTargets(id, lane.lane, step, finalRoad);
+      const changesAfter =
+        detourTarget === -1
+          ? changesToTargets(id, lane.lane, step, finalRoad)
+          : Math.abs(compiled.lanes[detourTarget]!.lane - lane.lane);
       // A discretionary change never adds a needed change, on any road (TASK-076).
       if (
         mandatory

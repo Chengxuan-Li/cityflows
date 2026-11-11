@@ -19,6 +19,20 @@ function travelTime(distance: number, speed: number, cap: number, acceleration: 
   return (cap - speed) / acceleration + (distance - acceleratingDistance) / cap;
 }
 
+function travelDistance(time: number, speed: number, cap: number, acceleration: number) {
+  if (acceleration === 0) return speed * time;
+  if (acceleration < 0) {
+    const movingS = Math.min(time, -speed / acceleration);
+    return speed * movingS + 0.5 * acceleration * movingS * movingS;
+  }
+  const acceleratingS = Math.min(time, Math.max(0, (cap - speed) / acceleration));
+  return (
+    speed * acceleratingS +
+    0.5 * acceleration * acceleratingS * acceleratingS +
+    cap * (time - acceleratingS)
+  );
+}
+
 export type IntersectionObserver = (
   id: number,
   movement: CMovement,
@@ -32,7 +46,11 @@ export function createIntersections(
   vehicles: Vehicles,
   params: SimParams,
   mergeAllows: (id: number, movement: CMovement) => boolean = () => true,
-  options: { onDecision?: IntersectionObserver; acceleration?: (id: number) => number } = {},
+  options: {
+    onDecision?: IntersectionObserver;
+    acceleration?: (id: number) => number;
+    exitAcceleration?: (id: number) => number;
+  } = {},
 ) {
   const continuations = compiled.movements.map((movement) => {
     const node = compiled.nodes[movement.node]!;
@@ -70,11 +88,12 @@ export function createIntersections(
   const profiles = createVehicleProfiles(params);
   const profile = (id: number) => profiles[vehicles.vclass[id]!]!;
 
-  function signalAllows(id: number, movement: CMovement) {
+  function signalAllows(id: number, movement: CMovement, positionM = vehicles.position[id]!) {
     if (movement.neverGreen) return false;
     if (!compiled.nodes[movement.node]!.signal || colors[movement.idx] === GREEN) return true;
-    if (onRed(movement)) return !!redGrants[id] || vehicles.stopped[id]! >= 1 - 1e-9;
-    const distance = compiled.lanes[movement.fromLane]!.stopM - vehicles.position[id]!;
+    if (onRed(movement))
+      return (grants[id] === movement.idx && !!redGrants[id]) || vehicles.stopped[id]! >= 1 - 1e-9;
+    const distance = compiled.lanes[movement.fromLane]!.stopM - positionM;
     return (
       colors[movement.idx] === AMBER &&
       vehicles.speed[id]! ** 2 > 2 * profile(id).idm.bMps2 * distance
@@ -136,15 +155,52 @@ export function createIntersections(
 
   function blockedExit(id: number, movement: CMovement): 'exit-full' | 'box' | null {
     const clearance = profile(id).lengthM + params.idm.minGapM;
+    const exit = compiled.lanes[movement.toLane]!;
+    const horizon =
+      vehicles.stopped[id]! < params.intersection.boxWaitS
+        ? candidateTime(id, movement, movement.lengthM)
+        : 0;
+    const advance = (car: number, cap: number) =>
+      travelDistance(
+        horizon,
+        vehicles.speed[car]!,
+        Math.min(cap * vehicles.speedFactor[car]!, profile(car).maxSpeedMps),
+        options.exitAcceleration?.(car) ?? 0,
+      );
     const exitTail = vehicles.last(movement.toLane);
     if (exitTail !== -1) {
-      const space =
-        vehicles.stopped[id]! >= params.intersection.boxWaitS
-          ? vehicles.position[exitTail]!
-          : vehicles.position[exitTail]! -
-            profile(exitTail).lengthM +
-            vehicles.speed[exitTail]! * candidateTime(id, movement, movement.lengthM);
+      let front = vehicles.position[exitTail]! + advance(exitTail, exit.speedLimitMps);
+      const next = compiled.movements[vehicles.movement[exitTail]!];
+      if (next && !signalAllows(exitTail, next))
+        front = Math.min(
+          front,
+          Math.max(vehicles.position[exitTail]!, exit.stopM - params.idm.minGapM),
+        );
+      const space = front - profile(exitTail).lengthM;
       if (space < clearance) return vehicles.position[exitTail]! < clearance ? 'exit-full' : 'box';
+    }
+    // Cars already crossing consume exit space before another car can follow them.
+    for (const idx of exit.in) {
+      const incoming = compiled.movements[idx]!;
+      for (let car = vehicles.first(-idx - 1); car !== -1; car = vehicles.next[car]!) {
+        const position = vehicles.position[car]! - incoming.lengthM;
+        let front =
+          position +
+          advance(
+            car,
+            Math.min(exit.speedLimitMps, compiled.lanes[incoming.fromLane]!.speedLimitMps),
+          );
+        if (idx !== movement.idx && front < 0) continue;
+        const route = vehicles.route[car],
+          step = vehicles.routeStep[car]!;
+        const next =
+          route?.movements[step] === idx
+            ? compiled.movements[route.movements[step + 1] ?? -1]
+            : undefined;
+        if (next?.fromLane === exit.idx && !signalAllows(car, next, position))
+          front = Math.min(front, Math.max(position, exit.stopM - params.idm.minGapM));
+        if (front - profile(car).lengthM < clearance) return 'box';
+      }
     }
     return null;
   }

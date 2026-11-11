@@ -17,6 +17,7 @@ const baseline = JSON.parse(readFileSync('bench/traffic-baseline.json', 'utf8'))
   completed: number;
   gridlocked: number;
   stalledHeads: number;
+  seeds: Record<string, { completed: number; gridlocked: number }>;
 };
 
 /** T21: contacting-zone samples at every step, and the first overlap found. */
@@ -25,6 +26,28 @@ const zones = { contacts: 0, overlap: '' };
 const offTarget = { longest: 0, longestWatched: 0 };
 let endS = 0;
 let morning: ReturnType<typeof probeMorning>;
+const mornings: ReturnType<typeof probeMorning>[] = [];
+let city: ReturnType<typeof loadAuditCity>;
+let compiled: CompiledCity;
+
+function recordMorning(run: ReturnType<typeof probeMorning>) {
+  mornings.push(run);
+  console.info(
+    'T66 Munich seed',
+    JSON.stringify({
+      seed: run.demandSeed,
+      completed: run.completed,
+      gridlocked: run.failedByReason.gridlocked,
+      parking: run.failedByReason.no_parking,
+      stalledHeads: run.stalledHeads,
+      stalledHeadDetails: run.stalledHeadDetails,
+      meanDelayS: run.meanDelayS,
+      routeRequests: run.routeRequests,
+      stepTimeMs: run.stepTimeMs,
+      loop: run.loopCensus,
+    }),
+  );
+}
 
 function t29Observer(compiled: CompiledCity) {
   const watched = new Set(['r:639', 'r:1299', 'r:968', 'r:884']);
@@ -54,10 +77,10 @@ function t29Observer(compiled: CompiledCity) {
 }
 
 beforeAll(() => {
-  const city = loadAuditCity('munich');
+  city = loadAuditCity('munich');
   const result = compile(city);
   if (!result.ok) throw new Error(JSON.stringify(result.diagnostics));
-  const { compiled } = result;
+  compiled = result.compiled;
   const t29 = t29Observer(compiled);
   let steps = 0;
   morning = probeMorning(city, compiled, 0.15, {
@@ -81,7 +104,13 @@ beforeAll(() => {
     contacts: zones.contacts,
     offTarget,
   });
+  recordMorning(morning);
 }, 600_000);
+
+for (const demandSeed of [2, 3])
+  beforeAll(() => {
+    recordMorning(probeMorning(city, compiled, 0.15, { demandSeed }));
+  }, 600_000);
 
 test('traffic gate: Munich at 0.15 against main (docs/plan.md "Geometry rework")', () => {
   // 90 percent of main's completed trips, gridlock at most 1.5 times main's, every failure a
@@ -90,8 +119,7 @@ test('traffic gate: Munich at 0.15 against main (docs/plan.md "Geometry rework")
   // reset it again at TASK-100 (mixed fleet), TASK-104 (surface lots), TASK-102 (garages), TASK-116,
   // TASK-103 (visible parking), TASK-118/119 (parking motion) and TASK-121/112 (queue-head
   // detours, person walks), TASK-125 (parking claims) and TASK-122 (parking egress). TASK-121
-  // restored zero stalled heads; since TASK-122 the baseline holds one, the queue head of the
-  // Landsberger loop (B56, `r:961`), which is as locked on main (lead, 2026-11-10).
+  // restored zero stalled heads; TASK-130 removes TASK-122's reopened B56 allowance again.
   expect(morning.completed).toBeGreaterThanOrEqual(Math.ceil(0.9 * baseline.completed));
   expect(morning.failedByReason.gridlocked).toBeLessThanOrEqual(1.5 * baseline.gridlocked);
   // TASK-103: a counted parking failure is the other allowed failure, under 2% of local arrivals.
@@ -100,6 +128,22 @@ test('traffic gate: Munich at 0.15 against main (docs/plan.md "Geometry rework")
   );
   expect(morning.failedByReason.no_parking).toBeLessThan(0.02 * morning.localArrivals);
   expect(morning.stalledHeads).toBeLessThanOrEqual(baseline.stalledHeads);
+});
+
+test.each([1, 2, 3])('T66 Munich seed %i drains the loop without losing trips', (seed) => {
+  const run = mornings.find((morning) => morning.demandSeed === seed)!;
+  expect(run.stalledHeads, JSON.stringify(run.stalledHeadDetails)).toBe(0);
+  // Owner: accumulated whole-trip waitingS, including origin and respawn queues.
+  for (const [road, census] of Object.entries(run.loopCensus))
+    expect(
+      census.longestWaitS,
+      `${road}, vehicle ${census.longestWaitingVehicle}`,
+    ).toBeLessThanOrEqual(900);
+  expect(run.completed).toBeGreaterThanOrEqual(baseline.seeds[String(seed)]!.completed);
+  const mainGridlockMean =
+    Object.values(baseline.seeds).reduce((sum, run) => sum + run.gridlocked, 0) / 3;
+  expect(run.failedByReason.gridlocked).toBeLessThanOrEqual(mainGridlockMean);
+  expect(run.failedByReason.no_parking).toBe(0);
 });
 
 test('T63 parking claims meet the TASK-125 Munich 10:00 gate', () => {

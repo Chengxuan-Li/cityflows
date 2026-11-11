@@ -9,6 +9,7 @@ import { createRouteProvider, freeFlowLinkCosts, type RouteProvider } from '../s
 import { createWalkRouter, type WalkRequest, type WalkRoute } from '../src/routing/walk';
 import { distance, pointAtDistance } from '../src/geo/polyline';
 import { createEngine } from '../src/sim/engine';
+import { OFF_LANE } from '../src/sim/vehicle';
 import type { TrafficEngine } from '../src/sim/types';
 import { walkComponents } from '../src/network/walk-joins';
 import { parkingEgress } from '../src/network/parking-egress';
@@ -42,18 +43,23 @@ if (process.argv[1]?.replaceAll('\\', '/').endsWith('/import-probe.ts')) {
   const [file, ...args] = process.argv.slice(2);
   if (!file || args.length < 4 || (args.length - 4) % 2)
     throw new Error(
-      'Usage: import-probe <file.osm> w s e n [--scale n] [--walk-legs file.json] [--parking-report file.json]',
+      'Usage: import-probe <file.osm> w s e n [--scale n] [--seed n] [--walk-legs file.json] [--parking-report file.json]',
     );
   let scaleArg = '1',
+    seedArg = '1',
     walkLegsFile: string | undefined,
     parkingReportFile: string | undefined;
   for (let i = 4; i < args.length; i += 2) {
     if (args[i] === '--scale') scaleArg = args[i + 1]!;
+    else if (args[i] === '--seed') seedArg = args[i + 1]!;
     else if (args[i] === '--walk-legs') walkLegsFile = args[i + 1]!;
     else if (args[i] === '--parking-report') parkingReportFile = args[i + 1]!;
     else throw new Error(`Unknown option: ${args[i]}`);
   }
   const scale = Number(scaleArg);
+  const demandSeed = Number(seedArg);
+  if (!Number.isSafeInteger(demandSeed) || demandSeed < 1)
+    throw new Error('--seed must be a positive integer');
   if (!scaleArg.trim() || !Number.isFinite(scale) || scale < 0)
     throw new Error('--scale must be a finite, nonnegative number');
   const bbox = args.slice(0, 4).map(Number) as [number, number, number, number];
@@ -123,6 +129,7 @@ if (process.argv[1]?.replaceAll('\\', '/').endsWith('/import-probe.ts')) {
   console.info({ connectorPairs: total, routable: ok });
   const { walkLegs, ...morning } = probeMorning(city, compiled, scale, {
     includeWalkLegs: !!walkLegsFile,
+    demandSeed,
   });
   if (walkLegsFile) writeFileSync(walkLegsFile, JSON.stringify(walkLegs, null, 2));
   if (parkingReportFile)
@@ -238,14 +245,16 @@ export function probeMorning(
     observe,
     routeProvider,
     includeWalkLegs = false,
+    demandSeed = 1,
   }: {
     untilS?: number;
     observe?: (engine: TrafficEngine) => void;
     routeProvider?: RouteProvider;
     includeWalkLegs?: boolean;
+    demandSeed?: number;
   } = {},
 ) {
-  const scenario = defaultScenario('grid5x5');
+  const scenario = defaultScenario('grid5x5', demandSeed);
   scenario.demand.personsPerResident = scale;
   scenario.startS = 7 * 3600;
   scenario.endS = 10 * 3600;
@@ -324,22 +333,26 @@ export function probeMorning(
     },
   });
   let peak = 0;
+  let stepTimeMs = 0;
   const completedByHalfHour: number[] = [];
   let completedBefore = 0;
   // Where each vehicle was at a sample and since when, to find heads that stand still.
   const still = new Map<number, { lane: number; x: number; y: number; sinceS: number }>();
   const initialRoad = new Map<number, number>();
   const lastRoad = new Map<number, number>();
+  const roadHold = new Map<number, { road: number; sinceS: number; seenS: number }>();
   const sampledRoadTraffic: Record<string, { entered: number; left: number }> = {};
   const recordRoad = (road: number, direction: 'entered' | 'left') => {
     const cls = compiled.roads[road]!.roadClass;
     (sampledRoadTraffic[cls] ??= { entered: 0, left: 0 })[direction]++;
   };
   for (let step = 0; step < (untilS - scenario.startS) * 10; step += 600) {
+    const startStep = performance.now();
     for (let i = 0; i < 600; i++) {
       engine.step();
       observe?.(engine);
     }
+    stepTimeMs += performance.now() - startStep;
     const { trips: counts } = engine.metrics();
     peak = Math.max(peak, counts.driving);
     if ((step + 600) % 18000 === 0) {
@@ -352,6 +365,15 @@ export function probeMorning(
       const last = still.get(id);
       if (!last || last.lane !== lane || last.x !== x || last.y !== y)
         still.set(id, { lane, x, y, sinceS: snapshot.timeS });
+      if (lane !== OFF_LANE) {
+        const from = lane >= 0 ? lane : compiled.movements[-lane - 1]!.fromLane;
+        const road = compiled.lanes[from]!.road;
+        const hold = roadHold.get(id);
+        if (!hold || hold.road !== road || hold.seenS < snapshot.timeS - 60)
+          // The entry was after the previous minute's sample: keep a conservative upper bound.
+          roadHold.set(id, { road, sinceS: snapshot.timeS - 60, seenS: snapshot.timeS });
+        else hold.seenS = snapshot.timeS;
+      }
     }
     for (const [index, id] of snapshot.id.entries()) {
       if (!initialRoad.has(id)) {
@@ -373,8 +395,30 @@ export function probeMorning(
   // Driving vehicles on a movement or first on their lane that have not moved for 300 s.
   const end = engine.snapshot();
   const front = new Map<number, number>();
+  const loopCensus = Object.fromEntries(
+    ['r:961', 'r:364', 'r:248', 'r:703', 'r:273', 'r:997'].map((road) => [
+      road,
+      { vehicles: 0, longestWaitS: 0, longestWaitingVehicle: 0, longestRoadHoldS: 0 },
+    ]),
+  );
   for (const [index, id] of end.id.entries()) {
     const lane = end.lane[index]!;
+    if (lane !== OFF_LANE) {
+      const from = lane >= 0 ? lane : compiled.movements[-lane - 1]!.fromLane;
+      const census = loopCensus[compiled.roads[compiled.lanes[from]!.road]!.id];
+      if (census) {
+        census.vehicles++;
+        census.longestRoadHoldS = Math.max(
+          census.longestRoadHoldS,
+          end.timeS - roadHold.get(id)!.sinceS,
+        );
+        const wait = engine.inspect(id)!.waitingS;
+        if (wait > census.longestWaitS) {
+          census.longestWaitS = wait;
+          census.longestWaitingVehicle = id;
+        }
+      }
+    }
     if (lane < 0) continue;
     const ahead = front.get(lane);
     if (ahead === undefined || engine.inspect(id)!.positionM > engine.inspect(ahead)!.positionM)
@@ -514,6 +558,9 @@ export function probeMorning(
     : undefined;
   return {
     scale,
+    demandSeed,
+    stepTimeMs,
+    loopCensus,
     stateHash: engine.stateHash(),
     persons: population.length,
     trips: trips.length,

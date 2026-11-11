@@ -19,6 +19,10 @@ import { createRouteProvider, type RouteProvider } from '../src/routing';
 // Usage: npm run traffic:quick
 
 const untilS = 9.5 * 3600;
+const seedIndex = process.argv.indexOf('--seed');
+const demandSeed = seedIndex === -1 ? 1 : Number(process.argv[seedIndex + 1]);
+if (!Number.isSafeInteger(demandSeed) || demandSeed < 1)
+  throw new Error('--seed must be a positive integer');
 const { quick } = JSON.parse(readFileSync('bench/traffic-baseline.json', 'utf8')) as {
   quick: { completed: number; gridlocked: number };
 };
@@ -59,7 +63,7 @@ if (profiler) {
   await profiler.post('Profiler.enable');
   await profiler.post('Profiler.start');
 }
-const morning = probeMorning(city, result.compiled, 0.15, { untilS, routeProvider });
+const morning = probeMorning(city, result.compiled, 0.15, { untilS, routeProvider, demandSeed });
 if (profiler) {
   const { profile } = await profiler.post('Profiler.stop');
   writeFileSync(process.env.CITYFLOWS_CPU_PROFILE!, JSON.stringify(profile));
@@ -81,6 +85,9 @@ const totals = {
   meanDelayS: morning.meanDelayS,
   routeRequests: morning.routeRequests,
   meanRouteMs: morning.meanRouteMs,
+  demandSeed,
+  stepTimeMs: morning.stepTimeMs,
+  loopCensus: morning.loopCensus,
 };
 console.info(
   `Munich at 0.15, 07:00 to 09:30, ${((performance.now() - start) / 1000).toFixed(1)} s:`,
@@ -120,7 +127,7 @@ if (process.env.CITYFLOWS_BASELINE_ROOT) {
     const startStreet = performance.now();
     api.placeStreet(result.compiled, source, trees.trees);
     const streetMs = performance.now() - startStreet;
-    const scenario = api.defaultScenario('grid5x5');
+    const scenario = api.defaultScenario('grid5x5', demandSeed);
     scenario.startS = 7 * 3600;
     scenario.endS = untilS;
     scenario.demand.personsPerResident = 0.15;

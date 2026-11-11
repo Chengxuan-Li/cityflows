@@ -1415,11 +1415,22 @@ Step sequence, in this order every step:
      (`zoneStops`), which T22 expects to be rare, not zero.
    - TASK-065, keep the box clear (B28). A candidate whose exit lane does not have room for
      its whole length past the movement (the rear of the exit lane's last vehicle, projected
-     forward by that vehicle's speed over the candidate's time to cross, at least
+     forward with its current IDM acceleration and speed cap over the candidate's time to cross, at least
      `candidate.lengthM + minGapM` along the lane) is not granted, so it waits at the stop line
-     rather than in the junction. After `boxWaitS` of waiting at the line it falls back to
-     the older rule (the last vehicle's front at least `candidate.lengthM + minGapM` along), so a
-     jammed junction still drains.
+     rather than in the junction. TASK-130 replaces the front-only fallback after `boxWaitS`:
+     after that much standing at the line, the prediction expires and the tail's current rear
+     must provide the clearance. A leader already crossing on the same movement must also
+     have its rear clear by the candidate's arrival. Another incoming movement claims exit
+     space once its projected front reaches the exit; ordinary conflict-zone arbitration
+     handles earlier conflicts. A moving exit tail cannot promise these cars' space again.
+     Grants, approach following, actual movement entry (including
+     automatic continuations) and queue-head detours use this same check. An approach whose
+     granted exit fills releases its grant and keeps its stop line; entry is checked again
+     during commit. This preserves room to change lanes before a shorter neighbor's stop line.
+     A projected tail, or an in-flight car with a known next movement, cannot pass a currently
+     binding signal stop line. The existing amber
+     dilemma-zone and qualified turn-on-red permissions still apply. Parked or destination-queued
+     tails contribute no driving acceleration, including when they queue earlier in the same commit.
 5. Commit: `v = max(0, v + a * dt)`, `x += v * dt`. A vehicle that passes its lane end enters
    its granted movement, then the to-lane. A vehicle that reaches an arrival connector completes
    if the place accepts it (capacity and throughput), otherwise becomes `queued_destination` at
@@ -1469,6 +1480,15 @@ spending a congestion replan. After the delay it remains eligible as room opens;
 unsuccessful search does not restart the delay. Without an alternative it keeps waiting;
 TASK-077 remains the last resort. Snapshots and the hash keep their existing per-vehicle fields (which do
 not contain the other per-vehicle timers).
+
+TASK-130 also considers movements from lanes reachable by successive adjacent changes before
+their stop lines. Every lane crossed must permit the class and still extend to the head's
+position. A chosen detour requests ordinary mandatory changes, with the existing safe gaps,
+cooperative yielding and animation, and holds before the shortest remaining crossed stop line.
+Intermediate changes retain the chosen movement. On its departure lane the head takes the fallback through
+ordinary intersection arbitration; its old route cannot pull it back to the blocked lane.
+A live patch or a new lane plan clears the pending choice. The 45 s delay and congestion
+replan budget are unchanged.
 
 Stop positions (TASK-072, TASK-094). `CLane.stopM` is where an ungranted vehicle stops. On a
 signalized approach with a served movement and a crossing, `stopM` is the crossing's far edge

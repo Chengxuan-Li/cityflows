@@ -339,10 +339,26 @@ describe('T53 signals', () => {
         const snapshot = engine.snapshot();
         for (let i = 0; i < snapshot.count; i++) {
           const field = snapshot.lane[i]!;
-          if (field >= 0 || snapshot.speed[i]! >= 0.1) continue;
-          const movement = compiled.movements[-field - 1]!;
+          if (snapshot.speed[i]! >= 0.1) continue;
+          const detail = field >= 0 ? engine.inspect(snapshot.id[i]!)! : null;
+          const movement =
+            field < 0
+              ? compiled.movements[-field - 1]!
+              : detail!.route?.movements
+                  .map((idx) => compiled.movements[idx]!)
+                  .find((m) => m.toLane === field && m.turn === 'right');
+          if (!movement) continue;
           const span = exitSpans.find((s) => s.lane === movement.toLane);
-          if (span && movement.turn === 'right') turningHeld++;
+          if (!span || movement.turn !== 'right') continue;
+          // TASK-130 keeps followers outside the box. The yielding turner's front may be
+          // on its exit lane while its rear still occupies the movement before the stripes.
+          if (
+            detail &&
+            (detail.positionM >= DEFAULT_SIM_PARAMS.vehicleClasses.car.lengthM ||
+              detail.positionM > span.atM - span.halfM)
+          )
+            continue;
+          turningHeld++;
         }
       },
     );

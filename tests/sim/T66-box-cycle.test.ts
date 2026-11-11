@@ -1,0 +1,447 @@
+import { expect, test } from 'vitest';
+import { buildCity } from '../../src/fixtures/build-city';
+import type { PlaceId, TripRequest } from '../../src/schema';
+import { createEngine } from '../../src/sim/engine';
+import { createIntersections } from '../../src/sim/intersection';
+import { createLaneChanges } from '../../src/sim/lane-change';
+import { DEFAULT_SIM_PARAMS } from '../../src/sim/params';
+import { createVehicles, DRIVING } from '../../src/sim/vehicle';
+import { sampleConflictZones } from './conflict-zone-safety';
+import { scenario, setup } from './fixtures';
+
+function ringFixture(count = 50, spacingS = 0.5) {
+  const { city, node, road, place } = buildCity('Box ring', 1);
+  const corners = [node(0, 0), node(80, 0), node(80, 80), node(0, 80)];
+  corners.forEach((corner, i) => road(corner, corners[(i + 1) % 4]!));
+  const origins: PlaceId[] = [],
+    destinations: PlaceId[] = [];
+  for (const [i, corner] of corners.entries()) {
+    const outward = { x: (corner.pos.x - 40) * 3, y: (corner.pos.y - 40) * 3 };
+    const feed = road(node(corner.pos.x + outward.x, corner.pos.y + outward.y), corner);
+    const exit = road(corner, node(corner.pos.x - outward.y, corner.pos.y + outward.x));
+    place(`Origin ${i}`, 'gateway', corner.pos, [{ road: feed, direction: 'out', positionM: 5 }]);
+    origins.push(Object.values(city.places).at(-1)!.id);
+    place(`Exit ${i}`, 'gateway', corner.pos, [{ road: exit, direction: 'in', positionM: 80 }]);
+    destinations.push(Object.values(city.places).at(-1)!.id);
+  }
+  const compiled = setup(city);
+  const trips = origins.flatMap((originPlaceId, i) =>
+    Array.from({ length: count }, (_, j): TripRequest => ({
+      id: `${i}:${j}`,
+      personId: null,
+      originPlaceId,
+      destinationPlaceId: destinations[(i + 2) % 4]!,
+      departS: 100 + j * spacingS,
+      mode: 'car',
+      vehicleClass: 'car',
+      purpose: 'private',
+      legs: [],
+    })),
+  );
+  return { compiled, trips };
+}
+
+function loadRing(count = 50, spacingS = 0.5) {
+  const fixture = ringFixture(count, spacingS),
+    engine = createEngine();
+  engine.load({
+    ...fixture,
+    scenario: scenario(),
+    params: {
+      // Recovery must not conceal a locked ring. Main stops at 25/200 completions.
+      gridlock: { respawnS: 1e6, fadeS: 5, maxRespawns: 3 },
+      maxReplans: 0,
+    },
+  });
+  return { ...fixture, engine };
+}
+
+test('T66 the boxWaitS grant fallback never admits a stopped tail by its front alone', () => {
+  const { compiled } = ringFixture(1);
+  const movement = compiled.movements.find((m) => m.conflicts.length)!;
+  const vehicles = createVehicles(2, compiled.lanes.length, compiled.movements.length);
+  vehicles.insert(0, movement.fromLane, compiled.lanes[movement.fromLane]!.lengthM - 0.1);
+  vehicles.insert(1, movement.toLane, 8);
+  vehicles.stopped[0] = DEFAULT_SIM_PARAMS.intersection.boxWaitS + 1;
+  const intersections = createIntersections(compiled, vehicles, DEFAULT_SIM_PARAMS);
+  expect(intersections.blockedExit(0, movement)).toBe('box');
+});
+
+test('T66 a four-junction ring drains without gridlock recovery within ten minutes', () => {
+  const { engine, compiled, trips } = loadRing();
+  for (let step = 0; step < 6000; step++) {
+    engine.step();
+    sampleConflictZones(engine, compiled);
+  }
+  expect(engine.metrics().trips.completed).toBe(trips.length);
+  expect(engine.metrics().respawns).toBe(0);
+});
+
+test('T66 an uncongested ring preserves main arrivals and their order', () => {
+  const { engine, trips } = loadRing(1);
+  const arrivals: number[] = [],
+    times: number[] = [];
+  for (let step = 0; step < 2000; step++) {
+    engine.step();
+    for (let id = 1; id <= trips.length; id++) {
+      const detail = engine.inspect(id);
+      if (detail?.state === 'completed' && !arrivals.includes(id)) {
+        arrivals.push(id);
+        times.push(detail.arrivedS!);
+      }
+    }
+  }
+  expect(arrivals).toEqual([2, 3, 4, 1]);
+  expect(times).toEqual([144.1, 144.2, 144.7, 144.9]);
+});
+
+test('T66 the ring has the same state hash for the same seed', () => {
+  const a = loadRing(10),
+    b = loadRing(10);
+  for (let step = 0; step < 2000; step++) {
+    a.engine.step();
+    b.engine.step();
+    if (step % 100 === 0) expect(a.engine.stateHash()).toBe(b.engine.stateHash());
+  }
+});
+
+test('T66 a head detours when entry stays full beyond the old grant fallback', () => {
+  const { city, node, road, place } = buildCity('Full rear at entry', 1),
+    junction = node(100, 0);
+  const approach = road(node(0, 0), junction),
+    exit = road(junction, node(250, 0), { lanes: 2 });
+  const provenance = { source: 'authored' } as const;
+  junction.turnRules = [
+    { from: approach.id, to: exit.id, allowed: false, provenance },
+    ...[0, 1].map((toLane) => ({
+      from: approach.id,
+      to: exit.id,
+      fromLane: 0,
+      toLane,
+      allowed: true,
+      provenance,
+    })),
+  ];
+  const initial = setup(city),
+    stop = initial.lanes[initial.index.lane.get(`${approach.id}#0`)!]!.stopM;
+  place('Blocker', 'gateway', junction.pos, [{ road: exit, direction: 'out', positionM: 8 }]);
+  place('Closed', 'gateway', junction.pos, [{ road: exit, direction: 'in', positionM: 8 }]);
+  Object.values(city.places).at(-1)!.capacity = 0;
+  place('Origin', 'gateway', junction.pos, [
+    { road: approach, direction: 'out', positionM: stop - 2 },
+  ]);
+  place('Destination', 'gateway', junction.pos, [{ road: exit, direction: 'in', positionM: 120 }]);
+  const places = Object.values(city.places),
+    compiled = setup(city);
+  const trips = [0, 2].map((p, i): TripRequest => ({
+    id: `rear:${i}`,
+    originPlaceId: places[p]!.id,
+    destinationPlaceId: places[p + 1]!.id,
+    personId: null,
+    departS: 100 + i,
+    mode: 'car',
+    vehicleClass: 'car',
+    purpose: 'private',
+    legs: [],
+  }));
+  const engine = createEngine();
+  engine.load({
+    compiled,
+    trips,
+    scenario: scenario(),
+    params: { headDetourS: 15, maxReplans: 0 },
+  });
+  engine.step(140);
+  expect(engine.inspect(2)!.routeReason).toBe('initial');
+  engine.step(500);
+  expect(engine.inspect(2)).toMatchObject({
+    state: 'completed',
+    routeReason: 'missed_turn',
+    respawns: 0,
+  });
+});
+
+test('T66 another incoming path cannot reserve exit space before reaching it', () => {
+  const { compiled } = ringFixture(1);
+  const movement = compiled.movements.find((m) => compiled.lanes[m.toLane]!.in.length > 1)!;
+  const other =
+    compiled.movements[compiled.lanes[movement.toLane]!.in.find((idx) => idx !== movement.idx)!]!;
+  other.lengthM = 200;
+  const vehicles = createVehicles(2, compiled.lanes.length, compiled.movements.length);
+  vehicles.insert(0, movement.fromLane, compiled.lanes[movement.fromLane]!.lengthM - 0.1);
+  vehicles.insert(1, -other.idx - 1, 0);
+  vehicles.speed[0] = 5;
+  const intersections = createIntersections(compiled, vehicles, DEFAULT_SIM_PARAMS);
+  expect(intersections.blockedExit(0, movement)).toBeNull();
+});
+
+test('T66 an in-flight car cannot promise clearance past its next red stop', () => {
+  const { compiled } = ringFixture(1),
+    movement = compiled.movements.find(
+      (m) => m.conflicts.length && compiled.lanes[m.toLane]!.out.length,
+    )!;
+  const exit = compiled.lanes[movement.toLane]!,
+    next = compiled.movements[exit.out[0]!]!;
+  const node = compiled.nodes[next.node]!;
+  node.control = 'signal';
+  node.signal = {
+    offsetS: -100,
+    amberS: 2,
+    allRedS: 0,
+    cycleS: 24,
+    phases: [
+      { durationS: 10, movements: [next.idx], walk: [] },
+      { durationS: 10, movements: [], walk: [] },
+    ],
+  };
+  next.turnOnRed = false;
+  exit.stopM = 8;
+  const vehicles = createVehicles(2, compiled.lanes.length, compiled.movements.length);
+  vehicles.insert(0, movement.fromLane, compiled.lanes[movement.fromLane]!.lengthM - 0.1);
+  vehicles.insert(1, -movement.idx - 1, movement.lengthM - 1);
+  vehicles.state.fill(DRIVING);
+  vehicles.speedFactor.fill(1);
+  vehicles.speed[1] = 5;
+  vehicles.movement[0] = movement.idx;
+  vehicles.movement[1] = movement.idx;
+  vehicles.route[1] = {
+    roads: [compiled.lanes[movement.fromLane]!.road, exit.road, compiled.lanes[next.toLane]!.road],
+    movements: [movement.idx, next.idx],
+    targetLanes: [[movement.fromLane], [exit.idx], [next.toLane]],
+    costS: 1,
+  };
+  const intersections = createIntersections(compiled, vehicles, DEFAULT_SIM_PARAMS, undefined, {
+    exitAcceleration: () => 1.5,
+  });
+  intersections.signals(113);
+  expect(intersections.blockedExit(0, movement)).toBe('box');
+  next.turnOnRed = true;
+  intersections.grants[1] = movement.idx;
+  intersections.redGrants[1] = 1;
+  intersections.occupancy[movement.idx] = 1;
+  expect(intersections.blockedExit(0, movement)).toBe('box');
+  intersections.release(1);
+  next.turnOnRed = false;
+  vehicles.remove(1);
+  vehicles.insert(1, exit.idx, 0);
+  vehicles.movement[1] = next.idx;
+  expect(intersections.blockedExit(0, movement)).toBe('exit-full');
+});
+
+test.each([
+  { lanes: 2, decreasing: false, setback: 0 },
+  { lanes: 3, decreasing: false, setback: 0 },
+  { lanes: 3, decreasing: true, setback: 0 },
+  { lanes: 3, decreasing: false, setback: 60 },
+])(
+  'T66 a $lanes-lane detour stays before remaining stop lines (decreasing=$decreasing, setback=$setback)',
+  ({ lanes, decreasing, setback }) => {
+    const { city, node, road, place } = buildCity('Head before short neighboring stop lines', 1),
+      junction = node(100, 0);
+    const approach = road(node(0, 0), junction, { lanes }),
+      exit = road(junction, node(250, 0), { lanes });
+    const provenance = { source: 'authored' } as const;
+    junction.turnRules = [
+      { from: approach.id, to: exit.id, allowed: false, provenance },
+      ...Array.from({ length: lanes }, (_, fromLane) => ({
+        from: approach.id,
+        to: exit.id,
+        fromLane,
+        toLane: fromLane === lanes - 1 ? fromLane : 0,
+        allowed: true,
+        provenance,
+      })),
+    ];
+    const initial = setup(city),
+      originalStop = initial.lanes[initial.index.lane.get(`${approach.id}#0`)!]!.stopM,
+      stop = originalStop - setback - (decreasing ? 3 : 0);
+    place('Blocker', 'gateway', junction.pos, [{ road: exit, direction: 'out', positionM: 8 }]);
+    place('Closed', 'gateway', junction.pos, [{ road: exit, direction: 'in', positionM: 8 }]);
+    Object.values(city.places).at(-1)!.capacity = 0;
+    place('Origin', 'gateway', junction.pos, [
+      { road: approach, direction: 'out', positionM: stop - 2 },
+    ]);
+    place('Destination', 'gateway', junction.pos, [
+      { road: exit, direction: 'in', positionM: 120 },
+    ]);
+    const places = Object.values(city.places),
+      compiled = setup(city);
+    const approachRoad = compiled.roads[compiled.index.road.get(approach.id)!]!;
+    compiled.lanes[approachRoad.lanes[0]!]!.stopM = stop;
+    for (const [i, lane] of approachRoad.lanes.slice(1).entries())
+      compiled.lanes[lane]!.stopM =
+        decreasing && i === 0 ? originalStop : stop - (decreasing ? 1.5 : 1);
+    const trips = [0, 2].map((p, i): TripRequest => ({
+      id: `short-stop:${i}`,
+      originPlaceId: places[p]!.id,
+      destinationPlaceId: places[p + 1]!.id,
+      personId: null,
+      departS: 100 + i,
+      mode: 'car',
+      vehicleClass: 'car',
+      purpose: 'private',
+      legs: [],
+    }));
+    const engine = createEngine();
+    engine.load({
+      compiled,
+      trips,
+      scenario: scenario(),
+      params: { headDetourS: 15, maxReplans: 0 },
+    });
+    engine.step(140);
+    expect(engine.inspect(2)!.positionM).toBeLessThanOrEqual(stop - 1);
+    let previousLane = engine.inspect(2)!.lane;
+    for (let i = 0; i < 1000; i++) {
+      engine.step();
+      const detail = engine.inspect(2)!;
+      const lane = compiled.lanes[detail.lane];
+      if (detail.lane !== previousLane && lane?.road === approachRoad.idx)
+        expect(detail.positionM).toBeLessThanOrEqual(lane.stopM + 1e-8);
+      previousLane = detail.lane;
+      sampleConflictZones(engine, compiled);
+    }
+    expect(engine.inspect(2)).toMatchObject({
+      state: 'completed',
+      routeReason: 'missed_turn',
+      respawns: 0,
+    });
+  },
+);
+
+test('T66 a chosen head detour can leave a final road after missing its connector', () => {
+  const { city, node, road, place } = buildCity('Missed connector head detour', 1);
+  const approach = road(node(0, 0), node(100, 0), { lanes: 2 });
+  place('Destination', 'gateway', { x: 20, y: 0 }, [
+    { road: approach, direction: 'in', positionM: 20 },
+  ]);
+  const compiled = setup(city),
+    source = compiled.lanes[compiled.index.lane.get(`${approach.id}#0`)!]!,
+    target = compiled.lanes[source.right]!,
+    destination = compiled.connectors.find((connector) => connector.direction === 'in')!;
+  const vehicles = createVehicles(1, compiled.lanes.length, compiled.movements.length);
+  vehicles.insert(0, source.idx, 50);
+  vehicles.state[0] = DRIVING;
+  vehicles.speedFactor[0] = 1;
+  vehicles.destination[0] = destination.idx;
+  vehicles.routeStep[0] = 0;
+  vehicles.route[0] = {
+    roads: [source.road],
+    movements: [],
+    targetLanes: [[destination.lane]],
+    costS: 1,
+  };
+  const changes = createLaneChanges(compiled, vehicles, DEFAULT_SIM_PARAMS);
+  changes.propose(0, source, 0, false, target.idx);
+  let changed = -1;
+  changes.resolve(0, (_id, lane) => {
+    changed = lane;
+  });
+  expect(changed).toBe(target.idx);
+});
+
+test('T66 a braking exit tail cannot promise space beyond its stopping distance', () => {
+  const { compiled } = ringFixture(1),
+    movement = compiled.movements.find((m) => m.conflicts.length)!;
+  const vehicles = createVehicles(2, compiled.lanes.length, compiled.movements.length);
+  vehicles.insert(0, movement.fromLane, compiled.lanes[movement.fromLane]!.lengthM - 0.1);
+  vehicles.insert(1, movement.toLane, 5);
+  vehicles.speed[1] = 3;
+  vehicles.speedFactor[1] = 1;
+  const intersections = createIntersections(compiled, vehicles, DEFAULT_SIM_PARAMS, undefined, {
+    exitAcceleration: () => -3,
+  });
+  expect(intersections.blockedExit(0, movement)).toBe('exit-full');
+});
+
+test.each([
+  { speed: 0, acceleration: 0, blocked: true },
+  { speed: 3, acceleration: -3, blocked: true },
+  { speed: 5, acceleration: 1, blocked: false },
+])(
+  'T66 includes a car already crossing toward the exit: %j',
+  ({ speed, acceleration, blocked }) => {
+    const { compiled } = ringFixture(1),
+      movement = compiled.movements.find((m) => m.conflicts.length)!;
+    const vehicles = createVehicles(3, compiled.lanes.length, compiled.movements.length);
+    vehicles.insert(0, movement.fromLane, compiled.lanes[movement.fromLane]!.lengthM - 0.1);
+    vehicles.insert(1, movement.toLane, 20);
+    vehicles.insert(2, -movement.idx - 1, movement.lengthM - 1);
+    vehicles.speed[2] = speed;
+    vehicles.speedFactor.fill(1);
+    const intersections = createIntersections(compiled, vehicles, DEFAULT_SIM_PARAMS, undefined, {
+      exitAcceleration: (id) => (id === 2 ? acceleration : 0),
+    });
+    expect(intersections.blockedExit(0, movement) !== null).toBe(blocked);
+  },
+);
+test.each([
+  { label: 'red', time: 113, speed: 0, turnOnRed: false, stopped: 0, blocked: true },
+  { label: 'green', time: 101, speed: 0, turnOnRed: false, stopped: 0, blocked: false },
+  { label: 'amber, can stop', time: 111, speed: 1, turnOnRed: false, stopped: 0, blocked: true },
+  {
+    label: 'amber, cannot stop',
+    time: 111,
+    speed: 6,
+    turnOnRed: false,
+    stopped: 0,
+    blocked: false,
+  },
+  {
+    label: 'turn on red, before stop',
+    time: 113,
+    speed: 0,
+    turnOnRed: true,
+    stopped: 0,
+    blocked: true,
+  },
+  {
+    label: 'turn on red, stopped',
+    time: 113,
+    speed: 0,
+    turnOnRed: true,
+    stopped: 1,
+    blocked: false,
+  },
+])(
+  'T66 exit forecasts respect a binding stop line: $label',
+  ({ time, speed, turnOnRed, stopped, blocked }) => {
+    const { compiled } = ringFixture(1);
+    const movement = compiled.movements.find(
+      (m) =>
+        m.conflicts.length &&
+        compiled.lanes[m.toLane]!.out.some((i) => compiled.movements[i]!.turn === 'right'),
+    )!;
+    const exit = compiled.lanes[movement.toLane]!;
+    const next =
+      compiled.movements[exit.out.find((i) => compiled.movements[i]!.turn === 'right')!]!;
+    const node = compiled.nodes[next.node]!;
+    node.control = 'signal';
+    node.signal = {
+      offsetS: -100,
+      amberS: 2,
+      allRedS: 0,
+      cycleS: 24,
+      phases: [
+        { durationS: 10, movements: [next.idx], walk: [] },
+        { durationS: 10, movements: [], walk: [] },
+      ],
+    };
+    next.turnOnRed = turnOnRed;
+    exit.stopM = 8;
+    const vehicles = createVehicles(2, compiled.lanes.length, compiled.movements.length);
+    vehicles.insert(0, movement.fromLane, compiled.lanes[movement.fromLane]!.lengthM - 15);
+    vehicles.insert(1, exit.idx, 2);
+    vehicles.state.fill(DRIVING);
+    vehicles.speedFactor.fill(1);
+    vehicles.movement[0] = movement.idx;
+    vehicles.movement[1] = next.idx;
+    vehicles.speed[1] = speed;
+    vehicles.stopped[1] = stopped;
+    const intersections = createIntersections(compiled, vehicles, DEFAULT_SIM_PARAMS, undefined, {
+      exitAcceleration: () => 1.5,
+    });
+    intersections.signals(time);
+    expect(intersections.blockedExit(0, movement)).toBe(blocked ? 'exit-full' : null);
+  },
+);
