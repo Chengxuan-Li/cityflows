@@ -155,7 +155,14 @@ function createRun({
   const repeatingFallback = new Uint8Array(trips.length);
   const headDetourMovement = new Int32Array(trips.length).fill(-1);
   const headRoutes: (
-    { version: number; destination: number; lanes: number[]; costs: number[] } | undefined
+    | {
+        version: number;
+        destination: number;
+        blockedMovement: number;
+        lanes: number[];
+        costs: number[];
+      }
+    | undefined
   )[] = Array(trips.length);
   const waitingForLane = new Uint8Array(trips.length);
   const arrival = new Int32Array(trips.length).fill(-1);
@@ -206,8 +213,14 @@ function createRun({
   function headRouteCost(id: number, lane: number) {
     let cached = headRoutes[id];
     const destination = vehicles.destination[id]!;
-    if (!cached || cached.version !== costs.version || cached.destination !== destination) {
-      cached = { version: costs.version, destination, lanes: [], costs: [] };
+    const blockedMovement = vehicles.movement[id]!;
+    if (
+      !cached ||
+      cached.version !== costs.version ||
+      cached.destination !== destination ||
+      cached.blockedMovement !== blockedMovement
+    ) {
+      cached = { version: costs.version, destination, blockedMovement, lanes: [], costs: [] };
       headRoutes[id] = cached;
     }
     let index = cached.lanes.indexOf(lane);
@@ -215,7 +228,11 @@ function createRun({
       const result = routeFrom(id, lane, 0);
       index = cached.lanes.length;
       cached.lanes.push(lane);
-      cached.costs.push(result.ok ? result.route.costS : Infinity);
+      cached.costs.push(
+        result.ok && !result.route.movements.includes(blockedMovement)
+          ? result.route.costS
+          : Infinity,
+      );
     }
     return cached.costs[index]!;
   }

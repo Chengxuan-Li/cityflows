@@ -1179,8 +1179,8 @@ only request-independent edges. Origin/destination zones and purpose are evaluat
 request after cache lookup, so local and delivery permissions cannot leak between requests.
 
 TASK-130's owner-approved engine exception reuses a head candidate's remaining route cost
-or infeasibility for the same vehicle, exit lane at position zero, destination and costs
-version. Class, purpose, speed factor and route seed are fixed for that vehicle at load.
+or infeasibility for the same vehicle, exit lane at position zero, destination, blocked
+approach movement and costs version. Class, purpose, speed factor and route seed are fixed for that vehicle at load.
 A new lane plan or live patch clears the reuse, and a destination or costs-version change
 replaces it. It stores no route and never reuses exit room: class/access exclusions,
 attempted movements and live exit-space checks still run before every candidate lookup.
@@ -1508,7 +1508,11 @@ an automatic continuation whose exit has filled since admission. After 45 s by d
 it tries other movements from its current lane, excluding `neverGreen`, class/access bans
 and movements in its trip's `attemptedFallbacks`. A candidate needs room on its exit now
 and a route from that exit to the current destination connector. The lowest remaining
-route cost wins, with movement index breaking ties. It releases any approach grant and
+route cost wins, with movement index breaking ties. TASK-130 excludes a candidate whose
+remaining route still uses the currently blocked movement: circling back to the same
+problem does not bypass it. Returning to the same road remains useful when the route takes
+another movement or arrives at its destination before that movement.
+It releases any approach grant and
 requests the chosen movement through ordinary signal, gap and conflict arbitration.
 Taking it uses the existing `missed_turn` fallback and reroutes on the next lane, without
 spending a congestion replan. After the delay it remains eligible as room opens; an

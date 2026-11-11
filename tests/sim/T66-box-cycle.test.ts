@@ -588,6 +588,92 @@ test.each([
   },
 );
 
+test.each([false, true])(
+  'T66 a head circuit must bypass its blocked movement (useful=%s)',
+  (useful) => {
+    const { city, node, road, place } = buildCity('Head circuit', 130);
+    const start = node(0, 0),
+      junction = node(100, 0),
+      corner = node(100, 100),
+      approach = road(start, junction, { lanes: useful ? 2 : 1 }),
+      exit = road(junction, node(250, 0), { lanes: useful ? 2 : 1 }),
+      detour = road(junction, corner),
+      returning = road(corner, start);
+    for (const n of [start, junction, corner]) n.control = 'yield';
+    const provenance = { source: 'authored' } as const;
+    junction.turnRules = [
+      { from: approach.id, to: exit.id, allowed: false, provenance },
+      ...Array.from({ length: useful ? 2 : 1 }, (_, lane) => ({
+        from: approach.id,
+        to: exit.id,
+        fromLane: lane,
+        toLane: lane,
+        allowed: true,
+        provenance,
+      })),
+      { from: approach.id, to: detour.id, allowed: false, provenance },
+      { from: approach.id, to: detour.id, fromLane: 0, toLane: 0, allowed: true, provenance },
+    ];
+    start.turnRules = [
+      { from: returning.id, to: approach.id, allowed: false, provenance },
+      {
+        from: returning.id,
+        to: approach.id,
+        fromLane: 0,
+        toLane: useful ? 1 : 0,
+        allowed: true,
+        provenance,
+      },
+    ];
+    const initial = setup(city),
+      front = initial.lanes[initial.index.lane.get(`${approach.id}#0`)!]!.stopM - 2;
+    place('Blocker', 'gateway', junction.pos, [{ road: exit, direction: 'out', positionM: 8 }]);
+    place('Closed', 'gateway', junction.pos, [{ road: exit, direction: 'in', positionM: 8 }]);
+    const closed = Object.values(city.places).at(-1)!;
+    closed.capacity = 0;
+    place('Head', 'gateway', junction.pos, [
+      { road: approach, direction: 'out', positionM: front },
+    ]);
+    place('Destination', 'gateway', junction.pos, [
+      {
+        road: exit,
+        direction: 'in',
+        positionM: 120,
+        lane: useful ? 1 : 0,
+      },
+    ]);
+    const places = Object.values(city.places),
+      compiled = setup(city);
+    if (useful) compiled.lanes[compiled.index.lane.get(`${approach.id}#1`)!]!.stopM = front - 1;
+    const trips = [0, 2].map((p, i): TripRequest => ({
+      id: `head-circuit:${i}`,
+      originPlaceId: places[p]!.id,
+      destinationPlaceId: places[p + 1]!.id,
+      personId: null,
+      departS: 100 + i,
+      mode: 'car',
+      vehicleClass: 'car',
+      purpose: 'private',
+      legs: [],
+    }));
+    const engine = createEngine();
+    engine.load({
+      compiled,
+      trips,
+      scenario: scenario(),
+      params: { maxReplans: 0, gridlock: { respawnS: 1e6, fadeS: 5, maxRespawns: 3 } },
+    });
+    engine.step(1000);
+    expect(engine.inspect(2)!.routeReason).toBe(useful ? 'missed_turn' : 'initial');
+    if (!useful) {
+      closed.capacity = null;
+      engine.patch(setup(city));
+    }
+    engine.step(2000);
+    expect(engine.inspect(2)).toMatchObject({ state: 'completed', respawns: 0 });
+  },
+);
+
 test('T66 a chosen head detour can leave a final road after missing its connector', () => {
   const { city, node, road, place } = buildCity('Missed connector head detour', 1);
   const approach = road(node(0, 0), node(100, 0), { lanes: 2 });
