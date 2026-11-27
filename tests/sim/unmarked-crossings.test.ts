@@ -1,8 +1,10 @@
 import { describe, expect, test } from 'vitest';
 import { buildCity } from '../../src/fixtures/build-city';
 import type { CompiledCity } from '../../src/network';
+import { keepClearZones } from '../../src/network/keep-clear';
 import type { City, CrossingMarking, Scenario, TripRequest } from '../../src/schema';
 import { createEngine } from '../../src/sim/engine';
+import { createIntersections } from '../../src/sim/intersection';
 import { DEFAULT_SIM_PARAMS } from '../../src/sim/params';
 import { createVehicles } from '../../src/sim/vehicle';
 import { createWalkers } from '../../src/sim/walkers';
@@ -307,3 +309,39 @@ test('TASK-373: GB and DE use the same rule for straight and turning-out traffic
   for (const country of ['gb', 'ch', undefined, 'fr'])
     expect(priority(country)).toEqual(priority('de'));
 });
+
+test.each([
+  { imported: false, country: undefined, reserve: true },
+  { imported: true, country: 'us', reserve: true },
+  { imported: true, country: 'gb', reserve: false },
+])(
+  'TASK-378: exit storage with $country and imported=$imported',
+  ({ imported, country, reserve }) => {
+    const { city } = tStreet(imported);
+    city.country = country;
+    const compiled = setup(city);
+    const crossing = eastCrossing(compiled)[0]!.crossing!;
+    const span = crossing.spans.find(
+      ({ lane }) => compiled.roads[compiled.lanes[lane]!.road]!.from === crossing.node,
+    )!;
+    const lane = compiled.lanes[span.lane]!;
+    const movement = compiled.movements[lane.in[0]!]!;
+    const vehicles = createVehicles(2, compiled.lanes.length, compiled.movements.length);
+    const params = DEFAULT_SIM_PARAMS;
+    const junction = createIntersections(compiled, vehicles, params);
+    const length = params.vehicleClasses.car.lengthM;
+    const body = length + params.idm.minGapM;
+    vehicles.insert(0, movement.fromLane, compiled.lanes[movement.fromLane]!.stopM);
+    vehicles.insert(1, lane.idx, length + body + 0.1);
+
+    // The queue has room for the whole entering vehicle, but not past the crossing.
+    expect(span.atM + span.halfM).toBeGreaterThan(0.1);
+    expect(junction.blockedExit(0, movement)).toBe(reserve ? 'exit-full' : null);
+    expect(keepClearZones(compiled)[lane.idx]!.some(({ kind }) => kind === 'crosswalk')).toBe(
+      reserve,
+    );
+    // Ordinary unmarked crossings still need room for the whole vehicle and its gap.
+    vehicles.position[1] = length + body - 0.1;
+    expect(junction.blockedExit(0, movement)).not.toBeNull();
+  },
+);

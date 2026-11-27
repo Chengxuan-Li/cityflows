@@ -1,11 +1,12 @@
 import { headingAtDistance, nearestOnPolyline, pointAtDistance } from '../geo/polyline';
 import type { CompiledCity } from './types';
+import type { CWalkLink } from './walk';
 
 /**
  * TASK-169: a stretch of a lane that queued traffic keeps clear (architecture section 8, keep
  * clear): no vehicle stops with its body over it unless the space beyond takes its whole body.
- * `crosswalk`: the span of a marked crossing (zebra or signal) over the lane. `mouth`: where
- * cars leaving a lot or garage join the lane or cross it, drawn as a keep-clear marking.
+ * `crosswalk`: a crossing with marked or zebra-like priority. `mouth`: where cars leaving a lot
+ * or garage join the lane or cross it, drawn as a keep-clear marking.
  */
 export interface KeepClearZone {
   lane: number;
@@ -26,6 +27,13 @@ export const MOUTH_CROSSED_M = 7;
 
 const cache = new WeakMap<CompiledCity, KeepClearZone[][]>();
 
+/** TASK-378: ordinary unmarked crossings yield to queues. An active walker still holds its span. */
+export function reservesCrossingSpace(
+  crossing: CWalkLink['crossing'],
+): crossing is NonNullable<CWalkLink['crossing']> {
+  return crossing !== undefined && (crossing.control !== 'unmarked' || crossing.priority === 'all');
+}
+
 /**
  * The keep-clear zones of each lane, sorted by `fromM`, overlapping zones of a kind merged.
  * Mouths are the exits of lots and garages that have spaces, on public lanes (not lot aisles or
@@ -36,8 +44,9 @@ export function keepClearZones(city: CompiledCity): KeepClearZone[][] {
   let zones = cache.get(city);
   if (zones) return zones;
   const byLane = city.lanes.map((): KeepClearZone[] => []);
-  for (const link of city.walk.links)
-    for (const span of link.crossing?.spans ?? []) {
+  for (const { crossing } of city.walk.links) {
+    if (!reservesCrossingSpace(crossing)) continue;
+    for (const span of crossing.spans) {
       const lane = city.lanes[span.lane]!;
       byLane[lane.idx]!.push({
         lane: lane.idx,
@@ -46,6 +55,7 @@ export function keepClearZones(city: CompiledCity): KeepClearZone[][] {
         kind: 'crosswalk',
       });
     }
+  }
   const aisles = new Set(city.lots?.flatMap((lot) => lot.aisles) ?? []);
   const departures = new Set(
     city.parkingSpaces?.flatMap((s) => (s.departure === undefined ? [] : [s.departure])) ?? [],
