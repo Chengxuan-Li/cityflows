@@ -19,7 +19,6 @@ import {
   shiftAt,
   smoothstep,
   smootherstep,
-  MIN_LANE_M,
   taperLength,
   taperTargetM,
   trimScale,
@@ -50,9 +49,6 @@ interface Arm {
 // Centerline lengths for the current `continuationLayout` call (importers edit centerlines in
 // place between compiles, so nothing is kept across calls).
 let centerlineLengths = new Map<readonly Vec2[], Float64Array>();
-/** Each road's lane floor under its cuts (`trimScale`), for the current call (TASK-348: inner roads
- * of junction groups keep less). */
-let laneFloors: readonly number[] = [];
 
 function blockPoint(arm: Arm, a: number, side: number) {
   const line = arm.source.centerline;
@@ -169,11 +165,9 @@ export function continuationLayout(
   headings: { start: number; end: number }[],
   side: 'left' | 'right',
   sourceNodes: Node[],
-  floors: readonly number[],
   members: ReadonlySet<string>,
 ) {
   centerlineLengths = new Map();
-  laneFloors = floors;
   const ends: RoadContinuity[] = roads.map(() => ({}));
   const pairs = new Map<number, ContinuationPairs>();
   const groups: ContinuationGroup[] = [];
@@ -535,8 +529,7 @@ function cutAt(node: CNode, roads: CRoad[], road: CRoad): number {
 }
 
 /** The road's cuts at its start and end as compile trims it: both setbacks scaled to leave its lane
- * floor (`trimScale`), none at a continuation node. TASK-348: an inner road is scaled on the cuts it
- * keeps, so a member that became a continuation leaves its whole floor to the other member. */
+ * floor (`trimScale`), none at a continuation node. */
 function trimmedCuts(
   road: CRoad,
   nodes: CNode[],
@@ -545,9 +538,7 @@ function trimmedCuts(
 ): [number, number] {
   const cuts = [cutAt(nodes[road.from]!, roads, road), cutAt(nodes[road.to]!, roads, road)];
   const kept = cuts.map((c, i) => (pairs.has(i ? road.to : road.from) ? 0 : c));
-  const floor = laneFloors[road.idx]!;
-  const trim = (floor < MIN_LANE_M ? kept : cuts).reduce((a, b) => a + b, 0);
-  const scale = trimScale(road.lengthM, trim, floor);
+  const scale = trimScale(road.lengthM, cuts[0]! + cuts[1]!);
   return [kept[0]! * scale, kept[1]! * scale];
 }
 

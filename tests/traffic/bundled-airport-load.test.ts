@@ -16,29 +16,30 @@ import { limit } from '../timeouts';
 // TASK-265 re-pins the four compiled graphs (zebra bands on their mapped crossing nodes; startup states
 // unchanged). TASK-360 re-pins Heathrow's startup state and board (intersection take-offs and line-ups).
 // TASK-364 re-pins Zurich's graph (two one-way to two-way seams laid out as continuations; state unchanged).
+// TASK-368 re-pins the compiled graphs and 600-step states for the shortened inner lanes.
 const pins = [
   {
     id: 'london-city-airport',
-    compiled: '895ee06205542168ff630a36e90cccaaa835fbc02fb52b8daa12a879caa920c1',
-    state: [193940800, 1229324366],
+    compiled: '3481842cc3f94dc76c2c7a9d70ad2e9c3dd169451e1372f91c90f7072e432e99',
+    state: [193940800, 2672585419],
     board: 'b1c98cc15570f53d5c02f8cf2828b09879337d4d04325b68fcb4eebfe15f180c',
   },
   {
     id: 'zurich-airport',
-    compiled: 'c85804e889cf51b0a76bca9f52c93d99123539f7f1d6fe1015d2a746642df106',
-    state: [1233058347, 420095907],
+    compiled: '87b14f80323f387c32f5245910982e316bd54adcf2b3bdb4109235e66e25502c',
+    state: [1233058347, 435339632],
     board: 'f0b7bc5b71b5e04b1cad6b1849863054b40c4b809fc960a0d72f7b80f1204ffe',
   },
   {
     id: 'boston-logan',
-    compiled: 'd27d57724ca7da110fe08988b269acaf3965d8de606a736b6a00767726ed5a49',
-    state: [3509028583, 2047946547],
+    compiled: 'f74a6908a827cf12a0749873db425717d54059cc4a0afd1d7145a902df00066c',
+    state: [3509028583, 4267099414],
     board: 'fd7da6fa26993fa5da7501a6aab4159f8acf350f63799f2d24aeeb1644d461fb',
   },
   {
     id: 'heathrow',
-    compiled: '413ad78a52e98925f61e2ffcbc6ea51e789096e7f68f6a87f9853c5ea8ebf95f',
-    state: [3553834081, 114319433],
+    compiled: '3938c70c912930ba25058288fea77880e1ea698cb25a7e45814f8f416c217be9',
+    state: [3553834081, 2843947791],
     board: '435dc959537475c17c6bf90a6934b8882ab64c0773940341c03a49d4c60e3e98',
   },
 ];

@@ -32,12 +32,13 @@ test('the panel lists every bundled real place not held out of it, and each has 
 // Heathrow's pk:11441 gains exits on r:11590. No new place entrance on a lot's aisle: Heathrow's
 // places and garages on r:12293 and r:11893 leave by streets.
 // TASK-364: Zurich rebuilt with two one-way to two-way seams laid out as continuations.
+// TASK-368: Zurich and Heathrow rebuilt with shortened junction-group lane blocks.
 test.for([
   ['london-city-airport', '41e898110f9da0db81c60ca1ec90066652c5bb30274d359fbf45f266bc9abad9'],
-  ['zurich-airport', 'e229de92f1e1a2d7a0e52c3a4fc2eab4b086c6f70c4f6efa430dcd3166740a9a'],
+  ['zurich-airport', 'ad35b09db5103664bee330beb61bfb1dea3a6fb1e3fefd5ff35013c8a159dc36'],
   ['boston-logan', '35c3229d3a9ee56302cd5fcfbb7bf49398e72ab853b03e45021a4858104570da'],
   // TASK-348 + TASK-351: rebuilt on the merged code (both changes above).
-  ['heathrow', 'd1739a1c11c80e53a4219ad647c3f237d0a3f9d73e532825a9fbc06ac3bc1403'],
+  ['heathrow', '0b4877978e38930d5ff3e6f58c9b99ec6a59a7ee6e9f000862e0089842f7ba74'],
 ] as const)('%s retains the reference archive bytes', ([id, sha256]) => {
   const archive = readFileSync(projectFile(id));
   expect(createHash('sha256').update(archive).digest('hex')).toBe(sha256);

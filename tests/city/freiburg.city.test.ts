@@ -119,15 +119,16 @@ test('trams run the main lines through Bertoldsbrunnen, both ways', () => {
   // east and back. TASK-214's rebuild of the project renumbers the rail nodes by one; TASK-270's
   // (one gateway and one connector fewer) by two down; TASK-281's (one lot driveway fewer) by one;
   // TASK-351's (two car parks' split exits become one connector each) by two.
+  // TASK-368's rebuilt place connectors move the rail node ids by one up.
   expect(table.routes.map((r) => `${end(r.from)}>${end(r.to)}`)).toEqual([
-    'rn:12238>rn:12221',
-    'rn:12879>rn:12221',
-    'rn:12223>rn:12556',
-    'rn:12512>rn:12572',
-    'rn:12044>rn:12510',
-    'rn:12512>rn:12877',
-    'rn:12879>rn:12510',
-    'rn:12223>rn:12221',
+    'rn:12239>rn:12222',
+    'rn:12880>rn:12222',
+    'rn:12224>rn:12557',
+    'rn:12513>rn:12573',
+    'rn:12045>rn:12511',
+    'rn:12513>rn:12878',
+    'rn:12880>rn:12511',
+    'rn:12224>rn:12222',
   ]);
   for (const route of table.routes.slice(0, 5).filter((r) => end(r.from) !== 'rn:12879'))
     expect(route.stops.map((s) => s.name)).toContain('Bertoldsbrunnen');
@@ -143,7 +144,8 @@ test('trams run the main lines through Bertoldsbrunnen, both ways', () => {
   // TASK-270: the ids two down give other offsets; same routes, stops and headways.
   // TASK-281: the ids one further down, again other offsets; same routes, stops and headways.
   // TASK-351: the ids two further down, again other offsets; same routes, stops and headways.
-  expect(table.hash).toBe('773256d9');
+  // TASK-368: ids one up, with the same routes, stops and headways.
+  expect(table.hash).toBe('427b4cee');
   for (let time = 0; time < 86400; time += 5) {
     const used = new Set<number>();
     for (const tram of trainsAt(rail, table, time))
@@ -249,7 +251,8 @@ test('Freiburg passes its own gate at the showcase demand', () => {
     // destination streets (the place repair no longer moves them out).
     // TASK-351: rebuilt; the Schwabentorring's part, fed by a map entry and drained by an exit, is
     // circulation, so three car parks on it (pk:2627, pk:2647, pk:2831) leave by their own streets.
-    'e80ca097f05c15908d65981c37c83e38b1eb7b3f61a9c10e5e4733b5fbadb034',
+    // TASK-368: rebuilt for the shortened junction-group lane blocks.
+    'a04d354fa6449de291e83f871743e253a0b35f31d03ffe08aeb43118edadf2d5',
   );
   // TASK-204 re-pinned (group chains follow the route's planned movements; changes off the
   // planned lane prepare for a later turn).
@@ -303,7 +306,8 @@ test('Freiburg passes its own gate at the showcase demand', () => {
   // TASK-348 + TASK-351: both on main (1,533 to 1,528 completed, 61.3 to 62.5 s).
   // TASK-265: the bands and walker spans at n:211 and n:254 move inside the curb clearance
   // onto the mapped nodes (1,528 to 1,526 completed, 62.5 to 62.2 s).
-  expect(morning.stateHash).toBe(1465651370);
+  // TASK-368: downstream-first lane seams (1,519 completed, 75.6 s).
+  expect(morning.stateHash).toBe(3232582027);
   expect(morning.failedByReason.gridlocked).toBe(0);
   expect(morning.stalledHeads).toBe(0);
   expect(morning.failedByReason.no_route).toBe(0);

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { importOsm } from '../../src/importers/osm';
 import { compile, type CompiledCity } from '../../src/network';
 import { crossingSpan } from '../../src/network/crossings';
-import { INNER_LANE_M_PENDING } from '../../src/network/lanes';
+import { INNER_LANE_M } from '../../src/network/lanes';
 import type { City } from '../../src/schema';
 import { dualSingle, osm } from '../importers/junction-group-osm';
 
@@ -26,8 +26,7 @@ const setbackAt = (net: CompiledCity, node: number, road: number) => {
 };
 
 describe('TASK-348 junction lanes', () => {
-  // Rule 1 is off (`INNER_LANE_M`) until its follow-up diagnoses Freiburg's gridlock with it.
-  it.skip('an inner road shorter than its members’ cuts carries no lane block of its own', () => {
+  it('an inner road shorter than its members’ cuts carries no lane block of its own', () => {
     // An 8 m median crossing between two 7 m carriageways: each member cuts it by more than half.
     const { net } = compiled(dualSingle(8, true));
     const group = net.groups![0]!;
@@ -37,9 +36,36 @@ describe('TASK-348 junction lanes', () => {
       const cuts = setbackAt(net, road.from, idx) + setbackAt(net, road.to, idx);
       expect(cuts).toBeGreaterThan(road.lengthM);
       // The 5 m floor kept the whole 8 m road as lanes inside the group surface.
-      expect(road.stations.at(-1)! - road.stations[0]!).toBeCloseTo(INNER_LANE_M_PENDING, 6);
+      expect(road.stations.at(-1)! - road.stations[0]!).toBeCloseTo(INNER_LANE_M, 6);
       for (const lane of road.lanes) expect(net.lanes[lane]!.lengthM).toBeLessThan(1);
     }
+  });
+
+  it('shortens the inner lane without refitting the turns to its new ends', () => {
+    const { city, net } = compiled(dualSingle(8));
+    const reference = compile({ ...city, junctionGroups: undefined });
+    if (!reference.ok) throw new Error(JSON.stringify(reference.diagnostics));
+    const before = reference.compiled;
+    const group = net.groups![0]!;
+    const turn = group.chains.find(({ movements }) => {
+      if (movements.length !== 2) return false;
+      return movements.some((i) => ['left', 'right'].includes(net.movements[i]!.turn));
+    })!;
+    const enter = net.movements[turn.movements[0]!]!;
+    const exit = net.movements[turn.movements[1]!]!;
+    const lane = net.lanes[enter.toLane]!;
+    const oldEnter = before.movements[before.index.movement.get(enter.id)!]!;
+    const oldExit = before.movements[before.index.movement.get(exit.id)!]!;
+    const oldLane = before.lanes[oldEnter.toLane]!;
+    expect(lane.lengthM).toBeLessThan(1);
+    expect(enter.polyline.slice(0, oldEnter.polyline.length)).toEqual(oldEnter.polyline);
+    expect(exit.polyline.slice(-oldExit.polyline.length)).toEqual(oldExit.polyline);
+    expect(enter.polyline.at(-1)).toEqual(lane.polyline[0]);
+    expect(exit.polyline[0]).toEqual(lane.polyline.at(-1));
+    expect(enter.lengthM + lane.lengthM + exit.lengthM).toBeCloseTo(
+      oldEnter.lengthM + oldLane.lengthM + oldExit.lengthM,
+      9,
+    );
   });
 
   it('a signalised crossing between junctions is laid out as a plain node', () => {

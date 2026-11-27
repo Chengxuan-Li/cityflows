@@ -1,8 +1,8 @@
-import { cumulativeLengths, polylineLength, vertexNormals } from '../geo/polyline';
+import { cumulativeLengths, pointAtDistance, polylineLength, vertexNormals } from '../geo/polyline';
 import { laneId, type Road } from '../schema';
 import type { Vec2 } from '../geo/vec2';
 import { jointReference, offsetLine, type Reference } from './corridor';
-import type { CLane, CRoad, Diagnostic } from './types';
+import type { CLane, CMovement, CRoad, Diagnostic } from './types';
 
 export interface ContinuationEnd {
   /** Travel heading of the reference line at the node. */
@@ -246,18 +246,80 @@ function laneNormals(lane: CLane, roadLanes: CLane[]): Vec2[] {
 /** The lane a road keeps when its two cuts take more than its length (architecture 5.1): both
  * cuts are scaled to leave this much. */
 export const MIN_LANE_M = 5;
-/** TASK-348 rule 1, off: an inner road of a junction group would keep `INNER_LANE_M_PENDING`
- * (0.5 m), so that where it is shorter than its members' cuts it carries no lane block of its own
- * (Freiburg r:1179, 13 m under 9.8 + 9.8 m cuts, keeps 5 m of lanes inside the group surface, J1's
- * lane overlap) and the member movements on either side meet at its middle. Measured on, it
- * gridlocked Freiburg's gate (16 trips, mean delay 62.8 to 74.5 s), so it waits for its follow-up;
- * until then inner roads keep `MIN_LANE_M` and every inner-road path compiles as before. */
-export const INNER_LANE_M_PENDING = 0.5;
-export const INNER_LANE_M = MIN_LANE_M;
+/** A short lane seam between consecutive movements in a junction group. */
+export const INNER_LANE_M = 0.5;
 
 /** The factor both cuts of a road are scaled by to leave `floorM` of lane. */
 export function trimScale(lengthM: number, trimM: number, floorM = MIN_LANE_M): number {
   return trimM === 0 ? 1 : Math.min(1, Math.max(0, lengthM - floorM) / trimM);
+}
+
+/** TASK-368: move the covered part of a short inner lane into the adjacent movements,
+ * without refitting their curves at the new cut. Retain the distances to the original conflict
+ * zones (except a merge's shared exit, which now starts at the new seam). */
+export function chainInnerLanes(
+  road: CRoad,
+  cuts: { start: number; end: number },
+  lanes: CLane[],
+  movements: CMovement[],
+): [Vec2[], Vec2[]] | undefined {
+  const stations = road.stations;
+  const lo = stations[0]!,
+    hi = stations.at(-1)!;
+  const span = Math.max(INNER_LANE_M, road.lengthM - cuts.start - cuts.end);
+  const removed = hi - lo - span;
+  if (span >= MIN_LANE_M || removed < 1e-6) return;
+  const remainderStart = Math.max(0, cuts.start - lo);
+  const remainderEnd = Math.max(0, cuts.end - (polylineLength(road.reference) - hi));
+  // Take the downstream cut first. Keep the handoff from the entry movement, and its
+  // clearance distance to the inner lane, wherever the downstream member covers the stub.
+  const takeStart =
+    cuts.end === 0 ? removed : Math.min(remainderStart, Math.max(0, removed - remainderEnd));
+  const start = lo + takeStart;
+  const end = start + span;
+  const piece = (points: Vec2[], from: number, to: number) => [
+    pointAtDistance(points, stations, from),
+    ...points.filter((_, i) => stations[i]! > from && stations[i]! < to),
+    pointAtDistance(points, stations, to),
+  ];
+  const left = road.surface.slice(0, stations.length);
+  const right = road.surface.slice(stations.length).reverse();
+  const surface = (from: number, to: number) => [
+    ...piece(left, from, to),
+    ...piece(right, from, to).reverse(),
+  ];
+  const moved: [Vec2[], Vec2[]] = [
+    start > lo ? surface(lo, start) : [],
+    end < hi ? surface(end, hi) : [],
+  ];
+  road.surface = surface(start, end);
+  road.stations = Float64Array.of(start, ...stations.filter((s) => s > start && s < end), end);
+  const extend = (m: CMovement, part: Vec2[], prefix: boolean) => {
+    if (part.length === 0) return;
+    // The movement and the slice share their cut point; do not add that point twice.
+    m.polyline = prefix ? [...part.slice(0, -1), ...m.polyline] : [...m.polyline, ...part.slice(1)];
+    m.cumulative = cumulativeLengths(m.polyline);
+    m.lengthM = m.cumulative.at(-1)!;
+    const offset = prefix ? m.cumulative[part.length - 1]! : 0;
+    m.conflictZones = m.conflictZones.map(([from, to], i) => [
+      from + offset,
+      m.toLane === movements[m.conflicts[i]!]!.toLane ? m.lengthM : to + offset,
+    ]);
+  };
+  for (const idx of road.lanes) {
+    const lane = lanes[idx]!;
+    const before = start > lo ? piece(lane.polyline, lo, start) : [];
+    const after = end < hi ? piece(lane.polyline, end, hi) : [];
+    for (const i of lane.in) extend(movements[i]!, before, false);
+    for (const i of lane.out) extend(movements[i]!, after, true);
+    lane.polyline = piece(lane.polyline, start, end);
+    lane.normals = piece(lane.normals, start, end);
+    lane.cumulative = cumulativeLengths(lane.polyline);
+    lane.lengthM = lane.cumulative.at(-1)!;
+    lane.taperStartM = Math.max(0, lane.taperStartM - polylineLength(before));
+    lane.taperEndM = Math.max(0, lane.taperEndM - polylineLength(after));
+  }
+  return moved;
 }
 
 /** Stations closer than this to a cut are left out of the road's stations. */

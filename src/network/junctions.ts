@@ -1586,6 +1586,19 @@ export function junctionCorners(node: CNode): JunctionCorner[] {
   return cornersByNode.get(node) ?? [];
 }
 
+/** Transfer the parts of the inner road covered by member cuts without refitting the corners. */
+export function extendJunctionPavement(outline: Vec2[], parts: Vec2[][]): Vec2[] {
+  const union = booleanOpD(
+    ClipType.Union,
+    [outline, ...parts].map((path) => (areaD(path) < 0 ? [...path].reverse() : path)),
+    null,
+    FillRule.NonZero,
+    PRECISION,
+  );
+  const ring = union.reduce<PathD>((a, b) => (areaD(a) > areaD(b) ? a : b), []);
+  return ring.length ? [...ring, ring[0]!] : [];
+}
+
 /** Whether a closed ring has a proper crossing between two of its edges (a sweep along x). */
 function crossesItself(ring: PathD): boolean {
   const n = ring.length;

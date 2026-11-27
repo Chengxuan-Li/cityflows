@@ -8,8 +8,9 @@ import { populateConflicts } from './conflicts';
 import { validateCity, warnAboutConnectivity, warnAboutProvenance } from './diagnostics';
 import { continuationLayout, convergingFlows, convergingShifts } from './continuity';
 import { continuingRoad, corridorReferences, corridorSurfaces, EASED_NOTE_M } from './corridor';
-import { INNER_LANE_M, layoutRoad, MIN_LANE_M, trimScale, type ContinuationEnd } from './lanes';
+import { chainInnerLanes, layoutRoad, trimScale, type ContinuationEnd } from './lanes';
 import {
+  extendJunctionPavement,
   farThrough,
   junctionCuts,
   junctionPolygon,
@@ -122,7 +123,6 @@ export function compile(city: City, deferWalk?: (finish: () => void) => void): C
   const innerRoads = new Set<string>(
     Object.values(city.junctionGroups ?? {}).flatMap((g) => g.innerRoads),
   );
-  const floor = (road: CRoad) => (innerRoads.has(road.id) ? INNER_LANE_M : MIN_LANE_M);
   const stopPositions = new Set(
     sourceNodes.flatMap((node, idx) =>
       node.provenance.inferred?.includes(STOP_POSITION) ? [idx] : [],
@@ -292,7 +292,7 @@ export function compile(city: City, deferWalk?: (finish: () => void) => void): C
   const lanes: CLane[] = [];
   // The cuts each road's lanes are first laid out with (`layoutRoad` scales them).
   const laid = trims.map((t, idx) => {
-    const scale = trimScale(roads[idx]!.lengthM, t.start + t.end, floor(roads[idx]!));
+    const scale = trimScale(roads[idx]!.lengthM, t.start + t.end);
     return { start: t.start * scale, end: t.end * scale };
   });
   for (const road of roads) {
@@ -316,8 +316,6 @@ export function compile(city: City, deferWalk?: (finish: () => void) => void): C
         before: before ? references[before.idx]!.points.at(-2) : undefined,
         after: after ? references[after.idx]!.points[1] : undefined,
       },
-      {},
-      floor(road),
     ).jointDeviationM;
   }
 
@@ -346,18 +344,12 @@ export function compile(city: City, deferWalk?: (finish: () => void) => void): C
     headings,
     city.drivingSide,
     sourceNodes,
-    roads.map(floor),
     members,
   );
   for (const road of roads) {
     const trim = trims[road.idx]!;
-    // TASK-348: an inner road is scaled on the cuts it keeps (`trimmedCuts`).
-    if (floor(road) < MIN_LANE_M) {
-      if (continuity.pairs.has(road.from)) trim.start = 0;
-      if (continuity.pairs.has(road.to)) trim.end = 0;
-    }
     const total = trim.start + trim.end;
-    const scale = trimScale(road.lengthM, total, floor(road));
+    const scale = trimScale(road.lengthM, total);
     trim.start *= scale;
     trim.end *= scale;
   }
@@ -433,7 +425,6 @@ export function compile(city: City, deferWalk?: (finish: () => void) => void): C
         after: after ? references[after.idx]!.points[1] : undefined,
       },
       transition,
-      floor(road),
     ).jointDeviationM;
     for (const atEnd of [false, true]) {
       if (!(atEnd ? kept.end : kept.start)) continue;
@@ -531,6 +522,31 @@ export function compile(city: City, deferWalk?: (finish: () => void) => void): C
       medianRoads,
     );
     populateConflicts(node, movements, lanes);
+  }
+  // Keep the member curves and curb fans fitted to their original arms. The part of a lane
+  // covered by the group is transferred to the adjacent movements and pavement, not laid out
+  // again as a turn to a more distant cut.
+  const pavement = nodes.map((): Vec2[][] => []);
+  for (const id of innerRoads) {
+    const road = roads[roadIndex.get(id)!]!;
+    const from = nodes[road.from]!,
+      to = nodes[road.to]!;
+    const pieces = chainInnerLanes(
+      road,
+      {
+        start: from.setbacks[incident[from.idx]!.indexOf(road)]!,
+        end: to.setbacks[incident[to.idx]!.indexOf(road)]!,
+      },
+      lanes,
+      movements,
+    );
+    if (!pieces) continue;
+    if (pieces[0].length) pavement[from.idx]!.push(pieces[0]);
+    if (pieces[1].length) pavement[to.idx]!.push(pieces[1]);
+  }
+  for (const node of nodes) {
+    const pieces = pavement[node.idx]!;
+    if (pieces.length) node.outline = extendJunctionPavement(node.outline, pieces);
   }
   corridorSurfaces(roads);
   for (const road of roads)
