@@ -5,6 +5,7 @@ import { openProject } from '../../src/project/open';
 import { saveProject, saveProjectJson } from '../../src/project/save';
 import { defaultScenario } from '../../src/fixtures/scenarios';
 import { allocateId, scenarioSchema } from '../../src/schema';
+import { osm } from './junction-group-osm';
 
 export const lotXml = `<osm version="0.6">
   <bounds minlat="0" minlon="0" maxlat="0.002" maxlon="0.002"/>
@@ -23,6 +24,96 @@ export const lotXml = `<osm version="0.6">
   <way id="13"><nd ref="8"/><nd ref="9"/><tag k="highway" v="service"/><tag k="service" v="parking_aisle"/></way>
   <way id="14"><nd ref="2"/><nd ref="8"/><tag k="highway" v="service"/><tag k="service" v="driveway"/></way>
 </osm>`;
+
+test.each([
+  { endX: 95, side: 'right', turns: true },
+  { endX: 95, side: 'left', turns: true },
+  { endX: 82, side: 'right', turns: false },
+  { endX: 95, side: 'right', blocked: true, turns: false },
+  { endX: 95, side: 'right', oneWay: true, turns: false },
+  { endX: 95, side: 'right', prohibited: true, turns: false },
+] as const)(
+  'TASK-387: A dead-end aisle turns only when the car fits ($side, end $endX)',
+  (options) => {
+    const { endX, side, turns } = options;
+    const xml = osm([
+      {
+        id: 10,
+        tags: { highway: 'residential' },
+        points: [
+          [0, -80],
+          [0, 0],
+          [0, 80],
+        ],
+      },
+      {
+        id: 11,
+        tags: {
+          highway: 'service',
+          service: 'parking_aisle',
+          ...('oneWay' in options && { oneway: 'yes' }),
+        },
+        points: [
+          [0, 0],
+          [80, 0],
+        ],
+      },
+      {
+        id: 12,
+        tags: { amenity: 'parking', parking: 'surface' },
+        points: [
+          [0, -16],
+          [endX, -16],
+          [endX, 16],
+          [0, 16],
+          [0, -16],
+        ],
+      },
+      ...('blocked' in options
+        ? [
+            {
+              id: 13,
+              tags: { building: 'yes' },
+              points: [
+                [81, -7],
+                [91, -7],
+                [91, 7],
+                [81, 7],
+                [81, -7],
+              ] as [number, number][],
+            },
+          ]
+        : []),
+    ]);
+    const prohibition =
+      '<relation id="14"><member type="way" ref="11" role="from"/><member type="node" ref="4" role="via"/><member type="way" ref="11" role="to"/><tag k="type" v="restriction"/><tag k="restriction" v="no_u_turn"/></relation>';
+    const imported = importOsm(
+      'prohibited' in options ? xml.replace('</osm>', prohibition + '</osm>') : xml,
+      {
+        importerVersion: 'test',
+        drivingSide: side,
+        terrain: false,
+      },
+    );
+    if (!imported.ok) throw new Error(JSON.stringify(imported.diagnostics));
+    const road = Object.values(imported.city.roads).find(
+      (r) => r.provenance.osmIds?.includes(11) && imported.city.nodes[r.to]!.pos.x > 70,
+    )!;
+    const result = compile(imported.city);
+    if (!result.ok) throw new Error(JSON.stringify(result.diagnostics));
+    const lane = result.compiled.lanes[result.compiled.index.lane.get(`${road.id}#0`)!]!;
+    const movements = lane.out.map((idx) => result.compiled.movements[idx]!);
+    expect(movements.map((m) => m.turn)).toEqual(turns ? ['uturn'] : []);
+    if (turns) {
+      const movement = movements[0]!;
+      const receiving = result.compiled.lanes[movement.toLane]!;
+      expect(receiving.id).not.toBe(lane.id);
+      expect(movement.polyline[0]).toEqual(lane.polyline.at(-1));
+      expect(movement.polyline.at(-1)).toEqual(receiving.polyline[0]);
+      expect(movement.lengthM).toBeGreaterThan(12);
+    }
+  },
+);
 
 test('T49 imports surface facilities and only their aisles, retaining capacity, access and entries', () => {
   const result = importOsm(lotXml, { importerVersion: 'test', terrain: false });

@@ -1,4 +1,12 @@
-import { areaD } from 'clipper2-ts';
+import {
+  areaD,
+  booleanOpD,
+  ClipType,
+  EndType,
+  FillRule,
+  inflatePathsD,
+  JoinType,
+} from 'clipper2-ts';
 import {
   nearestOnPolyline,
   pointInPolygon,
@@ -8,6 +16,7 @@ import {
 } from '../../geo/polyline';
 import type { Vec2 } from '../../geo/vec2';
 import { compile, type CompiledCity, type Diagnostic } from '../../network';
+import { lotTurnaroundClearanceM, lotTurnaroundPath } from '../../network/lot-turnaround';
 import {
   allocateId,
   vehicleClasses,
@@ -27,6 +36,90 @@ import { connectCarExits, parkingEntranceConnector } from './places';
 export const surfaceLot = (tag: OsmTags) =>
   tag.amenity === 'parking' &&
   (tag.parking === 'surface' || (!tag.parking && (!tag.building || tag.building === 'no')));
+
+/** Infer a turnaround only at the mapped end of a two-way aisle with a clear turning pad. */
+export function addLotTurnarounds(city: City, data: OsmData, net: CompiledCity): void {
+  if (!net.lots?.length) return;
+  const incident = net.nodes.map(() => [] as number[]);
+  for (const { idx, from, to } of net.roads) {
+    incident[from]!.push(idx);
+    incident[to]!.push(idx);
+  }
+  const sources = new Set(data.node.map((node) => node.id));
+  const restricted = new Set(
+    data.relation
+      .filter(({ tag }) => tag.type === 'restriction')
+      .flatMap(({ member }) =>
+        member.filter((m) => m.role === 'via' && m.type === 'node').map((m) => m.ref),
+      ),
+  );
+  const portals = new Set(
+    Object.values(city.parking ?? {}).flatMap((lot) => [
+      ...(lot.entries ?? []),
+      ...(lot.mappedPortals ?? []).map((p) => p.nodeId),
+    ]),
+  );
+  for (const lot of net.lots) {
+    const source = city.parking![lot.id];
+    if (source?.shape?.kind !== 'polygon') continue;
+    const aisles = new Set(lot.aisles);
+    const obstacles = [...(source.exclusions ?? []), ...lot.stalls.map((stall) => stall.corners)];
+    for (const id of aisles) {
+      const road = net.roads[net.index.road.get(id)!]!;
+      const end = net.nodes[road.to]!;
+      const node = city.nodes[end.id]!;
+      if (
+        road.lanes.length !== 1 ||
+        !road.streetGroupId ||
+        node.control !== 'uncontrolled' ||
+        node.turnRules.length ||
+        portals.has(node.id) ||
+        !node.provenance.osmIds?.some((osm) => sources.has(osm)) ||
+        node.provenance.osmIds.some((osm) => restricted.has(osm))
+      )
+        continue;
+      if (incident[end.idx]!.length !== 2) continue;
+      const [a, b] = incident[end.idx]!;
+      const reverse = net.roads[a === road.idx ? b! : a!]!;
+      if (
+        !aisles.has(reverse.id) ||
+        road.streetGroupId !== reverse.streetGroupId ||
+        reverse.from !== road.to ||
+        reverse.to !== road.from ||
+        reverse.lanes.length !== 1 ||
+        [road, reverse].some((r) => r.access[0] === 'no' || r.access[0] === 'delivery')
+      )
+        continue;
+      const from = net.lanes[road.lanes[0]!]!,
+        to = net.lanes[reverse.lanes[0]!]!;
+      if (!from.allowed.includes('car') || !to.allowed.includes('car')) continue;
+      const line = lotTurnaroundPath(from, to);
+      if (!line) continue;
+      const pad = inflatePathsD(
+        [line],
+        lotTurnaroundClearanceM,
+        JoinType.Round,
+        EndType.Round,
+        2,
+        3,
+        0.005,
+      );
+      const clip = (type: ClipType, polygon: Vec2[]) =>
+        booleanOpD(type, pad, [polygon], FillRule.EvenOdd, 3).length > 0;
+      if (
+        clip(ClipType.Difference, source.shape.ring) ||
+        obstacles.some((ring) => clip(ClipType.Intersection, ring))
+      )
+        continue;
+      node.turnRules.push({
+        from: road.id,
+        to: reverse.id,
+        allowed: true,
+        provenance: { source: 'osm', inferred: ['lotTurnaround'] },
+      });
+    }
+  }
+}
 
 /** Append after the public-road and place import so their IDs and inferred attributes stay stable. */
 export function addLots(

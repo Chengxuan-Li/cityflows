@@ -293,6 +293,15 @@ export function addLaneTurns(
         targets.filter(({ first }) => first === to).map(({ exit }) => kindOf(exit)),
       );
       const kind = kinds.size === 1 ? [...kinds][0]! : undefined;
+      // A straight, equal-width inner link can carry several directions farther into
+      // the junction. Here the arrows select permission, not a new position in the
+      // lane block. Compacting marked lanes over deferred/unmarked gaps sends cars
+      // across those lanes and can drop the movement as a signal conflict.
+      const keepLane =
+        entry &&
+        kinds.size > 1 &&
+        from.lanes.length === to.lanes.length &&
+        turn(from, to) === 'through';
       const allowedLanes = directions.flatMap((lane, i) =>
         lane.some((value) => kinds.has(value!)) ||
         (lane.length === 0 &&
@@ -315,7 +324,7 @@ export function addLaneTurns(
             continue;
           }
           // Keep simultaneous lane movements ordered, using the rightmost target lanes on right
-          // turns. An inner road toward several exits takes its lanes in order, from the left.
+          // turns. Other inner roads toward several exits take their lanes in order from the left.
           const start = kind === 'right' ? Math.max(0, to.lanes.length - allowedLanes.length) : 0;
           const throughLanes = directions.flatMap((marks, index) =>
             marks.length === 0 || marks.includes('through') ? [index] : [],
@@ -324,7 +333,11 @@ export function addLaneTurns(
           const aligned = alignFromRight
             ? to.lanes.length - throughLanes.length + throughIndex
             : throughIndex;
-          const target = kind === 'through' ? aligned : start + allowedLanes.indexOf(fromLane);
+          const target = keepLane
+            ? fromLane
+            : kind === 'through'
+              ? aligned
+              : start + allowedLanes.indexOf(fromLane);
           const toLane = Math.max(0, Math.min(to.lanes.length - 1, target));
           for (let i = 0; i < to.lanes.length; i++) {
             node.turnRules.push({ ...rule, toLane: i, allowed: i === toLane });
