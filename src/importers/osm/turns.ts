@@ -293,7 +293,7 @@ export function addLaneTurns(
         targets.filter(({ first }) => first === to).map(({ exit }) => kindOf(exit)),
       );
       const kind = kinds.size === 1 ? [...kinds][0]! : undefined;
-      // A straight, equal-width inner link can carry several directions farther into
+      // A straight inner link with the same lane count can carry several directions farther into
       // the junction. Here the arrows select permission, not a new position in the
       // lane block. Compacting marked lanes over deferred/unmarked gaps sends cars
       // across those lanes and can drop the movement as a signal conflict.

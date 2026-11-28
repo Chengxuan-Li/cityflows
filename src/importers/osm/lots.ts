@@ -1,12 +1,4 @@
-import {
-  areaD,
-  booleanOpD,
-  ClipType,
-  EndType,
-  FillRule,
-  inflatePathsD,
-  JoinType,
-} from 'clipper2-ts';
+import { areaD, booleanOpD, ClipType, FillRule } from 'clipper2-ts';
 import {
   nearestOnPolyline,
   pointInPolygon,
@@ -16,7 +8,7 @@ import {
 } from '../../geo/polyline';
 import type { Vec2 } from '../../geo/vec2';
 import { compile, type CompiledCity, type Diagnostic } from '../../network';
-import { lotTurnaroundClearanceM, lotTurnaroundPath } from '../../network/lot-turnaround';
+import { lotTurnaroundPad, lotTurnaroundPath } from '../../network/lot-turnaround';
 import {
   allocateId,
   vehicleClasses,
@@ -95,20 +87,12 @@ export function addLotTurnarounds(city: City, data: OsmData, net: CompiledCity):
       if (!from.allowed.includes('car') || !to.allowed.includes('car')) continue;
       const line = lotTurnaroundPath(from, to);
       if (!line) continue;
-      const pad = inflatePathsD(
-        [line],
-        lotTurnaroundClearanceM,
-        JoinType.Round,
-        EndType.Round,
-        2,
-        3,
-        0.005,
-      );
-      const clip = (type: ClipType, polygon: Vec2[]) =>
+      const pad = lotTurnaroundPad(line);
+      const overlaps = (type: ClipType, polygon: Vec2[]) =>
         booleanOpD(type, pad, [polygon], FillRule.EvenOdd, 3).length > 0;
       if (
-        clip(ClipType.Difference, source.shape.ring) ||
-        obstacles.some((ring) => clip(ClipType.Intersection, ring))
+        overlaps(ClipType.Difference, source.shape.ring) ||
+        obstacles.some((ring) => overlaps(ClipType.Intersection, ring))
       )
         continue;
       node.turnRules.push({

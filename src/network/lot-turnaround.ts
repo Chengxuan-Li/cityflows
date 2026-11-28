@@ -1,11 +1,10 @@
+import { FillRule, unionD } from 'clipper2-ts';
 import { headingAtDistance } from '../geo/polyline';
 import type { Vec2 } from '../geo/vec2';
 import type { CLane } from './types';
 
-// Centreline radius for the design car (4.5 m by 1.8 m). The padded half-diagonal
-// encloses the body at any heading, including between the sampled arc points.
 const radiusM = 3.5;
-export const lotTurnaroundClearanceM = 2.45;
+const stepM = 0.25;
 
 /** A continuous forward turn between a mirrored aisle pair. A normal two-lane aisle
  * is too narrow for a semicircle: two short countersteers lead into and out of a bulb. */
@@ -26,7 +25,7 @@ export function lotTurnaroundPath(from: CLane, to: CLane): Vec2[] | undefined {
   if (dot(incoming) < 0.99 || dot(outgoing) > -0.99) return undefined;
   const line = [start];
   const arc = (x: number, y: number, radius: number, begin: number, end: number) => {
-    const count = Math.ceil((Math.abs(end - begin) * radius) / 0.25);
+    const count = Math.ceil((Math.abs(end - begin) * radius) / stepM);
     for (let i = 1; i <= count; i++) {
       const a = begin + ((end - begin) * i) / count;
       const u = x + radius * Math.cos(a),
@@ -48,4 +47,30 @@ export function lotTurnaroundPath(from: CLane, to: CLane): Vec2[] | undefined {
   }
   line[line.length - 1] = finish;
   return line;
+}
+
+/** Front-bumper path, as used by the simulation. Sweep the 4.5 m by 1.8 m design
+ * car along each chord, with 0.18 m for yaw and sagitta between arc samples. */
+export function lotTurnaroundPad(line: Vec2[]): Vec2[][] {
+  const marginM = 0.18;
+  return unionD(
+    line.slice(1).map((b, i) => {
+      const a = line[i]!;
+      const length = Math.hypot(b.x - a.x, b.y - a.y);
+      const dx = (b.x - a.x) / length,
+        dy = (b.y - a.y) / length;
+      const near = -4.5 - marginM,
+        far = length + marginM,
+        side = 0.9 + marginM;
+      return [
+        [near, -side],
+        [far, -side],
+        [far, side],
+        [near, side],
+      ].map(([x, y]) => ({ x: a.x + x! * dx - y! * dy, y: a.y + x! * dy + y! * dx }));
+    }),
+    [],
+    FillRule.NonZero,
+    3,
+  );
 }
