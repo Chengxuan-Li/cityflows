@@ -1,6 +1,6 @@
 # TASK-388 — Zurich: queues behind the restored right turn at `n:2365`
 
-Status: verified locally 2026-11-28 (V2, not merged). Base: main `d7b77976`. Owner chose this follow-up
+Status: merged 2026-11-28 (V2): marked lanes kept at shallow forks (`n:2990` through lane, `n:1122` `left|right` ramp split); Zurich showcase 151.3 to 122.8 s, worst visit 385 to 220 s, 17 more completed; Munich, Freiburg and full demand identical; only Zurich rebuilt; airside identical. Base: main `d7b77976`. Owner chose this follow-up
 ("Zurich queues first"); city work merges under the traffic merge rule.
 
 ## Finding (TASK-387)
