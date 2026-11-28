@@ -174,6 +174,105 @@ Seed 1, 0.15, choice on and bundled controls. Cells are mean delay (s) / complet
 | Heathrow | 213.69 / 4048 / 0 / 861 / pass | 213.69 / 4048 / 0 / 861 / pass |
 | Zurich Airport | 112.16 / 4278 / 0 / 247 / pass | 150.20 / 4196 / 0 / 263 / pass |
 
+### Zurich trace
+
+F2 alone reproduced the regression. The isolated archives were built with
+`bench/bundled-cities.ts` in a scratch worktree, with the import cache disabled. With both rules
+disabled, the archive was byte-identical to main `23a76314`. The traced runs use seed 1, 0.15,
+choice on and bundled controls, from 07:00 to 10:00.
+
+| Variant | Mean delay (s) | Completed | Gridlocked | Worst road visit (s) | State hash | Gate |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| Main `23a76314` | 112.16 | 4278 | 0 | 246.9 | `78803309` | Pass |
+| F1 only | 112.16 | 4278 | 0 | 246.9 | `78803309` | Pass |
+| F2 only | 150.20 | 4196 | 0 | 262.9 | `71951946` | Pass |
+| F1 + F2 (bundled rerun) | 150.20 | 4196 | 0 | 262.9 | `71951946` | Pass |
+
+No vehicle used any of the three F1-only U-turns in this morning. F1-only matched main's
+road and node traces, and F1 + F2 matched F2-only. Total delay over completed trips rose
+from 479,833 to 630,223 vehicle-seconds (+150,390).
+
+**The recovered movement is legal.** At `n:2365`, OSM way 257163072 is a two-lane section of
+Flughafenstrasse marked `through|slight_right`, continuing along the same way over the 2.2 m
+inner road. Main compacted the marked right lane `r:3013#1` into `r:3014#0`, which has no
+movement to Butzenbüelstrasse and no room for a lane change. The compiler marked the
+entry movement never-green. F2 preserves the right lane
+(`r:3013#1 → r:3014#1`), which already feeds `r:2992#0` at `n:2990`. The group adds a
+green for this chain, which carried 493 vehicles against zero on main. The existing Tor 101
+ramp chain `r:2364#0 → r:3014#1 → r:2992#0` stays legal and carried 138 → 146 vehicles into
+the group. Both chains use the same exit lane. The separate `r:3002` ramp was unused in both
+runs. No lot aisle or road access tag was involved in the restored movement.
+
+**The queue backs up along both approaches.** The run logged elapsed road-visit time less
+the speed-limit time for the distance driven, counting visits that ended by 10:00.
+The five largest increases account for 77% of the additional measured road-visit excess.
+The roads, turns and controls at these sites were unchanged.
+
+| Road and downstream node | Visits, main → F2 | Main (vehicle-s) | F2 (vehicle-s) | Added (vehicle-s) |
+| --- | ---: | ---: | ---: | ---: |
+| `r:2996` Flughafenstrasse, `n:2995` | 9 → 502 | 23.4 | 54,454.3 | 54,430.9 |
+| `r:1061` Tor 101 ramp, `n:1060` | 611 → 614 | 331.6 | 23,637.1 | 23,305.5 |
+| `r:3040` Flughafenstrasse, `n:3041` | 9 → 502 | 43.9 | 20,768.0 | 20,724.1 |
+| `r:4041` Tor 101 ramp, `n:1121` | 611 → 614 | 375.9 | 11,302.6 | 10,926.7 |
+| `r:1123` Tor 101 ramp, `n:1122` | 611 → 614 | 1,172.4 | 11,078.9 | 9,906.5 |
+| `r:4956` Werftstrasse, `n:4372` | 484 → 454 | 2,636.4 | 12,167.8 | 9,531.5 |
+
+The top five nodes below rank actual stopped time on approaches with a planned movement.
+This is a subset of delay on the roads, not a second quantity to add to the road table.
+
+| Node | Main → F2 (stopped vehicle-s) | Added (vehicle-s) | Movements contributing most |
+| --- | ---: | ---: | --- |
+| `n:2995` | 0 → 15,790 | 15,790 | `r:2996#0 → r:3040#1` |
+| `n:3041` | 108 → 13,433 | 13,325 | `r:3040#1 → r:3950#1` |
+| `n:1122` | 57 → 6,322 | 6,264 | `r:1123#1 → r:3080#0` and `r:1123#1 → r:2364#0` |
+| `n:4372` | 290 → 6,458 | 6,167 | `r:4956#0 → r:4965#0` |
+| `n:4` | 159 → 6,153 | 5,994 | `r:4965#0 → r:7#0` |
+
+On Flughafenstrasse, the formerly unused `r:3040#1 → r:3950#1 → r:3013#1` approach
+now feeds all 493 crossings of the repaired chain. At `n:3041` the trace records both red
+and full-exit denials on that approach. `n:2995` is an uncontrolled seam, so the queue
+there is spillback. The unchanged Tor 101 ramp has almost the same throughput along
+`r:1061#0 → r:4041#1 → r:1123#1`, but both branches of its fork wait for exit space.
+Its `r:3080` branch leads back to the signal at `n:3041`, and `r:2364` now shares the
+green schedule at `n:2365`. The repaired node itself adds 2,222 stopped vehicle-seconds,
+much less than the spillback on its approaches. The Werftstrasse queue also grows on
+existing movements despite fewer visits to `r:4956`, with head-denial time for full exits
+on `r:4956#0 → r:4965#0` increasing from 246 to 1,325 s.
+
+The public reachability change also adds four map-entry connectors on existing roads
+(`r:847`, Birchstrasse, `r:4704`, Breitistrasse, `r:2602`, Schaffhauserstrasse, and the
+`r:3071` A51 ramp). From their connector positions, the real lane-change reachability
+check goes from false to true for each road, with public access unchanged. They issued
+108 departures, 76 of which used the recovered chain. The other 417 users came from
+existing origins. Gateway pairing adds 108 synthetic residents
+(4,966 → 5,074 total) and shifts the IDs of 331 existing places. The demand generator
+keys per-person draws to home IDs. Matching a residential home by geography and resident
+ordinal, 4,099 of 4,564 get a different workplace, so the two primary runs have the same
+seed but not the same trip list. Of the 82 fewer completions, 77 are explained by fewer
+released vehicle trips (4,288 → 4,211) and five by additional parking failures (6 → 11).
+Both runs have four vehicle trips still in the system at 10:00.
+
+**Matched-input replay.** Applying only the corrected lane and its green to main's city
+in memory, with main's gateways, parking, population and all 9,894 scheduled requests
+held fixed (trip-input SHA-256 `e6830b96…`), produced **173.13 s / 4,071 completed /
+zero gridlocks**. The recovered chain carried 414 vehicles. The same Flughafenstrasse
+approach and Tor 101 ramp were the three largest road increases, and choice shifted
+208 person starts from car to walking or transit. The rebuilt inputs are not needed for
+the slowdown. In this seed they lessen it relative to the matched-input replay.
+
+**Decision.** Keep F2. Allowing the mapped turn exposes a real capacity trade-off in the
+simulation, not a wrong lane or access result. No product code, bundles, thresholds or
+pins changed in this follow-up, so the full city tier was not rerun. The raw archives,
+traces and comparison logs are in `D:/cityflows-wt/330-pilot/R/t387/zurich`.
+
+Freiburg's rerun passes at 59.63 s / 1,528 completed / zero gridlocks, with state hash
+`3430388558`. Fresh Munich imports in each worktree match in both input configurations
+(city SHA-256 prefixes `eb4fad63` at 0.15 and `8dd06c81` for full demand, compiled
+`73ec053c` in both). The bundled Munich archive also matches (`bee3a718`).
+`npm run check` passed with 309 test files and 2,253 tests passing (one file and two
+tests skipped), and Vite built in 1.39 s. All four existing airport startup and flight
+board pins passed in 55.08 s.
+
 ### Merge-rule summary
 
 | Configuration | main (s) | TASK-387 (s) | TASK-387 Δ | TASK-387 gate |
