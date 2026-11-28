@@ -33,12 +33,14 @@ test('the panel lists every bundled real place not held out of it, and each has 
 // places and garages on r:12293 and r:11893 leave by streets.
 // TASK-364: Zurich rebuilt with two one-way to two-way seams laid out as continuations.
 // TASK-372: every real archive has a country, including the pinned Boston layout.
+// TASK-386: London City, Zurich and Heathrow rebuilt (trunk crossings and straight bands move
+// street strips).
 // TASK-387: rebuild for geometry-checked parking-aisle turns and the inner-road lane map.
 test.for([
-  ['london-city-airport', 'df327f24eb28825db78945702dc771cb0c8040bda6bd5a198fad76ed5ab10352'],
-  ['zurich-airport', '496047556cfff0c0834739c20cf5c83f523d4036467235ce17cdba3e80e10bc6'],
+  ['london-city-airport', '72af16503857e2300409083457af3c736d35697f26bcd5d17cf5a355070df253'],
+  ['zurich-airport', '60460336a4233b0e5c65e21a5113276d6e7716d199175a44d531fe0d5926dc4c'],
   ['boston-logan', '87847dd4cd5e29629bfccc7766921f3b11d63108fd6c8a322d31dac72f9b56a5'],
-  ['heathrow', '82630ca30ea045121ee8b03a1f4305ebcdd35b7621062edef7a4876116e3c64b'],
+  ['heathrow', '91b0a699b444b62d6c30cf6a619124d9f976542ecdb415c67c517b32b08732b6'],
 ] as const)('%s retains the reference archive bytes', ([id, sha256]) => {
   const archive = readFileSync(projectFile(id));
   expect(createHash('sha256').update(archive).digest('hex')).toBe(sha256);

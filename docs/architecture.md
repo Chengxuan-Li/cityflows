@@ -1980,7 +1980,15 @@ carry no persons and generate no road trips.
   centreline. A tow does not start while an arrival on final, or the next to appear on an end,
   would meet its route before that arrival's tail is off the runway, unless that arrival is
   already ordered to wait for the tow. Tows run at towbarless-tractor speeds (7 m/s, 6 m/s for
-  double-deckers).
+  double-deckers). An arrival leaving the runway whose claim would stop it short of its tail clear,
+  behind an ordered arrival standing on the same piece of the exit, finishes vacating to its safe
+  point inside the claim it already holds, the leader's rear margin still separating them
+  (TASK-383, ICAO Doc 4444 7.10; `T383=0` turns it off).
+- **Tows and the way off** (TASK-382, ICAO Doc 4444 7.6 and 7.10, Doc 9476). A tow's route keeps
+  off the taxiways arrivals have left the runway by, up to their tail clear, with the
+  parked-aircraft route cost. A tow does not start while its way meets the way off of any arrival
+  ordered to land, queued or on approach, unless that arrival waits for the tow; it waits at its
+  stand and plans again on a later try. `T382=0` turns both off.
 - **Departure flow** (TASK-330), on a runway that crosses no other: a departure is granted its
   line-up behind a departure that has started its roll from the same end (its tail well clear of
   its line-up point, which is not behind the new line-up: TASK-346, never ahead of a roll), and
@@ -3963,6 +3971,16 @@ the city, and roads retain the strongest tone.
   crossing, still ends them).
   The node inspector lists the arms with a "Crossing" checkbox each (disabled, with the reason,
   where no stripe fits).
+- TASK-386 (TASK-215's M3 and M5): a trunk road end has no default crossing unless a mapped
+  crossing way leads its arm (within 12 m of the cut, as TASK-217's paint reads it); generated
+  walk links already left trunk arms out. Where the crossings of one arm step by more than
+  0.25 m along it (across an end's lanes or between its ends), the arm's crossings are redrawn as
+  one band square to the arm's axis (the mean outward direction of its ends), its near edge 0.25 m
+  beyond the farthest lane cut and 1 m beyond the farthest curb return along the axis, unless that
+  leaves an end fewer stripes; an arm centred on a mapped crossing node (TASK-265) or at a node
+  without an outline (TASK-348) keeps its placement. Each lane then has its own span (the stop
+  position, the walk link's line through `crossingCentres` and the street strips follow it).
+  TASK-215's doubled-crossing rule is not taken (owner, 2026-11-28).
 - TASK-257 (owner-approved field): a crossing walk link's optional `marking` is its paint as OSM
   maps it, read by the importer (`crossingMarking`) from the way's tags, else from its nearest
   crossing node along the way that has them (per link, so a way over a divided road can be

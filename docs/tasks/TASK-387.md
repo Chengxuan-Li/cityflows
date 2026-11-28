@@ -400,3 +400,59 @@ Freiburg cross-check, seed 1 is the showcase gate. Delay (s) / completed / gridl
 The result is recorded against the measured code and test revision `06b1ca63`. The raw runs,
 rebuild output and tier logs are in `D:/cityflows-wt/330-pilot/R/t387`. The branch was not pushed
 or merged to main.
+
+### Re-check on main (TASK-385, 386)
+
+Merged origin/main `66a4f0e1`, including TASK-382/383, and rebuilt all ten real bundles with
+`bench/bundled-cities.ts` and the import cache disabled. The six archive conflicts (Freiburg,
+Lübeck, York, London City, Heathrow and Zurich) were resolved by those builds. Munich,
+Sindelfingen, Philadelphia and pinned Boston are byte-identical to main. The three test
+conflicts were resolved with values from rerunning the combined Freiburg and airport pins.
+No OSM data, per-ID curation, gate floors or traffic baseline changed.
+
+Freiburg matches main at 59.22 s mean delay, 1,530 completed trips, zero gridlocks and
+state `2977102306` (0.00 s difference against the 5 s allowance). Its only canonical change
+from main is the lane turn at `n:766`. Munich matches main byte for byte as a bundle
+(SHA-256 `a4b1d669ac83…`), and the fresh canonical import hashes match at 0.15
+(`cebbe4e50c64…`) and full demand (`a8dd08a9fc4e…`). Both compiled inputs match
+(`76d43e10206b…`). Zurich still maps the right lane at `n:2365` to the right lane of the
+inner link.
+
+The three airport showcase mornings pass at seed 1, 0.15 demand, choice on, with zero
+gridlocks and no stalled heads. London City measured 162.22 s mean delay, 1,998 completions
+and an 827.0 s worst road visit. Heathrow measured 217.93 s, 4,036 and 674.4 s. Zurich
+measured 151.33 s, 4,187 and 384.8 s.
+
+Freiburg's actual timetable still matches main's existing pin `427b4cee`. TASK-385's new
+rail IDs changed departure offsets, and track reservations now delay some departures in
+both trees. The renumbering test checks that changing road IDs alone leaves the actual
+timetable unchanged, and that shifting the later rail IDs also preserves eight routes and
+two departures per route every 720 s at the same requested 360 s headway. The latter shift
+can change the actual gaps as departures wait for a free track. No timetable code changed.
+
+Pin values below are old main `66a4f0e1`, old branch `1c10db35` and the combined build.
+SHA-256 values are shown by prefix. Boston retains main's graph and startup pins, and all
+four flight-board pins are unchanged.
+
+| Pin | Old main | Old branch | Combined |
+| --- | --- | --- | --- |
+| Freiburg city.json | `a7371d1392cc` | `8b98f2d17ae6` | `8425ae84a767` |
+| Freiburg 10:00 state | `2977102306` | `3430388558` | `2977102306` |
+| Freiburg tram timetable | `427b4cee` | `773256d9` | `427b4cee` |
+| London City archive | `9822ff33c7d4` | `df327f24eb28` | `72af16503857` |
+| London City compiled graph | `0fb645d586d0` | `043adeae0a43` | `5f511b467a0f` |
+| London City loaded / 60 s state | `193940800 / 721176118` | `193940800 / 3171710865` | `193940800 / 3086884593` |
+| Zurich archive | `23f765ad47d4` | `496047556cff` | `60460336a423` |
+| Zurich compiled graph | `9d1c4c5feffe` | `e6d57501b34f` | `c95478ad9260` |
+| Zurich loaded / 60 s state | `3333416462 / 3010772661` | `214537548 / 304110201` | `2526024612 / 3670909037` |
+| Heathrow archive | `0e7f6e28989c` | `82630ca30ea0` | `91b0a699b444` |
+| Heathrow compiled graph | `a72a3d66e0f5` | `f90593de4c5d` | `56b0235292bb` |
+| Heathrow loaded / 60 s state | `573402987 / 2167168041` | `3553834081 / 3561608716` | `573402987 / 407978325` |
+| Boston compiled graph | `2d37c2c366d9` | `f791087703cd` | `2d37c2c366d9` |
+| Boston loaded / 60 s state | `3509028583 / 4266511212` | `3509028583 / 2439037447` | `3509028583 / 4266511212` |
+
+All requested tiers passed. `npm run check` passed 2,263 tests and built in 1.63 s. The
+airport pin test passed all four cases. `test:city` passed 298 tests with one skipped
+after the tram-test correction. `test:traffic:light` passed five with one expected fail,
+and `test:e2e:light` passed all 63 on port 5393. Logs and full hashes are in
+`D:/cityflows-wt/330-pilot/R/t387/recheck`.

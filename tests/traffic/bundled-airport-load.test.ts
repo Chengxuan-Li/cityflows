@@ -22,30 +22,32 @@ import { limit } from '../timeouts';
 // Zurich, and the flight boards stay as on main.
 // TASK-381 re-pins the first minute at all four airports after releasing queue reserves on
 // set-back unmarked exits. The compiled graphs, loaded states and boards are unchanged.
+// TASK-386 re-pins the four compiled graphs and startup states (M3 trunk ends without default
+// crossings, M5 straight bands); the flight boards are unchanged.
 // TASK-387 re-pins graphs and startup states changed by the parking turns and junction lane map.
 const pins = [
   {
     id: 'london-city-airport',
-    compiled: '043adeae0a43a82b714322d327fa89c848831584b45296f59b848f3c17c0025d',
-    state: [193940800, 3171710865],
+    compiled: '5f511b467a0f3ec9a7ad99ab345b98ec3c19961ce476f3a389a6752dabb692b3',
+    state: [193940800, 3086884593],
     board: 'b1c98cc15570f53d5c02f8cf2828b09879337d4d04325b68fcb4eebfe15f180c',
   },
   {
     id: 'zurich-airport',
-    compiled: 'e6d57501b34f577ebdef8f6249c51d2a35d213bbb85f16bab5c98ad796e518f7',
-    state: [214537548, 304110201],
+    compiled: 'c95478ad926035d8d4334c53da258207607a0b38eb1255969fb989ae47060e08',
+    state: [2526024612, 3670909037],
     board: 'f0b7bc5b71b5e04b1cad6b1849863054b40c4b809fc960a0d72f7b80f1204ffe',
   },
   {
     id: 'boston-logan',
-    compiled: 'f791087703cd23503dff7e8507dccdf81bd4aa7579098bf0d0bff58e4d0259c3',
-    state: [3509028583, 2439037447],
+    compiled: '2d37c2c366d96480a3c3538c90a38bde2fe924faf7a52d30c5fd6fccf98ad4fc',
+    state: [3509028583, 4266511212],
     board: 'fd7da6fa26993fa5da7501a6aab4159f8acf350f63799f2d24aeeb1644d461fb',
   },
   {
     id: 'heathrow',
-    compiled: 'f90593de4c5df2b5548e2620226da3a0f6e1fad667cb9be8fb0b7e30ae917932',
-    state: [3553834081, 3561608716],
+    compiled: '56b0235292bb43767750aa5231844c79888bfdf901ab1e799a077350db4da2fe',
+    state: [573402987, 407978325],
     board: '435dc959537475c17c6bf90a6934b8882ab64c0773940341c03a49d4c60e3e98',
   },
 ];
