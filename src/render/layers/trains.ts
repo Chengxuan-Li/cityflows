@@ -18,9 +18,11 @@ export function drawTrains(
   for (const g of layers.values()) g.clear();
   for (const train of trains)
     for (const car of train.cars) {
-      const track = rail.tracks[car.track]!;
-      const g = layers.get(track.layer)!;
-      if (hidden(track)) continue;
+      // Poses can outlive their city (the 2D view keeps its last ones while 3D is shown): a car
+      // whose track or grade this city lacks is skipped, not drawn.
+      const track = rail.tracks[car.track];
+      const g = track && layers.get(track.layer);
+      if (!track || !g || hidden(track)) continue;
       const c = Math.cos(car.heading),
         s = Math.sin(car.heading);
       const rectangle = (length: number, width: number) =>
@@ -45,8 +47,8 @@ export function pickTrain(
 ): Pick | null {
   for (const train of trains)
     for (const car of train.cars) {
-      const track = rail.tracks[car.track]!;
-      if (hidden(track) || track.layer < minimumGrade) continue;
+      const track = rail.tracks[car.track];
+      if (!track || hidden(track) || track.layer < minimumGrade) continue;
       const dx = point.x - car.x,
         dy = point.y - car.y,
         c = Math.cos(car.heading),

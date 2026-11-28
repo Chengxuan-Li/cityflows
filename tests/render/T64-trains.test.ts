@@ -8,7 +8,8 @@ import { cityGrades } from '../../src/render/grades';
 import { trainTimetable, trainsAt } from '../../src/network/trains';
 import { Trains3D } from '../../src/render3d/trains';
 import { cityHeights } from '../../src/render3d/heights';
-import { pickTrain } from '../../src/render/layers/trains';
+import { Graphics } from 'pixi.js';
+import { drawTrains, pickTrain } from '../../src/render/layers/trains';
 
 function fixture(tunnel = false) {
   const { city, node, road } = buildCity('Train grades', 1);
@@ -164,4 +165,30 @@ test('T76 controlled service clocks grow the 3D batches without dropping actors 
   layer.update([pose], false, null);
   expect(variant.far.count).toBe(pose.cars.length);
   expect(layer.pick(0).id).toBe(pose.id);
+});
+
+test('T64 2D trains skip poses left over from another city instead of throwing', () => {
+  // A city switch in 3D left the hidden 2D view with the last city's trains; a selection then
+  // redrew them on the new rail and threw every frame, freezing the 3D view.
+  const { rail } = fixture(),
+    table = trainTimetable(rail),
+    trains = trainsAt(rail, table, table.departures[0]!.timeS + 15),
+    car = trains[0]!.cars[0]!;
+  const ground = new Graphics(),
+    bridge = new Graphics(),
+    layers = new Map([
+      [0, ground],
+      [1, bridge],
+    ]);
+  drawTrains(layers, rail, trains, null);
+  expect(bridge.context.instructions.length).toBeGreaterThan(0);
+  // The same train on a track this city lacks, and on a grade it has no layer for.
+  const stale = [{ ...trains[0]!, cars: [{ ...car, track: rail.tracks.length + 5 }] }];
+  expect(() => drawTrains(layers, rail, stale, stale[0]!.id)).not.toThrow();
+  expect(bridge.context.instructions).toHaveLength(0);
+  expect(() => drawTrains(new Map([[0, ground]]), rail, trains, null)).not.toThrow();
+  expect(ground.context.instructions).toHaveLength(0);
+  expect(pickTrain(stale, car, 2, rail)).toBeNull();
+  ground.destroy();
+  bridge.destroy();
 });
