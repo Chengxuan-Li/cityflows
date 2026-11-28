@@ -18,7 +18,7 @@ import {
   type RoadPoint,
 } from './clip';
 import { importContext } from './context';
-import { addLots, restoreLotJunctions } from './lots';
+import { addLots, addLotTurnarounds, restoreLotJunctions } from './lots';
 import { addMappedLotPortals } from './lot-junctions';
 import { addNodeCrossings, importWalk } from './walk';
 import { importAirport } from './airport';
@@ -509,6 +509,7 @@ export function importOsm(xml: string, options: ImportOptions): ImportResult {
     parkingGraph,
   );
   addMappedLotPortals(city, data, diagnostics, portalGeometry ?? parkingGraph);
+  addLotTurnarounds(city, data, portalGeometry ?? parkingGraph);
   // TASK-239: crossing IDs follow the existing network imports.
   addNodeCrossings(city, data, positions, bounds);
   if (lots.entrances)

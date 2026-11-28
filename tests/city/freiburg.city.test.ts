@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { beforeAll, expect, test } from 'vitest';
 import { buildFreiburgProject, freiburgProject, openFreiburg } from '../../bench/freiburg';
 import { probeMorning } from '../../bench/import-probe';
-import { compile } from '../../src/network';
+import { compile, type CompiledCity } from '../../src/network';
 import { compileRail } from '../../src/network/rail';
 import { trainTimetable, trainsAt } from '../../src/network/trains';
 import { tramCensus, tramTimetable } from '../../src/network/trams';
@@ -32,6 +32,7 @@ const entries: Record<string, number[]> = {
 };
 
 let city: City;
+let compiled: CompiledCity;
 let project: Awaited<ReturnType<typeof openFreiburg>>;
 let morning: ReturnType<typeof probeMorning>;
 /** The most wait any single visit to one road added (TASK-154's drain criterion, generalised to
@@ -43,7 +44,7 @@ beforeAll(async () => {
   city = project.city;
   const result = compile(city);
   if (!result.ok) throw new Error(JSON.stringify(result.diagnostics.slice(0, 3)));
-  const { compiled } = result;
+  compiled = result.compiled;
   const visits = new Map<number, { road: number; waitS: number }>();
   let tick = 0;
   morning = probeMorning(city, compiled, 0.15, {
@@ -157,6 +158,17 @@ test('trams run the main lines through Bertoldsbrunnen, both ways', () => {
   expect(trainTimetable(rail).routes).toHaveLength(5);
 });
 
+test('TASK-387: the curb lane on Friedrichstraße reaches the slip road in lane order', () => {
+  const exits = (id: string) =>
+    compiled.lanes[compiled.index.lane.get(id)!]!.out.map(
+      (m) => compiled.lanes[compiled.movements[m]!.toLane]!.id,
+    );
+  // TASK-234 removed the crossover and slip-road diverge from the group. The right
+  // arrow now applies at the second seam, not at the crossover one seam earlier.
+  expect(exits('r:1148#4')).toEqual(['r:1149#4']);
+  expect(exits('r:1149#4')).toEqual(['r:2153#0']);
+});
+
 test(
   'the bundled project is the curated build of the committed extract',
   async () => {
@@ -253,7 +265,8 @@ test('Freiburg passes its own gate at the showcase demand', () => {
     // circulation, so three car parks on it (pk:2627, pk:2647, pk:2831) leave by their own streets.
     // TASK-372: the country field, with the same crossing rule.
     // TASK-385: rebuilt with tagged road widths and placement, with a centred B 31 ramp join.
-    'a7371d1392ccc79025f0cee18465c7bb3e7a3c5b991882f6d8892d03373f9de2',
+    // TASK-387: preserve lane indices into a straight inner link carrying several exit directions.
+    '8425ae84a767a6aa8fa09e65f4b5da1fbc7cdd244255115ed1d9d82a76fd2e00',
   );
   // TASK-204 re-pinned (group chains follow the route's planned movements; changes off the
   // planned lane prepare for a later turn).

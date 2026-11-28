@@ -131,15 +131,16 @@ test(
     if (!result.ok || !result.compiled.airside) throw new Error('Zurich must compile');
     const graph = result.compiled.airside;
     const fleet = createAircraftFleet(graph, 1);
-    const stand = 'st:21356';
+    const stand = graph.stands.find((s) => s.ref === 'I02' && s.kind === 'remote');
+    if (!stand) throw new Error('Zurich must have remote stand I02');
     const typeId = 'E190';
-    const parked = fleet.spawnParked({ typeId, stand });
+    const parked = fleet.spawnParked({ typeId, stand: stand.id });
     if (!parked.ok) throw new Error('The test aircraft must fit its stand');
     const events: TurnaroundEvent[] = [
       {
         kind: 'tow-planned',
         id: parked.id,
-        stand: graph.index.stand.get(stand)!,
+        stand: stand.idx,
         typeId,
         timeS: 300,
       },

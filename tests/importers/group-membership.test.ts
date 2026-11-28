@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { importOsm } from '../../src/importers/osm';
+import { addLaneTurns, type JunctionRoads } from '../../src/importers/osm/turns';
 import { compile } from '../../src/network';
-import type { City } from '../../src/schema';
+import { groupAngle } from '../../src/network/groups';
+import type { City, Road } from '../../src/schema';
 import { osm } from './junction-group-osm';
 
 // TASK-219 (TASK-216 D2): a junction group does not reach along a carriageway across a median
@@ -127,4 +129,82 @@ describe('TASK-219 junction-group membership', () => {
       westbound(city).some((r) => r.from === diverge.id && r.to === nodeAt(city, 0, -H).id),
     ).toBe(true);
   });
+});
+
+it('TASK-387: lanes into a straight inner link do not cross unmarked lanes', () => {
+  const road = (
+    n: number,
+    from: string,
+    to: string,
+    ax: number,
+    ay: number,
+    bx: number,
+    by: number,
+  ): Road => ({
+    id: `r:${n}`,
+    from,
+    to,
+    centerline: [
+      { x: ax, y: ay },
+      { x: bx, y: by },
+    ],
+    lanes: Array.from({ length: 5 }, () => ({ widthM: 3, allowed: ['car'] })),
+    speedLimitMps: 10,
+    roadClass: 'primary',
+    streetGroupId: null,
+    lateralOffsetM: 0,
+    name: null,
+    provenance: { source: 'osm', osmIds: [n], inferred: [] },
+  });
+  const approach = road(1, 'n:1', 'n:2', 0, 0, 40, 0);
+  const inner = road(2, 'n:2', 'n:3', 40, 0, 60, 0);
+  const left = road(3, 'n:3', 'n:4', 60, 0, 60, -40);
+  const right = road(4, 'n:3', 'n:5', 60, 0, 60, 40);
+  const incident: JunctionRoads = {
+    incoming: [
+      {
+        road: approach,
+        wayId: 1,
+        turnLanes: 'left|left|through|through|right',
+        cutStart: false,
+        cutEnd: false,
+        attributes: '',
+        layer: 0,
+      },
+    ],
+    outgoing: [
+      {
+        road: inner,
+        wayId: 2,
+        turnLanes: undefined,
+        cutStart: false,
+        cutEnd: false,
+        attributes: '',
+        layer: 0,
+      },
+    ],
+  };
+  const node: City['nodes'][string] = {
+    id: 'n:2',
+    pos: { x: 40, y: 0 },
+    layer: 0,
+    control: 'uncontrolled',
+    minorRoads: [],
+    turnRules: [],
+    signal: null,
+    provenance: { source: 'osm' },
+  };
+  addLaneTurns(node, incident, 'right', [], {
+    entry: () => true,
+    exitsVia: () => [left, right],
+    angle: groupAngle,
+  });
+  // The through arrows defer, but their two lanes still occupy space in the lane block.
+  expect(
+    node.turnRules.filter((rule) => rule.allowed).map((rule) => [rule.fromLane, rule.toLane]),
+  ).toEqual([
+    [0, 0],
+    [1, 1],
+    [4, 4],
+  ]);
 });

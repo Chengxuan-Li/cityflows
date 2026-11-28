@@ -2,6 +2,7 @@ import { cumulativeLengths, distance, headingAtDistance, sampleBezier } from '..
 import type { Vec2 } from '../geo/vec2';
 import { movementId, type DrivingSide, type Node, type TurnRule } from '../schema';
 import { defaultSlice, orderBranches, roadPair, type ContinuationPairs } from './continuity';
+import { lotTurnaroundPath } from './lot-turnaround';
 import type { CLane, CMovement, CNode, CRoad, Turn } from './types';
 
 function signedAngle(from: number, to: number): number {
@@ -111,7 +112,7 @@ export function generateMovements(
   const shareClass = (a: CLane, b: CLane) =>
     a.allowed.some((vehicle) => b.allowed.includes(vehicle));
 
-  const add = (a: CLane, b: CLane, turn: Turn, priority: number) => {
+  const add = (a: CLane, b: CLane, turn: Turn, priority: number, turnaround?: Vec2[]) => {
     const start = a.polyline.at(-1)!;
     const end = b.polyline[0]!;
     const startHeading =
@@ -127,8 +128,9 @@ export function generateMovements(
         Math.abs(signedAngle(startHeading, endHeading)) < Math.PI / 36);
     const control = distance(start, end) * 0.4;
     const along = continuing(turn) ? throughPath?.(a, b) : undefined;
-    const polyline = along
-      ? along
+    const path = turnaround ?? along;
+    const polyline = path
+      ? path
       : straight
         ? [start, end]
         : sampleBezier(
@@ -217,7 +219,10 @@ export function generateMovements(
           )
             continue;
           if (!shareClass(a, b)) continue;
-          add(a, b, turn, majorRank * 10 + turnRank(turn, side));
+          const turnaround = rule?.provenance.inferred?.includes('lotTurnaround');
+          const path = turnaround ? lotTurnaroundPath(a, b) : undefined;
+          if (turnaround && !path) continue;
+          add(a, b, turn, majorRank * 10 + turnRank(turn, side), path);
         }
       }
     }

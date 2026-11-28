@@ -1,8 +1,49 @@
 import { expect, test } from 'vitest';
 import { openBundled } from '../../bench/bundled-cities';
 import { compile } from '../../src/network';
-import { railTimetable } from '../../src/network/trams';
+import { compileRail } from '../../src/network/rail';
+import { buildTramTimetable, railTimetable } from '../../src/network/trams';
 import { builtVariant, trainVariantFor } from '../../src/render3d/train-variants';
+
+test('TASK-387: Freiburg keeps its tram service after an import shifts IDs by two', async () => {
+  const { city } = await openBundled('freiburg');
+  const before = buildTramTimetable(compileRail(city)!);
+  const shift = (id: string) => id.replace(/\d+$/, (number) => String(Number(number) + 2));
+  city.roads = Object.fromEntries(
+    Object.values(city.roads).map((road) => [shift(road.id), { ...road, id: shift(road.id) }]),
+  );
+  expect(buildTramTimetable(compileRail(city)!).hash).toBe(before.hash);
+  // Two extra roads also shift the later rail node IDs that choose departure offsets.
+  city.rail!.nodes = Object.fromEntries(
+    Object.values(city.rail!.nodes).map((node) => [
+      shift(node.id),
+      { ...node, id: shift(node.id) },
+    ]),
+  );
+  for (const track of Object.values(city.rail!.tracks)) {
+    track.from = shift(track.from);
+    track.to = shift(track.to);
+  }
+  const after = buildTramTimetable(compileRail(city)!);
+  const service = (table: typeof before) =>
+    table.routes.map(({ sections }, route) => {
+      // Track reservations can delay a departure when its offset changes. Compare the
+      // number of departures and their requested cadence, not those conflict delays.
+      const times = table.departures.filter((d) => d.route === route).map((d) => d.requestedS);
+      return {
+        sections,
+        headways: times.map((time, i) => (times[i + 1] ?? times[0]! + table.periodS) - time),
+      };
+    });
+  expect(before.routes).toHaveLength(8);
+  expect(before.periodS).toBe(720);
+  expect(after.periodS).toBe(before.periodS);
+  expect(after.departures.map((d) => d.requestedS)).not.toEqual(
+    before.departures.map((d) => d.requestedS),
+  );
+  expect(service(before).every(({ headways }) => headways.join(',') === '360,360')).toBe(true);
+  expect(service(after)).toEqual(service(before));
+});
 
 // TASK-332: the variant each bundled city's routes are drawn with. London City's Elizabeth Line
 // runs as `mainline` (it calls nowhere in the extract). TASK-333 draws both stopping and through
