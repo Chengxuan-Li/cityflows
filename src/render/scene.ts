@@ -833,6 +833,9 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
       // The map's edge: its nodes' extent (aircraft beyond it are not drawn in 2D).
       mapBounds = compiled.nodes.length ? boxOf(compiled.nodes.map((n) => n.pos)) : null;
       aircraftPoses = [];
+      // Drop the last city's trains: while 3D is shown this view gets no snapshots, and a selection
+      // would redraw them on this city's rail.
+      trainPoses = [];
       jetBridges =
         compiled.airside && source?.airport
           ? new JetBridgeStates(
