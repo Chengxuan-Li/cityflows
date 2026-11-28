@@ -1,6 +1,7 @@
 import { expect, test } from 'vitest';
 import { importOsm } from '../../src/importers/osm';
 import { compile } from '../../src/network';
+import { osm } from './junction-group-osm';
 
 test('joins equal short sections at a degree-two way boundary', () => {
   const result = importOsm(
@@ -109,6 +110,78 @@ test('through arrows align within their lane group after dedicated left-turn lan
     [2, 0, false],
     [3, 1, false],
   ]);
+});
+
+test.each<{
+  name: string;
+  approach: Record<string, string>;
+  left: Record<string, string>;
+  right: Record<string, string>;
+  leftY: number;
+  rightY: number;
+}>([
+  {
+    name: 'a named link is the through branch beside a shallow right turn',
+    approach: { highway: 'secondary', name: 'Main', 'turn:lanes': 'through|slight_right' },
+    left: { highway: 'secondary_link', name: 'Main' },
+    right: { highway: 'secondary', name: 'Side' },
+    leftY: -20,
+    rightY: 40,
+  },
+  {
+    name: 'a shallow fork with both branches bending right keeps its left and right lanes',
+    approach: { highway: 'motorway_link', 'turn:lanes': 'left|right' },
+    left: { highway: 'motorway_link' },
+    right: { highway: 'motorway_link' },
+    leftY: 3,
+    rightY: 26,
+  },
+])('TASK-388: $name', ({ approach, left, right, leftY, rightY }) => {
+  const tags = { oneway: 'yes' };
+  const imported = importOsm(
+    osm([
+      {
+        id: 1,
+        tags: { ...tags, lanes: '2', ...approach },
+        points: [
+          [-80, 0],
+          [0, 0],
+        ],
+      },
+      {
+        id: 2,
+        tags: { ...tags, lanes: '1', ...right },
+        points: [
+          [0, 0],
+          [80, rightY],
+        ],
+      },
+      {
+        id: 3,
+        tags: { ...tags, lanes: '1', ...left },
+        points: [
+          [0, 0],
+          [80, leftY],
+        ],
+      },
+    ]),
+    { importerVersion: 'test' },
+  );
+  if (!imported.ok) throw new Error(JSON.stringify(imported.diagnostics));
+  const result = compile(imported.city);
+  if (!result.ok) throw new Error(JSON.stringify(result.diagnostics));
+  const { compiled } = result;
+  const incoming = compiled.roads.find(
+    (road) => imported.city.roads[road.id]!.provenance.osmIds?.[0] === 1,
+  )!;
+  const exitWays = incoming.lanes.map((i) =>
+    compiled.lanes[i]!.out.map((j) => {
+      const { toLane } = compiled.movements[j]!;
+      const road = compiled.roads[compiled.lanes[toLane]!.road]!;
+      return imported.city.roads[road.id]!.provenance.osmIds?.[0];
+    }),
+  );
+  expect(exitWays).toEqual([[3], [2]]);
 });
 
 test('short-section consolidation retains mapped stop and yield controls at real junctions', () => {

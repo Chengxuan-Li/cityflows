@@ -36,9 +36,10 @@ test('the panel lists every bundled real place not held out of it, and each has 
 // TASK-386: London City, Zurich and Heathrow rebuilt (trunk crossings and straight bands move
 // street strips).
 // TASK-387: rebuild for geometry-checked parking-aisle turns and the inner-road lane map.
+// TASK-388: rebuild for the turn-arrow classification at shallow forks.
 test.for([
   ['london-city-airport', '72af16503857e2300409083457af3c736d35697f26bcd5d17cf5a355070df253'],
-  ['zurich-airport', '60460336a4233b0e5c65e21a5113276d6e7716d199175a44d531fe0d5926dc4c'],
+  ['zurich-airport', 'c33c23f481aa28b246ad3bc17c2236f44b90e3ce19ff88352ca14c5c868165c8'],
   ['boston-logan', '87847dd4cd5e29629bfccc7766921f3b11d63108fd6c8a322d31dac72f9b56a5'],
   ['heathrow', '91b0a699b444b62d6c30cf6a619124d9f976542ecdb415c67c517b32b08732b6'],
 ] as const)('%s retains the reference archive bytes', ([id, sha256]) => {

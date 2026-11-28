@@ -4562,8 +4562,12 @@ height ranges and fetch times; its tile cache lives in this worktree's `node_mod
    align within the through/unmarked lane group, excluding dedicated turn lanes from the
    receiving-lane index. Arrows are
    deferred at intermediate way boundaries; a same-name continuation bending less than 90
-   degrees counts as through. An arrow with no matching exit is recorded as `turnLanesDeferred`
-   instead of prohibiting every exit at an earlier junction. Relation bans still take priority.
+   degrees counts as through. At a shallow two-branch fork with through and turn arrows, a
+   same-name link keeps the through arrow when the other branch fits the turn arrow. A
+   two-lane ramp marked `left|right` that forks shallowly into two one-lane ramps matches
+   the arrows by the branches' left-to-right order even when both bend to the same side.
+   An arrow with no matching exit is recorded as `turnLanesDeferred` instead of prohibiting
+   every exit at an earlier junction. Relation bans still take priority.
    TASK-131: at a junction group's member, an entry's arrows are matched against the group's
    exits, reached along the inner roads (no member twice, no road-level ban), with the angle
    between the roads' chords over 20 m from the junction, as at the node the merge made; a

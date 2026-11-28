@@ -34,8 +34,8 @@ const pins = [
   },
   {
     id: 'zurich-airport',
-    compiled: 'c95478ad926035d8d4334c53da258207607a0b38eb1255969fb989ae47060e08',
-    state: [2526024612, 3670909037],
+    compiled: 'ebd404ab21cabc589cfd7b90dbad392fcfbedf7db4be01d11c01ccb2489f19f1',
+    state: [2526024612, 3432425581],
     board: 'f0b7bc5b71b5e04b1cad6b1849863054b40c4b809fc960a0d72f7b80f1204ffe',
   },
   {

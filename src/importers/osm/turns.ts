@@ -252,17 +252,49 @@ export function addLaneTurns(
     const directions = markings.map((lane) =>
       lane.map((value) => indication[value]).filter(Boolean),
     );
+    const shallowFork =
+      continuations.length > 1 && continuations.every((road) => shallow(from, road));
+    const turnSide = (road: Road) => (angleOf(from, road) < 0 ? 'left' : 'right');
+    const fork = shallowFork && exits.length === 2;
+    const [left, right] = fork ? exits.toSorted((a, b) => angleOf(from, a) - angleOf(from, b)) : [];
+    // Explicit left and right arrows on a two-lane ramp distinguish the two one-lane
+    // branches even when their tangents both bend to the same side of the approach.
+    const orderedSplit =
+      diverge &&
+      from.roadClass === 'ramp' &&
+      left?.roadClass === 'ramp' &&
+      right?.roadClass === 'ramp' &&
+      left.lanes.length === 1 &&
+      right.lanes.length === 1 &&
+      angleOf(from, left) < angleOf(from, right) &&
+      directions.length === 2 &&
+      directions[0]!.join() === 'left' &&
+      directions[1]!.join() === 'right' &&
+      !exits.some((road) => bans.has(`${from.id}>${road.id}`));
+    const namedLink =
+      fork && from.name && directions.some((lane) => lane.includes('through'))
+        ? exits.find(
+            (road) =>
+              road.name === from.name &&
+              road.roadClass === 'ramp' &&
+              exits.some(
+                (other) =>
+                  other.roadClass !== 'ramp' &&
+                  other.name !== from.name &&
+                  directions.some((lane) => lane.includes(turnSide(other))),
+              ),
+          )
+        : undefined;
     const direction = (to: Road) => {
       const basic = turnOf(from, to);
       if (basic === 'reverse') return basic;
+      if (orderedSplit) return to === left ? 'left' : 'right';
       // OSM splits a curved named street into staggered junctions; its continuation is
       // still the through arrow even when the short section crosses at an oblique angle.
       if (from.name && from.name === to.name && Math.abs(angleOf(from, to)) < Math.PI / 2)
         return 'through';
-      const shallowFork =
-        continuations.length > 1 && continuations.every((road) => shallow(from, road));
       if (shallowFork && directions.some((lane) => lane.includes('left') || lane.includes('right')))
-        return angleOf(from, to) < 0 ? 'left' : 'right';
+        return turnSide(to);
       return basic;
     };
     for (let i = 0; i < directions.length; i++) {
@@ -279,12 +311,13 @@ export function addLaneTurns(
     const kindOf = (to: Road) => {
       const basic = direction(to);
       const rampExit =
+        to !== namedLink &&
         basic === 'through' &&
         to.roadClass === 'ramp' &&
         from.roadClass !== 'ramp' &&
         exits.some((road) => road.roadClass !== 'ramp' && turnOf(from, road) === 'through');
       // A shallow exit is a diverge in the compiler but takes the driver's turn arrow.
-      return rampExit ? (angleOf(from, to) < 0 ? 'left' : 'right') : basic;
+      return rampExit ? turnSide(to) : basic;
     };
     for (const { road: to } of incident.outgoing) {
       // Lane rules have higher specificity in the compiler. A relation's ban must still win.
