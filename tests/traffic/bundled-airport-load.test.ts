@@ -22,17 +22,18 @@ import { limit } from '../timeouts';
 // Zurich, and the flight boards stay as on main.
 // TASK-381 re-pins the first minute at all four airports after releasing queue reserves on
 // set-back unmarked exits. The compiled graphs, loaded states and boards are unchanged.
+// TASK-387 re-pins graphs and startup states changed by the parking turns and junction lane map.
 const pins = [
   {
     id: 'london-city-airport',
-    compiled: 'b1e9997f9ca2904f7659e4eb9e2889b8eded2520697cedd0c580b32970bce898',
-    state: [193940800, 483806754],
+    compiled: '043adeae0a43a82b714322d327fa89c848831584b45296f59b848f3c17c0025d',
+    state: [193940800, 3171710865],
     board: 'b1c98cc15570f53d5c02f8cf2828b09879337d4d04325b68fcb4eebfe15f180c',
   },
   {
     id: 'zurich-airport',
-    compiled: '51e86d3f4058fa509762e0b914aa699f0b0a6b83d8e0ebf87d74323d73bdbcfe',
-    state: [1233058347, 2685203968],
+    compiled: 'e6d57501b34f577ebdef8f6249c51d2a35d213bbb85f16bab5c98ad796e518f7',
+    state: [214537548, 304110201],
     board: 'f0b7bc5b71b5e04b1cad6b1849863054b40c4b809fc960a0d72f7b80f1204ffe',
   },
   {
@@ -43,8 +44,8 @@ const pins = [
   },
   {
     id: 'heathrow',
-    compiled: '01d51ca2d060e66af89ab129ead04f8f8d2562df13b42d463c581ad45ba58329',
-    state: [3553834081, 2497667952],
+    compiled: 'f90593de4c5df2b5548e2620226da3a0f6e1fad667cb9be8fb0b7e30ae917932',
+    state: [3553834081, 3561608716],
     board: '435dc959537475c17c6bf90a6934b8882ab64c0773940341c03a49d4c60e3e98',
   },
 ];

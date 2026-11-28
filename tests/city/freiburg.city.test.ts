@@ -262,7 +262,8 @@ test('Freiburg passes its own gate at the showcase demand', () => {
     // TASK-351: rebuilt; the Schwabentorring's part, fed by a map entry and drained by an exit, is
     // circulation, so three car parks on it (pk:2627, pk:2647, pk:2831) leave by their own streets.
     // TASK-372: the country field, with the same crossing rule.
-    '2196f2e511b9b6a52ca101cfb63c8f95aade5de384f4696e371b20bc1db04ade',
+    // TASK-387: preserve lane indices into a straight inner link carrying several exit directions.
+    '8b98f2d17ae6e3d6cc7b7c4f461599daa4d1f51d356cff7c3f7ebf0edb6fe2db',
   );
   // TASK-204 re-pinned (group chains follow the route's planned movements; changes off the
   // planned lane prepare for a later turn).
