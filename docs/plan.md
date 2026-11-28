@@ -6542,6 +6542,28 @@ each merge (44095d5, 60f2cdc, be205a5, 263ab29, da7179c); the city job took 29.6
 
 ## Owner decisions log
 
+- 2026-11-28 (lead): report on the 9-hour autonomous run (about 01:55 to 11:00 EST). Everything the owner accepted
+  is on main (`a1943083`); CI green at `66a4f0e1` (the TASK-386 merge).
+  - **Merged (7 tasks).** TASK-384 (runway checker: a departure turning onto the runway behind one lined up counts as
+    a line-up; main references unchanged). TASK-381 V2 (crossing reserves: London City 385.7 to 209.7 s, Boston
+    gridlocks 54 to 39, Freiburg 61.0 to 59.6 s; Munich 0.15 actuated +7.86%, fixed −6.57%; Munich full demand fixed
+    +7.51% with 0.6% more trips, gridlocks 843 to 778, stalled heads 12 to 21, beyond what the owner saw when
+    accepting). TASK-385 (TASK-254: placement and tagged widths; the audit counts mapped medians apart, Sindelfingen
+    median 808 m²; B 31 bulge 0; Freiburg 60.6 s; Munich identical). TASK-382 with TASK-383 (`rs` and `T383=1` on:
+    Heathrow peaks 689 to 724, go-arounds 18 to 21; days 2,567 to 2,623, go-arounds 71 to 68; tail stops 0; other
+    airports identical). TASK-386 (TASK-215: M3 trunk ends, M5 straight bands, M7 at signals only; Munich within
+    3%, full demand +0.34% / −1.16%; Freiburg 59.2 s). TASK-387 (TASK-207 F1 U-turns at lot aisle ends, F2 lanes into
+    inner roads; Munich identical; Zurich showcase 112 to 151 s from queues downstream of a restored right turn at
+    `n:2365`, traced, passes).
+  - **Held items cleared.** TASK-254, 215, 207 and TASK-367's checker are on main; the TASK-367 rule stays parked.
+  - **Incident.** At about 09:10 the lead rebased a local merge commit before pushing; the rebase stopped on a fixture
+    conflict and the push sent two partial TASK-386 commits (`454db51c`, `493c8efd`) to main for about 5 minutes (CI
+    red on `493c8efd`). Repaired without a force push by merge `66a4f0e1`, whose tree equals the verified merge;
+    CI green there.
+  - **Follow-ups (not started).** Zurich's queues on Flughafenstrasse and the Tor 101 ramp behind the restored turn;
+    Munich full-demand stalled heads under V2 (12 to 21); M7 applies in UK and US themes too (render-only choice);
+    TASK-386's Sindelfingen walk crossings 349 to 347 untraced.
+
 - 2026-11-28 (owner): "Take all suggestions. - another 9 hrs of autonomous work budget granted" (about 01:55 to
   11:00 EST). TASK-254 merges once the audit counts a median the data place as a median and the B 31 on-ramp bulge
   is fixed (TASK-385); TASK-215 merges without the doubled-crossing rule, with M7 solid lines before signals
