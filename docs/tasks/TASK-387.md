@@ -32,3 +32,272 @@ bundled-city rebuilds and re-pins. Out of scope: OSM edits, per-id curation, gat
 - Traffic merge rule against main (Munich within 3%, full demand within 2% on the mean of seeds 1–5, Freiburg within
   5 s, drain, every showcase passes).
 - `npm run check`, `test:city`, `test:traffic:light`, `test:e2e:light`.
+
+## Result
+
+**Pass on the first measured candidate.**
+
+Measured against origin/main `23a76314`, which marks TASK-381 merged. The branch includes that
+merge. The original assignment base `9eaadc85` is not the traffic reference. No OSM data, per-ID
+curation, gate floors, or `bench/traffic-baseline.json` changed.
+
+**F1.** Infer a turn only at a mapped, uncontrolled one-in/one-out end of a two-way lot aisle
+shared by no other road, with one car lane each way and no portal or explicit control. Keep the
+existing no-turn behaviour for one-way aisles, turns blocked by the lot boundary, exclusions or
+existing bays, and ends with a mapped turn restriction. Use the two lane endpoints to build a
+forward, tangent semicircle or a three-arc bulb at a minimum radius of 3.5 m. Check the swept
+front-bumper body (4.5 × 1.8 m plus the sampling margin) inside the owning lot. The importer
+persists an inferred allow rule and the compiler supplies the ordinary U-turn movement, so it
+is available to lane routing and existing lot circulation without a separate parking sim path.
+If the lot is dropped, its inferred turn is dropped too. The body dimensions come from
+`src/sim/params.ts` and the front-bumper convention from Architecture §8, Parking manoeuvres.
+
+**F2.** Group exit directions still determine which arrows may enter an inner road. If multiple
+directions share a straight inner link with the same lane count, keep the lane index at entry
+instead of packing the marked lanes left over deferred/unmarked lanes. No new IDs are needed
+for the rule itself. TASK-207's old Freiburg case mapped `r:1148#4` to `r:1149#2`; the signal lane
+pass then suppressed the crossed movement. The synthetic test recreates that case. In the current
+archive the same error appears at `n:766`, where `r:1362#3` now enters `r:767#3` instead of
+`r:767#2`. TASK-234
+had already moved the two seams out of the Hauptbahnhof group, so the current bundled chain is
+`r:1148#4 → r:1149#4 → r:2153#0` before and after. A city test protects that chain. Before changing
+the lane mapping, the Freiburg tram test shifted roads and rail nodes by 2 to model allocation
+after two extra roads. The phase offsets changed, but the same eight routes ran twice per 720 s,
+each with a 360 s headway. No timetable code changed.
+
+### Bundled diagnostics
+
+Counts are `dead_end` / `parking_no_exit` / `lot_stalls_unreachable`. Boston was rebuilt through
+the builder’s pinned-archive path and remains held out of the showcase panel.
+
+| City | main | TASK-387 | F1 turns |
+| --- | --- | --- | --- |
+| Freiburg | 14 / 8 / 12 | 14 / 8 / 12 | 0 |
+| Munich | 28 / 3 / 8 | 28 / 3 / 8 | 0 |
+| Sindelfingen | 61 / 3 / 8 | 61 / 3 / 8 | 0 |
+| Philadelphia | 50 / 4 / 12 | 50 / 4 / 12 | 0 |
+| Lübeck | 107 / 8 / 10 | 106 / 8 / 10 | 1 |
+| York | 40 / 2 / 16 | 39 / 2 / 16 | 1 |
+| London City Airport | 28 / 2 / 18 | 27 / 2 / 18 | 1 |
+| Heathrow | 244 / 2 / 41 | 229 / 2 / 42 | 15 |
+| Zurich Airport | 112 / 15 / 36 | 110 / 9 / 36 | 3 |
+| Boston Logan | 57 / 5 / 20 | 57 / 5 / 20 | 0 |
+
+All 21 inferred movements compile. Their swept bodies stay inside retained owning lots and clear
+of generated bays. Heathrow has one newly reported lot, N 4 Staff Parking (`pk:11444`).
+Its capacity stays at 24 bays, and six now lack an entry or exit path.
+
+### Freiburg tram departures
+
+Numbers in seconds from the start of the timetable period. The IDs are unchanged in the rebuilt project.
+
+| Route | main | TASK-387 |
+| --- | --- | --- |
+| `tram:rn:12238>rn:12221` | 2 (99.00, 459.00) | 2 (99.00, 459.00) |
+| `tram:rn:12879>rn:12221` | 2 (205.83, 565.83) | 2 (205.83, 565.83) |
+| `tram:rn:12223>rn:12556` | 2 (320.00, 680.00) | 2 (320.00, 680.00) |
+| `tram:rn:12512>rn:12572` | 2 (201.00, 561.00) | 2 (201.00, 561.00) |
+| `tram:rn:12044>rn:12510` | 2 (201.00, 561.00) | 2 (201.00, 561.00) |
+| `tram:rn:12512>rn:12877` | 2 (241.00, 601.00) | 2 (241.00, 601.00) |
+| `tram:rn:12879>rn:12510` | 2 (313.00, 673.00) | 2 (313.00, 673.00) |
+| `tram:rn:12223>rn:12221` | 2 (151.00, 511.00) | 2 (151.00, 511.00) |
+
+The period stays at 720 s and the timetable hash stays `773256d9`.
+
+### Rebuilds and re-pins
+
+Ran the full `bench/bundled-cities.ts` builder. Six archives changed. Munich, Sindelfingen,
+Philadelphia and pinned Boston were byte-identical. The two TASK-164 lot-exit tests keep their
+original expectations.
+
+| City | `city.json` SHA-256 prefix before → after | Change |
+| --- | --- | --- |
+| Freiburg | `2196f2e5` → `8b98f2d1` | F2 at n:766. The 10:00 state hash stays `3430388558`. |
+| Heathrow | `7a6f50fd` → `b79cfc6e` | 15 F1 turns and one F2 lane assignment. |
+| London City Airport | `33e25c09` → `3a878621` | One F1 turn. |
+| Lübeck | `b5a917ca` → `7c419d7b` | One F1 turn. |
+| York | `dec72c7b` → `e092f255` | One F1 turn. F2 changes access at an inner link and three late road/portal allocations shift later IDs. |
+| Zurich Airport | `e912974f` → `2ef6e0d9` | Three F1 turns. F2 changes connected access and later allocations by 17 IDs, including one more place. |
+
+Re-pinned Freiburg's `city.json` assertion in `freiburg.city.test.ts`, and the archive,
+compiled graph and changed startup state assertions for the three airports. No flight-board
+hash changed. Zurich's remote tug test now selects the same mapped stand by its reference
+`I02` instead of its former generated ID `st:21356`. The rebuild moved it to `st:21373`
+without moving the stand itself. The route assertion and thresholds are unchanged.
+
+| Airport | Archive SHA-256 prefix before → after | Graph SHA-256 prefix before → after | Loaded state before → after | First minute before → after |
+| --- | --- | --- | --- | --- |
+| Heathrow | `7ef57ec8` → `82630ca3` | `01d51ca2` → `f90593de` | `3553834081` unchanged | `2497667952` → `3561608716` |
+| London City Airport | `2c0b4f9c` → `df327f24` | `b1e9997f` → `043adeae` | `193940800` unchanged | `483806754` → `3171710865` |
+| Zurich Airport | `95a573d6` → `49604755` | `51e86d3f` → `e6d57501` | `1233058347` → `214537548` | `2685203968` → `304110201` |
+
+### Test tiers
+
+| Command | Final lines |
+| --- | --- |
+| `npm run check` | 309 files passed, one skipped. 2,253 tests passed, two skipped. Vite built in 1.55 s. |
+| `npm run test:city` | 77 files passed. 294 tests passed, one skipped (1,511.54 s). |
+| `npm run test:traffic:light` | Two files passed. Five tests passed, one expected fail (227.00 s). |
+| `npm run test:e2e:light` | 63 passed (4.1 m), on port 5393. |
+| Airport startup and board pins | Four passed (60.02 s). |
+
+The first city tier had one stale selector for Zurich's stand I02. The focused test and the
+full city tier both passed after switching the selector to the stand's reference. No model
+variant or gate change was needed for the re-pin.
+
+### Traffic verification
+
+Main and the branch were run independently on all 48 Munich 0.15 combinations and all ten
+full-demand combinations. The imported city and compiled network fingerprints match. All
+paired runs match on state hash, delay, completions, and gridlocks. The 0.15 drain criterion
+holds on both trees for all 48 runs. The full-demand rows report gridlocks and stalled heads
+but are judged on their five-seed mean delay. The Freiburg seed-1 gate and both extra seeds
+have unchanged state hashes.
+
+All nine showcases pass. Zurich is the one sizeable trade-off, with 38.04 s more mean delay and
+82 fewer completions, with zero gridlocks and a worst single visit of 263 s. York improves its
+worst visit from 175 s to 96 s and completes four more trips.
+
+### Showcase mornings
+
+Seed 1, 0.15, choice on and bundled controls. Cells are mean delay (s) / completed / gridlocked / worst wait added on a single road visit (s) / gate.
+
+| City | main | TASK-387 |
+| --- | --- | --- |
+| Freiburg | 59.63 / 1528 / 0 / 140 / pass | 59.63 / 1528 / 0 / 140 / pass |
+| Munich | 97.60 / 2573 / 0 / 370 / pass | 97.60 / 2573 / 0 / 370 / pass |
+| Sindelfingen | 17.15 / 444 / 0 / 90 / pass | 17.15 / 444 / 0 / 90 / pass |
+| Philadelphia | 149.31 / 4695 / 0 / 375 / pass | 149.31 / 4695 / 0 / 375 / pass |
+| Lübeck | 125.47 / 2487 / 0 / 180 / pass | 125.47 / 2487 / 0 / 180 / pass |
+| York | 85.35 / 1799 / 0 / 175 / pass | 85.06 / 1803 / 0 / 96 / pass |
+| London City Airport | 209.72 / 1998 / 0 / 712 / pass | 209.72 / 1998 / 0 / 712 / pass |
+| Heathrow | 213.69 / 4048 / 0 / 861 / pass | 213.69 / 4048 / 0 / 861 / pass |
+| Zurich Airport | 112.16 / 4278 / 0 / 247 / pass | 150.20 / 4196 / 0 / 263 / pass |
+
+### Merge-rule summary
+
+| Configuration | main (s) | TASK-387 (s) | TASK-387 Δ | TASK-387 gate |
+| --- | --- | --- | --- | --- |
+| 0.15, actuated, choice off | 633.06 | 633.06 | +0.00% | pass |
+| 0.15, actuated, choice on | 88.22 | 88.22 | +0.00% | pass |
+| 0.15, fixed, choice off | 812.98 | 812.98 | +0.00% | pass |
+| 0.15, fixed, choice on | 125.35 | 125.35 | +0.00% | pass |
+| Full demand, actuated | 1849.54 | 1849.54 | +0.00% | pass |
+| Full demand, fixed | 1931.14 | 1931.14 | +0.00% | pass |
+| Freiburg showcase | 59.63 | 59.63 | +0.00 s | pass |
+
+Munich 0.15 cells below are delay (s) / completed / gridlocked / drain (1 pass, 0 fail).
+
+**Actuated, choice off.**
+
+| Seed | main | TASK-387 |
+| --- | --- | --- |
+| 1 | 590.15 / 5311 / 1 / 1 | 590.15 / 5311 / 1 / 1 |
+| 2 | 706.36 / 5311 / 0 / 1 | 706.36 / 5311 / 0 / 1 |
+| 3 | 652.56 / 5312 / 0 / 1 | 652.56 / 5312 / 0 / 1 |
+| 4 | 564.76 / 5313 / 0 / 1 | 564.76 / 5313 / 0 / 1 |
+| 5 | 634.76 / 5312 / 1 / 1 | 634.76 / 5312 / 1 / 1 |
+| 6 | 613.85 / 5312 / 1 / 1 | 613.85 / 5312 / 1 / 1 |
+| 7 | 684.94 / 5313 / 0 / 1 | 684.94 / 5313 / 0 / 1 |
+| 8 | 670.73 / 5312 / 0 / 1 | 670.73 / 5312 / 0 / 1 |
+| 9 | 668.00 / 5313 / 0 / 1 | 668.00 / 5313 / 0 / 1 |
+| 10 | 634.92 / 5312 / 0 / 1 | 634.92 / 5312 / 0 / 1 |
+| 11 | 586.36 / 5313 / 0 / 1 | 586.36 / 5313 / 0 / 1 |
+| 12 | 589.38 / 5313 / 0 / 1 | 589.38 / 5313 / 0 / 1 |
+
+- main: drain 12/12, max ring 0 s, max loop visit 355 s, inner over box or stalled heads 0.
+- TASK-387: drain 12/12, max ring 0 s, max loop visit 355 s, inner over box or stalled heads 0.
+
+**Actuated, choice on.**
+
+| Seed | main | TASK-387 |
+| --- | --- | --- |
+| 1 | 97.60 / 2573 / 0 / 1 | 97.60 / 2573 / 0 / 1 |
+| 2 | 77.74 / 2530 / 0 / 1 | 77.74 / 2530 / 0 / 1 |
+| 3 | 92.54 / 2550 / 0 / 1 | 92.54 / 2550 / 0 / 1 |
+| 4 | 78.96 / 2556 / 0 / 1 | 78.96 / 2556 / 0 / 1 |
+| 5 | 87.54 / 2544 / 0 / 1 | 87.54 / 2544 / 0 / 1 |
+| 6 | 83.97 / 2616 / 0 / 1 | 83.97 / 2616 / 0 / 1 |
+| 7 | 78.39 / 2558 / 0 / 1 | 78.39 / 2558 / 0 / 1 |
+| 8 | 96.64 / 2544 / 0 / 1 | 96.64 / 2544 / 0 / 1 |
+| 9 | 90.99 / 2486 / 0 / 1 | 90.99 / 2486 / 0 / 1 |
+| 10 | 93.15 / 2515 / 0 / 1 | 93.15 / 2515 / 0 / 1 |
+| 11 | 86.48 / 2601 / 0 / 1 | 86.48 / 2601 / 0 / 1 |
+| 12 | 94.61 / 2561 / 0 / 1 | 94.61 / 2561 / 0 / 1 |
+
+- main: drain 12/12, max ring 0 s, max loop visit 210 s, inner over box or stalled heads 0.
+- TASK-387: drain 12/12, max ring 0 s, max loop visit 210 s, inner over box or stalled heads 0.
+
+**Fixed, choice off.**
+
+| Seed | main | TASK-387 |
+| --- | --- | --- |
+| 1 | 674.60 / 5302 / 3 / 1 | 674.60 / 5302 / 3 / 1 |
+| 2 | 799.43 / 5309 / 2 / 1 | 799.43 / 5309 / 2 / 1 |
+| 3 | 747.13 / 5306 / 0 / 1 | 747.13 / 5306 / 0 / 1 |
+| 4 | 805.71 / 5313 / 0 / 1 | 805.71 / 5313 / 0 / 1 |
+| 5 | 800.04 / 5311 / 0 / 1 | 800.04 / 5311 / 0 / 1 |
+| 6 | 1012.06 / 5286 / 2 / 1 | 1012.06 / 5286 / 2 / 1 |
+| 7 | 843.12 / 5301 / 0 / 1 | 843.12 / 5301 / 0 / 1 |
+| 8 | 820.14 / 5300 / 1 / 1 | 820.14 / 5300 / 1 / 1 |
+| 9 | 789.32 / 5300 / 0 / 1 | 789.32 / 5300 / 0 / 1 |
+| 10 | 858.44 / 5296 / 0 / 1 | 858.44 / 5296 / 0 / 1 |
+| 11 | 829.34 / 5296 / 2 / 1 | 829.34 / 5296 / 2 / 1 |
+| 12 | 776.48 / 5306 / 0 / 1 | 776.48 / 5306 / 0 / 1 |
+
+- main: drain 12/12, max ring 0 s, max loop visit 271 s, inner over box or stalled heads 0.
+- TASK-387: drain 12/12, max ring 0 s, max loop visit 271 s, inner over box or stalled heads 0.
+
+**Fixed, choice on.**
+
+| Seed | main | TASK-387 |
+| --- | --- | --- |
+| 1 | 129.83 / 2545 / 0 / 1 | 129.83 / 2545 / 0 / 1 |
+| 2 | 115.87 / 2498 / 0 / 1 | 115.87 / 2498 / 0 / 1 |
+| 3 | 125.05 / 2530 / 0 / 1 | 125.05 / 2530 / 0 / 1 |
+| 4 | 119.83 / 2538 / 0 / 1 | 119.83 / 2538 / 0 / 1 |
+| 5 | 131.16 / 2535 / 0 / 1 | 131.16 / 2535 / 0 / 1 |
+| 6 | 129.06 / 2591 / 0 / 1 | 129.06 / 2591 / 0 / 1 |
+| 7 | 121.31 / 2522 / 0 / 1 | 121.31 / 2522 / 0 / 1 |
+| 8 | 131.18 / 2520 / 0 / 1 | 131.18 / 2520 / 0 / 1 |
+| 9 | 139.18 / 2469 / 0 / 1 | 139.18 / 2469 / 0 / 1 |
+| 10 | 121.24 / 2502 / 0 / 1 | 121.24 / 2502 / 0 / 1 |
+| 11 | 112.05 / 2580 / 0 / 1 | 112.05 / 2580 / 0 / 1 |
+| 12 | 128.44 / 2536 / 0 / 1 | 128.44 / 2536 / 0 / 1 |
+
+- main: drain 12/12, max ring 0 s, max loop visit 168 s, inner over box or stalled heads 0.
+- TASK-387: drain 12/12, max ring 0 s, max loop visit 168 s, inner over box or stalled heads 0.
+
+Munich full-demand cells below are delay (s) / completed / gridlocked / stalled heads.
+
+**Full demand, actuated, choice off.**
+
+| Seed | main | TASK-387 |
+| --- | --- | --- |
+| 1 | 1704.64 / 3544 / 150 / 3 | 1704.64 / 3544 / 150 / 3 |
+| 2 | 1943.15 / 3641 / 140 / 1 | 1943.15 / 3641 / 140 / 1 |
+| 3 | 1998.12 / 3358 / 176 / 1 | 1998.12 / 3358 / 176 / 1 |
+| 4 | 1761.59 / 3151 / 160 / 1 | 1761.59 / 3151 / 160 / 1 |
+| 5 | 1840.18 / 3834 / 172 / 0 | 1840.18 / 3834 / 172 / 0 |
+
+**Full demand, fixed, choice off.**
+
+| Seed | main | TASK-387 |
+| --- | --- | --- |
+| 1 | 1763.94 / 3265 / 166 / 5 | 1763.94 / 3265 / 166 / 5 |
+| 2 | 2021.09 / 3200 / 160 / 2 | 2021.09 / 3200 / 160 / 2 |
+| 3 | 1968.11 / 3147 / 164 / 3 | 1968.11 / 3147 / 164 / 3 |
+| 4 | 1896.21 / 3134 / 136 / 7 | 1896.21 / 3134 / 136 / 7 |
+| 5 | 2006.35 / 3468 / 152 / 4 | 2006.35 / 3468 / 152 / 4 |
+
+Freiburg cross-check, seed 1 is the showcase gate. Delay (s) / completed / gridlocked / stalled heads.
+
+| Seed | main | TASK-387 |
+| --- | --- | --- |
+| 1 | 59.63 / 1528 / 0 / 0 | 59.63 / 1528 / 0 / 0 |
+| 2 | 57.20 / 1504 / 0 / 0 | 57.20 / 1504 / 0 / 0 |
+| 3 | 61.60 / 1527 / 0 / 0 | 61.60 / 1527 / 0 / 0 |
+
+The result is recorded against the measured code and test revision `06b1ca63`. The raw runs,
+rebuild output and tier logs are in `D:/cityflows-wt/330-pilot/R/t387`. The branch was not pushed
+or merged to main.
