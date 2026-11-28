@@ -293,6 +293,15 @@ export function compileDroppingParking(city: City, diagnostics: Diagnostic[]) {
     });
     delete city.parking![id];
   }
+  // A dropped facility can leave its mapped roads in the graph. An inferred
+  // turnaround uses the lot's footprint, not a public right to turn on those roads.
+  const aisles = new Set(Object.values(city.parking!).flatMap((facility) => facility.aisles ?? []));
+  for (const node of Object.values(city.nodes))
+    node.turnRules = node.turnRules.filter(
+      (rule) =>
+        !rule.provenance.inferred?.includes('lotTurnaround') ||
+        (aisles.has(rule.from) && aisles.has(rule.to)),
+    );
   return compile(city);
 }
 
