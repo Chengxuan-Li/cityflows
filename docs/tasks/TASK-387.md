@@ -1,6 +1,6 @@
 # TASK-387 — Freiburg warnings F1 and F2: U-turns at dead-end lot aisles; lanes into a group's inner road
 
-Status: started 2026-11-28. Started by the lead in the 9 h autonomous run (owner 2026-11-28: "Take all suggestions"). Owner: Codex (gpt-6.2-sol, high). Base: main.
+Status: merged 2026-11-28 (`28c02c00`): F1 adds 21 U-turns where the swept design car fits at a mapped two-way aisle end (20 fewer dead-end warnings); F2 keeps lane indices into straight inner roads (`r:1148#4` correct; Zurich's mapped right turn at `n:2365` restored, 493 vehicles). Munich identical, Freiburg 59.2 s unchanged, tram departures unchanged; Zurich showcase 112 to 151 s (queues downstream of the restored turn, traced), still passing; Heathrow airside identical.
 
 ## Finding (TASK-207)
 
