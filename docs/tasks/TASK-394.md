@@ -1,7 +1,6 @@
 # TASK-394 — TASK-386 follow-ups: M7 solid lines by country; Sindelfingen crossing links 349 → 347
 
-Status: running 2026-11-29 (Codex, gpt-6.2-sol high). Base: main `65ea80e3`. Parked follow-ups in the owner's 9-hour
-run of 2026-11-29; the owner delegated defaults (lead's recommendation below).
+Status: merged 2026-11-29 (Codex): M7 by `City.country` (gb broken to the stop line: York 26, London City 17, Heathrow 58 solid approaches to 0; de, ch, us unchanged); Sindelfingen 349 to 347 traced to M5 at `n:32` arm 2, correct. Render-only; compiled graphs and state pins unchanged.
 
 ## Finding (TASK-386)
 
