@@ -58,6 +58,9 @@ import {
   transitionLanes,
   transitionAt,
 } from './road-paint';
+import type { CityGeometry } from './types';
+
+export type MarkingSource = CrossingSource & Pick<CityGeometry, 'country'>;
 
 const LINE_CLEAR_M = 0.5;
 /** TASK-215 (M2): an inner road's lanes carry lane lines from this length (the audit's 15 m). */
@@ -374,7 +377,7 @@ const transitionShapes: ShapeCache<MarkingShape[]> = new WeakMap();
 export function roadMarkingGeometry(
   city: CompiledCity,
   road: CRoad,
-  source?: CrossingSource,
+  source?: MarkingSource,
   markingTheme: MarkingTheme = defaultTheme,
 ) {
   city = paintedCity(city);
@@ -386,7 +389,7 @@ export function roadMarkingGeometry(
 function buildRoadMarkings(
   city: CompiledCity,
   road: CRoad,
-  source: CrossingSource | undefined,
+  source: MarkingSource | undefined,
   markingTheme: MarkingTheme,
 ) {
   city = transitionLanes(city);
@@ -484,7 +487,7 @@ function buildRoadMarkings(
           parallelOffset(along, lane.widthM / 2),
           !tapered,
           markingTheme.classes[road.roadClass].lane.dash!,
-          solidBeforeStop(city, road, lane),
+          solidBeforeStop(city, road, lane, source?.country),
         ),
         0.78,
         !tapered,
@@ -1123,7 +1126,7 @@ function splitAtRing(line: Vec2[], ring: Vec2[]) {
  * crossed), laid out as the FGSV's RMS-1 (Richtlinien für die Markierung von Straßen, Teil 1)
  * marks a Knotenpunktzufahrt's lane division: dashes (Zeichen 340) on the open road, solid in
  * the approach's sorting stretch. 30 m is the lead's default for urban roads; OSM tags no
- * marking length (the importer reads no `change:lanes`), so every road takes it, and the last
+ * marking length (the importer reads no `change:lanes`), so eligible roads take it, and the last
  * half of a line shorter than twice that. */
 const SOLID_M = 30;
 
@@ -1133,11 +1136,20 @@ const SOLID_M = 30;
  * position: `SOLID_M`, or half the stop position on a short road, and no farther back than the
  * end of a lane gain's taper on either side (the added lane is entered across a dashed line);
  * none beside a lane that ends in a taper (its cars merge across the line). TASK-386: only
- * where the stop line is a signal's; a stop sign's approach keeps its dashes.
+ * where the stop line is a signal's; a stop sign's approach keeps its dashes. TASK-394: GB
+ * keeps broken lane lines (TSRGD 2016, diagrams 1004 and 1005). Country is independent of
+ * the paint theme; US keeps solid lines (MUTCD 2009, section 3B.04) as do CH and unspecified
+ * or other countries by default.
  */
-function solidBeforeStop(city: CompiledCity, road: CRoad, lane: CLane): number {
+function solidBeforeStop(
+  city: CompiledCity,
+  road: CRoad,
+  lane: CLane,
+  country: CityGeometry['country'],
+): number {
   const neighbour = city.lanes[lane.right]!;
   if (
+    country === 'gb' ||
     lane.taperEndM ||
     neighbour.taperEndM ||
     city.nodes[road.to]!.signal === null ||
@@ -2747,10 +2759,11 @@ export function transitionMarkings(
   city: CompiledCity,
   road: CRoad,
   markingTheme: MarkingTheme = defaultTheme,
+  source?: Pick<CityGeometry, 'country'>,
 ): MarkingShape[] {
   city = paintedCity(city);
-  return shared(transitionShapes, city, undefined, markingTheme, road.idx, () =>
-    buildTransitionMarkings(city, road, markingTheme),
+  return shared(transitionShapes, city, source, markingTheme, road.idx, () =>
+    buildTransitionMarkings(city, road, markingTheme, source?.country),
   );
 }
 
@@ -2758,6 +2771,7 @@ function buildTransitionMarkings(
   city: CompiledCity,
   road: CRoad,
   markingTheme: MarkingTheme,
+  country: CityGeometry['country'],
 ): MarkingShape[] {
   city = transitionLanes(city);
   road = city.roads[road.idx]!;
@@ -2774,7 +2788,7 @@ function buildTransitionMarkings(
         divider,
         true,
         pattern,
-        solidBeforeStop(city, road, city.lanes[road.lanes[k]!]!),
+        solidBeforeStop(city, road, city.lanes[road.lanes[k]!]!, country),
       ).map((p) => lineShape(road, 'lane', p, 0.78, markingTheme)),
     );
   // TASK-241: a hatched taper only where a lane ends (with its merge arrow). A lane gain is lanes

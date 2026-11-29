@@ -203,7 +203,11 @@ export function buildMarkings(
     const profile = heights.roads[road.idx]!;
     target = terrain && profile.crossfall ? land : raised;
     add(
-      [...geometry.below, ...geometry.above, ...transitionMarkings(city, road, markingTheme)],
+      [
+        ...geometry.below,
+        ...geometry.above,
+        ...transitionMarkings(city, road, markingTheme, source),
+      ],
       // A line's 0.5 m pieces share their ends.
       once((p) => roadSurfaceAt(road, profile, p)),
       !terrain && profile.fromM === profile.toM && profile.fromM === profile.deckM,
