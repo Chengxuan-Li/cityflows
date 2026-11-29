@@ -1,6 +1,6 @@
 # TASK-397 — Mini-roundabouts: vehicles drive round the island, not across it
 
-Status: running 2026-11-29 (Claude subagent). Base: main `fa520999`. Follow-up of TASK-395 in the owner's 9-hour run
+Status: built 2026-11-29 (Claude subagent), branch `task/397-mini-paths`, not merged. Base: main `fa520999`. Follow-up of TASK-395 in the owner's 9-hour run
 of 2026-11-29 (roundabouts are the owner's priority); city work merges under the traffic merge rule.
 
 ## Finding (TASK-395)
@@ -34,3 +34,58 @@ signal programs, ring roundabouts.
   within 5 s, drain, every showcase passes); cities without minis identical; Heathrow peak and London City airside
   identical or not worse.
 - `npm run check`, `test:city`, `test:traffic:light`, `test:e2e:light`.
+
+## Result
+
+Built on branch `task/397-mini-paths` (Claude subagent, 2026-11-29). Passes the gates.
+
+- **Rule** (`network/movements.ts` `miniRoundaboutPaths`, architecture 5.2). At a mini-roundabout node
+  every movement passes the island on the circulating side (clockwise under left-hand traffic,
+  anticlockwise under right-hand; FGSV Merkblatt für die Anlage von Kreisverkehren, 2006; DMRB CD 116).
+  A path that already keeps 1 m off the island and sweeps round it in that sense stays: near-side
+  turns at the corner (left in the UK, right in Germany). Every other path, and every U-turn, leaves
+  its lane end on the lane's tangent, joins a circle round the island an eighth of a turn round
+  (half the sweep on a shorter one), follows it, and leaves it an eighth of a turn before its exit
+  lane, joining that lane on its tangent: through traffic swings round, the turn across the flow
+  goes three quarters round. Lane ends stay. One path for every class: trucks and buses follow it
+  too and may overrun the traversable island with their bodies (per-class paths would need more
+  than one polyline per movement, a contract change). The node's conflicts and zones are computed
+  again on the new paths, so give-way works on them; the sim rule is TASK-269's, unchanged.
+- **Circle** (`network/junctions.ts` `miniRoundaboutCircle`, the same under every marking theme, since
+  compile is display-independent: V114). TASK-395's island (the junction's carriageway circle less
+  4.5 m each side, or 35% of it, 8–22 m across), now ending 1.5 m short of the nearest lane end at
+  the node (Heathrow n:4104's 12.5 m island lay over lane ends 5 m from its centre); where no island
+  fits, TASK-269's disc. Cars circulate at `pathM`, midway across the carriageway round it, at least
+  1 m (half a car's width and 0.1 m) off it and 0.5 m inside the nearest lane end. The renderer draws
+  from the same function (`miniRoundaboutStyle`): the UK theme keeps its painted disc and arrows
+  (cars circle just outside the arrows), other themes the island; no shipped drawing changes (the cap
+  bites only at Heathrow, drawn under `uk`). The junction polygon keeps the straight paths' shape, so
+  the island it holds does not move.
+
+| city | minis (compiled) | paths moved | compiled graph |
+| --- | --- | --- | --- |
+| York | 2 (n:209 island-size, n:319 disc) | yes | differs |
+| London City | 3 (n:116, n:371, n:372) | yes | differs (re-pinned) |
+| Heathrow | 20 (landside) | yes | differs (re-pinned) |
+| Freiburg | 1 (n:347) | yes | differs (state re-pinned) |
+| Zurich | 0 (its one OSM mini is outside the build) | no | identical |
+| Munich (bundled and the traffic tier's bbox import), Sindelfingen, Philadelphia, Lübeck, Boston | 0 | no | identical |
+
+**Traffic merge rule.** Munich has no mini-roundabout: its compiled graphs (bundled archive and the
+bbox import the seed reports and full-demand runs use) are byte-identical to main's and no simulation
+code changed, so Munich's 48 light runs (seeds 1–12 × actuated/fixed × choice on/off) and the
+full-demand means (seeds 1–5) are identical by construction (0.00%; drain as on main). The same holds
+for the showcases of Munich, Sindelfingen, Philadelphia, Lübeck, Zurich and Boston. Measured where
+paths move, showcase morning (0.15, mode choice on, 07:00–10:00):
+
+| city | mean delay main → branch | completed | gridlocks | stalled | no route | parking fails / local arrivals | worst visit | showcase |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Freiburg (gate: within 5 s) | 59.22 → 60.26 s (+1.04 s) | 1,530 → 1,528 | 0 | 0 | 0 | 0 / 1,042 | 144.1 s r:904 (143.7) | pass |
+| York | 88.09 → 87.69 s | 1,807 → 1,806 | 0 | 0 | 0 | 25 / 1,545 | 141.9 s r:3109 (same) | pass |
+| London City | 238.33 → 238.35 s | 1,936 → 1,936 | 0 | 0 | 0 | 0 / 1,340 | 643.5 s r:1007 (same) | pass |
+| Heathrow (landside) | 130.94 → 131.27 s | 4,202 → 4,200 | 0 | 0 | 0 | 36 / 3,072 | 179.6 s r:9096 (164.1 r:5060) | pass |
+| York with n:21 made a mini (TASK-395's check) | 88.06 → 89.57 s | 1,808 → 1,806 | 0 | 0 | 0 | | | |
+
+**Airside** (`bench/airside-delay.ts`, seed 1, `--checks`): Heathrow 06:00–08:00 155 completed / 4
+go-arounds / 0 overlaps / 0 real runway conflicts on both; London City 150 / 0 / 0 / 0 on both; the
+whole reports are identical to main's apart from wall time.
