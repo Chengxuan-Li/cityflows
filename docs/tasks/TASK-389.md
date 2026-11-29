@@ -1,6 +1,6 @@
 # TASK-389 — Roundabout tool: add, edit and remove, on the grid first, then real cities
 
-Status: Phases 1 and 2 merged 2026-11-29 (grid editing; imported rings recognised by shape, adopted on first edit, refusals with messages, island masking; bundled cities identical); Phase 3 running (Claude subagent).
+Status: done 2026-11-29, all three phases merged: grid editing (handles, ring lanes, arm lanes and crossings, removal priority rule, two-lane lane choice); imported rings recognised by shape and adopted on first edit, refusals with messages, island masking; adding at real junctions with a live limit and auto-fit, short arms absorbed, compact one-lane rings from 13 m (14 of 641 tried junctions fit, from 2). Bundled cities identical.
 
 ## Today
 
