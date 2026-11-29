@@ -4661,7 +4661,8 @@ height ranges and fetch times; its tile cache lives in this worktree's `node_mod
    movement-connected component, inset at most 10 m from lane ends; this avoids snapping
    to isolated accesses or relying on an immediate lane change after spawning. In a polygon
    crop, inferred building demand also needs a car-permitted non-underground lane within the
-   same distance used for repairs to place entrances (1 km). The crop can remove a district's
+   same distance used for repairs to place entrances (1 km), and that lane cannot be on a motorway
+   or an OSM `motorway_link` ramp (TASK-392). The crop can remove a district's
    roads without removing its buildings, which remain display context rather than generating
    trips on another district's streets (TASK-391). Inferences, source ids and block aggregation
    are recorded in provenance.
