@@ -4,7 +4,7 @@ import {
   type RoundaboutTarget,
 } from '../../editor/commands/roundabout';
 import type { CompiledCity } from '../../network';
-import { crossingEnabled } from '../../network/crossings';
+import { crossingEnabled, crossingPlacement } from '../../network/crossings';
 import type { City, Command } from '../../schema';
 import { SegmentedControl } from '../controls';
 import { useAppStore } from '../store';
@@ -31,12 +31,16 @@ function armLabel(arm: RoundaboutArm) {
 const laneOptions = (max: number) =>
   Array.from({ length: max }, (_, i) => ({ value: String(i + 1), label: String(i + 1) }));
 
-/** Whether an arm draws a crossing at the ring: its override, else the default rule. */
+/** Whether an arm draws a crossing at the ring (its override, else the default rule), and
+ * whether one fits there. */
 function armCrossing(arm: RoundaboutArm, compiled: CompiledCity, city: City) {
-  if (arm.crossing !== null) return arm.crossing;
   const id = (arm.entry ?? arm.exit)!;
   const road = compiled.roads[compiled.index.road.get(id)!]!;
-  return crossingEnabled(compiled, road, arm.entry !== null, city);
+  const atEnd = arm.entry !== null;
+  return {
+    on: arm.crossing ?? crossingEnabled(compiled, road, atEnd, city),
+    fits: crossingPlacement(compiled, road, atEnd, city).stripes.length > 0,
+  };
 }
 
 /** TASK-389: a roundabout's radius, ring lanes and arms; each change is one undoable edit. An
@@ -99,6 +103,7 @@ export function RoundaboutInspector({
         {layout.arms.map((arm) => {
           const roadId = (arm.entry ?? arm.exit)!;
           const label = armLabel(arm);
+          const crossing = armCrossing(arm, compiled, city);
           const fast = [arm.entry, arm.exit].some((id) =>
             ['motorway', 'trunk', 'ramp'].includes(city.roads[id ?? '']?.roadClass ?? ''),
           );
@@ -134,9 +139,15 @@ export function RoundaboutInspector({
                   <input
                     type="checkbox"
                     aria-label={`Crossing, ${label}`}
-                    checked={armCrossing(arm, compiled, city)}
-                    disabled={busy || fast}
-                    title={fast ? 'No walk crossing on a motorway, trunk road or ramp' : undefined}
+                    checked={crossing.on && crossing.fits}
+                    disabled={busy || fast || (!crossing.fits && crossing.on)}
+                    title={
+                      fast
+                        ? 'No walk crossing on a motorway, trunk road or ramp'
+                        : crossing.on && !crossing.fits
+                          ? 'No room for a crossing on this arm'
+                          : undefined
+                    }
                     onChange={(event) =>
                       edit({ arm: { roadId, crossing: event.currentTarget.checked } })
                     }
