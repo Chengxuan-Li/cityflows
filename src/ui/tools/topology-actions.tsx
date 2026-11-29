@@ -39,6 +39,8 @@ export function NodeTopologyActions() {
   if (!session || selection?.kind !== 'node') return null;
   const node = session.compiled.nodes[selection.node]!;
   const city = session.project.city;
+  // TASK-389: a roundabout's center has its own handles and inspector.
+  if (city.nodes[node.id]!.roundabout) return null;
   const roads = Object.values(city.roads);
   const first = roads.find((r) => r.to === node.id);
   const second = first && roads.find((r) => r.from === node.id && r.to !== first.from);

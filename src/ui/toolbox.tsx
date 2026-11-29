@@ -23,7 +23,7 @@ const allTools: { value: Tool; label: string; tooltip: string }[] = [
     value: 'roundabout',
     label: 'Roundabout',
     tooltip:
-      'Drag from a junction to size a roundabout · Click its center to remove · Escape cancels',
+      'Drag from a junction to size a roundabout · Drag its handles to move or resize it · Click its center to remove · Escape cancels',
   },
   {
     value: 'airside',

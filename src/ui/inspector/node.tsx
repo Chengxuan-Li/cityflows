@@ -18,6 +18,7 @@ import {
   type SignalProgram,
 } from '../../schema';
 import { useAppStore } from '../store';
+import { RoundaboutInspector } from './roundabout';
 import { SignalInspector } from './signal';
 
 type RoadPair = SignalProgram['phases'][number]['groups'][number];
@@ -103,6 +104,7 @@ export function NodeInspector({
 }) {
   const { commit } = useAppStore.getState();
   const city = useAppStore((state) => state.session!.project.city);
+  if (source.roundabout) return <RoundaboutInspector node={source} city={city} />;
   const nodeId = node.id;
   const incoming = compiled.roads.filter(({ to }) => to === node.idx);
   const outgoing = compiled.roads.filter(({ from }) => from === node.idx);
