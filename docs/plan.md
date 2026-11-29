@@ -6552,6 +6552,39 @@ each merge (44095d5, 60f2cdc, be205a5, 263ab29, da7179c); the city job took 29.6
 
 ## Owner decisions log
 
+- 2026-11-29 (lead): report on the 9-hour unsupervised run (about 03:20 to 12:30 EST; TASK-396, started inside the
+  budget, finished after it). Gates and merge rules unchanged: airside merges on gates, city work on the traffic merge rule and the audit
+  tolerance. Every merge passed the four light tiers; CI on main green through `3aa03ab6` (the TASK-397 merge).
+  - **Merged (8).** TASK-388 just before the run (Zurich queues: the importer keeps marked lanes at shallow forks; Zurich showcase
+    151.3 to 122.8 s; cities and airside identical).
+    TASK-389 in three phases (roundabout tool: add, edit and remove on the grid; imported rings recognised, adopted on
+    first edit; adding at real junctions with a live limit, auto-fit, absorbed short arms and compact one-lane rings
+    from 13 m: 14 of 641 junctions take a ring, from 2; cities identical). TASK-391 (Boston landside: inferred
+    commuters only within 1 km of a lane, terminals not floor area; 1,758.5 to 476.6 s, gridlocks 47 to 0; Boston
+    joins the New city panel; London City 162 to 238 s, Zurich 123 to 134 s, Heathrow 218 to 131 s, all pass).
+    TASK-392 (building entrances kept off motorways: Zurich 33 departures straight onto motorways to 0, 134.1 to
+    144.8 s, passes; London City unchanged, its rise is the terminal rule's real effect). TASK-394 (M7 solid lines
+    before signals by country, broken on gb maps; Sindelfingen 349 to 347 crossing links is M5 at `n:32`, correct).
+    TASK-395 (mini-roundabouts: add, remove, convert; a refused ring offers a mini; 641 junctions: 14 ring, 547 mini,
+    80 neither). TASK-397 (vehicles drive round the mini island, clockwise on left-hand maps; Freiburg 59.22 to
+    60.26 s, York, London City and Heathrow within 0.4 s; Munich and airside identical).
+  - **Done, diagnosis only.** TASK-390: Munich full-demand stalled heads under TASK-381 V2 all move, requeue or reach
+    the retry limit within 162 s; no rule fault, V2 unchanged.
+  - **Parked (2, branches kept, switches off).** TASK-393 (`5e21a185`: all seven `T376`/`T380` variants fail the
+    Heathrow peaks on current main, best 432 vs 435 completed). TASK-396 (`88ae7a9d`: `T366=h` and `T366=s` pass the
+    peaks, 439/197/8 and 435/194/10 vs 435/194/10, but fail the days, 2,301 and 2,283 vs 2,623 completed; `T366=p`,
+    `T366=a`, `T367=c`, `T369=1` fail the peaks).
+  - **For the owner.** Boston is in the New city panel (Zurich precedent; can come out). London City's landside delay
+    rose 162 to 238 s and Zurich's 123 to 145 s under the new demand rules; both pass. Not built in the roundabout
+    tool: merging two junctions into one ring, double minis, off-centre minis at T-junctions; trucks and buses follow
+    the car path round a mini. The Heathrow parked rules (366, 367, 369, 376, 380) have now all failed on current
+    main; the lead recommends retiring them unless a new Heathrow finding reopens them.
+
+- 2026-11-29 (owner): "use you defaults. you will have 9 hours, of unsupervised dev. if you finish early, continue
+  parked tasks. time budget is not hard constraint, no need to cut off ongoing work if time budget is up." The
+  roundabout tool (TASK-389) goes before the Munich follow-up, grid first, with screenshots forwarded as work lands;
+  the lead's defaults for its open questions are accepted.
+
 - 2026-11-28 (lead): report on the 9-hour autonomous run (about 01:55 to 11:00 EST). Everything the owner accepted
   is on main (`a1943083`); CI green at `66a4f0e1` (the TASK-386 merge).
   - **Merged (7 tasks).** TASK-384 (runway checker: a departure turning onto the runway behind one lined up counts as
