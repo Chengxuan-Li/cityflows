@@ -283,6 +283,8 @@ function buildRoundabout(
   city: City,
   center: Node,
   radius: number,
+  /** A rebuilt ring keeps the old ring's class, speed, access and name (TASK-389). */
+  like?: Road,
 ): { city: City; warnings: NonNullable<CommandPatch['warnings']> } {
   const incident = Object.values(city.roads).filter(
     (r) => r.from === center.id || r.to === center.id,
@@ -389,9 +391,10 @@ function buildRoundabout(
           centerline,
           lateralOffsetM: 0,
           lanes: [{ widthM: 3.5, allowed: ['car', 'van', 'truck', 'bus'] }],
-          roadClass: busiest.roadClass,
-          speedLimitMps: 30 / 3.6,
-          name: 'Roundabout',
+          roadClass: like?.roadClass ?? busiest.roadClass,
+          speedLimitMps: like?.speedLimitMps ?? 30 / 3.6,
+          name: like ? like.name : 'Roundabout',
+          ...(like?.access && { access: like.access }),
           streetGroupId: `roundabout:${center.id}:${i}`,
           provenance: { source: 'authored' },
         },
@@ -788,7 +791,8 @@ function edit(
         draft,
         editTopology(draft, { kind: 'moveNode', nodeId: center.id, pos: command.pos! }),
       );
-    const built = buildRoundabout(draft, draft.nodes[center.id]!, radius);
+    checkBuildings(draft, draft.nodes[center.id]!.pos, radius, ringLanes);
+    const built = buildRoundabout(draft, draft.nodes[center.id]!, radius, ring[0]);
     warnings.push(...built.warnings);
     draft = built.city;
     const rebuilt = draft.nodes[center.id]!;
@@ -812,6 +816,57 @@ function edit(
     throw new Error('This ring has more than two lanes somewhere; set 1 or 2 for all of it');
   draft = applyLayout(draft, draft.nodes[center.id]!, ringLanes, settings, warnings, rebuild);
   return { ...diffCity(original, draft), warnings };
+}
+
+/** TASK-389: a kerb beyond the ring's carriageway that a building may not reach into. */
+const KERB_M = 1.5;
+const compass = [
+  'east',
+  'south-east',
+  'south',
+  'south-west',
+  'west',
+  'north-west',
+  'north',
+  'north-east',
+];
+
+/**
+ * TASK-389 (phase 2): refuses a built or rebuilt ring whose carriageway and kerb would reach into
+ * a building footprint (the city's context buildings), naming where it stands from the centre.
+ */
+function checkBuildings(city: City, center: Vec2, radius: number, lanes: number) {
+  const inner = radius - (lanes * 3.5) / 2,
+    outer = radius + (lanes * 3.5) / 2 + KERB_M;
+  for (const feature of city.context?.features ?? []) {
+    if (feature.kind !== 'area' || feature.class !== 'building') continue;
+    const ring = feature.rings[0]!;
+    let near = Infinity,
+      far = 0,
+      nearest = ring[0]!;
+    for (const [i, p] of ring.entries()) {
+      const q = ring[(i + 1) % ring.length]!;
+      const { pos: point, distance: d } = nearestPointOnLine(center, [p, q]);
+      if (d < near) [near, nearest] = [d, point];
+      far = Math.max(far, distance(p, center));
+    }
+    let inside = false;
+    for (const [i, p] of ring.entries()) {
+      const q = ring[(i + 1) % ring.length]!;
+      if (
+        p.y > center.y !== q.y > center.y &&
+        center.x < ((q.x - p.x) * (center.y - p.y)) / (q.y - p.y) + p.x
+      )
+        inside = !inside;
+    }
+    if ((inside ? 0 : near) < outer && far > inner) {
+      const bearing = Math.atan2(nearest.y - center.y, nearest.x - center.x);
+      const side = compass[(Math.round(bearing / (Math.PI / 4)) + 8) % 8];
+      throw new Error(
+        `A ${Math.round(radius)} m ring would run into a building ${Math.round(inside ? 0 : near)} m ${side} of its centre`,
+      );
+    }
+  }
 }
 
 function checkRadius(radius: number) {
@@ -857,6 +912,7 @@ export function editRoundabout(
   const center = requireEntity(city.nodes, command.nodeId);
   if (center.roundabout) throw new Error('This junction is already a roundabout');
   checkRadius(command.radiusM);
+  checkBuildings(city, center.pos, command.radiusM, 1);
   const { city: built, warnings } = buildRoundabout(city, center, command.radiusM);
   const rebuilt = built.nodes[center.id]!;
   const settings = armsOf(built, ringOf(built, rebuilt)).map((arm) => ({

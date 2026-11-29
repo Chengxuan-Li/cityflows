@@ -77,9 +77,12 @@ export function RoundaboutInspector({
   return (
     <>
       <h2>{title}</h2>
-      {'ringRoadId' in target && (
-        <p className="muted">Imported ring: the first edit makes it an editable roundabout.</p>
-      )}
+      {'ringRoadId' in target &&
+        !Object.values(city.nodes).some((node) =>
+          node.roundabout?.ringRoads.includes(target.ringRoadId),
+        ) && (
+          <p className="muted">Imported ring: the first edit makes it an editable roundabout.</p>
+        )}
       <div className="edit-fields">
         <NumberField
           label="Radius (m)"

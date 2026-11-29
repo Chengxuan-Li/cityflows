@@ -13,6 +13,7 @@ import type { placeTrees } from './vegetation';
 import { placeDetails, type placeStreet } from './street';
 import { drawStreet } from './layers/street';
 import { drawContext } from './layers/context';
+import { maskRoundaboutIslands } from './islands';
 import { airsideAreas } from './airside-geometry';
 import { airsideMarkings } from './airside-markings';
 import { drawAirside, drawAirsidePaint } from './layers/airside';
@@ -882,9 +883,9 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
 
       if (tiles) map.addChild(tiles.container);
       const started = performance.now();
-      const features = (source?.context?.features ?? []).filter(
-        (f) => !compiled.rail || (f.class !== 'rail' && f.class !== 'tram'),
-      );
+      const features = (
+        source ? maskRoundaboutIslands(source.context?.features ?? [], source) : []
+      ).filter((f) => !compiled.rail || (f.class !== 'rail' && f.class !== 'tram'));
       // TASK-198: trees, street furniture, the walk network, stations, walk signals and junction
       // guide lines are drawn by `details` below: at the end of setCity, or after the landing
       // city's first frame and its walk graph (`deferDetails`).

@@ -84,7 +84,8 @@ test('select, edit and remove imported Sindelfingen roundabouts', async ({ page 
   expect(await stateHash(page)).toBe(shipped);
   expect((await city(page)).nodes[`n:${nextId}`]).toBeUndefined();
 
-  // The first edit adopts it: two ring lanes, then a 25 m ring rebuilt on its arms.
+  // The first edit adopts it: two ring lanes. A 25 m ring would reach the building to the north
+  // east: refused with the reason.
   await inspector
     .getByRole('group', { name: 'Ring lanes' })
     .getByRole('button', { name: '2' })
@@ -95,10 +96,11 @@ test('select, edit and remove imported Sindelfingen roundabouts', async ({ page 
   await shot(page, info, '17-sindelfingen-r191-two-lanes', rings.r191);
   await page.getByLabel('Radius (m)').fill('25');
   await page.getByLabel('Radius (m)').blur();
-  await expect
-    .poll(async () => (await city(page)).nodes[`n:${nextId}`]?.roundabout?.radiusM)
-    .toBe(25);
-  await shot(page, info, '18-sindelfingen-r191-radius-25', rings.r191);
+  await expect(page.getByRole('alert')).toHaveText(
+    'A 25 m ring would run into a building 23 m north-east of its centre',
+  );
+  await page.screenshot({ path: info.outputPath('18-refused-building.png') });
+  expect((await city(page)).nodes[`n:${nextId}`]!.roundabout!.radiusM).toBe(11.6);
 
   // A ring too small for two lanes says why and stays as it is.
   await frame(page, rings.r212);
