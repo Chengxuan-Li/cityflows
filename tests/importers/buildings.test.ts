@@ -98,13 +98,24 @@ test('a mapped terminal or hangar is not a home even when its building type is u
 });
 
 test.each([
-  ['only a distant street is retained', ''],
-  ['the nearby road is closed to cars', '<tag k="access" v="no"/>'],
-  ['the nearby road is in a tunnel', '<tag k="tunnel" v="yes"/><tag k="layer" v="-1"/>'],
-])('a polygon crop does not relocate an isolated district’s demand when %s', (_, tag) => {
+  ['only a distant street is retained', '', false],
+  [
+    'the nearby road is closed to cars',
+    '<tag k="highway" v="service"/><tag k="access" v="no"/>',
+    false,
+  ],
+  [
+    'the nearby road is in a tunnel',
+    '<tag k="highway" v="service"/><tag k="tunnel" v="yes"/><tag k="layer" v="-1"/>',
+    false,
+  ],
+  ['the nearby road is a motorway', '<tag k="highway" v="motorway"/>', false],
+  ['the nearby road is a motorway link', '<tag k="highway" v="motorway_link"/>', false],
+  ['the nearby road is an ordinary street link', '<tag k="highway" v="primary_link"/>', true],
+])('a polygon crop infers demand only near an eligible lane when %s', (_, tag, eligible) => {
   const nearby = tag
     ? `<node id="5" lat="0.01815" lon="0.001"/>
-        <way id="12"><nd ref="2"/><nd ref="5"/><tag k="highway" v="service"/>${tag}</way>`
+        <way id="12"><nd ref="2"/><nd ref="5"/>${tag}</way>`
     : '';
   const places = load(
     `<node id="3" lat="0.018" lon="0.0001"/><node id="4" lat="0.018" lon="0.0009"/>
@@ -119,5 +130,7 @@ test.each([
       [-0.002, 0.02],
     ],
   );
-  expect(places.filter((p) => p.population).map((p) => p.provenance.osmIds)).toEqual([[20]]);
+  expect(places.filter((p) => p.population).map((p) => p.provenance.osmIds)).toEqual(
+    eligible ? [[20], [30]] : [[20]],
+  );
 });
