@@ -26,6 +26,7 @@ import { limit } from '../timeouts';
 // crossings, M5 straight bands); the flight boards are unchanged.
 // TASK-387 re-pins graphs and startup states changed by the parking turns and junction lane map.
 // TASK-391 re-pins graphs and road startup states for corrected building demand. Boards match.
+// TASK-392 re-pins Zurich's graph and startup states after moving its motorway entrances.
 const pins = [
   {
     id: 'london-city-airport',
@@ -35,8 +36,8 @@ const pins = [
   },
   {
     id: 'zurich-airport',
-    compiled: 'bda578cee2832e6f08c56bf3432cfe467e4dbc4cdfb053c4fb1a25bf44c25459',
-    state: [4178635775, 409371444],
+    compiled: 'babb8823e0764292bc28edb0948a4c954ceb8ace2492b1d082b9e9a66644c265',
+    state: [918510396, 3591047585],
     board: 'f0b7bc5b71b5e04b1cad6b1849863054b40c4b809fc960a0d72f7b80f1204ffe',
   },
   {

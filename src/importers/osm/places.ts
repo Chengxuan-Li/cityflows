@@ -402,15 +402,27 @@ export function polygonCenter(ring: Vec2[]): Vec2 | undefined {
   if (area !== 0) return { x: origin.x + x / (3 * area), y: origin.y + y / (3 * area) };
 }
 
-function layoutSnap(city: City, compiled: CompiledCity, parking: boolean, localDemand = false) {
+function layoutSnap(
+  city: City,
+  compiled: CompiledCity,
+  parking: boolean,
+  motorwayLinks?: ReadonlySet<number>,
+) {
   const { core } = networkAccess(compiled, 'none');
   const segments = compiled.lanes
     .filter((lane) => {
       if ((!parking && !core.has(lane.idx)) || !lane.allowed.includes('car')) return false;
       const road = city.roads[compiled.roads[lane.road]!.id]!;
       const access = road.access?.car ?? road.access?.all ?? 'yes';
-      if (localDemand && (road.layer ?? 0) < 0) return false;
-      return !(parking || localDemand) || (access !== 'no' && access !== 'delivery');
+      // The ramp class also includes ordinary street links. Check the original OSM way.
+      if (
+        motorwayLinks &&
+        ((road.layer ?? 0) < 0 ||
+          road.roadClass === 'motorway' ||
+          road.provenance.osmIds?.some((id) => motorwayLinks.has(id)))
+      )
+        return false;
+      return !(parking || motorwayLinks) || (access !== 'no' && access !== 'delivery');
     })
     .flatMap((lane) =>
       lane.polyline.slice(1).map((b, i) => ({ lane, a: lane.polyline[i]!, b, i })),
@@ -460,13 +472,19 @@ export function layoutConnector(city: City, compiled: CompiledCity, parking = fa
   });
 }
 
-export function buildingConnector(city: City, compiled: CompiledCity, polygon: boolean) {
-  const snap = layoutSnap(city, compiled, false, polygon);
+export function buildingConnector(
+  city: City,
+  compiled: CompiledCity,
+  motorwayLinks: ReadonlySet<number> | undefined,
+) {
+  const snap = layoutSnap(city, compiled, false, motorwayLinks);
   return (point: Vec2) => {
     const hit = snap(point);
     // A polygon can cut a whole district off its streets. Apply the same access distance
     // limit as a repaired entrance, instead of assigning its commuters to another district.
-    return !polygon || (hit && hit.distanceM <= CAR_EXIT_MOVE_LIMIT_M) ? hit?.connector : undefined;
+    return !motorwayLinks || (hit && hit.distanceM <= CAR_EXIT_MOVE_LIMIT_M)
+      ? hit?.connector
+      : undefined;
   };
 }
 

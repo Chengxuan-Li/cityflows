@@ -306,7 +306,10 @@ export function addBuildings(
     if (group) group.push(item);
     else groups.push([item]);
   }
-  const connector = buildingConnector(city, compiled, bounds.ring !== undefined);
+  const motorwayLinks = bounds.ring
+    ? new Set(data.way.filter(({ tag }) => tag.highway === 'motorway_link').map(({ id }) => id))
+    : undefined;
+  const connector = buildingConnector(city, compiled, motorwayLinks);
   for (const group of groups) {
     const first = group[0]!;
     const total = group.reduce((sum, item) => sum + item.count, 0);
