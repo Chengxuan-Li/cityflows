@@ -127,3 +127,59 @@ rather than a roundabout follow-up headway of 2.6–3.2 s.
 For Phase 2: imported rings have no centre node, so adoption must create one (and a record without
 `restore`, which removal now handles). A pre-existing renderer glitch (also on `main`): the
 central island's kerb shows one short gap on some rings.
+
+## Result (Phase 2)
+
+Built on the same branch after Phase 1 merged (`980a8516`).
+
+- **Recognition.** `importedRings` finds an OSM ring by shape (roads keep no tags): a closed cycle
+  of three or more one-way roads, each continuing into the next within 30 degrees, nodes between r
+  and 2r of their centroid, r at most 100 m. Sindelfingen: its seven `junction=roundabout` ways
+  make four rings (r:120, r:191, r:212, r:1068), all one-lane; York: one (the `service` ring
+  r:218/220/221); the grid: none.
+- **Adoption.** `editRoundabout` / `removeRoundabout` take `{ nodeId }` or `{ ringRoadId }`. The
+  first edit adopts the ring in the same undoable patch: a center node at the area centroid, joined
+  to no road, record `{ radiusM, ringRoads }` without `restore`. Selecting a ring road or showing
+  its handles reads the ring and changes nothing.
+- **Real-ring cases.**
+  - Oblique, unequal and one-way arms (entry-only or exit-only), and two-way streets meeting the
+    ring at one node: arms are paired by their far node and described per leg. An imported leg that
+    ends at a junction is the approach itself, so its lanes can shrink but not grow.
+  - Rings with two lanes already, or on part of the ring: ring lanes read as the most lanes on
+    the ring and stay as mapped through other edits; setting ring lanes sets 1 or 2 on all of it.
+  - Motorway, trunk or ramp arms: no crossing (refused, and the checkbox is disabled).
+  - Signalised entries: kept on lane edits; removal makes a generated signal program.
+  - Mapped crossings: a crossing toggle is the legs' override, as in the junction inspector; a
+    mapped crossing node nearer than the 6.5 m set-back keeps its mapped place, and its walk link
+    stays when the stripes are turned off.
+  - Sindelfingen has no ring with a signalised or motorway-ramp arm (all arms are residential or
+    service, controls yield or uncontrolled), so those two are covered by unit tests on a modified
+    copy, not by a screenshot.
+- **Refusals** (the edit is not applied, the message says why):
+  - two ring lanes under 10 m radius;
+  - a move or resize of a ring under 20 m;
+  - a rebuild without enough approach (names the road and length);
+  - any built ring whose carriageway and 1.5 m kerb would reach a building (names distance and
+    side);
+  - a crossing on a motorway, trunk or ramp arm.
+
+  On Sindelfingen every radius or centre edit is refused by one of these: r:191 by a building
+  23 m north-east, the others by short arms. Ring lanes, arm lanes, crossings and removal all
+  apply.
+- **Lead notes.**
+  - A rebuilt imported ring keeps its class, speed, access and name. The circle markers in the
+    first 25 m shot were access signs: r:191 is `access=private` and the rebuilt ring was not, so
+    every leg showed a sign. They were not diagnostics.
+  - The renderer cuts land-use and green areas away under an editable roundabout's ring and island
+    (`src/render/islands.ts`, 2D and 3D; shipped rings are not recorded, so they draw as before).
+- **Warnings.** On the real rings, "too short for setbacks" warnings are already on the shipped
+  arcs (r:193, r:216, r:218, r:120, r:1236): imported geometry, not an edit, so listed only. Two
+  ring lanes add `reference_eased` info notes (curves eased by under 0.1 m). The island kerb gap
+  does not show on the edited Sindelfingen rings.
+- **York mini-roundabouts** (n:209, n:319): nodes, not rings. The Roundabout tool refuses to build
+  over n:209 (a 20 m ring would run into a building 14 m north). Editing a painted mini stays out
+  of version 1.
+- **Tests.** `tests/editor/T12-imported-roundabouts.test.ts`, `src/render/islands.test.ts`, and
+  e2e `tests/e2e/roundabout-imported.spec.ts` (full suite, not light: it loads Sindelfingen).
+- **Screenshots.** 15–26 in `docs/findings/2026-11-29-roundabouts/` (19 and 20 replaced after the
+  lead's review: the building refusal, and r:191 with two lanes in 3D).

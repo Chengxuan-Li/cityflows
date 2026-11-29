@@ -182,3 +182,22 @@ test('T12 a rebuilt imported ring keeps its access, class and speed', async () =
       speedLimitMps: city.roads['r:191']!.speedLimitMps,
     });
 });
+
+test('T12 a ring with two lanes on part of it keeps them until its lanes are set', async () => {
+  const city = structuredClone(await sindelfingen);
+  const road = city.roads['r:193']!;
+  road.lanes = [road.lanes[0]!, { ...road.lanes[0]! }];
+  const editor = createEditor(city);
+  expect(roundaboutLayout(city, { ringRoadId: 'r:191' }).ringLanes).toBe(2);
+  const crossing = {
+    kind: 'editRoundabout',
+    ringRoadId: 'r:191',
+    arm: { roadId: 'r:503', crossing: false },
+  } as const;
+  expect(editor.apply(crossing).ok).toBe(true);
+  expect(editor.city.roads['r:191']!.lanes).toHaveLength(1);
+  expect(editor.city.roads['r:193']!.lanes).toHaveLength(2);
+  expect(editor.apply({ kind: 'editRoundabout', ringRoadId: 'r:191', ringLanes: 1 }).ok).toBe(true);
+  for (const id of ['r:191', 'r:193', 'r:195', 'r:196'])
+    expect(editor.city.roads[id]!.lanes).toHaveLength(1);
+});

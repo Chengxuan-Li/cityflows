@@ -15,7 +15,13 @@ import {
 } from '../../schema';
 import { applyPatch, diffCity } from '../patch';
 import { editRoad, withCrossings } from './road';
-import { editTopology, nearestPointOnLine, newRoadNode, relocateConnectors } from './topology';
+import {
+  editTopology,
+  nearestPointOnLine,
+  newRoadNode,
+  relocateConnectors,
+  splitWithoutConnectors,
+} from './topology';
 import { mapConnectors, requireEntity, type CommandPatch } from './types';
 
 function ringCentroid(ring: Road[], origin: Vec2): Vec2 {
@@ -310,20 +316,20 @@ function buildRoundabout(
   let draft = city;
   const warnings: NonNullable<CommandPatch['warnings']> = [];
   const split = new Set<string>();
+  const halves: Record<RoadId, RoadId[]> = {};
   for (const original of incident) {
     if (split.has(original.id)) continue;
     const road = draft.roads[original.id]!;
     const length = polylineLength(road.centerline);
-    const patch = editTopology(draft, {
-      kind: 'splitRoad',
-      roadId: road.id,
-      atM: road.to === center.id ? length - radius * 2 : radius * 2,
-    });
+    const { patch, replacements } = splitWithoutConnectors(
+      draft,
+      road,
+      road.to === center.id ? length - radius * 2 : radius * 2,
+    );
     for (const id of Object.keys(patch.set.roads ?? {})) split.add(id);
+    Object.assign(halves, replacements);
     draft = applyPatch(draft, patch);
-    warnings.push(...(patch.warnings ?? []));
   }
-  const splitCity = draft;
   draft = { ...draft, nodes: { ...draft.nodes }, roads: { ...draft.roads } };
   draft.nodes[center.id] = {
     ...center,
@@ -380,31 +386,30 @@ function buildRoundabout(
     });
     centerline[0] = draft.nodes[a.id]!.pos;
     centerline[count] = draft.nodes[b.id]!.pos;
-    draft = applyPatch(
-      draft,
-      editTopology(draft, {
-        kind: 'addRoad',
-        newNodes: [],
-        road: {
-          from: a.id,
-          to: b.id,
-          centerline,
-          lateralOffsetM: 0,
-          lanes: [{ widthM: 3.5, allowed: ['car', 'van', 'truck', 'bus'] }],
-          roadClass: like?.roadClass ?? busiest.roadClass,
-          speedLimitMps: like?.speedLimitMps ?? 30 / 3.6,
-          name: like ? like.name : 'Roundabout',
-          ...(like?.access && { access: like.access }),
-          streetGroupId: `roundabout:${center.id}:${i}`,
-          provenance: { source: 'authored' },
-        },
-      }),
-    );
+    // A ring road joins two new ring nodes and moves no connector: added directly, without the
+    // two compiles a topology edit spends relocating connectors (TASK-389).
+    const id = allocateId(draft, 'r');
+    draft.roads[id] = {
+      id,
+      from: a.id,
+      to: b.id,
+      centerline,
+      lateralOffsetM: 0,
+      lanes: [{ widthM: 3.5, allowed: ['car', 'van', 'truck', 'bus'] }],
+      roadClass: like?.roadClass ?? busiest.roadClass,
+      speedLimitMps: like?.speedLimitMps ?? 30 / 3.6,
+      name: like ? like.name : 'Roundabout',
+      ...(like?.access && { access: like.access }),
+      streetGroupId: `roundabout:${center.id}:${i}`,
+      provenance: { source: 'authored' },
+    };
   }
   const ringRoads = Object.values(draft.roads)
     .filter((r) => r.streetGroupId?.startsWith(`roundabout:${center.id}:`))
     .map((r) => r.id);
-  draft = applyPatch(splitCity, relocateConnectors(splitCity, diffCity(splitCity, draft)));
+  const placed = relocateConnectors(city, diffCity(city, draft), halves);
+  warnings.push(...(placed.warnings ?? []));
+  draft = applyPatch(city, placed);
   const { control, signal, minorRoads, turnRules } = center;
   draft.nodes[center.id] = {
     ...draft.nodes[center.id]!,
@@ -667,7 +672,7 @@ interface ArmSettings {
 function applyLayout(
   city: City,
   center: Node,
-  ringLanes: number,
+  ringLanes: number | null,
   settings: ArmSettings[],
   warnings: NonNullable<CommandPatch['warnings']>,
   rules = false,
@@ -685,7 +690,7 @@ function applyLayout(
   };
   const { ringRoads } = center.roundabout!;
   const ringLane = { widthM: 3.5, allowed: draft.roads[ringRoads[0]!]!.lanes[0]!.allowed };
-  for (const id of ringRoads) setLanes(id, ringLanes, ringLane);
+  if (ringLanes !== null) for (const id of ringRoads) setLanes(id, ringLanes, ringLane);
   for (const { arm, entryLanes, exitLanes, crossing } of settings) {
     if (arm.entry) setLanes(arm.entry.id, entryLanes);
     if (arm.exit) setLanes(arm.exit.id, exitLanes);
@@ -812,9 +817,10 @@ function edit(
       };
     });
   }
-  if (ringLanes !== lanes && !rebuild && ring.some((road) => road.lanes.length > 2))
-    throw new Error('This ring has more than two lanes somewhere; set 1 or 2 for all of it');
-  draft = applyLayout(draft, draft.nodes[center.id]!, ringLanes, settings, warnings, rebuild);
+  // The ring's lanes change when asked, or on a rebuild (which starts from one lane); a mixed
+  // imported ring keeps its lanes through other edits.
+  const setRing = command.ringLanes !== undefined || rebuild ? Math.min(2, ringLanes) : null;
+  draft = applyLayout(draft, draft.nodes[center.id]!, setRing, settings, warnings, rebuild);
   return { ...diffCity(original, draft), warnings };
 }
 
