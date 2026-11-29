@@ -1714,7 +1714,7 @@ Semantics:
   ramp arm. A rebuilt imported ring keeps its class, speed, access and name. Removal without
   `restore` gives priority to the bigger road, or a generated signal program where a ring node was
   signalised. Mini-roundabouts (TASK-269) are nodes, not rings: the tool builds a ring over one only
-  where it fits; editing a painted mini is out of version 1. The renderer cuts land-use and green
+  where it fits; TASK-395 edits them (below). The renderer cuts land-use and green
   areas away under an editable roundabout's ring and island (`render/islands.ts`, 2D and 3D).
 - TASK-389 phase 3, adding at real junctions (`editor/commands/roundabout-fit.ts`). `roundaboutFit`
   gives a junction's least radius (11.25 m centreline, a compact ring 13 m to its outer edge, where
@@ -1740,6 +1740,23 @@ Semantics:
   road, a leg or an absorbed junction's road go with a warning. `relocateConnectors` compiles only
   the lanes (no rail, airside or walk graph), and the builder relocates connectors only where one
   stands on a road it changed.
+- TASK-395, mini-roundabouts. An edited mini-roundabout is TASK-269's node flag, no schema change:
+  `MINI_ROUNDABOUT` in `Provenance.inferred` on a `yield` node (`network/junctions.ts`
+  `isMiniRoundabout`; a ring's center keeping the flag is not one). `addMiniRoundabout` (by node, or
+  by a ring's center or ring road) sets the flag, `yield` with every entry minor and no signal,
+  turn rules kept; on a ring it first removes the ring (stored junction or the priority rule), in
+  the same patch. `removeRoundabout` on a mini-roundabout's node drops the flag and gives the
+  priority rule above; `addRoundabout` there builds a ring whose stored junction is the mini, so
+  removing the ring gives the mini back. `miniFit` (`roundabout-fit.ts`): three or four arms, none
+  a motorway, trunk or ramp, at most two lanes a direction, every arm at most 50 km/h (30 mph
+  under the `uk` theme), no rail or tram track within 10 m at its grade, not in a junction group
+  or on a ring; no building or arm length limits it, since nothing is built. The Roundabout tool
+  offers "Mini-roundabout instead" after a refused ring, and a click on a mini-roundabout's centre
+  removes it. Drawn by marking theme (`render/marking-geometry.ts` `miniRoundaboutStyle`): `uk`
+  keeps TASK-269's white disc and arrows; elsewhere a traversable island (light kerb, setts) in the
+  largest circle round the node on the junction's carriageway, at most 22 m: the circle less 4.5 m
+  each side, or 35% of it under 13 m; under 8 m the disc. Movements and the sim rule are
+  TASK-269's (one priority, the circulating side first).
 - OSM `junction=roundabout` roads retain their imported geometry and direction. At their
   joining nodes non-ring incoming roads are marked as minor yield approaches, preserving
   explicit signals. Imported rings do not carry authored restoration records.

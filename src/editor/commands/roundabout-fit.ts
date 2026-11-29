@@ -386,12 +386,15 @@ export function absorbJunctions(city: City, centerId: NodeId, absorbed: readonly
  * (DMRB CD 116, mini-roundabouts), 50 km/h elsewhere (FGSV, Merkblatt für die Anlage von
  * Kreisverkehren: the Minikreisverkehr is a built-up-area junction). */
 const MINI_MAX_MPS = { uk: (30 * 1609.344) / 3600, other: 50 / 3.6 };
+/** The most lanes an arm's road may have in one direction: a mini-roundabout is a junction of
+ * ordinary streets (a lead default). */
+const MINI_MAX_LANES = 2;
 /** A tram or rail track this near the node runs through the junction a mini-roundabout paints. */
 const MINI_TRACK_M = 10;
 
 /**
  * TASK-395: whether a mini-roundabout can go at a junction: three or four arms, none a motorway,
- * trunk road or ramp nor faster than the limit above, at no rail or tram track, not a member of a
+ * trunk road or ramp, nor with more than two lanes a direction, nor faster than the limit above, at no rail or tram track, not a member of a
  * junction group (its members keep one control) and not on a ring. No new road is built, so no
  * building or arm length limits it. Returns the reason where it cannot.
  */
@@ -413,6 +416,8 @@ export function miniFit(
     return refuse(`a mini-roundabout has three or four arms (${nodeId} has ${count})`);
   const fast = incident.find((road) => ['motorway', 'trunk', 'ramp'].includes(road.roadClass));
   if (fast) return refuse(`${fast.id} is a ${fast.roadClass}`);
+  const wide = incident.find((road) => road.lanes.length > MINI_MAX_LANES);
+  if (wide) return refuse(`${wide.id} has ${wide.lanes.length} lanes (${MINI_MAX_LANES} at most)`);
   const uk = cityMarkingTheme(city) === 'uk';
   const limit = uk ? MINI_MAX_MPS.uk : MINI_MAX_MPS.other;
   const speeding = incident.find((road) => road.speedLimitMps > limit + 0.01);

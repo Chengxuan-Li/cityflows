@@ -108,7 +108,7 @@ test('T12 a mini-roundabout converts to a ring and back, one undoable step each'
   expect(same(plain.city, mini)).toEqual(mini);
 });
 
-test('T12 a mini-roundabout refuses fast, busy-class, grouped, tracked and two-arm junctions', () => {
+test('T12 a mini-roundabout refuses fast, wide, busy-class, grouped, tracked and two-arm junctions', () => {
   const refusal = (city: City, id = nodeId) => {
     const fit = miniRoundaboutFit(city, id);
     return fit.ok ? null : fit.reason;
@@ -122,6 +122,10 @@ test('T12 a mini-roundabout refuses fast, busy-class, grouped, tracked and two-a
   fast.markingTheme = 'uk';
   fast.roads['r:52']!.speedLimitMps = 40 * 0.44704;
   expect(refusal(fast)).toBe('r:52 is 40 mph (30 mph at most)');
+  const wide = grid5x5();
+  const lane = wide.roads['r:52']!.lanes[0]!;
+  wide.roads['r:52']!.lanes = [lane, { ...lane }, { ...lane }];
+  expect(refusal(wide)).toBe('r:52 has 3 lanes (2 at most)');
   const trunk = grid5x5();
   trunk.roads['r:52']!.roadClass = 'trunk';
   expect(refusal(trunk)).toBe('r:52 is a trunk');

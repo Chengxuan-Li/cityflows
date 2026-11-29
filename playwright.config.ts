@@ -68,6 +68,7 @@ const light = [
   'gate5-controls',
   'roundabout-edit',
   'roundabout-fit',
+  'mini-roundabout',
   'demo-a-commute',
   'demo-b-airport',
   'demo-onboarding',
