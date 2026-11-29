@@ -1,6 +1,6 @@
 # TASK-395 — Roundabout tool: painted mini-roundabouts where a ring does not fit
 
-Status: running 2026-11-29 (Claude subagent). Base: main `d5222ecc`. Follow-up of TASK-389 in the owner's 9-hour run
+Status: done 2026-11-29 on branch `task/395-mini-roundabouts` (Claude subagent), awaiting the lead's merge. Base: main `d5222ecc`. Follow-up of TASK-389 in the owner's 9-hour run
 of 2026-11-29 (roundabouts are the owner's priority); the owner delegated defaults.
 
 ## Finding (TASK-389)
@@ -136,3 +136,6 @@ Philadelphia, 26 Lübeck, 8 Sindelfingen; York is `uk`: all painted circles).
   is drawn but does not change the movement paths (cars cross it as at TASK-269's minis). Selecting a
   junction under a place's 6 m pick circle stays hard (existing picking order), so the screenshot
   script clicks beside such points.
+- **Tiers** (on main `73e5abb5` merged in): `npm run check` 317 files passed, 1 skipped (2,303 tests,
+  build done); `test:city` 77 files passed (300 tests, 1 skipped); `test:traffic:light` 2 files
+  passed (5 tests, 1 expected fail); `test:e2e:light` 66 passed (port 5395); the York spec passed.
