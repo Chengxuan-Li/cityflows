@@ -325,7 +325,9 @@ test('Freiburg passes its own gate at the showcase demand', () => {
   // TASK-381: set-back unmarked exits release their queue reserve (1,528 trips, 59.6 s).
   // TASK-385: re-pinned with tagged widths and placement on top of TASK-381.
   // TASK-386: trunk crossings and straight bands (1,529 to 1,530 completed, 60.6 to 59.2 s).
-  expect(morning.stateHash).toBe(2977102306);
+  // TASK-397: the mini-roundabout n:347's movements go round its island (1,530 to 1,528
+  // completed, 59.2 to 60.3 s).
+  expect(morning.stateHash).toBe(984432786);
   expect(morning.failedByReason.gridlocked).toBe(0);
   expect(morning.stalledHeads).toBe(0);
   expect(morning.failedByReason.no_route).toBe(0);
