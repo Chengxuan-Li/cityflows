@@ -224,6 +224,7 @@ export type CityGeometry = {
   airport?: City['airport'];
   parking?: City['parking'];
   markingTheme?: City['markingTheme'];
+  country?: City['country'];
   nodes: City['nodes'];
   roads?: City['roads'];
   places: City['places'];
