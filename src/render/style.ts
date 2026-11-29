@@ -470,6 +470,8 @@ export const style = {
   marking: markingTheme.colors.lane,
   connector: 0x6f827a,
   selection: 0x007aff,
+  // TASK-389: a dragged roundabout past the largest radius that fits (macOS system red).
+  alert: 0xff3b30,
   route: 0x007aff,
   driving: 0x8e8e93,
   // TASK-111: pedestrians, darker than the paving; a warmer tone while waiting at a kerb.

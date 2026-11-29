@@ -26,6 +26,7 @@ function ToolOptions() {
   const roadOptions = useAppStore((state) => state.roadOptions);
   const placeKind = useAppStore((state) => state.placeKind);
   const placeHint = useAppStore((state) => state.placeHint);
+  const roundaboutHint = useAppStore((state) => state.roundaboutHint);
   const airsideOptions = useAppStore((state) => state.airsideOptions);
   if (tool === 'select') return null;
   return (
@@ -55,10 +56,17 @@ function ToolOptions() {
         </p>
       )}
       {tool === 'roundabout' && (
-        <p className="muted tool-help">
-          Drag from a junction to size a roundabout · Drag its handles to move or resize it · Click
-          its center to remove · Esc cancels
-        </p>
+        <>
+          <p className="muted tool-help">
+            Drag from a junction to size a roundabout · Drag its handles to move or resize it ·
+            Click its center to remove · Esc cancels
+          </p>
+          {roundaboutHint && (
+            <p className="tool-help" role="status" aria-label="Roundabout size">
+              {roundaboutHint}
+            </p>
+          )}
+        </>
       )}
     </DisclosureGroup>
   );

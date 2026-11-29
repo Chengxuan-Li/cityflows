@@ -91,13 +91,13 @@ test('T12 edits that would distort an imported ring are refused with the reason'
     'Two ring lanes need a radius of at least 10 m (this ring has 6.7 m)',
   );
   expect(apply({ kind: 'editRoundabout', ringRoadId: 'r:212', radiusM: 25 })).toThrow(
-    /too little road for the approach legs: r:\d+ is \d+ m, a 25 m ring needs more than 65 m/,
+    'A 25 m ring does not fit here: rail tracks 27 m south-east',
   );
   expect(apply({ kind: 'editRoundabout', ringRoadId: 'r:191', radiusM: 25 })).toThrow(
-    'A 25 m ring would run into a building 23 m north-east of its centre',
+    'A 25 m ring does not fit here: building 23 m north-east; the largest that fits is 19.5 m',
   );
   expect(apply({ kind: 'editRoundabout', ringRoadId: 'r:1068', pos: { x: -650, y: 0 } })).toThrow(
-    'Moving rebuilds the ring at least 20 m in radius (this one is 11.6 m): set a radius first',
+    'Moving rebuilds the ring at least 13 m in radius (this one is 11.6 m): set a radius first',
   );
   expect(
     apply({
@@ -159,12 +159,12 @@ test('T12 removing an imported ring gives priority to the bigger road, or a sign
   expect(removed.signal!.phases.length).toBeGreaterThan(1);
 });
 
-test('T12 a York mini-roundabout is not a ring: the tool refuses to build one over the buildings round it', async () => {
+test('T12 a York mini-roundabout is not a ring: the tool refuses a ring its short arms cannot take', async () => {
   const york = await open('york');
   expect(york.nodes['n:209']!.provenance.inferred).toContain('miniRoundabout');
   expect(() =>
     createEditor(york).apply({ kind: 'addRoundabout', nodeId: 'n:209', radiusM: 20 }),
-  ).toThrow('A 20 m ring would run into a building 14 m north of its centre');
+  ).toThrow('A 20 m ring does not fit here: arm r:210 and r:207 beyond n:206 are 32 m');
 });
 
 test('T12 a rebuilt imported ring keeps its access, class and speed', async () => {
