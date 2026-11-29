@@ -27,6 +27,8 @@ function ToolOptions() {
   const placeKind = useAppStore((state) => state.placeKind);
   const placeHint = useAppStore((state) => state.placeHint);
   const roundaboutHint = useAppStore((state) => state.roundaboutHint);
+  const roundaboutOffer = useAppStore((state) => state.roundaboutOffer);
+  const busy = useAppStore((state) => state.busy);
   const airsideOptions = useAppStore((state) => state.airsideOptions);
   if (tool === 'select') return null;
   return (
@@ -59,12 +61,32 @@ function ToolOptions() {
         <>
           <p className="muted tool-help">
             Drag from a junction to size a roundabout · Drag its handles to move or resize it ·
-            Click its center to remove · Esc cancels
+            Click its center to remove, a mini-roundabout's too · Esc cancels
           </p>
           {roundaboutHint && (
             <p className="tool-help" role="status" aria-label="Roundabout size">
               {roundaboutHint}
             </p>
+          )}
+          {roundaboutOffer && (
+            <div className="tool-help" role="status" aria-label="Roundabout refused">
+              <p>{roundaboutOffer.reason}</p>
+              {roundaboutOffer.mini === null ? (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => {
+                    const { commit } = useAppStore.getState();
+                    useAppStore.setState({ roundaboutOffer: null });
+                    void commit({ kind: 'addMiniRoundabout', nodeId: roundaboutOffer.nodeId });
+                  }}
+                >
+                  Mini-roundabout instead
+                </button>
+              ) : (
+                <p className="muted">No mini-roundabout either: {roundaboutOffer.mini}</p>
+              )}
+            </div>
           )}
         </>
       )}

@@ -23,6 +23,7 @@ export function dispatch(city: City, command: Command): CommandPatch {
     case 'restoreCity':
       return diffCity(city, command.city);
     case 'addRoundabout':
+    case 'addMiniRoundabout':
     case 'removeRoundabout':
     case 'editRoundabout':
       return dissolveTouched(city, editRoundabout(city, command));

@@ -20,7 +20,7 @@ import type { Command, ModeChoiceConfig, Person, Scenario } from '../schema';
 import type { DrawRoadOptions } from '../editor/commands/topology';
 import type { PaintKind } from './tools/place-paint';
 import type { AirsideOptions } from './tools/airside';
-import type { RoadId } from '../schema';
+import type { NodeId, RoadId } from '../schema';
 import type {
   Metrics,
   ParkedCarsSnapshot,
@@ -140,6 +140,9 @@ interface AppState {
   placeHint: string;
   /** TASK-389: the Roundabout tool's live size and limit while a ring is dragged. */
   roundaboutHint: string;
+  /** TASK-395: after a refused ring, the junction and why, and whether a mini-roundabout fits
+   * there instead (null) or why not. */
+  roundaboutOffer: { nodeId: NodeId; reason: string; mini: string | null } | null;
   airsideOptions: AirsideOptions;
   /** The onboarding hint on screen, or null (onboarding.tsx). */
   hintStep: number | null;
@@ -641,6 +644,7 @@ export const useAppStore = create<AppState>((set, get) => {
     placeKind: 'residential',
     placeHint: '',
     roundaboutHint: '',
+    roundaboutOffer: null,
     airsideOptions: { mode: 'stand', standKind: 'remote' },
     hintStep: null,
     tool: 'select',

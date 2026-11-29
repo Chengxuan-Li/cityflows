@@ -3,10 +3,12 @@ import type { Vec2 } from '../../geo/vec2';
 import type { Scene } from '../../render/types';
 import {
   importedRings,
+  miniRoundaboutFit,
   ringCircle,
   roundaboutFit,
   type RoundaboutTarget,
 } from '../../editor/commands/roundabout';
+import { isMiniRoundabout } from '../../network/junctions';
 import type { RoundaboutFit } from '../../editor/commands/roundabout-fit';
 import type { City, Command, Node, Road } from '../../schema';
 import { useAppStore } from '../store';
@@ -128,6 +130,8 @@ export function dragCommand(drag: HandleDrag, zoom: number): Command | null {
 export function createRoundaboutTool(scene: Scene): MapTool {
   const { getState } = useAppStore;
   let selected: Node | null = null;
+  // TASK-395: where the press on a junction started (a click on a mini-roundabout removes it).
+  let pressed: Vec2 | null = null;
   let handle: HandleDrag | null = null;
   let source: City | null = null;
   let radius = 20;
@@ -135,10 +139,11 @@ export function createRoundaboutTool(scene: Scene): MapTool {
   let fit: RoundaboutFit | null = null;
   function cancel() {
     selected = null;
+    pressed = null;
     handle = null;
     source = null;
     fit = null;
-    useAppStore.setState({ roundaboutHint: '' });
+    useAppStore.setState({ roundaboutHint: '', roundaboutOffer: null });
     paint();
   }
   /** The radius a release builds: the dragged one, or the largest that fits past it. */
@@ -166,7 +171,13 @@ export function createRoundaboutTool(scene: Scene): MapTool {
       });
       useAppStore.setState({ roundaboutHint: hint() });
     } else if (city) {
-      const handles = allRoundaboutHandles(city).flatMap((h) => [h.center, h.ring]);
+      // Mini-roundabouts (TASK-395) show their centre: a click there removes one.
+      const handles = [
+        ...allRoundaboutHandles(city).flatMap((h) => [h.center, h.ring]),
+        ...Object.values(city.nodes)
+          .filter(isMiniRoundabout)
+          .map((node) => node.pos),
+      ];
       scene.setEditOverlay(handles.length ? { handles } : null);
     } else scene.setEditOverlay(null);
   }
@@ -186,6 +197,7 @@ export function createRoundaboutTool(scene: Scene): MapTool {
     pointerDown({ world }) {
       const { session, busy } = getState();
       if (!session || busy) return false;
+      useAppStore.setState({ roundaboutOffer: null });
       source = session.project.city;
       const zoom = scene.camera.zoom;
       for (const handles of allRoundaboutHandles(source)) {
@@ -200,6 +212,7 @@ export function createRoundaboutTool(scene: Scene): MapTool {
           .filter((node) => !node.roundabout && distance(world, node.pos) <= HANDLE_PX / zoom)
           .sort((a, b) => distance(world, a.pos) - distance(world, b.pos))[0] ?? null;
       if (!selected) return false;
+      pressed = world;
       fit = roundaboutFit(source, selected.id);
       radius = fit.minM;
       paint();
@@ -209,18 +222,32 @@ export function createRoundaboutTool(scene: Scene): MapTool {
     pointerUp(pointer) {
       move(pointer);
       const zoom = scene.camera.zoom;
-      // A click on a roundabout's center removes it (TASK-049); a drag edits it (TASK-389).
+      // A click on a roundabout's center removes it (TASK-049), a mini-roundabout's too
+      // (TASK-395); a drag edits it (TASK-389) or makes a mini-roundabout a ring.
+      const clicked =
+        !!selected && !!pressed && distance(pressed, pointer.world) * zoom <= CLICK_PX;
       const command = handle
         ? (dragCommand(handle, zoom) ??
           (handle.kind === 'center'
             ? ({ kind: 'removeRoundabout', ...handle.handles.target } as const)
             : null))
-        : selected && fit && fit.maxM !== null
-          ? ({ kind: 'addRoundabout', nodeId: selected.id, radiusM: fitted() } as const)
+        : selected && clicked && isMiniRoundabout(selected)
+          ? ({ kind: 'removeRoundabout', nodeId: selected.id } as const)
+          : selected && fit && fit.maxM !== null
+            ? ({ kind: 'addRoundabout', nodeId: selected.id, radiusM: fitted() } as const)
+            : null;
+      // TASK-395: where no ring fits, the refusal offers a mini-roundabout instead.
+      const offer =
+        !command && selected && source && fit?.maxM === null && !isMiniRoundabout(selected)
+          ? (() => {
+              const mini = miniRoundaboutFit(source, selected.id);
+              return { nodeId: selected.id, reason: hint(), mini: mini.ok ? null : mini.reason };
+            })()
           : null;
-      const refused = selected && fit?.maxM === null ? hint() : null;
+      const refused = !offer && selected && fit?.maxM === null ? hint() : null;
       cancel();
       if (command) commit(command);
+      else if (offer) useAppStore.setState({ roundaboutOffer: offer });
       else if (refused) getState().reportError(refused);
     },
     keyDown(event) {

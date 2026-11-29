@@ -3,6 +3,7 @@ import { expect, test } from 'vitest';
 import { importOsm } from '../../src/importers/osm';
 import { compile, type CompiledCity } from '../../src/network';
 import {
+  miniRoundaboutStyle,
   nodeMarkingGeometry,
   roadMarkingGeometry,
   zebraBeacons,
@@ -80,6 +81,7 @@ test.each(['left', 'right'] as const)(
   'a mini-roundabout draws its disc, and under the UK theme arrows circulating with %s-hand traffic',
   (side) => {
     const { city, compiled } = load('york-piccadilly', side);
+    const styles: string[] = [];
     for (const { compiled: node } of minis(city, compiled, [27231340, 2369587625])) {
       const discs = (theme: 'uk' | 'de') =>
         nodeMarkingGeometry(compiled, node, markingThemes[theme]).filter(
@@ -93,7 +95,11 @@ test.each(['left', 'right'] as const)(
       expect(arrows).toHaveLength(3);
       for (const arrow of arrows)
         expect(Math.sign(sweep(arrow.points, node.pos))).toBe(side === 'left' ? 1 : -1);
-      expect(discs('de')).toHaveLength(1);
+      // TASK-395: elsewhere a traversable island (its kerb and its setts) where the junction's
+      // carriageway holds an 8 m circle, else the disc.
+      const style = miniRoundaboutStyle(compiled, node, markingThemes.de);
+      expect(discs('de')).toHaveLength(style.kind === 'island' ? 2 : 1);
+      styles.push(style.kind);
       // Every entry carries its give-way line (the UK's double broken line).
       for (const road of compiled.roads.filter((r) => r.to === node.idx))
         expect(
@@ -102,6 +108,7 @@ test.each(['left', 'right'] as const)(
           ).length,
         ).toBeGreaterThan(0);
     }
+    expect(styles).toEqual(['island', 'painted']);
     // No other node draws one.
     expect(
       compiled.nodes.filter((n) =>

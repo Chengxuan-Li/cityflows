@@ -18,7 +18,8 @@ import {
   type SignalProgram,
 } from '../../schema';
 import { useAppStore } from '../store';
-import { RoundaboutInspector } from './roundabout';
+import { isMiniRoundabout } from '../../network/junctions';
+import { MakeMiniRoundabout, MiniRoundaboutSection, RoundaboutInspector } from './roundabout';
 import { SignalInspector } from './signal';
 
 type RoadPair = SignalProgram['phases'][number]['groups'][number];
@@ -128,45 +129,50 @@ export function NodeInspector({
   // TASK-131: a member's control and program are its junction group's (read-only program).
   const group = Object.values(city.junctionGroups ?? {}).find((g) => g.nodes.includes(nodeId));
   const signal = group ? group.signal : source.signal;
+  const mini = isMiniRoundabout(source);
 
   return (
     <>
       <h2>
-        {signal ? 'Signal' : 'Junction'} {nodeId}
+        {mini ? 'Mini-roundabout' : signal ? 'Signal' : 'Junction'} {nodeId}
       </h2>
-      <div className="edit-fields">
-        <label className="edit-field">
-          Control
-          <select
-            value={source.control}
-            onChange={(event) => {
-              const control = event.currentTarget.value as Control;
-              void commit({
-                kind: 'setControl',
-                nodeId,
-                control,
-                ...(control === 'signal' && {
-                  signal: group
-                    ? generateGroupSignalProgram(group.id, compiled, [])
-                    : generateSignalProgram(
-                        useAppStore.getState().session!.project.city,
-                        source,
-                        incoming.length,
-                        compiled,
-                        [],
-                      ),
-                }),
-              });
-            }}
-          >
-            {nodeSchema.shape.control.options.map((control) => (
-              <option key={control} value={control} className="capitalize">
-                {control}
-              </option>
-            ))}
-          </select>
-        </label>
-      </div>
+      {mini && <MiniRoundaboutSection node={node} city={city} compiled={compiled} />}
+      {!mini && (
+        <div className="edit-fields">
+          <label className="edit-field">
+            Control
+            <select
+              value={source.control}
+              onChange={(event) => {
+                const control = event.currentTarget.value as Control;
+                void commit({
+                  kind: 'setControl',
+                  nodeId,
+                  control,
+                  ...(control === 'signal' && {
+                    signal: group
+                      ? generateGroupSignalProgram(group.id, compiled, [])
+                      : generateSignalProgram(
+                          useAppStore.getState().session!.project.city,
+                          source,
+                          incoming.length,
+                          compiled,
+                          [],
+                        ),
+                  }),
+                });
+              }}
+            >
+              {nodeSchema.shape.control.options.map((control) => (
+                <option key={control} value={control} className="capitalize">
+                  {control}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+      )}
+      {!mini && node.outline.length > 0 && <MakeMiniRoundabout nodeId={nodeId} city={city} />}
       {group && (
         <p className="muted" aria-label="Junction group">
           Junction {group.id}: {group.nodes.join(', ')}
