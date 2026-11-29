@@ -19,7 +19,7 @@ import {
   vertexNormals,
 } from '../geo/polyline';
 import type { Vec2 } from '../geo/vec2';
-import type { Road, RoadClass } from '../schema';
+import type { Node, Road, RoadClass } from '../schema';
 import { offsetLine, type Reference } from './corridor';
 import { CONVERGING, roadWidth, sameStreet, shiftAt, smoothstep } from './lanes';
 import type { CLane, CMovement, CNode, CRoad } from './types';
@@ -132,6 +132,13 @@ export const isSignalCrossing = (node: CNode) => signalCrossings.has(node);
 /** TASK-269 (D4): `Provenance.inferred` of a node read from `highway=mini_roundabout`. With the
  * importer's `yield` on every entry, it compiles as `CNode.miniRoundabout`. */
 export const MINI_ROUNDABOUT = 'miniRoundabout';
+/** A node that compiles as a mini-roundabout: the flag on a `yield` node (TASK-269), read or
+ * added by the Roundabout tool (TASK-395); a ring's center keeps the flag of the mini it replaced
+ * (its `restore`) and is not one. */
+export const isMiniRoundabout = (node: Pick<Node, 'control' | 'provenance' | 'roundabout'>) =>
+  node.control === 'yield' &&
+  !node.roundabout &&
+  !!node.provenance.inferred?.includes(MINI_ROUNDABOUT);
 
 function isThroughNode(node: CNode, roads: Road[], stopPosition: boolean): boolean {
   if (node.control !== 'uncontrolled' && !stopPosition) return false;

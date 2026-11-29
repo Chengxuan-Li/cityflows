@@ -380,3 +380,52 @@ export function absorbJunctions(city: City, centerId: NodeId, absorbed: readonly
   }
   return { ...city, roads, nodes };
 }
+
+/** TASK-395: the fastest signed speed on a mini-roundabout's arms: 30 mph under the UK theme
+ * (DMRB CD 116, mini-roundabouts), 50 km/h elsewhere (FGSV, Merkblatt für die Anlage von
+ * Kreisverkehren: the Minikreisverkehr is a built-up-area junction). */
+const MINI_MAX_MPS = { uk: (30 * 1609.344) / 3600, other: 50 / 3.6 };
+/** A tram or rail track this near the node runs through the junction a mini-roundabout paints. */
+const MINI_TRACK_M = 10;
+
+/**
+ * TASK-395: whether a mini-roundabout can go at a junction: three or four arms, none a motorway,
+ * trunk road or ramp nor faster than the limit above, at no rail or tram track, not a member of a
+ * junction group (its members keep one control) and not on a ring. No new road is built, so no
+ * building or arm length limits it. Returns the reason where it cannot.
+ */
+export function miniFit(
+  city: City,
+  nodeId: NodeId,
+  ringRoads: ReadonlySet<RoadId>,
+): { ok: true } | { ok: false; reason: string } {
+  const node = city.nodes[nodeId]!;
+  const refuse = (reason: string) => ({ ok: false as const, reason });
+  const group = Object.values(city.junctionGroups ?? {}).find((g) => g.nodes.includes(nodeId));
+  if (group) return refuse(`${nodeId} is in junction group ${group.id}: take it out first`);
+  const incident = Object.values(city.roads).filter(
+    (road) => road.from === nodeId || road.to === nodeId,
+  );
+  if (incident.some((road) => ringRoads.has(road.id))) return refuse(`${nodeId} is on a ring`);
+  const count = arms(nodeId, incident);
+  if (count < 3 || count > 4)
+    return refuse(`a mini-roundabout has three or four arms (${nodeId} has ${count})`);
+  const fast = incident.find((road) => ['motorway', 'trunk', 'ramp'].includes(road.roadClass));
+  if (fast) return refuse(`${fast.id} is a ${fast.roadClass}`);
+  const uk = city.markingTheme === 'uk';
+  const limit = uk ? MINI_MAX_MPS.uk : MINI_MAX_MPS.other;
+  const speeding = incident.find((road) => road.speedLimitMps > limit + 0.01);
+  if (speeding)
+    return refuse(
+      uk
+        ? `${speeding.id} is ${Math.round(speeding.speedLimitMps * 2.23694)} mph (30 mph at most)`
+        : `${speeding.id} is ${Math.round(speeding.speedLimitMps * 3.6)} km/h (50 km/h at most)`,
+    );
+  for (const track of Object.values(city.rail?.tracks ?? {})) {
+    if (track.bridge || track.tunnel || track.layer !== node.layer) continue;
+    const { distance: near } = nearestPointOnLine(node.pos, track.line);
+    if (near < MINI_TRACK_M) return refuse(`${track.kind} tracks ${Math.round(near)} m away`);
+  }
+  if (!incident.some((road) => road.to === nodeId)) return refuse(`no road enters ${nodeId}`);
+  return { ok: true };
+}

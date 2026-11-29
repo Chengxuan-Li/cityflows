@@ -15,7 +15,7 @@ import {
   junctionPolygon,
   MAX_SHIFT_M,
   markSignalCrossing,
-  MINI_ROUNDABOUT,
+  isMiniRoundabout,
   STOP_POSITION,
   throughAlignments,
   throughPath,
@@ -103,20 +103,18 @@ export function compile(city: City, deferWalk?: (finish: () => void) => void): C
   validateCity(city, sourceNodes, sourceRoads, sourcePlaces, diagnostics);
   if (diagnostics.length) return { ok: false, diagnostics };
 
-  const nodes: CNode[] = sourceNodes.map(({ id, pos, layer, control, provenance }, idx) => ({
+  const nodes: CNode[] = sourceNodes.map((node, idx) => ({
     idx,
-    id,
-    pos: { ...pos },
-    grade: layer,
+    id: node.id,
+    pos: { ...node.pos },
+    grade: node.layer,
     radiusM: 0,
     setbacks: [],
     outline: [],
-    control,
+    control: node.control,
     movements: [],
     signal: null,
-    ...(control === 'yield' && provenance.inferred?.includes(MINI_ROUNDABOUT)
-      ? { miniRoundabout: true as const }
-      : {}),
+    ...(isMiniRoundabout(node) ? { miniRoundabout: true as const } : {}),
   }));
   const nodeIndex = indices(nodes);
   const innerRoads = new Set<string>(

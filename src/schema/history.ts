@@ -91,6 +91,10 @@ export type Command =
   // (given a center node) by its first edit. Each field given changes the roundabout; `arm.roadId`
   // is one of the arm's legs.
   | ({ kind: 'removeRoundabout' } & RoundaboutTarget)
+  // TASK-395: a mini-roundabout at a junction (the node flag of TASK-269), or in place of a ring.
+  // `removeRoundabout` on a mini-roundabout's node takes it out; `addRoundabout` there converts
+  // it to a ring.
+  | ({ kind: 'addMiniRoundabout' } & RoundaboutTarget)
   | ({
       kind: 'editRoundabout';
       radiusM?: number;

@@ -8,12 +8,14 @@ import {
   COMPACT_RADIUS_M,
   fitRadius,
   legAngle,
+  miniFit,
   MIN_RADIUS_M,
   planAt,
   seamM,
   siteOf,
   type RoundaboutFit,
 } from './roundabout-fit';
+import { isMiniRoundabout, MINI_ROUNDABOUT } from '../../network/junctions';
 import { generateSignalProgram } from '../../network/signal-program';
 import {
   allocateId,
@@ -914,10 +916,87 @@ function planFor(city: City, nodeId: NodeId, radius: number, lanes: number) {
   );
 }
 
+/** TASK-395: whether a mini-roundabout can go at a junction (`miniFit`). */
+export function miniRoundaboutFit(city: City, nodeId: NodeId) {
+  return miniFit(city, nodeId, ringRoadIds(city));
+}
+
+/** TASK-395: the junction made a mini-roundabout: the node flag of TASK-269 on a `yield` node
+ * where every entry gives way; a signal goes, turn rules stay. */
+function markMini(city: City, nodeId: NodeId): City {
+  const fit = miniRoundaboutFit(city, nodeId);
+  if (!fit.ok) throw new Error(`No mini-roundabout here: ${fit.reason}`);
+  const node = city.nodes[nodeId]!;
+  const inferred = node.provenance.inferred ?? [];
+  const minorRoads = Object.values(city.roads)
+    .filter((road) => road.to === nodeId)
+    .map((road) => road.id);
+  return {
+    ...city,
+    nodes: {
+      ...city.nodes,
+      [nodeId]: {
+        ...node,
+        control: 'yield',
+        signal: null,
+        minorRoads,
+        provenance: {
+          ...node.provenance,
+          inferred: inferred.includes(MINI_ROUNDABOUT) ? inferred : [...inferred, MINI_ROUNDABOUT],
+        },
+      },
+    },
+  };
+}
+
+/** TASK-395: a mini-roundabout taken out: the flag goes and the junction gives priority to the
+ * bigger road (TASK-389's rule for a ring removed without a stored junction). */
+function unmarkMini(city: City, node: Node): City {
+  const { inferred, ...provenance } = node.provenance;
+  const rest = inferred!.filter((name) => name !== MINI_ROUNDABOUT);
+  const { control, minorRoads } = priorityControl(
+    Object.values(city.roads).filter((road) => road.to === node.id),
+  );
+  return {
+    ...city,
+    nodes: {
+      ...city.nodes,
+      [node.id]: {
+        ...node,
+        control,
+        minorRoads,
+        provenance: rest.length ? { ...provenance, inferred: rest } : provenance,
+      },
+    },
+  };
+}
+
 export function editRoundabout(
   city: City,
-  command: Extract<Command, { kind: 'addRoundabout' | 'removeRoundabout' | 'editRoundabout' }>,
+  command: Extract<
+    Command,
+    { kind: 'addRoundabout' | 'addMiniRoundabout' | 'removeRoundabout' | 'editRoundabout' }
+  >,
 ): CommandPatch {
+  const plain = command.nodeId !== undefined ? city.nodes[command.nodeId] : undefined;
+  if (command.kind === 'removeRoundabout' && plain && isMiniRoundabout(plain))
+    return { ...diffCity(city, unmarkMini(city, plain)), warnings: [] };
+  if (command.kind === 'addMiniRoundabout') {
+    if (plain && isMiniRoundabout(plain))
+      throw new Error('This junction is already a mini-roundabout');
+    if (plain && !plain.roundabout)
+      return { ...diffCity(city, markMini(city, plain.id)), warnings: [] };
+    // A ring replaced: removed (its stored junction or the priority rule), then marked.
+    const { city: adopted, center } = resolveTarget(
+      city,
+      command.nodeId !== undefined
+        ? { nodeId: command.nodeId }
+        : { ringRoadId: command.ringRoadId! },
+    );
+    const removal = removeRoundabout(adopted, center);
+    const marked = markMini(applyPatch(adopted, removal), center.id);
+    return { ...diffCity(city, marked), warnings: removal.warnings ?? [] };
+  }
   if (command.kind !== 'addRoundabout') {
     const { city: adopted, center } = resolveTarget(
       city,
