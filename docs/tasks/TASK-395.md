@@ -46,3 +46,66 @@ edits, per-id curation, gate floors, `bench/traffic-baseline.json`, archive rebu
 - Screenshots in `docs/findings/2026-11-29-mini-roundabouts/` (2D and 3D; UK and German styles; one with traffic).
 - Bundled cities byte-identical, compiled graphs and state pins unchanged.
 - `npm run check`, `test:city`, `test:traffic:light`, `test:e2e:light`.
+
+## Result
+
+Built on branch `task/395-mini-roundabouts` (Claude subagent, 2026-11-29).
+
+- **No schema change.** An edited mini-roundabout is TASK-269's node flag (`MINI_ROUNDABOUT` in
+  `Provenance.inferred` on a `yield` node), which expresses every edit; `isMiniRoundabout`
+  (`network/junctions.ts`) reads it, and a ring's center keeping the flag of the mini it replaced
+  is not one. One command kind is added to the editing API (`src/schema/history.ts`, not
+  persisted: history stores patches): `addMiniRoundabout` by node, ring center or ring road.
+  Architecture section 6 documents it.
+- **Commands** (`editor/commands/roundabout.ts`), each one undoable patch that survives save and load:
+  - `addMiniRoundabout` at a junction: the flag, `yield` with every entry minor, no signal, turn
+    rules kept, no road built or moved. On a ring (recorded or imported) it removes the ring first,
+    in the same patch (the ring's stored junction, else TASK-389's priority rule).
+  - `removeRoundabout` on a mini-roundabout's node: the flag goes and the junction gives priority
+    to the bigger road (class, then lanes), yield on the minor arms, turn rules kept. Works on
+    imported ones (York n:209 and n:319, London City n:116, n:371, n:372, Freiburg n:347).
+  - `addRoundabout` at a mini-roundabout builds a ring (where one fits) whose stored junction is
+    the mini, so removing the ring gives the mini back.
+- **Fit** (`miniFit`, `roundabout-fit.ts`): three or four arms; none a motorway, trunk road or ramp;
+  at most two lanes a direction (a lead default: ordinary streets); every arm at most 50 km/h
+  (FGSV Merkblatt, the Minikreisverkehr is a built-up-area junction), 30 mph under the `uk` theme
+  (DMRB CD 116); no rail or tram track within 10 m at its grade; not in a junction group (the
+  message says to take it out) and not on a ring. Nothing is built, so buildings and arm lengths do
+  not limit it.
+- **Tool and inspector.** A drag where no ring fits ends with the refusal kept in the sidebar and
+  one button, "Mini-roundabout instead" (or why no mini fits either); a ring is still built
+  wherever one fits. A click on a mini-roundabout's centre (shown as a handle) removes it; a drag
+  from it sizes a ring. The junction inspector has "Make mini-roundabout" (disabled with the
+  reason); a mini-roundabout's inspector shows its style and size, "Make a 20 m ring" (or the
+  largest that fits; disabled with the reason) and "Remove mini-roundabout"; the ring inspector
+  has "Make mini-roundabout".
+- **Drawing** (`render/marking-geometry.ts` `miniRoundaboutStyle`, 2D and 3D from the same shapes),
+  by marking theme: `uk` keeps TASK-269's painted white circle (at most 4 m) and its clockwise
+  arrows. Elsewhere a traversable island: a light kerb ring, setts lighter than the asphalt and
+  rings of sett courses, in the largest circle round the node on the junction's own carriageway
+  (junction polygon and road corridors, every 5 degrees, at most 22 m): the circle less 4.5 m of
+  carriageway each side (13–22 m, FGSV), or 35% of it on a smaller box (lead's review: a German
+  Minikreisel must read as an island; real German junctions mostly give 9–13 m), and under 8 m
+  the painted circle. York's two imported minis draw an island and a disc under the `de` theme.
+- **Traffic.** Unchanged sim rule (TASK-269: one priority, the side the circulating traffic comes
+  from first). Showcase morning (0.15, mode choice on, 07:00–10:00) with a mini-roundabout added:
+
+| city | junction | mean delay before → after | gridlocks | stalled | no route | worst visit (any road) | worst wait on an entry | passes |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| York | n:21, signalised (Station Road / Rougier Street) | 88.1 → 88.1 s | 0 | 0 | 0 | 142 s (r:3109, as before) | 0.1 s | 365 |
+| Freiburg | n:336, priority (Belfortstraße / Moltkestraße) | 59.2 → 60.4 s | 0 | 0 | 0 | 144 s (r:904, as before) | 6.7 s | 367 |
+
+Fit over TASK-389's 641 junctions (ring first where one fits, else a mini-roundabout):
+
+| city | tried | ring | mini-roundabout | nothing (reasons) |
+| --- | --- | --- | --- | --- |
+| Freiburg | 49 | 0 | 37 | 12 (7 tram tracks, 5 over two lanes) |
+| Munich | 57 | 2 | 52 | 3 (2 tram tracks, 1 over two lanes) |
+| York | 146 | 0 | 144 | 2 (over two lanes) |
+| Philadelphia | 159 | 4 | 111 | 44 (40 over two lanes, 3 over 50 km/h, 1 five arms) |
+| Lübeck | 150 | 2 | 145 | 3 (2 over 50 km/h, 1 over two lanes) |
+| Sindelfingen | 80 | 6 | 58 | 16 (9 over two lanes, 7 rail tracks) |
+| all | 641 | 14 | 547 | 80 |
+
+Of the 547 the base geometry draws 93 as islands under their theme (3 Freiburg, 11 Munich, 45
+Philadelphia, 26 Lübeck, 8 Sindelfingen; York is `uk`: all painted circles).
