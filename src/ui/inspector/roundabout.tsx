@@ -1,11 +1,18 @@
+import { useMemo } from 'react';
 import {
+  miniRoundaboutFit,
+  roundaboutFit,
   roundaboutLayout,
   type RoundaboutArm,
   type RoundaboutTarget,
 } from '../../editor/commands/roundabout';
-import type { CompiledCity } from '../../network';
+import { MIN_RADIUS_M } from '../../editor/commands/roundabout-fit';
+import type { CNode, CompiledCity } from '../../network';
 import { crossingEnabled, crossingPlacement } from '../../network/crossings';
-import type { City, Command } from '../../schema';
+import { miniRoundaboutStyle } from '../../render/marking-geometry';
+import { markingThemes } from '../../render/style';
+import type { City, Command, NodeId } from '../../schema';
+import { cityMarkingTheme } from '../../schema/marking-theme';
 import { SegmentedControl } from '../controls';
 import { useAppStore } from '../store';
 import { NumberField } from './number-field';
@@ -170,7 +177,82 @@ export function RoundaboutInspector({
         >
           Remove roundabout
         </button>
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => void commit({ kind: 'addMiniRoundabout', ...target } as Command)}
+        >
+          Make mini-roundabout
+        </button>
       </div>
     </>
+  );
+}
+
+/** TASK-395: a mini-roundabout's style and its two edits: a ring where one fits (20 m, or the
+ * largest that fits below that), or removal. */
+export function MiniRoundaboutSection({
+  node,
+  city,
+  compiled,
+}: {
+  node: CNode;
+  city: City;
+  compiled: CompiledCity;
+}) {
+  const { commit } = useAppStore.getState();
+  const busy = useAppStore((state) => state.busy);
+  const fit = useMemo(() => roundaboutFit(city, node.id), [city, node.id]);
+  const style = miniRoundaboutStyle(compiled, node, markingThemes[cityMarkingTheme(city)]);
+  const radiusM = fit.maxM === null ? null : Math.max(fit.minM, Math.min(MIN_RADIUS_M, fit.maxM));
+  return (
+    <>
+      <p className="muted" aria-label="Mini-roundabout style">
+        {style.kind === 'island'
+          ? `Traversable island ${style.islandM.toFixed(1)} m in a ${style.outerM.toFixed(1)} m circle`
+          : `Painted circle ${(2 * style.discM).toFixed(1)} m`}
+        {' · every entry gives way'}
+      </p>
+      <div className="controls">
+        <button
+          type="button"
+          disabled={busy || radiusM === null}
+          title={radiusM === null ? `No ring fits: ${fit.limit}` : undefined}
+          onClick={() =>
+            radiusM !== null && void commit({ kind: 'addRoundabout', nodeId: node.id, radiusM })
+          }
+        >
+          {radiusM === null ? 'Make a ring' : `Make a ${radiusM} m ring`}
+        </button>
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => void commit({ kind: 'removeRoundabout', nodeId: node.id })}
+        >
+          Remove mini-roundabout
+        </button>
+      </div>
+      {radiusM === null && <p className="muted">No ring fits: {fit.limit}</p>}
+    </>
+  );
+}
+
+/** TASK-395: a junction's "Make mini-roundabout", disabled with the reason where none fits. */
+export function MakeMiniRoundabout({ nodeId, city }: { nodeId: NodeId; city: City }) {
+  const { commit } = useAppStore.getState();
+  const busy = useAppStore((state) => state.busy);
+  const fit = useMemo(() => miniRoundaboutFit(city, nodeId), [city, nodeId]);
+  return (
+    <div className="controls">
+      <button
+        type="button"
+        disabled={busy || !fit.ok}
+        title={fit.ok ? undefined : fit.reason}
+        onClick={() => void commit({ kind: 'addMiniRoundabout', nodeId })}
+      >
+        Make mini-roundabout
+      </button>
+      {!fit.ok && <span className="muted">{fit.reason}</span>}
+    </div>
   );
 }

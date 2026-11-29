@@ -2,6 +2,7 @@ import { distance, polylineLength, segmentDistance, segmentsIntersect } from '..
 import type { Vec2 } from '../../geo/vec2';
 import { classRank } from '../../network/compile';
 import type { City, NodeId, Road, RoadId } from '../../schema';
+import { cityMarkingTheme } from '../../schema/marking-theme';
 import { nearestPointOnLine } from './topology';
 
 // TASK-389 phase 3: where a roundabout fits at a junction, and how big. A ring of radius r splits
@@ -412,7 +413,7 @@ export function miniFit(
     return refuse(`a mini-roundabout has three or four arms (${nodeId} has ${count})`);
   const fast = incident.find((road) => ['motorway', 'trunk', 'ramp'].includes(road.roadClass));
   if (fast) return refuse(`${fast.id} is a ${fast.roadClass}`);
-  const uk = city.markingTheme === 'uk';
+  const uk = cityMarkingTheme(city) === 'uk';
   const limit = uk ? MINI_MAX_MPS.uk : MINI_MAX_MPS.other;
   const speeding = incident.find((road) => road.speedLimitMps > limit + 0.01);
   if (speeding)

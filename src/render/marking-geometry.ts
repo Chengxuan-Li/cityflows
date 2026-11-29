@@ -2636,12 +2636,65 @@ function stripLines(city: CompiledCity, node: CNode, markingTheme: MarkingTheme)
   return shapes;
 }
 
+/** TASK-395: a mini-roundabout's outer diameter where the junction's carriageway allows one
+ * (FGSV Minikreisverkehr: 13 to 22 m across, a traversable island); the carriageway kept round
+ * the island (a lead default, as a compact ring's lane and apron). */
+const MINI_OUTER_M = { min: 13, max: 22 };
+const MINI_CIRCULATING_M = 4.5;
+
+/**
+ * TASK-395: how a mini-roundabout is drawn, from the junction's own box. Under the UK theme always
+ * the painted circle; elsewhere a traversable island where the largest circle round the node on
+ * the junction's carriageway (its polygon and its roads' surfaces, sampled every 5 degrees) is at
+ * least 13 m across: the outer diameter (at most 22 m) less 4.5 m of carriageway each side. Else,
+ * and under the UK theme, TASK-269's white disc: a third of the junction's inscribed radius,
+ * 0.75 to 2 m (the UK circle is at most 4 m across: TSRGD 2016, DMRB CD 116).
+ */
+export function miniRoundaboutStyle(
+  city: CompiledCity,
+  node: CNode,
+  markingTheme: MarkingTheme,
+): { kind: 'island'; outerM: number; islandM: number } | { kind: 'painted'; discM: number } {
+  const { pos } = node;
+  const ring = node.outline;
+  const inscribed = ring.length
+    ? Math.min(...ring.map((p, i) => segmentDistance(pos, p, ring[(i + 1) % ring.length]!)))
+    : node.radiusM;
+  const painted = { kind: 'painted' as const, discM: Math.min(2, Math.max(0.75, inscribed / 3)) };
+  if (markingTheme.id === 'uk' || !ring.length) return painted;
+  const rings = [
+    [...ring, ring[0]!],
+    ...city.roads
+      .filter((road) => road.from === node.idx || road.to === node.idx)
+      .flatMap((road) => road.corridorSurface.map((r) => [...r, r[0]!])),
+  ];
+  // Even-odd over the rings: the corridors' holes are not carriageway.
+  const paved = (p: Vec2) => rings.filter((r) => pointInPolygon(p, r)).length % 2 === 1;
+  const step = 0.25;
+  let reach = MINI_OUTER_M.max / 2;
+  for (let k = 0; k < 72 && reach * 2 >= MINI_OUTER_M.min; k++) {
+    const angle = (k * Math.PI) / 36;
+    for (let r = step; r <= reach; r += step)
+      if (!paved({ x: pos.x + r * Math.cos(angle), y: pos.y + r * Math.sin(angle) })) {
+        reach = r - step;
+        break;
+      }
+  }
+  return reach * 2 >= MINI_OUTER_M.min
+    ? { kind: 'island', outerM: reach * 2, islandM: reach * 2 - 2 * MINI_CIRCULATING_M }
+    : painted;
+}
+
+/** TASK-395: a traversable island's setts and its kerb (the compact ring's apron colour). */
+const MINI_ISLAND_COLOR = 0xd2cabc;
+const MINI_KERB_COLOR = 0xa8a091;
+
 /**
  * TASK-269 (D4): a mini-roundabout's paint (its give-way lines are the entries' own, as at any
- * yield node): a white disc at the node, a third of the junction's inscribed radius, 0.75 to 2 m;
- * under the UK theme also its three arrows round the disc (diagram 1003.4 with 1014), 0.15 m
- * wide, 0.9 m outside it, in the circulating sense: clockwise in left-hand traffic,
- * anticlockwise in right-hand (with y south, clockwise is increasing angle).
+ * yield node): the disc or island of `miniRoundaboutStyle`; under the UK theme also its three
+ * arrows round the disc (diagram 1003.4 with 1014), 0.15 m wide, 0.9 m outside it, in the
+ * circulating sense: clockwise in left-hand traffic, anticlockwise in right-hand (with y south,
+ * clockwise is increasing angle).
  */
 function miniRoundaboutMarkings(
   city: CompiledCity,
@@ -2650,17 +2703,24 @@ function miniRoundaboutMarkings(
 ): MarkingShape[] {
   if (!node.miniRoundabout) return [];
   const { pos } = node;
-  const ring = node.outline;
-  const inscribed = ring.length
-    ? Math.min(...ring.map((p, i) => segmentDistance(pos, p, ring[(i + 1) % ring.length]!)))
-    : node.radiusM;
-  const discM = Math.min(2, Math.max(0.75, inscribed / 3));
   const at = (r: number, angle: number): Vec2 => ({
     x: pos.x + r * Math.cos(angle),
     y: pos.y + r * Math.sin(angle),
   });
   const arc = (r: number, from: number, to: number, steps: number) =>
     Array.from({ length: steps + 1 }, (_, i) => at(r, from + ((to - from) * i) / steps));
+  const style = miniRoundaboutStyle(city, node, markingTheme);
+  if (style.kind === 'island') {
+    const r = style.islandM / 2;
+    return [
+      { ...fillShape('arrow', arc(r, 0, 2 * Math.PI, 48).slice(0, -1)), color: MINI_KERB_COLOR },
+      {
+        ...fillShape('arrow', arc(r - 0.3, 0, 2 * Math.PI, 48).slice(0, -1)),
+        color: MINI_ISLAND_COLOR,
+      },
+    ];
+  }
+  const discM = style.discM;
   const shapes = [fillShape('arrow', arc(discM, 0, 2 * Math.PI, 36).slice(0, -1))];
   if (markingTheme.id !== 'uk') return shapes;
   const sense = city.drivingSide === 'left' ? 1 : -1;
