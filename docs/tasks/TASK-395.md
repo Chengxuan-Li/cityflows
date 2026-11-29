@@ -109,3 +109,30 @@ Fit over TASK-389's 641 junctions (ring first where one fits, else a mini-rounda
 
 Of the 547 the base geometry draws 93 as islands under their theme (3 Freiburg, 11 Munich, 45
 Philadelphia, 26 Lübeck, 8 Sindelfingen; York is `uk`: all painted circles).
+
+- **Tests.** `tests/editor/T12-mini-roundabout.test.ts`: add (signal replaced, every entry minor,
+  priorities 0, no road touched), undo and redo, save and load, removal (priority rule, turn rules
+  kept), mini to ring and back (ring removal gives the mini back; `addMiniRoundabout` on a ring),
+  refusals (two arms, 60 km/h, 40 mph under `uk`, three lanes, trunk, tram track, junction group),
+  York's imported n:209 removed and added back. `tests/importers/mini-roundabouts.test.ts` checks
+  the island and disc styles. E2E: `tests/e2e/mini-roundabout.spec.ts` (light set: on the grid a
+  52 m ring at n:13 leaves n:8 no ring; the refusal offers the mini, one click adds it, undo, redo,
+  a click on its centre removes it) and `tests/e2e/mini-roundabout-york.spec.ts` (full suite: York
+  n:688 refusal offers the mini; the imported n:209 removed with one click, undone).
+- **Screenshots** (`docs/findings/2026-11-29-mini-roundabouts/`): 01 Freiburg n:336 before; 02a the
+  drag refused (building 11 m south-east); 02b the refusal offering "Mini-roundabout instead"; 03 the
+  German-style island added (2D); 04 its inspector; 05 the same in 3D; 06 York n:21 (signalised)
+  before; 07 the UK painted mini added from the junction inspector (the signal heads left belong to
+  the separate signalised junctions n:441 and n:1582); 08 in 3D; 09 and 10 traffic through it at
+  about 08:00 (2D, 3D); 11 York's imported n:209 with its centre handle; 12 after one click removed it.
+- **Bundled cities.** No archive, extract or bench file changed (`git diff origin/main -- fixtures
+  bench` is empty). `compile` reads the flag through `isMiniRoundabout`, identical for every
+  shipped node (no shipped ring center is `yield`); the bundled-city staleness tests, compiled
+  graph and state pins pass unchanged in `npm run check` and `test:city`.
+- **Extra files** beyond the contract's scope, needed to wire the feature in: `src/schema/history.ts`
+  (the command kind), `src/ui/store.ts` and `src/ui/sidebar.tsx` (the refusal's offer),
+  `playwright.config.ts` (light set), `docs/architecture.md` section 6.
+- **Not done.** Double mini-roundabouts and offset (non-centred) minis at T-junctions; a mini's island
+  is drawn but does not change the movement paths (cars cross it as at TASK-269's minis). Selecting a
+  junction under a place's 6 m pick circle stays hard (existing picking order), so the screenshot
+  script clicks beside such points.

@@ -75,8 +75,11 @@ test('York: the refusal offers a mini-roundabout; an imported one is removed', a
   await expect.poll(() => flagged(page, 'n:688')).toBe(true);
   expect((await city(page)).nodes['n:688']!.control).toBe('yield');
 
+  // Framing drags the map from the point itself: in the Select tool, not the Roundabout tool.
+  await button(page, 'Select').click();
   const imported = york.nodes['n:209']!.pos;
   await frame(page, imported, 8);
+  await button(page, 'Roundabout').click();
   c = await screen(page, imported);
   await page.mouse.click(c.x, c.y);
   await expect.poll(() => flagged(page, 'n:209')).toBe(false);

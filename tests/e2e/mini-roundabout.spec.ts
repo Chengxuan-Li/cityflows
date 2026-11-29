@@ -50,7 +50,9 @@ test('a refused ring offers a mini-roundabout; a click on its centre removes it'
   await refused.getByRole('button', { name: 'Mini-roundabout instead' }).click();
   await expect.poll(() => mini(page, 'n:8')).toBe(true);
   await expect(refused).toBeHidden();
-  expect((await city(page)).nodes['n:8']!.minorRoads).toHaveLength(4);
+  const edited = await city(page);
+  const entries = Object.values(edited.roads).filter((road) => road.to === 'n:8');
+  expect([...edited.nodes['n:8']!.minorRoads].sort()).toEqual(entries.map((r) => r.id).sort());
 
   // Undo and redo, then a click on its centre removes it.
   await button(page, 'Undo').click();
