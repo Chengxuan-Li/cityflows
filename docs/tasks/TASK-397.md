@@ -1,7 +1,6 @@
 # TASK-397 — Mini-roundabouts: vehicles drive round the island, not across it
 
-Status: built 2026-11-29 (Claude subagent), branch `task/397-mini-paths`, not merged. Base: main `fa520999`. Follow-up of TASK-395 in the owner's 9-hour run
-of 2026-11-29 (roundabouts are the owner's priority); city work merges under the traffic merge rule.
+Status: merged 2026-11-29 (Claude): paths at mini-roundabouts go round the island (clockwise in left-hand traffic); conflicts follow. York, London City, Heathrow landside and Freiburg (one mini) moved: Freiburg 59.22 to 60.26 s, others within 0.4 s, all showcases pass; Munich and cities without minis identical; airside identical.
 
 ## Finding (TASK-395)
 
