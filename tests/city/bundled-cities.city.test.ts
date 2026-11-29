@@ -37,11 +37,12 @@ test('the panel lists every bundled real place not held out of it, and each has 
 // street strips).
 // TASK-387: rebuild for geometry-checked parking-aisle turns and the inner-road lane map.
 // TASK-388: rebuild for the turn-arrow classification at shallow forks.
+// TASK-391: rebuild inferred building demand. Boston keeps its pinned airside.
 test.for([
-  ['london-city-airport', '72af16503857e2300409083457af3c736d35697f26bcd5d17cf5a355070df253'],
-  ['zurich-airport', 'c33c23f481aa28b246ad3bc17c2236f44b90e3ce19ff88352ca14c5c868165c8'],
-  ['boston-logan', '87847dd4cd5e29629bfccc7766921f3b11d63108fd6c8a322d31dac72f9b56a5'],
-  ['heathrow', '91b0a699b444b62d6c30cf6a619124d9f976542ecdb415c67c517b32b08732b6'],
+  ['london-city-airport', '43b56dd4574f91b041035bc1ec11288eb1fd4199aaa846a95fbd4757d3c2a333'],
+  ['zurich-airport', 'c94e7d11d22a6451e48d5a25529f838d326e844d5495e2d3cc7e0049ad33e127'],
+  ['boston-logan', '51c5f3698a1b5456efcc26b272afbb2dc08de2b11790d511cf7ca4be69f6d6f0'],
+  ['heathrow', '5d110c9e63dfa0a49db2897bb40f4f3a1b89cbb7eda770b9cedddf698384a6d4'],
 ] as const)('%s retains the reference archive bytes', ([id, sha256]) => {
   const archive = readFileSync(projectFile(id));
   expect(createHash('sha256').update(archive).digest('hex')).toBe(sha256);
@@ -86,6 +87,7 @@ test.for(Object.keys(realPlaceBuilds).filter((id) => id !== 'freiburg'))(
 // circulation (Kloten and the airport landside meet only on airport roads), and joins the panel.
 // TASK-354: Heathrow joined the panel on the owner's word (2026-11-25) without this gate; its landside
 // morning is to be measured and improved in parallel.
+// TASK-391: Boston drains after the building demand repair and joins the panel.
 describe.for([
   'munich',
   'sindelfingen',
@@ -94,6 +96,7 @@ describe.for([
   'york',
   'london-city-airport',
   'zurich-airport',
+  'boston-logan',
 ])('%s at the showcase demand', (id) => {
   (id in heldOutOfPanel ? test.fails : test)(
     'drains: no gridlock, no stalled head, no unroutable trip, no visit adds 900 s',

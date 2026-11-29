@@ -402,15 +402,15 @@ export function polygonCenter(ring: Vec2[]): Vec2 | undefined {
   if (area !== 0) return { x: origin.x + x / (3 * area), y: origin.y + y / (3 * area) };
 }
 
-// Preserve the original layout and ID allocation while generating fixed roadside strips.
-export function layoutConnector(city: City, compiled: CompiledCity, parking = false) {
+function layoutSnap(city: City, compiled: CompiledCity, parking: boolean, localDemand = false) {
   const { core } = networkAccess(compiled, 'none');
   const segments = compiled.lanes
     .filter((lane) => {
       if ((!parking && !core.has(lane.idx)) || !lane.allowed.includes('car')) return false;
       const road = city.roads[compiled.roads[lane.road]!.id]!;
       const access = road.access?.car ?? road.access?.all ?? 'yes';
-      return !parking || (access !== 'no' && access !== 'delivery');
+      if (localDemand && (road.layer ?? 0) < 0) return false;
+      return !(parking || localDemand) || (access !== 'no' && access !== 'delivery');
     })
     .flatMap((lane) =>
       lane.polyline.slice(1).map((b, i) => ({ lane, a: lane.polyline[i]!, b, i })),
@@ -430,7 +430,8 @@ export function layoutConnector(city: City, compiled: CompiledCity, parking = fa
       distance: Math.hypot(point.x - a.x - t * dx, point.y - a.y - t * dy),
     };
   }
-  return (point: Vec2): Place['connectors'][number] => {
+  return (point: Vec2) => {
+    if (!segments.length) return;
     let best = snap(0, point);
     for (let i = 1; i < segments.length; i++) {
       const candidate = snap(i, point);
@@ -438,13 +439,34 @@ export function layoutConnector(city: City, compiled: CompiledCity, parking = fa
     }
     const inset = Math.min(10, best.lane.lengthM / 2);
     return {
-      id: allocateId(city, 'c'),
-      roadId: compiled.roads[best.lane.road]!.id,
-      lane: best.lane.lane,
-      positionM: Math.max(inset, Math.min(best.lane.lengthM - inset, best.positionM)),
-      direction: 'both',
-      throughputPerMin: 30,
+      distanceM: best.distance,
+      connector: {
+        roadId: compiled.roads[best.lane.road]!.id,
+        lane: best.lane.lane,
+        positionM: Math.max(inset, Math.min(best.lane.lengthM - inset, best.positionM)),
+        direction: 'both' as const,
+        throughputPerMin: 30,
+      },
     };
+  };
+}
+
+// Preserve the original layout and ID allocation for mapped places and garages.
+export function layoutConnector(city: City, compiled: CompiledCity, parking = false) {
+  const snap = layoutSnap(city, compiled, parking);
+  return (point: Vec2): Place['connectors'][number] => ({
+    id: allocateId(city, 'c'),
+    ...snap(point)!.connector,
+  });
+}
+
+export function buildingConnector(city: City, compiled: CompiledCity, polygon: boolean) {
+  const snap = layoutSnap(city, compiled, false, polygon);
+  return (point: Vec2) => {
+    const hit = snap(point);
+    // A polygon can cut a whole district off its streets. Apply the same access distance
+    // limit as a repaired entrance, instead of assigning its commuters to another district.
+    return !polygon || (hit && hit.distanceM <= CAR_EXIT_MOVE_LIMIT_M) ? hit?.connector : undefined;
   };
 }
 

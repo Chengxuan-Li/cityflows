@@ -8,7 +8,6 @@ import { railFrameTiming, railTimingEnvironment } from './rail-frame-timing';
 // panel and by `?city=<id>`, paused at 07:00, and every place but Freiburg reports its frame
 // figures as the Freiburg landing spec measures them (render CPU p95 in 2D and 3D while the
 // morning plays, and the 3D build).
-// Places held out of the panel (`heldOutOfPanel` in bench/bundled-cities.ts) open by `?city=`.
 
 test.use({ trace: 'off' });
 if (process.platform === 'win32')
@@ -28,9 +27,8 @@ const realPlaces = [
   { id: 'london-city-airport', name: 'London City Airport' },
   { id: 'heathrow', name: 'London Heathrow Airport' },
   { id: 'zurich-airport', name: 'Zurich Airport' },
+  { id: 'boston-logan', name: 'Boston Logan Airport' },
 ];
-/** Boston has scene-load checks while its throughput gate is pending. */
-const heldOut = [{ id: 'boston-logan', name: 'Boston Logan Airport' }];
 
 const opened = async (page: Page, name: string, timeout = 60_000) => {
   // Sindelfingen's first frame takes 8 to 13 s on a busy machine (its rail clipping), longer than
@@ -86,24 +84,6 @@ for (const [width, height] of [
     expect(errors).toEqual([]);
   });
 
-for (const { id, name } of heldOut)
-  test(`${name} opens by URL and builds its 2D and 3D scenes`, async ({ page }) => {
-    test.setTimeout(240_000);
-    const errors = pageErrors(page);
-    await page.goto(`/?city=${id}`);
-    await opened(page, name, 180_000);
-    const canvas = page.locator('canvas[data-airside-areas]');
-    await expect(canvas).toHaveAttribute('data-airside-areas', /^[1-9]\d*$/);
-    await button(page, '3D').click();
-    await page.waitForFunction(
-      () => performance.getEntriesByName('cityflows:first-frame-3d').length > 0,
-      null,
-      { timeout: 120_000 },
-    );
-    await expect(page.locator('canvas[data-view="3d"]')).toBeVisible();
-    expect(errors).toEqual([]);
-  });
-
 for (const { id, name } of realPlaces.filter((place) => place.id !== 'freiburg'))
   test(`${name} renders in 2D and 3D while its morning plays`, async ({ page }, info) => {
     // Heathrow's 3D scene on a CI runner's software GPU outlasts 4 min (Full 45836124508).
@@ -119,7 +99,7 @@ for (const { id, name } of realPlaces.filter((place) => place.id !== 'freiburg')
     // Zurich's and Heathrow's archives load longest (TASK-302); CI runners need longer.
     await opened(page, name, id === 'zurich-airport' || id === 'heathrow' ? 180_000 : undefined);
     // TASK-295: an airport's airside is drawn as paving (aprons, taxiways, the runway).
-    if (id === 'london-city-airport' || id === 'zurich-airport')
+    if (id === 'london-city-airport' || id === 'zurich-airport' || id === 'boston-logan')
       expect(
         Number(await page.locator('canvas[data-airside-areas]').getAttribute('data-airside-areas')),
       ).toBeGreaterThan(2);
