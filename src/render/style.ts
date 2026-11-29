@@ -333,6 +333,8 @@ export const style = {
       industrial: 0xebeae7,
       railway: 0xe9e8e5,
       construction: 0xedeae3,
+      // TASK-389: a compact roundabout's mountable apron (setts).
+      apron: 0xd2cabc,
     } as Record<string, number>,
     rail: 0xa7aaa5,
     tram: 0xb2b5af,
@@ -470,6 +472,8 @@ export const style = {
   marking: markingTheme.colors.lane,
   connector: 0x6f827a,
   selection: 0x007aff,
+  // TASK-389: a dragged roundabout past the largest radius that fits (macOS system red).
+  alert: 0xff3b30,
   route: 0x007aff,
   driving: 0x8e8e93,
   // TASK-111: pedestrians, darker than the paving; a warmer tone while waiting at a kerb.
@@ -572,6 +576,7 @@ export const mapPalettes: Record<'light' | 'dark', MapPalette> = {
         industrial: 0x28292c,
         railway: 0x29292b,
         construction: 0x2b2a27,
+        apron: 0x3d3a35,
       },
       wall: 0x5a554b,
       wallEdge: 0x6d675b,

@@ -480,10 +480,12 @@ export function compileWalk(source: City, city: CompiledCity): WalkGraph {
         const node = city.nodes[atEnd ? road.to : road.from]!;
         const end =
           Math.min(near.along, length - near.along) > 30 ? 'midblock' : atEnd ? 'end' : 'start';
+        // TASK-389: no zebra on an editable roundabout's ring: a mapped crossing over it is
+        // crossed unmarked (walkers wait for a gap), and its paint goes (`mappedStripes`).
         const control: CrossingControl =
           node.signal && distance(node.pos, p) < 40
             ? 'signal'
-            : link.marking === 'none'
+            : link.marking === 'none' || road.roundaboutRing
               ? 'unmarked'
               : 'zebra';
         const junction = end !== 'midblock' || control === 'signal';

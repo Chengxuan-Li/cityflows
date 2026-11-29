@@ -182,3 +182,75 @@ Built on the same branch after Phase 1 merged (`980a8516`).
   e2e `tests/e2e/roundabout-imported.spec.ts` (full suite, not light: it loads Sindelfingen).
 - **Screenshots.** 15–26 in `docs/findings/2026-11-29-roundabouts/` (19 and 20 replaced after the
   lead's review: the building refusal, and r:191 with two lanes in 3D).
+
+## Result (Phase 3)
+
+Built on the same branch after Phase 2 merged (`ea1e9d37`).
+
+- **Fit and auto-fit.** `roundaboutFit` (`src/editor/commands/roundabout-fit.ts`) gives a
+  junction's least radius and the largest radius that fits (0.5 m steps), and names what stops a
+  larger one. The Roundabout tool shows this live: past the limit the dragged ring turns red over
+  the largest ring that fits, and the sidebar says why (e.g. "25 m does not fit: max 12.5 m
+  (building 16 m north-west). Release builds 12.5 m"). Releasing builds the largest ring that
+  fits. Where none fits, the drag stays red and releasing shows the reason. `addRoundabout` and
+  rebuilds refuse with the same reason and the largest radius that fits.
+- **Rules a ring must pass** (each refusal names its reason):
+  - each approach is long enough (split at 2r, 15 m beyond it);
+  - no building within the carriageway plus a 1.5 m kerb;
+  - no building beside the leg corridors (from the ring to each seam);
+  - no rail or tram track at the junction's grade within that reach;
+  - no two roads in one direction along one bearing;
+  - 8 m of ring between neighbouring arms' legs.
+- **Short arms.**
+  - A short arm whose far end is a simple junction is absorbed: at most two other arms, not
+    signalised, grouped or a ring, standing 5 m inside the seams. Its roads become arms of the
+    ring. Signalised junctions and junction groups still refuse.
+  - A short stub to a dead end stays whole as its own leg.
+  - Absorbed junctions are not restored on removal (the junction left is at the centre).
+- **Oblique arms.** Legs lean off their own arm's bearing, less where a neighbour is close (down to
+  the 8 m spacing). Merging two junctions by dragging over both is not done: absorption covers a
+  junction on a short arm, and a free merge of two junctions is out of this version.
+- **Compact rings.** Down to 13 m outer radius (11.25 m centreline) where no arm is a motorway or
+  trunk road; 20 m otherwise. A compact ring has one lane (a second is refused), 15 m legs with
+  10 m of approach beyond (so the set-back crossing fits), and a mountable apron drawn as a band of
+  setts.
+- **Lead review fixes.**
+  - Ring roads never take a default crossing (the shape rule missed rings with a near-tangent leg);
+    a mapped crossing over a ring is crossed unmarked and not painted.
+  - Place tints and land use stop at the ring and island.
+  - Trees and lamps on the ring, apron or legs go.
+  - Roadside strips on relaid roads go with a warning.
+  - The grey wedge north-west of Philadelphia n:514 is a mapped pedestrian area, not the old
+    junction's surface.
+- **Performance.** `relocateConnectors` compiles only the lanes (no rail, airside or walk graph),
+  and the builder relocates connectors only where one stands on a road it changes; it no longer
+  compiles to rank the approaches. An add at Freiburg n:204 dropped from 4.6 s to 2.6 s: 1.0 s for
+  the command plus 1.5 s for the editor's own commit compile, which is not changed. A rebuild of
+  Sindelfingen r:191 (Phase 2) takes 6.8 s.
+- **Tests.** `tests/editor/T12-roundabout-fit.test.ts` covers the fit and its limits, compact
+  rings, absorption and the signalised refusal, tracks, and real junctions. The e2e
+  `tests/e2e/roundabout-fit.spec.ts` (light set) covers the live limit and auto-fit, and a compact
+  ring.
+- **Screenshots.** 27–36 in `docs/findings/2026-11-29-roundabouts/`.
+
+Junctions tried: every node with three or more arms, at grade, not in a junction group or on a
+ring, without motorway, trunk, ramp or service arms. "Before" is Phase 2's tool at 20 m; "after"
+is `roundaboutFit`, and every fit was built.
+
+| city | tried | fit before | fit after | main refusals after (reason at the smallest ring) |
+| --- | --- | --- | --- | --- |
+| Freiburg | 49 | 0 | 0 | 21 building, 9 absorbed junction's arms too short, 8 junction outside the seams, 7 signalised junction on a short arm, 3 junction group |
+| Munich | 57 | 0 | 2 | 35 building, 10 junction outside the seams, 5 junction group, 2 dead end, 1 signalised |
+| York | 146 | 0 | 0 | 51 junction outside the seams, 27 building, 26 absorbed arms too short, 15 junction group, 13 signalised, 12 dead end |
+| Philadelphia | 159 | 0 | 4 | 71 building, 49 junction outside the seams, 8 absorbed arms too short, 7 signalised, 6 building beside legs |
+| Lübeck | 150 | 0 | 2 | 78 building, 34 junction outside the seams, 14 absorbed arms too short, 9 junction group, 5 signalised |
+| Sindelfingen | 80 | 2 | 6 | 19 junction outside the seams, 13 absorbed arms too short, 12 junction of 4 arms, 10 building, 7 sharp angle |
+| all | 641 | 2 | 14 | |
+
+The three requested cities are dense old centres: buildings stand closer than a compact ring
+needs (outer edge plus kerb, 14.75 m at the minimum), and blocks are shorter than a ring's
+approaches. Fits after: Munich n:238 (17 m, a dead-end stub kept whole) and n:504 (12.5 m);
+Philadelphia n:514, n:692, n:693, n:895; Lübeck n:511 and n:1286 (absorbs n:16); Sindelfingen n:48,
+n:205, n:628, n:658, n:1034 (52.5 m, absorbs three junctions) and n:1102 (absorbs n:167). With the
+first 10 m compact legs York n:688 and n:1474 also fitted; 15 m legs (so arms keep their
+crossings) and the leg clearance rule took them out.

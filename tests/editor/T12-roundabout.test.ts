@@ -163,7 +163,7 @@ test('T12 opens and removes a v1 roundabout saved by main, including baseline an
 
 test('T12 invalid radii and broken rings reject atomically', () => {
   const editor = createEditor(grid5x5());
-  expect(() => editor.apply({ ...add, radiusM: 100 })).toThrow(/too little road/);
+  expect(() => editor.apply({ ...add, radiusM: 100 })).toThrow(/does not fit here/);
   expect(editor.canUndo).toBe(false);
   expect(editor.apply(add).ok).toBe(true);
   const id = editor.city.nodes[nodeId]!.roundabout!.ringRoads[0]!;
@@ -306,7 +306,7 @@ test('T12 roundabout edits reject lanes the approach lacks and radii without roo
   ).toThrow(/Entry lanes must be 1 to 2/);
   expect(() => editor.apply({ kind: 'editRoundabout', nodeId, ringLanes: 3 })).toThrow(/1 or 2/);
   expect(() => editor.apply({ kind: 'editRoundabout', nodeId, radiusM: 60 })).toThrow(
-    /too little road/,
+    /does not fit here: arm r:\d+ is \d+ m to a junction of 4 arms \(n:\d+\); the largest that fits is 52 m/,
   );
   expect(() =>
     editor.apply({ kind: 'editRoundabout', nodeId, arm: { roadId: 'r:1', crossing: false } }),

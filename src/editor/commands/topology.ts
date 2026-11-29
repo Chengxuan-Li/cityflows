@@ -180,9 +180,12 @@ export function relocateConnectors(
   patch: CommandPatch,
   replacements: Record<string, string[]> = {},
 ): CommandPatch {
-  const before = compile(city);
+  // TASK-389: only lane lines and connector positions are read, which compile lays out before the
+  // rail, airside and walk graphs: those are left out (two full compiles took 2.8 s in Freiburg).
+  const lanesOnly = (c: City) => compile({ ...c, rail: undefined, airport: undefined }, () => {});
+  const before = lanesOnly(city);
   const draft = applyPatch(city, patch);
-  const after = compile({
+  const after = lanesOnly({
     ...draft,
     places: Object.fromEntries(
       Object.entries(draft.places).map(([id, place]) => [id, { ...place, connectors: [] }]),

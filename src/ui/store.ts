@@ -138,6 +138,8 @@ interface AppState {
   roadOptions: DrawRoadOptions;
   placeKind: PaintKind;
   placeHint: string;
+  /** TASK-389: the Roundabout tool's live size and limit while a ring is dragged. */
+  roundaboutHint: string;
   airsideOptions: AirsideOptions;
   /** The onboarding hint on screen, or null (onboarding.tsx). */
   hintStep: number | null;
@@ -638,6 +640,7 @@ export const useAppStore = create<AppState>((set, get) => {
     roadOptions: { twoWay: true, lanes: 1, roadClass: 'residential', speedKph: 30 },
     placeKind: 'residential',
     placeHint: '',
+    roundaboutHint: '',
     airsideOptions: { mode: 'stand', standKind: 'remote' },
     hintStep: null,
     tool: 'select',

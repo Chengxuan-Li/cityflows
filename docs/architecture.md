@@ -1716,6 +1716,30 @@ Semantics:
   signalised. Mini-roundabouts (TASK-269) are nodes, not rings: the tool builds a ring over one only
   where it fits; editing a painted mini is out of version 1. The renderer cuts land-use and green
   areas away under an editable roundabout's ring and island (`render/islands.ts`, 2D and 3D).
+- TASK-389 phase 3, adding at real junctions (`editor/commands/roundabout-fit.ts`). `roundaboutFit`
+  gives a junction's least radius (11.25 m centreline, a compact ring 13 m to its outer edge, where
+  no arm is a motorway or trunk road; else 20 m) and the largest that fits, in 0.5 m steps, with
+  what stops a larger one; `addRoundabout` and rebuilds refuse a radius outside it with that
+  reason and the largest that fits. A ring of radius r splits each approach at 2r (a compact
+  ring's legs are 10 m: at r + 10) and needs 15 m (compact: 10 m) of it beyond. It fits where:
+  every approach is that long, or is a stub to a dead end reaching 8 m past the ring (kept whole as
+  a leg), or ends at a simple junction (at most two other arms, not signalised, grouped or a
+  ring) standing 5 m inside the seams whose own roads are long enough: that junction is absorbed
+  (the road to it goes, its roads run on to the centre and become arms; its control goes); no
+  building comes within the carriageway plus a 1.5 m kerb, nor beside a leg corridor (the street's
+  width plus the kerb, from the ring to the seam); no rail or tram track at the junction's grade
+  comes within that reach; no two roads in one direction share a bearing; and neighbouring arms
+  leave 8 m of ring between their legs, each leg leaning off its own arm's bearing by 0.22 rad or
+  less (and keeping 8 m to its arm's other leg on a compact ring). The Roundabout tool shows the
+  limit while dragging (`EditOverlay.alerts`: the dragged ring red over the largest that fits; the
+  sidebar names the limit) and builds the largest ring that fits when released past it. A compact
+  ring has one lane (`editRoundabout` refuses a second) and a mountable apron, drawn as a band of
+  setts inside the carriageway (`render/islands.ts`, a synthetic land-use area). Ring roads of an
+  editable roundabout never take a crossing by the default rule; a mapped crossing over one is
+  crossed unmarked and not painted; place tints stop at the ring. Roadside strips on a removed
+  road, a leg or an absorbed junction's road go with a warning. `relocateConnectors` compiles only
+  the lanes (no rail, airside or walk graph), and the builder relocates connectors only where one
+  stands on a road it changed.
 - OSM `junction=roundabout` roads retain their imported geometry and direction. At their
   joining nodes non-ring incoming roads are marked as minor yield approaches, preserving
   explicit signals. Imported rings do not carry authored restoration records.

@@ -1,7 +1,13 @@
 import { distance } from '../../geo/polyline';
 import type { Vec2 } from '../../geo/vec2';
 import type { Scene } from '../../render/types';
-import { importedRings, ringCircle, type RoundaboutTarget } from '../../editor/commands/roundabout';
+import {
+  importedRings,
+  ringCircle,
+  roundaboutFit,
+  type RoundaboutTarget,
+} from '../../editor/commands/roundabout';
+import type { RoundaboutFit } from '../../editor/commands/roundabout-fit';
 import type { City, Command, Node, Road } from '../../schema';
 import { useAppStore } from '../store';
 import type { MapTool, ToolPointer } from './pointer-tool';
@@ -125,11 +131,24 @@ export function createRoundaboutTool(scene: Scene): MapTool {
   let handle: HandleDrag | null = null;
   let source: City | null = null;
   let radius = 20;
+  // TASK-389 (phase 3): the radii that fit at the selected junction, worked out on press.
+  let fit: RoundaboutFit | null = null;
   function cancel() {
     selected = null;
     handle = null;
     source = null;
+    fit = null;
+    useAppStore.setState({ roundaboutHint: '' });
     paint();
+  }
+  /** The radius a release builds: the dragged one, or the largest that fits past it. */
+  const fitted = () => (fit && fit.maxM !== null && radius > fit.maxM ? fit.maxM : radius);
+  function hint() {
+    if (!fit) return '';
+    if (fit.maxM === null) return `No roundabout fits here: ${fit.limit}`;
+    return radius > fit.maxM
+      ? `${radius} m does not fit: max ${fit.maxM} m (${fit.limit}). Release builds ${fit.maxM} m`
+      : `Radius ${radius} m · fits up to ${fit.maxM} m`;
   }
   /** Idle: every roundabout's handles. Adding: the ring being sized. Editing: the dragged ring. */
   function paint() {
@@ -138,7 +157,14 @@ export function createRoundaboutTool(scene: Scene): MapTool {
       const { center, radius } = dragPreview(handle);
       scene.setEditOverlay({ lines: [ringLine(center, radius)], handles: [handle.pos] });
     } else if (selected) {
-      scene.setEditOverlay({ lines: [ringLine(selected.pos, radius)], vertices: [selected.pos] });
+      // Past the limit the dragged ring turns red over the largest ring that fits.
+      const over = !fit || fit.maxM === null || radius > fit.maxM;
+      scene.setEditOverlay({
+        lines: fit && fit.maxM !== null ? [ringLine(selected.pos, fitted())] : [],
+        ...(over && { alerts: [ringLine(selected.pos, radius)] }),
+        vertices: [selected.pos],
+      });
+      useAppStore.setState({ roundaboutHint: hint() });
     } else if (city) {
       const handles = allRoundaboutHandles(city).flatMap((h) => [h.center, h.ring]);
       scene.setEditOverlay(handles.length ? { handles } : null);
@@ -146,7 +172,8 @@ export function createRoundaboutTool(scene: Scene): MapTool {
   }
   function move({ world }: ToolPointer) {
     if (handle) handle.pos = world;
-    else if (selected) radius = Math.max(20, Math.round(distance(world, selected.pos)));
+    else if (selected)
+      radius = Math.max(fit?.minM ?? 20, Math.round(distance(world, selected.pos) * 2) / 2);
     else return;
     paint();
   }
@@ -173,7 +200,8 @@ export function createRoundaboutTool(scene: Scene): MapTool {
           .filter((node) => !node.roundabout && distance(world, node.pos) <= HANDLE_PX / zoom)
           .sort((a, b) => distance(world, a.pos) - distance(world, b.pos))[0] ?? null;
       if (!selected) return false;
-      radius = 20;
+      fit = roundaboutFit(source, selected.id);
+      radius = fit.minM;
       paint();
       return true;
     },
@@ -187,9 +215,13 @@ export function createRoundaboutTool(scene: Scene): MapTool {
           (handle.kind === 'center'
             ? ({ kind: 'removeRoundabout', ...handle.handles.target } as const)
             : null))
-        : selected && ({ kind: 'addRoundabout', nodeId: selected.id, radiusM: radius } as const);
+        : selected && fit && fit.maxM !== null
+          ? ({ kind: 'addRoundabout', nodeId: selected.id, radiusM: fitted() } as const)
+          : null;
+      const refused = selected && fit?.maxM === null ? hint() : null;
       cancel();
       if (command) commit(command);
+      else if (refused) getState().reportError(refused);
     },
     keyDown(event) {
       if (event.key === 'Escape') cancel();

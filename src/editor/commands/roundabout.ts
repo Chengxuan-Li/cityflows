@@ -2,6 +2,18 @@ import { cumulativeLengths, distance, pointAtDistance, polylineLength } from '..
 import type { Vec2 } from '../../geo/vec2';
 import { compile } from '../../network';
 import { classRank } from '../../network/compile';
+import {
+  absorbJunctions,
+  COMPACT_OUTER_M,
+  COMPACT_RADIUS_M,
+  fitRadius,
+  legAngle,
+  MIN_RADIUS_M,
+  planAt,
+  seamM,
+  siteOf,
+  type RoundaboutFit,
+} from './roundabout-fit';
 import { generateSignalProgram } from '../../network/signal-program';
 import {
   allocateId,
@@ -290,26 +302,25 @@ function buildRoundabout(
   center: Node,
   radius: number,
   /** A rebuilt ring keeps the old ring's class, speed, access and name (TASK-389). */
-  like?: Road,
+  like: Road | undefined,
+  /** TASK-389 (phase 3): the junctions `planAt` absorbs into the ring, and the stubs it keeps
+   * whole as legs. */
+  absorbed: readonly NodeId[],
+  asIs: readonly RoadId[] = [],
 ): { city: City; warnings: NonNullable<CommandPatch['warnings']> } {
+  const original = city;
+  city = absorbJunctions(city, center.id, absorbed);
+  const removed = Object.keys(original.roads).filter((id) => !city.roads[id]);
   const incident = Object.values(city.roads).filter(
     (r) => r.from === center.id || r.to === center.id,
   );
   if (incident.length < 3) throw new Error('A roundabout needs at least three approach roads');
-  const short = incident.find((r) => polylineLength(r.centerline) <= radius * 2 + 15);
-  if (short)
-    throw new Error(
-      `Radius leaves too little road for the approach legs: ${short.id} is ${Math.round(polylineLength(short.centerline))} m, a ${radius} m ring needs more than ${radius * 2 + 15} m`,
-    );
-  const compiled = compile(city);
-  if (!compiled.ok) throw new Error('Roundabout requires a valid city');
   const busiest = incident
     .filter((r) => r.to === center.id)
     .sort(
       (a, b) =>
         b.lanes.length - a.lanes.length ||
-        compiled.compiled.roads[compiled.compiled.index.road.get(b.id)!]!.classRank -
-          compiled.compiled.roads[compiled.compiled.index.road.get(a.id)!]!.classRank ||
+        classRank[b.roadClass] - classRank[a.roadClass] ||
         a.id.localeCompare(b.id),
     )[0];
   if (!busiest) throw new Error('A roundabout needs an incoming approach');
@@ -318,13 +329,13 @@ function buildRoundabout(
   const split = new Set<string>();
   const halves: Record<RoadId, RoadId[]> = {};
   for (const original of incident) {
-    if (split.has(original.id)) continue;
+    if (split.has(original.id) || asIs.includes(original.id)) continue;
     const road = draft.roads[original.id]!;
     const length = polylineLength(road.centerline);
     const { patch, replacements } = splitWithoutConnectors(
       draft,
       road,
-      road.to === center.id ? length - radius * 2 : radius * 2,
+      road.to === center.id ? length - seamM(radius) : seamM(radius),
     );
     for (const id of Object.keys(patch.set.roads ?? {})) split.add(id);
     Object.assign(halves, replacements);
@@ -340,14 +351,25 @@ function buildRoundabout(
   };
   const sign = city.drivingSide === 'right' ? -1 : 1;
   const legs = Object.values(draft.roads).filter((r) => r.from === center.id || r.to === center.id);
-  const endpoints = legs
-    .map((road) => {
-      const incoming = road.to === center.id;
-      const line = road.centerline,
-        cumulative = cumulativeLengths(line);
-      const outside = pointAtDistance(line, cumulative, incoming ? 0 : cumulative.at(-1)!);
-      const radial = Math.atan2(outside.y - center.pos.y, outside.x - center.pos.x);
-      const angle = radial + (incoming ? 1 : -1) * sign * 0.22;
+  const seams = legs.map((road) => {
+    const incoming = road.to === center.id;
+    const line = road.centerline,
+      cumulative = cumulativeLengths(line);
+    const outside = pointAtDistance(line, cumulative, incoming ? 0 : cumulative.at(-1)!);
+    return {
+      road,
+      incoming,
+      outside,
+      radial: Math.atan2(outside.y - center.pos.y, outside.x - center.pos.x),
+    };
+  });
+  const radials = seams.map((seam) => seam.radial);
+  const endpoints = seams
+    .map(({ road, incoming, outside, radial }) => {
+      // TASK-389 (phase 3): each leg leans off its own arm's bearing, less where a neighbouring
+      // arm is close.
+      const toward = (incoming ? 1 : -1) * sign;
+      const angle = radial + toward * legAngle(radials, radial, toward === 1 ? 1 : -1, radius);
       const pos = {
         x: center.pos.x + radius * Math.cos(angle),
         y: center.pos.y + radius * Math.sin(angle),
@@ -375,7 +397,7 @@ function buildRoundabout(
       b = endpoints[(i + 1) % endpoints.length]!;
     let sweep = sign * (b.angle - a.angle);
     if (sweep <= 0) sweep += 2 * Math.PI;
-    if (sweep * radius < 8) throw new Error('Approaches are too close for this radius');
+    if (sweep * radius < 8 - 1e-6) throw new Error('Approaches are too close for this radius');
     const count = Math.max(4, Math.ceil((sweep * radius) / 2));
     const centerline = Array.from({ length: count + 1 }, (_, j) => {
       const angle = a.angle + (sign * sweep * j) / count;
@@ -407,9 +429,38 @@ function buildRoundabout(
   const ringRoads = Object.values(draft.roads)
     .filter((r) => r.streetGroupId?.startsWith(`roundabout:${center.id}:`))
     .map((r) => r.id);
-  const placed = relocateConnectors(city, diffCity(city, draft), halves);
-  warnings.push(...(placed.warnings ?? []));
-  draft = applyPatch(city, placed);
+  // Roadside parking on a removed road, a leg or an absorbed junction's road goes: a strip's
+  // stations no longer match the road (TASK-389 phase 3).
+  const relaid = new Set([
+    ...removed,
+    ...endpoints.map((e) => e.road.id),
+    ...Object.values(original.roads)
+      .filter((r) => absorbed.includes(r.from) || absorbed.includes(r.to))
+      .map((r) => r.id),
+  ]);
+  for (const facility of Object.values(draft.parking ?? {})) {
+    if (!facility.strip || !relaid.has(facility.strip.roadId)) continue;
+    const parking = { ...draft.parking };
+    delete parking[facility.id];
+    draft = { ...draft, parking };
+    warnings.push({
+      severity: 'warning',
+      code: 'parking_removed',
+      refs: [facility.id, facility.strip.roadId],
+      message: `Removed roadside parking ${facility.id} on ${facility.strip.roadId} for the roundabout`,
+    });
+  }
+  // Connectors move only where one stands on a road the build changed or removed (each
+  // relocation compiles the city twice).
+  const changed = new Set([...removed, ...Object.keys(diffCity(original, draft).set.roads ?? {})]);
+  const owners = [...Object.values(original.places), ...Object.values(original.parking ?? {})];
+  if (owners.some((owner) => owner.connectors.some((c) => changed.has(c.roadId)))) {
+    const onCenter = Object.values(halves).flat();
+    for (const id of removed) halves[id] = onCenter;
+    const placed = relocateConnectors(original, diffCity(original, draft), halves);
+    warnings.push(...(placed.warnings ?? []));
+    draft = applyPatch(original, placed);
+  }
   const { control, signal, minorRoads, turnRules } = center;
   draft.nodes[center.id] = {
     ...draft.nodes[center.id]!,
@@ -744,6 +795,8 @@ function edit(
   const ringLanes = command.ringLanes ?? lanes;
   if (command.ringLanes !== undefined && ringLanes !== 1 && ringLanes !== 2)
     throw new Error('A roundabout ring has 1 or 2 lanes');
+  if (ringLanes === 2 && lanes < 2 && record.restore && radius < MIN_RADIUS_M)
+    throw new Error(`A compact roundabout (under ${MIN_RADIUS_M} m) has one lane`);
   if (ringLanes === 2 && lanes < 2 && radius < TWO_LANE_RADIUS_M)
     throw new Error(
       `Two ring lanes need a radius of at least ${TWO_LANE_RADIUS_M} m (this ring has ${radius} m)`,
@@ -782,11 +835,9 @@ function edit(
     command.pos !== undefined && (command.pos.x !== center.pos.x || command.pos.y !== center.pos.y);
   const rebuild = radius !== record.radiusM || moved;
   if (rebuild) {
-    if (radius < 20)
+    if (radius < COMPACT_RADIUS_M && command.radiusM === undefined)
       throw new Error(
-        command.radiusM === undefined
-          ? `Moving rebuilds the ring at least 20 m in radius (this one is ${radius} m): set a radius first`
-          : 'Roundabout radius must be at least 20 m',
+        `Moving rebuilds the ring at least ${COMPACT_RADIUS_M} m in radius (this one is ${radius} m): set a radius first`,
       );
     const removal = removeRoundabout(city, center);
     warnings.push(...(removal.warnings ?? []));
@@ -796,8 +847,15 @@ function edit(
         draft,
         editTopology(draft, { kind: 'moveNode', nodeId: center.id, pos: command.pos! }),
       );
-    checkBuildings(draft, draft.nodes[center.id]!.pos, radius, ringLanes);
-    const built = buildRoundabout(draft, draft.nodes[center.id]!, radius, ring[0]);
+    const plan = planFor(draft, center.id, radius, ringLanes);
+    const built = buildRoundabout(
+      draft,
+      draft.nodes[center.id]!,
+      radius,
+      ring[0],
+      plan.absorbed,
+      plan.asIs,
+    );
     warnings.push(...built.warnings);
     draft = built.city;
     const rebuilt = draft.nodes[center.id]!;
@@ -824,60 +882,36 @@ function edit(
   return { ...diffCity(original, draft), warnings };
 }
 
-/** TASK-389: a kerb beyond the ring's carriageway that a building may not reach into. */
-const KERB_M = 1.5;
-const compass = [
-  'east',
-  'south-east',
-  'south',
-  'south-west',
-  'west',
-  'north-west',
-  'north',
-  'north-east',
-];
-
-/**
- * TASK-389 (phase 2): refuses a built or rebuilt ring whose carriageway and kerb would reach into
- * a building footprint (the city's context buildings), naming where it stands from the centre.
- */
-function checkBuildings(city: City, center: Vec2, radius: number, lanes: number) {
-  const inner = radius - (lanes * 3.5) / 2,
-    outer = radius + (lanes * 3.5) / 2 + KERB_M;
-  for (const feature of city.context?.features ?? []) {
-    if (feature.kind !== 'area' || feature.class !== 'building') continue;
-    const ring = feature.rings[0]!;
-    let near = Infinity,
-      far = 0,
-      nearest = ring[0]!;
-    for (const [i, p] of ring.entries()) {
-      const q = ring[(i + 1) % ring.length]!;
-      const { pos: point, distance: d } = nearestPointOnLine(center, [p, q]);
-      if (d < near) [near, nearest] = [d, point];
-      far = Math.max(far, distance(p, center));
-    }
-    let inside = false;
-    for (const [i, p] of ring.entries()) {
-      const q = ring[(i + 1) % ring.length]!;
-      if (
-        p.y > center.y !== q.y > center.y &&
-        center.x < ((q.x - p.x) * (center.y - p.y)) / (q.y - p.y) + p.x
-      )
-        inside = !inside;
-    }
-    if ((inside ? 0 : near) < outer && far > inner) {
-      const bearing = Math.atan2(nearest.y - center.y, nearest.x - center.x);
-      const side = compass[(Math.round(bearing / (Math.PI / 4)) + 8) % 8];
-      throw new Error(
-        `A ${Math.round(radius)} m ring would run into a building ${Math.round(inside ? 0 : near)} m ${side} of its centre`,
-      );
-    }
-  }
+/** The roads of every ring, recorded or imported, whose nodes a new ring never absorbs. */
+function ringRoadIds(city: City): Set<RoadId> {
+  return new Set([
+    ...Object.values(city.nodes).flatMap((node) => node.roundabout?.ringRoads ?? []),
+    ...importedRings(city).flatMap((ring) => ring.map((road) => road.id)),
+  ]);
 }
 
-function checkRadius(radius: number) {
-  if (!Number.isFinite(radius) || radius < 20)
-    throw new Error('Roundabout radius must be at least 20 m');
+/** TASK-389 (phase 3): the radii a new ring at a junction can take (the Roundabout tool's live
+ * limit and auto-fit). */
+export function roundaboutFit(city: City, nodeId: NodeId, lanes = 1): RoundaboutFit {
+  return fitRadius(siteOf(city, nodeId, ringRoadIds(city)), lanes);
+}
+
+/** Checks a ring of `radius` at the node and returns the junctions it absorbs; refuses with the
+ * reason and the largest radius that fits. */
+function planFor(city: City, nodeId: NodeId, radius: number, lanes: number) {
+  const site = siteOf(city, nodeId, ringRoadIds(city));
+  if (!Number.isFinite(radius) || radius < site.minM)
+    throw new Error(
+      site.standardWhy
+        ? `Roundabout radius must be at least ${site.minM} m (${site.standardWhy})`
+        : `Roundabout radius must be at least ${site.minM} m (a compact ring, ${COMPACT_OUTER_M} m to its outer edge)`,
+    );
+  const plan = planAt(site, radius, lanes);
+  if (plan.ok) return plan;
+  const fit = fitRadius(site, lanes);
+  throw new Error(
+    `A ${radius} m ring does not fit here: ${plan.limit}${fit.maxM !== null ? `; the largest that fits is ${fit.maxM} m` : ''}`,
+  );
 }
 
 export function editRoundabout(
@@ -917,9 +951,15 @@ export function editRoundabout(
   }
   const center = requireEntity(city.nodes, command.nodeId);
   if (center.roundabout) throw new Error('This junction is already a roundabout');
-  checkRadius(command.radiusM);
-  checkBuildings(city, center.pos, command.radiusM, 1);
-  const { city: built, warnings } = buildRoundabout(city, center, command.radiusM);
+  const plan = planFor(city, center.id, command.radiusM, 1);
+  const { city: built, warnings } = buildRoundabout(
+    city,
+    center,
+    command.radiusM,
+    undefined,
+    plan.absorbed,
+    plan.asIs,
+  );
   const rebuilt = built.nodes[center.id]!;
   const settings = armsOf(built, ringOf(built, rebuilt)).map((arm) => ({
     arm,
