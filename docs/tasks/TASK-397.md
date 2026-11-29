@@ -89,3 +89,30 @@ paths move, showcase morning (0.15, mode choice on, 07:00–10:00):
 **Airside** (`bench/airside-delay.ts`, seed 1, `--checks`): Heathrow 06:00–08:00 155 completed / 4
 go-arounds / 0 overlaps / 0 real runway conflicts on both; London City 150 / 0 / 0 / 0 on both; the
 whole reports are identical to main's apart from wall time.
+
+- **Tests.** `tests/network/mini-roundabout-paths.test.ts`: the grid's centre made a mini-roundabout,
+  under right-hand traffic and mirrored under left-hand: every car path stays at least the island
+  radius plus 0.9 m off the centre and sweeps round it in the circulating sense, lane ends kept,
+  through traffic swings round and the turn across the flow goes over half round, and the node's
+  conflicts are exactly the crossing or same-exit pairs of the new paths with zones on them. It
+  fails on main (a path 1.35 m from the centre against 6.56 m needed).
+- **Re-pins.** Freiburg's showcase-morning state (`tests/city/freiburg.city.test.ts`, 2977102306 to
+  984432786); London City's and Heathrow's compiled graphs and first-minute states
+  (`tests/traffic/bundled-airport-load.test.ts`; loaded states and flight boards unchanged). No archive,
+  extract or bench file changed; the other airport pins (Zurich, Boston) and every other city pin hold.
+- **Screenshots** (`docs/findings/2026-11-29-mini-paths/`, before on main, after on the branch, York
+  under its UK theme; the debug view pairs are the proof of the paths): 01a–c and 02 York n:209
+  (imported) with a car in the junction, 2D frames 0.4 s apart and 3D, before; 03a–c and 04 York n:21
+  made a mini with the Roundabout tool's command, before; 05a–c, 06, 07a–c, 08 the same after (07: a
+  vehicle circling the east side of the disc); 09 and 10 the debug view "Lanes and movements" at n:209
+  and n:21 before (paths straight across the disc); 11 and 12 after (paths round it, clockwise).
+- **Extra files** beyond the contract's scope: `docs/architecture.md` (5.2 and the TASK-395 bullet in
+  section 6 describe the rule).
+- **Not done.** Per-class paths (trucks and buses take the cars' path; their bodies may cross the
+  island). At a large junction whose nearest lane end is close to the centre (Heathrow n:4104) every
+  path circles at that lane end's radius, tighter than the junction allows elsewhere.
+- **Tiers** (origin/main unchanged at `2316e922`, so nothing to merge): `npm run check` 318 files
+  passed, 1 skipped (2,305 tests passed, 2 skipped; build done); `test:city` 77 files passed (300
+  tests, 1 skipped); `test:traffic:light` 2 files passed (5 tests, 1 expected fail); `test:e2e:light`
+  66 passed (port 5395); `mini-roundabout.spec.ts` and `mini-roundabout-york.spec.ts` 2 passed;
+  `bundled-airport-load.test.ts` 4 passed.
