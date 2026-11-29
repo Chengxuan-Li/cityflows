@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { expect, test } from 'vitest';
 import { grid5x5 } from '../../src/fixtures/grid5x5';
 import { createEditor } from '../../src/editor';
+import { roundaboutLayout, type RoundaboutLayout } from '../../src/editor/commands/roundabout';
 import { citySchema } from '../../src/schema';
 import { openProject } from '../../src/project/open';
 import { createEngine } from '../../src/sim/engine';
@@ -169,5 +170,147 @@ test('T12 invalid radii and broken rings reject atomically', () => {
   expect(editor.apply({ kind: 'deleteRoad', roadId: id }).ok).toBe(true);
   const before = editor.city;
   expect(() => editor.apply(remove)).toThrow(id);
+  expect(editor.city).toBe(before);
+});
+
+// TASK-389: editing after creation.
+const layout = (city: Parameters<typeof roundaboutLayout>[0]) => roundaboutLayout(city, nodeId);
+const saved = (city: unknown) => citySchema.parse(JSON.parse(JSON.stringify(city)));
+
+test('T12 each roundabout edit is one undoable command that survives save and load', () => {
+  const city = createEditor(grid5x5()).city;
+  const editor = createEditor(city);
+  expect(editor.apply(add).ok).toBe(true);
+  const built = layout(editor.city);
+  expect(built).toMatchObject({ radiusM: 25, ringLanes: 1 });
+  expect(built.arms).toHaveLength(4);
+  for (const arm of built.arms)
+    expect(arm).toMatchObject({ entryLanes: 2, exitLanes: 2, maxEntryLanes: 2, crossing: true });
+  const west = built.arms.find((arm) => Math.abs(Math.abs(arm.bearing) - Math.PI) < 1e-6)!;
+  const edits = [
+    { kind: 'editRoundabout', nodeId, ringLanes: 2 },
+    { kind: 'editRoundabout', nodeId, arm: { roadId: west.entry!, entryLanes: 1 } },
+    { kind: 'editRoundabout', nodeId, arm: { roadId: west.exit!, exitLanes: 1, crossing: false } },
+    { kind: 'editRoundabout', nodeId, radiusM: 35 },
+    { kind: 'editRoundabout', nodeId, pos: { x: 250, y: 236 } },
+  ] as const;
+  const expected = [
+    (l: RoundaboutLayout) => expect(l.ringLanes).toBe(2),
+    (l: RoundaboutLayout) => expect(l.arms[0]).toMatchObject({ entryLanes: 1, exitLanes: 2 }),
+    (l: RoundaboutLayout) =>
+      expect(l.arms[0]).toMatchObject({ entryLanes: 1, exitLanes: 1, crossing: false }),
+    // A rebuild keeps the ring's lanes and each arm's settings.
+    (l: RoundaboutLayout) =>
+      expect(l).toMatchObject({
+        radiusM: 35,
+        ringLanes: 2,
+        arms: [{ entryLanes: 1, exitLanes: 1, crossing: false }, {}, {}, {}],
+      }),
+    (l: RoundaboutLayout) =>
+      expect(l.arms.map((a) => [a.entryLanes, a.exitLanes, a.crossing])).toEqual([
+        [1, 1, false],
+        [2, 2, true],
+        [2, 2, true],
+        [2, 2, true],
+      ]),
+  ];
+  for (const [i, command] of edits.entries()) {
+    const before = editor.city;
+    const result = editor.apply(command);
+    expect(result.ok, JSON.stringify(result.diagnostics)).toBe(true);
+    const after = editor.city;
+    expected[i]!(layout(after));
+    expect(editor.history).toHaveLength(i + 2);
+    expect(editor.undo()?.ok).toBe(true);
+    expect({ ...editor.city, version: before.version }).toEqual(before);
+    expect(editor.redo()?.ok).toBe(true);
+    expect({ ...editor.city, version: after.version }).toEqual(after);
+    expect(layout(saved(after))).toEqual(layout(after));
+  }
+  expect(editor.city.nodes[nodeId]!.pos).toEqual({ x: 250, y: 236 });
+  const reopened = createEditor(saved(editor.city));
+  const record = reopened.city.nodes[nodeId]!.roundabout!;
+  for (const id of record.ringRoads) expect(reopened.city.roads[id]!.lanes).toHaveLength(2);
+  expect(reopened.apply(remove).ok).toBe(true);
+  const { pos, ...junction } = reopened.city.nodes[nodeId]!;
+  expect({ ...junction, pos: city.nodes[nodeId]!.pos }).toEqual(city.nodes[nodeId]);
+  expect(pos.x).toBeCloseTo(250, 3);
+  expect(pos.y).toBeCloseTo(236, 3);
+});
+
+test('T12 a two-lane ring takes every exit from the outer lane and moves out before it', () => {
+  const editor = createEditor(grid5x5());
+  expect(editor.apply(add).ok).toBe(true);
+  expect(editor.apply({ kind: 'editRoundabout', nodeId, ringLanes: 2 }).ok).toBe(true);
+  const { compiled, city } = editor;
+  const ring = new Set(city.nodes[nodeId]!.roundabout!.ringRoads);
+  const onRing = (lane: number) => ring.has(compiled.roads[compiled.lanes[lane]!.road]!.id);
+  const kinds = new Set<string>();
+  for (const movement of compiled.movements) {
+    const from = onRing(movement.fromLane),
+      to = onRing(movement.toLane);
+    if (!from && !to) continue;
+    const a = compiled.lanes[movement.fromLane]!.lane,
+      b = compiled.lanes[movement.toLane]!.lane;
+    kinds.add(from && to ? `ring ${a}>${b}` : from ? `exit from ${a}` : `entry to ${b}`);
+  }
+  expect([...kinds].sort()).toEqual([
+    'entry to 0',
+    'entry to 1',
+    'exit from 1',
+    'ring 0>0',
+    'ring 0>1',
+    'ring 1>1',
+  ]);
+});
+
+test('T12 removal without a stored junction gives priority to the bigger road', () => {
+  const city = createEditor(grid5x5()).city;
+  for (const id of ['r:52', 'r:53', 'r:70', 'r:71']) city.roads[id]!.roadClass = 'secondary';
+  const editor = createEditor(city);
+  expect(editor.apply(add).ok).toBe(true);
+  // An imported ring adopted later stores no original junction (TASK-389 phase 2).
+  const { restore: _, ...record } = editor.city.nodes[nodeId]!.roundabout!;
+  const adopted = structuredClone(editor.city);
+  adopted.nodes[nodeId]!.roundabout = record;
+  const reopened = createEditor(saved(adopted));
+  expect(reopened.apply(remove).ok).toBe(true);
+  const junction = reopened.city.nodes[nodeId]!;
+  expect(junction.control).toBe('yield');
+  expect(junction.signal).toBeNull();
+  expect([...junction.minorRoads].sort()).toEqual(['r:64', 'r:69']);
+  expect(
+    reopened.apply({ kind: 'setControl', nodeId, control: 'stop', minorRoads: ['r:64'] }).ok,
+  ).toBe(true);
+});
+
+test('T12 a v1 roundabout saved by main takes edits and still restores its signal', async () => {
+  const fixture = new URL('./main-v1-roundabout.cityflows', import.meta.url);
+  const opened = await openProject(await readFile(fixture));
+  if (!opened.ok) throw new Error(opened.error);
+  const editor = createEditor(opened.project.city);
+  expect(layout(editor.city)).toMatchObject({ ringLanes: 1 });
+  expect(editor.apply({ kind: 'editRoundabout', nodeId, ringLanes: 2 }).ok).toBe(true);
+  expect(editor.apply({ kind: 'editRoundabout', nodeId, radiusM: 30 }).ok).toBe(true);
+  expect(layout(editor.city)).toMatchObject({ radiusM: 30, ringLanes: 2 });
+  expect(editor.apply(remove).ok).toBe(true);
+  expect(editor.city.nodes[nodeId]).toEqual(grid5x5().nodes[nodeId]);
+});
+
+test('T12 roundabout edits reject lanes the approach lacks and radii without room', () => {
+  const editor = createEditor(grid5x5());
+  expect(editor.apply(add).ok).toBe(true);
+  const arm = layout(editor.city).arms[0]!;
+  const before = editor.city;
+  expect(() =>
+    editor.apply({ kind: 'editRoundabout', nodeId, arm: { roadId: arm.entry!, entryLanes: 3 } }),
+  ).toThrow(/Entry lanes must be 1 to 2/);
+  expect(() => editor.apply({ kind: 'editRoundabout', nodeId, ringLanes: 3 })).toThrow(/1 or 2/);
+  expect(() => editor.apply({ kind: 'editRoundabout', nodeId, radiusM: 60 })).toThrow(
+    /too little road/,
+  );
+  expect(() =>
+    editor.apply({ kind: 'editRoundabout', nodeId, arm: { roadId: 'r:1', crossing: false } }),
+  ).toThrow(/not a leg/);
   expect(editor.city).toBe(before);
 });

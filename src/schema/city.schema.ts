@@ -168,7 +168,7 @@ const restoreSchema = junctionControls.refine(requiresSignal, signalRequired);
 const roundaboutSchema = z.object({
   radiusM: z.number().positive(),
   ringRoads: z.array(roadId).min(3),
-  restore: restoreSchema,
+  restore: restoreSchema.optional(),
 });
 export const nodeSchema = junctionSchema.safeExtend({
   roundabout: roundaboutSchema.optional(),
@@ -209,8 +209,10 @@ const legacyNodeSchema = junctionSchema
     };
   });
 
-// History patches have their own version and can contain nodes from either city schema.
-export const projectNodeSchema = z.union([nodeSchema, legacyNodeSchema]);
+// History patches have their own version and can contain nodes from either city schema. TASK-389:
+// the legacy record comes first: with `restore` optional the current schema would accept it and
+// drop its snapshot, leaving no original junction to restore.
+export const projectNodeSchema = z.union([legacyNodeSchema, nodeSchema]);
 
 const geo = z.object({
   origin: z.object({ lon: z.number().min(-180).max(180), lat: z.number().gt(-90).lt(90) }),

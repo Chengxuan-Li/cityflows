@@ -85,6 +85,15 @@ export type Command =
   | { kind: 'removeRamp'; roadId: RoadId }
   | { kind: 'addRoundabout'; nodeId: NodeId; radiusM: number }
   | { kind: 'removeRoundabout'; nodeId: NodeId }
+  // TASK-389: each field given changes the roundabout; `arm.roadId` is one of the arm's legs.
+  | {
+      kind: 'editRoundabout';
+      nodeId: NodeId;
+      radiusM?: number;
+      pos?: Vec2;
+      ringLanes?: number;
+      arm?: { roadId: RoadId; entryLanes?: number; exitLanes?: number; crossing?: boolean };
+    }
   | { kind: 'moveNode'; nodeId: NodeId; pos: Vec2 } // Gate 2
   | { kind: 'addPlace'; place: Omit<Place, 'id'> }
   | { kind: 'updatePlace'; placeId: PlaceId; patch: Partial<Omit<Place, 'id' | 'connectors'>> }

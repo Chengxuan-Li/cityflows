@@ -358,8 +358,12 @@ export interface City {
   nextId: number; // single counter for all id kinds
 }
 
+/** An editable roundabout on its center node (TASK-049, TASK-059, TASK-389). The ring's lanes, the
+ * entry and exit lanes of each arm and its crossing are those of the ring roads and legs. */
 export interface Roundabout {
   radiusM: number;
   ringRoads: RoadId[];
-  restore: Pick<Node, 'control' | 'signal' | 'minorRoads' | 'turnRules'>;
+  /** The junction it replaced; absent where none was stored, and removal gives priority to the
+   * bigger road (class, then lanes) with yield on the minor arms. */
+  restore?: Pick<Node, 'control' | 'signal' | 'minorRoads' | 'turnRules'>;
 }
