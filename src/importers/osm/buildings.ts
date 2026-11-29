@@ -2,10 +2,10 @@ import { areaD, booleanOpD, ClipType, FillRule } from 'clipper2-ts';
 import { pointInPolygon, segmentsIntersect } from '../../geo/polyline';
 import type { Vec2 } from '../../geo/vec2';
 import type { CompiledCity } from '../../network';
-import type { City, Place } from '../../schema';
+import { allocateId, type City, type Place } from '../../schema';
 import { contains, type Bounds } from './clip';
 import type { OsmData, OsmTags } from './parse';
-import { addPlace, layoutConnector, polygonCenter } from './places';
+import { addPlace, buildingConnector, polygonCenter } from './places';
 
 type Use = 'residential' | 'commercial' | 'retail' | 'industrial';
 const uses = new Set(['residential', 'commercial', 'retail', 'industrial']);
@@ -227,7 +227,9 @@ export function addBuildings(
       !building ||
       tag.amenity === 'parking' ||
       tag.amenity === 'school' ||
-      tag.railway === 'station'
+      tag.railway === 'station' ||
+      tag.aeroway === 'terminal' ||
+      tag.aeroway === 'hangar'
     )
       continue;
     const plot = land.find(
@@ -304,7 +306,7 @@ export function addBuildings(
     if (group) group.push(item);
     else groups.push([item]);
   }
-  const connector = layoutConnector(city, compiled);
+  const connector = buildingConnector(city, compiled, bounds.ring !== undefined);
   for (const group of groups) {
     const first = group[0]!;
     const total = group.reduce((sum, item) => sum + item.count, 0);
@@ -317,6 +319,8 @@ export function addBuildings(
     // TASK-198: a group along a concave polygon edge can centre outside the ring.
     if (bounds.ring && !contains(bounds, center))
       center = group.reduce((a, b) => (b.count > a.count ? b : a)).center;
+    const entry = connector(center);
+    if (!entry) continue;
     const kind: Place['kind'] =
       first.use === 'residential' ? 'residential' : first.use === 'retail' ? 'retail' : 'work';
     const shape: Place['shape'] =
@@ -350,6 +354,6 @@ export function addBuildings(
     );
     place.population = kind === 'residential' ? count : 0;
     place.jobs = kind === 'residential' ? 0 : count;
-    place.connectors.push(connector(center));
+    place.connectors.push({ id: allocateId(city, 'c'), ...entry });
   }
 }
