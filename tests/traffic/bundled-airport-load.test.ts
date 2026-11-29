@@ -27,11 +27,13 @@ import { limit } from '../timeouts';
 // TASK-387 re-pins graphs and startup states changed by the parking turns and junction lane map.
 // TASK-391 re-pins graphs and road startup states for corrected building demand. Boards match.
 // TASK-392 re-pins Zurich's graph and startup states after moving its motorway entrances.
+// TASK-397 re-pins London City's and Heathrow's graphs and first minute: their mini-roundabouts'
+// movements go round the island. Loaded states and boards are unchanged.
 const pins = [
   {
     id: 'london-city-airport',
-    compiled: '08753a2c56de7a344bd68f224c44e07370ed9e7b3ac8950d90a314e2cbac8fcf',
-    state: [1431880765, 30288538],
+    compiled: 'd0b1c82de4b4bcc3506755e0731826a2471e13361a56b40e493ded554593cb53',
+    state: [1431880765, 2111486227],
     board: 'b1c98cc15570f53d5c02f8cf2828b09879337d4d04325b68fcb4eebfe15f180c',
   },
   {
@@ -48,8 +50,8 @@ const pins = [
   },
   {
     id: 'heathrow',
-    compiled: '21bd320157a836ec03f7ce2e478a51e1bd91dbebdc4bff56090ce165eeec0e05',
-    state: [1362979378, 1333649988],
+    compiled: '12b51aeb539d75b26abfd83e77cff37fa24fcc9d6b34965098ad7ce73c1ef9f5',
+    state: [1362979378, 1225375150],
     board: '435dc959537475c17c6bf90a6934b8882ab64c0773940341c03a49d4c60e3e98',
   },
 ];
