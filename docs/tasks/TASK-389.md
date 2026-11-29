@@ -1,6 +1,6 @@
 # TASK-389 — Roundabout tool: add, edit and remove, on the grid first, then real cities
 
-Status: running 2026-11-29 (Claude subagent). Base: main `c92e92b8`. Owner priority (ahead of the Munich follow-up);
+Status: Phase 1 merged 2026-11-29 (grid: handles, ring lanes, arm lanes and crossings, removal priority rule, two-lane lane choice; bundled cities identical); Phase 2 running (Claude subagent). Base: main `c92e92b8`. Owner priority (ahead of the Munich follow-up);
 owner accepted the lead's defaults 2026-11-29.
 
 ## Today
