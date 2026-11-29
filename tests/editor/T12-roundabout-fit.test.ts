@@ -45,13 +45,13 @@ test('T12 compact rings go down to 13 m outer radius, one lane, never on a trunk
   );
   expect(editor.apply({ kind: 'addRoundabout', nodeId, radiusM: COMPACT_RADIUS_M }).ok).toBe(true);
   const record = editor.city.nodes[nodeId]!.roundabout!;
-  // Compact legs are 10 m: the seams stand 21.25 m from the centre.
+  // Compact legs are 15 m: the seams stand 26.25 m from the centre.
   const ringNodes = new Set(record.ringRoads.map((id) => editor.city.roads[id]!.from));
   const leg = Object.values(editor.city.roads).find(
     (r) => ringNodes.has(r.to) && !record.ringRoads.includes(r.id),
   )!;
   const seam = editor.city.nodes[leg.from]!.pos;
-  expect(Math.hypot(seam.x - 240, seam.y - 240)).toBeCloseTo(21.25, 1);
+  expect(Math.hypot(seam.x - 240, seam.y - 240)).toBeCloseTo(26.25, 1);
   expect(() => editor.apply({ kind: 'editRoundabout', nodeId, ringLanes: 2 })).toThrow(
     'A compact roundabout (under 20 m) has one lane',
   );
@@ -112,20 +112,22 @@ test('T12 a short arm to a simple junction is absorbed into the ring; a signalis
   expect(roundaboutFit(signalled, nodeId).limit).toMatch(/to a signalised junction \(n:\d+\)/);
 });
 
-test('T12 real junctions: Munich n:504 and York n:688 fit, York n:688 absorbing n:694', async () => {
+test('T12 real junctions: Munich n:504 fits compact, Luebeck n:1286 absorbs n:16', async () => {
   const open = async (id: string) => {
     const opened = await openProject(await readFile(`fixtures/projects/${id}.cityflows.json`));
     if (!opened.ok) throw new Error(opened.error);
     return opened.project.city;
   };
-  const york = await open('york');
-  const fit = roundaboutFit(york, 'n:688');
-  expect(fit).toMatchObject({ maxM: 14.5 });
-  const editor = createEditor(york);
-  expect(editor.apply({ kind: 'addRoundabout', nodeId: 'n:688', radiusM: 14.5 }).ok).toBe(true);
-  expect(editor.city.nodes['n:694']).toBeUndefined();
+  expect(roundaboutFit(await open('munich'), 'n:504')).toMatchObject({ maxM: 12.5 });
+  const luebeck = await open('luebeck');
+  expect(roundaboutFit(luebeck, 'n:1286')).toMatchObject({ maxM: 12.5 });
+  const editor = createEditor(luebeck);
+  expect(editor.apply({ kind: 'addRoundabout', nodeId: 'n:1286', radiusM: 12.5 }).ok).toBe(true);
+  expect(editor.city.nodes['n:16']).toBeUndefined();
   expect(editor.undo()?.ok).toBe(true);
-  expect({ ...editor.city, version: york.version }).toEqual(york);
+  expect({ ...editor.city, version: luebeck.version }).toEqual(luebeck);
+  // York n:688 (George Street) fitted with 10 m compact legs; with 15 m ones, n:694 lies outside.
+  expect(roundaboutFit(await open('york'), 'n:688').maxM).toBeNull();
 });
 
 test('T12 a ring never cuts rail or tram tracks at its grade', () => {

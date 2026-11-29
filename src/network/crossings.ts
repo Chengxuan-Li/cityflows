@@ -200,7 +200,14 @@ export function crossingDefault(
   // TASK-131: no crossing on a junction group's inner road; crossings stand at its entries.
   if (road.group !== undefined) return false;
   const aisles = aisleRoads(city);
-  if (expressway(road) || aisles.has(road.idx) || cityTopology(city).ring.has(road.idx))
+  // TASK-389: an editable roundabout's ring roads never carry a crossing, whether or not the
+  // shape rule finds the ring (a leg leaving close to tangent hides it).
+  if (
+    expressway(road) ||
+    aisles.has(road.idx) ||
+    road.roundaboutRing ||
+    cityTopology(city).ring.has(road.idx)
+  )
     return false;
   if (ringSeam(city, node)) return false;
   if (road.roadClass === 'trunk' && !mappedArm(city, road, atEnd, source).length) return false;

@@ -18,8 +18,9 @@ export const COMPACT_OUTER_M = 13;
 export const COMPACT_RADIUS_M = COMPACT_OUTER_M - 1.75;
 const MAX_RADIUS_M = 60;
 /** Where a ring splits an approach, from the centre: 2r, so each leg is r long; a compact ring's
- * legs are 10 m (room for a crossing set back a car length), with 10 m of approach beyond. */
-const COMPACT_LEG_M = 10;
+ * legs are 15 m (room for a crossing set back a car length once the junctions take their
+ * setbacks), with 10 m of approach beyond. */
+const COMPACT_LEG_M = 15;
 const COMPACT_BEYOND_M = 10;
 export const seamM = (radius: number) =>
   radius < MIN_RADIUS_M ? radius + COMPACT_LEG_M : 2 * radius;

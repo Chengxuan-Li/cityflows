@@ -1,5 +1,5 @@
 import { booleanOpD, ClipType, FillRule } from 'clipper2-ts';
-import { pointInPolygon } from '../geo/polyline';
+import { pointInPolygon, segmentDistance } from '../geo/polyline';
 import type { Vec2 } from '../geo/vec2';
 import type { City, ContextFeature, Place } from '../schema';
 
@@ -43,7 +43,37 @@ export function maskRoundaboutIslands(
       ys = disc.map((p) => p.y);
     return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)] as const;
   });
-  return [...maskedLand(features, discs, bounds), ...aprons];
+  // Trees and lamps standing on a ring road, its apron or a leg go: points within a road's half
+  // width plus a metre of its centreline (TASK-389 phase 3).
+  const paved = Object.values(city.nodes ?? {}).flatMap((node) => {
+    const record = node.roundabout;
+    if (!record) return [];
+    const ringIds = new Set(record.ringRoads);
+    const ringNodes = new Set(record.ringRoads.map((id) => city.roads?.[id]?.from));
+    return Object.values(city.roads ?? {}).filter(
+      (road) => ringIds.has(road.id) || ringNodes.has(road.from) || ringNodes.has(road.to),
+    );
+  });
+  const ringRoads = new Set(
+    Object.values(city.nodes ?? {}).flatMap((node) => node.roundabout?.ringRoads ?? []),
+  );
+  const reaches = paved.map(
+    (road) =>
+      road.lanes.reduce((sum, lane) => sum + lane.widthM, 0) / 2 +
+      Math.abs(road.lateralOffsetM) +
+      (ringRoads.has(road.id) ? APRON_M : 0) +
+      1,
+  );
+  const onRoad = (p: Vec2) =>
+    paved.some((road, k) =>
+      road.centerline.some(
+        (q, i) => i > 0 && segmentDistance(p, road.centerline[i - 1]!, q) < reaches[k]!,
+      ),
+    );
+  const kept = maskedLand(features, discs, bounds).filter(
+    (feature) => feature.kind !== 'point' || !onRoad(feature.pos),
+  );
+  return [...kept, ...aprons];
 }
 
 /** A compact roundabout's apron width. */
