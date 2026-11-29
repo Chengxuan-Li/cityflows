@@ -52,7 +52,7 @@ function indices(entities: { id: string; idx: number }[]): Map<string, number> {
   return new Map(entities.map((entity) => [entity.id, entity.idx]));
 }
 
-const classRank: Record<RoadClass, number> = {
+export const classRank: Record<RoadClass, number> = {
   motorway: 8,
   trunk: 7,
   primary: 6,
@@ -131,6 +131,7 @@ export function compile(city: City, deferWalk?: (finish: () => void) => void): C
   const incoming = nodes.map((): CRoad[] => []);
   const outgoing = nodes.map((): CRoad[] => []);
   const headings: { start: number; end: number }[] = [];
+  const ringRoads = new Set(sourceNodes.flatMap((node) => node.roundabout?.ringRoads ?? []));
   const roads: CRoad[] = sourceRoads.map((road, idx) => {
     const from = nodeIndex.get(road.from)!;
     const to = nodeIndex.get(road.to)!;
@@ -163,6 +164,7 @@ export function compile(city: City, deferWalk?: (finish: () => void) => void): C
       speedLimitMps: road.speedLimitMps,
       streetGroupId: road.streetGroupId,
       corridorId: road.corridorId ?? road.streetGroupId,
+      ...(ringRoads.has(road.id) ? { roundaboutRing: true as const } : {}),
     };
     incoming[to]!.push(compiled);
     outgoing[from]!.push(compiled);

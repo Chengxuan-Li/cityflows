@@ -64,3 +64,66 @@ Out of scope: OSM edits, per-id curation, gate floors, `bench/traffic-baseline.j
   roundabout's traffic, the traffic merge rule (Munich within 3%, full demand within 2% on seeds 1–5, Freiburg within
   5 s, drain, every showcase passes) and Heathrow peak / London City airside identical.
 - `npm run check`, `test:city`, `test:traffic:light`, `test:e2e:light`.
+
+## Result (Phase 1)
+
+Built on branch `task/389-roundabout-tool` (Claude subagent, 2026-11-29).
+
+- **Command.** `editRoundabout { nodeId, radiusM?, pos?, ringLanes?, arm?: { roadId, entryLanes?,
+  exitLanes?, crossing? } }`, one undoable patch per edit (`src/editor/commands/roundabout.ts`).
+  Lanes and crossings edit the ring roads and legs in place; radius and centre rebuild the ring
+  (removal, junction moved, new ring) and each new arm takes the settings of the old arm nearest
+  its bearing. `roundaboutLayout` reads radius, ring lanes and arms for the inspector.
+- **Schema.** `Node.roundabout` keeps `{ radiusM, ringRoads, restore }`; the edited settings are
+  the roads' own (ring road lanes, leg lanes, the legs' `crossings` override at the ring), so
+  nothing is stored twice and old files load unchanged. `restore` became optional (removal without
+  it gives priority to the bigger road, class then lanes, yield on the minor arms); history
+  patches now parse a node as the legacy TASK-059 snapshot first, which the optional `restore`
+  would otherwise have swallowed (the v1 history test fails without it). Architecture section 6
+  updated.
+- **Geometry.** Legs keep the approach's lane offset, side by side from the seam: the seam is a
+  plain continuation (no outline, no crossing) and splitter islands appear between entry and exit.
+  Each arm's crossing stands `RING_SETBACK_M` = 6.5 m (a car and its gap) from the ring on both
+  legs (`src/network/crossings.ts`). Ring roads of editable roundabouts are flagged
+  `CRoad.roundaboutRing` and carry no name label.
+- **Traffic.** Entries keep yielding to the ring. Two-lane ring lane pairs as on a spiral-marked
+  roundabout: a one-lane entry feeds both lanes, two entry lanes feed outer and inner in order,
+  every exit leaves from the outer lane (which ends there), the inner lane moves out at the last
+  ring node before an exit. Routing then picks the outer lane for the first exit and the inner
+  lane for later exits (the drain test checks every two-lane pass is `0…01`). No sim code changed.
+- **UI.** Centre and ring handles in the Select tool (selected roundabout) and the Roundabout tool
+  (all roundabouts; a click on the centre still removes it); inspector section with radius, ring
+  lanes, per-arm entry/exit lanes and crossing, and Remove (`src/ui/inspector/roundabout.tsx`).
+- **Tests.** `tests/editor/T12-roundabout.test.ts` (each edit undo/redo and save/load, two-lane
+  lane pairs, priority removal, v1 project edited then removed, rejections);
+  `tests/sim/T12-roundabout-drain.test.ts`; e2e `tests/e2e/roundabout-edit.spec.ts` (light set).
+- **Screenshots.** `docs/findings/2026-11-29-roundabouts/01`–`14`.
+
+Grid drain, central roundabout r 25 m, 12 OD pairs between the four edge midpoints over 30 min
+(per pair 40 / 160 / 240 trips = 960 / 3,840 / 5,760 veh/h offered); queue = stopped cars in the
+central block's approach, worst = longest time one car spent in it:
+
+| demand | layout | done | gridlocks | mean delay | max queue N E S W | worst visit s N E S W |
+| --- | --- | --- | --- | --- | --- | --- |
+| 40 | plain (signal) | 480/480 | 0 | 32.3 s | 3 4 4 4 | 95 95 100 95 |
+| 40 | one lane | 480/480 | 0 | 15.4 s | 0 0 0 1 | 5 5 5 10 |
+| 40 | two lanes | 480/480 | 0 | 15.9 s | 0 0 0 0 | 10 5 10 10 |
+| 160 | plain | 1920/1920 | 0 | 44.6 s | 15 15 17 27 | 100 100 95 200 |
+| 160 | one lane | 1920/1920 | 0 | 112.8 s | 23 22 23 23 | 635 645 685 650 |
+| 160 | two lanes | 1920/1920 | 0 | 22.7 s | 1 2 1 2 | 15 20 15 15 |
+| 240 | plain | 2880/2880 | 0 | 123.7 s | 29 28 28 30 | 190 200 190 195 |
+| 240 | one lane | 2880/2880 | 0 | 488.5 s | 23 23 23 23 | 2225 2745 2260 2210 |
+| 240 | two lanes | 2880/2880 | 0 | 130.6 s | 12 13 14 13 | 315 200 605 355 |
+
+A queue of 23 fills the block (it spills back past the next junction). At 160 per pair each entry
+gets about 960 veh/h against a similar circulating flow, where a real single-lane roundabout takes
+about 430 veh/h (HCM 2010, c = 1130·e^(−0.001·v_c)): the single-lane ring is the bottleneck because
+the demand is heavy, and the second lane removes it. With no circulating flow (one west-to-east
+stream) a one-lane entry passed 1,536 veh/h and the two-lane approach 1,614 veh/h, both limited by
+the origins, not below the 1,200–1,400 veh/h reference: if anything the sim's entries are generous,
+since a yielding car with nobody to give way to follows at its car-following headway (about 2.3 s)
+rather than a roundabout follow-up headway of 2.6–3.2 s.
+
+For Phase 2: imported rings have no centre node, so adoption must create one (and a record without
+`restore`, which removal now handles). A pre-existing renderer glitch (also on `main`): the
+central island's kerb shows one short gap on some rings.

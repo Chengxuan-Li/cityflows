@@ -154,6 +154,24 @@ function aisleRoads(city: CompiledCity): Set<number> {
 
 const expressway = (road: CRoad) => road.roadClass === 'motorway' || road.roadClass === 'ramp';
 
+/** TASK-389: a car and its standstill gap (4.5 m + 2 m). A crossing on a leg of an editable
+ * roundabout starts at least this far from the ring (the leg's cut), so a car leaving the ring
+ * waits for walkers clear of it and one entering waits for them before its give-way line. */
+export const RING_SETBACK_M = 6.5;
+const onRing = (city: CompiledCity, node: CNode) =>
+  cityTopology(city).incident[node.idx]!.some((road) => road.roundaboutRing);
+/** How far from the cut a road end's crossing starts at least (`RING_SETBACK_M` on a roundabout
+ * leg at the ring, else 0). */
+const ringSetback = (city: CompiledCity, node: CNode, road: CRoad) =>
+  !road.roundaboutRing && onRing(city, node) ? RING_SETBACK_M : 0;
+/** TASK-389: where an editable roundabout's legs leave the approach (the seam the editor splits
+ * the approach at): its crossing is the arm's, at the ring. */
+const ringSeam = (city: CompiledCity, node: CNode) =>
+  !onRing(city, node) &&
+  cityTopology(city).incident[node.idx]!.some((road) =>
+    onRing(city, city.nodes[road.from === node.idx ? road.to : road.from]!),
+  );
+
 /** The default (architecture section 11, TASK-091): a road end at a node of three or more arms,
  * or at a signalized node, has a crossing, unless the road is a motorway or a ramp (`_link`
  * roads and slip lanes), every arm of the node is (a motorway merge or diverge), or the road is
@@ -174,6 +192,7 @@ export function crossingDefault(
   const aisles = aisleRoads(city);
   if (expressway(road) || aisles.has(road.idx) || cityTopology(city).ring.has(road.idx))
     return false;
+  if (ringSeam(city, node)) return false;
   if (road.roadClass === 'trunk' && !mappedArm(city, road, atEnd, source).length) return false;
   // TASK-104: lot aisles are driveways, not arms; a lot entry adds no crossing to its street.
   const arms = crossingArms(city, node).filter((arm) => !arm.every((e) => aisles.has(e.road.idx)));
@@ -549,20 +568,21 @@ function bandFrame(
   axis: Vec2,
 ): Frame {
   const along = (p: Vec2) => (p.x - node.pos.x) * axis.x + (p.y - node.pos.y) * axis.y;
-  let near =
-    Math.max(
-      ...arm.flatMap((e) =>
-        e.road.lanes.map((i) => {
-          const line = city.lanes[i]!.polyline;
-          return along(e.atEnd ? line.at(-1)! : line[0]!);
-        }),
-      ),
-    ) + 0.25;
+  const cut = Math.max(
+    ...arm.flatMap((e) =>
+      e.road.lanes.map((i) => {
+        const line = city.lanes[i]!.polyline;
+        return along(e.atEnd ? line.at(-1)! : line[0]!);
+      }),
+    ),
+  );
+  let near = cut + 0.25;
   for (const corner of curbsOf(node))
     corner.roads.forEach((index, k) => {
       if (arm.some((e) => e.road.idx === index))
         near = Math.max(near, along(corner.tangents![k]!) + CURB_CLEAR_M);
     });
+  near = Math.max(near, cut + ringSetback(city, node, end.road));
   /** Along the lane outward from the node, to where it first reaches `t` (along its first or
    * last segment's direction before the cut or past its far end). */
   const centre = (lane: CLane, t: number) => {
@@ -622,6 +642,10 @@ function placeCrossing(
         const fromCut = atEnd ? nearest.lane.lengthM - nearest.on.along : nearest.on.along;
         near = Math.max(near, fromCut + CURB_CLEAR_M);
       });
+  const setback = ringSetback(city, node, road);
+  if (!band) near = Math.max(near, setback);
+  // TASK-389: a roundabout leg runs on through its seam, so its crossing needs only its own band.
+  const beyond = setback ? CROSSING_M + CURB_CLEAR_M : CROSSING_ROAD_M;
   const local = (t: number, side: number): Vec2 => {
     let edge = 0;
     const lane = lanes.find((lane) => {
@@ -662,7 +686,7 @@ function placeCrossing(
       const short = lanes.some((lane) => {
         const overlaps = side < edge + lane.widthM && side + STRIPE_M > edge;
         edge += lane.widthM;
-        return overlaps && lane.lengthM < station(lane, from) + CROSSING_ROAD_M;
+        return overlaps && lane.lengthM < station(lane, from) + beyond;
       });
       if (short) continue;
       const stripe = [

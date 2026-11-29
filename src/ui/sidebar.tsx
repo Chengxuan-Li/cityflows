@@ -56,7 +56,8 @@ function ToolOptions() {
       )}
       {tool === 'roundabout' && (
         <p className="muted tool-help">
-          Drag from a junction to size a roundabout · Click its center to remove · Esc cancels
+          Drag from a junction to size a roundabout · Drag its handles to move or resize it · Click
+          its center to remove · Esc cancels
         </p>
       )}
     </DisclosureGroup>

@@ -206,6 +206,8 @@ export interface CRoad {
   startShift: Float64Array;
   endShift: Float64Array;
   group?: number; // TASK-131: the group it is an inner road of, if any
+  /** TASK-389: a ring road of an editable roundabout (`Node.roundabout.ringRoads`). */
+  roundaboutRing?: true;
 }
 export interface CLane {
   idx: number;

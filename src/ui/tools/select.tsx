@@ -4,11 +4,21 @@ import type { Scene } from '../../render/types';
 import { useAppStore } from '../store';
 import type { MapTool, ToolPointer } from './pointer-tool';
 import { snapAirside } from './airside';
+import {
+  dragCommand,
+  dragPreview,
+  pickHandle,
+  ringLine,
+  roundaboutHandles,
+  type HandleDrag,
+} from './roundabout';
 
 export function createSelectTool(scene: Scene): MapTool {
   const { getState } = useAppStore;
   let drag: { id: string; start: Vec2; pos: Vec2; kind: 'node' | 'stand' | 'hold' } | null = null;
   let box: { start: Vec2; pos: Vec2 } | null = null;
+  // TASK-389: a selected roundabout's center and ring handles.
+  let ringDrag: HandleDrag | null = null;
   function boxRing(start: Vec2, end: Vec2) {
     return [start, { x: end.x, y: start.y }, end, { x: start.x, y: end.y }, start];
   }
@@ -50,6 +60,17 @@ export function createSelectTool(scene: Scene): MapTool {
       scene.setEditOverlay(null);
       return;
     }
+    const city = session!.project.city;
+    const handles = roundaboutHandles(city, city.nodes[node.id]!);
+    if (handles) {
+      const ring = ringDrag ? dragPreview(ringDrag) : null;
+      scene.setEditOverlay(
+        ring
+          ? { lines: [ringLine(ring.center, ring.radius)], handles: [ringDrag!.pos] }
+          : { handles: [handles.center, handles.ring] },
+      );
+      return;
+    }
     const pos = drag?.pos ?? node.pos;
     const lines = drag
       ? Object.values(session!.project.city.roads)
@@ -67,6 +88,7 @@ export function createSelectTool(scene: Scene): MapTool {
   function cancel() {
     drag = null;
     box = null;
+    ringDrag = null;
     refresh();
   }
   return {
@@ -91,6 +113,11 @@ export function createSelectTool(scene: Scene): MapTool {
       }
       if (!session || selection?.kind !== 'node') return false;
       const node = session.compiled.nodes[selection.node]!;
+      const source = session.project.city.nodes[node.id]!;
+      if (source.roundabout) {
+        ringDrag = pickHandle(session.project.city, source, world, scene.camera.zoom);
+        return ringDrag !== null;
+      }
       if (distance(node.pos, world) * scene.camera.zoom > 10) return false;
       drag = { id: node.id, start: world, pos: node.pos, kind: 'node' };
       return true;
@@ -103,6 +130,10 @@ export function createSelectTool(scene: Scene): MapTool {
       }
       if (drag) {
         drag.pos = world;
+        refresh();
+      }
+      if (ringDrag) {
+        ringDrag.pos = world;
         refresh();
       }
     },
@@ -145,6 +176,14 @@ export function createSelectTool(scene: Scene): MapTool {
           );
           selectRoads([...existing, ...roads.map(({ id }) => id)]);
         }
+        refresh();
+        return;
+      }
+      if (ringDrag) {
+        ringDrag.pos = world;
+        const command = dragCommand(ringDrag, scene.camera.zoom);
+        ringDrag = null;
+        if (command) void getState().commit(command).then(refresh);
         refresh();
         return;
       }

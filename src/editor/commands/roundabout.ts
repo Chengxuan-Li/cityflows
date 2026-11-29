@@ -1,8 +1,19 @@
 import { cumulativeLengths, pointAtDistance, polylineLength } from '../../geo/polyline';
 import type { Vec2 } from '../../geo/vec2';
 import { compile } from '../../network';
-import { allocateId, type City, type Command, type Node, type Road } from '../../schema';
+import { classRank } from '../../network/compile';
+import {
+  allocateId,
+  type City,
+  type Command,
+  type Node,
+  type NodeId,
+  type Road,
+  type RoadId,
+  type Roundabout,
+} from '../../schema';
 import { applyPatch, diffCity } from '../patch';
+import { editRoad, withCrossings } from './road';
 import { editTopology, nearestPointOnLine, newRoadNode, relocateConnectors } from './topology';
 import { mapConnectors, requireEntity, type CommandPatch } from './types';
 
@@ -31,8 +42,9 @@ function ringCentroid(ring: Road[], origin: Vec2): Vec2 {
     : { x: origin.x + offset.x, y: origin.y + offset.y };
 }
 
-function removeRoundabout(city: City, center: Node): CommandPatch {
-  const { roundabout, ...junction } = center;
+/** The ring roads of a roundabout in order, checked to join in a cycle. */
+function ringOf(city: City, center: Node): Road[] {
+  const { roundabout } = center;
   if (!roundabout) throw new Error('Select the center of a built roundabout');
   const ring = roundabout.ringRoads.map((id) => {
     const road = city.roads[id];
@@ -45,12 +57,33 @@ function removeRoundabout(city: City, center: Node): CommandPatch {
     if (road.to !== next.from || ringNodes.size !== ring.length || road.from === center.id)
       throw new Error(`Roundabout ring roads ${road.id} and ${next.id} no longer join in a cycle`);
   }
+  return ring;
+}
+
+/** TASK-389: the junction a removal leaves where no original was stored: priority to the
+ * incoming roads of the highest class, then the most lanes; yield on the others. */
+function priorityControl(incoming: Road[]): Required<Roundabout>['restore'] {
+  const size = (road: Road) => classRank[road.roadClass] * 100 + road.lanes.length;
+  const top = Math.max(...incoming.map(size));
+  const minorRoads = incoming.filter((road) => size(road) < top).map((road) => road.id);
+  return {
+    control: minorRoads.length ? 'yield' : 'uncontrolled',
+    signal: null,
+    minorRoads,
+    turnRules: [],
+  };
+}
+
+function removeRoundabout(city: City, center: Node): CommandPatch {
+  const { roundabout, ...junction } = center;
+  const ring = ringOf(city, center);
+  const ringNodes = new Set(ring.map((road) => road.from));
 
   const pos = ringCentroid(ring, center.pos);
   const roads = { ...city.roads };
   const nodes: City['nodes'] = {
     ...city.nodes,
-    [center.id]: { ...junction, ...roundabout.restore, pos },
+    [center.id]: { ...junction, ...roundabout!.restore, pos },
   };
   for (const road of ring) delete roads[road.id];
   for (const id of ringNodes) delete nodes[id];
@@ -154,14 +187,25 @@ function removeRoundabout(city: City, center: Node): CommandPatch {
     }
   }
 
-  // Keep approaches at edited seams and roads newly attached to the ring.
+  // Keep approaches at edited seams and roads newly attached to the ring, without a leg's crossing
+  // at the ring.
   for (const road of legs) {
     if (roads[road.id] !== road) continue;
     const from = ringNodes.has(road.from) ? center.id : road.from;
     const to = ringNodes.has(road.to) ? center.id : road.to;
     if (from === to) delete roads[road.id];
-    else roads[road.id] = { ...road, from, to };
+    else
+      roads[road.id] = withCrossings(
+        { ...road, from, to },
+        from === road.from ? road.crossings?.start : undefined,
+        to === road.to ? road.crossings?.end : undefined,
+      );
   }
+  if (!roundabout!.restore)
+    nodes[center.id] = {
+      ...nodes[center.id]!,
+      ...priorityControl(Object.values(roads).filter((road) => road.to === center.id)),
+    };
   for (const road of Object.values(roads)) {
     if (road.from !== center.id && road.to !== center.id) continue;
     const line = [...road.centerline];
@@ -233,16 +277,12 @@ function removeRoundabout(city: City, center: Node): CommandPatch {
   );
 }
 
-export function editRoundabout(
+/** Builds the ring at a junction (TASK-049): one lane, legs as split from the approaches. */
+function buildRoundabout(
   city: City,
-  command: Extract<Command, { kind: 'addRoundabout' | 'removeRoundabout' }>,
-): CommandPatch {
-  const center = requireEntity(city.nodes, command.nodeId);
-  if (command.kind === 'removeRoundabout') return removeRoundabout(city, center);
-  if (center.roundabout) throw new Error('This junction is already a roundabout');
-  const radius = command.radiusM;
-  if (!Number.isFinite(radius) || radius < 20)
-    throw new Error('Roundabout radius must be at least 20 m');
+  center: Node,
+  radius: number,
+): { city: City; warnings: NonNullable<CommandPatch['warnings']> } {
   const incident = Object.values(city.roads).filter(
     (r) => r.from === center.id || r.to === center.id,
   );
@@ -311,7 +351,7 @@ export function editRoundabout(
         ...road,
         from: incoming ? road.from : id,
         to: incoming ? id : road.to,
-        lateralOffsetM: 0,
+        // TASK-389: the legs keep the approach's lane offset, side by side from the seam.
         streetGroupId: null,
         centerline: incoming ? [outside, pos] : [pos, outside],
       };
@@ -357,34 +397,303 @@ export function editRoundabout(
   const ringRoads = Object.values(draft.roads)
     .filter((r) => r.streetGroupId?.startsWith(`roundabout:${center.id}:`))
     .map((r) => r.id);
-  for (const endpoint of endpoints) {
-    const node = draft.nodes[endpoint.id]!;
-    const incoming = Object.values(draft.roads).filter((r) => r.to === node.id);
-    const outgoing = Object.values(draft.roads).filter((r) => r.from === node.id);
-    draft.nodes[node.id] = {
-      ...node,
-      turnRules: incoming.flatMap((from) =>
-        outgoing.flatMap((to) =>
+  draft = applyPatch(splitCity, relocateConnectors(splitCity, diffCity(splitCity, draft)));
+  const { control, signal, minorRoads, turnRules } = center;
+  draft.nodes[center.id] = {
+    ...draft.nodes[center.id]!,
+    roundabout: { radiusM: radius, ringRoads, restore: { control, signal, minorRoads, turnRules } },
+  };
+  return { city: draft, warnings };
+}
+
+/** TASK-389: one arm of a roundabout, the legs between its seam on the approach and the ring. */
+interface ArmLegs {
+  seam: NodeId;
+  entry?: Road;
+  exit?: Road;
+}
+
+/** The arms in ring order: legs at the ring's nodes, an entry and an exit sharing a seam. */
+function armsOf(city: City, ring: Road[]): ArmLegs[] {
+  const ringIds = new Set(ring.map((road) => road.id));
+  const arms: ArmLegs[] = [];
+  const roads = Object.values(city.roads).filter((road) => !ringIds.has(road.id));
+  for (const { from: node } of ring)
+    for (const leg of roads) {
+      const entry = leg.to === node;
+      if (!entry && leg.from !== node) continue;
+      const seam = entry ? leg.from : leg.to;
+      const side = entry ? 'entry' : 'exit';
+      const arm = arms.find((a) => a.seam === seam && !a[side]);
+      if (arm) arm[side] = leg;
+      else arms.push({ seam, [side]: leg });
+    }
+  return arms;
+}
+
+export interface RoundaboutArm {
+  entry: RoadId | null;
+  exit: RoadId | null;
+  entryLanes: number;
+  exitLanes: number;
+  /** At most two, and no more than the approach beyond the seam has. */
+  maxEntryLanes: number;
+  maxExitLanes: number;
+  crossing: boolean;
+  /** From the center toward the seam, radians (x east, y south). */
+  bearing: number;
+  name: string | null;
+}
+
+export interface RoundaboutLayout {
+  radiusM: number;
+  ringLanes: number;
+  arms: RoundaboutArm[];
+}
+
+function describeArm(city: City, center: Node, { seam, entry, exit }: ArmLegs): RoundaboutArm {
+  const beyond = Object.values(city.roads).filter(
+    (road) => road !== entry && road !== exit && (road.from === seam || road.to === seam),
+  );
+  const into = beyond.find((road) => road.to === seam);
+  const out = beyond.find((road) => road.from === seam);
+  const pos = city.nodes[seam]!.pos;
+  const max = (leg: Road | undefined, outer: Road | undefined) =>
+    leg ? Math.min(MAX_LEG_LANES, Math.max(1, outer?.lanes.length ?? leg.lanes.length)) : 0;
+  return {
+    entry: entry?.id ?? null,
+    exit: exit?.id ?? null,
+    entryLanes: entry?.lanes.length ?? 0,
+    exitLanes: exit?.lanes.length ?? 0,
+    maxEntryLanes: max(entry, into),
+    maxExitLanes: max(exit, out),
+    crossing: entry ? (entry.crossings?.end ?? true) : (exit!.crossings?.start ?? true),
+    bearing: Math.atan2(pos.y - center.pos.y, pos.x - center.pos.x),
+    name: (into ?? out ?? entry ?? exit)!.name,
+  };
+}
+
+/** TASK-389: what the inspector edits: the radius, the ring's lanes and each arm. */
+export function roundaboutLayout(city: City, nodeId: NodeId): RoundaboutLayout {
+  const center = requireEntity(city.nodes, nodeId);
+  const ring = ringOf(city, center);
+  return {
+    radiusM: center.roundabout!.radiusM,
+    ringLanes: ring[0]!.lanes.length,
+    arms: armsOf(city, ring).map((arm) => describeArm(city, center, arm)),
+  };
+}
+
+const MAX_LEG_LANES = 2;
+
+/**
+ * TASK-389: lane pairs at the ring's nodes. On a one-lane ring every lane pair is allowed. On a
+ * two-lane ring, as on a spiral-marked roundabout: an entry's single lane feeds both ring lanes,
+ * two entry lanes feed the outer and inner ring lanes in order; every exit leaves from the outer
+ * lane, which ends there; the inner lane continues and moves out to the outer lane at the last
+ * ring node before an exit. Routing then puts a car bound for the first exit in the outer lane
+ * and one bound for a later exit in the inner lane, which it leaves only for its next exit.
+ */
+function ringTurnRules(city: City, ring: Road[]): City {
+  const ringIds = new Set(ring.map((road) => road.id));
+  const legsAt = (node: NodeId) =>
+    Object.values(city.roads).filter(
+      (road) => !ringIds.has(road.id) && (road.from === node || road.to === node),
+    );
+  const nodes = { ...city.nodes };
+  const provenance = { source: 'authored' as const };
+  for (const out of ring) {
+    const into = ring.find((road) => road.to === out.from)!;
+    const legs = legsAt(out.from);
+    const entries = legs.filter((road) => road.to === out.from);
+    const exits = legs.filter((road) => road.from === out.from);
+    const two = into.lanes.length === 2 && out.lanes.length === 2;
+    const inner = city.drivingSide === 'right' ? 0 : 1;
+    const exitAhead = legsAt(out.to).some((road) => road.from === out.to);
+    const allowed = (from: Road, to: Road, a: number, b: number) => {
+      if (!two) return true;
+      if (from === into && to === out)
+        return a === inner ? b === inner || exitAhead : b !== inner && !exits.length;
+      if (from === into) return a !== inner;
+      if (to === out) return from.lanes.length === 1 || a === b;
+      return false;
+    };
+    nodes[out.from] = {
+      ...nodes[out.from]!,
+      turnRules: [into, ...entries].flatMap((from) =>
+        [out, ...exits].flatMap((to) =>
           from.lanes.flatMap((_, fromLane) =>
             to.lanes.map((_, toLane) => ({
               from: from.id,
               to: to.id,
               fromLane,
               toLane,
-              allowed: true,
-              provenance: { source: 'authored' as const },
+              allowed: allowed(from, to, fromLane, toLane),
+              provenance,
             })),
           ),
         ),
       ),
     };
   }
-  draft = applyPatch(splitCity, relocateConnectors(splitCity, diffCity(splitCity, draft)));
-  const patch = diffCity(city, draft);
-  const { control, signal, minorRoads, turnRules } = center;
-  patch.set.nodes![center.id] = {
-    ...draft.nodes[center.id]!,
-    roundabout: { radiusM: radius, ringRoads, restore: { control, signal, minorRoads, turnRules } },
+  return { ...city, nodes };
+}
+
+interface ArmSettings {
+  arm: ArmLegs;
+  entryLanes: number;
+  exitLanes: number;
+  crossing: boolean;
+}
+
+/** TASK-389: sets the ring's lanes, each arm's leg lanes and crossing, and the ring's lane pairs. */
+function applyLayout(
+  city: City,
+  center: Node,
+  ringLanes: number,
+  settings: ArmSettings[],
+  warnings: NonNullable<CommandPatch['warnings']>,
+): City {
+  let draft = city;
+  const setLanes = (id: RoadId, count: number, template?: Road['lanes'][number]) => {
+    const road = draft.roads[id]!;
+    if (road.lanes.length === count) return;
+    const lane = template ?? road.lanes.at(-1)!;
+    const lanes = Array.from({ length: count }, (_, i) => road.lanes[i] ?? { ...lane });
+    const patch = editRoad(draft, { kind: 'setRoadLanes', roadId: id, lanes });
+    warnings.push(...(patch.warnings ?? []));
+    draft = applyPatch(draft, patch);
   };
-  return { ...patch, warnings };
+  const { ringRoads } = center.roundabout!;
+  const ringLane = { widthM: 3.5, allowed: draft.roads[ringRoads[0]!]!.lanes[0]!.allowed };
+  for (const id of ringRoads) setLanes(id, ringLanes, ringLane);
+  for (const { arm, entryLanes, exitLanes, crossing } of settings) {
+    if (arm.entry) setLanes(arm.entry.id, entryLanes);
+    if (arm.exit) setLanes(arm.exit.id, exitLanes);
+    const roads = { ...draft.roads };
+    if (arm.entry) {
+      const entry = roads[arm.entry.id]!;
+      roads[entry.id] = withCrossings(entry, entry.crossings?.start, crossing);
+    }
+    if (arm.exit) {
+      const exit = roads[arm.exit.id]!;
+      roads[exit.id] = withCrossings(exit, crossing, exit.crossings?.end);
+    }
+    draft = { ...draft, roads };
+  }
+  return ringTurnRules(
+    draft,
+    ringRoads.map((id) => draft.roads[id]!),
+  );
+}
+
+function checkLanes(count: number, max: number, what: string) {
+  if (!Number.isInteger(count) || count < 1 || count > max)
+    throw new Error(`${what} must be ${max === 1 ? '1' : `1 to ${max}`}`);
+}
+
+const angleBetween = (a: number, b: number) =>
+  Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b)));
+
+/**
+ * TASK-389: edits a roundabout. Lanes and crossings change the legs and ring in place; a new
+ * radius or center rebuilds it (removal, then the junction moved, then a new ring), and each new
+ * arm takes the settings of the old arm nearest its bearing.
+ */
+function edit(
+  city: City,
+  center: Node,
+  command: Extract<Command, { kind: 'editRoundabout' }>,
+): CommandPatch {
+  const ring = ringOf(city, center);
+  const record = center.roundabout!;
+  const radius = command.radiusM ?? record.radiusM;
+  checkRadius(radius);
+  const ringLanes = command.ringLanes ?? ring[0]!.lanes.length;
+  if (ringLanes !== 1 && ringLanes !== 2) throw new Error('A roundabout ring has 1 or 2 lanes');
+  const arms = armsOf(city, ring);
+  const target =
+    command.arm &&
+    arms.find(
+      (arm) => arm.entry?.id === command.arm!.roadId || arm.exit?.id === command.arm!.roadId,
+    );
+  if (command.arm && !target)
+    throw new Error(`Road ${command.arm.roadId} is not a leg of this roundabout`);
+  let settings = arms.map((arm) => {
+    const described = describeArm(city, center, arm);
+    const change: Partial<NonNullable<typeof command.arm>> = arm === target ? command.arm! : {};
+    const setting = {
+      arm,
+      bearing: described.bearing,
+      entryLanes: change.entryLanes ?? described.entryLanes,
+      exitLanes: change.exitLanes ?? described.exitLanes,
+      crossing: change.crossing ?? described.crossing,
+    };
+    if (arm.entry && change.entryLanes !== undefined)
+      checkLanes(setting.entryLanes, described.maxEntryLanes, 'Entry lanes');
+    if (arm.exit && change.exitLanes !== undefined)
+      checkLanes(setting.exitLanes, described.maxExitLanes, 'Exit lanes');
+    return setting;
+  });
+  const warnings: NonNullable<CommandPatch['warnings']> = [];
+  let draft = city;
+  const moved =
+    command.pos !== undefined && (command.pos.x !== center.pos.x || command.pos.y !== center.pos.y);
+  if (radius !== record.radiusM || moved) {
+    const removal = removeRoundabout(city, center);
+    warnings.push(...(removal.warnings ?? []));
+    draft = applyPatch(city, removal);
+    if (moved)
+      draft = applyPatch(
+        draft,
+        editTopology(draft, { kind: 'moveNode', nodeId: center.id, pos: command.pos! }),
+      );
+    const built = buildRoundabout(draft, draft.nodes[center.id]!, radius);
+    warnings.push(...built.warnings);
+    draft = built.city;
+    const rebuilt = draft.nodes[center.id]!;
+    settings = armsOf(draft, ringOf(draft, rebuilt)).map((arm) => {
+      const described = describeArm(draft, rebuilt, arm);
+      const old = settings.reduce((best, s) =>
+        angleBetween(s.bearing, described.bearing) < angleBetween(best.bearing, described.bearing)
+          ? s
+          : best,
+      );
+      return {
+        arm,
+        bearing: described.bearing,
+        entryLanes: Math.min(old.entryLanes || described.entryLanes, described.maxEntryLanes),
+        exitLanes: Math.min(old.exitLanes || described.exitLanes, described.maxExitLanes),
+        crossing: old.crossing,
+      };
+    });
+  }
+  draft = applyLayout(draft, draft.nodes[center.id]!, ringLanes, settings, warnings);
+  return { ...diffCity(city, draft), warnings };
+}
+
+function checkRadius(radius: number) {
+  if (!Number.isFinite(radius) || radius < 20)
+    throw new Error('Roundabout radius must be at least 20 m');
+}
+
+export function editRoundabout(
+  city: City,
+  command: Extract<Command, { kind: 'addRoundabout' | 'removeRoundabout' | 'editRoundabout' }>,
+): CommandPatch {
+  const center = requireEntity(city.nodes, command.nodeId);
+  if (command.kind === 'removeRoundabout') return removeRoundabout(city, center);
+  if (command.kind === 'editRoundabout') return edit(city, center, command);
+  if (center.roundabout) throw new Error('This junction is already a roundabout');
+  checkRadius(command.radiusM);
+  const { city: built, warnings } = buildRoundabout(city, center, command.radiusM);
+  const rebuilt = built.nodes[center.id]!;
+  const settings = armsOf(built, ringOf(built, rebuilt)).map((arm) => ({
+    arm,
+    entryLanes: Math.min(MAX_LEG_LANES, arm.entry?.lanes.length ?? 0),
+    exitLanes: Math.min(MAX_LEG_LANES, arm.exit?.lanes.length ?? 0),
+    crossing: true,
+  }));
+  const draft = applyLayout(built, rebuilt, 1, settings, warnings);
+  return { ...diffCity(city, draft), warnings };
 }
