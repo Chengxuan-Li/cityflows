@@ -1641,7 +1641,8 @@ function paintedMapped(
   source?: CrossingSource,
 ): { at: Map<number, number>; lines: boolean }[] {
   const hits = roadMappedHits(city, road, source);
-  if (!hits.length || road.group !== undefined) return [];
+  // TASK-389: no crossing paint on an editable roundabout's ring.
+  if (!hits.length || road.group !== undefined || road.roundaboutRing) return [];
   const ownCrossing =
     crossingEnabled(city, road, atEnd, source) &&
     crossingPlacement(city, road, atEnd, source).stripes.length > 0;

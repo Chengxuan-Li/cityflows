@@ -1,4 +1,4 @@
-import { distance, polylineLength } from '../../geo/polyline';
+import { distance, polylineLength, segmentDistance, segmentsIntersect } from '../../geo/polyline';
 import type { Vec2 } from '../../geo/vec2';
 import { classRank } from '../../network/compile';
 import type { City, NodeId, Road, RoadId } from '../../schema';
@@ -30,6 +30,8 @@ export const KERB_M = 1.5;
 const RING_GAP_M = 8;
 export const LEG_ANGLE = 0.22;
 const ownLean = (radius: number) => RING_GAP_M / (2 * radius);
+/** An absorbed junction stands at least this far inside the seams. */
+const ABSORB_MARGIN_M = 5;
 /** How far a stub to a dead end must reach beyond the ring to stay as a leg. */
 const STUB_LEG_M = 8;
 /** An absorbed junction brings at most this many arms of its own (a T-junction or a bend). */
@@ -61,6 +63,8 @@ interface Arm {
 
 interface Far {
   node: NodeId;
+  /** From the centre. */
+  distanceM: number;
   /** Why the far junction cannot be absorbed; null if it can. */
   blocked: string | null;
   /** Its own roads, as paths outward from the centre through it. */
@@ -71,7 +75,7 @@ export interface Site {
   center: Vec2;
   incident: Arm[];
   far: Map<RoadId, Far>;
-  buildings: { near: number; far: number; at: Vec2 }[];
+  buildings: { near: number; far: number; at: Vec2; ring: Vec2[] }[];
   /** Rail and tram tracks at the junction's grade: the ring would cut them. */
   tracks: { near: number; at: Vec2; kind: string }[];
   minM: number;
@@ -111,6 +115,7 @@ export function siteOf(city: City, centerId: NodeId, ringRoads: ReadonlySet<Road
                 : null;
     far.set(road.id, {
       node: node.id,
+      distanceM: distance(node.pos, center.pos),
       blocked,
       arms: own.map((r) => {
         const path = [...line, ...outward(r, node.id).slice(1)];
@@ -136,7 +141,9 @@ export function siteOf(city: City, centerId: NodeId, ringRoads: ReadonlySet<Road
       )
         inside = !inside;
     }
-    return near > MAX_RADIUS_M + 10 ? [] : [{ near: inside ? 0 : near, far: farthest, at }];
+    return near > 2 * MAX_RADIUS_M + 20
+      ? []
+      : [{ near: inside ? 0 : near, far: farthest, at, ring }];
   });
   const tracks = Object.values(city.rail?.tracks ?? {}).flatMap((track) => {
     if (track.bridge || track.tunnel || track.layer !== center.layer) return [];
@@ -156,7 +163,7 @@ export function siteOf(city: City, centerId: NodeId, ringRoads: ReadonlySet<Road
 }
 
 /** Where an arm's path is 2r from the centre (its seam), as a bearing from the centre. */
-function bearing(site: Site, arm: Arm, radius: number): number {
+function seamPoint(arm: Arm, radius: number): Vec2 {
   let travelled = 0;
   let point = arm.line.at(-1)!;
   for (let i = 1; i < arm.line.length; i++) {
@@ -170,6 +177,11 @@ function bearing(site: Site, arm: Arm, radius: number): number {
     }
     travelled += step;
   }
+  return point;
+}
+
+function bearing(site: Site, arm: Arm, radius: number): number {
+  const point = seamPoint(arm, radius);
   return Math.atan2(point.y - site.center.y, point.x - site.center.x);
 }
 
@@ -220,6 +232,12 @@ export function planAt(site: Site, radius: number, lanes = 1): Plan {
         ok: false,
         limit: `arm ${arm.road.id} is ${Math.round(arm.lengthM)} m to ${far.blocked}`,
       };
+    // Its roads must leave the ring beyond it, or their legs would share the road to it.
+    if (far.distanceM + ABSORB_MARGIN_M > seamM(radius))
+      return {
+        ok: false,
+        limit: `arm ${arm.road.id} is ${Math.round(arm.lengthM)} m to ${far.node}, outside a ${radius} m ring's legs`,
+      };
     const short = far.arms.find((a) => a.lengthM <= needM);
     if (short)
       return {
@@ -238,6 +256,39 @@ export function planAt(site: Site, radius: number, lanes = 1): Plan {
         ok: false,
         limit: `building ${Math.round(building.near)} m ${side(site.center, building.at)}`,
       };
+  // The legs and splitter islands, from the ring to each seam, keep their kerb clear too: a
+  // corridor as wide as the street's two directions.
+  for (const arm of kept) {
+    const seam = seamPoint(arm, radius);
+    const heading = Math.atan2(seam.y - site.center.y, seam.x - site.center.x);
+    const start = {
+      x: site.center.x + (radius + halfWidth) * Math.cos(heading),
+      y: site.center.y + (radius + halfWidth) * Math.sin(heading),
+    };
+    const reach = arm.road.lanes.reduce((sum, lane) => sum + lane.widthM, 0) + KERB_M;
+    for (const building of site.buildings) {
+      if (building.near > seamM(radius) + reach) continue;
+      const ring = building.ring;
+      const clear = ring.every((p, i) => {
+        const q = ring[(i + 1) % ring.length]!;
+        // Two segments' distance: the least of each end's to the other, unless they cross.
+        return (
+          !segmentsIntersect(start, seam, p, q) &&
+          Math.min(
+            segmentDistance(p, start, seam),
+            segmentDistance(q, start, seam),
+            segmentDistance(start, p, q),
+            segmentDistance(seam, p, q),
+          ) >= reach
+        );
+      });
+      if (!clear)
+        return {
+          ok: false,
+          limit: `building beside arm ${arm.road.id}'s legs`,
+        };
+    }
+  }
   for (const track of site.tracks)
     if (track.near < radius + halfWidth + KERB_M)
       return {

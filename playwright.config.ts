@@ -67,6 +67,7 @@ const light = [
   'gate4-compare',
   'gate5-controls',
   'roundabout-edit',
+  'roundabout-fit',
   'demo-a-commute',
   'demo-b-airport',
   'demo-onboarding',

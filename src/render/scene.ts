@@ -13,7 +13,7 @@ import type { placeTrees } from './vegetation';
 import { placeDetails, type placeStreet } from './street';
 import { drawStreet } from './layers/street';
 import { drawContext } from './layers/context';
-import { maskRoundaboutIslands } from './islands';
+import { maskPlaceShape, maskRoundaboutIslands, roundaboutDiscs } from './islands';
 import { airsideAreas } from './airside-geometry';
 import { airsideMarkings } from './airside-markings';
 import { drawAirside, drawAirsidePaint } from './layers/airside';
@@ -1011,9 +1011,12 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
       base.group.addChildAt(heat.roads, base.group.getChildIndex(base.connectors));
       base.group.addChildAt(difference, base.group.getChildIndex(base.connectors));
       applyVisibility();
-      shapes = city.places.map(
-        ({ id, centroid }) => source?.places[id]?.shape ?? { kind: 'point', pos: centroid },
-      );
+      // TASK-389: place tints stop at a roundabout's ring and island.
+      const discs = source ? roundaboutDiscs(source) : [];
+      shapes = city.places.map(({ id, centroid }) => {
+        const shape = source?.places[id]?.shape;
+        return shape ? maskPlaceShape(shape, discs) : { kind: 'point', pos: centroid };
+      });
       staticPick = createPicker(city, shapes, roadGrades);
       const pickBase = staticPick;
       const nodeAreas = city.nodes.map(

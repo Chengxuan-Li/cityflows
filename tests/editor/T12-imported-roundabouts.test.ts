@@ -97,7 +97,7 @@ test('T12 edits that would distort an imported ring are refused with the reason'
     'A 25 m ring does not fit here: building 23 m north-east; the largest that fits is 19.5 m',
   );
   expect(apply({ kind: 'editRoundabout', ringRoadId: 'r:1068', pos: { x: -650, y: 0 } })).toThrow(
-    'Moving rebuilds the ring at least 13 m in radius (this one is 11.6 m): set a radius first',
+    "A 11.6 m ring does not fit here: arm r:878 is 23 m to n:875, outside a 11.6 m ring's legs",
   );
   expect(
     apply({

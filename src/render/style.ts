@@ -333,6 +333,8 @@ export const style = {
       industrial: 0xebeae7,
       railway: 0xe9e8e5,
       construction: 0xedeae3,
+      // TASK-389: a compact roundabout's mountable apron (setts).
+      apron: 0xd2cabc,
     } as Record<string, number>,
     rail: 0xa7aaa5,
     tram: 0xb2b5af,
@@ -574,6 +576,7 @@ export const mapPalettes: Record<'light' | 'dark', MapPalette> = {
         industrial: 0x28292c,
         railway: 0x29292b,
         construction: 0x2b2a27,
+        apron: 0x3d3a35,
       },
       wall: 0x5a554b,
       wallEdge: 0x6d675b,
