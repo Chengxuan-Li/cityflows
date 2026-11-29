@@ -1,8 +1,5 @@
-import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import process from 'node:process';
-import { geographicCountry } from '../src/importers/country';
-import type { Manifest } from '../src/project/manifest';
 import { openProject } from '../src/project/open';
 import type { Project } from '../src/project/types';
 import { importOsmCached } from './city-cache';
@@ -13,8 +10,8 @@ import { loadAuditCity } from './junction-audit';
 // recipe and curation (`bench/freiburg.ts`); the other cities ship the raw import of their
 // committed extract with the options their own tests use (`loadAuditCity`), as the owner's
 // 2026-11-20 rule asks: no per-id curation. tests/city/bundled-cities.city.test.ts fails when an
-// archive no longer matches a fresh build. Held-out Boston refreshes metadata on its pinned
-// layout. After an importer change rebuild them all with
+// archive no longer matches a fresh build. Boston refreshes its landside but keeps
+// its pinned airside layout. After an importer change rebuild them all with
 //   node --experimental-strip-types --import ./bench/register.ts bench/bundled-cities.ts
 // or some of them by id (`... bench/bundled-cities.ts munich sindelfingen`).
 
@@ -124,33 +121,33 @@ export const realPlaceBuilds: Record<string, () => Promise<string>> = {
       '47.438 8.5307 47.438 8.5802 47.4858 8.5802 47.4858 8.5307',
       'Zurich Airport',
     ),
+  'boston-logan': rebuildBoston,
 };
 
-/** TASK-284: bundles available by `?city=<id>` while their showcase gates are pending.
- * TASK-354: Heathrow joined the panel on the owner's word (2026-11-25), improved in parallel.
- * Boston is byte-pinned to TASK-303's apron-rule archive until that importer rule lands.
- * TASK-351: Zurich passes the showcase gate since a public part a map entry feeds and an exit
- * drains counts as circulation, and a gateway trip leaves by a connector its car can reach; it
- * joins the panel. */
-export const heldOutOfPanel: Record<string, string> = {
-  'boston-logan': 'Airport throughput gate',
-};
+/** TASK-284: bundles available by `?city=<id>` while their showcase gates are pending. */
+export const heldOutOfPanel: Record<string, string> = {};
 
-/** Refresh country metadata without replacing the pinned TASK-303 apron layout. */
-async function rebuildPinned(id: string): Promise<string> {
-  const json = readFileSync(projectFile(id), 'utf8');
-  const opened = await openProject(json);
-  if (!opened.ok) throw new Error(`${opened.file}: ${opened.error}`);
-  const country = geographicCountry(opened.project.city.geo);
-  if (opened.project.city.country === country) return json;
-  // Keep the pinned bytes of all other members, including fields the open path normalizes.
-  const archive = JSON.parse(json) as { manifest: Manifest; city: Project['city'] };
-  if (country === undefined) delete archive.city.country;
-  else archive.city.country = country;
-  archive.manifest.files['city.json'] = createHash('sha256')
-    .update(JSON.stringify(archive.city))
-    .digest('hex');
-  return JSON.stringify(archive);
+/** TASK-391: rebuild the landside without replacing TASK-303's pinned apron layout. */
+async function rebuildBoston(): Promise<string> {
+  const id = 'boston-logan';
+  const pinned = (await openBundled(id)).city;
+  const polygon = pinned.geo?.boundary;
+  if (!polygon || !pinned.airport) throw new Error('Boston requires the pinned airport and crop');
+  const result = importOsmCached(readFileSync(`fixtures/osm/${id}.osm`, 'utf8'), {
+    importerVersion: '1',
+    polygon,
+    terrain: false,
+  });
+  if (!result.ok) throw new Error(JSON.stringify(result.diagnostics.slice(-5)));
+  const { city } = result;
+  for (const crossing of pinned.airport.roadCrossings)
+    for (const road of crossing.roads)
+      if (!city.roads[road]?.provenance.osmIds?.some((way) => crossing.roadOsmIds.includes(way)))
+        throw new Error(`Boston airside crossing no longer matches road ${road}`);
+  city.airport = pinned.airport;
+  city.nextId = Math.max(city.nextId, pinned.nextId);
+  city.name = pinned.name;
+  return showcaseProject(city, id, '2026-11-21T00:00:00.000Z');
 }
 
 /** The committed bundled project, opened as the app opens it. */
@@ -161,14 +158,10 @@ export async function openBundled(id: string): Promise<Project> {
 }
 
 if (process.argv[1]?.replaceAll('\\', '/').endsWith('bench/bundled-cities.ts')) {
-  const builds: typeof realPlaceBuilds = {
-    ...realPlaceBuilds,
-    'boston-logan': () => rebuildPinned('boston-logan'),
-  };
   const ids = process.argv.slice(2);
-  for (const id of ids.length ? ids : Object.keys(builds)) {
-    const build = builds[id];
-    if (!build) throw new Error(`Unknown real place ${id}: ${Object.keys(builds)}`);
+  for (const id of ids.length ? ids : Object.keys(realPlaceBuilds)) {
+    const build = realPlaceBuilds[id];
+    if (!build) throw new Error(`Unknown real place ${id}: ${Object.keys(realPlaceBuilds)}`);
     const json = await build();
     writeFileSync(projectFile(id), json);
     console.info(`${projectFile(id)}: ${(json.length / 1e6).toFixed(2)} MB`);

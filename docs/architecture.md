@@ -4666,6 +4666,8 @@ height ranges and fetch times; its tile cache lives in this worktree's `node_mod
    building footprints and land use, including multipolygon courtyards and bbox clipping.
    Known building use wins; `building=yes` uses containing land use, otherwise residential.
    Garages, sheds, roofs and other non-occupancy building types do not generate residents.
+   An explicit airport terminal or hangar does not supply home or job capacity through this
+   floor-area rule, even with `building=yes` (TASK-391). Its airside and display data remain.
    Positive `building:levels` up to 200 wins; defaults are four floors for apartments,
    unspecified residential and commercial buildings, two for houses/detached/terraces, one
    for retail/industrial. Gross floor area per person/job is 45 m² residential, 35 commercial,
@@ -4677,8 +4679,12 @@ height ranges and fetch times; its tile cache lives in this worktree's `node_mod
    without crossing a street. Round only the aggregated counts. Parking and schools retain
    their existing demand. All local places connect to the nearest car lane in the main
    movement-connected component, inset at most 10 m from lane ends; this avoids snapping
-   to isolated accesses or relying on an immediate lane change after spawning. Inferences,
-   source ids and block aggregation are recorded in provenance.
+   to isolated accesses or relying on an immediate lane change after spawning. In a polygon
+   crop, inferred building demand also needs a car-permitted non-underground lane within the
+   same distance used for repairs to place entrances (1 km). The crop can remove a district's
+   roads without removing its buildings, which remain display context rather than generating
+   trips on another district's streets (TASK-391). Inferences, source ids and block aggregation
+   are recorded in provenance.
    TASK-096 separately imports display-only context after place generation (default on;
    ImportOptions.context=false omits it). Areas: building=* except no; natural=water,
    waterway=riverbank and landuse=reservoir|basin as water; leisure=park|garden|pitch|playground,

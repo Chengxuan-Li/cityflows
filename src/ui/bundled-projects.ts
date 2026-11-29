@@ -76,6 +76,11 @@ export const realPlaces = [
     name: 'Zurich Airport',
     note: 'Three runways, Dock E, the rail station under the terminal, Kloten',
   },
+  {
+    id: 'boston-logan',
+    name: 'Boston Logan Airport',
+    note: 'Six runways, four terminals and the Ted Williams Tunnel',
+  },
 ];
 
 async function readBundle(id: string): Promise<OpenResult> {
