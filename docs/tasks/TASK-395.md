@@ -1,7 +1,6 @@
 # TASK-395 — Roundabout tool: painted mini-roundabouts where a ring does not fit
 
-Status: done 2026-11-29 on branch `task/395-mini-roundabouts` (Claude subagent), awaiting the lead's merge. Base: main `d5222ecc`. Follow-up of TASK-389 in the owner's 9-hour run
-of 2026-11-29 (roundabouts are the owner's priority); the owner delegated defaults.
+Status: merged 2026-11-29 (Claude): add, remove and convert mini-roundabouts (imported ones too); the ring refusal offers "Mini-roundabout instead"; island (de/ch/us) or painted circle (gb); of 641 tried junctions 14 take a ring, 547 a mini, 80 neither. York n:21 and Freiburg n:336 drain in the showcase morning; bundled cities identical.
 
 ## Finding (TASK-389)
 
