@@ -16,11 +16,13 @@ import {
   MAX_SHIFT_M,
   markSignalCrossing,
   isMiniRoundabout,
+  MINI_CLEARANCE_M,
+  miniRoundaboutCircle,
   STOP_POSITION,
   throughAlignments,
   throughPath,
 } from './junctions';
-import { generateMovements } from './movements';
+import { generateMovements, miniRoundaboutPaths } from './movements';
 import { compileSignal, compileSignalWalk } from './signals';
 import { compileGroups, memberProgram } from './groups';
 import { buildLaneSpatial } from './spatial';
@@ -533,6 +535,23 @@ export function compile(city: City, deferWalk?: (finish: () => void) => void): C
     populateConflicts(node, movements, lanes);
   }
   corridorSurfaces(roads);
+  // TASK-397: a mini-roundabout's movements go round its island, and their conflicts follow. The
+  // junction polygon stays the one the straight paths gave, so the island it holds stays too.
+  for (const node of nodes) {
+    if (!node.miniRoundabout) continue;
+    const circle = miniRoundaboutCircle({ roads, lanes, movements }, node);
+    const islandR = circle.islandM === null ? circle.discM : circle.islandM / 2;
+    miniRoundaboutPaths(
+      node,
+      movements,
+      lanes,
+      city.drivingSide,
+      islandR,
+      MINI_CLEARANCE_M,
+      circle.pathM,
+    );
+    populateConflicts(node, movements, lanes);
+  }
   for (const road of roads)
     if (jointDeviations[road.idx]! > EASED_NOTE_M)
       diagnostics.push({

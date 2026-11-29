@@ -1,4 +1,11 @@
-import { cumulativeLengths, distance, headingAtDistance, sampleBezier } from '../geo/polyline';
+import {
+  cumulativeLengths,
+  distance,
+  headingAtDistance,
+  sampleArc,
+  sampleBezier,
+  segmentDistance,
+} from '../geo/polyline';
 import type { Vec2 } from '../geo/vec2';
 import { movementId, type DrivingSide, type Node, type TurnRule } from '../schema';
 import { defaultSlice, orderBranches, roadPair, type ContinuationPairs } from './continuity';
@@ -325,5 +332,91 @@ export function generateMovements(
         add(a, b, turn, from.classRank * 10 + turnRank(turn, side));
       }
     }
+  }
+}
+
+/** The signed angle a path sweeps round `centre` (positive: clockwise on the map, with y south). */
+function sweepAround(points: Vec2[], centre: Vec2): number {
+  let total = 0;
+  for (let i = 1; i < points.length; i++)
+    total += signedAngle(
+      Math.atan2(points[i - 1]!.y - centre.y, points[i - 1]!.x - centre.x),
+      Math.atan2(points[i]!.y - centre.y, points[i]!.x - centre.x),
+    );
+  return total;
+}
+
+/**
+ * TASK-397: at a mini-roundabout every movement passes the island on the driving side's
+ * circulating side (clockwise under left-hand traffic, anticlockwise under right-hand: FGSV
+ * Merkblatt für die Anlage von Kreisverkehren, 2006; DMRB CD 116). A path that already keeps
+ * `clearM` off the island and sweeps round it in that sense stays (a near-side turn at the
+ * corner); every other path is routed round: from the lane end on its own tangent onto the
+ * circle of radius `pathM` an eighth of a turn round (less on a short sweep), along the circle,
+ * and off it an eighth of a turn before the exit lane, which it joins on that lane's tangent.
+ * A U-turn goes all the way round. Points still nearer the island than `clearM` are pushed out to
+ * it. The lane ends stay. One path for every vehicle class: a truck or bus follows it too, and
+ * may overrun the traversable island with its body.
+ */
+export function miniRoundaboutPaths(
+  node: CNode,
+  movements: CMovement[],
+  lanes: CLane[],
+  side: DrivingSide,
+  islandR: number,
+  clearM: number,
+  pathM: number,
+): void {
+  const centre = node.pos;
+  const sense = side === 'left' ? 1 : -1;
+  const keep = islandR + clearM;
+  const at = (angle: number, r = pathM) => ({
+    x: centre.x + r * Math.cos(angle),
+    y: centre.y + r * Math.sin(angle),
+  });
+  const ahead = (p: Vec2, heading: number, d: number) => ({
+    x: p.x + d * Math.cos(heading),
+    y: p.y + d * Math.sin(heading),
+  });
+  const angleOf = (p: Vec2) => Math.atan2(p.y - centre.y, p.x - centre.x);
+  for (const idx of node.movements) {
+    const m = movements[idx]!;
+    m.conflicts = [];
+    m.conflictZones = [];
+    const clear = m.polyline.every(
+      (p, i) => i === 0 || segmentDistance(centre, m.polyline[i - 1]!, p) >= keep - 1e-9,
+    );
+    if (m.turn !== 'uturn' && clear && sweepAround(m.polyline, centre) * sense > 0) continue;
+    const a = lanes[m.fromLane]!,
+      b = lanes[m.toLane]!;
+    const start = m.polyline[0]!,
+      end = m.polyline.at(-1)!;
+    const startHeading = headingAtDistance(a.polyline, a.cumulative, a.lengthM);
+    const endHeading = headingAtDistance(b.polyline, b.cumulative, 0);
+    const from = angleOf(start);
+    let swept = (((sense * (angleOf(end) - from)) % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI);
+    if (m.turn === 'uturn' && swept < Math.PI) swept += 2 * Math.PI;
+    const offset = Math.min(Math.PI / 4, swept / 2);
+    const on = from + sense * offset,
+      off = from + sense * (swept - offset);
+    const tangent = (angle: number) => angle + (sense * Math.PI) / 2;
+    const join = (p: Vec2, ph: number, q: Vec2, qh: number) => {
+      const control = 0.4 * distance(p, q);
+      return sampleBezier(p, ahead(p, ph, control), ahead(q, qh, -control), q);
+    };
+    const polyline = [
+      ...join(start, startHeading, at(on), tangent(on)),
+      ...(swept > 2 * offset + 1e-6
+        ? sampleArc(centre, pathM, on, sense * (swept - 2 * offset)).slice(1)
+        : []),
+      ...join(at(off), tangent(off), end, endHeading).slice(1),
+    ];
+    for (let i = 1; i < polyline.length - 1; i++) {
+      const r = distance(polyline[i]!, centre);
+      if (r < keep) polyline[i] = at(angleOf(polyline[i]!), keep);
+    }
+    m.polyline = polyline;
+    m.cumulative = cumulativeLengths(polyline);
+    m.lengthM = m.cumulative.at(-1)!;
   }
 }

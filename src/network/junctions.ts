@@ -14,8 +14,10 @@ import {
   headingAtDistance,
   nearestOnPolyline,
   pointAtDistance,
+  pointInPolygon,
   polylineCrossings,
   preparePolygon,
+  segmentDistance,
   vertexNormals,
 } from '../geo/polyline';
 import type { Vec2 } from '../geo/vec2';
@@ -139,6 +141,89 @@ export const isMiniRoundabout = (node: Pick<Node, 'control' | 'provenance' | 'ro
   node.control === 'yield' &&
   !node.roundabout &&
   !!node.provenance.inferred?.includes(MINI_ROUNDABOUT);
+
+/** TASK-395: a mini-roundabout's outer diameter (FGSV Minikreisverkehr: 13 to 22 m across, a
+ * traversable island) and the carriageway kept round its island there; a smaller junction takes
+ * a proportionally smaller island (`MINI_ISLAND_SHARE` of its diameter), down to `MINI_OUTER_M.least`,
+ * below which only the painted circle fits (lead defaults). */
+const MINI_OUTER_M = { least: 8, max: 22 };
+const MINI_CIRCULATING_M = 4.5;
+const MINI_ISLAND_SHARE = 0.35;
+/** TASK-397: how far a car's path stays off a mini-roundabout's island or disc: half a car's
+ * width (1.8 m) and 0.1 m. */
+export const MINI_CLEARANCE_M = 1;
+
+/**
+ * The circle a mini-roundabout keeps, from the junction's own box, the same under every marking
+ * theme (a theme only chooses how it is drawn, `miniRoundaboutStyle`).
+ * - `outerM`: the largest circle round the node on the junction's carriageway (its polygon and its
+ *   roads' corridors, sampled every 5 degrees, at most 22 m across), 0 without a polygon.
+ * - `islandM`: TASK-395's traversable island, the circle less 4.5 m of carriageway each side, or
+ *   35% of it where that is more (a box under 13 m); none under 8 m. TASK-397: it ends 1.5 m (the
+ *   clearance and 0.5 m) short of the nearest lane end at the node, so no stop line lies under
+ *   it (Heathrow n:4104's 12.5 m island covered lane ends 5 m from its centre).
+ * - `discM`: TASK-269's painted disc's radius, a third of the junction's inscribed radius, 0.75
+ *   to 2 m (the UK circle is at most 4 m across: TSRGD 2016, DMRB CD 116).
+ * - `pathM` (TASK-397): the radius cars circulate at, midway across the carriageway round the
+ *   island (or disc), at least `MINI_CLEARANCE_M` off it and 0.5 m inside the nearest lane end.
+ */
+export function miniRoundaboutCircle(
+  city: { roads: CRoad[]; lanes: CLane[]; movements: CMovement[] },
+  node: CNode,
+): { outerM: number; islandM: number | null; discM: number; pathM: number } {
+  const { pos } = node;
+  const ring = node.outline;
+  const inscribed = ring.length
+    ? Math.min(...ring.map((p, i) => segmentDistance(pos, p, ring[(i + 1) % ring.length]!)))
+    : node.radiusM;
+  const discM = Math.min(2, Math.max(0.75, inscribed / 3));
+  let reach = 0;
+  if (ring.length) {
+    const outline = [...ring, ring[0]!];
+    const corridors = city.roads
+      .filter((road) => road.from === node.idx || road.to === node.idx)
+      .map((road) => road.corridorSurface.map((r) => [...r, r[0]!]));
+    // On the junction polygon or a road's corridor (even-odd within a corridor: its holes are not
+    // carriageway).
+    const paved = (p: Vec2) =>
+      pointInPolygon(p, outline) ||
+      corridors.some((rings) => rings.filter((r) => pointInPolygon(p, r)).length % 2 === 1);
+    const step = 0.25;
+    reach = MINI_OUTER_M.max / 2;
+    for (let k = 0; k < 72; k++) {
+      const angle = (k * Math.PI) / 36;
+      for (let r = step; r <= reach; r += step)
+        if (!paved({ x: pos.x + r * Math.cos(angle), y: pos.y + r * Math.sin(angle) })) {
+          reach = r - step;
+          break;
+        }
+    }
+  }
+  const ends = Math.min(
+    ...node.movements.flatMap((idx) => {
+      const m = city.movements[idx]!;
+      return [city.lanes[m.fromLane]!.polyline.at(-1)!, city.lanes[m.toLane]!.polyline[0]!].map(
+        (p) => distance(p, pos),
+      );
+    }),
+  );
+  const outerM = reach * 2;
+  const island =
+    outerM >= MINI_OUTER_M.least
+      ? Math.min(
+          Math.max(outerM - 2 * MINI_CIRCULATING_M, MINI_ISLAND_SHARE * outerM),
+          2 * (ends - MINI_CLEARANCE_M - 0.5),
+        )
+      : 0;
+  const islandM = island >= 2 * discM ? island : null;
+  const inner = islandM === null ? discM : islandM / 2;
+  return {
+    outerM,
+    islandM,
+    discM,
+    pathM: Math.max(inner + MINI_CLEARANCE_M, Math.min((inner + reach) / 2, ends - 0.5)),
+  };
+}
 
 function isThroughNode(node: CNode, roads: Road[], stopPosition: boolean): boolean {
   if (node.control !== 'uncontrolled' && !stopPosition) return false;

@@ -1205,6 +1205,19 @@ A merge is not a point join: `addRamp` lays a taper, a split of the receiving ro
 feeds and that drops at the split (the lane-drop rules of section 8 then apply); `removeRamp`
 removes the taper. The compiler invents no lanes: an imported merge gets a taper only where
 the OSM `lanes` tags carry one.
+TASK-397, mini-roundabouts: movements pass the island on the driving side's circulating side
+(clockwise under left-hand traffic, anticlockwise under right-hand). `miniRoundaboutCircle`
+(`network/junctions.ts`) gives the circle, the same under every marking theme: TASK-395's island
+(ending 1.5 m short of the nearest lane end at the node) or, where none fits, TASK-269's disc, and
+the circulating radius `pathM`, midway across the carriageway round it, at least 1 m (half a car
+and 0.1 m) off it and 0.5 m inside the nearest lane end. After the junction polygons (which keep
+the straight paths' shape), a path that keeps 1 m off the island and sweeps round it in the
+circulating sense stays (a near-side turn at the corner); every other one, and every U-turn, runs
+from its lane end on the lane's tangent onto that circle an eighth of a turn round (half the sweep
+on a shorter one), along it, and off it an eighth of a turn before its exit lane, joining that
+lane on its tangent; points still within 1 m of the island are pushed out to it. Lane ends stay.
+One path serves every class: trucks and buses follow it and may overrun the traversable island.
+The node's conflicts and zones (5.3) are then computed again on the new paths.
 
 ### 5.3 Conflicts and priority
 
@@ -1755,8 +1768,8 @@ Semantics:
   removes it. Drawn by marking theme (`render/marking-geometry.ts` `miniRoundaboutStyle`): `uk`
   keeps TASK-269's white disc and arrows; elsewhere a traversable island (light kerb, setts) in the
   largest circle round the node on the junction's carriageway, at most 22 m: the circle less 4.5 m
-  each side, or 35% of it under 13 m; under 8 m the disc. Movements and the sim rule are
-  TASK-269's (one priority, the circulating side first).
+  each side, or 35% of it under 13 m; under 8 m the disc. The sim rule is TASK-269's (one
+  priority, the circulating side first); the movements go round the island (TASK-397, 5.2).
 - OSM `junction=roundabout` roads retain their imported geometry and direction. At their
   joining nodes non-ring incoming roads are marked as minor yield approaches, preserving
   explicit signals. Imported rings do not carry authored restoration records.
