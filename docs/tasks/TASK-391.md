@@ -1,7 +1,8 @@
 # TASK-391 — Boston Logan landside: mean delay ten times other cities; into the showcase
 
-Status: verified 2026-11-29 (Codex, gpt-6.2-sol high). Base: `e5163847`. V1 passes and adds
-Boston Logan to New city. On the task branch for lead review, not merged or pushed.
+Status: merged 2026-11-29 (Codex, V1): inferred building demand stays off roads more than 1 km away, mapped
+terminals and hangars are not floor area; Boston morning 1,758.5 to 476.6 s, gridlocks 47 to 0, joins New city.
+Munich, Freiburg, full demand identical; airside identical; London City road 162 to 238 s, Zurich 123 to 134 s (pass).
 
 ## Finding (TASK-374, TASK-379, TASK-381, TASK-390)
 
