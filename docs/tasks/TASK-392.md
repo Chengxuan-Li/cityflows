@@ -1,7 +1,6 @@
 # TASK-392 — London City and Zurich mornings after TASK-391's demand rules
 
-Status: running 2026-11-29 (Codex, gpt-6.2-sol high). Base: main `74df775a`. Follow-up of TASK-391 in the owner's
-9-hour run of 2026-11-29; city work merges under the traffic merge rule.
+Status: merged 2026-11-29 (Codex, V1): London City needs no change (the terminal rule removes 496 residents and 59 car requests; delay on Albert Road and feeders); Zurich exposed 33 inferred departures straight onto motorways, now excluded (Zurich 134.1 to 144.8 s, worst 406.6 to 382.9 s, passes). Munich, Freiburg, full demand identical; airside identical.
 
 ## Finding (TASK-391)
 
