@@ -1609,9 +1609,10 @@ type Command =
   | { kind: 'addRamp'; from: { roadId: RoadId; atM: number }; to: { roadId: RoadId; atM: number } }
   | { kind: 'removeRamp'; roadId: RoadId }
   | { kind: 'addRoundabout'; nodeId: NodeId; radiusM: number }
-  | { kind: 'removeRoundabout'; nodeId: NodeId }
-  | { kind: 'editRoundabout'; nodeId: NodeId; radiusM?: number; pos?: Vec2; ringLanes?: number;
-      arm?: { roadId: RoadId; entryLanes?: number; exitLanes?: number; crossing?: boolean } } // TASK-389
+  | ({ kind: 'removeRoundabout' } & RoundaboutTarget)
+  | ({ kind: 'editRoundabout'; radiusM?: number; pos?: Vec2; ringLanes?: number;
+      arm?: { roadId: RoadId; entryLanes?: number; exitLanes?: number; crossing?: boolean } }
+      & RoundaboutTarget)                           // TASK-389; RoundaboutTarget = { nodeId } | { ringRoadId }
   | { kind: 'moveNode'; nodeId: NodeId; pos: Vec2 }                               // Gate 2
   | { kind: 'addPlace'; place: Omit<Place, 'id'> }
   | { kind: 'updatePlace'; placeId: PlaceId; patch: Partial<Omit<Place, 'id' | 'connectors'>> }
@@ -1696,6 +1697,25 @@ Semantics:
   the highest class, then most lanes, with yield on the others. History patches parse a node as
   the legacy (TASK-059 snapshot) record first, since the current schema would also accept it with
   `restore` absent; old files load unchanged and need no migration of the record.
+- TASK-389 phase 2, imported rings. `importedRings` (editor) recognises an OSM ring by shape,
+  since roads keep no tags: a closed cycle of three or more one-way roads (none paired with an
+  opposite road), each continuing into the next within 30 degrees, whose nodes lie between r and
+  2r from their centroid with r at most 100 m, and not already on a record. Commands address it by
+  a ring road (`ringRoadId`); the first edit adopts it in the same patch: a new center node at the
+  ring's area centroid, joined to no road, with `{ radiusM: mean centreline radius (0.1 m),
+  ringRoads }` and no `restore`. Shipped cities stay byte-identical and compile unchanged until a
+  user edits a ring; reading one (inspector, handles) changes nothing. An imported arm's legs are
+  the roads at the ring; where they end at a junction (not a street continuing through a seam)
+  they are the approach, so their lanes cannot grow. Crossing edits leave the ring's mapped turn
+  rules; lane edits rewrite the ring's lane pairs. Refused with the reason: two ring lanes under
+  10 m radius (the lanes fold); a rebuild (radius or move) under 20 m, without the approach
+  length the builder needs (naming the road), or whose carriageway and a 1.5 m kerb would reach a
+  context building (any built ring; naming distance and side); a crossing on a motorway, trunk or
+  ramp arm. A rebuilt imported ring keeps its class, speed, access and name. Removal without
+  `restore` gives priority to the bigger road, or a generated signal program where a ring node was
+  signalised. Mini-roundabouts (TASK-269) are nodes, not rings: the tool builds a ring over one only
+  where it fits; editing a painted mini is out of version 1. The renderer cuts land-use and green
+  areas away under an editable roundabout's ring and island (`render/islands.ts`, 2D and 3D).
 - OSM `junction=roundabout` roads retain their imported geometry and direction. At their
   joining nodes non-ring incoming roads are marked as minor yield approaches, preserving
   explicit signals. Imported rings do not carry authored restoration records.

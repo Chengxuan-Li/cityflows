@@ -165,12 +165,22 @@ const onRing = (city: CompiledCity, node: CNode) =>
 const ringSetback = (city: CompiledCity, node: CNode, road: CRoad) =>
   !road.roundaboutRing && onRing(city, node) ? RING_SETBACK_M : 0;
 /** TASK-389: where an editable roundabout's legs leave the approach (the seam the editor splits
- * the approach at): its crossing is the arm's, at the ring. */
-const ringSeam = (city: CompiledCity, node: CNode) =>
-  !onRing(city, node) &&
-  cityTopology(city).incident[node.idx]!.some((road) =>
-    onRing(city, city.nodes[road.from === node.idx ? road.to : road.from]!),
+ * the approach at): the legs continue one street (a road or an opposite pair), and the arm's
+ * crossing is at the ring. A junction at the end of an imported ring's leg is no seam. */
+const ringSeam = (city: CompiledCity, node: CNode) => {
+  if (onRing(city, node)) return false;
+  const roads = cityTopology(city).incident[node.idx]!;
+  const toRing = (road: CRoad) =>
+    onRing(city, city.nodes[road.from === node.idx ? road.to : road.from]!);
+  const street = roads.filter((road) => !toRing(road));
+  return (
+    street.length < roads.length &&
+    (street.length === 1 ||
+      (street.length === 2 &&
+        street[0]!.from === street[1]!.to &&
+        street[0]!.to === street[1]!.from))
   );
+};
 
 /** The default (architecture section 11, TASK-091): a road end at a node of three or more arms,
  * or at a signalized node, has a crossing, unless the road is a motorway or a ramp (`_link`

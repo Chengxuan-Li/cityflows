@@ -224,6 +224,18 @@ export function relocateConnectors(
 }
 
 function splitRoad(city: City, road: Road, atM: number): CommandPatch {
+  const { patch, replacements } = splitWithoutConnectors(city, road, atM);
+  return relocateConnectors(city, patch, replacements);
+}
+
+/** `splitRoad` before its connectors move: the patch, and each split road's two halves for
+ * `relocateConnectors`. TASK-389: the roundabout builder splits every approach and relocates its
+ * connectors once, as each relocation compiles the city twice. */
+export function splitWithoutConnectors(
+  city: City,
+  road: Road,
+  atM: number,
+): { patch: CommandPatch; replacements: Record<string, string[]> } {
   const length = polylineLength(road.centerline);
   if (!Number.isFinite(atM) || atM <= 0 || atM >= length)
     throw new Error('Split point must be inside the road');
@@ -303,7 +315,7 @@ function splitRoad(city: City, road: Road, atM: number): CommandPatch {
     split(reverse, onReverse.atM, group, road.streetGroupId);
   }
   patch.nextId = counter.nextId;
-  return relocateConnectors(city, patch, replacements);
+  return { patch, replacements };
 }
 
 function mergeRoads(city: City, a: Road, b: Road): CommandPatch {

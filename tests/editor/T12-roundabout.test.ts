@@ -174,7 +174,7 @@ test('T12 invalid radii and broken rings reject atomically', () => {
 });
 
 // TASK-389: editing after creation.
-const layout = (city: Parameters<typeof roundaboutLayout>[0]) => roundaboutLayout(city, nodeId);
+const layout = (city: Parameters<typeof roundaboutLayout>[0]) => roundaboutLayout(city, { nodeId });
 const saved = (city: unknown) => citySchema.parse(JSON.parse(JSON.stringify(city)));
 
 test('T12 each roundabout edit is one undoable command that survives save and load', () => {

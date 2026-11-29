@@ -54,14 +54,7 @@ export function createSelectTool(scene: Scene): MapTool {
       scene.setEditOverlay({ lines: [airside.edges[selection.edge]!.line] });
       return;
     }
-    const node =
-      session && selection?.kind === 'node' ? session.compiled.nodes[selection.node] : undefined;
-    if (!node) {
-      scene.setEditOverlay(null);
-      return;
-    }
-    const city = session!.project.city;
-    const handles = roundaboutHandles(city, city.nodes[node.id]!);
+    const handles = selectedRing();
     if (handles) {
       const ring = ringDrag ? dragPreview(ringDrag) : null;
       scene.setEditOverlay(
@@ -69,6 +62,12 @@ export function createSelectTool(scene: Scene): MapTool {
           ? { lines: [ringLine(ring.center, ring.radius)], handles: [ringDrag!.pos] }
           : { handles: [handles.center, handles.ring] },
       );
+      return;
+    }
+    const node =
+      session && selection?.kind === 'node' ? session.compiled.nodes[selection.node] : undefined;
+    if (!node) {
+      scene.setEditOverlay(null);
       return;
     }
     const pos = drag?.pos ?? node.pos;
@@ -84,6 +83,17 @@ export function createSelectTool(scene: Scene): MapTool {
           )
       : [];
     scene.setEditOverlay({ handles: [pos], lines });
+  }
+  /** TASK-389: the handles of a selected roundabout center or ring road. */
+  function selectedRing() {
+    const { session, selection } = getState();
+    if (!session) return null;
+    const { city, compiled } = { city: session.project.city, compiled: session.compiled };
+    if (selection?.kind === 'node')
+      return roundaboutHandles(city, city.nodes[compiled.nodes[selection.node]!.id]!);
+    if (selection?.kind === 'lane')
+      return roundaboutHandles(city, city.roads[compiled.roads[selection.road]!.id]!);
+    return null;
   }
   function cancel() {
     drag = null;
@@ -111,13 +121,13 @@ export function createSelectTool(scene: Scene): MapTool {
         drag = { id: item.id, start: world, pos: item.pos, kind: selection.kind };
         return true;
       }
+      const ring = selectedRing();
+      if (ring) {
+        ringDrag = pickHandle(ring, world, scene.camera.zoom);
+        if (ringDrag || selection?.kind === 'node') return ringDrag !== null;
+      }
       if (!session || selection?.kind !== 'node') return false;
       const node = session.compiled.nodes[selection.node]!;
-      const source = session.project.city.nodes[node.id]!;
-      if (source.roundabout) {
-        ringDrag = pickHandle(session.project.city, source, world, scene.camera.zoom);
-        return ringDrag !== null;
-      }
       if (distance(node.pos, world) * scene.camera.zoom > 10) return false;
       drag = { id: node.id, start: world, pos: node.pos, kind: 'node' };
       return true;

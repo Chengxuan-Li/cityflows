@@ -1,5 +1,11 @@
-import { roundaboutLayout, type RoundaboutArm } from '../../editor/commands/roundabout';
-import type { City, Command, Node } from '../../schema';
+import {
+  roundaboutLayout,
+  type RoundaboutArm,
+  type RoundaboutTarget,
+} from '../../editor/commands/roundabout';
+import type { CompiledCity } from '../../network';
+import { crossingEnabled, crossingPlacement } from '../../network/crossings';
+import type { City, Command } from '../../schema';
 import { SegmentedControl } from '../controls';
 import { useAppStore } from '../store';
 import { NumberField } from './number-field';
@@ -25,27 +31,58 @@ function armLabel(arm: RoundaboutArm) {
 const laneOptions = (max: number) =>
   Array.from({ length: max }, (_, i) => ({ value: String(i + 1), label: String(i + 1) }));
 
-/** TASK-389: a roundabout's radius, ring lanes and arms; each change is one undoable edit. */
-export function RoundaboutInspector({ node, city }: { node: Node; city: City }) {
+/** Whether an arm draws a crossing at the ring (its override, else the default rule), and
+ * whether one fits there. */
+function armCrossing(arm: RoundaboutArm, compiled: CompiledCity, city: City) {
+  const id = (arm.entry ?? arm.exit)!;
+  const road = compiled.roads[compiled.index.road.get(id)!]!;
+  const atEnd = arm.entry !== null;
+  return {
+    on: arm.crossing ?? crossingEnabled(compiled, road, atEnd, city),
+    fits: crossingPlacement(compiled, road, atEnd, city).stripes.length > 0,
+  };
+}
+
+/** TASK-389: a roundabout's radius, ring lanes and arms; each change is one undoable edit. An
+ * imported ring (phase 2) is shown as found and adopted by its first edit. */
+export function RoundaboutInspector({
+  target,
+  city,
+  compiled,
+}: {
+  target: RoundaboutTarget;
+  city: City;
+  compiled: CompiledCity;
+}) {
   const { commit } = useAppStore.getState();
   const busy = useAppStore((state) => state.busy);
-  const nodeId = node.id;
+  const title = 'nodeId' in target ? `Roundabout ${target.nodeId}` : 'Roundabout';
   let layout;
   try {
-    layout = roundaboutLayout(city, nodeId);
+    layout = roundaboutLayout(city, target);
   } catch (error) {
     return (
       <>
-        <h2>Roundabout {nodeId}</h2>
+        <h2>{title}</h2>
         <p className="muted">{error instanceof Error ? error.message : String(error)}</p>
       </>
     );
   }
-  const edit = (change: Omit<Extract<Command, { kind: 'editRoundabout' }>, 'kind' | 'nodeId'>) =>
-    void commit({ kind: 'editRoundabout', nodeId, ...change });
+  type Change = Pick<
+    Extract<Command, { kind: 'editRoundabout' }>,
+    'radiusM' | 'ringLanes' | 'arm' | 'pos'
+  >;
+  const edit = (change: Change) =>
+    void commit({ kind: 'editRoundabout', ...target, ...change } as Command);
   return (
     <>
-      <h2>Roundabout {nodeId}</h2>
+      <h2>{title}</h2>
+      {'ringRoadId' in target &&
+        !Object.values(city.nodes).some((node) =>
+          node.roundabout?.ringRoads.includes(target.ringRoadId),
+        ) && (
+          <p className="muted">Imported ring: the first edit makes it an editable roundabout.</p>
+        )}
       <div className="edit-fields">
         <NumberField
           label="Radius (m)"
@@ -69,6 +106,10 @@ export function RoundaboutInspector({ node, city }: { node: Node; city: City }) 
         {layout.arms.map((arm) => {
           const roadId = (arm.entry ?? arm.exit)!;
           const label = armLabel(arm);
+          const crossing = armCrossing(arm, compiled, city);
+          const fast = [arm.entry, arm.exit].some((id) =>
+            ['motorway', 'trunk', 'ramp'].includes(city.roads[id ?? '']?.roadClass ?? ''),
+          );
           return (
             <li key={roadId}>
               <strong>{label}</strong>
@@ -101,8 +142,15 @@ export function RoundaboutInspector({ node, city }: { node: Node; city: City }) 
                   <input
                     type="checkbox"
                     aria-label={`Crossing, ${label}`}
-                    checked={arm.crossing}
-                    disabled={busy}
+                    checked={crossing.on && crossing.fits}
+                    disabled={busy || fast || (!crossing.fits && crossing.on)}
+                    title={
+                      fast
+                        ? 'No walk crossing on a motorway, trunk road or ramp'
+                        : crossing.on && !crossing.fits
+                          ? 'No room for a crossing on this arm'
+                          : undefined
+                    }
                     onChange={(event) =>
                       edit({ arm: { roadId, crossing: event.currentTarget.checked } })
                     }
@@ -118,7 +166,7 @@ export function RoundaboutInspector({ node, city }: { node: Node; city: City }) 
         <button
           type="button"
           disabled={busy}
-          onClick={() => void commit({ kind: 'removeRoundabout', nodeId })}
+          onClick={() => void commit({ kind: 'removeRoundabout', ...target } as Command)}
         >
           Remove roundabout
         </button>

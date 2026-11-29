@@ -1,3 +1,4 @@
+import { withRoundaboutIslands } from '../render/islands';
 import { cityMarkingTheme } from '../schema/marking-theme';
 import {
   BoxGeometry,
@@ -300,7 +301,9 @@ export class Scene3D {
       this.parkedSnapshot = null;
     }
     this.city = city;
-    const renderedSource = this.terrainEnabled ? source : { ...source, terrain: undefined };
+    const renderedSource = withRoundaboutIslands(
+      this.terrainEnabled ? source : { ...source, terrain: undefined },
+    );
     this.builtPalette = this.palette;
     const geometry = (this.geometry = buildGeometry(
       city,
@@ -646,7 +649,7 @@ export class Scene3D {
       const surface = this.ground.geometry.clone().translate(0, 0.015, 0);
       this.terrainGround = buildTerrainGround(
         surface,
-        source.context?.features ?? [],
+        withRoundaboutIslands(source).context?.features ?? [],
         this.palette,
       );
       surface.dispose();
@@ -800,7 +803,9 @@ export class Scene3D {
       city = this.city!,
       source = this.source!,
       geometry = this.geometry!;
-    const rendered = this.renderedTerrain ? source : { ...source, terrain: undefined };
+    const rendered = withRoundaboutIslands(
+      this.renderedTerrain ? source : { ...source, terrain: undefined },
+    );
     this.invalidate();
     this.shadowView = '';
     // As after a rebuild, the next frame draws the rail paint from its mesh.

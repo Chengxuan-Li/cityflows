@@ -1,7 +1,8 @@
 import { distance } from '../../geo/polyline';
 import type { Vec2 } from '../../geo/vec2';
 import type { Scene } from '../../render/types';
-import type { City, Command, Node } from '../../schema';
+import { importedRings, ringCircle, type RoundaboutTarget } from '../../editor/commands/roundabout';
+import type { City, Command, Node, Road } from '../../schema';
 import { useAppStore } from '../store';
 import type { MapTool, ToolPointer } from './pointer-tool';
 
@@ -17,15 +18,25 @@ export function ringLine(center: Vec2, radius: number): Vec2[] {
 }
 
 /** TASK-389: a roundabout's handles: its center, and a point on the ring in the widest gap
- * between its ring nodes (between two arms), clear of the legs. */
-export function roundaboutHandles(city: City, node: Node): { center: Vec2; ring: Vec2 } | null {
-  if (!node.roundabout) return null;
-  const { pos, roundabout } = node;
-  const bearings = roundabout.ringRoads
-    .flatMap((id) => {
-      const from = city.roads[id] && city.nodes[city.roads[id].from];
-      return from ? [Math.atan2(from.pos.y - pos.y, from.pos.x - pos.x)] : [];
-    })
+ * between its ring nodes (between two arms), clear of the legs. An imported ring (phase 2) has
+ * them at its centroid and mean radius, addressed by a ring road until an edit adopts it. */
+export interface RingHandles {
+  target: RoundaboutTarget;
+  center: Vec2;
+  radiusM: number;
+  ring: Vec2;
+}
+
+function handlesOf(
+  city: City,
+  target: RoundaboutTarget,
+  ring: Road[],
+  center: Vec2,
+  radiusM: number,
+) {
+  const bearings = ring
+    .map(({ from }) => city.nodes[from]!.pos)
+    .map((p) => Math.atan2(p.y - center.y, p.x - center.x))
     .sort((a, b) => a - b);
   let bearing = -Math.PI / 4;
   let widest = -1;
@@ -36,34 +47,62 @@ export function roundaboutHandles(city: City, node: Node): { center: Vec2; ring:
       bearing = b + widest / 2;
     }
   }
-  const r = roundabout.radiusM;
-  return {
-    center: pos,
-    ring: { x: pos.x + r * Math.cos(bearing), y: pos.y + r * Math.sin(bearing) },
+  const ringPoint = {
+    x: center.x + radiusM * Math.cos(bearing),
+    y: center.y + radiusM * Math.sin(bearing),
   };
+  return { target, center, radiusM, ring: ringPoint };
+}
+
+/** The handles of a roundabout's center node, or of the ring a road belongs to. */
+export function roundaboutHandles(city: City, item: Node | Road): RingHandles | null {
+  const node =
+    'pos' in item
+      ? item
+      : Object.values(city.nodes).find((n) => n.roundabout?.ringRoads.includes(item.id));
+  if (node?.roundabout) {
+    const ring = node.roundabout.ringRoads.flatMap((id) => city.roads[id] ?? []);
+    return handlesOf(city, { nodeId: node.id }, ring, node.pos, node.roundabout.radiusM);
+  }
+  if ('pos' in item) return null;
+  const ring = importedRings(city).find((r) => r.includes(item));
+  if (!ring) return null;
+  const { center, radiusM } = ringCircle(ring, city);
+  return handlesOf(city, { ringRoadId: ring[0]!.id }, ring, center, radiusM);
+}
+
+/** Every roundabout's handles: recorded ones and imported rings. */
+export function allRoundaboutHandles(city: City): RingHandles[] {
+  return [
+    ...Object.values(city.nodes).flatMap((node) => roundaboutHandles(city, node) ?? []),
+    ...importedRings(city).map((ring) => roundaboutHandles(city, ring[0]!)!),
+  ];
 }
 
 /** A press on a roundabout's handle: the center moves it, the ring point sizes it. */
 export interface HandleDrag {
-  node: Node;
+  handles: RingHandles;
   kind: 'center' | 'radius';
   start: Vec2;
   pos: Vec2;
 }
 
-export function pickHandle(city: City, node: Node, world: Vec2, zoom: number): HandleDrag | null {
-  const handles = roundaboutHandles(city, node);
+export function pickHandle(
+  handles: RingHandles | null,
+  world: Vec2,
+  zoom: number,
+): HandleDrag | null {
   if (!handles) return null;
   const near = (p: Vec2) => distance(p, world) * zoom <= HANDLE_PX;
   const kind = near(handles.ring) ? 'radius' : near(handles.center) ? 'center' : null;
-  return kind && { node, kind, start: world, pos: world };
+  return kind && { handles, kind, start: world, pos: world };
 }
 
 /** The ring a handle drag would build, as an overlay line. */
 export function dragPreview(drag: HandleDrag): { center: Vec2; radius: number } {
-  const { pos: center, roundabout } = drag.node;
+  const { center, radiusM } = drag.handles;
   return drag.kind === 'center'
-    ? { center: drag.pos, radius: roundabout!.radiusM }
+    ? { center: drag.pos, radius: radiusM }
     : { center, radius: Math.max(20, Math.round(distance(drag.pos, center))) };
 }
 
@@ -76,8 +115,8 @@ export function dragCommand(drag: HandleDrag, zoom: number): Command | null {
   if (!dragged(drag, zoom)) return null;
   const { center, radius } = dragPreview(drag);
   return drag.kind === 'center'
-    ? { kind: 'editRoundabout', nodeId: drag.node.id, pos: center }
-    : { kind: 'editRoundabout', nodeId: drag.node.id, radiusM: radius };
+    ? { kind: 'editRoundabout', ...drag.handles.target, pos: center }
+    : { kind: 'editRoundabout', ...drag.handles.target, radiusM: radius };
 }
 
 export function createRoundaboutTool(scene: Scene): MapTool {
@@ -101,10 +140,7 @@ export function createRoundaboutTool(scene: Scene): MapTool {
     } else if (selected) {
       scene.setEditOverlay({ lines: [ringLine(selected.pos, radius)], vertices: [selected.pos] });
     } else if (city) {
-      const handles = Object.values(city.nodes).flatMap((node) => {
-        const h = roundaboutHandles(city, node);
-        return h ? [h.center, h.ring] : [];
-      });
+      const handles = allRoundaboutHandles(city).flatMap((h) => [h.center, h.ring]);
       scene.setEditOverlay(handles.length ? { handles } : null);
     } else scene.setEditOverlay(null);
   }
@@ -125,8 +161,8 @@ export function createRoundaboutTool(scene: Scene): MapTool {
       if (!session || busy) return false;
       source = session.project.city;
       const zoom = scene.camera.zoom;
-      for (const node of Object.values(source.nodes)) {
-        handle = pickHandle(source, node, world, zoom);
+      for (const handles of allRoundaboutHandles(source)) {
+        handle = pickHandle(handles, world, zoom);
         if (handle) {
           paint();
           return true;
@@ -149,7 +185,7 @@ export function createRoundaboutTool(scene: Scene): MapTool {
       const command = handle
         ? (dragCommand(handle, zoom) ??
           (handle.kind === 'center'
-            ? ({ kind: 'removeRoundabout', nodeId: handle.node.id } as const)
+            ? ({ kind: 'removeRoundabout', ...handle.handles.target } as const)
             : null))
         : selected && ({ kind: 'addRoundabout', nodeId: selected.id, radiusM: radius } as const);
       cancel();

@@ -32,6 +32,9 @@ import type {
   StandKind,
 } from './airport';
 
+type RoundaboutTarget =
+  { nodeId: NodeId; ringRoadId?: undefined } | { nodeId?: undefined; ringRoadId: RoadId };
+
 /** TASK-305: a taxiway vertex: an airside node, a point on an edge (split there), or free. */
 export type AirsideVertex = { node: string } | { edge: string; atM: number } | { pos: Vec2 };
 
@@ -84,16 +87,17 @@ export type Command =
   | { kind: 'addRamp'; from: { roadId: RoadId; atM: number }; to: { roadId: RoadId; atM: number } }
   | { kind: 'removeRamp'; roadId: RoadId }
   | { kind: 'addRoundabout'; nodeId: NodeId; radiusM: number }
-  | { kind: 'removeRoundabout'; nodeId: NodeId }
-  // TASK-389: each field given changes the roundabout; `arm.roadId` is one of the arm's legs.
-  | {
+  // TASK-389: a roundabout by its center, or by a road of its ring: an imported ring is adopted
+  // (given a center node) by its first edit. Each field given changes the roundabout; `arm.roadId`
+  // is one of the arm's legs.
+  | ({ kind: 'removeRoundabout' } & RoundaboutTarget)
+  | ({
       kind: 'editRoundabout';
-      nodeId: NodeId;
       radiusM?: number;
       pos?: Vec2;
       ringLanes?: number;
       arm?: { roadId: RoadId; entryLanes?: number; exitLanes?: number; crossing?: boolean };
-    }
+    } & RoundaboutTarget)
   | { kind: 'moveNode'; nodeId: NodeId; pos: Vec2 } // Gate 2
   | { kind: 'addPlace'; place: Omit<Place, 'id'> }
   | { kind: 'updatePlace'; placeId: PlaceId; patch: Partial<Omit<Place, 'id' | 'connectors'>> }
