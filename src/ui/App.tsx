@@ -6,6 +6,8 @@ import {
   type CSSProperties,
 } from 'react';
 import { NodeInspector } from './inspector/node';
+import { RoundaboutInspector } from './inspector/roundabout';
+import { importedRings } from '../editor/commands/roundabout';
 import { PlaceInspector } from './inspector/place';
 import { RailInspector, TrainInspector } from './inspector/rail';
 import { AircraftInspector } from './inspector/aircraft';
@@ -81,15 +83,26 @@ function Inspector() {
       return <VehicleInspector id={selection.id} detail={vehicle} city={city} />;
     case 'walker':
       return <WalkerInspector id={selection.id} detail={walker} city={city} />;
-    case 'lane':
+    case 'lane': {
+      const road = city.roads[compiled.roads[selection.road]!.id]!;
+      // TASK-389: a ring road also shows its roundabout, recorded or imported.
+      const ring =
+        Object.values(city.nodes).some((node) => node.roundabout?.ringRoads.includes(road.id)) ||
+        importedRings(city).some((r) => r.includes(road));
       return (
-        <StreetInspector
-          key={compiled.roads[selection.road]!.id}
-          road={city.roads[compiled.roads[selection.road]!.id]!}
-          city={city}
-          lane={compiled.lanes[selection.lane]!.lane}
-        />
+        <>
+          {ring && (
+            <RoundaboutInspector target={{ ringRoadId: road.id }} city={city} compiled={compiled} />
+          )}
+          <StreetInspector
+            key={road.id}
+            road={road}
+            city={city}
+            lane={compiled.lanes[selection.lane]!.lane}
+          />
+        </>
       );
+    }
     case 'node': {
       const node = compiled.nodes[selection.node]!;
       return (

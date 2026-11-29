@@ -104,7 +104,8 @@ export function NodeInspector({
 }) {
   const { commit } = useAppStore.getState();
   const city = useAppStore((state) => state.session!.project.city);
-  if (source.roundabout) return <RoundaboutInspector node={source} city={city} />;
+  if (source.roundabout)
+    return <RoundaboutInspector target={{ nodeId: node.id }} city={city} compiled={compiled} />;
   const nodeId = node.id;
   const incoming = compiled.roads.filter(({ to }) => to === node.idx);
   const outgoing = compiled.roads.filter(({ from }) => from === node.idx);
