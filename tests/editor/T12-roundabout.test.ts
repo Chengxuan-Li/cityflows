@@ -270,9 +270,8 @@ test('T12 removal without a stored junction gives priority to the bigger road', 
   const editor = createEditor(city);
   expect(editor.apply(add).ok).toBe(true);
   // An imported ring adopted later stores no original junction (TASK-389 phase 2).
-  const { restore: _, ...record } = editor.city.nodes[nodeId]!.roundabout!;
   const adopted = structuredClone(editor.city);
-  adopted.nodes[nodeId]!.roundabout = record;
+  delete adopted.nodes[nodeId]!.roundabout!.restore;
   const reopened = createEditor(saved(adopted));
   expect(reopened.apply(remove).ok).toBe(true);
   const junction = reopened.city.nodes[nodeId]!;

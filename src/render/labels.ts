@@ -235,7 +235,9 @@ function streetCandidates(city: CompiledCity, source: CityGeometry): StreetCandi
   const byName = new Map<string, Piece[]>();
   for (const road of city.roads) {
     const name = source.roads?.[road.id]?.name;
-    if (!name || roadGrades[road.idx]! < 0) continue;
+    // TASK-389: an editable roundabout's ring carries no name label; on its curve the text ran
+    // across the ring's outer edge.
+    if (!name || roadGrades[road.idx]! < 0 || road.roundaboutRing) continue;
     const pieces = byName.get(name) ?? [];
     byName.set(name, pieces);
     // The two directions of a corridor drawn on one reference make one piece.

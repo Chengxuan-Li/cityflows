@@ -118,14 +118,9 @@ interface Node {
   provenance: Provenance;
 }
 
-interface RoundaboutSnapshot {
-  nodes: Record<NodeId, Omit<Node, 'roundabout'>>;
-  roads: Record<RoadId, Road>;
-  connectors: Record<PlaceId, Connector[]>;
-}
-interface Roundabout {
+interface Roundabout {      // TASK-059, TASK-389
   radiusM: number; ringRoads: RoadId[];
-  before: RoundaboutSnapshot; after: RoundaboutSnapshot;
+  restore?: Pick<Node, 'control' | 'signal' | 'minorRoads' | 'turnRules'>; // the junction it replaced
 }
 
 interface TurnRule {
@@ -1615,6 +1610,8 @@ type Command =
   | { kind: 'removeRamp'; roadId: RoadId }
   | { kind: 'addRoundabout'; nodeId: NodeId; radiusM: number }
   | { kind: 'removeRoundabout'; nodeId: NodeId }
+  | { kind: 'editRoundabout'; nodeId: NodeId; radiusM?: number; pos?: Vec2; ringLanes?: number;
+      arm?: { roadId: RoadId; entryLanes?: number; exitLanes?: number; crossing?: boolean } } // TASK-389
   | { kind: 'moveNode'; nodeId: NodeId; pos: Vec2 }                               // Gate 2
   | { kind: 'addPlace'; place: Omit<Place, 'id'> }
   | { kind: 'updatePlace'; placeId: PlaceId; patch: Partial<Omit<Place, 'id' | 'connectors'>> }
@@ -1677,6 +1674,28 @@ Semantics:
   centroid, reconnects the approaches using their current outer road attributes, and
   projects connectors onto surviving lanes. A broken ring blocks removal. Removal
   preserves the allocator, and undo/redo restores exact entities and `nextId`.
+- TASK-389: a roundabout is edited after creation. Its record stays `{ radiusM, ringRoads,
+  restore? }`: the ring's lanes (1 or 2) are the ring roads', each arm's entry and exit lanes (1
+  or 2, never more than the approach beyond the seam has) are its legs', and the arm's walk
+  crossing is the legs' `crossings` override at the ring (`addRoundabout` writes it, on).
+  `editRoundabout` changes the fields it is given as one undoable patch: lanes and crossings edit
+  the ring roads and legs in place; a new `radiusM` or `pos` rebuilds the ring (removal, the
+  junction moved, a new ring), each new arm taking the settings of the old arm nearest its
+  bearing, so ring road and entry leg ids change while the center keeps its id. `roundaboutLayout`
+  (editor) reads the radius, ring lanes and arms for the inspector. Legs keep the approach's lane
+  offset, side by side from the seam (a plain continuation, no junction outline there); compiled
+  ring roads carry `CRoad.roundaboutRing`. A leg's crossing starts `RING_SETBACK_M` (6.5 m, a car
+  and its gap) from its cut at the ring and needs only its own band of lane; the seam has no
+  default crossing. Lane pairs at the ring nodes: on one lane every pair; on two, as on a
+  spiral-marked roundabout, a one-lane entry feeds both ring lanes and two entry lanes feed the
+  outer and inner lanes in order, every exit leaves from the outer lane (which ends there), and the
+  inner lane continues and moves out at the last ring node before an exit. Routing thereby puts a
+  car for the first exit in the outer lane and one for a later exit in the inner lane until its
+  next exit; entries keep yielding to the ring. `restore` is optional: where none is stored
+  (an imported ring adopted in TASK-389's phase 2) removal gives priority to the incoming roads of
+  the highest class, then most lanes, with yield on the others. History patches parse a node as
+  the legacy (TASK-059 snapshot) record first, since the current schema would also accept it with
+  `restore` absent; old files load unchanged and need no migration of the record.
 - OSM `junction=roundabout` roads retain their imported geometry and direction. At their
   joining nodes non-ring incoming roads are marked as minor yield approaches, preserving
   explicit signals. Imported rings do not carry authored restoration records.
