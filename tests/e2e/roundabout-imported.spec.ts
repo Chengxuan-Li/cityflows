@@ -97,7 +97,7 @@ test('select, edit and remove imported Sindelfingen roundabouts', async ({ page 
   await page.getByLabel('Radius (m)').fill('25');
   await page.getByLabel('Radius (m)').blur();
   await expect(page.getByRole('alert')).toHaveText(
-    'A 25 m ring does not fit here: building 23 m north-east; the largest that fits is 19.5 m',
+    'A 25 m ring does not fit here: building 23 m north-east',
   );
   await page.screenshot({ path: info.outputPath('18-refused-building.png') });
   expect((await city(page)).nodes[`n:${nextId}`]!.roundabout!.radiusM).toBe(11.6);
