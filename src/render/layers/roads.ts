@@ -9,6 +9,7 @@ import {
   movementMarkings,
   crossingStripes,
   type MarkingShape,
+  type MarkingSource,
 } from '../marking-geometry';
 export { approachMarkings, markingClips, crossingStripes } from '../marking-geometry';
 export {
@@ -60,7 +61,7 @@ export function drawRoad(
   road: CRoad,
   roadClasses = false,
   controls: Graphics = markings,
-  source?: CrossingSource,
+  source?: MarkingSource,
   markingTheme: MarkingTheme = defaultTheme,
 ): void {
   const { vergeM } = roadStyle(road, roadClasses);
