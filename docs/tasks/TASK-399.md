@@ -1,6 +1,6 @@
 # TASK-399 — Helicopters: duplicate pads, separation from each other, sequencing with runway traffic
 
-Status: Phase 1 merged 2026-11-30 (575ad124). Phase 2 count (no behaviour change) started 2026-11-30.
+Status: Phase 1 merged 2026-11-30 (575ad124). Phase 2 count recorded 2026-11-30 (no behaviour change).
 Owner said "Yes, start it". Owner: Codex (gpt-6.2-sol, high). Airside; each phase merges on the gates.
 
 ## Finding (lead, 2026-11-29, from the code and archives; no run)
@@ -160,3 +160,271 @@ status file before completion and was replaced. The first full city run had 2 fa
 (2 files, 4 tests, 8.69 s) and on Phase 1 after the 11-pad re-pins (2 files, 4 tests, 5.05 s).
 No unexpected test failure remained. The checkpoint-only full traffic, full Playwright and performance suites were not run. No changes were
 pushed or merged.
+
+## Result - Phase 2 count
+
+**Count only.** No change to a simulator, a benchmark, the schedules, or either project archive.
+The approval decision on sequencing remains with the lead.
+
+### What was counted
+
+The benchmark used the Phase 1 commands and order: Heathrow peaks (06:00–08:00,
+plus the usual drain), Zurich days at `--daily 730`, then Heathrow days for more
+helicopter movements, all on seeds 1–3 with `--checks`. A local preload read the
+fleet at the benchmark's existing 1 Hz sample. It recorded air legs, runway claims,
+accepted arrival windows and helicopter requests, separately from the normal JSON.
+
+An encounter is one uninterrupted series of one-second samples for the same
+helicopter and fixed-wing aircraft at a given threshold. Helicopter departures
+and arrivals count while active below 300 m, including vertical flight and
+approach hover. Parked helicopters do not count. Fixed-wing aircraft can be
+airborne or physically on a runway, including rollout, ground crossings and
+go-arounds. The geometry screen is finite simulated routes that cross, pass
+within 1 km, or run nearly parallel (within 15° of either direction) within 3 NM.
+That last band includes Heathrow's north strip without treating it as a close
+pair. Heights and distances use the simulator's local datum. Closing is the
+signed change in plan-view distance in m/s, positive when the pair is closing.
+
+The 3 NM reference is a terminal radar minimum in
+[FAA JO 7110.65 §5-5-4](https://www.faa.gov/air_traffic/publications/atpubs/atc_html/chap5_section_5.html).
+The 2 NM reference is conditional departure/arrival spacing with distance
+increasing to 3 NM, not a blanket minimum.
+[FAA JO 7110.65 §5-8-4](https://www.faa.gov/air_traffic/publications/atpubs/atc_html/chap5_section_8.html#5-8-4)
+The 760 m band (about 2,500 ft) borrows a parallel-runway wake criterion, not a
+pairwise clearance. [CAP 493 §1 Ch. 3 §§9E, 9F and 9H](https://www.caa.co.uk/publication/download/20755#page=79)
+The horizontal 1,000 m and 300 m bands and the helicopter altitude cut are model
+assumptions. The vertical 300 m cut rounds the 1,000 ft IFR reference (304.8 m).
+[FAA JO 7110.65 §4-5-1](https://www.faa.gov/air_traffic/publications/atpubs/atc_html/chap4_section_5.html#4-5-1)
+
+Visual separation is a normal tool for helicopter traffic in a control zone
+when the visibility, clearance and procedure permit it. It is not a blanket
+exception for IFR/SVFR traffic or for wake. CityFlows models neither a controller's
+nor a pilot's visual acquisition, and the bands above do not count real-world
+separation infringements. [FAA visual separation §7-2-1](https://www.faa.gov/air_traffic/publications/atpubs/atc_html/chap7_section_2.html),
+[CAP 493 §1 Ch. 2 §8C and §1 Ch. 3 §9B](https://www.caa.co.uk/publication/download/20755#page=58),
+[Heathrow CTR review, CAP 1864 pp. 228–230](https://skybrary.aero/sites/default/files/bookshelf/32493.pdf#page=229)
+
+### Geometry
+
+The profiles are finite. The geometry uses the compiled thresholds and actual
+rollout exits, line-ups and climb-outs selected in the runs. For an unflown
+end/role the detailed table marks a nominal final to the far end of the strip or
+departure profiles from the extreme valid line-up options as fallback, not as
+observed traffic. Displacements, flare, rotation and climb come from the sim's
+motion profiles. Vertical curvature is meshed at no more than 10 m in flare and
+rotation. Helicopter heights use the two nominal type profiles. A departure
+that uses Phase 1's straight climb to 20 m adds 5 m on the sloped part compared
+with the nominal 15 m profile. Observed encounters use the actual heights.
+
+The tables below summarize the principal pairs. The full `geometry-compact.csv`
+has every qualifying pad × helicopter heading and role × fixed-wing end and
+role, including the points and both heights for each nearest pass or crossing,
+and the full and below-300 m minima. `geometry.csv` expands the type and line-up
+variants. All coordinates are local metres, x east and y south. The 3D
+minimum between two paths need not be at the same point as the plan-view
+minimum, and is not a simultaneous encounter.
+
+Heathrow `hl:34862` crosses neither strip. Courses are within 0.03° of
+parallel or reciprocal. The two minima in each cell are for the south
+and north strips, respectively. The measured heading pair was 27L for
+helicopter arrivals and 27R for departures.
+
+| Heathrow heading | Arrival beside 09R/27L / 09L/27R (plan/3D m) | Departure beside 09R/27L / 09L/27R (plan/3D m) |
+| ---------------- | -------------------------------------------: | ---------------------------------------------: |
+| 09R (89.696°)    |                  288.0/288.2 · 1700.4/1705.1 |                    288.0/288.0 · 1705.2/1705.2 |
+| 09L (89.671°)    |                  288.3/288.4 · 1704.7/1705.2 |                    283.7/287.2 · 1704.7/1704.7 |
+| 27L (269.696°)   |                  288.0/288.0 · 1705.2/1705.2 |                    288.0/288.2 · 1700.4/1705.1 |
+| 27R (269.671°)   |                  283.7/287.2 · 1704.7/1704.7 |                    288.3/288.4 · 1704.7/1705.2 |
+
+At Zurich, the same north ray is used by H19 arrivals (197.655° travel bearing)
+and H01 departures (17.655°), and the south ray by H01 arrivals and H19
+departures. Only H19 was flown in these runs. A and D mark the fixed-wing role.
+For each of the three flown Zurich end/role combinations, the cells give
+`(heli x, heli y) heli height/fixed height, minimum plan/3D` in metres. The
+north path of pads H1–H10 crosses 16D, 28D and 14A at approximately 42.6°, 78.3°
+and 60.3° to the H19 arrival, respectively. For the opposite travel direction
+the angles are supplementary. The 14A intersections on those pads have the
+helicopter well above the 300 m sample cut. The south ray of H1–H10 does not
+cross those flown lines.
+
+| Zurich pad      | North ray vs 16D               | North ray vs 28D                 | North ray vs 14A            | South ray, closest flown line (plan/3D m) |
+| --------------- | ------------------------------ | -------------------------------- | --------------------------- | ----------------------------------------- |
+| H1 (hl:24520)   | (-404, 748) 198–213/0–90, 0/93 | (-306, 439) 288–310/0–108, 0/170 | (34, -630) 600–647/0, 0/572 | 16D 447/447                               |
+| H2 (hl:24521)   | (-404, 748) 191–205/0–90, 0/86 | (-306, 439) 281–302/0–108, 0/163 | (35, -630) 592–638/0, 0/564 | 16D 428/428                               |
+| H3 (hl:24522)   | (-404, 749) 183–196/0–90, 0/80 | (-306, 439) 273–293/0–108, 0/156 | (35, -630) 585–630/0, 0/557 | 16D 409/409                               |
+| H4 (hl:24523)   | (-404, 749) 175–188/0–90, 0/73 | (-306, 439) 265–285/0–108, 0/148 | (35, -630) 577–622/0, 0/549 | 16D 390/390                               |
+| H5 (hl:24524)   | (-404, 749) 167–179/0–90, 0/66 | (-305, 439) 257–277/0–108, 0/141 | (35, -630) 569–613/0, 0/542 | 16D 371/371                               |
+| H6 (hl:24525)   | (-404, 749) 159–171/0–90, 0/59 | (-305, 439) 249–268/0–108, 0/134 | (35, -629) 561–605/0, 0/534 | 16D 352/352                               |
+| H7 (hl:24526)   | (-404, 749) 152–162/0–90, 0/53 | (-305, 439) 242–260/0–108, 0/127 | (35, -629) 553–596/0, 0/527 | 16D 333/333                               |
+| H8 (hl:24527)   | (-404, 749) 144–154/0–90, 0/46 | (-305, 439) 234–251/0–108, 0/119 | (35, -629) 545–588/0, 0/520 | 16D 314/314                               |
+| H9 (hl:24528)   | (-404, 750) 136–145/0–90, 0/39 | (-305, 440) 226–243/0–108, 0/112 | (35, -629) 538–579/0, 0/512 | 16D 295/295                               |
+| H10 (hl:24529)  | (-403, 750) 128–137/0–90, 0/32 | (-305, 440) 218–235/0–108, 0/104 | (35, -629) 530–571/0, 0/505 | 16D 276/276                               |
+| REGA (hl:24530) | —                              | (1235, 418) 0/0, 214/214         | (1316, 162) 90/0, 819/824   | 16D 0/257                                 |
+
+REGA was not used in the runs. Its south ray meets the alternate 28A at
+(1179, 595), 67–71/14 m and 78.3°, and the alternate 32A at (1175, 606),
+70–74/50 m and 119.6°. Their geometric minima are 0/50 and 0/19 m.
+It instead passes 75 m horizontally from the flown 28D profiles, which
+begin beyond the crossing. The south ray crosses the flown 16D farther
+out at (507, 2705), 682–735/157–414 m and 42.6°, above the helicopter altitude
+cut. This is why the finite profiles matter more here than extending every
+runway axis to infinity. The H01/H19 FATO remains the more faithful model for
+the west stands, with transfer treated separately as in the Phase 1 note.
+This audit did not model that transfer or use the FATO as a substitute for
+REGA.
+
+### Encounters
+
+Each cell is the number of events with any vertical gap / with <300 m vertical
+gap / with ≥300 m vertical gap. The vertical subsets may split an uninterrupted
+horizontal event and therefore need not sum to the first count. The last two
+numbers are pair-seconds and the longest event for the <300 m horizontal and
+vertical cut.
+
+| Run    | Helis |     3 NM |    2 NM | 1,000 m | 760 m | 300 m | 300 m pair-s / max |
+| ------ | ----: | -------: | ------: | ------: | ----: | ----: | -----------------: |
+| lhr-p1 |     1 |    3/3/0 |   3/3/0 |   1/1/0 | 1/1/0 | 1/1/0 |                5/5 |
+| lhr-p2 |     0 |    0/0/0 |   0/0/0 |   0/0/0 | 0/0/0 | 0/0/0 |                0/0 |
+| lhr-p3 |     2 |    9/9/1 |   8/8/0 |   3/3/0 | 2/2/0 | 2/2/0 |               15/9 |
+| zrh-d1 |    20 | 46/45/13 | 42/42/8 | 11/11/0 | 5/5/0 | 2/2/0 |              19/12 |
+| zrh-d2 |    20 | 47/44/13 | 43/40/8 |   9/9/0 | 6/6/0 | 1/1/0 |              11/11 |
+| zrh-d3 |    20 | 43/40/11 | 38/37/5 | 10/10/0 | 7/7/0 | 3/3/0 |              24/11 |
+| lhr-d1 |     6 |  17/17/1 | 15/15/0 |   5/5/0 | 4/4/0 | 4/4/0 |              20/10 |
+| lhr-d2 |     6 |  14/14/1 | 12/12/0 |   6/6/0 | 6/6/0 | 4/4/0 |               10/4 |
+| lhr-d3 |     6 |  15/15/1 | 13/13/0 |   6/6/0 | 5/5/0 | 3/3/0 |              28/14 |
+
+Closest by simultaneous 3D centre distance. A negative closure indicates
+opening. Event seconds use the tight horizontal and vertical cut.
+
+| Run    | Time     | Pad      | Helicopter                       | Fixed wing                   |       H / V / 3D (m) | H closure (m/s) | Event s |
+| ------ | -------- | -------- | -------------------------------- | ---------------------------- | -------------------: | --------------: | ------: |
+| lhr-p1 | 07:56:02 | hl:34862 | A139 G-VMKV helicopter-approach  | B77W G-GWAL landing-roll 27L | 288.7 / 75.0 / 298.3 |            -0.0 |       5 |
+| lhr-p2 | —        | —        | —                                | —                            |                    — |               — |       — |
+| lhr-p3 | 07:32:24 | hl:34862 | A139 G-OSDY helicopter-climb     | B789 G-KCSJ landing-roll 27L | 288.4 / 24.5 / 289.5 |            +1.0 |       6 |
+| zrh-d1 | 16:56:40 | hl:24520 | EC45 HB-AHBU helicopter-approach | PC24 HB-ZTAL climb 16        | 49.7 / 114.7 / 125.0 |           -14.3 |      12 |
+| zrh-d2 | 11:52:40 | hl:24520 | EC45 HB-UEPO helicopter-approach | BCS3 HB-NEGS rotation 16     | 48.7 / 212.0 / 217.5 |            +2.7 |      11 |
+| zrh-d3 | 10:30:04 | hl:24521 | A139 HB-XDIN helicopter-approach | BCS3 HB-YXAI rotation 16     | 51.4 / 183.7 / 190.8 |           -25.2 |      11 |
+| lhr-d1 | 17:47:46 | hl:34862 | EC45 G-MVTU helicopter-climb     | A20N G-GYPC landing-roll 27L | 288.7 / 16.9 / 289.2 |            +3.8 |       5 |
+| lhr-d2 | 16:19:03 | hl:34862 | A139 G-TGJU vertical-climb       | B77W G-YLDY landing-roll 27L |  298.4 / 0.0 / 298.4 |            -9.4 |       1 |
+| lhr-d3 | 07:32:17 | hl:34862 | A139 G-QYFA vertical-climb       | A20N G-FHJF landing-roll 27L | 288.5 / 12.0 / 288.7 |            +3.6 |       4 |
+
+The plan-only minima, when they occurred at a different instant, were 288.7 m (lhr-p1, 07:56:01, 81.0 m vertical), 35.4 m (zrh-d1, 16:56:39, 129.0 m vertical), 26.2 m (zrh-d3, 10:30:03, 193.7 m vertical), 279.2 m (lhr-d1, 08:21:33, 116.0 m vertical), 288.1 m (lhr-d2, 15:58:15, 243.0 m vertical).
+
+All six tight Zurich events involve a helicopter arrival and a fixed-wing
+departure. Four were on 16 and two on 28. Zurich's three closest 3D pairs were
+on 16. The pair and event CSVs give every observation, phase change, runway,
+time, closing state, height gap and duration.
+
+**Crossing order (zrh-d).** Within ±180 s of a common point below 300 m for the helicopter, 53 paired passages had a fixed-wing track that actually reached the point. The helicopter went later in 26 cases (18 airborne fixed-wing leaders). It was at or below the airborne leader's passage height in 0 cases. There were 0 Heavy/Super leaders. Passage times interpolate adjacent pose samples. Wake transport and persistence were not modeled.
+
+At Zurich those matches were all on departure courses 16 or 28, none on an arrival. The shortest lag behind an airborne departure was 2.2 s, with the helicopter 108 m above the fixed-wing passage height. No literal Heathrow crossing was sampled, which does not measure wake drifting off a parallel runway.
+
+### Booking cost
+
+This is a counterfactual replay of existing claims and accepted windows, not
+a new reservation. For each request, shift the helicopter's desired slot to
+the time its profile would reach the nearest part of a runway's line while
+below 300 m. Use a nominal 30 s window centred there for any line within 760 m,
+with the current runway booking's 20 s forward buffer. Count the common book
+gap across all affected resources. Zurich's 10/28 and 16/34 intersection
+resource is included when either strip is tested. The wide case covers the
+whole below-300 m portion within 760 m of the runway line, and the cross-only
+case uses the 30 s window only for literal crossings of the centreline or its
+extension. The window sizes are estimates and neither case verifies visual
+or wake separation.
+
+`Fit now` refers to the requested time (dispatch for arrivals, ready/request
+for departures). Added waits instead start at the observed Phase 1 start, so
+they do not double count a Phase 1 hold. Wait summaries use recorded future
+bookings to find the first fit. A row marked proxy replays the same 60 Zurich
+requests at a pad the scheduler never used, with no other schedule change.
+`Slot owner` counts requests whose immediate local slot intersects at least
+one recorded fixed-wing holder or booking. Per-request gaps and their times
+are in `gaps.json` and the nine `*-gaps.csv` files.
+
+| Pad / subset     | Requests | Local fit now | Local added mean/max s | At least one slot owner | Wide mean/max s | Cross-only mean/max s |
+| ---------------- | -------: | ------------: | ---------------------: | ----------------------: | --------------: | --------------------: |
+| hl:34862 peak    |        3 |           0/3 |              471.3/683 |                       3 |     2391.7/4429 |                 0.0/0 |
+| hl:34862 day     |       18 |          0/18 |              412.1/937 |                      18 |     2485.1/7308 |                 0.0/0 |
+| hl:24520         |       42 |         12/42 |             361.1/3981 |                      30 |      379.5/3965 |            119.0/1741 |
+| hl:24521         |       16 |          4/16 |             399.2/2769 |                      12 |      391.7/2753 |            225.3/1877 |
+| hl:24522         |        2 |           2/2 |                  0.0/0 |                       0 |           0.0/0 |                 0.0/0 |
+| hl:24523 (proxy) |       60 |         18/60 |             357.8/3979 |                      42 |      370.1/3965 |            253.0/3979 |
+| hl:24524 (proxy) |       60 |         18/60 |             357.1/3977 |                      42 |      371.5/3965 |            252.3/3977 |
+| hl:24525 (proxy) |       60 |         18/60 |             356.6/3976 |                      42 |      373.9/3965 |            251.8/3976 |
+| hl:24526 (proxy) |       60 |         18/60 |             355.9/3974 |                      42 |      396.6/3965 |            251.1/3974 |
+| hl:24527 (proxy) |       60 |         18/60 |             355.5/3973 |                      42 |      396.6/3965 |            250.8/3973 |
+| hl:24528 (proxy) |       60 |         12/60 |             522.2/3972 |                      48 |      531.1/3965 |            250.1/3972 |
+| hl:24529 (proxy) |       60 |         12/60 |             523.0/3970 |                      48 |      532.0/3965 |            249.6/3970 |
+| hl:24530 (proxy) |       60 |          5/60 |             766.9/4341 |                      55 |     1211.2/7172 |            354.8/3418 |
+
+**Heathrow peaks.** 1/3 local attempts were visibly blocked in the book at request time, versus 3/3 in the realized calendar. 3/3 would have intersected a recorded slot owner if forced, touching 3 distinct flight IDs across the three runs. Local waits from the wanted time were 471.3 s mean, 683 s worst.
+
+**Zurich days.** 13/60 local attempts were visibly blocked in the book at request time, versus 42/60 in the realized calendar. 42/60 would have intersected a recorded slot owner if forced, touching 61 distinct flight IDs across the three runs. Local waits from the wanted time were 355.4 s mean, 3,981 s worst.
+
+**Heathrow days.** 9/18 local attempts were visibly blocked in the book at request time, versus 18/18 in the realized calendar. 18/18 would have intersected a recorded slot owner if forced, touching 32 distinct flight IDs across the three runs. Local waits from the wanted time were 382.7 s mean, 937 s worst.
+
+A fitting gap takes no recorded fixed-wing slot if the helicopter waits for it.
+Giving the helicopter a guaranteed slot at the wanted time instead would have
+touched the owners listed above. This is contention, not a measured count
+of flights lost. In particular Heathrow is saturated during the day, so
+adding an unconditional booking would consume usable fixed-wing capacity.
+For Zurich's cross-only case all 23 later conflicts were invisible in the
+book at the helicopter's request. For an arrival the low crossing can be
+minutes after dispatch. A check at dispatch cannot promise the later gap.
+
+### Recommendation for the lead
+
+Try one off-by-default switch, `T399X=1`, for a **timed crossing gap**, not a
+runway booking for the helicopter. Apply it only where the finite paths
+intersect below 300 m for the helicopter and the estimated passage heights
+are within 300 m of each other. Delay the helicopter if its expected
+crossing is within 30 s either side of a fixed-wing passage. Fixed-wing
+aircraft keep their existing bookings and grants. At Heathrow the flown
+routes run beside each other, so the switch would not affect its 3 peak
+or 11 day tight events.
+
+In `src/sim/aircraft.ts`, use the existing helicopter departure commit in
+`helicopterStep` and a hold in `stepAir` upstream of the first affected
+crossing on arrival. Recheck as the helicopter approaches the crossing.
+Use the accepted arrival's passage profile and the granted departure's
+line-up and estimated roll time (`departRollS`) or active departure
+profile. Do not claim `runwayOccupant`, block future fixed-wing admissions
+or let the helicopter take a runway slot. A 30 s passage buffer is a model
+assumption.
+
+With the measured fixed-wing passage times frozen, the offline replay
+reduced Zurich's tight events from 6 to 1. It delayed
+8/60 requests. Across all requests,
+the added wait was 6.1 s mean, 96 s worst. The cross-only strip-window
+replay suppressed all six at the cost of 143.3 s mean, 1,877 s worst.
+The point replay preserves fixed-wing scores by construction and is the
+better first candidate. Zero fixed-wing slot cost is expected in a real
+implementation, but exact scores, the residual event and helicopter waits
+must be checked in a running simulation. The remaining case was the seed 3
+arrival to H1 versus an A20N rolling on 28. It had 267 m horizontal and 231 m
+vertical spacing at the closest plan sample, but the helicopter was at 310 m
+at the exact crossing point. A held helicopter can still
+change a pad's availability or an apron footprint.
+
+If the switched rule misses a close crossing or creates avoidable waits,
+try one variant. Use predicted simultaneous 300 m horizontal and vertical
+proximity along the two local trajectory segments, instead of the fixed
+±30 s at the single point. Apply the altitude cut to the compared poses, not
+to the height at the exact point. Keep the crossed-path scope and fixed-wing
+priority.
+
+### Verification and limits
+
+All nine checked benchmark reports match the Phase 1 JSONs after removing
+only the root wall-clock duration. There is no bench diff. The independent
+raw samples, all tables, the measurement code and reproduction commands
+are in `D:/cityflows-wt/330-pilot/R/t399/p2/` (start with `audit.md`).
+The archived Phase 1 runs stay read-only.
+
+No controlled live run of either proposed rule was made. No alternate-wind
+schedule, REGA or H4–H10 traffic, real visual manoeuvre, wake plume, building
+or terrain clearance, hold feasibility, helicopter body-to-body clearance
+aloft, sub-second simultaneous nadir, or new ground/road behavior was
+measured. The unused pads have geometry and replays only. The reference
+bands should not be read as local operating minima.
