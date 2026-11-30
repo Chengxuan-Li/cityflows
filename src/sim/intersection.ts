@@ -799,6 +799,7 @@ export function createIntersections(
       movement !== -1 &&
       !!compiled.nodes[compiled.movements[movement]!.node]!.signal &&
       colors[movement] !== GREEN,
+    signalAllows,
     /** TASK-433: a minor movement at a stop sign. */
     stopSign: atStopSign,
     request,

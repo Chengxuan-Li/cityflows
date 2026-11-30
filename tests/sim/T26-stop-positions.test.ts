@@ -3,6 +3,7 @@ import { auditCities, compileAuditCity } from '../../bench/junction-audit';
 import { workload } from '../../bench/workloads';
 import { compile } from '../../src/network';
 import { crossingPlacement, crossingSpan, servedSignal } from '../../src/network/crossings';
+import { buildCity } from '../../src/fixtures/build-city';
 import { signalApproach } from '../../src/fixtures/signal-approach';
 import { createEngine } from '../../src/sim/engine';
 import { DEFAULT_SIM_PARAMS } from '../../src/sim/params';
@@ -123,6 +124,55 @@ test('T26: stop signs without crossings retain lane-end stops and the one-second
   }
   expect(entered).toBe(true);
   expect(stationary).toBeGreaterThanOrEqual(1 - 1e-9);
+});
+
+// TASK-433: while the leader's rear was still short of the line, a follower did not see the line
+// and sped up through the amber; one that got in on it lost its grant at red past the line and
+// stood there from 9.6 m/s in one step.
+test('T26: a queue that meets amber brakes for its stop line behind its leader', () => {
+  const { city, node, street, place } = buildCity('Saturated signal', 1);
+  const junction = node(0, 0);
+  const [approach] = street(node(-400, 0), junction);
+  const [exit] = street(junction, node(400, 0));
+  junction.control = 'signal';
+  junction.signal = {
+    offsetS: 0,
+    amberS: 3,
+    allRedS: 0,
+    phases: [
+      { durationS: 27, groups: [{ from: approach.id, to: exit.id }] },
+      { durationS: 27, groups: [] },
+    ],
+  };
+  place('Origin', 'gateway', { x: -400, y: 10 }, [
+    { road: approach, direction: 'out', positionM: 5 },
+  ]);
+  place('Destination', 'gateway', { x: 400, y: 10 }, [
+    { road: exit, direction: 'in', positionM: 360 },
+  ]);
+  const compiled = setup(city);
+  const engine = createEngine();
+  engine.load({ compiled, scenario: scenario(), trips: trips(city, 150, 2) });
+  const from = compiled.roads[compiled.index.road.get(approach.id)!]!.lanes[0]!;
+  const { stopM } = compiled.lanes[from]!;
+  const speeds = new Map<number, number>();
+  let reds = 0;
+  for (let step = 0; step < 6000; step++) {
+    engine.step();
+    for (const id of engine.snapshot().id) {
+      const car = engine.inspect(id)!;
+      if (car.lane !== from) continue;
+      const line = stopM - car.positionM;
+      if (line < 80) expect(car.speedMps).toBeGreaterThan((speeds.get(id) ?? 0) - 0.5);
+      if (car.speedMps === 0) {
+        reds++;
+        expect(line).toBeGreaterThan(DEFAULT_SIM_PARAMS.idm.minGapM - 1e-6);
+      }
+      speeds.set(id, car.speedMps);
+    }
+  }
+  expect(reds).toBeGreaterThan(0);
+  expect(engine.metrics().trips).toMatchObject({ failed: 0 });
 });
 
 test('T26: a served outer lane sets the stop position across the approach; without a crossing TASK-072 holds', () => {
