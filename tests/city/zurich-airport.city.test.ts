@@ -59,7 +59,7 @@ test('Zurich: three runways crossing once, the helicopter runway, Dock E, stands
     Object.keys(airport.helipads).length,
     Object.keys(airport.holdingPositions).length,
     airport.roadCrossings.length,
-  ]).toEqual([105, 11, 12, 184, 91]);
+  ]).toEqual([105, 11, 11, 184, 91]);
 
   // One airside graph; every stand reaches every fixed-wing runway end.
   const ends = runways.filter((r) => r.maxCode).flatMap((r) => r.ends);

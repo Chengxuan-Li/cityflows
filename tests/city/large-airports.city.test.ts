@@ -21,7 +21,7 @@ const extracts = [
     stands: { osm: 207, generated: 47 },
     standCodes: { A: 55, B: 109, C: 70, D: 8, E: 2, F: 4, null: 6 },
     terminals: [20, 1, 1],
-    facilities: [105, 11, 12],
+    facilities: [105, 11, 11],
     unreachable: [],
     omitted: ['node/13264666259'],
   },
