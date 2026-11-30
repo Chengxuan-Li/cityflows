@@ -256,7 +256,8 @@ road draws its lane lines (dashed between lanes of one direction) but no centre,
 yield line, crossing, arrow or signal head; turn arrows stand at entries only. B55: two
 different streets (or a street and a service road) on their OSM lines within 30 degrees whose
 surfaces overlap or touch get a 0.5 m edge strip midway between the lines, in 2D and as a low
-curb in 3D (`render/side-by-side.ts`, once per compiled city). A group is signalised if and only if `signal` is not null: every member
+curb in 3D (`render/side-by-side.ts`, once per compiled city), but not in the lanes of two one-way
+arms of one fork, nor from there to the node (TASK-436). A group is signalised if and only if `signal` is not null: every member
 then has `control: 'signal'` and `signal: null`, and the program's green groups name an entry
 road (ending at a member, not inner) and an exit road (starting at one, not inner); walk entries
 name a road end at any member's crossing. Members of a group without signals keep their own
