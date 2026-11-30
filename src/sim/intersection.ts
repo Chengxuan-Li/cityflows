@@ -1,4 +1,4 @@
-import { headingAtDistance, pointAtDistance, segmentDistance } from '../geo/polyline';
+import { headingAtDistance } from '../geo/polyline';
 import type { CMovement, CompiledCity } from '../network';
 import { reservesCrossingSpace } from '../network/keep-clear';
 import { railTimetable } from '../network/trams';
@@ -693,46 +693,6 @@ export function createIntersections(
     return mergeAllows(id, movement) || refuse(id, movement, 'merge');
   }
 
-  /** TASK-434: how far along `other` a body still meets one on `movement`, from the same lane. */
-  const sharedM = new Map<number, number>();
-  const widestM = Math.max(...vehicleClasses.map((name) => params.vehicleClasses[name].widthM));
-  function shared(movement: CMovement, other: CMovement) {
-    const key = movement.idx * compiled.movements.length + other.idx;
-    let end = sharedM.get(key);
-    if (end === undefined) {
-      for (end = 0; end < other.lengthM; end = Math.min(other.lengthM, end + 0.25)) {
-        const point = pointAtDistance(other.polyline, other.cumulative, end);
-        let apart = Infinity;
-        for (let i = 1; i < movement.polyline.length; i++)
-          apart = Math.min(
-            apart,
-            segmentDistance(point, movement.polyline[i - 1]!, movement.polyline[i]!),
-          );
-        if (apart >= widestM) break;
-      }
-      sharedM.set(key, end);
-    }
-    return end;
-  }
-
-  /** TASK-434: the nearest car that left `movement`'s lane by another movement, has its front on the
-   * lane after it, and its rear, past `beyondM`, still where the two paths are not apart; or -1. */
-  function divergedTail(movement: CMovement, beyondM: number) {
-    let nearest = -1;
-    let rear = Infinity;
-    for (const idx of compiled.lanes[movement.fromLane]!.out) {
-      if (idx === movement.idx) continue;
-      const other = compiled.movements[idx]!;
-      const tail = vehicles.last(other.toLane);
-      if (tail === -1 || exitedFrom[tail] !== idx) continue;
-      const at = other.lengthM + vehicles.position[tail]! - profile(tail).lengthM;
-      if (at <= beyondM || at >= rear || at >= shared(movement, other)) continue;
-      nearest = tail;
-      rear = at;
-    }
-    return nearest;
-  }
-
   function zoneStop(movement: CMovement, position: number) {
     let stop = Infinity;
     for (let i = 0; i < movement.conflicts.length; i++) {
@@ -899,7 +859,6 @@ export function createIntersections(
     resolve,
     release,
     zoneStop,
-    divergedTail,
     grants,
     redGrants,
     exitedFrom,

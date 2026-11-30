@@ -892,23 +892,6 @@ function createRun({
             offset += movement.lengthM;
           }
         }
-        // TASK-434: a car that took another movement from this lane stands across the mouth.
-        const turning = ahead === -1 ? (path ?? movement) : undefined;
-        const tail = turning
-          ? intersections.divergedTail(turning, path ? position : -Infinity)
-          : -1;
-        if (tail !== -1) {
-          const tailOffset =
-            (lane?.lengthM ?? 0) + compiled.movements[intersections.exitedFrom[tail]!]!.lengthM;
-          if (
-            leader === -1 ||
-            tailOffset + vehicles.position[tail]! - profile(tail).lengthM <
-              offset + vehicles.position[leader]! - profile(leader).lengthM
-          ) {
-            leader = tail;
-            offset = tailOffset;
-          }
-        }
         const rear =
           leader === -1 ? Infinity : offset + vehicles.position[leader]! - profile(leader).lengthM;
         limit[id] = Math.max(position, rear - idm.minGapM);
@@ -1353,7 +1336,6 @@ function createRun({
     roadEnteredS[id] = timeS;
     roadEnteredM[id] = 0;
     if (intersections.grants[id] !== -1) intersections.release(id);
-    intersections.exitedFrom[id] = -from - 1;
     vehicles.remove(id);
     if (parkingEdit[id]) {
       if (!chooseParkingRoute(id, lane, 0, timeS)) {
