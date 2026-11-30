@@ -2149,7 +2149,11 @@ carry no persons and generate no road trips.
   of its footprint until it has climbed clear. A helicopter does not start a departure or
   hover-taxi, and on a landing hovers at the point where it would come below 20 m, while a
   fixed-wing body stands in its footprint or one moving there cannot stop short of it (those
-  that can are ordered to wait for it; those already waiting for it do not hold it).
+  that can are ordered to wait for it). TASK-405: an existing wait for the pad is not clearance
+  for a longer sweep. If a fixed-wing aircraft already waiting cannot clear the departure sweep,
+  the helicopter first climbs vertically to 20 m in its parked heading, provided that footprint
+  is clear. A hover-taxi in the same situation is refused rather than waiting on both sides.
+  An arrival at its hover point has not yet ordered aircraft to wait for it.
   TASK-399 also keeps unrelated helicopters out of that low footprint. A parked helicopter
   obstructs only with its body, not its next requested path. If its usual departure sweep
   would touch another parked helicopter, it climbs straight to 20 m before turning or moving

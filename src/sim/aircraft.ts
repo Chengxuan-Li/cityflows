@@ -2838,35 +2838,51 @@ export function createAircraftFleet(graph: AirsideGraph, seed: number) {
     if (h.mode !== 'air' || h.air?.kind !== 'helicopter') return false;
     return h.next[0]?.kind === 'rest' ? h.air.decided : h.pose.heightM < HELI_CLEAR_M;
   }
-  /** Whether a helicopter may start its departure or hover-taxi, or come down from its hover
-   * point: no fixed-wing body (low) touches its footprint and none moving there that has not
-   * been ordered behind it is past its last place to stop. Those that can stop short are
-   * ordered to wait for it (until it has climbed clear). Those already waiting for it (they
-   * wait short of its pad) do not hold it, or neither would move. */
-  function heliClear(h: Craft, bodies = heliFootprint(h)!) {
-    if (!heliLowClear(h, bodies)) return false;
+  /** A wait for the pad need not stop an aircraft short of the full low sweep. Distinguish
+   * blockers already waiting for the helicopter: waiting for them to move would not work. */
+  function heliGroundOrder(h: Craft, bodies: Body[]) {
     const waits: { owner: Craft; wait: Wait }[] = [];
+    // A vertical climb has one stationary body, so there is no gap between sweep samples.
+    const paddingM = bodies.length === 1 ? 0 : undefined;
+    let blocked = false;
     for (const other of crafts) {
       if (other === h || other.mode === 'done' || other.type.performance.kind === 'helicopter')
         continue;
-      if (other.waits.some((w) => w.pred === h && !passed(w))) continue;
+      const waiting = other.waits.some((w) => w.pred === h && !passed(w));
       const pose = other.pose;
       if (pose && pose.heightM < HELI_CLEAR_M) {
-        const body = bodyAt(other, pose.position, pose.headingRad);
-        if (bodies.some((b) => bodiesTouch(b, body))) return false;
+        const current = bodyAt(other, pose.position, pose.headingRad);
+        if (bodies.some((b) => bodiesTouch(b, current, paddingM))) {
+          if (waiting) return 'waiter';
+          blocked = true;
+          continue;
+        }
       }
       const own = remaining(other);
       const at = own.length ? bodyConflict(other, own, bodies) : null;
       if (!at) continue;
       const atM = at.m - SAMPLE_M;
-      if (inside(other, at.leg, atM) || !canWaitAt(other, at.leg, atM)) return false;
+      if (
+        waiting &&
+        other.waits.some(
+          (w) =>
+            w.pred === h &&
+            !passed(w) &&
+            (w.leg === at.leg ? w.atM <= atM : along(own, w.leg, w.atM) < along(own, at.leg, atM)),
+        )
+      )
+        continue;
+      if (inside(other, at.leg, atM) || !canWaitAt(other, at.leg, atM)) {
+        if (waiting) return 'waiter';
+        blocked = true;
+        continue;
+      }
       waits.push({
         owner: other,
         wait: { leg: at.leg, atM, pred: h, predLeg: h.leg!, predM: Infinity },
       });
     }
-    commitOrder(h, { mine: [], theirs: waits }, false);
-    return true;
+    return blocked ? 'blocked' : waits;
   }
 
   /** TASK-339: the leg at whose end an aircraft's movement ends parked (a stand, or a tow's rest
@@ -5376,7 +5392,8 @@ export function createAircraftFleet(graph: AirsideGraph, seed: number) {
     if (helipadOccupant[target] !== -1) return { ok: false, reason: 'helipad taken' };
     const from = craft.pose!.position;
     const to = graph.helipads[target]!.pos;
-    if (!heliLowClear(craft, heliSweep(craft, from, to, Math.atan2(to.y - from.y, to.x - from.x))))
+    const bodies = heliSweep(craft, from, to, Math.atan2(to.y - from.y, to.x - from.x));
+    if (!heliLowClear(craft, bodies) || heliGroundOrder(craft, bodies) === 'waiter')
       return { ok: false, reason: 'hover-taxi footprint blocked' };
     craft.request = { kind: 'hover', helipad: target };
     return { ok: true, id };
@@ -5439,15 +5456,19 @@ export function createAircraftFleet(graph: AirsideGraph, seed: number) {
           : null;
     let bodies = heliFootprint(craft)!;
     let padClearanceM: number | undefined;
-    if (request.kind === 'helicopter-departure' && !heliLowClear(craft, bodies, true)) {
-      // If parked bodies cross the usual low departure path, climb above the low sweep before
-      // moving forward. Opposing departures must not depend on the other vacating first.
-      padClearanceM = HELI_CLEAR_M;
-      bodies = heliFootprint(craft, padClearanceM)!;
-    }
     if (!end || !heliLineClear(craft, pad, end)) {
       craft.retryS = timeS;
       return;
+    }
+    let theirs = heliGroundOrder(craft, bodies);
+    if (
+      request.kind === 'helicopter-departure' &&
+      (theirs === 'waiter' || !heliLowClear(craft, bodies, true))
+    ) {
+      // Climb above a body that cannot move out of the sweep, but only if the pad itself is clear.
+      padClearanceM = HELI_CLEAR_M;
+      bodies = heliFootprint(craft, padClearanceM)!;
+      theirs = heliGroundOrder(craft, bodies);
     }
     const path = aircraftPath([pad, end]);
     const profile =
@@ -5458,10 +5479,12 @@ export function createAircraftFleet(graph: AirsideGraph, seed: number) {
       request.kind === 'helicopter-departure' ? heliCrossingPlan(path, profile) : undefined;
     // A held departure must not establish the existing low-footprint order before it can go.
     if (heliCrossingBlocked(path, profile, timeS, timeS, plan?.runways)) return;
-    if (!heliClear(craft, bodies)) {
+    if (typeof theirs === 'string' || !heliLowClear(craft, bodies)) {
+      if (request.kind === 'hover' && theirs === 'waiter') craft.request = null;
       craft.retryS = timeS;
       return;
     }
+    commitOrder(craft, { mine: [], theirs }, false);
     if (request.kind === 'helicopter-departure') {
       events.push({ timeS, id: craft.id, kind: 'off-block' });
       craft.air = {
@@ -5949,8 +5972,13 @@ export function createAircraftFleet(graph: AirsideGraph, seed: number) {
     }
     if (!hovering && air.holdS !== undefined && !air.decided && elapsed >= air.holdS) {
       if (timeS - craft.retryS >= RETRY_S) {
-        air.decided = heliClear(craft);
-        if (!air.decided) craft.retryS = timeS;
+        const bodies = heliFootprint(craft)!;
+        const theirs = heliLowClear(craft, bodies) ? heliGroundOrder(craft, bodies) : 'blocked';
+        if (typeof theirs === 'string') craft.retryS = timeS;
+        else {
+          commitOrder(craft, { mine: [], theirs }, false);
+          air.decided = true;
+        }
       }
       if (!air.decided) {
         air.startS = timeS - air.holdS;
