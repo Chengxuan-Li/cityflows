@@ -152,3 +152,11 @@ task/404-wake-spacing.
 The check alone (`79cd72f4`, cherry-picked): the three Heathrow peaks equal `R/t399/final-p1..3` in every field but `wallS`
 and the new `arrivalWake` (0 / 0 / 1 shortfalls); `npm run check` 2,387 tests passed, 2 skipped; `test:traffic:light` 5 passed,
 1 expected fail. `test:city`, `test:e2e:light` and the startup pins ran on the Phase A tree (check and fix), not again here.
+
+### Adopted by the owner (lead, 2026-11-30)
+
+The owner adopted the fix ("Yes, adopt it"). Tree `b85716be` (main with TASK-405, and the fix); outputs in `R/t404/d`. All eleven runs match
+Phase B except Heathrow day 3, whose 4 overlap samples are gone; its scores are unchanged (863 / 438 / 26). Wake shortfalls, overlaps and real
+runway conflicts are 0 in every run. `npm run check` 2,396 passed, 2 skipped; `test:city` 300 passed, 1 skipped; `test:traffic:light` 5 passed,
+1 expected fail; startup pins 4 passed; `test:e2e:light` 66 passed; the eight city projects and the Freiburg and Munich mornings identical to
+main. The full traffic, Playwright and performance tiers were not run.
