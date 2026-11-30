@@ -1,7 +1,7 @@
 # TASK-398 — Parked Heathrow rules kept on main, switched off
 
-Status: verified 2026-11-29 (owner: "keep 366 h s 367 c 369 376 a 380 p"). Owner: Codex (gpt-6.2-sol, high). Airside;
-merges on the identity gate below.
+Status: merged 2026-11-29 (`e654ad71`; owner: "keep 366 h s 367 c 369 376 a 380 p"). Owner: Codex (gpt-6.2-sol,
+high). Airside; merged on the identity gate below.
 
 ## Finding
 
