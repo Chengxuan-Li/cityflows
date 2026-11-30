@@ -1,0 +1,27 @@
+diff --git a/src/network/continuity.ts b/src/network/continuity.ts
+index 35f8f054..e65b593c 100644
+--- a/src/network/continuity.ts
++++ b/src/network/continuity.ts
+@@ -1052,6 +1052,22 @@ function sideBySide(
+   const total = widths.reduce((sum, w) => sum + w, 0);
+   const trunkWidth = roadWidth(sources[trunk.idx]!);
+   let edge = side === 'right' ? centre - trunkWidth / 2 : centre + trunkWidth / 2 - total;
++  // TASK-437: without room to ease (`apart` cut back to it, Heathrow's n:4874: 7.9 m over 3.2 m)
++  // the branches keep their own lines and the junction its cuts, as where the taper is under 1 m.
++  const outwardLengths = cumulativeLengths(outward);
++  const at = pointAtDistance(outward, outwardLengths, apart);
++  const along = headingAtDistance(outward, outwardLengths, apart) + (split ? 0 : Math.PI);
++  let held = edge;
++  const step = order.map((i) => {
++    const own = point(i, Math.min(apart, chains[i]!.length), 0).point;
++    const lateral = held + widths[i]! / 2;
++    held += widths[i]!;
++    return Math.hypot(
++      at.x - Math.sin(along) * lateral - own.x,
++      at.y + Math.cos(along) * lateral - own.y,
++    );
++  });
++  if (Math.max(...step) > taperM) return;
+   for (const i of order) {
+     const chain = chains[i]!;
+     for (const [k, road] of chain.roads.entries()) {
