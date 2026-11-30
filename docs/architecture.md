@@ -256,7 +256,8 @@ road draws its lane lines (dashed between lanes of one direction) but no centre,
 yield line, crossing, arrow or signal head; turn arrows stand at entries only. B55: two
 different streets (or a street and a service road) on their OSM lines within 30 degrees whose
 surfaces overlap or touch get a 0.5 m edge strip midway between the lines, in 2D and as a low
-curb in 3D (`render/side-by-side.ts`, once per compiled city). A group is signalised if and only if `signal` is not null: every member
+curb in 3D (`render/side-by-side.ts`, once per compiled city), but not in the lanes of two one-way
+arms of one fork, nor from there to the node (TASK-436). A group is signalised if and only if `signal` is not null: every member
 then has `control: 'signal'` and `signal: null`, and the program's green groups name an entry
 road (ending at a member, not inner) and an exit road (starting at one, not inner); walk entries
 name a road end at any member's crossing. Members of a group without signals keep their own
@@ -1152,6 +1153,10 @@ routing, demand, the timetable or simulation state.
   one-way road after the far cut. Otherwise it stays a junction, as do group members whose
   crossing length and inner-link storage are part of group admission. Corners over 30 degrees
   stay drawing-only (TASK-347) and the 30 m smoothing exclusion around plain degree-two nodes is kept.
+- TASK-440 (width steps). At a continuation node of two one-way, one-lane roads where nothing
+  shifts, the cuts are 0 and the blocks differ by 0.5 m or more on each side, the wider road's
+  surface narrows to the other's width at 1 in 10, over at most half the road (`narrowingEnd`, a
+  negative `widenM`). The lanes, their widths and lengths stay; the painted edges follow (`CLane.narrow`).
 
 ### 5.2 Movement generation
 
@@ -2150,7 +2155,11 @@ carry no persons and generate no road trips.
   of its footprint until it has climbed clear. A helicopter does not start a departure or
   hover-taxi, and on a landing hovers at the point where it would come below 20 m, while a
   fixed-wing body stands in its footprint or one moving there cannot stop short of it (those
-  that can are ordered to wait for it; those already waiting for it do not hold it).
+  that can are ordered to wait for it). TASK-405: an existing wait for the pad is not clearance
+  for a longer sweep. If a fixed-wing aircraft already waiting cannot clear the departure sweep,
+  the helicopter first climbs vertically to 20 m in its parked heading, provided that footprint
+  is clear. A hover-taxi in the same situation is refused rather than waiting on both sides.
+  An arrival at its hover point has not yet ordered aircraft to wait for it.
   TASK-399 also keeps unrelated helicopters out of that low footprint. A parked helicopter
   obstructs only with its body, not its next requested path. If its usual departure sweep
   would touch another parked helicopter, it climbs straight to 20 m before turning or moving
@@ -4377,6 +4386,10 @@ compiled bay corners draw three thin warm-white edges, open toward the aisle. Th
 paint fades at overview zoom; 3D paint is split and draped over the terrain triangles like
 other ground paint. The default-on “Parking stalls” layer controls paint in both views,
 leaving the lot surface visible. No parked vehicles or parking simulation are introduced.
+TASK-432 draws an aisle that ends at a mapped portal, on a street it is not joined to, up to that
+street's drawn kerb (`render/lot-mouths.ts`, part of the `paintedCity` view 2D and 3D share): its
+pavement and lines stop there and a flush strip replaces the dead end's cap. Compiled geometry,
+picking of lanes and vehicle poses are unchanged.
 
 TASK-174: riders on platforms are drawn and picked with the walkers (waiting in the walkers'
 waiting colour); picking one opens the person inspector, whose current leg names the stop waited

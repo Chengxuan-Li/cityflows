@@ -1,0 +1,156 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="620" viewBox="0 0 1080 620" font-family="Arial, sans-serif">
+<rect width="100%" height="100%" fill="#fcfcfb"/>
+<text x="16" y="30" font-size="13" fill="#52514e" style="font-size:18px;font-weight:700;fill:#0b0b0b">Respawns and failed car trips per city, full days</text>
+<text x="16" y="52" font-size="13" fill="#52514e" >07:00 to 24:00, demand 0.15, mode choice on. Bars: mean of seeds 1 to 3. Dots: seeds 1, 2, 3 from top. Diamond: direction document (b37441ed, seed 1).</text>
+<text x="120" y="84" font-size="13" fill="#52514e" font-weight="700" style="fill:#0b0b0b">Respawns</text>
+<text x="580" y="84" font-size="13" fill="#52514e" font-weight="700" style="fill:#0b0b0b">Failed car trips, by reason</text>
+<rect x="580" y="93" width="11" height="11" rx="2" fill="#2a78d6"/>
+<text x="596" y="103" font-size="13" fill="#52514e" style="font-size:12px">No parking</text>
+<rect x="676" y="93" width="11" height="11" rx="2" fill="#eb6834"/>
+<text x="692" y="103" font-size="13" fill="#52514e" style="font-size:12px">No route</text>
+<rect x="757.6" y="93" width="11" height="11" rx="2" fill="#1baf7a"/>
+<text x="773.6" y="103" font-size="13" fill="#52514e" style="font-size:12px">Stranded</text>
+<rect x="839.2" y="93" width="11" height="11" rx="2" fill="#eda100"/>
+<text x="855.2" y="103" font-size="13" fill="#52514e" style="font-size:12px">Gridlocked</text>
+<line x1="120" x2="120" y1="118" y2="558" stroke="#b8b6ad"/>
+<text x="120" y="576" font-size="13" fill="#52514e" text-anchor="middle" style="font-size:12px">0</text>
+<line x1="225" x2="225" y1="118" y2="558" stroke="#e1e0d9"/>
+<text x="225" y="576" font-size="13" fill="#52514e" text-anchor="middle" style="font-size:12px">100</text>
+<line x1="330" x2="330" y1="118" y2="558" stroke="#e1e0d9"/>
+<text x="330" y="576" font-size="13" fill="#52514e" text-anchor="middle" style="font-size:12px">200</text>
+<line x1="435" x2="435" y1="118" y2="558" stroke="#e1e0d9"/>
+<text x="435" y="576" font-size="13" fill="#52514e" text-anchor="middle" style="font-size:12px">300</text>
+<line x1="540" x2="540" y1="118" y2="558" stroke="#e1e0d9"/>
+<text x="540" y="576" font-size="13" fill="#52514e" text-anchor="middle" style="font-size:12px">400</text>
+<line x1="580" x2="580" y1="118" y2="558" stroke="#b8b6ad"/>
+<text x="580" y="576" font-size="13" fill="#52514e" text-anchor="middle" style="font-size:12px">0</text>
+<line x1="685" x2="685" y1="118" y2="558" stroke="#e1e0d9"/>
+<text x="685" y="576" font-size="13" fill="#52514e" text-anchor="middle" style="font-size:12px">75</text>
+<line x1="790" x2="790" y1="118" y2="558" stroke="#e1e0d9"/>
+<text x="790" y="576" font-size="13" fill="#52514e" text-anchor="middle" style="font-size:12px">150</text>
+<line x1="895" x2="895" y1="118" y2="558" stroke="#e1e0d9"/>
+<text x="895" y="576" font-size="13" fill="#52514e" text-anchor="middle" style="font-size:12px">225</text>
+<line x1="1000" x2="1000" y1="118" y2="558" stroke="#e1e0d9"/>
+<text x="1000" y="576" font-size="13" fill="#52514e" text-anchor="middle" style="font-size:12px">300</text>
+<text x="108" y="145" font-size="13" fill="#52514e" text-anchor="end" style="font-size:14px;fill:#0b0b0b">Boston</text>
+<path d="M120 132h309.95000000000005a4 4 0 0 1 4 4v8a4 4 0 0 1 -4 4h-309.95000000000005z" fill="#2a78d6"/>
+<rect x="580" y="132" width="4.533333333333303" height="16" rx="2" fill="#2a78d6"/>
+<rect x="586.5333333333333" y="132" width="0.466666666666697" height="16" fill="#1baf7a"/>
+<rect x="587" y="132" width="14.333333333333371" height="16" rx="2" fill="#eda100"/>
+<circle cx="415.05" cy="129" r="3.5" fill="#0b0b0b" stroke="#fcfcfb" stroke-width="1.5"/>
+<circle cx="503.25" cy="140" r="3.5" fill="#0b0b0b" stroke="#fcfcfb" stroke-width="1.5"/>
+<circle cx="383.54999999999995" cy="151" r="3.5" fill="#0b0b0b" stroke="#fcfcfb" stroke-width="1.5"/>
+<circle cx="587" cy="129" r="3.5" fill="#0b0b0b" stroke="#fcfcfb" stroke-width="1.5"/>
+<circle cx="636" cy="140" r="3.5" fill="#0b0b0b" stroke="#fcfcfb" stroke-width="1.5"/>
+<circle cx="587" cy="151" r="3.5" fill="#0b0b0b" stroke="#fcfcfb" stroke-width="1.5"/>
+<text x="515.25" y="145" font-size="13" fill="#52514e" style="fill:#0b0b0b">299</text>
+<text x="648" y="145" font-size="13" fill="#52514e" style="fill:#0b0b0b">16.7</text>
+<text x="108" y="189" font-size="13" fill="#52514e" text-anchor="end" style="font-size:14px;fill:#0b0b0b">London City</text>
+<path d="M120 176h101a4 4 0 0 1 4 4v8a4 4 0 0 1 -4 4h-101z" fill="#2a78d6"/>
+<rect x="580" y="176" width="204.73333333333335" height="16" rx="2" fill="#2a78d6"/>
+<rect x="786.7333333333333" y="176" width="42.33333333333337" height="16" rx="2" fill="#eb6834"/>
+<rect x="831.0666666666667" y="176" width="0.466666666666697" height="16" fill="#1baf7a"/>
+<rect x="831.5333333333334" y="176" width="0.466666666666697" height="16" fill="#eda100"/>
+<path d="M172.5 165L180.5 173L172.5 181L164.5 173Z" fill="#fcfcfb" stroke="#0b0b0b" stroke-width="1.5"/>
+<path d="M840.4 165L848.4 173L840.4 181L832.4 173Z" fill="#fcfcfb" stroke="#0b0b0b" stroke-width="1.5"/>
+<circle cx="172.5" cy="173" r="3.5" fill="#0b0b0b" stroke="#fcfcfb" stroke-width="1.5"/>
+<circle cx="376.2" cy="184" r="3.5" fill="#0b0b0b" stroke="#fcfcfb" stroke-width="1.5"/>
+<circle cx="126.3" cy="195" r="3.5" fill="#0b0b0b" stroke="#fcfcfb" stroke-width="1.5"/>
+<circle cx="840.4" cy="173" r="3.5" fill="#0b0b0b" stroke="#fcfcfb" stroke-width="1.5"/>
+<circle cx="839" cy="184" r="3.5" fill="#0b0b0b" stroke="#fcfcfb" stroke-width="1.5"/>
+<circle cx="816.6" cy="195" r="3.5" fill="#0b0b0b" stroke="#fcfcfb" stroke-width="1.5"/>
+<text x="388.2" y="189" font-size="13" fill="#52514e" style="fill:#0b0b0b">100</text>
+<text x="852.4" y="189" font-size="13" fill="#52514e" style="fill:#0b0b0b">180</text>
+<text x="108" y="233" font-size="13" fill="#52514e" text-anchor="end" style="font-size:14px;fill:#0b0b0b">York</text>
+<path d="M120 220h0a0.3499999999999943 0.3499999999999943 0 0 1 0.3499999999999943 0.3499999999999943v15.300000000000011a0.3499999999999943 0.3499999999999943 0 0 1 -0.3499999999999943 0.3499999999999943h0z" fill="#2a78d6"/>
+<rect x="580" y="220" width="218.73333333333335" height="16" rx="2" fill="#2a78d6"/>
+<rect x="800.7333333333333" y="220" width="87.60000000000002" height="16" rx="2" fill="#eb6834"/>
+<rect x="890.3333333333334" y="220" width="32.5333333333333" height="16" rx="2" fill="#1baf7a"/>
+<path d="M121.05 209L129.05 217L121.05 225L113.05 217Z" fill="#fcfcfb" stroke="#0b0b0b" stroke-width="1.5"/>
+<path d="M909 209L917 217L909 225L901 217Z" fill="#fcfcfb" stroke="#0b0b0b" stroke-width="1.5"/>
+<circle cx="121.05" cy="217" r="3.5" fill="#0b0b0b" stroke="#fcfcfb" stroke-width="1.5"/>
+<circle cx="120" cy="228" r="3.5" fill="#0b0b0b" stroke="#fcfcfb" stroke-width="1.5"/>
+<circle cx="120" cy="239" r="3.5" fill="#0b0b0b" stroke="#fcfcfb" stroke-width="1.5"/>
+<circle cx="909" cy="217" r="3.5" fill="#0b0b0b" stroke="#fcfcfb" stroke-width="1.5"/>
+<circle cx="917.4" cy="228" r="3.5" fill="#0b0b0b" stroke="#fcfcfb" stroke-width="1.5"/>
+<circle cx="948.2" cy="239" r="3.5" fill="#0b0b0b" stroke="#fcfcfb" stroke-width="1.5"/>
+<text x="133.05" y="233" font-size="13" fill="#52514e" style="fill:#0b0b0b">0.3</text>
+<text x="960.2" y="233" font-size="13" fill="#52514e" style="fill:#0b0b0b">246.3</text>
+<text x="108" y="277" font-size="13" fill="#52514e" text-anchor="end" style="font-size:14px;fill:#0b0b0b">Zurich</text>
+<path d="M120 264h0.20000000000000284a4 4 0 0 1 4 4v8a4 4 0 0 1 -4 4h-0.20000000000000284z" fill="#2a78d6"/>
+<rect x="580" y="264" width="215" height="16" rx="2" fill="#2a78d6"/>
+<rect x="797" y="264" width="2.2000000000000455" height="16" rx="2" fill="#eb6834"/>
+<rect x="801.2" y="264" width="6.399999999999977" height="16" rx="2" fill="#1baf7a"/>
+<circle cx="124.2" cy="272" r="3.5" fill="#0b0b0b" stroke="#fcfcfb" stroke-width="1.5"/>
+<circle cx="809.6" cy="272" r="3.5" fill="#0b0b0b" stroke="#fcfcfb" stroke-width="1.5"/>
+<text x="136.2" y="277" font-size="13" fill="#52514e" style="fill:#0b0b0b">4 (seed 2 only, 2 runs cut)</text>
+<text x="821.6" y="277" font-size="13" fill="#52514e" style="fill:#0b0b0b">164 (seed 2 only, 2 runs cut)</text>
+<text x="108" y="321" font-size="13" fill="#52514e" text-anchor="end" style="font-size:14px;fill:#0b0b0b">Munich</text>
+<path d="M120 308h101.34999999999997a4 4 0 0 1 4 4v8a4 4 0 0 1 -4 4h-101.34999999999997z" fill="#2a78d6"/>
+<rect x="580" y="308" width="0.466666666666697" height="16" fill="#2a78d6"/>
+<rect x="580.4666666666667" y="308" width="7.7999999999999545" height="16" rx="2" fill="#eda100"/>
+<path d="M327.9 297L335.9 305L327.9 313L319.9 305Z" fill="#fcfcfb" stroke="#0b0b0b" stroke-width="1.5"/>
+<path d="M596.8 297L604.8 305L596.8 313L588.8 305Z" fill="#fcfcfb" stroke="#0b0b0b" stroke-width="1.5"/>
+<circle cx="327.9" cy="305" r="3.5" fill="#0b0b0b" stroke="#fcfcfb" stroke-width="1.5"/>
+<circle cx="181.95" cy="316" r="3.5" fill="#0b0b0b" stroke="#fcfcfb" stroke-width="1.5"/>
+<circle cx="166.2" cy="327" r="3.5" fill="#0b0b0b" stroke="#fcfcfb" stroke-width="1.5"/>
+<circle cx="596.8" cy="305" r="3.5" fill="#0b0b0b" stroke="#fcfcfb" stroke-width="1.5"/>
+<circle cx="594" cy="316" r="3.5" fill="#0b0b0b" stroke="#fcfcfb" stroke-width="1.5"/>
+<circle cx="580" cy="327" r="3.5" fill="#0b0b0b" stroke="#fcfcfb" stroke-width="1.5"/>
+<text x="339.9" y="321" font-size="13" fill="#52514e" style="fill:#0b0b0b">100.3</text>
+<text x="608.8" y="321" font-size="13" fill="#52514e" style="fill:#0b0b0b">7.3</text>
+<text x="108" y="365" font-size="13" fill="#52514e" text-anchor="end" style="font-size:14px;fill:#0b0b0b">Lübeck</text>
+<path d="M120 352h0a0.3499999999999943 0.3499999999999943 0 0 1 0.3499999999999943 0.3499999999999943v15.300000000000011a0.3499999999999943 0.3499999999999943 0 0 1 -0.3499999999999943 0.3499999999999943h0z" fill="#2a78d6"/>
+<rect x="580" y="352" width="24.600000000000023" height="16" rx="2" fill="#2a78d6"/>
+<rect x="606.6" y="352" width="0.466666666666697" height="16" fill="#1baf7a"/>
+<path d="M120 341L128 349L120 357L112 349Z" fill="#fcfcfb" stroke="#0b0b0b" stroke-width="1.5"/>
+<path d="M605.2 341L613.2 349L605.2 357L597.2 349Z" fill="#fcfcfb" stroke="#0b0b0b" stroke-width="1.5"/>
+<circle cx="120" cy="349" r="3.5" fill="#0b0b0b" stroke="#fcfcfb" stroke-width="1.5"/>
+<circle cx="121.05" cy="360" r="3.5" fill="#0b0b0b" stroke="#fcfcfb" stroke-width="1.5"/>
+<circle cx="120" cy="371" r="3.5" fill="#0b0b0b" stroke="#fcfcfb" stroke-width="1.5"/>
+<circle cx="605.2" cy="349" r="3.5" fill="#0b0b0b" stroke="#fcfcfb" stroke-width="1.5"/>
+<circle cx="608" cy="360" r="3.5" fill="#0b0b0b" stroke="#fcfcfb" stroke-width="1.5"/>
+<circle cx="608" cy="371" r="3.5" fill="#0b0b0b" stroke="#fcfcfb" stroke-width="1.5"/>
+<text x="133.05" y="365" font-size="13" fill="#52514e" style="fill:#0b0b0b">0.3</text>
+<text x="620" y="365" font-size="13" fill="#52514e" style="fill:#0b0b0b">19.3</text>
+<text x="108" y="409" font-size="13" fill="#52514e" text-anchor="end" style="font-size:14px;fill:#0b0b0b">Philadelphia</text>
+<path d="M120 396h1.9500000000000028a4 4 0 0 1 4 4v8a4 4 0 0 1 -4 4h-1.9500000000000028z" fill="#2a78d6"/>
+<rect x="580" y="396" width="13.399999999999977" height="16" rx="2" fill="#2a78d6"/>
+<path d="M132.6 385L140.6 393L132.6 401L124.6 393Z" fill="#fcfcfb" stroke="#0b0b0b" stroke-width="1.5"/>
+<path d="M594 385L602 393L594 401L586 393Z" fill="#fcfcfb" stroke="#0b0b0b" stroke-width="1.5"/>
+<circle cx="132.6" cy="393" r="3.5" fill="#0b0b0b" stroke="#fcfcfb" stroke-width="1.5"/>
+<circle cx="123.15" cy="404" r="3.5" fill="#0b0b0b" stroke="#fcfcfb" stroke-width="1.5"/>
+<circle cx="122.1" cy="415" r="3.5" fill="#0b0b0b" stroke="#fcfcfb" stroke-width="1.5"/>
+<circle cx="594" cy="393" r="3.5" fill="#0b0b0b" stroke="#fcfcfb" stroke-width="1.5"/>
+<circle cx="594" cy="404" r="3.5" fill="#0b0b0b" stroke="#fcfcfb" stroke-width="1.5"/>
+<circle cx="598.2" cy="415" r="3.5" fill="#0b0b0b" stroke="#fcfcfb" stroke-width="1.5"/>
+<text x="144.6" y="409" font-size="13" fill="#52514e" style="fill:#0b0b0b">5.7</text>
+<text x="610.2" y="409" font-size="13" fill="#52514e" style="fill:#0b0b0b">11</text>
+<text x="108" y="453" font-size="13" fill="#52514e" text-anchor="end" style="font-size:14px;fill:#0b0b0b">Freiburg</text>
+<path d="M120 440h0a0.3499999999999943 0.3499999999999943 0 0 1 0.3499999999999943 0.3499999999999943v15.300000000000011a0.3499999999999943 0.3499999999999943 0 0 1 -0.3499999999999943 0.3499999999999943h0z" fill="#2a78d6"/>
+<rect x="580" y="440" width="3.1333333333333258" height="16" rx="2" fill="#2a78d6"/>
+<rect x="585.1333333333333" y="440" width="0.9333333333332803" height="16" fill="#eb6834"/>
+<path d="M120 429L128 437L120 445L112 437Z" fill="#fcfcfb" stroke="#0b0b0b" stroke-width="1.5"/>
+<path d="M585.6 429L593.6 437L585.6 445L577.6 437Z" fill="#fcfcfb" stroke="#0b0b0b" stroke-width="1.5"/>
+<circle cx="120" cy="437" r="3.5" fill="#0b0b0b" stroke="#fcfcfb" stroke-width="1.5"/>
+<circle cx="120" cy="448" r="3.5" fill="#0b0b0b" stroke="#fcfcfb" stroke-width="1.5"/>
+<circle cx="121.05" cy="459" r="3.5" fill="#0b0b0b" stroke="#fcfcfb" stroke-width="1.5"/>
+<circle cx="585.6" cy="437" r="3.5" fill="#0b0b0b" stroke="#fcfcfb" stroke-width="1.5"/>
+<circle cx="587" cy="448" r="3.5" fill="#0b0b0b" stroke="#fcfcfb" stroke-width="1.5"/>
+<circle cx="585.6" cy="459" r="3.5" fill="#0b0b0b" stroke="#fcfcfb" stroke-width="1.5"/>
+<text x="133.05" y="453" font-size="13" fill="#52514e" style="fill:#0b0b0b">0.3</text>
+<text x="599" y="453" font-size="13" fill="#52514e" style="fill:#0b0b0b">4.3</text>
+<text x="108" y="497" font-size="13" fill="#52514e" text-anchor="end" style="font-size:14px;fill:#0b0b0b">Sindelfingen</text>
+<circle cx="120" cy="481" r="3.5" fill="#0b0b0b" stroke="#fcfcfb" stroke-width="1.5"/>
+<circle cx="120" cy="492" r="3.5" fill="#0b0b0b" stroke="#fcfcfb" stroke-width="1.5"/>
+<circle cx="120" cy="503" r="3.5" fill="#0b0b0b" stroke="#fcfcfb" stroke-width="1.5"/>
+<circle cx="580" cy="481" r="3.5" fill="#0b0b0b" stroke="#fcfcfb" stroke-width="1.5"/>
+<circle cx="580" cy="492" r="3.5" fill="#0b0b0b" stroke="#fcfcfb" stroke-width="1.5"/>
+<circle cx="580" cy="503" r="3.5" fill="#0b0b0b" stroke="#fcfcfb" stroke-width="1.5"/>
+<text x="132" y="497" font-size="13" fill="#52514e" style="fill:#0b0b0b">0</text>
+<text x="592" y="497" font-size="13" fill="#52514e" style="fill:#0b0b0b">0</text>
+<text x="108" y="541" font-size="13" fill="#52514e" text-anchor="end" style="font-size:14px;fill:#0b0b0b">Heathrow</text>
+<text x="128" y="541" font-size="13" fill="#52514e" font-style="italic">unfinished: 3 runs cut at 45 min wall, 13:00, 12:00, 11:00 reached</text>
+<text x="588" y="541" font-size="13" fill="#52514e" font-style="italic">unfinished</text>
+<text x="120" y="604" font-size="13" fill="#52514e" style="font-size:12px">The number is the mean. Synthetic traffic, not observed traffic.</text>
+</svg>

@@ -128,3 +128,27 @@ The other gates used one Vitest worker and a 240,000 ms timeout scale where appl
 
 No Phase B airport days or checkpoint-only full traffic, Playwright, or performance tiers were run.
 No changes were pushed or merged.
+
+### Phase B (lead, 2026-11-30): the fix is parked, the check merges
+
+Tree `9f3b8279` (the fix, main `ac34651c` and TASK-399's `787966e1`, whose Heathrow runs are identical to main); outputs in
+`R/t404/b`. Wake shortfalls are 0 in all eleven runs.
+
+| Run | Main: completed / landings / go-arounds | With the fix | Body overlap samples |
+| --- | ---: | ---: | ---: |
+| Heathrow day 1 | 887 / 451 / 20 | 886 / 451 / 24 | 0 |
+| Heathrow day 2 | 875 / 444 / 25 | 870 / 444 / 22 | 0 |
+| Heathrow day 3 | 861 / 435 / 23 | 863 / 438 / 26 | 4 |
+| **Heathrow days** | **2,623 / 1,330 / 68** | **2,619 / 1,333 / 72** | **4** |
+| Heathrow peaks 1-3 | 435 / 194 / 10 | 435 / 194 / 10 | 0 |
+| Zurich days 1-3 | 729 / 364 / 7, 727 / 364 / 7, 746 / 374 / 8 | the same | 0 |
+| Boston day 1 | 992 / 497 / 17 | 992 / 497 / 17 | 0 |
+| London City day 1 | 150 / 75 / 0 | 150 / 75 / 0 | 0 |
+
+The days fail the gate as written (four fewer completed, four more go-arounds, four overlap samples). The overlap is a
+helicopter climbing out over a B748 on the ground, in code the fix does not touch: TASK-405. The fix stays on branch
+task/404-wake-spacing.
+
+The check alone (`79cd72f4`, cherry-picked): the three Heathrow peaks equal `R/t399/final-p1..3` in every field but `wallS`
+and the new `arrivalWake` (0 / 0 / 1 shortfalls); `npm run check` 2,387 tests passed, 2 skipped; `test:traffic:light` 5 passed,
+1 expected fail. `test:city`, `test:e2e:light` and the startup pins ran on the Phase A tree (check and fix), not again here.

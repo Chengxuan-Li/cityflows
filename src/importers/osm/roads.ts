@@ -68,7 +68,7 @@ export function keepRunningLaneWidths(roads: OsmRoad[]): void {
 /** A lane width read from `width` or `width:lanes` outside these bounds is not a lane's (a
  * `width` that covers parking, cycle lanes or a hard shoulder, a typo), so the tag is ignored;
  * motorways, trunk roads and ramps keep at least RAA's narrowest lanes. */
-function taggedLaneBounds(roadClass: RoadClass): { min: number; max: number } {
+export function taggedLaneBounds(roadClass: RoadClass): { min: number; max: number } {
   return roadClass === 'motorway' || roadClass === 'trunk' || roadClass === 'ramp'
     ? { min: 3, max: 3.75 }
     : { min: 2.5, max: 4.5 };
@@ -77,7 +77,7 @@ function taggedLaneBounds(roadClass: RoadClass): { min: number; max: number } {
 /** No street parking on either side: a carriageway `width` then covers the lanes alone; otherwise
  * it includes the parking lanes the importer draws as strips beside them (TASK-218's variant:
  * Munich's way 90400545, `width=7` with parking on both sides, is not two 3.5 m lanes). */
-function noStreetParking(tag: OsmTags): boolean {
+export function noStreetParking(tag: OsmTags): boolean {
   const none = (side: 'left' | 'right') =>
     [`parking:${side}`, 'parking:both', `parking:lane:${side}`, 'parking:lane:both'].some((key) =>
       ['no', 'separate'].includes(tag[key] ?? ''),
@@ -86,7 +86,7 @@ function noStreetParking(tag: OsmTags): boolean {
 }
 
 /** A length in metres (`4`, `4.5 m`), else undefined. */
-function metres(value: string | undefined): number | undefined {
+export function metres(value: string | undefined): number | undefined {
   const match = /^(\d+(?:\.\d+)?)\s*m?$/.exec(value?.trim() ?? '');
   return match ? Number(match[1]) : undefined;
 }
