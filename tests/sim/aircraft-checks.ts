@@ -59,6 +59,26 @@ export function overlaps(poses: readonly AircraftPoseSnapshot[]) {
   return found;
 }
 
+const helicopterTypes = new Set(
+  aircraftTypes.filter((t) => t.class === 'helicopter').map((t) => t.id),
+);
+
+/** TASK-399: same body model, with a 5 m vertical tolerance at any height. The tolerance is
+ * a simulation assumption for the body and rotor, since the modeled rectangles have no height. */
+export function helicopterOverlaps(poses: readonly AircraftPoseSnapshot[]) {
+  const helicopters = poses.filter((p) => helicopterTypes.has(p.typeId));
+  const found: [string, string][] = [];
+  for (const [i, a] of helicopters.entries())
+    for (const b of helicopters.slice(i + 1))
+      if (
+        Math.abs(a.heightM - b.heightM) < 5 &&
+        Math.hypot(a.x - b.x, a.y - b.y) < 20 &&
+        body(a).some((pa) => body(b).some((pb) => !separated(pa, pb)))
+      )
+        found.push([a.registration, b.registration]);
+  return found;
+}
+
 /** Aircraft on a runway at once: more than one is a conflict. */
 export const onRunway = (poses: readonly AircraftPoseSnapshot[]) =>
   poses.filter((p) => p.onRunway).map((p) => p.registration);

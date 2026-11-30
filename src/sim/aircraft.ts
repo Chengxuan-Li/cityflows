@@ -7,6 +7,8 @@ import {
   nearestOnPolyline,
   pointAtDistance,
   polylineNearest,
+  segmentDistance,
+  segmentsIntersect,
 } from '../geo/polyline';
 import type { Vec2 } from '../geo/vec2';
 import {
@@ -201,6 +203,9 @@ const STAND_REASSIGN_S = 300;
 /** TASK-358: a helicopter below this height (the low bodies of the pushback sweep check) on or
  * near a helipad is kept clear of aircraft on the ground, and they of it. */
 const HELI_CLEAR_M = 20;
+/** FAA JO 7110.65 §3-11-5: 200 ft, rounded up. Using this for clearance between flight
+ * paths as well as landing/take-off points is a simulation assumption (TASK-399). */
+const HELI_LINE_CLEAR_M = 61;
 /** TASK-329: a ring of waits lasting this long is broken. */
 const RING_S = 60;
 /** TASK-330 progressive order: a conflict is ordered only once one of the two aircraft is
@@ -472,6 +477,8 @@ interface Air {
   /** TASK-358: a helicopter coming down to a pad: seconds into its descent at which it would go
    * below HELI_CLEAR_M; it hovers there (`decided` false) until its way down is clear. */
   holdS?: number;
+  /** TASK-399: extra vertical climb where the usual low departure sweep reaches a parked heli. */
+  padClearanceM?: number;
   /** TASK-330: committed, waiting for a runway still held by an aircraft predicted clear in time. */
   claimPending?: boolean;
   /** Approach: where on the runway it hands over to its way off (`Landing.exitU`). */
@@ -848,6 +855,7 @@ export function createAircraftFleet(graph: AirsideGraph, seed: number) {
   const reserveBehindMovingLeader = reserveExitMargin && t383 === '2';
   const random = createRandom(seed).derive('aircraft');
   const crafts: Craft[] = [];
+  const helicopters: Craft[] = [];
   const queue: number[] = [];
   const events: AircraftEvent[] = [];
   const counts = { landed: 0, departed: 0, towed: 0, goArounds: 0 };
@@ -2726,30 +2734,40 @@ export function createAircraftFleet(graph: AirsideGraph, seed: number) {
   // not start its departure or hover-taxi, nor come down from its hover point on a landing, while
   // a fixed-wing body stands in that way or one moving cannot stop short of it; those that can
   // are ordered to wait.
+  const heliOff = (from: Vec2, heading: number, m: number) => ({
+    x: from.x + m * Math.cos(heading),
+    y: from.y + m * Math.sin(heading),
+  });
+  const heliLowRun = (p: HelicopterPerformance, clearanceM = HELICOPTER_PAD_CLEARANCE_M) =>
+    ((HELI_CLEAR_M - clearanceM) * p.transitionSpeedMps) / p.verticalClimbMps;
+
+  function heliSweep(h: Craft, a: Vec2, b: Vec2, heading: number) {
+    const n = Math.ceil(Math.hypot(b.x - a.x, b.y - a.y) / SAMPLE_M);
+    if (!n) return [bodyAt(h, a, heading)];
+    return Array.from({ length: n + 1 }, (_, i) =>
+      bodyAt(h, { x: a.x + ((b.x - a.x) * i) / n, y: a.y + ((b.y - a.y) * i) / n }, heading),
+    );
+  }
+
   /** Where a helicopter is, or is to be, below HELI_CLEAR_M on its pad and its way onto or off
    * it (bodies a sample apart): the low part of its landing or departure (its requested one when
    * parked), a hover-taxi's whole way. Null for one with none (cruise, departed). */
-  function heliFootprint(h: Craft): Body[] | null {
+  function heliFootprint(h: Craft, clearanceM?: number): Body[] | null {
     const p = h.type.performance;
     if (p.kind !== 'helicopter' || !h.pose) return null;
-    const runM =
-      ((HELI_CLEAR_M - HELICOPTER_PAD_CLEARANCE_M) * p.transitionSpeedMps) / p.verticalClimbMps;
-    const off = (from: Vec2, heading: number, m: number) => ({
-      x: from.x + m * Math.cos(heading),
-      y: from.y + m * Math.sin(heading),
-    });
+    const runM = heliLowRun(p, clearanceM ?? h.air?.padClearanceM);
     const way = (a: Vec2, b: Vec2) => {
-      const lengthM = Math.hypot(b.x - a.x, b.y - a.y);
-      const heading = lengthM > 0 ? Math.atan2(b.y - a.y, b.x - a.x) : h.pose!.headingRad;
-      const n = Math.max(1, Math.ceil(lengthM / SAMPLE_M));
-      return Array.from({ length: n + 1 }, (_, i) =>
-        bodyAt(h, { x: a.x + ((b.x - a.x) * i) / n, y: a.y + ((b.y - a.y) * i) / n }, heading),
-      );
+      const heading =
+        a.x !== b.x || a.y !== b.y ? Math.atan2(b.y - a.y, b.x - a.x) : h.pose!.headingRad;
+      return heliSweep(h, a, b, heading);
     };
     if (h.mode === 'parked') {
       const pad = h.pose.position;
       const r = h.request;
-      if (r?.kind === 'helicopter-departure') return way(pad, off(pad, r.heading, runM));
+      if (r?.kind === 'helicopter-departure')
+        return runM > 0
+          ? heliSweep(h, pad, heliOff(pad, r.heading, runM), r.heading)
+          : [bodyAt(h, pad, h.pose.headingRad)];
       if (r?.kind === 'hover') return way(pad, graph.helipads[r.helipad]!.pos);
       return [bodyAt(h, pad, h.pose.headingRad)];
     }
@@ -2757,12 +2775,53 @@ export function createAircraftFleet(graph: AirsideGraph, seed: number) {
     const { points } = h.air.path;
     const from = points[0]!;
     const to = points.at(-1)!;
+    const heading = Math.atan2(to.y - from.y, to.x - from.x);
     if (h.next[0]?.kind === 'rest') {
       if (h.pose.phase === 'hover-taxi') return way(h.pose.position, to);
-      return way(off(to, Math.atan2(to.y - from.y, to.x - from.x), -runM), to);
+      return heliSweep(h, heliOff(to, heading, -runM), to, heading);
     }
     if (h.pose.heightM >= HELI_CLEAR_M) return null;
-    return way(from, off(from, Math.atan2(to.y - from.y, to.x - from.x), runM));
+    return runM > 0
+      ? heliSweep(h, from, heliOff(from, heading, runM), heading)
+      : [bodyAt(h, from, h.pose.headingRad)];
+  }
+
+  /** Waiting on the pad does not claim the requested sweep. Only the parked body or the
+   * footprint of a movement that has started can hold another helicopter. */
+  function heliLowClear(h: Craft, bodies: Body[], parkedOnly = false) {
+    for (const other of helicopters) {
+      const pose = other.pose;
+      if (other === h || !pose) continue;
+      const footprint =
+        other.mode === 'parked'
+          ? [bodyAt(other, pose.position, pose.headingRad)]
+          : !parkedOnly && (heliActive(other) || other.air?.holdS !== undefined)
+            ? heliFootprint(other)
+            : null;
+      if (footprint?.some((a) => bodies.some((b) => bodiesTouch(a, b)))) return false;
+    }
+    return true;
+  }
+
+  /** A movement owns the corridor still ahead of it, including while held at the hover point.
+   * Compare segments, not entry times, so a faster follower cannot catch it. */
+  function heliLineClear(h: Craft, from: Vec2, to: Vec2) {
+    for (const other of helicopters) {
+      if (other === h || other.air?.kind !== 'helicopter') continue;
+      const a = other.pose?.position ?? other.air.path.points[0]!;
+      const b = other.air.path.points.at(-1)!;
+      if (
+        segmentsIntersect(from, to, a, b) ||
+        Math.min(
+          segmentDistance(from, a, b),
+          segmentDistance(to, a, b),
+          segmentDistance(a, from, to),
+          segmentDistance(b, from, to),
+        ) < HELI_LINE_CLEAR_M
+      )
+        return false;
+    }
+    return true;
   }
   /** Whether fixed-wing aircraft keep clear of a helicopter's footprint: one on a pad, coming
    * down past its hover point or hover-taxiing, or climbing off a pad below HELI_CLEAR_M. */
@@ -2777,8 +2836,8 @@ export function createAircraftFleet(graph: AirsideGraph, seed: number) {
    * been ordered behind it is past its last place to stop. Those that can stop short are
    * ordered to wait for it (until it has climbed clear). Those already waiting for it (they
    * wait short of its pad) do not hold it, or neither would move. */
-  function heliClear(h: Craft) {
-    const bodies = heliFootprint(h)!;
+  function heliClear(h: Craft, bodies = heliFootprint(h)!) {
+    if (!heliLowClear(h, bodies)) return false;
     const waits: { owner: Craft; wait: Wait }[] = [];
     for (const other of crafts) {
       if (other === h || other.mode === 'done' || other.type.performance.kind === 'helicopter')
@@ -5132,6 +5191,7 @@ export function createAircraftFleet(graph: AirsideGraph, seed: number) {
     const helipad = graph.helipads.findIndex((h) => h.id === input.helipad);
     if (helipad < 0) return { ok: false, reason: `no helipad ${input.helipad}` };
     crafts.push(craft);
+    helicopters.push(craft);
     craft.request = { kind: 'helicopter-arrival', helipad, heading: input.headingRad };
     queue.push(craft.id);
     return { ok: true, id: craft.id };
@@ -5150,11 +5210,14 @@ export function createAircraftFleet(graph: AirsideGraph, seed: number) {
       return { ok: false, reason: 'not a helicopter' };
     const pad = graph.helipads.findIndex(({ id }) => id === helipad);
     if (pad < 0 || helipadOccupant[pad] !== -1) return { ok: false, reason: 'helipad unavailable' };
+    const position = graph.helipads[pad]!.pos;
+    if (!heliLowClear(craft, [bodyAt(craft, position, 0)]))
+      return { ok: false, reason: 'helipad footprint blocked' };
     craft.helipad = pad;
     craft.mode = 'parked';
     craft.stillSinceS = timeS;
     craft.pose = {
-      position: graph.helipads[pad]!.pos,
+      position,
       headingRad: 0,
       stationM: 0,
       heightM: 0,
@@ -5162,6 +5225,7 @@ export function createAircraftFleet(graph: AirsideGraph, seed: number) {
       phase: 'hover-taxi',
     };
     crafts.push(craft);
+    helicopters.push(craft);
     helipadOccupant[pad] = craft.id;
     return { ok: true, id: craft.id };
   }
@@ -5171,6 +5235,10 @@ export function createAircraftFleet(graph: AirsideGraph, seed: number) {
     if (!craft || craft.mode !== 'parked' || craft.helipad < 0 || target < 0)
       return { ok: false, reason: 'not a parked helicopter or no such helipad' };
     if (helipadOccupant[target] !== -1) return { ok: false, reason: 'helipad taken' };
+    const from = craft.pose!.position;
+    const to = graph.helipads[target]!.pos;
+    if (!heliLowClear(craft, heliSweep(craft, from, to, Math.atan2(to.y - from.y, to.x - from.x))))
+      return { ok: false, reason: 'hover-taxi footprint blocked' };
     craft.request = { kind: 'hover', helipad: target };
     return { ok: true, id };
   }
@@ -5180,10 +5248,14 @@ export function createAircraftFleet(graph: AirsideGraph, seed: number) {
     if (craft.mode === 'queued' && request?.kind === 'helicopter-arrival') {
       if (helipadOccupant[request.helipad] !== -1) return;
       const pad = graph.helipads[request.helipad]!.pos;
-      const start = {
-        x: pad.x - FINAL_M * Math.cos(request.heading),
-        y: pad.y - FINAL_M * Math.sin(request.heading),
-      };
+      const start = heliOff(pad, request.heading, -FINAL_M);
+      const low = heliOff(pad, request.heading, -heliLowRun(p));
+      // Do not take an approach corridor from a parked helicopter that must vacate the low final.
+      if (
+        !heliLineClear(craft, start, pad) ||
+        !heliLowClear(craft, heliSweep(craft, low, pad, request.heading))
+      )
+        return;
       const path = aircraftPath([start, pad]);
       const profile = helicopterLandingProfile(path, p);
       // TASK-358: the hover point, where its height comes down to HELI_CLEAR_M.
@@ -5215,24 +5287,34 @@ export function createAircraftFleet(graph: AirsideGraph, seed: number) {
       return;
     }
     if (craft.mode !== 'parked' || !request) return;
-    // TASK-358: not while its way off the pad is not clear of aircraft on the ground.
     if (timeS - craft.retryS < RETRY_S) return;
-    if (!heliClear(craft)) {
+    const pad = graph.helipads[craft.helipad]!.pos;
+    const end =
+      request.kind === 'helicopter-departure'
+        ? heliOff(pad, request.heading, FINAL_M)
+        : request.kind === 'hover' && helipadOccupant[request.helipad] === -1
+          ? graph.helipads[request.helipad]!.pos
+          : null;
+    let bodies = heliFootprint(craft)!;
+    let padClearanceM: number | undefined;
+    if (request.kind === 'helicopter-departure' && !heliLowClear(craft, bodies, true)) {
+      // If parked bodies cross the usual low departure path, climb above the low sweep before
+      // moving forward. Opposing departures must not depend on the other vacating first.
+      padClearanceM = HELI_CLEAR_M;
+      bodies = heliFootprint(craft, padClearanceM)!;
+    }
+    if (!end || !heliLineClear(craft, pad, end) || !heliClear(craft, bodies)) {
       craft.retryS = timeS;
       return;
     }
-    const pad = graph.helipads[craft.helipad]!.pos;
+    const path = aircraftPath([pad, end]);
     if (request.kind === 'helicopter-departure') {
       events.push({ timeS, id: craft.id, kind: 'off-block' });
-      const end = {
-        x: pad.x + FINAL_M * Math.cos(request.heading),
-        y: pad.y + FINAL_M * Math.sin(request.heading),
-      };
-      const path = aircraftPath([pad, end]);
       craft.air = {
         kind: 'helicopter',
-        profile: helicopterTakeoffProfile(path, p),
+        profile: helicopterTakeoffProfile(path, p, padClearanceM),
         path,
+        padClearanceM,
         startS: timeS,
         crossings: [],
         runway: -1,
@@ -5247,8 +5329,6 @@ export function createAircraftFleet(graph: AirsideGraph, seed: number) {
       craft.helipad = -1;
       craft.next = [];
     } else if (request.kind === 'hover') {
-      const to = graph.helipads[request.helipad]!.pos;
-      const path = aircraftPath([pad, to]);
       craft.air = {
         kind: 'helicopter',
         profile: hoverTaxiProfile(path, p),
@@ -5716,7 +5796,9 @@ export function createAircraftFleet(graph: AirsideGraph, seed: number) {
         hovering = true;
       }
     }
-    const sampled = air.profile.sample(elapsed);
+    let sampled = air.profile.sample(elapsed);
+    if (air.padClearanceM !== undefined && sampled.phase === 'vertical-climb')
+      sampled = { ...sampled, headingRad: craft.pose!.headingRad };
     const pose = hovering ? { ...sampled, speedMps: 0 } : sampled;
     craft.pose = pose;
     craft.stationM = pose.stationM;
