@@ -2161,8 +2161,8 @@ carry no persons and generate no road trips.
   [FAA JO 7110.65 §3-11-5](https://www.faa.gov/air_traffic/publications/atpubs/atc_html/chap3_section_11.html).
   Applying it to the entire remaining path and using 20 m as the boundary of the low sweep
   are simulator assumptions, not local minima for the modeled airports.
-  TASK-399 Phase 2 (`T399X=1`) tests literal crossings of the finite fixed-wing arrival and
-  departure paths. It holds a helicopter before dispatch or lift-off if its estimated crossing
+  TASK-399 Phase 2 tests literal crossings of the finite fixed-wing arrival and departure paths
+  by default (`T399X=0` turns it off). It holds a helicopter before dispatch or lift-off if its estimated crossing
   below 300 m is within 300 m vertically and 30 s either side of a fixed-wing passage. An
   arrival checks again upstream of the first affected crossing, aiming for 300 m laterally from
   all affected lines. It hovers there only until the current forecasts leave a gap. Forecasts

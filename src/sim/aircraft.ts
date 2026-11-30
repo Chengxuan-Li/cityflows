@@ -854,7 +854,7 @@ export function createAircraftFleet(graph: AirsideGraph, seed: number) {
   const reassignBlockedStand = env?.T369 === '1';
   const T376A = env?.T376 === 'a';
   const T380P = env?.T380 === 'p';
-  const T399X = env?.T399X === '1';
+  const T399X = env?.T399X !== '0';
   // TASK-383: an arrival finishes vacating inside the claim it holds (1, on by default: owner
   // 2026-11-28); T383=2 measures the reserve behind a moving leader instead; T383=0 neither.
   const t383 = env?.T383 ?? '1';
