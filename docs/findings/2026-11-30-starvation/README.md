@@ -109,6 +109,55 @@ cars that interleave while they roll, which is the taper's lane change. So the r
 merge rule of its own, not this one. Cities show little of it: Munich 71 heads at four unsignalled movements, none passed by lower-ranked
 cars in numbers.
 
+## The two body overlaps in R3
+
+![A car leaving the ring passes through the tail of one that stands](overlap.png)
+
+([SVG](overlap.svg).) They are real, and the hole is on `main`. With the candidate, R3 has three such passes in seeds 3 and 4 and none in
+1, 2 and 5 (1,800 s each): the harness saw two of them. They are not its box: with the body on its path they overlap by 0.34,
+0.66 and 0.76 m (the harness's straight box says 0.77 to 1.22 m, more). One pass in R3 at 450 an hour an arm is the
+box only (0.09 m, 0.00 on the path).
+
+The ring segment between an exit and the next entry is 5.5 m. A ring car that the entry's zone stop holds 0.3 m into its movement lets
+the next one stand with its front 0.3 m past the mouth, its tail in it. A car for the exit looks for a leader on its own
+branch and for fronts on the movements of its lane; a tail whose front is already on the other branch's lane is neither, and movements from one lane are never conflicts, so
+nothing stops it. It is not the priority rule: that lets the ring flow at all. On `main` R3 is jammed from 450 an hour an arm (14 to 49 respawns), and at 150
+to 350, where it flows, neither `main` nor the candidate overlaps in five seeds: a ring car rarely stands there. The smallest case on
+`main`'s code is a fork whose first car is queued 0.5 m past it: the next car, for the other branch, drives through its body.
+
+`tests/sim/diverge-tail.test.ts` is that case: it fails on `main`'s code and on the candidate. The fix (a separate commit, `engine.ts` and
+`divergedTail` in `intersection.ts`): the first car on a lane, or on a movement, also follows a tail that took another movement
+from its lane, as long as its rear is where the two paths are under a widest vehicle (2.55 m) apart. No parameter.
+
+| | Candidate | With the fix |
+|---|---|---|
+| R3 overlaps, five seeds | 2 (three passes) | 0 |
+| R3 | 2,131 (1,922 to 2,326), least arm 507 | 2,033 (1,798 to 2,304), least arm 428, 0 respawns |
+| R1@0 to 1,000 | 1,358, 1,111, 840, 598, 579, 580 | 1,358, 1,110, 838, 596, 579, 578 |
+| G4, J1 | | the same rows |
+| J2 (major, minor) | 632, 56 | 635, 54 |
+
+It moves more than the ring: one pin in `tests/sim` (T67, three simulation hashes) and surely the cities, as every fork
+is affected. A car blocked past a fork now holds the other branch too (n:775 in Munich below), which can cost a jammed place. It needs its own gate.
+
+## The six more respawns in Munich (actuated, choice on)
+
+Counts from `gates-1130`, located by rerunning seeds 1, 4, 7, 8 and 12, the only ones that differ:
+
+| Seed | `main` | Candidate | The extra ones |
+|---|---|---|---|
+| 1 | 0 | 1 | n:726, r:978#2: a head with no refusal at all |
+| 4 | 0 | 2 | n:775: a car in the junction behind one that waits for a full lot |
+| 7 | 2 | 3 | n:645, r:1308#1: no refusal |
+| 8 | 1 | 2 | n:775 |
+| 12 | 4 | 5 | n:208, r:209 (merge into r:255, `box` 133 s, `exit-full` 24 s, the merge partner 23 s) |
+
+Three of six are n:775 (a service crossing beside a car park), where `main` has all 7 of its respawns in these seeds. A car queued for the lot
+stands with its front at 0 m of r:2104, its body in the crossing, for minutes; the heads behind it are refused `exit-full`,
+never `gap`, so the candidate's rule does not hold them. The other three are at three places, and the candidate's rule has no part in n:208's refusals
+(merges). So the six are not one place: one place takes three, and it jams on `main` in three of these seeds. I did not trace what holds n:726 and
+n:645, and +0.50 ± 0.39 a run is beyond its noise band, so a change of arrival times at n:775 is the likely cause, not a proven one.
+
 ## Limits
 
 - No city or traffic tier and no pin change; the candidate's effect on Munich and Freiburg is not measured. Its rule acts at
