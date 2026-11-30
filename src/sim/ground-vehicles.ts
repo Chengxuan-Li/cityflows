@@ -1256,6 +1256,15 @@ export function createGroundVehicles(compiled: CompiledCity, source: GroundVehic
         towOf.delete(event.id);
         continue;
       }
+      if (event.kind === 'stand-reassigned') {
+        const turn = turns.get(event.id);
+        if (turn?.comingS !== undefined) {
+          turn.comingS = undefined;
+          dropPendingRetries(turn);
+          turns.delete(event.id);
+        }
+        continue;
+      }
       // TASK-350: a tow done (on block at its new stand) is no longer due.
       if (event.kind === 'on-block') towOf.delete(event.id);
       const type = typeById.get(event.typeId)!;

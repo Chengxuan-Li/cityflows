@@ -145,6 +145,15 @@ const touchdowns: { timeS: number; end: string }[] = [];
  * and the gap between them. */
 const rollStarts: { timeS: number; end: string }[] = [];
 const rolling = new Set<number>();
+const standReassignments: {
+  timeS: number;
+  aircraft: string;
+  from: string;
+  to: string;
+  blocker: string;
+  heldS: number;
+}[] = [];
+const standLabel = (idx: number) => graph.stands[idx]!.ref ?? graph.stands[idx]!.id;
 const drainEvents = fleet.drainEvents;
 fleet.drainEvents = () => {
   const events = drainEvents();
@@ -176,6 +185,16 @@ fleet.drainEvents = () => {
       }
       case 'go-around':
         row.goArounds++;
+        break;
+      case 'stand-reassigned':
+        standReassignments.push({
+          timeS: event.timeS,
+          aircraft: fleet.registrationOf(event.id)!,
+          from: standLabel(event.from),
+          to: standLabel(event.stand),
+          blocker: fleet.registrationOf(event.blocker)!,
+          heldS: event.heldS,
+        });
         break;
     }
   }
@@ -319,7 +338,10 @@ for (let step = startS * 10; step < endS * 10; step++) {
     const real = checkRunwayConflictsReal(poses);
     if (real) {
       const on = poses.filter((p) => p.onRunway);
-      const who = on.map((p) => `${p.registration}:${p.state}:${p.runwayEnd ?? '-'}`);
+      const who = on.map(
+        (p) =>
+          `${p.registration}:${p.typeId}:${p.state}:${p.runwayEnd ?? '-'}@${Math.round(p.x)},${Math.round(p.y)}/${p.heading.toFixed(2)}`,
+      );
       console.error('RUNWAY', timeS, real, JSON.stringify(who));
     }
     runwayConflictsReal += real;
@@ -466,9 +488,12 @@ const summary = {
   }),
   day: operations.metrics(),
   fleet: fleet.metrics(),
+  order: fleet.orderCounters(),
+  standReassignments,
   // TASK-352: go-arounds by cause, and seconds the head of each end's arrival queue was held.
   arrivalCauses: (() => {
-    const { goAround, release, steppedOut, tailOnRunway } = fleet.arrivalCauses();
+    const { goAround, release, steppedOut, steppedOutByBlocker, tailOnRunway } =
+      fleet.arrivalCauses();
     const sorted = (r: Record<string, number>) =>
       Object.fromEntries(
         Object.entries(r)
@@ -480,12 +505,15 @@ const summary = {
       goAround: sorted(goAround),
       release: sorted(release),
       steppedOut: sorted(steppedOut),
+      steppedOutByBlocker: sorted(steppedOutByBlocker),
       tailOnRunway: { s: Math.round(tailOnRunway.s), n: tailOnRunway.ids.length },
     };
   })(),
   // TASK-382: tows over 20 minutes from request to parking (or not parked), or naming an arrival
   // queue head's refusal.
   towLogs: fleet.towLogs().filter((t) => t.heldHeadS > 0 || (t.parkS ?? endS) - t.requestS > 1200),
+  // TASK-376: stepped-out arrivals by the body across their way in, longest first.
+  stepOuts: fleet.stepOuts().sort((a, b) => b.s - a.s),
   arrivalStages: stages(arrivals, [
     'standWaitS',
     'sequencingS',

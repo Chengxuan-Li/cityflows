@@ -14,6 +14,9 @@ import type { Airport, AirsideEdge, StandKind } from '../../src/schema/airport';
 // and turns back 25 m to the north-west, as London City's stands do, on an apron with an apron
 // service road (closed to cars) along y = 250 behind it. `far` (TASK-363): a code E stand J south
 // of the taxiway at x = 1000, east of K, reached from the runway's exits along the taxiway past K.
+// `north` (TASK-367): a remote stand N north of the runway, reached across it by the x = -300
+// connector (held 100 m each side; the taxiway runs on 100 m north past N's root), the one a
+// landing on 27 leaves the runway by.
 
 const generated = { source: 'generated' as const };
 
@@ -22,12 +25,14 @@ export function airportFixture({
   road = false,
   hook = false,
   far = false,
+  north = false,
   intersectionX,
 }: {
   backtrack?: boolean;
   road?: boolean;
   hook?: boolean;
   far?: boolean;
+  north?: boolean;
   intersectionX?: number;
 } = {}) {
   const { city, node, road: addRoad, place } = buildCity('Inline airport', 298);
@@ -162,6 +167,23 @@ export function airportFixture({
       : {}),
     ...(far ? { J: stand('J', p(1000, 200), p(1000, 290), 'E', 'contact') } : {}),
   };
+  if (north) {
+    const toward = edge('taxiway', [p(-300, 0), p(-300, -100)], 'E');
+    edge('taxiway', [p(-300, -100), p(-300, -200)], 'E');
+    edge('taxiway', [p(-300, -200), p(-300, -300)], 'E');
+    const id = `hp:${next++}`;
+    airport.holdingPositions[id] = {
+      id,
+      node: nodeAt(p(-300, -100)),
+      kind: 'runway',
+      runway: 'rw:1',
+      side: 'left',
+      toward,
+      osmId: next,
+      provenance: generated,
+    };
+    Object.assign(stands, { N: stand('N', p(-300, -200), p(-210, -200), 'E', 'remote') });
+  }
   if (hook) {
     airport.surfaces.push({
       kind: 'apron',
@@ -272,7 +294,7 @@ export function airportFixture({
   city.airport = airport;
   return {
     city,
-    stands: stands as typeof stands & Partial<Record<'South' | 'West' | 'East', string>>,
+    stands: stands as typeof stands & Partial<Record<'South' | 'West' | 'East' | 'N', string>>,
   };
 }
 
