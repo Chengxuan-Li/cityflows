@@ -423,6 +423,8 @@ assigned. "Owns" is the file surface the task may touch; two active tasks never 
 | [TASK-398](tasks/TASK-398.md) | sim | Parked Heathrow rules kept on main, switched off (366 h s, 367 c, 369, 376 a, 380 p) | `sim/aircraft.ts`, `flight-operations.ts`, `ground-vehicles.ts` | 393, 396 | off identical to main, recorded peak seed 1 per switch | running 2026-11-29 (Codex) |
 | [TASK-399](tasks/TASK-399.md) | sim | Helicopters: duplicate pads, separation from each other, sequencing with runway traffic | `importers/osm/airport.ts`, `sim/aircraft.ts`, `flight-operations.ts` | 358, 398 | airport ladder, cities identical, helicopter overlaps 0 | queued 2026-11-29 after TASK-398 (Codex) |
 | [TASK-400](tasks/TASK-400.md) | render | Developer debug overlays and shading in 2D and 3D | render/, render3d/, ui/, opt-in sim snapshot | 339, 341 | unchanged default hashes and rendering, interactive Munich 3D, debug views spec | merged 2026-11-28 (`ba372061`, Claude; first written as TASK-362 on `task/362-debug-views`, renumbered as main took 362 and 373 to 383, then TASK-400 by owner choice): developer tools switch or `?debug`, 13 overlays and 6 shadings; defaults, hashes and light e2e unchanged; Munich 3D all overlays 16.7 to 55.7 ms city-wide, 17.6 ms at street zoom; stopped Codex run left on `wip/362-debug-views-codex` |
+| [TASK-401](tasks/TASK-401.md) | bench | Capacity check: flow through a lane, signal, merge, give way and roundabout entry against published values | `bench/capacity/`, `bench/capacity-check.ts` | - | no `src` change, hashes identical, table from one command | started 2026-11-29 (401a; 401b to 401d in parallel after it) |
+| [TASK-402](tasks/TASK-402.md) | bench | Geometry audit of all ten bundled cities, with the logged problems and close-ups | `bench/geometry-audit.ts`, `bench/geometry-shots.ts`, findings | - | today's five cities identical, no archive or pin change | started 2026-11-29 (402a and 402b in parallel) |
 | [TASK-210](tasks/TASK-210.md) | render | Roof shapes in 3D: round, dome and onion (the Schwabentor), other flat fallbacks | `src/render3d/roofs.ts` | 201, 206 | fallback counts, shape tests, close-ups, frame budget | done 2026-11-19 |
 | [TASK-211](tasks/TASK-211.md) | 9 | Full-demand step time 15% faster, state hashes identical (TASK-187 follow-up) | `src/sim/**` performance | 187, 202, 204 | phase tables, identical hashes, interleaved timings | done 2026-11-19 (23.1% faster, hashes identical) |
 | [TASK-060](tasks/TASK-060.md) | 5 | Tooling: workflow actions and audit advisories | `.github/workflows/ci.yml`, `package.json` devDependencies, lockfile, `eslint.config.js` | - | CI green without deprecation notes, audit clean | done (actions only; see review) |
@@ -6553,6 +6555,10 @@ Full run 44016934900 (lead, manual, on da7179c after TASK-188 to 192): every job
 each merge (44095d5, 60f2cdc, be205a5, 263ab29, da7179c); the city job took 29.6 min.
 
 ## Owner decisions log
+
+- 2026-11-29 (owner): the capacity check (TASK-401, roundabouts added, published sources to be read later: remind the
+  owner) and the geometry audit of every bundled city (TASK-402, airside out, known problems taken from the log) are
+  approved, planned to run in parallel. The direction commit goes to main.
 
 - 2026-11-29 (owner): new direction and stage order, `docs/decisions/2026-11-29-direction.md`: agents are
   the first audience, simulation and geometry fixes come first, TypeScript first with Rust parked, the
