@@ -28,10 +28,12 @@ const pins = {
   // TASK-385: the walk meshes follow Freiburg's tagged road widths and placement.
   // TASK-431: four roads' forks; the sidewalk openings beside them move.
   freiburg: 'dd328c861b0f857bd65ea1aefbb85213a69a805c31e72a2d1d68fed1cce0d2da',
-  munich: '752715a276569c898c3be085072de261d4cefe2d95320539cbe89c4ce55d6aea',
+  // TASK-432: lot aisles are drawn up to the kerb of a street they are not joined to.
+  munich: '4a35d558fc46ed8c1a6d901fcd04886d64eccaaa1bfbb6a98ea2eb27fecba110',
   // TASK-348 + TASK-351: both on main (crossings laid out as plain nodes; the new circulation core).
   // TASK-385: the A 81's placement shifts three lane blocks 1.75 m outward.
-  sindelfingen: '92ab9d0d1b3b9349812b5f71862be1e102a7dd4c98eb6015e3006941f6680446',
+  // TASK-432: lot aisles are drawn up to the kerb of a street they are not joined to.
+  sindelfingen: 'fcf7772421750c47566c1750452fbedb19785b0b096edb6043846a944553c736',
 };
 
 for (const [name, pin] of Object.entries(pins))
