@@ -1,7 +1,7 @@
 # TASK-399 — Helicopters: duplicate pads, separation from each other, sequencing with runway traffic
 
-Status: Phase 1 started 2026-11-29, after TASK-398 (merged). Owner said "Yes, start it". Owner: Codex
-(gpt-6.2-sol, high). Airside; each phase merges on the gates.
+Status: Phase 1 merged 2026-11-30 (575ad124). Phase 2 count (no behaviour change) started 2026-11-30.
+Owner said "Yes, start it". Owner: Codex (gpt-6.2-sol, high). Airside; each phase merges on the gates.
 
 ## Finding (lead, 2026-11-29, from the code and archives; no run)
 
