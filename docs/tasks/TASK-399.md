@@ -1,6 +1,7 @@
 # TASK-399 — Helicopters: duplicate pads, separation from each other, sequencing with runway traffic
 
-Status: Phase 1 merged 2026-11-30 (575ad124). Phase 2 count recorded 2026-11-30; owner "Yes, build it" (2026-11-30), rule running.
+Status: Phase 1 merged 2026-11-30 (575ad124). Phase 2 count recorded 2026-11-30; owner "Yes, build it"
+(2026-11-30), rule passed on the task branch (default on, not merged).
 Owner said "Yes, start it". Owner: Codex (gpt-6.2-sol, high). Airside; each phase merges on the gates.
 
 ## Finding (lead, 2026-11-29, from the code and archives; no run)
@@ -448,3 +449,150 @@ or terrain clearance, hold feasibility, helicopter body-to-body clearance
 aloft, sub-second simultaneous nadir, or new ground/road behavior was
 measured. The unused pads have geometry and replays only. The reference
 bands should not be read as local operating minima.
+
+## Result — Phase 2 rule (2026-11-30)
+
+**Pass.** Default on. `T399X=0` restores Phase 1 behavior. All opt-in gates
+passed before enabling the default, and all gates were replayed on the final
+source. No work was pushed or merged.
+
+Opt-in implementation `273aa9bbf3a08dbf88b922cfce99e074c3c87254`,
+source written at 07:26:33.895 UTC. Final tested implementation
+`787966e1fe543a6f23d77e59093f1e621bcb27f3`, committed at 12:20:55 UTC,
+with `aircraft.ts` source written at 12:20:47.888 UTC. Main comparison uses
+the Phase 1 benchmark JSONs and the Phase 2 count traces.
+
+**Rule.** [src/sim/aircraft.ts](../../src/sim/aircraft.ts) checks literal intersections
+of the helicopter path and the actual finite fixed-wing approach or departure profile.
+It checks for a helicopter crossing below 300 m, less than 300 m vertical difference,
+and at most 30 s between the two predicted passages. An arrival waits off-map and a
+departure waits on its pad if that test blocks its start. An arrival checks again
+upstream of the first affected crossing, clear of the affected lines, aiming for
+300 m lateral clearance. It stays at that point only while current forecasts show
+a conflict. A newly accepted or granted movement after the check is not predicted.
+
+The inputs are accepted arrival bookings, granted line-ups and their estimated
+`departRollS`, active take-off profiles, and recent fixed-wing passages. A missed
+approach contributes only the part of its accepted final actually flown. A crossing
+hold books no runway slot or intersection, never sets `runwayOccupant`, and is not
+read by fixed-wing admission, landing or take-off. The Phase 1 pad-footprint rules
+still apply. No schedule, aircraft counts or types, OSM, archives, dependencies,
+bench source, or road rules changed. No variant was needed.
+
+**Ladder.** Score is completed / landed / go-arounds. Single figures in the last
+three columns apply to both builds. Every checked run had zero body overlaps,
+zero helicopter–helicopter overlaps, zero real runway conflicts, and no new
+gridlock or stalled queue. Heathrow, London City and Boston reports matched
+main after removing only wall time. The nine measured default-on Zurich and
+Heathrow traces also matched their opt-in counterparts byte for byte.
+
+| Case | Main score | Rule score | Helicopters completed | End queue | Peak/end stalled ≥5 min |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Zurich day 1 | 729 / 364 / 7 | 729 / 364 / 7 | 20 | 0 | 1 / 0 |
+| Zurich day 2 | 727 / 364 / 7 | 727 / 364 / 7 | 20 | 0 | 3 / 0 |
+| Zurich day 3 | 746 / 374 / 8 | 746 / 374 / 8 | 20 | 0 | 1 / 0 |
+| Heathrow peak 1 | 155 / 66 / 4 | 155 / 66 / 4 | 1 | 62 | 9 / 0 |
+| Heathrow peak 2 | 137 / 62 / 6 | 137 / 62 / 6 | 0 | 53 | 4 / 0 |
+| Heathrow peak 3 | 143 / 66 / 0 | 143 / 66 / 0 | 2 | 36 | 7 / 1 |
+| Heathrow day 1 | 887 / 451 / 20 | 887 / 451 / 20 | 6 | 98 | 9 / 0 |
+| Heathrow day 2 | 875 / 444 / 25 | 875 / 444 / 25 | 6 | 98 | 7 / 1 |
+| Heathrow day 3 | 861 / 435 / 23 | 861 / 435 / 23 | 6 | 95 | 6 / 0 |
+| London City day 1 | 150 / 75 / 0 | 150 / 75 / 0 | 0 | 0 | 0 / 0 |
+| Boston day 1 | 992 / 497 / 17 | 992 / 497 / 17 | 0 | 0 | 3 / 0 |
+
+**Waits.** Values are mean / worst seconds, main → rule where different. Total wait
+uses the benchmark definition and excludes mandatory turnaround and flight time.
+Ready-to-start is scheduled dispatch to start for arrivals (including Phase 1
+pad or corridor waits), and ready request to lift-off for departures. It uses the
+live profile's start and the instrumented requests. En-route waits use the
+count's one-second pose samples. The rule itself held seven Zurich arrivals en route
+(3 / 2 / 2 per seed). The precise waits from 0.1 s simulation steps, averaged over
+all arrivals, were 10.07 / 7.59 / 6.82 s, with worst waits of 57.2 / 48.6 / 36.7 s.
+No dispatch or lift-off was directly held by this rule in the Zurich runs.
+A longer earlier wait can move between movements when an arrival lands later.
+Heathrow's routes do not cross, so no Heathrow movement had a crossing hold.
+
+| Case | Total wait | Ready to start (all) | Arrival dispatch wait | Departure ready wait | En route (arrivals) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Zurich day 1 | 36.8 / 470.0 → 43.3 / 498.0 | 36.8 / 469.7 → 38.1 / 497.5 | 47.0 / 469.7 → 49.8 / 497.5 | 26.5 / 250.0 | 0.0 / 0.0 → 10.1 / 57.0 |
+| Zurich day 2 | 38.0 / 405.0 → 41.8 / 405.0 | 37.9 / 405.0 | 32.9 / 328.5 | 43.0 / 405.0 | 0.0 / 0.0 → 7.6 / 49.0 |
+| Zurich day 3 | 48.8 / 565.0 → 52.0 / 565.0 | 48.8 / 565.0 → 48.5 / 565.0 | 0.0 / 0.0 | 97.5 / 565.0 → 97.0 / 565.0 | 0.0 / 0.0 → 6.9 / 37.0 |
+| Heathrow peak 1 | 0.0 / 0.0 | 0.0 / 0.0 | 0.0 / 0.0 | — | 0.0 / 0.0 |
+| Heathrow peak 2 | — | — | — | — | — |
+| Heathrow peak 3 | 0.0 / 0.0 | 0.0 / 0.0 | 0.0 / 0.0 | 0.0 / 0.0 | 0.0 / 0.0 |
+| Heathrow day 1 | 47.5 / 285.0 | 47.5 / 285.0 | 0.0 / 0.0 | 95.0 / 285.0 | 0.0 / 0.0 |
+| Heathrow day 2 | 0.0 / 0.0 | 0.0 / 0.0 | 0.0 / 0.0 | 0.0 / 0.0 | 0.0 / 0.0 |
+| Heathrow day 3 | 0.0 / 0.0 | 0.0 / 0.0 | 0.0 / 0.0 | 0.0 / 0.0 | 0.0 / 0.0 |
+
+**Closest passes.** Tight events use the count's under-300 m horizontal and
+vertical cut, with the helicopter below 300 m, as observed live at 1 Hz.
+The closest sample in each run is selected by simultaneous 3D centre distance,
+even if no tight event remains. Only Zurich seed 3 still has a tight event.
+A139 HB-KVDE and A20N HB-JDRC on 28 were close from 14:25:05 to 14:25:08.
+The helicopter is at 310 m at the exact path crossing. Its lower pose nearer
+the pad can meet the count's tight-proximity cut without meeting the new rule's
+point-crossing altitude cut. The rule does not model wake, visual manoeuvres,
+terrain or building clearance, an H01/H19 transfer, or guaranteed clearance of
+future traffic. The west-stand FATO and transfer interpretation from Phase 1
+remains the more faithful model and was not built.
+
+| Zurich case | Build | Tight events / pair-s | Time | Helicopter | Fixed-wing aircraft | H / V / 3D, m |
+| --- | --- | ---: | --- | --- | --- | ---: |
+| Zurich day 1 | Main | 2 / 19 | 16:56:40 | EC45 HB-AHBU (hl:24520) | PC24 HB-ZTAL climb 16 | 49.7 / 114.7 / 125.0 |
+| Zurich day 1 | Rule | 0 / 0 | 08:23:35 | A139 HB-OYFS (hl:24520) | A20N HB-UGPD taxi 10/28 | 408.6 / 183.0 / 447.7 |
+| Zurich day 2 | Main | 1 / 11 | 11:52:40 | EC45 HB-UEPO (hl:24520) | BCS3 HB-NEGS rotation 16 | 48.7 / 212.0 / 217.5 |
+| Zurich day 2 | Rule | 0 / 0 | 17:39:21 | EC45 HB-WEDA (hl:24521) | E190 HB-ANOI climb 16 | 389.0 / 4.2 / 389.1 |
+| Zurich day 3 | Main | 3 / 24 | 10:30:04 | A139 HB-XDIN (hl:24521) | BCS3 HB-YXAI rotation 16 | 51.4 / 183.7 / 190.8 |
+| Zurich day 3 | Rule | 1 / 4 | 14:25:07 | A139 HB-KVDE (hl:24520) | A20N HB-JDRC takeoff-roll 28 | 267.3 / 231.0 / 353.3 |
+
+**Priority and liveness.** Zurich had 408, 409 and 419 tracked fixed-wing
+aircraft respectively. All fixed-wing movement rows, one-second tracks and
+runway-booking timelines match main. The scheduled Zurich helicopters all
+finished (20 per seed). Focused tests exercise a pad wait for an accepted
+arrival, a wait for a granted departure before it rolls, and an arrival hold
+when a fixed-wing arrival is accepted later. They verify that the helicopter
+takes a gap and completes, the fixed-wing track is unchanged, a parallel route
+does not wait, and the actual crossing after release is more than 30 s behind
+the fixed-wing passage when it waits. No fixed-wing aircraft lost priority.
+
+**Verification.** Full commands, exit statuses, JSON and live trace files are in
+`D:/cityflows-wt/330-pilot/R/t399/p2r/` (start with `ladder-gated.log`,
+`tiers-gated.log` and `replay-final.log`). In the commands below, `$results` is that
+directory. The checked airside runs use:
+
+```sh
+node --experimental-strip-types --import ./bench/register.ts bench/airside-delay.ts fixtures/projects/<id>.cityflows.json SEED OUT.json --checks
+```
+
+The Zurich and Heathrow runs also add the count observer
+`--import file:///D:/cityflows-wt/330-pilot/R/t399/p2r/preload.mjs` before the
+bench file. It samples live poses and bookings, not an offline replay.
+
+| Gate or command | Final-source output |
+| --- | --- |
+| Zurich day seeds 1–3, `zurich-airport`, with `--daily 730` | All exit 0. Scores 729 / 364 / 7, 727 / 364 / 7, 746 / 374 / 8. Close events 0, 0, 1. |
+| Heathrow peak seeds 1–3, `heathrow`, with `--from 6 --to 8` | All exit 0. Full normalized reports match main. |
+| Heathrow day seeds 1–3, `heathrow` | All exit 0. Full normalized reports match main. |
+| London City and Boston day seed 1, `london-city-airport`, `boston-logan` | Both exit 0. Full normalized reports match main. |
+| `python -X utf8 "$results/validate-ladder.py" final-` | `Ladder PASS. Zurich tight events: 1`. |
+| Zurich day seeds 1–3 with `T399X=0` and `--daily 730`, then `python -X utf8 "$results/validate-ladder.py" off- off` | All exit 0. Normalized JSON and complete count traces match main (excluding the observer's added wait counter). `Ladder PASS. Zurich tight events: 6`. |
+| `./node_modules/.bin/vitest.cmd run --project unit tests/sim/aircraft-helicopter-crossings.test.ts tests/sim/aircraft-helipads.test.ts tests/sim/flight-operations.test.ts` | `Test Files  3 passed (3)` · `Tests  29 passed (29)` · `Duration  3.89s (tests 64%, import 19%, transform 17%)`. Exit 0. |
+| `npm run check` | `Test Files  320 passed \| 1 skipped (321)` · `Tests  2333 passed \| 2 skipped (2335)` · `Duration  778.50s (tests 88%, import 11%, transform 1%)` · `✓ built in 1.65s`. Exit 0. |
+| `npm run test:city` | `Test Files  77 passed (77)` · `Tests  300 passed \| 1 skipped (301)` · `Duration  1615.96s (tests 99%, import 1%)`. Exit 0. |
+| `npm run test:traffic:light` | `Test Files  2 passed (2)` · `Tests  5 passed \| 1 expected fail (6)` · `Duration  427.58s (tests 100%)`. Exit 0. |
+| `npm run test:e2e:light -- --output "$results/final-e2e-output"` with `CITYFLOWS_TEST_PORT=5393` | `66 passed (5.7m)`. Exit 0. |
+| `./node_modules/.bin/vitest.cmd run --project traffic tests/traffic/bundled-airport-load.test.ts` | `Test Files  1 passed (1)` · `Tests  4 passed (4)` · `Duration  109.29s (tests 100%)`. Exit 0. |
+| `node --experimental-strip-types --import ./bench/register.ts "$results/city-identity.mjs"` and comparison with main | Eight archive, compiled graph and diagnostics triplets match. Freiburg state 984432786 with 1,528 completed and Munich state 942848764 with 2,574 completed. Exit 0. |
+
+The first red run failed the two new crossing assertions, as intended. A later
+red regression reproduced release at 29.922 s and now passes. The grant test was
+moved to the lined-up pause once the initial diagnostic showed that the earlier
+ground forecast was still outside the window. An initial PowerShell launcher
+started no jobs because of its reserved parameter name. The corrected launcher
+ran all three Zurich jobs, but the first waiter misread a nullable exit code.
+The corrected waiter records process exits. Superseded preliminary peaks were
+stopped before the reviewed source was rerun in order. A scratch report formatter
+also needed to detect the UTF-16 focused log. No unexpected final gate failure
+remained. The known Munich T29 expected failure and the existing build warnings
+remain. The checkpoint-only full traffic, full Playwright and benchmark
+performance suites were not run.
