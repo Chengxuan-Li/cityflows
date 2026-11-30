@@ -421,7 +421,8 @@ assigned. "Owns" is the file surface the task may touch; two active tasks never 
 | [TASK-396](tasks/TASK-396.md) | sim | Parked Heathrow go-around and stand rules (TASK-366, 367, 369) re-measured on current main | `sim/aircraft.ts`, `flight-operations.ts` | 366, 367, 369, 393 | owner ladder, cities identical | parked 2026-11-29 (`88ae7a9d` on `task/396-heathrow-parked-remeasure`, Codex; `T366`/`T367`/`T369` off): only `T366=h` and `T366=s` pass the peaks (439/197/8 and 435/194/10 vs 435/194/10); both fail the days (2,301 and 2,283 vs 2,623 completed: release-hold stall seed 2, exit-swap gridlock seed 1) |
 | [TASK-397](tasks/TASK-397.md) | network | Mini-roundabouts: vehicles drive round the island, not across it | network, sim | 269, 395 | path test, screenshots, merge rule | merged 2026-11-29 (Claude): vehicles round the island; Freiburg 59.22 to 60.26 s, York/London City/Heathrow within 0.4 s, Munich identical, airside identical |
 | [TASK-398](tasks/TASK-398.md) | sim | Parked Heathrow rules kept on main, switched off (366 h s, 367 c, 369, 376 a, 380 p) | `sim/aircraft.ts`, `flight-operations.ts`, `ground-vehicles.ts` | 393, 396 | off identical to main, recorded peak seed 1 per switch | merged 2026-11-29 (Codex, `e654ad71`): `T366=h`/`s`, `T367=c`, `T369=1`, `T376=a`, `T380=p` off by default; Heathrow peaks 1 to 3 identical to main with them unset, each alone repeats its recorded peak seed 1 |
-| [TASK-399](tasks/TASK-399.md) | sim | Helicopters: duplicate pads, separation from each other, sequencing with runway traffic | `importers/osm/airport.ts`, `sim/aircraft.ts`, `flight-operations.ts` | 358, 398 | airport ladder, cities identical, helicopter overlaps 0 | Phase 1 merged 2026-11-30 (Codex, `575ad124`): scores equal, Zurich helicopters wait 37 to 49 s; Phase 2 count running |
+| [TASK-399](tasks/TASK-399.md) | sim | Helicopters: duplicate pads, separation from each other, sequencing with runway traffic | `importers/osm/airport.ts`, `sim/aircraft.ts`, `flight-operations.ts` | 358, 398 | airport ladder, cities identical, helicopter overlaps 0 | Phase 1 merged 2026-11-30 (Codex, `575ad124`): scores equal, Zurich helicopters wait 37 to 49 s; Phase 2 count on main, rule (`T399X=1`) running |
+| [TASK-403](tasks/TASK-403.md) | sim | Heathrow: what fills the gap between landings on 27L | `sim/aircraft.ts`, `flight-operations.ts`, `bench/airside-delay.ts` | 382, 383, 398 | attribution adds up; airport ladder, cities identical for a rule | running 2026-11-30 (Codex) |
 | [TASK-400](tasks/TASK-400.md) | render | Developer debug overlays and shading in 2D and 3D | render/, render3d/, ui/, opt-in sim snapshot | 339, 341 | unchanged default hashes and rendering, interactive Munich 3D, debug views spec | merged 2026-11-28 (`ba372061`, Claude; first written as TASK-362 on `task/362-debug-views`, renumbered as main took 362 and 373 to 383, then TASK-400 by owner choice): developer tools switch or `?debug`, 13 overlays and 6 shadings; defaults, hashes and light e2e unchanged; Munich 3D all overlays 16.7 to 55.7 ms city-wide, 17.6 ms at street zoom; stopped Codex run left on `wip/362-debug-views-codex` |
 | [TASK-401](tasks/TASK-401.md) | bench | Capacity check: flow through a lane, signal, merge, give way and roundabout entry against published values | `bench/capacity/`, `bench/capacity-check.ts` | - | no `src` change, hashes identical, table from one command | started 2026-11-29 (401a; 401b to 401d in parallel after it) |
 | [TASK-402](tasks/TASK-402.md) | bench | Geometry audit of all ten bundled cities, with the logged problems and close-ups | `bench/geometry-audit.ts`, `bench/geometry-shots.ts`, findings | - | today's five cities identical, no archive or pin change | started 2026-11-29 (402a and 402b in parallel) |
@@ -6555,6 +6556,17 @@ Full run 44016934900 (lead, manual, on da7179c after TASK-188 to 192): every job
 each merge (44095d5, 60f2cdc, be205a5, 263ab29, da7179c); the city job took 29.6 min.
 
 ## Owner decisions log
+
+- 2026-11-30 (owner): "Yes, build it. 12 hrs unsupervised development budget granted" (02:10 to about 14:10 EST).
+  TASK-399's crossing rule is built. Lead's reading of the rest: airside only, because roads and geometry are with
+  TASK-401 and TASK-402 in the direction of 2026-11-29 (PR 12) and wait for the owner; TASK-403 (Heathrow landing gaps)
+  starts in parallel. Gates and merge rules unchanged; anything that fails is parked switched off.
+
+- 2026-11-30 (lead): TASK-399 Phase 2 count on main (no behaviour change). Within 300 m horizontally and vertically of a
+  fixed-wing aircraft: Heathrow days 11 events in 18 helicopter movements, Zurich days 6 in 60. In every Heathrow event
+  the aircraft was on the ground beside the pad line. At Zurich three were aircraft still on the take-off roll and three
+  were departures on 16 rotating or climbing (closest 125 m). Proposed: a switched crossing-time gap at Zurich
+  (offline replay: 6 to 1 events, 6.1 s mean and 96 s worst added wait), nothing at Heathrow. Not built; owner asked.
 
 - 2026-11-30 (lead): TASK-399 Phase 1 merged (575ad124). Zurich has 11 pads, the second outline of the REGA pad gone.
   Helicopters wait for each other's low footprint and keep 61 m between paths. Scores at Heathrow (3 peaks, 3 days) and
