@@ -885,6 +885,9 @@ export function createAircraftFleet(graph: AirsideGraph, seed: number) {
   const independent = (r: number) => (areasByRunway[r]?.length ?? 0) === 0;
   const leadS = (r: number) => (independent(r) ? CLEAR_BEFORE_S : DECISION_S);
   const runwayClearS = new Float64Array(runwayOccupant.length);
+  const lastArrival: ({ thresholdS: number; wake: Wake } | undefined)[] = graph.runways.map(
+    () => undefined,
+  );
   const standOccupant = new Int32Array(graph.stands.length).fill(-1);
   const standBound = new Int32Array(graph.stands.length).fill(-1);
   const helipadOccupant = new Int32Array(graph.helipads.length).fill(-1);
@@ -4080,9 +4083,16 @@ export function createAircraftFleet(graph: AirsideGraph, seed: number) {
     return true;
   }
 
-  /** TASK-330: whether an arrival crossing the threshold at `thresholdS` keeps its spacing on
-   * final from the arrivals on approach to the same runway, at the follower's approach speed. */
+  /** Keep threshold spacing from arrivals on approach and the last one handed off to taxi,
+   * at the follower's approach speed (TASK-330, TASK-404). */
   function spacedOnFinal(craft: Craft, thresholdS: number) {
+    const last = lastArrival[craft.runway];
+    if (
+      last &&
+      thresholdS - last.thresholdS <
+        arrivalSpacingS(last.wake, wakeOf(craft.type), fixedWing(craft).approachSpeedMps)
+    )
+      return false;
     for (const other of crafts) {
       if (other === craft || other.air?.kind !== 'approach' || other.runway !== craft.runway)
         continue;
@@ -5894,18 +5904,18 @@ export function createAircraftFleet(graph: AirsideGraph, seed: number) {
         });
         counts.landed++;
       }
-    }
-    if (elapsed < air.profile.durationS) return;
-    // The air leg is over.
-    if (air.kind === 'approach') {
+      if (elapsed < air.profile.durationS) return;
       const next = craft.next.shift();
       if (next?.kind !== 'taxi') throw new Error('An arrival ends its roll-out without a taxi leg');
+      lastArrival[craft.runway] = { thresholdS, wake: wakeOf(craft.type) };
       craft.air = null;
       craft.arrivalBooking = null;
       for (const use of craft.runwayClaims) use.clearM -= air.path.lengthM - next.leg.startM;
       setLeg(craft, next.leg, timeS, pose.speedMps, true);
       return;
     }
+    if (elapsed < air.profile.durationS) return;
+    // The air leg is over.
     if (air.kind === 'helicopter' && craft.next[0]?.kind === 'rest') {
       if (pose.phase === 'vertical-descent') {
         events.push({ timeS, id: craft.id, kind: 'landed' });
