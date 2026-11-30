@@ -61,37 +61,36 @@ A row is valid only if:
 
 ## Published values
 
-A value gives a verdict only after its page has been read and its table or equation number noted. Reading the manuals
-(HCM 7, HBS 2015) is put off (owner, 2026-11-29: "skip this and remind me later"), so this run compares with the values
-below as **provisional**: measured flow, value and ratio, and the word provisional instead of a verdict. The lead
-reminds the owner when the table is delivered. Provisional ratios may not be used to choose a fix. A case with no value below is reported as
-measured only.
+A value gives a verdict only after its page has been read. On 2026-11-29 the owner allowed downloads from `fhwa.dot.gov`
+and asked to be told what is behind an access barrier and can be fetched through Cornell; that replaces the earlier
+"skip this". Rows marked **read** were read in the document; the others stay **provisional** (measured flow, value and
+ratio, no verdict, not usable to choose a fix). The values read are US, and follow HCM 1994 or 2000 and the FHWA guides,
+not the current HCM 7; a later edition may move them.
 
-| Case | Published value | Source to confirm | State on 2026-11-29 |
+| Case | Published value | Source | State |
 |---|---|---|---|
-| S1 | 1,900 pc/h/lane; 1,750 under 250,000 people | HCM 7 Ch. 19; [McTrans](https://mctrans.ce.ufl.edu/calibrating-driver-behavior-at-signalized-intersections/) | seen in a search result, page not read |
-| S1 | 1,655 pc/h/lane, Louisiana field mean | [LTRC FR 715](https://ltrc.lsu.edu/pdf/2025/FR_715.pdf) | seen in a search result, page not read |
-| S1 | 2,080 pcu/h, non-nearside lane 3.2 m | Kimber et al., TRRL RR67; [SWOV](https://swov.nl/en/publicatie/prediction-saturation-flows-single-road-junctions-controlled-traffic-signals) | seen in a search result, page not read |
-| S1 | 2,000 cars/h | HBS 2015; [TRID](https://trid.trb.org/View/2573179) | seen in a search result, page not read |
-| S2 | not yet collected | HCM 7 Ch. 19 turn factors; RR67 turning formula | to find |
-| S3 | gap acceptance with the opposing flow | HCM 7 Ch. 31 (permitted left) | to find |
-| L100 | min(2,200 + 10 (FFS − 50), 2,400) pc/h/lane, FFS in mi/h, 55 to 75 | HCM Ch. 12 | seen in a search result, page not read |
-| L50 | 1,700 pc/h per direction, two-lane highway (rural, so only a bound) | HCM 2000 | seen in a search result, page not read |
-| L30, M3 | not yet collected | street capacity sources | to find; reported without a verdict otherwise |
-| M1, M2 | merge capacity is that of the downstream segment; ramp 2,200 pc/h above 50 mi/h | HCM Ch. 14 | seen in a search result, page not read |
-| G1 to G4, stop | potential capacity; critical headway 6.2 / 7.1 / 6.5 s and follow-up 3.3 / 3.5 / 4.0 s for right, left and crossing | HCM Ch. 20; FHWA HPMS Appendix N | seen in a search result, page not read |
-| G4 | critical headway and follow-up for the major left turn | HCM Ch. 20 | not found |
-| G1 to G4, give way | critical and follow-up gaps for give-way | HBS 2015 | not found |
-| R1 | 1,130 e^(−0.001 v) entering vehicles an hour at circulating flow v | HCM 2010, as quoted in TASK-389 | quoted in the repo, manual not read |
-| R2 | not yet collected | HCM Ch. 22; HBS 2015 | to find |
+| S1 | 1,900 pc/h/lane base saturation flow; 1,500 to 2,000 commonly observed; 1,800 as a working figure; start-up loss about 2 s | FHWA HPMS Field Manual 2002 [Appendix N](https://www.fhwa.dot.gov/ohim/hpmsmanl/pdf/appn.pdf) (HCM 2000); FHWA [Signal Timing Manual](https://ops.fhwa.dot.gov/publications/fhwahop08024/fhwa_hop_08_024.pdf) 2008, 3.3.2 | read |
+| S1 | 2,000 (HBS 2015); 2,080 (RR67, non-nearside lane); 1,655 (Louisiana); 1,750 under 250,000 people (HCM) | [TRID](https://trid.trb.org/View/2573179), [SWOV](https://swov.nl/en/publicatie/prediction-saturation-flows-single-road-junctions-controlled-traffic-signals), [LTRC](https://ltrc.lsu.edu/pdf/2025/FR_715.pdf) | provisional |
+| S2 | 0.95 of S1: 1,805 pc/h | HPMS Appendix N, Table 10 case 1 | read |
+| S3 | 1,900 x (1,400 - v) / ((1,400 - v) + 235 + 0.435 v) for opposing v up to 1,220 | HPMS Appendix N, eq. 25 (HCM 1994) with all cars turning; the manual uses it at 10% turning, so this extends it | read, approximate |
+| L100 | 1,700 + 10 FFS, FFS in mi/h up to 70: 2,321 pc/h/lane at 62.1 mi/h | HPMS Appendix N, eq. 2 (HCM 2000 Exhibit 23-3) | read |
+| L50 | none for a 50 km/h street; 3,200 pc/h two-way rural two-lane highway and 1,000 + 20 FFS (multilane, FFS 45 to 60 mi/h) are bounds only | HPMS Appendix N | read, no verdict |
+| L30, M3 | none found | | no verdict |
+| M1, M2 | 1,800 (FHWA simulation study, per lane) to 2,321 (the basic lane); the flow drop after breakdown is about 3% to 5% at two sites | [FHWA-HRT-20-008](https://www.fhwa.dot.gov/publications/research/operations/20008/20008.pdf) p. 130, 131; [Traffic Flow Theory](https://www.fhwa.dot.gov/publications/research/operations/tft/chap2.pdf) ch. 2 | read; the low end is a simulation, so a low verdict also needs the basic-lane ratio |
+| G1s, G2s, G3s | potential capacity with critical gap 6.2 / 7.1 / 6.5 s and follow-up 3.3 / 3.5 / 4.0 s for right, left and crossing: v e^(-v tc/3600) / (1 - e^(-v tf/3600)) | HPMS Appendix N, eq. 30, Table 11 (HCM 2000 eq. 17-3) | read |
+| G1 to G3, give way | none read; the stop-sign values are shown beside them | HBS 2015 | gated |
+| G4 | critical headway 4.1 s, follow-up 2.2 s | HCM 2000 Ch. 17, quoted in search results | provisional, gated |
+| R1 | 1,212 - 0.5447 v entering at circulating flow v (British regression), limited by 1,800 downstream; 1,130 e^(-0.001 v) (HCM 2010, quoted in TASK-389) | [FHWA-RD-00-067](https://www.fhwa.dot.gov/publications/research/safety/00067/00067.pdf) Appendix A.1.3, p. 87 | read; the second provisional |
+| R2 | at most 1,218 - 0.74 v (German urban compact) | FHWA-RD-00-067 p. 87 and A-10 | read as an upper bound, no low verdict |
 
-On 2026-11-29 direct reads failed for the FHWA, SWOV-linked RR67 scan, TRID and HCM course pages (server errors, 404s,
-a scanned PDF, and the app's site permissions for fhwa.dot.gov), so these figures come from search summaries.
+Behind a barrier (no direct read): HCM 7th edition, chapters 12, 14, 19, 20, 22 and 31; HBS 2015, the chapters on
+junctions with and without signals and on roundabouts; TRL SR582 and RR67; TRB Circular E-C018 p. 397, TRR 1457-013,
+TRR 1320-012, TRR 2395-15.
 
 ## Verdict rule (approved 2026-11-29, before any measurement)
 
 For each case the sources give a range, lowest to highest. Measured flow under 90% of the lowest is **low**, over 110%
-of the highest is **high**, otherwise **in range**. Cases with no read source get no verdict. The report then says
+of the highest is **high**, otherwise **in range**. Cases with no read source, or marked no verdict, get none. The report then says
 which way the table points:
 - mostly low: the driving and junction rules, named by case and by refusal reason;
 - mostly in range: demand, and changing the driving rules would make the simulation worse;

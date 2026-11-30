@@ -6556,8 +6556,8 @@ each merge (44095d5, 60f2cdc, be205a5, 263ab29, da7179c); the city job took 29.6
 
 ## Owner decisions log
 
-- 2026-11-29 (owner): the capacity check (TASK-401, roundabouts added, published sources to be read later: remind the
-  owner) and the geometry audit of every bundled city (TASK-402, airside out, known problems taken from the log) are
+- 2026-11-29 (owner): the capacity check (TASK-401, roundabouts added, published sources: FHWA read, gated ones
+  listed for the owner) and the geometry audit of every bundled city (TASK-402, airside out, known problems taken from the log) are
   approved, planned to run in parallel. The direction commit goes to main.
 
 - 2026-11-29 (owner): new direction and stage order, `docs/decisions/2026-11-29-direction.md`: agents are
