@@ -77,6 +77,62 @@ const imported = (input = xml) => {
   return result;
 };
 
+test('TASK-399 merges overlapping helipad outlines and retains the largest pad and its centre', () => {
+  const padNodes = [...nodes];
+  const padWays = [...ways];
+  for (const [id, x, y, width, height] of [
+    [200, 0.004, 51.499, 0.0002, 0.0002],
+    [210, 0.0041, 51.49895, 0.00005, 0.0001],
+    [220, 0.0042, 51.499, 0.0002, 0.0002], // Shares an edge, not an area.
+  ] as const) {
+    const ring = [id, id + 1, id + 2, id + 3];
+    padNodes.push(
+      [ring[0]!, x, y],
+      [ring[1]!, x + width, y],
+      [ring[2]!, x + width, y + height],
+      [ring[3]!, x, y + height],
+    );
+    padWays.push([id, [...ring, id], { aeroway: 'helipad' }]);
+  }
+  const { helipads, surfaces } = imported(osm(padNodes, padWays)).city.airport!;
+  expect(Object.values(helipads).map(({ osmId }) => osmId)).toEqual([200, 220]);
+  const large = surfaces.find(({ osmId }) => osmId === 200)!.rings[0]!;
+  const pad = Object.values(helipads)[0]!;
+  expect(pad.ring).toEqual(large);
+  expect(pad.pos.x).toBeCloseTo((large[0]!.x + large[2]!.x) / 2);
+  expect(pad.pos.y).toBeCloseTo((large[0]!.y + large[2]!.y) / 2);
+  expect(surfaces.filter(({ kind }) => kind === 'helipad')).toHaveLength(3);
+});
+
+test('TASK-399 a helipad in a multipolygon hole does not overlap its paving', () => {
+  const padNodes = [...nodes];
+  const padWays = [...ways];
+  for (const [id, x, y, size] of [
+    [200, 0.004, 51.499, 0.0004],
+    [210, 0.0041, 51.4991, 0.0002],
+    [220, 0.00415, 51.49915, 0.0001],
+  ] as const) {
+    padNodes.push(
+      [id, x, y],
+      [id + 1, x + size, y],
+      [id + 2, x + size, y + size],
+      [id + 3, x, y + size],
+    );
+    padWays.push([id, [id, id + 1, id + 2, id + 3, id], id === 220 ? { aeroway: 'helipad' } : {}]);
+  }
+  const relation =
+    '<relation id="230"><member type="way" ref="200" role="outer"/>' +
+    '<member type="way" ref="210" role="inner"/><tag k="type" v="multipolygon"/>' +
+    '<tag k="aeroway" v="helipad"/></relation>';
+  const { helipads } = imported(osm(padNodes, padWays).replace('</osm>', `${relation}</osm>`)).city
+    .airport!;
+  expect(
+    Object.values(helipads)
+      .map(({ osmId }) => osmId)
+      .sort(),
+  ).toEqual([220, 230]);
+});
+
 /** Nodes reachable from `start` over the airside graph. */
 function reachable(airport: Airport, start: string) {
   const seen = new Set([start]);

@@ -39,9 +39,10 @@ test('the panel lists every bundled real place not held out of it, and each has 
 // TASK-388: rebuild for the turn-arrow classification at shallow forks.
 // TASK-391: rebuild inferred building demand. Boston keeps its pinned airside.
 // TASK-392: Zurich's inferred building entrances stay off motorways and motorway links.
+// TASK-399: Zurich keeps one of the two overlapping REGA helipad outlines.
 test.for([
   ['london-city-airport', '43b56dd4574f91b041035bc1ec11288eb1fd4199aaa846a95fbd4757d3c2a333'],
-  ['zurich-airport', '81c51e4d74f88c3a4a49aafee5211bec4bc24cad5aa0169b251bac96d0d286be'],
+  ['zurich-airport', 'c1fe48190fb1ba7b5625604b8c6d5274d15ef22e736a3211855d22c770d2511f'],
   ['boston-logan', '51c5f3698a1b5456efcc26b272afbb2dc08de2b11790d511cf7ca4be69f6d6f0'],
   ['heathrow', '5d110c9e63dfa0a49db2897bb40f4f3a1b89cbb7eda770b9cedddf698384a6d4'],
 ] as const)('%s retains the reference archive bytes', ([id, sha256]) => {

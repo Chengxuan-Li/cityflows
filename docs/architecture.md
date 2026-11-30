@@ -2149,6 +2149,18 @@ carry no persons and generate no road trips.
   hover-taxi, and on a landing hovers at the point where it would come below 20 m, while a
   fixed-wing body stands in its footprint or one moving there cannot stop short of it (those
   that can are ordered to wait for it; those already waiting for it do not hold it).
+  TASK-399 also keeps unrelated helicopters out of that low footprint. A parked helicopter
+  obstructs only with its body, not its next requested path. If its usual departure sweep
+  would touch another parked helicopter, it climbs straight to 20 m before turning or moving
+  forward, provided the vertical footprint is clear. Hover-taxi requests through occupied low
+  footprints are refused, not left waiting on each other. An arrival waits off-map if its low final is
+  obstructed by a parked helicopter, so it cannot reserve the way the blocker needs to depart.
+  A helicopter commits only if its path stays at least 61 m from the remaining plan-view path
+  of any helicopter already flying (including one that is hovering at its hold point). The
+  61 m rounds up the 200 ft between simultaneous operation points in
+  [FAA JO 7110.65 §3-11-5](https://www.faa.gov/air_traffic/publications/atpubs/atc_html/chap3_section_11.html).
+  Applying it to the entire remaining path and using 20 m as the boundary of the low sweep
+  are simulator assumptions, not local minima for the modeled airports.
 - **Operations API** (TASK-299): `spawnParked`, `requestArrival({ typeId, runwayEnd, stand })`,
   `requestDeparture(id, end)`, `requestTow`, the helicopter requests, `drainEvents()` (landed,
   parked, off-block, departed, towed, go-around), `parked()`, `standFree`, `standAdmits`, `metrics()`.
@@ -4918,6 +4930,9 @@ editor re-runs, TASK-305):
 - **Aids, windsocks, helipads, turn pads.** `aeroway=navigationaid` nodes keep their
   `navigationaid` kind and `direction` (as `facing`), and take the runway end whose threshold is
   nearest within 1.5 km. `aeroway=helipad` nodes, closed outlines and multipolygons are helipads.
+  TASK-399 keeps only the largest outline and its centre as the pad in each connected group of
+  overlapping outlines. Edge contact and multipolygon holes do not count as overlap. The paving
+  and all allocated IDs outside the deduplicated pad list are unchanged.
 - **Road crossings.** A road crosses an airside edge where its OSM way shares a node with a
   runway, taxiway or taxilane edge (the directed roads of that way passing within 5 m of it), or
   where its centreline crosses the edge's line on the same layer, at least 5 m from a crossing

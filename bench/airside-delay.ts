@@ -1,6 +1,7 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { performance } from 'node:perf_hooks';
 import { nearestOnPolyline } from '../src/geo/polyline';
+import { aircraftTypes } from '../src/schema/aircraft';
 import { compile } from '../src/network';
 import { compileAirside } from '../src/network/airside';
 import { openProject } from '../src/project/open';
@@ -8,7 +9,7 @@ import { airportSchedules, largeAirportSchedule } from '../src/demand/flight-sch
 import { createAircraftFleet, type AircraftPoseSnapshot } from '../src/sim/aircraft';
 import { createFlightOperations } from '../src/sim/flight-operations';
 import { createGroundVehicles } from '../src/sim/ground-vehicles';
-import { overlaps, runwayConflictCheck } from '../tests/sim/aircraft-checks';
+import { helicopterOverlaps, overlaps, runwayConflictCheck } from '../tests/sim/aircraft-checks';
 import { groundOverlaps } from '../tests/sim/ground-vehicle-checks';
 
 // TASK-317 / TASK-312: the airside alone (no roads, no rendering), sampled every simulated
@@ -56,6 +57,9 @@ const graph =
 if (daily !== undefined)
   (airportSchedules[graph.icao ?? ''] ?? largeAirportSchedule).dailyMovements = Number(daily);
 const fleet = createAircraftFleet(graph, seed);
+const helicopterTypes = new Set(
+  aircraftTypes.filter((t) => t.class === 'helicopter').map((t) => t.id),
+);
 const startS = fromH * 3600;
 const windowEndS = toH * 3600;
 const endS = Math.min(86_400, windowEndS + drainH * 3600);
@@ -86,6 +90,7 @@ interface Track {
   wheelsOffS?: number;
   departedS?: number;
   goArounds: number;
+  heliHoverS?: number;
   /** TASK-353: parked at the run's start, and its tows (request, end). */
   carriedIn?: boolean;
   tows?: { requestS: number; towedS?: number }[];
@@ -136,6 +141,12 @@ fleet.requestTow = (...args) => {
 const requestDeparture = fleet.requestDeparture;
 fleet.requestDeparture = (...args) => {
   const result = requestDeparture(...args);
+  if (result.ok) track(result.id).departureRequestS = timeS;
+  return result;
+};
+const requestHelicopterDeparture = fleet.requestHelicopterDeparture;
+fleet.requestHelicopterDeparture = (...args) => {
+  const result = requestHelicopterDeparture(...args);
   if (result.ok) track(result.id).departureRequestS = timeS;
   return result;
 };
@@ -223,6 +234,9 @@ const checkRunwayConflicts = runwayConflictCheck(graph, { exempt: false });
 const checkRunwayConflictsReal = runwayConflictCheck(graph);
 let overlapCount = 0;
 const overlapSamples: { timeS: number; pairs: ReturnType<typeof overlaps> }[] = [];
+let helicopterOverlapCount = 0;
+const helicopterOverlapSamples: { timeS: number; pairs: ReturnType<typeof helicopterOverlaps> }[] =
+  [];
 let runwayConflicts = 0;
 let runwayConflictsReal = 0;
 let peakStuck = 0;
@@ -267,6 +281,8 @@ for (let step = startS * 10; step < endS * 10; step++) {
       rollStarts.push({ timeS, end: pose.runwayEnd ?? '?' });
     }
     const row = track(pose.id);
+    if (pose.state === 'helicopter-approach' && pose.speedMps === 0)
+      row.heliHoverS = (row.heliHoverS ?? 0) + 1;
     if (row.arrivalRequestS !== undefined && row.parkedS === undefined) sample(row.arrival, pose);
     if (row.offBlockS !== undefined && row.departedS === undefined) {
       if (pose.airborne && pose.state !== 'hover-taxi') row.wheelsOffS ??= timeS;
@@ -333,6 +349,11 @@ for (let step = startS * 10; step < endS * 10; step++) {
       );
     }
     overlapCount += found.length;
+    if (graph.helipads.length) {
+      const pairs = helicopterOverlaps(poses);
+      helicopterOverlapCount += pairs.length;
+      if (pairs.length) helicopterOverlapSamples.push({ timeS, pairs });
+    }
     runwayConflicts += checkRunwayConflicts(poses);
     // TASK-363: which aircraft are in a real runway conflict, and when (the log).
     const real = checkRunwayConflictsReal(poses);
@@ -413,6 +434,7 @@ const arrivals = board.arrivals.filter(inWindow).map((movement) => {
     ...movement,
     ...(row?.arrival ?? newTiming()),
     standWaitS: Math.max(0, waitEndS - Math.max(startS, dispatchS)),
+    ...(helicopterTypes.has(movement.typeId) && { hoverWaitS: row?.heliHoverS ?? 0 }),
     goArounds: row?.goArounds ?? 0,
     taxiS:
       row?.parkedS !== undefined && row.touchdownS !== undefined
@@ -445,6 +467,17 @@ function stages<T extends Record<string, unknown>>(rows: T[], keys: (keyof T)[])
 }
 const done = (state: string) => state === 'arrived' || state === 'departed';
 const delays = [...arrivals, ...departures].filter((m) => done(m.state)).map((m) => m.delayS!);
+const helicopterWaits = [
+  ...arrivals
+    .filter((m) => done(m.state) && helicopterTypes.has(m.typeId))
+    .map((m) => m.standWaitS + m.sequencingS + m.hoverWaitS!),
+  ...departures
+    .filter((m) => done(m.state) && helicopterTypes.has(m.typeId))
+    .map((m) => {
+      const row = byRegistration.get(m.registration!)!;
+      return row.offBlockS! - row.departureRequestS!;
+    }),
+];
 const moving = (rows: (Timing & { taxiS: number | null })[]) => {
   const finished = rows.filter((r) => r.taxiS !== null);
   return {
@@ -475,6 +508,18 @@ const summary = {
   endStuck5: stuck5,
   endQueued: fleet.metrics().queuedArrivals,
   gridlockH: gridlockS === null ? null : round(gridlockS / 3600),
+  ...(graph.helipads.length && {
+    helicopters: {
+      completed: helicopterWaits.length,
+      meanWaitS: round(mean(helicopterWaits)),
+      worstWaitS: round(Math.max(0, ...helicopterWaits)),
+      ...(checks && {
+        overlapCount: helicopterOverlapCount,
+        overlapSamples: helicopterOverlapSamples,
+        samplePeriodS: 1,
+      }),
+    },
+  }),
   ...(checks && {
     overlapCount,
     overlapSamples,

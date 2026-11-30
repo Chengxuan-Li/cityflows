@@ -304,4 +304,26 @@ describe('flight operations on the synthetic airport', () => {
     expect(board.departures[0]).toMatchObject({ stand: 'H1', state: 'departed' });
     expect(operations.metrics().completed).toBe(2);
   });
+
+  test('TASK-399 helicopter carry-ins try later pads if a free pad is physically blocked', () => {
+    const { city } = airportFixture();
+    city.airport!.helipads = Object.fromEntries(
+      [100, 110, 200].map((x, i) => {
+        const id = `hl:${i + 1}`;
+        return [id, { id, ref: `H${i + 1}`, pos: { x, y: 500 } }];
+      }),
+    );
+    const result = compile(city);
+    if (!result.ok || !result.compiled.airside) throw new Error('Synthetic airport must compile');
+    const fleet = createAircraftFleet(result.compiled.airside, 1);
+    const operations = createFlightOperations(
+      fleet,
+      1,
+      1000,
+      [1, 2].map((i) =>
+        turn({ id: `flight:${i}`, typeId: 'EC45', standKind: 'helipad', standCode: null }),
+      ),
+    );
+    expect(operations.board(1000).departures.map(({ stand }) => stand)).toEqual(['H1', 'H3']);
+  });
 });
