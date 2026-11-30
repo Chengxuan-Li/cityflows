@@ -2,6 +2,7 @@ import { headingAtDistance, pointAtDistance } from '../geo/polyline';
 import type { CConnector, CompiledCity } from '../network';
 import {
   createRouteProvider,
+  freeFlowLinkCosts,
   movementPenaltyS,
   reachableLanes,
   roadAccessFilter,
@@ -12,6 +13,7 @@ import {
   type RouteResult,
 } from '../routing';
 import { vehicleClasses, vehiclePurposes, type SimParams, type TripRequest } from '../schema';
+import { createBuses, withBuses, type BusRecord, type BusRun } from './bus';
 import { createConnectors } from './connectors';
 import { stateHash } from './hash';
 import { idmAcceleration } from './idm';
@@ -90,6 +92,8 @@ type LoadInput = Parameters<TrafficEngine['load']>[0] & {
    * kept lane plan, the lot stop looked up only on the way to the destination's lane) and check
    * each against the full computation, so a run with it gives the same results. */
   debugSkips?: boolean;
+  /** TASK-424: bus runs, a prototype on synthetic streets; absent in the app. */
+  buses?: BusRun[];
   /** Optional fleet driver for scripted scenarios. */
   airsideOperations?: (fleet: AircraftFleet) => {
     step(timeS: number): void;
@@ -124,6 +128,7 @@ function createRun({
   debugParkingClaims = false,
   debugLaneOrder = false,
   debugSkips = false,
+  buses: busRuns = [],
   airsideOperations = (fleet) => createFlightOperations(fleet, scenario.seed, scenario.startS),
 }: LoadInput) {
   const params: SimParams = {
@@ -154,6 +159,9 @@ function createRun({
   const profiles = createVehicleProfiles(params);
   const maxVehicleLength = Math.max(...profiles.map((p) => p.lengthM));
   const profile = (id: number) => profiles[vehicles.vclass[id]!]!;
+  // TASK-424: the last vehicles are the buses. Each keeps its line's way, on free-flow costs.
+  const firstBus = trips.length - busRuns.length;
+  const busCosts = busRuns.length ? freeFlowLinkCosts(compiled) : null;
   for (const [id, trip] of trips.entries()) {
     vehicles.vclass[id] = vehicleClasses.indexOf(trip.vehicleClass ?? 'car');
     vehicles.purpose[id] = vehiclePurposes.indexOf(
@@ -345,13 +353,45 @@ function createRun({
   const limit = new Float64Array(trips.length);
   const respawning: number[] = [];
   let orderCount = 0;
+  // TASK-424: null without bus runs, and then no hook below does anything.
+  const buses = busCosts
+    ? createBuses(compiled, busRuns, firstBus, vehicles, params, {
+        route(id, lane, positionM) {
+          const result = routeFrom(id, lane, positionM);
+          if (!result.ok) return false;
+          vehicles.route[id] = result.route;
+          vehicles.routeStep[id] = 0;
+          return true;
+        },
+        setOff(id, lane, positionM) {
+          vehicles.attemptedFallbacks[id] = undefined;
+          unresolvedHeads[id] = undefined;
+          visited[id] = undefined;
+          routeReasons[id] = 'initial';
+          vehicles.freeFlow[id] = vehicles.freeFlow[id]! + freeFlow(id, { lane, positionM });
+          planLane(id, lane, positionM);
+        },
+        leaveLane: clearLane,
+        joinLane(id, { lane, positionM }) {
+          vehicles.insert(id, lane, positionM);
+          zipAtMouth(id, lane, positionM);
+          roadEnteredS[id] = time();
+          roadEnteredM[id] = positionM;
+        },
+        gap: (id, at) => hasSpawnGap(at, id),
+        hold(id) {
+          laneChanges.holding[id] = 1;
+        },
+        transition: accounting.transition,
+        detoured: (id) => routeReasons[id] === 'missed_turn',
+      })
+    : null;
 
   function routeFrom(id: number, lane: number, positionM: number) {
-    return provider.route(
-      compiled,
-      costs,
-      vehicleRouteRequest(vehicles, params, id, lane, positionM),
-    );
+    const request = vehicleRouteRequest(vehicles, params, id, lane, positionM);
+    if (busCosts && id >= firstBus)
+      return provider.route(compiled, busCosts, { ...request, noise: 0 });
+    return provider.route(compiled, costs, request);
   }
 
   /** TASK-193: the route of a car that missed its turn or took a head detour, from `lane`. The
@@ -591,7 +631,7 @@ function createRun({
     }
   }
 
-  function freeFlow(id: number, origin: CConnector) {
+  function freeFlow(id: number, origin: Pick<CConnector, 'lane' | 'positionM'>) {
     const destination = compiled.connectors[vehicles.destination[id]!]!;
     let position = origin.positionM;
     let travel = 0;
@@ -664,7 +704,7 @@ function createRun({
     }
     if (!laneClear(lane, positionM, lengthM, maxSpacing, gap, mouth)) return false;
     const source = compiled.lanes[lane]!;
-    if (parking.leavingSpace(vehicle)) {
+    if (parking.leavingSpace(vehicle) || buses?.inBay(vehicle)) {
       if (!parking.departureRoom(vehicle)) return false;
       for (let id = vehicles.last(lane); id !== -1; id = vehicles.previous[id]!) {
         if (vehicles.position[id]! >= positionM) break;
@@ -766,7 +806,7 @@ function createRun({
     } else {
       vehicles.freeFlow[id] = freeFlow(id, connector);
       vehicles.departed[id] = timeS;
-      rerouter.start(id, timeS);
+      if (id < firstBus) rerouter.start(id, timeS);
     }
     roadEnteredS[id] = timeS;
     roadEnteredM[id] = positionM;
@@ -865,6 +905,7 @@ function createRun({
         const movement =
           vehicles.movement[id] === -1 ? undefined : compiled.movements[vehicles.movement[id]!];
         if (laneChanges.holding[id] && intersections.grants[id] !== -1) intersections.release(id);
+        const busStop = buses ? buses.stopAhead(id, lane, path, movement) : Infinity;
         const granted =
           intersections.grants[id] !== -1 ||
           (movement !== undefined && intersections.continuations[movement.idx]);
@@ -912,6 +953,7 @@ function createRun({
           stopAt = lane.stopM;
         }
         if (path) stopAt = intersections.zoneStop(path, position) + idm.minGapM;
+        if (busStop < stopAt) stopAt = busStop;
         // A driver turning into this same mouth leaves the committed departure its
         // insertion gap. Ordinary through traffic keeps its normal priority. TASK-211: the stop
         // is on the destination's lane, so it binds only there or on the way onto it; the query
@@ -1265,6 +1307,7 @@ function createRun({
   function reachDestination(id: number, connector: CConnector, timeS: number) {
     vehicles.position[id] = connector.positionM;
     vehicles.speed[id] = 0;
+    if (buses?.atStop(id, timeS)) return;
     if (
       connector.parking !== undefined &&
       (parking.full(connector.idx, id) || !parking.admits(id, connector.idx))
@@ -1321,6 +1364,15 @@ function createRun({
       if (vehicles.state[id] !== QUEUED_DESTINATION) accounting.transition(id, QUEUED_DESTINATION);
       else vehicles.waiting[id] = vehicles.waiting[id]! + dtS;
     }
+  }
+
+  function clearLane(id: number) {
+    if (vehicles.lane[id] === OFF_LANE) return;
+    leaveRoad(id, time(), vehicles.position[id]!);
+    vehicles.remove(id);
+    intersections.release(id);
+    laneChanges.leaveLane(id);
+    vehicles.lane[id] = OFF_LANE;
   }
 
   function enterLane(id: number, lane: number, position: number, timeS: number) {
@@ -1541,7 +1593,7 @@ function createRun({
       if (field >= 0 && vehicles.jamS[id] === 0 && intersections.red(vehicles.movement[id]!))
         continue;
       vehicles.jamS[id] = vehicles.jamS[id]! + dtS;
-      if (vehicles.jamS[id]! >= respawnS - 1e-9) respawning.push(id);
+      if (vehicles.jamS[id]! >= respawnS - 1e-9 && !buses?.spare(id)) respawning.push(id);
     }
     respawning.sort((a, b) => a - b);
     for (const id of respawning) {
@@ -1752,7 +1804,7 @@ function createRun({
       const state = vehicles.state[id]!;
       if (state !== DRIVING && state !== QUEUED_DESTINATION && state !== IN_LOT) continue;
       const field = vehicles.lane[id]!;
-      const motion = parking.motion(id);
+      const motion = parking.motion(id) ?? buses?.pose(id);
       const segment = motion
         ? null
         : field < 0
@@ -1767,7 +1819,9 @@ function createRun({
       snapshot.heading[i] =
         motion?.pose.heading ?? headingAtDistance(segment!.polyline, segment!.cumulative, position);
       snapshot.speed[i] = motion?.speed ?? vehicles.speed[id]!;
-      snapshot.lateralM[i] = motion ? 0 : laneChanges.lateralM(id, tick);
+      snapshot.lateralM[i] = motion
+        ? 0
+        : laneChanges.lateralM(id, tick) + (buses?.lateralM(id, time()) ?? 0);
       snapshot.poseLane![i] = motion?.lane ?? -1;
       snapshot.lane[i] = field;
       snapshot.state[i] = state;
@@ -1838,6 +1892,7 @@ function createRun({
   }
 
   function patch(next: CompiledCity): PatchResult {
+    if (buses) throw new Error('A city with bus runs cannot be edited live (TASK-424)');
     if (
       next.places.length !== compiled.places.length ||
       compiled.places.some((place) => !next.index.place.has(place.id))
@@ -2118,8 +2173,9 @@ function createRun({
     },
     signalTiming: () => signalControl.timing(),
     inspectPerson: (id: string) => persons.inspect(id),
-    stateHash: () =>
-      stateHash(
+    buses: () => buses?.records() ?? [],
+    stateHash() {
+      const hash = stateHash(
         time(),
         vehicles,
         accounting.trips,
@@ -2127,7 +2183,9 @@ function createRun({
         walkers ?? undefined,
         persons,
         fleet ?? undefined,
-      ),
+      );
+      return buses ? buses.hash(hash) : hash;
+    },
     step(n: number) {
       for (let i = 0; i < n; i++) {
         const timeS = time();
@@ -2154,16 +2212,9 @@ function createRun({
         detourHeads();
         tick++;
         commit(time());
+        buses?.step(time());
         parking.advance(time(), {
-          clearLane(id) {
-            if (vehicles.lane[id] !== OFF_LANE) {
-              leaveRoad(id, time(), vehicles.position[id]!);
-              vehicles.remove(id);
-              intersections.release(id);
-              laneChanges.leaveLane(id);
-              vehicles.lane[id] = OFF_LANE;
-            }
-          },
+          clearLane,
           occupy(id, lane, positionM, speed) {
             if (vehicles.lane[id] !== OFF_LANE && vehicles.lane[id] !== lane) {
               vehicles.remove(id);
@@ -2247,7 +2298,8 @@ export function createEngine() {
   }
   return {
     load(input: LoadInput) {
-      run = createRun(input);
+      const { bus } = { ...DEFAULT_SIM_PARAMS, ...input.params }.vehicleClasses;
+      run = createRun(input.buses?.length ? withBuses(input, bus.lengthM) : input);
     },
     patch: (compiled) => loaded().patch(compiled),
     get timeS() {
@@ -2265,7 +2317,9 @@ export function createEngine() {
     inspectPerson: (id) => loaded().inspectPerson(id),
     signalTiming: () => loaded().signalTiming(),
     stateHash: () => loaded().stateHash(),
+    buses: () => loaded().buses(),
   } satisfies TrafficEngine & {
+    buses(): BusRecord[];
     flightBoard(): FlightBoard | null;
     setAirportWind(wind: AirportWind): void;
   };
