@@ -140,6 +140,34 @@ from its lane, as long as its rear is where the two paths are under a widest veh
 It moves more than the ring: one pin in `tests/sim` (T67, three simulation hashes) and surely the cities, as every fork
 is affected. A car blocked past a fork now holds the other branch too (n:775 in Munich below), which can cost a jammed place. It needs its own gate.
 
+### The variant: only where the two bodies would meet
+
+The fix above failed its gate on `main` (Munich delay +5.0 to +5.3% in three of four settings, respawns up in all four); it was reverted. The variant follows a tail only while it stands or
+drives slower, and only from the point on the car's own path where its own body (its width plus 0.1 m a side) would meet the
+tail's. A car already beside the tail goes on. `tests/sim/diverge-tail.test.ts` (own-path bodies): two cases fail on `main`, the two where
+the tail is clear fail on the first fix, all pass on the variant. T67's three hashes move.
+
+| | Candidate | First fix | Variant |
+|---|---|---|---|
+| R3 total, least arm | 2,131, 507 | 2,033, 428 | 2,111, 511 |
+| R3 overlaps (1 s samples, five seeds) | 2 | 0 | 0 |
+| R1@200 to 1,000 | 1,111, 840, 598, 579, 580 | 1,110, 838, 596, 579, 578 | 1,112, 840, 596, 579, 580 |
+| G4, J1 | | same rows | same rows |
+| J2 | 632, 56 | 635, 54 | 635, 54 |
+
+Munich 0.15 actuated, choice on, seeds 1, 4, 7, 8 and 12 (chosen because `main` and the candidate differ there, so not a sample):
+
+| | Delay | Respawns | Of them at n:775 |
+|---|---|---|---|
+| `main` | 88.2 s | 7 | 7 |
+| `main` and the first fix | 94.0 s | 20 | not located |
+| `main` and the variant | 89.7 s | 12 | 12 |
+| candidate C | 88.7 s | 13 | 10 |
+| C and the variant | 88.8 s | 14 | 13 |
+
+It costs about a quarter of the first fix's delay, and its extra respawns are all at n:775, where a car queued for a lot stands across the crossing:
+cars that drove through its body now wait for it.
+
 ## The six more respawns in Munich (actuated, choice on)
 
 Counts from `gates-1130`, located by rerunning seeds 1, 4, 7, 8 and 12, the only ones that differ:
