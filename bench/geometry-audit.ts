@@ -27,7 +27,9 @@ import { areaD } from 'clipper2-ts';
 import { crossingArms } from '../src/network/crossings';
 import { groupSurface, nodeSurface, roadStrip } from '../src/render/layers/nodes';
 import { drawRoad } from '../src/render/layers/roads';
-import { style } from '../src/render/style';
+import { roadMarkingGeometry, type MarkingSource } from '../src/render/marking-geometry';
+import { markingThemes, style, type MarkingTheme } from '../src/render/style';
+import { cityMarkingTheme } from '../src/schema/marking-theme';
 import type { City, Road, RoadClass } from '../src/schema';
 import { openBundled, realPlaceBuilds } from './bundled-cities';
 import { openFreiburg } from './freiburg';
@@ -1078,7 +1080,8 @@ export interface JoinGap {
 function laneEndEdges(lane: CLane, atEnd: boolean): [Vec2, Vec2] {
   const s = atEnd ? lane.lengthM : 0;
   const { p, n } = frame(lane.polyline, lane.cumulative, s);
-  const half = lane.widthM / 2;
+  const narrow = atEnd ? lane.narrow?.end : lane.narrow?.start;
+  const half = lane.widthM / 2 - (narrow?.byM ?? 0);
   return [
     { x: p.x - n.x * half, y: p.y - n.y * half },
     { x: p.x + n.x * half, y: p.y + n.y * half },
@@ -1128,8 +1131,27 @@ export interface MarkingOffset {
   over: number;
 }
 
-/** Dividers and centre lines `drawRoad` strokes for a road (strokes of the divider width). */
-export function markingLines(net: CompiledCity, road: CRoad): Vec2[][] {
+/** Dividers and centre lines `drawRoad` strokes for a road (strokes of the divider width). With a
+ * `theme` (TASK-438, `--bundled`), the lane and centre lines of the road's marking shapes in that
+ * theme and source instead, as two-point pieces: the theme's widths do not tell them from edge
+ * lines in the US and UK themes. The US centre line is drawn 0.15 m inside the median edge by
+ * design, which this measure would read as an error, so it is left out; so are the UK zig-zags,
+ * lane shapes without a dash pattern. */
+export function markingLines(
+  net: CompiledCity,
+  road: CRoad,
+  source?: MarkingSource,
+  theme?: MarkingTheme,
+): Vec2[][] {
+  if (theme) {
+    const { below, above } = roadMarkingGeometry(net, road, source, theme);
+    return [...below, ...above].flatMap((shape) =>
+      shape.kind === 'line' &&
+      ((shape.role === 'lane' && shape.dash) || (shape.role === 'centre' && theme.id !== 'us'))
+        ? shape.points.slice(1).map((p, i) => [shape.points[i]!, p])
+        : [],
+    );
+  }
   const lines: Vec2[][] = [];
   let pending: Vec2[][] = [];
   let previous = { x: 0, y: 0 };
@@ -1912,7 +1934,10 @@ export interface GeometryAudit {
   widthErrors: Map<string, number[]>;
 }
 
-export function auditGeometry(city: City, net: CompiledCity): GeometryAudit {
+/** `themed` (TASK-438, `--bundled`): measure 8 and the marking lengths in the city's own marking
+ * theme and source, as the app draws them, instead of the German theme. */
+export function auditGeometry(city: City, net: CompiledCity, themed = false): GeometryAudit {
+  const theme = markingThemes[cityMarkingTheme(city)];
   const widthErrors = new Map<string, number[]>();
   const widths = net.roads.map((road) => {
     const { audit, errors } = roadWidthAudit(city, net, road);
@@ -1933,13 +1958,16 @@ export function auditGeometry(city: City, net: CompiledCity): GeometryAudit {
     overlaps: unrelatedOverlaps(city, net),
     junctions: drawn.flatMap(({ node, ends }) => junctionShapeAudit(city, net, node, ends) ?? []),
     joins: net.nodes.flatMap((node) => joinAudit(net, node) ?? []),
-    markings: net.roads.flatMap((road) => markingAudit(net, road) ?? []),
+    markings: net.roads.flatMap(
+      (road) =>
+        markingAudit(net, road, themed ? markingLines(net, road, city, theme) : undefined) ?? [],
+    ),
     laneOverlaps: laneOverlaps(city, net),
     endOverlaps: endOverlaps(city, net),
     corners: drawn.flatMap(({ node, ends }) => cornerAudit(city, net, node, ends)),
     degreeTwo: degreeTwoCensus(net),
     ...corridorGaps(city, net),
-    lengths: markingLengths(net),
+    lengths: themed ? markingLengths(net, city, theme) : markingLengths(net),
     widthErrors,
   };
 }
@@ -2376,6 +2404,67 @@ function entities(audit: GeometryAudit) {
   };
 }
 
+// ---------------------------------------------------------------------------------------------
+// 13. Lane extent (TASK-438; TASK-431's count, `--bundled` only)
+
+export interface LaneExtent {
+  road: string;
+  centerlineM: number;
+  /** The longest lane less the road's centreline. */
+  overCenterlineM: number;
+  /** How far a lane centre runs outside the road's own block (the far edge of its lane group,
+   * from the centreline). */
+  outsideM: number;
+}
+
+/** Measure 13 for a road: lane length against centreline length, and the farthest a drawn lane is
+ * from the road's own block, sampled every metre. Measure 1 leaves out transition zones, where a
+ * fork or merge drawn off the map lies. */
+export function laneExtent(city: City, net: CompiledCity, road: CRoad): LaneExtent {
+  const source = city.roads[road.id]!;
+  const centerlineM = cumulativeLengths(source.centerline).at(-1)!;
+  const half = Math.abs(source.lateralOffsetM) + roadWidth(source) / 2;
+  let longest = 0,
+    outsideM = 0;
+  for (const i of road.lanes) {
+    const lane = net.lanes[i]!;
+    longest = Math.max(longest, lane.lengthM);
+    for (let s = 0; s < lane.lengthM; s++) {
+      const p = pointAtDistance(lane.polyline, lane.cumulative, s);
+      outsideM = Math.max(outsideM, nearestOnPolyline(source.centerline, p).away - half);
+    }
+  }
+  return {
+    road: road.id,
+    centerlineM: round(centerlineM, 1),
+    overCenterlineM: round(longest - centerlineM, 1),
+    outsideM: round(outsideM, 1),
+  };
+}
+
+export function laneExtents(city: City, net: CompiledCity): LaneExtent[] {
+  return net.roads.map((road) => laneExtent(city, net, road));
+}
+
+export function laneExtentTotals(rows: LaneExtent[]) {
+  const count = (f: (r: LaneExtent) => boolean) => rows.filter(f).length;
+  return {
+    roads: rows.length,
+    outsideOver2m: count((r) => r.outsideM > 2),
+    outsideOver3m: count((r) => r.outsideM > 3),
+    outsideMaxM: round(
+      max(rows, (r) => r.outsideM),
+      1,
+    ),
+    overCenterlineOver2m: count((r) => r.overCenterlineM > 2),
+    overCenterlineOver3m: count((r) => r.overCenterlineM > 3),
+    overCenterlineMaxM: round(
+      max(rows, (r) => r.overCenterlineM),
+      1,
+    ),
+  };
+}
+
 const secondsSince = (from: number) => round((performance.now() - from) / 1000, 1);
 
 function compact(list: object[], key: string, value: string): string {
@@ -2403,6 +2492,7 @@ if (process.argv[1]?.replaceAll('\\', '/').endsWith('/geometry-audit.ts')) {
   const report: Record<string, unknown> = { cities: {}, cases: {} };
   const cityTotals: Record<string, ReturnType<typeof totals>> = {};
   const caseTotals: Record<string, ReturnType<typeof totals>> = {};
+  const extentTotals: Record<string, ReturnType<typeof laneExtentTotals>> = {};
   const caseDetail: Record<string, unknown> = {};
   const lines: string[] = [];
   for (const name of bundled ?? geometryCities) {
@@ -2410,18 +2500,34 @@ if (process.argv[1]?.replaceAll('\\', '/').endsWith('/geometry-audit.ts')) {
     const { city, net } = bundled
       ? await compileBundled(name)
       : await compileCity(name as GeometryCity, relaxMaxM);
-    const audit = auditGeometry(city, net);
+    const audit = auditGeometry(city, net, !!bundled);
+    const extents = bundled ? laneExtents(city, net) : null;
     cityTotals[name] = totals(audit);
     const top = worst(audit);
     (report.cities as Record<string, unknown>)[name] = {
       totals: cityTotals[name],
       ...(bundled && { drivingSide: net.drivingSide, seconds: secondsSince(cityStarted) }),
       lengths: audit.lengths,
+      ...(extents && { laneExtent: { totals: laneExtentTotals(extents), rows: extents } }),
       worst: top,
       ...entities(audit),
     };
     if (bundled)
       lines.push(`${name} (bundled, ${net.drivingSide}-hand): ${secondsSince(cityStarted)} s`);
+    if (extents) {
+      extentTotals[name] = laneExtentTotals(extents);
+      for (const [label, key] of [
+        ['outside the block', 'outsideM'],
+        ['over the centreline', 'overCenterlineM'],
+      ] as const)
+        lines.push(
+          `  lane extent, ${label} m (road, centreline m): ${extents
+            .toSorted((a, b) => b[key] - a[key])
+            .slice(0, 5)
+            .map((e) => `${e.road} ${e[key]} (${e.centerlineM})`)
+            .join(', ')}`,
+        );
+    }
     lines.push(`${name} worst 20 (id value):`);
     lines.push(`  width maxM: ${compact(top.width, 'road', 'maxM')}`);
     lines.push(`  gap maxM: ${compact(top.gap, 'roads', 'maxM')}`);
@@ -2481,6 +2587,7 @@ if (process.argv[1]?.replaceAll('\\', '/').endsWith('/geometry-audit.ts')) {
           ]),
         ),
       );
+  if (bundled) console.table(extentTotals);
   console.info(lines.join('\n'));
   console.info(`geometry audit: ${secondsSince(started).toFixed(1)} s`);
   if (out) writeFileSync(out, JSON.stringify(report, null, 1));

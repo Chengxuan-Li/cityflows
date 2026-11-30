@@ -17,6 +17,7 @@ import {
 import type { Vec2 } from '../../src/geo/vec2';
 import { compile, type CLane, type CompiledCity, type CRoad } from '../../src/network';
 import { crossingSpan } from '../../src/network/crossings';
+import { lotMouths } from '../../src/render/lot-mouths';
 import { approachMarkings } from '../../src/render/layers/roads';
 import { markingTheme } from '../../src/render/style';
 import { roadMarkingGeometry } from '../../src/render/marking-geometry';
@@ -103,7 +104,9 @@ test.each(tierCities(['grid', 'munich'] as const))(
               if (Math.abs(lateral - offset) < 0.1) reach = Math.max(reach, s);
             }
           // TASK-091: lines end 0.5 m before a crossing set back from the junction.
-          const stop = Math.min(lane.stopM, lane.lengthM - crossingEnd - 0.5);
+          // TASK-432: and where the aisle of a lot's mouth is cut at the kerb.
+          const cutM = lotMouths(city).cuts.get(road.idx)?.endM ?? 0;
+          const stop = Math.min(lane.stopM, lane.lengthM - Math.max(crossingEnd + 0.5, cutM));
           if (reach >= stop - 0.5) continue;
           // Allowed only where the missing stretch lies on another road's surface (or, for the
           // centre line, under the junction outline).

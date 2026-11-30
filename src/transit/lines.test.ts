@@ -1,0 +1,165 @@
+import { expect, test } from 'vitest';
+import { defaultScenario } from '../fixtures/scenarios';
+import { town } from '../fixtures/town';
+import { createGeoReference, localToLonLat } from '../geo/projection';
+import { compile, type CompiledCity } from '../network';
+import { createRouteProvider, freeFlowLinkCosts } from '../routing';
+import { readBusStops, type BusStopReading } from './bus-stops';
+import { busLineCityInput, generateBusLines, headwayWindows } from './lines';
+
+const ref = createGeoReference({ lon: 7.85, lat: 48 });
+
+/** The town with bus stops on both sides of its arterials, every 300 m. */
+function townStops() {
+  const city = town();
+  const [nw, se] = [
+    { x: -300, y: -300 },
+    { x: 2000, y: 2000 },
+  ].map((p) => localToLonLat(ref, p));
+  city.geo = {
+    ...ref,
+    bbox: [nw!.lon, se!.lat, se!.lon, nw!.lat],
+    source: {
+      kind: 'osm',
+      snapshotDate: null,
+      attribution: '',
+      importerVersion: '1',
+      inferredCount: 0,
+    },
+  };
+  const result = compile(city);
+  if (!result.ok) throw new Error(JSON.stringify(result.diagnostics));
+  const node = [];
+  let id = 1;
+  for (const line of [400, 800, 1200])
+    for (let along = 150; along < 1700; along += 300)
+      for (const [x, y, name] of [
+        [along, line + 11, `E${line} ${along}`],
+        [along + 20, line - 11, `E${line} ${along}`],
+        [line + 11, along, `S${line} ${along}`],
+        [line - 11, along + 20, `S${line} ${along}`],
+      ] as const)
+        node.push({
+          id: id++,
+          ...localToLonLat(ref, { x, y }),
+          tag: { highway: 'bus_stop', name },
+        });
+  const reading = readBusStops({ node, way: [], relation: [] }, city, result.compiled);
+  return { city, compiled: result.compiled, reading };
+}
+
+const { city, compiled, reading } = townStops();
+const demand = defaultScenario('town').demand;
+const generate = (seed: number) =>
+  generateBusLines({
+    compiled,
+    stops: reading.stops,
+    places: reading.places,
+    ...busLineCityInput(city, demand),
+    seed,
+  });
+const plan = generate(1);
+const stopOf = (id: string) => reading.stops.find((s) => s.id === id)!;
+
+function withStops(of: CompiledCity, { stops }: BusStopReading): CompiledCity {
+  const first = of.connectors.length;
+  const connectors = stops.map((s, i) => ({
+    idx: first + i,
+    id: s.id,
+    place: -1,
+    lane: s.lane,
+    positionM: s.at.positionM,
+    direction: 'both' as const,
+    throughputPerMin: 0,
+  }));
+  return { ...of, connectors: [...of.connectors, ...connectors] };
+}
+
+test('the same seed gives the same bytes, and the input is left as it was', () => {
+  const before = JSON.stringify([reading, compiled.connectors, compiled.movements]);
+  expect(JSON.stringify(generate(1))).toBe(JSON.stringify(plan));
+  expect(JSON.stringify([reading, compiled.connectors, compiled.movements])).toBe(before);
+  const fresh = townStops();
+  expect(JSON.stringify(fresh.reading)).toBe(JSON.stringify(reading));
+});
+
+test('the seed only breaks near ties: other seeds serve as many people', () => {
+  const people = (p: typeof plan) => p.lines.reduce((sum, l) => sum + l.stats.people, 0);
+  for (const seed of [2, 3]) expect(people(generate(seed))).toBeGreaterThan(0.7 * people(plan));
+});
+
+test('lines run both ways over legal bus routes, each place once', () => {
+  expect(plan.lines.length).toBeGreaterThan(2);
+  const served = withStops(compiled, reading);
+  const provider = createRouteProvider();
+  const costs = freeFlowLinkCosts(compiled);
+  for (const line of plan.lines) {
+    expect(line.source).toBe('generated');
+    for (const pattern of line.patterns) {
+      const places = pattern.stops.map((s) => stopOf(s.stop).place);
+      expect(new Set(places).size).toBe(places.length);
+      expect(pattern.legs.map((l) => l.from)).toEqual(
+        pattern.stops.slice(0, -1).map((s) => s.stop),
+      );
+      expect(pattern.legs.map((l) => l.to)).toEqual(pattern.stops.slice(1).map((s) => s.stop));
+      for (const leg of pattern.legs) {
+        const from = stopOf(leg.from);
+        const route = provider.route(served, costs, {
+          fromLane: from.lane,
+          fromPosM: from.at.positionM,
+          toConnector: served.connectors.findIndex((c) => c.id === leg.to),
+          vehicleClass: 'bus',
+          desiredSpeedFactor: 1,
+          noise: 0,
+          seed: 0,
+        });
+        expect(route.ok).toBe(true);
+        leg.movements.forEach((idx, i) => {
+          const m = compiled.movements[idx]!;
+          expect(compiled.roads[compiled.lanes[m.fromLane]!.road]!.id).toBe(leg.roads[i]);
+          expect(compiled.roads[compiled.lanes[m.toLane]!.road]!.id).toBe(leg.roads[i + 1]);
+          expect(m.turn).not.toBe('uturn');
+          expect(compiled.lanes[m.toLane]!.allowed).toContain('bus');
+        });
+      }
+    }
+    // The way back is the other side of the same streets here, with stops of its own.
+    const [there, back] = line.patterns.map((p) => new Set(p.stops.map((s) => s.stop)));
+    expect([...there!].filter((s) => back!.has(s)).length).toBeLessThan(there!.size / 2);
+  }
+});
+
+test('a place the buses cannot get back from is on no line', () => {
+  // Every road out of the corner of the first stops is closed to buses.
+  const closed = structuredClone(city);
+  for (const road of Object.values(closed.roads))
+    if (closed.nodes[road.from]!.pos.x < 700)
+      road.lanes = road.lanes.map((lane) => ({ ...lane, allowed: ['car'] }));
+  const result = compile(closed);
+  if (!result.ok) throw new Error(JSON.stringify(result.diagnostics));
+  const cut = generateBusLines({
+    compiled: result.compiled,
+    stops: reading.stops,
+    places: reading.places,
+    ...busLineCityInput(closed, demand),
+    seed: 1,
+  });
+  expect(cut.unreachable.length).toBeGreaterThan(0);
+  const used = cut.lines.flatMap((l) => l.patterns.flatMap((p) => p.stops.map((s) => s.stop)));
+  expect(used.length).toBeGreaterThan(0);
+  for (const id of used) expect(stopOf(id).point.x).toBeGreaterThan(690);
+});
+
+test('headways follow the hours of travel and cover 05:00 to 24:00', () => {
+  const { hourWeights } = busLineCityInput(city, demand);
+  const windows = headwayWindows(hourWeights, 5000);
+  expect(windows[0]!.fromS).toBe(5 * 3600);
+  expect(windows.at(-1)!.toS).toBe(24 * 3600);
+  windows.slice(1).forEach((w, i) => expect(w.fromS).toBe(windows[i]!.toS));
+  const at = (hour: number) =>
+    windows.find((w) => w.fromS <= hour * 3600 && hour * 3600 < w.toS)!.headwayS;
+  expect(at(7)).toBe(900);
+  expect(at(12)).toBe(1800);
+  expect(at(17)).toBe(900);
+  expect(headwayWindows(hourWeights, 20000).some((w) => w.headwayS === 600)).toBe(true);
+});

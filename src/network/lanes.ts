@@ -36,7 +36,8 @@ export interface ContinuationEnd {
    * taper runs on it and the wider road's lanes start at their full width. */
   widenM?: [number, number];
   /** TASK-348: the length from the node over which the surface takes `widenM` on (the whole
-   * road when absent): a one-way road's lane taper onto a two-way street's other direction. */
+   * road when absent): a one-way road's lane taper onto a two-way street's other direction.
+   * TASK-440: `widenM` is negative where the road narrows to the next one (`narrowingEnd`). */
   widenOverM?: number;
 }
 
@@ -67,6 +68,40 @@ export function taperLength(road: Road): number {
 
 export function taperTargetM(road: Road): number {
   return Math.max(15, Math.min(40, 0.4 * (road.speedLimitMps * 3.6)));
+}
+
+/** TASK-440: a smaller step on each side is left as it is (Freiburg's 0.25 m at n:1807). */
+const NARROWING_M = 0.5;
+/** The narrowing's length by its step on each side (at most half the road): the TASK-080 taper's
+ * 15 m made one belly of Lübeck's 28 m r:2101. */
+const NARROWING_RUN = 10;
+
+/**
+ * TASK-440: the end of `road` at a plain node (no cut, nothing shifting) where `next` runs on, both
+ * one-way with one lane, narrower by `NARROWING_M` or more on each side. The lane runs through, so
+ * only the edges step: `road`'s surface narrows to `next`'s width over `NARROWING_RUN` (Lübeck
+ * n:2098, whose 3 m lane met a `width=4.5` way at square shoulders). The wider road takes the
+ * taper, inside its own width; the lanes and their lengths stay. Roads of more lanes or of a two-way
+ * street whose widths differ are a junction, not a plain node (`continuationLayout`).
+ */
+export function narrowingEnd(road: Road, next: Road, heading: number): ContinuationEnd | undefined {
+  const step = (roadWidth(road) - roadWidth(next)) / 2;
+  if (
+    step < NARROWING_M ||
+    [road, next].some((r) => r.streetGroupId !== null || r.lanes.length !== 1) ||
+    Math.abs(road.lateralOffsetM - next.lateralOffsetM) > 0.01
+  )
+    return undefined;
+  return {
+    heading,
+    offsetM: 0,
+    tapers: [],
+    holdM: 0,
+    taperM: 0,
+    reference: [],
+    widenM: [-step, -step],
+    widenOverM: Math.min(polylineLength(road.centerline) / 2, NARROWING_RUN * step),
+  };
 }
 
 const endLines = new WeakMap<Vec2[], Reference>();
@@ -199,9 +234,17 @@ function paintedEdges(
     }));
     return [{ start, taper, line }];
   });
+  // TASK-440: a lane of a road narrowing to the next one is painted inside the tapered surface.
+  const narrowed = (i: number) => {
+    const { start, end } = lane.narrow ?? {};
+    return (
+      (start ? start.byM * (1 - smoothstep(lane.cumulative[i]! / start.overM)) : 0) +
+      (end ? end.byM * (1 - smoothstep((lane.lengthM - lane.cumulative[i]!) / end.overM)) : 0)
+    );
+  };
   const edges = (side: number) =>
     lane.polyline.map((point, i) => {
-      const half = (lane.widthM / 2) * side;
+      const half = (lane.widthM / 2 - narrowed(i)) * side;
       let p = { x: point.x + normals[i]!.x * half, y: point.y + normals[i]!.y * half };
       for (const { start, taper, line } of tapers) {
         const away = start ? lane.cumulative[i]! : lane.lengthM - lane.cumulative[i]!;
@@ -425,6 +468,12 @@ export function layoutRoad(
       return result;
     });
   };
+  // TASK-440: `narrowingEnd`, for the lane's painted edges.
+  const narrowBy = (end: ContinuationEnd | undefined) =>
+    end?.widenM && end.widenM[0] < 0
+      ? { byM: -end.widenM[0], overM: Math.min(total, end.widenOverM!) }
+      : undefined;
+  const [narrowStart, narrowEnd] = [narrowBy(transition.start), narrowBy(transition.end)];
   for (const [lane, spec] of road.lanes.entries()) {
     const polyline = offset(edge + spec.widthM / 2);
     const cumulative = cumulativeLengths(polyline);
@@ -444,6 +493,12 @@ export function layoutRoad(
       widthM: spec.widthM,
       taperStartM: transition.start?.tapers.includes(lane) ? taperLength(road) : 0,
       taperEndM: transition.end?.tapers.includes(lane) ? taperLength(road) : 0,
+      ...((narrowStart || narrowEnd) && {
+        narrow: {
+          ...(narrowStart && { start: narrowStart }),
+          ...(narrowEnd && { end: narrowEnd }),
+        },
+      }),
       allowed: [...spec.allowed],
       speedLimitMps: road.speedLimitMps,
       left: lane === 0 ? -1 : idx - 1,
@@ -467,8 +522,10 @@ export function layoutRoad(
     const n = unique.length;
     unique.forEach((s, k) => {
       const w = 1 - smoothstep((atEnd ? s1 - s : s - s0) / over);
-      const x = -Math.sin(heading) * w + normal[k]!.x * (1 - w),
-        y = Math.cos(heading) * w + normal[k]!.y * (1 - w);
+      // TASK-440: a narrowing road keeps the joint's own normals, as its lanes do.
+      const t = widen[0] < 0 ? 0 : w;
+      const x = -Math.sin(heading) * t + normal[k]!.x * (1 - t),
+        y = Math.cos(heading) * t + normal[k]!.y * (1 - t);
       const d = Math.hypot(x, y);
       for (const [i, out] of [
         [k, -widen[0]],

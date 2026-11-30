@@ -7,6 +7,8 @@ import {
   endOverlaps,
   joinAudit,
   junctionShapeAudit,
+  laneExtent,
+  laneExtentTotals,
   laneOverlaps,
   laneFoldAudit,
   markingAudit,
@@ -23,6 +25,8 @@ import { buildCity } from '../../src/fixtures/build-city';
 import { cumulativeLengths } from '../../src/geo/polyline';
 import type { Vec2 } from '../../src/geo/vec2';
 import { compile, type CompiledCity, type CRoad } from '../../src/network';
+import { markingLengths } from '../../bench/junction-audit';
+import { markingThemes } from '../../src/render/style';
 import type { City } from '../../src/schema';
 
 /** A straight two-way secondary street west to east with a degree-two node `k` on it (a through
@@ -333,4 +337,49 @@ test('T34.13: the audit reads a bundled archive as it reads the city it was made
   expect(totals(auditGeometry(archive.city, archive.net))).toEqual(
     totals(auditGeometry(source.city, source.net)),
   );
+});
+
+test('T34.14: the audit draws a UK city in its own marking theme, with --bundled only (TASK-438)', () => {
+  const { city, net, me } = fixture();
+  // The UK centre line is 0.15 m wide, not the German divider's 0.12 m, so the default pass is blind to it.
+  city.markingTheme = 'uk';
+  expect(markingLines(net, me, city, markingThemes.uk)).not.toEqual([]);
+  const lines = markingLines(net, me, city, markingThemes.uk);
+  expect(markingAudit(net, me, lines)).toMatchObject({ maxM: 0, over: 0 });
+  const off = markingAudit(
+    net,
+    me,
+    lines.map((line) => shift(line, 0, 0.3)),
+  )!;
+  expect(off.maxM).toBeCloseTo(0.3, 6);
+  expect(off.over).toBe(lines.length);
+  const german = auditGeometry(city, net);
+  const themed = auditGeometry(city, net, true);
+  expect(german.markings.length).toBeGreaterThan(0);
+  expect(themed.markings.map((m) => m.lines)).not.toEqual(german.markings.map((m) => m.lines));
+  expect(themed.lengths).toEqual(markingLengths(net, city, markingThemes.uk));
+  expect(german.lengths).toEqual(markingLengths(net));
+});
+
+test('T34.15: measure 13 sees a lane drawn off its road and one longer than its centreline (TASK-438)', () => {
+  const { city, net, me, wk } = fixture();
+  expect(laneExtent(city, net, me).outsideM).toBeLessThanOrEqual(0.05);
+  expect(laneExtent(city, net, me).overCenterlineM).toBeLessThanOrEqual(0.05);
+  relayLanes(net, me, 0, 9);
+  const off = laneExtent(city, net, me);
+  expect(off.outsideM).toBeGreaterThan(3);
+  expect(off.overCenterlineM).toBeLessThanOrEqual(0.05);
+  const lane = net.lanes[wk.lanes[0]!]!;
+  lane.polyline = [
+    ...lane.polyline,
+    { x: lane.polyline.at(-1)!.x + 6, y: lane.polyline.at(-1)!.y },
+  ];
+  lane.cumulative = cumulativeLengths(lane.polyline);
+  lane.lengthM = lane.cumulative.at(-1)!;
+  const long = laneExtent(city, net, wk);
+  expect(long.overCenterlineM).toBeGreaterThan(3);
+  expect(laneExtentTotals([off, long, laneExtent(city, net, net.roads[0]!)])).toMatchObject({
+    outsideOver3m: 1,
+    overCenterlineOver3m: 1,
+  });
 });

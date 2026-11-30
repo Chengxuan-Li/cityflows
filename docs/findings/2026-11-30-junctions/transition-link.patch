@@ -1,0 +1,80 @@
+diff --git a/src/network/compile.ts b/src/network/compile.ts
+index a363b365..ccb26415 100644
+--- a/src/network/compile.ts
++++ b/src/network/compile.ts
+@@ -8,7 +8,17 @@ import { populateConflicts } from './conflicts';
+ import { validateCity, warnAboutConnectivity, warnAboutProvenance } from './diagnostics';
+ import { continuationLayout, convergingFlows, convergingShifts } from './continuity';
+ import { continuingRoad, corridorReferences, corridorSurfaces, EASED_NOTE_M } from './corridor';
+-import { INNER_LANE_M, layoutRoad, MIN_LANE_M, trimScale, type ContinuationEnd } from './lanes';
++import {
++  INNER_LANE_M,
++  layoutRoad,
++  MIN_LANE_M,
++  PLACEMENT_TRANSITION,
++  roadWidth,
++  SHIFT_STEP_M,
++  smoothstep,
++  trimScale,
++  type ContinuationEnd,
++} from './lanes';
+ import {
+   farThrough,
+   junctionCuts,
+@@ -279,6 +289,56 @@ export function compile(city: City, deferWalk?: (finish: () => void) => void): C
+     roads[idx]!.startShift = start;
+     roads[idx]!.endShift = end;
+   });
++  // TASK-437 (prototype): where a street's two directions part into a carriageway each way, a link
++  // mapped as the transition (`placement=transition`) runs from the street's centre line to its own
++  // lanes' middle: its block eases from the place of the direction it continues (median edge on
++  // the node) to its own line over the link, instead of being centred on the mapped diagonal.
++  for (const node of nodes) {
++    const ends = incident[node.idx]!;
++    if (ends.length !== 4 || node.control !== 'uncontrolled') continue;
++    const street = ends.filter((r) =>
++      ends.some(
++        (o) =>
++          o.streetGroupId !== null &&
++          o.streetGroupId === r.streetGroupId &&
++          o.from === r.to &&
++          o.to === r.from,
++      ),
++    );
++    const inLink = ends.find((r) => r.to === node.idx && !street.includes(r));
++    const outLink = ends.find((r) => r.from === node.idx && !street.includes(r));
++    if (street.length !== 2 || !inLink || !outLink) continue;
++    const lanesOf = (r: CRoad) => sourceRoads[r.idx]!.lanes.length;
++    const away = street.find((r) => r.from === node.idx)!,
++      toward = street.find((r) => r.to === node.idx)!;
++    // Else the node is a continuation (the street's lanes are the trunk both ways).
++    if (lanesOf(inLink) < lanesOf(away) && lanesOf(outLink) <= lanesOf(toward)) continue;
++    for (const [link, direction] of [
++      [inLink, away],
++      [outLink, toward],
++    ] as const) {
++      const incoming = link === inLink;
++      const source = sourceRoads[link.idx]!,
++        own = sourceRoads[direction.idx]!;
++      if (
++        !source.provenance.inferred?.includes(PLACEMENT_TRANSITION) ||
++        source.streetGroupId !== null ||
++        source.lateralOffsetM !== 0 ||
++        (incoming ? link.endShift : link.startShift).length
++      )
++        continue;
++      const shift =
++        own.lateralOffsetM +
++        (Math.sign(own.lateralOffsetM) * (roadWidth(source) - roadWidth(own))) / 2;
++      const over = Math.min(references[link.idx]!.lengths.at(-1)!, 40);
++      const profile = Float64Array.from(
++        { length: Math.ceil(over / SHIFT_STEP_M) + 2 },
++        (_, i) => shift * (1 - smoothstep((i * SHIFT_STEP_M) / over)),
++      );
++      if (incoming) link.endShift = profile;
++      else link.startShift = profile;
++    }
++  }
+   const approaches = nodes.map(() => ({ approaches: [] as number[][], hidden: [] as number[] }));
+   const trims = roads.map(() => ({ start: 0, end: 0 }));
+   for (const node of nodes) {

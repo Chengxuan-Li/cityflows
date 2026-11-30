@@ -12,7 +12,8 @@ import {
 import type { Vec2 } from '../src/geo/vec2';
 import { compile, type CMovement, type CompiledCity, type CNode, type CRoad } from '../src/network';
 import { SETBACK_CAP_M } from '../src/network/junctions';
-import { roadMarkingGeometry } from '../src/render/marking-geometry';
+import { roadMarkingGeometry, type MarkingSource } from '../src/render/marking-geometry';
+import type { MarkingTheme } from '../src/render/style';
 import type { City } from '../src/schema';
 import { importOsmCached } from './city-cache';
 
@@ -436,12 +437,12 @@ export function auditJunctions(net: CompiledCity): NodeAudit[] {
 
 /** Painted line metres, measured by semantic role rather than a single renderer width.
  * Filled arrows and hatching are not lane-line paint. */
-export function markingLengths(net: CompiledCity) {
+export function markingLengths(net: CompiledCity, source?: MarkingSource, theme?: MarkingTheme) {
   let total = 0,
     outside = 0,
     lineOutside = 0;
   for (const road of net.roads) {
-    const geometry = roadMarkingGeometry(net, road);
+    const geometry = roadMarkingGeometry(net, road, source, theme);
     const outlines = [road.from, road.to].map((n) => net.nodes[n]!.outline).filter((r) => r.length);
     for (const shape of [...geometry.below, ...geometry.above]) {
       if (shape.kind !== 'line') continue;
