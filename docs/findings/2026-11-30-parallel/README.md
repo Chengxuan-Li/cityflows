@@ -82,6 +82,11 @@ Measured by importing all ten cities and comparing with the committed archives (
 - It costs sharp corners (Zurich +3, London City +1: the audit's tolerance is one that is not sharp) where a narrowed road meets a wide one, and it narrows the whole road, also where
   only part runs beside another (Zurich `r:5898`, 735 m for a 106 m run).
 
+- `npm run check` with the candidate: 17 Sindelfingen tests fail. 14 are hash pins (T44, T47, T49, T50, T55, T61, T62, T75, V106, V107, V108 twice, V114, V117). Three
+  are limits: T38.4 (20 lanes lose over 2 m of storage, limit 19), T42.1 (a new sharp nose at `n:139` `r:476>r:140`), and two `road_too_short` warnings (`r:1031`,
+  `r:1032`, 12 m, between `n:1028` and `n:655`: the cut at `n:655` grows to the 10 m cap where the narrowed arm meets the wide one). Without the candidate the check passes.
+  Phase 2 has to settle these three: leave a narrowed road its guess near a wide arm (a taper) or narrow the 12 m rest of the way too.
+
 Further rules, not made: the B55 edge line also between two service roads that share no node (Zurich `r:880`/`r:1309` reads as one road); `level` read where
 `layer` is equal (Heathrow `r:5145`).
 
