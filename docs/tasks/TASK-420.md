@@ -101,6 +101,26 @@ bus run that leaves late is a *run id*, so rides carry a run id and the vehicle'
 | 7 | Fares, accessibility, transfers on foot | Transfers as today; fares and accessibility not modelled |
 | 8 | Bus lane priority and queue jumps | Only what the lanes and signals already allow |
 
+## What the prototypes say (2026-11-30)
+
+From TASK-421 (line generator, PR 17), TASK-423 (stateful trains, PR 16) and TASK-424 (bus driving, PR 21), all unwired or off. These are the
+questions the schema has to answer; the recommendation is the lead's.
+
+| # | Question | Evidence | Recommendation |
+|---|---|---|---|
+| 9 | Do cars yield to a bus leaving a layby? | Beside 900 cars an hour on one lane a bus waits 16 s on average, 134 s at worst | Yes, as a rule per country; a flag on the stop |
+| 10 | How many buses fit in a bay | The prototype holds one; a second one dwells in the lane | `bay.capacity`, default by length |
+| 11 | Is a line's path binding | Legs were free-flow routes; 3 of 700 calls came by a detour | `Pattern.path` binds; a detour is a disruption with a reason |
+| 12 | A bus the 180 s gridlock rule would take | Buses were spared; none was needed in 15 runs | Report it, never respawn a bus |
+| 13 | Two buses at a lane stop | Not supported; the second waits behind | Capacity per stop, default one |
+| 14 | Starting from a full origin queue | Above about 1,200 cars an hour no bus could start in the one-lane test | A depot or a layover bay, not the origin queue |
+| 15 | Where lines end | The generator turns a bus by streets within 1.5 km, at the stop, or out over a gateway | A `turn` on the pattern: loop, same stop, gateway |
+| 16 | Stops that cannot be used | 37 of 91 in Boston have no legal road, 62 in Zurich are cut off or outside | Kept with a reason, shown in the inspector |
+| 17 | Hubs that no line serves | Freiburg ZOB, Heathrow Central, Boston Airport station | The generator's coverage rule gives hubs a floor |
+| 18 | A wrong block for trains | Signals in the data are flags only; speeds tagged on 8 to 66% of service length | Derive signals by block length; say so in the interface |
+| 19 | Trains equal to today's timetable | 7 of 10 cities equal, Heathrow, Munich and Freiburg not, with a reason for each | The switch is per city, and Freiburg's and Munich's bodies that pass through each other today stay a defect until it is on |
+| 20 | Level crossings with late trains | The controller holds a service today; a late train needs it on the real position | Crossings as blocks in S3-4 |
+
 ## Acceptance for the code task that follows
 
 A fixture city with two bus lines and one tram line; a saved project round-trips; ten cities with no plan are byte-identical in state hash and archive; one unit
