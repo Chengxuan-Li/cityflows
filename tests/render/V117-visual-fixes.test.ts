@@ -212,7 +212,8 @@ const pins = {
     // TASK-214: lanes through splits and merges (Munich: r:589, r:728, the n:27 and n:194 ramps).
     // TASK-271: Munich's 14 passage roads and 77 passage walk links at grade.
     // TASK-290: Munich's garage mouth moves from r:1071 to r:1070 and changes the curb openings.
-    curbs: 'bf6299ad04744a515a4fdc00aff2d4c7e712c4c28a751425dcfbb82724d93655',
+    // TASK-432: lot aisles are drawn up to the kerb of a street they are not joined to.
+    curbs: '5ab109c07febf5f25aa4785b1f4d59955a64903e5e78f0279be96ed8b9eeec90',
     // TASK-229 (N1): the four dividers of the inner road r:267; without them both equal 5c47b75's.
     // TASK-233: Munich's 10 Trappentreustraße roads are shared lanes (sharedLane inferred, no centre line).
     // TASK-235 (TASK-221): lane transitions carried through plain nodes (Munich: the n:194 ramp, r:259).
@@ -222,7 +223,8 @@ const pins = {
     // TASK-290: Munich's moved garage mouth changes German keep-clear paint on r:1070 and r:1071.
     // TASK-347: de and us paint re-pinned: lines run on across nodes drawn as road (`roadStrip`).
     // TASK-436: keep-clear boxes follow their lane's bends.
-    de: '90b89f798073de292c1d54141d6edf72e10da3dbe8212320fef70e58fd1be0dd',
+    // TASK-432: lot aisles are drawn up to the kerb of a street they are not joined to.
+    de: 'e4ea07e0096f44c98d89c41f405a66baed26fb88790eef323e507081f45513cb',
     // TASK-214: lanes through splits and merges (Munich: r:589, r:728, the n:27 and n:194 ramps).
     // TASK-233: Munich's 10 Trappentreustraße roads are shared lanes (sharedLane inferred, no centre line).
     // TASK-235 (TASK-221): lane transitions carried through plain nodes (Munich: the n:194 ramp, r:259).
@@ -231,7 +233,8 @@ const pins = {
     // TASK-256: no keep-clear box on shared one-lane streets (r:379, r:380: 3 boxes).
     // TASK-290: Munich's moved garage mouth changes US keep-clear paint on r:1070 and r:1071.
     // TASK-436: fork arms' edge lines not in each other's lanes; keep-clear text follows bends.
-    us: '316b921c01fc7c873cc30fb0d3d5361a08d48da2d8ab0de8c371fae71c5c7ebb',
+    // TASK-432: lot aisles are drawn up to the kerb of a street they are not joined to.
+    us: 'c956e3931b76da753717411f302074c752eafbd04700ac826d07f7e3fe6fa27f',
   },
   sindelfingen: {
     // TASK-136/151: Sindelfingen's 18 crossing facilities gain `spans`, `stops` and `railSpans`; without them it equals main's pin.
@@ -262,7 +265,8 @@ const pins = {
     // TASK-348 + TASK-351: both on main (crossings laid out as plain nodes; the new circulation core).
     // TASK-385: curbs follow the placed A 81 lane blocks.
     // TASK-436: no side-by-side strip in the lanes of the forks r:13/r:439 and r:435/r:1004.
-    curbs: '1ccf5d3cc32b84b261069841b96a138fb9a99198cddfcf69f82f88928c9de48b',
+    // TASK-432: lot aisles are drawn up to the kerb of a street they are not joined to.
+    curbs: 'a4149d0eefb5d374ec1512f494a9e700bc68f1227477177aaad0695c19d5b7b2',
     // TASK-233: 8 Sindelfingen roads are shared lanes (sharedLane inferred, no centre line).
     // TASK-240: arrows of the junction ahead on r:1057 and r:821.
     // TASK-241: no hatch at lane gains (5 roads).
@@ -275,7 +279,8 @@ const pins = {
     // TASK-348 + TASK-351: both on main (crossings laid out as plain nodes; the new circulation core).
     // TASK-385: markings follow the placed A 81 lane blocks.
     // TASK-436: keep-clear boxes follow their lane's bends.
-    de: '06741f103f31bf6cb07a125a3b29c0d17aee962775640ae6f88b42a39f365eae',
+    // TASK-432: lot aisles are drawn up to the kerb of a street they are not joined to.
+    de: '56e2ee3fbbec5d3d380779871185e8b83fd3c3747b9a82affb41f54e22c1885f',
     // TASK-235 (TASK-221): lane transitions carried through plain nodes (Sindelfingen geometry moves by millimetres).
     // TASK-240: arrows of the junction ahead on r:1057 and r:821.
     // TASK-241: no hatch at lane gains (5 roads).
@@ -287,7 +292,8 @@ const pins = {
     // TASK-348 + TASK-351: both on main (crossings laid out as plain nodes; the new circulation core).
     // TASK-385: markings follow the placed A 81 lane blocks.
     // TASK-436: fork arms' edge lines not in each other's lanes; keep-clear text follows bends.
-    us: '79b4096be3f459c1f4fe16b1854aa92d198b4f79d805ea272e6238ad9b11538a',
+    // TASK-432: lot aisles are drawn up to the kerb of a street they are not joined to.
+    us: 'f52d190c6367135c1031130c67cffc789df3e1a7c34e4a722011e030187fa904',
   },
 } as const;
 const hash = (value: unknown) =>
