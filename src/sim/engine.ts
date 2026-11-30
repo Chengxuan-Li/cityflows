@@ -892,6 +892,22 @@ function createRun({
             offset += movement.lengthM;
           }
         }
+        // TASK-434: a car that took another movement from this lane has its tail across the mouth.
+        const turning = ahead === -1 ? (path ?? movement) : undefined;
+        const tail = turning
+          ? intersections.tailInMouth(id, turning, lane ? position - lane.lengthM : position)
+          : -1;
+        if (tail !== -1) {
+          // Where this car's front meets the tail's body counts as the leader's rear.
+          const meets = (lane?.lengthM ?? 0) + intersections.tailAtM();
+          if (
+            leader === -1 ||
+            meets < offset + vehicles.position[leader]! - profile(leader).lengthM
+          ) {
+            leader = tail;
+            offset = meets - vehicles.position[tail]! + profile(tail).lengthM;
+          }
+        }
         const rear =
           leader === -1 ? Infinity : offset + vehicles.position[leader]! - profile(leader).lengthM;
         limit[id] = Math.max(position, rear - idm.minGapM);
@@ -1336,6 +1352,7 @@ function createRun({
     roadEnteredS[id] = timeS;
     roadEnteredM[id] = 0;
     if (intersections.grants[id] !== -1) intersections.release(id);
+    intersections.exitedFrom[id] = -from - 1;
     vehicles.remove(id);
     if (parkingEdit[id]) {
       if (!chooseParkingRoute(id, lane, 0, timeS)) {
