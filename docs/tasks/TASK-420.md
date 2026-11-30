@@ -115,7 +115,7 @@ questions the schema has to answer; the recommendation is the lead's.
 | 13 | Two buses at a lane stop | Not supported; the second waits behind | Capacity per stop, default one |
 | 14 | Starting from a full origin queue | Above about 1,200 cars an hour no bus could start in the one-lane test | A depot or a layover bay, not the origin queue |
 | 15 | Where lines end | The generator turns a bus by streets within 1.5 km, at the stop, or out over a gateway | A `turn` on the pattern: loop, same stop, gateway |
-| 16 | Stops that cannot be used | 37 of 91 in Boston have no legal road, 62 in Zurich are cut off or outside | Kept with a reason, shown in the inspector |
+| 16 | Stops that cannot be used | Boston: 42 of 91 unused, 37 for want of a road; Zurich: 62 of 151 unused | Kept with a reason, shown in the inspector |
 | 17 | Hubs that no line serves | Freiburg ZOB, Heathrow Central, Boston Airport station | The generator's coverage rule gives hubs a floor |
 | 18 | A wrong block for trains | Signals in the data are flags only; speeds tagged on 8 to 66% of service length | Derive signals by block length; say so in the interface |
 | 19 | Trains equal to today's timetable | 7 of 10 cities equal, Heathrow, Munich and Freiburg not, with a reason for each | The switch is per city, and Freiburg's and Munich's bodies that pass through each other today stay a defect until it is on |
