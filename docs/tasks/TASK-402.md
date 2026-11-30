@@ -46,9 +46,22 @@ audit's thresholds and measures.
 |---|---|---|---|
 | 402a | `bench/geometry-audit.ts`, its tests | now | all ten cities by archive, numbers and run time |
 | 402b | `bench/geometry-shots.ts` | now | close-ups of any bundled city by place id or coordinate |
-| 402c | `docs/findings/` | after 402a and 402b | ranking, close-ups, the open-problem list, left-hand check |
+| 402c1 | `docs/findings/2026-11-29-geometry-audit/german.md`, images | after 402a and 402b | Munich, Freiburg, Sindelfingen |
+| 402c2 | the same folder, `left-hand.md`, images | with 402c1 | York, London City, Heathrow; the left-hand check |
+| 402c3 | the same folder, `others.md`, images | with 402c1 | Philadelphia, Lübeck, Boston, Zurich |
+| 402d | the same folder, `README.md` | after 402c1 to 402c3 | one ranking over all cities (lead) |
 
-Branches `task/402a-...` to `task/402c-...`; the lead merges them into `task/402-geometry-audit`, one PR.
+Each package has its own branch; the lead merges them into `task/402-geometry-audit`, one PR.
+
+## How 402c judges
+
+Screening has no threshold: for each measure, look at the city's five largest entries, every place in "Known problems"
+for that city, and the five flagged and five unflagged places of step 2 (left-hand cities). A close-up is taken of each, and
+the reviewer records **visible** (wrong at map scale), **minor** (seen only when looked for), **not visible**, or
+**mapped data** (OSM says so). The measure's number and the image are both kept. Measure 8 and the two `OutsideM`
+totals are not used in York, London City, Heathrow, Philadelphia and Boston: they draw the German theme
+(402a's finding). Voids are not counted where a median, tram strip or verge is real. Up to ten images a city are
+committed, the rest stay outside the repository.
 
 ## Gates
 

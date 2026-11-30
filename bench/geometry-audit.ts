@@ -1,6 +1,7 @@
 import { writeFileSync } from 'node:fs';
 import { sideBySideEdges } from '../src/render/side-by-side';
 import process from 'node:process';
+import { parseArgs } from 'node:util';
 import type { Graphics } from 'pixi.js';
 import {
   cumulativeLengths,
@@ -28,6 +29,7 @@ import { groupSurface, nodeSurface, roadStrip } from '../src/render/layers/nodes
 import { drawRoad } from '../src/render/layers/roads';
 import { style } from '../src/render/style';
 import type { City, Road, RoadClass } from '../src/schema';
+import { openBundled, realPlaceBuilds } from './bundled-cities';
 import { openFreiburg } from './freiburg';
 import { auditCities, loadAuditCity, markingLengths, type AuditCity } from './junction-audit';
 
@@ -35,7 +37,9 @@ import { auditCities, loadAuditCity, markingLengths, type AuditCity } from './ju
 // roads, lanes and junctions are from the corridors their canonical centerlines describe, per
 // city and per named case (the ninth, lane overlap, from TASK-087, by road end from TASK-095; the
 // tenth, corner sharpness, from TASK-092; the eleventh, corridor voids, from TASK-095). Usage:
-// npm run geometry-audit -- [out.json] [--relax-max-m <m>]
+// npm run geometry-audit -- [out.json] [--relax-max-m <m>] [--bundled <id>[,<id>...]|all]
+// Without --bundled, the five cities of `geometryCities`, Munich and Sindelfingen freshly imported;
+// with it (TASK-402), those bundled cities as committed and as the app opens them.
 //
 // Conventions: stations are arc lengths along a polyline; the right-hand normal of heading
 // (dx, dy) is (-dy, dx) (y-south, architecture 5.1); a lateral offset is signed, positive to the
@@ -2323,6 +2327,24 @@ export async function compileCity(name: GeometryCity, relaxMaxM?: number) {
   // Freiburg as bundled (its curation is part of the project); the relaxation cap does not apply.
   const city =
     name === 'freiburg' ? (await openFreiburg()).city : loadAuditCity(name as AuditCity, relaxMaxM);
+  return compiled(city);
+}
+
+/** TASK-402: a bundled city from its committed archive, as the app opens it. */
+export async function compileBundled(id: string) {
+  return compiled((await openBundled(id)).city);
+}
+
+/** The ids of a `--bundled` list, in the order of `realPlaceBuilds` for `all`. */
+export function bundledIds(list: string): string[] {
+  const known = Object.keys(realPlaceBuilds);
+  const ids = list === 'all' ? known : list.split(',');
+  for (const id of ids)
+    if (!known.includes(id)) throw new Error(`Unknown bundled city ${id}: ${known.join(', ')}`);
+  return ids;
+}
+
+function compiled(city: City) {
   const result = compile(city);
   if (!result.ok) throw new Error(JSON.stringify(result.diagnostics.slice(0, 5)));
   return { city, net: result.compiled };
@@ -2354,6 +2376,8 @@ function entities(audit: GeometryAudit) {
   };
 }
 
+const secondsSince = (from: number) => round((performance.now() - from) / 1000, 1);
+
 function compact(list: object[], key: string, value: string): string {
   return list
     .map((item) => {
@@ -2365,27 +2389,39 @@ function compact(list: object[], key: string, value: string): string {
 
 if (process.argv[1]?.replaceAll('\\', '/').endsWith('/geometry-audit.ts')) {
   // [out.json] [--relax-max-m <m>]: the second overrides the importer's relaxation cap (TASK-084).
-  const args = process.argv.slice(2);
-  const flag = args.indexOf('--relax-max-m');
-  const relaxMaxM = flag < 0 ? undefined : Number(args[flag + 1]);
-  const out = args.find((arg, i) => !arg.startsWith('--') && (flag < 0 || i !== flag + 1));
+  // --bundled reads the archives instead, which are already imported: the cap cannot apply.
+  const { values, positionals } = parseArgs({
+    allowPositionals: true,
+    options: { 'relax-max-m': { type: 'string' }, bundled: { type: 'string' } },
+  });
+  const cap = values['relax-max-m'];
+  const relaxMaxM = cap === undefined ? undefined : Number(cap);
+  const bundled = values.bundled === undefined ? null : bundledIds(values.bundled);
+  if (bundled && cap !== undefined) throw new Error('--relax-max-m does not apply to --bundled');
+  const out = positionals[0];
   const started = performance.now();
   const report: Record<string, unknown> = { cities: {}, cases: {} };
   const cityTotals: Record<string, ReturnType<typeof totals>> = {};
   const caseTotals: Record<string, ReturnType<typeof totals>> = {};
   const caseDetail: Record<string, unknown> = {};
   const lines: string[] = [];
-  for (const name of geometryCities) {
-    const { city, net } = await compileCity(name, relaxMaxM);
+  for (const name of bundled ?? geometryCities) {
+    const cityStarted = performance.now();
+    const { city, net } = bundled
+      ? await compileBundled(name)
+      : await compileCity(name as GeometryCity, relaxMaxM);
     const audit = auditGeometry(city, net);
     cityTotals[name] = totals(audit);
     const top = worst(audit);
     (report.cities as Record<string, unknown>)[name] = {
       totals: cityTotals[name],
+      ...(bundled && { drivingSide: net.drivingSide, seconds: secondsSince(cityStarted) }),
       lengths: audit.lengths,
       worst: top,
       ...entities(audit),
     };
+    if (bundled)
+      lines.push(`${name} (bundled, ${net.drivingSide}-hand): ${secondsSince(cityStarted)} s`);
     lines.push(`${name} worst 20 (id value):`);
     lines.push(`  width maxM: ${compact(top.width, 'road', 'maxM')}`);
     lines.push(`  gap maxM: ${compact(top.gap, 'roads', 'maxM')}`);
@@ -2434,7 +2470,9 @@ if (process.argv[1]?.replaceAll('\\', '/').endsWith('/geometry-audit.ts')) {
   const columns = Object.keys(Object.values(cityTotals)[0]!);
   const half = Math.ceil(columns.length / 2);
   for (const table of [cityTotals, caseTotals])
-    for (const part of [columns.slice(0, half), columns.slice(half)])
+    for (const part of Object.keys(table).length
+      ? [columns.slice(0, half), columns.slice(half)]
+      : [])
       console.table(
         Object.fromEntries(
           Object.entries(table).map(([k, v]) => [
@@ -2444,6 +2482,6 @@ if (process.argv[1]?.replaceAll('\\', '/').endsWith('/geometry-audit.ts')) {
         ),
       );
   console.info(lines.join('\n'));
-  console.info(`geometry audit: ${((performance.now() - started) / 1000).toFixed(1)} s`);
+  console.info(`geometry audit: ${secondsSince(started).toFixed(1)} s`);
   if (out) writeFileSync(out, JSON.stringify(report, null, 1));
 }
