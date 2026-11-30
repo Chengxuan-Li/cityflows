@@ -30,11 +30,13 @@ import { limit } from '../timeouts';
 // TASK-397 re-pins London City's and Heathrow's graphs and first minute: their mini-roundabouts'
 // movements go round the island. Loaded states and boards are unchanged.
 // TASK-399: Zurich's graph loses a duplicate helipad; startup state and board are unchanged.
+// TASK-432 re-pins London City's and Heathrow's graphs and startup states (one and two car parks
+// the import had dropped are back). Airside and boards are unchanged.
 const pins = [
   {
     id: 'london-city-airport',
-    compiled: 'd0b1c82de4b4bcc3506755e0731826a2471e13361a56b40e493ded554593cb53',
-    state: [1431880765, 2111486227],
+    compiled: 'b847f69cd53e181b4f1c949a2f52f40c125e3fa49a48a407bac24edf40daf34a',
+    state: [246465147, 1391950862],
     board: 'b1c98cc15570f53d5c02f8cf2828b09879337d4d04325b68fcb4eebfe15f180c',
   },
   {
@@ -51,8 +53,8 @@ const pins = [
   },
   {
     id: 'heathrow',
-    compiled: '12b51aeb539d75b26abfd83e77cff37fa24fcc9d6b34965098ad7ce73c1ef9f5',
-    state: [1362979378, 1225375150],
+    compiled: 'ffa83b7ebbeb9709c4fa84e545ecb463564beeb42bc9f62a2a86cea854153d5f',
+    state: [3490576234, 3204498699],
     board: '435dc959537475c17c6bf90a6934b8882ab64c0773940341c03a49d4c60e3e98',
   },
 ];
