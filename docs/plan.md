@@ -6582,8 +6582,8 @@ each merge (44095d5, 60f2cdc, be205a5, 263ab29, da7179c); the city job took 29.6
   - **Gates:** merged-tree `npm run check` 2,395 passed, 2 skipped; Zurich day 1 and Heathrow peak 3 identical on it. City, traffic light, e2e light,
     startup and city identity passed on the branches. The full traffic, Playwright and performance suites were not run.
   - **For the owner:** adopt the TASK-404 fix (A380 spacing: wake shortfalls on Heathrow days 14, 5, 7 to 0) at 2,619 / 1,333 / 72 against
-    2,623 / 1,330 / 68? It fails the strict rule on 4 movements and 4 go-arounds in three days. The lead is running Heathrow day 3 of the fix with
-    TASK-405 on it for the overlap count.
+    2,623 / 1,330 / 68? It fails the strict rule on 4 movements and 4 go-arounds in three days. With TASK-405 on it, full Heathrow day 3
+    has 0 overlaps (4 without) and is otherwise unchanged: 863 / 438 / 26. Days 1 and 2 and the other airports were not re-run with both.
   - Numbers used: 403, 404, 405. Next free airside number: 406. Worktrees and branches of 399, 403, 404, 405 are kept.
 
 - 2026-11-30 (lead): TASK-399's crossing rule is on main and on by default, as the owner asked (`T399X=0` turns it off). Over
