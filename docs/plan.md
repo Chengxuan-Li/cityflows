@@ -431,6 +431,8 @@ assigned. "Owns" is the file surface the task may touch; two active tasks never 
 | [TASK-433](tasks/TASK-433.md) | sim | Stop signs and the car that halts past its line | see contract | 401, 402 | owner gates of 2026-11-30 | started 2026-11-30 |
 | [TASK-434](tasks/TASK-434.md) | sim | One stream starves the other at a saturated merge and roundabout | see contract | 401, 402 | owner gates of 2026-11-30 | started 2026-11-30 |
 | [TASK-435](tasks/TASK-435.md) | bench | Munich's full-day jam after 10:00: cause only | see contract | 401, 402 | owner gates of 2026-11-30 | started 2026-11-30 |
+| [TASK-420](tasks/TASK-420.md) | schema | Operations layer: the shared transit schema, written proposal | `docs/tasks/` | - | the owner reads it before any code | written 2026-11-30, waits for the owner |
+| [TASK-425](tasks/TASK-425.md) | - | Generated cities: requirements, written proposal | `docs/tasks/` | - | the owner reads it before any code | written 2026-11-30, waits for the owner |
 | [TASK-210](tasks/TASK-210.md) | render | Roof shapes in 3D: round, dome and onion (the Schwabentor), other flat fallbacks | `src/render3d/roofs.ts` | 201, 206 | fallback counts, shape tests, close-ups, frame budget | done 2026-11-19 |
 | [TASK-211](tasks/TASK-211.md) | 9 | Full-demand step time 15% faster, state hashes identical (TASK-187 follow-up) | `src/sim/**` performance | 187, 202, 204 | phase tables, identical hashes, interleaved timings | done 2026-11-19 (23.1% faster, hashes identical) |
 | [TASK-060](tasks/TASK-060.md) | 5 | Tooling: workflow actions and audit advisories | `.github/workflows/ci.yml`, `package.json` devDependencies, lockfile, `eslint.config.js` | - | CI green without deprecation notes, audit clean | done (actions only; see review) |
