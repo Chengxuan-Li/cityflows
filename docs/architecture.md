@@ -4099,6 +4099,10 @@ the city, and roads retain the strongest tone.
   without an outline (TASK-348) keeps its placement. Each lane then has its own span (the stop
   position, the walk link's line through `crossingCentres` and the street strips follow it).
   TASK-215's doubled-crossing rule is not taken (owner, 2026-11-28).
+- TASK-437 (candidate): at a signalized node, arms that only enter it, each crossed, within 30
+  degrees of each other take one band, square to the mean of their directions, at the place
+  TASK-386's rule gives for all their ends together and running across their lane blocks' overlap
+  (the outline's gore); their stop lines follow it. Defaults, paint and walk links stay per arm.
 - TASK-257 (owner-approved field): a crossing walk link's optional `marking` is its paint as OSM
   maps it, read by the importer (`crossingMarking`) from the way's tags, else from its nearest
   crossing node along the way that has them (per link, so a way over a divided road can be
