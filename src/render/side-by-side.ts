@@ -4,10 +4,12 @@ import {
   cumulativeLengths,
   nearestOnPolyline,
   pointAtDistance,
+  pointInPolygon,
   preparePolygon,
 } from '../geo/polyline';
 import type { Vec2 } from '../geo/vec2';
 import type { CompiledCity, CRoad } from '../network';
+import { forkArms, forkLanes } from './road-paint';
 import type { CityGeometry } from './types';
 
 /** Within this angle the two roads run side by side (B55, TASK-131 checkpoint 2: 30 degrees takes
@@ -137,6 +139,11 @@ function measure(
     boundaries[road] ??= chunked(ring);
     return insides[road](p) || nearestWithin(road, p, NEAR_M, boundaries) !== undefined;
   };
+  // TASK-436: between the one-way arms of a fork or merge, the strip is not drawn where it stands in
+  // the lanes of one of them, nor from there to the node: they are one carriageway there
+  // (Philadelphia n:1166).
+  const oneWayFork = (a: CRoad, b: CRoad) =>
+    a.streetGroupId === null && b.streetGroupId === null && forkArms(a, b);
   const edges: SideBySideEdge[] = [];
   for (const a of roads) {
     for (const k of index.search(...boxes[a.idx]!)) {
@@ -144,6 +151,9 @@ function measure(
       if (b.idx <= a.idx) continue;
       if (!different(a, b) || grade(a) !== grade(b)) continue;
       if (a.corridorId && a.corridorId === b.corridorId) continue;
+      const arms = oneWayFork(a, b)
+        ? [a, b].flatMap((r) => forkLanes(city, r, SIDE_BY_SIDE_EDGE_M / 2))
+        : [];
       const shared = [a.from, a.to].filter((n) => n === b.from || n === b.to);
       const ends = [...new Set([a.from, a.to, b.from, b.to])].filter(
         (n) => city.nodes[n]!.outline.length,
@@ -188,7 +198,9 @@ function measure(
         if (run.length >= 2) runs.push(run);
         run = [];
       };
+      let joined = false;
       for (const [from, to] of spans) {
+        if (joined) break;
         const end = Math.min(total, to);
         for (let s = Math.floor(from); s <= end + 1e-6; s += STEP_M) {
           // A window of `COARSE_M` whose middle is farther than `gap` and half the window from b
@@ -215,7 +227,16 @@ function measure(
             junction === undefined
               ? touches(a.idx, m) && touches(b.idx, m)
               : shared.includes(junction) && !covered(junction, m);
-          if (valid) run.push({ m, p, q, outside: junction === undefined });
+          if (valid && arms.some((ring) => pointInPolygon(m, ring, 0))) {
+            if (a.from === b.from) {
+              run = [];
+              runs.length = 0;
+            } else {
+              flush();
+              joined = true;
+              break;
+            }
+          } else if (valid) run.push({ m, p, q, outside: junction === undefined });
           else flush();
         }
         flush();

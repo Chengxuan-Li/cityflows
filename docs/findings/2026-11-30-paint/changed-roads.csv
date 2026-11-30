@@ -1,0 +1,1289 @@
+city,kind,road,before,after
+freiburg,bar m,r:1381 r:2083,1.8,0.0
+freiburg,bar m,r:1560 r:1562,12.6,0.0
+sindelfingen,bar m,r:1004 r:435,5.8,0.0
+sindelfingen,bar m,r:13 r:439,31.9,4.0
+philadelphia,edge m,r:1056,107.4,103.9
+philadelphia,edge m,r:12,173.7,129.9
+philadelphia,edge m,r:1304,175.3,130.6
+philadelphia,edge m,r:1491,153.1,147.4
+philadelphia,edge m,r:1530,10.0,5.0
+philadelphia,edge m,r:1560,40.6,37.4
+philadelphia,edge m,r:1630,67.6,33.4
+philadelphia,edge m,r:1637,126.1,106.2
+philadelphia,edge m,r:1665,86.7,66.7
+philadelphia,edge m,r:1697,87.2,84.7
+philadelphia,edge m,r:722,98.2,75.2
+philadelphia,edge m,r:748,108.9,75.3
+philadelphia,edge m,r:9,9.8,5.0
+philadelphia,bar m,r:1259 r:1491,1.6,0.0
+philadelphia,bar m,r:1630 r:748,19.9,0.0
+philadelphia,bar m,r:1637 r:1665,19.0,0.0
+philadelphia,bar m,r:1697 r:830,3.9,0.0
+philadelphia,bar m,r:474 r:743,3.9,0.0
+york,edge m,r:1187,23.9,14.9
+york,edge m,r:1437,71.6,56.7
+york,edge m,r:1731,69.5,58.5
+york,edge m,r:2012,15.8,8.4
+york,edge m,r:2141,29.3,15.8
+york,edge m,r:221,53.3,42.7
+york,edge m,r:4642,1.0,0.0
+york,bar m,r:1134 r:3361,3.7,0.0
+york,bar m,r:1251 r:1550,3.9,0.0
+york,bar m,r:1600 r:940,4.6,0.0
+york,bar m,r:669 r:680,6.5,0.0
+london-city-airport,edge m,r:1156,151.8,133.6
+london-city-airport,edge m,r:1186,118.9,117.3
+london-city-airport,edge m,r:1686,133.0,131.1
+london-city-airport,edge m,r:3418,47.4,46.7
+heathrow,edge m,r:10040,111.6,79.9
+heathrow,edge m,r:10042,24.9,16.0
+heathrow,edge m,r:10043,27.1,16.4
+heathrow,edge m,r:10047,20.2,16.8
+heathrow,edge m,r:10244,126.3,112.5
+heathrow,edge m,r:104,151.5,135.7
+heathrow,edge m,r:10421,18.3,9.9
+heathrow,edge m,r:10444,61.2,47.9
+heathrow,edge m,r:10480,152.2,139.6
+heathrow,edge m,r:10481,97.1,90.3
+heathrow,edge m,r:11598,628.9,623.5
+heathrow,edge m,r:11901,333.9,323.4
+heathrow,edge m,r:11914,298.1,284.4
+heathrow,edge m,r:11938,78.7,67.9
+heathrow,edge m,r:11940,53.3,42.8
+heathrow,edge m,r:11943,72.9,62.5
+heathrow,edge m,r:11947,69.2,55.5
+heathrow,edge m,r:11948,177.0,164.0
+heathrow,edge m,r:11950,245.3,237.9
+heathrow,edge m,r:11977,78.5,71.5
+heathrow,edge m,r:1207,32.5,22.9
+heathrow,edge m,r:12825,729.0,723.6
+heathrow,edge m,r:13189,30.1,24.1
+heathrow,edge m,r:1764,12.9,9.4
+heathrow,edge m,r:1778,14.1,7.8
+heathrow,edge m,r:1785,65.1,52.3
+heathrow,edge m,r:1821,40.4,35.0
+heathrow,edge m,r:1848,66.0,63.9
+heathrow,edge m,r:1955,413.4,403.7
+heathrow,edge m,r:1968,425.9,343.6
+heathrow,edge m,r:1973,460.9,384.2
+heathrow,edge m,r:2362,40.1,30.0
+heathrow,edge m,r:2593,19.0,9.2
+heathrow,edge m,r:2611,33.8,22.9
+heathrow,edge m,r:2681,38.7,29.0
+heathrow,edge m,r:2689,38.4,28.7
+heathrow,edge m,r:2709,293.3,279.8
+heathrow,edge m,r:2712,19.0,7.9
+heathrow,edge m,r:2717,52.4,41.3
+heathrow,edge m,r:2721,110.8,98.9
+heathrow,edge m,r:2724,247.1,242.4
+heathrow,edge m,r:2736,130.3,117.3
+heathrow,edge m,r:2742,38.3,32.0
+heathrow,edge m,r:2743,17.8,6.3
+heathrow,edge m,r:2774,16.2,10.3
+heathrow,edge m,r:2780,241.4,234.3
+heathrow,edge m,r:2812,31.0,24.4
+heathrow,edge m,r:2815,33.7,24.1
+heathrow,edge m,r:3102,4.0,3.5
+heathrow,edge m,r:3149,165.8,152.1
+heathrow,edge m,r:3153,149.3,138.4
+heathrow,edge m,r:3386,101.3,87.6
+heathrow,edge m,r:3480,28.1,20.5
+heathrow,edge m,r:3499,93.8,83.7
+heathrow,edge m,r:3595,77.7,64.9
+heathrow,edge m,r:3598,233.8,211.4
+heathrow,edge m,r:3705,231.7,222.4
+heathrow,edge m,r:3710,172.9,161.5
+heathrow,edge m,r:3726,217.7,205.2
+heathrow,edge m,r:3729,57.7,45.3
+heathrow,edge m,r:3739,25.3,20.5
+heathrow,edge m,r:3740,110.1,96.0
+heathrow,edge m,r:3741,454.5,444.5
+heathrow,edge m,r:3744,130.3,114.1
+heathrow,edge m,r:3745,38.4,33.3
+heathrow,edge m,r:3789,465.5,444.0
+heathrow,edge m,r:3807,393.7,385.7
+heathrow,edge m,r:3838,124.5,110.8
+heathrow,edge m,r:3863,10.8,2.6
+heathrow,edge m,r:3877,63.8,62.1
+heathrow,edge m,r:3927,75.6,57.8
+heathrow,edge m,r:3986,46.4,34.4
+heathrow,edge m,r:4091,130.0,115.1
+heathrow,edge m,r:4231,15.0,7.9
+heathrow,edge m,r:4284,153.7,149.0
+heathrow,edge m,r:4348,21.3,16.4
+heathrow,edge m,r:4357,26.6,19.7
+heathrow,edge m,r:4401,33.9,25.8
+heathrow,edge m,r:459,239.8,217.6
+heathrow,edge m,r:4644,15.8,9.5
+heathrow,edge m,r:4651,85.3,79.9
+heathrow,edge m,r:4667,22.9,17.5
+heathrow,edge m,r:4668,21.6,15.2
+heathrow,edge m,r:4700,96.0,66.8
+heathrow,edge m,r:4801,86.0,82.5
+heathrow,edge m,r:4873,226.2,210.5
+heathrow,edge m,r:5041,22.8,16.4
+heathrow,edge m,r:5144,58.2,50.8
+heathrow,edge m,r:5148,77.1,71.2
+heathrow,edge m,r:5156,21.7,15.8
+heathrow,edge m,r:5167,32.7,24.8
+heathrow,edge m,r:5403,17.8,0.0
+heathrow,edge m,r:5410,20.0,16.3
+heathrow,edge m,r:5464,17.0,9.5
+heathrow,edge m,r:5473,24.1,17.3
+heathrow,edge m,r:5503,48.0,40.1
+heathrow,edge m,r:5519,138.3,125.1
+heathrow,edge m,r:5523,46.4,29.9
+heathrow,edge m,r:5526,168.2,132.5
+heathrow,edge m,r:5530,166.8,128.4
+heathrow,edge m,r:5532,175.9,136.6
+heathrow,edge m,r:5536,5.9,5.2
+heathrow,edge m,r:5537,6.3,5.6
+heathrow,edge m,r:5538,185.8,156.1
+heathrow,edge m,r:5566,52.3,38.1
+heathrow,edge m,r:5572,31.4,21.4
+heathrow,edge m,r:5632,840.0,818.7
+heathrow,edge m,r:5645,20.2,15.5
+heathrow,edge m,r:5660,32.9,21.9
+heathrow,edge m,r:5680,15.1,8.8
+heathrow,edge m,r:6088,328.6,312.2
+heathrow,edge m,r:6178,22.0,17.1
+heathrow,edge m,r:6189,88.1,54.6
+heathrow,edge m,r:6394,159.8,144.4
+heathrow,edge m,r:6565,18.1,7.2
+heathrow,edge m,r:6764,46.8,36.1
+heathrow,edge m,r:6976,89.2,75.3
+heathrow,edge m,r:7082,21.9,15.1
+heathrow,edge m,r:7386,34.1,26.4
+heathrow,edge m,r:7596,167.4,155.4
+heathrow,edge m,r:7612,14.2,9.4
+heathrow,edge m,r:7812,18.7,11.9
+heathrow,edge m,r:7866,43.3,29.3
+heathrow,edge m,r:7867,27.2,18.4
+heathrow,edge m,r:7869,50.0,38.9
+heathrow,edge m,r:7905,29.2,20.0
+heathrow,edge m,r:81,26.4,18.8
+heathrow,edge m,r:8284,21.6,3.5
+heathrow,edge m,r:8287,28.6,11.4
+heathrow,edge m,r:8291,20.8,10.9
+heathrow,edge m,r:8294,36.8,29.5
+heathrow,edge m,r:8374,30.3,20.0
+heathrow,edge m,r:8397,147.4,142.9
+heathrow,edge m,r:8400,94.1,80.8
+heathrow,edge m,r:8428,94.5,80.8
+heathrow,edge m,r:8469,132.4,121.8
+heathrow,edge m,r:8470,136.6,124.5
+heathrow,edge m,r:85,17.1,6.8
+heathrow,edge m,r:8561,17.4,10.5
+heathrow,edge m,r:8595,84.9,56.0
+heathrow,edge m,r:8613,136.5,132.3
+heathrow,edge m,r:8714,162.0,156.6
+heathrow,edge m,r:8722,21.0,13.8
+heathrow,edge m,r:8724,14.3,6.8
+heathrow,edge m,r:8727,9.6,5.3
+heathrow,edge m,r:8728,13.7,6.8
+heathrow,edge m,r:8729,13.5,5.9
+heathrow,edge m,r:8765,42.6,34.9
+heathrow,edge m,r:8766,42.8,33.3
+heathrow,edge m,r:8878,43.1,32.0
+heathrow,edge m,r:89,40.3,36.2
+heathrow,edge m,r:9097,57.5,53.1
+heathrow,edge m,r:92,30.7,21.6
+heathrow,edge m,r:9291,130.3,122.4
+heathrow,edge m,r:9510,43.8,36.5
+heathrow,edge m,r:9642,47.4,43.0
+heathrow,edge m,r:9730,34.4,30.5
+heathrow,edge m,r:9756,17.6,14.2
+heathrow,edge m,r:9759,16.5,8.3
+heathrow,bar m,r:10244 r:8639,12.0,2.0
+heathrow,bar m,r:104 r:4888,10.7,0.0
+heathrow,bar m,r:10421 r:6312,4.5,0.0
+heathrow,bar m,r:10480 r:3710,6.9,0.0
+heathrow,bar m,r:111 r:2593,6.4,0.0
+heathrow,bar m,r:119 r:5566,6.6,0.0
+heathrow,bar m,r:1676 r:6392,10.7,0.0
+heathrow,bar m,r:1764 r:89,1.9,0.0
+heathrow,bar m,r:2071 r:9504,11.4,0.0
+heathrow,bar m,r:2302 r:3900,4.9,0.0
+heathrow,bar m,r:2308 r:4091,3.9,0.0
+heathrow,bar m,r:2325 r:3807,9.3,0.0
+heathrow,bar m,r:2362 r:9685,5.7,0.0
+heathrow,bar m,r:2717 r:3601,19.7,2.9
+heathrow,bar m,r:2724 r:2742,4.6,0.0
+heathrow,bar m,r:2732 r:2792,11.6,0.0
+heathrow,bar m,r:3277 r:9831,10.1,2.9
+heathrow,bar m,r:3386 r:6424,12.9,0.0
+heathrow,bar m,r:3636 r:4147,9.8,0.0
+heathrow,bar m,r:3671 r:3675,5.8,0.0
+heathrow,bar m,r:3740 r:4888,17.7,5.9
+heathrow,bar m,r:3789 r:5632,21.0,0.0
+heathrow,bar m,r:3874 r:459,16.7,0.0
+heathrow,bar m,r:4139 r:6279,2.9,0.0
+heathrow,bar m,r:4141 r:4316,10.5,0.0
+heathrow,bar m,r:454 r:6393,3.0,0.0
+heathrow,bar m,r:5101 r:5554,27.6,14.8
+heathrow,bar m,r:5167 r:9097,5.7,0.0
+heathrow,bar m,r:5519 r:5776,5.7,0.0
+heathrow,bar m,r:5768 r:6764,2.9,0.0
+heathrow,bar m,r:6279 r:8986,3.9,0.0
+heathrow,bar m,r:7905 r:7912,9.4,0.0
+heathrow,bar m,r:8397 r:9642,6.6,0.0
+heathrow,bar m,r:8405 r:8407,3.8,0.0
+heathrow,bar m,r:8426 r:8427,10.1,0.0
+heathrow,bar m,r:9479 r:9480,5.8,0.0
+zurich-airport,bar m,r:1185 r:2976,18.7,0.0
+zurich-airport,bar m,r:2431 r:3758,18.9,0.0
+zurich-airport,bar m,r:2593 r:3772,3.0,0.0
+zurich-airport,bar m,r:2963 r:781,15.8,0.0
+zurich-airport,bar m,r:2970 r:5351,16.0,0.0
+zurich-airport,bar m,r:2982 r:3077,7.9,0.0
+zurich-airport,bar m,r:2982 r:3078,6.0,0.0
+zurich-airport,bar m,r:3407 r:4402,6.2,0.0
+boston-logan,edge m,r:1281,251.3,237.6
+boston-logan,edge m,r:1365,104.2,92.9
+boston-logan,edge m,r:1798,195.6,183.5
+boston-logan,edge m,r:1879,51.9,43.2
+boston-logan,edge m,r:1899,192.8,174.8
+boston-logan,edge m,r:1929,48.4,34.0
+boston-logan,edge m,r:2058,101.3,92.5
+boston-logan,edge m,r:2060,95.5,82.3
+boston-logan,edge m,r:2064,429.3,417.6
+boston-logan,edge m,r:2071,55.8,47.3
+boston-logan,edge m,r:2113,165.7,164.9
+boston-logan,edge m,r:2349,64.3,51.0
+boston-logan,edge m,r:2403,255.2,197.3
+boston-logan,edge m,r:2763,169.5,155.3
+boston-logan,edge m,r:2765,153.3,140.6
+boston-logan,edge m,r:2801,253.7,241.8
+boston-logan,edge m,r:2803,98.0,88.4
+boston-logan,edge m,r:2808,36.4,21.9
+boston-logan,edge m,r:2809,52.9,38.3
+boston-logan,edge m,r:2822,94.7,79.4
+boston-logan,edge m,r:2828,20.7,9.1
+boston-logan,edge m,r:2870,64.2,53.2
+boston-logan,edge m,r:3087,33.5,30.8
+boston-logan,edge m,r:3090,4.9,1.6
+boston-logan,edge m,r:3415,30.9,19.0
+boston-logan,edge m,r:3440,190.4,175.7
+boston-logan,edge m,r:3493,32.1,28.2
+boston-logan,edge m,r:3737,250.5,223.2
+boston-logan,edge m,r:3887,10.5,3.0
+boston-logan,edge m,r:4024,230.3,172.7
+boston-logan,edge m,r:4035,19.9,13.8
+boston-logan,edge m,r:4050,192.7,183.1
+boston-logan,edge m,r:4140,537.0,524.3
+boston-logan,edge m,r:4210,863.9,643.6
+boston-logan,edge m,r:4212,1574.4,1337.3
+boston-logan,edge m,r:4225,134.3,106.9
+boston-logan,edge m,r:4226,253.4,221.7
+boston-logan,edge m,r:4229,127.1,53.0
+boston-logan,edge m,r:4234,117.0,86.8
+boston-logan,edge m,r:4236,54.7,28.2
+boston-logan,edge m,r:4238,55.6,27.6
+boston-logan,edge m,r:4245,238.4,225.3
+boston-logan,edge m,r:4246,573.4,559.3
+boston-logan,edge m,r:4250,337.0,307.2
+boston-logan,edge m,r:4269,267.0,254.3
+boston-logan,edge m,r:4274,1096.5,1062.9
+boston-logan,edge m,r:4276,150.3,140.2
+boston-logan,edge m,r:4280,176.0,161.8
+boston-logan,edge m,r:4289,238.1,230.2
+boston-logan,edge m,r:4292,20.0,10.8
+boston-logan,edge m,r:4295,24.2,18.0
+boston-logan,edge m,r:4298,372.7,359.1
+boston-logan,edge m,r:4303,131.4,117.5
+boston-logan,edge m,r:4331,14.6,8.6
+boston-logan,edge m,r:4387,96.2,81.4
+boston-logan,edge m,r:4390,47.6,41.2
+boston-logan,edge m,r:586,201.4,140.2
+boston-logan,edge m,r:691,201.5,139.4
+boston-logan,edge m,r:761,180.5,172.5
+boston-logan,bar m,r:2060 r:761,5.8,0.0
+boston-logan,bar m,r:2349 r:4050,7.4,0.0
+boston-logan,bar m,r:3440 r:4295,12.7,0.0
+boston-logan,bar m,r:4248 r:608,23.8,0.0
+boston-logan,bar m,r:4265 r:4270,6.9,0.0
+boston-logan,bar m,r:4289 r:4298,5.6,0.0
+freiburg,keep-clear on a bend,r:10,,
+freiburg,keep-clear on a bend,r:1014,,
+freiburg,keep-clear on a bend,r:1015,,
+freiburg,keep-clear on a bend,r:1140,,
+freiburg,keep-clear on a bend,r:1161,,
+freiburg,keep-clear on a bend,r:1189,,
+freiburg,keep-clear on a bend,r:1201,,
+freiburg,keep-clear on a bend,r:1268,,
+freiburg,keep-clear on a bend,r:1269,,
+freiburg,keep-clear on a bend,r:1290,,
+freiburg,keep-clear on a bend,r:1360,,
+freiburg,keep-clear on a bend,r:1362,,
+freiburg,keep-clear on a bend,r:1369,,
+freiburg,keep-clear on a bend,r:1383,,
+freiburg,keep-clear on a bend,r:1393,,
+freiburg,keep-clear on a bend,r:1394,,
+freiburg,keep-clear on a bend,r:1463,,
+freiburg,keep-clear on a bend,r:1464,,
+freiburg,keep-clear on a bend,r:153,,
+freiburg,keep-clear on a bend,r:1553,,
+freiburg,keep-clear on a bend,r:1554,,
+freiburg,keep-clear on a bend,r:1568,,
+freiburg,keep-clear on a bend,r:159,,
+freiburg,keep-clear on a bend,r:1591,,
+freiburg,keep-clear on a bend,r:1676,,
+freiburg,keep-clear on a bend,r:1683,,
+freiburg,keep-clear on a bend,r:1684,,
+freiburg,keep-clear on a bend,r:1694,,
+freiburg,keep-clear on a bend,r:1700,,
+freiburg,keep-clear on a bend,r:1737,,
+freiburg,keep-clear on a bend,r:1804,,
+freiburg,keep-clear on a bend,r:181,,
+freiburg,keep-clear on a bend,r:1854,,
+freiburg,keep-clear on a bend,r:1858,,
+freiburg,keep-clear on a bend,r:1859,,
+freiburg,keep-clear on a bend,r:187,,
+freiburg,keep-clear on a bend,r:1939,,
+freiburg,keep-clear on a bend,r:1942,,
+freiburg,keep-clear on a bend,r:1957,,
+freiburg,keep-clear on a bend,r:1961,,
+freiburg,keep-clear on a bend,r:2072,,
+freiburg,keep-clear on a bend,r:2102,,
+freiburg,keep-clear on a bend,r:2145,,
+freiburg,keep-clear on a bend,r:2156,,
+freiburg,keep-clear on a bend,r:2174,,
+freiburg,keep-clear on a bend,r:2180,,
+freiburg,keep-clear on a bend,r:2181,,
+freiburg,keep-clear on a bend,r:2192,,
+freiburg,keep-clear on a bend,r:2193,,
+freiburg,keep-clear on a bend,r:220,,
+freiburg,keep-clear on a bend,r:2233,,
+freiburg,keep-clear on a bend,r:244,,
+freiburg,keep-clear on a bend,r:249,,
+freiburg,keep-clear on a bend,r:253,,
+freiburg,keep-clear on a bend,r:271,,
+freiburg,keep-clear on a bend,r:274,,
+freiburg,keep-clear on a bend,r:278,,
+freiburg,keep-clear on a bend,r:279,,
+freiburg,keep-clear on a bend,r:296,,
+freiburg,keep-clear on a bend,r:309,,
+freiburg,keep-clear on a bend,r:320,,
+freiburg,keep-clear on a bend,r:327,,
+freiburg,keep-clear on a bend,r:334,,
+freiburg,keep-clear on a bend,r:425,,
+freiburg,keep-clear on a bend,r:500,,
+freiburg,keep-clear on a bend,r:503,,
+freiburg,keep-clear on a bend,r:559,,
+freiburg,keep-clear on a bend,r:562,,
+freiburg,keep-clear on a bend,r:565,,
+freiburg,keep-clear on a bend,r:622,,
+freiburg,keep-clear on a bend,r:633,,
+freiburg,keep-clear on a bend,r:681,,
+freiburg,keep-clear on a bend,r:725,,
+freiburg,keep-clear on a bend,r:805,,
+freiburg,keep-clear on a bend,r:872,,
+freiburg,keep-clear on a bend,r:885,,
+freiburg,keep-clear on a bend,r:904,,
+freiburg,keep-clear on a bend,r:922,,
+freiburg,keep-clear on a bend,r:929,,
+freiburg,keep-clear on a bend,r:935,,
+munich,keep-clear on a bend,r:1000,,
+munich,keep-clear on a bend,r:1036,,
+munich,keep-clear on a bend,r:1046,,
+munich,keep-clear on a bend,r:1047,,
+munich,keep-clear on a bend,r:1059,,
+munich,keep-clear on a bend,r:1060,,
+munich,keep-clear on a bend,r:1075,,
+munich,keep-clear on a bend,r:1105,,
+munich,keep-clear on a bend,r:112,,
+munich,keep-clear on a bend,r:1139,,
+munich,keep-clear on a bend,r:1180,,
+munich,keep-clear on a bend,r:1195,,
+munich,keep-clear on a bend,r:1197,,
+munich,keep-clear on a bend,r:1198,,
+munich,keep-clear on a bend,r:1252,,
+munich,keep-clear on a bend,r:1273,,
+munich,keep-clear on a bend,r:1279,,
+munich,keep-clear on a bend,r:1308,,
+munich,keep-clear on a bend,r:1342,,
+munich,keep-clear on a bend,r:1350,,
+munich,keep-clear on a bend,r:1366,,
+munich,keep-clear on a bend,r:1370,,
+munich,keep-clear on a bend,r:140,,
+munich,keep-clear on a bend,r:159,,
+munich,keep-clear on a bend,r:160,,
+munich,keep-clear on a bend,r:230,,
+munich,keep-clear on a bend,r:269,,
+munich,keep-clear on a bend,r:273,,
+munich,keep-clear on a bend,r:35,,
+munich,keep-clear on a bend,r:357,,
+munich,keep-clear on a bend,r:370,,
+munich,keep-clear on a bend,r:371,,
+munich,keep-clear on a bend,r:375,,
+munich,keep-clear on a bend,r:45,,
+munich,keep-clear on a bend,r:453,,
+munich,keep-clear on a bend,r:462,,
+munich,keep-clear on a bend,r:47,,
+munich,keep-clear on a bend,r:525,,
+munich,keep-clear on a bend,r:542,,
+munich,keep-clear on a bend,r:574,,
+munich,keep-clear on a bend,r:575,,
+munich,keep-clear on a bend,r:588,,
+munich,keep-clear on a bend,r:601,,
+munich,keep-clear on a bend,r:606,,
+munich,keep-clear on a bend,r:634,,
+munich,keep-clear on a bend,r:639,,
+munich,keep-clear on a bend,r:663,,
+munich,keep-clear on a bend,r:669,,
+munich,keep-clear on a bend,r:67,,
+munich,keep-clear on a bend,r:676,,
+munich,keep-clear on a bend,r:72,,
+munich,keep-clear on a bend,r:73,,
+munich,keep-clear on a bend,r:746,,
+munich,keep-clear on a bend,r:765,,
+munich,keep-clear on a bend,r:772,,
+munich,keep-clear on a bend,r:773,,
+munich,keep-clear on a bend,r:86,,
+munich,keep-clear on a bend,r:864,,
+munich,keep-clear on a bend,r:917,,
+munich,keep-clear on a bend,r:921,,
+munich,keep-clear on a bend,r:991,,
+munich,keep-clear on a bend,r:999,,
+munich,keep-clear on a bend,r:10829,,
+sindelfingen,keep-clear on a bend,r:1077,,
+sindelfingen,keep-clear on a bend,r:1081,,
+sindelfingen,keep-clear on a bend,r:1109,,
+sindelfingen,keep-clear on a bend,r:1127,,
+sindelfingen,keep-clear on a bend,r:1128,,
+sindelfingen,keep-clear on a bend,r:1133,,
+sindelfingen,keep-clear on a bend,r:295,,
+sindelfingen,keep-clear on a bend,r:296,,
+sindelfingen,keep-clear on a bend,r:298,,
+sindelfingen,keep-clear on a bend,r:299,,
+sindelfingen,keep-clear on a bend,r:307,,
+sindelfingen,keep-clear on a bend,r:308,,
+sindelfingen,keep-clear on a bend,r:329,,
+sindelfingen,keep-clear on a bend,r:330,,
+sindelfingen,keep-clear on a bend,r:480,,
+sindelfingen,keep-clear on a bend,r:483,,
+sindelfingen,keep-clear on a bend,r:515,,
+sindelfingen,keep-clear on a bend,r:516,,
+sindelfingen,keep-clear on a bend,r:604,,
+sindelfingen,keep-clear on a bend,r:626,,
+sindelfingen,keep-clear on a bend,r:630,,
+sindelfingen,keep-clear on a bend,r:800,,
+sindelfingen,keep-clear on a bend,r:831,,
+sindelfingen,keep-clear on a bend,r:957,,
+philadelphia,keep-clear on a bend,r:1027,,
+philadelphia,keep-clear on a bend,r:1040,,
+philadelphia,keep-clear on a bend,r:1081,,
+philadelphia,keep-clear on a bend,r:1133,,
+philadelphia,keep-clear on a bend,r:1134,,
+philadelphia,keep-clear on a bend,r:1264,,
+philadelphia,keep-clear on a bend,r:1331,,
+philadelphia,keep-clear on a bend,r:1389,,
+philadelphia,keep-clear on a bend,r:139,,
+philadelphia,keep-clear on a bend,r:1390,,
+philadelphia,keep-clear on a bend,r:1409,,
+philadelphia,keep-clear on a bend,r:1460,,
+philadelphia,keep-clear on a bend,r:1512,,
+philadelphia,keep-clear on a bend,r:1518,,
+philadelphia,keep-clear on a bend,r:1519,,
+philadelphia,keep-clear on a bend,r:1538,,
+philadelphia,keep-clear on a bend,r:1560,,
+philadelphia,keep-clear on a bend,r:1561,,
+philadelphia,keep-clear on a bend,r:1568,,
+philadelphia,keep-clear on a bend,r:1578,,
+philadelphia,keep-clear on a bend,r:1585,,
+philadelphia,keep-clear on a bend,r:1604,,
+philadelphia,keep-clear on a bend,r:1630,,
+philadelphia,keep-clear on a bend,r:1647,,
+philadelphia,keep-clear on a bend,r:1648,,
+philadelphia,keep-clear on a bend,r:1733,,
+philadelphia,keep-clear on a bend,r:1772,,
+philadelphia,keep-clear on a bend,r:1773,,
+philadelphia,keep-clear on a bend,r:1811,,
+philadelphia,keep-clear on a bend,r:1827,,
+philadelphia,keep-clear on a bend,r:1832,,
+philadelphia,keep-clear on a bend,r:1845,,
+philadelphia,keep-clear on a bend,r:297,,
+philadelphia,keep-clear on a bend,r:298,,
+philadelphia,keep-clear on a bend,r:318,,
+philadelphia,keep-clear on a bend,r:495,,
+philadelphia,keep-clear on a bend,r:500,,
+philadelphia,keep-clear on a bend,r:540,,
+philadelphia,keep-clear on a bend,r:617,,
+philadelphia,keep-clear on a bend,r:650,,
+philadelphia,keep-clear on a bend,r:654,,
+philadelphia,keep-clear on a bend,r:659,,
+philadelphia,keep-clear on a bend,r:714,,
+philadelphia,keep-clear on a bend,r:718,,
+philadelphia,keep-clear on a bend,r:82,,
+philadelphia,keep-clear on a bend,r:849,,
+philadelphia,keep-clear on a bend,r:916,,
+philadelphia,keep-clear on a bend,r:951,,
+philadelphia,keep-clear on a bend,r:952,,
+philadelphia,keep-clear on a bend,r:999,,
+philadelphia,keep-clear on a bend,r:10550,,
+luebeck,keep-clear on a bend,r:1066,,
+luebeck,keep-clear on a bend,r:1067,,
+luebeck,keep-clear on a bend,r:1076,,
+luebeck,keep-clear on a bend,r:1091,,
+luebeck,keep-clear on a bend,r:1092,,
+luebeck,keep-clear on a bend,r:1094,,
+luebeck,keep-clear on a bend,r:1095,,
+luebeck,keep-clear on a bend,r:1100,,
+luebeck,keep-clear on a bend,r:1101,,
+luebeck,keep-clear on a bend,r:1102,,
+luebeck,keep-clear on a bend,r:1103,,
+luebeck,keep-clear on a bend,r:1138,,
+luebeck,keep-clear on a bend,r:1140,,
+luebeck,keep-clear on a bend,r:1145,,
+luebeck,keep-clear on a bend,r:119,,
+luebeck,keep-clear on a bend,r:1204,,
+luebeck,keep-clear on a bend,r:1227,,
+luebeck,keep-clear on a bend,r:1240,,
+luebeck,keep-clear on a bend,r:1242,,
+luebeck,keep-clear on a bend,r:1248,,
+luebeck,keep-clear on a bend,r:125,,
+luebeck,keep-clear on a bend,r:1263,,
+luebeck,keep-clear on a bend,r:1283,,
+luebeck,keep-clear on a bend,r:1288,,
+luebeck,keep-clear on a bend,r:1294,,
+luebeck,keep-clear on a bend,r:1296,,
+luebeck,keep-clear on a bend,r:1303,,
+luebeck,keep-clear on a bend,r:1304,,
+luebeck,keep-clear on a bend,r:1312,,
+luebeck,keep-clear on a bend,r:1322,,
+luebeck,keep-clear on a bend,r:1331,,
+luebeck,keep-clear on a bend,r:136,,
+luebeck,keep-clear on a bend,r:1419,,
+luebeck,keep-clear on a bend,r:1420,,
+luebeck,keep-clear on a bend,r:1423,,
+luebeck,keep-clear on a bend,r:1424,,
+luebeck,keep-clear on a bend,r:1426,,
+luebeck,keep-clear on a bend,r:1427,,
+luebeck,keep-clear on a bend,r:1448,,
+luebeck,keep-clear on a bend,r:1492,,
+luebeck,keep-clear on a bend,r:1493,,
+luebeck,keep-clear on a bend,r:1496,,
+luebeck,keep-clear on a bend,r:1497,,
+luebeck,keep-clear on a bend,r:1535,,
+luebeck,keep-clear on a bend,r:157,,
+luebeck,keep-clear on a bend,r:1617,,
+luebeck,keep-clear on a bend,r:1629,,
+luebeck,keep-clear on a bend,r:1632,,
+luebeck,keep-clear on a bend,r:1663,,
+luebeck,keep-clear on a bend,r:1664,,
+luebeck,keep-clear on a bend,r:1670,,
+luebeck,keep-clear on a bend,r:1671,,
+luebeck,keep-clear on a bend,r:1684,,
+luebeck,keep-clear on a bend,r:1698,,
+luebeck,keep-clear on a bend,r:170,,
+luebeck,keep-clear on a bend,r:172,,
+luebeck,keep-clear on a bend,r:1727,,
+luebeck,keep-clear on a bend,r:1728,,
+luebeck,keep-clear on a bend,r:1749,,
+luebeck,keep-clear on a bend,r:1750,,
+luebeck,keep-clear on a bend,r:1786,,
+luebeck,keep-clear on a bend,r:1787,,
+luebeck,keep-clear on a bend,r:1831,,
+luebeck,keep-clear on a bend,r:1832,,
+luebeck,keep-clear on a bend,r:1836,,
+luebeck,keep-clear on a bend,r:1839,,
+luebeck,keep-clear on a bend,r:1843,,
+luebeck,keep-clear on a bend,r:1851,,
+luebeck,keep-clear on a bend,r:1866,,
+luebeck,keep-clear on a bend,r:1867,,
+luebeck,keep-clear on a bend,r:1870,,
+luebeck,keep-clear on a bend,r:1878,,
+luebeck,keep-clear on a bend,r:190,,
+luebeck,keep-clear on a bend,r:192,,
+luebeck,keep-clear on a bend,r:20,,
+luebeck,keep-clear on a bend,r:2020,,
+luebeck,keep-clear on a bend,r:2054,,
+luebeck,keep-clear on a bend,r:2055,,
+luebeck,keep-clear on a bend,r:2059,,
+luebeck,keep-clear on a bend,r:2060,,
+luebeck,keep-clear on a bend,r:2072,,
+luebeck,keep-clear on a bend,r:2073,,
+luebeck,keep-clear on a bend,r:2086,,
+luebeck,keep-clear on a bend,r:2087,,
+luebeck,keep-clear on a bend,r:2099,,
+luebeck,keep-clear on a bend,r:2115,,
+luebeck,keep-clear on a bend,r:2211,,
+luebeck,keep-clear on a bend,r:2212,,
+luebeck,keep-clear on a bend,r:2214,,
+luebeck,keep-clear on a bend,r:2228,,
+luebeck,keep-clear on a bend,r:2257,,
+luebeck,keep-clear on a bend,r:2260,,
+luebeck,keep-clear on a bend,r:2285,,
+luebeck,keep-clear on a bend,r:2291,,
+luebeck,keep-clear on a bend,r:2292,,
+luebeck,keep-clear on a bend,r:2303,,
+luebeck,keep-clear on a bend,r:2346,,
+luebeck,keep-clear on a bend,r:2354,,
+luebeck,keep-clear on a bend,r:2387,,
+luebeck,keep-clear on a bend,r:2394,,
+luebeck,keep-clear on a bend,r:24,,
+luebeck,keep-clear on a bend,r:243,,
+luebeck,keep-clear on a bend,r:2453,,
+luebeck,keep-clear on a bend,r:250,,
+luebeck,keep-clear on a bend,r:255,,
+luebeck,keep-clear on a bend,r:26,,
+luebeck,keep-clear on a bend,r:260,,
+luebeck,keep-clear on a bend,r:265,,
+luebeck,keep-clear on a bend,r:268,,
+luebeck,keep-clear on a bend,r:276,,
+luebeck,keep-clear on a bend,r:279,,
+luebeck,keep-clear on a bend,r:281,,
+luebeck,keep-clear on a bend,r:282,,
+luebeck,keep-clear on a bend,r:296,,
+luebeck,keep-clear on a bend,r:297,,
+luebeck,keep-clear on a bend,r:315,,
+luebeck,keep-clear on a bend,r:32,,
+luebeck,keep-clear on a bend,r:325,,
+luebeck,keep-clear on a bend,r:34,,
+luebeck,keep-clear on a bend,r:359,,
+luebeck,keep-clear on a bend,r:38,,
+luebeck,keep-clear on a bend,r:389,,
+luebeck,keep-clear on a bend,r:390,,
+luebeck,keep-clear on a bend,r:403,,
+luebeck,keep-clear on a bend,r:419,,
+luebeck,keep-clear on a bend,r:436,,
+luebeck,keep-clear on a bend,r:437,,
+luebeck,keep-clear on a bend,r:445,,
+luebeck,keep-clear on a bend,r:491,,
+luebeck,keep-clear on a bend,r:56,,
+luebeck,keep-clear on a bend,r:594,,
+luebeck,keep-clear on a bend,r:62,,
+luebeck,keep-clear on a bend,r:628,,
+luebeck,keep-clear on a bend,r:664,,
+luebeck,keep-clear on a bend,r:68,,
+luebeck,keep-clear on a bend,r:688,,
+luebeck,keep-clear on a bend,r:689,,
+luebeck,keep-clear on a bend,r:757,,
+luebeck,keep-clear on a bend,r:762,,
+luebeck,keep-clear on a bend,r:763,,
+luebeck,keep-clear on a bend,r:769,,
+luebeck,keep-clear on a bend,r:770,,
+luebeck,keep-clear on a bend,r:816,,
+luebeck,keep-clear on a bend,r:820,,
+luebeck,keep-clear on a bend,r:831,,
+luebeck,keep-clear on a bend,r:832,,
+luebeck,keep-clear on a bend,r:835,,
+luebeck,keep-clear on a bend,r:911,,
+luebeck,keep-clear on a bend,r:915,,
+luebeck,keep-clear on a bend,r:93,,
+luebeck,keep-clear on a bend,r:963,,
+luebeck,keep-clear on a bend,r:989,,
+luebeck,keep-clear on a bend,r:990,,
+luebeck,keep-clear on a bend,r:13653,,
+luebeck,keep-clear on a bend,r:13654,,
+luebeck,keep-clear on a bend,r:13661,,
+luebeck,keep-clear on a bend,r:13662,,
+luebeck,keep-clear on a bend,r:13663,,
+luebeck,keep-clear on a bend,r:13664,,
+luebeck,keep-clear on a bend,r:13670,,
+york,keep-clear on a bend,r:1004,,
+york,keep-clear on a bend,r:1054,,
+york,keep-clear on a bend,r:1165,,
+york,keep-clear on a bend,r:1169,,
+york,keep-clear on a bend,r:1170,,
+york,keep-clear on a bend,r:1182,,
+york,keep-clear on a bend,r:1268,,
+york,keep-clear on a bend,r:1302,,
+york,keep-clear on a bend,r:1318,,
+york,keep-clear on a bend,r:1336,,
+york,keep-clear on a bend,r:1350,,
+york,keep-clear on a bend,r:1351,,
+york,keep-clear on a bend,r:1359,,
+york,keep-clear on a bend,r:1378,,
+york,keep-clear on a bend,r:1379,,
+york,keep-clear on a bend,r:1397,,
+york,keep-clear on a bend,r:1398,,
+york,keep-clear on a bend,r:1413,,
+york,keep-clear on a bend,r:1414,,
+york,keep-clear on a bend,r:1431,,
+york,keep-clear on a bend,r:1439,,
+york,keep-clear on a bend,r:1525,,
+york,keep-clear on a bend,r:1555,,
+york,keep-clear on a bend,r:1584,,
+york,keep-clear on a bend,r:1637,,
+york,keep-clear on a bend,r:1640,,
+york,keep-clear on a bend,r:1642,,
+york,keep-clear on a bend,r:1661,,
+york,keep-clear on a bend,r:1662,,
+york,keep-clear on a bend,r:1671,,
+york,keep-clear on a bend,r:1739,,
+york,keep-clear on a bend,r:1759,,
+york,keep-clear on a bend,r:1764,,
+york,keep-clear on a bend,r:1765,,
+york,keep-clear on a bend,r:1785,,
+york,keep-clear on a bend,r:1789,,
+york,keep-clear on a bend,r:1827,,
+york,keep-clear on a bend,r:1828,,
+york,keep-clear on a bend,r:1856,,
+york,keep-clear on a bend,r:1872,,
+york,keep-clear on a bend,r:1887,,
+york,keep-clear on a bend,r:1888,,
+york,keep-clear on a bend,r:1896,,
+york,keep-clear on a bend,r:1944,,
+york,keep-clear on a bend,r:1954,,
+york,keep-clear on a bend,r:1974,,
+york,keep-clear on a bend,r:2051,,
+york,keep-clear on a bend,r:2058,,
+york,keep-clear on a bend,r:2064,,
+york,keep-clear on a bend,r:2100,,
+york,keep-clear on a bend,r:2104,,
+york,keep-clear on a bend,r:2105,,
+york,keep-clear on a bend,r:2119,,
+york,keep-clear on a bend,r:2131,,
+york,keep-clear on a bend,r:2135,,
+york,keep-clear on a bend,r:2139,,
+york,keep-clear on a bend,r:2150,,
+york,keep-clear on a bend,r:2164,,
+york,keep-clear on a bend,r:2171,,
+york,keep-clear on a bend,r:2195,,
+york,keep-clear on a bend,r:2201,,
+york,keep-clear on a bend,r:2202,,
+york,keep-clear on a bend,r:2208,,
+york,keep-clear on a bend,r:2215,,
+york,keep-clear on a bend,r:2216,,
+york,keep-clear on a bend,r:2255,,
+york,keep-clear on a bend,r:2333,,
+york,keep-clear on a bend,r:2383,,
+york,keep-clear on a bend,r:2390,,
+york,keep-clear on a bend,r:2391,,
+york,keep-clear on a bend,r:241,,
+york,keep-clear on a bend,r:2474,,
+york,keep-clear on a bend,r:2475,,
+york,keep-clear on a bend,r:254,,
+york,keep-clear on a bend,r:2612,,
+york,keep-clear on a bend,r:2622,,
+york,keep-clear on a bend,r:2649,,
+york,keep-clear on a bend,r:269,,
+york,keep-clear on a bend,r:2690,,
+york,keep-clear on a bend,r:2693,,
+york,keep-clear on a bend,r:2694,,
+york,keep-clear on a bend,r:2718,,
+york,keep-clear on a bend,r:2754,,
+york,keep-clear on a bend,r:2772,,
+york,keep-clear on a bend,r:2776,,
+york,keep-clear on a bend,r:2777,,
+york,keep-clear on a bend,r:2790,,
+york,keep-clear on a bend,r:2791,,
+york,keep-clear on a bend,r:2830,,
+york,keep-clear on a bend,r:2831,,
+york,keep-clear on a bend,r:2905,,
+york,keep-clear on a bend,r:2924,,
+york,keep-clear on a bend,r:294,,
+york,keep-clear on a bend,r:2997,,
+york,keep-clear on a bend,r:3000,,
+york,keep-clear on a bend,r:3031,,
+york,keep-clear on a bend,r:3032,,
+york,keep-clear on a bend,r:3043,,
+york,keep-clear on a bend,r:3064,,
+york,keep-clear on a bend,r:3134,,
+york,keep-clear on a bend,r:3155,,
+york,keep-clear on a bend,r:3162,,
+york,keep-clear on a bend,r:3173,,
+york,keep-clear on a bend,r:3200,,
+york,keep-clear on a bend,r:3211,,
+york,keep-clear on a bend,r:3213,,
+york,keep-clear on a bend,r:3233,,
+york,keep-clear on a bend,r:3249,,
+york,keep-clear on a bend,r:3250,,
+york,keep-clear on a bend,r:3352,,
+york,keep-clear on a bend,r:3384,,
+york,keep-clear on a bend,r:3460,,
+york,keep-clear on a bend,r:3470,,
+york,keep-clear on a bend,r:3471,,
+york,keep-clear on a bend,r:358,,
+york,keep-clear on a bend,r:3612,,
+york,keep-clear on a bend,r:3626,,
+york,keep-clear on a bend,r:395,,
+york,keep-clear on a bend,r:41,,
+york,keep-clear on a bend,r:487,,
+york,keep-clear on a bend,r:494,,
+york,keep-clear on a bend,r:495,,
+york,keep-clear on a bend,r:501,,
+york,keep-clear on a bend,r:502,,
+york,keep-clear on a bend,r:515,,
+york,keep-clear on a bend,r:548,,
+york,keep-clear on a bend,r:566,,
+york,keep-clear on a bend,r:574,,
+york,keep-clear on a bend,r:584,,
+york,keep-clear on a bend,r:59,,
+york,keep-clear on a bend,r:627,,
+york,keep-clear on a bend,r:631,,
+york,keep-clear on a bend,r:633,,
+york,keep-clear on a bend,r:657,,
+york,keep-clear on a bend,r:684,,
+york,keep-clear on a bend,r:690,,
+york,keep-clear on a bend,r:704,,
+york,keep-clear on a bend,r:705,,
+york,keep-clear on a bend,r:710,,
+york,keep-clear on a bend,r:732,,
+york,keep-clear on a bend,r:819,,
+york,keep-clear on a bend,r:835,,
+york,keep-clear on a bend,r:849,,
+york,keep-clear on a bend,r:860,,
+york,keep-clear on a bend,r:884,,
+york,keep-clear on a bend,r:922,,
+york,keep-clear on a bend,r:923,,
+york,keep-clear on a bend,r:93,,
+york,keep-clear on a bend,r:973,,
+york,keep-clear on a bend,r:13746,,
+york,keep-clear on a bend,r:13752,,
+london-city-airport,keep-clear on a bend,r:1018,,
+london-city-airport,keep-clear on a bend,r:1043,,
+london-city-airport,keep-clear on a bend,r:1045,,
+london-city-airport,keep-clear on a bend,r:1066,,
+london-city-airport,keep-clear on a bend,r:1156,,
+london-city-airport,keep-clear on a bend,r:1157,,
+london-city-airport,keep-clear on a bend,r:1198,,
+london-city-airport,keep-clear on a bend,r:1199,,
+london-city-airport,keep-clear on a bend,r:1229,,
+london-city-airport,keep-clear on a bend,r:1238,,
+london-city-airport,keep-clear on a bend,r:1458,,
+london-city-airport,keep-clear on a bend,r:1459,,
+london-city-airport,keep-clear on a bend,r:1505,,
+london-city-airport,keep-clear on a bend,r:1570,,
+london-city-airport,keep-clear on a bend,r:1593,,
+london-city-airport,keep-clear on a bend,r:1611,,
+london-city-airport,keep-clear on a bend,r:1620,,
+london-city-airport,keep-clear on a bend,r:1624,,
+london-city-airport,keep-clear on a bend,r:1645,,
+london-city-airport,keep-clear on a bend,r:1661,,
+london-city-airport,keep-clear on a bend,r:1686,,
+london-city-airport,keep-clear on a bend,r:1733,,
+london-city-airport,keep-clear on a bend,r:1734,,
+london-city-airport,keep-clear on a bend,r:1827,,
+london-city-airport,keep-clear on a bend,r:1924,,
+london-city-airport,keep-clear on a bend,r:1925,,
+london-city-airport,keep-clear on a bend,r:1946,,
+london-city-airport,keep-clear on a bend,r:2003,,
+london-city-airport,keep-clear on a bend,r:2011,,
+london-city-airport,keep-clear on a bend,r:2041,,
+london-city-airport,keep-clear on a bend,r:2067,,
+london-city-airport,keep-clear on a bend,r:2100,,
+london-city-airport,keep-clear on a bend,r:2101,,
+london-city-airport,keep-clear on a bend,r:2142,,
+london-city-airport,keep-clear on a bend,r:2156,,
+london-city-airport,keep-clear on a bend,r:2207,,
+london-city-airport,keep-clear on a bend,r:2219,,
+london-city-airport,keep-clear on a bend,r:2224,,
+london-city-airport,keep-clear on a bend,r:226,,
+london-city-airport,keep-clear on a bend,r:229,,
+london-city-airport,keep-clear on a bend,r:2393,,
+london-city-airport,keep-clear on a bend,r:2462,,
+london-city-airport,keep-clear on a bend,r:2473,,
+london-city-airport,keep-clear on a bend,r:2474,,
+london-city-airport,keep-clear on a bend,r:2498,,
+london-city-airport,keep-clear on a bend,r:2505,,
+london-city-airport,keep-clear on a bend,r:2552,,
+london-city-airport,keep-clear on a bend,r:2565,,
+london-city-airport,keep-clear on a bend,r:2586,,
+london-city-airport,keep-clear on a bend,r:2587,,
+london-city-airport,keep-clear on a bend,r:303,,
+london-city-airport,keep-clear on a bend,r:325,,
+london-city-airport,keep-clear on a bend,r:326,,
+london-city-airport,keep-clear on a bend,r:329,,
+london-city-airport,keep-clear on a bend,r:369,,
+london-city-airport,keep-clear on a bend,r:379,,
+london-city-airport,keep-clear on a bend,r:481,,
+london-city-airport,keep-clear on a bend,r:492,,
+london-city-airport,keep-clear on a bend,r:497,,
+london-city-airport,keep-clear on a bend,r:501,,
+london-city-airport,keep-clear on a bend,r:703,,
+london-city-airport,keep-clear on a bend,r:725,,
+london-city-airport,keep-clear on a bend,r:726,,
+london-city-airport,keep-clear on a bend,r:787,,
+london-city-airport,keep-clear on a bend,r:836,,
+london-city-airport,keep-clear on a bend,r:921,,
+london-city-airport,keep-clear on a bend,r:93,,
+london-city-airport,keep-clear on a bend,r:10078,,
+london-city-airport,keep-clear on a bend,r:10091,,
+heathrow,keep-clear on a bend,r:10017,,
+heathrow,keep-clear on a bend,r:10103,,
+heathrow,keep-clear on a bend,r:10216,,
+heathrow,keep-clear on a bend,r:10244,,
+heathrow,keep-clear on a bend,r:10515,,
+heathrow,keep-clear on a bend,r:10595,,
+heathrow,keep-clear on a bend,r:10599,,
+heathrow,keep-clear on a bend,r:1205,,
+heathrow,keep-clear on a bend,r:1284,,
+heathrow,keep-clear on a bend,r:1286,,
+heathrow,keep-clear on a bend,r:151,,
+heathrow,keep-clear on a bend,r:1623,,
+heathrow,keep-clear on a bend,r:1624,,
+heathrow,keep-clear on a bend,r:1666,,
+heathrow,keep-clear on a bend,r:168,,
+heathrow,keep-clear on a bend,r:1719,,
+heathrow,keep-clear on a bend,r:1720,,
+heathrow,keep-clear on a bend,r:1729,,
+heathrow,keep-clear on a bend,r:1730,,
+heathrow,keep-clear on a bend,r:1782,,
+heathrow,keep-clear on a bend,r:1795,,
+heathrow,keep-clear on a bend,r:1807,,
+heathrow,keep-clear on a bend,r:1814,,
+heathrow,keep-clear on a bend,r:1837,,
+heathrow,keep-clear on a bend,r:1929,,
+heathrow,keep-clear on a bend,r:1955,,
+heathrow,keep-clear on a bend,r:1968,,
+heathrow,keep-clear on a bend,r:2371,,
+heathrow,keep-clear on a bend,r:2372,,
+heathrow,keep-clear on a bend,r:255,,
+heathrow,keep-clear on a bend,r:2695,,
+heathrow,keep-clear on a bend,r:2696,,
+heathrow,keep-clear on a bend,r:2709,,
+heathrow,keep-clear on a bend,r:2928,,
+heathrow,keep-clear on a bend,r:3360,,
+heathrow,keep-clear on a bend,r:3412,,
+heathrow,keep-clear on a bend,r:364,,
+heathrow,keep-clear on a bend,r:365,,
+heathrow,keep-clear on a bend,r:3759,,
+heathrow,keep-clear on a bend,r:3760,,
+heathrow,keep-clear on a bend,r:3768,,
+heathrow,keep-clear on a bend,r:3769,,
+heathrow,keep-clear on a bend,r:386,,
+heathrow,keep-clear on a bend,r:4002,,
+heathrow,keep-clear on a bend,r:4006,,
+heathrow,keep-clear on a bend,r:4088,,
+heathrow,keep-clear on a bend,r:4094,,
+heathrow,keep-clear on a bend,r:4135,,
+heathrow,keep-clear on a bend,r:4175,,
+heathrow,keep-clear on a bend,r:4294,,
+heathrow,keep-clear on a bend,r:440,,
+heathrow,keep-clear on a bend,r:4478,,
+heathrow,keep-clear on a bend,r:4506,,
+heathrow,keep-clear on a bend,r:4570,,
+heathrow,keep-clear on a bend,r:4583,,
+heathrow,keep-clear on a bend,r:4584,,
+heathrow,keep-clear on a bend,r:4587,,
+heathrow,keep-clear on a bend,r:4614,,
+heathrow,keep-clear on a bend,r:4627,,
+heathrow,keep-clear on a bend,r:4666,,
+heathrow,keep-clear on a bend,r:4686,,
+heathrow,keep-clear on a bend,r:4696,,
+heathrow,keep-clear on a bend,r:4755,,
+heathrow,keep-clear on a bend,r:4833,,
+heathrow,keep-clear on a bend,r:501,,
+heathrow,keep-clear on a bend,r:5017,,
+heathrow,keep-clear on a bend,r:5154,,
+heathrow,keep-clear on a bend,r:5161,,
+heathrow,keep-clear on a bend,r:5247,,
+heathrow,keep-clear on a bend,r:5288,,
+heathrow,keep-clear on a bend,r:5663,,
+heathrow,keep-clear on a bend,r:5774,,
+heathrow,keep-clear on a bend,r:6110,,
+heathrow,keep-clear on a bend,r:614,,
+heathrow,keep-clear on a bend,r:6180,,
+heathrow,keep-clear on a bend,r:6226,,
+heathrow,keep-clear on a bend,r:6236,,
+heathrow,keep-clear on a bend,r:6276,,
+heathrow,keep-clear on a bend,r:636,,
+heathrow,keep-clear on a bend,r:6367,,
+heathrow,keep-clear on a bend,r:6368,,
+heathrow,keep-clear on a bend,r:6679,,
+heathrow,keep-clear on a bend,r:6747,,
+heathrow,keep-clear on a bend,r:6791,,
+heathrow,keep-clear on a bend,r:6792,,
+heathrow,keep-clear on a bend,r:68,,
+heathrow,keep-clear on a bend,r:684,,
+heathrow,keep-clear on a bend,r:6905,,
+heathrow,keep-clear on a bend,r:6932,,
+heathrow,keep-clear on a bend,r:7125,,
+heathrow,keep-clear on a bend,r:7147,,
+heathrow,keep-clear on a bend,r:7159,,
+heathrow,keep-clear on a bend,r:7160,,
+heathrow,keep-clear on a bend,r:7246,,
+heathrow,keep-clear on a bend,r:7298,,
+heathrow,keep-clear on a bend,r:7375,,
+heathrow,keep-clear on a bend,r:7569,,
+heathrow,keep-clear on a bend,r:7570,,
+heathrow,keep-clear on a bend,r:7601,,
+heathrow,keep-clear on a bend,r:7609,,
+heathrow,keep-clear on a bend,r:7653,,
+heathrow,keep-clear on a bend,r:7654,,
+heathrow,keep-clear on a bend,r:7692,,
+heathrow,keep-clear on a bend,r:7693,,
+heathrow,keep-clear on a bend,r:7702,,
+heathrow,keep-clear on a bend,r:7740,,
+heathrow,keep-clear on a bend,r:7744,,
+heathrow,keep-clear on a bend,r:7745,,
+heathrow,keep-clear on a bend,r:7752,,
+heathrow,keep-clear on a bend,r:7753,,
+heathrow,keep-clear on a bend,r:7764,,
+heathrow,keep-clear on a bend,r:7772,,
+heathrow,keep-clear on a bend,r:7773,,
+heathrow,keep-clear on a bend,r:7817,,
+heathrow,keep-clear on a bend,r:7819,,
+heathrow,keep-clear on a bend,r:7910,,
+heathrow,keep-clear on a bend,r:7914,,
+heathrow,keep-clear on a bend,r:8044,,
+heathrow,keep-clear on a bend,r:810,,
+heathrow,keep-clear on a bend,r:8139,,
+heathrow,keep-clear on a bend,r:823,,
+heathrow,keep-clear on a bend,r:8235,,
+heathrow,keep-clear on a bend,r:8239,,
+heathrow,keep-clear on a bend,r:8251,,
+heathrow,keep-clear on a bend,r:8273,,
+heathrow,keep-clear on a bend,r:8309,,
+heathrow,keep-clear on a bend,r:8389,,
+heathrow,keep-clear on a bend,r:8391,,
+heathrow,keep-clear on a bend,r:8508,,
+heathrow,keep-clear on a bend,r:8574,,
+heathrow,keep-clear on a bend,r:8582,,
+heathrow,keep-clear on a bend,r:8583,,
+heathrow,keep-clear on a bend,r:8585,,
+heathrow,keep-clear on a bend,r:8876,,
+heathrow,keep-clear on a bend,r:8962,,
+heathrow,keep-clear on a bend,r:8965,,
+heathrow,keep-clear on a bend,r:8993,,
+heathrow,keep-clear on a bend,r:9072,,
+heathrow,keep-clear on a bend,r:9251,,
+heathrow,keep-clear on a bend,r:9344,,
+heathrow,keep-clear on a bend,r:9446,,
+heathrow,keep-clear on a bend,r:9464,,
+heathrow,keep-clear on a bend,r:9811,,
+heathrow,keep-clear on a bend,r:30195,,
+heathrow,keep-clear on a bend,r:30202,,
+heathrow,keep-clear on a bend,r:30206,,
+heathrow,keep-clear on a bend,r:30210,,
+heathrow,keep-clear on a bend,r:30216,,
+heathrow,keep-clear on a bend,r:30226,,
+heathrow,keep-clear on a bend,r:30227,,
+heathrow,keep-clear on a bend,r:30234,,
+zurich-airport,keep-clear on a bend,r:1000,,
+zurich-airport,keep-clear on a bend,r:109,,
+zurich-airport,keep-clear on a bend,r:1102,,
+zurich-airport,keep-clear on a bend,r:1103,,
+zurich-airport,keep-clear on a bend,r:122,,
+zurich-airport,keep-clear on a bend,r:126,,
+zurich-airport,keep-clear on a bend,r:1365,,
+zurich-airport,keep-clear on a bend,r:144,,
+zurich-airport,keep-clear on a bend,r:145,,
+zurich-airport,keep-clear on a bend,r:1600,,
+zurich-airport,keep-clear on a bend,r:1609,,
+zurich-airport,keep-clear on a bend,r:1687,,
+zurich-airport,keep-clear on a bend,r:1688,,
+zurich-airport,keep-clear on a bend,r:1781,,
+zurich-airport,keep-clear on a bend,r:1799,,
+zurich-airport,keep-clear on a bend,r:1806,,
+zurich-airport,keep-clear on a bend,r:1831,,
+zurich-airport,keep-clear on a bend,r:1832,,
+zurich-airport,keep-clear on a bend,r:1898,,
+zurich-airport,keep-clear on a bend,r:1899,,
+zurich-airport,keep-clear on a bend,r:1901,,
+zurich-airport,keep-clear on a bend,r:1904,,
+zurich-airport,keep-clear on a bend,r:1923,,
+zurich-airport,keep-clear on a bend,r:1940,,
+zurich-airport,keep-clear on a bend,r:1962,,
+zurich-airport,keep-clear on a bend,r:1972,,
+zurich-airport,keep-clear on a bend,r:1973,,
+zurich-airport,keep-clear on a bend,r:1977,,
+zurich-airport,keep-clear on a bend,r:1978,,
+zurich-airport,keep-clear on a bend,r:1981,,
+zurich-airport,keep-clear on a bend,r:2001,,
+zurich-airport,keep-clear on a bend,r:2027,,
+zurich-airport,keep-clear on a bend,r:2085,,
+zurich-airport,keep-clear on a bend,r:2125,,
+zurich-airport,keep-clear on a bend,r:2141,,
+zurich-airport,keep-clear on a bend,r:2401,,
+zurich-airport,keep-clear on a bend,r:2470,,
+zurich-airport,keep-clear on a bend,r:2484,,
+zurich-airport,keep-clear on a bend,r:2555,,
+zurich-airport,keep-clear on a bend,r:2556,,
+zurich-airport,keep-clear on a bend,r:2571,,
+zurich-airport,keep-clear on a bend,r:2713,,
+zurich-airport,keep-clear on a bend,r:2927,,
+zurich-airport,keep-clear on a bend,r:2930,,
+zurich-airport,keep-clear on a bend,r:2931,,
+zurich-airport,keep-clear on a bend,r:2963,,
+zurich-airport,keep-clear on a bend,r:2971,,
+zurich-airport,keep-clear on a bend,r:2972,,
+zurich-airport,keep-clear on a bend,r:2980,,
+zurich-airport,keep-clear on a bend,r:299,,
+zurich-airport,keep-clear on a bend,r:2999,,
+zurich-airport,keep-clear on a bend,r:300,,
+zurich-airport,keep-clear on a bend,r:3040,,
+zurich-airport,keep-clear on a bend,r:3128,,
+zurich-airport,keep-clear on a bend,r:3133,,
+zurich-airport,keep-clear on a bend,r:3134,,
+zurich-airport,keep-clear on a bend,r:3139,,
+zurich-airport,keep-clear on a bend,r:314,,
+zurich-airport,keep-clear on a bend,r:315,,
+zurich-airport,keep-clear on a bend,r:3161,,
+zurich-airport,keep-clear on a bend,r:3169,,
+zurich-airport,keep-clear on a bend,r:3222,,
+zurich-airport,keep-clear on a bend,r:3240,,
+zurich-airport,keep-clear on a bend,r:3241,,
+zurich-airport,keep-clear on a bend,r:3357,,
+zurich-airport,keep-clear on a bend,r:346,,
+zurich-airport,keep-clear on a bend,r:3485,,
+zurich-airport,keep-clear on a bend,r:3505,,
+zurich-airport,keep-clear on a bend,r:3544,,
+zurich-airport,keep-clear on a bend,r:3545,,
+zurich-airport,keep-clear on a bend,r:3577,,
+zurich-airport,keep-clear on a bend,r:361,,
+zurich-airport,keep-clear on a bend,r:3664,,
+zurich-airport,keep-clear on a bend,r:3665,,
+zurich-airport,keep-clear on a bend,r:3743,,
+zurich-airport,keep-clear on a bend,r:3766,,
+zurich-airport,keep-clear on a bend,r:3767,,
+zurich-airport,keep-clear on a bend,r:3789,,
+zurich-airport,keep-clear on a bend,r:3857,,
+zurich-airport,keep-clear on a bend,r:3915,,
+zurich-airport,keep-clear on a bend,r:3916,,
+zurich-airport,keep-clear on a bend,r:3917,,
+zurich-airport,keep-clear on a bend,r:3961,,
+zurich-airport,keep-clear on a bend,r:3962,,
+zurich-airport,keep-clear on a bend,r:3970,,
+zurich-airport,keep-clear on a bend,r:4001,,
+zurich-airport,keep-clear on a bend,r:4014,,
+zurich-airport,keep-clear on a bend,r:4080,,
+zurich-airport,keep-clear on a bend,r:4129,,
+zurich-airport,keep-clear on a bend,r:4131,,
+zurich-airport,keep-clear on a bend,r:4149,,
+zurich-airport,keep-clear on a bend,r:4150,,
+zurich-airport,keep-clear on a bend,r:4166,,
+zurich-airport,keep-clear on a bend,r:4185,,
+zurich-airport,keep-clear on a bend,r:428,,
+zurich-airport,keep-clear on a bend,r:429,,
+zurich-airport,keep-clear on a bend,r:432,,
+zurich-airport,keep-clear on a bend,r:4436,,
+zurich-airport,keep-clear on a bend,r:4448,,
+zurich-airport,keep-clear on a bend,r:4519,,
+zurich-airport,keep-clear on a bend,r:4647,,
+zurich-airport,keep-clear on a bend,r:4832,,
+zurich-airport,keep-clear on a bend,r:4843,,
+zurich-airport,keep-clear on a bend,r:4844,,
+zurich-airport,keep-clear on a bend,r:4946,,
+zurich-airport,keep-clear on a bend,r:4947,,
+zurich-airport,keep-clear on a bend,r:4949,,
+zurich-airport,keep-clear on a bend,r:4965,,
+zurich-airport,keep-clear on a bend,r:4985,,
+zurich-airport,keep-clear on a bend,r:5046,,
+zurich-airport,keep-clear on a bend,r:5047,,
+zurich-airport,keep-clear on a bend,r:5067,,
+zurich-airport,keep-clear on a bend,r:5103,,
+zurich-airport,keep-clear on a bend,r:5189,,
+zurich-airport,keep-clear on a bend,r:5190,,
+zurich-airport,keep-clear on a bend,r:5196,,
+zurich-airport,keep-clear on a bend,r:5355,,
+zurich-airport,keep-clear on a bend,r:54,,
+zurich-airport,keep-clear on a bend,r:5471,,
+zurich-airport,keep-clear on a bend,r:5472,,
+zurich-airport,keep-clear on a bend,r:5524,,
+zurich-airport,keep-clear on a bend,r:5603,,
+zurich-airport,keep-clear on a bend,r:5607,,
+zurich-airport,keep-clear on a bend,r:5725,,
+zurich-airport,keep-clear on a bend,r:581,,
+zurich-airport,keep-clear on a bend,r:5821,,
+zurich-airport,keep-clear on a bend,r:6089,,
+zurich-airport,keep-clear on a bend,r:612,,
+zurich-airport,keep-clear on a bend,r:624,,
+zurich-airport,keep-clear on a bend,r:641,,
+zurich-airport,keep-clear on a bend,r:642,,
+zurich-airport,keep-clear on a bend,r:649,,
+zurich-airport,keep-clear on a bend,r:695,,
+zurich-airport,keep-clear on a bend,r:713,,
+zurich-airport,keep-clear on a bend,r:745,,
+zurich-airport,keep-clear on a bend,r:746,,
+zurich-airport,keep-clear on a bend,r:768,,
+zurich-airport,keep-clear on a bend,r:81,,
+zurich-airport,keep-clear on a bend,r:829,,
+zurich-airport,keep-clear on a bend,r:868,,
+zurich-airport,keep-clear on a bend,r:88,,
+zurich-airport,keep-clear on a bend,r:905,,
+zurich-airport,keep-clear on a bend,r:928,,
+zurich-airport,keep-clear on a bend,r:929,,
+zurich-airport,keep-clear on a bend,r:940,,
+zurich-airport,keep-clear on a bend,r:943,,
+zurich-airport,keep-clear on a bend,r:944,,
+zurich-airport,keep-clear on a bend,r:20937,,
+zurich-airport,keep-clear on a bend,r:20940,,
+boston-logan,keep-clear on a bend,r:1032,,
+boston-logan,keep-clear on a bend,r:1036,,
+boston-logan,keep-clear on a bend,r:1159,,
+boston-logan,keep-clear on a bend,r:1192,,
+boston-logan,keep-clear on a bend,r:1351,,
+boston-logan,keep-clear on a bend,r:1359,,
+boston-logan,keep-clear on a bend,r:1858,,
+boston-logan,keep-clear on a bend,r:1883,,
+boston-logan,keep-clear on a bend,r:1959,,
+boston-logan,keep-clear on a bend,r:1960,,
+boston-logan,keep-clear on a bend,r:2005,,
+boston-logan,keep-clear on a bend,r:2100,,
+boston-logan,keep-clear on a bend,r:2109,,
+boston-logan,keep-clear on a bend,r:2110,,
+boston-logan,keep-clear on a bend,r:2111,,
+boston-logan,keep-clear on a bend,r:2112,,
+boston-logan,keep-clear on a bend,r:2113,,
+boston-logan,keep-clear on a bend,r:2114,,
+boston-logan,keep-clear on a bend,r:2147,,
+boston-logan,keep-clear on a bend,r:2152,,
+boston-logan,keep-clear on a bend,r:2197,,
+boston-logan,keep-clear on a bend,r:2278,,
+boston-logan,keep-clear on a bend,r:2331,,
+boston-logan,keep-clear on a bend,r:2332,,
+boston-logan,keep-clear on a bend,r:2336,,
+boston-logan,keep-clear on a bend,r:2378,,
+boston-logan,keep-clear on a bend,r:2422,,
+boston-logan,keep-clear on a bend,r:2584,,
+boston-logan,keep-clear on a bend,r:2607,,
+boston-logan,keep-clear on a bend,r:2610,,
+boston-logan,keep-clear on a bend,r:2612,,
+boston-logan,keep-clear on a bend,r:2667,,
+boston-logan,keep-clear on a bend,r:2668,,
+boston-logan,keep-clear on a bend,r:2726,,
+boston-logan,keep-clear on a bend,r:2728,,
+boston-logan,keep-clear on a bend,r:2729,,
+boston-logan,keep-clear on a bend,r:2821,,
+boston-logan,keep-clear on a bend,r:2822,,
+boston-logan,keep-clear on a bend,r:3140,,
+boston-logan,keep-clear on a bend,r:3141,,
+boston-logan,keep-clear on a bend,r:3186,,
+boston-logan,keep-clear on a bend,r:3195,,
+boston-logan,keep-clear on a bend,r:3259,,
+boston-logan,keep-clear on a bend,r:3260,,
+boston-logan,keep-clear on a bend,r:3372,,
+boston-logan,keep-clear on a bend,r:3373,,
+boston-logan,keep-clear on a bend,r:3487,,
+boston-logan,keep-clear on a bend,r:3515,,
+boston-logan,keep-clear on a bend,r:3534,,
+boston-logan,keep-clear on a bend,r:3546,,
+boston-logan,keep-clear on a bend,r:3547,,
+boston-logan,keep-clear on a bend,r:3551,,
+boston-logan,keep-clear on a bend,r:3595,,
+boston-logan,keep-clear on a bend,r:3669,,
+boston-logan,keep-clear on a bend,r:3683,,
+boston-logan,keep-clear on a bend,r:3684,,
+boston-logan,keep-clear on a bend,r:3714,,
+boston-logan,keep-clear on a bend,r:3721,,
+boston-logan,keep-clear on a bend,r:3722,,
+boston-logan,keep-clear on a bend,r:3892,,
+boston-logan,keep-clear on a bend,r:3970,,
+boston-logan,keep-clear on a bend,r:3971,,
+boston-logan,keep-clear on a bend,r:3974,,
+boston-logan,keep-clear on a bend,r:4060,,
+boston-logan,keep-clear on a bend,r:4063,,
+boston-logan,keep-clear on a bend,r:4129,,
+boston-logan,keep-clear on a bend,r:4136,,
+boston-logan,keep-clear on a bend,r:4137,,
+boston-logan,keep-clear on a bend,r:4147,,
+boston-logan,keep-clear on a bend,r:4148,,
+boston-logan,keep-clear on a bend,r:4156,,
+boston-logan,keep-clear on a bend,r:4246,,
+boston-logan,keep-clear on a bend,r:4248,,
+boston-logan,keep-clear on a bend,r:4298,,
+boston-logan,keep-clear on a bend,r:431,,
+boston-logan,keep-clear on a bend,r:4331,,
+boston-logan,keep-clear on a bend,r:4353,,
+boston-logan,keep-clear on a bend,r:4395,,
+boston-logan,keep-clear on a bend,r:484,,
+boston-logan,keep-clear on a bend,r:597,,
+boston-logan,keep-clear on a bend,r:655,,
+boston-logan,keep-clear on a bend,r:694,,
+boston-logan,keep-clear on a bend,r:768,,
+boston-logan,keep-clear on a bend,r:807,,
+boston-logan,keep-clear on a bend,r:977,,
