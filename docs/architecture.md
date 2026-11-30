@@ -2082,6 +2082,19 @@ carry no persons and generate no road trips.
   parked-aircraft route cost. A tow does not start while its way meets the way off of any arrival
   ordered to land, queued or on approach, unless that arrival waits for the tow; it waits at its
   stand and plans again on a later try. `T382=0` turns both off.
+- **Hold at release (`T366=h`).** Ground traffic holds short if it cannot clear the arrival's way off in time.
+  Off when unset or `0`. Heathrow peaks were 439/197/8 completed/landed/go-arounds against 435/194/10, with a
+  19 s seed-1 tail stop. Day 2 stalled at 513 completions behind a parked tow, undetected by the gridlock indicator.
+- **Exit swap (`T366=s`).** At commitment, try another way off without adding runway crossings. Off when unset or
+  `0`; can combine with `h`. No swaps in the Heathrow peaks. Day 1 gridlocked around 18:30 behind a departure at a runway gate.
+- **Crossing order (`T367=c`).** Order an aircraft behind a lander if its crossing would keep it in the lander's
+  way off. Off when unset or `0`. Heathrow peaks were 433/192/11. Days not measured.
+- **Stand reassignment (`T369=1`).** After 300 s blocked by a parked aircraft, try the nearest free compatible stand
+  of the booked kind with a clear way in. Off when unset or `0`. Heathrow peaks were 429/192/11. Days not measured.
+- **Stand access (`T376=a`).** Try to book an arrival stand with a clear way in before falling back to the original
+  choice. Off when unset or `0`. Heathrow peaks were 429/192/11. Days not measured.
+- **Stand pairing (`T380=p`).** Prefer stands whose ways in and parked bodies do not block one another, for arrivals
+  and tows, with the original choice as fallback. Off when unset or `0`. Heathrow peaks were 432/193/12. Days not measured.
 - **Departure flow** (TASK-330), on a runway that crosses no other: a departure is granted its
   line-up behind a departure that has started its roll from the same end (its tail well clear of
   its line-up point, which is not behind the new line-up: TASK-346, never ahead of a roll), and

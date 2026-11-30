@@ -1,4 +1,4 @@
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
 import { createAircraftFleet } from '../../src/sim/aircraft';
 import { overlaps } from './aircraft-checks';
 import { airportFixture } from './airside-fixture';
@@ -56,3 +56,43 @@ test('without the rule the B777, ordered first, holds the E190 in the air', () =
   expect(heavyS).toBeGreaterThan(leaveS);
   expect(metrics).toMatchObject({ landed: 2, departed: 1, stuck: 0 });
 });
+
+// TASK-380: two-way pairing; a stand whose occupant would stand across the way of one already
+// bound for another stand is refused, for an arrival and for a tow.
+test.for([undefined, '0', 'p'])(
+  'T380=%s pairs stands for arrivals and tows only when on',
+  (rule) => {
+    const { city, stands } = airportFixture({ hook: true, far: true });
+    const graph = setup(city).airside!;
+    vi.stubEnv('T380', rule);
+    const fleetWithStandBoundPastK = () => {
+      const fleet = createAircraftFleet(graph, 1);
+      expect(fleet.requestArrival({ typeId: 'B77W', runwayEnd: '27', stand: stands.J! }).ok).toBe(
+        true,
+      );
+      return fleet;
+    };
+    const arrivalFleet = fleetWithStandBoundPastK();
+    const towFleet = fleetWithStandBoundPastK();
+    vi.unstubAllEnvs();
+    const arrival = arrivalFleet.requestArrival({
+      typeId: 'E190',
+      runwayEnd: '27',
+      stand: stands.K!,
+      clearWayIn: arrivalFleet.clearWayIn,
+    });
+    const parked = towFleet.spawnParked({ typeId: 'E190', stand: stands.C1 });
+    if (!parked.ok) throw new Error(parked.reason);
+    const target = { stand: stands.K! };
+    const tow = towFleet.requestTow(parked.id, target, towFleet.pairTows);
+    if (rule === 'p') {
+      const blocked = { ok: false, reason: 'way in blocked' };
+      expect(arrival).toEqual(blocked);
+      expect(tow).toEqual(blocked);
+      expect(towFleet.requestTow(parked.id, target).ok).toBe(true);
+    } else {
+      expect(arrival.ok).toBe(true);
+      expect(tow.ok).toBe(true);
+    }
+  },
+);

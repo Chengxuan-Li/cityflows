@@ -89,6 +89,8 @@ import type { RunwayConfiguration } from './runway-configuration';
 //   TASK-363 (switch T363=pk, on by default; T363= turns it off): a queued arrival whose way to its stand passes an
 //   aircraft parked across it steps out of the landing order until the way is clear; queued
 //   arrivals to one end keep the order in which they were first sequenced.
+//   TASK-366 (T366, off by default): ground traffic may hold short at an arrival's release (h),
+//   or the arrival may change exits at landing commitment (s).
 //   TASK-330: arrivals are spaced on final (2.5 NM or the wake pair); one appears behind an
 //   arrival ahead to the same runway when that one will be clear of its way off the runway by its
 //   landing commitment, not only once it is.
@@ -194,6 +196,8 @@ const ARRIVAL_PAD_S = 5;
  * this long before its threshold (not DECISION_S), and the runway must be clear by then. */
 const CLEAR_BEFORE_S = 5;
 const RETRY_S = 5;
+/** TASK-369: give a parked blocker five minutes to clear before changing a stand. */
+const STAND_REASSIGN_S = 300;
 /** TASK-358: a helicopter below this height (the low bodies of the pushback sweep check) on or
  * near a helipad is kept clear of aircraft on the ground, and they of it. */
 const HELI_CLEAR_M = 20;
@@ -349,6 +353,7 @@ export type AircraftEvent = {
 } & (
   | { kind: 'landed' | 'parked' | 'off-block' | 'departed' | 'towed' | 'go-around' }
   | { kind: 'returned'; stand: number }
+  | { kind: 'stand-reassigned'; from: number; stand: number; blocker: number; heldS: number }
 );
 
 export type AircraftResult = { ok: true; id: number } | { ok: false; reason: string };
@@ -469,6 +474,8 @@ interface Air {
   holdS?: number;
   /** TASK-330: committed, waiting for a runway still held by an aircraft predicted clear in time. */
   claimPending?: boolean;
+  /** Approach: where on the runway it hands over to its way off (`Landing.exitU`). */
+  exitU?: number;
 }
 
 type Next =
@@ -523,6 +530,8 @@ interface Craft {
   startWhyS?: number;
   /** TASK-363: the reason its latest release try (a queued arrival) was refused (counters). */
   releaseWhy?: string;
+  alternateStands?: (from: number) => Iterable<number>;
+  standBlockedSinceS?: number;
   admission: Admission | null;
   /** Its place in the order of admission (0: none yet). */
   rank: number;
@@ -539,6 +548,9 @@ interface Craft {
   pushSweep?: Body[];
   /** Waiting at a hold for a runway window, since when, and the occupancy asked for. */
   runwayWait?: { gate: Gate; sinceS: number; checkedAtS: number; uses: BookedUse[] };
+  /** TASK-367: held short of an arrival's way off for the runway crossing inside it, and since
+   * when (its crossing gap is asked for from there). */
+  crossShort?: { gate: Gate; leg: Leg; sinceS: number };
   /** TASK-360: a granted departure's take-off roll and its tail off the runway (predicted, then
    * actual), and, lined up behind another lined-up departure (rule 3), that one's id. */
   departRollS?: number;
@@ -821,6 +833,14 @@ export function createAircraftFleet(graph: AirsideGraph, seed: number) {
     ?.env;
   // TASK-377: on by default (owner gate: airports not worse, tail stops 3 to 1); T377=0 turns it off.
   const reserveExitMargin = env?.T377 !== '0';
+  // Parked rules are opt-in. T366's release hold and exit swap can be used together.
+  const t366 = env?.T366 ?? '';
+  const T366H = t366.includes('h');
+  const T366S = t366.includes('s');
+  const T367C = env?.T367 === 'c';
+  const reassignBlockedStand = env?.T369 === '1';
+  const T376A = env?.T376 === 'a';
+  const T380P = env?.T380 === 'p';
   // TASK-383: an arrival finishes vacating inside the claim it holds (1, on by default: owner
   // 2026-11-28); T383=2 measures the reserve behind a moving leader instead; T383=0 neither.
   const t383 = env?.T383 ?? '1';
@@ -2107,7 +2127,10 @@ export function createAircraftFleet(graph: AirsideGraph, seed: number) {
     along(own, c.leg, c.b1) <= ORDER_HORIZON_M ||
     along(theirs, c.otherLeg, c.x1) <= ORDER_HORIZON_M;
 
-  function order(craft: Craft, own: Span[], stop?: Leg | null) {
+  /** `afterM` (TASK-366, an arrival on final changing its exit): where it meets one that can no
+   * longer stop short, at or beyond this station of its way off (its tail off the runway), it
+   * waits for that one instead of the order failing. */
+  function order(craft: Craft, own: Span[], stop?: Leg | null, afterM?: number) {
     const mine: Wait[] = [];
     const theirs: { owner: Craft; wait: Wait }[] = [];
     for (const other of crafts) {
@@ -2210,7 +2233,26 @@ export function createAircraftFleet(graph: AirsideGraph, seed: number) {
         } else {
           // A re-routed aircraft keeps its place before those admitted after it.
           const atM = c.x1 - SAMPLE_M;
-          if (inside(other, c.otherLeg, atM) || !canWaitAt(other, c.otherLeg, atM)) return null;
+          // TASK-366: nor one landing (or landed) short of where its own tail is off.
+          const landingShort =
+            afterM !== undefined &&
+            c.otherLeg.gates[0]?.holdM === -Infinity &&
+            atM < safeOf(other, c.otherLeg);
+          if (
+            inside(other, c.otherLeg, atM) ||
+            !canWaitAt(other, c.otherLeg, atM) ||
+            landingShort
+          ) {
+            if (afterM === undefined || c.b1 - SAMPLE_M < afterM) return null;
+            mine.push({
+              leg: c.leg,
+              atM: c.b1 - SAMPLE_M,
+              pred: other,
+              predLeg: c.otherLeg,
+              predM: c.follow ? c.x1 + other.lengthM : c.x2 + SAMPLE_M,
+            });
+            continue;
+          }
           const predM = c.follow ? c.b1 + craft.lengthM : c.b2 + SAMPLE_M;
           theirs.push({
             owner: other,
@@ -2257,6 +2299,12 @@ export function createAircraftFleet(graph: AirsideGraph, seed: number) {
     deadlocks: 0,
     chainsOpened: 0,
     releaseHeld: 0,
+    /** TASK-366: ground aircraft held short at arrival release. */
+    heldShort: 0,
+    /** TASK-367: ground aircraft ordered after an arrival at a runway crossing inside its way off
+     * (`T367C`). */
+    crossShort: 0,
+    exitSwaps: 0,
     ringKeys: new Set<string>(),
     deadKeys: new Set<string>(),
   };
@@ -2269,6 +2317,8 @@ export function createAircraftFleet(graph: AirsideGraph, seed: number) {
     steppedOut: {} as Record<string, number>,
     /** TASK-366: time and distinct aircraft stopped before their tail clears the landing gate. */
     tailOnRunway: { s: 0, ids: [] as number[] },
+    /** TASK-369: the same seconds, split by the first detected parked blocker. */
+    steppedOutByBlocker: {} as Record<string, number>,
   };
   /** TASK-382: each tow, from its request to its parking (behaviour-neutral counter): start
    * refusals by reason, seconds standing still on the ground by what it waits for and where, and
@@ -2291,6 +2341,22 @@ export function createAircraftFleet(graph: AirsideGraph, seed: number) {
   const towOf = new Map<number, TowLog>();
   /** TASK-382: the aircraft `roleOf` last described (the blocker a refusal names). */
   let roleSeen: Craft | null = null;
+  /** TASK-376: stepped-out time by arrival and the body across its way in: where that body is,
+   * the edge of the arrival's way where it would wait, and when (behaviour-neutral counter). */
+  const stepOuts = new Map<
+    string,
+    {
+      arrival: string;
+      stand: string;
+      blocker: string;
+      at: string;
+      edge: string;
+      toEndM: number;
+      fromS: number;
+      toS: number;
+      s: number;
+    }
+  >();
   let releaseWhy = '';
   let commitWhy = '';
   /** TASK-360 counters: take-offs by type and how they lined up; line-ups granted ahead of a
@@ -3401,6 +3467,7 @@ export function createAircraftFleet(graph: AirsideGraph, seed: number) {
       clearM: 0,
       decided: false,
       touched: false,
+      exitU: landing.exitU,
     };
   }
 
@@ -3650,6 +3717,106 @@ export function createAircraftFleet(graph: AirsideGraph, seed: number) {
     return null;
   }
 
+  /** The runway resources a landing uses and when each is clear (its booking), for an approach
+   * that started at `air.startS`. */
+  function landingUses(craft: Craft, landing: Landing, air: Air): BookedUse[] {
+    const timeS = air.startS;
+    const exitS = timeS + air.profile.durationS;
+    const taxi = taxiProfile(landing.leg.path, fixedWing(craft), {
+      startStationM: craft.lengthM / 2,
+      startSpeedMps: landing.exitSpeedMps,
+      stopStationM: landing.leg.endM,
+    });
+    const half = craft.lengthM / 2;
+    const offsetM = air.path.lengthM - half;
+    const uses = landing.leg.gates[0]!.uses.map((use) => ({
+      ...use,
+      clearM: use.clearM + offsetM,
+    }));
+    addAirUses(uses, air, 0, half);
+    return uses.map((use) => ({
+      ...use,
+      clearS:
+        ARRIVAL_PAD_S +
+        (use.clearM <= air.path.lengthM
+          ? timeS + timeTo(air.profile, use.clearM)
+          : exitS + timeTo(taxi, use.clearM - offsetM)),
+    }));
+  }
+
+  function landingOrder(craft: Craft, end: number, stand: number, probe = false) {
+    const runway = graph.runways[craft.runway]!;
+    let firstBlock: Wait | undefined;
+    let lastBlock: Wait | undefined;
+    for (const option of landings(craft, runway, end, stand)) {
+      const landing = option();
+      if (!landing) continue;
+      craft.rank = probe ? admitted + 1 : ++admitted;
+      const decided = order(craft, [{ leg: landing.leg, fromM: 0 }]);
+      if (!decided) continue;
+      if (!probe) craft.seqRank ??= craft.rank;
+      const parked = T363P && parkedWait(decided.mine);
+      if (!parked) return { landing, decided };
+      firstBlock ??= parked;
+      lastBlock = parked;
+    }
+    return { firstBlock, lastBlock };
+  }
+
+  function rememberWayOff(craft: Craft, leg: Leg) {
+    if (!T382R && !T382S) return;
+    const safeM = safeOf(craft, leg);
+    for (const p of leg.pieces)
+      if (p.startM < safeM && graph.edges[p.edge]!.kind !== 'runway') wayOff[p.edge] = 1;
+  }
+
+  function acceptLandingOrder(
+    craft: Craft,
+    { landing, decided }: { landing: Landing; decided: NonNullable<ReturnType<typeof order>> },
+  ) {
+    commitOrder(craft, decided);
+    craft.admission = { legs: [landing.leg], next: [], landing };
+    rememberWayOff(craft, landing.leg);
+  }
+
+  /** TASK-369: keep the runway and sequence rank. Change the reservation only after a clear
+   * candidate has an order, so a failed search leaves the original step-out intact. */
+  function reassignArrival(
+    craft: Craft,
+    request: Extract<Request, { kind: 'arrival' }>,
+    blocker: Craft,
+    timeS: number,
+  ) {
+    if (!craft.alternateStands) return;
+    craft.standBlockedSinceS ??= timeS;
+    const heldS = timeS - craft.standBlockedSinceS;
+    if (heldS < STAND_REASSIGN_S) return;
+    const from = request.stand;
+    const rank = craft.rank;
+    for (const stand of craft.alternateStands(from)) {
+      if (stand === from || standCheck(craft, stand) || pushBlocksStand(craft, stand)) continue;
+      const plan = landingOrder(craft, request.end, stand, true);
+      if (!plan.landing) continue;
+      admitted++;
+      standBound[from] = -1;
+      standBound[stand] = craft.id;
+      request.stand = craft.stand = stand;
+      craft.standBlockedSinceS = undefined;
+      acceptLandingOrder(craft, plan);
+      events.push({
+        kind: 'stand-reassigned',
+        id: craft.id,
+        timeS,
+        from,
+        stand,
+        blocker: blocker.id,
+        heldS,
+      });
+      return;
+    }
+    craft.rank = rank;
+  }
+
   function trySpawnArrival(
     craft: Craft,
     request: Extract<Request, { kind: 'arrival' }>,
@@ -3671,36 +3838,22 @@ export function createAircraftFleet(graph: AirsideGraph, seed: number) {
     // ordered once the way is clear. ICAO Doc 4444, 6.5.6.1.1 (the approach sequence facilitates
     // the arrival of the maximum number of aircraft with the least average delay) and 6.5.6.1.4
     // (an aircraft that holds for reasons of its own is re-sequenced so that others may land).
-    if (T363P && craft.admission && behindParked(craft.waits)) {
+    const parked = T363P && craft.admission && parkedWait(craft.waits);
+    if (parked) {
       stepOut(craft);
-      return refuse('behindParked');
+      releaseWhy = 'behindParked';
+      return { blocker: parked.pred, wait: parked };
     }
     if (!craft.admission) {
-      let blocked = false;
-      for (const option of landings(craft, runway, request.end, request.stand)) {
-        const landing = option();
-        if (!landing) continue;
-        craft.rank = ++admitted;
-        const decided = order(craft, [{ leg: landing.leg, fromM: 0 }]);
-        if (!decided) continue;
-        if (T363P && behindParked(decided.mine)) {
-          craft.seqRank ??= craft.rank;
-          blocked = true;
-          continue;
-        }
-        craft.seqRank ??= craft.rank;
-        commitOrder(craft, decided);
-        craft.admission = { legs: [landing.leg], next: [], landing };
-        if (T382R || T382S) {
-          const safeM = safeOf(craft, landing.leg);
-          for (const p of landing.leg.pieces)
-            if (p.startM < safeM && graph.edges[p.edge]!.kind !== 'runway') wayOff[p.edge] = 1;
-        }
-        break;
+      const plan = landingOrder(craft, request.end, request.stand);
+      if (!plan.landing) {
+        if (!plan.firstBlock) return 'unordered';
+        releaseWhy = 'behindParked';
+        return { blocker: plan.firstBlock.pred, wait: plan.lastBlock! };
       }
-      if (!craft.admission) return blocked ? refuse('behindParked') : 'unordered';
+      acceptLandingOrder(craft, plan);
     }
-    const landing = craft.admission.landing!;
+    const landing = craft.admission!.landing!;
     const pass = passing(craft);
     // TASK-330: an arrival ahead on final to the same runway does not keep it from appearing as
     // long as it will be clear of the way off the runway by this one's landing commitment; it is
@@ -3734,28 +3887,8 @@ export function createAircraftFleet(graph: AirsideGraph, seed: number) {
     const thresholdS = timeS + air.thresholdM / fixedWing(craft).approachSpeedMps;
     if (!spacedOnFinal(craft, thresholdS)) return refuse('spacing');
 
-    const exitS = timeS + air.profile.durationS;
-    const taxi = taxiProfile(landing.leg.path, fixedWing(craft), {
-      startStationM: craft.lengthM / 2,
-      startSpeedMps: landing.exitSpeedMps,
-      stopStationM: landing.leg.endM,
-    });
     const fromS = thresholdS - leadS(craft.runway) - ARRIVAL_PAD_S;
-    const half = craft.lengthM / 2;
-    const offsetM = air.path.lengthM - half;
-    const uses = landing.leg.gates[0]!.uses.map((use) => ({
-      ...use,
-      clearM: use.clearM + offsetM,
-    }));
-    addAirUses(uses, air, 0, half);
-    const booking = uses.map((use) => ({
-      ...use,
-      clearS:
-        ARRIVAL_PAD_S +
-        (use.clearM <= air.path.lengthM
-          ? timeS + timeTo(air.profile, use.clearM)
-          : exitS + timeTo(taxi, use.clearM - offsetM)),
-    }));
+    const booking = landingUses(craft, landing, air);
     if (!bookingFits(booking, fromS, 0, craft.id)) {
       // TASK-352 (counters): who holds or books a resource in its window.
       let who = '?';
@@ -3801,6 +3934,35 @@ export function createAircraftFleet(graph: AirsideGraph, seed: number) {
       if (!near.length) continue;
       const waits = yieldWaits(craft, o);
       if (waits) given.push([o, waits]);
+    }
+    // TASK-366 (`T366H`): a ground aircraft it is ordered after where they meet before its tail is
+    // off the runway (one ordered first while this one queued) holds short for it now, unless it
+    // is sure to be past by the time this one leaves the runway: moving, with no runway hold or
+    // wait before it is past (TASK-330's landed-leader test). Aircraft on the ground give way to
+    // aircraft landing (ICAO Annex 2, 3.2.2.5.1); the controller keeps the exit clear by holding
+    // them short (CAP 493, Section 2, Chapter 1, 19B: the landing aircraft vacates at a specified
+    // exit). If it can no longer stop short, this one does not appear yet.
+    if (T366H) {
+      const exitS = timeS + air.profile.durationS;
+      const preds = new Map<Craft, number>();
+      for (const w of craft.waits) {
+        const p = w.pred;
+        if (w.leg !== leg || w.atM >= safeM || passed(w) || p.mode !== 'ground') continue;
+        if (p.runway === craft.runway && p.leg!.gates[0]?.holdM === -Infinity) continue;
+        if (given.some(([o]) => o === p)) continue;
+        // Not where it waits for that one through others (turned round, the order would close a
+        // ring of waits): that one stays before it.
+        if (chainOf(craft, p, (c, q) => c === craft && q === p)) continue;
+        const pastM = w.predLeg === p.leg ? w.predM : Infinity;
+        preds.set(p, Math.max(preds.get(p) ?? -Infinity, pastM));
+      }
+      for (const [p, pastM] of preds) {
+        if (pastM < Infinity && leaderPastS(p, p.leg!, pastM) <= exitS) continue;
+        const waits = yieldWaits(craft, p);
+        if (!waits) return refuse(`hold:${roleOf(p)}${holdOf(p)}`);
+        given.push([p, waits]);
+        late.heldShort++;
+      }
     }
     // TASK-340: not while its waits would leave one moving on the ground waiting for it where it
     // is to park with its body across that one's way (TASK-339), nor close a ring of waits
@@ -3887,6 +4049,234 @@ export function createAircraftFleet(graph: AirsideGraph, seed: number) {
       stopStationM: leg.endM,
     });
     return air.startS + air.profile.durationS + timeTo(profile, pastM);
+  }
+
+  /** TASK-367 (`T367C`): the ungranted runway hold on the way past `w` (an arrival's wait on a
+   * ground aircraft) at which that aircraft, standing, is in the arrival's way off before its tail
+   * is off: it crosses there before it is past. */
+  function crossingIn(owner: Craft, w: Wait) {
+    const p = w.pred;
+    for (const g of w.predLeg.gates) {
+      if (g.granted || g.holdM === -Infinity || g.holdM >= w.predM) continue;
+      if (p.mode === 'ground' && p.leg === w.predLeg && p.stationM > g.holdM) continue;
+      const pose = poseAt(w.predLeg, g.holdM);
+      const at = bodyConflict(
+        owner,
+        [{ leg: w.leg, fromM: 0 }],
+        bodyAt(p, pose.position, pose.headingRad),
+      );
+      if (at && at.m < safeOf(owner, w.leg)) return g;
+    }
+    return null;
+  }
+  /** TASK-367 (`T367C`): the order at a runway crossing inside an arrival's way off. A ground
+   * aircraft ordered before an arrival (queued, or on approach and not yet committed to land),
+   * whose way past it ends at a runway hold inside that arrival's way off, keeps its place only
+   * if it can cross there before the arrival's landing commitment: it reaches the hold (at taxi
+   * turn speed, a tow at tow speed) and its crossing fits the runway's bookings then. Else, if it
+   * would enter the stretch before that commitment and can still stop short, it is ordered after
+   * the arrival and waits short of the stretch; there, once it waits for no arrival still queued,
+   * it asks for its crossing gap (TASK-312's gap between arrivals), so it crosses behind that
+   * arrival before the next. Of the queued arrivals only the next to appear on its end counts
+   * (its commitment reckoned as if it appeared now), and not once a crossing gap is asked for:
+   * those behind leave the gap before they appear. Taxi clearances are limited to a holding point
+   * clear of the runway exits a landing aircraft will use (ICAO Doc 4444, 7.6; CAP 493, Section 2,
+   * Chapter 1). */
+  function crossingOrder() {
+    for (const a of crafts) {
+      const queued = a.mode === 'queued' && a.request?.kind === 'arrival' && !!a.admission;
+      const flying =
+        a.mode === 'air' &&
+        a.air?.kind === 'approach' &&
+        !a.air.decided &&
+        a.next[0]?.kind === 'taxi';
+      if (!queued && !flying) continue;
+      const leg = queued
+        ? a.admission!.landing!.leg
+        : (a.next[0] as Extract<Next, { kind: 'taxi' }>).leg;
+      const safeM = safeOf(a, leg);
+      const preds = new Map<Craft, Gate>();
+      for (const w of a.waits) {
+        if (w.leg !== leg || w.atM >= safeM || passed(w) || w.pred.mode !== 'ground') continue;
+        if (preds.has(w.pred)) continue;
+        const g = crossingIn(a, w);
+        if (g) preds.set(w.pred, g);
+      }
+      if (!preds.size) continue;
+      const approach = fixedWing(a).approachSpeedMps;
+      let commitS: number;
+      if (flying) commitS = a.air!.startS + a.air!.thresholdM / approach - DECISION_S;
+      else {
+        const request = a.request as Extract<Request, { kind: 'arrival' }>;
+        let ahead = 0;
+        for (const id of queue) {
+          if (id === a.id) break;
+          const o = crafts[id - 1]!;
+          if (
+            o.request?.kind === 'arrival' &&
+            o.runway === a.runway &&
+            o.request.end === request.end
+          )
+            ahead++;
+        }
+        // Only the next to appear on its end: those behind it leave a gap for a crossing asked
+        // for (as at the hold) before they appear.
+        if (ahead > 0) continue;
+        commitS = nowS + FINAL_M / approach - DECISION_S;
+      }
+      for (const [p, gate] of preds) {
+        // A queued arrival leaves a gap for one asking for its crossing already.
+        const asking = p.runwayWait;
+        if (
+          queued &&
+          (p.crossShort?.gate === gate ||
+            (asking &&
+              nowS - asking.sinceS >= RUNWAY_GAP_WAIT_S &&
+              asking.uses.some((u) => u.resource === a.runway)))
+        )
+          continue;
+        const own = remaining(p);
+        const perf = fixedWing(p);
+        const speed = p.towing ? perf.towSpeedMps : perf.taxiTurnMps;
+        const gateLeg = own.find((span) => span.leg.gates.includes(gate))!.leg;
+        const holdS = nowS + along(own, gateLeg, gate.holdM) / speed;
+        const uses = gate.uses.map((use) => ({
+          ...use,
+          clearS:
+            holdS + (use.clearM - gate.holdM) / (perf.taxiStraightMps * 0.6) + RUNWAY_BUFFER_S,
+        }));
+        const range = gateLeg.runwayRanges.find(([from]) => from >= gate.holdM);
+        const crossingAt = range
+          ? { at: poseAt(gateLeg, (range[0] + range[1]) / 2).position, halfM: p.type.spanM / 2 }
+          : undefined;
+        const acrossS = bookingFits(uses, holdS, RUNWAY_BUFFER_S, p.id, crossingAt)
+          ? Math.max(...uses.map((u) => u.clearS))
+          : Infinity;
+        if (acrossS <= commitS - RUNWAY_BUFFER_S) continue;
+        const waits = yieldWaits(a, p);
+        if (!waits?.length) continue;
+        const enterS = nowS + Math.min(...waits.map((w) => along(own, w.leg, w.atM))) / speed;
+        if (enterS > commitS + RUNWAY_BUFFER_S) continue;
+        // Not where it waits for that one through others (turned round, the order would close a
+        // ring of waits) unless that chain opens (TASK-340), nor behind one that is to park across
+        // its way (TASK-339).
+        const direct = (c: Craft, q: Craft) => c === a && q === p;
+        if (chainOf(a, p, direct) && !openChain(a, p, direct)) continue;
+        if (bodyConflict(p, own, stopBody(a, leg))) continue;
+        giveWay(a, p, waits);
+        p.crossShort = {
+          gate,
+          leg: gateLeg,
+          sinceS: p.crossShort?.gate === gate ? p.crossShort.sinceS : nowS,
+        };
+        late.crossShort++;
+      }
+    }
+    // Held short, it asks for its crossing gap from there (the hold's own request takes over
+    // near it).
+    for (const p of crafts) {
+      const held = p.crossShort;
+      if (!held) continue;
+      if (p.mode !== 'ground' || held.gate.granted || !stillUses(p, held.leg)) {
+        p.crossShort = undefined;
+        continue;
+      }
+      if (p.runwayWait && p.runwayWait.gate !== held.gate) continue;
+      if (p.runwayWait?.checkedAtS === nowS) continue;
+      const toHoldM = along(remaining(p), held.leg, held.gate.holdM);
+      // Not while it waits for an arrival still queued (the gap would hold those before it), nor
+      // while it stands for anything but an arrival (moving, it keeps it).
+      const holder =
+        p.speedMps > 0.3
+          ? null
+          : p.waits.find((w) => w.leg === p.leg && p.stationM >= w.atM - 2 && !passed(w));
+      const forArrival =
+        !!holder && (holder.pred.mode === 'air' || holder.pred.leg?.gates[0]?.holdM === -Infinity);
+      if (
+        p.waits.some((w) => w.pred.mode === 'queued' && !passed(w)) ||
+        (p.speedMps <= 0.3 && !forArrival && toHoldM > 40)
+      ) {
+        if (p.runwayWait?.gate === held.gate) p.runwayWait = undefined;
+        continue;
+      }
+      const perf = fixedWing(p);
+      const speed = p.towing ? perf.towSpeedMps : perf.taxiTurnMps;
+      const holdS = nowS + toHoldM / speed;
+      p.runwayWait = {
+        gate: held.gate,
+        sinceS: p.runwayWait?.sinceS ?? held.sinceS,
+        checkedAtS: nowS,
+        uses: held.gate.uses.map((use) => ({
+          ...use,
+          clearS:
+            holdS + (use.clearM - held.gate.holdM) / (perf.taxiStraightMps * 0.6) + RUNWAY_BUFFER_S,
+        })),
+      };
+    }
+  }
+
+  /** TASK-366 (`T366S`): at landing commitment, an arrival whose way off the runway cannot be
+   * ordered vacates by another exit whose way off can: the first, in order along the runway,
+   * that its stand is reached from, whose runway booking fits and whose way off orders as at its
+   * release and commits. The flight path to touchdown is the same; only the roll-out changes.
+   * The controller may ask a landing aircraft to vacate at a specified exit (CAP 493, Section 2,
+   * Chapter 1, 19B.1(2), considering the location of exits, 19B.2(4); ICAO Doc 4444, 7.10.3). */
+  function swapExit(craft: Craft, timeS: number) {
+    const air = craft.air!;
+    const old = {
+      air,
+      next: craft.next,
+      booking: craft.arrivalBooking!,
+      waits: craft.waits,
+      why: commitWhy,
+    };
+    const runway = graph.runways[craft.runway]!;
+    const elapsed = timeS - air.startS;
+    const here = air.profile.sample(elapsed).stationM;
+    const oldLeg = (craft.next[0] as Extract<Next, { kind: 'taxi' }>).leg;
+    const holds = (leg: Leg) => leg.gates.filter((g) => g.holdM > -Infinity).length;
+    for (const option of landings(craft, runway, craft.end, craft.stand)) {
+      const landing = option();
+      if (!landing || Math.abs(landing.exitU - (air.exitU ?? NaN)) < 1) continue;
+      // Not an exit whose way to the stand crosses more runways (it would hold at a crossing).
+      if (holds(landing.leg) > holds(oldLeg)) continue;
+      const next = approachAir(craft, landing, air.startS);
+      if (Math.abs(next.profile.sample(elapsed).stationM - here) > 0.5) continue;
+      next.decided = true;
+      const uses = landingUses(craft, landing, next);
+      if (!bookingFits(uses, old.booking.fromS, 0, craft.id)) continue;
+      const decided = order(
+        craft,
+        [{ leg: landing.leg, fromM: 0 }],
+        undefined,
+        safeOf(craft, landing.leg),
+      );
+      if (!decided || (T363P && parkedWait(decided.mine))) continue;
+      craft.air = next;
+      craft.next = [
+        { kind: 'taxi', leg: landing.leg, pauseS: 0 },
+        { kind: 'park', stand: craft.stand },
+      ];
+      craft.arrivalBooking = { fromS: old.booking.fromS, uses };
+      craft.waits = [];
+      commitOrder(craft, { mine: decided.mine, theirs: [] }, false);
+      if (commitLanding(craft)) {
+        // Those it now goes before where their ways meet beyond its way off wait for it.
+        const theirs = decided.theirs.filter(
+          ({ owner }) => !owner.waits.some((w) => w.pred === craft && !passed(w)),
+        );
+        commitOrder(craft, { mine: [], theirs }, false);
+        rememberWayOff(craft, landing.leg);
+        late.exitSwaps++;
+        return true;
+      }
+      craft.air = old.air;
+      craft.next = old.next;
+      craft.arrivalBooking = old.booking;
+      craft.waits = old.waits;
+    }
+    commitWhy = old.why;
+    return false;
   }
 
   /** TASK-330 Phase 1e step 1: at landing commitment the way off the runway is ordered. Before
@@ -4090,6 +4480,10 @@ export function createAircraftFleet(graph: AirsideGraph, seed: number) {
     typeId: string;
     runwayEnd: string;
     stand: string;
+    /** Available compatible alternatives, nearest first, to consider after a parked block. */
+    alternateStands?: (from: number) => Iterable<number>;
+    /** TASK-376: refuse a stand whose way in an aircraft stands parked across. */
+    clearWayIn?: boolean;
   }): AircraftResult {
     const craft = newCraft(input.typeId);
     if (typeof craft === 'string') return { ok: false, reason: craft };
@@ -4103,15 +4497,92 @@ export function createAircraftFleet(graph: AirsideGraph, seed: number) {
     if (check) return { ok: false, reason: check };
     craft.runway = found.runway;
     craft.end = found.end;
-    if (!landings(craft, graph.runways[found.runway]!, found.end, stand).some((o) => o()))
+    let landing: Landing | null = null;
+    for (const option of landings(craft, graph.runways[found.runway]!, found.end, stand))
+      if ((landing = option())) break;
+    if (!landing)
       return { ok: false, reason: `no landing on ${input.runwayEnd} reaches stand ${input.stand}` };
+    if (
+      input.clearWayIn &&
+      (T380P ? wayBlocked(craft, [landing.leg], stand) : parkedAcross(craft, landing.leg))
+    )
+      return { ok: false, reason: 'way in blocked' };
     craft.request = { kind: 'arrival', end: found.end, stand };
+    if (reassignBlockedStand) craft.alternateStands = input.alternateStands;
     if (!runways.restricted) arrivalEnd[found.runway] = found.end;
     crafts.push(craft);
     standBound[stand] = craft.id;
     craft.stand = stand;
     queue.push(craft.id);
     return { ok: true, id: craft.id };
+  }
+
+  /** TASK-376: whether an arrival's way to its stand passes an aircraft parked across it (at a
+   * stand, at rest, or a helicopter on a pad) with no movement admitted or requested: the
+   * blocker a queued arrival steps out of the landing order for (TASK-363). */
+  function parkedAcross(craft: Craft, leg: Leg) {
+    const own = [{ leg, fromM: 0 }];
+    return crafts.some((other) => parkedBlocks(craft, own, other));
+  }
+
+  /** TASK-380: two-way stand pairing for an aircraft (an arrival, or a tow: it counts as one)
+   * planned along `legs` to `stand`. Blocked when its way passes a parked aircraft with no
+   * movement admitted or requested (`parkedAcross`) or the parked body of one bound for another
+   * stand, or when its own parked body at `stand` would stand across the way of one bound for
+   * another stand. ICAO Annex 14 Vol I 3.13.6 (clearance between an aircraft using a stand and
+   * adjacent aircraft); Heathrow ASGrOps_OSI_047 §3.2.6 (stands allocated and changed on the day). */
+  function wayBlocked(craft: Craft, legs: Leg[], stand: number) {
+    const own = legs.flatMap((leg, i) =>
+      i === 0 && leg.mode === 'pushback' ? [] : [{ leg, fromM: 0 }],
+    );
+    if (crafts.some((o) => o !== craft && parkedBlocks(craft, own, o))) return true;
+    const mine =
+      standEnvelopes.get(standKey(craft.type.id, stand))?.parked ?? stopBody(craft, legs.at(-1)!);
+    for (let b = 0; b < standBound.length; b++) {
+      const x = standBound[b]! > 0 ? crafts[standBound[b]! - 1]! : null;
+      if (!x || x === craft || b === stand || x.mode === 'done') continue;
+      const theirs = standEnvelopes.get(standKey(x.type.id, b))?.parked;
+      if (theirs && bodyConflict(craft, own, theirs)) return true;
+      const way = boundWay(x, b);
+      if (way.length && bodyConflict(x, way, mine)) return true;
+    }
+    return false;
+  }
+  /** Whether parked `o` (no movement admitted or requested; a helicopter on a pad) touches
+   * `own`. */
+  function parkedBlocks(craft: Craft, own: Span[], o: Craft) {
+    if (o.mode !== 'parked' || o.admission || o.request || !o.pose) return false;
+    if (o.type.performance.kind === 'helicopter')
+      return heliActive(o) && bodyConflict(craft, own, heliFootprint(o)!) !== null;
+    return parkedConflict(craft, own, o) !== null;
+  }
+  /** TASK-380: the remaining way of an aircraft bound for `stand`: its admitted or current legs,
+   * else its planned landing or tow (found once per request). */
+  const boundWays = new Map<number, { key: string; spans: Span[] }>();
+  function boundWay(x: Craft, stand: number): Span[] {
+    const r = x.request;
+    if (x.admission || x.mode === 'ground' || x.mode === 'air')
+      return remaining(x).filter((s, i) => !(i === 0 && s.leg.mode === 'pushback'));
+    const key = `${stand}/${r?.kind}/${r?.kind === 'arrival' ? r.end : ''}`;
+    const cached = boundWays.get(x.id);
+    if (cached?.key === key) return cached.spans;
+    let spans: Span[] = [];
+    if (r?.kind === 'arrival' && x.mode === 'queued') {
+      for (const option of landings(x, graph.runways[x.runway]!, r.end, stand)) {
+        const landing = option();
+        if (landing) {
+          spans = [{ leg: landing.leg, fromM: 0 }];
+          break;
+        }
+      }
+    } else if (r?.kind === 'tow' && x.mode === 'parked') {
+      const planned = towLegs(x, r.stand, r.node);
+      spans = (planned?.legs ?? []).flatMap((leg, i) =>
+        i === 0 && leg.mode === 'pushback' ? [] : [{ leg, fromM: 0 }],
+      );
+    }
+    boundWays.set(x.id, { key, spans });
+    return spans;
   }
 
   /** Whether an aircraft can leave a stand: pushed onto an arc at its root that it may use, from
@@ -4255,6 +4726,8 @@ export function createAircraftFleet(graph: AirsideGraph, seed: number) {
   function requestTow(
     id: number,
     target: { stand: string } | { node: number } | { hangar: number },
+    /** TASK-380: refuse a stand by the two-way pairing (`wayBlocked`). */
+    clearWayIn = false,
   ): AircraftResult {
     const craft = crafts[id - 1];
     if (!craft || craft.mode !== 'parked' || craft.request)
@@ -4270,7 +4743,10 @@ export function createAircraftFleet(graph: AirsideGraph, seed: number) {
       if (check) return { ok: false, reason: check };
     } else node = 'node' in target ? target.node : (graph.hangars[target.hangar]?.node ?? -1);
     if (stand < 0 && node < 0) return { ok: false, reason: 'no tow target' };
-    if (!towLegs(craft, stand, node)) return { ok: false, reason: 'no route to tow target' };
+    const planned = towLegs(craft, stand, node);
+    if (!planned) return { ok: false, reason: 'no route to tow target' };
+    if (clearWayIn && stand >= 0 && wayBlocked(craft, planned.legs, stand))
+      return { ok: false, reason: 'way in blocked' };
     if (stand >= 0) standBound[stand] = craft.id;
     const log: TowLog = {
       registration: craft.registration,
@@ -4442,8 +4918,8 @@ export function createAircraftFleet(graph: AirsideGraph, seed: number) {
   }
   /** TASK-363: whether a queued arrival would wait for an aircraft parked or at rest across its
    * way with no movement admitted or requested. */
-  function behindParked(waits: Wait[]) {
-    return waits.some(
+  function parkedWait(waits: Wait[]) {
+    return waits.find(
       (w) =>
         w.predM === Infinity &&
         w.pred.mode === 'parked' &&
@@ -4895,6 +5371,7 @@ export function createAircraftFleet(graph: AirsideGraph, seed: number) {
       craft.end = key & 1;
       craft.request = { ...request, end: key & 1 };
       craft.seqRank = undefined;
+      craft.standBlockedSinceS = undefined;
       dropAdmission(craft);
       return;
     }
@@ -5262,7 +5739,11 @@ export function createAircraftFleet(graph: AirsideGraph, seed: number) {
           );
         if (held && T360M && multiOn(craft.runway)) departureCounts.landingsHeldByMulti++;
         commitWhy = '';
-        if ((held && !clearsInTime) || !commitLanding(craft)) {
+        const runwayOk = !held || clearsInTime;
+        const committed = runwayOk && commitLanding(craft);
+        // TASK-366 (`T366S`): another exit whose way off can be ordered.
+        const swapped = runwayOk && !committed && T366S && swapExit(craft, timeS);
+        if (!committed && !swapped) {
           const by = booking.uses.find(foreign);
           const why =
             held && !clearsInTime
@@ -5270,6 +5751,13 @@ export function createAircraftFleet(graph: AirsideGraph, seed: number) {
               : `commit:${commitWhy}`;
           arrivalWhy.goAround[why] = (arrivalWhy.goAround[why] ?? 0) + 1;
           return goAround(craft, timeS);
+        }
+        if (swapped) {
+          // The roll-out now follows the new exit's profile (the same up to here).
+          const now = craft.arrivalBooking!;
+          if (now.uses.some(foreign)) craft.air!.claimPending = true;
+          else claimRunways(craft, now.uses);
+          return;
         }
         if (held) air.claimPending = true;
         else claimRunways(craft, booking.uses);
@@ -5726,11 +6214,45 @@ export function createAircraftFleet(graph: AirsideGraph, seed: number) {
         const tried = trySpawnArrival(craft, request, timeS);
         if (tried === 'unordered') unordered.add(key);
         craft.releaseWhy = tried === 'unordered' ? 'unordered' : releaseWhy;
-        if (tried !== true && releaseWhy === 'behindParked') {
+        if (typeof tried === 'object') {
           const s = graph.stands[request.stand]!;
           const at = `${endName(key)} ${s.ref ?? s.id}`;
           arrivalWhy.steppedOut[at] = (arrivalWhy.steppedOut[at] ?? 0) + RETRY_S;
-        }
+          const { blocker, wait: w } = tried;
+          const p =
+            blocker.stand >= 0 ? graph.stands[blocker.stand] : graph.helipads[blocker.helipad];
+          const atBlocker = `${at} <- ${p ? (p.ref ?? p.id) : 'tow rest'}`;
+          arrivalWhy.steppedOutByBlocker[atBlocker] =
+            (arrivalWhy.steppedOutByBlocker[atBlocker] ?? 0) + RETRY_S;
+          const pair = `${craft.id}>${w.pred.id}`;
+          const out = stepOuts.get(pair);
+          if (out) {
+            out.toS = timeS;
+            out.s += RETRY_S;
+          } else {
+            const b = w.pred;
+            const piece =
+              w.leg.pieces.find((p) => p.endM >= w.atM + SAMPLE_M) ?? w.leg.pieces.at(-1)!;
+            const e = graph.edges[piece.edge]!;
+            stepOuts.set(pair, {
+              arrival: `${craft.registration} ${craft.type.id}`,
+              stand: s.ref ?? s.id,
+              blocker: `${b.registration} ${b.type.id}`,
+              at:
+                b.stand >= 0
+                  ? (graph.stands[b.stand]!.ref ?? graph.stands[b.stand]!.id)
+                  : b.helipad >= 0
+                    ? graph.helipads[b.helipad]!.id
+                    : 'rest',
+              edge: `${e.id} ${e.kind}${e.ref ? ` ${e.ref}` : ''}`,
+              toEndM: Math.round(w.leg.endM - w.atM),
+              fromS: timeS,
+              toS: timeS,
+              s: RETRY_S,
+            });
+          }
+          reassignArrival(craft, request, blocker, timeS);
+        } else craft.standBlockedSinceS = undefined;
         // TASK-352: the head of its end's queue, held: RETRY_S to the cause.
         if (tried !== true && !heads.has(key) && headOf.get(key) === craft.id) {
           const why = `${endName(key)} ${tried === 'unordered' ? 'unordered' : releaseWhy || '?'}`;
@@ -5824,6 +6346,7 @@ export function createAircraftFleet(graph: AirsideGraph, seed: number) {
     if (timeS - ringS >= RETRY_S) {
       ringS = timeS;
       extendOrder();
+      if (T367C) crossingOrder();
       rerouteParked();
       breakRings();
     }
@@ -6108,6 +6631,10 @@ export function createAircraftFleet(graph: AirsideGraph, seed: number) {
     standOccupant: (stand: number) => standOccupant[stand]!,
     standReservation: (stand: number) => standBound[stand]!,
     standTurnCost,
+    /** TASK-376: whether stand allocation passes over stands whose way in is blocked. */
+    clearWayIn: T376A || T380P,
+    /** TASK-380: whether tows are also allocated by the two-way pairing. */
+    pairTows: T380P,
     standPairSafe(typeId: string, stand: number, otherId: number, otherStand: number) {
       const own = standEnvelopes.get(standKey(typeId, stand))!;
       const other = crafts[otherId - 1]!;
@@ -6169,6 +6696,8 @@ export function createAircraftFleet(graph: AirsideGraph, seed: number) {
     arrivalCauses: () => structuredClone(arrivalWhy),
     /** TASK-382: the tows requested, with their waits and the arrival-queue holds naming them. */
     towLogs: () => structuredClone(towLogs),
+    /** TASK-376: stepped-out arrivals by the body across their way in. */
+    stepOuts: () => [...stepOuts.values()].map((o) => ({ ...o })),
     /** TASK-360: departure counters (take-offs by type and line-up, shared line-ups). */
     departureCounts: () => structuredClone(departureCounts),
     hash(word: (hash: number, value: number) => number, hash: number) {
