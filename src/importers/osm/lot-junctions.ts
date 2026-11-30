@@ -299,23 +299,23 @@ export function joinLotAisles(
       .map((r) => r.id),
   );
   const relocate = (connector: Connector) => {
+    const laneOf = (net: CompiledCity, roadId: string) =>
+      net.lanes[net.index.lane.get(`${roadId}#${connector.lane}`)!]!;
+    const old = laneOf(publicGeometry, connector.roadId);
+    // A join can also move the cuts of the roads beyond the ones it splits, past a connector.
     const ids =
       replacements.get(connector.roadId) ??
-      (affected.has(connector.roadId) ? [connector.roadId] : undefined);
+      (affected.has(connector.roadId) ||
+      connector.positionM > laneOf(geometry.compiled, connector.roadId).lengthM
+        ? [connector.roadId]
+        : undefined);
     if (!ids) return;
-    const old =
-      publicGeometry.lanes[
-        publicGeometry.index.lane.get(`${connector.roadId}#${connector.lane}`)!
-      ]!;
     const point = pointAtDistance(old.polyline, old.cumulative, connector.positionM);
     const best = ids
-      .map((roadId) => {
-        const lane =
-          geometry.compiled.lanes[
-            geometry.compiled.index.lane.get(`${roadId}#${connector.lane}`)!
-          ]!;
-        return { roadId, hit: nearestOnPolyline(lane.polyline, point) };
-      })
+      .map((roadId) => ({
+        roadId,
+        hit: nearestOnPolyline(laneOf(geometry.compiled, roadId).polyline, point),
+      }))
       .sort((a, b) => a.hit.away - b.hit.away)[0]!;
     connector.roadId = best.roadId;
     connector.positionM = best.hit.along;
