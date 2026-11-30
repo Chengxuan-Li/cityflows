@@ -6573,6 +6573,19 @@ each merge (44095d5, 60f2cdc, be205a5, 263ab29, da7179c); the city job took 29.6
 
 ## Owner decisions log
 
+- 2026-11-30 (lead): report on the 12-hour airside run (02:10 to about 13:20 EST). Merged: TASK-399 Phase 2 (`T399X`, on by default), the
+  TASK-404 wake check (bench only) and TASK-405. Findings only: TASK-403. Parked, off main: `T403=cross` (branch task/403-heathrow-landing-gaps
+  `73549afc`) and the TASK-404 fix (branch task/404-wake-spacing `9f3b8279`).
+  - **TASK-405:** a helicopter whose low departure sweep is blocked by an aircraft already waiting for it climbs straight to 20 m first; a hover-taxi
+    in the same situation is refused. Replaying Heathrow day 3 of the TASK-404 fix to 14:00, the 4 overlap samples are gone. The 11 airport runs
+    match TASK-399 apart from run time and the new wake figures. A waiter over the pad itself still holds the helicopter.
+  - **Gates:** merged-tree `npm run check` 2,395 passed, 2 skipped; Zurich day 1 and Heathrow peak 3 identical on it. City, traffic light, e2e light,
+    startup and city identity passed on the branches. The full traffic, Playwright and performance suites were not run.
+  - **For the owner:** adopt the TASK-404 fix (A380 spacing: wake shortfalls on Heathrow days 14, 5, 7 to 0) at 2,619 / 1,333 / 72 against
+    2,623 / 1,330 / 68? It fails the strict rule on 4 movements and 4 go-arounds in three days. The lead is running Heathrow day 3 of the fix with
+    TASK-405 on it for the overlap count.
+  - Numbers used: 403, 404, 405. Next free airside number: 406. Worktrees and branches of 399, 403, 404, 405 are kept.
+
 - 2026-11-30 (lead): TASK-399's crossing rule is on main and on by default, as the owner asked (`T399X=0` turns it off). Over
   three Zurich days close passes go from 6 to 1, all 60 helicopter movements complete, the worst hover is 57 s and
   every fixed-wing track is unchanged; Heathrow, Boston and London City are identical. The one left crosses above the
