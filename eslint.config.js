@@ -7,8 +7,8 @@ import tseslint from 'typescript-eslint';
 
 // Module layers (see AGENTS.md). Lower layers never import higher ones.
 const coreModules =
-  'src/{geo,schema,network,editor,routing,demand,sim,importers,project,fixtures}/**/*.ts';
-const deterministicModules = 'src/{sim,routing,demand,editor,network}/**/*.ts';
+  'src/{geo,schema,network,editor,routing,demand,sim,importers,project,fixtures,transit}/**/*.ts';
+const deterministicModules = 'src/{sim,routing,demand,editor,network,transit}/**/*.ts';
 const uiLibraries = ['react', 'react-dom', 'react/*', 'react-dom/*', 'zustand', 'zustand/*'];
 
 export default defineConfig([
