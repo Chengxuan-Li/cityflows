@@ -29,6 +29,7 @@ import { limit } from '../timeouts';
 // TASK-392 re-pins Zurich's graph and startup states after moving its motorway entrances.
 // TASK-397 re-pins London City's and Heathrow's graphs and first minute: their mini-roundabouts'
 // movements go round the island. Loaded states and boards are unchanged.
+// TASK-399: Zurich's graph loses a duplicate helipad; startup state and board are unchanged.
 const pins = [
   {
     id: 'london-city-airport',
@@ -38,7 +39,7 @@ const pins = [
   },
   {
     id: 'zurich-airport',
-    compiled: 'babb8823e0764292bc28edb0948a4c954ceb8ace2492b1d082b9e9a66644c265',
+    compiled: '1f0108c047f9f343ce4a90fc888ca56f15bb6a1f10c1a493dc005a6328acf403',
     state: [918510396, 3591047585],
     board: 'f0b7bc5b71b5e04b1cad6b1849863054b40c4b809fc960a0d72f7b80f1204ffe',
   },

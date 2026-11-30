@@ -492,20 +492,22 @@ export function createFlightOperations(
   function requestArrival(turn: Turn, carryIn: boolean) {
     const { flight } = turn;
     if (flight.standKind === 'helipad') {
-      const pad = graph.helipads.findIndex((_, idx) => !pads.has(idx) && fleet.helipadFree(idx));
-      if (pad < 0) return false;
-      const helipad = graph.helipads[pad]!.id;
-      const result = carryIn
-        ? fleet.spawnHelicopterParked(flight.typeId, helipad, flight.arrivalS)
-        : fleet.requestHelicopterArrival({
-            typeId: flight.typeId,
-            helipad,
-            headingRad: helicopterHeading(lastOpen?.arrivalEnds[0]),
-          });
-      if (!result.ok) return false;
-      pads.add(pad);
-      turn.pad = pad;
-      turn.id = result.id;
+      for (const [idx, { id: helipad }] of graph.helipads.entries()) {
+        if (pads.has(idx) || !fleet.helipadFree(idx)) continue;
+        const result = carryIn
+          ? fleet.spawnHelicopterParked(flight.typeId, helipad, flight.arrivalS)
+          : fleet.requestHelicopterArrival({
+              typeId: flight.typeId,
+              helipad,
+              headingRad: helicopterHeading(lastOpen?.arrivalEnds[0]),
+            });
+        if (!result.ok) continue;
+        pads.add(idx);
+        turn.pad = idx;
+        turn.id = result.id;
+        break;
+      }
+      if (turn.id === undefined) return false;
     } else {
       const regular = arrivalStands(turn);
       const overnight =

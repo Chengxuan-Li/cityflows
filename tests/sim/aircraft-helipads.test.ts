@@ -71,3 +71,74 @@ test('a departure passing a helipad waits for its helicopter, which climbs clear
   run(fleet, 300, 2400, () => fleet.metrics().departed === 2);
   expect(fleet.metrics()).toMatchObject({ departed: 2, stuck: 0 });
 });
+
+function helicopterFleet(dx: number, dy: number, ...extraX: number[]) {
+  const { city } = airportFixture();
+  city.airport!.helipads = {
+    'hl:1': { id: 'hl:1', pos: { x: 100, y: 500 } },
+    'hl:2': { id: 'hl:2', pos: { x: 100 + dx, y: 500 + dy } },
+  };
+  for (const [i, x] of extraX.entries()) {
+    const id = `hl:${i + 3}`;
+    city.airport!.helipads[id] = { id, pos: { x, y: 500 } };
+  }
+  return createAircraftFleet(setup(city).airside!, 1);
+}
+
+test('TASK-399 spaces two approaches on neighbouring flight lines until the first has landed', () => {
+  const fleet = helicopterFleet(0, 28);
+  function request(helipad: string) {
+    const result = fleet.requestHelicopterArrival({ typeId: 'EC45', helipad, headingRad: 0 });
+    if (!result.ok) throw new Error(result.reason);
+    return result.id;
+  }
+  const first = request('hl:1');
+  const second = request('hl:2');
+  run(fleet, 0, 60);
+  expect(fleet.snapshot().map(({ id }) => id)).toEqual([first]);
+  run(fleet, 60.1, 1500, () => fleet.idle(second));
+  expect(fleet.metrics()).toMatchObject({ landed: 2, queuedArrivals: 0 });
+});
+
+test('TASK-399 an occupied low final does not trap the helicopter that needs to depart through it', () => {
+  const fleet = helicopterFleet(26, 0);
+  const parked = fleet.spawnHelicopterParked('EC45', 'hl:1', 0);
+  const arrival = fleet.requestHelicopterArrival({
+    typeId: 'EC45',
+    helipad: 'hl:2',
+    headingRad: 0,
+  });
+  if (!parked.ok || !arrival.ok) throw new Error('helicopters not accepted');
+  run(fleet, 0, 60);
+  expect(fleet.snapshot().map(({ id }) => id)).toEqual([parked.id]);
+  expect(fleet.requestHelicopterDeparture(parked.id, 0).ok).toBe(true);
+  run(fleet, 60.1, 1600, () => fleet.idle(arrival.id));
+  expect(fleet.metrics()).toMatchObject({ departed: 1, landed: 1, queuedArrivals: 0 });
+});
+
+test.for([
+  [26, 0, 0],
+  [0, 14.5, Math.PI / 2], // Both are clear parked, but turning on the pad would put a nose in the other's footprint.
+])('TASK-399 opposing departures at offset %j / %j clear vertically', ([dx, dy, heading]) => {
+  const fleet = helicopterFleet(dx!, dy!);
+  const first = fleet.spawnHelicopterParked('EC45', 'hl:1', 0);
+  const second = fleet.spawnHelicopterParked('EC45', 'hl:2', 0);
+  if (!first.ok || !second.ok) throw new Error('helicopters not parked');
+  expect(fleet.requestHelicopterDeparture(first.id, heading!).ok).toBe(true);
+  expect(fleet.requestHelicopterDeparture(second.id, heading! - Math.PI).ok).toBe(true);
+  run(fleet, 0, 3.5);
+  const [climbing, parked] = fleet.snapshot();
+  expect(climbing).toMatchObject({ id: first.id, x: 100, heading: 0, state: 'vertical-climb' });
+  expect(parked).toMatchObject({ id: second.id, heightM: 0 });
+  run(fleet, 3.6, 1300, () => fleet.metrics().departed === 2);
+  expect(fleet.metrics().departed).toBe(2);
+});
+
+test('TASK-399 rejects hover taxis that would wait for the other parked helicopter forever', () => {
+  const fleet = helicopterFleet(26, 0, 74, 152);
+  const first = fleet.spawnHelicopterParked('EC45', 'hl:1', 0);
+  const second = fleet.spawnHelicopterParked('EC45', 'hl:2', 0);
+  if (!first.ok || !second.ok) throw new Error('helicopters not parked');
+  expect(fleet.requestHoverTaxi(first.id, 'hl:4')).toMatchObject({ ok: false });
+  expect(fleet.requestHoverTaxi(second.id, 'hl:3')).toMatchObject({ ok: false });
+});

@@ -1,3 +1,4 @@
+import { booleanOpD, ClipType, FillRule } from 'clipper2-ts';
 import Flatbush from 'flatbush';
 import {
   cumulativeLengths,
@@ -1098,9 +1099,11 @@ export function importAirport(
       osmId: n.id,
     };
   }
+  const outlined: { id: string; rings: Vec2[][]; size: number }[] = [];
   for (const s of surfaces.filter((s) => s.kind === 'helipad')) {
     const hid = allocateId(city, 'hl');
     const ring = s.rings[0]!;
+    outlined.push({ id: hid, rings: s.rings, size: Math.abs(signedArea(ring)) });
     airport.helipads[hid] = {
       id: hid,
       pos: {
@@ -1112,6 +1115,27 @@ export function importAirport(
       ...(s.name ? { name: s.name } : {}),
       osmId: s.osmId,
     };
+  }
+  // TASK-399: keep one pad per group of overlapping outlines. Reserve the discarded IDs
+  // so later IDs and the city's nextId stay the same. Paving is unchanged.
+  outlined.sort((a, b) => b.size - a.size);
+  const merged = new Set<string>();
+  for (const pad of outlined) {
+    if (merged.has(pad.id)) continue;
+    const group = [pad];
+    merged.add(pad.id);
+    for (const { rings } of group) {
+      for (const other of outlined) {
+        if (
+          !merged.has(other.id) &&
+          booleanOpD(ClipType.Intersection, rings, other.rings, FillRule.EvenOdd, 4).length
+        ) {
+          merged.add(other.id);
+          group.push(other);
+          delete airport.helipads[other.id];
+        }
+      }
+    }
   }
   airport.windsocks = aeroNodes('windsock').map((n) => ({
     pos: positions.get(n.id)!,
