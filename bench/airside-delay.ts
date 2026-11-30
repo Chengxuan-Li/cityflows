@@ -9,7 +9,12 @@ import { airportSchedules, largeAirportSchedule } from '../src/demand/flight-sch
 import { createAircraftFleet, type AircraftPoseSnapshot } from '../src/sim/aircraft';
 import { createFlightOperations } from '../src/sim/flight-operations';
 import { createGroundVehicles } from '../src/sim/ground-vehicles';
-import { helicopterOverlaps, overlaps, runwayConflictCheck } from '../tests/sim/aircraft-checks';
+import {
+  arrivalWakeCheck,
+  helicopterOverlaps,
+  overlaps,
+  runwayConflictCheck,
+} from '../tests/sim/aircraft-checks';
 import { groundOverlaps } from '../tests/sim/ground-vehicle-checks';
 
 // TASK-317 / TASK-312: the airside alone (no roads, no rendering), sampled every simulated
@@ -19,7 +24,8 @@ import { groundOverlaps } from '../tests/sim/ground-vehicle-checks';
 // --from / --to: the window of planned times reported (hours; default the whole day); the run
 // starts at --from with the apron as the schedule has it and goes on --drain hours past --to
 // (default 1, or to midnight for a whole day). --daily: fixed-wing movements in place of the
-// airport's schedule size. --checks: count body overlaps and runway conflicts each second.
+// airport's schedule size. --checks: sample body overlaps and runway conflicts each second and
+// check each successive pair of fixed-wing arrivals on a runway for threshold spacing.
 // --roads (TASK-320): compile the whole city as the app does (road crossings, and the apron roads
 // that parked aircraft keep clear of) in place of the airside alone.
 // --vehicles (TASK-316): with the airside ground vehicles (implies --roads); with --checks, also
@@ -152,6 +158,7 @@ fleet.requestHelicopterDeparture = (...args) => {
 };
 /** TASK-330: touchdowns by runway end, for landings per hour and the gap between them. */
 const touchdowns: { timeS: number; end: string }[] = [];
+const wake = checks ? arrivalWakeCheck() : null;
 /** TASK-360: take-off roll starts by runway end (sampled each second), for take-offs per hour
  * and the gap between them. */
 const rollStarts: { timeS: number; end: string }[] = [];
@@ -174,6 +181,7 @@ fleet.drainEvents = () => {
       case 'landed':
         lastCompletionS = event.timeS;
         row.touchdownS = event.timeS;
+        if (event.arrival) wake?.record(event.arrival);
         touchdowns.push({
           timeS: event.timeS,
           end: fleet.snapshot().find((pose) => pose.id === event.id)?.runwayEnd ?? '?',
@@ -526,6 +534,7 @@ const summary = {
     parkedBlockS: Math.round(fleet.parkedBlockS()),
     runwayConflicts,
     runwayConflictsReal,
+    arrivalWake: wake!.summary(),
   }),
   ...(ground && {
     groundVehicles: ground.metrics(),

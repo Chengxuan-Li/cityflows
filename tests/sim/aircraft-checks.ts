@@ -2,7 +2,34 @@ import { nearestOnPolyline } from '../../src/geo/polyline';
 import type { Vec2 } from '../../src/geo/vec2';
 import { runwayIntersectionAreas, type AirsideGraph } from '../../src/network/airside';
 import { aircraftTypes } from '../../src/schema/aircraft';
-import type { AircraftPoseSnapshot } from '../../src/sim/aircraft';
+import {
+  arrivalSpacingS,
+  type AircraftPoseSnapshot,
+  type ArrivalThreshold,
+} from '../../src/sim/aircraft';
+
+export function arrivalWakeCheck() {
+  const last: ArrivalThreshold[] = [];
+  const pairs: Record<string, { count: number; worstShortfallS: number }> = {};
+  let count = 0;
+  let worstShortfallS = 0;
+  return {
+    record(follower: ArrivalThreshold) {
+      const leader = last[follower.runway];
+      last[follower.runway] = follower;
+      if (!leader) return;
+      const minimumS = arrivalSpacingS(leader.wake, follower.wake, follower.approachSpeedMps);
+      const shortfallS = minimumS - (follower.thresholdS - leader.thresholdS);
+      if (shortfallS <= 1e-9) return; // Ignore numerical noise at equality, not a simulation tick.
+      const pair = (pairs[`${leader.wake}>${follower.wake}`] ??= { count: 0, worstShortfallS: 0 });
+      pair.count++;
+      pair.worstShortfallS = Math.max(pair.worstShortfallS, shortfallS);
+      count++;
+      worstShortfallS = Math.max(worstShortfallS, shortfallS);
+    },
+    summary: () => ({ count, pairs, worstShortfallS }),
+  };
+}
 
 // TASK-298: the gates' checks on aircraft snapshots. An aircraft's body is its fuselage
 // (length by a tenth of it), its wing (span by a fifth of the length, at the middle) and its
