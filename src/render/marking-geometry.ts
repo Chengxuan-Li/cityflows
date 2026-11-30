@@ -59,6 +59,7 @@ import {
 import { defaultSlice, orderBranches } from '../network/continuity';
 import {
   forkLanes,
+  mouthLanes,
   paintedCity,
   paintedLaneEdges as laneEdges,
   transitionLanes,
@@ -434,7 +435,7 @@ function buildRoadMarkings(
   source: MarkingSource | undefined,
   markingTheme: MarkingTheme,
 ) {
-  city = transitionLanes(city);
+  city = mouthLanes(transitionLanes(city), city, road);
   road = city.roads[road.idx]!;
   const belowShapes: MarkingShape[] = [],
     aboveShapes: MarkingShape[] = [],
