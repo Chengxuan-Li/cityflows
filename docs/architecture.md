@@ -2052,7 +2052,9 @@ carry no persons and generate no road trips.
   threshold, or the ICAO wake pair if longer, at the follower's approach speed; A388 super,
   double-deckers and widebodies heavy, private light, the rest medium; super to heavy, medium,
   light 6, 7, 8 NM, heavy to the same 4, 5, 6, medium to light 5), so several can be on final
-  to one runway. It books each resource from 35 s before the threshold to 5 s after estimated
+  to one runway. At handoff to taxi, the runway retains the arrival's threshold time and wake
+  category for the same spacing check on later releases (TASK-404). It books each resource from
+  35 s before the threshold to 5 s after estimated
   clearance, then takes them 30 s before the threshold. If a holder remains, it goes around
   straight ahead at approach speed and its climb gradient, then queues again. TASK-330, on a
   runway that crosses no other (no intersection area): the booking starts 10 s before the
