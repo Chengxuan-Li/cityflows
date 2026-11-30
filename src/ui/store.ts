@@ -10,6 +10,7 @@ import { createEditor, type CommitResult, type Editor } from '../editor';
 import { createEngineClient, type EngineClient } from '../host/client';
 import type { HostEvent } from '../host/protocol';
 import { compile, type CompiledCity, type Diagnostic } from '../network';
+import { compileOpened, fitConnectors } from '../project/fit-connectors';
 import { openProject } from '../project/open';
 import { saveProject } from '../project/save';
 import type { Project } from '../project/types';
@@ -365,7 +366,7 @@ export const useAppStore = create<AppState>((set, get) => {
 
   let previewDrawn: (() => void) | undefined;
 
-  async function loadSession(project: Project) {
+  async function loadSession(opened: Project) {
     // The engine's worker loads its code while the city compiles (TASK-198).
     const engine = createEngineClient(
       new Worker(new URL('../host/worker.ts', import.meta.url), { type: 'module' }),
@@ -374,10 +375,23 @@ export const useAppStore = create<AppState>((set, get) => {
       // The editor exposes the compiled city but does not retain the initial diagnostics. The
       // pedestrian graph compiles once the city is on screen (TASK-198).
       let compileWalk = () => {};
-      const validation = compile(project.city, (finish) => (compileWalk = finish));
+      const { city, validation, moved } = compileOpened(
+        opened.city,
+        (finish) => (compileWalk = finish),
+      );
       if (!validation.ok) {
         throw new Error(validation.diagnostics.map(({ message }) => message).join('\n'));
       }
+      // TASK-431: a saved baseline's connectors are fitted to their lanes as the city's are.
+      const { baseline } = opened;
+      const project: Project = {
+        ...opened,
+        city,
+        ...(baseline &&
+          moved.length && {
+            baseline: { ...baseline, city: fitConnectors(baseline.city).city },
+          }),
+      };
       const editor = createEditor(project.city, validation);
       const scenario = project.scenarios[0]!;
       const population = project.population ?? generatePopulation(editor.city, scenario.demand);

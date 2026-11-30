@@ -157,6 +157,88 @@ unitTest(
   },
 );
 
+unitTest('T33.5: the branches of a fork on a curve follow it, side by side until they part', () => {
+  // A merge of 2 + 1 lanes into 3 at the end of a curve, the ramp 2 degrees off the carriageway:
+  // their blocks overlap for 100 m and more, over which the ray lies 14 m off the curve (Zurich
+  // n:1063; TASK-431).
+  const { city, node, road } = buildCity('Merge on a curve', 1);
+  const at = node(0, 0);
+  road(at, node(-200, 0), { lanes: 3, roadClass: 'motorway', speedKmh: 100 });
+  const radius = 400;
+  const point = (t: number, out: number) => ({
+    x: (radius + out) * Math.sin(t),
+    y: radius - (radius + out) * Math.cos(t),
+  });
+  const curve = (out: (t: number) => number) =>
+    Array.from({ length: 29 }, (_, i) => 0.7 - ((i + 1) * 0.7) / 30).map((t) => point(t, out(t)));
+  const outOf = (t: number) => -20 * t;
+  const far = point(0.7, 0),
+    farRamp = point(0.7, outOf(0.7));
+  const main = road(node(far.x, far.y), at, {
+    lanes: 2,
+    roadClass: 'motorway',
+    speedKmh: 100,
+    via: curve(() => 0),
+  });
+  const ramp = road(node(farRamp.x, farRamp.y), at, {
+    roadClass: 'motorway',
+    speedKmh: 100,
+    via: curve(outOf),
+  });
+  const net = compiled(city);
+  for (const branch of [main, ramp]) {
+    const jog = Math.abs(roadOf(net, branch.id).endOffsetM);
+    expect(jog).toBeGreaterThan(1);
+    expect(offOwn(net, city, branch.id)).toBeLessThan(jog + 1);
+  }
+  expect(kinks(net, city, [roadOf(net, main.id), roadOf(net, ramp.id)])).toEqual([]);
+  // Side by side all the way: the overlap is the one their own blocks part from.
+  expect(overlapM2(roadOf(net, main.id).surface, roadOf(net, ramp.id).surface)).toBeLessThan(5);
+});
+
+unitTest('T33.6: a shared lane that splits past the parting keeps the ray', () => {
+  // Boston n:2057: one lane into a two-lane loop and a ramp, which part 7 m out while the ramp
+  // still moves 7 m off the lanes beside it: on the branches' mean line its lane folded.
+  const { city, node, road } = buildCity('Loop and ramp', 1);
+  const at = node(0, 0);
+  road(node(-91, -60), at, { roadClass: 'secondary', speedKmh: 50 });
+  road(at, node(14.7, -29.6), {
+    lanes: 2,
+    roadClass: 'secondary',
+    speedKmh: 50,
+    via: [
+      [2.8, 1.4],
+      [5.7, 1.9],
+      [7.4, 1.6],
+      [10.7, -0.1],
+      [13.6, -2.3],
+      [16.5, -5.5],
+      [18.3, -9.2],
+      [19.2, -12.9],
+      [19.2, -17.2],
+      [18.1, -22.4],
+    ].map(([x, y]) => ({ x: x!, y: y! })),
+  });
+  const ramp = road(at, node(70, 25.3), {
+    roadClass: 'ramp',
+    speedKmh: 40,
+    via: [
+      { x: 18.4, y: 17.1 },
+      { x: 32, y: 22.4 },
+      { x: 54, y: 20 },
+    ],
+  });
+  const net = compiled(city);
+  const lane = net.lanes[roadOf(net, ramp.id).lanes[0]!]!;
+  const headings = lane.polyline
+    .slice(1)
+    .map((p, i) => Math.atan2(p.y - lane.polyline[i]!.y, p.x - lane.polyline[i]!.x));
+  const turns = headings
+    .slice(1)
+    .map((h, i) => Math.abs(Math.atan2(Math.sin(h - headings[i]!), Math.cos(h - headings[i]!))));
+  expect(Math.max(...turns)).toBeLessThan(Math.PI / 4);
+});
+
 /** Turns sharper than 5 degrees at lane vertices that are not at a source centerline corner: a
  * heading jump, not the curvature of a taper sampled every 0.5 m. */
 function kinks(net: CompiledCity, city: City, roads: CRoad[]) {
