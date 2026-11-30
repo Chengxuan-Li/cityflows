@@ -1,6 +1,9 @@
 import { expect, test } from 'vitest';
 import {
   auditGeometry,
+  bundledIds,
+  compileBundled,
+  compileCity,
   endOverlaps,
   joinAudit,
   junctionShapeAudit,
@@ -320,4 +323,14 @@ test('T34.9: measure 9 leaves out inner-road overlap under the drawn group surfa
 
   for (const r of net.roads) relayLanes(net, r, 0, 20);
   expect(laneOverlaps(city, net)).toEqual([expect.objectContaining({ roads: pair, areaM2: area })]);
+});
+
+test('T34.13: the audit reads a bundled archive as it reads the city it was made from', async () => {
+  expect(bundledIds('all')).toHaveLength(10);
+  expect(bundledIds('york,heathrow')).toEqual(['york', 'heathrow']);
+  expect(() => bundledIds('york,leeds')).toThrow('Unknown bundled city leeds');
+  const [archive, source] = await Promise.all([compileBundled('grid5x5'), compileCity('grid')]);
+  expect(totals(auditGeometry(archive.city, archive.net))).toEqual(
+    totals(auditGeometry(source.city, source.net)),
+  );
 });
