@@ -14,7 +14,7 @@ import {
 import { vehicleClasses, vehiclePurposes, type SimParams, type TripRequest } from '../schema';
 import { createConnectors } from './connectors';
 import { stateHash } from './hash';
-import { idmAcceleration } from './idm';
+import { idmAcceleration, stopAcceleration } from './idm';
 import { createOriginCourtesy } from './origin-courtesy';
 import { createIntersections, type IntersectionObserver } from './intersection';
 import { createLaneChanges } from './lane-change';
@@ -1039,6 +1039,19 @@ function createRun({
           obstacle - position,
         );
         acceleration[id] = followingAcceleration;
+        // TASK-433: the head at a stop sign brakes to a stand where it waits (its line, or the stand
+        // keep clear gives it) and follows only the car ahead past the line.
+        if (movement && atStopLine && intersections.stopSign(movement))
+          acceleration[id] = Math.min(
+            stopAcceleration(ownSpeed, obstacle - idm.minGapM - position, driving.idm.bMps2, dtS),
+            idmAcceleration(
+              driving.idm,
+              ownSpeed,
+              desiredSpeed,
+              leader === -1 ? 0 : vehicles.speed[leader]!,
+              rear - position,
+            ),
+          );
         const requester = lane ? laneChanges.yieldingTo[id]! : -1;
         if (requester !== -1) {
           // TASK-076: the requester's projected rear is a standing leader, braked for at no

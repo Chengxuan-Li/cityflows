@@ -12,3 +12,17 @@ export function idmAcceleration(
   const desiredGap = minGapM + Math.max(0, speed * headwayS + closing);
   return aMps2 * (1 - (speed / desiredSpeed) ** 4 - (desiredGap / Math.max(0.01, bumperGap)) ** 2);
 }
+
+/** TASK-433: the acceleration that stands at a line `distance` ahead, reaching it along constant
+ * braking at `bMps2`, harder only when that no longer suffices. Unlike IDM's approach to a standing
+ * leader it keeps no time headway, which a line does not need. */
+export function stopAcceleration(
+  speed: number,
+  distance: number,
+  bMps2: number,
+  dtS: number,
+): number {
+  if (distance <= 0) return -speed / dtS;
+  const b = Math.max(bMps2, (speed * speed) / (2 * distance));
+  return (Math.sqrt((b * dtS) ** 2 + 2 * b * distance) - b * dtS - speed) / dtS;
+}
