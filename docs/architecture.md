@@ -1152,6 +1152,10 @@ routing, demand, the timetable or simulation state.
   one-way road after the far cut. Otherwise it stays a junction, as do group members whose
   crossing length and inner-link storage are part of group admission. Corners over 30 degrees
   stay drawing-only (TASK-347) and the 30 m smoothing exclusion around plain degree-two nodes is kept.
+- TASK-440 (width steps). At a continuation node of two one-way, one-lane roads where nothing
+  shifts, the cuts are 0 and the blocks differ by 0.5 m or more on each side, the wider road's
+  surface narrows to the other's width at 1 in 10, over at most half the road (`narrowingEnd`, a
+  negative `widenM`). The lanes, their widths and lengths stay; the painted edges follow (`CLane.narrow`).
 
 ### 5.2 Movement generation
 

@@ -225,6 +225,9 @@ export interface CLane {
   widthM: number;
   taperStartM: number;
   taperEndM: number;
+  /** TASK-440: how much narrower each side of a one-lane road is drawn at an end where the next
+   * road is narrower (`narrowingEnd`), eased off over `overM`. */
+  narrow?: { start?: { byM: number; overM: number }; end?: { byM: number; overM: number } };
   allowed: VehicleClass[];
   speedLimitMps: number;
   left: number; // adjacent lane idx or -1
