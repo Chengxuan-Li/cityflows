@@ -18,6 +18,8 @@ import { compile } from '../src/network';
 // through the app's import dialog, hides the basemap, places and entrances, and captures each
 // shot at the camera below, so images of two trees line up pixel for pixel. Usage:
 // npm run geometry-shots -- <out-dir> [--only <id,id>] (TASK-090: only the named shots).
+// TASK-402: npm run geometry-shots -- <out-dir> --list <file.json> captures close-ups of the
+// bundled cities instead (`CloseUp`), one <city>-<id>.png per entry of the file's array.
 
 const MUNICH = 'fixtures/osm/munich-donnersberger.osm';
 const SINDELFINGEN = 'fixtures/osm/sindelfingen-a81.osm';
@@ -854,6 +856,128 @@ const anchors: Record<string, Record<string, [number, number]>> = {
   },
 };
 
+/** TASK-402: one entry of a `--list` file. Any other keys are copied to shots.json. */
+interface CloseUp {
+  /** A bundled city's id (`realPlaceBuilds` in bench/bundled-cities.ts). */
+  city: string;
+  /** What the image is centred on: a node ("n:1"), a road's middle ("r:1"), the mean of a
+   * junction group's nodes ("jg:1"), or a point of the city's frame in metres. */
+  at: string | [number, number];
+  /** Metres across the image's shorter side. The map's greatest zoom, 32 px/m, is the limit. */
+  size: number;
+  /** The file name after the city's id; by default `at` as "n1" or "x-12.5_y40". Give one to take
+   * the same place twice. */
+  id?: string;
+}
+
+/** Reads a list and finds every place in the committed archives, so a wrong entry fails before
+ * the browser starts. */
+async function readCloseUps(file: string) {
+  // Not a static import: the Playwright specs that import `placeCamera` do not need the importer.
+  const { openBundled, realPlaceBuilds } = await import('./bundled-cities');
+  const entries = JSON.parse(readFileSync(file, 'utf8')) as CloseUp[];
+  const cities = new Map<string, City>();
+  const names = new Set<string>();
+  const found: (CloseUp & { name: string; centre: [number, number] })[] = [];
+  for (const entry of entries) {
+    const { city: id, at, size } = entry;
+    const where = `${file}: ${JSON.stringify(entry)}`;
+    if (!realPlaceBuilds[id])
+      throw new Error(`${where}: city is one of ${Object.keys(realPlaceBuilds).join(', ')}`);
+    if (!(size > 0)) throw new Error(`${where}: size must be metres above 0`);
+    if (!cities.has(id)) cities.set(id, (await openBundled(id)).city);
+    const point = placeOf(cities.get(id)!, at);
+    if (!point) throw new Error(`${where}: no such node, road, junction group or point`);
+    const name = `${id}-${entry.id ?? (typeof at === 'string' ? at.replace(':', '') : `x${at[0]}_y${at[1]}`)}`;
+    if (!/^[\w.-]+$/.test(name)) throw new Error(`${where}: ${name} is not a file name`);
+    if (names.has(name.toLowerCase()))
+      throw new Error(`${where}: a second ${name}.png, give it an id`);
+    names.add(name.toLowerCase());
+    found.push({ ...entry, name, centre: [point.x, point.y] });
+  }
+  return found;
+}
+
+function placeOf(city: City, at: CloseUp['at']): Vec2 | undefined {
+  if (typeof at !== 'string') return at.every(Number.isFinite) ? { x: at[0], y: at[1] } : undefined;
+  const line = city.roads[at]?.centerline;
+  if (line) return pointAtDistance(line, cumulativeLengths(line), polylineLength(line) / 2);
+  const nodes = city.junctionGroups?.[at]?.nodes.map((id) => city.nodes[id]!.pos);
+  if (!nodes) return city.nodes[at]?.pos;
+  return {
+    x: nodes.reduce((sum, p) => sum + p.x, 0) / nodes.length,
+    y: nodes.reduce((sum, p) => sum + p.y, 0) / nodes.length,
+  };
+}
+
+/** Hides what covers the roads; the Layers panel must be open. */
+async function hideLayers(page: Page) {
+  const layers = page.getByRole('region', { name: 'Map layers' });
+  for (const label of ['Basemap', 'Places', 'Entrances and exits'])
+    await layers.getByLabel(label, { exact: true }).uncheck();
+  if (process.env.CITYFLOWS_TREES === '0')
+    for (const label of ['Trees', 'Street trees']) {
+      const toggle = layers.getByLabel(label, { exact: true });
+      if (await toggle.count()) await toggle.uncheck();
+    }
+  if (process.env.CITYFLOWS_SHADOWS === '0')
+    await layers.getByLabel('Shadows', { exact: true }).uncheck();
+}
+
+/** Captures one bundled city's close-ups in 2D, in its own marking style. */
+async function captureCloseUps(
+  page: Page,
+  url: string,
+  out: string,
+  city: string,
+  closeUps: Awaited<ReturnType<typeof readCloseUps>>,
+) {
+  const errors: string[] = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  await page.route(/^https:\/\//, (route) => route.abort());
+  page.setDefaultTimeout(420_000);
+  const address = new URL(url);
+  address.searchParams.set('city', city);
+  await page.goto(address.href, { waitUntil: 'domcontentloaded', timeout: 420_000 });
+  const button = (name: string) => page.getByRole('button', { name, exact: true });
+  // Play is enabled once the city is open.
+  await button('Play').click({ trial: true });
+  await button('Layers').click();
+  const layers = page.getByRole('region', { name: 'Map layers' });
+  const markingStyle = await layers.getByLabel('Marking style').inputValue();
+  await hideLayers(page);
+  await button('Layers').click();
+  await page.addStyleTag({ content: ONLY_MAP });
+  const canvas = page.getByLabel('City map', { exact: true });
+  const records: unknown[] = [];
+  for (const closeUp of closeUps) {
+    const { centre, size, name } = closeUp;
+    const box = (await canvas.boundingBox())!;
+    const zoom = Math.min(box.width, box.height) / size;
+    const placed = await placeCamera(page, centre, zoom);
+    await frames(page, 30);
+    if (Math.abs(placed.zoom / zoom - 1) > 1e-3)
+      throw new Error(`${name}: size ${size} m is beyond the map's zoom (${placed.zoom} px/m)`);
+    if (placed.error > 1) throw new Error(`${name}: the camera is ${placed.error} px off`);
+    if (errors.length) throw new Error(`${name}: ${errors.join('\n')}`);
+    const path = join(out, `${name}.png`);
+    await canvas.screenshot({ path, animations: 'disabled' });
+    records.push({
+      ...closeUp,
+      file: `${name}.png`,
+      zoom: placed.zoom,
+      canvas: placed.size,
+      markingStyle,
+      centreErrorPx: placed.error,
+    });
+    console.info(`${name}: (${centre.map((v) => v.toFixed(1)).join(', ')}), ${size} m -> ${path}`);
+  }
+  return records;
+}
+
+const ONLY_MAP =
+  'body * { visibility: hidden !important; } canvas.map[aria-hidden="false"] { visibility: visible !important; }';
+
 async function freePort(): Promise<number> {
   if (process.env.CITYFLOWS_TEST_PORT) return Number(process.env.CITYFLOWS_TEST_PORT);
   return new Promise((done, fail) => {
@@ -939,16 +1063,20 @@ const frames = (page: Page, count: number) =>
 
 if (process.argv[1]?.replaceAll('\\', '/').endsWith('/geometry-shots.ts')) {
   const [out, flag, list, ...rest] = process.argv.slice(2);
-  if (!out || (flag !== undefined && (flag !== '--only' || !list)) || rest.length)
-    throw new Error('Usage: npm run geometry-shots -- <out-dir> [--only <id,id>]');
-  const only = list?.split(',').flatMap((id) => {
+  const known = flag === undefined || ((flag === '--only' || flag === '--list') && list);
+  if (!out || !known || rest.length)
+    throw new Error(
+      'Usage: npm run geometry-shots -- <out-dir> [--only <id,id> | --list <file.json>]',
+    );
+  const closeUps = flag === '--list' ? await readCloseUps(list!) : undefined;
+  const only = (flag === '--only' ? list : undefined)?.split(',').flatMap((id) => {
     if (shots.some((shot) => shot.id === id)) return [id];
     const pair = shots.filter((shot) => shot.id === `${id}-on` || shot.id === `${id}-off`);
     return pair.length ? pair.map((shot) => shot.id) : [id];
   });
   const unknown = only?.filter((id) => !shots.some((shot) => shot.id === id)) ?? [];
   if (unknown.length) throw new Error(`Unknown shots: ${unknown.join(', ')}`);
-  const selected = only ? shots.filter((shot) => only.includes(shot.id)) : shots;
+  const selected = closeUps ? [] : only ? shots.filter((shot) => only.includes(shot.id)) : shots;
   if (only?.some((id) => id.startsWith('V105-')))
     selected.sort((a, b) =>
       a.id.replace(/-(on|off)$/, '').localeCompare(b.id.replace(/-(on|off)$/, '')),
@@ -991,6 +1119,12 @@ if (process.argv[1]?.replaceAll('\\', '/').endsWith('/geometry-shots.ts')) {
       deviceScaleFactor: 1,
       reducedMotion: 'reduce',
     });
+    for (const city of new Set(closeUps?.map((c) => c.city))) {
+      const page = await context.newPage();
+      const ofCity = closeUps!.filter((c) => c.city === city);
+      records.push(...(await captureCloseUps(page, url, out, city, ofCity)));
+      await page.close();
+    }
     for (const osm of new Set(selected.map((shot) => shot.osm ?? MUNICH))) {
       const page = await context.newPage();
       const errors: string[] = [];
@@ -1028,15 +1162,7 @@ if (process.argv[1]?.replaceAll('\\', '/').endsWith('/geometry-shots.ts')) {
       const layers = page.getByRole('region', { name: 'Map layers' });
       const importedTheme = await layers.getByLabel('Marking style').inputValue();
       console.info(`${osm}: imported marking style ${importedTheme}`);
-      for (const label of ['Basemap', 'Places', 'Entrances and exits'])
-        await layers.getByLabel(label, { exact: true }).uncheck();
-      if (process.env.CITYFLOWS_TREES === '0')
-        for (const label of ['Trees', 'Street trees']) {
-          const toggle = layers.getByLabel(label, { exact: true });
-          if (await toggle.count()) await toggle.uncheck();
-        }
-      if (process.env.CITYFLOWS_SHADOWS === '0')
-        await layers.getByLabel('Shadows', { exact: true }).uncheck();
+      await hideLayers(page);
       await button('Layers').click();
       // Only the map: every panel and control is hidden, the canvas keeps its place.
       await page.addStyleTag({
