@@ -82,7 +82,8 @@ measured only.
 | G1 to G4, stop | potential capacity; critical headway 6.2 / 7.1 / 6.5 s and follow-up 3.3 / 3.5 / 4.0 s for right, left and crossing | HCM Ch. 20; FHWA HPMS Appendix N | seen in a search result, page not read |
 | G4 | critical headway and follow-up for the major left turn | HCM Ch. 20 | not found |
 | G1 to G4, give way | critical and follow-up gaps for give-way | HBS 2015 | not found |
-| R1, R2 | entry capacity against circulating flow | HCM Ch. 22; HBS 2015 | not yet collected |
+| R1 | 1,130 e^(−0.001 v) entering vehicles an hour at circulating flow v | HCM 2010, as quoted in TASK-389 | quoted in the repo, manual not read |
+| R2 | not yet collected | HCM Ch. 22; HBS 2015 | to find |
 
 On 2026-11-29 direct reads failed for the FHWA, SWOV-linked RR67 scan, TRID and HCM course pages (server errors, 404s,
 a scanned PDF, and the app's site permissions for fhwa.dot.gov), so these figures come from search summaries.
@@ -132,3 +133,23 @@ together.
 
 A table (case, measured flow, range over seeds, published range and source, ratio, verdict, respawns), how it was run,
 and the direction it points. Then stop: the owner chooses the next item.
+
+## Context from the log (not acted on)
+
+Simulation problems the log leaves open, for the owner's choice after the report. Items 2 to 5 of stage 1 start only
+when the owner says so. Read from the log on 2026-11-29, not re-run; older ids are unverified.
+
+- **Munich.** Full day at 15%: 198 respawns, 120 unfinished, jam after 10:00, cause unknown. Full demand: 4,309 respawns.
+  Queues at Landsberger `r:1358`/`r:1366`, `r:925`, Arnulf `r:950` at `n:417`, Erika-Mann `r:1047`, `r:840`/`r:1253`,
+  `r:772` (TASK-390, "Where the delay went": red heads, mandatory lane changes, lot mouths, spillback); missed turns at
+  `r:639` from jughandle spillback; `n:635` has an empty signal phase (state unclear).
+- **Freiburg.** 50%: 1,169 respawns; 100%: 3,542. 3 no-parking and 1 no-route failure.
+- **Lübeck.** 100%: 5,812 respawns. **Philadelphia:** 12 respawns, worst visit 567 s.
+- **London City.** 50 respawns, 155 no-parking, 31 no-route; queues east of the terminal on `r:6`. **Boston:** 155
+  respawns; `r:510` worst visit 848 s, 52 s under the gate.
+- **York.** 144 no-parking, 66 no-route, 25 stranded; `n:503` signal serves no movement (unclear).
+- **Zurich.** `n:3041` right turn: 1,273 s denied by full exits (TASK-388).
+- **One-lane ring.** TASK-389: 112.8 s mean delay against 44.6 s signal at 160 trips a pair. An entry with no circulating
+  flow passed 1,536 an hour, limited by the origins, against a 1,200 to 1,400 reference.
+- **Already known, owner accepted:** lot-mouth keep-clear lowers Munich full-demand completions (3,579 to 3,015 in its
+  own comparison). **Known, parked:** TASK-372, 378, 379.
