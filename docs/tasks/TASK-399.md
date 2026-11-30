@@ -1,6 +1,6 @@
 # TASK-399 — Helicopters: duplicate pads, separation from each other, sequencing with runway traffic
 
-Status: Phase 1 merged 2026-11-30 (575ad124). Phase 2 count recorded 2026-11-30 (no behaviour change).
+Status: Phase 1 merged 2026-11-30 (575ad124). Phase 2 count recorded 2026-11-30; owner "Yes, build it" (2026-11-30), rule running.
 Owner said "Yes, start it". Owner: Codex (gpt-6.2-sol, high). Airside; each phase merges on the gates.
 
 ## Finding (lead, 2026-11-29, from the code and archives; no run)
@@ -33,6 +33,26 @@ or departure on a runway whose line it crosses or runs beside, at Heathrow and Z
 a helicopter waits (on its pad, or holds before its final) for a gap in the runway's bookings, or is booked as a
 movement of its own, whichever the evidence supports. Fixed-wing traffic keeps its priority; a helicopter's added wait
 is reported. The rule has a switch. At most one variant if the first fails.
+
+## Phase 2 rule (owner, 2026-11-30: "Yes, build it")
+
+One switch, `T399X=1` (off while built): the timed crossing gap of the count's recommendation.
+
+- Where a helicopter's path crosses a fixed-wing arrival or departure line below 300 m for the helicopter and the
+  estimated passage heights are within 300 m, the helicopter is delayed if its expected crossing is within 30 s either
+  side of a fixed-wing passage (accepted arrivals, granted or rolling departures). It is checked before the helicopter
+  starts (off-map arrival, or on its pad) and again on an arrival at a hold point upstream of the first crossing, clear
+  of every crossed line.
+- The helicopter takes no runway slot, sets no `runwayOccupant`, and no fixed-wing aircraft waits for it or is admitted
+  later because of it.
+- The hold has a stated end: report the worst wait, and a test shows a helicopter is not starved when gaps exist.
+- At most one variant if it fails: predicted simultaneous proximity (300 m horizontal and vertical) along the two local
+  segments in place of the point and the 30 s.
+
+Gate: the ladder of "Gates", plus close passes (the count's 300 m / 300 m events, by the count's script) at Zurich below
+6 over seeds 1 to 3, every scheduled helicopter completed, and Heathrow identical (its paths cross no line). Measured on
+Zurich days first, then the rest. If all gates pass, turn it on by default (`T399X=0` off), re-run what that changes, and
+record the tiers; the lead merges. A live run of the events is the evidence, not the offline replay.
 
 ## Scope
 
