@@ -8,7 +8,7 @@ import { cases as roundabout } from './capacity/roundabout';
 import { cases as signal } from './capacity/signal';
 
 // TASK-401: measured flow against published flow, a measurement only (bench/capacity/harness.ts).
-// Usage: npm run capacity-check -- [--case L50 | --case L50@fed]. Published values are provisional.
+// Usage: npm run capacity-check -- [--case L50 | --case L50@fed].
 const args = process.argv.slice(2);
 if (args.length && (args[0] !== '--case' || args.length !== 2))
   throw new Error('Usage: capacity-check [--case <id>]');

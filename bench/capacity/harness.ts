@@ -8,7 +8,7 @@
  *   {
  *     id: 'G1@400',                         // `--case G1` runs every G1@...; `--case G1@400` one
  *     element: 'give way, right turn',
- *     published: [{ lo: 900, hi: 900, text: '...' }],   // provisional, never a verdict
+ *     published: [{ lo: 900, hi: 900, text: '...' }],   // provisional unless state: 'read'
  *     build({ city, node, road }) {         // `buildCity`'s helpers, or any City of your own
  *       ...
  *       return {
@@ -107,11 +107,13 @@ export interface CapacityNetwork {
   free: Region[];
 }
 
-/** A published value, carried as data: provisional until its page is read (TASK-401). */
+/** A published value, carried as data, never a verdict: `read` once its page has been read
+ * (TASK-401), otherwise (default) provisional. */
 export interface Published {
   lo: number;
   hi: number;
   text: string;
+  state?: 'read' | 'provisional';
 }
 
 export interface Crossing {
@@ -607,7 +609,7 @@ export function formatRows(rows: CapacityRow[]) {
       'Measured (cars/h)',
       'Range over seeds',
       'Conflicting flow',
-      'Published (provisional)',
+      'Published (cars/h)',
       'Ratio',
       'Status',
       'Respawns',
@@ -623,16 +625,18 @@ export function formatRows(rows: CapacityRow[]) {
         c ? `${n(c.min)} to ${n(c.max)}` : '-',
         row.conflictPerH === null ? '-' : n(row.conflictPerH),
         row.published
-          .map(({ lo, hi, text }) => `${lo === hi ? n(lo) : `${n(lo)} to ${n(hi)}`} (${text})`)
+          .map(
+            ({ lo, hi, text, state = 'provisional' }) =>
+              `${lo === hi ? n(lo) : `${n(lo)} to ${n(hi)}`} (${text}; ${state})`,
+          )
           .join('; ') || 'none',
         c && row.published.length
           ? row.published
-              .map(({ lo, hi }) =>
-                lo === hi
-                  ? (c.mean / lo).toFixed(2)
-                  : `${(c.mean / hi).toFixed(2)} to ${(c.mean / lo).toFixed(2)}`,
+              .map(
+                ({ lo, hi, state = 'provisional' }) =>
+                  `${lo === hi ? (c.mean / lo).toFixed(2) : `${(c.mean / hi).toFixed(2)} to ${(c.mean / lo).toFixed(2)}`} ${state}`,
               )
-              .join('; ') + ' provisional'
+              .join('; ')
           : 'measured only',
         row.reasons.length ? `${row.status}: ${row.reasons.join(', ')}` : row.status,
         total(row, (r) => r.respawns),

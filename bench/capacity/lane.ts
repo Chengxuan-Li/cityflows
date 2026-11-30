@@ -12,10 +12,8 @@ import {
 // them. L<v>@queue: the discharge of a standing queue, held by a signal in the middle of the lane
 // (300 s red, 300 s green) and read as the HCM reads saturation flow.
 const published: Record<number, Published[]> = {
-  50: [
-    { lo: 1700, hi: 1700, text: 'HCM 2000, two-lane rural highway per direction, only a bound' },
-  ],
-  100: [{ lo: 2321, hi: 2321, text: 'HCM Ch. 12, 2,200 + 10 (FFS - 50), FFS 62.1 mi/h' }],
+  50: [{ lo: 1700, hi: 1700, text: 'bound only' }],
+  100: [{ lo: 2321, hi: 2321, text: 'HPMS Appendix N eq. 2 (HCM 2000)', state: 'read' }],
 };
 const roadClass = (kmh: number) => (kmh > 50 ? 'motorway' : 'residential');
 const feed = { name: 'lane', fromM: 5, toM: 605, entries: 10 };
