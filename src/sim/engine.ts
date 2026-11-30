@@ -1039,6 +1039,20 @@ function createRun({
           obstacle - position,
         );
         acceleration[id] = followingAcceleration;
+        // TASK-433: a signal's stop line binds also behind a leader that is still short of it: the
+        // car brakes for both, not only for the nearer one.
+        if (
+          movement &&
+          lane &&
+          !granted &&
+          stopAt === lane.stopM &&
+          obstacle === rear &&
+          !intersections.signalAllows(id, movement)
+        )
+          acceleration[id] = Math.min(
+            followingAcceleration,
+            idmAcceleration(driving.idm, ownSpeed, desiredSpeed, 0, stopAt - position),
+          );
         const requester = lane ? laneChanges.yieldingTo[id]! : -1;
         if (requester !== -1) {
           // TASK-076: the requester's projected rear is a standing leader, braked for at no

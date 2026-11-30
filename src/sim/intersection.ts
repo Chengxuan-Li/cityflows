@@ -798,6 +798,7 @@ export function createIntersections(
       movement !== -1 &&
       !!compiled.nodes[compiled.movements[movement]!.node]!.signal &&
       colors[movement] !== GREEN,
+    signalAllows,
     request,
     resolve,
     release,
