@@ -2,7 +2,7 @@
 
 2026-11-29. Report only: no importer, network, render or archive change. Audit numbers are 402a's at `15ba24cc`, close-ups
 are 402b's tool, the judging is 402c1 to 402c3's: [German cities](german.md), [left-hand cities](left-hand.md),
-[the others](others.md). The lead read the reports, the worst rows and five of the images, not every image. Class
+[the others](others.md). The lead read the reports, the worst rows, the fork overlay and four of the images, not every image. Class
 guesses come from pictures and a read of the source; none was traced in a run or tested.
 
 | City | visible | minor | not visible | mapped data | unclear | known, parked |
@@ -44,7 +44,7 @@ Heathrow's count includes private airfield roads the audit lists (each marked in
    parapets in the carriageway.
 7. **Width steps** at a `width`-tagged piece (Lübeck `n:1382`, `n:2098`).
 
-Known problems of the contract: Freiburg J3, Munich `n:27` (J6) and Sindelfingen `n:1028` are still visible; the others are in the files,
+Known problems of the contract: Freiburg J3 and Sindelfingen `n:1028` are still visible; Munich `n:27` (J6) is visible for its bent lines and broken crossing, the ramp overlap itself is not. The others are in the files,
 with Freiburg widths and crossing positions and Heathrow's mini-roundabout paths unsettled. Munich `n:19`/`n:624`
 (0.3 m join) is not visible. The inner-road stub places (TASK-368, 371) are left out.
 
