@@ -103,7 +103,8 @@ export interface FlightBoard {
  * on landing (`arrived`), after its last tow, or for one parked before the start. `off-block`: it
  * leaves for its departure. `tow-planned`: the aircraft is towed from its stand at `timeS` (or
  * as soon after as the way is free), or (`arriving`) as soon as it parks there. TASK-319's
- * ready-for-pushback can stand in for `readyS`. */
+ * ready-for-pushback can stand in for `readyS`. `stand-reassigned` cancels an approaching tug's
+ * visit to the original stand, whether or not a tow is still planned. */
 export type TurnaroundEvent =
   | {
       kind: 'on-block';
@@ -115,6 +116,7 @@ export type TurnaroundEvent =
       arrived: boolean;
     }
   | { kind: 'off-block'; id: number; timeS: number }
+  | { kind: 'stand-reassigned'; id: number }
   | {
       kind: 'tow-planned';
       id: number;
@@ -479,6 +481,14 @@ export function createFlightOperations(
     return findStands(turn, flightStandKinds(turn.flight.standKind));
   }
 
+  /** TASK-369: Heathrow ASGrOps_OSI_047 v3.0 §3.2.6 allows last-minute stand changes
+   * while holding. Keep the allocated stand's kind, even if it was a schedule fallback. */
+  function* alternateStands(turn: Turn, from: number) {
+    const kind = graph.stands[from]!.kind;
+    for (const idx of nearest(from, findStands(turn, [kind])))
+      if (idx !== from && standAvailable(turn, idx)) yield idx;
+  }
+
   function requestArrival(turn: Turn, carryIn: boolean) {
     const { flight } = turn;
     if (flight.standKind === 'helipad') {
@@ -506,27 +516,38 @@ export function createFlightOperations(
       const candidates = overnight
         ? [...findStands(turn, ['remote']), ...maintenanceStands(turn), ...regular]
         : regular;
-      for (const idx of candidates) {
-        if (!standAvailable(turn, idx)) continue;
-        const stand = graph.stands[idx]!.id;
-        // No approaches while the runways are closed.
-        const runwayEnd = configuration && endsFor(idx, flight.typeId, configuration)?.arrival;
-        if (!carryIn && !runwayEnd) continue;
-        const result = carryIn
-          ? fleet.spawnParked({ typeId: flight.typeId, stand }, flight.arrivalS)
-          : fleet.requestArrival({ typeId: flight.typeId, runwayEnd: runwayEnd!, stand });
-        if (!result.ok) continue;
-        turn.id = result.id;
-        turn.stand = idx;
-        if (
-          overnight &&
-          (graph.stands[idx]!.kind === 'remote' || maintenanceStands(turn).includes(idx))
-        ) {
-          turn.service = 'away';
-          turn.returnS = flight.departureS - returnLeadS;
-          planTow(turn, turn.returnS);
+      // TASK-376: an arrival is first given a stand whose way in no aircraft stands parked
+      // across, and only with none such one that it would wait for.
+      const passes = !carryIn && fleet.clearWayIn ? [true, false] : [false];
+      allocate: for (const clearWayIn of passes) {
+        for (const idx of candidates) {
+          if (!standAvailable(turn, idx)) continue;
+          const stand = graph.stands[idx]!.id;
+          // No approaches while the runways are closed.
+          const runwayEnd = configuration && endsFor(idx, flight.typeId, configuration)?.arrival;
+          if (!carryIn && !runwayEnd) continue;
+          const result = carryIn
+            ? fleet.spawnParked({ typeId: flight.typeId, stand }, flight.arrivalS)
+            : fleet.requestArrival({
+                typeId: flight.typeId,
+                runwayEnd: runwayEnd!,
+                stand,
+                clearWayIn,
+                alternateStands: (from) => alternateStands(turn, from),
+              });
+          if (!result.ok) continue;
+          turn.id = result.id;
+          turn.stand = idx;
+          if (
+            overnight &&
+            (graph.stands[idx]!.kind === 'remote' || maintenanceStands(turn).includes(idx))
+          ) {
+            turn.service = 'away';
+            turn.returnS = flight.departureS - returnLeadS;
+            planTow(turn, turn.returnS);
+          }
+          break allocate;
         }
-        break;
       }
       if (turn.id === undefined) return false;
     }
@@ -548,9 +569,9 @@ export function createFlightOperations(
     worstDelayS = Math.max(worstDelayS, delayS);
   }
 
-  /** TASK-353: stands by their distance from the turn's stand, nearest first. */
-  function nearest(turn: Turn, stands: number[]) {
-    const from = graph.stands[turn.stand]!.pos;
+  /** TASK-353: stands by their distance from the current stand, nearest first. */
+  function nearest(stand: number, stands: number[]) {
+    const from = graph.stands[stand]!.pos;
     const away = (idx: number) => {
       const { pos } = graph.stands[idx]!;
       return Math.hypot(pos.x - from.x, pos.y - from.y);
@@ -562,13 +583,15 @@ export function createFlightOperations(
   }
 
   function tow(turn: Turn, targets: number[]) {
-    for (const idx of targets) {
-      if (idx === turn.stand || !standAvailable(turn, idx)) continue;
-      if (!fleet.requestTow(turn.id!, { stand: graph.stands[idx]!.id }).ok) continue;
-      turn.phase = 'towing';
-      turn.stand = idx;
-      return true;
-    }
+    // TASK-380: a tow, as an arrival, first goes to a stand the two-way pairing leaves clear.
+    for (const clearWayIn of fleet.pairTows ? [true, false] : [false])
+      for (const idx of targets) {
+        if (idx === turn.stand || !standAvailable(turn, idx)) continue;
+        if (!fleet.requestTow(turn.id!, { stand: graph.stands[idx]!.id }, clearWayIn).ok) continue;
+        turn.phase = 'towing';
+        turn.stand = idx;
+        return true;
+      }
     return false;
   }
 
@@ -624,12 +647,12 @@ export function createFlightOperations(
       // stands if its flight may use that stand (a contact flight from a remote stand), else it
       // goes to the nearest free stand its flight may use.
       const first = turn.leftStand === undefined ? [] : [turn.leftStand];
-      const own = nearest(turn, findStands(turn, [flight.standKind as StandKind]));
+      const own = nearest(turn.stand, findStands(turn, [flight.standKind as StandKind]));
       if (tow(turn, [...first, ...own])) turn.service = 'back';
       else if (arrivalStands(turn).includes(turn.stand)) {
         turn.service = 'done';
         onBlock(turn, timeS, false);
-      } else if (tow(turn, nearest(turn, arrivalStands(turn)))) turn.service = 'back';
+      } else if (tow(turn, nearest(turn.stand, arrivalStands(turn)))) turn.service = 'back';
       else if (!flight.overnight) turn.service = 'done';
     } else if (turn.service === 'out' && turn.stand >= 0) {
       turn.leftStand = turn.stand;
@@ -646,7 +669,12 @@ export function createFlightOperations(
       const turn = byId.get(event.id);
       if (!turn) continue;
       const { flight } = turn;
-      if (event.kind === 'landed') {
+      if (event.kind === 'stand-reassigned') {
+        turn.stand = event.stand;
+        turn.arrivalStand = standLabel(turn.stand, turn.pad);
+        turnarounds.push({ kind: 'stand-reassigned', id: event.id });
+        announceTowAway(turn, event.timeS);
+      } else if (event.kind === 'landed') {
         turn.arrivedS = event.timeS;
         countMovement(event.timeS, flight.arrivalS);
       } else if (event.kind === 'off-block') {

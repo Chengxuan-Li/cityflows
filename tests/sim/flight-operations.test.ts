@@ -1,9 +1,10 @@
-import { describe, expect, test } from 'vitest';
+import { describe, expect, test, vi } from 'vitest';
 import type { ScheduledFlight } from '../../src/demand/flight-schedule';
 import { syntheticAirport } from '../../src/fixtures/synthetic-airport';
 import { compile } from '../../src/network';
 import { createAircraftFleet } from '../../src/sim/aircraft';
 import { createFlightOperations } from '../../src/sim/flight-operations';
+import { overlaps } from './aircraft-checks';
 import { airportFixture } from './airside-fixture';
 
 function setup() {
@@ -53,7 +54,114 @@ function advance(
   return { ...operations.metrics(), stops };
 }
 
+function blockedStandOperations(
+  reassign: string | undefined,
+  clearWayIn: string | undefined,
+  alternatives: 'any' | 'other-kind' | 'none',
+) {
+  const { city, stands } = airportFixture({ hook: true, far: true });
+  const airport = city.airport!;
+  // Extend K's hook so the A321neo on it also blocks a regional jet on the main taxiway.
+  const hook = airport.stands[stands.K!]!;
+  const lead = airport.edges[hook.leadIn[0]!]!;
+  const tip = { x: 662, y: 209 };
+  hook.pos = tip;
+  airport.nodes[lead.to]!.pos = tip;
+  lead.line[lead.line.length - 1] = tip;
+  hook.heading = Math.atan2(tip.y - 245, tip.x - 700);
+  // Usual allocation wants J, then E1. E2 is nearest to J when reassigning.
+  airport.stands[stands.J!]!.maxCode = 'C';
+  airport.stands[stands.C1]!.kind = 'remote';
+  airport.stands[stands.C2]!.kind = 'remote';
+  airport.stands[stands.E1]!.maxCode = 'D';
+  if (alternatives === 'other-kind')
+    for (const id of [stands.E1, stands.E2]) airport.stands[id]!.kind = 'remote';
+  if (alternatives === 'none')
+    for (const stand of Object.values(airport.stands))
+      if (stand.id !== stands.J && stand.id !== stands.K) stand.maxCode = 'A';
+  const result = compile(city);
+  if (!result.ok || !result.compiled.airside) throw new Error('Inline airport must compile');
+  vi.stubEnv('T369', reassign);
+  vi.stubEnv('T376', clearWayIn);
+  const fleet = createAircraftFleet(result.compiled.airside, 1);
+  vi.unstubAllEnvs();
+  const blocker = fleet.spawnParked({ typeId: 'A21N', stand: stands.K! });
+  if (!blocker.ok) throw new Error(blocker.reason);
+  const operations = createFlightOperations(fleet, 1, 0, [turn()], {
+    runways: { configurations: [{ id: 'west', arrivalEnds: ['27'], departureEnds: ['27'] }] },
+  });
+  const advanceTo = (from: number, to: number) => {
+    for (let timeS = from; timeS < to; timeS++) {
+      operations.step(timeS);
+      fleet.step(timeS);
+      expect(overlaps(fleet.snapshot())).toEqual([]);
+    }
+    operations.step(to);
+  };
+  return { fleet, operations, stands, blocker, advanceTo };
+}
+
 describe('flight operations on the synthetic airport', () => {
+  test.for([
+    ['a', true, 'E1'],
+    ['a', false, 'J'],
+    ['0', true, 'J'],
+    [undefined, true, 'J'],
+  ] as const)(
+    'T376=%s with alternative stands available=%s books %s',
+    ([rule, alternatives, stand]) => {
+      const { operations, advanceTo } = blockedStandOperations(
+        '0',
+        rule,
+        alternatives ? 'any' : 'none',
+      );
+      advanceTo(0, 60);
+      expect(operations.board(60).arrivals[0]?.stand).toBe(stand);
+    },
+  );
+
+  test.for([
+    {
+      name: 'reassigns to the nearest same-kind stand after a parked block',
+      rule: '1',
+      expected: 'E2',
+    },
+    { name: 'keeps the booking when only other stand kinds are free', rule: '1', expected: 'J' },
+    { name: 'keeps the booking with reassignment turned off', rule: '0', expected: 'J' },
+    { name: 'keeps the booking with the switch unset', rule: undefined, expected: 'J' },
+  ] as const)('$name', ({ rule, expected }) => {
+    const { fleet, operations, stands, blocker, advanceTo } = blockedStandOperations(
+      rule,
+      '0',
+      rule === '1' && expected === 'J' ? 'other-kind' : 'any',
+    );
+    const original = fleet.graph.index.stand.get(stands.J!)!;
+    advanceTo(0, 299);
+    const arriving = fleet.standReservation(original);
+    expect(arriving).toBeGreaterThan(0);
+    expect(operations.board(299).arrivals[0]).toMatchObject({
+      stand: 'J',
+      state: 'awaiting approach',
+    });
+
+    advanceTo(299, 600);
+    expect(operations.board(600).arrivals[0]?.stand).toBe(expected);
+    expect(
+      operations.drainTurnarounds().filter((event) => event.kind === 'stand-reassigned'),
+    ).toEqual(expected === 'E2' ? [{ kind: 'stand-reassigned', id: arriving }] : []);
+    if (expected === 'E2') {
+      expect(fleet.standFree(original)).toBe(true);
+      expect(fleet.standOccupant(fleet.graph.index.stand.get(stands.E2)!)).toBe(arriving);
+    } else {
+      expect(fleet.standReservation(original)).toBe(arriving);
+      expect(operations.board(600).arrivals[0]?.state).toBe('awaiting approach');
+      expect(fleet.requestDeparture(blocker.id, '27').ok).toBe(true);
+      advanceTo(600, 1500);
+      expect(fleet.standOccupant(original)).toBe(arriving);
+    }
+    expect(fleet.metrics()).toMatchObject({ landed: 1, goArounds: 0, stuck: 0 });
+  });
+
   test('splits nearby stands between eligible departure ends as their queues grow', () => {
     const { city } = airportFixture();
     const result = compile(city);
