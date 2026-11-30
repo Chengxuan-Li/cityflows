@@ -5,6 +5,7 @@ import type { CLane, CompiledCity, CRoad } from '../network';
 import { corridorSurfaces } from '../network/corridor';
 import { nodeRoads } from '../network/crossings';
 import { laneEdges } from '../network/lanes';
+import { lotMouths, mouthLane, mouthNode, mouthRoad, shareMouths } from './lot-mouths';
 
 /** A road beside a mapped transition (TASK-264): the transition road, and the distance from their
  * node to where it has opened 90% of the width the gain adds (or the drop takes away). */
@@ -131,6 +132,21 @@ export function transitionLanes(city: CompiledCity): CompiledCity {
   return view;
 }
 
+const mouthViews = new WeakMap<CompiledCity, CompiledCity>();
+
+/** TASK-432: the view an aisle drawn up to a kerb paints its lines in: its lanes end there too.
+ * `painted` is the `paintedCity` the view `city` was made of; other roads keep `city`. */
+export function mouthLanes(city: CompiledCity, painted: CompiledCity, road: CRoad): CompiledCity {
+  const mouths = lotMouths(painted);
+  if (!mouths.cuts.has(road.idx)) return city;
+  let view = mouthViews.get(city);
+  if (!view) {
+    const lanes = city.lanes.map((lane) => mouthLane(lane, mouths));
+    mouthViews.set(city, (view = { ...city, lanes }));
+  }
+  return view;
+}
+
 export const paintedLaneEdges = (lane: CLane, roadLanes: CLane[]) =>
   laneEdges(lane, roadLanes, true);
 
@@ -209,7 +225,8 @@ export function paintedCity(city: CompiledCity): CompiledCity {
       transitionAt(city, road, false) !== null ||
       transitionAt(city, road, true) !== null,
   );
-  if (!additions.length) {
+  const mouths = lotMouths(city);
+  if (!additions.length && !mouths.outlines.size) {
     cities.set(city, city);
     return city;
   }
@@ -217,7 +234,8 @@ export function paintedCity(city: CompiledCity): CompiledCity {
   const full = transitionLanes(city);
   const corridor = (road: CompiledCity['roads'][number]) => road.corridorId ?? `#${road.idx}`;
   const corridors = new Set(additions.map(corridor));
-  const roads = city.roads.map((road) => {
+  const roads = city.roads.map((source) => {
+    const road = mouthRoad(source, mouths);
     if (!corridors.has(corridor(road))) return road;
     if (!changed.has(road.idx)) return { ...road };
     const lanes = road.lanes.map((i) => full.lanes[i]!);
@@ -226,7 +244,11 @@ export function paintedCity(city: CompiledCity): CompiledCity {
     return { ...road, surface: [...first.left, ...last.right.reverse()] };
   });
   corridorSurfaces(roads.filter((road) => corridors.has(corridor(road))));
-  const painted = { ...city, roads };
+  const nodes = mouths.outlines.size
+    ? city.nodes.map((node) => mouthNode(node, mouths))
+    : city.nodes;
+  const painted = { ...city, roads, nodes };
+  shareMouths(city, painted);
   cities.set(city, painted);
   cities.set(painted, painted);
   return painted;

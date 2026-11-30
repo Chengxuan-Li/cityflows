@@ -4367,6 +4367,10 @@ compiled bay corners draw three thin warm-white edges, open toward the aisle. Th
 paint fades at overview zoom; 3D paint is split and draped over the terrain triangles like
 other ground paint. The default-on “Parking stalls” layer controls paint in both views,
 leaving the lot surface visible. No parked vehicles or parking simulation are introduced.
+TASK-432 draws an aisle that ends at a mapped portal, on a street it is not joined to, up to that
+street's drawn kerb (`render/lot-mouths.ts`, part of the `paintedCity` view 2D and 3D share): its
+pavement and lines stop there and a flush strip replaces the dead end's cap. Compiled geometry,
+picking of lanes and vehicle poses are unchanged.
 
 TASK-174: riders on platforms are drawn and picked with the walkers (waiting in the walkers'
 waiting colour); picking one opens the person inspector, whose current leg names the stop waited
