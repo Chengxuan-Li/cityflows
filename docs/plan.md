@@ -426,6 +426,11 @@ assigned. "Owns" is the file surface the task may touch; two active tasks never 
 | [TASK-400](tasks/TASK-400.md) | render | Developer debug overlays and shading in 2D and 3D | render/, render3d/, ui/, opt-in sim snapshot | 339, 341 | unchanged default hashes and rendering, interactive Munich 3D, debug views spec | merged 2026-11-28 (`ba372061`, Claude; first written as TASK-362 on `task/362-debug-views`, renumbered as main took 362 and 373 to 383, then TASK-400 by owner choice): developer tools switch or `?debug`, 13 overlays and 6 shadings; defaults, hashes and light e2e unchanged; Munich 3D all overlays 16.7 to 55.7 ms city-wide, 17.6 ms at street zoom; stopped Codex run left on `wip/362-debug-views-codex` |
 | [TASK-401](tasks/TASK-401.md) | bench | Capacity check: flow through a lane, signal, merge, give way and roundabout entry against published values | `bench/capacity/`, `bench/capacity-check.ts` | - | no `src` change, hashes identical, table from one command | started 2026-11-29 (401a; 401b to 401d in parallel after it) |
 | [TASK-402](tasks/TASK-402.md) | bench | Geometry audit of all ten bundled cities, with the logged problems and close-ups | `bench/geometry-audit.ts`, `bench/geometry-shots.ts`, findings | - | today's five cities identical, no archive or pin change | started 2026-11-29 (402a and 402b in parallel) |
+| [TASK-431](tasks/TASK-431.md) | network | Forks and merges drawn off the map | see contract | 401, 402 | owner gates of 2026-11-30 | started 2026-11-30 |
+| [TASK-432](tasks/TASK-432.md) | importers | Car-park aisles drawn into streets without a junction | see contract | 401, 402 | owner gates of 2026-11-30 | started 2026-11-30 |
+| [TASK-433](tasks/TASK-433.md) | sim | Stop signs and the car that halts past its line | see contract | 401, 402 | owner gates of 2026-11-30 | started 2026-11-30 |
+| [TASK-434](tasks/TASK-434.md) | sim | One stream starves the other at a saturated merge and roundabout | see contract | 401, 402 | owner gates of 2026-11-30 | started 2026-11-30 |
+| [TASK-435](tasks/TASK-435.md) | bench | Munich's full-day jam after 10:00: cause only | see contract | 401, 402 | owner gates of 2026-11-30 | started 2026-11-30 |
 | [TASK-210](tasks/TASK-210.md) | render | Roof shapes in 3D: round, dome and onion (the Schwabentor), other flat fallbacks | `src/render3d/roofs.ts` | 201, 206 | fallback counts, shape tests, close-ups, frame budget | done 2026-11-19 |
 | [TASK-211](tasks/TASK-211.md) | 9 | Full-demand step time 15% faster, state hashes identical (TASK-187 follow-up) | `src/sim/**` performance | 187, 202, 204 | phase tables, identical hashes, interleaved timings | done 2026-11-19 (23.1% faster, hashes identical) |
 | [TASK-060](tasks/TASK-060.md) | 5 | Tooling: workflow actions and audit advisories | `.github/workflows/ci.yml`, `package.json` devDependencies, lockfile, `eslint.config.js` | - | CI green without deprecation notes, audit clean | done (actions only; see review) |
@@ -6556,6 +6561,10 @@ Full run 44016934900 (lead, manual, on da7179c after TASK-188 to 192): every job
 each merge (44095d5, 60f2cdc, be205a5, 263ab29, da7179c); the city job took 29.6 min.
 
 ## Owner decisions log
+
+- 2026-11-30 (owner, about 02:50 EST): go on the 14-hour run with all defaults; budget is not a hard constraint, completion first. New order:
+  stage 1, transit, generated cities, then the rest (`docs/decisions/2026-11-30-stage-plan.md`), synthetic first, validation parked. No waiting on PRs
+  or CI and no repeated e2e; merges on local gates. Subagents run in the lead's conversation. Tasks 431 to 435 and 420 to 425.
 
 - 2026-11-30 (owner): "Yes, build it. 12 hrs unsupervised development budget granted" (02:10 to about 14:10 EST).
   TASK-399's crossing rule is built. Lead's reading of the rest: airside only, because roads and geometry are with
