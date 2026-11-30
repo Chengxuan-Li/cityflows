@@ -88,6 +88,10 @@ bus run that leaves late is a *run id*, so rides carry a run id and the vehicle'
 - **Edits** follow the existing command layer (`addStop`, `editLine`, ...), S3-6; a live edit of a running line keeps vehicles on the road and re-plans their remaining stops.
 - **Synthetic notice.** The interface says the service is generated; generated lines carry `source: 'generated'`.
 
+**Names.** Two proposals above collide with the code: `ts:` is already the tram stops' id prefix and `routing/transit.ts`
+reads any `ts:` id as a tram, and `TransitPlan` is already a rider's itinerary there. Recommended: `sp:` for stops and
+`OperationsPlan` for the plan (`City.operations`). The draft contracts TASK-450 to 458 use them.
+
 ## Open choices, each with a recommendation
 
 | # | Choice | Recommendation |
