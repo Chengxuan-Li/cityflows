@@ -239,6 +239,19 @@ const wakeOf = (type: AircraftType): Wake =>
       : type.class === 'private'
         ? 'light'
         : 'medium';
+
+export interface ArrivalThreshold {
+  runway: number;
+  thresholdS: number;
+  wake: Wake;
+  approachSpeedMps: number;
+}
+
+export function arrivalSpacingS(leader: Wake, follower: Wake, approachSpeedMps: number) {
+  const nm = wakeSpacingNm[leader]?.[follower] ?? 0;
+  return Math.max(FINAL_SPACING_M, nm * NM) / approachSpeedMps;
+}
+
 /** Swept bodies are sampled for the order at most this far apart (bodies are 15 m and more
  * long): a wait stops one sample short. */
 const SAMPLE_M = 6;
@@ -356,7 +369,8 @@ export type AircraftEvent = {
   timeS: number;
   id: number;
 } & (
-  | { kind: 'landed' | 'parked' | 'off-block' | 'departed' | 'towed' | 'go-around' }
+  | { kind: 'landed'; arrival?: ArrivalThreshold }
+  | { kind: 'parked' | 'off-block' | 'departed' | 'towed' | 'go-around' }
   | { kind: 'returned'; stand: number }
   | { kind: 'stand-reassigned'; from: number; stand: number; blocker: number; heldS: number }
 );
@@ -4074,8 +4088,11 @@ export function createAircraftFleet(graph: AirsideGraph, seed: number) {
         continue;
       const otherS = other.arrivalBooking!.fromS + leadS(other.runway) + ARRIVAL_PAD_S;
       const [leader, follower] = otherS <= thresholdS ? [other, craft] : [craft, other];
-      const nm = wakeSpacingNm[wakeOf(leader.type)]?.[wakeOf(follower.type)] ?? 0;
-      const gapS = Math.max(FINAL_SPACING_M, nm * NM) / fixedWing(follower).approachSpeedMps;
+      const gapS = arrivalSpacingS(
+        wakeOf(leader.type),
+        wakeOf(follower.type),
+        fixedWing(follower).approachSpeedMps,
+      );
       if (Math.abs(thresholdS - otherS) < gapS) return false;
     }
     return true;
@@ -5864,7 +5881,17 @@ export function createAircraftFleet(graph: AirsideGraph, seed: number) {
       }
       if (!air.touched && pose.stationM >= air.touchdownM) {
         air.touched = true;
-        events.push({ timeS, id: craft.id, kind: 'landed' });
+        events.push({
+          timeS,
+          id: craft.id,
+          kind: 'landed',
+          arrival: {
+            runway: craft.runway,
+            thresholdS,
+            wake: wakeOf(craft.type),
+            approachSpeedMps: fixedWing(craft).approachSpeedMps,
+          },
+        });
         counts.landed++;
       }
     }
