@@ -66,7 +66,8 @@ test.each(tierCities(['munich', 'sindelfingen'] as const))(
           // TASK-246: keep-clear boxes keep to the whole lane (r:654#3 and #4 left out).
           // TASK-290: Munich's garage entrance changes keep-clear paint on r:1070 and r:1071.
           // TASK-347: lines run on across nodes drawn as road (`roadStrip`).
-          '16d38e8985a147deaa3b5d3704d3afb963b87bfc487529ca7b1606c9880aabb6'
+          // TASK-436: keep-clear boxes follow their lane's bends.
+          '5001fa7de79de763a3c9b4b2638221e4ceef41e9539af5b9d2188b37862e1be7'
         : // TASK-175: compiled nodes, roads and lanes gain `grade`; with it stripped every pin equals 6ea2994's.
           // TASK-214: lanes through splits and merges (Sindelfingen geometry moves by millimetres).
           // TASK-240: arrows of the junction ahead on r:1057 and r:821.
@@ -78,7 +79,8 @@ test.each(tierCities(['munich', 'sindelfingen'] as const))(
           // TASK-351: Entenseestraße's loop joins the circulation core; p:1408, p:1410 move onto it.
           // TASK-348 + TASK-351: both on main (crossings laid out as plain nodes; the new circulation core).
           // TASK-254: the A 81's `placement=right_of:1` (r:464, r:1252, r:1254 set 1.75 m right).
-          'b214ab20974c5f22ce8abd5368f1b385e8c7934349c9d3f3b77fcfc61c74aa60',
+          // TASK-436: keep-clear boxes follow their lane's bends.
+          '36878372204c402452ff977f63ff33d6424049a47878974945588931832e5fe3',
     );
     expect(loadAuditCity(name).markingTheme).toBe('de');
   },
