@@ -104,6 +104,118 @@ function beside(a: readonly Vec2[], b: readonly Vec2[]) {
   return { samples, within1, within25 };
 }
 
+/** TASK-439: the narrowest carriageway a guess may give a two-way street (one lane both directions
+ * share, RASt 06's 3 m) and a one-way lane (`taggedLaneBounds`' minimum). */
+const SHARED_MIN_M = 3;
+const LANE_MIN_M = 2.5;
+/** Ways beside each other over less than this, or lapping by less than this, keep their widths. */
+const FIT_RUN_M = 20;
+const FIT_LAP_M = 0.3;
+
+/** TASK-439: a minor street whose lane count and width are both guesses: no `lanes` beyond a shared
+ * `lanes=1`, no `width`, no arrows. */
+function guessedWidth({ road, attributes, turnLanes }: OsmRoad): boolean {
+  if (turnLanes !== undefined || !road.provenance.inferred!.includes('lanes')) return false;
+  if (road.roadClass !== 'service' && road.roadClass !== 'residential') return false;
+  return (JSON.parse(attributes) as [string, string][]).every(
+    ([key, value]) =>
+      !key.startsWith('width') && (!/^lanes(:|$)/.test(key) || (key === 'lanes' && value === '1')),
+  );
+}
+
+/**
+ * TASK-439: two ways that OSM maps beside each other as separate roads leave each the room between
+ * their lines, so a width nobody mapped gives way to the spacing that is mapped. Where a street
+ * with a guessed width (`guessedWidth`) runs within 30 degrees of another street of its layer, no
+ * node shared, for `FIT_RUN_M` or more closer than half of each carriageway, the guessed ones are
+ * narrowed in proportion until both fit the median spacing of that run, down to `SHARED_MIN_M`
+ * (two-way) or `LANE_MIN_M` (one-way); a street between several takes the narrowest. Where not
+ * even those fit (one road drawn twice, a tagged road too wide) the widths stay. A two-way street
+ * narrower than two `LANE_MIN_M` lanes is one shared lane (`sharedLane`, TASK-233). Lines, lanes,
+ * nodes and tagged widths are unchanged; it runs after the junction groups form, so that they and
+ * every id stay as they were (Heathrow lost a group otherwise). Provenance records
+ * `fitted:<carriageway width>`.
+ */
+export function fitGuessedWidths(roads: OsmRoad[]): void {
+  const groups = new Map<string, OsmRoad[]>();
+  for (const source of roads) {
+    const key = source.road.streetGroupId ?? source.road.id;
+    groups.set(key, [...(groups.get(key) ?? []), source]);
+  }
+  const streets = [...groups.values()].map((sources) => {
+    const lead = sources[0]!.road;
+    const width = sources.reduce((w, { road }) => w + 2 * halfBlock(road), 0);
+    const guessed = sources.every(guessedWidth);
+    const floor = Math.min(
+      width,
+      sources.length === 2 ? SHARED_MIN_M : LANE_MIN_M * lead.lanes.length,
+    );
+    return {
+      sources,
+      lead,
+      width,
+      guessed,
+      floor: guessed ? floor : width,
+      fit: width,
+      box: boxOf(lead.centerline),
+      layer: sources[0]!.layer,
+    };
+  });
+  for (const [i, a] of streets.entries())
+    for (const b of streets.slice(i + 1)) {
+      if ((!a.guessed && !b.guessed) || a.layer !== b.layer) continue;
+      const reach = (a.width + b.width) / 2;
+      if (!near(a.box, b.box, reach)) continue;
+      const ends = [b.lead.from, b.lead.to];
+      if (ends.includes(a.lead.from) || ends.includes(a.lead.to)) continue;
+      const spacing = spacings(a.lead.centerline, b.lead.centerline, reach);
+      if (spacing.length < FIT_RUN_M / SAMPLE_M) continue;
+      const room = 2 * median(spacing);
+      if (a.floor + b.floor > room) continue;
+      const share = (x: typeof a, y: typeof a) =>
+        Math.min(room - y.floor, Math.max(x.floor, (room * x.width) / (x.width + y.width)));
+      const fits = !a.guessed
+        ? [a.width, room - a.width]
+        : !b.guessed
+          ? [room - b.width, b.width]
+          : [share(a, b), share(b, a)];
+      a.fit = Math.min(a.fit, fits[0]!);
+      b.fit = Math.min(b.fit, fits[1]!);
+    }
+  for (const { sources, width, fit } of streets) {
+    if (fit > width - FIT_LAP_M) continue;
+    const shared = sources.length === 2 && fit < 2 * LANE_MIN_M;
+    for (const { road } of sources) {
+      road.lanes = road.lanes.map((lane) => ({
+        ...lane,
+        widthM: Math.round((lane.widthM * fit * 100) / width) / 100,
+      }));
+      if (sources.length === 2)
+        road.lateralOffsetM = Math.sign(road.lateralOffsetM) * halfBlock(road);
+      const inferred = new Set(road.provenance.inferred!);
+      if (shared) inferred.add('sharedLane');
+      road.provenance = {
+        ...road.provenance,
+        inferred: [...inferred, `fitted:${fit.toFixed(2)}`],
+      };
+    }
+  }
+}
+
+/** The distances between the two lines, every metre along `a`, where `b` runs beside it within
+ * 30 degrees, either way, closer than `reach`. */
+function spacings(a: readonly Vec2[], b: readonly Vec2[], reach: number): number[] {
+  const lengthB = cumulativeLengths(b).at(-1)!;
+  const points = resample(a, SAMPLE_M);
+  const normals = vertexNormals(points);
+  return points.flatMap((p, i) => {
+    const q = nearestOnPolyline(b, p);
+    if (q.away >= reach || q.along <= 0 || q.along >= lengthB) return [];
+    const n = normals[i]!;
+    return Math.abs(q.direction.y * n.x - q.direction.x * n.y) < cosine30 ? [] : [q.away];
+  });
+}
+
 /**
  * TASK-242: a one-way way's OSM `placement` puts its line on a lane boundary instead of the middle
  * of its lanes (`placementOffset`): the road's lane block is set that far off the line
