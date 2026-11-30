@@ -6,6 +6,7 @@ import { continuity } from '../../src/fixtures/continuity';
 import {
   cumulativeLengths,
   distance,
+  nearestOnPolyline,
   offsetPolyline,
   pointAtDistance,
   preparePolygon,
@@ -99,7 +100,11 @@ unitTest('T33.1: tapers are short and scaled by speed, at most half the road', (
       speedKmh: kmh,
     });
     const net = compiled(split.city);
-    const hold = separation({ source: left, atEnd: false }, { source: right, atEnd: false });
+    const hold = separation(
+      { source: left, atEnd: false },
+      { source: right, atEnd: false },
+      expected[kmh]!,
+    );
     expect(hold).toBeGreaterThan(5);
     for (const branch of [left, right]) {
       const r = roadOf(net, branch.id);
@@ -112,6 +117,45 @@ unitTest('T33.1: tapers are short and scaled by speed, at most half the road', (
     }
   }
 });
+
+/** The farthest a road's lanes run off their own offsets from its centreline. */
+function offOwn(net: CompiledCity, city: City, id: string): number {
+  const source = city.roads[id as never]!;
+  const width = source.lanes.reduce((sum, l) => sum + l.widthM, 0);
+  return Math.max(
+    ...roadOf(net, id).lanes.flatMap((i) => {
+      const lane = net.lanes[i]!;
+      const own = offsetPolyline(
+        source.centerline,
+        source.lateralOffsetM - width / 2 + (lane.lane + 0.5) * lane.widthM,
+      );
+      return lane.polyline.map((p) => nearestOnPolyline(own, p).away);
+    }),
+  );
+}
+
+unitTest(
+  'T33.4: a fork holds its branches to where they part, not to where they meet again',
+  () => {
+    // Two one-lane ramps of one loop: they part 20 m out, run 8 m apart and come together at 200 m
+    // (Boston n:4201 held both on the ray from the node for 294 m; TASK-431).
+    const { city, node, road } = buildCity('Ramps of a loop', 1);
+    const at = node(0, 0);
+    road(node(-200, 0), at, { lanes: 2, roadClass: 'primary', speedKmh: 40 });
+    const bow = (side: number) => [
+      { x: 40, y: 8 * side },
+      { x: 160, y: 8 * side },
+    ];
+    const left = road(at, node(200, -1), { roadClass: 'primary', speedKmh: 40, via: bow(-1) });
+    const right = road(at, node(200, 1), { roadClass: 'primary', speedKmh: 40, via: bow(1) });
+    const net = compiled(city);
+    for (const branch of [left, right]) {
+      expect(Math.abs(roadOf(net, branch.id).startOffsetM)).toBeCloseTo(1.75, 6);
+      // The jog onto the trunk's lane and no more.
+      expect(offOwn(net, city, branch.id)).toBeLessThan(1.8);
+    }
+  },
+);
 
 /** Turns sharper than 5 degrees at lane vertices that are not at a source centerline corner: a
  * heading jump, not the curvature of a taper sampled every 0.5 m. */

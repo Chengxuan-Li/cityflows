@@ -69,24 +69,43 @@ function blockPoint(arm: Arm, a: number, side: number) {
   };
 }
 
-/** TASK-080 (B36): distance from the node to where two neighbouring branches' own lane blocks
- * (`left` left of `right` in travel direction) stop overlapping. Up to there their lanes run
- * side by side. */
-export function separation(left: Arm, right: Arm): number {
+type BlockPoint = ReturnType<typeof blockPoint>;
+
+/** TASK-080 (B36): distance from the node to where two neighbouring branches' own lane blocks,
+ * given by the right edge of the left one and the left edge of the right one, stop overlapping.
+ * Up to there their lanes run side by side. TASK-431: they have parted once they stay clear for
+ * `clearM`, the length over which they ease onto their own places; where they meet again farther
+ * out (two ramps of one loop, a drive that comes back to its street) is not this node's fork. */
+function partingM(
+  limit: number,
+  clearM: number,
+  left: (a: number) => BlockPoint,
+  right: (a: number) => BlockPoint,
+): number {
+  let apart = 0;
+  for (let a = 0; a <= limit && a - apart < clearM; a += 0.5) {
+    const l = left(a),
+      r = right(a);
+    const gap =
+      -(r.point.x - l.point.x) * Math.sin(l.heading) +
+      (r.point.y - l.point.y) * Math.cos(l.heading);
+    if (gap < -0.05) apart = a + 0.5;
+  }
+  return apart;
+}
+
+export function separation(left: Arm, right: Arm, clearM: number): number {
   const limit = Math.min(
     polylineLength(left.source.centerline),
     polylineLength(right.source.centerline),
   );
-  let apart = 0;
-  for (let a = 0; a <= limit; a += 0.5) {
-    const l = blockPoint(left, a, 1),
-      r = blockPoint(right, a, -1);
-    const gap =
-      -(r.point.x - l.point.x) * Math.sin(l.heading) +
-      (r.point.y - l.point.y) * Math.cos(l.heading);
-    if (gap < -0.05) apart = Math.min(limit, a + 0.5);
-  }
-  return apart;
+  const apart = partingM(
+    limit,
+    clearM,
+    (a) => blockPoint(left, a, 1),
+    (a) => blockPoint(right, a, -1),
+  );
+  return Math.min(limit, apart);
 }
 
 /** A straight reference line along `heading` through `at`, in travel direction, starting there
@@ -447,6 +466,7 @@ export function continuationLayout(
           separation(
             { source: sources[branches[i - 1]!.idx]!, atEnd: !split },
             { source: sources[branches[i]!.idx]!, atEnd: !split },
+            taperM,
           ),
         );
       const reach = Math.max(...branches.map((b) => polylineLength(sources[b.idx]!.centerline)));
@@ -677,18 +697,21 @@ function plainChain(
 }
 
 /** `separation` along two chains: how far from the node their own lane blocks overlap. */
-function chainSeparation(left: Chain, right: Chain, sources: Road[], downstream: boolean): number {
+function chainSeparation(
+  left: Chain,
+  right: Chain,
+  clearM: number,
+  sources: Road[],
+  downstream: boolean,
+): number {
   const limit = Math.min(left.length, right.length);
-  let apart = 0;
-  for (let a = 0; a <= limit; a += 0.5) {
-    const l = chainPoint(left, sources, downstream, a, 1),
-      r = chainPoint(right, sources, downstream, a, -1);
-    const gap =
-      -(r.point.x - l.point.x) * Math.sin(l.heading) +
-      (r.point.y - l.point.y) * Math.cos(l.heading);
-    if (gap < -0.05) apart = Math.min(limit, a + 0.5);
-  }
-  return apart;
+  const apart = partingM(
+    limit,
+    clearM,
+    (a) => chainPoint(left, sources, downstream, a, 1),
+    (a) => chainPoint(right, sources, downstream, a, -1),
+  );
+  return Math.min(limit, apart);
 }
 
 /**
@@ -744,17 +767,15 @@ function carryTransitions(
     // blocks overlap, then over the longest taper that leaves (never shorter than without the
     // chains, when the hold is clipped as before).
     const room = Math.min(...branches.map((b) => b.room));
+    const easeM = Math.min(...branches.map(({ chain }) => speedTaper(chain)));
     let apart = 0;
     for (let i = 1; i < branches.length; i++)
       apart = Math.max(
         apart,
-        chainSeparation(branches[i - 1]!.chain, branches[i]!.chain, sources, split),
+        chainSeparation(branches[i - 1]!.chain, branches[i]!.chain, easeM, sources, split),
       );
     const unchained = Math.min(room, ...group.branches.map((b) => taperLength(sources[b.idx]!)));
-    const taperM = Math.max(
-      unchained,
-      Math.min(...branches.map(({ chain }) => speedTaper(chain)), room - apart),
-    );
+    const taperM = Math.max(unchained, Math.min(easeM, room - apart));
     const holdM = Math.min(apart, room - taperM);
     const apply = (
       { chain, room }: { chain: Chain; room: number },
@@ -994,30 +1015,31 @@ function sideBySide(
         across(point(a, probe, 0).point) - across(point(b, probe, 0).point) ||
         branches[a]!.idx - branches[b]!.idx,
     );
-  let apart = 0;
-  for (let k = 1; k < order.length; k++) {
-    const left = order[k - 1]!,
-      right = order[k]!;
-    for (let a = 0; a <= Math.min(chains[left]!.length, chains[right]!.length); a += 0.5) {
-      const l = point(left, a, 1),
-        r = point(right, a, -1);
-      const gap =
-        -(r.point.x - l.point.x) * Math.sin(l.heading) +
-        (r.point.y - l.point.y) * Math.cos(l.heading);
-      if (gap < -0.05) apart = Math.max(apart, a + 0.5);
-    }
-  }
   const cuts = branches.map((road) => cutAt(node, roads, road));
-  if (apart <= Math.max(...cuts) + 0.5) return;
-  // The group eases together: one taper, the shortest by speed, ending where every chain still
-  // has room (a chain that reaches a junction may arrive there side by side).
-  const room = Math.min(...chains.map((c) => (c.junction ? Infinity : c.length)));
-  const taperM = Math.min(
-    room - Math.max(...cuts),
+  const easeM = Math.min(
     ...chains.flatMap((c) =>
       c.roads.map((r) => Math.max(15, Math.min(40, 0.4 * sources[r.idx]!.speedLimitMps * 3.6))),
     ),
   );
+  let apart = 0;
+  for (let k = 1; k < order.length; k++) {
+    const left = order[k - 1]!,
+      right = order[k]!;
+    apart = Math.max(
+      apart,
+      partingM(
+        Math.min(chains[left]!.length, chains[right]!.length),
+        Math.max(...cuts) + easeM,
+        (a) => point(left, a, 1),
+        (a) => point(right, a, -1),
+      ),
+    );
+  }
+  if (apart <= Math.max(...cuts) + 0.5) return;
+  // The group eases together: one taper, the shortest by speed, ending where every chain still
+  // has room (a chain that reaches a junction may arrive there side by side).
+  const room = Math.min(...chains.map((c) => (c.junction ? Infinity : c.length)));
+  const taperM = Math.min(room - Math.max(...cuts), easeM);
   if (taperM < 1) return;
   apart = Math.min(apart, room - taperM);
 
