@@ -338,8 +338,8 @@ export function probeWalk(city: City, compiled: CompiledCity) {
 }
 
 /** `untilS` stops the run early (the same demand, a prefix of the morning: `traffic:quick`);
- * `observe` sees the engine after every step (the traffic tier's observers, TASK-090). `seed`
- * and `endS` give the other demand seeds and a longer day (TASK-129). */
+ * `observe` sees the engine after every step (the traffic tier's observers, TASK-090). `demandSeed`,
+ * `startS` and `endS` give the other demand seeds and a longer day (TASK-129, TASK-441). */
 export function probeMorning(
   city: City,
   compiled: CompiledCity,
@@ -350,6 +350,7 @@ export function probeMorning(
     routeProvider,
     includeWalkLegs = false,
     demandSeed = 1,
+    startS = 7 * 3600,
     endS = 10 * 3600,
     intersectionObserver,
     engine = createEngine(),
@@ -359,6 +360,7 @@ export function probeMorning(
   }: {
     /** TASK-113: false turns the mode choice off (every driver drives, as before). */
     modeChoice?: boolean;
+    startS?: number;
     endS?: number;
     untilS?: number;
     observe?: (engine: TrafficEngine) => void;
@@ -375,7 +377,7 @@ export function probeMorning(
 ) {
   const scenario = defaultScenario('grid5x5', demandSeed);
   scenario.demand.personsPerResident = scale;
-  scenario.startS = 7 * 3600;
+  scenario.startS = startS;
   scenario.endS = endS;
   if (!modeChoice) scenario.demand.modeChoice = { enabled: false };
   const population = generatePopulation(city, scenario.demand);
