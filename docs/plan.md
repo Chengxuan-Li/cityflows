@@ -6554,6 +6554,11 @@ each merge (44095d5, 60f2cdc, be205a5, 263ab29, da7179c); the city job took 29.6
 
 ## Owner decisions log
 
+- 2026-11-29 (owner): new direction and stage order, `docs/decisions/2026-11-29-direction.md`: agents are
+  the first audience, simulation and geometry fixes come first, TypeScript first with Rust parked, the
+  new name is Citywright (not applied yet), and the 2026-11-03 brief is outdated. Parked, queued and running
+  tasks are not part of it.
+
 - 2026-11-29 (owner): "Yes, start it", on the helicopter gaps after TASK-398. TASK-399: duplicate pads and separation
   between helicopters first, then sequencing with runway traffic.
 

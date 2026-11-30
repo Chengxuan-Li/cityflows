@@ -10,8 +10,8 @@ work/life demand. Read this file first, then:
 - `docs/plan.md` — gates, task graph, ownership, acceptance matrix.
 - `docs/tasks/TASK-xxx.md` — the task you were assigned. Its scope and acceptance tests are
   the definition of done.
-- `docs/20261103_browser_city_traffic_game_agent_handoff.md` — the product brief (R1–R8 are
-  binding requirements).
+- `docs/decisions/2026-11-29-direction.md` — the current direction and stage order. It replaces
+  the product brief of 2026-11-03, whose R1–R8 no longer bind.
 
 ## Engineering principles
 
