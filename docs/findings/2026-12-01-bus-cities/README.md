@@ -109,7 +109,7 @@ of engine time is the service's (`stopAhead` 0.5, `step` 0.4), 5 %. Lübeck: 1.5
 ## Phase 5: drivers let a bus out of its bay
 
 Code `e7339b98`, rule and limits in `docs/architecture.md` section 8. Germany (and Switzerland, in its region) and the United Kingdom have
-the rule, the United States has not. Per run: `--let-out off` sets every stop's flag off, and gives the numbers of phase 4 above.
+the rule, the United States has not. `bench/bus-day.ts --let-out off` sets every stop's flag off, and gives the totals of phase 4 above again (Zurich, three seeds). With the service off six cities' hashes (07:00 to 09:00, seed 1) equal the branch point's.
 
 A bay against one lane (1,500 m, random arrivals, ten buses, 20 s dwell at 800 m, seeds 1 to 5; the engine asks 3 s before any car
 reacts; the start of a block is a layover bay too, 100 m after the origin of the cars):
@@ -132,5 +132,5 @@ has no rule, the second no bay wait over 4.4 s.
 | 3 | 21.3: 1,796, 903 | 2.4: 169, 106 | 2, 2 | 410, 1,875 | 355, 1,232 | 188.5, 179.8 | 15, 7 | 132, 132 |
 
 Boston's bay of `sp:24149` still waits 164 and 200 s. What is left at Zurich `sp:24553` is a street that stands: the bay is 12 m
-past a junction, so no car fits behind the bus; the two ways in are held there, but cars already admitted, and one a 30 s of room,
+past a junction, so no car fits behind the bus; the two ways in are held there, but cars already admitted, and a driver who has waited 30 s with room ahead,
 go in, and the street past the bay is full up to its yield sign.
