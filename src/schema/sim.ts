@@ -56,4 +56,6 @@ export interface SimParams {
   walkStepsFactor: number;
   walkClearanceS: number;
   crossingClearM: number;
+  /** TASK-454: trains on the timetable's clocks, or with blocks, braking and delays of their own. */
+  trains: 'timetable' | 'stateful';
 }

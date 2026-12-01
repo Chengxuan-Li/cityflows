@@ -2187,6 +2187,7 @@ function createRun({
       crossings?.clocks(),
       crossings?.roadState(changes),
       debugSkips,
+      crossings?.trains,
     );
     giveWay = airsideGiveWay(next);
     return result;
@@ -2250,6 +2251,7 @@ function createRun({
         walkers ?? undefined,
         persons,
         fleet ?? undefined,
+        railCrossings?.trainsHash(),
       );
       return buses ? buses.hash(hash) : hash;
     },

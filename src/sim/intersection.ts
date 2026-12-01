@@ -1,7 +1,7 @@
 import { headingAtDistance } from '../geo/polyline';
 import type { CMovement, CompiledCity } from '../network';
 import { reservesCrossingSpace } from '../network/keep-clear';
-import { railTimetable } from '../network/trams';
+import { tracksInService } from '../network/trams';
 import { vehicleClasses, type SimParams } from '../schema';
 import { reachableLanes, type Route } from '../routing';
 import { AMBER, GREEN, RED, createSignalControl, type SignalControl } from './signals';
@@ -439,10 +439,7 @@ export function createIntersections(
   const railBands = compiled.lanes.map(() => [] as { fromM: number; toM: number }[]);
   const rail = compiled.rail;
   if (rail?.facilities?.length) {
-    const table = railTimetable(rail);
-    const tracks = new Set(
-      table.departures.flatMap((d) => table.routes[d.route]!.sections.map((s) => s.track)),
-    );
+    const tracks = tracksInService(rail);
     for (const facility of rail.facilities) {
       if (facility.railSpans?.some((span) => tracks.has(span.track)))
         for (const span of facility.spans ?? [])

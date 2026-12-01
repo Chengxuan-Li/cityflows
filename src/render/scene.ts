@@ -36,8 +36,8 @@ import { noTramStops, placeTramStops } from './tram-stops';
 import { drawLevelCrossings } from './layers/level-crossings';
 import { noLevelCrossings } from './level-crossings';
 import { noFurniture, placeStationFurniture } from './station-furniture';
-import { trainTimetable, trainsAt, type TrainPose } from '../network/trains';
-import { railTimetable } from '../network/trams';
+import { trainTimetable, type TrainPose } from '../network/trains';
+import { plannedTrains } from '../network/trams';
 import { railGeometry, pickRail } from './rail-geometry';
 import { drawLots } from './layers/stalls';
 import { walkGeometry } from './walk-geometry';
@@ -377,8 +377,7 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
     if (!layerVisibility.rail) return;
     const controlled = vehicles.snapshot?.rail;
     trainPoses =
-      controlled?.trains ??
-      (city?.rail ? trainsAt(city.rail, railTimetable(city.rail), trainTimeS) : []);
+      controlled?.trains ?? (city?.rail ? plannedTrains(city.rail, trainTimeS).poses() : []);
     redrawTrains();
   };
   const redrawTrains = () => {
