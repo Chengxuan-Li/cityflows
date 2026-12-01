@@ -1189,6 +1189,12 @@ routing, demand, the timetable or simulation state.
   by side with dividers to the point where the branches separate, and an absorbing merge's
   outer edge as one smooth taper over `taperM`; a change to which nodes are continuation
   nodes is allowed only where every movement stays as compiled.
+- TASK-431 (refines TASK-080). Branches have parted once their own lane blocks stay clear of each
+  other for the taper's length (plus the cuts, side by side); where they meet again farther out is
+  not that fork. Where a branch leaves the node's straight ray by more than a lane width (3.5 m)
+  while it is held, the continuation's branches follow the ray bent onto the mean of their own lines
+  instead; a fork that shares a trunk lane does so only where that lane's split, over the whole
+  speed taper, is over by the parting and all its branches are one-way.
 - TASK-348 (lane geometry under junction groups and signalised crossings; owner decisions
   2026-11-25/26). (1) Deferred (lead, 2026-11-26): an inner road of a junction group keeping
   0.5 m of lane under its cuts instead of 5 m, so that where it is shorter than its members' cuts
@@ -1476,7 +1482,8 @@ drop, such as a two-lane street narrowing to one, is how roads are built. So is
 `realign_limited` (13 step 12): it reports what the importer did, nothing to act on. So is
 `reference_eased` (TASK-082, 5.1): a reference line eased more than 5 cm from its source.
 
-Warnings (compile succeeds, shown in the validation panel):
+Warnings (compile succeeds, shown in the validation panel; `connector_moved` comes from opening a
+project, section 12):
 `disconnected_component` (lanes outside the largest weakly connected component, where
 movements and adjacent lanes of one road count as links regardless of direction; directional
 reachability is covered by `dead_end` and `connector_unreachable`),
@@ -4712,6 +4719,11 @@ baseline.json     { city: City, scenario: Scenario, population?: Person[] } opti
   `migrateCity(json)` keyed on `schemaVersion`, and returns a structured error naming the file
   and the first validation path on failure. Adding a schema version requires a fixture saved in
   the old version and a migration test.
+- TASK-431: a project whose city the compiler rejects only for its connectors (`connector_invalid`,
+  `parking_invalid`: lanes laid out shorter than when it was saved) loads with those past a lane's
+  end moved to the end, and a lot's mapped portal to the station beside its mouth, each with a
+  `connector_moved` warning (`src/project/fit-connectors.ts`, at the session's first compile). Other
+  errors still refuse the project. A saved baseline is fitted on its own, when restored or compared.
 - Round-trip test (T14): save, open in a fresh process, compare city and scenario hashes, run
   N steps on both and compare `stateHash()`.
 - Exports (Gate 4): GeoJSON of roads and places (lossy, documented), CSV trip list, CSV of
@@ -4896,7 +4908,8 @@ spines and smoothed-away vertices remain diagnosed rather than guessed. Road spl
 original public/aisle/place IDs, direction, access and geometry, and preserves downstream turn
 rules and crossing overrides at their original ends. The repair runs after walk, rail and
 tram-stop import, retaining every pre-existing ID and the complete rail timetable. Affected
-connector world positions are projected onto the corresponding split lane; the existing lot
+connector world positions are projected onto the corresponding split lane (TASK-432: so is a connector
+left past the end of a lane whose cut a join moved); the existing lot
 entry and car-egress inference refreshes only affected facilities and retains prior portals.
 Only newly allocated public halves carry the `lotJunction` inference marker. Compilation
 keeps ordinary ID order for unmarked roads, then appends marked halves in ID order. Thus
