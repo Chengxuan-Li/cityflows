@@ -16,7 +16,7 @@ import { vehicleClasses, vehiclePurposes, type SimParams, type TripRequest } fro
 import { createBuses, withBuses, type BusRecord, type BusRun } from './bus';
 import { createConnectors } from './connectors';
 import { stateHash } from './hash';
-import { idmAcceleration } from './idm';
+import { idmAcceleration, stopAcceleration } from './idm';
 import { createOriginCourtesy } from './origin-courtesy';
 import { createIntersections, type IntersectionObserver } from './intersection';
 import { createLaneChanges } from './lane-change';
@@ -1086,6 +1086,39 @@ function createRun({
           obstacle - position,
         );
         acceleration[id] = followingAcceleration;
+        // TASK-443 (TASK-433's A): the head at a stop sign brakes to a stand where it waits (its line,
+        // or the stand keep clear gives it) and follows only the car ahead past the line.
+        if (
+          params.driver.stopLineBraking &&
+          movement &&
+          atStopLine &&
+          intersections.stopSign(movement)
+        )
+          acceleration[id] = Math.min(
+            stopAcceleration(ownSpeed, obstacle - idm.minGapM - position, driving.idm.bMps2, dtS),
+            idmAcceleration(
+              driving.idm,
+              ownSpeed,
+              desiredSpeed,
+              leader === -1 ? 0 : vehicles.speed[leader]!,
+              rear - position,
+            ),
+          );
+        // TASK-443 (TASK-433's B): a signal's stop line binds also behind a leader still short of it:
+        // the car brakes for both, not only for the nearer one.
+        if (
+          params.driver.signalLineBraking &&
+          movement &&
+          lane &&
+          !granted &&
+          stopAt === lane.stopM &&
+          obstacle === rear &&
+          !intersections.signalAllows(id, movement)
+        )
+          acceleration[id] = Math.min(
+            followingAcceleration,
+            idmAcceleration(driving.idm, ownSpeed, desiredSpeed, 0, stopAt - position),
+          );
         const requester = lane ? laneChanges.yieldingTo[id]! : -1;
         if (requester !== -1) {
           // TASK-076: the requester's projected rear is a standing leader, braked for at no
@@ -2154,6 +2187,7 @@ function createRun({
       crossings?.clocks(),
       crossings?.roadState(changes),
       debugSkips,
+      crossings?.trains,
     );
     giveWay = airsideGiveWay(next);
     return result;
@@ -2217,6 +2251,7 @@ function createRun({
         walkers ?? undefined,
         persons,
         fleet ?? undefined,
+        railCrossings?.trainsHash(),
       );
       return buses ? buses.hash(hash) : hash;
     },
