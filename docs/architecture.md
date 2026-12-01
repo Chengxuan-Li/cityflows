@@ -3358,6 +3358,14 @@ stop, or whose run is over, sets them down at its next call, or else counts them
 (`setDown`), and they plan once more or walk on. Riders of a bus that stands blocked stay aboard, counted.
 A trip keeps its mode `rail`, and `Metrics.transit.lines[].kind` tells bus from rail.
 
+Dwell by persons, for buses and stateful trains: persons pass the doors one after the other, first off,
+then on, each taking a time that stands for all doors together; those who come while they are open do
+too, and the vehicle goes when the last is through, not before its planned dwell (`minDwellS` of a bus's
+call, `serviceDwellS` of a train) and its departure. A bus's seconds are its vehicle type's
+(`boardSPerPerson`, `alightSPerPerson`), a train's `trainBoarding`: tram 0.5 s on and off, S-Bahn 0.1 s.
+All are assumed, not sourced. A person counts as one at any `personsPerResident`. `BusCallRecord.readyS`
+does not see those who come while the doors are open, the departure does.
+
 TASK-450: service derived from the operations plan is `src/transit`, pure and outside the engine;
 buses run on it where the bus service is on (TASK-452, below).
 `planOperations(transit, times)` (`blocks.ts`) makes a run of every departure (id
@@ -3390,7 +3398,8 @@ differs in any hash, snapshot or metric. The switch is not saved.
   lane's start or a rail crossing. A lane stop holds `capacity` buses one behind the other, a lay-by
   its own number; a bus that finds the lay-by full dwells in the lane. A lay-by needs the kerb lane
   (right, or left in left-hand traffic). Out of it a bus waits for a spawn gap; cars do not yield.
-- **Timetable.** Dwell is the least dwell of the call. A bus waits for its departure at timing points
+- **Timetable.** Dwell is the least dwell of the call, or as long as persons are in the doors
+  (TASK-455, above). A bus waits for its departure at timing points
   and at the first stop of a run; before a first stop's doors must open it waits beside the lane (a
   layover bay without a limit, assumed; not off the kerb lane). Over 3,600 s between two runs it
   leaves the road meanwhile (assumed).

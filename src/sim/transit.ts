@@ -11,7 +11,7 @@ import {
   type TransitNetwork,
 } from '../routing/transit';
 import type { SimParams } from '../schema';
-import type { BusRiders, BusService } from '../transit/boarding';
+import { trainBoarding, type BusRiders, type BusService } from '../transit/boarding';
 import type { Trains } from './trains/engine';
 
 /** TASK-174: places per vehicle at full population (`personsPerResident` 1), scaled like demand. A
@@ -35,8 +35,8 @@ export interface TransitService {
   cycle: number;
   ageS: number;
   /** TASK-455: a train with a state of its own. Its age is that of the stop it last reached, and it
-   * leaves that stop then, NaN once it has. */
-  call?: { departS: number };
+   * leaves that stop then, NaN once it has; `hold`: not before. */
+  call?: { departS: number; hold: (untilS: number) => void };
 }
 
 export interface TransitRiderInput {
@@ -178,7 +178,7 @@ export function scheduledServices(network: TransitNetwork, timeS: number): Trans
 
 /** TASK-455: the stateful trains in the map or due and outside it, by the stops they have called at. */
 export function trainServices(
-  trains: Pick<Trains, 'active' | 'layout'>,
+  trains: Pick<Trains, 'active' | 'layout' | 'holdUntil'>,
   { routes }: Pick<TransitNetwork['table'], 'routes'>,
 ): TransitService[] {
   return trains.active().map((run) => {
@@ -192,7 +192,10 @@ export function trainServices(
       departure: run.departure,
       cycle: run.cycle,
       ageS: last === undefined ? -1 : routes[run.route]!.stops[last]!.arrivalS,
-      call: { departS: at ? Math.max(run.leaveS, run.holdUntilS) : NaN },
+      call: {
+        departS: at ? Math.max(run.leaveS, run.holdUntilS) : NaN,
+        hold: (untilS) => trains.holdUntil(run.seq, untilS),
+      },
     };
   });
 }
@@ -233,6 +236,13 @@ export function createTransit(
   }
   const placesOf = (line: number) =>
     (lines[line]!.kind === 'bus' && typeOf(line).places) || TRANSIT_CAPACITY[lines[line]!.kind];
+  /** Seconds in the doors, by person. */
+  function boardingOf(line: number) {
+    const { kind } = lines[line]!;
+    if (kind !== 'bus') return trainBoarding[kind];
+    const { boardSPerPerson, alightSPerPerson } = typeOf(line);
+    return { boardS: boardSPerPerson, alightS: alightSPerPerson };
+  }
   const capacityOf = (line: number) => Math.max(1, Math.round(placesOf(line) * personsPerResident));
   const runs = buses?.plan.runs ?? [];
   const runOf = new Map(runs.map(({ id, idx }) => [id, idx]));
@@ -389,6 +399,7 @@ export function createTransit(
   function takeOnBus(vehicle: Vehicle, call: number, timeS: number, readyS: number) {
     const { calls } = runs[vehicle.run]!;
     const before = vehicle.aboard.length;
+    const { boardS } = boardingOf(vehicle.line);
     const toCall = (rider: Rider) =>
       calls.findIndex((c, i) => i > call && busStops[c.stop] === rider.toStop);
     takeOn(
@@ -396,7 +407,10 @@ export function createTransit(
       vehicle.stop,
       timeS,
       (rider) => toCall(rider) !== -1,
-      (walkS) => timeS + walkS,
+      (walkS) => {
+        vehicle.busyS = Math.max(vehicle.busyS, timeS) + boardS;
+        return Math.max(timeS + walkS, vehicle.busyS);
+      },
     );
     const peak = counts.lines[vehicle.line]!;
     peak.peak = Math.max(peak.peak, vehicle.aboard.length);
@@ -432,12 +446,15 @@ export function createTransit(
       const { calls } = runs[run]!;
       vehicle.stop = busStops[calls[call]!.stop]!;
       vehicle.busyS = doorsS;
+      const { alightS } = boardingOf(vehicle.line);
       const last = call === calls.length - 1;
       const staying: number[] = [];
       const aboard = vehicle.aboard.length;
       for (const index of vehicle.aboard)
-        if (last || riders[index]!.toCall <= call) setDown(vehicle, index, vehicle.stop, doorsS);
-        else staying.push(index);
+        if (last || riders[index]!.toCall <= call) {
+          setDown(vehicle, index, vehicle.stop, vehicle.busyS);
+          vehicle.busyS += alightS;
+        } else staying.push(index);
       vehicle.aboard = staying;
       const alighted = aboard - staying.length;
       takeOnBus(vehicle, call, Math.max(timeS, doorsS), readyS);
@@ -672,12 +689,14 @@ export function createTransit(
         }
         if (line.kind === 'bus') continue;
         const dwellS = serviceDwellS(line.kind);
+        const { boardS, alightS } = boardingOf(l);
         for (const visit of line.visits) {
           if (lastAge < visit.arrivalS && visit.arrivalS <= service.ageS) {
             const staying: number[] = [];
             for (const index of vehicle.aboard)
               if (riders[index]!.toStop === visit.stop) alight(vehicle, index, timeS);
               else staying.push(index);
+            vehicle.busyS = timeS + (vehicle.aboard.length - staying.length) * alightS;
             vehicle.aboard = staying;
           }
           if (service.call) {
@@ -690,8 +709,14 @@ export function createTransit(
             visit.stop,
             timeS,
             () => true,
-            (walkS) => Math.min(departS - params.dtS, timeS + walkS),
+            (walkS) => {
+              if (!service.call) return Math.min(departS - params.dtS, timeS + walkS);
+              vehicle.busyS = Math.max(vehicle.busyS, timeS) + boardS;
+              const goesS = Math.max(departS, vehicle.busyS);
+              return Math.min(goesS - params.dtS, Math.max(timeS + walkS, vehicle.busyS));
+            },
           );
+          if (service.call && vehicle.busyS > departS) service.call.hold(vehicle.busyS);
         }
         const peak = counts.lines[l]!;
         peak.peak = Math.max(peak.peak, vehicle.aboard.length);

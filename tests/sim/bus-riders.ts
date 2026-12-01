@@ -89,7 +89,7 @@ export function load(city: City, trips: TripRequest[], personsPerResident = 1) {
   const settings = scenario();
   settings.demand.personsPerResident = personsPerResident;
   // Always the least cost: nobody walks the 2.4 km.
-  settings.demand.modeChoice = { enabled: true, sensitivityPerMin: 10 };
+  settings.demand.modeChoice = { enabled: true, sensitivityPerMin: 10, walkPreferenceMin: -20 };
   const engine = createEngine();
   engine.load({ compiled, scenario: settings, trips, busService: true });
   return { engine, compiled };
