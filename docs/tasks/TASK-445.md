@@ -53,6 +53,7 @@ unroutable trip in any.
 | London City | 1,938 / 1,936 | 118.4 / 244.9 | 5 / 21 | 268 / 608 |
 | Boston | 4,354 / 4,328 | 421.7 / 600.7 | 121 / 118 | 1,057 / 1,167 |
 
-**Runs.** Measured on the branch before main `e6dccfed` (TASK-454) was merged, except the last line.
+**Checks**, option off, after main `e6dccfed` (TASK-454) was merged, no pin moved: `npm run check`, `test:city` (355 passed, 1 skipped), `test:traffic:light`
+(5 passed, 1 expected fail). Everything above was measured before that merge.
 
 **Not run.** Other seeds of the cities, Heathrow and the other cities with the option on, full demand, the full e2e, the gate tool.
