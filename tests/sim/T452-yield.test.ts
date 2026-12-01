@@ -178,11 +178,14 @@ test('T452 a car too close to stop goes on, and the next one stops', () => {
   finish(engine, 61);
 });
 
-/** Two one-lane streets meet before a street with a bay 12 m past the junction. */
-function junction() {
+/** Two one-lane streets meet before a street with a bay 12 m past the junction. The last `lastM` of
+ * the first are a lane of their own, too short for a car to stop on at speed. */
+function junction(lastM = 0) {
   const { city, node, road, place } = buildCity('Yield at a junction', 1);
   const meet = node(400, 0);
-  const west = road(node(0, 0), meet);
+  const before = lastM ? node(400 - lastM, 0) : meet;
+  const west = road(node(0, 0), before);
+  if (lastM) road(before, meet);
   const south = road(node(400, 400), meet);
   const onward = road(meet, node(1000, 0));
   place('West', 'gateway', { x: 5, y: 10 }, [{ road: west, direction: 'out', positionM: 100 }]);
@@ -205,20 +208,22 @@ function junction() {
   return { city, run, cars };
 }
 
-test('T452 with no room behind the bus the cars wait before the junction, on every way in', () => {
-  const { city, run, cars } = junction();
-  const before = load(withBusPlan(city, [run({ letOut: false })]), cars).engine;
-  finish(before, 121);
-  const { engine, compiled } = load(withBusPlan(city, [run()]), cars);
-
-  while (finished(engine) < 121 && engine.timeS < 3000) {
-    engine.step();
-    sampleConflictZones(engine, compiled);
-  }
-  finish(engine, 121);
-  expect(waitS(before)).toBeGreaterThan(40);
-  expect(waitS(engine)).toBeLessThan(20);
-});
+test.each([0, 14])(
+  'T452 with no room behind the bus the cars wait before the junction, on every way in (last lane %s m)',
+  (lastM) => {
+    const { city, run, cars } = junction(lastM);
+    const before = load(withBusPlan(city, [run({ letOut: false })]), cars).engine;
+    finish(before, 121);
+    const { engine, compiled } = load(withBusPlan(city, [run()]), cars);
+    while (finished(engine) < 121 && engine.timeS < 3000) {
+      engine.step();
+      sampleConflictZones(engine, compiled);
+    }
+    finish(engine, 121);
+    expect(waitS(before)).toBeGreaterThan(40);
+    expect(waitS(engine)).toBeLessThan(20);
+  },
+);
 
 test('T452 left hand: cars let a bus out as on the right', () => {
   const [right, left] = (['right', 'left'] as const).map((side) => {

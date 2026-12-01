@@ -4,9 +4,10 @@ import { createVehicleProfiles, DRIVING, type Vehicles } from './vehicle';
 
 // TASK-452 phase 5: drivers let a bus out of its bay, as TASK-076's cooperative yield lets a car
 // into a lane. A bus that has signalled for `cooperativeYieldS` without a gap asks the cars behind
-// it on its lane and, where none of those can stop, the cars on each way into that lane, from the
-// last lane before the junction: no driver farther back sees it. The first that can stop behind the
-// bus at no more than `bMps2` does, and after `missedTurnAfterS` of standing goes on.
+// it on its lane and, where none of those can stop, the cars on each way into that lane, from where
+// they see it: before the junction, as far as a car needs to stop. The first that can stop behind
+// the bus at no more than `bMps2` does. One that has stood for it for `missedTurnAfterS` with room
+// to drive on goes on.
 
 /** A bus in a bay that would go. */
 export interface BusAsking {
@@ -17,13 +18,13 @@ export interface BusAsking {
   sinceS: number;
 }
 
-/** A way into a lane through the junction at its start: the movements, the roads they lead onto,
- * and its length. */
+/** A way into a lane through the junction at its start. `lanes`, from the junction back: each with
+ * its movement on, its end's distance to the lane and, along the way, to the junction. */
 interface Approach {
-  fromLane: number;
-  movements: number[];
+  entry: number;
+  /** The roads beyond the junction. */
   roads: number[];
-  lengthM: number;
+  lanes: { lane: number; movement: number; toLaneM: number; toJunctionM: number }[];
 }
 
 export function createBusYield(
@@ -37,7 +38,7 @@ export function createBusYield(
     continuation(movement: number): boolean;
   },
 ) {
-  const { minGapM } = params.idm;
+  const { minGapM, bMps2 } = params.idm;
   const profiles = createVehicleProfiles(params);
   const profile = (id: number) => profiles[vehicles.vclass[id]!]!;
   /** The rear of the bus a car stops behind, along the car's own lane or movement: Infinity for
@@ -46,54 +47,68 @@ export function createBusYield(
   const busOf = new Int32Array(vehicles.count).fill(-1);
   const yielders: number[] = [];
   const helped = new Set<number>();
-  /** How long a car has stood for a bus, until it moves. */
+  /** How long a car has stood for a bus that it could have passed, until it moves. */
   const stoodS = new Float64Array(vehicles.count);
   let approaches = new Map<number, Approach[]>();
 
-  /** Back through a junction's inner roads, to the lanes that enter it. */
   function approachesOf(lane: number): Approach[] {
     let known = approaches.get(lane);
     if (known) return known;
     known = [];
-    const walk = (to: number, movements: number[], roads: number[], lengthM: number) => {
+    const before = (to: number, path: number[], roads: number[], lengthM: number) => {
       for (const idx of compiled.lanes[to]!.in) {
         const movement = compiled.movements[idx]!;
-        if (movement.neverGreen || movements.includes(idx)) continue;
+        if (movement.neverGreen || path.includes(idx)) continue;
         const from = compiled.lanes[movement.fromLane]!;
-        const approach = {
-          fromLane: from.idx,
-          movements: [idx, ...movements],
-          roads: [compiled.lanes[to]!.road, ...roads],
-          lengthM: movement.lengthM + lengthM,
-        };
-        if (compiled.roads[from.road]!.group === undefined) known!.push(approach);
-        else walk(from.idx, approach.movements, approach.roads, approach.lengthM + from.lengthM);
+        const beyond = [compiled.lanes[to]!.road, ...roads];
+        const toLaneM = movement.lengthM + lengthM;
+        // Over a junction's inner roads, back to the lanes that enter it.
+        if (compiled.roads[from.road]!.group !== undefined) {
+          before(from.idx, [idx, ...path], beyond, toLaneM + from.lengthM);
+          continue;
+        }
+        const lanes: Approach['lanes'] = [];
+        let seenM = from.speedLimitMps ** 2 / (2 * bMps2);
+        let toJunctionM = 0;
+        for (let at = from, on = idx; ;) {
+          lanes.push({ lane: at.idx, movement: on, toLaneM: toLaneM + toJunctionM, toJunctionM });
+          seenM -= at.lengthM;
+          const [back, other] = at.in;
+          if (seenM <= 0 || back === undefined || other !== undefined) break;
+          if (!hooks.continuation(back) || lanes.some(({ movement }) => movement === back)) break;
+          toJunctionM += at.lengthM + compiled.movements[back]!.lengthM;
+          at = compiled.lanes[compiled.movements[back]!.fromLane]!;
+          on = back;
+        }
+        known!.push({ entry: idx, roads: beyond, lanes });
       }
     };
-    walk(lane, [], [], 0);
+    before(lane, [], [], 0);
     approaches.set(lane, known);
     return known;
   }
 
-  function willing(id: number) {
-    if (vehicles.speed[id]! >= 0.1) stoodS[id] = 0;
-    return (
-      vehicles.state[id] === DRIVING && !hooks.parking(id) && stoodS[id]! < params.missedTurnAfterS
-    );
-  }
+  const drives = (id: number) => vehicles.state[id] === DRIVING && !hooks.parking(id);
   const stops = (id: number, distanceM: number) =>
     distanceM >= -1e-6 &&
     vehicles.speed[id]! ** 2 <= Math.max(0.01, 2 * profile(id).idm.bMps2 * distanceM);
 
-  function yieldTo(bus: BusAsking, id: number, rear: number) {
+  /** Where the driver is out of patience he goes on, and the bus asks no one behind him. `roomM`:
+   * before him, if he did. */
+  function yieldTo(bus: BusAsking, id: number, rear: number, roomM: number) {
+    const standing = vehicles.speed[id]! < 0.1;
+    if (!standing) stoodS[id] = 0;
+    if (stoodS[id]! >= params.missedTurnAfterS) return;
     if (busOf[id] === -1) {
       yielders.push(id);
       rearM[id] = rear;
-      if (vehicles.speed[id]! < 0.1) stoodS[id] = stoodS[id]! + params.dtS;
+      if (standing && roomM >= profile(id).lengthM + minGapM) stoodS[id] = stoodS[id]! + params.dtS;
     } else rearM[id] = Math.min(rearM[id]!, rear);
     busOf[id] = bus.id;
     helped.add(bus.id);
   }
+
+  const rearOf = (id: number) => vehicles.position[id]! - profile(id).lengthM;
 
   function ask(bus: BusAsking) {
     const lane = compiled.lanes[bus.lane]!;
@@ -111,48 +126,57 @@ export function createBusYield(
       );
     };
     for (let id = vehicles.first(lane.idx); id !== -1; id = vehicles.next[id]!) {
-      if (!stops(id, standM - vehicles.position[id]!) || !fits(id)) continue;
-      if (hooks.committed(id) || !willing(id)) continue;
-      yieldTo(bus, id, rear);
+      const positionM = vehicles.position[id]!;
+      if (!stops(id, standM - positionM) || !fits(id) || hooks.committed(id) || !drives(id))
+        continue;
+      const ahead = vehicles.previous[id]!;
+      yieldTo(bus, id, rear, ahead === -1 ? Infinity : rearOf(ahead) - positionM);
       return;
     }
-    for (const approach of approachesOf(lane.idx)) onApproach(bus, approach, rear, fits);
+    const tail = vehicles.last(lane.idx);
+    const roomM = tail === -1 ? Infinity : rearOf(tail);
+    for (const approach of approachesOf(lane.idx)) onApproach(bus, approach, rear, roomM, fits);
   }
 
   function onApproach(
     bus: BusAsking,
-    { fromLane, movements, roads, lengthM }: Approach,
+    { entry, roads, lanes }: Approach,
     rear: number,
+    roomM: number,
     fits: (id: number) => boolean,
   ) {
     const standM = rear - minGapM;
-    const entry = compiled.movements[movements[0]!]!;
-    if (movements.length === 1)
-      for (let id = vehicles.first(-entry.idx - 1); id !== -1; id = vehicles.next[id]!) {
-        if (!fits(id) || !stops(id, lengthM + standM - vehicles.position[id]!)) continue;
-        if (!willing(id)) continue;
-        yieldTo(bus, id, lengthM + rear);
+    const { toLane, lengthM, node } = compiled.movements[entry]!;
+    if (toLane === bus.lane)
+      for (let id = vehicles.first(-entry - 1); id !== -1; id = vehicles.next[id]!) {
+        if (!fits(id) || !stops(id, lengthM + standM - vehicles.position[id]!) || !drives(id))
+          continue;
+        yieldTo(bus, id, lengthM + rear, roomM);
         return;
       }
-    const from = compiled.lanes[fromLane]!;
-    const toLaneM = from.lengthM + lengthM;
-    for (let id = vehicles.first(fromLane); id !== -1; id = vehicles.next[id]!) {
-      const { roads: way } = vehicles.route[id] ?? { roads: [] };
-      const step = vehicles.routeStep[id]! + 1;
-      if (vehicles.movement[id] !== entry.idx || roads.some((road, i) => way[step + i] !== road))
-        continue;
-      if (!willing(id)) continue;
-      const positionM = vehicles.position[id]!;
-      if (fits(id) || hooks.continuation(entry.idx)) {
-        if (!stops(id, toLaneM + standM - positionM)) continue;
-        yieldTo(bus, id, toLaneM + rear);
+    const { stopM, lengthM: entryM } = compiled.lanes[lanes[0]!.lane]!;
+    for (const [i, { lane, movement, toLaneM, toJunctionM }] of lanes.entries()) {
+      const from = compiled.lanes[lane]!;
+      const way = [...lanes.slice(0, i)].reverse().map((at) => compiled.lanes[at.lane]!.road);
+      way.push(...roads);
+      for (let id = vehicles.first(lane); id !== -1; id = vehicles.next[id]!) {
+        const route = vehicles.route[id];
+        const step = vehicles.routeStep[id]! + 1;
+        if (vehicles.movement[id] !== movement || !drives(id)) continue;
+        if (!route || way.some((road, k) => route.roads[step + k] !== road)) continue;
+        const aheadM = from.lengthM - vehicles.position[id]!;
+        if (fits(id) || hooks.continuation(entry)) {
+          if (!stops(id, aheadM + toLaneM + standM)) continue;
+          yieldTo(bus, id, from.lengthM + toLaneM + rear, roomM);
+          return;
+        }
+        // No room behind the bus: it waits before the junction. At a signal the green decides.
+        if (compiled.nodes[node]!.signal) return;
+        const toLineM = toJunctionM - (entryM - stopM);
+        if (hooks.committed(id) || !stops(id, aheadM + toLineM)) continue;
+        yieldTo(bus, id, i ? from.lengthM + toLineM + minGapM : Infinity, roomM);
         return;
       }
-      // No room behind the bus: it waits before the junction. At a signal the green decides.
-      if (compiled.nodes[entry.node]!.signal) return;
-      if (hooks.committed(id) || !stops(id, from.stopM - positionM)) continue;
-      yieldTo(bus, id, Infinity);
-      return;
     }
   }
 
