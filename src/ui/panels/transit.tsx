@@ -56,9 +56,10 @@ function LineItem({
   ];
   return (
     <li>
-      <span className="swatch" style={{ background: line.color }} aria-hidden="true" />{' '}
-      <strong>{line.name}</strong> {ends.join(' – ')}
-      <br />
+      <span>
+        <i className="swatch" style={{ background: line.color }} aria-hidden="true" />{' '}
+        <strong>{line.name}</strong> {ends.join(' – ')}
+      </span>
       <span className="muted">{facts.join(', ')}</span>
     </li>
   );

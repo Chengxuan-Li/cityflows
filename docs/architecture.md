@@ -4188,7 +4188,7 @@ the inspector gives the reason. A city without a plan draws as before.
 
 TASK-453 draws the ways of the bus lines that are on in 2D (`render/bus-lines.ts`, the default-off Bus
 lines layer, turned on by a generation): each direction from its first to its last stop along the
-kerb lane, 3 px wide or 1.2 m, over the map and the labels. Lines on one street lie side by side
+kerb lane, 3 px wide or 1.2 m, over the map, under the labels. Lines on one street lie side by side
 towards the kerb, in the order of the plan. The Bus lines panel has the seed, the lines with their
 ends, length, stops and headways, the bus's assumed figures and, after a generation, the hubs without
 a line and the ways dropped by reason. 3D has no lines yet, and lines are generated in 2D, as edits
