@@ -799,6 +799,10 @@ function createRun({
       ? chooseParkingFrom(id, lane, positionM, timeS, true)
       : routeFrom(id, lane, positionM);
     if (!result?.ok) return false;
+    if (parking.waitsForLeaving(id, connector.idx)) {
+      parking.release(id, timeS);
+      return 'wait';
+    }
     vehicles.route[id] = result.route;
     vehicles.routeStep[id] = 0;
     if (vehicles.respawns[id]) {

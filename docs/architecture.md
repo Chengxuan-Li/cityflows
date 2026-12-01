@@ -2456,7 +2456,10 @@ holding for a street gap, refuse an arrival only where its path to its bay and i
 within body clearance (half of each width plus 0.3 m) of a departing body, now or along the
 rest of its leave manoeuvre, drive-out to the hold and merge. A bay blocked so gives way to the
 next free bay in choice order whose way is clear, and a claim moves with it. A departure still
-waits while any arrival is in the lot. Reversing departures take an aisle
+waits while any arrival is in the lot. TASK-442: it also waits while a car still leaving the lot is
+bound for it again (a trip between two places the lot serves), and a car whose choice at departure
+is the lot it leaves waits in its bay, holding no claim, while others leave; otherwise the one
+stands at the entry in the other's gap, and the other in its way (Munich pk:2048). Reversing departures take an aisle
 gap, leave their stall and follow the local path toward an outbound entry. TASK-150: they hold
 at the path's farthest pose whose whole body is clear of the exit lane (a path with no clear
 pose holds where it starts), keeping their claim; lot followers queue behind them. From the
