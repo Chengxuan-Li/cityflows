@@ -421,17 +421,38 @@ assigned. "Owns" is the file surface the task may touch; two active tasks never 
 | [TASK-396](tasks/TASK-396.md) | sim | Parked Heathrow go-around and stand rules (TASK-366, 367, 369) re-measured on current main | `sim/aircraft.ts`, `flight-operations.ts` | 366, 367, 369, 393 | owner ladder, cities identical | parked 2026-11-29 (`88ae7a9d` on `task/396-heathrow-parked-remeasure`, Codex; `T366`/`T367`/`T369` off): only `T366=h` and `T366=s` pass the peaks (439/197/8 and 435/194/10 vs 435/194/10); both fail the days (2,301 and 2,283 vs 2,623 completed: release-hold stall seed 2, exit-swap gridlock seed 1) |
 | [TASK-397](tasks/TASK-397.md) | network | Mini-roundabouts: vehicles drive round the island, not across it | network, sim | 269, 395 | path test, screenshots, merge rule | merged 2026-11-29 (Claude): vehicles round the island; Freiburg 59.22 to 60.26 s, York/London City/Heathrow within 0.4 s, Munich identical, airside identical |
 | [TASK-398](tasks/TASK-398.md) | sim | Parked Heathrow rules kept on main, switched off (366 h s, 367 c, 369, 376 a, 380 p) | `sim/aircraft.ts`, `flight-operations.ts`, `ground-vehicles.ts` | 393, 396 | off identical to main, recorded peak seed 1 per switch | merged 2026-11-29 (Codex, `e654ad71`): `T366=h`/`s`, `T367=c`, `T369=1`, `T376=a`, `T380=p` off by default; Heathrow peaks 1 to 3 identical to main with them unset, each alone repeats its recorded peak seed 1 |
-| [TASK-399](tasks/TASK-399.md) | sim | Helicopters: duplicate pads, separation from each other, sequencing with runway traffic | `importers/osm/airport.ts`, `sim/aircraft.ts`, `flight-operations.ts` | 358, 398 | airport ladder, cities identical, helicopter overlaps 0 | Phase 1 merged 2026-11-30 (Codex, `575ad124`): scores equal, Zurich helicopters wait 37 to 49 s; Phase 2 count on main, rule (`T399X=1`) running |
+| [TASK-399](tasks/TASK-399.md) | sim | Helicopters: duplicate pads, separation from each other, sequencing with runway traffic | `importers/osm/airport.ts`, `sim/aircraft.ts`, `flight-operations.ts` | 358, 398 | airport ladder, cities identical, helicopter overlaps 0 | Phase 1 merged 2026-11-30 (Codex, `575ad124`): scores equal, Zurich helicopters wait 37 to 49 s; Phase 2 rule merged 2026-11-30, on by default (`T399X=0` off): Zurich close passes 6 to 1 over three days, fixed-wing traffic unchanged |
 | [TASK-403](tasks/TASK-403.md) | sim | Heathrow: what fills the gap between landings on 27L | `sim/aircraft.ts`, `flight-operations.ts`, `bench/airside-delay.ts` | 382, 383, 398 | attribution adds up; airport ladder, cities identical for a rule | done 2026-11-30, attribution on main; rule `T403=cross` parked off (branch task/403-heathrow-landing-gaps `73549afc`) |
-| [TASK-404](tasks/TASK-404.md) | sim | Wake spacing behind an arrival that has already left final | `sim/aircraft.ts`, `bench/airside-delay.ts` | 330, 403 | wake check; airport ladder, cities identical | running 2026-11-30 (Codex) |
+| [TASK-404](tasks/TASK-404.md) | sim | Wake spacing behind an arrival that has already left final | `sim/aircraft.ts`, `bench/airside-delay.ts` | 330, 403 | wake check; airport ladder, cities identical | check merged 2026-11-30 (`1f53621a`); fix merged the same day, adopted by the owner (`b85716be`): wake shortfalls on three Heathrow days 26 to 0, 2,619 / 1,333 / 72 against 2,623 / 1,330 / 68, no overlaps; Zurich, Boston and London City identical |
+| [TASK-405](tasks/TASK-405.md) | sim | A helicopter climbs out over an aircraft that waits for it | `sim/aircraft.ts` | 358, 399, 404 | fixture; airports identical elsewhere | merged 2026-11-30 (Codex, `29758be2`): climbs straight to 20 m when a waiting aircraft is in the low sweep; the replayed 4 overlap samples are gone, all 11 airport runs identical |
 | [TASK-400](tasks/TASK-400.md) | render | Developer debug overlays and shading in 2D and 3D | render/, render3d/, ui/, opt-in sim snapshot | 339, 341 | unchanged default hashes and rendering, interactive Munich 3D, debug views spec | merged 2026-11-28 (`ba372061`, Claude; first written as TASK-362 on `task/362-debug-views`, renumbered as main took 362 and 373 to 383, then TASK-400 by owner choice): developer tools switch or `?debug`, 13 overlays and 6 shadings; defaults, hashes and light e2e unchanged; Munich 3D all overlays 16.7 to 55.7 ms city-wide, 17.6 ms at street zoom; stopped Codex run left on `wip/362-debug-views-codex` |
 | [TASK-401](tasks/TASK-401.md) | bench | Capacity check: flow through a lane, signal, merge, give way and roundabout entry against published values | `bench/capacity/`, `bench/capacity-check.ts` | - | no `src` change, hashes identical, table from one command | merged 2026-11-30: mixed, stop signs low, saturated merges and the one-lane ring starve one stream (`docs/findings/2026-11-29-capacity-check/`) |
 | [TASK-402](tasks/TASK-402.md) | bench | Geometry audit of all ten bundled cities, with the logged problems and close-ups | `bench/geometry-audit.ts`, `bench/geometry-shots.ts`, findings | - | today's five cities identical, no archive or pin change | merged 2026-11-30: 143 visibly wrong places, worst where forks leave the map (`docs/findings/2026-11-29-geometry-audit/`) |
-| [TASK-431](tasks/TASK-431.md) | network | Forks and merges drawn off the map | see contract | 401, 402 | owner gates of 2026-11-30 | started 2026-11-30 |
-| [TASK-432](tasks/TASK-432.md) | importers | Car-park aisles drawn into streets without a junction | see contract | 401, 402 | owner gates of 2026-11-30 | started 2026-11-30 |
-| [TASK-433](tasks/TASK-433.md) | sim | Stop signs and the car that halts past its line | see contract | 401, 402 | owner gates of 2026-11-30 | started 2026-11-30 |
-| [TASK-434](tasks/TASK-434.md) | sim | One stream starves the other at a saturated merge and roundabout | see contract | 401, 402 | owner gates of 2026-11-30 | started 2026-11-30 |
-| [TASK-435](tasks/TASK-435.md) | bench | Munich's full-day jam after 10:00: cause only | see contract | 401, 402 | owner gates of 2026-11-30 | started 2026-11-30 |
+| [TASK-431](tasks/TASK-431.md) | network | Forks and merges drawn off the map | see contract | 401, 402 | owner gates of 2026-11-30 | PR 22 draft, waits for the owner (Boston gate): passes 57 of 58 gates |
+| [TASK-432](tasks/TASK-432.md) | importers | Car-park aisles drawn into streets without a junction | see contract | 401, 402 | owner gates of 2026-11-30 | drawing merged 2026-11-30 (PR 24); importer fix PR 25 draft (London City gate); joining more aisles rejected (about 80 bays) |
+| [TASK-433](tasks/TASK-433.md) | sim | Stop signs and the car that halts past its line | see contract | 401, 402 | owner gates of 2026-11-30 | diagnosed 2026-11-30; candidates A (`task/433-stop-sign`) and B (`task/433-signal-line`) parked |
+| [TASK-434](tasks/TASK-434.md) | sim | One stream starves the other at a saturated merge and roundabout | see contract | 401, 402 | owner gates of 2026-11-30 | diagnosed 2026-11-30; candidate C (`task/434-priority`) and the overlap fix (`task/434-diverge2`) parked, point merges unfixed |
+| [TASK-435](tasks/TASK-435.md) | bench | Munich's full-day jam after 10:00: cause only | see contract | 401, 402 | owner gates of 2026-11-30 | diagnosed and merged 2026-11-30 (PR 15): two held heads, not a ring; no fix built |
+| [TASK-421](tasks/TASK-421.md) | transit | Bus line generator, not wired | see contract | 431 to 435 | see contract | merged 2026-11-30 (PR 17); no line in Sindelfingen, thin in several cities |
+| [TASK-423](tasks/TASK-423.md) | sim | Stateful train prototype, not wired | see contract | 431 to 435 | see contract | merged 2026-11-30 (PR 16); 7 rail cities equal, Heathrow, Munich, Freiburg differ with reasons |
+| [TASK-424](tasks/TASK-424.md) | sim | Bus driving prototype, off by default | see contract | 431 to 435 | see contract | merged 2026-11-30 (PR 21) |
+| [TASK-436](tasks/TASK-436.md) | render | Paint of overlapping arms, strips, keep-clear boxes | see contract | 431 to 435 | see contract | merged 2026-11-30 (PR 23) |
+| [TASK-437](tasks/TASK-437.md) | network | Acute and lobed junctions | see contract | 431 to 435 | see contract | diagnosis merged 2026-11-30 (PR 20); signal band H parked on `task/437-junction-shapes`, two patches in the findings |
+| [TASK-438](tasks/TASK-438.md) | bench | Audit in the city's own theme, lane extent measure | see contract | 431 to 435 | see contract | merged 2026-11-30 (PR 18) |
+| [TASK-439](tasks/TASK-439.md) | importers | Ways drawn on each other | see contract | 431 to 435 | see contract | diagnosis merged 2026-11-30 (PR 19); rule parked on `task/439-parallel-ways` |
+| [TASK-440](tasks/TASK-440.md) | network | One-lane roads of different width taper | see contract | 431 to 435 | see contract | merged 2026-11-30 (PR 27) |
+| [TASK-441](tasks/TASK-441.md) | bench | Day runner and full-day baseline | see contract | 431 to 435 | see contract | merged 2026-11-30 (PR 26) |
+| [TASK-420](tasks/TASK-420.md) | schema | Operations layer: the shared transit schema, written proposal | `docs/tasks/` | - | - | approved by the owner 2026-11-30 |
+| [TASK-425](tasks/TASK-425.md) | - | Generated cities: requirements, written proposal | `docs/tasks/` | - | - | approved by the owner 2026-11-30 |
+| [TASK-450](tasks/TASK-450.md) | transit | Transit schema, migration and compile checks (S3-0 code) | contract | 420 | contract | approved by the owner 2026-11-30 |
+| [TASK-451](tasks/TASK-451.md) | transit | Bus stops and bays imported (S3-1) | contract | 450 | contract | approved by the owner 2026-11-30 |
+| [TASK-452](tasks/TASK-452.md) | transit | Bus operation on real cities (S3-2) | contract | 450 | contract | approved by the owner 2026-11-30 |
+| [TASK-453](tasks/TASK-453.md) | transit | Bus lines generated and saved (S3-3) | contract | 451 | contract | approved by the owner 2026-11-30 |
+| [TASK-454](tasks/TASK-454.md) | transit | Stateful trains wired behind a switch (S3-4) | contract | 450 | contract | approved by the owner 2026-11-30, phases 1 to 4 first |
+| [TASK-455](tasks/TASK-455.md) | transit | Riders over buses and rail (S3-5) | contract | 452, 454 | contract | approved by the owner 2026-11-30 |
+| [TASK-456](tasks/TASK-456.md) | transit | Editing lines, timetables and depots (S3-6) | contract | 450 | contract | approved by the owner 2026-11-30 |
+| [TASK-457](tasks/TASK-457.md) | transit | Rail branching, splitting and joining (S3-7) | contract | 454, 455 | contract | approved by the owner 2026-11-30 |
+| [TASK-458](tasks/TASK-458.md) | transit | Day gates for transit on the ten cities (S3-8) | contract | 455 | contract | approved by the owner 2026-11-30 |
 | [TASK-210](tasks/TASK-210.md) | render | Roof shapes in 3D: round, dome and onion (the Schwabentor), other flat fallbacks | `src/render3d/roofs.ts` | 201, 206 | fallback counts, shape tests, close-ups, frame budget | done 2026-11-19 |
 | [TASK-211](tasks/TASK-211.md) | 9 | Full-demand step time 15% faster, state hashes identical (TASK-187 follow-up) | `src/sim/**` performance | 187, 202, 204 | phase tables, identical hashes, interleaved timings | done 2026-11-19 (23.1% faster, hashes identical) |
 | [TASK-060](tasks/TASK-060.md) | 5 | Tooling: workflow actions and audit advisories | `.github/workflows/ci.yml`, `package.json` devDependencies, lockfile, `eslint.config.js` | - | CI green without deprecation notes, audit clean | done (actions only; see review) |
@@ -6562,6 +6583,64 @@ Full run 44016934900 (lead, manual, on da7179c after TASK-188 to 192): every job
 each merge (44095d5, 60f2cdc, be205a5, 263ab29, da7179c); the city job took 29.6 min.
 
 ## Owner decisions log
+
+- 2026-11-30 (owner, about 15:25 EST): "Yes, adopt it": the TASK-404 wake fix is on main, although it misses the strict rule by 4 movements and 4
+  go-arounds over three Heathrow days. Re-run on main with TASK-405 (`b85716be`): Heathrow days 886 / 451 / 24, 870 / 444 / 22, 863 / 438 / 26
+  (2,619 / 1,333 / 72), no body or helicopter overlaps and no real runway conflicts in any of the 11 runs, wake shortfalls 0 throughout; peaks
+  435 / 194 / 10 as before; Zurich, Boston and London City equal to main except run time and the wake figures. These are the new references.
+
+- 2026-11-30 (lead): report on the 12-hour airside run (02:10 to about 13:20 EST). Merged: TASK-399 Phase 2 (`T399X`, on by default), the
+  TASK-404 wake check (bench only) and TASK-405. Findings only: TASK-403. Parked, off main: `T403=cross` (branch task/403-heathrow-landing-gaps
+  `73549afc`) and the TASK-404 fix (branch task/404-wake-spacing `9f3b8279`).
+  - **TASK-405:** a helicopter whose low departure sweep is blocked by an aircraft already waiting for it climbs straight to 20 m first; a hover-taxi
+    in the same situation is refused. Replaying Heathrow day 3 of the TASK-404 fix to 14:00, the 4 overlap samples are gone. The 11 airport runs
+    match TASK-399 apart from run time and the new wake figures. A waiter over the pad itself still holds the helicopter.
+  - **Gates:** merged-tree `npm run check` 2,395 passed, 2 skipped; Zurich day 1 and Heathrow peak 3 identical on it. City, traffic light, e2e light,
+    startup and city identity passed on the branches. The full traffic, Playwright and performance suites were not run.
+  - **For the owner:** adopt the TASK-404 fix (A380 spacing: wake shortfalls on Heathrow days 14, 5, 7 to 0) at 2,619 / 1,333 / 72 against
+    2,623 / 1,330 / 68? It fails the strict rule on 4 movements and 4 go-arounds in three days. With TASK-405 on it, full Heathrow day 3
+    has 0 overlaps (4 without) and is otherwise unchanged: 863 / 438 / 26. Days 1 and 2 and the other airports were not re-run with both.
+  - Numbers used: 403, 404, 405. Next free airside number: 406. Worktrees and branches of 399, 403, 404, 405 are kept.
+
+- 2026-11-30 (lead): TASK-399's crossing rule is on main and on by default, as the owner asked (`T399X=0` turns it off). Over
+  three Zurich days close passes go from 6 to 1, all 60 helicopter movements complete, the worst hover is 57 s and
+  every fixed-wing track is unchanged; Heathrow, Boston and London City are identical. The one left crosses above the
+  rule's 300 m. The hover has no time limit. TASK-404: its wake check is on main; its fix is parked (Heathrow days
+  2,619 / 1,333 / 72 against 2,623 / 1,330 / 68, and a helicopter over a waiting B748, TASK-405, not in its code).
+
+- 2026-11-30 (owner, about 20:00 EST): go on the 18-hour run (TASK-442 to 445, 450 to 456), all five defaults.
+  - Driver candidates of TASK-433 and 434 as simulation settings, no interface switch: A (stop-sign braking) and B (signal line) default on, C (a
+    waiting head keeps its claim) default off. The ring-exit overlap fix is reopened. H last.
+  - City tests: correctness stays strict (no overlap, nothing lost or waiting for ever, same seed same result); the worst visit may reach 1,800 s
+    and 3 trips a run may end gridlocked, in every city. Delay and respawns are reported. This replaces the earlier limit for Boston alone.
+  - Transit work (450 onward) is merged by the lead when it is off by default or identical and the local checks pass; a changed default waits.
+  - 454 phases 1 to 4 start; Freiburg gets separate tracks before a lower made-up frequency, no thinning. Bus capacity (455): one manufacturer's public
+    data sheet for a 12 m bus, cited. The stuck-car rule of 442 needs no count.
+
+- 2026-11-30 (owner, evening): approved TASK-420, TASK-425 and contracts 450 to 453 and 455 to 458; 454 waits for an answer about
+  Freiburg's platform. The run budget is 18 h, not a hard limit, with the 14-hour run's rules.
+  - **Vehicle behaviour is not judged by efficiency.** Airport operations aim at the maximum safe efficiency, because people coordinate to reach it.
+    Drivers are irrational and do not optimise the network. A behaviour change may not rest on an overall gain; it may be added, or made
+    optional, if it makes sense conceptually. Car delay is not a bench for TASK-452.
+  - No heavy runs in CI. A gate run needs a claim about efficiency to substantiate.
+  - A1 and B1 (TASK-435) are approved. With B1, a car standing at one place for long leaves, as at a junction.
+  - PR 22 and PR 25 may land together if the combined tree passes. The overlap at a ring's exit stays a known defect.
+
+- 2026-11-30 (lead): report on the 14-hour run (02:55 to about 12:00 EST). Merged on local gates, CI read at breaks (green through PR 23):
+  PR 12, 13, 15 to 21, 23, 24, 26, 27. `test:e2e:light` once, 66 passed. Waiting for the owner: PR 14 (operations schema proposal and
+  the generated-city requirements), PR 22 (fork fix), PR 25 (lost lots), PR 28 (stage 3 draft contracts 450 to 458).
+  - **Gates are noisy at one seed.** Main misses Boston's 900 s worst visit on 4 of 5 seeds (848, 1,278, 1,301, 1,347, 1,427); every candidate that
+    moves Munich raises the 16 respawns of actuated, choice on; London City's respawns run from 6 to 244 by seed. The lead kept every
+    strict rule. Measurements and tool: `D:/cityflows-wt/gates-1130/` (README there).
+  - **Parked candidates, with reasons:** A stop sign (Boston seed 1, one Lübeck respawn), B signal line (Munich +4.0%), C waiting head keeps its claim
+    (Munich respawns +0.50 +- 0.39, full demand -3.0%, Boston seed 1; large gains elsewhere), the overlap fix in two forms (Munich +3.2 to +5.3%),
+    H signal band (three misses inside noise), the aisle rule that shortened lanes (superseded by drawing), the parallel-ways rule.
+  - **A real overlap on main:** a car leaving a ring drives through one whose tail stands in the mouth (0.34 to 0.76 m); the fix is parked on delay.
+  - **Munich's full-day jam** is a tram-stop-held car that never calls its actuated phase, and two vehicles of one lot waiting for each other; fixes
+    A1 and B1 are described, not built (diagnosis only, as agreed).
+  - **Capacity check (401):** mixed. Stop signs low, signals in range, ramp and ring starvation. Geometry (402): 143 visible places; classes 2, 6, 7 and most of 3
+    fixed in drawing, class 1 in PR 22, classes 4 and 5 diagnosed.
+  - Numbers used: 401, 402, 421, 423, 424, 431 to 441, proposals 420, 425, 450 to 458.
 
 - 2026-11-30 (lead): TASK-403 done. On 27L in the three Heathrow peaks, 52.8% of the 20,854 s between touchdowns is the radar and
   wake minimum; the largest item above it is the gap kept free for a waiting crosser (3,766 s), then the predicted runway

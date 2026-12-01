@@ -55,6 +55,48 @@ test.each(['stop', 'yield'] as const)('T05 %s with an empty major approach', (co
   else expect(stationary).toBe(0);
 });
 
+test('T05 a stop-sign queue moves up and stops without creeping (TASK-443)', () => {
+  const { city, movement } = crossing('stop');
+  // Without crossings the car stands minGapM short of the line.
+  for (const road of Object.values(city.roads)) road.crossings = { start: false, end: false };
+  const compiled = setup(city);
+  const { stopM } = compiled.lanes[movement.fromLane]!;
+  const granted: number[] = [];
+  const engine = createEngine();
+  engine.load({
+    compiled,
+    scenario: scenario(),
+    trips: trips(city, 8, 1),
+    params: { idm: { ...DEFAULT_SIM_PARAMS.idm, desiredSpeedSd: 0 } },
+    intersectionObserver: (_id, _movement, reason) => {
+      if (reason === 'granted') granted.push(engine.timeS);
+    },
+  });
+  const speeds = new Map<number, number>();
+  const standing = new Map<number, number>();
+  const { bMps2, minGapM } = DEFAULT_SIM_PARAMS.idm;
+  for (let step = 0; step < 1200; step++) {
+    engine.step();
+    const view = engine.snapshot();
+    for (const id of view.id) {
+      const car = engine.inspect(id)!;
+      if (car.lane !== movement.fromLane) continue;
+      const line = stopM - minGapM - car.positionM;
+      // Comfortable braking on the last meters to the line (and the settling below 0.1 m/s), and
+      // nobody past it without a stand.
+      if (line >= 0 && line < 4)
+        expect(car.speedMps).toBeGreaterThan(speeds.get(id)! - bMps2 * 0.1 - 0.1 - 1e-9);
+      if (car.speedMps === 0 && speeds.get(id) === 0)
+        standing.set(id, (standing.get(id) ?? 0) + 0.1);
+      if (line < -1e-6) expect(standing.get(id)).toBeGreaterThanOrEqual(1 - 1e-9);
+      speeds.set(id, car.speedMps);
+    }
+  }
+  expect(granted).toHaveLength(8);
+  // Length plus gap, 6.5 m: 2.9 s for the car ahead to clear the line, then the stop and 1.1 s.
+  for (let i = 3; i < granted.length; i++) expect(granted[i]! - granted[i - 1]!).toBeLessThan(7);
+});
+
 test.each([3.9, 4, 4.1])('T05 yield accepts a major gap of %s seconds iff at least gapS', (gap) => {
   const { compiled, movement, conflicting } = crossing('yield');
   const zoneStart = conflicting.conflictZones[conflicting.conflicts.indexOf(movement.idx)]![0];

@@ -20,6 +20,7 @@ export function stateHash(
   walkers?: Walkers,
   persons?: ReturnType<typeof createPersons>,
   aircraft?: { hash(word: (hash: number, value: number) => number, hash: number): number },
+  trains?: number | null,
 ): number {
   let hash = word(0x811c9dc5, Math.round(timeS * 10));
   for (let id = 0; id < vehicles.count; id++) {
@@ -45,6 +46,8 @@ export function stateHash(
   if (persons) hash = persons.hash(word, hash);
   // TASK-298: aircraft only where the city has an airport section.
   if (aircraft) hash = aircraft.hash(word, hash);
+  // TASK-454: trains only where they carry state.
+  if (trains != null) hash = word(hash, trains);
   return hash >>> 0;
 }
 

@@ -329,7 +329,8 @@ test('Freiburg passes its own gate at the showcase demand', () => {
   // TASK-397: the mini-roundabout n:347's movements go round its island (1,530 to 1,528
   // completed, 59.2 to 60.3 s).
   // TASK-431: four roads' forks and pk:2719's entry (1,528 to 1,527 completed, 60.3 to 60.4 s).
-  expect(morning.stateHash).toBe(1962837378);
+  // TASK-443: A/B on by default (1,528 completed, as before).
+  expect(morning.stateHash).toBe(1035392615);
   expect(morning.failedByReason.gridlocked).toBe(0);
   expect(morning.stalledHeads).toBe(0);
   expect(morning.failedByReason.no_route).toBe(0);

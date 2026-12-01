@@ -1,7 +1,7 @@
 import { headingAtDistance } from '../geo/polyline';
 import type { CMovement, CompiledCity } from '../network';
 import { reservesCrossingSpace } from '../network/keep-clear';
-import { railTimetable } from '../network/trams';
+import { tracksInService } from '../network/trams';
 import { vehicleClasses, type SimParams } from '../schema';
 import { reachableLanes, type Route } from '../routing';
 import { AMBER, GREEN, RED, createSignalControl, type SignalControl } from './signals';
@@ -90,8 +90,9 @@ export function createIntersections(
   const stopSign = Uint8Array.from(compiled.movements, (movement) =>
     Number(compiled.nodes[movement.node]!.control === 'stop' && movement.priority < 10),
   );
+  const atStopSign = (movement: CMovement) => !inner(movement) && stopSign[movement.idx] === 1;
   const needsStop = (movement: CMovement) =>
-    !inner(movement) && (onRed(movement) || stopSign[movement.idx] === 1);
+    atStopSign(movement) || (!inner(movement) && onRed(movement));
   const candidates = compiled.nodes.map((): number[] => []);
   const activeNodes: number[] = [];
   const headings = compiled.lanes.map((lane) =>
@@ -438,10 +439,7 @@ export function createIntersections(
   const railBands = compiled.lanes.map(() => [] as { fromM: number; toM: number }[]);
   const rail = compiled.rail;
   if (rail?.facilities?.length) {
-    const table = railTimetable(rail);
-    const tracks = new Set(
-      table.departures.flatMap((d) => table.routes[d.route]!.sections.map((s) => s.track)),
-    );
+    const tracks = tracksInService(rail);
     for (const facility of rail.facilities) {
       if (facility.railSpans?.some((span) => tracks.has(span.track)))
         for (const span of facility.spans ?? [])
@@ -798,6 +796,9 @@ export function createIntersections(
       movement !== -1 &&
       !!compiled.nodes[compiled.movements[movement]!.node]!.signal &&
       colors[movement] !== GREEN,
+    /** TASK-443: a minor movement at a stop sign. */
+    stopSign: atStopSign,
+    signalAllows,
     request,
     resolve,
     release,
