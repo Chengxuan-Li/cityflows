@@ -72,11 +72,11 @@ the 180 s rule takes it.
 | Zurich | 4,219 / 4,223 | 140.8 / 134.4 | 2 / 2 | 302 / 327 |
 
 Boston's five runs, main / here: mean delay 459 (422 to 511) / 536 (468 to 646) s; respawns 141 (121 to 169) / 188 (156 to 236); worst visit 851 to 1,662 / 909 to 1,462 s; gridlocked 0 in
-all / 1 in two of five (limit 3). E alone is main (delay and respawns equal in four shifts, 431 s and 119 unshifted); D alone is D and E. Within D, shifts 1 to 3: main 478 s and 148 respawns,
+all / 1 in two of five (limit 3). E alone is main (delay and respawns equal in four shifts, 431 s and 119 unshifted); D alone has it (respawns 158, 236, 156, 158, 207; equal to D and E in three of five). Within D, shifts 1 to 3: main 478 s and 148 respawns,
 D 544 and 183, only the way past short lanes 508 and 157, D without it 435 and 142: the direction is that part's, within the noise. Mechanism known: n:1814, a fork to r:4217 (5.2 m) before a full r:1130,
-where the car for it now stands in the mouth (296 s in all) instead of inside the one ahead, and the lane behind waits. Both gridlocked trips were respawned three times by the jam of their streets; the one
-traced (2196, shift 1) ended at the head of r:2290#0, refused `box` with r:2852 full. The longest stands, seed 1, are queues behind heads refused `box` or `exit-full` (main 272 s r:1925, here 486 s r:3487
-and 461 s r:580, `approach`); no head stands by D's rule.
+where the car for it now stands in the mouth (296 s in all) instead of inside the one ahead, and the lane behind waits. Of the two gridlocked trips one was
+traced (2196, shift 1; three respawns, r:4037 twice and r:2290): it ended at the head of r:2290#0, refused `box` with r:2852 full. The longest stands, seed 1, are queues behind heads refused `box` or `exit-full` (main 272 s r:1925, here 486 s r:3487
+and 461 s r:580, `approach`). In the first run's longest stands no head stood behind a tail past a short lane; that was not checked for all heads.
 
 **Pins moved.** Attributed with each part switched off in turn; with all of them off every test below passes as on main.
 
