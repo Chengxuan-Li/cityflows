@@ -6,7 +6,8 @@ import { useAppStore } from '../store';
 /** Why a vehicle is not moving, read from its state and position; the engine reports no reason. */
 function waitingReason(detail: VehicleDetail, compiled: CompiledCity): string | null {
   if (detail.state === 'queued_origin') return 'Waiting to enter at the origin';
-  if (detail.state === 'queued_destination') return 'Waiting for space at the destination';
+  if (detail.state === 'queued_destination')
+    return detail.bus ? 'At a stop' : 'Waiting for space at the destination';
   if (detail.state !== 'driving' || detail.speedMps >= 0.5) return null;
   const lane = compiled.lanes[detail.lane];
   if (!lane || lane.stopM - detail.positionM > 20) return null;
@@ -83,10 +84,27 @@ export function VehicleInspector({
             )}
           </dd>
           <HouseholdCar vehicleId={id} occupant={detail.personId} />
-          <dt>Origin</dt>
-          <dd>{city.places[detail.originPlace]!.name}</dd>
-          <dt>Destination</dt>
-          <dd>{city.places[detail.destinationPlace]!.name}</dd>
+          {detail.bus ? (
+            <>
+              <dt>Line</dt>
+              <dd>{detail.bus.lineName}</dd>
+              <dt>Next stop</dt>
+              <dd>{detail.bus.nextStop ?? 'Out of service'}</dd>
+              {detail.bus.delayS !== null && (
+                <>
+                  <dt>Delay</dt>
+                  <dd>{Math.round(detail.bus.delayS / 60)} min</dd>
+                </>
+              )}
+            </>
+          ) : (
+            <>
+              <dt>Origin</dt>
+              <dd>{city.places[detail.originPlace]!.name}</dd>
+              <dt>Destination</dt>
+              <dd>{city.places[detail.destinationPlace]!.name}</dd>
+            </>
+          )}
           <dt>State</dt>
           <dd className="capitalize">{detail.state.replaceAll('_', ' ')}</dd>
           {detail.parkingPhase && (

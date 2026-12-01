@@ -60,13 +60,14 @@ function handle(request: Exclude<HostWireRequest, { type: 'snapshot' }>) {
       return { ...result, timeS: engine.timeS };
     }
     case 'load': {
-      const { compiled, trips, scenario, population } = request;
+      const { compiled, trips, scenario, population, busService } = request;
       const { data, byteOffset } = compiled.laneSpatial;
       return load({
         compiled: { ...compiled, laneSpatial: Flatbush.from(data, byteOffset) },
         trips,
         scenario,
         population,
+        ...(busService && { busService }),
       });
     }
     case 'play':
