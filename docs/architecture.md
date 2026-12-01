@@ -2389,7 +2389,23 @@ Live edits retain that timestamp only for the same facility and motion interval.
 Pausing freezes these clocks; restart reconstructs
 them from the timetable. Live edits remap progress by route identity, requested departure and
 cycle, discard removed services, rebuild road spans, and hold a service upstream if the edit
-places a road vehicle in its crossing. Snapshot poses are allocated only on request, and road
+places a road vehicle in its crossing.
+
+TASK-454: the trains of a run stand behind `RailMover` (`sim/trains/mover.ts`): runs by departure
+and cycle (the run id of `trainRunId`), poses, calls not left yet, delay, the crossings road
+vehicles hold against them and the states they give the crossings. The clocks above are its first
+implementation (`sim/trains/timetable.ts`). Without a run readers ask `plannedTrains`, the same
+view of the timetable; the station boards still read the timetable. `SimParams.trains: 'stateful'`
+runs TASK-423's trains instead (`sim/trains/engine.ts`: blocks, fouling zones, braking, dwell,
+delay; 0.1 s steps), warm-started from the longest route's duration before `startS`. A crossing
+then warns and closes by the trains' real positions, with the same warning at their fastest and
+one second after the tail; their state joins the state hash, and a live edit of the roads keeps it
+and links the crossings again (other tracks or another timetable start anew). Not yet: a road
+vehicle on a crossing does not hold such a train, a train released at a block or at the map edge
+gives a crossing just ahead less than the full warning, and riders, boards and the timetable's
+readers keep planned times, so the switch is off everywhere.
+
+Snapshot poses are allocated only on request, and road
 occupancy scans only occupied influenced segments. Crossing-held road vehicles do not enter
 gridlock recovery. No rail field enters canonical project data.
 
@@ -2542,6 +2558,7 @@ interface SimParams {
   rerouteHysteresis: 0.15;
   maxReplans: 3;
   routeNoise: 0.1;
+  trains: 'timetable' | 'stateful';   // TASK-454, default 'timetable'
 }
 
 type VehicleState = 'queued_origin' | 'driving' | 'queued_destination' | 'in_lot' | 'completed' | 'failed';

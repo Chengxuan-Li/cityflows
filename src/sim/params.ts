@@ -36,4 +36,5 @@ export const DEFAULT_SIM_PARAMS: SimParams = {
   walkStepsFactor: 0.6,
   walkClearanceS: 2,
   crossingClearM: 1,
+  trains: 'timetable',
 };

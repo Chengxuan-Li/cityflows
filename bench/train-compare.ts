@@ -7,6 +7,7 @@ import {
   type Trains,
 } from '../src/sim/trains/engine';
 import { bodyGap, bodyPoints, trainLayout, type TrainLayout } from '../src/sim/trains/layout';
+import { createStatefulMover } from '../src/sim/trains/stateful';
 
 // TASK-423: the stateful trains against the old timetable, second by second, and the checks that
 // know nothing of blocks.
@@ -53,6 +54,13 @@ export function start(
     layout,
   });
   return { rail, table, layout, trains, overlaps: 0, shared: 0, longestHoldS: 0 };
+}
+
+/** TASK-454: the same as the engine's run has it, warm-started at `startS` by the mover. */
+export function startMover(rail: RailGraph, table: TrainTimetable, startS = 0): Watch {
+  const warningsS = (rail.facilities ?? []).map(() => 14);
+  const { trains } = createStatefulMover(rail, table, warningsS, 0.1, startS);
+  return { rail, table, layout: trains.layout, trains, overlaps: 0, shared: 0, longestHoldS: 0 };
 }
 
 type Placed = { route: number; positionM: number };

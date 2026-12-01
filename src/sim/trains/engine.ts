@@ -1,6 +1,7 @@
 import { createRandom } from '../../geo/random';
 import type { RailGraph } from '../../network/rail';
-import type { TrainTimetable } from '../../network/trains';
+import { trainRunId, type TrainTimetable } from '../../network/trains';
+import { pathPasses, type PathPass } from './crossings';
 import { trainLayout, type TrainLayout } from './layout';
 import { advance, routePosition, timeAtPath, type Body } from './motion';
 
@@ -13,7 +14,8 @@ export type TrainDisruption =
 
 export interface TrainOptions {
   fromS: number;
-  untilS: number;
+  /** No train is due after this; without it the timetable goes on. */
+  untilS?: number;
   /** The timetable's departures (its waits outside the map included) or the times it requested. */
   start?: 'departures' | 'requested';
   /** Share by which an on-time train runs slower than the timetable's fastest run. */
@@ -82,6 +84,8 @@ export interface TrainRun {
 
 /** A train outside the map gives way to one that has waited this long. */
 const PATIENCE_S = 120;
+/** Trains are planned this far ahead. */
+const PLAN_AHEAD_S = 600;
 /** A train this late runs at the timetable's fastest again. */
 const LATE_S = 2;
 
@@ -91,42 +95,61 @@ export function createTrains(rail: RailGraph, table: TrainTimetable, options: Tr
   const margin = options.marginShare ?? 0;
   const random = createRandom(options.seed ?? 1);
   const disruptions = options.disruptions ?? [];
-  const facilities = rail.facilities ?? [];
+
+  const linePasses = (graph: RailGraph) =>
+    table.routes.map((route, r) => pathPasses(graph, route, lines[r]!.motion.turnM));
+  let passes = linePasses(rail);
 
   const runs: TrainRun[] = [];
-  table.departures.forEach((d, departure) => {
-    const at = options.start === 'requested' ? d.requestedS : d.timeS;
-    for (
-      let cycle = Math.ceil((options.fromS - at) / table.periodS);
-      at + cycle * table.periodS < options.untilS;
-      cycle++
-    )
-      runs.push({
-        id: `${table.routes[d.route]!.id}/${d.requestedS}/${cycle}`,
-        seq: 0,
-        departure,
-        cycle,
-        route: d.route,
-        dueS: at + cycle * table.periodS,
-        state: 'waiting',
-        body: { atM: lines[d.route]!.motion.startM, w: 0, piece: 0 },
-        stop: 0,
-        leaveS: NaN,
-        holdUntilS: -Infinity,
-        head: 0,
-        askedS: Infinity,
-        hold: null,
-        holds: [],
-        delayS: 0,
-        late: false,
-        enteredS: NaN,
-        exitedS: NaN,
-        calls: [],
-        load: null,
+  /** Usages claimed by a run and not yet left. */
+  const claimed: number[][] = [];
+  const untilS = options.untilS ?? Infinity;
+  let periods = 0;
+  /** A departure has one run in every period, so period by period the runs come in order. */
+  function plan(toS: number) {
+    while (
+      table.departures.length &&
+      options.fromS + periods * table.periodS < Math.min(toS, untilS)
+    ) {
+      const period: TrainRun[] = [];
+      table.departures.forEach((d, departure) => {
+        const at = options.start === 'requested' ? d.requestedS : d.timeS;
+        const cycle = Math.ceil((options.fromS - at) / table.periodS) + periods;
+        if (at + cycle * table.periodS < untilS)
+          period.push({
+            id: trainRunId(table, { departure, cycle }),
+            seq: 0,
+            departure,
+            cycle,
+            route: d.route,
+            dueS: at + cycle * table.periodS,
+            state: 'waiting',
+            body: { atM: lines[d.route]!.motion.startM, w: 0, piece: 0 },
+            stop: 0,
+            leaveS: NaN,
+            holdUntilS: -Infinity,
+            head: 0,
+            askedS: Infinity,
+            hold: null,
+            holds: [],
+            delayS: 0,
+            late: false,
+            enteredS: NaN,
+            exitedS: NaN,
+            calls: [],
+            load: null,
+          });
       });
-  });
-  runs.sort((a, b) => a.dueS - b.dueS || a.departure - b.departure || a.cycle - b.cycle);
-  runs.forEach((run, i) => (run.seq = i));
+      period.sort((a, b) => a.dueS - b.dueS || a.departure - b.departure || a.cycle - b.cycle);
+      for (const run of period) {
+        run.seq = runs.length;
+        runs.push(run);
+        claimed.push([]);
+      }
+      periods++;
+    }
+  }
+  plan(options.untilS ?? options.fromS + PLAN_AHEAD_S);
   /** Runs due and not done, in order. */
   let active: TrainRun[] = [];
   let nextRun = 0;
@@ -134,8 +157,6 @@ export function createTrains(rail: RailGraph, table: TrainTimetable, options: Tr
   let step = 0;
   const now = () => options.fromS + step * TRAIN_DT_S;
   const owner = new Int32Array(resources.length).fill(-1);
-  /** Usages claimed by a run and not yet left. */
-  const claimed = runs.map(() => [] as number[]);
 
   const lineOf = (run: TrainRun) => lines[run.route]!;
   const closed = (resource: number, timeS: number) =>
@@ -383,6 +404,35 @@ export function createTrains(rail: RailGraph, table: TrainTimetable, options: Tr
       if (run.state === 'done' || line.usages[usage]!.toM <= rear) unclaim(run, usage);
   }
 
+  // --- level crossings ---
+  /** The trains due within `horizonS`, with each crossing on their way. */
+  function* near(horizonS: number) {
+    for (const run of active) for (const pass of passes[run.route]!) yield [run, pass] as const;
+    for (let i = nextRun; i < runs.length && runs[i]!.dueS < now() + horizonS; i++)
+      for (const pass of passes[runs[i]!.route]!) yield [runs[i]!, pass] as const;
+  }
+  /** When a train is on a crossing at its fastest, 0 while it is. A train refused a block short
+   * of the crossing, or at the map's edge, cannot reach it. */
+  function passInS(run: TrainRun, { fromM, toM }: PathPass) {
+    const { motion, standsM } = lineOf(run);
+    const timeS = now();
+    const nose = run.body.atM + motion.halfM;
+    if (nose - 2 * motion.halfM > toM) return Infinity;
+    if (nose >= fromM && run.state === 'running') return 0;
+    if (run.hold && standsM[run.head]! <= fromM) return Infinity;
+    const wait =
+      run.state === 'waiting'
+        ? Math.max(0, run.dueS - timeS)
+        : Number.isNaN(run.leaveS)
+          ? 0
+          : Math.max(0, run.leaveS - timeS);
+    const leg =
+      timeAtPath(motion, fromM - motion.halfM) -
+      timeAtPath(motion, run.body.atM) -
+      (Number.isNaN(run.leaveS) ? 0 : motion.stops[run.stop]!.dwellS);
+    return wait + leg;
+  }
+
   return {
     runs,
     layout,
@@ -394,6 +444,7 @@ export function createTrains(rail: RailGraph, table: TrainTimetable, options: Tr
     active: () => active,
     step() {
       const timeS = now();
+      plan(timeS + PLAN_AHEAD_S);
       while (nextRun < runs.length && runs[nextRun]!.dueS < timeS + TRAIN_DT_S)
         active.push(runs[nextRun++]!);
       // First to ask, then the lowest run number.
@@ -416,47 +467,21 @@ export function createTrains(rail: RailGraph, table: TrainTimetable, options: Tr
       runs[seq]!.holdUntilS = untilS;
     },
     /** Whether a crossing is closed to road traffic: a train is on its rail spans, or may be
-     * within `warningS` at its fastest. A train refused a block short of the crossing, or at the
-     * map's edge, cannot reach it and does not close it. */
+     * within `warningS` at its fastest. */
     crossingClosed(facility: number, warningS: number) {
-      const timeS = now();
-      const near = [...active];
-      for (let i = nextRun; i < runs.length && runs[i]!.dueS < timeS + warningS; i++)
-        near.push(runs[i]!);
-      for (const run of near) {
-        const line = lineOf(run),
-          { motion } = line;
-        const nose = run.body.atM + motion.halfM;
-        const standM = run.hold ? line.standsM[run.head]! : Infinity;
-        for (const span of facilities[facility]!.railSpans ?? [])
-          for (const s of table.routes[run.route]!.sections) {
-            if (s.track !== span.track) continue;
-            const lengthM = rail.tracks[span.track]!.lengthM;
-            const from = s.startM + (s.forward ? span.fromM : lengthM - span.toM);
-            const to = s.startM + (s.forward ? span.toM : lengthM - span.fromM);
-            const passes =
-              motion.turnM === Infinity
-                ? [[from, to] as const]
-                : [[from, to] as const, [2 * motion.turnM - to, 2 * motion.turnM - from] as const];
-            for (const [a, b] of passes) {
-              if (nose - 2 * motion.halfM > b) continue;
-              if (nose >= a) return true;
-              if (standM <= a) continue;
-              const wait =
-                run.state === 'waiting'
-                  ? Math.max(0, run.dueS - timeS)
-                  : Number.isNaN(run.leaveS)
-                    ? 0
-                    : Math.max(0, run.leaveS - timeS);
-              const leg =
-                timeAtPath(motion, a - motion.halfM) -
-                timeAtPath(motion, run.body.atM) -
-                (Number.isNaN(run.leaveS) ? 0 : motion.stops[run.stop]!.dwellS);
-              if (wait + leg <= warningS) return true;
-            }
-          }
-      }
+      for (const [run, pass] of near(warningS))
+        if (pass.facility === facility && passInS(run, pass) <= warningS) return true;
       return false;
+    },
+    /** Into `inS`, per facility, the least time until a train within `horizonS` is on it at its
+     * fastest, 0 while one is. */
+    passTimes(inS: Float64Array, horizonS: number) {
+      for (const [run, pass] of near(horizonS))
+        inS[pass.facility] = Math.min(inS[pass.facility]!, passInS(run, pass));
+    },
+    /** After a live edit: the crossings of the same tracks. */
+    relink(graph: RailGraph) {
+      passes = linePasses(graph);
     },
     /** FNV-1a over every train's state to 0.1 mm and 0.1 mm/s. */
     hash() {

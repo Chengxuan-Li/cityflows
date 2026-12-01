@@ -386,6 +386,7 @@ export function createTimetableMover(
         return pose ? [pose] : [];
       }),
     calls: (run) => plannedCalls(table, run),
+    hash: () => null,
   };
   return {
     ...mover,

@@ -3,7 +3,8 @@ import type { TrainPose } from '../network/trains';
 import { railTimetable } from '../network/trams';
 import type { SimParams } from '../schema';
 import { crossingWarningS } from './trains/crossings';
-import { CROSSING_CLOSED, CROSSING_OPEN } from './trains/mover';
+import { CROSSING_CLOSED, CROSSING_OPEN, type RailMover } from './trains/mover';
+import { createStatefulMover, type StatefulMover } from './trains/stateful';
 import { createTimetableMover, type Clock } from './trains/timetable';
 import { createVehicleProfiles, DRIVING, QUEUED_DESTINATION, type Vehicles } from './vehicle';
 
@@ -31,6 +32,8 @@ export function createRailCrossings(
   /** TASK-211: run a settled vehicle's pass anyway and check that it changes nothing. TASK-237:
    * and check that the segment a caller passes is the vehicle's lane. */
   checkSkips = false,
+  /** TASK-454: the stateful trains before a live edit. */
+  trains?: StatefulMover,
 ) {
   const rail = city.rail;
   if (!rail) return undefined;
@@ -38,14 +41,16 @@ export function createRailCrossings(
   const profiles = createVehicleProfiles(params);
   const maxLength = Math.max(...profiles.map((p) => p.lengthM));
   const length = (id: number) => profiles[vehicles.vclass[id]!]!.lengthM;
-  const mover = createTimetableMover(
-    rail,
-    railTimetable(rail),
-    facilities.map((facility) => crossingWarningS(city, facility, profiles)),
-    params.dtS,
-    startS,
-    clocks,
-  );
+  const table = railTimetable(rail);
+  const warningsS = facilities.map((facility) => crossingWarningS(city, facility, profiles));
+  const stateful =
+    params.trains === 'stateful'
+      ? createStatefulMover(rail, table, warningsS, params.dtS, startS, trains)
+      : undefined;
+  const timetable = stateful
+    ? undefined
+    : createTimetableMover(rail, table, warningsS, params.dtS, startS, clocks);
+  const mover: RailMover = stateful ?? timetable!;
   const { served } = mover;
   const states = new Uint8Array(facilities.length);
   const previousStates = new Uint8Array(facilities.length);
@@ -818,7 +823,9 @@ export function createRailCrossings(
       !!holds[id] &&
       vehicles.speed[id]! < 0.1 &&
       Math.abs(vehicles.position[id]! - holdRecords[id * 2]!) < 0.5,
-    clocks: mover.clocks,
+    clocks: () => timetable?.clocks() ?? [],
+    trains: stateful,
+    trainsHash: () => mover.hash(),
     roadState(mapping: { lanes: number[]; movements: number[] }): RoadState {
       const remap = (segment: number) => {
         if (segment >= 0) return mapping.lanes[segment] ?? -1;

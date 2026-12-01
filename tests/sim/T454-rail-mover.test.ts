@@ -13,8 +13,10 @@ import {
 import { plannedTrains, railTimetable, tracksInService } from '../../src/network/trams';
 import { openProject } from '../../src/project/open';
 import { DEFAULT_SIM_PARAMS } from '../../src/sim/params';
+import { createEngine } from '../../src/sim/engine';
+import { createStatefulMover } from '../../src/sim/trains/stateful';
 import { createTimetableMover } from '../../src/sim/trains/timetable';
-import { setup } from './fixtures';
+import { scenario, setup } from './fixtures';
 
 let zurich: RailGraph;
 beforeAll(async () => {
@@ -111,5 +113,68 @@ test('T454 a train held at a crossing keeps its id, is late by the wait and call
     );
     expect(call.arrivalS - call.plannedS).toBeCloseTo(30, 9);
     expect(call.departureS - call.arrivalS).toBeCloseTo(serviceDwellS(route.kind), 9);
+  }
+});
+
+test('T454 a 07:00 start holds the trains under way', () => {
+  const table = railTimetable(zurich);
+  const startS = 7 * 3600;
+  const warningsS = (zurich.facilities ?? []).map(() => 12);
+  const mover = createStatefulMover(zurich, table, warningsS, 0.1, startS);
+  const occupied = new Uint8Array(zurich.facilities?.length ?? 0);
+  const byId = (poses: TrainPose[]) => new Map(poses.map((pose) => [pose.id, pose]));
+  let seen = 0;
+  // Zurich's timetable is one the trains can keep: at once, and on from there, they are its trains.
+  for (let i = 0; i <= 6000; i++) {
+    if (i % 300 === 0) {
+      const planned = byId(plannedTrains(zurich, startS + i / 10).poses());
+      const poses = byId(mover.poses());
+      for (const [id, pose] of planned) {
+        const { durationS } = table.routes[pose.route]!;
+        const run = plannedTrains(zurich, startS + i / 10)
+          .runs()
+          .find((r) => trainRunId(table, r) === id)!;
+        // A train entering or leaving in this very step is on one side of it or the other.
+        if (run.ageS < 0.2 || run.ageS > durationS - 0.2) continue;
+        seen++;
+        expect(Math.abs(poses.get(id)!.positionM - pose.positionM)).toBeLessThan(0.01);
+        expect(Math.abs(poses.get(id)!.speedMps - pose.speedMps)).toBeLessThan(0.1);
+        expect(poses.get(id)!.next).toBe(pose.next);
+      }
+      if (i === 0) expect(planned.size).toBeGreaterThan(3);
+      for (const run of mover.runs()) {
+        expect(Math.abs(run.delayS)).toBeLessThan(0.1);
+        const calls = mover.calls(run);
+        plannedCalls(table, run).forEach((call, k) => {
+          expect(calls[k]!.stop).toBe(call.stop);
+          expect(Math.abs(calls[k]!.departureS - call.departureS)).toBeLessThan(0.3);
+        });
+      }
+    }
+    mover.step(startS + i / 10, occupied);
+  }
+  expect(seen).toBeGreaterThan(60);
+});
+
+test('T454 the switch is off by default, and on it gives the run its trains from the start', () => {
+  expect(DEFAULT_SIM_PARAMS.trains).toBe('timetable');
+  const compiled = setup(operatingCrossing());
+  const load = (params: { trains?: 'stateful' }) => {
+    const engine = createEngine();
+    engine.load({ compiled, trips: [], scenario: { ...scenario(), startS: 175 }, params });
+    return engine;
+  };
+  const off = load({}),
+    on = load({ trains: 'stateful' });
+  expect(off.snapshot().rail!.trains.length).toBeGreaterThan(0);
+  for (let i = 0; i < 200; i++) {
+    const a = off.snapshot().rail!,
+      b = on.snapshot().rail!;
+    expect(b.trains.map((t) => t.id)).toEqual(a.trains.map((t) => t.id));
+    b.trains.forEach((t, k) =>
+      expect(Math.abs(t.positionM - a.trains[k]!.positionM)).toBeLessThan(0.01),
+    );
+    off.step(1);
+    on.step(1);
   }
 });

@@ -46,3 +46,26 @@ export function crossingWarningS(
   );
   return Math.max(12, speed / Math.min(...profiles.map((p) => p.idm.bMps2)) + 6);
 }
+
+/** A crossing on a train's path (`motion.ts`), between its first and last metre. */
+export interface PathPass {
+  facility: number;
+  fromM: number;
+  toM: number;
+}
+export function pathPasses(rail: RailGraph, route: TrainRoute, turnM: number) {
+  const passes: PathPass[] = [];
+  (rail.facilities ?? []).forEach(({ railSpans }, facility) => {
+    for (const span of railSpans ?? [])
+      for (const s of route.sections) {
+        if (s.track !== span.track) continue;
+        const { lengthM } = rail.tracks[span.track]!;
+        const fromM = s.startM + (s.forward ? span.fromM : lengthM - span.toM),
+          toM = s.startM + (s.forward ? span.toM : lengthM - span.fromM);
+        passes.push({ facility, fromM, toM });
+        if (turnM < Infinity)
+          passes.push({ facility, fromM: 2 * turnM - toM, toM: 2 * turnM - fromM });
+      }
+  });
+  return passes;
+}

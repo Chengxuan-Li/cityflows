@@ -17,4 +17,6 @@ export interface RailMover extends RailService {
   settle(occupied: Uint8Array): void;
   /** Adds each facility's state (open, warning, closed) at the end of the last step. */
   crossings(states: Uint8Array): void;
+  /** Its own state for the run's hash, null where the timetable says it all. */
+  hash(): number | null;
 }
