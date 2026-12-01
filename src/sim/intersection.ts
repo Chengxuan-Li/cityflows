@@ -90,8 +90,9 @@ export function createIntersections(
   const stopSign = Uint8Array.from(compiled.movements, (movement) =>
     Number(compiled.nodes[movement.node]!.control === 'stop' && movement.priority < 10),
   );
+  const atStopSign = (movement: CMovement) => !inner(movement) && stopSign[movement.idx] === 1;
   const needsStop = (movement: CMovement) =>
-    !inner(movement) && (onRed(movement) || stopSign[movement.idx] === 1);
+    atStopSign(movement) || (!inner(movement) && onRed(movement));
   const candidates = compiled.nodes.map((): number[] => []);
   const activeNodes: number[] = [];
   const headings = compiled.lanes.map((lane) =>
@@ -798,6 +799,8 @@ export function createIntersections(
       movement !== -1 &&
       !!compiled.nodes[compiled.movements[movement]!.node]!.signal &&
       colors[movement] !== GREEN,
+    /** TASK-443: a minor movement at a stop sign. */
+    stopSign: atStopSign,
     request,
     resolve,
     release,

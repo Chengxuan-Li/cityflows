@@ -121,6 +121,7 @@ export const simParamsSchema = z
       minGapM: z.number(),
       desiredSpeedSd: z.number(),
     }),
+    driver: z.object({ stopLineBraking: z.boolean().default(true) }),
     mobil: z.object({
       politeness: z.number(),
       thresholdMps2: z.number(),
