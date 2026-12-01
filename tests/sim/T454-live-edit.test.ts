@@ -100,6 +100,36 @@ test('T454 a moved crossing is linked again', () => {
   expect(noseS - closedS).toBeLessThan(25);
 });
 
+test('T454 an edit keeps a crossing claimed and closed, and gives it to a train too near to brake', () => {
+  for (const linked of [true, false]) {
+    const { control, run, timeS } = lateTrain(linked);
+    const { trains } = control.trains!;
+    let tick = 0;
+    // The nose 20 m before the crossing: claimed by now, and past braking for.
+    const nose = () => run.body.atM + 135 / 2;
+    while (nose() < 978) control.step(timeS + tick++ * 0.1);
+    const before = control.snapshot();
+    expect(run.passHead).toBe(linked ? 1 : 0);
+    const city = cityWithStop(true);
+    city.version++;
+    const next = controlOf(city, trains.timeS, control);
+    expect(run.passHead).toBe(1);
+    if (linked) expect(next.snapshot()).toEqual(before);
+    let closed = 0;
+    for (const fromS = timeS + tick * 0.1; nose() - 135 < 1005;) {
+      next.step(fromS + closed * 0.1);
+      closed++;
+      expect(run.body.w).toBeGreaterThan(90);
+      const { crossings } = next.snapshot();
+      // Warned from the edit on where there was no crossing before.
+      if (linked || closed > 31) expect(crossings[0]).toBe(CROSSING_CLOSED);
+      else expect(crossings[0]).not.toBe(CROSSING_OPEN);
+    }
+    for (let i = 0; i < 15; i++) next.step(trains.timeS);
+    expect(next.snapshot().crossings[0]).toBe(CROSSING_OPEN);
+  }
+});
+
 test('T454 the engine carries the trains over an edit, and hashes them', () => {
   const load = (trains: 'timetable' | 'stateful') => {
     const editor = createEditor(cityWithStop(true));

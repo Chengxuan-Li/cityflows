@@ -4,6 +4,11 @@ import { compare, differs, startMover } from '../../bench/train-compare';
 import { runRailCity } from '../../bench/train-mover';
 import { compileRail } from '../../src/network/rail';
 import { railTimetable } from '../../src/network/trams';
+import { compile } from '../../src/network';
+import { DEFAULT_SIM_PARAMS } from '../../src/sim/params';
+import { crossingWarningS } from '../../src/sim/trains/crossings';
+import { createStatefulMover } from '../../src/sim/trains/stateful';
+import { createVehicleProfiles } from '../../src/sim/vehicle';
 import { limit } from '../timeouts';
 
 /** The bundled cities with rail, whether their timetable is one the stateful trains can keep, and,
@@ -48,3 +53,46 @@ describe.each(cities)('T454 %s', (id, equal, table, seen) => {
     },
   );
 });
+
+test.each(['freiburg', 'munich', 'sindelfingen', 'zurich-airport'])(
+  'T454 %s: on: every train finds its crossings closed and warned in full, and they open',
+  { timeout: limit(180_000) },
+  async (id) => {
+    const { city } = await openBundled(id);
+    const compiled = compile({ ...city, airport: undefined });
+    if (!compiled.ok) throw new Error('compile');
+    const rail = compiled.compiled.rail!;
+    const profiles = createVehicleProfiles(DEFAULT_SIM_PARAMS);
+    const warningsS = rail.facilities!.map((f) => crossingWarningS(compiled.compiled, f, profiles));
+    const startS = 7 * 3600;
+    const mover = createStatefulMover(rail, railTimetable(rail), warningsS, 0.1, startS);
+    const { trains } = mover;
+    const on = new Set<string>(),
+      openS = new Float64Array(warningsS.length),
+      none = new Uint8Array(warningsS.length);
+    let passes = 0;
+    for (let i = 0; i < 18_000; i++) {
+      mover.step(startS + i / 10, none);
+      for (const run of trains.active()) {
+        if (run.state !== 'running') continue;
+        const { halfM } = trains.layout.lines[run.route]!.motion;
+        trains.passes()[run.route]!.forEach((pass, k) => {
+          const key = `${run.id}/${k}`;
+          if (run.body.atM + halfM < pass.fromM || run.body.atM - halfM > pass.toM) return;
+          const heldS = trains.timeS - trains.protectedS(pass.facility);
+          expect(heldS).toBeGreaterThan(3);
+          if (on.has(key)) return;
+          on.add(key);
+          // Under way at 07:00, it may have entered before.
+          if (i < 600) return;
+          passes++;
+          expect(heldS).toBeGreaterThan(warningsS[pass.facility]! - 0.15);
+        });
+      }
+      for (let f = 0; f < openS.length; f++)
+        if (Number.isNaN(trains.protectedS(f))) openS[f] = openS[f]! + 0.1;
+    }
+    expect(passes).toBeGreaterThan(10);
+    openS.forEach((s) => expect(s).toBeGreaterThan(0.25 * 1800));
+  },
+);

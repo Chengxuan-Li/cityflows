@@ -2,9 +2,9 @@ import { expect, test } from 'vitest';
 import { operatingCrossing } from '../../src/fixtures/operating-crossings';
 import { railTimetable } from '../../src/network/trams';
 import { createRailCrossings } from '../../src/sim/rail-crossings';
-import { DEFAULT_SIM_PARAMS } from '../../src/sim/params';
 import { createVehicles, DRIVING } from '../../src/sim/vehicle';
 import { setup } from './fixtures';
+import { railParams, trains } from './movers';
 
 /**
  * TASK-228 (Freiburg's tram backlog): a run waiting at its origin waited for every delayed run of
@@ -49,7 +49,7 @@ function lateLeader(next: number) {
   const vehicles = createVehicles(1, compiled.lanes.length, compiled.movements.length);
   vehicles.state[0] = DRIVING;
   vehicles.insert(0, span.segment, (span.fromM + span.toM) / 2);
-  const control = createRailCrossings(compiled, vehicles, DEFAULT_SIM_PARAMS, 0, () => false)!;
+  const control = createRailCrossings(compiled, vehicles, railParams, 0, () => false)!;
   return { control, vehicles, span };
 }
 
@@ -79,5 +79,7 @@ test('T75 a run waits at its origin while a late run on its tracks stands (TASK-
 });
 
 test('T75 a run waits at its origin while a late run of its own line is in service (TASK-228)', () => {
-  expect(run(150, 0)).toBeGreaterThan(300);
+  // The stateful trains hold their blocks: the next run enters behind the late one.
+  if (trains === 'stateful') expect(run(150, 0)).toBeLessThan(251);
+  else expect(run(150, 0)).toBeGreaterThan(300);
 });

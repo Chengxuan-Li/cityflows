@@ -37,6 +37,7 @@ import {
 } from './signals';
 import { createRerouter, vehicleRouteRequest } from './reroute';
 import { createWalkers } from './walkers';
+import { longStanding } from '../network/trains';
 import { createRailCrossings } from './rail-crossings';
 import { createAircraftFleet, type AircraftFleet } from './aircraft';
 import { markRings, type DebugRequest, type DebugSnapshot, type WaitLink } from './debug-snapshot';
@@ -2307,6 +2308,8 @@ function createRun({
       if (fleet) metrics.aircraft = fleet.metrics();
       if (operations?.metrics) metrics.flights = operations.metrics();
       if (ground?.network) metrics.groundVehicles = ground.metrics();
+      const trains = railCrossings?.status();
+      if (trains) metrics.trainsStanding = longStanding(trains, time());
       if (buses) metrics.buses = buses.metrics();
       return metrics;
     },

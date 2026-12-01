@@ -3,9 +3,9 @@ import { buildCity } from '../../src/fixtures/build-city';
 import { operatingCrossing } from '../../src/fixtures/operating-crossings';
 import { railTimetable } from '../../src/network/trams';
 import { createRailCrossings, CROSSING_OPEN, CROSSING_WARNING } from '../../src/sim/rail-crossings';
-import { DEFAULT_SIM_PARAMS } from '../../src/sim/params';
 import { createVehicles, DRIVING } from '../../src/sim/vehicle';
 import { setup } from './fixtures';
+import { railParams } from './movers';
 
 /**
  * TASK-225 (Freiburg's Siegesdenkmal, crossings 9 and 17 of jg:13305): a tram route enters the map
@@ -63,7 +63,7 @@ function heldAtOrigin() {
   vehicles.state[0] = DRIVING;
   const span = facilities[farCrossing]!.spans!.find((s) => s.segment >= 0)!;
   vehicles.insert(0, span.segment, (span.fromM + span.toM) / 2);
-  const control = createRailCrossings(compiled, vehicles, DEFAULT_SIM_PARAMS, 0, () => false)!;
+  const control = createRailCrossings(compiled, vehicles, railParams, 0, () => false)!;
   return { control, vehicles, span, nearCrossing };
 }
 
