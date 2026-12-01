@@ -35,25 +35,26 @@ held stands at the head of its lane or movement, so the 180 s rule takes it, and
 
 ![The fork test](../findings/2026-11-30-starvation/fork-444.png)
 
-**Bundled mornings**, 0.15, seed 1, mode choice on, main (after TASK-443) and this. Single seeds: London City's and Boston's are noisy. No city
+**Bundled mornings**, 0.15, seed 1, mode choice on, main (after TASK-443), this on it, and this
+merged with main `1991769e` (other networks: TASK-431, 432). Single seeds: London City's and Boston's are noisy. No city
 has a gridlocked trip or a stalled head; every worst visit is under the owner's 1,800 s.
 
 | City | Completed | Mean delay (s) | Respawns | Worst visit (s) |
 | --- | --- | --- | --- | --- |
-| Munich | 2,580 / 2,573 | 89.3 / 98.2 | 1 / 2 | 235 / 302 |
-| Sindelfingen | 444 / 444 | 17.1 / 17.1 | 0 / 0 | 90 / 90 |
-| Philadelphia | 4,704 / 4,706 | 149.1 / 145.7 | 2 / 3 | 331 / 397 |
-| Lübeck | 2,507 / 2,503 | 125.6 / 127.8 | 0 / 1 | 179 / 179 |
-| York | 1,806 / 1,805 | 87.4 / 86.9 | 0 / 2 | 142 / 215 |
-| Freiburg | 1,528 / 1,528 | 60.3 / 60.7 | 0 / 0 | 143 / 143 |
-| London City | 1,933 / 1,938 | 371.6 / 116.5 | 90 / 3 | 939 / 250 |
-| Boston | 4,336 / 4,342 | 599.3 / 481.9 | 172 / 145 | 1,425 / 1,445 |
-| Zurich | 4,222 / 4,219 | 139.3 / 142.8 | 2 / 5 | 317 / 374 |
+| Munich | 2,580 / 2,573 / 2,573 | 89.3 / 98.2 / 98.2 | 1 / 2 / 2 | 235 / 302 / 302 |
+| Sindelfingen | 444 / 444 / 444 | 17.1 / 17.1 / 17.1 | 0 / 0 / 0 | 90 / 90 / 90 |
+| Philadelphia | 4,704 / 4,706 / 4,685 | 149.1 / 145.7 / 154.6 | 2 / 3 / 13 | 331 / 397 / 445 |
+| Lübeck | 2,507 / 2,503 / 2,503 | 125.6 / 127.8 / 127.7 | 0 / 1 / 1 | 179 / 179 / 179 |
+| York | 1,806 / 1,805 / 1,805 | 87.4 / 86.9 / 88.6 | 0 / 2 / 0 | 142 / 215 / 109 |
+| Freiburg | 1,528 / 1,528 / 1,528 | 60.3 / 60.7 / 60.8 | 0 / 0 / 0 | 143 / 143 / 144 |
+| London City | 1,933 / 1,938 / 1,938 | 371.6 / 116.5 / 118.3 | 90 / 3 / 5 | 939 / 250 / 268 |
+| Boston | 4,336 / 4,342 / 4,354 | 599.3 / 481.9 / 421.7 | 172 / 145 / 121 | 1,425 / 1,445 / 1,057 |
+| Zurich | 4,222 / 4,219 / 4,219 | 139.3 / 142.8 / 140.8 | 2 / 5 / 2 | 317 / 374 / 303 |
 
-Boston's jams hold the rule's longest stands: 24 over 60 s, the longest 135 s. Zurich: 2 over 60 s, 78 s.
+Stands over 60 s by this rule, merged: Boston 22 (longest 167 s), Zurich 3 (82 s), Philadelphia 3 (165 s), none elsewhere.
 
-**Overlaps left in other cities** (pairs, main / this: York 23 / 3, Lübeck 39 / 3, London City 46 / 1; Boston - / 14; Philadelphia, Zurich and
-Sindelfingen - / 0). None is the tail of this task as defined (short of its movement's end); none was changed.
+**Overlaps left in other cities** (pairs, main / this: York 23 / 3, Lübeck 39 / 3, London City 46 / 1, merged 1, 3 and 2; Boston - / 14, merged 7; Philadelphia, Zurich and
+Sindelfingen - / 0, merged 1, 0 and 0). None is the tail of this task as defined (short of its movement's end); none was changed.
 Causes read from lane lengths and positions, not traced step by step:
 
 - Lanes shorter than a car (York n:496, 0.6 m; Boston r:1989 and r:2629, 5 m; probably London City r:2311 and Lübeck r:578, not checked): a car on its way to the lane looks at that lane only
