@@ -437,22 +437,22 @@ assigned. "Owns" is the file surface the task may touch; two active tasks never 
 | [TASK-423](tasks/TASK-423.md) | sim | Stateful train prototype, not wired | see contract | 431 to 435 | see contract | merged 2026-11-30 (PR 16); 7 rail cities equal, Heathrow, Munich, Freiburg differ with reasons |
 | [TASK-424](tasks/TASK-424.md) | sim | Bus driving prototype, off by default | see contract | 431 to 435 | see contract | merged 2026-11-30 (PR 21) |
 | [TASK-436](tasks/TASK-436.md) | render | Paint of overlapping arms, strips, keep-clear boxes | see contract | 431 to 435 | see contract | merged 2026-11-30 (PR 23) |
-| [TASK-437](tasks/TASK-437.md) | network | Acute and lobed junctions | see contract | 431 to 435 | see contract | diagnosis merged 2026-11-30 (PR 20); signal band H parked on `task/437-junction-shapes`, two patches in the findings |
+| [TASK-437](tasks/TASK-437.md) | network | Acute and lobed junctions | see contract | 431 to 435 | see contract | diagnosis and signal band merged (PR 20, 47) |
 | [TASK-438](tasks/TASK-438.md) | bench | Audit in the city's own theme, lane extent measure | see contract | 431 to 435 | see contract | merged 2026-11-30 (PR 18) |
 | [TASK-439](tasks/TASK-439.md) | importers | Ways drawn on each other | see contract | 431 to 435 | see contract | diagnosis merged 2026-11-30 (PR 19); rule parked on `task/439-parallel-ways` |
 | [TASK-440](tasks/TASK-440.md) | network | One-lane roads of different width taper | see contract | 431 to 435 | see contract | merged 2026-11-30 (PR 27) |
 | [TASK-441](tasks/TASK-441.md) | bench | Day runner and full-day baseline | see contract | 431 to 435 | see contract | merged 2026-11-30 (PR 26) |
 | [TASK-420](tasks/TASK-420.md) | schema | Operations layer: the shared transit schema, written proposal | `docs/tasks/` | - | - | approved by the owner 2026-11-30 |
 | [TASK-425](tasks/TASK-425.md) | - | Generated cities: requirements, written proposal | `docs/tasks/` | - | - | approved by the owner 2026-11-30 |
-| [TASK-450](tasks/TASK-450.md) | transit | Transit schema, migration and compile checks (S3-0 code) | contract | 420 | contract | approved by the owner 2026-11-30 |
-| [TASK-451](tasks/TASK-451.md) | transit | Bus stops and bays imported (S3-1) | contract | 450 | contract | approved by the owner 2026-11-30 |
-| [TASK-452](tasks/TASK-452.md) | transit | Bus operation on real cities (S3-2) | contract | 450 | contract | approved by the owner 2026-11-30 |
-| [TASK-453](tasks/TASK-453.md) | transit | Bus lines generated and saved (S3-3) | contract | 451 | contract | approved by the owner 2026-11-30 |
-| [TASK-454](tasks/TASK-454.md) | transit | Stateful trains wired behind a switch (S3-4) | contract | 450 | contract | approved by the owner 2026-11-30, phases 1 to 4 first |
-| [TASK-455](tasks/TASK-455.md) | transit | Riders over buses and rail (S3-5) | contract | 452, 454 | contract | approved by the owner 2026-11-30 |
-| [TASK-456](tasks/TASK-456.md) | transit | Editing lines, timetables and depots (S3-6) | contract | 450 | contract | approved by the owner 2026-11-30 |
-| [TASK-457](tasks/TASK-457.md) | transit | Rail branching, splitting and joining (S3-7) | contract | 454, 455 | contract | approved by the owner 2026-11-30 |
-| [TASK-458](tasks/TASK-458.md) | transit | Day gates for transit on the ten cities (S3-8) | contract | 455 | contract | approved by the owner 2026-11-30 |
+| [TASK-450](tasks/TASK-450.md) | transit | Transit schema, migration and compile checks (S3-0 code) | contract | 420 | contract | merged 2026-11-30 (PR 32) |
+| [TASK-451](tasks/TASK-451.md) | transit | Bus stops and bays imported (S3-1) | contract | 450 | contract | phases 1 to 4 merged (PR 36, 49) |
+| [TASK-452](tasks/TASK-452.md) | transit | Bus operation on real cities (S3-2) | contract | 450 | contract | phases 1 to 5 merged (PR 37, 56, 58), service off |
+| [TASK-453](tasks/TASK-453.md) | transit | Bus lines generated and saved (S3-3) | contract | 451 | contract | phases 1 to 3 merged (PR 44, 49, 53) |
+| [TASK-454](tasks/TASK-454.md) | transit | Stateful trains wired behind a switch (S3-4) | contract | 450 | contract | phases 1 to 4 merged (PR 34, 39); phase 5 held (PR 55) |
+| [TASK-455](tasks/TASK-455.md) | transit | Riders over buses and rail (S3-5) | contract | 452, 454 | contract | phases 1 to 4 merged (PR 45, 59) |
+| [TASK-456](tasks/TASK-456.md) | transit | Editing lines, timetables and depots (S3-6) | contract | 450 | contract | phases 1 to 4 merged (PR 35, 48, 50) |
+| [TASK-457](tasks/TASK-457.md) | transit | Rail branching, splitting and joining (S3-7) | contract | 454, 455 | contract | phase 1 count merged (PR 51); phases 2 to 4 not started |
+| [TASK-458](tasks/TASK-458.md) | transit | Day gates for transit on the ten cities (S3-8) | contract | 455 | contract | phase 1 merged (PR 52), phases 2 and 3 running |
 | [TASK-210](tasks/TASK-210.md) | render | Roof shapes in 3D: round, dome and onion (the Schwabentor), other flat fallbacks | `src/render3d/roofs.ts` | 201, 206 | fallback counts, shape tests, close-ups, frame budget | done 2026-11-19 |
 | [TASK-211](tasks/TASK-211.md) | 9 | Full-demand step time 15% faster, state hashes identical (TASK-187 follow-up) | `src/sim/**` performance | 187, 202, 204 | phase tables, identical hashes, interleaved timings | done 2026-11-19 (23.1% faster, hashes identical) |
 | [TASK-060](tasks/TASK-060.md) | 5 | Tooling: workflow actions and audit advisories | `.github/workflows/ci.yml`, `package.json` devDependencies, lockfile, `eslint.config.js` | - | CI green without deprecation notes, audit clean | done (actions only; see review) |
@@ -6607,6 +6607,16 @@ each merge (44095d5, 60f2cdc, be205a5, 263ab29, da7179c); the city job took 29.6
   every fixed-wing track is unchanged; Heathrow, Boston and London City are identical. The one left crosses above the
   rule's 300 m. The hover has no time limit. TASK-404: its wake check is on main; its fix is parked (Heathrow days
   2,619 / 1,333 / 72 against 2,623 / 1,330 / 68, and a helicopter over a waiting B748, TASK-405, not in its code).
+
+- 2026-12-01 (lead): report on the 18-hour run (started 2026-11-30 about 20:25 EST, continued past 14:30). Merged on local gates, CI green at the last finished
+  run: PR 30 to 53 and 56 to 60 (442, 443, 444, 445, 446, 447, 448, 450 to 453, 452 phases 1 to 5, 454 phases 1 to 4, 455 phases 1 to 4, 456 phases 1 to 4, 457 phase 1,
+  458 phase 1, 460, 470, and the fork fix with the lost car parks, PR 38). `test:e2e:light` once on `9127650a`: 72 passed.
+  - **Nothing is switched on by default:** buses, stateful trains and C stay off. A and B (443) and the overlap fixes (444, 460) are on.
+  - **Held for the owner:** 454 phase 5 (PR 55: schema addition its contract does not describe), generated-city contracts 461 to 466 (PR 54, draft), 449 (two fork rules that
+    miss the audit tolerance, branch `task/449-fork-follow-ups`), the larger overlap candidates of 447 (A, B, C, F, G, H, I), terminal passengers per movement (453),
+    the Swiss, UK and US letting-out rules (452 phase 5, from memory), and local branches `task/470-walkers-all` and `task/470-exit-room`.
+  - **Known costs:** Boston's jam is longer with 460; London City is unfit for buses (rank, option C); walking to some stops has no way (455).
+  - Not done: 457 phases 2 to 4, 458 phases 2 to 5, generated cities.
 
 - 2026-11-30 (owner, about 20:00 EST): go on the 18-hour run (TASK-442 to 445, 450 to 456), all five defaults.
   - Driver candidates of TASK-433 and 434 as simulation settings, no interface switch: A (stop-sign braking) and B (signal line) default on, C (a
