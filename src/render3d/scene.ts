@@ -90,7 +90,7 @@ import { BusStops3D } from './bus-stops';
 import { busStopZoom, noBusStops, placeBusStops } from '../render/bus-stops';
 import { LevelCrossings3D } from './level-crossings';
 import { noLevelCrossings } from '../render/level-crossings';
-import { noFurniture, placeStationFurniture } from '../render/station-furniture';
+import { displaySource, noFurniture, placeStationFurniture } from '../render/station-furniture';
 import { noTramStops, placeTramStops } from '../render/tram-stops';
 import { trainTimetable } from '../network/trains';
 import { plannedTrains, railTimetable } from '../network/trams';
@@ -174,6 +174,8 @@ export class Scene3D {
   private levelCrossings: LevelCrossings3D | undefined;
   private crossingStates: Uint8Array | undefined;
   private trainTimeS = NaN;
+  /** TASK-454: as `Scene.setStatefulTrains`. */
+  statefulTrains = false;
   private selectedTrain: string | null = null;
   private railSelection: string | undefined;
   private source: CityGeometry | undefined;
@@ -1461,7 +1463,7 @@ export class Scene3D {
       const snapshot = this.vehicles.poses.snapshot;
       const poses = snapshot?.rail?.trains ?? plannedTrains(this.city.rail, timeS).poses();
       this.trains.update(poses, this.belowGround, this.selectedTrain);
-      this.stations?.update(timeS);
+      this.stations?.update(timeS, displaySource(snapshot?.rail, this.statefulTrains));
       this.canvas.dataset.trains = String(poses.length);
       this.canvas.dataset.trams = String(poses.filter((p) => p.kind === 'tram').length);
       this.trainTimeS = timeS;

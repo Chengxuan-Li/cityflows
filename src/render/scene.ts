@@ -43,7 +43,7 @@ import {
 import { noTramStops, placeTramStops } from './tram-stops';
 import { drawLevelCrossings } from './layers/level-crossings';
 import { noLevelCrossings } from './level-crossings';
-import { noFurniture, placeStationFurniture } from './station-furniture';
+import { displaySource, noFurniture, placeStationFurniture } from './station-furniture';
 import { trainTimetable, type TrainPose } from '../network/trains';
 import { plannedTrains } from '../network/trams';
 import { railGeometry, pickRail } from './rail-geometry';
@@ -332,6 +332,7 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
   let city: CompiledCity | undefined;
   let trainPoses: TrainPose[] = [];
   let trainTimeS = 0;
+  let statefulTrains = false;
   let trainsVisible = true;
   let stations: ReturnType<typeof drawStations> | undefined;
   let tramStops: ReturnType<typeof drawTramStops> | undefined;
@@ -377,6 +378,7 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
     const a = camera.screenToWorld({ x: 0, y: 0 }),
       b = camera.screenToWorld({ x: app.screen.width, y: app.screen.height });
     const view = { minX: a.x, minY: a.y, maxX: b.x, maxY: b.y };
+    stations.setSource(displaySource(vehicles.snapshot?.rail, statefulTrains));
     stations.update(camera.zoom, view, trainTimeS, layerVisibility.rail);
     tramStops?.update(camera.zoom, view, layerVisibility.rail);
     if (import.meta.env.MODE === 'test') {
@@ -1324,6 +1326,9 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
       if (!deferDetails) drawDetails();
     },
     drawDetails,
+    setStatefulTrains(stateful) {
+      statefulTrains = stateful;
+    },
     setTiles(enabled) {
       invalidate();
       tilesEnabled = enabled;

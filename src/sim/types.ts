@@ -1,3 +1,4 @@
+import type { TrainStatus } from '../network/trains';
 import type { CompiledCity } from '../network';
 import type { DebugRequest, DebugSnapshot } from './debug-snapshot';
 import type { Route } from '../routing';
@@ -199,6 +200,8 @@ export interface Metrics {
   stepsPerSecond: number;
   /** Committed displacements clamped at occupied conflict-zone starts. */
   zoneStops: number;
+  /** TASK-454: the stateful trains that have stood 1,800 s or more, outside the map included. */
+  trainsStanding?: TrainStatus[];
   /** TASK-077: respawns over all trips. */
   respawns: number;
   /** TASK-111: present when the scenario has test pedestrians. */

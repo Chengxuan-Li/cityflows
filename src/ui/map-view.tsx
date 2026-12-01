@@ -710,6 +710,7 @@ export function MapView() {
               ? mapPalettes.dark
               : mapPalettes.light,
           );
+          view.setStatefulTrains(preview.project.scenarios[0]!.simParams.trains === 'stateful');
           view.setCity(preview.compiled, preview.project.city, true);
           pointer.reset();
           fitCity(view, area(), preview);
@@ -771,6 +772,7 @@ export function MapView() {
           drawn?.compiled !== session.compiled ||
           drawn?.project.city.markingTheme !== session.project.city.markingTheme
         ) {
+          view.setStatefulTrains(session.project.scenarios[0]!.simParams.trains === 'stateful');
           view.setCity(session.compiled, session.project.city);
           // The preview's trees, furniture and walk network, now that its walk graph is compiled.
           view.drawDetails();
@@ -866,6 +868,7 @@ export function MapView() {
           (drawn3D?.compiled !== session.compiled ||
             drawn3D?.project.city.markingTheme !== session.project.city.markingTheme)
         ) {
+          three!.statefulTrains = session.project.scenarios[0]!.simParams.trains === 'stateful';
           three!.setCity(session.compiled, session.project.city, layers.terrain);
           if (!drawn3D) requestAnimationFrame(() => performance.mark('cityflows:first-frame-3d'));
           three!.setParkingOccupancy(parkingCounts);
