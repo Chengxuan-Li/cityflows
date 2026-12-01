@@ -1,9 +1,18 @@
-import type { AirportPatch, City, Patch } from '../schema';
+import {
+  isEmptyPlan,
+  type AirportPatch,
+  type City,
+  type OperationsPlan,
+  type Patch,
+  type TransitPatch,
+} from '../schema';
 import type { Airport } from '../schema/airport';
 
 const collections = ['nodes', 'roads', 'places', 'parking', 'junctionGroups'] as const;
 /** TASK-305: the airport's records an edit sets and removes one by one. */
 const airportRecords = ['nodes', 'edges', 'runways', 'holdingPositions', 'stands'] as const;
+/** TASK-456: the records of the operations plan. */
+const planRecords = ['stops', 'lines', 'vehicleTypes', 'depots'] as const;
 
 function applyRecords<T>(
   records: Record<string, T>,
@@ -30,6 +39,34 @@ function applyAirport(airport: Airport | undefined, patch: AirportPatch | undefi
   return next;
 }
 
+/** TASK-456: an element that comes back stands where it stood: the ids of a plan's records
+ * ascend, as they are allocated. */
+function inOrder<T>(records: Record<string, T>): Record<string, T> {
+  const number = ([id]: [string, T]) => Number(id.slice(id.indexOf(':') + 1));
+  return Object.fromEntries(Object.entries(records).sort((a, b) => number(a) - number(b)));
+}
+
+function applyTransit(plan: OperationsPlan | undefined, patch: TransitPatch): OperationsPlan {
+  const records = <T>(
+    before: Record<string, T> = {},
+    set: Record<string, T> | undefined,
+    remove: string[] | undefined,
+  ) => {
+    const next = applyRecords(before, set, remove);
+    return Object.keys(set ?? {}).every((id) => id in before) ? next : inOrder(next);
+  };
+  const { set, remove } = patch;
+  const disruptions = patch.disruptions === undefined ? plan?.disruptions : patch.disruptions;
+  return {
+    stops: records(plan?.stops, set.stops, remove.stops),
+    lines: records(plan?.lines, set.lines, remove.lines),
+    vehicleTypes: records(plan?.vehicleTypes, set.vehicleTypes, remove.vehicleTypes),
+    depots: records(plan?.depots, set.depots, remove.depots),
+    ...(disruptions ? { disruptions } : {}),
+    source: patch.source ?? plan?.source ?? 'authored',
+  };
+}
+
 export function applyPatch(city: City, patch: Patch): City {
   const theme =
     patch.markingTheme === undefined ? city.markingTheme : (patch.markingTheme ?? undefined);
@@ -53,8 +90,10 @@ export function applyPatch(city: City, patch: Patch): City {
         }
       : {}),
     ...(patch.airport ? { airport: applyAirport(city.airport, patch.airport) } : {}),
+    ...(patch.transit ? { transit: applyTransit(city.transit, patch.transit) } : {}),
     nextId: patch.nextId ?? city.nextId,
   };
+  if (patch.transit === null) delete next.transit;
   if (theme === undefined) delete next.markingTheme;
   return next;
 }
@@ -91,6 +130,28 @@ export function invertPatch(city: City, patch: Patch): Patch {
       back.runwayOperations = airport.runwayOperations ?? null;
     inverse.airport = back;
   }
+  if (patch.transit !== undefined) {
+    const { transit: plan } = city;
+    if (!plan) inverse.transit = null;
+    else if (!patch.transit) inverse.transit = wholePlan(plan);
+    else {
+      const back: TransitPatch = { set: {}, remove: {} };
+      for (const key of planRecords) {
+        const ids = [
+          ...Object.keys(patch.transit.set[key] ?? {}),
+          ...(patch.transit.remove[key] ?? []),
+        ];
+        for (const id of ids) {
+          const original = plan[key][id];
+          if (original) Object.assign((back.set[key] ??= {}), { [id]: original });
+          else (back.remove[key] ??= []).push(id);
+        }
+      }
+      if (patch.transit.disruptions !== undefined) back.disruptions = plan.disruptions ?? null;
+      if (patch.transit.source !== undefined) back.source = plan.source;
+      inverse.transit = back;
+    }
+  }
   if (patch.nextId !== undefined) inverse.nextId = city.nextId;
   return inverse;
 }
@@ -114,6 +175,34 @@ export function diffAirport(before: Airport | undefined, after: Airport | undefi
   return patch;
 }
 
+function wholePlan({ disruptions, source, ...set }: OperationsPlan): TransitPatch {
+  return { set, remove: {}, ...(disruptions ? { disruptions } : {}), source };
+}
+
+/** TASK-456: the edit that makes one plan of another. An empty plan is the same as none. */
+export function diffTransit(
+  before: OperationsPlan | undefined,
+  after: OperationsPlan | undefined,
+): TransitPatch | null | undefined {
+  if (before === after) return undefined;
+  if (!after || isEmptyPlan(after)) return before ? null : undefined;
+  if (!before) return wholePlan(after);
+  const patch: TransitPatch = { set: {}, remove: {} };
+  for (const key of planRecords) {
+    if (before[key] === after[key]) continue;
+    for (const id of Object.keys(before[key])) {
+      if (!after[key][id]) (patch.remove[key] ??= []).push(id);
+    }
+    for (const [id, entity] of Object.entries(after[key])) {
+      if (entity !== before[key][id]) Object.assign((patch.set[key] ??= {}), { [id]: entity });
+    }
+  }
+  if (before.disruptions !== after.disruptions) patch.disruptions = after.disruptions ?? null;
+  if (before.source !== after.source) patch.source = after.source;
+  const { set, remove, ...rest } = patch;
+  return [set, remove, rest].some((part) => Object.keys(part).length) ? patch : undefined;
+}
+
 export function diffCity(before: City, after: City): Patch {
   const patch: Patch = { set: {}, remove: {} };
   if (
@@ -134,6 +223,8 @@ export function diffCity(before: City, after: City): Patch {
   }
   const airport = diffAirport(before.airport, after.airport);
   if (airport) patch.airport = airport;
+  const transit = diffTransit(before.transit, after.transit);
+  if (transit !== undefined) patch.transit = transit;
   if (after.markingTheme !== before.markingTheme) patch.markingTheme = after.markingTheme ?? null;
   if (after.nextId !== before.nextId) patch.nextId = after.nextId;
   return patch;
