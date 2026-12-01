@@ -15,6 +15,7 @@ import {
   incident,
   second,
   start,
+  startMover,
   tableFaults,
   WINDOW_S,
   type Watch,
@@ -24,8 +25,10 @@ import {
 // over two hours without a delay, then a 120 s dwell and a track closed for 300 s, with and
 // without a running margin. With an output directory it draws two cities' time-distance diagrams.
 //   node --experimental-strip-types --import ./bench/register.ts bench/train-prototype.ts
-//     [OUTDIR] [--city name]
+//     [OUTDIR] [--city name] [--mover]
+// With `--mover`, the agreement alone, of the mover the engine runs (TASK-454).
 const args = process.argv.slice(2);
+const mover = args.includes('--mover');
 const only = args.includes('--city') ? args[args.indexOf('--city') + 1] : undefined;
 const out = args[0] && !args[0].startsWith('--') ? args[0] : undefined;
 const DRAWN = ['freiburg', 'philadelphia'];
@@ -53,7 +56,7 @@ console.log(
   '| City | Routes | Trains | Same | Largest difference of the same | Differ | of which | Worst | Differ, blocks only | Old table: overlapping pair-seconds per cycle |',
 );
 for (const { name, rail, table } of cities) {
-  const watch = start(rail, table);
+  const watch = mover ? startMover(rail, table) : start(rail, table);
   const all = compare(watch);
   const off = all.filter(differs),
     same = all.filter((c) => !differs(c));
@@ -96,6 +99,8 @@ for (const { name, rail, table } of cities) {
     );
   }
 }
+
+if (mover) process.exit();
 
 /** The second stop (or the only one) of the run first due after `AT_S` on the busiest route with
  * stops, else the busiest track. */

@@ -1,6 +1,7 @@
 import { createRandom } from '../../geo/random';
 import type { RailGraph } from '../../network/rail';
-import type { TrainTimetable } from '../../network/trains';
+import { trainRunId, type TrainTimetable } from '../../network/trains';
+import { pathPasses, WARN_S, type PathPass } from './crossings';
 import { trainLayout, type TrainLayout } from './layout';
 import { advance, routePosition, timeAtPath, type Body } from './motion';
 
@@ -13,7 +14,8 @@ export type TrainDisruption =
 
 export interface TrainOptions {
   fromS: number;
-  untilS: number;
+  /** No train is due after this; without it the timetable goes on. */
+  untilS?: number;
   /** The timetable's departures (its waits outside the map included) or the times it requested. */
   start?: 'departures' | 'requested';
   /** Share by which an on-time train runs slower than the timetable's fastest run. */
@@ -23,6 +25,9 @@ export interface TrainOptions {
   seed?: number;
   disruptions?: TrainDisruption[];
   layout?: TrainLayout;
+  /** Per facility of the rail graph, the warning before a train: crossings as blocks. Without it
+   * there are no road vehicles. */
+  warningsS?: readonly number[];
 }
 
 /** Why a train may not claim its next block or zone. */
@@ -37,9 +42,12 @@ export type HoldCause =
   | 'yield'
   /** Another train waits ahead of it at the same map edge. */
   | 'queue'
-  | 'closed';
+  | 'closed'
+  /** Road vehicles hold the crossing, or it has not warned them long enough. */
+  | 'crossing';
 export interface TrainHold {
   cause: HoldCause;
+  /** Of the layout, or the facility of a crossing. */
   resource: number;
   /** The run in the way, or -1, and how late it was then. */
   by: number;
@@ -65,6 +73,11 @@ export interface TrainRun {
   holdUntilS: number;
   /** First usage not claimed. */
   head: number;
+  /** First crossing pass its tail has not left (a later one may end before it), and the first one not claimed. */
+  passTail: number;
+  passHead: number;
+  /** Since when it has not moved; before it enters, since it was due. */
+  stoodS: number;
   /** When it first asked for `head` and was refused; Infinity while it is not waiting. */
   askedS: number;
   hold: TrainHold | null;
@@ -82,8 +95,14 @@ export interface TrainRun {
 
 /** A train outside the map gives way to one that has waited this long. */
 const PATIENCE_S = 120;
+/** Trains are planned this far ahead. */
+const PLAN_AHEAD_S = 600;
 /** A train this late runs at the timetable's fastest again. */
 const LATE_S = 2;
+/** A crossing stays closed this long after the tail has left it. */
+const CLEAR_S = 1;
+/** A crossing ahead of a train that has stood this long for another train opens again. */
+const GIVE_UP_S = 10;
 
 export function createTrains(rail: RailGraph, table: TrainTimetable, options: TrainOptions) {
   const layout = options.layout ?? trainLayout(rail, table);
@@ -91,42 +110,93 @@ export function createTrains(rail: RailGraph, table: TrainTimetable, options: Tr
   const margin = options.marginShare ?? 0;
   const random = createRandom(options.seed ?? 1);
   const disruptions = options.disruptions ?? [];
-  const facilities = rail.facilities ?? [];
+
+  // --- level crossings ---
+  let graph = rail;
+  let warningsS = options.warningsS;
+  let passes: PathPass[][] = [];
+  /** By line and usage: `Line.refuge`, and no crossing under a train standing there. */
+  let refuges: Uint8Array[] = [];
+  let maxLeadS = 0;
+  /** By facility: 1 while road vehicles hold it; since when it warns or is closed, NaN while it is
+   * open; when a tail last left it; 1 while a train claims it or is about to. */
+  let road = new Uint8Array(0),
+    protectedS = new Float64Array(0),
+    clearedS = new Float64Array(0),
+    wanted = new Uint8Array(0);
+  function linkCrossings() {
+    passes = table.routes.map((route, r) =>
+      warningsS ? pathPasses(graph, route, lines[r]!.motion, warningsS, TRAIN_DT_S) : [],
+    );
+    refuges = lines.map((line, r) =>
+      line.refuge.map((refuge, i) => {
+        const nose = line.standsM[i]!;
+        const over = passes[r]!.some((p) => nose > p.fromM && nose < p.toM + 2 * line.motion.halfM);
+        return over ? 0 : refuge;
+      }),
+    );
+    maxLeadS = Math.max(0, ...passes.flat().map((p) => p.leadS));
+    const count = warningsS?.length ?? 0;
+    road = new Uint8Array(count);
+    protectedS = new Float64Array(count).fill(NaN);
+    clearedS = new Float64Array(count).fill(-Infinity);
+    wanted = new Uint8Array(count);
+  }
+  linkCrossings();
 
   const runs: TrainRun[] = [];
-  table.departures.forEach((d, departure) => {
-    const at = options.start === 'requested' ? d.requestedS : d.timeS;
-    for (
-      let cycle = Math.ceil((options.fromS - at) / table.periodS);
-      at + cycle * table.periodS < options.untilS;
-      cycle++
-    )
-      runs.push({
-        id: `${table.routes[d.route]!.id}/${d.requestedS}/${cycle}`,
-        seq: 0,
-        departure,
-        cycle,
-        route: d.route,
-        dueS: at + cycle * table.periodS,
-        state: 'waiting',
-        body: { atM: lines[d.route]!.motion.startM, w: 0, piece: 0 },
-        stop: 0,
-        leaveS: NaN,
-        holdUntilS: -Infinity,
-        head: 0,
-        askedS: Infinity,
-        hold: null,
-        holds: [],
-        delayS: 0,
-        late: false,
-        enteredS: NaN,
-        exitedS: NaN,
-        calls: [],
-        load: null,
+  /** Usages claimed by a run and not yet left. */
+  const claimed: number[][] = [];
+  const untilS = options.untilS ?? Infinity;
+  let periods = 0;
+  /** A departure has one run in every period, so period by period the runs come in order. */
+  function plan(toS: number) {
+    while (
+      table.departures.length &&
+      options.fromS + periods * table.periodS < Math.min(toS, untilS)
+    ) {
+      const period: TrainRun[] = [];
+      table.departures.forEach((d, departure) => {
+        const at = options.start === 'requested' ? d.requestedS : d.timeS;
+        const cycle = Math.ceil((options.fromS - at) / table.periodS) + periods;
+        if (at + cycle * table.periodS < untilS)
+          period.push({
+            id: trainRunId(table, { departure, cycle }),
+            seq: 0,
+            departure,
+            cycle,
+            route: d.route,
+            dueS: at + cycle * table.periodS,
+            state: 'waiting',
+            body: { atM: lines[d.route]!.motion.startM, w: 0, piece: 0 },
+            stop: 0,
+            leaveS: NaN,
+            holdUntilS: -Infinity,
+            head: 0,
+            passTail: 0,
+            passHead: 0,
+            stoodS: at + cycle * table.periodS,
+            askedS: Infinity,
+            hold: null,
+            holds: [],
+            delayS: 0,
+            late: false,
+            enteredS: NaN,
+            exitedS: NaN,
+            calls: [],
+            load: null,
+          });
       });
-  });
-  runs.sort((a, b) => a.dueS - b.dueS || a.departure - b.departure || a.cycle - b.cycle);
-  runs.forEach((run, i) => (run.seq = i));
+      period.sort((a, b) => a.dueS - b.dueS || a.departure - b.departure || a.cycle - b.cycle);
+      for (const run of period) {
+        run.seq = runs.length;
+        runs.push(run);
+        claimed.push([]);
+      }
+      periods++;
+    }
+  }
+  plan(options.untilS ?? options.fromS + PLAN_AHEAD_S);
   /** Runs due and not done, in order. */
   let active: TrainRun[] = [];
   let nextRun = 0;
@@ -134,8 +204,6 @@ export function createTrains(rail: RailGraph, table: TrainTimetable, options: Tr
   let step = 0;
   const now = () => options.fromS + step * TRAIN_DT_S;
   const owner = new Int32Array(resources.length).fill(-1);
-  /** Usages claimed by a run and not yet left. */
-  const claimed = runs.map(() => [] as number[]);
 
   const lineOf = (run: TrainRun) => lines[run.route]!;
   const closed = (resource: number, timeS: number) =>
@@ -162,6 +230,7 @@ export function createTrains(rail: RailGraph, table: TrainTimetable, options: Tr
     const done = new Uint8Array(trains.length);
     const run = (i: number) => {
       const line = lineOf(trains[i]!),
+        refuge = refuges[trains[i]!.route]!,
         n = line.usages.length;
       let reach = heads[i]!;
       while (
@@ -170,7 +239,7 @@ export function createTrains(rail: RailGraph, table: TrainTimetable, options: Tr
       )
         reach++;
       let to = reach;
-      if (reach < n) while (to > heads[i]! && !line.refuge[to]) to--;
+      if (reach < n) while (to > heads[i]! && !refuge[to]) to--;
       if (to === heads[i] && to < n) return false;
       place(i, -1);
       heads[i] = to;
@@ -193,7 +262,7 @@ export function createTrains(rail: RailGraph, table: TrainTimetable, options: Tr
   function* stretch(run: TrainRun) {
     const line = lineOf(run);
     for (let i = run.head; i < line.usages.length; i++) {
-      if (i > run.head && line.refuge[i]) return;
+      if (i > run.head && refuges[run.route]![i]) return;
       yield line.usages[i]!.resource;
     }
   }
@@ -254,63 +323,100 @@ export function createTrains(rail: RailGraph, table: TrainTimetable, options: Tr
     const speed = Math.sqrt(run.body.w) + a * TRAIN_DT_S;
     return Math.min(nose + speed * TRAIN_DT_S + speed ** 2 / (2 * a), target + motion.halfM);
   }
+  /** What a train claims next, under `reach`: a usage, or a chain of crossings with every usage
+   * until its tail is clear of them. The heads then, or null. */
+  function nextClaim(run: TrainRun, reach: number, head: number, passHead: number) {
+    const { standsM } = lineOf(run);
+    const pass = passes[run.route]![passHead];
+    if (!pass || pass.standM > standsM[head]!)
+      return standsM[head]! < reach ? { head: head + 1, passHead } : null;
+    if (pass.standM >= reach) return null;
+    while (standsM[head]! < pass.clearM) head++;
+    return { head, passHead: pass.chainEnd + 1 };
+  }
+  /** Why a train may not claim a crossing: it must be closed, empty, and warned in full before
+   * the train could be on it. */
+  function crossingRefusal(run: TrainRun, pass: PathPass, timeS: number): Refusal | null {
+    const { facility } = pass;
+    const since = protectedS[facility]!;
+    const free =
+      !road[facility] &&
+      timeS >= since + WARN_S - 1e-6 &&
+      timeS + passInS(run, pass, timeS) >= since + warningsS![facility]! - 1e-6;
+    return free ? null : { cause: 'crossing', resource: facility, by: -1 };
+  }
+  /** Claims up to both heads, or nothing. */
+  function attempt(run: TrainRun, timeS: number, head: number, passHead: number): Refusal | null {
+    const from = run.head;
+    let why: Refusal | null = null;
+    while (!why && run.head < head) {
+      why = refusal(run, timeS);
+      if (!why) claim(run);
+    }
+    if (!why && head > from) {
+      const against = stuck(run);
+      if (against)
+        why = { cause: 'order', resource: lineOf(run).usages[from]!.resource, by: against.seq };
+    }
+    for (let k = run.passHead; !why && k < passHead; k++)
+      why = crossingRefusal(run, passes[run.route]![k]!, timeS);
+    if (why) while (run.head > from) unclaim(run, --run.head);
+    else run.passHead = passHead;
+    return why;
+  }
   function extend(run: TrainRun, timeS: number) {
-    const line = lineOf(run);
     const reach = reachM(run, timeS);
-    while (run.head < line.usages.length && line.standsM[run.head]! < reach) {
-      let why = refusal(run, timeS);
-      if (!why) {
-        const { resource } = line.usages[run.head]!;
-        claim(run);
-        const against = stuck(run);
-        if (against) {
-          unclaim(run, --run.head);
-          why = { cause: 'order', resource, by: against.seq };
-        }
-      }
+    for (;;) {
+      const to = nextClaim(run, reach, run.head, run.passHead);
+      const why = to && attempt(run, timeS, to.head, to.passHead);
       if (why) {
         refuse(run, timeS, why);
         return;
       }
       run.askedS = Infinity;
       release(run, timeS);
+      if (!to) return;
     }
-    run.askedS = Infinity;
-    release(run, timeS);
   }
+  /** Another train waiting to enter at the same place before it. */
+  const queuedAhead = (run: TrainRun) => {
+    const first = lineOf(run).usages[0]!.resource;
+    return active.find(
+      (r) => r.state === 'waiting' && r.seq < run.seq && lineOf(r).usages[0]!.resource === first,
+    );
+  };
   /** A train enters at line speed with its braking distance claimed, or waits outside. */
   function enter(run: TrainRun, timeS: number) {
     const line = lineOf(run),
       { motion } = line;
     const first = line.usages[0]!.resource;
-    const ahead = active.find(
-      (r) => r.state === 'waiting' && r.seq < run.seq && lineOf(r).usages[0]!.resource === first,
-    );
+    const ahead = queuedAhead(run);
     if (ahead) {
       refuse(run, timeS, { cause: 'queue', resource: first, by: ahead.seq });
       return;
     }
     run.body.w = motion.pieces[0]!.w;
     const reach = reachM(run, timeS);
-    let why: Refusal | null = null;
+    let why: Refusal | null;
     const elder = active.find((r) => {
-      if (r === run || r.hold?.cause === 'closed' || r.hold?.cause === 'queue') return false;
+      const cause = r.hold?.cause;
+      if (r === run || cause === 'closed' || cause === 'queue' || cause === 'crossing')
+        return false;
       if (r.askedS > timeS - PATIENCE_S || r.askedS > run.askedS) return false;
       if (r.askedS === run.askedS && r.seq > run.seq) return false;
       for (const resource of stretch(r)) if (routeUses[run.route]!.has(resource)) return true;
       return false;
     });
     if (elder) why = { cause: 'yield', resource: first, by: elder.seq };
-    while (!why && run.head < line.usages.length && line.standsM[run.head]! < reach) {
-      why = refusal(run, timeS);
-      if (!why) claim(run);
-    }
-    if (!why) {
-      const against = stuck(run);
-      if (against) why = { cause: 'order', resource: first, by: against.seq };
+    else {
+      let heads = { head: 0, passHead: 0 };
+      for (let to: typeof heads | null = heads; to;) {
+        heads = to;
+        to = nextClaim(run, reach, heads.head, heads.passHead);
+      }
+      why = attempt(run, timeS, heads.head, heads.passHead);
     }
     if (why) {
-      while (run.head > 0) unclaim(run, --run.head);
       run.body.w = 0;
       refuse(run, timeS, why);
       return;
@@ -341,7 +447,10 @@ export function createTrains(rail: RailGraph, table: TrainTimetable, options: Tr
   function move(run: TrainRun, timeS: number) {
     const line = lineOf(run),
       { motion, standsM } = line;
-    const limitM = standsM[run.head]! - motion.halfM;
+    const linePass = passes[run.route]!;
+    const limitM =
+      Math.min(standsM[run.head]!, linePass[run.passHead]?.standM ?? Infinity) - motion.halfM;
+    const fromM = run.body.atM;
     const endS = timeS + TRAIN_DT_S;
     let at = Math.max(timeS, run.enteredS);
     while (at < endS - 1e-9) {
@@ -379,9 +488,70 @@ export function createTrains(rail: RailGraph, table: TrainTimetable, options: Tr
     else if (run.delayS <= 0) run.late = false;
     // Blocks and zones its tail has left.
     const rear = run.body.atM - motion.halfM;
+    if (run.body.atM > fromM) run.stoodS = endS;
+    for (let k = run.passTail; k < run.passHead; k++) {
+      const { facility, toM } = linePass[k]!;
+      if (rear > toM && rear - toM <= run.body.atM - fromM) clearedS[facility] = endS;
+    }
+    while (run.passTail < run.passHead && rear > linePass[run.passTail]!.toM) run.passTail++;
     for (const usage of [...claimed[run.seq]!])
       if (run.state === 'done' || line.usages[usage]!.toM <= rear) unclaim(run, usage);
   }
+
+  /** When a train could be on a crossing at its fastest, 0 while it is. */
+  function passInS(run: TrainRun, { fromM }: PathPass, timeS: number) {
+    const { motion } = lineOf(run);
+    if (run.body.atM + motion.halfM >= fromM && run.state === 'running') return 0;
+    const stop = Number.isNaN(run.leaveS) ? undefined : motion.stops[run.stop]!;
+    const wait =
+      run.state === 'waiting'
+        ? Math.max(0, run.dueS - timeS)
+        : stop
+          ? Math.max(0, Math.max(run.leaveS, run.holdUntilS) - timeS) - stop.dwellS
+          : 0;
+    return wait + timeAtPath(motion, fromM - motion.halfM) - timeAtPath(motion, run.body.atM);
+  }
+  /** Whether a train needs a crossing it has not claimed closed. One that stands for another train
+   * or a crossing short of it does not; nor, where cars keep it waiting before several crossings it
+   * claims together, for the empty ones: those cars may be waiting behind others there. */
+  function approaches(run: TrainRun, k: number, timeS: number) {
+    const list = passes[run.route]!;
+    if (run.hold && run.body.w === 0) {
+      const longS = timeS - Math.max(run.askedS, run.stoodS) > GIVE_UP_S;
+      if (run.hold.cause !== 'crossing') {
+        if (longS) return false;
+      } else {
+        const first = list[run.passHead]!;
+        if (k > first.chainEnd) return false;
+        if (longS && !road[list[k]!.facility])
+          for (let j = run.passHead; j <= first.chainEnd; j++)
+            if (road[list[j]!.facility]) return false;
+      }
+    }
+    return passInS(run, list[k]!, timeS) <= list[k]!.leadS;
+  }
+  /** The crossings that trains claim or are about to: they warn, then close. */
+  function protect(timeS: number) {
+    wanted.fill(0);
+    const want = (run: TrainRun) => {
+      const list = passes[run.route]!;
+      const rear = run.body.atM - lineOf(run).motion.halfM;
+      for (let k = run.passTail; k < list.length; k++)
+        if (k < run.passHead ? rear <= list[k]!.toM : approaches(run, k, timeS))
+          wanted[list[k]!.facility] = 1;
+    };
+    for (const run of active) want(run);
+    for (let i = nextRun; i < runs.length && runs[i]!.dueS < timeS + maxLeadS; i++)
+      if (passes[runs[i]!.route]!.length && !queuedAhead(runs[i]!)) want(runs[i]!);
+    for (let f = 0; f < wanted.length; f++) {
+      if (wanted[f]) {
+        if (Number.isNaN(protectedS[f]!)) protectedS[f] = timeS;
+      } else if (timeS > clearedS[f]! + CLEAR_S) protectedS[f] = NaN;
+    }
+  }
+  // The first trains have given their warning.
+  protect(options.fromS);
+  for (let f = 0; f < wanted.length; f++) if (wanted[f]) protectedS[f] = -Infinity;
 
   return {
     runs,
@@ -394,6 +564,7 @@ export function createTrains(rail: RailGraph, table: TrainTimetable, options: Tr
     active: () => active,
     step() {
       const timeS = now();
+      plan(timeS + PLAN_AHEAD_S);
       while (nextRun < runs.length && runs[nextRun]!.dueS < timeS + TRAIN_DT_S)
         active.push(runs[nextRun++]!);
       // First to ask, then the lowest run number.
@@ -405,6 +576,7 @@ export function createTrains(rail: RailGraph, table: TrainTimetable, options: Tr
       for (const run of active) if (run.state === 'running') move(run, timeS);
       if (active.some((r) => r.state === 'done')) active = active.filter((r) => r.state !== 'done');
       step++;
+      if (maxLeadS) protect(now());
     },
     runTo(timeS: number) {
       while (now() < timeS - 1e-9) this.step();
@@ -415,48 +587,59 @@ export function createTrains(rail: RailGraph, table: TrainTimetable, options: Tr
     holdUntil(seq: number, untilS: number) {
       runs[seq]!.holdUntilS = untilS;
     },
-    /** Whether a crossing is closed to road traffic: a train is on its rail spans, or may be
-     * within `warningS` at its fastest. A train refused a block short of the crossing, or at the
-     * map's edge, cannot reach it and does not close it. */
-    crossingClosed(facility: number, warningS: number) {
-      const timeS = now();
-      const near = [...active];
-      for (let i = nextRun; i < runs.length && runs[i]!.dueS < timeS + warningS; i++)
-        near.push(runs[i]!);
-      for (const run of near) {
-        const line = lineOf(run),
-          { motion } = line;
-        const nose = run.body.atM + motion.halfM;
-        const standM = run.hold ? line.standsM[run.head]! : Infinity;
-        for (const span of facilities[facility]!.railSpans ?? [])
-          for (const s of table.routes[run.route]!.sections) {
-            if (s.track !== span.track) continue;
-            const lengthM = rail.tracks[span.track]!.lengthM;
-            const from = s.startM + (s.forward ? span.fromM : lengthM - span.toM);
-            const to = s.startM + (s.forward ? span.toM : lengthM - span.fromM);
-            const passes =
-              motion.turnM === Infinity
-                ? [[from, to] as const]
-                : [[from, to] as const, [2 * motion.turnM - to, 2 * motion.turnM - from] as const];
-            for (const [a, b] of passes) {
-              if (nose - 2 * motion.halfM > b) continue;
-              if (nose >= a) return true;
-              if (standM <= a) continue;
-              const wait =
-                run.state === 'waiting'
-                  ? Math.max(0, run.dueS - timeS)
-                  : Number.isNaN(run.leaveS)
-                    ? 0
-                    : Math.max(0, run.leaveS - timeS);
-              const leg =
-                timeAtPath(motion, a - motion.halfM) -
-                timeAtPath(motion, run.body.atM) -
-                (Number.isNaN(run.leaveS) ? 0 : motion.stops[run.stop]!.dwellS);
-              if (wait + leg <= warningS) return true;
-            }
-          }
+    /** Per facility, 1 where road vehicles hold it, until the next call. */
+    occupy(occupied: Uint8Array) {
+      road.set(occupied);
+    },
+    /** By line, its trains' passes over the crossings. */
+    passes: (): readonly PathPass[][] => passes,
+    /** Since when a crossing warns or is closed to road vehicles, NaN while it is open. */
+    protectedS: (facility: number) => protectedS[facility]!,
+    /** After a live edit: the crossings of the same tracks. */
+    relink(nextGraph: RailGraph, nextWarningsS: readonly number[]) {
+      const key = (nodes: string[]) => [...nodes].sort().join();
+      const before = new Map(
+        (graph.facilities ?? []).map((f, i) => [
+          key(f.nodes),
+          { index: i, since: protectedS[i]!, cleared: clearedS[i]! },
+        ]),
+      );
+      const oldPasses = passes;
+      graph = nextGraph;
+      warningsS = nextWarningsS;
+      linkCrossings();
+      /** By facility, its index before the edit. */
+      const was = (graph.facilities ?? []).map((f, i) => {
+        const old = before.get(key(f.nodes));
+        if (!old) return -1;
+        protectedS[i] = old.since;
+        clearedS[i] = old.cleared;
+        return old.index;
+      });
+      for (const run of active) {
+        const { motion } = lineOf(run);
+        const list = passes[run.route]!,
+          claimed = oldPasses[run.route]!.slice(run.passTail, run.passHead);
+        const nose = run.body.atM + motion.halfM,
+          standsAt = nose + run.body.w / (2 * motion.accelerationMps2);
+        run.passTail = run.passHead = 0;
+        while (run.passTail < list.length && nose - 2 * motion.halfM > list[run.passTail]!.toM)
+          run.passTail++;
+        run.passHead = run.passTail;
+        // Claimed before, or too near to brake for.
+        if (run.state === 'running')
+          list.forEach((pass, k) => {
+            const same = claimed.some(
+              (p) => p.facility === was[pass.facility] && Math.abs(p.fromM - pass.fromM) < 0.01,
+            );
+            if (k >= run.passTail && (same || standsAt > pass.fromM)) run.passHead = k + 1;
+          });
+        if (run.hold?.cause !== 'crossing') continue;
+        const pass = list[run.passHead];
+        if (!pass) release(run, now());
+        else run.hold.resource = pass.facility;
       }
-      return false;
+      protect(now());
     },
     /** FNV-1a over every train's state to 0.1 mm and 0.1 mm/s. */
     hash() {
@@ -473,7 +656,9 @@ export function createTrains(rail: RailGraph, table: TrainTimetable, options: Tr
         word(run.stop);
         if (!Number.isNaN(run.leaveS)) word(Math.round(run.leaveS * 1e3));
         if (!Number.isNaN(run.exitedS)) word(Math.round(run.exitedS * 1e3));
+        if (run.passHead) word(run.passHead);
       }
+      for (const since of protectedS) if (since > -Infinity) word(Math.round(since * 1e3));
       return h >>> 0;
     },
   };

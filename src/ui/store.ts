@@ -9,7 +9,8 @@ import { demandSummary, generatePopulation, scheduleTrips, type DemandSummary } 
 import { createEditor, type CommitResult, type Editor } from '../editor';
 import { createEngineClient, type EngineClient } from '../host/client';
 import type { HostEvent } from '../host/protocol';
-import { compile, type CompiledCity, type Diagnostic } from '../network';
+import type { CompiledCity, Diagnostic } from '../network';
+import { compileOpened } from '../project/fit-connectors';
 import { openProject } from '../project/open';
 import { saveProject } from '../project/save';
 import type { Project } from '../project/types';
@@ -365,7 +366,7 @@ export const useAppStore = create<AppState>((set, get) => {
 
   let previewDrawn: (() => void) | undefined;
 
-  async function loadSession(project: Project) {
+  async function loadSession(opened: Project) {
     // The engine's worker loads its code while the city compiles (TASK-198).
     const engine = createEngineClient(
       new Worker(new URL('../host/worker.ts', import.meta.url), { type: 'module' }),
@@ -374,10 +375,11 @@ export const useAppStore = create<AppState>((set, get) => {
       // The editor exposes the compiled city but does not retain the initial diagnostics. The
       // pedestrian graph compiles once the city is on screen (TASK-198).
       let compileWalk = () => {};
-      const validation = compile(project.city, (finish) => (compileWalk = finish));
+      const { city, validation } = compileOpened(opened.city, (finish) => (compileWalk = finish));
       if (!validation.ok) {
         throw new Error(validation.diagnostics.map(({ message }) => message).join('\n'));
       }
+      const project: Project = { ...opened, city };
       const editor = createEditor(project.city, validation);
       const scenario = project.scenarios[0]!;
       const population = project.population ?? generatePopulation(editor.city, scenario.demand);
@@ -486,6 +488,7 @@ export const useAppStore = create<AppState>((set, get) => {
           selection?.kind === 'hold' ||
           selection?.kind === 'flight-board' ||
           selection?.kind === 'platform' ||
+          selection?.kind === 'busStop' ||
           (selection?.kind === 'place' &&
             Boolean(
               get().session?.project.city.places[
@@ -540,18 +543,14 @@ export const useAppStore = create<AppState>((set, get) => {
       comparisonWorker = worker;
       set({ comparison: null, comparisonProgress: { run: 'Baseline', fraction: 0 }, error: null });
       try {
-        const original = compile(baseline.city);
+        // TASK-431: a saved baseline's connectors are fitted to their lanes as an opened city's are.
+        const { city: baselineCity, validation: original } = compileOpened(baseline.city);
         if (!original.ok)
           throw new Error(original.diagnostics.map(({ message }) => message).join('\n'));
         const population = structuredClone(
-          baseline.population ?? generatePopulation(baseline.city, baseline.scenario.demand),
+          baseline.population ?? generatePopulation(baselineCity, baseline.scenario.demand),
         );
-        const trips = scheduleTrips(
-          baseline.city,
-          population,
-          baseline.scenario,
-          original.compiled,
-        );
+        const trips = scheduleTrips(baselineCity, population, baseline.scenario, original.compiled);
         for (const trip of trips) {
           if (
             !session.editor.city.places[trip.originPlaceId] ||

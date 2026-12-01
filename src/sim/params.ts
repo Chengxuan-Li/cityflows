@@ -16,6 +16,7 @@ export const DEFAULT_SIM_PARAMS: SimParams = {
     bus: { lengthM: 12, widthM: 2.55, maxSpeedMps: 80 / 3.6, accelFactor: 0.6, decelFactor: 0.8 },
   },
   idm: { aMps2: 1.5, bMps2: 2, headwayS: 1.2, minGapM: 2, desiredSpeedSd: 0.08 },
+  driver: { stopLineBraking: true, signalLineBraking: true, waitingHeadKeepsClaim: false },
   mobil: { politeness: 0.3, thresholdMps2: 0.2, safeDecelMps2: 3 },
   laneChangeDistanceM: 30,
   laneChangeDurationS: 2,
@@ -36,4 +37,5 @@ export const DEFAULT_SIM_PARAMS: SimParams = {
   walkStepsFactor: 0.6,
   walkClearanceS: 2,
   crossingClearM: 1,
+  trains: 'timetable',
 };

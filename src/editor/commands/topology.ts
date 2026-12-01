@@ -1,11 +1,11 @@
 import { cumulativeLengths, distance, pointAtDistance, polylineLength } from '../../geo/polyline';
 import type { Vec2 } from '../../geo/vec2';
-import { compile } from '../../network';
 import { allocateId, type City, type Command, type Node, type Road } from '../../schema';
 import { applyPatch } from '../patch';
 import { mapConnectors, requireEntity, type CommandPatch } from './types';
 import { withCrossings } from './road';
 import { mapStrips, resizeStrips } from './parking';
+import { carryPlan, compileWays } from './transit';
 
 type TopologyCommand = Extract<
   Command,
@@ -174,7 +174,8 @@ function replaceReferences(node: Node, before: string, after: string): Node {
 }
 
 // Connector distances belong to trimmed, offset lanes, not the canonical centerline.
-// Keep their world positions, projecting to the edited lane (or the nearest split half).
+// Keep their world positions, projecting to the edited lane (or the nearest split half). The
+// operations plan follows (TASK-456).
 export function relocateConnectors(
   city: City,
   patch: CommandPatch,
@@ -182,11 +183,11 @@ export function relocateConnectors(
 ): CommandPatch {
   // TASK-389: only lane lines and connector positions are read, which compile lays out before the
   // rail, airside and walk graphs: those are left out (two full compiles took 2.8 s in Freiburg).
-  const lanesOnly = (c: City) => compile({ ...c, rail: undefined, airport: undefined }, () => {});
-  const before = lanesOnly(city);
+  const before = compileWays(city);
   const draft = applyPatch(city, patch);
-  const after = lanesOnly({
+  const after = compileWays({
     ...draft,
+    transit: undefined,
     places: Object.fromEntries(
       Object.entries(draft.places).map(([id, place]) => [id, { ...place, connectors: [] }]),
     ),
@@ -223,7 +224,7 @@ export function relocateConnectors(
       });
     return { ...connector, roadId: target.roadId, positionM: target.atM };
   });
-  return patch;
+  return carryPlan(city, patch, before.compiled, after.compiled, replacements);
 }
 
 function splitRoad(city: City, road: Road, atM: number): CommandPatch {

@@ -2,6 +2,7 @@ import type { GeoReference } from '../geo/projection';
 import type { Vec2 } from '../geo/vec2';
 import type { Airport } from './airport';
 import type { RailNetwork } from './rail';
+import type { OperationsPlan } from './transit';
 
 export type NodeId = string; // "n:12"
 export type RoadId = string; // "r:12"
@@ -324,6 +325,8 @@ export interface City {
   rail?: RailNetwork;
   /** TASK-295: the airside of an imported or generated airport. */
   airport?: Airport;
+  /** TASK-450: bus, tram and train service. Absent = none, and an empty plan is the same. */
+  transit?: OperationsPlan;
   schemaVersion: 3;
   version: number; // bumps on every committed edit; caches key on it
   name: string;

@@ -23,7 +23,13 @@ export function allocateId(
     | 'st'
     | 'gt'
     | 'tm'
-    | 'hl',
+    | 'hl'
+    // TASK-450: the operations plan (`ts` is a tram stop)
+    | 'sp'
+    | 'ln'
+    | 'pt'
+    | 'vt'
+    | 'dp',
 ): string {
   return `${prefix}:${city.nextId++}`;
 }

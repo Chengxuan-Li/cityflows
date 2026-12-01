@@ -3,7 +3,7 @@ import type { City } from '../schema';
 import type { Camera } from './camera';
 import type { EditOverlay } from './layers/edit-overlay';
 import type { Vec2 } from '../geo/vec2';
-import type { TrainPose } from '../network/trains';
+import type { TrainPose, TrainStatus } from '../network/trains';
 import type { AircraftVisualPose } from '../sim/aircraft-motion';
 import type { GroundVehiclePose } from '../sim/ground-vehicles';
 
@@ -28,7 +28,13 @@ export interface VehicleSnapshot {
   vclass: Uint8Array; // schema vehicleClasses index: car, van, truck, bus
   fade: Float32Array; // sprite alpha: 1, falling to 0 before a gridlock respawn (TASK-077)
   walkers?: WalkerSnapshot;
-  rail?: { crossings: Uint8Array; railReady: Uint8Array; trains: TrainPose[] };
+  rail?: {
+    crossings: Uint8Array;
+    railReady: Uint8Array;
+    trains: TrainPose[];
+    /** TASK-454: the trains' own states; absent on the timetable. */
+    runs?: TrainStatus[];
+  };
   signals?: SignalStates;
   aircraft?: AircraftPose[];
   airfield?: AirfieldState;
@@ -107,6 +113,8 @@ export type Pick =
   | { kind: 'flight-board' }
   | { kind: 'track'; track: number }
   | { kind: 'platform'; platform: number }
+  // TASK-451: a bus stop, by its index in the compiled operations plan.
+  | { kind: 'busStop'; stop: number }
   | { kind: 'vehicle'; id: number }
   | { kind: 'walker'; id: number }
   | { kind: 'parked'; space: number }
@@ -123,6 +131,7 @@ export interface RouteOverlay {
 
 export interface LayerVisibility {
   rail: boolean;
+  busStops: boolean;
   labels: boolean;
   overheadLines: boolean;
   buildingDetails: boolean;
@@ -156,6 +165,7 @@ export interface LayerVisibility {
 
 export const defaultLayers: LayerVisibility = {
   rail: true,
+  busStops: true,
   labels: true,
   overheadLines: true,
   buildingDetails: true,
@@ -198,6 +208,9 @@ export interface Scene {
    *  while its walk graph compiles. */
   setCity(compiled: CompiledCity, source?: CityGeometry, deferDetails?: boolean): void;
   drawDetails(): void;
+  /** TASK-454: whether a run's trains have states of their own, so that displays shown without
+   * one say that they show the plan. Before `setCity`. */
+  setStatefulTrains(stateful: boolean): void;
   setTiles(enabled: boolean): void;
   setSnapshot(snapshot: VehicleSnapshot, playbackSpeed?: number): void;
   setParkedCars(snapshot: ParkedCarsSnapshot | null): void;
@@ -221,6 +234,7 @@ export interface Scene {
 
 export type CityGeometry = {
   rail?: City['rail'];
+  transit?: City['transit'];
   airport?: City['airport'];
   parking?: City['parking'];
   markingTheme?: City['markingTheme'];

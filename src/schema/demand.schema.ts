@@ -121,6 +121,11 @@ export const simParamsSchema = z
       minGapM: z.number(),
       desiredSpeedSd: z.number(),
     }),
+    driver: z.object({
+      stopLineBraking: z.boolean().default(true),
+      signalLineBraking: z.boolean().default(true),
+      waitingHeadKeepsClaim: z.boolean().default(false),
+    }),
     mobil: z.object({
       politeness: z.number(),
       thresholdMps2: z.number(),
@@ -155,6 +160,7 @@ export const simParamsSchema = z
     walkStepsFactor: z.number().positive().max(1),
     walkClearanceS: z.number().nonnegative(),
     crossingClearM: z.number().nonnegative(),
+    trains: z.enum(['timetable', 'stateful']),
   })
   .partial() satisfies z.ZodType<Partial<SimParams>>;
 
