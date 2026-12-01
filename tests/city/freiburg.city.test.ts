@@ -266,7 +266,8 @@ test('Freiburg passes its own gate at the showcase demand', () => {
     // TASK-372: the country field, with the same crossing rule.
     // TASK-385: rebuilt with tagged road widths and placement, with a centred B 31 ramp join.
     // TASK-387: preserve lane indices into a straight inner link carrying several exit directions.
-    '8425ae84a767a6aa8fa09e65f4b5da1fbc7cdd244255115ed1d9d82a76fd2e00',
+    // TASK-431: rebuilt; pk:2719's entry moves from r:1939 to r:1764 (its fork's lane is laid out shorter).
+    '8cae8352b22aed554169ea6b13a05d6d847812ff19a63b45e744e21a30ee2571',
   );
   // TASK-204 re-pinned (group chains follow the route's planned movements; changes off the
   // planned lane prepare for a later turn).
@@ -327,7 +328,8 @@ test('Freiburg passes its own gate at the showcase demand', () => {
   // TASK-386: trunk crossings and straight bands (1,529 to 1,530 completed, 60.6 to 59.2 s).
   // TASK-397: the mini-roundabout n:347's movements go round its island (1,530 to 1,528
   // completed, 59.2 to 60.3 s).
-  expect(morning.stateHash).toBe(984432786);
+  // TASK-431: four roads' forks and pk:2719's entry (1,528 to 1,527 completed, 60.3 to 60.4 s).
+  expect(morning.stateHash).toBe(1962837378);
   expect(morning.failedByReason.gridlocked).toBe(0);
   expect(morning.stalledHeads).toBe(0);
   expect(morning.failedByReason.no_route).toBe(0);
