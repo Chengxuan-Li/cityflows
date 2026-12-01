@@ -26,6 +26,8 @@ function travelTime(distance: number, speed: number, cap: number, acceleration: 
 /** TASK-444: kept on each side of a body that another would pass through. */
 const TAIL_MARGIN_M = 0.1;
 
+const busClass = vehicleClasses.indexOf('bus');
+
 /** `waitsFor`: no movement, or the exit lane. */
 const NOTHING = -1;
 const EXIT = -2;
@@ -264,12 +266,18 @@ export function createIntersections(
         while (lane.lengthM < profile(id).lengthM + params.idm.minGapM) {
           const step = plan.step + movements.length;
           if (step === plan.route.roads.length - 1) break;
-          const next = lane.out.find(
+          const onward = lane.out.filter(
             (m) =>
               continuations[m] &&
               compiled.lanes[compiled.movements[m]!.toLane]!.road === plan.route.roads[step + 1] &&
               allowedLanes[vehicles.vclass[id]!]![compiled.movements[m]!.toLane],
           );
+          // TASK-470: into the lane the route planned, or one it can go on from; a body longer than
+          // that road cannot change lanes on it.
+          const next =
+            onward.find((m) => m === planned[step]) ??
+            onward.find((m) => usableExit([...movements, m])) ??
+            onward[0];
           if (next === undefined) break;
           movements.push(next);
           lane = compiled.lanes[compiled.movements[next]!.toLane]!;
@@ -624,10 +632,28 @@ export function createIntersections(
     return null;
   }
 
+  // TASK-470: the exit lanes of the node `resolve` is at whose room a standing bus further ahead in
+  // the node's order waits for, and its length. Not at groups, whose exit is a chain's. Only a bus,
+  // which nothing takes off the road; a truck that waits so is respawned.
+  const awaited: { lane: number; lengthM: number }[] = [];
+  function waitsForRoom(id: number, movement: CMovement) {
+    if (vehicles.vclass[id] === busClass && compiled.nodes[movement.node]!.group === undefined)
+      awaited.push({ lane: movement.toLane, lengthM: profile(id).lengthM });
+  }
+  /** Room comes a car's length at a time: a shorter body does not take what a longer one ahead of it
+   * in the order waits for. */
+  const roomTaken = (id: number, movement: CMovement) =>
+    awaited.some((a) => a.lane === movement.toLane && a.lengthM > profile(id).lengthM);
+
   function canGrant(id: number, movement: CMovement) {
     if (!signalAllows(id, movement)) return refuse(id, movement, 'signal');
-    const blocked = blockedExit(id, movement) ?? (obstructsRailExit(id, movement) ? 'box' : null);
-    if (blocked) return refuse(id, movement, blocked);
+    const full = blockedExit(id, movement);
+    const blocked = full ?? (obstructsRailExit(id, movement) ? 'box' : null);
+    if (blocked) {
+      if (full && vehicles.stopped[id]! > 0) waitsForRoom(id, movement);
+      return refuse(id, movement, blocked);
+    }
+    if (roomTaken(id, movement)) return refuse(id, movement, 'exit-full');
     const control = compiled.nodes[movement.node]!.control;
     for (let i = 0; i < movement.conflicts.length; i++) {
       const idx = movement.conflicts[i]!;
@@ -959,6 +985,7 @@ export function createIntersections(
     for (const node of activeNodes) {
       const queue = candidates[node]!;
       queue.sort(compare);
+      awaited.length = 0;
       for (let start = 0; start < queue.length;) {
         const rank = priority(queue[start]!);
         let end = start + 1;

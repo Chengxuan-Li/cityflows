@@ -9,7 +9,7 @@ import {
   type CrossingControl,
 } from '../network';
 import { createWalkRouter, type WalkLeg, type WalkRoute } from '../routing/walk';
-import type { PlaceId, Scenario, SimParams } from '../schema';
+import { vehicleClasses, type PlaceId, type Scenario, type SimParams } from '../schema';
 import { createVehicleProfiles, type Vehicles } from './vehicle';
 
 /**
@@ -36,6 +36,7 @@ export const WALKER_STATES = [
 ] as const;
 export type WalkerState = (typeof WALKER_STATES)[number];
 const [PENDING, WALKING, WAITING, CROSSING, DONE, DROPPED] = [0, 1, 2, 3, 4, 5] as const;
+const busClass = vehicleClasses.indexOf('bus');
 const ZEBRA = 0;
 const SIGNAL = 1;
 const UNMARKED = 2;
@@ -279,9 +280,11 @@ export function createWalkers(
     peakActive = Math.max(peakActive, activeCount);
   }
 
-  // Lanes held this step: flat [lo, hi, inside, kind, node, waiting] per lane. TASK-279: `waiting`
-  // 1 for a walker waiting at an unmarked crossing, which holds only traffic crawling below
-  // walking pace and, in a gap (`node` >= 0), drivers turning into the arm at `node`.
+  // Lanes held this step: flat [lo, hi, inside, kind, node, waiting, stuck] per lane. TASK-279:
+  // `waiting` 1 for a walker waiting at an unmarked crossing, which holds only traffic crawling
+  // below walking pace and, in a gap (`node` >= 0), drivers turning into the arm at `node`.
+  // TASK-470: `stuck` 1 for a walker waiting behind a standing bus, which holds no driver who would
+  // wait for it in a junction.
   // TASK-211: allocated whole (a sparse `[]` written at large lane indices becomes a dictionary).
   let blocks = Array<number[] | undefined>(city.lanes.length).fill(undefined);
   let touched: number[] = [];
@@ -585,6 +588,25 @@ export function createWalkers(
     if (advance > 0) walk(id, overflow, timeS);
   }
 
+  const standingBus = (id: number) => vehicles.vclass[id] === busClass && vehicles.speed[id]! < 0.1;
+  /** TASK-470: whether a standing bus covers the span, so that nobody can step out there: on the
+   * lane, or with its front past the lane's end and its rear still on it. Only a bus, which nothing
+   * takes off the road; a car there is respawned, and the lock with it ends. */
+  function covered({ lane, lo, hi }: RunSpan) {
+    for (let id = vehicles.first(lane); id !== -1; id = vehicles.next[id]!) {
+      const front = vehicles.position[id]!;
+      if (front <= lo) break;
+      if (front - lengthOf(id) < hi && standingBus(id)) return true;
+    }
+    const { lengthM, out } = city.lanes[lane]!;
+    for (const m of out)
+      for (let id = vehicles.last(-m - 1); id !== -1; id = vehicles.previous[id]!) {
+        if (lengthM + vehicles.position[id]! - lengthOf(id) >= hi) break;
+        if (standingBus(id)) return true;
+      }
+    return false;
+  }
+
   function holdLanes() {
     for (const lane of touched) blocks[lane] = undefined;
     for (const lane of nearHeldLanes) nearHeld[lane] = 0;
@@ -600,6 +622,8 @@ export function createWalkers(
       const waiting = s === WAITING && needsGap[id];
       if (s === WAITING && !waiting && (!green[id] || yields[id])) continue;
       const position = s === CROSSING ? runPos[id]! : 0;
+      // TASK-470: the bus may itself wait for the junction to clear.
+      const stuck = s === WAITING && runSpans[id]!.some(covered) ? 1 : 0;
       for (const span of runSpans[id]!) {
         if (position > span.at + span.half + params.crossingClearM) continue;
         const inside = s === CROSSING && position >= span.at - span.half - ENTER_M ? 1 : 0;
@@ -615,6 +639,7 @@ export function createWalkers(
           runKind[id]!,
           waiting && green[id] ? span.node : -1,
           waiting ? 1 : 0,
+          stuck,
         );
       }
     }
@@ -646,6 +671,7 @@ export function createWalkers(
     held.position = position;
     held.braking = (v * v) / (2 * brakeOf(id));
     held.best = Infinity;
+    held.exit = path ? path.toLane : position < lengthOf(id) ? lane!.idx : -1;
     let offset: number;
     let current: number;
     let via: CMovement;
@@ -675,17 +701,22 @@ export function createWalkers(
     return held.best;
   }
 
-  /** The vehicle `hold` asks about, and the nearest held span found so far. */
-  const held = { id: 0, speed: 0, position: 0, braking: 0, best: Infinity };
+  const leavesJunction = (lane: number) =>
+    city.lanes[lane]!.in.some((m) => city.movements[m]!.conflicts.length > 0);
+
+  /** The vehicle `hold` asks about, the nearest held span found so far, and the lane by which it
+   * leaves the movement it or its rear is still on (-1 for none). */
+  const held = { id: 0, speed: 0, position: 0, braking: 0, best: Infinity, exit: -1 };
   /** `via`: the movement by which the vehicle enters `index`; null for its own lane. */
   function check(index: number, offset: number, via: CMovement | null) {
     const list = blocks[index];
     if (!list) return;
-    for (let i = 0; i < list.length; i += 6) {
+    for (let i = 0; i < list.length; i += 7) {
       const at = offset + list[i]!;
       const d = at - held.position;
       if (d < 0 || at >= held.best) continue;
       if (held.braking > d && !list[i + 2]) continue;
+      if (list[i + 6] && index === held.exit && leavesJunction(index)) continue;
       const node = list[i + 4]!;
       if (
         list[i + 5] &&
@@ -787,7 +818,7 @@ export function createWalkers(
     holds(lane: number, fromM: number, toM: number) {
       const list = blocking ? blocks[lane] : undefined;
       if (!list) return false;
-      for (let i = 0; i < list.length; i += 6)
+      for (let i = 0; i < list.length; i += 7)
         if (!list[i + 5] && list[i]! < toM && list[i + 1]! > fromM) return true;
       return false;
     },
