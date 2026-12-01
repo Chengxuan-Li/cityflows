@@ -1,5 +1,6 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import process from 'node:process';
+import type { ImportOptions } from '../src/importers/types';
 import { openProject } from '../src/project/open';
 import type { Project } from '../src/project/types';
 import { importOsmCached } from './city-cache';
@@ -15,13 +16,31 @@ import { loadAuditCity } from './junction-audit';
 //   node --experimental-strip-types --import ./bench/register.ts bench/bundled-cities.ts
 // or some of them by id (`... bench/bundled-cities.ts munich sindelfingen`).
 
+/** TASK-451: an importer switch on top of a city's own options, off in the committed archives. */
+export type BuildSwitches = Pick<ImportOptions, 'busStops'>;
+
 export const projectFile = (id: string) => `fixtures/projects/${id}.cityflows.json`;
+
+/** The committed extract of a real place. */
+const extracts: Record<string, string> = {
+  munich: 'munich-donnersberger',
+  freiburg: 'freiburg-altstadt',
+  sindelfingen: 'sindelfingen-a81',
+  philadelphia: 'philadelphia-center-city',
+  luebeck: 'luebeck-altstadt',
+  york: 'york-walls-v11',
+};
+export const extractFile = (id: string) => `fixtures/osm/${extracts[id] ?? id}.osm`;
 
 /** The bbox import as the city's tests make it, flat: with the terrain fixture the 3D scene took
  * 9.8 s (Munich) and 19.5 s (Sindelfingen) after the click against the landing budget of 5 s
  * (TASK-258), so the terrain is dropped as Freiburg's is (TASK-201). */
-async function rawImport(id: 'munich' | 'sindelfingen', name: string): Promise<string> {
-  const city = loadAuditCity(id);
+async function rawImport(
+  id: 'munich' | 'sindelfingen',
+  name: string,
+  switches?: BuildSwitches,
+): Promise<string> {
+  const city = loadAuditCity(id, undefined, switches);
   city.name = name;
   delete city.terrain;
   return showcaseProject(city, id, '2026-11-20T00:00:00.000Z');
@@ -40,10 +59,16 @@ export const philadelphiaPolygon: [number, number][] = [
 ];
 
 /** The polygon import with Freiburg's options but not its curation, flat. */
-async function philadelphia(): Promise<string> {
+async function philadelphia(switches?: BuildSwitches): Promise<string> {
   const result = importOsmCached(
     readFileSync('fixtures/osm/philadelphia-center-city.osm', 'utf8'),
-    { importerVersion: '1', drivingSide: 'right', polygon: philadelphiaPolygon, terrain: false },
+    {
+      importerVersion: '1',
+      drivingSide: 'right',
+      polygon: philadelphiaPolygon,
+      terrain: false,
+      ...switches,
+    },
   );
   if (!result.ok) throw new Error(JSON.stringify(result.diagnostics.slice(-5)));
   result.city.name = 'Philadelphia Center City';
@@ -54,7 +79,13 @@ async function philadelphia(): Promise<string> {
  * its curation, flat. The driving side is left to the importer, which infers it from the location
  * (TASK-268: York left, Lübeck right). The polygon is TASK-259's lat lon pairs
  * (docs/decisions/2026-11-20-more-cities.md, fixtures/osm/ATTRIBUTION.txt). */
-async function polygonImport(id: string, extract: string, latLon: string, name: string) {
+async function polygonImport(
+  id: string,
+  extract: string,
+  latLon: string,
+  name: string,
+  switches?: BuildSwitches,
+) {
   const values = latLon.trim().split(/\s+/).map(Number);
   const polygon = values.flatMap((lat, i, all): [number, number][] =>
     i % 2 ? [] : [[all[i + 1]!, lat]],
@@ -63,6 +94,7 @@ async function polygonImport(id: string, extract: string, latLon: string, name: 
     importerVersion: '1',
     polygon,
     terrain: false,
+    ...switches,
   });
   if (!result.ok) throw new Error(JSON.stringify(result.diagnostics.slice(-5)));
   result.city.name = name;
@@ -70,13 +102,13 @@ async function polygonImport(id: string, extract: string, latLon: string, name: 
 }
 
 /** Builds each bundled real place by its id (`?city=<id>`, `src/ui/bundled-projects.ts`). */
-export const realPlaceBuilds: Record<string, () => Promise<string>> = {
+export const realPlaceBuilds: Record<string, (switches?: BuildSwitches) => Promise<string>> = {
   freiburg: buildFreiburgProject,
-  munich: () => rawImport('munich', 'Munich Donnersbergerbrücke'),
-  sindelfingen: () => rawImport('sindelfingen', 'Sindelfingen A81'),
+  munich: (on) => rawImport('munich', 'Munich Donnersbergerbrücke', on),
+  sindelfingen: (on) => rawImport('sindelfingen', 'Sindelfingen A81', on),
   philadelphia,
   // The Altstadt island and the Hbf: the Trave, the Elbe-Lübeck canal, the rail line.
-  luebeck: () =>
+  luebeck: (on) =>
     polygonImport(
       'luebeck',
       'luebeck-altstadt.osm',
@@ -84,9 +116,10 @@ export const realPlaceBuilds: Record<string, () => Promise<string>> = {
        53.864 10.6745 53.8618 10.679 53.856 10.687 53.8612 10.695 53.8655 10.6982 53.871 10.6985
        53.8752 10.695`,
       'Lübeck Altstadt',
+      on,
     ),
   // Inside the walls and the inner ring, with the station (query version 11, with the walls).
-  york: () =>
+  york: (on) =>
     polygonImport(
       'york',
       'york-walls-v11.osm',
@@ -95,31 +128,35 @@ export const realPlaceBuilds: Record<string, () => Promise<string>> = {
        53.9521 -1.078 53.9533 -1.0737 53.9555 -1.0718 53.9577 -1.0713 53.9611 -1.0724 53.9633
        -1.0754 53.9647 -1.0775`,
       'York city centre',
+      on,
     ),
   // TASK-295: the aerodrome between the Royal Albert and King George V Docks, with Hartmann
   // Road, the Connaught Bridge, North Woolwich Road and the DLR (the lead's query-12 polygon).
-  'london-city-airport': () =>
+  'london-city-airport': (on) =>
     polygonImport(
       'london-city-airport',
       'london-city-airport.osm',
       '51.4995 0.0356 51.4995 0.0724 51.509 0.0724 51.509 0.0356',
       'London City Airport',
+      on,
     ),
-  heathrow: () =>
+  heathrow: (on) =>
     polygonImport(
       'heathrow',
       'heathrow.osm',
       '51.454 -0.4948 51.454 -0.4115 51.4804 -0.4115 51.4804 -0.4948',
       'London Heathrow Airport',
+      on,
     ),
   // TASK-302: the aerodrome with Kloten, Rümlang and Oberglatt's edges, the A51 and the rail
   // station under the terminal (TASK-309's extract polygon, fixtures/osm/ATTRIBUTION.txt).
-  'zurich-airport': () =>
+  'zurich-airport': (on) =>
     polygonImport(
       'zurich-airport',
       'zurich-airport.osm',
       '47.438 8.5307 47.438 8.5802 47.4858 8.5802 47.4858 8.5307',
       'Zurich Airport',
+      on,
     ),
   'boston-logan': rebuildBoston,
 };
@@ -128,7 +165,7 @@ export const realPlaceBuilds: Record<string, () => Promise<string>> = {
 export const heldOutOfPanel: Record<string, string> = {};
 
 /** TASK-391: rebuild the landside without replacing TASK-303's pinned apron layout. */
-async function rebuildBoston(): Promise<string> {
+async function rebuildBoston(switches?: BuildSwitches): Promise<string> {
   const id = 'boston-logan';
   const pinned = (await openBundled(id)).city;
   const polygon = pinned.geo?.boundary;
@@ -137,6 +174,7 @@ async function rebuildBoston(): Promise<string> {
     importerVersion: '1',
     polygon,
     terrain: false,
+    ...switches,
   });
   if (!result.ok) throw new Error(JSON.stringify(result.diagnostics.slice(-5)));
   const { city } = result;

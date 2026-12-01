@@ -51,6 +51,7 @@ export type HostRequest =
       trips: TripRequest[];
       scenario: Scenario;
       population?: Person[];
+      busService?: boolean;
     }
   | { id: number; type: 'patch'; compiled: CompiledCity }
   | { id: number; type: 'play' }

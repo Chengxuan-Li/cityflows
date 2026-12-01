@@ -49,8 +49,11 @@ export const freiburgOptions: ImportOptions = {
 };
 
 /** The polygon import of the committed extract, from the import cache when it ran before. */
-export function importFreiburg(): City {
-  const result = importOsmCached(readFileSync(freiburgExtract, 'utf8'), freiburgOptions);
+export function importFreiburg(switches?: Pick<ImportOptions, 'busStops'>): City {
+  const result = importOsmCached(readFileSync(freiburgExtract, 'utf8'), {
+    ...freiburgOptions,
+    ...switches,
+  });
   if (!result.ok) throw new Error(JSON.stringify(result.diagnostics.slice(-5)));
   return result.city;
 }
@@ -189,8 +192,10 @@ export async function showcaseProject(
 }
 
 /** The bundled project: the curated city with the showcase 3D camera. */
-export async function buildFreiburgProject(): Promise<string> {
-  const city = importFreiburg();
+export async function buildFreiburgProject(
+  switches?: Pick<ImportOptions, 'busStops'>,
+): Promise<string> {
+  const city = importFreiburg(switches);
   curateFreiburg(city);
   // The showcase 3D camera: from over the Dreisam towards the Münster and the Schlossberg.
   const view = {

@@ -321,7 +321,7 @@ export type TransitProblem =
   | 'transit_depot_unreachable'
   | 'transit_missing_ref';
 
-/** The compiled operations plan: plain data, every list in id order. Nothing drives on it yet. */
+/** The compiled operations plan: plain data, every list in id order. */
 export interface CTransit {
   stops: CTransitStop[];
   lines: CTransitLine[];

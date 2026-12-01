@@ -86,6 +86,8 @@ import { AirfieldLights3D, pixelScale } from './airfield-lights';
 import { Apron3D } from './apron';
 import { Stations3D } from './stations';
 import { TramStops3D } from './tram-stops';
+import { BusStops3D } from './bus-stops';
+import { busStopZoom, noBusStops, placeBusStops } from '../render/bus-stops';
 import { LevelCrossings3D } from './level-crossings';
 import { noLevelCrossings } from '../render/level-crossings';
 import { displaySource, noFurniture, placeStationFurniture } from '../render/station-furniture';
@@ -167,6 +169,8 @@ export class Scene3D {
   private aircraftFrameMs = performance.now();
   private stations: Stations3D | undefined;
   private tramStops: TramStops3D | undefined;
+  private busStops: BusStops3D | undefined;
+  private busStopsVisible = true;
   private levelCrossings: LevelCrossings3D | undefined;
   private crossingStates: Uint8Array | undefined;
   private trainTimeS = NaN;
@@ -361,6 +365,11 @@ export class Scene3D {
       );
       this.content.add(this.levelCrossings.group);
     } else this.trains = this.stations = this.tramStops = this.levelCrossings = undefined;
+    this.busStops = city.transit
+      ? new BusStops3D(placeBusStops(city, source), city, geometry.heights)
+      : undefined;
+    if (this.busStops) this.content.add(this.busStops.group);
+    this.applyBusStops();
     this.trainTimeS = NaN;
     this.railSelection = undefined;
     // TASK-298: aircraft, at the airfield's elevation (the middle of its first runway).
@@ -987,6 +996,7 @@ export class Scene3D {
     if (this.railSelection !== key) {
       this.railSelection = key;
       this.rail?.select(pick);
+      this.busStops?.select(pick?.kind === 'busStop' ? pick.stop : null);
       this.invalidate();
     }
     const id = pick?.kind === 'vehicle' ? pick.id : null;
@@ -1120,6 +1130,23 @@ export class Scene3D {
     this.placesVisible = visible;
     const places = this.content.getObjectByName('places');
     if (places) places.visible = visible;
+  }
+
+  setBusStops(visible: boolean) {
+    if (this.busStopsVisible === visible) return;
+    this.invalidate();
+    this.busStopsVisible = visible;
+    this.applyBusStops();
+  }
+  private applyBusStops() {
+    if (!this.busStops) {
+      delete this.canvas.dataset.busStops;
+      return;
+    }
+    this.busStops.group.visible = this.busStopsVisible;
+    this.canvas.dataset.busStops = JSON.stringify(
+      this.busStopsVisible ? this.busStops.counts : noBusStops,
+    );
   }
 
   setStreet(lights: boolean, signs: boolean, curbs: boolean, markings: boolean) {
@@ -1352,6 +1379,19 @@ export class Scene3D {
       }
     }
     if (!this.city) return null;
+    const stop =
+      this.busStops && this.busStopsVisible && this.getView().zoom >= busStopZoom
+        ? this.busStops.pick({ x, y }, (at) => {
+            const p = at.clone().project(this.camera);
+            return p.z > 1
+              ? null
+              : {
+                  x: ((p.x + 1) * this.canvas.clientWidth) / 2,
+                  y: ((1 - p.y) * this.canvas.clientHeight) / 2,
+                };
+          })
+        : null;
+    if (stop) return stop;
     const rail = this.railVisible
       ? pickRail3D(
           this.city,

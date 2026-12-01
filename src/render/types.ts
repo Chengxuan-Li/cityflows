@@ -113,6 +113,8 @@ export type Pick =
   | { kind: 'flight-board' }
   | { kind: 'track'; track: number }
   | { kind: 'platform'; platform: number }
+  // TASK-451: a bus stop, by its index in the compiled operations plan.
+  | { kind: 'busStop'; stop: number }
   | { kind: 'vehicle'; id: number }
   | { kind: 'walker'; id: number }
   | { kind: 'parked'; space: number }
@@ -129,6 +131,7 @@ export interface RouteOverlay {
 
 export interface LayerVisibility {
   rail: boolean;
+  busStops: boolean;
   labels: boolean;
   overheadLines: boolean;
   buildingDetails: boolean;
@@ -162,6 +165,7 @@ export interface LayerVisibility {
 
 export const defaultLayers: LayerVisibility = {
   rail: true,
+  busStops: true,
   labels: true,
   overheadLines: true,
   buildingDetails: true,
@@ -230,6 +234,7 @@ export interface Scene {
 
 export type CityGeometry = {
   rail?: City['rail'];
+  transit?: City['transit'];
   airport?: City['airport'];
   parking?: City['parking'];
   markingTheme?: City['markingTheme'];

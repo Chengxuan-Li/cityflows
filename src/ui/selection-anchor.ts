@@ -41,6 +41,8 @@ export function selectionAnchor(
       if (shape.kind === 'point') return shape.pos;
       return middle(shape.kind === 'line' ? shape.line : shape.ring);
     }
+    case 'busStop':
+      return city.transit?.stops[pick.stop]?.kerb ?? null;
     case 'vehicle': {
       const index = snapshot?.id.subarray(0, snapshot.count).indexOf(pick.id) ?? -1;
       return index < 0 ? null : { x: snapshot!.x[index]!, y: snapshot!.y[index]! };

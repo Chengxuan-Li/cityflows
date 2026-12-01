@@ -5,6 +5,7 @@ import {
   useSyncExternalStore,
   type CSSProperties,
 } from 'react';
+import { BusStopInspector } from './inspector/bus-stop';
 import { NodeInspector } from './inspector/node';
 import { RoundaboutInspector } from './inspector/roundabout';
 import { importedRings } from '../editor/commands/roundabout';
@@ -75,6 +76,8 @@ function Inspector() {
       return <RailInspector kind="track" index={selection.track} />;
     case 'platform':
       return <RailInspector kind="platform" index={selection.platform} />;
+    case 'busStop':
+      return <BusStopInspector index={selection.stop} />;
     case 'parked':
       return <ParkedSpaceInspector space={selection.space} />;
     case 'parking':
