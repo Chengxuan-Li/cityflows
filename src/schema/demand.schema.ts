@@ -159,6 +159,7 @@ export const simParamsSchema = z
     walkStepsFactor: z.number().positive().max(1),
     walkClearanceS: z.number().nonnegative(),
     crossingClearM: z.number().nonnegative(),
+    trains: z.enum(['timetable', 'stateful']),
   })
   .partial() satisfies z.ZodType<Partial<SimParams>>;
 

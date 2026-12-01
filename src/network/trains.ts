@@ -780,19 +780,81 @@ export function trainPoint(rail: RailGraph, route: TrainRoute, positionM: number
   };
 }
 
-export function trainsAt(rail: RailGraph, table: TrainTimetable, timeS: number): TrainPose[] {
-  const result: TrainPose[] = [];
+/** TASK-454: one train in service, by its departure and the cycle of the timetable. */
+export interface RailRun {
+  departure: number;
+  cycle: number;
+  /** The timetable's age at its position: negative before it enters the map. */
+  ageS: number;
+  /** Seconds behind the timetable. */
+  delayS: number;
+  /** Standing for something other than a stop. */
+  held: boolean;
+}
+/** A call a train has not left yet. */
+export interface RailCall {
+  /** Index of the route's stops. */
+  stop: number;
+  /** The timetable's arrival, and the arrival and departure as they happened or are expected. */
+  plannedS: number;
+  arrivalS: number;
+  departureS: number;
+}
+/** TASK-454: the trains at one time, as their readers see them: a run's mover, or the timetable
+ * itself where nothing runs (`plannedTrains`). */
+export interface RailService {
+  readonly table: TrainTimetable;
+  runs(): RailRun[];
+  poses(): TrainPose[];
+  calls(run: RailRun): RailCall[];
+}
+
+/** The id of a run, the same on every mover. */
+export const trainRunId = (
+  table: TrainTimetable,
+  { departure, cycle }: Pick<RailRun, 'departure' | 'cycle'>,
+) => {
+  const { route, requestedS } = table.departures[departure]!;
+  return `${table.routes[route]!.id}/${requestedS}/${cycle}`;
+};
+
+/** The runs the timetable has in the map at `timeS`. */
+export function plannedRuns(table: TrainTimetable, timeS: number): RailRun[] {
+  const result: RailRun[] = [];
   for (const [departureIndex, departure] of table.departures.entries()) {
     const route = table.routes[departure.route]!,
-      cycle = Math.floor((timeS - departure.timeS) / table.periodS);
-    for (let k = cycle; k >= cycle - Math.ceil(route.durationS / table.periodS); k--) {
-      const age = timeS - departure.timeS - k * table.periodS;
-      if (age < 0 || age >= route.durationS) continue;
-      const pose = trainPoseAt(rail, table, departureIndex, k, age);
-      if (pose) result.push(pose);
+      newest = Math.floor((timeS - departure.timeS) / table.periodS);
+    for (
+      let cycle = newest;
+      cycle >= newest - Math.ceil(route.durationS / table.periodS);
+      cycle--
+    ) {
+      const ageS = timeS - departure.timeS - cycle * table.periodS;
+      if (ageS < 0 || ageS >= route.durationS) continue;
+      result.push({ departure: departureIndex, cycle, ageS, delayS: 0, held: false });
     }
   }
   return result;
+}
+
+/** A run's calls by the timetable, put back by its delay. */
+export function plannedCalls(table: TrainTimetable, run: RailRun): RailCall[] {
+  const departure = table.departures[run.departure]!,
+    route = table.routes[departure.route]!,
+    startS = departure.timeS + run.cycle * table.periodS,
+    dwellS = serviceDwellS(route.kind);
+  return route.stops.flatMap((s, stop) => {
+    if (run.ageS >= s.arrivalS + dwellS) return [];
+    const plannedS = startS + s.arrivalS,
+      arrivalS = plannedS + run.delayS;
+    return [{ stop, plannedS, arrivalS, departureS: arrivalS + dwellS }];
+  });
+}
+
+export function trainsAt(rail: RailGraph, table: TrainTimetable, timeS: number): TrainPose[] {
+  return plannedRuns(table, timeS).flatMap(
+    (run) => trainPoseAt(rail, table, run.departure, run.cycle, run.ageS) ?? [],
+  );
 }
 
 /** Samples one occurrence at its controlled service age, independently of wall-clock history. */
@@ -835,7 +897,7 @@ export function trainPoseAt(
     };
   }).filter((car): car is TrainCar => car !== null);
   return {
-    id: `${route.id}/${departure.requestedS}/${k}`,
+    id: trainRunId(table, { departure: departureIndex, cycle: k }),
     route: departure.route,
     kind: route.kind,
     positionM,
