@@ -14,3 +14,31 @@ Files: `bench/junction-shapes.ts`, `src/network/crossings.ts` (candidate), `docs
 Phase 1: `continuity.ts`, `lot-junctions.ts`, `src/sim`, importer, archives, pins, traffic tiers, e2e.
 
 Rules, tests and gates: as TASK-431.
+
+## Phase 2: the crossing band (2026-12-01)
+
+The candidate on main, branch `task/437-signal-band`; the other patches are not taken. Two changes to it: the arms' lane blocks must overlap (the lead,
+2026-12-01: Heathrow `n:6528`, an island between its arms, keeps its square crossings); and three arms of which only the neighbours are
+such a pair keep a crossing each (before, the arm placed last set the middle arm's band; no such place in the ten cities).
+
+- V stop lines in the ten cities 8 to 5, crossings in pieces 7 to 6. Left as in Phase 1.
+- Compiled cities compared field by field: 13 lanes stop 0.06 to 1.9 m farther back (Munich `n:635` 4, Philadelphia `n:629` and `n:814` 9) and one
+  mapped crossing link in Philadelphia has one split more (walk node and link indices after it move by one, `n:629` serves both). Every movement, outline, lane line and road is identical.
+
+Mornings before the overlap condition and TASK-445 (Munich's and Philadelphia's networks are the same with it):
+
+| Morning, 0.15, seed | Completed | Mean delay (s) | Respawns | Worst visit (s) |
+| --- | --- | --- | --- | --- |
+| Munich 1 | 2,573 / 2,572 | 98.2 / 97.4 | 2 / 4 | 302 / 301 |
+| Munich 2 | 2,529 / 2,531 | 78.2 / 75.7 | 3 / 2 | 272 / 179 |
+| Munich 3 | 2,550 / 2,548 | 92.0 / 93.4 | 3 / 2 | 194 / 300 |
+| Philadelphia 1 | 4,685 / 4,697 | 154.7 / 145.6 | 13 / 7 | 445 / 354 |
+| Philadelphia 2 | 4,593 / 4,584 | 159.0 / 167.1 | 6 / 4 | 595 / 557 |
+| Philadelphia 3 | 4,679 / 4,700 | 153.9 / 142.0 | 8 / 8 | 498 / 404 |
+
+Main / this. No gridlocked or failed trip, no stalled head. Body overlaps within 45 m of the nodes, seed 1, every step: Munich 0 / 0, Philadelphia 2 / 1 (one step each, lane
+changes on `r:1631`). Pictures: `*-band-before.png`, `*-band-after.png` in the findings folder.
+
+Geometry audit, ten cities: every width, gap, fold, through, overlap, bulge, join, corner, void and lane-extent figure identical; painted length 1 m less in Munich, 4 to 8 m in
+Philadelphia. Archives are fresh as they are. Pins moved: Munich's compile hashes (the four stop positions, nothing else), arrows and paint (`r:636`, `r:933`) and one curb
+strip. T41.2 lets a band of entering arms lie on their overlap inside the outline.
