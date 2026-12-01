@@ -2,6 +2,7 @@ import { roadWidth } from '../../network/lanes';
 import { allocateId, type City, type Command, type Road, type RoadId } from '../../schema';
 import { polylineLength } from '../../geo/polyline';
 import { mapStrips } from './parking';
+import { withPlan } from './transit';
 import { mapConnectors, requireEntity, type CommandPatch } from './types';
 
 type RoadCommand = Extract<
@@ -160,7 +161,13 @@ function setStreetDirection(
   return patch;
 }
 
+/** A road edit, and the operations plan along with it (TASK-456). */
 export function editRoad(city: City, command: RoadCommand): CommandPatch {
+  const patch = editRoadAlone(city, command);
+  return command.kind === 'setRoadAttributes' ? patch : withPlan(city, patch);
+}
+
+function editRoadAlone(city: City, command: RoadCommand): CommandPatch {
   if (command.kind === 'setStreetDirection') return setStreetDirection(city, command);
 
   const road = requireEntity(city.roads, command.roadId);

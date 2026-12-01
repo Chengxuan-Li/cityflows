@@ -199,7 +199,8 @@ export function diffTransit(
   }
   if (before.disruptions !== after.disruptions) patch.disruptions = after.disruptions ?? null;
   if (before.source !== after.source) patch.source = after.source;
-  return patch;
+  const { set, remove, ...rest } = patch;
+  return [set, remove, rest].some((part) => Object.keys(part).length) ? patch : undefined;
 }
 
 export function diffCity(before: City, after: City): Patch {

@@ -1,6 +1,8 @@
+import { headingAtDistance, nearestOnPolyline, pointAtDistance } from '../../geo/polyline';
+import type { Vec2 } from '../../geo/vec2';
 import { compile } from '../../network';
 import { compileTransit, createWays } from '../../network/transit';
-import type { CompiledCity } from '../../network/types';
+import type { CLane, CompiledCity } from '../../network/types';
 import {
   allocateId,
   type City,
@@ -14,12 +16,14 @@ import {
   type Pattern,
   type PatternId,
   type Provenance,
+  type Road,
   type RoadId,
   type TransitStopId,
   type TransitStopSpec,
+  type UnusedStopReason,
   type VehicleType,
 } from '../../schema';
-import { diffTransit } from '../patch';
+import { applyPatch, diffTransit } from '../patch';
 import { requireEntity, type CommandPatch } from './types';
 
 // TASK-456: edits of the operations plan. Each handler edits a copy of the plan and returns the
@@ -70,8 +74,8 @@ function withFields<T extends object>(element: T, fields: { [K in keyof T]?: T[K
   return next;
 }
 
-/** Compiles what stops and the ways of buses need: no rail, airside or walk graph. */
-const compileWays = (city: City) =>
+/** Compiles what connectors, stops and the ways of buses need: no rail, airside or walk graph. */
+export const compileWays = (city: City) =>
   compile({ ...city, rail: undefined, airport: undefined }, () => {});
 
 const callsAt = (line: Line, stop: TransitStopId) =>
@@ -217,6 +221,8 @@ function repairPaths(
           const was = legs.length ? joined(legs.map((leg) => names(leg.roads, before))) : null;
           return way(pattern.stops[k]!.stop, stop, was, false);
         });
+        // A line that is off takes no other way.
+        if (parts.some((part) => !Array.isArray(part))) fresh = false;
         if (path) {
           const found = parts.filter((part) => Array.isArray(part));
           const all = parts.includes('off')
@@ -270,6 +276,178 @@ function repairLines(city: City, plan: OperationsPlan, touched: LineId[]): Opera
   const lines = { ...plan.lines };
   for (const id of broken) lines[id] = repaired.lines[id]!;
   return { ...plan, lines };
+}
+
+/** The outermost lane on the kerb side a bus may use: the kerb is right of travel, and left of it
+ * in left-hand traffic, where lane 0 is the outermost. Without one, the outermost lane. */
+function kerbLane(road: Road, drivingSide: City['drivingSide']): number {
+  const inward = road.lanes.map((_, lane) =>
+    drivingSide === 'right' ? road.lanes.length - 1 - lane : lane,
+  );
+  return inward.find((lane) => road.lanes[lane]!.allowed.includes('bus')) ?? inward[0]!;
+}
+
+/** The lane on `road` of what stood in lane `lane` of `was`: at the kerb it stays at the kerb, and
+ * elsewhere in its lane while that takes buses. */
+function laneOn(road: Road, was: Road, lane: number, drivingSide: City['drivingSide']): number {
+  return lane !== kerbLane(was, drivingSide) && road.lanes[lane]?.allowed.includes('bus')
+    ? lane
+    : kerbLane(road, drivingSide);
+}
+
+interface RoadPoint {
+  roadId: RoadId;
+  lane: number;
+  positionM: number;
+}
+const samePlace = (a: RoadPoint, b: RoadPoint) =>
+  a.roadId === b.roadId && a.lane === b.lane && Math.abs(a.positionM - b.positionM) < 1e-8;
+
+/**
+ * TASK-456: the operations plan along with a road edit (`patch`), whose cities before and after it
+ * are compiled. `replacements`: the roads a road has become.
+ *
+ * - A stop stays where it stood, on the road that is there now, at the kerb if it was at the kerb.
+ * - A stop whose road runs the other way, or is inside a junction now, is off: `unused`.
+ * - A stop or depot whose road is gone goes; its lines go on without it.
+ * - The binding roads of bus lines follow (`repairPaths`).
+ */
+export function carryPlan(
+  city: City,
+  patch: CommandPatch,
+  before: CompiledCity,
+  after: CompiledCity,
+  replacements: Record<RoadId, RoadId[]> = {},
+): CommandPatch {
+  if (!city.transit || !before.transit) return patch;
+  const draft = applyPatch(city, patch);
+  const { drivingSide } = draft;
+  const inner = (c: City) => Object.values(c.junctionGroups ?? {}).flatMap((g) => g.innerRoads);
+  const wasInner = new Set(inner(city));
+  const nowInner = new Set(inner(draft).filter((id) => !wasInner.has(id)));
+  const warn = (code: string, refs: string[], message: string) =>
+    (patch.warnings ??= []).push({ severity: 'warning', code, refs, message });
+  const laneOf = (compiled: CompiledCity, { roadId, lane }: { roadId: RoadId; lane: number }) =>
+    compiled.lanes[compiled.index.lane.get(`${roadId}#${lane}`) ?? -1];
+  const reversed = (id: RoadId) => {
+    const [was, now] = [city.roads[id]!, draft.roads[id]!];
+    return now.from === was.to && now.to === was.from && now.from !== now.to;
+  };
+  const standing = (lane: CLane, positionM: number): Vec2 =>
+    pointAtDistance(lane.polyline, lane.cumulative, positionM);
+
+  /** Where a point on a lane is now, and how far that is; null where its road is gone. */
+  const moved = (at: RoadPoint): { at: RoadPoint; byM: number } | null => {
+    const lane = laneOf(before, at);
+    const was = city.roads[at.roadId];
+    if (!lane || !was) return { at, byM: 0 }; // it was nowhere before
+    const here = standing(lane, at.positionM);
+    const heading = headingAtDistance(lane.polyline, lane.cumulative, at.positionM);
+    let best: { at: RoadPoint; byM: number } | null = null;
+    for (const roadId of replacements[at.roadId] ?? [at.roadId]) {
+      const road = draft.roads[roadId];
+      if (!road?.lanes.length) continue;
+      const to = { roadId, lane: laneOn(road, was, at.lane, drivingSide) };
+      const target = laneOf(after, to);
+      if (!target) continue;
+      if (
+        roadId === at.roadId &&
+        to.lane === at.lane &&
+        target.polyline.length === lane.polyline.length &&
+        target.polyline.every((p, i) => p.x === lane.polyline[i]!.x && p.y === lane.polyline[i]!.y)
+      )
+        return at.positionM > target.stopM && at.positionM <= lane.stopM
+          ? { at: { ...at, positionM: target.stopM }, byM: at.positionM - target.stopM }
+          : { at, byM: 0 };
+      const near = nearestOnPolyline(target.polyline, here);
+      const along = near.direction.x * Math.cos(heading) + near.direction.y * Math.sin(heading);
+      if (roadId !== at.roadId && along < 0) continue;
+      const positionM = Math.min(near.along, target.stopM);
+      const found = standing(target, positionM);
+      const byM = Math.hypot(found.x - here.x, found.y - here.y);
+      if (!best || byM < best.byM) best = { at: { ...to, positionM }, byM };
+    }
+    return best;
+  };
+
+  let plan = city.transit;
+  const gone = new Set<TransitStopId>();
+  const stops = { ...plan.stops };
+  for (const stop of Object.values(plan.stops)) {
+    const { at } = stop;
+    if (at.kind !== 'road') continue;
+    const lines = linesAt(plan, stop.id);
+    const off = (reason: UnusedStopReason, why: string) => {
+      const lane = laneOf(before, at);
+      if (!lane) return;
+      stops[stop.id] = {
+        ...stop,
+        at: { kind: 'unused', pos: standing(lane, at.positionM), reason },
+      };
+      warn(
+        'transit_stop_off',
+        [stop.id, at.roadId, ...lines],
+        `Stop ${stop.id} is off: ${at.roadId} ${why}`,
+      );
+    };
+    if (city.roads[at.roadId] && draft.roads[at.roadId] && reversed(at.roadId)) {
+      off('wrong_side', 'runs the other way');
+      continue;
+    }
+    const next = moved(at);
+    if (!next) {
+      gone.add(stop.id);
+      warn(
+        'transit_stop_removed',
+        [stop.id, at.roadId, ...lines],
+        `Removed stop ${stop.id} with road ${at.roadId}`,
+      );
+    } else if (nowInner.has(next.at.roadId)) off('junction_group', 'is inside a junction');
+    else if (!samePlace(at, next.at)) {
+      stops[stop.id] = { ...stop, at: { kind: 'road', ...next.at } };
+      if (next.byM > 0.01)
+        warn(
+          'transit_stop_moved',
+          [stop.id, next.at.roadId, ...lines],
+          `Moved stop ${stop.id} to lane ${next.at.lane} of ${next.at.roadId}`,
+        );
+    }
+  }
+  plan = withoutStops({ ...plan, stops }, gone);
+
+  for (const depot of Object.values(plan.depots)) {
+    if ('placeId' in depot.at) continue;
+    const next = moved(depot.at);
+    if (!next) {
+      plan = withoutDepot(plan, depot.id);
+      warn(
+        'transit_depot_removed',
+        [depot.id, depot.at.roadId],
+        `Removed depot ${depot.id} with road ${depot.at.roadId}`,
+      );
+    } else if (!samePlace(depot.at, next.at))
+      plan = { ...plan, depots: { ...plan.depots, [depot.id]: { ...depot, at: next.at } } };
+  }
+
+  const repaired = repairPaths(plan, before, after, replacements);
+  for (const [line, pattern] of repaired.rerouted)
+    warn(
+      'transit_path_rerouted',
+      [line, pattern],
+      `Line ${line} takes another way: its streets have changed`,
+    );
+  const transit = diffTransit(city.transit, repaired.plan);
+  if (transit !== undefined) patch.transit = transit;
+  return patch;
+}
+
+/** `carryPlan` for an edit that has not compiled its cities. */
+export function withPlan(city: City, patch: CommandPatch): CommandPatch {
+  if (!city.transit) return patch;
+  const before = compileWays(city);
+  const after = compileWays(applyPatch(city, patch));
+  // The editor reports structural errors at commit.
+  return before.ok && after.ok ? carryPlan(city, patch, before.compiled, after.compiled) : patch;
 }
 
 function checkRoadPoint(city: City, at: { roadId: RoadId; lane: number }) {
