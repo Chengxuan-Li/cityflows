@@ -1029,7 +1029,11 @@ function bentRay(
  * side by side instead: one block along the branches' mean line, through the roads that continue
  * the branches, up to where the branches part; then each eases onto its own offsets over the
  * group's taper. The block keeps the trunk's median-side edge, so extra lanes stand out on the
- * curb side (an absorbed lane, a lane added at an exit). */
+ * curb side (an absorbed lane, a lane added at an exit). TASK-449: the mean line lies between the
+ * branches' own places, so it moves a street that runs on past a side branch off its lanes and back
+ * (Heathrow n:2533). Where one branch alone has the trunk's street name, has its whole lane block
+ * (at the median-side edge) and more lanes than the others, and the branches have room to part and
+ * ease over the whole speed taper, the block follows that branch's own line. */
 function sideBySide(
   node: CNode,
   nodes: CNode[],
@@ -1157,6 +1161,17 @@ function sideBySide(
     );
   }
   if (apart <= Math.max(...cuts) + 0.5) return;
+  const lanesOf = (i: number) => branches[i]!.lanes.length;
+  const trunkSource = sources[trunk.idx]!;
+  const named = order.filter((i) => sources[branches[i]!.idx]!.name === trunkSource.name);
+  const street = side === 'right' ? order[0]! : order.at(-1)!;
+  const runsOn =
+    trunkSource.name !== null &&
+    named.length === 1 &&
+    named[0] === street &&
+    roadWidth(sources[branches[street]!.idx]!) === roadWidth(trunkSource) &&
+    order.every((i) => i === street || lanesOf(i) < lanesOf(street)) &&
+    apart + easeM <= shortest;
   // The group eases together: one taper, the shortest by speed, ending where every chain still
   // has room (a chain that reaches a junction may arrive there side by side).
   const room = Math.min(...chains.map((c) => (c.junction ? Infinity : c.length)));
@@ -1164,21 +1179,23 @@ function sideBySide(
   if (taperM < 1) return;
   apart = Math.min(apart, room - taperM);
 
-  // The mean line of the branches' own block centres from the node outward, continued straight
-  // beyond the shortest chain.
+  // The mean line of the branches' own block centres (or the street's) from the node outward,
+  // continued straight beyond the shortest chain.
+  const followed = runsOn ? [street] : chains.map((_, i) => i);
+  const lineM = Math.min(...followed.map((i) => chains[i]!.length));
   const outward: Vec2[] = [];
-  for (let a = 0; ; a = Math.min(shortest, a + 1)) {
-    const points = chains.map((_, i) => point(i, a, 0).point);
+  for (let a = 0; ; a = Math.min(lineM, a + 1)) {
+    const points = followed.map((i) => point(i, a, 0).point);
     outward.push({
       x: points.reduce((sum, p) => sum + p.x, 0) / points.length,
       y: points.reduce((sum, p) => sum + p.y, 0) / points.length,
     });
-    if (a === shortest) break;
+    if (a === lineM) break;
   }
   const tip = outward.at(-1)!,
     before = outward.at(-2)!;
   const direction = Math.atan2(tip.y - before.y, tip.x - before.x);
-  const beyond = Math.max(...chains.map((c) => c.length)) - shortest + 50;
+  const beyond = Math.max(...chains.map((c) => c.length)) - lineM + 50;
   outward.push({
     x: tip.x + Math.cos(direction) * beyond,
     y: tip.y + Math.sin(direction) * beyond,
