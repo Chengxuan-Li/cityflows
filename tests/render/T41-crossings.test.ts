@@ -138,8 +138,21 @@ test.each(tierCities(auditCities))(
         // Inside a curb arc: between the arc and its chord. The junction polygons of the road's two
         // nodes; another node's polygon over the road
         // (a junction on another grade, an unconnected road through it) is not this crossing's.
+        // TASK-437: the band of arms entering a signal at an acute angle (Munich r:636 and r:933
+        // at n:635) runs across their lane blocks' overlap (to within a stripe), which the outline covers.
+        const acrossGore = (p: Vec2) =>
+          atEnd &&
+          node.signal !== null &&
+          city.roads.some(
+            (o) =>
+              o !== road &&
+              o.to === node.idx &&
+              pointInPolygon(p, [...o.surface, o.surface[0]!], 0.45),
+          );
         const why = (p: Vec2) =>
-          [road.from, road.to].some((n) => pointInPolygon(p, city.nodes[n]!.outline))
+          [road.from, road.to].some(
+            (n) => pointInPolygon(p, city.nodes[n]!.outline) && !(n === node.idx && acrossGore(p)),
+          )
             ? 'polygon'
             : curbs.some((c) => pointInPolygon(p, [...c.curve!, c.curve![0]!]))
               ? 'curb'
