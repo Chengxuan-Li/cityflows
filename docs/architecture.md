@@ -3444,7 +3444,8 @@ differs in any hash, snapshot or metric. The switch is not saved.
   scales a line's speed. `blockTrack` is not for buses.
 - **Gridlock.** No bus is respawned or fades. Where the rule would take one it is listed
   (`Metrics.buses.blocked`); one standing 900 s on its way gives the rest of its block up
-  (`blocked`), stays, and goes off the road when it can. A car's time does not count while the queue
+  (`blocked`), stays, and goes off the road when it can. One that waits 900 s for a gap out of its bay
+  is listed too, and keeps its block. A car's time does not count while the queue
   it heads, or its lot exit, is held by a bus standing at a stop in its lane.
 - **Live edits.** A bus keeps its lane, place and block. A stop gone from the city or its pattern is
   skipped (`removed`), one without a way too (`unreachable`), a moved one served where it is; a line

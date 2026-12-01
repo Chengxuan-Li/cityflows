@@ -11,7 +11,7 @@ import { createGraphCache } from '../routing/graph';
 import { resolveLanes } from '../routing/lanes';
 import { vehicleClasses, type Scenario, type SimParams } from '../schema';
 import { busTimes, type Operations } from '../transit/blocks';
-import { createBusOperations, type BusMover } from '../transit/bus-operations';
+import { busDefaults, createBusOperations, type BusMover } from '../transit/bus-operations';
 import type { MoverPoint } from '../transit/mover';
 import type { BusDetail, BusMetrics } from './types';
 import {
@@ -173,8 +173,11 @@ interface Bus {
   calls: BusCallRecord[];
   stays: boolean;
   sparedJams: number;
-  /** When, and at what segment, the gridlock rule last would have taken it. */
+  /** When, and at what segment, the gridlock rule would have taken it, or it had waited
+   * `blockedS` for a gap out of its bay. */
   jams: { timeS: number; segment: string }[];
+  /** The call whose wait for a gap is among them. */
+  waited: BusCallRecord | null;
   departedS: number | null;
   exitedS: number | null;
 }
@@ -216,6 +219,7 @@ export function createBuses(
     stays: false,
     sparedJams: 0,
     jams: [],
+    waited: null,
     departedS: null,
     exitedS: null,
   }));
@@ -674,6 +678,17 @@ export function createBuses(
           if (bus.replan && lane && !hooks.inGroup(id))
             setWay(bus, { lane: lane.idx, positionM: vehicles.position[id]! }, 'edit');
           if (bus.stop !== -1) stand(bus, timeS);
+        } else if (bus.phase === 'bay') {
+          const call = bus.calls.at(-1);
+          if (
+            call &&
+            bus.waited !== call &&
+            Number.isNaN(call.departS) &&
+            timeS - call.readyS >= busDefaults.blockedS - 1e-9
+          ) {
+            bus.waited = call;
+            bus.jams.push({ timeS, segment: compiled.lanes[bus.at!.lane]!.id });
+          }
         }
       }
       operations.step(timeS);

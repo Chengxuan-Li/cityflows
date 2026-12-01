@@ -134,8 +134,20 @@ parts.push(
 );
 const perSeed = (city: string, on: boolean, value: (day: Stored) => number, digits: number) =>
   f(mean(of(city, on).map(value)), digits);
-const stood = (day: Stored) =>
-  day.stands.filter(({ block, state }) => !block || state === 'driving').length;
+/** Of a bus that stood at a stop: the longest it stood there after its departure was due, s. */
+function pastReady(day: Stored, { block, fromS, toS }: Stand) {
+  const calls = day.bus!.records.find(({ id }) => id === block)!.calls;
+  return Math.max(
+    0,
+    ...calls
+      .filter(({ readyS, departS }) => readyS < toS && (departS ?? Infinity) > fromS)
+      .map(({ readyS, departS }) => Math.min(departS ?? Infinity, toS) - readyS),
+  );
+}
+/** Not for the timetable. */
+const isStand = (day: Stored, stand: Stand) =>
+  !stand.block || stand.state === 'driving' || pastReady(day, stand) >= 300;
+const stood = (day: Stored) => day.stands.filter((stand) => isStand(day, stand)).length;
 parts.push(
   '## Summary (means over the seeds; runs and stands are sums)\n',
   table(
@@ -293,9 +305,13 @@ const clock = (s: number) =>
   `${Math.floor(s / 3600)}:${String(Math.floor((s % 3600) / 60)).padStart(2, '0')}`;
 const waits = ['moving', 'in a queue', 'head at its junction', 'jammed', 'parking', 'arriving'];
 /** Why a vehicle stood, by what it stands behind; null where that says nothing. */
-function reasonOf(day: Stored, { vehicle, block, state, fromS, toS, chain }: Stand) {
+function reasonOf(day: Stored, stand: Stand) {
+  const { vehicle, block, state, fromS, toS, chain } = stand;
   const head = chain.at(-1)!;
-  if (block && state !== 'driving') return 'at its stop, before its departure';
+  if (block && state !== 'driving')
+    return isStand(day, stand)
+      ? `bus ${block} in its bay, for a gap`
+      : 'at its stop, before its departure';
   if (block) return `bus ${block} on its way`;
   if (state === 'in_lot' || head.wait === 4) return 'in a lot or bay';
   if (state === 'queued_destination' || head.wait === 5) return 'not admitted at its destination';
