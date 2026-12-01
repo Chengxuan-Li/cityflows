@@ -7,7 +7,7 @@ import { lonLatToLocal } from '../../src/geo/projection';
 import { parseOsm } from '../../src/importers/osm/parse';
 import { compile } from '../../src/network';
 import { openProject } from '../../src/project/open';
-import type { City } from '../../src/schema';
+import type { City, TransitStopSpec } from '../../src/schema';
 import { limit } from '../timeouts';
 
 // TASK-451: the bus stops of the ten bundled cities, and their archives beside a build without
@@ -58,7 +58,10 @@ describe.for(Object.keys(realPlaceBuilds))('%s', (id) => {
     const poles = new Map(
       data.node.filter((n) => n.tag.highway === 'bus_stop').map((n) => [n.id, n]),
     );
-    const stops = Object.values(city.transit!.stops);
+    // The stops of the rail lines (TASK-454) are no bus stops.
+    const stops = Object.values(city.transit!.stops).filter(
+      ({ at }) => at.kind === 'road' || at.kind === 'unused',
+    );
     const reason = (stop: (typeof stops)[number]) => stop.at.kind === 'unused' && stop.at.reason;
     const read = stops.filter((s) => !reason(s) || reason(s) === 'junction_group');
     let left = 0;
@@ -97,8 +100,11 @@ describe.for(Object.keys(realPlaceBuilds))('%s', (id) => {
     const { nextId: first, ...old } = bare.city;
     expect(JSON.stringify(rest)).toBe(JSON.stringify(old));
     const number = (key: string) => Number(key.slice(3));
-    const stops = Object.keys(transit!.stops).map(number);
+    const ofRail = ({ at }: TransitStopSpec) => at.kind === 'platform' || at.kind === 'tramStop';
+    const all = Object.values(transit!.stops);
+    const stops = all.filter((stop) => !ofRail(stop)).map(({ id }) => number(id));
     const lines = [
+      ...all.filter(ofRail).map(({ id }) => id),
       ...Object.keys(transit!.vehicleTypes),
       ...Object.values(transit!.lines).flatMap((l) => [l.id, ...l.patterns.map((p) => p.id)]),
     ].map(number);

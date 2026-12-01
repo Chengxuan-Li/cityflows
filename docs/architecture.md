@@ -980,9 +980,9 @@ period, repeating departures at each original cadence and retaining train route 
 TASK-454: where the rail graph has `lines` (5.8), both timetables are built from them instead, trains
 and trams each in the order of their ids: the same motion, reservations and route ids, the departures
 asked for at each line's `fromS`. `src/transit/rail-operations.ts` writes the derived service once as
-generated lines, a line a route, and that gives the derived timetable again, hash and all. With one
-difference: where two train routes run on the tracks of one platform against each other, and the rail
-map has another track of it that joins a route's own way at both ends, over running tracks, sidings
+generated lines, a line a route, and that gives the derived timetable again, hash and all; the ten
+bundled archives hold them. With one difference: where two train routes run on the tracks of one
+platform against each other, and the rail map has another track of it that joins a route's own way at both ends, over running tracks, sidings
 and crossovers no route uses and none against its direction, the route that has it on its right hand
 takes it (the same calls; every other route stays), and the two ask to depart by their ids' offsets
 again. Of the ten cities that is Freiburg's Hauptbahnhof alone.
@@ -4946,7 +4946,7 @@ and original-file hashes. T62 proves original bytes and lane/movement hashes rem
 TASK-451 reads bus stops last of all, on the compiled lanes of the finished city
 (`osm/bus-stops.ts`, TASK-421), so that no other id moves. `ImportOptions.busStops` turns it on; it
 is off but in the builds of the ten bundled cities (`bench/bundled-cities.ts`), whose archives hold
-the stops and the bus lines of seed 1 (TASK-453). Bus poles and platforms
+the stops, the bus lines of seed 1 (TASK-453) and the rail lines (TASK-454, section 5.8). Bus poles and platforms
 (`highway=bus_stop`, or a platform for buses), by name, stand on the outermost bus lane at the
 kerb (lane 0 where traffic drives on the left) of the nearest road within 15 m that takes buses,
 has the element on its kerb side and is on the main network; stop positions join the platforms of

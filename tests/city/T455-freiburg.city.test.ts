@@ -9,6 +9,7 @@ import type { City, OperationsPlan } from '../../src/schema';
 import { createEngine } from '../../src/sim/engine';
 import { DEFAULT_SIM_PARAMS } from '../../src/sim/params';
 import { createTransit, scheduledServices } from '../../src/sim/transit';
+import { withoutRailLines } from '../../src/transit/rail-operations';
 import { limit } from '../timeouts';
 
 const built = (city: City) => {
@@ -19,9 +20,9 @@ const built = (city: City) => {
 
 // Digest of main before TASK-455: who boards which run and gets off when, four riders at every stop
 // of every line to the stop after next, in vehicles with 4 places (tram) or 22. No walk network and no road traffic, so
-// that it moves with the trams alone.
+// that it moves with the trams alone. Of the derived service, without the archive's rail lines.
 test('T455 without a plan, riders as before', { timeout: limit(120_000) }, async () => {
-  const compiled = built((await openBundled('freiburg')).city);
+  const compiled = built(withoutRailLines((await openBundled('freiburg')).city));
   const network = transitNetwork(compiled)!;
   expect(new Set(network.stops.map(({ kind }) => kind))).toEqual(new Set(['tram', 'sbahn']));
   const transit = createTransit(compiled, network, DEFAULT_SIM_PARAMS, 1, 0.02, (timeS) =>
@@ -61,8 +62,9 @@ test(
   'T455 without a plan, or with the service off, the same hash',
   { timeout: limit(300_000) },
   async () => {
-    // The archive has stops and a line (TASK-453), which no run serves with the service off.
-    const { city: planned } = await openBundled('freiburg');
+    // The archive has stops and a line (TASK-453), which no run serves with the service off. Its rail
+    // lines (TASK-454) are served.
+    const planned = withoutRailLines((await openBundled('freiburg')).city);
     const { transit: plan, ...city } = planned;
     expect(Object.keys(plan!.lines)).toHaveLength(1);
     const [road] = Object.values(city.roads).filter(({ lanes }) =>

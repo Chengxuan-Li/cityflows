@@ -94,8 +94,10 @@ test.for(pins)(
     if (!result.ok) throw new Error(JSON.stringify(result.diagnostics));
     finishWalk();
     const { compiled } = result;
-    // TASK-453: the bundled bus lines are not part of the graph; nothing else may move with them.
-    expect(hash({ ...compiled, transit: undefined })).toBe(pin.compiled);
+    // TASK-453, TASK-454: the bundled bus and rail lines are not part of the graph; nothing else may
+    // move with them.
+    const rail = { ...compiled.rail, lines: undefined };
+    expect(hash({ ...compiled, transit: undefined, rail })).toBe(pin.compiled);
     const trips = scheduleTrips(city, population!, scenario!, compiled);
     const engine = createEngine();
     engine.load({ compiled, trips, scenario: scenario!, population });

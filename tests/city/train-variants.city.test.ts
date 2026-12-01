@@ -4,9 +4,11 @@ import { compile } from '../../src/network';
 import { compileRail } from '../../src/network/rail';
 import { buildTramTimetable, railTimetable } from '../../src/network/trams';
 import { builtVariant, trainVariantFor } from '../../src/render3d/train-variants';
+import { withoutRailLines } from '../../src/transit/rail-operations';
 
 test('TASK-387: Freiburg keeps its tram service after an import shifts IDs by two', async () => {
-  const { city } = await openBundled('freiburg');
+  // The derived service: rail lines name the nodes and tracks of one import (TASK-454).
+  const city = withoutRailLines((await openBundled('freiburg')).city);
   const before = buildTramTimetable(compileRail(city)!);
   const shift = (id: string) => id.replace(/\d+$/, (number) => String(Number(number) + 2));
   city.roads = Object.fromEntries(

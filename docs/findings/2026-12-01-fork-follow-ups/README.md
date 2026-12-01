@@ -1,5 +1,8 @@
 # Fork follow-ups (TASK-449)
 
+**Rule 1 is in `main` (owner, 2026-12-01); rule 2 is not accepted and not in `main`.** What follows describes both; rule 1 alone is
+under "Rule 1 alone".
+
 2026-12-01, base `6ae8eb7a`. The places PR 38 listed, each traced by compiling the ten committed archives with one switch at a
 time. Two rules are built, one commit each (`bendForks`, `sideBySide`); the rest is reported. Every committed archive
 compiles with both, no connector moves. Archives and pins are not rebuilt.
@@ -106,6 +109,20 @@ Outside the tolerance, for the owner:
   1.20, `r:68` 0.68 m. The zones end earlier; the lanes themselves are nearer their own line (`r:5104` 4.16 to 3.33 m, `r:5658` 4.30 to 3.35) or
   as far (`r:68`, `r:2357`), except Zurich `r:4810` 3.51 to 4.15 and Boston `r:4181` 3.51 to 3.69.
 - `r:4810` is 2.40 m outside its block (1.76): the ramp's hold is clipped to half its road.
+
+## Rule 1 alone
+
+The ten rebuilt archives against `68405c0b`, the same measures. Eight cities are identical in every measure; of the exceptions
+above, Philadelphia's `n:625` and all of Heathrow's are rule 2's. Six roads change in Zurich, two in Boston; no archive's connector
+or strip moves.
+
+| | Zurich | Boston |
+|---|---|---|
+| overlap, lane overlap (m²) | 1072.8 to 1062.4, 1704.1 to 1694.7 | same |
+| voids (m²) | 15644.6 to 15692.2 (`r:2091`/`r:2093` 193.7 to 241.4) | same |
+| roads over 2 m outside | 18 to 19 (`r:4810` 1.8 to 2.4) | same |
+| width outside the zones (m) | `r:2357` 0.59 to 1.20, `r:68` 0.35 to 0.68; `r:5839` 0.60 to 0.04, `r:1064` 0.29 to 0.06, `r:2093` 0.34 to 0.04 | `r:4181` 0.17 to 0.36; `r:4179` 0.18 to 0.11 |
+| joins over 5 cm, folds, corners, bulge, end overlap, through | same (none moves over 5 mm) | same (`n:2041` 0.015 to 0.020 m) |
 
 ## Pins that would move (left)
 

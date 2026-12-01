@@ -10,7 +10,7 @@ test(
   () =>
     openFreiburg().then(({ city: bundled }) => {
       const city: City = structuredClone(bundled);
-      const lines = Object.values(city.transit!.lines);
+      const lines = Object.values(city.transit!.lines).filter(({ mode }) => mode === 'bus');
       expect(lines.length).toBeGreaterThan(0);
       const startS = 7 * 3600;
       for (const line of lines)
