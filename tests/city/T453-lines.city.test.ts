@@ -16,8 +16,15 @@ import { limit } from '../timeouts';
 // TASK-453: the bus lines of seed 1 over the stops the importer reads (TASK-451), in the ten cities
 // as they are bundled. The archives hold no stops before phase 2.
 
-/** Lines, and the hubs no line calls at. TASK-421 had 30 lines: one more in Freiburg and in Lübeck,
- * over stops TASK-451 refuses since their bus would stand in a junction group. */
+/** Lines, and the hubs no line calls at. TASK-421's generator had 30 lines (Heathrow 6) and has 31
+ * on these archives (Heathrow 7). 29 are left, since TASK-451 refuses a stop where the bus would
+ * stand in a junction group:
+ * - Freiburg 1, not 2: Faulerstraße, on both lines, is refused; the second is left, without it.
+ * - Lübeck 3, not 4: line 4 called at Fackenburger Allee, on an inner road, where the compile refuses
+ *   a stop too.
+ * - York 4 as before, but lines 1 and 3 are others: St Denys' Road, on line 1, is refused.
+ * - Heathrow 7, not 6: the fork fix (TASK-431) has five more stops and so a line to Heathrow Central.
+ * The other cities are as TASK-421 had them; Boston's refused stop was on no line. */
 const expected: Record<string, [lines: number, hubsWithout: Record<string, string>]> = {
   freiburg: [1, { 'Freiburg ZOB': 'no_route' }],
   munich: [1, {}],
@@ -32,10 +39,7 @@ const expected: Record<string, [lines: number, hubsWithout: Record<string, strin
   luebeck: [3, { Fleischhauerstraße: 'no_route', Koberg: 'no_route' }],
   york: [4, { 'Museum Street': 'no_route' }],
   'london-city-airport': [2, {}],
-  heathrow: [
-    6,
-    { 'Heathrow Central Bus Station': 'too_long', 'Heathrow Airport Terminal 3': 'too_long' },
-  ],
+  heathrow: [7, { 'Heathrow Airport Terminal 3': 'too_long' }],
   'zurich-airport': [4, {}],
   'boston-logan': [
     4,
@@ -178,8 +182,8 @@ describe.for(Object.keys(expected))('%s', (id) => {
   });
 });
 
-test('the ten cities give 28 lines, none in Sindelfingen', () => {
+test('the ten cities give 29 lines, none in Sindelfingen', () => {
   expect(Object.keys(counts).sort()).toEqual(Object.keys(realPlaceBuilds).sort());
-  expect(Object.values(counts).reduce((sum, lines) => sum + lines, 0)).toBe(28);
+  expect(Object.values(counts).reduce((sum, lines) => sum + lines, 0)).toBe(29);
   expect(counts.sindelfingen).toBe(0);
 });
