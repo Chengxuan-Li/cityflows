@@ -30,6 +30,7 @@ import {
 import { paintedCity } from '../src/render/road-paint';
 import { buildingPieces, buildRoof } from '../src/render3d/roofs';
 import { markingThemes } from '../src/render/style';
+import type { City } from '../src/schema';
 import { cityMarkingTheme } from '../src/schema/marking-theme';
 import { openFreiburg } from './freiburg';
 
@@ -44,11 +45,12 @@ import { openFreiburg } from './freiburg';
 //                                 --buildings keeps the surroundings on, for roofs)
 // `fetch` reads the service's capabilities, stops unless its access constraints are the open
 // licence below, and saves the box as JPEG tiles with `tiles.json`. The tiles are third-party
-// data and stay outside the repository.
+// data and stay outside the repository. `bench/aerial-places.ts` (TASK-446) uses the same overlay
+// for named places of several cities.
 
-const SERVICE = 'https://owsproxy.lgl-bw.de/owsproxy/ows/WMS_LGL-BW_ATKIS_DOP_20_C';
-const LAYER = 'IMAGES_DOP_20_RGB';
-const LICENCE = 'dl-de/by-2-0';
+export const SERVICE = 'https://owsproxy.lgl-bw.de/owsproxy/ows/WMS_LGL-BW_ATKIS_DOP_20_C';
+export const LAYER = 'IMAGES_DOP_20_RGB';
+export const LICENCE = 'dl-de/by-2-0';
 /** The source note the licence asks for: holder and year of retrieval (the service's example). */
 export const ATTRIBUTION =
   'Orthophoto: LGL-BW (2026) Datenlizenz Deutschland - Namensnennung - Version 2.0, www.lgl-bw.de';
@@ -65,7 +67,7 @@ const DEG = Math.PI / 180;
 /** The project's origin (`city.geo.origin`); `render` checks it against the project. */
 const ORIGIN = { lon: 7.8459, lat: 47.9952 };
 
-interface Tile {
+export interface Tile {
   file: string;
   /** Local frame, m. */
   x0: number;
@@ -79,10 +81,10 @@ interface Tile {
 
 /** The local frame is Web Mercator scaled by cos(lat0) about the origin (`src/geo/projection`),
  * so an EPSG:3857 image maps onto it by a scale and a shift, with no resampling of our own. */
-function mercatorBox(x0: number, y0: number, x1: number, y1: number) {
-  const scale = Math.cos(ORIGIN.lat * DEG);
-  const mx = EARTH_RADIUS_M * ORIGIN.lon * DEG;
-  const my = EARTH_RADIUS_M * Math.log(Math.tan(Math.PI / 4 + (ORIGIN.lat * DEG) / 2));
+export function mercatorBox(x0: number, y0: number, x1: number, y1: number, origin = ORIGIN) {
+  const scale = Math.cos(origin.lat * DEG);
+  const mx = EARTH_RADIUS_M * origin.lon * DEG;
+  const my = EARTH_RADIUS_M * Math.log(Math.tan(Math.PI / 4 + (origin.lat * DEG) / 2));
   return [mx + x0 / scale, my - y1 / scale, mx + x1 / scale, my - y0 / scale];
 }
 
@@ -148,21 +150,25 @@ async function fetchTiles(dir: string) {
 }
 
 type Ring = Vec2[];
-type Line = { points: Vec2[]; cls: string };
+export type Line = { points: Vec2[]; cls: string };
 
 const inBox = (p: Vec2, margin = 30) =>
   p.x > BOX.x0 - margin && p.x < BOX.x1 + margin && p.y > BOX.y0 - margin && p.y < BOX.y1 + margin;
 
-/** The overlay's shapes in the local frame: the drawn carriageway's edge (the union of road
- * surfaces, junction polygons, tapers and gore pavement, per grade), parking strips, the paint,
- * the OSM centrelines and the tram rails, coloured by form (TASK-220). */
 async function overlayGeometry() {
   const project = await openFreiburg();
   const city = project.city;
   if (city.geo?.origin.lon !== ORIGIN.lon || city.geo.origin.lat !== ORIGIN.lat)
     throw new Error('The Freiburg project moved its origin: refetch the tiles');
+  return cityOverlay(city, inBox);
+}
+
+/** The overlay's shapes of the part of a city `inBox` keeps, in the local frame: the drawn carriageway's edge (the union of road
+ * surfaces, junction polygons, tapers and gore pavement, per grade), parking strips, the paint,
+ * the OSM centrelines and the tram rails, coloured by form (TASK-220). */
+export function cityOverlay(city: City, inBox: (p: Vec2, margin?: number) => boolean) {
   const result = compile(city);
-  if (!result.ok) throw new Error('Freiburg must compile');
+  if (!result.ok) throw new Error(`${city.name} must compile`);
   const compiled = paintedCity(result.compiled);
   const theme = markingThemes[cityMarkingTheme(city)];
   const roads = compiled.roads.filter((road) => road.surface.some((p) => inBox(p)));
@@ -173,6 +179,7 @@ async function overlayGeometry() {
   };
   const lines: Line[] = [];
   const polygons: Line[] = [];
+  const laneEdges: Line[] = [];
   const paint = (shapes: readonly MarkingShape[]) => {
     for (const shape of shapes) {
       const cls = `m-${shape.role}`;
@@ -185,8 +192,14 @@ async function overlayGeometry() {
     const geometry = roadMarkingGeometry(compiled, road, city, theme);
     for (const ring of [...geometry.pavement, ...gorePavement(compiled, road)])
       addSurface(road.grade, ring);
+    const { lanes } = transitionGeometry(compiled, road);
+    for (const lane of lanes)
+      laneEdges.push(
+        { points: lane.left, cls: `lane-edge ${road.id}` },
+        { points: lane.right, cls: `lane-edge ${road.id}` },
+      );
     if (road.lanes.some((i) => compiled.lanes[i]!.taperStartM || compiled.lanes[i]!.taperEndM))
-      for (const lane of transitionGeometry(compiled, road).lanes)
+      for (const lane of lanes)
         addSurface(road.grade, [...lane.left, ...[...lane.right].reverse()]);
     paint(geometry.below);
     paint(geometry.above);
@@ -236,7 +249,19 @@ async function overlayGeometry() {
         if (roof.shape !== 'flat')
           roofs.push(...roofEdges(roof.roof.getAttribute('position').array));
       }
-  return { city, compiled, kerbs, strips, centrelines, rails, lines, polygons, labels, roofs };
+  return {
+    city,
+    compiled,
+    kerbs,
+    strips,
+    centrelines,
+    rails,
+    lines,
+    polygons,
+    laneEdges,
+    labels,
+    roofs,
+  };
 }
 
 /** A roof mesh's eaves and fold lines in plan: the edges of its sloped triangles that border
@@ -306,8 +331,8 @@ export interface View {
 
 /** A cross-section square to a road's OSM centreline, positive to the right of travel, with the
  * offsets where it crosses the drawn kerbs and lane, edge and centre lines. */
-function section(
-  geometry: Awaited<ReturnType<typeof overlayGeometry>>,
+export function section(
+  geometry: { city: Pick<City, 'roads'>; kerbs: Line[]; lines: Line[]; laneEdges: Line[] },
   [roadId, atM, halfM]: [string, number, number],
 ) {
   const line = geometry.city.roads[roadId as never]!.centerline;
@@ -340,6 +365,11 @@ function section(
     centre,
     normal,
     kerbs: crossings(geometry.kerbs, true),
+    /** The road's own lane edges, where the kerbs merge with another road's. */
+    own: crossings(
+      geometry.laneEdges.filter((l) => l.cls === `lane-edge ${roadId}`),
+      false,
+    ),
     lines: crossings(
       geometry.lines.filter((l) => /m-(lane|edge|centre|channel)/.test(l.cls)),
       false,
@@ -347,15 +377,49 @@ function section(
   };
 }
 
-const path = (points: readonly Vec2[], closed: boolean) =>
+export const path = (points: readonly Vec2[], closed: boolean) =>
   points.map((p, i) => `${i ? 'L' : 'M'}${p.x.toFixed(2)} ${p.y.toFixed(2)}`).join('') +
   (closed ? 'Z' : '');
 
-function overlayPage(
-  tiles: Tile[],
-  dataDir: string,
-  geometry: Awaited<ReturnType<typeof overlayGeometry>>,
-) {
+/** Page code: the imagery's grey level (0 to 255) across a polyline: for each offset (m, right of
+ * travel), the mean over stations every 0.2 m along it, sampled bilinearly from the images. */
+export const profileScript = (box: typeof BOX, groundM: number) => `
+window.profile = async (line, offsets) => {
+  if (!window.pixels) {
+    const box = ${JSON.stringify(box)}, k = ${1 / groundM};
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.round((box.x1 - box.x0) * k); canvas.height = Math.round((box.y1 - box.y0) * k);
+    const g = canvas.getContext('2d');
+    for (const el of document.querySelectorAll('#imagery image')) {
+      const img = new Image(); img.src = el.getAttribute('href'); await img.decode();
+      g.drawImage(img, (el.getAttribute('x') - box.x0) * k, (el.getAttribute('y') - box.y0) * k, el.getAttribute('width') * k, el.getAttribute('height') * k);
+    }
+    const data = g.getImageData(0, 0, canvas.width, canvas.height).data;
+    window.pixels = { data, w: canvas.width, h: canvas.height, box, k };
+  }
+  const { data, w, h, box, k } = window.pixels;
+  const grey = (x, y) => {
+    const u = (x - box.x0) * k - 0.5, v = (y - box.y0) * k - 0.5;
+    const i = Math.floor(u), j = Math.floor(v), fu = u - i, fv = v - j;
+    if (i < 0 || j < 0 || i + 1 >= w || j + 1 >= h) return NaN;
+    const at = (a, b) => { const o = (b * w + a) * 4; return (data[o] + data[o + 1] + data[o + 2]) / 3; };
+    return (1 - fv) * ((1 - fu) * at(i, j) + fu * at(i + 1, j)) + fv * ((1 - fu) * at(i, j + 1) + fu * at(i + 1, j + 1));
+  };
+  const sums = offsets.map(() => [0, 0]);
+  for (let s = 1; s < line.length; s++) {
+    const a = line[s - 1], b = line[s], len = Math.hypot(b.x - a.x, b.y - a.y);
+    const t = { x: (b.x - a.x) / len, y: (b.y - a.y) / len }, n = { x: -t.y, y: t.x };
+    for (let d = 0; d < len; d += 0.2)
+      offsets.forEach((o, i) => {
+        const value = grey(a.x + t.x * d + n.x * o, a.y + t.y * d + n.y * o);
+        if (!Number.isNaN(value)) { sums[i][0] += value; sums[i][1]++; }
+      });
+  }
+  return sums.map(([sum, count]) => (count ? sum / count : null));
+};
+`;
+
+function overlayPage(tiles: Tile[], dataDir: string, geometry: ReturnType<typeof cityOverlay>) {
   const group = (cls: string, items: Line[], closed: boolean) =>
     `<g class="${cls}">${items.map((l) => `<path class="${l.cls}" d="${path(l.points, closed)}"/>`).join('')}</g>`;
   const images = tiles
@@ -457,42 +521,7 @@ window.show = (v, attribution, cuts) => {
   document.getElementById('caption').textContent = v.id + ' | ' + attribution + ' | roads, paint: OpenStreetMap contributors, ODbL';
   return [w, h];
 };
-// The imagery's grey level (0 to 255) across a polyline: for each offset (m, right of travel),
-// the mean over stations every 0.2 m along it, sampled bilinearly from the tiles.
-window.profile = async (line, offsets) => {
-  if (!window.pixels) {
-    const box = ${JSON.stringify(BOX)}, k = ${1 / GROUND_M};
-    const canvas = document.createElement('canvas');
-    canvas.width = Math.round((box.x1 - box.x0) * k); canvas.height = Math.round((box.y1 - box.y0) * k);
-    const g = canvas.getContext('2d');
-    for (const el of document.querySelectorAll('#imagery image')) {
-      const img = new Image(); img.src = el.getAttribute('href'); await img.decode();
-      g.drawImage(img, (el.getAttribute('x') - box.x0) * k, (el.getAttribute('y') - box.y0) * k);
-    }
-    const data = g.getImageData(0, 0, canvas.width, canvas.height).data;
-    window.pixels = { data, w: canvas.width, h: canvas.height, box, k };
-  }
-  const { data, w, h, box, k } = window.pixels;
-  const grey = (x, y) => {
-    const u = (x - box.x0) * k - 0.5, v = (y - box.y0) * k - 0.5;
-    const i = Math.floor(u), j = Math.floor(v), fu = u - i, fv = v - j;
-    if (i < 0 || j < 0 || i + 1 >= w || j + 1 >= h) return NaN;
-    const at = (a, b) => { const o = (b * w + a) * 4; return (data[o] + data[o + 1] + data[o + 2]) / 3; };
-    return (1 - fv) * ((1 - fu) * at(i, j) + fu * at(i + 1, j)) + fv * ((1 - fu) * at(i, j + 1) + fu * at(i + 1, j + 1));
-  };
-  const sums = offsets.map(() => [0, 0]);
-  for (let s = 1; s < line.length; s++) {
-    const a = line[s - 1], b = line[s], len = Math.hypot(b.x - a.x, b.y - a.y);
-    const t = { x: (b.x - a.x) / len, y: (b.y - a.y) / len }, n = { x: -t.y, y: t.x };
-    for (let d = 0; d < len; d += 0.2)
-      offsets.forEach((o, i) => {
-        const value = grey(a.x + t.x * d + n.x * o, a.y + t.y * d + n.y * o);
-        if (!Number.isNaN(value)) { sums[i][0] += value; sums[i][1]++; }
-      });
-  }
-  return sums.map(([sum, count]) => (count ? sum / count : null));
-};
-</script></body></html>`;
+${profileScript(BOX, GROUND_M)}</script></body></html>`;
 }
 
 /** The findings' close-ups (docs/findings/2026-11-19-aerial-check): the overlay, and the same
@@ -975,32 +1004,36 @@ function parseView(spec: string): View {
   };
 }
 
-const [command, ...args] = process.argv.slice(2);
-if (command === 'fetch' && args.length === 1) await fetchTiles(resolve(args[0]!));
-else if (command === 'render' && args.length >= 2) {
-  const [dataDir, out, flag, value] = args;
-  const views =
-    flag === '--sweep'
-      ? sweep()
-      : flag === '--view'
-        ? args.slice(3).map(parseView)
-        : VIEWS.filter((view) => flag !== '--only' || value!.split(',').includes(view.id));
-  await render(resolve(dataDir!), resolve(out!), views);
-} else if (command === 'shots3d' && args.length >= 1) {
-  const option = (name: string) => {
-    const i = args.indexOf(name);
-    return i < 0 ? undefined : args[i + 1];
-  };
-  const only = option('--only')?.split(',');
-  await shots3d(
-    resolve(args[0]!),
-    VIEWS.filter((view) => !only || only.includes(view.id)),
-    Number(option('--port') ?? 5416),
-    args.includes('--buildings'),
-  );
-} else if (command === 'register' && args.length === 1) {
-  console.info(JSON.stringify(registration(await railProfiles(resolve(args[0]!))), null, 2));
-} else
-  throw new Error(
-    'Usage: bench/aerial-overlay.ts fetch <data-dir> | register <data-dir> | render <data-dir> <out-dir> [--sweep | --view <spec>... | --only <id,id>] | shots3d <out-dir> [--only <id,id>] [--port <n>] [--buildings]',
-  );
+if (process.argv[1]?.replaceAll('\\', '/').endsWith('bench/aerial-overlay.ts')) await main();
+
+async function main() {
+  const [command, ...args] = process.argv.slice(2);
+  if (command === 'fetch' && args.length === 1) await fetchTiles(resolve(args[0]!));
+  else if (command === 'render' && args.length >= 2) {
+    const [dataDir, out, flag, value] = args;
+    const views =
+      flag === '--sweep'
+        ? sweep()
+        : flag === '--view'
+          ? args.slice(3).map(parseView)
+          : VIEWS.filter((view) => flag !== '--only' || value!.split(',').includes(view.id));
+    await render(resolve(dataDir!), resolve(out!), views);
+  } else if (command === 'shots3d' && args.length >= 1) {
+    const option = (name: string) => {
+      const i = args.indexOf(name);
+      return i < 0 ? undefined : args[i + 1];
+    };
+    const only = option('--only')?.split(',');
+    await shots3d(
+      resolve(args[0]!),
+      VIEWS.filter((view) => !only || only.includes(view.id)),
+      Number(option('--port') ?? 5416),
+      args.includes('--buildings'),
+    );
+  } else if (command === 'register' && args.length === 1) {
+    console.info(JSON.stringify(registration(await railProfiles(resolve(args[0]!))), null, 2));
+  } else
+    throw new Error(
+      'Usage: bench/aerial-overlay.ts fetch <data-dir> | register <data-dir> | render <data-dir> <out-dir> [--sweep | --view <spec>... | --only <id,id>] | shots3d <out-dir> [--only <id,id>] [--port <n>] [--buildings]',
+    );
+}
