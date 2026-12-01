@@ -2826,7 +2826,8 @@ Step sequence, in this order every step:
    controllers on the previous step's vehicles and waiting walkers).
 2. Spawn: for each `out` or `both` connector in index order, release queued trips whose
    departure time has passed while the lane has a free gap of `spawnMinGapM` at the connector
-   and the connector's per-minute budget allows. A released trip gets a route request from the
+   and the connector's per-minute budget allows. TASK-460: the gap counts a vehicle whose front has
+   left the lane, wherever it is. A released trip gets a route request from the
    connector lane; `no_route` fails the trip without spawning. A trip that needs parking fails
    as `no_parking` only when a car from its departure lanes could reach one of its facilities
    (movements and lane changes on legal car lanes, `src/network/car-service.ts`); reaching none
@@ -2835,10 +2836,15 @@ Step sequence, in this order every step:
    with a gateway end fail with `unsupported_mode` (T15).
 3. Proposals, for every driving vehicle in (lane idx, position descending) order, from the
    state at the start of the step:
-   - Leader: the next vehicle ahead on the same lane, else on the movement the vehicle will
-     take, else on the lane after it. TASK-444: the first car on a lane or movement also follows the
+   - Leader: the next vehicle ahead on the same lane or movement, else the one whose rear is the
+     nearest on the way ahead: at the lane's end any vehicle that has left it, until its rear is past
+     the end and its front off the movement it took (TASK-460: wherever that front is, along the
+     movements it came by), and then the lane its own movement ends in. TASK-460: the way goes on, along
+     the planned route, past lanes after the next junction until the longest body and `minGapM` are
+     covered from the start of the first; a vehicle that arrives on its lane looks to that lane's end.
+     `leaderOf`, `engine.ts`. TASK-444: the first car on a lane or movement also follows the
      car farther along (by the rears) that took another movement from the same lane, while that
-     car's tail is short of its movement's end and only from the point on its own path where their
+     car's tail is short of its movement's end, wherever its front is, and only from the point on its own path where their
      bodies (0.1 m wider a side, each with its rear on its own path) would meet; `tailInMouth`,
      `intersection.ts`. A red or ungranted movement is a standing obstacle at
      the lane end (TASK-072: at the lane's `stopM`, see below). With `driver.signalLineBraking`
