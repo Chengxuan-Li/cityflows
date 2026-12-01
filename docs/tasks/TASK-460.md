@@ -76,4 +76,7 @@ all / 1 in two of five (limit 3). Its jam is probably longer with D, for what re
 - `tests/traffic/bundled-airport-load.test.ts`, the first minute of the four airports (loaded states, graphs, boards the same): the way past short lanes; in London City, Zurich and Heathrow also D's spawn gap or E.
 - `tests/city/freiburg.city.test.ts`, the morning: D (E leaves it).
 
-**Not run.** The gate tool, e2e, other seeds than the shifts, full demand, the mornings on main `039ff06c` (TASK-437 moves 13 stop lines in Munich and Philadelphia).
+**Run** on main `2b62e8b4` merged: `npm run check`, `test:traffic:light`, `test:city` (the eight bundled mornings and Freiburg's within their limits) and the airport load
+test. After it main brought only bench, tests and docs.
+
+**Not run.** The gate tool, e2e, other seeds than the shifts, full demand, the overlap count on main after TASK-437 (13 stop lines in Munich and Philadelphia).
