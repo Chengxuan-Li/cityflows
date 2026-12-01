@@ -625,7 +625,7 @@ grade 0; terminals and hangars are the buildings the context already draws.
 Absent = none, and an empty plan (no stop, line, vehicle type, depot or disruption) is the same:
 it compiles to nothing, and opening and saving a project leave it out. Runs, blocks, duties and the
 ledger are derived (section 8) and never saved. Until TASK-454 tram and train service stays derived
-from the rail network, and nothing drives on a plan before TASK-452.
+from the rail network; bus lines drive where the bus service is on (TASK-452, section 8).
 
 ```ts
 interface OperationsPlan {
@@ -1189,6 +1189,12 @@ routing, demand, the timetable or simulation state.
   by side with dividers to the point where the branches separate, and an absorbing merge's
   outer edge as one smooth taper over `taperM`; a change to which nodes are continuation
   nodes is allowed only where every movement stays as compiled.
+- TASK-431 (refines TASK-080). Branches have parted once their own lane blocks stay clear of each
+  other for the taper's length (plus the cuts, side by side); where they meet again farther out is
+  not that fork. Where a branch leaves the node's straight ray by more than a lane width (3.5 m)
+  while it is held, the continuation's branches follow the ray bent onto the mean of their own lines
+  instead; a fork that shares a trunk lane does so only where that lane's split, over the whole
+  speed taper, is over by the parting and all its branches are one-way.
 - TASK-348 (lane geometry under junction groups and signalised crossings; owner decisions
   2026-11-25/26). (1) Deferred (lead, 2026-11-26): an inner road of a junction group keeping
   0.5 m of lane under its cuts instead of 5 m, so that where it is shorter than its members' cuts
@@ -1476,7 +1482,8 @@ drop, such as a two-lane street narrowing to one, is how roads are built. So is
 `realign_limited` (13 step 12): it reports what the importer did, nothing to act on. So is
 `reference_eased` (TASK-082, 5.1): a reference line eased more than 5 cm from its source.
 
-Warnings (compile succeeds, shown in the validation panel):
+Warnings (compile succeeds, shown in the validation panel; `connector_moved` comes from opening a
+project, section 12):
 `disconnected_component` (lanes outside the largest weakly connected component, where
 movements and adjacent lanes of one road count as links regardless of direction; directional
 reachability is covered by `dead_end` and `connector_unreachable`),
@@ -2707,7 +2714,7 @@ type FailReason = 'no_route' | 'no_walk_route' | 'unsupported_mode' | 'destinati
   | 'gridlocked';                                     // TASK-077, after maxRespawns
 
 interface TrafficEngine {
-  load(input: { compiled: CompiledCity; trips: TripRequest[]; scenario: Scenario; population?: Person[]; params?: Partial<SimParams> }): void;
+  load(input: { compiled: CompiledCity; trips: TripRequest[]; scenario: Scenario; population?: Person[]; busService?: boolean; params?: Partial<SimParams> }): void;
   patch(compiled: CompiledCity): PatchResult;   // TASK-051, live edits below
   step(n?: number): void;
   readonly timeS: number;        // seconds since midnight of the scenario day
@@ -3311,7 +3318,7 @@ line and stop, TASK-128's riders apart, the most aboard per line, waits, denied 
 who gave up. The transit state enters the state hash only once a rider of the mode choice has come.
 
 TASK-450: service derived from the operations plan is `src/transit`, pure and outside the engine;
-nothing calls it there yet and no plan enters the state hash before TASK-452.
+buses run on it where the bus service is on (TASK-452, below).
 `planOperations(transit, times)` (`blocks.ts`) makes a run of every departure (id
 `<pattern>@<departure>`: planned legs, then the least dwell at each stop) and links the runs of a
 line to blocks, the trips one vehicle makes: in order of departure, a run takes the vehicle that was
@@ -3324,6 +3331,47 @@ skipped or open. `mover.ts` is the boundary as types: a `Mover` says where a blo
 speed, the stop it stands at and whether it can enter a road, stop or track; operations command
 leave depot, drive to a stop, dwell and hold until, skip, cancel, finish. Randomness in either is
 seeded by run id.
+
+TASK-452 bus service (`sim/bus.ts` the mover, `transit/bus-operations.ts` the operations). Off
+unless the load input says `busService` and the plan has bus runs; off, and without a plan, nothing
+differs in any hash, snapshot or metric. The switch is not saved.
+- **Vehicles.** One of class `bus` for each block, with ids after the trips'. It has no trip: it is in
+  no trip count, outcome or class count (`accounting`), only in the roads' speeds, the snapshot and,
+  with operations, the state hash. `Metrics.buses` has the ledger's totals, cancelled runs, skipped
+  calls and detours by reason and the buses the gridlock rule named; `VehicleDetail.bus` the line,
+  run, next stop and delay. The engine's city has a connector without a place for each road stop,
+  depot entry and gateway entry (`withBusPoints`); they follow the others, in order.
+- **Way.** The compiled legs bind: the lanes are resolved along their roads. Off them only where a
+  road is closed, the lanes do not lead along them or the bus missed its turn, with roads off the
+  way at ten times their time; the call records why (`closed_road`, `lanes`, `missed_turn`). No
+  congestion reroute and no head detour. From and to a depot it finds its own way.
+- **Stops.** The front stands at the stop, or farther on where the body would else reach over the
+  lane's start or a rail crossing. A lane stop holds `capacity` buses one behind the other, a lay-by
+  its own number; a bus that finds the lay-by full dwells in the lane. A lay-by needs the kerb lane
+  (right, or left in left-hand traffic). Out of it a bus waits for a spawn gap; cars do not yield.
+- **Timetable.** Dwell is the least dwell of the call. A bus waits for its departure at timing points
+  and at the first stop of a run; before a first stop's doors must open it waits beside the lane (a
+  layover bay without a limit, assumed; not off the kerb lane). Over 3,600 s between two runs it
+  leaves the road meanwhile (assumed).
+- **Start and end.** A block comes over the gateway its line turns at, else out of its depot (due at
+  the stop 60 s early, assumed), else at its first stop (10 s early); it ends at the same kind of
+  place. It has the gap before the cars of an origin's queue. A depot's `capacity` is its number of
+  blocks, the rest cancelled (`no_vehicle`); runs before the load time are (`before_start`).
+- **Disruptions.** `cancelTrips` takes the departures in its window (a block's bus goes home and comes
+  back, unless the turn leads to its next run anyway), `closeStop` is driven past, `speedLimit`
+  scales a line's speed. `blockTrack` is not for buses.
+- **Gridlock.** No bus is respawned or fades. Where the rule would take one it is listed
+  (`Metrics.buses.blocked`); one standing 900 s on its way gives the rest of its block up
+  (`blocked`), stays, and goes off the road when it can. A car's time does not count while the queue
+  it heads, or its lot exit, is held by a bus standing at a stop in its lane.
+- **Live edits.** A bus keeps its lane, place and block. A stop gone from the city or its pattern is
+  skipped (`removed`), one without a way too (`unreachable`), a moved one served where it is; a line
+  that the edit turned off finishes its day on what is left of its way; a deleted line's runs not
+  begun are cancelled (`line_removed`). A bus whose road is gone under it is taken out with its block
+  (`stranded`), as a car. A plan with a run or a stop on a run that the loaded one has not is refused
+  as a place addition is, and the run is stale.
+- **Not yet.** Riders and dwell by riders (TASK-455), the vehicle type's length, speed and
+  acceleration (the class `bus` drives), an earlier turn of a late bus, service of the day before.
 
 A patch is deterministic: the same patches at the same steps give the same state hash (T19).
 The engine never applies a patch mid-step; the host handles the request between loop ticks
@@ -3397,7 +3445,8 @@ zero. Local vans split delivery/service equally by a seeded draw; other local tr
 private and through trips retain purpose through. Walk-mode trips keep car/private metadata
 but travel on foot; bus, rail and gateway-ended walks fail as unsupported. Saved trips missing labels parse as car/private, or through
 for established `through:` trip IDs. Summary counts include each class; the demand panel also
-shows completed trips per class. Buses have no stops, routes or transit operations.
+shows completed trips per class. These buses have no stops or lines; those of the operations plan
+are no trips (section 8).
 
 TASK-042 comparison saves a baseline `{ city, scenario, population? }`. The variant references
 the current editor `cityVersion`. Both runs use the baseline scenario, seed and the same trip
@@ -4674,6 +4723,11 @@ baseline.json     { city: City, scenario: Scenario, population?: Person[] } opti
   `migrateCity(json)` keyed on `schemaVersion`, and returns a structured error naming the file
   and the first validation path on failure. Adding a schema version requires a fixture saved in
   the old version and a migration test.
+- TASK-431: a project whose city the compiler rejects only for its connectors (`connector_invalid`,
+  `parking_invalid`: lanes laid out shorter than when it was saved) loads with those past a lane's
+  end moved to the end, and a lot's mapped portal to the station beside its mouth, each with a
+  `connector_moved` warning (`src/project/fit-connectors.ts`, at the session's first compile). Other
+  errors still refuse the project. A saved baseline is fitted on its own, when restored or compared.
 - Round-trip test (T14): save, open in a fresh process, compare city and scenario hashes, run
   N steps on both and compare `stateHash()`.
 - Exports (Gate 4): GeoJSON of roads and places (lossy, documented), CSV trip list, CSV of
@@ -4858,7 +4912,8 @@ spines and smoothed-away vertices remain diagnosed rather than guessed. Road spl
 original public/aisle/place IDs, direction, access and geometry, and preserves downstream turn
 rules and crossing overrides at their original ends. The repair runs after walk, rail and
 tram-stop import, retaining every pre-existing ID and the complete rail timetable. Affected
-connector world positions are projected onto the corresponding split lane; the existing lot
+connector world positions are projected onto the corresponding split lane (TASK-432: so is a connector
+left past the end of a lane whose cut a join moved); the existing lot
 entry and car-egress inference refreshes only affected facilities and retains prior portals.
 Only newly allocated public halves carry the `lotJunction` inference marker. Compilation
 keeps ordinary ID order for unmarked roads, then appends marked halves in ID order. Thus

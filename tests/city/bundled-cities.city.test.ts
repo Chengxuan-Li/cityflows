@@ -40,11 +40,13 @@ test('the panel lists every bundled real place not held out of it, and each has 
 // TASK-391: rebuild inferred building demand. Boston keeps its pinned airside.
 // TASK-392: Zurich's inferred building entrances stay off motorways and motorway links.
 // TASK-399: Zurich keeps one of the two overlapping REGA helipad outlines.
+// TASK-431: Zurich and Heathrow rebuilt (connectors on lanes laid out shorter). Airport sections unchanged.
+// TASK-432: London City (pk:3206) and Heathrow (pk:11501, pk:11502) keep car parks the import dropped.
 test.for([
-  ['london-city-airport', '43b56dd4574f91b041035bc1ec11288eb1fd4199aaa846a95fbd4757d3c2a333'],
-  ['zurich-airport', 'c1fe48190fb1ba7b5625604b8c6d5274d15ef22e736a3211855d22c770d2511f'],
+  ['london-city-airport', 'ddabac84ff243f15eb406042c166d7d62be70861ab93e3be3da2967ed7dd2fe5'],
+  ['zurich-airport', 'b8d43db1a823e3b50970823899d1030f277f66ebf313bc212daa7ac5a202d8da'],
   ['boston-logan', '51c5f3698a1b5456efcc26b272afbb2dc08de2b11790d511cf7ca4be69f6d6f0'],
-  ['heathrow', '5d110c9e63dfa0a49db2897bb40f4f3a1b89cbb7eda770b9cedddf698384a6d4'],
+  ['heathrow', '7f6d9e66f805e15c79a4de88d976a38859722a37ff4b1723340020eeb19ac3a2'],
 ] as const)('%s retains the reference archive bytes', ([id, sha256]) => {
   const archive = readFileSync(projectFile(id));
   expect(createHash('sha256').update(archive).digest('hex')).toBe(sha256);

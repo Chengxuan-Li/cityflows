@@ -7,6 +7,7 @@ import { allocateId, type TripRequest } from '../../src/schema';
 import { createEngine } from '../../src/sim/engine';
 import { defaultScenario } from '../../src/fixtures/scenarios';
 import { saveProject, saveProjectJson } from '../../src/project/save';
+import { compileOpened } from '../../src/project/fit-connectors';
 import { openProject } from '../../src/project/open';
 import { createEditor } from '../../src/editor';
 
@@ -77,6 +78,21 @@ function fixture() {
   if (!result.ok) throw new Error(JSON.stringify(result.diagnostics));
   return { city, lot, net: result.compiled, gateway };
 }
+
+// TASK-431: a saved portal past the end of a lane the compiler now lays out shorter.
+test("a lot's mapped portal off its mouth opens back at it", () => {
+  const { city, lot, net } = fixture();
+  const portal = lot.connectors.find((c) => c.id === lot.mappedPortals![0]!.connectorId)!;
+  const lane = net.lanes[net.index.lane.get(`${portal.roadId}#${portal.lane}`)!]!;
+  const station = portal.positionM;
+  portal.positionM = lane.lengthM + 5;
+  const result = compileOpened(city);
+  expect(result.validation.ok).toBe(true);
+  expect(result.moved.map((d) => d.refs[0])).toEqual([portal.id]);
+  expect(
+    result.city.parking![lot.id]!.connectors.find((c) => c.id === portal.id)!.positionM,
+  ).toBeCloseTo(station, 6);
+});
 
 test('mapped one-way paths never reverse on a source aisle, including near-entry bays', () => {
   const { lot, net } = fixture(),
