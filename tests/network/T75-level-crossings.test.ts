@@ -176,7 +176,8 @@ test.each(tierCities(['munich-donnersberger', 'sindelfingen-a81']))(
           // TASK-271: Munich's 14 passage roads and 77 passage walk links at grade.
           // TASK-290: Munich's compiled garage connector c:1911 moves from r:1071 to r:1070.
           // TASK-294: four public roads only Munich's private r:1109 reaches are a pocket (zone ids).
-          '94db0a66d4f73381b5a0fc0253b2b2196bb9848058e72ea722ff29e44eeb3f30',
+          // TASK-437: Munich's four lanes into n:635 stop 0.06 to 0.93 m farther back.
+          '8d0ec4a1ee82075e0a71e6feb885dbce60904ee97d26e42a47a319e289e376f3',
         ]
       : [
           // TASK-180: generated signal programs are fixed-time again (no `actuated`, as before TASK-170).
