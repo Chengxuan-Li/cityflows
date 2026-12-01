@@ -1214,6 +1214,8 @@ routing, demand, the timetable or simulation state.
   while it is held, the continuation's branches follow the ray bent onto the mean of their own lines
   instead; a fork that shares a trunk lane does so only where that lane's split, over the whole
   speed taper, is over by the parting and all its branches are one-way.
+  TASK-449: where the branches have all the trunk's lanes between them and one has most, it is bent
+  onto that branch's own line (the road the others leave or join), as TASK-221's carried windows are.
 - TASK-348 (lane geometry under junction groups and signalised crossings; owner decisions
   2026-11-25/26). (1) Deferred (lead, 2026-11-26): an inner road of a junction group keeping
   0.5 m of lane under its cuts instead of 5 m, so that where it is shorter than its members' cuts

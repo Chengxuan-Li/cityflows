@@ -827,7 +827,8 @@ function carryTransitions(
     const members = widest.map((b) => ({ chain: b.chain, shift: shiftOf(b) }));
     const unequal = !widest[1] || lanesOf(widest[0]!) > lanesOf(widest[1]);
     const branchLine =
-      (!unequal && forkLine(node.pos, heading, members, sources, split, reach, holdM, taperM)) ||
+      (!unequal &&
+        forkLine(node.pos, heading, members, members, sources, split, reach, holdM, taperM)) ||
       bentRay(node.pos, heading, [members[0]!], sources, split, reach, unequal ? taperM : Infinity);
     // Only a window that reaches past the first road of the narrowest branch (the ramp) needs the
     // chains; the others keep the ray and TASK-080's windows.
@@ -867,13 +868,14 @@ const OFF_RAY_M = 3.5;
 /** TASK-431: the line of a fork that the straight ray from the node does not serve: while it holds
  * a branch's block, the branch's own line leaves the strip between the ray and the place beside it
  * the block is held at by more than `OFF_RAY_M` (on a straight branch it crosses that strip from
- * the node to where the blocks part). It is the ray bent onto the mean of the branches' lines
- * (`bentRay`), on which the blocks of two lie in their own places where they part. Undefined where
- * the ray serves. */
+ * the node to where the blocks part). It is the ray bent onto the mean of the lines of `followed`
+ * (`bentRay`): all the branches, on whose mean the blocks of two lie in their own places where they
+ * part, or (TASK-449) the one they leave or join. Undefined where the ray serves. */
 function forkLine(
   at: Vec2,
   heading: number,
   members: ForkMember[],
+  followed: ForkMember[],
   sources: Road[],
   downstream: boolean,
   reach: number,
@@ -899,16 +901,19 @@ function forkLine(
     return worst;
   };
   if (Math.max(...members.map(off)) <= OFF_RAY_M) return undefined;
-  return bentRay(at, heading, members, sources, downstream, reach, taperM);
+  return bentRay(at, heading, followed, sources, downstream, reach, taperM);
 }
 
 /** TASK-431: the forks on a curve follow `forkLine`, not the ray, up to where their blocks part. A
  * fork whose branches share a trunk lane keeps the ray unless that lane's split, over its whole
  * taper by speed, is over by then, and unless all its branches are one-way: on a tight curve the
  * shift it is still taking folded the lane or laid it over its neighbour (Boston n:2057, Heathrow
- * n:3736), and over the street's other direction (Zurich n:1098). */
+ * n:3736), and over the street's other direction (Zurich n:1098). TASK-449: where the branches have
+ * all the trunk's lanes between them and one has most, the line is that branch's, as for a carried
+ * transition: it is the road the others leave or join (the main carriageway of Zurich n:2092, which
+ * the mean of its line and the ramp's drew over the median). */
 function bendForks(groups: ContinuationGroup[], sources: Road[], ends: RoadContinuity[]) {
-  for (const { node, split, branches, shared, apartM } of groups) {
+  for (const { node, split, trunk, branches, shared, apartM } of groups) {
     if (branches.length < 2) continue;
     const roads = branches.map((b) => sources[b.idx]!);
     const windows = branches.map((b) => ends[b.idx]![split ? 'start' : 'end']!);
@@ -921,13 +926,18 @@ function bendForks(groups: ContinuationGroup[], sources: Road[], ends: RoadConti
     )
       continue;
     const lengths = roads.map((r) => polylineLength(r.centerline));
+    const members = branches.map((road, i) => ({
+      chain: { roads: [road], starts: [0], length: lengths[i]!, junction: false },
+      shift: windows[i]!.offsetM + windows[i]!.splitM!,
+    }));
+    const most = Math.max(...branches.map((b) => b.lanes.length));
+    const widest = members.filter((_, i) => branches[i]!.lanes.length === most);
+    const balanced = branches.reduce((sum, b) => sum + b.lanes.length, 0) === trunk.lanes.length;
     const line = forkLine(
       node.pos,
       windows[0]!.heading,
-      branches.map((road, i) => ({
-        chain: { roads: [road], starts: [0], length: lengths[i]!, junction: false },
-        shift: windows[i]!.offsetM + windows[i]!.splitM!,
-      })),
+      members,
+      balanced && widest.length === 1 ? widest : members,
       sources,
       split,
       Math.max(...lengths),
