@@ -16,15 +16,14 @@ type Engine = ReturnType<typeof createEngine>;
 const total = (engine: Engine) =>
   Object.values(engine.metrics().trips).reduce((sum, count) => sum + count, 0);
 
-/** One street from a home to a gate that lets in `perMin` cars a minute, `capacity` in all. */
-function gate(perMin: number, capacity: number | null = null) {
+/** One street from a home to a gate that lets in `perMin` cars a minute. */
+function gate(perMin: number) {
   const { city, node, road, place } = buildCity('Gate', 442);
   const street = road(node(0, 0), node(400, 0), { speedKmh: 30 });
   place('Home', 'residential', { x: 0, y: 10 }, [{ road: street, direction: 'out' }]);
   place('Gate', 'work', { x: 300, y: 10 }, [{ road: street, direction: 'in', positionM: 300 }]);
   const [home, target] = Object.values(city.places);
   target!.connectors[0]!.throughputPerMin = perMin;
-  target!.capacity = capacity;
   const trips = (count: number): TripRequest[] =>
     Array.from({ length: count }, (_, i) => ({
       id: `trip:${i}`,
@@ -41,19 +40,21 @@ function gate(perMin: number, capacity: number | null = null) {
 }
 
 test('T442 a car standing at a destination that never admits it leaves, and fails in the end', () => {
-  const { compiled, trips } = gate(30, 0);
+  // The gate lets in the first car, and the second 6,000 s later (TASK-448: its rate, no capacity).
+  const { compiled, trips } = gate(0.01);
   const engine = createEngine();
-  engine.load({ compiled, trips: trips(1), scenario: scenario(), debugParkingClaims: true });
+  engine.load({ compiled, trips: trips(2), scenario: scenario(), debugParkingClaims: true });
   const stood: number[] = [];
   let standingS = 0;
   let lowestFade = 1;
   while (engine.timeS < 1300) {
     engine.step();
-    expect(total(engine)).toBe(1);
-    const car = engine.inspect(1);
+    expect(total(engine)).toBe(2);
+    const car = engine.inspect(2);
     if (car?.state === 'queued_destination') {
       standingS += 0.1;
-      lowestFade = Math.min(lowestFade, engine.snapshot().fade[0]!);
+      const { id, fade } = engine.snapshot();
+      lowestFade = Math.min(lowestFade, fade[id.indexOf(2)]!);
     } else if (standingS) {
       stood.push(standingS);
       standingS = 0;
@@ -66,7 +67,7 @@ test('T442 a car standing at a destination that never admits it leaves, and fail
     expect(s).toBeLessThanOrEqual(respawnS + 0.1);
   }
   expect(lowestFade).toBeLessThan(0.2 / fadeS);
-  expect(engine.inspect(1)).toMatchObject({
+  expect(engine.inspect(2)).toMatchObject({
     state: 'failed',
     failReason: 'gridlocked',
     respawns: maxRespawns,

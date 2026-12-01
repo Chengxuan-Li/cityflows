@@ -3,11 +3,20 @@ import { createRandom } from '../geo/random';
 import type { Vec2 } from '../geo/vec2';
 import type { CConnector, CompiledCity } from '../network';
 import { createRouteProvider, freeFlowLinkCosts, type Route, type RouteProvider } from '../routing';
-import type { City, RoadId, Scenario } from '../schema';
-import type { BusStop, StopPlace } from '../importers/osm/bus-stops';
+import type {
+  City,
+  LineTurn,
+  RoadId,
+  Scenario,
+  Service,
+  ServiceWindow,
+  TransitStopId,
+} from '../schema';
+import { stopPlaces, type BusStop, type StopPlace } from '../importers/osm/bus-stops';
 
-// TASK-421: made-up bus lines over a city's bus stops. Pure: the same input and seed give the same
-// lines, and nothing here is read by the app. The service is generated, not observed.
+// TASK-421, TASK-453: made-up bus lines over the bus stops of a city's plan (`planStops`). Pure: the
+// same input and seed give the same lines; `generate.ts` writes them into the plan. The service is
+// generated, not observed.
 
 export interface BusLineOptions {
   /** Absent: one line per four stop places, between 2 and 8. */
@@ -22,7 +31,8 @@ export interface BusLineOptions {
   minSpacingM: number;
   /** Calling at a stop on the way may add this much distance. */
   callDetourM: number;
-  /** A line turns round over streets at its end within this, else over the map's gateways. */
+  /** A line turns round over streets at its end within this, else over the map's gateways. Not by
+   * a U-turn inside a junction group. */
   turnM: number;
   /** A line must add this share of the city's people, or two stop places. */
   minNewShare: number;
@@ -40,9 +50,21 @@ export const busLineDefaults: BusLineOptions = {
   minNewShare: 0.03,
 };
 
+export type LineStop = Pick<
+  BusStop,
+  'id' | 'name' | 'point' | 'heading' | 'lane' | 'road' | 'at' | 'place'
+>;
+
+/** A line that stays: what it serves is served, and its name is taken. */
+export interface KeptLine {
+  name: string;
+  stops: TransitStopId[];
+  roads: RoadId[];
+}
+
 export interface BusLineInput {
   compiled: CompiledCity;
-  stops: BusStop[];
+  stops: LineStop[];
   places: StopPlace[];
   /** Residents and jobs, and where they are. */
   people: { pos: Vec2; count: number }[];
@@ -51,54 +73,33 @@ export interface BusLineInput {
   /** 24 relative weights of travel by hour. */
   hourWeights: number[];
   seed: number;
+  /** They count towards `maxLines`. */
+  kept?: KeptLine[];
   options?: Partial<BusLineOptions>;
-}
-
-export interface HeadwayWindow {
-  fromS: number;
-  toS: number;
-  headwayS: number;
 }
 
 /** One stop-to-stop drive of a pattern. */
 export interface BusLeg {
-  from: string;
-  to: string;
+  from: TransitStopId;
+  to: TransitStopId;
   roads: RoadId[];
-  /** Compiled movements, between the roads. */
-  movements: number[];
   lengthM: number;
-  /** Free flow, without stopping at the stops. */
-  driveS: number;
-  turns: number;
 }
 
-/** The shape of TASK-420's `Pattern`, with its legs. */
+/** One direction, as the plan's `Pattern` holds it but for `legs` and `headsign`. */
 export interface BusPattern {
-  id: string;
   headsign: string;
-  stops: { stop: string }[];
+  stops: { stop: TransitStopId }[];
   path: { kind: 'roads'; roads: RoadId[] };
-  service: { kind: 'headway'; windows: HeadwayWindow[] };
+  service: Extract<Service, { kind: 'headway' }>;
+  turn: LineTurn;
   legs: BusLeg[];
 }
 
-/** How a bus gets from the last stop of a pattern to the first of the other. */
-export type LineTurn =
-  | { kind: 'same_stop' }
-  | { kind: 'streets'; lengthM: number; uturn: boolean }
-  | { kind: 'gateways'; out: string; in: string; lengthM: number };
-
-/** The shape of TASK-420's `Line`, with what it was chosen by. */
 export interface BusLine {
-  id: string;
   name: string;
-  mode: 'bus';
   color: string;
-  source: 'generated';
   patterns: [BusPattern, BusPattern];
-  /** After the first and after the second pattern. */
-  turns: [LineTurn, LineTurn];
   hub: string;
   stats: {
     lengthM: [number, number];
@@ -112,6 +113,8 @@ export interface BusLine {
     minorShare: number;
     /** Share of the length on streets of the lines before it. */
     overlap: number;
+    /** Whether a bus turns round in the street after the first and the second pattern. */
+    uturns: [boolean, boolean];
   };
 }
 
@@ -128,10 +131,20 @@ export type DropReason =
   | 'overlaps' // more than 70% on streets of earlier lines
   | 'adds_little';
 
+/** Why no line calls at a hub: what stopped most of the ways over it, or that there are as many
+ * lines as there may be. */
+export type HubReason = DropReason | 'line_limit';
+
+interface Hub {
+  place: number;
+  name: string;
+  people: number;
+  station: string | null;
+}
+
 export interface BusLinePlan {
-  source: 'generated';
-  seed: number;
-  hubs: { place: number; name: string; people: number; station: string | null }[];
+  /** With the names of the lines that call there, or the reason why none does. */
+  hubs: (Hub & { lines: string[]; reason: HubReason | null })[];
   lines: BusLine[];
   dropped: { waypoints: string[]; reason: DropReason }[];
   /** Stop places no hub reaches and none can be reached from, so on no line. */
@@ -157,6 +170,41 @@ const maxBusSpeedMps = 50 / 3.6;
 /** Poles of a place tried as a waypoint. */
 const maxPoles = 10;
 const spokesPerHub = 30;
+
+/** The stops of the city's plan a bus can serve, in the order of their ids, and their places as the
+ * stop reader makes them. `compiled` is the city's. */
+export function planStops(
+  city: City,
+  compiled: CompiledCity,
+): { stops: LineStop[]; places: StopPlace[] } {
+  const number = ({ id }: { id: string }) => Number(id.slice(id.indexOf(':') + 1));
+  const stops = Object.values(city.transit?.stops ?? {})
+    .sort((a, b) => number(a) - number(b))
+    .flatMap(({ id, name, at, bay, osmIds = [] }): BusStop[] => {
+      const { lane, pos, heading } =
+        compiled.transit!.stops[compiled.transit!.index.stop.get(id)!]!;
+      if (at.kind !== 'road' || lane < 0) return [];
+      return [
+        {
+          id,
+          name,
+          pos: pos!,
+          point: pos!,
+          heading: { x: Math.cos(heading!), y: Math.sin(heading!) },
+          lane,
+          road: compiled.lanes[lane]!.road,
+          at,
+          bay,
+          place: -1,
+          opposite: null,
+          osmIds,
+          inferred: [],
+        },
+      ];
+    });
+  const places = stopPlaces(stops);
+  return { stops, places };
+}
 
 /** The people and stations of a city and its demand by hour; gateways are not in the city. */
 export function busLineCityInput(
@@ -198,10 +246,10 @@ export function busLineCityInput(
 
 /** Headways by hour: the line's shortest where travel is at least half its busiest hour, twice
  * that by day, and at most half an hour early and late. */
-export function headwayWindows(hourWeights: number[], people: number): HeadwayWindow[] {
+export function headwayWindows(hourWeights: number[], people: number): ServiceWindow[] {
   const peakS = people >= 10000 ? 600 : people >= 4000 ? 900 : 1200;
   const most = Math.max(...hourWeights);
-  const windows: HeadwayWindow[] = [];
+  const windows: ServiceWindow[] = [];
   for (let hour = 5; hour < 24; hour++) {
     const headwayS =
       hourWeights[hour]! >= most / 2
@@ -219,11 +267,9 @@ export function headwayWindows(hourWeights: number[], people: number): HeadwayWi
 /** A legal bus drive between two stops, or between a stop and a gateway. */
 interface Drive {
   roads: number[];
-  movements: number[];
   fromM: number;
   toM: number;
   lengthM: number;
-  driveS: number;
   costS: number;
   turns: number;
   uturn: boolean;
@@ -232,9 +278,9 @@ interface Drive {
 /** Legal bus routes by `routing` on a copy of the city that has the stops as connectors, with
  * costs that favour streets with bus stops and bigger roads. Between stops a bus does not turn
  * round in the street. */
-function createDrives(compiled: CompiledCity, stops: BusStop[]) {
+function createDrives(compiled: CompiledCity, stops: LineStop[]) {
   const first = compiled.connectors.length;
-  const connector = (stop: BusStop, i: number): CConnector => ({
+  const connector = (stop: LineStop, i: number): CConnector => ({
     idx: first + i,
     id: stop.id,
     place: -1,
@@ -247,10 +293,14 @@ function createDrives(compiled: CompiledCity, stops: BusStop[]) {
     ...compiled,
     connectors: [...compiled.connectors, ...stops.map(connector)],
   };
-  const onward: CompiledCity = {
+  const withoutUturns = (at: (node: number) => boolean): CompiledCity => ({
     ...all,
-    movements: compiled.movements.map((m) => (m.turn === 'uturn' ? { ...m, neverGreen: true } : m)),
-  };
+    movements: compiled.movements.map((m) =>
+      m.turn === 'uturn' && at(m.node) ? { ...m, neverGreen: true } : m,
+    ),
+  });
+  const onward = withoutUturns(() => true);
+  const outsideGroups = withoutUturns((node) => compiled.nodes[node]!.group !== undefined);
   const withStop = new Set(stops.map((stop) => stop.road));
   const freeS = freeFlowLinkCosts(compiled).roadTravelTimeS;
   const costs = {
@@ -289,41 +339,33 @@ function createDrives(compiled: CompiledCity, stops: BusStop[]) {
   };
   const measure = (route: Route, a: CConnector, b: CConnector): Drive => {
     const { roads, movements } = route;
-    const speed = (road: number) => Math.min(maxBusSpeedMps, compiled.roads[road]!.speedLimitMps);
     let lane = a.lane;
     let startM = a.positionM;
     let lengthM = 0;
-    let driveS = 0;
     let turns = 0;
     let uturn = false;
-    const along = (m: number, road: number) => {
-      lengthM += m;
-      driveS += m / speed(road);
-    };
-    movements.forEach((idx, i) => {
+    for (const idx of movements) {
       const movement = compiled.movements[idx]!;
-      along(Math.max(0, compiled.lanes[lane]!.lengthM - startM), roads[i]!);
-      along(movement.lengthM, roads[i + 1]!);
+      lengthM += Math.max(0, compiled.lanes[lane]!.lengthM - startM);
+      lengthM += movement.lengthM;
       if (movement.turn === 'left' || movement.turn === 'right') turns++;
       uturn ||= movement.turn === 'uturn';
       lane = movement.toLane;
       startM = 0;
-    });
-    along(Math.max(0, b.positionM - startM), roads.at(-1)!);
+    }
+    lengthM += Math.max(0, b.positionM - startM);
     return {
       roads,
-      movements,
       fromM: a.positionM,
       toM: b.positionM,
       lengthM,
-      driveS,
       costS: route.costS,
       turns,
       uturn,
     };
   };
   const drive = cached(onward);
-  const driveAround = cached(all);
+  const driveAround = cached(outsideGroups);
   const gateway = (direction: 'in' | 'out') =>
     compiled.connectors
       .filter(
@@ -387,9 +429,10 @@ interface Candidate {
  * 5. Each direction calls at its own stops on its own way, checked leg by leg with `routing`.
  */
 export function generateBusLines(input: BusLineInput): BusLinePlan {
-  const { compiled, stops, places, people, seed } = input;
+  const { compiled, stops, places, people, seed, kept = [] } = input;
   const options = { ...busLineDefaults, ...input.options };
-  const maxLines = options.maxLines ?? Math.max(2, Math.min(8, Math.round(places.length / 4)));
+  const limit = options.maxLines ?? Math.max(2, Math.min(8, Math.round(places.length / 4)));
+  const maxLines = limit - kept.length;
   const drives = createDrives(compiled, stops);
   const random = createRandom(seed);
 
@@ -408,6 +451,11 @@ export function generateBusLines(input: BusLineInput): BusLinePlan {
   };
   const total = count(new Set(placePeople.flatMap((set) => [...set])));
   const hubs = chooseHubs(input, options, placePeople.map(count));
+  const stopped = new Map(hubs.map(({ place }) => [place, new Map<DropReason, number>()]));
+  const note = (hub: number, reason: DropReason) => {
+    const reasons = stopped.get(hub)!;
+    reasons.set(reason, (reasons.get(reason) ?? 0) + 1);
+  };
 
   const streetOf = (road: number) => {
     const r = compiled.roads[road]!;
@@ -434,6 +482,7 @@ export function generateBusLines(input: BusLineInput): BusLinePlan {
         streets.set(key, (streets.get(key) ?? 0) + compiled.roads[road]!.lengthM);
       }
   };
+  const index = new Map(stops.map((stop, i) => [stop.id, i]));
   const poles = (place: number) => places[place]!.stops.slice(0, maxPoles);
 
   // Spokes.
@@ -452,7 +501,10 @@ export function generateBusLines(input: BusLineInput): BusLinePlan {
       };
       const out = best(poles(hub.place), poles(place));
       const back = best(poles(place), poles(hub.place));
-      if (!out && !back) return [];
+      if (!out && !back) {
+        note(hub.place, 'no_route');
+        return [];
+      }
       unreached.delete(place);
       unreached.delete(hub.place);
       const both = [out, back].filter((d) => d !== null);
@@ -473,6 +525,15 @@ export function generateBusLines(input: BusLineInput): BusLinePlan {
   const servedPlaces = new Set<number>();
   const servedPeople = new Set<number>();
   const usedStreets = new Set<string>();
+  const names = new Set(kept.map(({ name }) => name));
+  const serve = (served: Set<number>, roads: RoadId[]) => {
+    for (const place of served) servedPlaces.add(place);
+    for (const i of peopleOf(served)) servedPeople.add(i);
+    for (const id of roads) usedStreets.add(streetOf(compiled.index.road.get(id)!));
+  };
+  const placesOf = (ids: TransitStopId[]) =>
+    new Set(ids.flatMap((id) => (index.has(id) ? [stops[index.get(id)!]!.place] : [])));
+  for (const line of kept) serve(placesOf(line.stops), line.roads);
   const stationPlaces = new Set(placesAtStations(input).map(({ place }) => place));
   const perPlace = places.length ? total / places.length : 0;
   const gain = (c: { places: Set<number> }) => {
@@ -524,7 +585,10 @@ export function generateBusLines(input: BusLineInput): BusLinePlan {
   };
   const addCandidate = (hub: number, ways: Candidate['ways'], parts: Spoke[]) => {
     // Where the map cuts a street off, one direction may end at the hub, but not both directions.
-    if (ways[0].filter((place) => ways[1].includes(place)).length < 2) return;
+    if (ways[0].filter((place) => ways[1].includes(place)).length < 2) {
+      note(hub, 'no_route');
+      return;
+    }
     const key = ways.map((way) => way.join('>')).join(' ');
     const streets = new Map<string, number>();
     for (const part of parts)
@@ -546,7 +610,10 @@ export function generateBusLines(input: BusLineInput): BusLinePlan {
   hubs.forEach((hub, h) => {
     const own = spokes[h]!.filter((s) => {
       const { min, max } = length(s);
-      return max <= options.maxLengthM && max <= 3 * min;
+      if (max > options.maxLengthM) note(hub.place, 'too_long');
+      else if (max > 3 * min) note(hub.place, 'uneven');
+      else return true;
+      return false;
     });
     const to = (s: Spoke) => (s.out ? [s.place] : []);
     const from = (s: Spoke) => (s.back ? [s.place] : []);
@@ -583,6 +650,7 @@ export function generateBusLines(input: BusLineInput): BusLinePlan {
     });
   });
 
+  const roadIds = (roads: number[]) => roads.map((road) => compiled.roads[road]!.id);
   const build = (c: Candidate): BusLine | DropReason => {
     const ring = chooseStops(c.ways);
     if (!ring) return 'no_route';
@@ -634,7 +702,8 @@ export function generateBusLines(input: BusLineInput): BusLinePlan {
     );
     const overlap = overlapOf(streets);
     if (overlap > 0.7) return 'overlaps';
-    const n = lines.length + 1;
+    let n = 1;
+    while (names.has(String(n))) n++;
     const reach = new Set<number>();
     for (const way of ways)
       for (const s of [way[0]!.from, ...way.map((leg) => leg.to)])
@@ -643,36 +712,27 @@ export function generateBusLines(input: BusLineInput): BusLinePlan {
         });
     const windows = headwayWindows(input.hourWeights, count(reach));
     const pattern = (i: 0 | 1): BusPattern => ({
-      id: `pt:${n}${i ? 'b' : 'a'}`,
       headsign: stops[ends[i]![1]]!.name,
       stops: [ways[i][0]!.from, ...ways[i].map((leg) => leg.to)].map((s) => ({
         stop: stops[s]!.id,
       })),
       path: {
         kind: 'roads',
-        roads: ways[i].flatMap(({ drive }, leg) =>
-          drive.roads.slice(leg ? 1 : 0).map((road) => compiled.roads[road]!.id),
-        ),
+        roads: ways[i].flatMap(({ drive }, leg) => roadIds(drive.roads.slice(leg ? 1 : 0))),
       },
       service: { kind: 'headway', windows: windows.map((w) => ({ ...w })) },
+      turn: turns[i]!.turn,
       legs: ways[i].map(({ from, to, drive }) => ({
         from: stops[from]!.id,
         to: stops[to]!.id,
-        roads: drive.roads.map((road) => compiled.roads[road]!.id),
-        movements: drive.movements,
+        roads: roadIds(drive.roads),
         lengthM: drive.lengthM,
-        driveS: drive.driveS,
-        turns: drive.turns,
       })),
     });
     return {
-      id: `ln:${n}`,
       name: String(n),
-      mode: 'bus',
       color: palette[(n - 1) % palette.length]!,
-      source: 'generated',
       patterns: [pattern(0), pattern(1)],
-      turns: [turns[0], turns[1]],
       hub: places[c.hub]!.name,
       stats: {
         lengthM: [lengths[0]!, lengths[1]!],
@@ -682,6 +742,7 @@ export function generateBusLines(input: BusLineInput): BusLinePlan {
           [...union].filter((p) => called[0]!.has(p) && called[1]!.has(p)).length / union.size,
         minorShare,
         overlap,
+        uturns: [turns[0].uturn, turns[1].uturn],
       },
     };
   };
@@ -756,22 +817,20 @@ export function generateBusLines(input: BusLineInput): BusLinePlan {
     return legs;
   };
 
-  const turn = (from: number, to: number): LineTurn | null => {
-    if (from === to) return { kind: 'same_stop' };
+  const turn = (from: number, to: number): { turn: LineTurn; uturn: boolean } | null => {
+    if (from === to) return { turn: { kind: 'sameStop' }, uturn: false };
     const plain = drives.between(from, to);
     const d = plain && plain.lengthM <= options.turnM ? plain : drives.around(from, to);
     if (d && d.lengthM <= options.turnM)
-      return { kind: 'streets', lengthM: d.lengthM, uturn: d.uturn };
+      return { turn: { kind: 'loop', roads: roadIds(d.roads) }, uturn: d.uturn };
     const off = drives.off(from);
     const on = drives.on(to);
-    if (off && on)
-      return {
-        kind: 'gateways',
-        out: drives.gatewayName(off.connector),
-        in: drives.gatewayName(on.connector),
-        lengthM: off.drive.lengthM + on.drive.lengthM,
-      };
-    return null;
+    if (!off || !on) return null;
+    const out = drives.gatewayName(off.connector);
+    return {
+      turn: { kind: 'gateway', out, in: drives.gatewayName(on.connector) },
+      uturn: false,
+    };
   };
 
   while (lines.length < maxLines) {
@@ -786,33 +845,50 @@ export function generateBusLines(input: BusLineInput): BusLinePlan {
       if (newPlaces >= 2 || fresh >= options.minNewShare * total) built = build(c);
       if (typeof built !== 'string') {
         // What its stops really serve, not what its way passes.
-        const real = new Set(
-          built.patterns.flatMap((p) =>
-            p.stops.map(({ stop }) => stops.find((s) => s.id === stop)!.place),
-          ),
-        );
+        const real = placesOf(built.patterns.flatMap((p) => p.stops.map(({ stop }) => stop)));
         const got = gain({ places: real });
         if (got.newPlaces >= 2 || got.fresh >= options.minNewShare * total) {
           line = built;
-          for (const place of real) servedPlaces.add(place);
-          for (const i of peopleOf(real)) servedPeople.add(i);
-          const streets = new Set(
-            built.patterns.flatMap((p) =>
-              p.path.roads.map((id) => streetOf(compiled.index.road.get(id)!)),
-            ),
+          serve(
+            real,
+            built.patterns.flatMap((p) => p.path.roads),
           );
-          for (const key of streets) usedStreets.add(key);
         } else built = 'adds_little';
       }
       c.failed = true;
       if (line) break;
-      if (typeof built === 'string' && built !== 'adds_little')
+      if (typeof built !== 'string') continue;
+      note(c.hub, built);
+      if (built !== 'adds_little')
         dropped.push({ waypoints: c.ways[0].map((p) => places[p]!.name), reason: built });
     }
     if (!line) break;
     lines.push(line);
+    names.add(line.name);
   }
-  return { source: 'generated', seed, hubs, lines, dropped, unreachable: [...unreached] };
+  const callers = [
+    ...kept.map((line) => ({ name: line.name, places: placesOf(line.stops) })),
+    ...lines.map(({ name, patterns }) => ({
+      name,
+      places: placesOf(patterns.flatMap((p) => p.stops.map(({ stop }) => stop))),
+    })),
+  ];
+  return {
+    hubs: hubs.map((hub) => {
+      const calling = callers.filter((line) => line.places.has(hub.place));
+      const open = candidates.some((c) => c.hub === hub.place && !c.failed);
+      const [most] = [...stopped.get(hub.place)!].sort((a, b) => b[1] - a[1]);
+      const reason = open ? 'line_limit' : (most?.[0] ?? 'no_route');
+      return {
+        ...hub,
+        lines: calling.map(({ name }) => name),
+        reason: calling.length ? null : reason,
+      };
+    }),
+    lines,
+    dropped,
+    unreachable: [...unreached],
+  };
 }
 
 /** The stop place each station has in reach, nearest first. */
@@ -829,14 +905,10 @@ function placesAtStations({ places, stops, stations }: BusLineInput) {
   });
 }
 
-function chooseHubs(
-  input: BusLineInput,
-  options: BusLineOptions,
-  peopleNear: number[],
-): BusLinePlan['hubs'] {
+function chooseHubs(input: BusLineInput, options: BusLineOptions, peopleNear: number[]): Hub[] {
   const { places } = input;
   const limit = Math.max(2, Math.min(options.maxHubs, Math.round(places.length / 8)));
-  const hubs: BusLinePlan['hubs'] = [];
+  const hubs: Hub[] = [];
   const byStation = placesAtStations(input).sort(
     (a, b) => peopleNear[b.place]! - peopleNear[a.place]! || a.place - b.place,
   );
