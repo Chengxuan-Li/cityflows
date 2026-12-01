@@ -15,7 +15,7 @@ import { busLineCityInput, generateBusLines, planStops, type BusLinePlan } from 
 // provenance decides, not the plan's `source`.
 
 /** A 12 m bus with the size of `sim/params.ts` and the top speed lines are laid out for; its other
- * figures are assumed. */
+ * figures are assumed, and `inferred` says so. */
 const bus: Omit<VehicleType, 'id'> = {
   mode: 'bus',
   lengthM: 12,
@@ -28,7 +28,18 @@ const bus: Omit<VehicleType, 'id'> = {
   places: 70,
   boardSPerPerson: 2,
   alightSPerPerson: 1,
-  provenance: { source: 'generated' },
+  provenance: {
+    source: 'generated',
+    inferred: [
+      'accelMps2',
+      'brakeMps2',
+      'doors',
+      'seats',
+      'places',
+      'boardSPerPerson',
+      'alightSPerPerson',
+    ],
+  },
 };
 
 /** When people travel where no place has hours of its own: a scenario's defaults. */
