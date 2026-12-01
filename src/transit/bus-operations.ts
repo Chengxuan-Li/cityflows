@@ -3,6 +3,7 @@ import type { Disruption } from '../schema';
 import { busTimes, planOperations, type Block, type Operations, type Run } from './blocks';
 import type { BusRiders } from './boarding';
 import { createLedger } from './ledger';
+import { cancels, replanLines, runLike, type PlannedRun } from './live-plan';
 import type { Mover, MoverPoint } from './mover';
 
 // TASK-452: what the buses of a plan do. Each block's vehicle leaves its depot, the map's edge or a
@@ -78,12 +79,14 @@ export function createBusOperations(
     stops.map(({ stop }) => loaded.stops[stop]!.id),
   );
   /** Done or cancelled: no vehicle will drive it. */
-  const over = new Uint8Array(runs.length);
-  const cancelled = new Uint8Array(runs.length);
+  const over = runs.map(() => 0);
+  const cancelled = runs.map(() => 0);
   /** TASK-455: null without riders, and then every call dwells its least. */
   let riders: BusRiders | null = null;
   /** On its way: a cancelled departure no longer takes it. */
-  const begun = new Uint8Array(runs.length);
+  const begun = runs.map(() => 0);
+  /** TASK-456: blocks whose vehicle is lost or stuck, or has no place in its depot. */
+  const unusable = new Set<Block>();
   function cancel(run: number, reason: string) {
     if (over[run]) return;
     over[run] = 1;
@@ -135,14 +138,8 @@ export function createBusOperations(
     );
   function cancelTrips() {
     for (const run of runs)
-      for (const d of disruptions)
-        if (
-          d.kind === 'cancelTrips' &&
-          d.line === loaded.lines[run.line]!.id &&
-          during(d, run.departS) &&
-          !begun[run.idx]
-        )
-          cancel(run.idx, 'cancelled');
+      if (!begun[run.idx] && cancels(disruptions, loaded.lines[run.line]!.id, run.departS))
+        cancel(run.idx, 'cancelled');
   }
 
   for (const run of runs) if (run.departS < startS) cancel(run.idx, 'before_start');
@@ -153,7 +150,10 @@ export function createBusOperations(
     const capacity = loaded.depots[depot]?.capacity ?? null;
     if (capacity === null || block.runs.every((run) => over[run])) continue;
     if (used[depot]! < capacity) used[depot]!++;
-    else for (const run of block.runs) cancel(run, 'no_vehicle');
+    else {
+      for (const run of block.runs) cancel(run, 'no_vehicle');
+      unusable.add(block);
+    }
   }
 
   const duties = blocks.map((block): Duty => ({
@@ -353,6 +353,47 @@ export function createBusOperations(
     (run) => duties.find(({ block }) => block.runs.includes(run.idx)) ?? null,
   );
 
+  /** The run a vehicle drives or stands at a stop in; at the end of it, the one it was on. */
+  const onRun = (duty: Duty) =>
+    duty.phase === 'off' || duty.phase === 'done' ? undefined : runOf(duty);
+  const replanned = (next: CompiledCity, timeS: number) =>
+    replanLines(next.transit, loaded, {
+      timeS,
+      runs,
+      blocks,
+      records: ledger.records(),
+      begun: (run) => !!begun[run] || (!!dutyOf[run] && onRun(dutyOf[run])?.idx === run),
+      under: ({ idx }) => (duties[idx]!.phase === 'ending' ? null : (onRun(duties[idx]!) ?? null)),
+      unusable: (block) => unusable.has(block),
+    });
+  /** A run of an edit, which waits for its departure: its number. */
+  function plan({ id, departS, like, known }: PlannedRun) {
+    const idx = known?.idx ?? runs.length;
+    if (!known) {
+      runs.push(runLike(like, idx, id, departS));
+      ledger.add(runs[idx]!);
+      for (const list of [over, cancelled, begun]) list.push(0);
+      dutyOf.push(null);
+    } else if (cancelled[idx]) {
+      ledger.reinstate(idx);
+      over[idx] = cancelled[idx] = 0;
+    }
+    return idx;
+  }
+  /** The runs a vehicle takes from here on, after the one it is on. */
+  function take(duty: Duty, onward: PlannedRun[]) {
+    const { block } = duty;
+    const on = onRun(duty)?.idx;
+    block.runs = block.runs.filter((run) => begun[run] || run === on);
+    duty.run = on === undefined ? block.runs.length : block.runs.indexOf(on);
+    for (const planned of onward) {
+      const idx = plan(planned);
+      dutyOf[idx] = duty;
+      block.runs.push(idx);
+    }
+    if (duty.phase === 'done' && onward.length) duty.phase = 'off';
+  }
+
   return {
     ledger,
     runs,
@@ -427,6 +468,7 @@ export function createBusOperations(
         else if (Number.isNaN(duty.standsS)) duty.standsS = timeS;
         else if (timeS - duty.standsS >= busDefaults.blockedS - 1e-9) {
           for (const run of duty.block.runs) cancel(run, 'blocked');
+          unusable.add(duty.block);
           finish(duty, duty.call, timeS);
         }
       }
@@ -435,16 +477,15 @@ export function createBusOperations(
     lost(block: number, reason: string) {
       for (const run of duties[block]!.block.runs) cancel(run, reason);
       duties[block]!.phase = 'done';
+      unusable.add(duties[block]!.block);
     },
-    /** Whether the plan of `next` has a run, or a stop on a run, that this day's buses do not know:
-     * it needs buses the loaded plan has not. */
-    needsRestart(next: CompiledCity) {
-      const plan = busBlocks(next);
-      if (!plan) return false;
-      const transit = next.transit!;
-      const known = new Set(runs.map(({ id }) => id));
+    /** Whether the plan of `next` needs more buses than this day has, or has a stop on a pattern that
+     * its buses do not know. */
+    needsRestart(next: CompiledCity, timeS: number) {
+      const { transit } = next;
+      if (!transit || !busBlocks(next)) return false;
       return (
-        plan.runs.some(({ id }) => !known.has(id)) ||
+        replanned(next, timeS) === null ||
         loaded.patterns.some(({ idx, id }) => {
           const pattern = transit.patterns[transit.index.pattern.get(id) ?? -1];
           const stops = pattern?.stops.map(({ stop }) => transit.stops[stop]!.id) ?? [];
@@ -453,6 +494,15 @@ export function createBusOperations(
           return at < stops.length;
         })
       );
+    },
+    /** TASK-456: the runs to come of the lines whose windows `next` changes, before anything else of
+     * the edit: riders plan with them. Runs keep their numbers; new ones follow. */
+    replan(next: CompiledCity, timeS: number) {
+      for (const { withdraw, missed, blocks } of replanned(next, timeS)!) {
+        for (const { idx } of withdraw) cancel(idx, 'replanned');
+        for (const { block, runs: onward } of blocks) take(duties[block.idx]!, onward);
+        for (const run of missed) cancel(plan(run), 'no_vehicle');
+      }
     },
     /** After the mover's own patch: each bus keeps its block. */
     patch(next: CompiledCity, road: (old: number) => number, timeS: number) {
