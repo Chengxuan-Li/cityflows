@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { airportSchema } from './airport.schema';
 import { railSchema, stationSchema } from './rail.schema';
+import { operationsPlanSchema } from './transit.schema';
 import { vehicleClasses, type City, type Node, type VehicleClass } from './city';
 
 const nodeId = z.string().regex(/^n:\d+$/);
@@ -378,6 +379,7 @@ const walkNetwork = z.object({
 const cityFields = {
   rail: railSchema.optional(),
   airport: airportSchema.optional(),
+  transit: operationsPlanSchema.optional(),
   markingTheme: z.enum(['de', 'us', 'uk']).optional(),
   version: count,
   name: z.string(),

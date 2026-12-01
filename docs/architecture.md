@@ -223,6 +223,7 @@ interface GeoSource {
 interface City {
   rail?: RailNetwork;      // TASK-126: independent track network
   airport?: Airport;       // TASK-295: the airside of an airport in the area (section 4)
+  transit?: OperationsPlan; // TASK-450: bus, tram and train service (end of section 4)
   schemaVersion: 3;
   version: number;         // bumps on every committed edit; caches key on it
   name: string;
@@ -618,6 +619,59 @@ mapped aprons, then taxiways and taxilanes buffered to their widths with round e
 runway along its edges and stopways with square ends, over the place tints and under the roads, at
 grade 0; terminals and hangars are the buildings the context already draws.
 
+### Operations plan (TASK-420, TASK-450)
+
+`City.transit` (`src/schema/transit.ts`) is the canonical part of bus, tram and train service.
+Absent = none, and an empty plan (no stop, line, vehicle type, depot or disruption) is the same:
+it compiles to nothing, and opening and saving a project leave it out. Runs, blocks, duties and the
+ledger are derived (section 8) and never saved. Until TASK-454 tram and train service stays derived
+from the rail network, and nothing drives on a plan before TASK-452.
+
+```ts
+interface OperationsPlan {
+  stops: Record<TransitStopId, TransitStopSpec>;     // 'sp:<n>' from City.nextId
+  lines: Record<LineId, Line>;                       // 'ln:<n>'
+  vehicleTypes: Record<VehicleTypeId, VehicleType>;  // 'vt:<n>'
+  depots: Record<DepotId, Depot>;                    // 'dp:<n>'
+  disruptions?: Disruption[];
+  source: 'generated' | 'authored' | 'imported';     // an element's provenance decides for it
+}
+interface TransitStopSpec { id; name;
+  at: { kind: 'road'; roadId; lane; positionM }      // where the front of a bus stands
+    | { kind: 'tramStop'; id } | { kind: 'platform'; id }   // of the rail network
+    | { kind: 'unused'; pos: Vec2; reason: UnusedStopReason };   // kept to be shown, never served
+  bay: { kind: 'lane' } | { kind: 'layby'; lengthM; capacity? } | { kind: 'bulge' };
+  capacity?: number;       // vehicles dwelling in the lane; absent = 1
+  places?: PlaceId[]; shelter?; osmIds?; provenance? }
+interface Line { id; name; mode: 'bus' | 'tram' | 'sbahn' | 'mainline'; color?;
+  patterns: Pattern[]; vehicleType; depot?; provenance? }
+interface Pattern { id;    // 'pt:<n>'
+  stops: { stop: TransitStopId; minDwellS?; timingPoint? }[];
+  path?: { kind: 'roads'; roads: RoadId[] } | { kind: 'rail' };   // absent = routed at compile
+  service: { kind: 'headway'; windows: { fromS; toS; headwayS }[] } | { kind: 'trips'; departS: number[] };
+  turn?: { kind: 'sameStop' } | { kind: 'loop'; roads?: RoadId[] } | { kind: 'gateway'; out; in };
+  layoverS?: number; }
+interface VehicleType { id; mode; lengthM; widthM; maxSpeedMps; accelMps2; brakeMps2; doors; seats;
+  places; boardSPerPerson; alightSPerPerson; provenance? }
+interface Depot { id; at: { placeId } | { roadId; lane; positionM }; capacity: number | null; provenance? }
+type Disruption = { kind: 'cancelTrips'; line; fromS; toS } | { kind: 'closeStop'; stop; fromS; toS }
+  | { kind: 'blockTrack'; track; fromS; toS } | { kind: 'speedLimit'; line; factor; fromS; toS };
+```
+
+- `sp:` because `ts:` is a tram stop and transit routing reads it as one; the type is
+  `OperationsPlan` because `TransitPlan` is a rider's itinerary (section 7).
+- A pattern's `roads` bind, from the first stop's road to the last stop's. `turn` leads from its
+  last stop to the first of the line's next pattern (after the last pattern, the first): at that
+  stop, over streets, or off the map at one gateway place and on again at another. Without a turn a
+  vehicle's block ends there.
+- A lay-by without `capacity` holds one bus for every 15 m, at least one.
+- `unused` reasons are those of the stop reader (`unnamed`, `outside`, `no_road`, `no_bus_access`,
+  `wrong_side`, `no_room`, `cut_off`) and `junction_group`.
+- Times count from midnight to 30:00 (`SERVICE_DAY_S`), so a night service belongs to its day.
+- Boundary validation checks shapes, that record keys match ids, and that a pattern id exists once.
+  Whatever a later edit may break (dangling ids, a path, a window, a dwell) opens and is a warning
+  of the compile (5.5), with its line off.
+
 ## 5. Compiled model: `CompiledCity`
 
 `compile(city: City): CompileResult` lives in `src/network` and is a pure, deterministic
@@ -654,6 +708,7 @@ interface CompiledCity {
     group?: Map<JunctionGroupId, number>;   // TASK-131, with `groups`
   };
   groups?: CGroup[];       // TASK-131; absent, with CNode.group and CRoad.group, without groups
+  transit?: CTransit;      // TASK-450; absent without a plan or with an empty one (5.8)
   laneSpatial: Flatbush;   // lane segments, for picking and snapping
 }
 
@@ -1441,6 +1496,19 @@ in a zone the origin's zone reaches (TASK-294). Tied largest SCCs all seed the c
 roads and are counted separately by the import probe. Warnings do not move saved connectors
 or prevent compilation; re-import repairs the source portals.
 
+TASK-450 adds a warning per rule of the operations plan (5.8). Each names the line that is off for
+it, or the stop with the lines that call there; the commit or compile is never refused:
+`transit_no_bus_lane` (a bus line's stop is not on a lane buses may use),
+`transit_stop_off_lane` (before its lane's start or past its stop line),
+`transit_stop_inner_road` (on the inner road of a junction group),
+`transit_path_broken` (a path, way or turn that does not connect, or does not lead along its stops),
+`transit_few_stops` (fewer than two stops, or a line without a pattern),
+`transit_dwell_negative`,
+`transit_window_outside_day` (a window or departure outside 0 to 30 h, or out of order),
+`transit_depot_unreachable` (a bus cannot drive from the depot to a pattern's first stop, or back
+from its last), and
+`transit_missing_ref` (an id that is gone; a place a stop serves or a disruption is only left out).
+
 ### 5.6 Pedestrian graph (TASK-110)
 
 `CompiledCity.walk: WalkGraph` is derived after the unchanged vehicle compile. Dense nodes
@@ -1541,6 +1609,18 @@ lane's start falls on the lanes leading in. Cities without the section compile u
 TASK-305: the graph also carries the airport's `runwayOperations`. Nothing else in the compiled
 city reads the section, so a commit whose patch edits the airport alone recompiles only
 `airside` (and the version) on the previous compiled city; the result equals a full compile's.
+
+### 5.8 Operations plan (TASK-450)
+
+`network/transit.ts` compiles a plan that is not empty into `CompiledCity.transit`: plain data in
+dense indices, every list in id order. A stop on a road has its lane, position, heading and the
+point of its lane's kerb edge (left of travel in left-hand traffic), and its places in the lane and
+the bay. A line has the reasons it is off (`off`, empty when on; `linesOff` counts them); only lines
+that are on have compiled patterns. A bus pattern has a leg between any two stops (roads, length,
+free-flow seconds), along its binding roads or, without them, by the fastest way over movements a
+bus may use, without U-turns, restricted roads as in routing (section 7). A loop has one leg and a
+gateway turn two; they may turn round in the street. Rail patterns have no legs: their mover knows
+the tracks. It runs after everything else of the compile and changes nothing else in it.
 
 ## 6. Editing
 
@@ -3140,6 +3220,21 @@ lists each run's riders by train pose id; `Metrics.transit` counts boardings and
 line and stop, TASK-128's riders apart, the most aboard per line, waits, denied boardings and riders
 who gave up. The transit state enters the state hash only once a rider of the mode choice has come.
 
+TASK-450: service derived from the operations plan is `src/transit`, pure and outside the engine;
+nothing calls it there yet and no plan enters the state hash before TASK-452.
+`planOperations(transit, times)` (`blocks.ts`) makes a run of every departure (id
+`<pattern>@<departure>`: planned legs, then the least dwell at each stop) and links the runs of a
+line to blocks, the trips one vehicle makes: in order of departure, a run takes the vehicle that was
+ready first at its first stop (arrived by its pattern's turn, plus `layoverS` or 180 s, an
+assumption), else a new one. The movers give the planned times (`RunTimes`; `busTimes` is free flow
+over the compiled legs); patterns no mover times are listed, not dropped. `createLedger(runs)`
+(`ledger.ts`) keeps planned against actual per run and call: arrived, departed, delay, load, denied,
+skips and cancellations with a reason; boarded equals alighted plus aboard, and every call is served,
+skipped or open. `mover.ts` is the boundary as types: a `Mover` says where a block's vehicle is, its
+speed, the stop it stands at and whether it can enter a road, stop or track; operations command
+leave depot, drive to a stop, dwell and hold until, skip, cancel, finish. Randomness in either is
+seeded by run id.
+
 A patch is deterministic: the same patches at the same steps give the same state hash (T19).
 The engine never applies a patch mid-step; the host handles the request between loop ticks
 and pauses nothing. `restart` after a patch reloads the latest patched compiled city with the
@@ -4464,6 +4559,10 @@ baseline.json     { city: City, scenario: Scenario, population?: Person[] } opti
 - TASK-105 terrain is embedded in `city.json`, including baseline cities, and shares its
   integrity hash. The manifest attribution combines the map and terrain sources. ZIP and
   JSON preserve the grid verbatim; no terrain file or migration is required.
+- TASK-450: the operations plan is part of `city.json`; `schemaVersion` stays 3, as for rail and
+  airport. Projects without one open without one, and versions 1 and 2 pass it through. A build
+  older than TASK-450 strips the plan when it opens a project, so a project saved there has lost
+  it; the release note says so.
 - TASK-042 adds optional `baseline` to single JSON and optional `baseline.json` to the ZIP
   manifest's hashed members. Both validate the saved city, scenario and optional population;
   omitting them preserves existing project behavior. Schema version remains 1. Baseline is
@@ -5096,7 +5195,7 @@ Benchmark the sim step, worker transfer, and render time separately (TASK-044).
 
 ## 16. Deferred, explicitly
 
-Transit vehicles and GTFS, PBF import and bulk extracts, permissive and actuated signals,
+Transit vehicles (TASK-452 on; the plan they run by is section 4), fares, crew and GTFS, PBF import and bulk extracts, permissive and actuated signals,
 adaptive routing beyond EWMA, editing in 3D, desktop packaging, bicycles, mode choice and
 car sharing between households (TASK-129 shares a car only within a household). R7's multimodal readiness is covered by `TripRequest.legs` and
 `TripMode` in section 9; nothing in the sim assumes a person equals a car.
