@@ -442,6 +442,8 @@ assigned. "Owns" is the file surface the task may touch; two active tasks never 
 | [TASK-439](tasks/TASK-439.md) | importers | Ways drawn on each other | see contract | 431 to 435 | see contract | diagnosis merged 2026-11-30 (PR 19); rule parked on `task/439-parallel-ways` |
 | [TASK-440](tasks/TASK-440.md) | network | One-lane roads of different width taper | see contract | 431 to 435 | see contract | merged 2026-11-30 (PR 27) |
 | [TASK-441](tasks/TASK-441.md) | bench | Day runner and full-day baseline | see contract | 431 to 435 | see contract | merged 2026-11-30 (PR 26) |
+| [TASK-420](tasks/TASK-420.md) | schema | Operations layer: the shared transit schema, written proposal | `docs/tasks/` | - | the owner reads it before any code | written 2026-11-30, waits for the owner |
+| [TASK-425](tasks/TASK-425.md) | - | Generated cities: requirements, written proposal | `docs/tasks/` | - | the owner reads it before any code | written 2026-11-30, waits for the owner |
 | [TASK-210](tasks/TASK-210.md) | render | Roof shapes in 3D: round, dome and onion (the Schwabentor), other flat fallbacks | `src/render3d/roofs.ts` | 201, 206 | fallback counts, shape tests, close-ups, frame budget | done 2026-11-19 |
 | [TASK-211](tasks/TASK-211.md) | 9 | Full-demand step time 15% faster, state hashes identical (TASK-187 follow-up) | `src/sim/**` performance | 187, 202, 204 | phase tables, identical hashes, interleaved timings | done 2026-11-19 (23.1% faster, hashes identical) |
 | [TASK-060](tasks/TASK-060.md) | 5 | Tooling: workflow actions and audit advisories | `.github/workflows/ci.yml`, `package.json` devDependencies, lockfile, `eslint.config.js` | - | CI green without deprecation notes, audit clean | done (actions only; see review) |
