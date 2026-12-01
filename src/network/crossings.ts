@@ -6,6 +6,8 @@ import {
   pointAtDistance,
   polylineCrossings,
   preparePolygon,
+  prepareRing,
+  ringsOverlap,
   segmentDistance,
 } from '../geo/polyline';
 import type { Box } from '../geo/polyline';
@@ -569,8 +571,8 @@ function placeArm(
 
 /**
  * TASK-437: the ends whose crossing one band carries: an arm's own, and where an arm that only
- * enters a signalized node meets another such arm within 30 degrees (a capped acute pair, Munich
- * r:636 and r:933 at n:635), both crossed, those of both. Squared to each road, their crossings
+ * enters a signalized node meets another such arm within 30 degrees and their lane blocks overlap
+ * (a capped acute pair, Munich r:636 and r:933 at n:635), both crossed, those of both. Squared to each road, their crossings
  * lay in pieces either side of where the lane blocks meet and their stop lines made a V. Only
  * the place: each arm keeps its own default, paint and walk link.
  */
@@ -586,9 +588,10 @@ function convergingArms(
   const within = Math.cos(Math.PI / 6);
   const acute = (a: RoadEnd[], b: RoadEnd[]) =>
     a === b ||
-    a.every((e) =>
+    (a.every((e) =>
       b.every((o) => e.direction.x * o.direction.x + e.direction.y * o.direction.y > within),
-    );
+    ) &&
+      a.some((e) => b.some((o) => surfacesOverlap(e.road, o.road))));
   const entries = crossingArms(city, node).filter(entering);
   const fan = new Set([arm]);
   for (const a of fan) for (const b of entries) if (acute(a, b)) fan.add(b);
@@ -596,6 +599,12 @@ function convergingArms(
   // A wider fan, its neighbours but not its edges within 30 degrees, keeps a crossing per arm,
   // whichever of its arms asks.
   return arms.length > 1 && arms.every((a) => arms.every((b) => acute(a, b))) ? arms.flat() : arm;
+}
+
+/** To the millimetre: blocks that only touch do not overlap. */
+function surfacesOverlap(a: CRoad, b: CRoad): boolean {
+  const ring = (road: CRoad) => prepareRing([...road.surface, road.surface[0]!]);
+  return ringsOverlap(ring(a), ring(b), 0.001);
 }
 
 /** TASK-215 (M5): where a band may start (`near`, along the arm's axis from the node), and how

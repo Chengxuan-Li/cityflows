@@ -311,13 +311,13 @@ unitTest(
 
 /** Two-lane arms, each `angleDeg` from the next, enter a signal and leave on one road (two at 24
  * degrees: Munich n:635). */
-function acuteMerge(angleDeg: number, signalised = true, arms = 2) {
+function acuteMerge(angleDeg: number, signalised = true, lanes = [2, 2]) {
   const { city, node, road } = buildCity('T41 acute', 1);
   const centre = node(0, 0);
-  const entries = Array.from({ length: arms }, (_, k) => {
-    const angle = ((k - (arms - 1) / 2) * angleDeg * Math.PI) / 180;
+  const entries = lanes.map((count, k) => {
+    const angle = ((k - (lanes.length - 1) / 2) * angleDeg * Math.PI) / 180;
     return road(node(160 * Math.cos(angle), 160 * Math.sin(angle)), centre, {
-      lanes: 2,
+      lanes: count,
       roadClass: 'secondary',
     });
   });
@@ -372,7 +372,19 @@ unitTest('T41.6: arms entering a signal under 30 degrees apart share one straigh
   const wide = stops(acuteMerge(50));
   for (const lanes of wide) expect(spread(lanes.map((p) => p.x))).toBeGreaterThan(1);
   // Three arms, the outer two 48 degrees apart, keep one each: the middle's is square to it.
-  expect(spread(stops(acuteMerge(24, true, 3))[1]!.map((p) => p.x))).toBeLessThan(0.1);
+  expect(spread(stops(acuteMerge(24, true, [2, 2, 2]))[1]!.map((p) => p.x))).toBeLessThan(0.1);
+  // A one-lane and a two-lane arm 29 degrees apart, their lane blocks clear of each other (an island between them,
+  // Heathrow n:6528), keep a crossing square to each.
+  const clear = acuteMerge(29, true, [1, 2]);
+  for (const [k, sign] of [-1, 1].entries()) {
+    const angle = (sign * 14.5 * Math.PI) / 180;
+    const { stripes } = crossingPlacement(clear.net, clear.roads[k]!, true, clear.city);
+    const along = stripes.map((q) =>
+      Math.min(...q.map((p) => p.x * Math.cos(angle) + p.y * Math.sin(angle))),
+    );
+    expect(stripes.length).toBeGreaterThan(2);
+    expect(spread(along)).toBeLessThan(0.01);
+  }
   // Away from a signal nothing moves: cars stop at the lane ends.
   const plain = acuteMerge(24, false);
   for (const road of plain.roads)
