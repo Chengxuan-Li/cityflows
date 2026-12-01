@@ -1,10 +1,10 @@
 import { expect, test } from 'vitest';
-import { buildCity } from '../fixtures/build-city';
-import { createGeoReference, localToLonLat } from '../geo/projection';
-import type { Vec2 } from '../geo/vec2';
-import type { OsmData, OsmTags } from '../importers/osm/parse';
-import { compile } from '../network';
-import type { City } from '../schema';
+import { buildCity } from '../../fixtures/build-city';
+import { createGeoReference, localToLonLat } from '../../geo/projection';
+import type { Vec2 } from '../../geo/vec2';
+import type { OsmData, OsmTags } from './parse';
+import { compile } from '../../network';
+import type { City } from '../../schema';
 import { busElement, readBusStops } from './bus-stops';
 
 const ref = createGeoReference({ lon: 7.85, lat: 48 });

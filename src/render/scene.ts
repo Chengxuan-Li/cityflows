@@ -32,6 +32,14 @@ import { drawStations } from './layers/stations';
 import { createLabelLayer } from './layers/labels';
 import { labelCandidates } from './labels';
 import { drawTramStops } from './layers/tram-stops';
+import { drawBusStops } from './layers/bus-stops';
+import {
+  busStopPoint,
+  noBusStops,
+  pickBusStop,
+  placeBusStops,
+  type BusStopPlacement,
+} from './bus-stops';
 import { noTramStops, placeTramStops } from './tram-stops';
 import { drawLevelCrossings } from './layers/level-crossings';
 import { noLevelCrossings } from './level-crossings';
@@ -327,6 +335,8 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
   let trainsVisible = true;
   let stations: ReturnType<typeof drawStations> | undefined;
   let tramStops: ReturnType<typeof drawTramStops> | undefined;
+  let busPlacements: BusStopPlacement[] = [];
+  let busStops: ReturnType<typeof drawBusStops> | undefined;
   let levelCrossings: ReturnType<typeof drawLevelCrossings> | undefined;
   let crossingStates: Uint8Array | undefined;
   let overhead: { grades: ReturnType<typeof drawCatenary>; counts: string } | undefined;
@@ -340,7 +350,22 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
     }
     canvas.dataset.catenary = visible && overhead ? overhead.counts : '';
   };
+  const drawSelected = (of: CompiledCity) => {
+    const stop = selection?.kind === 'busStop' ? selection.stop : null;
+    drawSelection(
+      selectionOverlay,
+      of,
+      shapes,
+      selection,
+      camera.zoom,
+      stop === null
+        ? null
+        : (busPlacements.find((p) => p.stop === stop)?.sign ??
+            busStopPoint(of, sourceGeometry, stop)),
+    );
+  };
   const updateStations = () => {
+    busStops?.update(camera.zoom, layerVisibility.busStops);
     levelCrossings?.update(camera.zoom, layerVisibility.rail);
     canvas.dataset.levelCrossings = JSON.stringify(
       layerVisibility.rail && levelCrossings ? levelCrossings.counts : noLevelCrossings,
@@ -521,6 +546,11 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
     canvas.dataset.tramStops = JSON.stringify(
       layerVisibility.rail && tramStops ? tramStops.counts : noTramStops,
     );
+    if (busStops)
+      canvas.dataset.busStops = JSON.stringify(
+        layerVisibility.busStops ? busStops.counts : noBusStops,
+      );
+    else delete canvas.dataset.busStops;
     for (const grade of visibleGrades)
       grade.parkedCars.container.visible = layerVisibility.parkedCars;
     canvas.dataset.parkedCars = String(layerVisibility.parkedCars ? parkedCars.count : 0);
@@ -737,7 +767,7 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
     updateStations();
     if (city) drawParking(parking, city, parkingCounts, camera.zoom);
     updateLabels();
-    if (city) drawSelection(selectionOverlay, city, shapes, selection, camera.zoom);
+    if (city) drawSelected(city);
     redrawWalkers();
   });
   vehicles.setZoom(camera.zoom);
@@ -937,6 +967,12 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
       stations = undefined;
       tramStops = compiled.rail ? drawTramStops(tramPlacements) : undefined;
       for (const [layer, { container }] of tramStops?.grades ?? []) {
+        const grade = grades.get(layer) ?? grades.get(0)!;
+        grade.group.addChildAt(container, grade.group.getChildIndex(grade.places) + 1);
+      }
+      busPlacements = placeBusStops(compiled, source);
+      busStops = compiled.transit ? drawBusStops(busPlacements) : undefined;
+      for (const [layer, { container }] of busStops?.grades ?? []) {
         const grade = grades.get(layer) ?? grades.get(0)!;
         grade.group.addChildAt(container, grade.group.getChildIndex(grade.places) + 1);
       }
@@ -1372,7 +1408,7 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
       invalidate();
       selection = next;
       redrawTrains();
-      if (city) drawSelection(selectionOverlay, city, shapes, selection, camera.zoom);
+      if (city) drawSelected(city);
       const snapshot = vehicles.snapshot;
       selectedVehicle =
         snapshot && selection?.kind === 'vehicle'
@@ -1555,6 +1591,7 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
         (walker?.kind === 'vehicle' ? { kind: 'walker' as const, id: walker.id } : null) ??
         (parked === null ? null : { kind: 'parked' as const, space: parked }) ??
         (city && layerVisibility.parkingOccupancy ? pickParking(city, point, camera.zoom) : null) ??
+        (layerVisibility.busStops ? pickBusStop(busPlacements, point, camera.zoom) : null) ??
         (city && layerVisibility.rail ? pickRail(city, point, camera.zoom, roadGrade) : null) ??
         staticHit ??
         null
