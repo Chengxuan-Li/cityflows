@@ -1,5 +1,14 @@
 import type { RailGraph } from './rail';
-import { buildTimetable, trainTimetable, trainDefaults, type TrainTimetable } from './trains';
+import {
+  buildTimetable,
+  plannedCalls,
+  plannedRuns,
+  trainDefaults,
+  trainsAt,
+  trainTimetable,
+  type RailService,
+  type TrainTimetable,
+} from './trains';
 
 export const buildTramTimetable = (rail: RailGraph) => buildTimetable(rail, 'tram');
 const trams = new WeakMap<RailGraph, TrainTimetable>();
@@ -42,6 +51,25 @@ export function railTimetable(rail: RailGraph): TrainTimetable {
   };
   combined.set(rail, table);
   return table;
+}
+
+/** TASK-454: the trains of the timetable at `timeS`, as a paused city without a run shows them. */
+export function plannedTrains(rail: RailGraph, timeS: number): RailService {
+  const table = railTimetable(rail);
+  return {
+    table,
+    runs: () => plannedRuns(table, timeS),
+    poses: () => trainsAt(rail, table, timeS),
+    calls: (run) => plannedCalls(table, run),
+  };
+}
+
+/** The tracks trains run on, on either mover. */
+export function tracksInService(rail: RailGraph) {
+  const table = railTimetable(rail);
+  return new Set(
+    table.departures.flatMap((d) => table.routes[d.route]!.sections.map((s) => s.track)),
+  );
 }
 
 export function tramCensus(rail: RailGraph, table = tramTimetable(rail)) {
