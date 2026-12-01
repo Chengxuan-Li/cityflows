@@ -4,8 +4,19 @@ import { town } from '../fixtures/town';
 import { createGeoReference, localToLonLat } from '../geo/projection';
 import { compile, type CompiledCity } from '../network';
 import { createRouteProvider, freeFlowLinkCosts } from '../routing';
-import { readBusStops, type BusStopReading } from '../importers/osm/bus-stops';
-import { busLineCityInput, generateBusLines, headwayWindows } from './lines';
+import {
+  importBusStops,
+  readBusStops,
+  type BusStop,
+  type BusStopReading,
+} from '../importers/osm/bus-stops';
+import {
+  busLineCityInput,
+  generateBusLines,
+  headwayWindows,
+  planStops,
+  type LineStop,
+} from './lines';
 
 const ref = createGeoReference({ lon: 7.85, lat: 48 });
 
@@ -44,11 +55,16 @@ function townStops() {
           ...localToLonLat(ref, { x, y }),
           tag: { highway: 'bus_stop', name },
         });
-  const reading = readBusStops({ node, way: [], relation: [] }, city, result.compiled);
-  return { city, compiled: result.compiled, reading };
+  const data = { node, way: [], relation: [] };
+  return {
+    city,
+    compiled: result.compiled,
+    data,
+    reading: readBusStops(data, city, result.compiled),
+  };
 }
 
-const { city, compiled, reading } = townStops();
+const { city, compiled, data, reading } = townStops();
 const demand = defaultScenario('town').demand;
 const generate = (seed: number) =>
   generateBusLines({
@@ -83,6 +99,30 @@ test('the same seed gives the same bytes, and the input is left as it was', () =
   expect(JSON.stringify(fresh.reading)).toBe(JSON.stringify(reading));
 });
 
+test("the plan's stops are the reading's, where a bus can serve them", () => {
+  const saved = structuredClone(city);
+  importBusStops(saved, data, compiled);
+  const read = () => {
+    const result = compile(saved);
+    if (!result.ok) throw new Error(JSON.stringify(result.diagnostics));
+    return planStops(saved, result.compiled);
+  };
+  const { stops, places } = read();
+  const serial = (stop: LineStop | BusStop) => ({ ...stop, id: '', opposite: null, pos: null });
+  const plain = ({ heading, ...stop }: LineStop) => stop;
+  expect(stops.map((s) => plain(serial(s)))).toEqual(reading.stops.map((s) => plain(serial(s))));
+  stops.forEach(({ heading }, i) => {
+    expect(heading.x).toBeCloseTo(reading.stops[i]!.heading.x, 9);
+    expect(heading.y).toBeCloseTo(reading.stops[i]!.heading.y, 9);
+  });
+  expect(places).toEqual(reading.places);
+
+  const [first, second] = Object.values(saved.transit!.stops);
+  first!.at = { kind: 'unused', pos: { x: 0, y: 0 }, reason: 'junction_group' };
+  if (second!.at.kind === 'road') second!.at.positionM = 5000;
+  expect(read().stops.map(({ id }) => id)).toEqual(stops.slice(2).map(({ id }) => id));
+});
+
 test('the seed only breaks near ties: other seeds serve as many people', () => {
   const people = (p: typeof plan) => p.lines.reduce((sum, l) => sum + l.stats.people, 0);
   for (const seed of [2, 3]) expect(people(generate(seed))).toBeGreaterThan(0.7 * people(plan));
@@ -94,7 +134,6 @@ test('lines run both ways over legal bus routes, each place once', () => {
   const provider = createRouteProvider();
   const costs = freeFlowLinkCosts(compiled);
   for (const line of plan.lines) {
-    expect(line.source).toBe('generated');
     for (const pattern of line.patterns) {
       const places = pattern.stops.map((s) => stopOf(s.stop).place);
       expect(new Set(places).size).toBe(places.length);
@@ -114,12 +153,16 @@ test('lines run both ways over legal bus routes, each place once', () => {
           seed: 0,
         });
         expect(route.ok).toBe(true);
-        leg.movements.forEach((idx, i) => {
-          const m = compiled.movements[idx]!;
-          expect(compiled.roads[compiled.lanes[m.fromLane]!.road]!.id).toBe(leg.roads[i]);
-          expect(compiled.roads[compiled.lanes[m.toLane]!.road]!.id).toBe(leg.roads[i + 1]);
-          expect(m.turn).not.toBe('uturn');
-          expect(compiled.lanes[m.toLane]!.allowed).toContain('bus');
+        const roads = leg.roads.map((id) => compiled.roads[compiled.index.road.get(id)!]!);
+        roads.slice(1).forEach((to, i) => {
+          const movements = compiled.movements.filter(
+            (m) =>
+              m.turn !== 'uturn' &&
+              roads[i]!.lanes.includes(m.fromLane) &&
+              to.lanes.includes(m.toLane) &&
+              compiled.lanes[m.toLane]!.allowed.includes('bus'),
+          );
+          expect(movements.length).toBeGreaterThan(0);
         });
       }
     }

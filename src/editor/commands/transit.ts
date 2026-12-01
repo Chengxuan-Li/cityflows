@@ -19,6 +19,7 @@ import {
   type Road,
   type RoadId,
   type TransitStopId,
+  type TransitPatch,
   type TransitStopSpec,
   type UnusedStopReason,
   type VehicleType,
@@ -46,7 +47,8 @@ type TransitCommand = Extract<
       | 'setDepot'
       | 'deleteDepot'
       | 'setVehicleType'
-      | 'setDisruption';
+      | 'setDisruption'
+      | 'setTransit';
   }
 >;
 
@@ -481,6 +483,29 @@ function patternOf(line: Line, id: PatternId): Pattern {
   return pattern;
 }
 
+/** The plan with a generator's patch, which may touch only what is generated and must be made of
+ * the city as it is: the ids it adds are the next ones. */
+function withGenerated(city: City, plan: OperationsPlan, transit: TransitPatch, nextId: number) {
+  for (const key of ['stops', 'lines', 'vehicleTypes', 'depots'] as const) {
+    const set: Record<string, { provenance?: Provenance }> = transit.set[key] ?? {};
+    const before: Record<string, { provenance?: Provenance }> = plan[key];
+    for (const id of transit.remove[key] ?? []) requireEntity(before, id);
+    for (const id of [...Object.keys(set), ...(transit.remove[key] ?? [])]) {
+      const number = Number(id.slice(id.indexOf(':') + 1));
+      if (before[id] ? before[id].provenance?.source !== 'generated' : number < city.nextId)
+        throw new Error(`${id} is not generated`);
+      if (number >= nextId) throw new Error(`${id} is not below the next id ${nextId}`);
+    }
+  }
+  const next = applyPatch({ ...city, transit: plan }, { set: {}, remove: {}, transit }).transit!;
+  for (const stop of Object.values(transit.set.stops ?? {})) checkStop(city, stop.at);
+  for (const line of Object.values(transit.set.lines ?? {})) {
+    checkLine(next, line);
+    for (const pattern of line.patterns) checkPattern(city, next, pattern);
+  }
+  return next;
+}
+
 export function editTransit(city: City, command: TransitCommand): CommandPatch {
   const plan = city.transit ?? noPlan;
   const counter = { nextId: city.nextId };
@@ -584,6 +609,9 @@ export function editTransit(city: City, command: TransitCommand): CommandPatch {
       const type: VehicleType = { ...command.vehicleType, id, provenance: before?.provenance };
       return commit({ ...plan, vehicleTypes: { ...plan.vehicleTypes, [id]: authored(type) } });
     }
+    case 'setTransit':
+      counter.nextId = command.nextId;
+      return commit(withGenerated(city, plan, command.transit, command.nextId));
     case 'setDisruption': {
       const { index, disruption } = command;
       const all = plan.disruptions ?? [];

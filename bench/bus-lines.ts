@@ -7,18 +7,20 @@ import type { Vec2 } from '../src/geo/vec2';
 import { parseOsm } from '../src/importers/osm/parse';
 import { compile, type CompiledCity } from '../src/network';
 import { createRouteProvider, freeFlowLinkCosts } from '../src/routing';
-import { vehicleClasses } from '../src/schema';
-import { readBusStops, type BusStopReading } from '../src/importers/osm/bus-stops';
+import { vehicleClasses, type TransitStopSpec } from '../src/schema';
+import { importBusStops, type StopPlace } from '../src/importers/osm/bus-stops';
 import {
   busLineCityInput,
   busLineDefaults,
   generateBusLines,
+  planStops,
   type BusLinePlan,
+  type LineStop,
 } from '../src/transit/lines';
 import { extractFile, openBundled, realPlaceBuilds } from './bundled-cities';
 
-// TASK-421: the bus line generator on the ten bundled cities as committed: a table, and a map per
-// city. Usage:
+// TASK-421, TASK-453: the bus line generator on the ten bundled cities as committed, with the stops
+// the importer reads of their extracts: a table, and a map per city. Usage:
 // node --experimental-strip-types --import ./bench/register.ts bench/bus-lines.ts
 //   [--out <dir>] [--seed <n>] [--svg] [city ...]
 // Without --out it prints the table only; --svg keeps the maps' SVG beside their PNG.
@@ -33,9 +35,16 @@ const { values, positionals } = parseArgs({
 });
 const ids = positionals.length ? positionals : Object.keys(realPlaceBuilds);
 
+/** The stops of a city's plan: those a bus can serve, their places, and the unused ones. */
+interface Reading {
+  stops: LineStop[];
+  places: StopPlace[];
+  unused: (Omit<TransitStopSpec, 'at'> & { at: TransitStopSpec['at'] & { kind: 'unused' } })[];
+}
+
 interface CityResult {
   id: string;
-  reading: BusStopReading;
+  reading: Reading;
   plan: BusLinePlan;
   seconds: number;
   legality: ReturnType<typeof checkLegs>;
@@ -43,8 +52,8 @@ interface CityResult {
 }
 
 /** Asks `routing` again for every leg, on a compiled city of its own, and checks the generator's
- * own roads lane by lane: allowed and open to buses, joined by their movements. */
-function checkLegs(compiled: CompiledCity, reading: BusStopReading, plan: BusLinePlan) {
+ * own roads: open to buses, joined by movements of lanes they may use. */
+function checkLegs(compiled: CompiledCity, reading: Reading, plan: BusLinePlan) {
   const bus = vehicleClasses.indexOf('bus');
   const byId = new Map(reading.stops.map((s, i) => [s.id, i]));
   const first = compiled.connectors.length;
@@ -84,23 +93,26 @@ function checkLegs(compiled: CompiledCity, reading: BusStopReading, plan: BusLin
           seed: 0,
         });
         if (result.ok) routed++;
-        else problems.push(`${line.id} ${leg.from}>${leg.to}: ${result.reason}`);
-        leg.movements.forEach((idx, i) => {
-          const m = compiled.movements[idx]!;
-          if (m.turn === 'uturn') uturns++;
-          const [a, b] = [compiled.lanes[m.fromLane]!, compiled.lanes[m.toLane]!];
-          if (
-            m.neverGreen ||
-            compiled.roads[a.road]!.id !== leg.roads[i] ||
-            compiled.roads[b.road]!.id !== leg.roads[i + 1] ||
-            !a.allowed.includes('bus') ||
-            !b.allowed.includes('bus')
+        else problems.push(`${line.name} ${leg.from}>${leg.to}: ${result.reason}`);
+        const roads = leg.roads.map((road) => compiled.roads[compiled.index.road.get(road)!]!);
+        roads.slice(1).forEach((to, i) => {
+          const usable = roads[i]!.lanes.filter((lane) =>
+            compiled.lanes[lane]!.allowed.includes('bus'),
           )
-            problems.push(`${line.id} ${leg.from}>${leg.to}: movement ${m.id}`);
+            .flatMap((lane) => compiled.lanes[lane]!.out.map((m) => compiled.movements[m]!))
+            .filter(
+              (m) =>
+                !m.neverGreen &&
+                to.lanes.includes(m.toLane) &&
+                compiled.lanes[m.toLane]!.allowed.includes('bus'),
+            );
+          if (!usable.length)
+            problems.push(`${line.name} ${leg.from}>${leg.to}: ${roads[i]!.id} to ${to.id}`);
+          else if (usable.every((m) => m.turn === 'uturn')) uturns++;
         });
         for (const id of leg.roads)
           if (compiled.roads[compiled.index.road.get(id)!]!.access[bus] === 'no')
-            problems.push(`${line.id} ${leg.from}>${leg.to}: road ${id} closed to buses`);
+            problems.push(`${line.name} ${leg.from}>${leg.to}: road ${id} closed to buses`);
       }
   return { legs, routed, uturns, problems };
 }
@@ -114,13 +126,22 @@ const tally = (items: string[]) => {
 
 async function run(id: string): Promise<CityResult> {
   const { city, scenarios } = await openBundled(id);
-  const result = compile(city);
-  if (!result.ok) throw new Error(`${id} does not compile`);
-  const { compiled } = result;
+  const build = () => {
+    const result = compile(city);
+    if (!result.ok) throw new Error(`${id} does not compile`);
+    return result.compiled;
+  };
   const data = parseOsm(readFileSync(extractFile(id), 'utf8'));
   if (typeof data === 'string') throw new Error(data);
+  importBusStops(city, data, build());
+  const compiled = build();
   const start = performance.now();
-  const reading = readBusStops(data, city, compiled);
+  const reading: Reading = {
+    ...planStops(city, compiled),
+    unused: Object.values(city.transit?.stops ?? {}).flatMap(({ at, ...stop }) =>
+      at.kind === 'unused' ? [{ ...stop, at }] : [],
+    ),
+  };
   const input = {
     compiled,
     stops: reading.stops,
@@ -153,12 +174,11 @@ async function run(id: string): Promise<CityResult> {
     ),
   );
   const turns = plan.lines.flatMap((l) =>
-    l.turns.map((t) => (t.kind === 'streets' && t.uturn ? 'U-turn' : t.kind)),
+    l.patterns.map(({ turn }, i) => (l.stats.uturns[i] ? 'U-turn' : turn.kind)),
   );
   const row = {
     city: id,
-    'mapped (used)': `${reading.mapped} (${reading.mapped - reading.unused.length})`,
-    'unused, why': tally(reading.unused.map((u) => u.reason)).join(', ') || 'none',
+    'unused, why': tally(reading.unused.map((u) => u.at.reason)).join(', ') || 'none',
     'stops / places': `${reading.stops.length} / ${reading.places.length}`,
     'on a line': `${served.size} / ${servedPlaces.size}`,
     lines: String(plan.lines.length),
@@ -201,7 +221,7 @@ function map(
   id: string,
   name: string,
   compiled: CompiledCity,
-  reading: BusStopReading,
+  reading: Reading,
   plan: BusLinePlan,
 ): string {
   const lanes = (road: number) => compiled.roads[road]!.lanes.map((l) => compiled.lanes[l]!);
@@ -286,8 +306,8 @@ function map(
     return `<circle cx="${cx}" cy="${cy}" r="${r}" ${style}/>`;
   };
   for (const u of reading.unused)
-    if (u.reason !== 'outside')
-      out.push(circle(u.pos, 2.5, 'fill="none" stroke="#999" stroke-width="1"'));
+    if (u.at.reason !== 'outside')
+      out.push(circle(u.at.pos, 2.5, 'fill="none" stroke="#999" stroke-width="1"'));
   for (const s of reading.stops)
     out.push(
       circle(
@@ -309,7 +329,7 @@ function map(
   }
   out.push('</g>');
   out.push(
-    `<text x="12" y="22" font-size="16" font-weight="bold">${escape(name)}: generated bus lines (synthetic, seed ${plan.seed})</text>`,
+    `<text x="12" y="22" font-size="16" font-weight="bold">${escape(name)}: generated bus lines (synthetic, seed ${values.seed})</text>`,
   );
   let y = head + 16;
   const text = (s: string, extra = '', x = 12) => {
@@ -363,10 +383,10 @@ for (const id of ids) {
   for (const [key, value] of Object.entries(result.row).slice(1)) console.log(`  ${key}: ${value}`);
   for (const line of result.plan.lines)
     console.log(
-      `  line ${line.name}: ${line.patterns[1].headsign} - ${line.patterns[0].headsign} via ${line.hub}, ${line.patterns.map((p) => p.stops.length).join('/')} stops, ${line.stats.lengthM.map((m) => (m / 1000).toFixed(2)).join('/')} km, detour ${line.stats.detour.map((d) => d.toFixed(2)).join('/')}, minor ${Math.round(100 * line.stats.minorShare)}%, overlap ${Math.round(100 * line.stats.overlap)}%, both ways ${Math.round(100 * line.stats.bothWays)}%, people ${line.stats.people}, turns ${line.turns.map((t) => t.kind).join('/')}`,
+      `  line ${line.name}: ${line.patterns[1].headsign} - ${line.patterns[0].headsign} via ${line.hub}, ${line.patterns.map((p) => p.stops.length).join('/')} stops, ${line.stats.lengthM.map((m) => (m / 1000).toFixed(2)).join('/')} km, detour ${line.stats.detour.map((d) => d.toFixed(2)).join('/')}, minor ${Math.round(100 * line.stats.minorShare)}%, overlap ${Math.round(100 * line.stats.overlap)}%, both ways ${Math.round(100 * line.stats.bothWays)}%, people ${line.stats.people}, turns ${line.patterns.map((p) => p.turn.kind).join('/')}`,
     );
   console.log(
-    `  hubs: ${result.plan.hubs.map((h) => h.name + (h.station ? ` (${h.station})` : '')).join(', ')}`,
+    `  hubs: ${result.plan.hubs.map((h) => `${h.name}${h.station ? ` (${h.station})` : ''}: ${h.lines.join('/') || h.reason}`).join(', ')}`,
   );
   console.log(
     `  dropped: ${tally(result.plan.dropped.map((d) => d.reason)).join(', ') || 'none'}; unreachable places: ${result.plan.unreachable.map((p) => result.reading.places[p]!.name).join(', ') || 'none'}`,
