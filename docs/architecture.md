@@ -2821,7 +2821,11 @@ Step sequence, in this order every step:
 3. Proposals, for every driving vehicle in (lane idx, position descending) order, from the
    state at the start of the step:
    - Leader: the next vehicle ahead on the same lane, else on the movement the vehicle will
-     take, else on the lane after it. A red or ungranted movement is a standing obstacle at
+     take, else on the lane after it. TASK-444: the first car on a lane or movement also follows the
+     car farther along (by the rears) that took another movement from the same lane, while that
+     car's tail is short of its movement's end and only from the point on its own path where their
+     bodies (0.1 m wider a side, each with its rear on its own path) would meet; `tailInMouth`,
+     `intersection.ts`. A red or ungranted movement is a standing obstacle at
      the lane end (TASK-072: at the lane's `stopM`, see below). With `driver.signalLineBraking`
      (TASK-443, on by default) a car whose signal does not let it enter (red, or an amber it can
      stop for at `bMps2`) also brakes for that line behind a leader still short of it, not only for

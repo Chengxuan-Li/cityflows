@@ -6,8 +6,9 @@ import { limit } from '../timeouts';
 import { setup } from './fixtures';
 
 // TASK-443: with both driver options off a run is main's before them (01a49dda) to the bit; the
-// pins are that tree's state hashes at 08:00. The third city is the grid with stop signs on its
-// north-south streets, which the first two do not have.
+// pins are state hashes at 08:00, re-pinned for TASK-444 (tails in the mouth of a fork), which
+// the options do not touch. The third city is the grid with stop signs on its north-south streets,
+// which the first two do not have.
 function stopSigns() {
   const run = workload('grid5x5');
   const { nodes, roads } = run.city;
@@ -22,9 +23,9 @@ function stopSigns() {
 }
 
 test.each([
-  ['grid5x5', () => workload('grid5x5'), 2175924891],
-  ['town', () => workload('town'), 1142278557],
-  ['grid5x5 with stop signs', stopSigns, 1001834577],
+  ['grid5x5', () => workload('grid5x5'), 736189372],
+  ['town', () => workload('town'), 728841278],
+  ['grid5x5 with stop signs', stopSigns, 1625959802],
 ] as const)(
   'T443 %s with both options off equals main before them',
   (_, build, pin) => {
