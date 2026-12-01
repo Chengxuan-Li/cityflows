@@ -3,12 +3,14 @@ import process from 'node:process';
 import { generatePopulation } from '../src/demand';
 import { applyPatch } from '../src/editor/patch';
 import { defaultScenario } from '../src/fixtures/scenarios';
+import { parseOsm } from '../src/importers/osm/parse';
 import type { ImportOptions } from '../src/importers/types';
 import { openProject } from '../src/project/open';
 import { saveProjectJson } from '../src/project/save';
 import type { Project } from '../src/project/types';
 import type { City } from '../src/schema';
 import { generate } from '../src/transit/generate';
+import { readBusRoutes } from '../src/transit/osm-routes';
 import { importOsmCached } from './city-cache';
 
 // TASK-198: the showcase landing city. Freiburg im Breisgau's Altstadt and Hauptbahnhof, inside
@@ -178,14 +180,23 @@ export function curateFreiburg(city: City): void {
   });
 }
 
+/** The bus routes mapped in an extract; the ten have none. Parses only what may have one. */
+function routesOf(xml: string, city: City) {
+  if (!/["']route["']/.test(xml) || !/["'](trolley)?bus["']/.test(xml)) return [];
+  const data = parseOsm(xml);
+  if (typeof data === 'string') throw new Error(data);
+  return readBusRoutes(data, city);
+}
+
 /** A bundled real place as the app opens it: the city with bus lines over its stops (TASK-453, seed
- * 1; no run serves them), the showcase demand (0.15 persons per resident, mode choice on) and its
+ * 1; no run serves them) and those of its extract `xml`, the showcase demand (0.15 persons per resident, mode choice on) and its
  * population, paused at 07:00, saved with a fixed date so a rebuild of the same city is
  * byte-identical. */
 export async function showcaseProject(
   city: City,
   id: string,
   savedAt: string,
+  xml: string,
   view?: Project['view'],
 ): Promise<string> {
   const scenario = defaultScenario('grid5x5');
@@ -195,7 +206,10 @@ export async function showcaseProject(
   // The population ships with the project: generating it took 1.3 s of the landing load.
   const population = generatePopulation(city, scenario.demand);
   if (city.transit) {
-    const { transit, nextId } = generate(city, 1, { demand: scenario.demand });
+    const { transit, nextId } = generate(city, 1, {
+      demand: scenario.demand,
+      routes: routesOf(xml, city),
+    });
     city = applyPatch(city, { set: {}, remove: {}, transit, nextId });
   }
   const project: Project = { city, population, scenarios: [scenario], ...(view && { view }) };
@@ -214,7 +228,8 @@ export async function buildFreiburgProject(
     layers: null,
     selection: null,
   };
-  return showcaseProject(city, 'freiburg', '2026-11-17T00:00:00.000Z', view);
+  const xml = readFileSync(freiburgExtract, 'utf8');
+  return showcaseProject(city, 'freiburg', '2026-11-17T00:00:00.000Z', xml, view);
 }
 
 /** The committed bundled project, opened as the app opens it. */

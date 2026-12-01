@@ -17,7 +17,9 @@ const reasons: Record<DropReason | HubReason, string> = {
   minor_loop: 'a loop over side streets',
   overlaps: 'mostly streets of other lines',
   adds_little: 'few people or stops of its own',
-  line_limit: 'as many lines as there may be',
+  private_roads: 'only over private roads',
+  no_way_out: 'no way out for a bus',
+  no_way_in: 'no way in for a bus',
 };
 const noLine = {
   no_usable_stops: 'No line: the city has no bus stop a bus can use.',
@@ -52,7 +54,9 @@ function LineItem({
         ]
       : ['off']),
     ...(headways.length ? [`every ${least === most ? least : `${least} to ${most}`} min`] : []),
-    ...(line.provenance?.source === 'generated' ? [] : ['edited']),
+    ...(line.provenance?.source === 'generated'
+      ? []
+      : [line.provenance?.source === 'osm' ? 'mapped' : 'edited']),
   ];
   return (
     <li>
