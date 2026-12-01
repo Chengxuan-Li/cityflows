@@ -274,6 +274,40 @@ describe.for(hands)(
   },
 );
 
+test.for(hands)('the roads of a turn follow as the path does, %s-hand', (side) => {
+  const t = town(side);
+  const { editor, city, lines } = t;
+  const transit = editor.compiled.transit!;
+  const line = city.transit.lines[lines.cross]!;
+  const { id, ...pattern } = line.patterns[0]!;
+  const loop = transit.patterns[transit.index.pattern.get(id)!]!.turn!.legs[0]!;
+  const roads = loop.roads.map((idx) => editor.compiled.roads[idx]!.id);
+  expect(roads.length).toBeGreaterThan(3);
+  applied(editor, {
+    kind: 'setPattern',
+    lineId: lines.cross,
+    patternId: id,
+    pattern: { ...pattern, turn: { kind: 'loop', roads } },
+  });
+  const turn = () => {
+    const { turn } = editor.city.transit!.lines[lines.cross]!.patterns[0]!;
+    return turn?.kind === 'loop' ? turn.roads! : [];
+  };
+  // The bus leaves the first road behind its stop: of its halves only the second is in the turn.
+  const known = new Set(Object.keys(editor.city.roads));
+  for (const roadId of [roads[0]!, roads[1]!])
+    expect(applied(editor, { kind: 'splitRoad', roadId, atM: 30 }).codes).toEqual([]);
+  expect(off(editor)).toEqual([]);
+  expect(turn()).toHaveLength(roads.length + 1);
+  expect(turn()).not.toContain(roads[0]);
+  expect(turn().slice(-2)).toEqual(roads.slice(-2));
+  expect(turn().filter((road) => !known.has(road))).toHaveLength(2);
+  const { codes } = applied(editor, { kind: 'deleteRoad', roadId: roads[1]! });
+  expect(codes).toEqual(['transit_path_rerouted']);
+  expect(turn()).not.toContain(roads[1]);
+  expect(off(editor)).toEqual([]);
+});
+
 describe.for(hands)('a reversed road, %s-hand', (side) => {
   test('its stop is off with a warning, and so is the line that calls there', () => {
     const { editor, east, stopOf, lines } = town(side);
