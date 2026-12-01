@@ -4,12 +4,21 @@ import { button, metrics, pageErrors } from './helpers';
 // TASK-181: after Play the dev build's `.app` scrolled 32 px sideways at 1280 px and shifted the
 // whole window left. A hidden tooltip still counts toward the scrollable overflow, and the 3D
 // button's, centred under it, ran past the right edge. The window never scrolls horizontally.
-for (const width of [1280, 1024, 900]) {
-  test(`the window does not scroll sideways after Play at ${width} px`, async ({ page }) => {
+// An airport has one tool more, so its file actions are in the » menu at 1024 px (TASK-480).
+for (const [city, width, fileActions] of [
+  ['grid5x5', 1280, true],
+  ['grid5x5', 1024, true],
+  ['grid5x5', 900, false],
+  ['london-city-airport', 1024, false],
+] as const) {
+  test(`the window does not scroll sideways after Play at ${width} px in ${city}`, async ({
+    page,
+  }) => {
     const errors = pageErrors(page);
     await page.setViewportSize({ width, height: 800 });
-    await page.goto('/?city=grid5x5');
+    await page.goto(`/?city=${city}`);
     await expect(button(page, 'Play')).toBeEnabled();
+    await expect(button(page, 'New')).toBeVisible({ visible: fileActions });
     await button(page, 'Play').click();
     await expect.poll(async () => (await metrics(page)).trips.driving).toBeGreaterThan(0);
 
