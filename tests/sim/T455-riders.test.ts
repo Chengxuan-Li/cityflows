@@ -150,6 +150,15 @@ test('T455 a full bus leaves riders for the next', () => {
   );
 });
 
+test('T455 a bus whose places are assumed has those of the data sheet', () => {
+  const city = busStreet({ places: 70 });
+  const capacity = () =>
+    load(city, commuters(city, [120])).engine.metrics().transit!.lines[0]!.capacity;
+  expect(capacity()).toBe(70);
+  city.transit.vehicleTypes['vt:1']!.provenance = { source: 'generated', inferred: ['places'] };
+  expect(capacity()).toBe(83);
+});
+
 test("T455 a cancelled run's riders take the next or give up at 30 min", () => {
   const cancelled = (departS: number[]) => {
     const city = busStreet({ departS });
