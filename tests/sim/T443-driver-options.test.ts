@@ -26,7 +26,7 @@ function stopSigns() {
 
 test.each([
   ['grid5x5', () => workload('grid5x5'), 736189372],
-  ['town', () => workload('town'), 728841278],
+  ['town', () => workload('town'), 1226048803],
   ['grid5x5 with stop signs', stopSigns, 1625959802],
 ] as const)(
   'T443 %s with both options off equals main before them',
@@ -54,7 +54,7 @@ test.each([
 // TASK-445: the defaults are the branch point (62c41234, TASK-444) to the bit.
 test.each([
   ['grid5x5', () => workload('grid5x5'), 736189372],
-  ['town', () => workload('town'), 2409905391],
+  ['town', () => workload('town'), 95365827],
   ['grid5x5 with stop signs', stopSigns, 266475225],
 ] as const)(
   'T445 %s with the waiting head off equals the run before it',

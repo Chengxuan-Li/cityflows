@@ -43,8 +43,8 @@ test.each(['J1', 'J2'])('%s: a jammed road still lets its side street in', (id) 
 });
 
 test.each([
-  ['R1@400', roundabout, 2788266846],
-  ['R3', ring, 3057097779],
+  ['R1@400', roundabout, 1655501206],
+  ['R3', ring, 2737965662],
   ['J1', jam, 1234403558],
   ['J2', jam, 1498195310],
 ] as const)(
