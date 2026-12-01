@@ -4,7 +4,7 @@ import type { Vec2 } from '../geo/vec2';
 import type { CConnector, CompiledCity } from '../network';
 import { createRouteProvider, freeFlowLinkCosts, type Route, type RouteProvider } from '../routing';
 import type { City, RoadId, Scenario } from '../schema';
-import type { BusStop, StopPlace } from './bus-stops';
+import type { BusStop, StopPlace } from '../importers/osm/bus-stops';
 
 // TASK-421: made-up bus lines over a city's bus stops. Pure: the same input and seed give the same
 // lines, and nothing here is read by the app. The service is generated, not observed.

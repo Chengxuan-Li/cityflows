@@ -8,29 +8,20 @@ import { parseOsm } from '../src/importers/osm/parse';
 import { compile, type CompiledCity } from '../src/network';
 import { createRouteProvider, freeFlowLinkCosts } from '../src/routing';
 import { vehicleClasses } from '../src/schema';
-import { readBusStops, type BusStopReading } from '../src/transit/bus-stops';
+import { readBusStops, type BusStopReading } from '../src/importers/osm/bus-stops';
 import {
   busLineCityInput,
   busLineDefaults,
   generateBusLines,
   type BusLinePlan,
 } from '../src/transit/lines';
-import { openBundled, realPlaceBuilds } from './bundled-cities';
+import { extractFile, openBundled, realPlaceBuilds } from './bundled-cities';
 
 // TASK-421: the bus line generator on the ten bundled cities as committed: a table, and a map per
 // city. Usage:
 // node --experimental-strip-types --import ./bench/register.ts bench/bus-lines.ts
 //   [--out <dir>] [--seed <n>] [--svg] [city ...]
 // Without --out it prints the table only; --svg keeps the maps' SVG beside their PNG.
-
-const extracts: Record<string, string> = {
-  munich: 'munich-donnersberger',
-  freiburg: 'freiburg-altstadt',
-  sindelfingen: 'sindelfingen-a81',
-  philadelphia: 'philadelphia-center-city',
-  luebeck: 'luebeck-altstadt',
-  york: 'york-walls-v11',
-};
 
 const { values, positionals } = parseArgs({
   allowPositionals: true,
@@ -126,7 +117,7 @@ async function run(id: string): Promise<CityResult> {
   const result = compile(city);
   if (!result.ok) throw new Error(`${id} does not compile`);
   const { compiled } = result;
-  const data = parseOsm(readFileSync(`fixtures/osm/${extracts[id] ?? id}.osm`, 'utf8'));
+  const data = parseOsm(readFileSync(extractFile(id), 'utf8'));
   if (typeof data === 'string') throw new Error(data);
   const start = performance.now();
   const reading = readBusStops(data, city, compiled);

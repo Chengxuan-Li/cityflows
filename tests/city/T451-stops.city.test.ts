@@ -1,0 +1,107 @@
+import { readFileSync } from 'node:fs';
+import { isDeepStrictEqual } from 'node:util';
+import { beforeAll, describe, expect, test } from 'vitest';
+import { extractFile, projectFile, realPlaceBuilds } from '../../bench/bundled-cities';
+import { nearestOnPolyline } from '../../src/geo/polyline';
+import { lonLatToLocal } from '../../src/geo/projection';
+import { parseOsm } from '../../src/importers/osm/parse';
+import { compile } from '../../src/network';
+import { openProject } from '../../src/project/open';
+import type { City } from '../../src/schema';
+import { limit } from '../timeouts';
+
+// TASK-451: the ten cities built with the importer's bus stops on, beside their archives, which
+// are built with them off (phase 3 turns them on; until then bundled-cities.city.test.ts and
+// freiburg.city.test.ts say that the archives are fresh builds).
+
+/** TASK-421's table (docs/findings/2026-11-30-bus-lines/README.md): mapped elements, elements of
+ * a stop, stops. Of the stops, those refused for a junction group, which that table did not know,
+ * and those with a mapped bay. Then the poles of the stops to the left and to the right of their
+ * lane, in its direction. */
+const expected: Record<string, [string, number, number, number, number, number, number, number]> = {
+  freiburg: ['right', 56, 50, 20, 1, 0, 0, 23],
+  munich: ['right', 30, 24, 12, 0, 0, 0, 1],
+  sindelfingen: ['right', 13, 8, 6, 0, 0, 0, 1],
+  philadelphia: ['right', 31, 20, 17, 0, 0, 0, 17],
+  luebeck: ['right', 162, 140, 50, 1, 0, 0, 52],
+  // York's two ways with a bay: its one bay is a road of its own, where the stop stands.
+  york: ['left', 90, 83, 60, 3, 0, 77, 0],
+  'london-city-airport': ['left', 72, 56, 28, 0, 0, 28, 0],
+  heathrow: ['left', 172, 146, 103, 0, 0, 125, 0],
+  'zurich-airport': ['right', 151, 89, 46, 0, 1, 0, 14],
+  'boston-logan': ['right', 91, 49, 46, 1, 0, 0, 44],
+};
+
+describe.for(Object.keys(realPlaceBuilds))('%s', (id) => {
+  let raw: { city: City; manifest: unknown };
+  let city: City;
+  beforeAll(async () => {
+    const json = await realPlaceBuilds[id]!({ busStops: true });
+    const opened = await openProject(json);
+    if (!opened.ok) throw new Error(opened.error);
+    raw = JSON.parse(json);
+    city = opened.project.city;
+  }, limit(600_000));
+
+  test("the ten cities give TASK-421's counts", { timeout: limit(120_000) }, () => {
+    const data = parseOsm(readFileSync(extractFile(id), 'utf8'));
+    if (typeof data === 'string') throw new Error(data);
+    const result = compile(city);
+    if (!result.ok) throw new Error(JSON.stringify(result.diagnostics.slice(0, 3)));
+    expect(result.diagnostics.filter(({ code }) => code.startsWith('transit_'))).toEqual([]);
+    const { lanes, roads, index, drivingSide } = result.compiled;
+    const poles = new Map(
+      data.node.filter((n) => n.tag.highway === 'bus_stop').map((n) => [n.id, n]),
+    );
+    const stops = Object.values(city.transit!.stops);
+    const reason = (stop: (typeof stops)[number]) => stop.at.kind === 'unused' && stop.at.reason;
+    const read = stops.filter((s) => !reason(s) || reason(s) === 'junction_group');
+    let left = 0;
+    let right = 0;
+    for (const stop of stops) {
+      if (stop.at.kind !== 'road') continue;
+      const road = roads[index.road.get(stop.at.roadId)!]!;
+      const open = road.lanes.filter((lane) => lanes[lane]!.allowed.includes('bus'));
+      const kerb = lanes[drivingSide === 'left' ? open[0]! : open.at(-1)!]!;
+      expect(stop.at.lane, stop.id).toBe(kerb.lane);
+      if (stop.provenance?.inferred?.includes('platform')) continue;
+      for (const osmId of stop.osmIds!) {
+        const pole = poles.get(osmId);
+        if (!pole || pole.tag.public_transport === 'stop_position') continue;
+        const p = lonLatToLocal(city.geo!, pole);
+        const { point, direction } = nearestOnPolyline(kerb.polyline, p);
+        if ((p.y - point.y) * direction.x > (p.x - point.x) * direction.y) right++;
+        else left++;
+      }
+    }
+    expect([
+      city.drivingSide,
+      new Set(stops.flatMap((s) => s.osmIds!)).size,
+      new Set(read.flatMap((s) => s.osmIds!)).size,
+      read.length,
+      read.filter(reason).length,
+      read.filter((s) => s.bay.kind !== 'lane').length,
+      left,
+      right,
+    ]).toEqual(expected[id]);
+  });
+
+  test('an archive differs only in transit and nextId', () => {
+    const archive = JSON.parse(readFileSync(projectFile(id), 'utf8'));
+    expect('transit' in archive.city).toBe(false);
+    const { transit, nextId, ...rest } = raw.city;
+    const { nextId: archived, ...old } = archive.city;
+    expect(isDeepStrictEqual(rest, old)).toBe(true);
+    const ids = Object.keys(transit!.stops).map((stop) => Number(stop.slice(3)));
+    // Boston's archive keeps its pinned airside, with the numbers of an earlier import.
+    const own = id === 'boston-logan' ? { ...rest, airport: undefined } : rest;
+    const before = [...JSON.stringify(own).matchAll(/"[a-z]{1,2}:(\d+)"/g)].map((m) =>
+      Number(m[1]),
+    );
+    expect(Math.min(...ids)).toBeGreaterThan(before.reduce((a, b) => Math.max(a, b), 0));
+    expect(nextId).toBe(Math.max(archived, ...ids.map((n) => n + 1)));
+    if (id !== 'boston-logan') expect(Math.min(...ids)).toBe(archived);
+    const files = ({ city: _, manifest: __, ...others }: Record<string, unknown>) => others;
+    expect(isDeepStrictEqual(files({ ...raw }), files(archive))).toBe(true);
+  });
+});

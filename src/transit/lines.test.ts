@@ -4,7 +4,7 @@ import { town } from '../fixtures/town';
 import { createGeoReference, localToLonLat } from '../geo/projection';
 import { compile, type CompiledCity } from '../network';
 import { createRouteProvider, freeFlowLinkCosts } from '../routing';
-import { readBusStops, type BusStopReading } from './bus-stops';
+import { readBusStops, type BusStopReading } from '../importers/osm/bus-stops';
 import { busLineCityInput, generateBusLines, headwayWindows } from './lines';
 
 const ref = createGeoReference({ lon: 7.85, lat: 48 });

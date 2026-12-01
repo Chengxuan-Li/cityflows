@@ -17,7 +17,7 @@ export type TransitMode = (typeof transitModes)[number];
 export const SERVICE_DAY_S = 30 * 3600;
 
 /** Why a bus stop of the source cannot be used: the reasons of the stop reader
- * (`src/transit/bus-stops.ts`), and a road inside a junction group. */
+ * (`importers/osm/bus-stops.ts`), and a road inside a junction group. */
 export const unusedStopReasons = [
   'unnamed',
   'outside',

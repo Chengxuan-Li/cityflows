@@ -24,6 +24,7 @@ import { addNodeCrossings, importWalk } from './walk';
 import { importAirport } from './airport';
 import { assignTramForms, importRail } from './rail';
 import { importTramStops } from './tram-stops';
+import { importBusStops } from './bus-stops';
 import { addStrips } from './strips';
 import { addBuildings } from './buildings';
 import {
@@ -565,6 +566,8 @@ export function importOsm(xml: string, options: ImportOptions): ImportResult {
         .map((p) => p.id),
     );
   }
+  // TASK-451: on the final lanes, and after every other id.
+  if (final.ok && options.busStops) importBusStops(city, data, final.compiled);
   diagnostics.push(...final.diagnostics);
   if (final.ok) diagnostics.push(...gatewayDiagnostics(final.compiled));
   return final.ok ? { ok: true, city, diagnostics } : { ok: false, diagnostics };
