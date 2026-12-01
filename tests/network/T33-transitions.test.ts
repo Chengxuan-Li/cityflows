@@ -201,6 +201,22 @@ unitTest('T33.5: the branches of a fork on a curve follow it, side by side until
   expect(overlapM2(roadOf(net, main.id).surface, roadOf(net, ramp.id).surface)).toBeLessThan(5);
 });
 
+unitTest('T33.7: a street that runs on past a side branch keeps its lanes on its line', () => {
+  // Heathrow n:2533: a one-lane road joins a two-lane street that runs on with two lanes. On the
+  // mean of the two lines the street moved 2.5 m off its own and back (TASK-449).
+  const { city, node, road } = buildCity('Street and side branch', 1);
+  const at = node(0, 0);
+  const tertiary = { roadClass: 'tertiary', speedKmh: 50 } as const;
+  road(at, node(200, 0), { ...tertiary, lanes: 2 }).name = 'Main Street';
+  const street = road(node(-200, 0), at, { ...tertiary, lanes: 2 });
+  street.name = 'Main Street';
+  const side = road(node(-190, 60), at, tertiary);
+  side.name = 'Side Street';
+  const net = compiled(city);
+  expect(offOwn(net, city, street.id)).toBeLessThan(0.05);
+  expect(overlapM2(roadOf(net, street.id).surface, roadOf(net, side.id).surface)).toBeLessThan(1);
+});
+
 unitTest('T33.6: a shared lane that splits past the parting keeps the ray', () => {
   // Boston n:2057: one lane into a two-lane loop and a ramp, which part 7 m out while the ramp
   // still moves 7 m off the lanes beside it: on the branches' mean line its lane folded.

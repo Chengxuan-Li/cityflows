@@ -1197,6 +1197,9 @@ routing, demand, the timetable or simulation state.
   speed taper, is over by the parting and all its branches are one-way.
   TASK-449: where the branches have all the trunk's lanes between them and one has most, it is bent
   onto that branch's own line (the road the others leave or join), as TASK-221's carried windows are.
+  Outside the continuation rule (TASK-080's side-by-side blocks) the block follows the line of the one
+  branch that has the trunk's street name, its whole lane block at the median-side edge and more lanes
+  than the others, where the branches have room to part and ease over the whole speed taper.
 - TASK-348 (lane geometry under junction groups and signalised crossings; owner decisions
   2026-11-25/26). (1) Deferred (lead, 2026-11-26): an inner road of a junction group keeping
   0.5 m of lane under its cuts instead of 5 m, so that where it is shorter than its members' cuts
