@@ -589,6 +589,8 @@ export function createWalkers(
   }
 
   const standingBus = (id: number) => vehicles.vclass[id] === busClass && vehicles.speed[id]! < 0.1;
+  /** Whether the run has a bus at all, read at the first step, when every vehicle has its class. */
+  let withBuses: boolean | undefined;
   /** TASK-470: whether a standing bus covers the span, so that nobody can step out there: on the
    * lane, or with its front past the lane's end and its rear still on it. Only a bus, which nothing
    * takes off the road; a car there is respawned, and the lock with it ends. */
@@ -623,7 +625,8 @@ export function createWalkers(
       if (s === WAITING && !waiting && (!green[id] || yields[id])) continue;
       const position = s === CROSSING ? runPos[id]! : 0;
       // TASK-470: the bus may itself wait for the junction to clear.
-      const stuck = s === WAITING && runSpans[id]!.some(covered) ? 1 : 0;
+      withBuses ??= vehicles.vclass.includes(busClass);
+      const stuck = withBuses && s === WAITING && runSpans[id]!.some(covered) ? 1 : 0;
       for (const span of runSpans[id]!) {
         if (position > span.at + span.half + params.crossingClearM) continue;
         const inside = s === CROSSING && position >= span.at - span.half - ENTER_M ? 1 : 0;
