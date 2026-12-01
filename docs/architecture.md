@@ -4715,7 +4715,8 @@ at or ridden to. The train inspector shows a run's riders against its places and
 lists them as links to the person inspector, whose journey shows wait legs at their stop and ride
 legs with the line and the stop where the rider gets off. The Chart section's mode shares add
 transit (system purple) to the caption, the counts and the hourly bars, the mean wait, riders left
-by a full vehicle, those who gave up, with buses those set down short of their stop, and a table of riders per line (residents boarded, TASK-128's riders off and on,
+by a full vehicle, those who gave up, with buses those set down short of their stop, and a table of
+riders per line (residents boarded, TASK-128's riders off and on,
 the most aboard of the places).
 
 TASK-305: where the city has an airport, the toolbox adds the Airside tool (key 6), whose

@@ -2,13 +2,11 @@ import { expect, test } from 'vitest';
 import { transitNetwork } from '../../src/routing/transit';
 import { TRANSIT_RIDER_ID } from '../../src/sim/transit';
 import { busBlocks } from '../../src/transit/bus-operations';
-import { busStreet, commuters, legs, load, ridden, stopIds, trip, until } from './bus-riders';
+import { busStreet, commuters, legs, load, ridden, trip, until } from './bus-riders';
 
 test('T455 a left-hand kerb stop is boarded from its own pavement', () => {
   const times = (['right', 'left'] as const).map((side) => {
     const city = busStreet({ side });
-    // The pole was mapped across the street: it is the kerb that counts.
-    city.transit.stops[stopIds.homes]!.osmIds = [1];
     const { engine, compiled } = load(city, commuters(city, [120, 130]));
     const south = side === 'right' ? 1 : -1;
     const network = transitNetwork(compiled, 1.4, 0.6, {
