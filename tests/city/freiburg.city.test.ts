@@ -330,7 +330,8 @@ test('Freiburg passes its own gate at the showcase demand', () => {
   // completed, 59.2 to 60.3 s).
   // TASK-431: four roads' forks and pk:2719's entry (1,528 to 1,527 completed, 60.3 to 60.4 s).
   // TASK-443: A/B on by default.
-  expect(morning.stateHash).toBe(1035392615);
+  // TASK-444: a tail in the mouth of a fork.
+  expect(morning.stateHash).toBe(718902252);
   expect(morning.failedByReason.gridlocked).toBe(0);
   expect(morning.stalledHeads).toBe(0);
   expect(morning.failedByReason.no_route).toBe(0);

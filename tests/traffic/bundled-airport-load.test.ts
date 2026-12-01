@@ -36,17 +36,19 @@ import { limit } from '../timeouts';
 // the import had dropped are back). Airside and boards are unchanged.
 // TASK-443: A/B on by default re-pins Boston's and Heathrow's first minute (graphs, loaded states and
 // boards unchanged).
+// TASK-444 (tails in the mouth of a fork) re-pins London City's and Zurich's first minute (graphs, loaded
+// states and boards unchanged).
 const pins = [
   {
     id: 'london-city-airport',
     compiled: 'b847f69cd53e181b4f1c949a2f52f40c125e3fa49a48a407bac24edf40daf34a',
-    state: [246465147, 1391950862],
+    state: [246465147, 1878951853],
     board: 'b1c98cc15570f53d5c02f8cf2828b09879337d4d04325b68fcb4eebfe15f180c',
   },
   {
     id: 'zurich-airport',
     compiled: 'b7bd4f8d4838992b8fc8b75c9ffb206476991d7a6f40479bb24f9aa9521a79f4',
-    state: [3873271305, 865366362],
+    state: [3873271305, 1198462532],
     board: 'f0b7bc5b71b5e04b1cad6b1849863054b40c4b809fc960a0d72f7b80f1204ffe',
   },
   {
