@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { transitModes, unusedStopReasons, type OperationsPlan } from './transit';
+import { MIN_HEADWAY_S, transitModes, unusedStopReasons, type OperationsPlan } from './transit';
 
 // Shapes only: a plan that cannot be served (a dangling id, a negative dwell, a window outside the
 // day) opens, and the compile turns its line off with a warning (`network/transit.ts`).
@@ -69,7 +69,7 @@ const pattern = z.object({
   service: z.discriminatedUnion('kind', [
     z.object({
       kind: z.literal('headway'),
-      windows: z.array(z.object({ ...period, headwayS: positive })),
+      windows: z.array(z.object({ ...period, headwayS: z.number().min(MIN_HEADWAY_S) })),
     }),
     z.object({ kind: z.literal('trips'), departS: z.array(z.number()) }),
   ]),
