@@ -8,7 +8,7 @@ import { limit } from '../timeouts';
 import { setup } from './fixtures';
 
 // TASK-443: with both driver options off a run is main's before them (01a49dda) to the bit; the
-// pins are state hashes at 08:00, re-pinned for TASK-444 (tails in the mouth of a fork), which
+// pins are state hashes at 08:00, re-pinned for TASK-444 (tails in the mouth of a fork) and TASK-460, which
 // the options do not touch. The third city is the grid with stop signs on its north-south streets,
 // which the first two do not have.
 function stopSigns() {
@@ -51,7 +51,7 @@ test.each([
   limit(60_000),
 );
 
-// TASK-445: the defaults are the branch point (62c41234, TASK-444) to the bit.
+// TASK-445: the defaults are the branch point (62c41234, TASK-444) to the bit, since with TASK-460's rules.
 test.each([
   ['grid5x5', () => workload('grid5x5'), 736189372],
   ['town', () => workload('town'), 95365827],
