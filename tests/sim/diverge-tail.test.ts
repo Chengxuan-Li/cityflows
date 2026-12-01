@@ -3,32 +3,7 @@ import { buildCity } from '../../src/fixtures/build-city';
 import { createEngine } from '../../src/sim/engine';
 import { boxesOverlap } from '../../src/sim/ground-vehicles';
 import type { Vec2 } from '../../src/geo/vec2';
-import { scenario, setup, trips } from './fixtures';
-
-/** A car's body with its rear where its front was 4.5 m before, as it drives its path; a straight
- * box along the front's heading swings out in a turn. */
-function bodyBox(trail: Vec2[], heading: number) {
-  const front = trail.at(-1)!;
-  let rear = { x: front.x - 4.5 * Math.cos(heading), y: front.y - 4.5 * Math.sin(heading) };
-  let driven = 0;
-  for (let i = trail.length - 1; i > 0; i--) {
-    const [a, b] = [trail[i]!, trail[i - 1]!];
-    const step = Math.hypot(a.x - b.x, a.y - b.y);
-    if (driven + step >= 4.5) {
-      const t = (4.5 - driven) / step;
-      rear = { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t };
-      break;
-    }
-    driven += step;
-  }
-  return {
-    x: (front.x + rear.x) / 2,
-    y: (front.y + rear.y) / 2,
-    heading: Math.atan2(front.y - rear.y, front.x - rear.x),
-    lengthM: 4.3,
-    widthM: 1.6,
-  };
-}
+import { bodyBox, scenario, setup, trips } from './fixtures';
 
 /** A fork at (200, 0): the first car's place, `fullM` past it at `ends[0]`, is full, so it stands
  * there; the second car goes to `ends[1]`. */

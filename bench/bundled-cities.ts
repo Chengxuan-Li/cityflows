@@ -33,6 +33,7 @@ const extracts: Record<string, string> = {
   york: 'york-walls-v11',
 };
 export const extractFile = (id: string) => `fixtures/osm/${extracts[id] ?? id}.osm`;
+const extractOf = (id: string) => readFileSync(extractFile(id), 'utf8');
 
 /** The bbox import as the city's tests make it, flat: with the terrain fixture the 3D scene took
  * 9.8 s (Munich) and 19.5 s (Sindelfingen) after the click against the landing budget of 5 s
@@ -45,7 +46,7 @@ async function rawImport(
   const city = loadAuditCity(id, undefined, switches);
   city.name = name;
   delete city.terrain;
-  return showcaseProject(city, id, '2026-11-20T00:00:00.000Z');
+  return showcaseProject(city, id, '2026-11-20T00:00:00.000Z', extractOf(id));
 }
 
 /** TASK-285: Center City, Philadelphia, from the Vine Street Expressway to just south of Spruce
@@ -62,19 +63,17 @@ export const philadelphiaPolygon: [number, number][] = [
 
 /** The polygon import with Freiburg's options but not its curation, flat. */
 async function philadelphia(switches = bundledStops): Promise<string> {
-  const result = importOsmCached(
-    readFileSync('fixtures/osm/philadelphia-center-city.osm', 'utf8'),
-    {
-      importerVersion: '1',
-      drivingSide: 'right',
-      polygon: philadelphiaPolygon,
-      terrain: false,
-      ...switches,
-    },
-  );
+  const xml = extractOf('philadelphia');
+  const result = importOsmCached(xml, {
+    importerVersion: '1',
+    drivingSide: 'right',
+    polygon: philadelphiaPolygon,
+    terrain: false,
+    ...switches,
+  });
   if (!result.ok) throw new Error(JSON.stringify(result.diagnostics.slice(-5)));
   result.city.name = 'Philadelphia Center City';
-  return showcaseProject(result.city, 'philadelphia', '2026-11-21T00:00:00.000Z');
+  return showcaseProject(result.city, 'philadelphia', '2026-11-21T00:00:00.000Z', xml);
 }
 
 /** TASK-284: the polygon import of an extract TASK-259 scouted, with Freiburg's options but not
@@ -92,7 +91,8 @@ async function polygonImport(
   const polygon = values.flatMap((lat, i, all): [number, number][] =>
     i % 2 ? [] : [[all[i + 1]!, lat]],
   );
-  const result = importOsmCached(readFileSync(`fixtures/osm/${extract}`, 'utf8'), {
+  const xml = readFileSync(`fixtures/osm/${extract}`, 'utf8');
+  const result = importOsmCached(xml, {
     importerVersion: '1',
     polygon,
     terrain: false,
@@ -100,7 +100,7 @@ async function polygonImport(
   });
   if (!result.ok) throw new Error(JSON.stringify(result.diagnostics.slice(-5)));
   result.city.name = name;
-  return showcaseProject(result.city, id, '2026-11-21T00:00:00.000Z');
+  return showcaseProject(result.city, id, '2026-11-21T00:00:00.000Z', xml);
 }
 
 /** Builds each bundled real place by its id (`?city=<id>`, `src/ui/bundled-projects.ts`). */
@@ -172,7 +172,8 @@ async function rebuildBoston(switches = bundledStops): Promise<string> {
   const pinned = (await openBundled(id)).city;
   const polygon = pinned.geo?.boundary;
   if (!polygon || !pinned.airport) throw new Error('Boston requires the pinned airport and crop');
-  const result = importOsmCached(readFileSync(`fixtures/osm/${id}.osm`, 'utf8'), {
+  const xml = extractOf(id);
+  const result = importOsmCached(xml, {
     importerVersion: '1',
     polygon,
     terrain: false,
@@ -189,7 +190,7 @@ async function rebuildBoston(switches = bundledStops): Promise<string> {
   const ids = JSON.stringify(pinned.airport).matchAll(/"[a-z]+:(\d+)"/g);
   for (const [, id] of ids) city.nextId = Math.max(city.nextId, Number(id) + 1);
   city.name = pinned.name;
-  return showcaseProject(city, id, '2026-11-21T00:00:00.000Z');
+  return showcaseProject(city, id, '2026-11-21T00:00:00.000Z', xml);
 }
 
 /** The committed bundled project, opened as the app opens it. */

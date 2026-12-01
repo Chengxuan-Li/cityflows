@@ -56,3 +56,33 @@ route, 50 too short, 44 uneven. Reasons are in `DropReason`.
 ## Images
 
 One per city, `<city>.png`: roads grey, lines coloured and drawn side by side, stops, hubs. Ends are clipped at the terminal stops.
+
+## Phase 3 (TASK-453, 2026-12-01): hub floor, terminals, private roads
+
+Seed 1, the archives' stops. Before: main at e739e6b6. Pictures of the panel: `docs/findings/2026-12-01-bus-lines/`.
+
+| City | Lines before | Lines after | Hubs on no line before | After |
+|---|---|---|---|---|
+| Freiburg | 1 | 1 | ZOB: no route | ZOB: no way out |
+| Munich | 1 | 1 | none | none |
+| Sindelfingen | 0 | 0 | Hst. B, Hst. K: no route | Hst. B: no route; Hst. K: no way in |
+| Philadelphia | 3 | 3 | none | none |
+| Lübeck | 3 | 4 | Fleischhauerstraße, Koberg: no route | none (line 4) |
+| York | 4 | 5 | Museum Street: no route | none (line 5) |
+| London City | 2 | 2 | none | none |
+| Heathrow | 7 | 6 | Terminal 3: too long | Central Bus Station, Terminal 3: only over private roads |
+| Zurich | 4 | 4 | none | none |
+| Boston | 4 | 6 | MBTA Airport, Maverick Street: no route | none (lines 5 and 6) |
+
+- **Private roads.** A drive of a line uses no road with `access[bus]` = `private` but those its own two stops stand on; the same
+  for turns. `routing` opens a whole zone to a trip that starts or ends in it or in a pocket only it reaches: line 7 drove 3.2 and
+  4.9 km of private roads to Heathrow's central area. Its public way in, the tunnel, enters by gateways. No other line changes.
+- **Hub floor.** After the lines by worth, a hub without one gets a line over streets of other lines, with two stops in one direction,
+  called at in one direction if there is no other way, and above the limit of lines. Length, detour and turn rules stay.
+- **Freiburg ZOB.** Roads lead out, but `routing` finds no lanes over the exits' links of 3 to 20 m (`lane_infeasible`), so a
+  bus cannot leave for any stop.
+- **Passengers.** `passengersPerMovement`, off by default. The schedules give movements a day (Heathrow 1300, Boston 1000, London
+  City 150, Zurich 150 of some 700), not seats or loads, so the number per movement is nobody's. At 50 London City has 3 lines,
+  Heathrow 7 and Boston 5, most of them others than without; at 100 others again. The owner's number is needed before a default.
+- **Mapped routes.** `readBusRoutes` reads `type=route` relations, two directions of one `ref`, into lines that a generation keeps.
+  No extract has one, and the app's import keeps none.

@@ -237,9 +237,74 @@ test('a hub has a line or a reason', () => {
   expect(cut.hubs.find((hub) => hub.station === 'Central')).toMatchObject({
     name,
     lines: [],
-    reason: 'no_route',
+    reason: 'no_way_in',
   });
 });
+
+test('every hub has a line, though a person has made as many as there may be', () => {
+  const city = busTown();
+  const own = Array.from({ length: 20 }, (_, i): Line => ({
+    id: `ln:${900000 + i}`,
+    name: `Mine ${i}`,
+    mode: 'bus',
+    patterns: [],
+    vehicleType: 'vt:1',
+    provenance: { source: 'authored' },
+  }));
+  city.transit.lines = Object.fromEntries(own.map((line) => [line.id, line]));
+  const { hubs, transit } = generate(city, 1);
+  expect(hubs.length).toBeGreaterThan(1);
+  expect(hubs.filter((hub) => !hub.lines.length)).toEqual([]);
+  // Nor more than the hubs need.
+  for (const { name } of Object.values(transit.set.lines!))
+    expect(hubs.some((hub) => hub.lines.length === 1 && hub.lines[0] === name)).toBe(true);
+});
+
+test.for(['right', 'left'] as const)(
+  'a line keeps off private roads but for those of its stops, %s-hand',
+  (side) => {
+    // The northern arterial and its stops are private: one zone, open to `routing` for every trip
+    // that starts or ends at one of them.
+    const city = busTown(side);
+    const isPrivate = ({ from, to }: City['roads'][string]) =>
+      city.nodes[from]!.pos.y === 400 && city.nodes[to]!.pos.y === 400;
+    const closed = new Set<string>();
+    for (const road of Object.values(city.roads))
+      if (isPrivate(road)) {
+        road.access = { all: 'private' };
+        closed.add(road.id);
+      }
+    const stopRoad = (id: string) => {
+      const { at } = city.transit.stops[id]!;
+      if (at.kind !== 'road') throw new Error('not on a road');
+      return at.roadId;
+    };
+    const editor = createEditor(city);
+    apply(editor, command(lines(editor, 1)));
+    const plan = linesOf(editor.city.transit!);
+    expect(plan.length).toBeGreaterThan(1);
+    const { transit, roads } = editor.compiled;
+    expect(transit!.linesOff).toBe(0);
+    const atStops = new Set<string>();
+    for (const line of plan)
+      line.patterns.forEach((pattern, i) => {
+        const onward = line.patterns[(i + 1) % 2]!;
+        const own = pattern.stops.map(({ stop }) => stopRoad(stop));
+        for (const road of roadsOf(pattern))
+          if (closed.has(road)) {
+            expect(own).toContain(road);
+            atStops.add(road);
+          }
+        const ends = [own.at(-1)!, stopRoad(onward.stops[0]!.stop)];
+        const compiled = transit!.patterns[transit!.index.pattern.get(pattern.id)!]!;
+        for (const { roads: way } of compiled.turn!.legs)
+          for (const road of way.map((idx) => roads[idx]!.id))
+            if (closed.has(road)) expect(ends).toContain(road);
+      });
+    // A stop on a private road is served all the same.
+    expect(atStops.size).toBeGreaterThan(0);
+  },
+);
 
 test('setTransit refuses what is not generated, or made of another city', () => {
   const { editor, plan } = served();

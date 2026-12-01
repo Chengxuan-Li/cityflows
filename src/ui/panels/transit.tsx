@@ -3,9 +3,11 @@ import type { CompiledCity } from '../../network';
 import type { Line, OperationsPlan } from '../../schema';
 import type { DropReason, HubReason } from '../../transit/lines';
 import { Stepper } from '../controls';
+import { modeNames, unusedReasons } from '../inspector/transit-words';
 import { useAppStore } from '../store';
+import { selectLine } from '../tools/transit';
 
-const reasons: Record<DropReason | HubReason, string> = {
+const dropReasons: Record<DropReason | HubReason, string> = {
   no_route: 'no way for a bus',
   too_short: 'too short',
   too_long: 'too long',
@@ -17,13 +19,25 @@ const reasons: Record<DropReason | HubReason, string> = {
   minor_loop: 'a loop over side streets',
   overlaps: 'mostly streets of other lines',
   adds_little: 'few people or stops of its own',
-  line_limit: 'as many lines as there may be',
+  private_roads: 'only over private roads',
+  no_way_out: 'no way out for a bus',
+  no_way_in: 'no way in for a bus',
 };
 const noLine = {
   no_usable_stops: 'No line: the city has no bus stop a bus can use.',
   no_line_possible: 'No line: no way between the bus stops makes one.',
 };
 
+/** Said of a line until a person edits it. */
+export function GeneratedNotice({ line }: { line: Line }) {
+  return line.provenance?.source === 'generated' ? (
+    <p className="muted" role="note">
+      Generated line, not a real timetable.
+    </p>
+  ) : null;
+}
+
+/** A line, which opens its inspector. */
 function LineItem({
   line,
   plan,
@@ -34,38 +48,86 @@ function LineItem({
   compiled: CompiledCity;
 }) {
   const transit = compiled.transit!;
-  const driven = transit.lines[transit.index.line.get(line.id)!]!.patterns.map(
-    (pattern) => transit.patterns[pattern]!,
+  const index = transit.index.line.get(line.id)!;
+  const selected = useAppStore(
+    ({ selection }) => selection?.kind === 'busLine' && selection.line === index,
   );
-  const last = line.patterns.map(({ stops }) => stops.at(-1)!.stop);
+  const driven = transit.lines[index]!.patterns.map((pattern) => transit.patterns[pattern]!);
+  const last = line.patterns.flatMap(({ stops }) => stops.at(-1)?.stop ?? []);
   const ends = [...new Set(last.map((id) => plan.stops[id]?.name ?? id))];
+  const bus = line.mode === 'bus';
   const km = driven.map(({ legs }) => legs.reduce((sum, leg) => sum + leg.lengthM, 0) / 1000);
   const headways = line.patterns.flatMap(({ service }) =>
     service.kind === 'headway' ? service.windows.map((window) => window.headwayS / 60) : [],
   );
   const [least, most] = [Math.min(...headways), Math.max(...headways)];
   const facts = [
+    ...(bus ? [] : [modeNames[line.mode]]),
     ...(driven.length
       ? [
-          `${km.map((value) => value.toFixed(1)).join(' / ')} km`,
+          ...(bus ? [`${km.map((value) => value.toFixed(1)).join(' / ')} km`] : []),
           `${driven.map(({ stops }) => stops.length).join(' / ')} stops`,
         ]
       : ['off']),
     ...(headways.length ? [`every ${least === most ? least : `${least} to ${most}`} min`] : []),
-    ...(line.provenance?.source === 'generated' ? [] : ['edited']),
+    { generated: 'generated', osm: 'mapped', authored: 'edited' }[
+      line.provenance?.source ?? 'authored'
+    ],
   ];
   return (
     <li>
-      <span>
-        <i className="swatch" style={{ background: line.color }} aria-hidden="true" />{' '}
-        <strong>{line.name}</strong> {ends.join(' – ')}
-      </span>
-      <span className="muted">{facts.join(', ')}</span>
+      <button
+        type="button"
+        className={`source-row${selected ? ' selected' : ''}`}
+        aria-current={selected}
+        onClick={() => selectLine(line.id)}
+      >
+        <span>
+          <i className="swatch" style={{ background: line.color }} aria-hidden="true" />{' '}
+          <strong>{line.name}</strong> {ends.join(' – ')}
+        </span>
+        <span className="muted">{facts.join(', ')}</span>
+      </button>
     </li>
   );
 }
 
-/** TASK-453: bus lines made of the city's stops, the lines there are and why there are no others. */
+/** The mapped stops no bus can use, and why. */
+function UnusedStops() {
+  const transit = useAppStore((state) => state.session?.compiled.transit);
+  const plan = useAppStore((state) => state.session?.project.city.transit);
+  if (!transit || !plan) return null;
+  const unused = Object.values(plan.stops).flatMap(({ id, name, at }) =>
+    at.kind === 'unused' ? [{ id, name: name || 'Unnamed stop', reason: at.reason }] : [],
+  );
+  if (!unused.length) return null;
+  return (
+    <details className="disclosure">
+      <summary>Unused stops ({unused.length})</summary>
+      <ul className="item-list" aria-label="Unused stops">
+        {unused.map(({ id, name, reason }) => (
+          <li key={id}>
+            <button
+              type="button"
+              className="source-row"
+              onClick={() =>
+                useAppStore
+                  .getState()
+                  .select({ kind: 'busStop', stop: transit.index.stop.get(id)! })
+              }
+            >
+              <span>{name}</span>
+              <span className="muted">{unusedReasons[reason]}</span>
+            </button>
+          </li>
+        ))}
+      </ul>
+    </details>
+  );
+}
+
+/** TASK-453: bus lines made of the city's stops, the lines there are and why there are no others.
+ * TASK-456: with the lines drawn and the stops no bus can use. */
 export function TransitPanel() {
   const session = useAppStore((state) => state.session);
   const busy = useAppStore((state) => state.busy);
@@ -78,9 +140,11 @@ export function TransitPanel() {
   if (!session) return null;
   const { compiled, project } = session;
   const plan = project.city.transit;
-  const lines = Object.values(plan?.lines ?? {})
-    .filter((line) => line.mode === 'bus')
-    .sort((a, b) => a.name.localeCompare(b.name, 'en', { numeric: true }));
+  const all = Object.values(plan?.lines ?? {}).sort((a, b) =>
+    a.name.localeCompare(b.name, 'en', { numeric: true }),
+  );
+  const lines = all.filter((line) => line.mode === 'bus');
+  const drawn = all.length > 0 && all.every(({ provenance }) => provenance?.source !== 'generated');
   const types = [...new Set(lines.map((line) => line.vehicleType))].flatMap(
     (id) => plan!.vehicleTypes[id] ?? [],
   );
@@ -116,7 +180,7 @@ export function TransitPanel() {
       {report && (
         <p role="status">
           {report.reason
-            ? noLine[report.reason]
+            ? noLine[report.reason].replace('No line', lines.length ? 'No other line' : 'No line')
             : `${lines.length} ${lines.length === 1 ? 'line' : 'lines'}, seed ${report.seed}`}
         </p>
       )}
@@ -131,11 +195,17 @@ export function TransitPanel() {
             />
             Show on the map
           </label>
-          <ul className="item-list" aria-label="Lines">
-            {lines.map((line) => (
-              <LineItem key={line.id} line={line} plan={plan} compiled={compiled} />
-            ))}
-          </ul>
+        </>
+      )}
+      {all.length > 0 && plan && (
+        <ul className="item-list" aria-label="Lines">
+          {all.map((line) => (
+            <LineItem key={line.id} line={line} plan={plan} compiled={compiled} />
+          ))}
+        </ul>
+      )}
+      {lines.length > 0 && plan && (
+        <>
           {types.map((type) => (
             <p className="muted" key={type.id}>
               {type.lengthM} m bus, {type.seats} seats, {type.places} places
@@ -150,7 +220,7 @@ export function TransitPanel() {
           <ul className="item-list" aria-label="Hubs without a line">
             {without.map((hub) => (
               <li key={hub.place}>
-                {hub.name}: {reasons[hub.reason!]}
+                {hub.name}: {dropReasons[hub.reason!]}
               </li>
             ))}
           </ul>
@@ -164,14 +234,17 @@ export function TransitPanel() {
               .sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1))
               .map(([reason, count]) => (
                 <Fragment key={reason}>
-                  <dt>{reasons[reason]}</dt>
+                  <dt>{dropReasons[reason]}</dt>
                   <dd>{count.toLocaleString()}</dd>
                 </Fragment>
               ))}
           </dl>
         </>
       )}
-      <p className="muted">Made of the mapped stops, not a real timetable. No bus drives them.</p>
+      <UnusedStops />
+      <p className="muted">
+        {!drawn && 'Made of the mapped stops, not a real timetable. '}No bus drives them.
+      </p>
     </section>
   );
 }
