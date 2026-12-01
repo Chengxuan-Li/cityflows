@@ -1,8 +1,8 @@
 import type { Place } from '../../schema';
 import { useAppStore } from '../store';
 import { useEffect, useState } from 'react';
-import { trainsAt, type TrainPose } from '../../network/trains';
-import { railTimetable, tramTimetable } from '../../network/trams';
+import type { TrainPose } from '../../network/trains';
+import { plannedTrains, tramTimetable } from '../../network/trams';
 
 export function TrainInspector({ id, route }: { id: string; route: number }) {
   const session = useAppStore((s) => s.session);
@@ -38,12 +38,12 @@ export function TrainInspector({ id, route }: { id: string; route: number }) {
   }, [session, timeS]);
   if (!session?.compiled.rail) return null;
   const rail = session.compiled.rail,
-    table = railTimetable(rail),
-    service = table.routes[route];
+    planned = plannedTrains(rail, timeS),
+    service = planned.table.routes[route];
   if (!service) return null;
-  const train = (
-    controlled?.poses ?? (controlled === null ? trainsAt(rail, table, timeS) : [])
-  ).find((t) => t.id === id);
+  const train = (controlled?.poses ?? (controlled === null ? planned.poses() : [])).find(
+    (t) => t.id === id,
+  );
   // TASK-174: who rides in it; the places scale with the scenario's sampled population.
   const load = controlled?.loads.find((v) => v.id === id);
   return (

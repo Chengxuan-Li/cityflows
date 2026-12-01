@@ -90,8 +90,8 @@ import { LevelCrossings3D } from './level-crossings';
 import { noLevelCrossings } from '../render/level-crossings';
 import { noFurniture, placeStationFurniture } from '../render/station-furniture';
 import { noTramStops, placeTramStops } from '../render/tram-stops';
-import { trainTimetable, trainsAt } from '../network/trains';
-import { railTimetable } from '../network/trams';
+import { trainTimetable } from '../network/trains';
+import { plannedTrains, railTimetable } from '../network/trams';
 import { paintedCity } from '../render/road-paint';
 import { Labels3D, loadLabelAtlas } from './labels';
 import type { DebugSettings } from '../render/debug-settings';
@@ -1419,8 +1419,7 @@ export class Scene3D {
     this.setSignals(timeS);
     if (this.city?.rail && this.trains && this.railVisible && this.trainTimeS !== timeS) {
       const snapshot = this.vehicles.poses.snapshot;
-      const poses =
-        snapshot?.rail?.trains ?? trainsAt(this.city.rail, railTimetable(this.city.rail), timeS);
+      const poses = snapshot?.rail?.trains ?? plannedTrains(this.city.rail, timeS).poses();
       this.trains.update(poses, this.belowGround, this.selectedTrain);
       this.stations?.update(timeS);
       this.canvas.dataset.trains = String(poses.length);
