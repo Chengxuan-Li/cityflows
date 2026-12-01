@@ -62,7 +62,15 @@ const pattern = z.object({
   path: z
     .discriminatedUnion('kind', [
       z.object({ kind: z.literal('roads'), roads: z.array(roadId) }),
-      z.object({ kind: z.literal('rail') }),
+      z.object({
+        kind: z.literal('rail'),
+        over: z
+          .object({
+            from: z.string().regex(/^rn:\d+$/),
+            tracks: z.array(z.string().regex(/^rt:\d+$/)),
+          })
+          .optional(),
+      }),
     ])
     .optional(),
   service: z.discriminatedUnion('kind', [

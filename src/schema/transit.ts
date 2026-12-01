@@ -69,8 +69,11 @@ export interface Pattern {
   id: PatternId;
   stops: { stop: TransitStopId; minDwellS?: number; timingPoint?: boolean }[];
   /** `roads`: binding, from the first stop's road to the last stop's. Absent: a bus line's way is
-   * routed at compile, a rail line's is its tracks. */
-  path?: { kind: 'roads'; roads: RoadId[] } | { kind: 'rail' };
+   * routed at compile. TASK-454: a rail line runs over `tracks` from the rail node `from`, a map
+   * edge, to another or to buffers and back; without them no train drives it. */
+  path?:
+    | { kind: 'roads'; roads: RoadId[] }
+    | { kind: 'rail'; over?: { from: string; tracks: string[] } };
   service: Service;
   turn?: LineTurn;
   /** The least wait after the last stop and the turn; absent = `blockDefaults.layoverS`. */
