@@ -6,6 +6,8 @@ import {
   pointAtDistance,
   polylineCrossings,
   preparePolygon,
+  prepareRing,
+  ringsOverlap,
   segmentDistance,
 } from '../geo/polyline';
 import type { Box } from '../geo/polyline';
@@ -527,9 +529,10 @@ function placeArm(
   byRoad: WeakMap<CRoad, Placement[]>,
 ) {
   const node = city.nodes[atEnd ? road.to : road.from]!;
-  const arm = crossingArms(city, node).find((a) =>
+  const own = crossingArms(city, node).find((a) =>
     a.some((e) => e.road.idx === road.idx && e.atEnd === atEnd),
   )!;
+  const arm = convergingArms(city, node, own, source);
   let chosen = arm.map((e) => placeCrossing(city, node, arm, e, source));
   if (node.outline.length && !chosen.some((p) => p.mapped)) {
     const sum = arm.reduce((s, e) => ({ x: s.x + e.direction.x, y: s.y + e.direction.y }), {
@@ -551,7 +554,10 @@ function placeArm(
     });
     if (near.length && Math.max(...near) - Math.min(...near) > STEP_M) {
       const band = arm.map((e) =>
-        placeCrossing(city, node, arm, e, source, bandFrame(city, node, arm, e, axis)),
+        placeCrossing(city, node, arm, e, source, {
+          ...bandFrame(city, node, arm, e, axis),
+          gore: arm !== own,
+        }),
       );
       if (band.every((p, k) => drawn(p, k) >= drawn(chosen[k]!, k))) chosen = band;
     }
@@ -563,12 +569,53 @@ function placeArm(
   });
 }
 
+/**
+ * TASK-437: the ends whose crossing one band carries: an arm's own, and where an arm that only
+ * enters a signalized node meets another such arm within 30 degrees and their lane blocks overlap
+ * (a capped acute pair, Munich r:636 and r:933 at n:635), both crossed, those of both. Squared to each road, their crossings
+ * lay in pieces either side of where the lane blocks meet and their stop lines made a V. Only
+ * the place: each arm keeps its own default, paint and walk link.
+ */
+function convergingArms(
+  city: CompiledCity,
+  node: CNode,
+  arm: RoadEnd[],
+  source?: CrossingSource,
+): RoadEnd[] {
+  const entering = (a: RoadEnd[]) =>
+    a.every((e) => e.atEnd && crossingEnabled(city, e.road, true, source));
+  if (node.signal === null || !entering(arm)) return arm;
+  const within = Math.cos(Math.PI / 6);
+  const acute = (a: RoadEnd[], b: RoadEnd[]) =>
+    a === b ||
+    (a.every((e) =>
+      b.every((o) => e.direction.x * o.direction.x + e.direction.y * o.direction.y > within),
+    ) &&
+      a.some((e) => b.some((o) => surfacesOverlap(e.road, o.road))));
+  const entries = crossingArms(city, node).filter(entering);
+  const fan = new Set([arm]);
+  for (const a of fan) for (const b of entries) if (acute(a, b)) fan.add(b);
+  const arms = entries.filter((a) => fan.has(a));
+  // A wider fan, its neighbours but not its edges within 30 degrees, keeps a crossing per arm,
+  // whichever of its arms asks.
+  return arms.length > 1 && arms.every((a) => arms.every((b) => acute(a, b))) ? arms.flat() : arm;
+}
+
+/** To the millimetre: blocks that only touch do not overlap. */
+function surfacesOverlap(a: CRoad, b: CRoad): boolean {
+  const ring = (road: CRoad) => prepareRing([...road.surface, road.surface[0]!]);
+  return ringsOverlap(ring(a), ring(b), 0.001);
+}
+
 /** TASK-215 (M5): where a band may start (`near`, along the arm's axis from the node), and how
  * far from its cut a lane reaches position `t` of the axis on its centreline, or `offset` metres
  * to its right. */
 interface Frame {
   near: number;
   station: (lane: CLane, t: number, offset?: number) => number;
+  /** TASK-437: a band over converging arms, whose lane blocks' overlap beyond the cuts the
+   * junction outline covers as a gore: the band crosses it. */
+  gore?: boolean;
 }
 
 type Curb = ReturnType<typeof junctionCorners>[number];
@@ -712,7 +759,10 @@ function placeCrossing(
         local(from + CROSSING_M, side + STRIPE_M),
         local(from, side + STRIPE_M),
       ];
-      if (stripe.every((p) => onSurface(p) && outside(p) && clearOfCurbs(p, clear)))
+      if (
+        stripe.every((p) => onSurface(p) && (band?.gore ? !inFar(p) : outside(p))) &&
+        stripe.every((p) => clearOfCurbs(p, clear))
+      )
         stripes.push(stripe);
     }
     return stripes;

@@ -66,7 +66,8 @@ const baselines = {
   // TASK-271: Munich's 14 passage roads and 77 passage walk links at grade.
   // TASK-290: Munich's compiled garage connector c:1911 moves from r:1071 to r:1070.
   // TASK-294: four public roads only Munich's private r:1109 reaches are a pocket (zone ids).
-  'munich-donnersberger': '7316b3aa912c46831e6bfe70ff42224638c6272928432e1721a9f15711ef6364',
+  // TASK-437: Munich's four lanes into n:635 stop 0.06 to 0.93 m farther back.
+  'munich-donnersberger': 'ba75ff0e2dd99bfb70adc700d53af7b36c44af7081d37d205df85a231eef686b',
   // TASK-136/151: Sindelfingen's 18 crossing facilities gain `spans`, `stops` and `railSpans`; without them it equals main's pin.
   // TASK-175: compiled nodes, roads and lanes gain `grade`; with it stripped every pin equals 6ea2994's.
   // TASK-180: generated signal programs are fixed-time again (no `actuated`, as before TASK-170).
