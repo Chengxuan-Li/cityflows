@@ -4462,7 +4462,7 @@ baseline.json     { city: City, scenario: Scenario, population?: Person[] } opti
   `parking_invalid`: lanes laid out shorter than when it was saved) loads with those past a lane's
   end moved to the end, and a lot's mapped portal to the station beside its mouth, each with a
   `connector_moved` warning (`src/project/fit-connectors.ts`, at the session's first compile). Other
-  errors still refuse the project.
+  errors still refuse the project. A saved baseline is fitted on its own, when restored or compared.
 - Round-trip test (T14): save, open in a fresh process, compare city and scenario hashes, run
   N steps on both and compare `stateHash()`.
 - Exports (Gate 4): GeoJSON of roads and places (lossy, documented), CSV trip list, CSV of

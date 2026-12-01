@@ -1,10 +1,12 @@
 import { expect, test } from 'vitest';
 import { town } from '../../src/fixtures/town';
 import { defaultScenario } from '../../src/fixtures/scenarios';
+import { createEditor } from '../../src/editor';
 import { compile } from '../../src/network';
 import { compileOpened } from '../../src/project/fit-connectors';
 import { openProject } from '../../src/project/open';
 import { saveProject } from '../../src/project/save';
+import { restoreBaseline, saveBaseline } from '../../src/project/scenarios';
 import { scenarioSchema, type City } from '../../src/schema';
 
 const lengths = (city: City) => {
@@ -47,4 +49,24 @@ test('a city that compiles, and one with another error, open as they are', () =>
   const result = compileOpened(broken);
   expect(result.validation.ok).toBe(false);
   expect(result.city).toBe(broken);
+});
+
+// The baseline's lanes are its own: the city beside it may need no fitting.
+test('a baseline with a connector past its lane end restores beside a city without one', () => {
+  const city = town();
+  const baseline = saveBaseline(city, scenarioSchema.parse(defaultScenario('town')));
+  const place = Object.values(baseline.city.places).find((p) => p.connectors.length)!;
+  const connector = place.connectors[0]!;
+  const length = lengths(city)(connector);
+  connector.positionM = length + 20;
+  const editor = createEditor(city);
+  const result = restoreBaseline(editor, baseline);
+  expect(result.ok).toBe(true);
+  expect(
+    result.diagnostics.filter((d) => d.code === 'connector_moved').map((d) => d.refs[0]),
+  ).toEqual([connector.id]);
+  expect(editor.city.places[place.id]!.connectors[0]!.positionM).toBe(length);
+  // A baseline with another error stays rejected.
+  connector.lane = 9;
+  expect(restoreBaseline(editor, baseline).ok).toBe(false);
 });

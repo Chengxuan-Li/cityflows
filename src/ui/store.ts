@@ -9,8 +9,8 @@ import { demandSummary, generatePopulation, scheduleTrips, type DemandSummary } 
 import { createEditor, type CommitResult, type Editor } from '../editor';
 import { createEngineClient, type EngineClient } from '../host/client';
 import type { HostEvent } from '../host/protocol';
-import { compile, type CompiledCity, type Diagnostic } from '../network';
-import { compileOpened, fitConnectors } from '../project/fit-connectors';
+import type { CompiledCity, Diagnostic } from '../network';
+import { compileOpened } from '../project/fit-connectors';
 import { openProject } from '../project/open';
 import { saveProject } from '../project/save';
 import type { Project } from '../project/types';
@@ -375,23 +375,11 @@ export const useAppStore = create<AppState>((set, get) => {
       // The editor exposes the compiled city but does not retain the initial diagnostics. The
       // pedestrian graph compiles once the city is on screen (TASK-198).
       let compileWalk = () => {};
-      const { city, validation, moved } = compileOpened(
-        opened.city,
-        (finish) => (compileWalk = finish),
-      );
+      const { city, validation } = compileOpened(opened.city, (finish) => (compileWalk = finish));
       if (!validation.ok) {
         throw new Error(validation.diagnostics.map(({ message }) => message).join('\n'));
       }
-      // TASK-431: a saved baseline's connectors are fitted to their lanes as the city's are.
-      const { baseline } = opened;
-      const project: Project = {
-        ...opened,
-        city,
-        ...(baseline &&
-          moved.length && {
-            baseline: { ...baseline, city: fitConnectors(baseline.city).city },
-          }),
-      };
+      const project: Project = { ...opened, city };
       const editor = createEditor(project.city, validation);
       const scenario = project.scenarios[0]!;
       const population = project.population ?? generatePopulation(editor.city, scenario.demand);
@@ -554,18 +542,14 @@ export const useAppStore = create<AppState>((set, get) => {
       comparisonWorker = worker;
       set({ comparison: null, comparisonProgress: { run: 'Baseline', fraction: 0 }, error: null });
       try {
-        const original = compile(baseline.city);
+        // TASK-431: a saved baseline's connectors are fitted to their lanes as an opened city's are.
+        const { city: baselineCity, validation: original } = compileOpened(baseline.city);
         if (!original.ok)
           throw new Error(original.diagnostics.map(({ message }) => message).join('\n'));
         const population = structuredClone(
-          baseline.population ?? generatePopulation(baseline.city, baseline.scenario.demand),
+          baseline.population ?? generatePopulation(baselineCity, baseline.scenario.demand),
         );
-        const trips = scheduleTrips(
-          baseline.city,
-          population,
-          baseline.scenario,
-          original.compiled,
-        );
+        const trips = scheduleTrips(baselineCity, population, baseline.scenario, original.compiled);
         for (const trip of trips) {
           if (
             !session.editor.city.places[trip.originPlaceId] ||

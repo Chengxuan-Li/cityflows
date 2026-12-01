@@ -4,6 +4,10 @@ import type { City, Connector, Node } from '../schema';
 
 const FITTED = ['connector_invalid', 'parking_invalid'];
 
+/** Whether the compiler rejects a city for its connectors alone. */
+export const connectorsOnly = (diagnostics: Diagnostic[]) =>
+  diagnostics.every((d) => d.severity !== 'error' || FITTED.includes(d.code));
+
 /** TASK-431: a saved city whose connectors no longer lie on their lanes, because the compiler now
  * lays a lane out shorter than when it was saved, with those connectors moved: to the lane's end,
  * or, for a lot's mapped portal, to the station beside its mouth. */
@@ -68,8 +72,7 @@ export function compileOpened(
   deferWalk?: (finish: () => void) => void,
 ): { city: City; validation: CompileResult; moved: Diagnostic[] } {
   const validation = compile(city, deferWalk);
-  const errors = validation.diagnostics.filter((d) => d.severity === 'error');
-  if (validation.ok || errors.some((d) => !FITTED.includes(d.code)))
+  if (validation.ok || !connectorsOnly(validation.diagnostics))
     return { city, validation, moved: [] };
   const fitted = fitConnectors(city);
   if (!fitted.moved.length) return { city, validation, moved: [] };
