@@ -1724,6 +1724,7 @@ ids ascending. The editor checks the edited plan with `operationsPlanSchema` (`t
   | { kind: 'deleteDepot'; depotId: DepotId }
   | { kind: 'setVehicleType'; vehicleTypeId?: VehicleTypeId; vehicleType: Given<VehicleType> }
   | { kind: 'setDisruption'; index?: number; disruption: Disruption | null }
+  | { kind: 'setTransit'; transit: TransitPatch; nextId: number }   // TASK-453
 ```
 
 - Without the id of its pattern, depot, vehicle type or disruption a command adds one; `null` in
@@ -1731,6 +1732,9 @@ ids ascending. The editor checks the edited plan with `operationsPlanSchema` (`t
 - An element a command addresses has `provenance.source` `'authored'` from then on (its `osmIds`
   stay), so a second generation keeps it. What only follows keeps its source: a line whose stop or
   depot is deleted, anything a road edit carries.
+- `setTransit` applies what a generator made of the city (`transit/generate.ts`, section 8) and
+  touches generated elements only: a set or removed element of another source throws, and so does
+  an added id that is not a next one (the city has gone on since).
 - `deleteStop` takes the stop out of the patterns that call there and its closures out of the
   disruptions; `deleteLine` its disruptions; `deleteDepot` leaves its lines without one. After
   `deleteStop` and `moveStop` a binding path that no longer leads along its stops is repaired as
@@ -3353,6 +3357,16 @@ skipped or open. `mover.ts` is the boundary as types: a `Mover` says where a blo
 speed, the stop it stands at and whether it can enter a road, stop or track; operations command
 leave depot, drive to a stop, dwell and hold until, skip, cancel, finish. Randomness in either is
 seeded by run id.
+
+TASK-453: `generate(city, seed)` (`transit/generate.ts`, lines by `lines.ts`) makes synthetic bus
+lines over the plan's stops a bus can serve and gives the `TransitPatch` and `nextId` of `setTransit`,
+the same bytes for the same city and seed; nothing in the app calls it yet. A line has two patterns
+with binding roads, a turn (a loop with its roads, the same stop, or gateways), headway windows and
+180 s of layover, on the plan's first bus type or a generated 12 m one. It replaces generated bus
+lines only, by the element's provenance, with their disruptions; one that comes out the same keeps
+its ids. Bus lines a person made stay, what they serve counts as served and they count towards the
+number of lines. Each hub has the names of its lines or a reason; without a line there is a reason.
+A U-turn inside a junction group is no way round at an end.
 
 TASK-452 bus service (`sim/bus.ts` the mover, `transit/bus-operations.ts` the operations). Off
 unless the load input says `busService` and the plan has bus runs; off, and without a plan, nothing

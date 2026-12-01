@@ -82,6 +82,7 @@ export function dispatch(city: City, command: Command): CommandPatch {
     case 'deleteDepot':
     case 'setVehicleType':
     case 'setDisruption':
+    case 'setTransit':
       return editTransit(city, command);
     case 'moveNode':
       return editTopology(city, command);
