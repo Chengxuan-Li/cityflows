@@ -3,7 +3,7 @@ import { useAppStore } from '../store';
 import { clock, duration, trainHeldText, trainKind } from './train-words';
 import { Fragment, useEffect, useState } from 'react';
 import type { CompiledCity } from '../../network';
-import type { TrainPose, TrainStatus } from '../../network/trains';
+import { serviceDwellS, type TrainPose, type TrainStatus } from '../../network/trains';
 import { plannedTrains, railTimetable, tramTimetable } from '../../network/trams';
 
 /** The delay, what the train waits for, and its next calls. */
@@ -14,7 +14,7 @@ function TrainState({ compiled, status }: { compiled: CompiledCity; status: Trai
     <>
       <dt>Delay</dt>
       <dd>{delayS < 10 ? 'On time' : `${duration(delayS)} late`}</dd>
-      {held && (
+      {held && held.cause !== 'stop' && (
         <>
           <dt>Waiting for</dt>
           <dd>
@@ -23,15 +23,22 @@ function TrainState({ compiled, status }: { compiled: CompiledCity; status: Trai
           </dd>
         </>
       )}
-      {status.calls.slice(0, 3).map((call) => (
-        <Fragment key={call.stop}>
-          <dt>{route.stops[call.stop]!.name}</dt>
-          <dd>
-            {clock(call.arrivalS)}
-            {call.arrivalS - call.plannedS >= 10 && ` (planned ${clock(call.plannedS)})`}
-          </dd>
-        </Fragment>
-      ))}
+      {status.calls.slice(0, 3).map((call, i) => {
+        const dwellS = serviceDwellS(route.kind);
+        const stands = i === 0 && held?.cause === 'stop';
+        const atS = stands ? call.departureS : call.arrivalS,
+          plannedS = stands ? call.plannedS + dwellS : call.plannedS;
+        return (
+          <Fragment key={call.stop}>
+            <dt>{route.stops[call.stop]!.name}</dt>
+            <dd>
+              {stands && 'Leaves '}
+              {clock(atS)}
+              {atS - plannedS >= 10 && ` (planned ${clock(plannedS)})`}
+            </dd>
+          </Fragment>
+        );
+      })}
     </>
   );
 }

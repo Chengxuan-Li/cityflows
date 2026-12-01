@@ -385,6 +385,9 @@ export class Stations3D {
 
   /** Move the displays' clock: their text changes at most once per `displayRefreshS`. */
   update(timeS: number, source?: DisplaySource) {
+    // The plan shown until a run is there goes with its first trains, not with the next repaint.
+    if (Array.isArray(source) !== Array.isArray(this.source))
+      for (const display of this.displays) display.stale();
     this.source = source;
     this.bucket = Math.floor(timeS / displayRefreshS);
   }
@@ -429,6 +432,9 @@ export class StationDisplay {
   /** What the display last drew. */
   get text() {
     return this.shown;
+  }
+  stale() {
+    this.drawn = NaN;
   }
   /** Repaint for the 30 s bucket `bucket`, unless it is the bucket already drawn. */
   refresh(bucket: number) {
