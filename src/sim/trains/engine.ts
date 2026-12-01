@@ -657,6 +657,9 @@ export function createTrains(rail: RailGraph, table: TrainTimetable, options: Tr
         if (!Number.isNaN(run.leaveS)) word(Math.round(run.leaveS * 1e3));
         if (!Number.isNaN(run.exitedS)) word(Math.round(run.exitedS * 1e3));
         if (run.passHead) word(run.passHead);
+        // TASK-480: they order the trains' turns and open crossings again.
+        word(Math.round(run.stoodS * 1e3));
+        if (run.askedS !== Infinity) word(Math.round(run.askedS * 1e3));
       }
       for (const since of protectedS) if (since > -Infinity) word(Math.round(since * 1e3));
       return h >>> 0;
