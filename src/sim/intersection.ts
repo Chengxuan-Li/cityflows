@@ -801,6 +801,7 @@ export function createIntersections(
       colors[movement] !== GREEN,
     /** TASK-443: a minor movement at a stop sign. */
     stopSign: atStopSign,
+    signalAllows,
     request,
     resolve,
     release,
