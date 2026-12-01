@@ -1,8 +1,40 @@
 import type { Place } from '../../schema';
 import { useAppStore } from '../store';
-import { useEffect, useState } from 'react';
-import type { TrainPose } from '../../network/trains';
-import { plannedTrains, tramTimetable } from '../../network/trams';
+import { clock, duration, trainHeldText, trainKind } from './train-words';
+import { Fragment, useEffect, useState } from 'react';
+import type { CompiledCity } from '../../network';
+import type { TrainPose, TrainStatus } from '../../network/trains';
+import { plannedTrains, railTimetable, tramTimetable } from '../../network/trams';
+
+/** The delay, what the train waits for, and its next calls. */
+function TrainState({ compiled, status }: { compiled: CompiledCity; status: TrainStatus }) {
+  const route = railTimetable(compiled.rail!).routes[status.route]!;
+  const { held, stoodS, delayS } = status;
+  return (
+    <>
+      <dt>Delay</dt>
+      <dd>{delayS < 10 ? 'On time' : `${duration(delayS)} late`}</dd>
+      {held && (
+        <>
+          <dt>Waiting for</dt>
+          <dd>
+            {trainHeldText(compiled, held)}
+            {stoodS !== null && ` since ${clock(stoodS)}`}
+          </dd>
+        </>
+      )}
+      {status.calls.slice(0, 3).map((call) => (
+        <Fragment key={call.stop}>
+          <dt>{route.stops[call.stop]!.name}</dt>
+          <dd>
+            {clock(call.arrivalS)}
+            {call.arrivalS - call.plannedS >= 10 && ` (planned ${clock(call.plannedS)})`}
+          </dd>
+        </Fragment>
+      ))}
+    </>
+  );
+}
 
 export function TrainInspector({ id, route }: { id: string; route: number }) {
   const session = useAppStore((s) => s.session);
@@ -11,6 +43,7 @@ export function TrainInspector({ id, route }: { id: string; route: number }) {
     | {
         timeS: number;
         poses: TrainPose[];
+        runs?: TrainStatus[];
         loads: { id: string; capacity: number; riders: string[] }[];
       }
     | null
@@ -27,6 +60,7 @@ export function TrainInspector({ id, route }: { id: string; route: number }) {
             ? {
                 timeS: snapshot.timeS,
                 poses: rail.trains,
+                runs: rail.runs,
                 loads: snapshot.transit?.vehicles ?? [],
               }
             : null,
@@ -46,11 +80,12 @@ export function TrainInspector({ id, route }: { id: string; route: number }) {
   );
   // TASK-174: who rides in it; the places scale with the scenario's sampled population.
   const load = controlled?.loads.find((v) => v.id === id);
+  // TASK-454: trains with states of their own; without a run of them, the plan, and said so.
+  const status = controlled?.runs?.find((run) => run.id === id);
+  const plan = controlled === null && session.project.scenarios[0]!.simParams.trains === 'stateful';
   return (
     <section aria-label="Train inspector">
-      <h2>
-        {service.kind === 'tram' ? 'Tram' : service.kind === 'sbahn' ? 'S-Bahn' : 'Main-line train'}
-      </h2>
+      <h2>{trainKind(service.kind)}</h2>
       {service.kind === 'tram' && <p>Synthetic service</p>}
       <dl className="details">
         {service.destination && (
@@ -70,7 +105,11 @@ export function TrainInspector({ id, route }: { id: string; route: number }) {
         <dt>Next</dt>
         <dd>{train?.next ?? 'Exited'}</dd>
         <dt>Status</dt>
-        <dd>{!train ? 'Outside city' : train.speedMps < 0.01 ? 'Stopped' : 'Running'}</dd>
+        <dd>
+          {!train ? 'Outside city' : train.speedMps < 0.01 ? 'Stopped' : 'Running'}
+          {plan && ' · planned'}
+        </dd>
+        {status && <TrainState compiled={session.loadedCompiled} status={status} />}
         {load && (
           <>
             <dt>Riders</dt>

@@ -18,6 +18,7 @@ import {
   departureDisplay,
   furnitureCounts,
   furnitureSize,
+  type DisplaySource,
   type FurnitureBox,
   type PlatformFurniture,
   type StationFurniture,
@@ -143,6 +144,7 @@ export class Stations3D {
   /** Display redraws since construction. */
   drawCount = 0;
   private bucket = 0;
+  private source: DisplaySource;
   private readonly textures = new Map<string, CanvasTexture>();
   private readonly edge = new MeshLambertMaterial({ color: 0x7d8b86 });
 
@@ -382,7 +384,8 @@ export class Stations3D {
   }
 
   /** Move the displays' clock: their text changes at most once per `displayRefreshS`. */
-  update(timeS: number) {
+  update(timeS: number, source?: DisplaySource) {
+    this.source = source;
     this.bucket = Math.floor(timeS / displayRefreshS);
   }
 
@@ -399,7 +402,7 @@ export class Stations3D {
 
   /** @internal used by StationDisplay */
   content(platform: string, bucket: number) {
-    return departureDisplay(this.rail, this.table, platform, bucket * displayRefreshS);
+    return departureDisplay(this.rail, this.table, platform, bucket * displayRefreshS, this.source);
   }
 }
 
