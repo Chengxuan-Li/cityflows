@@ -66,6 +66,7 @@ const light = [
   'gate4-signals',
   'gate4-compare',
   'gate5-controls',
+  'T451-bus-stops',
   'roundabout-edit',
   'roundabout-fit',
   'mini-roundabout',

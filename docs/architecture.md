@@ -666,7 +666,11 @@ type Disruption = { kind: 'cancelTrips'; line; fromS; toS } | { kind: 'closeStop
   vehicle's block ends there.
 - A lay-by without `capacity` holds one bus for every 15 m, at least one.
 - `unused` reasons are those of the stop reader (`unnamed`, `outside`, `no_road`, `no_bus_access`,
-  `wrong_side`, `no_room`, `cut_off`) and `junction_group`.
+  `wrong_side`, `no_room`, `cut_off`) and `junction_group`. TASK-451: an import with bus stops
+  (section 13) keeps every mapped element: a stop on a road, or an unused one with its reason.
+  `osmIds` are its elements and `provenance.inferred` names what was assumed (`platform`, `side`,
+  `bayLength`). Bus platforms of the rail network (`mode: 'bus'`) stay as they are; a stop on a
+  road does not refer to one.
 - Times count from midnight to 30:00 (`SERVICE_DAY_S`), so a night service belongs to its day.
 - Boundary validation checks shapes, that record keys match ids, and that a pattern id exists once.
   Whatever a later edit may break (dangling ids, a path, a window, a dwell) opens and is a warning
@@ -3989,6 +3993,18 @@ platform inspector names the stop, its lines and tagged amenities; generated isl
 pickable.
 
 
+TASK-451 draws the bus stops of the operations plan in both views from one pure placement,
+`render/bus-stops.ts`, in the default-on Bus stops layer (listed where a city has a plan). A sign
+stands 0.6 m outside the road at the kerb where a bus's front stands, on the left where traffic
+drives on the left, beyond a lay-by or a kerb parking strip. A shelter (`shelter: true` only) of
+3.4 by 1.4 m stands 3.2 m behind it. A lay-by is an outline beside the road, 2.75 m deep over its
+length from 1.5 m ahead of the sign, with 4 m of taper at each end. 2D shows signs from 1 px/m, 13
+px wide or 1 m, and shelters and bays from 2 px/m; 3D instances posts, plates across the traffic and
+shelters, with the bays in one vertex-coloured mesh. A click on a sign (8 px in 2D, 10 px in 3D), a
+shelter or a bay selects the stop, and the inspector shows its name, direction, street, bay, room,
+shelter and lines. Unused stops are drawn, and picked, only in the Places and access debug view;
+the inspector gives the reason. A city without a plan draws as before.
+
 TASK-111/112: the default-on Pedestrians layer (shown for person demand or test pedestrians) draws
 walkers as dots at least 2.4 px across in their grade's group above vehicles in 2D (warmer
 while waiting at a kerb), and as instanced upright capsules in 3D at ground plus 5 m per grade
@@ -4617,6 +4633,19 @@ queryVersion 9 also requests `power=catenary_mast` nodes (section 4). The bundle
 append only missing IDs at each original historical snapshot; ATTRIBUTION.txt records queries
 and original-file hashes. T62 proves original bytes and lane/movement hashes remain unchanged.
 
+
+TASK-451 reads bus stops last of all, on the compiled lanes of the finished city
+(`osm/bus-stops.ts`, TASK-421), so that no other id moves. `ImportOptions.busStops` turns it on and
+is off, also in the bundled archives, until they are rebuilt with it. Bus poles and platforms
+(`highway=bus_stop`, or a platform for buses), by name, stand on the outermost bus lane at the
+kerb (lane 0 where traffic drives on the left) of the nearest road within 15 m that takes buses,
+has the element on its kerb side and is on the main network; stop positions join the platforms of
+their name or stand for both directions of their way. A stop on an inner road of a junction group,
+or with the tail of a 12 m bus in one, is kept unused (`junction_group`). A bay is mapped by
+`bus_bay` on the way the stop stands at: `left`, `right` and `both` in the way's direction, so on
+a two-way street driven on the left `right` belongs to the traffic against the way, and `yes` on a
+one-way street; its length is assumed to be 15 m. No diagnostic is added: the plan lists what is
+unused. The Overpass query does not ask for bus stops yet.
 
 TASK-103 maps `parking:left|right|both` lane/street_side/on_kerb/half_on_kerb/shoulder
 and orientation tags, plus legacy `parking:lane:<side>` layouts. Explicit no/no_parking/

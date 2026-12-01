@@ -101,7 +101,7 @@ describe.for(Object.keys(realPlaceBuilds))('%s', (id) => {
     expect(Math.min(...ids)).toBeGreaterThan(before.reduce((a, b) => Math.max(a, b), 0));
     expect(nextId).toBe(Math.max(archived, ...ids.map((n) => n + 1)));
     if (id !== 'boston-logan') expect(Math.min(...ids)).toBe(archived);
-    const files = ({ city: _, manifest: __, ...others }: Record<string, unknown>) => others;
-    expect(isDeepStrictEqual(files({ ...raw }), files(archive))).toBe(true);
+    const files = (project: object) => ({ ...project, city: undefined, manifest: undefined });
+    expect(isDeepStrictEqual(files(raw), files(archive))).toBe(true);
   });
 });
