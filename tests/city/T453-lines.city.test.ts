@@ -7,6 +7,9 @@ import { lonLatToLocal } from '../../src/geo/projection';
 import { parseOsm, type OsmData } from '../../src/importers/osm/parse';
 import { compile, type CompiledCity } from '../../src/network';
 import { createWays } from '../../src/network/transit';
+import { openProject } from '../../src/project/open';
+import { saveProject } from '../../src/project/save';
+import type { Project } from '../../src/project/types';
 import { createRouteProvider, freeFlowLinkCosts } from '../../src/routing';
 import type { City, Scenario } from '../../src/schema';
 import { generate, type GeneratedLines } from '../../src/transit/generate';
@@ -61,10 +64,11 @@ describe.for(Object.keys(expected))('%s', (id) => {
   let compiled: CompiledCity;
   let warnings: string[];
   let made: GeneratedLines;
+  let project: Project;
   let demand: Scenario['demand'];
   let again: City;
   beforeAll(async () => {
-    const project = await openBundled(id);
+    project = await openBundled(id);
     ({ city } = project);
     demand = project.scenarios[0]!.demand;
     const parsed = parseOsm(readFileSync(extractFile(id), 'utf8'));
@@ -106,6 +110,12 @@ describe.for(Object.keys(expected))('%s', (id) => {
     });
     for (const { provenance } of Object.values(city.transit!.vehicleTypes))
       expect(provenance?.inferred).toEqual(expect.arrayContaining(['seats', 'places']));
+  });
+
+  test('saved and opened again, the plan has the same bytes', async () => {
+    const opened = await openProject(await saveProject(project));
+    if (!opened.ok) throw new Error(opened.error);
+    expect(JSON.stringify(opened.project.city.transit)).toBe(JSON.stringify(city.transit));
   });
 
   test('every leg is a legal bus route without a U-turn', () => {

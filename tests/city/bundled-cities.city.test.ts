@@ -42,11 +42,13 @@ test('the panel lists every bundled real place not held out of it, and each has 
 // TASK-399: Zurich keeps one of the two overlapping REGA helipad outlines.
 // TASK-431: Zurich and Heathrow rebuilt (connectors on lanes laid out shorter). Airport sections unchanged.
 // TASK-432: London City (pk:3206) and Heathrow (pk:11501, pk:11502) keep car parks the import dropped.
+// TASK-451, TASK-453: all ten rebuilt with their bus stops and the bus lines of seed 1. Nothing else
+// in them differs (T451-stops.city.test.ts), and no run serves the lines.
 test.for([
-  ['london-city-airport', 'ddabac84ff243f15eb406042c166d7d62be70861ab93e3be3da2967ed7dd2fe5'],
-  ['zurich-airport', 'b8d43db1a823e3b50970823899d1030f277f66ebf313bc212daa7ac5a202d8da'],
-  ['boston-logan', '51c5f3698a1b5456efcc26b272afbb2dc08de2b11790d511cf7ca4be69f6d6f0'],
-  ['heathrow', '7f6d9e66f805e15c79a4de88d976a38859722a37ff4b1723340020eeb19ac3a2'],
+  ['london-city-airport', 'df16bc3a1535b3bb61c4c531c8c855bd63bc6a3349280136a945d465f11d9b2e'],
+  ['zurich-airport', '0e6eed5290f998a2a083e22f6f0ce3b5bf23842d95e690559a7c12ef804c382b'],
+  ['boston-logan', '3bb917015308ea1cb97e36f689e799ba0fdabb3327287470c48928c942fe47b8'],
+  ['heathrow', '010d90fb473be014859a5a3aff089e1480548e80067d1639c3d0e1b5175501ed'],
 ] as const)('%s retains the reference archive bytes', ([id, sha256]) => {
   const archive = readFileSync(projectFile(id));
   expect(createHash('sha256').update(archive).digest('hex')).toBe(sha256);
