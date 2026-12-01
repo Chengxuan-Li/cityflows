@@ -37,3 +37,7 @@ are within 30 degrees keep a crossing each (before, the arm placed last set the 
 
 Main / this. No gridlocked or failed trip, no stalled head. Body overlaps within 45 m of the nodes, seed 1, every step: Munich 0 / 0, Philadelphia 2 / 1 (one step each, lane
 changes on `r:1631`), Heathrow 07:00 to 08:00 0 / 0. Pictures: `*-band-before.png`, `*-band-after.png` in the findings folder.
+
+Geometry audit, ten cities: every width, gap, fold, through, overlap, bulge, join, corner, void and lane-extent figure identical; painted length 1 m less in Munich, 4 to 8 m in
+Philadelphia, 1 m in Heathrow. Archives are fresh as they are. Pins moved: Munich's compile hashes (the four stop positions, nothing else), arrows and paint (`r:636`, `r:933`) and one curb
+strip. T41.2 lets a band of entering arms lie on their overlap inside the outline. One generated lamp at Heathrow `n:6528` goes.
