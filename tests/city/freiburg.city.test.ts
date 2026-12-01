@@ -267,7 +267,9 @@ test('Freiburg passes its own gate at the showcase demand', () => {
     // TASK-385: rebuilt with tagged road widths and placement, with a centred B 31 ramp join.
     // TASK-387: preserve lane indices into a straight inner link carrying several exit directions.
     // TASK-431: rebuilt; pk:2719's entry moves from r:1939 to r:1764 (its fork's lane is laid out shorter).
-    '8cae8352b22aed554169ea6b13a05d6d847812ff19a63b45e744e21a30ee2571',
+    // TASK-451, TASK-453: rebuilt with the bus stops and the one line of seed 1; nothing else but
+    // `nextId` changes, and the state hash stays.
+    '5d4346e2b3b5291e4a265dadff882cd58573ae63af4e4c28d4e2b8db37262e7c',
   );
   // TASK-204 re-pinned (group chains follow the route's planned movements; changes off the
   // planned lane prepare for a later turn).
