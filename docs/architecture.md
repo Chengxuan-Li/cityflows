@@ -2103,8 +2103,9 @@ again at the same stop after 60 s or at a transfer stop after the walk; boarding
 again is excluded. Every arc goes forward in time, so `route({ departS, accessS, egressS },
 weights)` scans the events in time order once (within two hours of the departure, walks at most
 15 min) for the least generalized cost: walking and waiting seconds, riding seconds times
-`weights.ride`, `weights.transferS` per transfer. The plan lists its rides (route, run, stops,
-times), transfer walks, access and egress stops, and walking, waiting and riding seconds.
+`weights.ride`, `weights.transferS` per transfer. The plan lists its rides (route, run id, stops,
+times), transfer walks, access and egress stops, and walking, waiting and riding seconds. A run's id
+(TASK-455) is the train's (`trainRunId`), whether it keeps its time or not.
 
 TASK-298 routes aircraft on the airside graph (`routing/airside.ts`). An arc is an edge in one
 direction (`2e` along its line, `2e + 1` against; a oneway edge only along). Dijkstra over arcs
@@ -2560,8 +2561,8 @@ waits outside for the same warning.
 `RailSnapshot.runs` then gives each train under way or waiting outside: delay, what holds it, its
 calls. Station displays and the train inspector read it (minutes late, planned times); where nothing
 runs they show the plan and say so. `Metrics.trainsStanding` names the trains that have stood
-1,800 s with their cause; they are not moved. Riders and the transit router keep planned times, and
-nothing in the app turns the switch on.
+1,800 s with their cause; they are not moved. Riders board when the train stands (TASK-455), the
+transit router keeps planned times, and nothing in the app turns the switch on.
 
 Snapshot poses are allocated only on request, and road
 occupancy scans only occupied influenced segments. Crossing-held road vehicles do not enter
@@ -3328,6 +3329,12 @@ states walking and waiting) and are inspected through `inspectWalker`; `snapshot
 lists each run's riders by train pose id; `Metrics.transit` counts boardings and alightings per
 line and stop, TASK-128's riders apart, the most aboard per line, waits, denied boardings and riders
 who gave up. The transit state enters the state hash only once a rider of the mode choice has come.
+
+TASK-455 riders on real times. On stateful trains (`trains: 'stateful'`) riders get on and off while
+the train stands at their stop, until it leaves (`trainServices`); a train due and waiting outside the
+map already carries TASK-128's riders, whose walk out starts when they have got off and reached their
+entrance, or by its plan where the train had come before the run was loaded; on the platform they
+give up after 30 min as others do. On the timetable nothing of this differs from before.
 
 TASK-450: service derived from the operations plan is `src/transit`, pure and outside the engine;
 buses run on it where the bus service is on (TASK-452, below).

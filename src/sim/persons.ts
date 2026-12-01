@@ -254,7 +254,12 @@ export function createPersons(
   const riderTrips = transit
     ? trips.filter((t) => t.id.endsWith(':out') && t.personId && riderOf(t.personId))
     : [];
+  /** TASK-455: walks out that wait for a train which has not come yet, and those of them due. */
+  const coming = new Set<number>();
+  const due = new Set<number>();
   if (riderTrips.length) {
+    const stateful = params.trains === 'stateful';
+    const tripIds = new Map(trips.map((trip, id) => [trip.id, id]));
     const bodies = new Map(
       stationArrivals(city.rail!, trainTimetable(city.rail!), 0, 86400).map((a) => [
         `${a.platform}@${Math.round(a.arrivalS)}`,
@@ -263,11 +268,13 @@ export function createPersons(
     );
     for (const trip of riderTrips) {
       const { platform, arrivalS } = riderOf(trip.personId!)!;
+      const id = tripIds.get(trip.id)!;
+      if (stateful) coming.add(id);
       const door = riderDoor(
         bodies.get(`${platform}@${arrivalS}`)!,
         riderDraw(scenario.seed, trip.personId!),
       );
-      transit!.expect(trip.personId!, platform, arrivalS, trip.departS, door, () => {
+      const exit = () => {
         const result = walkRoute(
           [{ placeId: trip.originPlaceId }],
           [{ placeId: trip.destinationPlaceId }],
@@ -277,7 +284,20 @@ export function createPersons(
         const { link, fromM } = result.route.legs[0]!;
         const line = city.walk.links[link]!;
         return pointAtDistance(line.line, line.cumulative, fromM);
-      });
+      };
+      const off = (timeS: number) => {
+        coming.delete(id);
+        if (due.delete(id)) start(id, timeS);
+      };
+      transit!.expect(
+        trip.personId!,
+        platform,
+        arrivalS,
+        trip.departS,
+        door,
+        exit,
+        stateful ? off : null,
+      );
     }
   }
   let parkingNear = new Map<
@@ -773,6 +793,10 @@ export function createPersons(
   function start(id: number, timeS: number) {
     const record = records[id]!;
     if (record.state !== 'pending') return;
+    if (coming.has(id)) {
+      due.add(id);
+      return;
+    }
     const before = records[previous[id]!];
     if (before && before.state !== 'completed' && before.state !== 'failed') {
       const list = waiting.get(previous[id]!) ?? [];

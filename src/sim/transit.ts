@@ -2,9 +2,10 @@ import { distance, nearestOnPolyline } from '../geo/polyline';
 import { createRandom } from '../geo/random';
 import type { Vec2 } from '../geo/vec2';
 import type { CompiledCity } from '../network';
-import { serviceDwellS, trainPoseAt, type TrainKind } from '../network/trains';
+import { serviceDwellS, trainPoseAt, trainRunId, type TrainKind } from '../network/trains';
 import { PLATFORM_DETOUR, type TransitNetwork } from '../routing/transit';
 import type { SimParams } from '../schema';
+import type { Trains } from './trains/engine';
 
 /** TASK-174: places per vehicle at full population (`personsPerResident` 1), scaled like demand. A
  * 36 m four-section tram about 210 (Munich's Avenio), a 135 m two-unit S-Bahn 2 x 544 (ET 423). */
@@ -22,6 +23,9 @@ export interface TransitService {
   departure: number;
   cycle: number;
   ageS: number;
+  /** TASK-455: a train with a state of its own. Its age is that of the stop it last reached, and it
+   * leaves that stop then, NaN once it has. */
+  call?: { departS: number };
 }
 
 export interface TransitRiderInput {
@@ -44,9 +48,11 @@ export interface TransitRiderInput {
 /** A TASK-128 rider: where it gets off, and where its walk out starts (null: no walk route). */
 interface Expected {
   personId: string;
+  arrivalS: number;
   walkS: number;
   door: Vec2;
   exit: () => Vec2 | null;
+  onOff: ((timeS: number) => void) | null;
 }
 
 type Phase = 'platform' | 'waiting' | 'boarding' | 'aboard' | 'alighting' | 'done';
@@ -70,6 +76,8 @@ interface Rider {
   waitSinceS: number;
   vehicle: string | null;
   input: TransitRiderInput | null;
+  /** A TASK-128 rider's walk out may start. */
+  onOff: ((timeS: number) => void) | null;
 }
 interface Vehicle {
   key: string;
@@ -138,6 +146,27 @@ export function scheduledServices(network: TransitNetwork, timeS: number): Trans
   return result;
 }
 
+/** TASK-455: the stateful trains in the map or due and outside it, by the stops they have called at. */
+export function trainServices(
+  trains: Pick<Trains, 'active' | 'layout'>,
+  { routes }: Pick<TransitNetwork['table'], 'routes'>,
+): TransitService[] {
+  return trains.active().map((run) => {
+    const { stops } = trains.layout.lines[run.route]!.motion;
+    const stands = !Number.isNaN(run.leaveS);
+    const last = stops
+      .slice(0, run.stop + Number(stands))
+      .findLast(({ stop }) => stop !== -1)?.stop;
+    const at = stands && stops[run.stop]!.stop !== -1;
+    return {
+      departure: run.departure,
+      cycle: run.cycle,
+      ageS: last === undefined ? -1 : routes[run.route]!.stops[last]!.arrivalS,
+      call: { departS: at ? Math.max(run.leaveS, run.holdUntilS) : NaN },
+    };
+  });
+}
+
 const lerp = (a: Vec2, b: Vec2, f: number) => ({
   x: a.x + (b.x - a.x) * f,
   y: a.y + (b.y - a.y) * f,
@@ -157,6 +186,9 @@ export function createTransit(
   scenarioSeed: number,
   personsPerResident: number,
   services: (timeS: number) => TransitService[],
+  /** TASK-455: the trains keep no timetable, so their riders wait for them: TASK-128's walks out
+   * start when the train has come, and on the platform they give up as others do. */
+  stateful = false,
 ) {
   const rail = city.rail!;
   const { table, stops, lines } = network;
@@ -183,6 +215,7 @@ export function createTransit(
     gaveUp: 0,
   };
   let choiceRiders = 0;
+  let stepped = false;
 
   /** A spot on the platform, drawn per person and stop: platforms are small convex shapes. */
   function spotOn(stop: number, personId: string) {
@@ -262,13 +295,14 @@ export function createTransit(
         waitSinceS: input.timeS,
         vehicle: null,
         input,
+        onOff: null,
       });
       walkOnto(index, input.timeS);
     },
     /** A TASK-128 rider arrives on the S-Bahn run that stops at `platform` at `arrivalS`, gets off
      * at `door` and walks off the platform to `exit` (where their walk starts; without a walk
      * route, the entrance nearest the platform's middle), reaching it at `walkS`, their walk's
-     * departure. */
+     * departure. TASK-455: `onOff` when they have, or had before the run was loaded. */
     expect(
       personId: string,
       platform: string,
@@ -276,11 +310,13 @@ export function createTransit(
       walkS: number,
       door: Vec2,
       exit: () => Vec2 | null,
+      onOff: ((timeS: number) => void) | null = null,
     ) {
       const key = `${platform}@${Math.round(arrivalS)}`;
+      const rider = { personId, arrivalS, walkS, door, exit, onOff };
       const list = expected.get(key);
-      if (list) list.push({ personId, walkS, door, exit });
-      else expected.set(key, [{ personId, walkS, door, exit }]);
+      if (list) list.push(rider);
+      else expected.set(key, [rider]);
     },
     /** A TASK-128 rider back at the station walks onto a platform and leaves on the next S-Bahn
      * with room there. */
@@ -304,6 +340,7 @@ export function createTransit(
         waitSinceS: timeS,
         vehicle: null,
         input: null,
+        onOff: null,
       });
       walkOnto(index, timeS);
     },
@@ -323,7 +360,7 @@ export function createTransit(
         if (!vehicle) {
           vehicle = {
             key,
-            id: `${table.routes[departure.route]!.id}/${departure.requestedS}/${service.cycle}`,
+            id: trainRunId(table, service),
             line: l,
             departure: service.departure,
             cycle: service.cycle,
@@ -340,8 +377,10 @@ export function createTransit(
           for (const visit of line.visits) {
             if (visit.arrivalS <= service.ageS) continue;
             const stop = stops[visit.stop]!;
-            const arriving = expected.get(`${stop.id}@${Math.round(startS + visit.arrivalS)}`);
-            for (const { personId, walkS, door, exit: walkStart } of arriving ?? []) {
+            const stopKey = `${stop.id}@${Math.round(startS + visit.arrivalS)}`;
+            const arriving = expected.get(stopKey);
+            if (stateful) expected.delete(stopKey);
+            for (const { personId, walkS, door, exit: walkStart, onOff } of arriving ?? []) {
               const exit =
                 walkStart() ??
                 stop.access.reduce((a, b) =>
@@ -370,6 +409,7 @@ export function createTransit(
                 waitSinceS: timeS,
                 vehicle: key,
                 input: null,
+                onOff,
               });
               vehicle.aboard.push(index);
             }
@@ -384,7 +424,10 @@ export function createTransit(
               else staying.push(index);
             vehicle.aboard = staying;
           }
-          if (service.ageS < visit.arrivalS || service.ageS >= visit.arrivalS + dwellS) continue;
+          if (service.call) {
+            if (service.ageS !== visit.arrivalS || Number.isNaN(service.call.departS)) continue;
+          } else if (service.ageS < visit.arrivalS || service.ageS >= visit.arrivalS + dwellS)
+            continue;
           const queue = waiting[visit.stop]!;
           if (!queue.length) continue;
           const capacity = capacityOf(l);
@@ -406,7 +449,8 @@ export function createTransit(
             }
             door ??= body(vehicle);
             const target = door.length ? nearestOnPolyline(door, rider.spot).point : rider.spot;
-            const departS = timeS + (visit.arrivalS + dwellS - service.ageS);
+            const departS =
+              service.call?.departS ?? timeS + (visit.arrivalS + dwellS - service.ageS);
             rider.phase = 'boarding';
             rider.from = rider.spot;
             rider.to = target;
@@ -434,24 +478,34 @@ export function createTransit(
         if (seen.has(key)) continue;
         for (const index of vehicle.aboard) {
           const rider = riders[index]!;
-          if (rider.background) rider.phase = 'done';
-          else {
+          if (rider.background) {
+            rider.phase = 'done';
+            rider.onOff?.(timeS);
+          } else {
             rider.toStop = lines[vehicle.line]!.visits.at(-1)!.stop;
             alight(vehicle, index, timeS);
           }
         }
         vehicles.delete(key);
       }
+      // Their trains had come when the run was loaded.
+      if (stateful && !stepped)
+        for (const [key, list] of expected)
+          if (list[0]!.arrivalS < timeS) {
+            for (const { onOff } of list) onOff?.(timeS);
+            expected.delete(key);
+          }
+      stepped = true;
       // Riders on platforms: arrive at their spot, finish boarding or walking off, or give up.
       let kept = 0;
       for (const index of active) {
         const rider = riders[index]!;
         if (rider.phase === 'waiting') {
-          if (!rider.background && timeS - rider.waitSinceS >= MAX_WAIT_S) {
+          if ((stateful || !rider.background) && timeS - rider.waitSinceS >= MAX_WAIT_S) {
             rider.phase = 'done';
             waiting[rider.stop] = waiting[rider.stop]!.filter((i) => i !== index);
             counts.gaveUp++;
-            rider.input!.onGiveUp(timeS);
+            rider.input?.onGiveUp(timeS);
           }
         } else if (timeS >= rider.endS) {
           if (rider.phase === 'platform') {
@@ -464,6 +518,7 @@ export function createTransit(
           } else if (rider.phase === 'alighting') {
             rider.phase = 'done';
             rider.input?.onAlight(timeS);
+            rider.onOff?.(timeS);
           }
         }
         if (rider.phase !== 'done' && rider.phase !== 'aboard') active[kept++] = index;

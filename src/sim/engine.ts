@@ -54,7 +54,7 @@ import { mouthAt, keepClearStand } from './keep-clear';
 import { keepClearZones } from '../network/keep-clear';
 import { createPersons, hasPerson } from './persons';
 import { transitNetwork } from '../routing/transit';
-import { createTransit, scheduledServices, TRANSIT_RIDER_ID } from './transit';
+import { createTransit, scheduledServices, trainServices, TRANSIT_RIDER_ID } from './transit';
 import { createWalkRouter } from '../routing/walk';
 import type {
   PatchResult,
@@ -201,7 +201,12 @@ function createRun({
         params,
         scenario.seed,
         scenario.demand.personsPerResident,
-        (timeS) => railCrossings?.services() ?? scheduledServices(network, timeS + dtS),
+        (timeS) => {
+          const trains = railCrossings?.trains?.trains;
+          if (trains) return trainServices(trains, network.table);
+          return railCrossings?.services() ?? scheduledServices(network, timeS + dtS);
+        },
+        params.trains === 'stateful',
       )
     : null;
   const persons = createPersons(

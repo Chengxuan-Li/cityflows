@@ -1,7 +1,7 @@
 import { distance, nearestOnPolyline } from '../geo/polyline';
 import type { Vec2 } from '../geo/vec2';
 import type { CompiledCity, WalkGraph } from '../network';
-import { serviceDwellS, type TrainTimetable } from '../network/trains';
+import { serviceDwellS, trainRunId, type TrainTimetable } from '../network/trains';
 import { railTimetable } from '../network/trams';
 import { MinHeap } from './heap';
 import type { WalkPosition } from './walk';
@@ -72,10 +72,9 @@ export interface TransitWeights {
 }
 
 export interface TransitRide {
-  /** The route in `railTimetable`'s order, and the run: its departure index and cycle. */
+  /** The line's `route`, and the run's id: the same for a late run as for the planned one. */
   route: number;
-  departure: number;
-  cycle: number;
+  run: string;
   fromStop: number;
   toStop: number;
   boardS: number;
@@ -493,8 +492,7 @@ function buildTransit(
           }
           rides.push({
             route: lines[run.line]!.route,
-            departure: run.departure,
-            cycle: run.cycle,
+            run: trainRunId(table, run),
             fromStop: stopOf[n]!,
             toStop: stopOf[end]!,
             boardS: time[n]!,
