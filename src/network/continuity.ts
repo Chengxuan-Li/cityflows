@@ -69,24 +69,43 @@ function blockPoint(arm: Arm, a: number, side: number) {
   };
 }
 
-/** TASK-080 (B36): distance from the node to where two neighbouring branches' own lane blocks
- * (`left` left of `right` in travel direction) stop overlapping. Up to there their lanes run
- * side by side. */
-export function separation(left: Arm, right: Arm): number {
+type BlockPoint = ReturnType<typeof blockPoint>;
+
+/** TASK-080 (B36): distance from the node to where two neighbouring branches' own lane blocks,
+ * given by the right edge of the left one and the left edge of the right one, stop overlapping.
+ * Up to there their lanes run side by side. TASK-431: they have parted once they stay clear for
+ * `clearM`, the length over which they ease onto their own places; where they meet again farther
+ * out (two ramps of one loop, a drive that comes back to its street) is not this node's fork. */
+function partingM(
+  limit: number,
+  clearM: number,
+  left: (a: number) => BlockPoint,
+  right: (a: number) => BlockPoint,
+): number {
+  let apart = 0;
+  for (let a = 0; a <= limit && a - apart < clearM; a += 0.5) {
+    const l = left(a),
+      r = right(a);
+    const gap =
+      -(r.point.x - l.point.x) * Math.sin(l.heading) +
+      (r.point.y - l.point.y) * Math.cos(l.heading);
+    if (gap < -0.05) apart = a + 0.5;
+  }
+  return apart;
+}
+
+export function separation(left: Arm, right: Arm, clearM: number): number {
   const limit = Math.min(
     polylineLength(left.source.centerline),
     polylineLength(right.source.centerline),
   );
-  let apart = 0;
-  for (let a = 0; a <= limit; a += 0.5) {
-    const l = blockPoint(left, a, 1),
-      r = blockPoint(right, a, -1);
-    const gap =
-      -(r.point.x - l.point.x) * Math.sin(l.heading) +
-      (r.point.y - l.point.y) * Math.cos(l.heading);
-    if (gap < -0.05) apart = Math.min(limit, a + 0.5);
-  }
-  return apart;
+  const apart = partingM(
+    limit,
+    clearM,
+    (a) => blockPoint(left, a, 1),
+    (a) => blockPoint(right, a, -1),
+  );
+  return Math.min(limit, apart);
 }
 
 /** A straight reference line along `heading` through `at`, in travel direction, starting there
@@ -440,15 +459,17 @@ export function continuationLayout(
       // trunk lane with its left neighbour first moves off it, one shared width to the right,
       // over the same taper: the shared lane splits in two.
       const taperM = Math.min(...branches.map((b) => taperLength(sources[b.idx]!)));
-      let holdM = sharedWidth.some((w) => w > 0) ? taperM : 0;
+      let apart = 0;
       for (let i = 1; i < branches.length; i++)
-        holdM = Math.max(
-          holdM,
+        apart = Math.max(
+          apart,
           separation(
             { source: sources[branches[i - 1]!.idx]!, atEnd: !split },
             { source: sources[branches[i]!.idx]!, atEnd: !split },
+            taperM,
           ),
         );
+      const holdM = sharedWidth.some((w) => w > 0) ? Math.max(taperM, apart) : apart;
       const reach = Math.max(...branches.map((b) => polylineLength(sources[b.idx]!.centerline)));
       // TASK-214 (J6): lanes a branch adds (or drops) on its right, beside the next branch, grow
       // into that branch's slice, so it moves off by their width over the same taper (Munich n:194:
@@ -487,6 +508,7 @@ export function continuationLayout(
         branches,
         shared: sharedWidth.some((w) => w > 0),
         transition,
+        apartM: apart,
       });
     }
     if (!valid) continue;
@@ -521,6 +543,7 @@ export function continuationLayout(
     }
   }
   fitContinuations(nodes, roads, sources, ends, pairs);
+  bendForks(groups, sources, ends);
   for (const node of nodes)
     if (!pairs.has(node.idx)) sideBySide(node, nodes, roads, sources, ends, pairs, side);
   // After `sideBySide`, whose blocks run through plain nodes too: a road one of them reaches ends a
@@ -629,6 +652,8 @@ interface ContinuationGroup {
   shared: boolean;
   /** TASK-264: the branch is the mapped transition, whose surface widens over its length. */
   transition: boolean;
+  /** Where the branches' own lane blocks have parted, from the node. */
+  apartM: number;
 }
 
 /** TASK-221: a road and the roads that continue it through plain nodes (two road ends, no cut, no
@@ -677,18 +702,21 @@ function plainChain(
 }
 
 /** `separation` along two chains: how far from the node their own lane blocks overlap. */
-function chainSeparation(left: Chain, right: Chain, sources: Road[], downstream: boolean): number {
+function chainSeparation(
+  left: Chain,
+  right: Chain,
+  clearM: number,
+  sources: Road[],
+  downstream: boolean,
+): number {
   const limit = Math.min(left.length, right.length);
-  let apart = 0;
-  for (let a = 0; a <= limit; a += 0.5) {
-    const l = chainPoint(left, sources, downstream, a, 1),
-      r = chainPoint(right, sources, downstream, a, -1);
-    const gap =
-      -(r.point.x - l.point.x) * Math.sin(l.heading) +
-      (r.point.y - l.point.y) * Math.cos(l.heading);
-    if (gap < -0.05) apart = Math.min(limit, a + 0.5);
-  }
-  return apart;
+  const apart = partingM(
+    limit,
+    clearM,
+    (a) => chainPoint(left, sources, downstream, a, 1),
+    (a) => chainPoint(right, sources, downstream, a, -1),
+  );
+  return Math.min(limit, apart);
 }
 
 /**
@@ -744,17 +772,15 @@ function carryTransitions(
     // blocks overlap, then over the longest taper that leaves (never shorter than without the
     // chains, when the hold is clipped as before).
     const room = Math.min(...branches.map((b) => b.room));
+    const easeM = Math.min(...branches.map(({ chain }) => speedTaper(chain)));
     let apart = 0;
     for (let i = 1; i < branches.length; i++)
       apart = Math.max(
         apart,
-        chainSeparation(branches[i - 1]!.chain, branches[i]!.chain, sources, split),
+        chainSeparation(branches[i - 1]!.chain, branches[i]!.chain, easeM, sources, split),
       );
     const unchained = Math.min(room, ...group.branches.map((b) => taperLength(sources[b.idx]!)));
-    const taperM = Math.max(
-      unchained,
-      Math.min(...branches.map(({ chain }) => speedTaper(chain)), room - apart),
-    );
+    const taperM = Math.max(unchained, Math.min(easeM, room - apart));
     const holdM = Math.min(apart, room - taperM);
     const apply = (
       { chain, room }: { chain: Chain; room: number },
@@ -789,23 +815,20 @@ function carryTransitions(
     };
     // The branches share one line: from the node along its heading, bending over the taper onto
     // the chain of the branch with most lanes (the road the others leave or join); between
-    // branches with as many lanes it stays the ray.
+    // branches with as many lanes it stays the ray while that serves them (`forkLine`).
     const heading = ends[group.trunk.idx]![split ? 'end' : 'start']!.heading;
     const lanesOf = ({ chain }: { chain: Chain }) => chain.roads[0]!.lanes.length;
     const widest = [...branches].sort((a, b) => lanesOf(b) - lanesOf(a));
-    const main = widest[0]!.chain;
-    const mainEnd = ends[main.roads[0]!.idx]![split ? 'start' : 'end']!;
     const reach = Math.max(...branches.map(({ chain }) => chain.length));
-    const branchLine = bentRay(
-      node.pos,
-      heading,
-      main,
-      mainEnd.offsetM + (mainEnd.splitM ?? 0),
-      sources,
-      split,
-      reach,
-      !widest[1] || lanesOf(widest[0]!) > lanesOf(widest[1]) ? taperM : Infinity,
-    );
+    const shiftOf = ({ chain }: { chain: Chain }) => {
+      const end = ends[chain.roads[0]!.idx]![split ? 'start' : 'end']!;
+      return end.offsetM + (end.splitM ?? 0);
+    };
+    const members = widest.map((b) => ({ chain: b.chain, shift: shiftOf(b) }));
+    const unequal = !widest[1] || lanesOf(widest[0]!) > lanesOf(widest[1]);
+    const branchLine =
+      (!unequal && forkLine(node.pos, heading, members, sources, split, reach, holdM, taperM)) ||
+      bentRay(node.pos, heading, [members[0]!], sources, split, reach, unequal ? taperM : Infinity);
     // Only a window that reaches past the first road of the narrowest branch (the ramp) needs the
     // chains; the others keep the ray and TASK-080's windows.
     const firstRoad = ({ chain }: { chain: Chain }) =>
@@ -819,8 +842,7 @@ function carryTransitions(
       const line = bentRay(
         node.pos,
         trunkEnd.heading,
-        trunk.chain,
-        trunkEnd.offsetM,
+        [{ chain: trunk.chain, shift: trunkEnd.offsetM }],
         sources,
         !split,
         0,
@@ -831,16 +853,138 @@ function carryTransitions(
   }
 }
 
+/** A branch of a fork: its chain, and the shift to the right of its lanes' own places at which the
+ * fork's side-by-side block holds them. */
+interface ForkMember {
+  chain: Chain;
+  shift: number;
+}
+
+/** TASK-431: a fork's branches may leave the place the straight ray from the node holds them at by
+ * this much: a lane width, so that no branch is held a lane off its mapped place. */
+const OFF_RAY_M = 3.5;
+
+/** TASK-431: the line of a fork that the straight ray from the node does not serve: while it holds
+ * a branch's block, the branch's own line leaves the strip between the ray and the place beside it
+ * the block is held at by more than `OFF_RAY_M` (on a straight branch it crosses that strip from
+ * the node to where the blocks part). It is the ray bent onto the mean of the branches' lines
+ * (`bentRay`), on which the blocks of two lie in their own places where they part. Undefined where
+ * the ray serves. */
+function forkLine(
+  at: Vec2,
+  heading: number,
+  members: ForkMember[],
+  sources: Road[],
+  downstream: boolean,
+  reach: number,
+  holdM: number,
+  taperM: number,
+): Vec2[] | undefined {
+  const sign = downstream ? 1 : -1;
+  const dir = { x: Math.cos(heading) * sign, y: Math.sin(heading) * sign };
+  const off = (member: ForkMember) => {
+    const line = membersLine([member], sources, downstream);
+    let worst = 0;
+    for (let a = 0; a <= Math.min(line.length, holdM); a++) {
+      const p = line.at(a, false);
+      const x = p.x - at.x,
+        y = p.y - at.y;
+      // Along and to the right of the ray, in travel direction.
+      const along = x * dir.x + y * dir.y - a,
+        right = (y * dir.x - x * dir.y) * sign;
+      const beyond =
+        right - Math.max(Math.min(0, member.shift), Math.min(Math.max(0, member.shift), right));
+      worst = Math.max(worst, Math.hypot(along, beyond));
+    }
+    return worst;
+  };
+  if (Math.max(...members.map(off)) <= OFF_RAY_M) return undefined;
+  return bentRay(at, heading, members, sources, downstream, reach, taperM);
+}
+
+/** TASK-431: the forks on a curve follow `forkLine`, not the ray, up to where their blocks part. A
+ * fork whose branches share a trunk lane keeps the ray unless that lane's split, over its whole
+ * taper by speed, is over by then, and unless all its branches are one-way: on a tight curve the
+ * shift it is still taking folded the lane or laid it over its neighbour (Boston n:2057, Heathrow
+ * n:3736), and over the street's other direction (Zurich n:1098). */
+function bendForks(groups: ContinuationGroup[], sources: Road[], ends: RoadContinuity[]) {
+  for (const { node, split, branches, shared, apartM } of groups) {
+    if (branches.length < 2) continue;
+    const roads = branches.map((b) => sources[b.idx]!);
+    const windows = branches.map((b) => ends[b.idx]![split ? 'start' : 'end']!);
+    const taperM = Math.max(...windows.map((w) => w.taperM));
+    if (
+      shared &&
+      (Math.min(apartM, ...windows.map((w) => w.taperM)) <
+        Math.min(...roads.map(taperTargetM)) - 1e-6 ||
+        roads.some((r) => r.streetGroupId !== null))
+    )
+      continue;
+    const lengths = roads.map((r) => polylineLength(r.centerline));
+    const line = forkLine(
+      node.pos,
+      windows[0]!.heading,
+      branches.map((road, i) => ({
+        chain: { roads: [road], starts: [0], length: lengths[i]!, junction: false },
+        shift: windows[i]!.offsetM + windows[i]!.splitM!,
+      })),
+      sources,
+      split,
+      Math.max(...lengths),
+      Math.max(...windows.map((w) => w.holdM)),
+      taperM,
+    );
+    if (line) for (const end of windows) end.reference = line;
+  }
+}
+
+/** The mean of the members' own reference lines (`at` metres from the node), or of these lines
+ * `shift` to their left, on which the members' lanes keep their own places. */
+function membersLine(members: ForkMember[], sources: Road[], downstream: boolean) {
+  const lines = members.map(({ chain, shift }) => ({
+    chain,
+    shift,
+    roads: chain.roads.map((r) => ({
+      points: r.reference,
+      lengths: cumulativeLengths(r.reference),
+    })),
+  }));
+  return {
+    length: Math.min(...members.map(({ chain }) => chain.length)),
+    at: (a: number, shifted: boolean): Vec2 => {
+      let x = 0,
+        y = 0;
+      for (const { chain, shift, roads } of lines) {
+        let k = chain.starts.length - 1;
+        while (k > 0 && chain.starts[k]! > a) k--;
+        const { points, lengths } = roads[k]!;
+        const total = lengths.at(-1)!;
+        // Along the road's own reference, in proportion to its source length (`chain.starts`).
+        const along =
+          ((a - chain.starts[k]!) / polylineLength(sources[chain.roads[k]!.idx]!.centerline)) *
+          total;
+        const s = Math.max(0, Math.min(total, downstream ? along : total - along));
+        const p = pointAtDistance(points, lengths, s);
+        const h = headingAtDistance(points, lengths, s);
+        const left = shifted ? shift : 0;
+        x += (p.x + Math.sin(h) * left) / lines.length;
+        y += (p.y - Math.cos(h) * left) / lines.length;
+      }
+      return { x, y };
+    },
+  };
+}
+
 /** A reference line in travel direction from `at` along `heading` (outward: downstream from the
  * node, or upstream), bending from that ray by a smootherstep over `blendM` (no step in heading or
  * curvature at the node, where the other side's ray meets it) onto the line, `shift` to the left
- * of `chain`'s own reference lines, on which the chain's lanes keep their own places, up to the
- * chain's end; then continued straight to 50 m beyond `reach`. */
+ * of the chain's own reference lines, on which the chain's lanes keep their own places (of several
+ * chains, the mean of their lines), up to the shortest chain's end; then continued straight to
+ * 50 m beyond `reach`. */
 function bentRay(
   at: Vec2,
   heading: number,
-  chain: Chain,
-  shift: number,
+  members: ForkMember[],
   sources: Road[],
   downstream: boolean,
   reach: number,
@@ -848,32 +992,20 @@ function bentRay(
 ): Vec2[] {
   const sign = downstream ? 1 : -1;
   const dir = { x: Math.cos(heading) * sign, y: Math.sin(heading) * sign };
-  const lines = chain.roads.map((r) => ({
-    points: r.reference,
-    lengths: cumulativeLengths(r.reference),
-  }));
+  const line = membersLine(members, sources, downstream);
+  const { length } = line;
   const outward: Vec2[] = [];
-  for (let a = 0; ; a = Math.min(chain.length, a + 1)) {
-    let k = chain.starts.length - 1;
-    while (k > 0 && chain.starts[k]! > a) k--;
-    const { points, lengths } = lines[k]!;
-    const total = lengths.at(-1)!;
-    // Along the road's own reference, in proportion to its source length (`chain.starts`).
-    const along =
-      ((a - chain.starts[k]!) / polylineLength(sources[chain.roads[k]!.idx]!.centerline)) * total;
-    const s = Math.max(0, Math.min(total, downstream ? along : total - along));
-    const p = pointAtDistance(points, lengths, s);
-    const h = headingAtDistance(points, lengths, s);
-    const target = { x: p.x + Math.sin(h) * shift, y: p.y - Math.cos(h) * shift };
+  for (let a = 0; ; a = Math.min(length, a + 1)) {
+    const target = line.at(a, true);
     const w = smootherstep(a / blendM);
     const ray = { x: at.x + dir.x * a, y: at.y + dir.y * a };
     outward.push({ x: ray.x + (target.x - ray.x) * w, y: ray.y + (target.y - ray.y) * w });
-    if (a === chain.length) break;
+    if (a === length) break;
   }
   const tip = outward.at(-1)!,
     before = outward.at(-2) ?? at;
   const d = Math.hypot(tip.x - before.x, tip.y - before.y) || 1;
-  const beyond = Math.max(0, reach - chain.length) + 50;
+  const beyond = Math.max(0, reach - length) + 50;
   outward.push({
     x: tip.x + ((tip.x - before.x) / d) * beyond,
     y: tip.y + ((tip.y - before.y) / d) * beyond,
@@ -994,30 +1126,31 @@ function sideBySide(
         across(point(a, probe, 0).point) - across(point(b, probe, 0).point) ||
         branches[a]!.idx - branches[b]!.idx,
     );
-  let apart = 0;
-  for (let k = 1; k < order.length; k++) {
-    const left = order[k - 1]!,
-      right = order[k]!;
-    for (let a = 0; a <= Math.min(chains[left]!.length, chains[right]!.length); a += 0.5) {
-      const l = point(left, a, 1),
-        r = point(right, a, -1);
-      const gap =
-        -(r.point.x - l.point.x) * Math.sin(l.heading) +
-        (r.point.y - l.point.y) * Math.cos(l.heading);
-      if (gap < -0.05) apart = Math.max(apart, a + 0.5);
-    }
-  }
   const cuts = branches.map((road) => cutAt(node, roads, road));
-  if (apart <= Math.max(...cuts) + 0.5) return;
-  // The group eases together: one taper, the shortest by speed, ending where every chain still
-  // has room (a chain that reaches a junction may arrive there side by side).
-  const room = Math.min(...chains.map((c) => (c.junction ? Infinity : c.length)));
-  const taperM = Math.min(
-    room - Math.max(...cuts),
+  const easeM = Math.min(
     ...chains.flatMap((c) =>
       c.roads.map((r) => Math.max(15, Math.min(40, 0.4 * sources[r.idx]!.speedLimitMps * 3.6))),
     ),
   );
+  let apart = 0;
+  for (let k = 1; k < order.length; k++) {
+    const left = order[k - 1]!,
+      right = order[k]!;
+    apart = Math.max(
+      apart,
+      partingM(
+        Math.min(chains[left]!.length, chains[right]!.length),
+        Math.max(...cuts) + easeM,
+        (a) => point(left, a, 1),
+        (a) => point(right, a, -1),
+      ),
+    );
+  }
+  if (apart <= Math.max(...cuts) + 0.5) return;
+  // The group eases together: one taper, the shortest by speed, ending where every chain still
+  // has room (a chain that reaches a junction may arrive there side by side).
+  const room = Math.min(...chains.map((c) => (c.junction ? Infinity : c.length)));
+  const taperM = Math.min(room - Math.max(...cuts), easeM);
   if (taperM < 1) return;
   apart = Math.min(apart, room - taperM);
 
