@@ -286,9 +286,10 @@ test('T30 a head that stands through green with its exit full keeps counting thr
     engine.step();
     const fade = fades(engine).get(2);
     if (Number.isNaN(fadeAtRed) && engine.timeS >= redFromS) fadeAtRed = fade ?? NaN;
-    if (Number.isNaN(respawnedS) && engine.metrics().respawns === 1) respawnedS = engine.timeS;
+    if (Number.isNaN(respawnedS) && engine.inspect(2)?.respawns) respawnedS = engine.timeS;
   }
-  expect(engine.inspect(1)!.state).toBe('queued_destination');
+  // TASK-442: the car at the closed place stood as long, and left a moment before it, mid-red too.
+  expect(engine.inspect(1)!.respawns).toBe(1);
   // It began counting on green, so it already fades when the light turns red ...
   expect(fadeAtRed).toBeLessThan(1);
   // ... and keeps counting through the red until it respawns, mid-red.

@@ -1344,8 +1344,13 @@ The node's conflicts and zones (5.3) are then computed again on the new paths.
     to `PASSAGE_S` after the last such step, past its timed green if need be. Controllers advance in
     a fixed order, so of two that a crossing joins and that would change together, the second sees
     the first changing and keeps its green; before, both could swap in step for ever, each extended
-    by a car the other held (Freiburg's n:18 and group 2). After a live edit a controller with the
-    same id and enough phases keeps its state.
+    by a car the other held (Freiburg's n:18 and group 2). TASK-442: a vehicle standing at such a
+    hold (speed below 0.1 m/s, at the place the crossing holds it) calls the phases that serve its
+    red movement wherever it stands, in the detector's range or not, and counts as that mutual wait.
+    A crossing can hold it farther from the line than `DETECT_M` (Munich's r:728 into n:474, 42 m),
+    where nothing called and the signal rested on another phase for as long as no one else did. A
+    vehicle still driving towards the hold does not call this way. After a live edit a controller
+    with the same id and enough phases keeps its state.
   - The engine owns the signal state (`createSignalControl`): intersections, walkers and rail
     crossings read it, and each snapshot carries it (`VehicleSnapshot.signals`) for the 2D and 3D
     lights, walk lights and the signal preview.
@@ -2451,7 +2456,10 @@ holding for a street gap, refuse an arrival only where its path to its bay and i
 within body clearance (half of each width plus 0.3 m) of a departing body, now or along the
 rest of its leave manoeuvre, drive-out to the hold and merge. A bay blocked so gives way to the
 next free bay in choice order whose way is clear, and a claim moves with it. A departure still
-waits while any arrival is in the lot. Reversing departures take an aisle
+waits while any arrival is in the lot. TASK-442: it also waits while a car still leaving the lot is
+bound for it again (a trip between two places the lot serves), and a car whose choice at departure
+is the lot it leaves waits in its bay, holding no claim, while others leave; otherwise the one
+stands at the entry in the other's gap, and the other in its way (Munich pk:2048). Reversing departures take an aisle
 gap, leave their stall and follow the local path toward an outbound entry. TASK-150: they hold
 at the path's farthest pose whose whole body is clear of the exit lane (a path with no clear
 pose holds where it starts), keeping their claim; lot followers queue behind them. From the
@@ -2491,7 +2499,8 @@ the aisle lanes (TASK-175: an aisle lane at another level than the exit lane doe
 lane passes at least one of them; the bay keeps every exit its departure does not pass
 (`departureMisses`) as a lot exit where that exit's hold is clear, and the departure carries the
 draw share of the exits it passes, so each exit keeps its share. Gridlock recovery
-never applies inside a lot. Trucks and buses use garages only; garage admission and stock
+applies in a lot to a car standing for the way ahead or at its exit hold (TASK-442, section 8),
+never to a parking manoeuvre or a parked car. Trucks and buses use garages only; garage admission and stock
 rules are unchanged.
 
 Occupancy changes atomically, and a dependent trip keeps the preceding trip's exact space.
@@ -2944,6 +2953,19 @@ delay include the stall. At release it gets a fresh route with `routeReason: 're
 `VehicleDetail.respawns` and `Metrics.respawns` count respawns; the respawn after
 `maxRespawns` fails the trip as `gridlocked` instead. Respawns are deterministic (T02) and
 keep T01's sums.
+TASK-442 (owner, 2026-11-30): the same rule, with the same numbers and fade, takes a car that stands
+still at one place in two more states. (1) `queued_destination` on its lane: it stands at its
+destination, not admitted, first on its lane or not, whatever keeps it out (a full place, the
+connector's rate, an event's start, another car in its way). (2) `in_lot`, driving in, driving out or
+at the exit hold (`drive_in`, `drive_out`, `exit`) with a speed below 0.1 m/s. Each counts from when
+it stops and starts over when it moves, so a queue that moves up is untouched. Never counted: a car
+in a timed manoeuvre (`park`, `leave`, `merge`, kerbside or in a lot; this also ends what a driving
+car's manoeuvre counted), a parked car, a bus at a stop, and, as before, a car behind another on a
+lane. A car taken also releases its parking claim, the bay it had reserved, its place in the lot's
+cohort (its motion) and the lane it held, and an admitted arrival no longer counts as inside its
+place nor towards its event's arrivals. Its stock stays as on the road: a departure has left its
+bay, and its trip starts again at an exit connector. The exemption of a protected rail stop is for
+driving cars only: a car at its destination does not wait for the train.
 
 State hash: FNV-1a over the sequence `[round(timeS * 10)]` followed, for every vehicle that
 has departed (driving, queued at its destination, completed or failed after departing) in id
