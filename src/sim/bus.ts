@@ -223,7 +223,7 @@ export function createBuses(
     vehicles.vclass[bus.id] = busClass;
     vehicles.speedFactor[bus.id] = bus.speedFactor;
   }
-  const busOf = (id: number): Bus | undefined => buses[id - firstId];
+  const busOf = (id: number): Bus | undefined => (id < firstId ? undefined : buses[id - firstId]);
   let stops: (StopAt | null)[] = [];
   let freeFlow = freeFlowLinkCosts(compiled);
   function readCity() {
