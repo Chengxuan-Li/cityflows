@@ -53,6 +53,7 @@ export function selectionAnchor(
       return index < 0 ? null : { x: walkers!.x[index]!, y: walkers!.y[index]! };
     }
     case 'train':
+    case 'busLine':
     case 'flight-board':
       return null;
     case 'stand':

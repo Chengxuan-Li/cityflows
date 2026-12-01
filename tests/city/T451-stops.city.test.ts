@@ -10,9 +10,9 @@ import { openProject } from '../../src/project/open';
 import type { City } from '../../src/schema';
 import { limit } from '../timeouts';
 
-// TASK-451: the ten cities built with the importer's bus stops on, beside their archives, which
-// are built with them off (phase 3 turns them on; until then bundled-cities.city.test.ts and
-// freiburg.city.test.ts say that the archives are fresh builds).
+// TASK-451: the bus stops of the ten bundled cities, and their archives beside a build without
+// stops and lines. bundled-cities.city.test.ts and freiburg.city.test.ts say that the archives are
+// fresh builds.
 
 /** TASK-421's table (docs/findings/2026-11-30-bus-lines/README.md): mapped elements, elements of
  * a stop, stops. Of the stops, those refused for a junction group, which that table did not know,
@@ -35,13 +35,16 @@ const expected: Record<string, [string, number, number, number, number, number, 
 };
 
 describe.for(Object.keys(realPlaceBuilds))('%s', (id) => {
-  let raw: { city: City; manifest: unknown };
+  type Archive = { city: City; manifest: { files: Record<string, string> } };
+  let archive: Archive;
+  let bare: Archive;
   let city: City;
   beforeAll(async () => {
-    const json = await realPlaceBuilds[id]!({ busStops: true });
+    const json = readFileSync(projectFile(id), 'utf8');
     const opened = await openProject(json);
     if (!opened.ok) throw new Error(opened.error);
-    raw = JSON.parse(json);
+    archive = JSON.parse(json);
+    bare = JSON.parse(await realPlaceBuilds[id]!({ busStops: false }));
     city = opened.project.city;
   }, limit(600_000));
 
@@ -89,21 +92,31 @@ describe.for(Object.keys(realPlaceBuilds))('%s', (id) => {
   });
 
   test('an archive differs only in transit and nextId', () => {
-    const archive = JSON.parse(readFileSync(projectFile(id), 'utf8'));
-    expect('transit' in archive.city).toBe(false);
-    const { transit, nextId, ...rest } = raw.city;
-    const { nextId: archived, ...old } = archive.city;
-    expect(isDeepStrictEqual(rest, old)).toBe(true);
-    const ids = Object.keys(transit!.stops).map((stop) => Number(stop.slice(3)));
+    expect('transit' in bare.city).toBe(false);
+    const { transit, nextId, ...rest } = archive.city;
+    const { nextId: first, ...old } = bare.city;
+    expect(JSON.stringify(rest)).toBe(JSON.stringify(old));
+    const number = (key: string) => Number(key.slice(3));
+    const stops = Object.keys(transit!.stops).map(number);
+    const lines = [
+      ...Object.keys(transit!.vehicleTypes),
+      ...Object.values(transit!.lines).flatMap((l) => [l.id, ...l.patterns.map((p) => p.id)]),
+    ].map(number);
     // Boston's archive keeps its pinned airside, with the numbers of an earlier import.
     const own = id === 'boston-logan' ? { ...rest, airport: undefined } : rest;
-    const before = [...JSON.stringify(own).matchAll(/"[a-z]{1,2}:(\d+)"/g)].map((m) =>
+    const numbers = [...JSON.stringify(own).matchAll(/"[a-z]{1,2}:(\d+)"/g)].map((m) =>
       Number(m[1]),
     );
-    expect(Math.min(...ids)).toBeGreaterThan(before.reduce((a, b) => Math.max(a, b), 0));
-    expect(nextId).toBe(Math.max(archived, ...ids.map((n) => n + 1)));
-    if (id !== 'boston-logan') expect(Math.min(...ids)).toBe(archived);
-    const files = (project: object) => ({ ...project, city: undefined, manifest: undefined });
-    expect(isDeepStrictEqual(files(raw), files(archive))).toBe(true);
+    expect(Math.min(...stops)).toBeGreaterThan(numbers.reduce((a, b) => Math.max(a, b), 0));
+    if (id !== 'boston-logan') expect(Math.min(...stops)).toBe(first);
+    if (lines.length) expect(Math.min(...lines)).toBeGreaterThan(Math.max(...stops, first - 1));
+    expect(new Set([...stops, ...lines]).size).toBe(stops.length + lines.length);
+    expect(nextId).toBe(Math.max(first, ...[...stops, ...lines].map((n) => n + 1)));
+    const files = (project: Archive) => ({ ...project, city: undefined, manifest: undefined });
+    expect(isDeepStrictEqual(files(archive), files(bare))).toBe(true);
+    const { files: hashes, ...manifest } = archive.manifest;
+    const { files: before, ...manifestBefore } = bare.manifest;
+    expect(manifest).toEqual(manifestBefore);
+    expect({ ...hashes, 'city.json': '' }).toEqual({ ...before, 'city.json': '' });
   });
 });

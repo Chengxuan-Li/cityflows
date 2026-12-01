@@ -47,7 +47,7 @@ const sum = <T>(list: T[], value: (item: T) => number) =>
   list.reduce((total, item) => total + value(item), 0);
 
 export function createLedger(runs: Run[]) {
-  const records = runs.map((run): RunRecord => ({
+  const recordOf = (run: Run): RunRecord => ({
     run: run.id,
     line: run.line,
     state: 'waiting',
@@ -66,7 +66,8 @@ export function createLedger(runs: Run[]) {
     })),
     delayS: null,
     aboard: 0,
-  }));
+  });
+  const records = runs.map(recordOf);
   /** Calls settled per run: the number of the call that is next or under way. */
   const at = records.map(() => 0);
   const active = (run: number) => {
@@ -84,6 +85,19 @@ export function createLedger(runs: Run[]) {
   };
 
   return {
+    /** TASK-456: the next run, of a live edit. */
+    add(run: Run) {
+      records.push(recordOf(run));
+      at.push(0);
+    },
+    /** A cancelled run that no vehicle had begun is to come again. */
+    reinstate(run: number) {
+      const record = records[run]!;
+      if (record.state !== 'cancelled' || at[run] !== 0 || record.calls[0]!.arrivedS !== null)
+        throw new Error(`Run ${record.run} is not to come again`);
+      record.state = 'waiting';
+      record.reason = null;
+    },
     /** The vehicle stands at the run's next stop. */
     arrive(run: number, timeS: number, alighted = 0) {
       const { record, call } = current(run);

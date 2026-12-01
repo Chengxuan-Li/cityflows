@@ -3407,9 +3407,11 @@ seeded by run id.
 
 TASK-453: `generate(city, seed)` (`transit/generate.ts`, lines by `lines.ts`) makes synthetic bus
 lines over the plan's stops a bus can serve and gives the `TransitPatch` and `nextId` of `setTransit`,
-the same bytes for the same city and seed; nothing in the app calls it yet. A line has two patterns
+the same bytes for the same city and seed. The bundled archives hold the lines of seed 1; in the app
+the Bus lines panel makes them anew (`generateLines`, section 10, then `setTransit`). A line has two patterns
 with binding roads, a turn (a loop with its roads, the same stop, or gateways), headway windows and
-180 s of layover, on the plan's first bus type or a generated 12 m one. It replaces generated bus
+180 s of layover, on the plan's first bus type or a generated 12 m one, whose `provenance.inferred`
+names the assumed figures (seats, places, doors, rates). It replaces generated bus
 lines only, by the element's provenance, with their disruptions; one that comes out the same keeps
 its ids. Bus lines a person made stay, what they serve counts as served and they count towards the
 number of lines. Each hub has the names of its lines or a reason; without a line there is a reason.
@@ -3452,8 +3454,16 @@ differs in any hash, snapshot or metric. The switch is not saved.
   skipped (`removed`), one without a way too (`unreachable`), a moved one served where it is; a line
   that the edit turned off finishes its day on what is left of its way; a deleted line's runs not
   begun are cancelled (`line_removed`). A bus whose road is gone under it is taken out with its block
-  (`stranded`), as a car. A plan with a run or a stop on a run that the loaded one has not is refused
-  as a place addition is, and the run is stale.
+  (`stranded`), as a car.
+- **Windows** (TASK-456, `transit/live-plan.ts`). Where an edit gives a line other departures, its runs
+  that no bus has begun follow the new plan. A bus keeps the run it is on, or drives to the first stop
+  of, or waits for there; after it, it takes the new runs as a block would (`chainRuns`), and a bus off
+  the road takes them from where a block starts. Runs in the plan no more are cancelled (`replanned`),
+  a departure no bus can be ready for too (`no_vehicle`), which is so until they have come round. What
+  an undo brings back, or the end of a `cancelTrips`, is planned again. Runs keep their numbers; new
+  ones follow, at the times of their pattern as loaded. A plan is refused as a place addition is, and
+  the run is stale, where a line whose departures change has more blocks than it has buses, runs on a
+  pattern that had none, or is new, and where a pattern has a stop it had not.
 - **Not yet.** The vehicle type's length, speed and
   acceleration (the class `bus` drives), an earlier turn of a late bus, service of the day before.
 
@@ -3849,6 +3859,7 @@ type HostRequest =
   | { id: number; type: 'step'; steps: number }
   | { id: number; type: 'restart' }                              // same inputs, same seed
   | { id: number; type: 'patch'; compiled: CompiledCity }        // TASK-051: live edit, replies PatchResult
+  | { id: number; type: 'generateLines'; city: City; compiled: CompiledCity; seed: number; demand: Scenario['demand'] } // TASK-453
   | { id: number; type: 'snapshot' } | { id: number; type: 'metrics' }
   | { id: number; type: 'metricsSeries' }
   | { id: number; type: 'runHeadless' }
@@ -3872,6 +3883,10 @@ type HostEvent =
   UI shows the achieved speed, so throttling is visible rather than silent.
 - Snapshots are pulled: the main thread requests one per animation frame with at most one in
   flight; the worker replies with transferable buffers. `tick` events are pushed at 10 Hz.
+- TASK-453: `generateLines` replies with the `GeneratedLines` of `transit/generate.ts`. It needs no run
+  and touches none; the interface asks a worker of its own, so a running simulation goes on
+  meanwhile. Applying them (`setTransit`), its undo and its redo mark the run stale instead of
+  patching it.
 - TASK-112 includes saved population in interactive, restarted and comparison loads. Walker
   buffers, including `tripLeg`, transfer with the existing snapshot. `inspectPerson` returns
   id, home/work, agenda, journey state, current leg, current car facility/space and trip history.
@@ -4221,8 +4236,16 @@ length from 1.5 m ahead of the sign, with 4 m of taper at each end. 2D shows sig
 px wide or 1 m, and shelters and bays from 2 px/m; 3D instances posts, plates across the traffic and
 shelters, with the bays in one vertex-coloured mesh. A click on a sign (8 px in 2D, 10 px in 3D), a
 shelter or a bay selects the stop, and the inspector shows its name, direction, street, bay, room,
-shelter and lines. Unused stops are drawn, and picked, only in the Places and access debug view;
-the inspector gives the reason. A city without a plan draws as before.
+shelter and lines. Unused stops are drawn, and picked, only in the Places and access debug view
+and the Transit tool (TASK-456); the inspector gives the reason. A city without a plan draws as before.
+
+TASK-453 draws the ways of the bus lines that are on in 2D (`render/bus-lines.ts`, the default-off Bus
+lines layer, turned on by a generation): each direction from its first to its last stop along the
+kerb lane, 3 px wide or 1.2 m, over the map, under the labels. Lines on one street lie side by side
+towards the kerb, in the order of the plan. The Bus lines panel has the seed, the lines with their
+ends, length, stops and headways, the bus's assumed figures and, after a generation, the hubs without
+a line and the ways dropped by reason. 3D has no lines yet, and lines are generated in 2D, as edits
+are made.
 
 TASK-111/112: the default-on Pedestrians layer (shown for person demand or test pedestrians) draws
 walkers as dots at least 2.4 px across in their grade's group above vehicles in 2D (warmer
@@ -4773,6 +4796,21 @@ Runways section adds a "Runway table": the tailwind limit, each configuration's 
 departure ends, the time-of-day periods preferring a configuration or closing the runways, and a
 reset to the default table.
 
+TASK-456: the Transit tool (key 7) edits the operations plan; `ui/tools/transit-plan.ts` is its pure
+part. Its Line mode draws a bus line by clicking stops, with the way between them as the compile
+routes it (red where there is none, and then the line is refused); Enter or a double click adds it,
+there and back over the facing stops if asked, with the plan's first bus type or an assumed one. The
+sidebar lists the same stops, so a line is drawn by keyboard too. Its Stop mode adds a stop at the
+kerb lane under the pointer, clear of the road's ends and crossings (refused with the reason
+otherwise), moves one that is dragged and crosses out unused ones; its Depot mode takes a place
+first, then a road. The line inspector sets the name, colour, vehicle type (and its figures), depot
+and stops, shows the line's ways on the map, the buses it needs and the compile's warnings, and edits
+the windows on a day chart of 00:00 to 30:00 whose edges drag or move by arrow key in quarters of an
+hour; trips are shown only. A changed direction keeps its binding way between the stops that stay. The stop
+inspector sets name, bay, room and shelter. The Bus lines section (TASK-453) lists the
+lines, which open their inspector, and the unused stops with their reason. A generated line says that it is one until it is
+edited. The application does not turn the bus service on.
+
 ## 12. Project format and migrations
 
 Lives in `src/project`. A project is a ZIP with extension `.cityflows` (fflate), or a single
@@ -4865,8 +4903,9 @@ and original-file hashes. T62 proves original bytes and lane/movement hashes rem
 
 
 TASK-451 reads bus stops last of all, on the compiled lanes of the finished city
-(`osm/bus-stops.ts`, TASK-421), so that no other id moves. `ImportOptions.busStops` turns it on and
-is off, also in the bundled archives, until they are rebuilt with it. Bus poles and platforms
+(`osm/bus-stops.ts`, TASK-421), so that no other id moves. `ImportOptions.busStops` turns it on; it
+is off but in the builds of the ten bundled cities (`bench/bundled-cities.ts`), whose archives hold
+the stops and the bus lines of seed 1 (TASK-453). Bus poles and platforms
 (`highway=bus_stop`, or a platform for buses), by name, stand on the outermost bus lane at the
 kerb (lane 0 where traffic drives on the left) of the nearest road within 15 m that takes buses,
 has the element on its kerb side and is on the main network; stop positions join the platforms of

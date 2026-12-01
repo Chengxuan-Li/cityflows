@@ -1,10 +1,14 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import process from 'node:process';
-import type { ImportOptions } from '../src/importers/types';
 import { openProject } from '../src/project/open';
 import type { Project } from '../src/project/types';
 import { importOsmCached } from './city-cache';
-import { buildFreiburgProject, showcaseProject } from './freiburg';
+import {
+  buildFreiburgProject,
+  bundledStops,
+  showcaseProject,
+  type BuildSwitches,
+} from './freiburg';
 import { loadAuditCity } from './junction-audit';
 
 // TASK-258: the builder of every bundled real place. Freiburg keeps its
@@ -12,12 +16,10 @@ import { loadAuditCity } from './junction-audit';
 // committed extract with the options their own tests use (`loadAuditCity`), as the owner's
 // 2026-11-20 rule asks: no per-id curation. tests/city/bundled-cities.city.test.ts fails when an
 // archive no longer matches a fresh build. Boston refreshes its landside but keeps
-// its pinned airside layout. After an importer change rebuild them all with
+// its pinned airside layout. All have the bus stops of their extract and generated bus lines
+// (TASK-451, TASK-453), which no run serves. After an importer change rebuild them all with
 //   node --experimental-strip-types --import ./bench/register.ts bench/bundled-cities.ts
 // or some of them by id (`... bench/bundled-cities.ts munich sindelfingen`).
-
-/** TASK-451: an importer switch on top of a city's own options, off in the committed archives. */
-export type BuildSwitches = Pick<ImportOptions, 'busStops'>;
 
 export const projectFile = (id: string) => `fixtures/projects/${id}.cityflows.json`;
 
@@ -38,7 +40,7 @@ export const extractFile = (id: string) => `fixtures/osm/${extracts[id] ?? id}.o
 async function rawImport(
   id: 'munich' | 'sindelfingen',
   name: string,
-  switches?: BuildSwitches,
+  switches: BuildSwitches = bundledStops,
 ): Promise<string> {
   const city = loadAuditCity(id, undefined, switches);
   city.name = name;
@@ -59,7 +61,7 @@ export const philadelphiaPolygon: [number, number][] = [
 ];
 
 /** The polygon import with Freiburg's options but not its curation, flat. */
-async function philadelphia(switches?: BuildSwitches): Promise<string> {
+async function philadelphia(switches = bundledStops): Promise<string> {
   const result = importOsmCached(
     readFileSync('fixtures/osm/philadelphia-center-city.osm', 'utf8'),
     {
@@ -84,7 +86,7 @@ async function polygonImport(
   extract: string,
   latLon: string,
   name: string,
-  switches?: BuildSwitches,
+  switches: BuildSwitches = bundledStops,
 ) {
   const values = latLon.trim().split(/\s+/).map(Number);
   const polygon = values.flatMap((lat, i, all): [number, number][] =>
@@ -165,7 +167,7 @@ export const realPlaceBuilds: Record<string, (switches?: BuildSwitches) => Promi
 export const heldOutOfPanel: Record<string, string> = {};
 
 /** TASK-391: rebuild the landside without replacing TASK-303's pinned apron layout. */
-async function rebuildBoston(switches?: BuildSwitches): Promise<string> {
+async function rebuildBoston(switches = bundledStops): Promise<string> {
   const id = 'boston-logan';
   const pinned = (await openBundled(id)).city;
   const polygon = pinned.geo?.boundary;
@@ -183,7 +185,9 @@ async function rebuildBoston(switches?: BuildSwitches): Promise<string> {
       if (!city.roads[road]?.provenance.osmIds?.some((way) => crossing.roadOsmIds.includes(way)))
         throw new Error(`Boston airside crossing no longer matches road ${road}`);
   city.airport = pinned.airport;
-  city.nextId = Math.max(city.nextId, pinned.nextId);
+  // The ids of the pinned airside count, not those of the lines generated onto it before.
+  const ids = JSON.stringify(pinned.airport).matchAll(/"[a-z]+:(\d+)"/g);
+  for (const [, id] of ids) city.nextId = Math.max(city.nextId, Number(id) + 1);
   city.name = pinned.name;
   return showcaseProject(city, id, '2026-11-21T00:00:00.000Z');
 }

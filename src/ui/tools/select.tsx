@@ -4,6 +4,7 @@ import type { Scene } from '../../render/types';
 import { useAppStore } from '../store';
 import type { MapTool, ToolPointer } from './pointer-tool';
 import { snapAirside } from './airside';
+import { linePaths } from './transit-plan';
 import {
   dragCommand,
   dragPreview,
@@ -52,6 +53,11 @@ export function createSelectTool(scene: Scene): MapTool {
     }
     if (airside && selection?.kind === 'taxiway') {
       scene.setEditOverlay({ lines: [airside.edges[selection.edge]!.line] });
+      return;
+    }
+    // TASK-456: the ways of a selected line.
+    if (session?.compiled.transit && selection?.kind === 'busLine') {
+      scene.setEditOverlay({ lines: linePaths(session.compiled, selection.line) });
       return;
     }
     const handles = selectedRing();

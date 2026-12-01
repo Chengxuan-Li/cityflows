@@ -9,6 +9,7 @@ export function NumberField({
   step = 'any',
   nullable = false,
   placeholder = 'Unlimited',
+  hideLabel = false,
 }: {
   label: string;
   value: number | null;
@@ -18,11 +19,13 @@ export function NumberField({
   step?: number | 'any';
   nullable?: boolean;
   placeholder?: string;
+  /** Where a heading over several fields names them. */
+  hideLabel?: boolean;
 }) {
   const text = value === null ? '' : String(value);
   return (
     <label className="edit-field">
-      {label}
+      {hideLabel ? <span className="visually-hidden">{label}</span> : label}
       <span className="stepper-field">
         <input
           key={text}
