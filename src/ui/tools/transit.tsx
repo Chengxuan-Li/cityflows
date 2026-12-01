@@ -365,7 +365,9 @@ export function createTransitTool(scene: Scene): MapTool {
       const { session, transitDraft } = getState();
       const { change, depotFor } = options();
       const plan = session?.project.city.transit;
-      // An edit, an undo or another city may have taken them away.
+      // An edit, an undo or another city may have taken them away; the stop under a pointer that
+      // has not moved since too (clicked, then deleted by key).
+      if (hover?.kind === 'stop' && !plan?.stops[hover.id]) hover = null;
       if (
         transitDraft.some((id) => !plan?.stops[id]) ||
         (change && !plan?.lines[change.lineId]) ||
