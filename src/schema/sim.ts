@@ -25,7 +25,13 @@ export interface SimParams {
   /** TASK-443: how a driver approaches a line. `stopLineBraking`: the head at a stop sign brakes at
    * `bMps2` to its stand instead of keeping a headway to it. `signalLineBraking`: a car whose
    * signal does not let it enter also brakes for its line behind a leader still short of it. */
-  driver: { stopLineBraking: boolean; signalLineBraking: boolean };
+  driver: {
+    stopLineBraking: boolean;
+    signalLineBraking: boolean;
+    /** TASK-445: a car does not go before a waiting one that outranks it and, in a jam, streams
+     * take turns at junctions without a signal. Off by default. */
+    waitingHeadKeepsClaim: boolean;
+  };
   mobil: { politeness: number; thresholdMps2: number; safeDecelMps2: number };
   laneChangeDistanceM: number;
   laneChangeDurationS: number;
