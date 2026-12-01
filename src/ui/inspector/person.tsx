@@ -13,9 +13,13 @@ const legNames: Record<PersonLegDetail['kind'], string> = {
   ride: 'Ride',
 };
 
-/** TASK-174: a tram stop's or platform's name. */
+/** TASK-174: a tram stop's or platform's name. TASK-455: or a bus stop's. */
 const stopName = (city: City, id: string | undefined) =>
-  (id && (city.rail?.tramStops?.[id]?.name ?? city.rail?.platforms[id]?.name)) || 'stop';
+  (id &&
+    (city.rail?.tramStops?.[id]?.name ??
+      city.rail?.platforms[id]?.name ??
+      city.transit?.stops[id]?.name)) ||
+  'stop';
 
 function clock(timeS: number | null) {
   if (timeS === null) return '—';

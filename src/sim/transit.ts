@@ -2,13 +2,25 @@ import { distance, nearestOnPolyline } from '../geo/polyline';
 import { createRandom } from '../geo/random';
 import type { Vec2 } from '../geo/vec2';
 import type { CompiledCity } from '../network';
-import { serviceDwellS, trainPoseAt, type TrainKind } from '../network/trains';
-import { PLATFORM_DETOUR, type TransitNetwork } from '../routing/transit';
+import { serviceDwellS, trainPoseAt, trainRunId } from '../network/trains';
+import {
+  PLATFORM_DETOUR,
+  transitNetwork,
+  type BusNetwork,
+  type TransitKind,
+  type TransitNetwork,
+} from '../routing/transit';
 import type { SimParams } from '../schema';
+import { trainBoarding, type BusRiders, type BusService } from '../transit/boarding';
+import type { Trains } from './trains/engine';
 
 /** TASK-174: places per vehicle at full population (`personsPerResident` 1), scaled like demand. A
- * 36 m four-section tram about 210 (Munich's Avenio), a 135 m two-unit S-Bahn 2 x 544 (ET 423). */
-export const TRANSIT_CAPACITY: Record<Exclude<TrainKind, 'mainline'>, number> = {
+ * 36 m four-section tram about 210 (Munich's Avenio), a 135 m two-unit S-Bahn 2 x 544 (ET 423).
+ * TASK-455: a 12 m bus 32 seated and 51 standing (CaetanoBus e.City Gold 12 m, data sheet,
+ * https://caetanobus.pt/wp-content/uploads/2025/06/e.City-Gold-12m_EN.pdf, whose 85 count the driver
+ * and a wheelchair too), where the plan's vehicle type names no places. */
+export const TRANSIT_CAPACITY: Record<TransitKind, number> = {
+  bus: 83,
   tram: 210,
   sbahn: 1088,
 };
@@ -22,6 +34,9 @@ export interface TransitService {
   departure: number;
   cycle: number;
   ageS: number;
+  /** TASK-455: a train with a state of its own. Its age is that of the stop it last reached, and it
+   * leaves that stop then, NaN once it has; `hold`: not before. */
+  call?: { departS: number; hold: (untilS: number) => void };
 }
 
 export interface TransitRiderInput {
@@ -36,17 +51,26 @@ export interface TransitRiderInput {
   /** Where the rider walks to off the platform at `toStop`. */
   exit: Vec2;
   timeS: number;
-  onBoard: (timeS: number, vehicle: string) => void;
-  onAlight: (timeS: number) => void;
+  onBoard: (timeS: number, vehicle: string, line: string) => void;
+  /** Off at a stop: `toStop`, or another where a bus did not call there. */
+  onAlight: (timeS: number, stop: number) => void;
   onGiveUp: (timeS: number) => void;
+  /** TASK-455: the run they plan to take. */
+  run?: string;
+  /** TASK-455: that run will not come; `gone`: nor will another, the stop is gone. Asked once: where
+   * the rider goes now, or whether they wait on or leave. */
+  onFail?: (timeS: number, gone: boolean) => TransitTarget | 'wait' | 'leave';
 }
+export type TransitTarget = Pick<TransitRiderInput, 'routes' | 'toStop' | 'exit' | 'run'>;
 
 /** A TASK-128 rider: where it gets off, and where its walk out starts (null: no walk route). */
 interface Expected {
   personId: string;
+  arrivalS: number;
   walkS: number;
   door: Vec2;
   exit: () => Vec2 | null;
+  onOff: ((timeS: number) => void) | null;
 }
 
 type Phase = 'platform' | 'waiting' | 'boarding' | 'aboard' | 'alighting' | 'done';
@@ -69,7 +93,12 @@ interface Rider {
   endS: number;
   waitSinceS: number;
   vehicle: string | null;
+  /** On a bus: the call to get off at, and whether they were set down short of it. */
+  toCall: number;
+  asked: boolean;
   input: TransitRiderInput | null;
+  /** A TASK-128 rider's walk out may start. */
+  onOff: ((timeS: number) => void) | null;
 }
 interface Vehicle {
   key: string;
@@ -78,6 +107,13 @@ interface Vehicle {
   departure: number;
   cycle: number;
   ageS: number;
+  /** TASK-455: a bus's run, else -1; the stop it last called at; until when persons are in its doors;
+   * and who came aboard and was left there. */
+  run: number;
+  stop: number;
+  busyS: number;
+  boarded: number;
+  denied: number;
   aboard: number[];
   /** Background riders who come in on this run, by the visit where they alight. */
   seated: boolean;
@@ -89,7 +125,7 @@ export interface TransitMetrics {
   lines: {
     route: number;
     name: string;
-    kind: 'tram' | 'sbahn';
+    kind: TransitKind;
     capacity: number;
     boardings: number;
     alightings: number;
@@ -103,6 +139,8 @@ export interface TransitMetrics {
   deniedBoardings: number;
   /** Riders who waited `MAX_WAIT_S` and walked on. */
   gaveUp: number;
+  /** TASK-455: riders set down at another stop than theirs, where their bus called no more. */
+  setDown?: number;
   waiting: number;
   aboard: number;
 }
@@ -138,6 +176,30 @@ export function scheduledServices(network: TransitNetwork, timeS: number): Trans
   return result;
 }
 
+/** TASK-455: the stateful trains in the map or due and outside it, by the stops they have called at. */
+export function trainServices(
+  trains: Pick<Trains, 'active' | 'layout' | 'holdUntil'>,
+  { routes }: Pick<TransitNetwork['table'], 'routes'>,
+): TransitService[] {
+  return trains.active().map((run) => {
+    const { stops } = trains.layout.lines[run.route]!.motion;
+    const stands = !Number.isNaN(run.leaveS);
+    const last = stops
+      .slice(0, run.stop + Number(stands))
+      .findLast(({ stop }) => stop !== -1)?.stop;
+    const at = stands && stops[run.stop]!.stop !== -1;
+    return {
+      departure: run.departure,
+      cycle: run.cycle,
+      ageS: last === undefined ? -1 : routes[run.route]!.stops[last]!.arrivalS,
+      call: {
+        departS: at ? Math.max(run.leaveS, run.holdUntilS) : NaN,
+        hold: (untilS) => trains.holdUntil(run.seq, untilS),
+      },
+    };
+  });
+}
+
 const lerp = (a: Vec2, b: Vec2, f: number) => ({
   x: a.x + (b.x - a.x) * f,
   y: a.y + (b.y - a.y) * f,
@@ -157,12 +219,35 @@ export function createTransit(
   scenarioSeed: number,
   personsPerResident: number,
   services: (timeS: number) => TransitService[],
+  /** TASK-455: the trains keep no timetable, so their riders wait for them: TASK-128's walks out
+   * start when the train has come, and on the platform they give up as others do. */
+  stateful = false,
+  /** TASK-455: the buses on the road, and what their network is built from. */
+  buses: { plan: BusNetwork; service: () => BusService } | null = null,
 ) {
   const rail = city.rail!;
-  const { table, stops, lines } = network;
+  const { table, lines } = network;
+  let { stops } = network;
   const lineOf = new Map(lines.map((line, l) => [line.route, l]));
-  const capacityOf = (line: number) =>
-    Math.max(1, Math.round(TRANSIT_CAPACITY[lines[line]!.kind] * personsPerResident));
+  const patternOf = (line: number) => lines[line]!.route - table.routes.length;
+  function typeOf(line: number) {
+    const { patterns, lines: planned, vehicleTypes } = buses!.plan.transit;
+    return vehicleTypes[planned[patterns[patternOf(line)]!.line]!.vehicleType]!;
+  }
+  const placesOf = (line: number) =>
+    (lines[line]!.kind === 'bus' && typeOf(line).places) || TRANSIT_CAPACITY[lines[line]!.kind];
+  /** Seconds in the doors, by person. */
+  function boardingOf(line: number) {
+    const { kind } = lines[line]!;
+    if (kind !== 'bus') return trainBoarding[kind];
+    const { boardSPerPerson, alightSPerPerson } = typeOf(line);
+    return { boardS: boardSPerPerson, alightS: alightSPerPerson };
+  }
+  const capacityOf = (line: number) => Math.max(1, Math.round(placesOf(line) * personsPerResident));
+  const runs = buses?.plan.runs ?? [];
+  const runOf = new Map(runs.map(({ id, idx }) => [id, idx]));
+  const busKey = (run: number) => `b${run}`;
+  const busStops = buses?.plan.transit.stops.map(({ id }) => network.index.get(id) ?? -1) ?? [];
   const speed = params.walkSpeedMps;
   const riders: Rider[] = [];
   /** Riders on platforms (walking on, waiting, boarding, walking off); those who came during a
@@ -181,8 +266,11 @@ export function createTransit(
     waits: [] as number[],
     denied: 0,
     gaveUp: 0,
+    setDown: 0,
   };
   let choiceRiders = 0;
+  let stepped = false;
+  let lastS = 0;
 
   /** A spot on the platform, drawn per person and stop: platforms are small convex shapes. */
   function spotOn(stop: number, personId: string) {
@@ -192,7 +280,18 @@ export function createTransit(
     const corner = shape[Math.floor(draw.next() * shape.length)]!;
     return lerp(centre, corner, 0.7 * draw.next());
   }
-  function body(vehicle: Vehicle) {
+  function body(vehicle: Vehicle): Vec2[] {
+    if (vehicle.run !== -1) {
+      const service = buses!.service();
+      const under = service.under(vehicle.run);
+      const at = under && service.state(under.block);
+      if (!at) return [];
+      const { lengthM, widthM } = typeOf(vehicle.line);
+      const side = (city.drivingSide === 'right' ? widthM : -widthM) / 2;
+      const [dx, dy] = [Math.cos(at.heading), Math.sin(at.heading)];
+      const front = { x: at.x - dy * side, y: at.y + dx * side };
+      return [{ x: front.x - dx * lengthM, y: front.y - dy * lengthM }, front];
+    }
     const pose = trainPoseAt(rail, table, vehicle.departure, vehicle.cycle, vehicle.ageS);
     return pose ? pose.cars.flatMap((car) => [car.rear, car.front]) : [];
   }
@@ -210,9 +309,22 @@ export function createTransit(
     rider.startS = timeS;
     rider.endS = timeS + (distance(rider.from, rider.spot) * PLATFORM_DETOUR) / speed;
   }
+  /** Off at a stop that is not theirs. */
+  function setDown(vehicle: Vehicle, index: number, stop: number, timeS: number) {
+    const rider = riders[index]!;
+    if (rider.toStop !== stop) {
+      rider.toStop = stop;
+      const { access, centre } = stops[stop]!;
+      rider.exit = access[0]?.point ?? centre;
+      counts.setDown++;
+    }
+    alight(vehicle, index, timeS);
+  }
   function alight(vehicle: Vehicle, index: number, timeS: number) {
     const rider = riders[index]!;
     const line = vehicle.line;
+    // Still on the platform list.
+    const boarding = rider.phase === 'boarding';
     rider.phase = 'alighting';
     // Off a door onto the platform, then to where the rider leaves it. TASK-128's riders were seated
     // with their door and path to their walk's entrance.
@@ -230,13 +342,193 @@ export function createTransit(
       rider.endS =
         timeS + (pathM([rider.from, ...rider.via, rider.exit]) * PLATFORM_DETOUR) / speed;
     rider.vehicle = null;
-    arrived.push(index);
+    if (!boarding) arrived.push(index);
     counts.stops[rider.toStop]!.alightings++;
     if (rider.background) counts.lines[line]!.rider[1]!++;
     else counts.lines[line]!.alightings++;
   }
 
+  /** Riders waiting at a stop board a vehicle, in order, while it has room. `endS`: when the one who
+   * boards, `walkS` from its nearest door, is aboard. */
+  function takeOn(
+    vehicle: Vehicle,
+    stop: number,
+    timeS: number,
+    takes: (rider: Rider) => boolean,
+    endS: (walkS: number) => number,
+  ) {
+    const queue = waiting[stop]!;
+    if (!queue.length) return;
+    const capacity = capacityOf(vehicle.line);
+    const route = lines[vehicle.line]!.route;
+    const remaining: number[] = [];
+    let door: Vec2[] | null = null;
+    for (const index of queue) {
+      const rider = riders[index]!;
+      if (rider.phase !== 'waiting' || !rider.routes.includes(route) || !takes(rider)) {
+        remaining.push(index);
+        continue;
+      }
+      if (vehicle.aboard.length >= capacity) {
+        if (!denied.has(`${vehicle.key}:${index}`)) {
+          denied.add(`${vehicle.key}:${index}`);
+          counts.denied++;
+          vehicle.denied++;
+        }
+        remaining.push(index);
+        continue;
+      }
+      door ??= body(vehicle);
+      const target = door.length ? nearestOnPolyline(door, rider.spot).point : rider.spot;
+      rider.phase = 'boarding';
+      rider.from = rider.spot;
+      rider.to = target;
+      rider.startS = timeS;
+      rider.endS = endS((distance(rider.spot, target) * PLATFORM_DETOUR) / speed);
+      rider.vehicle = vehicle.key;
+      vehicle.aboard.push(index);
+      vehicle.boarded++;
+      counts.waits.push(timeS - rider.waitSinceS);
+      counts.stops[rider.stop]!.boardings++;
+      if (rider.background) counts.lines[vehicle.line]!.rider[0]!++;
+      else counts.lines[vehicle.line]!.boardings++;
+    }
+    waiting[stop] = remaining;
+  }
+  /** Riders waiting at a bus stop get on the bus that stands there, until `readyS` at least. */
+  function takeOnBus(vehicle: Vehicle, call: number, timeS: number, readyS: number) {
+    const { calls } = runs[vehicle.run]!;
+    const before = vehicle.aboard.length;
+    const { boardS } = boardingOf(vehicle.line);
+    const toCall = (rider: Rider) =>
+      calls.findIndex((c, i) => i > call && busStops[c.stop] === rider.toStop);
+    takeOn(
+      vehicle,
+      vehicle.stop,
+      timeS,
+      (rider) => toCall(rider) !== -1,
+      (walkS) => {
+        vehicle.busyS = Math.max(vehicle.busyS, timeS) + boardS;
+        return Math.max(timeS + walkS, vehicle.busyS);
+      },
+    );
+    const peak = counts.lines[vehicle.line]!;
+    peak.peak = Math.max(peak.peak, vehicle.aboard.length);
+    const departS = Math.max(readyS, vehicle.busyS);
+    for (const index of vehicle.aboard.slice(before)) {
+      const rider = riders[index]!;
+      rider.toCall = toCall(rider);
+      rider.endS = Math.min(rider.endS, departS - params.dtS);
+    }
+  }
+  const busRiders: BusRiders = {
+    open(run, call, timeS, doorsS, readyS) {
+      const key = busKey(run);
+      let vehicle = vehicles.get(key);
+      if (!vehicle) {
+        vehicle = {
+          key,
+          id: runs[run]!.id,
+          line: lineOf.get(table.routes.length + runs[run]!.pattern)!,
+          departure: -1,
+          cycle: 0,
+          ageS: 0,
+          run,
+          stop: -1,
+          busyS: -Infinity,
+          boarded: 0,
+          denied: 0,
+          aboard: [],
+          seated: true,
+        };
+        vehicles.set(key, vehicle);
+      }
+      const { calls } = runs[run]!;
+      vehicle.stop = busStops[calls[call]!.stop]!;
+      vehicle.busyS = doorsS;
+      const { alightS } = boardingOf(vehicle.line);
+      const last = call === calls.length - 1;
+      const staying: number[] = [];
+      const aboard = vehicle.aboard.length;
+      for (const index of vehicle.aboard)
+        if (last || riders[index]!.toCall <= call) {
+          setDown(vehicle, index, vehicle.stop, vehicle.busyS);
+          vehicle.busyS += alightS;
+        } else staying.push(index);
+      vehicle.aboard = staying;
+      const alighted = aboard - staying.length;
+      takeOnBus(vehicle, call, Math.max(timeS, doorsS), readyS);
+      return { alighted, busyS: vehicle.busyS };
+    },
+    close(run) {
+      const vehicle = vehicles.get(busKey(run))!;
+      const { boarded, denied } = vehicle;
+      vehicle.boarded = vehicle.denied = 0;
+      return { boarded, denied };
+    },
+  };
+  /** The buses standing at stops take riders on; those whose run is over have set theirs down. */
+  function stepBuses(timeS: number) {
+    const service = buses!.service();
+    for (const [key, vehicle] of vehicles) {
+      if (vehicle.run === -1) continue;
+      const under = service.under(vehicle.run);
+      if (!under) {
+        for (const index of vehicle.aboard) setDown(vehicle, index, vehicle.stop, timeS);
+        vehicles.delete(key);
+        continue;
+      }
+      const { standing } = under;
+      if (!standing || timeS < standing.doorsS || timeS >= standing.readyS) continue;
+      takeOnBus(vehicle, under.call, timeS, standing.readyS);
+      service.keep(vehicle.run, vehicle.busyS);
+    }
+  }
+  /** A waiting rider whose bus will not come goes where they are sent; true if they leave. */
+  function failed(rider: Rider, timeS: number) {
+    const run = runOf.get(rider.input?.run ?? '');
+    if (run === undefined || rider.asked) return false;
+    const service = buses!.service();
+    const call = runs[run]!.calls.findIndex(({ stop }) => busStops[stop] === rider.stop);
+    if (!service.fails(run, call, timeS)) return false;
+    rider.asked = true;
+    const next = rider.input!.onFail?.(timeS, service.gone(run, call)) ?? 'wait';
+    if (next === 'leave') return true;
+    if (next !== 'wait') Object.assign(rider, next);
+    return false;
+  }
+
   return {
+    network,
+    busRiders,
+    /** Whether a bus will make a call, for the router; absent without buses. */
+    serves: buses
+      ? (run: number, call: number, timeS: number) => {
+          const service = buses.service();
+          return !service.over(run) && !service.fails(run, call, timeS);
+        }
+      : undefined,
+    /** TASK-455: after a live edit: the stops where they are now. */
+    patch(next: CompiledCity): TransitNetwork | null {
+      city = next;
+      const { walkSpeedMps, walkStepsFactor } = params;
+      if (!buses) return transitNetwork(next, walkSpeedMps, walkStepsFactor);
+      network = transitNetwork(next, walkSpeedMps, walkStepsFactor, buses.plan, network)!;
+      stops = network.stops;
+      waiting.forEach((queue, stop) => {
+        const moved = queue.filter((index) => {
+          const rider = riders[index]!;
+          const spot = spotOn(stop, rider.personId);
+          if (rider.phase !== 'waiting' || distance(spot, rider.spot) < 0.01) return false;
+          rider.from = rider.spot;
+          rider.spot = spot;
+          walkOnto(index, lastS);
+          return true;
+        });
+        if (moved.length) waiting[stop] = queue.filter((index) => !moved.includes(index));
+      });
+      return network;
+    },
     get choiceRiders() {
       return choiceRiders;
     },
@@ -261,14 +553,17 @@ export function createTransit(
         endS: input.timeS,
         waitSinceS: input.timeS,
         vehicle: null,
+        toCall: -1,
+        asked: false,
         input,
+        onOff: null,
       });
       walkOnto(index, input.timeS);
     },
     /** A TASK-128 rider arrives on the S-Bahn run that stops at `platform` at `arrivalS`, gets off
      * at `door` and walks off the platform to `exit` (where their walk starts; without a walk
      * route, the entrance nearest the platform's middle), reaching it at `walkS`, their walk's
-     * departure. */
+     * departure. TASK-455: `onOff` when they have, or had before the run was loaded. */
     expect(
       personId: string,
       platform: string,
@@ -276,11 +571,13 @@ export function createTransit(
       walkS: number,
       door: Vec2,
       exit: () => Vec2 | null,
+      onOff: ((timeS: number) => void) | null = null,
     ) {
       const key = `${platform}@${Math.round(arrivalS)}`;
+      const rider = { personId, arrivalS, walkS, door, exit, onOff };
       const list = expected.get(key);
-      if (list) list.push({ personId, walkS, door, exit });
-      else expected.set(key, [{ personId, walkS, door, exit }]);
+      if (list) list.push(rider);
+      else expected.set(key, [rider]);
     },
     /** A TASK-128 rider back at the station walks onto a platform and leaves on the next S-Bahn
      * with room there. */
@@ -303,13 +600,18 @@ export function createTransit(
         endS: timeS,
         waitSinceS: timeS,
         vehicle: null,
+        toCall: -1,
+        asked: false,
         input: null,
+        onOff: null,
       });
       walkOnto(index, timeS);
     },
     step(timeS: number) {
+      lastS = timeS;
       active.push(...arrived);
       arrived.length = 0;
+      if (buses) stepBuses(timeS);
       const seen = new Set<string>();
       for (const service of services(timeS)) {
         const departure = table.departures[service.departure]!;
@@ -323,11 +625,16 @@ export function createTransit(
         if (!vehicle) {
           vehicle = {
             key,
-            id: `${table.routes[departure.route]!.id}/${departure.requestedS}/${service.cycle}`,
+            id: trainRunId(table, service),
             line: l,
             departure: service.departure,
             cycle: service.cycle,
             ageS: service.ageS,
+            run: -1,
+            stop: -1,
+            busyS: -Infinity,
+            boarded: 0,
+            denied: 0,
             aboard: [],
             seated: false,
           };
@@ -340,8 +647,10 @@ export function createTransit(
           for (const visit of line.visits) {
             if (visit.arrivalS <= service.ageS) continue;
             const stop = stops[visit.stop]!;
-            const arriving = expected.get(`${stop.id}@${Math.round(startS + visit.arrivalS)}`);
-            for (const { personId, walkS, door, exit: walkStart } of arriving ?? []) {
+            const stopKey = `${stop.id}@${Math.round(startS + visit.arrivalS)}`;
+            const arriving = expected.get(stopKey);
+            if (stateful) expected.delete(stopKey);
+            for (const { personId, walkS, door, exit: walkStart, onOff } of arriving ?? []) {
               const exit =
                 walkStart() ??
                 stop.access.reduce((a, b) =>
@@ -369,60 +678,45 @@ export function createTransit(
                 endS: walkS,
                 waitSinceS: timeS,
                 vehicle: key,
+                toCall: -1,
+                asked: false,
                 input: null,
+                onOff,
               });
               vehicle.aboard.push(index);
             }
           }
         }
+        if (line.kind === 'bus') continue;
         const dwellS = serviceDwellS(line.kind);
+        const { boardS, alightS } = boardingOf(l);
         for (const visit of line.visits) {
           if (lastAge < visit.arrivalS && visit.arrivalS <= service.ageS) {
             const staying: number[] = [];
             for (const index of vehicle.aboard)
               if (riders[index]!.toStop === visit.stop) alight(vehicle, index, timeS);
               else staying.push(index);
+            vehicle.busyS = timeS + (vehicle.aboard.length - staying.length) * alightS;
             vehicle.aboard = staying;
           }
-          if (service.ageS < visit.arrivalS || service.ageS >= visit.arrivalS + dwellS) continue;
-          const queue = waiting[visit.stop]!;
-          if (!queue.length) continue;
-          const capacity = capacityOf(l);
-          const remaining: number[] = [];
-          let door: Vec2[] | null = null;
-          for (const index of queue) {
-            const rider = riders[index]!;
-            if (rider.phase !== 'waiting' || !rider.routes.includes(line.route)) {
-              remaining.push(index);
-              continue;
-            }
-            if (vehicle.aboard.length >= capacity) {
-              if (!denied.has(`${key}:${index}`)) {
-                denied.add(`${key}:${index}`);
-                counts.denied++;
-              }
-              remaining.push(index);
-              continue;
-            }
-            door ??= body(vehicle);
-            const target = door.length ? nearestOnPolyline(door, rider.spot).point : rider.spot;
-            const departS = timeS + (visit.arrivalS + dwellS - service.ageS);
-            rider.phase = 'boarding';
-            rider.from = rider.spot;
-            rider.to = target;
-            rider.startS = timeS;
-            rider.endS = Math.min(
-              departS - params.dtS,
-              timeS + (distance(rider.spot, target) * PLATFORM_DETOUR) / speed,
-            );
-            rider.vehicle = key;
-            vehicle.aboard.push(index);
-            counts.waits.push(timeS - rider.waitSinceS);
-            counts.stops[rider.stop]!.boardings++;
-            if (rider.background) counts.lines[l]!.rider[0]!++;
-            else counts.lines[l]!.boardings++;
-          }
-          waiting[visit.stop] = remaining;
+          if (service.call) {
+            if (service.ageS !== visit.arrivalS || Number.isNaN(service.call.departS)) continue;
+          } else if (service.ageS < visit.arrivalS || service.ageS >= visit.arrivalS + dwellS)
+            continue;
+          const departS = service.call?.departS ?? timeS + (visit.arrivalS + dwellS - service.ageS);
+          takeOn(
+            vehicle,
+            visit.stop,
+            timeS,
+            () => true,
+            (walkS) => {
+              if (!service.call) return Math.min(departS - params.dtS, timeS + walkS);
+              vehicle.busyS = Math.max(vehicle.busyS, timeS) + boardS;
+              const goesS = Math.max(departS, vehicle.busyS);
+              return Math.min(goesS - params.dtS, Math.max(timeS + walkS, vehicle.busyS));
+            },
+          );
+          if (service.call && vehicle.busyS > departS) service.call.hold(vehicle.busyS);
         }
         const peak = counts.lines[l]!;
         peak.peak = Math.max(peak.peak, vehicle.aboard.length);
@@ -431,27 +725,40 @@ export function createTransit(
       // last stop the run called at (a run never ends before its last stop, but a live edit may
       // rebuild the controller's clocks).
       for (const [key, vehicle] of vehicles) {
-        if (seen.has(key)) continue;
+        if (seen.has(key) || vehicle.run !== -1) continue;
         for (const index of vehicle.aboard) {
           const rider = riders[index]!;
-          if (rider.background) rider.phase = 'done';
-          else {
+          if (rider.background) {
+            rider.phase = 'done';
+            rider.onOff?.(timeS);
+          } else {
             rider.toStop = lines[vehicle.line]!.visits.at(-1)!.stop;
             alight(vehicle, index, timeS);
           }
         }
         vehicles.delete(key);
       }
+      // Their trains had come when the run was loaded.
+      if (stateful && !stepped)
+        for (const [key, list] of expected)
+          if (list[0]!.arrivalS < timeS) {
+            for (const { onOff } of list) onOff?.(timeS);
+            expected.delete(key);
+          }
+      stepped = true;
       // Riders on platforms: arrive at their spot, finish boarding or walking off, or give up.
       let kept = 0;
       for (const index of active) {
         const rider = riders[index]!;
         if (rider.phase === 'waiting') {
-          if (!rider.background && timeS - rider.waitSinceS >= MAX_WAIT_S) {
+          if ((stateful || !rider.background) && timeS - rider.waitSinceS >= MAX_WAIT_S) {
             rider.phase = 'done';
             waiting[rider.stop] = waiting[rider.stop]!.filter((i) => i !== index);
             counts.gaveUp++;
-            rider.input!.onGiveUp(timeS);
+            rider.input?.onGiveUp(timeS);
+          } else if (buses && failed(rider, timeS)) {
+            rider.phase = 'done';
+            waiting[rider.stop] = waiting[rider.stop]!.filter((i) => i !== index);
           }
         } else if (timeS >= rider.endS) {
           if (rider.phase === 'platform') {
@@ -460,10 +767,16 @@ export function createTransit(
             waiting[rider.stop]!.push(index);
           } else if (rider.phase === 'boarding') {
             rider.phase = 'aboard';
-            rider.input?.onBoard(timeS, vehicles.get(rider.vehicle!)?.id ?? rider.vehicle!);
+            const vehicle = vehicles.get(rider.vehicle!);
+            rider.input?.onBoard(
+              timeS,
+              vehicle?.id ?? rider.vehicle!,
+              vehicle ? lines[vehicle.line]!.name : '',
+            );
           } else if (rider.phase === 'alighting') {
             rider.phase = 'done';
-            rider.input?.onAlight(timeS);
+            rider.input?.onAlight(timeS, rider.toStop);
+            rider.onOff?.(timeS);
           }
         }
         if (rider.phase !== 'done' && rider.phase !== 'aboard') active[kept++] = index;
@@ -552,6 +865,7 @@ export function createTransit(
         },
         deniedBoardings: counts.denied,
         gaveUp: counts.gaveUp,
+        ...(buses && { setDown: counts.setDown }),
         waiting: [...active, ...arrived].filter((i) => riders[i]!.phase !== 'alighting').length,
         aboard: [...vehicles.values()].reduce((n, v) => n + v.aboard.length, 0),
       };
