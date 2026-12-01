@@ -58,6 +58,8 @@ import {
 
 import { defaultSlice, orderBranches } from '../network/continuity';
 import {
+  forkLanes,
+  mouthLanes,
   paintedCity,
   paintedLaneEdges as laneEdges,
   transitionLanes,
@@ -233,7 +235,8 @@ const keepClearGlyphM = (zone: KeepClearZone) => Math.min(2.4, (zone.toM - zone.
 
 /** TASK-169: the keep-clear markings of a lane's boxes (`keepClearBoxes`), one per lane and box:
  * the German theme's hatched box (a border with diagonal stripes), the US and UK themes' KEEP
- * CLEAR text, read in travel order, KEEP first. */
+ * CLEAR text, read in travel order, KEEP first. TASK-436: they follow the lane's bends (Munich
+ * r:589). */
 export function keepClearMarkings(
   city: CompiledCity,
   road: CRoad,
@@ -245,13 +248,48 @@ export function keepClearMarkings(
     const lane = city.lanes[index]!;
     for (const zone of keepClearBoxes(city, lane, markingTheme, source)) {
       const half = lane.widthM / 2 - 0.15;
+      const heading = (s: number) => headingAtDistance(lane.polyline, lane.cumulative, s);
+      // Where the lane bends inside the zone, in lane coordinates' `x`.
+      const bends = Array.from(lane.cumulative.subarray(1, -1))
+        .filter(
+          (s) =>
+            s > zone.fromM &&
+            s < zone.toM &&
+            Math.abs(turnBetween(heading(s - 1e-3), heading(s + 1e-3))) > 1e-3,
+        )
+        .map((s) => s - zone.fromM);
+      // The mitred normal of the lane's line at a station between its bends (`bends`), to the
+      // right of travel: the line's own at the zone's ends, so offsets stay parallel to the lane.
+      const knots = [0, ...bends, zone.toM - zone.fromM].map((x, k, all) => {
+        const h0 = heading(zone.fromM + x + (k ? -1e-3 : 1e-3)),
+          h1 = heading(zone.fromM + x + (k < all.length - 1 ? 1e-3 : -1e-3));
+        const half = turnBetween(h0, h1) / 2;
+        const scale = 1 / Math.max(0.5, Math.cos(half));
+        return { x, n: { x: -Math.sin(h0 + half) * scale, y: Math.cos(h0 + half) * scale } };
+      });
       // Lane coordinates: `x` along the lane from the zone's start, `y` to the driver's right.
       const world = ({ x, y }: Vec2) => {
         const at = Math.max(0, Math.min(lane.lengthM, zone.fromM + x));
-        const p = pointAtDistance(lane.polyline, lane.cumulative, at),
-          h = headingAtDistance(lane.polyline, lane.cumulative, at);
-        return { x: p.x - Math.sin(h) * y, y: p.y + Math.cos(h) * y };
+        const p = pointAtDistance(lane.polyline, lane.cumulative, at);
+        let k = 1;
+        while (k < knots.length - 1 && knots[k]!.x < x) k++;
+        const [a, b] = [knots[k - 1]!, knots[k]!];
+        const t = (x - a.x) / (b.x - a.x);
+        return {
+          x: p.x + (a.n.x + (b.n.x - a.n.x) * t) * y,
+          y: p.y + (a.n.y + (b.n.y - a.n.y) * t) * y,
+        };
       };
+      const bent = (local: Vec2[]) =>
+        local.flatMap((p, k) => {
+          const q = local[(k + 1) % local.length]!;
+          const between = bends.filter((x) => (x - p.x) * (x - q.x) < 0);
+          if (q.x < p.x) between.reverse();
+          return [
+            p,
+            ...between.map((x) => ({ x, y: p.y + ((q.y - p.y) * (x - p.x)) / (q.x - p.x) })),
+          ];
+        });
       const length = zone.toM - zone.fromM;
       const rect = (x0: number, y0: number, x1: number, y1: number): Vec2[] => [
         { x: x0, y: y0 },
@@ -259,7 +297,7 @@ export function keepClearMarkings(
         { x: x1, y: y1 },
         { x: x0, y: y1 },
       ];
-      const push = (local: Vec2[]) => shapes.push(fillShape('hatch', local.map(world), 0.9));
+      const push = (local: Vec2[]) => shapes.push(fillShape('hatch', bent(local).map(world), 0.9));
       if (markingTheme.id === 'de') {
         const line = 0.12;
         push(rect(0, -half, length, -half + line));
@@ -397,7 +435,7 @@ function buildRoadMarkings(
   source: MarkingSource | undefined,
   markingTheme: MarkingTheme,
 ) {
-  city = transitionLanes(city);
+  city = mouthLanes(transitionLanes(city), city, road);
   road = city.roads[road.idx]!;
   const belowShapes: MarkingShape[] = [],
     aboveShapes: MarkingShape[] = [],
@@ -582,7 +620,9 @@ function buildRoadMarkings(
             sections = keepInside(edge, kerb, true);
           }
           for (const section of sections)
-            for (const clipped of clipOutside(section, centreClips, 0))
+            for (const clipped of clipOutside(section, centreClips, 0).flatMap((piece) =>
+              clearOfArms(city, road, piece, side, insetM),
+            ))
               for (const points of yellow === 'double'
                 ? besideNoStrip(city, road, side, clipped)
                 : [clipped])
@@ -1077,6 +1117,26 @@ function nodeClips(city: CompiledCity, road: CRoad, node: number, withOutline: b
     rings.push(mouthPiece(other, atEnd));
   }
   return rings;
+}
+
+/** TASK-436: an edge line (on the `side` of travel, -1 left) outside the lanes of the road's other
+ * fork arms (`forkLanes`): its pieces of 0.5 m or more, without one along which the other arm's
+ * lanes adjoin (between the node and where the arms start to overlap). */
+function clearOfArms(city: CompiledCity, road: CRoad, line: Vec2[], side: number, insetM: number) {
+  const arms = forkLanes(city, road, insetM);
+  if (!arms.length) return [line];
+  const lengthM = (points: Vec2[]) => cumulativeLengths(points).at(-1)!;
+  const pieces = clipOutside(line, arms, 0);
+  if (pieces.reduce((sum, piece) => sum + lengthM(piece), 0) > lengthM(line) - 1e-6) return [line];
+  const blocks = forkLanes(city, road, 0);
+  const adjoining = (piece: Vec2[]) =>
+    parallelOffset(piece, side * (insetM + 0.15)).every((p, i, all) => {
+      const q = all[i - 1] ?? p;
+      return [p, { x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 }].every((at) =>
+        blocks.some((ring) => pointInPolygon(at, ring, 0)),
+      );
+    });
+  return pieces.filter((piece) => lengthM(piece) >= 0.5 && !adjoining(piece));
 }
 
 /** `line` cut where it crosses the closed `ring`, into the pieces inside and outside it. */

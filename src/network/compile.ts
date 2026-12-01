@@ -1,5 +1,6 @@
 import { compileRail } from './rail';
 import { compileAirside } from './airside';
+import { compileTransit } from './transit';
 import { cumulativeLengths, headingAtDistance } from '../geo/polyline';
 import type { Vec2 } from '../geo/vec2';
 import type { City, Place, RoadClass, SignalProgram } from '../schema';
@@ -8,7 +9,14 @@ import { populateConflicts } from './conflicts';
 import { validateCity, warnAboutConnectivity, warnAboutProvenance } from './diagnostics';
 import { continuationLayout, convergingFlows, convergingShifts } from './continuity';
 import { continuingRoad, corridorReferences, corridorSurfaces, EASED_NOTE_M } from './corridor';
-import { INNER_LANE_M, layoutRoad, MIN_LANE_M, trimScale, type ContinuationEnd } from './lanes';
+import {
+  INNER_LANE_M,
+  layoutRoad,
+  MIN_LANE_M,
+  narrowingEnd,
+  trimScale,
+  type ContinuationEnd,
+} from './lanes';
 import {
   farThrough,
   junctionCuts,
@@ -393,8 +401,17 @@ export function compile(city: City, deferWalk?: (finish: () => void) => void): C
   }
   for (const road of roads) {
     const ends = continuity.ends[road.idx]!;
-    const moving = (end: ContinuationEnd | undefined, node: number) =>
-      end && (!plain[node] || end.holdM + end.taperM === 0) ? end : undefined;
+    // TASK-440: at a plain node a wider road's edges taper to the narrower road it meets.
+    const moving = (end: ContinuationEnd | undefined, node: number) => {
+      if (!end || !plain[node]) return end;
+      const at = incident[node]!;
+      const next = at.find((r) => r !== road);
+      const narrowing =
+        at.length === 2 && next && nodes[node]!.setbacks.every((m) => m === 0)
+          ? narrowingEnd(sourceRoads[road.idx]!, sourceRoads[next.idx]!, end.heading)
+          : undefined;
+      return narrowing ?? (end.holdM + end.taperM === 0 ? end : undefined);
+    };
     // TASK-348: an inner road whose cut moved (`trimmedCuts`) is laid out again at that end.
     const kept = {
       start: !ends.start && Math.abs(trims[road.idx]!.start - laid[road.idx]!.start) < 1e-9,
@@ -461,6 +478,7 @@ export function compile(city: City, deferWalk?: (finish: () => void) => void): C
       original.lengthM = lane.lengthM;
       original.taperStartM = lane.taperStartM;
       original.taperEndM = lane.taperEndM;
+      if (lane.narrow) original.narrow = lane.narrow;
     }
   }
   // TASK-214: where a side-by-side block runs on through a plain node, both roads place their lane
@@ -705,6 +723,10 @@ export function compile(city: City, deferWalk?: (finish: () => void) => void): C
   warnAboutConnectivity(compiled, diagnostics);
   if (city.rail) compiled.rail = compileRail(city, compiled);
   if (city.airport) compiled.airside = compileAirside(city.airport, city, compiled);
+  if (city.transit) {
+    const transit = compileTransit(city, city.transit, compiled, diagnostics);
+    if (transit) compiled.transit = transit;
+  }
   if (deferWalk)
     // Filled in place: views made of the compiled city before (paintedCity) share the graph.
     deferWalk(() => {

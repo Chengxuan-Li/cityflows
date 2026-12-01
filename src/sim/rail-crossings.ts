@@ -178,6 +178,8 @@ export function createRailCrossings(
    * position and (TASK-222) the movement whose red stop line in the clear zone holds it, or -1. */
   const holdRecords = new Float64Array(vehicles.count * 2);
   for (let id = 0; id < vehicles.count; id++) holdRecords[id * 2 + 1] = -1;
+  /** TASK-442: the vehicles a red stop line in a clear zone held in this step's passes. */
+  const redNamed: number[] = [];
   const services: Service[] = [];
   const nextCycle = new Int32Array(table.departures.length);
   const warningMax = Math.max(0, ...events.flatMap((e) => e.map((v) => v.warningS)));
@@ -999,6 +1001,7 @@ export function createRailCrossings(
     },
     step(timeS: number) {
       snapshotTimeS = timeS + params.dtS;
+      redNamed.length = 0;
       if (!enabled) return;
       spawn(timeS);
       roadOccupancy();
@@ -1152,6 +1155,7 @@ export function createRailCrossings(
       }
       holds[id] = Number(protectedStop);
       holdRecords[h] = best;
+      if (holdRecords[h + 1] !== -1) redNamed.push(id);
       return best;
     },
     /** TASK-222: the movement whose red stop line, inside the clear zone beyond the tracks, held
@@ -1160,6 +1164,15 @@ export function createRailCrossings(
       stopM === undefined || Math.abs(holdRecords[id * 2]! - stopM) < 0.5
         ? holdRecords[id * 2 + 1]!
         : -1,
+    /** TASK-442: the vehicles standing at their hold for a red stop line beyond the tracks, which
+     * `holdRed` names. The other named ones still drive towards it, or stand for something else. */
+    redHolds: () =>
+      redNamed.filter(
+        (id) =>
+          vehicles.state[id] === DRIVING &&
+          vehicles.speed[id]! < 0.1 &&
+          Math.abs(vehicles.position[id]! - holdRecords[id * 2]!) < 0.5,
+      ),
     binding(id: number, binding: boolean) {
       if (!binding) holds[id] = 0;
     },

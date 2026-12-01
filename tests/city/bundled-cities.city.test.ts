@@ -102,7 +102,7 @@ describe.for([
   'boston-logan',
 ])('%s at the showcase demand', (id) => {
   (id in heldOutOfPanel ? test.fails : test)(
-    'drains: no gridlock, no stalled head, no unroutable trip, no visit adds 900 s',
+    'drains: at most 3 gridlocked, no stalled head, no unroutable trip, no visit adds 1,800 s',
     async () => {
       const project = await openBundled(id);
       const { city } = project;
@@ -152,13 +152,16 @@ describe.for([
       });
       // The archive's population is the one the morning generated from the same demand.
       expect(project.population).toHaveLength(morning.persons);
-      expect(morning.failedByReason.gridlocked).toBe(0);
+      // At most 3 gridlocked trips and 1,800 s a visit (owner, 2026-11-30).
+      expect(morning.failedByReason.gridlocked).toBeLessThanOrEqual(3);
       expect(morning.stalledHeads).toBe(0);
       expect(morning.failedByReason.no_route).toBe(0);
-      // Every failure is a counted parking failure, under 2% of local arrivals.
-      expect(morning.failed).toBe(morning.failedByReason.no_parking);
+      // Every other failure is a counted parking failure, under 2% of local arrivals.
+      expect(morning.failed - morning.failedByReason.gridlocked).toBe(
+        morning.failedByReason.no_parking,
+      );
       expect(morning.failedByReason.no_parking).toBeLessThan(0.02 * morning.localArrivals);
-      expect(worstVisit.addedS, worstVisit.road).toBeLessThan(900);
+      expect(worstVisit.addedS, worstVisit.road).toBeLessThan(1800);
     },
     // Zurich's morning takes about 22 min on a CI runner (Full 45833844542), the others under 15.
     limit(id === 'zurich-airport' ? 1_800_000 : 900_000),

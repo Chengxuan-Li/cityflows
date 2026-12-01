@@ -1080,7 +1080,8 @@ export interface JoinGap {
 function laneEndEdges(lane: CLane, atEnd: boolean): [Vec2, Vec2] {
   const s = atEnd ? lane.lengthM : 0;
   const { p, n } = frame(lane.polyline, lane.cumulative, s);
-  const half = lane.widthM / 2;
+  const narrow = atEnd ? lane.narrow?.end : lane.narrow?.start;
+  const half = lane.widthM / 2 - (narrow?.byM ?? 0);
   return [
     { x: p.x - n.x * half, y: p.y - n.y * half },
     { x: p.x + n.x * half, y: p.y + n.y * half },

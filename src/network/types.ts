@@ -20,6 +20,12 @@ import type {
   ParkingFacility,
   ParkingLayout,
   JunctionGroupId,
+  Disruption,
+  LineTurn,
+  Service,
+  TransitMode,
+  TransitStopSpec,
+  VehicleType,
 } from '../schema';
 
 export type CompileResult =
@@ -37,6 +43,8 @@ export interface CompiledCity {
   rail?: RailGraph;
   /** TASK-298: the compiled airside, where the city has an airport section. */
   airside?: AirsideGraph;
+  /** TASK-450: the compiled operations plan; absent without one, or with an empty one. */
+  transit?: CTransit;
   walk: WalkGraph;
   version: number;
   drivingSide: DrivingSide;
@@ -225,6 +233,9 @@ export interface CLane {
   widthM: number;
   taperStartM: number;
   taperEndM: number;
+  /** TASK-440: how much narrower each side of a one-lane road is drawn at an end where the next
+   * road is narrower (`narrowingEnd`), eased off over `overM`. */
+  narrow?: { start?: { byM: number; overM: number }; end?: { byM: number; overM: number } };
   allowed: VehicleClass[];
   speedLimitMps: number;
   left: number; // adjacent lane idx or -1
@@ -296,4 +307,88 @@ export interface CPlace {
   connectorsOut: number[];
   capacity: number | null;
   events: PlaceEvent[];
+}
+
+/** TASK-450: why a line of the operations plan is off; also the warning's code (section 5.5). */
+export type TransitProblem =
+  | 'transit_no_bus_lane'
+  | 'transit_stop_off_lane'
+  | 'transit_stop_inner_road'
+  | 'transit_path_broken'
+  | 'transit_few_stops'
+  | 'transit_dwell_negative'
+  | 'transit_window_outside_day'
+  | 'transit_depot_unreachable'
+  | 'transit_missing_ref';
+
+/** The compiled operations plan: plain data, every list in id order. Nothing drives on it yet. */
+export interface CTransit {
+  stops: CTransitStop[];
+  lines: CTransitLine[];
+  /** The patterns of the lines that are on. */
+  patterns: CPattern[];
+  vehicleTypes: (VehicleType & { idx: number })[];
+  depots: CDepot[];
+  disruptions: Disruption[]; // those that name something of the city
+  linesOff: number;
+  index: {
+    stop: Map<string, number>;
+    line: Map<string, number>;
+    pattern: Map<string, number>;
+    vehicleType: Map<string, number>;
+    depot: Map<string, number>;
+  };
+}
+export interface CTransitStop {
+  idx: number;
+  id: string;
+  name: string;
+  kind: TransitStopSpec['at']['kind'];
+  /** A road stop's lane, where a bus's front stands on it, the lane's edge at the kerb, and the
+   * heading of travel; -1 and absent on any other stop, or where the plan's point is no good. */
+  lane: number;
+  positionM: number;
+  pos?: Vec2;
+  kerb?: Vec2;
+  heading?: number;
+  ref?: string; // a rail stop's tram stop or platform
+  capacity: number; // vehicles dwelling in the lane
+  bay: TransitStopSpec['bay']['kind'];
+  bayCapacity: number; // vehicles in a lay-by; 0 without one
+  places: number[];
+}
+export interface CTransitLine {
+  idx: number;
+  id: string;
+  name: string;
+  mode: TransitMode;
+  vehicleType: number; // -1 if missing
+  depot: number; // -1 without one
+  patterns: number[]; // empty when off
+  off: TransitProblem[]; // empty when the line is on
+}
+/** A bus's way between two stops, in free flow, its first and last road those of the stops. */
+export interface CLeg {
+  roads: number[];
+  lengthM: number;
+  driveS: number;
+}
+export interface CPattern {
+  idx: number;
+  id: string;
+  line: number;
+  stops: { stop: number; minDwellS: number; timingPoint: boolean }[];
+  legs: CLeg[]; // a bus line's, between its stops; empty on rail, whose mover knows its tracks
+  service: Service;
+  /** To the first stop of the line's next pattern: no leg at the same stop or on rail, one around,
+   * two over gateways (off the map and back on). */
+  turn?: { kind: LineTurn['kind']; out?: number; in?: number; legs: CLeg[] };
+  layoverS?: number;
+}
+export interface CDepot {
+  idx: number;
+  id: string;
+  capacity: number | null;
+  out: { lane: number; positionM: number }[]; // where vehicles leave it
+  in: { lane: number; positionM: number }[]; // and come back
 }

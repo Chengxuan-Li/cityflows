@@ -32,6 +32,8 @@ import { limit } from '../timeouts';
 // TASK-399: Zurich's graph loses a duplicate helipad; startup state and board are unchanged.
 // TASK-432 re-pins London City's and Heathrow's graphs and startup states (one and two car parks
 // the import had dropped are back). Airside and boards are unchanged.
+// TASK-443: A/B on by default re-pins Boston's and Heathrow's first minute (graphs, loaded states and
+// boards unchanged).
 const pins = [
   {
     id: 'london-city-airport',
@@ -48,13 +50,13 @@ const pins = [
   {
     id: 'boston-logan',
     compiled: 'a6eabae613b24be8864c582d73fe11031ea594d633952a167a1049dbef556b81',
-    state: [3995881477, 843991848],
+    state: [3995881477, 61322792],
     board: 'fd7da6fa26993fa5da7501a6aab4159f8acf350f63799f2d24aeeb1644d461fb',
   },
   {
     id: 'heathrow',
     compiled: 'ffa83b7ebbeb9709c4fa84e545ecb463564beeb42bc9f62a2a86cea854153d5f',
-    state: [3490576234, 3204498699],
+    state: [3490576234, 861056305],
     board: '435dc959537475c17c6bf90a6934b8882ab64c0773940341c03a49d4c60e3e98',
   },
 ];

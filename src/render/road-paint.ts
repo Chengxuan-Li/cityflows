@@ -1,7 +1,11 @@
-import { cumulativeLengths } from '../geo/polyline';
+import { EndType, inflatePathsD, JoinType } from 'clipper2-ts';
+import { boxesMeet, boxOf, cumulativeLengths } from '../geo/polyline';
+import type { Vec2 } from '../geo/vec2';
 import type { CLane, CompiledCity, CRoad } from '../network';
 import { corridorSurfaces } from '../network/corridor';
+import { nodeRoads } from '../network/crossings';
 import { laneEdges } from '../network/lanes';
+import { lotMouths, mouthLane, mouthNode, mouthRoad, shareMouths } from './lot-mouths';
 
 /** A road beside a mapped transition (TASK-264): the transition road, and the distance from their
  * node to where it has opened 90% of the width the gain adds (or the drop takes away). */
@@ -128,8 +132,83 @@ export function transitionLanes(city: CompiledCity): CompiledCity {
   return view;
 }
 
+const mouthViews = new WeakMap<CompiledCity, CompiledCity>();
+
+/** TASK-432: the view an aisle drawn up to a kerb paints its lines in: its lanes end there too.
+ * `painted` is the `paintedCity` the view `city` was made of; other roads keep `city`. */
+export function mouthLanes(city: CompiledCity, painted: CompiledCity, road: CRoad): CompiledCity {
+  const mouths = lotMouths(painted);
+  if (!mouths.cuts.has(road.idx)) return city;
+  let view = mouthViews.get(city);
+  if (!view) {
+    const lanes = city.lanes.map((lane) => mouthLane(lane, mouths));
+    mouthViews.set(city, (view = { ...city, lanes }));
+  }
+  return view;
+}
+
 export const paintedLaneEdges = (lane: CLane, roadLanes: CLane[]) =>
   laneEdges(lane, roadLanes, true);
+
+/** The two arms of a fork (or merge) at a node both leave (or both enter), on one level and of
+ * different streets and corridors. */
+export const forkArms = (a: CRoad, b: CRoad): boolean =>
+  a !== b &&
+  (a.from === b.from || a.to === b.to) &&
+  a.grade === b.grade &&
+  (a.streetGroupId === null || a.streetGroupId !== b.streetGroupId) &&
+  (a.corridorId === null || a.corridorId !== b.corridorId);
+
+const armRings = new WeakMap<CompiledCity, Map<string, Vec2[][]>>();
+
+/**
+ * TASK-436: where the other arms of `road`'s forks and merges (`forkArms`) have their lanes, as
+ * closed rings `insetM` inside the lane blocks, which run on 1 m toward the shared node. An edge
+ * line painted `insetM` inside its lane bounds its road's own traffic outside these rings only:
+ * inside one, the other arm's cars drive on both sides of it (Philadelphia `n:10`). Where the two
+ * blocks' outline is the road's own edge, its line is not inside.
+ */
+export function forkLanes(city: CompiledCity, road: CRoad, insetM: number): Vec2[][] {
+  let rings = armRings.get(city);
+  if (!rings) armRings.set(city, (rings = new Map()));
+  const box = boxOf(road.surface);
+  return [false, true].flatMap((atEnd) =>
+    nodeRoads(city, city.nodes[atEnd ? road.to : road.from]!)
+      .filter(
+        (other) =>
+          forkArms(road, other) &&
+          (atEnd ? road.to === other.to : road.from === other.from) &&
+          boxesMeet(box, boxOf(other.surface)),
+      )
+      .flatMap((other) => {
+        const key = `${other.idx} ${atEnd} ${insetM}`;
+        let ring = rings.get(key);
+        if (!ring) rings.set(key, (ring = laneBlock(city, other, atEnd, insetM)));
+        return ring;
+      }),
+  );
+}
+
+function laneBlock(city: CompiledCity, road: CRoad, atEnd: boolean, insetM: number): Vec2[][] {
+  const lanes = road.lanes.map((i) => city.lanes[i]!);
+  const left = paintedLaneEdges(lanes[0]!, lanes).left,
+    right = paintedLaneEdges(lanes.at(-1)!, lanes).right;
+  const onward = ([p, q]: Vec2[]) => {
+    const l = Math.hypot(p!.x - q!.x, p!.y - q!.y) || 1;
+    return { x: p!.x + (p!.x - q!.x) / l, y: p!.y + (p!.y - q!.y) / l };
+  };
+  for (const edge of [left, right])
+    if (atEnd) edge.push(onward([edge.at(-1)!, edge.at(-2)!]));
+    else edge.unshift(onward(edge));
+  return inflatePathsD(
+    [[...left, ...right.reverse()]],
+    -insetM,
+    JoinType.Miter,
+    EndType.Polygon,
+    2,
+    3,
+  ).map((ring) => [...ring, ring[0]!]);
+}
 
 const cities = new WeakMap<CompiledCity, CompiledCity>();
 
@@ -146,7 +225,8 @@ export function paintedCity(city: CompiledCity): CompiledCity {
       transitionAt(city, road, false) !== null ||
       transitionAt(city, road, true) !== null,
   );
-  if (!additions.length) {
+  const mouths = lotMouths(city);
+  if (!additions.length && !mouths.outlines.size) {
     cities.set(city, city);
     return city;
   }
@@ -154,7 +234,8 @@ export function paintedCity(city: CompiledCity): CompiledCity {
   const full = transitionLanes(city);
   const corridor = (road: CompiledCity['roads'][number]) => road.corridorId ?? `#${road.idx}`;
   const corridors = new Set(additions.map(corridor));
-  const roads = city.roads.map((road) => {
+  const roads = city.roads.map((source) => {
+    const road = mouthRoad(source, mouths);
     if (!corridors.has(corridor(road))) return road;
     if (!changed.has(road.idx)) return { ...road };
     const lanes = road.lanes.map((i) => full.lanes[i]!);
@@ -163,7 +244,11 @@ export function paintedCity(city: CompiledCity): CompiledCity {
     return { ...road, surface: [...first.left, ...last.right.reverse()] };
   });
   corridorSurfaces(roads.filter((road) => corridors.has(corridor(road))));
-  const painted = { ...city, roads };
+  const nodes = mouths.outlines.size
+    ? city.nodes.map((node) => mouthNode(node, mouths))
+    : city.nodes;
+  const painted = { ...city, roads, nodes };
+  shareMouths(city, painted);
   cities.set(city, painted);
   cities.set(painted, painted);
   return painted;

@@ -1,5 +1,6 @@
 import type { City } from './city';
 import { citySchema, legacyCitySchema } from './city.schema';
+import { withoutEmptyPlan } from './transit';
 
 export function migrateCity(json: unknown): City {
   const version =
@@ -9,9 +10,9 @@ export function migrateCity(json: unknown): City {
   switch (version) {
     case 1:
     case 2:
-      return legacyCitySchema.parse(json);
+      return withoutEmptyPlan(legacyCitySchema.parse(json));
     case 3:
-      return citySchema.parse(json);
+      return withoutEmptyPlan(citySchema.parse(json));
     default:
       throw new Error(`Unsupported city schema version: ${String(version)}`);
   }
