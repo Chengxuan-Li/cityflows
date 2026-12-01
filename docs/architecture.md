@@ -3154,8 +3154,11 @@ delay include the stall. At release it gets a fresh route with `routeReason: 're
 keep T01's sums.
 TASK-442 (owner, 2026-11-30): the same rule, with the same numbers and fade, takes a car that stands
 still at one place in two more states. (1) `queued_destination` on its lane: it stands at its
-destination, not admitted, first on its lane or not, whatever keeps it out (a full place, the
-connector's rate, an event's start, another car in its way). (2) `in_lot`, driving in, driving out or
+destination, not admitted, first on its lane or not, whatever keeps it out (the connector's rate,
+another car in its way) but the place itself. TASK-448 (owner, 2026-12-01): while the place is at its
+`capacity`, or its events have admitted all they allow so far (`placeHolds`, the same test as
+admission's), the time stays 0, at a lot entrance too; when only something else keeps it out, it counts
+from there. (2) `in_lot`, driving in, driving out or
 at the exit hold (`drive_in`, `drive_out`, `exit`) with a speed below 0.1 m/s. Each counts from when
 it stops and starts over when it moves, so a queue that moves up is untouched. Never counted: a car
 in a timed manoeuvre (`park`, `leave`, `merge`, kerbside or in a lot; this also ends what a driving
