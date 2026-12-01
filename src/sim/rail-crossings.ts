@@ -1,5 +1,5 @@
 import type { CompiledCity } from '../network';
-import type { TrainPose } from '../network/trains';
+import type { TrainPose, TrainStatus } from '../network/trains';
 import { railTimetable } from '../network/trams';
 import type { SimParams } from '../schema';
 import { crossingWarningS } from './trains/crossings';
@@ -15,6 +15,8 @@ export interface RailSnapshot {
   railReady: Uint8Array;
   /** Controlled positions, including services waiting for a committed road vehicle. */
   trains: TrainPose[];
+  /** TASK-454: the trains' own states; absent on the timetable. */
+  runs?: TrainStatus[];
 }
 type RoadState = {
   histories: { id: number; segment: number; trail: number[]; position: number }[];
@@ -855,11 +857,15 @@ export function createRailCrossings(
     services() {
       return mover.controlled ? mover.runs() : null;
     },
+    /** TASK-454: the trains' own states, null on the timetable. */
+    status: () => mover.status(),
     snapshot(): RailSnapshot {
+      const runs = mover.status();
       return {
         crossings: states.slice(),
         railReady: railReady.slice(),
         trains: mover.poses(),
+        ...(runs && { runs }),
       };
     },
   };

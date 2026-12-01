@@ -12,7 +12,8 @@ import type { Vec2 } from '../geo/vec2';
 import type { CompiledCity } from '../network';
 import type { RailGraph } from '../network/rail';
 import type { RailPlatform } from '../schema/rail';
-import { platformDepartures, type TrainTimetable } from '../network/trains';
+import { platformDepartures, type TrainStatus, type TrainTimetable } from '../network/trains';
+import { railTimetable } from '../network/trams';
 import type { CityGeometry } from './types';
 
 /** An oriented rectangle: `length` runs along `heading`, `width` across it. Metres, local frame. */
@@ -375,22 +376,42 @@ export interface DepartureDisplay {
 const compass = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
 const kindLabel = { sbahn: 'S-Bahn', mainline: 'Train', tram: 'Tram' } as const;
 
-/** What a platform's display shows at `timeS`: the next three departures from the timetable.
- * The timetable names no destinations, so rows give the direction the train leaves in. */
+/** TASK-454: what the displays show: the trains of a run by their own states, or the plan of
+ * trains that would have them in a run; undefined for trains that run as the timetable says. */
+export type DisplaySource = readonly TrainStatus[] | 'planned' | undefined;
+export const displaySource = (
+  rail: { runs?: TrainStatus[] } | undefined,
+  stateful: boolean,
+): DisplaySource => (rail ? rail.runs : stateful ? 'planned' : undefined);
+
+/** What a platform's display shows at `timeS`: the next three departures, with the minutes a train
+ * is late. The timetable names no destinations, so rows give the direction the train leaves in. */
 export function departureDisplay(
   rail: RailGraph,
   table: TrainTimetable,
   platform: string,
   timeS: number,
+  source?: DisplaySource,
 ): DepartureDisplay {
   const ref = rail.platforms.find((p) => p.id === platform)?.ref;
-  const rows = platformDepartures(rail, table, platform, timeS, displayRowCount).map((d) => {
+  const runs = Array.isArray(source) ? (source as readonly TrainStatus[]) : undefined;
+  const departures = platformDepartures(
+    rail,
+    runs ? railTimetable(rail) : table,
+    platform,
+    timeS,
+    displayRowCount,
+    runs,
+  );
+  const rows = departures.map((d) => {
     // North is -y in the local frame.
     const bearing = Math.atan2(Math.cos(d.heading), -Math.sin(d.heading));
     const to = compass[((Math.round(bearing / (Math.PI / 4)) % 8) + 8) % 8]!;
     const when = d.arrivalS <= timeS ? 'now' : `${Math.ceil((d.departureS - timeS) / 60)} min`;
-    return `${kindLabel[d.kind].padEnd(7)}${to.padEnd(3)}${when.padStart(6)}`;
+    const late = Math.floor((d.lateS ?? 0) / 60);
+    return `${kindLabel[d.kind].padEnd(7)}${to.padEnd(3)}${when.padStart(6)}${late ? ` +${late}` : ''}`;
   });
   while (rows.length < displayRowCount) rows.push('');
-  return { header: ref ? `Platform ${ref.replaceAll(';', '/')}` : 'Departures', rows };
+  const header = ref ? `Platform ${ref.replaceAll(';', '/')}` : 'Departures';
+  return { header: source === 'planned' ? `${header} · planned` : header, rows };
 }

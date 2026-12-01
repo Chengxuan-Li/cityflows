@@ -1,4 +1,4 @@
-import type { RailService } from '../../network/trains';
+import type { RailService, TrainStatus } from '../../network/trains';
 
 export const CROSSING_OPEN = 0;
 export const CROSSING_WARNING = 1;
@@ -17,6 +17,8 @@ export interface RailMover extends RailService {
   settle(occupied: Uint8Array): void;
   /** Adds each facility's state (open, warning, closed) at the end of the last step. */
   crossings(states: Uint8Array): void;
+  /** The trains' own states, those waiting outside the map included; null on the timetable. */
+  status(): TrainStatus[] | null;
   /** Its own state for the run's hash, null where the timetable says it all. */
   hash(): number | null;
 }

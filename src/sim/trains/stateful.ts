@@ -3,23 +3,20 @@ import {
   plannedCalls,
   serviceDwellS,
   trainPoseAt,
+  type RailCall,
   type RailRun,
+  type TrainHeld,
   type TrainTimetable,
 } from '../../network/trains';
 import { createTrains, TRAIN_DT_S, type TrainRun, type Trains } from './engine';
-import { pathPasses } from './crossings';
+import { WARN_S } from './crossings';
 import { timeAtPath } from './motion';
-import { CROSSING_CLOSED, CROSSING_OPEN, CROSSING_WARNING, type RailMover } from './mover';
+import { CROSSING_CLOSED, CROSSING_WARNING, type RailMover } from './mover';
 
 export interface StatefulMover extends RailMover {
   readonly rail: RailGraph;
   readonly trains: Trains;
 }
-
-/** A crossing stays closed this long after the tail has left it, and warns this long before it
- * closes: the timetable mover's. */
-const CLEAR_S = 1;
-const WARN_S = 3;
 
 const sameRail = (a: StatefulMover, rail: RailGraph, table: TrainTimetable) =>
   a.table.hash === table.hash &&
@@ -34,7 +31,8 @@ const sameRail = (a: StatefulMover, rail: RailGraph, table: TrainTimetable) =>
  * in the map. A live edit of the roads keeps `previous`'s trains and links the crossings again;
  * other tracks or another timetable (no live edit makes them) start anew.
  *
- * A road vehicle on a crossing does not stop a train here: `occupied` is not read yet.
+ * A crossing is a block: a train claims it before it would have to brake for it, once the road is
+ * closed, warned and empty, and the road opens again behind its tail.
  */
 export function createStatefulMover(
   rail: RailGraph,
@@ -49,18 +47,13 @@ export function createStatefulMover(
     kept ??
     createTrains(rail, table, {
       fromS: startS - Math.ceil(Math.max(0, ...table.routes.map((r) => r.durationS))),
+      warningsS,
     });
-  if (kept) trains.relink(rail);
+  if (kept) trains.relink(rail, warningsS);
   else trains.runTo(startS);
   const { lines } = trains.layout;
-  const facilities = rail.facilities ?? [];
-  const served = new Uint8Array(facilities.length);
-  table.routes.forEach((route, r) => {
-    for (const pass of pathPasses(rail, route, lines[r]!.motion.turnM)) served[pass.facility] = 1;
-  });
-  const horizonS = Math.max(0, ...warningsS);
-  const inS = new Float64Array(facilities.length);
-  const onS = new Float64Array(facilities.length).fill(-Infinity);
+  const served = new Uint8Array(warningsS.length);
+  for (const pass of trains.passes().flat()) served[pass.facility] = 1;
 
   /** The timetable's age at a train's position; at a stop it counts its dwell and waits at the
    * dwell's end for the train to leave. */
@@ -70,6 +63,40 @@ export function createStatefulMover(
     if (!stop) return timeAtPath(motion, run.body.atM);
     const stoodS = trains.timeS - run.calls[run.stop]!.arrivalS;
     return stop.arrivalS + Math.min(stoodS, stop.dwellS - TRAIN_DT_S);
+  }
+  const lateS = (run: TrainRun) =>
+    run.state === 'waiting' ? Math.max(0, trains.timeS - run.dueS) : run.delayS;
+  /** A train at its stop or short of something it waits for; one just slowed down is not held. */
+  function held(run: TrainRun): TrainHeld | null {
+    if (!Number.isNaN(run.leaveS) && !run.hold) return { cause: 'stop', at: [], by: null };
+    if (!run.hold || run.body.w > 0) return null;
+    const { cause, resource, by } = run.hold;
+    const at = trains.layout.resources[resource]!;
+    return {
+      cause,
+      at:
+        cause === 'crossing'
+          ? rail.facilities![resource]!.nodes
+          : (at.kind === 'block' ? [at.track] : at.tracks).map((t) => rail.tracks[t]!.id),
+      by: by === -1 ? null : trains.runs[by]!.id,
+    };
+  }
+  /** The calls it has not left yet; the train may make up nothing of its delay. */
+  function calls(run: TrainRun): RailCall[] {
+    const { stops } = lines[run.route]!.motion;
+    const dwellS = serviceDwellS(table.routes[run.route]!.kind);
+    let delayS = lateS(run);
+    return stops.slice(run.stop).flatMap((s, i) => {
+      const plannedS = run.dueS + s.arrivalS;
+      let arrivalS = plannedS + delayS,
+        departureS = arrivalS + dwellS;
+      if (i === 0 && !Number.isNaN(run.leaveS)) {
+        arrivalS = run.calls[run.stop]!.arrivalS;
+        departureS = Math.max(run.leaveS, run.holdUntilS, trains.timeS);
+        delayS = Math.max(0, departureS - plannedS - dwellS);
+      }
+      return s.stop === -1 ? [] : { stop: s.stop, plannedS, arrivalS, departureS };
+    });
   }
   const running = () => trains.active().filter((run) => run.state === 'running');
   const view = (run: TrainRun): RailRun => ({
@@ -85,20 +112,16 @@ export function createStatefulMover(
     trains,
     served,
     controlled: true,
-    step: (timeS) => trains.runTo(timeS + dtS),
-    settle() {},
+    step(timeS, occupied) {
+      trains.occupy(occupied);
+      trains.runTo(timeS + dtS);
+    },
+    settle: (occupied) => trains.occupy(occupied),
     crossings(states) {
-      inS.fill(Infinity);
-      trains.passTimes(inS, horizonS);
       for (let f = 0; f < states.length; f++) {
-        if (inS[f] === 0) onS[f] = trains.timeS;
-        const state =
-          inS[f]! <= warningsS[f]! - WARN_S || trains.timeS <= onS[f]! + CLEAR_S
-            ? CROSSING_CLOSED
-            : inS[f]! <= warningsS[f]!
-              ? CROSSING_WARNING
-              : CROSSING_OPEN;
-        states[f] = Math.max(states[f]!, state);
+        const since = trains.protectedS(f);
+        if (Number.isNaN(since)) continue;
+        states[f] = trains.timeS >= since + WARN_S - 1e-6 ? CROSSING_CLOSED : CROSSING_WARNING;
       }
     },
     runs: () => running().map(view),
@@ -112,23 +135,20 @@ export function createStatefulMover(
       const run = trains
         .active()
         .find((r) => r.departure === view.departure && r.cycle === view.cycle);
-      if (!run) return plannedCalls(table, view);
-      const { stops } = lines[run.route]!.motion;
-      const dwellS = serviceDwellS(table.routes[run.route]!.kind);
-      return stops.slice(run.stop).flatMap((s, i) => {
-        if (s.stop === -1) return [];
-        const plannedS = run.dueS + s.arrivalS;
-        if (i === 0 && !Number.isNaN(run.leaveS))
-          return {
-            stop: s.stop,
-            plannedS,
-            arrivalS: run.calls[run.stop]!.arrivalS,
-            departureS: Math.max(run.leaveS, run.holdUntilS),
-          };
-        const arrivalS = plannedS + run.delayS;
-        return { stop: s.stop, plannedS, arrivalS, departureS: arrivalS + dwellS };
-      });
+      return run ? calls(run) : plannedCalls(table, view);
     },
+    status: () =>
+      trains.active().map((run) => ({
+        id: run.id,
+        departure: run.departure,
+        cycle: run.cycle,
+        route: run.route,
+        outside: run.state === 'waiting',
+        delayS: lateS(run),
+        stoodS: trains.timeS > run.stoodS ? run.stoodS : null,
+        held: held(run),
+        calls: calls(run),
+      })),
     hash: () => trains.hash(),
   };
 }
