@@ -13,6 +13,7 @@ import { useAppStore } from './store';
 import { PlaceOptions } from './tools/place-options';
 import { RoadOptions } from './tools/road-options';
 import { AirsideToolOptions } from './tools/airside-options';
+import { TransitToolOptions } from './tools/transit-options';
 
 const toolTitles = {
   road: 'Road',
@@ -20,6 +21,7 @@ const toolTitles = {
   ramp: 'Ramp',
   roundabout: 'Roundabout',
   airside: 'Airside',
+  transit: 'Transit',
 };
 
 function ToolOptions() {
@@ -53,6 +55,7 @@ function ToolOptions() {
           onChange={(airsideOptions) => useAppStore.setState({ airsideOptions })}
         />
       )}
+      {tool === 'transit' && <TransitToolOptions />}
       {tool === 'ramp' && (
         <p className="muted tool-help">
           Pick a start road, then an end road · Enter or click to build · Esc cancels

@@ -13,6 +13,7 @@ import { DEFAULT_SIM_PARAMS } from '../sim/params';
 import { useAppStore, type Session } from './store';
 import { createDrawRoadTool } from './tools/draw-road';
 import { createAirsideTool } from './tools/airside';
+import { createTransitTool } from './tools/transit';
 import { createRampTool } from './tools/ramp';
 import { createRoundaboutTool } from './tools/roundabout';
 import { createSelectTool } from './tools/select';
@@ -996,6 +997,7 @@ export function MapView() {
         ramp: createRampTool(view),
         roundabout: createRoundaboutTool(view),
         airside: createAirsideTool(view, () => getState().airsideOptions),
+        transit: createTransitTool(view),
       };
       const pointer = bindPointer(
         canvas,
@@ -1033,6 +1035,8 @@ export function MapView() {
         if (
           state.tool !== previous.tool ||
           state.selection !== previous.selection ||
+          state.transitDraft !== previous.transitDraft ||
+          state.transitOptions !== previous.transitOptions ||
           state.session?.compiled !== previous.session?.compiled
         )
           tools[state.tool].refresh();

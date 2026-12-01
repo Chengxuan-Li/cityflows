@@ -6,7 +6,7 @@ import { riderOf, stationRiders } from '../src/demand/stations';
 import { defaultScenario } from '../src/fixtures/scenarios';
 import { importOsmCached } from './city-cache';
 import { compile, type CompiledCity } from '../src/network';
-import type { City, Scenario, TripRequest } from '../src/schema';
+import type { City, Scenario, SimParams, TripRequest } from '../src/schema';
 import { createRouteProvider, freeFlowLinkCosts, type RouteProvider } from '../src/routing';
 import { createWalkRouter, type WalkRequest, type WalkRoute } from '../src/routing/walk';
 import { distance, pointAtDistance } from '../src/geo/polyline';
@@ -45,12 +45,13 @@ if (process.argv[1]?.replaceAll('\\', '/').endsWith('/import-probe.ts')) {
   const [file, ...args] = process.argv.slice(2);
   if (!file || args.length < 4 || (args.length - 4) % 2)
     throw new Error(
-      'Usage: import-probe <file.osm> w s e n [--scale n] [--seed n] [--mode-choice on|off] [--bus-service on|off] [--walk-legs file.json] [--parking-report file.json]',
+      'Usage: import-probe <file.osm> w s e n [--scale n] [--seed n] [--mode-choice on|off] [--bus-service on|off] [--trains timetable|stateful] [--walk-legs file.json] [--parking-report file.json]',
     );
   let scaleArg = '1',
     seedArg = '1',
     modeChoiceArg = 'on',
     busServiceArg = 'off',
+    trainsArg = 'timetable',
     walkLegsFile: string | undefined,
     parkingReportFile: string | undefined;
   for (let i = 4; i < args.length; i += 2) {
@@ -58,6 +59,7 @@ if (process.argv[1]?.replaceAll('\\', '/').endsWith('/import-probe.ts')) {
     else if (args[i] === '--seed') seedArg = args[i + 1]!;
     else if (args[i] === '--mode-choice') modeChoiceArg = args[i + 1]!;
     else if (args[i] === '--bus-service') busServiceArg = args[i + 1]!;
+    else if (args[i] === '--trains') trainsArg = args[i + 1]!;
     else if (args[i] === '--walk-legs') walkLegsFile = args[i + 1]!;
     else if (args[i] === '--parking-report') parkingReportFile = args[i + 1]!;
     else throw new Error(`Unknown option: ${args[i]}`);
@@ -70,6 +72,8 @@ if (process.argv[1]?.replaceAll('\\', '/').endsWith('/import-probe.ts')) {
     throw new Error('--mode-choice must be on or off');
   if (busServiceArg !== 'on' && busServiceArg !== 'off')
     throw new Error('--bus-service must be on or off');
+  if (trainsArg !== 'timetable' && trainsArg !== 'stateful')
+    throw new Error('--trains must be timetable or stateful');
   if (!scaleArg.trim() || !Number.isFinite(scale) || scale < 0)
     throw new Error('--scale must be a finite, nonnegative number');
   const bbox = args.slice(0, 4).map(Number) as [number, number, number, number];
@@ -142,6 +146,7 @@ if (process.argv[1]?.replaceAll('\\', '/').endsWith('/import-probe.ts')) {
     demandSeed,
     modeChoice: modeChoiceArg === 'on',
     busService: busServiceArg === 'on',
+    trains: trainsArg,
   });
   if (walkLegsFile) writeFileSync(walkLegsFile, JSON.stringify(walkLegs, null, 2));
   if (parkingReportFile)
@@ -363,9 +368,12 @@ export function probeMorning(
     headDetourObserver,
     modeChoice = true,
     busService = false,
+    trains = 'timetable',
   }: {
     /** TASK-452: drive the bus lines of the city's plan. */
     busService?: boolean;
+    /** TASK-454: what moves the trains. */
+    trains?: SimParams['trains'];
     /** TASK-113: false turns the mode choice off (every driver drives, as before). */
     modeChoice?: boolean;
     startS?: number;
@@ -387,6 +395,7 @@ export function probeMorning(
   scenario.demand.personsPerResident = scale;
   scenario.startS = startS;
   scenario.endS = endS;
+  if (trains !== 'timetable') scenario.simParams = { ...scenario.simParams, trains };
   if (!modeChoice) scenario.demand.modeChoice = { enabled: false };
   const population = generatePopulation(city, scenario.demand);
   const trips = scheduleTrips(city, population, scenario, compiled);

@@ -44,11 +44,13 @@ test('the panel lists every bundled real place not held out of it, and each has 
 // TASK-432: London City (pk:3206) and Heathrow (pk:11501, pk:11502) keep car parks the import dropped.
 // TASK-451, TASK-453: all ten rebuilt with their bus stops and the bus lines of seed 1. Nothing else
 // in them differs (T451-stops.city.test.ts), and no run serves the lines.
+// TASK-453 phase 3: Heathrow without its line over private airside roads, Boston with lines for two
+// more hubs; but for lines, nextId and the hash of city.json the archives are as they were.
 test.for([
   ['london-city-airport', 'df16bc3a1535b3bb61c4c531c8c855bd63bc6a3349280136a945d465f11d9b2e'],
   ['zurich-airport', '0e6eed5290f998a2a083e22f6f0ce3b5bf23842d95e690559a7c12ef804c382b'],
-  ['boston-logan', '3bb917015308ea1cb97e36f689e799ba0fdabb3327287470c48928c942fe47b8'],
-  ['heathrow', '010d90fb473be014859a5a3aff089e1480548e80067d1639c3d0e1b5175501ed'],
+  ['boston-logan', '6c474c794c4558e97e4a86827591226b8f29a071128e8d5c829222e66848e8ea'],
+  ['heathrow', 'f0e25b3b9931390a50474c65b6d262179b9233997614294ccc435b00457d1ef6'],
 ] as const)('%s retains the reference archive bytes', ([id, sha256]) => {
   const archive = readFileSync(projectFile(id));
   expect(createHash('sha256').update(archive).digest('hex')).toBe(sha256);

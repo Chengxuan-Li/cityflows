@@ -1,16 +1,19 @@
+import { airportSchedules } from '../demand/flight-schedule';
 import { distance } from '../geo/polyline';
 import { createRandom } from '../geo/random';
 import type { Vec2 } from '../geo/vec2';
 import type { CConnector, CompiledCity } from '../network';
+import { createWays } from '../network/transit';
 import { createRouteProvider, freeFlowLinkCosts, type Route, type RouteProvider } from '../routing';
-import type {
-  City,
-  LineTurn,
-  RoadId,
-  Scenario,
-  Service,
-  ServiceWindow,
-  TransitStopId,
+import {
+  vehicleClasses,
+  type City,
+  type LineTurn,
+  type RoadId,
+  type Scenario,
+  type Service,
+  type ServiceWindow,
+  type TransitStopId,
 } from '../schema';
 import { stopPlaces, type BusStop, type StopPlace } from '../importers/osm/bus-stops';
 
@@ -62,6 +65,15 @@ export interface KeptLine {
   roads: RoadId[];
 }
 
+/** A bus route of the map (`osm-routes.ts`): per direction the stops its elements may mean. */
+export interface MappedRoute {
+  name: string;
+  color?: string;
+  headwayS?: number;
+  osmIds: number[];
+  directions: [TransitStopId[][], TransitStopId[][]];
+}
+
 export interface BusLineInput {
   compiled: CompiledCity;
   stops: LineStop[];
@@ -75,6 +87,8 @@ export interface BusLineInput {
   seed: number;
   /** They count towards `maxLines`. */
   kept?: KeptLine[];
+  /** Lines of their own before any is made up, but for those of a kept line's name. */
+  routes?: MappedRoute[];
   options?: Partial<BusLineOptions>;
 }
 
@@ -100,7 +114,9 @@ export interface BusLine {
   name: string;
   color: string;
   patterns: [BusPattern, BusPattern];
-  hub: string;
+  /** The hub it is made from, or none if it is a route of the map: that is `route`. */
+  hub: string | null;
+  route?: MappedRoute;
   stats: {
     lengthM: [number, number];
     /** People within reach of a stop of either pattern. */
@@ -131,9 +147,12 @@ export type DropReason =
   | 'overlaps' // more than 70% on streets of earlier lines
   | 'adds_little';
 
-/** Why no line calls at a hub: what stopped most of the ways over it, or that there are as many
- * lines as there may be. */
-export type HubReason = DropReason | 'line_limit';
+/** Why no line calls at a hub: what stopped most of the ways over it, and if they have no route: */
+export type HubReason =
+  | DropReason
+  | 'private_roads' // there is one over private roads, which a line does not use
+  | 'no_way_out' // a bus gets to it, but from it to no other stop on the map
+  | 'no_way_in'; // the other way round
 
 interface Hub {
   place: number;
@@ -147,6 +166,8 @@ export interface BusLinePlan {
   hubs: (Hub & { lines: string[]; reason: HubReason | null })[];
   lines: BusLine[];
   dropped: { waypoints: string[]; reason: DropReason }[];
+  /** Routes of the map that are no line here. */
+  droppedRoutes: { name: string; reason: DropReason }[];
   /** Stop places no hub reaches and none can be reached from, so on no line. */
   unreachable: number[];
 }
@@ -166,10 +187,12 @@ const palette = [
   '#6b8e23',
   '#c2185b',
 ];
+const serviceDay = { fromS: 5 * 3600, toS: 24 * 3600 };
 const maxBusSpeedMps = 50 / 3.6;
 /** Poles of a place tried as a waypoint. */
 const maxPoles = 10;
 const spokesPerHub = 30;
+const spokesPerOneWayHub = 8;
 
 /** The stops of the city's plan a bus can serve, in the order of their ids, and their places as the
  * stop reader makes them. `compiled` is the city's. */
@@ -206,10 +229,39 @@ export function planStops(
   return { stops, places };
 }
 
-/** The people and stations of a city and its demand by hour; gateways are not in the city. */
+/** Passengers a day at the airport's terminals, by its stands for passengers: the schedule's
+ * movements, each with `perMovement`, at the buildings nearest to the stands. An airport without
+ * a schedule of its own has none. */
+function terminalPassengers({ airport }: City, perMovement: number): BusLineInput['people'] {
+  const movements = airportSchedules[airport?.icao ?? '']?.dailyMovements;
+  if (!airport || !movements) return [];
+  const terminals = Object.values(airport.terminals).map(({ rings }) => mean(rings[0]!));
+  const stands = Object.values(airport.stands).filter(
+    ({ kind }) => kind === 'contact' || kind === 'remote',
+  );
+  const at = terminals.map(() => 0);
+  for (const { pos } of stands) {
+    const away = terminals.map((terminal) => distance(terminal, pos));
+    const nearest = away.indexOf(Math.min(...away));
+    if (nearest >= 0) at[nearest]!++;
+  }
+  return terminals.flatMap((pos, i) =>
+    at[i] ? [{ pos, count: Math.round((movements * perMovement * at[i]) / stands.length) }] : [],
+  );
+}
+
+const mean = (points: Vec2[]): Vec2 => ({
+  x: points.reduce((sum, p) => sum + p.x, 0) / points.length,
+  y: points.reduce((sum, p) => sum + p.y, 0) / points.length,
+});
+
+/** The people and stations of a city and its demand by hour; gateways are not in the city.
+ * `passengersPerMovement`: the passengers of its terminals count as people too. Not by default: the
+ * schedules say how many aircraft come and go, nothing says how many ride in them. */
 export function busLineCityInput(
   city: City,
   demand: Pick<Scenario['demand'], 'workStart' | 'workDuration'>,
+  passengersPerMovement = 0,
 ): Pick<BusLineInput, 'people' | 'stations' | 'hourWeights'> {
   const people: BusLineInput['people'] = [];
   const stations: BusLineInput['stations'] = [];
@@ -217,10 +269,7 @@ export function busLineCityInput(
   for (const place of Object.values(city.places).sort((a, b) => (a.id < b.id ? -1 : 1))) {
     if (place.kind === 'gateway') continue;
     const ring = place.shape.kind === 'polygon' ? place.shape.ring : [place.shape.pos];
-    const pos = {
-      x: ring.reduce((sum, p) => sum + p.x, 0) / ring.length,
-      y: ring.reduce((sum, p) => sum + p.y, 0) / ring.length,
-    };
+    const pos = mean(ring);
     const count = place.population + place.jobs;
     if (count > 0) people.push({ pos, count });
     if (place.kind === 'station' || place.kind === 'airport')
@@ -229,6 +278,7 @@ export function busLineCityInput(
       for (let hour = 0; hour < 24; hour++)
         profile[hour]! += count * (place.profile.arrivals[hour]! + place.profile.departures[hour]!);
   }
+  if (passengersPerMovement) people.push(...terminalPassengers(city, passengersPerMovement));
   if (profile.some((weight) => weight > 0)) return { people, stations, hourWeights: profile };
   // No place has hours of its own: the way to work and back, as the scenario draws them.
   const { workStart, workDuration } = demand;
@@ -250,7 +300,7 @@ export function headwayWindows(hourWeights: number[], people: number): ServiceWi
   const peakS = people >= 10000 ? 600 : people >= 4000 ? 900 : 1200;
   const most = Math.max(...hourWeights);
   const windows: ServiceWindow[] = [];
-  for (let hour = 5; hour < 24; hour++) {
+  for (let hour = serviceDay.fromS / 3600; hour < serviceDay.toS / 3600; hour++) {
     const headwayS =
       hourWeights[hour]! >= most / 2
         ? peakS
@@ -264,6 +314,8 @@ export function headwayWindows(hourWeights: number[], people: number): ServiceWi
   return windows;
 }
 
+type Point = Pick<CConnector, 'lane' | 'positionM'>;
+
 /** A legal bus drive between two stops, or between a stop and a gateway. */
 interface Drive {
   roads: number[];
@@ -275,10 +327,19 @@ interface Drive {
   uturn: boolean;
 }
 
+const busClass = vehicleClasses.indexOf('bus');
+const isPrivate = (compiled: CompiledCity, road: number) =>
+  compiled.roads[road]!.access[busClass] === 'private';
+
 /** Legal bus routes by `routing` on a copy of the city that has the stops as connectors, with
  * costs that favour streets with bus stops and bigger roads. Between stops a bus does not turn
- * round in the street. */
-function createDrives(compiled: CompiledCity, stops: LineStop[]) {
+ * round in the street.
+ *
+ * A line is public, so private roads are closed to it but for those of the stops a drive starts
+ * and ends at: `routing` would let it through all private roads that touch its stop's zone (from
+ * Heathrow's central area, public but for the map's edge, through the whole airside). `anyRoad`
+ * takes that rule away. */
+function createDrives(compiled: CompiledCity, stops: LineStop[], anyRoad = false) {
   const first = compiled.connectors.length;
   const connector = (stop: LineStop, i: number): CConnector => ({
     idx: first + i,
@@ -293,14 +354,26 @@ function createDrives(compiled: CompiledCity, stops: LineStop[]) {
     ...compiled,
     connectors: [...compiled.connectors, ...stops.map(connector)],
   };
-  const withoutUturns = (at: (node: number) => boolean): CompiledCity => ({
-    ...all,
-    movements: compiled.movements.map((m) =>
+  const withoutUturns = (at: (node: number) => boolean): CompiledCity['movements'] =>
+    compiled.movements.map((m) =>
       m.turn === 'uturn' && at(m.node) ? { ...m, neverGreen: true } : m,
-    ),
-  });
+    );
   const onward = withoutUturns(() => true);
   const outsideGroups = withoutUturns((node) => compiled.nodes[node]!.group !== undefined);
+  /** Its private roads closed to buses, but for `kept`. */
+  const publicCity = (movements: CompiledCity['movements'], kept: number[]): CompiledCity => ({
+    ...all,
+    movements,
+    roads: compiled.roads.map((road) =>
+      anyRoad || !isPrivate(compiled, road.idx) || kept.includes(road.idx)
+        ? road
+        : {
+            ...road,
+            access: road.access.with(busClass, 'no'),
+            zone: road.zone.with(busClass, -1),
+          },
+    ),
+  });
   const withStop = new Set(stops.map((stop) => stop.road));
   const freeS = freeFlowLinkCosts(compiled).roadTravelTimeS;
   const costs = {
@@ -315,15 +388,27 @@ function createDrives(compiled: CompiledCity, stops: LineStop[]) {
     }),
   };
   const provider: RouteProvider = createRouteProvider();
-  const cached = (city: CompiledCity) => {
+  const cached = (movements: CompiledCity['movements']) => {
     const cache = new Map<number, Drive | null>();
+    const cities = new Map<string, CompiledCity>();
+    const cityOf = (kept: number[]) => {
+      const key = kept.join();
+      let city = cities.get(key);
+      if (!city) cities.set(key, (city = publicCity(movements, kept)));
+      return city;
+    };
     return (from: number, to: number): Drive | null => {
-      const key = from * city.connectors.length + to;
+      const key = from * all.connectors.length + to;
       const known = cache.get(key);
       if (known !== undefined) return known;
-      const a = city.connectors[from]!;
-      const b = city.connectors[to]!;
-      const result = provider.route(city, costs, {
+      const a = all.connectors[from]!;
+      const b = all.connectors[to]!;
+      const ends = [a, b].flatMap((c) =>
+        c.idx >= first && isPrivate(compiled, stops[c.idx - first]!.road)
+          ? [stops[c.idx - first]!.road]
+          : [],
+      );
+      const result = provider.route(cityOf(ends), costs, {
         fromLane: a.lane,
         fromPosM: a.positionM,
         toConnector: to,
@@ -392,8 +477,14 @@ function createDrives(compiled: CompiledCity, stops: LineStop[]) {
     around: (from: number, to: number) => driveAround(first + from, first + to),
     off: (from: number) => cheapest(exits, (c) => drive(first + from, c)),
     on: (to: number) => cheapest(entries, (c) => drive(c, first + to)),
-    gatewayName: (c: number) => compiled.places[compiled.connectors[c]!.place]!.id,
   };
+}
+
+/** The legs of one direction. */
+type Way = { from: number; to: number; drive: Drive }[];
+interface Turn {
+  turn: LineTurn;
+  uturn: boolean;
 }
 
 /** A place seen from a hub; where the map cuts a street off, with only one of the ways. */
@@ -426,7 +517,8 @@ interface Candidate {
  * 3. Candidates: each spoke, and each two spokes of a hub that do not double back.
  * 4. Greedy: the candidate with most people and places not yet served, per length and turns, less
  *    for streets that lines already use and for indirect ways; then the next.
- * 5. Each direction calls at its own stops on its own way, checked leg by leg with `routing`.
+ * 5. Hub floor: a line for each hub still without one, or the reason why there is none.
+ * Each direction calls at its own stops on its own way, checked leg by leg with `routing`.
  */
 export function generateBusLines(input: BusLineInput): BusLinePlan {
   const { compiled, stops, places, people, seed, kept = [] } = input;
@@ -434,6 +526,7 @@ export function generateBusLines(input: BusLineInput): BusLinePlan {
   const limit = options.maxLines ?? Math.max(2, Math.min(8, Math.round(places.length / 4)));
   const maxLines = limit - kept.length;
   const drives = createDrives(compiled, stops);
+  const drawn = createWays(compiled);
   const random = createRandom(seed);
 
   const placePeople = places.map(
@@ -583,18 +676,13 @@ export function generateBusLines(input: BusLineInput): BusLinePlan {
     const ds = [s.out, s.back].filter((d) => d !== null);
     return ds.reduce((sum, d) => sum + d.turns, 0) / ds.length;
   };
-  const addCandidate = (hub: number, ways: Candidate['ways'], parts: Spoke[]) => {
-    // Where the map cuts a street off, one direction may end at the hub, but not both directions.
-    if (ways[0].filter((place) => ways[1].includes(place)).length < 2) {
-      note(hub, 'no_route');
-      return;
-    }
+  const candidate = (hub: number, ways: Candidate['ways'], parts: Spoke[]): Candidate => {
     const key = ways.map((way) => way.join('>')).join(' ');
     const streets = new Map<string, number>();
     for (const part of parts)
       for (const [street, m] of part.streets) streets.set(street, (streets.get(street) ?? 0) + m);
     const sum = (of: (s: Spoke) => number) => parts.reduce((s, part) => s + of(part), 0);
-    candidates.push({
+    return {
       key,
       ways,
       hub,
@@ -605,53 +693,80 @@ export function generateBusLines(input: BusLineInput): BusLinePlan {
       straightM: distance(places[parts[0]!.place]!.pos, places[parts[1]?.place ?? hub]!.pos),
       bias: 1 + random.derive(key).uniform(-0.05, 0.05),
       failed: false,
-    });
+    };
   };
-  hubs.forEach((hub, h) => {
-    const own = spokes[h]!.filter((s) => {
-      const { min, max } = length(s);
-      if (max > options.maxLengthM) note(hub.place, 'too_long');
-      else if (max > 3 * min) note(hub.place, 'uneven');
-      else return true;
-      return false;
-    });
-    const to = (s: Spoke) => (s.out ? [s.place] : []);
-    const from = (s: Spoke) => (s.back ? [s.place] : []);
-    for (const s of own)
-      addCandidate(
-        hub.place,
-        [
-          [hub.place, ...to(s)],
-          [...from(s), hub.place],
-        ],
-        [s],
-      );
-    const worth = (s: Spoke) => gain(s).value / (1 + length(s).mean / 1000 + 0.05 * bends(s));
-    const top = own
+  const addCandidate = (hub: number, ways: Candidate['ways'], parts: Spoke[]) => {
+    // Where the map cuts a street off, one direction may end at the hub, but not both directions.
+    if (ways[0].filter((place) => ways[1].includes(place)).length < 2) note(hub, 'no_route');
+    else candidates.push(candidate(hub, ways, parts));
+  };
+  const worth = (s: Spoke) => gain(s).value / (1 + length(s).mean / 1000 + 0.05 * bends(s));
+  const best = (all: Spoke[], n: number) =>
+    all
       .map((s) => ({ s, worth: worth(s) }))
       .sort((a, b) => b.worth - a.worth || a.s.place - b.s.place)
-      .slice(0, spokesPerHub)
+      .slice(0, n)
       .map(({ s }) => s);
-    top.forEach((a, i) => {
-      for (const b of top.slice(i + 1)) {
-        let shared = 0;
-        for (const [street, m] of a.streets) if (b.streets.has(street)) shared += m;
-        const whole = (s: Spoke) => [...s.streets.values()].reduce((sum, m) => sum + m, 1);
-        if (shared <= 0.25 * Math.min(whole(a), whole(b)))
-          addCandidate(
-            hub.place,
-            [
-              [...from(a), hub.place, ...to(b)],
-              [...from(b), hub.place, ...to(a)],
+  /** Ways that call at a hub in one direction only, for where the map or its one-way streets leave
+   * no way back: past it; from it or to it as an end. */
+  const oneWayCandidates = (h: number) => {
+    const hub = hubs[h]!.place;
+    const within = spokes[h]!.filter((s) => length(s).max <= options.maxLengthM);
+    const [from, to] = [within.filter((s) => s.back), within.filter((s) => s.out)].map((all) =>
+      best(all, spokesPerOneWayHub),
+    ) as [Spoke[], Spoke[]];
+    /** The other end of the way back: on the way there, or one the hub has a way to or from too. */
+    const others = (s: Spoke, all: Spoke[]) =>
+      [...new Set([...s.places, ...all.map(({ place }) => place)])].filter(
+        (place) => place !== hub && place !== s.place,
+      );
+    const past = from.flatMap((a) =>
+      to.flatMap((b) =>
+        a === b
+          ? []
+          : [
+              candidate(
+                hub,
+                [
+                  [a.place, hub, b.place],
+                  [b.place, a.place],
+                ],
+                [a, b],
+              ),
             ],
-            [a, b],
-          );
-      }
-    });
-  });
+      ),
+    );
+    const ends = [
+      ...to.flatMap((b) =>
+        others(b, to).map((q) =>
+          candidate(
+            hub,
+            [
+              [hub, b.place],
+              [b.place, q],
+            ],
+            [b],
+          ),
+        ),
+      ),
+      ...from.flatMap((a) =>
+        others(a, from).map((q) =>
+          candidate(
+            hub,
+            [
+              [a.place, hub],
+              [q, a.place],
+            ],
+            [a],
+          ),
+        ),
+      ),
+    ];
+    return [past, ends];
+  };
 
   const roadIds = (roads: number[]) => roads.map((road) => compiled.roads[road]!.id);
-  const build = (c: Candidate): BusLine | DropReason => {
+  const build = (c: Candidate, floor = false): BusLine | DropReason => {
     const ring = chooseStops(c.ways);
     if (!ring) return 'no_route';
     const ways = [callAlong(ring[0]), callAlong(ring[1])] as const;
@@ -659,7 +774,8 @@ export function generateBusLines(input: BusLineInput): BusLinePlan {
     const ends = ways.map((way) => [way[0]!.from, way.at(-1)!.to] as const);
     if (Math.min(...lengths) < options.minLengthM) return 'too_short';
     if (Math.max(...lengths) > options.maxLengthM) return 'too_long';
-    if (ways.some((way) => way.length + 1 < options.minStops)) return 'few_stops';
+    const counts = ways.map((way) => way.length + 1);
+    if ((floor ? Math.max(...counts) : Math.min(...counts)) < options.minStops) return 'few_stops';
     if (Math.max(...lengths) > 1.8 * Math.min(...lengths)) return 'uneven';
     const turns = [turn(ends[0]![1], ends[1]![0]), turn(ends[1]![1], ends[0]![0])] as const;
     if (!turns[0] || !turns[1]) return 'no_turn';
@@ -686,42 +802,52 @@ export function generateBusLines(input: BusLineInput): BusLinePlan {
       (_, i) => lengths[i]! / distance(stops[ends[i]![0]]!.point, stops[ends[i]![1]]!.point),
     );
     if (Math.min(...detour) > 2.5 || Math.max(...detour) > 4) return 'indirect';
+    const line = assemble(ways, [turns[0], turns[1]], places[c.hub]!.name);
+    if (line.stats.minorShare > 0.9 && Math.min(...detour) > 2) return 'minor_loop';
+    if (line.stats.overlap > 0.7 && !floor) return 'overlaps';
+    return line;
+  };
+
+  /** A line of a way per direction and the turn after each. */
+  const assemble = (
+    ways: readonly [Way, Way],
+    turns: [Turn, Turn],
+    hub: string | null,
+    route?: MappedRoute,
+  ): BusLine => {
+    const lengths = ways.map((way) => way.reduce((sum, leg) => sum + leg.drive.lengthM, 0));
+    const stopsOf = (way: Way) => [way[0]!.from, ...way.map((leg) => leg.to)];
+    const detour = ways.map((way, i) => {
+      const [first, last] = [way[0]!.from, way.at(-1)!.to];
+      return lengths[i]! / distance(stops[first]!.point, stops[last]!.point);
+    });
     const roads = ways.flatMap((way) => way.flatMap(({ drive }) => drive.roads));
     const all = roads.reduce((sum, road) => sum + compiled.roads[road]!.lengthM, 0);
     const small = roads.filter(minor).reduce((s, road) => s + compiled.roads[road]!.lengthM, 0);
-    const minorShare = small / all;
-    if (minorShare > 0.9 && Math.min(...detour) > 2) return 'minor_loop';
-    const called = ways.map(
-      (way) => new Set([way[0]!.from, ...way.map((leg) => leg.to)].map((s) => stops[s]!.place)),
-    );
+    const called = ways.map((way) => new Set(stopsOf(way).map((s) => stops[s]!.place)));
     const union = new Set([...called[0]!, ...called[1]!]);
     const streets = new Map<string, number>();
     addStreets(
       streets,
       ways.flatMap((way) => way.map((leg) => leg.drive)),
     );
-    const overlap = overlapOf(streets);
-    if (overlap > 0.7) return 'overlaps';
-    let n = 1;
-    while (names.has(String(n))) n++;
     const reach = new Set<number>();
-    for (const way of ways)
-      for (const s of [way[0]!.from, ...way.map((leg) => leg.to)])
-        people.forEach((p, i) => {
-          if (distance(stops[s]!.point, p.pos) <= options.walkM) reach.add(i);
-        });
-    const windows = headwayWindows(input.hourWeights, count(reach));
+    for (const s of ways.flatMap(stopsOf))
+      people.forEach((p, i) => {
+        if (distance(stops[s]!.point, p.pos) <= options.walkM) reach.add(i);
+      });
+    const windows = route?.headwayS
+      ? [{ ...serviceDay, headwayS: route.headwayS }]
+      : headwayWindows(input.hourWeights, count(reach));
     const pattern = (i: 0 | 1): BusPattern => ({
-      headsign: stops[ends[i]![1]]!.name,
-      stops: [ways[i][0]!.from, ...ways[i].map((leg) => leg.to)].map((s) => ({
-        stop: stops[s]!.id,
-      })),
+      headsign: stops[ways[i].at(-1)!.to]!.name,
+      stops: stopsOf(ways[i]).map((s) => ({ stop: stops[s]!.id })),
       path: {
         kind: 'roads',
         roads: ways[i].flatMap(({ drive }, leg) => roadIds(drive.roads.slice(leg ? 1 : 0))),
       },
       service: { kind: 'headway', windows: windows.map((w) => ({ ...w })) },
-      turn: turns[i]!.turn,
+      turn: turns[i].turn,
       legs: ways[i].map(({ from, to, drive }) => ({
         from: stops[from]!.id,
         to: stops[to]!.id,
@@ -729,22 +855,55 @@ export function generateBusLines(input: BusLineInput): BusLinePlan {
         lengthM: drive.lengthM,
       })),
     });
+    let n = 1;
+    while (names.has(String(n))) n++;
     return {
-      name: String(n),
-      color: palette[(n - 1) % palette.length]!,
+      name: route?.name ?? String(n),
+      color: route?.color ?? palette[(route ? lines.length : n - 1) % palette.length]!,
       patterns: [pattern(0), pattern(1)],
-      hub: places[c.hub]!.name,
+      hub,
+      ...(route && { route }),
       stats: {
         lengthM: [lengths[0]!, lengths[1]!],
         people: count(reach),
         detour: [detour[0]!, detour[1]!],
         bothWays:
           [...union].filter((p) => called[0]!.has(p) && called[1]!.has(p)).length / union.size,
-        minorShare,
-        overlap,
+        minorShare: small / all,
+        overlap: overlapOf(streets),
         uturns: [turns[0].uturn, turns[1].uturn],
       },
     };
+  };
+
+  /** The line of a route of the map: its stops in their order, by the drives that cost least. */
+  const buildRoute = (route: MappedRoute): BusLine | DropReason => {
+    const ways = route.directions.map((elements): Way => {
+      let layer: { cost: number; path: number[] }[] = [{ cost: 0, path: [] }];
+      for (const ids of elements) {
+        const reached = ids.flatMap((id) => {
+          const to = index.get(id);
+          if (to === undefined) return [];
+          const ways = layer.flatMap(({ cost, path }) => {
+            const s = path.length ? drives.between(path.at(-1)!, to)?.costS : 0;
+            return s === undefined ? [] : [{ cost: cost + s, path: [...path, to] }];
+          });
+          const [first, ...rest] = ways;
+          return first ? [rest.reduce((a, b) => (b.cost < a.cost ? b : a), first)] : [];
+        });
+        layer = reached;
+      }
+      const path = layer.sort((a, b) => a.cost - b.cost)[0]?.path ?? [];
+      return path.slice(1).map((to, i) => {
+        const from = path[i]!;
+        return { from, to, drive: drives.between(from, to)! };
+      });
+    });
+    const [there, back] = ways;
+    if (!there?.length || !back?.length) return 'no_route';
+    const turns = [turn(there.at(-1)!.to, back[0]!.from), turn(back.at(-1)!.to, there[0]!.from)];
+    if (!turns[0] || !turns[1]) return 'no_turn';
+    return assemble([there, back], [turns[0], turns[1]], null, route);
   };
 
   /** The pole of each waypoint in each direction that makes the round trip cheapest. */
@@ -784,8 +943,8 @@ export function generateBusLines(input: BusLineInput): BusLinePlan {
   };
 
   /** The legs of one direction: every stop on the way, one per place. */
-  const callAlong = (waypoints: number[]) => {
-    const legs: { from: number; to: number; drive: Drive }[] = [];
+  const callAlong = (waypoints: number[]): Way => {
+    const legs: Way = [];
     const done = new Set(waypoints.map((s) => stops[s]!.place));
     let from = waypoints[0]!;
     for (const goal of waypoints.slice(1)) {
@@ -817,7 +976,18 @@ export function generateBusLines(input: BusLineInput): BusLinePlan {
     return legs;
   };
 
-  const turn = (from: number, to: number): { turn: LineTurn; uturn: boolean } | null => {
+  const pointOf = (s: number) => ({ lane: stops[s]!.lane, positionM: stops[s]!.at.positionM });
+  const drawnPublic = (connectors: number[], s: number, ends: (at: Point) => [Point, Point]) => {
+    const legs = connectors.flatMap((idx) => {
+      const [a, b] = ends(compiled.connectors[idx]!);
+      return drawn.route(a, b, maxBusSpeedMps, true) ?? [];
+    });
+    if (!legs.length) return false;
+    const [first] = legs.sort((a, b) => a.driveS - b.driveS);
+    return first!.roads.every((road) => road === stops[s]!.road || !isPrivate(compiled, road));
+  };
+
+  const turn = (from: number, to: number): Turn | null => {
     if (from === to) return { turn: { kind: 'sameStop' }, uturn: false };
     const plain = drives.between(from, to);
     const d = plain && plain.lengthM <= options.turnM ? plain : drives.around(from, to);
@@ -826,12 +996,77 @@ export function generateBusLines(input: BusLineInput): BusLinePlan {
     const off = drives.off(from);
     const on = drives.on(to);
     if (!off || !on) return null;
-    const out = drives.gatewayName(off.connector);
-    return {
-      turn: { kind: 'gateway', out, in: drives.gatewayName(on.connector) },
-      uturn: false,
-    };
+    const [out, back] = [off, on].map(({ connector }) => compiled.connectors[connector]!.place);
+    // The compile draws these ways anew, by its own rule for roads with limited access.
+    const { connectorsIn } = compiled.places[out!]!;
+    const { connectorsOut } = compiled.places[back!]!;
+    if (
+      !drawnPublic(connectorsIn, from, (at) => [pointOf(from), at]) ||
+      !drawnPublic(connectorsOut, to, (at) => [at, pointOf(to)])
+    )
+      return null;
+    const [outId, backId] = [compiled.places[out!]!.id, compiled.places[back!]!.id];
+    return { turn: { kind: 'gateway', out: outId, in: backId }, uturn: false };
   };
+
+  const callers = kept.map((line) => ({ name: line.name, places: placesOf(line.stops) }));
+  const calls = (line: BusLine) =>
+    placesOf(line.patterns.flatMap((p) => p.stops.map(({ stop }) => stop)));
+  const add = (line: BusLine) => {
+    const served = calls(line);
+    lines.push(line);
+    names.add(line.name);
+    callers.push({ name: line.name, places: served });
+    serve(
+      served,
+      line.patterns.flatMap((p) => p.path.roads),
+    );
+  };
+  const droppedRoutes: BusLinePlan['droppedRoutes'] = [];
+  for (const route of input.routes ?? []) {
+    if (names.has(route.name)) continue;
+    const built = buildRoute(route);
+    if (typeof built === 'string') droppedRoutes.push({ name: route.name, reason: built });
+    else add(built);
+  }
+
+  hubs.forEach((hub, h) => {
+    const own = spokes[h]!.filter((s) => {
+      const { min, max } = length(s);
+      if (max > options.maxLengthM) note(hub.place, 'too_long');
+      else if (max > 3 * min) note(hub.place, 'uneven');
+      else return true;
+      return false;
+    });
+    const to = (s: Spoke) => (s.out ? [s.place] : []);
+    const from = (s: Spoke) => (s.back ? [s.place] : []);
+    for (const s of own)
+      addCandidate(
+        hub.place,
+        [
+          [hub.place, ...to(s)],
+          [...from(s), hub.place],
+        ],
+        [s],
+      );
+    const top = best(own, spokesPerHub);
+    top.forEach((a, i) => {
+      for (const b of top.slice(i + 1)) {
+        let shared = 0;
+        for (const [street, m] of a.streets) if (b.streets.has(street)) shared += m;
+        const whole = (s: Spoke) => [...s.streets.values()].reduce((sum, m) => sum + m, 1);
+        if (shared <= 0.25 * Math.min(whole(a), whole(b)))
+          addCandidate(
+            hub.place,
+            [
+              [...from(a), hub.place, ...to(b)],
+              [...from(b), hub.place, ...to(a)],
+            ],
+            [a, b],
+          );
+      }
+    });
+  });
 
   while (lines.length < maxLines) {
     const open = candidates
@@ -845,14 +1080,9 @@ export function generateBusLines(input: BusLineInput): BusLinePlan {
       if (newPlaces >= 2 || fresh >= options.minNewShare * total) built = build(c);
       if (typeof built !== 'string') {
         // What its stops really serve, not what its way passes.
-        const real = placesOf(built.patterns.flatMap((p) => p.stops.map(({ stop }) => stop)));
-        const got = gain({ places: real });
+        const got = gain({ places: calls(built) });
         if (got.newPlaces >= 2 || got.fresh >= options.minNewShare * total) {
           line = built;
-          serve(
-            real,
-            built.patterns.flatMap((p) => p.path.roads),
-          );
         } else built = 'adds_little';
       }
       c.failed = true;
@@ -863,30 +1093,77 @@ export function generateBusLines(input: BusLineInput): BusLinePlan {
         dropped.push({ waypoints: c.ways[0].map((p) => places[p]!.name), reason: built });
     }
     if (!line) break;
-    lines.push(line);
-    names.add(line.name);
+    add(line);
   }
-  const callers = [
-    ...kept.map((line) => ({ name: line.name, places: placesOf(line.stops) })),
-    ...lines.map(({ name, patterns }) => ({
-      name,
-      places: placesOf(patterns.flatMap((p) => p.stops.map(({ stop }) => stop))),
-    })),
-  ];
+
+  // The hub floor: a line for each hub without one, over streets of other lines and for few people
+  // too, with two stops in one direction, and above `maxLines`. Of those the one that serves most
+  // such hubs, then the next.
+  const servedBy = (hub: Hub) => callers.filter((line) => line.places.has(hub.place));
+  const floorFailed = new Map<number, Map<DropReason, number>>();
+  const floorLine = (hub: Hub): BusLine | null => {
+    const failed = new Map<DropReason, number>();
+    floorFailed.set(hub.place, failed);
+    const over = candidates.filter((c) => c.ways.some((way) => way.includes(hub.place)));
+    for (const all of [over, ...oneWayCandidates(hubs.indexOf(hub))]) {
+      const ranked = all
+        .map((c) => ({ c, score: score(c) }))
+        .sort((a, b) => b.score - a.score || (a.c.key < b.c.key ? -1 : 1));
+      for (const { c } of ranked) {
+        const built = build(c, true);
+        if (typeof built !== 'string') return built;
+        failed.set(built, (failed.get(built) ?? 0) + 1);
+      }
+    }
+    return null;
+  };
+  for (;;) {
+    const without = hubs.filter((hub) => !servedBy(hub).length);
+    const found = without.flatMap((hub) => {
+      const line = floorLine(hub);
+      if (!line) return [];
+      const at = calls(line);
+      return [{ line, serves: without.filter(({ place }) => at.has(place)).length }];
+    });
+    if (!found.length) break;
+    add(found.reduce((a, b) => (b.serves > a.serves ? b : a)).line);
+  }
+
+  let anyDrives: ReturnType<typeof createDrives> | undefined;
+  /** Why no way over a hub has a route. */
+  const cutOff = (h: number): HubReason => {
+    const at = poles(hubs[h]!.place);
+    const anyRoad = (anyDrives ??= createDrives(compiled, stops, true));
+    const joined = (from: number[], to: number[]) =>
+      from.some((a) => to.some((b) => anyRoad.between(a, b)));
+    const bothWays = new Set(spokes[h]!.filter((s) => s.out && s.back).map((s) => s.place));
+    for (const [place] of places.entries())
+      if (
+        place !== hubs[h]!.place &&
+        !bothWays.has(place) &&
+        joined(at, poles(place)) &&
+        joined(poles(place), at)
+      )
+        return 'private_roads';
+    if (!spokes[h]!.some((s) => s.out)) return 'no_way_out';
+    if (!spokes[h]!.some((s) => s.back)) return 'no_way_in';
+    return most(floorFailed.get(hubs[h]!.place)) ?? 'no_route';
+  };
+  const most = (reasons?: Map<DropReason, number>) =>
+    [...(reasons ?? [])].sort((a, b) => b[1] - a[1])[0]?.[0];
   return {
-    hubs: hubs.map((hub) => {
-      const calling = callers.filter((line) => line.places.has(hub.place));
-      const open = candidates.some((c) => c.hub === hub.place && !c.failed);
-      const [most] = [...stopped.get(hub.place)!].sort((a, b) => b[1] - a[1]);
-      const reason = open ? 'line_limit' : (most?.[0] ?? 'no_route');
+    hubs: hubs.map((hub, h) => {
+      const names = servedBy(hub).map(({ name }) => name);
+      const reason = most(stopped.get(hub.place)) ?? 'no_route';
       return {
         ...hub,
-        lines: calling.map(({ name }) => name),
-        reason: calling.length ? null : reason,
+        lines: names,
+        reason: names.length ? null : reason === 'no_route' ? cutOff(h) : reason,
       };
     }),
     lines,
     dropped,
+    droppedRoutes,
     unreachable: [...unreached],
   };
 }

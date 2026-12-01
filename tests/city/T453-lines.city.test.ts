@@ -11,43 +11,52 @@ import { openProject } from '../../src/project/open';
 import { saveProject } from '../../src/project/save';
 import type { Project } from '../../src/project/types';
 import { createRouteProvider, freeFlowLinkCosts } from '../../src/routing';
-import type { City, Scenario } from '../../src/schema';
+import { vehicleClasses, type City, type Scenario } from '../../src/schema';
 import { generate, type GeneratedLines } from '../../src/transit/generate';
+import { readBusRoutes } from '../../src/transit/osm-routes';
 import { limit } from '../timeouts';
 
 // TASK-453: the bus lines of seed 1 over the stops the importer reads (TASK-451), as the archives of
-// the ten cities hold them.
+// the ten cities hold them. No extract has a bus route relation.
 
-/** Lines, and the hubs no line calls at. TASK-421's generator had 30 lines (Heathrow 6) and has 31
- * on these archives (Heathrow 7). 29 are left, since TASK-451 refuses a stop where the bus would
- * stand in a junction group:
- * - Freiburg 1, not 2: Faulerstraße, on both lines, is refused; the second is left, without it.
- * - Lübeck 3, not 4: line 4 called at Fackenburger Allee, on an inner road, where the compile refuses
- *   a stop too.
- * - York 4 as before, but lines 1 and 3 are others: St Denys' Road, on line 1, is refused.
- * - Heathrow 7, not 6: the fork fix (TASK-431) has five more stops and so a line to Heathrow Central.
- * The other cities are as TASK-421 had them; Boston's refused stop was on no line. */
+/** Lines, and the hubs no line calls at with the reason. TASK-421's generator had 30 lines on the
+ * stops of its reading; TASK-451 refuses a stop where the bus would stand in a junction group. Phase
+ * 2 had 29 lines, phase 3 has 32:
+ * - Freiburg 1: Faulerstraße is refused. From the ZOB `routing` has no way out (`lane_infeasible`:
+ *   its exits are roads of a few metres).
+ * - Lübeck 4, not 3: hub floor, Fleischhauerstraße and Koberg, which one-way streets leave to one
+ *   direction.
+ * - York 5, not 4: hub floor, Museum Street, over streets of the others (86%).
+ * - Heathrow 6, not 7: line 7 to the central area drove private airside roads. The extract ends short
+ *   of its public way in, the tunnel from the north, but for gateways.
+ * - Boston 6, not 4: hub floor, MBTA Airport station (a bus gets there only by a gateway) and
+ *   Maverick Street (a dead end, where it turns round).
+ * The other cities are as they were. */
 const expected: Record<string, [lines: number, hubsWithout: Record<string, string>]> = {
-  freiburg: [1, { 'Freiburg ZOB': 'no_route' }],
+  freiburg: [1, { 'Freiburg ZOB': 'no_way_out' }],
   munich: [1, {}],
   sindelfingen: [
     0,
     {
       'Sindelfingen Mercedes-Benz Hst. B': 'no_route',
-      'Mercedes-Benz Hst. K': 'no_route',
+      'Mercedes-Benz Hst. K': 'no_way_in',
     },
   ],
   philadelphia: [3, {}],
-  luebeck: [3, { Fleischhauerstraße: 'no_route', Koberg: 'no_route' }],
-  york: [4, { 'Museum Street': 'no_route' }],
+  luebeck: [4, {}],
+  york: [5, {}],
   'london-city-airport': [2, {}],
-  heathrow: [7, { 'Heathrow Airport Terminal 3': 'too_long' }],
-  'zurich-airport': [4, {}],
-  'boston-logan': [
-    4,
-    { 'MBTA Station - Airport': 'no_route', 'Maverick St @ Lawson St': 'no_route' },
+  heathrow: [
+    6,
+    {
+      'Heathrow Airport Central Bus Station': 'private_roads',
+      'Heathrow Airport Terminal 3': 'private_roads',
+    },
   ],
+  'zurich-airport': [4, {}],
+  'boston-logan': [6, {}],
 };
+const bus = vehicleClasses.indexOf('bus');
 const leftHand = ['york', 'london-city-airport', 'heathrow'];
 
 function compiledOf(city: City) {
@@ -112,6 +121,11 @@ describe.for(Object.keys(expected))('%s', (id) => {
       expect(provenance?.inferred).toEqual(expect.arrayContaining(['seats', 'places']));
   });
 
+  test('its extract maps no bus route', () => {
+    expect(readBusRoutes(data, city)).toEqual([]);
+    expect(data.relation.filter(({ tag }) => tag.type === 'route')).toEqual([]);
+  });
+
   test('saved and opened again, the plan has the same bytes', async () => {
     const opened = await openProject(await saveProject(project));
     if (!opened.ok) throw new Error(opened.error);
@@ -173,6 +187,11 @@ describe.for(Object.keys(expected))('%s', (id) => {
           for (const movement of join(way))
             if (movement.turn === 'uturn')
               expect(compiled.nodes[movement.node]!.group).toBeUndefined();
+        // No private road but a stop's own, and none of the ten has a stop on one.
+        for (const road of [...driven, ...pattern.turn!.legs.flatMap((leg) => leg.roads)])
+          expect(['yes', 'destination'], `${line.name}: ${roads[road]!.id}`).toContain(
+            roads[road]!.access[bus],
+          );
         for (const { stop } of pattern.stops)
           expect(inGroup(lanes[transit.stops[stop]!.lane]!.road)).toBe(false);
       }
@@ -213,8 +232,8 @@ describe.for(Object.keys(expected))('%s', (id) => {
   });
 });
 
-test('the ten cities give 29 lines, none in Sindelfingen', () => {
+test('the ten cities give 32 lines, none in Sindelfingen', () => {
   expect(Object.keys(counts).sort()).toEqual(Object.keys(realPlaceBuilds).sort());
-  expect(Object.values(counts).reduce((sum, lines) => sum + lines, 0)).toBe(29);
+  expect(Object.values(counts).reduce((sum, lines) => sum + lines, 0)).toBe(32);
   expect(counts.sindelfingen).toBe(0);
 });
