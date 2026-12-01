@@ -84,8 +84,9 @@ export class VehiclePoses {
       this.widths[i] = 0;
       if (lane >= 0 && snapshot.lateralM[i] !== 0) {
         const target = this.city!.lanes[lane]!;
-        const source = this.city!.lanes[snapshot.lateralM[i]! > 0 ? target.right : target.left]!;
-        this.widths[i] = (source.widthM + target.widthM) / 2;
+        // None beside the kerb lane, where a bus slides into its bay or out (TASK-452).
+        const source = this.city!.lanes[snapshot.lateralM[i]! > 0 ? target.right : target.left];
+        this.widths[i] = ((source ?? target).widthM + target.widthM) / 2;
       }
     }
     this.segments.length = snapshot.count;

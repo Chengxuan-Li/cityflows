@@ -50,6 +50,10 @@ files; `sim/intersection.ts`, `merge.ts`, `origin-courtesy.ts` unless phase 5 is
 4. **Ten cities** (after 451 P3, 453 P2): 06:00 to 10:00 at 0.15, seeds 1 to 3, service off and on. Runs by outcome,
    detours, spared jams, waits to leave a stop, lateness, headway deviation, car delay, respawns, step time. *Gate:*
    off equals main; on, no bus respawned or failed, nothing standing over 900 s unnamed. Car delay is reported, no bar.
+   *Ran 2026-12-01* (`docs/findings/2026-12-01-bus-cities`, `bench/bus-day.ts`, `bench/bus-day-report.ts`): the gates pass, six
+   cities run every bus. Before the service is on anywhere: `entryChain` (Heathrow line 1), walkers who wait at a zebra under
+   a standing bus (Boston) and room for 12 m at a full exit (London City), all outside this task. Zurich's layover bay waits up
+   to 1,796 s for a gap: the case for phase 5.
 5. **Yield to a leaving bus,** only if approved: per country, flag per stop, by the cooperative yield. *Gate:*
    capacity table and the bay test before and after, reported; judged by what drivers do, not by delay.
 

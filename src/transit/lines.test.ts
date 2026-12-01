@@ -206,3 +206,32 @@ test('headways follow the hours of travel and cover 05:00 to 24:00', () => {
   expect(at(17)).toBe(900);
   expect(headwayWindows(hourWeights, 20000).some((w) => w.headwayS === 600)).toBe(true);
 });
+
+test('passengers count at the terminals by the schedule, if asked for', () => {
+  const square = (x: number) => [
+    [
+      { x, y: 0 },
+      { x: x + 10, y: 0 },
+      { x: x + 10, y: 10 },
+      { x, y: 10 },
+    ],
+  ];
+  const stands = [5, 8, 20, 1005].map((x, i) => [
+    `st:${i}`,
+    { id: `st:${i}`, kind: i === 1 ? 'cargo' : 'contact', pos: { x, y: 40 } },
+  ]);
+  const airport = {
+    icao: 'EGLC', // 150 movements a day
+    terminals: { 'tm:1': { rings: square(0) }, 'tm:2': { rings: square(1000) } },
+    stands: Object.fromEntries(stands) as object,
+  } as unknown as NonNullable<typeof city.airport>;
+  const people = (perMovement?: number, icao = 'EGLC') =>
+    busLineCityInput({ ...city, airport: { ...airport, icao } }, demand, perMovement).people;
+  const none = people();
+  expect(none).toEqual(busLineCityInput(city, demand).people);
+  expect(people(60).slice(none.length)).toEqual([
+    { pos: { x: 5, y: 5 }, count: 6000 },
+    { pos: { x: 1005, y: 5 }, count: 3000 },
+  ]);
+  expect(people(60, 'XXXX')).toEqual(none);
+});

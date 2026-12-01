@@ -485,3 +485,24 @@ test('T452 a grid without a plan takes no bus points', () => {
   expect(engine.buses()).toEqual([]);
   expect(engine.metrics()).not.toHaveProperty('buses');
 });
+
+test('T452 a block starts at a stop on a lane shorter than its bus', () => {
+  const { city, node, road } = buildCity('Short lane', 1);
+  const [a, b] = [node(200, 0), node(208, 0)];
+  road(node(0, 0), a);
+  const short = road(a, b);
+  const onward = road(b, node(700, 0));
+  const plan = withBusPlan(city, [
+    {
+      id: 'short',
+      departS: 160,
+      start: { laneId: `${short.id}#0`, positionM: 8 },
+      stops: [{ laneId: `${onward.id}#0`, positionM: 200, dwellS: 20, bay: 'lane' }],
+      exit: { laneId: `${onward.id}#0`, positionM: 400 },
+    },
+  ]);
+  const engine = load(plan);
+  until(engine, 400);
+  expect(engine.metrics().buses!.skipped).toEqual({});
+  expect(engine.busRuns()).toMatchObject([{ state: 'done' }]);
+});
