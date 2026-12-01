@@ -23,7 +23,7 @@ import { watchRiders, type Riders } from './rider-watch';
 // TASK-452 phase 4: the bundled cities' mornings with the bus service off and on. Usage:
 //   node --experimental-strip-types --import ./bench/register.ts bench/bus-day.ts <out dir>
 //     [--city all | id,id] [--seed 1-3] [--scale 0.15] [--from 6] [--to 10] [--service off,on]
-//     [--dwell 0] [--boarding 1] [--stand 8-8.5] [--jobs 4]
+//     [--dwell 0] [--boarding 1] [--stand 8-8.5] [--jobs 4] [--free 3]
 // TASK-455 phase 4: `--boarding` multiplies the seconds a person takes in a bus's doors, `--stand`
 // holds every bus where it is between two hours (a speed limit of nothing).
 // Writes one JSON file a run, when it ends: what is there already is kept, so a stopped batch goes
@@ -437,6 +437,7 @@ async function main() {
       boarding: { type: 'string', default: '1' },
       stand: { type: 'string' },
       jobs: { type: 'string', default: '4' },
+      free: { type: 'string', default: '3' },
       worker: { type: 'boolean', default: false },
     },
   });
@@ -528,12 +529,12 @@ async function main() {
         done();
       });
     });
-  // One start every 10 s, and only with memory for it.
+  // One start every 10 s, and only with memory for it (GB).
   let gate: Promise<BusDayOptions | undefined> = Promise.resolve(undefined);
   const take = () =>
     (gate = gate.then(async () => {
       do await new Promise((r) => setTimeout(r, 10000));
-      while (queue.length && freemem() < 3 * 2 ** 30);
+      while (queue.length && freemem() < Number(values.free) * 2 ** 30);
       return queue.shift();
     }));
   await Promise.all(
