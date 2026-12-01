@@ -46,7 +46,7 @@ interface Point {
 }
 
 /** Ways of a bus over the compiled roads, for the stations of a plan. */
-function createWays(compiled: CompiledCity) {
+export function createWays(compiled: CompiledCity) {
   const { roads, lanes, movements } = compiled;
   const usable = (lane: number) =>
     lanes[lane]!.allowed.includes('bus') && roads[lanes[lane]!.road]!.access[busClass] !== 'no';

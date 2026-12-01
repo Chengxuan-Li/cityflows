@@ -488,6 +488,7 @@ export const useAppStore = create<AppState>((set, get) => {
           selection?.kind === 'hold' ||
           selection?.kind === 'flight-board' ||
           selection?.kind === 'platform' ||
+          selection?.kind === 'busStop' ||
           (selection?.kind === 'place' &&
             Boolean(
               get().session?.project.city.places[

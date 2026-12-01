@@ -13,6 +13,7 @@ const labels: [keyof LayerVisibility, string][] = [
   ['context', 'Surroundings'],
   ['labels', 'Labels'],
   ['rail', 'Rail'],
+  ['busStops', 'Bus stops'],
   ['overheadLines', 'Overhead lines'],
   ['buildingDetails', 'Building details'],
   ['parkingStalls', 'Parking stalls'],
@@ -100,6 +101,7 @@ export function Layers() {
             (key !== 'basemap' || hasGeo) &&
             (key !== 'context' || hasContext) &&
             (key !== 'rail' || Boolean(session?.project.city.rail)) &&
+            (key !== 'busStops' || Boolean(session?.compiled.transit)) &&
             (key !== 'overheadLines' || Boolean(session?.project.city.rail)) &&
             (key !== 'buildingDetails' || showBuildingDetails) &&
             (key !== 'trees' || hasTrees) &&

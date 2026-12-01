@@ -8,6 +8,7 @@ import {
 } from './city.schema';
 import { airportSchema, runwayOperationsSchema } from './airport.schema';
 import type { HistoryEntry } from './history';
+import { operationsPlanSchema } from './transit.schema';
 
 const nodeId = z.string().regex(/^n:\d+$/);
 const roadId = z.string().regex(/^r:\d+$/);
@@ -34,6 +35,24 @@ const airportPatchSchema = z.object({
   runwayOperations: runwayOperationsSchema.nullable().optional(),
 });
 
+const { stops, lines, vehicleTypes, depots, disruptions, source } = operationsPlanSchema.shape;
+const transitPatchSchema = z.object({
+  set: z.object({
+    stops: stops.optional(),
+    lines: lines.optional(),
+    vehicleTypes: vehicleTypes.optional(),
+    depots: depots.optional(),
+  }),
+  remove: z.object({
+    stops: z.array(stops.keyType).optional(),
+    lines: z.array(lines.keyType).optional(),
+    vehicleTypes: z.array(vehicleTypes.keyType).optional(),
+    depots: z.array(depots.keyType).optional(),
+  }),
+  disruptions: disruptions.nullable(),
+  source: source.optional(),
+});
+
 export const patchSchema = z.object({
   markingTheme: citySchema.shape.markingTheme.nullable(),
   metadata: z
@@ -58,6 +77,7 @@ export const patchSchema = z.object({
     junctionGroups: z.array(junctionGroupId).optional(),
   }),
   airport: airportPatchSchema.optional(),
+  transit: transitPatchSchema.nullable().optional(),
   nextId: z.int().nonnegative().optional(),
 });
 
