@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { createAircraftFleet } from '../../src/sim/aircraft';
+import { createAircraftFleet, type AircraftPoseSnapshot } from '../../src/sim/aircraft';
 import { overlaps } from './aircraft-checks';
 import { airportFixture } from './airside-fixture';
 import { setup } from './fixtures';
@@ -69,6 +69,57 @@ test('a departure passing a helipad waits for its helicopter, which climbs clear
   expect(fleet.statusOf(heavy.id)).toBe('ready-for-pushback');
   expect(fleet.requestHelicopterDeparture(helicopter.id, Math.PI / 2).ok).toBe(true);
   run(fleet, 300, 2400, () => fleet.metrics().departed === 2);
+  expect(fleet.metrics()).toMatchObject({ departed: 2, stuck: 0 });
+});
+
+function parkedWithTaxiWaiter() {
+  const { city, stands } = airportFixture();
+  const pad = { x: 115, y: 237 };
+  city.airport!.helipads['hl:1']!.pos = pad;
+  city.airport!.helipads['hl:2'] = { id: 'hl:2', pos: { x: 65, y: pad.y } };
+  const fleet = createAircraftFleet(setup(city).airside!, 1);
+  const heavy = fleet.spawnParked({ typeId: 'B77W', stand: stands.E1 });
+  if (!heavy.ok) throw new Error(heavy.reason);
+  expect(fleet.requestDeparture(heavy.id, '27').ok).toBe(true);
+  const pose = (id: number) => fleet.snapshot().find((p) => p.id === id);
+  // Admit the widebody first. It acquires a wait for the pad on its way along the taxiway.
+  const taxiS = run(fleet, 0, 120, () => fleet.statusOf(heavy.id) === 'taxi');
+  expect(taxiS).toBeLessThan(120);
+  const helicopter = fleet.spawnHelicopterParked('A139', 'hl:1', taxiS);
+  if (!helicopter.ok) throw new Error(helicopter.reason);
+  const stopS = run(
+    fleet,
+    taxiS,
+    180,
+    () =>
+      pose(heavy.id)?.speedMps === 0 &&
+      fleet.debugSnapshot().waits.some(({ from, to }) => from === heavy.id && to === helicopter.id),
+  );
+  expect(stopS).toBeLessThan(180);
+  expect(pose(heavy.id)).toMatchObject({ state: 'taxi', speedMps: 0 });
+  expect(overlaps(fleet.snapshot())).toEqual([]);
+  return { fleet, pad, stopS, pose, helicopter: helicopter.id };
+}
+
+test('TASK-405 climbs vertically over a taxi waiter clear of the pad but in the low sweep', () => {
+  const { fleet, pad, stopS, pose, helicopter } = parkedWithTaxiWaiter();
+  expect(fleet.requestHelicopterDeparture(helicopter, Math.PI).ok).toBe(true);
+  const low: AircraftPoseSnapshot[] = [];
+  run(fleet, stopS, stopS + 10, () => {
+    const p = pose(helicopter);
+    if (p && p.heightM > 15 && p.heightM < 20) low.push(p);
+  });
+  expect(low.length).toBeGreaterThan(0);
+  for (const p of low) expect(p).toMatchObject({ ...pad, state: 'vertical-climb', speedMps: 0 });
+  run(fleet, stopS + 10.1, 1800, () => fleet.metrics().departed === 2);
+  expect(fleet.metrics()).toMatchObject({ departed: 2, stuck: 0 });
+});
+
+test('TASK-405 refuses a hover transfer through a taxi waiter, which can leave after liftoff', () => {
+  const { fleet, stopS, helicopter } = parkedWithTaxiWaiter();
+  expect(fleet.requestHoverTaxi(helicopter, 'hl:2')).toMatchObject({ ok: false });
+  expect(fleet.requestHelicopterDeparture(helicopter, Math.PI).ok).toBe(true);
+  run(fleet, stopS, 1800, () => fleet.metrics().departed === 2);
   expect(fleet.metrics()).toMatchObject({ departed: 2, stuck: 0 });
 });
 

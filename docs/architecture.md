@@ -2052,7 +2052,9 @@ carry no persons and generate no road trips.
   threshold, or the ICAO wake pair if longer, at the follower's approach speed; A388 super,
   double-deckers and widebodies heavy, private light, the rest medium; super to heavy, medium,
   light 6, 7, 8 NM, heavy to the same 4, 5, 6, medium to light 5), so several can be on final
-  to one runway. It books each resource from 35 s before the threshold to 5 s after estimated
+  to one runway. At handoff to taxi, the runway retains the arrival's threshold time and wake
+  category for the same spacing check on later releases (TASK-404). It books each resource from
+  35 s before the threshold to 5 s after estimated
   clearance, then takes them 30 s before the threshold. If a holder remains, it goes around
   straight ahead at approach speed and its climb gradient, then queues again. TASK-330, on a
   runway that crosses no other (no intersection area): the booking starts 10 s before the
@@ -2153,7 +2155,11 @@ carry no persons and generate no road trips.
   of its footprint until it has climbed clear. A helicopter does not start a departure or
   hover-taxi, and on a landing hovers at the point where it would come below 20 m, while a
   fixed-wing body stands in its footprint or one moving there cannot stop short of it (those
-  that can are ordered to wait for it; those already waiting for it do not hold it).
+  that can are ordered to wait for it). TASK-405: an existing wait for the pad is not clearance
+  for a longer sweep. If a fixed-wing aircraft already waiting cannot clear the departure sweep,
+  the helicopter first climbs vertically to 20 m in its parked heading, provided that footprint
+  is clear. A hover-taxi in the same situation is refused rather than waiting on both sides.
+  An arrival at its hover point has not yet ordered aircraft to wait for it.
   TASK-399 also keeps unrelated helicopters out of that low footprint. A parked helicopter
   obstructs only with its body, not its next requested path. If its usual departure sweep
   would touch another parked helicopter, it climbs straight to 20 m before turning or moving
@@ -2166,6 +2172,15 @@ carry no persons and generate no road trips.
   [FAA JO 7110.65 §3-11-5](https://www.faa.gov/air_traffic/publications/atpubs/atc_html/chap3_section_11.html).
   Applying it to the entire remaining path and using 20 m as the boundary of the low sweep
   are simulator assumptions, not local minima for the modeled airports.
+  TASK-399 Phase 2 tests literal crossings of the finite fixed-wing arrival and departure paths
+  by default (`T399X=0` turns it off). It holds a helicopter before dispatch or lift-off if its estimated crossing
+  below 300 m is within 300 m vertically and 30 s either side of a fixed-wing passage. An
+  arrival checks again upstream of the first affected crossing, aiming for 300 m laterally from
+  all affected lines. It hovers there only until the current forecasts leave a gap. Forecasts
+  use accepted approaches, granted line-ups and active take-off profiles, including recent flown
+  passages. The helicopter takes no runway booking or claim and the fixed-wing admission rules
+  do not read its crossing hold. This is a simulator rule for known movements, not a guarantee
+  about future grants, a parallel-route rule, or a wake or visual-separation model.
 - **Operations API** (TASK-299): `spawnParked`, `requestArrival({ typeId, runwayEnd, stand })`,
   `requestDeparture(id, end)`, `requestTow`, the helicopter requests, `drainEvents()` (landed,
   parked, off-block, departed, towed, go-around), `parked()`, `standFree`, `standAdmits`, `metrics()`.
