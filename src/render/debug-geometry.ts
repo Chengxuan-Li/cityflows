@@ -6,6 +6,7 @@ import { gradeHeightM, gradeProfiles, profileHeightAt } from '../network/heights
 import { railHeightAt, railHeights } from '../network/rail';
 import type { DebugSnapshot, VehicleDebug } from '../sim/debug-snapshot';
 import type { DebugOverlay } from './debug-settings';
+import { unusedBusStops } from './bus-stops';
 import { movementLight, signalHeads, signalLight } from './layers/signals';
 import { connectorPosition } from './picking';
 import type { CityGeometry, Pick, SignalStates, VehicleSnapshot } from './types';
@@ -580,6 +581,19 @@ function placesAndAccess(
         minScale: 1,
       });
   }
+  // TASK-451: the mapped stops no bus can use, and why.
+  for (const { stop, name, pos, reason } of source ? unusedBusStops(city, source) : [])
+    items.push({
+      kind: 'dot',
+      at: at(pos, ground(pos)),
+      ink: 'red',
+      radius: 4,
+      hollow: true,
+      target: {
+        label: `Unused bus stop ${name || city.transit!.stops[stop]!.id} · ${reason.replaceAll('_', ' ')}`,
+        pick: { kind: 'busStop', stop },
+      },
+    });
   for (const space of city.parkingSpaces ?? []) {
     const access = connectorPosition(city, city.connectors[space.connector]!);
     items.push(
