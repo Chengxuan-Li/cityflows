@@ -19,7 +19,7 @@ approved all three; road behaviour is judged by whether it is conceptually right
 
 **Left out of rule 3.** A car behind another on a lane (not a head, as before); trips still queued at their origin (no car stands);
 buses. The rail exemption is for driving cars only: one at its destination does not wait for the train. Two consequences: a car waiting
-at a full place, or early at an event's gate, also leaves after 180 s; and a car in a lot queue counts by itself, so one behind a
+at a full place, or early at an event's gate, also leaves after 180 s (no longer: TASK-448); and a car in a lot queue counts by itself, so one behind a
 long stand can leave before its head moves.
 
 **Munich**, bundled, 0.15, mode choice on, 07:00 to 24:00 (`bench/day-jam.ts`), before and after:

@@ -1684,6 +1684,7 @@ function createRun({
    * TASK-442: so do cars standing at one place at their destination, not admitted, or in a lot,
    * for the way ahead or for a gap at the exit (`parking.waiting`). A car in a parking manoeuvre,
    * or a bus at a stop, is not waiting. TASK-452: nor does it count behind a bus at a stop.
+   * TASK-448: nor does a car its place's events or capacity hold: that wait ends by rule.
    */
   function recoverGridlock(timeS: number) {
     const { respawnS, maxRespawns } = params.gridlock;
@@ -1692,7 +1693,8 @@ function createRun({
     for (let i = 0; i < orderCount; i++) {
       const id = order[i]!;
       if (vehicles.state[id] === QUEUED_DESTINATION && id < firstBus) {
-        vehicles.jamS[id] = parking.moving[id] ? 0 : vehicles.jamS[id]! + dtS;
+        vehicles.jamS[id] =
+          parking.moving[id] || connectors.placeHolds(id, timeS) ? 0 : vehicles.jamS[id]! + dtS;
         if (vehicles.jamS[id]! >= respawnS - 1e-9) respawning.push(id);
         continue;
       }
