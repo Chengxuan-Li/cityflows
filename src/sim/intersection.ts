@@ -261,12 +261,18 @@ export function createIntersections(
         while (lane.lengthM < profile(id).lengthM + params.idm.minGapM) {
           const step = plan.step + movements.length;
           if (step === plan.route.roads.length - 1) break;
-          const next = lane.out.find(
+          const onward = lane.out.filter(
             (m) =>
               continuations[m] &&
               compiled.lanes[compiled.movements[m]!.toLane]!.road === plan.route.roads[step + 1] &&
               allowedLanes[vehicles.vclass[id]!]![compiled.movements[m]!.toLane],
           );
+          // TASK-470: into the lane the route planned, or one it can go on from; a body longer than
+          // that road cannot change lanes on it.
+          const next =
+            onward.find((m) => m === planned[step]) ??
+            onward.find((m) => usableExit([...movements, m])) ??
+            onward[0];
           if (next === undefined) break;
           movements.push(next);
           lane = compiled.lanes[compiled.movements[next]!.toLane]!;
