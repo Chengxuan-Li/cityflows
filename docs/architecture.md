@@ -3375,8 +3375,8 @@ give up after 30 min as others do. On the timetable nothing of this differs from
 With the bus service on, riders of the mode choice take buses too (`transit/boarding.ts` is the
 boundary to `bus-operations.ts`). At a call those who get off do, then those who wait get on while there
 is room and the run still reaches their stop, until it goes; the ledger's call has who got on, off and
-was left. Capacity is the vehicle type's `places`, or where it names none a 12 m bus's 83: 32 seated and
-51 standing (CaetanoBus e.City Gold 12 m, data sheet,
+was left. Capacity is the vehicle type's `places`, or where it names none or only assumes them
+(`provenance.inferred`, as generated types do) a 12 m bus's 83: 32 seated and 51 standing (CaetanoBus e.City Gold 12 m, data sheet,
 https://caetanobus.pt/wp-content/uploads/2025/06/e.City-Gold-12m_EN.pdf; its 85 count the driver and a
 wheelchair). A late bus is waited for: no new plan, the next run that reaches the stop. Where the
 planned run is cancelled or the stop is closed or gone, the rider plans once more from there; without a
