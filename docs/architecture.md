@@ -1691,6 +1691,60 @@ type AirsideVertex = { node: string } | { edge: string; atM: number } | { pos: V
   change does. Until then the map draws the edited airside and maps the loaded run's aircraft
   routes and cleared stop bars onto it by id; the aircraft inspector reads the loaded graph.
 
+TASK-456 adds edits of the operations plan (`editor/commands/transit.ts`). Patches carry
+`transit: { set, remove }` of the plan's stops, lines, vehicle types and depots, the whole
+`disruptions` (null = none) and `source`; on a city without a plan the patch makes one, and
+`transit: null` takes it away (an empty plan is none). Inverse patches and `diffCity` (batches,
+restore and the saved baseline) cover it. Undo gives the plan's bytes back: its records keep their
+ids ascending. The editor checks the edited plan with `operationsPlanSchema` (`transit_invalid`).
+`historyVersion` stays 1. Commands:
+
+```ts
+  | { kind: 'addStop'; stop: Given<TransitStopSpec> }       // Given: without id and provenance
+  | { kind: 'moveStop'; stopId: TransitStopId; at: TransitStopSpec['at'] }
+  | { kind: 'setStop'; stopId: TransitStopId; name?; bay?; capacity?; places?; shelter? }   // null clears
+  | { kind: 'deleteStop'; stopId: TransitStopId }
+  | { kind: 'addLine'; line: Given<Omit<Line, 'patterns'>> & { patterns: Omit<Pattern, 'id'>[] } }
+  | { kind: 'setLine'; lineId: LineId; name?; mode?; color?; vehicleType?; depot? }         // null clears
+  | { kind: 'setPattern'; lineId: LineId; patternId?: PatternId; pattern: Omit<Pattern, 'id'> | null }
+  | { kind: 'setService'; lineId: LineId; patternId: PatternId; service: Service }
+  | { kind: 'deleteLine'; lineId: LineId }
+  | { kind: 'setDepot'; depotId?: DepotId; depot: Given<Depot> }
+  | { kind: 'deleteDepot'; depotId: DepotId }
+  | { kind: 'setVehicleType'; vehicleTypeId?: VehicleTypeId; vehicleType: Given<VehicleType> }
+  | { kind: 'setDisruption'; index?: number; disruption: Disruption | null }
+```
+
+- Without the id of its pattern, depot, vehicle type or disruption a command adds one; `null` in
+  its place removes the pattern or disruption. Unknown ids throw.
+- An element a command addresses has `provenance.source` `'authored'` from then on (its `osmIds`
+  stay), so a second generation keeps it. What only follows keeps its source: a line whose stop or
+  depot is deleted, anything a road edit carries.
+- `deleteStop` takes the stop out of the patterns that call there and its closures out of the
+  disruptions; `deleteLine` its disruptions; `deleteDepot` leaves its lines without one. After
+  `deleteStop` and `moveStop` a binding path that no longer leads along its stops is repaired as
+  below.
+- Road edits carry the plan. A stop or a depot on a road stays where it stood, on the road that is
+  there now (the half of a split, the merged road), at most at the stop line; `transit_stop_moved`
+  past 1 cm. A stop in the outermost lane on the kerb side a bus may use (lane 0 in left-hand
+  traffic) is in that lane after the edit too; a stop in another lane stays in it while it takes
+  buses, else it goes to the kerb lane. With no lane for buses it keeps the outermost and its line
+  is off by the compile. A stop whose road runs the other way becomes `unused` (`wrong_side`), one
+  whose road comes inside a junction group `unused` (`junction_group`), with `transit_stop_off`;
+  nothing turns it on again but undo or `moveStop`. A stop or depot whose road is gone goes
+  (`transit_stop_removed`, `transit_depot_removed`), its lines go on without it.
+- A bus line's binding roads follow section by section, stop to stop: a section whose streets are
+  still there keeps them under their new ids, another gets the compile's fastest way
+  (`createWays`, `network/transit.ts`) with `transit_path_rerouted`, which also names a line
+  without a binding path whose way changed. Where there is no way the binding is dropped: the line
+  is off (`transit_path_broken`) until there is one, never deleted. Where a stop is off, the line
+  is off and its binding stays. A line off before the edit only has its roads renamed. Covered:
+  `addRoad`, `deleteRoad`, `splitRoad`, `mergeRoads`, `moveNode`, ramps, roundabouts (the sections
+  through the junction are routed again), `reverseRoad`, `setStreetDirection`, `setRoadLanes`,
+  `setRoadAccess`, `setCrossing`, `joinJunctions`, `leaveJunctionGroup`. Not covered, the compile
+  warns and the line is off: turn rules, controls and signals, deleted places. Cities without a
+  plan compile and patch as before.
+
 Lives in `src/editor`. The editor owns one `City` and exposes:
 
 ```ts
@@ -1728,6 +1782,7 @@ interface Patch {
   metadata?: Pick<City, 'name' | 'drivingSide' | 'geo'>;
   set: { nodes?: Record<NodeId, Node>; roads?: Record<RoadId, Road>; places?: Record<PlaceId, Place>; parking?: Record<ParkingId, ParkingFacility> };
   remove: { nodes?: NodeId[]; roads?: RoadId[]; places?: PlaceId[]; parking?: ParkingId[] };
+  transit?: TransitPatch | null;     // TASK-456
   nextId?: number;
 }
 

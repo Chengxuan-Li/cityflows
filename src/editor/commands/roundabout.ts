@@ -456,7 +456,10 @@ function buildRoundabout(
   // relocation compiles the city twice).
   const changed = new Set([...removed, ...Object.keys(diffCity(original, draft).set.roads ?? {})]);
   const owners = [...Object.values(original.places), ...Object.values(original.parking ?? {})];
-  if (owners.some((owner) => owner.connectors.some((c) => changed.has(c.roadId)))) {
+  if (
+    original.transit ||
+    owners.some((owner) => owner.connectors.some((c) => changed.has(c.roadId)))
+  ) {
     const onCenter = Object.values(halves).flat();
     for (const id of removed) halves[id] = onCenter;
     const placed = relocateConnectors(original, diffCity(original, draft), halves);
