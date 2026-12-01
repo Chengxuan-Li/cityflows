@@ -244,11 +244,13 @@ test('stops: one is added by a kerb, given a bay and moved; unused ones say why'
   expect(errors).toEqual([]);
 });
 
-test('a city without a plan has the tool and nothing else', async ({ page }) => {
+test('a city without a plan has the tool and no line', async ({ page }) => {
   await page.setViewportSize({ width: 1400, height: 900 });
   await page.goto('/?city=grid5x5');
   await expect(button(page, 'Play')).toBeEnabled();
-  await expect(button(page, 'Bus lines')).toHaveCount(0);
+  await (await sidebarSection(page, 'Bus lines')).click();
+  await expect(page.getByRole('list', { name: 'Lines', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('list', { name: 'Unused stops' })).toHaveCount(0);
   await button(page, 'Transit').click();
   await expect(page.getByLabel('Transit options')).toContainText('No stop a bus can use');
   await page.keyboard.press('1');

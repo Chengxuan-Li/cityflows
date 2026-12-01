@@ -11,18 +11,17 @@ import { limit } from '../timeouts';
 const compiled = (city: City) => {
   const result = compile(city);
   if (!result.ok) throw new Error(JSON.stringify(result.diagnostics.slice(0, 3)));
-  expect('transit' in result.compiled).toBe(false);
   return result;
 };
 
 // Nothing is pinned to the importer or the geometry of the day: an archive is compared with its
-// own saves, and its compile with the same city given an empty plan. (Archives are written in the
+// own saves, and its compile without its plan (TASK-453) with the same city given an empty plan and
+// with its own: but for the compiled plan, the same. (Archives are written in the
 // builder's key order, a save in the schema's, so the first save moves keys, as it always has.)
-describe('ten archives without a plan compile and serialize as before', () => {
+describe('ten archives without their plan compile and serialize as before', () => {
   test.for(Object.keys(realPlaceBuilds))('%s', { timeout: limit(300_000) }, async (id) => {
     const archive = JSON.parse(readFileSync(projectFile(id), 'utf8'));
     const project = await openBundled(id);
-    expect('transit' in project.city).toBe(false);
     const { projectId, savedAt, licenses } = archive.manifest;
     const saved = await saveProjectJson(project, { projectId, savedAt, licenses });
     expect(isDeepStrictEqual(JSON.parse(saved).city, archive.city)).toBe(true);
@@ -38,7 +37,15 @@ describe('ten archives without a plan compile and serialize as before', () => {
       depots: {},
       source: 'imported',
     } as const;
-    const [without, withEmpty] = [project.city, { ...project.city, transit }].map(compiled);
+    const { transit: plan, ...bare } = project.city;
+    expect(Object.keys(plan!.stops).length).toBeGreaterThan(0);
+    const [without, withEmpty] = [bare, { ...bare, transit }].map(compiled);
+    expect('transit' in without!.compiled).toBe(false);
     expect(isDeepStrictEqual(withEmpty, without)).toBe(true);
+    const { compiled: planned, ...rest } = compiled(project.city);
+    expect(planned.transit!.linesOff).toBe(0);
+    const same: Partial<typeof planned> = { ...planned };
+    delete same.transit;
+    expect(isDeepStrictEqual({ ...rest, compiled: same }, without)).toBe(true);
   });
 });

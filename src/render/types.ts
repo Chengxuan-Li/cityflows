@@ -134,6 +134,7 @@ export interface RouteOverlay {
 export interface LayerVisibility {
   rail: boolean;
   busStops: boolean;
+  busLines: boolean;
   labels: boolean;
   overheadLines: boolean;
   buildingDetails: boolean;
@@ -168,6 +169,7 @@ export interface LayerVisibility {
 export const defaultLayers: LayerVisibility = {
   rail: true,
   busStops: true,
+  busLines: false,
   labels: true,
   overheadLines: true,
   buildingDetails: true,

@@ -35,6 +35,7 @@ import { bundledProject } from './bundled-projects';
 import { selectionAfterEdit } from './edit-selection';
 import { restoreBaseline, saveBaseline, type Variant } from '../project/scenarios';
 import type { HeadlessResult } from '../host/protocol';
+import type { GeneratedLines } from '../transit/generate';
 import type { RoadDifference } from '../render/types';
 
 export interface Comparison {
@@ -107,6 +108,12 @@ export const speeds = [1, 2, 5, 10, 20];
 export type SheetName = 'new' | 'import' | 'export' | 'commands' | 'shortcuts';
 export type ExportFormat = 'geojson' | 'trips' | 'road-metrics' | 'trajectories';
 
+/** TASK-453: what the last generation of bus lines said, for as long as `lines` are the city's. */
+export interface LineReport extends Pick<GeneratedLines, 'hubs' | 'dropped' | 'reason'> {
+  seed: number;
+  lines: NonNullable<Project['city']['transit']>['lines'] | undefined;
+}
+
 interface AppState {
   viewMode: '2d' | '3d';
   belowGround: boolean;
@@ -126,12 +133,16 @@ interface AppState {
   layersOpen: boolean;
   metricsOpen: boolean;
   demandOpen: boolean;
+  transitOpen: boolean;
+  toggleTransit: () => void;
+  /** Bus lines over the city's stops in the place of those generated before (restart to apply). */
+  generateLines: (seed: number) => Promise<void>;
+  generatingLines: boolean;
+  lineReport: LineReport | null;
   toggleLayer: (layer: keyof LayerVisibility) => void;
   toggleLayers: () => void;
   toggleMetrics: () => void;
   toggleDemand: () => void;
-  transitOpen: boolean;
-  toggleTransit: () => void;
   sidebarOpen: boolean;
   inspectorOpen: boolean;
   toggleSidebar: () => void;
@@ -260,8 +271,10 @@ export const useAppStore = create<AppState>((set, get) => {
       const { session, run, selection } = get();
       if (!session || !run || (get().viewMode === '3d' && !displayOnly)) return;
       const { editor, engine, project } = session;
+      const before = editor.history.at(-1);
       const result = apply(editor);
       if (!result) return;
+      const entry = mode === 'undo' ? before : editor.history.at(-1);
       if (!result.ok) {
         set({ rejectedEdit: result.diagnostics });
         return;
@@ -283,7 +296,9 @@ export const useAppStore = create<AppState>((set, get) => {
         run.stale ||
         session.populationKey !== demandKey(city) ||
         scheduleKey(project.city) !== scheduleKey(city) ||
-        airportChanged(project.city, city);
+        airportChanged(project.city, city) ||
+        // TASK-453: new lines wait for a restart, as does taking them back.
+        entry?.label === 'setTransit';
       set({
         session: {
           ...session,
@@ -461,6 +476,7 @@ export const useAppStore = create<AppState>((set, get) => {
         personId: null,
         person: null,
         rejectedEdit: [],
+        lineReport: null,
       });
       // Requests already sent to the replaced engine (the map, inspectors, panels, the test hook
       // reading `session.engine`) get its replies instead of a rejection (TASK-200).
@@ -640,7 +656,47 @@ export const useAppStore = create<AppState>((set, get) => {
     toggleLayers: () => set(({ layersOpen }) => ({ layersOpen: !layersOpen })),
     toggleMetrics: () => set(({ metricsOpen }) => ({ metricsOpen: !metricsOpen })),
     transitOpen: false,
+    generatingLines: false,
+    lineReport: null,
     toggleTransit: () => set(({ transitOpen }) => ({ transitOpen: !transitOpen })),
+    generateLines: async (seed) => {
+      let made: GeneratedLines | undefined;
+      await perform(async () => {
+        const { session } = get();
+        if (!session) return;
+        if (!Number.isSafeInteger(seed)) throw new Error('Seed must be a safe integer.');
+        const { editor, project } = session;
+        // Seconds in a large city: not on the main thread, and not in the running engine's.
+        const worker = createEngineClient(
+          new Worker(new URL('../host/worker.ts', import.meta.url), { type: 'module' }),
+        );
+        set({ generatingLines: true });
+        try {
+          made = await worker.generateLines({
+            city: editor.city,
+            compiled: editor.compiled,
+            seed,
+            demand: project.scenarios[0]!.demand,
+          });
+        } finally {
+          worker.terminate();
+          set({ generatingLines: false });
+        }
+      });
+      if (!made) return;
+      const { transit, nextId, hubs, dropped, reason } = made;
+      if (Object.keys(transit.set).length || Object.keys(transit.remove).length) {
+        const { version } = get().session!.editor.city;
+        await get().commit({ kind: 'setTransit', transit, nextId });
+        if (get().session!.editor.city.version === version) return;
+      }
+      const { session, layers } = get();
+      const { lines } = session!.editor.city.transit ?? {};
+      set({
+        lineReport: { seed, hubs, dropped, reason, lines },
+        layers: { ...layers, busLines: true },
+      });
+    },
     toggleDemand: () => set(({ demandOpen }) => ({ demandOpen: !demandOpen })),
     // Under 900 px the sidebar floats over the map, so it starts closed there.
     sidebarOpen: !window.matchMedia('(max-width: 900px)').matches,

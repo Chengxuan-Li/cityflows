@@ -124,7 +124,6 @@ export function Sidebar() {
   const metricsOpen = useAppStore((state) => state.metricsOpen);
   const demandOpen = useAppStore((state) => state.demandOpen);
   const transitOpen = useAppStore((state) => state.transitOpen);
-  const hasPlan = useAppStore((state) => state.session?.project.city.transit !== undefined);
   const compareOpen = useAppStore((state) => state.compareOpen);
   const developerSwitch = useVisual((state) => state.visual.developerTools);
   const developerUrl = useDebug((state) => state.fromUrl);
@@ -195,17 +194,15 @@ export function Sidebar() {
       >
         <DemandPanel />
       </DisclosureGroup>
-      {hasPlan && (
-        <DisclosureGroup
-          title="Bus lines"
-          open={transitOpen}
-          onToggle={toggleTransit}
-          controls="bus-lines"
-          disabled={!run}
-        >
-          <TransitPanel />
-        </DisclosureGroup>
-      )}
+      <DisclosureGroup
+        title="Bus lines"
+        open={transitOpen}
+        onToggle={toggleTransit}
+        controls="bus-lines"
+        disabled={!run}
+      >
+        <TransitPanel />
+      </DisclosureGroup>
       <DisclosureGroup
         title="Compare"
         open={compareOpen}

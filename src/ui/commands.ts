@@ -115,12 +115,7 @@ const sections = {
   layers: ['Layers', 'layersOpen', 'toggleLayers', (s: State) => s.run !== null],
   chart: ['Chart', 'metricsOpen', 'toggleMetrics', running],
   demand: ['Demand', 'demandOpen', 'toggleDemand', running],
-  busLines: [
-    'Bus lines',
-    'transitOpen',
-    'toggleTransit',
-    (s: State) => running(s) && s.session?.project.city.transit !== undefined,
-  ],
+  busLines: ['Bus lines', 'transitOpen', 'toggleTransit', running],
   compare: ['Compare', 'compareOpen', 'toggleCompare', (s: State) => s.run !== null],
   validation: [
     'Validation',
