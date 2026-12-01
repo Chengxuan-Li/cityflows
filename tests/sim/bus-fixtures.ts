@@ -18,6 +18,8 @@ export interface BusCall extends BusPoint {
   timingPoint?: boolean;
   /** Buses the bay, or the lane, has room for; one by default. */
   places?: number;
+  /** Drivers let it out of the bay; as the country's rule says by default. */
+  letOut?: boolean;
 }
 export interface BusRun {
   id: string;
@@ -57,7 +59,12 @@ export function withBusPlan(
     source: 'generated',
   };
   const ids = new Map<string, string>();
-  const stop = ({ laneId, positionM }: BusPoint, bay: BusCall['bay'] = 'lane', places = 1) => {
+  const stop = (
+    { laneId, positionM }: BusPoint,
+    bay: BusCall['bay'] = 'lane',
+    places = 1,
+    letOut?: boolean,
+  ) => {
     const key = `${laneId} ${positionM} ${bay}`;
     let id = ids.get(key);
     if (!id) {
@@ -70,6 +77,7 @@ export function withBusPlan(
         at: { kind: 'road', roadId: roadId!, lane: Number(lane), positionM },
         bay: bay === 'lane' ? { kind: 'lane' } : { kind: 'layby', lengthM: 15, capacity: places },
         ...(bay === 'lane' && { capacity: places }),
+        ...(letOut !== undefined && { letOut }),
       };
       plan.stops[id] = spec;
     }
@@ -88,7 +96,7 @@ export function withBusPlan(
           stops: [
             { stop: stop(start) },
             ...stops.map((call) => ({
-              stop: stop(call, call.bay, call.places),
+              stop: stop(call, call.bay, call.places, call.letOut),
               minDwellS: call.dwellS,
               timingPoint: call.timingPoint ?? false,
             })),

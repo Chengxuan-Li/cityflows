@@ -19,6 +19,7 @@ import { createBuses, withBusPoints, type BusRecord } from './bus';
 import { createConnectors } from './connectors';
 import { stateHash } from './hash';
 import { idmAcceleration, stopAcceleration } from './idm';
+import { createBusYield } from './bus-yield';
 import { createOriginCourtesy } from './origin-courtesy';
 import { createIntersections, type IntersectionObserver } from './intersection';
 import { createLaneChanges } from './lane-change';
@@ -405,6 +406,13 @@ function createRun({
       })
     : null;
 
+  const busYield = buses
+    ? createBusYield(compiled, vehicles, params, {
+        committed: (id) => hasGrant(id) || !!intersections.groupPaths[id],
+        parking: (id) => !!parking.moving[id],
+        continuation: (movement) => !!intersections.continuations[movement],
+      })
+    : null;
   if (buses && transit) buses.operations.serve(transit.busRiders);
 
   function routeFrom(id: number, lane: number, positionM: number) {
@@ -689,6 +697,8 @@ function createRun({
       return false;
     if (railCrossings && !railCrossings.canSpawn(lane, positionM, lengthM)) return false;
     const spacing = lengthM + gap;
+    // TASK-452: let out by a driver, a bus needs only the following gap to standing cars.
+    const letOut = !!busYield?.letsOut(vehicle);
     if (landingBlocked(lane, positionM - spacing, positionM + gap)) return false;
     // TASK-169: a body joining in a mouth zone, which queued traffic keeps clear, needs only the
     // following gap to cars standing beside it; moving traffic keeps the spawn gap. TASK-180:
@@ -696,8 +706,11 @@ function createRun({
     const zone = mouthAt(keepClear[lane]!, positionM - lengthM, positionM);
     const follower = zone ? followerAt(lane, positionM) : -1;
     const mouth =
-      !!zone &&
-      (follower === -1 || yieldedLane[follower] !== lane || yieldedZoneM[follower] !== zone.fromM);
+      letOut ||
+      (!!zone &&
+        (follower === -1 ||
+          yieldedLane[follower] !== lane ||
+          yieldedZoneM[follower] !== zone.fromM));
     if (positionM < spacing) {
       for (const idx of compiled.lanes[lane]!.in) {
         if (intersections.occupancy[idx]! > 0) return false;
@@ -717,7 +730,7 @@ function createRun({
             movement.lengthM +
             compiled.lanes[movement.fromLane]!.lengthM -
             vehicles.position[approach]! <
-            spacing
+            (letOut && vehicles.speed[approach]! < 0.1 ? lengthM + idm.minGapM : spacing)
         )
           return false;
       }
@@ -1158,10 +1171,17 @@ function createRun({
             idmAcceleration(driving.idm, ownSpeed, desiredSpeed, 0, stopAt - position),
           );
         const requester = lane ? laneChanges.yieldingTo[id]! : -1;
-        if (requester !== -1) {
+        const busRear = busYield ? busYield.rearM[id]! : NaN;
+        if (requester !== -1 || busRear < Infinity) {
           // TASK-076: the requester's projected rear is a standing leader, braked for at no
-          // more than bMps2 (the yielder was picked only if that suffices).
-          const virtualRear = vehicles.position[requester]! - profile(requester).lengthM;
+          // more than bMps2 (the yielder was picked only if that suffices). TASK-452: so is the
+          // rear of a bus that leaves its bay.
+          const virtualRear = Math.min(
+            requester === -1
+              ? Infinity
+              : vehicles.position[requester]! - profile(requester).lengthM,
+            busRear < Infinity ? busRear : Infinity,
+          );
           limit[id] = Math.min(limit[id]!, Math.max(position, virtualRear - idm.minGapM));
           acceleration[id] = Math.min(
             acceleration[id]!,
@@ -1237,6 +1257,8 @@ function createRun({
           movement &&
           !laneChanges.holding[id] &&
           requester === -1 &&
+          // It stands for the bus on this lane, or at its stop line.
+          !(busRear <= lane.lengthM || busRear === Infinity) &&
           !courtesy &&
           !granted &&
           (ahead === -1 ||
@@ -1263,6 +1285,7 @@ function createRun({
     });
     // Use the resolved lanes for following distances and entry requests while positions
     // and speeds are still from the start of the step.
+    busYield?.update(buses!.asking(), timeS);
     prepareTravel(timeS);
     intersections.resolve();
   }
@@ -1913,6 +1936,8 @@ function createRun({
       }
       const requester = lane ? laneChanges.yieldingTo[id]! : -1;
       if (requester !== -1 && stopped(requester)) blockers.add(requester);
+      const bus = busYield ? busYield.busOf[id]! : -1;
+      if (bus !== -1) blockers.add(bus);
       blockers.delete(id);
       for (const car of blockers) waits.push({ from: publicId, to: car + 1, ring: false });
     }
@@ -2120,6 +2145,7 @@ function createRun({
       next.lanes.map((lane) => lane.allowed.includes(name)),
     );
 
+    busYield?.patch(next);
     buses?.patch(next, (lane) => changes.lanes[lane] ?? -1);
     for (let id = 0; id < vehicles.count; id++) {
       const bus = id >= firstBus;

@@ -273,7 +273,7 @@ test('T424 a bus waits beside a full stop lane, changes over and calls at the ke
 test('T424 a bus in a bay frees its lane and merges back when a gap appears', () => {
   const { city, compiled, cars, run, laneId } = street();
   const departs = Array.from({ length: 30 }, (_, i) => 114 + 2.5 * i);
-  const engine = load(city, [run(110, [{ dwellS: 15, bay: 'layby' }])], cars(departs));
+  const engine = load(city, [run(110, [{ dwellS: 15, bay: 'layby', letOut: false }])], cars(departs));
   const lane = compiled.lanes[compiled.index.lane.get(laneId)!]!;
   const speeds = new Map<number, number>();
   let hardest = 0;

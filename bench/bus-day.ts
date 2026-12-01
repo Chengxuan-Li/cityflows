@@ -22,7 +22,7 @@ import { probeMorning } from './import-probe';
 // TASK-452 phase 4: the bundled cities' mornings with the bus service off and on. Usage:
 //   node --experimental-strip-types --import ./bench/register.ts bench/bus-day.ts <out dir>
 //     [--city all | id,id] [--seed 1-3] [--scale 0.15] [--from 6] [--to 10] [--service off,on]
-//     [--dwell 0] [--jobs 4]
+//     [--dwell 0] [--let-out on] [--jobs 4]
 // Writes one JSON file a run, when it ends: what is there already is kept, so a stopped batch goes
 // on where it stopped. Runs of other code are refused. `bench/bus-day-report.ts` makes the tables.
 // Everything but `timing` repeats exactly.
@@ -36,6 +36,8 @@ export interface BusDayOptions {
   service: boolean;
   /** Seconds every call stands at least; the generated lines have none. */
   dwellS: number;
+  /** Phase 5: drivers let a bus out of its bay, as the stop and the country say; else nowhere. */
+  letOut: boolean;
 }
 
 /** A vehicle that stood still for `standsS` or longer (a look every 10 s). */
@@ -383,7 +385,7 @@ function runDay(city: City, compiled: CompiledCity, options: BusDayOptions): Bus
 }
 
 const runName = (o: BusDayOptions) =>
-  `${o.city}-s${o.seed}-x${o.scale}-h${o.fromH}-${o.toH}-${o.service ? 'on' : 'off'}${o.dwellS ? `-dwell${o.dwellS}` : ''}`;
+  `${o.city}-s${o.seed}-x${o.scale}-h${o.fromH}-${o.toH}-${o.service ? 'on' : 'off'}${o.dwellS ? `-dwell${o.dwellS}` : ''}${o.letOut ? '' : '-nolet'}`;
 
 async function main() {
   const { values, positionals } = parseArgs({
@@ -396,6 +398,7 @@ async function main() {
       to: { type: 'string', default: '10' },
       service: { type: 'string', default: 'off,on' },
       dwell: { type: 'string', default: '0' },
+      'let-out': { type: 'string', default: 'on' },
       jobs: { type: 'string', default: '4' },
       worker: { type: 'boolean', default: false },
     },
@@ -417,6 +420,7 @@ async function main() {
         toH: Number(values.to),
         service: service === 'on',
         dwellS: Number(values.dwell),
+        letOut: values['let-out'] === 'on',
       })),
     ),
   );
@@ -429,6 +433,8 @@ async function main() {
       for (const line of Object.values(city.transit?.lines ?? {}))
         for (const pattern of line.patterns)
           for (const call of pattern.stops) call.minDwellS = options.dwellS;
+    if (!options.letOut)
+      for (const stop of Object.values(city.transit?.stops ?? {})) stop.letOut = false;
     const result = compile(city);
     if (!result.ok) throw new Error(JSON.stringify(result.diagnostics.slice(0, 3)));
     const day = { code, ...runDay(city, result.compiled, options) };
@@ -454,7 +460,8 @@ async function main() {
           ...['--max-old-space-size=3000', ...process.execArgv, process.argv[1]!, out],
           ...['--city', o.city, '--seed', String(o.seed), '--scale', String(o.scale)],
           ...['--from', String(o.fromH), '--to', String(o.toH)],
-          ...['--service', o.service ? 'on' : 'off', '--dwell', String(o.dwellS), '--worker'],
+          ...['--service', o.service ? 'on' : 'off', '--dwell', String(o.dwellS)],
+          ...['--let-out', o.letOut ? 'on' : 'off', '--worker'],
         ],
         { stdio: ['ignore', 'ignore', 'pipe'] },
       );
