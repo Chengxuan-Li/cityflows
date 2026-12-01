@@ -173,13 +173,13 @@ test('no usable stops: an empty plan and a reason', () => {
   for (const stop of Object.values(off.transit.stops))
     stop.at = { kind: 'unused', pos: { x: 0, y: 0 }, reason: 'cut_off' };
   for (const city of [none, off]) {
-    const made = generate(city, 1);
+    const editor = createEditor(city);
+    const made = lines(editor, 1);
     expect(made).toMatchObject({
       transit: { set: {}, remove: {} },
       reason: 'no_usable_stops',
       hubs: [],
     });
-    const editor = createEditor(city);
     apply(editor, command(made));
     expect(editor.city.transit).toEqual(city.transit);
   }
@@ -267,6 +267,14 @@ test('setTransit refuses what is not generated, or made of another city', () => 
       nextId: nextId + 1,
     }),
   ).toThrow(/Unknown/);
+  const taken = { ...stray, id: 'ln:5' };
+  expect(() =>
+    editor.apply({
+      kind: 'setTransit',
+      transit: { set: { lines: { [taken.id]: taken } }, remove: {} },
+      nextId,
+    }),
+  ).toThrow(/not generated/);
   // The city has gone on: the ids the generator took are taken.
   expect(Object.keys(made.transit.set.lines ?? {}).length).toBeGreaterThan(0);
   apply(editor, {
@@ -274,6 +282,9 @@ test('setTransit refuses what is not generated, or made of another city', () => 
     depot: { at: { placeId: Object.keys(editor.city.places)[0]! }, capacity: null },
   });
   expect(() => editor.apply(command(made))).toThrow(/not generated/);
+  expect(() =>
+    editor.apply({ kind: 'setTransit', transit: { set: {}, remove: {} }, nextId: 5 }),
+  ).toThrow(/next id/);
 });
 
 function compiled(city: City): CompiledCity {

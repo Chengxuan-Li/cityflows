@@ -25,7 +25,7 @@ const expected: Record<string, [lines: number, hubsWithout: Record<string, strin
     0,
     {
       'Sindelfingen Mercedes-Benz Hst. B': 'no_route',
-      'Sindelfingen Mercedes-Benz Hst. K': 'no_route',
+      'Mercedes-Benz Hst. K': 'no_route',
     },
   ],
   philadelphia: [3, {}],
@@ -50,10 +50,7 @@ function compiledOf(city: City) {
   return result;
 }
 
-test('the ten cities give 28 lines, none in Sindelfingen', () => {
-  expect(Object.keys(expected).sort()).toEqual(Object.keys(realPlaceBuilds).sort());
-  expect(Object.values(expected).reduce((sum, [lines]) => sum + lines, 0)).toBe(28);
-});
+const counts: Record<string, number> = {};
 
 describe.for(Object.keys(expected))('%s', (id) => {
   let data: OsmData;
@@ -72,6 +69,7 @@ describe.for(Object.keys(expected))('%s', (id) => {
     city = applyPatch(bare, { set: {}, remove: {}, transit, nextId });
     const result = compiledOf(city);
     ({ compiled } = result);
+    counts[id] = compiled.transit!.lines.length;
     warnings = result.diagnostics
       .filter(({ code }) => code.startsWith('transit_'))
       .map(({ message }) => message);
@@ -178,4 +176,10 @@ describe.for(Object.keys(expected))('%s', (id) => {
       });
     expect(seen).toBeGreaterThan(10);
   });
+});
+
+test('the ten cities give 28 lines, none in Sindelfingen', () => {
+  expect(Object.keys(counts).sort()).toEqual(Object.keys(realPlaceBuilds).sort());
+  expect(Object.values(counts).reduce((sum, lines) => sum + lines, 0)).toBe(28);
+  expect(counts.sindelfingen).toBe(0);
 });

@@ -109,7 +109,7 @@ test("the plan's stops are the reading's, where a bus can serve them", () => {
   };
   const { stops, places } = read();
   const serial = (stop: LineStop | BusStop) => ({ ...stop, id: '', opposite: null, pos: null });
-  const plain = ({ heading, ...stop }: LineStop) => stop;
+  const plain = (stop: LineStop) => ({ ...stop, heading: null });
   expect(stops.map((s) => plain(serial(s)))).toEqual(reading.stops.map((s) => plain(serial(s))));
   stops.forEach(({ heading }, i) => {
     expect(heading.x).toBeCloseTo(reading.stops[i]!.heading.x, 9);

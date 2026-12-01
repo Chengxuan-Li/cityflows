@@ -18,8 +18,8 @@ import {
   type Provenance,
   type Road,
   type RoadId,
-  type TransitStopId,
   type TransitPatch,
+  type TransitStopId,
   type TransitStopSpec,
   type UnusedStopReason,
   type VehicleType,
@@ -486,6 +486,7 @@ function patternOf(line: Line, id: PatternId): Pattern {
 /** The plan with a generator's patch, which may touch only what is generated and must be made of
  * the city as it is: the ids it adds are the next ones. */
 function withGenerated(city: City, plan: OperationsPlan, transit: TransitPatch, nextId: number) {
+  if (nextId < city.nextId) throw new Error(`The next id is ${city.nextId}, not ${nextId}`);
   for (const key of ['stops', 'lines', 'vehicleTypes', 'depots'] as const) {
     const set: Record<string, { provenance?: Provenance }> = transit.set[key] ?? {};
     const before: Record<string, { provenance?: Provenance }> = plan[key];
