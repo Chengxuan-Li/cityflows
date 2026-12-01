@@ -2,9 +2,9 @@ import { expect, test } from 'vitest';
 import { buildCity } from '../../src/fixtures/build-city';
 import { operatingCrossing } from '../../src/fixtures/operating-crossings';
 import { createRailCrossings } from '../../src/sim/rail-crossings';
-import { DEFAULT_SIM_PARAMS } from '../../src/sim/params';
 import { createVehicles, DRIVING } from '../../src/sim/vehicle';
 import { setup } from './fixtures';
+import { railParams } from './movers';
 
 /**
  * TASK-202: one crossing with stop markings on two approaches. The car passes the marking on
@@ -49,7 +49,7 @@ function bypass(through = false) {
   };
   const span = facility.spans!.find((s) => s.segment === lanes.at(-1))!;
   vehicles.insert(1, span.segment, span.toM + 1);
-  const control = createRailCrossings(compiled, vehicles, DEFAULT_SIM_PARAMS, 140, () => false)!;
+  const control = createRailCrossings(compiled, vehicles, railParams, 140, () => false)!;
   return { vehicles, control, mark };
 }
 

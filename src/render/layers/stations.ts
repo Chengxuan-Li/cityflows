@@ -5,6 +5,7 @@ import type { TrainTimetable } from '../../network/trains';
 import {
   departureDisplay,
   furnitureCounts,
+  type DisplaySource,
   type FurnitureBox,
   type StationFurniture,
 } from '../station-furniture';
@@ -61,11 +62,6 @@ interface Label {
   text: (timeS: number) => string;
 }
 
-function screenText(rail: RailGraph, table: TrainTimetable, platform: string, timeS: number) {
-  const { header, rows } = departureDisplay(rail, table, platform, timeS);
-  return [header, ...rows].join('\n');
-}
-
 export function drawStations(furniture: StationFurniture, rail: RailGraph, table: TrainTimetable) {
   const grades = new Map<
     number,
@@ -83,6 +79,11 @@ export function drawStations(furniture: StationFurniture, rail: RailGraph, table
       grades.set(layer, grade);
     }
     return grade;
+  };
+  let source: DisplaySource;
+  const screenText = (platform: string, timeS: number) => {
+    const { header, rows } = departureDisplay(rail, table, platform, timeS, source);
+    return [header, ...rows].join('\n');
   };
   const labels: Label[] = [];
   for (const p of furniture.platforms) {
@@ -143,7 +144,7 @@ export function drawStations(furniture: StationFurniture, rail: RailGraph, table
         minZoom: zooms.display,
         anchorTop: false,
         style: 'screen',
-        text: (timeS) => screenText(rail, table, p.platform, timeS),
+        text: (timeS) => screenText(p.platform, timeS),
       });
     }
   }
@@ -181,6 +182,10 @@ export function drawStations(furniture: StationFurniture, rail: RailGraph, table
   return {
     grades,
     counts: furnitureCounts(furniture),
+    /** What the displays show from now on (TASK-454). */
+    setSource(next: DisplaySource) {
+      source = next;
+    },
     /** Symbols by zoom; text only for labels in view, at most `maxLabels` of them. */
     update(zoom: number, view: ViewBounds, timeS: number, visible: boolean) {
       for (const g of grades.values()) {
@@ -247,9 +252,7 @@ export function drawStations(furniture: StationFurniture, rail: RailGraph, table
     },
     /** What each platform's display shows at `timeS` (for tests). */
     displayTexts(timeS: number) {
-      return furniture.platforms
-        .filter((p) => p.display)
-        .map((p) => screenText(rail, table, p.platform, timeS));
+      return furniture.platforms.filter((p) => p.display).map((p) => screenText(p.platform, timeS));
     },
     get labelCount() {
       return shown;

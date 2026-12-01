@@ -1189,6 +1189,12 @@ routing, demand, the timetable or simulation state.
   by side with dividers to the point where the branches separate, and an absorbing merge's
   outer edge as one smooth taper over `taperM`; a change to which nodes are continuation
   nodes is allowed only where every movement stays as compiled.
+- TASK-431 (refines TASK-080). Branches have parted once their own lane blocks stay clear of each
+  other for the taper's length (plus the cuts, side by side); where they meet again farther out is
+  not that fork. Where a branch leaves the node's straight ray by more than a lane width (3.5 m)
+  while it is held, the continuation's branches follow the ray bent onto the mean of their own lines
+  instead; a fork that shares a trunk lane does so only where that lane's split, over the whole
+  speed taper, is over by the parting and all its branches are one-way.
 - TASK-348 (lane geometry under junction groups and signalised crossings; owner decisions
   2026-11-25/26). (1) Deferred (lead, 2026-11-26): an inner road of a junction group keeping
   0.5 m of lane under its cuts instead of 5 m, so that where it is shorter than its members' cuts
@@ -1476,7 +1482,8 @@ drop, such as a two-lane street narrowing to one, is how roads are built. So is
 `realign_limited` (13 step 12): it reports what the importer did, nothing to act on. So is
 `reference_eased` (TASK-082, 5.1): a reference line eased more than 5 cm from its source.
 
-Warnings (compile succeeds, shown in the validation panel):
+Warnings (compile succeeds, shown in the validation panel; `connector_moved` comes from opening a
+project, section 12):
 `disconnected_component` (lanes outside the largest weakly connected component, where
 movements and adjacent lanes of one road count as links regardless of direction; directional
 reachability is covered by `dead_end` and `connector_unreachable`),
@@ -2538,15 +2545,27 @@ TASK-454: the trains of a run stand behind `RailMover` (`sim/trains/mover.ts`): 
 and cycle (the run id of `trainRunId`), poses, calls not left yet, delay, the crossings road
 vehicles hold against them and the states they give the crossings. The clocks above are its first
 implementation (`sim/trains/timetable.ts`). Without a run readers ask `plannedTrains`, the same
-view of the timetable; the station boards still read the timetable. `SimParams.trains: 'stateful'`
-runs TASK-423's trains instead (`sim/trains/engine.ts`: blocks, fouling zones, braking, dwell,
-delay; 0.1 s steps), warm-started from the longest route's duration before `startS`. A crossing
-then warns and closes by the trains' real positions, with the same warning at their fastest and
-one second after the tail; their state joins the state hash, and a live edit of the roads keeps it
-and links the crossings again (other tracks or another timetable start anew). Not yet: a road
-vehicle on a crossing does not hold such a train, a train released at a block or at the map edge
-gives a crossing just ahead less than the full warning, and riders, boards and the timetable's
-readers keep planned times, so the switch is off everywhere.
+view of the timetable. `SimParams.trains: 'stateful'` runs TASK-423's trains instead
+(`sim/trains/engine.ts`: blocks, fouling zones, braking, dwell, delay; 0.1 s steps), warm-started
+from the longest route's duration before `startS`. Their state joins the state hash, and a live edit
+of the roads keeps it and links the crossings again (other tracks or another timetable start anew).
+
+A crossing is a block to such a train. It claims it before it would have to brake for it, and only
+once the road is closed, empty of committed and standing vehicles, and warned in full before its
+nose could be there; refused, it brakes and stands 5 m short. It claims with it every track until
+its tail is off, and every crossing it would otherwise stand on, so that it stands on a crossing only
+at a stop. The road warns by the train's real position at its fastest, as long before as on the
+clocks (sooner only where the train must claim before that, by its braking or the crossings before
+it), and opens one second after the tail. It opens again ahead of a train that has stood 10 s for
+another train, or at once behind a crossing cars hold; where cars hold one of several claimed
+together, the empty ones open after 10 s, since those cars may wait there. A train at the map edge
+waits outside for the same warning.
+
+`RailSnapshot.runs` then gives each train under way or waiting outside: delay, what holds it, its
+calls. Station displays and the train inspector read it (minutes late, planned times); where nothing
+runs they show the plan and say so. `Metrics.trainsStanding` names the trains that have stood
+1,800 s with their cause; they are not moved. Riders and the transit router keep planned times, and
+nothing in the app turns the switch on.
 
 Snapshot poses are allocated only on request, and road
 occupancy scans only occupied influenced segments. Crossing-held road vehicles do not enter
@@ -4726,6 +4745,11 @@ baseline.json     { city: City, scenario: Scenario, population?: Person[] } opti
   `migrateCity(json)` keyed on `schemaVersion`, and returns a structured error naming the file
   and the first validation path on failure. Adding a schema version requires a fixture saved in
   the old version and a migration test.
+- TASK-431: a project whose city the compiler rejects only for its connectors (`connector_invalid`,
+  `parking_invalid`: lanes laid out shorter than when it was saved) loads with those past a lane's
+  end moved to the end, and a lot's mapped portal to the station beside its mouth, each with a
+  `connector_moved` warning (`src/project/fit-connectors.ts`, at the session's first compile). Other
+  errors still refuse the project. A saved baseline is fitted on its own, when restored or compared.
 - Round-trip test (T14): save, open in a fresh process, compare city and scenario hashes, run
   N steps on both and compare `stateHash()`.
 - Exports (Gate 4): GeoJSON of roads and places (lossy, documented), CSV trip list, CSV of
@@ -4910,7 +4934,8 @@ spines and smoothed-away vertices remain diagnosed rather than guessed. Road spl
 original public/aisle/place IDs, direction, access and geometry, and preserves downstream turn
 rules and crossing overrides at their original ends. The repair runs after walk, rail and
 tram-stop import, retaining every pre-existing ID and the complete rail timetable. Affected
-connector world positions are projected onto the corresponding split lane; the existing lot
+connector world positions are projected onto the corresponding split lane (TASK-432: so is a connector
+left past the end of a lane whose cut a join moved); the existing lot
 entry and car-egress inference refreshes only affected facilities and retains prior portals.
 Only newly allocated public halves carry the `lotJunction` inference marker. Compilation
 keeps ordinary ID order for unmarked roads, then appends marked halves in ID order. Thus

@@ -3,9 +3,9 @@ import { buildCity } from '../../src/fixtures/build-city';
 import { operatingCrossing } from '../../src/fixtures/operating-crossings';
 import { railTimetable } from '../../src/network/trams';
 import { createIntersections } from '../../src/sim/intersection';
-import { DEFAULT_SIM_PARAMS } from '../../src/sim/params';
 import { createVehicles, DRIVING } from '../../src/sim/vehicle';
 import { setup } from './fixtures';
+import { railParams } from './movers';
 
 function exitQueue(served = true) {
   const { city, node, road } = buildCity('Two approaches sharing a short exit', 147);
@@ -39,7 +39,7 @@ function exitQueue(served = true) {
   vehicles.insert(1, other.fromLane, compiled.lanes[other.fromLane]!.lengthM - 2);
   vehicles.movement[1] = other.idx;
   const order: number[] = [];
-  const intersections = createIntersections(compiled, vehicles, DEFAULT_SIM_PARAMS, undefined, {
+  const intersections = createIntersections(compiled, vehicles, railParams, undefined, {
     onDecision(id, _move, reason) {
       if (reason === 'granted') order.push(id);
     },
