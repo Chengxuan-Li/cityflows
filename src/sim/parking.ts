@@ -960,6 +960,9 @@ export function createParking(
   const leavingLot = (m: ParkingMotion) =>
     m.lot &&
     (m.phase === 'leave' || m.phase === 'drive_out' || m.phase === 'exit' || m.phase === 'merge');
+  /** TASK-442: whether a car's destination is an entry of `facility`. */
+  const boundFor = (id: number, facility: number) =>
+    compiled.connectors[vehicles.destination[id]!]?.parking === facility;
   const lotBusy = (facility: number, leaving: boolean, connector: number) =>
     [...atFacility(motionsIn, facility).values()].some(
       (m) =>
@@ -1813,6 +1816,21 @@ export function createParking(
       assertClaims();
     },
     motion: (id: number) => motionById[id],
+    motions: motions as ReadonlyMap<number, Readonly<ParkingMotion>>,
+    /** TASK-442: whether a car with motion `m` stands waiting in its lot: for the way ahead of it
+     * on an aisle, or for a gap at its exit. The other phases are timed manoeuvres, which end. */
+    waiting: (m: Readonly<ParkingMotion>) =>
+      m.lot &&
+      (m.phase === 'drive_in' || m.phase === 'drive_out' || m.phase === 'exit') &&
+      m.speed < 0.1,
+    /** TASK-442: takes a waiting car out of its lot, with the bay it had reserved. */
+    abandon(id: number) {
+      const m = motionById[id]!;
+      if (reserved[m.slot] === id) reserved[m.slot] = -1;
+      manoeuvreSpaces[id] = -1;
+      removeMotion(id);
+      cachedHash = undefined;
+    },
     /** TASK-230: per car, 1 while it has a motion (`motion`); read-only for callers. */
     moving: moving as Readonly<Uint8Array>,
     startArrival,
@@ -1858,6 +1876,10 @@ export function createParking(
     canStartLot(id: number, connector: number) {
       const slot = spaces[originSpace(id)]!;
       if (lotBusy(slot.parking, true, connector)) return false;
+      // TASK-442: nor while a car still leaving the lot is bound for it again. It stands at the
+      // entry once it has merged, where it would hold this car's gap, and this car its way in.
+      for (const [other, m] of atFacility(motionsIn, slot.parking))
+        if (leavingLot(m) && boundFor(other, slot.parking)) return false;
       const way = driveOut(id, slot.idx, connector);
       if (arrivalBlocksDeparture(id, connector, way) || arrivalOverCrosswalk(slot.parking))
         return false;
@@ -1871,6 +1893,13 @@ export function createParking(
                 params.idm.minGapM +
                 params.lotSpeedMps * (params.leaveManoeuvreS + params.dtS)),
       );
+    },
+    /** TASK-442: whether a parked car whose chosen destination is the lot it would leave by
+     * `connector` has to wait, as other cars are still leaving that lot (see `canStartLot`). */
+    waitsForLeaving(id: number, connector: number) {
+      if (!isLotSpace(id, connector)) return false;
+      const lot = spaces[originSpace(id)]!.parking;
+      return boundFor(id, lot) && [...atFacility(motionsIn, lot).values()].some(leavingLot);
     },
     required,
     departureRoom(id: number) {

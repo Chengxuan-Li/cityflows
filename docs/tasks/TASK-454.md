@@ -1,7 +1,7 @@
 # TASK-454 — Stateful trains wired behind a switch (S3-4)
 
-Status: draft, NOT approved. TASK-420 is approved; the owner asked on 2026-11-30 why Freiburg's platform cannot carry the
-service, and the contract waits for that answer. Nothing of it is started.
+Status: approved by the owner 2026-11-30, phases 1 to 4 first. Freiburg's platform: not a real timetable but a made-up train every
+4 min on each of two opposite routes put on one track, so it is not thinned; see phase 5.
 
 ## Finding (TASK-423, `docs/findings/2026-11-30-trains/README.md`, `src/sim/trains/`)
 
@@ -90,9 +90,8 @@ positions to 0.01 m (Lübeck 2.6 m).
 | Question | Recommended |
 |---|---|
 | 19: switch per city | Yes; the seven equal cities first, then Heathrow, Munich; Freiburg last |
-| Freiburg Hauptbahnhof's service | Thin it in the plan (phase 5); no rule makes it fit |
+| Freiburg Hauptbahnhof's service | Phase 5: a separate track for each direction if the rail map has a usable one; only if not, a lower made-up frequency |
 | 18: blocks by length | Derived, said in the interface |
 | 20: crossings as blocks | Yes, phase 3 |
-| Start phases 1 and 2 before TASK-420 is approved | Yes |
 
 Parallel with: 451, 452, 453, 456 P1-2. 455 P1 starts on phase 2; phases 3 and 4 do not block it.

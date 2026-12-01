@@ -255,6 +255,11 @@ interface ActuatedState {
  * controller's change, so the two greens alternate without ever letting the head start. If the
  * head has already waited a full cycle, allow up to one downstream cycle for that change to
  * begin, so the overlap does not depend on the order or exact timing of max-outs.
+ *
+ * TASK-442: such a car, standing at its hold (`redHolds`), calls the phases that serve its red
+ * movement wherever it stands: the crossing can hold it farther from that line than `DETECT_M`
+ * (Munich's r:728 into n:474, 42 m of driving), where no detector saw it and the signal rested on
+ * another phase for as long as nobody else called.
  */
 export function createSignalControl(
   city: CompiledCity,
@@ -265,6 +270,7 @@ export function createSignalControl(
   walkCalls: () => ReadonlyMap<number, number> | undefined,
   previous?: ReadonlyMap<string, ActuatedState>,
   crossingRed: (id: number, stopM?: number) => number = () => -1,
+  redHolds: () => readonly number[] = () => [],
 ) {
   const actuated = signalControllers(city).flatMap((controller) => {
     const members = controller.nodes.map((n) => signals[n]!);
@@ -362,6 +368,7 @@ export function createSignalControl(
   const eps = 1e-9;
   /** TASK-247: approach lanes whose queue a car waiting for another phase heads. */
   const blocked = new Set<number>();
+  let standingHolds: readonly number[] = [];
 
   function advance(c: (typeof actuated)[number], ci: number, timeS: number) {
     const s = c.state;
@@ -426,6 +433,16 @@ export function createSignalControl(
             mutual ||= heldBy(c, id);
           }
         }
+      for (const id of standingHolds) {
+        if (!heldBy(c, id)) continue;
+        const red = crossingRed(id);
+        const sets = phaseSets[city.movements[red]!.node]!;
+        if (sets[s.phase]!.has(red)) continue;
+        mutual = true;
+        sets.forEach((set, p) => {
+          if (set.has(red)) calls |= 1 << p;
+        });
+      }
       let walkNeedS = 0;
       const pairs = ownCalls[ci]!;
       for (let k = 0; k < pairs.length; k += 2) {
@@ -540,6 +557,7 @@ export function createSignalControl(
       for (const pairs of ownCalls) pairs.length = 0;
       for (const [link, needS] of walkCalls() ?? [])
         for (const i of linkControllers.get(link) ?? []) ownCalls[i]!.push(link, needS);
+      standingHolds = actuated.length ? redHolds() : [];
       for (let i = 0; i < actuated.length; i++) advance(actuated[i]!, i, timeS);
       for (const node of signalNodes) {
         const signal = signals[node.idx]!;
