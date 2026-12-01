@@ -142,3 +142,20 @@ test('T452 a blocked bus stays and is reported', () => {
   expect(engine.busRuns()[0]!.state).toBe('done');
   expect(engine.metrics().buses!.onRoad).toBe(0);
 });
+
+test('T452 a bus that finds no gap out of its bay for 900 s is reported, and goes on after', () => {
+  const { city, main, cars, run } = street();
+  const stop = { laneId: `${main.id}#0`, positionM: 300, dwellS: 40, bay: 'layby' as const };
+  const stream = Array.from({ length: 600 }, (_, i) => 125 + 2 * i);
+  const engine = load(withBusPlan(city, [run(110, stop)]), cars(stream));
+  while (engine.timeS < 1000) engine.step();
+  expect(engine.inspect(601)!.state).toBe('in_lot');
+  expect(engine.metrics().buses!.blocked).toEqual([]);
+  while (engine.timeS < 1200) engine.step();
+  expect(engine.metrics().buses!.blocked).toMatchObject([
+    { vehicle: 601, block: 'ln:100/0', segment: stop.laneId },
+  ]);
+  while (engine.busRuns()[0]!.state !== 'done' && engine.timeS < 3500) engine.step();
+  expect(engine.busRuns()[0]!.state).toBe('done');
+  expect(engine.metrics().buses!.blocked).toHaveLength(1);
+});
