@@ -796,7 +796,7 @@ function createRun({
   }
 
   const spawnGap = (connector: CConnector, id: number) => {
-    const gap = !buses?.claims(connector) && hasSpawnGap(connector, id);
+    const gap = hasSpawnGap(connector, id);
     originCourtesy.consider(id, connector, gap, time());
     originObserver?.(id, connector, gap);
     return gap;

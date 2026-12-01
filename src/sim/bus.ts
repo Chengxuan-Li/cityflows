@@ -62,8 +62,6 @@ export interface BusRecord {
 /** Sliding between lane and bay. The lane is held while the bus pulls in, and from the moment it
  * pulls out. */
 export const BAY_MOVE_S = 3;
-/** Cars of a connector's queue leave a bus that waits to come onto the road this far from it. */
-const CLAIM_M = 30;
 /** Roads off a bus's binding way count this many times their free-flow time on the way back. */
 const OFF_WAY = 10;
 const busClass = vehicleClasses.indexOf('bus');
@@ -646,15 +644,11 @@ export function createBuses(
       const bus = busOf(id)!;
       return route(bus, at, vehicles.destination[id]!, bus.way).result;
     },
-    /** Before the cars come onto the road: buses that wait to have the gap. */
+    /** Before the cars come onto the road: a bus that waits to takes the gap an origin's queue
+     * would. */
     enter(timeS: number) {
       for (const bus of buses) if (bus.start && bus.to !== -1) enter(bus, timeS);
     },
-    /** Whether a car may not come onto the road here: a bus is waiting to. */
-    claims: ({ lane, positionM }: MoverPoint) =>
-      buses.some(({ start }) =>
-        start?.points.some((p) => p.lane === lane && Math.abs(p.positionM - positionM) < CLAIM_M),
-      ),
     /** A vehicle at its destination: true if it is a bus. */
     atStop(id: number, connector: CConnector | undefined, timeS: number) {
       const bus = busOf(id);

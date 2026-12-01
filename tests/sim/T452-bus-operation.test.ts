@@ -221,6 +221,23 @@ test("T452 a pattern's path is kept where a faster way exists", () => {
   expect(driven(withBusPlan(city, [run(120)]))).toHaveLength(3);
 });
 
+test('T452 a bus keeps its path where a car would go round a full exit', () => {
+  const { city, run } = ways();
+  const [first, straight, last] = ['r:1', 'r:2', 'r:3'].map(
+    (_, i) => Object.values(city.roads)[i]!,
+  );
+  const stop = { laneId: `${straight!.id}#0`, positionM: 13, dwellS: 150, bay: 'lane' as const };
+  const engine = load(
+    withBusPlan(city, [{ ...run(120, 'a'), stops: [stop] }, run(135, 'b')], {
+      paths: [undefined, [first!, straight!, last!].map(({ id }) => id)],
+    }),
+  );
+  while (finished(engine) < 2 && engine.timeS < 600) engine.step();
+  const [a, b] = engine.buses();
+  expect(b!.calls.at(-1)!.arriveS).toBeGreaterThan(a!.calls[1]!.departS);
+  expect(engine.metrics().buses!.detours).toEqual({});
+});
+
 test('T452 two buses dwell at a stop for two, the third waits', () => {
   for (const bay of ['lane', 'layby'] as const) {
     const { city, run } = street();
@@ -263,6 +280,10 @@ test('T452 a cancelled run leaves no vehicle', () => {
   const plan = withBusPlan(city, [run(200, [{}]), run(400, [{}])]);
   plan.transit.disruptions = [{ kind: 'cancelTrips', line: 'ln:100', fromS: 150, toS: 250 }];
   const engine = load(plan);
+  // The runs are in the state hash, before any bus has come.
+  expect(engine.stateHash()).not.toBe(
+    load(withBusPlan(city, [run(200, [{}]), run(400, [{}])])).stateHash(),
+  );
   until(engine, 390, () => expect(engine.snapshot().count).toBe(0));
   until(engine, 700);
   expect(engine.busRuns().map(({ state, reason }) => [state, reason])).toEqual([
@@ -341,7 +362,7 @@ test(
   limit(60_000),
 );
 
-test('T452 a bus leaves a depot at a full origin before the cars that queue there', () => {
+test('T452 a bus leaves a depot at a full origin ahead of the cars that queue there', () => {
   const { city, node, road, place } = buildCity('Full origin', 1);
   const main = road(node(0, 0), node(900, 0));
   place('Origin', 'gateway', { x: 5, y: 10 }, [{ road: main, direction: 'out', positionM: 40 }]);

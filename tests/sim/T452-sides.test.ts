@@ -161,12 +161,12 @@ test(
         exit: { laneId, positionM: 700 },
       },
     ]);
-    const cars = Array.from({ length: 5 }, (_, i): TripRequest => ({
+    const cars = Array.from({ length: 8 }, (_, i): TripRequest => ({
       id: `car:${i}`,
       personId: null,
       originPlaceId: homes!.id,
       destinationPlaceId: work!.id,
-      departS: 135 + 4 * i,
+      departS: 118 + 2 * i,
       mode: 'car',
       vehicleClass: 'car',
       purpose: 'private',
@@ -174,7 +174,7 @@ test(
     }));
     const rail = load(plan, cars);
     let closedS = 0;
-    while (finished(rail.engine) < 6 && rail.engine.timeS < 1500) {
+    while (finished(rail.engine) < 9 && rail.engine.timeS < 1500) {
       rail.engine.step();
       const snapshot = rail.engine.snapshot();
       if (snapshot.rail!.crossings[0] === CROSSING_CLOSED) closedS += 0.1;
@@ -182,14 +182,14 @@ test(
         const id = snapshot.id[i]!;
         const { positionM, lane, speedMps } = rail.engine.inspect(id)!;
         if (lane !== span.segment || speedMps > 0) continue;
-        const lengthM = id === 6 ? busM : carM;
+        const lengthM = id === 9 ? busM : carM;
         // Nobody stands on the tracks: not the bus, not the queue behind it.
         expect(positionM < span.fromM || positionM - lengthM >= span.toM - 1e-6).toBe(true);
       }
     }
     expect(closedS).toBeGreaterThan(20); // trams ran through the dwell
     expect(busRecords(rail.engine)[0]!.calls).toHaveLength(1);
-    expect(finished(rail.engine)).toBe(6);
+    expect(finished(rail.engine)).toBe(9);
     expect(rail.engine.metrics().respawns).toBe(0);
   },
   limit(60_000),
