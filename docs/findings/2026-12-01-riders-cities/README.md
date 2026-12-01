@@ -67,8 +67,8 @@ type's 70 (`src/ui/panels/transit.tsx`); the figure itself is `src/transit/gener
 ## What breaks elsewhere, reported
 
 1. **A blocked bus keeps its speed limit for ever.** `src/transit/bus-operations.ts`, `step`: a duty that is `ending` goes on before the `speedLimit`
-   factors are read, so a bus that gave its block up under a limit keeps it after it ends. Seen in both `--stand` runs: it is why the riders above were
-   still aboard 75 min after the limit. Read in the code and seen; no fix tried.
+   factors are read, so a bus that gave its block up under a limit keeps it after it ends. Read in the code; it fits the `--stand`
+   runs, where riders were still aboard 75 min after the limit, but the jam around them may hold those buses too. No fix tried, no test made.
 2. **Someone who gives up where no way leads on by foot fails** (`no_walk_route`): 56 trips at Heathrow, 3 at Zurich. The choice offered transit where walking was
    no alternative. Counted, and as TASK-174 has it; what such a person should do is a question of the contract, not decided here.
 3. **Philadelphia's trams carry nobody:** all 7 tram stops are underground (layer -2 and -3) and no walk link is (`streetAccess`, TASK-174's rule "on its grade").
@@ -78,5 +78,12 @@ type's 70 (`src/ui/panels/transit.tsx`); the figure itself is `src/transit/gener
 ## Not measured
 
 Riders of TASK-128 at the 30 min (above); trains on their own times (`trains: 'stateful'`, off by default), so the trains' half and
-double of question 4; a whole day; demand other than 0.15, but for Lübeck. Main has moved since (TASK-460 changes traffic):
-the branch has it merged, and no run was made again on it.
+double of question 4; a whole day; demand other than 0.15, but for Lübeck; Heathrow, Zurich and Boston on the main of now (below).
+
+## Main has moved since
+
+Main `173eb60e` has TASK-460 (how cars follow) and TASK-452 phase 5 (drivers let a bus out of its bay), both after the 60 runs above; phase 5
+is on where the service is. The branch has it merged (`7c9157a3`), and the seven cities other than Heathrow, Zurich and Boston ran again on it, seeds 1 to 3, off and
+on: 42 runs, `tables-merged.md`. The gates hold, and off equals main **itself** in 21 of 21 runs, each hour. The mean number of riders is the same to within 1; car delay on
+is nearer to off (Munich 87.3, 88.6 s; London City 231.2, 197.8), London City's worst wait 1,385 s, and nobody gives up. **The figures of Heathrow, Zurich and Boston are
+of the code before**: Zurich's waits for a gap out of a bay, which phase 5 is for, are in them.
