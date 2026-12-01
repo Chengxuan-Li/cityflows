@@ -9,9 +9,9 @@ import {
   CROSSING_OPEN,
   CROSSING_WARNING,
 } from '../../src/sim/rail-crossings';
-import { DEFAULT_SIM_PARAMS } from '../../src/sim/params';
 import { createVehicleProfiles, createVehicles, DRIVING } from '../../src/sim/vehicle';
 import { setup } from './fixtures';
+import { railParams, trains } from './movers';
 
 function interlockedCrossings() {
   const { city, node, road } = buildCity(
@@ -55,7 +55,7 @@ function interlockedCrossings() {
   vehicles.state[0] = DRIVING;
   const span = facilities[0]!.spans!.find((s) => s.segment >= 0)!;
   vehicles.insert(0, span.segment, (span.fromM + span.toM) / 2);
-  const control = createRailCrossings(compiled, vehicles, DEFAULT_SIM_PARAMS, 60, () => false)!;
+  const control = createRailCrossings(compiled, vehicles, railParams, 60, () => false)!;
   const route = table.routes[0]!;
   const downstreamRailStart = Math.min(
     ...facilities[1]!.railSpans!.flatMap((span) =>
@@ -104,7 +104,7 @@ test('T75 a released downstream crossing gives a full fresh warning before rail 
     if (rail.trains[0] && rail.trains[0].positionM + 18 >= downstreamRailStart)
       enteredAt = Math.min(enteredAt, time + 0.1);
   }
-  const profiles = createVehicleProfiles(DEFAULT_SIM_PARAMS);
+  const profiles = createVehicleProfiles(railParams);
   const speed = Math.max(
     ...facilities[1]!.stops!.map((s) => compiled.lanes[s.lane]!.speedLimitMps),
   );
@@ -114,33 +114,31 @@ test('T75 a released downstream crossing gives a full fresh warning before rail 
   expect(enteredAt - warningAt).toBeGreaterThanOrEqual(warningS - 0.11);
 });
 
-test('T75 an overlapping service already in the downstream band keeps it protected', () => {
-  const { compiled, vehicles, control, table, route, downstreamRailStart } = interlockedCrossings();
-  for (let i = 0; i < 1000; i++) control.step(60 + i * 0.1);
-  table.departures.push({ route: 0, timeS: -60, requestedS: -60 });
-  let low = 0,
-    high = route.durationS;
-  for (let i = 0; i < 40; i++) {
-    const mid = (low + high) / 2;
-    if (trainPositionAt(route, mid).positionM + 18 < downstreamRailStart + 2) low = mid;
-    else high = mid;
-  }
-  const overlapping = createRailCrossings(
-    compiled,
-    vehicles,
-    DEFAULT_SIM_PARAMS,
-    160,
-    () => false,
-    [
+// On a clock set by hand, which the stateful trains do not have; theirs: T454-crossings.
+test.skipIf(trains === 'stateful')(
+  'T75 an overlapping service already in the downstream band keeps it protected',
+  () => {
+    const { compiled, vehicles, control, table, route, downstreamRailStart } =
+      interlockedCrossings();
+    for (let i = 0; i < 1000; i++) control.step(60 + i * 0.1);
+    table.departures.push({ route: 0, timeS: -60, requestedS: -60 });
+    let low = 0,
+      high = route.durationS;
+    for (let i = 0; i < 40; i++) {
+      const mid = (low + high) / 2;
+      if (trainPositionAt(route, mid).positionM + 18 < downstreamRailStart + 2) low = mid;
+      else high = mid;
+    }
+    const overlapping = createRailCrossings(compiled, vehicles, railParams, 160, () => false, [
       ...control.clocks(),
       { routeId: route.id, requestedS: -60, cycle: 0, ageS: high, held: false },
-    ],
-  )!;
-  for (let i = 0; i < 20; i++) {
-    overlapping.step(160 + i * 0.1);
-    expect(overlapping.snapshot().crossings[1]).toBe(CROSSING_CLOSED);
-  }
-});
+    ])!;
+    for (let i = 0; i < 20; i++) {
+      overlapping.step(160 + i * 0.1);
+      expect(overlapping.snapshot().crossings[1]).toBe(CROSSING_CLOSED);
+    }
+  },
+);
 
 test('T75 live edits retain both the released interlock and a fresh warning already in progress', () => {
   const { compiled, vehicles, span, control } = interlockedCrossings();
@@ -148,10 +146,13 @@ test('T75 live edits retain both the released interlock and a fresh warning alre
   let patched = createRailCrossings(
     compiled,
     vehicles,
-    DEFAULT_SIM_PARAMS,
+    railParams,
     160,
     () => false,
     control.clocks(),
+    undefined,
+    false,
+    control.trains,
   )!;
   expect(patched.snapshot()).toEqual(control.snapshot());
   vehicles.position[0] = span.toM + 40;
@@ -164,10 +165,13 @@ test('T75 live edits retain both the released interlock and a fresh warning alre
       patched = createRailCrossings(
         compiled,
         vehicles,
-        DEFAULT_SIM_PARAMS,
+        railParams,
         time + 0.1,
         () => false,
         patched.clocks(),
+        undefined,
+        false,
+        patched.trains,
       )!;
       expect(patched.snapshot()).toEqual(control.snapshot());
     }

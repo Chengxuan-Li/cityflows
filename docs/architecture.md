@@ -2475,15 +2475,27 @@ TASK-454: the trains of a run stand behind `RailMover` (`sim/trains/mover.ts`): 
 and cycle (the run id of `trainRunId`), poses, calls not left yet, delay, the crossings road
 vehicles hold against them and the states they give the crossings. The clocks above are its first
 implementation (`sim/trains/timetable.ts`). Without a run readers ask `plannedTrains`, the same
-view of the timetable; the station boards still read the timetable. `SimParams.trains: 'stateful'`
-runs TASK-423's trains instead (`sim/trains/engine.ts`: blocks, fouling zones, braking, dwell,
-delay; 0.1 s steps), warm-started from the longest route's duration before `startS`. A crossing
-then warns and closes by the trains' real positions, with the same warning at their fastest and
-one second after the tail; their state joins the state hash, and a live edit of the roads keeps it
-and links the crossings again (other tracks or another timetable start anew). Not yet: a road
-vehicle on a crossing does not hold such a train, a train released at a block or at the map edge
-gives a crossing just ahead less than the full warning, and riders, boards and the timetable's
-readers keep planned times, so the switch is off everywhere.
+view of the timetable. `SimParams.trains: 'stateful'` runs TASK-423's trains instead
+(`sim/trains/engine.ts`: blocks, fouling zones, braking, dwell, delay; 0.1 s steps), warm-started
+from the longest route's duration before `startS`. Their state joins the state hash, and a live edit
+of the roads keeps it and links the crossings again (other tracks or another timetable start anew).
+
+A crossing is a block to such a train. It claims it before it would have to brake for it, and only
+once the road is closed, empty of committed and standing vehicles, and warned in full before its
+nose could be there; refused, it brakes and stands 5 m short. It claims with it every track until
+its tail is off, and every crossing it would otherwise stand on, so that it stands on a crossing only
+at a stop. The road warns by the train's real position at its fastest, as long before as on the
+clocks (sooner only where the train must claim before that, by its braking or the crossings before
+it), and opens one second after the tail. It opens again ahead of a train that has stood 10 s for
+another train, or at once behind a crossing cars hold; where cars hold one of several claimed
+together, the empty ones open after 10 s, since those cars may wait there. A train at the map edge
+waits outside for the same warning.
+
+`RailSnapshot.runs` then gives each train under way or waiting outside: delay, what holds it, its
+calls. Station displays and the train inspector read it (minutes late, planned times); where nothing
+runs they show the plan and say so. `Metrics.trainsStanding` names the trains that have stood
+1,800 s with their cause; they are not moved. Riders and the transit router keep planned times, and
+nothing in the app turns the switch on.
 
 Snapshot poses are allocated only on request, and road
 occupancy scans only occupied influenced segments. Crossing-held road vehicles do not enter

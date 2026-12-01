@@ -5,11 +5,11 @@ import { buildCity } from '../../src/fixtures/build-city';
 import { defaultScenario } from '../../src/fixtures/scenarios';
 import { createEngine } from '../../src/sim/engine';
 import { createRailCrossings, CROSSING_OPEN, CROSSING_CLOSED } from '../../src/sim/rail-crossings';
-import { DEFAULT_SIM_PARAMS } from '../../src/sim/params';
 import { createVehicles, DRIVING } from '../../src/sim/vehicle';
 import { railTimetable } from '../../src/network/trams';
 import { patchChanges } from '../../src/sim/patch';
 import { setup, trips } from './fixtures';
+import { railParams, roadHash, trains } from './movers';
 
 test.each(['rail', 'tram'] as const)(
   'T75 a car brakes at the painted line for %s, waits for the last carriage, and resumes',
@@ -20,6 +20,7 @@ test.each(['rail', 'tram'] as const)(
     const trip = trips(city, 1)[0]!;
     trip.departS = kind === 'rail' ? 145 : 82;
     engine.load({
+      params: { trains },
       compiled,
       trips: [trip],
       scenario: { ...defaultScenario('grid5x5'), startS: kind === 'rail' ? 140 : 80, endS: 250 },
@@ -57,7 +58,7 @@ test('T75 a stranded long vehicle holds the service before its nose enters, then
   const facility = compiled.rail!.facilities![0]!;
   const span = facility.spans!.find((s) => s.segment >= 0)!;
   vehicles.insert(0, span.segment, span.toM + 6);
-  const control = createRailCrossings(compiled, vehicles, DEFAULT_SIM_PARAMS, 140, () => false)!;
+  const control = createRailCrossings(compiled, vehicles, railParams, 140, () => false)!;
   for (let i = 0; i < 800; i++) control.step(140 + i * 0.1);
   let snapshot = control.snapshot();
   expect(snapshot.crossings[0]).toBe(CROSSING_CLOSED);
@@ -80,7 +81,7 @@ test('T75 an open crossing refuses a car without storage beyond all tracks', () 
   vehicles.state.fill(DRIVING);
   vehicles.insert(0, stop.lane, stop.stopM - 10);
   vehicles.insert(1, stop.lane, stop.stopM + 14);
-  const control = createRailCrossings(compiled, vehicles, DEFAULT_SIM_PARAMS, 140, () => false)!;
+  const control = createRailCrossings(compiled, vehicles, railParams, 140, () => false)!;
   expect(control.snapshot().crossings[0]).toBe(CROSSING_OPEN);
   expect(control.hold(0)).toBe(stop.stopM);
   expect(control.held(0)).toBe(false);
@@ -97,7 +98,7 @@ test('T75 a car stopped safely beyond a marking yields to rail without an empty-
   vehicles.state[0] = DRIVING;
   vehicles.insert(0, stop.lane, stop.stopM + 1);
   expect(vehicles.position[0]!).toBeLessThan(span.fromM);
-  const control = createRailCrossings(compiled, vehicles, DEFAULT_SIM_PARAMS, 140, () => false)!;
+  const control = createRailCrossings(compiled, vehicles, railParams, 140, () => false)!;
   let protectedOnce = false;
   for (let i = 0; i < 900; i++) {
     control.step(140 + i * 0.1);
@@ -119,7 +120,7 @@ test('T75 recovery exemption requires the protected crossing stop to bind at the
   const vehicles = createVehicles(1, compiled.lanes.length, compiled.movements.length);
   vehicles.state[0] = DRIVING;
   vehicles.insert(0, stop.lane, stop.stopM - 100);
-  const control = createRailCrossings(compiled, vehicles, DEFAULT_SIM_PARAMS, 180, () => false)!;
+  const control = createRailCrossings(compiled, vehicles, railParams, 180, () => false)!;
   expect(control.hold(0)).toBe(stop.stopM);
   control.binding(0, true);
   expect(control.held(0)).toBe(false);
@@ -157,6 +158,7 @@ test.each([false, true])(
       trip = trips(city, 1)[0]!;
     trip.departS = 145;
     engine.load({
+      params: { trains },
       compiled,
       trips: [trip],
       scenario: { ...defaultScenario('grid5x5'), startS: 140, endS: 280 },
@@ -183,6 +185,7 @@ test('T75 a fast car in the warning dilemma zone clears with bounded braking', (
   const trip = trips(city, 1)[0]!;
   trip.departS = 130;
   engine.load({
+    params: { trains },
     compiled,
     trips: [trip],
     scenario: { ...defaultScenario('grid5x5'), startS: 125, endS: 250 },
@@ -237,6 +240,7 @@ test('T75 release retains a downstream road red, including clearance over a junc
   const trip = trips(city, 1)[0]!;
   trip.departS = 145;
   engine.load({
+    params: { trains },
     compiled,
     trips: [trip],
     scenario: { ...defaultScenario('grid5x5'), startS: 140, endS: 320 },
@@ -296,7 +300,7 @@ test('T75 opposing services on adjacent tracks keep one continuous protected int
     { route: 1, timeS: 87, requestedS: 87 },
   ];
   const vehicles = createVehicles(0, compiled.lanes.length, compiled.movements.length);
-  const control = createRailCrossings(compiled, vehicles, DEFAULT_SIM_PARAMS, 140, () => false)!;
+  const control = createRailCrossings(compiled, vehicles, railParams, 140, () => false)!;
   for (let i = 0; i < 850; i++) {
     const timeS = 140 + i * 0.1;
     control.step(timeS);
@@ -331,7 +335,7 @@ test('T75 a delayed service keeps following and opposing trains outside its occu
   const vehicles = createVehicles(1, compiled.lanes.length, compiled.movements.length);
   vehicles.state[0] = DRIVING;
   vehicles.insert(0, span.segment, (span.fromM + span.toM) / 2);
-  const control = createRailCrossings(compiled, vehicles, DEFAULT_SIM_PARAMS, 140, () => false)!;
+  const control = createRailCrossings(compiled, vehicles, railParams, 140, () => false)!;
   let anyFollowing = false;
   for (let i = 0; i < 4500; i++) {
     if (i === 2400) vehicles.position[0] = span.toM + 20;
@@ -352,7 +356,7 @@ test('T75 pause snapshots and live edits preserve service clocks; restart repeat
   const trip = trips(city, 1)[0]!;
   trip.departS = 145;
   const scenario = { ...defaultScenario('grid5x5'), startS: 140, endS: 250 };
-  engine.load({ compiled, trips: [trip], scenario });
+  engine.load({ compiled, trips: [trip], scenario, params: { trains } });
   engine.step(350);
   const paused = engine.snapshot().rail!;
   expect(engine.snapshot().rail).toEqual(paused);
@@ -362,11 +366,14 @@ test('T75 pause snapshots and live edits preserve service clocks; restart repeat
   engine.step(750);
   const end = engine.snapshot().rail!;
   const hash = engine.stateHash();
-  engine.load({ compiled, trips: [trip], scenario });
+  engine.load({ compiled, trips: [trip], scenario, params: { trains } });
   engine.step(1100);
   expect(engine.stateHash()).toBe(hash);
   expect(engine.snapshot().rail).toEqual(end);
 });
+
+/** The train of 77 s is 2 s before the crossing at 175 s; a stateful one can no longer stop then. */
+const beforeS = trains === 'stateful' ? 160 : 175;
 
 test('T75 a long rear stays protected across a lane boundary after its route is reset', () => {
   const { city, node, road } = buildCity('Crossing before lane boundary', 136);
@@ -382,13 +389,13 @@ test('T75 a long rear stays protected across a lane boundary after its route is 
   vehicles.state[0] = DRIVING;
   vehicles.vclass[0] = 2;
   vehicles.insert(0, laneBefore, compiled.lanes[laneBefore]!.lengthM - 1);
-  let control = createRailCrossings(compiled, vehicles, DEFAULT_SIM_PARAMS, 175, () => false)!;
-  control.step(175);
+  let control = createRailCrossings(compiled, vehicles, railParams, beforeS, () => false)!;
+  control.step(beforeS);
   vehicles.remove(0);
   vehicles.insert(0, laneAfter, 2);
   vehicles.route[0] = null;
   vehicles.routeStep[0] = 0;
-  for (let i = 1; i < 400; i++) control.step(175 + i * 0.1);
+  for (let t = beforeS + 0.1; t < 214.95; t += 0.1) control.step(t);
   const held = control.snapshot();
   expect(held.crossings[0]).toBe(CROSSING_CLOSED);
   expect(held.railReady[0]).toBe(0);
@@ -408,11 +415,13 @@ test('T75 a long rear stays protected across a lane boundary after its route is 
   control = createRailCrossings(
     next,
     vehicles,
-    DEFAULT_SIM_PARAMS,
+    railParams,
     215,
     () => false,
     clocks,
     roadState,
+    false,
+    control.trains,
   )!;
   expect(control.snapshot()).toEqual(held);
   vehicles.position[0] = 25;
@@ -442,8 +451,8 @@ test('T75 a vehicle on a real junction movement holds rail until its full rear e
   vehicles.state[0] = DRIVING;
   vehicles.vclass[0] = 2;
   vehicles.insert(0, -movement.idx - 1, movement.lengthM / 2);
-  const control = createRailCrossings(compiled, vehicles, DEFAULT_SIM_PARAMS, 175, () => false)!;
-  for (let i = 0; i < 400; i++) control.step(175 + i * 0.1);
+  const control = createRailCrossings(compiled, vehicles, railParams, beforeS, () => false)!;
+  for (let t = beforeS; t < 214.95; t += 0.1) control.step(t);
   expect(control.snapshot().railReady[0]).toBe(0);
   expect(control.snapshot().trains[0]!.speedMps).toBe(0);
   vehicles.remove(0);
@@ -495,7 +504,7 @@ test('T75 a car waiting at one crossing does not falsely reserve a second unmete
   const vehicles = createVehicles(1, compiled.lanes.length, compiled.movements.length);
   vehicles.state[0] = DRIVING;
   vehicles.insert(0, stop.lane, stop.stopM);
-  const control = createRailCrossings(compiled, vehicles, DEFAULT_SIM_PARAMS, 60, () => false)!;
+  const control = createRailCrossings(compiled, vehicles, railParams, 60, () => false)!;
   let protectedFirst = false,
     reopenedFirst = false;
   for (let i = 0; i < 1400; i++) {
@@ -528,11 +537,11 @@ test.each(['pedestrian', 'bridge', 'unmapped'] as const)(
       trips: trips(city, 10, 1),
       scenario: { ...defaultScenario('grid5x5'), startS: 100, endS: 250 },
     };
-    a.load({ ...input, compiled: setup(city) });
-    b.load({ ...input, compiled: setup(ordinary) });
+    a.load({ ...input, params: { trains }, compiled: setup(city) });
+    b.load({ ...input, params: { trains }, compiled: setup(ordinary) });
     a.step(1500);
     b.step(1500);
-    expect(a.stateHash()).toBe(b.stateHash());
+    expect(roadHash(a)).toBe(roadHash(b));
     expect(a.snapshot().rail!.crossings).toHaveLength(0);
   },
 );
@@ -551,16 +560,16 @@ test('T75 restart is deterministic and an unserved facility has exact road-state
     trips: trips(city, 10, 1),
     scenario: { ...defaultScenario('grid5x5'), startS: 100, endS: 250 },
   };
-  a.load({ ...input, compiled });
-  b.load({ ...input, compiled: setup(ordinary) });
+  a.load({ ...input, params: { trains }, compiled });
+  b.load({ ...input, params: { trains }, compiled: setup(ordinary) });
   for (let i = 0; i < 15; i++) {
     a.step(100);
     b.step(100);
-    expect(a.stateHash()).toBe(b.stateHash());
+    expect(roadHash(a)).toBe(roadHash(b));
     expect(a.snapshot().rail!.crossings[0]).toBe(CROSSING_OPEN);
   }
   const hash = a.stateHash();
-  a.load({ ...input, compiled });
+  a.load({ ...input, params: { trains }, compiled });
   a.step(1500);
   expect(a.stateHash()).toBe(hash);
 });
@@ -575,7 +584,7 @@ test('T75 an open single-lane crossing admits a moving platoon with free downstr
   vehicles.speed.fill(10);
   for (const [id, front] of [end + 0.5, stop.stopM - 15, stop.stopM - 34].entries())
     vehicles.insert(id, stop.lane, front);
-  const control = createRailCrossings(compiled, vehicles, DEFAULT_SIM_PARAMS, 100, () => false)!;
+  const control = createRailCrossings(compiled, vehicles, railParams, 100, () => false)!;
   expect(control.snapshot().crossings[0]).toBe(CROSSING_OPEN);
   expect(control.hold(1)).toBe(Infinity);
   expect(control.hold(2)).toBe(Infinity);
@@ -597,7 +606,7 @@ test.each([0, 2])(
     vehicles.insert(0, stop.lane, end + 0.5);
     vehicles.insert(1, stop.lane, stop.stopM - 20);
     vehicles.insert(2, stop.lane, end + full + 4.5);
-    const control = createRailCrossings(compiled, vehicles, DEFAULT_SIM_PARAMS, 100, () => false)!;
+    const control = createRailCrossings(compiled, vehicles, railParams, 100, () => false)!;
     expect(control.hold(1)).toBe(stop.stopM);
     vehicles.position[2] = vehicles.position[2]! + 3;
     expect(control.hold(1)).toBe(Infinity);
@@ -617,7 +626,7 @@ test('T75 open platoons cannot borrow a downstream access slot', () => {
   vehicles.speed.fill(10);
   for (const [id, front] of [end + 0.5, stop.stopM - 15, stop.stopM - 34].entries())
     vehicles.insert(id, stop.lane, front);
-  const control = createRailCrossings(compiled, vehicles, DEFAULT_SIM_PARAMS, 100, () => false)!;
+  const control = createRailCrossings(compiled, vehicles, railParams, 100, () => false)!;
   expect(control.hold(1)).toBe(Infinity);
   expect(control.hold(2)).toBe(stop.stopM);
 });
@@ -634,7 +643,7 @@ test('T75 an open multilane crossing retains conservative storage admission', ()
   vehicles.speed.fill(10);
   vehicles.insert(0, stop.lane, end + 0.5);
   vehicles.insert(1, stop.lane, stop.stopM - 15);
-  const control = createRailCrossings(compiled, vehicles, DEFAULT_SIM_PARAMS, 100, () => false)!;
+  const control = createRailCrossings(compiled, vehicles, railParams, 100, () => false)!;
   expect(control.hold(1)).toBe(stop.stopM);
 });
 
@@ -651,18 +660,19 @@ test('T75 an open three-car platoon keeps exact ordinary-road trajectories', () 
   };
   const protectedRoad = createEngine(),
     reference = createEngine();
-  protectedRoad.load({ compiled: setup(source), trips: requests, scenario });
-  reference.load({ compiled: setup(ordinary), trips: requests, scenario });
+  protectedRoad.load({ params: { trains }, compiled: setup(source), trips: requests, scenario });
+  reference.load({ params: { trains }, compiled: setup(ordinary), trips: requests, scenario });
   for (let i = 0; i < 1200; i++) {
     protectedRoad.step();
     reference.step();
     expect(protectedRoad.snapshot().rail!.crossings[0]).toBe(CROSSING_OPEN);
-    expect(protectedRoad.stateHash()).toBe(reference.stateHash());
+    expect(roadHash(protectedRoad)).toBe(roadHash(reference));
   }
   expect(protectedRoad.metrics().trips.completed).toBe(3);
 });
 
-test.each([false, true])(
+// On clocks set by hand, which the stateful trains do not have; theirs: T454-crossings.
+test.skipIf(trains === 'stateful').each([false, true])(
   'T75 downstream holds keep actual tail release and overlapping patch state (overlap=%s)',
   (overlap) => {
     const city = operatingCrossing('tram'),
@@ -718,14 +728,7 @@ test.each([false, true])(
       table.departures.push({ route: 0, timeS: 40, requestedS: 40 });
       clocks.push({ routeId: route.id, requestedS: 40, cycle: 0, ageS: high - 10, held: false });
     }
-    const control = createRailCrossings(
-      compiled,
-      vehicles,
-      DEFAULT_SIM_PARAMS,
-      150,
-      () => false,
-      clocks,
-    )!;
+    const control = createRailCrossings(compiled, vehicles, railParams, 150, () => false, clocks)!;
     expect(control.snapshot().crossings[0]).toBe(CROSSING_CLOSED);
     let held = 0;
     let patched: ReturnType<typeof createRailCrossings>;
@@ -757,10 +760,13 @@ test.each([false, true])(
         patched = createRailCrossings(
           next,
           createVehicles(0, next.lanes.length, next.movements.length),
-          DEFAULT_SIM_PARAMS,
+          railParams,
           timeS + 0.1,
           () => false,
           control.clocks(),
+          undefined,
+          false,
+          control.trains,
         )!;
         expect(patched.snapshot()).toEqual(control.snapshot());
       }
@@ -790,7 +796,7 @@ test('T75 a crossing near an extract exit keeps its full tail guard after the se
   const control = createRailCrossings(
     compiled,
     createVehicles(0, compiled.lanes.length, compiled.movements.length),
-    DEFAULT_SIM_PARAMS,
+    railParams,
     start,
     () => false,
   )!;
@@ -870,7 +876,7 @@ test('T75 a route crossing a facility twice opens it between the passes', () => 
   const control = createRailCrossings(
     compiled,
     createVehicles(0, compiled.lanes.length, compiled.movements.length),
-    DEFAULT_SIM_PARAMS,
+    railParams,
     200,
     () => false,
   )!;

@@ -800,6 +800,32 @@ export interface RailCall {
   arrivalS: number;
   departureS: number;
 }
+/** Why a train does not go on: the cause (`HoldCause` of `sim/trains`, or its stop), the rail track,
+ * the two tracks of a fouling place or the crossing's nodes in question by id, and the train in
+ * the way. */
+export interface TrainHeld {
+  cause: 'stop' | 'block' | 'zone' | 'order' | 'yield' | 'queue' | 'closed' | 'crossing';
+  at: string[];
+  by: string | null;
+}
+/** TASK-454: a train with a state of its own, in the map or due and waiting outside it. */
+export interface TrainStatus {
+  id: string;
+  departure: number;
+  cycle: number;
+  route: number;
+  outside: boolean;
+  delayS: number;
+  /** Since when it has not moved, null while it moves. */
+  stoodS: number | null;
+  held: TrainHeld | null;
+  calls: RailCall[];
+}
+/** A train that has stood this long is reported, by name and cause; it is never moved. */
+export const STANDING_REPORT_S = 1800;
+export const longStanding = (runs: readonly TrainStatus[], timeS: number) =>
+  runs.filter((run) => run.stoodS !== null && timeS - run.stoodS > STANDING_REPORT_S);
+
 /** TASK-454: the trains at one time, as their readers see them: a run's mover, or the timetable
  * itself where nothing runs (`plannedTrains`). */
 export interface RailService {
@@ -936,34 +962,55 @@ export interface PlatformDeparture {
   departureS: number;
   /** Heading of the train standing at the platform, radians in the local frame. */
   heading: number;
+  /** Seconds behind the timetable; absent where the timetable is all there is. */
+  lateS?: number;
 }
 
 /** The next `count` departures from a platform after `timeS`: a train standing at it counts
- * until it leaves. Read-only: the timetable repeats every `periodS` in both directions. */
+ * until it leaves. Read-only: the timetable repeats every `periodS` in both directions. With
+ * `runs` (TASK-454, `table` then being theirs), trains under way or waiting outside call when
+ * they are expected to; the rest as planned. */
 export function platformDepartures(
   rail: RailGraph,
   table: TrainTimetable,
   platform: string,
   timeS: number,
   count = 3,
+  runs?: readonly TrainStatus[],
 ): PlatformDeparture[] {
   const found: PlatformDeparture[] = [];
-  for (const departure of table.departures) {
+  const live = new Map(runs?.map((run) => [`${run.departure}/${run.cycle}`, run]));
+  for (const [index, departure] of table.departures.entries()) {
     const route = table.routes[departure.route]!;
-    for (const stop of route.stops) {
+    for (const [stopIndex, stop] of route.stops.entries()) {
       if (stop.platform !== platform) continue;
       const first = departure.timeS + stop.arrivalS + serviceDwellS(route.kind);
       const cycle = Math.floor((timeS - first) / table.periodS) + 1;
       const returning = route.turnaroundS !== undefined && stop.arrivalS > route.turnaroundS;
       const heading = trainPoint(rail, route, stop.positionM).heading + (returning ? Math.PI : 0);
       for (let k = cycle; k < cycle + count; k++)
-        found.push({
-          route: departure.route,
-          kind: route.kind,
-          arrivalS: first - serviceDwellS(route.kind) + k * table.periodS,
-          departureS: first + k * table.periodS,
-          heading,
-        });
+        if (!live.has(`${index}/${k}`))
+          found.push({
+            route: departure.route,
+            kind: route.kind,
+            arrivalS: first - serviceDwellS(route.kind) + k * table.periodS,
+            departureS: first + k * table.periodS,
+            heading,
+            ...(runs && { lateS: 0 }),
+          });
+      for (const run of runs ?? []) {
+        const call =
+          run.departure === index ? run.calls.find((c) => c.stop === stopIndex) : undefined;
+        if (call && call.departureS > timeS)
+          found.push({
+            route: departure.route,
+            kind: route.kind,
+            arrivalS: call.arrivalS,
+            departureS: call.departureS,
+            heading,
+            lateS: call.departureS - call.plannedS - serviceDwellS(route.kind),
+          });
+      }
     }
   }
   return found.sort((a, b) => a.departureS - b.departureS || a.route - b.route).slice(0, count);

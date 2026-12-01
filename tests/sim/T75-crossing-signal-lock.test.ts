@@ -3,11 +3,11 @@ import { buildCity } from '../../src/fixtures/build-city';
 import { operatingCrossing } from '../../src/fixtures/operating-crossings';
 import type { TripRequest } from '../../src/schema';
 import { createEngine } from '../../src/sim/engine';
-import { DEFAULT_SIM_PARAMS } from '../../src/sim/params';
 import { createRailCrossings } from '../../src/sim/rail-crossings';
 import { createSignalControl, GREEN } from '../../src/sim/signals';
 import { createVehicles, DRIVING } from '../../src/sim/vehicle';
 import { scenario, setup } from './fixtures';
+import { railParams, trains } from './movers';
 
 /**
  * TASK-222: two actuated signals 10 m apart with a tram crossing on the link between them, as
@@ -72,7 +72,7 @@ function corridor() {
 test('TASK-222 two actuated signals joined by a tram crossing do not lock in opposite phases', () => {
   const { compiled, trips, nodes } = corridor();
   const engine = createEngine();
-  engine.load({ compiled, trips, scenario: { ...scenario(), endS: 1300 } });
+  engine.load({ compiled, trips, scenario: { ...scenario(), endS: 1300 }, params: { trains } });
   const start = engine.snapshot().signals!;
   expect(nodes.map((n) => start.phase[n])).toEqual([1, 0]);
   // The phase pairs shown green at both signals at once.
@@ -110,7 +110,7 @@ test.each([-0.5, 0, 0.5])(
     vehicles.state.fill(DRIVING);
     for (const [id, movement] of [entry!, nearCall!, farCall!].entries()) {
       const lane = compiled.lanes[movement.fromLane]!;
-      vehicles.insert(id, lane.idx, lane.stopM - (id === 0 ? DEFAULT_SIM_PARAMS.idm.minGapM : 0));
+      vehicles.insert(id, lane.idx, lane.stopM - (id === 0 ? railParams.idm.minGapM : 0));
       vehicles.movement[id] = movement.idx;
     }
     vehicles.route[0] = {
@@ -123,7 +123,7 @@ test.each([-0.5, 0, 0.5])(
     const rail = createRailCrossings(
       compiled,
       vehicles,
-      DEFAULT_SIM_PARAMS,
+      railParams,
       0,
       (m) => colors[m] !== GREEN,
     )!;
@@ -131,7 +131,7 @@ test.each([-0.5, 0, 0.5])(
       compiled,
       signals,
       vehicles,
-      DEFAULT_SIM_PARAMS,
+      railParams,
       0,
       () => undefined,
       undefined,
