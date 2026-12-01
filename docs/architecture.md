@@ -4229,8 +4229,8 @@ length from 1.5 m ahead of the sign, with 4 m of taper at each end. 2D shows sig
 px wide or 1 m, and shelters and bays from 2 px/m; 3D instances posts, plates across the traffic and
 shelters, with the bays in one vertex-coloured mesh. A click on a sign (8 px in 2D, 10 px in 3D), a
 shelter or a bay selects the stop, and the inspector shows its name, direction, street, bay, room,
-shelter and lines. Unused stops are drawn, and picked, only in the Places and access debug view;
-the inspector gives the reason. A city without a plan draws as before.
+shelter and lines. Unused stops are drawn, and picked, only in the Places and access debug view
+and the Transit tool (TASK-456); the inspector gives the reason. A city without a plan draws as before.
 
 TASK-453 draws the ways of the bus lines that are on in 2D (`render/bus-lines.ts`, the default-off Bus
 lines layer, turned on by a generation): each direction from its first to its last stop along the
@@ -4788,6 +4788,21 @@ the runway it protects. Delete removes the selected stand, taxiway or hold. The 
 Runways section adds a "Runway table": the tailwind limit, each configuration's arrival and
 departure ends, the time-of-day periods preferring a configuration or closing the runways, and a
 reset to the default table.
+
+TASK-456: the Transit tool (key 7) edits the operations plan; `ui/tools/transit-plan.ts` is its pure
+part. Its Line mode draws a bus line by clicking stops, with the way between them as the compile
+routes it (red where there is none, and then the line is refused); Enter or a double click adds it,
+there and back over the facing stops if asked, with the plan's first bus type or an assumed one. The
+sidebar lists the same stops, so a line is drawn by keyboard too. Its Stop mode adds a stop at the
+kerb lane under the pointer, clear of the road's ends and crossings (refused with the reason
+otherwise), moves one that is dragged and crosses out unused ones; its Depot mode takes a place
+first, then a road. The line inspector sets the name, colour, vehicle type (and its figures), depot
+and stops, shows the line's ways on the map, the buses it needs and the compile's warnings, and edits
+the windows on a day chart of 00:00 to 30:00 whose edges drag or move by arrow key in quarters of an
+hour; trips are shown only. A changed direction keeps its binding way between the stops that stay. The stop
+inspector sets name, bay, room and shelter. The Bus lines section (TASK-453) lists the
+lines, which open their inspector, and the unused stops with their reason. A generated line says that it is one until it is
+edited. The application does not turn the bus service on.
 
 ## 12. Project format and migrations
 

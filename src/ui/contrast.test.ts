@@ -53,6 +53,8 @@ const text: [string, string[]][] = [
   ['--toolbar-glyph', ['--toolbar']],
   ['--on-accent', ['--accent-fill', '--accent-fill-pressed']],
   ['--accent-text', ['--inspector', '--sidebar', '--pressed over --toolbar']],
+  // TASK-456: the selected line of the panel, under the pointer.
+  ['--accent-text', ['--hover over --sidebar']],
   ['--warning-text', ['--warning-fill']],
   ['--quality-experimental', ['--sidebar', '--window']],
   ['--quality-offline', ['--sidebar', '--window']],
