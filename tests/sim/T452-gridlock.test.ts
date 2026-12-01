@@ -145,7 +145,8 @@ test('T452 a blocked bus stays and is reported', () => {
 
 test('T452 a bus that finds no gap out of its bay for 900 s is reported, and goes on after', () => {
   const { city, main, cars, run } = street();
-  const stop = { laneId: `${main.id}#0`, positionM: 300, dwellS: 40, bay: 'layby' as const };
+  const bay = { laneId: `${main.id}#0`, positionM: 300, dwellS: 40, bay: 'layby' as const };
+  const stop = { ...bay, letOut: false };
   const stream = Array.from({ length: 600 }, (_, i) => 125 + 2 * i);
   const engine = load(withBusPlan(city, [run(110, stop)]), cars(stream));
   while (engine.timeS < 1000) engine.step();

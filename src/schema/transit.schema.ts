@@ -44,6 +44,7 @@ const stop = z.object({
     z.object({ kind: z.literal('bulge') }),
   ]),
   capacity: z.int().positive().optional(),
+  letOut: z.boolean().optional(),
   places: z.array(placeId).optional(),
   shelter: z.boolean().optional(),
   osmIds: z.array(z.int()).optional(),

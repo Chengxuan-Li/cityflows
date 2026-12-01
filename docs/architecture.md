@@ -642,6 +642,7 @@ interface TransitStopSpec { id; name;
     | { kind: 'unused'; pos: Vec2; reason: UnusedStopReason };   // kept to be shown, never served
   bay: { kind: 'lane' } | { kind: 'layby'; lengthM; capacity? } | { kind: 'bulge' };
   capacity?: number;       // vehicles dwelling in the lane; absent = 1
+  letOut?: boolean;        // TASK-452: drivers let a bus out of its bay, where the country's rule says so; absent = yes
   places?: PlaceId[]; shelter?; osmIds?; provenance? }
 interface Line { id; name; mode: 'bus' | 'tram' | 'sbahn' | 'mainline'; color?;
   patterns: Pattern[]; vehicleType; depot?; provenance? }
@@ -1625,8 +1626,10 @@ city reads the section, so a commit whose patch edits the airport alone recompil
 
 `network/transit.ts` compiles a plan that is not empty into `CompiledCity.transit`: plain data in
 dense indices, every list in id order. A stop on a road has its lane, position, heading and the
-point of its lane's kerb edge (left of travel in left-hand traffic), and its places in the lane and
-the bay. A line has the reasons it is off (`off`, empty when on; `linesOff` counts them); only lines
+point of its lane's kerb edge (left of travel in left-hand traffic), its places in the lane and
+the bay, and whether drivers let a bus out of the bay (`letOut`: the country's rule, a table by
+`geographicMarkingTheme(city.geo)`, not by the markings drawn: `de` yes, `uk` yes, `us` no; and the
+stop's flag). A line has the reasons it is off (`off`, empty when on; `linesOff` counts them); only lines
 that are on have compiled patterns. A bus pattern has a leg between any two stops (roads, length,
 free-flow seconds), along its binding roads or, without them, by the fastest way over movements a
 bus may use, without U-turns, restricted roads as in routing (section 7). A loop has one leg and a
@@ -3434,7 +3437,18 @@ differs in any hash, snapshot or metric. The switch is not saved.
 - **Stops.** The front stands at the stop, or farther on where the body would else reach over the
   lane's start or a rail crossing. A lane stop holds `capacity` buses one behind the other, a lay-by
   its own number; a bus that finds the lay-by full dwells in the lane. A lay-by needs the kerb lane
-  (right, or left in left-hand traffic). Out of it a bus waits for a spawn gap; cars do not yield.
+  (right, or left in left-hand traffic). Out of it a bus waits for a spawn gap.
+- **Let out of a bay** (phase 5, `sim/bus-yield.ts`; a lay-by or a layover bay, where the stop's
+  compiled `letOut` says so). A bus refused a gap for `cooperativeYieldS` asks, each step, the drivers
+  behind it on its lane; of those the first that can stop behind its rear (`minGapM`) at no more than
+  `bMps2`, holds no grant and would stand clear of the junction behind and of a rail crossing lets it
+  out: the bus's rear is its virtual leader, as in TASK-076. Where none does, so do the cars on each way
+  into the lane, from where they see it: the lane before the junction (its group) and, over
+  continuations, as far back as a car at the limit needs to stop. One that has room behind the bus stops
+  there; without room the first that is not granted and can stop at the line before the junction does
+  and asks for no grant (not at signals, where the green decides; over a continuation it stops behind
+  the bus). Let out, a bus needs only `minGapM` to standing cars, not the spawn gap; the insertion bound
+  stays. A driver who has stood for it for `missedTurnAfterS` with room to drive on goes on.
 - **Timetable.** Dwell is the least dwell of the call, or as long as persons are in the doors
   (TASK-455, above). A bus waits for its departure at timing points
   and at the first stop of a run; before a first stop's doors must open it waits beside the lane (a
