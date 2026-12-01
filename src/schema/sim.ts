@@ -22,6 +22,10 @@ export interface SimParams {
     }
   >;
   idm: { aMps2: number; bMps2: number; headwayS: number; minGapM: number; desiredSpeedSd: number };
+  /** TASK-443: how a driver approaches a line. `stopLineBraking`: the head at a stop sign brakes at
+   * `bMps2` to its stand instead of keeping a headway to it. `signalLineBraking`: a car whose
+   * signal does not let it enter also brakes for its line behind a leader still short of it. */
+  driver: { stopLineBraking: boolean; signalLineBraking: boolean };
   mobil: { politeness: number; thresholdMps2: number; safeDecelMps2: number };
   laneChangeDistanceM: number;
   laneChangeDurationS: number;
