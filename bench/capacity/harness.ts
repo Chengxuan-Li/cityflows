@@ -48,7 +48,7 @@
  *   phase without groups is red for all; a probe reads the lights from `snapshot.signals`.
  * - Crosswalks: the compiler adds them at signals and cars keep them clear, so the harness turns
  *   them off on every road that does not set `crossings` itself (TASK-401 leaves them out).
- * - Run: seeds 1 to 5, 600 s warm-up, 1800 s window, default SimParams.
+ * - Run: seeds 1 to 5, 600 s warm-up, 1800 s window, default SimParams but `driver`.
  * - A row is "starved", without a capacity, when a respawn or a failure falls in a window; "invalid"
  *   when a queue empties, a saturated feed runs dry, the downstream region is not free, a completed
  *   trip of the bottleneck's feed (all trips, without one) was not counted at both gates, the mean
@@ -57,7 +57,7 @@
  *   run twice gives two state hashes.
  */
 import { allocateId, type City, type Connector, type Node, type Scenario } from '../../src/schema';
-import type { TripRequest } from '../../src/schema';
+import type { SimParams, TripRequest } from '../../src/schema';
 import { buildCity, generated } from '../../src/fixtures/build-city';
 import { defaultScenario } from '../../src/fixtures/scenarios';
 import { createRandom } from '../../src/geo/random';
@@ -127,6 +127,8 @@ export interface RunOptions {
   seeds: number[];
   warmupS: number;
   windowS: number;
+  /** Driver options that differ from the defaults. */
+  driver?: Partial<SimParams['driver']>;
 }
 
 export const DEFAULT_RUN: RunOptions = { seeds: [1, 2, 3, 4, 5], warmupS: 600, windowS: 1800 };
@@ -336,7 +338,7 @@ function axis(compiled: CompiledCity, roadId: string) {
 export function runOnce(
   testCase: CapacityCase,
   seed: number,
-  { warmupS, windowS }: Pick<RunOptions, 'warmupS' | 'windowS'>,
+  { warmupS, windowS, driver }: Omit<RunOptions, 'seeds'>,
   feedScale = 1,
 ): RunRecord {
   const endS = warmupS + windowS;
@@ -359,6 +361,7 @@ export function runOnce(
     compiled,
     trips,
     scenario,
+    params: { driver: { ...DEFAULT_SIM_PARAMS.driver, ...driver } },
     intersectionObserver(id, movement, reason, other) {
       probe.decision?.(id, movement, reason, other);
       if (!measuring) return;

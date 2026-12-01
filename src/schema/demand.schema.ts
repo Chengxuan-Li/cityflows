@@ -124,6 +124,7 @@ export const simParamsSchema = z
     driver: z.object({
       stopLineBraking: z.boolean().default(true),
       signalLineBraking: z.boolean().default(true),
+      waitingHeadKeepsClaim: z.boolean().default(false),
     }),
     mobil: z.object({
       politeness: z.number(),

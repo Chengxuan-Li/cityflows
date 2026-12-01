@@ -2687,7 +2687,8 @@ interface SimParams {
     lengthM: number; widthM: number; maxSpeedMps: number; accelFactor: number; decelFactor: number
   }>;
   idm: { aMps2: 1.5; bMps2: 2.0; headwayS: 1.2; minGapM: 2.0; desiredSpeedSd: 0.08 };
-  driver: { stopLineBraking: true; signalLineBraking: true };   // TASK-443, below
+  driver: { stopLineBraking: true; signalLineBraking: true;     // TASK-443, below
+            waitingHeadKeepsClaim: false };                     // TASK-445, below
   mobil: { politeness: 0.3; thresholdMps2: 0.2; safeDecelMps2: 3.0 };
   laneChangeDistanceM: 30;
   laneChangeDurationS: 2;
@@ -2884,6 +2885,15 @@ Step sequence, in this order every step:
      inside that zone (front past `startM`, rear not past `endM`), and the commit clamps it
      there like an ungranted stop line; the run counts such hard zone stops in `Metrics`
      (`zoneStops`), which T22 expects to be rare, not zero.
+   - TASK-445, a waiting head keeps its claim (`driver.waitingHeadKeepsClaim`, off by default, no
+     interface control). Give way protects a car that moves; one that stands is passed by a lower
+     stream for as long as that stream rolls. On, at junctions without a signal, outside groups
+     and not for a head whose movement is a merge: a car is refused (`gap`) while the head of a
+     conflicting approach that outranks it was refused in this step or the last for the car's
+     stream, or for room on the exit lane both want. In a jam the streams take turns: a head whose
+     exit lane a car it does not outrank has entered before it is let in by the next standing car
+     for that lane. No parameter. The state it reads is not in the hash; a live edit resets it. Off
+     is the simulation before it to the bit.
    - TASK-065, keep the box clear (B28). A candidate whose exit lane does not have room for
      its whole length past the movement (the rear of the exit lane's last vehicle, projected
      forward by that vehicle's speed over the candidate's time to cross, at least
