@@ -177,7 +177,8 @@ export function createConnectors(
   function spawn(
     timeS: number,
     hasGap: (connector: CConnector, id: number) => boolean,
-    release: (id: number, connector: CConnector, timeS: number) => boolean,
+    /** `wait` (TASK-442): the trip stays queued and its exit is tried again. */
+    release: (id: number, connector: CConnector, timeS: number) => boolean | 'wait',
   ) {
     disconnected = disconnected.filter((id) => {
       if (queuedSince(id) > timeS + 1e-9) return true;
@@ -289,9 +290,14 @@ export function createConnectors(
         if (!candidates.length) break;
         [queue[i], queue[candidate]] = [queue[candidate]!, queue[i]!];
         const id = queue[i]!;
-        const exit = candidates.find((exit) => release(id, exit, timeS));
+        let waits = false;
+        const exit = candidates.find((exit) => {
+          const released = release(id, exit, timeS);
+          waits ||= released === 'wait';
+          return released === true;
+        });
         if (!exit) {
-          if (candidates.length !== exits.length) break;
+          if (waits || candidates.length !== exits.length) break;
           i++;
           // TASK-155: a trip that needs parking but reaches none of its facilities has no route.
           const parkable =
@@ -355,6 +361,13 @@ export function createConnectors(
       admitted[place]!++;
     }
     return true;
+  }
+
+  /** TASK-442: an admitted car that never parked is no longer inside its place. */
+  function cancelArrival(id: number) {
+    const place = compiled.index.place.get(trips[id]!.destinationPlaceId)!;
+    inside[place]!--;
+    admitted[place]!--;
   }
 
   /**
@@ -438,6 +451,7 @@ export function createConnectors(
     spawn,
     canArrive,
     arrive,
+    cancelArrival,
     queuedSince,
     requeue,
     patch,

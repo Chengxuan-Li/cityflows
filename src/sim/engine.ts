@@ -16,7 +16,7 @@ import { vehicleClasses, vehiclePurposes, type SimParams, type TripRequest } fro
 import { createBuses, withBuses, type BusRecord, type BusRun } from './bus';
 import { createConnectors } from './connectors';
 import { stateHash } from './hash';
-import { idmAcceleration } from './idm';
+import { idmAcceleration, stopAcceleration } from './idm';
 import { createOriginCourtesy } from './origin-courtesy';
 import { createIntersections, type IntersectionObserver } from './intersection';
 import { createLaneChanges } from './lane-change';
@@ -256,6 +256,7 @@ function createRun({
     () => walkers?.walkCalls(),
     undefined,
     (id, stopM) => railCrossings?.holdRed(id, stopM) ?? -1,
+    () => railCrossings?.redHolds() ?? [],
   );
   let merges = createMerges(compiled, vehicles, params, (id, ramp, movement) =>
     intersections.blocksEntry(id, ramp, movement),
@@ -798,6 +799,10 @@ function createRun({
       ? chooseParkingFrom(id, lane, positionM, timeS, true)
       : routeFrom(id, lane, positionM);
     if (!result?.ok) return false;
+    if (parking.waitsForLeaving(id, connector.idx)) {
+      parking.release(id, timeS);
+      return 'wait';
+    }
     vehicles.route[id] = result.route;
     vehicles.routeStep[id] = 0;
     if (vehicles.respawns[id]) {
@@ -1081,6 +1086,39 @@ function createRun({
           obstacle - position,
         );
         acceleration[id] = followingAcceleration;
+        // TASK-443 (TASK-433's A): the head at a stop sign brakes to a stand where it waits (its line,
+        // or the stand keep clear gives it) and follows only the car ahead past the line.
+        if (
+          params.driver.stopLineBraking &&
+          movement &&
+          atStopLine &&
+          intersections.stopSign(movement)
+        )
+          acceleration[id] = Math.min(
+            stopAcceleration(ownSpeed, obstacle - idm.minGapM - position, driving.idm.bMps2, dtS),
+            idmAcceleration(
+              driving.idm,
+              ownSpeed,
+              desiredSpeed,
+              leader === -1 ? 0 : vehicles.speed[leader]!,
+              rear - position,
+            ),
+          );
+        // TASK-443 (TASK-433's B): a signal's stop line binds also behind a leader still short of it:
+        // the car brakes for both, not only for the nearer one.
+        if (
+          params.driver.signalLineBraking &&
+          movement &&
+          lane &&
+          !granted &&
+          stopAt === lane.stopM &&
+          obstacle === rear &&
+          !intersections.signalAllows(id, movement)
+        )
+          acceleration[id] = Math.min(
+            followingAcceleration,
+            idmAcceleration(driving.idm, ownSpeed, desiredSpeed, 0, stopAt - position),
+          );
         const requester = lane ? laneChanges.yieldingTo[id]! : -1;
         if (requester !== -1) {
           // TASK-076: the requester's projected rear is a standing leader, braked for at no
@@ -1574,15 +1612,24 @@ function createRun({
    * leave the road in id order; the trip starts again. A red for the car's own movement neither
    * starts nor stops the timer: a car arriving at red waits without one, a head that stood
    * through green with its exit full keeps counting through the red after it.
+   *
+   * TASK-442: so do cars standing at one place at their destination, not admitted, or in a lot,
+   * for the way ahead or for a gap at the exit (`parking.waiting`). A car in a parking manoeuvre,
+   * or a bus at a stop, is not waiting.
    */
   function recoverGridlock(timeS: number) {
     const { respawnS, maxRespawns } = params.gridlock;
     respawning.length = 0;
     for (let i = 0; i < orderCount; i++) {
       const id = order[i]!;
+      if (vehicles.state[id] === QUEUED_DESTINATION && id < firstBus) {
+        vehicles.jamS[id] = parking.moving[id] ? 0 : vehicles.jamS[id]! + dtS;
+        if (vehicles.jamS[id]! >= respawnS - 1e-9) respawning.push(id);
+        continue;
+      }
       if (vehicles.state[id] !== DRIVING) continue;
       const field = vehicles.lane[id]!;
-      if (railCrossings?.held(id)) {
+      if (railCrossings?.held(id) || parking.moving[id]) {
         vehicles.jamS[id] = 0;
         continue;
       }
@@ -1595,15 +1642,30 @@ function createRun({
       vehicles.jamS[id] = vehicles.jamS[id]! + dtS;
       if (vehicles.jamS[id]! >= respawnS - 1e-9 && !buses?.spare(id)) respawning.push(id);
     }
+    for (const [id, motion] of parking.motions) {
+      if (vehicles.state[id] !== IN_LOT) continue;
+      vehicles.jamS[id] = parking.waiting(motion) ? vehicles.jamS[id]! + dtS : 0;
+      if (vehicles.jamS[id]! >= respawnS - 1e-9) respawning.push(id);
+    }
     respawning.sort((a, b) => a - b);
     for (const id of respawning) {
+      const inLot = parking.motion(id);
       if (intersections.grants[id] !== -1) intersections.release(id);
       intersections.leaveGroup(id);
       unresolvedHeads[id] = undefined;
       pendingHead[id] = -1;
       intersections.exitedFrom[id] = -1;
-      if (vehicles.lane[id]! >= 0) leaveRoad(id, timeS, vehicles.position[id]!);
-      vehicles.remove(id);
+      if (inLot) {
+        // An arrival left its road when the lot admitted it, and its place let it in then.
+        if (inLot.phase === 'drive_in') connectors.cancelArrival(id);
+        parking.abandon(id);
+      } else if (vehicles.lane[id]! >= 0) leaveRoad(id, timeS, vehicles.position[id]!);
+      if (vehicles.lane[id] !== OFF_LANE) vehicles.remove(id);
+      else {
+        const { lane, positionM } = compiled.connectors[inLot!.connector]!;
+        vehicles.lane[id] = lane;
+        vehicles.position[id] = positionM;
+      }
       laneChanges.leaveLane(id);
       laneChanges.holding[id] = 0;
       vehicles.speed[id] = 0;
@@ -1941,6 +2003,7 @@ function createRun({
       () => walkers?.walkCalls(),
       signalControl.states(),
       (id, stopM) => railCrossings?.holdRed(id, stopM) ?? -1,
+      () => railCrossings?.redHolds() ?? [],
     );
     persons.patch(signalled);
     walkers?.patch(signalled, time());
@@ -2110,6 +2173,10 @@ function createRun({
       }
     }
     rerouter.updateEdits(time(), editChecked);
+    // The crossings' holds name movements of the city before the edit: the signals must not read
+    // them (TASK-442).
+    const crossings = railCrossings;
+    railCrossings = undefined;
     intersections.signals(time());
     railCrossings = createRailCrossings(
       compiled,
@@ -2117,9 +2184,10 @@ function createRun({
       params,
       time(),
       (m) => intersections.red(m),
-      railCrossings?.clocks(),
-      railCrossings?.roadState(changes),
+      crossings?.clocks(),
+      crossings?.roadState(changes),
       debugSkips,
+      crossings?.trains,
     );
     giveWay = airsideGiveWay(next);
     return result;
@@ -2183,6 +2251,7 @@ function createRun({
         walkers ?? undefined,
         persons,
         fleet ?? undefined,
+        railCrossings?.trainsHash(),
       );
       return buses ? buses.hash(hash) : hash;
     },
