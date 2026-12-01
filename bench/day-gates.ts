@@ -132,6 +132,10 @@ rule('2. no bus or train standing over 1,800 s', on, (r) => {
     .filter(({ s }) => s > longStandS)
     .map(({ what, fromS, s }) => `${what}, from ${clock(fromS)} for ${f(s)} s`);
 });
+rule('2. no bus past the end of its lane at the end', on, (r) =>
+  // Of a run made before the column, unknown.
+  (busesOf(r)?.pastEnd ?? []).map(({ block, at, beyondM }) => `${block} at ${at}, ${f(beyondM)} m`),
+);
 const leaveWait = (r: StoredRun) => busesOf(r)?.waitsToLeave.maxS ?? 0;
 rule('2. no bus waiting over 1,800 s to leave a stop', on, (r) =>
   leaveWait(r) > longStandS ? [`${f(leaveWait(r))} s`] : [],

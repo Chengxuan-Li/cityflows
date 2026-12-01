@@ -82,12 +82,7 @@ export function runDay(city: City, options: DayOptions, limitS = Infinity) {
   const started = performance.now();
   const hours: Hour[] = [];
   const timing = { hourWallS: [] as number[], hourCpuS: [] as number[] };
-  const watch = watchTransit(
-    engine,
-    options.fromH * 3600,
-    () => trips.length,
-    (lane) => compiled.lanes[lane]?.id ?? compiled.movements[-lane - 1]?.id ?? 'off the lanes',
-  );
+  const watch = watchTransit(engine, compiled, options.fromH * 3600, () => trips.length);
   const watched = !!options.buses || !!compiled.rail;
   /** Wall time of the looks at the buses and trains, no step's. */
   let lookS = 0;

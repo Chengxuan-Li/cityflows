@@ -1,4 +1,5 @@
 import { riderOf } from '../src/demand/stations';
+import type { CompiledCity } from '../src/network';
 import type { createEngine } from '../src/sim/engine';
 import { CROSSING_CLOSED } from '../src/sim/rail-crossings';
 import { TRANSIT_RIDER_ID } from '../src/sim/transit';
@@ -48,14 +49,14 @@ function createStands() {
 
 export type TransitCounts = ReturnType<ReturnType<typeof watchTransit>['counts']>;
 
-/** `cars`: the trips loaded, whose vehicles come before the buses'; `nameOf`: of a vehicle's lane or
- * movement. */
+/** `cars`: the trips loaded, whose vehicles come before the buses'. */
 export function watchTransit(
   engine: Engine,
+  { lanes, movements }: CompiledCity,
   startS: number,
   cars: () => number,
-  nameOf: (lane: number) => string,
 ) {
+  const nameOf = (lane: number) => lanes[lane]?.id ?? movements[-lane - 1]?.id ?? 'off the lanes';
   const busStands = createStands();
   const trainStands = createStands();
   const entered = new Set<string>();
@@ -180,6 +181,14 @@ export function watchTransit(
       stands: busStands.list().map((stand) => ({ ...stand, block: blocks.get(stand.id) })),
       /** The jams spared, and the waits of 900 s for a gap. */
       blocked: metrics.blocked,
+      /** Buses on the road farther on than their lane or movement is long: they never come back. */
+      pastEnd: engine.buses().flatMap(({ vehicle, id }) => {
+        const { state, lane, positionM } = engine.inspect(vehicle)!;
+        const lengthM = (lanes[lane] ?? movements[-lane - 1])?.lengthM ?? Infinity;
+        return state === 'driving' && positionM > lengthM + 1
+          ? { block: id, at: nameOf(lane), beyondM: positionM - lengthM }
+          : [];
+      }),
       /** Runs that did not start, or are behind their last call's time. */
       openRuns: due.flatMap(({ run, state, delayS, calls }) => {
         if (state !== 'waiting' && state !== 'running') return [];
