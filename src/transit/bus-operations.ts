@@ -250,9 +250,11 @@ export function createBusOperations(
   }
 
   /** Sends a bus to its next call, past the ones it cannot make; after the last, round to the
-   * block's next run or off the road. */
+   * block's next run or off the road. A run that makes none of its calls is cancelled. */
   function proceed(duty: Duty, timeS: number) {
     duty.standsS = NaN;
+    /** The run it has just ended. */
+    let ended = -1;
     for (;;) {
       const run = runOf(duty);
       const { calls } = run;
@@ -260,6 +262,7 @@ export function createBusOperations(
         const next = nextRun(duty);
         if (!continues(duty, next)) return finish(duty, calls.length - 1, timeS);
         const { turn } = now[run.pattern]!;
+        ended = duty.run;
         begin(duty, next);
         if (turn!.kind === 'loop') extend(duty, turn!.roads[0]!);
         continue;
@@ -271,9 +274,15 @@ export function createBusOperations(
       else if (drive(duty, duty.call, timeS)) {
         duty.phase = 'driving';
         return;
+      } else if (ended !== -1 && duty.call === 0) {
+        // No way round: the next run starts where it would without this one, when it is due.
+        duty.run = ended;
+        duty.call = runOf(duty).calls.length;
+        return finish(duty, duty.call - 1, timeS);
       } else reason = 'unreachable';
       begun[run.idx] = 1;
-      ledger.skip(run.idx, reason);
+      if (duty.call === calls.length - 1 && !duty.served) cancel(run.idx, reason);
+      else ledger.skip(run.idx, reason);
       if (++duty.call === calls.length) over[run.idx] = 1;
       else extend(duty, now[run.pattern]!.legs[duty.call - 1]!);
     }

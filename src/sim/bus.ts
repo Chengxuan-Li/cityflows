@@ -449,7 +449,7 @@ export function createBuses(
         if (bus.place === -1) bus.place = 0;
         bus.at = {
           lane: at.lane,
-          positionM: Math.max(lengthM, at.positionM - bus.place * spacingM),
+          positionM: Math.min(at.positionM, Math.max(lengthM, at.positionM - bus.place * spacingM)),
           stop,
         };
         bus.sideM = sideOf(compiled.lanes[at.lane]!);

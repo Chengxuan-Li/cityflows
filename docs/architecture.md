@@ -3422,7 +3422,7 @@ differs in any hash, snapshot or metric. The switch is not saved.
 - **Way.** The compiled legs bind: the lanes are resolved along their roads. Off them only where a
   road is closed, the lanes do not lead along them or the bus missed its turn, with roads off the
   way at ten times their time; the call records why (`closed_road`, `lanes`, `missed_turn`). No
-  congestion reroute and no head detour. From and to a depot it finds its own way.
+  congestion reroute and no head detour. A run that makes none of its calls is cancelled, with the last one's reason. From and to a depot it finds its own way.
 - **Stops.** The front stands at the stop, or farther on where the body would else reach over the
   lane's start or a rail crossing. A lane stop holds `capacity` buses one behind the other, a lay-by
   its own number; a bus that finds the lay-by full dwells in the lane. A lay-by needs the kerb lane
@@ -3434,7 +3434,8 @@ differs in any hash, snapshot or metric. The switch is not saved.
   leaves the road meanwhile (assumed).
 - **Start and end.** A block comes over the gateway its line turns at, else out of its depot (due at
   the stop 60 s early, assumed), else at its first stop (10 s early); it ends at the same kind of
-  place. It has the gap before the cars of an origin's queue. A depot's `capacity` is its number of
+  place. A bus without a way round to its block's next run ends there too, and that run starts as a
+  block's first does, when it is due. It has the gap before the cars of an origin's queue. A depot's `capacity` is its number of
   blocks, the rest cancelled (`no_vehicle`); runs before the load time are (`before_start`).
 - **Disruptions.** `cancelTrips` takes the departures in its window (a block's bus goes home and comes
   back, unless the turn leads to its next run anyway), `closeStop` is driven past, `speedLimit`
