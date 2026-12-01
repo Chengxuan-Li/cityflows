@@ -1,6 +1,6 @@
 # TASK-420 — Operations layer: the shared transit schema (written proposal, no code)
 
-Status: written 2026-11-30 by the lead for the owner to read. Not approved; no code rests on it. Stage 3, package S3-0.
+Status: approved by the owner 2026-11-30, all choices as recommended. Stage 3, package S3-0; TASK-450 builds it.
 
 ## Why
 
@@ -90,7 +90,7 @@ bus run that leaves late is a *run id*, so rides carry a run id and the vehicle'
 
 **Names.** Two proposals above collide with the code: `ts:` is already the tram stops' id prefix and `routing/transit.ts`
 reads any `ts:` id as a tram, and `TransitPlan` is already a rider's itinerary there. Recommended: `sp:` for stops and
-`OperationsPlan` for the plan (`City.operations`). The draft contracts TASK-450 to 458 use them.
+`OperationsPlan` for the plan; the field stays `City.transit` (approved 2026-11-30). The draft contracts TASK-450 to 458 use them.
 
 ## Open choices, each with a recommendation
 
