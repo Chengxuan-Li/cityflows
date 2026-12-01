@@ -2107,8 +2107,18 @@ again at the same stop after 60 s or at a transfer stop after the walk; boarding
 again is excluded. Every arc goes forward in time, so `route({ departS, accessS, egressS },
 weights)` scans the events in time order once (within two hours of the departure, walks at most
 15 min) for the least generalized cost: walking and waiting seconds, riding seconds times
-`weights.ride`, `weights.transferS` per transfer. The plan lists its rides (route, run, stops,
-times), transfer walks, access and egress stops, and walking, waiting and riding seconds.
+`weights.ride`, `weights.transferS` per transfer. The plan lists its rides (route, run id, stops,
+times), transfer walks, access and egress stops, and walking, waiting and riding seconds. A run's id
+(TASK-455) is the train's (`trainRunId`), whether it keeps its time or not.
+
+TASK-455: where the buses run, `transitNetwork` also takes the plan as loaded and its runs (`BusNetwork`;
+not cached). A stop's kind is that of what it is (bus, tram, S-Bahn), not of its id. A bus stop is the
+8 m of kerb behind where a bus's front stands, 0.8 m off the lane (assumed), reached from the nearest
+walk link within 60 m on its grade and on its own side of the kerb, whatever side traffic drives on.
+A pattern is a line, its `route` after the trains'; its runs of the day are there once, at their
+planned times, with the same arcs, so changes go between all kinds. `serves` in a query leaves out the
+calls that will not be made. After a live edit the numbers stay; a stop the edit took away keeps its
+place, without runs. Not modelled: a rider does not plan with a late bus's real time.
 
 TASK-298 routes aircraft on the airside graph (`routing/airside.ts`). An arc is an edge in one
 direction (`2e` along its line, `2e + 1` against; a oneway edge only along). Dijkstra over arcs
@@ -2564,8 +2574,8 @@ waits outside for the same warning.
 `RailSnapshot.runs` then gives each train under way or waiting outside: delay, what holds it, its
 calls. Station displays and the train inspector read it (minutes late, planned times); where nothing
 runs they show the plan and say so. `Metrics.trainsStanding` names the trains that have stood
-1,800 s with their cause; they are not moved. Riders and the transit router keep planned times, and
-nothing in the app turns the switch on.
+1,800 s with their cause; they are not moved. Riders board when the train stands (TASK-455), the
+transit router keeps planned times, and nothing in the app turns the switch on.
 
 Snapshot poses are allocated only on request, and road
 occupancy scans only occupied influenced segments. Crossing-held road vehicles do not enter
@@ -3346,6 +3356,33 @@ lists each run's riders by train pose id; `Metrics.transit` counts boardings and
 line and stop, TASK-128's riders apart, the most aboard per line, waits, denied boardings and riders
 who gave up. The transit state enters the state hash only once a rider of the mode choice has come.
 
+TASK-455 riders on real times. On stateful trains (`trains: 'stateful'`) riders get on and off while
+the train stands at their stop, until it leaves (`trainServices`); a train due and waiting outside the
+map already carries TASK-128's riders, whose walk out starts when they have got off and reached their
+entrance, or by its plan where the train had come before the run was loaded; on the platform they
+give up after 30 min as others do. On the timetable nothing of this differs from before.
+
+With the bus service on, riders of the mode choice take buses too (`transit/boarding.ts` is the
+boundary to `bus-operations.ts`). At a call those who get off do, then those who wait get on while there
+is room and the run still reaches their stop, until it goes; the ledger's call has who got on, off and
+was left. Capacity is the vehicle type's `places`, or where it names none a 12 m bus's 83: 32 seated and
+51 standing (CaetanoBus e.City Gold 12 m, data sheet,
+https://caetanobus.pt/wp-content/uploads/2025/06/e.City-Gold-12m_EN.pdf; its 85 count the driver and a
+wheelchair). A late bus is waited for: no new plan, the next run that reaches the stop. Where the
+planned run is cancelled or the stop is closed or gone, the rider plans once more from there; without a
+plan they wait on (30 min), or walk on from a stop that is gone. A bus that calls no more at their
+stop, or whose run is over, sets them down at its next call, or else counts them off at its last
+(`setDown`), and they plan once more or walk on. Riders of a bus that stands blocked stay aboard, counted.
+A trip keeps its mode `rail`, and `Metrics.transit.lines[].kind` tells bus from rail.
+
+Dwell by persons, for buses and stateful trains: persons pass the doors one after the other, first off,
+then on, each taking a time that stands for all doors together; those who come while they are open do
+too, and the vehicle goes when the last is through, not before its planned dwell (`minDwellS` of a bus's
+call, `serviceDwellS` of a train) and its departure. A bus's seconds are its vehicle type's
+(`boardSPerPerson`, `alightSPerPerson`), a train's `trainBoarding`: tram 0.5 s on and off, S-Bahn 0.1 s.
+All are assumed, not sourced. A person counts as one at any `personsPerResident`. `BusCallRecord.readyS`
+does not see those who come while the doors are open, the departure does.
+
 TASK-450: service derived from the operations plan is `src/transit`, pure and outside the engine;
 buses run on it where the bus service is on (TASK-452, below).
 `planOperations(transit, times)` (`blocks.ts`) makes a run of every departure (id
@@ -3390,7 +3427,8 @@ differs in any hash, snapshot or metric. The switch is not saved.
   lane's start or a rail crossing. A lane stop holds `capacity` buses one behind the other, a lay-by
   its own number; a bus that finds the lay-by full dwells in the lane. A lay-by needs the kerb lane
   (right, or left in left-hand traffic). Out of it a bus waits for a spawn gap; cars do not yield.
-- **Timetable.** Dwell is the least dwell of the call. A bus waits for its departure at timing points
+- **Timetable.** Dwell is the least dwell of the call, or as long as persons are in the doors
+  (TASK-455, above). A bus waits for its departure at timing points
   and at the first stop of a run; before a first stop's doors must open it waits beside the lane (a
   layover bay without a limit, assumed; not off the kerb lane). Over 3,600 s between two runs it
   leaves the road meanwhile (assumed).
@@ -3411,7 +3449,7 @@ differs in any hash, snapshot or metric. The switch is not saved.
   begun are cancelled (`line_removed`). A bus whose road is gone under it is taken out with its block
   (`stranded`), as a car. A plan with a run or a stop on a run that the loaded one has not is refused
   as a place addition is, and the run is stale.
-- **Not yet.** Riders and dwell by riders (TASK-455), the vehicle type's length, speed and
+- **Not yet.** The vehicle type's length, speed and
   acceleration (the class `bus` drives), an earlier turn of a late bus, service of the day before.
 
 A patch is deterministic: the same patches at the same steps give the same state hash (T19).
@@ -4719,7 +4757,8 @@ at or ridden to. The train inspector shows a run's riders against its places and
 lists them as links to the person inspector, whose journey shows wait legs at their stop and ride
 legs with the line and the stop where the rider gets off. The Chart section's mode shares add
 transit (system purple) to the caption, the counts and the hourly bars, the mean wait, riders left
-by a full vehicle, and a table of riders per line (residents boarded, TASK-128's riders off and on,
+by a full vehicle, those who gave up, with buses those set down short of their stop, and a table of
+riders per line (residents boarded, TASK-128's riders off and on,
 the most aboard of the places).
 
 TASK-305: where the city has an airport, the toolbox adds the Airside tool (key 6), whose
