@@ -1,10 +1,11 @@
-import { headingAtDistance } from '../geo/polyline';
+import { headingAtDistance, pointAtDistance } from '../geo/polyline';
 import type { CMovement, CompiledCity } from '../network';
 import { reservesCrossingSpace } from '../network/keep-clear';
 import { railTimetable } from '../network/trams';
 import { vehicleClasses, type SimParams } from '../schema';
 import { reachableLanes, type Route } from '../routing';
 import { AMBER, GREEN, RED, createSignalControl, type SignalControl } from './signals';
+import { boxesOverlap, type PlanBox } from './ground-vehicles';
 import { createVehicleProfiles, DRIVING, type Vehicles } from './vehicle';
 
 /** Constant current acceleration, then the speed cap; a stop short of the target is unreachable. */
@@ -21,6 +22,9 @@ function travelTime(distance: number, speed: number, cap: number, acceleration: 
     return (2 * distance) / (Math.sqrt(speed * speed + 2 * acceleration * distance) + speed);
   return (cap - speed) / acceleration + (distance - acceleratingDistance) / cap;
 }
+
+/** TASK-444: kept on each side of a body that another would pass through. */
+const TAIL_MARGIN_M = 0.1;
 
 export type IntersectionObserver = (
   id: number,
@@ -644,6 +648,67 @@ export function createIntersections(
     return mergeAllows(id, movement) || refuse(id, movement, 'merge');
   }
 
+  /** Car `id`'s body with its front `frontM` past the start of `movement` (which it took or takes),
+   * on the lanes' and the movement's own line. */
+  function bodyOn(id: number, movement: CMovement, frontM: number): PlanBox {
+    const { lengthM } = profile(id);
+    const at = (distanceM: number) => {
+      const lane = compiled.lanes[distanceM < 0 ? movement.fromLane : movement.toLane]!;
+      if (distanceM < 0)
+        return pointAtDistance(lane.polyline, lane.cumulative, lane.lengthM + distanceM);
+      if (distanceM < movement.lengthM)
+        return pointAtDistance(movement.polyline, movement.cumulative, distanceM);
+      return pointAtDistance(lane.polyline, lane.cumulative, distanceM - movement.lengthM);
+    };
+    const front = at(frontM);
+    const rear = at(frontM - lengthM);
+    const { widthM } = params.vehicleClasses[vehicleClasses[vehicles.vclass[id]!]!];
+    return {
+      x: (front.x + rear.x) / 2,
+      y: (front.y + rear.y) / 2,
+      heading: Math.atan2(front.y - rear.y, front.x - rear.x),
+      lengthM,
+      widthM: widthM + 2 * TAIL_MARGIN_M,
+    };
+  }
+
+  let tailAt = Infinity;
+  /** TASK-444: the car that left `movement`'s lane by another movement, is farther along than `id`
+   * (whose front is `frontM` past the movement's start), still has its tail short of that movement's
+   * end, and whose body `id`'s own body would meet on `movement`; or -1. `tailAtM` is how far past
+   * the start `id`'s front then is. Farther along is by the rears, so no two cars wait for each
+   * other. A front still on a movement counts only once `id` is past the mouth: until then the car
+   * is its leader anyway. */
+  function tailInMouth(id: number, movement: CMovement, frontM: number) {
+    const { lengthM } = profile(id);
+    let nearest = -1;
+    tailAt = Infinity;
+    for (const idx of compiled.lanes[movement.fromLane]!.out) {
+      if (idx === movement.idx) continue;
+      const other = compiled.movements[idx]!;
+      let tail = frontM > 0 ? vehicles.last(-idx - 1) : -1;
+      let tailFront = 0;
+      if (tail === -1) {
+        tail = vehicles.last(other.toLane);
+        if (tail === -1 || exitedFrom[tail] !== idx) continue;
+        tailFront = other.lengthM;
+      }
+      tailFront += vehicles.position[tail]!;
+      const tailRear = tailFront - profile(tail).lengthM;
+      if (tailRear >= other.lengthM || tailRear <= frontM - lengthM) continue;
+      const body = bodyOn(tail, other, tailFront);
+      // Short of both the mouth and the tail's rear it is still behind the tail on their lane.
+      const until = Math.min(tailAt, movement.lengthM + lengthM);
+      for (let at = Math.max(frontM, Math.min(0, tailRear)); at < until; at += 0.25)
+        if (boxesOverlap(bodyOn(id, movement, at), body)) {
+          nearest = tail;
+          tailAt = at;
+          break;
+        }
+    }
+    return nearest;
+  }
+
   function zoneStop(movement: CMovement, position: number) {
     let stop = Infinity;
     for (let i = 0; i < movement.conflicts.length; i++) {
@@ -806,6 +871,8 @@ export function createIntersections(
     resolve,
     release,
     zoneStop,
+    tailInMouth,
+    tailAtM: () => tailAt,
     grants,
     redGrants,
     exitedFrom,
