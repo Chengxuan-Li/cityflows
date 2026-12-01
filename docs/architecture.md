@@ -2827,7 +2827,8 @@ Step sequence, in this order every step:
 2. Spawn: for each `out` or `both` connector in index order, release queued trips whose
    departure time has passed while the lane has a free gap of `spawnMinGapM` at the connector
    and the connector's per-minute budget allows. TASK-460: the gap counts a vehicle whose front has
-   left the lane, wherever it is. A released trip gets a route request from the
+   left the lane, wherever it is, and one changing lanes, which holds the lane it leaves for
+   `laneChangeDurationS`. A released trip gets a route request from the
    connector lane; `no_route` fails the trip without spawning. A trip that needs parking fails
    as `no_parking` only when a car from its departure lanes could reach one of its facilities
    (movements and lane changes on legal car lanes, `src/network/car-service.ts`); reaching none

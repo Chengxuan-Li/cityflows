@@ -95,3 +95,49 @@ test('a car does not appear on the tail of one that has left the lane', () => {
   const run = follow(straight(0, 200), straight(400), 1, { spawnM: 197 });
   expect(run).toEqual({ ...waits, state: 'queued_origin' });
 });
+
+/** Two lanes: the first car changes lanes for the side street, the second, if it departs at all, goes
+ * straight on from a place `secondM` along the lane the first car starts on. */
+function changing(secondM: number, secondS?: number) {
+  const { city, node, road, place } = buildCity('Change', 1);
+  const [from, fork] = [node(0, 0), node(400, 0)];
+  const main = road(from, fork, { lanes: 2 });
+  const ahead = road(fork, node(600, 0));
+  const right = road(fork, node(400, 200));
+  place('Start', 'residential', { x: 0, y: 0 }, [{ road: main, direction: 'out' }]);
+  place('Right', 'work', { x: 400, y: 200 }, [{ road: right, direction: 'in', positionM: 100 }]);
+  place('Ahead', 'work', { x: 600, y: 0 }, [{ road: ahead, direction: 'in', positionM: 100 }]);
+  place('Start 2', 'residential', { x: 200, y: 0 }, [
+    { road: main, direction: 'out', positionM: secondM },
+  ]);
+  const [, , open, second] = Object.values(city.places);
+  const demand = trips(city, secondS === undefined ? 1 : 2);
+  if (secondS !== undefined)
+    Object.assign(demand[1]!, {
+      originPlaceId: second!.id,
+      destinationPlaceId: open!.id,
+      departS: secondS,
+    });
+  const engine = createEngine();
+  engine.load({ compiled: setup(city), scenario: scenario(), trips: demand });
+  return engine;
+}
+
+// TASK-460: a place lets the second car out where the first one, changing lanes, still is.
+test.each([0, 0.5, 1])(
+  'a changing car holds the lane it leaves, %d s into the change',
+  (afterS) => {
+    const alone = changing(200);
+    do alone.step();
+    while (!alone.snapshot().lateralM[0]);
+    for (let i = 0; i < afterS * 10; i++) alone.step();
+    const { positionM, lane } = alone.inspect(1)!;
+    const engine = changing(positionM + 1, alone.timeS + 0.1);
+    do engine.step();
+    while (engine.snapshot().count < 2);
+    const s = engine.snapshot();
+    expect(s.lane[0]).toBe(lane);
+    expect(s.lane[1]).not.toBe(lane);
+    expect(s.lateralM[0] === 0 || Math.abs(s.x[0]! - s.x[1]!) > 4.5).toBe(true);
+  },
+);

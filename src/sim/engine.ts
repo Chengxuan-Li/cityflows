@@ -724,6 +724,9 @@ function createRun({
     }
     if (!laneClear(lane, positionM, lengthM, maxSpacing, gap, mouth)) return false;
     const source = compiled.lanes[lane]!;
+    for (const side of [source.left, source.right])
+      if (side !== -1 && !laneClear(side, positionM, lengthM, maxSpacing, gap, mouth, source.lane))
+        return false;
     const isBus = vehicle >= firstBus;
     if (isBus ? buses!.inBay(vehicle) : parking.leavingSpace(vehicle)) {
       if (!isBus && !parking.departureRoom(vehicle)) return false;
@@ -749,7 +752,9 @@ function createRun({
   }
 
   /** Whether the cars on `lane` up to `maxSpacing` past `positionM` keep `gap` to a body
-   * `lengthM` long joining there; in a mouth (`mouth`), standing cars only the minimum gap. */
+   * `lengthM` long joining there; in a mouth (`mouth`), standing cars only the minimum gap.
+   * TASK-460: with `leaving`, of the cars on `lane` those that change from lane `leaving` of its road,
+   * which they hold until their body is across. */
   function laneClear(
     lane: number,
     positionM: number,
@@ -757,12 +762,18 @@ function createRun({
     maxSpacing: number,
     gap: number,
     mouth: boolean,
+    leaving = -1,
   ) {
     for (
       let id = vehicles.last(lane);
       id !== -1 && vehicles.position[id]! <= positionM + maxSpacing;
       id = vehicles.previous[id]!
     ) {
+      if (
+        leaving !== -1 &&
+        !laneChanges.changesFrom(id, leaving - compiled.lanes[lane]!.lane, tick)
+      )
+        continue;
       const g = mouth && vehicles.speed[id]! < 0.1 ? idm.minGapM : gap;
       const required = vehicles.position[id]! >= positionM ? profile(id).lengthM + g : lengthM + g;
       if (Math.abs(vehicles.position[id]! - positionM) < required) return false;
