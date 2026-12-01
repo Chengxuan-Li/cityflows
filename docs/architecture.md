@@ -2524,7 +2524,23 @@ Live edits retain that timestamp only for the same facility and motion interval.
 Pausing freezes these clocks; restart reconstructs
 them from the timetable. Live edits remap progress by route identity, requested departure and
 cycle, discard removed services, rebuild road spans, and hold a service upstream if the edit
-places a road vehicle in its crossing. Snapshot poses are allocated only on request, and road
+places a road vehicle in its crossing.
+
+TASK-454: the trains of a run stand behind `RailMover` (`sim/trains/mover.ts`): runs by departure
+and cycle (the run id of `trainRunId`), poses, calls not left yet, delay, the crossings road
+vehicles hold against them and the states they give the crossings. The clocks above are its first
+implementation (`sim/trains/timetable.ts`). Without a run readers ask `plannedTrains`, the same
+view of the timetable; the station boards still read the timetable. `SimParams.trains: 'stateful'`
+runs TASK-423's trains instead (`sim/trains/engine.ts`: blocks, fouling zones, braking, dwell,
+delay; 0.1 s steps), warm-started from the longest route's duration before `startS`. A crossing
+then warns and closes by the trains' real positions, with the same warning at their fastest and
+one second after the tail; their state joins the state hash, and a live edit of the roads keeps it
+and links the crossings again (other tracks or another timetable start anew). Not yet: a road
+vehicle on a crossing does not hold such a train, a train released at a block or at the map edge
+gives a crossing just ahead less than the full warning, and riders, boards and the timetable's
+readers keep planned times, so the switch is off everywhere.
+
+Snapshot poses are allocated only on request, and road
 occupancy scans only occupied influenced segments. Crossing-held road vehicles do not enter
 gridlock recovery. No rail field enters canonical project data.
 
@@ -2660,6 +2676,7 @@ interface SimParams {
     lengthM: number; widthM: number; maxSpeedMps: number; accelFactor: number; decelFactor: number
   }>;
   idm: { aMps2: 1.5; bMps2: 2.0; headwayS: 1.2; minGapM: 2.0; desiredSpeedSd: 0.08 };
+  driver: { stopLineBraking: true; signalLineBraking: true };   // TASK-443, below
   mobil: { politeness: 0.3; thresholdMps2: 0.2; safeDecelMps2: 3.0 };
   laneChangeDistanceM: 30;
   laneChangeDurationS: 2;
@@ -2677,6 +2694,7 @@ interface SimParams {
   rerouteHysteresis: 0.15;
   maxReplans: 3;
   routeNoise: 0.1;
+  trains: 'timetable' | 'stateful';   // TASK-454, default 'timetable'
 }
 
 type VehicleState = 'queued_origin' | 'driving' | 'queued_destination' | 'in_lot' | 'completed' | 'failed';
@@ -2781,8 +2799,11 @@ Step sequence, in this order every step:
    state at the start of the step:
    - Leader: the next vehicle ahead on the same lane, else on the movement the vehicle will
      take, else on the lane after it. A red or ungranted movement is a standing obstacle at
-     the lane end (TASK-072: at the lane's `stopM`, see below); an arrival connector is a
-     standing obstacle at its position when the place cannot accept the vehicle.
+     the lane end (TASK-072: at the lane's `stopM`, see below). With `driver.signalLineBraking`
+     (TASK-443, on by default) a car whose signal does not let it enter (red, or an amber it can
+     stop for at `bMps2`) also brakes for that line behind a leader still short of it, not only for
+     the nearer of the two; off, it follows that leader until the line is the nearer one. An arrival
+     connector is a standing obstacle at its position when the place cannot accept the vehicle.
    - TASK-169, keep clear. `keepClearZones(city, true)` (`src/network/keep-clear.ts`) gives each lane's
      queue zones: crossing spans with a static queue reserve (below) and the mouths of lots and
      garages with spaces (implicit garages included) on public lanes, 8 m before to 6.5 m past
@@ -2802,7 +2823,11 @@ Step sequence, in this order every step:
      join came in front of within the spawn gap has let one in at that mouth; until it has
      passed, the next join there in front of it needs the spawn gap (without this a lot or
      garage emptied into the queue while the through car behind its mouth waited).
-   - Acceleration from IDM.
+   - Acceleration from IDM. With `driver.stopLineBraking` (TASK-443, on by default) the head at a
+     stop sign instead brakes at `bMps2`, harder only when that no longer suffices, to the stand it
+     waits at (`minGapM` short of its line, or keep clear's stand), without the headway IDM keeps to
+     a standing leader (`stopAcceleration`, `idm.ts`), and follows only the car ahead past the line.
+     Both options off are the simulation before TASK-443 to the bit; neither has an interface control.
    - Lane change proposal: mandatory toward `targetLanes` when the distance to the lane end is
      below `changesNeeded * laneChangeDistanceM + mandatoryUrgencyM` (accepts gaps down to
      `minGapM` and may slow to `creepSpeedMps`), otherwise discretionary by MOBIL. A proposal
@@ -2996,7 +3021,9 @@ first half, or the crossing is turned off, the end draws no crossing and `stopM`
 `lengthM - 3.0` (TASK-072's 2.5 m crossing and 0.5 m clearance). Elsewhere `stopM` is
 `lengthM`; a lane shorter than 10 m gets no crossing. TASK-091's decorative crossings at other
 junctions do not change `stopM`. A car that passed the stop line on a grant and loses it at
-red stands where it is (the grant-release rule is unchanged). Every rule that treats the lane end as the stop line for an ungranted vehicle uses
+red stands where it is (the grant-release rule is unchanged). With `driver.signalLineBraking`
+(TASK-443) a queue that meets amber brakes for the line behind its leader, so it no longer speeds up
+past it and stands in one step; off, it can. Every rule that treats the lane end as the stop line for an ungranted vehicle uses
 `stopM` instead: the standing obstacle, the commit clamp, the stop sign's one second at the
 line, the entry request distance, junction waiting time, and the distance a yield or stop
 gap is measured over. A granted vehicle drives on to `lengthM` and onto its movement as
