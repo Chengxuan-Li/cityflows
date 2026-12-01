@@ -12,17 +12,20 @@ import { join } from 'node:path';
 import process from 'node:process';
 import { parseArgs } from 'node:util';
 import { compile, type CompiledCity } from '../src/network';
-import type { City } from '../src/schema';
+import type { City, TripRequest } from '../src/schema';
 import { createEngine } from '../src/sim/engine';
 import type { BusMetrics, VehicleDetail } from '../src/sim/types';
 import { openBundled, realPlaceBuilds } from './bundled-cities';
 import { codeVersion, seedList } from './day-run';
 import { probeMorning } from './import-probe';
+import { watchRiders, type Riders } from './rider-watch';
 
 // TASK-452 phase 4: the bundled cities' mornings with the bus service off and on. Usage:
 //   node --experimental-strip-types --import ./bench/register.ts bench/bus-day.ts <out dir>
 //     [--city all | id,id] [--seed 1-3] [--scale 0.15] [--from 6] [--to 10] [--service off,on]
-//     [--dwell 0] [--jobs 4]
+//     [--dwell 0] [--boarding 1] [--stand 8-8.5] [--jobs 4]
+// TASK-455 phase 4: `--boarding` multiplies the seconds a person takes in a bus's doors, `--stand`
+// holds every bus where it is between two hours (a speed limit of nothing).
 // Writes one JSON file a run, when it ends: what is there already is kept, so a stopped batch goes
 // on where it stopped. Runs of other code are refused. `bench/bus-day-report.ts` makes the tables.
 // Everything but `timing` repeats exactly.
@@ -36,6 +39,10 @@ export interface BusDayOptions {
   service: boolean;
   /** Seconds every call stands at least; the generated lines have none. */
   dwellS: number;
+  /** Times the seconds a person takes in the doors. */
+  boarding: number;
+  /** Every bus stands still between these hours. */
+  stand: [number, number] | null;
 }
 
 /** A vehicle that stood still for `standsS` or longer (a look every 10 s). */
@@ -67,6 +74,7 @@ interface BusCall {
   boarded: number;
   alighted: number;
   denied: number;
+  load: number;
 }
 
 export interface BusDay extends BusDayOptions {
@@ -90,6 +98,14 @@ export interface BusDay extends BusDayOptions {
   /** Spells of `countedS` or longer on the road, stops aside. */
   carSpells: number;
   busSpells: number;
+  modes: {
+    started: { walk: number; car: number; transit: number };
+    completed: { walk: number; drive: number; driveWalk: number; transit: number };
+    local: number;
+    walkShareLocal: number;
+    transitShareLocal: number;
+  };
+  riders: Riders | null;
   bus: null | {
     metrics: BusMetrics;
     runs: {
@@ -124,7 +140,17 @@ export interface BusDay extends BusDayOptions {
 
 function runDay(city: City, compiled: CompiledCity, options: BusDayOptions): BusDay {
   const engine = createEngine();
-  const { step } = engine;
+  const { step, load } = engine;
+  let trips: TripRequest[] = [];
+  engine.load = (input) => {
+    trips = input.trips;
+    load(input);
+  };
+  let keys: Set<string> | null = null;
+  const riders = watchRiders(
+    engine,
+    () => (keys ??= new Set(trips.map(({ personId, id }) => personId ?? id))),
+  );
   let stepS = 0;
   engine.step = (n) => {
     const start = performance.now();
@@ -294,6 +320,9 @@ function runDay(city: City, compiled: CompiledCity, options: BusDayOptions): Bus
       }
       if (tick % 10 === 0) watchBuses(engine.timeS);
       if (tick % 100 === 0) watchStanding();
+      if (tick % 100 === 0) riders.sample();
+      if (tick % 600 === 0) riders.waits();
+      if (tick % 9000 === 0) riders.check();
       if (tick % 600 === 0) peakDriving = Math.max(peakDriving, engine.metrics().trips.driving);
       if (tick % 36000 !== 0) return;
       const { user, system } = process.cpuUsage(cpu);
@@ -330,6 +359,14 @@ function runDay(city: City, compiled: CompiledCity, options: BusDayOptions): Bus
     stands,
     carSpells: spells.car,
     busSpells: spells.bus,
+    modes: {
+      started: metrics.persons!.modes.started,
+      completed: metrics.persons!.modes.completed,
+      local: morning.modes.localPersonTrips,
+      walkShareLocal: morning.modes.walkShareLocal,
+      transitShareLocal: morning.modes.transitShareLocal,
+    },
+    riders: riders.riders(endS),
     bus: metrics.buses
       ? {
           metrics: metrics.buses,
@@ -357,6 +394,7 @@ function runDay(city: City, compiled: CompiledCity, options: BusDayOptions): Bus
                 boarded: call.boarded,
                 alighted: call.alighted,
                 denied: call.denied,
+                load: call.load,
               })),
             })),
           records: engine.buses().map(({ id, vehicle, sparedJams, calls }) => ({
@@ -383,7 +421,7 @@ function runDay(city: City, compiled: CompiledCity, options: BusDayOptions): Bus
 }
 
 const runName = (o: BusDayOptions) =>
-  `${o.city}-s${o.seed}-x${o.scale}-h${o.fromH}-${o.toH}-${o.service ? 'on' : 'off'}${o.dwellS ? `-dwell${o.dwellS}` : ''}`;
+  `${o.city}-s${o.seed}-x${o.scale}-h${o.fromH}-${o.toH}-${o.service ? 'on' : 'off'}${o.dwellS ? `-dwell${o.dwellS}` : ''}${o.boarding === 1 ? '' : `-boarding${o.boarding}`}${o.stand ? `-stand${o.stand.join('-')}` : ''}`;
 
 async function main() {
   const { values, positionals } = parseArgs({
@@ -396,6 +434,8 @@ async function main() {
       to: { type: 'string', default: '10' },
       service: { type: 'string', default: 'off,on' },
       dwell: { type: 'string', default: '0' },
+      boarding: { type: 'string', default: '1' },
+      stand: { type: 'string' },
       jobs: { type: 'string', default: '4' },
       worker: { type: 'boolean', default: false },
     },
@@ -417,6 +457,8 @@ async function main() {
         toH: Number(values.to),
         service: service === 'on',
         dwellS: Number(values.dwell),
+        boarding: Number(values.boarding),
+        stand: (values.stand?.split('-').map(Number) as [number, number] | undefined) ?? null,
       })),
     ),
   );
@@ -429,6 +471,19 @@ async function main() {
       for (const line of Object.values(city.transit?.lines ?? {}))
         for (const pattern of line.patterns)
           for (const call of pattern.stops) call.minDwellS = options.dwellS;
+    for (const type of Object.values(city.transit?.vehicleTypes ?? {})) {
+      type.boardSPerPerson *= options.boarding;
+      type.alightSPerPerson *= options.boarding;
+    }
+    if (options.stand)
+      for (const line of Object.keys(city.transit?.lines ?? {}))
+        (city.transit!.disruptions ??= []).push({
+          kind: 'speedLimit',
+          line,
+          factor: 1e-6,
+          fromS: options.stand[0] * 3600,
+          toS: options.stand[1] * 3600,
+        });
     const result = compile(city);
     if (!result.ok) throw new Error(JSON.stringify(result.diagnostics.slice(0, 3)));
     const day = { code, ...runDay(city, result.compiled, options) };
@@ -455,6 +510,7 @@ async function main() {
           ...['--city', o.city, '--seed', String(o.seed), '--scale', String(o.scale)],
           ...['--from', String(o.fromH), '--to', String(o.toH)],
           ...['--service', o.service ? 'on' : 'off', '--dwell', String(o.dwellS), '--worker'],
+          ...['--boarding', String(o.boarding), ...(o.stand ? ['--stand', o.stand.join('-')] : [])],
         ],
         { stdio: ['ignore', 'ignore', 'pipe'] },
       );
