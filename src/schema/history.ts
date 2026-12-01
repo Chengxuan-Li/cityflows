@@ -203,6 +203,8 @@ export type Command =
   | { kind: 'deleteDepot'; depotId: DepotId }
   | { kind: 'setVehicleType'; vehicleTypeId?: VehicleTypeId; vehicleType: Given<VehicleType> }
   | { kind: 'setDisruption'; index?: number; disruption: Disruption | null } // null removes it
+  // TASK-453: what a generator made of this city (`transit/generate.ts`).
+  | { kind: 'setTransit'; transit: TransitPatch; nextId: number }
   | { kind: 'batch'; label: string; commands: Command[] }; // Gate 2
 
 /** TASK-305: an airport edit: its records set and removed, and the whole of the smaller parts. */

@@ -329,12 +329,16 @@ export function createConnectors(
     }
   }
 
-  function canArrive(connector: CConnector, timeS: number, id?: number) {
-    if (parking.full(connector.idx, id) || (id !== undefined && !parking.admits(id, connector.idx)))
-      return false;
-    const place =
-      id === undefined ? connector.place : compiled.index.place.get(trips[id]!.destinationPlaceId)!;
+  const destinationPlace = (id: number) => compiled.index.place.get(trips[id]!.destinationPlaceId)!;
+  const arrivalPlace = (connector: CConnector, id?: number) =>
+    id === undefined ? connector.place : destinationPlace(id);
+
+  /** Whether the place itself lets nobody in now: it is full, or its events have admitted all they
+   * allow so far. */
+  function placeHolds(place: number, timeS: number) {
     const { capacity = null, events = [] } = compiled.places[place] ?? {};
+    if (capacity !== null && inside[place]! >= capacity) return true;
+    if (events.length === 0) return false;
     const allowance = events.reduce(
       (sum, event) =>
         sum +
@@ -344,18 +348,19 @@ export function createConnectors(
         ),
       0,
     );
-    return (
-      (capacity === null || inside[place]! < capacity) &&
-      (events.length === 0 || admitted[place]! < allowance) &&
-      canUse(connector, timeS)
-    );
+    return admitted[place]! >= allowance;
+  }
+
+  function canArrive(connector: CConnector, timeS: number, id?: number) {
+    if (parking.full(connector.idx, id) || (id !== undefined && !parking.admits(id, connector.idx)))
+      return false;
+    return !placeHolds(arrivalPlace(connector, id), timeS) && canUse(connector, timeS);
   }
 
   function arrive(connector: CConnector, timeS: number, id?: number) {
     if (!canArrive(connector, timeS, id)) return false;
     recordAdmission(connector, timeS);
-    const place =
-      id === undefined ? connector.place : compiled.index.place.get(trips[id]!.destinationPlaceId)!;
+    const place = arrivalPlace(connector, id);
     if (place !== -1) {
       inside[place]!++;
       admitted[place]!++;
@@ -365,7 +370,7 @@ export function createConnectors(
 
   /** TASK-442: an admitted car that never parked is no longer inside its place. */
   function cancelArrival(id: number) {
-    const place = compiled.index.place.get(trips[id]!.destinationPlaceId)!;
+    const place = destinationPlace(id);
     inside[place]!--;
     admitted[place]!--;
   }
@@ -450,6 +455,8 @@ export function createConnectors(
     origin: (id: number) => queuedAt[id]!,
     spawn,
     canArrive,
+    /** TASK-448: whether the place a trip goes to holds it out, whatever its connector does. */
+    placeHolds: (id: number, timeS: number) => placeHolds(destinationPlace(id), timeS),
     arrive,
     cancelArrival,
     queuedSince,

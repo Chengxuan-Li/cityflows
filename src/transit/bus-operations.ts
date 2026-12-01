@@ -1,6 +1,7 @@
 import type { CompiledCity, CPattern } from '../network';
 import type { Disruption } from '../schema';
 import { busTimes, planOperations, type Block, type Operations, type Run } from './blocks';
+import type { BusRiders } from './boarding';
 import { createLedger } from './ledger';
 import type { Mover, MoverPoint } from './mover';
 
@@ -40,6 +41,8 @@ interface Duty {
   served: boolean;
   phase: (typeof phases)[number];
   dueS: number;
+  /** Standing: when its doors open, and when it may go. */
+  doorsS: number;
   readyS: number;
   /** The binding way to where it drives; null from or to a depot, when it finds its own. */
   way: number[] | null;
@@ -76,11 +79,15 @@ export function createBusOperations(
   );
   /** Done or cancelled: no vehicle will drive it. */
   const over = new Uint8Array(runs.length);
+  const cancelled = new Uint8Array(runs.length);
+  /** TASK-455: null without riders, and then every call dwells its least. */
+  let riders: BusRiders | null = null;
   /** On its way: a cancelled departure no longer takes it. */
   const begun = new Uint8Array(runs.length);
   function cancel(run: number, reason: string) {
     if (over[run]) return;
     over[run] = 1;
+    cancelled[run] = 1;
     ledger.cancel(run, reason);
   }
 
@@ -156,6 +163,7 @@ export function createBusOperations(
     served: false,
     phase: 'off',
     dueS: Infinity,
+    doorsS: 0,
     readyS: 0,
     way: null,
     standsS: NaN,
@@ -303,10 +311,14 @@ export function createBusOperations(
   function arrive(duty: Duty, timeS: number, doorsS: number) {
     const run = runOf(duty);
     const { minDwellS, timingPoint } = callOf(run, duty.call);
-    ledger.arrive(run.idx, timeS);
-    const closeS = doorsS + minDwellS;
     const holds = timingPoint || !duty.served;
-    duty.readyS = holds ? Math.max(closeS, run.calls[duty.call]!.departS) : closeS;
+    const ready = (closeS: number) =>
+      holds ? Math.max(closeS, run.calls[duty.call]!.departS) : closeS;
+    const open = riders?.open(run.idx, duty.call, timeS, doorsS, ready(doorsS + minDwellS));
+    ledger.arrive(run.idx, timeS, open?.alighted);
+    const closeS = Math.max(doorsS + minDwellS, open?.busyS ?? -Infinity);
+    duty.doorsS = doorsS;
+    duty.readyS = ready(closeS);
     begun[run.idx] = 1;
     duty.served = true;
     duty.phase = 'standing';
@@ -326,7 +338,8 @@ export function createBusOperations(
     const ends = last && !goesOn && !ending(run).to.length;
     const road = { kind: 'road', road: -1 } as const;
     if (!stays && !ends && !mover.canEnter(duty.block.idx, road)) return;
-    ledger.depart(run.idx, timeS);
+    const { boarded, denied } = riders?.close(run.idx) ?? {};
+    ledger.depart(run.idx, timeS, boarded, denied);
     duty.way = last ? [] : now[run.pattern]!.legs[duty.call]!;
     duty.call++;
     if (last) over[run.idx] = 1;
@@ -336,11 +349,46 @@ export function createBusOperations(
   }
 
   for (const duty of duties) prepare(duty);
+  const dutyOf = runs.map(
+    (run) => duties.find(({ block }) => block.runs.includes(run.idx)) ?? null,
+  );
 
   return {
     ledger,
     runs,
     blocks,
+    /** TASK-455: the riders of the runs, from here on. */
+    serve(service: BusRiders) {
+      riders = service;
+    },
+    /** A run whose vehicle is on the road, or null: its block, its call (the one it stands at or
+     * drives to) and while it stands, when its doors open and when it goes. */
+    under(run: number) {
+      const duty = dutyOf[run];
+      if (!duty || duty.phase === 'off' || duty.phase === 'done' || runOf(duty).idx !== run)
+        return null;
+      const { block, call, doorsS, readyS } = duty;
+      const standing = duty.phase === 'standing';
+      return { block: block.idx, call, standing: standing ? { doorsS, readyS } : null };
+    },
+    /** The doors of a standing bus stay open until then. */
+    keep(run: number, untilS: number) {
+      const duty = dutyOf[run]!;
+      duty.readyS = Math.max(duty.readyS, untilS);
+    },
+    /** Whether a call will not be made: the run is cancelled, or its stop closed or gone. */
+    fails: (run: number, call: number, timeS: number) => {
+      const { pattern, calls } = runs[run]!;
+      const { stop } = calls[call]!;
+      return (
+        !!cancelled[run] || now[pattern]!.gone[call]! || !mover.hasStop(stop) || closed(stop, timeS)
+      );
+    },
+    /** Whether its stop is gone for the day. */
+    gone: (run: number, call: number) =>
+      now[runs[run]!.pattern]!.gone[call]! || !mover.hasStop(runs[run]!.calls[call]!.stop),
+    over: (run: number) => !!over[run],
+    state: (block: number) => mover.state(block),
     step(timeS: number) {
       for (const duty of duties) {
         if (duty.phase === 'done') continue;
