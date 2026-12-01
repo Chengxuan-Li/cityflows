@@ -256,6 +256,7 @@ function createRun({
     () => walkers?.walkCalls(),
     undefined,
     (id, stopM) => railCrossings?.holdRed(id, stopM) ?? -1,
+    () => railCrossings?.redHolds() ?? [],
   );
   let merges = createMerges(compiled, vehicles, params, (id, ramp, movement) =>
     intersections.blocksEntry(id, ramp, movement),
@@ -1941,6 +1942,7 @@ function createRun({
       () => walkers?.walkCalls(),
       signalControl.states(),
       (id, stopM) => railCrossings?.holdRed(id, stopM) ?? -1,
+      () => railCrossings?.redHolds() ?? [],
     );
     persons.patch(signalled);
     walkers?.patch(signalled, time());
@@ -2110,6 +2112,10 @@ function createRun({
       }
     }
     rerouter.updateEdits(time(), editChecked);
+    // The crossings' holds name movements of the city before the edit: the signals must not read
+    // them (TASK-442).
+    const crossings = railCrossings;
+    railCrossings = undefined;
     intersections.signals(time());
     railCrossings = createRailCrossings(
       compiled,
@@ -2117,8 +2123,8 @@ function createRun({
       params,
       time(),
       (m) => intersections.red(m),
-      railCrossings?.clocks(),
-      railCrossings?.roadState(changes),
+      crossings?.clocks(),
+      crossings?.roadState(changes),
       debugSkips,
     );
     giveWay = airsideGiveWay(next);

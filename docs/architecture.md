@@ -1344,8 +1344,13 @@ The node's conflicts and zones (5.3) are then computed again on the new paths.
     to `PASSAGE_S` after the last such step, past its timed green if need be. Controllers advance in
     a fixed order, so of two that a crossing joins and that would change together, the second sees
     the first changing and keeps its green; before, both could swap in step for ever, each extended
-    by a car the other held (Freiburg's n:18 and group 2). After a live edit a controller with the
-    same id and enough phases keeps its state.
+    by a car the other held (Freiburg's n:18 and group 2). TASK-442: a vehicle standing at such a
+    hold (speed below 0.1 m/s, at the place the crossing holds it) calls the phases that serve its
+    red movement wherever it stands, in the detector's range or not, and counts as that mutual wait.
+    A crossing can hold it farther from the line than `DETECT_M` (Munich's r:728 into n:474, 42 m),
+    where nothing called and the signal rested on another phase for as long as no one else did. A
+    vehicle still driving towards the hold does not call this way. After a live edit a controller
+    with the same id and enough phases keeps its state.
   - The engine owns the signal state (`createSignalControl`): intersections, walkers and rail
     crossings read it, and each snapshot carries it (`VehicleSnapshot.signals`) for the 2D and 3D
     lights, walk lights and the signal preview.
