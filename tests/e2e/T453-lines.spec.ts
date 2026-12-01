@@ -49,7 +49,8 @@ test('generate, save, reopen: the same lines', async ({ page }) => {
   expect(count).toBeGreaterThan(1);
   await expect(lines.first()).toContainText(/km, \d+ \/ \d+ stops, every \d+/);
   await expect(panel).toContainText('30 seats, 70 places (assumed)');
-  await expect(panel.getByLabel('Ways dropped', { exact: true })).toBeVisible();
+  // Nothing is dropped in this town at this seed, so the list of reasons does not show.
+  await expect(panel.getByLabel('Ways dropped', { exact: true })).toHaveCount(0);
   await expect(map).toHaveAttribute('data-bus-lines', new RegExp(`"lines":${count},`));
   const made = (await city(page)).transit!;
   expect(Object.keys(made.lines)).toHaveLength(count);
