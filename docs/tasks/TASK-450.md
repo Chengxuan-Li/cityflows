@@ -1,6 +1,6 @@
 # TASK-450 — Transit schema, migration and compile checks (S3-0 code)
 
-Status: draft, needs the owner's approval of TASK-420.
+Status: approved by the owner 2026-11-30, choices as recommended.
 
 ## Order of the stage (TASK-450 to 458)
 

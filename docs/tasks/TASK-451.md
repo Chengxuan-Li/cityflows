@@ -1,6 +1,6 @@
 # TASK-451 — Bus stops and bays imported (S3-1)
 
-Status: draft, needs the owner's approval of TASK-420.
+Status: approved by the owner 2026-11-30, choices as recommended.
 
 ## Finding
 

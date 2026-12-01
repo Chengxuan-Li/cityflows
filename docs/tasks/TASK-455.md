@@ -1,6 +1,6 @@
 # TASK-455 — Riders over buses and rail (S3-5)
 
-Status: draft, needs the owner's approval of TASK-420.
+Status: approved by the owner 2026-11-30, choices as recommended.
 
 ## Finding
 

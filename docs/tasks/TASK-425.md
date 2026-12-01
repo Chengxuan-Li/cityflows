@@ -1,6 +1,6 @@
 # TASK-425 — Generated cities: requirements (written proposal, no code)
 
-Status: written 2026-11-30 by the lead for the owner to read. Not approved; no code rests on it.
+Status: approved by the owner 2026-11-30, all choices as recommended. Comes after stage 3's transit packages.
 
 ## Goal
 

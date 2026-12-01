@@ -1,6 +1,6 @@
 # TASK-458 — Day gates for transit on the ten cities (S3-8)
 
-Status: draft, needs the owner's approval of TASK-420.
+Status: approved by the owner 2026-11-30, choices as recommended.
 
 ## Finding (TASK-441, `docs/findings/2026-11-30-full-days/README.md`, `bench/day-run.ts`)
 

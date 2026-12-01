@@ -1,7 +1,7 @@
 # TASK-454 — Stateful trains wired behind a switch (S3-4)
 
-Status: draft, needs the owner's approval of TASK-420. Phases 1 and 2 add no schema; starting them earlier needs the
-owner's word.
+Status: draft, NOT approved. TASK-420 is approved; the owner asked on 2026-11-30 why Freiburg's platform cannot carry the
+service, and the contract waits for that answer. Nothing of it is started.
 
 ## Finding (TASK-423, `docs/findings/2026-11-30-trains/README.md`, `src/sim/trains/`)
 

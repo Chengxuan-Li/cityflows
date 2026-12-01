@@ -442,8 +442,17 @@ assigned. "Owns" is the file surface the task may touch; two active tasks never 
 | [TASK-439](tasks/TASK-439.md) | importers | Ways drawn on each other | see contract | 431 to 435 | see contract | diagnosis merged 2026-11-30 (PR 19); rule parked on `task/439-parallel-ways` |
 | [TASK-440](tasks/TASK-440.md) | network | One-lane roads of different width taper | see contract | 431 to 435 | see contract | merged 2026-11-30 (PR 27) |
 | [TASK-441](tasks/TASK-441.md) | bench | Day runner and full-day baseline | see contract | 431 to 435 | see contract | merged 2026-11-30 (PR 26) |
-| [TASK-420](tasks/TASK-420.md) | schema | Operations layer: the shared transit schema, written proposal | `docs/tasks/` | - | the owner reads it before any code | written 2026-11-30, waits for the owner |
-| [TASK-425](tasks/TASK-425.md) | - | Generated cities: requirements, written proposal | `docs/tasks/` | - | the owner reads it before any code | written 2026-11-30, waits for the owner |
+| [TASK-420](tasks/TASK-420.md) | schema | Operations layer: the shared transit schema, written proposal | `docs/tasks/` | - | - | approved by the owner 2026-11-30 |
+| [TASK-425](tasks/TASK-425.md) | - | Generated cities: requirements, written proposal | `docs/tasks/` | - | - | approved by the owner 2026-11-30 |
+| [TASK-450](tasks/TASK-450.md) | transit | Transit schema, migration and compile checks (S3-0 code) | contract | 420 | contract | approved by the owner 2026-11-30 |
+| [TASK-451](tasks/TASK-451.md) | transit | Bus stops and bays imported (S3-1) | contract | 450 | contract | approved by the owner 2026-11-30 |
+| [TASK-452](tasks/TASK-452.md) | transit | Bus operation on real cities (S3-2) | contract | 450 | contract | approved by the owner 2026-11-30 |
+| [TASK-453](tasks/TASK-453.md) | transit | Bus lines generated and saved (S3-3) | contract | 451 | contract | approved by the owner 2026-11-30 |
+| [TASK-454](tasks/TASK-454.md) | transit | Stateful trains wired behind a switch (S3-4) | contract | 450 | contract | draft, waits for the owner |
+| [TASK-455](tasks/TASK-455.md) | transit | Riders over buses and rail (S3-5) | contract | 452, 454 | contract | approved by the owner 2026-11-30 |
+| [TASK-456](tasks/TASK-456.md) | transit | Editing lines, timetables and depots (S3-6) | contract | 450 | contract | approved by the owner 2026-11-30 |
+| [TASK-457](tasks/TASK-457.md) | transit | Rail branching, splitting and joining (S3-7) | contract | 454, 455 | contract | approved by the owner 2026-11-30 |
+| [TASK-458](tasks/TASK-458.md) | transit | Day gates for transit on the ten cities (S3-8) | contract | 455 | contract | approved by the owner 2026-11-30 |
 | [TASK-210](tasks/TASK-210.md) | render | Roof shapes in 3D: round, dome and onion (the Schwabentor), other flat fallbacks | `src/render3d/roofs.ts` | 201, 206 | fallback counts, shape tests, close-ups, frame budget | done 2026-11-19 |
 | [TASK-211](tasks/TASK-211.md) | 9 | Full-demand step time 15% faster, state hashes identical (TASK-187 follow-up) | `src/sim/**` performance | 187, 202, 204 | phase tables, identical hashes, interleaved timings | done 2026-11-19 (23.1% faster, hashes identical) |
 | [TASK-060](tasks/TASK-060.md) | 5 | Tooling: workflow actions and audit advisories | `.github/workflows/ci.yml`, `package.json` devDependencies, lockfile, `eslint.config.js` | - | CI green without deprecation notes, audit clean | done (actions only; see review) |
@@ -6598,6 +6607,15 @@ each merge (44095d5, 60f2cdc, be205a5, 263ab29, da7179c); the city job took 29.6
   every fixed-wing track is unchanged; Heathrow, Boston and London City are identical. The one left crosses above the
   rule's 300 m. The hover has no time limit. TASK-404: its wake check is on main; its fix is parked (Heathrow days
   2,619 / 1,333 / 72 against 2,623 / 1,330 / 68, and a helicopter over a waiting B748, TASK-405, not in its code).
+
+- 2026-11-30 (owner, evening): approved TASK-420, TASK-425 and contracts 450 to 453 and 455 to 458; 454 waits for an answer about
+  Freiburg's platform. The run budget is 18 h, not a hard limit, with the 14-hour run's rules.
+  - **Vehicle behaviour is not judged by efficiency.** Airport operations aim at the maximum safe efficiency, because people coordinate to reach it.
+    Drivers are irrational and do not optimise the network. A behaviour change may not rest on an overall gain; it may be added, or made
+    optional, if it makes sense conceptually. Car delay is not a bench for TASK-452.
+  - No heavy runs in CI. A gate run needs a claim about efficiency to substantiate.
+  - A1 and B1 (TASK-435) are approved. With B1, a car standing at one place for long leaves, as at a junction.
+  - PR 22 and PR 25 may land together if the combined tree passes. The overlap at a ring's exit stays a known defect.
 
 - 2026-11-30 (lead): report on the 14-hour run (02:55 to about 12:00 EST). Merged on local gates, CI read at breaks (green through PR 23):
   PR 12, 13, 15 to 21, 23, 24, 26, 27. `test:e2e:light` once, 66 passed. Waiting for the owner: PR 14 (operations schema proposal and

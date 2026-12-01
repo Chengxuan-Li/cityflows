@@ -1,6 +1,6 @@
 # TASK-457 — Rail branching, splitting and joining (S3-7)
 
-Status: draft, needs the owner's approval of TASK-420.
+Status: approved by the owner 2026-11-30, choices as recommended.
 
 ## Finding (TASK-423, `docs/findings/2026-11-30-trains/README.md`, `src/sim/trains/`)
 

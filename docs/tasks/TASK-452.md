@@ -1,6 +1,6 @@
 # TASK-452 — Bus operation on real cities (S3-2)
 
-Status: draft, needs the owner's approval of TASK-420.
+Status: approved by the owner 2026-11-30, choices as recommended except car delay, which is not a bench here.
 
 ## Finding (TASK-424, `docs/findings/2026-11-30-buses/README.md`, `src/sim/bus.ts`)
 
@@ -49,9 +49,9 @@ files; `sim/intersection.ts`, `merge.ts`, `origin-courtesy.ts` unless phase 5 is
    plan that needs more buses marks the run stale, as place edits do. *Gate:* T19-style conservation and determinism.
 4. **Ten cities** (after 451 P3, 453 P2): 06:00 to 10:00 at 0.15, seeds 1 to 3, service off and on. Runs by outcome,
    detours, spared jams, waits to leave a stop, lateness, headway deviation, car delay, respawns, step time. *Gate:*
-   off equals main; on, no bus respawned or failed, nothing standing over 900 s unnamed; the owner's car limit below.
+   off equals main; on, no bus respawned or failed, nothing standing over 900 s unnamed. Car delay is reported, no bar.
 5. **Yield to a leaving bus,** only if approved: per country, flag per stop, by the cooperative yield. *Gate:*
-   capacity table and the bay test before and after; the stage plan's Munich, full-demand and Freiburg rules.
+   capacity table and the bay test before and after, reported; judged by what drivers do, not by delay.
 
 ## Tests that fail without it
 
@@ -91,6 +91,6 @@ No plan, or service off: every hash, metric, snapshot field, archive and T46 pin
 | 11: the path binds | Yes |
 | 12: a bus the 180 s rule would take | Reported, never respawned |
 | 14: start from a full queue | Depot or layover; a line touching a gateway starts off the map |
-| Car delay allowed with buses on | Unknown until phase 4; propose the fix limits: Munich 3%, full 2%, Freiburg 5 s |
+| Car delay allowed with buses on | No limit: car delay is reported, not a bench (owner, 2026-11-30) |
 
 Parallel with: 451, 453, 454 (both edit `engine.ts`), 456 P1-2. Before 455 P2 and 456 P3.
