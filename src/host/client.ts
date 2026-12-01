@@ -122,7 +122,7 @@ export function createEngineClient(worker: Worker): EngineClient {
       const { data, byteOffset } = compiled.laneSpatial;
       return send({ type: 'patch', compiled: { ...compiled, laneSpatial: { data, byteOffset } } });
     },
-    load({ compiled, trips, scenario, population }) {
+    load({ compiled, trips, scenario, population, busService }) {
       const { data, byteOffset } = compiled.laneSpatial;
       return send({
         type: 'load',
@@ -130,6 +130,7 @@ export function createEngineClient(worker: Worker): EngineClient {
         trips,
         scenario,
         population,
+        ...(busService && { busService }),
       });
     },
     play: () => send({ type: 'play' }),

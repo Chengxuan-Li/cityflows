@@ -1,6 +1,7 @@
 # Buses driving and stopping (TASK-424, prototype)
 
-2026-11-30, on `46ed6f26`, Node 24. Nothing in the app loads a bus. Tables 1 and 2 and the pictures:
+2026-11-30, on `46ed6f26`, Node 24. Nothing in the app loads a bus. Tables 1 and 2 and the pictures
+(the bench is in that commit; TASK-452 replaced the prototype it drives):
 `node --experimental-strip-types --import ./bench/register.ts bench/bus-prototype.ts docs/findings/2026-11-30-buses`.
 Synthetic line, timetable and traffic throughout, not observed service.
 

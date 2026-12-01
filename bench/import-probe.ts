@@ -45,17 +45,19 @@ if (process.argv[1]?.replaceAll('\\', '/').endsWith('/import-probe.ts')) {
   const [file, ...args] = process.argv.slice(2);
   if (!file || args.length < 4 || (args.length - 4) % 2)
     throw new Error(
-      'Usage: import-probe <file.osm> w s e n [--scale n] [--seed n] [--mode-choice on|off] [--walk-legs file.json] [--parking-report file.json]',
+      'Usage: import-probe <file.osm> w s e n [--scale n] [--seed n] [--mode-choice on|off] [--bus-service on|off] [--walk-legs file.json] [--parking-report file.json]',
     );
   let scaleArg = '1',
     seedArg = '1',
     modeChoiceArg = 'on',
+    busServiceArg = 'off',
     walkLegsFile: string | undefined,
     parkingReportFile: string | undefined;
   for (let i = 4; i < args.length; i += 2) {
     if (args[i] === '--scale') scaleArg = args[i + 1]!;
     else if (args[i] === '--seed') seedArg = args[i + 1]!;
     else if (args[i] === '--mode-choice') modeChoiceArg = args[i + 1]!;
+    else if (args[i] === '--bus-service') busServiceArg = args[i + 1]!;
     else if (args[i] === '--walk-legs') walkLegsFile = args[i + 1]!;
     else if (args[i] === '--parking-report') parkingReportFile = args[i + 1]!;
     else throw new Error(`Unknown option: ${args[i]}`);
@@ -66,6 +68,8 @@ if (process.argv[1]?.replaceAll('\\', '/').endsWith('/import-probe.ts')) {
     throw new Error('--seed must be a positive integer');
   if (modeChoiceArg !== 'on' && modeChoiceArg !== 'off')
     throw new Error('--mode-choice must be on or off');
+  if (busServiceArg !== 'on' && busServiceArg !== 'off')
+    throw new Error('--bus-service must be on or off');
   if (!scaleArg.trim() || !Number.isFinite(scale) || scale < 0)
     throw new Error('--scale must be a finite, nonnegative number');
   const bbox = args.slice(0, 4).map(Number) as [number, number, number, number];
@@ -137,6 +141,7 @@ if (process.argv[1]?.replaceAll('\\', '/').endsWith('/import-probe.ts')) {
     includeWalkLegs: !!walkLegsFile,
     demandSeed,
     modeChoice: modeChoiceArg === 'on',
+    busService: busServiceArg === 'on',
   });
   if (walkLegsFile) writeFileSync(walkLegsFile, JSON.stringify(walkLegs, null, 2));
   if (parkingReportFile)
@@ -357,7 +362,10 @@ export function probeMorning(
     originObserver,
     headDetourObserver,
     modeChoice = true,
+    busService = false,
   }: {
+    /** TASK-452: drive the bus lines of the city's plan. */
+    busService?: boolean;
     /** TASK-113: false turns the mode choice off (every driver drives, as before). */
     modeChoice?: boolean;
     startS?: number;
@@ -404,6 +412,7 @@ export function probeMorning(
     compiled,
     trips,
     scenario,
+    busService,
     intersectionObserver,
     originObserver,
     headDetourObserver(id, lane, movement) {
