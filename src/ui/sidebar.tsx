@@ -8,6 +8,7 @@ import { useDebug, useVisual } from './lighting-store';
 import { ComparePanel } from './panels/compare';
 import { DemandPanel } from './panels/demand';
 import { MetricsPanel } from './panels/metrics';
+import { TransitPanel } from './panels/transit';
 import { useAppStore } from './store';
 import { PlaceOptions } from './tools/place-options';
 import { RoadOptions } from './tools/road-options';
@@ -119,12 +120,19 @@ export function Sidebar() {
   const layersOpen = useAppStore((state) => state.layersOpen);
   const metricsOpen = useAppStore((state) => state.metricsOpen);
   const demandOpen = useAppStore((state) => state.demandOpen);
+  const transitOpen = useAppStore((state) => state.transitOpen);
   const compareOpen = useAppStore((state) => state.compareOpen);
   const developerSwitch = useVisual((state) => state.visual.developerTools);
   const developerUrl = useDebug((state) => state.fromUrl);
   const developer = developerSwitch || developerUrl;
-  const { toggleCompare, toggleLayers, toggleMetrics, toggleDemand, toggleDiagnostics } =
-    useAppStore.getState();
+  const {
+    toggleCompare,
+    toggleLayers,
+    toggleMetrics,
+    toggleDemand,
+    toggleTransit,
+    toggleDiagnostics,
+  } = useAppStore.getState();
   const disabled = !run || busy;
 
   return (
@@ -182,6 +190,15 @@ export function Sidebar() {
         disabled={disabled}
       >
         <DemandPanel />
+      </DisclosureGroup>
+      <DisclosureGroup
+        title="Bus lines"
+        open={transitOpen}
+        onToggle={toggleTransit}
+        controls="bus-lines"
+        disabled={!run}
+      >
+        <TransitPanel />
       </DisclosureGroup>
       <DisclosureGroup
         title="Compare"

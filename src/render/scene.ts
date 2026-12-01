@@ -32,7 +32,9 @@ import { drawStations } from './layers/stations';
 import { createLabelLayer } from './layers/labels';
 import { labelCandidates } from './labels';
 import { drawTramStops } from './layers/tram-stops';
+import { drawBusLines, noBusLines } from './layers/bus-lines';
 import { drawBusStops } from './layers/bus-stops';
+import { busLineShapes } from './bus-lines';
 import {
   busStopPoint,
   noBusStops,
@@ -233,6 +235,7 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
   const map = new Container();
   const routeOverlay = new Graphics();
   const walkerRoute = new Graphics();
+  const lineOverlay = new Container();
   const selectionOverlay = new Graphics();
   const multiSelectionOverlay = new Graphics();
   const vehicleRing = new Graphics()
@@ -302,6 +305,7 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
     aircraft.container,
     night.container,
     labels.container,
+    lineOverlay,
     routeOverlay,
     walkerRoute,
     selectionOverlay,
@@ -338,6 +342,7 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
   let tramStops: ReturnType<typeof drawTramStops> | undefined;
   let busPlacements: BusStopPlacement[] = [];
   let busStops: ReturnType<typeof drawBusStops> | undefined;
+  let busLines: ReturnType<typeof drawBusLines> | undefined;
   let levelCrossings: ReturnType<typeof drawLevelCrossings> | undefined;
   let crossingStates: Uint8Array | undefined;
   let overhead: { grades: ReturnType<typeof drawCatenary>; counts: string } | undefined;
@@ -367,6 +372,7 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
   };
   const updateStations = () => {
     busStops?.update(camera.zoom, layerVisibility.busStops);
+    busLines?.update(camera.zoom, layerVisibility.busLines);
     levelCrossings?.update(camera.zoom, layerVisibility.rail);
     canvas.dataset.levelCrossings = JSON.stringify(
       layerVisibility.rail && levelCrossings ? levelCrossings.counts : noLevelCrossings,
@@ -553,6 +559,11 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
         layerVisibility.busStops ? busStops.counts : noBusStops,
       );
     else delete canvas.dataset.busStops;
+    if (busLines)
+      canvas.dataset.busLines = JSON.stringify(
+        layerVisibility.busLines ? busLines.counts : noBusLines,
+      );
+    else delete canvas.dataset.busLines;
     for (const grade of visibleGrades)
       grade.parkedCars.container.visible = layerVisibility.parkedCars;
     canvas.dataset.parkedCars = String(layerVisibility.parkedCars ? parkedCars.count : 0);
@@ -978,6 +989,10 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
         const grade = grades.get(layer) ?? grades.get(0)!;
         grade.group.addChildAt(container, grade.group.getChildIndex(grade.places) + 1);
       }
+      busLines?.graphics.destroy();
+      const lineShapes = busLineShapes(compiled, source);
+      busLines = lineShapes.length ? drawBusLines(lineShapes) : undefined;
+      if (busLines) lineOverlay.addChild(busLines.graphics);
       levelCrossings = drawLevelCrossings(compiled.rail?.facilities ?? [], compiled.rail);
       crossingStates = undefined;
       for (const [layer, { container }] of levelCrossings.grades) {

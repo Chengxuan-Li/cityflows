@@ -33,6 +33,7 @@ export const bindings = {
   layers: [],
   chart: [],
   demand: [],
+  busLines: [],
   compare: [],
   validation: [],
   clearSelection: ['escape'],

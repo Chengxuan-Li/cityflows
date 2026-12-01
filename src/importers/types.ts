@@ -22,7 +22,7 @@ export interface ImportOptions {
   /** OSM only (TASK-131): nodes joined by roads of at most this length form a junction group;
    * default `DEFAULT_JUNCTION_GROUP_MAX_M` (30 m). */
   junctionGroupMaxM?: number;
-  /** OSM only (TASK-451): also read the bus stops into `City.transit`. Off by default until the
-   * bundled archives are rebuilt with them (phase 3). */
+  /** OSM only (TASK-451): also read the bus stops into `City.transit`. Off by default; on in the
+   * builds of the bundled cities (`bench/bundled-cities.ts`). */
   busStops?: boolean;
 }

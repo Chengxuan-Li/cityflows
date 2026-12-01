@@ -23,7 +23,9 @@ class FakeWorker extends EventTarget {
           ? {}
           : request.type === 'generateLines'
             ? generate(request.city, request.seed, { demand: request.demand })
-            : undefined;
+            : request.type === 'patch'
+              ? { version: request.compiled.version, timeS: 0, rerouted: 0, stranded: 0 }
+              : undefined;
     const reply: HostReply = { id: request.id, ok: true, result };
     if (this.hold) this.held.push(reply);
     else queueMicrotask(() => this.reply(reply));

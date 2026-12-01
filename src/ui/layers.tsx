@@ -14,6 +14,7 @@ const labels: [keyof LayerVisibility, string][] = [
   ['labels', 'Labels'],
   ['rail', 'Rail'],
   ['busStops', 'Bus stops'],
+  ['busLines', 'Bus lines'],
   ['overheadLines', 'Overhead lines'],
   ['buildingDetails', 'Building details'],
   ['parkingStalls', 'Parking stalls'],
@@ -102,6 +103,7 @@ export function Layers() {
             (key !== 'context' || hasContext) &&
             (key !== 'rail' || Boolean(session?.project.city.rail)) &&
             (key !== 'busStops' || Boolean(session?.compiled.transit)) &&
+            (key !== 'busLines' || (!view3d && Boolean(session?.compiled.transit?.lines.length))) &&
             (key !== 'overheadLines' || Boolean(session?.project.city.rail)) &&
             (key !== 'buildingDetails' || showBuildingDetails) &&
             (key !== 'trees' || hasTrees) &&
