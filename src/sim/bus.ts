@@ -741,7 +741,7 @@ export function createBuses(
       vehicles.jamS[id] = 0;
       return true;
     },
-    needsRestart: (next: CompiledCity) => operations.needsRestart(next),
+    needsRestart: (next: CompiledCity, timeS: number) => operations.needsRestart(next, timeS),
     /** The city of an edit, before the engine places its vehicles on it. `lane`, `road`: where an
      * old one is now, or -1. */
     patch(next: CompiledCity, lane: (old: number) => number) {
