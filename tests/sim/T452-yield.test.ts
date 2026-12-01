@@ -78,7 +78,14 @@ function finish(engine: Engine, total: number, untilS = 3000) {
 const usGeo = (): City['geo'] => ({
   origin: { lat: 42.36, lon: -71.01 },
   bbox: [-71.03, 42.35, -71, 42.37],
-  sources: [],
+  scale: 0.74,
+  source: {
+    kind: 'osm',
+    snapshotDate: null,
+    attribution: '',
+    importerVersion: '',
+    inferredCount: 0,
+  },
 });
 
 test('T452 a car lets a bus out of its bay', () => {

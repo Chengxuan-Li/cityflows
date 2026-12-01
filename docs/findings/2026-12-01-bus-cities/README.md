@@ -105,3 +105,32 @@ layover bays they are parked cars at the kerb (up to 1.2 m deep) and tails at ju
 The batch ran three or four at once on a machine others used; its wall times differ by a third for the same run, and the runs at Heathrow
 and Zurich are faster on than off, as fewer cars get through. Measured apart, one pair with the profiler (Philadelphia, 07:00 to 08:00, six buses): 0.9 s of the 18 s
 of engine time is the service's (`stopAhead` 0.5, `step` 0.4), 5 %. Lübeck: 1.5 of 19 s.
+
+## Phase 5: drivers let a bus out of its bay
+
+Code `e7339b98`, rule and limits in `docs/architecture.md` section 8. Germany (and Switzerland, in its region) and the United Kingdom have
+the rule, the United States has not. Per run: `--let-out off` sets every stop's flag off, and gives the numbers of phase 4 above.
+
+A bay against one lane (1,500 m, random arrivals, ten buses, 20 s dwell at 800 m, seeds 1 to 5; the engine asks 3 s before any car
+reacts; the start of a block is a layover bay too, 100 m after the origin of the cars):
+
+| Cars an hour | Wait in the bay: mean, worst (s), before | after | Worst wait at the block's start, before | after | Cars' travel time (s), before | after | in the lane instead |
+| ---: | --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 300 | 1.9, 8.7 | 1.6, 7.5 | 30 | 10 | 114.7 | 115.0 | 118.3 |
+| 600 | 5.5, 21.8 | 3.9, 8.4 | 162 | 14 | 117.0 | 117.4 | 120.8 |
+| 900 | 23.3, 89.1 | 4.9, 10.5 | 3,248 | 11 | 121.3 | 120.3 | 123.9 |
+
+No car braked harder near the bay (2.7 m/s² at most, 2.6 before); no respawn.
+
+06:00 to 10:00 at 0.15, service on, seeds 1 to 3, before and after. Boston and London City are equal to the bit in every total: the first
+has no rule, the second no bay wait over 4.4 s.
+
+| Zurich, seed | Wait out of a bay: mean, worst two (s), before | after | Over 60 s | Late: 90 %, worst (s), before | after | Car delay (s), before, after | Respawns | Runs done |
+| ---: | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | 10.3: 691, 614 | 1.2: 141, 5 | 2, 1 | 313, 1,145 | 297, 1,245 | 152.8, 152.4 | 9, 7 | 132, 132 |
+| 2 | 5.7: 555, 188 | 1.7: 182, 19 | 2, 1 | 222, 859 | 253, 1,197 | 143.2, 146.5 | 1, 3 | 132, 132 |
+| 3 | 21.3: 1,796, 903 | 2.4: 169, 106 | 2, 2 | 410, 1,875 | 355, 1,232 | 188.5, 179.8 | 15, 7 | 132, 132 |
+
+Boston's bay of `sp:24149` still waits 164 and 200 s. What is left at Zurich `sp:24553` is a street that stands: the bay is 12 m
+past a junction, so no car fits behind the bus; the two ways in are held there, but cars already admitted, and one a 30 s of room,
+go in, and the street past the bay is full up to its yield sign.
