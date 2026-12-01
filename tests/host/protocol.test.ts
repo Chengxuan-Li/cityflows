@@ -171,6 +171,8 @@ test('round-trips every request through the worker and matches replies by ID', a
     'metricsSeries',
     'snapshot',
     'hash',
+    'generateLines',
+    'hash',
     'step',
   ]);
   expect(await client.tripRecords()).toMatchObject([{ vehicleClass: 'truck', purpose: 'through' }]);
