@@ -1391,7 +1391,7 @@ input[type='file']::file-selector-button {
 
 /* Toolbar overflow, as on the Mac: items that do not fit move, in priority order, into the »
    menu at the trailing end: file actions first, then history, speed and 3D, then Step and
-   Restart. The tools and Play / Pause stay; under 660 px the tools become a pop-up menu. Each
+   Restart. The tools and Play / Pause stay; under 740 px the tools become a pop-up menu. Each
    item exists in both places and CSS shows exactly one, so names stay unique and reachable. */
 .more-button,
 .tool-popup,
@@ -1457,7 +1457,7 @@ input[type='file']::file-selector-button {
   padding: 2px 8px;
 }
 
-@media (max-width: 1000px) {
+@media (max-width: 1080px) {
   .toolbar > .ov-file {
     display: none;
   }
@@ -1471,7 +1471,7 @@ input[type='file']::file-selector-button {
   }
 }
 
-@media (max-width: 880px) {
+@media (max-width: 960px) {
   .toolbar > .ov-history {
     display: none;
   }
@@ -1481,7 +1481,7 @@ input[type='file']::file-selector-button {
   }
 }
 
-@media (max-width: 780px) {
+@media (max-width: 860px) {
   .run-controls > .ov-speed,
   .run-controls > .tooltip-anchor:has(> .ov-speed) {
     display: none;
@@ -1496,7 +1496,7 @@ input[type='file']::file-selector-button {
   }
 }
 
-@media (max-width: 660px) {
+@media (max-width: 740px) {
   .toolbar > .segmented {
     display: none;
   }
@@ -2306,6 +2306,119 @@ input[type='file']::file-selector-button {
 .profile-editor + button,
 .inspector .disclosure > .muted + button {
   margin-top: 6px;
+}
+
+/* TASK-456: the stops and the service day of a line. */
+.service-editor {
+  display: grid;
+  gap: 6px;
+  justify-items: start;
+}
+
+.service-chart {
+  display: block;
+  width: 100%;
+  margin-top: 4px;
+  touch-action: none;
+}
+
+.service-window {
+  fill: var(--accent);
+  stroke: var(--inspector);
+}
+
+.service-edge {
+  fill: transparent;
+  cursor: ew-resize;
+}
+
+.service-edge:hover,
+.service-edge:focus-visible {
+  fill: var(--label);
+  outline: none;
+}
+
+.service-trip {
+  stroke: var(--accent);
+  stroke-width: 1.5;
+}
+
+.service-chart text {
+  fill: var(--label-secondary);
+  font-size: 12px;
+}
+
+.service-windows {
+  display: grid;
+  gap: 4px;
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.service-windows > div {
+  display: grid;
+  grid-template-columns: 58px 58px minmax(0, 1fr) 24px;
+  align-items: center;
+  gap: 6px;
+}
+
+.service-windows input {
+  width: 100%;
+  min-width: 0;
+}
+
+.service-windows .edit-field {
+  display: block;
+}
+
+.service-windows-head {
+  color: var(--label-secondary);
+  font-size: var(--text-small);
+}
+
+.line-stops,
+.transit-draft {
+  margin: 4px 0 6px;
+  padding-left: 22px;
+}
+
+.line-stops li {
+  margin-top: 4px;
+}
+
+.line-stops li button + button {
+  display: inline-grid;
+  margin-left: 6px;
+  vertical-align: middle;
+}
+
+.line-fields {
+  min-width: 0;
+  margin: 8px 0 0;
+  padding: 0;
+  border: 0;
+}
+
+/* A short label before a long choice. */
+.edit-field.wide-choice {
+  grid-template-columns: auto minmax(0, 1fr);
+}
+
+.line-actions {
+  margin-top: 10px;
+}
+
+.transit-panel .source-row {
+  display: grid;
+  width: 100%;
+  justify-content: start;
+}
+
+.transit-panel .source-row:hover .muted {
+  color: inherit;
 }
 
 /* Onboarding hints. */

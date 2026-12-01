@@ -115,6 +115,8 @@ export type Pick =
   | { kind: 'platform'; platform: number }
   // TASK-451: a bus stop, by its index in the compiled operations plan.
   | { kind: 'busStop'; stop: number }
+  // TASK-456: a line of the plan, by its index in the compiled one.
+  | { kind: 'busLine'; line: number }
   | { kind: 'vehicle'; id: number }
   | { kind: 'walker'; id: number }
   | { kind: 'parked'; space: number }
