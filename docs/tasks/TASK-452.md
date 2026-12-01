@@ -56,6 +56,9 @@ files; `sim/intersection.ts`, `merge.ts`, `origin-courtesy.ts` unless phase 5 is
    to 1,796 s for a gap: the case for phase 5.
 5. **Yield to a leaving bus,** only if approved: per country, flag per stop, by the cooperative yield. *Gate:*
    capacity table and the bay test before and after, reported; judged by what drivers do, not by delay.
+   *Ran 2026-12-01:* `src/sim/bus-yield.ts`, the flag `TransitStopSpec.letOut`, a table by country in `network/transit.ts`
+   (Germany and Switzerland, United Kingdom yes; United States no). Zurich's worst wait 1,796 s is 182 s, at 900 cars an hour the
+   bay test's 23.3 s is 4.9 s; the rows of the capacity table have no bus and are equal.
 
 ## Tests that fail without it
 

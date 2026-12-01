@@ -23,7 +23,7 @@ import { watchRiders, type Riders } from './rider-watch';
 // TASK-452 phase 4: the bundled cities' mornings with the bus service off and on. Usage:
 //   node --experimental-strip-types --import ./bench/register.ts bench/bus-day.ts <out dir>
 //     [--city all | id,id] [--seed 1-3] [--scale 0.15] [--from 6] [--to 10] [--service off,on]
-//     [--dwell 0] [--boarding 1] [--stand 8-8.5] [--jobs 4] [--free 3]
+//     [--dwell 0] [--let-out on] [--boarding 1] [--stand 8-8.5] [--jobs 4] [--free 3]
 // TASK-455 phase 4: `--boarding` multiplies the seconds a person takes in a bus's doors, `--stand`
 // holds every bus where it is between two hours (a speed limit of nothing).
 // Writes one JSON file a run, when it ends: what is there already is kept, so a stopped batch goes
@@ -43,6 +43,8 @@ export interface BusDayOptions {
   boarding: number;
   /** Every bus stands still between these hours. */
   stand: [number, number] | null;
+  /** Phase 5: drivers let a bus out of its bay, as the stop and the country say; else nowhere. */
+  letOut: boolean;
 }
 
 /** A vehicle that stood still for `standsS` or longer (a look every 10 s). */
@@ -421,7 +423,7 @@ function runDay(city: City, compiled: CompiledCity, options: BusDayOptions): Bus
 }
 
 const runName = (o: BusDayOptions) =>
-  `${o.city}-s${o.seed}-x${o.scale}-h${o.fromH}-${o.toH}-${o.service ? 'on' : 'off'}${o.dwellS ? `-dwell${o.dwellS}` : ''}${o.boarding === 1 ? '' : `-boarding${o.boarding}`}${o.stand ? `-stand${o.stand.join('-')}` : ''}`;
+  `${o.city}-s${o.seed}-x${o.scale}-h${o.fromH}-${o.toH}-${o.service ? 'on' : 'off'}${o.dwellS ? `-dwell${o.dwellS}` : ''}${o.boarding === 1 ? '' : `-boarding${o.boarding}`}${o.stand ? `-stand${o.stand.join('-')}` : ''}${o.letOut ? '' : '-nolet'}`;
 
 async function main() {
   const { values, positionals } = parseArgs({
@@ -436,6 +438,7 @@ async function main() {
       dwell: { type: 'string', default: '0' },
       boarding: { type: 'string', default: '1' },
       stand: { type: 'string' },
+      'let-out': { type: 'string', default: 'on' },
       jobs: { type: 'string', default: '4' },
       free: { type: 'string', default: '3' },
       worker: { type: 'boolean', default: false },
@@ -460,6 +463,7 @@ async function main() {
         dwellS: Number(values.dwell),
         boarding: Number(values.boarding),
         stand: (values.stand?.split('-').map(Number) as [number, number] | undefined) ?? null,
+        letOut: values['let-out'] === 'on',
       })),
     ),
   );
@@ -485,6 +489,8 @@ async function main() {
           fromS: options.stand[0] * 3600,
           toS: options.stand[1] * 3600,
         });
+    if (!options.letOut)
+      for (const stop of Object.values(city.transit?.stops ?? {})) stop.letOut = false;
     const result = compile(city);
     if (!result.ok) throw new Error(JSON.stringify(result.diagnostics.slice(0, 3)));
     const day = { code, ...runDay(city, result.compiled, options) };
@@ -510,8 +516,9 @@ async function main() {
           ...['--max-old-space-size=3000', ...process.execArgv, process.argv[1]!, out],
           ...['--city', o.city, '--seed', String(o.seed), '--scale', String(o.scale)],
           ...['--from', String(o.fromH), '--to', String(o.toH)],
-          ...['--service', o.service ? 'on' : 'off', '--dwell', String(o.dwellS), '--worker'],
+          ...['--service', o.service ? 'on' : 'off', '--dwell', String(o.dwellS)],
           ...['--boarding', String(o.boarding), ...(o.stand ? ['--stand', o.stand.join('-')] : [])],
+          ...['--let-out', o.letOut ? 'on' : 'off', '--worker'],
         ],
         { stdio: ['ignore', 'ignore', 'pipe'] },
       );
