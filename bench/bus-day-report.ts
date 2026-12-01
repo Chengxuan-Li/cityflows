@@ -10,6 +10,7 @@ import type { BusDay } from './bus-day';
 //     <runs dir> <out dir> [<runs dir of main, to compare the off runs' hashes with>]
 
 type Stored = BusDay & { code: string };
+type Stand = BusDay['stands'][number];
 
 const [from, out, mainDir] = process.argv.slice(2);
 if (!from || !out) throw new Error('Usage: bus-day-report <runs dir> <out dir> [<main runs dir>]');
@@ -131,6 +132,39 @@ const parts: string[] = [];
 parts.push(
   `Runs of code ${[...new Set(days.map((day) => day.code))].join(', ')}, demand ${[...new Set(days.map((day) => day.scale))].join(', ')}, seeds ${[...new Set(days.map((day) => day.seed))].sort().join(', ')}.\n`,
 );
+const perSeed = (city: string, on: boolean, value: (day: Stored) => number, digits: number) =>
+  f(mean(of(city, on).map(value)), digits);
+const stood = (day: Stored) =>
+  day.stands.filter(({ block, state }) => !block || state === 'driving').length;
+parts.push(
+  '## Summary (means over the seeds; runs and stands are sums)\n',
+  table(
+    [
+      ...['City', 'Lines', 'Runs done of due', 'Cancelled', 'Detours', 'Spared jams'],
+      ...['Late: median, 90 %, worst (s)', 'Headway deviation', 'Worst wait out of a bay (s)'],
+      ...['Car delay off, on (s)', 'Respawns off, on', 'Stands of 900 s off, on'],
+      'Step time off, on (s)',
+    ],
+    cities.map((city) => {
+      const b = buses.get(city)!;
+      return [
+        city,
+        new Set(b.due.map((run) => run.line)).size,
+        `${b.state('done')} of ${b.due.length}`,
+        b.state('cancelled'),
+        sum(b.list.map((day) => sum(Object.values(day.bus!.metrics.detours)))),
+        sum(b.records.map((record) => record.sparedJams)),
+        `${f(quantile(b.late, 0.5))}, ${f(quantile(b.late, 0.9))}, ${f(most(b.late))}`,
+        f(b.headwayDeviation, 2),
+        f(most(b.bayWaits)),
+        [false, true].map((on) => perSeed(city, on, (day) => day.meanDelayS, 1)).join(', '),
+        [false, true].map((on) => perSeed(city, on, (day) => day.respawns, 1)).join(', '),
+        [false, true].map((on) => sum(of(city, on).map(stood))).join(', '),
+        [false, true].map((on) => perSeed(city, on, wallPerHour, 1)).join(', '),
+      ];
+    }),
+  ),
+);
 parts.push(
   '## Buses (on, all seeds)\n',
   table(
@@ -208,7 +242,7 @@ parts.push(
     [
       ...['City', 'Completed off', 'on', 'Mean delay off (s)', 'on', 'Respawns off', 'on'],
       ...['Gridlocked off', 'on', 'Unfinished off', 'on', 'Standing heads off', 'on'],
-      ...['Stands of 300 s off', 'on', 'of 900 s off', 'on'],
+      ...['Stands of 300 s off', 'on', 'of 900 s, no layovers: off', 'on'],
     ],
     cities.map((city) => [
       city,
@@ -219,7 +253,7 @@ parts.push(
       ...pair(city, (day) => day.unfinished),
       ...pair(city, (day) => day.stalledHeads),
       ...pair(city, (day) => day.carSpells + day.busSpells),
-      ...pair(city, (day) => day.stands.length),
+      ...pair(city, stood),
     ]),
   ),
 );
@@ -255,25 +289,69 @@ if (mainDir) {
     ),
   );
 }
-const stands = days.flatMap((day) => day.stands.map((stand) => ({ day, stand })));
-const waits = ['moving', 'queue', 'head at its junction', 'jammed', 'parking', 'arriving'];
+const clock = (s: number) =>
+  `${Math.floor(s / 3600)}:${String(Math.floor((s % 3600) / 60)).padStart(2, '0')}`;
+const waits = ['moving', 'in a queue', 'head at its junction', 'jammed', 'parking', 'arriving'];
+/** Why a vehicle stood, by what it stands behind; null where that says nothing. */
+function reasonOf(day: Stored, { vehicle, block, state, fromS, toS, chain }: Stand) {
+  const head = chain.at(-1)!;
+  if (block && state !== 'driving') return 'at its stop, before its departure';
+  if (block) return `bus ${block} on its way`;
+  if (state === 'in_lot' || head.wait === 4) return 'in a lot or bay';
+  if (state === 'queued_destination' || head.wait === 5) return 'not admitted at its destination';
+  // A bus ahead of it, or one that stood meanwhile at the end of the queue.
+  const ahead =
+    chain.find((at) => at.block)?.block ??
+    day.stands.find(
+      (other) =>
+        other.block &&
+        other.state === 'driving' &&
+        other.vehicle !== vehicle &&
+        other.fromS < toS &&
+        other.toS > fromS &&
+        other.segment.split('>')[0] === chain.at(-1)!.segment.split('>')[0],
+    )?.block;
+  if (ahead) return `behind bus ${ahead}`;
+  const own = day.stands.find(
+    (other) => other.block && other.state === 'driving' && chain[0]!.segment === other.segment,
+  );
+  return own ? `behind bus ${own.block}` : null;
+}
+const causes = new Map<string, { row: (string | number)[]; n: number; longest: number }>();
+let unnamed = 0;
+for (const day of days)
+  for (const stand of day.stands) {
+    const reason = reasonOf(day, stand);
+    if (reason === null) unnamed++;
+    const layover = reason === 'at its stop, before its departure';
+    const head = stand.chain.at(-1)!;
+    const where = layover ? 'all' : stand.block ? stand.segment : head.segment;
+    const key = [day.city, day.seed, day.service, reason, where].join();
+    const one = causes.get(key) ?? {
+      row: [
+        ...[day.city, day.seed, day.service ? 'on' : 'off'],
+        reason ?? `unnamed (${waits[head.wait]})`,
+        ...[where, layover ? '-' : clock(stand.fromS)],
+        layover
+          ? '-'
+          : stand.walkers.waiting
+            ? `${stand.walkers.waiting}, ${f(stand.walkers.longestS)} s`
+            : '0',
+      ],
+      n: 0,
+      longest: 0,
+    };
+    one.n++;
+    one.longest = Math.max(one.longest, stand.toS - stand.fromS);
+    causes.set(key, one);
+  }
 parts.push(
   '## Stands of 900 s or longer\n',
-  stands.length
+  `${unnamed} unnamed. The place is that of the vehicle the others stand behind; walkers within 25 m of the first.\n`,
+  causes.size
     ? table(
-        ['City', 'Seed', 'Service', 'Vehicle', 'At', 'From', 'For (s)', 'State', 'Behind'],
-        stands.map(({ day, stand }) => {
-          const last = stand.chain.at(-1);
-          const clock = `${Math.floor(stand.fromS / 3600)}:${String(Math.floor((stand.fromS % 3600) / 60)).padStart(2, '0')}`;
-          return [
-            ...[day.city, day.seed, day.service ? 'on' : 'off'],
-            stand.block ? `bus ${stand.block}` : stand.vehicle,
-            ...[stand.segment, clock, f(stand.toS - stand.fromS), stand.state],
-            last
-              ? `${stand.chain.length - 1} ahead; head ${last.block ? `bus ${last.block}` : last.vehicle} at ${last.segment}, ${waits[last.wait]}`
-              : '-',
-          ];
-        }),
+        ['City', 'Seed', 'Service', 'Why', 'At', 'First', 'Walkers', 'Vehicles', 'Longest (s)'],
+        [...causes.values()].map(({ row: cells, n, longest }) => [...cells, n, f(longest)]),
       )
     : 'None.\n',
   '## Where the gridlock rule spared a bus\n',
@@ -291,11 +369,7 @@ parts.push(
         one.n++;
         at.set(key, one);
       }
-      return [...at.values()].map(({ n, first, cells }) => [
-        ...cells,
-        n,
-        `${Math.floor(first / 3600)}:${String(Math.floor((first % 3600) / 60)).padStart(2, '0')}`,
-      ]);
+      return [...at.values()].map(({ n, first, cells }) => [...cells, n, clock(first)]);
     }),
   ),
 );

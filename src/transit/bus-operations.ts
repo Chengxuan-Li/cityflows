@@ -550,7 +550,7 @@ export function createBusOperations(
         lineName: name,
         run: run?.id ?? null,
         nextStop: run ? loaded.stops[run.calls[duty.call]!.stop]!.name : null,
-        delayS: run ? ledger.records()[run.idx]!.delayS : null,
+        delayS: run ? ledger.delayS(run.idx) : null,
       };
     },
     hash(word: (value: number) => void) {
