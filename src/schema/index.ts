@@ -8,3 +8,5 @@ export * from './ids';
 export * from './migrate';
 export * from './sim';
 export * from './aircraft';
+export * from './transit';
+export * from './transit.schema';
