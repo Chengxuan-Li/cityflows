@@ -1,5 +1,5 @@
 import { headingAtDistance, pointAtDistance } from '../geo/polyline';
-import type { CConnector, CompiledCity } from '../network';
+import type { CConnector, CLane, CMovement, CompiledCity } from '../network';
 import {
   createRouteProvider,
   movementPenaltyS,
@@ -724,6 +724,9 @@ function createRun({
     }
     if (!laneClear(lane, positionM, lengthM, maxSpacing, gap, mouth)) return false;
     const source = compiled.lanes[lane]!;
+    for (const side of [source.left, source.right])
+      if (side !== -1 && !laneClear(side, positionM, lengthM, maxSpacing, gap, mouth, source.lane))
+        return false;
     const isBus = vehicle >= firstBus;
     if (isBus ? buses!.inBay(vehicle) : parking.leavingSpace(vehicle)) {
       if (!isBus && !parking.departureRoom(vehicle)) return false;
@@ -742,20 +745,16 @@ function createRun({
       }
     }
     if (source.lengthM - positionM < maxSpacing) {
-      for (const idx of source.out) {
-        const id = vehicles.last(-idx - 1);
-        if (
-          id !== -1 &&
-          source.lengthM - positionM + vehicles.position[id]! < profile(id).lengthM + gap
-        )
-          return false;
-      }
+      const tail = intersections.tailPast(lane, gap);
+      if (tail !== -1 && source.lengthM - positionM + intersections.tailRearM() < gap) return false;
     }
     return true;
   }
 
   /** Whether the cars on `lane` up to `maxSpacing` past `positionM` keep `gap` to a body
-   * `lengthM` long joining there; in a mouth (`mouth`), standing cars only the minimum gap. */
+   * `lengthM` long joining there; in a mouth (`mouth`), standing cars only the minimum gap.
+   * TASK-460: with `leaving`, of the cars on `lane` those that change from lane `leaving` of its road,
+   * which they hold until their body is across. */
   function laneClear(
     lane: number,
     positionM: number,
@@ -763,12 +762,18 @@ function createRun({
     maxSpacing: number,
     gap: number,
     mouth: boolean,
+    leaving = -1,
   ) {
     for (
       let id = vehicles.last(lane);
       id !== -1 && vehicles.position[id]! <= positionM + maxSpacing;
       id = vehicles.previous[id]!
     ) {
+      if (
+        leaving !== -1 &&
+        !laneChanges.changesFrom(id, leaving - compiled.lanes[lane]!.lane, tick)
+      )
+        continue;
       const g = mouth && vehicles.speed[id]! < 0.1 ? idm.minGapM : gap;
       const required = vehicles.position[id]! >= positionM ? profile(id).lengthM + g : lengthM + g;
       if (Math.abs(vehicles.position[id]! - positionM) < required) return false;
@@ -882,6 +887,56 @@ function createRun({
     }
   }
 
+  let leaderOffsetM = 0;
+  /** The car that car `id` follows, or -1: `ahead` on its own lane or movement, else the nearest rear
+   * on its way. At the end of a lane that is also any car that has left the lane, until its rear is
+   * past the end and its front off the movement it took. TASK-460: the way goes on past a lane too
+   * short for a body and a gap, for a car that arrives on its lane only to that lane's end.
+   * `leaderOffsetM` is from the start of `id`'s lane or movement to the start of the leader's. */
+  function leaderOf(
+    id: number,
+    ahead: number,
+    lane: CLane | undefined,
+    path: CMovement | null | undefined,
+    movement: CMovement | undefined,
+  ) {
+    leaderOffsetM = 0;
+    if (ahead !== -1) return ahead;
+    const reachM = maxVehicleLength + idm.minGapM;
+    let leader = -1;
+    let rearM = Infinity;
+    let distanceM = 0;
+    let coveredM = 0;
+    let next = path ?? (arrival[id] === -1 ? movement : undefined);
+    for (let at = lane, step = vehicles.routeStep[id]! + 1; ; step++) {
+      if (at) {
+        distanceM += at.lengthM;
+        const tail = intersections.tailPast(at.idx, 0);
+        if (tail !== -1 && tail !== id && (arrival[id] === -1 || intersections.tailRearM() < 0)) {
+          leader = tail;
+          leaderOffsetM = distanceM + intersections.tailStartM();
+          rearM = distanceM + intersections.tailRearM();
+        }
+      }
+      if (!next) break;
+      const entering = compiled.lanes[next.toLane]!;
+      distanceM += next.lengthM;
+      const tail = vehicles.last(entering.idx);
+      if (tail !== -1 && tail !== id) {
+        if (distanceM + vehicles.position[tail]! - profile(tail).lengthM < rearM) {
+          leader = tail;
+          leaderOffsetM = distanceM;
+        }
+      }
+      coveredM += entering.lengthM;
+      if (leader !== -1 || coveredM >= reachM) break;
+      at = entering;
+      next = compiled.movements[intersections.plannedFrom(id, at.idx, step)];
+      coveredM += next?.lengthM ?? 0;
+    }
+    return leader;
+  }
+
   function prepareTravel(timeS: number) {
     orderCount = 0;
     const { occupied } = vehicles;
@@ -890,7 +945,6 @@ function createRun({
       const head = vehicles.head[segment]!;
       const lane = compiled.lanes[segment];
       const path = lane ? null : compiled.movements[segment - compiled.lanes.length]!;
-      const length = lane?.lengthM ?? path!.lengthM;
       const field = lane ? segment : -path!.idx - 1;
       const speedLimit =
         lane?.speedLimitMps ??
@@ -935,30 +989,8 @@ function createRun({
         const granted =
           intersections.grants[id] !== -1 ||
           (movement !== undefined && intersections.continuations[movement.idx]);
-        let leader = ahead;
-        let offset = 0;
-        if (leader === -1 && path) {
-          leader = vehicles.last(path.toLane);
-          offset = length;
-        } else if (leader === -1 && lane && !destination) {
-          // A car's rear can still be on this approach after its front enters a turn.
-          offset = length;
-          for (const idx of lane.out) {
-            const occupant = vehicles.last(-idx - 1);
-            if (
-              occupant !== -1 &&
-              (leader === -1 ||
-                vehicles.position[occupant]! - profile(occupant).lengthM <
-                  vehicles.position[leader]! - profile(leader).lengthM)
-            ) {
-              leader = occupant;
-            }
-          }
-          if (leader === -1 && movement) {
-            leader = vehicles.last(movement.toLane);
-            offset += movement.lengthM;
-          }
-        }
+        let leader = leaderOf(id, ahead, lane, path, movement);
+        let offset = leaderOffsetM;
         // TASK-444: a car that took another movement from this lane has its tail across the mouth.
         const turning = ahead === -1 ? (path ?? movement) : undefined;
         const tail = turning
@@ -1465,8 +1497,8 @@ function createRun({
     intersections.leaveGroup(id, lane);
     roadEnteredS[id] = timeS;
     roadEnteredM[id] = 0;
+    intersections.exit(id, -from - 1);
     if (intersections.grants[id] !== -1) intersections.release(id);
-    intersections.exitedFrom[id] = -from - 1;
     vehicles.remove(id);
     if (parkingEdit[id]) {
       if (!chooseParkingRoute(id, lane, 0, timeS)) {
@@ -1806,32 +1838,11 @@ function createRun({
     const path = lane ? null : compiled.movements[-field - 1]!;
     const movement =
       vehicles.movement[id] === -1 ? undefined : compiled.movements[vehicles.movement[id]!];
-    let leader = vehicles.previous[id]!;
-    let offset = 0;
-    if (leader === -1 && path) {
-      leader = vehicles.last(path.toLane);
-      offset = path.lengthM;
-    } else if (leader === -1 && lane && arrival[id] === -1) {
-      offset = lane.lengthM;
-      for (const idx of lane.out) {
-        const occupant = vehicles.last(-idx - 1);
-        if (
-          occupant !== -1 &&
-          (leader === -1 ||
-            vehicles.position[occupant]! - profile(occupant).lengthM <
-              vehicles.position[leader]! - profile(leader).lengthM)
-        )
-          leader = occupant;
-      }
-      if (leader === -1 && movement) {
-        leader = vehicles.last(movement.toLane);
-        offset += movement.lengthM;
-      }
-    }
+    const leader = leaderOf(id, vehicles.previous[id]!, lane, path, movement);
     if (leader === -1) return [-1, NaN];
     return [
       leader,
-      offset + vehicles.position[leader]! - profile(leader).lengthM - vehicles.position[id]!,
+      leaderOffsetM + vehicles.position[leader]! - profile(leader).lengthM - vehicles.position[id]!,
     ];
   }
 
@@ -2071,6 +2082,7 @@ function createRun({
     const oldGrants = intersections.grants.slice();
     const oldRedGrants = intersections.redGrants.slice();
     const oldExits = intersections.exitedFrom.slice();
+    const oldEarlier = intersections.earlier;
     const result = { version: next.version, relocated: 0, stranded: 0, rerouted: 0 };
     observedCosts.patch(next);
     if (costs !== observedCosts.costs) {
@@ -2124,6 +2136,7 @@ function createRun({
     for (let id = 0; id < vehicles.count; id++) {
       const bus = id >= firstBus;
       intersections.exitedFrom[id] = changes.movements[oldExits[id]!] ?? -1;
+      intersections.earlier[id] = oldEarlier[id]!.map((i) => changes.movements[i] ?? -1);
       const oldDestination = before.connectors[vehicles.destination[id]!];
       const mappedDestination = oldDestination ? changes.connectors[oldDestination.idx] : undefined;
       const lostParking =
