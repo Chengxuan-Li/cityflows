@@ -1,7 +1,7 @@
 import { compile, type CompileResult, type Diagnostic } from '../network';
 import { compileAirside } from '../network/airside';
 import { addImplicitGarages } from '../network/parking';
-import type { City, HistoryEntry, Patch } from '../schema';
+import { operationsPlanSchema, type City, type HistoryEntry, type Patch } from '../schema';
 import { airportSchema } from '../schema/airport.schema';
 import { dispatch } from './commands';
 import { applyPatch, diffCity, invertPatch } from './patch';
@@ -12,6 +12,7 @@ import type { CommitResult, Editor } from './types';
 function airportOnly(patch: Patch): boolean {
   return (
     patch.airport !== undefined &&
+    patch.transit === undefined &&
     patch.markingTheme === undefined &&
     !patch.metadata &&
     !Object.keys(patch.set).length &&
@@ -24,6 +25,7 @@ function displayOnly(patch: Patch): boolean {
     patch.markingTheme !== undefined &&
     !patch.metadata &&
     !patch.airport &&
+    patch.transit === undefined &&
     patch.nextId === undefined &&
     !Object.keys(patch.set).length &&
     !Object.keys(patch.remove).length
@@ -68,6 +70,20 @@ export function createEditor(initialCity: City, precompiled?: CompileResult): Ed
             code: 'airport_invalid',
             refs: path.filter((part) => typeof part === 'string' && part.includes(':')) as string[],
             message: `Airport ${path.join('.')}: ${message}`,
+          })),
+        };
+    }
+    // TASK-456: nor may an edit leave a plan the schema refuses; one that cannot be served is fine.
+    if (patch.transit) {
+      const check = operationsPlanSchema.safeParse(candidate.transit);
+      if (!check.success)
+        return {
+          ok: false,
+          diagnostics: check.error.issues.map(({ path, message }) => ({
+            severity: 'error' as const,
+            code: 'transit_invalid',
+            refs: path.filter((part) => typeof part === 'string' && part.includes(':')) as string[],
+            message: `Operations plan ${path.join('.')}: ${message}`,
           })),
         };
     }

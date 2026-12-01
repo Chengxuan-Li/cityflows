@@ -4,15 +4,23 @@ import {
   nearestOnPolyline,
   pointAtDistance,
   pointInPolygon,
-} from '../geo/polyline';
-import { lonLatToLocal } from '../geo/projection';
-import type { Vec2 } from '../geo/vec2';
-import type { OsmData, OsmTags } from '../importers/osm/parse';
-import type { CompiledCity, CRoad } from '../network';
-import { vehicleClasses, type City, type RoadId } from '../schema';
+} from '../../geo/polyline';
+import { lonLatToLocal } from '../../geo/projection';
+import type { Vec2 } from '../../geo/vec2';
+import type { OsmData, OsmTags } from './parse';
+import type { CompiledCity, CRoad } from '../../network';
+import {
+  allocateId,
+  vehicleClasses,
+  type City,
+  type OperationsPlan,
+  type RoadId,
+  type TransitStopSpec,
+  type UnusedStopReason,
+} from '../../schema';
 
-// TASK-421: the bus stops of an OSM extract on the compiled city's lanes. Reads only; nothing in
-// the app imports it.
+// TASK-421, TASK-451: the bus stops of an OSM extract on the compiled city's lanes, and their
+// place in the city's operations plan (`ImportOptions.busStops`).
 
 export const busStopRules = {
   /** A pole or platform stands at most this far from the edge of the lane it serves. */
@@ -33,16 +41,15 @@ export const busStopRules = {
   placeReachM: 150,
   /** Stops of different names facing each other this close are one stop place. */
   oppositeReachM: 60,
+  /** A mapped bay has no mapped length: it holds one 12 m bus. */
+  bayLengthM: 15,
 };
 
-export type UnusedReason =
-  | 'unnamed'
-  | 'outside'
-  | 'no_road' // no road within reach
-  | 'no_bus_access' // the roads within reach close to buses, are private, lot aisles or motorways
-  | 'wrong_side' // only roads whose kerb is on the other side
-  | 'no_room' // the road is too short, or the stop too far past its end
-  | 'cut_off'; // not on the main network: a bus cannot come from or go on to it
+/** `no_road`: none within reach. `no_bus_access`: the roads within reach close to buses, are
+ * private, lot aisles or motorways. `wrong_side`: only roads whose kerb is on the other side.
+ * `no_room`: the road is too short, or the stop too far past its end. `cut_off`: not on the main
+ * network, so a bus cannot come from it or go on to it. `junction_group` is the importer's. */
+export type UnusedReason = Exclude<UnusedStopReason, 'junction_group'>;
 
 export interface BusStop {
   /** `bs:<lowest OSM id>`, with a `b` for the inferred other direction. */
@@ -57,14 +64,16 @@ export interface BusStop {
   lane: number;
   road: number;
   at: { kind: 'road'; roadId: RoadId; lane: number; positionM: number };
-  bay: { kind: 'lane' };
+  bay: TransitStopSpec['bay'];
+  shelter?: boolean;
   /** Its stop place: an index into `BusStopReading.places`. */
   place: number;
   /** The stop facing it, if it has one. */
   opposite: string | null;
   osmIds: number[];
-  /** Assumed, for a stop position without a mapped platform: that there is one, and its side. */
-  inferred: ('platform' | 'side')[];
+  /** Assumed, for a stop position without a mapped platform: that there is one, and its side; for
+   * a mapped bay, its length. */
+  inferred: ('platform' | 'side' | 'bayLength')[];
 }
 
 /** The stops a rider knows by one name: both sides of a street, or the bays of a bus station. */
@@ -108,6 +117,7 @@ interface Element {
   points: Vec2[]; // the node, or the way's vertices
   pos: Vec2;
   layer: string | undefined;
+  shelter: string | undefined;
 }
 interface Snap {
   road: number;
@@ -147,6 +157,7 @@ function readElements(data: OsmData, geo: NonNullable<City['geo']>): Element[] {
       points,
       pos: centre(points),
       layer: tag.layer,
+      shelter: tag.shelter,
     });
   };
   for (const n of data.node) read('node', n.id, n.tag, [n.id]);
@@ -168,6 +179,39 @@ function insideTest(geo: NonNullable<City['geo']>) {
   if (ring) ring.push(ring[0]!);
   return (p: Vec2) =>
     ring ? pointInPolygon(p, ring) : p.x >= nw.x && p.x <= se.x && p.y >= nw.y && p.y <= se.y;
+}
+
+/** Whether the stop stands at a bay its way maps (`bus_bay`). The tag's sides are those of the
+ * way's direction: of a two-way street driven on the left, the right side is the kerb of the
+ * traffic against it. A bay off the kerb of travel (on a one-way street's far side) is no bay of
+ * a stop. */
+function createBays(data: OsmData, city: City, compiled: CompiledCity) {
+  const geo = city.geo!;
+  const tagged = new Set(data.way.filter((w) => w.tag.bus_bay).map((w) => w.id));
+  if (!tagged.size) return () => false;
+  const nodes = new Map(data.node.map((n) => [n.id, n]));
+  const ways = new Map(data.way.map((w) => [w.id, w]));
+  return ({ road, point, heading }: Snap) => {
+    const osmIds = city.roads[compiled.roads[road]!.id]!.provenance.osmIds ?? [];
+    if (!osmIds.some((id) => tagged.has(id))) return false;
+    const [way] = osmIds
+      .flatMap((id) => {
+        const way = ways.get(id);
+        const line = (way?.nd ?? []).flatMap((nd) => {
+          const node = nodes.get(nd);
+          return node ? [lonLatToLocal(geo, node)] : [];
+        });
+        return way && line.length > 1
+          ? [{ id, tag: way.tag, ...nearestOnPolyline(line, point) }]
+          : [];
+      })
+      .sort((a, b) => a.away - b.away || a.id - b.id);
+    if (!way) return false;
+    const along = dot(way.direction, heading) > 0;
+    const kerb = along === (compiled.drivingSide === 'right') ? 'right' : 'left';
+    const oneway = way.tag.oneway === 'yes' || way.tag.oneway === '-1';
+    return [kerb, 'both', ...(oneway ? ['yes'] : [])].includes(way.tag.bus_bay ?? '');
+  };
 }
 
 /** Puts elements on the kerb lane of the road they serve. */
@@ -365,12 +409,17 @@ export function readBusStops(data: OsmData, city: City, compiled: CompiledCity):
 
   const stops: BusStop[] = [];
   const ids = new Set<string>();
+  const hasBay = createBays(data, city, compiled);
+  const shelters = new Map(elements.map((e) => [e.osmId, e.shelter]));
   for (const { name, pos, snap, osmIds, inferred } of drafts) {
     const { road, lane, positionM, point, heading } = snap;
     osmIds.sort((a, b) => a - b);
     let id = `bs:${osmIds[0]}`;
     if (ids.has(id)) id += 'b';
     ids.add(id);
+    const layby = hasBay(snap);
+    const tags = osmIds.map((osmId) => shelters.get(osmId));
+    const shelter = tags.includes('yes') ? true : tags.includes('no') ? false : undefined;
     stops.push({
       id,
       name,
@@ -385,11 +434,12 @@ export function readBusStops(data: OsmData, city: City, compiled: CompiledCity):
         lane: compiled.lanes[lane]!.lane,
         positionM,
       },
-      bay: { kind: 'lane' },
+      bay: layby ? { kind: 'layby', lengthM: busStopRules.bayLengthM } : { kind: 'lane' },
+      ...(shelter === undefined ? {} : { shelter }),
       place: -1,
       opposite: null,
       osmIds,
-      inferred,
+      inferred: layby ? [...inferred, 'bayLength'] : inferred,
     });
   }
   stops.sort((a, b) => a.osmIds[0]! - b.osmIds[0]! || (a.id < b.id ? -1 : 1));
@@ -402,6 +452,52 @@ export function readBusStops(data: OsmData, city: City, compiled: CompiledCity):
     places,
     unused: unused.filter((u, i) => !used.has(u.osmId) && u.osmId !== unused[i - 1]?.osmId),
   };
+}
+
+/** A stop on the inner road of a junction group, or with the tail of a standing bus in the group:
+ * it would block the group's signal. */
+export function inJunctionGroup(
+  { road, at }: Pick<BusStop, 'road' | 'at'>,
+  compiled: CompiledCity,
+): boolean {
+  const { group, from } = compiled.roads[road]!;
+  return (
+    group !== undefined ||
+    (at.positionM < busStopRules.clearStartM && compiled.nodes[from]!.group !== undefined)
+  );
+}
+
+/** Writes the extract's bus stops into the city's plan, the unused elements with their reason.
+ * `compiled` is the city's. Call it last: the ids follow every other id. */
+export function importBusStops(city: City, data: OsmData, compiled: CompiledCity): void {
+  const reading = readBusStops(data, city, compiled);
+  const stops: OperationsPlan['stops'] = {};
+  const add = (stop: Omit<TransitStopSpec, 'id'>) => {
+    const id = allocateId(city, 'sp');
+    stops[id] = { id, ...stop };
+  };
+  for (const stop of reading.stops) {
+    const { name, at, pos, bay, shelter, osmIds, inferred } = stop;
+    const refused = inJunctionGroup(stop, compiled);
+    add({
+      name,
+      at: refused ? { kind: 'unused', pos, reason: 'junction_group' } : at,
+      bay: refused ? { kind: 'lane' } : bay,
+      ...(shelter === undefined ? {} : { shelter }),
+      osmIds,
+      provenance: { source: 'osm', ...(inferred.length && !refused ? { inferred } : {}) },
+    });
+  }
+  for (const { osmId, name, pos, reason } of reading.unused)
+    add({
+      name,
+      at: { kind: 'unused', pos, reason },
+      bay: { kind: 'lane' },
+      osmIds: [osmId],
+      provenance: { source: 'osm' },
+    });
+  if (Object.keys(stops).length)
+    city.transit = { stops, lines: {}, vehicleTypes: {}, depots: {}, source: 'imported' };
 }
 
 /** The roads a bus can drive between in both directions, over the roads beyond the map's gateways

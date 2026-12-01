@@ -666,7 +666,11 @@ type Disruption = { kind: 'cancelTrips'; line; fromS; toS } | { kind: 'closeStop
   vehicle's block ends there.
 - A lay-by without `capacity` holds one bus for every 15 m, at least one.
 - `unused` reasons are those of the stop reader (`unnamed`, `outside`, `no_road`, `no_bus_access`,
-  `wrong_side`, `no_room`, `cut_off`) and `junction_group`.
+  `wrong_side`, `no_room`, `cut_off`) and `junction_group`. TASK-451: an import with bus stops
+  (section 13) keeps every mapped element: a stop on a road, or an unused one with its reason.
+  `osmIds` are its elements and `provenance.inferred` names what was assumed (`platform`, `side`,
+  `bayLength`). Bus platforms of the rail network (`mode: 'bus'`) stay as they are; a stop on a
+  road does not refer to one.
 - Times count from midnight to 30:00 (`SERVICE_DAY_S`), so a night service belongs to its day.
 - Boundary validation checks shapes, that record keys match ids, and that a pattern id exists once.
   Whatever a later edit may break (dangling ids, a path, a window, a dwell) opens and is a warning
@@ -1691,6 +1695,60 @@ type AirsideVertex = { node: string } | { edge: string; atM: number } | { pos: V
   change does. Until then the map draws the edited airside and maps the loaded run's aircraft
   routes and cleared stop bars onto it by id; the aircraft inspector reads the loaded graph.
 
+TASK-456 adds edits of the operations plan (`editor/commands/transit.ts`). Patches carry
+`transit: { set, remove }` of the plan's stops, lines, vehicle types and depots, the whole
+`disruptions` (null = none) and `source`; on a city without a plan the patch makes one, and
+`transit: null` takes it away (an empty plan is none). Inverse patches and `diffCity` (batches,
+restore and the saved baseline) cover it. Undo gives the plan's bytes back: its records keep their
+ids ascending. The editor checks the edited plan with `operationsPlanSchema` (`transit_invalid`).
+`historyVersion` stays 1. Commands:
+
+```ts
+  | { kind: 'addStop'; stop: Given<TransitStopSpec> }       // Given: without id and provenance
+  | { kind: 'moveStop'; stopId: TransitStopId; at: TransitStopSpec['at'] }
+  | { kind: 'setStop'; stopId: TransitStopId; name?; bay?; capacity?; places?; shelter? }   // null clears
+  | { kind: 'deleteStop'; stopId: TransitStopId }
+  | { kind: 'addLine'; line: Given<Omit<Line, 'patterns'>> & { patterns: Omit<Pattern, 'id'>[] } }
+  | { kind: 'setLine'; lineId: LineId; name?; mode?; color?; vehicleType?; depot? }         // null clears
+  | { kind: 'setPattern'; lineId: LineId; patternId?: PatternId; pattern: Omit<Pattern, 'id'> | null }
+  | { kind: 'setService'; lineId: LineId; patternId: PatternId; service: Service }
+  | { kind: 'deleteLine'; lineId: LineId }
+  | { kind: 'setDepot'; depotId?: DepotId; depot: Given<Depot> }
+  | { kind: 'deleteDepot'; depotId: DepotId }
+  | { kind: 'setVehicleType'; vehicleTypeId?: VehicleTypeId; vehicleType: Given<VehicleType> }
+  | { kind: 'setDisruption'; index?: number; disruption: Disruption | null }
+```
+
+- Without the id of its pattern, depot, vehicle type or disruption a command adds one; `null` in
+  its place removes the pattern or disruption. Unknown ids throw.
+- An element a command addresses has `provenance.source` `'authored'` from then on (its `osmIds`
+  stay), so a second generation keeps it. What only follows keeps its source: a line whose stop or
+  depot is deleted, anything a road edit carries.
+- `deleteStop` takes the stop out of the patterns that call there and its closures out of the
+  disruptions; `deleteLine` its disruptions; `deleteDepot` leaves its lines without one. After
+  `deleteStop` and `moveStop` a binding path that no longer leads along its stops is repaired as
+  below.
+- Road edits carry the plan. A stop or a depot on a road stays where it stood, on the road that is
+  there now (the half of a split, the merged road), at most at the stop line; `transit_stop_moved`
+  past 1 cm. A stop in the outermost lane on the kerb side a bus may use (lane 0 in left-hand
+  traffic) is in that lane after the edit too; a stop in another lane stays in it while it takes
+  buses, else it goes to the kerb lane. With no lane for buses it keeps the outermost and its line
+  is off by the compile. A stop whose road runs the other way becomes `unused` (`wrong_side`), one
+  whose road comes inside a junction group `unused` (`junction_group`), with `transit_stop_off`;
+  nothing turns it on again but undo or `moveStop`. A stop or depot whose road is gone goes
+  (`transit_stop_removed`, `transit_depot_removed`), its lines go on without it.
+- A bus line's binding roads follow section by section, stop to stop: a section whose streets are
+  still there keeps them under their new ids, another gets the compile's fastest way
+  (`createWays`, `network/transit.ts`) with `transit_path_rerouted`, which also names a line
+  without a binding path whose way changed. Where there is no way the binding is dropped: the line
+  is off (`transit_path_broken`) until there is one, never deleted. Where a stop is off, the line
+  is off and its binding stays. A line off before the edit only has its roads renamed. Covered:
+  `addRoad`, `deleteRoad`, `splitRoad`, `mergeRoads`, `moveNode`, ramps, roundabouts (the sections
+  through the junction are routed again), `reverseRoad`, `setStreetDirection`, `setRoadLanes`,
+  `setRoadAccess`, `setCrossing`, `joinJunctions`, `leaveJunctionGroup`. Not covered, the compile
+  warns and the line is off: turn rules, controls and signals, deleted places. Cities without a
+  plan compile and patch as before.
+
 Lives in `src/editor`. The editor owns one `City` and exposes:
 
 ```ts
@@ -1728,6 +1786,7 @@ interface Patch {
   metadata?: Pick<City, 'name' | 'drivingSide' | 'geo'>;
   set: { nodes?: Record<NodeId, Node>; roads?: Record<RoadId, Road>; places?: Record<PlaceId, Place>; parking?: Record<ParkingId, ParkingFacility> };
   remove: { nodes?: NodeId[]; roads?: RoadId[]; places?: PlaceId[]; parking?: ParkingId[] };
+  transit?: TransitPatch | null;     // TASK-456
   nextId?: number;
 }
 
@@ -4058,6 +4117,18 @@ platform inspector names the stop, its lines and tagged amenities; generated isl
 pickable.
 
 
+TASK-451 draws the bus stops of the operations plan in both views from one pure placement,
+`render/bus-stops.ts`, in the default-on Bus stops layer (listed where a city has a plan). A sign
+stands 0.6 m outside the road at the kerb where a bus's front stands, on the left where traffic
+drives on the left, beyond a lay-by or a kerb parking strip. A shelter (`shelter: true` only) of
+3.4 by 1.4 m stands 3.2 m behind it. A lay-by is an outline beside the road, 2.75 m deep over its
+length from 1.5 m ahead of the sign, with 4 m of taper at each end. 2D shows signs from 1 px/m, 13
+px wide or 1 m, and shelters and bays from 2 px/m; 3D instances posts, plates across the traffic and
+shelters, with the bays in one vertex-coloured mesh. A click on a sign (8 px in 2D, 10 px in 3D), a
+shelter or a bay selects the stop, and the inspector shows its name, direction, street, bay, room,
+shelter and lines. Unused stops are drawn, and picked, only in the Places and access debug view;
+the inspector gives the reason. A city without a plan draws as before.
+
 TASK-111/112: the default-on Pedestrians layer (shown for person demand or test pedestrians) draws
 walkers as dots at least 2.4 px across in their grade's group above vehicles in 2D (warmer
 while waiting at a kerb), and as instanced upright capsules in 3D at ground plus 5 m per grade
@@ -4686,6 +4757,19 @@ queryVersion 9 also requests `power=catenary_mast` nodes (section 4). The bundle
 append only missing IDs at each original historical snapshot; ATTRIBUTION.txt records queries
 and original-file hashes. T62 proves original bytes and lane/movement hashes remain unchanged.
 
+
+TASK-451 reads bus stops last of all, on the compiled lanes of the finished city
+(`osm/bus-stops.ts`, TASK-421), so that no other id moves. `ImportOptions.busStops` turns it on and
+is off, also in the bundled archives, until they are rebuilt with it. Bus poles and platforms
+(`highway=bus_stop`, or a platform for buses), by name, stand on the outermost bus lane at the
+kerb (lane 0 where traffic drives on the left) of the nearest road within 15 m that takes buses,
+has the element on its kerb side and is on the main network; stop positions join the platforms of
+their name or stand for both directions of their way. A stop on an inner road of a junction group,
+or with the tail of a 12 m bus in one, is kept unused (`junction_group`). A bay is mapped by
+`bus_bay` on the way the stop stands at: `left`, `right` and `both` in the way's direction, so on
+a two-way street driven on the left `right` belongs to the traffic against the way, and `yes` on a
+one-way street; its length is assumed to be 15 m. No diagnostic is added: the plan lists what is
+unused. The Overpass query does not ask for bus stops yet.
 
 TASK-103 maps `parking:left|right|both` lane/street_side/on_kerb/half_on_kerb/shoulder
 and orientation tags, plus legacy `parking:lane:<side>` layouts. Explicit no/no_parking/

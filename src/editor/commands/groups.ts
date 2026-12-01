@@ -3,6 +3,7 @@ import { generateGroupSignalProgram, generateSignalProgram } from '../../network
 import { allocateId } from '../../schema';
 import type { City, Command, JunctionGroup, Node, SignalProgram } from '../../schema';
 import { applyPatch } from '../patch';
+import { withPlan } from './transit';
 import type { CommandPatch } from './types';
 
 export function groupOf(city: City, nodeId: string): JunctionGroup | undefined {
@@ -181,12 +182,14 @@ export function joinJunctions(city: City, [a, b]: [string, string]): CommandPatc
   const nodes = [...(ga?.nodes ?? [a]), ...(gb?.nodes ?? [b])];
   const signalised =
     !!ga?.signal || !!gb?.signal || nodes.some((n) => city.nodes[n]!.control === 'signal');
-  return regroup(
+  const patch = regroup(
     city,
     [ga, gb].filter((g) => g !== undefined),
     [{ nodes, signalised }],
     [],
   );
+  // TASK-456: a stop on a road that is inside the junction now is off.
+  return withPlan(city, patch);
 }
 
 /** TASK-131: takes a node out of its group; a group left with one node dissolves. */
@@ -195,10 +198,11 @@ export function leaveJunctionGroup(city: City, nodeId: string): CommandPatch {
   if (!group) return { set: {}, remove: {} };
   const signalised = group.signal !== null;
   const rest = group.nodes.filter((n) => n !== nodeId);
-  return regroup(
+  const patch = regroup(
     city,
     [group],
     rest.length > 1 ? [{ nodes: rest, signalised }] : [],
     [nodeId, ...(rest.length > 1 ? [] : rest)].map((node) => ({ node, signalised })),
   );
+  return withPlan(city, patch);
 }
