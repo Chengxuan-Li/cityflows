@@ -206,14 +206,16 @@ const pins = {
     // TASK-290: Munich's compiled garage connector c:1911 moves from r:1071 to r:1070.
     // TASK-294: four public roads only Munich's private r:1109 reaches are a pocket (zone ids).
     // TASK-279: crossing walk links that draw no paint are `unmarked` (Munich).
-    compile: 'cd66fdb4dc4d561c8fe41185bd63b370bf31423d248dfb7d486692e10d774269',
+    // TASK-437: Munich's four lanes into n:635 stop 0.06 to 0.93 m farther back.
+    compile: '8875c61f5400b31be197df288baa2fa289206b00bb6ec0839ec130d3d5229e4d',
     lamps: '590e24d9f809e6783205ddc6810063cf7d7d287f940df54581f88120c400dd82',
     // TASK-190: the curbs open at each bay, and six bays are gone.
     // TASK-214: lanes through splits and merges (Munich: r:589, r:728, the n:27 and n:194 ramps).
     // TASK-271: Munich's 14 passage roads and 77 passage walk links at grade.
     // TASK-290: Munich's garage mouth moves from r:1071 to r:1070 and changes the curb openings.
     // TASK-432: lot aisles are drawn up to the kerb of a street they are not joined to.
-    curbs: '5ab109c07febf5f25aa4785b1f4d59955a64903e5e78f0279be96ed8b9eeec90',
+    // TASK-437: the curbs open at the one crossing band of r:636 and r:933 at n:635.
+    curbs: '877f48990238ad1561e468da0e2347dfa8d19d5dcb40ded374e1880754f5b853',
     // TASK-229 (N1): the four dividers of the inner road r:267; without them both equal 5c47b75's.
     // TASK-233: Munich's 10 Trappentreustraße roads are shared lanes (sharedLane inferred, no centre line).
     // TASK-235 (TASK-221): lane transitions carried through plain nodes (Munich: the n:194 ramp, r:259).
@@ -224,7 +226,8 @@ const pins = {
     // TASK-347: de and us paint re-pinned: lines run on across nodes drawn as road (`roadStrip`).
     // TASK-436: keep-clear boxes follow their lane's bends.
     // TASK-432: lot aisles are drawn up to the kerb of a street they are not joined to.
-    de: 'e4ea07e0096f44c98d89c41f405a66baed26fb88790eef323e507081f45513cb',
+    // TASK-437: r:636 and r:933 share one crossing band and stop line at n:635.
+    de: '76633ea81e54db492e2dd2028d5527ba925acacb2a236c2bb5d2476d4c52a690',
     // TASK-214: lanes through splits and merges (Munich: r:589, r:728, the n:27 and n:194 ramps).
     // TASK-233: Munich's 10 Trappentreustraße roads are shared lanes (sharedLane inferred, no centre line).
     // TASK-235 (TASK-221): lane transitions carried through plain nodes (Munich: the n:194 ramp, r:259).
@@ -234,7 +237,8 @@ const pins = {
     // TASK-290: Munich's moved garage mouth changes US keep-clear paint on r:1070 and r:1071.
     // TASK-436: fork arms' edge lines not in each other's lanes; keep-clear text follows bends.
     // TASK-432: lot aisles are drawn up to the kerb of a street they are not joined to.
-    us: 'c956e3931b76da753717411f302074c752eafbd04700ac826d07f7e3fe6fa27f',
+    // TASK-437: r:636 and r:933 share one crossing band and stop line at n:635.
+    us: 'f32c3e3faf9f9f0524aab4b0f80664a0e76d9db02bb092304f41dff1653c5ccf',
   },
   sindelfingen: {
     // TASK-136/151: Sindelfingen's 18 crossing facilities gain `spans`, `stops` and `railSpans`; without them it equals main's pin.

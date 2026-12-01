@@ -357,7 +357,8 @@ test.each(
       // TASK-175: compiled nodes, roads and lanes gain `grade`; with it stripped every pin equals 6ea2994's.
       // TASK-214: lanes through splits and merges (Munich: r:589, r:728, the n:27 and n:194 ramps).
       // TASK-271: Munich's 14 passage roads and 77 passage walk links at grade.
-      '29df4f56dc1826af6d9af397b281eb5de7871c12c524020850e19a301de82208',
+      // TASK-437: Munich's four lanes into n:635 stop 0.06 to 0.93 m farther back.
+      '0025bfb1ba4f0eb7568778cdce24f87f2336bb9ee5bad4ccb0ef027736b0c8d2',
       '5fbe6831ef1c0914ee0a0f6f4064e2ad9d2912e82a8d0a6fc4333e556151c120',
       14,
       79,
