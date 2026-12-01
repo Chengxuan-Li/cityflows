@@ -1,6 +1,7 @@
 import Flatbush from 'flatbush';
 import { createEngine } from '../sim/engine';
 import { DEFAULT_SIM_PARAMS } from '../sim/params';
+import { generate } from '../transit/generate';
 import { createPlayLoop } from './loop';
 import { runHeadless } from './headless';
 import { createExportRecorder, tripRecords } from './export-data';
@@ -69,6 +70,12 @@ function handle(request: Exclude<HostWireRequest, { type: 'snapshot' }>) {
         population,
         ...(busService && { busService }),
       });
+    }
+    case 'generateLines': {
+      const { city, seed, demand } = request;
+      const { data, byteOffset } = request.compiled.laneSpatial;
+      const compiled = { ...request.compiled, laneSpatial: Flatbush.from(data, byteOffset) };
+      return generate(city, seed, { compiled, demand });
     }
     case 'play':
       return loadedLoop().play();

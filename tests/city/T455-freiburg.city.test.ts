@@ -61,7 +61,10 @@ test(
   'T455 without a plan, or with the service off, the same hash',
   { timeout: limit(300_000) },
   async () => {
-    const { city } = await openBundled('freiburg');
+    // The archive has stops and a line (TASK-453), which no run serves with the service off.
+    const { city: planned } = await openBundled('freiburg');
+    const { transit: plan, ...city } = planned;
+    expect(Object.keys(plan!.lines)).toHaveLength(1);
     const [road] = Object.values(city.roads).filter(({ lanes }) =>
       lanes.every(({ allowed }) => allowed.includes('bus')),
     );
@@ -93,7 +96,7 @@ test(
     const plain = run(city, false);
     expect(plain.metrics().transit!.lines.some(({ boardings }) => boardings > 0)).toBe(true);
     expect(plain.metrics().transit).not.toHaveProperty('setDown');
-    for (const other of [run(city, true), run({ ...city, transit }, true)]) {
+    for (const other of [run(city, true), run({ ...city, transit }, true), run(planned, false)]) {
       expect(other.stateHash()).toBe(plain.stateHash());
       expect(other.metrics().transit).toEqual(plain.metrics().transit);
       expect(other.metrics().persons).toEqual(plain.metrics().persons);

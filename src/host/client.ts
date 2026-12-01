@@ -3,6 +3,8 @@ import type { FlightBoard } from '../sim/flight-operations';
 import type { AirportWind } from '../sim/runway-configuration';
 import type { DebugRequest } from '../sim/debug-snapshot';
 import type { CompiledCity } from '../network';
+import type { City, Scenario } from '../schema';
+import type { GeneratedLines } from '../transit/generate';
 import type { RoadStats, TrajectoryRecord, TripRecord } from '../project/export-csv';
 import type {
   HostEvent,
@@ -22,6 +24,13 @@ type WithoutId<T> = T extends HostWireRequest ? Omit<T, 'id'> : never;
 export interface EngineClient {
   load(input: LoadInput): Promise<void>;
   patch(compiled: CompiledCity): Promise<HostPatchResult>;
+  /** TASK-453: bus lines for the city, without a run. */
+  generateLines(input: {
+    city: City;
+    compiled: CompiledCity;
+    seed: number;
+    demand: Scenario['demand'];
+  }): Promise<GeneratedLines>;
   play(): Promise<void>;
   pause(): Promise<void>;
   setSpeed(multiplier: number): Promise<void>;
@@ -121,6 +130,14 @@ export function createEngineClient(worker: Worker): EngineClient {
     patch(compiled) {
       const { data, byteOffset } = compiled.laneSpatial;
       return send({ type: 'patch', compiled: { ...compiled, laneSpatial: { data, byteOffset } } });
+    },
+    generateLines({ compiled, ...input }) {
+      const { data, byteOffset } = compiled.laneSpatial;
+      return send({
+        type: 'generateLines',
+        ...input,
+        compiled: { ...compiled, laneSpatial: { data, byteOffset } },
+      });
     },
     load({ compiled, trips, scenario, population, busService }) {
       const { data, byteOffset } = compiled.laneSpatial;

@@ -3400,9 +3400,11 @@ seeded by run id.
 
 TASK-453: `generate(city, seed)` (`transit/generate.ts`, lines by `lines.ts`) makes synthetic bus
 lines over the plan's stops a bus can serve and gives the `TransitPatch` and `nextId` of `setTransit`,
-the same bytes for the same city and seed; nothing in the app calls it yet. A line has two patterns
+the same bytes for the same city and seed. The bundled archives hold the lines of seed 1; in the app
+the Bus lines panel makes them anew (`generateLines`, section 10, then `setTransit`). A line has two patterns
 with binding roads, a turn (a loop with its roads, the same stop, or gateways), headway windows and
-180 s of layover, on the plan's first bus type or a generated 12 m one. It replaces generated bus
+180 s of layover, on the plan's first bus type or a generated 12 m one, whose `provenance.inferred`
+names the assumed figures (seats, places, doors, rates). It replaces generated bus
 lines only, by the element's provenance, with their disruptions; one that comes out the same keeps
 its ids. Bus lines a person made stay, what they serve counts as served and they count towards the
 number of lines. Each hub has the names of its lines or a reason; without a line there is a reason.
@@ -3850,6 +3852,7 @@ type HostRequest =
   | { id: number; type: 'step'; steps: number }
   | { id: number; type: 'restart' }                              // same inputs, same seed
   | { id: number; type: 'patch'; compiled: CompiledCity }        // TASK-051: live edit, replies PatchResult
+  | { id: number; type: 'generateLines'; city: City; compiled: CompiledCity; seed: number; demand: Scenario['demand'] } // TASK-453
   | { id: number; type: 'snapshot' } | { id: number; type: 'metrics' }
   | { id: number; type: 'metricsSeries' }
   | { id: number; type: 'runHeadless' }
@@ -3873,6 +3876,10 @@ type HostEvent =
   UI shows the achieved speed, so throttling is visible rather than silent.
 - Snapshots are pulled: the main thread requests one per animation frame with at most one in
   flight; the worker replies with transferable buffers. `tick` events are pushed at 10 Hz.
+- TASK-453: `generateLines` replies with the `GeneratedLines` of `transit/generate.ts`. It needs no run
+  and touches none; the interface asks a worker of its own, so a running simulation goes on
+  meanwhile. Applying them (`setTransit`), its undo and its redo mark the run stale instead of
+  patching it.
 - TASK-112 includes saved population in interactive, restarted and comparison loads. Walker
   buffers, including `tripLeg`, transfer with the existing snapshot. `inspectPerson` returns
   id, home/work, agenda, journey state, current leg, current car facility/space and trip history.
@@ -4224,6 +4231,14 @@ shelters, with the bays in one vertex-coloured mesh. A click on a sign (8 px in 
 shelter or a bay selects the stop, and the inspector shows its name, direction, street, bay, room,
 shelter and lines. Unused stops are drawn, and picked, only in the Places and access debug view;
 the inspector gives the reason. A city without a plan draws as before.
+
+TASK-453 draws the ways of the bus lines that are on in 2D (`render/bus-lines.ts`, the default-off Bus
+lines layer, turned on by a generation): each direction from its first to its last stop along the
+kerb lane, 3 px wide or 1.2 m, over the map, under the labels. Lines on one street lie side by side
+towards the kerb, in the order of the plan. The Bus lines panel has the seed, the lines with their
+ends, length, stops and headways, the bus's assumed figures and, after a generation, the hubs without
+a line and the ways dropped by reason. 3D has no lines yet, and lines are generated in 2D, as edits
+are made.
 
 TASK-111/112: the default-on Pedestrians layer (shown for person demand or test pedestrians) draws
 walkers as dots at least 2.4 px across in their grade's group above vehicles in 2D (warmer
@@ -4866,8 +4881,9 @@ and original-file hashes. T62 proves original bytes and lane/movement hashes rem
 
 
 TASK-451 reads bus stops last of all, on the compiled lanes of the finished city
-(`osm/bus-stops.ts`, TASK-421), so that no other id moves. `ImportOptions.busStops` turns it on and
-is off, also in the bundled archives, until they are rebuilt with it. Bus poles and platforms
+(`osm/bus-stops.ts`, TASK-421), so that no other id moves. `ImportOptions.busStops` turns it on; it
+is off but in the builds of the ten bundled cities (`bench/bundled-cities.ts`), whose archives hold
+the stops and the bus lines of seed 1 (TASK-453). Bus poles and platforms
 (`highway=bus_stop`, or a platform for buses), by name, stand on the outermost bus lane at the
 kerb (lane 0 where traffic drives on the left) of the nearest road within 15 m that takes buses,
 has the element on its kerb side and is on the main network; stop positions join the platforms of

@@ -104,11 +104,12 @@ const tool = (
   run: () => store().setTool(id),
 });
 
-type Section = 'layers' | 'chart' | 'demand' | 'compare' | 'validation';
+type Section = 'layers' | 'chart' | 'demand' | 'busLines' | 'compare' | 'validation';
 const sections = {
   layers: ['Layers', 'layersOpen', 'toggleLayers', (s: State) => s.run !== null],
   chart: ['Chart', 'metricsOpen', 'toggleMetrics', running],
   demand: ['Demand', 'demandOpen', 'toggleDemand', running],
+  busLines: ['Bus lines', 'transitOpen', 'toggleTransit', running],
   compare: ['Compare', 'compareOpen', 'toggleCompare', (s: State) => s.run !== null],
   validation: [
     'Validation',

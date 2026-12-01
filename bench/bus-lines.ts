@@ -1,14 +1,13 @@
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { chromium } from '@playwright/test';
 import { distance, pointAtDistance } from '../src/geo/polyline';
 import type { Vec2 } from '../src/geo/vec2';
-import { parseOsm } from '../src/importers/osm/parse';
 import { compile, type CompiledCity } from '../src/network';
 import { createRouteProvider, freeFlowLinkCosts } from '../src/routing';
 import { vehicleClasses, type TransitStopSpec } from '../src/schema';
-import { importBusStops, type StopPlace } from '../src/importers/osm/bus-stops';
+import type { StopPlace } from '../src/importers/osm/bus-stops';
 import {
   busLineCityInput,
   busLineDefaults,
@@ -17,10 +16,10 @@ import {
   type BusLinePlan,
   type LineStop,
 } from '../src/transit/lines';
-import { extractFile, openBundled, realPlaceBuilds } from './bundled-cities';
+import { openBundled, realPlaceBuilds } from './bundled-cities';
 
-// TASK-421, TASK-453: the bus line generator on the ten bundled cities as committed, with the stops
-// the importer reads of their extracts: a table, and a map per city. Usage:
+// TASK-421, TASK-453: the bus line generator on the stops of the ten bundled cities as committed: a
+// table, and a map per city. The archives hold the lines of seed 1. Usage:
 // node --experimental-strip-types --import ./bench/register.ts bench/bus-lines.ts
 //   [--out <dir>] [--seed <n>] [--svg] [city ...]
 // Without --out it prints the table only; --svg keeps the maps' SVG beside their PNG.
@@ -126,15 +125,9 @@ const tally = (items: string[]) => {
 
 async function run(id: string): Promise<CityResult> {
   const { city, scenarios } = await openBundled(id);
-  const build = () => {
-    const result = compile(city);
-    if (!result.ok) throw new Error(`${id} does not compile`);
-    return result.compiled;
-  };
-  const data = parseOsm(readFileSync(extractFile(id), 'utf8'));
-  if (typeof data === 'string') throw new Error(data);
-  importBusStops(city, data, build());
-  const compiled = build();
+  const result = compile(city);
+  if (!result.ok) throw new Error(`${id} does not compile`);
+  const { compiled } = result;
   const start = performance.now();
   const reading: Reading = {
     ...planStops(city, compiled),

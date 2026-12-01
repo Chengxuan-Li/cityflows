@@ -23,7 +23,7 @@ const compass = [
 ];
 const buses = (n: number) => `${n} ${n === 1 ? 'bus' : 'buses'}`;
 
-/** TASK-451: a bus stop of the operations plan. Its lines come with TASK-453. */
+/** TASK-451: a bus stop of the operations plan. */
 export function BusStopInspector({ index }: { index: number }) {
   const session = useAppStore((s) => s.session);
   const stop = session?.compiled.transit?.stops[index];
