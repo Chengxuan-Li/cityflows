@@ -363,6 +363,13 @@ export function createConnectors(
     return true;
   }
 
+  /** TASK-442: an admitted car that never parked is no longer inside its place. */
+  function cancelArrival(id: number) {
+    const place = compiled.index.place.get(trips[id]!.destinationPlaceId)!;
+    inside[place]!--;
+    admitted[place]!--;
+  }
+
   /**
    * TASK-077: a respawned trip rejoins the queue it was released from, ahead of trips with
    * later departure times, and its car is back inside its origin place.
@@ -444,6 +451,7 @@ export function createConnectors(
     spawn,
     canArrive,
     arrive,
+    cancelArrival,
     queuedSince,
     requeue,
     patch,

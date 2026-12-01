@@ -1579,15 +1579,24 @@ function createRun({
    * leave the road in id order; the trip starts again. A red for the car's own movement neither
    * starts nor stops the timer: a car arriving at red waits without one, a head that stood
    * through green with its exit full keeps counting through the red after it.
+   *
+   * TASK-442: so do cars standing at one place at their destination, not admitted, or in a lot,
+   * for the way ahead or for a gap at the exit (`parking.waiting`). A car in a parking manoeuvre,
+   * or a bus at a stop, is not waiting.
    */
   function recoverGridlock(timeS: number) {
     const { respawnS, maxRespawns } = params.gridlock;
     respawning.length = 0;
     for (let i = 0; i < orderCount; i++) {
       const id = order[i]!;
+      if (vehicles.state[id] === QUEUED_DESTINATION && id < firstBus) {
+        vehicles.jamS[id] = parking.moving[id] ? 0 : vehicles.jamS[id]! + dtS;
+        if (vehicles.jamS[id]! >= respawnS - 1e-9) respawning.push(id);
+        continue;
+      }
       if (vehicles.state[id] !== DRIVING) continue;
       const field = vehicles.lane[id]!;
-      if (railCrossings?.held(id)) {
+      if (railCrossings?.held(id) || parking.moving[id]) {
         vehicles.jamS[id] = 0;
         continue;
       }
@@ -1600,15 +1609,30 @@ function createRun({
       vehicles.jamS[id] = vehicles.jamS[id]! + dtS;
       if (vehicles.jamS[id]! >= respawnS - 1e-9 && !buses?.spare(id)) respawning.push(id);
     }
+    for (const [id, motion] of parking.motions) {
+      if (vehicles.state[id] !== IN_LOT) continue;
+      vehicles.jamS[id] = parking.waiting(motion) ? vehicles.jamS[id]! + dtS : 0;
+      if (vehicles.jamS[id]! >= respawnS - 1e-9) respawning.push(id);
+    }
     respawning.sort((a, b) => a - b);
     for (const id of respawning) {
+      const inLot = parking.motion(id);
       if (intersections.grants[id] !== -1) intersections.release(id);
       intersections.leaveGroup(id);
       unresolvedHeads[id] = undefined;
       pendingHead[id] = -1;
       intersections.exitedFrom[id] = -1;
-      if (vehicles.lane[id]! >= 0) leaveRoad(id, timeS, vehicles.position[id]!);
-      vehicles.remove(id);
+      if (inLot) {
+        // An arrival left its road when the lot admitted it, and its place let it in then.
+        if (inLot.phase === 'drive_in') connectors.cancelArrival(id);
+        parking.abandon(id);
+      } else if (vehicles.lane[id]! >= 0) leaveRoad(id, timeS, vehicles.position[id]!);
+      if (vehicles.lane[id] !== OFF_LANE) vehicles.remove(id);
+      else {
+        const { lane, positionM } = compiled.connectors[inLot!.connector]!;
+        vehicles.lane[id] = lane;
+        vehicles.position[id] = positionM;
+      }
       laneChanges.leaveLane(id);
       laneChanges.holding[id] = 0;
       vehicles.speed[id] = 0;

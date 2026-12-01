@@ -2499,7 +2499,8 @@ the aisle lanes (TASK-175: an aisle lane at another level than the exit lane doe
 lane passes at least one of them; the bay keeps every exit its departure does not pass
 (`departureMisses`) as a lot exit where that exit's hold is clear, and the departure carries the
 draw share of the exits it passes, so each exit keeps its share. Gridlock recovery
-never applies inside a lot. Trucks and buses use garages only; garage admission and stock
+applies in a lot to a car standing for the way ahead or at its exit hold (TASK-442, section 8),
+never to a parking manoeuvre or a parked car. Trucks and buses use garages only; garage admission and stock
 rules are unchanged.
 
 Occupancy changes atomically, and a dependent trip keeps the preceding trip's exact space.
@@ -2952,6 +2953,19 @@ delay include the stall. At release it gets a fresh route with `routeReason: 're
 `VehicleDetail.respawns` and `Metrics.respawns` count respawns; the respawn after
 `maxRespawns` fails the trip as `gridlocked` instead. Respawns are deterministic (T02) and
 keep T01's sums.
+TASK-442 (owner, 2026-11-30): the same rule, with the same numbers and fade, takes a car that stands
+still at one place in two more states. (1) `queued_destination` on its lane: it stands at its
+destination, not admitted, first on its lane or not, whatever keeps it out (a full place, the
+connector's rate, an event's start, another car in its way). (2) `in_lot`, driving in, driving out or
+at the exit hold (`drive_in`, `drive_out`, `exit`) with a speed below 0.1 m/s. Each counts from when
+it stops and starts over when it moves, so a queue that moves up is untouched. Never counted: a car
+in a timed manoeuvre (`park`, `leave`, `merge`, kerbside or in a lot; this also ends what a driving
+car's manoeuvre counted), a parked car, a bus at a stop, and, as before, a car behind another on a
+lane. A car taken also releases its parking claim, the bay it had reserved, its place in the lot's
+cohort (its motion) and the lane it held, and an admitted arrival no longer counts as inside its
+place nor towards its event's arrivals. Its stock stays as on the road: a departure has left its
+bay, and its trip starts again at an exit connector. The exemption of a protected rail stop is for
+driving cars only: a car at its destination does not wait for the train.
 
 State hash: FNV-1a over the sequence `[round(timeS * 10)]` followed, for every vehicle that
 has departed (driving, queued at its destination, completed or failed after departing) in id

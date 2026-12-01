@@ -1816,6 +1816,21 @@ export function createParking(
       assertClaims();
     },
     motion: (id: number) => motionById[id],
+    motions: motions as ReadonlyMap<number, Readonly<ParkingMotion>>,
+    /** TASK-442: whether a car with motion `m` stands waiting in its lot: for the way ahead of it
+     * on an aisle, or for a gap at its exit. The other phases are timed manoeuvres, which end. */
+    waiting: (m: Readonly<ParkingMotion>) =>
+      m.lot &&
+      (m.phase === 'drive_in' || m.phase === 'drive_out' || m.phase === 'exit') &&
+      m.speed < 0.1,
+    /** TASK-442: takes a waiting car out of its lot, with the bay it had reserved. */
+    abandon(id: number) {
+      const m = motionById[id]!;
+      if (reserved[m.slot] === id) reserved[m.slot] = -1;
+      manoeuvreSpaces[id] = -1;
+      removeMotion(id);
+      cachedHash = undefined;
+    },
     /** TASK-230: per car, 1 while it has a motion (`motion`); read-only for callers. */
     moving: moving as Readonly<Uint8Array>,
     startArrival,
