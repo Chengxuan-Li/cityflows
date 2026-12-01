@@ -2053,7 +2053,9 @@ function createRun({
     )
       throw new Error('Place additions and removals require a restart');
     if (buses) {
-      if (buses.needsRestart(next)) throw new Error('A plan with more bus runs requires a restart');
+      if (buses.needsRestart(next, time()))
+        throw new Error('A plan that needs more buses requires a restart');
+      buses.operations.replan(next, time());
       next = withBusPoints(next, params.vehicleClasses.bus.lengthM);
     }
     const before = compiled;

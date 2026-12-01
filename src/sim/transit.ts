@@ -513,6 +513,7 @@ export function createTransit(
       city = next;
       const { walkSpeedMps, walkStepsFactor } = params;
       if (!buses) return transitNetwork(next, walkSpeedMps, walkStepsFactor);
+      for (const { id, idx } of runs) runOf.set(id, idx); // TASK-456: with the runs of the edit
       network = transitNetwork(next, walkSpeedMps, walkStepsFactor, buses.plan, network)!;
       stops = network.stops;
       waiting.forEach((queue, stop) => {

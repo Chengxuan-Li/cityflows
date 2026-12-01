@@ -3445,8 +3445,16 @@ differs in any hash, snapshot or metric. The switch is not saved.
   skipped (`removed`), one without a way too (`unreachable`), a moved one served where it is; a line
   that the edit turned off finishes its day on what is left of its way; a deleted line's runs not
   begun are cancelled (`line_removed`). A bus whose road is gone under it is taken out with its block
-  (`stranded`), as a car. A plan with a run or a stop on a run that the loaded one has not is refused
-  as a place addition is, and the run is stale.
+  (`stranded`), as a car.
+- **Windows** (TASK-456, `transit/live-plan.ts`). Where an edit gives a line other departures, its runs
+  that no bus has begun follow the new plan. A bus keeps the run it is on, or drives to the first stop
+  of, or waits for there; after it, it takes the new runs as a block would (`chainRuns`), and a bus off
+  the road takes them from where a block starts. Runs in the plan no more are cancelled (`replanned`),
+  a departure no bus can be ready for too (`no_vehicle`), which is so until they have come round. What
+  an undo brings back, or the end of a `cancelTrips`, is planned again. Runs keep their numbers; new
+  ones follow, at the times of their pattern as loaded. A plan is refused as a place addition is, and
+  the run is stale, where a line whose departures change has more blocks than it has buses, runs on a
+  pattern that had none, or is new, and where a pattern has a stop it had not.
 - **Not yet.** The vehicle type's length, speed and
   acceleration (the class `bus` drives), an earlier turn of a late bus, service of the day before.
 

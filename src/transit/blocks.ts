@@ -68,6 +68,42 @@ export function departures(service: Service): number[] {
   );
 }
 
+/** Hands the runs of a line, in order, to vehicles: the one that has waited longest at the run's first
+ * stop, if any. `out`: vehicles that come to the end of a run of a pattern. `take` gives the vehicle of
+ * a run, the `ready` one or another; null for none. */
+export function chainRuns(
+  transit: CTransit,
+  times: RunTimes,
+  line: CTransit['lines'][number],
+  runs: Run[],
+  out: { block: Block; pattern: number; endS: number }[],
+  take: (run: Run, ready: { block: Block; arrivedS: number } | undefined) => Block | null,
+) {
+  // Vehicles at the first stop of each of the line's patterns, or on their way there.
+  const waiting = new Map<number, { block: Block; arrivedS: number; readyS: number }[]>();
+  const turn = (block: Block, idx: number, endS: number) => {
+    const pattern = transit.patterns[idx]!;
+    if (!pattern.turn) return;
+    const at = line.patterns.indexOf(idx);
+    const onward = line.patterns[(at + 1) % line.patterns.length]!;
+    const arrivedS = endS + times.turnS(idx);
+    const readyS = arrivedS + (pattern.layoverS ?? blockDefaults.layoverS);
+    if (!waiting.has(onward)) waiting.set(onward, []);
+    waiting.get(onward)!.push({ block, arrivedS, readyS });
+  };
+  for (const { block, pattern, endS } of out) turn(block, pattern, endS);
+  for (const run of runs) {
+    const here = waiting.get(run.pattern) ?? [];
+    // The one ready first has waited longest, so vehicles leave in the order they came.
+    const ready = here
+      .filter(({ readyS }) => readyS <= run.departS)
+      .sort((a, b) => a.readyS - b.readyS || a.block.idx - b.block.idx)[0];
+    if (ready) here.splice(here.indexOf(ready), 1);
+    const block = take(run, ready);
+    if (block) turn(block, run.pattern, run.endS);
+  }
+}
+
 export function planOperations(transit: CTransit, times: RunTimes): Operations {
   const untimed: number[] = [];
   const runs: Run[] = transit.patterns.flatMap((pattern) => {
@@ -96,46 +132,27 @@ export function planOperations(transit: CTransit, times: RunTimes): Operations {
   const byLine = transit.lines.map((): Run[] => []);
   for (const run of runs) byLine[run.line]!.push(run);
   for (const line of transit.lines) {
-    // Vehicles at the first stop of each of the line's patterns, or on their way there.
-    const waiting = new Map<number, { block: Block; arrivedS: number; readyS: number }[]>();
     let count = 0;
-    for (const run of byLine[line.idx]!) {
-      const here = waiting.get(run.pattern) ?? [];
-      // The one ready first has waited longest, so vehicles leave in the order they came.
-      const next = here
-        .filter(({ readyS }) => readyS <= run.departS)
-        .sort((a, b) => a.readyS - b.readyS || a.block.idx - b.block.idx)[0];
-      let block: Block;
-      if (next) {
-        here.splice(here.indexOf(next), 1);
-        block = next.block;
-        block.turns.push({
-          turnS: next.arrivedS - block.endS,
-          layoverS: run.departS - next.arrivedS,
-        });
+    chainRuns(transit, times, line, byLine[line.idx]!, [], (run, ready) => {
+      if (ready) {
+        const { block, arrivedS } = ready;
+        block.turns.push({ turnS: arrivedS - block.endS, layoverS: run.departS - arrivedS });
         block.runs.push(run.idx);
         block.endS = run.endS;
-      } else {
-        block = {
-          idx: -1,
-          id: `${line.id}/${count++}`,
-          line: line.idx,
-          runs: [run.idx],
-          turns: [],
-          startS: run.departS,
-          endS: run.endS,
-        };
-        block.idx = blocks.push(block) - 1;
+        return block;
       }
-      const pattern = transit.patterns[run.pattern]!;
-      if (!pattern.turn) continue;
-      const at = line.patterns.indexOf(run.pattern);
-      const onward = line.patterns[(at + 1) % line.patterns.length]!;
-      const arrivedS = run.endS + times.turnS(run.pattern);
-      const readyS = arrivedS + (pattern.layoverS ?? blockDefaults.layoverS);
-      if (!waiting.has(onward)) waiting.set(onward, []);
-      waiting.get(onward)!.push({ block, arrivedS, readyS });
-    }
+      const block: Block = {
+        idx: blocks.length,
+        id: `${line.id}/${count++}`,
+        line: line.idx,
+        runs: [run.idx],
+        turns: [],
+        startS: run.departS,
+        endS: run.endS,
+      };
+      blocks.push(block);
+      return block;
+    });
   }
   return { runs, blocks, untimed };
 }
