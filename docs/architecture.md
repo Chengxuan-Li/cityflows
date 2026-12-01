@@ -4634,7 +4634,8 @@ spines and smoothed-away vertices remain diagnosed rather than guessed. Road spl
 original public/aisle/place IDs, direction, access and geometry, and preserves downstream turn
 rules and crossing overrides at their original ends. The repair runs after walk, rail and
 tram-stop import, retaining every pre-existing ID and the complete rail timetable. Affected
-connector world positions are projected onto the corresponding split lane; the existing lot
+connector world positions are projected onto the corresponding split lane (TASK-432: so is a connector
+left past the end of a lane whose cut a join moved); the existing lot
 entry and car-egress inference refreshes only affected facilities and retains prior portals.
 Only newly allocated public halves carry the `lotJunction` inference marker. Compilation
 keeps ordinary ID order for unmarked roads, then appends marked halves in ID order. Thus
