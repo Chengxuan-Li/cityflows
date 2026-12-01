@@ -18,6 +18,7 @@ import type { TransitMetrics, TransitSnapshot } from './transit';
 import type { AircraftMetrics, AircraftPoseSnapshot, AirfieldSnapshot } from './aircraft';
 import type { FlightOperationsMetrics } from './flight-operations';
 import type { GroundVehicleMetrics, GroundVehiclePose } from './ground-vehicles';
+import type { LedgerTotals } from '../transit/ledger';
 export type {
   AircraftMetrics,
   AircraftPoseSnapshot,
@@ -51,6 +52,8 @@ export interface TrafficEngine {
     scenario: Scenario;
     params?: Partial<SimParams>;
     population?: Person[];
+    /** TASK-452: drive the bus lines of the city's operations plan. Off by default. */
+    busService?: boolean;
   }): void;
   patch(compiled: CompiledCity): PatchResult;
   step(n?: number): void;
@@ -207,6 +210,8 @@ export interface Metrics {
   aircraft?: AircraftMetrics;
   flights?: FlightOperationsMetrics;
   groundVehicles?: GroundVehicleMetrics;
+  /** TASK-452: where the bus service is on. Buses are in no other count but the roads' speeds. */
+  buses?: BusMetrics;
   /** Per loaded trip, in input order; materialized only when requested. */
   readonly tripOutcomes?: TripOutcome[];
 }
@@ -224,7 +229,29 @@ export interface TripOutcome {
   mode: TripMode;
 }
 
+/** TASK-452: the buses of the operations plan, and its runs. */
+export interface BusMetrics {
+  buses: number; // blocks
+  onRoad: number;
+  ledger: LedgerTotals;
+  cancelled: Record<string, number>; // runs by reason
+  skipped: Record<string, number>; // calls by reason
+  detours: Record<string, number>; // calls by reason
+  /** Where and when the gridlock rule would have taken a bus: none is respawned. */
+  blocked: { vehicle: number; block: string; timeS: number; segment: string }[];
+}
+
+/** TASK-452: what a bus does, by the plan's ids; null between its runs. */
+export interface BusDetail {
+  line: string;
+  lineName: string;
+  run: string | null;
+  nextStop: string | null;
+  delayS: number | null;
+}
+
 export interface VehicleDetail {
+  bus?: BusDetail;
   parkingPhase?: 'drive_in' | 'park' | 'leave' | 'drive_out' | 'exit' | 'merge' | null;
   parkingSpace?: number | null;
   stallChoice?: { rank: number; scoreM: number; bestScoreM: number } | null;

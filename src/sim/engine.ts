@@ -2,7 +2,6 @@ import { headingAtDistance, pointAtDistance } from '../geo/polyline';
 import type { CConnector, CompiledCity } from '../network';
 import {
   createRouteProvider,
-  freeFlowLinkCosts,
   movementPenaltyS,
   reachableLanes,
   roadAccessFilter,
@@ -13,7 +12,10 @@ import {
   type RouteResult,
 } from '../routing';
 import { vehicleClasses, vehiclePurposes, type SimParams, type TripRequest } from '../schema';
-import { createBuses, withBuses, type BusRecord, type BusRun } from './bus';
+import { busBlocks } from '../transit/bus-operations';
+import type { Operations } from '../transit/blocks';
+import type { RunRecord } from '../transit/ledger';
+import { createBuses, withBusPoints, type BusRecord } from './bus';
 import { createConnectors } from './connectors';
 import { stateHash } from './hash';
 import { idmAcceleration } from './idm';
@@ -92,8 +94,8 @@ type LoadInput = Parameters<TrafficEngine['load']>[0] & {
    * kept lane plan, the lot stop looked up only on the way to the destination's lane) and check
    * each against the full computation, so a run with it gives the same results. */
   debugSkips?: boolean;
-  /** TASK-424: bus runs, a prototype on synthetic streets; absent in the app. */
-  buses?: BusRun[];
+  /** TASK-452: the bus runs and blocks of the plan, where the service is on (`load`). */
+  busPlan?: Operations;
   /** Optional fleet driver for scripted scenarios. */
   airsideOperations?: (fleet: AircraftFleet) => {
     step(timeS: number): void;
@@ -128,7 +130,7 @@ function createRun({
   debugParkingClaims = false,
   debugLaneOrder = false,
   debugSkips = false,
-  buses: busRuns = [],
+  busPlan,
   airsideOperations = (fleet) => createFlightOperations(fleet, scenario.seed, scenario.startS),
 }: LoadInput) {
   const params: SimParams = {
@@ -155,20 +157,24 @@ function createRun({
   // in this copy when it chooses to walk as it departs (`createPersons`).
   const trips = requested.slice();
   const parkingCheckSteps = Math.max(1, Math.round(1 / dtS));
-  const vehicles = createVehicles(trips.length, compiled.lanes.length, compiled.movements.length);
+  // TASK-452: the vehicles after the trips' are the buses, one a block.
+  const firstBus = trips.length;
+  const busCount = busPlan?.blocks.length ?? 0;
+  const vehicles = createVehicles(
+    firstBus + busCount,
+    compiled.lanes.length,
+    compiled.movements.length,
+  );
   const profiles = createVehicleProfiles(params);
   const maxVehicleLength = Math.max(...profiles.map((p) => p.lengthM));
   const profile = (id: number) => profiles[vehicles.vclass[id]!]!;
-  // TASK-424: the last vehicles are the buses. Each keeps its line's way, on free-flow costs.
-  const firstBus = trips.length - busRuns.length;
-  const busCosts = busRuns.length ? freeFlowLinkCosts(compiled) : null;
   for (const [id, trip] of trips.entries()) {
     vehicles.vclass[id] = vehicleClasses.indexOf(trip.vehicleClass ?? 'car');
     vehicles.purpose[id] = vehiclePurposes.indexOf(
       trip.purpose ?? (trip.id.startsWith('through:') ? 'through' : 'private'),
     );
   }
-  const reservationAcceleration = new Float64Array(trips.length);
+  const reservationAcceleration = new Float64Array(vehicles.count);
   let tick = 0;
   const time = () => scenario.startS + tick * dtS;
   const parking = createParking(compiled, trips, scenario, params, vehicles, debugSkips);
@@ -321,13 +327,13 @@ function createRun({
   let keepClear = keepClearZones(compiled, true);
   // TASK-230: each connector's lane, read for every car each step (its destination's lane).
   let connectorLanes = Int32Array.from(compiled.connectors, (c) => c.lane);
-  const keepClearStop = new Float64Array(trips.length).fill(Infinity);
-  const keepClearHeld = new Uint8Array(trips.length);
+  const keepClearStop = new Float64Array(vehicles.count).fill(Infinity);
+  const keepClearHeld = new Uint8Array(vehicles.count);
   // TASK-180: the mouth (lane and zone start) where a standing car let a joining car in.
-  const yieldedLane = new Int32Array(trips.length).fill(-1);
-  const yieldedZoneM = new Float64Array(trips.length);
+  const yieldedLane = new Int32Array(vehicles.count).fill(-1);
+  const yieldedZoneM = new Float64Array(vehicles.count);
   // Where each car's front will come to stand, as far as this step knows (behind its leader's).
-  const standFront = new Float64Array(trips.length).fill(Infinity);
+  const standFront = new Float64Array(vehicles.count).fill(Infinity);
   let allowedLanes = vehicleClasses.map((name) =>
     compiled.lanes.map((lane) => lane.allowed.includes(name)),
   );
@@ -338,41 +344,42 @@ function createRun({
   >();
   let headRouteVersion = costs.version;
   const rerouter = createRerouter(compiled, vehicles, params, provider, costs, debugSkips);
-  const roadEnteredS = new Float64Array(trips.length);
-  const roadEnteredM = new Float64Array(trips.length);
-  const routeReasons: VehicleDetail['routeReason'][] = Array(trips.length).fill('initial');
-  const fallback = new Uint8Array(trips.length);
-  const waitingForLane = new Uint8Array(trips.length);
-  const unresolvedHeads: (Set<number> | undefined)[] = Array(trips.length);
-  const headDestination = new Int32Array(trips.length).fill(-1);
-  const sharedFollower = new Int32Array(trips.length).fill(-1);
-  const pendingHead = new Int32Array(trips.length).fill(-1);
-  const arrival = new Int32Array(trips.length).fill(-1);
-  const parkingEdit = new Uint8Array(trips.length);
-  const order = new Uint32Array(trips.length);
-  const acceleration = new Float64Array(trips.length);
-  const limit = new Float64Array(trips.length);
+  const roadEnteredS = new Float64Array(vehicles.count);
+  const roadEnteredM = new Float64Array(vehicles.count);
+  const routeReasons: VehicleDetail['routeReason'][] = Array(vehicles.count).fill('initial');
+  const fallback = new Uint8Array(vehicles.count);
+  const waitingForLane = new Uint8Array(vehicles.count);
+  const unresolvedHeads: (Set<number> | undefined)[] = Array(vehicles.count);
+  const headDestination = new Int32Array(vehicles.count).fill(-1);
+  const sharedFollower = new Int32Array(vehicles.count).fill(-1);
+  const pendingHead = new Int32Array(vehicles.count).fill(-1);
+  const arrival = new Int32Array(vehicles.count).fill(-1);
+  const parkingEdit = new Uint8Array(vehicles.count);
+  const order = new Uint32Array(vehicles.count);
+  const acceleration = new Float64Array(vehicles.count);
+  const limit = new Float64Array(vehicles.count);
   const respawning: number[] = [];
   let orderCount = 0;
-  // TASK-424: null without bus runs, and then no hook below does anything.
-  const buses = busCosts
-    ? createBuses(compiled, busRuns, firstBus, vehicles, params, {
-        route(id, lane, positionM) {
-          const result = routeFrom(id, lane, positionM);
-          if (!result.ok) return false;
-          vehicles.route[id] = result.route;
-          vehicles.routeStep[id] = 0;
-          return true;
-        },
-        setOff(id, lane, positionM) {
+  // TASK-452: null without the bus service, and then no hook below does anything.
+  const buses = busPlan
+    ? createBuses(compiled, busPlan, firstBus, vehicles, params, scenario, provider, {
+        plan(id, lane, positionM, reason) {
+          if (hasGrant(id)) intersections.release(id);
           vehicles.attemptedFallbacks[id] = undefined;
           unresolvedHeads[id] = undefined;
           visited[id] = undefined;
-          routeReasons[id] = 'initial';
-          vehicles.freeFlow[id] = vehicles.freeFlow[id]! + freeFlow(id, { lane, positionM });
+          routeReasons[id] = reason;
           planLane(id, lane, positionM);
         },
-        leaveLane: clearLane,
+        leaveLane(id) {
+          intersections.leaveGroup(id);
+          if (vehicles.lane[id]! >= 0) clearLane(id);
+          else if (vehicles.lane[id] !== OFF_LANE) {
+            if (hasGrant(id)) intersections.release(id);
+            vehicles.remove(id);
+            vehicles.lane[id] = OFF_LANE;
+          }
+        },
         joinLane(id, { lane, positionM }) {
           vehicles.insert(id, lane, positionM);
           zipAtMouth(id, lane, positionM);
@@ -384,14 +391,14 @@ function createRun({
           laneChanges.holding[id] = 1;
         },
         transition: accounting.transition,
-        detoured: (id) => routeReasons[id] === 'missed_turn',
+        missedTurn: (id) => routeReasons[id] === 'missed_turn',
+        inGroup: (id) => !!intersections.groupPaths[id],
       })
     : null;
 
   function routeFrom(id: number, lane: number, positionM: number) {
+    if (id >= firstBus) return buses!.route(id, { lane, positionM });
     const request = vehicleRouteRequest(vehicles, params, id, lane, positionM);
-    if (busCosts && id >= firstBus)
-      return provider.route(compiled, busCosts, { ...request, noise: 0 });
     return provider.route(compiled, costs, request);
   }
 
@@ -400,9 +407,10 @@ function createRun({
    * road being left, among them); then a route over fewer of them wins when one exists. Munich's
    * jam ring behind jg:10802 was fed by cars sent round a 2.5 km lap back to where they missed. */
   const avoidCosts: LinkCosts = { roadTravelTimeS: new Float64Array(0), version: 0 };
-  const visited: (Set<number> | undefined)[] = Array(trips.length);
+  const visited: (Set<number> | undefined)[] = Array(vehicles.count);
   function rerouteFrom(id: number, lane: number, left: number) {
     const result = routeFrom(id, lane, 0);
+    if (id >= firstBus) return result;
     const seen = (visited[id] ??= new Set()).add(left);
     const revisits = (roads: number[]) => roads.slice(1).filter((road) => seen.has(road)).length;
     if (!result.ok) return result;
@@ -705,8 +713,9 @@ function createRun({
     }
     if (!laneClear(lane, positionM, lengthM, maxSpacing, gap, mouth)) return false;
     const source = compiled.lanes[lane]!;
-    if (parking.leavingSpace(vehicle) || buses?.inBay(vehicle)) {
-      if (!parking.departureRoom(vehicle)) return false;
+    const isBus = vehicle >= firstBus;
+    if (isBus ? buses!.inBay(vehicle) : parking.leavingSpace(vehicle)) {
+      if (!isBus && !parking.departureRoom(vehicle)) return false;
       for (let id = vehicles.last(lane); id !== -1; id = vehicles.previous[id]!) {
         if (vehicles.position[id]! >= positionM) break;
         const gapM = positionM - lengthM - vehicles.position[id]!;
@@ -787,7 +796,7 @@ function createRun({
   }
 
   const spawnGap = (connector: CConnector, id: number) => {
-    const gap = hasSpawnGap(connector, id);
+    const gap = !buses?.claims(connector) && hasSpawnGap(connector, id);
     originCourtesy.consider(id, connector, gap, time());
     originObserver?.(id, connector, gap);
     return gap;
@@ -811,7 +820,7 @@ function createRun({
     } else {
       vehicles.freeFlow[id] = freeFlow(id, connector);
       vehicles.departed[id] = timeS;
-      if (id < firstBus) rerouter.start(id, timeS);
+      rerouter.start(id, timeS);
     }
     roadEnteredS[id] = timeS;
     roadEnteredM[id] = positionM;
@@ -895,6 +904,7 @@ function createRun({
         // once a second, before a one-way approach commits it to cruising past the target.
         if (
           lane &&
+          id < firstBus &&
           !intersections.groupPaths[id] &&
           (tick + id) % parkingCheckSteps === 0 &&
           intersections.grants[id] === -1 &&
@@ -910,7 +920,7 @@ function createRun({
         const movement =
           vehicles.movement[id] === -1 ? undefined : compiled.movements[vehicles.movement[id]!];
         if (laneChanges.holding[id] && intersections.grants[id] !== -1) intersections.release(id);
-        const busStop = buses ? buses.stopAhead(id, lane, path, movement) : Infinity;
+        const busStop = buses ? buses.stopAhead(id, timeS, lane, path, movement) : Infinity;
         const granted =
           intersections.grants[id] !== -1 ||
           (movement !== undefined && intersections.continuations[movement.idx]);
@@ -947,6 +957,7 @@ function createRun({
         if (
           lane &&
           destination &&
+          id < firstBus &&
           (parking.needsManoeuvre(destination.idx) || !connectors.canArrive(destination, timeS, id))
         ) {
           // Put the virtual bumper beyond the portal so standstill occurs at the portal.
@@ -1208,7 +1219,9 @@ function createRun({
       const id = vehicles.first(segment);
       const planned =
         vehicles.movement[id] === -1 ? undefined : compiled.movements[vehicles.movement[id]!];
+      // TASK-452: a bus keeps to its binding way.
       const blocked =
+        id < firstBus &&
         vehicles.state[id] === DRIVING &&
         !intersections.groupPaths[id] &&
         planned &&
@@ -1310,9 +1323,9 @@ function createRun({
   }
 
   function reachDestination(id: number, connector: CConnector, timeS: number) {
+    if (buses?.atStop(id, connector, timeS)) return;
     vehicles.position[id] = connector.positionM;
     vehicles.speed[id] = 0;
-    if (buses?.atStop(id, timeS)) return;
     if (
       connector.parking !== undefined &&
       (parking.full(connector.idx, id) || !parking.admits(id, connector.idx))
@@ -1574,6 +1587,43 @@ function createRun({
     }
   }
 
+  /** TASK-452: whether the queue a standing car heads, or stands in, is one behind a bus at a stop in
+   * its lane: from each standing vehicle on to the one ahead that leaves no room for a body. */
+  function behindBus(id: number) {
+    for (let hops = vehicles.count; hops > 0; hops--) {
+      if (vehicles.speed[id]! >= 0.1) return false;
+      const field = vehicles.lane[id]!;
+      const movement = compiled.movements[vehicles.movement[id]!];
+      let [ahead, gapM] = debugLeader(id);
+      if (ahead === -1 && field >= 0 && movement) {
+        // The exit of a junction's inner roads.
+        const exit = intersections.exitLane(id, movement);
+        ahead = exit === -1 ? -1 : vehicles.last(exit);
+        gapM = 0;
+      }
+      if (ahead === -1) return false;
+      if (buses!.standing(ahead)) return true;
+      const roomM = profile(id).lengthM + 2 * idm.minGapM;
+      if (gapM > roomM + (vehicles.previous[id] === -1 ? (movement?.lengthM ?? 0) : 0))
+        return false;
+      id = ahead;
+    }
+    return false;
+  }
+
+  /** The same for a car waiting in a lot for a gap at its exit. */
+  function mouthBehindBus(connector: number) {
+    const { lane, positionM } = compiled.connectors[connector]!;
+    const reachM = maxVehicleLength + Math.max(spawnMinGapM, idm.minGapM);
+    for (let id = vehicles.first(lane); id !== -1; id = vehicles.next[id]!)
+      if (
+        Math.abs(vehicles.position[id]! - positionM) <= reachM &&
+        (buses!.standing(id) || behindBus(id))
+      )
+        return true;
+    return false;
+  }
+
   /**
    * TASK-077: jam heads (on a movement, or first on their lane) standing still for `respawnS`
    * leave the road in id order; the trip starts again. A red for the car's own movement neither
@@ -1582,11 +1632,12 @@ function createRun({
    *
    * TASK-442: so do cars standing at one place at their destination, not admitted, or in a lot,
    * for the way ahead or for a gap at the exit (`parking.waiting`). A car in a parking manoeuvre,
-   * or a bus at a stop, is not waiting.
+   * or a bus at a stop, is not waiting. TASK-452: nor does it count behind a bus at a stop.
    */
   function recoverGridlock(timeS: number) {
     const { respawnS, maxRespawns } = params.gridlock;
     respawning.length = 0;
+    const atStops = !!buses?.anyStanding;
     for (let i = 0; i < orderCount; i++) {
       const id = order[i]!;
       if (vehicles.state[id] === QUEUED_DESTINATION && id < firstBus) {
@@ -1606,12 +1657,19 @@ function createRun({
       }
       if (field >= 0 && vehicles.jamS[id] === 0 && intersections.red(vehicles.movement[id]!))
         continue;
+      if (atStops && id < firstBus && behindBus(id)) {
+        vehicles.jamS[id] = 0;
+        continue;
+      }
       vehicles.jamS[id] = vehicles.jamS[id]! + dtS;
-      if (vehicles.jamS[id]! >= respawnS - 1e-9 && !buses?.spare(id)) respawning.push(id);
+      if (vehicles.jamS[id]! >= respawnS - 1e-9 && !buses?.spare(id, timeS)) respawning.push(id);
     }
     for (const [id, motion] of parking.motions) {
       if (vehicles.state[id] !== IN_LOT) continue;
-      vehicles.jamS[id] = parking.waiting(motion) ? vehicles.jamS[id]! + dtS : 0;
+      vehicles.jamS[id] =
+        parking.waiting(motion) && !(atStops && mouthBehindBus(motion.connector))
+          ? vehicles.jamS[id]! + dtS
+          : 0;
       if (vehicles.jamS[id]! >= respawnS - 1e-9) respawning.push(id);
     }
     respawning.sort((a, b) => a - b);
@@ -1801,7 +1859,8 @@ function createRun({
 
   function snapshot(debug?: DebugRequest): VehicleSnapshot {
     const { respawnS, fadeS } = params.gridlock;
-    const count = accounting.trips.driving + accounting.trips.queuedDestination;
+    const count =
+      accounting.trips.driving + accounting.trips.queuedDestination + (buses?.onRoad ?? 0);
     const snapshot: VehicleSnapshot = {
       timeS: time(),
       count,
@@ -1855,7 +1914,8 @@ function createRun({
       snapshot.lane[i] = field;
       snapshot.state[i] = state;
       snapshot.vclass[i] = vehicles.vclass[id]!;
-      snapshot.fade[i] = fadeS > 0 ? Math.min(1, (respawnS - vehicles.jamS[id]!) / fadeS) : 1;
+      snapshot.fade[i] =
+        fadeS > 0 && id < firstBus ? Math.min(1, (respawnS - vehicles.jamS[id]!) / fadeS) : 1;
       i++;
     }
     if (debug && (debug.vehicles || debug.aircraft || debug.gridlock))
@@ -1866,18 +1926,21 @@ function createRun({
   function inspect(vehicleId: number): VehicleDetail | null {
     const id = vehicleId - 1;
     const trip: TripRequest | undefined = trips[id];
+    const bus = buses?.detail(id);
     const state = vehicles.state[id];
-    if (!trip || state === undefined || state === PENDING) return null;
+    if (!(trip || bus) || state === undefined || state === PENDING) return null;
     const route = vehicles.route[id];
     return {
-      ...parking.detail(id, time()),
+      ...(bus
+        ? { bus, parkingFacility: null, walkingDistanceM: 0, parkingSearchTimeS: 0 }
+        : parking.detail(id, time())),
       id: vehicleId,
-      tripId: trip.id,
-      personId: persons.occupant(id),
+      tripId: trip?.id ?? buses!.blockOf(id)!,
+      personId: trip ? persons.occupant(id) : null,
       vehicleClass: vehicleClasses[vehicles.vclass[id]!]!,
       purpose: vehiclePurposes[vehicles.purpose[id]!]!,
-      originPlace: trip.originPlaceId,
-      destinationPlace: trip.destinationPlaceId,
+      originPlace: trip?.originPlaceId ?? '',
+      destinationPlace: trip?.destinationPlaceId ?? '',
       state: detailStates[state]!,
       lane: vehicles.lane[id]!,
       positionM: vehicles.position[id]!,
@@ -1921,12 +1984,15 @@ function createRun({
   }
 
   function patch(next: CompiledCity): PatchResult {
-    if (buses) throw new Error('A city with bus runs cannot be edited live (TASK-424)');
     if (
       next.places.length !== compiled.places.length ||
       compiled.places.some((place) => !next.index.place.has(place.id))
     )
       throw new Error('Place additions and removals require a restart');
+    if (buses) {
+      if (buses.needsRestart(next)) throw new Error('A plan with more bus runs requires a restart');
+      next = withBusPoints(next, params.vehicleClasses.bus.lengthM);
+    }
     const before = compiled;
     headRoutes.clear();
     parking.patch(next);
@@ -1989,16 +2055,20 @@ function createRun({
       next.lanes.map((lane) => lane.allowed.includes(name)),
     );
 
+    buses?.patch(next, (lane) => changes.lanes[lane] ?? -1);
     for (let id = 0; id < vehicles.count; id++) {
+      const bus = id >= firstBus;
       intersections.exitedFrom[id] = changes.movements[oldExits[id]!] ?? -1;
       const oldDestination = before.connectors[vehicles.destination[id]!];
       const mappedDestination = oldDestination ? changes.connectors[oldDestination.idx] : undefined;
       const lostParking =
+        !bus &&
         parking.required(id) &&
         (parkingEdit[id] !== 0 ||
           (oldDestination?.parking !== undefined &&
             (mappedDestination === undefined || mappedDestination === -1)));
-      if (
+      if (bus) vehicles.destination[id] = buses!.destination(id, mappedDestination ?? -1);
+      else if (
         mappedDestination !== undefined &&
         mappedDestination !== -1 &&
         next.connectors[mappedDestination]!.direction !== 'out'
@@ -2065,7 +2135,7 @@ function createRun({
           continue;
         }
       }
-      if (vehicles.destination[id] === -1) {
+      if (vehicles.destination[id] === -1 && !bus) {
         vehicles.remove(id);
         vehicles.speed[id] = 0;
         vehicles.route[id] = null;
@@ -2078,7 +2148,7 @@ function createRun({
         roadEnteredM[id] = newField >= 0 ? position : 0;
         vehicles.stopped[id] = 0;
         vehicles.junctionWaiting[id] = 0;
-        if (vehicles.state[id] === QUEUED_DESTINATION) accounting.transition(id, DRIVING);
+        if (vehicles.state[id] === QUEUED_DESTINATION && !bus) accounting.transition(id, DRIVING);
       }
       const mappedRoute = vehicles.route[id]!;
       const permitted = allowedLanes[vehicles.vclass[id]!]!;
@@ -2094,9 +2164,10 @@ function createRun({
           .some((i) => i === -1 || next.movements[i]!.neverGreen || forbiddenMovement(i)) ||
         mappedRoute.targetLanes.slice(step).some((lanes) => lanes.every((i) => !permitted[i])) ||
         route!.targetLanes.slice(step).some((lanes) => lanes.some((i) => changes.lanes[i] === -1));
-      const destination = next.connectors[vehicles.destination[id]!]!;
+      const destination = next.connectors[vehicles.destination[id]!];
       const destinationChanged =
         !oldDestination ||
+        !destination ||
         mappedDestination !== destination.idx ||
         changes.lanes[oldDestination.lane] !== destination.lane ||
         oldDestination.positionM !== destination.positionM;
@@ -2104,7 +2175,7 @@ function createRun({
         invalid ||
         destinationChanged ||
         route!.roads.slice(step).some((i) => changes.changedRoads.has(i));
-      if (destinationChanged && vehicles.state[id] === QUEUED_DESTINATION)
+      if (destinationChanged && vehicles.state[id] === QUEUED_DESTINATION && !bus)
         accounting.transition(id, DRIVING);
       if (affected) {
         const immediate =
@@ -2116,11 +2187,16 @@ function createRun({
           forbiddenMovement(mappedRoute.movements[step] ?? -1) ||
           mappedRoute.targetLanes[step]?.length === 0 ||
           destinationChanged;
-        rerouter.scheduleEdit(id, time(), invalid || destinationChanged, immediate);
+        if (!bus) rerouter.scheduleEdit(id, time(), invalid || destinationChanged, immediate);
         result.rerouted++;
       }
       arrival[id] = changes.connectors[arrival[id]!] ?? -1;
-      if (newField >= 0) {
+      if (bus) {
+        const lost = vehicles.movement[id] === -1 && arrival[id] === -1;
+        buses!.placed(id, { lane: newField, positionM: position }, affected || lost);
+        if (newField < 0) vehicles.movement[id] = -newField - 1;
+        if (newField < 0 && relocated) fallback[id] = 1;
+      } else if (newField >= 0) {
         if (relocated || destinationChanged || (vehicles.movement[id] === -1 && arrival[id] === -1))
           planLane(id, newField, position);
         if (vehicles.state[id] === QUEUED_DESTINATION && arrival[id] === -1)
@@ -2156,6 +2232,7 @@ function createRun({
       debugSkips,
     );
     giveWay = airsideGiveWay(next);
+    buses?.patched((road) => changes.roads[road] ?? -1, time());
     return result;
   }
 
@@ -2179,6 +2256,7 @@ function createRun({
       if (fleet) metrics.aircraft = fleet.metrics();
       if (operations?.metrics) metrics.flights = operations.metrics();
       if (ground?.network) metrics.groundVehicles = ground.metrics();
+      if (buses) metrics.buses = buses.metrics();
       return metrics;
     },
     inspectWalker: (id: number): WalkerDetail | null => {
@@ -2208,6 +2286,7 @@ function createRun({
     signalTiming: () => signalControl.timing(),
     inspectPerson: (id: string) => persons.inspect(id),
     buses: () => buses?.records() ?? [],
+    busRuns: () => buses?.operations.ledger.records() ?? [],
     stateHash() {
       const hash = stateHash(
         time(),
@@ -2231,6 +2310,7 @@ function createRun({
         giveWay?.update();
         persons.step(timeS);
         walkers?.step(timeS);
+        buses?.enter(timeS);
         connectors.spawn(timeS, spawnGap, releaseTrip);
         originCourtesy.refresh(timeS);
         rerouter.updateEdits(timeS, editChecked);
@@ -2332,8 +2412,21 @@ export function createEngine() {
   }
   return {
     load(input: LoadInput) {
-      const { bus } = { ...DEFAULT_SIM_PARAMS, ...input.params }.vehicleClasses;
-      run = createRun(input.buses?.length ? withBuses(input, bus.lengthM) : input);
+      const busPlan = input.busService ? busBlocks(input.compiled) : null;
+      const { vehicleClasses } = {
+        ...DEFAULT_SIM_PARAMS,
+        ...input.scenario.simParams,
+        ...input.params,
+      };
+      run = createRun(
+        busPlan
+          ? {
+              ...input,
+              busPlan,
+              compiled: withBusPoints(input.compiled, vehicleClasses.bus.lengthM),
+            }
+          : input,
+      );
     },
     patch: (compiled) => loaded().patch(compiled),
     get timeS() {
@@ -2352,8 +2445,10 @@ export function createEngine() {
     signalTiming: () => loaded().signalTiming(),
     stateHash: () => loaded().stateHash(),
     buses: () => loaded().buses(),
+    busRuns: () => loaded().busRuns(),
   } satisfies TrafficEngine & {
     buses(): BusRecord[];
+    busRuns(): RunRecord[];
     flightBoard(): FlightBoard | null;
     setAirportWind(wind: AirportWind): void;
   };
