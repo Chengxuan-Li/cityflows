@@ -448,7 +448,7 @@ assigned. "Owns" is the file surface the task may touch; two active tasks never 
 | [TASK-451](tasks/TASK-451.md) | transit | Bus stops and bays imported (S3-1) | contract | 450 | contract | approved by the owner 2026-11-30 |
 | [TASK-452](tasks/TASK-452.md) | transit | Bus operation on real cities (S3-2) | contract | 450 | contract | approved by the owner 2026-11-30 |
 | [TASK-453](tasks/TASK-453.md) | transit | Bus lines generated and saved (S3-3) | contract | 451 | contract | approved by the owner 2026-11-30 |
-| [TASK-454](tasks/TASK-454.md) | transit | Stateful trains wired behind a switch (S3-4) | contract | 450 | contract | draft, waits for the owner |
+| [TASK-454](tasks/TASK-454.md) | transit | Stateful trains wired behind a switch (S3-4) | contract | 450 | contract | approved by the owner 2026-11-30, phases 1 to 4 first |
 | [TASK-455](tasks/TASK-455.md) | transit | Riders over buses and rail (S3-5) | contract | 452, 454 | contract | approved by the owner 2026-11-30 |
 | [TASK-456](tasks/TASK-456.md) | transit | Editing lines, timetables and depots (S3-6) | contract | 450 | contract | approved by the owner 2026-11-30 |
 | [TASK-457](tasks/TASK-457.md) | transit | Rail branching, splitting and joining (S3-7) | contract | 454, 455 | contract | approved by the owner 2026-11-30 |
@@ -6607,6 +6607,15 @@ each merge (44095d5, 60f2cdc, be205a5, 263ab29, da7179c); the city job took 29.6
   every fixed-wing track is unchanged; Heathrow, Boston and London City are identical. The one left crosses above the
   rule's 300 m. The hover has no time limit. TASK-404: its wake check is on main; its fix is parked (Heathrow days
   2,619 / 1,333 / 72 against 2,623 / 1,330 / 68, and a helicopter over a waiting B748, TASK-405, not in its code).
+
+- 2026-11-30 (owner, about 20:00 EST): go on the 18-hour run (TASK-442 to 445, 450 to 456), all five defaults.
+  - Driver candidates of TASK-433 and 434 as simulation settings, no interface switch: A (stop-sign braking) and B (signal line) default on, C (a
+    waiting head keeps its claim) default off. The ring-exit overlap fix is reopened. H last.
+  - City tests: correctness stays strict (no overlap, nothing lost or waiting for ever, same seed same result); the worst visit may reach 1,800 s
+    and 3 trips a run may end gridlocked, in every city. Delay and respawns are reported. This replaces the earlier limit for Boston alone.
+  - Transit work (450 onward) is merged by the lead when it is off by default or identical and the local checks pass; a changed default waits.
+  - 454 phases 1 to 4 start; Freiburg gets separate tracks before a lower made-up frequency, no thinning. Bus capacity (455): one manufacturer's public
+    data sheet for a 12 m bus, cited. The stuck-car rule of 442 needs no count.
 
 - 2026-11-30 (owner, evening): approved TASK-420, TASK-425 and contracts 450 to 453 and 455 to 458; 454 waits for an answer about
   Freiburg's platform. The run budget is 18 h, not a hard limit, with the 14-hour run's rules.
