@@ -8,10 +8,12 @@ import { useDebug, useVisual } from './lighting-store';
 import { ComparePanel } from './panels/compare';
 import { DemandPanel } from './panels/demand';
 import { MetricsPanel } from './panels/metrics';
+import { TransitPanel } from './panels/transit';
 import { useAppStore } from './store';
 import { PlaceOptions } from './tools/place-options';
 import { RoadOptions } from './tools/road-options';
 import { AirsideToolOptions } from './tools/airside-options';
+import { TransitToolOptions } from './tools/transit-options';
 
 const toolTitles = {
   road: 'Road',
@@ -19,6 +21,7 @@ const toolTitles = {
   ramp: 'Ramp',
   roundabout: 'Roundabout',
   airside: 'Airside',
+  transit: 'Transit',
 };
 
 function ToolOptions() {
@@ -52,6 +55,7 @@ function ToolOptions() {
           onChange={(airsideOptions) => useAppStore.setState({ airsideOptions })}
         />
       )}
+      {tool === 'transit' && <TransitToolOptions />}
       {tool === 'ramp' && (
         <p className="muted tool-help">
           Pick a start road, then an end road · Enter or click to build · Esc cancels
@@ -119,12 +123,20 @@ export function Sidebar() {
   const layersOpen = useAppStore((state) => state.layersOpen);
   const metricsOpen = useAppStore((state) => state.metricsOpen);
   const demandOpen = useAppStore((state) => state.demandOpen);
+  const transitOpen = useAppStore((state) => state.transitOpen);
+  const hasPlan = useAppStore((state) => state.session?.project.city.transit !== undefined);
   const compareOpen = useAppStore((state) => state.compareOpen);
   const developerSwitch = useVisual((state) => state.visual.developerTools);
   const developerUrl = useDebug((state) => state.fromUrl);
   const developer = developerSwitch || developerUrl;
-  const { toggleCompare, toggleLayers, toggleMetrics, toggleDemand, toggleDiagnostics } =
-    useAppStore.getState();
+  const {
+    toggleCompare,
+    toggleLayers,
+    toggleMetrics,
+    toggleDemand,
+    toggleTransit,
+    toggleDiagnostics,
+  } = useAppStore.getState();
   const disabled = !run || busy;
 
   return (
@@ -183,6 +195,17 @@ export function Sidebar() {
       >
         <DemandPanel />
       </DisclosureGroup>
+      {hasPlan && (
+        <DisclosureGroup
+          title="Bus lines"
+          open={transitOpen}
+          onToggle={toggleTransit}
+          controls="bus-lines"
+          disabled={!run}
+        >
+          <TransitPanel />
+        </DisclosureGroup>
+      )}
       <DisclosureGroup
         title="Compare"
         open={compareOpen}

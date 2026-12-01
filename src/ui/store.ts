@@ -21,7 +21,8 @@ import type { Command, ModeChoiceConfig, Person, Scenario } from '../schema';
 import type { DrawRoadOptions } from '../editor/commands/topology';
 import type { PaintKind } from './tools/place-paint';
 import type { AirsideOptions } from './tools/airside';
-import type { NodeId, RoadId } from '../schema';
+import type { TransitOptions } from './tools/transit';
+import type { NodeId, RoadId, TransitStopId } from '../schema';
 import type {
   Metrics,
   ParkedCarsSnapshot,
@@ -129,6 +130,8 @@ interface AppState {
   toggleLayers: () => void;
   toggleMetrics: () => void;
   toggleDemand: () => void;
+  transitOpen: boolean;
+  toggleTransit: () => void;
   sidebarOpen: boolean;
   inspectorOpen: boolean;
   toggleSidebar: () => void;
@@ -145,9 +148,13 @@ interface AppState {
    * there instead (null) or why not. */
   roundaboutOffer: { nodeId: NodeId; reason: string; mini: string | null } | null;
   airsideOptions: AirsideOptions;
+  transitOptions: TransitOptions;
+  /** TASK-456: the stops of the line the Transit tool draws or changes, and what it says. */
+  transitDraft: TransitStopId[];
+  transitHint: string;
   /** The onboarding hint on screen, or null (onboarding.tsx). */
   hintStep: number | null;
-  tool: 'select' | 'road' | 'place' | 'ramp' | 'roundabout' | 'airside';
+  tool: 'select' | 'road' | 'place' | 'ramp' | 'roundabout' | 'airside' | 'transit';
   setTool: (tool: AppState['tool']) => void;
   selectionPoint: Vec2 | null;
   /** TASK-196: the phone inspector sheet's height in px once it has settled, null while it is
@@ -489,6 +496,7 @@ export const useAppStore = create<AppState>((set, get) => {
           selection?.kind === 'flight-board' ||
           selection?.kind === 'platform' ||
           selection?.kind === 'busStop' ||
+          selection?.kind === 'busLine' ||
           (selection?.kind === 'place' &&
             Boolean(
               get().session?.project.city.places[
@@ -631,6 +639,8 @@ export const useAppStore = create<AppState>((set, get) => {
       set(({ layers }) => ({ layers: { ...layers, [layer]: !layers[layer] } })),
     toggleLayers: () => set(({ layersOpen }) => ({ layersOpen: !layersOpen })),
     toggleMetrics: () => set(({ metricsOpen }) => ({ metricsOpen: !metricsOpen })),
+    transitOpen: false,
+    toggleTransit: () => set(({ transitOpen }) => ({ transitOpen: !transitOpen })),
     toggleDemand: () => set(({ demandOpen }) => ({ demandOpen: !demandOpen })),
     // Under 900 px the sidebar floats over the map, so it starts closed there.
     sidebarOpen: !window.matchMedia('(max-width: 900px)').matches,
@@ -645,6 +655,9 @@ export const useAppStore = create<AppState>((set, get) => {
     roundaboutHint: '',
     roundaboutOffer: null,
     airsideOptions: { mode: 'stand', standKind: 'remote' },
+    transitOptions: { mode: 'line', thereAndBack: true, change: null, depotFor: null },
+    transitDraft: [],
+    transitHint: '',
     hintStep: null,
     tool: 'select',
     setTool: (tool) => {

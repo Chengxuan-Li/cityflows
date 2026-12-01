@@ -81,6 +81,12 @@ function deletion(s: State): Edit | null {
     return { kind: 'deleteTaxiway', edgeId: airside!.edges[selection.edge]!.id };
   if (selection.kind === 'hold')
     return { kind: 'deleteHold', holdId: airside!.holds[selection.hold]!.id };
+  // TASK-456: a bus stop or a line.
+  const transit = compiled.transit;
+  if (selection.kind === 'busStop')
+    return { kind: 'deleteStop', stopId: transit!.stops[selection.stop]!.id };
+  if (selection.kind === 'busLine')
+    return { kind: 'deleteLine', lineId: transit!.lines[selection.line]!.id };
   let place: number | undefined;
   if (selection.kind === 'place') place = selection.place;
   if (selection.kind === 'connector') {
@@ -94,7 +100,7 @@ function deletion(s: State): Edit | null {
 }
 
 const tool = (
-  id: 'select' | 'road' | 'place' | 'ramp' | 'roundabout' | 'airside',
+  id: 'select' | 'road' | 'place' | 'ramp' | 'roundabout' | 'airside' | 'transit',
   name: string,
 ): AppCommand => ({
   id,
@@ -104,11 +110,17 @@ const tool = (
   run: () => store().setTool(id),
 });
 
-type Section = 'layers' | 'chart' | 'demand' | 'compare' | 'validation';
+type Section = 'layers' | 'chart' | 'demand' | 'busLines' | 'compare' | 'validation';
 const sections = {
   layers: ['Layers', 'layersOpen', 'toggleLayers', (s: State) => s.run !== null],
   chart: ['Chart', 'metricsOpen', 'toggleMetrics', running],
   demand: ['Demand', 'demandOpen', 'toggleDemand', running],
+  busLines: [
+    'Bus lines',
+    'transitOpen',
+    'toggleTransit',
+    (s: State) => running(s) && s.session?.project.city.transit !== undefined,
+  ],
   compare: ['Compare', 'compareOpen', 'toggleCompare', (s: State) => s.run !== null],
   validation: [
     'Validation',
@@ -237,6 +249,7 @@ export const commands: AppCommand[] = [
   tool('ramp', 'Ramp'),
   tool('roundabout', 'Roundabout'),
   tool('airside', 'Airside'),
+  tool('transit', 'Transit'),
   toggle('sidebar', 'sidebar'),
   toggle('inspector', 'inspector'),
   {
