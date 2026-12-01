@@ -366,7 +366,7 @@ const boarded = (r: StoredRun) => r.transit?.riders?.bus.boarded ?? 0;
 const boardedMax = niceMax(cities.flatMap((c) => of(c, 'buses').map(boarded)));
 await picture(
   `${values.name}-buses`,
-  1180,
+  1260,
   names,
   panel('Bus runs', '% of those due by the end, all seeds', 100, 170, 200, (city, x, y) => {
     const list = busRuns(city);
@@ -402,15 +402,18 @@ await picture(
           disc(x(meanS), yy),
       ),
   ),
-  panel('Boarded a bus', 'persons; a mark a seed', boardedMax, 860, 200, (city, x, y) =>
-    busRuns(city).length
-      ? perSeed(of(city, 'buses'), y, (r, yy) => {
-          const gaveUp = r.transit?.riders?.gaveUp;
-          const label = gaveUp ? text(x(boardedMax) + 12, yy + 4, `${gaveUp} gave up`, muted) : '';
-          return disc(x(boarded(r)), yy) + label;
-        })
-      : '',
-  ),
+  panel('Boarded a bus', 'persons; a mark a seed', boardedMax, 860, 200, (city, x, y) => {
+    if (!busRuns(city).length) return '';
+    const gaveUp = sum(of(city, 'buses').map((r) => r.transit?.riders?.gaveUp ?? 0));
+    const denied = sum(of(city, 'buses').map((r) => r.transit?.riders?.denied ?? 0));
+    const label = [gaveUp ? `${gaveUp} gave up` : '', denied ? `${denied} denied` : '']
+      .filter(Boolean)
+      .join(', ');
+    return (
+      perSeed(of(city, 'buses'), y, (r, yy) => disc(x(boarded(r)), yy)) +
+      (label ? text(x(boardedMax) + 12, y + 4, label, muted) : '')
+    );
+  }),
 );
 await browser.close();
 console.info(gates);
