@@ -43,6 +43,9 @@ export interface TransitStopSpec {
   bay: { kind: 'lane' } | { kind: 'layby'; lengthM: number; capacity?: number } | { kind: 'bulge' };
   /** Vehicles that may dwell in the lane, one behind the other; absent = one. */
   capacity?: number;
+  /** Drivers let a bus out of its bay here (a lay-by or a layover bay), where the country's rule
+   * says so; absent = yes. */
+  letOut?: boolean;
   places?: PlaceId[]; // the places it serves by walking; absent = by distance
   shelter?: boolean;
   osmIds?: number[];

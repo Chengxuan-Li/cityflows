@@ -9,7 +9,13 @@ import {
   type VehicleType,
 } from '../schema';
 import { blockDefaults } from './blocks';
-import { busLineCityInput, generateBusLines, planStops, type BusLinePlan } from './lines';
+import {
+  busLineCityInput,
+  generateBusLines,
+  planStops,
+  type BusLinePlan,
+  type MappedRoute,
+} from './lines';
 
 // TASK-453: bus lines for a city's plan. Only what is generated is replaced: an element's
 // provenance decides, not the plan's `source`.
@@ -52,6 +58,11 @@ export interface GenerateOptions {
   /** The city compiled, if the caller has it. */
   compiled?: CompiledCity;
   demand?: Pick<Scenario['demand'], 'workStart' | 'workDuration'>;
+  /** `busLineCityInput`; absent: not counted. */
+  passengersPerMovement?: number;
+  /** Bus routes of the file the city comes from (`readBusRoutes`). Their lines are the map's, so a
+   * later generation keeps them, and `setTransit` does not take them: for builders of cities. */
+  routes?: MappedRoute[];
 }
 
 export interface GeneratedLines extends Omit<BusLinePlan, 'lines'> {
@@ -92,8 +103,9 @@ export function generate(city: City, seed: number, options: GenerateOptions = {}
     compiled,
     stops,
     places,
-    ...busLineCityInput(city, options.demand ?? defaultDemand),
+    ...busLineCityInput(city, options.demand ?? defaultDemand, options.passengersPerMovement),
     seed,
+    routes: options.routes,
     kept: kept
       .filter(({ mode }) => mode === 'bus')
       .map((line) => ({
@@ -116,7 +128,7 @@ export function generate(city: City, seed: number, options: GenerateOptions = {}
     transit.set.vehicleTypes = { [vehicleType]: { id: vehicleType, ...bus } };
   }
   const before = new Map([...old.values()].map((line) => [content(line), line.id]));
-  for (const { name, color, patterns } of lines) {
+  for (const { name, color, patterns, route } of lines) {
     const given = {
       name,
       mode: 'bus' as const,
@@ -140,7 +152,7 @@ export function generate(city: City, seed: number, options: GenerateOptions = {}
       id,
       ...given,
       patterns: given.patterns.map((pattern) => ({ id: allocateId(counter, 'pt'), ...pattern })),
-      provenance: { source: 'generated' },
+      provenance: route ? { source: 'osm', osmIds: route.osmIds } : { source: 'generated' },
     };
   }
   if (old.size) transit.remove.lines = [...old.keys()];

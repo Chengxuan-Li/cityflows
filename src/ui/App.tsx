@@ -6,6 +6,7 @@ import {
   type CSSProperties,
 } from 'react';
 import { BusStopInspector } from './inspector/bus-stop';
+import { LineInspector } from './inspector/line';
 import { NodeInspector } from './inspector/node';
 import { RoundaboutInspector } from './inspector/roundabout';
 import { importedRings } from '../editor/commands/roundabout';
@@ -78,6 +79,10 @@ function Inspector() {
       return <RailInspector kind="platform" index={selection.platform} />;
     case 'busStop':
       return <BusStopInspector index={selection.stop} />;
+    case 'busLine':
+      return (
+        <LineInspector key={compiled.transit?.lines[selection.line]?.id} index={selection.line} />
+      );
     case 'parked':
       return <ParkedSpaceInspector space={selection.space} />;
     case 'parking':

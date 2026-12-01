@@ -7,11 +7,13 @@ import {
   type City,
   type Depot,
   type Line,
+  type MarkingThemeId,
   type OperationsPlan,
   type Pattern,
   type Service,
   type TransitStopSpec,
 } from '../schema';
+import { geographicMarkingTheme } from '../schema/marking-theme';
 import { isLaneDrop } from './lane-drop';
 import type {
   CLeg,
@@ -30,6 +32,11 @@ import { zoneReach } from './zones';
 const busClass = vehicleClasses.indexOf('bus');
 /** Length of a lay-by for one bus, where the plan names no capacity. */
 const LAYBY_PLACE_M = 15;
+/** Whether drivers let a bus out of its bay (TASK-452 phase 5), by the country the city lies in,
+ * whatever markings it is drawn with. Germany: StVO 20(5), a duty, and Switzerland's is like it; the
+ * region holds both. United Kingdom: a courtesy the Highway Code asks for. United States: no general
+ * rule; some states have one, not those of the bundled cities. */
+const lettingOut: Record<MarkingThemeId, boolean> = { de: true, uk: true, us: false };
 
 const sorted = <T extends { id: string }>(record: Record<string, T>): T[] =>
   Object.keys(record)
@@ -158,6 +165,7 @@ function compileStop(
       bay.kind === 'layby'
         ? (bay.capacity ?? Math.max(1, Math.floor(bay.lengthM / LAYBY_PLACE_M)))
         : 0,
+    letOut: lettingOut[geographicMarkingTheme(city.geo)] && spec.letOut !== false,
     places: (spec.places ?? []).flatMap((id) => compiled.index.place.get(id) ?? []),
   };
   if (at.kind === 'unused') return { stop };

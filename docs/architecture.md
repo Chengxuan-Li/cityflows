@@ -642,6 +642,7 @@ interface TransitStopSpec { id; name;
     | { kind: 'unused'; pos: Vec2; reason: UnusedStopReason };   // kept to be shown, never served
   bay: { kind: 'lane' } | { kind: 'layby'; lengthM; capacity? } | { kind: 'bulge' };
   capacity?: number;       // vehicles dwelling in the lane; absent = 1
+  letOut?: boolean;        // TASK-452: drivers let a bus out of its bay, where the country's rule says so; absent = yes
   places?: PlaceId[]; shelter?; osmIds?; provenance? }
 interface Line { id; name; mode: 'bus' | 'tram' | 'sbahn' | 'mainline'; color?;
   patterns: Pattern[]; vehicleType; depot?; provenance? }
@@ -1625,8 +1626,10 @@ city reads the section, so a commit whose patch edits the airport alone recompil
 
 `network/transit.ts` compiles a plan that is not empty into `CompiledCity.transit`: plain data in
 dense indices, every list in id order. A stop on a road has its lane, position, heading and the
-point of its lane's kerb edge (left of travel in left-hand traffic), and its places in the lane and
-the bay. A line has the reasons it is off (`off`, empty when on; `linesOff` counts them); only lines
+point of its lane's kerb edge (left of travel in left-hand traffic), its places in the lane and
+the bay, and whether drivers let a bus out of the bay (`letOut`: the country's rule, a table by
+`geographicMarkingTheme(city.geo)`, not by the markings drawn: `de` yes, `uk` yes, `us` no; and the
+stop's flag). A line has the reasons it is off (`off`, empty when on; `linesOff` counts them); only lines
 that are on have compiled patterns. A bus pattern has a leg between any two stops (roads, length,
 free-flow seconds), along its binding roads or, without them, by the fastest way over movements a
 bus may use, without U-turns, restricted roads as in routing (section 7). A loop has one leg and a
@@ -2826,7 +2829,9 @@ Step sequence, in this order every step:
    controllers on the previous step's vehicles and waiting walkers).
 2. Spawn: for each `out` or `both` connector in index order, release queued trips whose
    departure time has passed while the lane has a free gap of `spawnMinGapM` at the connector
-   and the connector's per-minute budget allows. A released trip gets a route request from the
+   and the connector's per-minute budget allows. TASK-460: the gap counts a vehicle whose front has
+   left the lane, wherever it is, and one changing lanes, which holds the lane it leaves for
+   `laneChangeDurationS`. A released trip gets a route request from the
    connector lane; `no_route` fails the trip without spawning. A trip that needs parking fails
    as `no_parking` only when a car from its departure lanes could reach one of its facilities
    (movements and lane changes on legal car lanes, `src/network/car-service.ts`); reaching none
@@ -2835,10 +2840,15 @@ Step sequence, in this order every step:
    with a gateway end fail with `unsupported_mode` (T15).
 3. Proposals, for every driving vehicle in (lane idx, position descending) order, from the
    state at the start of the step:
-   - Leader: the next vehicle ahead on the same lane, else on the movement the vehicle will
-     take, else on the lane after it. TASK-444: the first car on a lane or movement also follows the
+   - Leader: the next vehicle ahead on the same lane or movement, else the one whose rear is the
+     nearest on the way ahead: at the lane's end any vehicle that has left it, until its rear is past
+     the end and its front off the movement it took (TASK-460: wherever that front is, along the
+     movements it came by), and then the lane its own movement ends in. TASK-460: the way goes on, along
+     the planned route, past lanes after the next junction until the longest body and `minGapM` are
+     covered from the start of the first; a vehicle that arrives on its lane looks to that lane's end.
+     `leaderOf`, `engine.ts`. TASK-444: the first car on a lane or movement also follows the
      car farther along (by the rears) that took another movement from the same lane, while that
-     car's tail is short of its movement's end and only from the point on its own path where their
+     car's tail is short of its movement's end, wherever its front is, and only from the point on its own path where their
      bodies (0.1 m wider a side, each with its rear on its own path) would meet; `tailInMouth`,
      `intersection.ts`. A red or ungranted movement is a standing obstacle at
      the lane end (TASK-072: at the lane's `stopM`, see below). With `driver.signalLineBraking`
@@ -3427,7 +3437,18 @@ differs in any hash, snapshot or metric. The switch is not saved.
 - **Stops.** The front stands at the stop, or farther on where the body would else reach over the
   lane's start or a rail crossing. A lane stop holds `capacity` buses one behind the other, a lay-by
   its own number; a bus that finds the lay-by full dwells in the lane. A lay-by needs the kerb lane
-  (right, or left in left-hand traffic). Out of it a bus waits for a spawn gap; cars do not yield.
+  (right, or left in left-hand traffic). Out of it a bus waits for a spawn gap.
+- **Let out of a bay** (phase 5, `sim/bus-yield.ts`; a lay-by or a layover bay, where the stop's
+  compiled `letOut` says so). A bus refused a gap for `cooperativeYieldS` asks, each step, the drivers
+  behind it on its lane; of those the first that can stop behind its rear (`minGapM`) at no more than
+  `bMps2`, holds no grant and would stand clear of the junction behind and of a rail crossing lets it
+  out: the bus's rear is its virtual leader, as in TASK-076. Where none does, so do the cars on each way
+  into the lane, from where they see it: the lane before the junction (its group) and, over
+  continuations, as far back as a car at the limit needs to stop. One that has room behind the bus stops
+  there; without room the first that is not granted and can stop at the line before the junction does
+  and asks for no grant (not at signals, where the green decides; over a continuation it stops behind
+  the bus). Let out, a bus needs only `minGapM` to standing cars, not the spawn gap; the insertion bound
+  stays. A driver who has stood for it for `missedTurnAfterS` with room to drive on goes on.
 - **Timetable.** Dwell is the least dwell of the call, or as long as persons are in the doors
   (TASK-455, above). A bus waits for its departure at timing points
   and at the first stop of a run; before a first stop's doors must open it waits beside the lane (a
@@ -4233,8 +4254,8 @@ length from 1.5 m ahead of the sign, with 4 m of taper at each end. 2D shows sig
 px wide or 1 m, and shelters and bays from 2 px/m; 3D instances posts, plates across the traffic and
 shelters, with the bays in one vertex-coloured mesh. A click on a sign (8 px in 2D, 10 px in 3D), a
 shelter or a bay selects the stop, and the inspector shows its name, direction, street, bay, room,
-shelter and lines. Unused stops are drawn, and picked, only in the Places and access debug view;
-the inspector gives the reason. A city without a plan draws as before.
+shelter and lines. Unused stops are drawn, and picked, only in the Places and access debug view
+and the Transit tool (TASK-456); the inspector gives the reason. A city without a plan draws as before.
 
 TASK-453 draws the ways of the bus lines that are on in 2D (`render/bus-lines.ts`, the default-off Bus
 lines layer, turned on by a generation): each direction from its first to its last stop along the
@@ -4792,6 +4813,21 @@ the runway it protects. Delete removes the selected stand, taxiway or hold. The 
 Runways section adds a "Runway table": the tailwind limit, each configuration's arrival and
 departure ends, the time-of-day periods preferring a configuration or closing the runways, and a
 reset to the default table.
+
+TASK-456: the Transit tool (key 7) edits the operations plan; `ui/tools/transit-plan.ts` is its pure
+part. Its Line mode draws a bus line by clicking stops, with the way between them as the compile
+routes it (red where there is none, and then the line is refused); Enter or a double click adds it,
+there and back over the facing stops if asked, with the plan's first bus type or an assumed one. The
+sidebar lists the same stops, so a line is drawn by keyboard too. Its Stop mode adds a stop at the
+kerb lane under the pointer, clear of the road's ends and crossings (refused with the reason
+otherwise), moves one that is dragged and crosses out unused ones; its Depot mode takes a place
+first, then a road. The line inspector sets the name, colour, vehicle type (and its figures), depot
+and stops, shows the line's ways on the map, the buses it needs and the compile's warnings, and edits
+the windows on a day chart of 00:00 to 30:00 whose edges drag or move by arrow key in quarters of an
+hour; trips are shown only. A changed direction keeps its binding way between the stops that stay. The stop
+inspector sets name, bay, room and shelter. The Bus lines section (TASK-453) lists the
+lines, which open their inspector, and the unused stops with their reason. A generated line says that it is one until it is
+edited. The application does not turn the bus service on.
 
 ## 12. Project format and migrations
 
@@ -5439,6 +5475,14 @@ mornings. Real-city imports are cached on disk (`bench/city-cache.ts`). A test f
 | city (`test:city`) | the Munich cases of T20, T23 to T25, T27, T28, T32, T33, T35 to T40 and the routing throughput sample; the Munich import (topology, demand, every connector pair routed and audited); the import cache |
 | traffic (`test:traffic`) | the Munich morning at 0.15, run once for the traffic gate, T21, T29, T36.4 and T38.5; the Munich morning at full demand |
 | e2e (`test:e2e`) | Playwright: T16, T17, T19, the demos, the gate and QA scenarios; about ten tagged `@smoke` (`test:e2e:smoke`) |
+
+Day runs (`npm run day-run`, TASK-441, TASK-458) run the bundled cities over hours or a day, one
+process and one file a run, into one table. `--transit on` drives the bus lines of the city's plan,
+`--trains stateful` with it the trains on states of their own; both are off by default, and the table
+is then the cars' alone. With `--transit off,on` the report adds the cars' difference on against off and
+the buses, trains and riders (`bench/day-transit.ts`), each with a cell that says whether its sums
+close: runs due = done + cancelled + open, calls = served + skipped + lost + to come, trains entered =
+left + in the map, boarded = alighted + aboard.
 
 Synthetic fixtures (all generated by code with a seed, in `src/fixtures`):
 

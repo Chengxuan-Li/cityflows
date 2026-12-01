@@ -13,6 +13,7 @@ import { vehicleClasses, type Scenario, type SimParams } from '../schema';
 import { busTimes, type Operations } from '../transit/blocks';
 import { busDefaults, createBusOperations, type BusMover } from '../transit/bus-operations';
 import type { MoverPoint } from '../transit/mover';
+import type { BusAsking } from './bus-yield';
 import type { BusDetail, BusMetrics } from './types';
 import {
   COMPLETED,
@@ -143,6 +144,7 @@ interface StopAt extends MoverPoint {
   connector: number;
   capacity: number;
   bayCapacity: number;
+  letOut: boolean;
 }
 
 interface Bus {
@@ -166,6 +168,8 @@ interface Bus {
   at: (MoverPoint & { stop: number }) | null;
   place: number;
   doorsS: number;
+  /** Since when it has asked for a gap out of its bay; NaN when it does not. */
+  asksSinceS: number;
   outS: number;
   sideM: number;
   speedFactor: number;
@@ -211,6 +215,7 @@ export function createBuses(
     at: null,
     place: -1,
     doorsS: 0,
+    asksSinceS: NaN,
     outS: -Infinity,
     sideM: 0,
     speedFactor: Math.max(0.1, random.derive(block.id).normal(1, params.idm.desiredSpeedSd)),
@@ -229,6 +234,8 @@ export function createBuses(
   }
   const busOf = (id: number): Bus | undefined => (id < firstId ? undefined : buses[id - firstId]);
   let stops: (StopAt | null)[] = [];
+  /** The buses refused a gap out of their bay in this step. */
+  const refused = new Set<Bus>();
   let freeFlow = freeFlowLinkCosts(compiled);
   function readCity() {
     const { transit } = compiled;
@@ -238,8 +245,8 @@ export function createBuses(
       const stop = transit?.stops[transit.index.stop.get(id) ?? -1];
       if (!connector || !stop) return null;
       const { idx, lane, positionM } = connector;
-      const { capacity, bayCapacity } = stop;
-      return { connector: idx, lane, positionM, capacity, bayCapacity };
+      const { capacity, bayCapacity, letOut } = stop;
+      return { connector: idx, lane, positionM, capacity, bayCapacity, letOut };
     });
   }
   readCity();
@@ -559,7 +566,11 @@ export function createBuses(
     canEnter(block, place) {
       const bus = buses[block]!;
       if (place.kind !== 'road') return place.kind === 'stop';
-      if (bus.phase === 'bay') return hooks.gap(bus.id, bus.at!);
+      if (bus.phase === 'bay') {
+        if (hooks.gap(bus.id, bus.at!)) return true;
+        refused.add(bus);
+        return false;
+      }
       return bus.phase === 'dwell' || bus.phase === 'road';
     },
     command(block, command, timeS) {
@@ -691,8 +702,19 @@ export function createBuses(
           }
         }
       }
+      refused.clear();
       operations.step(timeS);
+      for (const bus of buses)
+        if (!refused.has(bus)) bus.asksSinceS = NaN;
+        else if (Number.isNaN(bus.asksSinceS)) bus.asksSinceS = timeS;
     },
+    /** The buses that ask for a gap out of their bay, where drivers let them out. */
+    asking: (): BusAsking[] =>
+      buses.flatMap(({ id, at, phase, asksSinceS }) =>
+        phase === 'bay' && !Number.isNaN(asksSinceS) && stops[at!.stop]?.letOut
+          ? [{ id, lane: at!.lane, positionM: at!.positionM, sinceS: asksSinceS }]
+          : [],
+      ),
     /** The standing obstacle, ahead along its lane or movement, that brings a bus to its stop. It
      * counts from the segment before the stop's road. On that road but not in the stop's lane,
      * the bus goes no farther than the stop until it has changed over, and asks for no junction. */

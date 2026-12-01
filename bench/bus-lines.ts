@@ -21,7 +21,7 @@ import { openBundled, realPlaceBuilds } from './bundled-cities';
 // TASK-421, TASK-453: the bus line generator on the stops of the ten bundled cities as committed: a
 // table, and a map per city. The archives hold the lines of seed 1. Usage:
 // node --experimental-strip-types --import ./bench/register.ts bench/bus-lines.ts
-//   [--out <dir>] [--seed <n>] [--svg] [city ...]
+//   [--out <dir>] [--seed <n>] [--svg] [--passengers <per aircraft movement>] [city ...]
 // Without --out it prints the table only; --svg keeps the maps' SVG beside their PNG.
 
 const { values, positionals } = parseArgs({
@@ -30,6 +30,7 @@ const { values, positionals } = parseArgs({
     out: { type: 'string' },
     seed: { type: 'string', default: '1' },
     svg: { type: 'boolean', default: false },
+    passengers: { type: 'string', default: '0' },
   },
 });
 const ids = positionals.length ? positionals : Object.keys(realPlaceBuilds);
@@ -139,7 +140,7 @@ async function run(id: string): Promise<CityResult> {
     compiled,
     stops: reading.stops,
     places: reading.places,
-    ...busLineCityInput(city, scenarios[0]!.demand),
+    ...busLineCityInput(city, scenarios[0]!.demand, Number(values.passengers)),
     seed: Number(values.seed),
   };
   const plan = generateBusLines(input);
