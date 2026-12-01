@@ -30,6 +30,11 @@ const allTools: { value: Tool; label: string; tooltip: string }[] = [
     label: 'Airside',
     tooltip: 'Add stands, taxiways and holding positions · Escape cancels',
   },
+  {
+    value: 'transit',
+    label: 'Transit',
+    tooltip: 'Draw bus lines, add stops and depots · Enter finishes · Escape cancels',
+  },
 ];
 
 export function Toolbox() {
@@ -39,7 +44,7 @@ export function Toolbox() {
   // TASK-305: the Airside tool where the city has an airport.
   const airport = useAppStore((state) => state.session?.project.city.airport !== undefined);
   const tools = airport ? allTools : allTools.filter(({ value }) => value !== 'airside');
-  // Below 660 px the segmented control gives way to this pop-up menu (app.css).
+  // Below 740 px the segmented control gives way to this pop-up menu (app.css).
   const popup = (
     <select
       className="tool-popup"

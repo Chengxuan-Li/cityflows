@@ -75,6 +75,11 @@ export function selectionAfterEdit(
       const stop = id === undefined ? undefined : after.transit?.index.stop.get(id);
       return stop === undefined ? null : { kind: 'busStop', stop };
     }
+    case 'busLine': {
+      const id = before.transit?.lines[selection.line]?.id;
+      const line = id === undefined ? undefined : after.transit?.index.line.get(id);
+      return line === undefined ? null : { kind: 'busLine', line };
+    }
     default:
       return selection;
   }
