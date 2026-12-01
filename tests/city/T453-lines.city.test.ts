@@ -4,17 +4,16 @@ import { extractFile, openBundled, realPlaceBuilds } from '../../bench/bundled-c
 import { applyPatch } from '../../src/editor/patch';
 import { nearestOnPolyline } from '../../src/geo/polyline';
 import { lonLatToLocal } from '../../src/geo/projection';
-import { importBusStops } from '../../src/importers/osm/bus-stops';
 import { parseOsm, type OsmData } from '../../src/importers/osm/parse';
 import { compile, type CompiledCity } from '../../src/network';
 import { createWays } from '../../src/network/transit';
 import { createRouteProvider, freeFlowLinkCosts } from '../../src/routing';
-import type { City } from '../../src/schema';
+import type { City, Scenario } from '../../src/schema';
 import { generate, type GeneratedLines } from '../../src/transit/generate';
 import { limit } from '../timeouts';
 
-// TASK-453: the bus lines of seed 1 over the stops the importer reads (TASK-451), in the ten cities
-// as they are bundled. The archives hold no stops before phase 2.
+// TASK-453: the bus lines of seed 1 over the stops the importer reads (TASK-451), as the archives of
+// the ten cities hold them.
 
 /** Lines, and the hubs no line calls at. TASK-421's generator had 30 lines (Heathrow 6) and has 31
  * on these archives (Heathrow 7). 29 are left, since TASK-451 refuses a stop where the bus would
@@ -62,15 +61,26 @@ describe.for(Object.keys(expected))('%s', (id) => {
   let compiled: CompiledCity;
   let warnings: string[];
   let made: GeneratedLines;
+  let demand: Scenario['demand'];
+  let again: City;
   beforeAll(async () => {
-    const bare = (await openBundled(id)).city;
+    const project = await openBundled(id);
+    ({ city } = project);
+    demand = project.scenarios[0]!.demand;
     const parsed = parseOsm(readFileSync(extractFile(id), 'utf8'));
     if (typeof parsed === 'string') throw new Error(parsed);
     data = parsed;
-    importBusStops(bare, data, compiledOf(bare).compiled);
-    made = generate(bare, 1);
+    const bare: City = {
+      ...city,
+      transit: { ...city.transit!, lines: {}, vehicleTypes: {} },
+      nextId: Math.min(
+        city.nextId,
+        ...Object.keys(city.transit!.vehicleTypes).map((type) => Number(type.slice(3))),
+      ),
+    };
+    made = generate(bare, 1, { demand });
     const { transit, nextId } = made;
-    city = applyPatch(bare, { set: {}, remove: {}, transit, nextId });
+    again = applyPatch(bare, { set: {}, remove: {}, transit, nextId });
     const result = compiledOf(city);
     ({ compiled } = result);
     counts[id] = compiled.transit!.lines.length;
@@ -85,6 +95,17 @@ describe.for(Object.keys(expected))('%s', (id) => {
     expect(made.reason).toBe(lines ? null : 'no_line_possible');
     const alone = made.hubs.filter((hub) => !hub.lines.length);
     expect(Object.fromEntries(alone.map(({ name, reason }) => [name, reason]))).toEqual(without);
+  });
+
+  test('the archive holds what its seed gives, and a second generation changes nothing', () => {
+    expect(JSON.stringify(again.transit)).toBe(JSON.stringify(city.transit));
+    expect(again.nextId).toBe(city.nextId);
+    expect(generate(city, 1, { compiled, demand })).toMatchObject({
+      transit: { set: {}, remove: {} },
+      nextId: city.nextId,
+    });
+    for (const { provenance } of Object.values(city.transit!.vehicleTypes))
+      expect(provenance?.inferred).toEqual(expect.arrayContaining(['seats', 'places']));
   });
 
   test('every leg is a legal bus route without a U-turn', () => {
