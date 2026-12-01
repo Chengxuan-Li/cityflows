@@ -5,6 +5,19 @@ import { defaultScenario } from '../../src/fixtures/scenarios';
 import { createEngine } from '../../src/sim/engine';
 import type { TrainDisruption } from '../../src/sim/trains/engine';
 import { railStation } from '../demand/rail-station';
+import {
+  busStreet,
+  commuters,
+  edited,
+  kinds,
+  legs,
+  load,
+  ridden,
+  stopIds,
+  trip,
+  until,
+  type Engine,
+} from './bus-riders';
 import { setup } from './fixtures';
 
 // TASK-455: riders on the real times of their vehicles.
@@ -80,4 +93,130 @@ test('T455 a background rider gives up on a train that does not come', () => {
   const { gaveUp, waits } = engine.metrics().transit!;
   expect(gaveUp).toBeGreaterThan(0);
   expect(waits.maxS).toBeLessThanOrEqual(1800);
+});
+
+const calls = (engine: Engine, run: string) =>
+  engine.busRuns().find((record) => record.run === run)!.calls;
+
+test('T455 a late bus boards its riders when it comes', () => {
+  const city = busStreet();
+  city.transit.disruptions = [
+    { kind: 'speedLimit', line: 'ln:100', factor: 0.2, fromS: 0, toS: 7200 },
+  ];
+  const { engine } = load(city, commuters(city, [120, 130]));
+  until(engine, 430);
+  const call = () => calls(engine, 'pt:100@400')[1]!;
+  expect(call().plannedDepartS).toBeLessThan(430);
+  expect(engine.metrics().transit).toMatchObject({ waiting: 2, aboard: 0 });
+  until(engine, 520);
+  expect(call().arrivedS! - call().plannedArriveS).toBeGreaterThan(40);
+  for (const person of [0, 1]) {
+    const [, wait, ride] = legs(engine, person);
+    expect(wait!.arrivedS!).toBeGreaterThan(call().arrivedS!);
+    expect(wait!.arrivedS!).toBeLessThan(call().departedS! + 0.2);
+    expect(ride).toMatchObject({ vehicle: 'pt:100@400', stop: stopIds.homes });
+  }
+  until(engine, 2400);
+  for (const person of [0, 1]) {
+    expect(trip(engine, person).state).toBe('completed');
+    expect(legs(engine, person)[2]!.arrivedS!).toBeGreaterThan(
+      calls(engine, 'pt:100@400')[3]!.arrivedS!,
+    );
+  }
+  // The ledger knows them.
+  expect(calls(engine, 'pt:100@400').map(({ boarded, alighted }) => [boarded, alighted])).toEqual([
+    [0, 0],
+    [2, 0],
+    [0, 0],
+    [0, 2],
+    [0, 0],
+  ]);
+});
+
+test('T455 a full bus leaves riders for the next', () => {
+  const city = busStreet({ departS: [400, 1000], places: 2 });
+  const { engine } = load(city, commuters(city, [120, 130, 140]));
+  until(engine, 900);
+  expect(engine.metrics().transit).toMatchObject({ deniedBoardings: 1, waiting: 1 });
+  expect(calls(engine, 'pt:100@400')[1]).toMatchObject({ boarded: 2, denied: 1, load: 2 });
+  until(engine, 2000);
+  expect([0, 1, 2].map((person) => ridden(engine, person))).toEqual([
+    ['pt:100@400'],
+    ['pt:100@400'],
+    ['pt:101@1000'],
+  ]);
+  expect([0, 1, 2].map((person) => trip(engine, person).state)).toEqual(
+    Array<string>(3).fill('completed'),
+  );
+});
+
+test("T455 a cancelled run's riders take the next or give up at 30 min", () => {
+  const cancelled = (departS: number[]) => {
+    const city = busStreet({ departS });
+    const { engine } = load(city, commuters(city, [120]));
+    until(engine, 200);
+    expect(kinds(engine, 0)).toEqual(['walk', 'wait']);
+    engine.patch(
+      edited(city, ({ transit }) => {
+        transit.disruptions = [{ kind: 'cancelTrips', line: 'ln:100', fromS: 0, toS: 7200 }];
+      }),
+    );
+    return engine;
+  };
+  const next = cancelled([400, 1000]);
+  until(next, 2000);
+  expect(ridden(next, 0)).toEqual(['pt:101@1000']);
+  expect(trip(next, 0).state).toBe('completed');
+  expect(next.metrics().transit).toMatchObject({ gaveUp: 0, waiting: 0, aboard: 0 });
+
+  const none = cancelled([400]);
+  const since = legs(none, 0)[1]!.startedS!;
+  until(none, since + 1795);
+  expect(kinds(none, 0)).toEqual(['walk', 'wait']);
+  until(none, since + 1810);
+  expect(kinds(none, 0)).toEqual(['walk', 'wait', 'walk']);
+  expect(none.metrics().transit).toMatchObject({ gaveUp: 1, waiting: 0 });
+  until(none, 5000);
+  expect(trip(none, 0).state).toBe('completed');
+});
+
+test('T455 riders of a closed stop go to the next one, and plan around it', () => {
+  const closed = (fromS: number) => ({
+    kind: 'closeStop' as const,
+    stop: stopIds.homes,
+    fromS,
+    toS: 7200,
+  });
+  const city = busStreet();
+  const { engine } = load(city, commuters(city, [120]));
+  until(engine, 200);
+  engine.patch(
+    edited(city, ({ transit }) => {
+      transit.disruptions = [closed(0)];
+    }),
+  );
+  until(engine, 2000);
+  expect(kinds(engine, 0)).toEqual(['walk', 'wait', 'walk', 'wait', 'ride', 'walk']);
+  expect(legs(engine, 0)[4]).toMatchObject({ stop: 'sp:100', vehicle: 'pt:100@400' });
+  expect(trip(engine, 0).state).toBe('completed');
+
+  city.transit.disruptions = [closed(0)];
+  const known = load(city, commuters(city, [120])).engine;
+  until(known, 2000);
+  expect(kinds(known, 0)).toEqual(['walk', 'wait', 'ride', 'walk']);
+  expect(legs(known, 0)[1]!.stop).toBe('sp:100');
+  // Where they would get off is closed as they ride: off at the next call, and on by foot.
+  const open = busStreet();
+  const riding = load(open, commuters(open, [120])).engine;
+  until(riding, 500);
+  expect(kinds(riding, 0)).toEqual(['walk', 'wait', 'ride']);
+  riding.patch(
+    edited(open, ({ transit }) => {
+      transit.disruptions = [{ ...closed(0), stop: stopIds.offices }];
+    }),
+  );
+  until(riding, 2000);
+  expect(legs(riding, 0)[2]).toMatchObject({ toStop: 'sp:104' });
+  expect(trip(riding, 0).state).toBe('completed');
+  expect(riding.metrics().transit!.setDown).toBe(1);
 });

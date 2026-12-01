@@ -190,9 +190,11 @@ function createRun({
   );
   // TASK-174: riders on platforms and in vehicles, where the timetable calls at stops. The
   // vehicles are the crossing controller's runs, or the timetable's where it serves no crossing.
+  // TASK-455: and the buses, where they run.
+  const busNetwork = busPlan && { transit: compiled.transit!, runs: busPlan.runs };
   const network =
-    walkers && compiled.rail
-      ? transitNetwork(compiled, params.walkSpeedMps, params.walkStepsFactor)
+    walkers && (compiled.rail || busNetwork)
+      ? transitNetwork(compiled, params.walkSpeedMps, params.walkStepsFactor, busNetwork)
       : null;
   const transit = network
     ? createTransit(
@@ -207,6 +209,7 @@ function createRun({
           return railCrossings?.services() ?? scheduledServices(network, timeS + dtS);
         },
         params.trains === 'stateful',
+        busNetwork && { plan: busNetwork, service: () => buses!.operations },
       )
     : null;
   const persons = createPersons(
@@ -401,6 +404,8 @@ function createRun({
         inGroup: (id) => !!intersections.groupPaths[id],
       })
     : null;
+
+  if (buses && transit) buses.operations.serve(transit.busRiders);
 
   function routeFrom(id: number, lane: number, positionM: number) {
     if (id >= firstBus) return buses!.route(id, { lane, positionM });

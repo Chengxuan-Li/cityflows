@@ -1,8 +1,9 @@
 import { distance, nearestOnPolyline } from '../geo/polyline';
 import type { Vec2 } from '../geo/vec2';
-import type { CompiledCity, WalkGraph } from '../network';
+import type { CompiledCity, CTransit, WalkGraph } from '../network';
 import { serviceDwellS, trainRunId, type TrainTimetable } from '../network/trains';
 import { railTimetable } from '../network/trams';
+import type { Run } from '../transit/blocks';
 import { MinHeap } from './heap';
 import type { WalkPosition } from './walk';
 
@@ -17,12 +18,18 @@ import type { WalkPosition } from './walk';
  * `SAME_STOP_TRANSFER_S` or at another stop after walking there. Every arc goes forward in time,
  * so one pass over the events in time order finds the least generalized cost: walking and waiting
  * count their seconds, riding its seconds times a comfort weight, and each transfer a penalty.
+ *
+ * TASK-455: where the buses run, their kerb stops and the runs of their day are in the same graph.
  */
 
 /** Straight line times this from the walk network to where riders stand on a platform. */
 export const PLATFORM_DETOUR = 1.3;
-/** A tram stop is reached from the nearest walk link within this distance, on its grade. */
-const TRAM_ACCESS_M = 60;
+/** A tram or bus stop is reached from the nearest walk link within this distance, on its grade; a
+ * bus stop from one on its own side of the road. */
+const STREET_ACCESS_M = 60;
+/** Riders stand along a bus, this far behind its front, and this far from the lane. Assumed. */
+const KERB_LENGTH_M = 8;
+const KERB_M = 0.8;
 /** The longest walk to the first stop, from the last one, or between two stops. */
 export const MAX_ACCESS_S = 900;
 const MAX_TRANSFER_WALK_S = 600;
@@ -41,10 +48,19 @@ export interface TransitAccess {
   platformM: number;
 }
 
+export type TransitKind = 'bus' | 'tram' | 'sbahn';
+
+/** TASK-455: the buses of a run: the plan it was loaded with, so that a live edit moves no number,
+ * and the runs of the day. */
+export interface BusNetwork {
+  transit: CTransit;
+  runs: Run[];
+}
+
 export interface TransitStop {
   id: string;
   name: string;
-  kind: 'tram' | 'sbahn';
+  kind: TransitKind;
   layer: number;
   /** The station place of an S-Bahn platform. */
   station: string | null;
@@ -52,11 +68,14 @@ export interface TransitStop {
   shape: Vec2[];
   centre: Vec2;
   access: TransitAccess[];
+  /** A bus stop's unit vector from the lane to its pavement. */
+  kerbward?: Vec2;
 }
 
 export interface TransitLine {
+  /** The route in `railTimetable`'s order; after those, the plan's bus patterns. */
   route: number;
-  kind: 'tram' | 'sbahn';
+  kind: TransitKind;
   name: string;
   /** Stops in the order the route calls at them. */
   visits: { stop: number; arrivalS: number }[];
@@ -108,6 +127,8 @@ export interface TransitNetwork {
   route(query: TransitQuery, weights: TransitWeights): TransitPlan | null;
   /** Walk seconds from a place to every stop's platform, and the access each uses. */
   placeAccess(placeId: string): { walkS: Float64Array; via: Uint8Array };
+  /** TASK-455: the same from a stop's platform, without a walk to the stop itself. */
+  stopAccess(stop: number): Float64Array;
   /** The stop index of a stop id. */
   index: Map<string, number>;
   nodeCount: number;
@@ -119,6 +140,8 @@ export interface TransitQuery {
   accessS: ArrayLike<number>;
   /** Per stop: seconds from its platform to the destination. */
   egressS: ArrayLike<number>;
+  /** TASK-455: whether a bus run (of `BusNetwork.runs`) will make a call; absent: every one. */
+  serves?: (run: number, call: number, timeS: number) => boolean;
 }
 
 const compass = [
@@ -154,6 +177,7 @@ function stopShape(rail: NonNullable<CompiledCity['rail']>, id: string) {
     y: (Math.min(...ys) + Math.max(...ys)) / 2,
   };
   return {
+    kind: tram ? ('tram' as const) : ('sbahn' as const),
     name: tram?.name ?? platform!.name,
     layer: tram?.layer ?? platform!.layer,
     station: tram ? null : platform!.station,
@@ -162,14 +186,23 @@ function stopShape(rail: NonNullable<CompiledCity['rail']>, id: string) {
   };
 }
 
-function tramAccess(walk: WalkGraph, centre: Vec2, layer: number): TransitAccess[] {
-  let best = TRAM_ACCESS_M,
+/** `kerbward`: only links on that side of the kerb. */
+function streetAccess(
+  walk: WalkGraph,
+  centre: Vec2,
+  layer: number,
+  kerbward?: Vec2,
+): TransitAccess[] {
+  let best = STREET_ACCESS_M,
     found: TransitAccess | null = null;
   for (const link of walk.links) {
     // A crossing link is no place to end a walk; its kerbs are.
     if (link.crossing || link.layer !== layer) continue;
     const near = nearestOnPolyline(link.line, centre);
-    if (near.away < best) {
+    const off =
+      kerbward &&
+      (near.point.x - centre.x) * kerbward.x + (near.point.y - centre.y) * kerbward.y < -KERB_M;
+    if (near.away < best && !off) {
       best = near.away;
       found = {
         position: { link: link.idx, positionM: near.along },
@@ -179,6 +212,43 @@ function tramAccess(walk: WalkGraph, centre: Vec2, layer: number): TransitAccess
     }
   }
   return found ? [found] : [];
+}
+
+/** A bus stop where the city has it now; without it or its lane, as it was. */
+function busStop(
+  city: CompiledCity,
+  id: string,
+  name: string,
+  previous: TransitNetwork | undefined,
+): TransitStop {
+  const now = city.transit?.stops[city.transit.index.stop.get(id) ?? -1];
+  const { walk } = city;
+  if (now?.lane !== undefined && now.lane !== -1) {
+    const { pos, kerb, heading } = { pos: now.pos!, kerb: now.kerb!, heading: now.heading! };
+    const halfM = distance(pos, kerb);
+    const kerbward = { x: (kerb.x - pos.x) / halfM, y: (kerb.y - pos.y) / halfM };
+    const front = { x: kerb.x + kerbward.x * KERB_M, y: kerb.y + kerbward.y * KERB_M };
+    const back = (m: number) => ({
+      x: front.x - Math.cos(heading) * m,
+      y: front.y - Math.sin(heading) * m,
+    });
+    const centre = back(KERB_LENGTH_M / 2);
+    const layer = city.roads[city.lanes[now.lane]!.road]!.grade;
+    return {
+      id,
+      name: now.name,
+      kind: 'bus',
+      layer,
+      station: null,
+      shape: [front, back(KERB_LENGTH_M)],
+      centre,
+      access: streetAccess(walk, centre, layer, kerbward),
+      kerbward,
+    };
+  }
+  const was = previous?.stops[previous.index.get(id)!];
+  if (!was) throw new Error(`Bus stop ${name} of a run is on no lane`);
+  return { ...was, access: streetAccess(walk, was.centre, was.layer, was.kerbward) };
 }
 
 /** One-to-all walking seconds over the walk graph from several starts, each with its own cost. */
@@ -238,15 +308,21 @@ function costAt(graph: WalkGraph, table: Float64Array, position: WalkPosition, s
   return Math.min(...(graph.places.get(position.placeId) ?? []).map((n) => table[n]!));
 }
 
+const noTrains: TrainTimetable = { routes: [], periodS: 720, departures: [], unused: [], hash: '' };
+
 const networks = new WeakMap<CompiledCity, Map<string, TransitNetwork | null>>();
 
 /** The transit network of a compiled city at a walking speed, cached by both. Null without a
- * stop served by the timetable. */
+ * stop served by the timetable. TASK-455: with `buses`, of one run and not cached; `previous`, before
+ * a live edit, keeps the stops that the edit took away. */
 export function transitNetwork(
   city: CompiledCity,
   walkSpeedMps = 1.4,
   stepsFactor = 0.6,
+  buses?: BusNetwork,
+  previous?: TransitNetwork,
 ): TransitNetwork | null {
+  if (buses) return buildTransit(city, walkSpeedMps, stepsFactor, buses, previous);
   const key = `${walkSpeedMps}/${stepsFactor}`;
   let byKey = networks.get(city);
   if (!byKey) networks.set(city, (byKey = new Map()));
@@ -258,19 +334,31 @@ function buildTransit(
   city: CompiledCity,
   walkSpeedMps: number,
   stepsFactor: number,
+  buses?: BusNetwork,
+  previous?: TransitNetwork,
 ): TransitNetwork | null {
   const rail = city.rail;
-  if (!rail) return null;
-  const table = railTimetable(rail);
-  const ids = [...new Set(table.routes.flatMap((r) => r.stops.map((s) => s.platform)))].sort();
+  if (!rail && !buses) return null;
+  const table = rail ? railTimetable(rail) : noTrains;
+  const busStops = new Map(
+    buses?.runs.flatMap(({ calls }) =>
+      calls.map(({ stop }) => {
+        const { id, name } = buses.transit.stops[stop]!;
+        return [id, name] as const;
+      }),
+    ),
+  );
+  const railIds = table.routes.flatMap((r) => r.stops.map((s) => s.platform));
+  const ids = [...new Set([...railIds, ...busStops.keys()])].sort();
   if (!ids.length) return null;
   const walk = city.walk;
   const stops: TransitStop[] = ids.map((id) => {
-    const { name, layer, station, shape, centre } = stopShape(rail, id);
-    const kind = id.startsWith('ts:') ? 'tram' : 'sbahn';
+    const bus = busStops.get(id);
+    if (bus !== undefined) return busStop(city, id, bus, previous);
+    const { kind, name, layer, station, shape, centre } = stopShape(rail!, id);
     const access =
       kind === 'tram'
-        ? tramAccess(walk, centre, layer)
+        ? streetAccess(walk, centre, layer)
         : (walk.places.get(station ?? '') ?? []).map((node) => ({
             position: { node },
             point: walk.nodes[node]!.pos,
@@ -281,8 +369,8 @@ function buildTransit(
   const index = new Map(ids.map((id, i) => [id, i]));
   const lines: TransitLine[] = table.routes.flatMap((route, i) => {
     if (route.kind === 'mainline' || !route.stops.length) return [];
-    const from = rail.nodes[route.from]!.pos,
-      to = rail.nodes[route.terminal ?? route.to]!.pos;
+    const from = rail!.nodes[route.from]!.pos,
+      to = rail!.nodes[route.terminal ?? route.to]!.pos;
     const heading = Math.atan2(to.y - from.y, to.x - from.x);
     const direction = compass[((Math.round(heading / (Math.PI / 4)) % 8) + 8) % 8]!;
     const visits = route.stops
@@ -301,6 +389,23 @@ function buildTransit(
       },
     ];
   });
+  const patternRuns = new Map<number, Run[]>();
+  for (const run of buses?.runs ?? [])
+    patternRuns.set(run.pattern, [...(patternRuns.get(run.pattern) ?? []), run]);
+  const railLines = lines.length;
+  for (const [pattern, [run]] of [...patternRuns].sort((a, b) => a[0] - b[0])) {
+    const visits = run!.calls.map(({ stop, arriveS }) => ({
+      stop: index.get(buses!.transit.stops[stop]!.id)!,
+      arrivalS: arriveS - run!.departS,
+    }));
+    const { name } = buses!.transit.lines[run!.line]!;
+    lines.push({
+      route: table.routes.length + pattern,
+      kind: 'bus',
+      name: `Bus ${name} to ${stops[visits.at(-1)!.stop]!.name}`,
+      visits,
+    });
+  }
   const walkS: Float64Array[] = [],
     via: Uint8Array[] = [];
   for (const stop of stops) {
@@ -332,8 +437,14 @@ function buildTransit(
     stopOf: number[] = [],
     runOf: number[] = [],
     last: boolean[] = [];
-  const runs: { line: number; departure: number; cycle: number }[] = [];
-  lines.forEach((line, l) => {
+  const runs: {
+    line: number;
+    id: () => string;
+    /** Index in `BusNetwork.runs`, or -1. */
+    bus: number;
+    firstNode: number;
+  }[] = [];
+  lines.slice(0, railLines).forEach((line, l) => {
     const route = table.routes[line.route]!,
       dwellS = serviceDwellS(route.kind);
     table.departures.forEach((departure, d) => {
@@ -341,7 +452,8 @@ function buildTransit(
       const k0 = Math.ceil((-route.durationS - departure.timeS) / table.periodS);
       for (let k = k0; departure.timeS + k * table.periodS <= HORIZON_S; k++) {
         const start = departure.timeS + k * table.periodS;
-        runs.push({ line: l, departure: d, cycle: k });
+        const id = () => trainRunId(table, { departure: d, cycle: k });
+        runs.push({ line: l, id, bus: -1, firstNode: time.length });
         line.visits.forEach((visit, j) => {
           for (const extra of [0, dwellS, dwellS]) {
             time.push(start + visit.arrivalS + extra);
@@ -353,6 +465,18 @@ function buildTransit(
       }
     });
   });
+  for (let l = railLines; l < lines.length; l++)
+    for (const run of patternRuns.get(lines[l]!.route - table.routes.length)!) {
+      runs.push({ line: l, id: () => run.id, bus: run.idx, firstNode: time.length });
+      run.calls.forEach(({ arriveS, departS }, j) => {
+        for (const timeS of [arriveS, departS, departS]) {
+          time.push(timeS);
+          stopOf.push(lines[l]!.visits[j]!.stop);
+          runOf.push(runs.length - 1);
+          last.push(j === run.calls.length - 1);
+        }
+      });
+    }
   const nodeCount = time.length;
   const byTime = (a: number, b: number) => time[a]! - time[b]! || a - b;
   const order = Int32Array.from({ length: nodeCount }, (_, i) => i).sort(byTime);
@@ -406,8 +530,22 @@ function buildTransit(
       }
       return found;
     },
-    route({ departS, accessS, egressS }, weights) {
+    stopAccess(stop) {
+      const seconds = new Float64Array(stops.length).fill(Infinity);
+      for (const { position } of stops[stop]!.access)
+        stops.forEach((_, s) => {
+          seconds[s] = Math.min(seconds[s]!, costAt(walk, walkS[s]!, position, walkSpeedMps));
+        });
+      seconds[stop] = 0;
+      return seconds;
+    },
+    route({ departS, accessS, egressS, serves }, weights) {
       query++;
+      const made = (n: number) => {
+        if (!serves) return true;
+        const { bus, firstNode } = runs[runOf[n]!]!;
+        return bus === -1 || serves(bus, Math.floor((n - firstNode) / 3), time[n]!);
+      };
       const relax = (node: number, value: number, from: number) => {
         if (stamp[node] === query && cost[node]! <= value) return;
         stamp[node] = query;
@@ -444,17 +582,18 @@ function buildTransit(
           kind = n % 3;
         if (kind === 2) {
           // On the platform: board and ride to the next arrival, or wait for the next departure.
-          relax(n + 1, c + weights.ride * (time[n + 1]! - t), n);
+          if (made(n)) relax(n + 1, c + weights.ride * (time[n + 1]! - t), n);
           const next = departures[stop]![position[n]! + 1];
           if (next !== undefined) relax(next, c + weights.wait * (time[next]! - t), n);
         } else if (kind === 1) relax(n + 2, c + weights.ride * (time[n + 2]! - t), n);
         else {
+          if (!last[n]) relax(n + 1, c + weights.ride * (time[n + 1]! - t), n);
+          if (!made(n)) continue;
           const egress = egressS[stop]!;
           if (egress <= MAX_ACCESS_S && c + egress < best) {
             best = c + egress;
             bestNode = n;
           }
-          if (!last[n]) relax(n + 1, c + weights.ride * (time[n + 1]! - t), n);
           const board = (to: number, walkToS: number) => {
             const i = firstAt(to, t + walkToS);
             if (i === -1) return;
@@ -492,7 +631,7 @@ function buildTransit(
           }
           rides.push({
             route: lines[run.line]!.route,
-            run: trainRunId(table, run),
+            run: run.id(),
             fromStop: stopOf[n]!,
             toStop: stopOf[end]!,
             boardS: time[n]!,

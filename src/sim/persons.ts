@@ -13,7 +13,7 @@ import { riderDoor, riderDraw, riderOf } from '../demand/stations';
 import type { CompiledCity } from '../network';
 import { stationArrivals, trainTimetable } from '../network/trains';
 import type { LinkCosts, RouteProvider } from '../routing';
-import { transitNetwork, type TransitNetwork, type TransitPlan } from '../routing/transit';
+import type { TransitAccess, TransitNetwork, TransitPlan } from '../routing/transit';
 import { createWalkRouter, type WalkPosition, type WalkResult } from '../routing/walk';
 import type { Person, PlaceId, Scenario, SimParams, TripRequest } from '../schema';
 import type { createAccounting } from './metrics';
@@ -233,9 +233,7 @@ export function createPersons(
   const tours = new Map<number, number[]>();
   // TASK-174: with transit on offer the tours of persons walking all day choose too (walk or
   // transit); TASK-128's riders stay outside.
-  let network: TransitNetwork | null = transit
-    ? transitNetwork(city, params.walkSpeedMps, params.walkStepsFactor)
-    : null;
+  let network: TransitNetwork | null = transit?.network ?? null;
   for (const tour of modeTours(
     trips,
     scenario,
@@ -404,17 +402,14 @@ export function createPersons(
       tour.every((id) => vehicles.state[id] !== FAILED);
     // TASK-174: transit is on offer when its plan walks less than walking the whole way.
     const plan = transitPlan(first, timeS);
-    const planWalkS = plan
-      ? plan.accessS + plan.egressS + plan.transferWalksS.reduce((a, b) => a + b, 0)
-      : Infinity;
-    const offered = plan !== null && planWalkS < (walk.ok ? walk.route.costS : Infinity);
+    const offered = plan !== null && planWalkS(plan) < (walk.ok ? walk.route.costS : Infinity);
     const inputs: ModeInputs = {
       ...(walk.ok ? { walkS: walk.route.costS } : {}),
       ...(car ? { car: carInputs(tour[0]!) } : {}),
       ...(offered
         ? {
             transit: {
-              walkS: planWalkS,
+              walkS: planWalkS(plan),
               waitS: plan.waitS,
               rideS: plan.rideS,
               transfers: plan.rides.length - 1,
@@ -432,6 +427,8 @@ export function createPersons(
     if (carTour) parking.walked(tour);
     if (mode === 'transit') plans.set(tour[0]!, plan!);
   }
+  const planWalkS = (plan: TransitPlan) =>
+    plan.accessS + plan.egressS + plan.transferWalksS.reduce((a, b) => a + b, 0);
   function transitPlan(trip: TripRequest, timeS: number) {
     if (!network) return null;
     return network.route(
@@ -439,6 +436,7 @@ export function createPersons(
         departS: timeS,
         accessS: network.placeAccess(trip.originPlaceId).walkS,
         egressS: network.placeAccess(trip.destinationPlaceId).walkS,
+        serves: transit!.serves,
       },
       transitWeights,
     );
@@ -481,93 +479,172 @@ export function createPersons(
   }
   const nearest = <T extends { point: Vec2 }>(list: readonly T[], to: Vec2) =>
     list.reduce((a, b) => (distance(a.point, to) <= distance(b.point, to) ? a : b));
+  interface Journey {
+    plan: TransitPlan;
+    /** The ride it waits for or is on. */
+    k: number;
+    /** TASK-455: planned again once, where a bus did not come or went past. */
+    again: boolean;
+  }
   /** TASK-174: a transit trip: walk to the first stop, then per vehicle wait, ride and alight, walk
-   * or wait for the next one, and walk on from the last stop. */
+   * or wait for the next one, and walk on from the last stop. The stops are read where they are
+   * needed: a live edit may move them meanwhile. */
   function ride(id: number, plan: TransitPlan, timeS: number) {
-    const net = network!;
     const trip = trips[id]!;
-    const stops = net.stops;
-    const first =
-      stops[plan.accessStop]!.access[net.placeAccess(trip.originPlaceId).via[plan.accessStop]!]!;
-    const last =
-      stops[plan.egressStop]!.access[
-        net.placeAccess(trip.destinationPlaceId).via[plan.egressStop]!
-      ]!;
-    const walkOn = (from: WalkPosition, stop: number, t: number) =>
+    const journey: Journey = { plan, k: 0, again: false };
+    const stopOf = (stop: number) => network!.stops[stop]!;
+    const walkOn = (from: TransitAccess | undefined, stop: number, t: number) =>
+      from
+        ? walkBetween(
+            id,
+            [from.position],
+            [{ placeId: trip.destinationPlaceId }],
+            `egress:${stopOf(stop).id}:${trip.destinationPlaceId}`,
+            t,
+            (at) => finish(id, at),
+          )
+        : finish(id, t, 'no_walk_route');
+    /** Off the platform toward the next stop, or out by the access the plan walks on from. */
+    const exitOf = ({ plan, k }: Journey): TransitAccess | undefined => {
+      const { access } = stopOf(plan.rides[k]!.toStop);
+      const next = plan.rides[k + 1];
+      if (next) return access.length ? nearest(access, stopOf(next.fromStop).centre) : undefined;
+      return access[network!.placeAccess(trip.destinationPlaceId).via[plan.egressStop]!];
+    };
+    const targetOf = () => {
+      const step = journey.plan.rides[journey.k]!;
+      return {
+        routes: network!.lines
+          .filter((line) => {
+            const i = line.visits.findIndex((v) => v.stop === step.fromStop);
+            return i !== -1 && line.visits.slice(i + 1).some((v) => v.stop === step.toStop);
+          })
+          .map((line) => line.route),
+        toStop: step.toStop,
+        exit: (exitOf(journey) ?? { point: stopOf(step.toStop).centre }).point,
+        run: step.run,
+      };
+    };
+    /** From the platform of a stop: to the next one, by foot or at once. */
+    const change = (from: TransitAccess, stop: number, next: number, t: number) => {
+      if (next === stop) return board(from.point, t);
+      const { access, id: nextId } = stopOf(next);
+      if (!access.length) return walkOn(from, stop, t);
+      const into = nearest(access, from.point);
       walkBetween(
         id,
-        [from],
-        [{ placeId: trip.destinationPlaceId }],
-        `egress:${stops[stop]!.id}:${trip.destinationPlaceId}`,
+        [from.position],
+        [into.position],
+        `transfer:${stopOf(stop).id}:${nextId}`,
         t,
-        (at) => finish(id, at),
+        (a) => board(into.point, a),
       );
-    const board = (k: number, from: Vec2, at: number) => {
-      const step = plan.rides[k]!,
-        next = plan.rides[k + 1];
+    };
+    /** TASK-455: once, another plan from a stop, if it walks less than the way on by foot. */
+    const planAgain = (stop: number, t: number): TransitPlan | null => {
+      if (journey.again) return null;
+      journey.again = true;
+      const [access] = stopOf(stop).access;
+      if (!access) return null;
+      const next = network!.route(
+        {
+          departS: t,
+          accessS: network!.stopAccess(stop),
+          egressS: network!.placeAccess(trip.destinationPlaceId).walkS,
+          serves: transit!.serves,
+        },
+        transitWeights,
+      );
+      const walk = walkRoute(
+        [access.position],
+        [{ placeId: trip.destinationPlaceId }],
+        `egress:${stopOf(stop).id}:${trip.destinationPlaceId}`,
+      );
+      return next && planWalkS(next) < (walk.ok ? walk.route.costS : Infinity) ? next : null;
+    };
+    const take = (plan: TransitPlan) => {
+      journey.plan = plan;
+      journey.k = 0;
+    };
+    const board = (from: Vec2, at: number) => {
       const waitLeg = leg(id, 'wait', at);
-      waitLeg.stop = stops[step.fromStop]!.id;
-      // Off the platform toward the next stop, or out by the access the plan walks on from.
-      const exit = next ? nearest(stops[step.toStop]!.access, stops[next.fromStop]!.centre) : last;
+      const { fromStop } = journey.plan.rides[journey.k]!;
+      waitLeg.stop = stopOf(fromStop).id;
       let rideLeg: PersonLegDetail | null = null;
-      const routes = net.lines
-        .filter((line) => {
-          const i = line.visits.findIndex((v) => v.stop === step.fromStop);
-          return i !== -1 && line.visits.slice(i + 1).some((v) => v.stop === step.toStop);
-        })
-        .map((line) => line.route);
+      const waited = (t: number) => {
+        waitLeg.state = 'completed';
+        waitLeg.arrivedS = t;
+      };
       transit!.wait({
         personId: trip.personId ?? trip.id,
         tripId: trip.id,
         from,
-        stop: step.fromStop,
-        routes,
-        toStop: step.toStop,
-        exit: exit.point,
+        stop: fromStop,
+        ...targetOf(),
         timeS: at,
-        onBoard(t, vehicle) {
+        onBoard(t, vehicle, line) {
           if (records[id]!.state !== 'active') return;
-          waitLeg.state = 'completed';
-          waitLeg.arrivedS = t;
+          waited(t);
           rideLeg = leg(id, 'ride', t);
           rideLeg.stop = waitLeg.stop;
-          rideLeg.toStop = stops[step.toStop]!.id;
+          rideLeg.toStop = stopOf(journey.plan.rides[journey.k]!.toStop).id;
           rideLeg.vehicle = vehicle;
-          rideLeg.line = net.lines.find((l) =>
-            vehicle.startsWith(`${net.table.routes[l.route]!.id}/`),
-          )?.name;
+          rideLeg.line = line;
         },
-        onAlight(t) {
+        onAlight(t, stop) {
           if (records[id]!.state !== 'active') return;
-          rideLeg!.state = 'completed';
-          rideLeg!.arrivedS = t;
-          if (!next) return walkOn(exit.position, step.toStop, t);
-          if (next.fromStop === step.toStop) return board(k + 1, exit.point, t);
-          const into = nearest(stops[next.fromStop]!.access, exit.point);
-          walkBetween(
-            id,
-            [exit.position],
-            [into.position],
-            `transfer:${stops[step.toStop]!.id}:${stops[next.fromStop]!.id}`,
-            t,
-            (a) => board(k + 1, into.point, a),
-          );
+          if (rideLeg) {
+            rideLeg.state = 'completed';
+            rideLeg.arrivedS = t;
+            rideLeg.toStop = stopOf(stop).id;
+          } else waited(t);
+          const next = journey.plan.rides[journey.k + 1];
+          if (stop !== journey.plan.rides[journey.k]!.toStop) {
+            const [from] = stopOf(stop).access;
+            const again = planAgain(stop, t);
+            if (!from || !again) return walkOn(from, stop, t);
+            take(again);
+            return change(from, stop, again.accessStop, t);
+          }
+          const exit = exitOf(journey);
+          if (!next || !exit) return walkOn(exit, stop, t);
+          journey.k++;
+          change(exit, stop, next.fromStop, t);
         },
         onGiveUp(t) {
           if (records[id]!.state !== 'active') return;
-          waitLeg.state = 'completed';
-          waitLeg.arrivedS = t;
-          walkOn(nearest(stops[step.fromStop]!.access, from).position, step.fromStop, t);
+          waited(t);
+          const { access } = stopOf(fromStop);
+          walkOn(access.length ? nearest(access, from) : undefined, fromStop, t);
+        },
+        onFail(t, gone) {
+          if (records[id]!.state !== 'active') return 'leave';
+          const again = planAgain(fromStop, t);
+          if (again?.accessStop === fromStop) {
+            take(again);
+            return targetOf();
+          }
+          if (!again && !gone) return 'wait';
+          waited(t);
+          const [out] = stopOf(fromStop).access;
+          if (out && again) {
+            take(again);
+            change(out, fromStop, again.accessStop, t);
+          } else walkOn(out, fromStop, t);
+          return 'leave';
         },
       });
     };
+    const first = stopOf(plan.accessStop).access[
+      network!.placeAccess(trip.originPlaceId).via[plan.accessStop]!
+    ]!;
     walkBetween(
       id,
       [{ placeId: trip.originPlaceId }],
       [first.position],
-      `access:${trip.originPlaceId}:${stops[plan.accessStop]!.id}`,
+      `access:${trip.originPlaceId}:${stopOf(plan.accessStop).id}`,
       timeS,
-      (at) => board(0, first.point, at),
+      (at) => board(first.point, at),
     );
   }
   const connectorPoint = (idx: number) => {
@@ -1030,7 +1107,7 @@ export function createPersons(
       parkingNear = new Map();
       drives = new Map();
       spatial = buildSpatial();
-      if (network) network = transitNetwork(city, params.walkSpeedMps, params.walkStepsFactor);
+      if (transit) network = transit.patch(city);
     },
   };
 }
