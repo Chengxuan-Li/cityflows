@@ -15,6 +15,8 @@ export const busDefaults = {
   pullOutMarginS: 60,
   /** And how long before them it stands at a first stop it starts from. Assumed. */
   layoverMarginS: 10,
+  /** A bus with longer between two runs leaves the road meanwhile. Assumed. */
+  longLayoverS: 3600,
   /** A bus standing this long on its way cannot go on: the rest of its block is cancelled. The bus
    * itself stays (owner, 2026-11-30). */
   blockedS: 900,
@@ -271,13 +273,12 @@ export function createBusOperations(
 
   /** Whether the bus goes from the end of its run round to the block's run `next`. */
   function continues(duty: Duty, next: number) {
-    const { pattern } = runOf(duty);
+    const { pattern, endS } = runOf(duty);
     const { turn } = now[pattern]!;
+    if (next === -1 || !turn || turn.kind === 'gateway') return false;
+    const onward = runs[duty.block.runs[next]!]!;
     return (
-      next !== -1 &&
-      !!turn &&
-      turn.kind !== 'gateway' &&
-      runs[duty.block.runs[next]!]!.pattern === neighbour(pattern, 1)
+      onward.pattern === neighbour(pattern, 1) && onward.departS - endS <= busDefaults.longLayoverS
     );
   }
 
