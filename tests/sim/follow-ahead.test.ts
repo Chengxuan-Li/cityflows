@@ -15,7 +15,7 @@ function follow(
   points: Vec2[],
   ends: Vec2[],
   fullM: number,
-  { branchM = 0, side = 0, spawnM = 0, speedKmh = 50, truck = false } = {},
+  { branchM = 0, side = 0, spawnM = 0, speedKmh = 50, truck = false, edit = false } = {},
 ) {
   const { city, node, road, place } = buildCity('Follow', 1);
   const nodes = points.map((p) => node(p.x, p.y));
@@ -53,6 +53,7 @@ function follow(
   let overlaps = 0;
   let tail = false; // the first car stands within a length of the start of its lane
   for (let step = 0; step < 1500; step++) {
+    if (edit && step === 300) engine.patch(setup({ ...city, version: 1 }));
     engine.step();
     const s = engine.snapshot();
     const boxes = Array.from({ length: s.count }, (_, i) => {
@@ -91,8 +92,8 @@ test.each([50, -50])('a car waits for a tail whose front is past a short branch 
   expect(run).toEqual(waits);
 });
 
-test('a car does not appear on the tail of one that has left the lane', () => {
-  const run = follow(straight(0, 200), straight(400), 1, { spawnM: 197 });
+test.each([false, true])('a car does not appear on a tail past two lanes (edit: %s)', (edit) => {
+  const run = follow(straight(0, 200, 202), straight(400), 0.5, { spawnM: 197, edit });
   expect(run).toEqual({ ...waits, state: 'queued_origin' });
 });
 
