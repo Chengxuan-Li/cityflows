@@ -27,7 +27,9 @@ const expected: Record<string, [string, number, number, number, number, number, 
   // York's two ways with a bay: its one bay is a road of its own, where the stop stands.
   york: ['left', 90, 83, 60, 3, 0, 77, 0],
   'london-city-airport': ['left', 72, 56, 28, 0, 0, 28, 0],
-  heathrow: ['left', 172, 146, 103, 0, 0, 125, 0],
+  // TASK-431: eight elements that stood on the wrong side of their road are on it now (146 elements,
+  // 103 stops before).
+  heathrow: ['left', 172, 154, 108, 0, 0, 133, 0],
   'zurich-airport': ['right', 151, 89, 46, 0, 1, 0, 14],
   'boston-logan': ['right', 91, 49, 46, 1, 0, 0, 44],
 };
