@@ -26,6 +26,10 @@ function travelTime(distance: number, speed: number, cap: number, acceleration: 
 /** TASK-444: kept on each side of a body that another would pass through. */
 const TAIL_MARGIN_M = 0.1;
 
+/** `waitsFor`: no movement, or the exit lane. */
+const NOTHING = -1;
+const EXIT = -2;
+
 export type IntersectionObserver = (
   id: number,
   movement: CMovement,
@@ -97,6 +101,14 @@ export function createIntersections(
   const atStopSign = (movement: CMovement) => !inner(movement) && stopSign[movement.idx] === 1;
   const needsStop = (movement: CMovement) =>
     atStopSign(movement) || (!inner(movement) && onRed(movement));
+  // TASK-445, read and written only with `driver.waitingHeadKeepsClaim`: what a car's last refusal
+  // was for (a conflicting movement, or its exit lane) and in which `resolve`, and whether a car it
+  // does not outrank has gone before it into that exit lane.
+  const { waitingHeadKeepsClaim } = params.driver;
+  const waitsFor = new Int32Array(vehicles.count).fill(NOTHING);
+  const refusedAt = new Int32Array(vehicles.count);
+  let resolves = 0;
+  const passed = new Uint8Array(vehicles.count);
   const candidates = compiled.nodes.map((): number[] => []);
   const activeNodes: number[] = [];
   const headings = compiled.lanes.map((lane) =>
@@ -279,7 +291,10 @@ export function createIntersections(
   }
 
   function release(id: number) {
-    if (vehicles.lane[id]! < 0) exitedFrom[id] = grants[id]!;
+    if (vehicles.lane[id]! < 0) {
+      exitedFrom[id] = grants[id]!;
+      passed[id] = 0;
+    }
     occupancy[grants[id]!] = occupancy[grants[id]!]! - 1;
     grants[id] = -1;
     redGrants[id] = 0;
@@ -363,7 +378,39 @@ export function createIntersections(
     other?: CMovement,
   ) {
     options.onDecision?.(id, movement, reason, other);
+    if (waitingHeadKeepsClaim) {
+      refusedAt[id] = resolves;
+      waitsFor[id] =
+        reason === 'movement' || reason === 'approach'
+          ? other!.idx
+          : reason === 'exit-full' || reason === 'box'
+            ? EXIT
+            : NOTHING;
+    }
     return false;
+  }
+
+  /** TASK-445: the car first on the lane of `other`, a movement that conflicts with `movement`, when
+   * it was refused in this `resolve` or the last for that stream: for its cars, if `other` has the
+   * higher priority, or for room on the exit lane both want. Otherwise -1. Not at signals, groups
+   * and merges. */
+  function heldHead(movement: CMovement, other: CMovement) {
+    const node = compiled.nodes[movement.node]!;
+    if (node.signal || node.group !== undefined || other.turn === 'merge') return -1;
+    const head = vehicles.first(other.fromLane);
+    if (
+      head === -1 ||
+      vehicles.movement[head] !== other.idx ||
+      vehicles.state[head] !== DRIVING ||
+      grants[head] !== -1 ||
+      refusedAt[head]! < resolves - 1
+    )
+      return -1;
+    const waits =
+      waitsFor[head] === EXIT
+        ? other.toLane === movement.toLane
+        : waitsFor[head] === movement.idx && other.priority > movement.priority;
+    return waits ? head : -1;
   }
 
   function exitRear(tail: number, horizon: number) {
@@ -619,6 +666,14 @@ export function createIntersections(
             return refuse(id, movement, 'approach', other);
         }
       }
+      // TASK-445: a car does not go before one that outranks it and waits for its stream. In a
+      // jam they take turns: a standing car waits for a head its stream has already gone before.
+      const head = waitingHeadKeepsClaim && !passed[id] ? heldHead(movement, other) : -1;
+      if (
+        head !== -1 &&
+        (other.priority > movement.priority || (passed[head] && vehicles.stopped[id]! > 0))
+      )
+        return refuse(id, movement, 'gap', other);
       if (inner(movement) || (control !== 'yield' && control !== 'stop' && !onRed(movement)))
         continue;
       const higher = compiled.movements[idx]!;
@@ -774,6 +829,7 @@ export function createIntersections(
   }
 
   function resolve() {
+    resolves++;
     activeNodes.sort((a, b) => a - b);
     for (const node of activeNodes) {
       const queue = candidates[node]!;
@@ -808,6 +864,14 @@ export function createIntersections(
           queue[winner] = -1;
           const movement = movementOf(id);
           if (!canGrant(id, movement)) continue;
+          if (waitingHeadKeepsClaim) {
+            waitsFor[id] = NOTHING;
+            for (const idx of movement.conflicts) {
+              const other = compiled.movements[idx]!;
+              const head = other.priority > movement.priority ? -1 : heldHead(movement, other);
+              if (head !== -1) passed[head] = 1;
+            }
+          }
           options.onDecision?.(id, movement, 'granted');
           grants[id] = movement.idx;
           if (listed && grantedAt[id] === -1) grantedAt[id] = granted.push(id) - 1;
