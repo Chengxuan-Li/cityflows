@@ -19,6 +19,7 @@ import {
   patternLabel,
   roadsForPlan,
   SEED_RANGE,
+  sizeNote,
   sizeRange,
   type CityForm,
   type Country,
@@ -50,7 +51,8 @@ export function GenerateCity({ onBack, onClose }: { onBack: () => void; onClose:
   const worker = useRef<Worker | null>(null);
   const busy = useAppStore((s) => s.busy);
   const { pattern, blocks, river, country, seed } = form;
-  const range = sizeRange(pattern);
+  const range = sizeRange(pattern, river);
+  const note = sizeNote(pattern, river);
   // The generator's own street plan: the river and the country's side change it too.
   const preview = useMemo(() => {
     try {
@@ -74,8 +76,9 @@ export function GenerateCity({ onBack, onClose }: { onBack: () => void; onClose:
   const change = (next: Partial<CityForm>) =>
     setForm((current) => {
       const merged = { ...current, ...next };
-      // A radial plan has a street name each, so its range ends earlier.
-      merged.blocks = Math.min(merged.blocks, sizeRange(merged.pattern).max);
+      // A radial plan has a street name each, so its range ends earlier; with a river it starts later.
+      const { min, max } = sizeRange(merged.pattern, merged.river);
+      merged.blocks = Math.max(min, Math.min(merged.blocks, max));
       return ownName ? merged : { ...merged, name: cityName(merged.seed) };
     });
 
@@ -178,13 +181,18 @@ export function GenerateCity({ onBack, onClose }: { onBack: () => void; onClose:
             step={1}
             value={blocks}
             aria-valuetext={size}
-            aria-describedby="generate-size-text"
+            aria-describedby={note ? 'generate-size-text generate-size-note' : 'generate-size-text'}
             onChange={(event) => change({ blocks: event.target.valueAsNumber })}
           />
         </label>
         <output id="generate-size-text" htmlFor="generate-size">
           {patternLabel(pattern)} · {size}
         </output>
+        {note && (
+          <p id="generate-size-note" className="muted">
+            {note}
+          </p>
+        )}
         <div className="edit-field">
           Residents a hectare
           <SegmentedControl

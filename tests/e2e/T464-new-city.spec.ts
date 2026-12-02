@@ -23,7 +23,8 @@ async function openForm(page: Page) {
 async function fill(page: Page, blocks: number, seed: number) {
   const size = form(page).getByRole('slider', { name: 'Size' });
   await size.press('Home');
-  for (let b = 4; b < blocks; b++) await size.press('ArrowRight');
+  const least = Number(await size.getAttribute('min'));
+  for (let b = least; b < blocks; b++) await size.press('ArrowRight');
   await form(page).getByRole('spinbutton', { name: 'Seed' }).fill(String(seed));
 }
 
@@ -97,8 +98,11 @@ test('T464 a radial plan with its river in the United Kingdom', async ({ page })
   await form(page).getByRole('button', { name: 'Radial' }).click();
   await form(page).getByRole('button', { name: '80' }).click();
   await form(page).getByLabel('Country').selectOption('gb');
-  await fill(page, 4, 2);
+  await fill(page, 6, 2);
   await expect(form(page).getByText(/^Radial · [\d.]+ km² · about \d+ roads$/)).toBeVisible();
+  // With a river the radial plan starts at 6 blocks, and the form says why.
+  await expect(form(page).getByRole('slider', { name: 'Size' })).toHaveAttribute('min', '6');
+  await expect(form(page).getByText(/a radial plan is at least 6 blocks across/)).toBeVisible();
   // The preview draws the radial plan's streets and its river's water.
   const preview = form(page).getByRole('img', { name: /^Street plan of seed 2/ });
   const inks = () =>
@@ -133,7 +137,7 @@ test('T464 a radial plan with its river in the United Kingdom', async ({ page })
 
   // The inspector shows every option; Generate again fills them and makes the same city.
   const summary = page.getByText(
-    'Radial · 4 blocks across · 80 a hectare · river · United Kingdom · bus plan · seed 2',
+    'Radial · 6 blocks across · 80 a hectare · river · United Kingdom · bus plan · seed 2',
   );
   await expect(summary).toBeVisible();
   await button(page, 'Generate again…').click();

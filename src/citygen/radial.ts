@@ -49,6 +49,11 @@ const RIVER_RUN_M = 400;
 /** How far the river may lie off the middle between two rings. */
 const RIVER_JITTER_M = 15;
 
+/** The smallest radial plan with a river: below 6 blocks there are two rings and the river, 1.5
+ * blocks out, leaves no plan within the limits for most seeds (32 of 40 at 4 and 5 blocks; none
+ * of 40 fails from 6 to the largest). */
+export const RADIAL_RIVER_MIN_BLOCKS = 6;
+
 /** Rings of a radial plan `blocks` across. */
 export const radialRings = (blocks: number) => Math.max(2, Math.floor(blocks / 2));
 
