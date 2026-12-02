@@ -80,7 +80,8 @@ each end and two angled exits, holds 100 m off the runway on every exit, a conne
 one landside access road ending in a one-way forecourt loop. Codes are stated through what the
 importer reads: E stand noses 11.5 m from the terminal (E needs 11.075, F 11.9), E stands 80 m
 apart (72.5 or more), C stands 50 m apart (40.5 to 59.5), at least two C stands. A third of the
-stands (at least one) are E. *Gate:* the airport alone, imported as generated cities are
+stands (at least one) are E. Airside lead review of `46022e68`: remote code E stands on top, one for
+4 to 8 contact stands and two for 9 to 12, 80 m on west of the E stands on a `Remote apron`. *Gate:* the airport alone, imported as generated cities are
 (`generatedImportOptions()`), has no `airport_*` diagnostic; every code as intended (the round-trip
 bench gains a generated mode comparing intended codes); the same options give the same XML.
 

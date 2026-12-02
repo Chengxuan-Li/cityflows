@@ -5016,7 +5016,7 @@ TASK-466 (GC-6): generated airports, written as OSM tags (`src/citygen/airport.t
 unchanged airport importer derives their codes as it does for real airports. The generator states
 each code through what the importer reads: `width` on the runway (45 m; read as code F) and every
 taxi way (23 m for E, 15 m for C), E stand noses 11.5 m from the terminal and E stands 80 m apart,
-C stands 50 m apart (at least two). One runway, a parallel taxiway 180 m off with four exits and
+C stands 50 m apart (at least two), and one or two remote E stands 80 m on, no gate. One runway, a parallel taxiway 180 m off with four exits and
 a runway hold on each 100 m from the centreline, a connector, an apron taxiway (E stands) and a
 taxilane (C stands), lead-ins (`parking_position`), gates, apron, terminal, aerodrome, and a one-way
 forecourt loop. The option `airport: { runwayM, stands }` (organic pattern only) puts it south of

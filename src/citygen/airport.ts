@@ -29,7 +29,8 @@ import { writeOsm } from './xml';
 export interface AirportOptions {
   /** Runway length, 1,200 to 2,800 m. */
   runwayM: number;
-  /** Contact stands, 4 to 12; a third of them (at least one) for code E, the rest code C. */
+  /** Contact stands, 4 to 12; a third of them (at least one) for code E, the rest code C. Remote
+   * code E stands come on top: one for up to 8 contact stands, two for more. */
   stands: number;
 }
 
@@ -74,7 +75,7 @@ export interface AirportIntent {
   runway: { ref: string; code: AirsideCode };
   /** Taxiways and the taxilane by ref. */
   taxi: { ref: string; kind: 'taxiway' | 'taxilane'; code: AirsideCode }[];
-  stands: { ref: string; code: AirsideCode }[];
+  stands: { ref: string; code: AirsideCode; kind: 'contact' | 'remote' }[];
   holds: string[];
 }
 
@@ -187,7 +188,11 @@ export function addAirport(
   );
   const west = eX.at(-1)!,
     east = cX.at(-1)!;
-  const refOf = (x: number) => String([...eX].reverse().concat(cX).indexOf(x) + 1);
+  // Remote code E stands (airside lead, 2026-12-02) further west on the apron taxiway, E's spacing
+  // on from the last contact stand, so a neighbour within 87.5 m refuses F; no gate.
+  const rX = Array.from({ length: stands > 8 ? 2 : 1 }, (_, k) => west - (k + 1) * E_SPACING_M);
+  const refOf = (x: number) =>
+    rX.includes(x) ? `R${rX.indexOf(x) + 1}` : String([...eX].reverse().concat(cX).indexOf(x) + 1);
   const stopY = TERMINAL_Y - NOSE_M;
   const lane = (xs: number[], end: number, ref: string, code: 'C' | 'E') => {
     const roots = xs.map((x) => node(x, APRON_Y));
@@ -203,7 +208,7 @@ export function addAirport(
         [['aeroway', 'parking_position'], ['ref', refOf(x)], ...surface],
       );
   };
-  lane(eX, west - LANE_END_M, 'C', 'E');
+  lane([...eX, ...rX], rX.at(-1)! - LANE_END_M, 'C', 'E');
   lane(cX, east + LANE_END_M, 'T', 'C');
   for (const x of [...eX].reverse().concat(cX))
     node(x, TERMINAL_Y, [
@@ -219,6 +224,11 @@ export function addAirport(
   area(west - APRON_SIDE_M, APRON_FRONT_Y, east + APRON_SIDE_M, TERMINAL_Y, [
     ['aeroway', 'apron'],
     ['name', 'Terminal apron'],
+    ...surface,
+  ]);
+  area(rX.at(-1)! - APRON_SIDE_M, APRON_FRONT_Y, west - APRON_SIDE_M, TERMINAL_Y, [
+    ['aeroway', 'apron'],
+    ['name', 'Remote apron'],
     ...surface,
   ]);
   area(west - TERMINAL_SIDE_M, TERMINAL_Y, east + TERMINAL_SIDE_M, TERMINAL_Y + TERMINAL_DEPTH_M, [
@@ -260,10 +270,13 @@ export function addAirport(
       })),
       { ref: 'T', kind: 'taxilane', code: 'C' },
     ],
-    stands: [...eX]
-      .reverse()
-      .map((x) => ({ ref: refOf(x), code: 'E' as AirsideCode }))
-      .concat(cX.map((x) => ({ ref: refOf(x), code: 'C' }))),
+    stands: [
+      ...rX.map((x) => ({ ref: refOf(x), code: 'E' as const, kind: 'remote' as const })),
+      ...[...eX]
+        .reverse()
+        .map((x) => ({ ref: refOf(x), code: 'E' as const, kind: 'contact' as const })),
+      ...cX.map((x) => ({ ref: refOf(x), code: 'C' as const, kind: 'contact' as const })),
+    ],
     holds,
   };
 }

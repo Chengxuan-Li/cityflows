@@ -27,6 +27,10 @@ runway holds, a gate a stand, no road crossing. Every code as intended in all ni
 | Taxilane T | 15 m | C | C |
 | Stands west of B (a third, at least one; noses 11.5 m from the terminal, 80 m apart) | none | E | E, contact |
 | Stands east of B (the rest, 50 m apart) | none | C | C, contact |
+| Remote stands R1, R2 west of the E stands (one for 4 to 8 contact stands, two for 9 to 12; 80 m apart, on a `Remote apron`, no gate) | none | E | E, remote |
+
+Remote E stands were added after the airside lead's review of `46022e68`; the pictures below
+predate them (the 3D apron picture shows the contact stands only).
 
 ![The airport alone, 2,800 m, 12 stands](airport-2d.png)
 ![Its apron: E stands west of the connector, C stands east; the forecourt loop behind the terminal](airport-apron-2d.png)
@@ -48,9 +52,27 @@ main).
 
 ## Phase 4: a day of flights (pass on the gated seed)
 
-The project of the 7-block city with 2,800 m and 12 stands, airside alone, the default large
-schedule, sampled every second (`--checks`). An hour (07:00 to 08:00) took 1 s of wall time, so the
-day ran.
+The project of the 7-block city with 2,800 m, 12 contact and 2 remote E stands (14 stands), airside
+alone, the default large schedule, sampled every second (`--checks`). An hour (07:00 to 08:00) took
+1 s of wall time, so the day ran.
+
+| Flight seed | Wall | Scheduled | Completed | Diverted | Cancelled | Mean delay | Worst delay | Go-arounds | Overlaps | Runway conflicts | Peak stuck (5 min still) |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 1 (gate) | 5 s | 112 | 111 (99.1%) | 0 | 0 | 151 s | 1,205 s | 5 | 0 | 0 | 0 (1) |
+| 2 | 5 s | 112 | 112 (100%) | 0 | 0 | 111 s | 578 s | 1 | 0 | 0 | 0 (1) |
+| 3 | 5 s | 112 | 112 (100%) | 0 | 0 | 149 s | 814 s | 4 | 0 | 0 | 0 (1) |
+
+Seed 1's one movement short is a 23:49 departure still climbing at midnight; R2 took one arrival.
+Runway conflicts are the real ones (owner-approved pairs left out). One aircraft at a time stood
+still 5 minutes or more off a stand on each seed, never three (no gridlock).
+
+**Ground vehicles** (seed 1, `--vehicles --checks`): 0 turnarounds, 0 visits, 0 served, 0 dropped,
+0 vehicle overlaps; the flights are unchanged (111 of 112). Turnarounds go unserved because the
+generated apron has no airside service roads (`highway=service` with `access=no` or `private`
+within 150 m of the taxi network, `network/airside-service.ts`), so there is no service network and
+no depot. Not fixed here.
+
+Before the remote stands (12 stands, 96 movements):
 
 | Flight seed | Wall | Scheduled | Completed | Diverted | Cancelled | Mean delay | Worst delay | Go-arounds | Overlaps | Runway conflicts | Peak stuck |
 |---|---|---|---|---|---|---|---|---|---|---|---|
@@ -66,10 +88,11 @@ departures go with them. Read only, not gated.
 
 ## For the airside lead
 
-- Seed 2's evening diversions: four E stands of twelve meet the large default schedule's widebody
-  share on average but not at its evening peak. The generator could give more E stands or remote E
-  stands; the schedule (`demand/flight-schedule.ts`) is not touched.
+- Seed 2's evening diversions without remote stands are gone with them (112 of 112).
 - The importer's runway F moves the holds back for an 80 m span (phase 1 note 1); holds are 100 m
   from the centreline and the day ran with them.
-- In the 2D view no aircraft were drawn at the stands while the flight board showed them parked
-  (the 3D view draws them); not traced, the pictures were read off the canvas with the pane hidden.
+- No aircraft in the 2D view: the scene passes the 2D aircraft layer the box of the compiled road
+  nodes (`render/scene.ts`, `mapBounds`), and every road node of the generated airport (access road,
+  forecourt) lies north of the terminal. In the 7-block city the road nodes reach y = 296 m (the
+  importer's frame, y south), the stands lie at y = 407 m, the runway further south: the canvas's
+  `data-aircraft` reads 0 with 5 aircraft active. The 3D view draws them. `src/render` not edited.

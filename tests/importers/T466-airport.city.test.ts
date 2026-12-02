@@ -48,7 +48,7 @@ function codes(city: City, intent: AirportIntent) {
 const intended = (intent: AirportIntent) => ({
   runway: [intent.runway.code],
   taxi: Object.fromEntries(intent.taxi.map((t) => [t.ref, t.code])),
-  stands: Object.fromEntries(intent.stands.map((s) => [s.ref, `${s.code} contact`])),
+  stands: Object.fromEntries(intent.stands.map((s) => [s.ref, `${s.code} ${s.kind}`])),
   holds: [...intent.holds].sort(),
 });
 
@@ -66,10 +66,13 @@ test('a generated airport imports with the codes it intends', () => {
     if (!result.ok) continue;
     expect(result.diagnostics.filter((d) => d.code.startsWith('airport'))).toEqual([]);
     const { intent } = planAirport(options);
-    expect(intent.stands.filter((s) => s.code === 'E')).toHaveLength(Math.round(stands / 3));
+    expect(intent.stands.filter((s) => s.code === 'E' && s.kind === 'contact')).toHaveLength(
+      Math.round(stands / 3),
+    );
     expect(codes(result.city, intent)).toEqual(intended(intent));
     expect(Object.values(result.city.airport!.runways)[0]!.lengthM).toBeCloseTo(runwayM, 1);
     expect(Object.keys(result.city.airport!.gates)).toHaveLength(stands);
+    expect(intent.stands.filter((s) => s.kind === 'remote')).toHaveLength(stands > 8 ? 2 : 1);
   }
   expect(generateAirport({ seed: 2, runwayM: 2000, stands: 7 })).not.toBe(
     generateAirport({ seed: 1, runwayM: 2000, stands: 7 }),
