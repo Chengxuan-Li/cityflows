@@ -1,14 +1,51 @@
-import { lazy, Suspense } from 'react';
+import { lazy, Suspense, useLayoutEffect, useRef } from 'react';
 import { scenarios } from '../fixtures/scenarios';
 import { MenuItem, PopoverButton, Sheet, ToolbarButton, type ToolbarAction } from './controls';
 import { realPlaces } from './bundled-projects';
 import { byId, closeSheet, useEnabled } from './commands';
 import { ExportMenu } from './export-menu';
+import { GenerateCity } from './new-city/form';
 import { RunControls } from './run-bar';
 import { useAppStore } from './store';
 import { Toolbox } from './toolbox';
 
 const ImportWizard = lazy(() => import('./import/wizard'));
+
+/** TASK-464 (decision 5): the one question before a path replaces an edited city. */
+function ReplaceQuestion() {
+  const answer = useAppStore((state) => state.replaceQuestion);
+  const name = useAppStore((state) => state.session?.project.city.name);
+  const ref = useRef<HTMLDialogElement>(null);
+  useLayoutEffect(() => {
+    const dialog = ref.current!;
+    if (answer && !dialog.open) dialog.showModal();
+    if (!answer && dialog.open) dialog.close();
+  }, [answer]);
+  return (
+    <dialog
+      ref={ref}
+      role="alertdialog"
+      className="sheet replace-question"
+      aria-labelledby="replace-title"
+      aria-describedby="replace-text"
+      onCancel={(event) => {
+        event.preventDefault();
+        answer?.(false);
+      }}
+    >
+      <h2 id="replace-title">Replace {name ?? 'the city'}?</h2>
+      <p id="replace-text">Its edits are lost unless you save the project first.</p>
+      <div className="sheet-actions">
+        <button autoFocus onClick={() => answer?.(false)}>
+          Cancel
+        </button>
+        <button className="primary" onClick={() => answer?.(true)}>
+          Replace
+        </button>
+      </div>
+    </dialog>
+  );
+}
 
 /** The unified toolbar: file actions, history, tools, run controls and the sidebar toggles. */
 export function TopBar() {
@@ -19,7 +56,8 @@ export function TopBar() {
   const inspectorOpen = useAppStore((state) => state.inspectorOpen);
   // A selection made while the inspector is hidden marks its toggle instead of reopening it.
   const waiting = useAppStore((state) => !state.inspectorOpen && state.selection !== null);
-  const { open, toggleSidebar, toggleInspector } = useAppStore.getState();
+  const { open, confirmReplace, showSheet, toggleSidebar, toggleInspector } =
+    useAppStore.getState();
   const city = session?.project.city;
   // The actions are plain objects shared by the toolbar and its overflow menu.
   const run = (id: keyof typeof byId) => () => void byId[id].run();
@@ -154,7 +192,10 @@ export function TopBar() {
         onChange={(event) => {
           const file = event.currentTarget.files?.[0];
           event.currentTarget.value = '';
-          if (file) void open(file);
+          if (file)
+            void confirmReplace().then((replace) => {
+              if (replace) void open(file);
+            });
         }}
       />
       {sheet === 'import' && (
@@ -171,6 +212,23 @@ export function TopBar() {
         onClose={() => closeSheet('new')}
         className="new-picker"
       >
+        <section aria-labelledby="new-generate">
+          <h3 id="new-generate">Generated</h3>
+          <ul className="scenario-list">
+            <li>
+              <button
+                aria-labelledby="new-generate-city"
+                aria-describedby="new-generate-note"
+                onClick={() => showSheet('generate')}
+              >
+                <span id="new-generate-city">Generate a city…</span>
+                <small id="new-generate-note">
+                  Streets of an invented city from a size and a seed
+                </small>
+              </button>
+            </li>
+          </ul>
+        </section>
         {[
           { key: 'real', title: 'Real places', entries: realPlaces },
           { key: 'test', title: 'Test layouts', entries: scenarios },
@@ -183,7 +241,8 @@ export function TopBar() {
                   <button
                     aria-labelledby={`new-${entry.id}`}
                     aria-describedby={'note' in entry ? `new-${entry.id}-note` : undefined}
-                    onClick={() => {
+                    onClick={async () => {
+                      if (!(await confirmReplace())) return;
                       closeSheet('new');
                       void open(entry.id);
                     }}
@@ -197,6 +256,17 @@ export function TopBar() {
           </section>
         ))}
       </Sheet>
+      <Sheet
+        title="Generate a city"
+        open={sheet === 'generate'}
+        onClose={() => closeSheet('generate')}
+        className="new-picker"
+      >
+        {sheet === 'generate' && (
+          <GenerateCity onBack={() => showSheet('new')} onClose={() => closeSheet('generate')} />
+        )}
+      </Sheet>
+      <ReplaceQuestion />
     </header>
   );
 }
