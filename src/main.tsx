@@ -22,14 +22,15 @@ if (import.meta.env.DEV || import.meta.env.MODE === 'test') {
     },
     movementId: (index) => useAppStore.getState().session!.loadedCompiled.movements[index]!.id,
     generatedHashes: async (options) => {
-      const [{ generateStreets }, { importGenerated, roundedCityJson }, { sha256 }] =
+      const [{ generateStreets }, { roundedCityJson }, { makeGeneratedCity }, { sha256 }] =
         await Promise.all([
           import('./citygen/streets'),
           import('./importers/generated'),
+          import('./ui/new-city/city'),
           import('./project/hash'),
         ]);
       const encode = (text: string) => new TextEncoder().encode(text);
-      const result = importGenerated(options);
+      const result = makeGeneratedCity(options);
       if (!result.ok) throw new Error(JSON.stringify(result.diagnostics.slice(-3)));
       return {
         xml: await sha256(encode(generateStreets(options))),
@@ -38,11 +39,11 @@ if (import.meta.env.DEV || import.meta.env.MODE === 'test') {
       };
     },
     openGenerated: async (options) => {
-      const [{ importGenerated }, { defaultScenario }] = await Promise.all([
-        import('./importers/generated'),
+      const [{ makeGeneratedCity }, { defaultScenario }] = await Promise.all([
+        import('./ui/new-city/city'),
         import('./fixtures/scenarios'),
       ]);
-      const result = importGenerated(options);
+      const result = makeGeneratedCity(options);
       if (!result.ok) throw new Error(JSON.stringify(result.diagnostics.slice(-3)));
       const scenario = defaultScenario('grid5x5');
       scenario.id = 'generated';

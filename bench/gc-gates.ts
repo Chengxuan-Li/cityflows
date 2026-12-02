@@ -14,6 +14,7 @@ import { importBusStops } from '../src/importers/osm/bus-stops';
 import { parseOsm } from '../src/importers/osm/parse';
 import type { ImportOptions } from '../src/importers/types';
 import { compile, type CompiledCity, type Diagnostic } from '../src/network';
+import { generatedCityImportOptions, withBusLines } from '../src/ui/new-city/city';
 import { carService } from '../src/network/car-service';
 import type { City } from '../src/schema';
 import type { TrafficEngine } from '../src/sim/types';
@@ -55,16 +56,17 @@ export interface Generator {
   generate: GenerateStreets;
   /** TASK-461's `generatedImportOptions`; absent, `GENERATED_IMPORT`. */
   importOptions?: (options: GcOptions) => ImportOptions;
-  /** What the app does to the imported city (TASK-461's `labelGenerated`); absent, nothing. */
+  /** What the app does to the imported city (TASK-461's `labelGenerated`, TASK-463's bus lines);
+   * absent, nothing. */
   label?: (city: City, options: GcOptions, seed: number) => City;
 }
 
 /** The street patterns of the generator on main (TASK-461 phase 3). */
 export const PATTERNS = ['organic', 'radial'];
 
-/** A pattern of `src/citygen`, made as `importGenerated` makes it (streets and, TASK-462, land
- * use at the given density, 150 where absent), with the XML kept for its hash. `<pattern>+river`
- * adds TASK-461's river. */
+/** A pattern of `src/citygen`, made as `makeGeneratedCity` makes it (streets and, TASK-462, land
+ * use at the given density, 150 where absent; TASK-463 bus stops and lines), with the XML kept for
+ * its hash. `<pattern>+river` adds TASK-461's river. */
 export function citygen(spec: string): Generator {
   const [pattern, extra] = spec.split('+');
   if (extra !== undefined && extra !== 'river') throw new Error(`Unknown option +${extra}`);
@@ -78,9 +80,12 @@ export function citygen(spec: string): Generator {
     }) as CityOptions;
   return {
     generate: (options, seed) => generateStreets(cityOptions(options, seed)),
-    importOptions: generatedImportOptions,
+    importOptions: generatedCityImportOptions,
     label: (city, options, seed) =>
-      labelGenerated(city, { version: GENERATOR_VERSION, options: cityOptions(options, seed) }),
+      withBusLines(
+        labelGenerated(city, { version: GENERATOR_VERSION, options: cityOptions(options, seed) }),
+        seed,
+      ).city,
   };
 }
 
@@ -133,6 +138,8 @@ export function generatedSource(name: string, generator: Generator, options: GcO
       const generateS = seconds(started);
       started = performance.now();
       const result = importOsm(xml, generator.importOptions?.(options) ?? GENERATED_IMPORT);
+      // The import alone, as Freiburg's yardstick (rule 6); the bus lines are in the row's time.
+      const importS = seconds(started);
       const city = result.ok
         ? (generator.label?.(result.city, options, seed) ?? result.city)
         : null;
@@ -141,7 +148,7 @@ export function generatedSource(name: string, generator: Generator, options: GcO
         city,
         diagnostics: result.diagnostics,
         generateS,
-        importS: seconds(started),
+        importS,
       };
     },
   };
