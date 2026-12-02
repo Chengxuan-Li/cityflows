@@ -1,0 +1,270 @@
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import process from 'node:process';
+import {
+  BARS,
+  DEFAULT_ROADS,
+  geometryReading,
+  readBars,
+  type Bars,
+  type GcRow,
+  type GeometryColumn,
+} from './gc-gates';
+
+// TASK-465: rules 1 to 6 judged over the rows of `bench/gc-gates.ts`, and the table. A verdict is
+// null where the rule was not run or does not apply (a fixture has no XML and no import time).
+// Correctness bars hold on each run; the failed share is read on the mean of a source's runs.
+// Usage: npm run gc-gates -- ... writes it; `node ... bench/gc-table.ts <out dir>` rewrites it.
+
+export type Verdict = { pass: boolean; why: string[] } | null;
+
+const verdict = (why: (string | false)[]): Verdict => {
+  const failed = why.filter((w): w is string => !!w);
+  return { pass: !failed.length, why: failed };
+};
+
+/** Gated columns: every column but the inventories, which count what exists, not what is wrong. */
+export const gatedColumns = () =>
+  (Object.keys(geometryReading) as GeometryColumn[]).filter(
+    (column) => geometryReading[column] !== 'inventory',
+  );
+
+/** Rules 1 to 6 of one row (index 0 is rule 1); rule 4's failed share is judged over the source. */
+export function judgeRow(row: GcRow, bars: Bars, freiburgImportS: number | null): Verdict[] {
+  const i = row.import;
+  const rule1 = verdict([
+    i.errors.length > 0 && `errors ${i.errors.join(', ')}`,
+    i.roadTooShort > 0 && `${i.roadTooShort} road_too_short`,
+    i.components !== 1 && `${i.components} components`,
+    i.disconnectedRoads > 0 && `${i.disconnectedRoads} disconnected roads`,
+    i.unsupportedTags > 0 && `${i.unsupportedTags} unsupported-tag warnings`,
+  ]);
+  const rule2 = row.repeat
+    ? verdict([
+        row.repeat.xmlHash !== row.xmlHash && 'XML hash differs in a second process',
+        row.repeat.cityHash !== row.cityHash && 'City hash differs in a second process',
+      ])
+    : null;
+  const g = row.geometry;
+  const rule3 = g
+    ? verdict([
+        ...gatedColumns().map(
+          (c) =>
+            g.perRoad[c] > bars.worst[c] && `${c} ${round(g.perRoad[c])} > ${round(bars.worst[c])}`,
+        ),
+        g.forkPer1000 > BARS.forkPer1000 && `${g.forkRoads} fork-class roads`,
+      ])
+    : null;
+  const m = row.morning;
+  const rule4 = m
+    ? verdict([
+        m.gridlocked > 0 && `${m.gridlocked} gridlocked`,
+        m.noRoute > 0 && `${m.noRoute} no route`,
+        m.worstVisitS >= BARS.worstVisitS &&
+          `worst visit ${m.worstVisitS.toFixed(0)} s on ${m.worstVisitRoad}`,
+      ])
+    : null;
+  const r = row.reach;
+  const rule5 = r
+    ? verdict([
+        r.unreachableByCar.length > 0 && `${r.unreachableByCar.length} places not by car`,
+        r.walkOutside.length > 0 && `${r.walkOutside.length} places outside the walk core`,
+        r.stopsOff.length > 0 && `${r.stopsOff.length} stops off a routable lane`,
+      ])
+    : null;
+  const { generateS, importS } = row.time;
+  const ratio = importS !== null && freiburgImportS ? importS / freiburgImportS : null;
+  const rule6 =
+    generateS === null
+      ? null
+      : verdict([
+          generateS >= BARS.generateS && `generate ${generateS.toFixed(2)} s`,
+          row.options?.roads === DEFAULT_ROADS &&
+            (ratio === null
+              ? 'no Freiburg import on this run'
+              : ratio > BARS.importRatio && `import ${ratio.toFixed(2)} of Freiburg's`),
+        ]);
+  return [rule1, rule2, rule3, rule4, rule5, rule6];
+}
+
+const meanShare = (rows: GcRow[]) => {
+  const runs = rows.flatMap((r) => (r.morning ? [r.morning.failedShare] : []));
+  return runs.length ? runs.reduce((a, b) => a + b, 0) / runs.length : null;
+};
+
+/** Each source's rules over its rows: null where no row ran the rule, else all rows must pass;
+ * rule 4 also needs the mean failed share under 2%. */
+export function judge(rows: GcRow[], bars: Bars, freiburgImportS: number | null) {
+  const verdicts = rows.map((row) => judgeRow(row, bars, freiburgImportS));
+  const sources: Record<string, Verdict[]> = {};
+  for (const source of new Set(rows.map((r) => r.source))) {
+    const mine = rows.flatMap((r, k) => (r.source === source ? [verdicts[k]!] : []));
+    sources[source] = [0, 1, 2, 3, 4, 5].map((rule) => {
+      const run = mine.flatMap((v) => (v[rule] ? [v[rule]] : []));
+      if (!run.length) return null;
+      const why = [...new Set(run.flatMap((v) => v.why))];
+      const share = rule === 3 ? meanShare(rows.filter((r) => r.source === source)) : null;
+      if (share !== null && share >= BARS.failedShare)
+        why.push(`failed ${(100 * share).toFixed(2)}% of local arrivals on the mean`);
+      return { pass: !why.length, why };
+    });
+  }
+  return { rows: verdicts, sources };
+}
+
+const round = (n: number) => +n.toFixed(3);
+const cell = (v: Verdict) => (v === null ? '-' : v.pass ? 'pass' : `FAIL: ${v.why.join('; ')}`);
+const line = (cells: (string | number)[]) => `| ${cells.join(' | ')} |`;
+const table = (header: string[], rows: (string | number)[][]) =>
+  [line(header), line(header.map(() => '---')), ...rows.map(line)].join('\n') + '\n';
+const fixed = (n: number | null | undefined, digits = 2) =>
+  n === null || n === undefined ? '-' : n.toFixed(digits);
+
+export function gcTable(rows: GcRow[], bars: Bars, freiburgImportS: number | null): string {
+  const { rows: verdicts, sources } = judge(rows, bars, freiburgImportS);
+  const id = (r: GcRow) => [r.source, r.seed];
+  const ratio = (r: GcRow) =>
+    r.time.importS !== null && freiburgImportS ? fixed(r.time.importS / freiburgImportS) : '-';
+  return [
+    `Freiburg's cold import on this run: ${fixed(freiburgImportS)} s. Bars: ${JSON.stringify(BARS)}.`,
+    '',
+    '## Rules by source',
+    '',
+    table(
+      ['Source', 'Rows', 'Failed share (mean)', ...[1, 2, 3, 4, 5, 6].map((n) => `Rule ${n}`)],
+      Object.entries(sources).map(([source, v]) => {
+        const mine = rows.filter((r) => r.source === source);
+        const share = meanShare(mine);
+        return [
+          source,
+          mine.length,
+          share === null ? '-' : `${(100 * share).toFixed(2)}%`,
+          ...v.map(cell),
+        ];
+      }),
+    ),
+    '## Rules by row',
+    '',
+    table(
+      ['Source', 'Seed', ...[1, 2, 3, 4, 5, 6].map((n) => `Rule ${n}`)],
+      rows.map((r, k) => [...id(r), ...verdicts[k]!.map(cell)]),
+    ),
+    '## Import, repeat and time',
+    '',
+    table(
+      [
+        ...['Source', 'Seed', 'Roads', 'Nodes', 'Junctions', 'Errors', 'Too short', 'Components'],
+        ...['Disconnected roads', 'Unsupported tags', 'XML hash', 'City hash', 'Repeat'],
+        ...['Generate s', 'Import s', 'Of Freiburg', 'Compile s', 'Audit s', 'Morning s', 'Row s'],
+      ],
+      rows.map((r) => [
+        ...[...id(r), r.import.roads, r.import.nodes, r.geometry?.junctions ?? '-'],
+        ...[r.import.errors.length, r.import.roadTooShort, r.import.components],
+        ...[r.import.disconnectedRoads, r.import.unsupportedTags],
+        ...[r.xmlHash?.slice(0, 12) ?? '-', r.cityHash?.slice(0, 12) ?? '-'],
+        r.repeat
+          ? r.repeat.xmlHash === r.xmlHash && r.repeat.cityHash === r.cityHash
+            ? 'same'
+            : 'differs'
+          : '-',
+        ...[fixed(r.time.generateS), fixed(r.time.importS), ratio(r), fixed(r.time.compileS)],
+        ...[fixed(r.geometry?.auditS, 1), fixed(r.morning?.morningS, 1), fixed(r.time.rowS, 1)],
+      ]),
+    ),
+    '## Morning at 0.15, 07:00 to 10:00 (demand seed = city seed)',
+    '',
+    table(
+      [
+        ...['Source', 'Seed', 'Persons', 'Completed', 'Failed', 'Gridlocked', 'No route'],
+        ...['No parking', 'Local arrivals', 'Failed share', 'Stalled heads', 'Mean delay s'],
+        ...['Worst visit s (road)', 'State hash'],
+      ],
+      rows.flatMap((r) => {
+        const m = r.morning;
+        if (!m) return [];
+        return [
+          [
+            ...[...id(r), m.persons, m.completed, m.failed, m.gridlocked, m.noRoute, m.noParking],
+            ...[m.localArrivals, `${(100 * m.failedShare).toFixed(2)}%`, m.stalledHeads],
+            ...[
+              m.meanDelayS.toFixed(1),
+              `${m.worstVisitS.toFixed(0)} (${m.worstVisitRoad || '-'})`,
+            ],
+            m.stateHash,
+          ],
+        ];
+      }),
+    ),
+    '## Reach',
+    '',
+    table(
+      [
+        'Source',
+        'Seed',
+        'Places',
+        'By car',
+        'Outside the walk core',
+        'Not on the walk graph',
+        'Stops',
+        'Stops off',
+      ],
+      rows.flatMap((r) => {
+        const x = r.reach;
+        if (!x) return [];
+        return [
+          [
+            ...id(r),
+            x.places,
+            x.placesByCar,
+            x.walkOutside.length,
+            x.walkUnattached,
+            x.stops,
+            x.stopsOff.length,
+          ],
+        ];
+      }),
+    ),
+    '## Geometry per 1,000 roads or junctions (maxima as they are)',
+    '',
+    table(
+      ['Measure', 'Read', 'Bar (worst German)', ...rows.map((r) => `${r.source} ${r.seed}`)],
+      [
+        ...(Object.keys(geometryReading) as GeometryColumn[]).map((c) => [
+          c,
+          geometryReading[c],
+          round(bars.worst[c]),
+          ...rows.map((r) => (r.geometry ? round(r.geometry.perRoad[c]) : '-')),
+        ]),
+        [
+          'fork-lanes outside 2 m',
+          'road',
+          BARS.forkPer1000,
+          ...rows.map((r) => (r.geometry ? round(r.geometry.forkPer1000) : '-')),
+        ],
+      ],
+    ),
+  ].join('\n');
+}
+
+/** The table over every row in `out` (and Freiburg's import there), written to `out/table.md`. */
+export function writeTable(out: string): string {
+  const rows = readdirSync(out)
+    .filter((f) => /-s\d+\.json$/.test(f))
+    .map((f) => JSON.parse(readFileSync(join(out, f), 'utf8')) as GcRow)
+    .sort((a, b) => (a.source < b.source ? -1 : a.source > b.source ? 1 : a.seed - b.seed));
+  const freiburg = join(out, 'freiburg-import.json');
+  const text = gcTable(
+    rows,
+    readBars(),
+    existsSync(freiburg)
+      ? (JSON.parse(readFileSync(freiburg, 'utf8')) as { importS: number }).importS
+      : null,
+  );
+  writeFileSync(join(out, 'table.md'), text);
+  return text;
+}
+
+if (process.argv[1]?.replaceAll('\\', '/').endsWith('bench/gc-table.ts')) {
+  if (!process.argv[2]) throw new Error('Usage: gc-table <out dir>');
+  console.info(writeTable(process.argv[2]));
+}
