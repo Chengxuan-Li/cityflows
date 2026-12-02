@@ -1,5 +1,6 @@
 import { createRandom, type Random } from '../geo/random';
 import { NAME_PARTS, NAME_WORDS } from './names';
+import { addBusStops, type StopPair } from './transit';
 import { writeOsm } from './xml';
 
 /**
@@ -15,11 +16,12 @@ import { writeOsm } from './xml';
  * two arterials a collector, the rest local streets. Some local links are left out, making T
  * junctions and longer blocks; one pair of local streets in each direction is one-way in opposite
  * directions; one collector crossing is a roundabout. Crossings of collectors and arterials are
- * signalised with turn lanes; a minor street gives way or stops before a major one.
+ * signalised with turn lanes; a minor street gives way or stops before a major one. Bus stop
+ * pairs stand along the arterials (`transit.ts`, TASK-463).
  */
 
 /** Raised whenever the same options would give different XML. */
-export const GENERATOR_VERSION = 1;
+export const GENERATOR_VERSION = 2;
 
 export interface StreetOptions {
   pattern: 'organic';
@@ -80,6 +82,8 @@ export interface StreetPlan {
   ways: PlanWay[];
   /** Metres around the centre. */
   bounds: { west: number; south: number; east: number; north: number };
+  /** TASK-463: the bus stop pairs, whose poles are among `nodes`. */
+  busStops: StopPair[];
 }
 
 interface Point {
@@ -108,7 +112,10 @@ export function planStreets(options: StreetOptions): StreetPlan {
   const root = createRandom(seed);
   for (let attempt = 0; attempt < ATTEMPTS; attempt++) {
     const plan = organicGrid(options, root.derive(attempt));
-    if (plan && withinLimits(plan)) return plan;
+    if (plan && withinLimits(plan)) {
+      plan.busStops = addBusStops(plan);
+      return plan;
+    }
   }
   throw new Error(`No street plan within the limits for seed ${seed} after ${ATTEMPTS} attempts`);
 }
@@ -462,6 +469,7 @@ function organicGrid(options: StreetOptions, random: Random): StreetPlan | null 
     nodes,
     ways: [],
     bounds: { west: Infinity, south: Infinity, east: -Infinity, north: -Infinity },
+    busStops: [],
   };
   for (const index of latticeIds.keys()) {
     const p = position(index);
