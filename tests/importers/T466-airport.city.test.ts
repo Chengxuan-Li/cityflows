@@ -1,5 +1,7 @@
+import { execFileSync } from 'node:child_process';
+import process from 'node:process';
 import { expect, test } from 'vitest';
-import { gcRow, sourceOf } from '../../bench/gc-gates';
+import { gcRow, makeHashes, sourceOf } from '../../bench/gc-gates';
 import { judgeRow } from '../../bench/gc-table';
 import {
   airportFrame,
@@ -18,7 +20,8 @@ import { limit } from '../timeouts';
 
 // TASK-466 phases 2 and 3: a generated airport written as OSM tags, read back by the unchanged
 // importer with the codes the generator intends; and an organic city with one (TASK-465 rules 1
-// and 5, the same XML again, no street over the airside). Rule 2 in a second process:
+// and 5, the same XML again, no street over the airside; rule 2, the same hashes in a second
+// process, for the first). Rule 2 over more seeds:
 // `npm run gc-gates -- <dir> --source organic+airport@7 --seeds 1-3 --repeat`.
 // `bench/airport-round-trip.ts --generated` reads nine airport sizes.
 
@@ -121,6 +124,16 @@ test(
       const plan = planCity(options);
       expect(codes(city, plan.airport!.intent!), spec).toEqual(intended(plan.airport!.intent!));
       expect(writeOsm(plan), spec).toBe(made.xml);
+      if (seed === 1) {
+        const script = `import { makeHashes, sourceOf } from './bench/gc-gates.ts';
+          console.log(JSON.stringify(makeHashes(sourceOf('${spec}'), ${seed})));`;
+        const other = execFileSync(
+          process.execPath,
+          ['--experimental-strip-types', '--import', './bench/register.ts', '--input-type=module'],
+          { input: script, encoding: 'utf8' },
+        );
+        expect(JSON.parse(other), spec).toEqual(makeHashes({ ...source, make: () => made }, seed));
+      }
       // One access road: the only street in the southern half of the street-free strip.
       const top = plan.airport!.origin.y + airportFrame(options.airport).boundaryNorth;
       const y = new Map(plan.nodes.map((n) => [n.id, n.y]));

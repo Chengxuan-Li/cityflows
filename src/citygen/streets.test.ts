@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { parseOsm } from '../importers/osm/parse';
 import { planCity } from './land-use';
-import { circlePoint } from './radial';
+import { circlePoint, RADIAL_RIVER_MIN_BLOCKS } from './radial';
 import {
   MAX_ARM_COS,
   MIN_EDGE_M,
@@ -222,6 +222,20 @@ describe('TASK-461 street plans', () => {
         }
   });
 
+  it('the river crosses the whole map, also where an airport widens it', () => {
+    for (let seed = 1; seed <= 3; seed++)
+      for (const options of [
+        withRiver(organic(seed, 9)),
+        { ...withRiver(organic(seed, 9)), airport: { runwayM: 2800, stands: 12 } },
+        { ...withRiver(organic(seed, 7)), airport: { runwayM: 1200, stands: 4 } },
+      ]) {
+        const { river, bounds } = planStreets(options);
+        const xs = river!.map((p) => p.x);
+        expect(Math.min(...xs), JSON.stringify(options)).toBeLessThan(bounds.west - 200);
+        expect(Math.max(...xs), JSON.stringify(options)).toBeGreaterThan(bounds.east + 200);
+      }
+  });
+
   it('options outside the range are refused', () => {
     expect(() => planStreets(organic(1, 3))).toThrow(RangeError);
     expect(() => planStreets(organic(1.5))).toThrow(RangeError);
@@ -229,5 +243,15 @@ describe('TASK-461 street plans', () => {
     // A radial plan names each ring and spoke with a word of its own: 60 words at most.
     expect(() => planStreets(radial(1, 21))).not.toThrow();
     expect(() => planStreets(radial(1, 22))).toThrow(RangeError);
+  });
+
+  it('a radial plan with a river starts at its minimum size, and every seed there plans', () => {
+    // Below it two rings leave the river no room: 32 of 40 seeds found no plan at 4 and 5 blocks.
+    expect(() => planStreets(withRiver(radial(1, RADIAL_RIVER_MIN_BLOCKS - 1)))).toThrow(
+      /radial plan with a river needs at least 6 blocks/,
+    );
+    expect(() => planStreets(radial(1, RADIAL_RIVER_MIN_BLOCKS - 1))).not.toThrow();
+    for (let seed = 1; seed <= 40; seed++)
+      expect(planStreets(withRiver(radial(seed, RADIAL_RIVER_MIN_BLOCKS))).river).not.toBeNull();
   });
 });

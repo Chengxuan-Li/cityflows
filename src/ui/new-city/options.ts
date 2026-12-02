@@ -1,6 +1,6 @@
 import { DEFAULT_DENSITY, DENSITIES, type Density } from '../../citygen/land-use';
 import { NAME_WORDS } from '../../citygen/names';
-import { radialLines } from '../../citygen/radial';
+import { RADIAL_RIVER_MIN_BLOCKS, radialLines } from '../../citygen/radial';
 import { isStreet, MAX_BLOCKS, MIN_BLOCKS, type StreetPlan } from '../../citygen/streets';
 import { defaultScenario } from '../../fixtures/scenarios';
 import type { Project } from '../../project/types';
@@ -73,12 +73,18 @@ type Fit = [number, number, number];
  * worker's heap above it. The preview draws up to the generator's limit.
  */
 export const LARGEST_BLOCKS = 19;
-/** The generator's range; a radial plan has a street name each, so it ends earlier. */
-export function sizeRange(pattern: Pattern) {
+/** The generator's range; a radial plan has a street name each, so it ends earlier, and with a
+ * river it starts later: two rings leave the river no room. */
+export function sizeRange(pattern: Pattern, river: boolean) {
   let max = MAX_BLOCKS;
   if (pattern === 'radial') while (radialLines(max) > NAME_WORDS.length) max--;
-  return { min: MIN_BLOCKS, max };
+  return { min: pattern === 'radial' && river ? RADIAL_RIVER_MIN_BLOCKS : MIN_BLOCKS, max };
 }
+/** Why the size starts above the generator's least, or null. */
+export const sizeNote = (pattern: Pattern, river: boolean) =>
+  sizeRange(pattern, river).min > MIN_BLOCKS
+    ? `With a river, a radial plan is at least ${RADIAL_RIVER_MIN_BLOCKS} blocks across, to leave the river room between its rings.`
+    : null;
 export const SEED_RANGE = { min: 1, max: 999_999 } as const;
 /** The share of residents who travel, as the import wizard sets it. */
 export const PERSONS_PER_RESIDENT = 0.15;
@@ -112,8 +118,9 @@ export function formError(form: CityForm): string | null {
   if (!form.name.trim()) return 'Give the city a name.';
   if (!Number.isSafeInteger(form.seed) || form.seed < SEED_RANGE.min || form.seed > SEED_RANGE.max)
     return `The seed is a whole number from ${SEED_RANGE.min} to ${SEED_RANGE.max.toLocaleString('en')}.`;
-  if (form.blocks > sizeRange(form.pattern).max)
-    return `A radial plan is at most ${sizeRange(form.pattern).max} blocks across.`;
+  const range = sizeRange(form.pattern, form.river);
+  if (form.blocks > range.max) return `A radial plan is at most ${range.max} blocks across.`;
+  if (form.blocks < range.min) return `Choose at least ${range.min} blocks.`;
   if (form.blocks > LARGEST_BLOCKS)
     return `Up to ${LARGEST_BLOCKS} blocks for now: larger cities are not yet measured in the browser.`;
   return null;

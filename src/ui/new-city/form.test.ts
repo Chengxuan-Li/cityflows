@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { radialLines } from '../../citygen/radial';
+import { RADIAL_RIVER_MIN_BLOCKS, radialLines } from '../../citygen/radial';
 import { NAME_WORDS } from '../../citygen/names';
 import { MAX_BLOCKS, MIN_BLOCKS, planStreets } from '../../citygen/streets';
 import type { City } from '../../schema';
@@ -14,6 +14,7 @@ import {
   generatorOptions,
   LARGEST_BLOCKS,
   roadsForPlan,
+  sizeNote,
   sizeRange,
   type CityForm,
 } from './options';
@@ -24,14 +25,23 @@ describe('TASK-464 the New-city form', () => {
   it('limits follow the ladder', () => {
     // The generator's range is drawn; a radial plan ends where its streets run out of names. The
     // dialog creates up to 19 blocks until TASK-465 phases 3 and 4 measure larger cities.
-    expect(sizeRange('organic')).toEqual({ min: MIN_BLOCKS, max: MAX_BLOCKS });
-    const radial = sizeRange('radial').max;
+    expect(sizeRange('organic', true)).toEqual({ min: MIN_BLOCKS, max: MAX_BLOCKS });
+    const radial = sizeRange('radial', false).max;
+    // With a river a radial plan starts at 6 blocks (the generator's own limit), and says why.
+    expect(sizeRange('radial', true)).toEqual({ min: RADIAL_RIVER_MIN_BLOCKS, max: radial });
+    expect(sizeRange('radial', false).min).toBe(MIN_BLOCKS);
+    expect(sizeNote('radial', true)).toMatch(/at least 6 blocks/);
+    expect(sizeNote('radial', false)).toBeNull();
+    expect(sizeNote('organic', true)).toBeNull();
     expect(radialLines(radial)).toBeLessThanOrEqual(NAME_WORDS.length);
     expect(radialLines(radial + 1)).toBeGreaterThan(NAME_WORDS.length);
     const form = defaultForm();
     expect(formError({ ...form, blocks: LARGEST_BLOCKS })).toBeNull();
     expect(formError({ ...form, blocks: LARGEST_BLOCKS + 1 })).toMatch(/not yet measured/);
     expect(formError({ ...form, pattern: 'radial', blocks: radial + 1 })).toMatch(/radial/);
+    expect(formError({ ...form, pattern: 'radial', blocks: 5 })).toMatch(/at least 6 blocks/);
+    expect(formError({ ...form, pattern: 'radial', blocks: 5, river: false })).toBeNull();
+    expect(() => plan({ ...form, pattern: 'radial', blocks: 5 })).toThrow(/at least 6 blocks/);
     expect(formError({ ...form, seed: 0 })).toMatch(/seed/);
     expect(formError({ ...form, seed: 1.5 })).toMatch(/seed/);
     expect(formError({ ...form, name: ' ' })).toMatch(/name/);
