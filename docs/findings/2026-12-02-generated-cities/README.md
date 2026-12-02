@@ -37,7 +37,8 @@ npm run gc-gates -- <dir> --patterns organic+river,radial+river --blocks 7 --see
 - **Rule 1:** on every row 0 errors, 0 `road_too_short`, 1 lane component, 0 disconnected roads, 0 unsupported-tag warnings.
 - **Rule 2:** XML and exact `City` hash the same in a second Node process on every row (56 on `31dcf0ff`). Pins (seed 1, 7
   blocks), XML and `City` rounded to 0.1 mm (`roundedCityJson`, TASK-461's cross-engine reading): organic `e940215c…` /
-  `3dd34f1a…`, radial `8bc5c29d…` / `f8f6a87d…`.
+  `7abb34cf…`, radial `8bc5c29d…` / `1b4ef7d9…` (the `City` pins as TASK-463 phase 2, PR 80, moved them with the bus stops
+  and lines; `3dd34f1a…` and `f8f6a87d…` before).
 - **Radial geometry** against the bars, beside width: width maximum 1.48 m (bar 10.5), through far 2.2 m (5.9), through near
   0.82 m (3.65), through lane 1.95 m (7.48), through nodes over 10 cm 7.2 to 7.6 per 1,000 junctions (119); square noses 3.4
   with the river (103); the rest 0.
@@ -163,6 +164,18 @@ already show the saturation.
 `--scale` (default 0.15; full demand with `--scale 1`, reported, rule 4 not judged); the worst visit also records when it was last
 seen growing. `bench/gc-table.ts` judges rule 4 at 0.15 only and prints the scale and the worst visit's time.
 
+Fixes after an independent review (2026-12-02), none of which changes a verdict above (every row was at 0 on each):
+
+- **Rule 5 by car** could not fail for a place that is not a gateway: `carService` serves a place through public kerb parking
+  nearby. A place now also needs its own connectors in and out, and the compiler's `place_no_connector` and `place_no_exit` fail
+  it. `T465-import` "places without connectors fail rule 5" strips the connectors of organic seed 1's non-gateway places and
+  expects the failure (it passed before).
+- **Forks** are gated on 0 "outside" roads, as the contract recommends; Freiburg's 9.8 per 1,000 is printed beside it.
+- **`npm run gc-gates` exits 1** on any FAIL verdict (and so does `bench/gc-table.ts` rewriting a table). Phase 3's runs printed
+  rule 6 failures for imports read under load; under this rule those commands would have exited 1.
+- **`T465-gates`** now also sets a bar below a measured value and expects rule 3 to fail on that column, and one fork-class road to
+  fail it; before, its bars came from the row under test and could not fail.
+
 # Ladder and rule 6 (TASK-465 phase 4)
 
 2026-12-02, branch `task/465-traffic` after merging `54fd8090`. Organic, seed 1, density 150; each size alone in its own process,
@@ -197,6 +210,9 @@ generates on the page's thread where the form uses its generator worker, so the 
 |---|---|---|---|---|
 | 19 | 36 s | 0.90 GiB | 0.40 / 0.85 GiB | 1.75 GiB |
 | 25 | 69 s | 1.70 GiB | 0.73 / 1.27 GiB | 2.97 GiB |
+
+The T464 e2e reading itself (`CITYFLOWS_T464_HEAP=1`, the test build, the form at the largest size offered, 19 blocks, "about
+1,560 roads"): peak worker JS heap 0.43 GiB over 307 readings, generate and open 39.5 s.
 
 ## Rule 4 at 25 blocks
 

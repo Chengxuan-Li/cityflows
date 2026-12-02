@@ -3,9 +3,11 @@ import {
   PATTERNS,
   SMALL_BLOCKS,
   gcRow,
+  measureReach,
   planStops,
   sourceOf,
   type GcRow,
+  type GcSource,
 } from '../../bench/gc-gates';
 import { judgeRow } from '../../bench/gc-table';
 import { planCity } from '../../src/citygen/land-use';
@@ -44,13 +46,19 @@ test(
   limit(120_000),
 );
 
+const cities = new Map<string, ReturnType<GcSource['make']>>();
+const madeCity = (pattern: string) => {
+  if (!cities.has(pattern)) cities.set(pattern, sourceOf(`${pattern}@${SMALL_BLOCKS}`).make(1));
+  return cities.get(pattern)!;
+};
+
 test(
   "the plan's counts come back",
   () => {
     for (const pattern of PATTERNS) {
       const options = { pattern, seed: 1, blocks: SMALL_BLOCKS } as Parameters<typeof planCity>[0];
       const plan = planCity(options);
-      const made = sourceOf(`${pattern}@${SMALL_BLOCKS}`).make(1);
+      const made = madeCity(pattern);
       const city: City = made.city!;
       const result = compile(city);
       if (!result.ok) throw new Error(JSON.stringify(result.diagnostics.slice(0, 3)));
@@ -79,6 +87,28 @@ test(
       const stops = Object.values(planStops(city, result.compiled, made.xml!).transit!.stops);
       expect(stops.length, pattern).toBe(plan.busStops.flatMap((pair) => pair.poles).length);
     }
+  },
+  limit(120_000),
+);
+
+// Review 2026-12-02: `carService` serves a place through public kerb parking nearby, so a city whose
+// places lost their connectors still passed rule 5. Their own connectors and the compiler's
+// `place_no_connector` and `place_no_exit` now count.
+test(
+  'places without connectors fail rule 5',
+  () => {
+    const city = structuredClone(madeCity('organic').city!);
+    const stripped = Object.values(city.places).filter((p) => p.kind !== 'gateway');
+    for (const place of stripped) place.connectors = [];
+    const result = compile(city);
+    if (!result.ok) throw new Error(JSON.stringify(result.diagnostics.slice(0, 3)));
+    const reach = measureReach(city, result.compiled, null, result.diagnostics);
+    expect(reach.unreachableByCar.length).toBe(stripped.length);
+    expect(reach.placesNoConnector.length).toBe(stripped.length);
+    const rule5 = judgeRow({ ...row('organic'), reach }, noBars, null)[4]!;
+    expect(rule5.pass).toBe(false);
+    expect(rule5.why).toContain(`${stripped.length} places not by car`);
+    expect(rule5.why).toContain(`${stripped.length} places without connectors`);
   },
   limit(120_000),
 );

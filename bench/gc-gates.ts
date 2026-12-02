@@ -516,8 +516,15 @@ export function planStops(city: City, net: CompiledCity, xml: string): City {
  * engine's own rule (`carService`, which `no_route` follows; a one-way gateway in its one way);
  * places attached to the walk graph but outside its core; bus stops on a lane that does not allow
  * buses, or that the gateway's departures do not reach or that does not reach its arrivals. With
- * `xml`, the stops are the plan's (`planStops`). */
-export function measureReach(city: City, net: CompiledCity, xml: string | null = null) {
+ * `xml`, the stops are the plan's (`planStops`). `carService` also serves a place through public
+ * kerb parking nearby, so a place needs its own connectors in and out besides, and the compiler's
+ * `place_no_connector` and `place_no_exit` in `diagnostics` fail it too. */
+export function measureReach(
+  city: City,
+  net: CompiledCity,
+  xml: string | null = null,
+  diagnostics: Diagnostic[] = [],
+) {
   const service = carService(net);
   const reference =
     net.places.find(
@@ -528,10 +535,16 @@ export function measureReach(city: City, net: CompiledCity, xml: string | null =
     : net.places.filter((p) => {
         if (p === reference) return false;
         const gateway = p.kind === 'gateway';
-        const arrives = (gateway && !p.connectorsIn.length) || service.served(reference.idx, p.idx);
-        const leaves = (gateway && !p.connectorsOut.length) || service.served(p.idx, reference.idx);
+        const arrives = gateway
+          ? !p.connectorsIn.length || service.served(reference.idx, p.idx)
+          : p.connectorsIn.length > 0 && service.served(reference.idx, p.idx);
+        const leaves = gateway
+          ? !p.connectorsOut.length || service.served(p.idx, reference.idx)
+          : p.connectorsOut.length > 0 && service.served(p.idx, reference.idx);
         return !arrives || !leaves;
       });
+  const flagged = (code: string) =>
+    diagnostics.filter((d) => d.code === code).map((d) => d.refs[0]!);
   const walk = probeWalk(city, net).places;
   const withStops = xml ? planStops(city, net, xml) : city;
   // A stop the reader left unused (no lane in reach, or in a junction group) is off as well.
@@ -549,6 +562,8 @@ export function measureReach(city: City, net: CompiledCity, xml: string | null =
     places: net.places.length,
     placesByCar: net.places.length - unreachable.length,
     unreachableByCar: unreachable.map((p) => p.id),
+    placesNoConnector: flagged('place_no_connector'),
+    placesNoExit: flagged('place_no_exit'),
     walkOutside: walk.outside,
     walkUnattached: walk.unattached.length,
     stops: stops.length,
@@ -619,7 +634,7 @@ export function gcRow(
     },
     geometry: city && net && geometry ? measureGeometry(city, net) : null,
     morning: city && net && morning ? measureMorning(city, net, seed, scale) : null,
-    reach: city && net && reach ? measureReach(city, net, made.xml) : null,
+    reach: city && net && reach ? measureReach(city, net, made.xml, diagnostics) : null,
     time: { generateS: made.generateS, importS: made.importS, compileS, rowS: seconds(started) },
   };
 }
@@ -790,8 +805,10 @@ async function main() {
     await pool(rows, jobs, ({ source, seed }) =>
       child([out, '--worker', `repeat:${source}`, '--seed', String(seed)]),
     );
-  console.info(writeTable(out));
-  console.info(`gc-gates: ${seconds(started).toFixed(0)} s`);
+  const { text, failed } = writeTable(out);
+  console.info(text);
+  console.info(`gc-gates: ${seconds(started).toFixed(0)} s${failed ? ', FAIL' : ''}`);
+  if (failed) process.exitCode = 1;
 }
 
 if (process.argv[1]?.replaceAll('\\', '/').endsWith('bench/gc-gates.ts')) await main();

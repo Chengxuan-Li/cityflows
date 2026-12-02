@@ -35,16 +35,17 @@ export const gatedColumns = () =>
     (column) => geometryReading[column] !== 'inventory' && !acceptedOverBar.includes(column),
   );
 
-/** Rule 3 on one city's geometry, or several cities' pooled. Forks: the owner's goal is 0 roads
- * (`BARS.forkPer1000`), the bar the worst German city's (Freiburg's 9.8 per 1,000 roads). */
+/** Rule 3 on one city's geometry, or several cities' pooled. Forks: 0 "outside" roads
+ * (`BARS.forkPer1000`), as the contract recommends; the worst German city's (Freiburg's 9.8 per
+ * 1,000 roads) is printed beside it, not gated. */
 export function judgeGeometry(g: GeometryRow, bars: Bars): Verdict {
   return verdict([
     ...gatedColumns().map(
       (c) =>
         g.perRoad[c] > bars.worst[c] && `${c} ${round(g.perRoad[c])} > ${round(bars.worst[c])}`,
     ),
-    g.forkPer1000 > bars.worst.forkPer1000 &&
-      `${g.forkRoads} fork-class roads, ${round(g.forkPer1000)} per 1,000 > ${round(bars.worst.forkPer1000)}`,
+    g.forkPer1000 > BARS.forkPer1000 &&
+      `${g.forkRoads} fork-class roads, ${round(g.forkPer1000)} per 1,000 > ${BARS.forkPer1000}`,
   ]);
 }
 
@@ -80,6 +81,10 @@ export function judgeRow(row: GcRow, bars: Bars, freiburgImportS: number | null)
   const rule5 = r
     ? verdict([
         r.unreachableByCar.length > 0 && `${r.unreachableByCar.length} places not by car`,
+        // Rows written before the compiler's place diagnostics were read have neither list.
+        (r.placesNoConnector?.length ?? 0) > 0 &&
+          `${r.placesNoConnector.length} places without connectors`,
+        (r.placesNoExit?.length ?? 0) > 0 && `${r.placesNoExit.length} places without a car exit`,
         r.walkOutside.length > 0 && `${r.walkOutside.length} places outside the walk core`,
         r.stopsOff.length > 0 && `${r.stopsOff.length} stops off a routable lane`,
       ])
@@ -299,7 +304,7 @@ export function gcTable(rows: GcRow[], bars: Bars, freiburgImportS: number | nul
         [
           'fork-lanes outside 2 m',
           'road',
-          `${BARS.forkPer1000} goal, ${round(bars.worst.forkPer1000)} bar`,
+          `${BARS.forkPer1000} bar (worst German ${round(bars.worst.forkPer1000)})`,
           ...geometry.map((g) => `${round(g.forkPer1000)} (${g.forkRoads})`),
         ],
       ],
@@ -307,25 +312,27 @@ export function gcTable(rows: GcRow[], bars: Bars, freiburgImportS: number | nul
   ].join('\n');
 }
 
-/** The table over every row in `out` (and Freiburg's import there), written to `out/table.md`. */
-export function writeTable(out: string): string {
+/** The table over every row in `out` (and Freiburg's import there), written to `out/table.md`;
+ * `failed` when any source fails any rule. */
+export function writeTable(out: string): { text: string; failed: boolean } {
   const rows = readdirSync(out)
     .filter((f) => /-s\d+\.json$/.test(f))
     .map((f) => JSON.parse(readFileSync(join(out, f), 'utf8')) as GcRow)
     .sort((a, b) => (a.source < b.source ? -1 : a.source > b.source ? 1 : a.seed - b.seed));
   const freiburg = join(out, 'freiburg-import.json');
-  const text = gcTable(
-    rows,
-    readBars(),
-    existsSync(freiburg)
-      ? (JSON.parse(readFileSync(freiburg, 'utf8')) as { importS: number }).importS
-      : null,
-  );
+  const freiburgS = existsSync(freiburg)
+    ? (JSON.parse(readFileSync(freiburg, 'utf8')) as { importS: number }).importS
+    : null;
+  const bars = readBars();
+  const text = gcTable(rows, bars, freiburgS);
   writeFileSync(join(out, 'table.md'), text);
-  return text;
+  const { sources } = judge(rows, bars, freiburgS);
+  return { text, failed: Object.values(sources).some((v) => v.some((r) => r && !r.pass)) };
 }
 
 if (process.argv[1]?.replaceAll('\\', '/').endsWith('bench/gc-table.ts')) {
   if (!process.argv[2]) throw new Error('Usage: gc-table <out dir>');
-  console.info(writeTable(process.argv[2]));
+  const { text, failed } = writeTable(process.argv[2]);
+  console.info(text);
+  if (failed) process.exitCode = 1;
 }
