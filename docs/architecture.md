@@ -4919,6 +4919,40 @@ baseline.json     { city: City, scenario: Scenario, population?: Person[] } opti
 
 ## 13. OSM import
 
+TASK-461 (GC-1): generated cities go through this importer unchanged. `src/citygen` (imports
+`geo` only) turns options `{ pattern, seed, blocks }` into OSM XML; `importers/generated.ts`
+`importGenerated(options)` imports it with `generatedImportOptions()` (the plan's own bounds,
+no terrain) and relabels the result (section 4, `GeoSource.kind` `generated`). The generator
+uses exact or correctly rounded operations only (`+ - * /`, `sqrt`, rounding, bit operations;
+ESLint rule on `src/citygen`), turns no angle (directions are unit vectors normalised by `sqrt`)
+and writes coordinates as integers of 1e-7 degrees with the importer's metres per degree at
+54.5 N 6.5 E written out, so the same options give the same bytes on every engine. Ids are
+sequential (lattice junctions first); names are a word of a 60-word invented list (plain a to z)
+and a class part. The exact `City` repeats within one V8 version (Node processes, Chromium in
+any locale); across V8 versions (Node 24 against Chromium 156 to 159) the projection's and
+fillets' `log`, `tan`, `sin`, `cos` and `atan2` differ in the last bits, so the `City` agrees at
+0.1 mm (`roundedCityJson`) and not bit for bit.
+
+The organic grid (first pattern): a lattice of 150 m blocks displaced by a smooth field (a sum of
+polynomial bumps `(1 - r²/R²)²`, 40 to 80 m each) and a jitter of up to 8 m per junction, each
+link drawn through its points at a third and two thirds. Every fourth lattice line is an
+arterial (`secondary`, 2+2 lanes, 50 km/h) that runs 250 m past the plan, across the bounds (60
+m outside the outermost junctions), so the importer makes its gateways; the line between two
+arterials is a collector (`tertiary`, 1+1, 50 km/h); the rest are local streets
+(`residential`, 1+1, 30 km/h). A quarter of the eligible interior local links are left out (T
+junctions); the two local streets beside one collector are one-way in opposite directions, in
+each direction; one collector crossing is a roundabout (`junction=roundabout`, radius 20 m,
+counter-clockwise). Crossings of two collectors or arterials carry `highway=traffic_signals`;
+their approaches have two lanes with `turn:lanes` `left|through;right` (a collector widens to
+2+1 on the link before the signal). Every two-lane approach elsewhere has `turn:lanes` from the
+junction's arms. A street ending at or crossing a higher one gives way (`highway=give_way`), or
+stops before an arterial on half the junctions (`highway=stop`), the sign 12 m before the
+junction on the link. Every way states `lanes`, `lanes:forward`/`backward` or `oneway`,
+`maxspeed` and `sidewalk=both`, so nothing is inferred. Limits checked on the plan: no street
+between junctions under 45 m, no two arms of a junction under 60 degrees apart, every street
+inside the bounds and every arterial across them; a draw that misses one is redrawn (up to eight
+attempts). Blocks range from 4 to 28 a side (each lattice line has its own name).
+
 TASK-126's queryVersion 8 requests active rail/light_rail/subway/narrow_gauge/tram ways,
 railway/public-transport platforms (including multipolygons), station and entrance nodes and
 stop areas independently of display surroundings. Rail import runs after existing ID allocation,

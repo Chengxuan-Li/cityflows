@@ -6615,6 +6615,13 @@ each merge (44095d5, 60f2cdc, be205a5, 263ab29, da7179c); the city job took 29.6
   rule's 300 m. The hover has no time limit. TASK-404: its wake check is on main; its fix is parked (Heathrow days
   2,619 / 1,333 / 72 against 2,623 / 1,330 / 68, and a helicopter over a waiting B748, TASK-405, not in its code).
 
+- 2026-12-02 (owner, about 01:30 EST): a 12-hour unattended run, the lead's ten defaults: 461 phase 2 accepted with a 0.1 mm City match across engines
+  (the XML is exact) and the one width measure over the German bar; 471 phase 2 as the narrower rule (move the line and the gap rule, no late recheck);
+  466 phases 2 to 4 approved as map data, last, reviewed by the airside lead; 465's count columns reported not gated, tiny-city bars read over 20
+  seeds together, a junction is three or more road ends; buses stay off by default; a Full run on main each wave; one fix attempt before parking a
+  failed generated-city phase; 447's other candidates and the known bus problems left; editing and MCP as draft contracts only; an independent
+  review at the end with its fixes merged by the same rules.
+
 - 2026-12-01 (owner, evening): approved contracts TASK-461 to 466 and 471 (second version, after an independent review), recommended values as written:
   150 m blocks and first cities up to about 5.8 km2; repeatability promised for Chromium-family engines, one Firefox reading early; buses in generated
   cities as a plan, service off; 466 phase 1 (round trip) and 471 phase 1 only, then the owner decides. Also accepted earlier that evening: TASK-454 phase 5

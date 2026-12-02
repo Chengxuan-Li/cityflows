@@ -21,6 +21,35 @@ if (import.meta.env.DEV || import.meta.env.MODE === 'test') {
       return useAppStore.getState().control('step', steps);
     },
     movementId: (index) => useAppStore.getState().session!.loadedCompiled.movements[index]!.id,
+    generatedHashes: async (options) => {
+      const [{ generateStreets }, { importGenerated, roundedCityJson }, { sha256 }] =
+        await Promise.all([
+          import('./citygen/streets'),
+          import('./importers/generated'),
+          import('./project/hash'),
+        ]);
+      const encode = (text: string) => new TextEncoder().encode(text);
+      const result = importGenerated(options);
+      if (!result.ok) throw new Error(JSON.stringify(result.diagnostics.slice(-3)));
+      return {
+        xml: await sha256(encode(generateStreets(options))),
+        city: await sha256(encode(JSON.stringify(result.city))),
+        cityRounded: await sha256(encode(roundedCityJson(result.city))),
+      };
+    },
+    openGenerated: async (options) => {
+      const [{ importGenerated }, { defaultScenario }] = await Promise.all([
+        import('./importers/generated'),
+        import('./fixtures/scenarios'),
+      ]);
+      const result = importGenerated(options);
+      if (!result.ok) throw new Error(JSON.stringify(result.diagnostics.slice(-3)));
+      const scenario = defaultScenario('grid5x5');
+      scenario.id = 'generated';
+      scenario.name = result.city.name;
+      while (useAppStore.getState().busy) await new Promise((resolve) => setTimeout(resolve, 10));
+      await useAppStore.getState().loadProject({ city: result.city, scenarios: [scenario] });
+    },
   };
 }
 

@@ -123,7 +123,8 @@ src/editor      commands, patches, undo/redo, commit validation        -> networ
 src/routing     RouteProvider: road-level search + lane feasibility    -> network
 src/demand      places, persons, agendas, trip generation              -> network
 src/sim         fixed-step engine: vehicles, IDM, MOBIL, signals       -> network, routing
-src/importers   OSM XML / GeoJSON / Overpass -> City + diagnostics     -> network
+src/citygen     generated street plans written as OSM XML (TASK-461)   -> geo (exact operations only)
+src/importers   OSM XML / GeoJSON / Overpass -> City + diagnostics     -> network, citygen
 src/project     save/open/export, manifest, hashes, ZIP                -> schema, editor, demand
 src/fixtures    synthetic world generators used by tests and demos     -> schema
 src/host        Web Worker entry + typed protocol + main-thread client -> sim, demand, routing
@@ -141,6 +142,10 @@ Rules, enforced by `eslint.config.js`:
 - `render` never imports React, Zustand or `ui`.
 - `sim`, `routing`, `demand`, `editor`, `network` never use `Math.random`, `Date`, or
   `performance.now`. All randomness comes from the seeded RNG; all time is simulation time.
+- `citygen` imports `geo` only and uses `+ - * /`, `Math.sqrt`, `Math.imul`, rounding, `min`,
+  `max`, `abs` and integer bit operations only: no trigonometry, `log`, `exp`, `pow`, `**`,
+  `hypot`, `Random.normal` or locale-dependent calls (TASK-461), so its XML is the same bytes on
+  every engine.
 
 ## Conventions
 
