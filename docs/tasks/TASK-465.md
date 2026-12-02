@@ -1,80 +1,74 @@
 # TASK-465 — Gates of generated cities (GC-5)
 
-Status: draft contract 2026-12-01, waits for the owner. Size M. Phase 1 needs nothing but its own design; phases 2 to
-4 need 461 and 462, phase 4 also 463.
+Status: draft contract, second version 2026-12-01 after an independent review; waits for the owner. Size M. Phase 1 needs
+nothing; phases 2 and 3 need 461 (all three patterns) and 462 phase 2; phase 4 also 463.
 
-## Finding (read from code at `f3f65573`)
+## Finding (read at `f3f65573`, cited lines checked at `6bc7c51e`)
 
-- **Nothing tests a generated city.** `tests/importers` has extracts; `bench/bundled-cities.ts` builds ten fixed
-  places and `tests/city/bundled-cities.city.test.ts` fails if an archive is not a fresh build. Generated cities have
-  no archive: they come from a seed.
-- **A runner exists.** `bench/day-run.ts` runs bundled ids only, through `openBundled`; `probeMorning`
-  (`bench/import-probe.ts:353`) takes any `City`, gives completed, failed by reason, respawns, stalled heads, local
-  arrivals and the state hash. "Failed under 2% of local arrivals" is `tests/traffic/munich-morning.test.ts:108`
-  (parking failures; trips without a route are none there). "Worst visit under 900 s" is rule (b) of TASK-154: the
-  longest wait in one visit to a road. Only `bench/seed-report.ts:280` measures it, and only for Munich's six loop
-  roads; a generated city needs it for every road.
-- **Audit.** `bench/geometry-audit.ts` has eleven measures, five cities or bundled ids; it takes a `City` by
-  `loadAuditCity` ids, so it needs a way in. The fork class of TASK-431: PR 22 not merged, "zero" is not true of four of the
-  ten cities and may not be of a generated one.
-- **Cache and speed.** `bench/city-cache.ts` keys an import by extract, options and the importer's whole import graph.
-  A generated city at 992 roads costs 10 s cold (461, P) and must not run in `npm test` (20 s budget). The city tier
-  and the full tier are the places.
-- **Determinism tests exist** for fixtures: `expect(city).toEqual(generate(seed))`
-  (`tests/fixtures/synthetic-airport.test.ts:21`) and archive hashes. There is no test of the importer on two engines;
-  "cross-browser hash test before the arena" is the direction document's plan.
-- **A morning of the probe:** 992 roads, 0.15, seed 1, mode choice on: 2,815 completed, 0 failed, 0 respawns, mean
-  delay 45 s, 1,995 local arrivals. One seed, one jitter, one grid, no water, no transit: a first point, not a gate.
-  The full day was not run.
-- **Base is not all green.** With 0.15, 17 h runs, Boston and Munich respawn 44 to 365 times a day (TASK-441). A
-  generated city should do better than a real one; the bar is stricter than theirs (requirement 4: no gridlock).
+- **Nothing tests a generated city.** Generated cities have no archive: they come from a seed.
+- **The parts exist.** `probeMorning` (`bench/import-probe.ts:353`) takes any `City` and gives completed, failed by reason,
+  respawns, stalled heads, local arrivals and the state hash. The worst visit over every road is measured in
+  `tests/city/bundled-cities.city.test.ts:119-157` (TASK-154's rule, generalised). `auditGeometry(city, net)` already takes a
+  `City` (`bench/geometry-audit.ts:1939`). `bench/fork-lanes.ts` measures lanes outside their road's block.
+- **The audit's totals are raw** (`totals()`, `geometry-audit.ts:1979`): counts and sums over the whole city, so a small city
+  cannot fail a bar set by a large one. Counts must be read per road or per junction; maxima stay maxima.
+- **No bundled city has zero fork-class roads.** `bench/fork-lanes.ts` "outside" (a lane centre over 2 m outside its road's
+  block) after TASK-431 (PR 38): Freiburg 10 of 1,017 roads, Munich 8 of 886, Sindelfingen 4 of 926, Lübeck 3 of 1,513.
+- **Two readings disagree.** 461 gates on no `road_too_short`; the first draft of this file allowed 2 per 1,000 roads.
+- **Tiers.** `vite.config.ts` puts every `tests/**/*.test.ts` outside `tests/traffic` and not `*.city.test.ts` in the unit tier
+  (`npm test`, about 20 s). CI runs `test:city` and `test:traffic:light` on every push and the whole traffic tier nightly
+  (`.github/workflows`). The owner (2026-11-30): no heavy runs in CI; a gate run needs a claim about efficiency.
+- **Time.** Owner's probe: 240 roads import in 1.4 s, 992 roads in 6.2 to 6.5 s. A morning at 992 roads was run once (2,815
+  trips, none failed, 45 s mean delay); its wall time was not recorded.
+- **Bundled bars.** The city tests allow a worst visit of 1,800 s and 3 gridlocked trips a run (owner, 2026-11-30). TASK-425
+  asks a generated city for 900 s and none.
 
 ## Goal
 
-One command checks that generated cities import cleanly, look right, repeat, drain a morning and stay within time, for
-a list of seeds and sizes; a broken generator or importer change fails it.
+One command checks that generated cities import cleanly, look right, repeat, drain a morning and stay within time, for a list
+of seeds and sizes; a broken generator or importer change fails it.
 
 ## Scope
 
-In: `bench/gc-gates.ts` and `bench/gc-table.ts` (new), `tests/city/T465-*.city.test.ts`,
-`tests/traffic/T465-*.test.ts` (full tier), `bench/geometry-audit.ts` (one entry for a given `City`), `package.json`
-script `gc-gates`, `docs/findings/<date>-generated-cities/`, `docs/architecture.md` 14. Out: `src/`, a defect goes to
-its package; the ten cities' gates; `traffic:quick`.
+In: `bench/gc-gates.ts` (new; makes cities through 461's `importGenerated` and 463's `generate`, runs `probeMorning`, the
+visit measure, `auditGeometry`, `fork-lanes`), `package.json` script `gc-gates`, `tests/city/T465-*.city.test.ts`,
+`docs/findings/<date>-generated-cities/`, `docs/architecture.md` 14. Out: `src/` (a defect goes to its package), the ten cities'
+gates, `traffic:quick`, `tests/traffic/` (no new file in the nightly tier).
+
+## Rules (R: the owner sets the number after phase 2)
+
+1. **Import:** no error, no `road_too_short`, no disconnected road, one component, no unsupported-tag warning.
+2. **Repeat:** same XML hash and same `City` hash in two Node processes; one pinned hash per pattern, at the smallest size,
+   moved only on purpose.
+3. **Geometry, per road or junction:** each audit count over the city's roads (or junctions, for junction measures) at or
+   below the worst of Freiburg, Munich, Sindelfingen and Lübeck on the same measure; maxima at or below their maxima. Forks:
+   `fork-lanes` "outside" 0 roads (recommended), else at or below Freiburg's 9.8 per 1,000 roads (R).
+4. **Morning at 0.15:** 07:00 to 10:00; gridlocked 0, no-route 0, worst visit under 900 s on each run; failed under 2% of local
+   arrivals on the mean of the runs. Five city seeds (1 to 5), each with demand seed equal to the city seed. At two sizes: the
+   default (about 1,000 roads) and the largest offered (464).
+5. **Reach:** every place reachable by car; on foot where the walk graph reaches it; every stop on a routable lane.
+6. **Time:** the 1,000-road city's cold import at most Freiburg's cold import (1,017 roads) on the same run and machine (R:
+   the ratio); generate under 2 s. Larger sizes reported.
 
 ## Phases
 
-1. **Test design and the empty harness** (parallel with 461). The table's columns, the visit measure for all roads,
-   the seed list, the rules below, a hook that makes a city from options. On town and grid5x5 it must give their known
-   numbers. *Gate:* rule table read by the owner.
-2. **Import gates.** Seeds 1 to 20, three patterns, 200 roads; seeds 1 to 3 at 1,000. *Gate:* rules 1 to 3.
-3. **Traffic.** Morning 07:00 to 10:00 at 0.15, seeds 1 to 5, three patterns, about 1,000 roads, with and without
-   buses. *Gate:* rules 4 and 5. Left-hand: one pattern. Full demand reported, no bar.
-4. **Ladder.** 200, 1,000, 2,000, 4,000 roads: text size, generate, import, compile, population, step time, peak
-   memory. *Deliverable:* the size limit the owner sets. *Gate:* rule 6.
-5. **Wired.** Phase 2's small set in the city tier; the rest in the nightly report, not in the merge gate.
-
-## Rules (numbers from TASK-425; those marked R the owner sets after phase 2)
-
-1. Import: no error, at most 2 `road_too_short` (R) per 1,000 roads, one connected component, no unsupported-tag
-   warning.
-2. Same options and seed: same XML hash and same `City` hash in two processes; one pinned hash per pattern,
-   moved only on purpose (an importer change moves it, as it moves the archives).
-3. Geometry: every audit measure at or below the worst German city (Freiburg, Munich, Sindelfingen, Lübeck); fork
-   class count as TASK-431 gives it on the merged code (R; zero if the fix lands).
-4. A morning at 0.15: gridlocked 0, no-route 0, failed under 2% of local arrivals, worst visit under 900 s, for five
-   seeds.
-5. Every place reachable by car; on foot where the walk graph reaches it; every stop on a routable lane.
-6. Time: generate under 2 s and import under 15 s at 1,000 roads on the test machine, idle; larger sizes reported.
+1. **Design and harness** (parallel with 461). Columns, rules, seed list, the visit measure taken from the bundled test, a
+   hook that makes a city from options; on town and grid5x5 it gives their known numbers. Run time per row stated. *Gate:* the
+   rule table read by the owner.
+2. **Import gates.** Seeds 1 to 20, three patterns, about 240 roads; seeds 1 to 3 at 1,000. *Gate:* rules 1 to 3, 5.
+3. **Traffic.** Rule 4: five seeds, three patterns, at the default size; five seeds, one pattern, at the largest; with and
+   without the bus plan. Left-hand: one pattern. Full demand reported, no bar.
+4. **Ladder.** About 240, 1,000, 1,500, 2,600 roads: text size, generate, import, compile, population, step time, peak RSS.
+   *Deliverable:* the largest size, for the owner. *Gate:* rule 6.
+5. **Wired.** The city tier gets one city of about 240 roads a pattern: import, rules 1 and 2 (about 5 s in all). The rest is
+   `npm run gc-gates`, run by the lead on a change to `src/citygen`, `importers` or `network`; not in CI.
 
 ## Tests that fail without it
 
-- `tests/city/T465-import.city.test.ts`: "20 seeds import without errors"; "the plan's counts (arterials, signals,
-  bridges, places) come back".
+- `tests/city/T465-import.city.test.ts`: "one city a pattern imports without errors"; "the plan's counts come back".
 - `tests/city/T465-same.city.test.ts`: "the pinned hashes"; "one changed option changes the hash".
-- `tests/city/T465-audit.city.test.ts`: "no measure is worse than the worst German city".
-- `tests/traffic/T465-morning.test.ts`: "five seeds drain, the same with mode choice off".
-- `tests/bench/T465-gates.test.ts`: "the table adds up and repeats"; "a plan in two pieces on purpose fails rule 1"
-  (the test that proves the gate can fail).
+- `tests/city/T465-gates.city.test.ts`: "the table adds up and repeats"; "a plan in two pieces on purpose fails rule 1"; "a
+  bundled city's audit read per road equals its totals divided".
 
 ## Identical
 
@@ -82,25 +76,39 @@ Every existing gate and pin.
 
 ## Risks
 
-- **Pinned hashes** move with every importer change (462 and 461 too): one line to update, but every importer task
-  feels it. Only one small city per pattern is pinned.
-- **A 2,000-road run takes long:** 4,000 roads were 90 s before the first step. The full tier grows by at least 20
-  min.
-- **Seeds are noisy** (14 h run lesson, 2026-11-30): single seeds are not gates; means of five are.
-- Walking and buses change modes: rule 4 counts car trips as `probeMorning` does.
+- **Pinned hashes** move with every importer change; one small city a pattern.
+- **Run time.** Phase 3 is 35 mornings or more; it runs locally, never in CI, and its time is part of phase 1's table.
+- **Seeds are noisy** (2026-11-30): bars of correctness on each run, rates on the mean.
+- Rule 4 counts car trips as `probeMorning` does; walking and buses change modes.
 
 ## Owner decisions
 
 | Question | Recommended | Why |
 |---|---|---|
-| Where it runs | Small set in the city tier, the rest nightly | 10 s a city breaks the 20 s unit tier |
-| Worst of | The four German cities, per measure | TASK-425 says worst bundled German city |
-| Fork class zero | Required only if TASK-431 lands | Not true of Boston, Zurich, Philadelphia and Lübeck today |
-| Engines | Node and Chromium only | A Firefox or Safari run is the arena stage's |
-| Seeds | 1 to 5 for traffic, 1 to 20 for import | TASK-425, five seeds |
-| Pinned hashes | One city per pattern | Otherwise every importer task updates many |
+| Where it runs | Three small cities in the city tier; the rest a local command, not in CI | No heavy runs in CI (owner, 2026-11-30) |
+| Seeds | City seeds 1 to 5, demand seed equal | A generator change shows in the city, not only in the trips |
+| Each run or mean | Gridlock, no-route and worst visit on each; failed share on the mean | Correctness on each run, rates are noisy |
+| Morning bars | TASK-425's: worst visit 900 s, no gridlock | A generated city has no mapping fault; the bundled 1,800 s and 3 are for real maps |
+| Worst of | The four German cities, per road or junction | Totals cannot fail a small city |
+| Fork class | Zero by `fork-lanes` "outside" | Generated arms are at least 60 degrees and no ramp is made |
+| `road_too_short` | Zero, as in 461 | The generator controls edge length |
+| Sizes gated | Default and largest offered | A gate at one size says nothing about the one offered beside it |
+| Time bar | A ratio to Freiburg's import on the same run | Machines and load differ; a fixed 15 s does not travel |
+| Engines | Node in the gates; Chromium in 461's e2e | Chromium-family only (owner, 2026-12-01) |
 
-Not known: the worst German values (the audit has not been run for this list); the full tier's time; the worst visit
-in any generated city (the probe did not measure it); the morning on the 63 s city (not run).
+Not known: the German values per road (the audit has not been run that way); a morning's wall time at 1,000 and at the
+largest size; the worst visit in any generated city.
 
-Critical path: 461, 462, this package, then 466.
+Critical path: 461, 462 phases 1 and 2, this package, then 466. 464's largest size waits for phase 4.
+
+## Changes from the first draft
+
+- Rule 3 normalised per road or junction; the fork measure named (`fork-lanes` "outside") with a bar; TASK-431 is merged and no
+  bundled city is at zero.
+- Seeds chosen (city seed, demand seed equal), each run against mean stated.
+- `road_too_short` zero, as in 461.
+- Traffic gated at two sizes.
+- Rule 6 a ratio to Freiburg's import on the same run.
+- No heavy run in CI: traffic out of `tests/traffic`, into a local command; city-tier cost stated; the unit-tier test renamed
+  `*.city.test.ts`.
+- The worst visit over every road and `auditGeometry(city, net)` already exist; the hook only feeds them.
