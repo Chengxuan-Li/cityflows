@@ -21,7 +21,7 @@ import type { City } from '../src/schema';
 // or junction, with the worst German city (Freiburg, Munich, Sindelfingen, Lübeck; TASK-465 rule 3,
 // the bars in `bench/gc-bars.json`). Usage:
 // node --experimental-strip-types --import ./bench/register.ts bench/gc-probe.ts
-//   [--pattern organic|radial] [--seed 1] [--blocks 16] [--river] [--locale da-DK]
+//   [--pattern organic|radial] [--seed 1] [--blocks 16] [--river] [--country de|gb|us] [--locale da-DK]
 //   [--xml out.osm] [--audit] [--json]
 
 const sha256 = (text: string) => createHash('sha256').update(text).digest('hex');
@@ -158,6 +158,7 @@ if (process.argv[1]?.replaceAll('\\', '/').endsWith('/gc-probe.ts')) {
       seed: { type: 'string', default: '1' },
       blocks: { type: 'string', default: '16' },
       river: { type: 'boolean', default: false },
+      country: { type: 'string' },
       locale: { type: 'string' },
       xml: { type: 'string' },
       audit: { type: 'boolean', default: false },
@@ -170,6 +171,7 @@ if (process.argv[1]?.replaceAll('\\', '/').endsWith('/gc-probe.ts')) {
     seed: Number(values.seed),
     blocks: Number(values.blocks),
     ...(values.river && { river: true }),
+    ...(values.country && { country: values.country as StreetOptions['country'] }),
   };
   if (values.xml) writeFileSync(values.xml, generateStreets(options));
   const reading = readGenerated(options);

@@ -45,6 +45,10 @@ export interface StreetOptions {
   blocks: number;
   /** A river through the plan, crossed by bridges. */
   river?: boolean;
+  /** Where the plan lies (`xml.ts`), so the importer gives theme, side and country; `de` if
+   * absent. In `gb` traffic keeps left: the roundabout runs clockwise and a signal's own turn lane
+   * is the right one. */
+  country?: 'de' | 'gb' | 'us';
 }
 
 export const BLOCK_M = 150;
@@ -136,6 +140,8 @@ export function planStreets(options: StreetOptions): StreetPlan {
   if (pattern !== 'organic' && pattern !== 'radial')
     throw new RangeError(`Unknown street pattern ${String(pattern)}`);
   if (!Number.isSafeInteger(seed)) throw new RangeError('The seed must be a safe integer');
+  if (options.country !== undefined && !['de', 'gb', 'us'].includes(options.country))
+    throw new RangeError(`Unknown country ${String(options.country)}`);
   if (!Number.isInteger(blocks) || blocks < MIN_BLOCKS || blocks > MAX_BLOCKS)
     throw new RangeError(`Blocks must be an integer from ${MIN_BLOCKS} to ${MAX_BLOCKS}`);
   if (pattern === 'radial' && radialLines(blocks) > NAME_WORDS.length)
@@ -405,6 +411,7 @@ type Control = 'none' | 'signal' | 'roundabout' | 'stop' | 'give_way';
 /** Nodes, ways and tags from a skeleton: the same for every pattern. */
 function buildPlan(options: StreetOptions, skeleton: Skeleton, random: Random): StreetPlan {
   const { junctions, links, roundabout } = skeleton;
+  const leftHand = options.country === 'gb';
   // A junction the river left with two arms of one two-way street is no junction: its two links
   // become one way, so the importer draws no node on the curve (a degree-two node there gave a
   // gap between the two directions and an overlap of their lanes in the audit).
@@ -581,9 +588,9 @@ function buildPlan(options: StreetOptions, skeleton: Skeleton, random: Random): 
     });
   }
   if (centre) {
-    // Counter-clockwise for right-hand traffic: entry by entry, with points between them on the
-    // circle from normalised blends of the two entry directions.
-    entries.sort((p, q) => pseudoAngle(p.u) - pseudoAngle(q.u));
+    // Counter-clockwise for right-hand traffic, clockwise for left-hand: entry by entry, with
+    // points between them on the circle from normalised blends of the two entry directions.
+    entries.sort((p, q) => (pseudoAngle(p.u) - pseudoAngle(q.u)) * (leftHand ? -1 : 1));
     const ring: number[] = [];
     for (const [k, entry] of entries.entries()) {
       ring.push(entry.id);
@@ -661,7 +668,7 @@ function buildPlan(options: StreetOptions, skeleton: Skeleton, random: Random): 
     ] as const) {
       if (count < 2) continue;
       const signal = point(at).tags.some(([, v]) => v === 'traffic_signals');
-      const lanes = turnLanes(arms.get(at) ?? [], point(at), point(from), signal);
+      const lanes = turnLanes(arms.get(at) ?? [], point(at), point(from), signal, leftHand);
       if (lanes) tags.push([`turn:lanes:${direction}`, lanes]);
     }
     if (draft.bridge) tags.push(['bridge', 'yes'], ['layer', '1']);
@@ -732,7 +739,13 @@ function junctionArms(
 }
 
 /** OSM `turn:lanes` for two lanes approaching a junction from `from`, left lane first. */
-function turnLanes(arms: Arm[], at: Point, from: Point, signal: boolean): string | null {
+function turnLanes(
+  arms: Arm[],
+  at: Point,
+  from: Point,
+  signal: boolean,
+  leftHand: boolean,
+): string | null {
   const h = unit(sub(at, from));
   let left = false,
     through = false,
@@ -751,10 +764,17 @@ function turnLanes(arms: Arm[], at: Point, from: Point, signal: boolean): string
       .filter(([on]) => on)
       .map(([, move]) => move)
       .join(';');
+  // At a signal the turn across oncoming traffic has a lane of its own: the left one where traffic
+  // keeps right, the right one where it keeps left.
   const lanes =
-    signal && left
+    signal && !leftHand && left
       ? ['left', join([through, 'through'], [right, 'right'])]
-      : [join([left, 'left'], [through, 'through']), join([through, 'through'], [right, 'right'])];
+      : signal && leftHand && right
+        ? [join([left, 'left'], [through, 'through']), 'right']
+        : [
+            join([left, 'left'], [through, 'through']),
+            join([through, 'through'], [right, 'right']),
+          ];
   return lanes.every(Boolean) ? lanes.join('|') : null;
 }
 

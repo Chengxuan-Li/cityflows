@@ -263,6 +263,9 @@ export interface GeneratedCityOptions {
   blocks: number;
   /** A river through the plan, crossed by bridges. */
   river?: boolean;
+  /** Where the plan lies, giving theme, driving side and country by the importer's rules; `de`
+   * if absent. */
+  country?: 'de' | 'gb' | 'us';
 }
 
 export type ContextArea = 'building' | 'water' | 'green' | 'landuse' | 'parking';
