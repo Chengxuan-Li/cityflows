@@ -245,11 +245,22 @@ export interface WalkLink {
 }
 
 export interface GeoSource {
-  kind: 'osm' | 'file';
+  /** `generated` (TASK-461): OSM XML written by `src/citygen` and imported; no ODbL, no tiles. */
+  kind: 'osm' | 'file' | 'generated';
   snapshotDate: string | null;
   attribution: string; // shown in UI and written to the manifest
   importerVersion: string;
   inferredCount: number;
+  /** TASK-461: a generated city's generator version and options; absent for other kinds. */
+  generator?: { version: number; options: GeneratedCityOptions };
+}
+
+/** TASK-461: what `src/citygen` makes a street plan from; the same options give the same plan. */
+export interface GeneratedCityOptions {
+  pattern: 'organic';
+  seed: number;
+  /** Blocks of about 150 m along each side of the square plan. */
+  blocks: number;
 }
 
 export type ContextArea = 'building' | 'water' | 'green' | 'landuse' | 'parking';

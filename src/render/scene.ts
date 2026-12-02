@@ -893,7 +893,9 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
       vehicles.setGeometry(compiled);
       if (sourceGeometry?.geo !== source?.geo) {
         tiles?.destroy();
-        tiles = source?.geo ? new Tiles(source.geo) : undefined;
+        // TASK-461: a generated city lies nowhere on the map, so it has no tiles.
+        tiles =
+          source?.geo && source.geo.source.kind !== 'generated' ? new Tiles(source.geo) : undefined;
       }
       sourceGeometry = source;
       selection = null;

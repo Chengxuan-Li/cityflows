@@ -224,11 +224,21 @@ const geo = z.object({
     .min(3)
     .optional(),
   source: z.object({
-    kind: z.enum(['osm', 'file']),
+    kind: z.enum(['osm', 'file', 'generated']),
     snapshotDate: z.string().nullable(),
     attribution: z.string(),
     importerVersion: z.string(),
     inferredCount: count,
+    generator: z
+      .object({
+        version: z.int().positive(),
+        options: z.object({
+          pattern: z.literal('organic'),
+          seed: z.int(),
+          blocks: z.int().positive(),
+        }),
+      })
+      .optional(),
   }),
 });
 
