@@ -4965,6 +4965,16 @@ between junctions under 45 m, no two arms of a junction under 60 degrees apart, 
 inside the bounds and every arterial across them; a draw that misses one is redrawn (up to eight
 attempts). Blocks range from 4 to 28 a side (each lattice line has its own name).
 
+TASK-463 (GC-3): bus stops (`src/citygen/transit.ts`, generator version 2). Arterials only (the
+plan's only streets with two lanes a side; a stop on one lane would block it): a pair of
+`highway=bus_stop` poles (`public_transport=platform`, `bus=yes`, the name of the cross street at
+the link's higher-class end) 9 m either side of the middle of a link's straight piece between its
+bend points, on links of at least 90 m (45 m or more from either junction), at least 300 m along
+the arterial after the previous pair (300 to 500 m on 150 m blocks). The poles are free nodes; the
+importer's reader (`ImportOptions.busStops`) puts one on each direction's kerb lane whichever side
+the city drives on, and makes one stop place of each pair. `generatedImportOptions()` does not set
+`busStops`; the generated city carries the poles in its XML until a caller turns the reader on.
+
 TASK-126's queryVersion 8 requests active rail/light_rail/subway/narrow_gauge/tram ways,
 railway/public-transport platforms (including multipolygons), station and entrance nodes and
 stop areas independently of display surroundings. Rail import runs after existing ID allocation,

@@ -10,6 +10,7 @@ import {
   riverDistance2,
   riverPolygon,
 } from './water';
+import { addBusStops, type StopPair } from './transit';
 import { writeOsm } from './xml';
 
 /**
@@ -29,14 +30,15 @@ import { writeOsm } from './xml';
  * two arterials a collector, the rest local streets. Some local links are left out, making T
  * junctions and longer blocks; one pair of local streets in each direction is one-way in opposite
  * directions; one collector crossing is a roundabout. Crossings of collectors and arterials are
- * signalised with turn lanes; a minor street gives way or stops before a major one.
+ * signalised with turn lanes; a minor street gives way or stops before a major one. Bus stop
+ * pairs stand along the arterials (`transit.ts`, TASK-463).
  *
  * The radial plan (`radial.ts`): rings 150 m apart around a central roundabout, spokes between
  * them. With `river`, a river crosses either plan (`water.ts`).
  */
 
 /** Raised whenever the same options would give different XML. */
-export const GENERATOR_VERSION = 1;
+export const GENERATOR_VERSION = 2;
 
 export interface StreetOptions {
   pattern: 'organic' | 'radial';
@@ -116,6 +118,8 @@ export interface StreetPlan {
   river: Point[] | null;
   /** Metres around the centre. */
   bounds: { west: number; south: number; east: number; north: number };
+  /** TASK-463: the bus stop pairs, whose poles are among `nodes`. */
+  busStops: StopPair[];
 }
 
 export interface Point {
@@ -152,7 +156,10 @@ export function planStreets(options: StreetOptions): StreetPlan {
     const skeleton =
       pattern === 'organic' ? organicSkeleton(options, random) : radialSkeleton(options, random);
     const plan = buildPlan(options, skeleton, random);
-    if (withinLimits(plan)) return plan;
+    if (withinLimits(plan)) {
+      plan.busStops = addBusStops(plan);
+      return plan;
+    }
   }
   throw new Error(`No street plan within the limits for seed ${seed} after ${ATTEMPTS} attempts`);
 }
@@ -638,6 +645,7 @@ function buildPlan(options: StreetOptions, skeleton: Skeleton, random: Random): 
     areas: [],
     river: skeleton.river,
     bounds: { west: Infinity, south: Infinity, east: -Infinity, north: -Infinity },
+    busStops: [],
   };
   for (const index of junctionIds.keys()) {
     const p = junctions[index]!;

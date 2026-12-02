@@ -131,7 +131,7 @@ export default function ImportWizard({ onClose }: { onClose: () => void }) {
   }
 
   async function accept() {
-    if (!result?.ok) return;
+    if (!result?.ok || !(await useAppStore.getState().confirmReplace())) return;
     const scenario = defaultScenario('grid5x5');
     scenario.id = 'import';
     scenario.name = name.trim();
