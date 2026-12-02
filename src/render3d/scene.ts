@@ -412,7 +412,11 @@ export class Scene3D {
     this.updateParkedDataset();
     if (this.source?.geo !== source.geo || this.renderedTerrain !== this.terrainEnabled) {
       this.basemap?.destroy();
-      this.basemap = source.geo ? new Basemap3D(source.geo, terrain) : undefined;
+      // TASK-461: a generated city lies nowhere on the map, so it has no tiles.
+      this.basemap =
+        source.geo && source.geo.source.kind !== 'generated'
+          ? new Basemap3D(source.geo, terrain)
+          : undefined;
       if (this.basemap) {
         this.basemap.group.visible = this.tilesEnabled;
         this.scene.add(this.basemap.group);

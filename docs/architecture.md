@@ -213,12 +213,20 @@ interface Place {
 }
 
 interface GeoSource {
-  kind: 'osm' | 'file';
+  kind: 'osm' | 'file' | 'generated';
   snapshotDate: string | null;
   attribution: string;     // shown in UI and written to the manifest
   importerVersion: string;
   inferredCount: number;
+  // TASK-461: a generated city's generator version and options; absent for other kinds.
+  generator?: { version: number; options: { pattern: 'organic'; seed: number; blocks: number } };
 }
+// TASK-461: `generated` marks a city whose OSM XML `src/citygen` wrote. The caller
+// (`importers/generated.ts`) imports the text with the unchanged importer, then replaces the
+// source (attribution "Generated city", no snapshot) and the name. The manifest lists ODbL for
+// `osm` only, so a generated city carries none; the 2D and 3D scenes draw no tiles for it and no
+// terrain is fetched. Roads, nodes and places keep `osm` provenance and OSM-like ids: crossings,
+// walk and parking read it.
 
 interface City {
   rail?: RailNetwork;      // TASK-126: independent track network
