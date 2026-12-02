@@ -1,9 +1,17 @@
-import { describe, expect, test } from 'vitest';
+import { describe, expect, test, vi } from 'vitest';
 import { createEditor, type Editor } from '../../src/editor';
+import { dispatch } from '../../src/editor/commands';
+import { compile } from '../../src/network';
 import { transitTown } from '../../src/fixtures/transit-plan';
 import type { Lane, Command, DrivingSide, RoadId, TransitStopId } from '../../src/schema';
 
 const hands = ['right', 'left'] as const;
+
+// TASK-480: counts the compiles an edit makes to carry the plan.
+vi.mock('../../src/network', async (original) => {
+  const network = await original<typeof import('../../src/network')>();
+  return { ...network, compile: vi.fn(network.compile) };
+});
 
 function town(side: DrivingSide) {
   const { city, lines } = transitTown(side);
@@ -459,4 +467,35 @@ describe.for(hands)('junction groups, %s-hand', (side) => {
     ).not.toContain('transit_stop_off');
     expect(editor.city.transit!.stops[id]!.at.kind).toBe('unused');
   });
+});
+
+test('an edit of a road that carries nothing of the plan compiles no city for it', () => {
+  const { city, road, east } = town('right');
+  const quiet = road(0, 0, 1, 0);
+  expect(JSON.stringify(city.transit)).not.toContain(`"${quiet}"`);
+  const edits = (roadId: RoadId): Command[] => [
+    { kind: 'setCrossing', roadId, end: 'start', crossing: true },
+    { kind: 'setRoadAccess', roadId, access: { bus: 'no' } },
+    { kind: 'setRoadLanes', roadId, lanes: [city.roads[roadId]!.lanes[0]!] },
+    { kind: 'reverseRoad', roadId },
+  ];
+  vi.mocked(compile).mockClear();
+  for (const command of edits(quiet)) dispatch(city, command);
+  expect(compile).not.toHaveBeenCalled();
+  // A road of a line's binding path: before and after.
+  dispatch(city, edits(east[2]!)[0]!);
+  expect(compile).toHaveBeenCalledTimes(2);
+});
+
+test('TASK-480 a deleted place takes its depot, and the lines go on without one', () => {
+  const { editor, city, lines } = town('right');
+  const [depot] = Object.values(city.transit.depots);
+  if (!depot || !('placeId' in depot.at)) throw new Error('the town has a depot at a place');
+  expect(off(editor)).toEqual([]);
+  const { codes, warnings } = applied(editor, { kind: 'deletePlace', placeId: depot.at.placeId });
+  expect(codes).toEqual(['transit_depot_removed']);
+  expect(warnings[0]!.refs).toEqual([depot.id, depot.at.placeId]);
+  expect(editor.city.transit!.depots).toEqual({});
+  expect(editor.city.transit!.lines[lines.cross]!.depot).toBeUndefined();
+  expect(off(editor)).toEqual([]);
 });

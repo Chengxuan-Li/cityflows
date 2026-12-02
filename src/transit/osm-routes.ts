@@ -1,17 +1,18 @@
 import type { OsmData } from '../importers/osm/parse';
-import type { City, TransitStopId } from '../schema';
+import { MIN_HEADWAY_S, type City, type TransitStopId } from '../schema';
 import type { MappedRoute } from './lines';
 
 // TASK-453: the bus routes of an OSM extract (`type=route`) over the stops of a city's plan.
 
 type Relation = OsmData['relation'][number];
 
-/** A mapped headway of minutes or `[hh:]mm[:ss]`, in seconds. */
+/** A mapped headway of minutes or `[hh:]mm[:ss]`, in seconds; none under a minute. */
 function headwayS({ interval }: Relation['tag']): number | undefined {
   if (!interval || !/^\d+(:\d\d){0,2}$/.test(interval)) return undefined;
   const parts = interval.split(':').map(Number);
   const [h, m, s] = parts.length === 1 ? [0, parts[0]!, 0] : [parts[0]!, parts[1]!, parts[2] ?? 0];
-  return 3600 * h! + 60 * m! + s! || undefined;
+  const seconds = 3600 * h! + 60 * m! + s!;
+  return seconds >= MIN_HEADWAY_S ? seconds : undefined;
 }
 
 /** The routes by name. One relation is one direction: of a name's relations the one with most stops,

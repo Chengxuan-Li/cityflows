@@ -2254,6 +2254,13 @@ function createRun({
         vehicles.junctionWaiting[id] = 0;
         if (vehicles.state[id] === QUEUED_DESTINATION && !bus) accounting.transition(id, DRIVING);
       }
+      // TASK-480: a bus that dwells in its first stop's lane has no way yet; it looks one up as it
+      // leaves.
+      if (bus && !route) {
+        arrival[id] = changes.connectors[arrival[id]!] ?? -1;
+        buses!.placed(id, { lane: newField, positionM: position }, relocated);
+        continue;
+      }
       const mappedRoute = vehicles.route[id]!;
       const permitted = allowedLanes[vehicles.vclass[id]!]!;
       const forbiddenMovement = (idx: number) =>

@@ -16,6 +16,11 @@ export type TransitMode = (typeof transitModes)[number];
 /** Times of service count from midnight and run past it: half past one in the night is 25.5 h. */
 export const SERVICE_DAY_S = 30 * 3600;
 
+/** The least headway of a window: a minute, the least the inspector sets (in whole minutes), and
+ * below what a stop can serve. A day at it is 1,800 departures; a smaller one ran out of memory
+ * listing them (TASK-480). */
+export const MIN_HEADWAY_S = 60;
+
 /** Why a bus stop of the source cannot be used: the reasons of the stop reader
  * (`importers/osm/bus-stops.ts`), and a road inside a junction group. */
 export const unusedStopReasons = [

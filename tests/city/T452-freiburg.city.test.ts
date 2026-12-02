@@ -28,7 +28,6 @@ test(
     );
     const records = engine.busRuns();
     expect(records.map(({ run }) => run)).toEqual(planned.map(({ id }) => id));
-    let ran = 0;
     for (const [i, { departS }] of planned.entries()) {
       const { state, reason, calls } = records[i]!;
       if (departS < startS) {
@@ -41,7 +40,6 @@ test(
       }
       if (state === 'cancelled') expect(reason).toBeTruthy();
       else if (state === 'done') {
-        ran++;
         for (const call of calls) expect(call.departedS ?? call.skipped).not.toBeNull();
         expect(calls.some(({ departedS }) => departedS !== null)).toBe(true);
       } else {
@@ -55,7 +53,12 @@ test(
         if (state === 'running') expect(on).toBe(i);
       }
     }
-    expect(ran).toBeGreaterThan(0);
+    // TASK-480: the outcome of each run of the window, not only that one ran. The buses run late
+    // (the first runs' 300 s take 915 and 1,518 s), so of the six only the first two are done.
+    const outcomes = planned.flatMap(({ departS }, i) =>
+      departS >= startS && departS < endS ? [records[i]!.state] : [],
+    );
+    expect(outcomes).toEqual(['done', 'done', 'running', 'running', 'waiting', 'waiting']);
     const { ledger } = engine.metrics().buses!;
     expect(ledger.served + ledger.skipped + ledger.open).toBe(ledger.calls);
     expect(ledger.done + ledger.cancelled + ledger.waiting + ledger.running).toBe(ledger.runs);
