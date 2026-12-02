@@ -7,6 +7,7 @@ import {
   geometryReading,
   junctionCount,
   measureGeometry,
+  pooledGeometry,
   type GcOptions,
   type GcRow,
   type GeometryColumn,
@@ -64,6 +65,8 @@ test(
     );
     expect(row.morning!.completed + row.morning!.failed).toBeLessThanOrEqual(row.morning!.trips);
     expect(row.geometry!.raw).toEqual(totals(auditGeometry(city, net, true)));
+    // Pooled over one city, the width quantile from the binned errors is the audit's own.
+    expect(pooledGeometry([row.geometry!]).raw).toEqual(row.geometry!.raw);
     expect(row.import).toMatchObject({
       errors: [],
       components: 1,
@@ -89,9 +92,7 @@ test(
     const text = gcTable([row, other], bars(row), null);
     // Seed 3 in the rules, import, morning and reach tables; the geometry table has seed 2 only.
     expect(text.match(/^\| grid5x5 \| 3 \|/gm)).toHaveLength(4);
-    expect(text).toMatch(
-      /^\| Measure \| Read \| Bar \(worst German\) \| grid5x5 2 \| grid5x5 3 \|$/m,
-    );
+    expect(text).toMatch(/^\| Measure \| Read \| Bar \(worst German\) \| grid5x5 2 \|$/m);
   },
   limit(300_000),
 );
@@ -131,7 +132,7 @@ function stubStreets(options: GcOptions, seed: number): string {
 test('a plan in two pieces on purpose fails rule 1', () => {
   const row = (pieces: number) =>
     gcRow(
-      generatedSource('stub', { generate: stubStreets }, { pattern: 'stub', roads: 24, pieces }),
+      generatedSource('stub', { generate: stubStreets }, { pattern: 'stub', blocks: 3, pieces }),
       1,
       { geometry: false, morning: false, reach: false },
     );
