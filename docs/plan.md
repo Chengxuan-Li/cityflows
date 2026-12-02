@@ -453,6 +453,13 @@ assigned. "Owns" is the file surface the task may touch; two active tasks never 
 | [TASK-456](tasks/TASK-456.md) | transit | Editing lines, timetables and depots (S3-6) | contract | 450 | contract | phases 1 to 4 merged (PR 35, 48, 50) |
 | [TASK-457](tasks/TASK-457.md) | transit | Rail branching, splitting and joining (S3-7) | contract | 454, 455 | contract | phase 1 count merged (PR 51); phases 2 to 4 not started |
 | [TASK-458](tasks/TASK-458.md) | transit | Day gates for transit on the ten cities (S3-8) | contract | 455 | contract | phase 1 merged (PR 52), phases 2 and 3 running |
+| [TASK-461](tasks/TASK-461.md) | citygen | Generated cities: street plan as OSM XML (GC-1) | contract | 425 | contract | approved by the owner 2026-12-01 |
+| [TASK-462](tasks/TASK-462.md) | citygen | Generated cities: blocks, places, people, jobs, parking (GC-2) | contract | 425 | contract | approved by the owner 2026-12-01 |
+| [TASK-463](tasks/TASK-463.md) | citygen | Generated cities: bus lines (GC-3) | contract | 425 | contract | approved by the owner 2026-12-01 |
+| [TASK-464](tasks/TASK-464.md) | citygen | Generated cities: new-city dialog (GC-4) | contract | 425 | contract | approved by the owner 2026-12-01 |
+| [TASK-465](tasks/TASK-465.md) | citygen | Generated cities: gates (GC-5) | contract | 425 | contract | approved by the owner 2026-12-01 |
+| [TASK-466](tasks/TASK-466.md) | citygen | Generated cities: airport round trip (GC-6, phase 1) | contract | 425 | contract | approved by the owner 2026-12-01 (phase 1 only) |
+| [TASK-471](tasks/TASK-471.md) | network | Stop lines clear of other lanes | contract | 447 | contract | approved by the owner 2026-12-01 (phase 1 only) |
 | [TASK-210](tasks/TASK-210.md) | render | Roof shapes in 3D: round, dome and onion (the Schwabentor), other flat fallbacks | `src/render3d/roofs.ts` | 201, 206 | fallback counts, shape tests, close-ups, frame budget | done 2026-11-19 |
 | [TASK-211](tasks/TASK-211.md) | 9 | Full-demand step time 15% faster, state hashes identical (TASK-187 follow-up) | `src/sim/**` performance | 187, 202, 204 | phase tables, identical hashes, interleaved timings | done 2026-11-19 (23.1% faster, hashes identical) |
 | [TASK-060](tasks/TASK-060.md) | 5 | Tooling: workflow actions and audit advisories | `.github/workflows/ci.yml`, `package.json` devDependencies, lockfile, `eslint.config.js` | - | CI green without deprecation notes, audit clean | done (actions only; see review) |
@@ -6607,6 +6614,12 @@ each merge (44095d5, 60f2cdc, be205a5, 263ab29, da7179c); the city job took 29.6
   every fixed-wing track is unchanged; Heathrow, Boston and London City are identical. The one left crosses above the
   rule's 300 m. The hover has no time limit. TASK-404: its wake check is on main; its fix is parked (Heathrow days
   2,619 / 1,333 / 72 against 2,623 / 1,330 / 68, and a helicopter over a waiting B748, TASK-405, not in its code).
+
+- 2026-12-01 (owner, evening): approved contracts TASK-461 to 466 and 471 (second version, after an independent review), recommended values as written:
+  150 m blocks and first cities up to about 5.8 km2; repeatability promised for Chromium-family engines, one Firefox reading early; buses in generated
+  cities as a plan, service off; 466 phase 1 (round trip) and 471 phase 1 only, then the owner decides. Also accepted earlier that evening: TASK-454 phase 5
+  with its schema addition and rail lines in the archives, TASK-449 rule 1 (rule 2 not taken), TASK-448 (event gates exempt), and the review fixes (TASK-480).
+  The lead merged PR 59 to 61 over a red Full run (AGENTS.md forbids it); the run was fixed in PR 63 and is green on 6bc7c51e.
 
 - 2026-12-01 (lead): report on the 18-hour run (started 2026-11-30 about 20:25 EST, continued past 14:30). Merged on local gates, CI green at the last finished
   run: PR 30 to 53 and 56 to 60 (442, 443, 444, 445, 446, 447, 448, 450 to 453, 452 phases 1 to 5, 454 phases 1 to 4, 455 phases 1 to 4, 456 phases 1 to 4, 457 phase 1,

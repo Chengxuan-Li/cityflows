@@ -1,6 +1,6 @@
 # TASK-465 — Gates of generated cities (GC-5)
 
-Status: draft contract, second version 2026-12-01 after an independent review; waits for the owner. Size M. Phase 1 needs
+Status: approved by the owner 2026-12-01 (second version, after an independent review), recommended values as written. Size M. Phase 1 needs
 nothing; phases 2 and 3 need 461 (all three patterns) and 462 phase 2; phase 4 also 463.
 
 ## Finding (read at `f3f65573`, cited lines checked at `6bc7c51e`)

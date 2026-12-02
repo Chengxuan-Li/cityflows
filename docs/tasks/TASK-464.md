@@ -1,6 +1,6 @@
 # TASK-464 — New-city dialog for generated cities (GC-4)
 
-Status: draft contract, second version 2026-12-01 after an independent review; waits for the owner. Size M (the preview, the
+Status: approved by the owner 2026-12-01 (second version, after an independent review), recommended values as written. Size M (the preview, the
 cancel and the stored options make it more than the stage plan's S). Needs 461 phase 3; the largest size needs 465 phase 4.
 
 ## Finding (read at `f3f65573`, cited lines checked at `6bc7c51e`)

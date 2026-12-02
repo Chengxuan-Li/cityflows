@@ -1,6 +1,6 @@
 # TASK-463 — Bus stops and lines in generated cities (GC-3, buses)
 
-Status: draft contract, second version 2026-12-01 after an independent review; waits for the owner. Size S. Needs 461 phase 3
+Status: approved by the owner 2026-12-01 (second version, after an independent review), recommended values as written. Size S. Needs 461 phase 3
 (streets) for phase 1 and 462 phase 2 (people) for phase 2. Trams are a later contract (below).
 
 ## Finding (read at `f3f65573`, cited lines checked at `6bc7c51e`)

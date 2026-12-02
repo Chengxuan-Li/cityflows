@@ -1,6 +1,6 @@
 # TASK-471 — A stop line where a standing car is clear (TASK-447's candidate A)
 
-Status: draft for the owner, second version 2026-12-01 after an independent review. The owner accepted that A comes first, as its
+Status: approved by the owner 2026-12-01 (second version, after an independent review): phase 1 only, then the owner decides. The owner accepted that A comes first, as its
 own contract, and asked for a recount on today's code before anything is built. Nothing is built.
 
 ## Recount (main `6bc7c51e`, `docs/findings/2026-12-01-car-overlaps/recount.md`)

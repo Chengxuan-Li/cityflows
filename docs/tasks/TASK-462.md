@@ -1,6 +1,6 @@
 # TASK-462 — Blocks, places, people, jobs and parking of generated cities (GC-2)
 
-Status: draft contract, second version 2026-12-01 after an independent review; waits for the owner. Size M. Needs 461 phase 3.
+Status: approved by the owner 2026-12-01 (second version, after an independent review), recommended values as written. Size M. Needs 461 phase 3.
 
 ## Finding (read at `f3f65573`, cited lines checked at `6bc7c51e`)
 

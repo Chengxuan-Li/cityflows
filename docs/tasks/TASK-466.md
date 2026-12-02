@@ -1,6 +1,6 @@
 # TASK-466 — Generated airports (GC-6), phase 1: the round trip
 
-Status: draft contract, second version 2026-12-01 after an independent review; waits for the owner. Size S. Only phase 1 is
+Status: approved by the owner 2026-12-01 (second version, after an independent review), recommended values as written. Size S. Only phase 1 is
 contracted now; it may run before 465. The layout, the airport in the city and the day are a later contract, written after the
 owner's choice below. Airside is the airside lead's area: no file of `sim/`, `importers/osm/airport.ts` or `network/airside*`.
 

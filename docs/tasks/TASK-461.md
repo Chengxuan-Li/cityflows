@@ -1,6 +1,6 @@
 # TASK-461 — Street plan generator written as OSM XML (GC-1)
 
-Status: draft contract, second version 2026-12-01 after an independent review; waits for the owner. Size L. Needs nothing.
+Status: approved by the owner 2026-12-01 (second version, after an independent review), recommended values as written. Size L. Needs nothing.
 Requirements: TASK-425 (approved).
 
 ## Decided by the owner (2026-12-01)
