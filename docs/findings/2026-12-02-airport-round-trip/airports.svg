@@ -1,0 +1,282 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="1100" font-family="Arial, sans-serif"><rect width="100%" height="100%" fill="#f5f5f2"/>
+<text x="6" y="16" font-size="13" font-weight="bold">parallel: syntheticAirport()</text>
+<polygon points="15.0,33.0 915.0,33.0 915.0,267.0 15.0,267.0" fill="none" stroke="#c7c7cc" stroke-width="0.6"/>
+<polygon points="231.0,147.0 307.5,147.0 307.5,201.0 231.0,201.0" fill="#e5e5ea" stroke="none" stroke-width="0.6"/>
+<polygon points="307.5,138.0 591.0,138.0 591.0,201.0 307.5,201.0" fill="#e5e5ea" stroke="none" stroke-width="0.6"/>
+<polygon points="591.0,147.0 702.0,147.0 702.0,201.0 591.0,201.0" fill="#e5e5ea" stroke="none" stroke-width="0.6"/>
+<polygon points="684.3,175.8 692.7,175.8 692.7,184.2 684.3,184.2" fill="#d1d1d6" stroke="none" stroke-width="0.6"/>
+<polygon points="307.5,201.0 589.5,201.0 589.5,222.0 307.5,222.0" fill="#aeaeb2" stroke="none" stroke-width="0.6"/>
+<polygon points="621.0,201.0 672.0,201.0 672.0,221.4 621.0,221.4" fill="#aeaeb2" stroke="none" stroke-width="0.6"/>
+<polyline points="45.0,63.0 285.0,63.0" fill="none" stroke="#3a3a3c" stroke-width="13.5" stroke-linecap="round" opacity="1"/>
+<polyline points="285.0,63.0 645.0,63.0" fill="none" stroke="#3a3a3c" stroke-width="13.5" stroke-linecap="round" opacity="1"/>
+<polyline points="645.0,63.0 885.0,63.0" fill="none" stroke="#3a3a3c" stroke-width="13.5" stroke-linecap="round" opacity="1"/>
+<polyline points="45.0,117.0 198.0,117.0" fill="none" stroke="#007aff" stroke-width="6.9" stroke-linecap="round" opacity="0.85"/>
+<polyline points="198.0,117.0 465.0,117.0" fill="none" stroke="#007aff" stroke-width="6.9" stroke-linecap="round" opacity="0.85"/>
+<polyline points="465.0,117.0 732.0,117.0" fill="none" stroke="#007aff" stroke-width="6.9" stroke-linecap="round" opacity="0.85"/>
+<polyline points="732.0,117.0 885.0,117.0" fill="none" stroke="#007aff" stroke-width="6.9" stroke-linecap="round" opacity="0.85"/>
+<polyline points="45.0,63.0 45.0,93.0" fill="none" stroke="#007aff" stroke-width="6.9" stroke-linecap="round" opacity="0.85"/>
+<polyline points="45.0,93.0 45.0,117.0" fill="none" stroke="#007aff" stroke-width="6.9" stroke-linecap="round" opacity="0.85"/>
+<polyline points="285.0,63.0 236.7,93.0" fill="none" stroke="#007aff" stroke-width="6.9" stroke-linecap="round" opacity="0.85"/>
+<polyline points="236.7,93.0 198.0,117.0" fill="none" stroke="#007aff" stroke-width="6.9" stroke-linecap="round" opacity="0.85"/>
+<polyline points="645.0,63.0 693.3,93.0" fill="none" stroke="#007aff" stroke-width="6.9" stroke-linecap="round" opacity="0.85"/>
+<polyline points="693.3,93.0 732.0,117.0" fill="none" stroke="#007aff" stroke-width="6.9" stroke-linecap="round" opacity="0.85"/>
+<polyline points="885.0,63.0 885.0,93.0" fill="none" stroke="#007aff" stroke-width="6.9" stroke-linecap="round" opacity="0.85"/>
+<polyline points="885.0,93.0 885.0,117.0" fill="none" stroke="#007aff" stroke-width="6.9" stroke-linecap="round" opacity="0.85"/>
+<polyline points="465.0,117.0 465.0,159.0" fill="none" stroke="#007aff" stroke-width="6.9" stroke-linecap="round" opacity="0.85"/>
+<polyline points="465.0,159.0 387.0,159.0" fill="none" stroke="#007aff" stroke-width="6.9" stroke-linecap="round" opacity="0.85"/>
+<polyline points="387.0,159.0 387.0,197.7" fill="none" stroke="#007aff" stroke-width="6.9" stroke-linecap="round" opacity="0.85"/>
+<polyline points="387.0,159.0 360.0,159.0" fill="none" stroke="#007aff" stroke-width="6.9" stroke-linecap="round" opacity="0.85"/>
+<polyline points="360.0,159.0 360.0,197.7" fill="none" stroke="#007aff" stroke-width="6.9" stroke-linecap="round" opacity="0.85"/>
+<polyline points="360.0,159.0 333.0,159.0" fill="none" stroke="#007aff" stroke-width="6.9" stroke-linecap="round" opacity="0.85"/>
+<polyline points="333.0,159.0 333.0,197.7" fill="none" stroke="#007aff" stroke-width="6.9" stroke-linecap="round" opacity="0.85"/>
+<polyline points="333.0,159.0 274.5,159.0" fill="none" stroke="#007aff" stroke-width="6.9" stroke-linecap="round" opacity="0.85"/>
+<polyline points="274.5,159.0 274.5,197.7" fill="none" stroke="#34c759" stroke-width="4.5" stroke-linecap="round" opacity="0.85"/>
+<polyline points="274.5,159.0 247.5,159.0" fill="none" stroke="#007aff" stroke-width="6.9" stroke-linecap="round" opacity="0.85"/>
+<polyline points="247.5,159.0 247.5,197.7" fill="none" stroke="#34c759" stroke-width="4.5" stroke-linecap="round" opacity="0.85"/>
+<polyline points="247.5,159.0 219.0,159.0" fill="none" stroke="#007aff" stroke-width="6.9" stroke-linecap="round" opacity="0.85"/>
+<polyline points="465.0,159.0 525.0,159.0" fill="none" stroke="#34c759" stroke-width="4.5" stroke-linecap="round" opacity="0.85"/>
+<polyline points="525.0,159.0 525.0,197.7" fill="none" stroke="#34c759" stroke-width="4.5" stroke-linecap="round" opacity="0.85"/>
+<polyline points="525.0,159.0 543.0,159.0" fill="none" stroke="#34c759" stroke-width="4.5" stroke-linecap="round" opacity="0.85"/>
+<polyline points="543.0,159.0 543.0,197.7" fill="none" stroke="#34c759" stroke-width="4.5" stroke-linecap="round" opacity="0.85"/>
+<polyline points="543.0,159.0 561.0,159.0" fill="none" stroke="#34c759" stroke-width="4.5" stroke-linecap="round" opacity="0.85"/>
+<polyline points="561.0,159.0 561.0,197.7" fill="none" stroke="#34c759" stroke-width="4.5" stroke-linecap="round" opacity="0.85"/>
+<polyline points="561.0,159.0 645.0,159.0" fill="none" stroke="#34c759" stroke-width="4.5" stroke-linecap="round" opacity="0.85"/>
+<polyline points="645.0,159.0 645.0,197.7" fill="none" stroke="#34c759" stroke-width="4.5" stroke-linecap="round" opacity="0.85"/>
+<polyline points="645.0,159.0 675.0,159.0" fill="none" stroke="#34c759" stroke-width="4.5" stroke-linecap="round" opacity="0.85"/>
+<text x="465.0" y="51.0" font-size="9" text-anchor="middle">runway 09/27 45 m code E</text>
+<line x1="39.6" y1="93.0" x2="50.4" y2="93.0" stroke="#ff9500" stroke-width="2"/>
+<text x="51.6" y="94.2" font-size="8">A1 runway</text>
+<line x1="231.3" y1="93.0" x2="242.1" y2="93.0" stroke="#ff9500" stroke-width="2"/>
+<text x="243.3" y="94.2" font-size="8">A2 runway</text>
+<line x1="687.9" y1="93.0" x2="698.7" y2="93.0" stroke="#ff9500" stroke-width="2"/>
+<text x="699.9" y="94.2" font-size="8">A3 runway</text>
+<line x1="879.6" y1="93.0" x2="890.4" y2="93.0" stroke="#ff9500" stroke-width="2"/>
+<text x="891.6" y="94.2" font-size="8">A4 runway</text>
+<circle cx="387.0" cy="197.7" r="2.2" fill="#007aff"/>
+<text x="387.0" y="197.7" dx="-5" dy="2.5" font-size="7" text-anchor="end" transform="rotate(-90 387.0 197.7)">3 E contact</text>
+<circle cx="360.0" cy="197.7" r="2.2" fill="#007aff"/>
+<text x="360.0" y="197.7" dx="-5" dy="2.5" font-size="7" text-anchor="end" transform="rotate(-90 360.0 197.7)">2 E contact</text>
+<circle cx="333.0" cy="197.7" r="2.2" fill="#007aff"/>
+<text x="333.0" y="197.7" dx="-5" dy="2.5" font-size="7" text-anchor="end" transform="rotate(-90 333.0 197.7)">1 E contact</text>
+<circle cx="274.5" cy="197.7" r="2.2" fill="#34c759"/>
+<text x="274.5" y="197.7" dx="-5" dy="2.5" font-size="7" text-anchor="end" transform="rotate(-90 274.5 197.7)">R2 C remote</text>
+<circle cx="247.5" cy="197.7" r="2.2" fill="#34c759"/>
+<text x="247.5" y="197.7" dx="-5" dy="2.5" font-size="7" text-anchor="end" transform="rotate(-90 247.5 197.7)">R1 C remote</text>
+<circle cx="525.0" cy="197.7" r="2.2" fill="#34c759"/>
+<text x="525.0" y="197.7" dx="-5" dy="2.5" font-size="7" text-anchor="end" transform="rotate(-90 525.0 197.7)">4 C contact</text>
+<circle cx="543.0" cy="197.7" r="2.2" fill="#34c759"/>
+<text x="543.0" y="197.7" dx="-5" dy="2.5" font-size="7" text-anchor="end" transform="rotate(-90 543.0 197.7)">5 C contact</text>
+<circle cx="561.0" cy="197.7" r="2.2" fill="#34c759"/>
+<text x="561.0" y="197.7" dx="-5" dy="2.5" font-size="7" text-anchor="end" transform="rotate(-90 561.0 197.7)">6 C contact</text>
+<circle cx="645.0" cy="197.7" r="2.2" fill="#34c759"/>
+<text x="645.0" y="197.7" dx="-5" dy="2.5" font-size="7" text-anchor="end" transform="rotate(-90 645.0 197.7)">M1 C maintenance</text>
+<rect x="385.5" y="199.5" width="3" height="3" fill="#5856d6"/>
+<rect x="358.5" y="199.5" width="3" height="3" fill="#5856d6"/>
+<rect x="331.5" y="199.5" width="3" height="3" fill="#5856d6"/>
+<rect x="523.5" y="199.5" width="3" height="3" fill="#5856d6"/>
+<rect x="541.5" y="199.5" width="3" height="3" fill="#5856d6"/>
+<rect x="559.5" y="199.5" width="3" height="3" fill="#5856d6"/>
+<circle cx="688.5" cy="180.0" r="3" fill="none" stroke="#ff2d55"/>
+<text x="6" y="286" font-size="13" font-weight="bold">parallel: written as OSM and imported</text>
+<polygon points="15.0,303.0 915.0,303.0 915.0,537.0 15.0,537.0" fill="none" stroke="#c7c7cc" stroke-width="0.6"/>
+<polygon points="231.0,417.0 307.5,417.0 307.5,471.0 231.0,471.0" fill="#e5e5ea" stroke="none" stroke-width="0.6"/>
+<polygon points="307.5,408.0 591.0,408.0 591.0,471.0 307.5,471.0" fill="#e5e5ea" stroke="none" stroke-width="0.6"/>
+<polygon points="591.0,417.0 702.0,417.0 702.0,471.0 591.0,471.0" fill="#e5e5ea" stroke="none" stroke-width="0.6"/>
+<polygon points="684.3,445.8 692.7,445.8 692.7,454.2 684.3,454.2" fill="#d1d1d6" stroke="none" stroke-width="0.6"/>
+<polygon points="307.5,471.0 589.5,471.0 589.5,492.0 307.5,492.0" fill="#aeaeb2" stroke="none" stroke-width="0.6"/>
+<polygon points="621.0,471.0 672.0,471.0 672.0,491.4 621.0,491.4" fill="#aeaeb2" stroke="none" stroke-width="0.6"/>
+<polyline points="45.0,333.0 285.0,333.0" fill="none" stroke="#3a3a3c" stroke-width="13.5" stroke-linecap="round" opacity="1"/>
+<polyline points="285.0,333.0 645.0,333.0" fill="none" stroke="#3a3a3c" stroke-width="13.5" stroke-linecap="round" opacity="1"/>
+<polyline points="645.0,333.0 885.0,333.0" fill="none" stroke="#3a3a3c" stroke-width="13.5" stroke-linecap="round" opacity="1"/>
+<polyline points="45.0,387.0 198.0,387.0" fill="none" stroke="#007aff" stroke-width="6.9" stroke-linecap="round" opacity="0.85"/>
+<polyline points="198.0,387.0 465.0,387.0" fill="none" stroke="#007aff" stroke-width="6.9" stroke-linecap="round" opacity="0.85"/>
+<polyline points="465.0,387.0 732.0,387.0" fill="none" stroke="#007aff" stroke-width="6.9" stroke-linecap="round" opacity="0.85"/>
+<polyline points="732.0,387.0 885.0,387.0" fill="none" stroke="#007aff" stroke-width="6.9" stroke-linecap="round" opacity="0.85"/>
+<polyline points="45.0,333.0 45.0,363.0" fill="none" stroke="#007aff" stroke-width="6.9" stroke-linecap="round" opacity="0.85"/>
+<polyline points="45.0,363.0 45.0,387.0" fill="none" stroke="#007aff" stroke-width="6.9" stroke-linecap="round" opacity="0.85"/>
+<polyline points="198.0,387.0 236.7,363.0" fill="none" stroke="#007aff" stroke-width="6.9" stroke-linecap="round" opacity="0.85"/>
+<polyline points="236.7,363.0 285.0,333.0" fill="none" stroke="#007aff" stroke-width="6.9" stroke-linecap="round" opacity="0.85"/>
+<polyline points="645.0,333.0 693.3,363.0" fill="none" stroke="#007aff" stroke-width="6.9" stroke-linecap="round" opacity="0.85"/>
+<polyline points="693.3,363.0 732.0,387.0" fill="none" stroke="#007aff" stroke-width="6.9" stroke-linecap="round" opacity="0.85"/>
+<polyline points="885.0,333.0 885.0,363.0" fill="none" stroke="#007aff" stroke-width="6.9" stroke-linecap="round" opacity="0.85"/>
+<polyline points="885.0,363.0 885.0,387.0" fill="none" stroke="#007aff" stroke-width="6.9" stroke-linecap="round" opacity="0.85"/>
+<polyline points="465.0,387.0 465.0,429.0" fill="none" stroke="#007aff" stroke-width="6.9" stroke-linecap="round" opacity="0.85"/>
+<polyline points="219.0,429.0 247.5,429.0" fill="none" stroke="#007aff" stroke-width="6.9" stroke-linecap="round" opacity="0.85"/>
+<polyline points="247.5,429.0 274.5,429.0" fill="none" stroke="#007aff" stroke-width="6.9" stroke-linecap="round" opacity="0.85"/>
+<polyline points="274.5,429.0 333.0,429.0" fill="none" stroke="#007aff" stroke-width="6.9" stroke-linecap="round" opacity="0.85"/>
+<polyline points="333.0,429.0 360.0,429.0" fill="none" stroke="#007aff" stroke-width="6.9" stroke-linecap="round" opacity="0.85"/>
+<polyline points="360.0,429.0 387.0,429.0" fill="none" stroke="#007aff" stroke-width="6.9" stroke-linecap="round" opacity="0.85"/>
+<polyline points="387.0,429.0 465.0,429.0" fill="none" stroke="#007aff" stroke-width="6.9" stroke-linecap="round" opacity="0.85"/>
+<polyline points="465.0,429.0 525.0,429.0" fill="none" stroke="#34c759" stroke-width="4.5" stroke-linecap="round" opacity="0.85"/>
+<polyline points="525.0,429.0 543.0,429.0" fill="none" stroke="#34c759" stroke-width="4.5" stroke-linecap="round" opacity="0.85"/>
+<polyline points="543.0,429.0 561.0,429.0" fill="none" stroke="#34c759" stroke-width="4.5" stroke-linecap="round" opacity="0.85"/>
+<polyline points="561.0,429.0 645.0,429.0" fill="none" stroke="#34c759" stroke-width="4.5" stroke-linecap="round" opacity="0.85"/>
+<polyline points="645.0,429.0 675.0,429.0" fill="none" stroke="#34c759" stroke-width="4.5" stroke-linecap="round" opacity="0.85"/>
+<polyline points="387.0,429.0 387.0,467.7" fill="none" stroke="#ff9500" stroke-width="5.4" stroke-linecap="round" opacity="0.85"/>
+<polyline points="360.0,429.0 360.0,467.7" fill="none" stroke="#ff9500" stroke-width="5.4" stroke-linecap="round" opacity="0.85"/>
+<polyline points="333.0,429.0 333.0,467.7" fill="none" stroke="#ff9500" stroke-width="5.4" stroke-linecap="round" opacity="0.85"/>
+<polyline points="274.5,429.0 274.5,467.7" fill="none" stroke="#af52de" stroke-width="7.5" stroke-linecap="round" opacity="0.85"/>
+<polyline points="247.5,429.0 247.5,467.7" fill="none" stroke="#af52de" stroke-width="7.5" stroke-linecap="round" opacity="0.85"/>
+<polyline points="525.0,429.0 525.0,467.7" fill="none" stroke="#ff9500" stroke-width="5.4" stroke-linecap="round" opacity="0.85"/>
+<polyline points="543.0,429.0 543.0,467.7" fill="none" stroke="#ff9500" stroke-width="5.4" stroke-linecap="round" opacity="0.85"/>
+<polyline points="561.0,429.0 561.0,467.7" fill="none" stroke="#ff9500" stroke-width="5.4" stroke-linecap="round" opacity="0.85"/>
+<polyline points="645.0,429.0 645.0,467.7" fill="none" stroke="#ff9500" stroke-width="5.4" stroke-linecap="round" opacity="0.85"/>
+<text x="465.0" y="321.0" font-size="9" text-anchor="middle">runway 09/27 45 m code F</text>
+<line x1="39.6" y1="363.0" x2="50.4" y2="363.0" stroke="#ff9500" stroke-width="2"/>
+<text x="51.6" y="364.2" font-size="8">A1 runway</text>
+<line x1="231.3" y1="363.0" x2="242.1" y2="363.0" stroke="#ff9500" stroke-width="2"/>
+<text x="243.3" y="364.2" font-size="8">A2 runway</text>
+<line x1="687.9" y1="363.0" x2="698.7" y2="363.0" stroke="#ff9500" stroke-width="2"/>
+<text x="699.9" y="364.2" font-size="8">A3 runway</text>
+<line x1="879.6" y1="363.0" x2="890.4" y2="363.0" stroke="#ff9500" stroke-width="2"/>
+<text x="891.6" y="364.2" font-size="8">A4 runway</text>
+<circle cx="387.0" cy="467.7" r="2.2" fill="#ff9500"/>
+<text x="387.0" y="467.7" dx="-5" dy="2.5" font-size="7" text-anchor="end" transform="rotate(-90 387.0 467.7)">3 D contact</text>
+<circle cx="360.0" cy="467.7" r="2.2" fill="#ff9500"/>
+<text x="360.0" y="467.7" dx="-5" dy="2.5" font-size="7" text-anchor="end" transform="rotate(-90 360.0 467.7)">2 D contact</text>
+<circle cx="333.0" cy="467.7" r="2.2" fill="#ff9500"/>
+<text x="333.0" y="467.7" dx="-5" dy="2.5" font-size="7" text-anchor="end" transform="rotate(-90 333.0 467.7)">1 D contact</text>
+<circle cx="274.5" cy="467.7" r="2.2" fill="#af52de"/>
+<text x="274.5" y="467.7" dx="-5" dy="2.5" font-size="7" text-anchor="end" transform="rotate(-90 274.5 467.7)">R2 F remote</text>
+<circle cx="247.5" cy="467.7" r="2.2" fill="#af52de"/>
+<text x="247.5" y="467.7" dx="-5" dy="2.5" font-size="7" text-anchor="end" transform="rotate(-90 247.5 467.7)">R1 F remote</text>
+<circle cx="525.0" cy="467.7" r="2.2" fill="#ff9500"/>
+<text x="525.0" y="467.7" dx="-5" dy="2.5" font-size="7" text-anchor="end" transform="rotate(-90 525.0 467.7)">4 D contact</text>
+<circle cx="543.0" cy="467.7" r="2.2" fill="#ff9500"/>
+<text x="543.0" y="467.7" dx="-5" dy="2.5" font-size="7" text-anchor="end" transform="rotate(-90 543.0 467.7)">5 D contact</text>
+<circle cx="561.0" cy="467.7" r="2.2" fill="#ff9500"/>
+<text x="561.0" y="467.7" dx="-5" dy="2.5" font-size="7" text-anchor="end" transform="rotate(-90 561.0 467.7)">6 D contact</text>
+<circle cx="645.0" cy="467.7" r="2.2" fill="#ff9500"/>
+<text x="645.0" y="467.7" dx="-5" dy="2.5" font-size="7" text-anchor="end" transform="rotate(-90 645.0 467.7)">M1 D maintenance</text>
+<rect x="385.5" y="469.5" width="3" height="3" fill="#5856d6"/>
+<rect x="358.5" y="469.5" width="3" height="3" fill="#5856d6"/>
+<rect x="331.5" y="469.5" width="3" height="3" fill="#5856d6"/>
+<rect x="523.5" y="469.5" width="3" height="3" fill="#5856d6"/>
+<rect x="541.5" y="469.5" width="3" height="3" fill="#5856d6"/>
+<rect x="559.5" y="469.5" width="3" height="3" fill="#5856d6"/>
+<circle cx="688.5" cy="450.0" r="3" fill="none" stroke="#ff2d55"/>
+<text x="6" y="556" font-size="13" font-weight="bold">backtrack: syntheticAirport()</text>
+<polygon points="15.0,573.0 915.0,573.0 915.0,807.0 15.0,807.0" fill="none" stroke="#c7c7cc" stroke-width="0.6"/>
+<polygon points="231.0,687.0 307.5,687.0 307.5,741.0 231.0,741.0" fill="#e5e5ea" stroke="none" stroke-width="0.6"/>
+<polygon points="307.5,678.0 591.0,678.0 591.0,741.0 307.5,741.0" fill="#e5e5ea" stroke="none" stroke-width="0.6"/>
+<polygon points="591.0,687.0 702.0,687.0 702.0,741.0 591.0,741.0" fill="#e5e5ea" stroke="none" stroke-width="0.6"/>
+<polygon points="28.5,596.3 96.0,596.3 79.5,609.8 60.0,630.6 28.5,630.6" fill="#d8d8dc" stroke="none" stroke-width="0.6"/>
+<polygon points="901.5,630.6 870.0,630.6 850.5,609.8 834.0,596.3 901.5,596.3" fill="#d8d8dc" stroke="none" stroke-width="0.6"/>
+<polygon points="684.3,715.8 692.7,715.8 692.7,724.2 684.3,724.2" fill="#d1d1d6" stroke="none" stroke-width="0.6"/>
+<polygon points="307.5,741.0 589.5,741.0 589.5,762.0 307.5,762.0" fill="#aeaeb2" stroke="none" stroke-width="0.6"/>
+<polygon points="621.0,741.0 672.0,741.0 672.0,761.4 621.0,761.4" fill="#aeaeb2" stroke="none" stroke-width="0.6"/>
+<polyline points="45.0,603.0 465.0,603.0" fill="none" stroke="#3a3a3c" stroke-width="13.5" stroke-linecap="round" opacity="1"/>
+<polyline points="465.0,603.0 885.0,603.0" fill="none" stroke="#3a3a3c" stroke-width="13.5" stroke-linecap="round" opacity="1"/>
+<polyline points="465.0,603.0 465.0,633.0" fill="none" stroke="#007aff" stroke-width="6.9" stroke-linecap="round" opacity="0.85"/>
+<polyline points="465.0,633.0 465.0,699.0" fill="none" stroke="#007aff" stroke-width="6.9" stroke-linecap="round" opacity="0.85"/>
+<polyline points="465.0,699.0 387.0,699.0" fill="none" stroke="#007aff" stroke-width="6.9" stroke-linecap="round" opacity="0.85"/>
+<polyline points="387.0,699.0 387.0,737.7" fill="none" stroke="#007aff" stroke-width="6.9" stroke-linecap="round" opacity="0.85"/>
+<polyline points="387.0,699.0 360.0,699.0" fill="none" stroke="#007aff" stroke-width="6.9" stroke-linecap="round" opacity="0.85"/>
+<polyline points="360.0,699.0 360.0,737.7" fill="none" stroke="#007aff" stroke-width="6.9" stroke-linecap="round" opacity="0.85"/>
+<polyline points="360.0,699.0 333.0,699.0" fill="none" stroke="#007aff" stroke-width="6.9" stroke-linecap="round" opacity="0.85"/>
+<polyline points="333.0,699.0 333.0,737.7" fill="none" stroke="#007aff" stroke-width="6.9" stroke-linecap="round" opacity="0.85"/>
+<polyline points="333.0,699.0 274.5,699.0" fill="none" stroke="#007aff" stroke-width="6.9" stroke-linecap="round" opacity="0.85"/>
+<polyline points="274.5,699.0 274.5,737.7" fill="none" stroke="#34c759" stroke-width="4.5" stroke-linecap="round" opacity="0.85"/>
+<polyline points="274.5,699.0 247.5,699.0" fill="none" stroke="#007aff" stroke-width="6.9" stroke-linecap="round" opacity="0.85"/>
+<polyline points="247.5,699.0 247.5,737.7" fill="none" stroke="#34c759" stroke-width="4.5" stroke-linecap="round" opacity="0.85"/>
+<polyline points="247.5,699.0 219.0,699.0" fill="none" stroke="#007aff" stroke-width="6.9" stroke-linecap="round" opacity="0.85"/>
+<polyline points="465.0,699.0 525.0,699.0" fill="none" stroke="#34c759" stroke-width="4.5" stroke-linecap="round" opacity="0.85"/>
+<polyline points="525.0,699.0 525.0,737.7" fill="none" stroke="#34c759" stroke-width="4.5" stroke-linecap="round" opacity="0.85"/>
+<polyline points="525.0,699.0 543.0,699.0" fill="none" stroke="#34c759" stroke-width="4.5" stroke-linecap="round" opacity="0.85"/>
+<polyline points="543.0,699.0 543.0,737.7" fill="none" stroke="#34c759" stroke-width="4.5" stroke-linecap="round" opacity="0.85"/>
+<polyline points="543.0,699.0 561.0,699.0" fill="none" stroke="#34c759" stroke-width="4.5" stroke-linecap="round" opacity="0.85"/>
+<polyline points="561.0,699.0 561.0,737.7" fill="none" stroke="#34c759" stroke-width="4.5" stroke-linecap="round" opacity="0.85"/>
+<polyline points="561.0,699.0 645.0,699.0" fill="none" stroke="#34c759" stroke-width="4.5" stroke-linecap="round" opacity="0.85"/>
+<polyline points="645.0,699.0 645.0,737.7" fill="none" stroke="#34c759" stroke-width="4.5" stroke-linecap="round" opacity="0.85"/>
+<polyline points="645.0,699.0 675.0,699.0" fill="none" stroke="#34c759" stroke-width="4.5" stroke-linecap="round" opacity="0.85"/>
+<text x="465.0" y="591.0" font-size="9" text-anchor="middle">runway 09/27 45 m code E</text>
+<line x1="459.6" y1="633.0" x2="470.4" y2="633.0" stroke="#ff9500" stroke-width="2"/>
+<text x="471.6" y="634.2" font-size="8">B runway</text>
+<circle cx="387.0" cy="737.7" r="2.2" fill="#007aff"/>
+<text x="387.0" y="737.7" dx="-5" dy="2.5" font-size="7" text-anchor="end" transform="rotate(-90 387.0 737.7)">3 E contact</text>
+<circle cx="360.0" cy="737.7" r="2.2" fill="#007aff"/>
+<text x="360.0" y="737.7" dx="-5" dy="2.5" font-size="7" text-anchor="end" transform="rotate(-90 360.0 737.7)">2 E contact</text>
+<circle cx="333.0" cy="737.7" r="2.2" fill="#007aff"/>
+<text x="333.0" y="737.7" dx="-5" dy="2.5" font-size="7" text-anchor="end" transform="rotate(-90 333.0 737.7)">1 E contact</text>
+<circle cx="274.5" cy="737.7" r="2.2" fill="#34c759"/>
+<text x="274.5" y="737.7" dx="-5" dy="2.5" font-size="7" text-anchor="end" transform="rotate(-90 274.5 737.7)">R2 C remote</text>
+<circle cx="247.5" cy="737.7" r="2.2" fill="#34c759"/>
+<text x="247.5" y="737.7" dx="-5" dy="2.5" font-size="7" text-anchor="end" transform="rotate(-90 247.5 737.7)">R1 C remote</text>
+<circle cx="525.0" cy="737.7" r="2.2" fill="#34c759"/>
+<text x="525.0" y="737.7" dx="-5" dy="2.5" font-size="7" text-anchor="end" transform="rotate(-90 525.0 737.7)">4 C contact</text>
+<circle cx="543.0" cy="737.7" r="2.2" fill="#34c759"/>
+<text x="543.0" y="737.7" dx="-5" dy="2.5" font-size="7" text-anchor="end" transform="rotate(-90 543.0 737.7)">5 C contact</text>
+<circle cx="561.0" cy="737.7" r="2.2" fill="#34c759"/>
+<text x="561.0" y="737.7" dx="-5" dy="2.5" font-size="7" text-anchor="end" transform="rotate(-90 561.0 737.7)">6 C contact</text>
+<circle cx="645.0" cy="737.7" r="2.2" fill="#34c759"/>
+<text x="645.0" y="737.7" dx="-5" dy="2.5" font-size="7" text-anchor="end" transform="rotate(-90 645.0 737.7)">M1 C maintenance</text>
+<rect x="385.5" y="739.5" width="3" height="3" fill="#5856d6"/>
+<rect x="358.5" y="739.5" width="3" height="3" fill="#5856d6"/>
+<rect x="331.5" y="739.5" width="3" height="3" fill="#5856d6"/>
+<rect x="523.5" y="739.5" width="3" height="3" fill="#5856d6"/>
+<rect x="541.5" y="739.5" width="3" height="3" fill="#5856d6"/>
+<rect x="559.5" y="739.5" width="3" height="3" fill="#5856d6"/>
+<circle cx="688.5" cy="720.0" r="3" fill="none" stroke="#ff2d55"/>
+<text x="6" y="826" font-size="13" font-weight="bold">backtrack: written as OSM and imported</text>
+<polygon points="15.0,843.0 915.0,843.0 915.0,1077.0 15.0,1077.0" fill="none" stroke="#c7c7cc" stroke-width="0.6"/>
+<polygon points="231.0,957.0 307.5,957.0 307.5,1011.0 231.0,1011.0" fill="#e5e5ea" stroke="none" stroke-width="0.6"/>
+<polygon points="307.5,948.0 591.0,948.0 591.0,1011.0 307.5,1011.0" fill="#e5e5ea" stroke="none" stroke-width="0.6"/>
+<polygon points="591.0,957.0 702.0,957.0 702.0,1011.0 591.0,1011.0" fill="#e5e5ea" stroke="none" stroke-width="0.6"/>
+<polygon points="28.5,866.2 96.0,866.2 79.5,879.8 60.0,900.6 28.5,900.6" fill="#d8d8dc" stroke="none" stroke-width="0.6"/>
+<polygon points="901.5,900.6 870.0,900.6 850.5,879.8 834.0,866.2 901.5,866.2" fill="#d8d8dc" stroke="none" stroke-width="0.6"/>
+<polygon points="684.3,985.8 692.7,985.8 692.7,994.2 684.3,994.2" fill="#d1d1d6" stroke="none" stroke-width="0.6"/>
+<polygon points="307.5,1011.0 589.5,1011.0 589.5,1032.0 307.5,1032.0" fill="#aeaeb2" stroke="none" stroke-width="0.6"/>
+<polygon points="621.0,1011.0 672.0,1011.0 672.0,1031.4 621.0,1031.4" fill="#aeaeb2" stroke="none" stroke-width="0.6"/>
+<polyline points="45.0,873.0 465.0,873.0" fill="none" stroke="#3a3a3c" stroke-width="13.5" stroke-linecap="round" opacity="1"/>
+<polyline points="465.0,873.0 885.0,873.0" fill="none" stroke="#3a3a3c" stroke-width="13.5" stroke-linecap="round" opacity="1"/>
+<polyline points="465.0,873.0 465.0,903.0" fill="none" stroke="#007aff" stroke-width="6.9" stroke-linecap="round" opacity="0.85"/>
+<polyline points="465.0,903.0 465.0,969.0" fill="none" stroke="#007aff" stroke-width="6.9" stroke-linecap="round" opacity="0.85"/>
+<polyline points="219.0,969.0 247.5,969.0" fill="none" stroke="#007aff" stroke-width="6.9" stroke-linecap="round" opacity="0.85"/>
+<polyline points="247.5,969.0 274.5,969.0" fill="none" stroke="#007aff" stroke-width="6.9" stroke-linecap="round" opacity="0.85"/>
+<polyline points="274.5,969.0 333.0,969.0" fill="none" stroke="#007aff" stroke-width="6.9" stroke-linecap="round" opacity="0.85"/>
+<polyline points="333.0,969.0 360.0,969.0" fill="none" stroke="#007aff" stroke-width="6.9" stroke-linecap="round" opacity="0.85"/>
+<polyline points="360.0,969.0 387.0,969.0" fill="none" stroke="#007aff" stroke-width="6.9" stroke-linecap="round" opacity="0.85"/>
+<polyline points="387.0,969.0 465.0,969.0" fill="none" stroke="#007aff" stroke-width="6.9" stroke-linecap="round" opacity="0.85"/>
+<polyline points="465.0,969.0 525.0,969.0" fill="none" stroke="#34c759" stroke-width="4.5" stroke-linecap="round" opacity="0.85"/>
+<polyline points="525.0,969.0 543.0,969.0" fill="none" stroke="#34c759" stroke-width="4.5" stroke-linecap="round" opacity="0.85"/>
+<polyline points="543.0,969.0 561.0,969.0" fill="none" stroke="#34c759" stroke-width="4.5" stroke-linecap="round" opacity="0.85"/>
+<polyline points="561.0,969.0 645.0,969.0" fill="none" stroke="#34c759" stroke-width="4.5" stroke-linecap="round" opacity="0.85"/>
+<polyline points="645.0,969.0 675.0,969.0" fill="none" stroke="#34c759" stroke-width="4.5" stroke-linecap="round" opacity="0.85"/>
+<polyline points="387.0,969.0 387.0,1007.7" fill="none" stroke="#ff9500" stroke-width="5.4" stroke-linecap="round" opacity="0.85"/>
+<polyline points="360.0,969.0 360.0,1007.7" fill="none" stroke="#ff9500" stroke-width="5.4" stroke-linecap="round" opacity="0.85"/>
+<polyline points="333.0,969.0 333.0,1007.7" fill="none" stroke="#ff9500" stroke-width="5.4" stroke-linecap="round" opacity="0.85"/>
+<polyline points="274.5,969.0 274.5,1007.7" fill="none" stroke="#af52de" stroke-width="7.5" stroke-linecap="round" opacity="0.85"/>
+<polyline points="247.5,969.0 247.5,1007.7" fill="none" stroke="#af52de" stroke-width="7.5" stroke-linecap="round" opacity="0.85"/>
+<polyline points="525.0,969.0 525.0,1007.7" fill="none" stroke="#ff9500" stroke-width="5.4" stroke-linecap="round" opacity="0.85"/>
+<polyline points="543.0,969.0 543.0,1007.7" fill="none" stroke="#ff9500" stroke-width="5.4" stroke-linecap="round" opacity="0.85"/>
+<polyline points="561.0,969.0 561.0,1007.7" fill="none" stroke="#ff9500" stroke-width="5.4" stroke-linecap="round" opacity="0.85"/>
+<polyline points="645.0,969.0 645.0,1007.7" fill="none" stroke="#ff9500" stroke-width="5.4" stroke-linecap="round" opacity="0.85"/>
+<text x="465.0" y="861.0" font-size="9" text-anchor="middle">runway 09/27 45 m code F</text>
+<line x1="459.6" y1="903.0" x2="470.4" y2="903.0" stroke="#ff9500" stroke-width="2"/>
+<text x="471.6" y="904.2" font-size="8">B runway</text>
+<circle cx="387.0" cy="1007.7" r="2.2" fill="#ff9500"/>
+<text x="387.0" y="1007.7" dx="-5" dy="2.5" font-size="7" text-anchor="end" transform="rotate(-90 387.0 1007.7)">3 D contact</text>
+<circle cx="360.0" cy="1007.7" r="2.2" fill="#ff9500"/>
+<text x="360.0" y="1007.7" dx="-5" dy="2.5" font-size="7" text-anchor="end" transform="rotate(-90 360.0 1007.7)">2 D contact</text>
+<circle cx="333.0" cy="1007.7" r="2.2" fill="#ff9500"/>
+<text x="333.0" y="1007.7" dx="-5" dy="2.5" font-size="7" text-anchor="end" transform="rotate(-90 333.0 1007.7)">1 D contact</text>
+<circle cx="274.5" cy="1007.7" r="2.2" fill="#af52de"/>
+<text x="274.5" y="1007.7" dx="-5" dy="2.5" font-size="7" text-anchor="end" transform="rotate(-90 274.5 1007.7)">R2 F remote</text>
+<circle cx="247.5" cy="1007.7" r="2.2" fill="#af52de"/>
+<text x="247.5" y="1007.7" dx="-5" dy="2.5" font-size="7" text-anchor="end" transform="rotate(-90 247.5 1007.7)">R1 F remote</text>
+<circle cx="525.0" cy="1007.7" r="2.2" fill="#ff9500"/>
+<text x="525.0" y="1007.7" dx="-5" dy="2.5" font-size="7" text-anchor="end" transform="rotate(-90 525.0 1007.7)">4 D contact</text>
+<circle cx="543.0" cy="1007.7" r="2.2" fill="#ff9500"/>
+<text x="543.0" y="1007.7" dx="-5" dy="2.5" font-size="7" text-anchor="end" transform="rotate(-90 543.0 1007.7)">5 D contact</text>
+<circle cx="561.0" cy="1007.7" r="2.2" fill="#ff9500"/>
+<text x="561.0" y="1007.7" dx="-5" dy="2.5" font-size="7" text-anchor="end" transform="rotate(-90 561.0 1007.7)">6 D contact</text>
+<circle cx="645.0" cy="1007.7" r="2.2" fill="#ff9500"/>
+<text x="645.0" y="1007.7" dx="-5" dy="2.5" font-size="7" text-anchor="end" transform="rotate(-90 645.0 1007.7)">M1 D maintenance</text>
+<rect x="385.5" y="1009.5" width="3" height="3" fill="#5856d6"/>
+<rect x="358.5" y="1009.5" width="3" height="3" fill="#5856d6"/>
+<rect x="331.5" y="1009.5" width="3" height="3" fill="#5856d6"/>
+<rect x="523.5" y="1009.5" width="3" height="3" fill="#5856d6"/>
+<rect x="541.5" y="1009.5" width="3" height="3" fill="#5856d6"/>
+<rect x="559.5" y="1009.5" width="3" height="3" fill="#5856d6"/>
+<circle cx="688.5" cy="990.0" r="3" fill="none" stroke="#ff2d55"/>
+<rect x="6" y="1084" width="12" height="8" fill="#34c759"/><text x="22" y="1092" font-size="10">code C</text><rect x="76" y="1084" width="12" height="8" fill="#ff9500"/><text x="92" y="1092" font-size="10">code D</text><rect x="146" y="1084" width="12" height="8" fill="#007aff"/><text x="162" y="1092" font-size="10">code E</text><rect x="216" y="1084" width="12" height="8" fill="#af52de"/><text x="232" y="1092" font-size="10">code F</text><rect x="286" y="1084" width="12" height="8" fill="#ff3b30"/><text x="302" y="1092" font-size="10">code none</text><text x="356" y="1092" font-size="10">stubs to the terminal: lead-ins; orange bar: hold; square: gate; ring: helipad; label: stand ref, code, kind</text></svg>
