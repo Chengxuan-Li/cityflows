@@ -35,7 +35,7 @@ test(
   () => {
     for (const pattern of PATTERNS) {
       const r = row(pattern);
-      const [rule1, , , , rule5] = judgeRow(r, noBars, null);
+      const [rule1, , , , rule5] = judgeRow(r, noBars);
       expect(rule1, pattern).toEqual({ pass: true, why: [] });
       expect(rule5, pattern).toEqual({ pass: true, why: [] });
       expect(r.import.roads, pattern).toBeGreaterThan(200);
@@ -105,7 +105,13 @@ test(
     const reach = measureReach(city, result.compiled, null, result.diagnostics);
     expect(reach.unreachableByCar.length).toBe(stripped.length);
     expect(reach.placesNoConnector.length).toBe(stripped.length);
-    const rule5 = judgeRow({ ...row('organic'), reach }, noBars, null)[4]!;
+    const rule5 = judgeRow(
+      { ...row('organic'), reach: { ...reach, busPlan: true } },
+      noBars,
+    )[4] as {
+      pass: boolean;
+      why: string[];
+    };
     expect(rule5.pass).toBe(false);
     expect(rule5.why).toContain(`${stripped.length} places not by car`);
     expect(rule5.why).toContain(`${stripped.length} places without connectors`);

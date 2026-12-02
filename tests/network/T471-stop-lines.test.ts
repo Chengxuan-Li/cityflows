@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { buildCity } from '../../src/fixtures/build-city';
-import { sixArms } from '../../src/fixtures/junctions';
+import { fan, sixArms } from '../../src/fixtures/junctions';
 import { grid5x5 } from '../../src/fixtures/grid5x5';
 import { town } from '../../src/fixtures/town';
 import { compile, type CompiledCity } from '../../src/network';
@@ -133,6 +133,70 @@ describe('TASK-471 stop lines where a waiting car is clear', () => {
       expect(lane.stopMoved).toBeUndefined();
       expect(lane.stopM).toBe(lane.lengthM);
     }
+  });
+
+  // Review 2026-12-02: the rule's three limits, each pinned by a fixture its mutant fails.
+  it('a signalised arm keeps its signal stop', () => {
+    const city = sixArms({ signal: true });
+    const net = compiled(city);
+    const center = net.nodes[0]!;
+    expect(center.signal).not.toBeNull();
+    expect(net.lanes.filter((lane) => lane.stopMoved)).toEqual([]);
+    // The lanes that move at the same node without a signal stop where the signal puts them.
+    for (const id of ['r:7#0', 'r:16#0']) {
+      const lane = net.lanes[net.index.lane.get(id)!]!;
+      const span = crossingSpan(net, lane, true, city);
+      expect(lane.stopM, id).toBe(span ? span.farM - 0.5 : lane.lengthM - 3);
+    }
+  });
+
+  it('the inner roads of a junction group keep their ends; its approaches clear every member', () => {
+    // The 195 degree street ends 40 m out at a node of three arms; its inbound lane r:16#0 moves
+    // while the two nodes stand apart, and keeps its end once they form a group. The approach
+    // r:19#0 to the outer node keeps its end apart and moves once the group's movements kept at
+    // the centre node count.
+    const city = sixArms({ short: 40 });
+    const inner = ['r:15', 'r:16'];
+    const apart = compiled(city);
+    expect(apart.lanes.find((l) => l.id === 'r:16#0')!.stopMoved).toBe(true);
+    expect(apart.lanes.find((l) => l.id === 'r:19#0')!.stopMoved).toBeUndefined();
+    const [from, to] = [city.roads['r:16']!.from, city.roads['r:16']!.to];
+    city.junctionGroups = {
+      'jg:100': {
+        id: 'jg:100',
+        nodes: [to, from],
+        innerRoads: inner,
+        signal: null,
+        provenance: { source: 'generated' },
+      },
+    };
+    const net = compiled(city);
+    expect(net.groups).toHaveLength(1);
+    for (const lane of net.lanes.filter((l) => inner.includes(net.roads[l.road]!.id))) {
+      expect(lane.stopMoved, lane.id).toBeUndefined();
+      expect(lane.stopM, lane.id).toBe(lane.lengthM);
+    }
+    const approach = net.lanes.find((l) => l.id === 'r:19#0')!;
+    expect(approach.stopMoved).toBe(true);
+    expect(waitsClear(net, approach)).toBe(true);
+  });
+
+  it('a lane clear of every other lane but in a movement moves', () => {
+    // Three streets of three lanes at 160, 170 and 255 degrees: the car waiting at the end of the
+    // 160 degree street's inner inbound lane stands in no other road's lane, only in the turn from
+    // the 170 degree street into the 255 degree one.
+    const net = compiled(fan([160, 170, 255], [3, 3, 3]));
+    const lane = net.lanes[net.index.lane.get('r:4#2')!]!;
+    const atEnd = waitingBody(lane, lane.lengthM);
+    const fields = otherFields(net, lane);
+    const lanes = new Set<readonly unknown[]>(
+      net.lanes.filter((l) => l.road !== lane.road).map((l) => l.polyline),
+    );
+    expect(fields.some((line) => lanes.has(line) && bandTouches(line, atEnd))).toBe(false);
+    expect(fields.some((line) => bandTouches(line, atEnd))).toBe(true);
+    expect(lane.stopMoved).toBe(true);
+    expect(lane.lengthM - lane.stopM).toBeGreaterThan(1);
+    expect(waitsClear(net, lane)).toBe(true);
   });
 
   it('grid and town compile as before', () => {
