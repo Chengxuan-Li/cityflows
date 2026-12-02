@@ -219,7 +219,8 @@ interface GeoSource {
   importerVersion: string;
   inferredCount: number;
   // TASK-461: a generated city's generator version and options; absent for other kinds.
-  generator?: { version: number; options: { pattern: 'organic'; seed: number; blocks: number } };
+  generator?: { version: number; options: { pattern: 'organic'; seed: number; blocks: number;
+    density?: 80 | 150 | 250 } };  // TASK-462: residents a hectare, 150 where absent
 }
 // TASK-461: `generated` marks a city whose OSM XML `src/citygen` wrote. The caller
 // (`importers/generated.ts`) imports the text with the unchanged importer, then replaces the
@@ -4939,7 +4940,8 @@ link drawn through its points at a third and two thirds. Every fourth lattice li
 arterial (`secondary`, 2+2 lanes, 50 km/h) that runs 250 m past the plan, across the bounds (60
 m outside the outermost junctions), so the importer makes its gateways; the line between two
 arterials is a collector (`tertiary`, 1+1, 50 km/h); the rest are local streets
-(`residential`, 1+1, 30 km/h). A quarter of the eligible interior local links are left out (T
+(`residential`, 1+1, 30 km/h). TASK-462 (owner, 2026-12-01): collectors run past the plan too,
+and the outermost lattice lines are a closed rim street where the local streets end. A quarter of the eligible interior local links are left out (T
 junctions); the two local streets beside one collector are one-way in opposite directions, in
 each direction; one collector crossing is a roundabout (`junction=roundabout`, radius 20 m,
 counter-clockwise). Crossings of two collectors or arterials carry `highway=traffic_signals`;
@@ -4952,6 +4954,33 @@ junction on the link. Every way states `lanes`, `lanes:forward`/`backward` or `o
 between junctions under 45 m, no two arms of a junction under 60 degrees apart, every street
 inside the bounds and every arterial across them; a draw that misses one is redrawn (up to eight
 attempts). Blocks range from 4 to 28 a side (each lattice line has its own name).
+
+TASK-462 (GC-2): land use, written into the same XML (`generateStreets` writes `planCity`:
+`citygen/land-use.ts`, `buildings.ts`), so that people, jobs and parking come out of the unchanged
+importer. Options gain `density` (80, 150 or 250 residents a hectare of the area inside the rim
+street; 150 where absent); jobs are 0.5 a resident. Blocks are the bounded faces of the plan's
+streets (the roundabout's island and faces under 3,000 m² excepted). The lot line lies inside
+each centreline by half the carriageway, the parking bay, the sidewalk and a margin: 12 m
+arterial, 10.5 collector, 8 local, 9.5 ring; outlines stand 1 m further in. Each block takes one
+zone: offices nearest the centre (15, 17 or 21% of the blocks by density), shops on arterials next
+out (8%), industry on arterials farthest out (7%), schools (3%) and parks (5%) drawn among blocks
+with a simple lot line, homes the rest. Outlines (rectangles, an L at each convex corner, gaps by
+zone; a second row behind a 14 m yard at 250) are laid along the lot line and each is checked
+against its block's street segments at their clearance and 1.5 m from every outline placed, so a
+courtyard stays open. Every outline writes `building` (`apartments`, `office`, `retail`,
+`industrial`, `school`), `building:levels` and `roof:shape=flat`. Shops and industry have one
+level, schools three; residential levels are solved so that footprint times levels over 45 m²
+equals the target, office levels so that the jobs (35 m² each, after shops at 45 and industry at
+80) equal half of it: integers by error diffusion with a draw of up to one level, at most 25.
+A shop block has one `amenity=parking` lot (`parking=surface`, `access=customers`) on the middle
+third of a local street or collector, never an arterial: a `highway=service` road from a node put
+on the street (the importer splits the street there) to the lot's edge, and one `parking_aisle`
+on to its far side. Parks are `leisure=park`, schools `amenity=school` areas on the lot line; they
+make no trip, as in every imported city. No `landuse` area is written (the place tints show the
+zones; a 3D landuse area over a place tint z-fights). Local streets get the importer's inferred
+kerb bays, arterials and collectors none. The importer's one place a block and use, entrances,
+hidden garages, walk network, crossings at signals and gateways are unchanged; `bench/gc-probe.ts
+--places` reads them against the target (`placesReading`, `outlineClearance`).
 
 TASK-126's queryVersion 8 requests active rail/light_rail/subway/narrow_gauge/tram ways,
 railway/public-transport platforms (including multipolygons), station and entrance nodes and
