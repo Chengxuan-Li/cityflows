@@ -30,6 +30,28 @@ Imported road data is © OpenStreetMap contributors, licensed under the Open
 Database License (ODbL) 1.0. https://www.openstreetmap.org/copyright
 Projects that embed OSM-derived data carry this attribution in their manifest.
 
+Aerial imagery
+--------------
+Crops of public orthophotos in the pictures of two read-only checks: docs/findings/
+2026-11-19-aerial-check/*.jpg (TASK-216) and docs/findings/2026-11-30-aerial-forks/*.jpg
+(TASK-446). Each picture carries its attribution. They are small crops, with the app's drawing
+beside or over them; the imagery is not part of the app or any project, and the tiles fetched stay
+outside the repository. The roads drawn over them are OpenStreetMap data (ODbL).
+
+Freiburg: LGL Baden-Württemberg, WMS `IMAGES_DOP_20_RGB` (WMS_LGL-BW_ATKIS_DOP_20_C), 0.2 m.
+Orthophoto: LGL-BW (2026) Datenlizenz Deutschland - Namensnennung - Version 2.0, www.lgl-bw.de
+(https://www.govdata.de/dl-de/by-2-0; free use with a source note naming the holder and year).
+
+Zurich: swisstopo, WMS `ch.swisstopo.swissimage-product` (SWISSIMAGE, 2025), 0.1 m. Source:
+swisstopo. Under swisstopo's terms for free geodata, which allow the data to be used, distributed
+and made accessible; naming the source is mandatory.
+
+Boston: MassGIS (Bureau of Geographic Information), Massachusetts_Aerial_Imagery_2025, flown
+2025-03-18 to 04-23, 0.11 m, served on ArcGIS Online. Source: MassGIS. The item's metadata states
+no use limit ("No restrictions apply to these data"); the OSM wiki reports a ban on redistributing
+MassGIS's 2015 imagery, which the 2025 item does not state. mass.gov refuses automated reading, so
+its terms pages were not read.
+
 MapLibre GL JS 6.16.0
 Source: https://github.com/maplibre/maplibre-gl-js/tree/v6.16.0
 License: BSD-3-Clause (see node_modules/maplibre-gl/LICENSE.txt).
