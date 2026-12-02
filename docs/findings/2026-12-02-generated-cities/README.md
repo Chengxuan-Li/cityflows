@@ -162,3 +162,63 @@ already show the saturation.
 `bench/gc-gates.ts`: `<pattern>+gb` (country `gb`, left-hand) and `+noplan` (the city without the bus plan) beside `+river`;
 `--scale` (default 0.15; full demand with `--scale 1`, reported, rule 4 not judged); the worst visit also records when it was last
 seen growing. `bench/gc-table.ts` judges rule 4 at 0.15 only and prints the scale and the worst visit's time.
+
+# Ladder and rule 6 (TASK-465 phase 4)
+
+2026-12-02, branch `task/465-traffic` after merging `54fd8090`. Organic, seed 1, density 150; each size alone in its own process,
+one after the other, Freiburg's cold import first and the 1,000-road city right after it. 2,600 roads is 25 blocks, above
+`LARGEST_BLOCKS` (19) and within the generator's `MAX_BLOCKS` (28).
+
+```
+node --experimental-strip-types --import ./bench/register.ts bench/gc-ladder.ts <dir> --blocks 15,7,19,25
+```
+
+| Blocks | Roads | XML | Generate | Import | Of Freiburg | Bus lines | Compile | Persons, full / 0.15 | Step at 08:00, 0.15 | Peak RSS | Peak JS heap |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 7 | 241 | 0.3 MiB | 0.04 s | 1.9 s | 0.19 | 0.3 s | 0.3 s | 18,862 / 2,831 | 0.7 ms per sim s | 0.51 GiB | 0.32 GiB |
+| 15 | 1,009 | 1.3 MiB | 0.11 s | 8.4 s | 0.85 | 2.0 s | 1.6 s | 81,561 / 12,235 | 7.7 ms | 0.92 GiB | 0.57 GiB |
+| 19 | 1,577 | 2.1 MiB | 0.16 s | 14.3 s | 1.44 | 3.3 s | 2.8 s | 129,532 / 19,440 | 19.2 ms | 1.61 GiB | 0.98 GiB |
+| 25 | 2,679 | 3.7 MiB | 0.27 s | 27.7 s | 2.80 | 6.6 s | 4.8 s | 221,117 / 33,161 | 67.4 ms | 2.31 GiB | 1.46 GiB |
+
+- **Rule 6 passes:** the 1,000-road city's cold import 8.4 s against Freiburg's 9.9 s on the same run, ratio 0.85 (bar 1); generate
+  0.11 s (bar 2 s), 0.27 s at 25 blocks. Larger sizes are reported, not gated.
+- **Step time** is the wall time per simulated second over 08:00 to 08:05 of the morning at 0.15 (Node, this machine shared with
+  other agents). It grows faster than the roads: 3.5 times from 19 to 25 blocks for 1.7 times the roads and persons.
+- **Peak RSS and heap** are the Node process's over generate, import, compile and the morning to 08:05.
+
+## Browser heap (Chromium, Vite dev build)
+
+Read through a CDP session (`Runtime.getHeapUsage` every 250 ms on the page and each worker, as the T464 heap reading does), while
+`window.cityflows.openGenerated` makes and opens the city and then while the engine runs 30 simulated minutes under the app's default
+scenario. The form refuses sizes above `LARGEST_BLOCKS`, so the T464 e2e reading itself cannot reach 25 blocks; `openGenerated`
+generates on the page's thread where the form uses its generator worker, so the page's peak stands for that worker's.
+
+| Blocks | Open | Page peak (generate and import) | Engine worker peak, opened / after 30 min | Sum of peaks |
+|---|---|---|---|---|
+| 19 | 36 s | 0.90 GiB | 0.40 / 0.85 GiB | 1.75 GiB |
+| 25 | 69 s | 1.70 GiB | 0.73 / 1.27 GiB | 2.97 GiB |
+
+## Rule 4 at 25 blocks
+
+`npm run gc-gates -- <dir> --source organic@25 --seeds 1-5 --geometry off --jobs 1`: 2,679 to 2,715 roads, 32,698 to 33,198
+persons at 0.15. No gridlocked, no no-route and no failed trip on any run; worst visits 867 s (`r:3295`, seed 1, 08:57), 660
+(`r:4411`), 806 (`r:1878`), 819 (`r:3668`), 701 s (`r:1910`), all under 900 s; completed 20,594 to 21,192. Mean delay 562 to 706 s
+(reported; 164 to 183 s at 19 blocks). Morning 387 to 526 s, row 426 to 567 s.
+
+## The largest size to offer (TASK-464, owner decision 4)
+
+The rule asks for the largest size that drains a morning (rule 4), passes rule 6 and fits a 4 GiB tab. 25 blocks (about 2,700
+roads) meets all three as measured: rule 4 on five seeds, rule 6 at the default size (larger sizes are reported), and peaks summing
+to 2.97 GiB in Chromium. Recommended: raise `LARGEST_BLOCKS` from 19 to 25, not changed here. Two cautions for the owner:
+
+- **The margin is thin.** The worst visit is 867 s against 900 s on seed 1, and the mean delay is about four times that at 19
+  blocks: the morning drains, but the plan is near its capacity at 0.15. A size between 19 and 25 was not measured.
+- **Time.** Opening takes 69 s in the dev build (36 s at 19 blocks), and a simulated second costs 67 ms at 0.15 in Node, against 19
+  ms at 19 blocks.
+
+# Wiring (TASK-465 phase 5)
+
+- **City tier:** `T465-import` (one city a pattern at 7 blocks, about 240 roads: rule 1, reach, the plan's counts), `T465-same`
+  (rule 2, the pinned XML and `City` hashes) and `T465-gates` (the harness). Present since phase 2; nothing was missing.
+- **`npm run gc-gates`:** in `package.json` since phase 1. The ladder runs as `bench/gc-ladder.ts` without a script of its own.
+- **`docs/architecture.md` 14** now describes the generated-city gates, the ladder, and that neither runs in CI.
