@@ -486,3 +486,16 @@ test('an edit of a road that carries nothing of the plan compiles no city for it
   dispatch(city, edits(east[2]!)[0]!);
   expect(compile).toHaveBeenCalledTimes(2);
 });
+
+test('TASK-480 a deleted place takes its depot, and the lines go on without one', () => {
+  const { editor, city, lines } = town('right');
+  const [depot] = Object.values(city.transit.depots);
+  if (!depot || !('placeId' in depot.at)) throw new Error('the town has a depot at a place');
+  expect(off(editor)).toEqual([]);
+  const { codes, warnings } = applied(editor, { kind: 'deletePlace', placeId: depot.at.placeId });
+  expect(codes).toEqual(['transit_depot_removed']);
+  expect(warnings[0]!.refs).toEqual([depot.id, depot.at.placeId]);
+  expect(editor.city.transit!.depots).toEqual({});
+  expect(editor.city.transit!.lines[lines.cross]!.depot).toBeUndefined();
+  expect(off(editor)).toEqual([]);
+});

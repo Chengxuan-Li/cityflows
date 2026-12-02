@@ -478,6 +478,25 @@ function reachesPlan(city: City, plan: OperationsPlan, patch: CommandPatch): boo
   );
 }
 
+/** TASK-480: the plan along with a deleted place: its depots go, and their lines have none. */
+export function withoutPlace(city: City, placeId: string, patch: CommandPatch): CommandPatch {
+  if (!city.transit) return patch;
+  let plan = city.transit;
+  for (const { id, at } of Object.values(plan.depots)) {
+    if (!('placeId' in at) || at.placeId !== placeId) continue;
+    plan = withoutDepot(plan, id);
+    (patch.warnings ??= []).push({
+      severity: 'warning',
+      code: 'transit_depot_removed',
+      refs: [id, placeId],
+      message: `Removed depot ${id} with place ${placeId}`,
+    });
+  }
+  const transit = diffTransit(city.transit, plan);
+  if (transit !== undefined) patch.transit = transit;
+  return patch;
+}
+
 /** `carryPlan` for an edit that has not compiled its cities. */
 export function withPlan(city: City, patch: CommandPatch): CommandPatch {
   if (!city.transit || !reachesPlan(city, city.transit, patch)) return patch;
