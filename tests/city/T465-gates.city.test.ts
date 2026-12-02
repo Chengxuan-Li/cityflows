@@ -12,7 +12,15 @@ import {
   type GcRow,
   type GeometryColumn,
 } from '../../bench/gc-gates';
-import { gatedColumns, gcTable, judge, judgeGeometry, judgeRow } from '../../bench/gc-table';
+import {
+  gatedColumns,
+  gcTable,
+  judge,
+  judgeGeometry,
+  judgeRow,
+  type Verdict,
+  type Yardstick,
+} from '../../bench/gc-table';
 import { probeMorning } from '../../bench/import-probe';
 import { auditGeometry, totals } from '../../bench/geometry-audit';
 import { grid5x5 } from '../../src/fixtures/grid5x5';
@@ -36,6 +44,13 @@ const repeatable = ({ time, geometry, morning, ...rest }: GcRow) => ({
   geometry: geometry && { ...geometry, auditS: 0 },
   morning: morning && { ...morning, morningS: 0 },
 });
+
+const noYard: Yardstick = { freiburgS: null, imports: {} };
+const status = (v: Verdict) => (typeof v === 'object' ? v.pass : v);
+const judged = (v: Verdict) => {
+  if (typeof v !== 'object') throw new Error(`verdict ${v}`);
+  return v;
+};
 
 const bars = (row: GcRow) => ({
   cities: {},
@@ -74,38 +89,100 @@ test(
       roads: net.roads.length,
     });
     expect([row.xmlHash, row.time.importS, row.time.generateS]).toEqual([null, null, null]);
-    // The table: a row a run, and each rule a verdict; a fixture has no generator time (rule 6).
-    const other = gcRow(source, 3, { geometry: false });
-    const { rows, sources } = judge([row, other], bars(row), null);
-    expect(rows.map((v) => v.map((r) => r && r.pass))).toEqual([
-      [true, null, true, true, true, null],
-      [true, null, null, true, true, null],
+    expect(row.morning!.respawns).toBe(morning.respawns);
+    // The table: a row a run, and each rule a verdict; a fixture has no generator (rule 6). Rule 2
+    // runs in a second process, so a row made here has it 'not run' unless switched off.
+    const other = gcRow(source, 3, { geometry: false, repeat: false });
+    const { rows, sources } = judge([row, other], bars(row), noYard);
+    expect(rows.map((v) => v.map(status))).toEqual([
+      [true, 'not run', true, true, true, 'n/a'],
+      [true, 'off', 'off', true, true, 'n/a'],
     ]);
-    expect(sources['grid5x5']!.map((r) => r && r.pass)).toEqual([
+    expect(sources['grid5x5']!.map(status)).toEqual([true, false, true, true, true, 'n/a']);
+    expect(judge([other], bars(row), noYard).sources['grid5x5']!.map(status)).toEqual([
       true,
-      null,
+      'off',
+      'off',
       true,
       true,
-      true,
-      null,
+      'n/a',
     ]);
     // A bar set below a measured value fails rule 3 on that column; so does one fork-class road.
     const column = gatedColumns().find((c) => row.geometry!.perRoad[c] > 0)!;
     expect(column).toBeDefined();
     const low = bars(row);
     low.worst[column] = row.geometry!.perRoad[column] / 2;
-    const rule3 = judgeRow(row, low, null)[2]!;
+    const rule3 = judged(judgeRow(row, low)[2]!);
     expect(rule3.pass).toBe(false);
     expect(rule3.why.join()).toContain(column);
     const forked = { ...row.geometry!, forkRoads: 1, forkPer1000: 1000 / row.geometry!.roads };
-    expect(judgeGeometry(forked, bars(row))!.why.join()).toContain('1 fork-class roads');
-    const text = gcTable([row, other], bars(row), null);
+    expect(judged(judgeGeometry(forked, bars(row))).why.join()).toContain('1 fork-class roads');
+    const text = gcTable([row, other], bars(row), noYard);
     // Seed 3 in the rules, import, morning and reach tables; the geometry table has seed 2 only.
     expect(text.match(/^\| grid5x5 \| 3 \|/gm)).toHaveLength(4);
     expect(text).toMatch(/^\| Measure \| Read \| Bar \(worst German\) \| grid5x5 2 \|$/m);
+    expect(text).toMatch(/^\| grid5x5 \| 2 \| pass \| not run \|/m);
+
+    // Review 2026-12-02: no vacuous passes. A morning with no completed trip or a stalled head
+    // fails rule 4; a city with no places, or no stops with the bus plan on, fails rule 5; a rule
+    // on but without a reading is 'not run' and fails.
+    const rule = (changed: Partial<GcRow>, k: number) =>
+      judged(judgeRow({ ...row, ...changed }, bars(row))[k]!).why;
+    expect(rule({ morning: { ...row.morning!, completed: 0 } }, 3)).toContain('no completed trips');
+    expect(rule({ morning: { ...row.morning!, stalledHeads: 2 } }, 3)).toContain('2 stalled heads');
+    const reach = row.reach!;
+    expect(rule({ reach: { ...reach, places: 0 } }, 4)).toContain('no places');
+    expect(rule({ reach: { ...reach, busPlan: true, stops: 0 } }, 4)).toContain(
+      'no bus stops with the bus plan on',
+    );
+    expect(reach.busPlan).toBe(false);
+    expect(judgeRow({ ...row, reach: null }, bars(row))[4]).toBe('not run');
+    expect(judgeRow({ ...row, reach: null, off: [5] }, bars(row))[4]).toBe('off');
   },
   limit(300_000),
 );
+
+test("rule 6 judges the default size's import alone, not the rows' parallel ones", () => {
+  const row = (blocks: number, importS: number): GcRow => ({
+    source: `organic@${blocks}`,
+    options: { pattern: 'organic', blocks },
+    seed: 1,
+    xmlHash: null,
+    cityHash: null,
+    repeat: null,
+    off: [2, 3, 4, 5],
+    import: {
+      errors: [],
+      roadTooShort: 0,
+      unsupportedTags: 0,
+      components: 1,
+      disconnectedRoads: 0,
+      roads: 1,
+      nodes: 2,
+    },
+    geometry: null,
+    morning: null,
+    reach: null,
+    time: { generateS: 0.5, importS, compileS: 0, rowS: 0 },
+  });
+  const noBars = { cities: {}, worst: {} as never };
+  const rule6 = (rows: GcRow[], yard: Yardstick) =>
+    judge(rows, noBars, yard).sources[rows[0]!.source]![5]!;
+  const alone = (importS: number) => ({ source: 'organic@15', seed: 1, generateS: 0.5, importS });
+  // A slow parallel import does not fail; the import alone over Freiburg's does; none fails.
+  expect(rule6([row(15, 20)], { freiburgS: 10, imports: { 'organic@15': alone(9) } })).toEqual({
+    pass: true,
+    why: [],
+  });
+  expect(
+    judged(rule6([row(15, 5)], { freiburgS: 10, imports: { 'organic@15': alone(11) } })).why,
+  ).toEqual(["import alone 1.10 of Freiburg's"]);
+  expect(judged(rule6([row(15, 5)], { freiburgS: 10, imports: {} })).why).toEqual([
+    'no import alone after Freiburg on this run',
+  ]);
+  // Below the default size only the generate time counts.
+  expect(status(rule6([row(7, 5)], noYard))).toBe(true);
+});
 
 /** Two 3 by 3 grids of 150 m blocks at 54.5 N 6.5 E, 900 m apart, as one plan: on purpose, a city
  * in two pieces. `pieces: 1` writes the western one only. */
@@ -149,11 +226,11 @@ test('a plan in two pieces on purpose fails rule 1', () => {
   const [one, two] = [row(1), row(2)];
   expect(one.xmlHash).toMatch(/^[0-9a-f]{64}$/);
   expect(one.time.importS).toBeGreaterThan(0);
-  expect(judgeRow(one, { cities: {}, worst: {} as never }, null)[0]).toEqual({
+  expect(judgeRow(one, { cities: {}, worst: {} as never })[0]).toEqual({
     pass: true,
     why: [],
   });
-  const rule1 = judgeRow(two, { cities: {}, worst: {} as never }, null)[0]!;
+  const rule1 = judged(judgeRow(two, { cities: {}, worst: {} as never })[0]!);
   expect(rule1.pass).toBe(false);
   expect(rule1.why).toContain('2 components');
   expect(two.import.disconnectedRoads).toBe(two.import.roads / 2);
