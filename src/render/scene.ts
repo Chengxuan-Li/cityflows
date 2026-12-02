@@ -267,6 +267,10 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
   let aircraftTracks = new Map<number, AircraftPoseTrack>();
   let aircraftPlaying = false;
   let mapBounds: Box | null = null;
+  // TASK-466: the edge of the 2D aircraft and ground vehicle layers (and aircraft picking): the
+  // map's, widened to the airside's nodes and stands (a generated airport has no road south of its
+  // terminal). Jet bridges are drawn unbounded.
+  let airsideBounds: Box | null = null;
   // TASK-315: jet bridges, docked by the aircraft snapshot.
   let jetBridges: JetBridgeStates | null = null;
   let aircraftTimeS = 0;
@@ -276,14 +280,14 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
   const redrawGroundVehicles = () => {
     const byId = new Map(aircraftPoses.map((p) => [p.id, p]));
     const shown = groundTracks.poses.filter((p) => shownVehicle(p, byId));
-    groundVehicles.draw(shown, mapBounds);
+    groundVehicles.draw(shown, airsideBounds);
     canvas.dataset.groundVehicles = String(shown.length);
   };
   const redrawAircraft = () => {
     redrawGroundVehicles();
     aircraft.draw(
       aircraftPoses,
-      mapBounds,
+      airsideBounds,
       selection?.kind === 'aircraft' ? selection.id : null,
       city?.airside,
       jetBridges ? { states: jetBridges, timeS: aircraftTimeS } : undefined,
@@ -291,11 +295,11 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
     canvas.dataset.aircraft = String(
       aircraftPoses.filter(
         (p) =>
-          mapBounds &&
-          p.x >= mapBounds.minX &&
-          p.x <= mapBounds.maxX &&
-          p.y >= mapBounds.minY &&
-          p.y <= mapBounds.maxY,
+          airsideBounds &&
+          p.x >= airsideBounds.minX &&
+          p.x <= airsideBounds.maxX &&
+          p.y >= airsideBounds.minY &&
+          p.y <= airsideBounds.maxY,
       ).length,
     );
   };
@@ -875,6 +879,14 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
       city = compiled;
       // The map's edge: its nodes' extent (aircraft beyond it are not drawn in 2D).
       mapBounds = compiled.nodes.length ? boxOf(compiled.nodes.map((n) => n.pos)) : null;
+      const airsidePoints = [
+        ...(compiled.airside?.nodes ?? []).map((n) => n.pos),
+        ...(compiled.airside?.stands ?? []).map((s) => s.pos),
+      ];
+      airsideBounds =
+        compiled.nodes.length || airsidePoints.length
+          ? boxOf([...compiled.nodes.map((n) => n.pos), ...airsidePoints])
+          : null;
       aircraftPoses = [];
       // Drop the last city's trains: while 3D is shown this view gets no snapshots, and a selection
       // would redraw them on this city's rail.
@@ -1607,7 +1619,7 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
             )
           : null;
       return (
-        pickAircraft(aircraftPoses, point, mapBounds) ??
+        pickAircraft(aircraftPoses, point, airsideBounds) ??
         train ??
         vehicle ??
         (walker?.kind === 'vehicle' ? { kind: 'walker' as const, id: walker.id } : null) ??

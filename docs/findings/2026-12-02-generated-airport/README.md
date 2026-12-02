@@ -66,9 +66,9 @@ Seed 1's one movement short is a 23:49 departure still climbing at midnight; R2 
 Runway conflicts are the real ones (owner-approved pairs left out). One aircraft at a time stood
 still 5 minutes or more off a stand on each seed, never three (no gridlock).
 
-**Ground vehicles** (seed 1, `--vehicles --checks`): 0 turnarounds, 0 visits, 0 served, 0 dropped,
-0 vehicle overlaps; the flights are unchanged (111 of 112). Turnarounds go unserved because the
-generated apron has no airside service roads (`highway=service` with `access=no` or `private`
+**Ground vehicles: the app's airside ground vehicles do nothing at a generated airport.** Seed 1
+with `--vehicles --checks`: 0 turnarounds, 0 visits, 0 served, 0 dropped, 0 vehicle overlaps; the
+flights are unchanged (111 of 112). The generated apron has no airside service roads (`highway=service` with `access=no` or `private`
 within 150 m of the taxi network, `network/airside-service.ts`), so there is no service network and
 no depot. Not fixed here.
 
@@ -91,8 +91,25 @@ departures go with them. Read only, not gated.
 - Seed 2's evening diversions without remote stands are gone with them (112 of 112).
 - The importer's runway F moves the holds back for an 80 m span (phase 1 note 1); holds are 100 m
   from the centreline and the day ran with them.
-- No aircraft in the 2D view: the scene passes the 2D aircraft layer the box of the compiled road
-  nodes (`render/scene.ts`, `mapBounds`), and every road node of the generated airport (access road,
-  forecourt) lies north of the terminal. In the 7-block city the road nodes reach y = 296 m (the
-  importer's frame, y south), the stands lie at y = 407 m, the runway further south: the canvas's
-  `data-aircraft` reads 0 with 5 aircraft active. The 3D view draws them. `src/render` not edited.
+- 2D aircraft (fixed): the scene bounded the 2D aircraft layer, aircraft picking and the 2D
+  ground vehicles by the box of the compiled road nodes (`mapBounds`), and every road node of a
+  generated airport lies north of its terminal (road nodes to y = 296 m in the importer's frame, y
+  south; stands at 407 m). `render/scene.ts` now gives those three the road box widened by the
+  airside's nodes and stands (`airsideBounds`); the camera fit, frames, airfield lights and every
+  other layer keep `mapBounds`; jet bridges were never bounded. The generated city at 08:00:
+  `data-aircraft` 0 before, 5 after (5 active); a click on the A350 at R1 opens its inspector.
+
+![The generated apron in 2D at 08:00: an A350 on remote stand R1 (left, no bridge), widebodies and narrowbodies at the contact stands](apron-aircraft-2d.png)
+
+  Bundled airports, before (road box) and after (widened box), counted from one snapshot each:
+
+  | Airport | Time | Aircraft in snapshot | 2D aircraft before | after (`data-aircraft`) | Ground vehicles before / after | Box changed |
+  |---|---|---|---|---|---|---|
+  | Heathrow | 07:01 | 56 | 55 | 55 | 22 / 22 | no |
+  | Zurich | 07:10 | 11 | 11 | 11 | 12 / 12 | no |
+  | London City | 08:00 | 9 | 9 | 9 | 2 / 2 | no |
+  | Boston | 07:10 | 18 | 16 | 16 | 44 / 44 | 39 m wider east |
+
+  Heathrow, Zurich and London City have every airside node inside their road box, so nothing can
+  change there. Boston's box gains a strip 39 m wide east of its road box; no aircraft entered it in
+  06:00 to 22:00 at seed 1, sampled every second (airside alone), so its drawn count is unchanged.
