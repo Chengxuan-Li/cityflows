@@ -17,7 +17,7 @@ import type { Project } from '../project/types';
 import type { Pick as MapPick, VehicleSnapshot } from '../render/types';
 import { defaultLayers, type LayerVisibility } from '../render/types';
 import { placeHue } from '../render/style';
-import type { Command, ModeChoiceConfig, Person, Scenario } from '../schema';
+import type { Command, GeneratedCityOptions, ModeChoiceConfig, Person, Scenario } from '../schema';
 import type { DrawRoadOptions } from '../editor/commands/topology';
 import type { PaintKind } from './tools/place-paint';
 import type { AirsideOptions } from './tools/airside';
@@ -1041,6 +1041,13 @@ declare global {
       inspectPerson?: EngineClient['inspectPerson'];
       movementId(index: number): string;
       resetHints?: () => void;
+      /** TASK-461: SHA-256 of a generated plan's XML, of its imported `City`, and of the `City`
+       * rounded to 0.1 mm (`roundedCityJson`). */
+      generatedHashes(
+        options: GeneratedCityOptions,
+      ): Promise<{ xml: string; city: string; cityRounded: string }>;
+      /** TASK-461: generate, import and open a city, as the dialog (TASK-464) will. */
+      openGenerated(options: GeneratedCityOptions): Promise<void>;
     };
   }
 }

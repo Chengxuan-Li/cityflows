@@ -1,4 +1,7 @@
+import { GENERATOR_VERSION, generateStreets } from '../citygen/streets';
 import type { City, GeneratedCityOptions } from '../schema';
+import { importOsm } from './osm';
+import type { ImportOptions, ImportResult } from './types';
 
 /** TASK-461: the credit line of a generated city, in place of OpenStreetMap's. */
 export const GENERATED_ATTRIBUTION = 'Generated city';
@@ -29,5 +32,34 @@ export function labelGenerated(
         generator: { version: generator.version, options: { ...generator.options } },
       },
     },
+  };
+}
+
+/**
+ * TASK-461: a `City` as JSON with every number rounded to 0.1 mm (or 1e-4 of its unit). The
+ * generator's XML is the same bytes on every engine, but the importer's projection and fillets
+ * call `sin`, `cos`, `tan`, `atan2` and `log`, whose last bits differ between V8 versions (Node 24's
+ * V8 13.6 against Chromium 156 to 159): the exact `City` repeats on one V8 version only, this
+ * reading across them.
+ */
+export function roundedCityJson(city: City): string {
+  return JSON.stringify(city, (_, value: unknown) =>
+    typeof value === 'number' ? Math.round(value * 1e4) / 1e4 : value,
+  );
+}
+
+/** The one set of import options for every generated city: the plan's own bounds, no terrain. */
+export function generatedImportOptions(): ImportOptions {
+  return { importerVersion: '1', context: true, terrain: false };
+}
+
+/** TASK-461: generate the street plan's XML, import it, label it generated. The one function the
+ * dialog's worker (TASK-464) and the gates (TASK-465) call. */
+export function importGenerated(options: GeneratedCityOptions): ImportResult {
+  const result = importOsm(generateStreets(options), generatedImportOptions());
+  if (!result.ok) return result;
+  return {
+    ...result,
+    city: labelGenerated(result.city, { version: GENERATOR_VERSION, options }),
   };
 }
