@@ -24,6 +24,7 @@ import {
   type Country,
 } from './options';
 import { PlanPreview } from './preview';
+import type { GenerateRequest } from './worker';
 
 /** The form the sheet opens with: the last one used in this tab, or one filled from a city. */
 let initial: CityForm | null = null;
@@ -112,7 +113,10 @@ export function GenerateCity({ onBack, onClose }: { onBack: () => void; onClose:
       setError(failure);
       setStep('form');
     };
-    generator.postMessage(generatorOptions(made));
+    generator.postMessage({
+      options: generatorOptions(made),
+      busPlan: made.busPlan,
+    } satisfies GenerateRequest);
   }
 
   function cancel() {

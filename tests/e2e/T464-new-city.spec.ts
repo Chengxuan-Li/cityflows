@@ -47,7 +47,7 @@ test.beforeEach(async ({ page }) => {
 });
 
 const summary7 =
-  /^Organic grid · 4 × 4 blocks · 150 a hectare · river · Germany · (no )?bus plan · seed 7$/;
+  'Organic grid · 4 × 4 blocks · 150 a hectare · river · Germany · bus plan · seed 7';
 
 test('T464 generate, run one minute, save, reopen: the same hash', async ({ page }) => {
   await openForm(page);
@@ -133,7 +133,7 @@ test('T464 a radial plan with its river in the United Kingdom', async ({ page })
 
   // The inspector shows every option; Generate again fills them and makes the same city.
   const summary = page.getByText(
-    /^Radial · 4 blocks across · 80 a hectare · river · United Kingdom · /,
+    'Radial · 4 blocks across · 80 a hectare · river · United Kingdom · bus plan · seed 2',
   );
   await expect(summary).toBeVisible();
   await button(page, 'Generate again…').click();
