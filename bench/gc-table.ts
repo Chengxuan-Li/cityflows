@@ -4,6 +4,7 @@ import process from 'node:process';
 import {
   BARS,
   DEFAULT_BLOCKS,
+  acceptedOverBar,
   geometryReading,
   pooledGeometry,
   pooledSize,
@@ -26,10 +27,11 @@ const verdict = (why: (string | false)[]): Verdict => {
   return { pass: !failed.length, why: failed };
 };
 
-/** Gated columns: every column but the inventories, which count what exists, not what is wrong. */
+/** Gated columns: every column but the inventories, which count what exists, not what is wrong,
+ * and those the owner accepted over the bar (`acceptedOverBar`). */
 export const gatedColumns = () =>
   (Object.keys(geometryReading) as GeometryColumn[]).filter(
-    (column) => geometryReading[column] !== 'inventory',
+    (column) => geometryReading[column] !== 'inventory' && !acceptedOverBar.includes(column),
   );
 
 /** Rule 3 on one city's geometry, or several cities' pooled. Forks: the owner's goal is 0 roads
@@ -283,7 +285,9 @@ export function gcTable(rows: GcRow[], bars: Bars, freiburgImportS: number | nul
         ['roads, junctions', '', '', ...geometry.map((g) => g.size)],
         ...(Object.keys(geometryReading) as GeometryColumn[]).map((c) => [
           c,
-          geometryReading[c],
+          acceptedOverBar.includes(c)
+            ? `${geometryReading[c]}, reported, accepted over bar (owner 2026-12-02)`
+            : geometryReading[c],
           round(bars.worst[c]),
           ...geometry.map((g) => round(g.perRoad[c])),
         ]),

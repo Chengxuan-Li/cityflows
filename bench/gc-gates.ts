@@ -261,6 +261,11 @@ export const geometryReading = {
 
 export type GeometryColumn = keyof typeof geometryReading;
 
+/** Columns reported but not gated because the owner accepted them over the German bar: lane
+ * centres more than 5 cm off nominal near junction tapers, the importer's known width weakness
+ * (owner's default 1, 2026-12-02, TASK-461 phase 2). */
+export const acceptedOverBar: GeometryColumn[] = ['widthRoadsOver5cm'];
+
 /** A junction: a node or junction group the audit draws where three or more road ends meet. */
 export const junctionCount = (net: CompiledCity) =>
   drawnJunctions(net).filter((j) => j.ends.length >= 3).length;
