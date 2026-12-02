@@ -231,6 +231,7 @@ interface GeoSource {
       river?: boolean;
       country?: 'de' | 'gb' | 'us';
       density?: 80 | 150 | 250; // TASK-462: residents a hectare, 150 where absent
+      airport?: { runwayM: number; stands: number }; // TASK-466: 1,200-2,800 m, 4-12 stands
     };
   };
 }
@@ -5010,6 +5011,21 @@ kerb bays, arterials and collectors none. The importer's one place a block and u
 hidden garages, walk network, crossings at signals and gateways are unchanged; `bench/gc-probe.ts
 --places` reads them against the target (`placesReading`, `outlineClearance`). Outlines stand at
 least 4 m behind TASK-463's bus stop poles (13 m against 9 m from an arterial's centreline).
+
+TASK-466 (GC-6): generated airports, written as OSM tags (`src/citygen/airport.ts`), so that the
+unchanged airport importer derives their codes as it does for real airports. The generator states
+each code through what the importer reads: `width` on the runway (45 m; read as code F) and every
+taxi way (23 m for E, 15 m for C), E stand noses 11.5 m from the terminal and E stands 80 m apart,
+C stands 50 m apart (at least two). One runway, a parallel taxiway 180 m off with four exits and
+a runway hold on each 100 m from the centreline, a connector, an apron taxiway (E stands) and a
+taxilane (C stands), lead-ins (`parking_position`), gates, apron, terminal, aerodrome, and a one-way
+forecourt loop. The option `airport: { runwayM, stands }` (organic pattern only) puts it south of
+the street square: the aerodrome boundary 200 m south of every street point, its access point
+straight south of the arterial nearest the middle, whose southern run past the plan becomes the
+access road (1+1, `tertiary`) to the forecourt; no other street runs south past the plan; the
+bounds grow to hold the airport, and runs past the plan east and west go on due east or west past
+the wider bounds. Airport ways have plan class `airport`, outside the street checks and blocks. A
+city without `airport` gives the same XML as before (generator version unchanged).
 
 TASK-126's queryVersion 8 requests active rail/light_rail/subway/narrow_gauge/tram ways,
 railway/public-transport platforms (including multipolygons), station and entrance nodes and

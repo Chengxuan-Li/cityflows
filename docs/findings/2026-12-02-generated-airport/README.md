@@ -1,0 +1,75 @@
+# TASK-466 phases 2 to 4: generated airports as OSM map data
+
+`src/citygen/airport.ts` writes an airport as OSM tags; the unchanged importer derives its codes.
+`GeneratedCityOptions.airport` puts one south of an organic city. Commands:
+
+```
+node --experimental-strip-types --import ./bench/register.ts bench/airport-round-trip.ts OUT --generated
+node --experimental-strip-types --import ./bench/register.ts bench/airport-round-trip.ts OUT --project OUT/city.json
+node --experimental-strip-types --import ./bench/register.ts bench/airside-delay.ts OUT/city.json 1 OUT/day.json --checks
+npm run gc-gates -- OUT --source organic+airport@7,organic+airport2000x8@7,organic+airport1200x4@7 --seeds 1-3 --repeat --morning off --geometry off
+```
+
+`generated.json` holds the round trip of the nine sizes (diagnostics, counts, holds, gates,
+differences).
+
+## Phase 2: the generator (pass)
+
+Runways of 1,200, 2,000 and 2,800 m with 4, 8 and 12 stands, seed 1, imported with
+`generatedImportOptions()`: no `airport_*` diagnostic (only `osm_clipped` for the access road at
+the bounds and `inferred_attributes`), the same XML a second time, runway length within 0.1 m, four
+runway holds, a gate a stand, no road crossing. Every code as intended in all nine:
+
+| Element | Width tag | Intended | Imported |
+|---|---|---|---|
+| Runway 09/27 | 45 m | F (accepted: 45 m says D, E or F) | F |
+| Taxiways A, A1 to A4, B, C | 23 m | E | E |
+| Taxilane T | 15 m | C | C |
+| Stands west of B (a third, at least one; noses 11.5 m from the terminal, 80 m apart) | none | E | E, contact |
+| Stands east of B (the rest, 50 m apart) | none | C | C, contact |
+
+![The airport alone, 2,800 m, 12 stands](airport-2d.png)
+![Its apron: E stands west of the connector, C stands east; the forecourt loop behind the terminal](airport-apron-2d.png)
+![Stands with the jet bridges the importer adds](airport-stands-2d.png)
+
+## Phase 3: the airport in the city (pass)
+
+Organic, 7 blocks, density 150, seeds 1 to 3, each with 2,800 m and 12 stands, 2,000 m and 8,
+1,200 m and 4 (nine rows): TASK-465 rules 1, 2 (City and XML hashes repeated in a second process)
+and 5 pass on every row, rule 6 too (generate 0.04 s, import 2.5 s). No road point inside the
+aerodrome boundary and no road segment across it; no road crossing on the airside; one street (the
+access road) south of the street square. Codes as in the table above. Also read once: 4 and 15
+blocks with the largest airport. 28 blocks, seed 5 gives no plan with or without an airport (as on
+main).
+
+![A city of 7 blocks with the largest airport, 2D](city-2d.png)
+![The same in 3D](city-3d.png)
+![The apron in 3D, 08:00: a widebody on an E stand, narrowbodies on C stands](city-3d-apron.png)
+
+## Phase 4: a day of flights (pass on the gated seed)
+
+The project of the 7-block city with 2,800 m and 12 stands, airside alone, the default large
+schedule, sampled every second (`--checks`). An hour (07:00 to 08:00) took 1 s of wall time, so the
+day ran.
+
+| Flight seed | Wall | Scheduled | Completed | Diverted | Cancelled | Mean delay | Worst delay | Go-arounds | Overlaps | Runway conflicts | Peak stuck |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 1 (gate) | 4 s | 96 | 95 (99.0%) | 0 | 0 | 124 s | 606 s | 2 | 0 | 0 | 0 |
+| 2 | 3 s | 96 | 91 (94.8%) | 3 | 2 | 154 s | 2,046 s | 0 | 0 | 0 | 0 |
+| 3 | 3 s | 96 | 96 (100%) | 0 | 0 | 134 s | 554 s | 3 | 0 | 0 | 0 |
+| 1, with roads | 4 s | 96 | 95 (99.0%) | 0 | 0 | 124 s | 606 s | 2 | 0 | 0 | 0 |
+
+Seed 1's one movement short is a 23:49 departure still climbing at midnight. Runway conflicts are
+the real ones (owner-approved pairs left out). Seed 2: four widebodies (B789, A333, A359, A333)
+arrive between 21:09 and 22:36 for the four E stands; three wait the 30 minutes and divert, and two
+departures go with them. Read only, not gated.
+
+## For the airside lead
+
+- Seed 2's evening diversions: four E stands of twelve meet the large default schedule's widebody
+  share on average but not at its evening peak. The generator could give more E stands or remote E
+  stands; the schedule (`demand/flight-schedule.ts`) is not touched.
+- The importer's runway F moves the holds back for an 80 m span (phase 1 note 1); holds are 100 m
+  from the centreline and the day ran with them.
+- In the 2D view no aircraft were drawn at the stands while the flight board showed them parked
+  (the 3D view draws them); not traced, the pictures were read off the canvas with the pane hidden.
