@@ -219,8 +219,20 @@ interface GeoSource {
   importerVersion: string;
   inferredCount: number;
   // TASK-461: a generated city's generator version and options; absent for other kinds.
-  generator?: { version: number; options: { pattern: 'organic'; seed: number; blocks: number;
-    density?: 80 | 150 | 250 } };  // TASK-462: residents a hectare, 150 where absent
+  // `river` (optional, TASK-461 phase 4): a river polygon through the plan, crossed by bridges.
+  // `country` (optional, `de` if absent): the sea point the plan lies at, so the importer gives
+  // theme, driving side and country by its own rules.
+  generator?: {
+    version: number;
+    options: {
+      pattern: 'organic' | 'radial';
+      seed: number;
+      blocks: number;
+      river?: boolean;
+      country?: 'de' | 'gb' | 'us';
+      density?: 80 | 150 | 250; // TASK-462: residents a hectare, 150 where absent
+    };
+  };
 }
 // TASK-461: `generated` marks a city whose OSM XML `src/citygen` wrote. The caller
 // (`importers/generated.ts`) imports the text with the unchanged importer, then replaces the

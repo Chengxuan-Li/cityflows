@@ -32,7 +32,7 @@ import { writeTable } from './gc-table';
 // junction, the fork measure, the morning at 0.15 with the worst visit over every road, reach and
 // time. `bench/gc-table.ts` judges rules 1 to 6 and writes the table. Usage:
 //   npm run gc-gates -- <out dir> [--patterns organic] [--blocks 7,15] [--density 150]
-//     [--source town,grid5x5,<pattern>@<blocks>[@<density>]] [--seeds 1-5] [--morning on|off]
+//     [--source town,grid5x5,<pattern>[+river]@<blocks>[@<density>]] [--seeds 1-5] [--morning on|off]
 //     [--geometry on|off] [--repeat] [--jobs 3]
 //   npm run gc-gates -- --bars [--jobs 3]   the German bars into bench/gc-bars.json
 // A pattern is any name `generateStreets` takes: `PATTERNS` lists those on main, and a new one
@@ -59,17 +59,21 @@ export interface Generator {
   label?: (city: City, options: GcOptions, seed: number) => City;
 }
 
-/** The street patterns of the generator on main (TASK-461 phase 3 adds `radial`). */
-export const PATTERNS = ['organic'];
+/** The street patterns of the generator on main (TASK-461 phase 3). */
+export const PATTERNS = ['organic', 'radial'];
 
 /** A pattern of `src/citygen`, made as `importGenerated` makes it (streets and, TASK-462, land
- * use at the given density, 150 where absent), with the XML kept for its hash. */
-export function citygen(pattern: string): Generator {
+ * use at the given density, 150 where absent), with the XML kept for its hash. `<pattern>+river`
+ * adds TASK-461's river. */
+export function citygen(spec: string): Generator {
+  const [pattern, extra] = spec.split('+');
+  if (extra !== undefined && extra !== 'river') throw new Error(`Unknown option +${extra}`);
   const cityOptions = (options: GcOptions, seed: number) =>
     ({
       pattern,
       seed,
       blocks: options.blocks,
+      ...(extra === 'river' && { river: true }),
       density: options.density ?? DEFAULT_DENSITY,
     }) as CityOptions;
   return {
@@ -163,7 +167,7 @@ export const fixtureSources: Record<string, GcSource> = {
   grid5x5: fixtureSource('grid5x5', grid5x5),
 };
 
-/** `town`, `grid5x5`, or `<pattern>[@<blocks>[@<density>]]` of `src/citygen`; the generator
+/** `town`, `grid5x5`, or `<pattern>[+river][@<blocks>[@<density>]]` of `src/citygen`; the generator
  * rejects a pattern it does not know. */
 export function sourceOf(spec: string): GcSource {
   if (fixtureSources[spec]) return fixtureSources[spec];

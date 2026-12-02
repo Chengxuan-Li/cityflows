@@ -233,9 +233,11 @@ const geo = z.object({
       .object({
         version: z.int().positive(),
         options: z.object({
-          pattern: z.literal('organic'),
+          pattern: z.enum(['organic', 'radial']),
           seed: z.int(),
           blocks: z.int().positive(),
+          river: z.boolean().optional(),
+          country: z.enum(['de', 'gb', 'us']).optional(),
           density: z.union([z.literal(80), z.literal(150), z.literal(250)]).optional(),
         }),
       })
