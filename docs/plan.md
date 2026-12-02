@@ -6615,6 +6615,39 @@ each merge (44095d5, 60f2cdc, be205a5, 263ab29, da7179c); the city job took 29.6
   rule's 300 m. The hover has no time limit. TASK-404: its wake check is on main; its fix is parked (Heathrow days
   2,619 / 1,333 / 72 against 2,623 / 1,330 / 68, and a helicopter over a waiting B748, TASK-405, not in its code).
 
+- 2026-12-02 (lead): report on the 16-hour run (01:30 to about 15:30 EST, the owner's ten defaults, no review). Merged on local gates with the
+  Full workflow green before each wave: PR 72 to 87 (PR 68 to 71 just before): generated cities 461 phases 2 and 3 (organic and radial plans, river and
+  bridges, Country), 462 (blocks, buildings, people, jobs), 463 phases 1 and 2 (bus stops, lines), 464 (New-city dialog, then every option), 465
+  phases 2 to 5 (gates, traffic, ladder, wiring), 466 phases 2 to 4 (an airport as OSM map data, with the 2D aircraft bounds fix), 471 phase 2
+  (narrower stop-line rule), the V114 e2e fix (PR 77) and the independent review's fixes (PR 83, and those in PR 84). Full runs on main: c0d13be6 red
+  (V114 met 464's replace question; fixed in PR 77, green on its branch), 8c804112, 54fd8090 and 5288bc5b green; 23ec328b red
+  in `bundled-airport-load` (471 moved stop lines at all four bundled airports and its agent missed this traffic-tier file: four compiled hashes and
+  London City's ten-minute state; boards, transit and starting states unchanged), re-pinned in PR 87 with PR 86 on top, Full 46964491682 green.
+  - **Generated cities:** 7 to 25 blocks a side; every pattern passes import, repeat, geometry (width count accepted over the bar), reach and a
+    morning at 0.15 on five seeds (0 gridlocked, 0 failed; worst visit 471 s at 19 blocks). Bus coverage within 400 m: organic about 100%, radial
+    70.5% at 12 blocks; under about 1 km2 no line (too short). A generated airport imports with every code as intended and runs a day with no
+    overlap or runway conflict; its apron has no service roads, so ground vehicles do nothing there.
+  - **471 phase 2:** heads waiting at a moved line are never touched (Boston 158 to 340 pairs a draw to 0); overlap pairs over five draws Boston
+    819 to 722, London City 54 to 59 (above noise, both cars moving, n:94), Philadelphia 13 to 17 (within noise), Zurich identical; airside
+    byte-identical at four airports (airside lead agreed). Cost: in Boston more cars stop past a moved line on an exit they expected to clear;
+    only the declined late recheck stops it.
+  - **Airside on 23ec328b (airside lead):** London City d1, Zurich d1, Heathrow p1 and Boston d1 with `--checks --vehicles` identical to the
+    96a35003 references (150/0, 726/11, 160/2, 993/25; 0 overlaps, 0 runway conflicts); no objection to anything on main through 23ec328b.
+  - **Independent review (Fable):** nothing serious; one dialog defect (radial with a river at 4 or 5 blocks, now a 6-block minimum), gate holes
+    (rule 5 could not fail, exit code 0 on FAIL, fork bar 9.8 instead of 0, a rule 3 test that could not fail) and weak tests, all fixed.
+    A second pass on PR 84 and 85: nothing serious; gate fixes (rule 6 timed under unequal load, vacuous passes, stalled heads not gated)
+    and tests for three untested parts of 471's rule, in PR 86. Left for a later task (471, PLAUSIBLE, none seen in the ten cities): crossings
+    compiled after the stop line (mapped ones up to 30 m away, other arms' zebras; 9 moved lanes still wait on a span they were already on, e.g.
+    Boston r:542#0), plan stops past a moved line (`transit_stop_off_lane` in an edited project) and the upstream node (Sindelfingen r:1578#0
+    now touches r:1570#0 at n:1566).
+  - **For the owner:** (1) the dialog's largest size: 19 blocks now; 25 passes decision 4 (morning drains, worst visit 867 s of 900; 2.97 GiB)
+    with a thin margin, 21 to 24 not measured; (2) the default size is 9 blocks, not decision 3's about 1,000 roads (15 blocks); (3) the bus
+    coverage bar: 70% taken as the run default; radial reads 70.5%; (4) no Firefox reading of the engine check (Playwright Firefox not
+    installed); (5) PR 81 changed `src/citygen/water.ts`, out of 464's scope, output identical; (6) contract 466 phases 2 to 4 were written by the
+    lead from the sketch and the owner's default, then built.
+  - Not done: editing and MCP stayed draft contracts (PR 75). Left as the owner said: 447 B to I, the local 470 branches, Heathrow line 1, the
+    London City and Boston junctions. Buses stay off by default.
+
 - 2026-12-02 (owner, about 01:30 EST): a 12-hour unattended run, the lead's ten defaults: 461 phase 2 accepted with a 0.1 mm City match across engines
   (the XML is exact) and the one width measure over the German bar; 471 phase 2 as the narrower rule (move the line and the gap rule, no late recheck);
   466 phases 2 to 4 approved as map data, last, reviewed by the airside lead; 465's count columns reported not gated, tiny-city bars read over 20
