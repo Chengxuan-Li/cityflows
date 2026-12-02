@@ -1,6 +1,7 @@
 import { createRandom, type Random } from '../geo/random';
 import { planCity, type CityOptions } from './land-use';
 import { NAME_PARTS, NAME_WORDS } from './names';
+import { addBusStops, type StopPair } from './transit';
 import { writeOsm } from './xml';
 
 /**
@@ -18,12 +19,13 @@ import { writeOsm } from './xml';
  * are left out, making T junctions and longer blocks; one pair of local streets in each direction
  * is one-way in opposite directions; one collector crossing is a roundabout. Crossings of
  * collectors and arterials are signalised with turn lanes; a minor street gives way or stops
- * before a major one. `generateStreets` also writes the plan's land use (TASK-462, `land-use.ts`,
+ * before a major one. Bus stop pairs stand along the arterials (`transit.ts`, TASK-463).
+ * `generateStreets` also writes the plan's land use (TASK-462, `land-use.ts`,
  * which reads this plan; the two modules import each other's functions only).
  */
 
 /** Raised whenever the same options would give different XML. */
-export const GENERATOR_VERSION = 2;
+export const GENERATOR_VERSION = 3;
 
 export interface StreetOptions {
   pattern: 'organic';
@@ -58,9 +60,12 @@ const DROP_SHARE = 0.25;
 const ATTEMPTS = 8;
 
 export type LineClass = 'arterial' | 'collector' | 'local';
-/** `area`: a closed way of an outline, lot or zone (TASK-462); `aisle`: a lot's aisle. */
-export type WayClass = LineClass | 'ring' | 'area' | 'aisle';
-export const isStreet = (way: PlanWay) => way.class !== 'area' && way.class !== 'aisle';
+export type WayClass = LineClass | 'ring';
+/** TASK-462: `area`, a closed way of an outline, lot, park or school; `aisle`, a lot's service
+ * road or aisle. */
+export type LandClass = 'area' | 'aisle';
+export const isStreet = (way: PlanWay): way is PlanWay & { class: WayClass } =>
+  way.class !== 'area' && way.class !== 'aisle';
 export type Tags = [string, string][];
 
 /** Metres, x east and y north, around the plan's centre. */
@@ -73,7 +78,7 @@ export interface PlanNode {
 
 export interface PlanWay {
   id: number;
-  class: WayClass;
+  class: WayClass | LandClass;
   /** True for an arterial's or collector's run past the plan, which the bounds cut. */
   stub: boolean;
   nodes: number[];
@@ -86,6 +91,8 @@ export interface StreetPlan {
   ways: PlanWay[];
   /** Metres around the centre. */
   bounds: { west: number; south: number; east: number; north: number };
+  /** TASK-463: the bus stop pairs, whose poles are among `nodes`. */
+  busStops: StopPair[];
 }
 
 interface Point {
@@ -115,7 +122,10 @@ export function planStreets(options: StreetOptions): StreetPlan {
   const root = createRandom(seed);
   for (let attempt = 0; attempt < ATTEMPTS; attempt++) {
     const plan = organicGrid(options, root.derive(attempt));
-    if (plan && withinLimits(plan)) return plan;
+    if (plan && withinLimits(plan)) {
+      plan.busStops = addBusStops(plan);
+      return plan;
+    }
   }
   throw new Error(`No street plan within the limits for seed ${seed} after ${ATTEMPTS} attempts`);
 }
@@ -472,6 +482,7 @@ function organicGrid(options: StreetOptions, random: Random): StreetPlan | null 
     nodes,
     ways: [],
     bounds: { west: Infinity, south: Infinity, east: -Infinity, north: -Infinity },
+    busStops: [],
   };
   for (const index of latticeIds.keys()) {
     const p = position(index);

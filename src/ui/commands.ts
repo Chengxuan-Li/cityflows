@@ -155,7 +155,7 @@ const toggle = (id: 'sidebar' | 'inspector', title: string): AppCommand => ({
 });
 
 const sheet = (
-  id: 'new' | 'import' | 'export',
+  id: 'new' | 'generate' | 'import' | 'export',
   name: string,
   enabled: AppCommand['enabled'],
 ): AppCommand => ({
@@ -169,6 +169,7 @@ const sheet = (
 /** Every command, in the order the command menu and the shortcut sheet list them. */
 export const commands: AppCommand[] = [
   sheet('new', 'New city', idle),
+  sheet('generate', 'Generate a city', idle),
   sheet('import', 'Import city', idle),
   {
     id: 'open',
@@ -322,7 +323,8 @@ export function installShortcuts() {
     // A sheet takes the keys, except that the command menu and the shortcut sheet toggle each other.
     // The store, not the DOM, says which: the dialog opens in an effect after the store changes,
     // and a key pressed in between must already go to the sheet.
-    const { sheet } = store();
+    const { sheet, replaceQuestion } = store();
+    if (replaceQuestion) return;
     const ownSheet = sheet === 'commands' || sheet === 'shortcuts';
     if (sheet && !(command.insideSheet && ownSheet)) return;
     if (id === 'playPause') {

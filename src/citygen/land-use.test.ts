@@ -41,7 +41,7 @@ describe('TASK-462 land use', () => {
       );
   });
 
-  it('no outline crosses a road or another outline', () => {
+  it('no outline crosses a road, another outline or a bus stop', () => {
     for (let seed = 1; seed <= 20; seed++) {
       const plan = planCity(organic(seed));
       const byId = new Map(plan.nodes.map((n) => [n.id, n]));
@@ -57,7 +57,11 @@ describe('TASK-462 land use', () => {
         );
       // Least margin over every outline and lot: to each street (less its clearance), to the
       // other outlines of its block (blocks do not overlap); 30 m boxes skip far streets.
+      // TASK-463's bus stop poles, free nodes beside the arterials.
+      const poles = plan.busStops.flatMap((pair) => pair.poles.map((id) => byId.get(id)!));
+      expect(poles.length).toBeGreaterThan(0);
       let road = Infinity,
+        stop = Infinity,
         gap = Infinity,
         outside = 0;
       for (const block of plan.blocks) {
@@ -84,13 +88,17 @@ describe('TASK-462 land use', () => {
                 segmentDistance(ring[k]!, ring[(k + 1) % ring.length]!, a, b) - clearance,
               );
           }
+          for (const p of poles)
+            for (let k = 0; k < ring.length; k++)
+              stop = Math.min(stop, segmentDistance(ring[k]!, ring[(k + 1) % ring.length]!, p, p));
           for (const other of rings.slice(i + 1)) gap = Math.min(gap, ringDistance(ring, other));
         }
       }
-      expect({ seed, outside, road: road >= 0, gap: gap >= 1.5 }).toEqual({
+      expect({ seed, outside, road: road >= 0, stop: stop >= 3, gap: gap >= 1.5 }).toEqual({
         seed,
         outside: 0,
         road: true,
+        stop: true,
         gap: true,
       });
     }

@@ -105,7 +105,7 @@ interface Run {
 type RunCommand = 'play' | 'pause' | 'step' | 'restart';
 export const speeds = [1, 2, 5, 10, 20];
 /** The modal sheet that is open, if any: one at a time. */
-export type SheetName = 'new' | 'import' | 'export' | 'commands' | 'shortcuts';
+export type SheetName = 'new' | 'generate' | 'import' | 'export' | 'commands' | 'shortcuts';
 export type ExportFormat = 'geojson' | 'trips' | 'road-metrics' | 'trajectories';
 
 /** TASK-453: what the last generation of bus lines said, for as long as `lines` are the city's. */
@@ -203,6 +203,11 @@ interface AppState {
   toggleDiagnostics: () => void;
   reportError: (error: unknown) => void;
   open: (source?: File | string) => Promise<void>;
+  /** TASK-464 (decision 5): the answer of the replace question while it is on screen. */
+  replaceQuestion: ((replace: boolean) => void) | null;
+  /** Every path that replaces the session asks first: true at once while the undo stack is
+   *  empty, else the user's answer. */
+  confirmReplace: () => Promise<boolean>;
   loadProject: (project: Project) => Promise<void>;
   save: () => Promise<void>;
   exportData: (format: ExportFormat) => Promise<void>;
@@ -812,6 +817,18 @@ export const useAppStore = create<AppState>((set, get) => {
         const { project } = result;
         await loadSession(project);
       }),
+    replaceQuestion: null,
+    confirmReplace: () => {
+      if (!get().session?.undoStack.length) return Promise.resolve(true);
+      return new Promise((resolve) =>
+        set({
+          replaceQuestion: (replace) => {
+            set({ replaceQuestion: null });
+            resolve(replace);
+          },
+        }),
+      );
+    },
     loadProject: (project) => perform(() => loadSession(project)),
     save: () =>
       perform(async () => {

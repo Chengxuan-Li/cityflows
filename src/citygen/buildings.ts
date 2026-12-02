@@ -21,7 +21,7 @@ export interface Point {
 
 /** Centreline to lot line: half the widest carriageway (turn lanes included), the parking bay,
  * the sidewalk and a margin. */
-export const CLEARANCE_M: Partial<Record<WayClass, number>> = {
+export const CLEARANCE_M: Record<WayClass, number> = {
   arterial: 12,
   collector: 10.5,
   local: 8,
@@ -146,7 +146,7 @@ export function ringDistance(p: Point[], q: Point[]): number {
 /** The bounded faces of the plan's streets, and the area inside its outer boundary (the rim). */
 export function blockFaces(plan: StreetPlan): { faces: Face[]; innerArea: number } {
   const byId = new Map(plan.nodes.map((node) => [node.id, node]));
-  const halves: { from: number; to: number; way: number }[] = [];
+  const halves: { from: number; to: number; way: number; line: WayClass }[] = [];
   const out = new Map<number, number[]>();
   for (const [w, way] of plan.ways.entries()) {
     if (!isStreet(way)) continue;
@@ -156,7 +156,7 @@ export function blockFaces(plan: StreetPlan): { faces: Face[]; innerArea: number
         [way.nodes[k]!, way.nodes[k - 1]!],
       ] as const) {
         out.set(from, [...(out.get(from) ?? []), halves.length]);
-        halves.push({ from, to, way: w });
+        halves.push({ from, to, way: w, line: way.class });
       }
   }
   const direction = (h: number) => sub(byId.get(halves[h]!.to)!, byId.get(halves[h]!.from)!);
@@ -180,7 +180,7 @@ export function blockFaces(plan: StreetPlan): { faces: Face[]; innerArea: number
     const ring = loop.map((h) => byId.get(halves[h]!.from)!).map(({ x, y }) => ({ x, y }));
     const area = signedArea(ring);
     if (area < 0) innerArea = Math.max(innerArea, -area);
-    const classes = new Set(loop.map((h) => plan.ways[halves[h]!.way]!.class));
+    const classes = new Set(loop.map((h) => halves[h]!.line));
     if (area < MIN_BLOCK_M2 || (classes.size === 1 && classes.has('ring'))) continue;
     faces.push({
       ring,
@@ -188,11 +188,11 @@ export function blockFaces(plan: StreetPlan): { faces: Face[]; innerArea: number
       centre: centroid(ring),
       classes,
       segments: loop.map((h, k) => {
-        const { from, to, way } = halves[h]!;
+        const { from, to, way, line } = halves[h]!;
         return {
           a: ring[k]!,
           b: ring[(k + 1) % ring.length]!,
-          clearance: CLEARANCE_M[plan.ways[way]!.class]!,
+          clearance: CLEARANCE_M[line]!,
           way,
           from,
           to,

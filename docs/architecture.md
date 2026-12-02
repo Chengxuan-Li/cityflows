@@ -4955,7 +4955,17 @@ between junctions under 45 m, no two arms of a junction under 60 degrees apart, 
 inside the bounds and every arterial across them; a draw that misses one is redrawn (up to eight
 attempts). Blocks range from 4 to 28 a side (each lattice line has its own name).
 
-TASK-462 (GC-2): land use, written into the same XML (`generateStreets` writes `planCity`:
+TASK-463 (GC-3): bus stops (`src/citygen/transit.ts`, generator version 2). Arterials only (the
+plan's only streets with two lanes a side; a stop on one lane would block it): a pair of
+`highway=bus_stop` poles (`public_transport=platform`, `bus=yes`, the name of the cross street at
+the link's higher-class end) 9 m either side of the middle of a link's straight piece between its
+bend points, on links of at least 90 m (45 m or more from either junction), at least 300 m along
+the arterial after the previous pair (300 to 500 m on 150 m blocks). The poles are free nodes; the
+importer's reader (`ImportOptions.busStops`) puts one on each direction's kerb lane whichever side
+the city drives on, and makes one stop place of each pair. `generatedImportOptions()` does not set
+`busStops`; the generated city carries the poles in its XML until a caller turns the reader on.
+
+TASK-462 (GC-2, generator version 3): land use, written into the same XML (`generateStreets` writes `planCity`:
 `citygen/land-use.ts`, `buildings.ts`), so that people, jobs and parking come out of the unchanged
 importer. Options gain `density` (80, 150 or 250 residents a hectare of the area inside the rim
 street; 150 where absent); jobs are 0.5 a resident. Blocks are the bounded faces of the plan's
@@ -4980,7 +4990,8 @@ make no trip, as in every imported city. No `landuse` area is written (the place
 zones; a 3D landuse area over a place tint z-fights). Local streets get the importer's inferred
 kerb bays, arterials and collectors none. The importer's one place a block and use, entrances,
 hidden garages, walk network, crossings at signals and gateways are unchanged; `bench/gc-probe.ts
---places` reads them against the target (`placesReading`, `outlineClearance`).
+--places` reads them against the target (`placesReading`, `outlineClearance`). Outlines stand at
+least 4 m behind TASK-463's bus stop poles (13 m against 9 m from an arterial's centreline).
 
 TASK-126's queryVersion 8 requests active rail/light_rail/subway/narrow_gauge/tram ways,
 railway/public-transport platforms (including multipolygons), station and entrance nodes and

@@ -72,6 +72,9 @@ const graphics: [string, string[]][] = [
     (series): [string, string[]] => [`--chart-${series}`, ['--sidebar']],
   ),
   ['--heat', ['--sidebar']],
+  // TASK-464: the street skeleton of the New-city preview, drawn on the sheet.
+  ['--label', ['--popover']],
+  ['--label-secondary', ['--popover']],
   // TASK-400: debug overlay inks on the map canvas and on their own casing.
   ...['blue', 'teal', 'green', 'amber', 'red', 'purple', 'pink', 'grey'].map(
     (ink): [string, string[]] => [`--debug-${ink}`, ['--canvas', '--debug-halo']],
