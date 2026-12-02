@@ -46,7 +46,8 @@ test.each(tierCities(['munich-donnersberger', 'sindelfingen-a81']))(
           // TASK-351: Entenseestraße's loop joins the circulation core; p:1408, p:1410 move onto it.
           // TASK-348 + TASK-351: both on main (crossings laid out as plain nodes; the new circulation core).
           // TASK-254: the A 81's `placement=right_of:1` (r:464, r:1252, r:1254 set 1.75 m right).
-          '72b58659d02b795bfb76b4f4909e07bc6f081864faf553cfd540989fc00e3514',
+          // TASK-471: six stop lines move back where a waiting car stood in another road's lane.
+          '95fafd9317161ffd77a77e335be9b466edac24df053a6a5cc75003d5810a1d86',
     );
     expect(rail!.tracks.length).toBeGreaterThan(10);
     expect(

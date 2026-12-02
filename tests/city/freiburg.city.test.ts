@@ -336,7 +336,8 @@ test('Freiburg passes its own gate at the showcase demand', () => {
   // TASK-443: A/B on by default.
   // TASK-444: a tail in the mouth of a fork.
   // TASK-460: the way ahead past a short lane (1,528 to 1,527 completed, 60.8 to 60.3 s).
-  expect(morning.stateHash).toBe(2363580996);
+  // TASK-471: r:818#0's stop line at n:413 moves back 0.7 m, clear of the other road's lane.
+  expect(morning.stateHash).toBe(4133998151);
   expect(morning.failedByReason.gridlocked).toBe(0);
   expect(morning.stalledHeads).toBe(0);
   expect(morning.failedByReason.no_route).toBe(0);

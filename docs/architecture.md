@@ -1063,7 +1063,9 @@ routing, demand, the timetable or simulation state.
   trips to 50 to 115 m movements). The cap stays: with conflict zones (TASK-064) and timed
   reservations (TASK-065) the uncapped Munich morning still completes a quarter fewer trips,
   because uncapped setbacks cut acute approach lanes to stubs (4.8 m where 41.5 m stood) and
-  remove their queue storage. Acute approaches are to be realigned instead (B31).
+  remove their queue storage. Acute approaches are to be realigned instead (B31). Where a car
+  waiting at such a lane's end would stand in the other block, its stop line moves back instead
+  (TASK-471, section 8's stop positions); the cut stays.
   A node with two ends of one street has setback 0: the road draws and drives through.
   Lanes are trimmed by their own road end's setback; `road_too_short` keeps its rule with the
   two setbacks in place of `2 * radiusM`. `CNode.radiusM` stays as the largest setback, for
@@ -3113,14 +3115,23 @@ minus 0.5 m (`crossingSpan` in `src/network/crossings.ts`, shared with the rende
 waiting car's front stays 0.5 m short of the stripes; where that would fall in the lane's
 first half, or the crossing is turned off, the end draws no crossing and `stopM` is
 `lengthM - 3.0` (TASK-072's 2.5 m crossing and 0.5 m clearance). Elsewhere `stopM` is
-`lengthM`; a lane shorter than 10 m gets no crossing. TASK-091's decorative crossings at other
+`lengthM`, except where a design car (4.5 by 1.8 m) waiting `minGapM` (2 m) short of it reaches
+into a 1.8 m band of a lane or movement of another road at the end node or its junction group
+(TASK-471, `populateStops`): then `stopM` moves back in 0.1 m steps to the first place where it
+reaches into none, nor into a crossing its own road draws or an at-grade track it was clear of
+at the end, at most 14 m and with 6.5 m (a car and its gap) left on the lane, and the lane is
+marked `stopMoved`. Without such a place the line stays at the end. Signal lanes (their
+detection, clearance and minimum green count from `stopM`) and inner roads are left out; nothing
+rechecks a granted car's exit at the moved line. A live edit recompiles every line, so a road
+drawn beside another can move a line on a road the patch does not call changed. A lane shorter
+than 10 m gets no crossing. TASK-091's decorative crossings at other
 junctions do not change `stopM`. A car that passed the stop line on a grant and loses it at
 red stands where it is (the grant-release rule is unchanged). With `driver.signalLineBraking`
 (TASK-443) a queue that meets amber brakes for the line behind its leader, so it no longer speeds up
 past it and stands in one step; off, it can. Every rule that treats the lane end as the stop line for an ungranted vehicle uses
 `stopM` instead: the standing obstacle, the commit clamp, the stop sign's one second at the
-line, the entry request distance, junction waiting time, and the distance a yield or stop
-gap is measured over. A granted vehicle drives on to `lengthM` and onto its movement as
+line, the entry request distance and junction waiting time; the distance a yield or stop gap is
+measured over is the rest of the lane (TASK-471, as TASK-064 states it). A granted vehicle drives on to `lengthM` and onto its movement as
 before; conflict zones, grants and movements are unchanged.
 
 Lane changes (TASK-004 as merged): proposals are generated before the car-following pass and

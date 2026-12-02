@@ -83,7 +83,8 @@ test.each(tierCities(['munich', 'sindelfingen'] as const))(
           // TASK-254: the A 81's `placement=right_of:1` (r:464, r:1252, r:1254 set 1.75 m right).
           // TASK-436: keep-clear boxes follow their lane's bends.
           // TASK-432: lot aisles are drawn up to the kerb of a street they are not joined to.
-          'df4e1bfff8e46885e14a78179beb7b27b8bccfe9183ce8f7263db6e31231280c',
+          // TASK-471: six stop lines move back where a waiting car stood in another road's lane.
+          'a28531ccde9fab7560d0bbd8e7ab2587d9448d1fda53425be74af1ab3f4df3f9',
     );
     expect(loadAuditCity(name).markingTheme).toBe('de');
   },

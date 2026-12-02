@@ -257,7 +257,8 @@ const pins = {
     // TASK-348 + TASK-351: both on main (crossings laid out as plain nodes; the new circulation core).
     // TASK-279: crossing walk links that draw no paint are `unmarked` (Sindelfingen).
     // TASK-385: the mapped A 81 placement opens the median between the carriageways.
-    compile: 'd0575b21965a90c3be23ccc7508ce18e1d547a9417171d9acc5d72ede338a771',
+    // TASK-471: six stop lines move back where a waiting car stood in another road's lane.
+    compile: '228161b3b0f6795e0a9ca221ab73e73ae543917ce080fa8f088008fc2b5f07c0',
     // TASK-271: Sindelfingen's 48 passage roads at grade; a works block splits in two.
     // TASK-351: Entenseestraße's loop joins the circulation core; p:1408, p:1410 move onto it.
     lamps: 'cfc8ab1422b573c55a20cc8446b527805ca0db8a08f9887bc03293c320b3f7c6',
@@ -284,7 +285,8 @@ const pins = {
     // TASK-385: markings follow the placed A 81 lane blocks.
     // TASK-436: keep-clear boxes follow their lane's bends.
     // TASK-432: lot aisles are drawn up to the kerb of a street they are not joined to.
-    de: '56e2ee3fbbec5d3d380779871185e8b83fd3c3747b9a82affb41f54e22c1885f',
+    // TASK-471: six stop lines move back where a waiting car stood in another road's lane.
+    de: '3e96b39e7509cb694e67d634d887a1e88e372c1a48b2f78418fad40857a48a59',
     // TASK-235 (TASK-221): lane transitions carried through plain nodes (Sindelfingen geometry moves by millimetres).
     // TASK-240: arrows of the junction ahead on r:1057 and r:821.
     // TASK-241: no hatch at lane gains (5 roads).
@@ -297,7 +299,8 @@ const pins = {
     // TASK-385: markings follow the placed A 81 lane blocks.
     // TASK-436: fork arms' edge lines not in each other's lanes; keep-clear text follows bends.
     // TASK-432: lot aisles are drawn up to the kerb of a street they are not joined to.
-    us: 'f52d190c6367135c1031130c67cffc789df3e1a7c34e4a722011e030187fa904',
+    // TASK-471: six stop lines move back where a waiting car stood in another road's lane.
+    us: 'ba74977a6992e4c95fe79918b7e5a0e88216a407b5948ef970f6da04bb139f71',
   },
 } as const;
 const hash = (value: unknown) =>

@@ -709,7 +709,8 @@ export function createIntersections(
       if (onRed(movement)) {
         if (colors[idx] === RED && !higher.turnOnRed) continue;
       } else if (higher.priority <= movement.priority) continue;
-      const length = compiled.lanes[higher.fromLane]!.stopM;
+      // TASK-471: the gap is the rest of the lane to the junction, not to its (moved) line.
+      const length = compiled.lanes[higher.fromLane]!.lengthM;
       for (
         let approaching = vehicles.first(higher.fromLane);
         approaching !== -1;

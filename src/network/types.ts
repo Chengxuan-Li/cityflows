@@ -230,6 +230,9 @@ export interface CLane {
   cumulative: Float64Array;
   lengthM: number;
   stopM: number; // ungranted stop line; granted travel continues to lengthM
+  /** TASK-471: `stopM` moved back from the lane's end, where a waiting car stood in another
+   * road's lane or movement, to where it is clear (`populateStops`). */
+  stopMoved?: true;
   widthM: number;
   taperStartM: number;
   taperEndM: number;
