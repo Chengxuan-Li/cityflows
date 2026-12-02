@@ -5,24 +5,31 @@ import { parseArgs } from 'node:util';
 import { ringDistance, segmentDistance } from '../src/citygen/buildings';
 import { planCity, type CityOptions } from '../src/citygen/land-use';
 import { GENERATOR_VERSION, generateStreets } from '../src/citygen/streets';
+import { distance } from '../src/geo/polyline';
 import type { Vec2 } from '../src/geo/vec2';
-import {
-  generatedImportOptions,
-  labelGenerated,
-  roundedCityJson,
-} from '../src/importers/generated';
+import { labelGenerated, roundedCityJson } from '../src/importers/generated';
 import { importOsm } from '../src/importers/osm';
+import { cumulativeLengths, pointAtDistance, pointInPolygon } from '../src/geo/polyline';
 import { compile, type CompiledCity } from '../src/network';
+import { gradeProfiles, profileHeightAt } from '../src/network/heights';
+import { createWays } from '../src/network/transit';
 import type { City } from '../src/schema';
+import type { GeneratedLines } from '../src/transit/generate';
+import { busLineDefaults, planStops } from '../src/transit/lines';
+import { generatedCityImportOptions, withBusLines } from '../src/ui/new-city/city';
 import { carExitCensus, probeWalk } from './import-probe';
 
 // TASK-461: generate a street plan, import it and read what came back: sizes, times, the XML and
-// `City` hashes, the importer's diagnostics. `--locale` makes every locale-dependent call without
-// a locale use the given one, as a process or browser with that default would. `--audit` also runs
-// the geometry audit and compares it, per road or junction, with the worst German city
-// (Freiburg, Munich, Sindelfingen, Lübeck; TASK-465 rule 3). Usage:
+// `City` hashes, the importer's diagnostics, and with `--river` each bridge's approach and slope.
+// `--locale` makes every locale-dependent call without a locale use the given one, as a process or
+// browser with that default would. `--audit` also runs the geometry audit and compares it, per road
+// or junction, with the worst German city (Freiburg, Munich, Sindelfingen, Lübeck; TASK-465 rule 3,
+// the bars in `bench/gc-bars.json`). The city is the dialog's: with its bus stops and lines
+// (TASK-463, `busLines` in the report). `--lines` prints one row of TASK-463's table for each size
+// and density asked for. Usage:
 // node --experimental-strip-types --import ./bench/register.ts bench/gc-probe.ts
-//   [--seed 1] [--blocks 16] [--locale da-DK] [--xml out.osm] [--audit] [--json]
+//   [--pattern organic|radial] [--seed 1] [--blocks 16] [--river] [--country de|gb|us] [--locale da-DK]
+//   [--xml out.osm] [--audit] [--json] [--lines 6,9,13,16] [--densities 150]
 
 const sha256 = (text: string) => createHash('sha256').update(text).digest('hex');
 
@@ -58,6 +65,8 @@ export interface GeneratedReading {
   xmlSha: string;
   generateMs: number;
   importMs: number;
+  /** `generate`'s bus lines over the stops (TASK-463). */
+  linesMs: number;
   citySha: string;
   /** The `City` rounded to 0.1 mm: equal across V8 versions where `citySha` is not. */
   cityRoundedSha: string;
@@ -67,6 +76,8 @@ export interface GeneratedReading {
   signals: number;
   junctionGroups: number;
   diagnostics: Record<string, number>;
+  busLines: ReturnType<typeof linesReading>;
+  lines: GeneratedLines;
   city: City;
   compiled: CompiledCity;
 }
@@ -75,10 +86,14 @@ export function readGenerated(options: CityOptions): GeneratedReading {
   const started = performance.now();
   const xml = generateStreets(options);
   const generated = performance.now();
-  const result = importOsm(xml, generatedImportOptions());
+  const result = importOsm(xml, generatedCityImportOptions());
   const imported = performance.now();
   if (!result.ok) throw new Error(JSON.stringify(result.diagnostics.slice(-3)));
-  const city = labelGenerated(result.city, { version: GENERATOR_VERSION, options });
+  const labelled = labelGenerated(result.city, { version: GENERATOR_VERSION, options });
+  const first = compile(labelled);
+  if (!first.ok) throw new Error(JSON.stringify(first.diagnostics.slice(0, 3)));
+  const { city, lines } = withBusLines(labelled, options.seed, first.compiled);
+  const linesDone = performance.now();
   const compiledResult = compile(city);
   if (!compiledResult.ok) throw new Error(JSON.stringify(compiledResult.diagnostics.slice(0, 3)));
   const diagnostics: Record<string, number> = {};
@@ -93,6 +108,7 @@ export function readGenerated(options: CityOptions): GeneratedReading {
     xmlSha: sha256(xml),
     generateMs: Math.round(generated - started),
     importMs: Math.round(imported - generated),
+    linesMs: Math.round(linesDone - imported),
     citySha: sha256(JSON.stringify(city)),
     cityRoundedSha: sha256(roundedCityJson(city)),
     roads: Object.keys(city.roads).length,
@@ -103,28 +119,128 @@ export function readGenerated(options: CityOptions): GeneratedReading {
       Object.values(city.junctionGroups ?? {}).filter((g) => g.signal).length,
     junctionGroups: Object.keys(city.junctionGroups ?? {}).length,
     diagnostics,
+    busLines: linesReading(city, compiledResult.compiled, lines),
+    lines,
     city,
     compiled: compiledResult.compiled,
   };
 }
 
-/** TASK-465 rule 3's reading: counts and sums per road (or per junction for junction measures),
- * maxima as they are. */
-export function auditPerRoad(
-  totals: Record<string, number | null>,
-  roads: number,
-  junctions: number,
-): Record<string, number> {
-  const perJunction = /^(junctionSelfX|bulge|outlineBulge|throughNodes|corners|noses|degreeTwo)/;
-  const maximum = /(MaxM|P95M|FarM|NearM|LaneM)$/;
-  const read: Record<string, number> = {};
-  for (const [key, value] of Object.entries(totals)) {
-    if (value === null) continue;
-    read[key] = maximum.test(key)
-      ? value
-      : value / (perJunction.test(key) ? Math.max(1, junctions) : Math.max(1, roads));
+/**
+ * TASK-463: the bus plan of a city: stops and stop places, lines and their peak headways (min),
+ * U-turns on the lines' legs and in junction groups (on legs and turns), and the share of residents
+ * (and of residents and jobs, as `bench/bus-lines.ts` reads Munich's 65%) within 400 m of a stop a
+ * line calls at, each place counted at the mean of its outline.
+ */
+export function linesReading(city: City, net: CompiledCity, made: GeneratedLines) {
+  const { stops, places } = planStops(city, net);
+  const busLines = Object.values(city.transit?.lines ?? {}).filter((l) => l.mode === 'bus');
+  const served = new Set(
+    busLines.flatMap((l) => l.patterns.flatMap((p) => p.stops)).map((s) => s.stop),
+  );
+  const points = stops.filter((s) => served.has(s.id)).map((s) => s.point);
+  let residents = 0,
+    residentsNear = 0,
+    people = 0,
+    peopleNear = 0;
+  for (const place of Object.values(city.places)) {
+    if (place.kind === 'gateway') continue;
+    const ring = place.shape.kind === 'polygon' ? place.shape.ring : [place.shape.pos];
+    const pos = {
+      x: ring.reduce((s, p) => s + p.x, 0) / ring.length,
+      y: ring.reduce((s, p) => s + p.y, 0) / ring.length,
+    };
+    const near = points.some((q) => distance(pos, q) <= busLineDefaults.walkM);
+    residents += place.population;
+    people += place.population + place.jobs;
+    if (near) {
+      residentsNear += place.population;
+      peopleNear += place.population + place.jobs;
+    }
   }
-  return read;
+  let legUturns = 0,
+    groupUturns = 0;
+  const transit = net.transit;
+  if (transit) {
+    const ways = createWays(net);
+    const join = (way: number[]) =>
+      way.slice(1).map((road, i) => net.movements[ways.next(way[i]!).get(road)!]!);
+    for (const pattern of transit.patterns) {
+      if (transit.lines[pattern.line]!.mode !== 'bus') continue;
+      for (const m of pattern.legs.flatMap((leg) => join(leg.roads)))
+        if (m.turn === 'uturn') {
+          legUturns++;
+          if (net.nodes[m.node]!.group !== undefined) groupUturns++;
+        }
+      for (const m of (pattern.turn?.legs ?? []).flatMap((leg) => join(leg.roads)))
+        if (m.turn === 'uturn' && net.nodes[m.node]!.group !== undefined) groupUturns++;
+    }
+  }
+  const share = (n: number, of: number) => Math.round((n / Math.max(1, of)) * 1000) / 1000;
+  return {
+    stops: stops.length,
+    stopPlaces: places.length,
+    lines: busLines.length,
+    servedPlaces: new Set(stops.filter((s) => served.has(s.id)).map((s) => s.place)).size,
+    headwaysMin: busLines.map((l) =>
+      Math.min(
+        ...l.patterns.flatMap((p) =>
+          p.service.kind === 'headway' ? p.service.windows.map((w) => w.headwayS / 60) : [],
+        ),
+      ),
+    ),
+    legUturns,
+    groupUturns,
+    reason: made.reason,
+    dropped: made.dropped.map((d) => d.reason),
+    hubsWithout: made.hubs.filter((h) => !h.lines.length).map((h) => h.reason),
+    residents,
+    residentsShare: share(residentsNear, residents),
+    peopleShare: share(peopleNear, people),
+  };
+}
+
+/** TASK-461: each bridge road (a deck above grade) as `network/heights.ts` draws it: its length,
+ * deck and end heights, the approach at each end (the ramp of `profileAt`: 60 m, or half the road
+ * if shorter), the mean and the steepest slope of the ramp, and how much of it lies over water and
+ * how low. */
+export function bridgeReadings(city: City, net: CompiledCity) {
+  const water = (city.context?.features ?? []).flatMap((f) =>
+    f.kind === 'area' && f.class === 'water' ? [f.rings[0]!] : [],
+  );
+  const profiles = gradeProfiles(net).roads;
+  const step = 0.5;
+  return net.roads
+    .filter((road) => road.grade > 0)
+    .map((road) => {
+      const profile = profiles[road.idx]!;
+      const lengths = cumulativeLengths(road.reference);
+      let steepest = 0,
+        overWaterM = 0,
+        lowestOverWaterM = Infinity;
+      for (let s = 0; s < profile.lengthM; s += step) {
+        const next = Math.min(profile.lengthM, s + step);
+        const h = profileHeightAt(profile, s);
+        steepest = Math.max(steepest, Math.abs(profileHeightAt(profile, next) - h) / (next - s));
+        const p = pointAtDistance(road.reference, lengths, road.stations[0]! + s);
+        if (water.some((ring) => pointInPolygon(p, ring))) {
+          overWaterM += step;
+          lowestOverWaterM = Math.min(lowestOverWaterM, h);
+        }
+      }
+      const approachM = Math.min(60, profile.lengthM / 2);
+      return {
+        road: road.id,
+        lengthM: profile.lengthM,
+        deckM: profile.deckM,
+        endsM: [profile.fromM, profile.toM],
+        approachM,
+        meanSlope: (profile.deckM - Math.max(profile.fromM, profile.toM)) / approachM,
+        steepestSlope: steepest,
+        overWaterM,
+        lowestOverWaterM,
+      };
+    });
 }
 
 /** Nodes with a junction outline: through and continuation nodes have none. */
@@ -323,53 +439,90 @@ export function placesReading(city: City, net: CompiledCity, options: CityOption
 if (process.argv[1]?.replaceAll('\\', '/').endsWith('/gc-probe.ts')) {
   const { values } = parseArgs({
     options: {
+      pattern: { type: 'string', default: 'organic' },
       seed: { type: 'string', default: '1' },
       blocks: { type: 'string', default: '16' },
+      river: { type: 'boolean', default: false },
+      country: { type: 'string' },
       density: { type: 'string' },
       places: { type: 'boolean', default: false },
       locale: { type: 'string' },
       xml: { type: 'string' },
       audit: { type: 'boolean', default: false },
       json: { type: 'boolean', default: false },
+      lines: { type: 'string' },
+      densities: { type: 'string', default: '150' },
     },
   });
   if (values.locale) defaultLocale(values.locale);
   const options: CityOptions = {
-    pattern: 'organic',
+    pattern: values.pattern as CityOptions['pattern'],
     seed: Number(values.seed),
     blocks: Number(values.blocks),
+    ...(values.river && { river: true }),
+    ...(values.country && { country: values.country as CityOptions['country'] }),
     ...(values.density && { density: Number(values.density) as CityOptions['density'] }),
   };
+  if (values.lines) {
+    for (const density of values.densities.split(',').map(Number) as CityOptions['density'][])
+      for (const blocks of values.lines.split(',').map(Number)) {
+        const reading = readGenerated({ ...options, blocks, density });
+        const { stopPlaces, lines, headwaysMin, residentsShare, peopleShare, ...rest } =
+          reading.busLines;
+        console.log(
+          JSON.stringify({
+            pattern: options.pattern,
+            river: options.river ?? false,
+            blocks,
+            density,
+            areaKm2: reading.areaKm2,
+            roads: reading.roads,
+            stopPlaces,
+            lines,
+            headwaysMin,
+            residentsShare,
+            peopleShare,
+            ...rest,
+            linesMs: reading.linesMs,
+            again:
+              sha256(JSON.stringify(readGenerated(reading.options).city.transit)) ===
+              sha256(JSON.stringify(reading.city.transit)),
+          }),
+        );
+      }
+    process.exit(0);
+  }
   if (values.xml) writeFileSync(values.xml, generateStreets(options));
   const reading = readGenerated(options);
   const { city, compiled, ...summary } = reading;
-  const report: Record<string, unknown> = { ...summary };
+  const report: Record<string, unknown> = { ...summary, lines: undefined };
+  if (options.river) report.bridges = bridgeReadings(city, compiled);
   if (values.places) report.places = placesReading(city, compiled, options);
   if (values.audit) {
-    const { auditGeometry, compileBundled, laneExtents, laneExtentTotals, totals } =
-      await import('./geometry-audit');
-    const read = (c: City, net: CompiledCity) => ({
-      ...auditPerRoad(totals(auditGeometry(c, net, true)), net.roads.length, junctionCount(net)),
-      laneOutsideOver2mPerRoad:
-        laneExtentTotals(laneExtents(c, net)).outsideOver2m / net.roads.length,
-      laneOutsideMaxM: laneExtentTotals(laneExtents(c, net)).outsideMaxM,
-    });
-    const generated = read(city, compiled);
-    const german: Record<string, Record<string, number>> = {};
-    for (const id of ['freiburg', 'munich', 'sindelfingen', 'luebeck']) {
-      const bundled = await compileBundled(id);
-      german[id] = read(bundled.city, bundled.net);
+    // TASK-465 rule 3 as `bench/gc-gates.ts` reads it: per 1,000 roads or junctions against the
+    // worst of the four German cities in `bench/gc-bars.json` (no bundled city is opened here).
+    const { geometryReading, measureGeometry, readBars } = await import('./gc-gates');
+    const row = measureGeometry(city, compiled);
+    const { worst } = readBars();
+    const audit: Record<string, { generated: number; worst: number; over: boolean }> = {};
+    for (const [column, reading] of Object.entries(geometryReading)) {
+      if (reading === 'inventory') continue;
+      const key = column as keyof typeof row.perRoad;
+      audit[column] = {
+        generated: row.perRoad[key],
+        worst: worst[key],
+        over: row.perRoad[key] > worst[key] + 1e-9,
+      };
     }
-    const worst: Record<string, { generated: number; worst: number; city: string; over: boolean }> =
-      {};
-    for (const [key, value] of Object.entries(generated)) {
-      let city = '',
-        bar = -Infinity;
-      for (const [id, row] of Object.entries(german))
-        if ((row[key] ?? -Infinity) > bar) [city, bar] = [id, row[key]!];
-      worst[key] = { generated: value, worst: bar, city, over: value > bar + 1e-9 };
-    }
-    report.audit = worst;
+    audit.forkPer1000 = {
+      generated: row.forkPer1000,
+      worst: 0,
+      over: row.forkPer1000 > 0,
+    };
+    report.audit = audit;
+    report.auditOver = Object.entries(audit)
+      .filter(([, value]) => value.over)
+      .map(([key]) => key);
   }
   console.log(JSON.stringify(report, null, values.json ? 0 : 2));
 }

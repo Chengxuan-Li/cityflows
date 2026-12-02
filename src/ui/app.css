@@ -54,6 +54,8 @@
   --text-small: 11px;
   --label: #1f1f1f;
   --label-secondary: #646469;
+  /* TASK-464: the river in the New-city preview. */
+  --preview-water: #4a90d9;
   --label-disabled: #a5a5aa;
   --window: #ececec;
   --toolbar: #f5f5f5;
@@ -170,6 +172,7 @@
   color-scheme: dark;
   --label: #e5e5e7;
   --label-secondary: #a4a4a9;
+  --preview-water: #5b9bd5;
   --label-disabled: #6c6c71;
   --window: #1e1e1e;
   --toolbar: #2b2b2b;

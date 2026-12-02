@@ -219,8 +219,21 @@ interface GeoSource {
   importerVersion: string;
   inferredCount: number;
   // TASK-461: a generated city's generator version and options; absent for other kinds.
-  generator?: { version: number; options: { pattern: 'organic'; seed: number; blocks: number;
-    density?: 80 | 150 | 250 } };  // TASK-462: residents a hectare, 150 where absent
+  // `river` (optional, TASK-461 phase 4): a river polygon through the plan, crossed by bridges.
+  // `country` (optional, `de` if absent): the sea point the plan lies at, so the importer gives
+  // theme, driving side and country by its own rules.
+  generator?: {
+    version: number;
+    options: {
+      pattern: 'organic' | 'radial';
+      seed: number;
+      blocks: number;
+      river?: boolean;
+      country?: 'de' | 'gb' | 'us';
+      density?: 80 | 150 | 250; // TASK-462: residents a hectare, 150 where absent
+      airport?: { runwayM: number; stands: number }; // TASK-466: 1,200-2,800 m, 4-12 stands
+    };
+  };
 }
 // TASK-461: `generated` marks a city whose OSM XML `src/citygen` wrote. The caller
 // (`importers/generated.ts`) imports the text with the unchanged importer, then replaces the
@@ -4975,6 +4988,12 @@ the arterial after the previous pair (300 to 500 m on 150 m blocks). The poles a
 importer's reader (`ImportOptions.busStops`) puts one on each direction's kerb lane whichever side
 the city drives on, and makes one stop place of each pair. `generatedImportOptions()` does not set
 `busStops`; the generated city carries the poles in its XML until a caller turns the reader on.
+Phase 2: where a city is made (the New-city worker, `bench/gc-gates.ts`, `bench/gc-probe.ts`),
+`ui/new-city/city.ts` `makeGeneratedCity` imports with `busStops: true`, labels, and applies
+`transit/generate.ts` `generate(city, seed)` unchanged, seeded from the city seed (`src/transit`
+reads the importer, so `importGenerated` cannot call it). An info diagnostic `no_bus_lines` gives
+`generate`'s reason when there is no line. The plan's lines only: buses run with the engine's
+`busService`, off in the app. At 6 blocks a side or fewer (about 1 km²) every line is `too_short`.
 
 TASK-462 (GC-2, generator version 3): land use, written into the same XML (`generateStreets` writes `planCity`:
 `citygen/land-use.ts`, `buildings.ts`), so that people, jobs and parking come out of the unchanged
@@ -5003,6 +5022,21 @@ kerb bays, arterials and collectors none. The importer's one place a block and u
 hidden garages, walk network, crossings at signals and gateways are unchanged; `bench/gc-probe.ts
 --places` reads them against the target (`placesReading`, `outlineClearance`). Outlines stand at
 least 4 m behind TASK-463's bus stop poles (13 m against 9 m from an arterial's centreline).
+
+TASK-466 (GC-6): generated airports, written as OSM tags (`src/citygen/airport.ts`), so that the
+unchanged airport importer derives their codes as it does for real airports. The generator states
+each code through what the importer reads: `width` on the runway (45 m; read as code F) and every
+taxi way (23 m for E, 15 m for C), E stand noses 11.5 m from the terminal and E stands 80 m apart,
+C stands 50 m apart (at least two), and one or two remote E stands 80 m on, no gate. One runway, a parallel taxiway 180 m off with four exits and
+a runway hold on each 100 m from the centreline, a connector, an apron taxiway (E stands) and a
+taxilane (C stands), lead-ins (`parking_position`), gates, apron, terminal, aerodrome, and a one-way
+forecourt loop. The option `airport: { runwayM, stands }` (organic pattern only) puts it south of
+the street square: the aerodrome boundary 200 m south of every street point, its access point
+straight south of the arterial nearest the middle, whose southern run past the plan becomes the
+access road (1+1, `tertiary`) to the forecourt; no other street runs south past the plan; the
+bounds grow to hold the airport, and runs past the plan east and west go on due east or west past
+the wider bounds. Airport ways have plan class `airport`, outside the street checks and blocks. A
+city without `airport` gives the same XML as before (generator version unchanged).
 
 TASK-126's queryVersion 8 requests active rail/light_rail/subway/narrow_gauge/tram ways,
 railway/public-transport platforms (including multipolygons), station and entrance nodes and
@@ -5601,6 +5635,17 @@ is then the cars' alone. With `--transit off,on` the report adds the cars' diffe
 the buses, trains and riders (`bench/day-transit.ts`), each with a cell that says whether its sums
 close: runs due = done + cancelled + open, calls = served + skipped + lost + to come, trains entered =
 left + in the map, boarded = alighted + aboard.
+
+Generated cities (TASK-465) have no archive: they come from options and a seed. The city tier
+imports one city of about 240 roads a pattern (7 blocks, seed 1) and checks rule 1 (no error, no
+`road_too_short`, one component, no unsupported tag) and reach (`T465-import`), and rule 2, the
+pinned XML and `City` hashes (`T465-same`); `T465-gates` checks the harness on a fixture. The rest
+is `npm run gc-gates` (`bench/gc-gates.ts`, judged by `bench/gc-table.ts`): rules 1 to 6 for a list
+of patterns, sizes and seeds, one process a row, the morning at 0.15 with the worst visit over every
+road, the geometry audit read per road or junction against the four German cities
+(`bench/gc-bars.json`). `bench/gc-ladder.ts` reads the sizes (text, generate, import, compile,
+population, step time, peak memory) and rule 6's import against Freiburg's. Neither runs in CI; the
+lead runs `gc-gates` on a change to `src/citygen`, `src/importers` or `src/network`.
 
 Synthetic fixtures (all generated by code with a seed, in `src/fixtures`):
 

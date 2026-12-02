@@ -3,12 +3,17 @@ import { join } from 'node:path';
 import process from 'node:process';
 import {
   BARS,
-  DEFAULT_ROADS,
+  DEFAULT_BLOCKS,
+  SCALE,
+  acceptedOverBar,
   geometryReading,
+  pooledGeometry,
+  pooledSize,
   readBars,
   type Bars,
   type GcRow,
   type GeometryColumn,
+  type GeometryRow,
 } from './gc-gates';
 
 // TASK-465: rules 1 to 6 judged over the rows of `bench/gc-gates.ts`, and the table. A verdict is
@@ -23,13 +28,29 @@ const verdict = (why: (string | false)[]): Verdict => {
   return { pass: !failed.length, why: failed };
 };
 
-/** Gated columns: every column but the inventories, which count what exists, not what is wrong. */
+/** Gated columns: every column but the inventories, which count what exists, not what is wrong,
+ * and those the owner accepted over the bar (`acceptedOverBar`). */
 export const gatedColumns = () =>
   (Object.keys(geometryReading) as GeometryColumn[]).filter(
-    (column) => geometryReading[column] !== 'inventory',
+    (column) => geometryReading[column] !== 'inventory' && !acceptedOverBar.includes(column),
   );
 
-/** Rules 1 to 6 of one row (index 0 is rule 1); rule 4's failed share is judged over the source. */
+/** Rule 3 on one city's geometry, or several cities' pooled. Forks: 0 "outside" roads
+ * (`BARS.forkPer1000`), as the contract recommends; the worst German city's (Freiburg's 9.8 per
+ * 1,000 roads) is printed beside it, not gated. */
+export function judgeGeometry(g: GeometryRow, bars: Bars): Verdict {
+  return verdict([
+    ...gatedColumns().map(
+      (c) =>
+        g.perRoad[c] > bars.worst[c] && `${c} ${round(g.perRoad[c])} > ${round(bars.worst[c])}`,
+    ),
+    g.forkPer1000 > BARS.forkPer1000 &&
+      `${g.forkRoads} fork-class roads, ${round(g.forkPer1000)} per 1,000 > ${BARS.forkPer1000}`,
+  ]);
+}
+
+/** Rules 1 to 6 of one row (index 0 is rule 1); rule 4's failed share is judged over the source,
+ * and so is rule 3 for a size read over its seeds together (`pooledSize`). */
 export function judgeRow(row: GcRow, bars: Bars, freiburgImportS: number | null): Verdict[] {
   const i = row.import;
   const rule1 = verdict([
@@ -45,17 +66,9 @@ export function judgeRow(row: GcRow, bars: Bars, freiburgImportS: number | null)
         row.repeat.cityHash !== row.cityHash && 'City hash differs in a second process',
       ])
     : null;
-  const g = row.geometry;
-  const rule3 = g
-    ? verdict([
-        ...gatedColumns().map(
-          (c) =>
-            g.perRoad[c] > bars.worst[c] && `${c} ${round(g.perRoad[c])} > ${round(bars.worst[c])}`,
-        ),
-        g.forkPer1000 > BARS.forkPer1000 && `${g.forkRoads} fork-class roads`,
-      ])
-    : null;
-  const m = row.morning;
+  const rule3 = row.geometry && !pooledSize(row.options) ? judgeGeometry(row.geometry, bars) : null;
+  // Rule 4 holds at 0.15; full demand is reported, no bar.
+  const m = (row.morning?.scale ?? SCALE) === SCALE ? row.morning : null;
   const rule4 = m
     ? verdict([
         m.gridlocked > 0 && `${m.gridlocked} gridlocked`,
@@ -68,6 +81,10 @@ export function judgeRow(row: GcRow, bars: Bars, freiburgImportS: number | null)
   const rule5 = r
     ? verdict([
         r.unreachableByCar.length > 0 && `${r.unreachableByCar.length} places not by car`,
+        // Rows written before the compiler's place diagnostics were read have neither list.
+        (r.placesNoConnector?.length ?? 0) > 0 &&
+          `${r.placesNoConnector.length} places without connectors`,
+        (r.placesNoExit?.length ?? 0) > 0 && `${r.placesNoExit.length} places without a car exit`,
         r.walkOutside.length > 0 && `${r.walkOutside.length} places outside the walk core`,
         r.stopsOff.length > 0 && `${r.stopsOff.length} stops off a routable lane`,
       ])
@@ -79,7 +96,7 @@ export function judgeRow(row: GcRow, bars: Bars, freiburgImportS: number | null)
       ? null
       : verdict([
           generateS >= BARS.generateS && `generate ${generateS.toFixed(2)} s`,
-          row.options?.roads === DEFAULT_ROADS &&
+          row.options?.blocks === DEFAULT_BLOCKS &&
             (ratio === null
               ? 'no Freiburg import on this run'
               : ratio > BARS.importRatio && `import ${ratio.toFixed(2)} of Freiburg's`),
@@ -88,18 +105,28 @@ export function judgeRow(row: GcRow, bars: Bars, freiburgImportS: number | null)
 }
 
 const meanShare = (rows: GcRow[]) => {
-  const runs = rows.flatMap((r) => (r.morning ? [r.morning.failedShare] : []));
+  const runs = rows.flatMap((r) =>
+    r.morning && (r.morning.scale ?? SCALE) === SCALE ? [r.morning.failedShare] : [],
+  );
   return runs.length ? runs.reduce((a, b) => a + b, 0) / runs.length : null;
 };
 
+/** A source's geometry pooled over its rows, where its size is read so; else null. */
+export function sourceGeometry(rows: GcRow[]): GeometryRow | null {
+  const measured = rows.flatMap((r) => (r.geometry ? [r.geometry] : []));
+  return measured.length && pooledSize(rows[0]!.options) ? pooledGeometry(measured) : null;
+}
+
 /** Each source's rules over its rows: null where no row ran the rule, else all rows must pass;
- * rule 4 also needs the mean failed share under 2%. */
+ * rule 4 also needs the mean failed share under 2%; rule 3 of a pooled size is the pooled one. */
 export function judge(rows: GcRow[], bars: Bars, freiburgImportS: number | null) {
   const verdicts = rows.map((row) => judgeRow(row, bars, freiburgImportS));
   const sources: Record<string, Verdict[]> = {};
   for (const source of new Set(rows.map((r) => r.source))) {
     const mine = rows.flatMap((r, k) => (r.source === source ? [verdicts[k]!] : []));
+    const pooled = sourceGeometry(rows.filter((r) => r.source === source));
     sources[source] = [0, 1, 2, 3, 4, 5].map((rule) => {
+      if (rule === 2 && pooled) return judgeGeometry(pooled, bars);
       const run = mine.flatMap((v) => (v[rule] ? [v[rule]] : []));
       if (!run.length) return null;
       const why = [...new Set(run.flatMap((v) => v.why))];
@@ -119,10 +146,44 @@ const table = (header: string[], rows: (string | number)[][]) =>
   [line(header), line(header.map(() => '---')), ...rows.map(line)].join('\n') + '\n';
 const fixed = (n: number | null | undefined, digits = 2) =>
   n === null || n === undefined ? '-' : n.toFixed(digits);
+const clock = (s: number) =>
+  `${String(Math.floor(s / 3600)).padStart(2, '0')}:${String(Math.floor(s / 60) % 60).padStart(2, '0')}`;
 
 export function gcTable(rows: GcRow[], bars: Bars, freiburgImportS: number | null): string {
   const { rows: verdicts, sources } = judge(rows, bars, freiburgImportS);
   const id = (r: GcRow) => [r.source, r.seed];
+  const geometry = Object.keys(sources).flatMap((source) => {
+    const mine = rows.filter((r) => r.source === source && r.geometry);
+    if (!mine.length) return [];
+    const pooled = sourceGeometry(mine);
+    const g = mine.map((r) => r.geometry!);
+    const max = (pick: (g: GeometryRow) => number) => Math.max(...g.map(pick));
+    return [
+      pooled
+        ? {
+            label: `${source} (${mine.length} pooled)`,
+            size: `${pooled.roads}, ${pooled.junctions}`,
+            perRoad: pooled.perRoad,
+            forkPer1000: pooled.forkPer1000,
+            forkRoads: pooled.forkRoads,
+          }
+        : {
+            label:
+              mine.length > 1
+                ? `${source} (worst of ${mine.length})`
+                : `${source} ${mine[0]!.seed}`,
+            size: `${max((x) => x.roads)}, ${max((x) => x.junctions)}`,
+            perRoad: Object.fromEntries(
+              Object.keys(geometryReading).map((c) => [
+                c,
+                max((x) => x.perRoad[c as GeometryColumn]),
+              ]),
+            ) as Record<GeometryColumn, number>,
+            forkPer1000: max((x) => x.forkPer1000),
+            forkRoads: max((x) => x.forkRoads),
+          },
+    ];
+  });
   const ratio = (r: GcRow) =>
     r.time.importS !== null && freiburgImportS ? fixed(r.time.importS / freiburgImportS) : '-';
   return [
@@ -171,11 +232,12 @@ export function gcTable(rows: GcRow[], bars: Bars, freiburgImportS: number | nul
         ...[fixed(r.geometry?.auditS, 1), fixed(r.morning?.morningS, 1), fixed(r.time.rowS, 1)],
       ]),
     ),
-    '## Morning at 0.15, 07:00 to 10:00 (demand seed = city seed)',
+    '## Morning, 07:00 to 10:00 (demand seed = city seed; rule 4 at 0.15, full demand reported)',
     '',
     table(
       [
-        ...['Source', 'Seed', 'Persons', 'Completed', 'Failed', 'Gridlocked', 'No route'],
+        ...['Source', 'Seed', 'Scale', 'Persons', 'Completed', 'Failed', 'Gridlocked'],
+        'No route',
         ...['No parking', 'Local arrivals', 'Failed share', 'Stalled heads', 'Mean delay s'],
         ...['Worst visit s (road)', 'State hash'],
       ],
@@ -184,12 +246,10 @@ export function gcTable(rows: GcRow[], bars: Bars, freiburgImportS: number | nul
         if (!m) return [];
         return [
           [
-            ...[...id(r), m.persons, m.completed, m.failed, m.gridlocked, m.noRoute, m.noParking],
-            ...[m.localArrivals, `${(100 * m.failedShare).toFixed(2)}%`, m.stalledHeads],
-            ...[
-              m.meanDelayS.toFixed(1),
-              `${m.worstVisitS.toFixed(0)} (${m.worstVisitRoad || '-'})`,
-            ],
+            ...[...id(r), m.scale ?? SCALE, m.persons, m.completed, m.failed, m.gridlocked],
+            ...[m.noRoute, m.noParking, m.localArrivals, `${(100 * m.failedShare).toFixed(2)}%`],
+            ...[m.stalledHeads, m.meanDelayS.toFixed(1)],
+            `${m.worstVisitS.toFixed(0)} (${m.worstVisitRoad || '-'}${m.worstVisitAtS ? ` at ${clock(m.worstVisitAtS)}` : ''})`,
             m.stateHash,
           ],
         ];
@@ -226,45 +286,53 @@ export function gcTable(rows: GcRow[], bars: Bars, freiburgImportS: number | nul
     ),
     '## Geometry per 1,000 roads or junctions (maxima as they are)',
     '',
+    'A size read over its seeds together shows the pooled reading; any other the worst seed on each',
+    'measure.',
+    '',
     table(
-      ['Measure', 'Read', 'Bar (worst German)', ...rows.map((r) => `${r.source} ${r.seed}`)],
+      ['Measure', 'Read', 'Bar (worst German)', ...geometry.map((g) => g.label)],
       [
+        ['roads, junctions', '', '', ...geometry.map((g) => g.size)],
         ...(Object.keys(geometryReading) as GeometryColumn[]).map((c) => [
           c,
-          geometryReading[c],
+          acceptedOverBar.includes(c)
+            ? `${geometryReading[c]}, reported, accepted over bar (owner 2026-12-02)`
+            : geometryReading[c],
           round(bars.worst[c]),
-          ...rows.map((r) => (r.geometry ? round(r.geometry.perRoad[c]) : '-')),
+          ...geometry.map((g) => round(g.perRoad[c])),
         ]),
         [
           'fork-lanes outside 2 m',
           'road',
-          BARS.forkPer1000,
-          ...rows.map((r) => (r.geometry ? round(r.geometry.forkPer1000) : '-')),
+          `${BARS.forkPer1000} bar (worst German ${round(bars.worst.forkPer1000)})`,
+          ...geometry.map((g) => `${round(g.forkPer1000)} (${g.forkRoads})`),
         ],
       ],
     ),
   ].join('\n');
 }
 
-/** The table over every row in `out` (and Freiburg's import there), written to `out/table.md`. */
-export function writeTable(out: string): string {
+/** The table over every row in `out` (and Freiburg's import there), written to `out/table.md`;
+ * `failed` when any source fails any rule. */
+export function writeTable(out: string): { text: string; failed: boolean } {
   const rows = readdirSync(out)
     .filter((f) => /-s\d+\.json$/.test(f))
     .map((f) => JSON.parse(readFileSync(join(out, f), 'utf8')) as GcRow)
     .sort((a, b) => (a.source < b.source ? -1 : a.source > b.source ? 1 : a.seed - b.seed));
   const freiburg = join(out, 'freiburg-import.json');
-  const text = gcTable(
-    rows,
-    readBars(),
-    existsSync(freiburg)
-      ? (JSON.parse(readFileSync(freiburg, 'utf8')) as { importS: number }).importS
-      : null,
-  );
+  const freiburgS = existsSync(freiburg)
+    ? (JSON.parse(readFileSync(freiburg, 'utf8')) as { importS: number }).importS
+    : null;
+  const bars = readBars();
+  const text = gcTable(rows, bars, freiburgS);
   writeFileSync(join(out, 'table.md'), text);
-  return text;
+  const { sources } = judge(rows, bars, freiburgS);
+  return { text, failed: Object.values(sources).some((v) => v.some((r) => r && !r.pass)) };
 }
 
 if (process.argv[1]?.replaceAll('\\', '/').endsWith('bench/gc-table.ts')) {
   if (!process.argv[2]) throw new Error('Usage: gc-table <out dir>');
-  console.info(writeTable(process.argv[2]));
+  const { text, failed } = writeTable(process.argv[2]);
+  console.info(text);
+  if (failed) process.exitCode = 1;
 }

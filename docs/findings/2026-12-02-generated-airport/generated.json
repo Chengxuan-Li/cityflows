@@ -1,0 +1,290 @@
+[
+  {
+    "runwayM": 1200,
+    "stands": 4,
+    "sameXml": true,
+    "airportDiagnostics": [],
+    "diagnostics": ["osm_clipped", "inferred_attributes"],
+    "runwayLengthM": [1200],
+    "holds": {
+      "intended": ["A1", "A2", "A3", "A4"],
+      "imported": ["A1", "A2", "A3", "A4"]
+    },
+    "gates": 4,
+    "crossings": 0,
+    "codesDiffer": [],
+    "counts": {
+      "nodes": 26,
+      "edges": 28,
+      "runway": 3,
+      "taxiway": 16,
+      "taxilane": 4,
+      "leadIn": 5,
+      "stands": 5,
+      "holds": 4,
+      "gates": 4,
+      "helipads": 0,
+      "hangars": 0,
+      "terminals": 1,
+      "surfaces": 2,
+      "turnPads": 0,
+      "crossings": 0
+    }
+  },
+  {
+    "runwayM": 1200,
+    "stands": 8,
+    "sameXml": true,
+    "airportDiagnostics": [],
+    "diagnostics": ["osm_clipped", "inferred_attributes"],
+    "runwayLengthM": [1200],
+    "holds": {
+      "intended": ["A1", "A2", "A3", "A4"],
+      "imported": ["A1", "A2", "A3", "A4"]
+    },
+    "gates": 8,
+    "crossings": 0,
+    "codesDiffer": [],
+    "counts": {
+      "nodes": 34,
+      "edges": 36,
+      "runway": 3,
+      "taxiway": 18,
+      "taxilane": 6,
+      "leadIn": 9,
+      "stands": 9,
+      "holds": 4,
+      "gates": 8,
+      "helipads": 0,
+      "hangars": 0,
+      "terminals": 1,
+      "surfaces": 2,
+      "turnPads": 0,
+      "crossings": 0
+    }
+  },
+  {
+    "runwayM": 1200,
+    "stands": 12,
+    "sameXml": true,
+    "airportDiagnostics": [],
+    "diagnostics": ["osm_clipped", "inferred_attributes"],
+    "runwayLengthM": [1200],
+    "holds": {
+      "intended": ["A1", "A2", "A3", "A4"],
+      "imported": ["A1", "A2", "A3", "A4"]
+    },
+    "gates": 12,
+    "crossings": 0,
+    "codesDiffer": [],
+    "counts": {
+      "nodes": 44,
+      "edges": 46,
+      "runway": 3,
+      "taxiway": 20,
+      "taxilane": 9,
+      "leadIn": 14,
+      "stands": 14,
+      "holds": 4,
+      "gates": 12,
+      "helipads": 0,
+      "hangars": 0,
+      "terminals": 1,
+      "surfaces": 2,
+      "turnPads": 0,
+      "crossings": 0
+    }
+  },
+  {
+    "runwayM": 2000,
+    "stands": 4,
+    "sameXml": true,
+    "airportDiagnostics": [],
+    "diagnostics": ["osm_clipped", "inferred_attributes"],
+    "runwayLengthM": [2000],
+    "holds": {
+      "intended": ["A1", "A2", "A3", "A4"],
+      "imported": ["A1", "A2", "A3", "A4"]
+    },
+    "gates": 4,
+    "crossings": 0,
+    "codesDiffer": [],
+    "counts": {
+      "nodes": 26,
+      "edges": 28,
+      "runway": 3,
+      "taxiway": 16,
+      "taxilane": 4,
+      "leadIn": 5,
+      "stands": 5,
+      "holds": 4,
+      "gates": 4,
+      "helipads": 0,
+      "hangars": 0,
+      "terminals": 1,
+      "surfaces": 2,
+      "turnPads": 0,
+      "crossings": 0
+    }
+  },
+  {
+    "runwayM": 2000,
+    "stands": 8,
+    "sameXml": true,
+    "airportDiagnostics": [],
+    "diagnostics": ["osm_clipped", "inferred_attributes"],
+    "runwayLengthM": [2000],
+    "holds": {
+      "intended": ["A1", "A2", "A3", "A4"],
+      "imported": ["A1", "A2", "A3", "A4"]
+    },
+    "gates": 8,
+    "crossings": 0,
+    "codesDiffer": [],
+    "counts": {
+      "nodes": 34,
+      "edges": 36,
+      "runway": 3,
+      "taxiway": 18,
+      "taxilane": 6,
+      "leadIn": 9,
+      "stands": 9,
+      "holds": 4,
+      "gates": 8,
+      "helipads": 0,
+      "hangars": 0,
+      "terminals": 1,
+      "surfaces": 2,
+      "turnPads": 0,
+      "crossings": 0
+    }
+  },
+  {
+    "runwayM": 2000,
+    "stands": 12,
+    "sameXml": true,
+    "airportDiagnostics": [],
+    "diagnostics": ["osm_clipped", "inferred_attributes"],
+    "runwayLengthM": [2000],
+    "holds": {
+      "intended": ["A1", "A2", "A3", "A4"],
+      "imported": ["A1", "A2", "A3", "A4"]
+    },
+    "gates": 12,
+    "crossings": 0,
+    "codesDiffer": [],
+    "counts": {
+      "nodes": 44,
+      "edges": 46,
+      "runway": 3,
+      "taxiway": 20,
+      "taxilane": 9,
+      "leadIn": 14,
+      "stands": 14,
+      "holds": 4,
+      "gates": 12,
+      "helipads": 0,
+      "hangars": 0,
+      "terminals": 1,
+      "surfaces": 2,
+      "turnPads": 0,
+      "crossings": 0
+    }
+  },
+  {
+    "runwayM": 2800,
+    "stands": 4,
+    "sameXml": true,
+    "airportDiagnostics": [],
+    "diagnostics": ["osm_clipped", "inferred_attributes"],
+    "runwayLengthM": [2800],
+    "holds": {
+      "intended": ["A1", "A2", "A3", "A4"],
+      "imported": ["A1", "A2", "A3", "A4"]
+    },
+    "gates": 4,
+    "crossings": 0,
+    "codesDiffer": [],
+    "counts": {
+      "nodes": 26,
+      "edges": 28,
+      "runway": 3,
+      "taxiway": 16,
+      "taxilane": 4,
+      "leadIn": 5,
+      "stands": 5,
+      "holds": 4,
+      "gates": 4,
+      "helipads": 0,
+      "hangars": 0,
+      "terminals": 1,
+      "surfaces": 2,
+      "turnPads": 0,
+      "crossings": 0
+    }
+  },
+  {
+    "runwayM": 2800,
+    "stands": 8,
+    "sameXml": true,
+    "airportDiagnostics": [],
+    "diagnostics": ["osm_clipped", "inferred_attributes"],
+    "runwayLengthM": [2800],
+    "holds": {
+      "intended": ["A1", "A2", "A3", "A4"],
+      "imported": ["A1", "A2", "A3", "A4"]
+    },
+    "gates": 8,
+    "crossings": 0,
+    "codesDiffer": [],
+    "counts": {
+      "nodes": 34,
+      "edges": 36,
+      "runway": 3,
+      "taxiway": 18,
+      "taxilane": 6,
+      "leadIn": 9,
+      "stands": 9,
+      "holds": 4,
+      "gates": 8,
+      "helipads": 0,
+      "hangars": 0,
+      "terminals": 1,
+      "surfaces": 2,
+      "turnPads": 0,
+      "crossings": 0
+    }
+  },
+  {
+    "runwayM": 2800,
+    "stands": 12,
+    "sameXml": true,
+    "airportDiagnostics": [],
+    "diagnostics": ["osm_clipped", "inferred_attributes"],
+    "runwayLengthM": [2800],
+    "holds": {
+      "intended": ["A1", "A2", "A3", "A4"],
+      "imported": ["A1", "A2", "A3", "A4"]
+    },
+    "gates": 12,
+    "crossings": 0,
+    "codesDiffer": [],
+    "counts": {
+      "nodes": 44,
+      "edges": 46,
+      "runway": 3,
+      "taxiway": 20,
+      "taxilane": 9,
+      "leadIn": 14,
+      "stands": 14,
+      "holds": 4,
+      "gates": 12,
+      "helipads": 0,
+      "hangars": 0,
+      "terminals": 1,
+      "surfaces": 2,
+      "turnPads": 0,
+      "crossings": 0
+    }
+  }
+]

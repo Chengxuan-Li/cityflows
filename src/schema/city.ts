@@ -257,12 +257,20 @@ export interface GeoSource {
 
 /** TASK-461: what `src/citygen` makes a street plan from; the same options give the same plan. */
 export interface GeneratedCityOptions {
-  pattern: 'organic';
+  pattern: 'organic' | 'radial';
   seed: number;
-  /** Blocks of about 150 m along each side of the square plan. */
+  /** Blocks of about 150 m along each side of the square plan, or across the round one. */
   blocks: number;
+  /** A river through the plan, crossed by bridges. */
+  river?: boolean;
+  /** Where the plan lies, giving theme, driving side and country by the importer's rules; `de`
+   * if absent. */
+  country?: 'de' | 'gb' | 'us';
   /** TASK-462: residents a hectare inside the rim street; 150 where absent. */
   density?: 80 | 150 | 250;
+  /** TASK-466: an airport south of the street square (organic pattern only): runway length,
+   * 1,200 to 2,800 m, and contact stands, 4 to 12. */
+  airport?: { runwayM: number; stands: number };
 }
 
 export type ContextArea = 'building' | 'water' | 'green' | 'landuse' | 'parking';

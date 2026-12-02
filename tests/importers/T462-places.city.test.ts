@@ -1,6 +1,7 @@
 import { expect, test } from 'vitest';
 import { placesReading, readGenerated } from '../../bench/gc-probe';
 import { planCity, type CityOptions } from '../../src/citygen/land-use';
+import { pointInPolygon, segmentsIntersect } from '../../src/geo/polyline';
 import { limit } from '../timeouts';
 
 // TASK-462: the land use of generated cities through the unchanged importer. The importer's own
@@ -86,6 +87,53 @@ test(
     }
   },
   limit(600_000),
+);
+
+test(
+  'T462 with a river and on the radial plan: outlines clear of roads and water, no place in water',
+  () => {
+    for (const options of <CityOptions[]>[
+      { ...organic(1), river: true },
+      { pattern: 'radial', seed: 1, blocks: 7 },
+      { pattern: 'radial', seed: 2, blocks: 7, river: true },
+    ]) {
+      const at = JSON.stringify(options);
+      const { city, compiled, diagnostics } = readGenerated(options);
+      const read = placesReading(city, compiled, options);
+      expect(
+        Object.keys(diagnostics).filter((d) => d.startsWith('error')),
+        at,
+      ).toEqual([]);
+      expect(Math.abs(read.residentsError), at).toBeLessThan(0.05);
+      expect(read.clearance.over, at).toEqual({ lane: 0, sidewalk: 0, junction: 0, water: 0 });
+      expect(read.clearance.overlaps, at).toBe(0);
+      expect(read.withoutCarExit, at).toBe(0);
+      // The water the clearance measures against is there, and no place's outline touches it.
+      const water = (city.context?.features ?? []).flatMap((f) =>
+        f.kind === 'area' && f.class === 'water' ? f.rings : [],
+      );
+      expect(water.length > 0, at).toBe(!!options.river);
+      for (const place of Object.values(city.places)) {
+        if (place.shape.kind !== 'polygon') continue;
+        const ring = place.shape.ring;
+        for (const w of water) {
+          expect(
+            ring.some((p) => pointInPolygon(p, w)),
+            `${at} ${place.id}`,
+          ).toBe(false);
+          expect(
+            ring.some((p, i) =>
+              w.some(
+                (q, j) => j > 0 && segmentsIntersect(p, ring[(i + 1) % ring.length]!, w[j - 1]!, q),
+              ),
+            ),
+            `${at} ${place.id}`,
+          ).toBe(false);
+        }
+      }
+    }
+  },
+  limit(120_000),
 );
 
 test(

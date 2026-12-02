@@ -7,11 +7,12 @@ import {
   geometryReading,
   junctionCount,
   measureGeometry,
+  pooledGeometry,
   type GcOptions,
   type GcRow,
   type GeometryColumn,
 } from '../../bench/gc-gates';
-import { gcTable, judge, judgeRow } from '../../bench/gc-table';
+import { gatedColumns, gcTable, judge, judgeGeometry, judgeRow } from '../../bench/gc-table';
 import { probeMorning } from '../../bench/import-probe';
 import { auditGeometry, totals } from '../../bench/geometry-audit';
 import { grid5x5 } from '../../src/fixtures/grid5x5';
@@ -64,6 +65,8 @@ test(
     );
     expect(row.morning!.completed + row.morning!.failed).toBeLessThanOrEqual(row.morning!.trips);
     expect(row.geometry!.raw).toEqual(totals(auditGeometry(city, net, true)));
+    // Pooled over one city, the width quantile from the binned errors is the audit's own.
+    expect(pooledGeometry([row.geometry!]).raw).toEqual(row.geometry!.raw);
     expect(row.import).toMatchObject({
       errors: [],
       components: 1,
@@ -86,12 +89,20 @@ test(
       true,
       null,
     ]);
+    // A bar set below a measured value fails rule 3 on that column; so does one fork-class road.
+    const column = gatedColumns().find((c) => row.geometry!.perRoad[c] > 0)!;
+    expect(column).toBeDefined();
+    const low = bars(row);
+    low.worst[column] = row.geometry!.perRoad[column] / 2;
+    const rule3 = judgeRow(row, low, null)[2]!;
+    expect(rule3.pass).toBe(false);
+    expect(rule3.why.join()).toContain(column);
+    const forked = { ...row.geometry!, forkRoads: 1, forkPer1000: 1000 / row.geometry!.roads };
+    expect(judgeGeometry(forked, bars(row))!.why.join()).toContain('1 fork-class roads');
     const text = gcTable([row, other], bars(row), null);
     // Seed 3 in the rules, import, morning and reach tables; the geometry table has seed 2 only.
     expect(text.match(/^\| grid5x5 \| 3 \|/gm)).toHaveLength(4);
-    expect(text).toMatch(
-      /^\| Measure \| Read \| Bar \(worst German\) \| grid5x5 2 \| grid5x5 3 \|$/m,
-    );
+    expect(text).toMatch(/^\| Measure \| Read \| Bar \(worst German\) \| grid5x5 2 \|$/m);
   },
   limit(300_000),
 );
@@ -131,7 +142,7 @@ function stubStreets(options: GcOptions, seed: number): string {
 test('a plan in two pieces on purpose fails rule 1', () => {
   const row = (pieces: number) =>
     gcRow(
-      generatedSource('stub', { generate: stubStreets }, { pattern: 'stub', roads: 24, pieces }),
+      generatedSource('stub', { generate: stubStreets }, { pattern: 'stub', blocks: 3, pieces }),
       1,
       { geometry: false, morning: false, reach: false },
     );

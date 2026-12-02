@@ -1,18 +1,22 @@
 import type { StreetPlan, Tags } from './streets';
 
 /**
- * TASK-461: where a generated city lies, 54.5 N 6.5 E in the North Sea, which the importer reads
- * as Germany (`importers/country.ts`): the marking theme, country and driving side follow by its
- * rule. Coordinates are integers of 1e-7 degrees, so the text is exact on every engine; the
- * constants are the importer's metres per degree at this latitude (`geo/projection.ts`), written
- * out so that the generator needs no trigonometry.
+ * TASK-461: where a generated city lies, a point at sea for each country, which the importer reads
+ * as that country (`importers/country.ts`, `schema/marking-theme.ts`): the marking theme, country
+ * and driving side follow by its rules. Germany at 54.5 N 6.5 E in the North Sea; the United
+ * Kingdom at 53.5 N 1.5 E, in the North Sea off Norfolk (left-hand); the United States at 39 N 73 W
+ * in the Atlantic off New Jersey. Each lies over 50 km from the coast and 2 km or more inside the
+ * country's boxes, so the largest plan stays in both. Coordinates are integers of 1e-7 degrees, so
+ * the text is exact on every engine; the constants are the importer's metres per degree at each
+ * latitude (`geo/projection.ts`: 1e7 / (6378137 π/180 cos lat)), written out so that the generator
+ * needs no trigonometry.
  */
-const ORIGIN = { lat: 545_000_000, lon: 65_000_000 };
 const LAT_UNITS_PER_M = 89.83152841195215;
-const LON_UNITS_PER_M = 154.69445699991954;
-
-const lat = (y: number) => degrees(ORIGIN.lat + Math.round(y * LAT_UNITS_PER_M));
-const lon = (x: number) => degrees(ORIGIN.lon + Math.round(x * LON_UNITS_PER_M));
+const ORIGINS = {
+  de: { lat: 545_000_000, lon: 65_000_000, lonUnitsPerM: 154.69445699991954 },
+  gb: { lat: 535_000_000, lon: 15_000_000, lonUnitsPerM: 151.02233877517062 },
+  us: { lat: 390_000_000, lon: -730_000_000, lonUnitsPerM: 115.59157850288327 },
+} as const;
 
 /** An integer of 1e-7 degrees as a decimal with seven places. */
 function degrees(units: number): string {
@@ -26,7 +30,14 @@ const tagLines = (tags: Tags, indent: string) =>
   tags.map(([k, v]) => `${indent}<tag k="${k}" v="${v}"/>`);
 
 /** OSM XML 0.6 of a plan: bounds, nodes and ways in id order. Every value is plain ASCII. */
-export function writeOsm(plan: StreetPlan): string {
+export function writeOsm(
+  plan: Pick<StreetPlan, 'nodes' | 'ways' | 'bounds'> & {
+    options: { country?: 'de' | 'gb' | 'us' };
+  },
+): string {
+  const origin = ORIGINS[plan.options.country ?? 'de'];
+  const lat = (y: number) => degrees(origin.lat + Math.round(y * LAT_UNITS_PER_M));
+  const lon = (x: number) => degrees(origin.lon + Math.round(x * origin.lonUnitsPerM));
   const { west, south, east, north } = plan.bounds;
   const lines = [
     '<?xml version="1.0" encoding="UTF-8"?>',

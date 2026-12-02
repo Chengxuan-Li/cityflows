@@ -2,22 +2,30 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { planStreets } from '../../citygen/streets';
 import type { ImportResult } from '../../importers/types';
 import type { ImportMessage } from '../../importers/worker';
-import { Slider, Stepper } from '../controls';
+import { SegmentedControl, Slider, Stepper, Switch } from '../controls';
 import { DiagnosticsStep } from '../import/diagnostics-step';
 import { useAppStore } from '../store';
 import {
   cityName,
+  COUNTRIES,
   defaultForm,
+  DENSITIES,
   formError,
   formOf,
+  formSummary,
   generatedProject,
   generatorOptions,
-  roadsForBlocks,
+  PATTERNS,
+  patternLabel,
+  roadsForPlan,
   SEED_RANGE,
-  SIZE_RANGE,
+  sizeNote,
+  sizeRange,
   type CityForm,
+  type Country,
 } from './options';
 import { PlanPreview } from './preview';
+import type { GenerateRequest } from './worker';
 
 /** The form the sheet opens with: the last one used in this tab, or one filled from a city. */
 let initial: CityForm | null = null;
@@ -42,21 +50,23 @@ export function GenerateCity({ onBack, onClose }: { onBack: () => void; onClose:
   const [result, setResult] = useState<ImportResult | null>(null);
   const worker = useRef<Worker | null>(null);
   const busy = useAppStore((s) => s.busy);
-  const { blocks, seed } = form;
+  const { pattern, blocks, river, country, seed } = form;
+  const range = sizeRange(pattern, river);
+  const note = sizeNote(pattern, river);
+  // The generator's own street plan: the river and the country's side change it too.
   const preview = useMemo(() => {
     try {
-      return { plan: planStreets({ pattern: 'organic', seed, blocks }) };
+      return { plan: planStreets({ pattern, seed, blocks, river, country }) };
     } catch (failure) {
       return { error: failure instanceof Error ? failure.message : String(failure) };
     }
-  }, [blocks, seed]);
-  const invalid = formError(form) ?? preview.error ?? null;
-  const area = preview.plan
-    ? ((preview.plan.bounds.east - preview.plan.bounds.west) *
-        (preview.plan.bounds.north - preview.plan.bounds.south)) /
-      1e6
-    : 0;
-  const size = `${area.toFixed(1)} km² · about ${(Math.round(roadsForBlocks(blocks) / 10) * 10).toLocaleString('en')} roads`;
+  }, [pattern, blocks, river, country, seed]);
+  const reason = formError(form);
+  const invalid = reason ?? preview.error ?? null;
+  const bounds = preview.plan?.bounds;
+  const size = preview.plan
+    ? `${(((bounds!.east - bounds!.west) * (bounds!.north - bounds!.south)) / 1e6).toFixed(1)} km² · about ${roadsForPlan(preview.plan).toLocaleString('en')} roads`
+    : 'no street plan';
 
   useEffect(() => {
     initial = form;
@@ -66,6 +76,9 @@ export function GenerateCity({ onBack, onClose }: { onBack: () => void; onClose:
   const change = (next: Partial<CityForm>) =>
     setForm((current) => {
       const merged = { ...current, ...next };
+      // A radial plan has a street name each, so its range ends earlier; with a river it starts later.
+      const { min, max } = sizeRange(merged.pattern, merged.river);
+      merged.blocks = Math.max(min, Math.min(merged.blocks, max));
       return ownName ? merged : { ...merged, name: cityName(merged.seed) };
     });
 
@@ -103,7 +116,10 @@ export function GenerateCity({ onBack, onClose }: { onBack: () => void; onClose:
       setError(failure);
       setStep('form');
     };
-    generator.postMessage(generatorOptions(made));
+    generator.postMessage({
+      options: generatorOptions(made),
+      busPlan: made.busPlan,
+    } satisfies GenerateRequest);
   }
 
   function cancel() {
@@ -147,22 +163,72 @@ export function GenerateCity({ onBack, onClose }: { onBack: () => void; onClose:
             }}
           />
         </label>
+        <div className="edit-field">
+          Pattern
+          <SegmentedControl
+            label="Pattern"
+            options={PATTERNS}
+            value={pattern}
+            onChange={(value) => change({ pattern: value })}
+          />
+        </div>
         <label className="edit-field">
           Size
           <Slider
             id="generate-size"
-            min={SIZE_RANGE.min}
-            max={SIZE_RANGE.max}
+            min={range.min}
+            max={range.max}
             step={1}
             value={blocks}
             aria-valuetext={size}
-            aria-describedby="generate-size-text"
+            aria-describedby={note ? 'generate-size-text generate-size-note' : 'generate-size-text'}
             onChange={(event) => change({ blocks: event.target.valueAsNumber })}
           />
         </label>
         <output id="generate-size-text" htmlFor="generate-size">
-          Organic grid · {size}
+          {patternLabel(pattern)} · {size}
         </output>
+        {note && (
+          <p id="generate-size-note" className="muted">
+            {note}
+          </p>
+        )}
+        <div className="edit-field">
+          Residents a hectare
+          <SegmentedControl
+            label="Residents a hectare"
+            options={DENSITIES.map((d) => ({ value: String(d), label: String(d) }))}
+            value={String(form.density)}
+            onChange={(value) => change({ density: Number(value) as CityForm['density'] })}
+          />
+        </div>
+        <label className="edit-field">
+          Country
+          <select
+            value={country}
+            onChange={(event) => change({ country: event.target.value as Country })}
+          >
+            {COUNTRIES.map((c) => (
+              <option key={c.value} value={c.value}>
+                {c.label}
+              </option>
+            ))}
+          </select>
+        </label>
+        <Switch
+          label="River"
+          checked={river}
+          onChange={(event) => change({ river: event.currentTarget.checked })}
+        />
+        <Switch
+          label="Bus plan"
+          checked={form.busPlan}
+          aria-describedby="generate-bus-text"
+          onChange={(event) => change({ busPlan: event.currentTarget.checked })}
+        />
+        <p id="generate-bus-text" className="muted">
+          Lines only: buses do not run yet.
+        </p>
         <div className="generate-seed">
           <Stepper
             label="Seed"
@@ -183,11 +249,13 @@ export function GenerateCity({ onBack, onClose }: { onBack: () => void; onClose:
       {preview.plan ? (
         <PlanPreview plan={preview.plan} label={`Street plan of seed ${seed}, ${size}`} />
       ) : (
-        <p className="plan-preview">{preview.error}</p>
+        <p id="generate-plan-error" className="plan-preview">
+          {preview.error}. Try another seed or size.
+        </p>
       )}
-      {invalid && (
+      {reason && (
         <p id="generate-reason" className="muted">
-          {invalid}
+          {reason}
         </p>
       )}
       {error && <p role="alert">{error}</p>}
@@ -196,7 +264,9 @@ export function GenerateCity({ onBack, onClose }: { onBack: () => void; onClose:
         <button
           className="primary"
           disabled={!!invalid || busy}
-          aria-describedby={invalid ? 'generate-reason' : undefined}
+          aria-describedby={
+            reason ? 'generate-reason' : preview.error ? 'generate-plan-error' : undefined
+          }
           onClick={() => void create()}
         >
           Create city
@@ -214,9 +284,7 @@ export function GeneratedCityOptions() {
   if (!form) return null;
   return (
     <section className="generated-options" aria-label="Generated city">
-      <p>
-        Organic grid · {form.blocks} × {form.blocks} blocks · seed {form.seed}
-      </p>
+      <p>{formSummary(form)}</p>
       <button onClick={() => generateAgain(form)}>Generate again…</button>
     </section>
   );

@@ -68,7 +68,15 @@ export function addBusStops(plan: StreetPlan): StopPair[] {
     const chain: { way: PlanWay; from: number; to: number; points: PlanNode[] }[] = [];
     const left = new Set(ways);
     while (left.size) {
-      const way = [...left].find((w) => w.nodes[0] === at || w.nodes.at(-1) === at)!;
+      // TASK-461: a street the river cut goes on from the first loose end of its other piece.
+      let way = [...left].find((w) => w.nodes[0] === at || w.nodes.at(-1) === at);
+      if (!way) {
+        at = [...left]
+          .flatMap((w) => [w.nodes[0]!, w.nodes.at(-1)!])
+          .filter((id) => ends.get(id) === 1)
+          .sort((a, b) => a - b)[0]!;
+        way = [...left].find((w) => w.nodes[0] === at || w.nodes.at(-1) === at)!;
+      }
       left.delete(way);
       const points = way.nodes.map((id) => byId.get(id)!);
       if (way.nodes[0] !== at) points.reverse();
@@ -81,8 +89,11 @@ export function addBusStops(plan: StreetPlan): StopPair[] {
     for (const link of chain) {
       const lengths = link.points.slice(1).map((p, k) => distance(link.points[k]!, p));
       const total = lengths.reduce((sum, l) => sum + l, 0);
-      if (link.points.length !== 4)
-        throw new Error(`Arterial way ${link.way.id} has bends of its own`);
+      // TASK-461: no stop on a bridge, nor on a link the river joined from two (bends of its own).
+      if (link.way.bridge || link.points.length !== 4) {
+        along += total;
+        continue;
+      }
       // The middle of the straight piece between the link's two bend points.
       const [p, q] = [link.points[1]!, link.points[2]!];
       const middle = along + lengths[0]! + lengths[1]! / 2;
