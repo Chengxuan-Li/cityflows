@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { transitModes, unusedStopReasons, type OperationsPlan } from './transit';
+import { MIN_HEADWAY_S, transitModes, unusedStopReasons, type OperationsPlan } from './transit';
 
 // Shapes only: a plan that cannot be served (a dangling id, a negative dwell, a window outside the
 // day) opens, and the compile turns its line off with a warning (`network/transit.ts`).
@@ -44,6 +44,7 @@ const stop = z.object({
     z.object({ kind: z.literal('bulge') }),
   ]),
   capacity: z.int().positive().optional(),
+  letOut: z.boolean().optional(),
   places: z.array(placeId).optional(),
   shelter: z.boolean().optional(),
   osmIds: z.array(z.int()).optional(),
@@ -62,13 +63,21 @@ const pattern = z.object({
   path: z
     .discriminatedUnion('kind', [
       z.object({ kind: z.literal('roads'), roads: z.array(roadId) }),
-      z.object({ kind: z.literal('rail') }),
+      z.object({
+        kind: z.literal('rail'),
+        over: z
+          .object({
+            from: z.string().regex(/^rn:\d+$/),
+            tracks: z.array(z.string().regex(/^rt:\d+$/)),
+          })
+          .optional(),
+      }),
     ])
     .optional(),
   service: z.discriminatedUnion('kind', [
     z.object({
       kind: z.literal('headway'),
-      windows: z.array(z.object({ ...period, headwayS: positive })),
+      windows: z.array(z.object({ ...period, headwayS: z.number().min(MIN_HEADWAY_S) })),
     }),
     z.object({ kind: z.literal('trips'), departS: z.array(z.number()) }),
   ]),

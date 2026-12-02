@@ -135,6 +135,7 @@ export function createLedger(runs: Run[]) {
       record.state = 'cancelled';
       record.reason = reason;
     },
+    delayS: (run: number) => records[run]!.delayS,
     records: (): RunRecord[] =>
       records.map((record) => ({ ...record, calls: record.calls.map((call) => ({ ...call })) })),
     totals(): LedgerTotals {

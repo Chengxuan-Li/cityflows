@@ -5,7 +5,7 @@ import { createEngine } from '../../src/sim/engine';
 import { DEFAULT_SIM_PARAMS } from '../../src/sim/params';
 import { busDefaults } from '../../src/transit/bus-operations';
 import { parkingWorld } from '../parking-world';
-import { finished, withBusPlan, type BusCall, type BusRun } from './bus-fixtures';
+import { finished, withBusPlan, type BusCall, type BusRun, onLanes } from './bus-fixtures';
 import { scenario, setup } from './fixtures';
 
 // TASK-452: the 180 s gridlock rule (TASK-077, TASK-442) and buses.
@@ -45,9 +45,10 @@ function street() {
 }
 
 function load(city: City, trips: TripRequest[] = [], params: Partial<SimParams> = {}) {
-  const engine = createEngine();
+  const compiled = setup(city);
+  const engine = onLanes(createEngine(), compiled);
   engine.load({
-    compiled: setup(city),
+    compiled,
     scenario: scenario(),
     trips,
     params: { idm: { ...DEFAULT_SIM_PARAMS.idm, desiredSpeedSd: 0 }, ...params },
@@ -141,4 +142,22 @@ test('T452 a blocked bus stays and is reported', () => {
   expect(finished(engine)).toBe(2);
   expect(engine.busRuns()[0]!.state).toBe('done');
   expect(engine.metrics().buses!.onRoad).toBe(0);
+});
+
+test('T452 a bus that finds no gap out of its bay for 900 s is reported, and goes on after', () => {
+  const { city, main, cars, run } = street();
+  const bay = { laneId: `${main.id}#0`, positionM: 300, dwellS: 40, bay: 'layby' as const };
+  const stop = { ...bay, letOut: false };
+  const stream = Array.from({ length: 600 }, (_, i) => 125 + 2 * i);
+  const engine = load(withBusPlan(city, [run(110, stop)]), cars(stream));
+  while (engine.timeS < 1000) engine.step();
+  expect(engine.inspect(601)!.state).toBe('in_lot');
+  expect(engine.metrics().buses!.blocked).toEqual([]);
+  while (engine.timeS < 1200) engine.step();
+  expect(engine.metrics().buses!.blocked).toMatchObject([
+    { vehicle: 601, block: 'ln:100/0', segment: stop.laneId },
+  ]);
+  while (engine.busRuns()[0]!.state !== 'done' && engine.timeS < 3500) engine.step();
+  expect(engine.busRuns()[0]!.state).toBe('done');
+  expect(engine.metrics().buses!.blocked).toHaveLength(1);
 });

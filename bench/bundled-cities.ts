@@ -17,7 +17,8 @@ import { loadAuditCity } from './junction-audit';
 // 2026-11-20 rule asks: no per-id curation. tests/city/bundled-cities.city.test.ts fails when an
 // archive no longer matches a fresh build. Boston refreshes its landside but keeps
 // its pinned airside layout. All have the bus stops of their extract and generated bus lines
-// (TASK-451, TASK-453), which no run serves. After an importer change rebuild them all with
+// (TASK-451, TASK-453), which no run serves, and their trains and trams as generated rail lines
+// (TASK-454). After an importer change rebuild them all with
 //   node --experimental-strip-types --import ./bench/register.ts bench/bundled-cities.ts
 // or some of them by id (`... bench/bundled-cities.ts munich sindelfingen`).
 

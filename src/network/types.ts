@@ -318,6 +318,7 @@ export type TransitProblem =
   | 'transit_few_stops'
   | 'transit_dwell_negative'
   | 'transit_window_outside_day'
+  | 'transit_rail_service'
   | 'transit_depot_unreachable'
   | 'transit_missing_ref';
 
@@ -355,6 +356,7 @@ export interface CTransitStop {
   capacity: number; // vehicles dwelling in the lane
   bay: TransitStopSpec['bay']['kind'];
   bayCapacity: number; // vehicles in a lay-by; 0 without one
+  letOut: boolean; // drivers let a bus out of its bay here
   places: number[];
 }
 export interface CTransitLine {

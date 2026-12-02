@@ -11,8 +11,9 @@ import { createGraphCache } from '../routing/graph';
 import { resolveLanes } from '../routing/lanes';
 import { vehicleClasses, type Scenario, type SimParams } from '../schema';
 import { busTimes, type Operations } from '../transit/blocks';
-import { createBusOperations, type BusMover } from '../transit/bus-operations';
+import { busDefaults, createBusOperations, type BusMover } from '../transit/bus-operations';
 import type { MoverPoint } from '../transit/mover';
+import type { BusAsking } from './bus-yield';
 import type { BusDetail, BusMetrics } from './types';
 import {
   COMPLETED,
@@ -143,6 +144,7 @@ interface StopAt extends MoverPoint {
   connector: number;
   capacity: number;
   bayCapacity: number;
+  letOut: boolean;
 }
 
 interface Bus {
@@ -166,6 +168,8 @@ interface Bus {
   at: (MoverPoint & { stop: number }) | null;
   place: number;
   doorsS: number;
+  /** Since when it has asked for a gap out of its bay; NaN when it does not. */
+  asksSinceS: number;
   outS: number;
   sideM: number;
   speedFactor: number;
@@ -173,8 +177,11 @@ interface Bus {
   calls: BusCallRecord[];
   stays: boolean;
   sparedJams: number;
-  /** When, and at what segment, the gridlock rule last would have taken it. */
+  /** When, and at what segment, the gridlock rule would have taken it, or it had waited
+   * `blockedS` for a gap out of its bay. */
   jams: { timeS: number; segment: string }[];
+  /** The call whose wait for a gap is among them. */
+  waited: BusCallRecord | null;
   departedS: number | null;
   exitedS: number | null;
 }
@@ -208,6 +215,7 @@ export function createBuses(
     at: null,
     place: -1,
     doorsS: 0,
+    asksSinceS: NaN,
     outS: -Infinity,
     sideM: 0,
     speedFactor: Math.max(0.1, random.derive(block.id).normal(1, params.idm.desiredSpeedSd)),
@@ -216,6 +224,7 @@ export function createBuses(
     stays: false,
     sparedJams: 0,
     jams: [],
+    waited: null,
     departedS: null,
     exitedS: null,
   }));
@@ -225,6 +234,8 @@ export function createBuses(
   }
   const busOf = (id: number): Bus | undefined => (id < firstId ? undefined : buses[id - firstId]);
   let stops: (StopAt | null)[] = [];
+  /** The buses refused a gap out of their bay in this step. */
+  const refused = new Set<Bus>();
   let freeFlow = freeFlowLinkCosts(compiled);
   function readCity() {
     const { transit } = compiled;
@@ -234,8 +245,8 @@ export function createBuses(
       const stop = transit?.stops[transit.index.stop.get(id) ?? -1];
       if (!connector || !stop) return null;
       const { idx, lane, positionM } = connector;
-      const { capacity, bayCapacity } = stop;
-      return { connector: idx, lane, positionM, capacity, bayCapacity };
+      const { capacity, bayCapacity, letOut } = stop;
+      return { connector: idx, lane, positionM, capacity, bayCapacity, letOut };
     });
   }
   readCity();
@@ -449,7 +460,7 @@ export function createBuses(
         if (bus.place === -1) bus.place = 0;
         bus.at = {
           lane: at.lane,
-          positionM: Math.max(lengthM, at.positionM - bus.place * spacingM),
+          positionM: Math.min(at.positionM, Math.max(lengthM, at.positionM - bus.place * spacingM)),
           stop,
         };
         bus.sideM = sideOf(compiled.lanes[at.lane]!);
@@ -484,6 +495,8 @@ export function createBuses(
     const { id } = bus;
     if (!stop || vehicles.state[id] !== DRIVING || vehicles.lane[id] !== stop.lane) return;
     if (bus.replan || vehicles.destination[id] !== stop.connector) return;
+    // TASK-481: not on a pass of its stop's lane before the last.
+    if (vehicles.routeStep[id] !== vehicles.route[id]!.roads.length - 1) return;
     const positionM = vehicles.position[id]!;
     const speed = vehicles.speed[id]!;
     const place = freePlace(bus, stop, timeS);
@@ -555,7 +568,11 @@ export function createBuses(
     canEnter(block, place) {
       const bus = buses[block]!;
       if (place.kind !== 'road') return place.kind === 'stop';
-      if (bus.phase === 'bay') return hooks.gap(bus.id, bus.at!);
+      if (bus.phase === 'bay') {
+        if (hooks.gap(bus.id, bus.at!)) return true;
+        refused.add(bus);
+        return false;
+      }
       return bus.phase === 'dwell' || bus.phase === 'road';
     },
     command(block, command, timeS) {
@@ -653,11 +670,24 @@ export function createBuses(
     atStop(id: number, connector: CConnector | undefined, timeS: number) {
       const bus = busOf(id);
       if (!bus) return false;
-      if (bus.phase !== 'road' || connector?.idx !== bus.to || bus.replan) return true;
-      if (bus.stop === -1) {
-        vehicles.position[id] = connector.positionM;
-        offRoad(bus, timeS);
-      } else stand(bus, timeS);
+      if (bus.phase === 'road' && connector?.idx === bus.to && !bus.replan) {
+        if (bus.stop === -1) {
+          vehicles.position[id] = connector.positionM;
+          offRoad(bus, timeS);
+          return true;
+        }
+        stand(bus, timeS);
+        // Past its stop, too fast to stand there: it goes round again.
+        if (bus.phase === 'road' && vehicles.position[id]! > connector.positionM + 0.5)
+          bus.replan = true;
+      }
+      // TASK-481: the engine takes no movement on for a vehicle at its destination, so one that
+      // does not stand there goes no farther than its lane's end.
+      const lane = compiled.lanes[vehicles.lane[id]!];
+      if (lane && vehicles.state[id] === DRIVING && vehicles.position[id]! > lane.lengthM) {
+        vehicles.position[id] = lane.lengthM;
+        vehicles.speed[id] = 0;
+      }
       return true;
     },
     /** After the commit. */
@@ -674,10 +704,32 @@ export function createBuses(
           if (bus.replan && lane && !hooks.inGroup(id))
             setWay(bus, { lane: lane.idx, positionM: vehicles.position[id]! }, 'edit');
           if (bus.stop !== -1) stand(bus, timeS);
+        } else if (bus.phase === 'bay') {
+          const call = bus.calls.at(-1);
+          if (
+            call &&
+            bus.waited !== call &&
+            Number.isNaN(call.departS) &&
+            timeS - call.readyS >= busDefaults.blockedS - 1e-9
+          ) {
+            bus.waited = call;
+            bus.jams.push({ timeS, segment: compiled.lanes[bus.at!.lane]!.id });
+          }
         }
       }
+      refused.clear();
       operations.step(timeS);
+      for (const bus of buses)
+        if (!refused.has(bus)) bus.asksSinceS = NaN;
+        else if (Number.isNaN(bus.asksSinceS)) bus.asksSinceS = timeS;
     },
+    /** The buses that ask for a gap out of their bay, where drivers let them out. */
+    asking: (): BusAsking[] =>
+      buses.flatMap(({ id, at, phase, asksSinceS }) =>
+        phase === 'bay' && !Number.isNaN(asksSinceS) && stops[at!.stop]?.letOut
+          ? [{ id, lane: at!.lane, positionM: at!.positionM, sinceS: asksSinceS }]
+          : [],
+      ),
     /** The standing obstacle, ahead along its lane or movement, that brings a bus to its stop. It
      * counts from the segment before the stop's road. On that road but not in the stop's lane,
      * the bus goes no farther than the stop until it has changed over, and asks for no junction. */

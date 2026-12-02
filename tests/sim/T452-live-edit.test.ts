@@ -9,7 +9,7 @@ import type { City, OperationsPlan } from '../../src/schema';
 import { createEngine } from '../../src/sim/engine';
 import { OFF_LANE } from '../../src/sim/vehicle';
 import { limit } from '../timeouts';
-import { finished, withBusPlan, type BusRun } from './bus-fixtures';
+import { finished, withBusPlan, type BusRun, onLanes } from './bus-fixtures';
 import { scenario, setup } from './fixtures';
 
 // TASK-452: live edits of a city whose buses run (as T19 for cars).
@@ -31,7 +31,7 @@ function town(share = 0.1) {
   const start = (compiled: CompiledCity) => {
     const population = generatePopulation(city, settings.demand);
     const trips = scheduleTrips(city, population, settings, compiled);
-    const engine = createEngine();
+    const engine = onLanes(createEngine(), compiled);
     engine.load({ compiled, trips, population, scenario: settings, busService: true });
     return { engine, total: Object.values(engine.metrics().trips).reduce((a, b) => a + b) };
   };
@@ -84,7 +84,7 @@ function street() {
 }
 function drive(city: City, untilS: number) {
   const compiled = setup(city);
-  const engine = createEngine();
+  const engine = onLanes(createEngine(), compiled);
   engine.load({ compiled, trips: [], scenario: scenario(), busService: true });
   while (engine.timeS < untilS) engine.step();
   return engine;
@@ -378,4 +378,72 @@ test('T452 an unreachable stop is skipped, and the bus goes on to the one after'
   while (finished(engine) < 1 && engine.timeS < 600) engine.step();
   expect(skips(engine)).toEqual([[null, 'unreachable', null]]);
   expect(engine.buses()[0]!.calls.at(-1)!.detour).toBe('closed_road');
+});
+
+test('T452 a bus without a way round leaves the road, and its later runs come when they are due', () => {
+  // A ring of four streets, three runs of one block; the third street goes during the first run.
+  const { city, node, road } = buildCity('Ring', 1);
+  const [a, b, c, d] = [node(0, 0), node(400, 0), node(400, 400), node(0, 400)];
+  const [first, second, third] = [road(a, b), road(b, c), road(c, d)];
+  road(d, a);
+  const plan = withBusPlan(city, [
+    {
+      id: 'ring',
+      departS: 200,
+      start: { laneId: `${first.id}#0`, positionM: 60 },
+      stops: [{ laneId: `${second.id}#0`, positionM: 60, dwellS: 20, bay: 'lane' }],
+      exit: { laneId: `${second.id}#0`, positionM: 300 },
+    },
+  ]);
+  const [pattern] = Object.values(plan.transit.lines)[0]!.patterns;
+  pattern!.service = { kind: 'trips', departS: [200, 800, 1400] };
+  pattern!.turn = { kind: 'loop' };
+  pattern!.layoverS = 60;
+  const engine = drive(plan, 210);
+  expect(engine.buses()).toHaveLength(1);
+  engine.patch(
+    edited(plan, (next) => {
+      delete next.roads[third.id];
+    }),
+  );
+  while (engine.timeS < 600) engine.step();
+  expect(engine.busRuns().map(({ state }) => state)).toEqual(['done', 'waiting', 'waiting']);
+  while (engine.timeS < 1800) engine.step();
+  expect(skips(engine).flat()).toEqual(Array(9).fill(null));
+  expect(engine.busRuns().map(({ state }) => state)).toEqual(['done', 'done', 'done']);
+  for (const { calls } of engine.busRuns())
+    expect(calls[0]!.departedS! - calls[0]!.plannedDepartS).toBeLessThan(5);
+});
+
+test('T452 a run that reaches none of its stops is cancelled, not done', () => {
+  // It starts from a depot whose street leads nowhere near the stops any more.
+  const { city, node, road } = buildCity('Cut off', 1);
+  const [a, b, c, d] = [node(0, 0), node(400, 0), node(800, 0), node(1200, 0)];
+  const main = road(a, b);
+  const join = road(b, c);
+  const last = road(c, d);
+  const corner = node(600, 600);
+  road(d, corner);
+  road(corner, a);
+  const plan = withBusPlan(city, [
+    {
+      id: 'cut',
+      departS: 400,
+      start: { laneId: `${last.id}#0`, positionM: 60 },
+      stops: [{ laneId: `${last.id}#0`, positionM: 200, dwellS: 20, bay: 'lane' }],
+      exit: { laneId: `${last.id}#0`, positionM: 300 },
+    },
+  ]);
+  const [line] = Object.values(plan.transit.lines);
+  const at = { roadId: main.id, lane: 0, positionM: 60 };
+  plan.transit.depots['dp:900'] = { id: 'dp:900', at, capacity: null };
+  line!.depot = 'dp:900';
+  const engine = drive(plan, 110);
+  engine.patch(
+    edited(plan, (next) => {
+      delete next.roads[join.id];
+    }),
+  );
+  while (engine.timeS < 900) engine.step();
+  expect(engine.busRuns()).toMatchObject([{ state: 'cancelled', reason: 'unreachable' }]);
 });

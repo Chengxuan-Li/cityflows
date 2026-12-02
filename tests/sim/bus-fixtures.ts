@@ -18,6 +18,8 @@ export interface BusCall extends BusPoint {
   timingPoint?: boolean;
   /** Buses the bay, or the lane, has room for; one by default. */
   places?: number;
+  /** Drivers let it out of the bay; as the country's rule says by default. */
+  letOut?: boolean;
 }
 export interface BusRun {
   id: string;
@@ -57,7 +59,12 @@ export function withBusPlan(
     source: 'generated',
   };
   const ids = new Map<string, string>();
-  const stop = ({ laneId, positionM }: BusPoint, bay: BusCall['bay'] = 'lane', places = 1) => {
+  const stop = (
+    { laneId, positionM }: BusPoint,
+    bay: BusCall['bay'] = 'lane',
+    places = 1,
+    letOut?: boolean,
+  ) => {
     const key = `${laneId} ${positionM} ${bay}`;
     let id = ids.get(key);
     if (!id) {
@@ -70,6 +77,7 @@ export function withBusPlan(
         at: { kind: 'road', roadId: roadId!, lane: Number(lane), positionM },
         bay: bay === 'lane' ? { kind: 'lane' } : { kind: 'layby', lengthM: 15, capacity: places },
         ...(bay === 'lane' && { capacity: places }),
+        ...(letOut !== undefined && { letOut }),
       };
       plan.stops[id] = spec;
     }
@@ -88,7 +96,7 @@ export function withBusPlan(
           stops: [
             { stop: stop(start) },
             ...stops.map((call) => ({
-              stop: stop(call, call.bay, call.places),
+              stop: stop(call, call.bay, call.places, call.letOut),
               minDwellS: call.dwellS,
               timingPoint: call.timingPoint ?? false,
             })),
@@ -111,6 +119,32 @@ export const busRecords = (engine: ReturnType<typeof createEngine>) =>
 const stopCount = (engine: ReturnType<typeof createEngine>, block: string) =>
   engine.busRuns().find(({ run }) => run.startsWith(`pt:${block.slice(3).split('/')[0]}@`))!.calls
     .length - 2;
+/** TASK-481: the engine, its steps checking once a simulated second that no bus on the road is
+ * farther on than its lane or movement is long; its patches change the city checked against. */
+export function onLanes<E extends ReturnType<typeof createEngine>>(
+  engine: E,
+  compiled: CompiledCity,
+): E {
+  const { step, patch } = engine;
+  let steps = 0;
+  engine.step = (n = 1) => {
+    for (let i = 0; i < n; i++) {
+      step(1);
+      if (++steps % 10) continue;
+      for (const { vehicle, id } of engine.buses()) {
+        const bus = engine.inspect(vehicle);
+        if (bus?.state !== 'driving') continue;
+        const segment = compiled.lanes[bus.lane] ?? compiled.movements[-bus.lane - 1]!;
+        if (bus.positionM > segment.lengthM + 1e-6)
+          throw new Error(
+            `Bus ${id} at ${bus.positionM} m on ${segment.id} of ${segment.lengthM} m`,
+          );
+      }
+    }
+  };
+  engine.patch = (next) => patch((compiled = next));
+  return engine;
+}
 /** Cars at their destinations and buses off the road. */
 export const finished = (engine: ReturnType<typeof createEngine>) =>
   engine.metrics().trips.completed +
@@ -260,7 +294,7 @@ export function lineHour(
   scenario.demand.personsPerResident = personsPerResident;
   const population = generatePopulation(city, scenario.demand);
   const trips: TripRequest[] = scheduleTrips(city, population, scenario, compiled);
-  const engine = createEngine();
+  const engine = onLanes(createEngine(), compiled);
   engine.load({
     compiled,
     scenario,

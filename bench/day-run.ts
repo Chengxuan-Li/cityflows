@@ -82,7 +82,7 @@ export function runDay(city: City, options: DayOptions, limitS = Infinity) {
   const started = performance.now();
   const hours: Hour[] = [];
   const timing = { hourWallS: [] as number[], hourCpuS: [] as number[] };
-  const watch = watchTransit(engine, options.fromH * 3600, () => trips.length);
+  const watch = watchTransit(engine, compiled, options.fromH * 3600, () => trips.length);
   const watched = !!options.buses || !!compiled.rail;
   /** Wall time of the looks at the buses and trains, no step's. */
   let lookS = 0;
@@ -340,7 +340,7 @@ export function dayReport(runs: StoredRun[]): string {
 }
 
 /** Whole numbers: `1-3` or `1,4`. */
-function seedList(text: string): number[] {
+export function seedList(text: string): number[] {
   return text.split(',').flatMap((part) => {
     const [a = NaN, b = a] = part.split('-').map(Number);
     if (!Number.isInteger(a) || !Number.isInteger(b) || a < 1 || b < a)
@@ -350,7 +350,7 @@ function seedList(text: string): number[] {
 }
 
 /** The last commit that changed what a run reads, `-dirty` with uncommitted changes. */
-function codeVersion(): string {
+export function codeVersion(): string {
   const paths = ['--', 'src', 'fixtures/projects'];
   const git = (...args: string[]) => execFileSync('git', args, { encoding: 'utf8' }).trim();
   const commit = git('log', '-1', '--format=%h', ...paths);

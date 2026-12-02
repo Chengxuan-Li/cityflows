@@ -18,7 +18,7 @@ import type { Trains } from './trains/engine';
  * 36 m four-section tram about 210 (Munich's Avenio), a 135 m two-unit S-Bahn 2 x 544 (ET 423).
  * TASK-455: a 12 m bus 32 seated and 51 standing (CaetanoBus e.City Gold 12 m, data sheet,
  * https://caetanobus.pt/wp-content/uploads/2025/06/e.City-Gold-12m_EN.pdf, whose 85 count the driver
- * and a wheelchair too), where the plan's vehicle type names no places. */
+ * and a wheelchair too), where the plan's vehicle type names no places or assumes them. */
 export const TRANSIT_CAPACITY: Record<TransitKind, number> = {
   bus: 83,
   tram: 210,
@@ -234,8 +234,13 @@ export function createTransit(
     const { patterns, lines: planned, vehicleTypes } = buses!.plan.transit;
     return vehicleTypes[planned[patterns[patternOf(line)]!.line]!.vehicleType]!;
   }
-  const placesOf = (line: number) =>
-    (lines[line]!.kind === 'bus' && typeOf(line).places) || TRANSIT_CAPACITY[lines[line]!.kind];
+  /** Places that a generated type only assumes are none. */
+  function placesOf(line: number) {
+    const { kind } = lines[line]!;
+    const { places, provenance } = kind === 'bus' ? typeOf(line) : {};
+    const named = provenance?.inferred?.includes('places') ? 0 : places;
+    return named || TRANSIT_CAPACITY[kind];
+  }
   /** Seconds in the doors, by person. */
   function boardingOf(line: number) {
     const { kind } = lines[line]!;

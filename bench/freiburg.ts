@@ -11,6 +11,7 @@ import type { Project } from '../src/project/types';
 import type { City } from '../src/schema';
 import { generate } from '../src/transit/generate';
 import { readBusRoutes } from '../src/transit/osm-routes';
+import { generateRailLines } from '../src/transit/rail-operations';
 import { importOsmCached } from './city-cache';
 
 // TASK-198: the showcase landing city. Freiburg im Breisgau's Altstadt and Hauptbahnhof, inside
@@ -189,9 +190,9 @@ function routesOf(xml: string, city: City) {
 }
 
 /** A bundled real place as the app opens it: the city with bus lines over its stops (TASK-453, seed
- * 1; no run serves them) and those of its extract `xml`, the showcase demand (0.15 persons per resident, mode choice on) and its
- * population, paused at 07:00, saved with a fixed date so a rebuild of the same city is
- * byte-identical. */
+ * 1; no run serves them) and those of its extract `xml`, its train and tram service as rail lines
+ * (TASK-454), the showcase demand (0.15 persons per resident, mode choice on) and its population,
+ * paused at 07:00, saved with a fixed date so a rebuild of the same city is byte-identical. */
 export async function showcaseProject(
   city: City,
   id: string,
@@ -211,6 +212,9 @@ export async function showcaseProject(
       routes: routesOf(xml, city),
     });
     city = applyPatch(city, { set: {}, remove: {}, transit, nextId });
+    // After the bus lines, so that their ids stay (TASK-454).
+    const { transit: rail, nextId: next } = generateRailLines(city);
+    city = applyPatch(city, { set: {}, remove: {}, transit: rail, nextId: next });
   }
   const project: Project = { city, population, scenarios: [scenario], ...(view && { view }) };
   return saveProjectJson(project, { projectId: id, savedAt });

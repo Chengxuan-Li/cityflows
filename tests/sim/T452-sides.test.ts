@@ -3,12 +3,20 @@ import { buildCity } from '../../src/fixtures/build-city';
 import { operatingCrossing } from '../../src/fixtures/operating-crossings';
 import { transitTown } from '../../src/fixtures/transit-plan';
 import type { City, DrivingSide, TripRequest } from '../../src/schema';
+import { VehiclePoses } from '../../src/render/vehicle-pose';
 import { createEngine } from '../../src/sim/engine';
 import { DEFAULT_SIM_PARAMS } from '../../src/sim/params';
 import { CROSSING_CLOSED } from '../../src/sim/types';
 import { OFF_LANE } from '../../src/sim/vehicle';
 import { limit } from '../timeouts';
-import { busRecords, finished, withBusPlan, type BusCall, type BusRun } from './bus-fixtures';
+import {
+  busRecords,
+  finished,
+  withBusPlan,
+  type BusCall,
+  type BusRun,
+  onLanes,
+} from './bus-fixtures';
 import { sampleConflictZones } from './conflict-zone-safety';
 import { scenario, setup } from './fixtures';
 
@@ -17,7 +25,7 @@ const carM = DEFAULT_SIM_PARAMS.vehicleClasses.car.lengthM;
 
 function load(city: City, trips: TripRequest[] = [], startS = 100) {
   const compiled = setup(city);
-  const engine = createEngine();
+  const engine = onLanes(createEngine(), compiled);
   engine.load({
     compiled,
     scenario: { ...scenario(), startS, endS: startS + 7200 },
@@ -194,3 +202,23 @@ test(
   },
   limit(60_000),
 );
+
+test('T452 a bus that slides into a bay and out of it is drawn on its way there', () => {
+  for (const side of ['right', 'left'] as const) {
+    const { city, run } = street(side);
+    const { engine, compiled } = load(withBusPlan(city, [run({})]));
+    const poses = new VehiclePoses();
+    poses.setGeometry(compiled, 3);
+    const offsets: number[] = [];
+    while (finished(engine) < 1 && engine.timeS < 400) {
+      engine.step();
+      const snapshot = engine.snapshot();
+      poses.update(snapshot);
+      if (snapshot.count && snapshot.lateralM[0] !== 0)
+        offsets.push(poses.at(0, 0).y - snapshot.y[0]!);
+    }
+    const far = side === 'right' ? Math.max(...offsets) : Math.min(...offsets);
+    expect(Math.abs(far)).toBeGreaterThan(2.5);
+    expect(offsets.every((y) => Math.sign(y) !== -Math.sign(far))).toBe(true);
+  }
+});

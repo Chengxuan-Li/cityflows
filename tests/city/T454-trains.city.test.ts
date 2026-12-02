@@ -14,10 +14,11 @@ import { limit } from '../timeouts';
 /** The bundled cities with rail, whether their timetable is one the stateful trains can keep, and,
  * of main before TASK-454, the timetable and a digest of the crossings and trains seen each second
  * for ten minutes from 07:00 without road traffic. (State hashes with traffic: `bench/train-mover.ts`
- * against main; a pin would move with every change to the traffic.) */
+ * against main; a pin would move with every change to the traffic.) Freiburg's rail lines (phase 5)
+ * re-pin its table and digest: route 1 runs over the second track of the Hauptbahnhof. */
 const cities = [
   ['boston-logan', true, 'ddf677be/b115a377', '92bd87b823330ca0'],
-  ['freiburg', false, 'bf158e53/427b4cee', 'c5b435b9b7b25d4d'],
+  ['freiburg', false, '7c8aa200/427b4cee', '8387c1d9b82d8e7e'],
   ['heathrow', false, 'f4ec4b66/786bcc6d', 'c41dec9dd0575198'],
   ['london-city-airport', true, '70839f0a/f142339d', '57cffda1970c3efa'],
   ['luebeck', true, '88207a81/f37b9e42', '38103aebce247de2'],

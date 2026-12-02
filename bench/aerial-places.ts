@@ -205,6 +205,47 @@ export const PLACES: Place[] = [
       ['r:1064', 285, 22],
     ],
   },
+  // TASK-449: the three-lane trunks beyond the lane gains above.
+  {
+    id: 'zurich-trunk-n2092',
+    city: 'zurich-airport',
+    centre: [1300, -190],
+    sizeM: 180,
+    stations: [
+      ['r:5846', 5, 18],
+      ['r:5846', 40, 18],
+      ['r:5846', 80, 18],
+      ['r:5846', 120, 18],
+      ['r:5846', 160, 18],
+    ],
+  },
+  {
+    id: 'zurich-trunk-n1063',
+    city: 'zurich-airport',
+    centre: [1140, 1985],
+    sizeM: 200,
+    stations: [
+      ['r:2956', 5, 18],
+      ['r:2956', 40, 18],
+      ['r:2956', 80, 18],
+      ['r:2956', 120, 18],
+      ['r:2956', 170, 18],
+    ],
+  },
+  {
+    id: 'zurich-trunk-n2089',
+    city: 'zurich-airport',
+    centre: [1510, 80],
+    sizeM: 200,
+    stations: [
+      ['r:2091', 160, 18],
+      ['r:2091', 185, 18],
+      ['r:2961', 5, 18],
+      ['r:2961', 40, 18],
+      ['r:2961', 80, 18],
+      ['r:2961', 120, 18],
+    ],
+  },
   {
     id: 'boston-n2041',
     city: 'boston-logan',

@@ -46,11 +46,13 @@ test('the panel lists every bundled real place not held out of it, and each has 
 // in them differs (T451-stops.city.test.ts), and no run serves the lines.
 // TASK-453 phase 3: Heathrow without its line over private airside roads, Boston with lines for two
 // more hubs; but for lines, nextId and the hash of city.json the archives are as they were.
+// TASK-454 phase 5: all ten rebuilt with their rail lines, the same but for `transit`, nextId and the
+// hash of city.json (TASK-449's bent forks move nothing an archive holds).
 test.for([
-  ['london-city-airport', 'df16bc3a1535b3bb61c4c531c8c855bd63bc6a3349280136a945d465f11d9b2e'],
-  ['zurich-airport', '0e6eed5290f998a2a083e22f6f0ce3b5bf23842d95e690559a7c12ef804c382b'],
-  ['boston-logan', '6c474c794c4558e97e4a86827591226b8f29a071128e8d5c829222e66848e8ea'],
-  ['heathrow', 'f0e25b3b9931390a50474c65b6d262179b9233997614294ccc435b00457d1ef6'],
+  ['london-city-airport', '787367c7027cd39cf05119b4ae14e6da2d5d4ed049bb47fd2d76dae7c792d1ea'],
+  ['zurich-airport', '336fd7042fe7e1e1617177e76105ba3a3dd2e872d30b5475df4ef7b729c3736a'],
+  ['boston-logan', '1fee7ca2f1fe739ea2e2d42560f163bf5007ef99489ddab953378e7a9a511887'],
+  ['heathrow', '38ede65e7934f121b1b6ff9e9e526a2b1d37d9b1d5e91631854b5d57b484768d'],
 ] as const)('%s retains the reference archive bytes', ([id, sha256]) => {
   const archive = readFileSync(projectFile(id));
   expect(createHash('sha256').update(archive).digest('hex')).toBe(sha256);

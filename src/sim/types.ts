@@ -240,7 +240,8 @@ export interface BusMetrics {
   cancelled: Record<string, number>; // runs by reason
   skipped: Record<string, number>; // calls by reason
   detours: Record<string, number>; // calls by reason
-  /** Where and when the gridlock rule would have taken a bus: none is respawned. */
+  /** Where and when the gridlock rule would have taken a bus (none is respawned), or one had waited
+   * 900 s for a gap out of its bay. */
   blocked: { vehicle: number; block: string; timeS: number; segment: string }[];
 }
 

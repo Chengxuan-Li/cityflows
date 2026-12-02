@@ -256,3 +256,28 @@ test('a city without a plan has the tool and no line', async ({ page }) => {
   await page.keyboard.press('1');
   expect((await city(page)).transit).toBeUndefined();
 });
+
+test('a stop clicked and deleted by key before the pointer moves: the run has the edit', async ({
+  page,
+}) => {
+  const errors = pageErrors(page);
+  await openTown(page);
+  await button(page, 'Transit').click();
+  await page
+    .getByLabel('Transit options')
+    .getByRole('button', { name: 'Stop', exact: true })
+    .click();
+  const count = async () => Object.keys((await city(page)).transit!.stops).length;
+  const before = await count();
+  await clickWorld(page, kerb('Middle Street'));
+  const stop = page.getByRole('region', { name: 'Bus stop inspector' });
+  await expect(stop.getByRole('heading', { name: /^Middle Street/ })).toBeVisible();
+  await page.keyboard.press('Delete');
+  await expect.poll(count).toBe(before - 1);
+  // The tool redraws without the stop it still had under the pointer, so the edit reaches the run.
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  await expect(button(page, 'Play')).toBeEnabled();
+  await button(page, 'Play').click();
+  await expect(button(page, 'Pause')).toBeVisible();
+  expect(errors).toEqual([]);
+});

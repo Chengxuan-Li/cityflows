@@ -269,10 +269,12 @@ describe('T423 real cities', () => {
     }
   });
 
+  // TASK-454 phase 5: Freiburg's rail lines, with route 1 over the second track of the Hauptbahnhof
+  // (derived, bf158e53).
   test('the old timetable is as it was', () => {
     expect(cities.sindelfingen!.table.hash).toBe('b28ccd7f/7c92a9e3');
     expect(cities['zurich-airport']!.table.hash).toBe('eea34277/a37aa5d3');
-    expect(cities.freiburg!.table.hash).toBe('bf158e53/427b4cee');
+    expect(cities.freiburg!.table.hash).toBe('7c8aa200/427b4cee');
   });
 
   test.each(['sindelfingen', 'zurich-airport'])(
