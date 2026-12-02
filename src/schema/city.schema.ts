@@ -236,6 +236,7 @@ const geo = z.object({
           pattern: z.literal('organic'),
           seed: z.int(),
           blocks: z.int().positive(),
+          density: z.union([z.literal(80), z.literal(150), z.literal(250)]).optional(),
         }),
       })
       .optional(),

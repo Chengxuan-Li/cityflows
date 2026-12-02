@@ -1,4 +1,5 @@
 import { createRandom, type Random } from '../geo/random';
+import { planCity, type CityOptions } from './land-use';
 import { NAME_PARTS, NAME_WORDS } from './names';
 import { addBusStops, type StopPair } from './transit';
 import { writeOsm } from './xml';
@@ -12,16 +13,19 @@ import { writeOsm } from './xml';
  *
  * The organic grid: a lattice of 150 m blocks bent by a smooth displacement field (a sum of
  * polynomial bumps) and jittered per junction. Every fourth lattice line is an arterial (2+2
- * lanes, leaving the bounds at both ends so the importer makes gateways), the line halfway between
- * two arterials a collector, the rest local streets. Some local links are left out, making T
- * junctions and longer blocks; one pair of local streets in each direction is one-way in opposite
- * directions; one collector crossing is a roundabout. Crossings of collectors and arterials are
- * signalised with turn lanes; a minor street gives way or stops before a major one. Bus stop
- * pairs stand along the arterials (`transit.ts`, TASK-463).
+ * lanes), the line halfway between two arterials a collector, the rest local streets; arterials
+ * and collectors leave the bounds at both ends, so the importer makes their gateways, and the
+ * outermost lattice lines are a closed rim street where the local streets end. Some local links
+ * are left out, making T junctions and longer blocks; one pair of local streets in each direction
+ * is one-way in opposite directions; one collector crossing is a roundabout. Crossings of
+ * collectors and arterials are signalised with turn lanes; a minor street gives way or stops
+ * before a major one. Bus stop pairs stand along the arterials (`transit.ts`, TASK-463).
+ * `generateStreets` also writes the plan's land use (TASK-462, `land-use.ts`,
+ * which reads this plan; the two modules import each other's functions only).
  */
 
 /** Raised whenever the same options would give different XML. */
-export const GENERATOR_VERSION = 2;
+export const GENERATOR_VERSION = 3;
 
 export interface StreetOptions {
   pattern: 'organic';
@@ -43,7 +47,7 @@ const SIGN_SETBACK_M = 12;
 const RING_RADIUS_M = 20;
 /** Pieces of the ring between two entries. */
 const RING_STEPS = 8;
-/** An arterial runs this far past the plan's last junction, across the bounds. */
+/** An arterial or collector runs this far past the plan's last junction, across the bounds. */
 const STUB_M = 250;
 /** The bounds lie this far outside the outermost junctions. */
 const MARGIN_M = 60;
@@ -57,6 +61,11 @@ const ATTEMPTS = 8;
 
 export type LineClass = 'arterial' | 'collector' | 'local';
 export type WayClass = LineClass | 'ring';
+/** TASK-462: `area`, a closed way of an outline, lot, park or school; `aisle`, a lot's service
+ * road or aisle. */
+export type LandClass = 'area' | 'aisle';
+export const isStreet = (way: PlanWay): way is PlanWay & { class: WayClass } =>
+  way.class !== 'area' && way.class !== 'aisle';
 export type Tags = [string, string][];
 
 /** Metres, x east and y north, around the plan's centre. */
@@ -69,8 +78,8 @@ export interface PlanNode {
 
 export interface PlanWay {
   id: number;
-  class: WayClass;
-  /** True for an arterial's run past the plan, which the bounds cut. */
+  class: WayClass | LandClass;
+  /** True for an arterial's or collector's run past the plan, which the bounds cut. */
   stub: boolean;
   nodes: number[];
   tags: Tags;
@@ -99,8 +108,9 @@ const highway: Record<LineClass, string> = {
 };
 const maxspeed: Record<LineClass, string> = { arterial: '50', collector: '50', local: '30' };
 
-export function generateStreets(options: StreetOptions): string {
-  return writeOsm(planStreets(options));
+/** The generated city's OSM XML: the street plan and (TASK-462) its land use. */
+export function generateStreets(options: CityOptions): string {
+  return writeOsm(planCity(options));
 }
 
 export function planStreets(options: StreetOptions): StreetPlan {
@@ -131,7 +141,7 @@ const lerp = (a: Point, b: Point, t: number): Point => ({
 });
 
 /** A monotone stand-in for the angle of a direction, from 0 to 4 counter-clockwise from east. */
-function pseudoAngle({ x, y }: Point): number {
+export function pseudoAngle({ x, y }: Point): number {
   if (y >= 0) return x >= 0 ? y / (x + y) : 1 - x / (y - x);
   return x < 0 ? 2 - y / (-x - y) : 3 + x / (x - y);
 }
@@ -272,17 +282,20 @@ function organicGrid(options: StreetOptions, random: Random): StreetPlan | null 
   }
   const kept = edges.filter((edge) => !edge.dropped);
 
-  // Arms of each lattice line at each node, stubs included.
-  const arterialStub = (index: number, key: string) => {
+  // Arms of each lattice line at each node, stubs included. TASK-462 (owner, 2026-12-01):
+  // arterials and collectors cross the bounds; local streets end at the rim street, the plan's
+  // outermost lattice lines.
+  const crossesEdge = (line: LineClass) => line !== 'local';
+  const edgeStub = (index: number, key: string) => {
     const i = index % n,
       j = Math.floor(index / n);
     return key[0] === 'r'
-      ? lineClass(j) === 'arterial' && (i === 0 || i === n - 1)
-      : lineClass(i) === 'arterial' && (j === 0 || j === n - 1);
+      ? crossesEdge(lineClass(j)) && (i === 0 || i === n - 1)
+      : crossesEdge(lineClass(i)) && (j === 0 || j === n - 1);
   };
   const lineArms = (index: number, key: string) =>
     kept.filter((e) => e.key === key && (e.a === index || e.b === index)).length +
-    (arterialStub(index, key) ? 1 : 0);
+    (edgeStub(index, key) ? 1 : 0);
   const control = (index: number): { control: Control; minor: string | null } => {
     if (index === roundabout) return { control: 'roundabout', minor: null };
     const i = index % n,
@@ -402,7 +415,7 @@ function organicGrid(options: StreetOptions, random: Random): StreetPlan | null 
   }
   for (let index = 0; index < n * n; index++)
     for (const key of [`r${Math.floor(index / n)}`, `c${index % n}`]) {
-      if (!arterialStub(index, key)) continue;
+      if (!edgeStub(index, key)) continue;
       const neighbour = kept.find((e) => e.key === key && (e.a === index || e.b === index))!;
       const next = drafts[kept.indexOf(neighbour)]!;
       const id = latticeIds.get(index)!;
@@ -411,13 +424,13 @@ function organicGrid(options: StreetOptions, random: Random): StreetPlan | null 
       const u = unit(sub(from, inner));
       const end = addNode({ x: from.x + u.x * STUB_M, y: from.y + u.y * STUB_M });
       drafts.push({
-        class: 'arterial',
-        line: 'arterial',
+        class: next.line,
+        line: next.line,
         key,
         stub: true,
         nodes: [id, end],
         oneway: false,
-        lanes: [2, 2],
+        lanes: next.line === 'arterial' ? [2, 2] : [1, 1],
         signs: ['none', 'none'],
       });
     }
@@ -583,7 +596,7 @@ export function planLimits(plan: StreetPlan): { minEdgeM: number; maxArmCos: num
   const byId = new Map(plan.nodes.map((node) => [node.id, node]));
   const arms = junctionArms(
     plan.nodes,
-    plan.ways.map((way) => ({
+    plan.ways.filter(isStreet).map((way) => ({
       nodes: way.nodes,
       oneway: way.tags.some(([k, v]) => k === 'oneway' && v === 'yes'),
     })),
@@ -595,7 +608,7 @@ export function planLimits(plan: StreetPlan): { minEdgeM: number; maxArmCos: num
         maxArmCos = Math.max(maxArmCos, list[p]!.u.x * list[q]!.u.x + list[p]!.u.y * list[q]!.u.y);
   let minEdgeM = Infinity;
   for (const way of plan.ways) {
-    if (way.class === 'ring') continue;
+    if (way.class === 'ring' || !isStreet(way)) continue;
     let length = 0;
     for (let k = 1; k < way.nodes.length; k++) {
       const d = sub(byId.get(way.nodes[k]!)!, byId.get(way.nodes[k - 1]!)!);
