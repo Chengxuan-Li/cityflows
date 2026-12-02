@@ -104,6 +104,27 @@ on the crossing), `tests/city/T471-overlaps.city.test.ts` (Boston n:541's lines,
 morning's counts are the table above). Not built: "a car whose exit fills after its grant stands at
 its line" and "a green lets a platoon over a moved line" (no recheck, no signal lane moves).
 
+Phase 4 readings (main `c0d13be6` against the branch):
+- **Airside references** (`bench/airside-delay.ts --checks --vehicles`, the stored reference
+  settings: Heathrow peaks 1 to 3 `--from 6 --to 8`, Zurich day 1 `--daily 730`, Boston and London
+  City day 1; `phase4-airside.csv`): every branch run equals main's output to the byte, wall time
+  aside, and main's equals the `96a35003` references (Heathrow p1 160 / 2 go-arounds, Zurich
+  726 / 11, Boston 993 / 25, London City 150 / 0; no aircraft overlaps, no real runway conflicts, no
+  vehicle overlaps). The tool runs no road cars and ground vehicles read no `stopM`, so the moved
+  service lanes change nothing there, ground-vehicle counts included.
+- **Shifted draws** (the first 300 trips leave 1 to 4 s later, TASK-460's noise;
+  `phase4-shifts.csv`), pairs of 3b, 7b and 7c, unshifted / shifts 1 to 4:
+  Boston main 929 / 938 / 795 / 662 / 770 (mean 819), branch 541 / 799 / 826 / 691 / 753 (722);
+  London City main 56 / 53 / 53 / 55 / 54 (54.2), branch 64 / 62 / 54 / 62 / 54 (59.2);
+  Philadelphia main 7 / 13 / 17 / 16 / 14 (13.4), branch 20 / 13 / 21 / 15 / 15 (16.8);
+  Zurich the same on both in every draw (119 / 108 / 116 / 103 / 122).
+  Seed 1's Boston fall (929 to 541) is the low end: over five draws the mean falls 12%. In every
+  draw no Boston pair has a car waiting at its line (main 158 to 340), and pairs of a car standing
+  past its line rise (main 182 to 308, branch 296 to 610): with the line moved back, more cars pass
+  it on a predicted exit and stand past it, in the other lane (phase 1's mechanism 2, the recheck
+  not taken). Standing pairs mean 39 to 30. London City's rise is above main's range in three of
+  five draws (both cars moving, n:94); Philadelphia's is within main's range.
+
 Pictures (before | after): `docs/findings/2026-12-02-stop-lines/phase2-boston-logan-n541.png`,
 `phase2-london-city-airport-n94.png`, `phase2-heathrow-n3947.png`.
 
