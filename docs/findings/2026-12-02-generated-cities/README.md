@@ -102,3 +102,63 @@ On `31dcf0ff`, a lighter machine, rows with reach: organic 4.3 to 4.9 s (7 block
 
 `tests/city/T465-import.city.test.ts` (rules 1 and 5 on seed 1 at 7 blocks, each pattern; the plan's signals, gateways, places and stops come
 back) and `tests/city/T465-same.city.test.ts` (the pins; seed, size and density each change the XML hash).
+
+# Traffic gate of generated cities (TASK-465 phase 3, rule 4)
+
+2026-12-02, branch `task/465-traffic` on `8c804112`. The morning at 0.15, 07:00 to 10:00, city seeds 1 to 5, demand seed equal,
+through `probeMorning` and the worst visit over every road (`visitWatch`), one process at a time (`--jobs 1`). Nothing in `src/`
+changed; no fix was needed.
+
+```
+npm run gc-gates -- <dir> --source organic@15,radial@15,organic+river@15 --seeds 1-5 --geometry off --jobs 1
+npm run gc-gates -- <dir> --source organic@19 --seeds 1-5 --geometry off --jobs 1
+npm run gc-gates -- <dir> --source organic+gb@15 --seeds 1-5 --geometry off --jobs 1
+npm run gc-gates -- <dir> --source organic@15,radial@15 --seeds 1 --geometry off --scale 1 --jobs 1
+```
+
+## The bus plan changes nothing while buses are off
+
+`makeGeneratedCity` reads the plan's stops and lays its lines into `city.transit`; `probeMorning` loads the engine with
+`busService: false` (the app's default), and the engine builds a bus network only with `busService` (`src/sim/engine.ts`, `load`).
+Without it the mode choice has no transit on offer (a generated city has no rail), no bus runs and no stop holds a lane. Read on
+organic seed 1 at 15 blocks: with the plan and without it (`organic+noplan@15`: no stops read, no lines) the `City` hashes differ
+(`994007ab…` / `dfc77c64…`) and the morning is the same to the state hash (3759917651; 6,664 completed, worst visit 221 s on
+`r:1445`). So every row ran once, with the plan, as the app makes the city.
+
+## Rule 4 table
+
+| Row | Seeds | Roads | Gridlocked | No route | Worst visit (road, seed, time) | Failed, mean of runs | Completed | Mean delay (reported) | Morning / row run time |
+|---|---|---|---|---|---|---|---|---|---|
+| organic, 15 blocks | 1 to 5 | 997 to 1,015 | 0 | 0 | 243 s (`r:1356`, seed 4, 08:07) | 0.00% (0 of 5,179 to 5,421) | 6,437 to 6,697 | 92 to 105 s | 69 to 119 s / 87 to 142 s |
+| radial, 15 blocks | 1 to 5 | 916 to 934 | 0 | 0 | 179 s (`r:248`, seed 2, 08:17) | 0.00% (0 of 3,058 to 3,288) | 3,403 to 3,625 | 58 to 63 s | 36 to 43 s / 54 to 61 s |
+| organic + river, 15 blocks | 1 to 5 | 987 to 1,006 | 0 | 0 | 222 s (`r:1274`, seed 5, 08:10) | 0.00% (0 of 5,048 to 5,427) | 6,282 to 6,705 | 101 to 111 s | 83 to 88 s / 103 to 108 s |
+| organic, 19 blocks (largest offered) | 1 to 5 | 1,566 to 1,597 | 0 | 0 | 471 s (`r:612`, seed 5, 08:31) | 0.00% (0 of 9,614 to 10,062) | 11,207 to 11,606 | 164 to 183 s | 183 to 220 s / 213 to 258 s |
+| organic, gb (left-hand), 15 blocks | 1 to 5 | 997 to 1,015 | 0 | 0 | 177 s (`r:564`, seed 1, 08:14) | 0.00% (0 of 5,191 to 5,418) | 6,415 to 6,687 | 92 to 105 s | 79 to 88 s / 96 to 109 s |
+
+Every row passes rule 4: no gridlocked and no no-route trip on any run, every worst visit under 900 s (the largest 471 s), no
+failed trip at all, no stalled head. The gb plan imports left-hand (`drivingSide` left, country `gb`); its streets and population
+are organic's, so persons match organic's seed for seed. Rule 6 is phase 4's: with the rows run one at a time the 15-block
+imports read 0.78 to 1.31 of Freiburg's cold import, which `gc-table` prints as a rule 6 failure; it is not this phase's gate.
+
+## Full demand (scale 1), reported, no bar
+
+| Row | Persons | Completed by 10:00 | Failed | Gridlocked | No route | Worst visit (road, time) | Mean delay | Run time |
+|---|---|---|---|---|---|---|---|---|
+| organic, 15 blocks, seed 1 | 81,561 | 19,027 | 1 (0.01%) | 1 | 0 | 5,064 s (`r:1214`, 09:44) | 2,158 s | 2,524 s morning, 2,542 s row |
+| radial, 15 blocks, seed 1 | 53,712 | 15,259 | 0 | 0 | 0 | 1,851 s (`r:513`, 09:42) | 1,745 s | 699 s morning, 714 s row |
+
+At full demand both plans are far over capacity: about seven times the 0.15 population on the same roads,
+a mean delay of 29 to 36 minutes, and the worst visits late in the morning. That is a demand reading, not a rule 4 result (no bar). The river variant was stopped unrun: one
+full-demand morning at 15 blocks takes 12 to 42 minutes on this machine with the other agents' runs, and the two rows above
+already show the saturation.
+
+## In the app
+
+`organic-15-seed1-0830.jpg`: the app's "Generate a city" at 15 blocks, seed 1 (Ravoltburg), run to 08:30 with the app's defaults
+(263 driving, 5,272 trips completed). At this zoom no queue is visible at any junction.
+
+## Harness
+
+`bench/gc-gates.ts`: `<pattern>+gb` (country `gb`, left-hand) and `+noplan` (the city without the bus plan) beside `+river`;
+`--scale` (default 0.15; full demand with `--scale 1`, reported, rule 4 not judged); the worst visit also records when it was last
+seen growing. `bench/gc-table.ts` judges rule 4 at 0.15 only and prints the scale and the worst visit's time.

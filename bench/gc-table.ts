@@ -4,6 +4,7 @@ import process from 'node:process';
 import {
   BARS,
   DEFAULT_BLOCKS,
+  SCALE,
   acceptedOverBar,
   geometryReading,
   pooledGeometry,
@@ -65,7 +66,8 @@ export function judgeRow(row: GcRow, bars: Bars, freiburgImportS: number | null)
       ])
     : null;
   const rule3 = row.geometry && !pooledSize(row.options) ? judgeGeometry(row.geometry, bars) : null;
-  const m = row.morning;
+  // Rule 4 holds at 0.15; full demand is reported, no bar.
+  const m = (row.morning?.scale ?? SCALE) === SCALE ? row.morning : null;
   const rule4 = m
     ? verdict([
         m.gridlocked > 0 && `${m.gridlocked} gridlocked`,
@@ -98,7 +100,9 @@ export function judgeRow(row: GcRow, bars: Bars, freiburgImportS: number | null)
 }
 
 const meanShare = (rows: GcRow[]) => {
-  const runs = rows.flatMap((r) => (r.morning ? [r.morning.failedShare] : []));
+  const runs = rows.flatMap((r) =>
+    r.morning && (r.morning.scale ?? SCALE) === SCALE ? [r.morning.failedShare] : [],
+  );
   return runs.length ? runs.reduce((a, b) => a + b, 0) / runs.length : null;
 };
 
@@ -137,6 +141,8 @@ const table = (header: string[], rows: (string | number)[][]) =>
   [line(header), line(header.map(() => '---')), ...rows.map(line)].join('\n') + '\n';
 const fixed = (n: number | null | undefined, digits = 2) =>
   n === null || n === undefined ? '-' : n.toFixed(digits);
+const clock = (s: number) =>
+  `${String(Math.floor(s / 3600)).padStart(2, '0')}:${String(Math.floor(s / 60) % 60).padStart(2, '0')}`;
 
 export function gcTable(rows: GcRow[], bars: Bars, freiburgImportS: number | null): string {
   const { rows: verdicts, sources } = judge(rows, bars, freiburgImportS);
@@ -221,11 +227,12 @@ export function gcTable(rows: GcRow[], bars: Bars, freiburgImportS: number | nul
         ...[fixed(r.geometry?.auditS, 1), fixed(r.morning?.morningS, 1), fixed(r.time.rowS, 1)],
       ]),
     ),
-    '## Morning at 0.15, 07:00 to 10:00 (demand seed = city seed)',
+    '## Morning, 07:00 to 10:00 (demand seed = city seed; rule 4 at 0.15, full demand reported)',
     '',
     table(
       [
-        ...['Source', 'Seed', 'Persons', 'Completed', 'Failed', 'Gridlocked', 'No route'],
+        ...['Source', 'Seed', 'Scale', 'Persons', 'Completed', 'Failed', 'Gridlocked'],
+        'No route',
         ...['No parking', 'Local arrivals', 'Failed share', 'Stalled heads', 'Mean delay s'],
         ...['Worst visit s (road)', 'State hash'],
       ],
@@ -234,12 +241,10 @@ export function gcTable(rows: GcRow[], bars: Bars, freiburgImportS: number | nul
         if (!m) return [];
         return [
           [
-            ...[...id(r), m.persons, m.completed, m.failed, m.gridlocked, m.noRoute, m.noParking],
-            ...[m.localArrivals, `${(100 * m.failedShare).toFixed(2)}%`, m.stalledHeads],
-            ...[
-              m.meanDelayS.toFixed(1),
-              `${m.worstVisitS.toFixed(0)} (${m.worstVisitRoad || '-'})`,
-            ],
+            ...[...id(r), m.scale ?? SCALE, m.persons, m.completed, m.failed, m.gridlocked],
+            ...[m.noRoute, m.noParking, m.localArrivals, `${(100 * m.failedShare).toFixed(2)}%`],
+            ...[m.stalledHeads, m.meanDelayS.toFixed(1)],
+            `${m.worstVisitS.toFixed(0)} (${m.worstVisitRoad || '-'}${m.worstVisitAtS ? ` at ${clock(m.worstVisitAtS)}` : ''})`,
             m.stateHash,
           ],
         ];

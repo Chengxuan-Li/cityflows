@@ -34,7 +34,8 @@ import { writeTable } from './gc-table';
 // time. `bench/gc-table.ts` judges rules 1 to 6 and writes the table. Usage:
 //   npm run gc-gates -- <out dir> [--patterns organic] [--blocks 7,15] [--density 150]
 //     [--source town,grid5x5,<pattern>[+river]@<blocks>[@<density>]] [--seeds 1-5] [--morning on|off]
-//     [--geometry on|off] [--repeat] [--jobs 3]
+//     [--geometry on|off] [--scale 0.15] [--repeat] [--jobs 3]
+//   (`<pattern>+gb` left-hand, `+noplan` without the bus plan; `--scale 1` full demand, no bar)
 //   npm run gc-gates -- --bars [--jobs 3]   the German bars into bench/gc-bars.json
 // A pattern is any name `generateStreets` takes: `PATTERNS` lists those on main, and a new one
 // (TASK-461's radial) runs with `--patterns organic,radial` before it is added there.
@@ -66,26 +67,32 @@ export const PATTERNS = ['organic', 'radial'];
 
 /** A pattern of `src/citygen`, made as `makeGeneratedCity` makes it (streets and, TASK-462, land
  * use at the given density, 150 where absent; TASK-463 bus stops and lines), with the XML kept for
- * its hash. `<pattern>+river` adds TASK-461's river. */
+ * its hash. `<pattern>+river` adds TASK-461's river, `+gb` lays the plan in Britain (left-hand
+ * traffic), `+noplan` leaves the bus plan out (no stops read, no lines laid). */
 export function citygen(spec: string): Generator {
-  const [pattern, extra] = spec.split('+');
-  if (extra !== undefined && extra !== 'river') throw new Error(`Unknown option +${extra}`);
+  const [pattern, ...extras] = spec.split('+');
+  for (const extra of extras)
+    if (!['river', 'gb', 'noplan'].includes(extra)) throw new Error(`Unknown option +${extra}`);
+  const plan = !extras.includes('noplan');
   const cityOptions = (options: GcOptions, seed: number) =>
     ({
       pattern,
       seed,
       blocks: options.blocks,
-      ...(extra === 'river' && { river: true }),
+      ...(extras.includes('river') && { river: true }),
+      ...(extras.includes('gb') && { country: 'gb' }),
       density: options.density ?? DEFAULT_DENSITY,
     }) as CityOptions;
   return {
     generate: (options, seed) => generateStreets(cityOptions(options, seed)),
-    importOptions: generatedCityImportOptions,
-    label: (city, options, seed) =>
-      withBusLines(
-        labelGenerated(city, { version: GENERATOR_VERSION, options: cityOptions(options, seed) }),
-        seed,
-      ).city,
+    importOptions: plan ? generatedCityImportOptions : generatedImportOptions,
+    label: (city, options, seed) => {
+      const labelled = labelGenerated(city, {
+        version: GENERATOR_VERSION,
+        options: cityOptions(options, seed),
+      });
+      return plan ? withBusLines(labelled, seed).city : labelled;
+    },
   };
 }
 
@@ -405,7 +412,7 @@ export function measureGeometry(city: City, net: CompiledCity): GeometryRow {
 /** The most wait any single visit to one road added, sampled every simulated second, and where
  * (TASK-154's drain criterion, generalised to every road as `bundled-cities.city.test.ts` takes it). */
 export function visitWatch(compiled: CompiledCity) {
-  const worst = { addedS: 0, road: '' };
+  const worst = { addedS: 0, road: '', atS: 0 };
   const visits = new Map<number, { road: number; waitS: number }>();
   let tick = 0;
   return {
@@ -427,7 +434,11 @@ export function visitWatch(compiled: CompiledCity) {
         const waitS = engine.inspect(vehicle)!.waitingS;
         if (visit?.road !== road) visits.set(vehicle, { road, waitS });
         else if (waitS - visit.waitS > worst.addedS)
-          Object.assign(worst, { addedS: waitS - visit.waitS, road: compiled.roads[road]!.id });
+          Object.assign(worst, {
+            addedS: waitS - visit.waitS,
+            road: compiled.roads[road]!.id,
+            atS: engine.timeS,
+          });
       }
     },
   };
@@ -452,6 +463,9 @@ export function measureMorning(city: City, net: CompiledCity, seed: number, scal
     meanDelayS: m.meanDelayS,
     worstVisitS: watch.worst.addedS,
     worstVisitRoad: watch.worst.road,
+    /** Simulated time the worst visit was last seen growing. */
+    worstVisitAtS: watch.worst.atS,
+    scale,
     stateHash: m.stateHash,
     morningS: seconds(started),
   };
@@ -556,6 +570,8 @@ export interface RowParts {
   geometry?: boolean;
   morning?: boolean;
   reach?: boolean;
+  /** Persons a resident in the morning: rule 4's 0.15, or full demand (1, reported, no bar). */
+  scale?: number;
 }
 
 export function makeHashes(source: GcSource, seed: number) {
@@ -569,7 +585,7 @@ export function makeHashes(source: GcSource, seed: number) {
 export function gcRow(
   source: GcSource,
   seed: number,
-  { geometry = true, morning = true, reach = true }: RowParts = {},
+  { geometry = true, morning = true, reach = true, scale = SCALE }: RowParts = {},
 ): GcRow {
   const started = performance.now();
   const made = source.make(seed);
@@ -594,7 +610,7 @@ export function gcRow(
       nodes: city ? Object.keys(city.nodes).length : 0,
     },
     geometry: city && net && geometry ? measureGeometry(city, net) : null,
-    morning: city && net && morning ? measureMorning(city, net, seed) : null,
+    morning: city && net && morning ? measureMorning(city, net, seed, scale) : null,
     reach: city && net && reach ? measureReach(city, net, made.xml) : null,
     time: { generateS: made.generateS, importS: made.importS, compileS, rowS: seconds(started) },
   };
@@ -676,6 +692,7 @@ async function main() {
       seeds: { type: 'string', default: '1-5' },
       morning: { type: 'string', default: 'on' },
       geometry: { type: 'string', default: 'on' },
+      scale: { type: 'string', default: String(SCALE) },
       repeat: { type: 'boolean', default: false },
       bars: { type: 'boolean', default: false },
       jobs: { type: 'string', default: '3' },
@@ -695,6 +712,7 @@ async function main() {
       const row = gcRow(sourceOf(arg), seed, {
         geometry: values.geometry === 'on',
         morning: values.morning === 'on',
+        scale: Number(values.scale),
       });
       writeFileSync(rowFile(out!, arg, seed), JSON.stringify(row, null, 1) + '\n');
     } else if (task === 'repeat') {
@@ -746,7 +764,14 @@ async function main() {
     : (values.source ?? 'town,grid5x5').split(',');
   for (const spec of sources) sourceOf(spec);
   const rows = sources.flatMap((source) => seeds.map((seed) => ({ source, seed })));
-  const flags = ['--geometry', values.geometry, '--morning', values.morning];
+  const flags = [
+    '--geometry',
+    values.geometry,
+    '--morning',
+    values.morning,
+    '--scale',
+    values.scale,
+  ];
   const started = performance.now();
   // Freiburg's cold import first, alone, so rule 6 compares imports under the same load.
   if (sources.some((s) => !fixtureSources[s])) await child([out, '--worker', 'freiburg']);
