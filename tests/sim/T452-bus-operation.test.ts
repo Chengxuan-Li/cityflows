@@ -10,7 +10,7 @@ import { createEngine } from '../../src/sim/engine';
 import { DEFAULT_SIM_PARAMS } from '../../src/sim/params';
 import { OFF_LANE } from '../../src/sim/vehicle';
 import { limit } from '../timeouts';
-import { finished, withBusPlan, type BusCall, type BusRun } from './bus-fixtures';
+import { finished, withBusPlan, type BusCall, type BusRun, onLanes } from './bus-fixtures';
 import { scenario, setup } from './fixtures';
 
 const steady = { idm: { ...DEFAULT_SIM_PARAMS.idm, desiredSpeedSd: 0 } };
@@ -21,9 +21,10 @@ function load(
   input: { startS?: number; trips?: TripRequest[]; service?: boolean } = {},
 ) {
   const { startS = 100, trips = [], service = true } = input;
-  const engine = createEngine();
+  const compiled = setup(city);
+  const engine = onLanes(createEngine(), compiled);
   engine.load({
-    compiled: setup(city),
+    compiled,
     scenario: { ...scenario(), startS, endS: startS + 7200 },
     trips,
     params: steady,
@@ -505,4 +506,44 @@ test('T452 a block starts at a stop on a lane shorter than its bus', () => {
   until(engine, 400);
   expect(engine.metrics().buses!.skipped).toEqual({});
   expect(engine.busRuns()).toMatchObject([{ state: 'done' }]);
+});
+
+test('T481 a way past its stop before it loops round to it stands there on the last pass', () => {
+  // The bus starts in the left lane too near the junction to change over, so the stop in the right
+  // lane 20 m on is out of reach; its way passes it, turns right round the block and comes back.
+  // On the first pass it changes right for that turn before the stop (Philadelphia, TASK-458).
+  const { city, node, road } = buildCity('Loop', 1);
+  const [a, b, c, d] = [node(0, 0), node(120, 0), node(120, 200), node(0, 200)];
+  const entry = road(node(-80, 0), a, { lanes: 2 });
+  const main = road(a, b, { lanes: 2 });
+  const round = [road(b, c), road(c, d), road(d, a)];
+  const exit = road(b, node(420, 0));
+  const engine = load(
+    withBusPlan(city, [
+      {
+        id: 'loop',
+        departS: 200,
+        start: { laneId: `${entry.id}#0`, positionM: 55 },
+        stops: [{ laneId: `${main.id}#1`, positionM: 20, dwellS: 10, bay: 'lane' }],
+        exit: { laneId: `${exit.id}#0`, positionM: 150 },
+      },
+    ]),
+  );
+  const compiled = setup(city);
+  const roads: string[] = [];
+  let firstPassRight = false;
+  until(engine, 400, () => {
+    const lane = compiled.lanes[engine.snapshot().lane[0] ?? -1];
+    if (lane?.id === `${main.id}#1` && roads.length === 2) firstPassRight = true;
+    const road = lane && compiled.roads[lane.road]!.id;
+    if (road && roads.at(-1) !== road) roads.push(road);
+  });
+  expect(firstPassRight).toBe(true);
+  expect(roads).toEqual([entry, main, ...round, main, exit].map(({ id }) => id));
+  const [run] = engine.busRuns();
+  expect(run).toMatchObject({ state: 'done' });
+  // At the stop after the way round, not on the first pass.
+  expect(run!.calls[1]!.arrivedS! - run!.calls[0]!.departedS!).toBeGreaterThan(50);
+  // Off the plan's way, which goes straight on to the stop, as the lanes do not lead along it.
+  expect(engine.metrics().buses!.detours).toEqual({ lanes: 1 });
 });

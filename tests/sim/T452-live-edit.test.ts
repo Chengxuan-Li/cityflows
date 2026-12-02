@@ -9,7 +9,7 @@ import type { City, OperationsPlan } from '../../src/schema';
 import { createEngine } from '../../src/sim/engine';
 import { OFF_LANE } from '../../src/sim/vehicle';
 import { limit } from '../timeouts';
-import { finished, withBusPlan, type BusRun } from './bus-fixtures';
+import { finished, withBusPlan, type BusRun, onLanes } from './bus-fixtures';
 import { scenario, setup } from './fixtures';
 
 // TASK-452: live edits of a city whose buses run (as T19 for cars).
@@ -31,7 +31,7 @@ function town(share = 0.1) {
   const start = (compiled: CompiledCity) => {
     const population = generatePopulation(city, settings.demand);
     const trips = scheduleTrips(city, population, settings, compiled);
-    const engine = createEngine();
+    const engine = onLanes(createEngine(), compiled);
     engine.load({ compiled, trips, population, scenario: settings, busService: true });
     return { engine, total: Object.values(engine.metrics().trips).reduce((a, b) => a + b) };
   };
@@ -84,7 +84,7 @@ function street() {
 }
 function drive(city: City, untilS: number) {
   const compiled = setup(city);
-  const engine = createEngine();
+  const engine = onLanes(createEngine(), compiled);
   engine.load({ compiled, trips: [], scenario: scenario(), busService: true });
   while (engine.timeS < untilS) engine.step();
   return engine;
