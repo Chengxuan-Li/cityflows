@@ -7,15 +7,17 @@ import { limit } from '../timeouts';
 // seed 1, density 150), moved only on purpose: the XML exactly, the `City` as TASK-461 matches it
 // across V8 versions (`roundedCityJson`, 0.1 mm). `npm run gc-gates -- --repeat` checks the exact
 // `City` hash in a second process for every row. A pattern added to `PATTERNS` needs its pin here.
+// TASK-463 phase 2 moved the `City` pins: bus stops read and `generate`'s lines (organic 3, radial
+// none, its lines too short).
 
 const PINS: Record<string, { xml: string; city: string }> = {
   organic: {
     xml: 'e940215cf81c42e0a95aa6d12681e5ba00d7c240745a8e160799c58e4c6480e7',
-    city: '3dd34f1aa0759d2b0028cbd015aaccdd6700cf08663c073d5665ca43ac6c39c9',
+    city: '7abb34cfea5e9a6e55717d0fc45db3f252130fb377867307a544b5817e7d0760',
   },
   radial: {
     xml: '8bc5c29dd637f691ddabd0c52d853a5615020cbd4d72a62b46f7eb6d7cc22466',
-    city: 'f8f6a87db712190ecfa34199f6bc431bb08d7711d854506171660e2b02d2085e',
+    city: '1b4ef7d99f2f68c4841868158bada0bc74d283e3915131db7e939c00f35dd181',
   },
 };
 
