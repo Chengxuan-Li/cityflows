@@ -30,11 +30,16 @@ export function withBusLines(
 }
 
 /** Generate the street plan, import it with its bus stops, label it generated, add bus lines. An
- * info diagnostic `no_bus_lines` says why a city has none. */
-export function makeGeneratedCity(options: GeneratedCityOptions): ImportResult {
-  const result = importOsm(generateStreets(options), generatedCityImportOptions());
+ * info diagnostic `no_bus_lines` says why a city has none. TASK-464: without the bus plan, the
+ * stops are not read and no line is laid: `importGenerated`'s city. */
+export function makeGeneratedCity(options: GeneratedCityOptions, busPlan = true): ImportResult {
+  const result = importOsm(
+    generateStreets(options),
+    busPlan ? generatedCityImportOptions() : generatedImportOptions(),
+  );
   if (!result.ok) return result;
   const labelled = labelGenerated(result.city, { version: GENERATOR_VERSION, options });
+  if (!busPlan) return { ...result, city: labelled };
   const { city, lines } = withBusLines(labelled, options.seed);
   const diagnostics = [...result.diagnostics];
   if (lines.reason)

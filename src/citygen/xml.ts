@@ -30,7 +30,11 @@ const tagLines = (tags: Tags, indent: string) =>
   tags.map(([k, v]) => `${indent}<tag k="${k}" v="${v}"/>`);
 
 /** OSM XML 0.6 of a plan: bounds, nodes and ways in id order. Every value is plain ASCII. */
-export function writeOsm(plan: StreetPlan): string {
+export function writeOsm(
+  plan: Pick<StreetPlan, 'nodes' | 'ways' | 'bounds'> & {
+    options: { country?: 'de' | 'gb' | 'us' };
+  },
+): string {
   const origin = ORIGINS[plan.options.country ?? 'de'];
   const lat = (y: number) => degrees(origin.lat + Math.round(y * LAT_UNITS_PER_M));
   const lon = (x: number) => degrees(origin.lon + Math.round(x * origin.lonUnitsPerM));

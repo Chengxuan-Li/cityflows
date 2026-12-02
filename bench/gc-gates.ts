@@ -67,12 +67,19 @@ export const PATTERNS = ['organic', 'radial'];
 
 /** A pattern of `src/citygen`, made as `makeGeneratedCity` makes it (streets and, TASK-462, land
  * use at the given density, 150 where absent; TASK-463 bus stops and lines), with the XML kept for
- * its hash. `<pattern>+river` adds TASK-461's river, `+gb` lays the plan in Britain (left-hand
- * traffic), `+noplan` leaves the bus plan out (no stops read, no lines laid). */
+ * its hash. `<pattern>+river` adds TASK-461's river; `+airport` (TASK-466) the largest airport,
+ * `+airport<runway m>x<stands>` another (`+airport2000x8`); `+gb` lays the plan in Britain
+ * (left-hand traffic); `+noplan` leaves the bus plan out (no stops read, no lines laid). */
 export function citygen(spec: string): Generator {
   const [pattern, ...extras] = spec.split('+');
+  const airport = (extra: string) => {
+    const match = /^airport(?:(\d+)x(\d+))?$/.exec(extra);
+    return match && { runwayM: Number(match[1] ?? 2800), stands: Number(match[2] ?? 12) };
+  };
   for (const extra of extras)
-    if (!['river', 'gb', 'noplan'].includes(extra)) throw new Error(`Unknown option +${extra}`);
+    if (!['river', 'gb', 'noplan'].includes(extra) && !airport(extra))
+      throw new Error(`Unknown option +${extra}`);
+  const airportOptions = extras.map(airport).find(Boolean);
   const plan = !extras.includes('noplan');
   const cityOptions = (options: GcOptions, seed: number) =>
     ({
@@ -82,6 +89,7 @@ export function citygen(spec: string): Generator {
       ...(extras.includes('river') && { river: true }),
       ...(extras.includes('gb') && { country: 'gb' }),
       density: options.density ?? DEFAULT_DENSITY,
+      ...(airportOptions && { airport: airportOptions }),
     }) as CityOptions;
   return {
     generate: (options, seed) => generateStreets(cityOptions(options, seed)),
