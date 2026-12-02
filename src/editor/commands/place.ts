@@ -1,5 +1,6 @@
 import { allocateId, type City, type Command, type Connector, type Patch } from '../../schema';
-import { requireEntity } from './types';
+import { withoutPlace } from './transit';
+import { requireEntity, type CommandPatch } from './types';
 
 type PlaceCommand = Extract<
   Command,
@@ -14,7 +15,7 @@ function reserveConnectorIds(nextId: number, connectors: Connector[]): number {
   return nextId;
 }
 
-export function editPlace(city: City, command: PlaceCommand): Patch {
+export function editPlace(city: City, command: PlaceCommand): CommandPatch {
   if (command.kind === 'addPlace') {
     const counter = { nextId: reserveConnectorIds(city.nextId, command.place.connectors) };
     const id = allocateId(counter, 'p');
@@ -42,7 +43,7 @@ export function editPlace(city: City, command: PlaceCommand): Patch {
         if (facility.placeId !== place.id) continue;
         (patch.remove.parking ??= []).push(facility.id);
       }
-      return patch;
+      return withoutPlace(city, place.id, patch);
     }
   }
 }

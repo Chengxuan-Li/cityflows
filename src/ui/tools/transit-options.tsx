@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { SegmentedControl } from '../controls';
 import { stopHeading } from '../inspector/transit-words';
 import { useAppStore } from '../store';
@@ -89,9 +89,21 @@ function Draft() {
   );
 }
 
+/** The hint as a screen reader hears it: once it has stayed a moment, not at every road the pointer
+ * passes on its way (TASK-480). */
+function useSettled(text: string) {
+  const [settled, setSettled] = useState(text);
+  useEffect(() => {
+    const timer = setTimeout(() => setSettled(text), 600);
+    return () => clearTimeout(timer);
+  }, [text]);
+  return settled;
+}
+
 export function TransitToolOptions() {
   const options = useAppStore((state) => state.transitOptions);
   const hint = useAppStore((state) => state.transitHint);
+  const heard = useSettled(hint);
   const loaded = useAppStore((state) => state.session !== null);
   const lines = useAppStore((state) => state.session?.project.city.transit?.lines);
   const buses = Object.values(lines ?? {}).filter(({ mode }) => mode === 'bus');
@@ -130,8 +142,11 @@ export function TransitToolOptions() {
           </select>
         </label>
       )}
-      <p className="tool-help" role="status" aria-label="Transit tool">
+      <p className="tool-help" aria-hidden="true">
         {hint}
+      </p>
+      <p className="visually-hidden" role="status" aria-label="Transit tool">
+        {heard}
       </p>
       <p className="muted tool-help">{options.change ? changeHelp : help[options.mode]}</p>
     </div>

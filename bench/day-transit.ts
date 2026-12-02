@@ -1,4 +1,5 @@
 import { riderOf } from '../src/demand/stations';
+import type { CompiledCity } from '../src/network';
 import type { createEngine } from '../src/sim/engine';
 import { CROSSING_CLOSED } from '../src/sim/rail-crossings';
 import { TRANSIT_RIDER_ID } from '../src/sim/transit';
@@ -17,18 +18,30 @@ function tally(keys: string[]): Counts {
   return counts;
 }
 
+/** A stand this long is listed. */
+const listedS = 300;
+
 /** How long buses or trains have stood, as bus operations read it, to the second between two looks. */
 function createStands() {
   const since = new Map<string, number>();
   const longest = { s: 0, id: '', cause: '' };
+  const list = new Map<string, { id: string; at: string; fromS: number; s: number }>();
   return {
     longest,
-    see(id: string, speedMps: number, timeS: number, cause = '') {
+    /** Of `listedS` or longer, in the order they reached it. */
+    list: () => [...list.values()],
+    see(id: string, speedMps: number, timeS: number, at: () => string, cause = '') {
       const sinceS = speedMps < 0.1 ? (since.get(id) ?? timeS) : null;
       if (sinceS === null) since.delete(id);
       else {
         since.set(id, sinceS);
-        if (timeS - sinceS > longest.s) Object.assign(longest, { s: timeS - sinceS, id, cause });
+        const s = timeS - sinceS;
+        if (s > longest.s) Object.assign(longest, { s, id, cause });
+        if (s < listedS) return;
+        const key = `${id}@${sinceS}`;
+        const stand = list.get(key);
+        if (stand) stand.s = s;
+        else list.set(key, { id, at: at(), fromS: sinceS, s });
       }
     },
   };
@@ -37,7 +50,13 @@ function createStands() {
 export type TransitCounts = ReturnType<ReturnType<typeof watchTransit>['counts']>;
 
 /** `cars`: the trips loaded, whose vehicles come before the buses'. */
-export function watchTransit(engine: Engine, startS: number, cars: () => number) {
+export function watchTransit(
+  engine: Engine,
+  { lanes, movements }: CompiledCity,
+  startS: number,
+  cars: () => number,
+) {
+  const nameOf = (lane: number) => lanes[lane]?.id ?? movements[-lane - 1]?.id ?? 'off the lanes';
   const busStands = createStands();
   const trainStands = createStands();
   const entered = new Set<string>();
@@ -53,10 +72,12 @@ export function watchTransit(engine: Engine, startS: number, cars: () => number)
 
   /** Once a simulated second. */
   function sample() {
-    const { timeS, count, id, speed, state, rail } = engine.snapshot();
+    const { timeS, count, id, speed, state, lane, rail } = engine.snapshot();
     // One that is not driving is at a stop or in its bay, by its plan.
     for (let i = count - 1; i >= 0 && id[i]! > cars(); i--)
-      busStands.see(`${id[i]}`, state[i] === 1 ? speed[i]! : Infinity, timeS);
+      busStands.see(`${id[i]}`, state[i] === 1 ? speed[i]! : Infinity, timeS, () =>
+        nameOf(lane[i]!),
+      );
     if (!rail) return;
     rails = true;
     rail.crossings.forEach((now, f) => {
@@ -69,8 +90,10 @@ export function watchTransit(engine: Engine, startS: number, cars: () => number)
     for (const train of here) entered.add(train);
     inMap = here;
     const own = new Map(rail.runs?.map((run) => [run.id, run]));
-    for (const { id, speedMps } of rail.trains)
-      trainStands.see(id, speedMps, timeS, own.get(id)?.held?.cause);
+    for (const { id, speedMps } of rail.trains) {
+      const cause = own.get(id)?.held?.cause ?? '';
+      trainStands.see(id, speedMps, timeS, () => cause, cause);
+    }
     if (!rail.runs) return;
     delays ??= new Map();
     outside = 0;
@@ -127,6 +150,7 @@ export function watchTransit(engine: Engine, startS: number, cars: () => number)
       .flatMap((bus) => bus.calls)
       .map((call) => (Number.isNaN(call.departS) ? timeS : call.departS) - call.readyS)
       .filter((s) => s > 0.15);
+    const blocks = new Map(engine.buses().map(({ vehicle, id }) => [`${vehicle}`, id]));
     const loads = due
       .flatMap((run) => run.calls.slice(0, -1))
       .flatMap((call) => (call.departedS === null ? [] : call.load));
@@ -154,6 +178,23 @@ export function watchTransit(engine: Engine, startS: number, cars: () => number)
       headwayDeviation: { count: gaps.length, meanS: mean(gaps), maxS: largest(gaps) },
       /** On its way, not at a stop. */
       longestStand: { s: busStands.longest.s, vehicle: busStands.longest.id },
+      stands: busStands.list().map((stand) => ({ ...stand, block: blocks.get(stand.id) })),
+      /** The jams spared, and the waits of 900 s for a gap. */
+      blocked: metrics.blocked,
+      /** Buses on the road farther on than their lane or movement is long: they never come back. */
+      pastEnd: engine.buses().flatMap(({ vehicle, id }) => {
+        const { state, lane, positionM } = engine.inspect(vehicle)!;
+        const lengthM = (lanes[lane] ?? movements[-lane - 1])?.lengthM ?? Infinity;
+        return state === 'driving' && positionM > lengthM + 1
+          ? { block: id, at: nameOf(lane), beyondM: positionM - lengthM }
+          : [];
+      }),
+      /** Runs that did not start, or are behind their last call's time. */
+      openRuns: due.flatMap(({ run, state, delayS, calls }) => {
+        if (state !== 'waiting' && state !== 'running') return [];
+        if (state === 'running' && calls.at(-1)!.plannedArriveS >= timeS) return [];
+        return { run, state, delayS, plannedS: calls[0]!.plannedDepartS };
+      }),
       load: { departures: loads.length, mean: mean(loads), max: largest(loads) },
     };
   }
@@ -173,6 +214,7 @@ export function watchTransit(engine: Engine, startS: number, cars: () => number)
       delayS: late && sum(late.map((s) => Math.max(0, s))),
       /** In the map, at a stop included. */
       longestStand: { ...trainStands.longest },
+      stands: trainStands.list(),
       longestOutsideS: delays && longestOutsideS,
       closures,
     };

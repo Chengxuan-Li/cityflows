@@ -673,6 +673,8 @@ type Disruption = { kind: 'cancelTrips'; line; fromS; toS } | { kind: 'closeStop
   headway a divisor of the timetable's 720 s. Without `over` no train drives it. The sizes and speeds
   of rail vehicle types are not read yet.
 - A lay-by without `capacity` holds one bus for every 15 m, at least one.
+- A window's `headwayS` is at least 60 s (`MIN_HEADWAY_S`, TASK-480): a plan with less does not
+  open, and an OSM `interval` under a minute is not read.
 - `unused` reasons are those of the stop reader (`unnamed`, `outside`, `no_road`, `no_bus_access`,
   `wrong_side`, `no_room`, `cut_off`) and `junction_group`. TASK-451: an import with bus stops
   (section 13) keeps every mapped element: a stop on a road, or an unused one with its reason.

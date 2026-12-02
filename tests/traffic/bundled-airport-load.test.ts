@@ -40,32 +40,39 @@ import { limit } from '../timeouts';
 // states and boards unchanged).
 // TASK-460 (the way ahead past a short lane) re-pins the first minute at all four (graphs, loaded states and
 // boards unchanged).
+// TASK-480 pins the compiled bus lines of each, apart from the graph.
 // TASK-449 (a bent fork follows its main branch) re-pins Zurich's and Boston's graphs: roads, lanes and
 // movements of three and one forks. Airside graphs, states and boards are unchanged.
+// TASK-454 phase 5: the archives' rail lines move the four transit pins (their lines, patterns, stops
+// and vehicle types join the plan); the graph pins leave the rail graph's lines out, as they do the plan.
 const pins = [
   {
     id: 'london-city-airport',
     compiled: 'b847f69cd53e181b4f1c949a2f52f40c125e3fa49a48a407bac24edf40daf34a',
     state: [246465147, 4128485109],
     board: 'b1c98cc15570f53d5c02f8cf2828b09879337d4d04325b68fcb4eebfe15f180c',
+    transit: 'cc7da01d365bd37a6ac28d2e8428614a55ad6d5cc992909b9c8326f344cb9297',
   },
   {
     id: 'zurich-airport',
     compiled: 'a153414acdd0258f8ecfdc9f58286ff9ebc4fa205f561959939c824375df77fa',
     state: [3873271305, 2666094214],
     board: 'f0b7bc5b71b5e04b1cad6b1849863054b40c4b809fc960a0d72f7b80f1204ffe',
+    transit: '73f2ce2b6a2095c685e16412283d3dd6d5a07bb65fb8cc49f4080966cd4ee9af',
   },
   {
     id: 'boston-logan',
     compiled: '9e31e19ffa9ba4e8c1dcea98f1499f3f3af4a8330508dfedc921fc683af36073',
     state: [3995881477, 3026162859],
     board: 'fd7da6fa26993fa5da7501a6aab4159f8acf350f63799f2d24aeeb1644d461fb',
+    transit: 'fae8177931ad37b835db0367607f8b3a4b37f0cb2afcfea2a1499c96a4d856fc',
   },
   {
     id: 'heathrow',
     compiled: '79fb590c8ae0cd815aea166521698afc940600b68e4ebb385c5691e7734ecb0e',
     state: [1974303804, 32443206],
     board: '435dc959537475c17c6bf90a6934b8882ab64c0773940341c03a49d4c60e3e98',
+    transit: 'c9ee4864023c901f6cff42cd8feca8e0f44766b76c2156aff6d306daef7c071a',
   },
 ];
 
@@ -100,6 +107,7 @@ test.for(pins)(
     // move with them.
     const rail = { ...compiled.rail, lines: undefined };
     expect(hash({ ...compiled, transit: undefined, rail })).toBe(pin.compiled);
+    expect(hash(compiled.transit)).toBe(pin.transit);
     const trips = scheduleTrips(city, population!, scenario!, compiled);
     const engine = createEngine();
     engine.load({ compiled, trips, scenario: scenario!, population });

@@ -29,7 +29,7 @@ test.each([
   ['town', () => workload('town'), 1226048803],
   ['grid5x5 with stop signs', stopSigns, 1625959802],
 ] as const)(
-  'T443 %s with both options off equals main before them',
+  'T443 %s with both options off keeps its pin',
   (_, build, pin) => {
     const { city, scenario, trips } = build();
     const engine = createEngine();
