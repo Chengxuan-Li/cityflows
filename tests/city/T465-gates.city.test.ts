@@ -89,9 +89,7 @@ test(
     const text = gcTable([row, other], bars(row), null);
     // Seed 3 in the rules, import, morning and reach tables; the geometry table has seed 2 only.
     expect(text.match(/^\| grid5x5 \| 3 \|/gm)).toHaveLength(4);
-    expect(text).toMatch(
-      /^\| Measure \| Read \| Bar \(worst German\) \| grid5x5 2 \| grid5x5 3 \|$/m,
-    );
+    expect(text).toMatch(/^\| Measure \| Read \| Bar \(worst German\) \| grid5x5 2 \|$/m);
   },
   limit(300_000),
 );
@@ -131,7 +129,7 @@ function stubStreets(options: GcOptions, seed: number): string {
 test('a plan in two pieces on purpose fails rule 1', () => {
   const row = (pieces: number) =>
     gcRow(
-      generatedSource('stub', { generate: stubStreets }, { pattern: 'stub', roads: 24, pieces }),
+      generatedSource('stub', { generate: stubStreets }, { pattern: 'stub', blocks: 3, pieces }),
       1,
       { geometry: false, morning: false, reach: false },
     );

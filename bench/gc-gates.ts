@@ -6,12 +6,14 @@ import process from 'node:process';
 import { parseArgs } from 'node:util';
 import { grid5x5 } from '../src/fixtures/grid5x5';
 import { town } from '../src/fixtures/town';
-import { generateStreets } from '../src/citygen/streets';
-import { generatedImportOptions } from '../src/importers/generated';
+import { DEFAULT_DENSITY, type CityOptions } from '../src/citygen/land-use';
+import { GENERATOR_VERSION, generateStreets } from '../src/citygen/streets';
+import { generatedImportOptions, labelGenerated } from '../src/importers/generated';
 import { importOsm } from '../src/importers/osm';
+import { importBusStops } from '../src/importers/osm/bus-stops';
+import { parseOsm } from '../src/importers/osm/parse';
 import type { ImportOptions } from '../src/importers/types';
 import { compile, type CompiledCity, type Diagnostic } from '../src/network';
-import { blocksForRoads } from '../src/ui/new-city/options';
 import { carService } from '../src/network/car-service';
 import type { City } from '../src/schema';
 import type { TrafficEngine } from '../src/sim/types';
@@ -29,16 +31,20 @@ import { writeTable } from './gc-table';
 // equal) and runs in its own process: import, repeat hashes, the geometry audit read per road or
 // junction, the fork measure, the morning at 0.15 with the worst visit over every road, reach and
 // time. `bench/gc-table.ts` judges rules 1 to 6 and writes the table. Usage:
-//   npm run gc-gates -- <out dir> [--source town,grid5x5] [--seeds 1-5] [--morning on|off]
+//   npm run gc-gates -- <out dir> [--patterns organic] [--blocks 7,15] [--density 150]
+//     [--source town,grid5x5,<pattern>@<blocks>[@<density>]] [--seeds 1-5] [--morning on|off]
 //     [--geometry on|off] [--repeat] [--jobs 3]
 //   npm run gc-gates -- --bars [--jobs 3]   the German bars into bench/gc-bars.json
-// TASK-461 registers its patterns in `generators`; the organic grid is registered (TASK-464).
+// A pattern is any name `generateStreets` takes: `PATTERNS` lists those on main, and a new one
+// (TASK-461's radial) runs with `--patterns organic,radial` before it is added there.
 
-/** The options a generator takes; TASK-461's `GeneratorOptions` replaces this shape. */
+/** The options a generator takes: TASK-461's `GeneratedCityOptions` less the seed. */
 export interface GcOptions {
   pattern: string;
-  /** The size asked for, in roads; `DEFAULT_ROADS` is the default size of rule 6. */
-  roads: number;
+  /** Blocks of about 150 m along each side of the square plan. */
+  blocks: number;
+  /** TASK-462: residents a hectare inside the rim street. */
+  density?: number;
   [option: string]: unknown;
 }
 
@@ -49,23 +55,37 @@ export interface Generator {
   generate: GenerateStreets;
   /** TASK-461's `generatedImportOptions`; absent, `GENERATED_IMPORT`. */
   importOptions?: (options: GcOptions) => ImportOptions;
+  /** What the app does to the imported city (TASK-461's `labelGenerated`); absent, nothing. */
+  label?: (city: City, options: GcOptions, seed: number) => City;
 }
 
-/** The patterns TASK-461 registers (`organic`, `radial`, `grid`). TASK-464: the size in roads is
- * the New-city dialog's (`blocksForRoads`) and the import options TASK-461's, so a row's city is
- * the one the dialog makes from the same size and seed (but for the label and the name). */
-export const generators: Record<string, Generator> = {
-  organic: {
-    generate: (options, seed) =>
-      generateStreets({ pattern: 'organic', seed, blocks: blocksForRoads(options.roads) }),
+/** The street patterns of the generator on main (TASK-461 phase 3 adds `radial`). */
+export const PATTERNS = ['organic'];
+
+/** A pattern of `src/citygen`, made as `importGenerated` makes it (streets and, TASK-462, land
+ * use at the given density, 150 where absent), with the XML kept for its hash. */
+export function citygen(pattern: string): Generator {
+  const cityOptions = (options: GcOptions, seed: number) =>
+    ({
+      pattern,
+      seed,
+      blocks: options.blocks,
+      density: options.density ?? DEFAULT_DENSITY,
+    }) as CityOptions;
+  return {
+    generate: (options, seed) => generateStreets(cityOptions(options, seed)),
     importOptions: generatedImportOptions,
-  },
-};
+    label: (city, options, seed) =>
+      labelGenerated(city, { version: GENERATOR_VERSION, options: cityOptions(options, seed) }),
+  };
+}
 
 export const GENERATED_IMPORT: ImportOptions = generatedImportOptions();
 
-/** Rule 4 and 6: the default size (TASK-461, about 1,000 roads), city seeds 1 to 5. */
-export const DEFAULT_ROADS = 1000;
+/** Rule 4 and 6: the default size, about 1,000 roads (15 blocks: 997 to 1,009 roads at density 150
+ * since TASK-462), city seeds 1 to 5. Phase 2's small size is 7 blocks, about 240 roads. */
+export const DEFAULT_BLOCKS = 15;
+export const SMALL_BLOCKS = 7;
 export const SEEDS = [1, 2, 3, 4, 5];
 export const SCALE = 0.15;
 
@@ -109,9 +129,12 @@ export function generatedSource(name: string, generator: Generator, options: GcO
       const generateS = seconds(started);
       started = performance.now();
       const result = importOsm(xml, generator.importOptions?.(options) ?? GENERATED_IMPORT);
+      const city = result.ok
+        ? (generator.label?.(result.city, options, seed) ?? result.city)
+        : null;
       return {
         xml,
-        city: result.ok ? result.city : null,
+        city,
         diagnostics: result.diagnostics,
         generateS,
         importS: seconds(started),
@@ -140,16 +163,14 @@ export const fixtureSources: Record<string, GcSource> = {
   grid5x5: fixtureSource('grid5x5', grid5x5),
 };
 
-/** `town`, `grid5x5`, or `<pattern>` / `<pattern>@<roads>` of a registered generator. */
+/** `town`, `grid5x5`, or `<pattern>[@<blocks>[@<density>]]` of `src/citygen`; the generator
+ * rejects a pattern it does not know. */
 export function sourceOf(spec: string): GcSource {
   if (fixtureSources[spec]) return fixtureSources[spec];
-  const [pattern = '', roads = String(DEFAULT_ROADS)] = spec.split('@');
-  const generator = generators[pattern];
-  if (!generator)
-    throw new Error(
-      `Unknown source ${spec}: ${[...Object.keys(fixtureSources), ...Object.keys(generators)].join(', ')}`,
-    );
-  return generatedSource(spec, generator, { pattern, roads: Number(roads) });
+  const [pattern = '', blocks = String(DEFAULT_BLOCKS), density] = spec.split('@');
+  const options: GcOptions = { pattern, blocks: Number(blocks) };
+  if (density) options.density = Number(density);
+  return generatedSource(spec, citygen(pattern), options);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -276,6 +297,34 @@ export interface GeometryRow {
   auditS: number;
 }
 
+/** Owner, 2026-12-02: a city smaller than the default size is read over its seeds together, not
+ * per seed (at 240 roads one fold is 4 per 1,000 roads, over a bar of 0.66). */
+export const pooledSize = (options: GcOptions | null) =>
+  !!options && options.blocks < DEFAULT_BLOCKS;
+
+/** Several cities' geometry as one: counts and sums added, then read per 1,000 roads or
+ * junctions; maxima the largest. */
+export function pooledGeometry(rows: GeometryRow[]): GeometryRow {
+  const raw = {} as Record<GeometryColumn, number>;
+  for (const [column, reading] of Object.entries(geometryReading) as [GeometryColumn, string][]) {
+    const values = rows.map((r) => r.raw[column] ?? 0);
+    raw[column] = reading === 'max' ? Math.max(...values) : values.reduce((a, b) => a + b, 0);
+  }
+  const sum = (pick: (r: GeometryRow) => number) => rows.reduce((a, r) => a + pick(r), 0);
+  const roads = sum((r) => r.roads);
+  const junctions = sum((r) => r.junctions);
+  const forkRoads = sum((r) => r.forkRoads);
+  return {
+    roads,
+    junctions,
+    raw: raw as GeometryRow['raw'],
+    perRoad: perRoad(raw as GeometryRow['raw'], roads, junctions),
+    forkRoads,
+    forkPer1000: (1000 * forkRoads) / roads,
+    auditS: sum((r) => r.auditS),
+  };
+}
+
 /** Measure 1 to 12 as the `--bundled` audit takes them (the city's own marking theme), and forks. */
 export function measureGeometry(city: City, net: CompiledCity): GeometryRow {
   const started = performance.now();
@@ -374,11 +423,23 @@ function laneReach(net: CompiledCity, seeds: number[], back: boolean) {
   return reached;
 }
 
+/** The bus stops of a generated plan, which the app imports without (buses stay off; TASK-463):
+ * the importer's own reader run on a copy of the city, as `ImportOptions.busStops` runs it last on
+ * the final lanes, so the copy differs only in `transit`. */
+export function planStops(city: City, net: CompiledCity, xml: string): City {
+  const data = parseOsm(xml);
+  if (typeof data === 'string') throw new Error(data);
+  const copy = structuredClone(city);
+  importBusStops(copy, data, net);
+  return copy;
+}
+
 /** Every place a car can reach and leave, judged against one gateway (one with both ways) by the
  * engine's own rule (`carService`, which `no_route` follows; a one-way gateway in its one way);
  * places attached to the walk graph but outside its core; bus stops on a lane that does not allow
- * buses, or that the gateway's departures do not reach or that does not reach its arrivals. */
-export function measureReach(city: City, net: CompiledCity) {
+ * buses, or that the gateway's departures do not reach or that does not reach its arrivals. With
+ * `xml`, the stops are the plan's (`planStops`). */
+export function measureReach(city: City, net: CompiledCity, xml: string | null = null) {
   const service = carService(net);
   const reference =
     net.places.find(
@@ -394,12 +455,14 @@ export function measureReach(city: City, net: CompiledCity) {
         return !arrives || !leaves;
       });
   const walk = probeWalk(city, net).places;
-  const stops = Object.values(city.transit?.stops ?? {}).filter((s) => s.at.kind === 'road');
+  const withStops = xml ? planStops(city, net, xml) : city;
+  // A stop the reader left unused (no lane in reach, or in a junction group) is off as well.
+  const stops = Object.values(withStops.transit?.stops ?? {});
   const lanesOf = (connectors: number[]) => connectors.map((c) => net.connectors[c]!.lane);
   const from = reference ? laneReach(net, lanesOf(reference.connectorsOut), false) : null;
   const to = reference ? laneReach(net, lanesOf(reference.connectorsIn), true) : null;
   const off = stops.filter((stop) => {
-    if (stop.at.kind !== 'road') return false;
+    if (stop.at.kind !== 'road') return true;
     const lane = net.index.lane.get(`${stop.at.roadId}#${stop.at.lane}` as never);
     if (lane === undefined || !net.lanes[lane]!.allowed.includes('bus')) return true;
     return !!from && !(from[lane] && to![lane]);
@@ -476,7 +539,7 @@ export function gcRow(
     },
     geometry: city && net && geometry ? measureGeometry(city, net) : null,
     morning: city && net && morning ? measureMorning(city, net, seed) : null,
-    reach: city && net && reach ? measureReach(city, net) : null,
+    reach: city && net && reach ? measureReach(city, net, made.xml) : null,
     time: { generateS: made.generateS, importS: made.importS, compileS, rowS: seconds(started) },
   };
 }
@@ -548,7 +611,10 @@ async function main() {
   const { values, positionals } = parseArgs({
     allowPositionals: true,
     options: {
-      source: { type: 'string', default: 'town,grid5x5' },
+      source: { type: 'string' },
+      patterns: { type: 'string' },
+      blocks: { type: 'string', default: `${SMALL_BLOCKS},${DEFAULT_BLOCKS}` },
+      density: { type: 'string' },
       seeds: { type: 'string', default: '1-5' },
       morning: { type: 'string', default: 'on' },
       geometry: { type: 'string', default: 'on' },
@@ -610,7 +676,16 @@ async function main() {
   if (!out) throw new Error('Usage: gc-gates <out dir> [options], see bench/gc-gates.ts');
   mkdirSync(out, { recursive: true });
   const seeds = seedList(values.seeds);
-  const sources = values.source.split(',');
+  // `--patterns` makes a source of each pattern and size (and density); else `--source`.
+  const sources = values.patterns
+    ? values.patterns
+        .split(',')
+        .flatMap((pattern) =>
+          values.blocks
+            .split(',')
+            .map((blocks) => [pattern, blocks, values.density].filter(Boolean).join('@')),
+        )
+    : (values.source ?? 'town,grid5x5').split(',');
   for (const spec of sources) sourceOf(spec);
   const rows = sources.flatMap((source) => seeds.map((seed) => ({ source, seed })));
   const flags = ['--geometry', values.geometry, '--morning', values.morning];
