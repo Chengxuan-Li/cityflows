@@ -1,0 +1,267 @@
+city,node,lane,status,signal,capped_node,group_member,length_m,stop_m,rule_stop_m,back_m,places_before,places_after,service_route,bus_stops_on_lane,bus_stops_past_rule_line,depots_past_rule_line,level_crossing_stop,touches
+boston-logan,n:1187,r:1257#0,moves,,yes,,171.53,171.53,166.53,5.0,26,25,,0,0,0,,r:1213#0
+boston-logan,n:1261,r:3056#0,moves,,yes,,163.19,163.19,159.89,3.3,25,24,,0,0,0,,r:1265#0
+boston-logan,n:1903,r:1932#0,moves,,yes,,87.63,87.63,87.03,0.6,13,13,,0,0,0,,r:1905#0
+boston-logan,n:1952,r:1951#0,moves,,yes,,94.91,94.91,94.81,0.1,14,14,,0,0,0,,r:2630#1
+boston-logan,n:1952,r:2630#1,moves,,yes,,104.87,104.87,104.77,0.1,16,16,,1,0,0,,r:1951#0
+boston-logan,n:2102,r:3615#0,left: shorter than body and gap,,yes,,4.43,4.43,,,0,,,0,0,0,,r:3613#0
+boston-logan,n:2448,r:2456#0,moves,,,,80.67,80.67,69.77,10.9,12,10,yes,0,0,0,,r:2458#0
+boston-logan,n:2448,r:2458#0,moves,,,,76.46,76.46,69.36,7.1,11,10,yes,0,0,0,,r:2456#0
+boston-logan,n:3082,r:3087#0,moves,,yes,,33.91,33.91,30.71,3.2,5,4,,0,0,0,,r:3090#0
+boston-logan,n:3082,r:3089#0,left: lane too short for a clear place,,yes,,11.61,11.61,,,1,,,0,0,0,,r:3087#0>r:3084#0
+boston-logan,n:3439,r:4295#0,left: lane too short for a clear place,,,,14.45,14.45,,,2,,,0,0,0,,r:3440#0
+boston-logan,n:3627,r:4003#0,left: shorter than body and gap,,,,2.75,2.75,,,0,,yes,0,0,0,,r:3629#0 r:4000#0>r:3629#0
+boston-logan,n:4264,r:4265#0,moves,,yes,,201.21,201.21,198.61,2.6,30,30,,0,0,0,,r:4270#1
+boston-logan,n:4264,r:4270#1,moves,,yes,,110.98,110.98,108.58,2.4,17,16,,0,0,0,,r:4265#0
+boston-logan,n:495,r:1792#0,moves,,yes,,154.09,154.09,151.49,2.6,23,23,,0,0,0,,r:497#0
+boston-logan,n:5408,r:5745#0,left: shorter than body and gap,,,,2.78,2.78,,,0,,,0,0,0,,r:5748#0>r:5409#0
+boston-logan,n:5408,r:5748#0,left: shorter than body and gap,,,,2.69,2.69,,,0,,,0,0,0,,r:5410#0>r:5746#0
+boston-logan,n:541,r:1912#0,moves,,yes,,62.1,62.1,59.9,2.2,9,9,,0,0,0,,r:543#0
+boston-logan,n:541,r:1912#1,moves,,yes,,61.87,61.87,50.67,11.2,9,7,,1,0,0,,r:542#0 r:543#0
+boston-logan,n:541,r:3479#0,left: lane too short for a clear place,,yes,,15.82,15.82,,,2,,,0,0,0,,r:1847#0
+boston-logan,n:541,r:542#0,moves,,yes,,59.66,59.66,56.86,2.8,9,8,,0,0,0,,r:1912#1 r:1912#1>r:1847#1
+boston-logan,n:5462,r:5463#0,left: shorter than body and gap,,,,3.5,3.5,,,0,,,0,0,0,,r:5467#0>r:5568#0
+boston-logan,n:858,r:3613#0,left: shorter than body and gap,,yes,,4.76,4.76,,,0,,,0,0,0,,r:3615#0
+freiburg,n:1053,r:1055#0,left: shorter than body and gap,signal,,yes,5,5,,,0,,,0,0,0,5,r:1337#0 r:19#0
+freiburg,n:1123,r:1424#0,left: shorter than body and gap,,,yes,5.77,5.77,,,0,,,0,0,0,,r:1425#0
+freiburg,n:1132,r:1135#0,left: shorter than body and gap,signal,,,5,5,,,0,,,0,0,0,,r:1479#0>r:1478#0 r:1479#1>r:1478#1 r:1560#0>r:1478#0 r:1560#0>r:1478#1
+freiburg,n:1147,r:1877#0,left: shorter than body and gap,,,,4.99,4.99,,,0,,,0,0,0,,r:1148#0>r:1149#0
+freiburg,n:1259,r:2249#0,left: shorter than body and gap,,yes,,5,5,,,0,,,0,0,0,,r:1260#0>r:1262#0 r:1260#0>r:2248#0
+freiburg,n:1365,r:2111#0,left: shorter than body and gap,signal,,yes,3.09,0.09,,,0,,,0,0,0,,r:291#2
+freiburg,n:14,r:2201#0,left: shorter than body and gap,signal,yes,,5,5,,,0,,,0,0,0,,r:1305#0>r:16#0 r:1305#0>r:2200#0
+freiburg,n:1569,r:2165#0,left: shorter than body and gap,,,,0.82,0.82,,,0,,,0,0,0,,r:1571#0
+freiburg,n:1713,r:2161#0,left: shorter than body and gap,signal,,yes,4.48,4.48,,,0,,,0,0,0,,r:2160#0
+freiburg,n:1780,r:2160#0,left: shorter than body and gap,signal,,yes,4.62,4.62,,,0,,,0,0,0,,r:2161#0
+freiburg,n:18,r:1054#0,left: shorter than body and gap,signal,,,5,5,,,0,,,0,0,0,,r:19#0
+freiburg,n:18,r:19#0,left: shorter than body and gap,signal,,,5.11,5.11,,,0,,,0,0,0,,r:1054#0
+freiburg,n:1964,r:2069#1,left: shorter than body and gap,,,,4.7,4.7,,,0,,,0,0,0,,r:1966#0
+freiburg,n:2198,r:2200#0,left: shorter than body and gap,,yes,,5,5,,,0,,,0,0,0,,r:1304#0>r:2199#0 r:1304#0>r:2201#0
+freiburg,n:2244,r:1255#0,left: shorter than body and gap,,,yes,5,5,,,0,,,0,0,0,,r:1563#0 r:1558#0>r:1563#0
+freiburg,n:303,r:2231#0,left: shorter than body and gap,,,yes,5,5,,,0,,,0,0,0,,r:2215#0>r:1253#0
+freiburg,n:39,r:1337#0,left: shorter than body and gap,signal,,yes,5,5,,,0,,,0,0,0,,r:1055#0 r:19#0
+freiburg,n:4,r:1177#0,left: lane too short for a clear place,,,yes,10.82,10.82,,,1,,,0,0,0,,r:6#0
+freiburg,n:413,r:818#0,moves,,yes,,7.51,7.51,6.81,0.7,1,1,,0,0,0,,r:417#0
+freiburg,n:466,r:2248#0,left: shorter than body and gap,signal,yes,,5,5,,,0,,,0,0,0,,r:2241#0>r:2249#0 r:2241#0>r:469#0
+freiburg,n:468,r:1563#0,left: lane too short for a clear place,,,yes,8.77,8.77,,,1,,,0,0,0,,r:1253#0 r:1253#0>r:1255#0 r:1253#0>r:2230#0
+freiburg,n:652,r:795#0,left: lane too short for a clear place,,yes,yes,7.53,7.53,,,1,,,0,0,0,,r:775#0 r:653#0>r:775#0
+freiburg,n:889,r:1322#0,left: shorter than body and gap,,,,5.92,5.92,,,0,,,0,0,0,,r:891#0
+heathrow,n:10578,r:8601#1,moves,,,,6.91,6.91,6.51,0.4,1,1,,0,0,0,,r:10580#0>r:10579#0 r:10580#0>r:10579#1
+heathrow,n:10590,r:10592#0,left: shorter than body and gap,,,,5,5,,,0,,,0,0,0,,r:6276#1>r:10591#1
+heathrow,n:12512,r:12517#0,left: shorter than body and gap,,,,4.5,4.5,,,0,,,0,0,0,,r:12513#0>r:12573#0
+heathrow,n:12515,r:12516#0,left: shorter than body and gap,,,,4.85,4.85,,,0,,,0,0,0,,r:12520#0>r:12562#0
+heathrow,n:1628,r:1633#0,left: shorter than body and gap,,,yes,4.96,4.96,,,0,,,0,0,0,,r:8491#0
+heathrow,n:1631,r:8488#0,moves,,yes,,187.87,187.87,184.37,3.5,28,28,,0,0,0,,r:1634#0
+heathrow,n:1631,r:8491#0,left: shorter than body and gap,,yes,,4.82,4.82,,,0,,,0,0,0,,r:1633#0
+heathrow,n:1651,r:9468#0,moves,,yes,,31.53,31.53,29.83,1.7,4,4,,0,0,0,,r:2257#0
+heathrow,n:1925,r:12538#0,left: shorter than body and gap,,,,4.16,4.16,,,0,,,0,0,0,,r:1926#0>r:12540#0
+heathrow,n:1957,r:1962#0,left: shorter than body and gap,,,,0.82,0.82,,,0,,,0,0,0,,r:10110#0
+heathrow,n:2087,r:2088#0,moves,,,,1469.33,1469.33,1466.03,3.3,226,225,,0,0,0,,r:4064#0
+heathrow,n:2234,r:4282#0,left: shorter than body and gap,,,,3.4,3.4,,,0,,,0,0,0,,r:4309#0>r:2236#0 r:4309#0>r:6721#0
+heathrow,n:2254,r:3923#0,left: shorter than body and gap,signal,,,5.01,5.01,,,0,,,0,0,0,,r:2252#0>r:4627#0 r:2252#0>r:9466#0 r:9467#0>r:4627#0
+heathrow,n:2254,r:9467#0,left: shorter than body and gap,signal,,,4.33,4.33,,,0,,,0,0,0,,r:3923#0>r:2256#0 r:4631#0>r:2256#0 r:4631#0>r:3924#0
+heathrow,n:2272,r:6893#0,left: shorter than body and gap,signal,,yes,5,5,,,0,,,0,0,0,,r:10430#3
+heathrow,n:2275,r:10423#0,left: shorter than body and gap,,,,5.1,5.1,,,0,,,0,0,0,,r:2280#0>r:2277#0
+heathrow,n:2294,r:3917#0,left: needs more than 14 m,,,,123.61,123.61,,,19,,,0,0,0,,r:3916#0 r:3982#1
+heathrow,n:2336,r:6438#0,left: shorter than body and gap,,yes,,5,5,,,0,,,0,0,0,,r:2338#0 r:6432#0>r:2338#0
+heathrow,n:2903,r:2904#0,left: shorter than body and gap,,,,4.88,4.88,,,0,,,0,0,0,,r:4379#0
+heathrow,n:3041,r:3042#0,left: needs more than 14 m,,,yes,190.13,190.13,,,29,,,0,0,0,,r:10288#0
+heathrow,n:3100,r:6353#0,left: shorter than body and gap,,yes,,5,5,,,0,,yes,0,0,0,,r:3102#0
+heathrow,n:3449,r:10013#0,left: shorter than body and gap,,,,5.17,5.17,,,0,,,0,0,0,,r:3454#0>r:3451#0 r:6011#0>r:3451#0
+heathrow,n:3461,r:3462#0,left: shorter than body and gap,,,,4.98,4.98,,,0,,,0,0,0,,r:3466#0>r:5880#0
+heathrow,n:3619,r:4894#0,moves,,,,88.42,88.42,87.62,0.8,13,13,,0,0,0,,r:3621#1
+heathrow,n:3619,r:4894#1,left: needs more than 14 m,,,,87.67,87.67,,,13,,,0,0,0,,r:3621#0 r:3621#1
+heathrow,n:3676,r:6236#0,moves,,yes,,23.73,23.73,20.83,2.9,3,3,,0,0,0,,r:6237#1
+heathrow,n:3763,r:10186#0,left: shorter than body and gap,,,,4.77,4.77,,,0,,,0,0,0,,r:3767#0>r:3765#0
+heathrow,n:3938,r:3953#0,moves,,,,121.08,121.08,111.78,9.3,18,17,,0,0,0,,r:3940#0
+heathrow,n:3947,r:3963#0,moves,,,,50.08,50.08,37.38,12.7,7,5,,0,0,0,,r:3961#1 r:3949#0>r:3961#1
+heathrow,n:4027,r:10525#0,moves,,yes,,59.01,59.01,55.81,3.2,9,8,yes,0,0,0,,r:4029#0
+heathrow,n:4087,r:4088#0,moves,,,,65.15,65.15,61.55,3.6,10,9,,0,0,0,,r:5292#0
+heathrow,n:4096,r:5289#0,moves,,,,58.32,58.32,56.42,1.9,8,8,,0,0,0,,r:5299#0
+heathrow,n:4108,r:4109#0,left: shorter than body and gap,,yes,,5,5,,,0,,,0,0,0,,r:5645#0
+heathrow,n:4108,r:5645#0,moves,,yes,,10.38,10.38,8.38,2.0,1,1,,0,0,0,,r:4109#0
+heathrow,n:4327,r:10053#3,moves,signal,yes,yes,44.51,41.26,38.26,3.0,6,5,,0,0,0,,r:4326#0
+heathrow,n:4327,r:4326#0,moves,signal,yes,yes,46.8,43.17,40.77,2.4,6,6,,0,0,0,,r:10053#3
+heathrow,n:4556,r:4557#0,left: shorter than body and gap,,,,1.83,1.83,,,0,,,0,0,0,,r:8212#0>r:4559#0
+heathrow,n:4659,r:10581#0,left: shorter than body and gap,signal,,yes,5,5,,,0,,,0,0,0,,r:8595#0
+heathrow,n:4800,r:4801#0,moves,,,yes,42.96,42.96,32.76,10.2,6,5,,0,0,0,,r:9470#0
+heathrow,n:4948,r:8947#0,left: shorter than body and gap,signal,,yes,4.85,4.85,,,0,,,0,0,0,,r:4949#1>r:9627#2
+heathrow,n:5021,r:9246#0,left: shorter than body and gap,,yes,,5,5,,,0,,,0,0,0,,r:9254#0>r:9248#0
+heathrow,n:5149,r:5150#0,left: shorter than body and gap,,,yes,5,5,,,0,,,0,0,0,,r:5160#0
+heathrow,n:54,r:57#0,left: shorter than body and gap,,,,4.09,4.09,,,0,,,0,0,0,,r:3605#0>r:6564#0
+heathrow,n:5465,r:5466#0,left: shorter than body and gap,,,,2.35,2.35,,,0,,,0,0,0,,r:9031#0>r:7425#0
+heathrow,n:5501,r:5502#0,left: needs more than 14 m,,,,50.85,50.85,,,7,,,0,0,0,,r:5503#0
+heathrow,n:5525,r:5526#0,left: needs more than 14 m,,yes,,103.91,103.91,,,15,,,0,0,0,,r:5528#0 r:5530#0 r:5532#0
+heathrow,n:5525,r:5528#0,moves,,yes,,104.68,104.68,98.98,5.7,16,15,,0,0,0,,r:5526#0 r:5530#0
+heathrow,n:5525,r:5530#0,left: needs more than 14 m,,yes,,111.49,111.49,,,17,,,0,0,0,,r:5532#0 r:5538#0 r:5526#0>r:5545#0 r:5528#0>r:5545#0
+heathrow,n:5525,r:5532#0,left: needs more than 14 m,,yes,,112.11,112.11,,,17,,,0,0,0,,r:5530#0 r:5538#0 r:5526#0>r:5545#0 r:5528#0>r:5545#0
+heathrow,n:5525,r:5538#0,left: needs more than 14 m,,yes,,112.91,112.91,,,17,,,0,0,0,,r:5530#0 r:5532#0 r:5526#0>r:5545#0 r:5528#0>r:5545#0
+heathrow,n:5544,r:5545#0,moves,,,yes,11.51,11.51,11.41,0.1,1,1,,0,0,0,,r:5436#0
+heathrow,n:5618,r:10424#0,left: shorter than body and gap,,,,3.29,3.29,,,0,,,0,0,0,,r:10113#0>r:5619#0 r:5654#0>r:5619#0
+heathrow,n:6239,r:10593#0,left: shorter than body and gap,,,,5,5,,,0,,,0,0,0,,r:6240#1>r:10592#0 r:6240#1>r:6242#1
+heathrow,n:6542,r:10288#0,left: needs more than 14 m,,,yes,79.85,79.85,,,12,,,0,0,0,,r:3490#0 r:3490#0>r:3043#0 r:3490#0>r:3491#0
+heathrow,n:7743,r:7749#0,left: shorter than body and gap,,,,2.35,2.35,,,0,,,0,0,0,,r:7747#0>r:7745#0
+heathrow,n:8482,r:9429#0,moves,,yes,,62.64,62.64,57.34,5.3,9,8,,0,0,0,,r:8484#0
+heathrow,n:8485,r:9427#0,moves,,yes,,80.92,80.92,79.12,1.8,12,12,,0,0,0,,r:8487#0
+heathrow,n:9089,r:9090#0,left: shorter than body and gap,,,,5.49,5.49,,,0,,,0,0,0,,r:9551#0>r:9092#0 r:9551#0>r:9092#1
+heathrow,n:9128,r:9175#0,left: shorter than body and gap,,yes,,5.03,5.03,,,0,,yes,0,0,0,,r:9131#0>r:9149#0
+heathrow,n:9245,r:9265#0,left: shorter than body and gap,,,,4.99,4.99,,,0,,,0,0,0,,r:9261#0>r:9246#0
+heathrow,n:9247,r:9248#0,left: shorter than body and gap,,,,4.99,4.99,,,0,,,0,0,0,,r:9251#0>r:9249#0
+heathrow,n:9263,r:9270#0,left: shorter than body and gap,,,,4.63,4.63,,,0,,,0,0,0,,r:9264#0>r:9265#0
+heathrow,n:9310,r:9824#0,left: shorter than body and gap,,,,6.07,6.07,,,0,,,0,0,0,,r:9309#0>r:9825#0 r:9309#0>r:9825#1 r:9309#0>r:9825#2
+heathrow,n:9404,r:9413#0,left: shorter than body and gap,,,,5,5,,,0,,,0,0,0,,r:9405#0>r:9407#0
+heathrow,n:9418,r:9419#0,left: shorter than body and gap,,,yes,5,5,,,0,,,0,0,0,,r:9425#0>r:9420#0
+heathrow,n:9475,r:9476#0,left: shorter than body and gap,,,,5.5,5.5,,,0,,,0,0,0,,r:9500#0>r:9501#0
+heathrow,n:9555,r:9558#0,left: shorter than body and gap,,,,5.05,5.05,,,0,,,0,0,0,,r:9557#0
+heathrow,n:9604,r:9605#1,moves,,yes,,25.28,25.28,20.88,4.4,3,3,,0,0,0,,r:9606#2
+london-city-airport,n:109,r:2199#0,left: shorter than body and gap,,,,3.73,3.73,,,0,,,0,0,0,,r:110#0>r:1192#0
+london-city-airport,n:1170,r:2210#0,moves,,,,30.21,30.21,28.31,1.9,4,4,,0,0,0,,r:2213#1
+london-city-airport,n:1170,r:2213#0,left: shorter than body and gap,,,,6.22,6.22,,,0,,,0,0,0,,r:2210#0>r:1172#0
+london-city-airport,n:1170,r:2213#1,left: shorter than body and gap,,,,6.51,6.51,,,1,,,0,0,0,,r:2210#0 r:2210#0>r:1172#0
+london-city-airport,n:1185,r:1186#0,moves,,yes,,40.13,40.13,35.63,4.5,6,5,,0,0,0,,r:2235#1
+london-city-airport,n:1185,r:2235#1,moves,,yes,,20.34,20.34,13.34,7.0,3,2,,0,0,0,,r:1186#0 r:1186#0>r:1543#0 r:1186#0>r:1543#1
+london-city-airport,n:1606,r:10093#0,left: shorter than body and gap,,,,5.05,5.05,,,0,,,0,0,0,,r:2196#0 r:10096#0>r:2196#0
+london-city-airport,n:2558,r:2562#0,left: shorter than body and gap,signal,yes,yes,5.03,5.03,,,0,,,0,0,0,,r:2559#1>r:2563#1
+london-city-airport,n:258,r:2410#0,left: shorter than body and gap,,,,2.94,2.94,,,0,,,0,0,0,,r:264#0>r:578#0
+london-city-airport,n:48,r:1545#0,left: shorter than body and gap,,,,1.71,1.71,,,0,,,0,0,0,,r:49#0>r:921#0
+london-city-airport,n:508,r:1220#1,moves,,,,27.76,27.76,26.26,1.5,4,4,,0,0,0,,r:509#0
+london-city-airport,n:508,r:509#0,left: shorter than body and gap,,,,5.42,5.42,,,0,,,0,0,0,,r:1220#1 r:1220#1>r:1507#1
+london-city-airport,n:589,r:594#0,left: shorter than body and gap,,,,1.48,1.48,,,0,,,0,0,0,,r:2011#0
+london-city-airport,n:634,r:1544#0,left: shorter than body and gap,,,,1.67,1.67,,,0,,,0,0,0,,r:1548#0>r:636#0
+london-city-airport,n:769,r:926#0,left: shorter than body and gap,,,,4.98,4.98,,,0,,,0,0,0,,r:771#0 r:1820#0>r:771#0
+london-city-airport,n:777,r:925#0,left: shorter than body and gap,,,,5.02,5.02,,,0,,,0,0,0,,r:932#0>r:779#0
+london-city-airport,n:853,r:2527#0,left: needs more than 14 m,,,yes,50.01,50.01,,,7,,,0,0,0,,r:1131#0
+london-city-airport,n:94,r:93#0,moves,,yes,,54.03,54.03,47.13,6.9,8,7,,1,0,0,,r:218#1
+luebeck,n:1210,r:1211#0,left: shorter than body and gap,,,,0.69,0.69,,,0,,,0,0,0,,r:1217#0
+luebeck,n:1219,r:1220#0,left: shorter than body and gap,,,,0.7,0.7,,,0,,,0,0,0,,r:1223#0
+luebeck,n:1221,r:1226#0,left: shorter than body and gap,,,,0.7,0.7,,,0,,,0,0,0,,r:1222#0
+luebeck,n:1224,r:1225#0,left: shorter than body and gap,,,,0.27,0.27,,,0,,,0,0,0,,r:1227#0
+luebeck,n:1368,r:2193#0,left: shorter than body and gap,,,yes,5.89,5.89,,,0,,,0,0,0,,r:2461#3 r:2461#3>r:2194#0
+luebeck,n:1368,r:2471#0,left: shorter than body and gap,,,yes,5,5,,,0,,,0,0,0,,r:2461#0 r:2461#0>r:2470#0
+luebeck,n:1393,r:1398#0,left: shorter than body and gap,,,,3.58,3.58,,,0,,,0,0,0,,r:2431#0 r:1394#0>r:2431#0
+luebeck,n:1393,r:2432#0,left: shorter than body and gap,,,,4.85,4.85,,,0,,,0,0,0,,r:1398#0>r:1395#0
+luebeck,n:1465,r:2032#0,left: shorter than body and gap,,,,4.84,4.84,,,0,,,0,0,0,,r:1468#0>r:3752#0
+luebeck,n:1586,r:2323#0,left: shorter than body and gap,signal,,,5,5,,,0,,,0,0,0,,r:1587#1>r:1589#1
+luebeck,n:1590,r:2332#0,left: shorter than body and gap,,yes,,6.19,6.19,,,0,,,0,0,0,,r:1591#0>r:1593#0 r:1591#1>r:1593#1
+luebeck,n:1594,r:2331#0,left: shorter than body and gap,signal,,,4.97,4.97,,,0,,,0,0,0,,r:1595#1>r:1597#1
+luebeck,n:1598,r:2324#0,left: shorter than body and gap,,,,5.85,5.85,,,0,,,0,0,0,,r:1599#1>r:1600#1
+luebeck,n:1855,r:1856#0,left: shorter than body and gap,,,,2.41,2.41,,,0,,,0,0,0,,r:1912#0>r:1858#0
+luebeck,n:1956,r:2033#0,left: shorter than body and gap,,,,5.12,5.12,,,0,,,0,0,0,,r:1957#0>r:2388#0
+luebeck,n:2460,r:2462#0,left: shorter than body and gap,,,yes,5,5,,,0,,,0,0,0,,r:1639#0 r:2023#0 r:1639#0>r:2023#0 r:2023#0>r:2463#0
+luebeck,n:438,r:976#0,left: shorter than body and gap,,,yes,4.59,4.59,,,0,,,0,0,0,,r:440#0 r:443#0 r:443#0>r:440#0 r:443#0>r:977#0
+luebeck,n:948,r:2287#0,left: shorter than body and gap,,,,3.01,3.01,,,0,,,0,0,0,,r:953#0>r:950#0
+munich,n:182,r:1172#0,left: shorter than body and gap,,,,4.79,4.79,,,0,,,0,0,0,,r:184#0>r:221#0
+munich,n:2102,r:779#0,left: shorter than body and gap,,,,4.05,4.05,,,0,,,0,0,0,,r:778#0>r:2103#0
+munich,n:215,r:220#0,left: shorter than body and gap,,,,4.14,4.14,,,0,,,0,0,0,,r:216#0>r:1068#0
+munich,n:474,r:728#0,moves,signal,,yes,26.69,23.69,21.49,2.2,3,3,,0,0,0,9.47745239762742,r:1355#0
+munich,n:895,r:1027#0,left: shorter than body and gap,,yes,,3.13,3.13,,,0,,,0,0,0,,r:1024#0 r:899#0
+munich,n:898,r:899#0,left: shorter than body and gap,,yes,,5.02,5.02,,,0,,,0,0,0,,r:1027#0
+philadelphia,n:1119,r:1602#0,left: shorter than body and gap,,,,2.57,2.57,,,0,,,0,0,0,,r:1122#0>r:1603#1
+philadelphia,n:1230,r:1721#0,left: shorter than body and gap,signal,yes,,5,5,,,0,,,0,0,0,,r:1233#0 r:1229#0>r:1233#0
+philadelphia,n:1232,r:1233#0,left: shorter than body and gap,signal,yes,yes,5.01,5.01,,,0,,,0,0,0,,r:1721#0
+philadelphia,n:162,r:1685#0,moves,,,,15.28,15.28,14.28,1.0,2,2,,0,0,0,,r:1686#0
+philadelphia,n:2938,r:2943#0,left: shorter than body and gap,,,,4.79,4.79,,,0,,,0,0,0,,r:2939#0>r:3046#0
+philadelphia,n:2941,r:2942#0,left: shorter than body and gap,,,,4.82,4.82,,,0,,,0,0,0,,r:2946#0>r:3043#0
+philadelphia,n:436,r:513#0,left: shorter than body and gap,signal,,,5,5,,,0,,,0,0,0,,r:1805#0>r:1806#0
+philadelphia,n:534,r:1841#0,left: shorter than body and gap,signal,,,2.61,2.61,,,0,,,0,0,0,,r:1608#2 r:1608#2>r:576#2
+philadelphia,n:534,r:1841#1,left: shorter than body and gap,signal,,,2.61,2.61,,,0,,,0,0,0,,r:1608#2>r:576#2
+philadelphia,n:534,r:1841#2,left: shorter than body and gap,signal,,,2.61,2.61,,,0,,,0,0,0,,r:1608#2>r:576#2
+philadelphia,n:534,r:1841#3,left: shorter than body and gap,signal,,,2.61,2.61,,,0,,,0,0,0,,r:1608#2>r:576#2
+philadelphia,n:625,r:624#0,moves,signal,yes,,62.68,59.4,56.1,3.3,9,8,,0,0,0,,r:628#0
+philadelphia,n:642,r:1226#4,moves,signal,yes,,9.59,9.59,7.69,1.9,1,1,,0,0,0,,r:1434#1 r:1237#1>r:1434#1
+philadelphia,n:672,r:781#0,moves,signal,yes,,50.48,47.48,44.48,3.0,7,6,,0,0,0,,r:1430#0
+philadelphia,n:673,r:674#1,left: shorter than body and gap,signal,,yes,5,5,,,0,,,0,0,0,,r:1428#1
+philadelphia,n:696,r:836#2,moves,,yes,,12.72,12.72,12.42,0.3,1,1,,0,0,0,,r:712#0
+sindelfingen,n:1102,r:1110#0,left: shorter than body and gap,,,,4.11,4.11,,,0,,,0,0,0,,r:1103#0>r:1113#0
+sindelfingen,n:1157,r:1160#0,moves,,yes,,114.11,114.11,113.31,0.8,17,17,,0,0,0,,r:1170#0
+sindelfingen,n:1157,r:1170#0,left: needs more than 14 m,,yes,,337.26,337.26,,,51,,,0,0,0,,r:1159#0 r:1160#0
+sindelfingen,n:1162,r:1169#0,moves,,yes,,16.53,16.53,9.43,7.1,2,1,,0,0,0,,r:1164#0
+sindelfingen,n:1566,r:1571#0,left: shorter than body and gap,,,,4.93,4.93,,,0,,,0,0,0,,r:1577#0 r:1578#0
+sindelfingen,n:1566,r:1577#0,moves,,,,10.9,10.9,8.8,2.1,1,1,,0,0,0,,r:1571#0
+sindelfingen,n:167,r:1111#0,left: shorter than body and gap,,,,4.14,4.14,,,0,,,0,0,0,,r:1107#0>r:169#0
+sindelfingen,n:294,r:1198#0,moves,,yes,,24.47,24.47,22.97,1.5,3,3,,0,0,0,,r:298#0
+sindelfingen,n:364,r:367#0,left: shorter than body and gap,,,,5,5,,,0,,,0,0,0,,r:1058#0>r:1060#0 r:1058#0>r:366#0
+sindelfingen,n:535,r:1578#0,moves,,yes,,10.9,10.9,9.7,1.2,1,1,,0,0,0,,r:1576#0
+sindelfingen,n:547,r:1217#0,left: shorter than body and gap,,,,4.14,4.14,,,0,,,0,0,0,,r:548#0
+sindelfingen,n:547,r:548#0,left: shorter than body and gap,,,,4.09,4.09,,,0,,,0,0,0,,r:1217#0
+sindelfingen,n:554,r:555#0,left: shorter than body and gap,,,,2.42,2.42,,,0,,,0,0,0,,r:1221#0 r:1221#0>r:1223#0
+sindelfingen,n:575,r:576#0,left: shorter than body and gap,,,,5,5,,,0,,,0,0,0,,r:1061#0>r:975#0
+sindelfingen,n:575,r:576#1,left: shorter than body and gap,,,,5,5,,,0,,,0,0,0,,r:1061#0>r:975#0
+sindelfingen,n:655,r:1031#0,left: lane too short for a clear place,,,,6.98,6.98,,,1,,,0,0,0,,r:1178#0 r:1179#0
+sindelfingen,n:655,r:1179#0,moves,,,,237.55,237.55,234.45,3.1,36,36,,0,0,0,,r:1031#0
+sindelfingen,n:68,r:69#0,moves,,yes,,71.05,71.05,69.55,1.5,10,10,,0,0,0,,r:245#0
+sindelfingen,n:87,r:88#0,left: shorter than body and gap,,yes,,5,5,,,0,,,0,0,0,,r:645#0 r:1056#0>r:645#0 r:1056#1>r:645#0
+sindelfingen,n:906,r:907#0,left: shorter than body and gap,,,,1.67,1.67,,,0,,,0,0,0,,r:1239#0>r:1235#0
+york,n:112,r:1752#1,left: shorter than body and gap,signal,yes,yes,5.12,5.12,,,0,,,0,0,0,,r:3284#1
+york,n:1188,r:1907#0,left: shorter than body and gap,signal,,,4.36,4.36,,,0,,,0,0,0,,r:1901#0>r:1190#0
+york,n:1219,r:2806#0,left: shorter than body and gap,,,,2.01,2.01,,,0,,,0,0,0,,r:1221#0 r:1224#0>r:1221#0
+york,n:1222,r:2607#0,left: shorter than body and gap,,,,5,5,,,0,,,0,0,0,,r:1226#0 r:1223#0>r:1226#0
+york,n:1231,r:2219#0,left: shorter than body and gap,,,,4,4,,,0,,,0,0,0,,r:1232#0>r:1234#0
+york,n:1309,r:3397#0,left: shorter than body and gap,,,,4.99,4.99,,,0,,,0,0,0,,r:1308#0>r:3320#0
+york,n:1482,r:3012#0,left: shorter than body and gap,,,,3.91,3.91,,,0,,,0,0,0,,r:1487#0>r:1484#0
+york,n:1524,r:2595#0,left: shorter than body and gap,,,,4.02,4.02,,,0,,,0,0,0,,r:1525#0>r:1528#0
+york,n:1541,r:3409#0,left: shorter than body and gap,,,,5.83,5.83,,,0,,,0,0,0,,r:1542#0 r:1542#0>r:3124#0
+york,n:1749,r:2307#0,left: shorter than body and gap,signal,,,5.55,5.55,,,0,,,0,0,0,,r:3283#0>r:1751#0
+york,n:1749,r:3283#1,left: shorter than body and gap,signal,,,5.02,5.02,,,0,,,0,0,0,,r:1752#1 r:2307#1>r:1752#1
+york,n:2011,r:2012#0,moves,,,,18.23,18.23,15.63,2.6,2,2,,1,0,0,,r:2645#0
+york,n:2011,r:2645#0,left: lane too short for a clear place,,,,6.71,6.71,,,1,,,0,0,0,,r:2012#0
+york,n:2094,r:2095#0,left: shorter than body and gap,,,,5,5,,,0,,,0,0,0,,r:3234#0>r:2097#0
+york,n:2113,r:2534#0,left: shorter than body and gap,,,,2.85,2.85,,,0,,,0,0,0,,r:2538#0>r:2115#0
+york,n:2289,r:2290#0,left: shorter than body and gap,,,,3.66,3.66,,,0,,,0,0,0,,r:2294#0>r:2299#0
+york,n:2289,r:2294#0,left: shorter than body and gap,,,,4.27,4.27,,,0,,,0,0,0,,r:2298#0>r:2291#0
+york,n:231,r:3650#0,left: shorter than body and gap,,,,5,5,,,0,,,0,0,0,,r:3295#0
+york,n:239,r:2927#0,left: shorter than body and gap,,,,3.39,3.39,,,0,,,0,0,0,,r:240#0>r:243#0
+york,n:252,r:2125#0,left: shorter than body and gap,,,,3.54,3.54,,,0,,,0,0,0,,r:253#0>r:3241#0
+york,n:2544,r:2549#0,left: shorter than body and gap,,,,3.09,3.09,,,0,,,0,0,0,,r:2897#0 r:2897#0>r:2546#0 r:2897#0>r:2548#0
+york,n:2544,r:2897#0,left: shorter than body and gap,,,,2.9,2.9,,,0,,,0,0,0,,r:2548#0 r:2545#0>r:2548#0
+york,n:2598,r:2760#0,left: shorter than body and gap,,,,5,5,,,0,,,0,0,0,,r:3031#0>r:2600#0
+york,n:3214,r:4642#0,left: shorter than body and gap,,,,3.6,3.6,,,0,,,0,0,0,,r:3215#0 r:3215#0>r:4643#0 r:3215#0>r:4645#0
+york,n:3328,r:3495#0,left: shorter than body and gap,signal,,yes,5.85,5.85,,,0,,,0,0,0,,r:3331#0 r:3329#0>r:3331#0
+york,n:3336,r:3496#0,left: shorter than body and gap,signal,,yes,5,5,,,0,,,0,0,0,,r:3337#0>r:3339#0
+york,n:413,r:3312#0,left: shorter than body and gap,,,,5.04,5.04,,,0,,,0,0,0,,r:3315#0>r:415#0
+york,n:428,r:2287#0,left: shorter than body and gap,,,,4.35,4.35,,,0,,,0,0,0,,r:432#0 r:429#0>r:432#0
+york,n:431,r:2284#0,left: shorter than body and gap,,,,5,5,,,0,,,0,0,0,,r:432#0>r:435#0
+york,n:4583,r:888#0,left: shorter than body and gap,,,,2.35,2.35,,,0,,,0,0,0,,r:887#0>r:4585#0
+york,n:4740,r:2774#0,left: shorter than body and gap,,,,2.23,2.23,,,0,,,0,0,0,,r:4743#0 r:4743#0>r:13752#0
+york,n:637,r:2181#0,left: shorter than body and gap,,,yes,4.77,4.77,,,0,,,0,0,0,,r:638#0 r:638#0>r:2180#0 r:638#0>r:641#0
+york,n:649,r:2966#0,left: shorter than body and gap,,,,4.71,4.71,,,0,,,0,0,0,,r:650#0>r:653#0
+york,n:673,r:674#0,left: shorter than body and gap,,,,1.21,1.21,,,0,,,0,0,0,,r:1716#0 r:1716#0>r:676#0 r:1716#0>r:676#1
+york,n:682,r:683#0,left: shorter than body and gap,,,,3.79,3.79,,,0,,,0,0,0,,r:690#0>r:1626#0
+york,n:736,r:2341#0,left: shorter than body and gap,,,,5.04,5.04,,,0,,,0,0,0,,r:741#0>r:738#0
+york,n:76,r:4575#0,left: shorter than body and gap,,,,4.99,4.99,,,0,,,0,0,0,,r:74#0>r:2791#0
+york,n:972,r:973#0,left: shorter than body and gap,,,,5.02,5.02,,,0,,,0,0,0,,r:988#0 r:977#0>r:988#0
+zurich-airport,n:1335,r:2569#0,left: shorter than body and gap,,,,5.33,5.33,,,0,,,0,0,0,,r:1336#0>r:1339#0
+zurich-airport,n:1487,r:1490#0,moves,,yes,,73.08,73.08,67.28,5.8,11,10,,0,0,0,,r:5897#0
+zurich-airport,n:1565,r:3460#0,moves,,yes,,23.93,23.93,21.63,2.3,3,3,yes,0,0,0,,r:1569#0
+zurich-airport,n:2229,r:4891#0,left: shorter than body and gap,,,yes,6.08,6.08,,,0,,,0,0,0,,r:2238#0>r:2231#0
+zurich-airport,n:2755,r:2756#0,moves,,yes,,19.36,19.36,17.46,1.9,2,2,yes,0,0,0,,r:3454#0
+zurich-airport,n:2758,r:2763#0,moves,,yes,,15.82,15.82,13.92,1.9,2,2,yes,0,0,0,,r:3460#0
+zurich-airport,n:2819,r:2935#0,left: shorter than body and gap,,,,3.58,3.58,,,0,,yes,0,0,0,,r:2824#0>r:2821#0 r:2939#0>r:2821#0
+zurich-airport,n:2822,r:5559#0,left: shorter than body and gap,,,,2.81,2.81,,,0,,yes,0,0,0,,r:2827#0>r:2824#0
+zurich-airport,n:2842,r:5171#0,moves,,,yes,12.78,12.78,12.38,0.4,1,1,,0,0,0,,r:2843#0
+zurich-airport,n:295,r:296#0,moves,,yes,,120.81,120.81,120.61,0.2,18,18,,0,0,0,,r:6018#0
+zurich-airport,n:2978,r:3366#0,moves,signal,yes,,13.04,10.04,9.34,0.7,1,1,,0,0,0,,r:3385#0
+zurich-airport,n:2978,r:3385#0,moves,signal,yes,,35,32,31.7,0.3,4,4,,0,0,0,,r:3366#0
+zurich-airport,n:3022,r:3373#0,left: shorter than body and gap,,yes,,5,5,,,0,,,0,0,0,,r:3370#0>r:3024#0
+zurich-airport,n:3288,r:5396#0,left: shorter than body and gap,,,,4.62,4.62,,,0,,,0,0,0,,r:3293#0>r:3290#0
+zurich-airport,n:3919,r:3920#0,moves,,yes,,37.95,37.95,37.65,0.3,5,5,yes,0,0,0,,r:3921#0
+zurich-airport,n:4016,r:5794#0,left: shorter than body and gap,,,,4.68,4.68,,,0,,,0,0,0,,r:5797#0>r:4018#0
+zurich-airport,n:43,r:6189#0,left: lane too short for a clear place,,yes,,7.55,7.55,,,1,,,0,0,0,,r:824#0
+zurich-airport,n:4489,r:4490#0,moves,,,,137.25,137.25,133.75,3.5,21,20,yes,0,0,0,,r:4722#0
+zurich-airport,n:4811,r:20931#0,left: shorter than body and gap,,,,4.77,4.77,,,0,,,0,0,0,,r:7853#0>r:7956#0
+zurich-airport,n:4866,r:5598#0,left: shorter than body and gap,,,,0.69,0.69,,,0,,,0,0,0,,r:4868#0
+zurich-airport,n:50,r:54#0,moves,,,,88.19,88.19,84.99,3.2,13,13,,0,0,0,,r:365#0
+zurich-airport,n:5024,r:5025#0,left: shorter than body and gap,,,,0.7,0.7,,,0,,,0,0,0,,r:5596#0
+zurich-airport,n:5172,r:7602#0,left: shorter than body and gap,,,,1.07,1.07,,,0,,,0,0,0,,r:5173#0 r:5173#0>r:7598#0
+zurich-airport,n:5221,r:5431#0,left: shorter than body and gap,,,,5,5,,,0,,,0,0,0,,r:5226#0>r:5223#0
+zurich-airport,n:5254,r:5265#0,left: shorter than body and gap,,yes,,4.93,4.93,,,0,,yes,0,0,0,,r:5981#0 r:5255#0>r:5981#0
+zurich-airport,n:5263,r:5425#0,left: shorter than body and gap,,,,4.49,4.49,,,0,,,0,0,0,,r:5264#0>r:5267#0
+zurich-airport,n:5502,r:5503#0,left: shorter than body and gap,,,,0.69,0.69,,,0,,,0,0,0,,r:5597#0
+zurich-airport,n:5690,r:5701#0,left: shorter than body and gap,signal,,,5,5,,,0,,,0,0,0,,r:5689#0>r:5695#0
+zurich-airport,n:7625,r:8017#0,left: shorter than body and gap,,,,5,5,,,0,,,0,0,0,,r:7627#0
+zurich-airport,n:7856,r:4813#0,left: shorter than body and gap,,,,4.76,4.76,,,0,,,0,0,0,,r:4814#0>r:7858#0
+zurich-airport,n:823,r:824#0,left: shorter than body and gap,,,yes,5.75,5.75,,,0,,,0,0,0,,r:6189#0
+zurich-airport,n:846,r:850#0,moves,,yes,,63.04,63.04,61.84,1.2,9,9,,0,0,0,,r:3507#0
+zurich-airport,n:864,r:6195#0,left: shorter than body and gap,,yes,,5.04,5.04,,,0,,,0,0,0,,r:867#0
+zurich-airport,n:897,r:2454#0,moves,,yes,,24.04,24.04,23.44,0.6,3,3,,0,0,0,,r:898#0
+zurich-airport,n:897,r:898#0,moves,,yes,,45.01,45.01,44.61,0.4,6,6,,0,0,0,,r:2454#0
+zurich-airport,n:976,r:1741#0,moves,,,,129.15,129.15,126.55,2.6,19,19,,0,0,0,,r:5004#0
