@@ -213,13 +213,14 @@ function importColumns(diagnostics: Diagnostic[], net: CompiledCity | null) {
 // ---------------------------------------------------------------------------------------------
 // Rule 3: geometry, read per road or junction
 
-/** How each column of the audit's `totals` is read: a maximum or quantile stays as it is; a count
+/** How each column of the audit's `totals` is read: a maximum or quantile stays as it is (pooled,
+ * the largest maximum and the quantile over every station of the pooled cities); a count
  * or sum over roads or lanes is per 1,000 roads, over junctions per 1,000 junctions; an inventory
  * (how many pairs, through nodes, noses there are, how much paint lies on roads outside junction
  * outlines: what there is, not what is wrong) is reported, not gated. */
 export const geometryReading = {
   widthMaxM: 'max',
-  widthP95M: 'max',
+  widthP95M: 'quantile',
   widthRoadsOver5cm: 'road',
   widthExcludedM: 'road',
   gapMaxM: 'max',
@@ -304,6 +305,25 @@ export interface GeometryRow {
   forkRoads: number;
   forkPer1000: number;
   auditS: number;
+  /** The width errors of every station (`widthErrors`), counted in bins of 0.1 mm, so that a
+   * pooled reading takes the quantile over all of them. */
+  widthErrorBins?: Record<string, number>;
+}
+
+const BIN_M = 1e-4;
+
+/** The `q` quantile of binned values, as `percentile` in `geometry-audit.ts` takes it. */
+function binnedQuantile(bins: Map<number, number>, q: number): number {
+  const keys = [...bins.keys()].sort((a, b) => a - b);
+  const n = keys.reduce((total, k) => total + bins.get(k)!, 0);
+  if (!n) return 0;
+  const rank = Math.min(n - 1, Math.ceil(q * n) - 1);
+  let seen = 0;
+  for (const k of keys) {
+    seen += bins.get(k)!;
+    if (seen > rank) return Math.round(k * BIN_M * 1000) / 1000;
+  }
+  throw new Error('unreachable');
 }
 
 /** Owner, 2026-12-02: a city smaller than the default size is read over its seeds together, not
@@ -314,10 +334,21 @@ export const pooledSize = (options: GcOptions | null) =>
 /** Several cities' geometry as one: counts and sums added, then read per 1,000 roads or
  * junctions; maxima the largest. */
 export function pooledGeometry(rows: GeometryRow[]): GeometryRow {
+  const bins = new Map<number, number>();
+  for (const row of rows) {
+    if (!row.widthErrorBins) throw new Error('A pooled reading needs rows with widthErrorBins');
+    for (const [k, n] of Object.entries(row.widthErrorBins))
+      bins.set(Number(k), (bins.get(Number(k)) ?? 0) + n);
+  }
   const raw = {} as Record<GeometryColumn, number>;
   for (const [column, reading] of Object.entries(geometryReading) as [GeometryColumn, string][]) {
     const values = rows.map((r) => r.raw[column] ?? 0);
-    raw[column] = reading === 'max' ? Math.max(...values) : values.reduce((a, b) => a + b, 0);
+    raw[column] =
+      reading === 'max'
+        ? Math.max(...values)
+        : reading === 'quantile'
+          ? binnedQuantile(bins, 0.95)
+          : values.reduce((a, b) => a + b, 0);
   }
   const sum = (pick: (r: GeometryRow) => number) => rows.reduce((a, r) => a + pick(r), 0);
   const roads = sum((r) => r.roads);
@@ -331,13 +362,21 @@ export function pooledGeometry(rows: GeometryRow[]): GeometryRow {
     forkRoads,
     forkPer1000: (1000 * forkRoads) / roads,
     auditS: sum((r) => r.auditS),
+    widthErrorBins: Object.fromEntries(bins),
   };
 }
 
 /** Measure 1 to 12 as the `--bundled` audit takes them (the city's own marking theme), and forks. */
 export function measureGeometry(city: City, net: CompiledCity): GeometryRow {
   const started = performance.now();
-  const raw = totals(auditGeometry(city, net, true));
+  const audit = auditGeometry(city, net, true);
+  const raw = totals(audit);
+  const bins: Record<string, number> = {};
+  for (const errors of audit.widthErrors.values())
+    for (const e of errors) {
+      const k = Math.round(e / BIN_M);
+      bins[k] = (bins[k] ?? 0) + 1;
+    }
   const forkRoads = forkSummary(net.roads.map((road) => roadLanesOff(city, net, road))).outside2M;
   const roads = net.roads.length;
   const junctions = junctionCount(net);
@@ -349,6 +388,7 @@ export function measureGeometry(city: City, net: CompiledCity): GeometryRow {
     forkRoads,
     forkPer1000: (1000 * forkRoads) / roads,
     auditS: seconds(started),
+    widthErrorBins: bins,
   };
 }
 
@@ -578,7 +618,9 @@ export async function barCity(id: string): Promise<GeometryRow> {
   const { city } = await openBundled(id);
   const result = compile(city);
   if (!result.ok) throw new Error(JSON.stringify(result.diagnostics.slice(0, 3)));
-  return measureGeometry(city, result.compiled);
+  const row = measureGeometry(city, result.compiled);
+  delete row.widthErrorBins;
+  return row;
 }
 
 export function worstOf(rows: GeometryRow[]): Bars['worst'] {

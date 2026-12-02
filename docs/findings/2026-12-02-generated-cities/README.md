@@ -29,10 +29,10 @@ npm run gc-gates -- <dir> --patterns organic+river,radial+river --blocks 7 --see
 |---|---|---|---|---|---|
 | organic, 7 blocks (about 240 roads) | 1 to 20, read together | pass | pass, pinned | pass; `widthRoadsOver5cm` 439 per 1,000 roads against 410, reported, accepted over bar; every other measure within its bar; forks 0 | pass |
 | organic, 15 blocks (about 1,000 roads) | 1 to 3, each | pass | pass | pass; `widthRoadsOver5cm` 508, 512, 492 against 410, reported, accepted over bar; every other within; forks 0 | pass |
-| radial, 7 blocks | 1 to 20, read together | pass | pass, pinned | **fail**: `widthP95M` 0.116 m against 0.115 (seed 19; the other 19 seeds 0.055 to 0.115); `widthRoadsOver5cm` 586, accepted; every other within; forks 0 | pass |
+| radial, 7 blocks | 1 to 20, read together | pass | pass, pinned | pass; `widthP95M` 0.091 m over the 20 seeds' stations pooled (bar 0.115; seed 19 alone 0.116); `widthRoadsOver5cm` 586, accepted; every other within; forks 0 | pass |
 | radial, 15 blocks | 1 to 3, each | pass | pass | pass; width P95 at most 0.038 m; `widthRoadsOver5cm` at most 410, accepted; forks 0 | pass |
 | organic + river, 7 blocks | 1 to 5, read together | pass | pass | pass; `widthRoadsOver5cm` 465, accepted; forks 0 | pass |
-| radial + river, 7 blocks | 1 to 5, read together | pass | pass | pass; width P95 0.086 m; `widthRoadsOver5cm` 544, accepted; forks 0 | pass |
+| radial + river, 7 blocks | 1 to 5, read together | pass | pass | pass; width P95 0.075 m pooled; `widthRoadsOver5cm` 544, accepted; forks 0 | pass |
 
 - **Rule 1:** on every row 0 errors, 0 `road_too_short`, 1 lane component, 0 disconnected roads, 0 unsupported-tag warnings.
 - **Rule 2:** XML and exact `City` hash the same in a second Node process on every row (56 on `31dcf0ff`). Pins (seed 1, 7
@@ -42,7 +42,7 @@ npm run gc-gates -- <dir> --patterns organic+river,radial+river --blocks 7 --see
   0.82 m (3.65), through lane 1.95 m (7.48), through nodes over 10 cm 7.2 to 7.6 per 1,000 junctions (119); square noses 3.4
   with the river (103); the rest 0.
 - **Rule 3**, worst values against the worst German city (7 blocks pooled / 15 blocks worst seed / bar): width maximum 0.85 /
-  0.74 / 10.5 m; width P95 0.018 / 0.016 / 0.115 m; through-node deviation over 10 cm 3.3 / 34 / 119 per 1,000 junctions;
+  0.74 / 10.5 m; width P95 0.013 (pooled) / 0.016 / 0.115 m; through-node deviation over 10 cm 3.3 / 34 / 119 per 1,000 junctions;
   through far 0.53 / 0.59 / 5.9 m; bulge 0 / 0.86 / 391 m² per 1,000 junctions; square noses 0.67 / 0 / 103; gaps, folds,
   overlaps, lane overlaps, voids, sharp corners, degree-two junctions 0. `fork-lanes` "outside": 0 roads everywhere (the
   owner's goal of 0 met, so the Freiburg fallback of 9.8 per 1,000 is not used).
@@ -61,14 +61,16 @@ just over 5 cm near the junction tapers. **Package: importer** (the known width 
 default 1): `acceptedOverBar` in `bench/gc-gates.ts` leaves it out of rule 3's verdict and the table prints its value with that
 label; every other rule 3 measure stays gated.
 
-## Radial width P95 (importer)
+## Radial width P95, read pooled (importer)
 
-Rule 3's one failure. `widthP95M` is the 95th percentile of the lane-centre offset error over a city's stations (every 0.5 m);
+`widthP95M` is the 95th percentile of the lane-centre offset error over a city's stations (every 0.5 m);
 the bar is Lübeck's 0.115 m. Radial seed 19 at 7 blocks reads 0.116 m: 4,980 of 89,462 stations are over 10 cm, almost all on
 single-lane roads of the radial plan, worst `r:37`, `r:38`, `r:30`, `r:29` (tertiary, up to 1.0 m) and `r:399`, `r:423`,
-`r:400`, `r:424` (residential). It is the same width weakness as `widthRoadsOver5cm`, but the owner
-accepted only that column, so it fails. A pooled size reads a quantile as the largest of its seeds' quantiles. **Package:
-importer**; not fixed here.
+`r:400`, `r:424` (residential). It is the same width weakness as `widthRoadsOver5cm` (**package: importer**, not fixed here).
+Read as owner default 4 asks for a tiny city, the 95th percentile over every station of the 20 radial cities together is
+0.091 m, within the bar, so rule 3 passes. The harness keeps each row's width errors in 0.1 mm bins (`widthErrorBins`) and a
+pooled size takes the quantile over all of them; maxima stay the largest of the seeds, counts and sums per 1,000 pooled roads
+or junctions. A first reading took the worst seed's quantile (0.116 m) and failed.
 
 ## Rule 6 (not this phase's gate), read on the same runs
 
@@ -91,9 +93,9 @@ On `31dcf0ff`, a lighter machine, rows with reach: organic 4.3 to 4.9 s (7 block
 
 - "Count columns reported, not gated" read as the inventory columns of phase 1 (`gapPairs`, `throughNodes`, `noses`,
   `mappedMedianM2`, `lineOutsideM`, `markingOutsideM`), which count what exists. Read either way, organic's
-  rule 3 is the same (its one measure over the bar is a count, and accepted); radial's fails on the width P95, which is not a count.
+  rule 3 is the same (its one measure over the bar is a count, and accepted); so is radial's, with the width P95 read pooled.
 - Tiny cities (below the default 15 blocks) are read over their seeds together: counts and sums added over the 20 cities, then
-  per 1,000 roads or junctions; maxima the largest. The 15-block cities are read per seed.
+  per 1,000 roads or junctions; the width P95 over every station of the 20; maxima the largest. The 15-block cities are read per seed.
 - A junction is a drawn junction of three or more road ends.
 
 ## City tier

@@ -7,6 +7,7 @@ import {
   geometryReading,
   junctionCount,
   measureGeometry,
+  pooledGeometry,
   type GcOptions,
   type GcRow,
   type GeometryColumn,
@@ -64,6 +65,8 @@ test(
     );
     expect(row.morning!.completed + row.morning!.failed).toBeLessThanOrEqual(row.morning!.trips);
     expect(row.geometry!.raw).toEqual(totals(auditGeometry(city, net, true)));
+    // Pooled over one city, the width quantile from the binned errors is the audit's own.
+    expect(pooledGeometry([row.geometry!]).raw).toEqual(row.geometry!.raw);
     expect(row.import).toMatchObject({
       errors: [],
       components: 1,
