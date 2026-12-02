@@ -495,6 +495,8 @@ export function createBuses(
     const { id } = bus;
     if (!stop || vehicles.state[id] !== DRIVING || vehicles.lane[id] !== stop.lane) return;
     if (bus.replan || vehicles.destination[id] !== stop.connector) return;
+    // TASK-481: not on a pass of its stop's lane before the last.
+    if (vehicles.routeStep[id] !== vehicles.route[id]!.roads.length - 1) return;
     const positionM = vehicles.position[id]!;
     const speed = vehicles.speed[id]!;
     const place = freePlace(bus, stop, timeS);
@@ -668,11 +670,24 @@ export function createBuses(
     atStop(id: number, connector: CConnector | undefined, timeS: number) {
       const bus = busOf(id);
       if (!bus) return false;
-      if (bus.phase !== 'road' || connector?.idx !== bus.to || bus.replan) return true;
-      if (bus.stop === -1) {
-        vehicles.position[id] = connector.positionM;
-        offRoad(bus, timeS);
-      } else stand(bus, timeS);
+      if (bus.phase === 'road' && connector?.idx === bus.to && !bus.replan) {
+        if (bus.stop === -1) {
+          vehicles.position[id] = connector.positionM;
+          offRoad(bus, timeS);
+          return true;
+        }
+        stand(bus, timeS);
+        // Past its stop, too fast to stand there: it goes round again.
+        if (bus.phase === 'road' && vehicles.position[id]! > connector.positionM + 0.5)
+          bus.replan = true;
+      }
+      // TASK-481: the engine takes no movement on for a vehicle at its destination, so one that
+      // does not stand there goes no farther than its lane's end.
+      const lane = compiled.lanes[vehicles.lane[id]!];
+      if (lane && vehicles.state[id] === DRIVING && vehicles.position[id]! > lane.lengthM) {
+        vehicles.position[id] = lane.lengthM;
+        vehicles.speed[id] = 0;
+      }
       return true;
     },
     /** After the commit. */

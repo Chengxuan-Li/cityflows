@@ -5,7 +5,7 @@ import { createEngine } from '../../src/sim/engine';
 import { DEFAULT_SIM_PARAMS } from '../../src/sim/params';
 import { busDefaults } from '../../src/transit/bus-operations';
 import { parkingWorld } from '../parking-world';
-import { finished, withBusPlan, type BusCall, type BusRun } from './bus-fixtures';
+import { finished, withBusPlan, type BusCall, type BusRun, onLanes } from './bus-fixtures';
 import { scenario, setup } from './fixtures';
 
 // TASK-452: the 180 s gridlock rule (TASK-077, TASK-442) and buses.
@@ -45,9 +45,10 @@ function street() {
 }
 
 function load(city: City, trips: TripRequest[] = [], params: Partial<SimParams> = {}) {
-  const engine = createEngine();
+  const compiled = setup(city);
+  const engine = onLanes(createEngine(), compiled);
   engine.load({
-    compiled: setup(city),
+    compiled,
     scenario: scenario(),
     trips,
     params: { idm: { ...DEFAULT_SIM_PARAMS.idm, desiredSpeedSd: 0 }, ...params },

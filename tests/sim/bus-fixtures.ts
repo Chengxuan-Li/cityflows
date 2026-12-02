@@ -119,6 +119,32 @@ export const busRecords = (engine: ReturnType<typeof createEngine>) =>
 const stopCount = (engine: ReturnType<typeof createEngine>, block: string) =>
   engine.busRuns().find(({ run }) => run.startsWith(`pt:${block.slice(3).split('/')[0]}@`))!.calls
     .length - 2;
+/** TASK-481: the engine, its steps checking once a simulated second that no bus on the road is
+ * farther on than its lane or movement is long; its patches change the city checked against. */
+export function onLanes<E extends ReturnType<typeof createEngine>>(
+  engine: E,
+  compiled: CompiledCity,
+): E {
+  const { step, patch } = engine;
+  let steps = 0;
+  engine.step = (n = 1) => {
+    for (let i = 0; i < n; i++) {
+      step(1);
+      if (++steps % 10) continue;
+      for (const { vehicle, id } of engine.buses()) {
+        const bus = engine.inspect(vehicle);
+        if (bus?.state !== 'driving') continue;
+        const segment = compiled.lanes[bus.lane] ?? compiled.movements[-bus.lane - 1]!;
+        if (bus.positionM > segment.lengthM + 1e-6)
+          throw new Error(
+            `Bus ${id} at ${bus.positionM} m on ${segment.id} of ${segment.lengthM} m`,
+          );
+      }
+    }
+  };
+  engine.patch = (next) => patch((compiled = next));
+  return engine;
+}
 /** Cars at their destinations and buses off the road. */
 export const finished = (engine: ReturnType<typeof createEngine>) =>
   engine.metrics().trips.completed +
@@ -268,7 +294,7 @@ export function lineHour(
   scenario.demand.personsPerResident = personsPerResident;
   const population = generatePopulation(city, scenario.demand);
   const trips: TripRequest[] = scheduleTrips(city, population, scenario, compiled);
-  const engine = createEngine();
+  const engine = onLanes(createEngine(), compiled);
   engine.load({
     compiled,
     scenario,

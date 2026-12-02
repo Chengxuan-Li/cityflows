@@ -594,7 +594,13 @@ function createRun({
       waitingForLane[id] = 1;
       return;
     }
-    if (destination.lane === lane && destination.positionM >= positionM) {
+    // TASK-481: a bus arrives only on its route's last road; a way that passes its stop's lane
+    // before it loops round to it drives on past the stop.
+    if (
+      destination.lane === lane &&
+      destination.positionM >= positionM &&
+      (id < firstBus || step === route.roads.length - 1)
+    ) {
       arrival[id] = destination.idx;
     } else if (planned?.fromLane === lane && allowedLanes[vehicles.vclass[id]!]![planned.toLane]) {
       vehicles.movement[id] = planned.idx;
