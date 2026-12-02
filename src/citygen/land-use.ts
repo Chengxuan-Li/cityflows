@@ -12,6 +12,7 @@ import {
 } from './buildings';
 import { NAME_PARTS } from './names';
 import { planStreets, type StreetOptions, type StreetPlan, type Tags } from './streets';
+import { riverCrossings } from './water';
 
 /**
  * TASK-462 (GC-2): the land use of a street plan, so that the unchanged importer reads people,
@@ -116,7 +117,13 @@ export function planCity(options: CityOptions): CityPlan {
     throw new RangeError(`Density must be one of ${DENSITIES.join(', ')} residents a hectare`);
   const streets = planStreets(options);
   const random = createRandom(options.seed).derive('land-use');
-  const { faces, innerArea } = blockFaces(streets);
+  const { faces: all, innerArea } = blockFaces(streets);
+  // TASK-461: a face the river runs through (its bridges cross the centreline) holds water: no
+  // zone, no outline; its banks stay open.
+  const river = streets.river;
+  const faces = river
+    ? all.filter((face) => !riverCrossings([...face.ring, face.ring[0]!], river).length)
+    : all;
   const blocks: PlannedBlock[] = faces.map((face) => ({
     face,
     zone: 'residential',

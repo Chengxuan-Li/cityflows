@@ -1,12 +1,25 @@
 import { expect, test } from 'vitest';
+import { bridgeReadings } from '../../bench/gc-probe';
 import { planStreets, type StreetOptions } from '../../src/citygen/streets';
 import { importGenerated } from '../../src/importers/generated';
 import { compile, type CompiledCity } from '../../src/network';
 import { limit } from '../timeouts';
 
-// TASK-461: generated organic grids through the unchanged importer. About 240 roads a city.
+// TASK-461: generated organic and radial plans, with and without a river, through the unchanged
+// importer. About 160 to 240 roads a city.
 
 const organic = (seed: number): StreetOptions => ({ pattern: 'organic', seed, blocks: 7 });
+const radial = (seed: number): StreetOptions => ({ pattern: 'radial', seed, blocks: 7 });
+const river =
+  (pattern: (seed: number) => StreetOptions) =>
+  (seed: number): StreetOptions => ({ ...pattern(seed), river: true });
+/** Each pattern, the options of a seed, and the roads its cities have. */
+const variants = [
+  { name: 'organic', options: organic, roads: [200, 280] },
+  { name: 'radial', options: radial, roads: [180, 300] },
+  { name: 'organic with a river', options: river(organic), roads: [180, 300] },
+  { name: 'radial with a river', options: river(radial), roads: [140, 260] },
+] as const;
 
 function imported(options: StreetOptions) {
   const result = importGenerated(options);
@@ -41,15 +54,15 @@ function stronglyConnected(net: CompiledCity): boolean {
   return reach(next) === net.roads.length && reach(back) === net.roads.length;
 }
 
-test(
-  'T461 20 seeds a pattern: no error, one component, no too-short road, no unintended junction group',
-  () => {
+test.each(variants)(
+  'T461 20 seeds a pattern ($name): no error, one component, no too-short road, no unintended junction group',
+  ({ options, roads: [least, most] }) => {
     for (let seed = 1; seed <= 20; seed++) {
-      const { city, diagnostics, compileDiagnostics, compiled } = imported(organic(seed));
+      const { city, diagnostics, compileDiagnostics, compiled } = imported(options(seed));
       const codes = [...diagnostics, ...compileDiagnostics].map((d) => `${d.severity}:${d.code}`);
       const roads = Object.keys(city.roads).length;
-      expect(roads, `seed ${seed}`).toBeGreaterThan(200);
-      expect(roads, `seed ${seed}`).toBeLessThan(280);
+      expect(roads, `seed ${seed}`).toBeGreaterThan(least);
+      expect(roads, `seed ${seed}`).toBeLessThan(most);
       expect(
         codes.filter((c) => c.startsWith('error')),
         `seed ${seed}`,
@@ -77,11 +90,11 @@ test(
   limit(240_000),
 );
 
-test(
-  'T461 signals where the plan put them',
-  () => {
+test.each(variants)(
+  'T461 signals where the plan put them ($name)',
+  ({ options }) => {
     for (const seed of [1, 2, 3]) {
-      const plan = planStreets(organic(seed));
+      const plan = planStreets(options(seed));
       const planned = plan.nodes
         .filter((n) => n.tags.some(([k, v]) => k === 'highway' && v === 'traffic_signals'))
         .map((n) => n.id)
@@ -92,7 +105,7 @@ test(
           return sign === 'stop' || sign === 'give_way' ? [[n.id, sign]] : [];
         }),
       );
-      const { city } = imported(organic(seed));
+      const { city } = imported(options(seed));
       const nodes = Object.values(city.nodes);
       const signalled = nodes
         .filter((n) => n.control === 'signal')
@@ -115,10 +128,10 @@ test(
   limit(60_000),
 );
 
-test(
-  'T461 lanes, speeds and turn lanes read, none inferred',
-  () => {
-    const { city, diagnostics } = imported(organic(4));
+test.each(variants)(
+  'T461 lanes, speeds and turn lanes read, none inferred ($name)',
+  ({ options }) => {
+    const { city, diagnostics } = imported(options(4));
     const guessed = ['lanes', 'speedLimitMps', 'oneway', 'sharedLane', 'lanes:bus'];
     for (const road of Object.values(city.roads))
       expect(
@@ -149,12 +162,51 @@ test(
     expect([...speeds].sort()).toEqual([30, 50]);
     const roundabout = Object.values(city.roads).filter((r) =>
       r.provenance.osmIds?.some((id) =>
-        planStreets(organic(4)).ways.some(
+        planStreets(options(4)).ways.some(
           (w) => w.id === id && w.tags.some(([k, v]) => k === 'junction' && v === 'roundabout'),
         ),
       ),
     );
     expect(roundabout.length).toBe(4);
+  },
+  limit(60_000),
+);
+
+test.each([variants[2], variants[3]])(
+  'T461 bridges above the river ($name)',
+  ({ options }) => {
+    const rows: string[] = [];
+    for (const seed of [1, 2, 3]) {
+      const plan = planStreets(options(seed));
+      const planned = plan.ways.filter((way) => way.bridge).map((way) => way.id);
+      const { city, compiled } = imported(options(seed));
+      const bridges = Object.values(city.roads).filter((road) => road.layer === 1);
+      // Each planned bridge comes back as the roads of its two directions, on a deck at layer 1
+      // between nodes on the ground.
+      expect(
+        [...new Set(bridges.flatMap((road) => road.provenance.osmIds!))].sort((a, b) => a - b),
+        `seed ${seed}`,
+      ).toEqual(planned);
+      for (const road of bridges)
+        expect([city.nodes[road.from]!.layer, city.nodes[road.to]!.layer], road.id).toEqual([0, 0]);
+      expect(
+        (city.context?.features ?? []).some((f) => f.kind === 'area' && f.class === 'water'),
+      ).toBe(true);
+      for (const reading of bridgeReadings(city, compiled)) {
+        // `network/heights.ts`: ramps of 60 m (or half the road) up to a 5 m deck.
+        expect(reading.deckM, reading.road).toBe(5);
+        expect(reading.endsM, reading.road).toEqual([0, 0]);
+        expect(reading.overWaterM, reading.road).toBeGreaterThan(30);
+        expect(reading.lowestOverWaterM, reading.road).toBeGreaterThan(1);
+        rows.push(
+          `seed ${seed} ${reading.road}: ${reading.lengthM.toFixed(0)} m, approach ` +
+            `${reading.approachM.toFixed(0)} m at ${(100 * reading.meanSlope).toFixed(1)}% ` +
+            `(steepest ${(100 * reading.steepestSlope).toFixed(1)}%), ` +
+            `${reading.overWaterM.toFixed(0)} m over water at ${reading.lowestOverWaterM.toFixed(1)} m or more`,
+        );
+      }
+    }
+    console.info(rows.join('\n'));
   },
   limit(60_000),
 );
