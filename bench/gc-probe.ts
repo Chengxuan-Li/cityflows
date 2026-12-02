@@ -9,16 +9,20 @@ import {
   roundedCityJson,
 } from '../src/importers/generated';
 import { importOsm } from '../src/importers/osm';
+import { cumulativeLengths, pointAtDistance, pointInPolygon } from '../src/geo/polyline';
 import { compile, type CompiledCity } from '../src/network';
+import { gradeProfiles, profileHeightAt } from '../src/network/heights';
 import type { City } from '../src/schema';
 
 // TASK-461: generate a street plan, import it and read what came back: sizes, times, the XML and
-// `City` hashes, the importer's diagnostics. `--locale` makes every locale-dependent call without
-// a locale use the given one, as a process or browser with that default would. `--audit` also runs
-// the geometry audit and compares it, per road or junction, with the worst German city
-// (Freiburg, Munich, Sindelfingen, Lübeck; TASK-465 rule 3). Usage:
+// `City` hashes, the importer's diagnostics, and with `--river` each bridge's approach and slope.
+// `--locale` makes every locale-dependent call without a locale use the given one, as a process or
+// browser with that default would. `--audit` also runs the geometry audit and compares it, per road
+// or junction, with the worst German city (Freiburg, Munich, Sindelfingen, Lübeck; TASK-465 rule 3,
+// the bars in `bench/gc-bars.json`). Usage:
 // node --experimental-strip-types --import ./bench/register.ts bench/gc-probe.ts
-//   [--seed 1] [--blocks 16] [--locale da-DK] [--xml out.osm] [--audit] [--json]
+//   [--pattern organic|radial] [--seed 1] [--blocks 16] [--river] [--locale da-DK]
+//   [--xml out.osm] [--audit] [--json]
 
 const sha256 = (text: string) => createHash('sha256').update(text).digest('hex');
 
@@ -104,34 +108,56 @@ export function readGenerated(options: StreetOptions): GeneratedReading {
   };
 }
 
-/** TASK-465 rule 3's reading: counts and sums per road (or per junction for junction measures),
- * maxima as they are. */
-export function auditPerRoad(
-  totals: Record<string, number | null>,
-  roads: number,
-  junctions: number,
-): Record<string, number> {
-  const perJunction = /^(junctionSelfX|bulge|outlineBulge|throughNodes|corners|noses|degreeTwo)/;
-  const maximum = /(MaxM|P95M|FarM|NearM|LaneM)$/;
-  const read: Record<string, number> = {};
-  for (const [key, value] of Object.entries(totals)) {
-    if (value === null) continue;
-    read[key] = maximum.test(key)
-      ? value
-      : value / (perJunction.test(key) ? Math.max(1, junctions) : Math.max(1, roads));
-  }
-  return read;
+/** TASK-461: each bridge road (a deck above grade) as `network/heights.ts` draws it: its length,
+ * deck and end heights, the approach at each end (the ramp of `profileAt`: 60 m, or half the road
+ * if shorter), the mean and the steepest slope of the ramp, and how much of it lies over water and
+ * how low. */
+export function bridgeReadings(city: City, net: CompiledCity) {
+  const water = (city.context?.features ?? []).flatMap((f) =>
+    f.kind === 'area' && f.class === 'water' ? [f.rings[0]!] : [],
+  );
+  const profiles = gradeProfiles(net).roads;
+  const step = 0.5;
+  return net.roads
+    .filter((road) => road.grade > 0)
+    .map((road) => {
+      const profile = profiles[road.idx]!;
+      const lengths = cumulativeLengths(road.reference);
+      let steepest = 0,
+        overWaterM = 0,
+        lowestOverWaterM = Infinity;
+      for (let s = 0; s < profile.lengthM; s += step) {
+        const next = Math.min(profile.lengthM, s + step);
+        const h = profileHeightAt(profile, s);
+        steepest = Math.max(steepest, Math.abs(profileHeightAt(profile, next) - h) / (next - s));
+        const p = pointAtDistance(road.reference, lengths, road.stations[0]! + s);
+        if (water.some((ring) => pointInPolygon(p, ring))) {
+          overWaterM += step;
+          lowestOverWaterM = Math.min(lowestOverWaterM, h);
+        }
+      }
+      const approachM = Math.min(60, profile.lengthM / 2);
+      return {
+        road: road.id,
+        lengthM: profile.lengthM,
+        deckM: profile.deckM,
+        endsM: [profile.fromM, profile.toM],
+        approachM,
+        meanSlope: (profile.deckM - Math.max(profile.fromM, profile.toM)) / approachM,
+        steepestSlope: steepest,
+        overWaterM,
+        lowestOverWaterM,
+      };
+    });
 }
-
-/** Nodes with a junction outline: through and continuation nodes have none. */
-export const junctionCount = (net: CompiledCity) =>
-  net.nodes.filter((node) => node.outline.length > 0).length;
 
 if (process.argv[1]?.replaceAll('\\', '/').endsWith('/gc-probe.ts')) {
   const { values } = parseArgs({
     options: {
+      pattern: { type: 'string', default: 'organic' },
       seed: { type: 'string', default: '1' },
       blocks: { type: 'string', default: '16' },
+      river: { type: 'boolean', default: false },
       locale: { type: 'string' },
       xml: { type: 'string' },
       audit: { type: 'boolean', default: false },
@@ -140,39 +166,41 @@ if (process.argv[1]?.replaceAll('\\', '/').endsWith('/gc-probe.ts')) {
   });
   if (values.locale) defaultLocale(values.locale);
   const options: StreetOptions = {
-    pattern: 'organic',
+    pattern: values.pattern as StreetOptions['pattern'],
     seed: Number(values.seed),
     blocks: Number(values.blocks),
+    ...(values.river && { river: true }),
   };
   if (values.xml) writeFileSync(values.xml, generateStreets(options));
   const reading = readGenerated(options);
   const { city, compiled, ...summary } = reading;
   const report: Record<string, unknown> = { ...summary };
+  if (options.river) report.bridges = bridgeReadings(city, compiled);
   if (values.audit) {
-    const { auditGeometry, compileBundled, laneExtents, laneExtentTotals, totals } =
-      await import('./geometry-audit');
-    const read = (c: City, net: CompiledCity) => ({
-      ...auditPerRoad(totals(auditGeometry(c, net, true)), net.roads.length, junctionCount(net)),
-      laneOutsideOver2mPerRoad:
-        laneExtentTotals(laneExtents(c, net)).outsideOver2m / net.roads.length,
-      laneOutsideMaxM: laneExtentTotals(laneExtents(c, net)).outsideMaxM,
-    });
-    const generated = read(city, compiled);
-    const german: Record<string, Record<string, number>> = {};
-    for (const id of ['freiburg', 'munich', 'sindelfingen', 'luebeck']) {
-      const bundled = await compileBundled(id);
-      german[id] = read(bundled.city, bundled.net);
+    // TASK-465 rule 3 as `bench/gc-gates.ts` reads it: per 1,000 roads or junctions against the
+    // worst of the four German cities in `bench/gc-bars.json` (no bundled city is opened here).
+    const { geometryReading, measureGeometry, readBars } = await import('./gc-gates');
+    const row = measureGeometry(city, compiled);
+    const { worst } = readBars();
+    const audit: Record<string, { generated: number; worst: number; over: boolean }> = {};
+    for (const [column, reading] of Object.entries(geometryReading)) {
+      if (reading === 'inventory') continue;
+      const key = column as keyof typeof row.perRoad;
+      audit[column] = {
+        generated: row.perRoad[key],
+        worst: worst[key],
+        over: row.perRoad[key] > worst[key] + 1e-9,
+      };
     }
-    const worst: Record<string, { generated: number; worst: number; city: string; over: boolean }> =
-      {};
-    for (const [key, value] of Object.entries(generated)) {
-      let city = '',
-        bar = -Infinity;
-      for (const [id, row] of Object.entries(german))
-        if ((row[key] ?? -Infinity) > bar) [city, bar] = [id, row[key]!];
-      worst[key] = { generated: value, worst: bar, city, over: value > bar + 1e-9 };
-    }
-    report.audit = worst;
+    audit.forkPer1000 = {
+      generated: row.forkPer1000,
+      worst: 0,
+      over: row.forkPer1000 > 0,
+    };
+    report.audit = audit;
+    report.auditOver = Object.entries(audit)
+      .filter(([, value]) => value.over)
+      .map(([key]) => key);
   }
   console.log(JSON.stringify(report, null, values.json ? 0 : 2));
 }

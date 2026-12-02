@@ -219,7 +219,11 @@ interface GeoSource {
   importerVersion: string;
   inferredCount: number;
   // TASK-461: a generated city's generator version and options; absent for other kinds.
-  generator?: { version: number; options: { pattern: 'organic'; seed: number; blocks: number } };
+  // `river` (optional, TASK-461 phase 4): a river polygon through the plan, crossed by bridges.
+  generator?: {
+    version: number;
+    options: { pattern: 'organic' | 'radial'; seed: number; blocks: number; river?: boolean };
+  };
 }
 // TASK-461: `generated` marks a city whose OSM XML `src/citygen` wrote. The caller
 // (`importers/generated.ts`) imports the text with the unchanged importer, then replaces the
