@@ -70,6 +70,7 @@ const light = [
   'T453-lines',
   'T456-transit',
   'T461-engine',
+  'T464-new-city',
   'roundabout-edit',
   'roundabout-fit',
   'mini-roundabout',

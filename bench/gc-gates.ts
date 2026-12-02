@@ -6,9 +6,12 @@ import process from 'node:process';
 import { parseArgs } from 'node:util';
 import { grid5x5 } from '../src/fixtures/grid5x5';
 import { town } from '../src/fixtures/town';
+import { generateStreets } from '../src/citygen/streets';
+import { generatedImportOptions } from '../src/importers/generated';
 import { importOsm } from '../src/importers/osm';
 import type { ImportOptions } from '../src/importers/types';
 import { compile, type CompiledCity, type Diagnostic } from '../src/network';
+import { blocksForRoads } from '../src/ui/new-city/options';
 import { carService } from '../src/network/car-service';
 import type { City } from '../src/schema';
 import type { TrafficEngine } from '../src/sim/types';
@@ -29,7 +32,7 @@ import { writeTable } from './gc-table';
 //   npm run gc-gates -- <out dir> [--source town,grid5x5] [--seeds 1-5] [--morning on|off]
 //     [--geometry on|off] [--repeat] [--jobs 3]
 //   npm run gc-gates -- --bars [--jobs 3]   the German bars into bench/gc-bars.json
-// Phase 1 has no generator: `generators` is empty until TASK-461 registers its patterns.
+// TASK-461 registers its patterns in `generators`; the organic grid is registered (TASK-464).
 
 /** The options a generator takes; TASK-461's `GeneratorOptions` replaces this shape. */
 export interface GcOptions {
@@ -48,10 +51,18 @@ export interface Generator {
   importOptions?: (options: GcOptions) => ImportOptions;
 }
 
-/** The patterns TASK-461 registers (`organic`, `radial`, `grid`); empty in phase 1. */
-export const generators: Record<string, Generator> = {};
+/** The patterns TASK-461 registers (`organic`, `radial`, `grid`). TASK-464: the size in roads is
+ * the New-city dialog's (`blocksForRoads`) and the import options TASK-461's, so a row's city is
+ * the one the dialog makes from the same size and seed (but for the label and the name). */
+export const generators: Record<string, Generator> = {
+  organic: {
+    generate: (options, seed) =>
+      generateStreets({ pattern: 'organic', seed, blocks: blocksForRoads(options.roads) }),
+    importOptions: generatedImportOptions,
+  },
+};
 
-export const GENERATED_IMPORT: ImportOptions = { importerVersion: '1', terrain: false };
+export const GENERATED_IMPORT: ImportOptions = generatedImportOptions();
 
 /** Rule 4 and 6: the default size (TASK-461, about 1,000 roads), city seeds 1 to 5. */
 export const DEFAULT_ROADS = 1000;
