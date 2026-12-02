@@ -1,7 +1,7 @@
 import { createRandom, type Random } from '../geo/random';
 import { planCity, type CityOptions } from './land-use';
 import { NAME_PARTS, NAME_WORDS } from './names';
-import { radialLines, radialSkeleton } from './radial';
+import { RADIAL_RIVER_MIN_BLOCKS, radialLines, radialSkeleton } from './radial';
 import {
   JUNCTION_CLEAR_M,
   STREET_CLEAR_M,
@@ -168,6 +168,10 @@ export function planStreets(options: StreetOptions): StreetPlan {
     throw new RangeError(`Blocks must be an integer from ${MIN_BLOCKS} to ${MAX_BLOCKS}`);
   if (pattern === 'radial' && radialLines(blocks) > NAME_WORDS.length)
     throw new RangeError(`A radial plan of ${blocks} blocks has more streets than names`);
+  if (pattern === 'radial' && options.river && blocks < RADIAL_RIVER_MIN_BLOCKS)
+    throw new RangeError(
+      `A radial plan with a river needs at least ${RADIAL_RIVER_MIN_BLOCKS} blocks across`,
+    );
   if (options.airport) {
     checkAirportOptions(options.airport);
     if (pattern !== 'organic') throw new RangeError('An airport needs the organic pattern');
@@ -655,6 +659,23 @@ function buildPlan(options: StreetOptions, skeleton: Skeleton, random: Random): 
     bounds.east = Math.max(bounds.east, origin.x + frame.east + MARGIN_M);
     bounds.south = Math.min(bounds.south, origin.y + frame.south - MARGIN_M);
   }
+  // Where the airport widened the bounds, the river (west to east in the organic grid, the only
+  // plan with an airport) goes on due east and west from its ends until
+  // as far past them as it runs past a plan's own bounds, so no bank ends inside the map.
+  let river = skeleton.river;
+  if (airport && river) {
+    const past = RIVER_RUN_M - MARGIN_M;
+    const head = river[0]!,
+      tail = river.at(-1)!;
+    const west = { x: Math.min(head.x, bounds.west - past), y: head.y };
+    const east = { x: Math.max(tail.x, bounds.east + past), y: tail.y };
+    const same = (p: Point) => p;
+    river = [
+      ...(west.x < head.x ? riverLine(west, head, same).slice(0, -1) : []),
+      ...river,
+      ...(east.x > tail.x ? riverLine(tail, east, same).slice(1) : []),
+    ];
+  }
   for (const { at, key } of stubs) {
     const neighbour = kept.find((e) => e.key === key && (e.a === at || e.b === at))!;
     const next = drafts[kept.indexOf(neighbour)]!;
@@ -752,7 +773,7 @@ function buildPlan(options: StreetOptions, skeleton: Skeleton, random: Random): 
     options: { ...options },
     nodes,
     ways: [],
-    river: skeleton.river,
+    river,
     bounds,
     busStops: [],
     ...(airport && { airport }),
@@ -793,8 +814,8 @@ function buildPlan(options: StreetOptions, skeleton: Skeleton, random: Random): 
       tags,
     });
   }
-  if (skeleton.river) {
-    const ring = riverPolygon(skeleton.river).map((p) => addNode(p));
+  if (river) {
+    const ring = riverPolygon(river).map((p) => addNode(p));
     plan.ways.push({
       id: plan.ways.length + 1,
       class: 'area',

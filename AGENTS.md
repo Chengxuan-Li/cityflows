@@ -142,7 +142,7 @@ Rules, enforced by `eslint.config.js`:
 - `render` never imports React, Zustand or `ui`.
 - `sim`, `routing`, `demand`, `editor`, `network` never use `Math.random`, `Date`, or
   `performance.now`. All randomness comes from the seeded RNG; all time is simulation time.
-- `citygen` imports `geo` only and uses `+ - * /`, `Math.sqrt`, `Math.imul`, rounding, `min`,
+- `citygen` imports `geo/random` only and uses `+ - * /`, `Math.sqrt`, `Math.imul`, rounding, `min`,
   `max`, `abs` and integer bit operations only: no trigonometry, `log`, `exp`, `pow`, `**`,
   `hypot`, `Random.normal` or locale-dependent calls (TASK-461), so its XML is the same bytes on
   every engine.

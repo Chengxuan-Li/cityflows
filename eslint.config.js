@@ -76,8 +76,9 @@ export default defineConfig([
         {
           patterns: [
             {
-              regex: '^(?!\\./|\\.\\./geo/)',
-              message: 'src/citygen depends on src/geo only.',
+              // geo/random only: geo's other modules use trigonometry and hypot.
+              regex: '^(?!\\./|\\.\\./geo/random$)',
+              message: 'src/citygen depends on src/geo/random only.',
             },
           ],
         },
