@@ -4,7 +4,7 @@ import { citySchema } from '../../src/schema/city.schema';
 import type { City, DrivingSide, TripRequest } from '../../src/schema';
 import { createEngine } from '../../src/sim/engine';
 import { DEFAULT_SIM_PARAMS } from '../../src/sim/params';
-import { finished, withBusPlan, type BusCall, type BusRun } from './bus-fixtures';
+import { finished, withBusPlan, type BusCall, type BusRun, onLanes } from './bus-fixtures';
 import { sampleConflictZones } from './conflict-zone-safety';
 import { scenario, setup } from './fixtures';
 
@@ -33,7 +33,7 @@ const every = (headwayS: number, count: number, fromS = 125) =>
 
 function load(city: City, cars: TripRequest[], busService = true) {
   const compiled = setup(city);
-  const engine = createEngine();
+  const engine = onLanes(createEngine(), compiled);
   engine.load({
     compiled,
     scenario: scenario(),

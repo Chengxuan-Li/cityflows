@@ -9,7 +9,14 @@ import { DEFAULT_SIM_PARAMS } from '../../src/sim/params';
 import { CROSSING_CLOSED } from '../../src/sim/types';
 import { OFF_LANE } from '../../src/sim/vehicle';
 import { limit } from '../timeouts';
-import { busRecords, finished, withBusPlan, type BusCall, type BusRun } from './bus-fixtures';
+import {
+  busRecords,
+  finished,
+  withBusPlan,
+  type BusCall,
+  type BusRun,
+  onLanes,
+} from './bus-fixtures';
 import { sampleConflictZones } from './conflict-zone-safety';
 import { scenario, setup } from './fixtures';
 
@@ -18,7 +25,7 @@ const carM = DEFAULT_SIM_PARAMS.vehicleClasses.car.lengthM;
 
 function load(city: City, trips: TripRequest[] = [], startS = 100) {
   const compiled = setup(city);
-  const engine = createEngine();
+  const engine = onLanes(createEngine(), compiled);
   engine.load({
     compiled,
     scenario: { ...scenario(), startS, endS: startS + 7200 },
