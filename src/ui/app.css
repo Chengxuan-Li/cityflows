@@ -1457,7 +1457,24 @@ input[type='file']::file-selector-button {
   padding: 2px 8px;
 }
 
+/* Seven tools, at an airport, leave no room for the file actions at 1024 px. */
 @media (max-width: 1080px) {
+  .toolbar:has(> .segmented > :nth-child(7)) {
+    > .ov-file {
+      display: none;
+    }
+
+    .overflow-menu .ov-file {
+      display: flex;
+    }
+
+    .more-button {
+      display: inline-grid;
+    }
+  }
+}
+
+@media (max-width: 1000px) {
   .toolbar > .ov-file {
     display: none;
   }

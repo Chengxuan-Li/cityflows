@@ -452,3 +452,24 @@ test('T456 more buses than loaded marks the run stale', async () => {
   await commit(more);
   expect(run().stale).toBe(true);
 });
+
+test('T480 a live edit while a bus dwells in a lane at its first stop, before it has a way', () => {
+  // The first stop is in the inner lane of two, so the bus stands in the lane, not at the kerb.
+  const city = town([400, 4000, 300]);
+  const first = city.transit.stops['sp:900']!.at;
+  if (first.kind !== 'road') throw new Error(first.kind);
+  const road = city.roads[first.roadId]!;
+  road.lanes = [road.lanes[0]!, { ...road.lanes[0]! }];
+  const editor = createEditor(city);
+  const { engine } = load(city, []);
+  until(engine, 395);
+  const [bus] = engine.buses().map(({ vehicle }) => engine.inspect(vehicle)!);
+  expect(bus).toMatchObject({ state: 'queued_destination', bus: { run: `${east}@400` } });
+  const roadId = first.roadId;
+  const result = edit(editor, engine, { kind: 'setRoadAttributes', roadId, speedLimitMps: 12 });
+  expect(result).toMatchObject({ relocated: 0, stranded: 0 });
+  until(engine, 1500);
+  const run = engine.busRuns().find((r) => r.run === `${east}@400`)!;
+  expect(run.state).toBe('done');
+  expect(run.calls.every(({ departedS }) => departedS !== null)).toBe(true);
+});

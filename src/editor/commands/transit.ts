@@ -443,9 +443,63 @@ export function carryPlan(
   return patch;
 }
 
+/**
+ * Whether an edit of roads or junction groups can change the plan: whether a road it sets or takes
+ * away, an inner road of a group it sets or takes away, or a road at a node of such a group carries
+ * a stop, a depot or a binding road of a line. A line bound by no roads keeps its compiled way
+ * without a warning that it changed.
+ */
+function reachesPlan(city: City, plan: OperationsPlan, patch: CommandPatch): boolean {
+  const roads = new Set([...Object.keys(patch.set.roads ?? {}), ...(patch.remove.roads ?? [])]);
+  const nodes = new Set<string>();
+  const groups = [
+    ...Object.values(patch.set.junctionGroups ?? {}),
+    ...(patch.remove.junctionGroups ?? []).map((id) => city.junctionGroups![id]!),
+  ];
+  for (const group of groups) {
+    for (const id of group.innerRoads) roads.add(id);
+    for (const id of group.nodes) nodes.add(id);
+  }
+  const reached = (id: RoadId) => {
+    if (roads.has(id)) return true;
+    const road = city.roads[id];
+    return road !== undefined && (nodes.has(road.from) || nodes.has(road.to));
+  };
+  return (
+    Object.values(plan.stops).some(({ at }) => at.kind === 'road' && reached(at.roadId)) ||
+    Object.values(plan.depots).some(({ at }) => 'roadId' in at && reached(at.roadId)) ||
+    Object.values(plan.lines).some(({ patterns }) =>
+      patterns.some(
+        ({ path, turn }) =>
+          (path?.kind === 'roads' && path.roads.some(reached)) ||
+          (turn?.kind === 'loop' && turn.roads?.some(reached)),
+      ),
+    )
+  );
+}
+
+/** TASK-480: the plan along with a deleted place: its depots go, and their lines have none. */
+export function withoutPlace(city: City, placeId: string, patch: CommandPatch): CommandPatch {
+  if (!city.transit) return patch;
+  let plan = city.transit;
+  for (const { id, at } of Object.values(plan.depots)) {
+    if (!('placeId' in at) || at.placeId !== placeId) continue;
+    plan = withoutDepot(plan, id);
+    (patch.warnings ??= []).push({
+      severity: 'warning',
+      code: 'transit_depot_removed',
+      refs: [id, placeId],
+      message: `Removed depot ${id} with place ${placeId}`,
+    });
+  }
+  const transit = diffTransit(city.transit, plan);
+  if (transit !== undefined) patch.transit = transit;
+  return patch;
+}
+
 /** `carryPlan` for an edit that has not compiled its cities. */
 export function withPlan(city: City, patch: CommandPatch): CommandPatch {
-  if (!city.transit) return patch;
+  if (!city.transit || !reachesPlan(city, city.transit, patch)) return patch;
   const before = compileWays(city);
   const after = compileWays(applyPatch(city, patch));
   // The editor reports structural errors at commit.
