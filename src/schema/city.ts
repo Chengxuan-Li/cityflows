@@ -268,6 +268,9 @@ export interface GeneratedCityOptions {
   country?: 'de' | 'gb' | 'us';
   /** TASK-462: residents a hectare inside the rim street; 150 where absent. */
   density?: 80 | 150 | 250;
+  /** TASK-466: an airport south of the street square (organic pattern only): runway length,
+   * 1,200 to 2,800 m, and contact stands, 4 to 12. */
+  airport?: { runwayM: number; stands: number };
 }
 
 export type ContextArea = 'building' | 'water' | 'green' | 'landuse' | 'parking';

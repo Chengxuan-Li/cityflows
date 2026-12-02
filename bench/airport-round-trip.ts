@@ -4,7 +4,12 @@ import { performance } from 'node:perf_hooks';
 import { distance, polylineLength } from '../src/geo/polyline';
 import { createGeoReference, localToLonLat, type GeoReference } from '../src/geo/projection';
 import type { Vec2 } from '../src/geo/vec2';
+import { generateAirport, planAirport } from '../src/citygen/airport';
 import { syntheticAirport } from '../src/fixtures/synthetic-airport';
+import { generatedImportOptions } from '../src/importers/generated';
+import { defaultScenario } from '../src/fixtures/scenarios';
+import { saveProjectJson } from '../src/project/save';
+import { makeGeneratedCity } from '../src/ui/new-city/city';
 import { importOsm } from '../src/importers/osm';
 import { compile } from '../src/network';
 import type { City } from '../src/schema';
@@ -16,6 +21,11 @@ import { createFlightOperations } from '../src/sim/flight-operations';
 // reads, imported, and compared with the builder's `Airport`; then an hour of flights on each.
 //   node --experimental-strip-types --import ./bench/register.ts bench/airport-round-trip.ts OUTDIR
 // Writes OUTDIR/<layout>.osm, OUTDIR/differences.md (one row per difference), OUTDIR/airports.svg.
+// TASK-466 phase 2, `--generated`: the generator's airports (`src/citygen/airport.ts`, runways of
+// 1,200, 2,000 and 2,800 m with 4, 8 and 12 stands) imported as generated cities are, each code
+// against the one the generator intends; writes OUTDIR/generated.md and OUTDIR/generated.json.
+// Phase 4, `--project FILE`: a generated city with an airport saved as a project, for
+//   node ... bench/airside-delay.ts FILE 1 OUT.json --to 1 --checks   (an hour; no --to: the day)
 
 type Layout = 'parallel' | 'backtrack';
 type Row = { kind: string; id: string; builder: string; importer: string; field: string };
@@ -599,59 +609,158 @@ function panel(a: Airport, title: string, y0: number) {
   return out.join('\n');
 }
 
-const report: string[] = [];
-const panels: string[] = [];
-const summary: Record<string, unknown> = {};
-let y = 0;
-for (const layout of ['parallel', 'backtrack'] as Layout[]) {
-  const city = syntheticAirport(1, layout);
-  const built = city.airport!;
-  const xml = writeOsm(city, true);
-  writeFileSync(join(outDir, `${layout}.osm`), xml);
-  const imported = load(xml);
-  const got = imported.airport;
-  const { rows } = compare(built, got);
-  // Without width tags: what the code rules give from the gaps alone.
-  const bare = load(writeOsm(city, false)).airport;
-  const bareRows = compare(built, bare).rows.filter((r) => r.field === 'code');
-  const builtHour = flightHour(city);
-  const gotHour = flightHour(imported.city);
-  summary[layout] = {
-    builder: counts(built),
-    importer: counts(got),
-    diagnostics: imported.diagnostics.filter((d) => d.code.startsWith('airport')),
-    differences: rows.length,
-    codeDifferencesWithoutWidthTags: bareRows.length,
-    flightHour: { builder: builtHour, importer: gotHour },
-  };
-  report.push(
-    `### ${layout}\n`,
-    '| Element | Id | syntheticAirport() | Importer | Field | Classification |',
+/** Phase 2: each generated airport's codes against the intended ones, and its diagnostics. */
+function generatedRoundTrip() {
+  const lines = [
+    '| Runway | Stands | Element | Ref | Intended | Imported |',
     '|---|---|---|---|---|---|',
-    ...rows.map((r) => `| ${r.kind} | ${r.id} | ${r.builder} | ${r.importer} | ${r.field} | |`),
-    '',
-    `#### ${layout}, code differences without width tags\n`,
-    '| Element | Id | syntheticAirport() | Importer | Field | Classification |',
-    '|---|---|---|---|---|---|',
-    ...bareRows.map((r) => `| ${r.kind} | ${r.id} | ${r.builder} | ${r.importer} | ${r.field} | |`),
-    '',
+  ];
+  const results: Record<string, unknown>[] = [];
+  for (const runwayM of [1200, 2000, 2800])
+    for (const stands of [4, 8, 12]) {
+      const options = { seed: 1, runwayM, stands };
+      const xml = generateAirport(options);
+      const { intent } = planAirport(options);
+      const result = importOsm(xml, generatedImportOptions());
+      if (!result.ok) throw new Error(JSON.stringify(result.diagnostics.slice(-3)));
+      const got = result.city.airport!;
+      const rows: { kind: string; ref: string; intended: string; imported: string }[] = [];
+      const runways = Object.values(got.runways);
+      rows.push({
+        kind: 'runway',
+        ref: intent.runway.ref,
+        intended: intent.runway.code,
+        imported: runways.map((r) => `${r.maxCode} (${r.ref}, ${r.widthM} m)`).join(' '),
+      });
+      for (const t of intent.taxi) {
+        const codes = new Set(
+          Object.values(got.edges)
+            .filter((e) => e.kind === t.kind && e.ref === t.ref)
+            .map((e) => String(e.maxCode)),
+        );
+        rows.push({ kind: t.kind, ref: t.ref, intended: t.code, imported: [...codes].join('/') });
+      }
+      for (const s of intent.stands) {
+        const stand = Object.values(got.stands).find((x) => x.ref === s.ref);
+        rows.push({
+          kind: 'stand',
+          ref: s.ref,
+          intended: s.code,
+          imported: stand ? `${stand.maxCode} (${stand.kind})` : 'missing',
+        });
+      }
+      const differ = rows.filter((r) => r.imported.split(' ')[0] !== r.intended);
+      const holds = Object.values(got.holdingPositions)
+        .map((h) => h.ref ?? '')
+        .sort();
+      results.push({
+        runwayM,
+        stands,
+        sameXml: generateAirport(options) === xml,
+        airportDiagnostics: result.diagnostics.filter((d) => d.code.startsWith('airport')),
+        diagnostics: result.diagnostics.map((d) => d.code),
+        runwayLengthM: runways.map((r) => Math.round(r.lengthM * 10) / 10),
+        holds: { intended: intent.holds, imported: holds },
+        gates: Object.keys(got.gates).length,
+        crossings: got.roadCrossings.length,
+        codesDiffer: differ,
+        counts: counts(got),
+      });
+      for (const r of rows)
+        lines.push(
+          `| ${runwayM} | ${stands} | ${r.kind} | ${r.ref} | ${r.intended} | ${r.imported} |`,
+        );
+    }
+  writeFileSync(join(outDir!, 'generated.md'), lines.join('\n') + '\n');
+  writeFileSync(join(outDir!, 'generated.json'), JSON.stringify(results, null, 2));
+  console.log(
+    JSON.stringify(
+      results.map((r) => ({ ...r, counts: undefined, diagnostics: undefined })),
+      null,
+      1,
+    ),
   );
-  panels.push(panel(built, `${layout}: syntheticAirport()`, y));
-  y += 270;
-  panels.push(panel(got, `${layout}: written as OSM and imported`, y));
-  y += 270;
 }
-writeFileSync(join(outDir, 'differences.md'), report.join('\n'));
-const legend = Object.entries(codeColour)
-  .filter(([k]) => ['C', 'D', 'E', 'F', 'null'].includes(k))
-  .map(
-    ([k, c], i) =>
-      `<rect x="${6 + i * 70}" y="${y + 4}" width="12" height="8" fill="${c}"/><text x="${22 + i * 70}" y="${y + 12}" font-size="10">code ${k === 'null' ? 'none' : k}</text>`,
-  )
-  .join('');
-writeFileSync(
-  join(outDir, 'airports.svg'),
-  `<svg xmlns="http://www.w3.org/2000/svg" width="960" height="${y + 20}" font-family="Arial, sans-serif"><rect width="100%" height="100%" fill="#f5f5f2"/>\n${panels.join('\n')}\n${legend}<text x="${6 + 5 * 70}" y="${y + 12}" font-size="10">stubs to the terminal: lead-ins; orange bar: hold; square: gate; ring: helipad; label: stand ref, code, kind</text></svg>\n`,
-);
-writeFileSync(join(outDir, 'summary.json'), JSON.stringify(summary, null, 2));
-console.log(JSON.stringify(summary, null, 2));
+
+function syntheticRoundTrip() {
+  const report: string[] = [];
+  const panels: string[] = [];
+  const summary: Record<string, unknown> = {};
+  let y = 0;
+  for (const layout of ['parallel', 'backtrack'] as Layout[]) {
+    const city = syntheticAirport(1, layout);
+    const built = city.airport!;
+    const xml = writeOsm(city, true);
+    writeFileSync(join(outDir, `${layout}.osm`), xml);
+    const imported = load(xml);
+    const got = imported.airport;
+    const { rows } = compare(built, got);
+    // Without width tags: what the code rules give from the gaps alone.
+    const bare = load(writeOsm(city, false)).airport;
+    const bareRows = compare(built, bare).rows.filter((r) => r.field === 'code');
+    const builtHour = flightHour(city);
+    const gotHour = flightHour(imported.city);
+    summary[layout] = {
+      builder: counts(built),
+      importer: counts(got),
+      diagnostics: imported.diagnostics.filter((d) => d.code.startsWith('airport')),
+      differences: rows.length,
+      codeDifferencesWithoutWidthTags: bareRows.length,
+      flightHour: { builder: builtHour, importer: gotHour },
+    };
+    report.push(
+      `### ${layout}\n`,
+      '| Element | Id | syntheticAirport() | Importer | Field | Classification |',
+      '|---|---|---|---|---|---|',
+      ...rows.map((r) => `| ${r.kind} | ${r.id} | ${r.builder} | ${r.importer} | ${r.field} | |`),
+      '',
+      `#### ${layout}, code differences without width tags\n`,
+      '| Element | Id | syntheticAirport() | Importer | Field | Classification |',
+      '|---|---|---|---|---|---|',
+      ...bareRows.map(
+        (r) => `| ${r.kind} | ${r.id} | ${r.builder} | ${r.importer} | ${r.field} | |`,
+      ),
+      '',
+    );
+    panels.push(panel(built, `${layout}: syntheticAirport()`, y));
+    y += 270;
+    panels.push(panel(got, `${layout}: written as OSM and imported`, y));
+    y += 270;
+  }
+  writeFileSync(join(outDir, 'differences.md'), report.join('\n'));
+  const legend = Object.entries(codeColour)
+    .filter(([k]) => ['C', 'D', 'E', 'F', 'null'].includes(k))
+    .map(
+      ([k, c], i) =>
+        `<rect x="${6 + i * 70}" y="${y + 4}" width="12" height="8" fill="${c}"/><text x="${22 + i * 70}" y="${y + 12}" font-size="10">code ${k === 'null' ? 'none' : k}</text>`,
+    )
+    .join('');
+  writeFileSync(
+    join(outDir, 'airports.svg'),
+    `<svg xmlns="http://www.w3.org/2000/svg" width="960" height="${y + 20}" font-family="Arial, sans-serif"><rect width="100%" height="100%" fill="#f5f5f2"/>\n${panels.join('\n')}\n${legend}<text x="${6 + 5 * 70}" y="${y + 12}" font-size="10">stubs to the terminal: lead-ins; orange bar: hold; square: gate; ring: helipad; label: stand ref, code, kind</text></svg>\n`,
+  );
+  writeFileSync(join(outDir, 'summary.json'), JSON.stringify(summary, null, 2));
+  console.log(JSON.stringify(summary, null, 2));
+}
+
+/** Phase 4: an organic city of 7 blocks with the largest airport, as the app makes it, saved as a
+ * project for `bench/airside-delay.ts`. */
+async function dayProject(path: string) {
+  const options = {
+    pattern: 'organic' as const,
+    seed: 1,
+    blocks: 7,
+    airport: { runwayM: 2800, stands: 12 },
+  };
+  const result = makeGeneratedCity(options);
+  if (!result.ok) throw new Error(JSON.stringify(result.diagnostics.slice(-3)));
+  const scenario = defaultScenario('grid5x5');
+  scenario.id = 'generated';
+  scenario.name = result.city.name;
+  writeFileSync(path, await saveProjectJson({ city: result.city, scenarios: [scenario] }));
+}
+
+const projectAt = process.argv.indexOf('--project');
+if (projectAt > 0) await dayProject(process.argv[projectAt + 1]!);
+else if (process.argv.includes('--generated')) generatedRoundTrip();
+else syntheticRoundTrip();

@@ -239,6 +239,12 @@ const geo = z.object({
           river: z.boolean().optional(),
           country: z.enum(['de', 'gb', 'us']).optional(),
           density: z.union([z.literal(80), z.literal(150), z.literal(250)]).optional(),
+          airport: z
+            .object({
+              runwayM: z.int().min(1200).max(2800),
+              stands: z.int().min(4).max(12),
+            })
+            .optional(),
         }),
       })
       .optional(),

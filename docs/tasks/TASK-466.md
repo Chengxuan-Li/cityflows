@@ -61,3 +61,43 @@ Parallel with: all of 461 to 465. The rest is last on the critical path.
 - The day gate's run time is measured first, and runs outside CI.
 - The default schedule is chosen at `sim/flight-operations.ts:199`.
 - Size S; tests and generator files move to the later contract.
+
+## Phases 2 to 4 (approved 2026-12-02 as map data)
+
+Owner decision 2026-12-02 (default 3): generated airports are written as OSM tags (the phase 1
+recommendation), run last, reviewed by the airside lead. Out of scope throughout: `src/sim`,
+`src/importers` (all of it), `src/network/airside*`, `src/fixtures/synthetic-airport.ts`, the ten
+archives, `src/ui` (the New-city dialog is not wired here). Where the importer or the sim refuses
+what the generator writes correctly, the item is recorded with ids and stops. One fix attempt
+before a failed phase is parked.
+
+**Phase 2, the generator.** `src/citygen/airport.ts` (exact operations only: the citygen lint
+rule) writes an airport as OSM tags from `{ runwayM, stands }`: one runway 1,200 to 2,800 m
+(`width=45`; the importer reads code F, accepted), a parallel taxiway 180 m off with an exit at
+each end and two angled exits, holds 100 m off the runway on every exit, a connector to the apron,
+4 to 12 contact stands on an apron taxiway (code E stands, `width=23`) and a taxilane (code C,
+`width=15`), `width` on every runway and taxi way, gates, apron, terminal, aerodrome boundary, and
+one landside access road ending in a one-way forecourt loop. Codes are stated through what the
+importer reads: E stand noses 11.5 m from the terminal (E needs 11.075, F 11.9), E stands 80 m
+apart (72.5 or more), C stands 50 m apart (40.5 to 59.5), at least two C stands. A third of the
+stands (at least one) are E. Airside lead review of `46022e68`: remote code E stands on top, one for
+4 to 8 contact stands and two for 9 to 12, 80 m on west of the E stands on a `Remote apron`. *Gate:* the airport alone, imported as generated cities are
+(`generatedImportOptions()`), has no `airport_*` diagnostic; every code as intended (the round-trip
+bench gains a generated mode comparing intended codes); the same options give the same XML.
+
+**Phase 3, the airport in the city.** `GeneratedCityOptions.airport?: { runwayM, stands }`
+(schema change: `schema/city.ts`, `city.schema.ts`, `docs/architecture.md` section 4; organic
+pattern only). The airport lies south of the street square, outside it, centred on the arterial
+nearest the middle: that arterial's southern run past the plan becomes the access road (1+1) to the
+forecourt, every other southern run past the plan is left out, the bounds grow to hold the airport
+and runs past the plan east and west lengthen to cross them. A city without `airport` gives the
+same bytes as before. *Gate:* TASK-465 rules 1, 2 and 5 on organic cities with an airport, 3 seeds;
+no street crosses the aerodrome boundary and the airport has no road crossing.
+
+**Phase 4, a day of flights.** The airside of a generated city with an airport, run as
+`bench/airside-delay.ts` runs a project (`--checks`): one seed for one hour first to measure the
+wall time, then the day if that is under about 15 min. Judged as TASK-299 judged its day:
+completed of scheduled (floor 98%), mean and worst delay, no body overlap, no runway conflict, no
+stuck aircraft. Local only, not in CI.
+
+Pictures and the code table: `docs/findings/2026-12-02-generated-airport/`.

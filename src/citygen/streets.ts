@@ -12,6 +12,14 @@ import {
   riverPolygon,
 } from './water';
 import { addBusStops, type StopPair } from './transit';
+import {
+  addAirport,
+  airportFrame,
+  airportName,
+  checkAirportOptions,
+  type AirportIntent,
+  type AirportOptions,
+} from './airport';
 import { writeOsm } from './xml';
 
 /**
@@ -55,6 +63,8 @@ export interface StreetOptions {
    * absent. In `gb` traffic keeps left: the roundabout runs clockwise and a signal's own turn lane
    * is the right one. */
   country?: 'de' | 'gb' | 'us';
+  /** TASK-466: an airport south of the plan (organic pattern only, `airport.ts`). */
+  airport?: AirportOptions;
 }
 
 export const BLOCK_M = 150;
@@ -83,14 +93,16 @@ const DROP_SHARE = 0.25;
 const ATTEMPTS = 8;
 /** The river runs this far past the plan's junctions at both ends. */
 const RIVER_RUN_M = 400;
+/** TASK-466: the aerodrome boundary lies this far south of the southernmost street point. */
+const AIRPORT_GAP_M = 200;
 
 export type LineClass = 'arterial' | 'collector' | 'local';
 export type WayClass = LineClass | 'ring';
 /** TASK-462: `area`, a closed way of an outline, lot, park or school; `aisle`, a lot's service
- * road or aisle. */
-export type LandClass = 'area' | 'aisle';
+ * road or aisle. TASK-466: `airport`, any way of the airport (`airport.ts`), its forecourt too. */
+export type LandClass = 'area' | 'aisle' | 'airport';
 export const isStreet = (way: PlanWay): way is PlanWay & { class: WayClass } =>
-  way.class !== 'area' && way.class !== 'aisle';
+  way.class !== 'area' && way.class !== 'aisle' && way.class !== 'airport';
 export type Tags = [string, string][];
 
 /** Metres, x east and y north, around the plan's centre. */
@@ -122,6 +134,9 @@ export interface StreetPlan {
   bounds: { west: number; south: number; east: number; north: number };
   /** TASK-463: the bus stop pairs, whose poles are among `nodes`. */
   busStops: StopPair[];
+  /** TASK-466: where the airport's local frame lies and the access road's end, while planned;
+   * then what the airport's codes are meant to be. Absent without an airport. */
+  airport?: { origin: Point; access: number; intent: AirportIntent | null };
 }
 
 export interface Point {
@@ -153,6 +168,10 @@ export function planStreets(options: StreetOptions): StreetPlan {
     throw new RangeError(`Blocks must be an integer from ${MIN_BLOCKS} to ${MAX_BLOCKS}`);
   if (pattern === 'radial' && radialLines(blocks) > NAME_WORDS.length)
     throw new RangeError(`A radial plan of ${blocks} blocks has more streets than names`);
+  if (options.airport) {
+    checkAirportOptions(options.airport);
+    if (pattern !== 'organic') throw new RangeError('An airport needs the organic pattern');
+  }
   const root = createRandom(seed);
   for (let attempt = 0; attempt < ATTEMPTS; attempt++) {
     const random = root.derive(attempt);
@@ -161,6 +180,15 @@ export function planStreets(options: StreetOptions): StreetPlan {
     const plan = buildPlan(options, skeleton, random);
     if (withinLimits(plan)) {
       plan.busStops = addBusStops(plan);
+      if (options.airport && plan.airport)
+        plan.airport.intent = addAirport(
+          plan,
+          options.airport,
+          plan.airport.origin,
+          plan.airport.access,
+          airportName(seed),
+          options.country === 'gb',
+        );
       return plan;
     }
   }
@@ -251,6 +279,8 @@ export interface Skeleton {
   stubs: { at: number; key: string }[];
   /** The junction drawn as a roundabout, or -1. */
   roundabout: number;
+  /** TASK-466: the run past the plan that becomes the airport's access road. */
+  access?: { at: number; key: string };
   name: (key: string, line: LineClass) => string;
   river: Point[] | null;
 }
@@ -374,10 +404,25 @@ function organicSkeleton(options: StreetOptions, random: Random): Skeleton {
       ? crossesEdge(lineClass(j)) && (i === 0 || i === n - 1)
       : crossesEdge(lineClass(i)) && (j === 0 || j === n - 1);
   };
+  // TASK-466: with an airport south of the plan, no street runs south past it but the arterial
+  // nearest the middle, which becomes the access road.
+  let access: Skeleton['access'];
+  if (options.airport) {
+    let best = -1;
+    for (let i = 1; i + 1 < n; i++)
+      if (
+        lineClass(i) === 'arterial' &&
+        (best < 0 || Math.abs(2 * i - (n - 1)) < Math.abs(2 * best - (n - 1)))
+      )
+        best = i;
+    access = { at: best, key: `c${best}` };
+  }
   const stubs: Skeleton['stubs'] = [];
   for (let index = 0; index < n * n; index++)
     for (const key of [`r${Math.floor(index / n)}`, `c${index % n}`])
-      if (edgeStub(index, key)) stubs.push({ at: index, key });
+      if (edgeStub(index, key) && !(access && key[0] === 'c' && index < n))
+        stubs.push({ at: index, key });
+  if (access) stubs.push(access);
 
   // Names: one word a lattice line, the word list shuffled by the seed.
   const words = [...NAME_WORDS];
@@ -391,6 +436,7 @@ function organicSkeleton(options: StreetOptions, random: Random): Skeleton {
     links,
     stubs,
     roundabout,
+    access,
     name: (key, line) => {
       const word = words[(key[0] === 'r' ? 0 : n) + Number(key.slice(1))]!;
       return word[0]!.toUpperCase() + word.slice(1) + NAME_PARTS[line];
@@ -591,10 +637,43 @@ function buildPlan(options: StreetOptions, skeleton: Skeleton, random: Random): 
     bounds.south = Math.min(bounds.south, p.y - MARGIN_M);
     bounds.north = Math.max(bounds.north, p.y + MARGIN_M);
   }
+  // TASK-466: the airport south of the plan, its access point straight south of the access
+  // junction, the aerodrome boundary AIRPORT_GAP_M south of every street point; the bounds hold it.
+  const access = skeleton.access && stubs.find((stub) => stub === skeleton.access);
+  let airport: StreetPlan['airport'];
+  if (options.airport && access) {
+    const frame = airportFrame(options.airport);
+    const lowest = Math.min(...kept.flatMap((link) => link.points.map((p) => p.y)));
+    const at = point(junctionIds.get(access.at)!);
+    const origin = { x: at.x - frame.access.x, y: lowest - AIRPORT_GAP_M - frame.boundaryNorth };
+    airport = {
+      origin,
+      access: addNode({ x: at.x, y: origin.y + frame.access.y }),
+      intent: null,
+    };
+    bounds.west = Math.min(bounds.west, origin.x + frame.west - MARGIN_M);
+    bounds.east = Math.max(bounds.east, origin.x + frame.east + MARGIN_M);
+    bounds.south = Math.min(bounds.south, origin.y + frame.south - MARGIN_M);
+  }
   for (const { at, key } of stubs) {
     const neighbour = kept.find((e) => e.key === key && (e.a === at || e.b === at))!;
     const next = drafts[kept.indexOf(neighbour)]!;
     const id = junctionIds.get(at)!;
+    if (airport && key === access!.key && at === access!.at) {
+      // The access road: one lane each way to the forecourt, inside the bounds.
+      drafts.push({
+        class: 'collector',
+        line: 'collector',
+        key,
+        stub: false,
+        bridge: false,
+        nodes: [id, airport.access],
+        oneway: false,
+        lanes: [1, 1],
+        signs: ['none', 'none'],
+      });
+      continue;
+    }
     const inner = point(next.nodes[next.nodes[0] === id ? 1 : next.nodes.length - 2]!);
     const from = point(id);
     const u = unit(sub(from, inner));
@@ -605,14 +684,21 @@ function buildPlan(options: StreetOptions, skeleton: Skeleton, random: Random): 
       u.y > 0 ? (bounds.north - from.y) / u.y : u.y < 0 ? (bounds.south - from.y) / u.y : Infinity,
     );
     const length = options.pattern === 'radial' && exit >= STUB_M ? exit + STUB_M / 2 : STUB_M;
-    const end = addNode({ x: from.x + u.x * length, y: from.y + u.y * length });
+    const ends = [addNode({ x: from.x + u.x * length, y: from.y + u.y * length })];
+    // TASK-466: where the airport widened the bounds, a run east or west goes on due east or west
+    // from its usual end until past them, so it stays clear of the airport south of the plan.
+    if (airport && Math.abs(u.x) > Math.abs(u.y) && exit >= STUB_M) {
+      const end = point(ends[0]!);
+      const edge = u.x > 0 ? bounds.east : bounds.west;
+      ends.push(addNode({ x: edge + (u.x > 0 ? STUB_M : -STUB_M) / 2, y: end.y }));
+    }
     drafts.push({
       class: next.line,
       line: next.line,
       key,
       stub: true,
       bridge: false,
-      nodes: [id, end],
+      nodes: [id, ...ends],
       oneway: false,
       lanes: next.line === 'arterial' ? [2, 2] : [1, 1],
       signs: ['none', 'none'],
@@ -669,6 +755,7 @@ function buildPlan(options: StreetOptions, skeleton: Skeleton, random: Random): 
     river: skeleton.river,
     bounds,
     busStops: [],
+    ...(airport && { airport }),
   };
 
   const arms = junctionArms(plan.nodes, drafts);
@@ -864,6 +951,7 @@ function connected(plan: StreetPlan): boolean {
 }
 
 function withinLimits(plan: StreetPlan): boolean {
+  if (plan.options.airport && !plan.airport) return false;
   const { minEdgeM, maxArmCos } = planLimits(plan);
   if (minEdgeM < MIN_EDGE_M || maxArmCos > MAX_ARM_COS) return false;
   const { west, south, east, north } = plan.bounds;
