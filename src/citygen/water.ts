@@ -65,15 +65,43 @@ function segmentSegment2(a: Point, b: Point, c: Point, d: Point): number {
   );
 }
 
-/** The squared distance from a polyline to the river's centreline. */
+/** The squared gap between the bounding boxes of `a`-`b` and `c`-`d`, a lower bound of the
+ * squared distance between the segments. */
+function boxGap2(a: Point, b: Point, c: Point, d: Point): number {
+  const gx = Math.max(
+    0,
+    Math.min(c.x, d.x) - Math.max(a.x, b.x),
+    Math.min(a.x, b.x) - Math.max(c.x, d.x),
+  );
+  const gy = Math.max(
+    0,
+    Math.min(c.y, d.y) - Math.max(a.y, b.y),
+    Math.min(a.y, b.y) - Math.max(c.y, d.y),
+  );
+  return gx * gx + gy * gy;
+}
+
+/** A pair of segments whose boxes lie this much farther apart than the nearest pair so far
+ * cannot be nearer (m², far above the rounding of either reading). */
+const BOX_MARGIN_M2 = 1e-6;
+
+/** The squared distance from a polyline to the river's centreline. Pairs of segments whose
+ * bounding boxes lie farther apart than the nearest pair found are skipped: the minimum is the
+ * same, and the plan with it (TASK-464's preview at the largest size). */
 export function riverDistance2(points: Point[], river: Point[]): number {
   let best = Infinity;
   for (let i = 0; i + 1 < points.length; i++)
-    for (let k = 0; k + 1 < river.length; k++)
-      best = Math.min(best, segmentSegment2(points[i]!, points[i + 1]!, river[k]!, river[k + 1]!));
+    for (let k = 0; k + 1 < river.length; k++) {
+      const [a, b, c, d] = [points[i]!, points[i + 1]!, river[k]!, river[k + 1]!];
+      if (boxGap2(a, b, c, d) > best + BOX_MARGIN_M2) continue;
+      best = Math.min(best, segmentSegment2(a, b, c, d));
+    }
   if (points.length === 1)
-    for (let k = 0; k + 1 < river.length; k++)
-      best = Math.min(best, pointSegment2(points[0]!, river[k]!, river[k + 1]!));
+    for (let k = 0; k + 1 < river.length; k++) {
+      const [p, c, d] = [points[0]!, river[k]!, river[k + 1]!];
+      if (boxGap2(p, p, c, d) > best + BOX_MARGIN_M2) continue;
+      best = Math.min(best, pointSegment2(p, c, d));
+    }
   return best;
 }
 
