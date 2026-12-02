@@ -1,4 +1,5 @@
 import { createRandom, type Random } from '../geo/random';
+import { planCity, type CityOptions } from './land-use';
 import { NAME_PARTS, NAME_WORDS } from './names';
 import { radialLines, radialSkeleton } from './radial';
 import {
@@ -26,19 +27,22 @@ import { writeOsm } from './xml';
  *
  * The organic grid: a lattice of 150 m blocks bent by a smooth displacement field (a sum of
  * polynomial bumps) and jittered per junction. Every fourth lattice line is an arterial (2+2
- * lanes, leaving the bounds at both ends so the importer makes gateways), the line halfway between
- * two arterials a collector, the rest local streets. Some local links are left out, making T
- * junctions and longer blocks; one pair of local streets in each direction is one-way in opposite
- * directions; one collector crossing is a roundabout. Crossings of collectors and arterials are
- * signalised with turn lanes; a minor street gives way or stops before a major one. Bus stop
- * pairs stand along the arterials (`transit.ts`, TASK-463).
+ * lanes), the line halfway between two arterials a collector, the rest local streets; arterials
+ * and collectors leave the bounds at both ends, so the importer makes their gateways, and the
+ * outermost lattice lines are a closed rim street where the local streets end. Some local links
+ * are left out, making T junctions and longer blocks; one pair of local streets in each direction
+ * is one-way in opposite directions; one collector crossing is a roundabout. Crossings of
+ * collectors and arterials are signalised with turn lanes; a minor street gives way or stops
+ * before a major one. Bus stop pairs stand along the arterials (`transit.ts`, TASK-463).
+ * `generateStreets` also writes the plan's land use (TASK-462, `land-use.ts`,
+ * which reads this plan; the two modules import each other's functions only).
  *
  * The radial plan (`radial.ts`): rings 150 m apart around a central roundabout, spokes between
  * them. With `river`, a river crosses either plan (`water.ts`).
  */
 
 /** Raised whenever the same options would give different XML. */
-export const GENERATOR_VERSION = 2;
+export const GENERATOR_VERSION = 3;
 
 export interface StreetOptions {
   pattern: 'organic' | 'radial';
@@ -66,7 +70,7 @@ const SIGN_SETBACK_M = 12;
 const RING_RADIUS_M = 20;
 /** Pieces of the ring between two entries. */
 const RING_STEPS = 8;
-/** An arterial runs this far past the plan's last junction, across the bounds. */
+/** An arterial or collector runs this far past the plan's last junction, across the bounds. */
 const STUB_M = 250;
 /** The bounds lie this far outside the outermost junctions. */
 const MARGIN_M = 60;
@@ -82,6 +86,11 @@ const RIVER_RUN_M = 400;
 
 export type LineClass = 'arterial' | 'collector' | 'local';
 export type WayClass = LineClass | 'ring';
+/** TASK-462: `area`, a closed way of an outline, lot, park or school; `aisle`, a lot's service
+ * road or aisle. */
+export type LandClass = 'area' | 'aisle';
+export const isStreet = (way: PlanWay): way is PlanWay & { class: WayClass } =>
+  way.class !== 'area' && way.class !== 'aisle';
 export type Tags = [string, string][];
 
 /** Metres, x east and y north, around the plan's centre. */
@@ -94,17 +103,11 @@ export interface PlanNode {
 
 export interface PlanWay {
   id: number;
-  class: WayClass;
-  /** True for an arterial's run past the plan, which the bounds cut. */
+  class: WayClass | LandClass;
+  /** True for an arterial's or collector's run past the plan, which the bounds cut. */
   stub: boolean;
-  bridge: boolean;
-  nodes: number[];
-  tags: Tags;
-}
-
-/** A closed way that is not a street: the river's water. */
-export interface PlanArea {
-  id: number;
+  /** TASK-461: a street on a deck over the river (`bridge=yes`, `layer=1`). */
+  bridge?: boolean;
   nodes: number[];
   tags: Tags;
 }
@@ -113,8 +116,7 @@ export interface StreetPlan {
   options: StreetOptions;
   nodes: PlanNode[];
   ways: PlanWay[];
-  areas: PlanArea[];
-  /** The river's centreline, metres around the centre; null without a river. */
+  /** The river's centreline, metres around the centre (its water is an `area` way); null without a river. */
   river: Point[] | null;
   /** Metres around the centre. */
   bounds: { west: number; south: number; east: number; north: number };
@@ -135,8 +137,9 @@ const highway: Record<LineClass, string> = {
 };
 const maxspeed: Record<LineClass, string> = { arterial: '50', collector: '50', local: '30' };
 
-export function generateStreets(options: StreetOptions): string {
-  return writeOsm(planStreets(options));
+/** The generated city's OSM XML: the street plan and (TASK-462) its land use. */
+export function generateStreets(options: CityOptions): string {
+  return writeOsm(planCity(options));
 }
 
 export function planStreets(options: StreetOptions): StreetPlan {
@@ -175,7 +178,7 @@ export const lerp = (a: Point, b: Point, t: number): Point => ({
 });
 
 /** A monotone stand-in for the angle of a direction, from 0 to 4 counter-clockwise from east. */
-function pseudoAngle({ x, y }: Point): number {
+export function pseudoAngle({ x, y }: Point): number {
   if (y >= 0) return x >= 0 ? y / (x + y) : 1 - x / (y - x);
   return x < 0 ? 2 - y / (-x - y) : 3 + x / (x - y);
 }
@@ -361,17 +364,20 @@ function organicSkeleton(options: StreetOptions, random: Random): Skeleton {
         crossings.push(j * n + i);
   const roundabout = crossings.length ? random.derive('roundabout').pick(crossings) : -1;
 
-  const arterialStub = (index: number, key: string) => {
+  // TASK-462 (owner, 2026-12-01): arterials and collectors cross the bounds; local streets end at
+  // the rim street, the plan's outermost lattice lines.
+  const crossesEdge = (line: LineClass) => line !== 'local';
+  const edgeStub = (index: number, key: string) => {
     const i = index % n,
       j = Math.floor(index / n);
     return key[0] === 'r'
-      ? lineClass(j) === 'arterial' && (i === 0 || i === n - 1)
-      : lineClass(i) === 'arterial' && (j === 0 || j === n - 1);
+      ? crossesEdge(lineClass(j)) && (i === 0 || i === n - 1)
+      : crossesEdge(lineClass(i)) && (j === 0 || j === n - 1);
   };
   const stubs: Skeleton['stubs'] = [];
   for (let index = 0; index < n * n; index++)
     for (const key of [`r${Math.floor(index / n)}`, `c${index % n}`])
-      if (arterialStub(index, key)) stubs.push({ at: index, key });
+      if (edgeStub(index, key)) stubs.push({ at: index, key });
 
   // Names: one word a lattice line, the word list shuffled by the seed.
   const words = [...NAME_WORDS];
@@ -462,7 +468,10 @@ function buildPlan(options: StreetOptions, skeleton: Skeleton, random: Random): 
       const at = lineAt(end, link.key, link.line);
       if (!link.dropped) at.arms++;
     }
-  for (const stub of stubs) lineAt(stub.at, stub.key, 'arterial').arms++;
+  for (const stub of stubs) {
+    const line = kept.find((e) => e.key === stub.key && (e.a === stub.at || e.b === stub.at))!;
+    lineAt(stub.at, stub.key, line.line).arms++;
+  }
   const armCount = (index: number) => lines[index]!.reduce((sum, l) => sum + l.arms, 0);
 
   const control = (index: number): { control: Control; minor: string | null } => {
@@ -574,6 +583,14 @@ function buildPlan(options: StreetOptions, skeleton: Skeleton, random: Random): 
       signs,
     });
   }
+  const bounds = { west: Infinity, south: Infinity, east: -Infinity, north: -Infinity };
+  for (const index of junctionIds.keys()) {
+    const p = junctions[index]!;
+    bounds.west = Math.min(bounds.west, p.x - MARGIN_M);
+    bounds.east = Math.max(bounds.east, p.x + MARGIN_M);
+    bounds.south = Math.min(bounds.south, p.y - MARGIN_M);
+    bounds.north = Math.max(bounds.north, p.y + MARGIN_M);
+  }
   for (const { at, key } of stubs) {
     const neighbour = kept.find((e) => e.key === key && (e.a === at || e.b === at))!;
     const next = drafts[kept.indexOf(neighbour)]!;
@@ -581,16 +598,23 @@ function buildPlan(options: StreetOptions, skeleton: Skeleton, random: Random): 
     const inner = point(next.nodes[next.nodes[0] === id ? 1 : next.nodes.length - 2]!);
     const from = point(id);
     const u = unit(sub(from, inner));
-    const end = addNode({ x: from.x + u.x * STUB_M, y: from.y + u.y * STUB_M });
+    // A radial spoke leaves the square bounds aslant: far enough to cross them. (The organic grid
+    // keeps 250 m and its plans as they were.)
+    const exit = Math.min(
+      u.x > 0 ? (bounds.east - from.x) / u.x : u.x < 0 ? (bounds.west - from.x) / u.x : Infinity,
+      u.y > 0 ? (bounds.north - from.y) / u.y : u.y < 0 ? (bounds.south - from.y) / u.y : Infinity,
+    );
+    const length = options.pattern === 'radial' && exit >= STUB_M ? exit + STUB_M / 2 : STUB_M;
+    const end = addNode({ x: from.x + u.x * length, y: from.y + u.y * length });
     drafts.push({
-      class: 'arterial',
-      line: 'arterial',
+      class: next.line,
+      line: next.line,
       key,
       stub: true,
       bridge: false,
       nodes: [id, end],
       oneway: false,
-      lanes: [2, 2],
+      lanes: next.line === 'arterial' ? [2, 2] : [1, 1],
       signs: ['none', 'none'],
     });
   }
@@ -642,18 +666,10 @@ function buildPlan(options: StreetOptions, skeleton: Skeleton, random: Random): 
     options: { ...options },
     nodes,
     ways: [],
-    areas: [],
     river: skeleton.river,
-    bounds: { west: Infinity, south: Infinity, east: -Infinity, north: -Infinity },
+    bounds,
     busStops: [],
   };
-  for (const index of junctionIds.keys()) {
-    const p = junctions[index]!;
-    plan.bounds.west = Math.min(plan.bounds.west, p.x - MARGIN_M);
-    plan.bounds.east = Math.max(plan.bounds.east, p.x + MARGIN_M);
-    plan.bounds.south = Math.min(plan.bounds.south, p.y - MARGIN_M);
-    plan.bounds.north = Math.max(plan.bounds.north, p.y + MARGIN_M);
-  }
 
   const arms = junctionArms(plan.nodes, drafts);
   for (const [k, draft] of drafts.entries()) {
@@ -692,8 +708,10 @@ function buildPlan(options: StreetOptions, skeleton: Skeleton, random: Random): 
   }
   if (skeleton.river) {
     const ring = riverPolygon(skeleton.river).map((p) => addNode(p));
-    plan.areas.push({
+    plan.ways.push({
       id: plan.ways.length + 1,
+      class: 'area',
+      stub: false,
       nodes: [...ring, ring[0]!],
       tags: [
         ['natural', 'water'],
@@ -791,7 +809,7 @@ export function planLimits(plan: StreetPlan): { minEdgeM: number; maxArmCos: num
   const byId = new Map(plan.nodes.map((node) => [node.id, node]));
   const arms = junctionArms(
     plan.nodes,
-    plan.ways.map((way) => ({
+    plan.ways.filter(isStreet).map((way) => ({
       nodes: way.nodes,
       oneway: way.tags.some(([k, v]) => k === 'oneway' && v === 'yes'),
     })),
@@ -803,7 +821,7 @@ export function planLimits(plan: StreetPlan): { minEdgeM: number; maxArmCos: num
         maxArmCos = Math.max(maxArmCos, list[p]!.u.x * list[q]!.u.x + list[p]!.u.y * list[q]!.u.y);
   let minEdgeM = Infinity;
   for (const way of plan.ways) {
-    if (way.class === 'ring') continue;
+    if (way.class === 'ring' || !isStreet(way)) continue;
     let length = 0;
     for (let k = 1; k < way.nodes.length; k++) {
       const d = sub(byId.get(way.nodes[k]!)!, byId.get(way.nodes[k - 1]!)!);
@@ -821,7 +839,7 @@ export function riverClear(plan: StreetPlan): boolean {
   const byId = new Map(plan.nodes.map((node) => [node.id, node]));
   const street2 = STREET_CLEAR_M * STREET_CLEAR_M;
   const junction2 = JUNCTION_CLEAR_M * JUNCTION_CLEAR_M;
-  return plan.ways.every((way) => {
+  return plan.ways.filter(isStreet).every((way) => {
     const points = way.nodes.map((id) => byId.get(id)!);
     if (!way.bridge) return riverDistance2(points, plan.river!) >= street2;
     return (
@@ -838,9 +856,10 @@ function connected(plan: StreetPlan): boolean {
     while (parent.get(id) !== id) id = parent.get(id)!;
     return id;
   };
-  for (const way of plan.ways)
+  const streets = plan.ways.filter(isStreet);
+  for (const way of streets)
     for (const id of way.nodes.slice(1)) parent.set(find(id), find(way.nodes[0]!));
-  const roots = new Set(plan.ways.flatMap((way) => way.nodes.map(find)));
+  const roots = new Set(streets.flatMap((way) => way.nodes.map(find)));
   return roots.size === 1;
 }
 
@@ -851,11 +870,13 @@ function withinLimits(plan: StreetPlan): boolean {
   const byId = new Map(plan.nodes.map((node) => [node.id, node]));
   const inside = (p: Point) => p.x > west && p.x < east && p.y > south && p.y < north;
   return (
-    plan.ways.every((way) =>
-      way.stub
-        ? inside(byId.get(way.nodes[0]!)!) && !inside(byId.get(way.nodes.at(-1)!)!)
-        : way.nodes.every((id) => inside(byId.get(id)!)),
-    ) &&
+    plan.ways
+      .filter(isStreet)
+      .every((way) =>
+        way.stub
+          ? inside(byId.get(way.nodes[0]!)!) && !inside(byId.get(way.nodes.at(-1)!)!)
+          : way.nodes.every((id) => inside(byId.get(id)!)),
+      ) &&
     riverClear(plan) &&
     connected(plan)
   );

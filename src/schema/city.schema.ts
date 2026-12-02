@@ -238,6 +238,7 @@ const geo = z.object({
           blocks: z.int().positive(),
           river: z.boolean().optional(),
           country: z.enum(['de', 'gb', 'us']).optional(),
+          density: z.union([z.literal(80), z.literal(150), z.literal(250)]).optional(),
         }),
       })
       .optional(),

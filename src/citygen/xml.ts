@@ -29,7 +29,7 @@ function degrees(units: number): string {
 const tagLines = (tags: Tags, indent: string) =>
   tags.map(([k, v]) => `${indent}<tag k="${k}" v="${v}"/>`);
 
-/** OSM XML 0.6 of a plan: bounds, nodes and ways (streets, then the water) in id order. Every value is plain ASCII. */
+/** OSM XML 0.6 of a plan: bounds, nodes and ways in id order. Every value is plain ASCII. */
 export function writeOsm(plan: StreetPlan): string {
   const origin = ORIGINS[plan.options.country ?? 'de'];
   const lat = (y: number) => degrees(origin.lat + Math.round(y * LAT_UNITS_PER_M));
@@ -45,7 +45,7 @@ export function writeOsm(plan: StreetPlan): string {
     if (!node.tags.length) lines.push(`${head}/>`);
     else lines.push(`${head}>`, ...tagLines(node.tags, '    '), '  </node>');
   }
-  for (const way of [...plan.ways, ...plan.areas])
+  for (const way of plan.ways)
     lines.push(
       `  <way id="${way.id}">`,
       ...way.nodes.map((id) => `    <nd ref="${id}"/>`),

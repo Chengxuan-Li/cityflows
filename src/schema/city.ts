@@ -266,6 +266,8 @@ export interface GeneratedCityOptions {
   /** Where the plan lies, giving theme, driving side and country by the importer's rules; `de`
    * if absent. */
   country?: 'de' | 'gb' | 'us';
+  /** TASK-462: residents a hectare inside the rim street; 150 where absent. */
+  density?: 80 | 150 | 250;
 }
 
 export type ContextArea = 'building' | 'water' | 'green' | 'landuse' | 'parking';

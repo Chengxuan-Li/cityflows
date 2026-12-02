@@ -1,11 +1,13 @@
 import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { parseOsm } from '../importers/osm/parse';
+import { planCity } from './land-use';
 import { circlePoint } from './radial';
 import {
   MAX_ARM_COS,
   MIN_EDGE_M,
   generateStreets,
+  isStreet,
   planLimits,
   planStreets,
   type Point,
@@ -37,8 +39,10 @@ function insidePolygon(p: Point, ring: Point[]): boolean {
 /** Each street way's crossings of the water's outline, and its points in the water. */
 function waterCrossings(plan: StreetPlan) {
   const byId = new Map(plan.nodes.map((node) => [node.id, node]));
-  const water = plan.areas[0]!.nodes.map((id) => byId.get(id)!);
-  return plan.ways.map((way) => {
+  const water = plan.ways
+    .find((w) => w.tags.some(([k, v]) => k === 'natural' && v === 'water'))!
+    .nodes.map((id) => byId.get(id)!);
+  return plan.ways.filter(isStreet).map((way) => {
     const points = way.nodes.map((id) => byId.get(id)!);
     let crossings = 0;
     for (let i = 0; i + 1 < points.length; i++)
@@ -61,13 +65,15 @@ describe('TASK-461 street plans', () => {
     for (const options of [radial(3), withRiver(radial(3, 16)), withRiver(organic(3))])
       expect(sha(generateStreets(options))).toBe(sha(generateStreets(options)));
     // Integers of 1e-7 degrees, written with seven places: nothing depends on float printing.
+    // The XML carries the streets and (TASK-462) the land use.
     expect(xml).toMatch(/<node id="1" lat="54\.\d{7}" lon="6\.\d{7}"/);
+    // The XML carries the streets and (TASK-462) the land use.
     for (const options of [organic(3), withRiver(radial(3))]) {
       const data = parseOsm(generateStreets(options));
       if (typeof data === 'string') throw new Error(data);
-      const plan = planStreets(options);
+      const plan = planCity(options);
       expect(data.node.length).toBe(plan.nodes.length);
-      expect(data.way.length).toBe(plan.ways.length + plan.areas.length);
+      expect(data.way.length).toBe(plan.ways.length);
     }
   });
 
@@ -93,7 +99,7 @@ describe('TASK-461 street plans', () => {
           }
   });
 
-  it('every arterial leaves the bounds', () => {
+  it('every arterial and collector leaves the bounds, local streets end at the rim', () => {
     for (const options of [1, 2, 3, 4, 5].flatMap((seed) => [
       organic(seed, 9),
       withRiver(organic(seed, 9)),
@@ -103,20 +109,27 @@ describe('TASK-461 street plans', () => {
       const { west, south, east, north } = plan.bounds;
       const inside = ({ x, y }: { x: number; y: number }) =>
         x > west && x < east && y > south && y < north;
-      const arterialNames = new Set(
-        plan.ways
-          .filter((way) => way.class === 'arterial')
-          .map((way) => way.tags.find(([k]) => k === 'name')![1]),
-      );
+      const names = (line: string) =>
+        new Set(
+          plan.ways
+            .filter((way) => way.class === line)
+            .map((way) => way.tags.find(([k]) => k === 'name')![1]),
+        );
       const stubs = plan.ways.filter((way) => way.stub);
-      // Two ends an arterial, each run from inside the bounds to beyond them.
-      expect(stubs.length).toBe(2 * arterialNames.size);
-      expect(arterialNames.size).toBeGreaterThanOrEqual(4);
+      // Two ends an arterial or collector, each run from inside the bounds to beyond them.
+      expect(stubs.filter((way) => way.class === 'arterial').length).toBe(
+        2 * names('arterial').size,
+      );
+      expect(stubs.filter((way) => way.class === 'collector').length).toBe(
+        2 * names('collector').size,
+      );
+      expect(stubs.every((way) => way.class !== 'local')).toBe(true);
+      expect(names('arterial').size).toBeGreaterThanOrEqual(4);
       for (const stub of stubs) {
         expect(inside(byId.get(stub.nodes[0]!)!)).toBe(true);
         expect(inside(byId.get(stub.nodes.at(-1)!)!)).toBe(false);
       }
-      for (const way of plan.ways.filter((w) => !w.stub))
+      for (const way of plan.ways.filter((w) => isStreet(w) && !w.stub))
         expect(way.nodes.every((id) => inside(byId.get(id)!))).toBe(true);
     }
   });
@@ -137,13 +150,14 @@ describe('TASK-461 street plans', () => {
       for (const [k, v] of way.tags) if (k === 'name') expect(v).toMatch(/^[A-Z][a-z]+$/);
   });
 
-  it('a radial plan: rings round a roundabout, four arterial spokes leave the bounds', () => {
+  it('a radial plan: rings round a roundabout, arterial and collector spokes leave the bounds', () => {
     for (let seed = 1; seed <= 5; seed++) {
       const plan = planStreets(radial(seed));
       const byId = new Map(plan.nodes.map((node) => [node.id, node]));
       const { west, south, east, north } = plan.bounds;
       const stubs = plan.ways.filter((way) => way.stub);
-      expect(stubs.length).toBe(4);
+      expect(stubs.filter((w) => w.class === 'arterial').length).toBe(4);
+      expect(stubs.filter((w) => w.class === 'collector').length).toBe(4);
       for (const stub of stubs) {
         const { x, y } = byId.get(stub.nodes.at(-1)!)!;
         expect(x < west || x > east || y < south || y > north).toBe(true);
@@ -181,8 +195,7 @@ describe('TASK-461 street plans', () => {
           const options = withRiver(pattern(seed, blocks));
           const plan = planStreets(options);
           const label = JSON.stringify(options);
-          expect(plan.areas.length, label).toBe(1);
-          expect(plan.areas[0]!.tags).toContainEqual(['natural', 'water']);
+          expect(plan.ways.filter((w) => w.class === 'area').length, label).toBe(1);
           const ways = waterCrossings(plan);
           const bridges = ways.filter(({ way }) => way.bridge);
           expect(bridges.length, label).toBeGreaterThan(0);

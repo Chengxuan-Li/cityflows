@@ -20,9 +20,10 @@ import {
  * past the bounds (arterials outside the first ring, collectors inside it). Between the main
  * spokes more spokes start on a ring wherever the next ring's arc between two spokes would exceed
  * 200 m, each splitting its quarter evenly, so blocks are about 150 m deep and 80 to 200 m wide. The
- * first spoke after each main one is a collector, the others local streets; odd rings inside the
- * last are collectors, the rest local. The whole plan is bent by the organic grid's displacement
- * field, more gently, and its junctions jittered.
+ * first spoke after each main one is a collector, running past the bounds too, the others local
+ * streets ending at the outermost ring; odd rings inside the last are collectors, the rest local.
+ * The whole plan is bent by the organic grid's displacement field, more gently, and its junctions
+ * jittered.
  *
  * Circles without trigonometry: a point `a` quarter turns from east is the rational parametrisation
  * of the unit circle, ((1 - t²) / (1 + t²), 2t / (1 + t²)), turned by whole quarters (swaps and
@@ -217,7 +218,14 @@ export function radialSkeleton(options: StreetOptions, random: Random): Skeleton
   const skeleton: Skeleton = {
     junctions,
     links,
-    stubs: [0, 1, 2, 3].map((q) => ({ at: node(rings, q, 0), key: `s${q}` })),
+    // Arterials and collectors run past the bounds (TASK-462, owner 2026-12-01); local spokes end
+    // at the outermost ring, the rim.
+    stubs: [...spokes]
+      .filter(([, spoke]) => spoke.line !== 'local')
+      .map(([at, { id }]) => {
+        const [q, f] = at.split(':').map(Number) as [number, number];
+        return { at: node(rings, q, f), key: `s${id}` };
+      }),
     roundabout: 0,
     name: (key, line) => {
       const n = Number(key.slice(1));

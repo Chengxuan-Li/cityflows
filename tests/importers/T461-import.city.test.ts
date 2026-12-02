@@ -16,9 +16,9 @@ const river =
 /** Each pattern, the options of a seed, and the roads its cities have. */
 const variants = [
   { name: 'organic', options: organic, roads: [200, 280] },
-  { name: 'radial', options: radial, roads: [180, 260] },
-  { name: 'organic with a river', options: river(organic), roads: [180, 260] },
-  { name: 'radial with a river', options: river(radial), roads: [140, 220] },
+  { name: 'radial', options: radial, roads: [180, 300] },
+  { name: 'organic with a river', options: river(organic), roads: [180, 300] },
+  { name: 'radial with a river', options: river(radial), roads: [140, 260] },
 ] as const;
 
 function imported(options: StreetOptions) {
@@ -153,7 +153,12 @@ test.each(variants)(
           `${node.id} from ${road.id}`,
         ).toBe(true);
     }
-    const speeds = new Set(Object.values(city.roads).map((r) => Math.round(r.speedLimitMps * 3.6)));
+    // Streets; TASK-462's lot service roads (20) and aisles (the importer's 10) are not.
+    const speeds = new Set(
+      Object.values(city.roads)
+        .filter((r) => r.roadClass !== 'service')
+        .map((r) => Math.round(r.speedLimitMps * 3.6)),
+    );
     expect([...speeds].sort()).toEqual([30, 50]);
     const roundabout = Object.values(city.roads).filter((r) =>
       r.provenance.osmIds?.some((id) =>
