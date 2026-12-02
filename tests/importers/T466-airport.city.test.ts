@@ -95,7 +95,7 @@ test(
       const made = source.make(seed);
       const city = made.city!;
       const row = gcRow({ ...source, make: () => made }, seed, { geometry: false, morning: false });
-      const [rule1, , , , rule5] = judgeRow(row, noBars, null);
+      const [rule1, , , , rule5] = judgeRow(row, noBars);
       expect([rule1, rule5], spec).toEqual([
         { pass: true, why: [] },
         { pass: true, why: [] },

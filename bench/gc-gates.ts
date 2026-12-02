@@ -34,8 +34,13 @@ import { writeTable } from './gc-table';
 // time. `bench/gc-table.ts` judges rules 1 to 6 and writes the table. Usage:
 //   npm run gc-gates -- <out dir> [--patterns organic] [--blocks 7,15] [--density 150]
 //     [--source town,grid5x5,<pattern>[+river]@<blocks>[@<density>]] [--seeds 1-5] [--morning on|off]
-//     [--geometry on|off] [--scale 0.15] [--repeat] [--jobs 3]
+//     [--geometry on|off] [--repeat on|off] [--scale 0.15] [--jobs 3]
 //   (`<pattern>+gb` left-hand, `+noplan` without the bus plan; `--scale 1` full demand, no bar)
+// Every rule runs by default. `--geometry off` (rule 3), `--morning off` or a `--scale` other than
+// 0.15 (rule 4) and `--repeat off` (rule 2) switch a rule off: it reads "off" and does not fail. A
+// rule that was on but has no reading reads "not run" and fails the run (exit 1). Rule 6's import
+// is a default-size source's import alone, right after Freiburg's and before the rows (the rows'
+// own imports run `--jobs` at once and are reported only).
 //   npm run gc-gates -- --bars [--jobs 3]   the German bars into bench/gc-bars.json
 // A pattern is any name `generateStreets` takes: `PATTERNS` lists those on main, and a new one
 // (TASK-461's radial) runs with `--patterns organic,radial` before it is added there.
@@ -60,6 +65,8 @@ export interface Generator {
   /** What the app does to the imported city (TASK-461's `labelGenerated`, TASK-463's bus lines);
    * absent, nothing. */
   label?: (city: City, options: GcOptions, seed: number) => City;
+  /** TASK-463's bus plan is on: rule 5 then needs its stops. */
+  busPlan?: boolean;
 }
 
 /** The street patterns of the generator on main (TASK-461 phase 3). */
@@ -101,6 +108,7 @@ export function citygen(spec: string): Generator {
       });
       return plan ? withBusLines(labelled, seed).city : labelled;
     },
+    busPlan: plan,
   };
 }
 
@@ -135,6 +143,7 @@ export interface Made {
 export interface GcSource {
   name: string;
   options: GcOptions | null;
+  busPlan?: boolean;
   make(seed: number): Made;
 }
 
@@ -147,6 +156,7 @@ export function generatedSource(name: string, generator: Generator, options: GcO
   return {
     name,
     options,
+    busPlan: !!generator.busPlan,
     make(seed) {
       let started = performance.now();
       const xml = generator.generate(options, seed);
@@ -466,6 +476,7 @@ export function measureMorning(city: City, net: CompiledCity, seed: number, scal
     noParking: m.failedByReason.no_parking,
     failedByReason: m.failedByReason,
     stalledHeads: m.stalledHeads,
+    respawns: m.respawns,
     localArrivals: m.localArrivals,
     failedShare: m.localArrivals ? m.failed / m.localArrivals : 0,
     meanDelayS: m.meanDelayS,
@@ -580,12 +591,15 @@ export interface GcRow {
   seed: number;
   xmlHash: string | null;
   cityHash: string | null;
-  /** Rule 2: the hashes of the same seed made in a second process (`--repeat`). */
+  /** Rule 2: the hashes of the same seed made in a second process (`--repeat on`). */
   repeat: { xmlHash: string | null; cityHash: string | null } | null;
+  /** The rules (1 to 6) switched off for this row: they read "off"; any other rule without a
+   * reading reads "not run" and fails. */
+  off: number[];
   import: ReturnType<typeof importColumns> & { roads: number; nodes: number };
   geometry: GeometryRow | null;
   morning: ReturnType<typeof measureMorning> | null;
-  reach: ReturnType<typeof measureReach> | null;
+  reach: (ReturnType<typeof measureReach> & { busPlan: boolean }) | null;
   time: { generateS: number | null; importS: number | null; compileS: number; rowS: number };
 }
 
@@ -593,6 +607,8 @@ export interface RowParts {
   geometry?: boolean;
   morning?: boolean;
   reach?: boolean;
+  /** Rule 2 runs on the row later, in a second process (`--repeat on`). */
+  repeat?: boolean;
   /** Persons a resident in the morning: rule 4's 0.15, or full demand (1, reported, no bar). */
   scale?: number;
 }
@@ -608,7 +624,7 @@ export function makeHashes(source: GcSource, seed: number) {
 export function gcRow(
   source: GcSource,
   seed: number,
-  { geometry = true, morning = true, reach = true, scale = SCALE }: RowParts = {},
+  { geometry = true, morning = true, reach = true, repeat = true, scale = SCALE }: RowParts = {},
 ): GcRow {
   const started = performance.now();
   const made = source.make(seed);
@@ -627,6 +643,12 @@ export function gcRow(
     xmlHash: made.xml === null ? null : sha(made.xml),
     cityHash: city ? cityHash(city) : null,
     repeat: null,
+    off: [
+      ...(repeat ? [] : [2]),
+      ...(geometry ? [] : [3]),
+      ...(morning && scale === SCALE ? [] : [4]),
+      ...(reach ? [] : [5]),
+    ],
     import: {
       ...importColumns(diagnostics, net),
       roads: city ? Object.keys(city.roads).length : 0,
@@ -634,7 +656,10 @@ export function gcRow(
     },
     geometry: city && net && geometry ? measureGeometry(city, net) : null,
     morning: city && net && morning ? measureMorning(city, net, seed, scale) : null,
-    reach: city && net && reach ? measureReach(city, net, made.xml, diagnostics) : null,
+    reach:
+      city && net && reach
+        ? { ...measureReach(city, net, made.xml, diagnostics), busPlan: !!source.busPlan }
+        : null,
     time: { generateS: made.generateS, importS: made.importS, compileS, rowS: seconds(started) },
   };
 }
@@ -646,6 +671,20 @@ export function freiburgImportS(): number {
   const result = importOsm(xml, freiburgOptions);
   if (!result.ok) throw new Error(JSON.stringify(result.diagnostics.slice(-3)));
   return seconds(started);
+}
+
+/** Rule 6's import of a default-size source: generate and import one seed in this process. */
+export interface DefaultImport {
+  source: string;
+  seed: number;
+  generateS: number;
+  importS: number;
+}
+
+export function defaultImport(spec: string, seed: number): DefaultImport {
+  const made = sourceOf(spec).make(seed);
+  if (!made.city) throw new Error(JSON.stringify(made.diagnostics.slice(-3)));
+  return { source: spec, seed, generateS: made.generateS!, importS: made.importS! };
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -716,7 +755,7 @@ async function main() {
       morning: { type: 'string', default: 'on' },
       geometry: { type: 'string', default: 'on' },
       scale: { type: 'string', default: String(SCALE) },
-      repeat: { type: 'boolean', default: false },
+      repeat: { type: 'string', default: 'on' },
       bars: { type: 'boolean', default: false },
       jobs: { type: 'string', default: '3' },
       // Internal: a child's single task.
@@ -726,6 +765,8 @@ async function main() {
   });
   const jobs = Number(values.jobs);
   if (!(jobs >= 1 && jobs <= 3)) throw new Error('--jobs is 1 to 3 (other runs share the machine)');
+  for (const flag of ['geometry', 'morning', 'repeat'] as const)
+    if (!['on', 'off'].includes(values[flag])) throw new Error(`--${flag} is on or off`);
   const out = positionals[0];
 
   if (values.worker) {
@@ -735,9 +776,15 @@ async function main() {
       const row = gcRow(sourceOf(arg), seed, {
         geometry: values.geometry === 'on',
         morning: values.morning === 'on',
+        repeat: values.repeat === 'on',
         scale: Number(values.scale),
       });
       writeFileSync(rowFile(out!, arg, seed), JSON.stringify(row, null, 1) + '\n');
+    } else if (task === 'import') {
+      writeFileSync(
+        join(out!, `import-${arg.replace(/[^\w.-]/g, '_')}.json`),
+        JSON.stringify(defaultImport(arg, seed)),
+      );
     } else if (task === 'repeat') {
       const file = rowFile(out!, arg, seed);
       const row = JSON.parse(readFileSync(file, 'utf8')) as GcRow;
@@ -788,20 +835,21 @@ async function main() {
   for (const spec of sources) sourceOf(spec);
   const rows = sources.flatMap((source) => seeds.map((seed) => ({ source, seed })));
   const flags = [
-    '--geometry',
-    values.geometry,
-    '--morning',
-    values.morning,
-    '--scale',
-    values.scale,
+    ...['--geometry', values.geometry, '--morning', values.morning],
+    ...['--repeat', values.repeat, '--scale', values.scale],
   ];
   const started = performance.now();
-  // Freiburg's cold import first, alone, so rule 6 compares imports under the same load.
+  // Rule 6: Freiburg's cold import alone, then each default-size source's import alone right after
+  // it (its first seed), one process at a time as `gc-ladder.ts` runs them, so the two compare
+  // under the same load; the rows follow `--jobs` at once.
   if (sources.some((s) => !fixtureSources[s])) await child([out, '--worker', 'freiburg']);
+  for (const source of sources)
+    if (sourceOf(source).options?.blocks === DEFAULT_BLOCKS)
+      await child([out, '--worker', `import:${source}`, '--seed', String(seeds[0])]);
   await pool(rows, jobs, ({ source, seed }) =>
     child([out, '--worker', `row:${source}`, '--seed', String(seed), ...flags]),
   );
-  if (values.repeat)
+  if (values.repeat === 'on')
     await pool(rows, jobs, ({ source, seed }) =>
       child([out, '--worker', `repeat:${source}`, '--seed', String(seed)]),
     );
