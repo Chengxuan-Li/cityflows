@@ -13,6 +13,10 @@ const PINS: Record<string, { xml: string; city: string }> = {
     xml: 'e940215cf81c42e0a95aa6d12681e5ba00d7c240745a8e160799c58e4c6480e7',
     city: '3dd34f1aa0759d2b0028cbd015aaccdd6700cf08663c073d5665ca43ac6c39c9',
   },
+  radial: {
+    xml: '8bc5c29dd637f691ddabd0c52d853a5615020cbd4d72a62b46f7eb6d7cc22466',
+    city: 'f8f6a87db712190ecfa34199f6bc431bb08d7711d854506171660e2b02d2085e',
+  },
 };
 
 const hashes = (spec: string, seed = 1) => {
