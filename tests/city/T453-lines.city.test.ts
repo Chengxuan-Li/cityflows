@@ -13,6 +13,7 @@ import type { Project } from '../../src/project/types';
 import { createRouteProvider, freeFlowLinkCosts } from '../../src/routing';
 import { vehicleClasses, type City, type Scenario } from '../../src/schema';
 import { generate, type GeneratedLines } from '../../src/transit/generate';
+import { operationsPlanSchema } from '../../src/schema/transit.schema';
 import { generateRailLines } from '../../src/transit/rail-operations';
 import { readBusRoutes } from '../../src/transit/osm-routes';
 import { limit } from '../timeouts';
@@ -92,13 +93,17 @@ describe.for(Object.keys(expected))('%s', (id) => {
       ([, { at }]) => at.kind === 'road' || at.kind === 'unused',
     );
     const stops = Object.fromEntries(mapped);
-    const { vehicleTypes } = city.transit!;
+    const { vehicleTypes, lines } = city.transit!;
+    const ids = Object.values(lines).flatMap(({ id, patterns }) => [
+      id,
+      ...patterns.map((p) => p.id),
+    ]);
     const bare: City = {
       ...city,
       transit: { ...city.transit!, stops, lines: {}, vehicleTypes: {} },
       nextId: Math.min(
         city.nextId,
-        ...[...Object.keys(vehicleTypes), ...Object.keys(city.transit!.stops)]
+        ...[...ids, ...Object.keys(vehicleTypes), ...Object.keys(city.transit!.stops)]
           .filter((key) => !(key in stops))
           .map((key) => Number(key.slice(3))),
       ),
@@ -130,7 +135,9 @@ describe.for(Object.keys(expected))('%s', (id) => {
   });
 
   test('the archive holds what its seed gives, and a second generation changes nothing', () => {
-    expect(JSON.stringify(again.transit)).toBe(JSON.stringify(city.transit));
+    // In the order a saved project has (the rail vehicle types are written in another).
+    const saved = operationsPlanSchema.parse(again.transit);
+    expect(JSON.stringify(saved)).toBe(JSON.stringify(city.transit));
     expect(again.nextId).toBe(city.nextId);
     expect(generate(city, 1, { compiled, demand })).toMatchObject({
       transit: { set: {}, remove: {} },

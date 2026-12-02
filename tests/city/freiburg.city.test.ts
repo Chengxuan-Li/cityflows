@@ -269,7 +269,9 @@ test('Freiburg passes its own gate at the showcase demand', () => {
     // TASK-431: rebuilt; pk:2719's entry moves from r:1939 to r:1764 (its fork's lane is laid out shorter).
     // TASK-451, TASK-453: rebuilt with the bus stops and the one line of seed 1; nothing else but
     // `nextId` changes, and the state hash stays.
-    '5d4346e2b3b5291e4a265dadff882cd58573ae63af4e4c28d4e2b8db37262e7c',
+    // TASK-454 phase 5: rebuilt with the rail lines (route 1 over rt:12460 at the Hauptbahnhof); only
+    // `transit` and `nextId` change, and the state hash stays (the station has no entrance, so no rider).
+    'a1353f73867c6103610d072bd2cb6ca367012ae1d29cefa4a8a9c02b369a094c',
   );
   // TASK-204 re-pinned (group chains follow the route's planned movements; changes off the
   // planned lane prepare for a later turn).
