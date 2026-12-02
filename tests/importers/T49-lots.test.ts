@@ -72,7 +72,8 @@ const baseline = {
     // TASK-351: Entenseestraße's loop joins the circulation core; p:1408, p:1410 move onto it.
     // TASK-348 + TASK-351: both on main (crossings laid out as plain nodes; the new circulation core).
     // TASK-254: the A 81's `placement=right_of:1` (r:464, r:1252, r:1254 set 1.75 m right).
-    'c8511e2e9bbdd1b2dd650df6c6da2031e809819611adb45573525bb9893745f4',
+    // TASK-471: six stop lines move back where a waiting car stood in another road's lane.
+    '7d584794732bc54b14628f72fc101e507587f656e8511d4f21c602166fc0ef36',
   ],
 };
 

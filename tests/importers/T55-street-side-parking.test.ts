@@ -408,7 +408,8 @@ test.each(
         // TASK-271: Sindelfingen's 48 passage roads at grade; a works block splits in two.
         // TASK-348: Sindelfingen's signalised crossings n:422 and n:733 laid out as plain nodes.
         // TASK-254: the A 81's `placement=right_of:1` (r:464, r:1252, r:1254 set 1.75 m right).
-        '93e9bcee241569fd356cf5de9d27a46babb129c10a9d0bd7935098e8f474ab55',
+        // TASK-471: six stop lines move back where a waiting car stood in another road's lane.
+        '4f357d80e93c52b615d1d3b23432fd0bc4c495e0f6c51c50eb7c2e777abe348b',
   );
   writeFileSync(`node_modules/.cache/task119-${name}.json`, JSON.stringify(counts, null, 2));
   expect(skipped).toEqual([]);

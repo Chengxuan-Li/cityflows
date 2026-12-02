@@ -33,3 +33,30 @@ export function junctions(seed = 1) {
   slip.lateralOffsetM = 7;
   return city;
 }
+
+/** TASK-471: a node of six streets, two pairs 15 degrees apart, whose ends overlap past the 10 m
+ * setback cap (Boston n:541's kind). `left` mirrors it for left-hand traffic; `short` ends the
+ * 195 degree street `short` metres out at a node of three arms; `lanes` per direction; the other
+ * streets are `reach` metres long, and the pairs `apart` degrees. */
+export function sixArms({ left = false, short = 0, lanes = 1, reach = 120, apart = 15 } = {}) {
+  const { city, node, street } = buildCity('Six arms', 1);
+  const flip = left ? -1 : 1;
+  const center = node(0, 0);
+  const at = (degrees: number, r: number) => {
+    const a = (degrees * Math.PI) / 180;
+    return node(r * Math.cos(a), flip * r * Math.sin(a));
+  };
+  for (const degrees of [0, apart, 100, 180, 180 + apart, 280]) {
+    if (degrees === 180 + apart && short) {
+      const far = at(degrees, short);
+      street(center, far, lanes);
+      street(far, at(150, short + 80), lanes);
+      street(far, at(220, short + 80), lanes);
+    } else street(center, at(degrees, reach), lanes);
+  }
+  if (left) {
+    city.drivingSide = 'left';
+    for (const road of Object.values(city.roads)) road.lateralOffsetM *= -1;
+  }
+  return city;
+}

@@ -370,7 +370,8 @@ test.each(
       // TASK-271: Sindelfingen's 48 passage roads at grade; a works block splits in two.
       // TASK-348: Sindelfingen's signalised crossings n:422 and n:733 laid out as plain nodes.
       // TASK-254: the A 81's `placement=right_of:1` (r:464, r:1252, r:1254 set 1.75 m right).
-      '2da8d908c917115109865f1999e75f66dd8ad50a34660747fbbd91a3d4419e3d',
+      // TASK-471: six stop lines move back where a waiting car stood in another road's lane.
+      '89cab4e2bec24f6b619b9a717d0a53d51573453d9cec6655f3c203cad9a513ac',
       // TASK-271: Sindelfingen's 48 passage roads at grade; a works block splits in two.
       'c3bcc9ed5d6b2f6b7e55e833ae9b3df3045054f36b0a9addf7da30a2259d709a',
       // TASK-351: Entenseestraße's loop, fed by a map entry and drained by an exit, is circulation.

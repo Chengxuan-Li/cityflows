@@ -77,10 +77,12 @@ const baseline = {
     // TASK-351: Entenseestraße's loop joins the circulation core; p:1408, p:1410 move onto it.
     // TASK-348 + TASK-351: both on main (crossings laid out as plain nodes; the new circulation core).
     // TASK-254: the A 81's `placement=right_of:1` (r:464, r:1252, r:1254 set 1.75 m right).
-    compile: '41395f496ab0a4a3cea1c1de4f768b2de15027c77528e1ec775d868147e1c3f6',
+    // TASK-471: six stop lines move back where a waiting car stood in another road's lane.
+    compile: 'e9ea325bf956a350d8ee8515f7eab5dde5787c4615f2e335a4db70e1166c72aa',
     // TASK-271: Sindelfingen's 48 passage roads at grade; a works block splits in two.
     // TASK-254: the A 81's `placement=right_of:1` (r:464, r:1252, r:1254 set 1.75 m right).
-    arrows: 'c43a0a8fc7eedf498d1d19cae20bb2d0a93ac875729fea110b233c16a55da650',
+    // TASK-471: six stop lines move back where a waiting car stood in another road's lane.
+    arrows: '934809f7fc0d95f9bf1ecb05a6a9aa439d117586d656f187dc3c3b0412ad9df1',
   },
   munich: {
     // TASK-103 appends parking entries/spaces; the independent arrow hash stays pinned.

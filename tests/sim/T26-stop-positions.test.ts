@@ -79,7 +79,7 @@ test('T26: a red queue stands before the crossing and drives the remaining road 
 });
 
 test.each(['yield', 'stop'] as const)(
-  'T26: %s gaps use the major stop position plus its conflict-zone offset',
+  'T26: %s gaps use the rest of the major lane plus its conflict-zone offset (TASK-471)',
   (control) => {
     const { compiled, left, through, vehicles, request, intersections } = opposing();
     compiled.nodes[left.node]!.control = control;
@@ -90,7 +90,7 @@ test.each(['yield', 'stop'] as const)(
     const lane = compiled.lanes[through.fromLane]!;
     const start = through.conflictZones[through.conflicts.indexOf(left.idx)]![0];
     lane.stopM = lane.lengthM - 3;
-    vehicles.position[1] = lane.stopM + start - 2 * DEFAULT_SIM_PARAMS.intersection.gapS + 0.1;
+    vehicles.position[1] = lane.lengthM + start - 2 * DEFAULT_SIM_PARAMS.intersection.gapS + 0.1;
     request(0);
     expect(intersections.grants[0]).toBe(-1);
     vehicles.position[1] -= 0.2;
@@ -221,8 +221,10 @@ citiesTest.each(tierCities(auditCities))(
       const road = city.roads[lane.road]!;
       // TASK-131: a junction group's inner road carries no control, so its lanes stop at their
       // end even where the next member is signalized (no stop line on an inner link).
+      // TASK-471: off signals, moved back (at most 14 m) where a waiting car stood in another road.
       if (road.group !== undefined || !servedSignal(city, road)) {
-        expect(lane.stopM).toBe(lane.lengthM);
+        if (lane.stopMoved) expect(lane.lengthM - lane.stopM).toBeLessThanOrEqual(14 + 1e-9);
+        else expect(lane.stopM).toBe(lane.lengthM);
         continue;
       }
       counts.lanes++;
