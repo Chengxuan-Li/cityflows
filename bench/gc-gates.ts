@@ -60,6 +60,12 @@ export const generators: Record<string, Generator> = {
       generateStreets({ pattern: 'organic', seed, blocks: blocksForRoads(options.roads) }),
     importOptions: generatedImportOptions,
   },
+  // TASK-461: the radial plan at the same blocks (about as many roads as the organic grid's).
+  radial: {
+    generate: (options, seed) =>
+      generateStreets({ pattern: 'radial', seed, blocks: blocksForRoads(options.roads) }),
+    importOptions: generatedImportOptions,
+  },
 };
 
 export const GENERATED_IMPORT: ImportOptions = generatedImportOptions();
