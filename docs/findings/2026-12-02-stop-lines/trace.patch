@@ -1,0 +1,71 @@
+--- a/src/sim/engine.ts
++++ b/src/sim/engine.ts
+@@ -1,5 +1,6 @@
+ const V471_RECHECK = !!process.env.V471_RECHECK;
+-const V471_STRICT = !!process.env.V471_STRICT;
++const TRACE_LANES = new Set((process.env.V471_TRACE ?? "").split(",").filter(Boolean));
++const traceSeen = new Map<number, number>();
+ import { headingAtDistance, pointAtDistance } from '../geo/polyline';
+ import type { CConnector, CLane, CMovement, CompiledCity } from '../network';
+ import {
+@@ -1614,17 +1615,40 @@
+       const movement = vehicles.movement[id]!;
+       let granted = intersections.continuations[movement] ? movement : intersections.grants[id]!;
+       if (
++        TRACE_LANES.has(lane.id) &&
++        previousPosition > lane.stopM - idm.minGapM + 0.3 &&
++        vehicles.speed[id]! < 0.5 &&
++        timeS - (traceSeen.get(id) ?? -1e9) >= 5
++      ) {
++        traceSeen.set(id, timeS);
++        const ahead = vehicles.previous[id]!;
++        const m = granted !== -1 ? granted : movement;
++        console.error(
++          'TRACE ' +
++            JSON.stringify({
++              t: +timeS.toFixed(1),
++              id,
++              lane: lane.id,
++              pos: +previousPosition.toFixed(2),
++              stopM: +lane.stopM.toFixed(2),
++              len: +lane.lengthM.toFixed(2),
++              granted: granted !== -1,
++              move: m === -1 ? null : compiled.movements[m]!.id,
++              blocked: m === -1 ? null : intersections.blockedExit(id, compiled.movements[m]!),
++              ahead: ahead === -1 ? null : +vehicles.position[ahead]!.toFixed(2),
++              exitTail:
++                m === -1 || vehicles.last(compiled.movements[m]!.toLane) === -1
++                  ? null
++                  : +vehicles.position[vehicles.last(compiled.movements[m]!.toLane)]!.toFixed(2),
++            }),
++        );
++      }
++      if (
+         granted !== -1 &&
+         position >= (V471_RECHECK && previousPosition <= lane.stopM - idm.minGapM + 1e-6 ? lane.stopM - idm.minGapM : lane.lengthM) &&
+         !intersections.continuations[granted] &&
+         compiled.roads[lane.road]!.group === undefined &&
+-        (intersections.blockedExit(id, compiled.movements[granted]!) ||
+-          (V471_STRICT &&
+-            previousPosition <= lane.stopM - idm.minGapM + 1e-6 &&
+-            vehicles.last(compiled.movements[granted]!.toLane) !== -1 &&
+-            vehicles.position[vehicles.last(compiled.movements[granted]!.toLane)]! -
+-              profile(vehicles.last(compiled.movements[granted]!.toLane)).lengthM <
+-              profile(id).lengthM + idm.minGapM))
++        intersections.blockedExit(id, compiled.movements[granted]!)
+       ) {
+         intersections.release(id);
+         granted = -1;
+--- /dev/null
++++ b/bench/trace471.ts
+@@ -0,0 +1,10 @@
++import { probeMorning } from './import-probe';
++import { load } from './car-overlaps';
++
++const { city, compiled } = await load(process.env.CITY!);
++const m = probeMorning(city, compiled, 0.15, {
++  demandSeed: 1,
++  startS: 7 * 3600,
++  untilS: Number(process.env.UNTIL ?? 7.5) * 3600,
++});
++console.error(`done completed ${m.completed} delay ${m.meanDelayS.toFixed(1)}`);

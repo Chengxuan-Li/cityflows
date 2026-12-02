@@ -1,0 +1,458 @@
+--- /dev/null
++++ b/src/network/stop-probe.ts
+@@ -0,0 +1,152 @@
++import { pointAtDistance, segmentDistance, segmentsIntersect } from '../geo/polyline';
++import type { Vec2 } from '../geo/vec2';
++import { servedSignal } from './crossings';
++import type { CompiledCity } from './types';
++
++// TASK-471 phase 1 (scratch): where a car's body, its front `GAP_M` short of the stop line, is clear
++// of the lanes and movements of other roads at the lane's end node and its group, and of the
++// crossings and tracks on its own lane that are clear today.
++
++export const BODY = { lengthM: 4.5, widthM: 1.8 };
++export const GAP_M = 2;
++export const BAND_M = 0.9; // half of the 1.8 m band of another lane or movement
++export const MAX_BACK_M = 14;
++export const STEP_M = 0.1;
++
++export interface Probe {
++  lane: number;
++  node: number;
++  signal: boolean;
++  capped: boolean;
++  grouped: boolean;
++  stopM: number;
++  /** The rule's stop line, or null where it keeps today's (`reason`). */
++  newStopM: number | null;
++  reason: 'clear' | 'moved' | 'no-room';
++  /** Other fields the body at today's place touches: lane idx, movement -1 - idx. */
++  touches: number[];
++}
++
++function rect(front: Vec2, rear: Vec2): Vec2[] {
++  const len = Math.hypot(front.x - rear.x, front.y - rear.y) || 1;
++  const [ux, uy] = [(front.x - rear.x) / len, (front.y - rear.y) / len];
++  const [nx, ny] = [-uy * (BODY.widthM / 2), ux * (BODY.widthM / 2)];
++  return [
++    { x: front.x + nx, y: front.y + ny },
++    { x: front.x - nx, y: front.y - ny },
++    { x: rear.x - nx, y: rear.y - ny },
++    { x: rear.x + nx, y: rear.y + ny },
++  ];
++}
++const inside = (p: Vec2, r: Vec2[]) => {
++  let sign = 0;
++  for (let i = 0; i < 4; i++) {
++    const [a, b] = [r[i]!, r[(i + 1) % 4]!];
++    const s = Math.sign((b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x));
++    if (s && sign && s !== sign) return false;
++    if (s) sign = s;
++  }
++  return true;
++};
++function near(line: readonly Vec2[], r: Vec2[], within: number) {
++  for (let i = 1; i < line.length; i++) {
++    const [a, b] = [line[i - 1]!, line[i]!];
++    if (inside(a, r) || inside(b, r)) return true;
++    for (let k = 0; k < 4; k++) {
++      const [c, d] = [r[k]!, r[(k + 1) % 4]!];
++      if (
++        segmentsIntersect(a, b, c, d) ||
++        segmentDistance(c, a, b) < within ||
++        segmentDistance(a, c, d) < within ||
++        segmentDistance(b, c, d) < within
++      )
++        return true;
++    }
++  }
++  return false;
++}
++
++/** The body with its front at `frontM` on a lane, straight from its rear (back along the lane, and
++ * straight on before its start). */
++export function bodyAt(city: CompiledCity, laneIdx: number, frontM: number): Vec2[] {
++  const lane = city.lanes[laneIdx]!;
++  const front = pointAtDistance(lane.polyline, lane.cumulative, Math.max(0, frontM));
++  const backM = frontM - BODY.lengthM;
++  let rear = pointAtDistance(lane.polyline, lane.cumulative, Math.max(0, backM));
++  if (backM < 0) {
++    const [p, q] = [lane.polyline[0]!, lane.polyline[1]!];
++    const l = Math.hypot(q.x - p.x, q.y - p.y) || 1;
++    rear = { x: p.x + ((q.x - p.x) / l) * backM, y: p.y + ((q.y - p.y) / l) * backM };
++  }
++  return rect(front, rear);
++}
++
++export function probeStops(city: CompiledCity, { groups = true } = {}): Probe[] {
++  const out: Probe[] = [];
++  // Walk crossings and level-crossing tracks along each lane: [fromM, toM].
++  const spans = new Map<number, [number, number][]>();
++  const add = (lane: number, a: number, b: number) =>
++    spans.set(lane, [...(spans.get(lane) ?? []), [Math.min(a, b), Math.max(a, b)]]);
++  for (const link of city.walk?.links ?? [])
++    for (const s of link.crossing?.spans ?? []) add(s.lane, s.atM - s.halfM, s.atM + s.halfM);
++  for (const f of city.rail?.facilities ?? [])
++    for (const s of f.spans ?? []) if (s.segment >= 0) add(s.segment, s.fromM, s.toM);
++  for (const lane of city.lanes) {
++    const road = city.roads[lane.road]!;
++    if (!lane.out.length || road.group !== undefined) continue;
++    const node = city.nodes[road.to]!;
++    const members =
++      groups && node.group !== undefined ? city.groups![node.group]!.nodes : [node.idx];
++    const set = new Set(members);
++    const fields: { field: number; line: readonly Vec2[] }[] = [];
++    for (const r of city.roads)
++      if (r.idx !== road.idx && (set.has(r.from) || set.has(r.to)))
++        for (const l of r.lanes) fields.push({ field: l, line: city.lanes[l]!.polyline });
++    for (const n of members)
++      for (const m of city.nodes[n]!.movements) {
++        const mv = city.movements[m]!;
++        if (city.lanes[mv.fromLane]!.road !== road.idx)
++          fields.push({ field: -m - 1, line: mv.polyline });
++      }
++    const end = lane.polyline.at(-1)!;
++    const local = fields.filter(({ line }) =>
++      line.some((p) => Math.hypot(p.x - end.x, p.y - end.y) < 60 + 0) ||
++      // long segments: keep when any segment passes near
++      line.some((p, i) => i > 0 && segmentDistance(end, line[i - 1]!, p) < 60),
++    );
++    const touching = (stopM: number) =>
++      local.filter(({ line }) => near(line, bodyAt(city, lane.idx, stopM - GAP_M), BAND_M));
++    const onSpan = (stopM: number) => {
++      const [a, b] = [stopM - GAP_M - BODY.lengthM, stopM - GAP_M];
++      return (spans.get(lane.idx) ?? []).filter(([x, y]) => x < b && y > a);
++    };
++    const touches = touching(lane.stopM).map((f) => f.field);
++    const probe: Probe = {
++      lane: lane.idx,
++      node: node.idx,
++      signal: servedSignal(city, road),
++      capped: node.setbacks.some((s) => s >= 10 - 1e-6),
++      grouped: node.group !== undefined,
++      stopM: lane.stopM,
++      newStopM: null,
++      reason: touches.length ? 'no-room' : 'clear',
++      touches,
++    };
++    if (touches.length) {
++      const clearToday = new Set(
++        (spans.get(lane.idx) ?? []).filter((s) => !onSpan(lane.stopM).includes(s)),
++      );
++      for (let k = 1; k * STEP_M <= MAX_BACK_M + 1e-9; k++) {
++        const s = lane.stopM - k * STEP_M;
++        if (s - GAP_M - BODY.lengthM < 0) break;
++        if (onSpan(s).some((x) => clearToday.has(x))) continue;
++        if (touching(s).length) continue;
++        probe.newStopM = s;
++        probe.reason = 'moved';
++        break;
++      }
++    }
++    out.push(probe);
++  }
++  return out;
++}
+--- a/src/sim/engine.ts
++++ b/src/sim/engine.ts
+@@ -1,3 +1,5 @@
++const V471_RECHECK = !!process.env.V471_RECHECK;
++const V471_STRICT = !!process.env.V471_STRICT;
+ import { headingAtDistance, pointAtDistance } from '../geo/polyline';
+ import type { CConnector, CLane, CMovement, CompiledCity } from '../network';
+ import {
+@@ -1613,10 +1615,16 @@
+       let granted = intersections.continuations[movement] ? movement : intersections.grants[id]!;
+       if (
+         granted !== -1 &&
+-        position >= lane.lengthM &&
++        position >= (V471_RECHECK && previousPosition <= lane.stopM - idm.minGapM + 1e-6 ? lane.stopM - idm.minGapM : lane.lengthM) &&
+         !intersections.continuations[granted] &&
+         compiled.roads[lane.road]!.group === undefined &&
+-        intersections.blockedExit(id, compiled.movements[granted]!)
++        (intersections.blockedExit(id, compiled.movements[granted]!) ||
++          (V471_STRICT &&
++            previousPosition <= lane.stopM - idm.minGapM + 1e-6 &&
++            vehicles.last(compiled.movements[granted]!.toLane) !== -1 &&
++            vehicles.position[vehicles.last(compiled.movements[granted]!.toLane)]! -
++              profile(vehicles.last(compiled.movements[granted]!.toLane)).lengthM <
++              profile(id).lengthM + idm.minGapM))
+       ) {
+         intersections.release(id);
+         granted = -1;
+--- a/src/sim/intersection.ts
++++ b/src/sim/intersection.ts
+@@ -1,3 +1,4 @@
++const V471_GAP = !!process.env.V471_GAP;
+ import { headingAtDistance, pointAtDistance } from '../geo/polyline';
+ import type { CMovement, CompiledCity } from '../network';
+ import { reservesCrossingSpace } from '../network/keep-clear';
+@@ -709,7 +710,7 @@
+       if (onRed(movement)) {
+         if (colors[idx] === RED && !higher.turnOnRed) continue;
+       } else if (higher.priority <= movement.priority) continue;
+-      const length = compiled.lanes[higher.fromLane]!.stopM;
++      const length = V471_GAP ? compiled.lanes[higher.fromLane]!.lengthM : compiled.lanes[higher.fromLane]!.stopM;
+       for (
+         let approaching = vehicles.first(higher.fromLane);
+         approaching !== -1;
+--- a/bench/car-overlaps.ts
++++ b/bench/car-overlaps.ts
+@@ -12,6 +12,7 @@
+ import { DEFAULT_SIM_PARAMS } from '../src/sim/params';
+ import type { TrafficEngine } from '../src/sim/types';
+ import { openBundled } from './bundled-cities';
++import { probeStops } from '../src/network/stop-probe';
+ import { probeMorning } from './import-probe';
+ 
+ // TASK-447: car bodies that overlap, in every step of a bundled city's morning. Usage:
+@@ -430,10 +431,20 @@
+   };
+ }
+ 
+-async function load(id: string) {
++export async function load(id: string) {
+   const { city } = await openBundled(id);
+   const result = compile(city);
+   if (!result.ok) throw new Error(JSON.stringify(result.diagnostics.slice(0, 3)));
++  // TASK-471 phase 1 (scratch): the candidate rule, signal lanes left out (decision 4).
++  if (process.env.V471_RULE) {
++    let moved = 0;
++    for (const p of probeStops(result.compiled))
++      if (p.newStopM !== null && !p.signal) {
++        result.compiled.lanes[p.lane]!.stopM = p.newStopM;
++        moved++;
++      }
++    console.error(`${id}: rule moved ${moved} lanes`);
++  }
+   return { city, compiled: result.compiled };
+ }
+ 
+--- /dev/null
++++ b/bench/split-report.ts
+@@ -0,0 +1,86 @@
++import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
++import { join } from 'node:path';
++import { vehicleClasses } from '../src/schema';
++import { DEFAULT_SIM_PARAMS } from '../src/sim/params';
++import { probeStops } from '../src/network/stop-probe';
++import { classify, load, type CarState, type Contact, type Run } from './car-overlaps';
++
++// TASK-471 phase 1 (scratch): the recount's split of 3b, 7b and 7c at first contact, per city, and
++// which pairs have a waiting car on a lane the rule moves. Env: RUNS=<dir>, OUT=<json>.
++const dir = process.env.RUNS!;
++const GAP = DEFAULT_SIM_PARAMS.idm.minGapM;
++const CLASSES = DEFAULT_SIM_PARAMS.vehicleClasses;
++const rows = ['line', 'past', 'queue', 'short', 'move', 'other'] as const;
++const kinds = new Set([
++  'roads-alongside',
++  'no-conflict',
++  'no-conflict-lane',
++  'lane-end-under-movement',
++  'lane-start-under-movement',
++  'other-node',
++  'other-node-of-group',
++  'lane-under-movement',
++  'lanes-crosswise',
++]);
++const cause = (k: string) =>
++  k === 'roads-alongside' ? '3b' : ['other-node', 'other-node-of-group', 'lane-under-movement', 'lanes-crosswise'].includes(k) ? '7c' : '7b';
++const result: Record<string, unknown> = {};
++const files = readdirSync(dir).filter((f) => f.endsWith('.json'));
++for (const file of files) {
++  const run = JSON.parse(readFileSync(join(dir, file), 'utf8')) as Run;
++  const { compiled: net } = await load(run.city);
++  const probe = new Map(probeStops(net).map((p) => [p.lane, p]));
++  const of = (c: CarState) => {
++    if (c.id < 0 || c.field < 0 || c.speed >= 1) return null;
++    const lane = net.lanes[c.field]!;
++    const len = c.lengthM;
++    if (lane.stopM < len + GAP) return 'short';
++    const d = c.positionM - (lane.stopM - GAP);
++    return Math.abs(d) <= 0.3 ? 'line' : d > 0 ? 'past' : 'queue';
++  };
++  const count: Record<string, Record<string, number>> = {};
++  const pairs: unknown[] = [];
++  for (const [i, contact] of run.contacts.entries()) {
++    const [kind] = classify(net, contact as Contact);
++    if (!kinds.has(kind)) continue;
++    const c = cause(kind);
++    const { a, b } = contact.onset;
++    const ra = of(a), rb = of(b);
++    let row: (typeof rows)[number] = 'other';
++    let car: CarState | null = null;
++    for (const r of ['line', 'past', 'queue', 'short'] as const)
++      if (ra === r || rb === r) {
++        row = r;
++        car = ra === r ? a : b;
++        break;
++      }
++    if (!car) row = a.speed > 1 && b.speed > 1 ? 'move' : 'other';
++    count[c] ??= Object.fromEntries(rows.map((r) => [r, 0]));
++    count[c]![row]!++;
++    const p = car ? probe.get(car.field) : undefined;
++    const lane = car ? net.lanes[car.field]! : undefined;
++    pairs.push({
++      i,
++      cause: c,
++      kind,
++      row,
++      standing: contact.standing >= 10,
++      t: contact.firstS,
++      lane: lane?.id,
++      node: lane ? net.nodes[net.roads[lane.road]!.to]!.id : undefined,
++      posM: car?.positionM,
++      stopM: lane?.stopM,
++      lengthM: lane?.lengthM,
++      reason: p?.reason,
++      signal: p?.signal,
++      newStopM: p?.newStopM,
++      other: car === a ? b.atField : a.atField,
++      vclass: car ? car.lengthM : undefined,
++    });
++  }
++  result[run.city] = { count, pairs, steps: run.carSteps, completed: run.completed, delay: run.meanDelayS, respawns: run.respawns };
++  console.error(run.city, JSON.stringify(count));
++}
++writeFileSync(process.env.OUT!, JSON.stringify(result));
++void CLASSES;
++void vehicleClasses;
+--- /dev/null
++++ b/bench/stop-probe-report.ts
+@@ -0,0 +1,72 @@
++import { writeFileSync } from 'node:fs';
++import { compile } from '../src/network';
++import { serviceNetwork } from '../src/network/airside-service';
++import { probeStops, GAP_M, BODY } from '../src/network/stop-probe';
++import { openBundled } from './bundled-cities';
++
++// TASK-471 phase 1 (scratch): the lane probe on every bundled city, node only and with the group.
++const ids = process.argv.slice(2).filter((a) => !a.startsWith('--'));
++const outFile = process.argv.find((a) => a.startsWith('--out='))?.slice(6);
++const all: unknown[] = [];
++const place = BODY.lengthM + GAP_M;
++for (const id of ids) {
++  const t0 = Date.now();
++  const { city } = await openBundled(id);
++  const result = compile(city);
++  if (!result.ok) throw new Error(id);
++  const net = result.compiled;
++  const service = id === 'heathrow' || city.airport ? serviceNetwork(net) : null;
++  const stopsByLane = new Map<number, { id: string; positionM: number }[]>();
++  for (const spec of Object.values(city.transit?.stops ?? {})) {
++    if (spec.at.kind !== 'road') continue;
++    const road = net.roads[net.index.road.get(spec.at.roadId) ?? -1];
++    const lane = road?.lanes[spec.at.lane];
++    if (lane === undefined) continue;
++    stopsByLane.set(lane, [...(stopsByLane.get(lane) ?? []), { id: spec.id, positionM: spec.at.positionM }]);
++  }
++  const depotsByLane = new Map<number, { id: string; positionM: number }[]>();
++  for (const d of Object.values(city.transit?.depots ?? {})) {
++    for (const at of [(d as { at?: unknown }).at].flat()) {
++      const a = at as { roadId?: string; lane?: number; positionM?: number } | undefined;
++      if (!a?.roadId) continue;
++      const road = net.roads[net.index.road.get(a.roadId) ?? -1];
++      const lane = road?.lanes[a.lane ?? -1];
++      if (lane !== undefined)
++        depotsByLane.set(lane, [...(depotsByLane.get(lane) ?? []), { id: d.id, positionM: a.positionM! }]);
++    }
++  }
++  const levelStops = new Map<number, number>();
++  for (const f of net.rail?.facilities ?? []) for (const s of f.stops ?? []) levelStops.set(s.lane, s.stopM);
++  for (const groups of [false, true]) {
++    const probes = probeStops(net, { groups });
++    for (const p of probes) {
++      const lane = net.lanes[p.lane]!;
++      const row = {
++        city: id,
++        groups,
++        lane: lane.id,
++        node: net.nodes[p.node]!.id,
++        signal: p.signal,
++        capped: p.capped,
++        grouped: p.grouped,
++        lengthM: +lane.lengthM.toFixed(2),
++        stopM: +p.stopM.toFixed(2),
++        newStopM: p.newStopM === null ? null : +p.newStopM.toFixed(2),
++        reason: p.reason,
++        touches: p.touches.map((f) => (f >= 0 ? net.lanes[f]!.id : net.movements[-f - 1]!.id)),
++        placesBefore: Math.floor(p.stopM / place),
++        placesAfter: p.newStopM === null ? null : Math.floor(p.newStopM / place),
++        busStops: (stopsByLane.get(p.lane) ?? []).filter(
++          (s) => p.newStopM !== null && s.positionM > p.newStopM - GAP_M,
++        ),
++        busStopsOnLane: (stopsByLane.get(p.lane) ?? []).length,
++        depots: (depotsByLane.get(p.lane) ?? []).filter((s) => p.newStopM !== null && s.positionM > p.newStopM),
++        service: !!service?.onNetwork[p.lane],
++        levelStop: levelStops.has(p.lane) ? levelStops.get(p.lane) : null,
++      };
++      if (row.reason !== 'clear') all.push(row);
++    }
++  }
++  console.error(`${id} ${((Date.now() - t0) / 1000).toFixed(0)} s`);
++}
++if (outFile) writeFileSync(outFile, JSON.stringify(all, null, 1));
+--- /dev/null
++++ b/bench/stop-pictures.ts
+@@ -0,0 +1,61 @@
++import { chromium } from '@playwright/test';
++import type { Vec2 } from '../src/geo/vec2';
++import { probeStops, bodyAt, GAP_M } from '../src/network/stop-probe';
++import { load } from './car-overlaps';
++
++// TASK-471 phase 1 (scratch): a node's waiting places today (red) and by the rule (green), with the
++// lanes and movements of other roads a body today touches (orange). Env: SHOTS=city:node:sizeM,...  OUTDIR
++const out = process.env.OUTDIR!;
++const browser = await chromium.launch();
++const page = await browser.newPage({ viewport: { width: 520, height: 520 } });
++for (const spec of process.env.SHOTS!.split(',')) {
++  const [cityId, nodeId, sizeArg] = spec.split('/');
++  const { compiled: net } = await load(cityId!);
++  const node = net.nodes[net.index.node.get(nodeId as never)!]!;
++  const members = node.group !== undefined ? net.groups![node.group]!.nodes : [node.idx];
++  const probes = probeStops(net).filter((p) => members.includes(p.node));
++  const sizeM = Number(sizeArg ?? 60);
++  const size = 520;
++  const scale = size / sizeM;
++  const at = node.pos;
++  const X = (p: Vec2) =>
++    `${((p.x - at.x) * scale + size / 2).toFixed(1)},${((p.y - at.y) * scale + size / 2).toFixed(1)}`;
++  const line = (ps: readonly Vec2[]) => ps.map(X).join(' ');
++  const close = (ps: readonly Vec2[]) => ps.some((p) => Math.hypot(p.x - at.x, p.y - at.y) < sizeM);
++  const o: string[] = [];
++  const poly = (ps: readonly Vec2[], style: string) => o.push(`<polygon points="${line(ps)}" style="${style}"/>`);
++  const path = (ps: readonly Vec2[], style: string) =>
++    o.push(`<polyline points="${line(ps)}" style="fill:none;${style}"/>`);
++  for (const r of net.roads) if (close(r.surface)) poly(r.surface, 'fill:#fff;stroke:#ccc');
++  for (const n of net.nodes) if (close(n.outline) && n.outline.length) poly(n.outline, 'fill:#f4f4f4;stroke:#ddd');
++  for (const l of net.lanes) if (close(l.polyline)) path(l.polyline, 'stroke:#aaa;stroke-dasharray:4 4');
++  for (const m of members.flatMap((n) => net.nodes[n]!.movements))
++    path(net.movements[m]!.polyline, 'stroke:#bbb;stroke-width:1');
++  const touched = new Set(probes.flatMap((p) => p.touches));
++  for (const f of touched) {
++    const pl = f >= 0 ? net.lanes[f]!.polyline : net.movements[-f - 1]!.polyline;
++    path(pl, 'stroke:#e08a00;stroke-width:2.5;opacity:.8');
++  }
++  let moved = 0;
++  for (const p of probes) {
++    if (p.reason === 'clear') continue;
++    poly(bodyAt(net, p.lane, p.stopM - GAP_M), 'fill:#d0312d;fill-opacity:.45;stroke:#8a1c19');
++    if (p.newStopM !== null) {
++      moved++;
++      poly(bodyAt(net, p.lane, p.newStopM - GAP_M), 'fill:#2e9e4a;fill-opacity:.45;stroke:#1d6b31');
++    }
++  }
++  const title = `${cityId} ${nodeId}: ${moved} lanes move, ${probes.filter((p) => p.reason === 'no-room').length} keep a touching place`;
++  o.push(
++    `<text x="8" y="18" font-family="Arial" font-size="13">${title}</text>`,
++    `<text x="8" y="36" font-family="Arial" font-size="11" fill="#8a1c19">red: body at today's waiting place</text>`,
++    `<text x="8" y="50" font-family="Arial" font-size="11" fill="#1d6b31">green: at the rule's place</text>`,
++    `<text x="8" y="64" font-family="Arial" font-size="11" fill="#b06a00">orange: other roads' lanes and movements it touches</text>`,
++    `<path d="M8 ${size - 10} h${10 * scale}" stroke="#000" stroke-width="2"/><text x="${14 + 10 * scale}" y="${size - 6}" font-family="Arial" font-size="12">10 m</text>`,
++  );
++  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" style="background:#e9e6df">${o.join('')}</svg>`;
++  await page.setContent(`<body style="margin:0">${svg}</body>`);
++  await page.screenshot({ path: `${out}/${cityId}-${nodeId.replace(':', '')}.png` });
++  console.error(title);
++}
++await browser.close();
