@@ -9,6 +9,7 @@
  *  letters, like the tools; `shortcuts.test.ts` lists the reserved chords. */
 export const bindings = {
   new: ['n'],
+  generate: [],
   import: [],
   open: ['mod+o'],
   save: ['mod+s'],

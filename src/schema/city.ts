@@ -261,6 +261,8 @@ export interface GeneratedCityOptions {
   seed: number;
   /** Blocks of about 150 m along each side of the square plan. */
   blocks: number;
+  /** TASK-462: residents a hectare inside the rim street; 150 where absent. */
+  density?: 80 | 150 | 250;
 }
 
 export type ContextArea = 'building' | 'water' | 'green' | 'landuse' | 'parking';

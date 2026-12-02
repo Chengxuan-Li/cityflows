@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { parseOsm } from '../importers/osm/parse';
+import { planCity } from './land-use';
 import {
   MAX_ARM_COS,
   MIN_EDGE_M,
@@ -19,10 +20,11 @@ describe('TASK-461 street plans', () => {
     expect(generateStreets(organic(3))).toBe(xml);
     expect(sha(generateStreets(organic(3, 16)))).toBe(sha(generateStreets(organic(3, 16))));
     // Integers of 1e-7 degrees, written with seven places: nothing depends on float printing.
+    // The XML carries the streets and (TASK-462) the land use.
     expect(xml).toMatch(/<node id="1" lat="54\.\d{7}" lon="6\.\d{7}"/);
     const data = parseOsm(xml);
     if (typeof data === 'string') throw new Error(data);
-    const plan = planStreets(organic(3));
+    const plan = planCity(organic(3));
     expect(data.node.length).toBe(plan.nodes.length);
     expect(data.way.length).toBe(plan.ways.length);
   });
@@ -42,22 +44,29 @@ describe('TASK-461 street plans', () => {
       }
   });
 
-  it('every arterial leaves the bounds', () => {
+  it('every arterial and collector leaves the bounds, local streets end at the rim', () => {
     for (let seed = 1; seed <= 5; seed++) {
       const plan = planStreets(organic(seed, 9));
       const byId = new Map(plan.nodes.map((node) => [node.id, node]));
       const { west, south, east, north } = plan.bounds;
       const inside = ({ x, y }: { x: number; y: number }) =>
         x > west && x < east && y > south && y < north;
-      const arterialNames = new Set(
-        plan.ways
-          .filter((way) => way.class === 'arterial')
-          .map((way) => way.tags.find(([k]) => k === 'name')![1]),
-      );
+      const names = (line: string) =>
+        new Set(
+          plan.ways
+            .filter((way) => way.class === line)
+            .map((way) => way.tags.find(([k]) => k === 'name')![1]),
+        );
       const stubs = plan.ways.filter((way) => way.stub);
-      // Two ends an arterial, each run from inside the bounds to beyond them.
-      expect(stubs.length).toBe(2 * arterialNames.size);
-      expect(arterialNames.size).toBeGreaterThanOrEqual(4);
+      // Two ends an arterial or collector, each run from inside the bounds to beyond them.
+      expect(stubs.filter((way) => way.class === 'arterial').length).toBe(
+        2 * names('arterial').size,
+      );
+      expect(stubs.filter((way) => way.class === 'collector').length).toBe(
+        2 * names('collector').size,
+      );
+      expect(stubs.every((way) => way.class !== 'local')).toBe(true);
+      expect(names('arterial').size).toBeGreaterThanOrEqual(4);
       for (const stub of stubs) {
         expect(inside(byId.get(stub.nodes[0]!)!)).toBe(true);
         expect(inside(byId.get(stub.nodes.at(-1)!)!)).toBe(false);

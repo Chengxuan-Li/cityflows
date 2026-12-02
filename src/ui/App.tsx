@@ -27,6 +27,7 @@ import { installShortcuts } from './commands';
 import { CloseButton, ResizeHandle } from './controls';
 import { InspectorSheet } from './inspector-sheet';
 import { MapView } from './map-view';
+import { GeneratedCityOptions } from './new-city/form';
 import { Onboarding, ShowHints } from './onboarding';
 import { StatusBar } from './run-bar';
 import { Sidebar } from './sidebar';
@@ -272,6 +273,7 @@ function AppContent() {
     ) : (
       <div className="no-selection">
         <p>No selection</p>
+        <GeneratedCityOptions />
         <ShowHints />
       </div>
     );
