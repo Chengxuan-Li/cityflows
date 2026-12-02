@@ -11,9 +11,10 @@ import {
   preparePolygon,
 } from '../geo/polyline';
 import type { Vec2 } from '../geo/vec2';
-import type { City } from '../schema';
+import type { City, TransitMode } from '../schema';
 import type { CompiledCity } from './types';
 import type { CatenaryMast, RailNode, RailTrack, RailPlatform, TramStop } from '../schema/rail';
+import { railLines } from './rail-lines';
 import { compileLevelCrossings, type LevelCrossing } from './level-crossings';
 
 export interface RailGraph {
@@ -33,6 +34,20 @@ export interface RailGraph {
   /** TASK-134: mapped catenary masts, when the import found any. */
   masts?: CatenaryMast[];
   facilities?: LevelCrossing[];
+  /** TASK-454: the service of the operations plan, where it has rail lines that name their tracks;
+   * absent, it is derived from the tracks. */
+  lines?: RailLine[];
+}
+
+/** One pattern of a rail line of the plan that can run (`network/rail-lines.ts`). */
+export interface RailLine {
+  pattern: string;
+  kind: Exclude<TransitMode, 'bus'>;
+  steps: { track: number; forward: boolean }[];
+  /** The platforms and tram stops it calls at. */
+  calls: string[];
+  offsetS: number;
+  headwayS: number;
 }
 
 // Thirty degrees accommodates shallow turnout frogs, while excluding corners and reversals.
@@ -162,7 +177,7 @@ export function compileRail(city: City, geometry?: CompiledCity): RailGraph | un
       }
     }
   }
-  return {
+  const graph: RailGraph = {
     nodes,
     tracks,
     platforms: Object.values(city.rail.platforms).sort((a, b) => a.id.localeCompare(b.id)),
@@ -175,6 +190,8 @@ export function compileRail(city: City, geometry?: CompiledCity): RailGraph | un
     facilities: compileLevelCrossings(city, { nodes, tracks }, geometry),
     ...(city.rail.masts ? { masts: city.rail.masts } : {}),
   };
+  const lines = railLines(city, graph);
+  return lines ? { ...graph, lines } : graph;
 }
 
 export function railCensus(city: City, graph: RailGraph) {

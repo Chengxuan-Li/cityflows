@@ -15,6 +15,7 @@ import {
 } from '../schema';
 import { geographicMarkingTheme } from '../schema/marking-theme';
 import { isLaneDrop } from './lane-drop';
+import { namesTracks, railLine } from './rail-lines';
 import type {
   CLeg,
   CompiledCity,
@@ -421,6 +422,9 @@ export function compileTransit(
       if (spec.mode === 'bus') busPath(pattern, own[i]!, type.maxSpeedMps, bad);
       else if (pattern.path?.kind === 'roads')
         bad('transit_path_broken', `${pattern.id} of a rail line runs on roads`, [pattern.id]);
+      else
+        for (const problem of railLine(compiled.rail, plan, spec, pattern).problems)
+          bad(...problem);
       turn(spec, pattern, own[i]!, own[(i + 1) % own.length]!, type.maxSpeedMps, bad);
       if (spec.mode !== 'bus' || !depot || typeof depot.points === 'string') continue;
       const { out, in: back } = depot.points;
@@ -488,7 +492,7 @@ export function compileTransit(
     maxMps: number,
     bad: Report,
   ) {
-    if (!pattern.turn) return;
+    if (!pattern.turn || !here.stops.length || !onward.stops.length) return;
     const from = stops[here.stops.at(-1)!.stop]!;
     const to = stops[onward.stops[0]!.stop]!;
     const broken = (message: string) => bad('transit_path_broken', message, [pattern.id]);
@@ -570,7 +574,9 @@ function plainPoints(points: { out: Point[]; in: Point[] }) {
 
 function patternProblems(pattern: Pattern): [TransitProblem, string][] {
   const problems: [TransitProblem, string][] = [];
-  if (pattern.stops.length < 2) problems.push(['transit_few_stops', 'fewer than two stops']);
+  // A train that names its tracks may pass through without a call.
+  if (pattern.stops.length < 2 && !namesTracks(pattern))
+    problems.push(['transit_few_stops', 'fewer than two stops']);
   if (pattern.stops.some(({ minDwellS = 0 }) => minDwellS < 0))
     problems.push(['transit_dwell_negative', 'a negative dwell']);
   const service = serviceProblem(pattern.service);

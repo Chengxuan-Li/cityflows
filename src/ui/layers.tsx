@@ -64,6 +64,7 @@ export function Layers() {
     treeCounts &&
     treeCounts.osm + treeCounts.row + treeCounts.wood + treeCounts.scrub + treeCounts.park > 0;
   const hasStreetTrees = Boolean(treeCounts?.street);
+  const hasBusLines = session?.compiled.transit?.lines.some(({ mode }) => mode === 'bus');
   const hasTerrain = useAppStore((state) => Boolean(state.session?.project.city.terrain));
   const hasWalkers = useAppStore((state) =>
     Boolean(
@@ -103,7 +104,7 @@ export function Layers() {
             (key !== 'context' || hasContext) &&
             (key !== 'rail' || Boolean(session?.project.city.rail)) &&
             (key !== 'busStops' || Boolean(session?.compiled.transit)) &&
-            (key !== 'busLines' || (!view3d && Boolean(session?.compiled.transit?.lines.length))) &&
+            (key !== 'busLines' || (!view3d && hasBusLines)) &&
             (key !== 'overheadLines' || Boolean(session?.project.city.rail)) &&
             (key !== 'buildingDetails' || showBuildingDetails) &&
             (key !== 'trees' || hasTrees) &&

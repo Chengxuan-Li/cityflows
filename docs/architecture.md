@@ -624,8 +624,9 @@ grade 0; terminals and hangars are the buildings the context already draws.
 `City.transit` (`src/schema/transit.ts`) is the canonical part of bus, tram and train service.
 Absent = none, and an empty plan (no stop, line, vehicle type, depot or disruption) is the same:
 it compiles to nothing, and opening and saving a project leave it out. Runs, blocks, duties and the
-ledger are derived (section 8) and never saved. Until TASK-454 tram and train service stays derived
-from the rail network; bus lines drive where the bus service is on (TASK-452, section 8).
+ledger are derived (section 8) and never saved. Tram and train service is derived from the rail
+network, or is that of the plan's rail lines where they name their tracks (TASK-454); bus lines drive
+where the bus service is on (TASK-452, section 8).
 
 ```ts
 interface OperationsPlan {
@@ -648,7 +649,8 @@ interface Line { id; name; mode: 'bus' | 'tram' | 'sbahn' | 'mainline'; color?;
   patterns: Pattern[]; vehicleType; depot?; provenance? }
 interface Pattern { id;    // 'pt:<n>'
   stops: { stop: TransitStopId; minDwellS?; timingPoint? }[];
-  path?: { kind: 'roads'; roads: RoadId[] } | { kind: 'rail' };   // absent = routed at compile
+  path?: { kind: 'roads'; roads: RoadId[] }        // absent = routed at compile
+    | { kind: 'rail'; over?: { from; tracks } };   // the rail node it starts at, its tracks in order
   service: { kind: 'headway'; windows: { fromS; toS; headwayS }[] } | { kind: 'trips'; departS: number[] };
   turn?: { kind: 'sameStop' } | { kind: 'loop'; roads?: RoadId[] } | { kind: 'gateway'; out; in };
   layoverS?: number; }
@@ -665,6 +667,11 @@ type Disruption = { kind: 'cancelTrips'; line; fromS; toS } | { kind: 'closeStop
   last stop to the first of the line's next pattern (after the last pattern, the first): at that
   stop, over streets, or off the map at one gateway place and on again at another. Without a turn a
   vehicle's block ends there.
+- TASK-454: a rail pattern with `over` runs over these tracks from a map edge to another, or to
+  buffers and back, calls at the platforms and tram stops of its `stops` (none: it passes through)
+  and departs every `headwayS` from `fromS`, all day: one window, `fromS` below the headway, the
+  headway a divisor of the timetable's 720 s. Without `over` no train drives it. The sizes and speeds
+  of rail vehicle types are not read yet.
 - A lay-by without `capacity` holds one bus for every 15 m, at least one.
 - A window's `headwayS` is at least 60 s (`MIN_HEADWAY_S`, TASK-480): a plan with less does not
   open, and an OSM `interval` under a minute is not read.
@@ -971,6 +978,17 @@ headway. Synthetic direction labels name the final served stop toward the city e
 line labels are not presented as mapped route destinations. The existing train-only timetable
 and its hash stay unchanged. `railTimetable` combines both services on their least common
 period, repeating departures at each original cadence and retaining train route indices.
+
+TASK-454: where the rail graph has `lines` (5.8), both timetables are built from them instead, trains
+and trams each in the order of their ids: the same motion, reservations and route ids, the departures
+asked for at each line's `fromS`. `src/transit/rail-operations.ts` writes the derived service once as
+generated lines, a line a route, and that gives the derived timetable again, hash and all; the ten
+bundled archives hold them. With one difference: where two train routes run on the tracks of one
+platform against each other, and the rail map has another track of it that joins a route's own way at both ends, over running tracks, sidings
+and crossovers no route uses and none against its direction, the route that has it on its right hand
+takes it (the same calls; every other route stays), and the two ask to depart by their ids' offsets
+again. Of the ten cities that is Freiburg's Hauptbahnhof alone.
+
 `trainPoseAt(rail, table, departureIndex, cycle, ageS)` and `trainPositionAt(route, ageS)` expose
 per-occurrence service-age sampling for the crossing controller without wall-clock state.
 
@@ -1198,6 +1216,8 @@ routing, demand, the timetable or simulation state.
   while it is held, the continuation's branches follow the ray bent onto the mean of their own lines
   instead; a fork that shares a trunk lane does so only where that lane's split, over the whole
   speed taper, is over by the parting and all its branches are one-way.
+  TASK-449: where the branches have all the trunk's lanes between them and one has most, it is bent
+  onto that branch's own line (the road the others leave or join), as TASK-221's carried windows are.
 - TASK-348 (lane geometry under junction groups and signalised crossings; owner decisions
   2026-11-25/26). (1) Deferred (lead, 2026-11-26): an inner road of a junction group keeping
   0.5 m of lane under its cuts instead of 5 m, so that where it is shorter than its members' cuts
@@ -1516,7 +1536,9 @@ it, or the stop with the lines that call there; the commit or compile is never r
 `transit_stop_off_lane` (before its lane's start or past its stop line),
 `transit_stop_inner_road` (on the inner road of a junction group),
 `transit_path_broken` (a path, way or turn that does not connect, or does not lead along its stops),
-`transit_few_stops` (fewer than two stops, or a line without a pattern),
+`transit_few_stops` (fewer than two stops, or a line without a pattern; not of a rail pattern that
+names its tracks),
+`transit_rail_service` (TASK-454: such a pattern's service is not as section 4 says),
 `transit_dwell_negative`,
 `transit_window_outside_day` (a window or departure outside 0 to 30 h, or out of order),
 `transit_depot_unreachable` (a bus cannot drive from the depot to a pattern's first stop, or back
@@ -1636,7 +1658,8 @@ that are on have compiled patterns. A bus pattern has a leg between any two stop
 free-flow seconds), along its binding roads or, without them, by the fastest way over movements a
 bus may use, without U-turns, restricted roads as in routing (section 7). A loop has one leg and a
 gateway turn two; they may turn round in the street. Rail patterns have no legs: their mover knows
-the tracks. It runs after everything else of the compile and changes nothing else in it.
+the tracks. TASK-454: `RailGraph.lines` (`network/rail-lines.ts`) holds the patterns that name their
+tracks and can run; it is absent where none names any. It runs after everything else of the compile and changes nothing else in it.
 
 ## 6. Editing
 
@@ -4925,7 +4948,7 @@ and original-file hashes. T62 proves original bytes and lane/movement hashes rem
 TASK-451 reads bus stops last of all, on the compiled lanes of the finished city
 (`osm/bus-stops.ts`, TASK-421), so that no other id moves. `ImportOptions.busStops` turns it on; it
 is off but in the builds of the ten bundled cities (`bench/bundled-cities.ts`), whose archives hold
-the stops and the bus lines of seed 1 (TASK-453). Bus poles and platforms
+the stops, the bus lines of seed 1 (TASK-453) and the rail lines (TASK-454, section 5.8). Bus poles and platforms
 (`highway=bus_stop`, or a platform for buses), by name, stand on the outermost bus lane at the
 kerb (lane 0 where traffic drives on the left) of the nearest road within 15 m that takes buses,
 has the element on its kerb side and is on the main network; stop positions join the platforms of

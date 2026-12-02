@@ -318,6 +318,7 @@ export type TransitProblem =
   | 'transit_few_stops'
   | 'transit_dwell_negative'
   | 'transit_window_outside_day'
+  | 'transit_rail_service'
   | 'transit_depot_unreachable'
   | 'transit_missing_ref';
 

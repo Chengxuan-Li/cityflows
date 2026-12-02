@@ -13,6 +13,8 @@ import type { Project } from '../../src/project/types';
 import { createRouteProvider, freeFlowLinkCosts } from '../../src/routing';
 import { vehicleClasses, type City, type Scenario } from '../../src/schema';
 import { generate, type GeneratedLines } from '../../src/transit/generate';
+import { operationsPlanSchema } from '../../src/schema/transit.schema';
+import { generateRailLines } from '../../src/transit/rail-operations';
 import { readBusRoutes } from '../../src/transit/osm-routes';
 import { limit } from '../timeouts';
 
@@ -76,6 +78,10 @@ describe.for(Object.keys(expected))('%s', (id) => {
   let project: Project;
   let demand: Scenario['demand'];
   let again: City;
+  /** The bus lines; TASK-454's rail lines are in T454-rail-lines.city.test.ts. */
+  const busLines = () => Object.values(city.transit!.lines).filter(({ mode }) => mode === 'bus');
+  const busPatterns = () =>
+    compiled.transit!.patterns.filter(({ line }) => compiled.transit!.lines[line]!.mode === 'bus');
   beforeAll(async () => {
     project = await openBundled(id);
     ({ city } = project);
@@ -83,20 +89,38 @@ describe.for(Object.keys(expected))('%s', (id) => {
     const parsed = parseOsm(readFileSync(extractFile(id), 'utf8'));
     if (typeof parsed === 'string') throw new Error(parsed);
     data = parsed;
+    const mapped = Object.entries(city.transit!.stops).filter(
+      ([, { at }]) => at.kind === 'road' || at.kind === 'unused',
+    );
+    const stops = Object.fromEntries(mapped);
+    const { vehicleTypes, lines } = city.transit!;
+    const ids = Object.values(lines).flatMap(({ id, patterns }) => [
+      id,
+      ...patterns.map((p) => p.id),
+    ]);
     const bare: City = {
       ...city,
-      transit: { ...city.transit!, lines: {}, vehicleTypes: {} },
+      transit: { ...city.transit!, stops, lines: {}, vehicleTypes: {} },
       nextId: Math.min(
         city.nextId,
-        ...Object.keys(city.transit!.vehicleTypes).map((type) => Number(type.slice(3))),
+        ...[...ids, ...Object.keys(vehicleTypes), ...Object.keys(city.transit!.stops)]
+          .filter((key) => !(key in stops))
+          .map((key) => Number(key.slice(3))),
       ),
     };
     made = generate(bare, 1, { demand });
     const { transit, nextId } = made;
     again = applyPatch(bare, { set: {}, remove: {}, transit, nextId });
+    const rail = generateRailLines(again);
+    again = applyPatch(again, {
+      set: {},
+      remove: {},
+      transit: rail.transit,
+      nextId: rail.nextId,
+    });
     const result = compiledOf(city);
     ({ compiled } = result);
-    counts[id] = compiled.transit!.lines.length;
+    counts[id] = busLines().length;
     warnings = result.diagnostics
       .filter(({ code }) => code.startsWith('transit_'))
       .map(({ message }) => message);
@@ -104,14 +128,16 @@ describe.for(Object.keys(expected))('%s', (id) => {
 
   test('its lines and the hubs without one', () => {
     const [lines, without] = expected[id]!;
-    expect(Object.keys(city.transit!.lines)).toHaveLength(lines);
+    expect(busLines()).toHaveLength(lines);
     expect(made.reason).toBe(lines ? null : 'no_line_possible');
     const alone = made.hubs.filter((hub) => !hub.lines.length);
     expect(Object.fromEntries(alone.map(({ name, reason }) => [name, reason]))).toEqual(without);
   });
 
   test('the archive holds what its seed gives, and a second generation changes nothing', () => {
-    expect(JSON.stringify(again.transit)).toBe(JSON.stringify(city.transit));
+    // In the order a saved project has (the rail vehicle types are written in another).
+    const saved = operationsPlanSchema.parse(again.transit);
+    expect(JSON.stringify(saved)).toBe(JSON.stringify(city.transit));
     expect(again.nextId).toBe(city.nextId);
     expect(generate(city, 1, { compiled, demand })).toMatchObject({
       transit: { set: {}, remove: {} },
@@ -159,7 +185,7 @@ describe.for(Object.keys(expected))('%s', (id) => {
     const join = (way: number[]) =>
       way.slice(1).map((road, i) => movements[ways.next(way[i]!).get(road)!]!);
     const inGroup = (road: number) => roads[road]!.group !== undefined;
-    for (const line of Object.values(city.transit!.lines))
+    for (const line of busLines())
       for (const spec of line.patterns) {
         const pattern = transit.patterns[transit.index.pattern.get(spec.id)!]!;
         const driven = pattern.legs.flatMap((leg, i) => leg.roads.slice(i ? 1 : 0));
@@ -206,7 +232,7 @@ describe.for(Object.keys(expected))('%s', (id) => {
     );
     expect(compiled.drivingSide).toBe('left');
     let seen = 0;
-    for (const pattern of transit.patterns)
+    for (const pattern of busPatterns())
       pattern.stops.forEach(({ stop }, i) => {
         // The road the bus is on as it calls, and its outermost lane to the left a bus may use.
         const road = i ? pattern.legs[i - 1]!.roads.at(-1)! : pattern.legs[0]!.roads[0]!;

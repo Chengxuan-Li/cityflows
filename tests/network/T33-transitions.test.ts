@@ -191,6 +191,11 @@ unitTest('T33.5: the branches of a fork on a curve follow it, side by side until
     expect(jog).toBeGreaterThan(1);
     expect(offOwn(net, city, branch.id)).toBeLessThan(jog + 1);
   }
+  // TASK-449: past its jog at the node the carriageway, which the ramp joins, is on its own line
+  // (on the mean of both lines it settled 142 m out; Zurich n:2092).
+  const carriageway = roadOf(net, main.id);
+  const settledAt = settled(net, carriageway, offsetPolyline(main.centerline, -1.75), true);
+  expect(settledAt).toBeLessThan(45);
   expect(kinks(net, city, [roadOf(net, main.id), roadOf(net, ramp.id)])).toEqual([]);
   // Side by side all the way: the overlap is the one their own blocks part from.
   expect(overlapM2(roadOf(net, main.id).surface, roadOf(net, ramp.id).surface)).toBeLessThan(5);

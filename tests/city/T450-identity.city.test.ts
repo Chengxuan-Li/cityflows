@@ -16,7 +16,7 @@ const compiled = (city: City) => {
 
 // Nothing is pinned to the importer or the geometry of the day: an archive is compared with its
 // own saves, and its compile without its plan (TASK-453) with the same city given an empty plan and
-// with its own: but for the compiled plan, the same. (Archives are written in the
+// with its own: but for the compiled plan and the rail lines in it (TASK-454), the same. (Archives are written in the
 // builder's key order, a save in the schema's, so the first save moves keys, as it always has.)
 describe('ten archives without their plan compile and serialize as before', () => {
   test.for(Object.keys(realPlaceBuilds))('%s', { timeout: limit(300_000) }, async (id) => {
@@ -46,6 +46,9 @@ describe('ten archives without their plan compile and serialize as before', () =
     expect(planned.transit!.linesOff).toBe(0);
     const same: Partial<typeof planned> = { ...planned };
     delete same.transit;
+    expect(same.rail!.lines!.length).toBeGreaterThan(0);
+    same.rail = { ...same.rail! };
+    delete same.rail.lines;
     expect(isDeepStrictEqual({ ...rest, compiled: same }, without)).toBe(true);
   });
 });
