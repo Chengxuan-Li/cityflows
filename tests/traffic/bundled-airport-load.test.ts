@@ -40,6 +40,8 @@ import { limit } from '../timeouts';
 // states and boards unchanged).
 // TASK-460 (the way ahead past a short lane) re-pins the first minute at all four (graphs, loaded states and
 // boards unchanged).
+// TASK-449 (a bent fork follows its main branch) re-pins Zurich's and Boston's graphs: roads, lanes and
+// movements of three and one forks. Airside graphs, states and boards are unchanged.
 const pins = [
   {
     id: 'london-city-airport',
@@ -49,13 +51,13 @@ const pins = [
   },
   {
     id: 'zurich-airport',
-    compiled: 'b7bd4f8d4838992b8fc8b75c9ffb206476991d7a6f40479bb24f9aa9521a79f4',
+    compiled: 'a153414acdd0258f8ecfdc9f58286ff9ebc4fa205f561959939c824375df77fa',
     state: [3873271305, 2666094214],
     board: 'f0b7bc5b71b5e04b1cad6b1849863054b40c4b809fc960a0d72f7b80f1204ffe',
   },
   {
     id: 'boston-logan',
-    compiled: 'b1f0c35a174edf653f484523f5fbba72cc522cab54683468f8e3f3eb2856b183',
+    compiled: '9e31e19ffa9ba4e8c1dcea98f1499f3f3af4a8330508dfedc921fc683af36073',
     state: [3995881477, 3026162859],
     board: 'fd7da6fa26993fa5da7501a6aab4159f8acf350f63799f2d24aeeb1644d461fb',
   },
