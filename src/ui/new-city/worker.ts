@@ -1,9 +1,10 @@
-import { importGenerated } from '../../importers/generated';
 import type { ImportMessage } from '../../importers/worker';
 import type { GeneratedCityOptions } from '../../schema';
+import { makeGeneratedCity } from './city';
 
-// TASK-464: generate and import a city off the main thread, with TASK-461's one function, so the
-// dialog makes the city the gates measure. Cancel terminates the worker.
+// TASK-464: generate and import a city off the main thread, with the gates' function (TASK-461,
+// with TASK-463's bus stops and lines), so the dialog makes the city the gates measure. Cancel
+// terminates the worker.
 self.onmessage = (event: MessageEvent<GeneratedCityOptions>) => {
   self.postMessage({
     type: 'progress',
@@ -12,7 +13,7 @@ self.onmessage = (event: MessageEvent<GeneratedCityOptions>) => {
   try {
     self.postMessage({
       type: 'result',
-      result: importGenerated(event.data),
+      result: makeGeneratedCity(event.data),
     } satisfies ImportMessage);
   } catch (error) {
     self.postMessage({

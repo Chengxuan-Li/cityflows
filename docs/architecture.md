@@ -4964,6 +4964,12 @@ the arterial after the previous pair (300 to 500 m on 150 m blocks). The poles a
 importer's reader (`ImportOptions.busStops`) puts one on each direction's kerb lane whichever side
 the city drives on, and makes one stop place of each pair. `generatedImportOptions()` does not set
 `busStops`; the generated city carries the poles in its XML until a caller turns the reader on.
+Phase 2: where a city is made (the New-city worker, `bench/gc-gates.ts`, `bench/gc-probe.ts`),
+`ui/new-city/city.ts` `makeGeneratedCity` imports with `busStops: true`, labels, and applies
+`transit/generate.ts` `generate(city, seed)` unchanged, seeded from the city seed (`src/transit`
+reads the importer, so `importGenerated` cannot call it). An info diagnostic `no_bus_lines` gives
+`generate`'s reason when there is no line. The plan's lines only: buses run with the engine's
+`busService`, off in the app. At 6 blocks a side or fewer (about 1 km²) every line is `too_short`.
 
 TASK-462 (GC-2, generator version 3): land use, written into the same XML (`generateStreets` writes `planCity`:
 `citygen/land-use.ts`, `buildings.ts`), so that people, jobs and parking come out of the unchanged

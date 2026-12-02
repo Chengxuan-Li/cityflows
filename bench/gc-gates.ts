@@ -11,6 +11,7 @@ import { generatedImportOptions } from '../src/importers/generated';
 import { importOsm } from '../src/importers/osm';
 import type { ImportOptions } from '../src/importers/types';
 import { compile, type CompiledCity, type Diagnostic } from '../src/network';
+import { generatedCityImportOptions, withBusLines } from '../src/ui/new-city/city';
 import { blocksForRoads } from '../src/ui/new-city/options';
 import { carService } from '../src/network/car-service';
 import type { City } from '../src/schema';
@@ -49,16 +50,20 @@ export interface Generator {
   generate: GenerateStreets;
   /** TASK-461's `generatedImportOptions`; absent, `GENERATED_IMPORT`. */
   importOptions?: (options: GcOptions) => ImportOptions;
+  /** After the import, from the city seed: TASK-463's bus lines. Its time is in the row's only. */
+  finish?: (city: City, seed: number) => City;
 }
 
 /** The patterns TASK-461 registers (`organic`, `radial`, `grid`). TASK-464: the size in roads is
- * the New-city dialog's (`blocksForRoads`) and the import options TASK-461's, so a row's city is
- * the one the dialog makes from the same size and seed (but for the label and the name). */
+ * the New-city dialog's (`blocksForRoads`) and the import options and bus lines its own
+ * (`makeGeneratedCity`, TASK-463), so a row's city is the one the dialog makes from the same size
+ * and seed (but for the label and the name). */
 export const generators: Record<string, Generator> = {
   organic: {
     generate: (options, seed) =>
       generateStreets({ pattern: 'organic', seed, blocks: blocksForRoads(options.roads) }),
-    importOptions: generatedImportOptions,
+    importOptions: generatedCityImportOptions,
+    finish: (city, seed) => withBusLines(city, seed).city,
   },
 };
 
@@ -109,12 +114,14 @@ export function generatedSource(name: string, generator: Generator, options: GcO
       const generateS = seconds(started);
       started = performance.now();
       const result = importOsm(xml, generator.importOptions?.(options) ?? GENERATED_IMPORT);
+      const importS = seconds(started);
+      const city = result.ok ? result.city : null;
       return {
         xml,
-        city: result.ok ? result.city : null,
+        city: city && generator.finish ? generator.finish(city, seed) : city,
         diagnostics: result.diagnostics,
         generateS,
-        importS: seconds(started),
+        importS,
       };
     },
   };
