@@ -2,8 +2,8 @@ import process from 'node:process';
 import { expect, test, type Page } from '@playwright/test';
 
 // TASK-464: the New-city sheet's "Generate a city" at the smallest size: generate, run, save and
-// reopen; the same seed twice; cancel and the replace question keep the old city; the credit line;
-// no request leaves the app. `CITYFLOWS_T464_HEAP=1` also reads the generator worker's JS heap at
+// reopen; the same options and seed twice; a radial plan with its river in the United Kingdom;
+// cancel and the replace question keep the old city; the credit line; no request leaves the app. `CITYFLOWS_T464_HEAP=1` also reads the generator worker's JS heap at
 // the largest size offered through a CDP session (a reading, not a gate).
 
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
@@ -46,11 +46,29 @@ test.beforeEach(async ({ page }) => {
   await expect(button(page, 'Play')).toBeEnabled();
 });
 
+const summary7 =
+  /^Organic grid · 4 × 4 blocks · 150 a hectare · river · Germany · (no )?bus plan · seed 7$/;
+
 test('T464 generate, run one minute, save, reopen: the same hash', async ({ page }) => {
   await openForm(page);
   await fill(page, 4, 7);
   const name = await form(page).getByLabel('City name').inputValue();
   await expect(form(page).getByText(/^Organic grid · [\d.]+ km² · about \d+ roads$/)).toBeVisible();
+  // Decision 3's defaults for the newer fields.
+  await expect(form(page).getByRole('button', { name: 'Organic grid' })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+  await expect(form(page).getByRole('button', { name: '150' })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+  await expect(form(page).getByRole('switch', { name: 'River' })).toBeChecked();
+  await expect(form(page).getByRole('switch', { name: 'Bus plan' })).toBeChecked();
+  await expect(form(page).getByRole('switch', { name: 'Bus plan' })).toHaveAccessibleDescription(
+    /buses do not run/,
+  );
+  await expect(form(page).getByLabel('Country')).toHaveValue('de');
   await expect(form(page).getByRole('img', { name: /^Street plan of seed 7/ })).toBeVisible();
   await generate(page, name);
   const first = await minuteHash(page);
@@ -60,7 +78,7 @@ test('T464 generate, run one minute, save, reopen: the same hash', async ({ page
   const download = await downloading;
 
   // Generate again: the inspector shows the options and fills the form with them.
-  await expect(page.getByText('Organic grid · 4 × 4 blocks · seed 7')).toBeVisible();
+  await expect(page.getByText(summary7)).toBeVisible();
   await button(page, 'Generate again…').click();
   await expect(form(page).getByRole('spinbutton', { name: 'Seed' })).toHaveValue('7');
   await expect(form(page).getByLabel('City name')).toHaveValue(name);
@@ -69,8 +87,67 @@ test('T464 generate, run one minute, save, reopen: the same hash', async ({ page
 
   await page.getByLabel('Open project').setInputFiles((await download.path())!);
   await expect(button(page, 'Undo')).toBeDisabled();
-  await expect(page.getByText('Organic grid · 4 × 4 blocks · seed 7')).toBeVisible();
+  await expect(page.getByText(summary7)).toBeVisible();
   await expect(button(page, 'Play')).toBeEnabled();
+  expect(await minuteHash(page)).toBe(first);
+});
+
+test('T464 a radial plan with its river in the United Kingdom', async ({ page }) => {
+  await openForm(page);
+  await form(page).getByRole('button', { name: 'Radial' }).click();
+  await form(page).getByRole('button', { name: '80' }).click();
+  await form(page).getByLabel('Country').selectOption('gb');
+  await fill(page, 4, 2);
+  await expect(form(page).getByText(/^Radial · [\d.]+ km² · about \d+ roads$/)).toBeVisible();
+  // The preview draws the radial plan's streets and its river's water.
+  const preview = form(page).getByRole('img', { name: /^Street plan of seed 2/ });
+  const inks = () =>
+    preview.evaluate((canvas: HTMLCanvasElement) => {
+      const water = getComputedStyle(canvas).getPropertyValue('--preview-water').trim();
+      const [r, g, b] = [1, 3, 5].map((i) => parseInt(water.slice(i, i + 2), 16));
+      const { data } = canvas.getContext('2d')!.getImageData(0, 0, canvas.width, canvas.height);
+      let drawn = 0;
+      let river = 0;
+      for (let i = 0; i < data.length; i += 4) {
+        if (data[i + 3]! === 0) continue;
+        drawn++;
+        if (data[i] === r && data[i + 1] === g && data[i + 2] === b) river++;
+      }
+      return { drawn, river };
+    });
+  const withRiver = await inks();
+  expect(withRiver.river).toBeGreaterThan(1000);
+  expect(withRiver.drawn).toBeGreaterThan(withRiver.river + 1000);
+  await form(page).getByRole('switch', { name: 'River' }).click();
+  await expect.poll(async () => (await inks()).river).toBe(0);
+  await form(page).getByRole('switch', { name: 'River' }).click();
+
+  const name = await form(page).getByLabel('City name').inputValue();
+  await generate(page, name);
+  const city = await page.evaluate(() => {
+    const { drivingSide, markingTheme, country } = window.cityflows!.city!();
+    return { drivingSide, markingTheme, country };
+  });
+  expect(city).toEqual({ drivingSide: 'left', markingTheme: 'uk', country: 'gb' });
+  const first = await minuteHash(page);
+
+  // The inspector shows every option; Generate again fills them and makes the same city.
+  const summary = page.getByText(
+    /^Radial · 4 blocks across · 80 a hectare · river · United Kingdom · /,
+  );
+  await expect(summary).toBeVisible();
+  await button(page, 'Generate again…').click();
+  await expect(form(page).getByRole('button', { name: 'Radial' })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+  await expect(form(page).getByRole('button', { name: '80' })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+  await expect(form(page).getByLabel('Country')).toHaveValue('gb');
+  await expect(form(page).getByRole('switch', { name: 'River' })).toBeChecked();
+  await generate(page, name);
   expect(await minuteHash(page)).toBe(first);
 });
 
