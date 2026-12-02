@@ -34,7 +34,8 @@ import { writeTable } from './gc-table';
 // time. `bench/gc-table.ts` judges rules 1 to 6 and writes the table. Usage:
 //   npm run gc-gates -- <out dir> [--patterns organic] [--blocks 7,15] [--density 150]
 //     [--source town,grid5x5,<pattern>[+river]@<blocks>[@<density>]] [--seeds 1-5] [--morning on|off]
-//     [--geometry on|off] [--repeat] [--jobs 3]
+//     [--geometry on|off] [--scale 0.15] [--repeat] [--jobs 3]
+//   (`<pattern>+gb` left-hand, `+noplan` without the bus plan; `--scale 1` full demand, no bar)
 //   npm run gc-gates -- --bars [--jobs 3]   the German bars into bench/gc-bars.json
 // A pattern is any name `generateStreets` takes: `PATTERNS` lists those on main, and a new one
 // (TASK-461's radial) runs with `--patterns organic,radial` before it is added there.
@@ -67,7 +68,8 @@ export const PATTERNS = ['organic', 'radial'];
 /** A pattern of `src/citygen`, made as `makeGeneratedCity` makes it (streets and, TASK-462, land
  * use at the given density, 150 where absent; TASK-463 bus stops and lines), with the XML kept for
  * its hash. `<pattern>+river` adds TASK-461's river; `+airport` (TASK-466) the largest airport,
- * `+airport<runway m>x<stands>` another (`+airport2000x8`). */
+ * `+airport<runway m>x<stands>` another (`+airport2000x8`); `+gb` lays the plan in Britain
+ * (left-hand traffic); `+noplan` leaves the bus plan out (no stops read, no lines laid). */
 export function citygen(spec: string): Generator {
   const [pattern, ...extras] = spec.split('+');
   const airport = (extra: string) => {
@@ -75,25 +77,30 @@ export function citygen(spec: string): Generator {
     return match && { runwayM: Number(match[1] ?? 2800), stands: Number(match[2] ?? 12) };
   };
   for (const extra of extras)
-    if (extra !== 'river' && !airport(extra)) throw new Error(`Unknown option +${extra}`);
+    if (!['river', 'gb', 'noplan'].includes(extra) && !airport(extra))
+      throw new Error(`Unknown option +${extra}`);
   const airportOptions = extras.map(airport).find(Boolean);
+  const plan = !extras.includes('noplan');
   const cityOptions = (options: GcOptions, seed: number) =>
     ({
       pattern,
       seed,
       blocks: options.blocks,
       ...(extras.includes('river') && { river: true }),
+      ...(extras.includes('gb') && { country: 'gb' }),
       density: options.density ?? DEFAULT_DENSITY,
       ...(airportOptions && { airport: airportOptions }),
     }) as CityOptions;
   return {
     generate: (options, seed) => generateStreets(cityOptions(options, seed)),
-    importOptions: generatedCityImportOptions,
-    label: (city, options, seed) =>
-      withBusLines(
-        labelGenerated(city, { version: GENERATOR_VERSION, options: cityOptions(options, seed) }),
-        seed,
-      ).city,
+    importOptions: plan ? generatedCityImportOptions : generatedImportOptions,
+    label: (city, options, seed) => {
+      const labelled = labelGenerated(city, {
+        version: GENERATOR_VERSION,
+        options: cityOptions(options, seed),
+      });
+      return plan ? withBusLines(labelled, seed).city : labelled;
+    },
   };
 }
 
@@ -413,7 +420,7 @@ export function measureGeometry(city: City, net: CompiledCity): GeometryRow {
 /** The most wait any single visit to one road added, sampled every simulated second, and where
  * (TASK-154's drain criterion, generalised to every road as `bundled-cities.city.test.ts` takes it). */
 export function visitWatch(compiled: CompiledCity) {
-  const worst = { addedS: 0, road: '' };
+  const worst = { addedS: 0, road: '', atS: 0 };
   const visits = new Map<number, { road: number; waitS: number }>();
   let tick = 0;
   return {
@@ -435,7 +442,11 @@ export function visitWatch(compiled: CompiledCity) {
         const waitS = engine.inspect(vehicle)!.waitingS;
         if (visit?.road !== road) visits.set(vehicle, { road, waitS });
         else if (waitS - visit.waitS > worst.addedS)
-          Object.assign(worst, { addedS: waitS - visit.waitS, road: compiled.roads[road]!.id });
+          Object.assign(worst, {
+            addedS: waitS - visit.waitS,
+            road: compiled.roads[road]!.id,
+            atS: engine.timeS,
+          });
       }
     },
   };
@@ -460,6 +471,9 @@ export function measureMorning(city: City, net: CompiledCity, seed: number, scal
     meanDelayS: m.meanDelayS,
     worstVisitS: watch.worst.addedS,
     worstVisitRoad: watch.worst.road,
+    /** Simulated time the worst visit was last seen growing. */
+    worstVisitAtS: watch.worst.atS,
+    scale,
     stateHash: m.stateHash,
     morningS: seconds(started),
   };
@@ -502,8 +516,15 @@ export function planStops(city: City, net: CompiledCity, xml: string): City {
  * engine's own rule (`carService`, which `no_route` follows; a one-way gateway in its one way);
  * places attached to the walk graph but outside its core; bus stops on a lane that does not allow
  * buses, or that the gateway's departures do not reach or that does not reach its arrivals. With
- * `xml`, the stops are the plan's (`planStops`). */
-export function measureReach(city: City, net: CompiledCity, xml: string | null = null) {
+ * `xml`, the stops are the plan's (`planStops`). `carService` also serves a place through public
+ * kerb parking nearby, so a place needs its own connectors in and out besides, and the compiler's
+ * `place_no_connector` and `place_no_exit` in `diagnostics` fail it too. */
+export function measureReach(
+  city: City,
+  net: CompiledCity,
+  xml: string | null = null,
+  diagnostics: Diagnostic[] = [],
+) {
   const service = carService(net);
   const reference =
     net.places.find(
@@ -514,10 +535,16 @@ export function measureReach(city: City, net: CompiledCity, xml: string | null =
     : net.places.filter((p) => {
         if (p === reference) return false;
         const gateway = p.kind === 'gateway';
-        const arrives = (gateway && !p.connectorsIn.length) || service.served(reference.idx, p.idx);
-        const leaves = (gateway && !p.connectorsOut.length) || service.served(p.idx, reference.idx);
+        const arrives = gateway
+          ? !p.connectorsIn.length || service.served(reference.idx, p.idx)
+          : p.connectorsIn.length > 0 && service.served(reference.idx, p.idx);
+        const leaves = gateway
+          ? !p.connectorsOut.length || service.served(p.idx, reference.idx)
+          : p.connectorsOut.length > 0 && service.served(p.idx, reference.idx);
         return !arrives || !leaves;
       });
+  const flagged = (code: string) =>
+    diagnostics.filter((d) => d.code === code).map((d) => d.refs[0]!);
   const walk = probeWalk(city, net).places;
   const withStops = xml ? planStops(city, net, xml) : city;
   // A stop the reader left unused (no lane in reach, or in a junction group) is off as well.
@@ -535,6 +562,8 @@ export function measureReach(city: City, net: CompiledCity, xml: string | null =
     places: net.places.length,
     placesByCar: net.places.length - unreachable.length,
     unreachableByCar: unreachable.map((p) => p.id),
+    placesNoConnector: flagged('place_no_connector'),
+    placesNoExit: flagged('place_no_exit'),
     walkOutside: walk.outside,
     walkUnattached: walk.unattached.length,
     stops: stops.length,
@@ -564,6 +593,8 @@ export interface RowParts {
   geometry?: boolean;
   morning?: boolean;
   reach?: boolean;
+  /** Persons a resident in the morning: rule 4's 0.15, or full demand (1, reported, no bar). */
+  scale?: number;
 }
 
 export function makeHashes(source: GcSource, seed: number) {
@@ -577,7 +608,7 @@ export function makeHashes(source: GcSource, seed: number) {
 export function gcRow(
   source: GcSource,
   seed: number,
-  { geometry = true, morning = true, reach = true }: RowParts = {},
+  { geometry = true, morning = true, reach = true, scale = SCALE }: RowParts = {},
 ): GcRow {
   const started = performance.now();
   const made = source.make(seed);
@@ -602,8 +633,8 @@ export function gcRow(
       nodes: city ? Object.keys(city.nodes).length : 0,
     },
     geometry: city && net && geometry ? measureGeometry(city, net) : null,
-    morning: city && net && morning ? measureMorning(city, net, seed) : null,
-    reach: city && net && reach ? measureReach(city, net, made.xml) : null,
+    morning: city && net && morning ? measureMorning(city, net, seed, scale) : null,
+    reach: city && net && reach ? measureReach(city, net, made.xml, diagnostics) : null,
     time: { generateS: made.generateS, importS: made.importS, compileS, rowS: seconds(started) },
   };
 }
@@ -684,6 +715,7 @@ async function main() {
       seeds: { type: 'string', default: '1-5' },
       morning: { type: 'string', default: 'on' },
       geometry: { type: 'string', default: 'on' },
+      scale: { type: 'string', default: String(SCALE) },
       repeat: { type: 'boolean', default: false },
       bars: { type: 'boolean', default: false },
       jobs: { type: 'string', default: '3' },
@@ -703,6 +735,7 @@ async function main() {
       const row = gcRow(sourceOf(arg), seed, {
         geometry: values.geometry === 'on',
         morning: values.morning === 'on',
+        scale: Number(values.scale),
       });
       writeFileSync(rowFile(out!, arg, seed), JSON.stringify(row, null, 1) + '\n');
     } else if (task === 'repeat') {
@@ -754,7 +787,14 @@ async function main() {
     : (values.source ?? 'town,grid5x5').split(',');
   for (const spec of sources) sourceOf(spec);
   const rows = sources.flatMap((source) => seeds.map((seed) => ({ source, seed })));
-  const flags = ['--geometry', values.geometry, '--morning', values.morning];
+  const flags = [
+    '--geometry',
+    values.geometry,
+    '--morning',
+    values.morning,
+    '--scale',
+    values.scale,
+  ];
   const started = performance.now();
   // Freiburg's cold import first, alone, so rule 6 compares imports under the same load.
   if (sources.some((s) => !fixtureSources[s])) await child([out, '--worker', 'freiburg']);
@@ -765,8 +805,10 @@ async function main() {
     await pool(rows, jobs, ({ source, seed }) =>
       child([out, '--worker', `repeat:${source}`, '--seed', String(seed)]),
     );
-  console.info(writeTable(out));
-  console.info(`gc-gates: ${seconds(started).toFixed(0)} s`);
+  const { text, failed } = writeTable(out);
+  console.info(text);
+  console.info(`gc-gates: ${seconds(started).toFixed(0)} s${failed ? ', FAIL' : ''}`);
+  if (failed) process.exitCode = 1;
 }
 
 if (process.argv[1]?.replaceAll('\\', '/').endsWith('bench/gc-gates.ts')) await main();
