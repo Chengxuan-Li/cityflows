@@ -14,9 +14,10 @@ import type { TrafficEngine } from '../src/sim/types';
 // graph and the respawns of the minute. The last line is the summary.
 //   node --experimental-strip-types --import ./bench/register.ts bench/day-jam.ts <out.jsonl>
 //     [--city munich] [--scale 0.15] [--seed 1] [--from 7] [--until 24] [--choice on|off]
-//     [--transit off|on] [--driver <setting>]
+//     [--transit off|on] [--buses on|off] [--driver <setting>]
 // TASK-490: `--from` starts the day later, `--transit on` drives the bus lines of the city's plan (as
-// `day-run`'s) and a bus's rows say `bus`; `--driver` turns a driver setting on.
+// `day-run`'s) and a bus's rows say `bus`; `--driver` turns a driver setting on. TASK-491: `--buses on`
+// is the same as `--transit on` and also lists every bus each minute.
 // The wait-for graph is read from outside (positions, routes and the intersection decisions), so
 // a head's blockers are the stopped cars at the place its rule looked at: the conflicting
 // movement's, or the tail of each lane its path leaves by. Rings are the strongly connected
@@ -94,6 +95,33 @@ function cars(engine: TrafficEngine) {
   }
   for (const list of fields.values()) list.sort((a, b) => b.at - a.at);
   return fields;
+}
+
+/** TASK-491: where every bus is, with the lane's cars ahead of it (`--buses on`). */
+function buses(engine: TrafficEngine) {
+  const snap = engine.snapshot();
+  const fields = cars(engine);
+  const rows: object[] = [];
+  for (const [i, id] of snap.id.entries()) {
+    const detail = engine.inspect(id);
+    if (!detail?.bus) continue;
+    const lane = snap.lane[i]!;
+    const list = fields.get(lane) ?? [];
+    const k = list.findIndex((c) => c.id === id);
+    rows.push({
+      id,
+      line: detail.bus.line,
+      run: detail.bus.run,
+      next: detail.bus.nextStop,
+      lane: lane === -2147483648 ? null : laneName(lane),
+      at: Math.round(detail.positionM * 10) / 10,
+      speed: Math.round(snap.speed[i]! * 10) / 10,
+      age: Math.round(snap.timeS - (still.get(id)?.sinceS ?? snap.timeS)),
+      queueIndex: k,
+      laneCars: list.length,
+    });
+  }
+  return rows;
 }
 
 /** What each car that has stood for `minAgeS` waits for, with the stopped cars in its way. */
@@ -206,7 +234,7 @@ const m = probeMorning(city, compiled, scale, {
   untilS,
   endS: untilS,
   modeChoice: option('choice', 'on') === 'on',
-  busService: transit === 'on',
+  busService: transit === 'on' || option('buses', 'off') === 'on',
   ...(rest.includes('--driver') && {
     driver: [option('driver', '') as keyof SimParams['driver']],
   }),
@@ -256,6 +284,7 @@ const m = probeMorning(city, compiled, scale, {
       noParking: metrics.failedByReason.no_parking,
       events,
       stood: waits(engine, 30),
+      buses: buses(engine),
     });
     events = [];
     counts = new Map();
