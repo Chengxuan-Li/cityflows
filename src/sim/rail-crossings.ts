@@ -47,7 +47,7 @@ export function createRailCrossings(
   const warningsS = facilities.map((facility) => crossingWarningS(city, facility, profiles));
   const stateful =
     params.trains === 'stateful'
-      ? createStatefulMover(rail, table, warningsS, params.dtS, startS, trains)
+      ? createStatefulMover(rail, table, warningsS, params.dtS, startS, trains, city.transit)
       : undefined;
   const timetable = stateful
     ? undefined

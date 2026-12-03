@@ -105,10 +105,7 @@ function withoutStops(plan: OperationsPlan, gone: ReadonlySet<TransitStopId>): O
         })),
       };
   const stops = Object.fromEntries(Object.entries(plan.stops).filter(([id]) => !gone.has(id)));
-  return withoutDisruptions(
-    { ...plan, stops, lines },
-    (d) => d.kind === 'closeStop' && gone.has(d.stop),
-  );
+  return withoutDisruptions({ ...plan, stops, lines }, (d) => 'stop' in d && gone.has(d.stop));
 }
 
 /** The plan without a depot: its lines have none. */
@@ -671,10 +668,10 @@ export function editTransit(city: City, command: TransitCommand): CommandPatch {
       const { index, disruption } = command;
       const all = plan.disruptions ?? [];
       if (index !== undefined && !all[index]) throw new Error(`No disruption ${index}`);
-      if (disruption?.kind === 'closeStop') requireEntity(plan.stops, disruption.stop);
-      else if (disruption?.kind === 'blockTrack')
+      if (disruption && 'stop' in disruption) requireEntity(plan.stops, disruption.stop);
+      if (disruption && 'line' in disruption) requireEntity(plan.lines, disruption.line);
+      if (disruption?.kind === 'blockTrack')
         requireEntity(city.rail?.tracks ?? {}, disruption.track);
-      else if (disruption) requireEntity(plan.lines, disruption.line);
       const next = all.toSpliced(
         index ?? all.length,
         index === undefined ? 0 : 1,

@@ -10,7 +10,17 @@ export const TRAIN_DT_S = 0.1;
 /** `stop` is an index of the path's stops. */
 export type TrainDisruption =
   | { kind: 'dwell'; departure: number; cycle: number; stop: number; extraS: number }
-  | { kind: 'closeTrack'; track: number; fromS: number; toS: number };
+  | { kind: 'closeTrack'; track: number; fromS: number; toS: number }
+  /** TASK-489: every run of `route` due at its stop `routeStop` (of `TrainRoute.stops`) within the
+   * window, by the timetable, dwells `extraS` longer there. */
+  | {
+      kind: 'dwellDue';
+      route: number;
+      routeStop: number;
+      extraS: number;
+      fromS: number;
+      toS: number;
+    };
 
 export interface TrainOptions {
   fromS: number;
@@ -109,7 +119,7 @@ export function createTrains(rail: RailGraph, table: TrainTimetable, options: Tr
   const { resources, lines } = layout;
   const margin = options.marginShare ?? 0;
   const random = createRandom(options.seed ?? 1);
-  const disruptions = options.disruptions ?? [];
+  let disruptions = options.disruptions ?? [];
 
   // --- level crossings ---
   let graph = rail;
@@ -430,12 +440,22 @@ export function createTrains(rail: RailGraph, table: TrainTimetable, options: Tr
   // --- motion ---
   const extraDwell = (run: TrainRun) => {
     let extra = 0;
+    const routeStop = lineOf(run).motion.stops[run.stop]!.stop;
+    const dueS = run.dueS + (table.routes[run.route]!.stops[routeStop]?.arrivalS ?? NaN);
     for (const d of disruptions)
       if (
         d.kind === 'dwell' &&
         d.departure === run.departure &&
         d.cycle === run.cycle &&
         d.stop === run.stop
+      )
+        extra += d.extraS;
+      else if (
+        d.kind === 'dwellDue' &&
+        d.route === run.route &&
+        d.routeStop === routeStop &&
+        dueS >= d.fromS &&
+        dueS < d.toS
       )
         extra += d.extraS;
     if (options.dwellJitterS)
@@ -583,6 +603,11 @@ export function createTrains(rail: RailGraph, table: TrainTimetable, options: Tr
     },
     /** Route position of the train's middle, the old table's coordinate. */
     positionM: (run: TrainRun) => routePosition(lineOf(run).motion, run.body.atM),
+    /** TASK-489: the disruptions from now on, after a live edit; a train already dwelling keeps
+     * its departure, and one holding a block that closes runs on. */
+    disrupt(list: TrainDisruption[]) {
+      disruptions = list;
+    },
     /** Operations hold a run at its stop until a time (TASK-420's mover boundary). */
     holdUntil(seq: number, untilS: number) {
       runs[seq]!.holdUntilS = untilS;

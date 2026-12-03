@@ -130,6 +130,7 @@ const disruption = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('closeStop'), stop: stopId, ...period }),
   z.object({ kind: z.literal('blockTrack'), track: z.string(), ...period }),
   z.object({ kind: z.literal('speedLimit'), line: lineId, factor: positive, ...period }),
+  z.object({ kind: z.literal('dwell'), line: lineId, stop: stopId, extraS: positive, ...period }),
 ]);
 
 export const operationsPlanSchema = z

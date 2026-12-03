@@ -28,7 +28,7 @@ import { createMerges } from './merge';
 import { createAccounting } from './metrics';
 import { createParking } from './parking';
 import { DEFAULT_SIM_PARAMS } from './params';
-import { createProjector, patchChanges, remapRoute } from './patch';
+import { createProjector, disruptionsOnly, patchChanges, remapRoute } from './patch';
 import {
   createSignalControl,
   patchSignals,
@@ -146,6 +146,9 @@ function createRun({
     },
   };
   const { dtS, idm, spawnMinGapM } = params;
+  /** The city as the caller gave it, before the bus points (TASK-489: `patch` compares with it). */
+  let given = compiled;
+  if (busPlan) compiled = withBusPoints(compiled, params.vehicleClasses.bus.lengthM);
   const provider =
     routeProvider ??
     createRouteProvider({
@@ -2094,12 +2097,20 @@ function createRun({
       compiled.places.some((place) => !next.index.place.has(place.id))
     )
       throw new Error('Place additions and removals require a restart');
-    if (buses) {
-      if (buses.needsRestart(next, time()))
-        throw new Error('A plan that needs more buses requires a restart');
-      buses.operations.replan(next, time());
-      next = withBusPoints(next, params.vehicleClasses.bus.lengthM);
+    if (buses?.needsRestart(next, time()))
+      throw new Error('A plan that needs more buses requires a restart');
+    const planOnly = disruptionsOnly(given, next);
+    given = next;
+    buses?.operations.replan(next, time());
+    // TASK-489: an edit of the plan's disruptions alone leaves the roads and everything on them as
+    // they are; the buses and trains take the disruptions from now on.
+    if (planOnly) {
+      compiled = { ...compiled, version: next.version, transit: next.transit };
+      buses?.operations.disrupt(compiled);
+      railCrossings?.trains?.disrupt(next.transit);
+      return { version: next.version, relocated: 0, stranded: 0, rerouted: 0 };
     }
+    if (buses) next = withBusPoints(next, params.vehicleClasses.bus.lengthM);
     const before = compiled;
     headRoutes.clear();
     parking.patch(next);
@@ -2534,20 +2545,7 @@ export function createEngine() {
   return {
     load(input: LoadInput) {
       const busPlan = input.busService ? busBlocks(input.compiled) : null;
-      const { vehicleClasses } = {
-        ...DEFAULT_SIM_PARAMS,
-        ...input.scenario.simParams,
-        ...input.params,
-      };
-      run = createRun(
-        busPlan
-          ? {
-              ...input,
-              busPlan,
-              compiled: withBusPoints(input.compiled, vehicleClasses.bus.lengthM),
-            }
-          : input,
-      );
+      run = createRun(busPlan ? { ...input, busPlan } : input);
     },
     patch: (compiled) => loaded().patch(compiled),
     get timeS() {
