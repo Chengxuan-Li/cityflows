@@ -1,11 +1,64 @@
 # TASK-488 — Water: the sea, small rivers, and banks in 3D
 
-Status: draft for the owner, phase 1 done (census, this contract, a render prototype on branch
-`task/488-water`, not merged). Owner, 2026-12-02: "Water surfaces. For rivers etc they may be there
+Status: phase 1 accepted by the lead 2026-12-02. The owner approved every recommended default
+(decisions 1 to 14) on 2026-12-03 ("Approve defaults"). Phase 2 done on branch `task/488-water`
+(result below), not merged; phases 3 and 4 running as one archive rebuild. Owner, 2026-12-02: "Water surfaces. For rivers etc they may be there
 (although for smaller rivers maybe not) but for seas: they are not there. They are empty plain land.
 Also water 3D — we need embankment or at least height difference between land and water, either an
 embankment or a gradual slope like a beach etc." Out of scope throughout: `src/sim`,
 `src/importers/osm/airport.ts`, `src/network/airside*` (the airside lead's).
+
+## Result (phase 2: banks in 3D, render only)
+
+Built (`render3d/water.ts`, `render3d/scene.ts`, `render3d/basemap.ts`, `render/style.ts`):
+
+- The prototype's rule with decisions 6, 7, 10 and 11: a quay wall where a road centreline or a
+  building outline is within 14 m of a piece of the edge, or where the water area's `sub` is
+  `canal`, `harbour`, `dock`, `lock` or `basin` (today only `landuse=basin` gives one; `water=*`
+  comes in phase 3), else a grass slope; the drop inside the polygon's edge; surface 0.1 W below
+  the land (0.3 to 2 m), foot 0.6 m lower, slope 0.3 W (0.8 to 8 m); nothing in 2D.
+- A slope's foot is halved (up to three times, then the edge itself) until the line from the edge
+  to it crosses no shore: a slope never reaches across a narrow neck or bend (Lübeck: 25 feet).
+- Colours as map tokens in both appearances (`waterWall`, `waterBank`; the surface is `water`),
+  rebuilt on an appearance switch.
+- The water follows the Surroundings switch (the ground is whole again when it is off), is
+  translucent below ground as the ground is, and basemap tiles skip its footprint as the ground does.
+- **Terrain: left flat, as today (decision 9's fallback).** One level a water ring cannot follow a
+  river's fall: on the committed Freiburg terrain grid the Dreisam's ring spans 262.5 to 284.1 m
+  (SRTM, 30 m data), so a surface at its lowest ground would stand behind walls up to 22 m high
+  upstream. No bundled city ships terrain. A surface that follows the banks' ground is another
+  design, listed.
+
+Tests: `tests/render/T488-water.test.ts` (a river below the ground, walled by a road and sloped
+elsewhere, every vertex inside its polygon; touching areas share no bank; a waterway inside an
+area makes no bank whichever way either winds; a basin walled and a pond sloped, in the dark
+palette; a slope never reaches across a 3 m neck, which fails without the shortening);
+`tests/e2e/T488-water.spec.ts` (a generated river in 3D: banks, the Surroundings switch, below
+ground; it is 3D, so it runs in the full suite, not the light set, and passed on its own).
+
+Pictures (`docs/findings/2026-12-02-water/phase2-before-*.png` main, `phase2-after-*.png` the
+branch): Lübeck, York, London City, Freiburg and the generated river at street zoom (`*-3d-street`,
+London City `london-city-3d`) and from above (`*-3d-above`), Lübeck in the dark appearance
+(`luebeck-3d-street-dark`), Boston (`boston-3d`, `boston-3d-edge`).
+
+Frame time, main against the branch on the same machine (another agent's benches running), headless
+Chromium on the GPU with the display cap off (`bench/water-shots.ts --gpu --uncapped`, canvas 1148
+by 922), six interleaved rounds of main and branch, two samples of 240 frames a view a round
+(`phase2-timing.json`):
+
+| View | Samples | Median frame ms, main / branch | Mean frame ms | CPU render ms | Draw calls | Triangles drawn |
+| --- | --- | --- | --- | --- | --- | --- |
+| Lübeck, Puppenbrücke | 12 | 1.00 / 1.10 | 1.25 / 1.17 | 0.73 / 0.73 | 82 / 84 | 1,495,413 / 1,501,425 |
+| Lübeck, from above | 12 | 1.00 / 1.00 | 1.03 / 1.10 | 0.62 / 0.67 | 80 / 82 | 1,516,201 / 1,522,213 |
+| Boston, overview | 12 | 1.40 / 1.40 | 1.51 / 1.49 | 1.03 / 1.00 | 104 / 106 | 2,628,963 / 2,629,351 |
+| Boston, edge | 12 | 1.10 / 1.20 | 1.19 / 1.22 | 0.74 / 0.77 | 78 / 80 | 2,572,163 / 2,572,551 |
+
+Per city over both views (24 samples each): Lübeck 1.140 to 1.133 ms (-0.5%), Boston 1.349 to
+1.355 ms (+0.5%), within the 5% gate. A single view's difference (-6% to +7%) is inside the noise
+(standard deviation 0.17 to 0.23 ms a sample), and medians move in Chromium's 0.1 ms timer steps.
+
+Identical: no data changes (no archive, importer or schema file touched); the unit, city and light
+e2e tiers pass with every pin as on main.
 
 ## Finding (read at `5c90de55`)
 
@@ -221,6 +274,8 @@ lies (render only).
 - **Pier and beach data are not in the extracts**; until phase 4 Boston's piers are under the sea.
 
 ## Owner decisions
+
+The owner approved every recommended default below on 2026-12-03 ("Approve defaults").
 
 | Question | Recommended | Reason |
 | --- | --- | --- |

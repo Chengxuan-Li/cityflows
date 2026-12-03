@@ -8,13 +8,14 @@ import { button } from '../tests/e2e/helpers';
 import { placeCamera } from './geometry-shots';
 
 // TASK-488: fixed-camera pictures of water in 2D and 3D, with the frame time of each 3D view.
-// node --experimental-strip-types --import ./bench/register.ts bench/water-shots.ts <out-dir> <shots.json> [--gpu]
+// node --experimental-strip-types --import ./bench/register.ts bench/water-shots.ts <out-dir> <shots.json> [--gpu [--uncapped]]
 // A shot: { name, city?: bundled id, generated?: GeneratedCityOptions, mode: '2d' | '3d',
-// centre: [x, y], zoom, pitch?, bearing? }. Port 5296.
+// centre: [x, y], zoom, pitch?, bearing?, dark? }. Port 5296.
 interface Shot {
   name: string;
   city?: string;
   generated?: GeneratedCityOptions;
+  dark?: boolean;
   mode: '2d' | '3d';
   centre: [number, number];
   zoom: number;
@@ -38,7 +39,7 @@ async function timing(page: Page) {
     });
     observer.observe({ entryTypes: ['measure'] });
     let last = performance.now();
-    for (let i = 0; i < 90; i++) {
+    for (let i = 0; i < 240; i++) {
       const now = await new Promise<number>((r) => requestAnimationFrame(r));
       times.push(now - last);
       last = now;
@@ -46,7 +47,12 @@ async function timing(page: Page) {
     observer.disconnect();
     window.cityflowsRenderContinuously = false;
     const mean = (values: number[]) => values.reduce((a, b) => a + b, 0) / values.length;
-    return { frameMs: mean(times), renderMs: renders.length ? mean(renders) : NaN };
+    const sorted = [...times].sort((a, b) => a - b);
+    return {
+      frameMs: mean(times),
+      medianFrameMs: sorted[Math.floor(sorted.length / 2)]!,
+      renderMs: renders.length ? mean(renders) : NaN,
+    };
   });
 }
 
@@ -73,7 +79,18 @@ async function main() {
   server.stdout.on('data', (d) => (log += String(d)));
   server.stderr.on('data', (d) => (log += String(d)));
   const browser = await chromium.launch(
-    process.argv.includes('--gpu') ? { args: ['--use-angle=d3d11', '--enable-gpu'] } : {},
+    process.argv.includes('--gpu')
+      ? {
+          args: [
+            '--use-angle=d3d11',
+            '--enable-gpu',
+            // Frame time past the display's 60 Hz cap.
+            ...(process.argv.includes('--uncapped')
+              ? ['--disable-gpu-vsync', '--disable-frame-rate-limit']
+              : []),
+          ],
+        }
+      : {},
   );
   const records: unknown[] = [];
   try {
@@ -90,13 +107,14 @@ async function main() {
     let page: Page | undefined,
       opened = '';
     for (const shot of shots) {
-      const key = shot.city ?? JSON.stringify(shot.generated);
+      const key = (shot.city ?? JSON.stringify(shot.generated)) + (shot.dark ? ' dark' : '');
       if (key !== opened) {
         await page?.close();
         page = await browser.newPage({
           viewport: { width: 1700, height: 1000 },
           deviceScaleFactor: 1,
           reducedMotion: 'reduce',
+          colorScheme: shot.dark ? 'dark' : 'light',
         });
         await page.route('https://**/*', (route) => route.abort());
         await page.goto(`http://localhost:5296/?city=${shot.city ?? 'grid5x5'}`, {

@@ -341,6 +341,9 @@ export const style = {
     // TASK-273: city walls, limestone, and their copings and gate piers.
     wall: 0xc2b498,
     wallEdge: 0x998b70,
+    // TASK-488: a quay wall and a grass bank down to the lowered water (3D).
+    waterWall: 0x8e897f,
+    waterBank: 0xb9d6ad,
   },
   buildings: {
     taggedColourStrength: 0.28,
@@ -529,7 +532,16 @@ export interface MapPalette {
    * tints and the halo. */
   label: Record<'street' | 'place' | 'area' | 'station' | 'halo', number>;
   context: Record<
-    'building' | 'buildingEdge' | 'water' | 'green' | 'parking' | 'landuse' | 'wall' | 'wallEdge',
+    | 'building'
+    | 'buildingEdge'
+    | 'water'
+    | 'green'
+    | 'parking'
+    | 'landuse'
+    | 'wall'
+    | 'wallEdge'
+    | 'waterWall'
+    | 'waterBank',
     number
   > & {
     landuseSub: Record<string, number>;
@@ -580,6 +592,8 @@ export const mapPalettes: Record<'light' | 'dark', MapPalette> = {
       },
       wall: 0x5a554b,
       wallEdge: 0x6d675b,
+      waterWall: 0x4b4842,
+      waterBank: 0x1d2f22,
     },
     buildings: {
       walls: darkMaterial(darkBuilding, style.buildings.walls),

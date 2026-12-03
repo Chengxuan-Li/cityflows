@@ -13,27 +13,32 @@ import {
 } from 'three';
 import { areaD, EndType, FillRule, inflatePathsD, JoinType, unionD } from 'clipper2-ts';
 import Flatbush from 'flatbush';
-import { pointInPolygon, segmentDistance } from '../geo/polyline';
+import { pointInPolygon, segmentDistance, segmentsIntersect } from '../geo/polyline';
 import type { Vec2 } from '../geo/vec2';
 import type { ContextFeature, Road } from '../schema';
 import type { MapPalette } from '../render/style';
 import { triangulate } from './terrain';
 
 /**
- * TASK-488 phase 1 prototype (render only, flat ground): water lies below the land, with a bank
- * inside the water polygon's edge, so roads, buildings and the land around are untouched.
+ * TASK-488: water lies below the land behind a bank inside the water polygon's edge, so roads,
+ * bridges, buildings and the land around are untouched (flat ground only; on terrain the water
+ * keeps its flat drawing).
  *
- * The water areas and the waterway ribbons are united (two touching water areas share no bank).
- * Their footprint marks the stencil before the ground plane draws; the ground and the flat context
- * ground skip marked pixels, so the lowered surface and its banks show through. Each edge, cut into
- * pieces of at most `PIECE_M`, is a quay wall where a road or a building is within `URBAN_M` of
- * it, else a grass slope reaching `slope` metres into the water. The drop scales with the
- * water's mean width (2 x area / perimeter), so a 2 m stream drops 0.3 m and a river of 20 m or more 2 m.
+ * The water areas and the waterway ribbons are united, so touching areas share no bank. Their
+ * footprint marks the stencil before the ground plane draws; the ground, the flat context ground
+ * and the basemap tiles skip marked pixels, so the lowered surface and its banks show through.
+ * Each edge, cut into pieces of at most `PIECE_M`, is a quay wall where a road or a building is
+ * within `URBAN_M` of it or the water is mapped as a canal, harbour, dock, lock or basin, else a
+ * grass slope reaching into the water. By the water's mean width W (2 × area / perimeter): the
+ * surface 0.1 W below the land (0.3 to 2 m), the bank's foot 0.6 m lower, a slope 0.3 W wide
+ * (0.8 to 8 m), shortened where it would cross the far bank.
  */
 const PIECE_M = 8;
 const URBAN_M = 14;
-const WALL = 0x8e897f;
 const STENCIL = 1;
+const GROUND_M = -0.04;
+/** `sub` values of water mapped as built: walled whatever lies beside them. */
+const WALLED = new Set(['canal', 'harbour', 'dock', 'lock', 'basin']);
 
 interface Ring {
   points: Vec2[];
@@ -44,17 +49,20 @@ export interface WaterStats {
   rings: number;
   wallM: number;
   slopeM: number;
+  /** Slope feet moved toward the edge so as not to cross the far bank. */
+  shortened: number;
   triangles: number;
   buildMs: number;
 }
 
+const wound = (ring: Vec2[], outer: boolean) =>
+  areaD(ring) > 0 === outer ? ring : [...ring].reverse();
+
 /** The water's united rings (outer rings counter-clockwise by `areaD`, holes clockwise), each with
- * the mean width of the polygon it bounds. */
+ * the mean width of the polygon it bounds. Outer rings and ribbons wind one way and holes the
+ * other before the union, so a non-zero union keeps holes and fills where one area overlaps
+ * another's hole. */
 function waterRings(features: readonly ContextFeature[]): Ring[] {
-  // Outer rings and ribbons wind positively, holes negatively, so the non-zero union keeps holes
-  // and fills where one area overlaps another's hole.
-  const wound = (ring: Vec2[], outer: boolean) =>
-    areaD(ring) > 0 === outer ? ring : [...ring].reverse();
   const paths: Vec2[][] = [];
   for (const f of features) {
     if (f.kind === 'area' && f.class === 'water')
@@ -71,10 +79,10 @@ function waterRings(features: readonly ContextFeature[]): Ring[] {
   const outers = united.filter((r) => areaD(r) > 0);
   const holes = united.filter((r) => areaD(r) < 0);
   const perimeter = (r: Vec2[]) =>
-    r.reduce(
-      (s, p, i) => s + Math.hypot(r[(i + 1) % r.length]!.x - p.x, r[(i + 1) % r.length]!.y - p.y),
-      0,
-    );
+    r.reduce((s, p, i) => {
+      const q = r[(i + 1) % r.length]!;
+      return s + Math.hypot(q.x - p.x, q.y - p.y);
+    }, 0);
   const rings: Ring[] = [];
   for (const outer of outers) {
     const inside = holes.filter((h) => pointInPolygon(h[0]!, outer));
@@ -86,26 +94,34 @@ function waterRings(features: readonly ContextFeature[]): Ring[] {
   return rings;
 }
 
-/** Road centrelines and building outlines, for the wall-or-slope choice. */
-function urbanIndex(roads: Record<string, Road>, features: readonly ContextFeature[]) {
-  const segments: [Vec2, Vec2][] = [];
-  for (const road of Object.values(roads))
-    for (let i = 1; i < road.centerline.length; i++)
-      segments.push([road.centerline[i - 1]!, road.centerline[i]!]);
-  for (const f of features)
-    if (f.kind === 'area' && f.class === 'building')
-      for (let i = 1; i < f.rings[0]!.length; i++)
-        segments.push([f.rings[0]![i - 1]!, f.rings[0]![i]!]);
+/** A spatial index of segments: whether one lies within `reach` of a point. */
+function segmentIndex(segments: [Vec2, Vec2][]) {
   const index = new Flatbush(Math.max(1, segments.length));
   for (const [a, b] of segments)
     index.add(Math.min(a.x, b.x), Math.min(a.y, b.y), Math.max(a.x, b.x), Math.max(a.y, b.y));
   if (!segments.length) index.add(0, 0, 0, 0);
   index.finish();
-  return (p: Vec2) =>
-    index
-      .search(p.x - URBAN_M, p.y - URBAN_M, p.x + URBAN_M, p.y + URBAN_M)
-      .some((i) => segments[i] && segmentDistance(p, segments[i]![0], segments[i]![1]) < URBAN_M);
+  return {
+    near: (p: Vec2, reach: number) =>
+      index
+        .search(p.x - reach, p.y - reach, p.x + reach, p.y + reach)
+        .some((i) => segments[i] && segmentDistance(p, segments[i]![0], segments[i]![1]) < reach),
+    /** Whether `a`-`b` crosses a segment that does not touch `a`. */
+    crosses: (a: Vec2, b: Vec2) =>
+      index
+        .search(Math.min(a.x, b.x), Math.min(a.y, b.y), Math.max(a.x, b.x), Math.max(a.y, b.y))
+        .some((i) => {
+          const s = segments[i];
+          return (
+            !!s && segmentDistance(a, s[0], s[1]) > 1e-6 && segmentsIntersect(a, b, s[0], s[1])
+          );
+        }),
+  };
 }
+const ringSegments = (ring: Vec2[], closed: boolean) =>
+  ring
+    .slice(0, closed ? ring.length : -1)
+    .map((p, i): [Vec2, Vec2] => [p, ring[(i + 1) % ring.length]!]);
 
 export function buildWater(
   roads: Record<string, Road>,
@@ -114,21 +130,40 @@ export function buildWater(
 ) {
   const start = performance.now();
   const rings = waterRings(features);
-  const urban = urbanIndex(roads, features);
+  const urban = segmentIndex([
+    ...Object.values(roads).flatMap((road) => ringSegments(road.centerline, false)),
+    ...features.flatMap((f) =>
+      f.kind === 'area' && f.class === 'building' ? ringSegments(f.rings[0]!, false) : [],
+    ),
+  ]);
+  const built = segmentIndex(
+    features.flatMap((f) =>
+      f.kind === 'area' && f.class === 'water' && WALLED.has(f.sub ?? '')
+        ? f.rings.flatMap((ring) => ringSegments(ring, false))
+        : [],
+    ),
+  );
+  const shore = segmentIndex(rings.flatMap((ring) => ringSegments(ring.points, true)));
   const positions: number[] = [],
     colours: number[] = [];
-  const wall = new Color(WALL),
-    grass = new Color(palette.context.green);
-  const stats: WaterStats = { rings: rings.length, wallM: 0, slopeM: 0, triangles: 0, buildMs: 0 };
+  const wall = new Color(palette.context.waterWall),
+    bank = new Color(palette.context.waterBank);
+  const stats: WaterStats = {
+    rings: rings.length,
+    wallM: 0,
+    slopeM: 0,
+    shortened: 0,
+    triangles: 0,
+    buildMs: 0,
+  };
   const level = new Map<Ring, number>();
   for (const ring of rings) {
-    // The water's surface and the bank's foot, below the ground plane (-0.04 m).
     const waterM = -Math.min(2, Math.max(0.3, 0.1 * ring.widthM));
     const footM = waterM - 0.6;
     const slopeM = Math.min(8, Math.max(0.8, 0.3 * ring.widthM));
     level.set(ring, waterM);
-    // Cut each edge into pieces; water lies left of travel (outer rings counter-clockwise by
-    // `areaD`, holes clockwise), so the inward normal is (-dy, dx).
+    // Water lies left of travel (outer rings counter-clockwise by `areaD`, holes clockwise), so
+    // the inward normal is (-dy, dx).
     const pieces: { a: Vec2; b: Vec2; n: Vec2; walled: boolean }[] = [];
     const pts = ring.points;
     for (let i = 0; i < pts.length; i++) {
@@ -145,11 +180,16 @@ export function buildWater(
           y: a.y + ((b.y - a.y) * (k + 1)) / count,
         };
         const middle = { x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 };
-        pieces.push({ a: p, b: q, n, walled: urban(middle) });
+        pieces.push({
+          a: p,
+          b: q,
+          n,
+          walled: urban.near(middle, URBAN_M) || built.near(middle, 1),
+        });
       }
     }
-    // A slope's foot at each piece start: the mean of the two pieces' normals, mitred (at most
-    // twice the slope), or the edge itself where a wall meets it.
+    // A slope's foot at each piece start: along the mean of the two pieces' normals, mitred (at
+    // most twice the slope), halved until it crosses no shore; the edge itself where a wall meets.
     const foot = pieces.map((piece, i) => {
       const before = pieces[(i - 1 + pieces.length) % pieces.length]!;
       if (piece.walled || before.walled) return piece.a;
@@ -157,23 +197,29 @@ export function buildWater(
         ny = piece.n.y + before.n.y;
       const length = Math.hypot(nx, ny);
       if (length < 1e-6) return piece.a;
-      const cos = length / 2;
-      const d = slopeM / Math.max(0.5, cos);
-      return { x: piece.a.x + (nx / length) * d, y: piece.a.y + (ny / length) * d };
+      let d = slopeM / Math.max(0.5, length / 2);
+      for (let tries = 0; tries < 4; tries++, d /= 2) {
+        const p = { x: piece.a.x + (nx / length) * d, y: piece.a.y + (ny / length) * d };
+        if (!shore.crosses(piece.a, p)) {
+          if (tries) stats.shortened++;
+          return p;
+        }
+      }
+      stats.shortened++;
+      return piece.a;
     });
     pieces.forEach((piece, i) => {
       const fa = foot[i]!,
         fb = foot[(i + 1) % pieces.length]!;
-      const top = -0.04;
       const quad = [
-        [piece.a, top],
-        [piece.b, top],
+        [piece.a, GROUND_M],
+        [piece.b, GROUND_M],
         [fb, footM],
-        [piece.a, top],
+        [piece.a, GROUND_M],
         [fb, footM],
         [fa, footM],
       ] as const;
-      const colour = piece.walled ? wall : grass;
+      const colour = piece.walled ? wall : bank;
       for (const [p, y] of quad) {
         positions.push(p.x, y, p.y);
         colours.push(colour.r, colour.g, colour.b);
@@ -186,8 +232,7 @@ export function buildWater(
   // The surface and the footprint: one triangulation, at the water's level and at ground level.
   const surface: number[] = [],
     mask: number[] = [];
-  const outers = rings.filter((r) => areaD(r.points) > 0);
-  for (const outer of outers) {
+  for (const outer of rings.filter((r) => areaD(r.points) > 0)) {
     const holes = rings.filter(
       (r) => areaD(r.points) < 0 && pointInPolygon(r.points[0]!, outer.points),
     );
@@ -236,10 +281,13 @@ export function buildWater(
   return { body, footprint, stats, empty: !rings.length };
 }
 
-/** The ground plane and the flat context ground skip the water's footprint. */
-export function skipWater(material: Material) {
-  material.stencilWrite = true;
+/** Whether a ground material skips the water's footprint (the ground plane, the flat context
+ * ground, basemap tiles). */
+export function skipWater(material: Material, skip = true) {
+  if (material.stencilWrite === skip) return;
+  material.stencilWrite = skip;
   material.stencilWriteMask = 0;
   material.stencilRef = STENCIL;
   material.stencilFunc = NotEqualStencilFunc;
+  material.needsUpdate = true;
 }
