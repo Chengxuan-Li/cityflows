@@ -52,7 +52,8 @@ function watched(
 ) {
   const { city } = railTown(disruptions);
   let tick = 0;
-  let edited: { given: CompiledCity; next: CompiledCity } | null = null;
+  type Edited = { given: CompiledCity; next: CompiledCity };
+  let edited = null as Edited | null;
   let longestStopS = 0;
   let closedS = 0;
   const run = runDay(city, { ...options, ...changes }, Infinity, (engine: Engine, compiled) => {
@@ -73,7 +74,7 @@ function watched(
     }
   });
   if (!run.finished) throw new Error('cut');
-  return { run, longestStopS, closedS, edited: edited as typeof edited };
+  return { run, longestStopS, closedS, edited: edited as Edited | null };
 }
 
 const { tram, east, middle } = railTown();

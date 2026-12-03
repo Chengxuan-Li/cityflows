@@ -692,8 +692,15 @@ interface VehicleType { id; mode; lengthM; widthM; maxSpeedMps; accelMps2; brake
   places; boardSPerPerson; alightSPerPerson; provenance? }
 interface Depot { id; at: { placeId } | { roadId; lane; positionM }; capacity: number | null; provenance? }
 type Disruption = { kind: 'cancelTrips'; line; fromS; toS } | { kind: 'closeStop'; stop; fromS; toS }
-  | { kind: 'blockTrack'; track; fromS; toS } | { kind: 'speedLimit'; line; factor; fromS; toS };
+  | { kind: 'blockTrack'; track; fromS; toS } | { kind: 'speedLimit'; line; factor; fromS; toS }
+  | { kind: 'dwell'; line; stop; extraS; fromS; toS };   // TASK-489, additive
 ```
+
+- TASK-489: `blockTrack` and `dwell` act on stateful trains only (`trains: 'stateful'`, section 8);
+  the timetable keeps its times. A closed track is its block closed: no train claims it in the
+  window, a train that holds it runs on. `dwell`: every train of the line's rail patterns that the
+  timetable has due at the stop (its platform or tram stop) within the window stands `extraS`
+  (positive) longer there. Both are added without a schema-version bump; old files open as before.
 
 - `sp:` because `ts:` is a tram stop and transit routing reads it as one; the type is
   `OperationsPlan` because `TransitPlan` is a rider's itinerary (section 7).
@@ -1799,8 +1806,8 @@ ids ascending. The editor checks the edited plan with `operationsPlanSchema` (`t
 - `setTransit` applies what a generator made of the city (`transit/generate.ts`, section 8) and
   touches generated elements only: a set or removed element of another source throws, and so does
   an added id that is not a next one (the city has gone on since).
-- `deleteStop` takes the stop out of the patterns that call there and its closures out of the
-  disruptions; `deleteLine` its disruptions; `deleteDepot` leaves its lines without one. After
+- `deleteStop` takes the stop out of the patterns that call there and its closures and dwells out
+  of the disruptions; `deleteLine` its disruptions; `deleteDepot` leaves its lines without one. After
   `deleteStop` and `moveStop` a binding path that no longer leads along its stops is repaired as
   below.
 - Road edits carry the plan. A stop or a depot on a road stays where it stood, on the road that is
@@ -2623,6 +2630,9 @@ view of the timetable. `SimParams.trains: 'stateful'` runs TASK-423's trains ins
 (`sim/trains/engine.ts`: blocks, fouling zones, braking, dwell, delay; 0.1 s steps), warm-started
 from the longest route's duration before `startS`. Their state joins the state hash, and a live edit
 of the roads keeps it and links the crossings again (other tracks or another timetable start anew).
+TASK-489: they take the plan's `blockTrack` and `dwell` disruptions (`trainDisruptions`,
+`sim/trains/stateful.ts`) at load and after every live edit, kept trains included; a train already
+dwelling keeps its departure.
 
 A crossing is a block to such a train. It claims it before it would have to brake for it, and only
 once the road is closed, empty of committed and standing vehicles, and warned in full before its
@@ -3417,6 +3427,14 @@ road id, connectors by connector id, signals by node id. Order of the patch:
    before, so a place that lost its connectors fails its trips at release with the existing
    reasons.
 
+TASK-489: an edit of the plan's disruptions alone is patched without the steps above. The editor
+recompiles only `CTransit.disruptions` for it and keeps every other part of the compiled city, and
+the engine, finding every part but `version` and `transit.disruptions` the same object as the city
+it was given (`disruptionsOnly`, `sim/patch.ts`), leaves the roads, signals, routes and vehicles as
+they are: the buses replan and take the disruptions (`replan`, `disrupt`), the stateful trains take
+theirs, and nothing else changes. An edit that acts on nothing in the run leaves every state hash as
+it was. The host sends such an edit as `disrupt` (section 10).
+
 TASK-174 transit (`sim/transit.ts`). Where `transitNetwork` has stops and walkers exist, the
 engine follows the runs the simulation runs: the crossing controller's service ages
 (`createRailCrossings().services()`), or the timetable's where it serves no crossing. Capacity per
@@ -3532,7 +3550,7 @@ differs in any hash, snapshot or metric. The switch is not saved.
   (`before_start`).
 - **Disruptions.** `cancelTrips` takes the departures in its window (a block's bus goes home and comes
   back, unless the turn leads to its next run anyway), `closeStop` is driven past, `speedLimit`
-  scales a line's speed. `blockTrack` is not for buses.
+  scales a line's speed. `blockTrack` and `dwell` are not for buses.
 - **Gridlock.** No bus is respawned or fades. Where the rule would take one it is listed
   (`Metrics.buses.blocked`); one standing 900 s on its way gives the rest of its block up
   (`blocked`), stays, and goes off the road when it can. One that waits 900 s for a gap out of its bay
@@ -3947,6 +3965,7 @@ type HostRequest =
   | { id: number; type: 'step'; steps: number }
   | { id: number; type: 'restart' }                              // same inputs, same seed
   | { id: number; type: 'patch'; compiled: CompiledCity }        // TASK-051: live edit, replies PatchResult
+  | { id: number; type: 'disrupt'; from: number; version: number; disruptions: Disruption[] } // TASK-489
   | { id: number; type: 'generateLines'; city: City; compiled: CompiledCity; seed: number; demand: Scenario['demand'] } // TASK-453
   | { id: number; type: 'snapshot' } | { id: number; type: 'metrics' }
   | { id: number; type: 'metricsSeries' }
@@ -3971,6 +3990,9 @@ type HostEvent =
   UI shows the achieved speed, so throttling is visible rather than silent.
 - Snapshots are pulled: the main thread requests one per animation frame with at most one in
   flight; the worker replies with transferable buffers. `tick` events are pushed at 10 Hz.
+- TASK-489: the client sends a patch whose city differs from the last one sent only in the plan's
+  disruptions as `disrupt`; the worker applies them to its copy of version `from` (else it refuses),
+  so the engine takes its plan-only patch. Replies `PatchResult` as `patch` does.
 - TASK-453: `generateLines` replies with the `GeneratedLines` of `transit/generate.ts`. It needs no run
   and touches none; the interface asks a worker of its own, so a running simulation goes on
   meanwhile. Applying them (`setTransit`), its undo and its redo mark the run stale instead of
