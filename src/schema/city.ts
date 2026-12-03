@@ -321,6 +321,8 @@ export type ContextFeature =
       kind: 'line';
       class: ContextLine;
       line: Vec2[];
+      /** TASK-488, waterways: the `waterway` value (river, stream, canal). */
+      sub?: string;
       widthM?: number;
       layer?: number;
       spacingM?: number;

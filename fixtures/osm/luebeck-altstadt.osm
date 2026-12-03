@@ -224872,4 +224872,750 @@
     <tag k="type" v="restriction"/>
   </relation>
 
+  <!-- TASK-488: pier and beach, sand and shingle ways and relations this extract lacked, with their nodes and members, from Overpass (osm_base 2026-12-03T06:34:04Z), appended unchanged. -->
+  <node id="304625095" lat="53.8563183" lon="10.6781927"/>
+  <node id="304625096" lat="53.8560943" lon="10.6780610"/>
+  <node id="304625097" lat="53.8559786" lon="10.6779130"/>
+  <node id="304625098" lat="53.8557419" lon="10.6775729"/>
+  <node id="304625099" lat="53.8546986" lon="10.6759131"/>
+  <node id="355880419" lat="53.8580675" lon="10.6787989"/>
+  <node id="355880420" lat="53.8574918" lon="10.6788823"/>
+  <node id="415283664" lat="53.8558900" lon="10.6746111"/>
+  <node id="415283665" lat="53.8564619" lon="10.6768399"/>
+  <node id="1019233496" lat="53.8561935" lon="10.6757347"/>
+  <node id="1019233500" lat="53.8558704" lon="10.6746846"/>
+  <node id="1019233504" lat="53.8560448" lon="10.6753468"/>
+  <node id="1122514708" lat="53.8617057" lon="10.6901193"/>
+  <node id="1122514715" lat="53.8620179" lon="10.6907189"/>
+  <node id="1122514719" lat="53.8618894" lon="10.6909118"/>
+  <node id="1122514724" lat="53.8618596" lon="10.6904090"/>
+  <node id="1443454058" lat="53.8557434" lon="10.6740398"/>
+  <node id="1443454066" lat="53.8558228" lon="10.6743675"/>
+  <node id="1461943788" lat="53.8711334" lon="10.6956170"/>
+  <node id="1461943790" lat="53.8711744" lon="10.6957951"/>
+  <node id="1462399141" lat="53.8682791" lon="10.6791764"/>
+  <node id="1462399160" lat="53.8683892" lon="10.6791455"/>
+  <node id="1462399202" lat="53.8688296" lon="10.6790360"/>
+  <node id="1462399283" lat="53.8698795" lon="10.6789532"/>
+  <node id="1462399306" lat="53.8699624" lon="10.6789735"/>
+  <node id="1462399318" lat="53.8700852" lon="10.6789989"/>
+  <node id="1462399342" lat="53.8703925" lon="10.6791598"/>
+  <node id="1462399354" lat="53.8704501" lon="10.6791899"/>
+  <node id="1462399696" lat="53.8755785" lon="10.6884818"/>
+  <node id="1462399698" lat="53.8757023" lon="10.6886281"/>
+  <node id="1462399700" lat="53.8757408" lon="10.6886622"/>
+  <node id="1462399701" lat="53.8757675" lon="10.6882267"/>
+  <node id="1462399702" lat="53.8757810" lon="10.6886876"/>
+  <node id="1462399710" lat="53.8758211" lon="10.6887038"/>
+  <node id="1462399713" lat="53.8758377" lon="10.6883991"/>
+  <node id="1462399714" lat="53.8759011" lon="10.6883249"/>
+  <node id="1462399725" lat="53.8758693" lon="10.6887076"/>
+  <node id="1462399727" lat="53.8759344" lon="10.6883060"/>
+  <node id="1462399732" lat="53.8759274" lon="10.6887414"/>
+  <node id="1462399741" lat="53.8759464" lon="10.6886561"/>
+  <node id="1462399743" lat="53.8759994" lon="10.6888646"/>
+  <node id="1462399746" lat="53.8759969" lon="10.6887924"/>
+  <node id="1462399747" lat="53.8760117" lon="10.6888269"/>
+  <node id="1462399754" lat="53.8761120" lon="10.6881342"/>
+  <node id="1462399761" lat="53.8760148" lon="10.6887044"/>
+  <node id="1462399773" lat="53.8760384" lon="10.6889214"/>
+  <node id="1462399778" lat="53.8760627" lon="10.6889366"/>
+  <node id="1462399784" lat="53.8760917" lon="10.6889262"/>
+  <node id="1462399789" lat="53.8761464" lon="10.6888644"/>
+  <node id="1462399791" lat="53.8761681" lon="10.6886394"/>
+  <node id="1462399803" lat="53.8762207" lon="10.6887514"/>
+  <node id="1462399805" lat="53.8762410" lon="10.6885396"/>
+  <node id="1475562724" lat="53.8601645" lon="10.6869772"/>
+  <node id="1475562856" lat="53.8619042" lon="10.6909375"/>
+  <node id="1604648097" lat="53.8577605" lon="10.6788645"/>
+  <node id="1604722251" lat="53.8572175" lon="10.6788659"/>
+  <node id="1852680373" lat="53.8562898" lon="10.6761836"/>
+  <node id="1852680375" lat="53.8563047" lon="10.6762738"/>
+  <node id="1852680376" lat="53.8563452" lon="10.6765049"/>
+  <node id="1852680387" lat="53.8565857" lon="10.6774137"/>
+  <node id="1852680388" lat="53.8566111" lon="10.6775880"/>
+  <node id="1852680389" lat="53.8566183" lon="10.6776808"/>
+  <node id="1852680402" lat="53.8568210" lon="10.6787564">
+    <tag k="boat" v="yes"/>
+    <tag k="caravan" v="no"/>
+    <tag k="motorhome" v="no"/>
+    <tag k="seamark:small_craft_facility:category" v="pump-out"/>
+    <tag k="seamark:type" v="small_craft_facility"/>
+    <tag k="ship" v="yes"/>
+    <tag k="waterway" v="sanitary_dump_station"/>
+  </node>
+  <node id="1852680404" lat="53.8568459" lon="10.6786502"/>
+  <node id="1852680409" lat="53.8568609" lon="10.6785859"/>
+  <node id="1852723199" lat="53.8557210" lon="10.6739780"/>
+  <node id="1852723212" lat="53.8559330" lon="10.6750031"/>
+  <node id="1852723221" lat="53.8562414" lon="10.6781849"/>
+  <node id="1852723224" lat="53.8565180" lon="10.6777238"/>
+  <node id="1852723235" lat="53.8565666" lon="10.6780770"/>
+  <node id="1852723241" lat="53.8565954" lon="10.6776932"/>
+  <node id="1852723245" lat="53.8566167" lon="10.6778484"/>
+  <node id="1852723247" lat="53.8566440" lon="10.6780463"/>
+  <node id="2462693535" lat="53.8667836" lon="10.6962096"/>
+  <node id="2653703977" lat="53.8564976" lon="10.6770055"/>
+  <node id="2653703979" lat="53.8565112" lon="10.6770685"/>
+  <node id="2655685149" lat="53.8540655" lon="10.6748659"/>
+  <node id="2655685151" lat="53.8544369" lon="10.6754801"/>
+  <node id="2655685155" lat="53.8550796" lon="10.6765192"/>
+  <node id="3101368483" lat="53.8564217" lon="10.6832791"/>
+  <node id="3101368484" lat="53.8564489" lon="10.6833946">
+    <tag k="access" v="private"/>
+    <tag k="canoe" v="put_in;egress"/>
+    <tag k="floating" v="yes"/>
+    <tag k="name" v="Kanu Club Lübeck"/>
+    <tag k="waterway" v="access_point"/>
+  </node>
+  <node id="3101368485" lat="53.8564766" lon="10.6835135"/>
+  <node id="5744363509" lat="53.8588610" lon="10.6848344"/>
+  <node id="5744363510" lat="53.8589097" lon="10.6847928"/>
+  <node id="5744363512" lat="53.8589888" lon="10.6847781"/>
+  <node id="5744363513" lat="53.8590350" lon="10.6847265"/>
+  <node id="5744363515" lat="53.8590746" lon="10.6846829"/>
+  <node id="5744363517" lat="53.8591197" lon="10.6846447"/>
+  <node id="5744363518" lat="53.8591616" lon="10.6846098"/>
+  <node id="5744363520" lat="53.8592241" lon="10.6845313"/>
+  <node id="5744363722" lat="53.8592664" lon="10.6844770"/>
+  <node id="5989457111" lat="53.8676174" lon="10.6965754"/>
+  <node id="8397640300" lat="53.8740702" lon="10.6856265"/>
+  <node id="8397640301" lat="53.8739027" lon="10.6851362"/>
+  <node id="8397640302" lat="53.8741777" lon="10.6853632"/>
+  <node id="8397640303" lat="53.8740523" lon="10.6849979"/>
+  <node id="8397640304" lat="53.8738360" lon="10.6843532"/>
+  <node id="8397640305" lat="53.8736473" lon="10.6838704"/>
+  <node id="8397640306" lat="53.8734363" lon="10.6833676"/>
+  <node id="8397640307" lat="53.8733360" lon="10.6831492"/>
+  <node id="8397640308" lat="53.8731837" lon="10.6828368"/>
+  <node id="8397640309" lat="53.8729695" lon="10.6824343"/>
+  <node id="10836935759" lat="53.8637764" lon="10.6804958"/>
+  <node id="10836935760" lat="53.8632718" lon="10.6802368"/>
+  <node id="10836935761" lat="53.8637412" lon="10.6804777"/>
+  <node id="10968963757" lat="53.8697561" lon="10.6965263"/>
+  <node id="10968963759" lat="53.8704713" lon="10.6962534"/>
+  <node id="11051754188" lat="53.8742198" lon="10.6977539"/>
+  <node id="11051754193" lat="53.8742153" lon="10.6982791"/>
+  <node id="11051766906" lat="53.8742566" lon="10.6981714"/>
+  <node id="11586351722" lat="53.8644326" lon="10.6807809"/>
+  <node id="11586351723" lat="53.8642770" lon="10.6807296"/>
+  <node id="11586447774" lat="53.8643849" lon="10.6807652"/>
+  <node id="12050587816" lat="53.8734921" lon="10.6834996"/>
+  <node id="12050587817" lat="53.8734788" lon="10.6835156"/>
+  <node id="12050587818" lat="53.8735440" lon="10.6836228"/>
+  <node id="12050587819" lat="53.8735300" lon="10.6836397"/>
+  <node id="12050587820" lat="53.8735172" lon="10.6835592"/>
+  <node id="12050596327" lat="53.8739942" lon="10.6848188"/>
+  <node id="12050596328" lat="53.8738936" lon="10.6849143"/>
+  <node id="12050596329" lat="53.8739391" lon="10.6846544"/>
+  <node id="12050596330" lat="53.8738405" lon="10.6847517"/>
+  <node id="12050596331" lat="53.8738866" lon="10.6845059"/>
+  <node id="12050596332" lat="53.8737905" lon="10.6846028"/>
+  <node id="12050596333" lat="53.8737395" lon="10.6844488"/>
+  <node id="12050596334" lat="53.8737776" lon="10.6842029"/>
+  <node id="12050596335" lat="53.8736844" lon="10.6843086"/>
+  <node id="12050596338" lat="53.8737095" lon="10.6840279"/>
+  <node id="12050596339" lat="53.8736119" lon="10.6841372"/>
+  <node id="12050596340" lat="53.8735507" lon="10.6839797"/>
+  <node id="12050596341" lat="53.8735874" lon="10.6837257"/>
+  <node id="12050596342" lat="53.8734936" lon="10.6838343"/>
+  <node id="12050596343" lat="53.8733650" lon="10.6834605"/>
+  <node id="12050596344" lat="53.8733875" lon="10.6832590"/>
+  <node id="12050596345" lat="53.8733150" lon="10.6833549"/>
+  <node id="12050596346" lat="53.8732691" lon="10.6832476"/>
+  <node id="12050596347" lat="53.8732867" lon="10.6830449"/>
+  <node id="12050596348" lat="53.8732181" lon="10.6831438"/>
+  <node id="12050596349" lat="53.8732338" lon="10.6829369"/>
+  <node id="12050596350" lat="53.8731681" lon="10.6830313"/>
+  <node id="12050596351" lat="53.8731181" lon="10.6829361"/>
+  <node id="12050596352" lat="53.8731324" lon="10.6827348"/>
+  <node id="12050596353" lat="53.8730650" lon="10.6828357"/>
+  <node id="12050596354" lat="53.8730782" lon="10.6826348"/>
+  <node id="12050596355" lat="53.8730130" lon="10.6827353"/>
+  <node id="12050596356" lat="53.8730240" lon="10.6825348"/>
+  <node id="12050596357" lat="53.8729589" lon="10.6826349"/>
+  <node id="12050596358" lat="53.8729058" lon="10.6825328"/>
+  <node id="12050596359" lat="53.8734181" lon="10.6837891"/>
+  <node id="12050596360" lat="53.8735346" lon="10.6836509"/>
+  <node id="12050596361" lat="53.8734737" lon="10.6835033"/>
+  <node id="12050596362" lat="53.8733572" lon="10.6836414"/>
+  <node id="12087694962" lat="53.8741576" lon="10.6853820"/>
+  <node id="12087694963" lat="53.8748299" lon="10.6874300"/>
+  <node id="12087694964" lat="53.8747290" lon="10.6875242"/>
+  <node id="12087694965" lat="53.8743285" lon="10.6859027"/>
+  <node id="12087694966" lat="53.8742276" lon="10.6859976"/>
+  <node id="12087694967" lat="53.8746441" lon="10.6868640"/>
+  <node id="12087694968" lat="53.8745438" lon="10.6869593"/>
+  <node id="12087748769" lat="53.8747364" lon="10.6871450"/>
+  <node id="12087748770" lat="53.8746342" lon="10.6872433"/>
+  <node id="12087748771" lat="53.8744618" lon="10.6863087"/>
+  <node id="12087748772" lat="53.8743604" lon="10.6864048"/>
+  <node id="12087748773" lat="53.8745514" lon="10.6865815"/>
+  <node id="12087748774" lat="53.8744508" lon="10.6866768"/>
+  <node id="12087748775" lat="53.8743724" lon="10.6860364"/>
+  <node id="12087748776" lat="53.8742719" lon="10.6861314"/>
+  <node id="12087748777" lat="53.8746893" lon="10.6870016"/>
+  <node id="12087748778" lat="53.8745881" lon="10.6870975"/>
+  <node id="12087748779" lat="53.8747828" lon="10.6872865"/>
+  <node id="12087748780" lat="53.8746811" lon="10.6873845"/>
+  <node id="12087748781" lat="53.8745064" lon="10.6864443"/>
+  <node id="12087748782" lat="53.8744056" lon="10.6865401"/>
+  <node id="12087748783" lat="53.8745980" lon="10.6867235"/>
+  <node id="12087748784" lat="53.8744977" lon="10.6868195"/>
+  <node id="12087748785" lat="53.8744177" lon="10.6861742"/>
+  <node id="12087748786" lat="53.8743162" lon="10.6862711"/>
+  <way id="30157696">
+    <nd ref="5989457111"/>
+    <nd ref="12154106045"/>
+    <tag k="lit" v="no"/>
+    <tag k="man_made" v="pier"/>
+    <tag k="surface" v="wood"/>
+  </way>
+  <way id="96875939">
+    <nd ref="25348233"/>
+    <nd ref="1122514715"/>
+    <nd ref="1122514719"/>
+    <nd ref="1475562856"/>
+    <tag k="man_made" v="pier"/>
+  </way>
+  <way id="96875941">
+    <nd ref="1122514715"/>
+    <nd ref="1122514724"/>
+    <nd ref="1122514721"/>
+    <tag k="man_made" v="pier"/>
+  </way>
+  <way id="96875944">
+    <nd ref="25348236"/>
+    <nd ref="1122514708"/>
+    <nd ref="1122514724"/>
+    <tag k="man_made" v="pier"/>
+  </way>
+  <way id="132885413">
+    <nd ref="294162578"/>
+    <nd ref="1461943788"/>
+    <nd ref="1461943789"/>
+    <nd ref="1461943790"/>
+    <tag k="man_made" v="pier"/>
+  </way>
+  <way id="132924204">
+    <nd ref="1462399696"/>
+    <nd ref="1462399701"/>
+    <nd ref="1462399713"/>
+    <nd ref="1462399714"/>
+    <nd ref="1462399727"/>
+    <nd ref="1462399754"/>
+    <nd ref="1462399805"/>
+    <nd ref="1462399791"/>
+    <nd ref="1462399803"/>
+    <nd ref="1462399789"/>
+    <nd ref="1462399784"/>
+    <nd ref="1462399778"/>
+    <nd ref="1462399773"/>
+    <nd ref="1462399743"/>
+    <nd ref="1462399747"/>
+    <nd ref="1462399746"/>
+    <nd ref="1462399761"/>
+    <nd ref="1462399741"/>
+    <nd ref="1462399732"/>
+    <nd ref="1462399725"/>
+    <nd ref="1462399710"/>
+    <nd ref="1462399702"/>
+    <nd ref="1462399700"/>
+    <nd ref="1462399698"/>
+    <nd ref="1462399696"/>
+    <tag k="leisure" v="outdoor_seating"/>
+    <tag k="natural" v="sand"/>
+  </way>
+  <way id="132924216">
+    <nd ref="1462399316"/>
+    <nd ref="1462399306"/>
+    <tag k="man_made" v="pier"/>
+  </way>
+  <way id="132924217">
+    <nd ref="1462399153"/>
+    <nd ref="1462399158"/>
+    <nd ref="1462399160"/>
+    <tag k="man_made" v="pier"/>
+  </way>
+  <way id="132924218">
+    <nd ref="1462399141"/>
+    <nd ref="1462399160"/>
+    <nd ref="1462399202"/>
+    <tag k="man_made" v="pier"/>
+  </way>
+  <way id="132924219">
+    <nd ref="277743014"/>
+    <nd ref="53377806"/>
+    <nd ref="1462399342"/>
+    <tag k="man_made" v="pier"/>
+  </way>
+  <way id="132924235">
+    <nd ref="1462399283"/>
+    <nd ref="1462399306"/>
+    <nd ref="1462399318"/>
+    <nd ref="1462399342"/>
+    <nd ref="1462399354"/>
+    <tag k="man_made" v="pier"/>
+  </way>
+  <way id="134178914">
+    <nd ref="1475562726"/>
+    <nd ref="1475562724"/>
+    <tag k="man_made" v="pier"/>
+  </way>
+  <way id="147246690">
+    <nd ref="355880419"/>
+    <nd ref="1604648097"/>
+    <nd ref="355880420"/>
+    <nd ref="1604722251"/>
+    <tag k="man_made" v="pier"/>
+  </way>
+  <way id="156699129">
+    <nd ref="1122514721"/>
+    <nd ref="1122514713"/>
+    <nd ref="1122514717"/>
+    <nd ref="25348233"/>
+    <nd ref="1122514721"/>
+    <tag k="natural" v="beach"/>
+    <tag k="surface" v="sand"/>
+  </way>
+  <way id="174605438">
+    <nd ref="1852680409"/>
+    <nd ref="1852680404"/>
+    <nd ref="1852680402"/>
+    <tag k="man_made" v="pier"/>
+  </way>
+  <way id="174611674">
+    <nd ref="1852723247"/>
+    <nd ref="1852723235"/>
+    <nd ref="1852723224"/>
+    <nd ref="1852723241"/>
+    <nd ref="1852723245"/>
+    <nd ref="1852723247"/>
+    <tag k="area" v="yes"/>
+    <tag k="man_made" v="pier"/>
+  </way>
+  <way id="177087691">
+    <nd ref="1296133884"/>
+    <nd ref="1067973047"/>
+    <nd ref="53379800"/>
+    <nd ref="366273013"/>
+    <nd ref="1462399416"/>
+    <nd ref="53379780"/>
+    <nd ref="1462399352"/>
+    <nd ref="366273019"/>
+    <nd ref="1462399320"/>
+    <nd ref="1462399311"/>
+    <nd ref="53379762"/>
+    <tag k="man_made" v="pier"/>
+  </way>
+  <way id="177087706">
+    <nd ref="1875620775"/>
+    <nd ref="53379749"/>
+    <nd ref="53379737"/>
+    <nd ref="53379727"/>
+    <nd ref="53379723"/>
+    <nd ref="3686072623"/>
+    <nd ref="1475563085"/>
+    <tag k="man_made" v="pier"/>
+  </way>
+  <way id="238428242">
+    <nd ref="2462693535"/>
+    <nd ref="2462693536"/>
+    <tag k="lit" v="no"/>
+    <tag k="man_made" v="pier"/>
+    <tag k="surface" v="wood"/>
+  </way>
+  <way id="259909761">
+    <nd ref="2653703977"/>
+    <nd ref="415283665"/>
+    <nd ref="1852680376"/>
+    <nd ref="1852680375"/>
+    <tag k="man_made" v="pier"/>
+  </way>
+  <way id="259909762">
+    <nd ref="2653703979"/>
+    <nd ref="1852680387"/>
+    <nd ref="1852680388"/>
+    <nd ref="1852680389"/>
+    <tag k="man_made" v="pier"/>
+  </way>
+  <way id="259909767">
+    <nd ref="1852680373"/>
+    <nd ref="1019233496"/>
+    <nd ref="1019233504"/>
+    <nd ref="1852723212"/>
+    <nd ref="1019233500"/>
+    <nd ref="415283664"/>
+    <nd ref="1443454066"/>
+    <nd ref="1443454058"/>
+    <nd ref="1852723199"/>
+    <tag k="man_made" v="pier"/>
+  </way>
+  <way id="260078205">
+    <nd ref="304625095"/>
+    <nd ref="1852723221"/>
+    <nd ref="304625096"/>
+    <nd ref="304625097"/>
+    <nd ref="304625098"/>
+    <nd ref="2655685155"/>
+    <nd ref="304625099"/>
+    <nd ref="2655685151"/>
+    <nd ref="2655685149"/>
+    <tag k="man_made" v="pier"/>
+  </way>
+  <way id="305501151">
+    <nd ref="1783112912"/>
+    <nd ref="3101368486"/>
+    <nd ref="3101368484"/>
+    <tag k="lit" v="no"/>
+    <tag k="man_made" v="pier"/>
+    <tag k="source" v="local knowledge"/>
+    <tag k="surface" v="wood"/>
+  </way>
+  <way id="305501152">
+    <nd ref="3101368483"/>
+    <nd ref="3101368484"/>
+    <nd ref="3101368485"/>
+    <tag k="floating" v="yes"/>
+    <tag k="lit" v="no"/>
+    <tag k="man_made" v="pier"/>
+    <tag k="source" v="local knowledge"/>
+    <tag k="surface" v="wood"/>
+  </way>
+  <way id="605720357">
+    <nd ref="5744363728"/>
+    <nd ref="5744363510"/>
+    <nd ref="5744363509"/>
+    <tag k="man_made" v="pier"/>
+  </way>
+  <way id="605720358">
+    <nd ref="5744363512"/>
+    <nd ref="5744363511"/>
+    <tag k="man_made" v="pier"/>
+  </way>
+  <way id="605720359">
+    <nd ref="5744363513"/>
+    <nd ref="5744363727"/>
+    <tag k="man_made" v="pier"/>
+  </way>
+  <way id="605720360">
+    <nd ref="5744363515"/>
+    <nd ref="5744363514"/>
+    <tag k="man_made" v="pier"/>
+  </way>
+  <way id="605720361">
+    <nd ref="5744363517"/>
+    <nd ref="5744363516"/>
+    <tag k="man_made" v="pier"/>
+  </way>
+  <way id="605720362">
+    <nd ref="5744363518"/>
+    <nd ref="1475562693"/>
+    <tag k="man_made" v="pier"/>
+  </way>
+  <way id="605720363">
+    <nd ref="5744363520"/>
+    <nd ref="5744363519"/>
+    <tag k="man_made" v="pier"/>
+  </way>
+  <way id="605720364">
+    <nd ref="5744363722"/>
+    <nd ref="5744363721"/>
+    <tag k="man_made" v="pier"/>
+  </way>
+  <way id="904212096">
+    <nd ref="8397640303"/>
+    <nd ref="8397640301"/>
+    <nd ref="8397640300"/>
+    <tag k="man_made" v="pier"/>
+  </way>
+  <way id="904212097">
+    <nd ref="8397640309"/>
+    <nd ref="12087731640"/>
+    <nd ref="12050596356"/>
+    <nd ref="12050596354"/>
+    <nd ref="12050596352"/>
+    <nd ref="8397640308"/>
+    <nd ref="12050596349"/>
+    <nd ref="12050596347"/>
+    <nd ref="8397640307"/>
+    <nd ref="12050596344"/>
+    <nd ref="8397640306"/>
+    <nd ref="12050587816"/>
+    <nd ref="12050587820"/>
+    <nd ref="12050587818"/>
+    <nd ref="12050596341"/>
+    <nd ref="8397640305"/>
+    <nd ref="12050596338"/>
+    <nd ref="12050596334"/>
+    <nd ref="8397640304"/>
+    <nd ref="12050596331"/>
+    <nd ref="12050596329"/>
+    <nd ref="12050596327"/>
+    <nd ref="8397640303"/>
+    <nd ref="8397640302"/>
+    <nd ref="12087694962"/>
+    <nd ref="12087694965"/>
+    <nd ref="12087748775"/>
+    <nd ref="12087748785"/>
+    <nd ref="12087748771"/>
+    <nd ref="12087748781"/>
+    <nd ref="12087748773"/>
+    <nd ref="12087748783"/>
+    <nd ref="12087694967"/>
+    <nd ref="12087748777"/>
+    <nd ref="12087748769"/>
+    <nd ref="12087748779"/>
+    <nd ref="12087694963"/>
+    <tag k="man_made" v="pier"/>
+  </way>
+  <way id="1165069295">
+    <nd ref="10836935759"/>
+    <nd ref="10836935761"/>
+    <nd ref="10836935760"/>
+    <tag k="man_made" v="pier"/>
+  </way>
+  <way id="1165069296">
+    <nd ref="10836935761"/>
+    <nd ref="10836935762"/>
+    <tag k="man_made" v="pier"/>
+  </way>
+  <way id="1181105454">
+    <nd ref="10968963756"/>
+    <nd ref="10968963757"/>
+    <tag k="floating" v="no"/>
+    <tag k="man_made" v="pier"/>
+  </way>
+  <way id="1181105455">
+    <nd ref="10968963758"/>
+    <nd ref="10968963759"/>
+    <tag k="floating" v="no"/>
+    <tag k="man_made" v="pier"/>
+  </way>
+  <way id="1246249477">
+    <nd ref="11586351722"/>
+    <nd ref="11586447774"/>
+    <nd ref="11586351723"/>
+    <tag k="bicycle" v="no"/>
+    <tag k="foot" v="yes"/>
+    <tag k="horse" v="no"/>
+    <tag k="man_made" v="pier"/>
+    <tag k="mooring" v="no"/>
+    <tag k="motor_vehicle" v="no"/>
+  </way>
+  <way id="1246250433">
+    <nd ref="11586447774"/>
+    <nd ref="11586442078"/>
+    <tag k="bicycle" v="no"/>
+    <tag k="foot" v="yes"/>
+    <tag k="horse" v="no"/>
+    <tag k="man_made" v="pier"/>
+    <tag k="motor_vehicle" v="no"/>
+  </way>
+  <way id="1301041194">
+    <nd ref="12050596327"/>
+    <nd ref="12050596328"/>
+    <tag k="man_made" v="pier"/>
+  </way>
+  <way id="1301041195">
+    <nd ref="12050596329"/>
+    <nd ref="12050596330"/>
+    <tag k="man_made" v="pier"/>
+  </way>
+  <way id="1301041196">
+    <nd ref="12050596331"/>
+    <nd ref="12050596332"/>
+    <tag k="man_made" v="pier"/>
+  </way>
+  <way id="1301041197">
+    <nd ref="8397640304"/>
+    <nd ref="12050596333"/>
+    <tag k="man_made" v="pier"/>
+  </way>
+  <way id="1301041198">
+    <nd ref="12050596334"/>
+    <nd ref="12050596335"/>
+    <tag k="man_made" v="pier"/>
+  </way>
+  <way id="1301041199">
+    <nd ref="12050596338"/>
+    <nd ref="12050596339"/>
+    <tag k="man_made" v="pier"/>
+  </way>
+  <way id="1301041200">
+    <nd ref="8397640305"/>
+    <nd ref="12050596340"/>
+    <tag k="man_made" v="pier"/>
+  </way>
+  <way id="1301041201">
+    <nd ref="12050596341"/>
+    <nd ref="12050596342"/>
+    <tag k="man_made" v="pier"/>
+  </way>
+  <way id="1301041202">
+    <nd ref="8397640306"/>
+    <nd ref="12050596343"/>
+    <tag k="man_made" v="pier"/>
+  </way>
+  <way id="1301041203">
+    <nd ref="12050596344"/>
+    <nd ref="12050596345"/>
+    <tag k="man_made" v="pier"/>
+  </way>
+  <way id="1301041204">
+    <nd ref="8397640307"/>
+    <nd ref="12050596346"/>
+    <tag k="man_made" v="pier"/>
+  </way>
+  <way id="1301041205">
+    <nd ref="12050596347"/>
+    <nd ref="12050596348"/>
+    <tag k="man_made" v="pier"/>
+  </way>
+  <way id="1301041206">
+    <nd ref="12050596349"/>
+    <nd ref="12050596350"/>
+    <tag k="man_made" v="pier"/>
+  </way>
+  <way id="1301041207">
+    <nd ref="8397640308"/>
+    <nd ref="12050596351"/>
+    <tag k="man_made" v="pier"/>
+  </way>
+  <way id="1301041208">
+    <nd ref="12050596352"/>
+    <nd ref="12050596353"/>
+    <tag k="man_made" v="pier"/>
+  </way>
+  <way id="1301041209">
+    <nd ref="12050596354"/>
+    <nd ref="12050596355"/>
+    <tag k="man_made" v="pier"/>
+  </way>
+  <way id="1301041210">
+    <nd ref="12050596356"/>
+    <nd ref="12050596357"/>
+    <tag k="man_made" v="pier"/>
+  </way>
+  <way id="1301041211">
+    <nd ref="8397640309"/>
+    <nd ref="12050596358"/>
+    <tag k="man_made" v="pier"/>
+  </way>
+  <way id="1301041212">
+    <nd ref="12050596359"/>
+    <nd ref="12050596360"/>
+    <nd ref="12050587819"/>
+    <nd ref="8397640298"/>
+    <nd ref="12050587817"/>
+    <nd ref="12050596361"/>
+    <nd ref="12050596362"/>
+    <nd ref="12050596359"/>
+    <tag k="man_made" v="pier"/>
+    <tag k="seamark:type" v="pontoon"/>
+  </way>
+  <way id="1301042159">
+    <nd ref="12050587816"/>
+    <nd ref="12050587817"/>
+    <tag k="man_made" v="pier"/>
+  </way>
+  <way id="1301042160">
+    <nd ref="12050587818"/>
+    <nd ref="12050587819"/>
+    <tag k="man_made" v="pier"/>
+  </way>
+  <way id="1305106396">
+    <nd ref="12087694963"/>
+    <nd ref="12087694964"/>
+    <tag k="man_made" v="pier"/>
+  </way>
+  <way id="1305106397">
+    <nd ref="12087694965"/>
+    <nd ref="12087694966"/>
+    <tag k="man_made" v="pier"/>
+  </way>
+  <way id="1305106398">
+    <nd ref="12087694967"/>
+    <nd ref="12087694968"/>
+    <tag k="man_made" v="pier"/>
+  </way>
+  <way id="1305106399">
+    <nd ref="12087748769"/>
+    <nd ref="12087748770"/>
+    <tag k="man_made" v="pier"/>
+  </way>
+  <way id="1305106400">
+    <nd ref="12087748771"/>
+    <nd ref="12087748772"/>
+    <tag k="man_made" v="pier"/>
+  </way>
+  <way id="1305106401">
+    <nd ref="12087748773"/>
+    <nd ref="12087748774"/>
+    <tag k="man_made" v="pier"/>
+  </way>
+  <way id="1305106402">
+    <nd ref="12087748775"/>
+    <nd ref="12087748776"/>
+    <tag k="man_made" v="pier"/>
+  </way>
+  <way id="1305106403">
+    <nd ref="12087748777"/>
+    <nd ref="12087748778"/>
+    <tag k="man_made" v="pier"/>
+  </way>
+  <way id="1305106404">
+    <nd ref="12087748779"/>
+    <nd ref="12087748780"/>
+    <tag k="man_made" v="pier"/>
+  </way>
+  <way id="1305106405">
+    <nd ref="12087748781"/>
+    <nd ref="12087748782"/>
+    <tag k="man_made" v="pier"/>
+  </way>
+  <way id="1305106406">
+    <nd ref="12087748783"/>
+    <nd ref="12087748784"/>
+    <tag k="man_made" v="pier"/>
+  </way>
+  <way id="1305106407">
+    <nd ref="12087748785"/>
+    <nd ref="12087748786"/>
+    <tag k="man_made" v="pier"/>
+  </way>
+  <way id="1348781929">
+    <nd ref="12476378098"/>
+    <nd ref="11051754193"/>
+    <tag k="access" v="private"/>
+    <tag k="man_made" v="pier"/>
+    <tag k="mooring" v="private"/>
+    <tag k="ref" v="77"/>
+    <tag k="seamark:shoreline_construction:category" v="pier"/>
+    <tag k="seamark:shoreline_construction:conspicuity" v="conspicuous"/>
+    <tag k="seamark:shoreline_construction:construction" v="wooden"/>
+    <tag k="seamark:type" v="shoreline_construction"/>
+  </way>
+  <way id="1348781930">
+    <nd ref="12476378099"/>
+    <nd ref="11051766906"/>
+    <tag k="access" v="private"/>
+    <tag k="man_made" v="pier"/>
+    <tag k="mooring" v="private"/>
+    <tag k="seamark:shoreline_construction:category" v="pier"/>
+    <tag k="seamark:shoreline_construction:conspicuity" v="conspicuous"/>
+    <tag k="seamark:shoreline_construction:construction" v="wooden"/>
+    <tag k="seamark:type" v="shoreline_construction"/>
+  </way>
+  <way id="1348781931">
+    <nd ref="12476378100"/>
+    <nd ref="11051754188"/>
+    <tag k="access" v="private"/>
+    <tag k="man_made" v="pier"/>
+    <tag k="mooring" v="private"/>
+    <tag k="seamark:shoreline_construction:category" v="pier"/>
+    <tag k="seamark:shoreline_construction:conspicuity" v="conspicuous"/>
+    <tag k="seamark:shoreline_construction:construction" v="wooden"/>
+    <tag k="seamark:type" v="shoreline_construction"/>
+  </way>
 </osm>

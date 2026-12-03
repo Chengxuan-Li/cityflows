@@ -5,8 +5,9 @@ import type { Vec2 } from '../../src/geo/vec2';
 import type { ContextFeature, Road } from '../../src/schema';
 import { mapPalettes } from '../../src/render/style';
 import { buildWater } from '../../src/render3d/water';
+import { drawContext } from '../../src/render/layers/context';
 
-// TASK-488 phase 2: water below the land behind a bank inside the water polygon's edge.
+// TASK-488: water below the land behind a bank inside the water polygon's edge.
 
 const rectangle = (x: number, y: number, width: number, depth: number): Vec2[] => [
   { x, y },
@@ -128,4 +129,93 @@ test('T488 a slope never reaches across a narrow neck: every bank vertex stays i
   expect(stats.shortened).toBeGreaterThan(0);
   for (const v of vertices(body.geometry))
     expect(pointInPolygon(v.at, lake, 1e-3), JSON.stringify(v.at)).toBe(true);
+});
+
+// Phases 3 and 4.
+
+test('T488 a waterway with no width is drawn by its class in 2D', () => {
+  const line = [
+    { x: 0, y: 0 },
+    { x: 20, y: 0 },
+  ];
+  for (const [sub, width] of [
+    ['river', 6],
+    ['canal', 8],
+    ['stream', 2],
+    [undefined, 2],
+  ] as const) {
+    const layer = drawContext([{ kind: 'line', class: 'waterway', line, ...(sub && { sub }) }]);
+    expect(layer.container.children[0]!.getLocalBounds().height, sub).toBeCloseTo(width);
+    layer.container.destroy({ children: true, context: true });
+  }
+});
+
+test('T488 a pier is cut out of the water and walled; a beach slopes in sand', () => {
+  const palette = mapPalettes.light;
+  const sea = water(rectangle(0, 0, 200, 100), 'sea');
+  const pier: ContextFeature = {
+    kind: 'area',
+    class: 'landuse',
+    sub: 'pier',
+    rings: [rectangle(90, -5, 20, 60)],
+  };
+  const beach: ContextFeature = {
+    kind: 'area',
+    class: 'landuse',
+    sub: 'beach',
+    rings: [rectangle(-5, 60, 60, 45)],
+  };
+  const { body, footprint } = buildWater({}, [sea, pier, beach], palette);
+  const mask = footprint.geometry.getAttribute('position');
+  for (let i = 0; i < mask.count; i += 3) {
+    const centre = {
+      x: (mask.getX(i) + mask.getX(i + 1) + mask.getX(i + 2)) / 3,
+      y: (mask.getZ(i) + mask.getZ(i + 1) + mask.getZ(i + 2)) / 3,
+    };
+    expect(pointInPolygon(centre, rectangle(90, -5, 20, 60))).toBe(false);
+    expect(pointInPolygon(centre, rectangle(-5, 60, 60, 45))).toBe(false);
+  }
+  const all = vertices(body.geometry);
+  // The pier's sides (x = 90 and 110, down to y = 55) are walls; the beach's edge slopes in sand.
+  expect(
+    all.some(
+      (v) =>
+        same(v.colour, palette.context.waterWall) && v.at.x === 90 && v.at.y > 10 && v.at.y < 50,
+    ),
+  ).toBe(true);
+  expect(
+    all.some(
+      (v) =>
+        same(v.colour, palette.context.landuseSub.beach!) &&
+        v.at.y <= 60 &&
+        v.at.x > 10 &&
+        v.at.x < 50,
+    ),
+  ).toBe(true);
+});
+
+test('T488 an island in a lake keeps a hole in the surface and a bank round it', () => {
+  const lake: ContextFeature = {
+    kind: 'area',
+    class: 'water',
+    sub: 'lake',
+    rings: [rectangle(0, 0, 200, 200), rectangle(80, 80, 40, 40)],
+  };
+  const { body, footprint, stats } = buildWater({}, [lake], mapPalettes.light);
+  expect(stats.rings).toBe(2);
+  const mask = footprint.geometry.getAttribute('position');
+  let covered = 0;
+  for (let i = 0; i < mask.count; i += 3)
+    covered +=
+      Math.abs(
+        (mask.getX(i + 1) - mask.getX(i)) * (mask.getZ(i + 2) - mask.getZ(i)) -
+          (mask.getZ(i + 1) - mask.getZ(i)) * (mask.getX(i + 2) - mask.getX(i)),
+      ) / 2;
+  expect(covered).toBeCloseTo(200 * 200 - 40 * 40);
+  // The island's shore slopes away from it, into the lake.
+  expect(
+    vertices(body.geometry).some(
+      (v) => v.height < -2 && v.at.x < 80 && v.at.y > 80 && v.at.y < 120,
+    ),
+  ).toBe(true);
 });

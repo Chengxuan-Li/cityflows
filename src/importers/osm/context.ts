@@ -15,6 +15,7 @@ import type {
 } from '../../schema';
 import { clip, polygonSources } from './buildings';
 import { clipPart, contains, type Bounds } from './clip';
+import { seaPolygons } from './coastline';
 import { drivableClass, isJetBridge } from './filter';
 import type { OsmData, OsmTags } from './parse';
 import { surfaceLot } from './lots';
@@ -45,10 +46,17 @@ function areaClass(tag: OsmTags): ContextArea | undefined {
   if (
     ['residential', 'commercial', 'retail', 'industrial', 'railway', 'construction'].includes(
       tag.landuse ?? '',
-    )
+    ) ||
+    pierOrBeach(tag)
   )
     return 'landuse';
   if (tag.amenity === 'parking') return 'parking';
+}
+
+/** TASK-488: a pier's deck or a beach (`natural=beach|sand|shingle`), drawn over the water. */
+function pierOrBeach(tag: OsmTags): 'pier' | 'beach' | undefined {
+  if (tag.man_made === 'pier') return 'pier';
+  if (['beach', 'sand', 'shingle'].includes(tag.natural ?? '')) return 'beach';
 }
 
 /** TASK-201: a `building:part` area that is not itself tagged as a building. */
@@ -62,14 +70,17 @@ const cityWall = (tag: OsmTags) =>
   tag.highway !== 'steps' &&
   (!tag.building || tag.building === 'no');
 const walkways = new Set(['footway', 'path', 'pedestrian', 'cycleway', 'bridleway']);
+const waterways = new Set(['river', 'stream', 'canal']);
 
 function lineClass(tag: OsmTags): ContextLine | undefined {
   if (tag.natural === 'tree_row') return 'tree_row';
   if (cityWall(tag)) return 'city_wall';
+  // TASK-488: a waterway in any tunnel (culvert, covered) is not open water.
+  if (waterways.has(tag.waterway ?? ''))
+    return tag.tunnel && tag.tunnel !== 'no' ? undefined : 'waterway';
   if (tag.tunnel === 'yes' && Number(tag.layer) < 0) return;
   if (['rail', 'light_rail', 'subway', 'narrow_gauge'].includes(tag.railway ?? '')) return 'rail';
   if (tag.railway === 'tram') return 'tram';
-  if (['river', 'stream', 'canal'].includes(tag.waterway ?? '')) return 'waterway';
 }
 
 // Douglas-Peucker, including closed rings (whose first split is the farthest vertex).
@@ -323,6 +334,13 @@ export function importContext(
       ...(sub && { sub }),
     });
   }
+  /** A ring clipped to the bounds and rounded, closed; none under 4 m². */
+  const close = (ring: Vec2[]) => {
+    const clipped = clip(ring, snapped);
+    if (clipped.length < 3) return;
+    const points = round([...clipped, clipped[0]!]);
+    return points.length >= 4 && area(points) >= 4 ? points : undefined;
+  };
   /** Each outer ring of a polygon source with its holes, clipped and rounded. */
   const areas = (source: ReturnType<typeof polygonSources>[number]) => {
     const projected = source.rings.flatMap(({ role, ids }) => {
@@ -338,12 +356,6 @@ export function importContext(
           .filter((outer) => pointInPolygon(ring[0]!, [...outer.ring, outer.ring[0]!]))
           .sort((a, b) => area(a.ring) - area(b.ring))[0],
       }));
-    const close = (ring: Vec2[]) => {
-      const clipped = clip(ring, snapped);
-      if (clipped.length < 3) return;
-      const points = round([...clipped, clipped[0]!]);
-      return points.length >= 4 && area(points) >= 4 ? points : undefined;
-    };
     return outers.flatMap((shape) => {
       const outer = close(shape.ring);
       if (!outer) return [];
@@ -361,12 +373,15 @@ export function importContext(
     for (const rings of areas(source)) {
       const tag = source.tag;
       const kind = areaClass(tag)!;
+      // TASK-488: water keeps its `water=*` kind (river, canal, harbour, pond).
       const sub =
         kind === 'building'
           ? tag.building
           : kind === 'parking'
             ? tag.parking
-            : (tag.landuse ?? tag.natural ?? tag.leisure ?? tag.waterway);
+            : kind === 'water'
+              ? (tag.water ?? tag.landuse ?? tag.natural ?? tag.waterway)
+              : (pierOrBeach(tag) ?? tag.landuse ?? tag.natural ?? tag.leisure ?? tag.waterway);
       const heightM = kind === 'building' ? measurement(tag.height) : undefined;
       const levels = kind === 'building' ? measurement(tag['building:levels']) : undefined;
       features.push({
@@ -379,6 +394,34 @@ export function importContext(
         ...(kind === 'building' && buildingDetails(tag, mappedShapes)),
       });
     }
+  }
+  // TASK-488: the sea, from the coastline closed against the bounds.
+  const sea = seaPolygons(
+    data,
+    positions,
+    snapped.ring ?? [
+      snapped.min,
+      { x: snapped.max.x, y: snapped.min.y },
+      snapped.max,
+      { x: snapped.min.x, y: snapped.max.y },
+    ],
+  );
+  if (sea.open)
+    diagnostics.push({
+      severity: 'warning',
+      code: 'osm_coastline_open',
+      refs: [],
+      message: `Left out the sea: ${sea.open} coastline ${sea.open === 1 ? 'line ends' : 'lines end'} inside the area`,
+    });
+  for (const [outer, ...holes] of sea.polygons) {
+    const ring = close(outer!);
+    if (!ring) continue;
+    features.push({
+      kind: 'area',
+      class: 'water',
+      sub: 'sea',
+      rings: [ring, ...holes.map(close).filter((hole): hole is Vec2[] => !!hole)],
+    });
   }
   // TASK-201: each part belongs to the smallest building outline around its centre; parts
   // outside every outline are left out (the outline is what 2D, demand and picking use).
@@ -428,7 +471,9 @@ export function importContext(
       ['footway', 'path', 'cycleway', 'pedestrian', 'steps', 'track'].includes(
         way.tag.highway ?? '',
       );
-    if (!kind && !path) continue;
+    // TASK-488: a pier mapped as a line is a deck of its `width`, else 2 m.
+    const pier = way.tag.man_made === 'pier' && way.nd[0] !== way.nd.at(-1);
+    if (!kind && !path && !pier) continue;
     // Missing nodes break a line rather than drawing a fabricated bridge across the gap.
     let run: Vec2[] = [];
     const flush = () => {
@@ -441,6 +486,23 @@ export function importContext(
         const line = round(part.points.map((point) => point.pos));
         if (line.length < 2 || polylineLength(line) < 2) continue;
         const widthM = measurement(way.tag.width);
+        if (pier) {
+          const width = widthM ?? 2;
+          const ring = round(
+            clip(
+              [...parallelOffset(line, -width / 2), ...parallelOffset(line, width / 2).reverse()],
+              snapped,
+            ),
+          );
+          if (ring.length >= 3)
+            features.push({
+              kind: 'area',
+              class: 'landuse',
+              sub: 'pier',
+              rings: [[...ring, ring[0]!]],
+            });
+          continue;
+        }
         if (path) {
           if (
             !wooded.some(
@@ -475,6 +537,7 @@ export function importContext(
           kind: 'line',
           class: kind!,
           line,
+          ...(kind === 'waterway' && { sub: way.tag.waterway }),
           ...(widthM !== undefined && { widthM }),
           ...(spacingM !== undefined && { spacingM }),
           ...(Number.isInteger(layer) && { layer }),

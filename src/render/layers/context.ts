@@ -2,7 +2,7 @@ import { BufferImageSource, Container, FillPattern, Graphics, Matrix, Texture } 
 import { parallelOffset } from '../../geo/polyline';
 import type { ContextFeature } from '../../schema';
 import { groundSurface, surfaceGrain, type Surface } from '../vegetation';
-import { mapPalettes, style, type MapPalette } from '../style';
+import { mapPalettes, overWater, style, waterwayWidthM, type MapPalette } from '../style';
 
 export function drawContext(
   features: readonly ContextFeature[],
@@ -60,7 +60,7 @@ export function drawContext(
     city_gate: 4.7,
   };
   const rank = (f: ContextFeature) =>
-    f.kind === 'area' && f.sub === 'path' ? 3.5 : order[f.class];
+    f.kind === 'area' && f.sub === 'path' ? 3.5 : overWater(f) ? 2.5 : order[f.class];
   for (const feature of [...features].sort((a, b) => rank(a) - rank(b))) {
     if (feature.kind === 'point' || feature.class === 'tree_row') continue;
     if (feature.kind === 'area') {
@@ -105,7 +105,7 @@ export function drawContext(
       const water = feature.class === 'waterway';
       shapes.poly(feature.line, false).stroke({
         color: feature.class === 'waterway' ? palette.context.water : style.context[feature.class],
-        width: water ? (feature.widthM ?? 2) : feature.class === 'tram' ? 0.45 : 0.7,
+        width: water ? waterwayWidthM(feature) : feature.class === 'tram' ? 0.45 : 0.7,
         cap: 'round',
         join: 'round',
       });

@@ -1,12 +1,78 @@
 # TASK-488 — Water: the sea, small rivers, and banks in 3D
 
 Status: phase 1 accepted by the lead 2026-12-02. The owner approved every recommended default
-(decisions 1 to 14) on 2026-12-03 ("Approve defaults"). Phase 2 done on branch `task/488-water`
-(result below), not merged; phases 3 and 4 running as one archive rebuild. Owner, 2026-12-02: "Water surfaces. For rivers etc they may be there
-(although for smaller rivers maybe not) but for seas: they are not there. They are empty plain land.
+(decisions 1 to 14) on 2026-12-03 ("Approve defaults"). Phases 2 to 4 done on branch
+`task/488-water` (results below), not merged. Owner, 2026-12-02: "Water surfaces. For rivers etc
+they may be there (although for smaller rivers maybe not) but for seas: they are not there. They
+are empty plain land.
 Also water 3D — we need embankment or at least height difference between land and water, either an
 embankment or a gradual slope like a beach etc." Out of scope throughout: `src/sim`,
 `src/importers/osm/airport.ts`, `src/network/airside*` (the airside lead's).
+
+## Result (phases 3 and 4: the sea, widths, piers and beaches; one archive rebuild)
+
+Built with the owner's defaults (2026-12-03):
+
+- `importers/osm/coastline.ts` (new): the sea from `natural=coastline`, as phase 3 below describes;
+  a coastline ending inside the bounds leaves the sea out with one `osm_coastline_open` warning.
+  The sea is a `water` area with `sub: 'sea'`.
+- `importers/osm/context.ts`: a water area's `sub` is its `water=*` value where tagged; waterway
+  lines keep their class as `sub` (schema: optional `sub` on line features, additive); a waterway
+  in any tunnel is left out; `man_made=pier` areas, and pier lines as decks of their `width` (else
+  2 m), are `landuse` `sub: 'pier'`; `natural=beach|sand|shingle` is `landuse` `sub: 'beach'`.
+- `importers/overpass.ts`: query version 14 asks for coastlines, beaches, sand, shingle and piers.
+- Drawing: waterway lines `widthM` wide, else river 6, canal 8, stream 2 m (2D, 3D, tree
+  clearance); piers and beaches over the water in both views (pier deck and sand tokens in both
+  appearances); in 3D they are cut out of the lowered water, a pier's sides are walls and a beach
+  slopes in sand.
+- Extracts: Boston gained its 17 missing coastline ways, 92 piers, 12 beach and 5 sand ways and 5
+  beach and sand relations with their 2,329 nodes; Lübeck 75 piers, a beach and a sand area (177
+  nodes); London City 16 piers (101 nodes): appended unchanged from Overpass snapshots of
+  2026-12-03 (`fixtures/osm/ATTRIBUTION.txt`). No appended element carries a tag the importer reads
+  outside context water, piers and beaches.
+- All ten archives rebuilt once (`bench/bundled-cities.ts`).
+
+**The gate.** Each rebuilt `city.json` against main's with context water, waterway, pier and beach
+features (and the manifest's `city.json` hash) masked: identical in all ten. What moved, features
+before / after:
+
+| City | Water areas | Waterway lines | Piers / beaches | Notes |
+| --- | --- | --- | --- | --- |
+| Boston | 2 / 5 | 1 / 1 (river) | 0 / 93, 0 / 23 | the sea: 3 areas, 8.543 km² (the census's 8.54) |
+| Freiburg | 15 / 15 | 81 / 68 | | 13 tunnelled streams out; `sub` river 8, pond, fountain, reflecting pool |
+| Lübeck | 18 / 18 | 27 / 24 | 0 / 66, 0 / 2 | harbour 3, river 11, canal 2 |
+| London City | 9 / 9 | 10 / 10 | 0 / 16 | basin 6, lock, river |
+| York | 7 / 7 | 8 / 8 | | river 4, lock |
+| Heathrow | 17 / 17 | 25 / 24 | | the covered river out; 15 river lines now 6 m |
+| Zurich | 72 / 72 | 175 / 111 | | 64 tunnelled streams out (61 culverts, 3 `tunnel=yes`) |
+| Munich, Philadelphia | 1 / 1, 5 / 5 | | | Philadelphia's basin |
+| Sindelfingen | 0 / 0 | | | its extract has no water (decision 2: no fresh extract) |
+
+**Pins moved**, each by the rebuild's water only: the four archive byte pins in
+`tests/city/bundled-cities.city.test.ts` (London City, Zurich, Boston, Heathrow); the query
+version in `src/importers/overpass.test.ts` (13 to 14). Not moved: compiled-graph, transit, state
+and flight-board pins (`tests/traffic/bundled-airport-load.test.ts`), the Freiburg archive and gate
+(`tests/city/freiburg.city.test.ts`), T465's generated pins (no river), the unit, city and traffic
+tiers' state hashes. A generated city with a river changes its `City` (the river's `sub` is now
+`river`), not its XML; no pin holds one.
+
+**Boston's sea**, `tests/city/T488-water.city.test.ts`: 8 to 9 km²; no road at grade lies in it
+off a pier but four service roads that end 19 to 24 m past a wharf's mapped shore (r:2938,
+r:2939, r:2941, r:2942, 86 m in all); the Ted Williams Tunnel (layer -3) passes under it.
+
+Tests: `tests/importers/T488-coastline.test.ts` (the sea on a coastline's right; ways joined; a bay
+closed along the boundary; an island a hole; a lagoon; a polygon import's ring; no crossing: sea
+or land by the nearest coastline; an open coastline gives no sea),
+`tests/importers/T488-waterways.test.ts` (classes kept; tunnels out; `water=*`; piers, pier decks
+and beaches; the sea and its warning), `tests/render/T488-water.test.ts` (widths by class in 2D; a
+pier cut out and walled, a beach in sand; an island's hole in a lake: fixing phase 2, which lost
+holes in the footprint because a hole was matched to its lake against an open ring).
+
+Pictures, `docs/findings/2026-12-02-water/phase3-before-*.png` (the phase 2 branch) and
+`phase3-after-*.png`: Boston (`boston-2d`, `boston-3d`, `boston-3d-edge`; a beach in
+Winthrop `boston-beach-2d`, `-3d`; the South Boston piers `boston-piers-2d`, `-3d`), Lübeck's
+piers on the canal by Kanalstraße (`luebeck-piers-2d`, `-3d`), Zurich's culverts gone (`zurich-culverts-2d`,
+`-3d`), Heathrow's rivers at 6 m (`heathrow-2d`, `-3d`).
 
 ## Result (phase 2: banks in 3D, render only)
 

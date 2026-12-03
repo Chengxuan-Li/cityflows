@@ -450,6 +450,18 @@ mapped walkways of different layers meet it, the top 3 m above the highest unles
 tower's outline or else as a 1.6 m square, when it serves a level above the ground: a landing above
 it, and the `level` tag, when present, naming a level above 0. Underground lifts and those whose
 walkways show one layer draw nothing. No schema-version bump; old files still open.
+TASK-488 (water): a water area's `sub` is its `water=*` value where tagged (river, canal,
+harbour, pond), else as before; the sea is a water area with `sub: 'sea'`, assembled from the
+`natural=coastline` ways (land on their left) and closed against the import's bounds
+(`importers/osm/coastline.ts`; a coastline ending inside the bounds leaves the sea out with one
+`osm_coastline_open` warning). A waterway line gains an optional `sub`, its `waterway` value, and
+is drawn `widthM` wide, else river 6, canal 8, stream 2 m; a waterway in any tunnel (culvert,
+covered) is left out. `man_made=pier` areas, and pier lines as decks of their `width` (else 2 m),
+are `landuse` with `sub: 'pier'`; `natural=beach|sand|shingle` is `landuse` with `sub: 'beach'`;
+both are drawn over the water. In 3D (flat ground) the water lies below the land behind a bank
+inside its edge: quay walls by roads, buildings, piers and built water, sand by beaches, grass
+elsewhere. No schema-version bump; old files still open, and render only: no network, demand or
+simulation module reads them.
 
 Invariants (checked by compile, section 5):
 
@@ -5411,6 +5423,7 @@ height ranges and fetch times; its tile cache lives in this worktree's `node_mod
    Roof metadata without a shape retains flat. Direction accepts degrees or compass
    points and normalizes to [0, 360). Building parts remain excluded.
 10. Diagnostics (T18): everything in section 5.5 plus `osm_unsupported_tag`, `osm_clipped`,
+    `osm_coastline_open` (TASK-488: the sea left out),
     counts of inferred lanes and speeds. The wizard shows them before the city is accepted.
     `osm_incomplete_way` (TASK-070): a drivable way that references nodes missing from the
     file, as extracts clipped by osmium or osmconvert do, keeps its longest run of present
