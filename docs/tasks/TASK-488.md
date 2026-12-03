@@ -50,11 +50,11 @@ before / after:
 
 **Pins moved**, each by the rebuild's water only: the four archive byte pins in
 `tests/city/bundled-cities.city.test.ts` (London City, Zurich, Boston, Heathrow); the query
-version in `src/importers/overpass.test.ts` (13 to 14). Not moved: compiled-graph, transit, state
-and flight-board pins (`tests/traffic/bundled-airport-load.test.ts`), the Freiburg archive and gate
-(`tests/city/freiburg.city.test.ts`), T465's generated pins (no river), the unit, city and traffic
-tiers' state hashes. A generated city with a river changes its `City` (the river's `sub` is now
-`river`), not its XML; no pin holds one.
+version in `src/importers/overpass.test.ts` (13 to 14); Freiburg's `city.json` hash in its gate
+(`tests/city/freiburg.city.test.ts`; the gate's state hash and bars hold). Not moved:
+compiled-graph, transit, state and flight-board pins (`tests/traffic/bundled-airport-load.test.ts`),
+T465's generated pins (no river), the unit, city and traffic tiers' state hashes. A generated city
+with a river changes its `City` (the river's `sub` is now `river`), not its XML; no pin holds one.
 
 **Boston's sea**, `tests/city/T488-water.city.test.ts`: 8 to 9 km²; no road at grade lies in it
 off a pier but four service roads that end 19 to 24 m past a wharf's mapped shore (r:2938,
