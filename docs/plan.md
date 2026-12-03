@@ -453,13 +453,13 @@ assigned. "Owns" is the file surface the task may touch; two active tasks never 
 | [TASK-456](tasks/TASK-456.md) | transit | Editing lines, timetables and depots (S3-6) | contract | 450 | contract | phases 1 to 4 merged (PR 35, 48, 50) |
 | [TASK-457](tasks/TASK-457.md) | transit | Rail branching, splitting and joining (S3-7) | contract | 454, 455 | contract | phase 1 count merged (PR 51); phases 2 to 4 not started |
 | [TASK-458](tasks/TASK-458.md) | transit | Day gates for transit on the ten cities (S3-8) | contract | 455 | contract | phases 1 to 3 merged (PR 52, 64); mornings re-read on 5c90de55, phases 4 (bus incidents; rail incidents lack a hook) and 5 measured, branch task/458-incidents |
-| [TASK-461](tasks/TASK-461.md) | citygen | Generated cities: street plan as OSM XML (GC-1) | contract | 425 | contract | approved by the owner 2026-12-01 |
-| [TASK-462](tasks/TASK-462.md) | citygen | Generated cities: blocks, places, people, jobs, parking (GC-2) | contract | 425 | contract | approved by the owner 2026-12-01 |
-| [TASK-463](tasks/TASK-463.md) | citygen | Generated cities: bus lines (GC-3) | contract | 425 | contract | approved by the owner 2026-12-01 |
-| [TASK-464](tasks/TASK-464.md) | citygen | Generated cities: new-city dialog (GC-4) | contract | 425 | contract | approved by the owner 2026-12-01 |
-| [TASK-465](tasks/TASK-465.md) | citygen | Generated cities: gates (GC-5) | contract | 425 | contract | approved by the owner 2026-12-01 |
-| [TASK-466](tasks/TASK-466.md) | citygen | Generated cities: airport round trip (GC-6, phase 1) | contract | 425 | contract | approved by the owner 2026-12-01 (phase 1 only) |
-| [TASK-471](tasks/TASK-471.md) | network | Stop lines clear of other lanes | contract | 447 | contract | approved by the owner 2026-12-01 (phase 1 only) |
+| [TASK-461](tasks/TASK-461.md) | citygen | Generated cities: street plan as OSM XML (GC-1) | contract | 425 | contract | phases 1 to 3 merged 2026-12-02 (PR 72, 78): organic and radial plans, river and bridges, Country |
+| [TASK-462](tasks/TASK-462.md) | citygen | Generated cities: blocks, places, people, jobs, parking (GC-2) | contract | 425 | contract | merged 2026-12-02 (PR 76): blocks, buildings, people, jobs, parking |
+| [TASK-463](tasks/TASK-463.md) | citygen | Generated cities: bus lines (GC-3) | contract | 425 | contract | phases 1 and 2 merged 2026-12-02 (PR 74, 80): stops and lines; service off |
+| [TASK-464](tasks/TASK-464.md) | citygen | Generated cities: new-city dialog (GC-4) | contract | 425 | contract | merged 2026-12-02 (PR 73, 81): dialog and every option |
+| [TASK-465](tasks/TASK-465.md) | citygen | Generated cities: gates (GC-5) | contract | 425 | contract | phases 1 to 5 merged 2026-12-02 (PR 84): every pattern passes; largest dialog size 19 blocks |
+| [TASK-466](tasks/TASK-466.md) | citygen | Generated cities: airport round trip (GC-6, phase 1) | contract | 425 | contract | phases 1 to 4 merged 2026-12-02 (PR 82, airside lead OK): airport as OSM map data; no apron service roads |
+| [TASK-471](tasks/TASK-471.md) | network | Stop lines clear of other lanes | contract | 447 | contract | phase 2 (narrower rule) merged 2026-12-02 (PR 85, pins PR 87); three PLAUSIBLE items left (crossings, plan stops, Sindelfingen r:1578#0) |
 | [TASK-210](tasks/TASK-210.md) | render | Roof shapes in 3D: round, dome and onion (the Schwabentor), other flat fallbacks | `src/render3d/roofs.ts` | 201, 206 | fallback counts, shape tests, close-ups, frame budget | done 2026-11-19 |
 | [TASK-211](tasks/TASK-211.md) | 9 | Full-demand step time 15% faster, state hashes identical (TASK-187 follow-up) | `src/sim/**` performance | 187, 202, 204 | phase tables, identical hashes, interleaved timings | done 2026-11-19 (23.1% faster, hashes identical) |
 | [TASK-060](tasks/TASK-060.md) | 5 | Tooling: workflow actions and audit advisories | `.github/workflows/ci.yml`, `package.json` devDependencies, lockfile, `eslint.config.js` | - | CI green without deprecation notes, audit clean | done (actions only; see review) |
