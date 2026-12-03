@@ -48,6 +48,7 @@ import { pickLane3D, pickVehicle3D, vehicleScreenPoint } from './picking';
 import { signalMountM, signalRotationY } from './signals';
 import { buildBeacons } from './markings';
 import { buildingMaterial, groundMaterial, setBuildingLights } from './context';
+import { buildWater, skipWater } from './water';
 import {
   defaultVisual,
   foliageSeason,
@@ -239,7 +240,11 @@ export class Scene3D {
   };
 
   constructor(private readonly canvas: HTMLCanvasElement) {
-    const renderer = (this.renderer = new WebGLRenderer({ canvas, antialias: true }));
+    const renderer = (this.renderer = new WebGLRenderer({
+      canvas,
+      antialias: true,
+      stencil: true,
+    }));
     renderer.setPixelRatio(Math.min(2, window.devicePixelRatio));
     renderer.setClearColor(style.background);
     renderer.shadowMap.enabled = true;
@@ -652,6 +657,20 @@ export class Scene3D {
       new MeshLambertMaterial({ color: this.palette.background }),
     );
     this.ground.renderOrder = 2;
+    // TASK-488 prototype: water below the land, with its banks, on flat ground.
+    if (!renderedSource.terrain) {
+      const water = buildWater(
+        renderedSource.roads ?? {},
+        renderedSource.context?.features ?? [],
+        this.palette,
+      );
+      if (!water.empty) {
+        this.content.add(water.body, water.footprint);
+        skipWater(this.ground.material);
+        skipWater(this.surroundings.material);
+      }
+      this.canvas.dataset.water = JSON.stringify(water.stats);
+    }
     if (!renderedSource.terrain) {
       this.ground.rotation.x = -Math.PI / 2;
       if (ring) this.ground.position.set(0, -0.04, 0);
