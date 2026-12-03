@@ -901,7 +901,9 @@ function createRun({
         if (!laneChanges.propose(id, lane, tick, discretionary, requiredLane)) continue;
         // Gave the change up: take the TASK-048 fallback from this lane, if there is one.
         planLane(id, lane.idx, vehicles.position[id]!);
-        if (!fallback[id]) laneChanges.gaveUp[id] = 0;
+        if (fallback[id]) continue;
+        laneChanges.gaveUp[id] = 0;
+        if (params.driver.letWaitingHeadIn) laneChanges.keepAsking(id);
       }
     }
   }

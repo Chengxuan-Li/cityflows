@@ -32,11 +32,25 @@ const busClass = vehicleClasses.indexOf('bus');
 const NOTHING = -1;
 const EXIT = -2;
 
+/** TASK-490: how long a head stands at its line before drivers who can still stop let it in. */
+const LET_IN_AFTER_S = 60;
+const STREAM = 1;
+const ROOM = 2;
+
 export type IntersectionObserver = (
   id: number,
   movement: CMovement,
   reason:
-    'signal' | 'stop' | 'box' | 'exit-full' | 'movement' | 'approach' | 'gap' | 'merge' | 'granted',
+    | 'signal'
+    | 'stop'
+    | 'box'
+    | 'exit-full'
+    | 'movement'
+    | 'approach'
+    | 'gap'
+    | 'merge'
+    | 'let-in'
+    | 'granted',
   other?: CMovement,
 ) => void;
 
@@ -113,6 +127,11 @@ export function createIntersections(
   const refusedAt = new Int32Array(vehicles.count);
   let resolves = 0;
   const passed = new Uint8Array(vehicles.count);
+  // TASK-490, read and written only with `driver.letWaitingHeadIn`: the `resolve` in which a car was
+  // last refused for the traffic of another movement (`STREAM`) or for room on its exit (`ROOM`).
+  const { letWaitingHeadIn } = params.driver;
+  const heldAt = new Int32Array(vehicles.count).fill(-2);
+  const heldFor = new Uint8Array(vehicles.count);
   const candidates = compiled.nodes.map((): number[] => []);
   const activeNodes: number[] = [];
   const headings = compiled.lanes.map((lane) =>
@@ -398,7 +417,48 @@ export function createIntersections(
             ? EXIT
             : NOTHING;
     }
+    if (letWaitingHeadIn) {
+      heldFor[id] =
+        reason === 'movement' || reason === 'approach' || reason === 'gap' || reason === 'merge'
+          ? STREAM
+          : reason === 'exit-full' || reason === 'box'
+            ? ROOM
+            : 0;
+      heldAt[id] = heldFor[id] ? resolves : -2;
+    }
     return false;
+  }
+
+  /** TASK-490: whether car `id`, about to take `movement`, lets in the head of a conflicting
+   * movement that has stood at its line for `LET_IN_AFTER_S` and longer than `id`, and was refused
+   * in this `resolve` or the last for the traffic (any conflicting movement) or for room on the exit
+   * lane both want. Only a driver who can still stop before its line, and not at a signal or a
+   * junction group. */
+  function letsIn(id: number, movement: CMovement) {
+    const node = compiled.nodes[movement.node]!;
+    if (node.signal || node.group !== undefined) return null;
+    const toStop = compiled.lanes[movement.fromLane]!.stopM - params.idm.minGapM;
+    const room = toStop - vehicles.position[id]!;
+    if (vehicles.speed[id]! ** 2 > 2 * profile(id).idm.bMps2 * Math.max(0, room)) return null;
+    for (const idx of movement.conflicts) {
+      const other = compiled.movements[idx]!;
+      const head = vehicles.first(other.fromLane);
+      if (
+        head === -1 ||
+        head === id ||
+        vehicles.movement[head] !== idx ||
+        vehicles.state[head] !== DRIVING ||
+        grants[head] !== -1 ||
+        heldAt[head]! < resolves - 1 ||
+        vehicles.stopped[head]! < LET_IN_AFTER_S ||
+        vehicles.stopped[head]! < vehicles.stopped[id]! ||
+        (vehicles.stopped[head] === vehicles.stopped[id] && head > id) ||
+        (heldFor[head] === ROOM && other.toLane !== movement.toLane)
+      )
+        continue;
+      return other;
+    }
+    return null;
   }
 
   /** TASK-445: the car first on the lane of `other`, a movement that conflicts with `movement`, when
@@ -654,6 +714,9 @@ export function createIntersections(
       return refuse(id, movement, blocked);
     }
     if (roomTaken(id, movement)) return refuse(id, movement, 'exit-full');
+    // TASK-490: a driver lets in a head that has waited long for this traffic or this room.
+    const waiting = letWaitingHeadIn ? letsIn(id, movement) : null;
+    if (waiting) return refuse(id, movement, 'let-in', waiting);
     const control = compiled.nodes[movement.node]!.control;
     for (let i = 0; i < movement.conflicts.length; i++) {
       const idx = movement.conflicts[i]!;

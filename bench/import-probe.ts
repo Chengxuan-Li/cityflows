@@ -11,6 +11,7 @@ import { createRouteProvider, freeFlowLinkCosts, type RouteProvider } from '../s
 import { createWalkRouter, type WalkRequest, type WalkRoute } from '../src/routing/walk';
 import { distance, pointAtDistance } from '../src/geo/polyline';
 import { createEngine } from '../src/sim/engine';
+import { DEFAULT_SIM_PARAMS } from '../src/sim/params';
 import type { IntersectionObserver } from '../src/sim/intersection';
 import type { Metrics, TrafficEngine } from '../src/sim/types';
 import { walkComponents } from '../src/network/walk-joins';
@@ -369,11 +370,14 @@ export function probeMorning(
     modeChoice = true,
     busService = false,
     trains = 'timetable',
+    driver,
   }: {
     /** TASK-452: drive the bus lines of the city's plan. */
     busService?: boolean;
     /** TASK-454: what moves the trains. */
     trains?: SimParams['trains'];
+    /** TASK-490: driver settings turned on. */
+    driver?: (keyof SimParams['driver'])[];
     /** TASK-113: false turns the mode choice off (every driver drives, as before). */
     modeChoice?: boolean;
     startS?: number;
@@ -396,6 +400,14 @@ export function probeMorning(
   scenario.startS = startS;
   scenario.endS = endS;
   if (trains !== 'timetable') scenario.simParams = { ...scenario.simParams, trains };
+  if (driver)
+    scenario.simParams = {
+      ...scenario.simParams,
+      driver: {
+        ...(scenario.simParams.driver ?? DEFAULT_SIM_PARAMS.driver),
+        ...Object.fromEntries(driver.map((k) => [k, true])),
+      },
+    };
   if (!modeChoice) scenario.demand.modeChoice = { enabled: false };
   const population = generatePopulation(city, scenario.demand);
   const trips = scheduleTrips(city, population, scenario, compiled);

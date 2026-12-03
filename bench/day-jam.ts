@@ -5,6 +5,7 @@ import { compile } from '../src/network';
 import { keepClearZones } from '../src/network/keep-clear';
 import { openProject } from '../src/project/open';
 import { markRings, type WaitLink } from '../src/sim/debug-snapshot';
+import type { SimParams } from '../src/schema';
 import type { TrafficEngine } from '../src/sim/types';
 
 // TASK-435: where a bundled city's day jams. Runs the day as `probeMorning` does (07:00, the
@@ -12,7 +13,10 @@ import type { TrafficEngine } from '../src/sim/types';
 // counts, every car that has stood for 30 s with what it waits for, the rings of that wait-for
 // graph and the respawns of the minute. The last line is the summary.
 //   node --experimental-strip-types --import ./bench/register.ts bench/day-jam.ts <out.jsonl>
-//     [--city munich] [--scale 0.15] [--seed 1] [--until 24] [--choice on|off]
+//     [--city munich] [--scale 0.15] [--seed 1] [--from 7] [--until 24] [--choice on|off]
+//     [--transit off|on] [--driver <setting>]
+// TASK-490: `--from` starts the day later, `--transit on` drives the bus lines of the city's plan (as
+// `day-run`'s) and a bus's rows say `bus`; `--driver` turns a driver setting on.
 // The wait-for graph is read from outside (positions, routes and the intersection decisions), so
 // a head's blockers are the stopped cars at the place its rule looked at: the conflicting
 // movement's, or the tail of each lane its path leaves by. Rings are the strongly connected
@@ -28,6 +32,9 @@ const cityId = option('city', 'munich');
 const scale = Number(option('scale', '0.15'));
 const seed = Number(option('seed', '1'));
 const untilS = Number(option('until', '24')) * 3600;
+const fromS = Number(option('from', '7')) * 3600;
+const transit = option('transit', 'off');
+if (transit !== 'on' && transit !== 'off') throw new Error('--transit is on or off');
 const opened = await openProject(
   readFileSync(`fixtures/projects/${cityId}.cityflows.json`, 'utf8'),
 );
@@ -43,7 +50,7 @@ const write = (line: object) => appendFileSync(out, JSON.stringify(line) + '\n')
 type Decision = { atS: number; movement: number; reason: string; other: number };
 const last = new Map<number, Decision>();
 let counts = new Map<number, Record<string, number>>();
-let nowS = 7 * 3600;
+let nowS = fromS;
 const still = new Map<number, { lane: number; x: number; y: number; sinceS: number }>();
 const respawns = new Map<number, number>();
 let fading = new Map<number, object>();
@@ -56,6 +63,7 @@ type Car = {
   at: number;
   ageS: number;
   length: number;
+  bus: boolean;
   state: number;
   speed: number;
 };
@@ -76,6 +84,7 @@ function cars(engine: TrafficEngine) {
       at: detail.positionM,
       ageS: snap.timeS - (still.get(id)?.sinceS ?? snap.timeS),
       length: { car: 4.5, van: 5.5, truck: 12, bus: 12 }[detail.vehicleClass],
+      bus: detail.vehicleClass === 'bus',
       state: snap.state[i]!,
       speed: snap.speed[i]!,
     };
@@ -109,6 +118,7 @@ function waits(engine: TrafficEngine, minAgeS: number) {
         at: Math.round(car.at * 10) / 10,
         age: Math.round(car.ageS),
         len: car.length,
+        ...(car.bus && { bus: true }),
       };
       if (car.state !== 1) row.kind = 'arriving';
       else if (i > 0) {
@@ -192,9 +202,14 @@ function waits(engine: TrafficEngine, minAgeS: number) {
 const started = performance.now();
 const m = probeMorning(city, compiled, scale, {
   demandSeed: seed,
+  startS: fromS,
   untilS,
   endS: untilS,
   modeChoice: option('choice', 'on') === 'on',
+  busService: transit === 'on',
+  ...(rest.includes('--driver') && {
+    driver: [option('driver', '') as keyof SimParams['driver']],
+  }),
   intersectionObserver(id, movement, reason, other) {
     last.set(id, { atS: nowS, movement: movement.idx, reason, other: other?.idx ?? -1 });
     let c = counts.get(id);
