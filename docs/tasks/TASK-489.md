@@ -72,7 +72,10 @@ timetable mover (it keeps its times), a dwell or closed track for buses, the UI 
 
 With no disruption and no live edit nothing changes: the trains get an empty list as before, `withBusPoints` runs in
 `createRun` on the same input, the timetable mover is untouched. Every state hash, compiled pin, transit pin and archive is
-unchanged (the pins and tiers, below). Trains and buses stay off by default.
+unchanged. Trains and buses stay off by default. On `52057c75` (src as `280e67f8`), on the shared machine with one test
+worker: `npm run check` 387 files passed, 1 skipped, 2,818 tests passed, 5 skipped, build done; `npm run test:city` 100 files,
+478 passed, 8 skipped; `npm run test:traffic:light` 2 files, 5 passed, 1 expected fail; `npm run test:e2e:light` 80 passed,
+1 skipped. No pin moved.
 
 ## Risks
 

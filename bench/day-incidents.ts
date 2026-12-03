@@ -333,13 +333,13 @@ function railCompare(run: IncidentRun, control: IncidentRun) {
       : lastS >= toS - 900
         ? `not by ${clock(toS)}`
         : `${((lastS - endS) / 60).toFixed(0)} min`;
-  const riders = (x: IncidentRun) => x.transit!.riders!;
+  const gaveUp = (x: IncidentRun) => x.transit?.riders?.gaveUp ?? 0;
   return {
     delayed,
     worstS,
     recovered,
     affected: ridersAffected(run, control),
-    gaveUp: riders(run).gaveUp - riders(control).gaveUp,
+    gaveUp: gaveUp(run) - gaveUp(control),
     delayS: run.meanDelayS - control.meanDelayS,
   };
 }
