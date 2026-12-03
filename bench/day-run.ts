@@ -12,7 +12,7 @@ import { join } from 'node:path';
 import process from 'node:process';
 import { parseArgs } from 'node:util';
 import { compile, type CompiledCity } from '../src/network';
-import type { City, TripRequest } from '../src/schema';
+import type { City, SimParams, TripRequest } from '../src/schema';
 import { createEngine } from '../src/sim/engine';
 import { openBundled, realPlaceBuilds } from './bundled-cities';
 import {
@@ -46,6 +46,8 @@ export interface DayOptions {
   /** TASK-458: both absent with transit off. */
   buses?: true;
   trains?: 'stateful';
+  /** TASK-490: driver settings turned on; absent with none. */
+  driver?: (keyof SimParams['driver'])[];
 }
 
 /** The counters at the end of a simulated hour, totals since the start. */
@@ -129,6 +131,7 @@ export function runDay(
       engine,
       busService: options.buses,
       trains: options.trains,
+      ...(options.driver && { driver: options.driver }),
       observe() {
         // The clock starts after the first step, so the hours hold no generation or loading.
         if (++tick === 1) {
@@ -224,7 +227,8 @@ export function runDay(
 const service = (o: DayOptions) =>
   [...(o.buses ? ['buses'] : []), ...(o.trains ? ['trains'] : [])].join('-');
 const nameWithout = (o: DayOptions) =>
-  `${o.city}-x${o.scale}-h${o.fromH}-${o.toH}-choice-${o.choice ? 'on' : 'off'}-s${o.seed}`;
+  `${o.city}-x${o.scale}-h${o.fromH}-${o.toH}-choice-${o.choice ? 'on' : 'off'}-s${o.seed}` +
+  (o.driver ? `-${o.driver.join('-')}` : '');
 const runName = (o: DayOptions) => nameWithout(o) + (service(o) && `-${service(o)}`);
 const hour = (h: number) => `${String(h).padStart(2, '0')}:00`;
 const mean = (v: number[]) => v.reduce((a, b) => a + b, 0) / v.length;
@@ -376,6 +380,7 @@ async function main() {
       choice: { type: 'string', default: 'on' },
       transit: { type: 'string', default: 'off' },
       trains: { type: 'string', default: 'timetable' },
+      driver: { type: 'string' },
       jobs: { type: 'string', default: '4' },
       limit: { type: 'string' },
       resume: { type: 'boolean', default: false },
@@ -393,6 +398,7 @@ async function main() {
   if (services.some((on) => on !== 'off' && on !== 'on'))
     throw new Error('--transit is off, on or off,on');
   const stateful = values.trains === 'stateful';
+  const driver = values.driver?.split(',') as DayOptions['driver'];
   if (!stateful && values.trains !== 'timetable')
     throw new Error('--trains is timetable or stateful');
   if (stateful && !services.includes('on')) throw new Error('--trains stateful needs --transit on');
@@ -412,6 +418,7 @@ async function main() {
           choice: values.choice === 'on',
           ...(on === 'on' && { buses: true }),
           ...(on === 'on' && stateful && { trains: 'stateful' }),
+          ...(driver && { driver }),
         })),
       ),
     ),
@@ -455,6 +462,7 @@ async function main() {
           ...['--city', o.city, '--scale', String(o.scale), '--seed', String(o.seed)],
           ...['--from', String(o.fromH), '--to', String(o.toH), '--choice', values.choice],
           ...['--transit', o.buses ? 'on' : 'off', '--trains', o.trains ?? 'timetable'],
+          ...(o.driver ? ['--driver', o.driver.join(',')] : []),
           ...(limitMin === null ? [] : ['--limit', String(limitMin)]),
           '--worker',
         ],

@@ -567,6 +567,11 @@ export function createLaneChanges(
     creeping,
     holding,
     gaveUp,
+    /** TASK-490: a vehicle that gave its change up and has no other way keeps asking: the driver
+     * who let it in keeps the gap (a yielder is picked again at once). */
+    keepAsking: (id: number) => {
+      heldS[id] = params.cooperativeYieldS;
+    },
     yieldingTo,
     /** The vehicle leaves its lane for a movement. */
     leaveLane: (id: number) => {
