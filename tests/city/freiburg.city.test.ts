@@ -271,7 +271,9 @@ test('Freiburg passes its own gate at the showcase demand', () => {
     // `nextId` changes, and the state hash stays.
     // TASK-454 phase 5: rebuilt with the rail lines (route 1 over rt:12460 at the Hauptbahnhof); only
     // `transit` and `nextId` change, and the state hash stays (the station has no entrance, so no rider).
-    'a1353f73867c6103610d072bd2cb6ca367012ae1d29cefa4a8a9c02b369a094c',
+    // TASK-488: rebuilt; context water only (`sub` from `water=*` and the waterway class, 13 tunnelled
+    // streams out); with those masked the city is as before, and the state hash stays.
+    'dcc080cc0f4f3d6a616ee797f2f3ccaa55bc3e9539730e72786b97eec4817e5f',
   );
   // TASK-204 re-pinned (group chains follow the route's planned movements; changes off the
   // planned lane prepare for a later turn).

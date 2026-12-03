@@ -1,7 +1,7 @@
 import type { ImportOptions } from './types';
 
 export type Bbox = NonNullable<ImportOptions['bbox']>;
-export const queryVersion = 13;
+export const queryVersion = 14;
 export const defaultEndpoint =
   import.meta.env.VITE_OVERPASS_URL || 'https://overpass-api.de/api/interpreter';
 let active = false;
@@ -32,7 +32,9 @@ export function buildQuery(bbox: Bbox, context = true): string {
         '[building][building!=no]',
         // TASK-201: the parts that model a building's tiers, towers and spires in 3D.
         '["building:part"]["building:part"!=no]',
-        '[natural~"^(water|wood|scrub|grassland)$"]',
+        // TASK-488: the coastline the sea is closed from, beaches and piers over the water.
+        '[natural~"^(water|wood|scrub|grassland|coastline|beach|sand|shingle)$"]',
+        '[man_made=pier]',
         '[waterway~"^(riverbank|river|stream|canal)$"]',
         '[landuse~"^(reservoir|basin|grass|meadow|forest|recreation_ground|village_green|allotments|cemetery|residential|commercial|retail|industrial|railway|construction)$"]',
         '[leisure~"^(park|garden|pitch|playground)$"]',

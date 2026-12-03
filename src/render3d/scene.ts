@@ -48,6 +48,7 @@ import { pickLane3D, pickVehicle3D, vehicleScreenPoint } from './picking';
 import { signalMountM, signalRotationY } from './signals';
 import { buildBeacons } from './markings';
 import { buildingMaterial, groundMaterial, setBuildingLights } from './context';
+import { buildWater, skipWater } from './water';
 import {
   defaultVisual,
   foliageSeason,
@@ -194,6 +195,8 @@ export class Scene3D {
   private buildings: Mesh<BufferGeometry, MeshLambertMaterial> | undefined;
   private surroundings: Mesh<BufferGeometry, MeshLambertMaterial> | undefined;
   private surroundingsVisible = true;
+  /** TASK-488: the lowered water and its banks, and the footprint the ground skips. */
+  private water: ReturnType<typeof buildWater> | undefined;
   private buildingsVisible = true;
   private buildingDetails = true;
   private lamps: InstancedMesh | undefined;
@@ -239,7 +242,11 @@ export class Scene3D {
   };
 
   constructor(private readonly canvas: HTMLCanvasElement) {
-    const renderer = (this.renderer = new WebGLRenderer({ canvas, antialias: true }));
+    const renderer = (this.renderer = new WebGLRenderer({
+      canvas,
+      antialias: true,
+      stencil: true,
+    }));
     renderer.setPixelRatio(Math.min(2, window.devicePixelRatio));
     renderer.setClearColor(style.background);
     renderer.shadowMap.enabled = true;
@@ -652,6 +659,8 @@ export class Scene3D {
       new MeshLambertMaterial({ color: this.palette.background }),
     );
     this.ground.renderOrder = 2;
+    // TASK-488: water below the land behind its banks, on flat ground (on terrain it stays flat).
+    this.water = renderedSource.terrain ? undefined : this.addWater(renderedSource, this.palette);
     if (!renderedSource.terrain) {
       this.ground.rotation.x = -Math.PI / 2;
       if (ring) this.ground.position.set(0, -0.04, 0);
@@ -856,6 +865,14 @@ export class Scene3D {
     } else {
       previous.ground.dispose();
       this.surroundings!.geometry = context.ground;
+    }
+    if (this.water) {
+      for (const mesh of [this.water.body, this.water.footprint]) {
+        mesh.removeFromParent();
+        mesh.geometry.dispose();
+        mesh.material.dispose();
+      }
+      this.water = this.addWater(rendered, palette);
     }
     const walk = this.walk!;
     walk.sidewalks.material.color.set(palette.walk.sidewalk);
@@ -1077,6 +1094,7 @@ export class Scene3D {
     this.rail?.setBelowGround(enabled);
     this.catenary?.setBelowGround(enabled);
     if (this.surroundings) this.surroundings.material.opacity = enabled ? 0.4 : 1;
+    this.applyWater();
     this.updateTerrainBackdrop();
     if (!this.ground || this.ground.material.transparent === enabled) return;
     this.ground.material.transparent = enabled;
@@ -1088,6 +1106,7 @@ export class Scene3D {
     if (this.tilesEnabled !== enabled) this.invalidate();
     this.tilesEnabled = enabled;
     if (this.basemap) this.basemap.group.visible = enabled;
+    this.applyWater();
     this.updateTerrainBackdrop();
   }
   private updateTerrainBackdrop() {
@@ -1182,6 +1201,35 @@ export class Scene3D {
     );
     this.canvas.dataset.streetTrees = String(streetTrees ? counts.street : 0);
   }
+  /** TASK-488: build the lowered water, add it and cut the ground's footprint. */
+  private addWater(source: CityGeometry, palette: MapPalette) {
+    const water = buildWater(source.roads ?? {}, source.context?.features ?? [], palette);
+    this.canvas.dataset.water = JSON.stringify(water.stats);
+    if (water.empty) return undefined;
+    this.content.add(water.body, water.footprint);
+    this.applyWater(water);
+    return water;
+  }
+  /** The water shows with the surroundings; the ground, the flat context ground and the tiles skip
+   * its footprint while it shows. Below ground it is translucent, as the ground is. */
+  private applyWater(water = this.water) {
+    const shown = !!water && this.surroundingsVisible;
+    if (water) {
+      water.body.visible = water.footprint.visible = shown;
+      const material = water.body.material;
+      if (material.transparent !== this.belowGround) {
+        material.transparent = this.belowGround;
+        material.opacity = this.belowGround ? 0.4 : 1;
+        material.depthWrite = !this.belowGround;
+        material.needsUpdate = true;
+      }
+    }
+    for (const material of [this.ground?.material, this.surroundings?.material])
+      if (material) skipWater(material, shown);
+    if (this.basemap) this.basemap.skipWater = shown;
+    this.canvas.dataset.waterShown = String(shown);
+    if (water) this.canvas.dataset.waterOpacity = String(water.body.material.opacity);
+  }
   setSurroundings(visible: boolean, buildings: boolean) {
     if (this.surroundingsVisible !== visible || this.buildingsVisible !== buildings)
       this.invalidate();
@@ -1189,6 +1237,7 @@ export class Scene3D {
     this.buildingsVisible = buildings;
     if (this.surroundings) this.surroundings.visible = visible;
     if (this.buildings) this.buildings.visible = visible && buildings;
+    this.applyWater();
     this.labels.setBuildings(visible && buildings);
     this.updateTerrainBackdrop();
     const count = this.geometry?.context;

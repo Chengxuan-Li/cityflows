@@ -22,7 +22,7 @@ import { parallelOffset, pointInPolygon } from '../geo/polyline';
 import type { Vec2 } from '../geo/vec2';
 import type { ContextFeature } from '../schema';
 import { groundSurface, surfaceGrain, type Surface } from '../render/vegetation';
-import { mapPalettes, style, type MapPalette } from '../render/style';
+import { mapPalettes, overWater, style, waterwayWidthM, type MapPalette } from '../render/style';
 import { buildingRingHash, buildingSeed, lampColors, windowLitGlsl } from '../render/lighting';
 import { drape, lowestGround, triangulate, type Terrain } from './terrain';
 import { buildingPieces, buildRoof } from './roofs';
@@ -361,7 +361,7 @@ export function buildContext(
     city_gate: 4,
   };
   const rank = (f: ContextFeature) =>
-    f.kind === 'area' && f.sub === 'path' ? 3.5 : order[f.class];
+    f.kind === 'area' && f.sub === 'path' ? 3.5 : overWater(f) ? 2.5 : order[f.class];
   // TASK-274: elevators mapped only as nodes, a small shaft from the ground or their tower's.
   const { towers, shafts } = elevatorPoints(features, walk);
   for (const shaft of shafts) {
@@ -482,7 +482,7 @@ export function buildContext(
     } else {
       const width =
         feature.class === 'waterway'
-          ? (feature.widthM ?? 2)
+          ? waterwayWidthM(feature)
           : feature.class === 'tram'
             ? 0.45
             : 0.7;
@@ -598,7 +598,7 @@ export function buildTerrainGround(
   };
   // TASK-106's path areas rank between parking and buildings, as in the flat ground.
   const rank = (f: ContextFeature) =>
-    f.kind === 'area' && f.sub === 'path' ? 3.5 : order[f.class];
+    f.kind === 'area' && f.sub === 'path' ? 3.5 : overWater(f) ? 2.5 : order[f.class];
   const areas = [...features]
     .sort((a, b) => rank(a) - rank(b))
     .flatMap((feature) => {
@@ -614,7 +614,7 @@ export function buildTerrainGround(
       else {
         const width =
           feature.class === 'waterway'
-            ? (feature.widthM ?? 2)
+            ? waterwayWidthM(feature)
             : feature.class === 'tram'
               ? 0.45
               : 0.7;

@@ -460,6 +460,7 @@ assigned. "Owns" is the file surface the task may touch; two active tasks never 
 | [TASK-465](tasks/TASK-465.md) | citygen | Generated cities: gates (GC-5) | contract | 425 | contract | phases 1 to 5 merged 2026-12-02 (PR 84): every pattern passes; largest dialog size 19 blocks |
 | [TASK-466](tasks/TASK-466.md) | citygen | Generated cities: airport round trip (GC-6, phase 1) | contract | 425 | contract | phases 1 to 4 merged 2026-12-02 (PR 82, airside lead OK): airport as OSM map data; no apron service roads |
 | [TASK-471](tasks/TASK-471.md) | network | Stop lines clear of other lanes | contract | 447 | contract | phase 2 (narrower rule) merged 2026-12-02 (PR 85, pins PR 87); three PLAUSIBLE items left (crossings, plan stops, Sindelfingen r:1578#0) |
+| [TASK-488](tasks/TASK-488.md) | render, importers | Water: the sea from coastlines, small rivers at their width, banks in 3D | contract | - | contract | phases 1 to 4 done on `task/488-water`, not merged: banks in 3D; the sea from coastlines, widths by class, tunnelled waterways out, piers and beaches; all ten archives rebuilt (water features only); owner approved the defaults 2026-12-03 |
 | [TASK-210](tasks/TASK-210.md) | render | Roof shapes in 3D: round, dome and onion (the Schwabentor), other flat fallbacks | `src/render3d/roofs.ts` | 201, 206 | fallback counts, shape tests, close-ups, frame budget | done 2026-11-19 |
 | [TASK-211](tasks/TASK-211.md) | 9 | Full-demand step time 15% faster, state hashes identical (TASK-187 follow-up) | `src/sim/**` performance | 187, 202, 204 | phase tables, identical hashes, interleaved timings | done 2026-11-19 (23.1% faster, hashes identical) |
 | [TASK-060](tasks/TASK-060.md) | 5 | Tooling: workflow actions and audit advisories | `.github/workflows/ci.yml`, `package.json` devDependencies, lockfile, `eslint.config.js` | - | CI green without deprecation notes, audit clean | done (actions only; see review) |
@@ -6590,6 +6591,14 @@ Full run 44016934900 (lead, manual, on da7179c after TASK-188 to 192): every job
 each merge (44095d5, 60f2cdc, be205a5, 263ab29, da7179c); the city job took 29.6 min.
 
 ## Owner decisions log
+
+- 2026-12-03 (owner): "Approve defaults" for TASK-488 (water): decisions 1 to 14 as recommended in the
+  contract. The sea assembled from `natural=coastline` and closed against the bounds; only Boston's 17 missing
+  coastline ways appended to its extract from a dated fetch (piers and beach and sand areas for Boston, Lübeck and
+  London City by the same append in phase 4); a broken coastline gives no sea and one warning; widths river 6,
+  canal 8, stream 2 m; waterways in any tunnel left out; an optional `sub` on line features and water `sub` from
+  `water=*`; banks inside the water's edge, walls by roads, buildings and built water, slopes elsewhere; flat on
+  terrain if a lowered surface cannot follow it; no banks in 2D; phases 3 and 4 as one archive rebuild.
 
 - 2026-11-30 (owner, about 15:25 EST): "Yes, adopt it": the TASK-404 wake fix is on main, although it misses the strict rule by 4 movements and 4
   go-arounds over three Heathrow days. Re-run on main with TASK-405 (`b85716be`): Heathrow days 886 / 451 / 24, 870 / 444 / 22, 863 / 438 / 26

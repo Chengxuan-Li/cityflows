@@ -48,11 +48,14 @@ test('the panel lists every bundled real place not held out of it, and each has 
 // more hubs; but for lines, nextId and the hash of city.json the archives are as they were.
 // TASK-454 phase 5: all ten rebuilt with their rail lines, the same but for `transit`, nextId and the
 // hash of city.json (TASK-449's bent forks move nothing an archive holds).
+// TASK-488: all ten rebuilt (water `sub`, waterway `sub`, tunnelled waterways out, the sea, piers and
+// beaches); with context water, waterway, pier and beach features masked, each city.json equals
+// the one before, so only these four byte pins move.
 test.for([
-  ['london-city-airport', '787367c7027cd39cf05119b4ae14e6da2d5d4ed049bb47fd2d76dae7c792d1ea'],
-  ['zurich-airport', '336fd7042fe7e1e1617177e76105ba3a3dd2e872d30b5475df4ef7b729c3736a'],
-  ['boston-logan', '1fee7ca2f1fe739ea2e2d42560f163bf5007ef99489ddab953378e7a9a511887'],
-  ['heathrow', '38ede65e7934f121b1b6ff9e9e526a2b1d37d9b1d5e91631854b5d57b484768d'],
+  ['london-city-airport', '2066ee015e7e82a6a00e5b598733b133a6a760850935b28d136f7f7c1bbd126b'],
+  ['zurich-airport', '13cc0b587a9fb535954fc9c4098293b6fdafff8fc146f1c9f9e8af9eff1c9a5b'],
+  ['boston-logan', 'c12d68e939e24347a6dda2674f97c1d70d2751637c866ce02b523b4f20d9792a'],
+  ['heathrow', '07ca4ead21d9320d68655a32830325f7e8d5c624f843b140297acfdf66793747'],
 ] as const)('%s retains the reference archive bytes', ([id, sha256]) => {
   const archive = readFileSync(projectFile(id));
   expect(createHash('sha256').update(archive).digest('hex')).toBe(sha256);
