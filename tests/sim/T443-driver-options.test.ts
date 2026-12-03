@@ -42,6 +42,7 @@ test.each([
           stopLineBraking: false,
           signalLineBraking: false,
           waitingHeadKeepsClaim: false,
+          letWaitingHeadIn: false,
         },
       },
     });
@@ -98,10 +99,11 @@ test(
   limit(120_000),
 );
 
-test('T443 and T445 defaults, also where a saved scenario names no option', () => {
+test('T443, T445 and T490 defaults, also where a saved scenario names no option', () => {
   expect(simParamsSchema.parse({ driver: {} }).driver).toEqual({
     stopLineBraking: true,
     signalLineBraking: true,
     waitingHeadKeepsClaim: false,
+    letWaitingHeadIn: false,
   });
 });

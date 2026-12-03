@@ -31,6 +31,10 @@ export interface SimParams {
     /** TASK-445: a car does not go before a waiting one that outranks it and, in a jam, streams
      * take turns at junctions without a signal. Off by default. */
     waitingHeadKeepsClaim: boolean;
+    /** TASK-490: at junctions without a signal, drivers who can still stop let in the head of a
+     * conflicting movement that has stood at its line for a minute, longer than they have, waiting
+     * for their traffic or for room on the lane they both want. Off by default. */
+    letWaitingHeadIn: boolean;
   };
   mobil: { politeness: number; thresholdMps2: number; safeDecelMps2: number };
   laneChangeDistanceM: number;
