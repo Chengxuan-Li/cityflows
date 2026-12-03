@@ -29,11 +29,14 @@ const result = compile(city);
 if (!result.ok) throw new Error('The project does not compile');
 const { compiled } = result;
 type Row = { id: number; lane: string; at: number; age: number; kind: string; by: number[] };
+type BusRow = { id: number; lane: string | null; at: number; age: number; next: string | null };
 const [h, min] = option('at').split(':').map(Number);
 const minute = readFileSync(file, 'utf8')
   .trim()
   .split('\n')
-  .map((line) => JSON.parse(line) as { t?: number; stood: Row[]; driving: number })
+  .map(
+    (line) => JSON.parse(line) as { t?: number; stood: Row[]; driving: number; buses?: BusRow[] },
+  )
   .find((r) => r.t === h! * 3600 + min! * 60);
 if (!minute) throw new Error('No such minute');
 const place = (row: Row): Vec2 => {
@@ -112,6 +115,17 @@ for (const car of cars.values()) {
         : ''),
   );
 }
+// TASK-491: the buses of a `day-jam.ts --buses on` minute, a blue square each with the minutes it stood.
+for (const bus of minute.buses ?? []) {
+  if (!bus.lane || !compiled.index.lane.has(bus.lane)) continue;
+  const p = place({ ...bus, lane: bus.lane } as Row);
+  if (!inside(p)) continue;
+  const [x, y] = X(p).split(',').map(Number) as [number, number];
+  parts.push(
+    `<rect x="${x - 7}" y="${y - 7}" width="14" height="14" fill="#0064D1" stroke="#fff" stroke-width="2"/>`,
+    `<text x="${x + 11}" y="${y + 5}" font-size="13" font-weight="bold" fill="#0064D1" ${halo}>bus ${bus.id}, ${Math.round(bus.age / 60)} min</text>`,
+  );
+}
 type Mark = Vec2 & { text: string; to?: Vec2; dx?: number; dy?: number };
 const marks = option('marks') ? (JSON.parse(readFileSync(option('marks'), 'utf8')) as Mark[]) : [];
 for (const mark of marks) {
@@ -135,7 +149,7 @@ const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${
 ${parts.join('\n')}
 <rect width="100%" height="66" fill="#fff"/>
 <text x="16" y="26" font-size="18" font-weight="bold">${option('title')}</text>
-<text x="16" y="50" font-size="13" fill="#444"><tspan fill="#f0a03c">●</tspan> car standing 30 s or more  <tspan fill="#c0271c">●</tspan> head of a lane  <tspan fill="#c0271c">◎</tspan> root: waits for no standing car  <tspan fill="#0064D1">→</tspan> waits for  (${minute.driving} driving, ${minute.stood.length} standing)</text>
+<text x="16" y="50" font-size="13" fill="#444"><tspan fill="#f0a03c">●</tspan> car standing 30 s or more  <tspan fill="#c0271c">●</tspan> head of a lane  <tspan fill="#c0271c">◎</tspan> root: waits for no standing car  <tspan fill="#0064D1">→</tspan> waits for  <tspan fill="#0064D1">■</tspan> bus  (${minute.driving} driving, ${minute.stood.length} standing)</text>
 </svg>
 `;
 writeFileSync(`${out}.svg`, svg);
