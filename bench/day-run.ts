@@ -11,7 +11,7 @@ import { cpus, freemem } from 'node:os';
 import { join } from 'node:path';
 import process from 'node:process';
 import { parseArgs } from 'node:util';
-import { compile } from '../src/network';
+import { compile, type CompiledCity } from '../src/network';
 import type { City, TripRequest } from '../src/schema';
 import { createEngine } from '../src/sim/engine';
 import { openBundled, realPlaceBuilds } from './bundled-cities';
@@ -66,8 +66,14 @@ export type StoredRun = DayRun & { code: string; limitMin: number | null };
 class TimeLimit extends Error {}
 
 /** One run in this process. `limitS` is wall time: a run that reaches it stops and has only its full
- * simulated hours (`finished` false). */
-export function runDay(city: City, options: DayOptions, limitS = Infinity) {
+ * simulated hours (`finished` false). `onStep` sees the engine after each step and its hour's counts
+ * (TASK-458's incidents edit the run there). */
+export function runDay(
+  city: City,
+  options: DayOptions,
+  limitS = Infinity,
+  onStep?: (engine: ReturnType<typeof createEngine>, compiled: CompiledCity) => void,
+) {
   const result = compile(city);
   if (!result.ok) throw new Error(JSON.stringify(result.diagnostics.slice(0, 3)));
   const { compiled } = result;
@@ -137,6 +143,7 @@ export function runDay(city: City, options: DayOptions, limitS = Infinity) {
         if (tick % 100 === 0 && performance.now() - started > limitS * 1000) throw new TimeLimit();
         if (tick % 600 === 0) peakDriving = Math.max(peakDriving, engine.metrics().trips.driving);
         if (tick % 36000 === 0) closeHour();
+        onStep?.(engine, compiled);
       },
     });
   } catch (error) {

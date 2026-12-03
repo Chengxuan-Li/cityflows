@@ -452,7 +452,7 @@ assigned. "Owns" is the file surface the task may touch; two active tasks never 
 | [TASK-455](tasks/TASK-455.md) | transit | Riders over buses and rail (S3-5) | contract | 452, 454 | contract | phases 1 to 4 merged (PR 45, 59) |
 | [TASK-456](tasks/TASK-456.md) | transit | Editing lines, timetables and depots (S3-6) | contract | 450 | contract | phases 1 to 4 merged (PR 35, 48, 50) |
 | [TASK-457](tasks/TASK-457.md) | transit | Rail branching, splitting and joining (S3-7) | contract | 454, 455 | contract | phase 1 count merged (PR 51); phases 2 to 4 not started |
-| [TASK-458](tasks/TASK-458.md) | transit | Day gates for transit on the ten cities (S3-8) | contract | 455 | contract | phase 1 merged (PR 52), phases 2 and 3 running |
+| [TASK-458](tasks/TASK-458.md) | transit | Day gates for transit on the ten cities (S3-8) | contract | 455 | contract | phases 1 to 3 merged (PR 52, 64); mornings re-read on 5c90de55, phases 4 (bus incidents; rail incidents lack a hook) and 5 measured, branch task/458-incidents |
 | [TASK-461](tasks/TASK-461.md) | citygen | Generated cities: street plan as OSM XML (GC-1) | contract | 425 | contract | phases 1 to 3 merged 2026-12-02 (PR 72, 78): organic and radial plans, river and bridges, Country |
 | [TASK-462](tasks/TASK-462.md) | citygen | Generated cities: blocks, places, people, jobs, parking (GC-2) | contract | 425 | contract | merged 2026-12-02 (PR 76): blocks, buildings, people, jobs, parking |
 | [TASK-463](tasks/TASK-463.md) | citygen | Generated cities: bus lines (GC-3) | contract | 425 | contract | phases 1 and 2 merged 2026-12-02 (PR 74, 80): stops and lines; service off |
