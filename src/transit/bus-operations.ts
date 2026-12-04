@@ -513,6 +513,17 @@ export function createBusOperations(
         for (const run of missed) cancel(plan(run), 'no_vehicle');
       }
     },
+    /** TASK-489: an edit of the disruptions alone. The runs they cancel go; a block off the road
+     * whose next run that was waits for the one after. */
+    disrupt(next: CompiledCity) {
+      read(next, (road) => road);
+      cancelTrips();
+      for (const duty of duties)
+        if (duty.phase === 'off' && duty.run !== -1 && over[duty.block.runs[duty.run]!]) {
+          duty.run--;
+          prepare(duty);
+        }
+    },
     /** After the mover's own patch: each bus keeps its block. */
     patch(next: CompiledCity, road: (old: number) => number, timeS: number) {
       read(next, road);

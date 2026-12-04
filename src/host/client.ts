@@ -3,6 +3,7 @@ import type { FlightBoard } from '../sim/flight-operations';
 import type { AirportWind } from '../sim/runway-configuration';
 import type { DebugRequest } from '../sim/debug-snapshot';
 import type { CompiledCity } from '../network';
+import { disruptionsOnly } from '../sim/patch';
 import type { City, Scenario } from '../schema';
 import type { GeneratedLines } from '../transit/generate';
 import type { RoadStats, TrajectoryRecord, TripRecord } from '../project/export-csv';
@@ -68,6 +69,8 @@ export function createEngineClient(worker: Worker): EngineClient {
   let nextId = 1;
   // Concurrent requests asking for the same debug state share one reply.
   const snapshotsInFlight = new Map<string, Promise<HostSnapshot>>();
+  /** The city of the last load or patch sent. */
+  let sent: CompiledCity | undefined;
   let closed: string | undefined;
   let retired = false;
 
@@ -128,6 +131,16 @@ export function createEngineClient(worker: Worker): EngineClient {
 
   return {
     patch(compiled) {
+      const before = sent;
+      sent = compiled;
+      // TASK-489: the worker's copy keeps its parts, so the engine leaves the roads as they are.
+      if (before && disruptionsOnly(before, compiled))
+        return send({
+          type: 'disrupt',
+          from: before.version,
+          version: compiled.version,
+          disruptions: compiled.transit!.disruptions,
+        });
       const { data, byteOffset } = compiled.laneSpatial;
       return send({ type: 'patch', compiled: { ...compiled, laneSpatial: { data, byteOffset } } });
     },
@@ -140,6 +153,7 @@ export function createEngineClient(worker: Worker): EngineClient {
       });
     },
     load({ compiled, trips, scenario, population, busService }) {
+      sent = compiled;
       const { data, byteOffset } = compiled.laneSpatial;
       return send({
         type: 'load',

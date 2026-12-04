@@ -1,6 +1,7 @@
 import { compile, type CompileResult, type Diagnostic } from '../network';
 import { compileAirside } from '../network/airside';
 import { addImplicitGarages } from '../network/parking';
+import { compileDisruptions, DISRUPTION } from '../network/transit';
 import { operationsPlanSchema, type City, type HistoryEntry, type Patch } from '../schema';
 import { airportSchema } from '../schema/airport.schema';
 import { dispatch } from './commands';
@@ -27,6 +28,26 @@ function displayOnly(patch: Patch): boolean {
     !patch.airport &&
     patch.transit === undefined &&
     patch.nextId === undefined &&
+    !Object.keys(patch.set).length &&
+    !Object.keys(patch.remove).length
+  );
+}
+
+/** TASK-489: a patch of the plan's disruptions alone recompiles only them: nothing but
+ * `CTransit.disruptions` reads them, and the engine leaves the roads as they are for a compiled city
+ * that keeps every other part (`sim/engine.ts` `patch`). */
+function disruptionsOnly(patch: Patch): boolean {
+  const { transit } = patch;
+  return (
+    !!transit &&
+    transit.disruptions !== undefined &&
+    transit.source === undefined &&
+    !Object.keys(transit.set).length &&
+    !Object.keys(transit.remove).length &&
+    patch.airport === undefined &&
+    patch.markingTheme === undefined &&
+    patch.nextId === undefined &&
+    !patch.metadata &&
     !Object.keys(patch.set).length &&
     !Object.keys(patch.remove).length
   );
@@ -94,6 +115,28 @@ export function createEditor(initialCity: City, precompiled?: CompileResult): Ed
         version: candidate.version,
         airside: compileAirside(candidate.airport!, candidate, compiled),
       };
+      return { ok: true, city, compiled, diagnostics: [...diagnostics, ...warnings] };
+    }
+    if (disruptionsOnly(patch) && compiled.transit && candidate.transit) {
+      const fresh: Diagnostic[] = [];
+      const disruptions = compileDisruptions(
+        candidate,
+        candidate.transit,
+        compiled.transit.index,
+        fresh,
+      );
+      city = candidate;
+      compiled = {
+        ...compiled,
+        version: candidate.version,
+        transit: { ...compiled.transit, disruptions },
+      };
+      diagnostics = [
+        ...diagnostics.filter(
+          (d) => !(d.code === 'transit_missing_ref' && d.message.startsWith(DISRUPTION)),
+        ),
+        ...fresh,
+      ];
       return { ok: true, city, compiled, diagnostics: [...diagnostics, ...warnings] };
     }
     const result = compile(candidate);

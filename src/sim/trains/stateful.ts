@@ -1,3 +1,4 @@
+import type { CTransit } from '../../network';
 import type { RailGraph } from '../../network/rail';
 import {
   plannedCalls,
@@ -8,7 +9,13 @@ import {
   type TrainHeld,
   type TrainTimetable,
 } from '../../network/trains';
-import { createTrains, TRAIN_DT_S, type TrainRun, type Trains } from './engine';
+import {
+  createTrains,
+  TRAIN_DT_S,
+  type TrainDisruption,
+  type TrainRun,
+  type Trains,
+} from './engine';
 import { WARN_S } from './crossings';
 import { timeAtPath } from './motion';
 import { CROSSING_CLOSED, CROSSING_WARNING, type RailMover } from './mover';
@@ -16,6 +23,48 @@ import { CROSSING_CLOSED, CROSSING_WARNING, type RailMover } from './mover';
 export interface StatefulMover extends RailMover {
   readonly rail: RailGraph;
   readonly trains: Trains;
+  /** TASK-489: the plan's disruptions after an edit of nothing else. */
+  disrupt(transit: CTransit | undefined): void;
+}
+
+/**
+ * TASK-489: the plan's disruptions as the trains take them. A closed track (`blockTrack`) is its
+ * block closed; an extra dwell holds the runs of the line's patterns that the timetable has due at
+ * the stop within the window. The timetable's routes are the rail lines of the plan, those of trains
+ * and then those of trams (`railTimetable`); a timetable derived from the tracks has no line.
+ */
+export function trainDisruptions(
+  rail: RailGraph,
+  table: TrainTimetable,
+  transit: CTransit | undefined,
+): TrainDisruption[] {
+  const list = transit?.disruptions ?? [];
+  if (!list.length) return [];
+  const patterns = [
+    ...(rail.lines ?? []).filter(({ kind }) => kind !== 'tram'),
+    ...(rail.lines ?? []).filter(({ kind }) => kind === 'tram'),
+  ].map(({ pattern }) => pattern);
+  const tracks = new Map(rail.tracks.map(({ id, idx }) => [id, idx]));
+  return list.flatMap((d): TrainDisruption[] => {
+    const { fromS, toS } = d;
+    if (d.kind === 'blockTrack') {
+      const track = tracks.get(d.track);
+      return track === undefined ? [] : [{ kind: 'closeTrack', track, fromS, toS }];
+    }
+    if (d.kind !== 'dwell') return [];
+    const line = transit!.index.line.get(d.line);
+    const ref = transit!.stops[transit!.index.stop.get(d.stop) ?? -1]?.ref;
+    const own = new Set(transit!.patterns.filter((p) => p.line === line).map(({ id }) => id));
+    return table.routes.flatMap((route, r) =>
+      own.has(patterns[r] ?? '')
+        ? route.stops.flatMap(({ platform }, routeStop) =>
+            platform === ref
+              ? [{ kind: 'dwellDue' as const, route: r, routeStop, extraS: d.extraS, fromS, toS }]
+              : [],
+          )
+        : [],
+    );
+  });
 }
 
 const sameRail = (a: StatefulMover, rail: RailGraph, table: TrainTimetable) =>
@@ -41,16 +90,22 @@ export function createStatefulMover(
   dtS: number,
   startS: number,
   previous?: StatefulMover,
+  /** TASK-489: the plan whose disruptions the trains take. */
+  transit?: CTransit,
 ): StatefulMover {
   const kept = previous && sameRail(previous, rail, table) ? previous.trains : undefined;
+  const disruptions = trainDisruptions(rail, table, transit);
   const trains =
     kept ??
     createTrains(rail, table, {
       fromS: startS - Math.ceil(Math.max(0, ...table.routes.map((r) => r.durationS))),
       warningsS,
+      disruptions,
     });
-  if (kept) trains.relink(rail, warningsS);
-  else trains.runTo(startS);
+  if (kept) {
+    trains.relink(rail, warningsS);
+    trains.disrupt(disruptions);
+  } else trains.runTo(startS);
   const { lines } = trains.layout;
   const served = new Uint8Array(warningsS.length);
   for (const pass of trains.passes().flat()) served[pass.facility] = 1;
@@ -112,6 +167,7 @@ export function createStatefulMover(
     trains,
     served,
     controlled: true,
+    disrupt: (next) => trains.disrupt(trainDisruptions(rail, table, next)),
     step(timeS, occupied) {
       trains.occupy(occupied);
       trains.runTo(timeS + dtS);

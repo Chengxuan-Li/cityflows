@@ -6,6 +6,7 @@ import { createPlayLoop } from './loop';
 import { runHeadless } from './headless';
 import { createExportRecorder, tripRecords } from './export-data';
 import type { HostEvent, HostReply, HostWireRequest } from './protocol';
+import type { CompiledCity } from '../network';
 
 const engine = createEngine();
 let inputs: Parameters<typeof engine.load>[0] | undefined;
@@ -47,10 +48,23 @@ function load(input: Parameters<typeof engine.load>[0]) {
 
 function handle(request: Exclude<HostWireRequest, { type: 'snapshot' }>) {
   switch (request.type) {
-    case 'patch': {
+    case 'patch':
+    case 'disrupt': {
       if (!inputs) throw new Error('Load a scenario before using the traffic engine');
-      const { data, byteOffset } = request.compiled.laneSpatial;
-      const compiled = { ...request.compiled, laneSpatial: Flatbush.from(data, byteOffset) };
+      let compiled: CompiledCity;
+      if (request.type === 'disrupt') {
+        const { compiled: current } = inputs;
+        if (current.version !== request.from || !current.transit)
+          throw new Error(`Disruptions for city version ${request.from}, not ${current.version}`);
+        compiled = {
+          ...current,
+          version: request.version,
+          transit: { ...current.transit, disruptions: request.disruptions },
+        };
+      } else {
+        const { data, byteOffset } = request.compiled.laneSpatial;
+        compiled = { ...request.compiled, laneSpatial: Flatbush.from(data, byteOffset) };
+      }
       const started = performance.now();
       const result = engine.patch(compiled);
       inputs = { ...inputs, compiled };

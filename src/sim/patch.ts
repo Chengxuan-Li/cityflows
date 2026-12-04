@@ -90,6 +90,24 @@ export function patchChanges(before: CompiledCity, after: CompiledCity) {
 
 export type PatchChanges = ReturnType<typeof patchChanges>;
 
+/** TASK-489: whether `next` is `before` with other disruptions of the plan and nothing else: every
+ * other part the same object, as the editor keeps them for such an edit (`editor/editor.ts`). */
+export function disruptionsOnly(before: CompiledCity, next: CompiledCity): boolean {
+  const same = <T extends object>(a: T, b: T, ...except: (keyof T)[]) => {
+    const keys = Object.keys(b) as (keyof T)[];
+    return (
+      keys.length === Object.keys(a).length &&
+      keys.every((key) => except.includes(key) || a[key] === b[key])
+    );
+  };
+  return (
+    !!before.transit &&
+    !!next.transit &&
+    same(before, next, 'version', 'transit') &&
+    same(before.transit, next.transit, 'disruptions')
+  );
+}
+
 export function remapRoute(route: Route, changes: PatchChanges): Route {
   return {
     ...route,

@@ -6,6 +6,7 @@ import {
   vehicleClasses,
   type City,
   type Depot,
+  type Disruption,
   type Line,
   type MarkingThemeId,
   type OperationsPlan,
@@ -541,16 +542,7 @@ export function compileTransit(
     else here.turn = { kind: 'gateway', ...places, legs: [off, on] };
   }
 
-  const disruptions = (plan.disruptions ?? []).filter((disruption, i) => {
-    const [id, known] =
-      disruption.kind === 'closeStop'
-        ? [disruption.stop, index.stop.has(disruption.stop)]
-        : disruption.kind === 'blockTrack'
-          ? [disruption.track, city.rail?.tracks[disruption.track] !== undefined]
-          : [disruption.line, index.line.has(disruption.line)];
-    if (!known) warn(['transit_missing_ref', `Disruption ${i} names ${id}, which is gone`, [id]]);
-    return known;
-  });
+  const disruptions = compileDisruptions(city, plan, index, diagnostics);
 
   return {
     stops,
@@ -566,6 +558,33 @@ export function compileTransit(
     index,
   };
 }
+
+/** The plan's disruptions that name something of the city; a warning for each of the others. */
+export function compileDisruptions(
+  city: Pick<City, 'rail'>,
+  plan: OperationsPlan,
+  index: Pick<CTransit['index'], 'stop' | 'line'>,
+  diagnostics: Diagnostic[],
+): Disruption[] {
+  return (plan.disruptions ?? []).filter((disruption, i) => {
+    const ids: [string, boolean][] = [];
+    if ('line' in disruption) ids.push([disruption.line, index.line.has(disruption.line)]);
+    if ('stop' in disruption) ids.push([disruption.stop, index.stop.has(disruption.stop)]);
+    if (disruption.kind === 'blockTrack')
+      ids.push([disruption.track, city.rail?.tracks[disruption.track] !== undefined]);
+    const gone = ids.find(([, known]) => !known)?.[0];
+    if (gone)
+      diagnostics.push({
+        severity: 'warning',
+        code: 'transit_missing_ref',
+        refs: [gone],
+        message: `${DISRUPTION} ${i} names ${gone}, which is gone`,
+      });
+    return !gone;
+  });
+}
+/** The start of the warnings of `compileDisruptions`. */
+export const DISRUPTION = 'Disruption';
 
 function plainPoints(points: { out: Point[]; in: Point[] }) {
   const plain = (list: Point[]) => list.map(({ lane, positionM }) => ({ lane, positionM }));

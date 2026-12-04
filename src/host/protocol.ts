@@ -1,5 +1,5 @@
 import type { CompiledCity } from '../network';
-import type { City, Person, Scenario, TripRequest } from '../schema';
+import type { City, Disruption, Person, Scenario, TripRequest } from '../schema';
 import type { Metrics, PatchResult, VehicleSnapshot } from '../sim/types';
 import type { AirportWind } from '../sim/runway-configuration';
 import type { DebugRequest } from '../sim/debug-snapshot';
@@ -54,6 +54,9 @@ export type HostRequest =
       busService?: boolean;
     }
   | { id: number; type: 'patch'; compiled: CompiledCity }
+  /** TASK-489: a patch of the plan's disruptions alone, on the city of version `from`, the last
+   * loaded or patched. */
+  | { id: number; type: 'disrupt'; from: number; version: number; disruptions: Disruption[] }
   /** TASK-453: bus lines for the city; no run is needed and none is touched. */
   | {
       id: number;

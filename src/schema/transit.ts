@@ -126,7 +126,17 @@ export type Disruption =
   | { kind: 'cancelTrips'; line: LineId; fromS: number; toS: number }
   | { kind: 'closeStop'; stop: TransitStopId; fromS: number; toS: number }
   | { kind: 'blockTrack'; track: string; fromS: number; toS: number }
-  | { kind: 'speedLimit'; line: LineId; factor: number; fromS: number; toS: number };
+  | { kind: 'speedLimit'; line: LineId; factor: number; fromS: number; toS: number }
+  /** TASK-489: the trains of a rail line due at the stop within the window stand `extraS` longer
+   * there (stateful trains only). */
+  | {
+      kind: 'dwell';
+      line: LineId;
+      stop: TransitStopId;
+      extraS: number;
+      fromS: number;
+      toS: number;
+    };
 
 export interface OperationsPlan {
   stops: Record<TransitStopId, TransitStopSpec>;
