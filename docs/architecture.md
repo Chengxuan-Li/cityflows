@@ -2789,7 +2789,7 @@ interface SimParams {
   idm: { aMps2: 1.5; bMps2: 2.0; headwayS: 1.2; minGapM: 2.0; desiredSpeedSd: 0.08 };
   driver: { stopLineBraking: true; signalLineBraking: true;     // TASK-443, below
             waitingHeadKeepsClaim: false;                       // TASK-445, below
-            letWaitingHeadIn: false };                          // TASK-490, below
+            letWaitingHeadIn: true };                           // TASK-490, below
   mobil: { politeness: 0.3; thresholdMps2: 0.2; safeDecelMps2: 3.0 };
   laneChangeDistanceM: 30;
   laneChangeDurationS: 2;
@@ -3002,9 +3002,9 @@ Step sequence, in this order every step:
      exit lane a car it does not outrank has entered before it is let in by the next standing car
      for that lane. No parameter. The state it reads is not in the hash; a live edit resets it. Off
      is the simulation before it to the bit.
-   - TASK-490, a long-waiting head is let in (`driver.letWaitingHeadIn`, off by default, no
-     interface control). On, at junctions without a signal and outside groups: a driver who can
-     still stop before its line at `bMps2` (or stands) is refused (`let-in`) while the head of a
+   - TASK-490, a long-waiting head is let in (`driver.letWaitingHeadIn`, on by default since
+     2026-12-03 (owner), no interface control). On, at junctions without a signal and outside
+     groups: a driver who can still stop before its line at `bMps2` (or stands) is refused (`let-in`) while the head of a
      conflicting movement has stood at its line for 60 s, longer than the driver, and was refused
      in this step or the last for another movement's traffic or for room on the exit lane both
      want. And a vehicle that gives a mandatory lane change up after `missedTurnAfterS` with no

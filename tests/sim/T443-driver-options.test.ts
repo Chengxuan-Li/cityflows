@@ -104,6 +104,6 @@ test('T443, T445 and T490 defaults, also where a saved scenario names no option'
     stopLineBraking: true,
     signalLineBraking: true,
     waitingHeadKeepsClaim: false,
-    letWaitingHeadIn: false,
+    letWaitingHeadIn: true,
   });
 });
