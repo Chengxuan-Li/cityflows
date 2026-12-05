@@ -1,6 +1,8 @@
 import { expect, test } from 'vitest';
 import { openBundled } from '../../bench/bundled-cities';
+import { headingAtDistance, pointAtDistance } from '../../src/geo/polyline';
 import { compile, type CompiledCity } from '../../src/network';
+import { crossingSpan } from '../../src/network/crossings';
 import { bandTouches, startFields, waitingBody } from '../../src/network/stops';
 import { limit } from '../timeouts';
 
@@ -40,6 +42,30 @@ test(
     const back = lanes.map((lane) => lane.lengthM - lane.stopM);
     expect(back[0]).toBeGreaterThan(1);
     for (const b of back) expect(b).toBeCloseTo(back[0]!, 9);
+  },
+  limit(120_000),
+);
+
+test(
+  'York n:18: the crossing on the bending approach r:940 is one straight band, its stop line behind it',
+  async () => {
+    const { city, net } = await open('york');
+    const lanes = net.roads[net.index.road.get('r:940')!]!.lanes.map((i) => net.lanes[i]!);
+    const edges = lanes.map((lane) => {
+      const span = crossingSpan(net, lane, true, city)!;
+      return {
+        near: pointAtDistance(lane.polyline, lane.cumulative, span.nearM),
+        far: pointAtDistance(lane.polyline, lane.cumulative, span.farM),
+        stop: pointAtDistance(lane.polyline, lane.cumulative, lane.stopM),
+        heading: headingAtDistance(lane.polyline, lane.cumulative, span.farM),
+      };
+    });
+    // Along the lanes where they cross it, each edge and the stop line step by under 0.25 m
+    // across the lanes (it stepped by about a metre).
+    const h = (edges[0]!.heading + edges[1]!.heading) / 2;
+    const along = (p: { x: number; y: number }) => p.x * Math.cos(h) + p.y * Math.sin(h);
+    for (const key of ['near', 'far', 'stop'] as const)
+      expect(Math.abs(along(edges[0]![key]) - along(edges[1]![key])), key).toBeLessThan(0.25);
   },
   limit(120_000),
 );
