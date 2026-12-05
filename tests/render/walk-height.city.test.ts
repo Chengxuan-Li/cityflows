@@ -27,7 +27,8 @@ const pins = {
   // and footbridges are byte-identical to main's meshes.
   // TASK-385: the walk meshes follow Freiburg's tagged road widths and placement.
   // TASK-431: four roads' forks; the sidewalk openings beside them move.
-  freiburg: 'dd328c861b0f857bd65ea1aefbb85213a69a805c31e72a2d1d68fed1cce0d2da',
+  // TASK-437 phase 3: the kerbs at n:651/n:652 and n:413 follow the transitions' lane blocks.
+  freiburg: 'f8f6d3eb8578a67d513b681206fd1496b78dfc16a620f1ee1505c0ab17829454',
   // TASK-432: lot aisles are drawn up to the kerb of a street they are not joined to.
   munich: '4a35d558fc46ed8c1a6d901fcd04886d64eccaaa1bfbb6a98ea2eb27fecba110',
   // TASK-348 + TASK-351: both on main (crossings laid out as plain nodes; the new circulation core).

@@ -29,6 +29,7 @@ import {
   STOP_POSITION,
   throughAlignments,
   throughPath,
+  transitionShifts,
 } from './junctions';
 import { generateMovements, miniRoundaboutPaths } from './movements';
 import { compileSignal, compileSignalWalk } from './signals';
@@ -399,6 +400,39 @@ export function compile(city: City, deferWalk?: (finish: () => void) => void): C
     if (shifts(start)) plain[road.from] = false;
     if (shifts(end)) plain[road.to] = false;
   }
+  // TASK-437: a mapped transition eases its block onto the road it continues at a junction end
+  // (`transitionShifts`); the node's cuts and its roads' lanes follow.
+  const forced = new Set<number>();
+  for (const n of transitionShifts(
+    roads,
+    sourceRoads,
+    references,
+    incident,
+    city.drivingSide,
+    (road, atEnd) => {
+      const node = atEnd ? road.to : road.from;
+      const cut = nodes[node]!.setbacks[incident[node]!.indexOf(road)]!;
+      return !continuity.pairs.has(node) &&
+        !shifts(continuity.ends[road.idx]![atEnd ? 'end' : 'start']) &&
+        cut > 0
+        ? cut
+        : undefined;
+    },
+  )) {
+    const node = nodes[n]!;
+    const cuts = junctionCuts(node, incident[n]!, sourceRoads, references, stopPositions);
+    node.setbacks = cuts.setbacks;
+    node.radiusM = Math.max(0, ...node.setbacks);
+    approaches[n] = cuts;
+    for (const road of incident[n]!) forced.add(road.idx);
+  }
+  for (const idx of forced) {
+    const road = roads[idx]!;
+    const cut = (n: number) =>
+      continuity.pairs.has(n) ? 0 : nodes[n]!.setbacks[incident[n]!.indexOf(road)]!;
+    const scale = trimScale(road.lengthM, cut(road.from) + cut(road.to), floor(road));
+    trims[idx] = { start: cut(road.from) * scale, end: cut(road.to) * scale };
+  }
   for (const road of roads) {
     const ends = continuity.ends[road.idx]!;
     // TASK-440: at a plain node a wider road's edges taper to the narrower road it meets.
@@ -414,8 +448,14 @@ export function compile(city: City, deferWalk?: (finish: () => void) => void): C
     };
     // TASK-348: an inner road whose cut moved (`trimmedCuts`) is laid out again at that end.
     const kept = {
-      start: !ends.start && Math.abs(trims[road.idx]!.start - laid[road.idx]!.start) < 1e-9,
-      end: !ends.end && Math.abs(trims[road.idx]!.end - laid[road.idx]!.end) < 1e-9,
+      start:
+        !forced.has(road.idx) &&
+        !ends.start &&
+        Math.abs(trims[road.idx]!.start - laid[road.idx]!.start) < 1e-9,
+      end:
+        !forced.has(road.idx) &&
+        !ends.end &&
+        Math.abs(trims[road.idx]!.end - laid[road.idx]!.end) < 1e-9,
     };
     if (kept.start && kept.end) continue;
     const transition = { start: moving(ends.start, road.from), end: moving(ends.end, road.to) };
