@@ -23,7 +23,15 @@ import {
 import type { Vec2 } from '../geo/vec2';
 import type { Node, Road, RoadClass } from '../schema';
 import { offsetLine, type Reference } from './corridor';
-import { CONVERGING, roadWidth, sameStreet, shiftAt, smoothstep } from './lanes';
+import {
+  CONVERGING,
+  PLACEMENT_TRANSITION,
+  roadWidth,
+  sameStreet,
+  SHIFT_STEP_M,
+  shiftAt,
+  smoothstep,
+} from './lanes';
 import type { CLane, CMovement, CNode, CRoad } from './types';
 
 // Junction polygons (TASK-083, architecture 5.1), osm2streets-style on TASK-082's corridors. The
@@ -1835,4 +1843,135 @@ export function junctionPolygon(
   if (!ring.length) return [];
   ring.push(ring[0]!);
   return ring;
+}
+
+/** TASK-437: the tightest radius a transition's lanes may ease on, 5 m, inside the AASHTO design
+ * passenger car's turning path (minimum inside radius 4.4 m, centreline radius 6.4 m). The eases
+ * Freiburg and Lübeck ask for are either 5.5 m or wider or 3.8 m or tighter. */
+const TRANSITION_RADIUS_M = 5;
+
+/**
+ * TASK-437 phase 3: a mapped transition (`placement=transition`, one-way and centred on its line)
+ * eases its lane block onto the road it continues at a junction. OSM draws such a way's line from
+ * the end of one way's line to the start of the next, each placed differently on its lanes (a
+ * street's direction on its centre line, a carriageway on its own middle), while the lanes
+ * themselves run on: centred on that diagonal, the block left the junction up to a lane width off
+ * the lanes it continues and swung back (Freiburg `n:652`, the kerb lobe and dividers in an S at
+ * `n:651`). At each end where `cutAt` gives a junction cut (one the continuation layout leaves
+ * alone), the block lies where the road it continues lies, left edges together (TASK-071), and
+ * runs on along that road through the cut; between the cuts a quintic Hermite eases it onto its
+ * own line (no curvature at either end, so the lanes meet without a kink). A lane gain or drop, a
+ * transition continuing a transition, a chain of transitions and an ease tighter than
+ * `TRANSITION_RADIUS_M` keep their lines. Returns the nodes whose cuts it moved.
+ */
+export function transitionShifts(
+  roads: CRoad[],
+  sources: Road[],
+  references: Reference[],
+  incident: CRoad[][],
+  drivingSide: 'right' | 'left',
+  cutAt: (road: CRoad, atEnd: boolean) => number | undefined,
+): Set<number> {
+  const side = drivingSide === 'right' ? 1 : -1;
+  const moved = new Set<number>();
+  for (const road of roads) {
+    const source = sources[road.idx]!;
+    if (
+      !source.provenance.inferred?.includes(PLACEMENT_TRANSITION) ||
+      source.streetGroupId !== null ||
+      source.lateralOffsetM !== 0 ||
+      road.startShift.length ||
+      road.endShift.length
+    )
+      continue;
+    const ref = references[road.idx]!;
+    const total = ref.lengths.at(-1)!;
+    const own = (atEnd: boolean) => outwardChord(ref, atEnd, FACING_M);
+    // The road the lanes run on from at an end: the straightest one meeting it there.
+    const continuing = (atEnd: boolean) => {
+      const node = atEnd ? road.to : road.from;
+      let best: { road: CRoad; cos: number; out: Vec2 } | undefined;
+      for (const other of incident[node]!) {
+        if (other === road || (atEnd ? other.from : other.to) !== node) continue;
+        if (other.from === road.to && other.to === road.from) continue;
+        const out = outwardChord(references[other.idx]!, !atEnd, FACING_M);
+        const cos = dot(own(atEnd), out);
+        if (cos < -ALONG && (!best || cos < best.cos)) best = { road: other, cos, out };
+      }
+      return best;
+    };
+    const ends = [false, true].map((atEnd) => {
+      const hold = cutAt(road, atEnd);
+      if (hold === undefined) return { offset: 0, slope: 0, hold: 0 };
+      const best = continuing(atEnd);
+      if (!best) return { offset: 0, slope: 0, hold: 0 };
+      const next = sources[best.road.idx]!;
+      if (next.provenance.inferred?.includes(PLACEMENT_TRANSITION))
+        return { offset: 0, slope: 0, hold: 0 };
+      // A lane gain or drop at a cut keeps its block: lined up, the added or dropped lanes stood
+      // out of the next road's kerb (Freiburg r:1177 at n:4, two lanes into one).
+      if (next.lanes.length !== source.lanes.length) return { offset: 0, slope: 0, hold: 0 };
+      const offset = next.lateralOffsetM + (side * (roadWidth(source) - roadWidth(next))) / 2;
+      if (Math.abs(offset) < 0.01) return { offset: 0, slope: 0, hold: 0 };
+      // The lanes leave (reach) the node along the next road: the block's lateral slope against
+      // this road's line there, in travel direction.
+      const travel = atEnd ? neg(own(atEnd)) : own(atEnd);
+      const along = atEnd ? best.out : neg(best.out);
+      const n = unit(atEnd ? ref.normals.at(-1)! : ref.normals[0]!);
+      // The offset is measured across the next road; across this road's line it is longer by the
+      // angle between them.
+      const cos = dot(along, travel);
+      return { offset: offset / cos, slope: dot(along, n) / cos, hold };
+    });
+    type End = { offset: number; slope: number; hold: number };
+    const [a, b] = ends as [End, End];
+    if (a.offset === 0 && b.offset === 0) continue;
+    // A chain of transitions (OSM splits one diagonal into several ways) keeps its lines: eased at
+    // one way's cut, the lanes bent at the plain joint to the next way (Freiburg r:1424 at n:1422).
+    const chained = [false, true].some((atEnd) => {
+      if ((atEnd ? b : a).offset !== 0) return false;
+      const next = continuing(atEnd);
+      return (
+        !!next && !!sources[next.road.idx]!.provenance.inferred?.includes(PLACEMENT_TRANSITION)
+      );
+    });
+    if (chained) continue;
+    // Inside a junction cut the block runs on along the road it continues (straight, at that
+    // road's slope), so the lanes start at the cut where that road's lanes lie; between the cuts a
+    // quintic Hermite matches offsets and slopes at both, with no curvature there.
+    const holdA = Math.min(a.hold, total / 3),
+      holdB = Math.min(b.hold, total / 3);
+    const span = total - holdA - holdB;
+    const a0 = a.offset + a.slope * holdA,
+      b0 = b.offset - b.slope * holdB;
+    const count = Math.ceil(total / SHIFT_STEP_M) + 2;
+    const shift = Float64Array.from({ length: count }, (_, i) => {
+      const s = Math.min(total, i * SHIFT_STEP_M);
+      if (s <= holdA) return a.offset + a.slope * s;
+      if (s >= total - holdB) return b.offset - b.slope * (total - s);
+      const u = (s - holdA) / span;
+      const u3 = u * u * u,
+        u4 = u3 * u,
+        u5 = u4 * u;
+      return (
+        a0 * (1 - 10 * u3 + 15 * u4 - 6 * u5) +
+        a.slope * span * (u - 6 * u3 + 8 * u4 - 3 * u5) +
+        b0 * (10 * u3 - 15 * u4 + 6 * u5) +
+        b.slope * span * (-4 * u3 + 7 * u4 - 3 * u5)
+      );
+    });
+    // An ease tighter than a car turns is a turn the mapped line already makes: the block keeps
+    // its line (Freiburg's ramp r:833 at n:832 bent a kerb into an S; Lübeck r:1813 kinked one).
+    let curvature = 0;
+    for (let i = 1; i + 1 < shift.length; i++) {
+      const slope = (shift[i + 1]! - shift[i - 1]!) / (2 * SHIFT_STEP_M);
+      const bend = (shift[i + 1]! - 2 * shift[i]! + shift[i - 1]!) / SHIFT_STEP_M ** 2;
+      curvature = Math.max(curvature, Math.abs(bend) / (1 + slope * slope) ** 1.5);
+    }
+    if (curvature > 1 / TRANSITION_RADIUS_M) continue;
+    road.startShift = shift;
+    if (a.offset !== 0) moved.add(road.from);
+    if (b.offset !== 0) moved.add(road.to);
+  }
+  return moved;
 }
