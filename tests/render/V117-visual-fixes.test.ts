@@ -227,8 +227,8 @@ const pins = {
     // TASK-436: keep-clear boxes follow their lane's bends.
     // TASK-432: lot aisles are drawn up to the kerb of a street they are not joined to.
     // TASK-437: r:636 and r:933 share one crossing band and stop line at n:635.
-    // TASK-494: no gore past r:958's stop lines at n:647 (n:27's sliver of chevrons).
-    de: '0601b1ba46c5dbc68d8ec037832f990af304b889983c96c3ae88c97726a90685',
+    // TASK-494: n:27's gore ends at r:958's stop lines at n:647.
+    de: '44955352d7aac78f1482c9129e1e5885fe98b7a35055451a1ce680911732e0f0',
     // TASK-214: lanes through splits and merges (Munich: r:589, r:728, the n:27 and n:194 ramps).
     // TASK-233: Munich's 10 Trappentreustraße roads are shared lanes (sharedLane inferred, no centre line).
     // TASK-235 (TASK-221): lane transitions carried through plain nodes (Munich: the n:194 ramp, r:259).
@@ -240,8 +240,8 @@ const pins = {
     // TASK-432: lot aisles are drawn up to the kerb of a street they are not joined to.
     // TASK-437: r:636 and r:933 share one crossing band and stop line at n:635.
     // TASK-494: edge lines stop at other carriageways' lanes (12 roads); keep-clear legends of
-    // lanes abreast stand side by side (17 roads); no gore past r:958's stop lines at n:647.
-    us: '7930c545b6c74a2848f8385211ed74c9a68e6a26bf59e993857778cca10303d6',
+    // lanes abreast stand side by side (17 roads); n:27's gore ends at r:958's stop lines.
+    us: 'a8e93ed8b15fd43abe3919531f138abd48fa916aa3f8e1dfe7c9926a08a1972b',
   },
   sindelfingen: {
     // TASK-136/151: Sindelfingen's 18 crossing facilities gain `spans`, `stops` and `railSpans`; without them it equals main's pin.

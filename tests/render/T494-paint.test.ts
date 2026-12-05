@@ -156,16 +156,24 @@ test('T494: a turn arrow is drawn whole, not squashed at its lane start', () => 
 });
 
 test("T494: a gore's chevrons end at its branches' stop lines", () => {
-  const { city, node, road } = buildCity('Gore', 494);
+  const { city, node, road, signal } = buildCity('Gore', 494);
   const split = node(0, 0);
   road(node(-120, 0), split, { roadClass: 'primary', lanes: 3 });
   const ends = [node(100, -2), node(100, 6)];
   const main = road(split, ends[0]!, { roadClass: 'primary', lanes: 2, via: [{ x: 20, y: -2 }] });
-  road(split, ends[1]!, { roadClass: 'ramp', lanes: 1, via: [{ x: 20, y: 6 }] });
-  for (const end of ends) {
-    road(end, node(100, end.pos.y - 60), { roadClass: 'primary', lanes: 1 });
-    road(end, node(160, end.pos.y), { roadClass: 'primary', lanes: 1 });
-  }
+  const ramp = road(split, ends[1]!, { roadClass: 'ramp', lanes: 1, via: [{ x: 20, y: 6 }] });
+  // Each branch ends at a signal: a stop line is drawn.
+  [main, ramp].forEach((branch, i) => {
+    const end = ends[i]!;
+    const arms = [
+      road(end, node(100, end.pos.y - 60), { roadClass: 'primary', lanes: 2 - i }),
+      road(end, node(160, end.pos.y), { roadClass: 'primary', lanes: 2 - i }),
+    ];
+    signal(end, [
+      [branch, arms[0]!],
+      [branch, arms[1]!],
+    ]);
+  });
   const net = compiled(city);
   const r = roadOf(net, main.id);
   // The branches run side by side to their junctions; their stop lines 15 m before the cuts.

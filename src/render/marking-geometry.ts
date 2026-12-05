@@ -2506,19 +2506,33 @@ function branchEdges(city: CompiledCity, road: CRoad, atEnd: boolean) {
   return { edges, roads };
 }
 
-/** TASK-494: where on `edge` (from the gore's node) the stop lines of a diverge's branch roads lie:
- * a gore's chevrons end at the first, as channelizing lines do (MUTCD 2009 section 3B.16: a stop
- * line marks where vehicles stop; the junction and its crossing beyond are kept clear; TSRGD 2016
- * diagram 1040 hatching stands between the carriageways, not across a junction mouth). Philadelphia
- * `r:17` and `r:1078` run beside each other to their stop lines, so the gore ran into the junction. */
-function stopsAlong(city: CompiledCity, roads: number[], node: CNode, edge: Vec2[]): number[] {
+/** TASK-494: where along `a` (from the gore's node) the stop or give-way lines of a diverge's
+ * branch roads lie, beside the gore's edge `own` (`a` or `b`): a gore's chevrons end at the first,
+ * as channelizing lines do (MUTCD 2009 section 3B.16: a stop line marks where vehicles stop; the
+ * junction and its crossing beyond are kept clear; TSRGD 2016 diagram 1040 hatching stands between
+ * the carriageways, not across a junction mouth). Philadelphia `r:17` and `r:1078` run beside each
+ * other to their stop lines, so the gore ran into the junction. Only lines that are drawn and lanes
+ * beside the gore count: a branch that runs on through a node where no line is drawn (York
+ * `r:3285` at `n:115`) keeps its gore. */
+function stopsAlong(
+  city: CompiledCity,
+  roads: number[],
+  node: CNode,
+  own: Vec2[],
+  a: Vec2[],
+): number[] {
   return roads.flatMap((i) => {
     const road = city.roads[i]!;
     if (road.to === node.idx || !city.nodes[road.to]!.outline.length) return [];
-    return road.lanes.map((k) => {
+    return road.lanes.flatMap((k) => {
       const lane = city.lanes[k]!;
-      return nearestOnPolyline(edge, pointAtDistance(lane.polyline, lane.cumulative, lane.stopM))
-        .along;
+      const line = approachMarkings(city, lane);
+      if (!line.stop && !line.yield) return [];
+      const on = nearestOnPolyline(
+        own,
+        pointAtDistance(lane.polyline, lane.cumulative, lane.stopM),
+      );
+      return on.away > lane.widthM ? [] : [nearestOnPolyline(a, on.point).along];
     });
   });
 }
@@ -2577,7 +2591,8 @@ export function paintedGores(city: CompiledCity, node: CNode): PaintedGore[] {
       const limit = Math.min(
         lengths.at(-1)!,
         otherLengths.at(-1)!,
-        ...[rampBranch, mainBranch].flatMap((branch) => stopsAlong(city, branch.roads, node, a)),
+        ...stopsAlong(city, rampBranch.roads, node, a, a),
+        ...stopsAlong(city, mainBranch.roads, node, b, a),
       );
       const noseWidth = city.lanes[main.lanes[0]!]!.widthM;
       let endA = limit;
@@ -2886,9 +2901,13 @@ function buildTransitionMarkings(
   // of one carriageway widening or fanning (2 to 5 lanes at Freiburg's n:1146 and n:1169), where
   // the ground has plain lanes: no hatch there. Hatched gores between roads with an island are
   // `paintedGores`'.
-  // TASK-494: other carriageways' lanes are travelled way: no hatch or merge arrow on them
-  // (Heathrow `r:5144` on `r:10040`, two arms drawn on each other past their fork).
-  const elsewhere = otherLanes(city, road, 0);
+  // TASK-494: other carriageways' lanes are travelled way: no merge arrow on them (Heathrow
+  // `r:5144` on `r:10040`, two arms drawn on each other past their fork), and no hatch on one
+  // that crosses the taper away from the road's nodes. A fork's arms share the pavement where they
+  // part, so a hatch there stays whole (Zurich `r:2976` and the service road `r:1185` from
+  // `n:1183`).
+  const elsewhere = otherLanes(city, road, 0),
+    across = otherLanes(city, road, 0, true);
   for (const item of geometry.lanes) {
     const lane = city.lanes[item.lane]!;
     const taper = lane.taperEndM;
@@ -2915,7 +2934,7 @@ function buildTransitionMarkings(
     ];
     const between = [...section(nominal), ...section(actual).reverse()];
     let rings = clearCentrelines(city, intersect(unionRings([between]), [road.surface]));
-    if (elsewhere.length) rings = subtract(rings, elsewhere);
+    if (across.length) rings = subtract(rings, across);
     const at = lane.lengthM - taper;
     const h = headingAtDistance(lane.polyline, lane.cumulative, at);
     for (const ring of rings.filter((r) => areaD(r) > 0.15)) {

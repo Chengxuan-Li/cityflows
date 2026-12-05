@@ -231,14 +231,24 @@ export const separateCarriageways = (a: CRoad, b: CRoad): boolean =>
  * as closed rings `insetM` inside their lane blocks. TASK-436's `forkLanes` took the arms of a
  * fork only; a carriageway further along an arm (Philadelphia `n:814`, `r:1697` on `r:1751` and
  * `r:1056`), one meeting it at a node from the side (Boston `n:541`) or crossing it without a
- * node lies on its lanes as well.
+ * node lies on its lanes as well. `apart`: only those that share no node with `road`.
  */
-export function otherLanes(city: CompiledCity, road: CRoad, insetM: number): Vec2[][] {
+export function otherLanes(
+  city: CompiledCity,
+  road: CRoad,
+  insetM: number,
+  apart = false,
+): Vec2[][] {
   let rings = armRings.get(city);
   if (!rings) armRings.set(city, (rings = new Map()));
+  const ends = [road.from, road.to];
   return roadsNear(city, boxOf(road.surface))
     .map((i) => city.roads[i]!)
-    .filter((other) => separateCarriageways(road, other))
+    .filter(
+      (other) =>
+        separateCarriageways(road, other) &&
+        !(apart && (ends.includes(other.from) || ends.includes(other.to))),
+    )
     .sort((a, b) => a.idx - b.idx)
     .flatMap((other) => {
       const key = `${other.idx} block ${insetM}`;
