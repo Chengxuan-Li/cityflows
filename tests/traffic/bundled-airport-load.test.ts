@@ -49,6 +49,9 @@ import { limit } from '../timeouts';
 // 5.6 cm longer (2,490.14 to 2,490.20 m) over the fork it bends.
 // TASK-471 phase 2 (narrower stop lines) re-pins the four graphs; London City's first ten minutes move (r:93#0's
 // line, 6.9 m); loaded states, boards and transit unchanged.
+// TASK-449 rule 2 / TASK-439 (fork lines, slip-lane placement, fitted widths) re-pin Zurich's, Boston's and
+// Heathrow's graphs and bus routes on them; Zurich's and Heathrow's road traffic after ten minutes moves.
+// Loaded states and flight boards unchanged (airside days identical to the references).
 // TASK-471's leftovers (moved lines keep off every crossing, clear of the node behind, at one line across the
 // approach) re-pin the four graphs; London City's first ten minutes move; Heathrow's transit moves (sp:34897
 // stands at r:9605#0's moved line, 19.32 m, not past it at 22.82 m); loaded states and boards unchanged.
@@ -64,24 +67,24 @@ const pins = [
   },
   {
     id: 'zurich-airport',
-    compiled: 'ec41f910691bafe75c4caea3b482c40edba58524c73722b13ef33d58b7b30f6e',
-    state: [3873271305, 2666094214],
+    compiled: '3a8191377bda6b0c5fc9dd5996e116d7f218b7f6f57f24c68f21aa11f9ed253c',
+    state: [3873271305, 941391468],
     board: 'f0b7bc5b71b5e04b1cad6b1849863054b40c4b809fc960a0d72f7b80f1204ffe',
-    transit: 'f9ff35238ff621314d2de1b428f73b53fa657ce185a6a643ec99a93d3194d37c',
+    transit: '80eceffc2dfa85d30394c907292f0e9134fbaa3a084cc5b19b6dc5f1dfd24833',
   },
   {
     id: 'boston-logan',
-    compiled: 'cd08eeefafbdb4fae8f593c1d58f63192109d67ebda977f8a1af66e3cdfc2d9b',
+    compiled: 'dafaefccff522c3a7ee12b6b05fcba3ad84e133073c6cdba10ea2f49bf59b439',
     state: [3995881477, 3026162859],
     board: 'fd7da6fa26993fa5da7501a6aab4159f8acf350f63799f2d24aeeb1644d461fb',
-    transit: '93714f50b335c2a4510519f3a5ec386581d65901ea2eb1f4e35c7595b5c36abc',
+    transit: 'fb6e9975edc67bd07149f8157dc30b6876fff84ec16b085766eb944e59cb1333',
   },
   {
     id: 'heathrow',
-    compiled: 'c9b2c07ce99caa7161aa9416d5d75f2f38639fd705645fa7f719b9d93b508dfb',
-    state: [1974303804, 610239377],
+    compiled: 'c005460f2b12acee3f50d3117f895f4bea501e96a8cd128f2c93710c2d691bd3',
+    state: [1974303804, 2968238155],
     board: '435dc959537475c17c6bf90a6934b8882ab64c0773940341c03a49d4c60e3e98',
-    transit: '570c66ddedb82d46b5f657f487c34772846c9a1751ccf9c88c50177366e833ae',
+    transit: 'c7f2b87997c2ef6f1fdac844d16a826c9145bc99a1f1901b6dca9f778a21e8d2',
   },
 ];
 

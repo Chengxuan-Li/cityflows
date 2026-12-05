@@ -102,8 +102,9 @@ test.each(tierCities(['munich-donnersberger', 'sindelfingen-a81']))(
             // TASK-348 + TASK-351: both on main (crossings laid out as plain nodes; the new circulation core).
             // TASK-254: the A 81's `placement=right_of:1` (r:464, r:1252, r:1254 set 1.75 m right).
             // TASK-471: six stop lines move back where a waiting car stood in another road's lane.
+            // TASK-449: Sindelfingen's fork n:673 keeps Benzstraße's line (its branch follows that direction).
             // TASK-471 leftovers: moved lines keep off crossings, behind the node too, at one line.
-            '43bb6defb534c851107bd8fe519408a18785d675dbfe42666ef2b60b63fe97ee',
+            '6ea3f5fb9e2781db62625517e3036ee6e913df5dec2d9735fe759375a0cd4235',
           ];
     // TASK-372's German country metadata and V114's display setting leave this network unchanged.
     const { markingTheme, country, ...originalCity } = off.city;
