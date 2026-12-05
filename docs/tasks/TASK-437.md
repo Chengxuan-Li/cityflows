@@ -1,6 +1,7 @@
 # TASK-437 — Acute and lobed junctions
 
-Status: Phase 1 (diagnosis) done 2026-11-30, `docs/findings/2026-11-30-junctions/`. Owner: Claude subagent. Branch `task/437-junction-shapes`.
+Status: Phase 1 (diagnosis) done 2026-11-30, `docs/findings/2026-11-30-junctions/`; phase 2 merged (PR 20, 47); phase 3 (sprint package 2a, with
+TASK-371) ready for review 2026-12-05 on `task/437-phase3`, `docs/findings/2026-12-05-junction-shapes/`. Owner: Claude subagent.
 
 **Finding (TASK-402, class 4).** V-shaped stop lines and broken crossings at arms under 30 degrees (with the owner's open report on the
 10 m setback cap, B21, B26, B31); kerb lobes and dividers in an S in Freiburg's groups (`n:651`, `n:717`, `n:744`, `n:1152`/`n:1169`);
@@ -42,3 +43,21 @@ changes on `r:1631`). Pictures: `*-band-before.png`, `*-band-after.png` in the f
 Geometry audit, ten cities: every width, gap, fold, through, overlap, bulge, join, corner, void and lane-extent figure identical; painted length 1 m less in Munich, 4 to 8 m in
 Philadelphia. Archives are fresh as they are. Pins moved: Munich's compile hashes (the four stop positions, nothing else), arrows and paint (`r:636`, `r:933`) and one curb
 strip. T41.2 lets a band of entering arms lie on their overlap inside the outline.
+
+## Phase 3: mapped transitions (2026-12-05, sprint package 2a with TASK-371)
+
+The TASK-492 re-audit's group D (31 acute and lobed junctions) and H (2 stub inner roads), worst example Freiburg `n:651`. Cause by experiment:
+a `placement=transition` way (`r:775`) is centred on its diagonal line while its lanes run straight on, so the block leaves `n:652` up to a lane
+width off the lanes it continues. Rule (`transitionShifts` in `junctions.ts`, called from `compile.ts` after the continuation layout): at a junction
+cut the continuation layout leaves alone, the transition's block starts where the road it continues lies (TASK-071) and runs on along it through
+the cut, then eases onto its own line (quintic Hermite); the node's cuts are worked out again. It keeps its line at a lane gain or drop, for a
+transition continuing a transition or a chain of them, and where the ease would be tighter than 5 m radius (inside the AASHTO P vehicle's turning
+path). Three Freiburg roads take it (`r:775`, `r:818`, `r:877`); every other compiled network, Lübeck's included, is identical to main.
+
+- Places: Freiburg `n:651` and `n:413` better, the other 35 group entries unchanged, none worse; Freiburg's and Lübeck's 150 places: 5 frames
+  differ visibly (all the two better places), none worse.
+- Contract question: yes, as a network rule; the importer's half (keep `placement`) is package 2b's with an archive rebuild.
+- TASK-371: Freiburg `n:776` is a lane drop in a group surface (class G, render or continuity); Philadelphia P17's stop line and signal in the
+  parkway belong to a signalised inner node, a traffic change the TASK-371 owner decision rules out. Both left, reasons in the findings.
+- Not reachable in this package's files: Heathrow's gyratory links (`sideBySide`, `continuity.ts`), Zurich's X-crossing carriageways
+  (importer or continuity), continuation pairs (`n:799`, `n:2168`).
