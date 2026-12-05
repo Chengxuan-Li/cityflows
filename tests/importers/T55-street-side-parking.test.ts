@@ -409,9 +409,9 @@ test.each(
         // TASK-348: Sindelfingen's signalised crossings n:422 and n:733 laid out as plain nodes.
         // TASK-254: the A 81's `placement=right_of:1` (r:464, r:1252, r:1254 set 1.75 m right).
         // TASK-471: six stop lines move back where a waiting car stood in another road's lane.
+        // TASK-449: Sindelfingen's fork n:673 keeps Benzstraße's line (its branch follows that direction).
         // TASK-440 phase 2: lane gains taper on the road before (r:595 to r:1058 at Tor 5, the A 81's r:1255 to r:1252).
-        // TASK-440 phase 2: lane gains taper on the road before (r:595 to r:1058 at Tor 5, the A 81's r:1255 to r:1252).
-        'f9f89c4e3f617c6969a92615ddaadadc83e5cd2efeb4c2f21bfeb8a95188c8fd',
+        '5fceb0eb3b04d16031219d7d27691d417fe7e8e3f8543f621a8188214b876877',
   );
   writeFileSync(`node_modules/.cache/task119-${name}.json`, JSON.stringify(counts, null, 2));
   expect(skipped).toEqual([]);

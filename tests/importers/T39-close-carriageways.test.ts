@@ -262,7 +262,11 @@ const corridorResiduals: Record<string, string> = {
  * and pushOverlapping sets them apart, eased to zero toward their ends. */
 // TASK-254 (TASK-242): none left. The A 81's carriageways are tagged `placement=right_of:1`, which
 // sets each block 1.75 m away from the median, so r:464/r:543 and r:1252/r:545 no longer meet.
-const sindelfingenResiduals: Record<string, string> = {};
+const sindelfingenResiduals: Record<string, string> = {
+  // TASK-449: at n:673 the fork whose one branch is a direction of Benzstraße follows that
+  // direction's own line, so the two directions meet there instead of parting (0.13 m2).
+  'r:873/r:874': 'Benzstraße, its two directions held together at the fork n:673.',
+};
 
 test.each(tierCities(auditCities))(
   'T39.2: %s lane overlap outside the outlines and group surfaces (measure 9)',

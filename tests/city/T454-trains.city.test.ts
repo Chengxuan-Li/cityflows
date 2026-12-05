@@ -21,7 +21,9 @@ const cities = [
   ['freiburg', false, '7c8aa200/427b4cee', '8387c1d9b82d8e7e'],
   ['heathrow', false, 'f4ec4b66/786bcc6d', 'c41dec9dd0575198'],
   ['london-city-airport', true, '70839f0a/f142339d', '57cffda1970c3efa'],
-  ['luebeck', true, '88207a81/f37b9e42', '38103aebce247de2'],
+  // TASK-449: Lübeck's import allocates one id more, so its rail ids and the generated trains'
+  // offsets move.
+  ['luebeck', true, 'f45221d6/6e6d25f8', '42a9bcf5731763fd'],
   ['munich', false, '0d505d0f/6f7324ad', '3c1ef972182ac56b'],
   ['philadelphia', true, 'f49a8097/390ffd98', 'fd584f0e9c43fbd5'],
   ['sindelfingen', true, 'b28ccd7f/7c92a9e3', '0db9c8de2cbc9d98'],

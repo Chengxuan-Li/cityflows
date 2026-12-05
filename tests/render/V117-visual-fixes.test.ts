@@ -261,12 +261,13 @@ const pins = {
     // TASK-279: crossing walk links that draw no paint are `unmarked` (Sindelfingen).
     // TASK-385: the mapped A 81 placement opens the median between the carriageways.
     // TASK-471: six stop lines move back where a waiting car stood in another road's lane.
+    // TASK-449: Sindelfingen's fork n:673 keeps Benzstraße's line (its branch follows that direction).
     // TASK-440 phase 2: lane gains taper on the road before (r:595 to r:1058 at Tor 5, the A 81's r:1255 to r:1252).
-    // TASK-440 phase 2: lane gains taper on the road before (r:595 to r:1058 at Tor 5, the A 81's r:1255 to r:1252).
-    compile: '57ac2cf4220548a4434866d832dfb57a7701841fa48945e7caa1fb7ea43ee887',
+    compile: '50442fca5128049fdecfea491664648c8bff0dcfb803d39a6a878ef812889198',
     // TASK-271: Sindelfingen's 48 passage roads at grade; a works block splits in two.
     // TASK-351: Entenseestraße's loop joins the circulation core; p:1408, p:1410 move onto it.
-    lamps: 'cfc8ab1422b573c55a20cc8446b527805ca0db8a08f9887bc03293c320b3f7c6',
+    // TASK-449: Sindelfingen's fork n:673 keeps Benzstraße's line (its branch follows that direction).
+    lamps: '4234d9cd1981d8504693dc48b973e9fd0f3d6ea1a7f66a3340ed5b52b4d5ed39',
     // TASK-235 (TASK-221): lane transitions carried through plain nodes (Sindelfingen geometry moves by millimetres).
     // TASK-271: Sindelfingen's 48 passage roads at grade; a works block splits in two.
     // TASK-290: Sindelfingen's garage mouth moves from r:97 to r:954 and changes the curb openings.
@@ -276,8 +277,9 @@ const pins = {
     // TASK-385: curbs follow the placed A 81 lane blocks.
     // TASK-436: no side-by-side strip in the lanes of the forks r:13/r:439 and r:435/r:1004.
     // TASK-432: lot aisles are drawn up to the kerb of a street they are not joined to.
+    // TASK-449: Sindelfingen's fork n:673 keeps Benzstraße's line (its branch follows that direction).
     // TASK-440 phase 2: lane gains taper on the road before (r:595 to r:1058 at Tor 5, the A 81's r:1255 to r:1252).
-    curbs: '2fd00915bdf895fe2ca861f4d3dfcc65bb4be0d7e9799cca323aa306fad8882f',
+    curbs: '1dcdb1aa37bafb6de492983c2742e390ac4bad38d359e1496c6a720c7f364ac8',
     // TASK-233: 8 Sindelfingen roads are shared lanes (sharedLane inferred, no centre line).
     // TASK-240: arrows of the junction ahead on r:1057 and r:821.
     // TASK-241: no hatch at lane gains (5 roads).
@@ -293,8 +295,9 @@ const pins = {
     // TASK-432: lot aisles are drawn up to the kerb of a street they are not joined to.
     // TASK-471: six stop lines move back where a waiting car stood in another road's lane.
     // TASK-494: no merge arrow on r:137's taper (7.8 m lane, 5.5 m taper).
+    // TASK-449: Sindelfingen's fork n:673 keeps Benzstraße's line (its branch follows that direction).
     // TASK-440 phase 2: lane gains taper on the road before (r:595 to r:1058 at Tor 5, the A 81's r:1255 to r:1252).
-    de: 'e82301cd8c95d789ea0376329330671b86b51dd6c3c074db30d330513f0c0c4d',
+    de: 'ba43772595a650f4100598468a3489121b81e3fcfe755c9a77ffa9d65cc02eed',
     // TASK-235 (TASK-221): lane transitions carried through plain nodes (Sindelfingen geometry moves by millimetres).
     // TASK-240: arrows of the junction ahead on r:1057 and r:821.
     // TASK-241: no hatch at lane gains (5 roads).
@@ -310,9 +313,9 @@ const pins = {
     // TASK-471: six stop lines move back where a waiting car stood in another road's lane.
     // TASK-494: edge lines stop at other carriageways' lanes (22 roads); keep-clear legends of
     // lanes abreast stand side by side (8 roads); no merge arrow on r:137's taper.
+    // TASK-449: Sindelfingen's fork n:673 keeps Benzstraße's line (its branch follows that direction).
     // TASK-440 phase 2: lane gains taper on the road before (r:595 to r:1058 at Tor 5, the A 81's r:1255 to r:1252).
-    // TASK-440 phase 2: lane gains taper on the road before (r:595 to r:1058 at Tor 5, the A 81's r:1255 to r:1252).
-    us: 'fc5011c5c60f38b4ee59f05269cb679cee0fab00bb819508c3335b1b93442f03',
+    us: 'd0f6f96ecc0f205a12d02fd561072f83b31f9d424700a42f712fe54c31d6c2c8',
   },
 } as const;
 const hash = (value: unknown) =>

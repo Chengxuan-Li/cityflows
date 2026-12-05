@@ -201,6 +201,61 @@ unitTest('T33.5: the branches of a fork on a curve follow it, side by side until
   expect(overlapM2(roadOf(net, main.id).surface, roadOf(net, ramp.id).surface)).toBeLessThan(5);
 });
 
+unitTest('T33.7: a street that runs on past a side branch keeps its lanes on its line', () => {
+  // Heathrow n:2533: a one-lane road joins a two-lane street that runs on with two lanes. On the
+  // mean of the two lines the street moved 2.5 m off its own and back (TASK-449).
+  const { city, node, road } = buildCity('Street and side branch', 1);
+  const at = node(0, 0);
+  const tertiary = { roadClass: 'tertiary', speedKmh: 50 } as const;
+  road(at, node(200, 0), { ...tertiary, lanes: 2 }).name = 'Main Street';
+  const street = road(node(-200, 0), at, { ...tertiary, lanes: 2 });
+  street.name = 'Main Street';
+  const side = road(node(-190, 60), at, tertiary);
+  side.name = 'Side Street';
+  const net = compiled(city);
+  expect(offOwn(net, city, street.id)).toBeLessThan(0.05);
+  expect(overlapM2(roadOf(net, street.id).surface, roadOf(net, side.id).surface)).toBeLessThan(1);
+});
+
+unitTest(
+  'T33.8: an unnamed motorway that runs on past a joining service road keeps its line',
+  () => {
+    // Zurich n:1117: a one-lane service road joins a two-lane motorway; neither is named, so the
+    // motorway is the branch of the trunk's class (TASK-449).
+    const { city, node, road } = buildCity('Motorway and service road', 1);
+    const at = node(0, 0);
+    const motorway = { roadClass: 'motorway', speedKmh: 100, lanes: 2 } as const;
+    road(at, node(300, 0), motorway);
+    const street = road(node(-300, 0), at, motorway);
+    const side = road(node(-290, 60), at, { roadClass: 'service', speedKmh: 30 });
+    const net = compiled(city);
+    expect(offOwn(net, city, street.id)).toBeLessThan(0.05);
+    expect(overlapM2(roadOf(net, street.id).surface, roadOf(net, side.id).surface)).toBeLessThan(1);
+  },
+);
+
+unitTest('T33.9: a one-way branch leaving a two-way street does not part its directions', () => {
+  // Zurich n:1098, Heathrow n:3918: a one-lane road leaves one direction of a two-way street that
+  // curves away. On the fork's straight ray that direction left its other one by up to 6.6 m; on
+  // its own line the street stays one carriageway (TASK-449).
+  const { city, node, road, street } = buildCity('Branch off a two-way street', 1);
+  const at = node(0, 0);
+  street(node(-200, 0), at);
+  const end = node(200, -60);
+  const [east, west] = street(at, end);
+  const via = [
+    { x: 80, y: -5 },
+    { x: 140, y: -25 },
+  ];
+  east!.centerline = [at.pos, ...via, end.pos];
+  west!.centerline = [end.pos, ...via.reverse(), at.pos];
+  road(at, node(200, 0), { roadClass: 'service', speedKmh: 30 });
+  const net = compiled(city);
+  // The other direction, not part of the fork, reads 0.33 m on this curve: the measure's own
+  // error. On the ray the branch's direction was 4.7 m off its line.
+  expect(offOwn(net, city, east!.id)).toBeLessThan(offOwn(net, city, west!.id) + 0.05);
+});
+
 unitTest('T33.6: a shared lane that splits past the parting keeps the ray', () => {
   // Boston n:2057: one lane into a two-lane loop and a ramp, which part 7 m out while the ramp
   // still moves 7 m off the lanes beside it: on the branches' mean line its lane folded.

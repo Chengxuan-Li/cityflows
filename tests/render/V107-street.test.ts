@@ -205,9 +205,9 @@ const baselines = {
   // TASK-279: crossing walk links that draw no paint are `unmarked` (Sindelfingen).
   // TASK-385: the mapped A 81 placement opens the median between the carriageways.
   // TASK-471: six stop lines move back where a waiting car stood in another road's lane.
+  // TASK-449: Sindelfingen's fork n:673 keeps Benzstraße's line (its branch follows that direction).
   // TASK-440 phase 2: lane gains taper on the road before (r:595 to r:1058 at Tor 5, the A 81's r:1255 to r:1252).
-  // TASK-440 phase 2: lane gains taper on the road before (r:595 to r:1058 at Tor 5, the A 81's r:1255 to r:1252).
-  'sindelfingen-a81': '57ac2cf4220548a4434866d832dfb57a7701841fa48945e7caa1fb7ea43ee887',
+  'sindelfingen-a81': '50442fca5128049fdecfea491664648c8bff0dcfb803d39a6a878ef812889198',
 };
 const lampCounts = {
   grid: [0, 0],
