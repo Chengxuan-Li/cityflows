@@ -83,7 +83,8 @@ const baselines = {
   // TASK-348 + TASK-351: both on main (crossings laid out as plain nodes; the new circulation core).
   // TASK-254: the A 81's `placement=right_of:1` (r:464, r:1252, r:1254 set 1.75 m right).
   // TASK-471: six stop lines move back where a waiting car stood in another road's lane.
-  'sindelfingen-a81': '44a19f879d10aeeb434bfae8e6f13cc7c9ccfa1dc3ce266792f45f5c22977235',
+  // TASK-471 leftovers: moved lines keep off crossings, behind the node too, at one line.
+  'sindelfingen-a81': '43bb6defb534c851107bd8fe519408a18785d675dbfe42666ef2b60b63fe97ee',
 };
 
 unitTest(

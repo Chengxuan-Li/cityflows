@@ -205,4 +205,34 @@ describe('TASK-471 stop lines where a waiting car is clear', () => {
       expect(net.lanes.filter((lane) => lane.stopMoved)).toEqual([]);
     }
   });
+
+  // TASK-471 leftovers (sprint 2026-12-05).
+  it('a moved line keeps off a crossing it stood on', () => {
+    // Arms 20 degrees apart: the car at the end of r:7#0 stands on its own end crossing; the
+    // first place clear of the other arm is still on it, the line goes on behind it.
+    const city = sixArms({ apart: 20 });
+    const net = compiled(city);
+    const lane = net.lanes[net.index.lane.get('r:7#0')!]!;
+    const span = crossingSpan(net, lane, true, city)!;
+    const [near, far] = [Math.min(span.nearM, span.farM), Math.max(span.nearM, span.farM)];
+    const on = (stopM: number) =>
+      near < stopM - DESIGN_CAR.gapM && far > stopM - DESIGN_CAR.gapM - DESIGN_CAR.lengthM;
+    expect(on(lane.lengthM)).toBe(true);
+    expect(lane.stopMoved).toBe(true);
+    expect(on(lane.stopM)).toBe(false);
+    expect(waitsClear(net, lane)).toBe(true);
+  });
+
+  it('the lanes of an approach stop at one line', () => {
+    // Two lanes a way, arms 12 degrees apart: only the inner lane of r:4 reaches into the other
+    // arm, and both stop as far back from the end (a line parallel to the cut).
+    const net = compiled(sixArms({ apart: 12, lanes: 2 }));
+    for (const id of ['r:4', 'r:13']) {
+      const lanes = net.roads[net.index.road.get(id)!]!.lanes.map((i) => net.lanes[i]!);
+      const back = lanes.map((lane) => lane.lengthM - lane.stopM);
+      expect(back[0], id).toBeGreaterThan(0);
+      for (const b of back) expect(b, id).toBeCloseTo(back[0]!, 9);
+      for (const lane of lanes) expect(waitsClear(net, lane), lane.id).toBe(true);
+    }
+  });
 });

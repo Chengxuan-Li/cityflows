@@ -205,7 +205,8 @@ const baselines = {
   // TASK-279: crossing walk links that draw no paint are `unmarked` (Sindelfingen).
   // TASK-385: the mapped A 81 placement opens the median between the carriageways.
   // TASK-471: six stop lines move back where a waiting car stood in another road's lane.
-  'sindelfingen-a81': '228161b3b0f6795e0a9ca221ab73e73ae543917ce080fa8f088008fc2b5f07c0',
+  // TASK-471 leftovers: moved lines keep off crossings, behind the node too, at one line.
+  'sindelfingen-a81': '9a49af0f1ae1bc3d997c807a0aafd3ce5c957e37b2b59b902c3b47b174da5eb3',
 };
 const lampCounts = {
   grid: [0, 0],

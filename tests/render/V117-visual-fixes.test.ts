@@ -261,7 +261,8 @@ const pins = {
     // TASK-279: crossing walk links that draw no paint are `unmarked` (Sindelfingen).
     // TASK-385: the mapped A 81 placement opens the median between the carriageways.
     // TASK-471: six stop lines move back where a waiting car stood in another road's lane.
-    compile: '228161b3b0f6795e0a9ca221ab73e73ae543917ce080fa8f088008fc2b5f07c0',
+    // TASK-471 leftovers: moved lines keep off crossings, behind the node too, at one line.
+    compile: '9a49af0f1ae1bc3d997c807a0aafd3ce5c957e37b2b59b902c3b47b174da5eb3',
     // TASK-271: Sindelfingen's 48 passage roads at grade; a works block splits in two.
     // TASK-351: Entenseestraße's loop joins the circulation core; p:1408, p:1410 move onto it.
     lamps: 'cfc8ab1422b573c55a20cc8446b527805ca0db8a08f9887bc03293c320b3f7c6',
@@ -290,7 +291,8 @@ const pins = {
     // TASK-432: lot aisles are drawn up to the kerb of a street they are not joined to.
     // TASK-471: six stop lines move back where a waiting car stood in another road's lane.
     // TASK-494: no merge arrow on r:137's taper (7.8 m lane, 5.5 m taper).
-    de: '8a6a2f5929f8e72ce489eb246cc9fd26d0e667a7e666cfd48ec3b5421cd3e8e3',
+    // TASK-471 leftovers: moved lines keep off crossings, behind the node too, at one line.
+    de: '6fa581ed0a01c0b268eb6f92b322fe029ac028552b51f7e6c1070e26d77af47a',
     // TASK-235 (TASK-221): lane transitions carried through plain nodes (Sindelfingen geometry moves by millimetres).
     // TASK-240: arrows of the junction ahead on r:1057 and r:821.
     // TASK-241: no hatch at lane gains (5 roads).
@@ -306,7 +308,8 @@ const pins = {
     // TASK-471: six stop lines move back where a waiting car stood in another road's lane.
     // TASK-494: edge lines stop at other carriageways' lanes (22 roads); keep-clear legends of
     // lanes abreast stand side by side (8 roads); no merge arrow on r:137's taper.
-    us: 'e57e2590dade7eea85a900d85c7a1eead44b4329c2356d1473a939279cf86a22',
+    // TASK-471 leftovers: moved lines keep off crossings, behind the node too, at one line.
+    us: 'f1f59ced963998d479916c1b907c200c4da9ba3973e6840b78c9ea3376cca9fb',
   },
 } as const;
 const hash = (value: unknown) =>
