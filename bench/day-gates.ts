@@ -79,15 +79,27 @@ const planned = ['cancelled', 'before_start', 'no_vehicle', 'blocked', 'replanne
 const longStandS = 1800;
 const off = runs.filter((r) => kindOf(r) === 'off');
 const on = runs.filter((r) => kindOf(r) !== 'off' && r.transit);
-const verdicts: { rule: string; checked: number; of: string; wrong: string[] }[] = [];
-function rule(name: string, list: StoredRun[], wrong: (r: StoredRun) => string[]) {
+const verdicts: {
+  rule: string;
+  checked: number;
+  of: string;
+  wrong: string[];
+  /** Listed, never a failure. */
+  reported?: true;
+}[] = [];
+function rule(name: string, list: StoredRun[], wrong: (r: StoredRun) => string[], reported?: true) {
   verdicts.push({
     rule: name,
     checked: list.length,
     of: 'runs',
     wrong: list.flatMap((r) => wrong(r).map((why) => `${id(r)}: ${why}`)),
+    ...(reported && { reported }),
   });
 }
+// Owner, 2026-12-05: the 1,800 s rules of rule 2 apply below saturation only. A run with
+// gridlocked car trips is past saturation: a bus there stands in the cars' queue, which is the
+// jam, not the service (TASK-458 repair item 11). Its stands are listed, not failed.
+const saturated = (r: StoredRun) => (r.hours.at(-1)?.gridlocked ?? 0) > 0;
 function sameHashes(name: string, list: StoredRun[], others: StoredRun[]) {
   let hours = 0;
   const wrong: string[] = [];
@@ -119,7 +131,7 @@ rule('2. no bus respawned or failed', on.filter(busesOf), (r) =>
     .filter(([why]) => !planned.includes(why))
     .map(([why, n]) => `${n} ${why}`),
 );
-rule('2. no bus or train standing over 1,800 s', on, (r) => {
+const standsOver = (r: StoredRun) => {
   const told = new Set(busesOf(r)?.blocked.map(({ block }) => block));
   const long = [
     ...(busesOf(r)?.stands ?? []).map((s) => ({
@@ -131,15 +143,19 @@ rule('2. no bus or train standing over 1,800 s', on, (r) => {
   return long
     .filter(({ s }) => s > longStandS)
     .map(({ what, fromS, s }) => `${what}, from ${clock(fromS)} for ${f(s)} s`);
-});
+};
+const below = on.filter((r) => !saturated(r));
+const past = on.filter(saturated);
+rule('2. no bus or train standing over 1,800 s (below saturation)', below, standsOver);
+rule('2. bus or train standing over 1,800 s past saturation', past, standsOver, true);
 rule('2. no bus past the end of its lane at the end', on, (r) =>
   // Of a run made before the column, unknown.
   (busesOf(r)?.pastEnd ?? []).map(({ block, at, beyondM }) => `${block} at ${at}, ${f(beyondM)} m`),
 );
 const leaveWait = (r: StoredRun) => busesOf(r)?.waitsToLeave.maxS ?? 0;
-rule('2. no bus waiting over 1,800 s to leave a stop', on, (r) =>
-  leaveWait(r) > longStandS ? [`${f(leaveWait(r))} s`] : [],
-);
+const leaveOver = (r: StoredRun) => (leaveWait(r) > longStandS ? [`${f(leaveWait(r))} s`] : []);
+rule('2. no bus waiting over 1,800 s to leave a stop (below saturation)', below, leaveOver);
+rule('2. bus waiting over 1,800 s to leave a stop past saturation', past, leaveOver, true);
 rule('2. every run done, cancelled or open with a reason; calls and trains add up', on, (r) =>
   openSums({ buses: busesOf(r), trains: r.transit!.trains }),
 );
@@ -220,7 +236,9 @@ const trainTable = table(
 
 const verdictOf = (r: StoredRun) => {
   if (kindOf(r) === 'off') return '-';
-  const bad = verdicts.filter(({ wrong }) => wrong.some((w) => w.startsWith(`${id(r)}:`)));
+  const bad = verdicts.filter(
+    ({ wrong, reported }) => !reported && wrong.some((w) => w.startsWith(`${id(r)}:`)),
+  );
   return bad.length ? `fails ${bad.map((v) => v.rule).join('; ')}` : 'passes';
 };
 const outcomes = table(
@@ -261,10 +279,11 @@ const openRuns = table(
 );
 
 const gates = verdicts
-  .map(({ rule, checked, of, wrong }) => {
+  .map(({ rule, checked, of, wrong, reported }) => {
     const list = wrong.slice(0, 12).map((w) => `\n  - ${w}`);
     if (wrong.length > 12) list.push(`\n  - and ${wrong.length - 12} more`);
-    return `- ${wrong.length ? 'FAIL' : 'pass'}: ${rule}. ${checked} ${of}${list.join('')}`;
+    const verdict = reported ? 'reported' : wrong.length ? 'FAIL' : 'pass';
+    return `- ${verdict}: ${rule}. ${checked} ${of}${list.join('')}`;
   })
   .join('\n');
 mkdirSync(out, { recursive: true });
@@ -417,4 +436,4 @@ await picture(
 );
 await browser.close();
 console.info(gates);
-process.exitCode = verdicts.some(({ wrong }) => wrong.length) ? 1 : 0;
+process.exitCode = verdicts.some(({ wrong, reported }) => !reported && wrong.length) ? 1 : 0;
