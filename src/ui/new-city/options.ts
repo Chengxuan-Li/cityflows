@@ -98,13 +98,13 @@ export function cityName(seed: number) {
   return `${word[0]!.toUpperCase()}${word.slice(1)}${suffix}`;
 }
 
-/** About 2 km² of streets, an organic grid with a river in Germany, its bus plan: the owner's
- * defaults (decision 3; the size stays the smaller one of main). */
+/** About 1,000 roads in an organic grid with a river in Germany and its bus plan. The 15-block
+ * default passes the browser's 15 s first-frame gate (TASK-493). */
 export function defaultForm(): CityForm {
   return {
     name: cityName(1),
     pattern: 'organic',
-    blocks: 9,
+    blocks: 15,
     density: DEFAULT_DENSITY,
     river: true,
     country: 'de',
