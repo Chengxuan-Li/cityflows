@@ -45,22 +45,21 @@ describe('TASK-464 the New-city form', () => {
     expect(formError({ ...form, seed: 0 })).toMatch(/seed/);
     expect(formError({ ...form, seed: 1.5 })).toMatch(/seed/);
     expect(formError({ ...form, name: ' ' })).toMatch(/name/);
-    // Decision 3 with main's size: about 2 km² of organic grid with a river, 150 residents a
-    // hectare, in Germany, with its bus plan.
+    // TASK-493's default: about 1,000 roads, with the other TASK-464 defaults unchanged.
     expect(form).toEqual({
       name: cityName(1),
       pattern: 'organic',
-      blocks: 9,
+      blocks: 15,
       density: 150,
       river: true,
       country: 'de',
       busPlan: true,
       seed: 1,
     });
-    // The fit against the importer's roads at seed 1 (TASK-464's report): within 7 %.
+    // The fit against the importer's roads at seed 1 (TASK-464 and TASK-493): within 7 %.
     const near = (roads: number, actual: number) =>
       expect(Math.abs(roads - actual) / actual).toBeLessThan(0.07);
-    near(roadsForPlan(plan(form)), 380);
+    near(roadsForPlan(plan(form)), 992);
     near(roadsForPlan(plan({ ...form, river: false, blocks: 5 })), 146);
     near(roadsForPlan(plan({ ...form, blocks: LARGEST_BLOCKS })), 1564);
     near(roadsForPlan(plan({ ...form, pattern: 'radial', blocks: 10 })), 382);
