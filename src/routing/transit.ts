@@ -2,6 +2,7 @@ import { distance, nearestOnPolyline } from '../geo/polyline';
 import type { Vec2 } from '../geo/vec2';
 import type { CompiledCity, CTransit, WalkGraph } from '../network';
 import { serviceDwellS, trainRunId, type TrainTimetable } from '../network/trains';
+import { statefulRailTimetable } from '../network/trains';
 import { railTimetable } from '../network/trams';
 import type { Run } from '../transit/blocks';
 import { MinHeap } from './heap';
@@ -321,12 +322,14 @@ export function transitNetwork(
   stepsFactor = 0.6,
   buses?: BusNetwork,
   previous?: TransitNetwork,
+  stateful = false,
 ): TransitNetwork | null {
-  if (buses) return buildTransit(city, walkSpeedMps, stepsFactor, buses, previous);
-  const key = `${walkSpeedMps}/${stepsFactor}`;
+  if (buses) return buildTransit(city, walkSpeedMps, stepsFactor, buses, previous, stateful);
+  const key = `${walkSpeedMps}/${stepsFactor}/${stateful}`;
   let byKey = networks.get(city);
   if (!byKey) networks.set(city, (byKey = new Map()));
-  if (!byKey.has(key)) byKey.set(key, buildTransit(city, walkSpeedMps, stepsFactor));
+  if (!byKey.has(key))
+    byKey.set(key, buildTransit(city, walkSpeedMps, stepsFactor, undefined, undefined, stateful));
   return byKey.get(key)!;
 }
 
@@ -334,12 +337,14 @@ function buildTransit(
   city: CompiledCity,
   walkSpeedMps: number,
   stepsFactor: number,
-  buses?: BusNetwork,
-  previous?: TransitNetwork,
+  buses: BusNetwork | undefined,
+  previous: TransitNetwork | undefined,
+  stateful: boolean,
 ): TransitNetwork | null {
   const rail = city.rail;
   if (!rail && !buses) return null;
-  const table = rail ? railTimetable(rail) : noTrains;
+  const planned = rail ? railTimetable(rail) : noTrains;
+  const table = rail && stateful ? statefulRailTimetable(rail, planned) : planned;
   const busStops = new Map(
     buses?.runs.flatMap(({ calls }) =>
       calls.map(({ stop }) => {

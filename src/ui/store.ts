@@ -10,6 +10,7 @@ import { createEditor, type CommitResult, type Editor } from '../editor';
 import { createEngineClient, type EngineClient } from '../host/client';
 import type { HostEvent } from '../host/protocol';
 import type { CompiledCity, Diagnostic } from '../network';
+import { railPlatformWarnings } from '../network/trains';
 import { compileOpened } from '../project/fit-connectors';
 import { openProject } from '../project/open';
 import { saveProject } from '../project/save';
@@ -310,7 +311,9 @@ export const useAppStore = create<AppState>((set, get) => {
           ...stacks(session, mode, cityEdit),
           project: { ...project, city, history: editor.history },
           compiled,
-          diagnostics,
+          diagnostics: compiled.rail
+            ? [...diagnostics, ...railPlatformWarnings(compiled.rail)]
+            : diagnostics,
         },
         run: stale ? { ...run, status: 'paused', achieved: 0, stale: true, patch: undefined } : run,
         selection: selectionAfterEdit(selection, session.compiled, compiled),

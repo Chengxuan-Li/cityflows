@@ -198,7 +198,14 @@ function createRun({
   const busNetwork = busPlan && { transit: compiled.transit!, runs: busPlan.runs };
   const network =
     walkers && (compiled.rail || busNetwork)
-      ? transitNetwork(compiled, params.walkSpeedMps, params.walkStepsFactor, busNetwork)
+      ? transitNetwork(
+          compiled,
+          params.walkSpeedMps,
+          params.walkStepsFactor,
+          busNetwork,
+          undefined,
+          params.trains === 'stateful',
+        )
       : null;
   const transit = network
     ? createTransit(

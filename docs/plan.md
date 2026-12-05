@@ -451,7 +451,7 @@ assigned. "Owns" is the file surface the task may touch; two active tasks never 
 | [TASK-454](tasks/TASK-454.md) | transit | Stateful trains wired behind a switch (S3-4) | contract | 450 | contract | phases 1 to 4 merged (PR 34, 39); phase 5 accepted by the owner 2026-12-01 and merged (PR 55) |
 | [TASK-455](tasks/TASK-455.md) | transit | Riders over buses and rail (S3-5) | contract | 452, 454 | contract | phases 1 to 4 merged (PR 45, 59) |
 | [TASK-456](tasks/TASK-456.md) | transit | Editing lines, timetables and depots (S3-6) | contract | 450 | contract | phases 1 to 4 merged (PR 35, 48, 50) |
-| [TASK-457](tasks/TASK-457.md) | transit | Rail branching, splitting and joining (S3-7) | contract | 454, 455 | contract | phase 1 count merged (PR 51); phases 2 to 4 not started |
+| [TASK-457](tasks/TASK-457.md) | transit | Rail branching, splitting and joining (S3-7) | contract | 454, 455 | implemented | Phase 1 count merged (PR 51). Phase 2 derives branch slots from served tracks (Freiburg trams in the bundled cities). Phase 5 length warning. No platform choice, split/join, or branch UI. |
 | [TASK-458](tasks/TASK-458.md) | transit | Day gates for transit on the ten cities (S3-8) | contract | 455 | contract | phases 1 to 5 merged (PR 52, 64, 90); rule 2 read below saturation only (owner 2026-12-05) |
 | [TASK-461](tasks/TASK-461.md) | citygen | Generated cities: street plan as OSM XML (GC-1) | contract | 425 | contract | phases 1 to 3 merged 2026-12-02 (PR 72, 78): organic and radial plans, river and bridges, Country |
 | [TASK-462](tasks/TASK-462.md) | citygen | Generated cities: blocks, places, people, jobs, parking (GC-2) | contract | 425 | contract | merged 2026-12-02 (PR 76): blocks, buildings, people, jobs, parking |
