@@ -40,7 +40,7 @@ ridership, depots, timetables, trams and trains.
    *Gate:* every generated stop read, none refused, in both driving sides, 10 seeds.
 2. **Lines.** `generate` on the imported city, seeded from the city seed, as it is. *Gate:* same plan bytes twice; no U-turn in a
    group; an empty result gives its reason; headways listed. *Table:* per size, stop places, lines and the share of people
-   within 400 m of a served stop (Munich 65%, Philadelphia 92%). The coverage bar is set by the owner after this table.
+   within 400 m of a served stop (Munich 65%, Philadelphia 92%). The owner confirmed the 70% coverage bar on 2026-12-05 (TASK-493).
 
 ## Tests that fail without it
 
@@ -63,7 +63,7 @@ The ten cities' lines; `generate` and `lines.ts` untouched.
 | Question | Recommended | Why |
 |---|---|---|
 | Transit when generating | Bus plan on; the service follows the app default (off) | 453 is merged and measured; the service switch is not the generator's |
-| Coverage bar | Set after phase 2's table; 70% proposed | Munich has 65%, Philadelphia 92%; the reach of 8 lines is not measured |
+| Coverage bar | 70% within 400 m of a served stop | Confirmed by the owner 2026-12-05 (TASK-493) |
 | Lines over 8 | Not in this contract | `maxLines` exists but is not reachable through `generate` |
 | Bus on one-lane arterials | No stops on them | A stop blocks the lane |
 | Headways | `generate`'s, unchanged | Synthetic, TASK-453 |

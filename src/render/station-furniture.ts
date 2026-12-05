@@ -12,7 +12,12 @@ import type { Vec2 } from '../geo/vec2';
 import type { CompiledCity } from '../network';
 import type { RailGraph } from '../network/rail';
 import type { RailPlatform } from '../schema/rail';
-import { platformDepartures, type TrainStatus, type TrainTimetable } from '../network/trains';
+import {
+  platformDepartures,
+  statefulRailTimetable,
+  type TrainStatus,
+  type TrainTimetable,
+} from '../network/trains';
 import { railTimetable } from '../network/trams';
 import type { CityGeometry } from './types';
 
@@ -397,7 +402,7 @@ export function departureDisplay(
   const runs = Array.isArray(source) ? (source as readonly TrainStatus[]) : undefined;
   const departures = platformDepartures(
     rail,
-    runs ? railTimetable(rail) : table,
+    source ? statefulRailTimetable(rail, railTimetable(rail)) : table,
     platform,
     timeS,
     displayRowCount,
