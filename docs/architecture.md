@@ -845,7 +845,11 @@ Capacity remains the canonical facility value; derived geometry is never saved. 
 of each physical aisle are sampled at 2.5 m pitch for perpendicular 2.5 × 5 m bays; a
 one-way aisle at most 4 m wide uses 60-degree bays and the corresponding pitch. Bays are
 kept wholly inside the lot and clear of road/junction surfaces, exclusions and earlier bays.
-Six metres at aisle ends and around entry/junction nodes remain clear. Facility, road and
+Six metres at aisle ends and around entry/junction nodes remain clear; TASK-432: at a junction of
+the lot's own network inside the lot (`CNode.lotInterior`: its aisles meeting each other or its
+drive, or an aisle cut at a private drive's kerb) the junction outline or the drive's surface is
+the clearance, and a row starting there slides its first bay up to the corner (0.25 m steps).
+Facility, road and
 bay ordering is deterministic. Building exclusions are saved with lots so disabling display
 surroundings never changes compiled stalls.
 
@@ -1187,7 +1191,8 @@ routing, demand, the timetable or simulation state.
 - TASK-078 (curbs, B32). The drawn curb is separate from the setback. For each concave corner
   between two angular neighbours at a node with an outline, a curb apron fills the corner with
   an arc tangent to the two roads' facing edges, radius by the lower-ranked road's class
-  (service and residential 6 m, tertiary and secondary 9 m, primary, trunk and ramp 12 m),
+  (service and residential 6 m, tertiary and secondary 9 m, primary, trunk and ramp 12 m; TASK-432:
+  1.5 m where a lot aisle is the lower-ranked road or of equal rank, `LOT_CURB_RADIUS_M`),
   shrunk until its tangent points lie on those roads (within their first 40 percent) and the
   apron overlaps no other road's surface and no other apron. The apron is the region between
   the two edges and the arc outside both road surfaces; `CNode.curbs` carries the polygons

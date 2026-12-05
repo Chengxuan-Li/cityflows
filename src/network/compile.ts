@@ -1,7 +1,12 @@
 import { compileRail } from './rail';
 import { compileAirside } from './airside';
 import { compileTransit } from './transit';
-import { cumulativeLengths, headingAtDistance } from '../geo/polyline';
+import {
+  cumulativeLengths,
+  headingAtDistance,
+  nearestOnPolyline,
+  pointInPolygon,
+} from '../geo/polyline';
 import type { Vec2 } from '../geo/vec2';
 import type { City, Place, RoadClass, SignalProgram } from '../schema';
 import { vehicleClasses } from '../schema';
@@ -62,6 +67,9 @@ function sortedValues<T>(record: Record<string, T>): T[] {
 function indices(entities: { id: string; idx: number }[]): Map<string, number> {
   return new Map(entities.map((entity) => [entity.id, entity.idx]));
 }
+
+/** TASK-432: a lot's node nearer its edge than this is where the lot meets the street. */
+const LOT_EDGE_M = 3;
 
 export const classRank: Record<RoadClass, number> = {
   motorway: 8,
@@ -128,6 +136,23 @@ export function compile(city: City, deferWalk?: (finish: () => void) => void): C
     ...(isMiniRoundabout(node) ? { miniRoundabout: true as const } : {}),
   }));
   const nodeIndex = indices(nodes);
+  // TASK-432: a node inside a surface lot that one of its aisles reaches is a junction of the
+  // lot's own network (its aisles, its drive), not a place where the lot meets the street: that
+  // lies on the lot's edge, or within a lane's width (`LOT_EDGE_M`) of it.
+  for (const lot of Object.values(city.parking ?? {})) {
+    if (lot.kind !== 'lot' || lot.shape?.kind !== 'polygon') continue;
+    const ring = [...lot.shape.ring, lot.shape.ring[0]!];
+    for (const id of lot.aisles ?? [])
+      for (const end of [city.roads[id]?.from, city.roads[id]?.to]) {
+        const node = end === undefined ? undefined : nodes[nodeIndex.get(end) ?? -1];
+        if (
+          node &&
+          pointInPolygon(node.pos, ring, 0) &&
+          nearestOnPolyline(ring, node.pos).away > LOT_EDGE_M
+        )
+          node.lotInterior = true;
+      }
+  }
   const innerRoads = new Set<string>(
     Object.values(city.junctionGroups ?? {}).flatMap((g) => g.innerRoads),
   );
@@ -141,6 +166,9 @@ export function compile(city: City, deferWalk?: (finish: () => void) => void): C
   const outgoing = nodes.map((): CRoad[] => []);
   const headings: { start: number; end: number }[] = [];
   const ringRoads = new Set(sourceNodes.flatMap((node) => node.roundabout?.ringRoads ?? []));
+  const lotAisles = new Set(
+    Object.values(city.parking ?? {}).flatMap((p) => (p.kind === 'lot' ? (p.aisles ?? []) : [])),
+  );
   const roads: CRoad[] = sourceRoads.map((road, idx) => {
     const from = nodeIndex.get(road.from)!;
     const to = nodeIndex.get(road.to)!;
@@ -174,6 +202,7 @@ export function compile(city: City, deferWalk?: (finish: () => void) => void): C
       streetGroupId: road.streetGroupId,
       corridorId: road.corridorId ?? road.streetGroupId,
       ...(ringRoads.has(road.id) ? { roundaboutRing: true as const } : {}),
+      ...(lotAisles.has(road.id) ? { lotAisle: true as const } : {}),
     };
     incoming[to]!.push(compiled);
     outgoing[from]!.push(compiled);

@@ -206,7 +206,8 @@ const baselines = {
   // TASK-385: the mapped A 81 placement opens the median between the carriageways.
   // TASK-471: six stop lines move back where a waiting car stood in another road's lane.
   // TASK-449: Sindelfingen's fork n:673 keeps Benzstraße's line (its branch follows that direction).
-  'sindelfingen-a81': 'ec375d71a2b84d175e7d0fa946992977cbebedb221ef66d8cd395a899f1b2de8',
+  // TASK-432: lot aisle corners take 1.5 m curbs; bays stand up to a lot's own junction corners.
+  'sindelfingen-a81': 'ae08d45ed471c61abb70795ff0dbadea2c80db4413208ea77ede4e46a8baca26',
 };
 const lampCounts = {
   grid: [0, 0],

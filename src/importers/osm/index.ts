@@ -18,7 +18,7 @@ import {
   type RoadPoint,
 } from './clip';
 import { importContext } from './context';
-import { addLots, addLotTurnarounds, restoreLotJunctions } from './lots';
+import { addLots, addLotTurnarounds, restoreLotCrossings, restoreLotJunctions } from './lots';
 import { addMappedLotPortals } from './lot-junctions';
 import { addNodeCrossings, importWalk } from './walk';
 import { importAirport } from './airport';
@@ -522,6 +522,8 @@ export function importOsm(xml: string, options: ImportOptions): ImportResult {
     addParkingEntranceConnectors(city, portalGeometry ?? parkingGraph, lots.entrances, diagnostics);
   // TASK-295: the airside last, so that no other id moves.
   importAirport(city, data, positions, bounds, diagnostics);
+  // TASK-432: an aisle's crossings of a street after it, so that no airside id moves either.
+  restoreLotCrossings(city, data, positions, bounds, diagnostics, portalGeometry ?? parkingGraph);
 
   const clipped = roads.filter(({ cutStart, cutEnd }) => cutStart || cutEnd);
   if (clipped.length)

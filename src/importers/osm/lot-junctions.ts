@@ -12,12 +12,15 @@ import { allocateId, type City, type Connector, type Node, type Road } from '../
 import type { OsmData } from './parse';
 
 /** Parking routing ends at the mapped mouth; circulation continues along the lot's aisles.
- * Keep through streets intact, including their controls, lane changes and historic routes. */
+ * Keep through streets intact, including their controls, lane changes and historic routes.
+ * `only`: the portals of just these nodes, added to the lots' own (TASK-432: an aisle the late
+ * pass of `joinLotAisles` ended at a street's kerb). */
 export function addMappedLotPortals(
   city: City,
   data: OsmData,
   diagnostics: Diagnostic[],
   net: CompiledCity,
+  only?: ReadonlySet<string>,
 ) {
   const ways = new Map(data.way.map((way) => [way.id, way]));
   const lots = Object.values(city.parking ?? {}).filter((lot) => lot.kind === 'lot');
@@ -29,7 +32,7 @@ export function addMappedLotPortals(
     const mappedPortals: NonNullable<typeof lot.mappedPortals> = [];
     const nodes = [
       ...new Set((lot.aisles ?? []).flatMap((id) => [city.roads[id]!.from, city.roads[id]!.to])),
-    ];
+    ].filter((id) => !only || only.has(id));
     // Only facilities with a demonstrated lost/shared source mouth belong to this
     // repair. Existing complete imports retain their normal access selection.
     if (
@@ -48,23 +51,25 @@ export function addMappedLotPortals(
       })
     )
       continue;
-    const fallback = lot.provenance.inferred?.includes('driveway')
-      ? lot.connectors
-      : lot.connectors.filter((c) => {
-          if (aisles.has(c.roadId)) return false;
-          const road = city.roads[c.roadId]!;
-          const lane = net.lanes[net.index.lane.get(`${c.roadId}#${c.lane}`)!]!;
-          return !nodes.some((id) => {
-            const node = city.nodes[id]!,
-              source = node.provenance.osmIds?.[0];
-            return (
-              source !== undefined &&
-              road.provenance.osmIds?.some((osm) => ways.get(osm)?.nd.includes(source)) &&
-              nearestOnPolyline(road.centerline, node.pos).away <= 1 &&
-              Math.abs(nearestOnPolyline(lane.polyline, node.pos).along - c.positionM) < 1
-            );
+    const fallback = only
+      ? []
+      : lot.provenance.inferred?.includes('driveway')
+        ? lot.connectors
+        : lot.connectors.filter((c) => {
+            if (aisles.has(c.roadId)) return false;
+            const road = city.roads[c.roadId]!;
+            const lane = net.lanes[net.index.lane.get(`${c.roadId}#${c.lane}`)!]!;
+            return !nodes.some((id) => {
+              const node = city.nodes[id]!,
+                source = node.provenance.osmIds?.[0];
+              return (
+                source !== undefined &&
+                road.provenance.osmIds?.some((osm) => ways.get(osm)?.nd.includes(source)) &&
+                nearestOnPolyline(road.centerline, node.pos).away <= 1 &&
+                Math.abs(nearestOnPolyline(lane.polyline, node.pos).along - c.positionM) < 1
+              );
+            });
           });
-        });
     for (const id of nodes) {
       const connected = publicRoads.some((r) => r.from === id || r.to === id);
       if (connected && !fallback.length) continue;
@@ -142,8 +147,9 @@ export function addMappedLotPortals(
       lot.connectors = [...lot.connectors.filter((c) => !fallback.includes(c)), ...portals];
       lot.provenance.inferred = lot.provenance.inferred?.filter((value) => value !== 'driveway');
     } else lot.connectors.push(...portals);
-    lot.mappedPortals = mappedPortals;
-    (lot.provenance.inferred ??= []).push('mappedLotPortals');
+    lot.mappedPortals = [...(only ? (lot.mappedPortals ?? []) : []), ...mappedPortals];
+    if (!lot.provenance.inferred?.includes('mappedLotPortals'))
+      (lot.provenance.inferred ??= []).push('mappedLotPortals');
   }
   for (let i = diagnostics.length - 1; i >= 0; i--)
     if (
@@ -167,7 +173,9 @@ const JOIN_END_M = 1;
 const vertexAt = (road: Road, pos: Vec2) =>
   road.centerline.slice(1, -1).some((p) => p.x === pos.x && p.y === pos.y);
 
-/** Restore mapped aisle joins after public-road allocation, retaining unrelated import IDs. */
+/** Restore mapped aisle joins after public-road allocation, retaining unrelated import IDs.
+ * `late` (TASK-432, sprint group C): after every other import, airside included, so that no id
+ * moves: the aisles' crossings of a street and their ends off the street's smoothed vertex. */
 export function joinLotAisles(
   city: City,
   data: OsmData,
@@ -176,7 +184,8 @@ export function joinLotAisles(
   aisles: { id: string; holes: Vec2[][] }[],
   diagnostics: Diagnostic[],
   publicGeometry: CompiledCity,
-): { compiled: CompiledCity; nodes: string[] } | undefined {
+  late = false,
+): { compiled: CompiledCity; nodes: string[]; cut: string[] } | undefined {
   const ways = new Map(data.way.map((way) => [way.id, way]));
   const grouped = new Set(Object.values(city.junctionGroups ?? {}).flatMap((g) => g.nodes));
   const nodes = new Set(
@@ -193,9 +202,9 @@ export function joinLotAisles(
   /** The directed roads of `mapped` through `pos`. Smoothing and relaxation may have dropped or
    * moved the vertex there (TASK-432: London City n:3427 lies 0.42 m off its street); the mapped
    * node is still on that street while it lies on its carriageway. */
-  const through = (mapped: Road[], pos: Vec2) => {
+  const through = (mapped: Road[], pos: Vec2, near = true) => {
     const exact = mapped.filter((road) => vertexAt(road, pos));
-    if (exact.length) return exact;
+    if (exact.length || !near) return exact;
     return mapped.filter((road) => {
       const hit = nearestOnPolyline(road.centerline, pos);
       return (
@@ -232,7 +241,10 @@ export function joinLotAisles(
     if (publicRoads.some((road) => road.from === id || road.to === id)) return [];
     const mapped = mappedAt(source);
     if (!mapped.length) return [];
-    const roads = through(mapped, node.pos);
+    // The early pass joins at the street's own vertex; the late one only what that left.
+    if (late && through(mapped, node.pos, false).length) return [];
+    const roads = through(mapped, node.pos, late);
+    if (late && !roads.length) return [];
     if (!roads.length) {
       diagnostics.push({
         severity: 'warning',
@@ -248,6 +260,7 @@ export function joinLotAisles(
       .map(({ id: aisle }) => city.roads[aisle]!.layer ?? 0);
     if (!aisleLayers.length) return [];
     if (!plain(roads, aisleLayers)) {
+      if (late) return [];
       diagnostics.push({
         severity: 'warning',
         code: 'parking_entry_unreachable',
@@ -265,7 +278,7 @@ export function joinLotAisles(
   const known = new Set(Object.values(city.nodes).flatMap((n) => n.provenance.osmIds ?? []));
   const aisleRoads = [...new Set(aisles.map(({ id }) => id))].map((id) => city.roads[id]!);
   for (const source of new Set(
-    aisleRoads.flatMap((road) => ways.get(road.provenance.osmIds?.[0] ?? -1)?.nd ?? []),
+    late ? aisleRoads.flatMap((road) => ways.get(road.provenance.osmIds?.[0] ?? -1)?.nd ?? []) : [],
   )) {
     const pos = positions.get(source);
     if (!pos || known.has(source)) continue;
@@ -331,7 +344,12 @@ export function joinLotAisles(
       }));
       city.roads[id] = next;
       const lots = Object.values(city.parking ?? {}).filter((p) => p.aisles?.includes(road.id));
-      for (const lot of lots) lot.aisles!.push(id);
+      for (const lot of lots) {
+        lot.aisles!.push(id);
+        // A mapped portal at the aisle's far end is now the far half's mouth.
+        for (const portal of lot.mappedPortals ?? [])
+          if (portal.aisleRoadId === road.id && portal.nodeId === end.id) portal.aisleRoadId = id;
+      }
       (lots.length ? aisleRoads : publicRoads).push(next);
       const original = [...replacements].find(([, ids]) => ids.includes(road.id))?.[0] ?? road.id;
       replacements.set(original, [...(replacements.get(original) ?? [road.id]), id]);
@@ -381,11 +399,15 @@ export function joinLotAisles(
     parking: Object.fromEntries(
       Object.entries(city.parking ?? {}).map(([id, facility]) => [
         id,
-        { ...facility, connectors: [] },
+        { ...facility, connectors: [], mappedPortals: undefined },
       ]),
     ),
   });
-  if (!geometry.ok) throw new Error('Mapped lot junction split produced invalid geometry');
+  if (!geometry.ok)
+    throw new Error(
+      'Mapped lot junction split produced invalid geometry' +
+        JSON.stringify(geometry.diagnostics.filter((d) => d.severity === 'error')).slice(0, 600),
+    );
   const joined = new Set(candidates.map(({ node }) => node.id));
   const affected = new Set(
     Object.values(city.roads)
@@ -424,5 +446,6 @@ export function joinLotAisles(
   return {
     compiled: geometry.compiled,
     nodes: candidates.filter(({ join }) => join).map(({ node }) => node.id),
+    cut: candidates.filter(({ join }) => !join).map(({ node }) => node.id),
   };
 }

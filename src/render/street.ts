@@ -463,7 +463,8 @@ export function placeStreet(city: CompiledCity, source: CityGeometry, trees: rea
     labels += busLabels(city, road, source).length;
     const rules: SignRule[] = [];
     for (const [kind, value] of road.access.entries()) {
-      if (value === 'yes') continue;
+      // TASK-432: a lot's own junctions are signed where the lot meets the street, not inside it.
+      if (value === 'yes' || city.nodes[road.from]!.lotInterior) continue;
       // Ignore an opposing carriageway: driving back out of a zone is not an entry.
       const previous = incoming[road.from]!.filter((r) => r.from !== road.to);
       if (

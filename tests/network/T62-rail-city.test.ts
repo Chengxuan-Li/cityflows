@@ -48,7 +48,8 @@ test.each(tierCities(['munich-donnersberger', 'sindelfingen-a81']))(
           // TASK-254: the A 81's `placement=right_of:1` (r:464, r:1252, r:1254 set 1.75 m right).
           // TASK-471: six stop lines move back where a waiting car stood in another road's lane.
           // TASK-449: Sindelfingen's fork n:673 keeps Benzstraße's line (its branch follows that direction).
-          'ac650ae242a2fa9e1319d03b065d1a5668408ce25dd4b2108a66a7ea223c1391',
+          // TASK-432: lot aisle corners take 1.5 m curbs; bays stand up to a lot's own junction corners.
+          '061cb4ace50bb93c66ddf046a0bcc98e8c66b5041ca3a5e92700ba4b2ab50858',
     );
     expect(rail!.tracks.length).toBeGreaterThan(10);
     expect(

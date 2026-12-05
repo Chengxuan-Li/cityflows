@@ -79,7 +79,8 @@ const baseline = {
     // TASK-254: the A 81's `placement=right_of:1` (r:464, r:1252, r:1254 set 1.75 m right).
     // TASK-471: six stop lines move back where a waiting car stood in another road's lane.
     // TASK-449: Sindelfingen's fork n:673 keeps Benzstraße's line (its branch follows that direction).
-    compile: '195610874c29e33f1b1475a23b8f54e4e3898fac28416c8f0d07982f4bc81e55',
+    // TASK-432: lot aisle corners take 1.5 m curbs; bays stand up to a lot's own junction corners.
+    compile: 'bed45742565c1ecdeff29938afadd8c8054dc0567d3ce902b01205e011cabc09',
     // TASK-271: Sindelfingen's 48 passage roads at grade; a works block splits in two.
     // TASK-254: the A 81's `placement=right_of:1` (r:464, r:1252, r:1254 set 1.75 m right).
     // TASK-471: six stop lines move back where a waiting car stood in another road's lane.

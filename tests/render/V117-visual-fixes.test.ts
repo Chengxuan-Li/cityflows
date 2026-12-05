@@ -164,8 +164,9 @@ const pins = {
     lamps: '4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945',
     curbs: 'e45b9bee6d047cf3354bb3e6f57e86ae929db7210a24bf866f44e2e46892736d',
     // TASK-347: de and us paint re-pinned: lines run on across nodes drawn as road (`roadStrip`).
-    de: '2d19675fa4222eb502744d015d9bcf2e7169d619527efadfd943dde61a1214df',
-    us: '45aed65f4a39dd7b22be56faca277223f5513b325fbd4f3c4fcfb97d5472790f',
+    // TASK-432: a lot mouth on both carriageways of a street is marked keep-clear once; none inside a lot.
+    de: 'a8f9485af3458db37e3f63d06887ae85a3d1e763de3c12bb24e7f0c37bc298ce',
+    us: '6233573fd7ff2c9239624efb4e61bf926052fd3b6b5e1e68ebd1fff294c8723f',
   },
   town: {
     // TASK-175: compiled nodes, roads and lanes gain `grade`; with it stripped every pin equals 6ea2994's.
@@ -262,7 +263,8 @@ const pins = {
     // TASK-385: the mapped A 81 placement opens the median between the carriageways.
     // TASK-471: six stop lines move back where a waiting car stood in another road's lane.
     // TASK-449: Sindelfingen's fork n:673 keeps Benzstraße's line (its branch follows that direction).
-    compile: 'ec375d71a2b84d175e7d0fa946992977cbebedb221ef66d8cd395a899f1b2de8',
+    // TASK-432: lot aisle corners take 1.5 m curbs; bays stand up to a lot's own junction corners.
+    compile: 'ae08d45ed471c61abb70795ff0dbadea2c80db4413208ea77ede4e46a8baca26',
     // TASK-271: Sindelfingen's 48 passage roads at grade; a works block splits in two.
     // TASK-351: Entenseestraße's loop joins the circulation core; p:1408, p:1410 move onto it.
     // TASK-449: Sindelfingen's fork n:673 keeps Benzstraße's line (its branch follows that direction).
@@ -277,7 +279,8 @@ const pins = {
     // TASK-436: no side-by-side strip in the lanes of the forks r:13/r:439 and r:435/r:1004.
     // TASK-432: lot aisles are drawn up to the kerb of a street they are not joined to.
     // TASK-449: Sindelfingen's fork n:673 keeps Benzstraße's line (its branch follows that direction).
-    curbs: '2209773198c56fbc19e648f554106d75db43a4c8760eae7710844f8fc76e3c5b',
+    // TASK-432: lot aisle corners take 1.5 m curbs; bays stand up to a lot's own junction corners.
+    curbs: 'e325262ae7eee065a40d272e78c2eeea2aadc658ff420475da44a00f64796203',
     // TASK-233: 8 Sindelfingen roads are shared lanes (sharedLane inferred, no centre line).
     // TASK-240: arrows of the junction ahead on r:1057 and r:821.
     // TASK-241: no hatch at lane gains (5 roads).
@@ -294,7 +297,8 @@ const pins = {
     // TASK-471: six stop lines move back where a waiting car stood in another road's lane.
     // TASK-494: no merge arrow on r:137's taper (7.8 m lane, 5.5 m taper).
     // TASK-449: Sindelfingen's fork n:673 keeps Benzstraße's line (its branch follows that direction).
-    de: 'c370dfaedc2fc9051cc7d8de3a333e0829e2c0e543233c09d4106c4ba0ffa95d',
+    // TASK-432: lot aisle corners take 1.5 m curbs; bays stand up to a lot's own junction corners. TASK-432: a lot mouth on both carriageways of a street is marked keep-clear once; none inside a lot.
+    de: 'ce7a72fe2ffc0f4dc95ce7e14b1e32106918699059cd7ff91f3101113ee9b9f1',
     // TASK-235 (TASK-221): lane transitions carried through plain nodes (Sindelfingen geometry moves by millimetres).
     // TASK-240: arrows of the junction ahead on r:1057 and r:821.
     // TASK-241: no hatch at lane gains (5 roads).
@@ -311,7 +315,8 @@ const pins = {
     // TASK-494: edge lines stop at other carriageways' lanes (22 roads); keep-clear legends of
     // lanes abreast stand side by side (8 roads); no merge arrow on r:137's taper.
     // TASK-449: Sindelfingen's fork n:673 keeps Benzstraße's line (its branch follows that direction).
-    us: '1673780db58f6d00a401390ef81737a9c52e69d97313af98bebe0c602bc20667',
+    // TASK-432: lot aisle corners take 1.5 m curbs; bays stand up to a lot's own junction corners. TASK-432: a lot mouth on both carriageways of a street is marked keep-clear once; none inside a lot.
+    us: '27740de6a94e73f827e60eec0b955aec67ec5ba6921fb04e191ea7aed5d3c339',
   },
 } as const;
 const hash = (value: unknown) =>
