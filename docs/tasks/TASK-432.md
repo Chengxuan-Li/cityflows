@@ -1,6 +1,8 @@
 # TASK-432 — Car-park aisles drawn into streets without a junction
 
-Status: started 2026-11-30 (owner: go, all defaults). Owner: Claude subagent.
+Status: started 2026-11-30 (owner: go, all defaults). Owner: Claude subagent. Sprint 2026-12-05 (group C, revived on
+`task/432-revive`): parked; joining or ending crossing aisles at the kerb takes 85 to 106 bays under the six-metre
+clearance, see `docs/findings/2026-12-05-432-revive/`.
 
 **Finding (TASK-402).** Lot-aisle nodes lying on a road they are not joined to: Philadelphia 18, Lübeck 16, Boston 34, Zurich 35, and York, London City, Munich,
 Sindelfingen at single places. At the places checked OSM shares the node; `joinLotAisles` (`src/importers/osm/lot-junctions.ts`) leaves

@@ -508,6 +508,7 @@ export function restoreLotJunctions(
   const result = joinLotAisles(
     city,
     data,
+    positions,
     Object.values(city.roads).filter((r) => !aisleIds.has(r.id)),
     lots.flatMap((lot) =>
       (lot.aisles ?? []).map((id) => ({

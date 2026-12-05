@@ -1,7 +1,14 @@
-import { nearestOnPolyline, pointAtDistance, pointInPolygon } from '../../geo/polyline';
+import {
+  cumulativeLengths,
+  distance,
+  nearestOnPolyline,
+  pointAtDistance,
+  pointInPolygon,
+  polylineLength,
+} from '../../geo/polyline';
 import type { Vec2 } from '../../geo/vec2';
 import { compile, type CompiledCity, type Diagnostic } from '../../network';
-import { allocateId, type City, type Connector, type Road } from '../../schema';
+import { allocateId, type City, type Connector, type Node, type Road } from '../../schema';
 import type { OsmData } from './parse';
 
 /** Parking routing ends at the mapped mouth; circulation continues along the lot's aisles.
@@ -152,10 +159,19 @@ export function addMappedLotPortals(
       };
 }
 
+/** A join moves the node onto a street vertex this close, else onto the street's line. */
+const JOIN_OFFSET_M = 0.25;
+/** A join keeps this clear of the street's own ends. */
+const JOIN_END_M = 1;
+
+const vertexAt = (road: Road, pos: Vec2) =>
+  road.centerline.slice(1, -1).some((p) => p.x === pos.x && p.y === pos.y);
+
 /** Restore mapped aisle joins after public-road allocation, retaining unrelated import IDs. */
 export function joinLotAisles(
   city: City,
   data: OsmData,
+  positions: Map<number, Vec2>,
   publicRoads: Road[],
   aisles: { id: string; holes: Vec2[][] }[],
   diagnostics: Diagnostic[],
@@ -170,21 +186,53 @@ export function joinLotAisles(
       ),
     ),
   );
+  const mappedAt = (source: number) =>
+    publicRoads.filter((road) =>
+      road.provenance.osmIds?.some((osmId) => ways.get(osmId)?.nd.includes(source)),
+    );
+  /** The directed roads of `mapped` through `pos`. Smoothing and relaxation may have dropped or
+   * moved the vertex there (TASK-432: London City n:3427 lies 0.42 m off its street); the mapped
+   * node is still on that street while it lies on its carriageway. */
+  const through = (mapped: Road[], pos: Vec2) => {
+    const exact = mapped.filter((road) => vertexAt(road, pos));
+    if (exact.length) return exact;
+    return mapped.filter((road) => {
+      const hit = nearestOnPolyline(road.centerline, pos);
+      return (
+        hit.away <=
+          Math.abs(road.lateralOffsetM) +
+            road.lanes.reduce((sum, lane) => sum + lane.widthM, 0) / 2 &&
+        hit.along >= JOIN_END_M &&
+        hit.along <= polylineLength(road.centerline) - JOIN_END_M
+      );
+    });
+  };
+  const plain = (roads: Road[], aisleLayers: number[]) =>
+    (roads.length === 1 ||
+      (roads.length === 2 &&
+        roads[0]!.from === roads[1]!.to &&
+        roads[0]!.to === roads[1]!.from &&
+        roads[0]!.streetGroupId !== null &&
+        roads[0]!.streetGroupId === roads[1]!.streetGroupId)) &&
+    roads.every(
+      (road) =>
+        road.roadClass === 'service' &&
+        road.lanes.length === 1 &&
+        road.lanes[0]!.allowed.includes('car') &&
+        !['no', 'private', 'delivery'].includes(road.access?.car ?? road.access?.all ?? 'yes') &&
+        aisleLayers.every((layer) => layer === (road.layer ?? 0)) &&
+        [road.from, road.to].every(
+          (end) => city.nodes[end]!.control === 'uncontrolled' && !grouped.has(end),
+        ),
+    );
   const candidates = [...nodes].flatMap((id) => {
     const node = city.nodes[id]!;
     const source = node.provenance.osmIds?.[0];
     if (source === undefined) return [];
     if (publicRoads.some((road) => road.from === id || road.to === id)) return [];
-    const mapped = publicRoads.filter(
-      (road) =>
-        road.from !== id &&
-        road.to !== id &&
-        road.provenance.osmIds?.some((osmId) => ways.get(osmId)?.nd.includes(source)),
-    );
+    const mapped = mappedAt(source);
     if (!mapped.length) return [];
-    const roads = mapped.filter((road) =>
-      road.centerline.slice(1, -1).some((p) => p.x === node.pos.x && p.y === node.pos.y),
-    );
+    const roads = through(mapped, node.pos);
     if (!roads.length) {
       diagnostics.push({
         severity: 'warning',
@@ -199,27 +247,7 @@ export function joinLotAisles(
       .filter(({ id: aisle }) => city.roads[aisle]!.from === id || city.roads[aisle]!.to === id)
       .map(({ id: aisle }) => city.roads[aisle]!.layer ?? 0);
     if (!aisleLayers.length) return [];
-    const paired =
-      roads.length === 1 ||
-      (roads.length === 2 &&
-        roads[0]!.from === roads[1]!.to &&
-        roads[0]!.to === roads[1]!.from &&
-        roads[0]!.streetGroupId !== null &&
-        roads[0]!.streetGroupId === roads[1]!.streetGroupId);
-    const plain =
-      paired &&
-      roads.every(
-        (road) =>
-          road.roadClass === 'service' &&
-          road.lanes.length === 1 &&
-          road.lanes[0]!.allowed.includes('car') &&
-          !['no', 'private', 'delivery'].includes(road.access?.car ?? road.access?.all ?? 'yes') &&
-          aisleLayers.every((layer) => layer === (road.layer ?? 0)) &&
-          [road.from, road.to].every(
-            (end) => city.nodes[end]!.control === 'uncontrolled' && !grouped.has(end),
-          ),
-      );
-    if (!plain) {
+    if (!plain(roads, aisleLayers)) {
       diagnostics.push({
         severity: 'warning',
         code: 'parking_entry_unreachable',
@@ -229,21 +257,49 @@ export function joinLotAisles(
       });
       return [];
     }
-    return [{ node, source }];
+    return [{ node, source, aisles: [] as Road[], join: true }];
   });
+  // TASK-432: an aisle meets a street only at a junction. One crossing a street at a node of both
+  // ways ends there: joined to a plain service road as above, or else at the street's kerb, on
+  // each side, through the mapped portals of `addMappedLotPortals`.
+  const known = new Set(Object.values(city.nodes).flatMap((n) => n.provenance.osmIds ?? []));
+  const aisleRoads = [...new Set(aisles.map(({ id }) => id))].map((id) => city.roads[id]!);
+  for (const source of new Set(
+    aisleRoads.flatMap((road) => ways.get(road.provenance.osmIds?.[0] ?? -1)?.nd ?? []),
+  )) {
+    const pos = positions.get(source);
+    if (!pos || known.has(source)) continue;
+    const crossing = aisleRoads.filter((road) => vertexAt(road, pos));
+    const roads = crossing.length ? through(mappedAt(source), pos) : [];
+    if (!roads.length) continue;
+    const layers = crossing.map((road) => road.layer ?? 0);
+    if (!layers.every((layer) => roads.every((road) => (road.layer ?? 0) === layer))) continue;
+    const id = allocateId(city, 'n');
+    const node: Node = {
+      id,
+      pos,
+      layer: layers[0]!,
+      control: 'uncontrolled',
+      minorRoads: [],
+      turnRules: [],
+      signal: null,
+      provenance: { source: 'osm', osmIds: [source], inferred: [] },
+    };
+    city.nodes[id] = node;
+    candidates.push({ node, source, aisles: crossing, join: plain(roads, layers) });
+  }
   if (!candidates.length) return;
   const replacements = new Map<string, string[]>();
-  for (const { node, source } of candidates) {
-    const roads = publicRoads.filter(
-      (road) =>
-        road.from !== node.id &&
-        road.to !== node.id &&
-        road.provenance.osmIds?.some((osmId) => ways.get(osmId)?.nd.includes(source)) &&
-        road.centerline.slice(1, -1).some((p) => p.x === node.pos.x && p.y === node.pos.y),
-    );
+  const splitAt = (node: Node, roads: Road[]) => {
     const group = roads[0]!.streetGroupId;
     const splitGroup = group === null ? null : `${group}@${node.id}`;
     for (const [direction, road] of roads.entries()) {
+      if (!vertexAt(road, node.pos)) {
+        const { along } = nearestOnPolyline(road.centerline, node.pos);
+        const lengths = cumulativeLengths(road.centerline);
+        const after = lengths.findIndex((s) => s > along);
+        road.centerline = road.centerline.toSpliced(after, 0, { ...node.pos });
+      }
       const at = road.centerline.findIndex((p) => p.x === node.pos.x && p.y === node.pos.y);
       const end = city.nodes[road.to]!;
       const id = allocateId(city, 'r');
@@ -274,10 +330,48 @@ export function joinLotAisles(
         to: rule.to === road.id ? id : rule.to,
       }));
       city.roads[id] = next;
-      publicRoads.push(next);
+      const lots = Object.values(city.parking ?? {}).filter((p) => p.aisles?.includes(road.id));
+      for (const lot of lots) lot.aisles!.push(id);
+      (lots.length ? aisleRoads : publicRoads).push(next);
       const original = [...replacements].find(([, ids]) => ids.includes(road.id))?.[0] ?? road.id;
       replacements.set(original, [...(replacements.get(original) ?? [road.id]), id]);
     }
+  };
+  for (const { node, source, aisles: crossing, join } of candidates) {
+    const roads = through(
+      mappedAt(source).filter((road) => road.from !== node.id && road.to !== node.id),
+      node.pos,
+    );
+    // An earlier split may have moved the crossing to a later section of the aisle.
+    const crossed = new Set(crossing.flatMap((road) => road.provenance.osmIds ?? []));
+    const sections = aisleRoads.filter(
+      (road) => vertexAt(road, node.pos) && road.provenance.osmIds?.some((id) => crossed.has(id)),
+    );
+    // The street keeps its smoothed line; the aisle follows it.
+    const { centerline } = roads[0]!;
+    const onto = centerline
+      .slice(1, -1)
+      .reduce(
+        (best, p) => (distance(p, node.pos) < distance(best, node.pos) ? p : best),
+        centerline[1]!,
+      );
+    const pos =
+      distance(onto, node.pos) <= JOIN_OFFSET_M
+        ? onto
+        : nearestOnPolyline(centerline, node.pos).point;
+    const moved = (p: Vec2) => (p.x === node.pos.x && p.y === node.pos.y ? { ...pos } : p);
+    for (const road of [
+      ...sections,
+      ...aisleRoads.filter((r) => r.from === node.id || r.to === node.id),
+    ])
+      road.centerline = road.centerline.map(moved);
+    node.pos = { ...pos };
+    if (join) splitAt(node, roads);
+    for (const key of new Set(sections.map((road) => road.streetGroupId ?? road.id)))
+      splitAt(
+        node,
+        sections.filter((road) => (road.streetGroupId ?? road.id) === key),
+      );
   }
   const geometry = compile({
     ...city,
@@ -327,5 +421,8 @@ export function joinLotAisles(
         seen.add(connector);
         relocate(connector);
       }
-  return { compiled: geometry.compiled, nodes: candidates.map(({ node }) => node.id) };
+  return {
+    compiled: geometry.compiled,
+    nodes: candidates.filter(({ join }) => join).map(({ node }) => node.id),
+  };
 }
