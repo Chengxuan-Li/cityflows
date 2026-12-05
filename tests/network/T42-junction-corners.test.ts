@@ -51,6 +51,9 @@ const named: Record<AuditCity, Record<string, string>> = {
   grid: {},
   town: {},
   sindelfingen: {
+    // TASK-439: r:140 and r:1228 are mapped 4.9 m apart, so their guessed widths fit that spacing.
+    'n:139 r:476>r:140':
+      'TASK-439: r:140 is fitted to 2.45 m beside r:1228, so its edge meets r:476 where no arc beyond the cuts fits',
     // TASK-101: short private/bus-exempt segments that consolidation must now retain.
     'n:1069 r:878>r:1070':
       'the retained 9.52 m private bus-exempt approach has a 1.54 m curb turning 31.1 degrees between samples',

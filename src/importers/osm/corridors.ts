@@ -113,10 +113,13 @@ const FIT_RUN_M = 20;
 const FIT_LAP_M = 0.3;
 
 /** TASK-439: a minor street whose lane count and width are both guesses: no `lanes` beyond a shared
- * `lanes=1`, no `width`, no arrows. */
-function guessedWidth({ road, attributes, turnLanes }: OsmRoad): boolean {
+ * `lanes=1`, no `width`, no arrows. At an airport a service road closed to cars is left as it is:
+ * it may be an airside road, which the ground vehicles drive (TASK-316) and the airside model owns. */
+function guessedWidth({ road, attributes, turnLanes }: OsmRoad, airport: boolean): boolean {
   if (turnLanes !== undefined || !road.provenance.inferred!.includes('lanes')) return false;
   if (road.roadClass !== 'service' && road.roadClass !== 'residential') return false;
+  const car = road.access?.car ?? road.access?.all;
+  if (airport && road.roadClass === 'service' && (car === 'no' || car === 'private')) return false;
   return (JSON.parse(attributes) as [string, string][]).every(
     ([key, value]) =>
       !key.startsWith('width') && (!/^lanes(:|$)/.test(key) || (key === 'lanes' && value === '1')),
@@ -136,7 +139,7 @@ function guessedWidth({ road, attributes, turnLanes }: OsmRoad): boolean {
  * every id stay as they were (Heathrow lost a group otherwise). Provenance records
  * `fitted:<carriageway width>`.
  */
-export function fitGuessedWidths(roads: OsmRoad[]): void {
+export function fitGuessedWidths(roads: OsmRoad[], airport: boolean): void {
   const groups = new Map<string, OsmRoad[]>();
   for (const source of roads) {
     const key = source.road.streetGroupId ?? source.road.id;
@@ -145,7 +148,7 @@ export function fitGuessedWidths(roads: OsmRoad[]): void {
   const streets = [...groups.values()].map((sources) => {
     const lead = sources[0]!.road;
     const width = sources.reduce((w, { road }) => w + 2 * halfBlock(road), 0);
-    const guessed = sources.every(guessedWidth);
+    const guessed = sources.every((source) => guessedWidth(source, airport));
     const floor = Math.min(
       width,
       sources.length === 2 ? SHARED_MIN_M : LANE_MIN_M * lead.lanes.length,
@@ -182,6 +185,16 @@ export function fitGuessedWidths(roads: OsmRoad[]): void {
       a.fit = Math.min(a.fit, fits[0]!);
       b.fit = Math.min(b.fit, fits[1]!);
     }
+  // A width belongs to its way: the pieces a node splits it into keep one width, so no step
+  // appears where the way runs on past the beside-run (Sindelfingen n:1028).
+  const share = new Map<number, number>();
+  for (const { sources, width, fit, guessed } of streets)
+    if (guessed) {
+      const way = sources[0]!.wayId;
+      share.set(way, Math.min(share.get(way) ?? 1, fit / width));
+    }
+  for (const street of streets)
+    if (street.guessed) street.fit = street.width * share.get(street.sources[0]!.wayId)!;
   for (const { sources, width, fit } of streets) {
     if (fit > width - FIT_LAP_M) continue;
     const shared = sources.length === 2 && fit < 2 * LANE_MIN_M;
@@ -235,9 +248,11 @@ export function placeRoads(city: City, roads: OsmRoad[], data: OsmData): void {
     for (const node of [road.from, road.to]) ends.set(node, [...(ends.get(node) ?? []), road]);
   const offsets = new Map<Road, number>();
   const transitions = new Set<Road>();
+  const tagged = new Set<Road>();
   for (const { road } of roads) {
     if (road.streetGroupId !== null) continue;
     const placements = new Set(road.provenance.osmIds!.map((id) => tags.get(id)!.placement));
+    if (placements.size !== 1 || !placements.has(undefined)) tagged.add(road);
     if (placements.size !== 1) continue;
     if (placements.has('transition')) transitions.add(road);
     const offset = placementOffset(
@@ -306,6 +321,7 @@ export function placeRoads(city: City, roads: OsmRoad[], data: OsmData): void {
         1.5 * placedJog > polylineLength(ramp.centerline) * Math.tan(Math.PI / 6))
     );
   };
+  laneGains(ends, offsets, tagged, next, outward);
   for (;;) {
     let changed = false;
     for (const road of offsets.keys()) {
@@ -329,6 +345,68 @@ export function placeRoads(city: City, roads: OsmRoad[], data: OsmData): void {
     for (const road of unfit) offsets.delete(road);
   }
   for (const [road, offset] of offsets) road.lateralOffsetM = offset;
+}
+
+/**
+ * TASK-449: a one-way carriageway that gains or drops lanes at a fork keeps its through lanes on
+ * its line. Where a trunk's lanes are exactly a through branch's and a side branch's (the through
+ * one has the trunk's class and more lanes), and no `placement` is mapped on the trunk, OSM's line
+ * runs on from the through branch's: the lane gained for an exit or the lane an entry adds lies
+ * beside the main lanes, which keep their alignment (RAA 2008's Ausfädelungs- and
+ * Einfädelungsstreifen; Zurich's trunks on SWISSIMAGE, TASK-449 findings). The trunk's block is set
+ * so its through slice lies where the through branch's block does, the side branch's lanes on that
+ * branch's side, as `placement` would; the roads that run on from the trunk with its lanes take the
+ * same offset. The seam checks of `placeRoads` then keep it only where every seam meets. Below
+ * ground the trunk stays centred: no aerial shows a tunnel's lanes, and moved, Munich's
+ * Trappentreutunnel `r:1030` became the nearest lane to a surface lot, whose connector then
+ * opened into the tunnel with no exit (T61).
+ */
+function laneGains(
+  ends: Map<string, Road[]>,
+  offsets: Map<Road, number>,
+  tagged: ReadonlySet<Road>,
+  next: (road: Road, node: string) => Road | undefined,
+  outward: (road: Road, node: string) => Vec2,
+) {
+  const width = (road: Road) => road.lanes.reduce((w, lane) => w + lane.widthM, 0);
+  const derived = new Map<Road, number>();
+  for (const [node, at] of [...ends].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
+    if (at.length !== 3 || at.some((r) => r.streetGroupId !== null || r.from === r.to)) continue;
+    const into = at.filter((r) => r.to === node);
+    const split = into.length === 1;
+    if (!split && into.length !== 2) continue;
+    const trunk = split ? into[0]! : at.find((r) => r.from === node)!;
+    const branches = at.filter((r) => r !== trunk);
+    if (tagged.has(trunk) || offsets.has(trunk) || (trunk.layer ?? 0) < 0) continue;
+    if (trunk.lanes.length !== branches[0]!.lanes.length + branches[1]!.lanes.length) continue;
+    const [through, aside] = [...branches].sort((a, b) => b.lanes.length - a.lanes.length);
+    if (through!.lanes.length === aside!.lanes.length || through!.roadClass !== trunk.roadClass)
+      continue;
+    const d = outward(trunk, node),
+      r = outward(aside!, node);
+    const side = (split ? -1 : 1) * Math.sign(d.x * r.y - d.y * r.x);
+    if (!side) continue;
+    const offset = (offsets.get(through!) ?? through!.lateralOffsetM) + (side * width(aside!)) / 2;
+    if (derived.has(trunk) && derived.get(trunk) !== offset) derived.delete(trunk);
+    else derived.set(trunk, offset);
+  }
+  for (const [trunk, offset] of derived) {
+    offsets.set(trunk, offset);
+    // On through the plain nodes beyond, while the lanes stay the trunk's.
+    for (const node of [trunk.from, trunk.to]) {
+      let road = trunk,
+        at = node;
+      for (;;) {
+        if ((ends.get(at) ?? []).length !== 2) break;
+        const on = next(road, at);
+        if (!on || offsets.has(on) || tagged.has(on) || width(on) !== width(road)) break;
+        if ((on.layer ?? 0) < 0) break;
+        offsets.set(on, offset);
+        at = on.from === at ? on.to : on.from;
+        road = on;
+      }
+    }
+  }
 }
 
 /**

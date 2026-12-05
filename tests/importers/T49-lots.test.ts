@@ -59,7 +59,8 @@ const baseline = {
     // TASK-290: Sindelfingen's aisle-stripped city retains garage connector c:1449 on r:954.
     // TASK-351: Entenseestraße's loop joins the circulation core; p:1408, p:1410 move onto it.
     // TASK-254: the A 81's `placement=right_of:1` (r:464, r:1252, r:1254 set 1.75 m right).
-    'e6b7b9a4f2517a9e2bd1b3cf77491e9578d7eab9613ae5ca8cbfea31b59b3925',
+    // TASK-439/449: Sindelfingen's guessed widths fit the mapped spacing (r:140, r:1029, r:1178); the fork n:673 keeps Benzstraße's line.
+    'bb520b6c8193ab87b0931e75c26a4df3fe827a12ebf23ba92b49fbe3642b7038',
     // TASK-175: compiled nodes, roads and lanes gain `grade`; with it stripped every pin equals 6ea2994's.
     // TASK-180: generated signal programs are fixed-time again (no `actuated`, as before TASK-170).
     // TASK-194: generated signal programs are actuated (`actuated: true`).
@@ -73,7 +74,8 @@ const baseline = {
     // TASK-348 + TASK-351: both on main (crossings laid out as plain nodes; the new circulation core).
     // TASK-254: the A 81's `placement=right_of:1` (r:464, r:1252, r:1254 set 1.75 m right).
     // TASK-471: six stop lines move back where a waiting car stood in another road's lane.
-    '7d584794732bc54b14628f72fc101e507587f656e8511d4f21c602166fc0ef36',
+    // TASK-439/449: Sindelfingen's guessed widths fit the mapped spacing (r:140, r:1029, r:1178); the fork n:673 keeps Benzstraße's line.
+    '7f57caf1be49aaa17a75542b57997aae4c89b92a7d8a0e7fb877c81eb4f4cd3a',
   ],
 };
 

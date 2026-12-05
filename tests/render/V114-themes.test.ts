@@ -84,7 +84,8 @@ test.each(tierCities(['munich', 'sindelfingen'] as const))(
           // TASK-436: keep-clear boxes follow their lane's bends.
           // TASK-432: lot aisles are drawn up to the kerb of a street they are not joined to.
           // TASK-471: six stop lines move back where a waiting car stood in another road's lane.
-          'a28531ccde9fab7560d0bbd8e7ab2587d9448d1fda53425be74af1ab3f4df3f9',
+          // TASK-439/449: Sindelfingen's guessed widths fit the mapped spacing (r:140, r:1029, r:1178); the fork n:673 keeps Benzstraße's line.
+          '8ea0cc430b5cbb11c2ddd43d4ad124e2408b9b8cbc11fa8c4e2683678baff4c6',
     );
     expect(loadAuditCity(name).markingTheme).toBe('de');
   },

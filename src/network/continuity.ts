@@ -911,13 +911,35 @@ function forkLine(
  * n:3736), and over the street's other direction (Zurich n:1098). TASK-449: where the branches have
  * all the trunk's lanes between them and one has most, the line is that branch's, as for a carried
  * transition: it is the road the others leave or join (the main carriageway of Zurich n:2092, which
- * the mean of its line and the ramp's drew over the median). */
+ * the mean of its line and the ramp's drew over the median). Where one branch is a direction of a
+ * two-way street, the line is that direction's own, always: the street is one carriageway, and held
+ * on the ray or on a mean line its direction left the other (Zurich n:1098 up to 6.6 m, Heathrow
+ * n:3918), so the fork parts the other branch from the street, not the street's two directions. */
 function bendForks(groups: ContinuationGroup[], sources: Road[], ends: RoadContinuity[]) {
   for (const { node, split, trunk, branches, shared, apartM } of groups) {
     if (branches.length < 2) continue;
     const roads = branches.map((b) => sources[b.idx]!);
     const windows = branches.map((b) => ends[b.idx]![split ? 'start' : 'end']!);
     const taperM = Math.max(...windows.map((w) => w.taperM));
+    const lengths = roads.map((r) => polylineLength(r.centerline));
+    const members = branches.map((road, i) => ({
+      chain: { roads: [road], starts: [0], length: lengths[i]!, junction: false },
+      shift: windows[i]!.offsetM + windows[i]!.splitM!,
+    }));
+    const halves = members.filter((_, i) => roads[i]!.streetGroupId !== null);
+    if (halves.length === 1) {
+      const line = bentRay(
+        node.pos,
+        windows[0]!.heading,
+        halves,
+        sources,
+        split,
+        Math.max(...lengths),
+        taperM,
+      );
+      for (const end of windows) end.reference = line;
+      continue;
+    }
     if (
       shared &&
       (Math.min(apartM, ...windows.map((w) => w.taperM)) <
@@ -925,11 +947,6 @@ function bendForks(groups: ContinuationGroup[], sources: Road[], ends: RoadConti
         roads.some((r) => r.streetGroupId !== null))
     )
       continue;
-    const lengths = roads.map((r) => polylineLength(r.centerline));
-    const members = branches.map((road, i) => ({
-      chain: { roads: [road], starts: [0], length: lengths[i]!, junction: false },
-      shift: windows[i]!.offsetM + windows[i]!.splitM!,
-    }));
     const most = Math.max(...branches.map((b) => b.lanes.length));
     const widest = members.filter((_, i) => branches[i]!.lanes.length === most);
     const balanced = branches.reduce((sum, b) => sum + b.lanes.length, 0) === trunk.lanes.length;
@@ -1031,9 +1048,10 @@ function bentRay(
  * group's taper. The block keeps the trunk's median-side edge, so extra lanes stand out on the
  * curb side (an absorbed lane, a lane added at an exit). TASK-449: the mean line lies between the
  * branches' own places, so it moves a street that runs on past a side branch off its lanes and back
- * (Heathrow n:2533). Where one branch alone has the trunk's street name, has its whole lane block
- * (at the median-side edge) and more lanes than the others, and the branches have room to part and
- * ease over the whole speed taper, the block follows that branch's own line. */
+ * (Heathrow n:2533). Where one branch alone has the trunk's street name (of unnamed roads, a
+ * motorway and its slip, the trunk's class: Zurich n:1117), has its whole lane block (at the
+ * median-side edge) and more lanes than the others, and the branches have room to part and ease
+ * over the whole speed taper, the block follows that branch's own line. */
 function sideBySide(
   node: CNode,
   nodes: CNode[],
@@ -1163,10 +1181,16 @@ function sideBySide(
   if (apart <= Math.max(...cuts) + 0.5) return;
   const lanesOf = (i: number) => branches[i]!.lanes.length;
   const trunkSource = sources[trunk.idx]!;
-  const named = order.filter((i) => sources[branches[i]!.idx]!.name === trunkSource.name);
+  // The branch with the trunk's street name; of unnamed roads (a motorway), the one of its class.
+  const named = order.filter((i) => {
+    const source = sources[branches[i]!.idx]!;
+    return (
+      source.name === trunkSource.name &&
+      (trunkSource.name !== null || source.roadClass === trunkSource.roadClass)
+    );
+  });
   const street = side === 'right' ? order[0]! : order.at(-1)!;
   const runsOn =
-    trunkSource.name !== null &&
     named.length === 1 &&
     named[0] === street &&
     roadWidth(sources[branches[street]!.idx]!) === roadWidth(trunkSource) &&

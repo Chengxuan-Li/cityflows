@@ -13,6 +13,7 @@ function pair(
   a: Record<string, string>,
   b: Record<string, string>,
   from = -60,
+  extra: { id: number; tags: Record<string, string>; points: [number, number][] }[] = [],
 ): { widths: number[]; offsets: number[]; inferred: string[][] }[] {
   const result = importOsm(
     osm([
@@ -32,6 +33,7 @@ function pair(
           [from + 120, apart],
         ],
       },
+      ...extra,
     ]),
     { importerVersion: 'test' },
   );
@@ -87,5 +89,67 @@ describe('TASK-439 guessed widths fit the mapped spacing', () => {
     const oneway = { ...service, oneway: 'yes' };
     expect(pair(2.6, oneway, oneway).map(({ widths }) => widths)).toEqual([[2.6], [2.6]]);
     expect(pair(2.4, oneway, oneway).map(({ widths }) => widths)).toEqual([[3], [3]]);
+  });
+});
+
+describe('TASK-439 airside roads are left to the airside model', () => {
+  it('at an airport a service road closed to cars keeps its width', () => {
+    const closed = { ...service, access: 'no' };
+    const taxiway = {
+      id: 9,
+      tags: { aeroway: 'taxiway' },
+      points: [
+        [-60, 300],
+        [60, 300],
+      ] as [number, number][],
+    };
+    expect(pair(4, closed, closed, -60, [taxiway])).toMatchObject([asTagged, asTagged]);
+    // The same roads away from an airport, and open roads at one, fit the spacing.
+    for (const street of pair(4, closed, closed)) expect(street.widths[0]).toBeCloseTo(2, 2);
+    for (const street of pair(4, service, service, -60, [taxiway]))
+      expect(street.widths[0]).toBeCloseTo(2, 2);
+  });
+});
+
+describe('TASK-439 a fitted width belongs to its way', () => {
+  it('the piece of the way past the beside-run keeps the fitted width', () => {
+    // Way 1 runs on past a node (a side street) beyond the stretch way 2 runs beside it: no width
+    // step where it runs on (Sindelfingen n:1028).
+    const result = importOsm(
+      osm([
+        {
+          id: 1,
+          tags: service,
+          points: [
+            [-60, 0],
+            [60, 0],
+            [100, 0],
+          ],
+        },
+        {
+          id: 2,
+          tags: service,
+          points: [
+            [-60, 4],
+            [60, 4],
+          ],
+        },
+        {
+          id: 3,
+          tags: service,
+          points: [
+            [60, 0],
+            [60, -60],
+          ],
+        },
+      ]),
+      { importerVersion: 'test' },
+    );
+    if (!result.ok) throw new Error(JSON.stringify(result.diagnostics.slice(0, 3)));
+    const widths = Object.values(result.city.roads)
+      .filter((road) => road.provenance.osmIds!.includes(1))
+      .flatMap((road) => road.lanes.map((lane) => lane.widthM));
+    expect(widths.length).toBe(4);
+    for (const width of widths) expect(width).toBeCloseTo(2, 2);
   });
 });

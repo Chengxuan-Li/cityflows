@@ -480,7 +480,8 @@ const stage2Lanes = JSON.parse(
 // 2 m, none more than 10 m.
 // TASK-131: stage 2 re-recorded on the cities that keep OSM geometry (797678e); Sindelfingen's
 // budget 4 -> 19, each lane named below. Munich loses 4 (r:410#0, r:552#0, r:600#0, r:601#0).
-const storageBudget: Record<AuditCity, number> = { grid: 0, town: 0, sindelfingen: 19, munich: 30 };
+// TASK-439: 19 -> 21, r:1178#0 and r:1179#0 below.
+const storageBudget: Record<AuditCity, number> = { grid: 0, town: 0, sindelfingen: 21, munich: 30 };
 const storageExceptions: Record<AuditCity, Record<string, string>> = {
   grid: {},
   town: {},
@@ -514,6 +515,11 @@ const storageExceptions: Record<AuditCity, Record<string, string>> = {
     'r:626#0':
       'Its 86-degree OSM vertex 5.3 m from n:345 is eased to radius 3.25 m and the lane is cut beyond it (2.7 m).',
     'r:627#0': 'As r:626#0, its other direction (2.1 m).',
+    // TASK-439: ways 1231631251 and 767771118 are mapped 4.95 m apart and fitted to it; their
+    // lanes no longer lie on each other, so n:655, where they meet a few degrees apart, cuts them
+    // back to where they part.
+    'r:1178#0': 'Leaves n:655 beside the fitted r:1031, cut at the 10 m cap (7.4 m).',
+    'r:1179#0': 'As r:1178#0, its other direction (7.4 m).',
   },
   munich: {
     'r:1024#0':

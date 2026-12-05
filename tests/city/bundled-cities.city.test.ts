@@ -52,10 +52,11 @@ test('the panel lists every bundled real place not held out of it, and each has 
 // beaches); with context water, waterway, pier and beach features masked, each city.json equals
 // the one before, so only these four byte pins move.
 test.for([
-  ['london-city-airport', '2066ee015e7e82a6a00e5b598733b133a6a760850935b28d136f7f7c1bbd126b'],
-  ['zurich-airport', '13cc0b587a9fb535954fc9c4098293b6fdafff8fc146f1c9f9e8af9eff1c9a5b'],
-  ['boston-logan', 'c12d68e939e24347a6dda2674f97c1d70d2751637c866ce02b523b4f20d9792a'],
-  ['heathrow', '07ca4ead21d9320d68655a32830325f7e8d5c624f843b140297acfdf66793747'],
+  // TASK-449/439: rebuilt with the fork rules, the slip-lane placement and the fitted widths.
+  ['london-city-airport', '4af09575b4b266900390645a2b2957bc2d556daae88ae81820fde4605581969a'],
+  ['zurich-airport', '217bdc90664de2f1cf43e7d68ae83fd12fa7da4f1e53dc03617ceb67b5265225'],
+  ['boston-logan', 'b631132b512cabdad27df57c92bbfb90b414a7fe2815e53a06818317423edb23'],
+  ['heathrow', 'a2bca8b7683feef60fb99d83e24dd17f4d148e68427ace2e13c3bc88d32dce53'],
 ] as const)('%s retains the reference archive bytes', ([id, sha256]) => {
   const archive = readFileSync(projectFile(id));
   expect(createHash('sha256').update(archive).digest('hex')).toBe(sha256);

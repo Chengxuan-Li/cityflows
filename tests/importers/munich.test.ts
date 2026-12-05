@@ -266,7 +266,8 @@ unitTest.each([
   ['suburb', 7],
   // TASK-101 restricted segments; TASK-131 short roads kept, and Benzstraße r:1065 is short since
   // its split n:867 (merged on main) is a junction with a 10 m setback.
-  ['sindelfingen-a81', 78],
+  // TASK-439: r:1031/r:1032 (12 m), fitted beside way 1231631251, are cut at n:655 to where they part.
+  ['sindelfingen-a81', 80],
 ] as const)('%s stays within its import warning baseline', (name, baseline) => {
   const { xml, options } = fixture(name);
   const result = importOsmCached(xml, options);

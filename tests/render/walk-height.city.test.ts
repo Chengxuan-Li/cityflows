@@ -33,7 +33,8 @@ const pins = {
   // TASK-348 + TASK-351: both on main (crossings laid out as plain nodes; the new circulation core).
   // TASK-385: the A 81's placement shifts three lane blocks 1.75 m outward.
   // TASK-432: lot aisles are drawn up to the kerb of a street they are not joined to.
-  sindelfingen: 'fcf7772421750c47566c1750452fbedb19785b0b096edb6043846a944553c736',
+  // TASK-439/449: Sindelfingen's guessed widths fit the mapped spacing (r:140, r:1029, r:1178); the fork n:673 keeps Benzstraße's line.
+  sindelfingen: 'fc63554198c08faa5f1e6560fd27ac70a442ccb817724cdd417cbcd76d2de027',
 };
 
 for (const [name, pin] of Object.entries(pins))
