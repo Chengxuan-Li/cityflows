@@ -52,6 +52,7 @@ const summary7 =
 
 test('T464 generate, run one minute, save, reopen: the same hash', async ({ page }) => {
   await openForm(page);
+  await expect(form(page).getByRole('slider', { name: 'Size' })).toHaveValue('15');
   await fill(page, 4, 7);
   const name = await form(page).getByLabel('City name').inputValue();
   await expect(form(page).getByText(/^Organic grid · [\d.]+ km² · about \d+ roads$/)).toBeVisible();
