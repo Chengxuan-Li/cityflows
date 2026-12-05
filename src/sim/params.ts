@@ -20,7 +20,7 @@ export const DEFAULT_SIM_PARAMS: SimParams = {
     stopLineBraking: true,
     signalLineBraking: true,
     waitingHeadKeepsClaim: false,
-    letWaitingHeadIn: false,
+    letWaitingHeadIn: true,
   },
   mobil: { politeness: 0.3, thresholdMps2: 0.2, safeDecelMps2: 3 },
   laneChangeDistanceM: 30,

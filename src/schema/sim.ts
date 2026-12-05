@@ -33,7 +33,8 @@ export interface SimParams {
     waitingHeadKeepsClaim: boolean;
     /** TASK-490: at junctions without a signal, drivers who can still stop let in the head of a
      * conflicting movement that has stood at its line for a minute, longer than they have, waiting
-     * for their traffic or for room on the lane they both want. Off by default. */
+     * for their traffic or for room on the lane they both want. On by default (owner,
+     * 2026-12-03). */
     letWaitingHeadIn: boolean;
   };
   mobil: { politeness: number; thresholdMps2: number; safeDecelMps2: number };

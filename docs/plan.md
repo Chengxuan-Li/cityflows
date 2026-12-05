@@ -462,7 +462,7 @@ assigned. "Owns" is the file surface the task may touch; two active tasks never 
 | [TASK-471](tasks/TASK-471.md) | network | Stop lines clear of other lanes | contract | 447 | contract | phase 2 (narrower rule) merged 2026-12-02 (PR 85, pins PR 87); three PLAUSIBLE items left (crossings, plan stops, Sindelfingen r:1578#0) |
 | [TASK-488](tasks/TASK-488.md) | render, importers | Water: the sea from coastlines, small rivers at their width, banks in 3D | contract | - | contract | phases 1 to 4 done on `task/488-water`, not merged: banks in 3D; the sea from coastlines, widths by class, tunnelled waterways out, piers and beaches; all ten archives rebuilt (water features only); owner approved the defaults 2026-12-03 |
 | [TASK-489](tasks/TASK-489.md) | sim, transit | Rail incidents in a day run (closed track, extra dwell) and a plan-only patch | contract | 458, 454 | contract | built on `task/489-rail-hooks`, not merged: `blockTrack` and a new `dwell` disruption reach the stateful trains at load and on a live edit; an edit of the disruptions alone leaves the roads as they are; rail incidents measured |
-| [TASK-490](tasks/TASK-490.md) | sim | A long-waiting head is let in (bus junctions, transit repair list 1 to 5) | contract | 445, 458, 470 | contract | built on `task/490-bus-junctions`, not merged: setting `driver.letWaitingHeadIn`, off by default; traces, gates off and on in `docs/findings/2026-12-03-bus-junctions/` |
+| [TASK-490](tasks/TASK-490.md) | sim | A long-waiting head is let in (bus junctions, transit repair list 1 to 5) | contract | 445, 458, 470 | contract | setting `driver.letWaitingHeadIn` merged off (PR 93); on by default by the owner 2026-12-03, pin round on `task/490-default-on`; traces, gates off and on in `docs/findings/2026-12-03-bus-junctions/` |
 | [TASK-210](tasks/TASK-210.md) | render | Roof shapes in 3D: round, dome and onion (the Schwabentor), other flat fallbacks | `src/render3d/roofs.ts` | 201, 206 | fallback counts, shape tests, close-ups, frame budget | done 2026-11-19 |
 | [TASK-211](tasks/TASK-211.md) | 9 | Full-demand step time 15% faster, state hashes identical (TASK-187 follow-up) | `src/sim/**` performance | 187, 202, 204 | phase tables, identical hashes, interleaved timings | done 2026-11-19 (23.1% faster, hashes identical) |
 | [TASK-060](tasks/TASK-060.md) | 5 | Tooling: workflow actions and audit advisories | `.github/workflows/ci.yml`, `package.json` devDependencies, lockfile, `eslint.config.js` | - | CI green without deprecation notes, audit clean | done (actions only; see review) |
@@ -6594,6 +6594,9 @@ each merge (44095d5, 60f2cdc, be205a5, 263ab29, da7179c); the city job took 29.6
 
 ## Owner decisions log
 
+- 2026-12-03 (owner): letWaitingHeadIn on by default ("Yes, turn it on"). TASK-490's `driver.letWaitingHeadIn` (A: a
+  long-waiting head is let in; B: a lane changer with no other way keeps asking) is on by default, also in a saved
+  scenario that names no option; the pins it moves are re-pinned once on `task/490-default-on`.
 - 2026-12-03 (owner): "Approve defaults" for TASK-488 (water): decisions 1 to 14 as recommended in the
   contract. The sea assembled from `natural=coastline` and closed against the bounds; only Boston's 17 missing
   coastline ways appended to its extract from a dated fetch (piers and beach and sand areas for Boston, Lübeck and

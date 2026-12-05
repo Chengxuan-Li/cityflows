@@ -1,6 +1,7 @@
 # TASK-490 — A long-waiting head is let in (bus junctions, repair list 1 to 5)
 
-Status: built 2026-12-03 (Claude subagent), for the lead's review. Source: the repair list of
+Status: built 2026-12-03 (Claude subagent); the setting merged off (PR 93). **Owner 2026-12-03 ("Yes, turn it on"): on by
+default**, also in a saved scenario that names no option; pin round on `task/490-default-on` (below). Source: the repair list of
 `docs/findings/2026-12-02-transit-incidents/README.md`, items 1 to 5, and "Unfit cities" of
 `docs/findings/2026-12-01-transit-days/README.md`. Prior work: TASK-445 (a waiting head keeps its claim), TASK-433/434, TASK-443,
 TASK-470. Findings and pictures: `docs/findings/2026-12-03-bus-junctions/README.md`.
@@ -23,7 +24,7 @@ Four of the five are one thing: **a head waits for room on its exit lane, and a 
 takes every car length of room as it opens.** None is held by a gap in crossing traffic. The rank (TASK-470's "rank, not touched") is
 the order in which room is shared, not the right of way over a crossing stream.
 
-## The rule (setting `driver.letWaitingHeadIn`, off by default)
+## The rule (setting `driver.letWaitingHeadIn`, on by default since 2026-12-03)
 
 **A. A long-waiting head is let in** (`src/sim/intersection.ts`). At a junction without a signal and outside junction groups, a
 driver about to be granted a movement is refused (`let-in`) when the head of a conflicting movement
