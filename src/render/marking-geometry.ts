@@ -59,6 +59,7 @@ import {
 import { defaultSlice, orderBranches } from '../network/continuity';
 import {
   forkLanes,
+  otherLanes,
   mouthLanes,
   paintedCity,
   paintedLaneEdges as laneEdges,
@@ -244,9 +245,10 @@ export function keepClearMarkings(
   source?: CrossingSource,
 ): MarkingShape[] {
   const shapes: MarkingShape[] = [];
-  for (const index of road.lanes) {
+  const boxes = road.lanes.map((i) => keepClearBoxes(city, city.lanes[i]!, markingTheme, source));
+  for (const [n, index] of road.lanes.entries()) {
     const lane = city.lanes[index]!;
-    for (const zone of keepClearBoxes(city, lane, markingTheme, source)) {
+    for (const zone of boxes[n]!) {
       const half = lane.widthM / 2 - 0.15;
       const heading = (s: number) => headingAtDistance(lane.polyline, lane.cumulative, s);
       // Where the lane bends inside the zone, in lane coordinates' `x`.
@@ -326,9 +328,21 @@ export function keepClearMarkings(
       const words = ['KEEP', 'CLEAR'];
       const cell = (2 * half) / 29;
       const glyphM = keepClearGlyphM(zone);
+      // TASK-494: the legends of one mouth stand abreast across the road's lanes, at the middle of
+      // the stretch their boxes share where both words fit there, so they read as one marking at
+      // one place, as the UK and US guidance lay a word marking across several lanes (TSM ch. 5,
+      // diagram 1026; MUTCD section 3B.20). Lanes' boxes start where each lane's own keep-clear
+      // stretch does (Boston `r:2668`, 35 and 42 m), which staggered the legends into a pile.
+      let common = { fromM: zone.fromM, toM: zone.toM };
+      for (const other of boxes.flat()) {
+        const fromM = Math.max(common.fromM, other.fromM),
+          toM = Math.min(common.toM, other.toM);
+        if (toM - fromM >= 2 * glyphM + 1.5) common = { fromM, toM };
+      }
+      const middle = (common.fromM + common.toM) / 2 - zone.fromM;
       words.forEach((word, line) => {
         // KEEP nearer the driver, CLEAR beyond it, centred in the zone.
-        const bottom = length / 2 + (line === 0 ? -0.25 - glyphM : 0.25);
+        const bottom = middle + (line === 0 ? -0.25 - glyphM : 0.25);
         const left = (-word.length * 6 + 1) * (cell / 2);
         [...word].forEach((letter, k) =>
           keepGlyphs[letter]!.forEach((row, y) => {
@@ -1028,6 +1042,12 @@ function approachShapes(
       if (moved === null) return shapes;
       at = moved;
     }
+    // TASK-494: a glyph is drawn whole: one reaching back past the lane's start was squashed
+    // there (Lübeck `r:550`). Moved forward to fit before the stop line, else none.
+    if (!before && at - 2.5 * scale < 0) {
+      if (2.5 * scale > front) return shapes;
+      at = 2.5 * scale;
+    }
     for (const polygon of turns.length === 3
       ? [...markingTheme.arrows.through, ...markingTheme.arrows['left-right']]
       : markingTheme.arrows[key])
@@ -1121,9 +1141,12 @@ function nodeClips(city: CompiledCity, road: CRoad, node: number, withOutline: b
 
 /** TASK-436: an edge line (on the `side` of travel, -1 left) outside the lanes of the road's other
  * fork arms (`forkLanes`): its pieces of 0.5 m or more, without one along which the other arm's
- * lanes adjoin (between the node and where the arms start to overlap). */
+ * lanes adjoin (between the node and where the arms start to overlap). TASK-494: nor in the lanes
+ * of any other carriageway of its level (`otherLanes`): an edge line marks the edge of the
+ * travelled way (MUTCD 2009 section 3B.06; TSRGD 2016 diagram 1012.1, edge of carriageway), and
+ * it ends where the carriageway it bounds meets another, as it ends at a junction or access. */
 function clearOfArms(city: CompiledCity, road: CRoad, line: Vec2[], side: number, insetM: number) {
-  const arms = forkLanes(city, road, insetM);
+  const arms = [...forkLanes(city, road, insetM), ...otherLanes(city, road, insetM)];
   if (!arms.length) return [line];
   const lengthM = (points: Vec2[]) => cumulativeLengths(points).at(-1)!;
   const pieces = clipOutside(line, arms, 0);
@@ -2483,6 +2506,37 @@ function branchEdges(city: CompiledCity, road: CRoad, atEnd: boolean) {
   return { edges, roads };
 }
 
+/** TASK-494: where along `a` (from the gore's node) the stop or give-way lines of a diverge's
+ * branch roads lie, beside the gore's edge `own` (`a` or `b`): a gore's chevrons end at the first,
+ * as channelizing lines do (MUTCD 2009 section 3B.16: a stop line marks where vehicles stop; the
+ * junction and its crossing beyond are kept clear; TSRGD 2016 diagram 1040 hatching stands between
+ * the carriageways, not across a junction mouth). Philadelphia `r:17` and `r:1078` run beside each
+ * other to their stop lines, so the gore ran into the junction. Only lines that are drawn and lanes
+ * beside the gore count: a branch that runs on through a node where no line is drawn (York
+ * `r:3285` at `n:115`) keeps its gore. */
+function stopsAlong(
+  city: CompiledCity,
+  roads: number[],
+  node: CNode,
+  own: Vec2[],
+  a: Vec2[],
+): number[] {
+  return roads.flatMap((i) => {
+    const road = city.roads[i]!;
+    if (road.to === node.idx || !city.nodes[road.to]!.outline.length) return [];
+    return road.lanes.flatMap((k) => {
+      const lane = city.lanes[k]!;
+      const line = approachMarkings(city, lane);
+      if (!line.stop && !line.yield) return [];
+      const on = nearestOnPolyline(
+        own,
+        pointAtDistance(lane.polyline, lane.cumulative, lane.stopM),
+      );
+      return on.away > lane.widthM ? [] : [nearestOnPolyline(a, on.point).along];
+    });
+  });
+}
+
 const goreCache = new WeakMap<CompiledCity, Map<number, PaintedGore[]>>();
 /** Paintable space between actual branch edges. Renderer-only pavement is authorized for
  * continuation nodes lacking a junction surface; lane and movement geometry stays frozen. */
@@ -2534,7 +2588,12 @@ export function paintedGores(city: CompiledCity, node: CNode): PaintedGore[] {
       if (corner?.fillet) continue;
       const lengths = cumulativeLengths(a),
         otherLengths = cumulativeLengths(b);
-      const limit = Math.min(lengths.at(-1)!, otherLengths.at(-1)!);
+      const limit = Math.min(
+        lengths.at(-1)!,
+        otherLengths.at(-1)!,
+        ...stopsAlong(city, rampBranch.roads, node, a, a),
+        ...stopsAlong(city, mainBranch.roads, node, b, a),
+      );
       const noseWidth = city.lanes[main.lanes[0]!]!.widthM;
       let endA = limit;
       for (let along = 0.5; along <= limit; along += 0.5) {
@@ -2842,10 +2901,23 @@ function buildTransitionMarkings(
   // of one carriageway widening or fanning (2 to 5 lanes at Freiburg's n:1146 and n:1169), where
   // the ground has plain lanes: no hatch there. Hatched gores between roads with an island are
   // `paintedGores`'.
+  // TASK-494: other carriageways' lanes are travelled way: no merge arrow on them (Heathrow
+  // `r:5144` on `r:10040`, two arms drawn on each other past their fork), and no hatch on one
+  // that crosses the taper away from the road's nodes. A fork's arms share the pavement where they
+  // part, so a hatch there stays whole (Zurich `r:2976` and the service road `r:1185` from
+  // `n:1183`).
+  const elsewhere = otherLanes(city, road, 0),
+    across = otherLanes(city, road, 0, true);
   for (const item of geometry.lanes) {
     const lane = city.lanes[item.lane]!;
     const taper = lane.taperEndM;
     if (!taper) continue;
+    // TASK-494: a lane whose traffic goes on into more than one road does not end, it splits (the
+    // middle lane of Boston `r:494` at `n:493`): its cars choose a side, none has to merge, so it
+    // has no lane-reduction marking (MUTCD 2009 section 3B.09 and figure 3B-14 mark a lane that
+    // ends; TSRGD 2016 diagram 1014, the deflection arrow, tells traffic to move over).
+    const onward = new Set(lane.out.map((m) => city.lanes[city.movements[m]!.toLane]!.road));
+    if (onward.size > 1) continue;
     const others = road.lanes.map((i) => city.lanes[i]!).filter((l) => !l.taperEndM);
     const neighbor = others.reduce((a, b) =>
       Math.abs(a.lane - lane.lane) < Math.abs(b.lane - lane.lane) ? a : b,
@@ -2861,7 +2933,8 @@ function buildTransitionMarkings(
       pointAtDistance(edge, lane.cumulative, to),
     ];
     const between = [...section(nominal), ...section(actual).reverse()];
-    const rings = clearCentrelines(city, intersect(unionRings([between]), [road.surface]));
+    let rings = clearCentrelines(city, intersect(unionRings([between]), [road.surface]));
+    if (across.length) rings = subtract(rings, across);
     const at = lane.lengthM - taper;
     const h = headingAtDistance(lane.polyline, lane.cumulative, at);
     for (const ring of rings.filter((r) => areaD(r) > 0.15)) {
@@ -2874,6 +2947,19 @@ function buildTransitionMarkings(
     const scale =
       (lane.speedLimitMps >= 70 / 3.6 ? markingTheme.fastArrowLengthM : markingTheme.arrowLengthM) /
       5;
+    // TASK-494: the arrow stands whole on the lane, centred where the lane has its full width:
+    // before its taper (MUTCD figure 3B-14 and RMS 1 place it ahead of the lane's end), or at the
+    // widest point of a lane that opens and closes (V108). Centred on the taper it was sheared
+    // with the narrowing lane (Lübeck `r:2417`, 10.6 m long). None where it does not fit, nor on
+    // another carriageway's lanes.
+    const middle = pointAtDistance(lane.polyline, lane.cumulative, centre);
+    if (
+      centre - 2.5 * scale < 0 ||
+      centre + 2.5 * scale > lane.lengthM ||
+      centre > Math.max(at, lane.taperStartM) + 1e-6 ||
+      elsewhere.some((ring) => pointInPolygon(middle, ring, 0))
+    )
+      continue;
     for (const arrow of markingTheme.arrows[side > 0 ? 'merge-left' : 'merge-right'])
       shapes.push(
         fillShape(
