@@ -409,8 +409,8 @@ test.each(
         // TASK-348: Sindelfingen's signalised crossings n:422 and n:733 laid out as plain nodes.
         // TASK-254: the A 81's `placement=right_of:1` (r:464, r:1252, r:1254 set 1.75 m right).
         // TASK-471: six stop lines move back where a waiting car stood in another road's lane.
-        // TASK-439/449: Sindelfingen's guessed widths fit the mapped spacing (r:140, r:1029, r:1178); the fork n:673 keeps Benzstraße's line.
-        'fc8acea1eef78bcee23f8ab94b1d49f4c33abbaa044768196b110b3ac89d1368',
+        // TASK-449: Sindelfingen's fork n:673 keeps Benzstraße's line (its branch follows that direction).
+        'fd86a0ad432b895aa0ee9723438802e762d8961c2f6c3a98cd8b8b55c13091e1',
   );
   writeFileSync(`node_modules/.cache/task119-${name}.json`, JSON.stringify(counts, null, 2));
   expect(skipped).toEqual([]);

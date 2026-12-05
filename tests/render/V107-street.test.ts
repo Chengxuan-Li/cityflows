@@ -205,8 +205,8 @@ const baselines = {
   // TASK-279: crossing walk links that draw no paint are `unmarked` (Sindelfingen).
   // TASK-385: the mapped A 81 placement opens the median between the carriageways.
   // TASK-471: six stop lines move back where a waiting car stood in another road's lane.
-  // TASK-439/449: Sindelfingen's guessed widths fit the mapped spacing (r:140, r:1029, r:1178); the fork n:673 keeps Benzstraße's line.
-  'sindelfingen-a81': '5141ed4a6203c417e3745b346c602cc4c4c00a82d0a6c1e137b20b08a55164c0',
+  // TASK-449: Sindelfingen's fork n:673 keeps Benzstraße's line (its branch follows that direction).
+  'sindelfingen-a81': 'ec375d71a2b84d175e7d0fa946992977cbebedb221ef66d8cd395a899f1b2de8',
 };
 const lampCounts = {
   grid: [0, 0],

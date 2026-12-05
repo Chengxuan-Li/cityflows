@@ -78,13 +78,13 @@ const baseline = {
     // TASK-348 + TASK-351: both on main (crossings laid out as plain nodes; the new circulation core).
     // TASK-254: the A 81's `placement=right_of:1` (r:464, r:1252, r:1254 set 1.75 m right).
     // TASK-471: six stop lines move back where a waiting car stood in another road's lane.
-    // TASK-439/449: Sindelfingen's guessed widths fit the mapped spacing (r:140, r:1029, r:1178); the fork n:673 keeps Benzstraße's line.
-    compile: '635a545b5eda94392d89b8fd4290455560b124be4788c5557772d30ddc196f40',
+    // TASK-449: Sindelfingen's fork n:673 keeps Benzstraße's line (its branch follows that direction).
+    compile: '195610874c29e33f1b1475a23b8f54e4e3898fac28416c8f0d07982f4bc81e55',
     // TASK-271: Sindelfingen's 48 passage roads at grade; a works block splits in two.
     // TASK-254: the A 81's `placement=right_of:1` (r:464, r:1252, r:1254 set 1.75 m right).
     // TASK-471: six stop lines move back where a waiting car stood in another road's lane.
-    // TASK-439/449: Sindelfingen's guessed widths fit the mapped spacing (r:140, r:1029, r:1178); the fork n:673 keeps Benzstraße's line.
-    arrows: 'd89ea747e54945f66f01d9052b4978b94861a1f810e68474f8c8364301128ffb',
+    // TASK-449: Sindelfingen's fork n:673 keeps Benzstraße's line (its branch follows that direction).
+    arrows: '974479c22c5e54df7cfb893cc30d8d55bc94a68b8f1b0664954dd7604fae6645',
   },
   munich: {
     // TASK-103 appends parking entries/spaces; the independent arrow hash stays pinned.

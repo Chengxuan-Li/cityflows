@@ -52,11 +52,14 @@ test('the panel lists every bundled real place not held out of it, and each has 
 // beaches); with context water, waterway, pier and beach features masked, each city.json equals
 // the one before, so only these four byte pins move.
 test.for([
-  // TASK-449/439: rebuilt with the fork rules, the slip-lane placement and the fitted widths.
-  ['london-city-airport', '4af09575b4b266900390645a2b2957bc2d556daae88ae81820fde4605581969a'],
-  ['zurich-airport', '217bdc90664de2f1cf43e7d68ae83fd12fa7da4f1e53dc03617ceb67b5265225'],
+  ['london-city-airport', '2066ee015e7e82a6a00e5b598733b133a6a760850935b28d136f7f7c1bbd126b'],
+  // TASK-449/439: rebuilt with the slip-lane placement (Zurich's motorway trunks, Boston r:2840,
+  // r:4300, Heathrow r:7529, r:9638) and the guessed widths fitted to the mapped spacing, every lane
+  // 2.5 m or more (Zurich r:4129 to r:4132, Boston r:3907, r:3910, Heathrow's r:5070 to r:5079,
+  // r:10086, r:10087, r:10406, r:10407).
+  ['zurich-airport', '06aeba3b2c07ba77842fc065ca81c796d26b9fa0e53c6c0994e157714b8a0183'],
   ['boston-logan', 'b631132b512cabdad27df57c92bbfb90b414a7fe2815e53a06818317423edb23'],
-  ['heathrow', 'a2bca8b7683feef60fb99d83e24dd17f4d148e68427ace2e13c3bc88d32dce53'],
+  ['heathrow', 'e294c2bbcb37421a2c10638b5db8d2ea2d513ecd73dd3667962287c008724d64'],
 ] as const)('%s retains the reference archive bytes', ([id, sha256]) => {
   const archive = readFileSync(projectFile(id));
   expect(createHash('sha256').update(archive).digest('hex')).toBe(sha256);

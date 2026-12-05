@@ -10,7 +10,7 @@ import { CONVERGING, sameStreet, smoothstep, taperLength } from '../../network/l
 import type { City, Road } from '../../schema';
 import type { OsmData, OsmTags } from './parse';
 import { JUNCTION_ZONE_M, resample, vertexNormals } from './relax';
-import { osmLayer, placementOffset, type OsmRoad } from './roads';
+import { osmLayer, placementOffset, taggedLaneBounds, type OsmRoad } from './roads';
 
 /** Gap between the lane blocks of a separated coincident pair (owner, 2026-11-06). */
 export const MEDIAN_M = 0.5;
@@ -104,10 +104,6 @@ function beside(a: readonly Vec2[], b: readonly Vec2[]) {
   return { samples, within1, within25 };
 }
 
-/** TASK-439: the narrowest carriageway a guess may give a two-way street (one lane both directions
- * share, RASt 06's 3 m) and a one-way lane (`taggedLaneBounds`' minimum). */
-const SHARED_MIN_M = 3;
-const LANE_MIN_M = 2.5;
 /** Ways beside each other over less than this, or lapping by less than this, keep their widths. */
 const FIT_RUN_M = 20;
 const FIT_LAP_M = 0.3;
@@ -131,11 +127,14 @@ function guessedWidth({ road, attributes, turnLanes }: OsmRoad, airport: boolean
  * their lines, so a width nobody mapped gives way to the spacing that is mapped. Where a street
  * with a guessed width (`guessedWidth`) runs within 30 degrees of another street of its layer, no
  * node shared, for `FIT_RUN_M` or more closer than half of each carriageway, the guessed ones are
- * narrowed in proportion until both fit the median spacing of that run, down to `SHARED_MIN_M`
- * (two-way) or `LANE_MIN_M` (one-way); a street between several takes the narrowest. Where not
- * even those fit (one road drawn twice, a tagged road too wide) the widths stay. A two-way street
- * narrower than two `LANE_MIN_M` lanes is one shared lane (`sharedLane`, TASK-233). Lines, lanes,
- * nodes and tagged widths are unchanged; it runs after the junction groups form, so that they and
+ * narrowed in proportion until both fit the median spacing of that run, but no lane below the
+ * narrowest lane a tag may give its class (`taggedLaneBounds`: 2.5 m, RAA's 3 m on motorways,
+ * trunk roads and ramps); a street between several takes the narrowest. The fit changes widths
+ * only: every lane, the direction split and a two-way street's centre line stay (a two-way street
+ * fitted into one shared lane lost its centre line, Philadelphia's Commerce Street). Where the
+ * spacing cannot hold the lanes at that width (one road drawn twice, a tagged road too wide, two
+ * lanes in 4 m) the guesses stay and the ways sit as they are mapped. Lines, lanes, nodes and
+ * tagged widths are unchanged; it runs after the junction groups form, so that they and
  * every id stay as they were (Heathrow lost a group otherwise). Provenance records
  * `fitted:<carriageway width>`.
  */
@@ -149,10 +148,8 @@ export function fitGuessedWidths(roads: OsmRoad[], airport: boolean): void {
     const lead = sources[0]!.road;
     const width = sources.reduce((w, { road }) => w + 2 * halfBlock(road), 0);
     const guessed = sources.every((source) => guessedWidth(source, airport));
-    const floor = Math.min(
-      width,
-      sources.length === 2 ? SHARED_MIN_M : LANE_MIN_M * lead.lanes.length,
-    );
+    const lanes = sources.reduce((n, { road }) => n + road.lanes.length, 0);
+    const floor = Math.min(width, taggedLaneBounds(lead.roadClass).min * lanes);
     return {
       sources,
       lead,
@@ -197,7 +194,6 @@ export function fitGuessedWidths(roads: OsmRoad[], airport: boolean): void {
     if (street.guessed) street.fit = street.width * share.get(street.sources[0]!.wayId)!;
   for (const { sources, width, fit } of streets) {
     if (fit > width - FIT_LAP_M) continue;
-    const shared = sources.length === 2 && fit < 2 * LANE_MIN_M;
     for (const { road } of sources) {
       road.lanes = road.lanes.map((lane) => ({
         ...lane,
@@ -205,11 +201,9 @@ export function fitGuessedWidths(roads: OsmRoad[], airport: boolean): void {
       }));
       if (sources.length === 2)
         road.lateralOffsetM = Math.sign(road.lateralOffsetM) * halfBlock(road);
-      const inferred = new Set(road.provenance.inferred!);
-      if (shared) inferred.add('sharedLane');
       road.provenance = {
         ...road.provenance,
-        inferred: [...inferred, `fitted:${fit.toFixed(2)}`],
+        inferred: [...road.provenance.inferred!, `fitted:${fit.toFixed(2)}`],
       };
     }
   }
