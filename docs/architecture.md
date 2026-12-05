@@ -1030,14 +1030,26 @@ and crossovers no route uses and none against its direction, the route that has 
 takes it (the same calls; every other route stays), and the two ask to depart by their ids' offsets
 again. Of the ten cities that is Freiburg's Hauptbahnhof alone.
 
-TASK-457: only Freiburg's stateful trams use a different service from this timetable. Each of
-its three facing splits uses a line whose successive runs take the routes in repeating slots
-(one slot for each branch, a 50/50 share). Two feeder patterns retain their cadence and shift
-phase to share the trailing trunks. At those merges, the planned order of noses entering the
-shared block, including across period boundaries, binds the stateful trains. The deadlock check
-must keep a late predecessor's approach clear as well as checking the trains already in the map.
-Routes, speeds, stops and road crossing facilities are unchanged. Riders and departure boards
-read the same schedule as the mover. The default timetable does not read branch slots.
+TASK-457: even headways on a shared trunk are common practice on branching tram and metro lines:
+the branches serve different destinations while together providing frequent, evenly spaced service.
+See the [Transit Capacity and Quality of Service Manual, ch. 2](https://onlinepubs.trb.org/onlinepubs/tcrp/tcrp_rpt_165ch-02.pdf#page=39)
+and [Gkiotsalitis et al. on coordinating shared rail corridors](https://research.utwente.nl/en/publications/an-exact-optimization-method-for-coordinating-the-arrival-times-o/).
+The stateful timetable finds a line where served routes leave the same directed trunk at a facing
+switch. It also finds trailing switches where routes with different origins or destinations
+join a directed trunk.
+A loop between the same ends is not a branch. Trams use the direction of the served routes, not a
+new inferred route. For other rail, every movement through the turnout needs mapped direction
+information. A stem used both ways is not scheduled as an ordered trunk.
+
+For equal, regular run counts, the slot is the branch headway divided by the number of routes
+sharing the trunk, aligned by planned travel time to the common block. The first requested
+departure anchors a split. Feeders take free slots at merges, without moving an earlier trunk's
+slots. Unmatched counts, irregular headways and incompatible slots are not retimed at that switch.
+At eligible merges the planned order of noses entering the block binds, including across the
+period boundary. The deadlock check must keep a late predecessor's approach clear as well as
+checking the trains already on the map. In the bundled cities only Freiburg's trams qualify.
+Routes, speeds, stops and crossing facilities are unchanged. Riders and boards read the same
+schedule as the mover. The default timetable does not read branch slots.
 
 `trainPoseAt(rail, table, departureIndex, cycle, ageS)` and `trainPositionAt(route, ageS)` expose
 per-occurrence service-age sampling for the crossing controller without wall-clock state.

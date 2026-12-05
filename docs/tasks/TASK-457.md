@@ -1,7 +1,8 @@
 # TASK-457 — Rail branching, splitting and joining (S3-7)
 
-Status: phase 1 counted; phase 2 (Freiburg trams only) and phase 5 (platform-length warning only)
-implemented. Phases 3–4 and branch/coupling UI are not built. See
+Status: phase 1 counted; phase 2 (branching derived from the served tracks, Freiburg trams qualify
+in the bundled cities) and phase 5 (platform-length warning only) implemented. Phases 3–4 and
+branch/coupling UI are not built. See
 [branching gates and platform counts](../findings/2026-12-05-rail-branching/README.md).
 
 ## Finding (TASK-423, `docs/findings/2026-11-30-trains/README.md`, `src/sim/trains/`)

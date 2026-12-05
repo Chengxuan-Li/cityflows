@@ -3,7 +3,11 @@ import { openBundled } from '../../bench/bundled-cities';
 import { compare, startMover } from '../../bench/train-compare';
 import { runRailCity } from '../../bench/train-mover';
 import { compileRail } from '../../src/network/rail';
-import { railPlatformWarnings, statefulRailTimetable } from '../../src/network/trains';
+import {
+  railBranchSwitches,
+  railPlatformWarnings,
+  statefulRailTimetable,
+} from '../../src/network/trains';
 import { railTimetable } from '../../src/network/trams';
 import { compileOpened } from '../../src/project/fit-connectors';
 import { limit } from '../timeouts';
@@ -33,6 +37,7 @@ test.each(cities)(
     expect(warnings).toHaveLength(shortTrain + shortTram);
     expect(warnings.filter((w) => w.refs[1]!.startsWith('train:'))).toHaveLength(shortTrain);
     if (on !== null) {
+      expect(railBranchSwitches(run.rail, run.table)).toEqual([]);
       expect(statefulRailTimetable(run.rail, run.table)).toBe(run.table);
       const runOn = await runRailCity(id, {
         trains: 'stateful',
@@ -57,19 +62,31 @@ test(
     const table = statefulRailTimetable(rail, legacy);
     const watch = startMover(rail, table);
     expect(table.routes).toBe(legacy.routes);
-    const tram = (id: string) => table.routes.findIndex((route) => route.id === `tram:${id}`);
-    const branches = [tram('rn:12880>rn:12222'), tram('rn:12880>rn:12511')];
-    expect(
-      watch.trains.runs
-        .filter((r) => branches.includes(r.route) && r.dueS >= 0)
-        .slice(0, 4)
-        .map((r) => [r.route, r.dueS]),
-    ).toEqual([
-      [branches[0], 8],
-      [branches[1], 188],
-      [branches[0], 368],
-      [branches[1], 548],
-    ]);
+    const switches = railBranchSwitches(rail, legacy);
+    const splits = switches.filter((s) => s.facing);
+    expect(splits).toHaveLength(3);
+    expect(switches.filter((s) => !s.facing)).toHaveLength(3);
+    expect(new Set(switches.map((s) => s.node)).size).toBe(6);
+    for (const { track, routes } of splits) {
+      expect(routes).toHaveLength(2);
+      const slots = table.departures
+        .filter((d) => routes.includes(d.route))
+        .map(({ route, timeS }) => ({
+          route,
+          atS:
+            (timeS + table.routes[route]!.occupancy.find((span) => span.track === track)!.enterS) %
+            table.periodS,
+        }))
+        .sort((a, b) => a.atS - b.atS);
+      expect(slots).toHaveLength(4);
+      for (const [i, { route, atS }] of slots.entries()) {
+        const next = slots[(i + 1) % slots.length]!;
+        expect(route).not.toBe(next.route);
+        expect(Math.abs(((next.atS - atS + table.periodS) % table.periodS) - 180)).toBeLessThan(
+          0.02,
+        );
+      }
+    }
     expect(compare(watch).length).toBeGreaterThan(300);
     expect([watch.overlaps, watch.shared]).toEqual([0, 0]);
     expect(watch.longestHoldS).toBeLessThan(1800);
@@ -79,7 +96,7 @@ test(
       scale: 0,
       digest: false,
     });
-    expect(run.stateHash).toBe(1157514381);
+    expect(run.stateHash).toBe(1732268626);
   },
 );
 
