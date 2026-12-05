@@ -428,8 +428,8 @@ assigned. "Owns" is the file surface the task may touch; two active tasks never 
 | [TASK-400](tasks/TASK-400.md) | render | Developer debug overlays and shading in 2D and 3D | render/, render3d/, ui/, opt-in sim snapshot | 339, 341 | unchanged default hashes and rendering, interactive Munich 3D, debug views spec | merged 2026-11-28 (`ba372061`, Claude; first written as TASK-362 on `task/362-debug-views`, renumbered as main took 362 and 373 to 383, then TASK-400 by owner choice): developer tools switch or `?debug`, 13 overlays and 6 shadings; defaults, hashes and light e2e unchanged; Munich 3D all overlays 16.7 to 55.7 ms city-wide, 17.6 ms at street zoom; stopped Codex run left on `wip/362-debug-views-codex` |
 | [TASK-401](tasks/TASK-401.md) | bench | Capacity check: flow through a lane, signal, merge, give way and roundabout entry against published values | `bench/capacity/`, `bench/capacity-check.ts` | - | no `src` change, hashes identical, table from one command | merged 2026-11-30: mixed, stop signs low, saturated merges and the one-lane ring starve one stream (`docs/findings/2026-11-29-capacity-check/`) |
 | [TASK-402](tasks/TASK-402.md) | bench | Geometry audit of all ten bundled cities, with the logged problems and close-ups | `bench/geometry-audit.ts`, `bench/geometry-shots.ts`, findings | - | today's five cities identical, no archive or pin change | merged 2026-11-30: 143 visibly wrong places, worst where forks leave the map (`docs/findings/2026-11-29-geometry-audit/`) |
-| [TASK-431](tasks/TASK-431.md) | network | Forks and merges drawn off the map | see contract | 401, 402 | owner gates of 2026-11-30 | PR 22 draft, waits for the owner (Boston gate): passes 57 of 58 gates |
-| [TASK-432](tasks/TASK-432.md) | importers | Car-park aisles drawn into streets without a junction | see contract | 401, 402 | owner gates of 2026-11-30 | drawing merged 2026-11-30 (PR 24); importer fix PR 25 draft (London City gate); joining more aisles rejected (about 80 bays) |
+| [TASK-431](tasks/TASK-431.md) | network | Forks and merges drawn off the map | see contract | 401, 402 | owner gates of 2026-11-30 | merged 2026-11-30 with TASK-432 as TASK-442 (PR 38); follow-ups in TASK-449 |
+| [TASK-432](tasks/TASK-432.md) | importers | Car-park aisles drawn into streets without a junction | see contract | 401, 402 | owner gates of 2026-11-30 | drawing merged 2026-11-30 (PR 24); importer fix merged with TASK-431 as TASK-442 (PR 38); joining more aisles rejected (about 80 bays) |
 | [TASK-433](tasks/TASK-433.md) | sim | Stop signs and the car that halts past its line | see contract | 401, 402 | owner gates of 2026-11-30 | diagnosed 2026-11-30; candidates A (`task/433-stop-sign`) and B (`task/433-signal-line`) parked |
 | [TASK-434](tasks/TASK-434.md) | sim | One stream starves the other at a saturated merge and roundabout | see contract | 401, 402 | owner gates of 2026-11-30 | diagnosed 2026-11-30; candidate C (`task/434-priority`) and the overlap fix (`task/434-diverge2`) parked, point merges unfixed |
 | [TASK-435](tasks/TASK-435.md) | bench | Munich's full-day jam after 10:00: cause only | see contract | 401, 402 | owner gates of 2026-11-30 | diagnosed and merged 2026-11-30 (PR 15): two held heads, not a ring; no fix built |
@@ -448,11 +448,11 @@ assigned. "Owns" is the file surface the task may touch; two active tasks never 
 | [TASK-451](tasks/TASK-451.md) | transit | Bus stops and bays imported (S3-1) | contract | 450 | contract | phases 1 to 4 merged (PR 36, 49) |
 | [TASK-452](tasks/TASK-452.md) | transit | Bus operation on real cities (S3-2) | contract | 450 | contract | phases 1 to 5 merged (PR 37, 56, 58), service off |
 | [TASK-453](tasks/TASK-453.md) | transit | Bus lines generated and saved (S3-3) | contract | 451 | contract | phases 1 to 3 merged (PR 44, 49, 53) |
-| [TASK-454](tasks/TASK-454.md) | transit | Stateful trains wired behind a switch (S3-4) | contract | 450 | contract | phases 1 to 4 merged (PR 34, 39); phase 5 held (PR 55) |
+| [TASK-454](tasks/TASK-454.md) | transit | Stateful trains wired behind a switch (S3-4) | contract | 450 | contract | phases 1 to 4 merged (PR 34, 39); phase 5 accepted by the owner 2026-12-01 and merged (PR 55) |
 | [TASK-455](tasks/TASK-455.md) | transit | Riders over buses and rail (S3-5) | contract | 452, 454 | contract | phases 1 to 4 merged (PR 45, 59) |
 | [TASK-456](tasks/TASK-456.md) | transit | Editing lines, timetables and depots (S3-6) | contract | 450 | contract | phases 1 to 4 merged (PR 35, 48, 50) |
 | [TASK-457](tasks/TASK-457.md) | transit | Rail branching, splitting and joining (S3-7) | contract | 454, 455 | contract | phase 1 count merged (PR 51); phases 2 to 4 not started |
-| [TASK-458](tasks/TASK-458.md) | transit | Day gates for transit on the ten cities (S3-8) | contract | 455 | contract | phases 1 to 3 merged (PR 52, 64); mornings re-read on 5c90de55, phases 4 (bus incidents; rail incidents lack a hook) and 5 measured, branch task/458-incidents |
+| [TASK-458](tasks/TASK-458.md) | transit | Day gates for transit on the ten cities (S3-8) | contract | 455 | contract | phases 1 to 5 merged (PR 52, 64, 90); rule 2 read below saturation only (owner 2026-12-05) |
 | [TASK-461](tasks/TASK-461.md) | citygen | Generated cities: street plan as OSM XML (GC-1) | contract | 425 | contract | phases 1 to 3 merged 2026-12-02 (PR 72, 78): organic and radial plans, river and bridges, Country |
 | [TASK-462](tasks/TASK-462.md) | citygen | Generated cities: blocks, places, people, jobs, parking (GC-2) | contract | 425 | contract | merged 2026-12-02 (PR 76): blocks, buildings, people, jobs, parking |
 | [TASK-463](tasks/TASK-463.md) | citygen | Generated cities: bus lines (GC-3) | contract | 425 | contract | phases 1 and 2 merged 2026-12-02 (PR 74, 80): stops and lines; service off |
@@ -460,9 +460,9 @@ assigned. "Owns" is the file surface the task may touch; two active tasks never 
 | [TASK-465](tasks/TASK-465.md) | citygen | Generated cities: gates (GC-5) | contract | 425 | contract | phases 1 to 5 merged 2026-12-02 (PR 84): every pattern passes; largest dialog size 19 blocks |
 | [TASK-466](tasks/TASK-466.md) | citygen | Generated cities: airport round trip (GC-6, phase 1) | contract | 425 | contract | phases 1 to 4 merged 2026-12-02 (PR 82, airside lead OK): airport as OSM map data; no apron service roads |
 | [TASK-471](tasks/TASK-471.md) | network | Stop lines clear of other lanes | contract | 447 | contract | phase 2 (narrower rule) merged 2026-12-02 (PR 85, pins PR 87); three PLAUSIBLE items left (crossings, plan stops, Sindelfingen r:1578#0) |
-| [TASK-488](tasks/TASK-488.md) | render, importers | Water: the sea from coastlines, small rivers at their width, banks in 3D | contract | - | contract | phases 1 to 4 done on `task/488-water`, not merged: banks in 3D; the sea from coastlines, widths by class, tunnelled waterways out, piers and beaches; all ten archives rebuilt (water features only); owner approved the defaults 2026-12-03 |
-| [TASK-489](tasks/TASK-489.md) | sim, transit | Rail incidents in a day run (closed track, extra dwell) and a plan-only patch | contract | 458, 454 | contract | built on `task/489-rail-hooks`, not merged: `blockTrack` and a new `dwell` disruption reach the stateful trains at load and on a live edit; an edit of the disruptions alone leaves the roads as they are; rail incidents measured |
-| [TASK-490](tasks/TASK-490.md) | sim | A long-waiting head is let in (bus junctions, transit repair list 1 to 5) | contract | 445, 458, 470 | contract | setting `driver.letWaitingHeadIn` merged off (PR 93); on by default by the owner 2026-12-03, pin round on `task/490-default-on`; traces, gates off and on in `docs/findings/2026-12-03-bus-junctions/` |
+| [TASK-488](tasks/TASK-488.md) | render, importers | Water: the sea from coastlines, small rivers at their width, banks in 3D | contract | - | contract | merged 2026-12-03 (PR 91): banks in 3D; the sea from coastlines, widths by class, tunnelled waterways out, piers and beaches; all ten archives rebuilt (water features only) |
+| [TASK-489](tasks/TASK-489.md) | sim, transit | Rail incidents in a day run (closed track, extra dwell) and a plan-only patch | contract | 458, 454 | contract | merged 2026-12-04 (PR 94): `blockTrack` and a `dwell` disruption reach the stateful trains at load and on a live edit; rail incidents measured |
+| [TASK-490](tasks/TASK-490.md) | sim | A long-waiting head is let in (bus junctions, transit repair list 1 to 5) | contract | 445, 458, 470 | contract | merged off (PR 93), on by default 2026-12-05 (PR 95, owner 2026-12-03); traces and gates in `docs/findings/2026-12-03-bus-junctions/` |
 | [TASK-492](tasks/TASK-492.md) | bench | Geometry audit re-run on today's main: the sprint's worklist and bar | `docs/findings/2026-12-05-geometry-audit/` | 402 | report only | done 2026-12-05 on `task/492-audit-rerun`: 110 visible places left of 143 (37 fixed, none worse, 4 new), grouped by cause and mapped to batches 2 to 4; bar proposed: 30 or fewer, at most 5 in Freiburg and Munich |
 | [TASK-210](tasks/TASK-210.md) | render | Roof shapes in 3D: round, dome and onion (the Schwabentor), other flat fallbacks | `src/render3d/roofs.ts` | 201, 206 | fallback counts, shape tests, close-ups, frame budget | done 2026-11-19 |
 | [TASK-211](tasks/TASK-211.md) | 9 | Full-demand step time 15% faster, state hashes identical (TASK-187 follow-up) | `src/sim/**` performance | 187, 202, 204 | phase tables, identical hashes, interleaved timings | done 2026-11-19 (23.1% faster, hashes identical) |
@@ -6594,6 +6594,28 @@ Full run 44016934900 (lead, manual, on da7179c after TASK-188 to 192): every job
 each merge (44095d5, 60f2cdc, be205a5, 263ab29, da7179c); the city job took 29.6 min.
 
 ## Owner decisions log
+
+- 2026-12-05 (owner): the lead's recommended defaults, all but editing and MCP. (1) TASK-458 rule 2's 1,800 s rules
+  apply below saturation only: a run with gridlocked car trips lists its long bus and train stands, it does not fail
+  on them (`bench/day-gates.ts`). (2) The new-city dialog's largest size stays 19 blocks. (3) The default size moves to
+  15 blocks (about 1,000 roads, TASK-464 decision 3) if a browser generates it within 15 s, else stays 9 (TASK-493).
+  (4) TASK-463's bus coverage bar is 70%. (5) One Firefox reading of the generator check, after Playwright's Firefox is
+  installed; information only (TASK-493). (6) PR 81's change to `src/citygen/water.ts`, outside TASK-464, accepted.
+  (7) TASK-466 phases 2 to 4 as the lead wrote them, accepted. (8) The Boston repair-list leftovers (n:518, r:1815#0,
+  r:2603#0) stay parked. **Editing and MCP (TASK-482 to 487, PR 75) are not started**: "we need much better lane
+  geometry, node geometry etc. before that".
+- 2026-12-05 (owner): a geometry sprint, unsupervised, the lead's batches 0 to 4: (0) this log, rule 2, the default
+  size, Firefox; (1) the TASK-402 audit again on today's main (TASK-492); (2) junction surfaces (437, 371) beside ways
+  and forks in the importer (439, 449 rule 2); (3) stop lines and conflict zones (447 A and C, 471's leftovers) beside
+  parking geometry (447 H, G, F); (4) the parked behaviour items read again on the new geometry (433, 434, 378, 379,
+  the Boston leftovers), then 131 phase 3 and 130 with 447 B and I; rail branching (457) beside it. General rule:
+  "we are not too concerned about traffic throughput. we concern more about geometry cleanness and reason." A
+  merge needs an audit that improves, before and after pictures, a stated reason for each rule, green local checks and
+  a green Full run; throughput, delay and completed trips are reported, not gated (also 131's and 130's old step-time
+  and wait gates); gridlock or a city that stops draining holds a merge only where it shows a defect (bodies through
+  each other, a deadlock the geometry makes). The four airside reference days stay identical; the airside lead's
+  files untouched; one archive rebuild at a time; two attempts, then park. Editing and MCP wait for the owner's
+  sign-off on the result.
 
 - 2026-12-03 (owner): letWaitingHeadIn on by default ("Yes, turn it on"). TASK-490's `driver.letWaitingHeadIn` (A: a
   long-waiting head is let in; B: a lane changer with no other way keeps asking) is on by default, also in a saved
