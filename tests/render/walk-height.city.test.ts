@@ -35,7 +35,7 @@ const pins = {
   // TASK-385: the A 81's placement shifts three lane blocks 1.75 m outward.
   // TASK-432: lot aisles are drawn up to the kerb of a street they are not joined to.
   // TASK-449: Sindelfingen's fork n:673 keeps Benzstraße's line (its branch follows that direction).
-  sindelfingen: 'fc63554198c08faa5f1e6560fd27ac70a442ccb817724cdd417cbcd76d2de027',
+  sindelfingen: '43767d8d2b4be67e47d33467bc32ad83c79ea2415c7cf849408673e5cd5accef',
 };
 
 for (const [name, pin] of Object.entries(pins))
