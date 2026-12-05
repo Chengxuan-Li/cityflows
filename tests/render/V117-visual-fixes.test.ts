@@ -262,7 +262,8 @@ const pins = {
     // TASK-385: the mapped A 81 placement opens the median between the carriageways.
     // TASK-471: six stop lines move back where a waiting car stood in another road's lane.
     // TASK-449: Sindelfingen's fork n:673 keeps Benzstraße's line (its branch follows that direction).
-    compile: 'ec375d71a2b84d175e7d0fa946992977cbebedb221ef66d8cd395a899f1b2de8',
+    // TASK-447 rules 4 and H: those lots' ways in; bays that reached a lane move clear of it or go.
+    compile: 'b37df4b6dcc0a7d2fac1f0b7654108073a56a75c22235a21b97b0bcfc8896323',
     // TASK-271: Sindelfingen's 48 passage roads at grade; a works block splits in two.
     // TASK-351: Entenseestraße's loop joins the circulation core; p:1408, p:1410 move onto it.
     // TASK-449: Sindelfingen's fork n:673 keeps Benzstraße's line (its branch follows that direction).
@@ -294,7 +295,8 @@ const pins = {
     // TASK-471: six stop lines move back where a waiting car stood in another road's lane.
     // TASK-494: no merge arrow on r:137's taper (7.8 m lane, 5.5 m taper).
     // TASK-449: Sindelfingen's fork n:673 keeps Benzstraße's line (its branch follows that direction).
-    de: 'c370dfaedc2fc9051cc7d8de3a333e0829e2c0e543233c09d4106c4ba0ffa95d',
+    // TASK-447 rules 4 and H: those lots' ways in; bays that reached a lane move clear of it or go.
+    de: 'f042204321fe9d6ed8fee497ad031556e76abe56d29b6c6bc3a7aecafe013182',
     // TASK-235 (TASK-221): lane transitions carried through plain nodes (Sindelfingen geometry moves by millimetres).
     // TASK-240: arrows of the junction ahead on r:1057 and r:821.
     // TASK-241: no hatch at lane gains (5 roads).
@@ -311,7 +313,8 @@ const pins = {
     // TASK-494: edge lines stop at other carriageways' lanes (22 roads); keep-clear legends of
     // lanes abreast stand side by side (8 roads); no merge arrow on r:137's taper.
     // TASK-449: Sindelfingen's fork n:673 keeps Benzstraße's line (its branch follows that direction).
-    us: '1673780db58f6d00a401390ef81737a9c52e69d97313af98bebe0c602bc20667',
+    // TASK-447 rules 4 and H: those lots' ways in; bays that reached a lane move clear of it or go.
+    us: 'b4e380ccf1ff4551b8a0ceccc41c21376cfb2f4b1e62c6374ea7a7f6cdc7bcdd',
   },
 } as const;
 const hash = (value: unknown) =>

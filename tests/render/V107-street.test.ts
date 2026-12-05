@@ -206,7 +206,8 @@ const baselines = {
   // TASK-385: the mapped A 81 placement opens the median between the carriageways.
   // TASK-471: six stop lines move back where a waiting car stood in another road's lane.
   // TASK-449: Sindelfingen's fork n:673 keeps Benzstraße's line (its branch follows that direction).
-  'sindelfingen-a81': 'ec375d71a2b84d175e7d0fa946992977cbebedb221ef66d8cd395a899f1b2de8',
+  // TASK-447 rules 4 and H: those lots' ways in; bays that reached a lane move clear of it or go.
+  'sindelfingen-a81': 'b37df4b6dcc0a7d2fac1f0b7654108073a56a75c22235a21b97b0bcfc8896323',
 };
 const lampCounts = {
   grid: [0, 0],

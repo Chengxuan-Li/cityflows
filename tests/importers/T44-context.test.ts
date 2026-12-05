@@ -86,7 +86,8 @@ test.each(tierCities(['munich-donnersberger', 'sindelfingen-a81']))(
             // TASK-290: Sindelfingen's mapped garage entrance moves c:1449 from r:97 to r:954.
             // TASK-351: Entenseestraße's loop joins the circulation core; p:1408, p:1410 move onto it.
             // TASK-254: the A 81's `placement=right_of:1` (r:464, r:1252, r:1254 set 1.75 m right).
-            'f2ae860eddd4f16ed9eb675cf47df670e68dcade08dd15b590994f4162b2dee9',
+            // TASK-447 rule 4: lots pk:1497 and pk:1498 join service roads at their level, not tunnels below.
+            '97a060679c01df14e9305101185e59dba476ff305e2f3c4e118bc8f161e0868c',
             // TASK-136/151: Sindelfingen's 18 crossing facilities gain `spans`, `stops` and `railSpans`; without them it equals main's pin.
             // TASK-175: compiled nodes, roads and lanes gain `grade`; with it stripped every pin equals 6ea2994's.
             // TASK-180: generated signal programs are fixed-time again (no `actuated`, as before TASK-170).
@@ -103,7 +104,8 @@ test.each(tierCities(['munich-donnersberger', 'sindelfingen-a81']))(
             // TASK-254: the A 81's `placement=right_of:1` (r:464, r:1252, r:1254 set 1.75 m right).
             // TASK-471: six stop lines move back where a waiting car stood in another road's lane.
             // TASK-449: Sindelfingen's fork n:673 keeps Benzstraße's line (its branch follows that direction).
-            'b7958a56eac1b3a18887413034ddf5db5a07a85c8b4b020d102fb92d32e7c521',
+            // TASK-447 rules 4 and H: those lots' ways in; bays that reached a lane move clear of it or go.
+            '3483be8d38322fabe8dd66c0967255c035ab34188757693ae13f726494806c2a',
           ];
     // TASK-372's German country metadata and V114's display setting leave this network unchanged.
     const { markingTheme, country, ...originalCity } = off.city;
