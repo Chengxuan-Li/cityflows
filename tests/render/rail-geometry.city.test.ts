@@ -16,7 +16,8 @@ const pins = {
   // TASK-281: one shape changes, platform 5's surface: the same 942.3 m² and bounds in another
   // triangulation, once the unreachable lots' aisles near the Hauptbahnhof are left out.
   // TASK-385: rebuilt with tagged road widths and placement and the B 31 ramp fit rule.
-  freiburg: '673df05380f7a1dd3968655698c28243f3edb82b0c019b7c702ecbb8f9a71847',
+  // TASK-440 phase 2: lane gains taper on the road before (gainWidenings) and the walk and rail beside them follow.
+  freiburg: 'f59a16dcad72310c5f4123a2e31e0cfe8bebcd4519342e5d383bd944bdebe3bd',
   munich: 'f35c2fa18c1fc8c56dac4d8385c1dc65714009d42166b2d909517c85b4e3c6bf',
   // TASK-271 (lead merge): the Daimler passage road at grade is a ground road the level-crossing
   // rails are cut to.

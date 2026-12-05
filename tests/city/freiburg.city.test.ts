@@ -341,7 +341,9 @@ test('Freiburg passes its own gate at the showcase demand', () => {
   // TASK-471: r:818#0's stop line at n:413 moves back 0.7 m, clear of the other road's lane.
   // TASK-437 phase 3: three mapped transitions (r:775 at n:652, r:818 at n:413, r:877 at n:131)
   // run on from the lanes they continue; the cuts at those nodes move (1,528 completed).
-  expect(morning.stateHash).toBe(1547576930);
+  // TASK-440 phase 2: lane gains taper on the road before (`gainWidenings`; r:2171 into r:1548 and
+  // 12 more gains in Freiburg).
+  expect(morning.stateHash).toBe(3338435625);
   expect(morning.failedByReason.gridlocked).toBe(0);
   expect(morning.stalledHeads).toBe(0);
   expect(morning.failedByReason.no_route).toBe(0);

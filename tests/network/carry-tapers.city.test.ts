@@ -9,6 +9,7 @@ import {
   unrelatedOverlaps,
 } from '../../bench/geometry-audit';
 import { loadAuditCity } from '../../bench/junction-audit';
+import { nearestOnPolyline } from '../../src/geo/polyline';
 import { compile, type CompiledCity } from '../../src/network';
 import type { City } from '../../src/schema';
 import { limit } from '../timeouts';
@@ -101,7 +102,15 @@ test('a split of a shared trunk lane keeps its own window', () => {
 test('only a moving side whose window passes its first road is carried', () => {
   // Freiburg n:1546: a lone branch with no offset was pulled onto the ray over 15 m (0.66 m off
   // r:2171); n:544's branches, whose window stays on their roads, eased early (0.23 m2).
-  expect(width('freiburg', 'r:2171')).toBeLessThan(0.3);
+  // TASK-440 phase 2: r:2171 now widens on its right into r:1548's added lane (`gainWidenings`),
+  // which measure 1 counts as width error, so its lane is held to its own line instead.
+  const { city, net } = cities.freiburg!;
+  const lane = net.lanes.find((l) => l.id === 'r:2171#0')!;
+  const line = city.roads['r:2171' as never]!.centerline;
+  expect(Math.max(...lane.polyline.map((p) => nearestOnPolyline(line, p).away))).toBeLessThan(0.3);
+  expect(
+    roadWidthAudit(city, net, net.roads[net.index.road.get('r:2171' as never)!]!).audit.side,
+  ).toBe('right');
   // TASK-254 (TASK-242): r:1380 placed (`middle_of:2`, its block 1.75 m right) moves the split at
   // n:544, where the branches now overlap by 0.56 m2.
   expect(overlap('freiburg', 'r:1118/r:546')).toBeLessThan(0.6);

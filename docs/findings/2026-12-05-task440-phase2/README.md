@@ -64,31 +64,42 @@ tapers.
 
 ## The rest of the change
 
-The rule changes 106 roads (the two roads of about 53 gains) in 8 of the 10 cities; Munich and Lübeck compile
-identically. Each was shot at 70 m, main and
-branch (52 sites), and the whole places.json list of the 8 cities (137 places, recheck and visible screen entries):
+Measured on the merge of main `07797932` (PR 102) against that main. The rule changes 108 roads (the two roads of
+about 54 gains) in 8 of the 10 cities; Munich and Lübeck compile identically. Each site where two changed roads meet was
+shot at 70 m, main and branch (53 sites), and the whole places.json list of the 8 cities (137 places, recheck and
+visible screen entries):
 
-- **Sites:** all 52 pairs read better or the same: a fan or a kerb step became a taper (Zurich `n:380`,
-  `n:2953`, `n:1060`, `n:3877`; Heathrow `n:5607`, `n:4105`, `n:3281`, `n:1675`; Philadelphia `n:1461`, `n:574`,
+- **Sites:** all 53 pairs read better or the same: a fan or a kerb step became a taper (Zurich `n:380`, `n:2953`,
+  `n:1060`, `n:3877`, `n:5847`; Heathrow `n:5607`, `n:4105`, `n:3281`, `n:1675`; Philadelphia `n:1461`, `n:574`,
   `n:1193`; Freiburg `n:294`, `n:1278`, `n:887`; London City `n:1032`; York `n:3057`). Boston `n:690`'s Turnpike ramp
   deck now widens over its length instead of fanning at the end.
 - **places.json:** 126 of 137 pixel-identical; 11 differ, none worse (Sindelfingen `n:364`, `n:453` fixed;
-  Philadelphia P35 and Heathrow 45 better; the rest barely change).
+  Philadelphia P35 and Heathrow 45 better; Freiburg `r:2910`, `n:1234`, `n:1132`, `r:1563`, `r:1364-r433`,
+  Philadelphia P23 and London City 43 barely change).
 - **`bench/width-steps.ts`** (painted surfaces, plain nodes): 156 steps to 140, jumps of 0.5 m or more 34 to 24; no
   step new or larger. 16 steps are gone, among them Boston `n:1338` 2.85 m, Philadelphia `n:1461` 2.7 m, Zurich
   `n:380` 2.65 m, Freiburg `n:1477` 2.45 m, Heathrow `n:1675` 2.05 m, `n:9823` 0.8 m and `n:9636` 0.7 m, Freiburg
   `n:1358` 0.75 m and Philadelphia `n:1109` 0.7 m; Freiburg `n:600` goes from 0.75 to 0.4 m.
-- **`bench/geometry-audit.ts`**, all ten cities against main: Munich, Lübeck and York unchanged; Sindelfingen joins
-  over 5 cm 14 to 13; Zurich overlaps down; London City sharp corners 56 to 55; Boston width p95 0.048 to 0.047 m;
-  Heathrow joins 216 to 217, bulge 242.2 to 241.5 m²; Philadelphia through nodes over 10 cm 20 to 19, sharp corners 19
-  to 20; Freiburg sharp corners 59 to 58, square noses 26 to 25, joins 72 to 73, roads over 5 cm of width error +2.
-  Two of these read worse and are kept:
-  - Philadelphia `n:1119` (`r:1602` to `r:1122`): `r:1602` now widens 2.5 m into the node, so its corner with the
-    road beside it is sharper than the 120 degree bound; the kerb is the drawn taper, not a step.
-  - Freiburg `n:1367`: `r:1906`'s lanes carry the continuation's move and its widening over a road shorter than both
-    windows, which leaves a 0.10 m join kink. Two fixes (lanes on their own line inside the widening; the widening
-    held 2 m off the road's start) each made joins elsewhere worse (`n:294` 0.58 m), and were reverted.
-  The width measure (1) counts every intended widening as width error, so its +2 roads are the tapers themselves.
+- **`bench/geometry-audit.ts`**, all ten cities against main:
+  - unchanged: Munich, Lübeck;
+  - better: Sindelfingen joins over 5 cm 14 to 13 (`n:594` gone); London City sharp corners 56 to 55 (`n:1035`);
+    Zurich overlap 946.4 to 945.8 m², lane overlap pairs 142 to 141, end overlap pairs 36 to 35; Boston width p95
+    0.046 to 0.045 m and roads over 5 cm 645 to 644; Freiburg sharp corners 59 to 58 (`n:710` and the `r:323>r:1478`
+    cluster), square noses 26 to 25, corners under 2 m 122 to 121; Philadelphia through nodes over 10 cm 20 to 19;
+  - worse, kept: Freiburg joins 72 to 73, Heathrow joins 218 to 219, Philadelphia sharp corners 20 to 21; corners
+    under 2 m +1 in Philadelphia and Heathrow; Sindelfingen lane overlap +0.16 m²; roads over 5 cm of width error +2
+    Freiburg, +1 Philadelphia, +2 Heathrow, +3 Zurich, and width p95 up 1 mm in Freiburg, Sindelfingen, York and Zurich. Measure 1 counts every intended widening
+    as width error, so these roads are the tapers themselves. The others:
+    - Philadelphia `n:1119` (`r:1602` to `r:1122`): `r:1602` now widens 2.5 m into the node, so its corner with the
+      road beside it is sharper than the 120 degree bound; the kerb is the drawn taper, not a step.
+    - Freiburg `n:1367` (`r:1368>r:1906`, 0.103 m; `n:294` moves from 0.127 to 0.053 m): `r:1906`'s lanes carry the
+      continuation's move and its widening over a road shorter than both windows, which leaves a kink. Two fixes
+      (lanes on their own line inside the widening; the widening held 2 m off the road's start) each made joins
+      elsewhere worse (`n:294` 0.58 m), and were reverted.
+    - Heathrow `n:2537` (`r:2538#1>r:9506#2`, 0.052 m): a lane eased over the widening meets the next road 2 mm over
+      the 5 cm bound.
+  - inventory: painted lane and centre lines outside junctions grow by 9 to 257 m a city (added lanes are now painted
+    from the node, not from the taper's end).
 
 ## Attempts
 
@@ -107,3 +118,30 @@ branch (52 sites), and the whole places.json list of the 8 cities (137 places, r
 `tests/network/gain-tapers.test.ts`: a 1-to-4 gain on a 20 m road opens at full width with the road before tapering at
 the speed's length (fails on main: the gaining road is 3.5 m wide at the node); a road before too short is left; the
 edges of 3-to-4 and 1-to-4 gains move out monotonically (fails on main: 5.25 to 3.5 to 7 m).
+
+`tests/network/carry-tapers.city.test.ts`: Freiburg `r:2171` now widens on its right into `r:1548`'s added lane, which
+measure 1 counts as width error (2.9 m), so the test holds its lane to its own line (under 0.3 m) instead.
+
+Pins moved with this change, all by the widened roads: Sindelfingen's compile, paint, walk and furniture hashes (T44,
+T49, T50, T55, T61, T62, T75, V106, V107, V108, V114, V117, walk-height), Munich Donnersberger's (T49), Freiburg's rail
+and walk geometry and its showcase gate's state hash (gate otherwise unchanged: no gridlock, no stalled heads, no
+unrouted trip), Heathrow's T457 state hashes, and the four airports' graphs in `bundled-airport-load` (with Zurich's and
+Heathrow's bus routes, Zurich's first ten minutes and Heathrow's loaded trips; flight boards unchanged).
+
+## Archives (not rebuilt)
+
+The importer places lot and place entries with compiled geometry, so three committed archives are no longer fresh
+builds of their extracts, and `bundled-cities` (Philadelphia, Heathrow), `freiburg.city` (curated build) and `T451`
+(Freiburg, Philadelphia, Heathrow) fail in the city tier. A fresh build differs by:
+
+- Freiburg: `pk:2832` gains a second entry on `r:2237` beside `r:2238` (one more id, so later ids shift by one);
+  `p:2439`'s entry on `r:2156` moves 2 cm;
+- Philadelphia: `p:2270`/`pk:2676`'s entry moves from `r:390` to `r:1215` (the widened gain road);
+- Heathrow: `pk:11453`'s capacity goes from 2 to 1.
+
+The task said not to rebuild archives, so they are left for the lead's decision.
+
+## Airside
+
+`bench/airside-delay.ts --checks --vehicles` for LCY d1, ZRH d1 (`--daily 730`), LHR p1 (`--from 6 --to 8`) and BOS d1:
+the branch equals main `07797932` in every field but wall-clock, and main `07797932` equals the `984ebfb8` references.
