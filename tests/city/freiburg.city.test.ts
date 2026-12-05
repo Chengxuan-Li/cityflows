@@ -273,7 +273,9 @@ test('Freiburg passes its own gate at the showcase demand', () => {
     // `transit` and `nextId` change, and the state hash stays (the station has no entrance, so no rider).
     // TASK-488: rebuilt; context water only (`sub` from `water=*` and the waterway class, 13 tunnelled
     // streams out); with those masked the city is as before, and the state hash stays.
-    'dcc080cc0f4f3d6a616ee797f2f3ccaa55bc3e9539730e72786b97eec4817e5f',
+    // TASK-447 rule 4: rebuilt; the garages pk:2643, pk:2677 and pk:2679, whose only ways in and out
+    // were motorway ramps, lose those connectors.
+    '53ef434af0f58d38aa4bfd552a8cce4900ff9d4de8a8b845ed00399b49356c75',
   );
   // TASK-204 re-pinned (group chains follow the route's planned movements; changes off the
   // planned lane prepare for a later turn).
@@ -341,7 +343,9 @@ test('Freiburg passes its own gate at the showcase demand', () => {
   // TASK-471: r:818#0's stop line at n:413 moves back 0.7 m, clear of the other road's lane.
   // TASK-437 phase 3: three mapped transitions (r:775 at n:652, r:818 at n:413, r:877 at n:131)
   // run on from the lanes they continue; the cuts at those nodes move (1,528 completed).
-  expect(morning.stateHash).toBe(1547576930);
+  // TASK-447 rule 4: three garages no longer open onto motorway ramps (1,528 completed, 60.3 to
+  // 59.8 s).
+  expect(morning.stateHash).toBe(3758337641);
   expect(morning.failedByReason.gridlocked).toBe(0);
   expect(morning.stalledHeads).toBe(0);
   expect(morning.failedByReason.no_route).toBe(0);
