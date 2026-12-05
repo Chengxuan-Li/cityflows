@@ -15,20 +15,21 @@ import { limit } from '../timeouts';
 // Actual engine state after 10 minutes from 07:00, without road demand, on 898189df.
 // The timetable mover is unchanged everywhere. Only Freiburg changes on the stateful mover.
 // TASK-447 rule H: bays that reached a lane's driven strip move clear of it or are dropped, so the cars
-// parked at the start move the state of each city that loses bays (Freiburg and Sindelfingen lose none).
+// parked at the start move the state of each city that loses bays (Freiburg and Sindelfingen lose none);
+// a mapped area's bays move only within it (London City, Lübeck, Munich and Zurich lose a few more).
 const cities = [
   // TASK-447 rule 4: Boston's and Zurich's car parks leave the motorway, ramp and bridge, so their parking state moves.
   ['boston-logan', 1805858541, 1007245372, 3, 0],
   ['freiburg', 3402942874, null, 1, 23],
   ['heathrow', 2389485883, 3055464323, 3, 0],
-  ['london-city-airport', 4167041511, 2564118345, 11, 0],
+  ['london-city-airport', 1309709311, 4146975089, 11, 0],
   // TASK-449: Lübeck's import allocates one id more, so its rail ids and train offsets move (as T454's).
-  ['luebeck', 1684800300, 1657393356, 0, 0],
-  ['munich', 2597123408, 3575726419, 0, 2],
+  ['luebeck', 199748448, 1433997472, 0, 0],
+  ['munich', 717342743, 3621427124, 0, 2],
   ['philadelphia', 2101233929, 594223609, 10, 7],
   ['sindelfingen', 1981833353, 575886041, 0, 0],
   ['york', 2099406786, 578333845, 0, 0],
-  ['zurich-airport', 3134671222, 2758767804, 0, 8],
+  ['zurich-airport', 2329590272, 3910589322, 0, 8],
 ] as const;
 
 test.each(cities)(

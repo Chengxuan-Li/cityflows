@@ -106,7 +106,8 @@ const baseline = {
     // TASK-290: Munich's compiled garage connector c:1911 moves from r:1071 to r:1070.
     // TASK-294: four public roads only Munich's private r:1109 reaches are a pocket (zone ids).
     // TASK-437: Munich's four lanes into n:635 stop 0.06 to 0.93 m farther back.
-    compile: '49ac5929c8995b4207b589ed84611e39825529fae5c91bac66b518b0a42531f1',
+    // TASK-447 rule H: bays that reached a lane move clear of it, within a mapped area, or go.
+    compile: 'a5d8016f205358a01832894145a29980436f30387e7f00ca9eaa8a362a8af7f4',
     // TASK-437: the arrows of r:636 and r:933 move with their stop lines at n:635.
     arrows: '9a1ed8c8e35d86d8c6a61e69067fac7147e6f893cdbb4dad8e574443a8c67f4b',
   },

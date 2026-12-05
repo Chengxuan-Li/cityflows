@@ -58,19 +58,20 @@ import { limit } from '../timeouts';
 // transit moves with one new way-out id (its bus stops are numbered after it). Airside graphs and boards unchanged.
 // TASK-447 rule H (no bay whose body reaches a lane's driven strip at its level) re-pins the four graphs: such bays
 // move outward, off the lane, or (none clear) are dropped; their parked cars at load move the landside states.
-// Airside graphs, boards and transit unchanged.
+// Airside graphs, boards and transit unchanged. A mapped area's bays move only within it, so London City and
+// Zurich lose a few more and their graphs and landside states move again.
 const pins = [
   {
     id: 'london-city-airport',
-    compiled: '3ea00165d2cd95c32c0c8a9eba469dad4d46f14a039548c201154c27a3c9fa3f',
-    state: [1371820823, 1181953161],
+    compiled: '6223160c188d9418723a34c699c6d50de3f0612343a819ca94d813a4307d2a56',
+    state: [4030464057, 2507119888],
     board: 'b1c98cc15570f53d5c02f8cf2828b09879337d4d04325b68fcb4eebfe15f180c',
     transit: 'be16b5a14139f728827dd45112dc5baecc7c634b3879bf95b557b03a9083d5a1',
   },
   {
     id: 'zurich-airport',
-    compiled: '3abd315c6b3d56a0c6919ec94bddff38c48472e1c49e0d737458d629c9b21f7b',
-    state: [1900124678, 2870777257],
+    compiled: 'c1dade1a32e25fa073caa5a49d7d7781ff085f00fd5cb4d19edd1a2678c4818f',
+    state: [1293239429, 879784521],
     board: 'f0b7bc5b71b5e04b1cad6b1849863054b40c4b809fc960a0d72f7b80f1204ffe',
     transit: '80eceffc2dfa85d30394c907292f0e9134fbaa3a084cc5b19b6dc5f1dfd24833',
   },

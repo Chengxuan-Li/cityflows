@@ -392,12 +392,15 @@ export function compileStrip(city: City, compiled: CompiledCity, facility: CPark
     // parking lies outside the travelled way). A bay that does, a straight body on the inside of a
     // bend or the middle of a mapped area too near the lane, moves away from its lane, at most its
     // own depth: as far as a van needs, else as far as the design car needs. One that a car still
-    // reaches from every such place (another road's lane or movement beside it) is left out.
+    // reaches from every such place (another road's lane or movement beside it) is left out. A
+    // mapped area is where its bays are: a bay moves only within it.
     const outward = { x: -Math.sin(tangent) * sign, y: Math.cos(tangent) * sign };
+    const mapped = source.ring && [...source.ring, source.ring[0]!];
     const clearShift = (body: typeof VAN_BODY) => {
       // A step of the reach clears a band along the curb at once; 0.1 m steps otherwise.
       for (let shiftM = 0; shiftM <= width + 1e-9;) {
         const at = { x: position.x + outward.x * shiftM, y: position.y + outward.y * shiftM };
+        if (mapped && !pointInPolygon(at, mapped)) return undefined;
         const reach = drivenReachM(compiled, { ...at, heading }, lane, body);
         if (reach <= TOUCH_M) return shiftM;
         shiftM += Math.max(0.1, Math.ceil((reach - TOUCH_M) * 10) / 10);

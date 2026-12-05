@@ -188,7 +188,8 @@ const baselines = {
   // TASK-294: four public roads only Munich's private r:1109 reaches are a pocket (zone ids).
   // TASK-279: crossing walk links that draw no paint are `unmarked` (Munich).
   // TASK-437: Munich's four lanes into n:635 stop 0.06 to 0.93 m farther back.
-  'munich-donnersberger': '8875c61f5400b31be197df288baa2fa289206b00bb6ec0839ec130d3d5229e4d',
+  // TASK-447 rule H: bays that reached a lane move clear of it, within a mapped area, or go.
+  'munich-donnersberger': '5c6509ef0f4cb05fe6455260f5ede9edf5e79c3aca9e8877b1159576756b148b',
   // TASK-136/151: Sindelfingen's 18 crossing facilities gain `spans`, `stops` and `railSpans`; without them it equals main's pin.
   // TASK-175: compiled nodes, roads and lanes gain `grade`; with it stripped every pin equals 6ea2994's.
   // TASK-180: generated signal programs are fixed-time again (no `actuated`, as before TASK-170).

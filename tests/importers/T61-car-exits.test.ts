@@ -360,7 +360,8 @@ test.each(
       // TASK-437: Munich's four lanes into n:635 stop 0.06 to 0.93 m farther back.
       '0025bfb1ba4f0eb7568778cdce24f87f2336bb9ee5bad4ccb0ef027736b0c8d2',
       '5fbe6831ef1c0914ee0a0f6f4064e2ad9d2912e82a8d0a6fc4333e556151c120',
-      14,
+      // TASK-447 rule H: pk:9255's one bay, between r:209 and r:1030, reaches a lane wherever it moves, so it goes.
+      15,
       79,
     ],
     [
