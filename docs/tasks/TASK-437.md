@@ -1,7 +1,8 @@
 # TASK-437 — Acute and lobed junctions
 
 Status: Phase 1 (diagnosis) done 2026-11-30, `docs/findings/2026-11-30-junctions/`; phase 2 merged (PR 20, 47); phase 3 (sprint package 2a, with
-TASK-371) ready for review 2026-12-05 on `task/437-phase3`, `docs/findings/2026-12-05-junction-shapes/`. Owner: Claude subagent.
+TASK-371) ready for review 2026-12-05 on `task/437-phase3`, `docs/findings/2026-12-05-junction-shapes/`; phase 4 (sprint batch 3d)
+ready for review 2026-12-05 on `task/437-phase4`, `docs/findings/2026-12-05-junction-phase4/`. Owner: Claude subagent.
 
 **Finding (TASK-402, class 4).** V-shaped stop lines and broken crossings at arms under 30 degrees (with the owner's open report on the
 10 m setback cap, B21, B26, B31); kerb lobes and dividers in an S in Freiburg's groups (`n:651`, `n:717`, `n:744`, `n:1152`/`n:1169`);
@@ -61,3 +62,19 @@ path). Three Freiburg roads take it (`r:775`, `r:818`, `r:877`); every other com
   parkway belong to a signalised inner node, a traffic change the TASK-371 owner decision rules out. Both left, reasons in the findings.
 - Not reachable in this package's files: Heathrow's gyratory links (`sideBySide`, `continuity.ts`), Zurich's X-crossing carriageways
   (importer or continuity), continuation pairs (`n:799`, `n:2168`).
+
+## Phase 4: side-by-side blocks that turn (2026-12-05, sprint batch 3d)
+
+Group D and H again, by cause. Rule B (`sideBySide`, `continuity.ts`): a TASK-080 block whose `smoothstep` ease would
+turn a branch's lanes by more than 30 degrees (the layout's own run-on limit) is not laid; the branches keep their
+places. It changes 13 nodes in seven cities (Freiburg `n:390`, `n:403`; Lübeck `n:1592`, `n:1594`; Philadelphia `n:696`;
+London City `n:1185`; Boston `n:3439`; Zurich `n:1641`; Heathrow `n:2241`, `n:2731`, `n:4874`, `n:4924`).
+
+- Places: D 3 fixed (Heathrow w20, Philadelphia P15, Freiburg `n:403`), 2 better (Heathrow 13, 26), 26 unchanged, none
+  worse; H unchanged. Of the 737 audit places, 39 change visibly, all better or the same.
+- Rule A (pave needles between a junction's arms, renderer) parked after two attempts: the first paved real medians,
+  the second blunted real islands' noses; `junction-fill.patch` keeps it, with a third variant for the lead to choose.
+- Pins: Freiburg's gate hash, V217 M5, the four airports' graphs (airside days identical). The Heathrow and Zurich
+  archives go stale (connectors and roadside strips placed on compiled lanes) and need batch 3c's rebuild.
+- Traffic: equal within noise except London City seed 2 (6 gridlocked against 1). That is main's own hold at the
+  `n:1106` signal, met more often under heavier airport queues; there is no standing car at the changed node.
