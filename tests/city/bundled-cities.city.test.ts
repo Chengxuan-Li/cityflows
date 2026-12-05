@@ -51,14 +51,16 @@ test('the panel lists every bundled real place not held out of it, and each has 
 // TASK-488: all ten rebuilt (water `sub`, waterway `sub`, tunnelled waterways out, the sea, piers and
 // beaches); with context water, waterway, pier and beach features masked, each city.json equals
 // the one before, so only these four byte pins move.
+// TASK-447 rule 4: car parks' ways in and out leave motorways, trunks, ramps, tunnels and bridges (Boston,
+// Zurich, London City, Freiburg, Lübeck, Sindelfingen, York); their airport sections are unchanged.
 test.for([
-  ['london-city-airport', '2066ee015e7e82a6a00e5b598733b133a6a760850935b28d136f7f7c1bbd126b'],
+  ['london-city-airport', '3a012767d1a48b7bb38ce8e2463a76c85bce04ccd4cad90fe58c458a1da263db'],
   // TASK-449/439: rebuilt with the slip-lane placement (Zurich's motorway trunks, Boston r:2840,
   // r:4300, Heathrow r:7529, r:9638) and the guessed widths fitted to the mapped spacing, every lane
   // 2.5 m or more (Zurich r:4129 to r:4132, Boston r:3907, r:3910, Heathrow's r:5070 to r:5079,
   // r:10086, r:10087, r:10406, r:10407).
-  ['zurich-airport', '06aeba3b2c07ba77842fc065ca81c796d26b9fa0e53c6c0994e157714b8a0183'],
-  ['boston-logan', 'b631132b512cabdad27df57c92bbfb90b414a7fe2815e53a06818317423edb23'],
+  ['zurich-airport', '549988ff13e046de05f7c34d741e0c9a3d82eae21cb8975c78775379f58e3d3d'],
+  ['boston-logan', '1c70a22d74b0db46a2f65f48c429babd2ba4839837b1e206f90ef9fdbe8ca064'],
   ['heathrow', 'e294c2bbcb37421a2c10638b5db8d2ea2d513ecd73dd3667962287c008724d64'],
 ] as const)('%s retains the reference archive bytes', ([id, sha256]) => {
   const archive = readFileSync(projectFile(id));

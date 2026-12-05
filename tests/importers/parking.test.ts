@@ -325,3 +325,24 @@ test.each([saveProject, saveProjectJson])(
     expect(await openProject(await save(project))).toEqual({ ok: true, project });
   },
 );
+
+test.each([
+  { label: 'garage', tags: '<tag k="building" v="parking"/><tag k="amenity" v="parking"/>' },
+  { label: 'surface lot', tags: '<tag k="amenity" v="parking"/><tag k="parking" v="surface"/>' },
+])(
+  'TASK-447: a $label beside a motorway tunnel joins the street, not the tunnel',
+  ({ tags }) => {
+    // The tunnel passes 5 m from the car park, its middle 11 m away; the street is 28 m away.
+    const tunnel = `<node id="3" lat="0.0004" lon="-0.0008"/><node id="4" lat="0.0004" lon="0.0018"/>
+      <way id="11"><nd ref="3"/><nd ref="4"/><tag k="highway" v="motorway"/><tag k="oneway" v="yes"/><tag k="tunnel" v="yes"/><tag k="layer" v="-1"/></way>
+      <way id="12"><nd ref="1"/><nd ref="3"/><tag k="highway" v="motorway_link"/><tag k="oneway" v="yes"/></way>
+      <way id="13"><nd ref="4"/><nd ref="2"/><tag k="highway" v="motorway_link"/><tag k="oneway" v="yes"/></way>`;
+    const city = load(rectangle(20, 0.0001, 0.00025, 0.0003, 0.0001, tags), road + tunnel);
+    const [facility] = Object.values(city.parking ?? {}).filter(
+      (p) => p.provenance.source === 'osm' && p.kind !== 'roadside',
+    );
+    expect(facility!.connectors.length).toBeGreaterThan(0);
+    for (const entry of facility!.connectors)
+      expect(city.roads[entry.roadId]!.provenance.osmIds).toEqual([10]);
+  },
+);
