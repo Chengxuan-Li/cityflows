@@ -141,6 +141,25 @@ builds of their extracts, and `bundled-cities` (Philadelphia, Heathrow), `freibu
 
 The task said not to rebuild archives, so they are left for the lead's decision.
 
+## Traffic (reported, not gated)
+
+`npm run day-run -- <out> --city <c> --seed 1-3 --from 7 --to 10 --jobs 2 --limit 60`, main `07797932` against the
+branch, means of the three seeds:
+
+| City | Completed | Mean delay, s | Gridlocked | Drains |
+| --- | --- | --- | --- | --- |
+| Freiburg | 1,519 / 1,519 | 59.6 / 60.3 | 0 / 0 | 3 of 3 / 3 of 3 |
+| Sindelfingen | 444 / 444 | 17.1 / 17.1 | 0 / 0 | 3 / 3 |
+| York | 1,803 / 1,801 | 82.9 / 83.2 | 0 / 0 | 3 / 3 |
+| London City | 1,931 / 1,931 | 314.4 / 314.4 | 1 / 1 (seed 2) | 2 / 2 |
+| Heathrow | 4,215 / 4,215 | 134.0 / 134.0 | 0 / 0 | 0 / 0 |
+| Philadelphia | 4,643 / 4,654 | 155.3 / 157.3 | 0 / 0 | 3 / 3 |
+| Boston | 4,308 / 4,308 | 545.7 / 545.8 | 0 / 0 | 3 / 3 |
+| Zurich | 4,247 / 4,243 | 150.7 / 152.9 | 0 / 0 | 1 / 1 |
+
+Main / branch. No new gridlock and no drain lost; London City's seed 2 gridlock and the airports' undrained mornings are
+on main too. Philadelphia's seeds spread from -6 % to +12 % in delay, Zurich's from -5 % to +6 %.
+
 ## Airside
 
 `bench/airside-delay.ts --checks --vehicles` for LCY d1, ZRH d1 (`--daily 730`), LHR p1 (`--from 6 --to 8`) and BOS d1:
