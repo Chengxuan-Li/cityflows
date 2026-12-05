@@ -440,7 +440,7 @@ assigned. "Owns" is the file surface the task may touch; two active tasks never 
 | [TASK-437](tasks/TASK-437.md) | network | Acute and lobed junctions | see contract | 431 to 435 | see contract | diagnosis and signal band merged (PR 20, 47); phase 3 (mapped transitions run on from the lanes they continue; Freiburg `n:651`, `n:413` better, none worse; with TASK-371's two places explained) ready for review 2026-12-05 on `task/437-phase3` |
 | [TASK-438](tasks/TASK-438.md) | bench | Audit in the city's own theme, lane extent measure | see contract | 431 to 435 | see contract | merged 2026-11-30 (PR 18) |
 | [TASK-439](tasks/TASK-439.md) | importers | Ways drawn on each other | see contract | 431 to 435 | see contract | diagnosis merged 2026-11-30 (PR 19); rule parked on `task/439-parallel-ways` |
-| [TASK-440](tasks/TASK-440.md) | network | One-lane roads of different width taper | see contract | 431 to 435 | see contract | merged 2026-11-30 (PR 27) |
+| [TASK-440](tasks/TASK-440.md) | network | One-lane roads of different width taper; sprint phase 2: lane gains taper on the road before | see contract | 431 to 435 | see contract | phase 1 merged 2026-11-30 (PR 27); phase 2 candidate on `task/440-phase2` 2026-12-05 |
 | [TASK-441](tasks/TASK-441.md) | bench | Day runner and full-day baseline | see contract | 431 to 435 | see contract | merged 2026-11-30 (PR 26) |
 | [TASK-420](tasks/TASK-420.md) | schema | Operations layer: the shared transit schema, written proposal | `docs/tasks/` | - | - | approved by the owner 2026-11-30 |
 | [TASK-425](tasks/TASK-425.md) | - | Generated cities: requirements, written proposal | `docs/tasks/` | - | - | approved by the owner 2026-11-30 |

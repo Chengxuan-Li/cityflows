@@ -1309,6 +1309,12 @@ routing, demand, the timetable or simulation state.
   shifts, the cuts are 0 and the blocks differ by 0.5 m or more on each side, the wider road's
   surface narrows to the other's width at 1 in 10, over at most half the road (`narrowingEnd`, a
   negative `widenM`). The lanes, their widths and lengths stay; the painted edges follow (`CLane.narrow`).
+- TASK-440 phase 2 (lane gains). At a continuation node of two roads where the second, one-way, gains lanes on its
+  outside, the first road's surface widens from its own edges to the second's block over the shifting taper for its
+  speed (`shiftTaperM`), and the second's surface is its full block from the node (`gainWidenings`, `opened`); where
+  their lanes meet out of line the first road's lanes take the move over the same length. Not where the widening, kept
+  off other roads' surfaces and mapped footways beside it, would be no longer than the second road's own taper, nor for
+  roads of a street group or corridor. The lanes' widths and connections stay.
 
 ### 5.2 Movement generation
 

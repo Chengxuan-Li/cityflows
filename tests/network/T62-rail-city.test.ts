@@ -47,7 +47,9 @@ test.each(tierCities(['munich-donnersberger', 'sindelfingen-a81']))(
           // TASK-348 + TASK-351: both on main (crossings laid out as plain nodes; the new circulation core).
           // TASK-254: the A 81's `placement=right_of:1` (r:464, r:1252, r:1254 set 1.75 m right).
           // TASK-471: six stop lines move back where a waiting car stood in another road's lane.
-          '95fafd9317161ffd77a77e335be9b466edac24df053a6a5cc75003d5810a1d86',
+          // TASK-440 phase 2: lane gains taper on the road before (r:595 to r:1058 at Tor 5, the A 81's r:1255 to r:1252).
+          // TASK-440 phase 2: lane gains taper on the road before (r:595 to r:1058 at Tor 5, the A 81's r:1255 to r:1252).
+          '9cb1352d62e87ee69ce45d75630e5fc57cae811f16a1b90688cb5f82dff81838',
     );
     expect(rail!.tracks.length).toBeGreaterThan(10);
     expect(

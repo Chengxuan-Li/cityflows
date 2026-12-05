@@ -83,7 +83,9 @@ const baselines = {
   // TASK-348 + TASK-351: both on main (crossings laid out as plain nodes; the new circulation core).
   // TASK-254: the A 81's `placement=right_of:1` (r:464, r:1252, r:1254 set 1.75 m right).
   // TASK-471: six stop lines move back where a waiting car stood in another road's lane.
-  'sindelfingen-a81': '44a19f879d10aeeb434bfae8e6f13cc7c9ccfa1dc3ce266792f45f5c22977235',
+  // TASK-440 phase 2: lane gains taper on the road before (r:595 to r:1058 at Tor 5, the A 81's r:1255 to r:1252).
+  // TASK-440 phase 2: lane gains taper on the road before (r:595 to r:1058 at Tor 5, the A 81's r:1255 to r:1252).
+  'sindelfingen-a81': '033464a82a0afda39d5f0f30aa6081bf9c872381ffae25c8b6004ec81704e309',
 };
 
 unitTest(

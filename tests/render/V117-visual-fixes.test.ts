@@ -261,7 +261,9 @@ const pins = {
     // TASK-279: crossing walk links that draw no paint are `unmarked` (Sindelfingen).
     // TASK-385: the mapped A 81 placement opens the median between the carriageways.
     // TASK-471: six stop lines move back where a waiting car stood in another road's lane.
-    compile: '228161b3b0f6795e0a9ca221ab73e73ae543917ce080fa8f088008fc2b5f07c0',
+    // TASK-440 phase 2: lane gains taper on the road before (r:595 to r:1058 at Tor 5, the A 81's r:1255 to r:1252).
+    // TASK-440 phase 2: lane gains taper on the road before (r:595 to r:1058 at Tor 5, the A 81's r:1255 to r:1252).
+    compile: '57ac2cf4220548a4434866d832dfb57a7701841fa48945e7caa1fb7ea43ee887',
     // TASK-271: Sindelfingen's 48 passage roads at grade; a works block splits in two.
     // TASK-351: Entenseestraße's loop joins the circulation core; p:1408, p:1410 move onto it.
     lamps: 'cfc8ab1422b573c55a20cc8446b527805ca0db8a08f9887bc03293c320b3f7c6',
@@ -274,7 +276,8 @@ const pins = {
     // TASK-385: curbs follow the placed A 81 lane blocks.
     // TASK-436: no side-by-side strip in the lanes of the forks r:13/r:439 and r:435/r:1004.
     // TASK-432: lot aisles are drawn up to the kerb of a street they are not joined to.
-    curbs: 'a4149d0eefb5d374ec1512f494a9e700bc68f1227477177aaad0695c19d5b7b2',
+    // TASK-440 phase 2: lane gains taper on the road before (r:595 to r:1058 at Tor 5, the A 81's r:1255 to r:1252).
+    curbs: '2fd00915bdf895fe2ca861f4d3dfcc65bb4be0d7e9799cca323aa306fad8882f',
     // TASK-233: 8 Sindelfingen roads are shared lanes (sharedLane inferred, no centre line).
     // TASK-240: arrows of the junction ahead on r:1057 and r:821.
     // TASK-241: no hatch at lane gains (5 roads).
@@ -290,7 +293,8 @@ const pins = {
     // TASK-432: lot aisles are drawn up to the kerb of a street they are not joined to.
     // TASK-471: six stop lines move back where a waiting car stood in another road's lane.
     // TASK-494: no merge arrow on r:137's taper (7.8 m lane, 5.5 m taper).
-    de: '8a6a2f5929f8e72ce489eb246cc9fd26d0e667a7e666cfd48ec3b5421cd3e8e3',
+    // TASK-440 phase 2: lane gains taper on the road before (r:595 to r:1058 at Tor 5, the A 81's r:1255 to r:1252).
+    de: 'e82301cd8c95d789ea0376329330671b86b51dd6c3c074db30d330513f0c0c4d',
     // TASK-235 (TASK-221): lane transitions carried through plain nodes (Sindelfingen geometry moves by millimetres).
     // TASK-240: arrows of the junction ahead on r:1057 and r:821.
     // TASK-241: no hatch at lane gains (5 roads).
@@ -306,7 +310,9 @@ const pins = {
     // TASK-471: six stop lines move back where a waiting car stood in another road's lane.
     // TASK-494: edge lines stop at other carriageways' lanes (22 roads); keep-clear legends of
     // lanes abreast stand side by side (8 roads); no merge arrow on r:137's taper.
-    us: 'e57e2590dade7eea85a900d85c7a1eead44b4329c2356d1473a939279cf86a22',
+    // TASK-440 phase 2: lane gains taper on the road before (r:595 to r:1058 at Tor 5, the A 81's r:1255 to r:1252).
+    // TASK-440 phase 2: lane gains taper on the road before (r:595 to r:1058 at Tor 5, the A 81's r:1255 to r:1252).
+    us: 'fc5011c5c60f38b4ee59f05269cb679cee0fab00bb819508c3335b1b93442f03',
   },
 } as const;
 const hash = (value: unknown) =>

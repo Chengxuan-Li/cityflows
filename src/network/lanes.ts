@@ -1,4 +1,12 @@
-import { cumulativeLengths, polylineLength, vertexNormals } from '../geo/polyline';
+import {
+  boxesMeet,
+  boxOf,
+  cumulativeLengths,
+  polylineLength,
+  preparePolygon,
+  vertexNormals,
+  type Box,
+} from '../geo/polyline';
 import { laneId, type Road } from '../schema';
 import type { Vec2 } from '../geo/vec2';
 import { jointReference, offsetLine, type Reference } from './corridor';
@@ -39,6 +47,13 @@ export interface ContinuationEnd {
    * road when absent): a one-way road's lane taper onto a two-way street's other direction.
    * TASK-440: `widenM` is negative where the road narrows to the next one (`narrowingEnd`). */
   widenOverM?: number;
+  /** TASK-440 phase 2: the road before this start has taken the gain's taper on its surface
+   * (`widenM`, `gainWidenings`), so the surface starts at the full block here; the added lanes
+   * still part from the lane that feeds them. */
+  opened?: true;
+  /** TASK-440 phase 2: `widenM` is measured from the road's own edges, which its surface follows
+   * over `widenOverM` instead of its lanes' side-by-side place (`gainWidenings`). */
+  widenFromOwn?: true;
 }
 
 /** TASK-264: `Provenance.inferred` of a one-way road from a way tagged `placement=transition`, which
@@ -102,6 +117,224 @@ export function narrowingEnd(road: Road, next: Road, heading: number): Continuat
     widenM: [-step, -step],
     widenOverM: Math.min(polylineLength(road.centerline) / 2, NARROWING_RUN * step),
   };
+}
+
+/**
+ * TASK-440 phase 2: the length over which a carriageway edge moves `byM` sideways on `road`: the
+ * shifting taper L/2 of MUTCD 2009 section 6C.08 (L = W S^2 / 60 below 45 mph, W S from 45 mph;
+ * in metres and km/h W V^2 / 155 and W V / 1.6), never shorter than the TASK-080 taper. MUTCD
+ * section 3B.09 gives the same L for a lane-reduction transition.
+ */
+export function shiftTaperM(road: Road, byM: number): number {
+  const v = road.speedLimitMps * 3.6;
+  return Math.max(taperTargetM(road), (byM * (v < 70 ? (v * v) / 155 : v / 1.6)) / 2);
+}
+
+/** TASK-440 phase 2: how far a widening keeps from a mapped footway beside the road. */
+const FOOTWAY_CLEAR_M = 1.5;
+/** How far a widening may reach into another road's surface (where two roads touch). */
+const TOUCH_M = 0.25;
+
+/**
+ * TASK-440 phase 2 (class 7, lane fans): at a continuation node of two roads where the second
+ * gains lanes on its outside (`tapers` at its start), the first road's surface widens to the
+ * full block over `shiftTaperM`, and the second's surface starts at full width (`opened`); the
+ * paint then draws the added lanes from the node (`road-paint.ts` `transitionAt`), as at a mapped
+ * `placement=transition` (TASK-264), which only gets `opened`. A gain's taper on the wider road
+ * alone is at most half that road (`taperLength`): one lane fanned into four within 10 m at
+ * Sindelfingen's n:594. The widening is shortened to stay on the first road between its cuts
+ * (`roomM`), off every other road's surface (Boston's deck r:700 widened along a curve over
+ * r:675 below at 85 m) and off mapped footways beside it, and is not made unless it is then
+ * longer than the second road's own taper. A road whose own start is such a gain is painted
+ * from its lanes (`paintedCity`) and keeps no widening at its end. The compiled lanes do not
+ * move. Not for a direction of a two-way street or a carriageway of a divided one, which would
+ * widen across its other direction or median, and not for lane drops.
+ */
+export function gainWidenings(
+  ends: RoadContinuity[],
+  roads: CRoad[],
+  sources: Road[],
+  incident: readonly CRoad[][],
+  continuations: ReadonlyMap<number, unknown>,
+  roomM: (road: number) => number,
+  footwayLines: readonly Vec2[][],
+): void {
+  const footways = footwayLines.map((points) => ({ points, box: boxOf(points) }));
+  const reach = (end: ContinuationEnd) => end.holdM + end.taperM;
+  let others: { road: CRoad; box: Box; inside?: (p: Vec2) => boolean }[] | undefined;
+  // Whether the road's surface (its first layout), widened by `widenM` at its end over `overM`,
+  // stays off the other roads' surfaces, on any level (a deck widening over a road hides it).
+  const clear = (road: CRoad, next: CRoad, widenM: [number, number], overM: number) => {
+    others ??= roads.map((r) => ({ road: r, box: boxOf(r.surface) }));
+    const half = road.surface.length / 2;
+    const s1 = road.stations.at(-1)!;
+    // Points of the widened edge, with the unit vector across the road there.
+    const points: { p: Vec2; across: Vec2; byM: number }[] = [];
+    for (let i = 0; i < half; i++) {
+      const w = 1 - smoothstep((s1 - road.stations[i]!) / overM);
+      for (const [k, by] of [
+        [i, widenM[0]],
+        [2 * half - 1 - i, widenM[1]],
+      ] as const) {
+        const p = road.surface[k]!,
+          q = road.surface[2 * half - 1 - k]!;
+        const d = Math.hypot(p.x - q.x, p.y - q.y);
+        if (by * w < 0.1 || d === 0) continue;
+        const across = { x: (p.x - q.x) / d, y: (p.y - q.y) / d };
+        for (const f of [0.5, 1])
+          points.push({
+            p: { x: p.x + across.x * by * w * f, y: p.y + across.y * by * w * f },
+            across,
+            byM: by * w * f,
+          });
+      }
+    }
+    if (!points.length) return true;
+    const box = boxOf(points.map(({ p }) => p));
+    // A mapped footway running beside the road (within 30 degrees of it) keeps its place (the
+    // deck of Lübeck's Puppenbrücke covered the footway on it); one crossing it does not count.
+    for (const line of footways) {
+      if (!boxesMeet(box, line.box)) continue;
+      for (let j = 1; j < line.points.length; j++) {
+        const a = line.points[j - 1]!,
+          b = line.points[j]!;
+        const dx = b.x - a.x,
+          dy = b.y - a.y,
+          l2 = dx * dx + dy * dy;
+        if (l2 === 0) continue;
+        for (const { p, across } of points) {
+          if (Math.abs(dx * across.x + dy * across.y) > 0.5 * Math.sqrt(l2)) continue;
+          const t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / l2));
+          if (Math.hypot(p.x - a.x - t * dx, p.y - a.y - t * dy) < FOOTWAY_CLEAR_M) return false;
+        }
+      }
+    }
+    // A road whose edge the second road's block already meets at the node (Sindelfingen r:969
+    // beside r:1058) counts where the widened edge reaches `TOUCH_M` into it.
+    const deep = points.flatMap(({ p, across, byM }) =>
+      byM > TOUCH_M + 0.1 ? [{ x: p.x - across.x * TOUCH_M, y: p.y - across.y * TOUCH_M }] : [],
+    );
+    return !others.some((other) => {
+      const r = other.road;
+      if (r === road || r === next || !boxesMeet(box, other.box)) return false;
+      other.inside ??= preparePolygon([...r.surface, r.surface[0]!]);
+      return deep.some((p) => other.inside!(p));
+    });
+  };
+  const gains: {
+    narrow: CRoad;
+    wide: CRoad;
+    widenM: [number, number];
+    alignedM: [number, number];
+  }[] = [];
+  for (const node of continuations.keys()) {
+    const [a, b] = incident[node]!;
+    if (incident[node]!.length !== 2 || !a || !b) continue;
+    const [narrow, wide] = a.to === node && b.from === node ? [a, b] : [b, a];
+    if (narrow.to !== node || wide.from !== node) continue;
+    const gain = ends[wide.idx]!.start;
+    const fed = ends[narrow.idx]!.end;
+    if (!gain?.tapers.length || !fed) continue;
+    const lanes = sources[wide.idx]!.lanes;
+    const kept = lanes.map((_, i) => i).filter((i) => !gain.tapers.includes(i));
+    if (
+      kept.length !== sources[narrow.idx]!.lanes.length ||
+      gain.tapers.some((i) => i > kept[0]! && i < kept.at(-1)!)
+    )
+      continue;
+    // Where a road's other end has a transition reaching this one's and either shifts the lanes,
+    // they never come to their own places (`layoutRoad`'s crowded road).
+    const crowded = (road: CRoad, here: ContinuationEnd, there: ContinuationEnd | undefined) =>
+      !!there &&
+      reach(here) + reach(there) >= roomM(road.idx) - 0.01 &&
+      [here.offsetM, there.offsetM, there.splitM ?? 0].some((m) => Math.abs(m) > 0.01);
+    if (
+      gain.splitM ||
+      fed.splitM ||
+      crowded(wide, gain, ends[wide.idx]!.end) ||
+      crowded(narrow, fed, ends[narrow.idx]!.start)
+    )
+      continue;
+    const added = (side: (i: number) => boolean) =>
+      gain.tapers.filter(side).reduce((sum, i) => sum + lanes[i]!.widthM, 0);
+    // Each road's lanes meet in line at the node (`offsetM` right of their own places) and ease
+    // onto their own places. The first road's edges run from its own places to the second road's
+    // own block (TASK-264's widening ran from where the lanes meet: a belly where they eased
+    // apart), and where the second road's kept lanes would ease across, the first road's take that
+    // move instead (`decide`): the second road's block is drawn from its lanes (`paintedCity`),
+    // the added ones beside the kept ones, and would jog with them (Munich n:202: 3.5 m out on
+    // the right, then 1.75 m back).
+    const shift = gain.offsetM;
+    const alignedM: [number, number] = [added((i) => i < kept[0]!), added((i) => i > kept.at(-1)!)];
+    const widenM: [number, number] = [
+      alignedM[0] + shift - fed.offsetM,
+      alignedM[1] - shift + fed.offsetM,
+    ];
+    if (widenM.some((w) => w < -0.01)) continue;
+    gains.push({
+      narrow,
+      wide,
+      widenM: [Math.max(0, widenM[0]), Math.max(0, widenM[1])],
+      alignedM,
+    });
+  }
+  // A road whose own start is a gain drawn from the node (`opened`, or two added lanes side by
+  // side) is painted from its lanes' edges (`road-paint.ts` `paintedCity`), which would drop a
+  // widening at its end: the gain before it is decided first.
+  const byWide = new Map(gains.map((g) => [g.wide.idx, g]));
+  const decided = new Map<(typeof gains)[number], boolean>();
+  const decide = (g: (typeof gains)[number]): boolean => {
+    const known = decided.get(g);
+    if (known !== undefined) return known;
+    decided.set(g, false);
+    const { narrow, wide, widenM, alignedM } = g;
+    const end = ends[narrow.idx]!.end!;
+    const before = byWide.get(narrow.idx);
+    const own = ends[narrow.idx]!.start?.tapers ?? [];
+    const source = sources[narrow.idx]!;
+    let opened = false;
+    const gain = ends[wide.idx]!.start!;
+    const start = ends[narrow.idx]!.start;
+    if (end.widenM)
+      opened =
+        Math.abs(gain.offsetM) <= 0.01 &&
+        end.widenM.every((w, i) => Math.abs(w - alignedM[i]!) <= 0.05);
+    else if (
+      source.streetGroupId === null &&
+      !source.corridorId &&
+      !own.some((i) => own.includes(i + 1)) &&
+      !(before && decide(before))
+    ) {
+      // Room past the road's own gain or shift at its start, if it has one, on the line the road
+      // is laid out along (its reference, from the start's cut) where that is shorter.
+      const moves = !!start && Math.abs(start.offsetM) + Math.abs(start.splitM ?? 0) > 0.01;
+      const room =
+        Math.min(roomM(narrow.idx), polylineLength(narrow.reference) - narrow.stations[0]!) -
+        Math.max(own.length ? taperLength(source) : 0, moves ? reach(start!) : 0);
+      // Longer than the second road's own taper. The lanes meet in the second road's own places and ease into them over the widening,
+      // on the line the end follows (so within its length), and the second road's lanes run
+      // straight on.
+      const moveM = end.offsetM - gain.offsetM;
+      const lineM = polylineLength(end.reference) - (end.referenceFromM ?? 0);
+      const long = (m: number) => m > taperLength(sources[wide.idx]!) && m > end.holdM + 1;
+      let overM = Math.min(room, shiftTaperM(source, Math.max(...widenM)));
+      if (Math.abs(moveM) > 0.01) overM = Math.min(overM, lineM);
+      while (long(overM) && !clear(narrow, wide, widenM, overM)) overM *= 0.8;
+      if (long(overM)) {
+        end.widenM = widenM;
+        end.widenOverM = overM;
+        end.widenFromOwn = true;
+        end.offsetM = moveM;
+        gain.offsetM = 0;
+        if (Math.abs(moveM) > 0.01) end.taperM = overM - end.holdM;
+        opened = true;
+      }
+    }
+    if (opened) ends[wide.idx]!.start!.opened = true;
+    decided.set(g, opened);
+    return opened;
+  };
+  gains.forEach(decide);
 }
 
 const endLines = new WeakMap<Vec2[], Reference>();
@@ -415,6 +648,30 @@ export function layoutRoad(
     reach(transition.start) > 0 &&
     reach(transition.end) > 0 &&
     reach(transition.start) + reach(transition.end) >= total - 0.01;
+  // TASK-440 phase 2: an `opened` start's surface is the road's own block from the node, and a
+  // `widenFromOwn` end's runs from its own edges to the next road's block (`gainWidenings`): the
+  // lanes ease into line at the node inside them. Across the end's heading at the node, as the
+  // road at the other side does there, and the road's own normals past the window.
+  const windows = [false, true].flatMap((atEnd) => {
+    const end = atEnd ? transition.end : transition.start;
+    if (!end) return [];
+    const reachM = atEnd
+      ? end.widenFromOwn && Math.min(total, end.widenOverM!)
+      : end.opened && Math.max(end.holdM + end.taperM, taperLength(road));
+    return reachM ? [{ atEnd, heading: end.heading, reachM }] : [];
+  });
+  const blend = unique.map((s, k) => {
+    for (const { atEnd, heading, reachM } of windows) {
+      const away = atEnd ? s1 - s : s - s0;
+      if (away > reachM) continue;
+      const t = 1 - smoothstep(away / reachM);
+      const x = normal[k]!.x * (1 - t) - Math.sin(heading) * t,
+        y = normal[k]!.y * (1 - t) + Math.cos(heading) * t;
+      const d = Math.hypot(x, y);
+      return { x: x / d, y: y / d };
+    }
+    return undefined;
+  });
   const sidePoint = (end: ContinuationEnd, atEnd: boolean, s: number, value: number) => {
     const away = atEnd ? s1 - s : s - s0;
     // TASK-221: on a road that carries the transition on, the split runs from the node.
@@ -511,30 +768,24 @@ export function layoutRoad(
   }
 
   compiled.surface = [...offset(leftEdge), ...offset(leftEdge + width).reverse()];
-  // TASK-264: a transition road's edges move out to the wider block at its node, from nothing at
-  // its other end, across the end's heading at the node and the road's own normal upstream.
-  for (const atEnd of [false, true]) {
-    const end = atEnd ? transition.end : transition.start;
-    const widen = end?.widenM;
-    if (!widen) continue;
-    const heading = end.heading;
-    const over = Math.max(Math.min(total, end.widenOverM ?? total), 1e-6);
-    const n = unique.length;
-    unique.forEach((s, k) => {
-      const w = 1 - smoothstep((atEnd ? s1 - s : s - s0) / over);
-      // TASK-440: a narrowing road keeps the joint's own normals, as its lanes do.
-      const t = widen[0] < 0 ? 0 : w;
-      const x = -Math.sin(heading) * t + normal[k]!.x * (1 - t),
-        y = Math.cos(heading) * t + normal[k]!.y * (1 - t);
-      const d = Math.hypot(x, y);
-      for (const [i, out] of [
-        [k, -widen[0]],
-        [2 * n - 1 - k, widen[1]],
-      ] as const) {
-        const p = compiled.surface[i]!;
-        compiled.surface[i] = { x: p.x + (x / d) * out * w, y: p.y + (y / d) * out * w };
-      }
-    });
+  // The stations of the surface's points and the road's normals there.
+  let surfaceStations = unique;
+  let surfaceNormals = normal;
+  let ownEdges: { left: Vec2[]; right: Vec2[]; inside: boolean[] } | undefined;
+  if (windows.length) {
+    const plain = (value: number) =>
+      unique.map((_, k) => {
+        const n = blend[k] ?? normal[k]!;
+        return {
+          x: base[k]!.x + n.x * (value + shifts[k]!),
+          y: base[k]!.y + n.y * (value + shifts[k]!),
+        };
+      });
+    ownEdges = {
+      left: plain(leftEdge),
+      right: plain(leftEdge + width),
+      inside: blend.map((n) => !!n),
+    };
   }
   const roadLanes = compiled.lanes.map((i) => lanes[i]!);
   for (const lane of roadLanes) {
@@ -563,7 +814,15 @@ export function layoutRoad(
         if (lane.cumulative[i]! - lane.cumulative[i - 1]! < MIN_STEP_M) close.add(i);
     if (close.size) {
       const keep = (_: unknown, i: number) => !close.has(i);
+      if (ownEdges)
+        ownEdges = {
+          left: ownEdges.left.filter(keep),
+          right: ownEdges.right.filter(keep),
+          inside: ownEdges.inside.filter(keep),
+        };
       compiled.stations = compiled.stations.filter(keep);
+      surfaceStations = surfaceStations.filter(keep);
+      surfaceNormals = surfaceNormals.filter(keep);
       const normals = roadLanes[0]!.normals.filter(keep);
       for (const lane of roadLanes) {
         lane.polyline = lane.polyline.filter(keep);
@@ -575,6 +834,39 @@ export function layoutRoad(
     const first = laneEdges(roadLanes[0]!, roadLanes);
     const last = laneEdges(roadLanes.at(-1)!, roadLanes);
     compiled.surface = [...first.left, ...last.right.reverse()];
+  }
+  if (ownEdges) {
+    const n = surfaceStations.length;
+    ownEdges.inside.forEach((inside, i) => {
+      if (!inside) return;
+      compiled.surface[i] = ownEdges.left[i]!;
+      compiled.surface[2 * n - 1 - i] = ownEdges.right[i]!;
+    });
+  }
+  // TASK-264: a transition road's edges move out to the wider block at its node, from nothing at
+  // its other end, across the end's heading at the node and the road's own normal upstream.
+  for (const atEnd of [false, true]) {
+    const end = atEnd ? transition.end : transition.start;
+    const widen = end?.widenM;
+    if (!widen) continue;
+    const heading = end.heading;
+    const over = Math.max(Math.min(total, end.widenOverM ?? total), 1e-6);
+    const n = surfaceStations.length;
+    surfaceStations.forEach((s, k) => {
+      const w = 1 - smoothstep((atEnd ? s1 - s : s - s0) / over);
+      // TASK-440: a narrowing road keeps the joint's own normals, as its lanes do.
+      const t = widen[0] < 0 ? 0 : w;
+      const x = -Math.sin(heading) * t + surfaceNormals[k]!.x * (1 - t),
+        y = Math.cos(heading) * t + surfaceNormals[k]!.y * (1 - t);
+      const d = Math.hypot(x, y);
+      for (const [i, out] of [
+        [k, -widen[0]],
+        [2 * n - 1 - k, widen[1]],
+      ] as const) {
+        const p = compiled.surface[i]!;
+        compiled.surface[i] = { x: p.x + (x / d) * out * w, y: p.y + (y / d) * out * w };
+      }
+    });
   }
   if (shortened || compiled.lengthM < trim + 5) {
     diagnostics.push({

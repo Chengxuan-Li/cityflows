@@ -28,6 +28,7 @@ import {
   hatchGeometry,
 } from '../../src/render/marking-geometry';
 import { markingTheme } from '../../src/render/style';
+import { transitionAt } from '../../src/render/road-paint';
 import { buildGeometry } from '../../src/render3d/geometry';
 import {
   pointInPolygon,
@@ -78,11 +79,15 @@ const baseline = {
     // TASK-348 + TASK-351: both on main (crossings laid out as plain nodes; the new circulation core).
     // TASK-254: the A 81's `placement=right_of:1` (r:464, r:1252, r:1254 set 1.75 m right).
     // TASK-471: six stop lines move back where a waiting car stood in another road's lane.
-    compile: 'e9ea325bf956a350d8ee8515f7eab5dde5787c4615f2e335a4db70e1166c72aa',
+    // TASK-440 phase 2: lane gains taper on the road before (r:595 to r:1058 at Tor 5, the A 81's r:1255 to r:1252).
+    // TASK-440 phase 2: lane gains taper on the road before (r:595 to r:1058 at Tor 5, the A 81's r:1255 to r:1252).
+    compile: 'b47adf5f04cec07ff09d5eb767742b90c8d486e47973b3fc21fc27e33cdd9580',
     // TASK-271: Sindelfingen's 48 passage roads at grade; a works block splits in two.
     // TASK-254: the A 81's `placement=right_of:1` (r:464, r:1252, r:1254 set 1.75 m right).
     // TASK-471: six stop lines move back where a waiting car stood in another road's lane.
-    arrows: '934809f7fc0d95f9bf1ecb05a6a9aa439d117586d656f187dc3c3b0412ad9df1',
+    // TASK-440 phase 2: lane gains taper on the road before (r:595 to r:1058 at Tor 5, the A 81's r:1255 to r:1252).
+    // TASK-440 phase 2: lane gains taper on the road before (r:595 to r:1058 at Tor 5, the A 81's r:1255 to r:1252).
+    arrows: '50d630731481c388f0f815f4c17424f7bf491522a3e97da950842ce723ee0f94',
   },
   munich: {
     // TASK-103 appends parking entries/spaces; the independent arrow hash stays pinned.
@@ -447,14 +452,21 @@ test.each(tierCities(auditCities))(
   (name) => {
     const city = compileAuditCity(name),
       bad: string[] = [];
-    for (const road of city.roads.filter((r) => !offSurfaceArrows[name]?.includes(r.id)))
+    for (const road of city.roads.filter((r) => !offSurfaceArrows[name]?.includes(r.id))) {
+      // TASK-440 phase 2: a short road opened from a widened road before it (a transition) has
+      // its lanes painted from where that road reaches full width, so its arrows may stand on it
+      // (Sindelfingen's 12.7 m r:1058 after Tor 5's r:595).
+      const surfaces = [road, transitionAt(city, road, false)?.road]
+        .filter((r) => r !== undefined)
+        .map((r) => [...r.surface, r.surface[0]!]);
       for (const shape of [
         ...roadMarkingGeometry(city, road).above,
         ...transitionMarkings(city, road),
       ])
         if (shape.role === 'arrow')
           for (const p of shape.points)
-            if (!pointInPolygon(p, [...road.surface, road.surface[0]!], 0.02)) bad.push(road.id);
+            if (!surfaces.some((ring) => pointInPolygon(p, ring, 0.02))) bad.push(road.id);
+    }
     expect([...new Set(bad)]).toEqual([]);
   },
 );

@@ -1,7 +1,8 @@
 # TASK-440 — Abrupt width steps
 
-Status: Phase 1 done 2026-11-30 (Claude subagent); candidate on `task/440-width-steps`, not gated. Findings:
-`docs/findings/2026-11-30-width-steps/README.md`.
+Status: Phase 1 done 2026-11-30 (Claude subagent), merged (PR 27). Sprint phase 2 (gains, class 7) candidate on
+`task/440-phase2` 2026-12-05 (Claude subagent), for the lead's review. Findings: `docs/findings/2026-11-30-width-steps/README.md`,
+`docs/findings/2026-12-05-task440-phase2/README.md`.
 
 **Finding (TASK-402, class 7).** Square shoulders where a road's width changes at a plain node (Lübeck `n:1382`/`n:1577`, `n:2098`/`n:2100`).
 
@@ -15,3 +16,13 @@ In scope: `src/network/lanes.ts`, `compile.ts`, `types.ts` (`CLane.narrow`), `sr
 OSM edits and per-id curation.
 
 **Rules and gates:** as TASK-431.
+
+**Sprint phase 2 (2026-12-05, geometry sprint 3a: group G and lane fans).** `gainWidenings` (`src/network/lanes.ts`): at a
+continuation node where a one-way road gains lanes on its outside, the road before widens from its own edges to the
+gaining road's block over the speed's shifting taper (`shiftTaperM`, MUTCD's L = WS²/60 or WS, halved), the gaining road
+starts at full width (`opened`) and its added lanes are painted from the node; where the lanes meet out of line, the road
+before takes the move. Not where the widening would be no longer than the gaining road's own taper, would reach another
+road or a footway beside it, or the road before is a street group, corridor or itself an opened gain. Compiler only; no
+archive moves. Of the group's 10 places 1 is fixed (Sindelfingen `n:364`) and 9 unchanged (`continuity.ts` causes or
+crossings); width-steps 156 to 140, jumps 34 to 24.
+

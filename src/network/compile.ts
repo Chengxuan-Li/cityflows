@@ -10,6 +10,7 @@ import { validateCity, warnAboutConnectivity, warnAboutProvenance } from './diag
 import { continuationLayout, convergingFlows, convergingShifts } from './continuity';
 import { continuingRoad, corridorReferences, corridorSurfaces, EASED_NOTE_M } from './corridor';
 import {
+  gainWidenings,
   INNER_LANE_M,
   layoutRoad,
   MIN_LANE_M,
@@ -381,6 +382,17 @@ export function compile(city: City, deferWalk?: (finish: () => void) => void): C
     }
     node.movements = [];
   }
+  gainWidenings(
+    continuity.ends,
+    roads,
+    sourceRoads,
+    incident,
+    continuity.pairs,
+    (i) => roads[i]!.lengthM - trims[i]!.start - trims[i]!.end,
+    Object.values(city.walk?.links ?? {})
+      .filter((link) => link.kind !== 'crossing')
+      .map((link) => link.line),
+  );
   // TASK-082: at a continuation node where no end shifts, tapers or splits (a street continuing
   // into the next with the same lanes), the lanes run along their own corridors and meet at the
   // node's mitre, as at a through node, instead of easing onto a straight ray along the node's

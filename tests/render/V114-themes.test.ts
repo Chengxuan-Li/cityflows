@@ -86,7 +86,8 @@ test.each(tierCities(['munich', 'sindelfingen'] as const))(
           // TASK-432: lot aisles are drawn up to the kerb of a street they are not joined to.
           // TASK-471: six stop lines move back where a waiting car stood in another road's lane.
           // TASK-494: no merge arrow on r:137's taper (7.8 m lane, 5.5 m taper).
-          '2344b02fc511718e71e6ac61e45e27735b0b6844a03b922ef095089e668ac5da',
+          // TASK-440 phase 2: lane gains taper on the road before (r:595 to r:1058 at Tor 5, the A 81's r:1255 to r:1252).
+          '887e044410332db22bb1c88b67bd69c2b7583a38426d757e44833443d1583e7b',
     );
     expect(loadAuditCity(name).markingTheme).toBe('de');
   },
