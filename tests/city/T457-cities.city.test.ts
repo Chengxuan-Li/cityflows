@@ -15,7 +15,8 @@ import { limit } from '../timeouts';
 // Actual engine state after 10 minutes from 07:00, without road demand, on 898189df.
 // The timetable mover is unchanged everywhere. Only Freiburg changes on the stateful mover.
 const cities = [
-  ['boston-logan', 14867273, 2324534720, 3, 0],
+  // TASK-447 rule 4: Boston's and Zurich's car parks leave the motorway, ramp and bridge, so their parking state moves.
+  ['boston-logan', 4136845867, 1847757150, 3, 0],
   ['freiburg', 3402942874, null, 1, 23],
   ['heathrow', 2865945583, 519052439, 3, 0],
   ['london-city-airport', 4103696974, 2649453092, 11, 0],
@@ -25,7 +26,7 @@ const cities = [
   ['philadelphia', 2405885766, 2138753258, 10, 7],
   ['sindelfingen', 1981833353, 575886041, 0, 0],
   ['york', 3137830013, 3645536490, 0, 0],
-  ['zurich-airport', 3878592280, 4237870482, 0, 8],
+  ['zurich-airport', 3072678238, 1388274388, 0, 8],
 ] as const;
 
 test.each(cities)(
