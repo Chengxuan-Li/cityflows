@@ -155,6 +155,35 @@ export function createTrains(rail: RailGraph, table: TrainTimetable, options: Tr
   linkCrossings();
 
   const runs: TrainRun[] = [];
+  const byDeparture = table.merges?.length
+    ? table.departures.map(() => new Map<number, TrainRun>())
+    : undefined;
+  // The slot before each run at a merge, including a predecessor from the previous period.
+  // Use the time the nose reaches the block, not the time the run enters the map.
+  const mergeOrder = byDeparture
+    ? table.departures.map(
+        () => new Map<number, { departure: number; cycle: number; usage: number }>(),
+      )
+    : undefined;
+  for (const track of table.merges ?? []) {
+    const slots = table.departures
+      .flatMap(({ route, timeS }, departure) => {
+        const enterS = table.routes[route]!.occupancy.find((span) => span.track === track)?.enterS;
+        if (enterS === undefined) return [];
+        const cycle = Math.floor((timeS + enterS) / table.periodS);
+        const usage = lines[route]!.usages.findIndex((u) => u.resource === track);
+        return [{ departure, cycle, usage, at: timeS + enterS - cycle * table.periodS }];
+      })
+      .sort((a, b) => a.at - b.at || a.departure - b.departure);
+    for (const [i, slot] of slots.entries()) {
+      const before = slots.at(i - 1)!;
+      mergeOrder![slot.departure]!.set(track, {
+        departure: before.departure,
+        cycle: slot.cycle - before.cycle - Number(i === 0),
+        usage: before.usage,
+      });
+    }
+  }
   /** Usages claimed by a run and not yet left. */
   const claimed: number[][] = [];
   const untilS = options.untilS ?? Infinity;
@@ -201,6 +230,7 @@ export function createTrains(rail: RailGraph, table: TrainTimetable, options: Tr
       for (const run of period) {
         run.seq = runs.length;
         runs.push(run);
+        byDeparture?.[run.departure]!.set(run.cycle, run);
         claimed.push([]);
       }
       periods++;
@@ -216,6 +246,12 @@ export function createTrains(rail: RailGraph, table: TrainTimetable, options: Tr
   const owner = new Int32Array(resources.length).fill(-1);
 
   const lineOf = (run: TrainRun) => lines[run.route]!;
+  function mergeAhead(run: TrainRun, resource: number) {
+    const before = mergeOrder?.[run.departure]!.get(resource);
+    if (!before) return;
+    const ahead = byDeparture![before.departure]!.get(run.cycle + before.cycle);
+    if (ahead && ahead.head <= before.usage) return { ahead, usage: before.usage };
+  }
   const closed = (resource: number, timeS: number) =>
     disruptions.some(
       (d) => d.kind === 'closeTrack' && d.track === resource && timeS >= d.fromS && timeS < d.toS,
@@ -230,6 +266,29 @@ export function createTrains(rail: RailGraph, table: TrainTimetable, options: Tr
   function stuck(asker: TrainRun) {
     sim.fill(-1);
     const trains = [asker, ...active.filter((r) => r !== asker && r.state === 'running')];
+    // A follower might foul the other approach before it reaches the ordered block. Include its
+    // predecessor in the clearance check even if it is still outside the map.
+    const before: Map<number, { index: number; usage: number }>[] = [];
+    if (mergeOrder) {
+      for (const train of trains) {
+        const rules = new Map<number, { index: number; usage: number }>();
+        for (const resource of mergeOrder[train.departure]!.keys()) {
+          if (
+            !lineOf(train)
+              .usages.slice(train.head)
+              .some((u) => u.resource === resource)
+          )
+            continue;
+          const waitingFor = mergeAhead(train, resource);
+          if (!waitingFor) continue;
+          const { ahead, usage } = waitingFor;
+          let index = trains.indexOf(ahead);
+          if (index === -1) index = trains.push(ahead) - 1;
+          rules.set(resource, { index, usage });
+        }
+        before.push(rules);
+      }
+    }
     const heads = trains.map((r) => r.head);
     const place = (i: number, value: number) => {
       for (const r of lineOf(trains[i]!).heldAt[heads[i]!]!) sim[r] = value;
@@ -243,11 +302,16 @@ export function createTrains(rail: RailGraph, table: TrainTimetable, options: Tr
         refuge = refuges[trains[i]!.route]!,
         n = line.usages.length;
       let reach = heads[i]!;
-      while (
-        reach < n &&
-        (sim[line.usages[reach]!.resource] === -1 || sim[line.usages[reach]!.resource] === i)
-      )
+      while (reach < n) {
+        const { resource } = line.usages[reach]!;
+        const order = before[i]?.get(resource);
+        if (
+          (sim[resource] !== -1 && sim[resource] !== i) ||
+          (order && heads[order.index]! <= order.usage)
+        )
+          break;
         reach++;
+      }
       let to = reach;
       if (reach < n) while (to > heads[i]! && !refuge[to]) to--;
       if (to === heads[i] && to < n) return false;
@@ -285,6 +349,8 @@ export function createTrains(rail: RailGraph, table: TrainTimetable, options: Tr
     const by = owner[resource]!;
     if (by !== -1 && by !== run.seq) return { cause: resources[resource]!.kind, resource, by };
     if (closed(resource, timeS)) return { cause: 'closed', resource, by: -1 };
+    const previous = mergeAhead(run, resource);
+    if (previous) return { cause: 'order', resource, by: previous.ahead.seq };
     return null;
   }
   function claim(run: TrainRun) {

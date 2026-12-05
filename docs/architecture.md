@@ -1030,6 +1030,15 @@ and crossovers no route uses and none against its direction, the route that has 
 takes it (the same calls; every other route stays), and the two ask to depart by their ids' offsets
 again. Of the ten cities that is Freiburg's Hauptbahnhof alone.
 
+TASK-457: only Freiburg's stateful trams use a different service from this timetable. Each of
+its three facing splits uses a line whose successive runs take the routes in repeating slots
+(one slot for each branch, a 50/50 share). Two feeder patterns retain their cadence and shift
+phase to share the trailing trunks. At those merges, the planned order of noses entering the
+shared block, including across period boundaries, binds the stateful trains. The deadlock check
+must keep a late predecessor's approach clear as well as checking the trains already in the map.
+Routes, speeds, stops and road crossing facilities are unchanged. Riders and departure boards
+read the same schedule as the mover. The default timetable does not read branch slots.
+
 `trainPoseAt(rail, table, departureIndex, cycle, ageS)` and `trainPositionAt(route, ageS)` expose
 per-occurrence service-age sampling for the crossing controller without wall-clock state.
 
@@ -1587,6 +1596,10 @@ names its tracks),
 `transit_depot_unreachable` (a bus cannot drive from the depot to a pattern's first stop, or back
 from its last), and
 `transit_missing_ref` (an id that is gone; a place a stop serves or a disruption is only left out).
+
+Project compilation also reports `rail_platform_short` per scheduled call where the drawn platform
+projects to less than the running train's length along its track. A point or missing drawing
+cannot establish a length. This is a warning only, not a change to the call or train.
 
 ### 5.6 Pedestrian graph (TASK-110)
 

@@ -1,6 +1,7 @@
-import { headingAtDistance, nearestOnPolyline, pointAtDistance } from '../geo/polyline';
+import { distance, headingAtDistance, nearestOnPolyline, pointAtDistance } from '../geo/polyline';
 import type { Vec2 } from '../geo/vec2';
 import type { RailGraph, RailLine } from './rail';
+import type { Diagnostic } from './types';
 
 export const trainDefaults = {
   sbahn: { headwayS: 240, lengthM: 135, speedMps: 80 / 3.6 },
@@ -48,6 +49,8 @@ export interface TrainTimetable {
   departures: { route: number; timeS: number; requestedS: number }[];
   unused: string[];
   hash: string;
+  /** Stateful only. The first shared block beyond each trailing switch. */
+  merges?: number[];
 }
 export interface TrainTrackPose extends Vec2 {
   heading: number;
@@ -829,6 +832,140 @@ export function trainTimetable(rail: RailGraph) {
     cache.set(rail, table);
   }
   return table;
+}
+
+interface BranchLine {
+  offsetS: number;
+  headwayS: number;
+  /** A route per successive run of the line. Repeating a route gives it a larger share. */
+  slots: number[];
+}
+
+/** Publish slots as requests, leaving any waits for the stateful mover. No wait or delay can
+ * change the route in a slot, including at the seam between periods. */
+export function branchTimetable(
+  table: TrainTimetable,
+  lines: BranchLine[],
+  merges: number[] = [],
+): TrainTimetable {
+  const replaced = new Set(lines.flatMap(({ slots }) => slots));
+  const departures = table.departures.filter(({ route }) => !replaced.has(route));
+  for (const { offsetS, headwayS, slots } of lines) {
+    const count = table.periodS / headwayS;
+    if (!Number.isInteger(count / slots.length) || count <= 0 || offsetS < 0 || offsetS >= headwayS)
+      throw new Error('Branch slots must repeat exactly within the rail service period');
+    for (let run = 0; run < count; run++) {
+      const timeS = offsetS + run * headwayS;
+      departures.push({ route: slots[run % slots.length]!, timeS, requestedS: timeS });
+    }
+  }
+  return {
+    ...table,
+    departures,
+    merges,
+    hash: hash(JSON.stringify([table.hash, departures, merges])),
+  };
+}
+
+const statefulTables = new WeakMap<TrainTimetable, TrainTimetable>();
+
+/** Freiburg's synthetic branch lines, over the exact paths in the bundled extract. The three
+ * facing switches have equal shares. Two feeders keep their cadence but shift to interleave at
+ * trailing switches; the three-way Schwabentor trunk cannot be even on both sides of its merge. */
+export function statefulRailTimetable(rail: RailGraph, table: TrainTimetable): TrainTimetable {
+  const known = statefulTables.get(table);
+  if (known) return known;
+  const route = (from: number, to: number) =>
+    table.routes.findIndex((r) => r.id === `tram:rn:${from}>rn:${to}`);
+  const lines: BranchLine[] = [
+    { offsetS: 8, headwayS: 180, slots: [route(12880, 12222), route(12880, 12511)] },
+    { offsetS: 126, headwayS: 180, slots: [route(12224, 12222), route(12224, 12557)] },
+    { offsetS: 26, headwayS: 180, slots: [route(12513, 12573), route(12513, 12878)] },
+    { offsetS: 153, headwayS: 360, slots: [route(12239, 12222)] },
+    { offsetS: 309, headwayS: 360, slots: [route(12045, 12511)] },
+  ];
+  const merges = ['rt:12309', 'rt:13044', 'rt:13168'].map((id) =>
+    rail.tracks.findIndex((track) => track.id === id),
+  );
+  const result =
+    merges.includes(-1) ||
+    lines.some(({ slots }) =>
+      slots.some(
+        (route) =>
+          route < 0 ||
+          table.departures.filter((d) => d.route === route).length * 360 !== table.periodS,
+      ),
+    )
+      ? table
+      : branchTimetable(table, lines, merges);
+  statefulTables.set(table, result);
+  return result;
+}
+
+/** Length along the track beside the call, not along the edge of the platform. Sample the
+ * outline at metre intervals so that sparsely mapped corners also work on curves. */
+function platformLength(
+  rail: RailGraph,
+  route: TrainRoute,
+  points: readonly Vec2[],
+  atM: number,
+): number {
+  const windowM = route.kind === 'tram' ? 80 : 300;
+  const sections = route.sections.filter(
+    (s) => s.startM <= atM + windowM && s.endM >= atM - windowM,
+  );
+  let fromM = Infinity;
+  let toM = -Infinity;
+  for (let i = 1; i < points.length; i++) {
+    const a = points[i - 1]!;
+    const b = points[i]!;
+    const samples = Math.max(1, Math.ceil(distance(a, b)));
+    for (let j = 0; j <= samples; j++) {
+      const p = { x: a.x + ((b.x - a.x) * j) / samples, y: a.y + ((b.y - a.y) * j) / samples };
+      for (const section of sections) {
+        const track = rail.tracks[section.track]!;
+        const near = nearestOnPolyline(track.line, p);
+        if (near.away > 6) continue;
+        const m = section.startM + (section.forward ? near.along : track.lengthM - near.along);
+        if (Math.abs(atM - m) > windowM) continue;
+        fromM = Math.min(fromM, m);
+        toM = Math.max(toM, m);
+      }
+    }
+  }
+  return toM - fromM;
+}
+
+/** One warning per call of a compiled train route. A point or missing outline does not give a
+ * length. The mover is unchanged, including the length it uses for crossings and blocks. */
+export function railPlatformWarnings(rail: RailGraph): Diagnostic[] {
+  const platforms = new Map(rail.platforms.map(({ id, shape }) => [id, shape]));
+  const outline = (id: string) => {
+    const shape = platforms.get(id);
+    return shape?.kind === 'line' ? shape.line : shape?.kind === 'polygon' ? shape.ring : undefined;
+  };
+  const drawings = new Map(rail.tramStops?.map(({ id, platform }) => [id, platform]));
+  const routes = [...trainTimetable(rail).routes, ...buildTimetable(rail, 'tram').routes];
+  return routes.flatMap((route) =>
+    route.stops.flatMap(({ platform, positionM, name }) => {
+      const drawing = drawings.get(platform);
+      const points =
+        drawing?.kind === 'generated' ? drawing.ring : outline(drawing?.platform ?? platform);
+      if (!points) return [];
+      const lengthM = platformLength(rail, route, points, positionM);
+      const trainM = trainDefaults[route.kind].lengthM;
+      return lengthM > 0 && lengthM < trainM
+        ? [
+            {
+              severity: 'warning' as const,
+              code: 'rail_platform_short',
+              message: `${name}: drawn platform about ${Math.round(lengthM)} m for a ${trainM} m ${route.kind === 'tram' ? 'tram' : 'train'} (${route.id}).`,
+              refs: [platform, route.id],
+            },
+          ]
+        : [];
+    }),
+  );
 }
 
 export function trainPoint(rail: RailGraph, route: TrainRoute, positionM: number): TrainTrackPose {
