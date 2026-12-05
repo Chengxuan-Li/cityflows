@@ -46,7 +46,8 @@ of `src/` (a defect goes to its package), `traffic:quick`, the Munich gates, arc
 
 1. Off: state hashes equal main's.
 2. On: no bus respawned or failed; no bus or train standing over 1,800 s; every run done, cancelled or open with a
-   reason.
+   reason. The 1,800 s rules apply below saturation only (owner, 2026-12-05): in a run with gridlocked car trips a
+   bus stands in the cars' queue, and its long stands are listed, not failed.
 3. No rider lost: boarded equals alighted plus aboard; nobody waits past 30 min uncounted.
 4. Cars, on against off, same seed: mean delay Munich 3%, full demand 2%, Freiburg 5 s, others reported; respawns and
    gridlocked trips not worse as the mean of three seeds.
