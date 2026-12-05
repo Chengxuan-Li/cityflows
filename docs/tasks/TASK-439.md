@@ -14,6 +14,12 @@ that are not a fork of one node (TASK-431): tags, layers, what OSM maps, and the
 widths, imported lines, compiled surfaces). Measured by `bench/parallel-ways.ts`.
 **Phase 2, fix.** `fitGuessedWidths` (`src/importers/osm/corridors.ts`): a width nobody mapped gives way to the spacing that is
 mapped. Needs the archives and pins of the changed cities (Sindelfingen, Philadelphia, London City, Heathrow, Zurich, Boston) and the gates below.
+Lead review 2026-12-05 (third and last attempt): the first fit let a two-way street become one shared lane (Philadelphia's
+Commerce Street `s27`/`s34`, Sindelfingen `r:140`/`r:1228`) and made Sindelfingen `n:139` worse. Now a fit keeps every lane
+at the narrowest width a tag may give its class (`taggedLaneBounds`, 2.5 m; RAA's 3 m on motorways, trunks and ramps),
+the lane count, the direction split and the centre line; where the spacing cannot hold that, the guesses stay as on
+main. Sindelfingen, Philadelphia and London City are then as on main; Heathrow (12 service roads), Zurich (4) and
+Boston (2) keep a fit. T42.1, T38.4 and the import warning baseline are main's.
 
 **Phase 3, two directions drawn on each other (TASK-492 group J).** Built in `bendForks` (TASK-449): a fork whose one branch is a
 direction of a two-way street follows that direction's own line.

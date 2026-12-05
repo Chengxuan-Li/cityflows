@@ -1,16 +1,24 @@
 # Forks and parallel ways (TASK-449, TASK-439)
 
-2026-12-05, base `e31cf7b9`, branch `task/449-439-ways`. Package 2b of the geometry sprint. It covers the places of
+2026-12-05, base `e31cf7b9`, branch `task/449-439-ways`, merged with main `f3aa8567` (TASK-437 phase 3, TASK-457,
+TASK-493, TASK-492's audit, TASK-494 paint); re-shot on that main. Package 2b of the geometry sprint. It covers the places of
 TASK-492's re-audit (`docs/findings/2026-12-05-geometry-audit/`) in group A (fork and merge arms off the mapped line), E
 (parallel ways drawn on each other) and J (two directions of one street drawn on each other), plus Heathrow `w03`.
 There are four rules, A to D, each with its reason below. There are no OSM edits and no lists of ids. The ten bundled archives
 were rebuilt once, at the end, with `bench/bundled-cities.ts`.
 
-Results:
-- **Group places (33):** 4 fixed, 9 better, 20 unchanged, none worse.
-- **Whole audit list (737 places, all ten cities):** 87 change; Freiburg and Munich (archive identical to main) none.
-- **Worse places:** none in the list; one outside it, Sindelfingen `n:139`.
+Results (after the lead's review, rule D's third attempt):
+- **Group places (33):** 4 fixed, 7 better, 22 unchanged, none worse.
+- **Whole audit list (737 places, all ten cities):** 71 change; Munich, Freiburg and London City none. None loses a lane,
+  a centre line or other markings.
+- **Worse places:** none; Sindelfingen `n:139` is identical to main again.
 - **Airside:** identical to the main references in all four airports.
+
+**Lead review (rule D).** The first fit let a two-way street become one shared lane: Philadelphia's Commerce Street
+(`s27`, `s34`) and Sindelfingen's `r:140`/`r:1228` (`s11`, `s25`, `s34`, `n910`) lost their centre lines, and `n:139` got
+worse (pinned by an exception in T42.1, with T38.4's budget and the import warning baseline loosened). Now a fit keeps
+every lane at the narrowest width a tag may give its class, so those streets keep their guesses as on main; the
+exception and both baselines are main's again.
 
 ## Rules
 
@@ -77,8 +85,16 @@ Results:
 - **Test:** `tests/importers/lane-gains.test.ts`.
 
 **D. Guessed widths fit the mapped spacing (TASK-439, `fitGuessedWidths`), per way, airport service roads excepted.**
-- **The rule (TASK-439's candidate):** two ways mapped beside each other, with a width nobody mapped, give way to the
+- **The rule (TASK-439's candidate):** two ways mapped beside each other, with a width nobody mapped, narrow toward the
   mapped spacing.
+- **The floor (third attempt, after the lead's review):** a fit changes widths only, never below the narrowest lane a tag
+  may give the road's class (`taggedLaneBounds`: 2.5 m; RAA's 3 m on motorways, trunk roads and ramps). It is the code's
+  one lane-width minimum and is not split by country; 2.5 m sits under RASt 06's narrowest lanes, AASHTO's 9 ft (2.7 m) for low-speed local
+  streets and DMRB's single-carriageway lanes, so the fit can only remove width the guess added. Every lane, the
+  direction split and a two-way street's centre line stay; no shared lane is made. Where the spacing cannot hold the
+  lanes at that width, the guesses stay and the ways sit as on main.
+- **Where it fits now:** Heathrow 12 two-way service roads (lanes 2.82 m and 2.65 m), Zurich `r:4129` to `r:4132` (2.5 m),
+  Boston `r:3907`, `r:3910` (one-way). Nowhere in Munich, Freiburg, Sindelfingen, Philadelphia, London City, York, Lübeck.
 - **Two additions:**
   - a fitted width belongs to its way, so the pieces a node splits it into keep one width (no step past the
     beside-run, Sindelfingen `n:1028`);
@@ -87,8 +103,8 @@ Results:
     vehicles served 713 instead of 715.
 - **Reason:** two carriageways cannot lie on each other. Where both widths are guesses, the mapped distance between
   their lines bounds them.
-- **Tests:** `tests/importers/fit-widths.test.ts`, including "airside roads are left to the airside model" (fails
-  without the exception).
+- **Tests:** `tests/importers/fit-widths.test.ts`, including "a two-way street keeps both lanes and its centre line"
+  (fails on the first attempt) and "airside roads are left to the airside model" (fails without the exception).
 
 ## Group places (re-shot at the same frame, main against branch)
 
@@ -100,13 +116,13 @@ Results:
 | Heathrow 53 `r:10134` | J | **fixed** | Western Perimeter Road and Wallis Road one surface, no overlap (B) |
 | Philadelphia P01 `r:1631` | A | better | East Penn Square straight, the crossing one band; the sharp corner at `n:625` stays |
 | Zurich Z19 `n:2356` | E | better | the trunk's lanes run straight, the branch parts at a gore (C) |
-| London City 42 `r:1131` | E | better | Barge House Road no longer drawn on its neighbour (D) |
 | Heathrow 52 `r:3916` | J | better | the fork's tip narrower |
 | Heathrow 54 `r:4896` | J | better | the side road's lanes join without the jog |
 | Lübeck L05 `n:1105` | A | better | Marienstraße's hump at the fork gone |
 | Zurich Z40 `n:924` | A | better | the branch aligned; the 0.25 m gore stub stays |
 | Zurich Z05 `r:2093` | A | better | the diverge lane is clean |
-| Sindelfingen r1029-r1178 `n:1028` | E | better | the two ways abut instead of overlapping; 5.9 m² overlap left at `n:1028` |
+| London City 42 `r:1131` | E | unchanged | Barge House Road: the spacing cannot hold two 2.5 m lanes each (was better with a shared lane) |
+| Sindelfingen r1029-r1178 `n:1028` | E | unchanged | the same: the overlap stays as on main rather than a lane lost |
 | Heathrow 31 `r:2928` | E | unchanged | airside service road, left to the airside model |
 | Heathrow 49 `r:10410`, 50 `r:10288` | E | unchanged | the same |
 | Heathrow w10 `r:5145` | E | unchanged | a `level` tag; not a width guess |
@@ -123,61 +139,60 @@ Results:
 | London City 44 `n:1185`, 43 `n:838`, w04 `n:1015` | A | unchanged | roundabout arms (junction outline) |
 | Zurich Z11 `n:3404`, Z35 `n:2979` | A | unchanged | |
 
-## The whole list
+## The whole list (re-shot on main `f3aa8567` and the merged branch)
 
 | City | Places | Changed | Worse |
 |---|---|---|---|
 | Munich | 62 | 0 | |
 | Freiburg | 91 | 0 | |
-| Sindelfingen | 78 | 13 | |
+| Sindelfingen | 78 | 3 | |
 | York | 63 | 2 | |
-| London City | 62 | 2 | |
+| London City | 62 | 0 | |
 | Heathrow | 100 | 26 | |
-| Philadelphia | 68 | 5 | |
+| Philadelphia | 68 | 3 | |
 | Lübeck | 59 | 5 | |
 | Boston | 81 | 10 | |
-| Zurich | 73 | 24 | |
+| Zurich | 73 | 22 | |
 
-Most changes are the rules above at work. The others:
-- moved markings;
-- parked-car colours that follow one id more (Lübeck).
+All 71 are the rules A to C at work, or moved markings and trees beside the geometry they follow; each branch change is
+the one judged in the first round. No place loses a lane, a centre line or other markings. Against the reviewed round, 16
+places are now as on main, all where the first fit went under two 2.5 m lanes: London City `42`, `s33`; Philadelphia
+`s27`, `s34`; Sindelfingen `n910`, `r1029-r1178`, `r435`, `s11`, `s17`, `s25`, `s34`, `s39`, `s58`, `s62`; Zurich `Z07`,
+`s07`.
 
 Cases to note:
 - **Heathrow 26 and `s22` (mixed).** At `n:3615`, A keeps the lanes straight, but the right kerb has a notch.
-- **Philadelphia `s27` and `s34`.** Commerce Street is fitted to its neighbour: one shared lane, without its yellow
-  centre line.
-- **Sindelfingen `s11`, `s25`, `s34`, `n910`.** The same happens on `r:140` and `r:1228`.
-- **Sindelfingen `n:139` (not in the list, worse).** Pinned by T42.1. At this corner the fitted `r:140` leaves a
-  tapering void where it parts from `r:1228`, and a corner without radius toward `r:476`.
+- **Sindelfingen `n:139` (not in the list).** Identical to main (`sindelfingen-n139.png`: main, first attempt, now).
+- **Philadelphia `s27`.** Commerce Street keeps its yellow centre line (`philadelphia-s27.png`: main, first attempt, now).
 
 ## Pins moved (each with its reason in the tests)
 
-- Sindelfingen compile and import hashes: T44, T47, T49, T50, T55, T61, T62, T75, V106, V107, V108, V114, V117.
-- **T38.4 storage:** budget 19 → 21. `r:1178#0` and `r:1179#0` are cut at `n:655` to where the fitted ways part
-  (7.4 m).
+- **Sindelfingen compile and paint hashes:** T44, T47, T50, T55, T61, T62, T75, V106, V107, V108, V114, V117 and
+  walk-height. All come from B's fork `n:673` alone; the import-level pins of T44, T49 and T75 are main's.
 - **T39.2:** `r:873`/`r:874` 0.13 m² at `n:673`. B holds Benzstraße's two directions together at the fork.
-- **T42.1:** `n:139 r:476>r:140`.
-- **Import warning baseline:** 78 → 80. `r:1031` and `r:1032` (12 m) are shorter than their cut at `n:655`.
-- **Archive bytes:** London City, Zurich, Boston and Heathrow (`bundled-cities`).
-- **Lübeck rail:** T454's timetable and trains digest (ids).
+- **Archive bytes:** Zurich, Boston and Heathrow (`bundled-cities`); London City's is main's.
+- **Lübeck rail:** T454's timetable and trains digest, T457's rail state hashes (ids).
+- **Back to main:** T42.1 (no exception), T38.4's storage budget (19) and the Sindelfingen import warning baseline (78).
 
 ## Archives
 
-All ten archives were rebuilt; Freiburg's and Munich's are byte-identical to main.
+All ten archives were rebuilt with `bench/bundled-cities.ts` on the merged branch. Munich, Freiburg, Sindelfingen,
+Philadelphia and London City are byte-identical to main. Boston, Heathrow, Lübeck, York and Zurich change.
 
 **Unchanged in every rebuilt archive:**
 - water and buildings (`context`);
 - scenarios and population;
-- rail tracks, except where ids moved.
+- rail tracks, except where ids moved (Lübeck).
 
 **Changed:**
 - the roads the rules move;
-- connectors and stop positions along compiled lanes. Their content is unchanged once ids are masked.
+- connectors and stop positions along compiled lanes;
+- the import's `inferredCount` (the fitted roads' provenance).
 
 In Lübeck one id more is allocated (a parking connector), so later ids shift and the generated trains' offsets with
-them (T454's Lübeck pins).
+them (T454's and T457's Lübeck pins).
 
-## Airside (`bench/airside-delay.ts --checks --vehicles`, against main `984ebfb8`)
+## Airside (`bench/airside-delay.ts --checks --vehicles` on the merged branch, against main `984ebfb8`)
 
 | Run | Result |
 |---|---|
@@ -188,24 +203,29 @@ them (T454's Lübeck pins).
 
 ## Traffic (mornings 07:00 to 10:00, 0.15, seeds 1 to 3, main against branch; reported, not gated)
 
+Re-run after the lead's review on main `1d6420fe` (TASK-494 is paint only) and the branch with rule D's floor, for the
+cities whose archives or compiled roads rule D touched:
+
 | City | Completed (s1/s2/s3) main | branch | Mean delay s main | branch | Gridlocked main | branch | Drains main | branch |
 |---|---|---|---|---|---|---|---|---|
 | boston-logan | 4321 / 4290 / 4296 | 4309 / 4287 / 4329 | 486.2 / 543.0 / 509.3 | 645.2 / 546.9 / 445.1 | 0 / 0 / 0 | 0 / 0 / 0 | yes / yes / yes | yes / yes / yes |
 | heathrow | 4201 / 4218 / 4228 | 4200 / 4217 / 4228 | 131.4 / 136.5 / 134.8 | 131.6 / 135.9 / 134.4 | 0 / 0 / 0 | 0 / 0 / 0 | no / no / no | no / no / no |
-| london-city-airport | 1938 / 1946 / 1908 | 1938 / 1940 / 1908 | 120.0 / 565.2 / 258.0 | 119.2 / 731.7 / 255.9 | 0 / 1 / 0 | 0 / 2 / 0 | yes / no / yes | yes / no / yes |
-| luebeck | 2511 / 2573 / 2502 | 2511 / 2570 / 2502 | 122.4 / 135.2 / 131.6 | 120.3 / 140.7 / 132.9 | 0 / 0 / 0 | 0 / 0 / 0 | yes / yes / yes | yes / yes / yes |
-| munich | 2570 / 2528 / 2549 | 2570 / 2528 / 2549 | 95.2 / 77.1 / 92.2 | 95.2 / 77.1 / 92.2 | 0 / 0 / 0 | 0 / 0 / 0 | yes / yes / yes | yes / yes / yes |
-| philadelphia | 4693 / 4561 / 4695 | 4679 / 4557 / 4700 | 153.8 / 169.0 / 144.6 | 161.0 / 176.2 / 143.7 | 0 / 0 / 0 | 0 / 0 / 0 | yes / yes / yes | yes / yes / yes |
+| london-city-airport | 1938 / 1946 / 1908 | 1938 / 1946 / 1908 | 120.0 / 565.2 / 258.0 | 120.0 / 565.2 / 258.0 | 0 / 1 / 0 | 0 / 1 / 0 | yes / no / yes | yes / no / yes |
+| philadelphia | 4693 / 4561 / 4695 | 4682 / 4578 / 4670 | 153.8 / 169.0 / 144.6 | 154.7 / 157.5 / 153.6 | 0 / 0 / 0 | 0 / 0 / 0 | yes / yes / yes | yes / yes / yes |
 | sindelfingen | 444 / 444 / 445 | 444 / 444 / 445 | 17.1 / 17.3 / 16.8 | 17.1 / 17.3 / 16.7 | 0 / 0 / 0 | 0 / 0 / 0 | yes / yes / yes | yes / yes / yes |
-| york | 1806 / 1811 / 1788 | 1808 / 1810 / 1791 | 85.7 / 82.2 / 79.4 | 85.2 / 82.6 / 80.9 | 0 / 0 / 0 | 0 / 0 / 0 | yes / yes / yes | yes / yes / yes |
 | zurich-airport | 4221 / 4232 / 4294 | 4222 / 4225 / 4295 | 138.5 / 142.9 / 161.2 | 138.6 / 157.3 / 156.1 | 0 / 0 / 0 | 0 / 0 / 0 | no / no / yes | no / no / yes |
 
+Lübeck, York and Munich were not re-run: their archives are byte-identical to the reviewed round's (Munich's to main's).
+Their reviewed readings (completed, mean delay s; main → branch): Lübeck 2511/2573/2502 → 2511/2570/2502,
+122.4/135.2/131.6 → 120.3/140.7/132.9; York 1806/1811/1788 → 1808/1810/1791, 85.7/82.2/79.4 → 85.2/82.6/80.9; Munich
+identical. None gridlocked; all drain.
+
 `npm run day-run -- <out> --city <c> --seed 1-3 --from 7 --to 10 --jobs 2 --limit 60`, Freiburg left out (archive
-unchanged); Munich's archive is identical to main and so are its runs.
+unchanged).
 
-**Gridlock.** London City seed 2 gridlocks at Hartmann Road `n:1106` both ways: main at `r:1105` (one car), the branch
-at `r:2313` (two cars), traced with `bench/day-jam.ts`. Neither road is changed; the nearest road the rules change is
-`r:855`, 175 m south. It is the same jam spot, which this seed's timing reaches once more; no geometry defect.
+**Gridlock.** London City seed 2 gridlocks at Hartmann Road `n:1106` (main's `r:1105`, one car) on main and branch alike:
+its archive is main's and its runs are identical to main's. (In the first round the branch gridlocked there with two
+cars, traced with `bench/day-jam.ts`; that difference went with the first fit.) No other gridlock.
 
-**Delay.** The other seeds move both ways by seed: Boston seed 1 +159 s, seed 3 −64 s; Zurich seed 2 +14 s,
-seed 3 −5 s.
+**Delay.** Seeds move both ways: Boston seed 1 +159 s, seed 3 −64 s; Philadelphia seed 2 −11.5 s, seed 3 +9.0 s; Zurich
+seed 2 +14.4 s, seed 3 −5.1 s. Heathrow and Sindelfingen within 1 s.

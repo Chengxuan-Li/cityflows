@@ -30,4 +30,6 @@ places clearly better; the city tests of TASK-080, 214, 221, 235, 364; `npm run 
 - The trunks' placement: an untagged one-way trunk carrying a through road's lanes and a slip lane is placed so the through
   lanes run straight on (`laneGains`, `src/importers/osm/corridors.ts`), `tests/importers/lane-gains.test.ts`;
   below ground the trunk stays centred (second attempt: placed, Munich's tunnel `r:1030` drew a surface lot's connector, T61).
-- 33 group places: 4 fixed, 9 better, 20 unchanged, none worse; airside identical; archives rebuilt and pins moved.
+- After the lead's review (TASK-439's fit keeps every lane and the centre line), merged with main `f3aa8567`: 33 group places
+  4 fixed, 7 better, 22 unchanged, none worse; 71 of 737 whole-list places change, none worse; airside identical;
+  archives rebuilt and pins moved.
