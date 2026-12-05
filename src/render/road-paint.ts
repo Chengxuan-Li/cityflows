@@ -1,9 +1,10 @@
 import { EndType, inflatePathsD, JoinType } from 'clipper2-ts';
+import Flatbush from 'flatbush';
 import { boxesMeet, boxOf, cumulativeLengths } from '../geo/polyline';
 import type { Vec2 } from '../geo/vec2';
 import type { CLane, CompiledCity, CRoad } from '../network';
 import { corridorSurfaces } from '../network/corridor';
-import { nodeRoads } from '../network/crossings';
+import { endDirection, nodeRoads } from '../network/crossings';
 import { laneEdges } from '../network/lanes';
 import { lotMouths, mouthLane, mouthNode, mouthRoad, shareMouths } from './lot-mouths';
 
@@ -189,7 +190,70 @@ export function forkLanes(city: CompiledCity, road: CRoad, insetM: number): Vec2
   );
 }
 
-function laneBlock(city: CompiledCity, road: CRoad, atEnd: boolean, insetM: number): Vec2[][] {
+const roadIndexes = new WeakMap<CompiledCity, Flatbush>();
+
+/** The roads whose surface's box meets `box`, by idx. */
+function roadsNear(city: CompiledCity, box: ReturnType<typeof boxOf>): number[] {
+  let index = roadIndexes.get(city);
+  if (!index) {
+    index = new Flatbush(city.roads.length);
+    for (const road of city.roads) {
+      const b = boxOf(road.surface);
+      index.add(b.minX, b.minY, b.maxX, b.maxY);
+    }
+    index.finish();
+    roadIndexes.set(city, index);
+  }
+  return index.search(box.minX, box.minY, box.maxX, box.maxY);
+}
+
+/** `b` carries on `a`'s traffic at their node: it starts where `a` ends, turning less than 90
+ * degrees (endDirection points away from the node). */
+const continues = (a: CRoad, b: CRoad) => {
+  if (a.to !== b.from) return false;
+  const p = endDirection(a, true),
+    q = endDirection(b, false);
+  return p.x * q.x + p.y * q.y < 0;
+};
+
+/** TASK-494: two carriageways of one level that bound their own traffic apart: not one street or
+ * corridor, and neither carries on the other's traffic at a node. */
+export const separateCarriageways = (a: CRoad, b: CRoad): boolean =>
+  a !== b &&
+  a.grade === b.grade &&
+  (a.streetGroupId === null || a.streetGroupId !== b.streetGroupId) &&
+  (a.corridorId === null || a.corridorId !== b.corridorId) &&
+  !continues(a, b) &&
+  !continues(b, a);
+
+/**
+ * TASK-494: where the other carriageways of `road`'s level have their lanes (`separateCarriageways`),
+ * as closed rings `insetM` inside their lane blocks. TASK-436's `forkLanes` took the arms of a
+ * fork only; a carriageway further along an arm (Philadelphia `n:814`, `r:1697` on `r:1751` and
+ * `r:1056`), one meeting it at a node from the side (Boston `n:541`) or crossing it without a
+ * node lies on its lanes as well.
+ */
+export function otherLanes(city: CompiledCity, road: CRoad, insetM: number): Vec2[][] {
+  let rings = armRings.get(city);
+  if (!rings) armRings.set(city, (rings = new Map()));
+  return roadsNear(city, boxOf(road.surface))
+    .map((i) => city.roads[i]!)
+    .filter((other) => separateCarriageways(road, other))
+    .sort((a, b) => a.idx - b.idx)
+    .flatMap((other) => {
+      const key = `${other.idx} block ${insetM}`;
+      let ring = rings.get(key);
+      if (!ring) rings.set(key, (ring = laneBlock(city, other, null, insetM)));
+      return ring;
+    });
+}
+
+function laneBlock(
+  city: CompiledCity,
+  road: CRoad,
+  atEnd: boolean | null,
+  insetM: number,
+): Vec2[][] {
   const lanes = road.lanes.map((i) => city.lanes[i]!);
   const left = paintedLaneEdges(lanes[0]!, lanes).left,
     right = paintedLaneEdges(lanes.at(-1)!, lanes).right;
@@ -198,8 +262,8 @@ function laneBlock(city: CompiledCity, road: CRoad, atEnd: boolean, insetM: numb
     return { x: p!.x + (p!.x - q!.x) / l, y: p!.y + (p!.y - q!.y) / l };
   };
   for (const edge of [left, right])
-    if (atEnd) edge.push(onward([edge.at(-1)!, edge.at(-2)!]));
-    else edge.unshift(onward(edge));
+    if (atEnd === true) edge.push(onward([edge.at(-1)!, edge.at(-2)!]));
+    else if (atEnd === false) edge.unshift(onward(edge));
   return inflatePathsD(
     [[...left, ...right.reverse()]],
     -insetM,
