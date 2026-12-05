@@ -39,9 +39,11 @@ const hash = (value: unknown) => createHash('sha256').update(vehicleJson(value))
 // retained access-boundary junctions), TASK-104 (lots) and TASK-102 (garages in every city).
 const baselines = {
   // TASK-175: compiled nodes, roads and lanes gain `grade`; with it stripped every pin equals 6ea2994's.
-  grid: 'd71677c8291c5ea092546030c62cc34d99fc05ce38ffd349a84bc7b193e7b7f8',
+  // TASK-447 C: conflicts also where two bodies meet (centre lines within 1.8 m).
+  grid: '00cee7497e6f227992f7b1b4f32983121ef771d7f134c1bfcab7593ee418814d',
   // TASK-175: compiled nodes, roads and lanes gain `grade`; with it stripped every pin equals 6ea2994's.
-  town: 'f2f836696de6c179409a7a1d61ced719ccfa745d7c7c207b3f4138efd9983cf2',
+  // TASK-447 C: conflicts also where two bodies meet (centre lines within 1.8 m).
+  town: '4a9d07e13a0216181e8b7148408fc2bbcf5e694bce0010ecfdd07884b6ed4594',
   // TASK-119 updates parking data and removes obsolete places; T55 pins unchanged vehicle geometry.
   // TASK-131 keeps OSM geometry: no node merges, junction groups, so both real cities no longer
   // hash as on main.
@@ -67,7 +69,8 @@ const baselines = {
   // TASK-290: Munich's compiled garage connector c:1911 moves from r:1071 to r:1070.
   // TASK-294: four public roads only Munich's private r:1109 reaches are a pocket (zone ids).
   // TASK-437: Munich's four lanes into n:635 stop 0.06 to 0.93 m farther back.
-  'munich-donnersberger': '51cdbae0f36acc73081b18e84161523b2dc2dba10c4f7a5efa73bb2982c2a942',
+  // TASK-447 C: conflicts also where two bodies meet (centre lines within 1.8 m).
+  'munich-donnersberger': 'b5401ab8894395c20f86cf3657b2d4efcae9346feafa29178f100609af96a956',
   // TASK-136/151: Sindelfingen's 18 crossing facilities gain `spans`, `stops` and `railSpans`; without them it equals main's pin.
   // TASK-175: compiled nodes, roads and lanes gain `grade`; with it stripped every pin equals 6ea2994's.
   // TASK-180: generated signal programs are fixed-time again (no `actuated`, as before TASK-170).
@@ -85,7 +88,8 @@ const baselines = {
   // TASK-471: six stop lines move back where a waiting car stood in another road's lane.
   // TASK-449: Sindelfingen's fork n:673 keeps Benzstraße's line (its branch follows that direction).
   // TASK-471 leftovers: moved lines keep off crossings, behind the node too, at one line.
-  'sindelfingen-a81': '6ea3f5fb9e2781db62625517e3036ee6e913df5dec2d9735fe759375a0cd4235',
+  // TASK-447 C: conflicts also where two bodies meet (centre lines within 1.8 m).
+  'sindelfingen-a81': '0031208d25febbf2dcd72742253592d863de7136f3961bc22e75d5d53fa68edc',
 };
 
 unitTest(

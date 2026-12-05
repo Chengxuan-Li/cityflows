@@ -165,9 +165,11 @@ const baselines = {
   // import without assignTramForms) every pin equals c3a6ec2's. Lead: Munich re-pinned for
   // TASK-135 and TASK-140 together.
   // TASK-175: compiled nodes, roads and lanes gain `grade`; with it stripped every pin equals 6ea2994's.
-  grid: '94f4c0a0c54c607f58d079b290976c3b5429903d55353ac5f66bee1948e9aa5e',
+  // TASK-447 C: conflicts also where two bodies meet (centre lines within 1.8 m).
+  grid: '8e66452383b2cd08487b3bce996f6b1186e5a2985eb4710c7c4313d09dfe9d6a',
   // TASK-175: compiled nodes, roads and lanes gain `grade`; with it stripped every pin equals 6ea2994's.
-  town: '1b11017975d956b8794c1a515f41c1d981d4c344a1d1e39347d7c50276dcd860',
+  // TASK-447 C: conflicts also where two bodies meet (centre lines within 1.8 m).
+  town: '1fbd0e230ff00e00cb1f8e859c1fb54704c581535d9c39aadc30fe294eb0cf98',
   // TASK-132: building passages (Munich 18 tracks, Sindelfingen 3) gain `covered`; with it
   // stripped every pin equals 2df05a1's.
   // TASK-152, TASK-156 and TASK-164 append 87 + 22 + 17 Munich bay departure connectors (lane connector lists too); with them
@@ -188,7 +190,8 @@ const baselines = {
   // TASK-294: four public roads only Munich's private r:1109 reaches are a pocket (zone ids).
   // TASK-279: crossing walk links that draw no paint are `unmarked` (Munich).
   // TASK-437: Munich's four lanes into n:635 stop 0.06 to 0.93 m farther back.
-  'munich-donnersberger': '4c2f4f1d0f589f1a37551db0fa7bda572d51e241df3e852b3c707b751c21bf6f',
+  // TASK-447 C: conflicts also where two bodies meet (centre lines within 1.8 m).
+  'munich-donnersberger': 'a39c5208a2309dac62030c4a7c4c030715302771b7873f3bea547321f8c52ed8',
   // TASK-136/151: Sindelfingen's 18 crossing facilities gain `spans`, `stops` and `railSpans`; without them it equals main's pin.
   // TASK-175: compiled nodes, roads and lanes gain `grade`; with it stripped every pin equals 6ea2994's.
   // TASK-180: generated signal programs are fixed-time again (no `actuated`, as before TASK-170).
@@ -207,7 +210,8 @@ const baselines = {
   // TASK-471: six stop lines move back where a waiting car stood in another road's lane.
   // TASK-449: Sindelfingen's fork n:673 keeps Benzstraße's line (its branch follows that direction).
   // TASK-471 leftovers: moved lines keep off crossings, behind the node too, at one line.
-  'sindelfingen-a81': 'c8a5c5502340b21c1d73f1b5c16388f464f9d0aee547e70e4e892fee7e20009a',
+  // TASK-447 C: conflicts also where two bodies meet (centre lines within 1.8 m).
+  'sindelfingen-a81': 'b9d349546979ec704397e2fb5b5d939c255b02f494528794d639a0e24c890e6a',
 };
 const lampCounts = {
   grid: [0, 0],

@@ -1,8 +1,10 @@
 import { expect, test } from 'vitest';
 import { segmentDistance, segmentsIntersect } from '../../src/geo/polyline';
+import type { Vec2 } from '../../src/geo/vec2';
 import { createEditor } from '../../src/editor';
 import { grid5x5 } from '../../src/fixtures/grid5x5';
 import { compile, type CMovement } from '../../src/network';
+import { BODY_M } from '../../src/network/conflicts';
 import { miniRoundaboutCircle } from '../../src/network/junctions';
 import type { City } from '../../src/schema';
 
@@ -62,6 +64,11 @@ test.each(['right', 'left'] as const)(
       expect(Math.abs(sweep(m.polyline, node.pos))).toBeGreaterThan(Math.PI);
 
     // Conflicts are those of the new paths: crossing or ending in the same lane, never from one lane.
+    const near = (a: Vec2[], b: Vec2[]) =>
+      Math.min(
+        ...a.flatMap((p) => b.slice(1).map((q, j) => segmentDistance(p, b[j]!, q))),
+        ...b.flatMap((p) => a.slice(1).map((q, j) => segmentDistance(p, a[j]!, q))),
+      );
     const crosses = (a: CMovement, b: CMovement) =>
       a.polyline.some(
         (p, i) =>
@@ -73,7 +80,12 @@ test.each(['right', 'left'] as const)(
     for (const a of movements)
       for (const b of movements) {
         if (a === b) continue;
-        const expected = a.fromLane !== b.fromLane && (a.toLane === b.toLane || crosses(a, b));
+        // TASK-447 C: and from two roads, where two bodies following them meet.
+        const meet =
+          compiled.lanes[a.fromLane]!.road !== compiled.lanes[b.fromLane]!.road &&
+          near(a.polyline, b.polyline) < BODY_M;
+        const expected =
+          a.fromLane !== b.fromLane && (a.toLane === b.toLane || crosses(a, b) || meet);
         expect(a.conflicts.includes(b.idx), `${a.id} / ${b.id}`).toBe(expected);
       }
     for (const m of movements) {

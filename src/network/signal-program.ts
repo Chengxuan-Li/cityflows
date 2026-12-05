@@ -1,6 +1,6 @@
 import type { City, Node, Road, SignalProgram } from '../schema';
 import { memberPairs } from './groups';
-import { intoInnerLane } from './signals';
+import { sharesGreen } from './signals';
 import type { CompiledCity, Diagnostic } from './types';
 
 /** Travel heading of `road` at its end (`end`) or start. */
@@ -183,13 +183,13 @@ function groupPhases(
   const crosses = (a: GroupUnit, b: GroupUnit) =>
     [...a.path].some((m) => {
       const movement = compiled.movements[m]!;
-      return movement.conflicts.some((o) => b.path.has(o) && !intoInnerLane(compiled, movement, o));
+      return movement.conflicts.some((o) => b.path.has(o) && !sharesGreen(compiled, movement, o));
     });
   const usable = units.filter((unit) => {
     const own = new Set(unit.members);
     const conflicting = unit.members.some((m) =>
       compiled.movements[m]!.conflicts.some(
-        (o) => own.has(o) && !intoInnerLane(compiled, compiled.movements[m]!, o),
+        (o) => own.has(o) && !sharesGreen(compiled, compiled.movements[m]!, o),
       ),
     );
     if (conflicting)
@@ -305,7 +305,7 @@ function phasesFor(
     if (
       members.some((index) =>
         compiled.movements[index]!.conflicts.some(
-          (other) => own.has(other) && !intoInnerLane(compiled, compiled.movements[index]!, other),
+          (other) => own.has(other) && !sharesGreen(compiled, compiled.movements[index]!, other),
         ),
       )
     ) {
@@ -324,7 +324,7 @@ function phasesFor(
         compiled.movements[index]!.conflicts.every(
           (other) =>
             !assigned[phase]!.has(other) ||
-            intoInnerLane(compiled, compiled.movements[index]!, other),
+            sharesGreen(compiled, compiled.movements[index]!, other),
         ),
       );
     const angle = roadHeading(city.roads[from]!, true) - axis;

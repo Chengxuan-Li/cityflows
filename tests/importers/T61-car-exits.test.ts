@@ -358,7 +358,8 @@ test.each(
       // TASK-214: lanes through splits and merges (Munich: r:589, r:728, the n:27 and n:194 ramps).
       // TASK-271: Munich's 14 passage roads and 77 passage walk links at grade.
       // TASK-437: Munich's four lanes into n:635 stop 0.06 to 0.93 m farther back.
-      '5dfade4a4ba00593693a56004bc51dc02ca48b32337fe547213d9cf1596d10aa',
+      // TASK-447 C: conflicts also where two bodies meet (centre lines within 1.8 m).
+      'a2f657d86ffe13ceab98f466dc97642a0199ae67dfaa199e896c0dbdaeab56e7',
       '5fbe6831ef1c0914ee0a0f6f4064e2ad9d2912e82a8d0a6fc4333e556151c120',
       14,
       79,
@@ -373,7 +374,8 @@ test.each(
       // TASK-471: six stop lines move back where a waiting car stood in another road's lane.
       // TASK-449: Sindelfingen's fork n:673 keeps Benzstraße's line (its branch follows that direction).
       // TASK-471 leftovers: moved lines keep off crossings, behind the node too, at one line.
-      '0a79a619d3e14d4527139dcc81197e3cb4d6c8bf65d981148fc5cc624f451280',
+      // TASK-447 C: conflicts also where two bodies meet (centre lines within 1.8 m).
+      '4a97093c47e72e4f2947faee7e89b352c516b10c548d3d899998501a9537b8a3',
       // TASK-271: Sindelfingen's 48 passage roads at grade; a works block splits in two.
       'c3bcc9ed5d6b2f6b7e55e833ae9b3df3045054f36b0a9addf7da30a2259d709a',
       // TASK-351: Entenseestraße's loop, fed by a map entry and drained by an exit, is circulation.

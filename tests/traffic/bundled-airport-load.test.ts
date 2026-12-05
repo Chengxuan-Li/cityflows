@@ -57,32 +57,34 @@ import { limit } from '../timeouts';
 // stands at r:9605#0's moved line, 19.32 m, not past it at 22.82 m); loaded states and boards unchanged.
 // TASK-447 A (a signal's line moves back until its waiting car is clear) re-pins Zurich's and Heathrow's graphs;
 // Heathrow's first ten minutes move (r:4326 and r:10053 at n:4327, 2.4 and 3 m); loaded states, boards and transit unchanged.
+// TASK-447 C (a conflict also where two bodies meet, centre lines within 1.8 m) re-pins the four graphs; London City's,
+// Zurich's and Heathrow's first ten minutes move (Boston's does not); loaded states, boards and transit unchanged.
 const pins = [
   {
     id: 'london-city-airport',
-    compiled: '67395940867e363ef96c807b5b3ca0f0304b05ff781a36b53de5a9d29abde8ed',
-    state: [246465147, 1342893691],
+    compiled: '2e8749a62b62819703b2007b3f90f83fb4083d5825983238ba12d640834fa840',
+    state: [246465147, 1618154952],
     board: 'b1c98cc15570f53d5c02f8cf2828b09879337d4d04325b68fcb4eebfe15f180c',
     transit: 'f9769fb8fbc36f520a4ce93ec7477a5f7c3bad3a1a5dd920420b9a217a5d0517',
   },
   {
     id: 'zurich-airport',
-    compiled: '3a8191377bda6b0c5fc9dd5996e116d7f218b7f6f57f24c68f21aa11f9ed253c',
-    state: [3873271305, 941391468],
+    compiled: '22c28c4950207df2cff8971eae8db006ff43008989cac238da1e9040ffe28888',
+    state: [3873271305, 881276796],
     board: 'f0b7bc5b71b5e04b1cad6b1849863054b40c4b809fc960a0d72f7b80f1204ffe',
     transit: '80eceffc2dfa85d30394c907292f0e9134fbaa3a084cc5b19b6dc5f1dfd24833',
   },
   {
     id: 'boston-logan',
-    compiled: 'dafaefccff522c3a7ee12b6b05fcba3ad84e133073c6cdba10ea2f49bf59b439',
+    compiled: '4be6f5f1653e2b869b00943c23c8539e5ed8c494e1d9964abd44ee3ada6a367b',
     state: [3995881477, 3026162859],
     board: 'fd7da6fa26993fa5da7501a6aab4159f8acf350f63799f2d24aeeb1644d461fb',
     transit: 'fb6e9975edc67bd07149f8157dc30b6876fff84ec16b085766eb944e59cb1333',
   },
   {
     id: 'heathrow',
-    compiled: 'c005460f2b12acee3f50d3117f895f4bea501e96a8cd128f2c93710c2d691bd3',
-    state: [1974303804, 2968238155],
+    compiled: 'c83d3b8a2e55b53dfeee2ba0a6cec482efe3712758689104fb42e2752d432043',
+    state: [1974303804, 107759888],
     board: '435dc959537475c17c6bf90a6934b8882ab64c0773940341c03a49d4c60e3e98',
     transit: 'c7f2b87997c2ef6f1fdac844d16a826c9145bc99a1f1901b6dca9f778a21e8d2',
   },

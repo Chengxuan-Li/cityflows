@@ -75,7 +75,8 @@ test.each(tierCities(['munich-donnersberger', 'sindelfingen-a81']))(
             // TASK-290: Munich's compiled garage connector c:1911 moves from r:1071 to r:1070.
             // TASK-294: four public roads only Munich's private r:1109 reaches are a pocket (zone ids).
             // TASK-437: Munich's four lanes into n:635 stop 0.06 to 0.93 m farther back.
-            '51cdbae0f36acc73081b18e84161523b2dc2dba10c4f7a5efa73bb2982c2a942',
+            // TASK-447 C: conflicts also where two bodies meet (centre lines within 1.8 m).
+            'b5401ab8894395c20f86cf3657b2d4efcae9346feafa29178f100609af96a956',
           ]
         : [
             // TASK-180: generated signal programs are fixed-time again (no `actuated`, as before TASK-170).
@@ -104,7 +105,8 @@ test.each(tierCities(['munich-donnersberger', 'sindelfingen-a81']))(
             // TASK-471: six stop lines move back where a waiting car stood in another road's lane.
             // TASK-449: Sindelfingen's fork n:673 keeps Benzstraße's line (its branch follows that direction).
             // TASK-471 leftovers: moved lines keep off crossings, behind the node too, at one line.
-            '6ea3f5fb9e2781db62625517e3036ee6e913df5dec2d9735fe759375a0cd4235',
+            // TASK-447 C: conflicts also where two bodies meet (centre lines within 1.8 m).
+            '0031208d25febbf2dcd72742253592d863de7136f3961bc22e75d5d53fa68edc',
           ];
     // TASK-372's German country metadata and V114's display setting leave this network unchanged.
     const { markingTheme, country, ...originalCity } = off.city;

@@ -87,7 +87,9 @@ test(
   () => {
     const touched: number[] = [];
     const run = runOnce(sixArmsCase(false, touched), 1, { warmupS: 120, windowS: 900 });
-    expect(run.flow.bottleneck).toBeGreaterThan(400);
+    // TASK-447 C: r:7's path into r:9 comes within a body's width of the 0 degree street's
+    // stream, so the acute approach gives way to it there too (about 250 an hour, was over 400).
+    expect(run.flow.bottleneck).toBeGreaterThan(200);
     expect(run.flow.beside).toBeGreaterThan(800);
     expect(run.respawns).toBe(0);
     expect(touched).toEqual([]);

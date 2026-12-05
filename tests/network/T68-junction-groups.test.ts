@@ -35,7 +35,8 @@ describe('T68 junction groups in the model', () => {
     // V106's pinned compiled hash of the grid, unchanged by the schema.
     expect(createHash('sha256').update(vehicleJson(result)).digest('hex')).toBe(
       // TASK-175: compiled nodes, roads and lanes gain `grade`; with it stripped every pin equals 6ea2994's.
-      'd71677c8291c5ea092546030c62cc34d99fc05ce38ffd349a84bc7b193e7b7f8',
+      // TASK-447 C: conflicts also where two bodies meet (centre lines within 1.8 m).
+      '00cee7497e6f227992f7b1b4f32983121ef771d7f134c1bfcab7593ee418814d',
     );
   });
 

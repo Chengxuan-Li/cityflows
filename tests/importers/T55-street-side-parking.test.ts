@@ -400,7 +400,8 @@ test.each(
         // TASK-271: Munich's 14 passage roads and 77 passage walk links at grade.
         // TASK-294: four public roads only Munich's private r:1109 reaches are a pocket (zone ids).
         // TASK-437: Munich's four lanes into n:635 stop 0.06 to 0.93 m farther back.
-        'ec37a0bd1d3d132ed3c6869769aabc816d0678699833b2ae6c47037feee0aeed'
+        // TASK-447 C: conflicts also where two bodies meet (centre lines within 1.8 m).
+        '032d56992f4bb3b6e17effed9296fa7d6c26581f03032d4813c0f5517e3bbd94'
       : // TASK-175: compiled nodes, roads and lanes gain `grade`; with it stripped every pin equals 6ea2994's.
         // TASK-180: generated signal programs are fixed-time again (no `actuated`, as before TASK-170).
         // TASK-194: generated signal programs are actuated (`actuated: true`).
@@ -411,7 +412,8 @@ test.each(
         // TASK-471: six stop lines move back where a waiting car stood in another road's lane.
         // TASK-449: Sindelfingen's fork n:673 keeps Benzstraße's line (its branch follows that direction).
         // TASK-471 leftovers: moved lines keep off crossings, behind the node too, at one line.
-        'f39229634d12ecf9d7df237c40cc40feeb4dd799568e79791caa84c22e2616cb',
+        // TASK-447 C: conflicts also where two bodies meet (centre lines within 1.8 m).
+        '8f3d2933fbbc3d3ab54f6c8af839e972c80f3502dcf99b1bfc32dac5769d99b4',
   );
   writeFileSync(`node_modules/.cache/task119-${name}.json`, JSON.stringify(counts, null, 2));
   expect(skipped).toEqual([]);

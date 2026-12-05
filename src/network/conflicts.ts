@@ -80,21 +80,47 @@ function pathsIntersect(a: Vec2[], b: Vec2[]): boolean {
   return false;
 }
 
+/** TASK-447 C: the width of the design car (`DESIGN_CAR`, TASK-471): two bodies following
+ * movements meet where their centre lines come nearer than this. */
+export const BODY_M = 1.8;
+
+/**
+ * The conflicts of a node's movements: two movements from different lanes conflict where they
+ * end in one lane, where their centre lines cross, and (TASK-447 C) where the bodies of two cars
+ * following them would meet, their centre lines nearer than `BODY_M`, unless both leave one road:
+ * lanes side by side keep apart by their paths, and a pair from them would let only one lane go
+ * at a time. A conflict's zone is the stretch where the two come within the mean of their lanes'
+ * widths, or for a pair whose centre lines only come near, where the bodies meet.
+ */
 export function populateConflicts(node: CNode, movements: CMovement[], lanes: CLane[]): void {
   for (const [i, idx] of node.movements.entries()) {
     const a = movements[idx]!;
     for (let j = i + 1; j < node.movements.length; j++) {
       const b = movements[node.movements[j]!]!;
-      if (
-        a.fromLane !== b.fromLane &&
-        (a.toLane === b.toLane || pathsIntersect(a.polyline, b.polyline))
-      ) {
-        a.conflicts.push(b.idx);
-        b.conflicts.push(a.idx);
-        const width = (lanes[a.fromLane]!.widthM + lanes[b.fromLane]!.widthM) / 2;
-        a.conflictZones.push(conflictZone(a, b, width));
-        b.conflictZones.push(conflictZone(b, a, width));
-      }
+      if (a.fromLane === b.fromLane) continue;
+      const cross = a.toLane === b.toLane || pathsIntersect(a.polyline, b.polyline);
+      const near =
+        !cross &&
+        lanes[a.fromLane]!.road !== lanes[b.fromLane]!.road &&
+        pathsNear(a.polyline, b.polyline, BODY_M);
+      if (!cross && !near) continue;
+      a.conflicts.push(b.idx);
+      b.conflicts.push(a.idx);
+      const width = cross ? (lanes[a.fromLane]!.widthM + lanes[b.fromLane]!.widthM) / 2 : BODY_M;
+      a.conflictZones.push(conflictZone(a, b, width));
+      b.conflictZones.push(conflictZone(b, a, width));
     }
   }
+}
+
+function pathsNear(a: Vec2[], b: Vec2[], width: number): boolean {
+  for (let i = 1; i < a.length; i++) if (contacts(a[i - 1]!, a[i]!, b, width * width)) return true;
+  return false;
+}
+
+/** TASK-447 C: whether a conflict between `a` and `b` is one of bodies only: their centre lines
+ * neither cross nor end in one lane, so the two cars pass beside each other and meet only where
+ * they come within a body's width. */
+export function bodiesOnly(a: CMovement, b: CMovement): boolean {
+  return a.toLane !== b.toLane && !pathsIntersect(a.polyline, b.polyline);
 }

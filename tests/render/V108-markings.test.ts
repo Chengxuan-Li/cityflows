@@ -55,12 +55,14 @@ import { limit } from '../timeouts';
 const baseline = {
   grid: {
     // TASK-175: compiled nodes, roads and lanes gain `grade`; with it stripped every pin equals 6ea2994's.
-    compile: '4156fecd6e9e525741099b24bb0441f5a3c3dfcaf3fd4fc6ebc26112c54ed3dc',
+    // TASK-447 C: conflicts also where two bodies meet (centre lines within 1.8 m).
+    compile: 'd249cee6ccb5ef37d1d68e8ec9f7345668e314e60e7d0ba9b1c17501747d463d',
     arrows: '46a5ce9adeddd011af72c58a0c8ef9e9b315ad7f732ebfa71b2cff6c2d531748',
   },
   town: {
     // TASK-175: compiled nodes, roads and lanes gain `grade`; with it stripped every pin equals 6ea2994's.
-    compile: '7f5bfb562f0080553f42f174074ca87c31bf68c8be869201caca4f9cc55c72a4',
+    // TASK-447 C: conflicts also where two bodies meet (centre lines within 1.8 m).
+    compile: '425229e363eff6e809acc1c436a3ee3c76526dd255fc6bea674366abc5b65537',
     arrows: '7e7450ea45037fb309353bfcafce6cf910155b7eb5909a1db610e54aadd7e700',
   },
   sindelfingen: {
@@ -80,7 +82,8 @@ const baseline = {
     // TASK-471: six stop lines move back where a waiting car stood in another road's lane.
     // TASK-449: Sindelfingen's fork n:673 keeps Benzstraße's line (its branch follows that direction).
     // TASK-471 leftovers: moved lines keep off crossings, behind the node too, at one line.
-    compile: '7d32d5638031d4371449dbaed510798606b4e00c950e4791e4ad297097938e6e',
+    // TASK-447 C: conflicts also where two bodies meet (centre lines within 1.8 m).
+    compile: 'b2ae94387586a483e17cd1560ffbbe7e2442169d3c4795a14673d1db6db9c3da',
     // TASK-271: Sindelfingen's 48 passage roads at grade; a works block splits in two.
     // TASK-254: the A 81's `placement=right_of:1` (r:464, r:1252, r:1254 set 1.75 m right).
     // TASK-471: six stop lines move back where a waiting car stood in another road's lane.
@@ -107,7 +110,8 @@ const baseline = {
     // TASK-290: Munich's compiled garage connector c:1911 moves from r:1071 to r:1070.
     // TASK-294: four public roads only Munich's private r:1109 reaches are a pocket (zone ids).
     // TASK-437: Munich's four lanes into n:635 stop 0.06 to 0.93 m farther back.
-    compile: 'd9d81b8cdad51df181099e793d0a18605b1c620fc162f677110abda2d7ca70bc',
+    // TASK-447 C: conflicts also where two bodies meet (centre lines within 1.8 m).
+    compile: '1cbef1344a3992d0b6ddd7e62587066aae80e1da8594875d3911ca59ec13965d',
     // TASK-437: the arrows of r:636 and r:933 move with their stop lines at n:635.
     arrows: 'ff4f8944f3ea6275f30eb0a970ce75d6d08b61a36680225d39442ff67a2b07f7',
   },

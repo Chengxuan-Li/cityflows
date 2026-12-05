@@ -160,7 +160,8 @@ unitTest('V117 UK kerb lines leave out parking strip runs (lead, TASK-103 merge)
 const pins = {
   grid: {
     // TASK-175: compiled nodes, roads and lanes gain `grade`; with it stripped every pin equals 6ea2994's.
-    compile: '94f4c0a0c54c607f58d079b290976c3b5429903d55353ac5f66bee1948e9aa5e',
+    // TASK-447 C: conflicts also where two bodies meet (centre lines within 1.8 m).
+    compile: '8e66452383b2cd08487b3bce996f6b1186e5a2985eb4710c7c4313d09dfe9d6a',
     lamps: '4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945',
     curbs: 'e45b9bee6d047cf3354bb3e6f57e86ae929db7210a24bf866f44e2e46892736d',
     // TASK-347: de and us paint re-pinned: lines run on across nodes drawn as road (`roadStrip`).
@@ -169,7 +170,8 @@ const pins = {
   },
   town: {
     // TASK-175: compiled nodes, roads and lanes gain `grade`; with it stripped every pin equals 6ea2994's.
-    compile: '1b11017975d956b8794c1a515f41c1d981d4c344a1d1e39347d7c50276dcd860',
+    // TASK-447 C: conflicts also where two bodies meet (centre lines within 1.8 m).
+    compile: '1fbd0e230ff00e00cb1f8e859c1fb54704c581535d9c39aadc30fe294eb0cf98',
     lamps: 'bd56acb9b3028f1d5a884f0926a86e19405a839f16185957cb0479a89ee99d7f',
     curbs: '7ec241b43d488f06b368df914a618ec58a4454c93e62e0ef7a65ae7adafba9b0',
     // TASK-347: de and us paint re-pinned: lines run on across nodes drawn as road (`roadStrip`).
@@ -207,7 +209,8 @@ const pins = {
     // TASK-294: four public roads only Munich's private r:1109 reaches are a pocket (zone ids).
     // TASK-279: crossing walk links that draw no paint are `unmarked` (Munich).
     // TASK-437: Munich's four lanes into n:635 stop 0.06 to 0.93 m farther back.
-    compile: '4c2f4f1d0f589f1a37551db0fa7bda572d51e241df3e852b3c707b751c21bf6f',
+    // TASK-447 C: conflicts also where two bodies meet (centre lines within 1.8 m).
+    compile: 'a39c5208a2309dac62030c4a7c4c030715302771b7873f3bea547321f8c52ed8',
     lamps: '590e24d9f809e6783205ddc6810063cf7d7d287f940df54581f88120c400dd82',
     // TASK-190: the curbs open at each bay, and six bays are gone.
     // TASK-214: lanes through splits and merges (Munich: r:589, r:728, the n:27 and n:194 ramps).
@@ -263,7 +266,8 @@ const pins = {
     // TASK-471: six stop lines move back where a waiting car stood in another road's lane.
     // TASK-449: Sindelfingen's fork n:673 keeps Benzstraße's line (its branch follows that direction).
     // TASK-471 leftovers: moved lines keep off crossings, behind the node too, at one line.
-    compile: 'c8a5c5502340b21c1d73f1b5c16388f464f9d0aee547e70e4e892fee7e20009a',
+    // TASK-447 C: conflicts also where two bodies meet (centre lines within 1.8 m).
+    compile: 'b9d349546979ec704397e2fb5b5d939c255b02f494528794d639a0e24c890e6a',
     // TASK-271: Sindelfingen's 48 passage roads at grade; a works block splits in two.
     // TASK-351: Entenseestraße's loop joins the circulation core; p:1408, p:1410 move onto it.
     // TASK-449: Sindelfingen's fork n:673 keeps Benzstraße's line (its branch follows that direction).
