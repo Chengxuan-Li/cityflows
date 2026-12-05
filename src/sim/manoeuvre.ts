@@ -8,6 +8,7 @@ import {
 import type { Vec2 } from '../geo/vec2';
 import type { CLane, CompiledCity, CParkingSpace } from '../network';
 import { laneHeightAt, levelClearanceM } from '../network/heights';
+import { stripPitch } from '../network/strips';
 
 export interface ParkingPose extends Vec2 {
   heading: number;
@@ -51,29 +52,35 @@ export function parkedPose(space: CParkingSpace, lengthM: number): ParkingPose {
   };
 }
 
-/** Front-bumper curves, with body heading retained during reverse travel. */
+/** Front-bumper curves, with body heading retained during reverse travel. TASK-447: given the
+ * parked body's length `bodyM`, a path into (or, `leaving`, out of) a bay clears the neighbouring
+ * bays' bodies. A parallel one stops farther ahead, reverses in an S to half the bay's spare length
+ * short of its place and pulls forward into it; a car between two cars clears them, a van in a
+ * 5.5 m bay cannot. Another turns in the lane and drives its last body length straight in, so it
+ * leaves straight out before it turns. Without `bodyM` (a merge) it is one curve. */
 export function manoeuvrePath(
   from: ParkingPose,
   to: ParkingPose,
   parallel: boolean,
   leaving = false,
+  bodyM?: number,
 ): MotionPath {
   if (leaving) {
-    const path = manoeuvrePath(to, from, parallel);
+    const path = manoeuvrePath(to, from, parallel, false, bodyM);
     return motionPath([...path.points].reverse(), [...path.headings!].reverse());
   }
   const points: Vec2[] = [],
     headings: number[] = [];
-  const curve = (a: ParkingPose, b: ParkingPose, reverse: boolean) => {
-    const span = Math.max(1, distance(a, b)) * 0.55,
+  const curve = (a: ParkingPose, b: ParkingPose, reverse: boolean, spans = [0.55, 0.55]) => {
+    const span = Math.max(1, distance(a, b)),
       sign = reverse ? -1 : 1;
     const c = {
-      x: a.x + Math.cos(a.heading) * span * sign,
-      y: a.y + Math.sin(a.heading) * span * sign,
+      x: a.x + Math.cos(a.heading) * span * spans[0]! * sign,
+      y: a.y + Math.sin(a.heading) * span * spans[0]! * sign,
     };
     const d = {
-      x: b.x - Math.cos(b.heading) * span * sign,
-      y: b.y - Math.sin(b.heading) * span * sign,
+      x: b.x - Math.cos(b.heading) * span * spans[1]! * sign,
+      y: b.y - Math.sin(b.heading) * span * spans[1]! * sign,
     };
     for (let i = 0; i <= 48; i++) {
       if (points.length && i === 0) continue;
@@ -88,14 +95,25 @@ export function manoeuvrePath(
       headings.push(Math.atan2(dy, dx) + (reverse ? Math.PI : 0));
     }
   };
+  const back = (pose: ParkingPose, m: number) => ({
+    x: pose.x - Math.cos(pose.heading) * m,
+    y: pose.y - Math.sin(pose.heading) * m,
+    heading: pose.heading,
+  });
   if (parallel) {
-    const approach = {
-      x: from.x + Math.cos(from.heading) * 5.5,
-      y: from.y + Math.sin(from.heading) * 5.5,
-      heading: from.heading,
-    };
+    const approach = back(from, bodyM === undefined ? -5.5 : -6.5);
     curve(from, approach, false);
-    curve(approach, to, true);
+    if (bodyM === undefined) curve(approach, to, true);
+    else {
+      const spare = Math.max(0, (stripPitch('parallel') - bodyM) / 2);
+      const short = back(to, spare);
+      curve(approach, short, true, [1.2, 0.2]);
+      if (spare > 0) curve(short, to, false, [1 / 3, 1 / 3]);
+    }
+  } else if (bodyM !== undefined) {
+    const mouth = back(to, bodyM);
+    curve(from, mouth, false);
+    curve(mouth, to, false, [1 / 3, 1 / 3]);
   } else curve(from, to, false);
   headings[0] = from.heading;
   headings[headings.length - 1] = to.heading;

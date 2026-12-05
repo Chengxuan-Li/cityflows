@@ -346,7 +346,8 @@ test('Freiburg passes its own gate at the showcase demand', () => {
   // TASK-447 rule 4: three garages no longer open onto motorway ramps (1,528 completed, 60.3 to
   // 59.8 s).
   // TASK-447 rule H: bays that reached a lane move clear of it (1,528 completed, 59.8 s).
-  expect(morning.stateHash).toBe(3557042725);
+  // TASK-447 rule G: manoeuvres that clear the neighbouring bays (1,528 completed, 59.8 to 59.6 s).
+  expect(morning.stateHash).toBe(1099229082);
   expect(morning.failedByReason.gridlocked).toBe(0);
   expect(morning.stalledHeads).toBe(0);
   expect(morning.failedByReason.no_route).toBe(0);

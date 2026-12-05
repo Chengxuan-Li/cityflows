@@ -6,7 +6,13 @@ import { OFF_LANE } from '../../src/sim/vehicle';
 import { createParking } from '../../src/sim/parking';
 import { createVehicles } from '../../src/sim/vehicle';
 import { DEFAULT_SIM_PARAMS } from '../../src/sim/params';
-import { bodyClearLane, parkedPose } from '../../src/sim/manoeuvre';
+import {
+  bodyClearLane,
+  manoeuvrePath,
+  parkedPose,
+  pathPose,
+  type ParkingPose,
+} from '../../src/sim/manoeuvre';
 import { createExportRecorder } from '../../src/host/export-data';
 import { buildCity } from '../../src/fixtures/build-city';
 import { allocateId } from '../../src/schema';
@@ -498,3 +504,61 @@ test('T54 ten-slot departures have low slot/departure rank correlation across se
   }
   expect(Math.abs(correlations.reduce((a, b) => a + b, 0) / correlations.length)).toBeLessThan(0.5);
 });
+
+/** The body's corners from its front-bumper pose. */
+const bodyCorners = ({ x, y, heading }: ParkingPose, lengthM: number, widthM: number) =>
+  [
+    [0, widthM / 2],
+    [0, -widthM / 2],
+    [-lengthM, -widthM / 2],
+    [-lengthM, widthM / 2],
+  ].map(([a, b]) => ({
+    x: x + Math.cos(heading) * a! - Math.sin(heading) * b!,
+    y: y + Math.sin(heading) * a! + Math.cos(heading) * b!,
+  }));
+/** How deep two convex quadrilaterals overlap (separating axes); at most 0 when apart. */
+function overlapDepth(a: { x: number; y: number }[], b: { x: number; y: number }[]) {
+  let least = Infinity;
+  for (const p of [a, b])
+    for (let i = 0; i < 2; i++) {
+      const dx = p[i + 1]!.x - p[i]!.x,
+        dy = p[i + 1]!.y - p[i]!.y,
+        n = Math.hypot(dx, dy);
+      const on = (q: { x: number; y: number }[]) => q.map((c) => (c.x * dx + c.y * dy) / n);
+      const pa = on(a),
+        pb = on(b);
+      least = Math.min(least, Math.max(...pa) - Math.min(...pb), Math.max(...pb) - Math.min(...pa));
+    }
+  return least;
+}
+
+test.each([
+  ['parallel', 0, 2.5, 5.5],
+  ['perpendicular', Math.PI / 2, 4, 2.5],
+  ['angled', Math.PI / 3, 3.75, 2.8],
+] as const)(
+  'TASK-447: a car parks into the middle %s bay between two parked cars and leaves it without touching them',
+  (layout, heading, offsetM, pitchM) => {
+    const [lengthM, widthM] = [4.5, 1.8];
+    // The lane's driver at the bay's station; the bays' centres on a row `offsetM` to its side.
+    const lane: ParkingPose = { x: 0, y: 0, heading: 0 };
+    const front = (cx: number): ParkingPose => ({
+      x: cx + (Math.cos(heading) * lengthM) / 2,
+      y: offsetM + (Math.sin(heading) * lengthM) / 2,
+      heading,
+    });
+    const neighbours = [-pitchM, pitchM].map((cx) => bodyCorners(front(cx), lengthM, widthM));
+    const parallel = layout === 'parallel';
+    for (const path of [
+      manoeuvrePath(lane, front(0), parallel, false, lengthM),
+      manoeuvrePath(front(0), lane, parallel, true, lengthM),
+    ]) {
+      let deepest = -Infinity;
+      for (let at = 0; at <= path.lengthM; at += 0.05) {
+        const body = bodyCorners(pathPose(path, at), lengthM, widthM);
+        for (const n of neighbours) deepest = Math.max(deepest, overlapDepth(body, n));
+      }
+      expect(deepest).toBeLessThanOrEqual(0.01);
+    }
+  },
+);

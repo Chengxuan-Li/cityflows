@@ -1194,7 +1194,7 @@ export function createParking(
     const p = localPath(s.idx, connector),
       parked = parkedPose(s, lengthM),
       points: Vec2[] = [body(parked, lengthM)[0]!];
-    for (const part of [p, manoeuvrePath(pathPose(p, p.lengthM), parked, false)])
+    for (const part of [p, manoeuvrePath(pathPose(p, p.lengthM), parked, false, false, lengthM)])
       for (let at = 0; ; at = Math.min(part.lengthM, at + 0.5)) {
         points.push(pathPose(part, at));
         if (at >= part.lengthM) break;
@@ -1380,7 +1380,13 @@ export function createParking(
     const from = lanePose(connector);
     let path = lot
       ? localPath(slot.idx, connector)
-      : manoeuvrePath(from, parkedPose(slot, length(id)), slot.layout === 'parallel');
+      : manoeuvrePath(
+          from,
+          parkedPose(slot, length(id)),
+          slot.layout === 'parallel',
+          false,
+          length(id),
+        );
     if (!lot && leader !== -1) {
       const lane = compiled.lanes[compiled.connectors[connector]!.lane]!;
       const reach = Number.isNaN(approachReach[key])
@@ -1742,7 +1748,12 @@ export function createParking(
       }
       if (target < end - 1e-8) continue;
       if (m.phase === 'drive_in') {
-        nextPath(m, manoeuvrePath(m.pose, parkedPose(space, length(id)), false), 'park', timeS);
+        nextPath(
+          m,
+          manoeuvrePath(m.pose, parkedPose(space, length(id)), false, false, length(id)),
+          'park',
+          timeS,
+        );
       } else if (m.phase === 'park') {
         if (m.laneHeld && m.lot) callbacks.occupy?.(id, -1, 0, 0);
         else if (m.laneHeld) callbacks.clearLane(id);
@@ -1914,7 +1925,13 @@ export function createParking(
         lane = compiled.lanes[c.lane]!,
         key = slot.idx * 2 + vehicles.vclass[id]!;
       const path = () =>
-        manoeuvrePath(lanePose(c.idx), parkedPose(slot, length(id)), slot.layout === 'parallel');
+        manoeuvrePath(
+          lanePose(c.idx),
+          parkedPose(slot, length(id)),
+          slot.layout === 'parallel',
+          false,
+          length(id),
+        );
       if (Number.isNaN(approachReach[key]))
         approachReach[key] = manoeuvreLaneReach(
           path(),
@@ -2074,7 +2091,7 @@ export function createParking(
           const out = lot ? driveOut(id, slot, connector) : null;
           const to = out ? pathPose(out.path, 0) : lanePose(connector);
           const pose = parkedPose(space, length(id));
-          const path = manoeuvrePath(pose, to, space.layout === 'parallel', true);
+          const path = manoeuvrePath(pose, to, space.layout === 'parallel', true, length(id));
           reserved[slot] = id;
           setMotion(id, {
             phase: 'leave',
