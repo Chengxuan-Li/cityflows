@@ -5,7 +5,7 @@ import { allocateId } from '../../src/schema';
 import { grid5x5 } from '../../src/fixtures/grid5x5';
 import { town } from '../../src/fixtures/town';
 import { addImplicitGarages } from '../../src/network/parking';
-import { safeStripRuns } from '../../src/network/strips';
+import { drivenReachM, safeStripRuns } from '../../src/network/strips';
 import { createHash } from 'node:crypto';
 import type { CompiledCity } from '../../src/network';
 
@@ -179,4 +179,42 @@ test('T52 a lot without mapped aisles generates contained stalls and uses its dr
   expect(result.compiled.parking[0]!.capacity).toBeGreaterThan(10);
   expect(result.compiled.parkingSpaces!.every((s) => s.manoeuvre)).toBe(true);
   expect(new Set(result.compiled.parkingSpaces!.map((s) => s.connector)).size).toBe(1);
+});
+
+test('TASK-447: a bay of a mapped area that reaches its lane moves clear of it, and none is lost', () => {
+  const { city, node, road } = buildCity('Ring', 103);
+  const r = road(node(0, 0), node(120, 0));
+  const id = allocateId(city, 'pk');
+  // The area's middle lies 0.9 m nearer the road than a bay at the curb (y 2.5): a body there
+  // stands 0.9 m in the lane.
+  const ring = [
+    { x: 10, y: 0.5 },
+    { x: 110, y: 0.5 },
+    { x: 110, y: 2.7 },
+    { x: 10, y: 2.7 },
+  ];
+  city.parking = {
+    [id]: {
+      id,
+      kind: 'roadside',
+      name: null,
+      capacity: 18,
+      access: 'public',
+      placeId: null,
+      shape: null,
+      connectors: [],
+      provenance: { source: 'generated' },
+      strip: { roadId: r.id, side: 'right', fromM: 10, toM: 110, layout: 'parallel', ring },
+    },
+  };
+  const result = compile(city);
+  if (!result.ok) throw new Error('compile');
+  const net = result.compiled;
+  expect(net.parkingSpaces).toHaveLength(18);
+  for (const space of net.parkingSpaces!) {
+    expect(space.position.y).toBeGreaterThanOrEqual(2.5 - 0.02);
+    expect(space.position.y).toBeLessThan(2.7);
+    const pose = { ...space.position, heading: space.heading };
+    expect(drivenReachM(net, pose, net.lanes[space.lane]!)).toBeLessThanOrEqual(0.02);
+  }
 });

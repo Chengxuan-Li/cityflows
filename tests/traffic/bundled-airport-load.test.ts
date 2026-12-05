@@ -56,32 +56,35 @@ import { limit } from '../timeouts';
 // Zurich and Boston graphs: their car parks' ways in and out. Zurich loses three lots under a bridge and Boston two
 // garages and a lot on the Massachusetts Turnpike tunnel, so their landside startup states move; London City's
 // transit moves with one new way-out id (its bus stops are numbered after it). Airside graphs and boards unchanged.
+// TASK-447 rule H (no bay whose body reaches a lane's driven strip at its level) re-pins the four graphs: such bays
+// move outward, off the lane, or (none clear) are dropped; their parked cars at load move the landside states.
+// Airside graphs, boards and transit unchanged.
 const pins = [
   {
     id: 'london-city-airport',
-    compiled: '47ebab98be4c477639bd63f243ab84864c4267dd6680deea84b35992941d0b0f',
-    state: [246465147, 2052368716],
+    compiled: '3ea00165d2cd95c32c0c8a9eba469dad4d46f14a039548c201154c27a3c9fa3f',
+    state: [1371820823, 1181953161],
     board: 'b1c98cc15570f53d5c02f8cf2828b09879337d4d04325b68fcb4eebfe15f180c',
     transit: 'be16b5a14139f728827dd45112dc5baecc7c634b3879bf95b557b03a9083d5a1',
   },
   {
     id: 'zurich-airport',
-    compiled: '028a9f9c1f7fed76e7bc8d8950905ba9e57fcaaa53b2051aa0365f217886a589',
-    state: [3708100542, 1340745540],
+    compiled: '3abd315c6b3d56a0c6919ec94bddff38c48472e1c49e0d737458d629c9b21f7b',
+    state: [1900124678, 2870777257],
     board: 'f0b7bc5b71b5e04b1cad6b1849863054b40c4b809fc960a0d72f7b80f1204ffe',
     transit: '80eceffc2dfa85d30394c907292f0e9134fbaa3a084cc5b19b6dc5f1dfd24833',
   },
   {
     id: 'boston-logan',
-    compiled: 'e478771f0057132d9500ef4628bbf01d3dbb873416f61c7242d9f4e5da978c4b',
-    state: [584530526, 1505008462],
+    compiled: '406ec3368adf348a1a836180dd847889b15f7d0fd1e6804686e90aa3c8e2b62c',
+    state: [801384431, 102687969],
     board: 'fd7da6fa26993fa5da7501a6aab4159f8acf350f63799f2d24aeeb1644d461fb',
     transit: 'fb6e9975edc67bd07149f8157dc30b6876fff84ec16b085766eb944e59cb1333',
   },
   {
     id: 'heathrow',
-    compiled: 'e171b429ca45341870e1f424deafce754edc6969623cfdde9371abc941c6c8c5',
-    state: [1974303804, 2679541664],
+    compiled: 'e53f00ab68629f95e2b0af480c550f1645880283c68693c3125ef8674150ec1a',
+    state: [4227402672, 2995493219],
     board: '435dc959537475c17c6bf90a6934b8882ab64c0773940341c03a49d4c60e3e98',
     transit: '4b66c842dd097781c87e880f0a785f6e0083e4f0921c9a1fae527de53a8cbc6f',
   },

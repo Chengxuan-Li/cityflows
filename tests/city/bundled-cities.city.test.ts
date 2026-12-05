@@ -59,7 +59,9 @@ test.for([
   // r:4300, Heathrow r:7529, r:9638) and the guessed widths fitted to the mapped spacing, every lane
   // 2.5 m or more (Zurich r:4129 to r:4132, Boston r:3907, r:3910, Heathrow's r:5070 to r:5079,
   // r:10086, r:10087, r:10406, r:10407).
-  ['zurich-airport', '549988ff13e046de05f7c34d741e0c9a3d82eae21cb8975c78775379f58e3d3d'],
+  // TASK-447 rule H: two bays of pk:19949 on r:2571 that reached its lane are dropped, and the lot
+  // pk:7260's way out, placed between bays, moves into their room (17.0 to 31.1 m).
+  ['zurich-airport', '70d386f5b587bf1c51772a2539dd722984044831fa8724235293bd6e95ea3a1c'],
   ['boston-logan', '1c70a22d74b0db46a2f65f48c429babd2ba4839837b1e206f90ef9fdbe8ca064'],
   ['heathrow', 'e294c2bbcb37421a2c10638b5db8d2ea2d513ecd73dd3667962287c008724d64'],
 ] as const)('%s retains the reference archive bytes', ([id, sha256]) => {
