@@ -5,6 +5,7 @@ import { parkingWorld } from '../parking-world';
 import { OFF_LANE } from '../../src/sim/vehicle';
 import { createParking } from '../../src/sim/parking';
 import { createVehicles } from '../../src/sim/vehicle';
+import { nearestOnPolyline } from '../../src/geo/polyline';
 import { DEFAULT_SIM_PARAMS } from '../../src/sim/params';
 import {
   bodyClearLane,
@@ -562,3 +563,53 @@ test.each([
     }
   },
 );
+
+test('TASK-447: a car joining from a lot holds the stretch of the lane behind it that its body sweeps', () => {
+  const w = sharedMouthWorld(),
+    vehicles = createVehicles(2, w.net.lanes.length, w.net.movements.length);
+  const parking = createParking(w.net, w.trips, w.scenario, DEFAULT_SIM_PARAMS, vehicles);
+  const c = w.net.connectors[w.net.parking[w.net.index.parking.get(w.id)!]!.connectorsOut[0]!]!;
+  const lane = w.net.lanes[c.lane]!,
+    [lengthM, widthM] = [4.5, 1.8];
+  expect(parking.startsInLot(1, c.idx)).toBe(true);
+  parking.depart(1, 100, c.idx);
+  let join: { joinM: number; held: { fromM: number; toM: number }[] } | undefined;
+  let deepest = Infinity,
+    unheld = 0;
+  for (let step = 0; step < 3000 && (!join || parking.motion(1)); step++) {
+    parking.advance(100 + step / 10, {
+      clearLane: () => {},
+      park: () => {},
+      resume: () => {},
+      exit: (id, connector, joinM, crossings) => {
+        join = { joinM, held: crossings.filter((x) => x.lane === lane.idx) };
+        vehicles.insert(id, w.net.connectors[connector]!.lane, joinM);
+        return true;
+      },
+    });
+    const m = parking.motion(1);
+    if (!join || m?.phase !== 'merge' || bodyClearLane(m.pose, lane, lengthM, widthM)) continue;
+    // The rearmost point of the body along the lane, while it is on the lane.
+    const rearM = Math.min(
+      ...[0, -lengthM].flatMap((a) =>
+        [-widthM / 2, widthM / 2].map(
+          (b) =>
+            nearestOnPolyline(lane.polyline, {
+              x: m.pose.x + Math.cos(m.pose.heading) * a - Math.sin(m.pose.heading) * b,
+              y: m.pose.y + Math.sin(m.pose.heading) * a + Math.cos(m.pose.heading) * b,
+            }).along,
+        ),
+      ),
+    );
+    deepest = Math.min(deepest, rearM);
+    // Behind its own place on the lane, the lane's traffic stops short of the body.
+    if (rearM < join.joinM - lengthM - 0.05 && parking.crossingStop(lane.idx, 0) > rearM + 1e-6)
+      unheld++;
+  }
+  expect(join).toBeDefined();
+  // The merge turns in from the side, so its rear swings over the lane behind its place.
+  expect(deepest).toBeLessThan(join!.joinM - lengthM - 0.5);
+  expect(join!.held).toHaveLength(1);
+  expect(join!.held[0]!.fromM).toBeLessThanOrEqual(deepest + 1e-6);
+  expect(unheld).toBe(0);
+});

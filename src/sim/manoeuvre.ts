@@ -297,6 +297,35 @@ export function laneCrossings(
   return crossings;
 }
 
+/** TASK-447 (F): the stretch of the exit lane behind where the joining car stands (`joinM`, its
+ * front bumper, a body length on from its rear) that its body sweeps while it merges: the merge
+ * turns in from the side, so its rear swings over the lane behind that. As a crossing span it holds
+ * that stretch for the lane's traffic, as the crossed lanes', and the grant needs the gap behind
+ * it. None when the body never reaches behind its own place on the lane. */
+export function exitSweep(
+  merge: MotionPath,
+  exit: CLane,
+  joinM: number,
+  lengthM: number,
+  widthM: number,
+  level?: BodyLevel,
+): LaneCrossing | undefined {
+  const rearM = joinM - lengthM;
+  let fromM = Infinity,
+    untilM = -1;
+  for (let i = 0; i < merge.points.length; i++) {
+    const pose = { ...merge.points[i]!, heading: merge.headings![i]! };
+    if (bodyClearOf(pose, exit, lengthM, widthM, level)) continue;
+    let back = Infinity;
+    for (const corner of corners(pose, lengthM, widthM))
+      back = Math.min(back, nearestOnPolyline(exit.polyline, corner).along);
+    if (back >= rearM - 0.05) continue;
+    fromM = Math.min(fromM, back);
+    untilM = merge.cumulative[i + 1] ?? merge.lengthM;
+  }
+  return untilM < 0 ? undefined : { lane: exit.idx, fromM, toM: joinM, untilM };
+}
+
 /** TASK-150: the lane station where a held car's front bumper joins: past the hold's nearest
  * lane station by its distance from the lane centre, so the merge turns into the lane instead
  * of hooking back to a station straight ahead. A drive-out path that runs along the lane (an

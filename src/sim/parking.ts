@@ -23,6 +23,7 @@ import { KEEP_CLEAR_STOP_M, keepClearStand } from './keep-clear';
 import {
   bodyClearLane,
   bodyClearOf,
+  exitSweep,
   holdProgress,
   joinStation,
   laneCrossings,
@@ -1066,6 +1067,9 @@ export function createParking(
       width(id),
       level,
     );
+    // TASK-447 (F): and the stretch of the exit lane behind its place that its body sweeps.
+    const sweep = exitSweep(merge, lane, joinM, length(id), width(id), level);
+    if (sweep) crossings.push(sweep);
     drives.set(key, (out = { path, holdM, joinM, crossings, level }));
     return out;
   }
@@ -1086,7 +1090,13 @@ export function createParking(
     const [stop, past] =
       into.lane === out.lane
         ? [
-            Math.min(out.positionM, way.joinM) - length(leaving) - gap - 0.1,
+            // TASK-447 (F): or short of the stretch behind it that its body sweeps.
+            Math.min(
+              Math.min(out.positionM, way.joinM) - length(leaving),
+              crossing?.fromM ?? Infinity,
+            ) -
+              gap -
+              0.1,
             Math.max(out.positionM, way.joinM),
           ]
         : crossing
@@ -1101,7 +1111,9 @@ export function createParking(
     exit: number,
     way: { joinM: number; crossings: LaneCrossing[] },
   ) {
-    const lanes = [compiled.connectors[exit]!.lane, ...way.crossings.map((c) => c.lane)];
+    const lanes = [
+      ...new Set([compiled.connectors[exit]!.lane, ...way.crossings.map((c) => c.lane)]),
+    ];
     const approaches = lanes.flatMap((idx) => {
       const lane = compiled.lanes[idx]!;
       return [
