@@ -52,34 +52,38 @@ import { limit } from '../timeouts';
 // TASK-449 rule 2 / TASK-439 (fork lines, slip-lane placement, fitted widths) re-pin Zurich's, Boston's and
 // Heathrow's graphs and bus routes on them; Zurich's and Heathrow's road traffic after ten minutes moves.
 // Loaded states and flight boards unchanged (airside days identical to the references).
+// TASK-437 phase 4 (no side-by-side block whose ease turns lanes past 30 degrees) re-pins the four graphs
+// (London City n:1185, Zurich n:1641, Boston n:3439, Heathrow n:2241, n:2731, n:4874, n:4924) and the bus
+// lines over London City's, Boston's and Heathrow's; London City's and Heathrow's road traffic after ten
+// minutes moves. Loaded states and flight boards unchanged (airside days identical to the references).
 const pins = [
   {
     id: 'london-city-airport',
-    compiled: '95ca8ca88c2854ed3e1de6866ad0ad025f267d033726f5a9c68f197c6d5ddb9b',
-    state: [246465147, 2052368716],
+    compiled: 'a7b172434f5bc8b2a88c08461ce76a083cd00ef4e994beecf2d64a841d953b19',
+    state: [246465147, 1965935075],
     board: 'b1c98cc15570f53d5c02f8cf2828b09879337d4d04325b68fcb4eebfe15f180c',
-    transit: 'f9769fb8fbc36f520a4ce93ec7477a5f7c3bad3a1a5dd920420b9a217a5d0517',
+    transit: '339bda47a0afa76468104c01ab43c03b81c110229ba0d0e100114e5f78079491',
   },
   {
     id: 'zurich-airport',
-    compiled: '6340ca0291f01954fc4fd981e6adcf9f3f7c5809516035a1b812468dd0969373',
+    compiled: 'd8faae7d4fa5b8b6a68bce3e980654ab61310f593501b4e52c1c0e6efffa8095',
     state: [3873271305, 941391468],
     board: 'f0b7bc5b71b5e04b1cad6b1849863054b40c4b809fc960a0d72f7b80f1204ffe',
     transit: '80eceffc2dfa85d30394c907292f0e9134fbaa3a084cc5b19b6dc5f1dfd24833',
   },
   {
     id: 'boston-logan',
-    compiled: 'ae45340b619e19c95ae3484c6b61f604b0bb20272401cc7497d52e26d4aaf2e4',
+    compiled: '1ccfcf137be08a3a02ad030c159e038e95da8db7b17374c847823efc4be5030c',
     state: [3995881477, 3026162859],
     board: 'fd7da6fa26993fa5da7501a6aab4159f8acf350f63799f2d24aeeb1644d461fb',
-    transit: 'fb6e9975edc67bd07149f8157dc30b6876fff84ec16b085766eb944e59cb1333',
+    transit: 'b1e772f8bd61a869080591bb5ac15b3b27c6d9bcc64802642604c7d777a4bf1d',
   },
   {
     id: 'heathrow',
-    compiled: 'e171b429ca45341870e1f424deafce754edc6969623cfdde9371abc941c6c8c5',
-    state: [1974303804, 2679541664],
+    compiled: '6e385862e3e143be868674b9b7a5720af30d013138e47f67cee1d0fe9182da98',
+    state: [1974303804, 369075552],
     board: '435dc959537475c17c6bf90a6934b8882ab64c0773940341c03a49d4c60e3e98',
-    transit: '4b66c842dd097781c87e880f0a785f6e0083e4f0921c9a1fae527de53a8cbc6f',
+    transit: 'dd396ff1f3f3f93cdd2a3323a14ceb4332f53122d256c99e4bdf197fe93a4d4e',
   },
 ];
 
