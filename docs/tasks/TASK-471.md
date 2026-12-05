@@ -4,7 +4,8 @@ Status: approved by the owner 2026-12-01 (second version, after an independent r
 own contract, and asked for a recount on today's code before anything is built. Phase 1 is in
 `docs/findings/2026-12-02-stop-lines/`. 2026-12-02 the owner chose phase 2 as the narrower rule
 (the line moved and point 5's gap, no recheck at the line, signal lanes left out); built on branch
-`task/471-stop-lines`, result below, not merged.
+`task/471-stop-lines`, result below, merged 2026-12-02 (PR 85, pins PR 87). Leftovers built 2026-12-05 (geometry
+sprint, batch 3b) on `task/471-447a`, commit `4967aa74`, not merged: see "Leftovers".
 
 ## Result (phase 2, the narrower rule)
 
@@ -127,6 +128,33 @@ Phase 4 readings (main `c0d13be6` against the branch):
 
 Pictures (before | after): `docs/findings/2026-12-02-stop-lines/phase2-boston-logan-n541.png`,
 `phase2-london-city-airport-n94.png`, `phase2-heathrow-n3947.png`.
+
+## Leftovers (geometry sprint 2026-12-05, batch 3b, branch `task/471-447a`)
+
+Built in `populateStops` (`network/stops.ts`), a second pass over every road outside a junction group:
+- **Crossings** (PLAUSIBLE): a moved line keeps the waiting car off every crossing on its road, at both ends, not only the
+  ones it was clear of at the end; strict first (body and gap), then the body alone.
+- **The node behind**: the moved car also stands clear of other roads' lanes and movements at the road's start node
+  and its group (`startFields`), as it is at the end.
+- **One line per approach** (Group I, London City w02's split give-way line): the lanes of a road move back by one
+  shared distance, the largest of their moves, so their marks stay one line parallel to the junction.
+- **Plan stops and depots** (PLAUSIBLE): a plan stop or depot point past a moved line is set at the line
+  (`network/transit.ts`); Heathrow sp:34897 stands at r:9605#0's line (19.32 m, not 22.82 m).
+- **Sindelfingen r:1578#0** (PLAUSIBLE): with crossings at both ends counted it has no clear place and keeps its end. It
+  draws no line, so the picture does not change.
+
+Parked, with a finding:
+- **Class 6** (marks on short inner links: Freiburg n:1787, n:14, n:1132, n:303; Sindelfingen n:910): unchanged. The
+  marks are on the importer's 5 m median-crossing links (r:2252/2253, r:2200/2201, r:2230/2231) and the 5 m service
+  link r:1135, which have no room for a line; Sindelfingen n:910 is r:137's lane-drop marks (TASK-440). The fix is
+  the importer's grouping or the renderer, not the stop line.
+- **York 45**: the fix (a crossing band on the road's local axis, `network/crossings.ts`) moves `crossingSpan`, which
+  the strips importer reads, so it needs an archive rebuild; kept on `task/471-447a-york45` (commit `ae7df6ca`, pushed, not for merge).
+
+Heathrow's archive is no longer a fresh build: `bus-stops.ts` reads the moved line, and sp:34897 moves 22.82 to 19.32 m
+in a fresh build (the city tier's one failure). The archive needs a rebuild; the branch does not rebuild archives.
+
+Results, shots, overlaps and traffic: with TASK-447 in `docs/tasks/TASK-447.md`.
 
 ## Recount (main `6bc7c51e`, `docs/findings/2026-12-01-car-overlaps/recount.md`)
 
