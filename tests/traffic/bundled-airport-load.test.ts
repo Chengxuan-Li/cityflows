@@ -49,6 +49,9 @@ import { limit } from '../timeouts';
 // 5.6 cm longer (2,490.14 to 2,490.20 m) over the fork it bends.
 // TASK-471 phase 2 (narrower stop lines) re-pins the four graphs; London City's first ten minutes move (r:93#0's
 // line, 6.9 m); loaded states, boards and transit unchanged.
+// TASK-449 rule 2 / TASK-439 (fork lines, slip-lane placement, fitted widths) re-pin Zurich's, Boston's and
+// Heathrow's graphs and bus routes on them; Zurich's and Heathrow's road traffic after ten minutes moves.
+// Loaded states and flight boards unchanged (airside days identical to the references).
 const pins = [
   {
     id: 'london-city-airport',
@@ -59,24 +62,24 @@ const pins = [
   },
   {
     id: 'zurich-airport',
-    compiled: '5771b7b94903cbc4646675db663dab2d2242b9626dd4505423cfcbd671728e57',
-    state: [3873271305, 2666094214],
+    compiled: '6340ca0291f01954fc4fd981e6adcf9f3f7c5809516035a1b812468dd0969373',
+    state: [3873271305, 941391468],
     board: 'f0b7bc5b71b5e04b1cad6b1849863054b40c4b809fc960a0d72f7b80f1204ffe',
-    transit: 'f9ff35238ff621314d2de1b428f73b53fa657ce185a6a643ec99a93d3194d37c',
+    transit: '80eceffc2dfa85d30394c907292f0e9134fbaa3a084cc5b19b6dc5f1dfd24833',
   },
   {
     id: 'boston-logan',
-    compiled: 'b84ba01f6482a28783bbc49c00c0ae9af05129979b0c15b906f2ecdacfd7df3c',
+    compiled: 'ae45340b619e19c95ae3484c6b61f604b0bb20272401cc7497d52e26d4aaf2e4',
     state: [3995881477, 3026162859],
     board: 'fd7da6fa26993fa5da7501a6aab4159f8acf350f63799f2d24aeeb1644d461fb',
-    transit: '93714f50b335c2a4510519f3a5ec386581d65901ea2eb1f4e35c7595b5c36abc',
+    transit: 'fb6e9975edc67bd07149f8157dc30b6876fff84ec16b085766eb944e59cb1333',
   },
   {
     id: 'heathrow',
-    compiled: 'd033ffbc1c72f98ef02eb0b1553086cff046566aa52bce166cc7e9a723e02d6f',
-    state: [1974303804, 32443206],
+    compiled: 'e171b429ca45341870e1f424deafce754edc6969623cfdde9371abc941c6c8c5',
+    state: [1974303804, 2679541664],
     board: '435dc959537475c17c6bf90a6934b8882ab64c0773940341c03a49d4c60e3e98',
-    transit: '37d7640f421b9c601b1713fb656bc997cdba0814cd28c3c69e0c1d2f747bc2b3',
+    transit: '4b66c842dd097781c87e880f0a785f6e0083e4f0921c9a1fae527de53a8cbc6f',
   },
 ];
 

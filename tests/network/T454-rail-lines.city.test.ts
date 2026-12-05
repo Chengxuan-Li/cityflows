@@ -19,7 +19,7 @@ const cities: Record<string, [derived: string, lines?: string]> = {
   freiburg: ['bf158e53/427b4cee', '7c8aa200/427b4cee'],
   heathrow: ['f4ec4b66/786bcc6d'],
   'london-city-airport': ['70839f0a/f142339d'],
-  luebeck: ['88207a81/f37b9e42'],
+  luebeck: ['f45221d6/6e6d25f8'],
   munich: ['0d505d0f/6f7324ad'],
   philadelphia: ['f49a8097/390ffd98'],
   sindelfingen: ['b28ccd7f/7c92a9e3'],

@@ -86,7 +86,8 @@ test.each(tierCities(['munich', 'sindelfingen'] as const))(
           // TASK-432: lot aisles are drawn up to the kerb of a street they are not joined to.
           // TASK-471: six stop lines move back where a waiting car stood in another road's lane.
           // TASK-494: no merge arrow on r:137's taper (7.8 m lane, 5.5 m taper).
-          '2344b02fc511718e71e6ac61e45e27735b0b6844a03b922ef095089e668ac5da',
+          // TASK-449: Sindelfingen's fork n:673 keeps Benzstraße's line (its branch follows that direction).
+          '9a9d9d0e131832be0b377f0a918b7e5cda94ddcbd44697da2722f226b90c13a5',
     );
     expect(loadAuditCity(name).markingTheme).toBe('de');
   },

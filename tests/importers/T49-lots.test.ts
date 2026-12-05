@@ -73,7 +73,8 @@ const baseline = {
     // TASK-348 + TASK-351: both on main (crossings laid out as plain nodes; the new circulation core).
     // TASK-254: the A 81's `placement=right_of:1` (r:464, r:1252, r:1254 set 1.75 m right).
     // TASK-471: six stop lines move back where a waiting car stood in another road's lane.
-    '7d584794732bc54b14628f72fc101e507587f656e8511d4f21c602166fc0ef36',
+    // TASK-449: Sindelfingen's fork n:673 keeps Benzstraße's line (its branch follows that direction).
+    '689e86b46f4f034ce0b97d0897cd34f795d02dea0dfbe7b98c873ef8ef0e7169',
   ],
 };
 

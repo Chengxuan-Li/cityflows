@@ -50,6 +50,7 @@ import {
 import { smoothRoads } from './smooth';
 import {
   assignCorridors,
+  fitGuessedWidths,
   mappedMedians,
   pairSameDirection,
   placeRoads,
@@ -364,6 +365,10 @@ export function importOsm(xml: string, options: ImportOptions): ImportResult {
     if (city.nodes[id]?.provenance.inferred!.includes(STOP_POSITION))
       city.nodes[id].provenance.inferred!.push(STOP_POSITION_CROSSING);
   const crossovers = medianCrossovers(roads, groupMaxM);
+  fitGuessedWidths(
+    roads,
+    data.way.some((way) => way.tag.aeroway !== undefined),
+  );
   // Provisional group ids: the final ones are allocated last, so that no other id moves.
   if (groups.length)
     city.junctionGroups = Object.fromEntries(
