@@ -227,7 +227,8 @@ const pins = {
     // TASK-436: keep-clear boxes follow their lane's bends.
     // TASK-432: lot aisles are drawn up to the kerb of a street they are not joined to.
     // TASK-437: r:636 and r:933 share one crossing band and stop line at n:635.
-    de: '76633ea81e54db492e2dd2028d5527ba925acacb2a236c2bb5d2476d4c52a690',
+    // TASK-494: n:27's gore ends at r:958's stop lines at n:647.
+    de: '44955352d7aac78f1482c9129e1e5885fe98b7a35055451a1ce680911732e0f0',
     // TASK-214: lanes through splits and merges (Munich: r:589, r:728, the n:27 and n:194 ramps).
     // TASK-233: Munich's 10 Trappentreustraße roads are shared lanes (sharedLane inferred, no centre line).
     // TASK-235 (TASK-221): lane transitions carried through plain nodes (Munich: the n:194 ramp, r:259).
@@ -238,7 +239,9 @@ const pins = {
     // TASK-436: fork arms' edge lines not in each other's lanes; keep-clear text follows bends.
     // TASK-432: lot aisles are drawn up to the kerb of a street they are not joined to.
     // TASK-437: r:636 and r:933 share one crossing band and stop line at n:635.
-    us: 'f32c3e3faf9f9f0524aab4b0f80664a0e76d9db02bb092304f41dff1653c5ccf',
+    // TASK-494: edge lines stop at other carriageways' lanes (12 roads); keep-clear legends of
+    // lanes abreast stand side by side (17 roads); n:27's gore ends at r:958's stop lines.
+    us: 'a8e93ed8b15fd43abe3919531f138abd48fa916aa3f8e1dfe7c9926a08a1972b',
   },
   sindelfingen: {
     // TASK-136/151: Sindelfingen's 18 crossing facilities gain `spans`, `stops` and `railSpans`; without them it equals main's pin.
@@ -289,8 +292,9 @@ const pins = {
     // TASK-436: keep-clear boxes follow their lane's bends.
     // TASK-432: lot aisles are drawn up to the kerb of a street they are not joined to.
     // TASK-471: six stop lines move back where a waiting car stood in another road's lane.
+    // TASK-494: no merge arrow on r:137's taper (7.8 m lane, 5.5 m taper).
     // TASK-449: Sindelfingen's fork n:673 keeps Benzstraße's line (its branch follows that direction).
-    de: 'fa68a4b065372dcffd62dfafddbf1a9efd9486c8688356f51d77671972fbea44',
+    de: 'c370dfaedc2fc9051cc7d8de3a333e0829e2c0e543233c09d4106c4ba0ffa95d',
     // TASK-235 (TASK-221): lane transitions carried through plain nodes (Sindelfingen geometry moves by millimetres).
     // TASK-240: arrows of the junction ahead on r:1057 and r:821.
     // TASK-241: no hatch at lane gains (5 roads).
@@ -304,8 +308,10 @@ const pins = {
     // TASK-436: fork arms' edge lines not in each other's lanes; keep-clear text follows bends.
     // TASK-432: lot aisles are drawn up to the kerb of a street they are not joined to.
     // TASK-471: six stop lines move back where a waiting car stood in another road's lane.
+    // TASK-494: edge lines stop at other carriageways' lanes (22 roads); keep-clear legends of
+    // lanes abreast stand side by side (8 roads); no merge arrow on r:137's taper.
     // TASK-449: Sindelfingen's fork n:673 keeps Benzstraße's line (its branch follows that direction).
-    us: 'c186c7c5c722d8f0743015672a1bad1de4c1a29397134755db61b93ce944c4e6',
+    us: '1673780db58f6d00a401390ef81737a9c52e69d97313af98bebe0c602bc20667',
   },
 } as const;
 const hash = (value: unknown) =>
