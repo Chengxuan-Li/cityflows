@@ -52,6 +52,8 @@ import { limit } from '../timeouts';
 // TASK-471's leftovers (moved lines keep off every crossing, clear of the node behind, at one line across the
 // approach) re-pin the four graphs; London City's first ten minutes move; Heathrow's transit moves (sp:34897
 // stands at r:9605#0's moved line, 19.32 m, not past it at 22.82 m); loaded states and boards unchanged.
+// TASK-447 A (a signal's line moves back until its waiting car is clear) re-pins Zurich's and Heathrow's graphs;
+// Heathrow's first ten minutes move (r:4326 and r:10053 at n:4327, 2.4 and 3 m); loaded states, boards and transit unchanged.
 const pins = [
   {
     id: 'london-city-airport',
@@ -62,7 +64,7 @@ const pins = [
   },
   {
     id: 'zurich-airport',
-    compiled: 'ae251a7fd91906bf502f50c860465756ace409717ee5523022deb4d834d669b7',
+    compiled: 'ec41f910691bafe75c4caea3b482c40edba58524c73722b13ef33d58b7b30f6e',
     state: [3873271305, 2666094214],
     board: 'f0b7bc5b71b5e04b1cad6b1849863054b40c4b809fc960a0d72f7b80f1204ffe',
     transit: 'f9ff35238ff621314d2de1b428f73b53fa657ce185a6a643ec99a93d3194d37c',
@@ -76,8 +78,8 @@ const pins = [
   },
   {
     id: 'heathrow',
-    compiled: '69d0ca70ac3c19c894275e77198ae5b728dca5763e235e07c4a8a540e739e238',
-    state: [1974303804, 32443206],
+    compiled: 'c9b2c07ce99caa7161aa9416d5d75f2f38639fd705645fa7f719b9d93b508dfb',
+    state: [1974303804, 610239377],
     board: '435dc959537475c17c6bf90a6934b8882ab64c0773940341c03a49d4c60e3e98',
     transit: '570c66ddedb82d46b5f657f487c34772846c9a1751ccf9c88c50177366e833ae',
   },

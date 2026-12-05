@@ -70,7 +70,7 @@ test.each(tierCities(['munich', 'sindelfingen'] as const))(
           // TASK-432: lot aisles are drawn up to the kerb of a street they are not joined to.
           // TASK-437: r:636 and r:933 share one crossing band and stop line at n:635.
           // TASK-494: n:27's gore ends at r:958's stop lines at n:647.
-          'cdb20db3aa0d523034a26243b5524cc42582a1ff8898032f9e87da04551ac74b'
+          'b297297c20d531114a69c1b5ed6d71e7533db13b084fc15dc704e6e5518e50b0'
         : // TASK-175: compiled nodes, roads and lanes gain `grade`; with it stripped every pin equals 6ea2994's.
           // TASK-214: lanes through splits and merges (Sindelfingen geometry moves by millimetres).
           // TASK-240: arrows of the junction ahead on r:1057 and r:821.

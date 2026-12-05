@@ -1,6 +1,7 @@
 import { expect, test } from 'vitest';
 import { openBundled } from '../../bench/bundled-cities';
 import { compile, type CompiledCity } from '../../src/network';
+import { crossingSpan } from '../../src/network/crossings';
 import { bandTouches, startFields, waitingBody } from '../../src/network/stops';
 import { limit } from '../timeouts';
 
@@ -40,6 +41,26 @@ test(
     const back = lanes.map((lane) => lane.lengthM - lane.stopM);
     expect(back[0]).toBeGreaterThan(1);
     for (const b of back) expect(b).toBeCloseTo(back[0]!, 9);
+  },
+  limit(120_000),
+);
+
+test(
+  'TASK-447 A, Philadelphia: a signal line moves back as one line or not at all',
+  async () => {
+    const { city, net } = await open('philadelphia');
+    const signalLine = (id: string) => {
+      const lane = laneOf(net, id);
+      const span = crossingSpan(net, lane, true, city);
+      return (span ? span.farM - 0.5 : lane.lengthM - 3) - lane.stopM;
+    };
+    // r:624 at n:625: both lanes 3.3 m behind their signal's line, which the crossing skews.
+    const shifts = ['r:624#0', 'r:624#1'].map(signalLine);
+    expect(shifts[0]).toBeGreaterThan(3);
+    expect(shifts[1]).toBeCloseTo(shifts[0]!, 9);
+    // r:1226 at n:642: only its fifth lane had a clear place; its line would have drawn a dog-leg.
+    const road = net.roads[net.index.road.get('r:1226')!]!;
+    for (const i of road.lanes) expect(net.lanes[i]!.stopMoved, net.lanes[i]!.id).toBeUndefined();
   },
   limit(120_000),
 );

@@ -207,7 +207,7 @@ const pins = {
     // TASK-294: four public roads only Munich's private r:1109 reaches are a pocket (zone ids).
     // TASK-279: crossing walk links that draw no paint are `unmarked` (Munich).
     // TASK-437: Munich's four lanes into n:635 stop 0.06 to 0.93 m farther back.
-    compile: '8875c61f5400b31be197df288baa2fa289206b00bb6ec0839ec130d3d5229e4d',
+    compile: '4c2f4f1d0f589f1a37551db0fa7bda572d51e241df3e852b3c707b751c21bf6f',
     lamps: '590e24d9f809e6783205ddc6810063cf7d7d287f940df54581f88120c400dd82',
     // TASK-190: the curbs open at each bay, and six bays are gone.
     // TASK-214: lanes through splits and merges (Munich: r:589, r:728, the n:27 and n:194 ramps).
@@ -228,7 +228,7 @@ const pins = {
     // TASK-432: lot aisles are drawn up to the kerb of a street they are not joined to.
     // TASK-437: r:636 and r:933 share one crossing band and stop line at n:635.
     // TASK-494: n:27's gore ends at r:958's stop lines at n:647.
-    de: '44955352d7aac78f1482c9129e1e5885fe98b7a35055451a1ce680911732e0f0',
+    de: 'f08e0b6d0ae1f9c9383f42a1c9296b49de69545866e957254d5ceb41e9f36b75',
     // TASK-214: lanes through splits and merges (Munich: r:589, r:728, the n:27 and n:194 ramps).
     // TASK-233: Munich's 10 Trappentreustraße roads are shared lanes (sharedLane inferred, no centre line).
     // TASK-235 (TASK-221): lane transitions carried through plain nodes (Munich: the n:194 ramp, r:259).
@@ -241,7 +241,7 @@ const pins = {
     // TASK-437: r:636 and r:933 share one crossing band and stop line at n:635.
     // TASK-494: edge lines stop at other carriageways' lanes (12 roads); keep-clear legends of
     // lanes abreast stand side by side (17 roads); n:27's gore ends at r:958's stop lines.
-    us: 'a8e93ed8b15fd43abe3919531f138abd48fa916aa3f8e1dfe7c9926a08a1972b',
+    us: '6ef38a9d0d9903728c484b01aeb74ea3fbd5910e6a5cfbd6a0e3bc5037480f4c',
   },
   sindelfingen: {
     // TASK-136/151: Sindelfingen's 18 crossing facilities gain `spans`, `stops` and `railSpans`; without them it equals main's pin.

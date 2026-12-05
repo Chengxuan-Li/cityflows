@@ -75,7 +75,7 @@ test.each(tierCities(['munich-donnersberger', 'sindelfingen-a81']))(
             // TASK-290: Munich's compiled garage connector c:1911 moves from r:1071 to r:1070.
             // TASK-294: four public roads only Munich's private r:1109 reaches are a pocket (zone ids).
             // TASK-437: Munich's four lanes into n:635 stop 0.06 to 0.93 m farther back.
-            'ba75ff0e2dd99bfb70adc700d53af7b36c44af7081d37d205df85a231eef686b',
+            '51cdbae0f36acc73081b18e84161523b2dc2dba10c4f7a5efa73bb2982c2a942',
           ]
         : [
             // TASK-180: generated signal programs are fixed-time again (no `actuated`, as before TASK-170).

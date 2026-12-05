@@ -136,17 +136,27 @@ describe('TASK-471 stop lines where a waiting car is clear', () => {
   });
 
   // Review 2026-12-02: the rule's three limits, each pinned by a fixture its mutant fails.
-  it('a signalised arm keeps its signal stop', () => {
+  it('TASK-447 A: a signalised arm moves back from its signal stop until its waiting car is clear', () => {
     const city = sixArms({ signal: true });
     const net = compiled(city);
     const center = net.nodes[0]!;
     expect(center.signal).not.toBeNull();
-    expect(net.lanes.filter((lane) => lane.stopMoved)).toEqual([]);
-    // The lanes that move at the same node without a signal stop where the signal puts them.
-    for (const id of ['r:7#0', 'r:16#0']) {
-      const lane = net.lanes[net.index.lane.get(id)!]!;
+    // The lanes that move at the same node without a signal move back from where the signal puts
+    // them (it left the waiting car in another road's movement); the other lanes keep it.
+    const signalStop = (lane: CompiledCity['lanes'][number]) => {
       const span = crossingSpan(net, lane, true, city);
-      expect(lane.stopM, id).toBe(span ? span.farM - 0.5 : lane.lengthM - 3);
+      return span ? span.farM - 0.5 : lane.lengthM - 3;
+    };
+    const moved = net.lanes.filter((lane) => lane.stopMoved);
+    expect(moved.map((l) => l.id).sort()).toEqual(['r:16#0', 'r:7#0']);
+    for (const lane of moved) {
+      expect(lane.stopM, lane.id).toBeLessThan(signalStop(lane));
+      expect(signalStop(lane) - lane.stopM, lane.id).toBeLessThanOrEqual(STOP_BACK_M + 1e-9);
+    }
+    for (const lane of net.lanes) {
+      if (!lane.out.length || net.roads[lane.road]!.to !== center.idx) continue;
+      if (!lane.stopMoved) expect(lane.stopM, lane.id).toBe(signalStop(lane));
+      expect(waitsClear(net, lane), lane.id).toBe(true);
     }
   });
 

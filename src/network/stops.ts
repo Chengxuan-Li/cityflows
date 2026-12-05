@@ -23,8 +23,8 @@ import type { CLane, CompiledCity } from './types';
  * served signal (TASK-094, B53) the stop line lies 0.5 m short of the far edge of the crossing,
  * which `crossingPlacement` keeps out of the lane's first half; without a crossing (turned off,
  * or none fits) TASK-072's 3 m before the lane end on lanes of 10 m or more. Elsewhere the lane
- * end, moved back where a car waiting there would stand in another road's lane or movement
- * (`clearStop`, TASK-471), at one line across the approach (`oneLine`). TASK-255: at a signal's stop position
+ * end. Either moves back where a car waiting there would stand in another road's lane or movement
+ * (`clearStop`, TASK-471; at signals TASK-447 A), at one line across the approach (`oneLine`). TASK-255: at a signal's stop position
  * (`STOP_POSITION`) whatever the lane's length, at the node where the signal is mapped at its
  * stop line, and 3 m before it where it is mapped on its crossing (`STOP_POSITION_CROSSING`:
  * Freiburg's r:1078, 5 m, stopped on the cycle crossing, 4.3 m past the painted line; r:838's
@@ -38,6 +38,8 @@ export function populateStops(
     .map((t) => t.line);
   for (const lane of city.lanes) {
     const road = city.roads[lane.road]!;
+    // A second pass (a recompile of the same graph) starts from the unmoved lines.
+    delete lane.stopMoved;
     // TASK-131: an inner road of a junction group carries no control and no stop line.
     if (road.group !== undefined || !servedSignal(city, road)) {
       lane.stopM = lane.lengthM;
@@ -51,16 +53,20 @@ export function populateStops(
         ? Math.max(0, lane.lengthM - (inferred.includes(STOP_POSITION_CROSSING) ? 3 : 0))
         : lane.lengthM - (lane.lengthM >= 10 ? 3 : 0);
   }
+  // TASK-447 A: a signal's lanes too; a car waiting at a red stands clear of the movements that
+  // have the green (RiLSA and RASt 06 place the stop line so; MUTCD 3B.16 behind the crossing
+  // path, TSRGD 1001 where a waiting vehicle leaves the junction clear).
   for (const road of city.roads) {
-    if (road.group !== undefined || servedSignal(city, road)) continue;
+    if (road.group !== undefined) continue;
     const lanes = road.lanes.map((i) => city.lanes[i]!);
     const checks = new Map(
       lanes
         .filter((lane) => lane.out.length)
         .map((lane) => [lane, placeCheck(city, lane, tracks, source)] as const),
     );
+    const before = new Map(lanes.map((lane) => [lane, lane.stopM]));
     for (const [lane, check] of checks) clearStop(lane, check);
-    oneLine(lanes, checks);
+    oneLine(lanes, checks, before, servedSignal(city, road));
   }
 }
 
@@ -295,14 +301,16 @@ function placeCheck(
   };
 }
 
-/** TASK-471: the line of a blocked lane (`placeCheck`) moves back in 0.1 m steps to the first
- * place that fits, at most `STOP_BACK_M`; clear of every crossing first, else of those it was not
- * on. A lane without such a place keeps the end (`waitsClear` lists it). */
+/** TASK-471: the line of a blocked lane (`placeCheck`) moves back in 0.1 m steps from where it
+ * stands (the end, or TASK-447 A a signal's line) to the first place that fits, at most
+ * `STOP_BACK_M`; clear of every crossing first, else of those it was not on. A lane without such a
+ * place keeps its line (`waitsClear` lists it). */
 function clearStop(lane: CLane, check: ReturnType<typeof placeCheck>) {
   if (!check.blocked) return;
+  const from = lane.stopM;
   for (const strict of [true, false])
     for (let k = 1; k * STEP_M <= STOP_BACK_M + 1e-9; k++) {
-      const stopM = lane.lengthM - k * STEP_M;
+      const stopM = from - k * STEP_M;
       if (stopM < DESIGN_CAR.lengthM + DESIGN_CAR.gapM) break;
       if (!check.fits(stopM, strict)) continue;
       lane.stopM = stopM;
@@ -314,23 +322,39 @@ function clearStop(lane: CLane, check: ReturnType<typeof placeCheck>) {
 /**
  * TASK-471 leftover (London City n:507, the give-way line of r:509 in two offset pieces): an
  * approach's lanes stop at one line. Where the rule moved a lane's line, every lane of the road
- * stops as far back from its end as the farthest (a line parallel to the cut), if each lane with
- * movements has a place there (`placeCheck`, as its own move allows); else each keeps its own.
+ * stops as far back from its own line (the end, or a signal's) as the farthest (a line parallel
+ * to the cut), if each lane with movements has a place there (`placeCheck`, as its own move
+ * allows); else each keeps its own, and at a signal every lane its signal's line.
  * A stop or give-way line runs across the whole approach (TSRGD diagrams 1002.1 and 1003, StVO
  * sign 294), and a car past its neighbour's line could not change into that lane.
  */
-function oneLine(lanes: CLane[], checks: Map<CLane, ReturnType<typeof placeCheck>>) {
+function oneLine(
+  lanes: CLane[],
+  checks: Map<CLane, ReturnType<typeof placeCheck>>,
+  before: Map<CLane, number>,
+  signal: boolean,
+) {
   if (!lanes.some((lane) => lane.stopMoved)) return;
-  const back = Math.max(...lanes.map((lane) => lane.lengthM - lane.stopM));
+  const back = Math.max(...lanes.map((lane) => before.get(lane)! - lane.stopM));
   const fits = lanes.every((lane) => {
     const check = checks.get(lane);
-    const stopM = lane.lengthM - back;
+    const stopM = before.get(lane)! - back;
     return check ? check.fits(stopM, false) : stopM >= 0;
   });
-  if (!fits) return;
+  if (!fits) {
+    // TASK-447 A: a signal's line is drawn as one line through its lanes' stops (Philadelphia
+    // r:1226 at n:642, one lane of five 1.9 m back, drew a dog-leg): it moves for all or none.
+    if (signal)
+      for (const lane of lanes) {
+        lane.stopM = before.get(lane)!;
+        delete lane.stopMoved;
+      }
+    return;
+  }
   for (const lane of lanes) {
-    if (Math.abs(lane.lengthM - lane.stopM - back) < 1e-9) continue;
-    lane.stopM = lane.lengthM - back;
+    const stopM = before.get(lane)! - back;
+    if (Math.abs(lane.stopM - stopM) < 1e-9) continue;
+    lane.stopM = stopM;
     lane.stopMoved = true;
   }
 }
