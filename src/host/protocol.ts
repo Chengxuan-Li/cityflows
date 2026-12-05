@@ -1,5 +1,5 @@
 import type { CompiledCity } from '../network';
-import type { Person, Scenario, TripRequest } from '../schema';
+import type { City, Disruption, Person, Scenario, TripRequest } from '../schema';
 import type { Metrics, PatchResult, VehicleSnapshot } from '../sim/types';
 import type { AirportWind } from '../sim/runway-configuration';
 import type { DebugRequest } from '../sim/debug-snapshot';
@@ -51,8 +51,21 @@ export type HostRequest =
       trips: TripRequest[];
       scenario: Scenario;
       population?: Person[];
+      busService?: boolean;
     }
   | { id: number; type: 'patch'; compiled: CompiledCity }
+  /** TASK-489: a patch of the plan's disruptions alone, on the city of version `from`, the last
+   * loaded or patched. */
+  | { id: number; type: 'disrupt'; from: number; version: number; disruptions: Disruption[] }
+  /** TASK-453: bus lines for the city; no run is needed and none is touched. */
+  | {
+      id: number;
+      type: 'generateLines';
+      city: City;
+      compiled: CompiledCity;
+      seed: number;
+      demand: Scenario['demand'];
+    }
   | { id: number; type: 'play' }
   | { id: number; type: 'pause' }
   | { id: number; type: 'setSpeed'; multiplier: number }
@@ -84,7 +97,7 @@ export type HostEvent =
   | { type: 'error'; message: string };
 
 // Flatbush instances contain constructors that structured clone cannot copy.
-type LoadRequest = Extract<HostRequest, { type: 'load' | 'patch' }>;
+type LoadRequest = Extract<HostRequest, { type: 'load' | 'patch' | 'generateLines' }>;
 type WireCity<Request> = Request extends LoadRequest
   ? Omit<Request, 'compiled'> & {
       compiled: Omit<CompiledCity, 'laneSpatial'> & {

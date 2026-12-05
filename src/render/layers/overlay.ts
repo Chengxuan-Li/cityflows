@@ -3,6 +3,7 @@ import type { CompiledCity } from '../../network';
 import type { Place } from '../../schema';
 import { connectorPosition } from '../picking';
 import { style } from '../style';
+import type { Vec2 } from '../../geo/vec2';
 import type { Pick, RouteOverlay } from '../types';
 import { placePath } from './places';
 import { parkingRadiusM } from '../parking';
@@ -29,6 +30,8 @@ export function drawSelection(
   shapes: readonly Place['shape'][],
   selection: Pick | null,
   zoom = 1,
+  /** A selected bus stop's point. */
+  stop: Vec2 | null = null,
 ): void {
   graphics.clear();
   if (!selection) return;
@@ -52,6 +55,13 @@ export function drawSelection(
             p.shape.kind === 'polygon',
           )
           .stroke(stroke);
+      break;
+    }
+    case 'busStop': {
+      if (stop)
+        graphics
+          .circle(stop.x, stop.y, Math.max(1.6, 13 / zoom))
+          .stroke({ ...stroke, width: 2.5 / zoom });
       break;
     }
     case 'parked': {

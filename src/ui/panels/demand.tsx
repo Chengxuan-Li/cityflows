@@ -1,3 +1,4 @@
+import { trainHeldText, trainName } from '../inspector/train-words';
 import { Fragment, useEffect, useState } from 'react';
 import type { Place } from '../../schema';
 import { vehicleClasses } from '../../schema/city';
@@ -140,6 +141,7 @@ export function DemandPanel() {
     respawns: number;
     persons: Metrics['persons'];
     walkers: Metrics['walkers'];
+    trainsStanding: Metrics['trainsStanding'];
   } | null>(null);
   const pausedTime = run.status === 'playing' ? null : run.timeS;
   // Trip counts arrive with every tick; the failure breakdown is read on open, after each
@@ -149,7 +151,8 @@ export function DemandPanel() {
     const read = () =>
       void engine
         .metrics()
-        .then(({ timeS, failedByReason, completedByClass, respawns, persons, walkers }) => {
+        .then((metrics) => {
+          const { timeS, failedByReason, completedByClass, respawns, persons, walkers } = metrics;
           if (active)
             setFailed({
               engine,
@@ -159,6 +162,7 @@ export function DemandPanel() {
               respawns,
               persons,
               walkers,
+              trainsStanding: metrics.trainsStanding,
             });
         })
         .catch((error: unknown) => {
@@ -264,6 +268,19 @@ export function DemandPanel() {
               <>
                 <dt>Restarted after standing in a gridlock</dt>
                 <dd>{failed.respawns.toLocaleString()}</dd>
+                {failed.trainsStanding?.map((train) => (
+                  <Fragment key={train.id}>
+                    <dt>
+                      {trainName(session.loadedCompiled, train)} standing since{' '}
+                      {clock(train.stoodS!)}
+                    </dt>
+                    <dd>
+                      {train.held
+                        ? trainHeldText(session.loadedCompiled, train.held)
+                        : 'At its stop'}
+                    </dd>
+                  </Fragment>
+                ))}
               </>
             )}
           </dl>

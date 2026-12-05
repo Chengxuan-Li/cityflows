@@ -94,6 +94,17 @@ describe('a plan survives JSON and ZIP', () => {
     expect(migrateCity(structuredClone(city)).transit).toEqual(city.transit);
   });
 
+  // TASK-480: a window of one run a microsecond made 10^8 departures a hour and ran out of memory.
+  test('a headway under a minute does not', () => {
+    const { city } = transitTown();
+    const [line] = Object.values(city.transit.lines);
+    const window = { fromS: 6 * 3600, toS: 7 * 3600, headwayS: 60 };
+    line!.patterns[0]!.service = { kind: 'headway', windows: [window] };
+    expect(citySchema.safeParse(city).success).toBe(true);
+    window.headwayS = 1e-6;
+    expect(citySchema.safeParse(city).error?.issues[0]!.path.slice(-2)).toEqual([0, 'headwayS']);
+  });
+
   test('ids that disagree or exist twice do not', () => {
     const { city } = transitTown();
     const [a, b] = Object.values(city.transit.lines);

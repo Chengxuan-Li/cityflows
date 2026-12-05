@@ -94,7 +94,7 @@ unitTest(
         .filter((r) => (atEnd ? r.centerline.at(-1)! : r.centerline[0]!).y === y)
         .filter((r) => (atEnd ? r.centerline[0]! : r.centerline.at(-1)!).y !== y)
         .sort((a, b) => a.centerline[atEnd ? 0 : 1]!.y - b.centerline[atEnd ? 0 : 1]!.y);
-      return separation({ source: left!, atEnd }, { source: right!, atEnd });
+      return separation({ source: left!, atEnd }, { source: right!, atEnd }, 20);
     };
     for (const road of net.roads.filter((r) => r.startOffsetM || r.endOffsetM)) {
       const canonical = source.roads[road.id]!;

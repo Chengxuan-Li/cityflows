@@ -68,7 +68,9 @@ test.each(tierCities(['munich', 'sindelfingen'] as const))(
           // TASK-347: lines run on across nodes drawn as road (`roadStrip`).
           // TASK-436: keep-clear boxes follow their lane's bends.
           // TASK-432: lot aisles are drawn up to the kerb of a street they are not joined to.
-          '6a88f5f201c93659b5e8ef1e385b23b341e7aa1ff2a48c4e73bad53493977ed5'
+          // TASK-437: r:636 and r:933 share one crossing band and stop line at n:635.
+          // TASK-494: n:27's gore ends at r:958's stop lines at n:647.
+          'cdb20db3aa0d523034a26243b5524cc42582a1ff8898032f9e87da04551ac74b'
         : // TASK-175: compiled nodes, roads and lanes gain `grade`; with it stripped every pin equals 6ea2994's.
           // TASK-214: lanes through splits and merges (Sindelfingen geometry moves by millimetres).
           // TASK-240: arrows of the junction ahead on r:1057 and r:821.
@@ -82,7 +84,10 @@ test.each(tierCities(['munich', 'sindelfingen'] as const))(
           // TASK-254: the A 81's `placement=right_of:1` (r:464, r:1252, r:1254 set 1.75 m right).
           // TASK-436: keep-clear boxes follow their lane's bends.
           // TASK-432: lot aisles are drawn up to the kerb of a street they are not joined to.
-          'df4e1bfff8e46885e14a78179beb7b27b8bccfe9183ce8f7263db6e31231280c',
+          // TASK-471: six stop lines move back where a waiting car stood in another road's lane.
+          // TASK-494: no merge arrow on r:137's taper (7.8 m lane, 5.5 m taper).
+          // TASK-449: Sindelfingen's fork n:673 keeps Benzstraße's line (its branch follows that direction).
+          '9a9d9d0e131832be0b377f0a918b7e5cda94ddcbd44697da2722f226b90c13a5',
     );
     expect(loadAuditCity(name).markingTheme).toBe('de');
   },

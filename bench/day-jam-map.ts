@@ -8,7 +8,8 @@ import { openProject } from '../src/project/open';
 
 // TASK-435: draws one minute of a `day-jam.ts` file on the city's lanes, as SVG and PNG: each
 // car that has stood for 30 s, an arrow from each head to the car it waits for, and the roots
-// (heads that wait for no standing car). Marks are drawn from `--marks`:
+// (heads that wait for no standing car); a bus as a square with how long it has stood (TASK-490).
+// Marks are drawn from `--marks`:
 // [{"x":0,"y":0,"text":"","to":{"x":0,"y":0},"dx":0,"dy":0}].
 //   node --experimental-strip-types --import ./bench/register.ts bench/day-jam-map.ts <jsonl>
 //     <out-without-extension> --at hh:mm --title <text> [--city munich] [--box x0,y0,x1,y1]
@@ -28,12 +29,23 @@ const { city } = opened.project;
 const result = compile(city);
 if (!result.ok) throw new Error('The project does not compile');
 const { compiled } = result;
-type Row = { id: number; lane: string; at: number; age: number; kind: string; by: number[] };
+type Row = {
+  id: number;
+  lane: string;
+  at: number;
+  age: number;
+  kind: string;
+  by: number[];
+  bus?: true;
+};
+type BusRow = { id: number; lane: string | null; at: number; age: number; next: string | null };
 const [h, min] = option('at').split(':').map(Number);
 const minute = readFileSync(file, 'utf8')
   .trim()
   .split('\n')
-  .map((line) => JSON.parse(line) as { t?: number; stood: Row[]; driving: number })
+  .map(
+    (line) => JSON.parse(line) as { t?: number; stood: Row[]; driving: number; buses?: BusRow[] },
+  )
   .find((r) => r.t === h! * 3600 + min! * 60);
 if (!minute) throw new Error('No such minute');
 const place = (row: Row): Vec2 => {
@@ -106,10 +118,28 @@ for (const car of cars.values()) {
   const root = head && !car.by.some((id) => cars.has(id));
   const [x, y] = X(car.p).split(',');
   parts.push(
-    `<circle cx="${x}" cy="${y}" r="${r}" fill="${head ? '#c0271c' : '#f0a03c'}"/>` +
+    (car.bus
+      ? `<rect x="${Number(x) - r - 3}" y="${Number(y) - r - 3}" width="${2 * r + 6}" height="${2 * r + 6}" fill="#6b2fb3"/>` +
+        text(
+          car.p,
+          `bus ${car.age} s`,
+          `dx="${r + 6}" dy="-${r + 4}" font-size="13" fill="#6b2fb3" ${halo}`,
+        )
+      : `<circle cx="${x}" cy="${y}" r="${r}" fill="${head ? '#c0271c' : '#f0a03c'}"/>`) +
       (root
         ? `<circle cx="${x}" cy="${y}" r="${r + 5}" fill="none" stroke="#c0271c" stroke-width="2"/>`
         : ''),
+  );
+}
+// TASK-491: the buses of a `day-jam.ts --buses on` minute, a blue square each with the minutes it stood.
+for (const bus of minute.buses ?? []) {
+  if (!bus.lane || !compiled.index.lane.has(bus.lane)) continue;
+  const p = place({ ...bus, lane: bus.lane } as Row);
+  if (!inside(p)) continue;
+  const [x, y] = X(p).split(',').map(Number) as [number, number];
+  parts.push(
+    `<rect x="${x - 7}" y="${y - 7}" width="14" height="14" fill="#0064D1" stroke="#fff" stroke-width="2"/>`,
+    `<text x="${x + 11}" y="${y + 5}" font-size="13" font-weight="bold" fill="#0064D1" ${halo}>bus ${bus.id}, ${Math.round(bus.age / 60)} min</text>`,
   );
 }
 type Mark = Vec2 & { text: string; to?: Vec2; dx?: number; dy?: number };
@@ -135,7 +165,7 @@ const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${
 ${parts.join('\n')}
 <rect width="100%" height="66" fill="#fff"/>
 <text x="16" y="26" font-size="18" font-weight="bold">${option('title')}</text>
-<text x="16" y="50" font-size="13" fill="#444"><tspan fill="#f0a03c">●</tspan> car standing 30 s or more  <tspan fill="#c0271c">●</tspan> head of a lane  <tspan fill="#c0271c">◎</tspan> root: waits for no standing car  <tspan fill="#0064D1">→</tspan> waits for  (${minute.driving} driving, ${minute.stood.length} standing)</text>
+<text x="16" y="50" font-size="13" fill="#444"><tspan fill="#f0a03c">●</tspan> car standing 30 s or more  <tspan fill="#c0271c">●</tspan> head of a lane  <tspan fill="#c0271c">◎</tspan> root: waits for no standing car  <tspan fill="#6b2fb3">■</tspan> bus standing 30 s or more  <tspan fill="#0064D1">→</tspan> waits for  <tspan fill="#0064D1">■</tspan> bus  (${minute.driving} driving, ${minute.stood.length} standing)</text>
 </svg>
 `;
 writeFileSync(`${out}.svg`, svg);

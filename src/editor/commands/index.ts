@@ -8,6 +8,7 @@ import { editRoad } from './road';
 import { editRamp } from './ramp';
 import { editRoundabout } from './roundabout';
 import { editTopology } from './topology';
+import { editTransit } from './transit';
 import type { CommandPatch } from './types';
 import { diffCity } from '../patch';
 import { dissolveTouched, joinJunctions, leaveJunctionGroup } from './groups';
@@ -68,6 +69,21 @@ export function dispatch(city: City, command: Command): CommandPatch {
     case 'deleteHold':
     case 'setRunwayOperations':
       return editAirport(city, command);
+    case 'addStop':
+    case 'moveStop':
+    case 'setStop':
+    case 'deleteStop':
+    case 'addLine':
+    case 'setLine':
+    case 'setPattern':
+    case 'setService':
+    case 'deleteLine':
+    case 'setDepot':
+    case 'deleteDepot':
+    case 'setVehicleType':
+    case 'setDisruption':
+    case 'setTransit':
+      return editTransit(city, command);
     case 'moveNode':
       return editTopology(city, command);
     case 'addRoad':

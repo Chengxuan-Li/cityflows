@@ -66,7 +66,8 @@ const baselines = {
   // TASK-271: Munich's 14 passage roads and 77 passage walk links at grade.
   // TASK-290: Munich's compiled garage connector c:1911 moves from r:1071 to r:1070.
   // TASK-294: four public roads only Munich's private r:1109 reaches are a pocket (zone ids).
-  'munich-donnersberger': '7316b3aa912c46831e6bfe70ff42224638c6272928432e1721a9f15711ef6364',
+  // TASK-437: Munich's four lanes into n:635 stop 0.06 to 0.93 m farther back.
+  'munich-donnersberger': 'ba75ff0e2dd99bfb70adc700d53af7b36c44af7081d37d205df85a231eef686b',
   // TASK-136/151: Sindelfingen's 18 crossing facilities gain `spans`, `stops` and `railSpans`; without them it equals main's pin.
   // TASK-175: compiled nodes, roads and lanes gain `grade`; with it stripped every pin equals 6ea2994's.
   // TASK-180: generated signal programs are fixed-time again (no `actuated`, as before TASK-170).
@@ -81,7 +82,9 @@ const baselines = {
   // TASK-351: Entenseestraße's loop joins the circulation core; p:1408, p:1410 move onto it.
   // TASK-348 + TASK-351: both on main (crossings laid out as plain nodes; the new circulation core).
   // TASK-254: the A 81's `placement=right_of:1` (r:464, r:1252, r:1254 set 1.75 m right).
-  'sindelfingen-a81': 'd80157a116a93847000fd9f501d8eab0849c6ac90af741f5890fd38b8553f8f8',
+  // TASK-471: six stop lines move back where a waiting car stood in another road's lane.
+  // TASK-449: Sindelfingen's fork n:673 keeps Benzstraße's line (its branch follows that direction).
+  'sindelfingen-a81': 'b7958a56eac1b3a18887413034ddf5db5a07a85c8b4b020d102fb92d32e7c521',
 };
 
 unitTest(

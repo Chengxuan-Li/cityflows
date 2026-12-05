@@ -20,6 +20,7 @@ export function ModeShares({
 }) {
   const { started, byHour, completed } = modes;
   const total = started.walk + started.car + started.transit;
+  const buses = transit?.lines.some((l) => l.kind === 'bus');
   const lines = transit?.lines.filter((l) => l.boardings + l.riderBoardings + l.riderAlightings);
   return (
     <figure className="mode-shares" aria-label="Mode shares">
@@ -47,12 +48,20 @@ export function ModeShares({
         <dd>{completed.driveWalk.toLocaleString()}</dd>
         {transit && (
           <>
-            <dt>Arrived by tram or S-Bahn</dt>
+            <dt>Arrived by {buses ? 'bus, tram or S-Bahn' : 'tram or S-Bahn'}</dt>
             <dd>{completed.transit.toLocaleString()}</dd>
             <dt>Mean wait at a stop</dt>
             <dd>{transit.waits.count ? `${Math.round(transit.waits.meanS)} s` : '—'}</dd>
             <dt>Left behind by a full vehicle</dt>
             <dd>{transit.deniedBoardings.toLocaleString()}</dd>
+            <dt>Gave up after half an hour at a stop</dt>
+            <dd>{transit.gaveUp.toLocaleString()}</dd>
+            {transit.setDown !== undefined && (
+              <>
+                <dt>Set down short of their stop</dt>
+                <dd>{transit.setDown.toLocaleString()}</dd>
+              </>
+            )}
           </>
         )}
       </dl>

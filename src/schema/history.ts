@@ -22,6 +22,21 @@ import type {
 } from './city';
 import type { AircraftCode } from './aircraft';
 import type {
+  Depot,
+  DepotId,
+  Disruption,
+  Line,
+  LineId,
+  OperationsPlan,
+  Pattern,
+  PatternId,
+  Service,
+  TransitStopId,
+  TransitStopSpec,
+  VehicleType,
+  VehicleTypeId,
+} from './transit';
+import type {
   AirsideEdge,
   AirsideNode,
   HoldingPosition,
@@ -37,6 +52,10 @@ type RoundaboutTarget =
 
 /** TASK-305: a taxiway vertex: an airside node, a point on an edge (split there), or free. */
 export type AirsideVertex = { node: string } | { edge: string; atM: number } | { pos: Vec2 };
+
+/** An element as a command gives it: the editor allocates its id, and what a person makes is
+ * authored. */
+type Given<T> = Omit<T, 'id' | 'provenance'>;
 
 export type Command =
   | { kind: 'setMarkingTheme'; theme: NonNullable<City['markingTheme']> }
@@ -148,6 +167,44 @@ export type Command =
   | { kind: 'setHold'; holdId: string; runway?: string | null; ref?: string | null }
   | { kind: 'deleteHold'; holdId: string }
   | { kind: 'setRunwayOperations'; operations: RunwayOperations | null }
+  // TASK-456: the operations plan. `null` clears an optional field; a command without the id of
+  // its depot, vehicle type, pattern or disruption adds one.
+  | { kind: 'addStop'; stop: Given<TransitStopSpec> }
+  | { kind: 'moveStop'; stopId: TransitStopId; at: TransitStopSpec['at'] }
+  | {
+      kind: 'setStop';
+      stopId: TransitStopId;
+      name?: string;
+      bay?: TransitStopSpec['bay'];
+      capacity?: number | null;
+      places?: PlaceId[] | null;
+      shelter?: boolean | null;
+    }
+  | { kind: 'deleteStop'; stopId: TransitStopId }
+  | { kind: 'addLine'; line: Given<Omit<Line, 'patterns'>> & { patterns: Omit<Pattern, 'id'>[] } }
+  | {
+      kind: 'setLine';
+      lineId: LineId;
+      name?: string;
+      mode?: Line['mode'];
+      color?: string | null;
+      vehicleType?: VehicleTypeId;
+      depot?: DepotId | null;
+    }
+  | {
+      kind: 'setPattern';
+      lineId: LineId;
+      patternId?: PatternId;
+      pattern: Omit<Pattern, 'id'> | null; // null removes it
+    }
+  | { kind: 'setService'; lineId: LineId; patternId: PatternId; service: Service }
+  | { kind: 'deleteLine'; lineId: LineId }
+  | { kind: 'setDepot'; depotId?: DepotId; depot: Given<Depot> }
+  | { kind: 'deleteDepot'; depotId: DepotId }
+  | { kind: 'setVehicleType'; vehicleTypeId?: VehicleTypeId; vehicleType: Given<VehicleType> }
+  | { kind: 'setDisruption'; index?: number; disruption: Disruption | null } // null removes it
+  // TASK-453: what a generator made of this city (`transit/generate.ts`).
+  | { kind: 'setTransit'; transit: TransitPatch; nextId: number }
   | { kind: 'batch'; label: string; commands: Command[] }; // Gate 2
 
 /** TASK-305: an airport edit: its records set and removed, and the whole of the smaller parts. */
@@ -170,6 +227,25 @@ export interface AirportPatch {
   runwayOperations?: RunwayOperations | null; // null = none
 }
 
+/** TASK-456: an edit of the operations plan: its records set and removed, and the whole of the
+ * smaller parts. On a city without a plan it makes one. */
+export interface TransitPatch {
+  set: {
+    stops?: Record<TransitStopId, TransitStopSpec>;
+    lines?: Record<LineId, Line>;
+    vehicleTypes?: Record<VehicleTypeId, VehicleType>;
+    depots?: Record<DepotId, Depot>;
+  };
+  remove: {
+    stops?: TransitStopId[];
+    lines?: LineId[];
+    vehicleTypes?: VehicleTypeId[];
+    depots?: DepotId[];
+  };
+  disruptions?: Disruption[] | null; // null = none
+  source?: OperationsPlan['source'];
+}
+
 export interface Patch {
   markingTheme?: City['markingTheme'] | null;
   metadata?: Pick<City, 'name' | 'drivingSide' | 'geo'>;
@@ -188,6 +264,7 @@ export interface Patch {
     junctionGroups?: JunctionGroupId[];
   };
   airport?: AirportPatch;
+  transit?: TransitPatch | null; // TASK-456; null = the city has no plan
   nextId?: number;
 }
 

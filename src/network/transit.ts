@@ -6,13 +6,17 @@ import {
   vehicleClasses,
   type City,
   type Depot,
+  type Disruption,
   type Line,
+  type MarkingThemeId,
   type OperationsPlan,
   type Pattern,
   type Service,
   type TransitStopSpec,
 } from '../schema';
+import { geographicMarkingTheme } from '../schema/marking-theme';
 import { isLaneDrop } from './lane-drop';
+import { namesTracks, railLine } from './rail-lines';
 import type {
   CLeg,
   CompiledCity,
@@ -30,6 +34,11 @@ import { zoneReach } from './zones';
 const busClass = vehicleClasses.indexOf('bus');
 /** Length of a lay-by for one bus, where the plan names no capacity. */
 const LAYBY_PLACE_M = 15;
+/** Whether drivers let a bus out of its bay (TASK-452 phase 5), by the country the city lies in,
+ * whatever markings it is drawn with. Germany: StVO 20(5), a duty, and Switzerland's is like it; the
+ * region holds both. United Kingdom: a courtesy the Highway Code asks for. United States: no general
+ * rule; some states have one, not those of the bundled cities. */
+const lettingOut: Record<MarkingThemeId, boolean> = { de: true, uk: true, us: false };
 
 const sorted = <T extends { id: string }>(record: Record<string, T>): T[] =>
   Object.keys(record)
@@ -46,7 +55,7 @@ interface Point {
 }
 
 /** Ways of a bus over the compiled roads, for the stations of a plan. */
-function createWays(compiled: CompiledCity) {
+export function createWays(compiled: CompiledCity) {
   const { roads, lanes, movements } = compiled;
   const usable = (lane: number) =>
     lanes[lane]!.allowed.includes('bus') && roads[lanes[lane]!.road]!.access[busClass] !== 'no';
@@ -158,6 +167,7 @@ function compileStop(
       bay.kind === 'layby'
         ? (bay.capacity ?? Math.max(1, Math.floor(bay.lengthM / LAYBY_PLACE_M)))
         : 0,
+    letOut: lettingOut[geographicMarkingTheme(city.geo)] && spec.letOut !== false,
     places: (spec.places ?? []).flatMap((id) => compiled.index.place.get(id) ?? []),
   };
   if (at.kind === 'unused') return { stop };
@@ -413,6 +423,9 @@ export function compileTransit(
       if (spec.mode === 'bus') busPath(pattern, own[i]!, type.maxSpeedMps, bad);
       else if (pattern.path?.kind === 'roads')
         bad('transit_path_broken', `${pattern.id} of a rail line runs on roads`, [pattern.id]);
+      else
+        for (const problem of railLine(compiled.rail, plan, spec, pattern).problems)
+          bad(...problem);
       turn(spec, pattern, own[i]!, own[(i + 1) % own.length]!, type.maxSpeedMps, bad);
       if (spec.mode !== 'bus' || !depot || typeof depot.points === 'string') continue;
       const { out, in: back } = depot.points;
@@ -480,7 +493,7 @@ export function compileTransit(
     maxMps: number,
     bad: Report,
   ) {
-    if (!pattern.turn) return;
+    if (!pattern.turn || !here.stops.length || !onward.stops.length) return;
     const from = stops[here.stops.at(-1)!.stop]!;
     const to = stops[onward.stops[0]!.stop]!;
     const broken = (message: string) => bad('transit_path_broken', message, [pattern.id]);
@@ -529,16 +542,7 @@ export function compileTransit(
     else here.turn = { kind: 'gateway', ...places, legs: [off, on] };
   }
 
-  const disruptions = (plan.disruptions ?? []).filter((disruption, i) => {
-    const [id, known] =
-      disruption.kind === 'closeStop'
-        ? [disruption.stop, index.stop.has(disruption.stop)]
-        : disruption.kind === 'blockTrack'
-          ? [disruption.track, city.rail?.tracks[disruption.track] !== undefined]
-          : [disruption.line, index.line.has(disruption.line)];
-    if (!known) warn(['transit_missing_ref', `Disruption ${i} names ${id}, which is gone`, [id]]);
-    return known;
-  });
+  const disruptions = compileDisruptions(city, plan, index, diagnostics);
 
   return {
     stops,
@@ -555,6 +559,33 @@ export function compileTransit(
   };
 }
 
+/** The plan's disruptions that name something of the city; a warning for each of the others. */
+export function compileDisruptions(
+  city: Pick<City, 'rail'>,
+  plan: OperationsPlan,
+  index: Pick<CTransit['index'], 'stop' | 'line'>,
+  diagnostics: Diagnostic[],
+): Disruption[] {
+  return (plan.disruptions ?? []).filter((disruption, i) => {
+    const ids: [string, boolean][] = [];
+    if ('line' in disruption) ids.push([disruption.line, index.line.has(disruption.line)]);
+    if ('stop' in disruption) ids.push([disruption.stop, index.stop.has(disruption.stop)]);
+    if (disruption.kind === 'blockTrack')
+      ids.push([disruption.track, city.rail?.tracks[disruption.track] !== undefined]);
+    const gone = ids.find(([, known]) => !known)?.[0];
+    if (gone)
+      diagnostics.push({
+        severity: 'warning',
+        code: 'transit_missing_ref',
+        refs: [gone],
+        message: `${DISRUPTION} ${i} names ${gone}, which is gone`,
+      });
+    return !gone;
+  });
+}
+/** The start of the warnings of `compileDisruptions`. */
+export const DISRUPTION = 'Disruption';
+
 function plainPoints(points: { out: Point[]; in: Point[] }) {
   const plain = (list: Point[]) => list.map(({ lane, positionM }) => ({ lane, positionM }));
   return { out: plain(points.out), in: plain(points.in) };
@@ -562,7 +593,9 @@ function plainPoints(points: { out: Point[]; in: Point[] }) {
 
 function patternProblems(pattern: Pattern): [TransitProblem, string][] {
   const problems: [TransitProblem, string][] = [];
-  if (pattern.stops.length < 2) problems.push(['transit_few_stops', 'fewer than two stops']);
+  // A train that names its tracks may pass through without a call.
+  if (pattern.stops.length < 2 && !namesTracks(pattern))
+    problems.push(['transit_few_stops', 'fewer than two stops']);
   if (pattern.stops.some(({ minDwellS = 0 }) => minDwellS < 0))
     problems.push(['transit_dwell_negative', 'a negative dwell']);
   const service = serviceProblem(pattern.service);

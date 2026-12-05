@@ -335,12 +335,18 @@ export const style = {
       construction: 0xedeae3,
       // TASK-389: a compact roundabout's mountable apron (setts).
       apron: 0xd2cabc,
+      // TASK-488: a pier's deck and a beach, drawn over the water.
+      pier: 0xd8d3c8,
+      beach: 0xefe3c0,
     } as Record<string, number>,
     rail: 0xa7aaa5,
     tram: 0xb2b5af,
     // TASK-273: city walls, limestone, and their copings and gate piers.
     wall: 0xc2b498,
     wallEdge: 0x998b70,
+    // TASK-488: a quay wall and a grass bank down to the lowered water (3D).
+    waterWall: 0x8e897f,
+    waterBank: 0xb9d6ad,
   },
   buildings: {
     taggedColourStrength: 0.28,
@@ -513,6 +519,20 @@ export const style = {
   maxZoom: 32,
 } as const;
 
+/** TASK-488: the width a waterway line is drawn at: its tagged `width`, else by class (a stream
+ * can be jumped across, a river cannot). */
+export function waterwayWidthM(feature: { widthM?: number; sub?: string }): number {
+  return (
+    feature.widthM ?? ({ river: 6, canal: 8 } as Record<string, number>)[feature.sub ?? ''] ?? 2
+  );
+}
+
+/** TASK-488: piers and beaches are drawn over the water they reach into. */
+export const overWater = (feature: { kind: string; class: string; sub?: string }) =>
+  feature.kind === 'area' &&
+  feature.class === 'landuse' &&
+  (feature.sub === 'pier' || feature.sub === 'beach');
+
 /** TASK-166: the map's canvas, land use and buildings for each appearance. Light is TASK-162's
  * palette. Dark (the chosen appearance, at every lighting preset, which then lights or darkens
  * it) follows Apple Maps' dark style: a near-black canvas, buildings a step lighter
@@ -529,7 +549,16 @@ export interface MapPalette {
    * tints and the halo. */
   label: Record<'street' | 'place' | 'area' | 'station' | 'halo', number>;
   context: Record<
-    'building' | 'buildingEdge' | 'water' | 'green' | 'parking' | 'landuse' | 'wall' | 'wallEdge',
+    | 'building'
+    | 'buildingEdge'
+    | 'water'
+    | 'green'
+    | 'parking'
+    | 'landuse'
+    | 'wall'
+    | 'wallEdge'
+    | 'waterWall'
+    | 'waterBank',
     number
   > & {
     landuseSub: Record<string, number>;
@@ -577,9 +606,13 @@ export const mapPalettes: Record<'light' | 'dark', MapPalette> = {
         railway: 0x29292b,
         construction: 0x2b2a27,
         apron: 0x3d3a35,
+        pier: 0x3b3935,
+        beach: 0x3a3527,
       },
       wall: 0x5a554b,
       wallEdge: 0x6d675b,
+      waterWall: 0x4b4842,
+      waterBank: 0x1d2f22,
     },
     buildings: {
       walls: darkMaterial(darkBuilding, style.buildings.walls),

@@ -77,10 +77,14 @@ const baseline = {
     // TASK-351: Entenseestraße's loop joins the circulation core; p:1408, p:1410 move onto it.
     // TASK-348 + TASK-351: both on main (crossings laid out as plain nodes; the new circulation core).
     // TASK-254: the A 81's `placement=right_of:1` (r:464, r:1252, r:1254 set 1.75 m right).
-    compile: '41395f496ab0a4a3cea1c1de4f768b2de15027c77528e1ec775d868147e1c3f6',
+    // TASK-471: six stop lines move back where a waiting car stood in another road's lane.
+    // TASK-449: Sindelfingen's fork n:673 keeps Benzstraße's line (its branch follows that direction).
+    compile: '195610874c29e33f1b1475a23b8f54e4e3898fac28416c8f0d07982f4bc81e55',
     // TASK-271: Sindelfingen's 48 passage roads at grade; a works block splits in two.
     // TASK-254: the A 81's `placement=right_of:1` (r:464, r:1252, r:1254 set 1.75 m right).
-    arrows: 'c43a0a8fc7eedf498d1d19cae20bb2d0a93ac875729fea110b233c16a55da650',
+    // TASK-471: six stop lines move back where a waiting car stood in another road's lane.
+    // TASK-449: Sindelfingen's fork n:673 keeps Benzstraße's line (its branch follows that direction).
+    arrows: '974479c22c5e54df7cfb893cc30d8d55bc94a68b8f1b0664954dd7604fae6645',
   },
   munich: {
     // TASK-103 appends parking entries/spaces; the independent arrow hash stays pinned.
@@ -100,8 +104,10 @@ const baseline = {
     // TASK-271: Munich's 14 passage roads and 77 passage walk links at grade.
     // TASK-290: Munich's compiled garage connector c:1911 moves from r:1071 to r:1070.
     // TASK-294: four public roads only Munich's private r:1109 reaches are a pocket (zone ids).
-    compile: 'e03d179f808a4b47d663c922d336665e0aaa79d87f3f7b4a0d9b2118b57acde0',
-    arrows: 'cc06806115691202721a281b752c89bd8d457dcb6e3f71e63a9c882497f69e34',
+    // TASK-437: Munich's four lanes into n:635 stop 0.06 to 0.93 m farther back.
+    compile: '49ac5929c8995b4207b589ed84611e39825529fae5c91bac66b518b0a42531f1',
+    // TASK-437: the arrows of r:636 and r:933 move with their stop lines at n:635.
+    arrows: '9a1ed8c8e35d86d8c6a61e69067fac7147e6f893cdbb4dad8e574443a8c67f4b',
   },
 } as const;
 const hash = (value: unknown) =>

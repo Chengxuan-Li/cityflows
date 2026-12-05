@@ -1,7 +1,8 @@
 # TASK-454 — Stateful trains wired behind a switch (S3-4)
 
 Status: approved by the owner 2026-11-30, phases 1 to 4 first. Freiburg's platform: not a real timetable but a made-up train every
-4 min on each of two opposite routes put on one track, so it is not thinned; see phase 5.
+4 min on each of two opposite routes put on one track, so it is not thinned; see phase 5. Phase 5 accepted
+2026-12-01, landed with the rebuilt archives.
 
 ## Finding (TASK-423, `docs/findings/2026-11-30-trains/README.md`, `src/sim/trains/`)
 
@@ -54,6 +55,11 @@ In: `src/sim/trains/`, `sim/rail-crossings.ts`, rail hooks in `sim/engine.ts` an
 5. **Service as lines** (question 3, needs 450): today's routes written once as generated tram and train lines.
    *Gate:* the table built from the lines equals the derived table's hash in all ten cities; then archives in the next
    shared rebuild.
+   **Schema addition (accepted by the owner 2026-12-01):** `path.over` (`from`, `tracks`) of a rail pattern, optional; the
+   warning `transit_rail_service`; `transit_few_stops` not of a pattern that names its tracks (it may call nowhere).
+   **Landed:** nine cities' tables equal, Freiburg's as the owner ruled (`bf158e53/427b4cee` to `7c8aa200/427b4cee`): route 1
+   over `rt:12460`, routes 1 and 2 at their own offsets. `bench/freiburg.ts` writes the rail lines after the bus lines, in every
+   archive that has a plan.
 
 ## Tests that fail without it
 

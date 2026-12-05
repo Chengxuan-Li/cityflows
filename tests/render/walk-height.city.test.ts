@@ -26,13 +26,16 @@ const pins = {
   // TASK-265: Freiburg's sidewalk openings follow the relocated crossings. Footways, steps
   // and footbridges are byte-identical to main's meshes.
   // TASK-385: the walk meshes follow Freiburg's tagged road widths and placement.
-  freiburg: '0a58d2342425aadade26badd614b06d014969793382ac41bd06abc5389d65360',
+  // TASK-431: four roads' forks; the sidewalk openings beside them move.
+  // TASK-437 phase 3: the kerbs at n:651/n:652 and n:413 follow the transitions' lane blocks.
+  freiburg: 'f8f6d3eb8578a67d513b681206fd1496b78dfc16a620f1ee1505c0ab17829454',
   // TASK-432: lot aisles are drawn up to the kerb of a street they are not joined to.
   munich: '4a35d558fc46ed8c1a6d901fcd04886d64eccaaa1bfbb6a98ea2eb27fecba110',
   // TASK-348 + TASK-351: both on main (crossings laid out as plain nodes; the new circulation core).
   // TASK-385: the A 81's placement shifts three lane blocks 1.75 m outward.
   // TASK-432: lot aisles are drawn up to the kerb of a street they are not joined to.
-  sindelfingen: 'fcf7772421750c47566c1750452fbedb19785b0b096edb6043846a944553c736',
+  // TASK-449: Sindelfingen's fork n:673 keeps Benzstraße's line (its branch follows that direction).
+  sindelfingen: '43767d8d2b4be67e47d33467bc32ad83c79ea2415c7cf849408673e5cd5accef',
 };
 
 for (const [name, pin] of Object.entries(pins))

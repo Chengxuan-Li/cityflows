@@ -25,7 +25,18 @@ export interface SimParams {
   /** TASK-443: how a driver approaches a line. `stopLineBraking`: the head at a stop sign brakes at
    * `bMps2` to its stand instead of keeping a headway to it. `signalLineBraking`: a car whose
    * signal does not let it enter also brakes for its line behind a leader still short of it. */
-  driver: { stopLineBraking: boolean; signalLineBraking: boolean };
+  driver: {
+    stopLineBraking: boolean;
+    signalLineBraking: boolean;
+    /** TASK-445: a car does not go before a waiting one that outranks it and, in a jam, streams
+     * take turns at junctions without a signal. Off by default. */
+    waitingHeadKeepsClaim: boolean;
+    /** TASK-490: at junctions without a signal, drivers who can still stop let in the head of a
+     * conflicting movement that has stood at its line for a minute, longer than they have, waiting
+     * for their traffic or for room on the lane they both want. On by default (owner,
+     * 2026-12-03). */
+    letWaitingHeadIn: boolean;
+  };
   mobil: { politeness: number; thresholdMps2: number; safeDecelMps2: number };
   laneChangeDistanceM: number;
   laneChangeDurationS: number;
@@ -56,4 +67,6 @@ export interface SimParams {
   walkStepsFactor: number;
   walkClearanceS: number;
   crossingClearM: number;
+  /** TASK-454: trains on the timetable's clocks, or with blocks, braking and delays of their own. */
+  trains: 'timetable' | 'stateful';
 }

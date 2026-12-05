@@ -14,6 +14,7 @@ import { compile, type CMovement, type CompiledCity, type CNode, type CRoad } fr
 import { SETBACK_CAP_M } from '../src/network/junctions';
 import { roadMarkingGeometry, type MarkingSource } from '../src/render/marking-geometry';
 import type { MarkingTheme } from '../src/render/style';
+import type { ImportOptions } from '../src/importers/types';
 import type { City } from '../src/schema';
 import { importOsmCached } from './city-cache';
 
@@ -25,7 +26,11 @@ export const auditCities = ['grid', 'town', 'sindelfingen', 'munich'] as const;
 export type AuditCity = (typeof auditCities)[number];
 
 /** `relaxMaxM` overrides the importer's default (TASK-084 experiments). */
-export function loadAuditCity(name: AuditCity, relaxMaxM?: number): City {
+export function loadAuditCity(
+  name: AuditCity,
+  relaxMaxM?: number,
+  switches?: Pick<ImportOptions, 'busStops'>,
+): City {
   if (name === 'grid') return grid5x5();
   if (name === 'town') return town();
   const [file, bbox] =
@@ -37,6 +42,7 @@ export function loadAuditCity(name: AuditCity, relaxMaxM?: number): City {
     drivingSide: 'right',
     bbox: [...bbox],
     ...(relaxMaxM === undefined ? {} : { relaxMaxM }),
+    ...switches,
   });
   if (!result.ok) throw new Error(JSON.stringify(result.diagnostics));
   return result.city;

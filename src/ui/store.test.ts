@@ -1,5 +1,8 @@
 import { afterEach, expect, it, vi } from 'vitest';
+import { busTown } from '../fixtures/bus-town';
+import { defaultScenario } from '../fixtures/scenarios';
 import type { HostReply, HostWireRequest } from '../host/protocol';
+import { generate } from '../transit/generate';
 import { bundledProject } from './bundled-projects';
 
 /** A traffic worker that answers the store's load sequence; `hold` keeps its replies back. */
@@ -18,7 +21,11 @@ class FakeWorker extends EventTarget {
         ? { timeS: FakeWorker.created.indexOf(this), trips: {} }
         : request.type === 'signalTiming'
           ? {}
-          : undefined;
+          : request.type === 'generateLines'
+            ? generate(request.city, request.seed, { demand: request.demand })
+            : request.type === 'patch'
+              ? { version: request.compiled.version, timeS: 0, rerouted: 0, stranded: 0 }
+              : undefined;
     const reply: HostReply = { id: request.id, ok: true, result };
     if (this.hold) this.held.push(reply);
     else queueMicrotask(() => this.reply(reply));
@@ -63,4 +70,75 @@ it('answers a query sent to the replaced engine while another project opens (TAS
   await expect(query).resolves.toMatchObject({ timeS: 0 });
   expect(first!.terminated).toBe(true);
   expect(FakeWorker.created[1]!.terminated).toBe(false);
+});
+
+it('marks the run stale when bus lines are generated, and when they are taken back (TASK-453)', async () => {
+  vi.stubGlobal('Worker', FakeWorker);
+  vi.stubGlobal('window', { matchMedia: () => ({ matches: false }) });
+  const { useAppStore } = await import('./store');
+  const state = () => useAppStore.getState();
+  useAppStore.setState({ viewMode: '3d' });
+  const scenarios = [defaultScenario('grid5x5')];
+  await state().loadProject({ city: busTown(), population: [], scenarios });
+  expect(state().error).toBeNull();
+  useAppStore.setState({ viewMode: '2d' });
+  const lines = () => Object.keys(state().session!.project.city.transit!.lines);
+  const untouched = () => {
+    const { nodes, roads, places, parking, transit } = state().session!.project.city;
+    return JSON.stringify([nodes, roads, places, parking, transit!.stops]);
+  };
+  const before = untouched();
+  const workers = FakeWorker.created.length;
+  useAppStore.setState({ run: { ...state().run!, status: 'playing' } });
+
+  await state().generateLines(1);
+  expect(state().error).toBeNull();
+  expect(lines().length).toBeGreaterThan(1);
+  expect(untouched()).toBe(before);
+  expect(state().run).toMatchObject({ stale: true, status: 'paused' });
+  expect(state().session!.loadedCompiled.transit!.lines).toEqual([]);
+  expect(state().lineReport).toMatchObject({ seed: 1, reason: null });
+  expect(state().layers.busLines).toBe(true);
+  // A worker of its own computed them and is gone; the engine runs on.
+  expect(FakeWorker.created.slice(workers).map(({ terminated }) => terminated)).toEqual([true]);
+
+  await state().control('restart');
+  expect(state().run!.stale).toBe(false);
+  const { undoStack } = state().session!;
+  await state().generateLines(1);
+  expect(state().run!.stale).toBe(false);
+  expect(state().session!.undoStack).toBe(undoStack);
+
+  await state().undo();
+  expect(lines()).toEqual([]);
+  expect(state().run!.stale).toBe(true);
+  await state().control('restart');
+  await state().redo();
+  expect(lines().length).toBeGreaterThan(1);
+  expect(state().run!.stale).toBe(true);
+
+  // Another edit of a served city is applied live.
+  await state().control('restart');
+  const [stop] = Object.keys(state().session!.project.city.transit!.stops);
+  await state().commit({ kind: 'setStop', stopId: stop!, name: 'Elsewhere' });
+  expect(state().rejectedEdit).toEqual([]);
+  expect(state().session!.undoStack).toHaveLength(2);
+  expect(state().run!.stale).toBe(false);
+});
+
+it('says why a city without stops has no bus lines (TASK-453)', async () => {
+  vi.stubGlobal('Worker', FakeWorker);
+  vi.stubGlobal('window', { matchMedia: () => ({ matches: false }) });
+  const { useAppStore } = await import('./store');
+  const state = () => useAppStore.getState();
+  useAppStore.setState({ viewMode: '3d' });
+  const result = await bundledProject('signalApproach');
+  if (!result.ok) throw new Error(result.error);
+  await state().loadProject(result.project);
+  useAppStore.setState({ viewMode: '2d' });
+  const { city } = state().session!.project;
+  await state().generateLines(1);
+  expect(state().lineReport).toMatchObject({ reason: 'no_usable_stops', hubs: [], dropped: [] });
+  expect(state().session!.project.city).toBe(city);
+  expect(state().run!.stale).toBe(false);
 });

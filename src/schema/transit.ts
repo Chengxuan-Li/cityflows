@@ -16,8 +16,13 @@ export type TransitMode = (typeof transitModes)[number];
 /** Times of service count from midnight and run past it: half past one in the night is 25.5 h. */
 export const SERVICE_DAY_S = 30 * 3600;
 
+/** The least headway of a window: a minute, the least the inspector sets (in whole minutes), and
+ * below what a stop can serve. A day at it is 1,800 departures; a smaller one ran out of memory
+ * listing them (TASK-480). */
+export const MIN_HEADWAY_S = 60;
+
 /** Why a bus stop of the source cannot be used: the reasons of the stop reader
- * (`src/transit/bus-stops.ts`), and a road inside a junction group. */
+ * (`importers/osm/bus-stops.ts`), and a road inside a junction group. */
 export const unusedStopReasons = [
   'unnamed',
   'outside',
@@ -43,6 +48,9 @@ export interface TransitStopSpec {
   bay: { kind: 'lane' } | { kind: 'layby'; lengthM: number; capacity?: number } | { kind: 'bulge' };
   /** Vehicles that may dwell in the lane, one behind the other; absent = one. */
   capacity?: number;
+  /** Drivers let a bus out of its bay here (a lay-by or a layover bay), where the country's rule
+   * says so; absent = yes. */
+  letOut?: boolean;
   places?: PlaceId[]; // the places it serves by walking; absent = by distance
   shelter?: boolean;
   osmIds?: number[];
@@ -69,8 +77,11 @@ export interface Pattern {
   id: PatternId;
   stops: { stop: TransitStopId; minDwellS?: number; timingPoint?: boolean }[];
   /** `roads`: binding, from the first stop's road to the last stop's. Absent: a bus line's way is
-   * routed at compile, a rail line's is its tracks. */
-  path?: { kind: 'roads'; roads: RoadId[] } | { kind: 'rail' };
+   * routed at compile. TASK-454: a rail line runs over `tracks` from the rail node `from`, a map
+   * edge, to another or to buffers and back; without them no train drives it. */
+  path?:
+    | { kind: 'roads'; roads: RoadId[] }
+    | { kind: 'rail'; over?: { from: string; tracks: string[] } };
   service: Service;
   turn?: LineTurn;
   /** The least wait after the last stop and the turn; absent = `blockDefaults.layoverS`. */
@@ -115,7 +126,17 @@ export type Disruption =
   | { kind: 'cancelTrips'; line: LineId; fromS: number; toS: number }
   | { kind: 'closeStop'; stop: TransitStopId; fromS: number; toS: number }
   | { kind: 'blockTrack'; track: string; fromS: number; toS: number }
-  | { kind: 'speedLimit'; line: LineId; factor: number; fromS: number; toS: number };
+  | { kind: 'speedLimit'; line: LineId; factor: number; fromS: number; toS: number }
+  /** TASK-489: the trains of a rail line due at the stop within the window stand `extraS` longer
+   * there (stateful trains only). */
+  | {
+      kind: 'dwell';
+      line: LineId;
+      stop: TransitStopId;
+      extraS: number;
+      fromS: number;
+      toS: number;
+    };
 
 export interface OperationsPlan {
   stops: Record<TransitStopId, TransitStopSpec>;

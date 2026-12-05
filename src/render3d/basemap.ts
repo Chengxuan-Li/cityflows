@@ -16,6 +16,7 @@ import type { GeoReference } from '../geo/projection';
 import { Camera, type Bounds } from '../render/camera';
 import { Tiles } from '../render/layers/tiles';
 import { groundMesh, type Terrain } from './terrain';
+import { skipWater } from './water';
 
 /** Intersect the finite camera frustum with the ground, including its far plane
  * where low-pitch views cross the horizon. MapControls always looks at the ground. */
@@ -46,6 +47,8 @@ export class Basemap3D {
   private readonly tiles: Tiles;
   private readonly proxy = new Camera();
   private readonly meshes = new Map<Sprite, Mesh<BufferGeometry, MeshLambertMaterial>>();
+  /** TASK-488: tiles skip the lowered water's footprint while it shows. */
+  skipWater = false;
 
   constructor(
     geo: GeoReference,
@@ -113,6 +116,7 @@ export class Basemap3D {
       }
       mesh.visible = true;
       mesh.material.opacity = sprite.alpha * (belowGround ? 0.4 : 1);
+      skipWater(mesh.material, this.skipWater);
     }
     return changed;
   }

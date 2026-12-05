@@ -63,6 +63,10 @@ export function createLaneChanges(
     return offsetM[id]! * Math.max(0, 1 - progress);
   }
 
+  /** Whether a car is still on its way across from the lane `side` of its own (1 right, -1 left). */
+  const changesFrom = (id: number, side: number, tick: number) =>
+    lateralM(id, tick) !== 0 && Math.sign(offsetM[id]!) === side;
+
   // TASK-187: between `startProposals` and `resolve` no list changes and each lane's cars ask
   // front to back, so a target lane's leader for the next, farther back, position is this one or
   // behind it (lists run front to back by position, vehicle.ts). Per lane: the last leader found,
@@ -558,10 +562,16 @@ export function createLaneChanges(
     propose,
     resolve,
     lateralM,
+    changesFrom,
     futureChanges,
     creeping,
     holding,
     gaveUp,
+    /** TASK-490: a vehicle that gave its change up and has no other way keeps asking: the driver
+     * who let it in keeps the gap (a yielder is picked again at once). */
+    keepAsking: (id: number) => {
+      heldS[id] = params.cooperativeYieldS;
+    },
     yieldingTo,
     /** The vehicle leaves its lane for a movement. */
     leaveLane: (id: number) => {

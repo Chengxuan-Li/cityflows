@@ -399,7 +399,8 @@ test.each(
         // TASK-214: lanes through splits and merges (Munich: r:589, r:728, the n:27 and n:194 ramps).
         // TASK-271: Munich's 14 passage roads and 77 passage walk links at grade.
         // TASK-294: four public roads only Munich's private r:1109 reaches are a pocket (zone ids).
-        'c1d6c03d0f1a4e8d641d49dec2980d6a0a98c39c2794bfa7fcaeae7a3f1f8072'
+        // TASK-437: Munich's four lanes into n:635 stop 0.06 to 0.93 m farther back.
+        '3594d788c85b1423f82b1fb2e21833729bb9814b6b15409e716c3a7805427f68'
       : // TASK-175: compiled nodes, roads and lanes gain `grade`; with it stripped every pin equals 6ea2994's.
         // TASK-180: generated signal programs are fixed-time again (no `actuated`, as before TASK-170).
         // TASK-194: generated signal programs are actuated (`actuated: true`).
@@ -407,7 +408,9 @@ test.each(
         // TASK-271: Sindelfingen's 48 passage roads at grade; a works block splits in two.
         // TASK-348: Sindelfingen's signalised crossings n:422 and n:733 laid out as plain nodes.
         // TASK-254: the A 81's `placement=right_of:1` (r:464, r:1252, r:1254 set 1.75 m right).
-        '93e9bcee241569fd356cf5de9d27a46babb129c10a9d0bd7935098e8f474ab55',
+        // TASK-471: six stop lines move back where a waiting car stood in another road's lane.
+        // TASK-449: Sindelfingen's fork n:673 keeps Benzstraße's line (its branch follows that direction).
+        'fd86a0ad432b895aa0ee9723438802e762d8961c2f6c3a98cd8b8b55c13091e1',
   );
   writeFileSync(`node_modules/.cache/task119-${name}.json`, JSON.stringify(counts, null, 2));
   expect(skipped).toEqual([]);

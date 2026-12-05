@@ -66,6 +66,83 @@ export default defineConfig([
     },
   },
   {
+    // TASK-461: the street generator imports `geo` only and uses exact or correctly rounded
+    // operations only, so the same options give the same XML bytes on every engine.
+    files: ['src/citygen/**/*.ts'],
+    ignores: ['src/citygen/**/*.test.ts'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            {
+              // geo/random only: geo's other modules use trigonometry and hypot.
+              regex: '^(?!\\./|\\.\\./geo/random$)',
+              message: 'src/citygen depends on src/geo/random only.',
+            },
+          ],
+        },
+      ],
+      'no-restricted-properties': [
+        'error',
+        ...[
+          'random',
+          'sin',
+          'cos',
+          'tan',
+          'asin',
+          'acos',
+          'atan',
+          'atan2',
+          'sinh',
+          'cosh',
+          'tanh',
+          'asinh',
+          'acosh',
+          'atanh',
+          'log',
+          'log2',
+          'log10',
+          'log1p',
+          'exp',
+          'expm1',
+          'pow',
+          'hypot',
+          'cbrt',
+        ].map((property) => ({
+          object: 'Math',
+          property,
+          message:
+            'src/citygen uses + - * /, sqrt, imul, floor, round, trunc, min, max, abs and bit operations only.',
+        })),
+        { object: 'Date', property: 'now', message: 'The generator takes no wall clock.' },
+        { object: 'performance', property: 'now', message: 'The generator takes no wall clock.' },
+      ],
+      'no-restricted-syntax': [
+        'error',
+        { selector: 'BinaryExpression[operator="**"]', message: 'No ** in src/citygen.' },
+        { selector: 'AssignmentExpression[operator="**="]', message: 'No ** in src/citygen.' },
+        {
+          selector:
+            'CallExpression[callee.property.name=/^(localeCompare|toLocaleLowerCase|toLocaleUpperCase|toLocaleString)$/]',
+          message: 'No locale-dependent calls in src/citygen.',
+        },
+        {
+          selector: 'CallExpression[callee.property.name="normal"]',
+          message: 'Random.normal uses log and cos: uniform draws only, or their sums.',
+        },
+        {
+          selector: 'Identifier[name="Intl"]',
+          message: 'No locale-dependent calls in src/citygen.',
+        },
+        {
+          selector: 'NewExpression[callee.name="Date"]',
+          message: 'The generator takes no wall clock.',
+        },
+      ],
+    },
+  },
+  {
     files: ['src/render/**/*.ts'],
     rules: {
       'no-restricted-imports': [

@@ -147,9 +147,7 @@ export function advance(
   return leftS;
 }
 
-/** The timetable's time at a path position, after the departure; `marginShare` stretches running
- * time and leaves dwell. At a stop, the time of arrival. */
-export function timeAtPath(motion: Motion, atM: number, marginShare = 0) {
+function pieceAt(motion: Motion, atM: number) {
   let low = 0,
     high = motion.pieces.length - 1;
   while (low < high) {
@@ -157,7 +155,19 @@ export function timeAtPath(motion: Motion, atM: number, marginShare = 0) {
     if (motion.pieces[mid]!.fromM < atM - 1e-7) low = mid;
     else high = mid - 1;
   }
-  const piece = motion.pieces[low]!;
+  return motion.pieces[low]!;
+}
+/** The timetable's squared speed at a path position. */
+export function speedSquaredAt(motion: Motion, atM: number) {
+  const piece = pieceAt(motion, atM);
+  const along = Math.max(0, Math.min(atM, piece.toM) - piece.fromM);
+  return Math.max(0, piece.w + piece.slope * along);
+}
+
+/** The timetable's time at a path position, after the departure; `marginShare` stretches running
+ * time and leaves dwell. At a stop, the time of arrival. */
+export function timeAtPath(motion: Motion, atM: number, marginShare = 0) {
+  const piece = pieceAt(motion, atM);
   const along = Math.max(0, Math.min(atM, piece.toM) - piece.fromM);
   const speeds = Math.sqrt(piece.w) + Math.sqrt(Math.max(0, piece.w + piece.slope * along));
   const t = piece.timeS + (speeds > 0 ? (2 * along) / speeds : 0);

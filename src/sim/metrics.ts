@@ -20,8 +20,10 @@ export function createAccounting(
    * for the trip outcomes. */
   requests?: readonly TripRequest[],
 ) {
+  /** TASK-452: the vehicles after these are buses; no trip of theirs is counted. */
+  const cars = requests?.length ?? vehicles.count;
   const trips = {
-    pending: vehicles.count,
+    pending: cars,
     queuedOrigin: 0,
     driving: 0,
     queuedDestination: 0,
@@ -48,8 +50,10 @@ export function createAccounting(
   let onFail: ((id: number, reason: FailReason) => void) | undefined;
 
   function transition(id: number, state: TripState) {
-    trips[tripStates[vehicles.state[id] as TripState]]--;
-    trips[tripStates[state]]++;
+    if (id < cars) {
+      trips[tripStates[vehicles.state[id] as TripState]]--;
+      trips[tripStates[state]]++;
+    }
     vehicles.state[id] = state;
   }
 
@@ -80,7 +84,7 @@ export function createAccounting(
       zoneStops,
       respawns,
       get tripOutcomes() {
-        return Array.from({ length: vehicles.count }, (_, id) => ({
+        return Array.from({ length: cars }, (_, id) => ({
           ...parking.detail(id, timeS),
           departedS: Number.isNaN(vehicles.departed[id]) ? null : vehicles.departed[id]!,
           arrivedS: Number.isNaN(vehicles.arrived[id]) ? null : vehicles.arrived[id]!,
@@ -128,9 +132,10 @@ export function createAccounting(
     transition,
     metrics,
     fail(id: number, reason: FailReason) {
-      parking.release(id, time?.());
+      if (id < cars) parking.release(id, time?.());
       transition(id, FAILED);
       vehicles.failReason[id] = reason;
+      if (id >= cars) return;
       failedByReason[reason]++;
       onFail?.(id, reason);
     },

@@ -230,6 +230,9 @@ export interface CLane {
   cumulative: Float64Array;
   lengthM: number;
   stopM: number; // ungranted stop line; granted travel continues to lengthM
+  /** TASK-471: `stopM` moved back from the lane's end, where a waiting car stood in another
+   * road's lane or movement, to where it is clear (`populateStops`). */
+  stopMoved?: true;
   widthM: number;
   taperStartM: number;
   taperEndM: number;
@@ -318,10 +321,11 @@ export type TransitProblem =
   | 'transit_few_stops'
   | 'transit_dwell_negative'
   | 'transit_window_outside_day'
+  | 'transit_rail_service'
   | 'transit_depot_unreachable'
   | 'transit_missing_ref';
 
-/** The compiled operations plan: plain data, every list in id order. Nothing drives on it yet. */
+/** The compiled operations plan: plain data, every list in id order. */
 export interface CTransit {
   stops: CTransitStop[];
   lines: CTransitLine[];
@@ -355,6 +359,7 @@ export interface CTransitStop {
   capacity: number; // vehicles dwelling in the lane
   bay: TransitStopSpec['bay']['kind'];
   bayCapacity: number; // vehicles in a lay-by; 0 without one
+  letOut: boolean; // drivers let a bus out of its bay here
   places: number[];
 }
 export interface CTransitLine {

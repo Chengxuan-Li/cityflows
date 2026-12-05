@@ -266,7 +266,14 @@ test('Freiburg passes its own gate at the showcase demand', () => {
     // TASK-372: the country field, with the same crossing rule.
     // TASK-385: rebuilt with tagged road widths and placement, with a centred B 31 ramp join.
     // TASK-387: preserve lane indices into a straight inner link carrying several exit directions.
-    '8425ae84a767a6aa8fa09e65f4b5da1fbc7cdd244255115ed1d9d82a76fd2e00',
+    // TASK-431: rebuilt; pk:2719's entry moves from r:1939 to r:1764 (its fork's lane is laid out shorter).
+    // TASK-451, TASK-453: rebuilt with the bus stops and the one line of seed 1; nothing else but
+    // `nextId` changes, and the state hash stays.
+    // TASK-454 phase 5: rebuilt with the rail lines (route 1 over rt:12460 at the Hauptbahnhof); only
+    // `transit` and `nextId` change, and the state hash stays (the station has no entrance, so no rider).
+    // TASK-488: rebuilt; context water only (`sub` from `water=*` and the waterway class, 13 tunnelled
+    // streams out); with those masked the city is as before, and the state hash stays.
+    'dcc080cc0f4f3d6a616ee797f2f3ccaa55bc3e9539730e72786b97eec4817e5f',
   );
   // TASK-204 re-pinned (group chains follow the route's planned movements; changes off the
   // planned lane prepare for a later turn).
@@ -327,8 +334,14 @@ test('Freiburg passes its own gate at the showcase demand', () => {
   // TASK-386: trunk crossings and straight bands (1,529 to 1,530 completed, 60.6 to 59.2 s).
   // TASK-397: the mini-roundabout n:347's movements go round its island (1,530 to 1,528
   // completed, 59.2 to 60.3 s).
-  // TASK-443: A/B on by default (1,528 completed, as before).
-  expect(morning.stateHash).toBe(2057201769);
+  // TASK-431: four roads' forks and pk:2719's entry (1,528 to 1,527 completed, 60.3 to 60.4 s).
+  // TASK-443: A/B on by default.
+  // TASK-444: a tail in the mouth of a fork.
+  // TASK-460: the way ahead past a short lane (1,528 to 1,527 completed, 60.8 to 60.3 s).
+  // TASK-471: r:818#0's stop line at n:413 moves back 0.7 m, clear of the other road's lane.
+  // TASK-437 phase 3: three mapped transitions (r:775 at n:652, r:818 at n:413, r:877 at n:131)
+  // run on from the lanes they continue; the cuts at those nodes move (1,528 completed).
+  expect(morning.stateHash).toBe(1547576930);
   expect(morning.failedByReason.gridlocked).toBe(0);
   expect(morning.stalledHeads).toBe(0);
   expect(morning.failedByReason.no_route).toBe(0);

@@ -1,13 +1,21 @@
 import { expect, test } from 'vitest';
+import { compile } from '../../src/network';
 import { buildCity } from '../../src/fixtures/build-city';
 import type { CompiledCity } from '../../src/network';
-import { vehicleClasses, type TripRequest } from '../../src/schema';
-import type { BusCall, BusRun } from '../../src/sim/bus';
+import { vehicleClasses, type City, type TripRequest } from '../../src/schema';
 import { createEngine } from '../../src/sim/engine';
 import { DEFAULT_SIM_PARAMS } from '../../src/sim/params';
 import { OFF_LANE } from '../../src/sim/vehicle';
 import { limit } from '../timeouts';
-import { lineHour, type LineName } from './bus-fixtures';
+import {
+  busRecords,
+  finished,
+  lineHour,
+  withBusPlan,
+  type BusCall,
+  type BusRun,
+  type LineName,
+} from './bus-fixtures';
 import { sampleConflictZones } from './conflict-zone-safety';
 import { scenario, setup } from './fixtures';
 
@@ -56,16 +64,16 @@ function street(lanes = 1, lengthM = 800) {
     stops: stops.map((s) => ({ laneId, positionM: 300, dwellS: 20, bay: 'lane', ...s })),
     exit: { laneId: onwardId, positionM: 180 },
   });
-  return { compiled, cars, run, laneId, onwardId, short: short! };
+  return { city, compiled, cars, run, laneId, onwardId, short: short! };
 }
 
-function load(compiled: CompiledCity, buses: BusRun[], trips: TripRequest[] = []) {
+function load(city: City, buses: BusRun[], trips: TripRequest[] = [], maxSpeedMps?: number) {
   const engine = createEngine();
   engine.load({
-    compiled,
+    compiled: setup(withBusPlan(city, buses, { maxSpeedMps })),
     scenario: scenario(),
     trips,
-    buses,
+    busService: true,
     params: steady,
     debugLaneOrder: true,
     debugSkips: true,
@@ -102,19 +110,23 @@ function assertNoOverlap(engine: Engine, compiled: CompiledCity) {
 }
 
 test('T424 a bus stops at each stop, dwells exactly, holds at a timing point and leaves', () => {
-  const { compiled, run } = street();
-  const dwell = (arriveS: number) => (arriveS > 0 ? 17.3 : 0);
-  const engine = load(compiled, [
-    run(100, [
-      { positionM: 200, dwellS: dwell },
-      { positionM: 400, dwellS: 10, timingPoint: true, departS: 300 },
-      { positionM: 600, dwellS: 10, departS: 900 },
-    ]),
-  ]);
+  const { city, run } = street();
+  const engine = load(
+    city,
+    [
+      run(110, [
+        { positionM: 200, dwellS: 17.3 },
+        { positionM: 400, dwellS: 10, timingPoint: true },
+        { positionM: 600, dwellS: 10 },
+      ]),
+    ],
+    [],
+    2, // planned at walking pace, so it is early everywhere
+  );
   const standing = [0, 0, 0];
   let braking = 0;
   let before = 0;
-  while (engine.metrics().trips.completed === 0 && engine.timeS < 1000) {
+  while (finished(engine) === 0 && engine.timeS < 1000) {
     engine.step();
     const snapshot = engine.snapshot();
     if (!snapshot.count) continue;
@@ -126,8 +138,9 @@ test('T424 a bus stops at each stop, dwells exactly, holds at a timing point and
       if (speedMps === 0 && Math.abs(positionM - at) <= 0.5) standing[i]! += 0.1;
     });
   }
-  const [record] = engine.buses();
+  const [record] = busRecords(engine);
   expect(record!.exitedS).not.toBeNull();
+  const planned = engine.busRuns()[0]!.calls;
   expect(record!.calls.map((c) => c.departS - c.readyS)).toEqual([
     expect.closeTo(0, 6),
     expect.closeTo(0, 6),
@@ -135,9 +148,15 @@ test('T424 a bus stops at each stop, dwells exactly, holds at a timing point and
   ]);
   const [a, b, c] = record!.calls;
   expect(a!.departS - a!.arriveS).toBeCloseTo(17.3, 6);
-  expect(b!.departS).toBeCloseTo(300, 6); // early, and waits
+  expect(b!.departS).toBeCloseTo(planned[2]!.plannedDepartS, 0); // early, and waits
+  expect(b!.departS).toBeGreaterThanOrEqual(planned[2]!.plannedDepartS - 1e-6);
   expect(b!.heldS).toBeGreaterThan(50);
   expect(c!.departS - c!.arriveS).toBeCloseTo(10, 6); // early, but no timing point
+  expect(c!.departS).toBeLessThan(planned[3]!.plannedDepartS - 20);
+  // The ledger has the calls the bus made.
+  expect(planned.slice(1, 4).map(({ arrivedS, departedS }) => [arrivedS, departedS])).toEqual(
+    record!.calls.map(({ arriveS, departS }) => [arriveS, departS]),
+  );
   standing.forEach((s, i) => {
     const call = record!.calls[i]!;
     expect(Math.abs(s - (call.departS - call.arriveS))).toBeLessThan(0.35);
@@ -155,7 +174,7 @@ test('T424 a stop just past a junction is braked for from the approach', () => {
   road(b, node(300, 300));
   const compiled = setup(city);
   const lane = (k: number) => compiled.lanes[compiled.roads[k]!.lanes[0]!]!.id;
-  const engine = load(compiled, [
+  const engine = load(city, [
     {
       id: 'near',
       departS: 100,
@@ -166,38 +185,39 @@ test('T424 a stop just past a junction is braked for from the approach', () => {
   ]);
   let braking = 0;
   let before = 0;
-  while (!engine.buses()[0]!.calls.length && engine.timeS < 300) {
+  const calls = () => engine.buses()[0]!.calls.length;
+  while (calls() < 2 && engine.timeS < 300) {
     engine.step();
     if (!engine.snapshot().count) continue;
     const { speedMps } = engine.inspect(1)!;
     if (before > 0.5) braking = Math.max(braking, (before - speedMps) / 0.1);
     before = speedMps;
   }
-  expect(engine.buses()[0]!.calls).toHaveLength(1);
+  expect(calls()).toBe(2);
   expect(braking).toBeLessThan(2.5);
 });
 
 test('T424 buses bunching at a stop queue without overlap and call in order', () => {
-  const { compiled, run } = street();
+  const { city, compiled, run } = street();
   const engine = load(
-    compiled,
-    [0, 4, 8, 12].map((d) => run(100 + d, [{ dwellS: 30 }, { positionM: 500, dwellS: 30 }])),
+    city,
+    [0, 4, 8, 12].map((d) => run(110 + d, [{ dwellS: 30 }, { positionM: 500, dwellS: 30 }])),
   );
-  while (engine.metrics().trips.completed < 4 && engine.timeS < 1200) {
+  while (finished(engine) < 4 && engine.timeS < 1200) {
     engine.step();
     assertNoOverlap(engine, compiled);
   }
-  const records = engine.buses();
-  expect(engine.metrics().trips.completed).toBe(4);
+  const records = busRecords(engine);
+  expect(finished(engine)).toBe(4);
   for (let k = 1; k < 4; k++)
     expect(records[k]!.calls[0]!.arriveS).toBeGreaterThan(records[k - 1]!.calls[0]!.departS);
 });
 
 test('T424 a car behind a bus at a lane stop waits for it in a one-lane street', () => {
-  const { compiled, cars, run } = street();
-  const engine = load(compiled, [run(100, [{ dwellS: 60 }])], cars([112]));
+  const { city, compiled, cars, run } = street();
+  const engine = load(city, [run(110, [{ dwellS: 60 }])], cars([122]));
   let waited = 0;
-  while (engine.metrics().trips.completed < 2 && engine.timeS < 600) {
+  while (finished(engine) < 2 && engine.timeS < 600) {
     engine.step();
     assertNoOverlap(engine, compiled);
     const car = engine.inspect(1);
@@ -207,69 +227,73 @@ test('T424 a car behind a bus at a lane stop waits for it in a one-lane street',
     }
   }
   expect(waited).toBeGreaterThan(40);
-  const [car, bus] = [engine.inspect(1)!, engine.buses()[0]!];
+  const [car, bus] = [engine.inspect(1)!, busRecords(engine)[0]!];
   expect(car.arrivedS).toBeGreaterThan(bus.calls[0]!.departS);
   expect(car.respawns).toBe(0);
 });
 
 test('T424 a car behind a bus at a lane stop passes by the second lane', () => {
-  const { compiled, cars, run } = street(2);
-  const engine = load(compiled, [run(100, [{ dwellS: 60 }])], cars([112]));
-  while (engine.metrics().trips.completed < 2 && engine.timeS < 600) {
+  const { city, compiled, cars, run } = street(2);
+  const engine = load(city, [run(110, [{ dwellS: 60 }])], cars([122]));
+  while (finished(engine) < 2 && engine.timeS < 600) {
     engine.step();
     assertNoOverlap(engine, compiled);
   }
-  const [car, bus] = [engine.inspect(1)!, engine.buses()[0]!];
+  const [car, bus] = [engine.inspect(1)!, busRecords(engine)[0]!];
   expect(car.arrivedS).toBeLessThan(bus.calls[0]!.departS);
 });
 
 test('T424 a bus waits beside a full stop lane, changes over and calls at the kerb', () => {
-  const { compiled, cars, run, short } = street(2);
+  const { city, compiled, cars, run, short } = street(2);
   const left = compiled.lanes[compiled.roads[0]!.lanes[0]!]!.id;
   // Cars bound for a place on this road keep its lane; they queue past the second bus's stop
   // behind the first, which dwells at 500 m.
-  const late = run(190, [{ positionM: 400 }]);
+  const late = run(200, [{ positionM: 400 }]);
   late.start = { laneId: left, positionM: 360 };
   const queue = cars(
-    Array.from({ length: 22 }, (_, i) => 105 + 2 * i),
+    Array.from({ length: 22 }, (_, i) => 115 + 2 * i),
     short,
   );
-  const engine = load(compiled, [run(100, [{ positionM: 500, dwellS: 160 }]), late], queue);
+  const engine = load(city, [run(110, [{ positionM: 500, dwellS: 160 }]), late], queue);
   let beside = 0;
-  while (engine.metrics().trips.completed < 24 && engine.timeS < 900) {
+  while (finished(engine) < 24 && engine.timeS < 900) {
     engine.step();
     assertNoOverlap(engine, compiled);
     const bus = engine.inspect(24);
     if (bus?.state === 'driving' && bus.speedMps < 0.1 && bus.positionM > 390) beside += 0.1;
   }
-  const records = engine.buses();
+  const records = busRecords(engine);
   expect(beside).toBeGreaterThan(5);
   expect(records[1]!.calls).toHaveLength(1);
-  expect(records[1]!.calls[0]!.detoured).toBe(false);
-  expect(engine.metrics().trips.completed).toBe(24);
+  expect(records[1]!.calls[0]!.detour).toBeNull();
+  expect(finished(engine)).toBe(24);
   expect(engine.metrics().respawns).toBe(0);
 });
 
 test('T424 a bus in a bay frees its lane and merges back when a gap appears', () => {
-  const { compiled, cars, run, laneId } = street();
-  const departs = Array.from({ length: 30 }, (_, i) => 104 + 2.5 * i);
-  const engine = load(compiled, [run(100, [{ dwellS: 15, bay: 'layby' }])], cars(departs));
+  const { city, compiled, cars, run, laneId } = street();
+  const departs = Array.from({ length: 30 }, (_, i) => 114 + 2.5 * i);
+  const engine = load(
+    city,
+    [run(110, [{ dwellS: 15, bay: 'layby', letOut: false }])],
+    cars(departs),
+  );
   const lane = compiled.lanes[compiled.index.lane.get(laneId)!]!;
   const speeds = new Map<number, number>();
   let hardest = 0;
   let passed = 0;
   let wait = 0;
-  while (engine.metrics().trips.completed < 31 && engine.timeS < 900) {
+  while (finished(engine) < 31 && engine.timeS < 900) {
     engine.step();
     assertNoOverlap(engine, compiled);
-    const [call] = engine.buses()[0]!.calls;
+    const [call] = busRecords(engine)[0]!.calls;
     const snapshot = engine.snapshot();
     for (let i = 0; i < snapshot.count; i++) {
       const id = snapshot.id[i]!;
       if (id !== 31 && call && Number.isFinite(call.departS) && engine.timeS < call.departS + 10)
         hardest = Math.max(hardest, ((speeds.get(id) ?? 0) - snapshot.speed[i]!) / 0.1);
       speeds.set(id, snapshot.speed[i]!);
-      if (id === 31 && snapshot.lane[i] === OFF_LANE) {
+      if (id === 31 && call && snapshot.lane[i] === OFF_LANE) {
         wait += 0.1;
         // In the bay it stands a lane's width to the right of the stop.
         expect(snapshot.y[i]! - lane.polyline[0]!.y).toBeCloseTo(lane.widthM, 4);
@@ -280,8 +304,8 @@ test('T424 a bus in a bay frees its lane and merges back when a gap appears', ()
       for (let i = 1; i <= 30; i++)
         if (engine.inspect(i)?.state === 'completed') passed = Math.max(passed, i);
   }
-  const [call] = engine.buses()[0]!.calls;
-  expect(engine.metrics().trips.completed).toBe(31);
+  const [call] = busRecords(engine)[0]!.calls;
+  expect(finished(engine)).toBe(31);
   expect(call!.inBay).toBe(true);
   expect(wait).toBeGreaterThan(15);
   expect(passed).toBeGreaterThan(0); // cars went by while it stood there
@@ -290,46 +314,58 @@ test('T424 a bus in a bay frees its lane and merges back when a gap appears', ()
 });
 
 test('T424 a bay holds one bus; the next one dwells in the lane and goes first', () => {
-  const { compiled, run } = street();
-  const engine = load(compiled, [
-    run(100, [{ dwellS: 60, bay: 'layby' }]),
-    run(108, [{ dwellS: 20, bay: 'layby' }]),
+  const { city, compiled, run } = street();
+  const engine = load(city, [
+    run(110, [{ dwellS: 60, bay: 'layby' }]),
+    run(118, [{ dwellS: 20, bay: 'layby' }]),
   ]);
-  while (engine.metrics().trips.completed < 2 && engine.timeS < 600) {
+  while (finished(engine) < 2 && engine.timeS < 600) {
     engine.step();
     assertNoOverlap(engine, compiled);
   }
-  const [first, second] = engine.buses();
+  const [first, second] = busRecords(engine);
   expect(first!.calls[0]!.inBay).toBe(true);
   expect(second!.calls[0]!.inBay).toBe(false);
   expect(second!.calls[0]!.departS).toBeLessThan(first!.calls[0]!.departS);
-  expect(engine.metrics().trips.completed).toBe(2);
+  expect(finished(engine)).toBe(2);
 });
 
 test('T424 the 180 s gridlock rule leaves a bus on the road and counts it', () => {
-  const { compiled, run, onwardId } = street();
+  const { city, run, onwardId } = street();
   // The first bus dwells 400 s just past the junction; the second waits at the head of the lane
   // before it, with its exit full.
-  const engine = load(compiled, [
-    run(100, [{ laneId: onwardId, positionM: 13, dwellS: 400 }]),
-    run(110, [{ laneId: onwardId, positionM: 100, dwellS: 10 }]),
+  const engine = load(city, [
+    run(110, [{ laneId: onwardId, positionM: 13, dwellS: 400 }]),
+    run(120, [{ laneId: onwardId, positionM: 100, dwellS: 10 }]),
   ]);
-  while (engine.metrics().trips.completed < 2 && engine.timeS < 1000) engine.step();
-  expect(engine.metrics().trips.completed).toBe(2);
+  while (finished(engine) < 2 && engine.timeS < 1000) engine.step();
+  expect(finished(engine)).toBe(2);
   expect(engine.metrics().respawns).toBe(0);
   expect(engine.buses().map((b) => b.sparedJams)).toEqual([0, 2]);
 });
 
-test('T424 runs that do not fit the streets fail at load; live edits are refused', () => {
-  const { compiled, run, onwardId } = street(2);
+test('T424 a line that does not fit the streets is off, and no bus runs', () => {
+  const { city, compiled, run, onwardId } = street(2);
+  const off = (stops: Partial<BusCall>[]) => {
+    const result = compile(withBusPlan(city, [run(110, stops)]));
+    if (!result.ok) throw new Error('It must compile');
+    const engine = createEngine();
+    engine.load({ compiled: result.compiled, scenario: scenario(), trips: [], busService: true });
+    expect(engine.buses()).toEqual([]);
+    return result.compiled.transit!.lines[0]!.off;
+  };
+  expect(off([{ laneId: 'r:99#0' }])).toEqual(['transit_missing_ref']);
+  expect(off([{ laneId: compiled.lanes[0]!.id.replace('#0', '#7') }])).toEqual([
+    'transit_no_bus_lane',
+  ]);
+  expect(off([{ laneId: onwardId, positionM: 100 }, { positionM: 300 }])).toEqual([
+    'transit_path_broken',
+  ]);
+  // A bay off the kerb lane is not one: the bus dwells in its lane.
   const left = compiled.lanes[compiled.roads[0]!.lanes[0]!]!.id;
-  expect(() => load(compiled, [run(100, [{ positionM: 5 }])])).toThrow('does not fit');
-  expect(() => load(compiled, [run(100, [{ laneId: 'r:99#0' }])])).toThrow('no bus may use');
-  expect(() => load(compiled, [run(100, [{ laneId: left, bay: 'layby' }])])).toThrow('kerb');
-  const back = [{ laneId: onwardId, positionM: 100 }, { positionM: 300 }];
-  expect(() => load(compiled, [run(100, back)])).toThrow('no way');
-  expect(() => load(compiled, [run(100, [])])).toThrow('no stops');
-  expect(() => load(compiled, [run(100, [{}])]).patch(compiled)).toThrow('TASK-424');
+  const engine = load(city, [run(110, [{ laneId: left, bay: 'layby' }])]);
+  while (finished(engine) < 1 && engine.timeS < 600) engine.step();
+  expect(busRecords(engine)[0]!.calls).toMatchObject([{ inBay: false }]);
 });
 
 test.each([
@@ -349,14 +385,15 @@ test.each([
         }
         if (step % 100 === 99) hash = (Math.imul(hash, 31) + engine.stateHash()) >>> 0;
       }
-      const records = engine.buses();
+      const records = busRecords(engine);
       expect(records.map((r) => r.calls.length)).toEqual(runs.map((r) => r.stops.length));
       expect(records.map((r) => r.sparedJams)).toEqual([0, 0, 0, 0, 0]);
       for (const { vehicle, exitedS } of records) {
         expect(engine.inspect(vehicle)!.respawns).toBe(0);
         expect(exitedS).not.toBeNull();
       }
-      expect(engine.metrics().completedByClass.bus).toBeGreaterThanOrEqual(5);
+      expect(engine.metrics().completedByClass.bus).toBe(0);
+      expect(engine.metrics().buses!.ledger).toMatchObject({ runs: 5, done: 5, skipped: 0 });
       expect(engine.metrics().failedByReason.gridlocked).toBe(0);
       return hash;
     });

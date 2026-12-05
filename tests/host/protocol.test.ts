@@ -1,9 +1,11 @@
 import { afterEach, expect, test, vi } from 'vitest';
+import { busTown } from '../../src/fixtures/bus-town';
 import { grid5x5 } from '../../src/fixtures/grid5x5';
 import { createEditor } from '../../src/editor';
 import { createEngine } from '../../src/sim/engine';
 import { createEngineClient } from '../../src/host/client';
 import type { HostEvent, HostReply, HostWireRequest } from '../../src/host/protocol';
+import { generate } from '../../src/transit/generate';
 import { scenario, setup, trips } from '../sim/fixtures';
 
 afterEach(() => vi.unstubAllGlobals());
@@ -136,6 +138,19 @@ test('round-trips every request through the worker and matches replies by ID', a
   expect(restarted.parkingOccupancy).toHaveLength(input.compiled.parking.length);
   expect(restarted.parkedCars).toBeDefined();
   expect(await client.hash()).toBe(initialHash);
+
+  // TASK-453: bus lines of another city, and the run goes on as if nothing were.
+  const served = busTown();
+  const { demand } = scenario();
+  const made = await client.generateLines({
+    city: served,
+    compiled: setup(served),
+    seed: 2,
+    demand,
+  });
+  expect(made).toEqual(generate(served, 2, { demand }));
+  expect(Object.keys(made.transit.set.lines ?? {}).length).toBeGreaterThan(0);
+  expect(await client.hash()).toBe(initialHash);
   await client.step(10);
   expect(events).toHaveLength(1);
   expect(requests.map((request) => request.type)).toEqual([
@@ -155,6 +170,8 @@ test('round-trips every request through the worker and matches replies by ID', a
     'restart',
     'metricsSeries',
     'snapshot',
+    'hash',
+    'generateLines',
     'hash',
     'step',
   ]);

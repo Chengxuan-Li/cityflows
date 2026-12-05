@@ -32,12 +32,22 @@ import { drawStations } from './layers/stations';
 import { createLabelLayer } from './layers/labels';
 import { labelCandidates } from './labels';
 import { drawTramStops } from './layers/tram-stops';
+import { drawBusLines, noBusLines } from './layers/bus-lines';
+import { drawBusStops } from './layers/bus-stops';
+import { busLineShapes } from './bus-lines';
+import {
+  busStopPoint,
+  noBusStops,
+  pickBusStop,
+  placeBusStops,
+  type BusStopPlacement,
+} from './bus-stops';
 import { noTramStops, placeTramStops } from './tram-stops';
 import { drawLevelCrossings } from './layers/level-crossings';
 import { noLevelCrossings } from './level-crossings';
-import { noFurniture, placeStationFurniture } from './station-furniture';
-import { trainTimetable, trainsAt, type TrainPose } from '../network/trains';
-import { railTimetable } from '../network/trams';
+import { displaySource, noFurniture, placeStationFurniture } from './station-furniture';
+import { trainTimetable, type TrainPose } from '../network/trains';
+import { plannedTrains } from '../network/trams';
 import { railGeometry, pickRail } from './rail-geometry';
 import { drawLots } from './layers/stalls';
 import { walkGeometry } from './walk-geometry';
@@ -225,6 +235,7 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
   const map = new Container();
   const routeOverlay = new Graphics();
   const walkerRoute = new Graphics();
+  const lineOverlay = new Container();
   const selectionOverlay = new Graphics();
   const multiSelectionOverlay = new Graphics();
   const vehicleRing = new Graphics()
@@ -256,6 +267,10 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
   let aircraftTracks = new Map<number, AircraftPoseTrack>();
   let aircraftPlaying = false;
   let mapBounds: Box | null = null;
+  // TASK-466: the edge of the 2D aircraft and ground vehicle layers (and aircraft picking): the
+  // map's, widened to the airside's nodes and stands (a generated airport has no road south of its
+  // terminal). Jet bridges are drawn unbounded.
+  let airsideBounds: Box | null = null;
   // TASK-315: jet bridges, docked by the aircraft snapshot.
   let jetBridges: JetBridgeStates | null = null;
   let aircraftTimeS = 0;
@@ -265,14 +280,14 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
   const redrawGroundVehicles = () => {
     const byId = new Map(aircraftPoses.map((p) => [p.id, p]));
     const shown = groundTracks.poses.filter((p) => shownVehicle(p, byId));
-    groundVehicles.draw(shown, mapBounds);
+    groundVehicles.draw(shown, airsideBounds);
     canvas.dataset.groundVehicles = String(shown.length);
   };
   const redrawAircraft = () => {
     redrawGroundVehicles();
     aircraft.draw(
       aircraftPoses,
-      mapBounds,
+      airsideBounds,
       selection?.kind === 'aircraft' ? selection.id : null,
       city?.airside,
       jetBridges ? { states: jetBridges, timeS: aircraftTimeS } : undefined,
@@ -280,11 +295,11 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
     canvas.dataset.aircraft = String(
       aircraftPoses.filter(
         (p) =>
-          mapBounds &&
-          p.x >= mapBounds.minX &&
-          p.x <= mapBounds.maxX &&
-          p.y >= mapBounds.minY &&
-          p.y <= mapBounds.maxY,
+          airsideBounds &&
+          p.x >= airsideBounds.minX &&
+          p.x <= airsideBounds.maxX &&
+          p.y >= airsideBounds.minY &&
+          p.y <= airsideBounds.maxY,
       ).length,
     );
   };
@@ -293,6 +308,7 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
     groundVehicles.container,
     aircraft.container,
     night.container,
+    lineOverlay,
     labels.container,
     routeOverlay,
     walkerRoute,
@@ -324,9 +340,13 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
   let city: CompiledCity | undefined;
   let trainPoses: TrainPose[] = [];
   let trainTimeS = 0;
+  let statefulTrains = false;
   let trainsVisible = true;
   let stations: ReturnType<typeof drawStations> | undefined;
   let tramStops: ReturnType<typeof drawTramStops> | undefined;
+  let busPlacements: BusStopPlacement[] = [];
+  let busStops: ReturnType<typeof drawBusStops> | undefined;
+  let busLines: ReturnType<typeof drawBusLines> | undefined;
   let levelCrossings: ReturnType<typeof drawLevelCrossings> | undefined;
   let crossingStates: Uint8Array | undefined;
   let overhead: { grades: ReturnType<typeof drawCatenary>; counts: string } | undefined;
@@ -340,7 +360,23 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
     }
     canvas.dataset.catenary = visible && overhead ? overhead.counts : '';
   };
+  const drawSelected = (of: CompiledCity) => {
+    const stop = selection?.kind === 'busStop' ? selection.stop : null;
+    drawSelection(
+      selectionOverlay,
+      of,
+      shapes,
+      selection,
+      camera.zoom,
+      stop === null
+        ? null
+        : (busPlacements.find((p) => p.stop === stop)?.sign ??
+            busStopPoint(of, sourceGeometry, stop)),
+    );
+  };
   const updateStations = () => {
+    busStops?.update(camera.zoom, layerVisibility.busStops);
+    busLines?.update(camera.zoom, layerVisibility.busLines);
     levelCrossings?.update(camera.zoom, layerVisibility.rail);
     canvas.dataset.levelCrossings = JSON.stringify(
       layerVisibility.rail && levelCrossings ? levelCrossings.counts : noLevelCrossings,
@@ -352,6 +388,7 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
     const a = camera.screenToWorld({ x: 0, y: 0 }),
       b = camera.screenToWorld({ x: app.screen.width, y: app.screen.height });
     const view = { minX: a.x, minY: a.y, maxX: b.x, maxY: b.y };
+    stations.setSource(displaySource(vehicles.snapshot?.rail, statefulTrains));
     stations.update(camera.zoom, view, trainTimeS, layerVisibility.rail);
     tramStops?.update(camera.zoom, view, layerVisibility.rail);
     if (import.meta.env.MODE === 'test') {
@@ -377,8 +414,7 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
     if (!layerVisibility.rail) return;
     const controlled = vehicles.snapshot?.rail;
     trainPoses =
-      controlled?.trains ??
-      (city?.rail ? trainsAt(city.rail, railTimetable(city.rail), trainTimeS) : []);
+      controlled?.trains ?? (city?.rail ? plannedTrains(city.rail, trainTimeS).poses() : []);
     redrawTrains();
   };
   const redrawTrains = () => {
@@ -522,6 +558,16 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
     canvas.dataset.tramStops = JSON.stringify(
       layerVisibility.rail && tramStops ? tramStops.counts : noTramStops,
     );
+    if (busStops)
+      canvas.dataset.busStops = JSON.stringify(
+        layerVisibility.busStops ? busStops.counts : noBusStops,
+      );
+    else delete canvas.dataset.busStops;
+    if (busLines)
+      canvas.dataset.busLines = JSON.stringify(
+        layerVisibility.busLines ? busLines.counts : noBusLines,
+      );
+    else delete canvas.dataset.busLines;
     for (const grade of visibleGrades)
       grade.parkedCars.container.visible = layerVisibility.parkedCars;
     canvas.dataset.parkedCars = String(layerVisibility.parkedCars ? parkedCars.count : 0);
@@ -738,7 +784,7 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
     updateStations();
     if (city) drawParking(parking, city, parkingCounts, camera.zoom);
     updateLabels();
-    if (city) drawSelection(selectionOverlay, city, shapes, selection, camera.zoom);
+    if (city) drawSelected(city);
     redrawWalkers();
   });
   vehicles.setZoom(camera.zoom);
@@ -833,6 +879,14 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
       city = compiled;
       // The map's edge: its nodes' extent (aircraft beyond it are not drawn in 2D).
       mapBounds = compiled.nodes.length ? boxOf(compiled.nodes.map((n) => n.pos)) : null;
+      const airsidePoints = [
+        ...(compiled.airside?.nodes ?? []).map((n) => n.pos),
+        ...(compiled.airside?.stands ?? []).map((s) => s.pos),
+      ];
+      airsideBounds =
+        compiled.nodes.length || airsidePoints.length
+          ? boxOf([...compiled.nodes.map((n) => n.pos), ...airsidePoints])
+          : null;
       aircraftPoses = [];
       // Drop the last city's trains: while 3D is shown this view gets no snapshots, and a selection
       // would redraw them on this city's rail.
@@ -851,7 +905,9 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
       vehicles.setGeometry(compiled);
       if (sourceGeometry?.geo !== source?.geo) {
         tiles?.destroy();
-        tiles = source?.geo ? new Tiles(source.geo) : undefined;
+        // TASK-461: a generated city lies nowhere on the map, so it has no tiles.
+        tiles =
+          source?.geo && source.geo.source.kind !== 'generated' ? new Tiles(source.geo) : undefined;
       }
       sourceGeometry = source;
       selection = null;
@@ -941,6 +997,16 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
         const grade = grades.get(layer) ?? grades.get(0)!;
         grade.group.addChildAt(container, grade.group.getChildIndex(grade.places) + 1);
       }
+      busPlacements = placeBusStops(compiled, source);
+      busStops = compiled.transit ? drawBusStops(busPlacements) : undefined;
+      for (const [layer, { container }] of busStops?.grades ?? []) {
+        const grade = grades.get(layer) ?? grades.get(0)!;
+        grade.group.addChildAt(container, grade.group.getChildIndex(grade.places) + 1);
+      }
+      busLines?.graphics.destroy();
+      const lineShapes = busLineShapes(compiled, source);
+      busLines = lineShapes.length ? drawBusLines(lineShapes) : undefined;
+      if (busLines) lineOverlay.addChild(busLines.graphics);
       levelCrossings = drawLevelCrossings(compiled.rail?.facilities ?? [], compiled.rail);
       crossingStates = undefined;
       for (const [layer, { container }] of levelCrossings.grades) {
@@ -1289,6 +1355,9 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
       if (!deferDetails) drawDetails();
     },
     drawDetails,
+    setStatefulTrains(stateful) {
+      statefulTrains = stateful;
+    },
     setTiles(enabled) {
       invalidate();
       tilesEnabled = enabled;
@@ -1373,7 +1442,7 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
       invalidate();
       selection = next;
       redrawTrains();
-      if (city) drawSelection(selectionOverlay, city, shapes, selection, camera.zoom);
+      if (city) drawSelected(city);
       const snapshot = vehicles.snapshot;
       selectedVehicle =
         snapshot && selection?.kind === 'vehicle'
@@ -1550,12 +1619,13 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
             )
           : null;
       return (
-        pickAircraft(aircraftPoses, point, mapBounds) ??
+        pickAircraft(aircraftPoses, point, airsideBounds) ??
         train ??
         vehicle ??
         (walker?.kind === 'vehicle' ? { kind: 'walker' as const, id: walker.id } : null) ??
         (parked === null ? null : { kind: 'parked' as const, space: parked }) ??
         (city && layerVisibility.parkingOccupancy ? pickParking(city, point, camera.zoom) : null) ??
+        (layerVisibility.busStops ? pickBusStop(busPlacements, point, camera.zoom) : null) ??
         (city && layerVisibility.rail ? pickRail(city, point, camera.zoom, roadGrade) : null) ??
         staticHit ??
         null

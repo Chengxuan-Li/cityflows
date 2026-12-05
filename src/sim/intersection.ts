@@ -1,10 +1,11 @@
-import { headingAtDistance } from '../geo/polyline';
+import { headingAtDistance, pointAtDistance } from '../geo/polyline';
 import type { CMovement, CompiledCity } from '../network';
 import { reservesCrossingSpace } from '../network/keep-clear';
-import { railTimetable } from '../network/trams';
+import { tracksInService } from '../network/trams';
 import { vehicleClasses, type SimParams } from '../schema';
 import { reachableLanes, type Route } from '../routing';
 import { AMBER, GREEN, RED, createSignalControl, type SignalControl } from './signals';
+import { boxesOverlap, type PlanBox } from './ground-vehicles';
 import { createVehicleProfiles, DRIVING, type Vehicles } from './vehicle';
 
 /** Constant current acceleration, then the speed cap; a stop short of the target is unreachable. */
@@ -22,11 +23,34 @@ function travelTime(distance: number, speed: number, cap: number, acceleration: 
   return (cap - speed) / acceleration + (distance - acceleratingDistance) / cap;
 }
 
+/** TASK-444: kept on each side of a body that another would pass through. */
+const TAIL_MARGIN_M = 0.1;
+
+const busClass = vehicleClasses.indexOf('bus');
+
+/** `waitsFor`: no movement, or the exit lane. */
+const NOTHING = -1;
+const EXIT = -2;
+
+/** TASK-490: how long a head stands at its line before drivers who can still stop let it in. */
+const LET_IN_AFTER_S = 60;
+const STREAM = 1;
+const ROOM = 2;
+
 export type IntersectionObserver = (
   id: number,
   movement: CMovement,
   reason:
-    'signal' | 'stop' | 'box' | 'exit-full' | 'movement' | 'approach' | 'gap' | 'merge' | 'granted',
+    | 'signal'
+    | 'stop'
+    | 'box'
+    | 'exit-full'
+    | 'movement'
+    | 'approach'
+    | 'gap'
+    | 'merge'
+    | 'let-in'
+    | 'granted',
   other?: CMovement,
 ) => void;
 
@@ -79,6 +103,8 @@ export function createIntersections(
   const redGrants = new Uint8Array(vehicles.count);
   // Retain provenance until the rear clears the exit, without treating same-path leaders as conflicts.
   const exitedFrom = new Int32Array(vehicles.count).fill(-1);
+  // TASK-460: the movements taken before `exitedFrom`, the last first, as far back as the body may reach.
+  const earlier = Array.from({ length: vehicles.count }, (): number[] => []);
   // TASK-230: the cars holding a grant, at `grantedAt` (-1 for none), so that `signals` visits
   // them instead of every car. Listed from `grants` at the first `signals`: a live edit's patch
   // writes the carried grants into the new array before it.
@@ -93,6 +119,19 @@ export function createIntersections(
   const atStopSign = (movement: CMovement) => !inner(movement) && stopSign[movement.idx] === 1;
   const needsStop = (movement: CMovement) =>
     atStopSign(movement) || (!inner(movement) && onRed(movement));
+  // TASK-445, read and written only with `driver.waitingHeadKeepsClaim`: what a car's last refusal
+  // was for (a conflicting movement, or its exit lane) and in which `resolve`, and whether a car it
+  // does not outrank has gone before it into that exit lane.
+  const { waitingHeadKeepsClaim } = params.driver;
+  const waitsFor = new Int32Array(vehicles.count).fill(NOTHING);
+  const refusedAt = new Int32Array(vehicles.count);
+  let resolves = 0;
+  const passed = new Uint8Array(vehicles.count);
+  // TASK-490, read and written only with `driver.letWaitingHeadIn`: the `resolve` in which a car was
+  // last refused for the traffic of another movement (`STREAM`) or for room on its exit (`ROOM`).
+  const { letWaitingHeadIn } = params.driver;
+  const heldAt = new Int32Array(vehicles.count).fill(-2);
+  const heldFor = new Uint8Array(vehicles.count);
   const candidates = compiled.nodes.map((): number[] => []);
   const activeNodes: number[] = [];
   const headings = compiled.lanes.map((lane) =>
@@ -100,6 +139,7 @@ export function createIntersections(
   );
   const profiles = createVehicleProfiles(params);
   const profile = (id: number) => profiles[vehicles.vclass[id]!]!;
+  const longestM = Math.max(...profiles.map((p) => p.lengthM));
   const allowedLanes = vehicleClasses.map((name) =>
     compiled.lanes.map((lane) => lane.allowed.includes(name)),
   );
@@ -245,12 +285,18 @@ export function createIntersections(
         while (lane.lengthM < profile(id).lengthM + params.idm.minGapM) {
           const step = plan.step + movements.length;
           if (step === plan.route.roads.length - 1) break;
-          const next = lane.out.find(
+          const onward = lane.out.filter(
             (m) =>
               continuations[m] &&
               compiled.lanes[compiled.movements[m]!.toLane]!.road === plan.route.roads[step + 1] &&
               allowedLanes[vehicles.vclass[id]!]![compiled.movements[m]!.toLane],
           );
+          // TASK-470: into the lane the route planned, or one it can go on from; a body longer than
+          // that road cannot change lanes on it.
+          const next =
+            onward.find((m) => m === planned[step]) ??
+            onward.find((m) => usableExit([...movements, m])) ??
+            onward[0];
           if (next === undefined) break;
           movements.push(next);
           lane = compiled.lanes[compiled.movements[next]!.toLane]!;
@@ -275,7 +321,10 @@ export function createIntersections(
   }
 
   function release(id: number) {
-    if (vehicles.lane[id]! < 0) exitedFrom[id] = grants[id]!;
+    if (vehicles.lane[id]! < 0) {
+      exitedFrom[id] = grants[id]!;
+      passed[id] = 0;
+    }
     occupancy[grants[id]!] = occupancy[grants[id]!]! - 1;
     grants[id] = -1;
     redGrants[id] = 0;
@@ -359,7 +408,80 @@ export function createIntersections(
     other?: CMovement,
   ) {
     options.onDecision?.(id, movement, reason, other);
+    if (waitingHeadKeepsClaim) {
+      refusedAt[id] = resolves;
+      waitsFor[id] =
+        reason === 'movement' || reason === 'approach'
+          ? other!.idx
+          : reason === 'exit-full' || reason === 'box'
+            ? EXIT
+            : NOTHING;
+    }
+    if (letWaitingHeadIn) {
+      heldFor[id] =
+        reason === 'movement' || reason === 'approach' || reason === 'gap' || reason === 'merge'
+          ? STREAM
+          : reason === 'exit-full' || reason === 'box'
+            ? ROOM
+            : 0;
+      heldAt[id] = heldFor[id] ? resolves : -2;
+    }
     return false;
+  }
+
+  /** TASK-490: whether car `id`, about to take `movement`, lets in the head of a conflicting
+   * movement that has stood at its line for `LET_IN_AFTER_S` and longer than `id`, and was refused
+   * in this `resolve` or the last for the traffic (any conflicting movement) or for room on the exit
+   * lane both want. Only a driver who can still stop before its line, and not at a signal or a
+   * junction group. */
+  function letsIn(id: number, movement: CMovement) {
+    const node = compiled.nodes[movement.node]!;
+    if (node.signal || node.group !== undefined) return null;
+    const toStop = compiled.lanes[movement.fromLane]!.stopM - params.idm.minGapM;
+    const room = toStop - vehicles.position[id]!;
+    if (vehicles.speed[id]! ** 2 > 2 * profile(id).idm.bMps2 * Math.max(0, room)) return null;
+    for (const idx of movement.conflicts) {
+      const other = compiled.movements[idx]!;
+      const head = vehicles.first(other.fromLane);
+      if (
+        head === -1 ||
+        head === id ||
+        vehicles.movement[head] !== idx ||
+        vehicles.state[head] !== DRIVING ||
+        grants[head] !== -1 ||
+        heldAt[head]! < resolves - 1 ||
+        vehicles.stopped[head]! < LET_IN_AFTER_S ||
+        vehicles.stopped[head]! < vehicles.stopped[id]! ||
+        (vehicles.stopped[head] === vehicles.stopped[id] && head > id) ||
+        (heldFor[head] === ROOM && other.toLane !== movement.toLane)
+      )
+        continue;
+      return other;
+    }
+    return null;
+  }
+
+  /** TASK-445: the car first on the lane of `other`, a movement that conflicts with `movement`, when
+   * it was refused in this `resolve` or the last for that stream: for its cars, if `other` has the
+   * higher priority, or for room on the exit lane both want. Otherwise -1. Not at signals, groups
+   * and merges. */
+  function heldHead(movement: CMovement, other: CMovement) {
+    const node = compiled.nodes[movement.node]!;
+    if (node.signal || node.group !== undefined || other.turn === 'merge') return -1;
+    const head = vehicles.first(other.fromLane);
+    if (
+      head === -1 ||
+      vehicles.movement[head] !== other.idx ||
+      vehicles.state[head] !== DRIVING ||
+      grants[head] !== -1 ||
+      refusedAt[head]! < resolves - 1
+    )
+      return -1;
+    const waits =
+      waitsFor[head] === EXIT
+        ? other.toLane === movement.toLane
+        : waitsFor[head] === movement.idx && other.priority > movement.priority;
+    return waits ? head : -1;
   }
 
   function exitRear(tail: number, horizon: number) {
@@ -439,10 +561,7 @@ export function createIntersections(
   const railBands = compiled.lanes.map(() => [] as { fromM: number; toM: number }[]);
   const rail = compiled.rail;
   if (rail?.facilities?.length) {
-    const table = railTimetable(rail);
-    const tracks = new Set(
-      table.departures.flatMap((d) => table.routes[d.route]!.sections.map((s) => s.track)),
-    );
+    const tracks = tracksInService(rail);
     for (const facility of rail.facilities) {
       if (facility.railSpans?.some((span) => tracks.has(span.track)))
         for (const span of facility.spans ?? [])
@@ -573,10 +692,31 @@ export function createIntersections(
     return null;
   }
 
+  // TASK-470: the exit lanes of the node `resolve` is at whose room a standing bus further ahead in
+  // the node's order waits for, and its length. Not at groups, whose exit is a chain's. Only a bus,
+  // which nothing takes off the road; a truck that waits so is respawned.
+  const awaited: { lane: number; lengthM: number }[] = [];
+  function waitsForRoom(id: number, movement: CMovement) {
+    if (vehicles.vclass[id] === busClass && compiled.nodes[movement.node]!.group === undefined)
+      awaited.push({ lane: movement.toLane, lengthM: profile(id).lengthM });
+  }
+  /** Room comes a car's length at a time: a shorter body does not take what a longer one ahead of it
+   * in the order waits for. */
+  const roomTaken = (id: number, movement: CMovement) =>
+    awaited.some((a) => a.lane === movement.toLane && a.lengthM > profile(id).lengthM);
+
   function canGrant(id: number, movement: CMovement) {
     if (!signalAllows(id, movement)) return refuse(id, movement, 'signal');
-    const blocked = blockedExit(id, movement) ?? (obstructsRailExit(id, movement) ? 'box' : null);
-    if (blocked) return refuse(id, movement, blocked);
+    const full = blockedExit(id, movement);
+    const blocked = full ?? (obstructsRailExit(id, movement) ? 'box' : null);
+    if (blocked) {
+      if (full && vehicles.stopped[id]! > 0) waitsForRoom(id, movement);
+      return refuse(id, movement, blocked);
+    }
+    if (roomTaken(id, movement)) return refuse(id, movement, 'exit-full');
+    // TASK-490: a driver lets in a head that has waited long for this traffic or this room.
+    const waiting = letWaitingHeadIn ? letsIn(id, movement) : null;
+    if (waiting) return refuse(id, movement, 'let-in', waiting);
     const control = compiled.nodes[movement.node]!.control;
     for (let i = 0; i < movement.conflicts.length; i++) {
       const idx = movement.conflicts[i]!;
@@ -618,13 +758,22 @@ export function createIntersections(
             return refuse(id, movement, 'approach', other);
         }
       }
+      // TASK-445: a car does not go before one that outranks it and waits for its stream. In a
+      // jam they take turns: a standing car waits for a head its stream has already gone before.
+      const head = waitingHeadKeepsClaim && !passed[id] ? heldHead(movement, other) : -1;
+      if (
+        head !== -1 &&
+        (other.priority > movement.priority || (passed[head] && vehicles.stopped[id]! > 0))
+      )
+        return refuse(id, movement, 'gap', other);
       if (inner(movement) || (control !== 'yield' && control !== 'stop' && !onRed(movement)))
         continue;
       const higher = compiled.movements[idx]!;
       if (onRed(movement)) {
         if (colors[idx] === RED && !higher.turnOnRed) continue;
       } else if (higher.priority <= movement.priority) continue;
-      const length = compiled.lanes[higher.fromLane]!.stopM;
+      // TASK-471: the gap is the rest of the lane to the junction, not to its (moved) line.
+      const length = compiled.lanes[higher.fromLane]!.lengthM;
       for (
         let approaching = vehicles.first(higher.fromLane);
         approaching !== -1;
@@ -642,6 +791,189 @@ export function createIntersections(
       }
     }
     return mergeAllows(id, movement) || refuse(id, movement, 'merge');
+  }
+
+  /** Car `id` leaves `movement` for the lane it ends in. */
+  function exit(id: number, movement: number) {
+    const before = earlier[id]!;
+    if (exitedFrom[id] === -1) before.length = 0;
+    else before.unshift(exitedFrom[id]!);
+    exitedFrom[id] = movement;
+    let newer = compiled.movements[movement]!;
+    let coveredM = newer.lengthM;
+    let kept = 0;
+    for (; kept < before.length; kept++) {
+      const older = compiled.movements[before[kept]!];
+      coveredM += compiled.lanes[newer.fromLane]!.lengthM;
+      if (older?.toLane !== newer.fromLane || coveredM >= profile(id).lengthM) break;
+      coveredM += older.lengthM;
+      newer = older;
+    }
+    before.length = kept;
+  }
+
+  const cameBy = (id: number, back: number) =>
+    (back === 0 ? exitedFrom[id] : earlier[id]![back - 1]) ?? -1;
+
+  /** The movement car `id` takes from `lane` at `step` of its route, as far as that is planned, or -1. */
+  function plannedFrom(id: number, lane: number, step: number) {
+    const cleared = groupPaths[id]?.movements.find((m) => compiled.movements[m]!.fromLane === lane);
+    if (cleared !== undefined) return cleared;
+    const planned = vehicles.route[id]?.movements[step] ?? -1;
+    return compiled.movements[planned]?.fromLane === lane ? planned : -1;
+  }
+
+  let found = -1;
+  let foundStartM = 0;
+  let foundWay: number[] = [];
+  const way: number[] = [];
+  /** Takes the car that left a lane by movement `idx` (with `onIt`, or is on it) whose rear is the
+   * least far past the movement's start, `startM` past the lane's end. A car on the movement counts
+   * wherever its rear is, one farther on only if its rear is short of `rearM`: the search follows the
+   * lanes until no body reaches back to there. */
+  function findTail(idx: number, startM: number, rearM: number, onIt: boolean) {
+    const movement = compiled.movements[idx]!;
+    way.push(idx);
+    let car = onIt ? vehicles.last(-idx - 1) : -1;
+    let moves = way.length - 1;
+    if (car === -1) {
+      startM += movement.lengthM;
+      car = vehicles.last(movement.toLane);
+      moves++;
+    }
+    if (car === -1) {
+      startM += compiled.lanes[movement.toLane]!.lengthM;
+      if (startM < rearM + longestM)
+        for (const next of compiled.lanes[movement.toLane]!.out)
+          findTail(next, startM, rearM, true);
+    } else {
+      const carRearM = startM + vehicles.position[car]! - profile(car).lengthM;
+      let came = moves === 0 || carRearM < rearM;
+      for (let i = 0; came && i < moves; i++) came = cameBy(car, i) === way[moves - 1 - i];
+      if (came && (found === -1 || carRearM < tailRearM())) {
+        found = car;
+        foundStartM = startM;
+        foundWay = way.slice();
+      }
+    }
+    way.pop();
+  }
+  const tailRearM = () => foundStartM + vehicles.position[found]! - profile(found).lengthM;
+
+  /** TASK-460: of the cars on the movements out of `lane`, and those farther on with the rear less
+   * than `rearM` past its end, the one with the rear nearest it, or -1; `tailStartM` is how far past
+   * the end what its front is on starts, and `tailRearM` where its rear is. */
+  function tailPast(lane: number, rearM: number) {
+    found = -1;
+    for (const idx of compiled.lanes[lane]!.out) findTail(idx, 0, rearM, true);
+    return found;
+  }
+
+  /** Car `id`'s body with its front `frontM` past the start of the movement `moves[base]`, on the
+   * lines of the movements it took or takes and of the lanes between them. */
+  function bodyOn(id: number, moves: readonly number[], base: number, frontM: number): PlanBox {
+    const { lengthM } = profile(id);
+    const at = (distanceM: number) => {
+      let i = base;
+      let movement = compiled.movements[moves[i]!]!;
+      let m = distanceM;
+      for (;;) {
+        if (m < 0) {
+          const lane = compiled.lanes[movement.fromLane]!;
+          if (lane.lengthM + m >= 0 || i === 0)
+            return pointAtDistance(lane.polyline, lane.cumulative, lane.lengthM + m);
+          movement = compiled.movements[moves[--i]!]!;
+          m += lane.lengthM + movement.lengthM;
+          if (m >= 0) return pointAtDistance(movement.polyline, movement.cumulative, m);
+        } else {
+          if (m < movement.lengthM)
+            return pointAtDistance(movement.polyline, movement.cumulative, m);
+          const lane = compiled.lanes[movement.toLane]!;
+          m -= movement.lengthM;
+          if (m <= lane.lengthM || i === moves.length - 1)
+            return pointAtDistance(lane.polyline, lane.cumulative, m);
+          m -= lane.lengthM;
+          movement = compiled.movements[moves[++i]!]!;
+        }
+      }
+    };
+    const front = at(frontM);
+    const rear = at(frontM - lengthM);
+    const { widthM } = params.vehicleClasses[vehicleClasses[vehicles.vclass[id]!]!];
+    return {
+      x: (front.x + rear.x) / 2,
+      y: (front.y + rear.y) / 2,
+      heading: Math.atan2(front.y - rear.y, front.x - rear.x),
+      lengthM,
+      widthM: widthM + 2 * TAIL_MARGIN_M,
+    };
+  }
+
+  /** The movements by which car `id` came to the lane `movement` leaves, the first first: those its
+   * body may reach back over, less the last `skip` it took. */
+  function wayBack(id: number, movement: number, skip: number) {
+    const moves: number[] = [];
+    let { fromLane } = compiled.movements[movement]!;
+    for (let i = skip; i <= earlier[id]!.length; i++) {
+      const came = compiled.movements[cameBy(id, i)];
+      if (came?.toLane !== fromLane) break;
+      moves.unshift(came.idx);
+      fromLane = came.fromLane;
+    }
+    return moves;
+  }
+
+  let tailAt = Infinity;
+  /** TASK-444: the car that left `movement`'s lane by another movement, is farther along than `id`
+   * (whose front is `frontM` past the movement's start), still has its tail short of that movement's
+   * end, wherever its front is (TASK-460), and whose body `id`'s own body would meet on `movement`; or
+   * -1. `tailAtM` is how far past the start `id`'s front then is. Farther along is by the rears, so no
+   * two cars wait for each other. A front still on a movement counts only once `id` is past the mouth:
+   * until then the car is its leader anyway. */
+  function tailInMouth(id: number, movement: CMovement, frontM: number) {
+    const { lengthM } = profile(id);
+    let nearest = -1;
+    tailAt = Infinity;
+    let own: number[] | undefined;
+    let ownBase = 0;
+    for (const idx of compiled.lanes[movement.fromLane]!.out) {
+      if (idx === movement.idx) continue;
+      const other = compiled.movements[idx]!;
+      found = -1;
+      findTail(idx, 0, other.lengthM, frontM > 0);
+      const tail = found;
+      if (tail === -1) continue;
+      const tailRear = tailRearM();
+      if (tailRear >= other.lengthM || tailRear <= frontM - lengthM) continue;
+      const on = vehicles.lane[tail]! < 0 ? 1 : 0;
+      const tailBack = wayBack(tail, idx, foundWay.length - on);
+      const tailFront = foundStartM + vehicles.position[tail]!;
+      const body = bodyOn(tail, [...tailBack, ...foundWay], tailBack.length, tailFront);
+      if (!own) {
+        own = wayBack(id, movement.idx, 0);
+        ownBase = own.length;
+        own.push(movement.idx);
+        // As far on as its body reaches past the movement.
+        let lane = movement.toLane;
+        let coveredM = compiled.lanes[lane]!.lengthM;
+        for (let step = vehicles.routeStep[id]! + 1; coveredM < lengthM; step++) {
+          const next = plannedFrom(id, lane, step);
+          if (next === -1) break;
+          own.push(next);
+          lane = compiled.movements[next]!.toLane;
+          coveredM += compiled.movements[next]!.lengthM + compiled.lanes[lane]!.lengthM;
+        }
+      }
+      // Short of both the mouth and the tail's rear it is still behind the tail on their lane.
+      const until = Math.min(tailAt, movement.lengthM + lengthM);
+      for (let at = Math.max(frontM, Math.min(0, tailRear)); at < until; at += 0.25)
+        if (boxesOverlap(bodyOn(id, own, ownBase, at), body)) {
+          nearest = tail;
+          tailAt = at;
+          break;
+        }
+    }
+    return nearest;
   }
 
   function zoneStop(movement: CMovement, position: number) {
@@ -712,10 +1044,12 @@ export function createIntersections(
   }
 
   function resolve() {
+    resolves++;
     activeNodes.sort((a, b) => a - b);
     for (const node of activeNodes) {
       const queue = candidates[node]!;
       queue.sort(compare);
+      awaited.length = 0;
       for (let start = 0; start < queue.length;) {
         const rank = priority(queue[start]!);
         let end = start + 1;
@@ -746,6 +1080,14 @@ export function createIntersections(
           queue[winner] = -1;
           const movement = movementOf(id);
           if (!canGrant(id, movement)) continue;
+          if (waitingHeadKeepsClaim) {
+            waitsFor[id] = NOTHING;
+            for (const idx of movement.conflicts) {
+              const other = compiled.movements[idx]!;
+              const head = other.priority > movement.priority ? -1 : heldHead(movement, other);
+              if (head !== -1) passed[head] = 1;
+            }
+          }
           options.onDecision?.(id, movement, 'granted');
           grants[id] = movement.idx;
           if (listed && grantedAt[id] === -1) grantedAt[id] = granted.push(id) - 1;
@@ -806,6 +1148,14 @@ export function createIntersections(
     resolve,
     release,
     zoneStop,
+    tailInMouth,
+    tailAtM: () => tailAt,
+    tailPast,
+    tailStartM: () => foundStartM,
+    tailRearM,
+    plannedFrom,
+    exit,
+    earlier,
     grants,
     redGrants,
     exitedFrom,

@@ -269,10 +269,12 @@ describe('T423 real cities', () => {
     }
   });
 
+  // TASK-454 phase 5: Freiburg's rail lines, with route 1 over the second track of the Hauptbahnhof
+  // (derived, bf158e53).
   test('the old timetable is as it was', () => {
     expect(cities.sindelfingen!.table.hash).toBe('b28ccd7f/7c92a9e3');
     expect(cities['zurich-airport']!.table.hash).toBe('eea34277/a37aa5d3');
-    expect(cities.freiburg!.table.hash).toBe('bf158e53/427b4cee');
+    expect(cities.freiburg!.table.hash).toBe('7c8aa200/427b4cee');
   });
 
   test.each(['sindelfingen', 'zurich-airport'])(
@@ -306,7 +308,12 @@ describe('T423 real cities', () => {
 
   test('T423 a level crossing closes on the real position, as the timetable does without a delay', () => {
     const { rail, table } = cities.sindelfingen!;
-    const { trains, layout } = start(rail, table, { fromS: -1440, untilS: 1440 });
+    const warningS = 14;
+    const { trains, layout } = start(rail, table, {
+      fromS: -1440,
+      untilS: 1440,
+      warningsS: rail.facilities!.map(() => warningS),
+    });
     const served = rail.facilities!.flatMap((f, i) =>
       f.railSpans!.some((s) =>
         table.routes.some((r) => r.sections.some((q) => q.track === s.track)),
@@ -315,7 +322,6 @@ describe('T423 real cities', () => {
         : [],
     );
     expect(served.length).toBeGreaterThan(0);
-    const warningS = 14;
     /** The timetable's own closing, from the positions it will have. */
     const covered = (f: number, timeS: number) =>
       table.departures.some((d) => {
@@ -342,12 +348,13 @@ describe('T423 real cities', () => {
       trains.runTo(t);
       for (const f of served) {
         let soon = false;
-        for (let ahead = 0; ahead <= warningS + 1 && !soon; ahead += 0.5)
+        for (let ahead = -1.5; ahead <= warningS + 2 && !soon; ahead += 0.5)
           soon = covered(f, t + ahead);
-        const now = trains.crossingClosed(f, warningS);
+        const now = !Number.isNaN(trains.protectedS(f));
         if (now) closedSeconds++;
         // Never open while the timetable has a train on it or due within the warning.
         if (covered(f, t) || covered(f, t + warningS - 0.5)) expect(now).toBe(true);
+        // A crossing claimed with the one before it closes up to 1.6 s sooner; one left, 1 s later.
         if (!soon) expect(now).toBe(false);
       }
     }

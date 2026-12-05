@@ -1,12 +1,17 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import process from 'node:process';
 import { generatePopulation } from '../src/demand';
+import { applyPatch } from '../src/editor/patch';
 import { defaultScenario } from '../src/fixtures/scenarios';
+import { parseOsm } from '../src/importers/osm/parse';
 import type { ImportOptions } from '../src/importers/types';
 import { openProject } from '../src/project/open';
 import { saveProjectJson } from '../src/project/save';
 import type { Project } from '../src/project/types';
 import type { City } from '../src/schema';
+import { generate } from '../src/transit/generate';
+import { readBusRoutes } from '../src/transit/osm-routes';
+import { generateRailLines } from '../src/transit/rail-operations';
 import { importOsmCached } from './city-cache';
 
 // TASK-198: the showcase landing city. Freiburg im Breisgau's Altstadt and Hauptbahnhof, inside
@@ -16,6 +21,10 @@ import { importOsmCached } from './city-cache';
 // Rebuild the bundled project on purpose with `bench/bundled-cities.ts` (every real place), or
 // alone with
 //   node --experimental-strip-types --import ./bench/register.ts bench/freiburg.ts
+
+/** TASK-451: importer switches on top of a city's own options; on in the bundled archives. */
+export type BuildSwitches = Pick<ImportOptions, 'busStops'>;
+export const bundledStops: BuildSwitches = { busStops: true };
 
 export const freiburgExtract = 'fixtures/osm/freiburg-altstadt.osm';
 export const freiburgProject = 'fixtures/projects/freiburg.cityflows.json';
@@ -49,8 +58,11 @@ export const freiburgOptions: ImportOptions = {
 };
 
 /** The polygon import of the committed extract, from the import cache when it ran before. */
-export function importFreiburg(): City {
-  const result = importOsmCached(readFileSync(freiburgExtract, 'utf8'), freiburgOptions);
+export function importFreiburg(switches?: BuildSwitches): City {
+  const result = importOsmCached(readFileSync(freiburgExtract, 'utf8'), {
+    ...freiburgOptions,
+    ...switches,
+  });
   if (!result.ok) throw new Error(JSON.stringify(result.diagnostics.slice(-5)));
   return result.city;
 }
@@ -169,13 +181,23 @@ export function curateFreiburg(city: City): void {
   });
 }
 
-/** A bundled real place as the app opens it: the city, the showcase demand (0.15 persons per
- * resident, mode choice on) and its population, paused at 07:00, saved with a fixed date so a
- * rebuild of the same city is byte-identical. */
+/** The bus routes mapped in an extract; the ten have none. Parses only what may have one. */
+function routesOf(xml: string, city: City) {
+  if (!/["']route["']/.test(xml) || !/["'](trolley)?bus["']/.test(xml)) return [];
+  const data = parseOsm(xml);
+  if (typeof data === 'string') throw new Error(data);
+  return readBusRoutes(data, city);
+}
+
+/** A bundled real place as the app opens it: the city with bus lines over its stops (TASK-453, seed
+ * 1; no run serves them) and those of its extract `xml`, its train and tram service as rail lines
+ * (TASK-454), the showcase demand (0.15 persons per resident, mode choice on) and its population,
+ * paused at 07:00, saved with a fixed date so a rebuild of the same city is byte-identical. */
 export async function showcaseProject(
   city: City,
   id: string,
   savedAt: string,
+  xml: string,
   view?: Project['view'],
 ): Promise<string> {
   const scenario = defaultScenario('grid5x5');
@@ -184,13 +206,25 @@ export async function showcaseProject(
   scenario.demand.personsPerResident = 0.15;
   // The population ships with the project: generating it took 1.3 s of the landing load.
   const population = generatePopulation(city, scenario.demand);
+  if (city.transit) {
+    const { transit, nextId } = generate(city, 1, {
+      demand: scenario.demand,
+      routes: routesOf(xml, city),
+    });
+    city = applyPatch(city, { set: {}, remove: {}, transit, nextId });
+    // After the bus lines, so that their ids stay (TASK-454).
+    const { transit: rail, nextId: next } = generateRailLines(city);
+    city = applyPatch(city, { set: {}, remove: {}, transit: rail, nextId: next });
+  }
   const project: Project = { city, population, scenarios: [scenario], ...(view && { view }) };
   return saveProjectJson(project, { projectId: id, savedAt });
 }
 
 /** The bundled project: the curated city with the showcase 3D camera. */
-export async function buildFreiburgProject(): Promise<string> {
-  const city = importFreiburg();
+export async function buildFreiburgProject(
+  switches: BuildSwitches = bundledStops,
+): Promise<string> {
+  const city = importFreiburg(switches);
   curateFreiburg(city);
   // The showcase 3D camera: from over the Dreisam towards the Münster and the Schlossberg.
   const view = {
@@ -198,7 +232,8 @@ export async function buildFreiburgProject(): Promise<string> {
     layers: null,
     selection: null,
   };
-  return showcaseProject(city, 'freiburg', '2026-11-17T00:00:00.000Z', view);
+  const xml = readFileSync(freiburgExtract, 'utf8');
+  return showcaseProject(city, 'freiburg', '2026-11-17T00:00:00.000Z', xml, view);
 }
 
 /** The committed bundled project, opened as the app opens it. */

@@ -155,3 +155,18 @@ heathrow.osm — London Heathrow Airport (LHR)
 Requested 2026-11-22T10:03:40Z, finished 10:05:39Z. OSM snapshot: 2026-11-22T10:02:30Z.
 Polygon: 51.454 -0.4948 51.454 -0.4115 51.4804 -0.4115 51.4804 -0.4948
 7,187,396 bytes, SHA-256 c167961a5ff5f4d89af662e1d2bc1c7026c6c28857b914c5e1fb97bb01d524c1
+
+TASK-488 appends (2026-12-03): the elements an extract lacked, unchanged, with their nodes and
+relation members, appended before </osm> under a dated comment; nothing already in the file
+changed. Query over each archive's bbox (s,w,n,e): way[natural=coastline] (Boston only);
+way and rel[type=multipolygon] [man_made=pier]; way and rel[type=multipolygon]
+[natural~"^(beach|sand|shingle)$"]; then (._;>>;); out body. Source:
+https://overpass-api.de/api/interpreter or https://overpass.private.coffee/api/interpreter.
+boston-logan.osm: OSM snapshot 2026-12-03T07:15:09Z; 2,329 nodes, 133 ways (17 coastline,
+92 piers, 12 beach and 5 sand areas, members), 5 relations (2 beach, 3 sand) appended;
+8,600,205 bytes, SHA-256 20df0d21a7b3120b45eedb14c84921372b8f26286bbf4aea55d37bb0d77b7d5c
+luebeck-altstadt.osm: OSM snapshot 2026-12-03T06:34:04Z; 177 nodes, 77 ways (75 piers, a beach,
+a sand area) appended; 8,012,672 bytes, SHA-256
+d04224e1001d79f95eaa3bdd296fc5146b786b8227c70bc4360e55975d30b72c
+london-city-airport.osm: OSM snapshot 2026-12-03T06:34:04Z; 101 nodes, 16 ways (piers) appended;
+3,107,956 bytes, SHA-256 a0c832f51716171d127517b56a376ba35043c242f023d52a6e213f5162773df8

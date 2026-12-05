@@ -14,7 +14,8 @@ import {
   segmentDistance,
 } from '../../src/geo/polyline';
 import type { Vec2 } from '../../src/geo/vec2';
-import { type CNode, type CompiledCity, type CRoad } from '../../src/network';
+import { buildCity } from '../../src/fixtures/build-city';
+import { compile, type CNode, type CompiledCity, type CRoad } from '../../src/network';
 import { servedSignal } from '../../src/network/crossings';
 import { junctionCorners } from '../../src/network/junctions';
 import { openProject } from '../../src/project/open';
@@ -137,8 +138,21 @@ test.each(tierCities(auditCities))(
         // Inside a curb arc: between the arc and its chord. The junction polygons of the road's two
         // nodes; another node's polygon over the road
         // (a junction on another grade, an unconnected road through it) is not this crossing's.
+        // TASK-437: the band of arms entering a signal at an acute angle (Munich r:636 and r:933
+        // at n:635) runs across their lane blocks' overlap (to within a stripe), which the outline covers.
+        const acrossGore = (p: Vec2) =>
+          atEnd &&
+          node.signal !== null &&
+          city.roads.some(
+            (o) =>
+              o !== road &&
+              o.to === node.idx &&
+              pointInPolygon(p, [...o.surface, o.surface[0]!], 0.45),
+          );
         const why = (p: Vec2) =>
-          [road.from, road.to].some((n) => pointInPolygon(p, city.nodes[n]!.outline))
+          [road.from, road.to].some(
+            (n) => pointInPolygon(p, city.nodes[n]!.outline) && !(n === node.idx && acrossGore(p)),
+          )
             ? 'polygon'
             : curbs.some((c) => pointInPolygon(p, [...c.curve!, c.curve![0]!]))
               ? 'curb'
@@ -294,3 +308,85 @@ unitTest(
     expect(Object.values(main.project.city.roads).some((r) => 'crossings' in r)).toBe(false);
   },
 );
+
+/** Two-lane arms, each `angleDeg` from the next, enter a signal and leave on one road (two at 24
+ * degrees: Munich n:635). */
+function acuteMerge(angleDeg: number, signalised = true, lanes = [2, 2]) {
+  const { city, node, road } = buildCity('T41 acute', 1);
+  const centre = node(0, 0);
+  const entries = lanes.map((count, k) => {
+    const angle = ((k - (lanes.length - 1) / 2) * angleDeg * Math.PI) / 180;
+    return road(node(160 * Math.cos(angle), 160 * Math.sin(angle)), centre, {
+      lanes: count,
+      roadClass: 'secondary',
+    });
+  });
+  const exit = road(centre, node(-160, 0), { lanes: 2, roadClass: 'secondary' });
+  if (signalised) {
+    centre.control = 'signal';
+    centre.signal = {
+      offsetS: 0,
+      amberS: 3,
+      allRedS: 1,
+      phases: entries.map(({ id }) => ({
+        durationS: 25,
+        groups: [{ from: id, to: exit.id }],
+      })),
+    };
+  }
+  const built = compile(city);
+  if (!built.ok) throw new Error(JSON.stringify(built.diagnostics));
+  const net = built.compiled;
+  return { city, net, roads: entries.map(({ id }) => net.roads[net.index.road.get(id)!]!) };
+}
+
+// TASK-437: the crossings and stop lines of two arms entering a signal at an acute angle.
+unitTest('T41.6: arms entering a signal under 30 degrees apart share one straight crossing', () => {
+  const stops = ({ net, roads }: ReturnType<typeof acuteMerge>) =>
+    roads.map((r) =>
+      r.lanes.map((i) => {
+        const lane = net.lanes[i]!;
+        return pointAtDistance(lane.polyline, lane.cumulative, lane.stopM);
+      }),
+    );
+  const spread = (xs: number[]) => Math.max(...xs) - Math.min(...xs);
+  const acute = acuteMerge(24);
+  // One line square to the arms' axis (x), as are the stripes' edges nearest the junction.
+  expect(spread(stops(acute).flatMap((s) => s.map((p) => p.x)))).toBeLessThan(0.1);
+  const stripes = acute.roads.map((r) => crossingPlacement(acute.net, r, true, acute.city).stripes);
+  expect(spread(stripes.flat().map((q) => Math.min(...q.map((p) => p.x))))).toBeLessThan(0.1);
+  // It runs on across the overlap of the two lane blocks, with no gap of a lane's width.
+  const ys = stripes
+    .flat(2)
+    .map((p) => p.y)
+    .sort((a, b) => a - b);
+  expect(Math.max(...ys.slice(1).map((y, i) => y - ys[i]!))).toBeLessThan(1);
+  // Cars still stop before the crossing, at most 2 m farther back than a square one (3.25 m).
+  for (const road of acute.roads)
+    for (const i of road.lanes) {
+      const back = acute.net.lanes[i]!.lengthM - acute.net.lanes[i]!.stopM;
+      expect(back).toBeGreaterThan(3.2);
+      expect(back).toBeLessThan(5.3);
+    }
+  // Wider arms keep a crossing square to each.
+  const wide = stops(acuteMerge(50));
+  for (const lanes of wide) expect(spread(lanes.map((p) => p.x))).toBeGreaterThan(1);
+  // Three arms, the outer two 48 degrees apart, keep one each: the middle's is square to it.
+  expect(spread(stops(acuteMerge(24, true, [2, 2, 2]))[1]!.map((p) => p.x))).toBeLessThan(0.1);
+  // A one-lane and a two-lane arm 29 degrees apart, their lane blocks clear of each other (an island between them,
+  // Heathrow n:6528), keep a crossing square to each.
+  const clear = acuteMerge(29, true, [1, 2]);
+  for (const [k, sign] of [-1, 1].entries()) {
+    const angle = (sign * 14.5 * Math.PI) / 180;
+    const { stripes } = crossingPlacement(clear.net, clear.roads[k]!, true, clear.city);
+    const along = stripes.map((q) =>
+      Math.min(...q.map((p) => p.x * Math.cos(angle) + p.y * Math.sin(angle))),
+    );
+    expect(stripes.length).toBeGreaterThan(2);
+    expect(spread(along)).toBeLessThan(0.01);
+  }
+  // Away from a signal nothing moves: cars stop at the lane ends.
+  const plain = acuteMerge(24, false);
+  for (const road of plain.roads)
+    for (const i of road.lanes) expect(plain.net.lanes[i]!.stopM).toBe(plain.net.lanes[i]!.lengthM);
+});

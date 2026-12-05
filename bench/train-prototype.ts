@@ -2,7 +2,7 @@ import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import process from 'node:process';
 import { chromium } from '@playwright/test';
 import { compileRail, type RailGraph } from '../src/network/rail';
-import { trainPositionAt, type TrainTimetable } from '../src/network/trains';
+import { statefulRailTimetable, trainPositionAt, type TrainTimetable } from '../src/network/trains';
 import { railTimetable } from '../src/network/trams';
 import { openProject } from '../src/project/open';
 import type { TrainDisruption } from '../src/sim/trains/engine';
@@ -15,6 +15,7 @@ import {
   incident,
   second,
   start,
+  startMover,
   tableFaults,
   WINDOW_S,
   type Watch,
@@ -24,9 +25,14 @@ import {
 // over two hours without a delay, then a 120 s dwell and a track closed for 300 s, with and
 // without a running margin. With an output directory it draws two cities' time-distance diagrams.
 //   node --experimental-strip-types --import ./bench/register.ts bench/train-prototype.ts
-//     [OUTDIR] [--city name]
+//     [OUTDIR] [--city name] [--mover] [--branches] [--track id]
+// With `--mover`, the agreement alone, of the mover the engine runs (TASK-454).
+// With `--branches`, the stateful branch slots and merge order (TASK-457).
 const args = process.argv.slice(2);
+const mover = args.includes('--mover');
+const branches = args.includes('--branches');
 const only = args.includes('--city') ? args[args.indexOf('--city') + 1] : undefined;
+const closure = args.includes('--track') ? args[args.indexOf('--track') + 1] : undefined;
 const out = args[0] && !args[0].startsWith('--') ? args[0] : undefined;
 const DRAWN = ['freiburg', 'philadelphia'];
 const AT_S = 1800;
@@ -45,7 +51,8 @@ for (const file of readdirSync('fixtures/projects').sort()) {
     console.log(`${name}: no rail`);
     continue;
   }
-  cities.push({ name, rail, table: railTimetable(rail) });
+  const table = railTimetable(rail);
+  cities.push({ name, rail, table: branches ? statefulRailTimetable(rail, table) : table });
 }
 
 console.log('\nAgreement over two hours, no delay (differs: more than 1 s or 5 m)');
@@ -53,7 +60,7 @@ console.log(
   '| City | Routes | Trains | Same | Largest difference of the same | Differ | of which | Worst | Differ, blocks only | Old table: overlapping pair-seconds per cycle |',
 );
 for (const { name, rail, table } of cities) {
-  const watch = start(rail, table);
+  const watch = mover ? startMover(rail, table) : start(rail, table);
   const all = compare(watch);
   const off = all.filter(differs),
     same = all.filter((c) => !differs(c));
@@ -96,6 +103,8 @@ for (const { name, rail, table } of cities) {
     );
   }
 }
+
+if (mover) process.exit();
 
 /** The second stop (or the only one) of the run first due after `AT_S` on the busiest route with
  * stops, else the busiest track. */
@@ -157,7 +166,10 @@ const charts: { name: string; title: string; watch: Watch; route: number; marks:
 for (const { name, rail, table } of cities) {
   const probe = start(rail, table);
   const dwell = dwellAt(name, table, probe);
-  const track = closedTrack(rail, table);
+  const track = closure
+    ? rail.tracks.findIndex(({ id }) => id === closure)
+    : closedTrack(rail, table);
+  if (track < 0) throw new Error(`${name}: unknown closure track ${closure}`);
   const cases: { label: string; disruption: TrainDisruption; endS: number; route: number }[] = [];
   if (dwell)
     cases.push({

@@ -70,6 +70,16 @@ export function selectionAfterEdit(
       const hold = after.airside?.holds.findIndex((h) => h.id === id) ?? -1;
       return hold < 0 ? null : { kind: 'hold', hold };
     }
+    case 'busStop': {
+      const id = before.transit?.stops[selection.stop]?.id;
+      const stop = id === undefined ? undefined : after.transit?.index.stop.get(id);
+      return stop === undefined ? null : { kind: 'busStop', stop };
+    }
+    case 'busLine': {
+      const id = before.transit?.lines[selection.line]?.id;
+      const line = id === undefined ? undefined : after.transit?.index.line.get(id);
+      return line === undefined ? null : { kind: 'busLine', line };
+    }
     default:
       return selection;
   }

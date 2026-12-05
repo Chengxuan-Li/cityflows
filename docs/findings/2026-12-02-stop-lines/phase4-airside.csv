@@ -1,0 +1,13 @@
+run,settings,tree,completed,go_arounds,aircraft_overlaps,runway_conflicts_real,taxi_in_min,taxi_out_min,gv_turnarounds,gv_visits,gv_served,gv_aircraft_overlaps,gv_overlaps,identical_to_main_except_wall_time
+heathrow-1,--from 6 --to 8; seed 1,main c0d13be6,160,2,0,0,4.9,20,84,326,169,0,0,yes
+heathrow-1,--from 6 --to 8; seed 1,branch c33855b3,160,2,0,0,4.9,20,84,326,169,0,0,yes
+heathrow-2,--from 6 --to 8; seed 2,main c0d13be6,142,2,0,0,5.5,15.8,84,262,158,0,0,yes
+heathrow-2,--from 6 --to 8; seed 2,branch c33855b3,142,2,0,0,5.5,15.8,84,262,158,0,0,yes
+heathrow-3,--from 6 --to 8; seed 3,main c0d13be6,138,1,0,0,5.1,12.7,73,262,125,0,0,yes
+heathrow-3,--from 6 --to 8; seed 3,branch c33855b3,138,1,0,0,5.1,12.7,73,262,125,0,0,yes
+zrh-d1,--daily 730; seed 1,main c0d13be6,726,11,0,0,3.9,6.6,492,1575,1362,0,0,yes
+zrh-d1,--daily 730; seed 1,branch c33855b3,726,11,0,0,3.9,6.6,492,1575,1362,0,0,yes
+bos-d1,day; seed 1,main c0d13be6,993,25,0,0,5.4,10,550,1928,898,0,0,yes
+bos-d1,day; seed 1,branch c33855b3,993,25,0,0,5.4,10,550,1928,898,0,0,yes
+lcy-d1,day; seed 1,main c0d13be6,150,0,0,0,1.4,4.5,108,312,290,0,0,yes
+lcy-d1,day; seed 1,branch c33855b3,150,0,0,0,1.4,4.5,108,312,290,0,0,yes

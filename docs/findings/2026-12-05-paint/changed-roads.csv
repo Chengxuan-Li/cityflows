@@ -1,0 +1,268 @@
+city,road,quantity,main,branch,change
+boston-logan,r:494,channel polygons,180,0,-180
+boston-logan,r:4232,channel polygons,90,0,-90
+boston-logan,r:1242,edge,279.76,242.36,-37.4
+boston-logan,r:2400,edge,507.3,469.9,-37.4
+boston-logan,r:2113,edge,164.92,138.26,-26.66
+boston-logan,r:2117,edge,118.17,97.29,-20.89
+boston-logan,r:1959,edge,66.97,46.92,-20.04
+boston-logan,r:494,channel m2,17.67,0,-17.67
+boston-logan,r:1960,edge,67.21,52.07,-15.13
+boston-logan,r:4239,edge,28.99,14.47,-14.53
+boston-logan,r:4391,edge,90.22,75.79,-14.42
+boston-logan,r:4241,edge,29.22,14.85,-14.37
+boston-logan,r:1845,edge,113.09,98.99,-14.1
+boston-logan,r:4223,edge,290.91,277.49,-13.42
+boston-logan,r:4275,edge,75.04,61.91,-13.13
+boston-logan,r:4204,edge,334.33,321.77,-12.56
+boston-logan,r:4232,channel m2,12.55,0,-12.55
+boston-logan,r:1847,edge,129.51,117.16,-12.35
+boston-logan,r:4232,hatch polygons,12,0,-12
+boston-logan,r:3546,edge,211.89,200.38,-11.51
+boston-logan,r:4294,edge,98.63,87.25,-11.38
+boston-logan,r:3440,edge,175.73,164.6,-11.12
+boston-logan,r:494,hatch polygons,10,0,-10
+boston-logan,r:3479,edge,16.71,8.17,-8.54
+boston-logan,r:4388,edge,49.0,42.09,-6.91
+boston-logan,r:2869,edge,95.5,88.87,-6.63
+boston-logan,r:5415,edge,43.01,37.25,-5.76
+boston-logan,r:5414,edge,46.03,40.28,-5.74
+boston-logan,r:5394,edge,99.33,93.61,-5.72
+boston-logan,r:5395,edge,75.68,69.96,-5.72
+boston-logan,r:2667,edge,62.73,57.03,-5.71
+boston-logan,r:2109,edge,10.47,4.77,-5.7
+boston-logan,r:2111,edge,11.62,5.92,-5.7
+boston-logan,r:2221,edge,383.41,377.71,-5.7
+boston-logan,r:2928,edge,34.37,28.67,-5.7
+boston-logan,r:3232,edge,122.52,116.83,-5.7
+boston-logan,r:3532,edge,122.98,117.28,-5.7
+boston-logan,r:4136,edge,239.12,233.72,-5.41
+boston-logan,r:4147,edge,31.68,26.88,-4.79
+boston-logan,r:1359,edge,16.86,12.61,-4.25
+boston-logan,r:4232,hatch m2,4.24,0,-4.24
+boston-logan,r:3613,edge,4.09,0,-4.09
+boston-logan,r:1854,edge,282.56,278.52,-4.04
+boston-logan,r:4169,edge,990.06,986.2,-3.85
+boston-logan,r:3615,edge,3.63,0,-3.63
+boston-logan,r:534,edge,47.41,44.03,-3.38
+boston-logan,r:494,arrow m2,3.24,0,-3.24
+boston-logan,r:4232,arrow m2,3.23,0,-3.23
+boston-logan,r:828,edge,43.66,40.47,-3.19
+boston-logan,r:494,hatch m2,2.78,0,-2.78
+boston-logan,r:1923,edge,51.06,48.36,-2.7
+boston-logan,r:2822,edge,79.43,77.66,-1.77
+boston-logan,r:3090,edge,1.61,0,-1.61
+boston-logan,r:4199,edge,107.57,106.17,-1.4
+boston-logan,r:1337,edge,65.13,63.95,-1.18
+boston-logan,r:4232,arrow polygons,1,0,-1
+boston-logan,r:494,arrow polygons,1,0,-1
+boston-logan,r:4232,edge,249.41,248.66,-0.75
+boston-logan,r:4140,edge,524.25,523.61,-0.65
+boston-logan,r:3087,edge,30.3,29.77,-0.53
+boston-logan,r:3528,edge,8.74,8.65,-0.09
+freiburg,r:1938,arrow m2,1.25,0,-1.25
+freiburg,r:1506,arrow m2,1.01,0,-1.01
+freiburg,r:1506,arrow polygons,1,0,-1
+freiburg,r:1827,arrow polygons,1,0,-1
+freiburg,r:1938,arrow polygons,1,0,-1
+freiburg,r:1827,arrow m2,0.7,0,-0.7
+freiburg,r:1340,arrow m2,5.92,6.09,0.18
+freiburg,r:1548,arrow m2,1.53,1.85,0.32
+heathrow,r:5145,edge,1474.71,462.35,-1012.36
+heathrow,r:10410,edge,76.39,13.59,-62.8
+heathrow,r:10288,edge,70.91,14.78,-56.13
+heathrow,r:4375,edge,53.99,5.26,-48.73
+heathrow,r:3043,edge,169.76,121.93,-47.83
+heathrow,r:9066,edge,60.57,14.93,-45.64
+heathrow,r:4379,edge,97.44,54.36,-43.08
+heathrow,r:1929,edge,233.9,193.39,-40.5
+heathrow,r:2928,edge,137.27,97.94,-39.34
+heathrow,r:5777,channel polygons,39,0,-39
+heathrow,r:8302,edge,115.42,83.07,-32.35
+heathrow,r:10563,edge,256.0,231.19,-24.81
+heathrow,r:7930,channel polygons,88,64,-24
+heathrow,r:5078,edge,65.96,42.7,-23.26
+heathrow,r:10087,edge,122.47,99.23,-23.24
+heathrow,r:11829,edge,943.18,920.36,-22.82
+heathrow,r:6923,edge,22.26,0,-22.26
+heathrow,r:7931,channel polygons,78,58,-20
+heathrow,r:7626,edge,18.58,0,-18.58
+heathrow,r:5685,edge,333.65,317.44,-16.21
+heathrow,r:4378,edge,97.6,83.16,-14.44
+heathrow,r:10407,edge,77.5,63.09,-14.42
+heathrow,r:152,edge,114.35,100.35,-14.0
+heathrow,r:30222,edge,83.62,70.11,-13.5
+heathrow,r:10591,edge,26.4,13.64,-12.76
+heathrow,r:1720,edge,53.47,41.58,-11.89
+heathrow,r:11842,edge,797.54,786.14,-11.41
+heathrow,r:4046,edge,54.35,43.17,-11.18
+heathrow,r:10304,edge,60.4,49.25,-11.15
+heathrow,r:2951,edge,203.02,191.98,-11.04
+heathrow,r:12065,edge,670.28,659.47,-10.8
+heathrow,r:5001,edge,64.99,54.19,-10.8
+heathrow,r:5003,edge,50.66,39.86,-10.8
+heathrow,r:12992,edge,47.71,37.01,-10.7
+heathrow,r:5777,hatch polygons,10,0,-10
+heathrow,r:4309,edge,9.66,0,-9.66
+heathrow,r:4313,edge,9.39,0,-9.39
+heathrow,r:8470,edge,117.62,108.31,-9.3
+heathrow,r:7930,hatch polygons,10,1,-9
+heathrow,r:10452,edge,444.78,435.98,-8.8
+heathrow,r:30226,edge,54.67,46.51,-8.17
+heathrow,r:30220,edge,83.62,75.52,-8.1
+heathrow,r:8595,edge,55.98,48.6,-7.38
+heathrow,r:7623,edge,8.39,2.05,-6.34
+heathrow,r:5777,channel m2,6.18,0,-6.18
+heathrow,r:11598,edge,623.53,617.53,-6.0
+heathrow,r:12825,edge,723.65,717.65,-6.0
+heathrow,r:1730,edge,50.17,44.18,-5.99
+heathrow,r:12361,edge,69.1,63.3,-5.79
+heathrow,r:6178,edge,17.09,11.35,-5.74
+heathrow,r:30202,edge,20.0,14.3,-5.7
+heathrow,r:30211,edge,52.58,46.88,-5.7
+heathrow,r:12292,edge,224.51,219.1,-5.41
+heathrow,r:8321,edge,21.33,15.92,-5.41
+heathrow,r:8998,edge,21.59,16.18,-5.41
+heathrow,r:12050,edge,700.98,695.57,-5.4
+heathrow,r:12060,edge,699.5,694.1,-5.4
+heathrow,r:12062,edge,504.26,498.87,-5.4
+heathrow,r:12314,edge,196.32,190.92,-5.4
+heathrow,r:12316,edge,109.07,103.68,-5.4
+heathrow,r:1817,edge,40.39,34.99,-5.4
+heathrow,r:30189,edge,31.31,25.91,-5.4
+heathrow,r:2372,edge,67.52,62.16,-5.36
+heathrow,r:4700,edge,57.9,52.68,-5.22
+heathrow,r:4006,edge,98.4,93.2,-5.2
+heathrow,r:1633,edge,4.77,0,-4.77
+heathrow,r:9010,edge,159.86,155.53,-4.33
+heathrow,r:9005,edge,202.04,197.75,-4.28
+heathrow,r:8491,edge,4.26,0,-4.26
+heathrow,r:3629,arrow m2,4.15,0,-4.15
+heathrow,r:7375,edge,59.85,55.7,-4.15
+heathrow,r:8487,edge,3.91,0,-3.91
+heathrow,r:2371,edge,67.56,63.67,-3.9
+heathrow,r:9097,edge,53.13,49.28,-3.85
+heathrow,r:5626,edge,1323.08,1319.27,-3.81
+heathrow,r:3102,edge,3.55,0,-3.55
+heathrow,r:8714,edge,156.62,153.15,-3.47
+heathrow,r:12266,edge,9.83,6.45,-3.39
+heathrow,r:6180,edge,102.47,99.09,-3.37
+heathrow,r:2904,edge,8.67,5.37,-3.3
+heathrow,r:6353,edge,3.12,0,-3.12
+heathrow,r:7930,channel m2,9.33,6.3,-3.03
+heathrow,r:7931,hatch polygons,7,4,-3
+heathrow,r:5144,arrow m2,5.76,2.89,-2.87
+heathrow,r:5777,arrow m2,2.87,0,-2.87
+heathrow,r:6283,arrow m2,2.87,0,-2.87
+heathrow,r:7931,arrow m2,5.73,2.87,-2.87
+heathrow,r:2695,edge,10.99,8.13,-2.86
+heathrow,r:7930,arrow m2,5.68,2.84,-2.84
+heathrow,r:8095,edge,195.81,193.05,-2.76
+heathrow,r:8583,edge,12.48,9.75,-2.74
+heathrow,r:2560,edge,16.24,13.54,-2.7
+heathrow,r:2561,edge,16.39,13.69,-2.7
+heathrow,r:9819,edge,25.62,23.06,-2.56
+heathrow,r:10426,arrow m2,2.51,0,-2.51
+heathrow,r:7931,channel m2,8.82,6.36,-2.46
+heathrow,r:8096,edge,202.48,200.17,-2.31
+heathrow,r:5777,hatch m2,2.26,0,-2.26
+heathrow,r:4685,edge,7.61,5.39,-2.22
+heathrow,r:6572,edge,12.15,10.36,-1.79
+heathrow,r:12880,edge,11.57,9.9,-1.66
+heathrow,r:11578,edge,469.31,467.91,-1.4
+heathrow,r:5071,edge,27.73,26.33,-1.4
+heathrow,r:9427,edge,73.51,72.15,-1.36
+heathrow,r:10559,arrow m2,1.34,0,-1.34
+heathrow,r:12313,edge,10.0,8.73,-1.27
+heathrow,r:9733,edge,17.2,16.07,-1.13
+heathrow,r:7930,hatch m2,1.07,0.01,-1.06
+heathrow,r:10426,arrow polygons,1,0,-1
+heathrow,r:10559,arrow polygons,1,0,-1
+heathrow,r:3629,arrow polygons,1,0,-1
+heathrow,r:5144,arrow polygons,2,1,-1
+heathrow,r:5777,arrow polygons,1,0,-1
+heathrow,r:6283,arrow polygons,1,0,-1
+heathrow,r:7930,arrow polygons,2,1,-1
+heathrow,r:7931,arrow polygons,2,1,-1
+heathrow,r:9765,edge,16.45,15.48,-0.97
+heathrow,r:9768,edge,16.51,15.61,-0.9
+heathrow,r:7601,edge,42.82,41.96,-0.87
+heathrow,r:2338,edge,37.7,36.93,-0.77
+heathrow,r:9730,edge,30.53,29.77,-0.76
+heathrow,r:12317,edge,97.2,96.47,-0.73
+heathrow,r:30218,edge,157.45,156.71,-0.73
+heathrow,r:11568,edge,239.24,238.54,-0.7
+heathrow,r:12261,edge,63.62,62.92,-0.7
+heathrow,r:12286,edge,123.65,122.95,-0.7
+heathrow,r:12298,edge,146.99,146.29,-0.7
+heathrow,r:12300,edge,123.05,122.34,-0.7
+heathrow,r:12304,edge,122.62,121.92,-0.7
+heathrow,r:12308,edge,122.99,122.28,-0.7
+heathrow,r:12312,edge,71.57,70.87,-0.7
+heathrow,r:12325,edge,71.04,70.34,-0.7
+heathrow,r:12327,edge,63.96,63.26,-0.7
+heathrow,r:12979,edge,217.89,217.19,-0.7
+heathrow,r:12981,edge,218.27,217.57,-0.7
+heathrow,r:12986,edge,215.77,215.07,-0.7
+heathrow,r:12290,edge,123.0,122.32,-0.67
+heathrow,r:12319,edge,119.08,118.41,-0.67
+heathrow,r:3739,edge,20.53,19.98,-0.55
+heathrow,r:9704,edge,19.71,19.18,-0.53
+heathrow,r:3499,edge,83.69,83.21,-0.48
+heathrow,r:8725,edge,16.88,16.42,-0.46
+heathrow,r:30190,edge,462.1,461.69,-0.41
+heathrow,r:7931,hatch m2,1.09,0.78,-0.3
+heathrow,r:1286,edge,89.76,89.53,-0.23
+heathrow,r:5017,edge,601.49,601.41,-0.08
+heathrow,r:9517,arrow m2,4.05,4.32,0.27
+heathrow,r:8658,arrow m2,1.7,2.06,0.35
+london-city-airport,r:2527,edge,41.35,23.1,-18.25
+london-city-airport,r:10091,edge,149.84,141.43,-8.42
+london-city-airport,r:3256,edge,91.4,85.7,-5.71
+london-city-airport,r:2219,edge,17.47,11.77,-5.7
+london-city-airport,r:2220,edge,17.48,11.78,-5.7
+london-city-airport,r:3255,edge,65.93,60.23,-5.7
+london-city-airport,r:1686,edge,131.09,126.88,-4.21
+london-city-airport,r:10093,edge,2.33,0,-2.33
+london-city-airport,r:88,edge,49.37,48.23,-1.13
+london-city-airport,r:2559,arrow m2,4.02,4.29,0.27
+luebeck,r:1355,arrow m2,2.81,0,-2.81
+luebeck,r:2417,arrow m2,2.81,0,-2.81
+luebeck,r:1355,arrow polygons,1,0,-1
+luebeck,r:2417,arrow polygons,1,0,-1
+luebeck,r:1355,hatch m2,0.45,0.55,0.1
+luebeck,r:550,arrow m2,3.46,3.86,0.41
+philadelphia,r:784,edge,112.1,52.35,-59.75
+philadelphia,r:1860,edge,84.31,29.55,-54.76
+philadelphia,r:1697,edge,84.75,74.32,-10.43
+philadelphia,r:722,edge,75.22,65.15,-10.07
+philadelphia,r:1375,edge,63.87,53.9,-9.98
+philadelphia,r:748,edge,75.33,65.44,-9.89
+philadelphia,r:633,edge,87.15,77.45,-9.69
+philadelphia,r:757,edge,137.93,131.02,-6.91
+philadelphia,r:1859,edge,92.83,86.78,-6.05
+philadelphia,r:1541,edge,134.9,128.87,-6.03
+philadelphia,r:1246,edge,28.94,23.15,-5.8
+philadelphia,r:1801,edge,81.69,75.99,-5.7
+philadelphia,r:1806,edge,163.59,157.89,-5.7
+philadelphia,r:654,edge,206.77,201.07,-5.7
+philadelphia,r:718,edge,146.67,140.97,-5.7
+philadelphia,r:785,edge,112.07,106.37,-5.7
+philadelphia,r:999,edge,207.69,201.99,-5.7
+philadelphia,r:1604,edge,14.6,10.11,-4.5
+philadelphia,r:1550,edge,63.71,60.13,-3.58
+philadelphia,r:708,arrow m2,3.23,0,-3.23
+philadelphia,r:351,edge,215.45,212.43,-3.03
+philadelphia,r:1056,edge,103.87,101.37,-2.51
+philadelphia,r:708,arrow polygons,1,0,-1
+sindelfingen,r:137,arrow m2,2.81,0,-2.81
+sindelfingen,r:137,arrow polygons,1,0,-1
+york,r:1955,edge,47.37,39.78,-7.59
+york,r:4559,edge,31.63,24.6,-7.03
+york,r:3505,edge,35.21,28.67,-6.54
+york,r:1144,edge,53.09,47.39,-5.7
+york,r:13747,edge,42.32,38.95,-3.37
+york,r:204,edge,13.07,9.72,-3.34
+york,r:3506,edge,26.88,25.37,-1.51
+york,r:4560,edge,34.44,33.9,-0.54
+york,r:2812,edge,7.66,7.34,-0.32

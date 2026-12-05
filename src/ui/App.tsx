@@ -5,6 +5,8 @@ import {
   useSyncExternalStore,
   type CSSProperties,
 } from 'react';
+import { BusStopInspector } from './inspector/bus-stop';
+import { LineInspector } from './inspector/line';
 import { NodeInspector } from './inspector/node';
 import { RoundaboutInspector } from './inspector/roundabout';
 import { importedRings } from '../editor/commands/roundabout';
@@ -25,6 +27,7 @@ import { installShortcuts } from './commands';
 import { CloseButton, ResizeHandle } from './controls';
 import { InspectorSheet } from './inspector-sheet';
 import { MapView } from './map-view';
+import { GeneratedCityOptions } from './new-city/form';
 import { Onboarding, ShowHints } from './onboarding';
 import { StatusBar } from './run-bar';
 import { Sidebar } from './sidebar';
@@ -75,6 +78,12 @@ function Inspector() {
       return <RailInspector kind="track" index={selection.track} />;
     case 'platform':
       return <RailInspector kind="platform" index={selection.platform} />;
+    case 'busStop':
+      return <BusStopInspector index={selection.stop} />;
+    case 'busLine':
+      return (
+        <LineInspector key={compiled.transit?.lines[selection.line]?.id} index={selection.line} />
+      );
     case 'parked':
       return <ParkedSpaceInspector space={selection.space} />;
     case 'parking':
@@ -264,6 +273,7 @@ function AppContent() {
     ) : (
       <div className="no-selection">
         <p>No selection</p>
+        <GeneratedCityOptions />
         <ShowHints />
       </div>
     );

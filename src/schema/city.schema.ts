@@ -224,11 +224,30 @@ const geo = z.object({
     .min(3)
     .optional(),
   source: z.object({
-    kind: z.enum(['osm', 'file']),
+    kind: z.enum(['osm', 'file', 'generated']),
     snapshotDate: z.string().nullable(),
     attribution: z.string(),
     importerVersion: z.string(),
     inferredCount: count,
+    generator: z
+      .object({
+        version: z.int().positive(),
+        options: z.object({
+          pattern: z.enum(['organic', 'radial']),
+          seed: z.int(),
+          blocks: z.int().positive(),
+          river: z.boolean().optional(),
+          country: z.enum(['de', 'gb', 'us']).optional(),
+          density: z.union([z.literal(80), z.literal(150), z.literal(250)]).optional(),
+          airport: z
+            .object({
+              runwayM: z.int().min(1200).max(2800),
+              stands: z.int().min(4).max(12),
+            })
+            .optional(),
+        }),
+      })
+      .optional(),
   }),
 });
 
@@ -288,6 +307,7 @@ const contextFeature = z.discriminatedUnion('kind', [
     kind: z.literal('line'),
     class: z.enum(['rail', 'tram', 'waterway', 'tree_row', 'city_wall', 'city_gate']),
     line: z.array(vec2).min(2),
+    sub: z.string().optional(),
     widthM: z.number().positive().optional(),
     layer: z.int().optional(),
     spacingM: z.number().min(2).optional(),

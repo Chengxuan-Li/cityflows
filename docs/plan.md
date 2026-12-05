@@ -393,7 +393,7 @@ assigned. "Owns" is the file surface the task may touch; two active tasks never 
 | [TASK-368](tasks/TASK-368.md) | network | Inner roads without stub lane blocks (TASK-348 rule 1) without the Freiburg gridlock | `network/compile.ts`, `lanes.ts` | 348 | census to 0, J1 overlap, merge rule, audit | parked 2026-11-27 (`62bc06e3`, Codex): census 69/30/121 to 0 and Hbf overlap 31 to 6 m², but Munich actuated +4.7% / +9.9%, Freiburg 62 to 76 s, London City worst visit 802 to 1,111 s; the covered lane slices go to adjacent movements without refitting the turns |
 | [TASK-369](tasks/TASK-369.md) | sim | Heathrow: an arrival whose way in is blocked by a parked aircraft takes another stand | `sim/flight-operations.ts` | 353, 358, 363 | stepped-out time down, completed and go-arounds not worse | parked 2026-11-27 (`10fcf248`, Codex): the A380 for `st:31169` moves to stand 594 (touchdown delay 4,840 to 2,095 s) but peaks 689 to 681 (seed 1 145 to 137); a 1,200 s wait at stand 412 behind a parked helicopter appears |
 | [TASK-370](tasks/TASK-370.md) | sim | Boston: overlapping aircraft bodies on full days | `sim/aircraft.ts` | 360 | Boston overlaps 22/0/11 to 0, others identical or not worse | merged 2026-11-27 (`72d2fbb2`, Codex): Boston days overlaps 33 to 0 with completed 2,956 and go-arounds 101 identical; Heathrow, Zurich, London City identical. Parked spawns check pushback reservations; waits check tight-turn chords |
-| [TASK-371](tasks/TASK-371.md) | network | Inner roads without stub lane blocks, third try: traffic unchanged by construction | `network`, group-surface drawing | 348, 368 | census to 0, J1 overlap, audit, traffic identical or merge rule | parked 2026-11-27 (`ddf5a48c`, Claude), owner decision: lane graph unchanged (traffic identical), member outlines take in the stubs; census 54/20/87 to 1/0/0 by the drawn measure, J1-hbf 31.12 to 6.09 m²; audit +4.9 cm on Freiburg through deviation; adds `CNode.cutOutline`. The app already draws no stub: the stubs exist only in the audit's lane-overlap measure. Owner chose to change the measure instead (TASK-375) |
+| [TASK-371](tasks/TASK-371.md) | network | Inner roads without stub lane blocks, third try: traffic unchanged by construction | `network`, group-surface drawing | 348, 368 | census to 0, J1 overlap, audit, traffic identical or merge rule | parked 2026-11-27 (`ddf5a48c`, Claude), owner decision: lane graph unchanged (traffic identical), member outlines take in the stubs; census 54/20/87 to 1/0/0 by the drawn measure, J1-hbf 31.12 to 6.09 m²; audit +4.9 cm on Freiburg through deviation; adds `CNode.cutOutline`. The app already draws no stub: the stubs exist only in the audit's lane-overlap measure. Owner chose to change the measure instead (TASK-375). 2026-12-05 sprint package 2a: the re-audit's two stub places (Freiburg `n:776`, Philadelphia P17) looked at, no small rule (findings `2026-12-05-junction-shapes`) |
 | [TASK-372](tasks/TASK-372.md) | sim | Walker priority by country: UK turning-out yield (H2), US unmarked crosswalks | `schema` (optional `country`), `walkers.ts` | 279 | de/ch identical, UK/US showcases pass | parked 2026-11-27 (`ec1ebd5d`, Codex): de/ch identical; UK turn-out yield gridlocks London City (worst visit 822 to 1,473 s), Philadelphia passes; US part goes on in 373 |
 | [TASK-373](tasks/TASK-373.md) | sim | US walker priority at unmarked junction crosswalks, without the UK rule | `schema` (optional `country`), `walkers.ts` | 372 | de/ch/gb identical, Philadelphia passes | merged 2026-11-27 (`8a6ef0d2`, Codex): de/ch/gb identical by hash; Philadelphia mean delay 151.0 to 153.8 s, worst visit 413 to 580 s, unmarked walker wait 1.36 to 0.31 s; airside identical |
 | [TASK-374](tasks/TASK-374.md) | sim | Boston morning probe crash in ground vehicles (`boxAt`) | `sim/ground-vehicles.ts` | 372 | no crash, test, airside and cities identical | merged 2026-11-27 (`c30aa94c`, Codex): canceled ground vehicle at its depot retires instead of an empty path (regression from 361); Boston probe reaches 10:00 (5,342 trips, 53 gridlocks, still out of the panel); airside and cities identical |
@@ -428,8 +428,8 @@ assigned. "Owns" is the file surface the task may touch; two active tasks never 
 | [TASK-400](tasks/TASK-400.md) | render | Developer debug overlays and shading in 2D and 3D | render/, render3d/, ui/, opt-in sim snapshot | 339, 341 | unchanged default hashes and rendering, interactive Munich 3D, debug views spec | merged 2026-11-28 (`ba372061`, Claude; first written as TASK-362 on `task/362-debug-views`, renumbered as main took 362 and 373 to 383, then TASK-400 by owner choice): developer tools switch or `?debug`, 13 overlays and 6 shadings; defaults, hashes and light e2e unchanged; Munich 3D all overlays 16.7 to 55.7 ms city-wide, 17.6 ms at street zoom; stopped Codex run left on `wip/362-debug-views-codex` |
 | [TASK-401](tasks/TASK-401.md) | bench | Capacity check: flow through a lane, signal, merge, give way and roundabout entry against published values | `bench/capacity/`, `bench/capacity-check.ts` | - | no `src` change, hashes identical, table from one command | merged 2026-11-30: mixed, stop signs low, saturated merges and the one-lane ring starve one stream (`docs/findings/2026-11-29-capacity-check/`) |
 | [TASK-402](tasks/TASK-402.md) | bench | Geometry audit of all ten bundled cities, with the logged problems and close-ups | `bench/geometry-audit.ts`, `bench/geometry-shots.ts`, findings | - | today's five cities identical, no archive or pin change | merged 2026-11-30: 143 visibly wrong places, worst where forks leave the map (`docs/findings/2026-11-29-geometry-audit/`) |
-| [TASK-431](tasks/TASK-431.md) | network | Forks and merges drawn off the map | see contract | 401, 402 | owner gates of 2026-11-30 | PR 22 draft, waits for the owner (Boston gate): passes 57 of 58 gates |
-| [TASK-432](tasks/TASK-432.md) | importers | Car-park aisles drawn into streets without a junction | see contract | 401, 402 | owner gates of 2026-11-30 | drawing merged 2026-11-30 (PR 24); importer fix PR 25 draft (London City gate); joining more aisles rejected (about 80 bays) |
+| [TASK-431](tasks/TASK-431.md) | network | Forks and merges drawn off the map | see contract | 401, 402 | owner gates of 2026-11-30 | merged 2026-11-30 with TASK-432 as TASK-442 (PR 38); follow-ups in TASK-449 |
+| [TASK-432](tasks/TASK-432.md) | importers | Car-park aisles drawn into streets without a junction | see contract | 401, 402 | owner gates of 2026-11-30 | drawing merged 2026-11-30 (PR 24); importer fix merged with TASK-431 as TASK-442 (PR 38); joining more aisles rejected (about 80 bays) |
 | [TASK-433](tasks/TASK-433.md) | sim | Stop signs and the car that halts past its line | see contract | 401, 402 | owner gates of 2026-11-30 | diagnosed 2026-11-30; candidates A (`task/433-stop-sign`) and B (`task/433-signal-line`) parked |
 | [TASK-434](tasks/TASK-434.md) | sim | One stream starves the other at a saturated merge and roundabout | see contract | 401, 402 | owner gates of 2026-11-30 | diagnosed 2026-11-30; candidate C (`task/434-priority`) and the overlap fix (`task/434-diverge2`) parked, point merges unfixed |
 | [TASK-435](tasks/TASK-435.md) | bench | Munich's full-day jam after 10:00: cause only | see contract | 401, 402 | owner gates of 2026-11-30 | diagnosed and merged 2026-11-30 (PR 15): two held heads, not a ring; no fix built |
@@ -437,22 +437,36 @@ assigned. "Owns" is the file surface the task may touch; two active tasks never 
 | [TASK-423](tasks/TASK-423.md) | sim | Stateful train prototype, not wired | see contract | 431 to 435 | see contract | merged 2026-11-30 (PR 16); 7 rail cities equal, Heathrow, Munich, Freiburg differ with reasons |
 | [TASK-424](tasks/TASK-424.md) | sim | Bus driving prototype, off by default | see contract | 431 to 435 | see contract | merged 2026-11-30 (PR 21) |
 | [TASK-436](tasks/TASK-436.md) | render | Paint of overlapping arms, strips, keep-clear boxes | see contract | 431 to 435 | see contract | merged 2026-11-30 (PR 23) |
-| [TASK-437](tasks/TASK-437.md) | network | Acute and lobed junctions | see contract | 431 to 435 | see contract | diagnosis merged 2026-11-30 (PR 20); signal band H parked on `task/437-junction-shapes`, two patches in the findings |
+| [TASK-437](tasks/TASK-437.md) | network | Acute and lobed junctions | see contract | 431 to 435 | see contract | diagnosis and signal band merged (PR 20, 47); phase 3 (mapped transitions run on from the lanes they continue; Freiburg `n:651`, `n:413` better, none worse; with TASK-371's two places explained) ready for review 2026-12-05 on `task/437-phase3` |
 | [TASK-438](tasks/TASK-438.md) | bench | Audit in the city's own theme, lane extent measure | see contract | 431 to 435 | see contract | merged 2026-11-30 (PR 18) |
-| [TASK-439](tasks/TASK-439.md) | importers | Ways drawn on each other | see contract | 431 to 435 | see contract | diagnosis merged 2026-11-30 (PR 19); rule parked on `task/439-parallel-ways` |
+| [TASK-439](tasks/TASK-439.md) | importers | Ways drawn on each other | see contract | 431 to 435 | see contract | diagnosis merged 2026-11-30 (PR 19); phases 2 and 3 on `task/449-439-ways` with TASK-449 (2026-12-05); phase 2's fit keeps every lane at 2.5 m and the centre line after the lead's review (third attempt), for review |
+| [TASK-449](tasks/TASK-449.md) | network | Fork follow-ups | see contract | 431 | see contract | rule 1 merged 2026-12-01 with TASK-454; rule 2 by class, forks off two-way streets and slip-lane placement on `task/449-439-ways` (2026-12-05), for review |
 | [TASK-440](tasks/TASK-440.md) | network | One-lane roads of different width taper | see contract | 431 to 435 | see contract | merged 2026-11-30 (PR 27) |
 | [TASK-441](tasks/TASK-441.md) | bench | Day runner and full-day baseline | see contract | 431 to 435 | see contract | merged 2026-11-30 (PR 26) |
 | [TASK-420](tasks/TASK-420.md) | schema | Operations layer: the shared transit schema, written proposal | `docs/tasks/` | - | - | approved by the owner 2026-11-30 |
 | [TASK-425](tasks/TASK-425.md) | - | Generated cities: requirements, written proposal | `docs/tasks/` | - | - | approved by the owner 2026-11-30 |
-| [TASK-450](tasks/TASK-450.md) | transit | Transit schema, migration and compile checks (S3-0 code) | contract | 420 | contract | approved by the owner 2026-11-30 |
-| [TASK-451](tasks/TASK-451.md) | transit | Bus stops and bays imported (S3-1) | contract | 450 | contract | approved by the owner 2026-11-30 |
-| [TASK-452](tasks/TASK-452.md) | transit | Bus operation on real cities (S3-2) | contract | 450 | contract | approved by the owner 2026-11-30 |
-| [TASK-453](tasks/TASK-453.md) | transit | Bus lines generated and saved (S3-3) | contract | 451 | contract | approved by the owner 2026-11-30 |
-| [TASK-454](tasks/TASK-454.md) | transit | Stateful trains wired behind a switch (S3-4) | contract | 450 | contract | approved by the owner 2026-11-30, phases 1 to 4 first |
-| [TASK-455](tasks/TASK-455.md) | transit | Riders over buses and rail (S3-5) | contract | 452, 454 | contract | approved by the owner 2026-11-30 |
-| [TASK-456](tasks/TASK-456.md) | transit | Editing lines, timetables and depots (S3-6) | contract | 450 | contract | approved by the owner 2026-11-30 |
-| [TASK-457](tasks/TASK-457.md) | transit | Rail branching, splitting and joining (S3-7) | contract | 454, 455 | contract | approved by the owner 2026-11-30 |
-| [TASK-458](tasks/TASK-458.md) | transit | Day gates for transit on the ten cities (S3-8) | contract | 455 | contract | approved by the owner 2026-11-30 |
+| [TASK-450](tasks/TASK-450.md) | transit | Transit schema, migration and compile checks (S3-0 code) | contract | 420 | contract | merged 2026-11-30 (PR 32) |
+| [TASK-451](tasks/TASK-451.md) | transit | Bus stops and bays imported (S3-1) | contract | 450 | contract | phases 1 to 4 merged (PR 36, 49) |
+| [TASK-452](tasks/TASK-452.md) | transit | Bus operation on real cities (S3-2) | contract | 450 | contract | phases 1 to 5 merged (PR 37, 56, 58), service off |
+| [TASK-453](tasks/TASK-453.md) | transit | Bus lines generated and saved (S3-3) | contract | 451 | contract | phases 1 to 3 merged (PR 44, 49, 53) |
+| [TASK-454](tasks/TASK-454.md) | transit | Stateful trains wired behind a switch (S3-4) | contract | 450 | contract | phases 1 to 4 merged (PR 34, 39); phase 5 accepted by the owner 2026-12-01 and merged (PR 55) |
+| [TASK-455](tasks/TASK-455.md) | transit | Riders over buses and rail (S3-5) | contract | 452, 454 | contract | phases 1 to 4 merged (PR 45, 59) |
+| [TASK-456](tasks/TASK-456.md) | transit | Editing lines, timetables and depots (S3-6) | contract | 450 | contract | phases 1 to 4 merged (PR 35, 48, 50) |
+| [TASK-457](tasks/TASK-457.md) | transit | Rail branching, splitting and joining (S3-7) | contract | 454, 455 | implemented | Phase 1 count merged (PR 51). Phase 2 derives branch slots from served tracks (Freiburg trams in the bundled cities). Phase 5 length warning. No platform choice, split/join, or branch UI. |
+| [TASK-458](tasks/TASK-458.md) | transit | Day gates for transit on the ten cities (S3-8) | contract | 455 | contract | phases 1 to 5 merged (PR 52, 64, 90); rule 2 read below saturation only (owner 2026-12-05) |
+| [TASK-461](tasks/TASK-461.md) | citygen | Generated cities: street plan as OSM XML (GC-1) | contract | 425 | contract | phases 1 to 3 merged 2026-12-02 (PR 72, 78): organic and radial plans, river and bridges, Country |
+| [TASK-462](tasks/TASK-462.md) | citygen | Generated cities: blocks, places, people, jobs, parking (GC-2) | contract | 425 | contract | merged 2026-12-02 (PR 76): blocks, buildings, people, jobs, parking |
+| [TASK-463](tasks/TASK-463.md) | citygen | Generated cities: bus lines (GC-3) | contract | 425 | contract | phases 1 and 2 merged 2026-12-02 (PR 74, 80): stops and lines; service off |
+| [TASK-464](tasks/TASK-464.md) | citygen | Generated cities: new-city dialog (GC-4) | contract | 425 | contract | merged 2026-12-02 (PR 73, 81): dialog and every option |
+| [TASK-465](tasks/TASK-465.md) | citygen | Generated cities: gates (GC-5) | contract | 425 | contract | phases 1 to 5 merged 2026-12-02 (PR 84): every pattern passes; largest dialog size 19 blocks |
+| [TASK-466](tasks/TASK-466.md) | citygen | Generated cities: airport round trip (GC-6, phase 1) | contract | 425 | contract | phases 1 to 4 merged 2026-12-02 (PR 82, airside lead OK): airport as OSM map data; no apron service roads |
+| [TASK-471](tasks/TASK-471.md) | network | Stop lines clear of other lanes | contract | 447 | contract | phase 2 (narrower rule) merged 2026-12-02 (PR 85, pins PR 87); three PLAUSIBLE items left (crossings, plan stops, Sindelfingen r:1578#0) |
+| [TASK-488](tasks/TASK-488.md) | render, importers | Water: the sea from coastlines, small rivers at their width, banks in 3D | contract | - | contract | merged 2026-12-03 (PR 91): banks in 3D; the sea from coastlines, widths by class, tunnelled waterways out, piers and beaches; all ten archives rebuilt (water features only) |
+| [TASK-489](tasks/TASK-489.md) | sim, transit | Rail incidents in a day run (closed track, extra dwell) and a plan-only patch | contract | 458, 454 | contract | merged 2026-12-04 (PR 94): `blockTrack` and a `dwell` disruption reach the stateful trains at load and on a live edit; rail incidents measured |
+| [TASK-490](tasks/TASK-490.md) | sim | A long-waiting head is let in (bus junctions, transit repair list 1 to 5) | contract | 445, 458, 470 | contract | merged off (PR 93), on by default 2026-12-05 (PR 95, owner 2026-12-03); traces and gates in `docs/findings/2026-12-03-bus-junctions/` |
+| [TASK-493](tasks/TASK-493.md) | citygen | Generated cities: default size and one Firefox reading | new-city form, tests, findings | 461, 463, 464, 465 | 15 s Chromium first-frame gate, Firefox reading only | default 15 blocks (11.32 s median), maximum 19, coverage bar 70% |
+| [TASK-492](tasks/TASK-492.md) | bench | Geometry audit re-run on today's main: the sprint's worklist and bar | `docs/findings/2026-12-05-geometry-audit/` | 402 | report only | done 2026-12-05 on `task/492-audit-rerun`: 110 visible places left of 143 (37 fixed, none worse, 4 new), grouped by cause and mapped to batches 2 to 4; bar proposed: 30 or fewer, at most 5 in Freiburg and Munich |
+| [TASK-494](tasks/TASK-494.md) | render | Road paint: edge lines off other carriageways, lane splits, whole glyphs, gores at stop lines, keep-clear legends abreast | contract | 436, 492 | contract | built 2026-12-05 (`task/494-paint`, not merged): worklist 3 fixed, 5 better, 6 unchanged, 0 worse; places list none worse; state hashes identical; findings in `docs/findings/2026-12-05-paint/` |
 | [TASK-210](tasks/TASK-210.md) | render | Roof shapes in 3D: round, dome and onion (the Schwabentor), other flat fallbacks | `src/render3d/roofs.ts` | 201, 206 | fallback counts, shape tests, close-ups, frame budget | done 2026-11-19 |
 | [TASK-211](tasks/TASK-211.md) | 9 | Full-demand step time 15% faster, state hashes identical (TASK-187 follow-up) | `src/sim/**` performance | 187, 202, 204 | phase tables, identical hashes, interleaved timings | done 2026-11-19 (23.1% faster, hashes identical) |
 | [TASK-060](tasks/TASK-060.md) | 5 | Tooling: workflow actions and audit advisories | `.github/workflows/ci.yml`, `package.json` devDependencies, lockfile, `eslint.config.js` | - | CI green without deprecation notes, audit clean | done (actions only; see review) |
@@ -6584,6 +6598,39 @@ each merge (44095d5, 60f2cdc, be205a5, 263ab29, da7179c); the city job took 29.6
 
 ## Owner decisions log
 
+- 2026-12-05 (owner): the lead's recommended defaults, all but editing and MCP. (1) TASK-458 rule 2's 1,800 s rules
+  apply below saturation only: a run with gridlocked car trips lists its long bus and train stands, it does not fail
+  on them (`bench/day-gates.ts`). (2) The new-city dialog's largest size stays 19 blocks. (3) The default size moves to
+  15 blocks (about 1,000 roads, TASK-464 decision 3) if a browser generates it within 15 s, else stays 9 (TASK-493).
+  (4) TASK-463's bus coverage bar is 70%. (5) One Firefox reading of the generator check, after Playwright's Firefox is
+  installed; information only (TASK-493). (6) PR 81's change to `src/citygen/water.ts`, outside TASK-464, accepted.
+  (7) TASK-466 phases 2 to 4 as the lead wrote them, accepted. (8) The Boston repair-list leftovers (n:518, r:1815#0,
+  r:2603#0) stay parked. **Editing and MCP (TASK-482 to 487, PR 75) are not started**: "we need much better lane
+  geometry, node geometry etc. before that".
+- 2026-12-05 (owner): a geometry sprint, unsupervised, the lead's batches 0 to 4: (0) this log, rule 2, the default
+  size, Firefox; (1) the TASK-402 audit again on today's main (TASK-492); (2) junction surfaces (437, 371) beside ways
+  and forks in the importer (439, 449 rule 2); (3) stop lines and conflict zones (447 A and C, 471's leftovers) beside
+  parking geometry (447 H, G, F); (4) the parked behaviour items read again on the new geometry (433, 434, 378, 379,
+  the Boston leftovers), then 131 phase 3 and 130 with 447 B and I; rail branching (457) beside it. General rule:
+  "we are not too concerned about traffic throughput. we concern more about geometry cleanness and reason." A
+  merge needs an audit that improves, before and after pictures, a stated reason for each rule, green local checks and
+  a green Full run; throughput, delay and completed trips are reported, not gated (also 131's and 130's old step-time
+  and wait gates); gridlock or a city that stops draining holds a merge only where it shows a defect (bodies through
+  each other, a deadlock the geometry makes). The four airside reference days stay identical; the airside lead's
+  files untouched; one archive rebuild at a time; two attempts, then park. Editing and MCP wait for the owner's
+  sign-off on the result.
+
+- 2026-12-03 (owner): letWaitingHeadIn on by default ("Yes, turn it on"). TASK-490's `driver.letWaitingHeadIn` (A: a
+  long-waiting head is let in; B: a lane changer with no other way keeps asking) is on by default, also in a saved
+  scenario that names no option; the pins it moves are re-pinned once on `task/490-default-on`.
+- 2026-12-03 (owner): "Approve defaults" for TASK-488 (water): decisions 1 to 14 as recommended in the
+  contract. The sea assembled from `natural=coastline` and closed against the bounds; only Boston's 17 missing
+  coastline ways appended to its extract from a dated fetch (piers and beach and sand areas for Boston, Lübeck and
+  London City by the same append in phase 4); a broken coastline gives no sea and one warning; widths river 6,
+  canal 8, stream 2 m; waterways in any tunnel left out; an optional `sub` on line features and water `sub` from
+  `water=*`; banks inside the water's edge, walls by roads, buildings and built water, slopes elsewhere; flat on
+  terrain if a lowered surface cannot follow it; no banks in 2D; phases 3 and 4 as one archive rebuild.
+
 - 2026-11-30 (owner, about 15:25 EST): "Yes, adopt it": the TASK-404 wake fix is on main, although it misses the strict rule by 4 movements and 4
   go-arounds over three Heathrow days. Re-run on main with TASK-405 (`b85716be`): Heathrow days 886 / 451 / 24, 870 / 444 / 22, 863 / 438 / 26
   (2,619 / 1,333 / 72), no body or helicopter overlaps and no real runway conflicts in any of the 11 runs, wake shortfalls 0 throughout; peaks
@@ -6607,6 +6654,62 @@ each merge (44095d5, 60f2cdc, be205a5, 263ab29, da7179c); the city job took 29.6
   every fixed-wing track is unchanged; Heathrow, Boston and London City are identical. The one left crosses above the
   rule's 300 m. The hover has no time limit. TASK-404: its wake check is on main; its fix is parked (Heathrow days
   2,619 / 1,333 / 72 against 2,623 / 1,330 / 68, and a helicopter over a waiting B748, TASK-405, not in its code).
+
+- 2026-12-02 (lead): report on the 16-hour run (01:30 to about 15:30 EST, the owner's ten defaults, no review). Merged on local gates with the
+  Full workflow green before each wave: PR 72 to 87 (PR 68 to 71 just before): generated cities 461 phases 2 and 3 (organic and radial plans, river and
+  bridges, Country), 462 (blocks, buildings, people, jobs), 463 phases 1 and 2 (bus stops, lines), 464 (New-city dialog, then every option), 465
+  phases 2 to 5 (gates, traffic, ladder, wiring), 466 phases 2 to 4 (an airport as OSM map data, with the 2D aircraft bounds fix), 471 phase 2
+  (narrower stop-line rule), the V114 e2e fix (PR 77) and the independent review's fixes (PR 83, and those in PR 84). Full runs on main: c0d13be6 red
+  (V114 met 464's replace question; fixed in PR 77, green on its branch), 8c804112, 54fd8090 and 5288bc5b green; 23ec328b red
+  in `bundled-airport-load` (471 moved stop lines at all four bundled airports and its agent missed this traffic-tier file: four compiled hashes and
+  London City's ten-minute state; boards, transit and starting states unchanged), re-pinned in PR 87 with PR 86 on top, Full 46964491682 green.
+  - **Generated cities:** 7 to 25 blocks a side; every pattern passes import, repeat, geometry (width count accepted over the bar), reach and a
+    morning at 0.15 on five seeds (0 gridlocked, 0 failed; worst visit 471 s at 19 blocks). Bus coverage within 400 m: organic about 100%, radial
+    70.5% at 12 blocks; under about 1 km2 no line (too short). A generated airport imports with every code as intended and runs a day with no
+    overlap or runway conflict; its apron has no service roads, so ground vehicles do nothing there.
+  - **471 phase 2:** heads waiting at a moved line are never touched (Boston 158 to 340 pairs a draw to 0); overlap pairs over five draws Boston
+    819 to 722, London City 54 to 59 (above noise, both cars moving, n:94), Philadelphia 13 to 17 (within noise), Zurich identical; airside
+    byte-identical at four airports (airside lead agreed). Cost: in Boston more cars stop past a moved line on an exit they expected to clear;
+    only the declined late recheck stops it.
+  - **Airside on 23ec328b (airside lead):** London City d1, Zurich d1, Heathrow p1 and Boston d1 with `--checks --vehicles` identical to the
+    96a35003 references (150/0, 726/11, 160/2, 993/25; 0 overlaps, 0 runway conflicts); no objection to anything on main through 23ec328b.
+  - **Independent review (Fable):** nothing serious; one dialog defect (radial with a river at 4 or 5 blocks, now a 6-block minimum), gate holes
+    (rule 5 could not fail, exit code 0 on FAIL, fork bar 9.8 instead of 0, a rule 3 test that could not fail) and weak tests, all fixed.
+    A second pass on PR 84 and 85: nothing serious; gate fixes (rule 6 timed under unequal load, vacuous passes, stalled heads not gated)
+    and tests for three untested parts of 471's rule, in PR 86. Left for a later task (471, PLAUSIBLE, none seen in the ten cities): crossings
+    compiled after the stop line (mapped ones up to 30 m away, other arms' zebras; 9 moved lanes still wait on a span they were already on, e.g.
+    Boston r:542#0), plan stops past a moved line (`transit_stop_off_lane` in an edited project) and the upstream node (Sindelfingen r:1578#0
+    now touches r:1570#0 at n:1566).
+  - **For the owner:** (1) the dialog's largest size: 19 blocks now; 25 passes decision 4 (morning drains, worst visit 867 s of 900; 2.97 GiB)
+    with a thin margin, 21 to 24 not measured; (2) the default size is 9 blocks, not decision 3's about 1,000 roads (15 blocks); (3) the bus
+    coverage bar: 70% taken as the run default; radial reads 70.5%; (4) no Firefox reading of the engine check (Playwright Firefox not
+    installed); (5) PR 81 changed `src/citygen/water.ts`, out of 464's scope, output identical; (6) contract 466 phases 2 to 4 were written by the
+    lead from the sketch and the owner's default, then built.
+  - Not done: editing and MCP stayed draft contracts (PR 75). Left as the owner said: 447 B to I, the local 470 branches, Heathrow line 1, the
+    London City and Boston junctions. Buses stay off by default.
+
+- 2026-12-02 (owner, about 01:30 EST): a 12-hour unattended run, the lead's ten defaults: 461 phase 2 accepted with a 0.1 mm City match across engines
+  (the XML is exact) and the one width measure over the German bar; 471 phase 2 as the narrower rule (move the line and the gap rule, no late recheck);
+  466 phases 2 to 4 approved as map data, last, reviewed by the airside lead; 465's count columns reported not gated, tiny-city bars read over 20
+  seeds together, a junction is three or more road ends; buses stay off by default; a Full run on main each wave; one fix attempt before parking a
+  failed generated-city phase; 447's other candidates and the known bus problems left; editing and MCP as draft contracts only; an independent
+  review at the end with its fixes merged by the same rules.
+
+- 2026-12-01 (owner, evening): approved contracts TASK-461 to 466 and 471 (second version, after an independent review), recommended values as written:
+  150 m blocks and first cities up to about 5.8 km2; repeatability promised for Chromium-family engines, one Firefox reading early; buses in generated
+  cities as a plan, service off; 466 phase 1 (round trip) and 471 phase 1 only, then the owner decides. Also accepted earlier that evening: TASK-454 phase 5
+  with its schema addition and rail lines in the archives, TASK-449 rule 1 (rule 2 not taken), TASK-448 (event gates exempt), and the review fixes (TASK-480).
+  The lead merged PR 59 to 61 over a red Full run (AGENTS.md forbids it); the run was fixed in PR 63 and is green on 6bc7c51e.
+
+- 2026-12-01 (lead): report on the 18-hour run (started 2026-11-30 about 20:25 EST, continued past 14:30). Merged on local gates, CI green at the last finished
+  run: PR 30 to 53 and 56 to 60 (442, 443, 444, 445, 446, 447, 448, 450 to 453, 452 phases 1 to 5, 454 phases 1 to 4, 455 phases 1 to 4, 456 phases 1 to 4, 457 phase 1,
+  458 phase 1, 460, 470, and the fork fix with the lost car parks, PR 38). `test:e2e:light` once on `9127650a`: 72 passed.
+  - **Nothing is switched on by default:** buses, stateful trains and C stay off. A and B (443) and the overlap fixes (444, 460) are on.
+  - **Held for the owner:** 454 phase 5 (PR 55: schema addition its contract does not describe), generated-city contracts 461 to 466 (PR 54, draft), 449 (two fork rules that
+    miss the audit tolerance, branch `task/449-fork-follow-ups`), the larger overlap candidates of 447 (A, B, C, F, G, H, I), terminal passengers per movement (453),
+    the Swiss, UK and US letting-out rules (452 phase 5, from memory), and local branches `task/470-walkers-all` and `task/470-exit-room`.
+  - **Known costs:** Boston's jam is longer with 460; London City is unfit for buses (rank, option C); walking to some stops has no way (455).
+  - Not done: 457 phases 2 to 4, 458 phases 2 to 5, generated cities.
 
 - 2026-11-30 (owner, about 20:00 EST): go on the 18-hour run (TASK-442 to 445, 450 to 456), all five defaults.
   - Driver candidates of TASK-433 and 434 as simulation settings, no interface switch: A (stop-sign braking) and B (signal line) default on, C (a

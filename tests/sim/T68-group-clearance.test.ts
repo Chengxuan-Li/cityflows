@@ -10,6 +10,76 @@ import { createMerges } from '../../src/sim/merge';
 import { scenario, setup } from './fixtures';
 import { sampleConflictZones } from './conflict-zone-safety';
 
+test('T68: a short exit is lengthened into the lane the route goes on from (TASK-470)', () => {
+  const { city, node, road, place } = buildCity('Short exit into two lanes', 1);
+  const a = node(100, 0),
+    b = node(120, 0),
+    c = node(133, 0),
+    d = node(142, 0),
+    left = node(300, -100),
+    right = node(300, 100);
+  const entry = road(node(0, 0), a),
+    inner = road(a, b),
+    short = road(b, c),
+    fork = road(c, d, { lanes: 2 }),
+    toLeft = road(d, left),
+    toRight = road(d, right);
+  city.junctionGroups = {
+    'jg:100': {
+      id: 'jg:100',
+      nodes: [a.id, b.id],
+      innerRoads: [inner.id],
+      signal: null,
+      provenance: { source: 'authored' },
+    },
+  };
+  // The fork: from the left lane to the left only, from the right lane to the right only.
+  const provenance = { source: 'authored' } as const;
+  d.turnRules = [
+    { from: fork.id, to: toLeft.id, allowed: false, provenance },
+    { from: fork.id, to: toLeft.id, fromLane: 0, toLane: 0, allowed: true, provenance },
+    { from: fork.id, to: toRight.id, allowed: false, provenance },
+    { from: fork.id, to: toRight.id, fromLane: 1, toLane: 0, allowed: true, provenance },
+  ];
+  place('Origin', 'gateway', a.pos, [{ road: entry, direction: 'out', positionM: 85 }]);
+  place('Left', 'work', left.pos, [{ road: toLeft, direction: 'in', positionM: 120 }]);
+  place('Right', 'work', right.pos, [{ road: toRight, direction: 'in', positionM: 120 }]);
+  const places = Object.values(city.places);
+  const compiled = setup(city);
+  const exit = compiled.lanes[compiled.index.lane.get(`${short.id}#0`)!]!;
+  expect(exit.lengthM).toBeLessThan(14);
+  expect(exit.out.map((m) => compiled.lanes[compiled.movements[m]!.toLane]!.id)).toEqual([
+    `${fork.id}#0`,
+    `${fork.id}#1`,
+  ]);
+  for (const lane of [0, 1]) {
+    const trips: TripRequest[] = [
+      {
+        id: 'trip:0',
+        personId: null,
+        originPlaceId: places[0]!.id,
+        destinationPlaceId: places[1 + lane]!.id,
+        departS: 0,
+        mode: 'car',
+        // Longer than the exit road and the fork's lanes: no change of lane on either.
+        vehicleClass: 'truck',
+        purpose: 'private',
+        legs: [],
+      },
+    ];
+    const engine = createEngine();
+    engine.load({ compiled, trips, scenario: scenario(), params: { maxReplans: 0 } });
+    const used = new Set<string>();
+    for (let i = 0; i < 1200; i++) {
+      engine.step();
+      const at = engine.inspect(1)?.lane ?? -1;
+      if (at >= 0) used.add(compiled.lanes[at]!.id);
+    }
+    expect([...used].filter((id) => id.startsWith(`${fork.id}#`))).toEqual([`${fork.id}#${lane}`]);
+    expect(engine.inspect(1)).toMatchObject({ state: 'completed', respawns: 0 });
+  }
+});
+
 function groupFixture(blocked: boolean) {
   const { city, node, road, place } = buildCity('Group clearance', 1);
   const first = node(100, 0);

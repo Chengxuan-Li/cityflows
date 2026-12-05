@@ -48,6 +48,7 @@ import { pickLane3D, pickVehicle3D, vehicleScreenPoint } from './picking';
 import { signalMountM, signalRotationY } from './signals';
 import { buildBeacons } from './markings';
 import { buildingMaterial, groundMaterial, setBuildingLights } from './context';
+import { buildWater, skipWater } from './water';
 import {
   defaultVisual,
   foliageSeason,
@@ -86,12 +87,14 @@ import { AirfieldLights3D, pixelScale } from './airfield-lights';
 import { Apron3D } from './apron';
 import { Stations3D } from './stations';
 import { TramStops3D } from './tram-stops';
+import { BusStops3D } from './bus-stops';
+import { busStopZoom, noBusStops, placeBusStops } from '../render/bus-stops';
 import { LevelCrossings3D } from './level-crossings';
 import { noLevelCrossings } from '../render/level-crossings';
-import { noFurniture, placeStationFurniture } from '../render/station-furniture';
+import { displaySource, noFurniture, placeStationFurniture } from '../render/station-furniture';
 import { noTramStops, placeTramStops } from '../render/tram-stops';
-import { trainTimetable, trainsAt } from '../network/trains';
-import { railTimetable } from '../network/trams';
+import { trainTimetable } from '../network/trains';
+import { plannedTrains, railTimetable } from '../network/trams';
 import { paintedCity } from '../render/road-paint';
 import { Labels3D, loadLabelAtlas } from './labels';
 import type { DebugSettings } from '../render/debug-settings';
@@ -167,9 +170,13 @@ export class Scene3D {
   private aircraftFrameMs = performance.now();
   private stations: Stations3D | undefined;
   private tramStops: TramStops3D | undefined;
+  private busStops: BusStops3D | undefined;
+  private busStopsVisible = true;
   private levelCrossings: LevelCrossings3D | undefined;
   private crossingStates: Uint8Array | undefined;
   private trainTimeS = NaN;
+  /** TASK-454: as `Scene.setStatefulTrains`. */
+  statefulTrains = false;
   private selectedTrain: string | null = null;
   private railSelection: string | undefined;
   private source: CityGeometry | undefined;
@@ -188,6 +195,8 @@ export class Scene3D {
   private buildings: Mesh<BufferGeometry, MeshLambertMaterial> | undefined;
   private surroundings: Mesh<BufferGeometry, MeshLambertMaterial> | undefined;
   private surroundingsVisible = true;
+  /** TASK-488: the lowered water and its banks, and the footprint the ground skips. */
+  private water: ReturnType<typeof buildWater> | undefined;
   private buildingsVisible = true;
   private buildingDetails = true;
   private lamps: InstancedMesh | undefined;
@@ -233,7 +242,11 @@ export class Scene3D {
   };
 
   constructor(private readonly canvas: HTMLCanvasElement) {
-    const renderer = (this.renderer = new WebGLRenderer({ canvas, antialias: true }));
+    const renderer = (this.renderer = new WebGLRenderer({
+      canvas,
+      antialias: true,
+      stencil: true,
+    }));
     renderer.setPixelRatio(Math.min(2, window.devicePixelRatio));
     renderer.setClearColor(style.background);
     renderer.shadowMap.enabled = true;
@@ -359,6 +372,11 @@ export class Scene3D {
       );
       this.content.add(this.levelCrossings.group);
     } else this.trains = this.stations = this.tramStops = this.levelCrossings = undefined;
+    this.busStops = city.transit
+      ? new BusStops3D(placeBusStops(city, source), city, geometry.heights)
+      : undefined;
+    if (this.busStops) this.content.add(this.busStops.group);
+    this.applyBusStops();
     this.trainTimeS = NaN;
     this.railSelection = undefined;
     // TASK-298: aircraft, at the airfield's elevation (the middle of its first runway).
@@ -401,7 +419,11 @@ export class Scene3D {
     this.updateParkedDataset();
     if (this.source?.geo !== source.geo || this.renderedTerrain !== this.terrainEnabled) {
       this.basemap?.destroy();
-      this.basemap = source.geo ? new Basemap3D(source.geo, terrain) : undefined;
+      // TASK-461: a generated city lies nowhere on the map, so it has no tiles.
+      this.basemap =
+        source.geo && source.geo.source.kind !== 'generated'
+          ? new Basemap3D(source.geo, terrain)
+          : undefined;
       if (this.basemap) {
         this.basemap.group.visible = this.tilesEnabled;
         this.scene.add(this.basemap.group);
@@ -637,6 +659,8 @@ export class Scene3D {
       new MeshLambertMaterial({ color: this.palette.background }),
     );
     this.ground.renderOrder = 2;
+    // TASK-488: water below the land behind its banks, on flat ground (on terrain it stays flat).
+    this.water = renderedSource.terrain ? undefined : this.addWater(renderedSource, this.palette);
     if (!renderedSource.terrain) {
       this.ground.rotation.x = -Math.PI / 2;
       if (ring) this.ground.position.set(0, -0.04, 0);
@@ -842,6 +866,14 @@ export class Scene3D {
       previous.ground.dispose();
       this.surroundings!.geometry = context.ground;
     }
+    if (this.water) {
+      for (const mesh of [this.water.body, this.water.footprint]) {
+        mesh.removeFromParent();
+        mesh.geometry.dispose();
+        mesh.material.dispose();
+      }
+      this.water = this.addWater(rendered, palette);
+    }
     const walk = this.walk!;
     walk.sidewalks.material.color.set(palette.walk.sidewalk);
     walk.footways.material.color.set(palette.walk.footway);
@@ -985,6 +1017,7 @@ export class Scene3D {
     if (this.railSelection !== key) {
       this.railSelection = key;
       this.rail?.select(pick);
+      this.busStops?.select(pick?.kind === 'busStop' ? pick.stop : null);
       this.invalidate();
     }
     const id = pick?.kind === 'vehicle' ? pick.id : null;
@@ -1061,6 +1094,7 @@ export class Scene3D {
     this.rail?.setBelowGround(enabled);
     this.catenary?.setBelowGround(enabled);
     if (this.surroundings) this.surroundings.material.opacity = enabled ? 0.4 : 1;
+    this.applyWater();
     this.updateTerrainBackdrop();
     if (!this.ground || this.ground.material.transparent === enabled) return;
     this.ground.material.transparent = enabled;
@@ -1072,6 +1106,7 @@ export class Scene3D {
     if (this.tilesEnabled !== enabled) this.invalidate();
     this.tilesEnabled = enabled;
     if (this.basemap) this.basemap.group.visible = enabled;
+    this.applyWater();
     this.updateTerrainBackdrop();
   }
   private updateTerrainBackdrop() {
@@ -1120,6 +1155,23 @@ export class Scene3D {
     if (places) places.visible = visible;
   }
 
+  setBusStops(visible: boolean) {
+    if (this.busStopsVisible === visible) return;
+    this.invalidate();
+    this.busStopsVisible = visible;
+    this.applyBusStops();
+  }
+  private applyBusStops() {
+    if (!this.busStops) {
+      delete this.canvas.dataset.busStops;
+      return;
+    }
+    this.busStops.group.visible = this.busStopsVisible;
+    this.canvas.dataset.busStops = JSON.stringify(
+      this.busStopsVisible ? this.busStops.counts : noBusStops,
+    );
+  }
+
   setStreet(lights: boolean, signs: boolean, curbs: boolean, markings: boolean) {
     if (!this.street) return;
     if (lights !== this.streetLightsVisible) {
@@ -1149,6 +1201,35 @@ export class Scene3D {
     );
     this.canvas.dataset.streetTrees = String(streetTrees ? counts.street : 0);
   }
+  /** TASK-488: build the lowered water, add it and cut the ground's footprint. */
+  private addWater(source: CityGeometry, palette: MapPalette) {
+    const water = buildWater(source.roads ?? {}, source.context?.features ?? [], palette);
+    this.canvas.dataset.water = JSON.stringify(water.stats);
+    if (water.empty) return undefined;
+    this.content.add(water.body, water.footprint);
+    this.applyWater(water);
+    return water;
+  }
+  /** The water shows with the surroundings; the ground, the flat context ground and the tiles skip
+   * its footprint while it shows. Below ground it is translucent, as the ground is. */
+  private applyWater(water = this.water) {
+    const shown = !!water && this.surroundingsVisible;
+    if (water) {
+      water.body.visible = water.footprint.visible = shown;
+      const material = water.body.material;
+      if (material.transparent !== this.belowGround) {
+        material.transparent = this.belowGround;
+        material.opacity = this.belowGround ? 0.4 : 1;
+        material.depthWrite = !this.belowGround;
+        material.needsUpdate = true;
+      }
+    }
+    for (const material of [this.ground?.material, this.surroundings?.material])
+      if (material) skipWater(material, shown);
+    if (this.basemap) this.basemap.skipWater = shown;
+    this.canvas.dataset.waterShown = String(shown);
+    if (water) this.canvas.dataset.waterOpacity = String(water.body.material.opacity);
+  }
   setSurroundings(visible: boolean, buildings: boolean) {
     if (this.surroundingsVisible !== visible || this.buildingsVisible !== buildings)
       this.invalidate();
@@ -1156,6 +1237,7 @@ export class Scene3D {
     this.buildingsVisible = buildings;
     if (this.surroundings) this.surroundings.visible = visible;
     if (this.buildings) this.buildings.visible = visible && buildings;
+    this.applyWater();
     this.labels.setBuildings(visible && buildings);
     this.updateTerrainBackdrop();
     const count = this.geometry?.context;
@@ -1350,6 +1432,19 @@ export class Scene3D {
       }
     }
     if (!this.city) return null;
+    const stop =
+      this.busStops && this.busStopsVisible && this.getView().zoom >= busStopZoom
+        ? this.busStops.pick({ x, y }, (at) => {
+            const p = at.clone().project(this.camera);
+            return p.z > 1
+              ? null
+              : {
+                  x: ((p.x + 1) * this.canvas.clientWidth) / 2,
+                  y: ((1 - p.y) * this.canvas.clientHeight) / 2,
+                };
+          })
+        : null;
+    if (stop) return stop;
     const rail = this.railVisible
       ? pickRail3D(
           this.city,
@@ -1419,10 +1514,9 @@ export class Scene3D {
     this.setSignals(timeS);
     if (this.city?.rail && this.trains && this.railVisible && this.trainTimeS !== timeS) {
       const snapshot = this.vehicles.poses.snapshot;
-      const poses =
-        snapshot?.rail?.trains ?? trainsAt(this.city.rail, railTimetable(this.city.rail), timeS);
+      const poses = snapshot?.rail?.trains ?? plannedTrains(this.city.rail, timeS).poses();
       this.trains.update(poses, this.belowGround, this.selectedTrain);
-      this.stations?.update(timeS);
+      this.stations?.update(timeS, displaySource(snapshot?.rail, this.statefulTrains));
       this.canvas.dataset.trains = String(poses.length);
       this.canvas.dataset.trams = String(poses.filter((p) => p.kind === 'tram').length);
       this.trainTimeS = timeS;

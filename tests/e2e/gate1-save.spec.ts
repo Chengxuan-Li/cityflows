@@ -31,6 +31,11 @@ test('an edited network survives save and reopen (Gate 1 item 7) @smoke', async 
     .getByRole('dialog', { name: 'New city' })
     .getByRole('button', { name: '5 × 5 grid', exact: true })
     .click();
+  // TASK-464: the edited city is replaced only after the question.
+  await page
+    .getByRole('alertdialog', { name: 'Replace 5 × 5 grid?' })
+    .getByRole('button', { name: 'Replace' })
+    .click();
   await expect(button(page, 'Play')).toBeEnabled();
   await pickCenterNode(page);
   await expect(phase).toHaveValue('25');

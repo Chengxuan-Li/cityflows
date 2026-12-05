@@ -38,7 +38,8 @@ test.each(tierCities(['munich-donnersberger', 'sindelfingen-a81']))(
           // TASK-214: lanes through splits and merges (Munich: r:589, r:728, the n:27 and n:194 ramps).
           // TASK-271: Munich's 14 passage roads and 77 passage walk links at grade.
           // TASK-290: Munich's compiled garage connector c:1911 moves from r:1071 to r:1070.
-          '0ae24706e6aa6fbc16cce5630154b1a594f0f895742e78b8ae2c7804edbd869f'
+          // TASK-437: Munich's four lanes into n:635 stop 0.06 to 0.93 m farther back.
+          '6b11d09bf63919c58f89d51a659ffc54cd9d9b2f074de0a74b62f1b0e5115935'
         : // TASK-214: lanes through splits and merges (Sindelfingen geometry moves by millimetres).
           // TASK-271: Sindelfingen's 48 passage roads at grade; a works block splits in two.
           // TASK-290: Sindelfingen's compiled garage connector c:1449 moves from r:97 to r:954.
@@ -47,7 +48,9 @@ test.each(tierCities(['munich-donnersberger', 'sindelfingen-a81']))(
           // TASK-351: Entenseestraße's loop joins the circulation core; p:1408, p:1410 move onto it.
           // TASK-348 + TASK-351: both on main (crossings laid out as plain nodes; the new circulation core).
           // TASK-254: the A 81's `placement=right_of:1` (r:464, r:1252, r:1254 set 1.75 m right).
-          '988530d5d21625b2a8d75d91de493a73cefc8ad85bd5d7cfa41c21344425ca4e',
+          // TASK-471: six stop lines move back where a waiting car stood in another road's lane.
+          // TASK-449: Sindelfingen's fork n:673 keeps Benzstraße's line (its branch follows that direction).
+          'c7c01d70e2aef4211fe705da8747b47bc33f324993f55b4616de3dea1c0574db',
     );
     const g = result.compiled.walk;
     const expected = name.startsWith('munich')

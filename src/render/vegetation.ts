@@ -13,6 +13,7 @@ import type { Vec2 } from '../geo/vec2';
 import type { CompiledCity } from '../network';
 import type { CityGeometry } from './types';
 import { cityGrades } from './grades';
+import { waterwayWidthM } from './style';
 
 export type TreeSource = 'osm' | 'row' | 'wood' | 'scrub' | 'park' | 'street';
 export interface Tree {
@@ -80,6 +81,7 @@ export function placeTrees(city: CompiledCity, source: CityGeometry) {
       feature.kind === 'area' &&
       (['building', 'water', 'parking'].includes(feature.class) ||
         feature.sub === 'path' ||
+        feature.sub === 'pier' ||
         feature.sub === 'pitch' ||
         feature.sub === 'playground')
     )
@@ -87,7 +89,7 @@ export function placeTrees(city: CompiledCity, source: CityGeometry) {
     if (feature.kind === 'line' && feature.class !== 'tree_row')
       obstacles.push({
         line: feature.line,
-        width: feature.widthM ?? (feature.class === 'waterway' ? 2 : 2.5),
+        width: feature.class === 'waterway' ? waterwayWidthM(feature) : (feature.widthM ?? 2.5),
       });
   }
   const index = new Flatbush(Math.max(1, obstacles.length));

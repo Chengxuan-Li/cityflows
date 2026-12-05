@@ -13,6 +13,7 @@ import { DEFAULT_SIM_PARAMS } from '../sim/params';
 import { useAppStore, type Session } from './store';
 import { createDrawRoadTool } from './tools/draw-road';
 import { createAirsideTool } from './tools/airside';
+import { createTransitTool } from './tools/transit';
 import { createRampTool } from './tools/ramp';
 import { createRoundaboutTool } from './tools/roundabout';
 import { createSelectTool } from './tools/select';
@@ -23,6 +24,9 @@ import { useVisual } from './lighting-store';
 import { resolveAppearance, useAppearance } from './appearance-store';
 import { selectionAnchor } from './selection-anchor';
 import { createDebugFrame } from './debug-frame';
+import { activeDebug } from '../render/debug-settings';
+import { unusedBusStops } from '../render/bus-stops';
+import { developerTools, useDebug } from './lighting-store';
 
 function snapshotForMap(
   snapshot: VehicleSnapshot,
@@ -184,6 +188,21 @@ function fitCity(scene: Scene, area: Bounds, preview: Preview) {
   if (outline.length) scene.camera.fitToBounds(boundsOf(outline), area);
 }
 
+/** TASK-451: a stop no bus can use, which only the "Places and access" debug view draws. */
+function pickUnusedStop(screen: Vec2, project: (world: Vec2) => Vec2, view3D: boolean) {
+  const { session } = useAppStore.getState();
+  const debug = activeDebug(useDebug.getState().debug, developerTools(), view3D);
+  if (!session || !debug?.overlays.places) return null;
+  let best: Pick | null = null;
+  let nearest = 8;
+  for (const { stop, pos } of unusedBusStops(session.compiled, session.project.city)) {
+    const point = project(pos);
+    const away = Math.hypot(point.x - screen.x, point.y - screen.y);
+    if (away < nearest) [nearest, best] = [away, { kind: 'busStop', stop }];
+  }
+  return best;
+}
+
 function pickStand(screen: Vec2, project: (world: Vec2) => Vec2): Pick | null {
   let best: Pick | null = null;
   let nearest = 8;
@@ -330,7 +349,9 @@ function bindPointer(
         getState().select(
           hit?.kind === 'aircraft'
             ? hit
-            : (pickStand(screen, (p) => camera.worldToScreen(p)) ?? airside(hit)),
+            : (pickUnusedStop(screen, (p) => camera.worldToScreen(p), false) ??
+                pickStand(screen, (p) => camera.worldToScreen(p)) ??
+                airside(hit)),
         );
       }
       drag = null;
@@ -690,6 +711,7 @@ export function MapView() {
               ? mapPalettes.dark
               : mapPalettes.light,
           );
+          view.setStatefulTrains(preview.project.scenarios[0]!.simParams.trains === 'stateful');
           view.setCity(preview.compiled, preview.project.city, true);
           pointer.reset();
           fitCity(view, area(), preview);
@@ -751,6 +773,7 @@ export function MapView() {
           drawn?.compiled !== session.compiled ||
           drawn?.project.city.markingTheme !== session.project.city.markingTheme
         ) {
+          view.setStatefulTrains(session.project.scenarios[0]!.simParams.trains === 'stateful');
           view.setCity(session.compiled, session.project.city);
           // The preview's trees, furniture and walk network, now that its walk graph is compiled.
           view.drawDetails();
@@ -846,6 +869,7 @@ export function MapView() {
           (drawn3D?.compiled !== session.compiled ||
             drawn3D?.project.city.markingTheme !== session.project.city.markingTheme)
         ) {
+          three!.statefulTrains = session.project.scenarios[0]!.simParams.trains === 'stateful';
           three!.setCity(session.compiled, session.project.city, layers.terrain);
           if (!drawn3D) requestAnimationFrame(() => performance.mark('cityflows:first-frame-3d'));
           three!.setParkingOccupancy(parkingCounts);
@@ -878,6 +902,7 @@ export function MapView() {
           three!.setColourVehiclesByClass(layers.vehicleClasses);
           three!.setSurroundings(layers.context, getState().buildings);
           three!.setRail(layers.rail);
+          three!.setBusStops(layers.busStops);
           three!.setOverheadLines(layers.overheadLines);
           three!.setBuildingDetails(layers.buildingDetails);
           three!.setTrees(layers.trees, layers.streetTrees);
@@ -972,6 +997,7 @@ export function MapView() {
         ramp: createRampTool(view),
         roundabout: createRoundaboutTool(view),
         airside: createAirsideTool(view, () => getState().airsideOptions),
+        transit: createTransitTool(view),
       };
       const pointer = bindPointer(
         canvas,
@@ -1009,6 +1035,8 @@ export function MapView() {
         if (
           state.tool !== previous.tool ||
           state.selection !== previous.selection ||
+          state.transitDraft !== previous.transitDraft ||
+          state.transitOptions !== previous.transitOptions ||
           state.session?.compiled !== previous.session?.compiled
         )
           tools[state.tool].refresh();
@@ -1040,7 +1068,9 @@ export function MapView() {
           getState().select(
             hit?.kind === 'aircraft'
               ? hit
-              : (pickStand(screen, (p) => three!.worldToScreen(p)) ?? hit),
+              : (pickUnusedStop(screen, (p) => three!.worldToScreen(p), true) ??
+                  pickStand(screen, (p) => three!.worldToScreen(p)) ??
+                  hit),
           );
         },
         { signal },

@@ -63,7 +63,7 @@ test('TASK-290 requests parking entrance nodes with and without surroundings', (
     );
     expect(query).toContain('way(bn.parkingEntrances)[highway=service][service=driveway];');
   }
-  expect(queryVersion).toBe(13);
+  expect(queryVersion).toBe(14);
 });
 
 test('TASK-273 fetches city walls and their gates with the surroundings', () => {

@@ -1,0 +1,41 @@
+city,tree,shift_s,3b,7b,7c,pairs,standing,waits_at_line,past_line,queue,no_room,both_move,completed,mean_delay_s,respawns,source
+boston-logan,branch,0,443,77,21,541,23,0,296,50,7,177,4327,516.6,155,this run
+boston-logan,branch,1,712,73,14,799,36,0,595,67,1,130,4318,608.6,194,this run
+boston-logan,branch,2,720,76,30,826,34,0,610,49,4,154,4333,538.2,161,this run
+boston-logan,branch,3,588,85,18,691,25,0,446,66,13,151,4322,501.5,159,this run
+boston-logan,branch,4,650,84,19,753,32,0,533,77,3,129,4321,679.9,226,this run
+boston-logan,main,0,843,69,17,929,49,317,308,169,4,,,507,170,phase 1 today run (same src/sim and src/network)
+boston-logan,main,1,848,70,20,938,53,340,213,232,6,143,4303,646.1,236,this run
+boston-logan,main,2,703,72,20,795,29,259,221,190,5,108,4341,468.3,156,this run
+boston-logan,main,3,547,91,24,662,26,158,182,181,17,109,4339,485.1,170,this run
+boston-logan,main,4,654,87,29,770,40,219,252,163,7,116,4310,668.8,260,this run
+london-city-airport,branch,0,10,51,3,64,0,0,0,0,10,53,1938,116.1,4,this run
+london-city-airport,branch,1,9,51,2,62,0,0,0,0,9,52,1938,116.2,4,this run
+london-city-airport,branch,2,4,46,4,54,0,0,1,0,10,43,1938,118.5,10,this run
+london-city-airport,branch,3,9,51,2,62,0,0,0,0,8,53,1938,116.2,4,this run
+london-city-airport,branch,4,3,47,4,54,0,0,2,0,10,42,1938,118.9,8,this run
+london-city-airport,main,0,4,47,5,56,0,0,2,0,12,42,1938,116.2,7,this run
+london-city-airport,main,1,5,44,4,53,0,0,1,0,12,40,1938,118.0,10,this run
+london-city-airport,main,2,2,46,5,53,0,0,1,0,10,42,1938,118.6,10,this run
+london-city-airport,main,3,3,49,3,55,0,0,0,0,10,44,1938,116.6,9,this run
+london-city-airport,main,4,4,47,3,54,0,0,2,0,10,42,1938,116.3,7,this run
+philadelphia,branch,0,1,9,10,20,6,0,0,0,14,6,4696,149.4,10,this run
+philadelphia,branch,1,0,7,6,13,2,0,0,0,9,4,4687,151.7,10,this run
+philadelphia,branch,2,0,16,5,21,3,0,6,0,8,6,4708,142.8,2,this run
+philadelphia,branch,3,0,8,7,15,3,0,0,0,9,3,4700,142.5,4,this run
+philadelphia,branch,4,0,10,5,15,2,0,2,0,7,6,4697,154.3,12,this run
+philadelphia,main,0,0,2,5,7,1,0,0,0,5,2,4703,153.1,8,this run
+philadelphia,main,1,0,7,6,13,3,0,0,0,9,3,4705,145.9,4,this run
+philadelphia,main,2,0,7,10,17,3,0,0,0,14,3,4691,152.7,5,this run
+philadelphia,main,3,0,8,8,16,6,0,0,0,11,5,4704,148.8,4,this run
+philadelphia,main,4,0,9,5,14,2,0,1,0,6,7,4685,153.4,11,this run
+zurich-airport,branch,0,70,46,3,119,0,17,0,15,6,80,4222,139.9,3,this run
+zurich-airport,branch,1,72,35,1,108,0,22,0,9,5,72,4219,156.8,12,this run
+zurich-airport,branch,2,70,43,3,116,0,14,0,13,9,80,4221,138.7,3,this run
+zurich-airport,branch,3,72,25,6,103,3,17,0,9,4,73,4225,136.0,4,this run
+zurich-airport,branch,4,74,41,7,122,7,23,0,18,15,66,4222,132.3,2,this run
+zurich-airport,main,0,70,46,3,119,0,17,0,15,6,,,140,3,phase 1 today run (same src/sim and src/network)
+zurich-airport,main,1,72,35,1,108,0,22,0,9,5,72,4219,156.8,12,this run
+zurich-airport,main,2,70,43,3,116,0,14,0,13,9,80,4221,138.7,3,this run
+zurich-airport,main,3,72,25,6,103,3,17,0,9,4,73,4225,136.0,4,this run
+zurich-airport,main,4,74,41,7,122,7,23,0,18,15,66,4222,132.3,2,this run

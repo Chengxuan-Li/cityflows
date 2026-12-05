@@ -47,7 +47,8 @@ const baseline = {
     // TASK-271: Munich's 14 passage roads and 77 passage walk links at grade.
     // TASK-290: Munich's aisle-stripped compile places garage connector c:1911 on r:1070.
     // TASK-294: four public roads only Munich's private r:1109 reaches are a pocket (zone ids).
-    'c33a4c8844303d78e65d025143d3b81acce0c618cb798fcb0e48b39d82343b67',
+    // TASK-437: Munich's four lanes into n:635 stop 0.06 to 0.93 m farther back.
+    '2ed0fe88a2bb7405f6a8815ca82aab0600684547c01128c7ce6f8e2560b7065b',
   ],
   'sindelfingen-a81': [
     // TASK-180: generated signal programs are fixed-time again (no `actuated`, as before TASK-170).
@@ -71,7 +72,9 @@ const baseline = {
     // TASK-351: Entenseestraße's loop joins the circulation core; p:1408, p:1410 move onto it.
     // TASK-348 + TASK-351: both on main (crossings laid out as plain nodes; the new circulation core).
     // TASK-254: the A 81's `placement=right_of:1` (r:464, r:1252, r:1254 set 1.75 m right).
-    'c8511e2e9bbdd1b2dd650df6c6da2031e809819611adb45573525bb9893745f4',
+    // TASK-471: six stop lines move back where a waiting car stood in another road's lane.
+    // TASK-449: Sindelfingen's fork n:673 keeps Benzstraße's line (its branch follows that direction).
+    '689e86b46f4f034ce0b97d0897cd34f795d02dea0dfbe7b98c873ef8ef0e7169',
   ],
 };
 

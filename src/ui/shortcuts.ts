@@ -9,6 +9,7 @@
  *  letters, like the tools; `shortcuts.test.ts` lists the reserved chords. */
 export const bindings = {
   new: ['n'],
+  generate: [],
   import: [],
   open: ['mod+o'],
   save: ['mod+s'],
@@ -26,6 +27,7 @@ export const bindings = {
   ramp: ['4'],
   roundabout: ['5'],
   airside: ['6'],
+  transit: ['7'],
   sidebar: ['s'],
   inspector: ['i'],
   view3d: ['v'],
@@ -33,6 +35,7 @@ export const bindings = {
   layers: [],
   chart: [],
   demand: [],
+  busLines: [],
   compare: [],
   validation: [],
   clearSelection: ['escape'],

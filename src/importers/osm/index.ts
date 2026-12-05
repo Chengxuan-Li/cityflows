@@ -24,6 +24,7 @@ import { addNodeCrossings, importWalk } from './walk';
 import { importAirport } from './airport';
 import { assignTramForms, importRail } from './rail';
 import { importTramStops } from './tram-stops';
+import { importBusStops } from './bus-stops';
 import { addStrips } from './strips';
 import { addBuildings } from './buildings';
 import {
@@ -49,6 +50,7 @@ import {
 import { smoothRoads } from './smooth';
 import {
   assignCorridors,
+  fitGuessedWidths,
   mappedMedians,
   pairSameDirection,
   placeRoads,
@@ -363,6 +365,10 @@ export function importOsm(xml: string, options: ImportOptions): ImportResult {
     if (city.nodes[id]?.provenance.inferred!.includes(STOP_POSITION))
       city.nodes[id].provenance.inferred!.push(STOP_POSITION_CROSSING);
   const crossovers = medianCrossovers(roads, groupMaxM);
+  fitGuessedWidths(
+    roads,
+    data.way.some((way) => way.tag.aeroway !== undefined),
+  );
   // Provisional group ids: the final ones are allocated last, so that no other id moves.
   if (groups.length)
     city.junctionGroups = Object.fromEntries(
@@ -565,6 +571,8 @@ export function importOsm(xml: string, options: ImportOptions): ImportResult {
         .map((p) => p.id),
     );
   }
+  // TASK-451: on the final lanes, and after every other id.
+  if (final.ok && options.busStops) importBusStops(city, data, final.compiled);
   diagnostics.push(...final.diagnostics);
   if (final.ok) diagnostics.push(...gatewayDiagnostics(final.compiled));
   return final.ok ? { ok: true, city, diagnostics } : { ok: false, diagnostics };

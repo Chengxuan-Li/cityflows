@@ -18,6 +18,7 @@ import {
   departureDisplay,
   furnitureCounts,
   furnitureSize,
+  type DisplaySource,
   type FurnitureBox,
   type PlatformFurniture,
   type StationFurniture,
@@ -143,6 +144,7 @@ export class Stations3D {
   /** Display redraws since construction. */
   drawCount = 0;
   private bucket = 0;
+  private source: DisplaySource;
   private readonly textures = new Map<string, CanvasTexture>();
   private readonly edge = new MeshLambertMaterial({ color: 0x7d8b86 });
 
@@ -382,7 +384,11 @@ export class Stations3D {
   }
 
   /** Move the displays' clock: their text changes at most once per `displayRefreshS`. */
-  update(timeS: number) {
+  update(timeS: number, source?: DisplaySource) {
+    // The plan shown until a run is there goes with its first trains, not with the next repaint.
+    if (Array.isArray(source) !== Array.isArray(this.source))
+      for (const display of this.displays) display.stale();
+    this.source = source;
     this.bucket = Math.floor(timeS / displayRefreshS);
   }
 
@@ -399,7 +405,7 @@ export class Stations3D {
 
   /** @internal used by StationDisplay */
   content(platform: string, bucket: number) {
-    return departureDisplay(this.rail, this.table, platform, bucket * displayRefreshS);
+    return departureDisplay(this.rail, this.table, platform, bucket * displayRefreshS, this.source);
   }
 }
 
@@ -426,6 +432,9 @@ export class StationDisplay {
   /** What the display last drew. */
   get text() {
     return this.shown;
+  }
+  stale() {
+    this.drawn = NaN;
   }
   /** Repaint for the 30 s bucket `bucket`, unless it is the bucket already drawn. */
   refresh(bucket: number) {

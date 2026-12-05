@@ -52,6 +52,8 @@ test('V114 defaults, switching in both views, undo and project round-trip @smoke
   await button(page, 'Save').click();
   const download = await downloading;
   await page.getByLabel('Open project').setInputFiles((await download.path())!);
+  // TASK-464 decision 5: the undo stack is not empty, so opening asks once before replacing.
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Replace' }).click();
   await expect(button(page, 'Play')).toBeEnabled();
   await button(page, 'Layers').click();
   await expect(choice).toHaveValue('us');
