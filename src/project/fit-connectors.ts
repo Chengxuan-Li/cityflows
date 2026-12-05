@@ -1,5 +1,6 @@
 import { nearestOnPolyline } from '../geo/polyline';
 import { compile, type CompileResult, type Diagnostic } from '../network';
+import { railPlatformWarnings } from '../network/trains';
 import type { City, Connector, Node } from '../schema';
 
 const FITTED = ['connector_invalid', 'parking_invalid'];
@@ -65,18 +66,25 @@ export function fitConnectors(city: City): { city: City; moved: Diagnostic[] } {
   return { city: { ...city, places, ...(city.parking && { parking }) }, moved };
 }
 
-/** Compiles a project's city as opened: where the compiler rejects its connectors, it compiles with
- * them fitted (`fitConnectors`), each reported as a warning. Other errors stand. */
+/** Compiles a project's city as opened, including rail service warnings. Where the compiler rejects
+ * its connectors, it compiles with them fitted (`fitConnectors`), each reported as a warning.
+ * Other errors stand. */
 export function compileOpened(
   city: City,
   deferWalk?: (finish: () => void) => void,
 ): { city: City; validation: CompileResult; moved: Diagnostic[] } {
-  const validation = compile(city, deferWalk);
+  const validate = (city: City) => {
+    const result = compile(city, deferWalk);
+    if (result.ok && result.compiled.rail)
+      result.diagnostics.push(...railPlatformWarnings(result.compiled.rail));
+    return result;
+  };
+  const validation = validate(city);
   if (validation.ok || !connectorsOnly(validation.diagnostics))
     return { city, validation, moved: [] };
   const fitted = fitConnectors(city);
   if (!fitted.moved.length) return { city, validation, moved: [] };
-  const second = compile(fitted.city, deferWalk);
+  const second = validate(fitted.city);
   if (second.ok) second.diagnostics.push(...fitted.moved);
   return { city: fitted.city, validation: second, moved: fitted.moved };
 }

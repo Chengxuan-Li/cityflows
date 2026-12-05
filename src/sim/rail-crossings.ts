@@ -1,5 +1,5 @@
 import type { CompiledCity } from '../network';
-import type { TrainPose, TrainStatus } from '../network/trains';
+import { statefulRailTimetable, type TrainPose, type TrainStatus } from '../network/trains';
 import { railTimetable } from '../network/trams';
 import type { SimParams } from '../schema';
 import { crossingWarningS } from './trains/crossings';
@@ -47,7 +47,15 @@ export function createRailCrossings(
   const warningsS = facilities.map((facility) => crossingWarningS(city, facility, profiles));
   const stateful =
     params.trains === 'stateful'
-      ? createStatefulMover(rail, table, warningsS, params.dtS, startS, trains, city.transit)
+      ? createStatefulMover(
+          rail,
+          statefulRailTimetable(rail, table),
+          warningsS,
+          params.dtS,
+          startS,
+          trains,
+          city.transit,
+        )
       : undefined;
   const timetable = stateful
     ? undefined
