@@ -1040,6 +1040,11 @@ function bentRay(
   return downstream ? outward : outward.reverse();
 }
 
+/** The steepest slope of `smoothstep`, the side-by-side block's ease (at its middle). */
+const SHIFT_SLOPE = 1.5;
+/** The hardest a side-by-side block's ease may turn a branch's lanes: past it, the shift is a turn. */
+const BLOCK_TURN_MAX = Math.PI / 6;
+
 /** TASK-080 (B36): a split or merge outside the continuation rule (a branch more than 30 degrees
  * off the trunk axis, an absorbing merge, lane rules that cross) keeps its junction, setbacks and
  * movements, but where its branches' own lane blocks would overlap past the cuts their lanes run
@@ -1236,6 +1241,25 @@ function sideBySide(
   const total = widths.reduce((sum, w) => sum + w, 0);
   const trunkWidth = roadWidth(sources[trunk.idx]!);
   let edge = side === 'right' ? centre - trunkWidth / 2 : centre + trunkWidth / 2 - total;
+  // TASK-437 phase 4: the block's ease is a lane shift (`smoothstep`, slope 1.5 at its middle). One
+  // that would turn a branch's lanes by more than 30 degrees, as hard as a turn (the continuation
+  // layout runs branches on within 30 degrees), is not laid: the branches keep their places.
+  {
+    const at = split ? apart : lineLength - apart;
+    const p = pointAtDistance(travel, travelLengths, at);
+    const h = headingAtDistance(travel, travelLengths, at);
+    let held = edge;
+    for (const i of order) {
+      const own = point(i, apart, 0).point;
+      const lateral = -(own.x - p.x) * Math.sin(h) + (own.y - p.y) * Math.cos(h);
+      if (
+        (SHIFT_SLOPE * Math.abs(held + widths[i]! / 2 - lateral)) / taperM >
+        Math.tan(BLOCK_TURN_MAX)
+      )
+        return;
+      held += widths[i]!;
+    }
+  }
   for (const i of order) {
     const chain = chains[i]!;
     for (const [k, road] of chain.roads.entries()) {
