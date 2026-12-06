@@ -9,7 +9,7 @@ import {
 } from '../geo/polyline';
 import type { Vec2 } from '../geo/vec2';
 import { movementId, type DrivingSide, type Node, type TurnRule } from '../schema';
-import { BODY_M, pathsIntersect, pathsNear } from './conflicts';
+import { BODY_M, PART_M, PART_TOLERANCE_M, pathsIntersect, pathsNear } from './conflicts';
 import { defaultSlice, orderBranches, roadPair, type ContinuationPairs } from './continuity';
 import { lotTurnaroundPath } from './lot-turnaround';
 import type { CLane, CMovement, CNode, CRoad, Turn } from './types';
@@ -423,19 +423,13 @@ export function miniRoundaboutPaths(
   }
 }
 
-/** TASK-502: how far apart the centre lines of two movements from neighbouring lanes of one road
- * keep: a body (`BODY_M`, the design car) and a margin for a van (2.0 m) beside a car, or a straight
- * body on a curved path. */
-export const PART_M = BODY_M + 0.3;
+export { PART_M };
 /** TASK-502: the steepest a parted path leaves its old line, sideways per metre along it (1:4). */
 const PART_SLOPE = 0.25;
 /** TASK-502: the farthest a parted path leaves its old line. */
 const PART_MAX_M = 1;
 /** TASK-502: the spacing of a parted path's points. */
 const PART_STEP_M = 0.5;
-/** TASK-502: how much nearer than its target a pair may stay unparted (a shift too small to see
- * or to matter for a body). */
-const PART_TOLERANCE_M = 0.1;
 /** TASK-502: the half-width of the rounding of a parted path's shift. */
 const PART_ROUND_M = 1.5;
 
@@ -479,8 +473,8 @@ function densify(line: Vec2[], step: number): Vec2[] {
  * at most `PART_MAX_M`, crosses no other path at the node it did not cross, and comes within a body
  * of no other road's path it was clear of. Where an end of one already lies nearer the other path
  * than `PART_M` (the lanes there are that close), they part only as far as that end. Two paths
- * that cannot part to a body (`BODY_M`) within these bounds keep their shape: they fold, and
- * `populateConflicts` makes them a pair. Reason: two paths nearer than a body width cannot both
+ * that cannot part to a body (`BODY_M`) within these bounds keep their shape; two that stay nearer
+ * than `PART_M` less `PART_TOLERANCE_M` fold, and `populateConflicts` makes them a pair. Reason: two paths nearer than a body width cannot both
  * be driven at once; where room allows, lanes keep a lane width apart through a junction as their
  * markings do (RASt 06 and MUTCD 3B.09: lanes keep their width through a transition).
  */

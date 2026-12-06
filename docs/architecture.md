@@ -1415,8 +1415,9 @@ half of what is missing, over the stretch where they are near, on ramps no steep
 to their lane ends (which, with their headings, stay). The target is less where an end of one
 already lies nearer the other path (the lanes there are that close). A path moves at most 1 m,
 crosses no path at the node it did not cross and comes within a body of no other road's path it
-was clear of; a pair that cannot part within these bounds keeps its shape and folds (5.3). Not at
-mini-roundabouts, whose paths are drawn round the island afterwards.
+was clear of; a pair that cannot part within these bounds keeps its shape, and one that stays
+nearer than `PART_M` less 0.1 m folds (5.3). Not at mini-roundabouts, whose paths are drawn round
+the island afterwards.
 
 ### 5.3 Conflicts and priority
 
@@ -1424,8 +1425,8 @@ mini-roundabouts, whose paths are drawn round the island afterwards.
   same lane. Movements from the same lane never conflict with each other. TASK-447 C: they also
   conflict where the bodies of two cars following them meet, their centre lines nearer than the
   design car's width (1.8 m); such a pair shares a signal green and is ordered at its zone.
-- TASK-502, a fold: two movements from lanes of one road whose bodies still meet after the paths
-  part (5.2) conflict too. Where their ranks differ the rank orders them; of two of one rank, the
+- TASK-502, a fold: two movements from lanes of one road whose centre lines still come nearer than
+  a body and its margin (`PART_M` less 0.1 m, 2.0 m) after the paths part (5.2) conflict too. Where their ranks differ the rank orders them; of two of one rank, the
   one whose path moves farther across towards the other (its end against its start, across its
   lane's end heading; of two that move as far, the one that turns more) takes half a rank less:
   it yields to the movement that keeps its line, the zip merge at a lane reduction (StVO §7(4),

@@ -130,6 +130,16 @@ test('TASK-502: lanes of one road that fold into each other pair, and the foldin
   expect(sharesGreen(net, a!, b!.idx)).toBe(true);
 });
 
+test('TASK-502: two of one road that keep a body but not its margin apart fold too', () => {
+  // 1.9 m apart to their ends: clear of a body on the centre lines, not of a car turning beside.
+  const { net, paths } = pair(...beside(1.9, false), true);
+  const [a, b] = paths;
+  partPaths(net.nodes[a!.node]!, net.movements, net.lanes);
+  expect(gapOf(a!.polyline, b!.polyline)).toBeLessThan(PART_M - 0.1);
+  expect(a!.conflicts).toEqual([b!.idx]);
+  expect(b!.priority).toBe(a!.priority - 0.5);
+});
+
 test('TASK-447 C: crossing centre lines still part greens', () => {
   const { net, paths } = pair(
     [

@@ -83,13 +83,20 @@ export function pathsIntersect(a: Vec2[], b: Vec2[]): boolean {
 /** TASK-447 C: the width of the design car (`DESIGN_CAR`, TASK-471): two bodies following
  * movements meet where their centre lines come nearer than this. */
 export const BODY_M = 1.8;
+/** TASK-502: how far apart the centre lines of two movements from neighbouring lanes of one road
+ * keep: a body (`BODY_M`, the design car) and a margin for a van (2.0 m) beside a car, or a straight
+ * body on a curved path. */
+export const PART_M = BODY_M + 0.3;
+/** TASK-502: how much nearer than `PART_M` two such paths may come and still count as apart (a
+ * shift too small to see or to matter for a body). Nearer, they fold. */
+export const PART_TOLERANCE_M = 0.1;
 
 /**
  * The conflicts of a node's movements: two movements from different lanes conflict where they
  * end in one lane, where their centre lines cross, and (TASK-447 C) where the bodies of two cars
  * following them would meet, their centre lines nearer than `BODY_M`. TASK-502: lanes of one road
- * side by side part their paths first (`partPaths`); two that still come within a body fold, and
- * pair too, with a stated yield (`foldYield`). A conflict's zone is the stretch where the two come
+ * side by side part their paths first (`partPaths`); two that still come within a body and its
+ * margin (`PART_M` less `PART_TOLERANCE_M`) fold, and pair too, with a stated yield (`foldYield`). A conflict's zone is the stretch where the two come
  * within the mean of their lanes' widths, or for a pair whose centre lines only come near, where
  * the bodies meet.
  */
@@ -100,16 +107,18 @@ export function populateConflicts(node: CNode, movements: CMovement[], lanes: CL
       const b = movements[node.movements[j]!]!;
       if (a.fromLane === b.fromLane) continue;
       const cross = a.toLane === b.toLane || pathsIntersect(a.polyline, b.polyline);
-      const near = !cross && pathsNear(a.polyline, b.polyline, BODY_M);
+      // TASK-502: two of one road fold where they keep less than a body and its margin apart.
+      const oneRoad = lanes[a.fromLane]!.road === lanes[b.fromLane]!.road;
+      const body = oneRoad ? PART_M - PART_TOLERANCE_M : BODY_M;
+      const near = !cross && pathsNear(a.polyline, b.polyline, body);
       if (!cross && !near) continue;
       a.conflicts.push(b.idx);
       b.conflicts.push(a.idx);
-      const width = cross ? (lanes[a.fromLane]!.widthM + lanes[b.fromLane]!.widthM) / 2 : BODY_M;
+      const width = cross ? (lanes[a.fromLane]!.widthM + lanes[b.fromLane]!.widthM) / 2 : body;
       a.conflictZones.push(conflictZone(a, b, width));
       b.conflictZones.push(conflictZone(b, a, width));
       // TASK-269 (D4): on a mini-roundabout no movement ranks above another, a fold neither.
-      if (near && !node.miniRoundabout && lanes[a.fromLane]!.road === lanes[b.fromLane]!.road)
-        foldYield(a, b, lanes);
+      if (near && oneRoad && !node.miniRoundabout) foldYield(a, b, lanes);
     }
   }
 }

@@ -4,7 +4,7 @@ import type { Vec2 } from '../../src/geo/vec2';
 import { createEditor } from '../../src/editor';
 import { grid5x5 } from '../../src/fixtures/grid5x5';
 import { compile, type CMovement } from '../../src/network';
-import { BODY_M } from '../../src/network/conflicts';
+import { BODY_M, PART_M, PART_TOLERANCE_M } from '../../src/network/conflicts';
 import { miniRoundaboutCircle } from '../../src/network/junctions';
 import type { City } from '../../src/schema';
 
@@ -80,8 +80,10 @@ test.each(['right', 'left'] as const)(
     for (const a of movements)
       for (const b of movements) {
         if (a === b) continue;
-        // TASK-447 C: and where two bodies following them meet; TASK-502: lanes of one road too.
-        const meet = near(a.polyline, b.polyline) < BODY_M;
+        // TASK-447 C: and where two bodies following them meet; TASK-502: two of one road where
+        // they keep less than a body and its margin apart.
+        const oneRoad = compiled.lanes[a.fromLane]!.road === compiled.lanes[b.fromLane]!.road;
+        const meet = near(a.polyline, b.polyline) < (oneRoad ? PART_M - PART_TOLERANCE_M : BODY_M);
         const expected =
           a.fromLane !== b.fromLane && (a.toLane === b.toLane || crosses(a, b) || meet);
         expect(a.conflicts.includes(b.idx), `${a.id} / ${b.id}`).toBe(expected);
