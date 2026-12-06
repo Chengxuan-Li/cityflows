@@ -31,6 +31,7 @@ import {
   addGroupSignal,
   addSignal,
   assignSignalLanes,
+  joinLinkedSignals,
   markMiniRoundabouts,
   markRoundaboutEntries,
 } from './controls';
@@ -376,6 +377,7 @@ export function importOsm(xml: string, options: ImportOptions): ImportResult {
     data.way.some((way) => way.tag.aeroway !== undefined),
   );
   // Provisional group ids: the final ones are allocated last, so that no other id moves.
+  const provisional = groups.map((_, i) => `jg:${i}`);
   if (groups.length)
     city.junctionGroups = Object.fromEntries(
       groups.map(({ nodes, innerRoads }, i) => [
@@ -434,11 +436,11 @@ export function importOsm(xml: string, options: ImportOptions): ImportResult {
   markRoundaboutEntries(city, data);
   markMiniRoundabouts(city);
   // One signal anywhere in a group makes the group signalised, as the merged node was.
-  const signalGroups = Object.values(city.junctionGroups ?? {}).filter((g) =>
+  let signalGroups = Object.values(city.junctionGroups ?? {}).filter((g) =>
     g.nodes.some((id) => signalIds.includes(id)),
   );
   const groupedSignals = new Set(signalGroups.flatMap((g) => g.nodes));
-  const nodeSignals = signalIds.filter((id) => !groupedSignals.has(id));
+  let nodeSignals = signalIds.filter((id) => !groupedSignals.has(id));
   let base = compile(city);
   if (!base.ok) return { ok: false, diagnostics: [...diagnostics, ...base.diagnostics] };
   if (assignSignalLanes(city, [...nodeSignals, ...groupedSignals], base.compiled))
@@ -465,6 +467,15 @@ export function importOsm(xml: string, options: ImportOptions): ImportResult {
   }
   base = compile(city);
   if (!base.ok) return { ok: false, diagnostics: [...diagnostics, ...base.diagnostics] };
+  // TASK-504: signals a link with no room joins become one group, on the final stop lines.
+  const linked = joinLinkedSignals(city, base.compiled);
+  if (linked.joined) {
+    signalGroups = Object.values(city.junctionGroups!).filter((g) => g.signal);
+    const members = new Set(signalGroups.flatMap((g) => g.nodes));
+    nodeSignals = nodeSignals.filter((id) => !members.has(id));
+    base = compile(city);
+    if (!base.ok) return { ok: false, diagnostics: [...diagnostics, ...base.diagnostics] };
+  }
   for (const group of signalGroups)
     addGroupSignal(city, group.id, base.compiled, diagnostics, data);
   for (const id of nodeSignals) {
@@ -503,13 +514,19 @@ export function importOsm(xml: string, options: ImportOptions): ImportResult {
       (f) => f.class !== 'rail' && f.class !== 'tram',
     );
 
-  if (city.junctionGroups)
+  // TASK-504: a group absorbed into another still takes its id, and a group of linked signal nodes
+  // takes one after the others (below), so that no other id moves.
+  if (city.junctionGroups) {
+    const before = city.junctionGroups;
     city.junctionGroups = Object.fromEntries(
-      Object.values(city.junctionGroups).map((group) => {
+      [...provisional, ...linked.created].flatMap((key) => {
+        const group = before[key];
+        if (linked.created.includes(key)) return group ? [[key, group]] : [];
         const id = allocateId(city, 'jg');
-        return [id, { ...group, id }];
+        return group ? [[id, { ...group, id }]] : [];
       }),
     );
+  }
 
   importTramStops(city, data, positions, bounds, parkingGraph, diagnostics);
   const portalGeometry = restoreLotJunctions(
@@ -586,6 +603,13 @@ export function importOsm(xml: string, options: ImportOptions): ImportResult {
         .filter((p) => p.provenance.inferred?.length)
         .map((p) => p.id),
     );
+  }
+  // TASK-504: a group of linked signal nodes takes its id after every other id but the bus stops'.
+  for (const key of linked.created) {
+    const id = allocateId(city, 'jg');
+    const group = city.junctionGroups![key]!;
+    delete city.junctionGroups![key];
+    city.junctionGroups![id] = { ...group, id };
   }
   // TASK-451: on the final lanes, and after every other id.
   if (final.ok && options.busStops) importBusStops(city, data, final.compiled);

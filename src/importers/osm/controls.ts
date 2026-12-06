@@ -1,6 +1,7 @@
 import { polylineLength } from '../../geo/polyline';
 import { intoInnerLane, type CompiledCity, type Diagnostic } from '../../network';
-import { MINI_ROUNDABOUT } from '../../network/junctions';
+import { isSignalCrossing, MINI_ROUNDABOUT } from '../../network/junctions';
+import { DESIGN_CAR } from '../../network/stops';
 import type { City, Node, Road } from '../../schema';
 import { generateGroupSignalProgram, generateSignalProgram } from '../../network/signal-program';
 import type { OsmData } from './parse';
@@ -182,6 +183,101 @@ export function addSignal(
   node.signal.turnOnRed = turnOnRed(data);
   if (node.signal.turnOnRed === undefined) delete node.signal.turnOnRed;
   node.provenance.inferred!.push('signal');
+}
+
+/**
+ * TASK-504: signals joined by a link with no room for a waiting car are one junction group. A
+ * link from one signal controller (a signalised group or a single signal node) into another whose
+ * stop line leaves less than the design car and its gap (`DESIGN_CAR`, 6.5 m) is no waiting
+ * place: a car standing at its line has its tail in the junction behind, and two controllers
+ * that each hold a car for the other's green wait on each other (TASK-501). RiLSA runs closely
+ * spaced signals as one node with one program, which keeps the area between them clear; UK
+ * practice links such junctions on one controller (DMRB CD 123, TSRGD), and MUTCD 4D's
+ * coordination serves a short link as part of the intersection. So the controllers become one
+ * group: the link is an inner road, the group's one program (generated as any group's, TASK-161)
+ * gives a car the green onto it only with the green through its far end, and the box rule
+ * (TASK-131 phase 3) admits it only when it can leave. A signalised crossing between junctions
+ * (TASK-348's `isSignalCrossing`) stays its own controller: in a group its crosswalk would lie on
+ * an inner road, which carries none (TASK-131), and lose its walk green (Freiburg's n:545 at the
+ * Leo-Wohleb-Straße slip road). Called on the compile with the placeholder programs, whose stop
+ * lines are the final ones. A group the joined ones are absorbed into keeps the first one's
+ * (provisional) id; nodes alone make a new group, `jg:<next>`.
+ */
+export function joinLinkedSignals(
+  city: City,
+  compiled: CompiledCity,
+): { joined: boolean; absorbed: string[]; created: string[] } {
+  const controller = (n: number) => {
+    const node = compiled.nodes[n]!;
+    return node.group === undefined ? node.id : compiled.groups![node.group]!.id;
+  };
+  const parent = new Map<string, string>();
+  const root = (id: string): string => {
+    const up = parent.get(id) ?? id;
+    return up === id ? id : root(up);
+  };
+  for (const road of compiled.roads) {
+    if (road.group !== undefined) continue;
+    const ends = [compiled.nodes[road.from]!, compiled.nodes[road.to]!];
+    if (ends.some((node) => !node.signal || isSignalCrossing(node))) continue;
+    if (
+      !road.lanes.some((l) => {
+        const lane = compiled.lanes[l]!;
+        return lane.out.length && lane.stopM < DESIGN_CAR.lengthM + DESIGN_CAR.gapM;
+      })
+    )
+      continue;
+    const a = root(controller(road.from)),
+      b = root(controller(road.to));
+    if (a !== b) parent.set(a < b ? b : a, a < b ? a : b);
+  }
+  const sets = new Map<string, string[]>();
+  for (const id of [...parent.keys()].sort()) {
+    const top = root(id);
+    sets.set(top, [...(sets.get(top) ?? [top]), id]);
+  }
+  const groups = (city.junctionGroups ??= {});
+  const order = Object.keys(groups);
+  const absorbed: string[] = [];
+  const created: string[] = [];
+  const placeholder = () => ({
+    offsetS: 0,
+    amberS: 3,
+    allRedS: 1,
+    phases: [{ durationS: 30, groups: [] }],
+  });
+  for (const set of sets.values()) {
+    const joined = set
+      .filter((id) => groups[id])
+      .sort((a, b) => order.indexOf(a) - order.indexOf(b));
+    const nodes = [...new Set(set.flatMap((id) => (groups[id] ? groups[id].nodes : [id])))].sort();
+    const members = new Set(nodes);
+    const innerRoads = Object.values(city.roads)
+      .filter((road) => members.has(road.from) && members.has(road.to))
+      .map((road) => road.id)
+      .sort();
+    for (const id of nodes) city.nodes[id]!.signal = null;
+    const id = joined[0] ?? `jg:${order.length + created.length}`;
+    const osmIds = nodes.flatMap((n) => city.nodes[n]!.provenance.osmIds ?? []);
+    groups[id] = {
+      id,
+      nodes,
+      innerRoads,
+      signal: placeholder(),
+      provenance: {
+        source: 'osm',
+        osmIds,
+        inferred: [...(groups[id]?.provenance.inferred ?? ['junctionGroup']), 'linkedSignals'],
+      },
+    };
+    for (const other of joined.slice(1)) {
+      delete groups[other];
+      absorbed.push(other);
+    }
+    if (!joined.length) created.push(id);
+  }
+  if (!Object.keys(groups).length) delete city.junctionGroups;
+  return { joined: sets.size > 0, absorbed, created };
 }
 
 /** TASK-131: a signalised junction group's one program, over its entry-to-exit chains. */
