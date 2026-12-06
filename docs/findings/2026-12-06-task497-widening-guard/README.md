@@ -189,14 +189,15 @@ geometry at Tor 5:
 | V114 | German paint |
 | V117 | compile, curbs, German paint, US paint (US paint also has the edge-line rule) |
 
-Pins on the bundled archives stay at main's values, since the archives are not rebuilt. With the scratch archives
-they move as follows, for the rebuild turn:
+The rebuilt archives move these pins:
 
-| Test | Scratch value |
+| Test | Pin |
 | --- | --- |
-| `freiburg.city` gate | state hash `162610491` to `481549040` (1,529 completed, 60.7 s); sha `a508d9c6…` |
-| `walk-height` | Sindelfingen `15c00235…` |
-| `bundled-cities` | every archive's bytes |
+| `freiburg.city` | curated build sha; gate state hash `162610491` to `481549040` (1,529 completed, 60.7 s) |
+| `walk-height` | Sindelfingen |
+| `bundled-cities` | the four airports' archive bytes |
+
+T451, T457 and `bundled-airport-load` (graphs, startup states, boards, transit) are unchanged.
 
 ## Contract
 
@@ -208,10 +209,22 @@ they move as follows, for the rebuild turn:
 
 ## Archives
 
-The importer change makes every bundled archive stale: an archive built before TASK-497 has no `sideRoomM`, so it
-compiles as main does. The branch commits no archive. The shots, the T497 city test and the traffic and airside
-runs used scratch archives built here with `bench/bundled-cities.ts`; each differs from main's only by
-`sideRoomM` and its manifest hash (1 to 5% larger). The archive rebuild comes in its own turn, after TASK-498.
-Until then, `test:city` on the committed archives fails only the 20 tests that compare an archive with a fresh
-build (`bundled-cities` "fresh build" for nine cities, Freiburg's "curated build", T451's "differs only in transit"
-for all ten); on the scratch archives those pass.
+All ten real-place archives are rebuilt with `bench/bundled-cities.ts` on main `c265c16d` (TASK-498) merged in.
+Each differs from main's only by `sideRoomM` and its manifest's city hash:
+
+| Archive | Main | Rebuilt | Change |
+| --- | --- | --- | --- |
+| Freiburg | 5,794,983 | 5,886,874 | +91,891 (+1.6%) |
+| Munich | 5,161,657 | 5,265,190 | +103,533 (+2.0%) |
+| Sindelfingen | 1,881,559 | 1,951,708 | +70,149 (+3.7%) |
+| Philadelphia | 6,495,276 | 6,615,273 | +119,997 (+1.8%) |
+| Lübeck | 9,215,310 | 9,378,014 | +162,704 (+1.8%) |
+| York | 6,800,464 | 7,117,115 | +316,651 (+4.7%) |
+| London City | 5,045,801 | 5,195,942 | +150,141 (+3.0%) |
+| Heathrow | 16,994,216 | 17,346,258 | +352,042 (+2.1%) |
+| Zurich | 14,124,712 | 14,475,708 | +350,996 (+2.5%) |
+| Boston | 12,431,272 | 12,657,957 | +226,685 (+1.8%) |
+
+Airside on the rebuilt archives (LCY d1, ZRH d1, LHR p1, BOS d1) is identical to the `984ebfb8` references, with
+`wallS` ignored. The shots, traffic runs and the T497 city test used scratch archives built the same way before
+the rebuild.
