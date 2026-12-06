@@ -101,6 +101,9 @@ export function createIntersections(
   const occupancy = new Uint16Array(compiled.movements.length);
   const grants = new Int32Array(vehicles.count).fill(-1);
   const redGrants = new Uint8Array(vehicles.count);
+  // TASK-500: when each grant was given, to tell which promises of an exit's room came first.
+  const grantOrder = new Float64Array(vehicles.count);
+  let grantsGiven = 0;
   // Retain provenance until the rear clears the exit, without treating same-path leaders as conflicts.
   const exitedFrom = new Int32Array(vehicles.count).fill(-1);
   // TASK-460: the movements taken before `exitedFrom`, the last first, as far back as the body may reach.
@@ -628,6 +631,30 @@ export function createIntersections(
     }
     return storage < profile(id).lengthM + gap;
   }
+  /** TASK-500: the room in `lane` already promised to cars ahead of `id` that have not reached it,
+   * as `obstructsRailExit` counts it: those crossing toward it, and those granted into it and still
+   * on their approach lanes (on its own lane the cars in front of it, on another the grants given
+   * before its own, or all of them if it holds none). A car counts its body and gap. */
+  function promisedM(id: number, lane: number) {
+    let room = 0;
+    const own = grants[id] === -1 ? Infinity : grantOrder[id]!;
+    const from = vehicles.lane[id]!;
+    for (const m of compiled.lanes[lane]!.in) {
+      for (let v = vehicles.first(-m - 1); v !== -1; v = vehicles.next[v]!)
+        if (v !== id) room += profile(v).lengthM + params.idm.minGapM;
+      const approach = compiled.movements[m]!.fromLane;
+      for (let v = vehicles.first(approach); v !== -1; v = vehicles.next[v]!)
+        if (
+          v !== id &&
+          grants[v] === m &&
+          (approach === from
+            ? vehicles.position[v]! > vehicles.position[id]!
+            : grantOrder[v]! < own)
+        )
+          room += profile(v).lengthM + params.idm.minGapM;
+    }
+    return room;
+  }
   function blockedExit(id: number, movement: CMovement): 'exit-full' | 'box' | null {
     const groupIndex = compiled.nodes[movement.node]!.group;
     if (groupIndex !== undefined && !inner(movement)) {
@@ -653,7 +680,8 @@ export function createIntersections(
           crosswalkEnd[part.toLane]! +
           profile(id).lengthM +
           params.idm.minGapM +
-          reservedSpace[part.toLane]!;
+          reservedSpace[part.toLane]! +
+          (idx === movement.idx ? promisedM(id, part.toLane) : 0);
         if (reservedSpace[part.toLane]! > 0 && compiled.lanes[part.toLane]!.lengthM < clearance)
           return 'exit-full';
         if (tail !== -1) {
@@ -669,7 +697,7 @@ export function createIntersections(
       return null;
     }
     const body = profile(id).lengthM + params.idm.minGapM;
-    const clearance = crosswalkEnd[movement.toLane]! + body;
+    const clearance = crosswalkEnd[movement.toLane]! + body + promisedM(id, movement.toLane);
     const horizon =
       vehicles.stopped[id]! >= params.intersection.boxWaitS
         ? 0
@@ -1090,6 +1118,7 @@ export function createIntersections(
           }
           options.onDecision?.(id, movement, 'granted');
           grants[id] = movement.idx;
+          grantOrder[id] = ++grantsGiven;
           if (listed && grantedAt[id] === -1) grantedAt[id] = granted.push(id) - 1;
           redGrants[id] = Number(onRed(movement));
           occupancy[movement.idx] = occupancy[movement.idx]! + 1;
