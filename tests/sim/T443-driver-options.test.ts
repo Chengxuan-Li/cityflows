@@ -8,8 +8,8 @@ import { limit } from '../timeouts';
 import { setup } from './fixtures';
 
 // TASK-443: with both driver options off a run is main's before them (01a49dda) to the bit; the
-// pins are state hashes at 08:00, re-pinned for TASK-444 (tails in the mouth of a fork) and TASK-460, which
-// the options do not touch. The third city is the grid with stop signs on its north-south streets,
+// pins are state hashes at 08:00, re-pinned for TASK-444 (tails in the mouth of a fork), TASK-460 and TASK-500 (a car passes its
+// line only with room in its exit), which the options do not touch. The third city is the grid with stop signs on its north-south streets,
 // which the first two do not have.
 function stopSigns() {
   const run = workload('grid5x5');
@@ -25,9 +25,9 @@ function stopSigns() {
 }
 
 test.each([
-  ['grid5x5', () => workload('grid5x5'), 736189372],
-  ['town', () => workload('town'), 1226048803],
-  ['grid5x5 with stop signs', stopSigns, 1625959802],
+  ['grid5x5', () => workload('grid5x5'), 2313828362],
+  ['town', () => workload('town'), 1804803527],
+  ['grid5x5 with stop signs', stopSigns, 3835550463],
 ] as const)(
   'T443 %s with both options off keeps its pin',
   (_, build, pin) => {
@@ -52,11 +52,12 @@ test.each([
   limit(60_000),
 );
 
-// TASK-445: the defaults are the branch point (62c41234, TASK-444) to the bit, since with TASK-460's rules.
+// TASK-445: the defaults are the branch point (62c41234, TASK-444) to the bit, since with TASK-460's
+// and TASK-500's rules.
 test.each([
-  ['grid5x5', () => workload('grid5x5'), 736189372],
-  ['town', () => workload('town'), 95365827],
-  ['grid5x5 with stop signs', stopSigns, 266475225],
+  ['grid5x5', () => workload('grid5x5'), 2313828362],
+  ['town', () => workload('town'), 1804803527],
+  ['grid5x5 with stop signs', stopSigns, 306740883],
 ] as const)(
   'T445 %s with the waiting head off equals the run before it',
   (_, build, pin) => {
