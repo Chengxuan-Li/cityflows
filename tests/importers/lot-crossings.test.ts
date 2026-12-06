@@ -13,7 +13,7 @@ import { osm } from './junction-group-osm';
 // else at the road's kerb on each side, through mapped portals. It is never drawn through it.
 // The lot's own junction (the service road runs through the lot, as its drive) is an ordinary
 // junction with tight curbs (`LOT_CURB_RADIUS_M`), bays up to its corners and no access sign;
-// the kerb mouths across the residential street are one mouth, marked keep-clear once. An aisle
+// the kerb mouths across the residential street are one mouth, its KEEP CLEAR legend painted once. An aisle
 // cut at a private drive's kerb inside the lot keeps its bays up to that kerb.
 
 type Point = [number, number];
@@ -111,12 +111,16 @@ test.each([
       const signs = placeStreet(net, city, []).signs;
       expect(signs.filter((sign) => net.roads[sign.road]!.from === at.idx)).toEqual([]);
     } else if (highway === 'residential') {
-      const marked = roads.filter((r) =>
-        net.roads[net.index.road.get(r.id)!]!.lanes.some(
-          (i) => keepClearBoxes(net, net.lanes[i]!, markingThemes.de).length > 0,
-        ),
-      );
-      expect(marked).toHaveLength(1);
+      const marked = (theme: keyof typeof markingThemes) =>
+        roads.filter((r) =>
+          net.roads[net.index.road.get(r.id)!]!.lanes.some(
+            (i) => keepClearBoxes(net, net.lanes[i]!, markingThemes[theme]).length > 0,
+          ),
+        );
+      // The KEEP CLEAR legend once, on one carriageway; the German hatched box across both.
+      expect(marked('uk')).toHaveLength(1);
+      expect(marked('us')).toHaveLength(1);
+      expect(marked('de')).toHaveLength(2);
     }
   },
 );

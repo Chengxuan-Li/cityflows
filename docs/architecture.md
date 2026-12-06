@@ -4569,7 +4569,11 @@ the city, and roads retain the strongest tone.
   on its lane, in the shared paint shapes (`keepClearMarkings`, hatch role): the `de` theme a
   box with a 0.12 m border and 0.3 m diagonal stripes every 1.5 m, the `us` and `uk` themes
   KEEP CLEAR in stencil letters across the lane, KEEP nearer the driver. Crosswalk zones draw
-  nothing of their own: their stripes are the marking.
+  nothing of their own: their stripes are the marking. TASK-432: none on a lot's own drive (both
+  ends `lotInterior`); a facility's mouth on both carriageways of one street (within 10 m) paints
+  its `us`/`uk` legend once, on the carriageway nearer the facility; the `de` box keeps both.
+- TASK-432: no access sign on a road leaving a `lotInterior` node that only service roads reach
+  (the lot's aisles and drive): the lot is signed where it meets the street.
 - TASK-117: access signs resolve in compiled road order, merging entries with the same street
   group, effective class access and entry rules when they stand within 15 m of each other (the
   far end of a long restricted street keeps its own sign). A later sign advances in 0.5 m steps along its

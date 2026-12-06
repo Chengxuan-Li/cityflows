@@ -374,10 +374,13 @@ test.each(
       // TASK-449: Sindelfingen's fork n:673 keeps Benzstraße's line (its branch follows that direction).
       'd33e6adbdc64531490fdac9329cff2126d556768f0286a0884a4102e570900b7',
       // TASK-271: Sindelfingen's 48 passage roads at grade; a works block splits in two.
-      'c3bcc9ed5d6b2f6b7e55e833ae9b3df3045054f36b0a9addf7da30a2259d709a',
+      // TASK-432: Benzstraße's strip pk:2370 gains a space (2 to 3): its end n:134 is a lot aisle's
+      // mouth, whose corner takes the aisle's 1.5 m curb.
+      '4880e6007c66e9670dddbc8a0b960eab510032947747c8aa97a66a6fec0b533d',
       // TASK-351: Entenseestraße's loop, fed by a map entry and drained by an exit, is circulation.
+      // TASK-432: pk:2370 as above.
       21,
-      513,
+      514,
     ],
   ] as const),
 )(

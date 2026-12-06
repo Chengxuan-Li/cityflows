@@ -212,11 +212,13 @@ export function keepClearBoxes(
   // TASK-432: a lot's own drive, between junctions inside it, is no street mouth.
   if (city.nodes[road.from]!.lotInterior && city.nodes[road.to]!.lotInterior) return [];
   const all = keepClearZones(city);
-  // TASK-432: a mouth is marked once. Where a facility's mouth lies on both carriageways of a
-  // street (an aisle ending at both kerbs), the one on the facility's side keeps the marking.
+  // TASK-432: a mouth's legend is painted once. Where a facility's mouth lies on both
+  // carriageways of a street (an aisle ending at both kerbs, or a mouth on a two-way street), the
+  // carriageway on the facility's side keeps the KEEP CLEAR text. The German box is one hatched
+  // area across the street, not a legend: it keeps both carriageways, as before.
   const across = (zone: KeepClearZone) => {
     const facility = zone.facility === undefined ? undefined : city.parking[zone.facility];
-    if (!facility || road.streetGroupId === null) return false;
+    if (markingTheme.id === 'de' || !facility || road.streetGroupId === null) return false;
     let groups = streetGroups.get(city);
     if (!groups) {
       groups = new Map();

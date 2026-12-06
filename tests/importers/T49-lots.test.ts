@@ -118,7 +118,8 @@ test.each(tierCities(['munich-donnersberger', 'sindelfingen-a81'] as const))(
     if (restored.length) expect(restored).toEqual([86, 17, 8, 2]);
     const counts = [lots.length, aisles.size, stalls - restored.reduce((sum, n) => sum + n, 0)];
     // TASK-103 also fills lots without mapped aisles, without adding a vehicle road.
-    const expected = name === 'munich-donnersberger' ? [25, 51, 395] : [31, 147, 505];
+    // TASK-432: Sindelfingen's bays stand up to the corners of its lots' own junctions (505 to 584).
+    const expected = name === 'munich-donnersberger' ? [25, 51, 395] : [31, 147, 584];
     counts.forEach((value, i) =>
       expect(Math.abs(value - expected[i]!)).toBeLessThanOrEqual(expected[i]! * 0.1),
     );

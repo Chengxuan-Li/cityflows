@@ -87,8 +87,9 @@ test.each(tierCities(['munich', 'sindelfingen'] as const))(
           // TASK-471: six stop lines move back where a waiting car stood in another road's lane.
           // TASK-494: no merge arrow on r:137's taper (7.8 m lane, 5.5 m taper).
           // TASK-449: Sindelfingen's fork n:673 keeps Benzstraße's line (its branch follows that direction).
-          // TASK-432: lot aisle corners take 1.5 m curbs; bays stand up to a lot's own junction corners. TASK-432: a lot mouth on both carriageways of a street is marked keep-clear once; none inside a lot.
-          'dd822f3a57ae013593e862e63245cd7d2718d5e9cea056c1434a3825cd3b3737',
+          // TASK-432: lot aisle corners take 1.5 m curbs; bays stand up to a lot's own junction corners;
+          // no access sign or keep-clear box on a lot's own drive.
+          '194e3c3c3975cb01eaf317a655f6942579565d0ca7fa3091482b3d2fa27550bd',
     );
     expect(loadAuditCity(name).markingTheme).toBe('de');
   },

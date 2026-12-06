@@ -99,7 +99,14 @@ test('TASK-169 a lot exit has a mouth zone on its lane and on the lanes it cross
   const zones = keepClearZones(near.net);
   const mouths = (lane: number) => zones[lane]!.filter((z) => z.kind === 'mouth');
   expect(mouths(near.near.idx)).toEqual([
-    { lane: near.near.idx, fromM: 150 - MOUTH_BEFORE_M, toM: 150 + MOUTH_AFTER_M, kind: 'mouth' },
+    // TASK-432: a mouth zone names its facility (a mouth's legend is painted once).
+    {
+      lane: near.near.idx,
+      fromM: 150 - MOUTH_BEFORE_M,
+      toM: 150 + MOUTH_AFTER_M,
+      kind: 'mouth',
+      facility: 0,
+    },
   ]);
   // The near exit crosses nothing: the westbound lane lies beyond its exit lane.
   expect(mouths(near.farLane.idx)).toEqual([]);

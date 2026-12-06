@@ -164,8 +164,8 @@ const pins = {
     lamps: '4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945',
     curbs: 'e45b9bee6d047cf3354bb3e6f57e86ae929db7210a24bf866f44e2e46892736d',
     // TASK-347: de and us paint re-pinned: lines run on across nodes drawn as road (`roadStrip`).
-    // TASK-432: a lot mouth on both carriageways of a street is marked keep-clear once; none inside a lot.
-    de: 'a8f9485af3458db37e3f63d06887ae85a3d1e763de3c12bb24e7f0c37bc298ce',
+    de: '2d19675fa4222eb502744d015d9bcf2e7169d619527efadfd943dde61a1214df',
+    // TASK-432: a mouth on both carriageways of a street paints its KEEP CLEAR legend once.
     us: '6233573fd7ff2c9239624efb4e61bf926052fd3b6b5e1e68ebd1fff294c8723f',
   },
   town: {
@@ -297,8 +297,9 @@ const pins = {
     // TASK-471: six stop lines move back where a waiting car stood in another road's lane.
     // TASK-494: no merge arrow on r:137's taper (7.8 m lane, 5.5 m taper).
     // TASK-449: Sindelfingen's fork n:673 keeps Benzstraße's line (its branch follows that direction).
-    // TASK-432: lot aisle corners take 1.5 m curbs; bays stand up to a lot's own junction corners. TASK-432: a lot mouth on both carriageways of a street is marked keep-clear once; none inside a lot.
-    de: 'ce7a72fe2ffc0f4dc95ce7e14b1e32106918699059cd7ff91f3101113ee9b9f1',
+    // TASK-432: lot aisle corners take 1.5 m curbs; bays stand up to a lot's own junction corners;
+    // no access sign or keep-clear box on a lot's own drive.
+    de: '1c1d6d332f8087f56d4a76574a5d56c93c2f7fed8c64afb7041fe63376031622',
     // TASK-235 (TASK-221): lane transitions carried through plain nodes (Sindelfingen geometry moves by millimetres).
     // TASK-240: arrows of the junction ahead on r:1057 and r:821.
     // TASK-241: no hatch at lane gains (5 roads).
@@ -315,7 +316,8 @@ const pins = {
     // TASK-494: edge lines stop at other carriageways' lanes (22 roads); keep-clear legends of
     // lanes abreast stand side by side (8 roads); no merge arrow on r:137's taper.
     // TASK-449: Sindelfingen's fork n:673 keeps Benzstraße's line (its branch follows that direction).
-    // TASK-432: lot aisle corners take 1.5 m curbs; bays stand up to a lot's own junction corners. TASK-432: a lot mouth on both carriageways of a street is marked keep-clear once; none inside a lot.
+    // TASK-432: lot aisle corners take 1.5 m curbs; bays stand up to a lot's own junction corners;
+    // no access sign or keep-clear inside a lot; a mouth's KEEP CLEAR legend once per street.
     us: '27740de6a94e73f827e60eec0b955aec67ec5ba6921fb04e191ea7aed5d3c339',
   },
 } as const;

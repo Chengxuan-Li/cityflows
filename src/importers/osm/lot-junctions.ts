@@ -403,11 +403,7 @@ export function joinLotAisles(
       ]),
     ),
   });
-  if (!geometry.ok)
-    throw new Error(
-      'Mapped lot junction split produced invalid geometry' +
-        JSON.stringify(geometry.diagnostics.filter((d) => d.severity === 'error')).slice(0, 600),
-    );
+  if (!geometry.ok) throw new Error('Mapped lot junction split produced invalid geometry');
   const joined = new Set(candidates.map(({ node }) => node.id));
   const affected = new Set(
     Object.values(city.roads)

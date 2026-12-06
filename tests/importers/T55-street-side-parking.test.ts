@@ -410,7 +410,9 @@ test.each(
         // TASK-254: the A 81's `placement=right_of:1` (r:464, r:1252, r:1254 set 1.75 m right).
         // TASK-471: six stop lines move back where a waiting car stood in another road's lane.
         // TASK-449: Sindelfingen's fork n:673 keeps Benzstraße's line (its branch follows that direction).
-        'fd86a0ad432b895aa0ee9723438802e762d8961c2f6c3a98cd8b8b55c13091e1',
+        // TASK-432: lot aisles' corners take 1.5 m curbs; bays stand up to a lot's own junction
+        // corners (lot capacities inferred from bays follow).
+        '287e772705cda90d981d39438fc08084a0ee5eba650b99569879fe00a060150d',
   );
   writeFileSync(`node_modules/.cache/task119-${name}.json`, JSON.stringify(counts, null, 2));
   expect(skipped).toEqual([]);
