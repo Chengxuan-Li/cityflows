@@ -346,7 +346,10 @@ test('Freiburg passes its own gate at the showcase demand', () => {
   // TASK-440 phase 2: lane gains taper on the road before (`gainWidenings`; r:2171 into r:1548 and
   // 11 more gains in Freiburg; r:1906's gain at n:1367 is left, where its lanes' move would run up to
   // the plain node behind it), on the archive rebuilt with them (p:2439's entry moves 2 cm).
-  expect(morning.stateHash).toBe(352313848);
+  // TASK-437 phase 4: no side-by-side block at n:390 (r:396/r:718) and n:403 (r:405/r:460), whose
+  // eases turned the lanes past 30 degrees; the branches keep their own lines. Merged on TASK-440
+  // phase 2's tapers, the two together give this hash.
+  expect(morning.stateHash).toBe(1688664617);
   expect(morning.failedByReason.gridlocked).toBe(0);
   expect(morning.stalledHeads).toBe(0);
   expect(morning.failedByReason.no_route).toBe(0);

@@ -51,17 +51,22 @@ test('the panel lists every bundled real place not held out of it, and each has 
 // TASK-488: all ten rebuilt (water `sub`, waterway `sub`, tunnelled waterways out, the sea, piers and
 // beaches); with context water, waterway, pier and beach features masked, each city.json equals
 // the one before, so only these four byte pins move.
+// TASK-437 phase 4: Zurich and Heathrow rebuilt (no side-by-side block whose ease turns lanes past 30
+// degrees moves the lanes connectors and roadside strips are placed on: Zurich c:6604 on r:3915, Heathrow
+// p:10691's connector and pk:29161, pk:29164, pk:29226, bays unchanged). Airport sections unchanged.
 test.for([
   ['london-city-airport', '2066ee015e7e82a6a00e5b598733b133a6a760850935b28d136f7f7c1bbd126b'],
   // TASK-449/439: rebuilt with the slip-lane placement (Zurich's motorway trunks, Boston r:2840,
   // r:4300, Heathrow r:7529, r:9638) and the guessed widths fitted to the mapped spacing, every lane
   // 2.5 m or more (Zurich r:4129 to r:4132, Boston r:3907, r:3910, Heathrow's r:5070 to r:5079,
   // r:10086, r:10087, r:10406, r:10407).
-  ['zurich-airport', '06aeba3b2c07ba77842fc065ca81c796d26b9fa0e53c6c0994e157714b8a0183'],
+  ['zurich-airport', 'fed3a2f3902fc874b05bb5c24141d016f25e7bcc2157cca27dda94d8923e19da'],
   ['boston-logan', 'b631132b512cabdad27df57c92bbfb90b414a7fe2815e53a06818317423edb23'],
   // TASK-440 phase 2: rebuilt with the gain tapers; pk:11453's entry road r:9814 now starts at full
   // width, so the lot holds 1 bay, not 2.
-  ['heathrow', 'e3a7acc055228cf3a27f283c5473efd33ce75e05f1343040e3a776f234ef0497'],
+  // TASK-437 phase 4, on top: rebuilt on the merged code (Rule B moves p:10691's connector and the strips
+  // pk:29161, pk:29164, pk:29226; bays unchanged).
+  ['heathrow', '160f0c502703998668f543dd89d39ba3caefd80b1feb16a1174fcae7cdaee24f'],
 ] as const)('%s retains the reference archive bytes', ([id, sha256]) => {
   const archive = readFileSync(projectFile(id));
   expect(createHash('sha256').update(archive).digest('hex')).toBe(sha256);
