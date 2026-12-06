@@ -1307,8 +1307,13 @@ routing, demand, the timetable or simulation state.
   at the median-side edge and more lanes than the others, where the branches have room to part and
   ease over the whole speed taper. A fork where one branch is a direction of a two-way street follows
   that direction's own line, so it parts the other branch from the street, not the street's two
-  directions from each other. At the import, a one-way trunk whose lanes are a through road's and a
-  slip lane's together, untagged and unplaced, is placed so the through lanes run straight on and
+  directions from each other. TASK-498: not where that line holds the other branch more than a lane
+  width farther off its own place than at the node (an S); a side-by-side block holds only the
+  branches whose own blocks overlap past the cuts (one that holds not the median-side branch lies on
+  its branches' mean line), and its ease, along the street's line or else the mean line, must bend
+  the lanes no tighter than a 6 m kerb beyond the lines it blends, else no block. At the import, a
+  one-way trunk whose lanes are a through road's and a slip lane's together, untagged and unplaced,
+  is placed so the through lanes run straight on and
   the gained or dropped lane is the one that ends, above ground only (TASK-449), and a guessed width
   of two ways mapped beside each other narrows toward the mapped spacing while every lane keeps the
   narrowest width a tag may give its class (`taggedLaneBounds`), so lane counts, the direction split
