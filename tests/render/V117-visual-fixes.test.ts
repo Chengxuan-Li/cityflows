@@ -240,7 +240,8 @@ const pins = {
     // TASK-494: n:27's gore ends at r:958's stop lines at n:647.
     // Merge with main 4fa981f3, York 45 (bands squared to their lanes) and the rebuilt archives (strip ends at moved bands).
     // TASK-432: bays stand up to Munich's lot junction corners, clear of the lots' circulation; the aisles crossing its service drives are drawn to their junctions.
-    de: 'f25bb751e9f5b0bc6aa0783702795392fdb595e5dc9cbbc0e9acec6ca9a4690c',
+    // TASK-499: gores between roads of two levels (n:201, n:320) and stubs holding no whole chevron (n:27, n:194) are paved, not hatched.
+    de: '5c55c53f1b56e7104609603015fb536cda380c0154082c007ed3650dd3c170f7',
     // TASK-214: lanes through splits and merges (Munich: r:589, r:728, the n:27 and n:194 ramps).
     // TASK-233: Munich's 10 Trappentreustraße roads are shared lanes (sharedLane inferred, no centre line).
     // TASK-235 (TASK-221): lane transitions carried through plain nodes (Munich: the n:194 ramp, r:259).
@@ -255,7 +256,8 @@ const pins = {
     // lanes abreast stand side by side (17 roads); n:27's gore ends at r:958's stop lines.
     // Merge with main 4fa981f3, York 45 (bands squared to their lanes) and the rebuilt archives (strip ends at moved bands).
     // TASK-432: bays stand up to Munich's lot junction corners, clear of the lots' circulation; the aisles crossing its service drives are drawn to their junctions.
-    us: 'ff39688e4871b5ca252cf788c3c98053ea0e154f13a780d0b6a7f7c6a1c59882',
+    // TASK-499: gores between roads of two levels (n:201, n:320) and stubs holding no whole chevron (n:27, n:194) are paved, not hatched.
+    us: '1e9130527e0b89853e47b7dd0a5443518f19f02e9319cb59748398f3db3df6ae',
   },
   sindelfingen: {
     // TASK-136/151: Sindelfingen's 18 crossing facilities gain `spans`, `stops` and `railSpans`; without them it equals main's pin.
@@ -328,7 +330,8 @@ const pins = {
     // TASK-432: lot aisle corners take 1.5 m curbs; bays stand up to a lot's own junction corners;
     // no access sign or keep-clear box on a lot's own drive.
     // TASK-432: corner bays that would cut a bay or an entry off are left out (the courtyard lot pk:1476 keeps its passage).
-    de: '0e6d9f988fb51c11732fd40821f991154a30b01cffe007b1dd17d4d7f7135581',
+    // TASK-499: the gore at n:462 holds no whole chevron: paved, not hatched.
+    de: 'a84eb839bba1673c35e9bd2dcf0ef4f6cd4b1ef81c571f184ae20af5fc19a42c',
     // TASK-235 (TASK-221): lane transitions carried through plain nodes (Sindelfingen geometry moves by millimetres).
     // TASK-240: arrows of the junction ahead on r:1057 and r:821.
     // TASK-241: no hatch at lane gains (5 roads).
@@ -353,7 +356,8 @@ const pins = {
     // TASK-432: lot aisle corners take 1.5 m curbs; bays stand up to a lot's own junction corners;
     // no access sign or keep-clear inside a lot; a mouth's KEEP CLEAR legend once per street.
     // TASK-432: corner bays that would cut a bay or an entry off are left out (the courtyard lot pk:1476 keeps its passage).
-    us: '71673a5e4875e0f56a2814fcd43b9311101b57d1bb0665ad096989a07e799a84',
+    // TASK-499: the gore at n:462 holds no whole chevron: paved, not hatched.
+    us: 'b98336ab8308cb9a25af11896132d6651396125e00c5386ee0de5b0cd32f54c2',
   },
 } as const;
 const hash = (value: unknown) =>

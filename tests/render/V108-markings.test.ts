@@ -421,8 +421,11 @@ test.each(tierCities(['munich', 'sindelfingen'] as const))(
               )
             : [],
         );
+        // TASK-499: a gore whose piece holds no whole chevron (Sindelfingen `n:462`) is paved,
+        // not hatched.
         return (
           pairs.length > 0 &&
+          !paintedGores(city, node).length &&
           !nodeMarkingGeometry(city, node).some((s) => s.role === 'hatch') &&
           !incident.some((r) => transitionMarkings(city, r).some((s) => s.role === 'hatch'))
         );
@@ -562,7 +565,9 @@ test.each(tierCities(['sindelfingen', 'munich'] as const))(
           samples++;
         }
       }
-    expect(samples).toBeGreaterThan(0);
+    // TASK-499: Sindelfingen's one gore (`n:462`) holds no whole chevron, so it has no paint.
+    const hatched = city.nodes.some((node) => nodeMarkingGeometry(city, node).some((s) => s.gore));
+    expect(samples > 0).toBe(hatched);
   },
   limit(120_000),
 );
