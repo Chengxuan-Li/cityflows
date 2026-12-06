@@ -1,4 +1,5 @@
 import type { SignalProgram } from '../schema';
+import { bodiesOnly } from './conflicts';
 import { crossingArms } from './crossings';
 import type { CMovement, CNode, CSignal, CompiledCity, Diagnostic } from './types';
 
@@ -8,6 +9,15 @@ import type { CMovement, CNode, CSignal, CompiledCity, Diagnostic } from './type
 export function intoInnerLane(city: CompiledCity, a: CMovement, b: number): boolean {
   const lane = city.lanes[a.toLane]!;
   return lane.idx === city.movements[b]!.toLane && city.roads[lane.road]!.group !== undefined;
+}
+
+/** TASK-447 C: two conflicting movements that one green may still serve, the grant rule ordering
+ * them at the conflict zone: a merge into one lane of a group's inner road, and two movements whose
+ * bodies only brush beside each other (opposing left turns that pass close, paths that run near).
+ * RiLSA calls such streams conditionally compatible ("bedingt verträglich"); a signal that split
+ * them would cost a phase for a meeting the cars settle as they go. */
+export function sharesGreen(city: CompiledCity, a: CMovement, b: number): boolean {
+  return intoInnerLane(city, a, b) || bodiesOnly(a, city.movements[b]!);
 }
 
 export function compileSignal(
@@ -59,7 +69,7 @@ export function compileSignal(
           members.has(conflict) &&
           !free.has(idx) &&
           !free.has(conflict) &&
-          !intoInnerLane(city, movement, conflict)
+          !sharesGreen(city, movement, conflict)
         ) {
           const other = city.movements[conflict]!;
           diagnostics.push({

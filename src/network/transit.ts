@@ -214,7 +214,7 @@ function compileStop(
         [at.roadId],
       ],
     };
-  if (!(at.positionM >= 0 && at.positionM <= lane.stopM))
+  if (!(at.positionM >= 0 && at.positionM <= lane.lengthM))
     return {
       stop,
       problem: [
@@ -223,11 +223,14 @@ function compileStop(
         [at.roadId],
       ],
     };
-  const pos = pointAtDistance(lane.polyline, lane.cumulative, at.positionM);
-  const heading = headingAtDistance(lane.polyline, lane.cumulative, at.positionM);
+  // TASK-471 leftover: a stop past its lane's line, which moved after the stop was placed, stands
+  // at the line, where an edit that moves the line carries it (`carryPlan`).
+  const positionM = Math.min(at.positionM, lane.stopM);
+  const pos = pointAtDistance(lane.polyline, lane.cumulative, positionM);
+  const heading = headingAtDistance(lane.polyline, lane.cumulative, positionM);
   const side = (compiled.drivingSide === 'right' ? lane.widthM : -lane.widthM) / 2;
   stop.lane = lane.idx;
-  stop.positionM = at.positionM;
+  stop.positionM = positionM;
   stop.pos = pos;
   stop.heading = heading;
   stop.kerb = { x: pos.x - Math.sin(heading) * side, y: pos.y + Math.cos(heading) * side };
@@ -339,8 +342,8 @@ export function compileTransit(
     if (!road) return at.roadId;
     const lane = compiled.lanes[road.lanes[at.lane] ?? -1];
     const here =
-      lane && at.positionM >= 0 && at.positionM <= lane.stopM
-        ? [{ lane: lane.idx, positionM: at.positionM }]
+      lane && at.positionM >= 0 && at.positionM <= lane.lengthM
+        ? [{ lane: lane.idx, positionM: Math.min(at.positionM, lane.stopM) }]
         : [];
     return { out: here, in: here };
   };

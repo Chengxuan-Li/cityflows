@@ -41,6 +41,7 @@ import {
   type CrossingSource,
 } from '../network/crossings';
 import { lanesNear } from '../network/walk';
+import { bodiesOnly } from '../network/conflicts';
 import { roadStrip } from './layers/nodes';
 import {
   SETBACK_CAP_M,
@@ -874,7 +875,9 @@ function innerCarriageway(city: CompiledCity, road: CRoad): boolean {
         const m = city.movements[index]!;
         return m.conflicts.some((c) => {
           const other = city.movements[c]!;
+          // TASK-447 C: two bodies that only brush beside each other do not cross.
           return (
+            !bodiesOnly(m, other) &&
             roadOf(other.fromLane) !== roadOf(m.fromLane) &&
             roadOf(other.toLane) !== roadOf(m.toLane)
           );
@@ -1355,6 +1358,7 @@ function noJunction(city: CompiledCity, node: CNode): boolean {
         const other = city.movements[c]!;
         return (
           !counted(other) ||
+          bodiesOnly(m, other) ||
           roadOf(other.fromLane) === roadOf(m.fromLane) ||
           roadOf(other.toLane) === roadOf(m.toLane)
         );

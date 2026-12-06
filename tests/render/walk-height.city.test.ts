@@ -38,7 +38,8 @@ const pins = {
   // TASK-432: lot aisles are drawn up to the kerb of a street they are not joined to.
   // TASK-449: Sindelfingen's fork n:673 keeps Benzstraße's line (its branch follows that direction).
   // TASK-440 phase 2: lane gains taper on the road before (gainWidenings) and the walk and rail beside them follow.
-  sindelfingen: '7531936706233675ec9fb4fc0792e5152a1bfc6cdeceec48078c0d2ff245ec07',
+  // Merge with main 4fa981f3, York 45 (bands squared to their lanes) and the rebuilt archives (strip ends at moved bands).
+  sindelfingen: 'b1de259c7eeb07a906ab197ff32978d0679122bbb9a4aacaaa3f5ee2c8c010b8',
 };
 
 for (const [name, pin] of Object.entries(pins))

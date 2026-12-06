@@ -535,27 +535,43 @@ function placeArm(
   const arm = convergingArms(city, node, own, source);
   let chosen = arm.map((e) => placeCrossing(city, node, arm, e, source));
   if (node.outline.length && !chosen.some((p) => p.mapped)) {
-    const sum = arm.reduce((s, e) => ({ x: s.x + e.direction.x, y: s.y + e.direction.y }), {
-      x: 0,
-      y: 0,
-    });
-    const axis = { x: sum.x / Math.hypot(sum.x, sum.y), y: sum.y / Math.hypot(sum.x, sum.y) };
+    const unit = (v: Vec2) => ({ x: v.x / Math.hypot(v.x, v.y), y: v.y / Math.hypot(v.x, v.y) });
+    const axis = unit(
+      arm.reduce((s, e) => ({ x: s.x + e.direction.x, y: s.y + e.direction.y }), { x: 0, y: 0 }),
+    );
     const drawn = (p: Placement, k: number) =>
       stopInFirstHalf(city, arm[k]!.road, arm[k]!.atEnd, p.lanes) ? 0 : p.stripes.length;
-    // Where each drawn end's lanes reach the near edge, along the axis.
-    const near = chosen.flatMap((p, k) => {
+    // Where each drawn end's lanes reach the near edge, and their outward heading there.
+    const edges = chosen.flatMap((p, k) => {
       if (!drawn(p, k)) return [];
       return arm[k]!.road.lanes.map((i, j) => {
         const lane = city.lanes[i]!;
         const d = arm[k]!.atEnd ? lane.lengthM - p.lanes[j]!.nearM : p.lanes[j]!.nearM;
-        const q = pointAtDistance(lane.polyline, lane.cumulative, d);
-        return (q.x - node.pos.x) * axis.x + (q.y - node.pos.y) * axis.y;
+        const h = headingAtDistance(lane.polyline, lane.cumulative, d);
+        const out = arm[k]!.atEnd ? -1 : 1;
+        return {
+          q: pointAtDistance(lane.polyline, lane.cumulative, d),
+          heading: { x: out * Math.cos(h), y: out * Math.sin(h) },
+        };
       });
     });
-    if (near.length && Math.max(...near) - Math.min(...near) > STEP_M) {
+    const spread = (along: Vec2) => {
+      const t = edges.map(({ q }) => (q.x - node.pos.x) * along.x + (q.y - node.pos.y) * along.y);
+      return t.length ? Math.max(...t) - Math.min(...t) : 0;
+    };
+    // TASK-471 (York n:18, `r:940`): a crossing set back along a bending approach can step across
+    // its lanes there while its edges line up along the node's axis. The band is then squared to
+    // the lanes where they cross it.
+    const there = edges.length
+      ? unit(
+          edges.reduce((s, e) => ({ x: s.x + e.heading.x, y: s.y + e.heading.y }), { x: 0, y: 0 }),
+        )
+      : axis;
+    const along = spread(axis) > STEP_M ? axis : spread(there) > STEP_M ? there : null;
+    if (along) {
       const band = arm.map((e) =>
         placeCrossing(city, node, arm, e, source, {
-          ...bandFrame(city, node, arm, e, axis),
+          ...bandFrame(city, node, arm, e, along),
           gore: arm !== own,
         }),
       );

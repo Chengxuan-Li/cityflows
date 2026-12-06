@@ -358,7 +358,9 @@ test.each(
       // TASK-214: lanes through splits and merges (Munich: r:589, r:728, the n:27 and n:194 ramps).
       // TASK-271: Munich's 14 passage roads and 77 passage walk links at grade.
       // TASK-437: Munich's four lanes into n:635 stop 0.06 to 0.93 m farther back.
-      '0025bfb1ba4f0eb7568778cdce24f87f2336bb9ee5bad4ccb0ef027736b0c8d2',
+      // TASK-447 C: conflicts also where two bodies meet (centre lines within 1.8 m).
+      // Merge with main 4fa981f3, York 45 (bands squared to their lanes) and the rebuilt archives (strip ends at moved bands).
+      'f92ef2cb885157d5df5c1f91c8fc8898b85a0c08e6332a4bdc4851b670e2c3a1',
       '5fbe6831ef1c0914ee0a0f6f4064e2ad9d2912e82a8d0a6fc4333e556151c120',
       14,
       79,
@@ -373,9 +375,13 @@ test.each(
       // TASK-471: six stop lines move back where a waiting car stood in another road's lane.
       // TASK-449: Sindelfingen's fork n:673 keeps Benzstraße's line (its branch follows that direction).
       // TASK-440 phase 2: lane gains taper on the road before (r:595 to r:1058 at Tor 5, the A 81's r:1255 to r:1252).
-      'bf1d280f41d53d4bdd97c8697284e6f3988defb4e312a43b9b720321111926f9',
+      // TASK-471 leftovers: moved lines keep off crossings, behind the node too, at one line.
+      // TASK-447 C: conflicts also where two bodies meet (centre lines within 1.8 m).
+      // Merge with main 4fa981f3, York 45 and the rebuilt Sindelfingen archive (two roadside strip ends at moved crossing bands).
+      '1bc0f2fa0aded6617fa4a4dce7408f57214fc1e8a8958bb8d2c966029a1feb8d',
       // TASK-271: Sindelfingen's 48 passage roads at grade; a works block splits in two.
-      'c3bcc9ed5d6b2f6b7e55e833ae9b3df3045054f36b0a9addf7da30a2259d709a',
+      // Merge with main 4fa981f3, York 45 and the rebuilt Sindelfingen archive (two roadside strip ends at moved crossing bands).
+      '05d6c940a1448f7ad25dac92a1aeb58cd363210efbaff35fa2774b84620384ba',
       // TASK-351: Entenseestraße's loop, fed by a map entry and drained by an exit, is circulation.
       21,
       513,

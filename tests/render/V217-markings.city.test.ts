@@ -403,7 +403,17 @@ test('M5 (TASK-386): a crossing is one straight band across its arm, and its wal
           along({ x: (s[0]!.x + s[3]!.x) / 2, y: (s[0]!.y + s[3]!.y) / 2 }),
         ),
       );
-      const step = Math.max(...near) - Math.min(...near);
+      // TASK-471 (York 45): a band across both directions is squared to their lanes where they
+      // cross it, so it can stand at an angle to the arm (Freiburg n:347's r:351/r:352, 16.6
+      // degrees); its stripes on one line (within 5 cm) are no step. A one-road band at a skew
+      // (n:94's r:1381, 45 degrees) still counts, as on main.
+      const mids = own.flatMap((e) =>
+        e.placement.stripes.map((s) => ({
+          x: (s[0]!.x + s[3]!.x) / 2,
+          y: (s[0]!.y + s[3]!.y) / 2,
+        })),
+      );
+      const step = own.length > 1 && straight(mids) ? 0 : Math.max(...near) - Math.min(...near);
       steps.set(node.id, Math.max(step, steps.get(node.id) ?? 0));
     }
   for (const id of ['n:11', 'n:276', 'n:18', 'n:4']) expect(steps.get(id), id).toBeLessThan(0.3);
@@ -454,6 +464,23 @@ const centroid = (points: Vec2[]) => ({
   x: points.reduce((sum, p) => sum + p.x, 0) / points.length,
   y: points.reduce((sum, p) => sum + p.y, 0) / points.length,
 });
+/** Whether points lie on one line, within `tol` of their best fit (principal axis). */
+const straight = (points: Vec2[], tol = 0.05) => {
+  if (points.length < 3) return true;
+  const c = centroid(points);
+  let xx = 0;
+  let xy = 0;
+  let yy = 0;
+  for (const p of points) {
+    xx += (p.x - c.x) ** 2;
+    xy += (p.x - c.x) * (p.y - c.y);
+    yy += (p.y - c.y) ** 2;
+  }
+  const t = 0.5 * Math.atan2(2 * xy, xx - yy);
+  return points.every(
+    (p) => Math.abs(-(p.x - c.x) * Math.sin(t) + (p.y - c.y) * Math.cos(t)) < tol,
+  );
+};
 /** All crossing paint (zebra stripes and signal dashes) within `m` of `p`. */
 const paintNear = (source: Pick<City, 'roads' | 'walk'>, p: Vec2, m: number) =>
   net.roads

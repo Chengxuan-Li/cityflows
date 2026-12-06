@@ -400,7 +400,9 @@ test.each(
         // TASK-271: Munich's 14 passage roads and 77 passage walk links at grade.
         // TASK-294: four public roads only Munich's private r:1109 reaches are a pocket (zone ids).
         // TASK-437: Munich's four lanes into n:635 stop 0.06 to 0.93 m farther back.
-        '3594d788c85b1423f82b1fb2e21833729bb9814b6b15409e716c3a7805427f68'
+        // TASK-447 C: conflicts also where two bodies meet (centre lines within 1.8 m).
+        // Merge with main 4fa981f3, York 45 (bands squared to their lanes) and the rebuilt archives (strip ends at moved bands).
+        '4bc65940231303184cb12a50cbb0044a62e8078cc5cbf9768ccdf551d52a7ddd'
       : // TASK-175: compiled nodes, roads and lanes gain `grade`; with it stripped every pin equals 6ea2994's.
         // TASK-180: generated signal programs are fixed-time again (no `actuated`, as before TASK-170).
         // TASK-194: generated signal programs are actuated (`actuated: true`).
@@ -411,7 +413,10 @@ test.each(
         // TASK-471: six stop lines move back where a waiting car stood in another road's lane.
         // TASK-449: Sindelfingen's fork n:673 keeps Benzstraße's line (its branch follows that direction).
         // TASK-440 phase 2: lane gains taper on the road before (r:595 to r:1058 at Tor 5, the A 81's r:1255 to r:1252).
-        '5fceb0eb3b04d16031219d7d27691d417fe7e8e3f8543f621a8188214b876877',
+        // TASK-471 leftovers: moved lines keep off crossings, behind the node too, at one line.
+        // TASK-447 C: conflicts also where two bodies meet (centre lines within 1.8 m).
+        // Merge with main 4fa981f3, York 45 and the rebuilt Sindelfingen archive (two roadside strip ends at moved crossing bands).
+        '26617f48242bb2b2cd24dc6b9a0674585a2ce2c35ad1e4bb5df6b777696a87f0',
   );
   writeFileSync(`node_modules/.cache/task119-${name}.json`, JSON.stringify(counts, null, 2));
   expect(skipped).toEqual([]);

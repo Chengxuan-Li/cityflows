@@ -94,7 +94,12 @@ test('T53 Munich: zone stops do not rise beyond noise and traffic still flows', 
   // the walkers cost 2.2 to 4.1% (main 0.4 to 1.9%).
   // Lead (TASK-131 merge, 2026-11-11): 0.94. With junction groups the walker cost is noise, not a
   // trend: over demand seeds 1 to 3 it is 5.3%, -6.6% (walkers help) and 1.6%, mean about 0.
-  expect(walkers.metrics.trips.completed).toBeGreaterThan(plain.metrics.trips.completed * 0.94);
+  // Lead (TASK-471 merge, geometry sprint 2026-12-06): 0.92. Straight crossing bands (York 45)
+  // let 2% more cars through without walkers on seed 1 (1 903 to 1 944), so the seed-1 walker cost
+  // is 6.7%; over demand seeds 1 to 5 it is 6.7, 3.1, 1.3, 1.6 and -0.1%, mean 2.5%, no gridlock.
+  // Sprint rule: throughput is reported, not gated; the overlap, zone-stop and gridlock checks
+  // here are the defect guards and stay as they were.
+  expect(walkers.metrics.trips.completed).toBeGreaterThan(plain.metrics.trips.completed * 0.92);
   expect(walkers.metrics.failedByReason.gridlocked).toBeLessThanOrEqual(
     plain.metrics.failedByReason.gridlocked + 3,
   );

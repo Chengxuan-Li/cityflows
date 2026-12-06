@@ -2,6 +2,7 @@ import { expect, test } from 'vitest';
 import { importOsm } from '../../src/importers/osm';
 import { compile, type CompiledCity } from '../../src/network';
 import { GROUP_CYCLE_MAX_S } from '../../src/network/signal-program';
+import { sharesGreen } from '../../src/network/signals';
 import type { City } from '../../src/schema';
 import { dualSingle } from '../importers/junction-group-osm';
 import { throughputFixture } from '../routing/throughput-fixtures';
@@ -39,11 +40,9 @@ function census(city: City, net: CompiledCity) {
           net.movements[m]!.conflicts.some(
             (o) =>
               paths.get(b)!.has(o) &&
-              // Two chains merging into one lane of an inner road merge inside the junction.
-              !(
-                net.movements[o]!.toLane === net.movements[m]!.toLane &&
-                net.roads[net.lanes[net.movements[m]!.toLane]!.road]!.group !== undefined
-              ),
+              // Two chains merging into one lane of an inner road merge inside the junction;
+              // TASK-447 C: two whose bodies only brush beside each other share a green as well.
+              !sharesGreen(net, net.movements[m]!, o),
           ),
         );
       const share = new Map(

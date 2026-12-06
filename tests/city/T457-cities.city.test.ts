@@ -26,7 +26,8 @@ const cities = [
   ['philadelphia', 2405885766, 2138753258, 10, 7],
   ['sindelfingen', 1981833353, 575886041, 0, 0],
   ['york', 3137830013, 3645536490, 0, 0],
-  ['zurich-airport', 3878592280, 4237870482, 0, 8],
+  // TASK-471 (York 45 and the leftovers): Zurich's rebuilt archive, 16 strip ends and pk:20272's bay.
+  ['zurich-airport', 396204568, 2814144658, 0, 8],
 ] as const;
 
 test.each(cities)(

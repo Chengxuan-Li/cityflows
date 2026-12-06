@@ -55,18 +55,22 @@ test('the panel lists every bundled real place not held out of it, and each has 
 // degrees moves the lanes connectors and roadside strips are placed on: Zurich c:6604 on r:3915, Heathrow
 // p:10691's connector and pk:29161, pk:29164, pk:29226, bays unchanged). Airport sections unchanged.
 test.for([
-  ['london-city-airport', '2066ee015e7e82a6a00e5b598733b133a6a760850935b28d136f7f7c1bbd126b'],
+  // Merge with main 4fa981f3, York 45 (bands squared to their lanes) and the rebuilt archives (strip ends at moved bands).
+  ['london-city-airport', 'e8c888bb3825b1d4acef95d16cd1596c74ddae025974c18d59beef665d94b41c'],
   // TASK-449/439: rebuilt with the slip-lane placement (Zurich's motorway trunks, Boston r:2840,
   // r:4300, Heathrow r:7529, r:9638) and the guessed widths fitted to the mapped spacing, every lane
   // 2.5 m or more (Zurich r:4129 to r:4132, Boston r:3907, r:3910, Heathrow's r:5070 to r:5079,
   // r:10086, r:10087, r:10406, r:10407).
-  ['zurich-airport', 'fed3a2f3902fc874b05bb5c24141d016f25e7bcc2157cca27dda94d8923e19da'],
-  ['boston-logan', 'b631132b512cabdad27df57c92bbfb90b414a7fe2815e53a06818317423edb23'],
+  // Merge with main 4fa981f3, York 45 (bands squared to their lanes) and the rebuilt archives (strip ends at moved bands).
+  ['zurich-airport', 'e669661f2e070dc4ac4044461daf4145d27b70b9eb3868e45e2418948bd9a746'],
+  // Merge with main 4fa981f3, York 45 (bands squared to their lanes) and the rebuilt archives (strip ends at moved bands).
+  ['boston-logan', '272617326b45ec27cf95f8f9809f7ec0434deab956c4fc86a682890dafefa2b3'],
   // TASK-440 phase 2: rebuilt with the gain tapers; pk:11453's entry road r:9814 now starts at full
   // width, so the lot holds 1 bay, not 2.
   // TASK-437 phase 4, on top: rebuilt on the merged code (Rule B moves p:10691's connector and the strips
   // pk:29161, pk:29164, pk:29226; bays unchanged).
-  ['heathrow', '160f0c502703998668f543dd89d39ba3caefd80b1feb16a1174fcae7cdaee24f'],
+  // Merge with main 4fa981f3, York 45 (bands squared to their lanes) and the rebuilt archives (strip ends at moved bands).
+  ['heathrow', 'c9bdbfa3a77ba0088560bfe3f065b9b41cb645268f2ebaa554221edacd0cbdec'],
 ] as const)('%s retains the reference archive bytes', ([id, sha256]) => {
   const archive = readFileSync(projectFile(id));
   expect(createHash('sha256').update(archive).digest('hex')).toBe(sha256);

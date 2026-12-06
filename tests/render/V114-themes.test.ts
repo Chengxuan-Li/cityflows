@@ -70,7 +70,8 @@ test.each(tierCities(['munich', 'sindelfingen'] as const))(
           // TASK-432: lot aisles are drawn up to the kerb of a street they are not joined to.
           // TASK-437: r:636 and r:933 share one crossing band and stop line at n:635.
           // TASK-494: n:27's gore ends at r:958's stop lines at n:647.
-          'cdb20db3aa0d523034a26243b5524cc42582a1ff8898032f9e87da04551ac74b'
+          // Merge with main 4fa981f3, York 45 (bands squared to their lanes) and the rebuilt archives (strip ends at moved bands).
+          '14e32f10207a9e3391e7f9c66f3c27ec76df5891624a0921f6d18a08a016ca4a'
         : // TASK-175: compiled nodes, roads and lanes gain `grade`; with it stripped every pin equals 6ea2994's.
           // TASK-214: lanes through splits and merges (Sindelfingen geometry moves by millimetres).
           // TASK-240: arrows of the junction ahead on r:1057 and r:821.
@@ -88,7 +89,9 @@ test.each(tierCities(['munich', 'sindelfingen'] as const))(
           // TASK-494: no merge arrow on r:137's taper (7.8 m lane, 5.5 m taper).
           // TASK-449: Sindelfingen's fork n:673 keeps Benzstraße's line (its branch follows that direction).
           // TASK-440 phase 2: lane gains taper on the road before (r:595 to r:1058 at Tor 5, the A 81's r:1255 to r:1252).
-          '7ecf134eb32d5f946d27d48926290841751792f8c18410b57fa76485d9443f62',
+          // TASK-471 leftovers: moved lines keep off crossings, behind the node too, at one line.
+          // Merge with main 4fa981f3, York 45 and the rebuilt Sindelfingen archive (two roadside strip ends at moved crossing bands).
+          '779282d7308e068044ef1f74e3dc23a85a2d0d400eca0dd1fa20dd0e6edac271',
     );
     expect(loadAuditCity(name).markingTheme).toBe('de');
   },
