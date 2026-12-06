@@ -180,7 +180,8 @@ test.each(tierCities(['munich-donnersberger', 'sindelfingen-a81']))(
           // TASK-447 C: conflicts also where two bodies meet (centre lines within 1.8 m).
           // Merge with main 4fa981f3, York 45 (bands squared to their lanes) and the rebuilt archives (strip ends at moved bands).
           // TASK-447 rule H: bays that reached a lane move clear of it, within a mapped area, or go.
-          '24843f5cdfa3c4a4ff51d6ce61751cb94ad29be73469c30cd305525a0bdca0f0',
+          // TASK-447 merged on main 76de5daa: main's Munich geometry with the parking rules (4, H, G, F) on top.
+          'b58a2e17922d252ae40a5e6e153d45a478effd157edd77cf7ae1137de1fddb44',
         ]
       : [
           // TASK-180: generated signal programs are fixed-time again (no `actuated`, as before TASK-170).

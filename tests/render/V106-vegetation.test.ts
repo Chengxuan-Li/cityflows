@@ -72,7 +72,8 @@ const baselines = {
   // TASK-447 C: conflicts also where two bodies meet (centre lines within 1.8 m).
   // Merge with main 4fa981f3, York 45 (bands squared to their lanes) and the rebuilt archives (strip ends at moved bands).
   // TASK-447 rule H: bays that reached a lane move clear of it, within a mapped area, or go.
-  'munich-donnersberger': 'cb4201c74d327ae72e5fc04b232c9707cc4997d4f52f7d7c4ed839bef867446a',
+  // TASK-447 merged on main 76de5daa: main's Munich geometry with the parking rules (4, H, G, F) on top.
+  'munich-donnersberger': '50c6a489db8528b70a463ecb22186569c1b4a8c85719c4b44533cf820bfb0c38',
   // TASK-136/151: Sindelfingen's 18 crossing facilities gain `spans`, `stops` and `railSpans`; without them it equals main's pin.
   // TASK-175: compiled nodes, roads and lanes gain `grade`; with it stripped every pin equals 6ea2994's.
   // TASK-180: generated signal programs are fixed-time again (no `actuated`, as before TASK-170).

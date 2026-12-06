@@ -32,7 +32,8 @@ const pins = {
   // follow; the guards leave r:1906's gain (n:1367) as on main.
   // TASK-447 rule 4: three garages lose their connectors on motorway ramps, and their footway
   // openings go.
-  freiburg: 'e42b08ea54bd0939c0ab065b643f1e01bee791728f8cf15fa40ff059377b5e63',
+  // TASK-447 merged on main 76de5daa: the archive rebuilt with the parking rules on top.
+  freiburg: '57a5812b398830c392ed71c2b6cb5ba2d9a661aab8cc84f94f811bd047fb55b9',
   // TASK-432: lot aisles are drawn up to the kerb of a street they are not joined to.
   munich: '4a35d558fc46ed8c1a6d901fcd04886d64eccaaa1bfbb6a98ea2eb27fecba110',
   // TASK-348 + TASK-351: both on main (crossings laid out as plain nodes; the new circulation core).
@@ -43,7 +44,8 @@ const pins = {
   // Merge with main 4fa981f3, York 45 (bands squared to their lanes) and the rebuilt archives (strip ends at moved bands).
   // TASK-447 rule 4: lots pk:1497 and pk:1498 join the service roads at their level, not the
   // tunnels below.
-  sindelfingen: 'b1de259c7eeb07a906ab197ff32978d0679122bbb9a4aacaaa3f5ee2c8c010b8',
+  // TASK-447 merged on main 76de5daa: the archive rebuilt with the parking rules on top.
+  sindelfingen: '7790ad7d83fbea0d005d01b4871b00f5f218c5a3acc70b274728940460261df0',
 };
 
 for (const [name, pin] of Object.entries(pins))

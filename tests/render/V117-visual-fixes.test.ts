@@ -212,7 +212,8 @@ const pins = {
     // TASK-447 C: conflicts also where two bodies meet (centre lines within 1.8 m).
     // Merge with main 4fa981f3, York 45 (bands squared to their lanes) and the rebuilt archives (strip ends at moved bands).
     // TASK-447 rule H: bays that reached a lane move clear of it, within a mapped area, or go.
-    compile: '064f3226a55d28ea0c1ebd8ca895729f8b0b6a18f33f8360cb13595d69db0e16',
+    // TASK-447 merged on main 76de5daa: main's Munich geometry with the parking rules (4, H, G, F) on top.
+    compile: '63dcc64fd83a4c0e00a968fba399832c1fb61d62c4d56afecbf25e0bc493b291',
     lamps: '590e24d9f809e6783205ddc6810063cf7d7d287f940df54581f88120c400dd82',
     // TASK-190: the curbs open at each bay, and six bays are gone.
     // TASK-214: lanes through splits and merges (Munich: r:589, r:728, the n:27 and n:194 ramps).

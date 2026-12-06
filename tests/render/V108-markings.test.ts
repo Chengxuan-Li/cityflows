@@ -120,7 +120,8 @@ const baseline = {
     // TASK-447 C: conflicts also where two bodies meet (centre lines within 1.8 m).
     // Merge with main 4fa981f3, York 45 (bands squared to their lanes) and the rebuilt archives (strip ends at moved bands).
     // TASK-447 rule H: bays that reached a lane move clear of it, within a mapped area, or go.
-    compile: '1bf7e4dd3299d04432c0fbb6b52ac15bc31e06a830e13be7aec908cfb66c5187',
+    // TASK-447 merged on main 76de5daa: main's Munich geometry with the parking rules (4, H, G, F) on top.
+    compile: '0db4ebf1543c9c6cf80b8d1dd283dcdeeebc4c92fa8800b2a5abb7ba42c7d978',
     // TASK-437: the arrows of r:636 and r:933 move with their stop lines at n:635.
     // Merge with main 4fa981f3, York 45 (bands squared to their lanes) and the rebuilt archives (strip ends at moved bands).
     arrows: '4a79f56e41540f77756ff0c6a431b57fd5f0a03ef4f4f9cacd40e6b484dc824f',
