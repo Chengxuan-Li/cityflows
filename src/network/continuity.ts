@@ -1258,7 +1258,9 @@ function sideBySide(
   apart = Math.min(apart, room - taperM);
 
   const widths = chains.map((c) => roadWidth(sources[c.roads[0]!.idx]!));
-  const total = held.reduce((sum, i) => sum + widths[i]!, 0);
+  // Summed and averaged in the chains' order, as before TASK-498, so that blocks of all branches
+  // stay bit for bit.
+  const total = widths.reduce((sum, w, i) => (held.includes(i) ? sum + w : sum), 0);
   const trunkWidth = roadWidth(sources[trunk.idx]!);
   // The block along the mean line of the followed branches' own block centres from the node
   // outward, continued straight beyond the shortest of them; undefined where its ease is not a
@@ -1344,7 +1346,9 @@ function sideBySide(
     return { travel, travelLengths, lineLength, edge };
   };
   // Rule 2's street line where the ease along it is a lane shift; else the mean line.
-  const block = (runsOn && blockAlong([street])) || blockAlong(held);
+  const block =
+    (runsOn && blockAlong([street])) ||
+    blockAlong(chains.map((_, i) => i).filter((i) => held.includes(i)));
   if (!block) return;
   const { travel, travelLengths, lineLength } = block;
   let { edge } = block;

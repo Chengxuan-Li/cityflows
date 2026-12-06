@@ -100,10 +100,10 @@ BOS d1) against main `984ebfb8`'s references: all four identical, wall-clock fie
 under 30 degrees; main 52.7 and 43.7), T498.2 (`r:9510`'s lanes within 2 m of its line; main 5.15), T498.3 (the
 `r:2732`/`r:2792` overlap under 40 m², main 122; `r:3681`'s lanes on its line). Each fails without its rule.
 
-`npm run check`, `test:traffic:light` and `test:e2e:light` pass. `test:city` fails three Heathrow pins, all
-because the bundled Heathrow archive was built with main's geometry and is not rebuilt here (no archive is committed
-until the lead says): `bundled-cities` (the archive is not a fresh build), `T451` (archive against a bare build) and
-`T457`'s rail-only state hash (3237084070 against 1286175154 with the old archive). A fresh build differs from the
-archive in two places' connector positions (the gateway `p:10636` on `r:3792`, 92.99 to 90.47 m, and `p:10691`) and
-two Chester Road roadside parkings' exclusions (`pk:29161`, `pk:29164`), both laid on the compiled lanes. The pins
-move with the rebuild.
+`npm run check`, `test:traffic:light` and `test:e2e:light` pass. The Heathrow archive is rebuilt on the merged code
+(main `533cb198`); every other archive is a fresh build as it stands. The rebuild moves two places' connector
+positions (the gateway `p:10636` on `r:3792`, 92.99 to 90.47 m, and `p:10691`) and two Chester Road roadside
+parkings' exclusions (`pk:29161`, `pk:29164`), all laid on the compiled lanes. Re-pinned: `T457` Heathrow (rail-only
+state 1224201866, stateful 411822702) and `bundled-airport-load` Heathrow (graph, bus stops and startup state; the
+flight board is unchanged). The block's width and mean line are summed in the chains' order as before, so a block of
+all its branches stays bit for bit (Zurich's graph pin holds).
