@@ -62,8 +62,8 @@ test.each(tierCities(['munich-donnersberger', 'sindelfingen-a81']))(
           // TASK-447 rule 4: lots pk:1497 and pk:1498 join service roads at their level, not tunnels below.
           // TASK-447 merged on main 76de5daa: main's Sindelfingen geometry with the parking rules (4, H, G, F) on top.
           // TASK-432: lot aisle corners take 1.5 m curbs; bays stand up to a lot's own junction corners.
-          // TASK-497: Sindelfingen's r:595 and r:1058 at Tor 5 keep off the building at n:594 (r:1058's outer lane opens 2 m on).
-          '827e7b5e42aa57a627ba9e51af52d6108e6ad48eef0df1f75d35074a1a8f87fa',
+          // TASK-497: Sindelfingen's r:595 and r:1058 at Tor 5 keep off the building at n:594 by the imported side room (r:1058's outer lane opens 2.5 m on).
+          'a5ef7a5687f79fb51fde741cb0a93d1b78fda158fc96993a3d01d92266200e2c',
     );
     const g = result.compiled.walk;
     const expected = name.startsWith('munich')

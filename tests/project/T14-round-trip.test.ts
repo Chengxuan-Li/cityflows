@@ -5,7 +5,7 @@ import { compile } from '../../src/network';
 import { openProject } from '../../src/project/open';
 import { saveProject, saveProjectJson } from '../../src/project/save';
 import type { Project } from '../../src/project/types';
-import { scenarioSchema } from '../../src/schema';
+import { citySchema, scenarioSchema } from '../../src/schema';
 
 it.each([saveProject, saveProjectJson])(
   'V105 terrain survives save/open with source attribution',
@@ -216,3 +216,33 @@ it('T44 opens an older project without surroundings', async () => {
   expect(result).toEqual({ ok: true, project });
   if (result.ok) expect(result.project.city).not.toHaveProperty('context');
 });
+
+it.each([saveProject, saveProjectJson])(
+  'T497 a road side room survives save/open; old projects omit it; it must be finite and not negative',
+  async (save) => {
+    const city = grid5x5();
+    const road = Object.values(city.roads)[0]!;
+    road.sideRoomM = {
+      left: [
+        [0, 6.4],
+        [12.5, 3.1],
+        [40, 15],
+      ],
+      right: [[0, 0]],
+    };
+    const project = { city, scenarios: [scenarioSchema.parse(defaultScenario('grid5x5'))] };
+    expect(await openProject(await save(project))).toEqual({ ok: true, project });
+    const roadIn = (city: unknown) => citySchema.safeParse(city).success;
+    for (const bad of [[[0, -1]], [[0, Infinity]], [[Number.NaN, 2]], [[0]]])
+      expect(
+        roadIn({
+          ...city,
+          roads: { ...city.roads, [road.id]: { ...road, sideRoomM: { left: bad } } },
+        }),
+        JSON.stringify(bad),
+      ).toBe(false);
+    delete road.sideRoomM;
+    expect(await openProject(await save(project))).toEqual({ ok: true, project });
+    expect(roadIn(city)).toBe(true);
+  },
+);

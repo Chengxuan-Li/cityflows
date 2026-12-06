@@ -7,7 +7,7 @@ import {
   vertexNormals,
   type Box,
 } from '../geo/polyline';
-import { laneId, type Road } from '../schema';
+import { laneId, SIDE_ROOM_CAP_M, type Road } from '../schema';
 import type { Vec2 } from '../geo/vec2';
 import { jointReference, offsetLine, type Reference } from './corridor';
 import type { CLane, CRoad, Diagnostic } from './types';
@@ -195,6 +195,45 @@ function edgeSamples(road: CRoad, side: 0 | 1, dense: boolean, node?: 'start' | 
   return node === 'start' ? [...extra.reverse(), ...out] : [...out, ...extra];
 }
 
+/** TASK-497: the room `Road.sideRoomM` records on `side` (0 left) at station `s` of its
+ * centerline, read linearly; Infinity where none is recorded or it reaches `SIDE_ROOM_CAP_M`. */
+export function sideRoomAt(road: Road, side: 0 | 1, s: number): number {
+  const profile = road.sideRoomM?.[side ? 'right' : 'left'];
+  if (!profile?.length) return Infinity;
+  let room = profile[0]![1];
+  if (s >= profile.at(-1)![0]) room = profile.at(-1)![1];
+  else
+    for (let i = 1; i < profile.length; i++) {
+      const [s1, r1] = profile[i]!;
+      if (s > s1) continue;
+      const [s0, r0] = profile[i - 1]!;
+      room = s1 > s0 ? r0 + ((r1 - r0) * Math.max(0, s - s0)) / (s1 - s0) : r1;
+      break;
+    }
+  return room >= SIDE_ROOM_CAP_M ? Infinity : room;
+}
+
+/** The line a road's `sideRoomM` is measured across, its reference (the centerline, eased at its
+ * joints); a profile whose length no longer fits it (an edit split or moved the road) is unused. */
+const sideLines = new WeakMap<CRoad, Reference>();
+function sideLine(road: CRoad): Reference {
+  let line = sideLines.get(road);
+  if (line === undefined) {
+    const lengths = cumulativeLengths(road.reference);
+    line = {
+      points: road.reference,
+      lengths,
+      normals: vertexNormals(road.reference),
+      eased: [],
+      needM: 0,
+      reversed: false,
+      source: -1,
+    };
+    sideLines.set(road, line);
+  }
+  return line;
+}
+
 /** TASK-440 phase 2: how far a widening keeps from a mapped footway beside the road. */
 const FOOTWAY_CLEAR_M = 1.5;
 /** How far a widening may reach into another road's surface (where two roads touch). */
@@ -244,14 +283,8 @@ export function gainWidenings(
   continuations: ReadonlyMap<number, unknown>,
   roomM: (road: number) => number,
   footwayLines: readonly Vec2[][],
-  buildingRings: readonly Vec2[][] = [],
 ): void {
   const footways = footwayLines.map((points) => ({ points, box: boxOf(points) }));
-  const buildings = buildingRings.map((ring) => ({
-    ring,
-    box: boxOf(ring),
-    inside: undefined as ((p: Vec2) => boolean) | undefined,
-  }));
   const reach = (end: ContinuationEnd) => end.holdM + end.taperM;
   let others: { road: CRoad; box: Box; inside?: (p: Vec2) => boolean }[] | undefined;
   // Points of the road's edges (its first layout) widened by `widenM` at its end over `overM`,
@@ -267,13 +300,14 @@ export function gainWidenings(
   ) => {
     // The surface takes the widening on toward its end node (where a dense edge runs on to).
     const s1 = dense ? polylineLength(road.reference) : road.stations.at(-1)!;
-    const points: { p: Vec2; across: Vec2; byM: number; side: 0 | 1 }[] = [];
+    const points: { s: number; p: Vec2; across: Vec2; byM: number; side: 0 | 1 }[] = [];
     for (const side of [0, 1] as const)
       for (const { s, p, across } of edgeSamples(road, side, dense, 'end')) {
         const by = widenM[side] * (1 - smoothstep((s1 - s) / overM));
         if (by < 0.1) continue;
         for (const f of fs)
           points.push({
+            s,
             p: { x: p.x + across.x * by * f, y: p.y + across.y * by * f },
             across,
             byM: by * f,
@@ -298,34 +332,35 @@ export function gainWidenings(
       .filter(({ s }) => s <= reachM)
       .map(({ s, p, across }) => {
         const pull = late ? late.widthM * (1 - smoothstep((s - late.holdM) / late.overM)) : 0;
-        return { p: { x: p.x - across.x * pull, y: p.y - across.y * pull }, across, side };
+        return { s, p: { x: p.x - across.x * pull, y: p.y - across.y * pull }, across, side };
       });
   };
   // TASK-497: whether kerb points of `road`, with the side space beyond them (`sideSpaceM`, or
-  // `spaceM`), stay off every building. Only on the ground: a deck passes over buildings, a
-  // tunnel under them.
+  // `spaceM`), stay within the room its importer recorded free of buildings (`Road.sideRoomM`,
+  // across its reference line: compile does not read the display-only context). Only on the
+  // ground: a deck passes over buildings, a tunnel under them.
   const roomy = (
     road: CRoad,
-    kerb: readonly { p: Vec2; across: Vec2; side: 0 | 1 }[],
+    kerb: readonly { s: number; p: Vec2; side: 0 | 1 }[],
     spaceM?: number,
   ) => {
-    if (!kerb.length || road.grade !== 0) return true;
+    const source = sources[road.idx]!;
+    if (!kerb.length || road.grade !== 0 || !source.sideRoomM) return true;
+    const line = sideLine(road);
+    const total = line.lengths.at(-1)!;
+    for (const profile of [source.sideRoomM.left, source.sideRoomM.right])
+      if (profile?.length && Math.abs(profile.at(-1)![0] - total) > 1) return true;
     const spaces =
       spaceM !== undefined
         ? [spaceM, spaceM]
-        : [sideSpaceM(sources[road.idx]!, 'left'), sideSpaceM(sources[road.idx]!, 'right')];
-    const probes = kerb.flatMap(({ p, across, side }) => {
-      const steps = Math.max(1, Math.ceil(spaces[side]! / 0.5));
-      return Array.from({ length: steps + 1 }, (_, j) => ({
-        x: p.x + (across.x * spaces[side]! * j) / steps,
-        y: p.y + (across.y * spaces[side]! * j) / steps,
-      }));
-    });
-    const box = boxOf(probes);
-    return !buildings.some((b) => {
-      if (!boxesMeet(box, b.box)) return false;
-      b.inside ??= preparePolygon([...b.ring, b.ring[0]!]);
-      return probes.some((q) => b.inside!(q));
+        : [sideSpaceM(source, 'left'), sideSpaceM(source, 'right')];
+    return kerb.every(({ s, p, side }) => {
+      const room = sideRoomAt(source, side, s);
+      if (room === Infinity) return true;
+      const c = offsetLine(line, [s], 0)[0]!,
+        r = offsetLine(line, [s], 1)[0]!;
+      const out = ((p.x - c.x) * (r.x - c.x) + (p.y - c.y) * (r.y - c.y)) * (side ? 1 : -1);
+      return out + spaces[side]! <= room + 0.01;
     });
   };
   // Whether the road's surface (its first layout), widened by `widenM` at its end over `overM`,

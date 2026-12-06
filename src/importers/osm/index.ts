@@ -18,6 +18,7 @@ import {
   type RoadPoint,
 } from './clip';
 import { importContext } from './context';
+import { addSideRoom } from './side-room';
 import { addLots, addLotTurnarounds, restoreLotCrossings, restoreLotJunctions } from './lots';
 import { addMappedLotPortals } from './lot-junctions';
 import { addNodeCrossings, importWalk } from './walk';
@@ -538,6 +539,8 @@ export function importOsm(xml: string, options: ImportOptions): ImportResult {
   // TASK-432: an aisle's crossings of a street after it, so that no airside id moves either, and
   // after the car parks' rejoined entrances, whose ids stay as they were; a split street re-homes them.
   restoreLotCrossings(city, data, positions, bounds, diagnostics, portalGeometry ?? parkingGraph);
+  // TASK-497: the room beside each road, on the roads as they stay (no road is split after this).
+  addSideRoom(city, data, positions);
 
   const clipped = roads.filter(({ cutStart, cutEnd }) => cutStart || cutEnd);
   if (clipped.length)

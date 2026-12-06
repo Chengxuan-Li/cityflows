@@ -1,6 +1,6 @@
 # TASK-497: widenings use only the room the road has (geometry sprint, group W)
 
-Branch `task/497-widening-guard` from main `520aa1e1`. This fixes the three regressions that TASK-440 phase 2
+Branch `task/497-widening-guard`, from main `520aa1e1`, merged up to `533cb198`. This fixes the three regressions that TASK-440 phase 2
 (PR 103, `gainWidenings`) put on main. The 12-06 re-audit lists them under group W:
 
 - Sindelfingen `n453` (= `s21`)
@@ -13,12 +13,31 @@ Every 440 phase 2 fix is kept:
 - Width steps stay at 139 on both main and branch, with the same nodes.
 - The Freiburg `n:1367` and Philadelphia `n:1119` guards still hold.
 
-The pairs here show main `520aa1e1` on the left and the branch on the right, at the same frame.
+The pairs here show main on the left and the branch on the right, at the same frame. The branch side uses scratch
+archives rebuilt with this importer (see "Archives" below).
+
+## Where the building knowledge lives
+
+Buildings exist only as `city.context`, which compile ignores (`docs/architecture.md`, T44). So the OSM importer,
+which knows the buildings, records the room on the road itself:
+
+- `Road.sideRoomM` (optional, no schema-version bump, the same pattern as TASK-101's `access`):
+  `{ left?, right? }`, per side of travel, `[station, metres]` breakpoints read linearly.
+  - Station: metres along the centerline from `from`.
+  - Metres: how far across from the centerline the ground is free of buildings, at most `SIDE_ROOM_CAP_M` (15 m).
+  - Sampled every half metre from end to end, so it holds right up to the node; simplified to 0.1 m.
+  - A side with no building within 15 m is left out; a road with neither side has no field.
+- `src/importers/osm/side-room.ts` records it as the last import step (no road is split after it).
+- The schema validates it (finite, not negative) and save/open keeps it.
+- Compile reads only this field (`sideRoomAt` in `lanes.ts`). A road without it, as in every project built before
+  TASK-497, compiles as main does. A profile whose length differs from the road's by more than 1 m is ignored.
+
+
 
 ## Why the three slipped past 440's guards (`src/network/lanes.ts`)
 
 1. **Buildings and the pavement band were never checked.**
-   - `clear()` checked other roads' surfaces and mapped footways within 1.5 m. Buildings were not checked.
+   - `clear()` checked other roads' surfaces and mapped footways within 1.5 m. Buildings were not known to compile.
    - The pavement that `walk.ts` lays along a kerb (2 m) was not reserved either.
    - Freiburg `r:2156` is a trunk with no pavement. Its kerb widened by 3.5 m to 0.26 m from a building outline.
 2. **The checks never sampled the stretch next to the node.**
@@ -37,7 +56,8 @@ The pairs here show main `520aa1e1` on the left and the branch on the right, at 
 ## The rules
 
 RASt 06 6.1.1 keeps the side space (Seitenraum) for pedestrians. So a widening or taper may use only the room
-inside the corridor that is free of buildings and of the pavement band beside the kerb.
+inside the corridor that is free of buildings and of the pavement band beside the kerb. Both rules below read the
+room from `sideRoomM`.
 
 **1. The road before the gain (Freiburg `x01`).**
 - Its widened kerb must keep the side space off every building:
@@ -53,8 +73,8 @@ inside the corridor that is free of buildings and of the pavement band beside th
   at the first hold (half-metre steps) at which its kerb keeps the 0.5 m safety room. This applies only if another
   added lane opens at the node. Otherwise the gain parts on the gaining road.
 - On Sindelfingen `r:1058`:
-  - lanes 1 and 2 open at `n:594`, and lane 3 opens from 2 m over 9.8 m;
-  - the kerb now keeps 0.4 to 0.5 m off the building's corner, where main had it 0.9 m inside;
+  - lanes 1 and 2 open at `n:594`, and lane 3 opens from 2.5 m over 9.8 m;
+  - the kerb now keeps at least 0.6 m off the building's corner, where main had it 0.9 m inside;
   - the road before still takes the taper of the lanes that open at the node, so `n:364` keeps its taper.
 - The paint follows the same rule:
   - the late lane parts from its neighbour where the surface opens to it (`opensAt`, `taperHoldM`);
@@ -73,6 +93,8 @@ inside the corridor that is free of buildings and of the pavement band beside th
 ## Results
 
 ### Cities whose compiled geometry changed
+
+With the scratch archives:
 
 | City | Change | Pins |
 | --- | --- | --- |
@@ -101,30 +123,33 @@ Every place in both lists was shot for the five changed cities:
 - 12-06 `places.json`: the 495 new and extra lists.
 
 That is 442 places. Main's images are 495's `520aa1e1` shots, which are pixel-identical to a main re-shoot here.
-417 places are pixel-identical. 25 changed:
+The first attempt shot all 442. Its paint rule is unchanged here, and per-road paint and geometry hashes match it
+in every city but Freiburg and Sindelfingen, so this attempt re-shot those two cities' places and every place that
+changed (192). 418 places are pixel-identical to main. 24 changed:
 
 | Place | Result |
 | --- | --- |
 | Freiburg `x01` | fixed: no widening, the 12-05 look |
-| Sindelfingen `n453` (= `s21`) | fixed: the kerb clears the building's corner; the pavement there is narrow (0.4 to 0.5 m) |
+| Sindelfingen `n453` (= `s21`) | fixed: the kerb clears the building's corner by at least 0.6 m |
 | Philadelphia P35 (`s40`, `s57`) | fixed: the edge line follows the kerb to the node, no wedge, no jump |
 | Sindelfingen `n364`, `s20`, `s35` | better: same as `n453`; `n:364` keeps its taper |
 | Philadelphia `s02`, `s10`, `s22`, `s25`, P23 | better: the edge line runs on the widened kerb instead of in the road |
 | Boston `s10`, `s40`, `s37`, `s59` | better: the edge line runs on the widened kerb instead of in the road |
 | Heathrow `n06` | better: the yellow edge line no longer jumps |
 | Heathrow `s21`, `45`, `s40` | better: the edge lines lie on the kerbs; at `s21` a 0.4 m tick follows the kerb's own kink at the island nose |
-| Heathrow `s56`, Philadelphia `s55`, Sindelfingen `s60` | unchanged (a few pixels) |
+| Heathrow `s56`, Philadelphia `s55` | unchanged (a few pixels) |
 
 None is new or worse.
 
 ### Airside
 
 `bench/airside-delay.ts --checks --vehicles` was run for LCY d1, ZRH d1 (`--daily 730`), LHR p1 (06 to 08) and
-BOS d1. All four are identical to the main `984ebfb8` references, with the wall-clock fields ignored.
+BOS d1. All four, on the scratch archives, are identical to the main `984ebfb8` references, with the wall-clock field
+ignored.
 
 ### Traffic
 
-`day-run`, seeds 1 to 3, 07 to 10, main against the branch:
+`day-run`, seeds 1 to 3, 07 to 10, main against the branch on the scratch archives:
 
 | City | Completed | Mean delay | Gridlocked | Drains |
 | --- | --- | --- | --- | --- |
@@ -133,14 +158,16 @@ BOS d1. All four are identical to the main `984ebfb8` references, with the wall-
 
 ## Tests
 
-- `tests/network/gain-tapers.test.ts` gains two tests:
+- `tests/network/gain-tapers.test.ts` gains two tests, each importing a small OSM map with one building:
   - a building beside the road before keeps its 2 m pavement;
   - a building at the gaining road's start makes its outer lane open late, with the kerb 0.5 m off.
-- `tests/render/T497-widening.city.test.ts`:
+- `tests/render/T497-widening.city.test.ts`, on cities built fresh from their extracts:
   - the kerbs of Freiburg `r:2156` and `r:1692` and Sindelfingen `r:595` and `r:1058` stay out of the buildings
     and more than 0.35 m from them;
   - the P35 edge lines lie within 0.3 m of `r:1469`'s kerb.
-- All four tests fail on `520aa1e1`:
+- `tests/project/T14-round-trip.test.ts`: `sideRoomM` survives save and open, an old project omits it, and the
+  schema rejects a negative, infinite or missing value.
+- The first four fail on `520aa1e1`, and the two gain-taper tests fail with the importer's side room switched off:
   - kerb at 7 m, not ≤ 4 m;
   - kerb at 7 m, not ≤ 5.01 m;
   - Freiburg 0.26 m from the building;
@@ -148,28 +175,43 @@ BOS d1. All four are identical to the main `984ebfb8` references, with the wall-
 
 ## Pins moved
 
-All pins below moved because of the Sindelfingen geometry at Tor 5:
+Pins of imported cities move, because imported roads gain `sideRoomM`, and, for Sindelfingen, because of its
+geometry at Tor 5:
 
 | Test | Pin |
 | --- | --- |
-| T61 | Sindelfingen |
-| T50 | Sindelfingen |
-| T62 | Sindelfingen |
-| V106 | Sindelfingen |
-| V107 | Sindelfingen |
-| V108 | compile and arrows (the late lane has no arrow on the transition road) |
+| T44 | Sindelfingen city and compile; Munich city (its compile is unchanged). The assertions are unchanged: context still leaves the network and compile as they are |
+| T49, T75 | Munich city (its compile is unchanged); Sindelfingen city and compile |
+| T55 | Sindelfingen compile |
+| T465 | the generated city's hash (its XML is unchanged) |
+| T61, T50, T62, V106, V107 | Sindelfingen |
+| V108 | Sindelfingen compile and arrows (the late lane has no arrow on the transition road) |
 | V114 | German paint |
 | V117 | compile, curbs, German paint, US paint (US paint also has the edge-line rule) |
-| `walk-height` | Sindelfingen |
-| Freiburg gate | state hash `162610491` to `481549040`: 1,529 completed, 60.7 s |
 
-## Open: a contract question
+Pins on the bundled archives stay at main's values, since the archives are not rebuilt. With the scratch archives
+they move as follows, for the rebuild turn:
 
-- `docs/architecture.md` says context "is ignored by compile".
-- T44 checks this: the Sindelfingen compile must be the same with or without context.
-- Rules 1 and 2 read the context buildings in `compile`, so T44's `compile(on) === compile(off)` now fails.
-- This is the only failing test.
-- Buildings exist only as context, so the rule cannot use them without this change. The contract and T44 are left
-  as they are for the lead to decide: allow compile to read context buildings for widenings (and update
-  architecture and T44), or keep the contract and drop rules 1 and 2 (Freiburg `x01` and Sindelfingen `n453` then
-  stay as on main).
+| Test | Scratch value |
+| --- | --- |
+| `freiburg.city` gate | state hash `162610491` to `481549040` (1,529 completed, 60.7 s); sha `a508d9c6…` |
+| `walk-height` | Sindelfingen `15c00235…` |
+| `bundled-cities` | every archive's bytes |
+
+## Contract
+
+- Context stays display-only: compile does not read `city.context`. The context sentence in `docs/architecture.md`
+  is unchanged. T44's assertions are unchanged and pass; only its pinned hash values move (see above), because the
+  imported network gains the field.
+- `docs/architecture.md` gains one sentence beside the TASK-101 paragraph, describing `Road.sideRoomM` and that
+  compile uses it.
+
+## Archives
+
+The importer change makes every bundled archive stale: an archive built before TASK-497 has no `sideRoomM`, so it
+compiles as main does. The branch commits no archive. The shots, the T497 city test and the traffic and airside
+runs used scratch archives built here with `bench/bundled-cities.ts`; each differs from main's only by
+`sideRoomM` and its manifest hash (1 to 5% larger). The archive rebuild comes in its own turn, after TASK-498.
+Until then, `test:city` on the committed archives fails only the 20 tests that compare an archive with a fresh
+build (`bundled-cities` "fresh build" for nine cities, Freiburg's "curated build", T451's "differs only in transit"
+for all ten); on the scratch archives those pass.

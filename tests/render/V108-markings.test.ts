@@ -90,8 +90,8 @@ const baseline = {
     // TASK-447 merged on main 76de5daa: main's Sindelfingen geometry with the parking rules (4, H, G, F) on top.
     // TASK-432: lot aisle corners take 1.5 m curbs; bays stand up to a lot's own junction corners.
     // TASK-432: corner bays that would cut a bay or an entry off are left out (the courtyard lot pk:1476 keeps its passage).
-    // TASK-497: Sindelfingen's r:595 and r:1058 at Tor 5 keep off the building at n:594 (r:1058's outer lane opens 2 m on).
-    compile: '1f56d528b1ed5c912cde8b85effb223dec070e8fe8af72512351c1a92b659a57',
+    // TASK-497: Sindelfingen's r:595 and r:1058 at Tor 5 keep off the building at n:594 by the imported side room (r:1058's outer lane opens 2.5 m on).
+    compile: 'df9b8f336bbf472e9e4d299d2382b7effce410bf22fb0540af88852d2e03ee9f',
     // TASK-271: Sindelfingen's 48 passage roads at grade; a works block splits in two.
     // TASK-254: the A 81's `placement=right_of:1` (r:464, r:1252, r:1254 set 1.75 m right).
     // TASK-471: six stop lines move back where a waiting car stood in another road's lane.
@@ -99,7 +99,7 @@ const baseline = {
     // TASK-440 phase 2: lane gains taper on the road before (r:595 to r:1058 at Tor 5, the A 81's r:1255 to r:1252).
     // TASK-471 leftovers: moved lines keep off crossings, behind the node too, at one line.
     // Merge with main 4fa981f3, York 45 and the rebuilt Sindelfingen archive (two roadside strip ends at moved crossing bands).
-    // TASK-497: Sindelfingen's r:595 and r:1058 at Tor 5 keep off the building at n:594 (r:1058's outer lane opens 2 m on).
+    // TASK-497: Sindelfingen's r:595 and r:1058 at Tor 5 keep off the building at n:594 by the imported side room (r:1058's outer lane opens 2.5 m on).
     arrows: '430e9dd336a7511a76bcb244a6c23083e4ce42c4cb7e9e0cbff45e721fc44b3e',
   },
   munich: {

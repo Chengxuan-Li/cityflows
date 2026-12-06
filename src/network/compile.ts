@@ -421,9 +421,6 @@ export function compile(city: City, deferWalk?: (finish: () => void) => void): C
     Object.values(city.walk?.links ?? {})
       .filter((link) => link.kind !== 'crossing')
       .map((link) => link.line),
-    (city.context?.features ?? []).flatMap((f) =>
-      f.kind === 'area' && f.class === 'building' && f.rings[0] ? [f.rings[0]] : [],
-    ),
   );
   // TASK-082: at a continuation node where no end shifts, tapers or splits (a street continuing
   // into the next with the same lanes), the lanes run along their own corridors and meet at the

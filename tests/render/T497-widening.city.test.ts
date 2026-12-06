@@ -1,26 +1,30 @@
 import { beforeAll, expect, test } from 'vitest';
-import { openBundled } from '../../bench/bundled-cities';
+import { realPlaceBuilds } from '../../bench/bundled-cities';
 import { nearestOnPolyline, preparePolygon } from '../../src/geo/polyline';
 import type { Vec2 } from '../../src/geo/vec2';
 import { compile, type CompiledCity, type CRoad } from '../../src/network';
 import { roadMarkingGeometry } from '../../src/render/marking-geometry';
+import { openProject } from '../../src/project/open';
 import { markingThemes } from '../../src/render/style';
 import type { City } from '../../src/schema';
 import { limit } from '../timeouts';
 
 // TASK-497: the regressions TASK-440 phase 2's widenings put on the cities (12-06 audit, group W).
-// Each test fails on 520aa1e1.
+// Each test fails on 520aa1e1. The cities are imported as their archives are built (the importer
+// records `Road.sideRoomM`, which archives built before TASK-497 lack).
 
 const cities: Record<string, { city: City; net: CompiledCity }> = {};
 
 beforeAll(async () => {
   for (const id of ['freiburg', 'sindelfingen', 'philadelphia']) {
-    const { city } = await openBundled(id);
+    const opened = await openProject(await realPlaceBuilds[id]!());
+    if (!opened.ok) throw new Error(opened.error);
+    const { city } = opened.project;
     const result = compile(city);
     if (!result.ok) throw new Error(JSON.stringify(result.diagnostics.slice(0, 3)));
     cities[id] = { city, net: result.compiled };
   }
-}, limit(300_000));
+}, limit(900_000));
 
 const roadOf = (net: CompiledCity, id: string) => net.roads[net.index.road.get(id as never)!]!;
 
