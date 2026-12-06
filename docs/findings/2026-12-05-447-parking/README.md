@@ -6,6 +6,22 @@ connector moves into room a dropped bay leaves). Airside graphs, startup states 
 Batch 3a (TASK-440 phase 2) merges first; the archives and the pins that follow them are then rebuilt and re-derived
 on top of it.
 
+## Merged on main `76de5daa`
+
+Main `76de5daa` (batch 3b, TASK-488 water) merged in, not rebased; the archives are a fresh `bench/bundled-cities.ts`
+build on the merged code. Boston, Freiburg, London City, Lübeck, Sindelfingen, York and Zurich change; Munich,
+Philadelphia and Heathrow build byte-identical to main. Car parks and spaces are as in "Car parks" below. Bays: main
+23,439, branch 23,180 (259 dropped): Heathrow keeps two more than before the merge (`pk:29161` +1, `pk:29164` −1,
+`pk:29347` +2, on main's moved strips) and Zurich's `pk:20272` has main's extra bay. Airside: London City d1, Zurich
+d1, Heathrow p1 and Boston d1 identical to the `984ebfb8` references; the four compiled airside graphs hash as on main.
+Freiburg's gate: 1,528 completed on both, mean delay 61.0 s on main, 60.9 s on the branch. Places: the 507 places of
+the seven changed cities shot on main and branch: 453 identical, 54 differ, all of them among the places that differed
+before the merge (48 by the same pixels, six by fewer: the bays and entrances of the later commits). None is new or
+worse. Tests at the merge: `npm run check` (unit 2,871 passed, 5 skipped), `npm run test:city` (94 of 103 files
+pass; the other nine held Munich and walk-height pins, re-pinned and passing on their own),
+`tests/traffic/bundled-airport-load.test.ts` in full (4 passed), `npm run test:traffic:light` (5 passed, T29 expected
+fail, T53 above its 0.92 floor) and `npm run test:e2e:light` (80 passed).
+
 ## Rules and reasons
 
 4. **A car-park entrance never joins a motorway, trunk, ramp, tunnel or bridge** (`rejoinCarParks`,
