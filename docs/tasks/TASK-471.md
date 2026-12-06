@@ -148,6 +148,11 @@ Parked, with a finding:
   marks are on the importer's 5 m median-crossing links (r:2252/2253, r:2200/2201, r:2230/2231) and the 5 m service
   link r:1135, which have no room for a line; Sindelfingen n:910 is r:137's lane-drop marks (TASK-440). The fix is
   the importer's grouping or the renderer, not the stop line.
+- **York 33** (audit group D, with s24; batch 3d traced it to stop-line placement): unchanged; the rule does not
+  reach it. Fewster Way r:1716#0 gives way at n:673, and its waiting car stands in Fishergate's r:3536#0, but r:3536
+  ends at n:672, a separate node 1.2 m away in no junction group; the rule checks the lanes and movements of the end
+  node and its group only, and finds the place clear. The fix is n:672 and n:673 read as one junction (grouping), or
+  a rule that also checks other roads' lanes within a body's reach; neither is built here.
 - **York 45**: the fix (a crossing band on the road's local axis, `network/crossings.ts`) moves `crossingSpan`, which
   the strips importer reads, so it needs an archive rebuild; kept on `task/471-447a-york45` (commit `ae7df6ca`, pushed, not for merge).
 

@@ -92,3 +92,23 @@ Car overlaps (`bench/car-overlaps.ts`, 0.15, seed 1, 07:00 to 10:00, Heathrow to
 C carries most of it: 7b, the bodies that met where no pair stood, falls by 38% (on the earlier base, `f3aa8567`: 300 /
 283 / 285 / 162 for main, the leftovers, A (re-run in the four cities whose lines it moves) and C in turn). London City's 7b rises 38 to 59 in this one draw (both cars
 moving; n:94's moved line, as TASK-471 phase 2 found).
+
+Traffic (reported, not gated; `npm run day-run -- <out> --city <c> --seed 1-3 --from 7 --to 10 --jobs 2 --limit 60`,
+main `07797932` against `24e7f1a4`; completed per seed, mean delay over the three seeds):
+
+| | completed, main | completed, branch | mean delay (s) | gridlocked | drains |
+| --- | --- | --- | --- | --- | --- |
+| Boston | 4,309 / 4,287 / 4,329 | 4,320 / 4,295 / 4,312 | 545.7 to 477.3 | 0 to 0 | all, both |
+| Freiburg | 1,528 / 1,508 / 1,522 | 1,528 / 1,505 / 1,522 | 59.6 to 60.8 | 0 to 0 | all, both |
+| Heathrow | 4,200 / 4,217 / 4,228 | 4,200 / 4,216 / 4,228 | 134.0 to 153.5 | 0 to 0 | none, both |
+| London City | 1,938 / 1,946 / 1,908 | 1,938 / 1,952 / 1,907 | 314.4 to 192.0 | 1 to 0 | 2 of 3 to all |
+| Lübeck | 2,511 / 2,570 / 2,502 | 2,512 / 2,566 / 2,505 | 131.3 to 130.5 | 0 to 0 | all, both |
+| Munich | 2,570 / 2,528 / 2,549 | 2,575 / 2,518 / 2,542 | 88.2 to 94.0 | 0 to 0 | all, both |
+| Philadelphia | 4,682 / 4,578 / 4,670 | 4,687 / 4,592 / 4,681 | 155.3 to 159.1 | 0 to 0 | all, both |
+| Sindelfingen | 444 / 444 / 445 | 444 / 444 / 445 | 17.1 to 17.1 | 0 to 0 | all, both |
+| York | 1,808 / 1,810 / 1,791 | 1,808 / 1,811 / 1,787 | 82.9 to 82.8 | 0 to 0 | all, both |
+| Zurich | 4,222 / 4,225 / 4,295 | 4,228 / 4,225 / 4,278 | 150.7 to 152.9 | 0 to 0 | seed 3, both |
+
+Heathrow's rise is in every seed (131.6 / 135.9 / 134.4 to 145.6 / 158.2 / 156.7 s): pairs that now wait at the
+bodies' zone, and n:4327's lines 2.4 and 3 m back. London City's fall is seed 2's gridlock on main gone (565.2 to
+212.2 s).
