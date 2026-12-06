@@ -92,11 +92,14 @@ import { limit } from '../timeouts';
 // rules (no bay on a lot's way in, exits at late joins, dead-end bridges) re-pin the four graphs and
 // startup states (more bays, so the lots' loaded occupancy moves). Transit moves with its ids, allocated
 // after the late joins' new ids. Flight boards unchanged (airside days identical to the references).
+// TASK-500 (a car passes its line only with room in its exit, counting room promised to cars ahead) re-pins
+// London City's and Boston's first 600 steps; graphs, loaded states, boards and transit unchanged (airside days
+// identical to the references).
 const pins = [
   {
     id: 'london-city-airport',
     compiled: '4bd965c9e3cdceec82bb9df05317ce8a8ea8714848f5626f33c4001d231692ba',
-    state: [2560145921, 4246034248],
+    state: [2560145921, 2057423957],
     board: 'b1c98cc15570f53d5c02f8cf2828b09879337d4d04325b68fcb4eebfe15f180c',
     transit: 'b08878babd6a0a3d275be4e50e98978772c3f3270e7cfe234c5895079fc87fb4',
   },
@@ -110,7 +113,7 @@ const pins = [
   {
     id: 'boston-logan',
     compiled: '759d7e2e7fef0de46c3840a451b22ff72c9e88e10ffddd791cb1b2cbc90a402c',
-    state: [1562672522, 4247224802],
+    state: [1562672522, 2947164897],
     board: 'fd7da6fa26993fa5da7501a6aab4159f8acf350f63799f2d24aeeb1644d461fb',
     transit: '586ea35d02c946603809518d953bf40684e55ef85b967a3cabbed2bbcaf018cd',
   },
