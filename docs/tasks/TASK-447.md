@@ -113,11 +113,11 @@ Heathrow's rise is in every seed (131.6 / 135.9 / 134.4 to 145.6 / 158.2 / 156.7
 same run as the day run): it is C, not A (the leftovers and A give 131.7 s against main's 131.6). In group 113, n:3782
 takes two three-lane inner roads (r:5600 from the signal n:3909, and r:7281) into three lanes, and two pairs of their
 paths pass 0.08 and 0.71 m apart without crossing (r:5600#2>r:5602#2 with r:7281#2>r:3784#2, r:5600#0>r:3784#0 with
-r:7281#1>r:3784#1). On main their cars drove through each other there (07:00 to 10:00: 16 contacts up to 2.9 m deep).
+r:7281#1>r:3784#1). On main their cars drove through each other there (07:00 to 10:00: 16 pairs of cars, up to 2.9 m deep).
 With C they share the green and take turns at the zone, so r:5600 empties more slowly. The queue backs up through
 n:3906, r:5060 and n:387 to n:5054, with cars standing up to 2 minutes, no ring (no deadlock), no gridlock and no
 respawn. Without body pairs at signalised nodes (a probe, not built) the morning is 134.2 s. The other 2.6 s are
 partly the 30 movements at 22 plain nodes that stop being free continuations (n:9604's opposing paths 1.2 m apart;
 probe 142.7 s). The defect is the paths at n:3782, which fold six lanes into three without room; the delay is the
-cost of no longer driving through it. One spill-over: n:5601's lane under a movement (7b) has 10 contacts, not 3. London City's fall is seed 2's gridlock on main gone (565.2 to
+cost of no longer driving through it. One spill-over: n:5601's lane under a movement (7b) has 10 pairs, not 3. London City's fall is seed 2's gridlock on main gone (565.2 to
 212.2 s).
