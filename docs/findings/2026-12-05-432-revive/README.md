@@ -165,20 +165,21 @@ Sums over the three seeds; delay is the mean of the three seeds' mean delays.
 
 | City | completed main / branch | failed | unfinished | respawns | mean delay s main / branch | drains |
 | --- | --: | --: | --: | --: | --: | --- |
-| Munich | 7647 / 7657 | 0 / 0 | 0 / 0 | 14 / 8 | 88.2 / 85.9 (-2.5%) | yes |
+| Munich | 7647 / 7644 | 0 / 0 | 0 / 0 | 14 / 18 | 88.2 / 88.9 (+0.8%) | yes |
 | Sindelfingen | 1333 / 1333 | 0 / 0 | 0 / 0 | 0 / 0 | 17.1 / 17.1 (0.0%) | yes |
 | Philadelphia | 13930 / 13975 | 0 / 0 | 0 / 0 | 23 / 30 | 155.3 / 158.2 (+1.9%) | yes |
-| Lübeck | 7583 / 7575 | 1 / 1 | 1 / 1 | 0 / 0 | 131.3 / 133.3 (+1.5%) | yes |
+| Lübeck | 7583 / 7575 | 1 / 1 | 1 / 1 | 0 / 1 | 131.3 / 133.9 (+2.0%) | yes |
 | York | 5409 / 5405 | 74 / 74 | 2 / 1 | 1 / 1 | 82.9 / 83.9 (+1.2%) | yes |
-| London City | 5792 / 5794 | 1 / 0 | 1 / 1 | 82 / 20 | 314.4 / 212.0 (-32.6%) | main s2 no; branch yes |
+| London City | 5792 / 5794 | 1 / 0 | 1 / 1 | 82 / 20 | 314.4 / 213.0 (-32.2%) | main s2 no; branch yes |
 | Freiburg | 4558 / 4555 | 0 / 0 | 0 / 0 | 0 / 0 | 59.6 / 59.8 (+0.4%) | yes |
-| Boston | 12925 / 12897 | 0 / 0 | 0 / 0 | 323 / 265 | 545.7 / 551.2 (+1.0%) | yes |
+| Boston | 12925 / 12932 | 0 / 0 | 0 / 0 | 323 / 236 | 545.7 / 487.8 (-10.6%) | yes |
 | Zurich | 12742 / 12738 | 22 / 22 | 7 / 7 | 2 / 7 | 150.7 / 155.1 (+3.0%) | s1, s2 no on both |
-| Heathrow | 12645 / 12649 | 106 / 106 | 1911 / 1909 | 0 / 0 | 134.0 / 134.3 (+0.2%) | no on both (as on main) |
+| Heathrow | 12645 / 12648 | 106 / 106 | 1911 / 1909 | 0 / 2 | 134.0 / 137.1 (+2.3%) | no on both (as on main) |
 
-London City's gain is one seed: main's s2 gridlocked (565 s, 60 respawns), the branch's drains (173 s); s1 and s3 go
-the other way (120 → 138 s, 258 → 325 s). Single-seed mornings are noisy; no city loses completed trips beyond a few
-in thousands, and no city that drains on main stops draining.
+London City's gain is one seed: main's s2 gridlocked (565 s, 60 respawns), the branch's drains (174 s); s1 and s3 go
+the other way (120 → 139 s, 258 → 326 s). Boston gains on all three seeds (645 → 508, 547 → 535, 445 → 421 s; fewer
+respawns), Heathrow loses 1-5 s per seed, Munich's s3 7 s. Single-seed mornings are noisy; no city loses completed
+trips beyond a few in thousands, and no city that drains on main stops draining.
 
 ## Tests
 
