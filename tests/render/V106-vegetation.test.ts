@@ -74,7 +74,7 @@ const baselines = {
   // TASK-447 rule H: bays that reached a lane move clear of it, within a mapped area, or go.
   // TASK-447 merged on main 76de5daa: main's Munich geometry with the parking rules (4, H, G, F) on top.
   // TASK-432: Munich's lot aisles that cross its service drives end at junctions there (r:10881-r:10888); bays stand up to the lots' own junction corners, clear of their circulation.
-  'munich-donnersberger': 'f44acb342357102f53fdbae887c6d197ad6199326891fab1ead8b6ad0482ebae',
+  'munich-donnersberger': '19d889f2f17bf802103284b0ec92789e1dbf399159d2958f18ead726816a7465',
   // TASK-136/151: Sindelfingen's 18 crossing facilities gain `spans`, `stops` and `railSpans`; without them it equals main's pin.
   // TASK-175: compiled nodes, roads and lanes gain `grade`; with it stripped every pin equals 6ea2994's.
   // TASK-180: generated signal programs are fixed-time again (no `actuated`, as before TASK-170).

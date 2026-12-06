@@ -44,7 +44,7 @@ test.each(tierCities(['munich-donnersberger', 'sindelfingen-a81']))(
           // TASK-447 rule H: bays that reached a lane move clear of it, within a mapped area, or go.
           // TASK-447 merged on main 76de5daa: main's Munich geometry with the parking rules (4, H, G, F) on top.
           // TASK-432: Munich's lot aisles that cross its service drives end at junctions there (r:10881-r:10888); bays stand up to the lots' own junction corners, clear of their circulation.
-          '970c0aa4220295722b56efdd1921ceab0dc7ab06aa975e1b19c97b463350504b'
+          '28a6a6f1a75fda81cdcec05abd86b6967c2931b42ba43923023337ab53ed7f68'
         : // TASK-214: lanes through splits and merges (Sindelfingen geometry moves by millimetres).
           // TASK-271: Sindelfingen's 48 passage roads at grade; a works block splits in two.
           // TASK-290: Sindelfingen's compiled garage connector c:1449 moves from r:97 to r:954.

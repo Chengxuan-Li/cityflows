@@ -361,7 +361,7 @@ test.each(
       // TASK-447 C: conflicts also where two bodies meet (centre lines within 1.8 m).
       // Merge with main 4fa981f3, York 45 (bands squared to their lanes) and the rebuilt archives (strip ends at moved bands).
       // TASK-432: Munich's lot aisles that cross its service drives end at junctions there (r:10881-r:10888); bays stand up to the lots' own junction corners, clear of their circulation.
-      '8945b4722e69dd75a05edb18274f0face8d2f8abcfb3b1c3e52d52920b02ba27',
+      '264643451d668b344f38be6a6619158b81777e476aa2d7554720b99e5dcda782',
       '5fbe6831ef1c0914ee0a0f6f4064e2ad9d2912e82a8d0a6fc4333e556151c120',
       // TASK-447 rule H: pk:9255's one bay, between r:209 and r:1030, reaches a lane wherever it moves, so it goes.
       15,

@@ -403,7 +403,7 @@ test.each(
         // TASK-447 C: conflicts also where two bodies meet (centre lines within 1.8 m).
         // Merge with main 4fa981f3, York 45 (bands squared to their lanes) and the rebuilt archives (strip ends at moved bands).
         // TASK-432: Munich's lot aisles that cross its service drives end at junctions there (r:10881-r:10888); bays stand up to the lots' own junction corners, clear of their circulation.
-        'ff6c761e0a7cdc83c8c04c53842b7d0fdb4d37df1abb61f338c95afce9fcda67'
+        'c2587a3acabf150b32030d97c84317264d8dc7daa6d54c70085c1b045bc23f98'
       : // TASK-175: compiled nodes, roads and lanes gain `grade`; with it stripped every pin equals 6ea2994's.
         // TASK-180: generated signal programs are fixed-time again (no `actuated`, as before TASK-170).
         // TASK-194: generated signal programs are actuated (`actuated: true`).

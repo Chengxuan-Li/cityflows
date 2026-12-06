@@ -123,7 +123,7 @@ const baseline = {
     // Merge with main 4fa981f3, York 45 (bands squared to their lanes) and the rebuilt archives (strip ends at moved bands).
     // TASK-447 rule H: bays that reached a lane move clear of it, within a mapped area, or go.
     // TASK-447 merged on main 76de5daa: main's Munich geometry with the parking rules (4, H, G, F) on top.
-    compile: '1757515d3c9d041bb72cb13b897145f207e473f750f21acd4d02bf376a78e6b1',
+    compile: 'fcc4b4bce3f522c83a3524d263da14c6ce7a6648050a7fdbfe5d84dd1c700e6b',
     // TASK-437: the arrows of r:636 and r:933 move with their stop lines at n:635.
     // Merge with main 4fa981f3, York 45 (bands squared to their lanes) and the rebuilt archives (strip ends at moved bands).
     // TASK-432: Munich's lot aisles that cross its service drives end at junctions there (r:10881-r:10888); bays stand up to the lots' own junction corners, clear of their circulation.

@@ -183,7 +183,7 @@ test.each(tierCities(['munich-donnersberger', 'sindelfingen-a81']))(
           // TASK-447 rule H: bays that reached a lane move clear of it, within a mapped area, or go.
           // TASK-447 merged on main 76de5daa: main's Munich geometry with the parking rules (4, H, G, F) on top.
           // TASK-432: Munich's lot aisles that cross its service drives end at junctions there (r:10881-r:10888); bays stand up to the lots' own junction corners, clear of their circulation.
-          '472882a4306fd1002210773773480281cbca5b5f1bd392bd1d4140bedbfd5fa0',
+          '1c8d54e9743109ddad2f3f054dbaa89d7761434fb65b602a7b04660bb45d915e',
         ]
       : [
           // TASK-180: generated signal programs are fixed-time again (no `actuated`, as before TASK-170).

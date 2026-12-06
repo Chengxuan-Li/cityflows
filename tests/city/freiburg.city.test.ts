@@ -366,7 +366,8 @@ test('Freiburg passes its own gate at the showcase demand', () => {
   // TASK-447 merged on main 76de5daa: the parking rules on main's archive (1,528 completed, 61.0 to 60.9 s).
   // TASK-432 merged on main d11b465b: bays up to a lot's own junction corners, clear of its circulation
   // (Freiburg 177 bays, 167 on main; 1,528 to 1,529 completed, 60.9 to 60.7 s).
-  expect(morning.stateHash).toBe(162610491);
+  // TASK-502: lanes of one road part their paths or fold with a stated yield (20 Freiburg nodes).
+  expect(morning.stateHash).toBe(3872427263);
   expect(morning.failedByReason.gridlocked).toBe(0);
   expect(morning.stalledHeads).toBe(0);
   expect(morning.failedByReason.no_route).toBe(0);

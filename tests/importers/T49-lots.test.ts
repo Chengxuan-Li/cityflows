@@ -53,7 +53,7 @@ const baseline = {
     // TASK-447 C: conflicts also where two bodies meet (centre lines within 1.8 m).
     // Merge with main 4fa981f3, York 45 (bands squared to their lanes) and the rebuilt archives (strip ends at moved bands).
     // TASK-432: Munich's lot aisles that cross its service drives end at junctions there (r:10881-r:10888); bays stand up to the lots' own junction corners, clear of their circulation.
-    '9bced114e276245de82995909670a9e18051e932629975111fa0f147ca108153',
+    '8b4eaf1348a648178b7f3f05742007a49455dd216bee2093fc6189fc31376ec0',
   ],
   'sindelfingen-a81': [
     // TASK-180: generated signal programs are fixed-time again (no `actuated`, as before TASK-170).

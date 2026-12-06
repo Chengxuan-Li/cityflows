@@ -215,7 +215,7 @@ const pins = {
     // TASK-447 rule H: bays that reached a lane move clear of it, within a mapped area, or go.
     // TASK-447 merged on main 76de5daa: main's Munich geometry with the parking rules (4, H, G, F) on top.
     // TASK-432: bays stand up to Munich's lot junction corners, clear of the lots' circulation; the aisles crossing its service drives are drawn to their junctions.
-    compile: 'f059b2445b3086afdb49d768ea77c0da5daf9cb8c540672723fa1c7c7da47b87',
+    compile: '97ea1479f91f2354c65cb675ee7082211c2e4db4ea644d38ddbf8017f97ff036',
     lamps: 'fc0f804eb0af78ddc0a059ce1b4e79a6a548ca52e9d98e28d1e78e684354b8f6',
     // TASK-190: the curbs open at each bay, and six bays are gone.
     // TASK-214: lanes through splits and merges (Munich: r:589, r:728, the n:27 and n:194 ramps).
