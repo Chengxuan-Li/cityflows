@@ -87,7 +87,8 @@ test.each(tierCities(['munich', 'sindelfingen'] as const))(
           // TASK-471: six stop lines move back where a waiting car stood in another road's lane.
           // TASK-494: no merge arrow on r:137's taper (7.8 m lane, 5.5 m taper).
           // TASK-449: Sindelfingen's fork n:673 keeps Benzstraße's line (its branch follows that direction).
-          '9a9d9d0e131832be0b377f0a918b7e5cda94ddcbd44697da2722f226b90c13a5',
+          // TASK-440 phase 2: lane gains taper on the road before (r:595 to r:1058 at Tor 5, the A 81's r:1255 to r:1252).
+          '7ecf134eb32d5f946d27d48926290841751792f8c18410b57fa76485d9443f62',
     );
     expect(loadAuditCity(name).markingTheme).toBe('de');
   },

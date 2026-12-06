@@ -17,7 +17,8 @@ import { limit } from '../timeouts';
 const cities = [
   ['boston-logan', 14867273, 2324534720, 3, 0],
   ['freiburg', 3402942874, null, 1, 23],
-  ['heathrow', 2865945583, 519052439, 3, 0],
+  // TASK-440 phase 2: Heathrow's lane gains taper on the road before (`gainWidenings`).
+  ['heathrow', 3581362589, 10485197, 3, 0],
   ['london-city-airport', 4103696974, 2649453092, 11, 0],
   // TASK-449: Lübeck's import allocates one id more, so its rail ids and train offsets move (as T454's).
   ['luebeck', 4103131197, 3925577425, 0, 0],

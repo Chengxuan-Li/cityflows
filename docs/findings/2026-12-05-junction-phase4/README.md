@@ -123,3 +123,7 @@ shown at the rule's nodes; the `n:1106` hold is main's. Seeds 1 and 3 are equal 
   equal to main: Heathrow 85,351 (roadside 4,019 in 483 strips), Zurich 82,685 (roadside 6,643 in 595). Their byte pins
   and the airport graph pins move; airside days for ZRH d1 and LHR p1 on the rebuilt archives are identical to the
   references.
+- Merged with TASK-440 phase 2 (lane-gain tapers, main a7975143): Heathrow is rebuilt again on the merged code from
+  main's archive; the same four changes land on it, and bays equal main's 85,350. Zurich's rebuild is byte-identical
+  to this branch's. Freiburg's gate hash, the four airports' graph and bus-line pins and Heathrow's and London City's
+  states are re-derived on the merged code; airside ZRH d1 and LHR p1 stay identical.

@@ -62,7 +62,11 @@ test.for([
   // r:10086, r:10087, r:10406, r:10407).
   ['zurich-airport', 'fed3a2f3902fc874b05bb5c24141d016f25e7bcc2157cca27dda94d8923e19da'],
   ['boston-logan', 'b631132b512cabdad27df57c92bbfb90b414a7fe2815e53a06818317423edb23'],
-  ['heathrow', '61eb877cafb5d096a1d664b2369baf0c65910040e777985c0277ea051439d700'],
+  // TASK-440 phase 2: rebuilt with the gain tapers; pk:11453's entry road r:9814 now starts at full
+  // width, so the lot holds 1 bay, not 2.
+  // TASK-437 phase 4, on top: rebuilt on the merged code (Rule B moves p:10691's connector and the strips
+  // pk:29161, pk:29164, pk:29226; bays unchanged).
+  ['heathrow', '160f0c502703998668f543dd89d39ba3caefd80b1feb16a1174fcae7cdaee24f'],
 ] as const)('%s retains the reference archive bytes', ([id, sha256]) => {
   const archive = readFileSync(projectFile(id));
   expect(createHash('sha256').update(archive).digest('hex')).toBe(sha256);
