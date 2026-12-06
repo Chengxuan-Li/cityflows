@@ -109,6 +109,6 @@ main `07797932` against `24e7f1a4`; completed per seed, mean delay over the thre
 | York | 1,808 / 1,810 / 1,791 | 1,808 / 1,811 / 1,787 | 82.9 to 82.8 | 0 to 0 | all, both |
 | Zurich | 4,222 / 4,225 / 4,295 | 4,228 / 4,225 / 4,278 | 150.7 to 152.9 | 0 to 0 | seed 3, both |
 
-Heathrow's rise is in every seed (131.6 / 135.9 / 134.4 to 145.6 / 158.2 / 156.7 s): pairs that now wait at the
-bodies' zone, and n:4327's lines 2.4 and 3 m back. London City's fall is seed 2's gridlock on main gone (565.2 to
+Heathrow's rise is in every seed (131.6 / 135.9 / 134.4 to 145.6 / 158.2 / 156.7 s); not traced. Candidates: pairs that now
+wait at the bodies' zone, and n:4327's lines 2.4 and 3 m back. London City's fall is seed 2's gridlock on main gone (565.2 to
 212.2 s).
