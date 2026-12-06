@@ -2,6 +2,7 @@ import {
   cumulativeLengths,
   distance,
   headingAtDistance,
+  pointInPolygon,
   sampleArc,
   sampleBezier,
   segmentDistance,
@@ -470,15 +471,21 @@ function densify(line: Vec2[], step: number): Vec2[] {
  * neither cross nor end in one lane come nearer than `PART_M`, both move apart, each by half of
  * what is missing, over the stretch where they are near, and back to their lane ends on smooth
  * ramps no steeper than `PART_SLOPE` (so the lane ends and the headings there stay). A path moves
- * at most `PART_MAX_M`, crosses no other path at the node it did not cross, and comes within a body
- * of no other road's path it was clear of. Where an end of one already lies nearer the other path
+ * at most `PART_MAX_M`, crosses no other path at the node it did not cross, comes within a body
+ * of no other road's path it was clear of, and keeps its body on the paved surface: inside the
+ * node's `outline`, drawn from the unparted paths, where it was inside before. Where an end of one already lies nearer the other path
  * than `PART_M` (the lanes there are that close), they part only as far as that end. Two paths
  * that cannot part to a body (`BODY_M`) within these bounds keep their shape; two that stay nearer
  * than `PART_M` less `PART_TOLERANCE_M` fold, and `populateConflicts` makes them a pair. Reason: two paths nearer than a body width cannot both
  * be driven at once; where room allows, lanes keep a lane width apart through a junction as their
  * markings do (RASt 06 and MUTCD 3B.09: lanes keep their width through a transition).
  */
-export function partPaths(node: CNode, movements: CMovement[], lanes: CLane[]): void {
+export function partPaths(
+  node: CNode,
+  movements: CMovement[],
+  lanes: CLane[],
+  outline: readonly Vec2[] = node.outline,
+): void {
   if (node.miniRoundabout) return;
   const all = node.movements.map((idx) => movements[idx]!);
   const byRoad = new Map<number, CMovement[]>();
@@ -510,6 +517,7 @@ export function partPaths(node: CNode, movements: CMovement[], lanes: CLane[]): 
         beside,
         close.filter(([a, b]) => !folded.has(a) && !folded.has(b)),
         lanes,
+        outline,
       );
       if (!failed.length) break;
       for (const m of failed) folded.add(m);
@@ -524,6 +532,7 @@ function tryParting(
   beside: [CMovement, CMovement][],
   close: [CMovement, CMovement][],
   lanes: CLane[],
+  outline: readonly Vec2[],
 ): CMovement[] {
   if (!close.length) return [];
   const moving = new Set(close.flat());
@@ -625,7 +634,25 @@ function tryParting(
   const result = new Map([...moving].map((m) => [m, current(m)]));
   for (const m of moving) {
     const s = shift.get(m)!,
-      at = along.get(m)!;
+      at = along.get(m)!,
+      line = lines.get(m)!,
+      n = normals.get(m)!;
+    // On the paved surface: the body's edge on the side the path moves to stays in the outline
+    // the unparted paths drew, where it was in before.
+    const edge = (k: number, by: number) => {
+      const side = (Math.sign(s[k]!) * BODY_M) / 2 + by;
+      return { x: line[k]!.x + n[k]!.x * side, y: line[k]!.y + n[k]!.y * side };
+    };
+    if (outline.length >= 3)
+      for (let k = 1; k < s.length - 1; k++)
+        if (
+          Math.abs(s[k]!) > 1e-3 &&
+          pointInPolygon(edge(k, 0), outline) &&
+          !pointInPolygon(edge(k, s[k]!), outline)
+        ) {
+          failed.add(m);
+          break;
+        }
     for (let k = 1; k < s.length; k++)
       if (
         Math.abs(s[k]!) > PART_MAX_M ||

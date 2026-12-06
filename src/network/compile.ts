@@ -621,8 +621,6 @@ export function compile(city: City, deferWalk?: (finish: () => void) => void): C
               : undefined
         : undefined,
     );
-    // TASK-502: paths from neighbouring lanes of one road part before the outline takes them in.
-    partPaths(node, movements, lanes);
     node.outline = junctionPolygon(
       node,
       incident[node.idx]!,
@@ -633,6 +631,8 @@ export function compile(city: City, deferWalk?: (finish: () => void) => void): C
       movements,
       medianRoads,
     );
+    // TASK-502: paths from neighbouring lanes of one road part, on the surface the outline paves.
+    partPaths(node, movements, lanes);
     populateConflicts(node, movements, lanes);
   }
   corridorSurfaces(roads);
