@@ -376,9 +376,11 @@ test.each(
       // TASK-440 phase 2: lane gains taper on the road before (r:595 to r:1058 at Tor 5, the A 81's r:1255 to r:1252).
       // TASK-471 leftovers: moved lines keep off crossings, behind the node too, at one line.
       // TASK-447 C: conflicts also where two bodies meet (centre lines within 1.8 m).
-      'bf1d280f41d53d4bdd97c8697284e6f3988defb4e312a43b9b720321111926f9',
+      // Merge with main 4fa981f3, York 45 and the rebuilt Sindelfingen archive (two roadside strip ends at moved crossing bands).
+      '1bc0f2fa0aded6617fa4a4dce7408f57214fc1e8a8958bb8d2c966029a1feb8d',
       // TASK-271: Sindelfingen's 48 passage roads at grade; a works block splits in two.
-      'c3bcc9ed5d6b2f6b7e55e833ae9b3df3045054f36b0a9addf7da30a2259d709a',
+      // Merge with main 4fa981f3, York 45 and the rebuilt Sindelfingen archive (two roadside strip ends at moved crossing bands).
+      '05d6c940a1448f7ad25dac92a1aeb58cd363210efbaff35fa2774b84620384ba',
       // TASK-351: Entenseestraße's loop, fed by a map entry and drained by an exit, is circulation.
       21,
       513,

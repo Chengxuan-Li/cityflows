@@ -414,7 +414,8 @@ test.each(
         // TASK-440 phase 2: lane gains taper on the road before (r:595 to r:1058 at Tor 5, the A 81's r:1255 to r:1252).
         // TASK-471 leftovers: moved lines keep off crossings, behind the node too, at one line.
         // TASK-447 C: conflicts also where two bodies meet (centre lines within 1.8 m).
-        '5fceb0eb3b04d16031219d7d27691d417fe7e8e3f8543f621a8188214b876877',
+        // Merge with main 4fa981f3, York 45 and the rebuilt Sindelfingen archive (two roadside strip ends at moved crossing bands).
+        '26617f48242bb2b2cd24dc6b9a0674585a2ce2c35ad1e4bb5df6b777696a87f0',
   );
   writeFileSync(`node_modules/.cache/task119-${name}.json`, JSON.stringify(counts, null, 2));
   expect(skipped).toEqual([]);

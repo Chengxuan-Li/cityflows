@@ -54,7 +54,8 @@ test.each(tierCities(['munich-donnersberger', 'sindelfingen-a81']))(
           // TASK-440 phase 2: lane gains taper on the road before (r:595 to r:1058 at Tor 5, the A 81's r:1255 to r:1252).
           // TASK-471 leftovers: moved lines keep off crossings, behind the node too, at one line.
           // TASK-447 C: conflicts also where two bodies meet (centre lines within 1.8 m).
-          'd0276831f079cc93f3a22e49c79eabe19960af7b9e26b36c5e61d7dd5498fa23',
+          // Merge with main 4fa981f3, York 45 and the rebuilt Sindelfingen archive (two roadside strip ends at moved crossing bands).
+          '138745dc2a4b475448a85402beab62f016252ea369fb38afa4572f740000ce52',
     );
     const g = result.compiled.walk;
     const expected = name.startsWith('munich')

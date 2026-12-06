@@ -212,7 +212,8 @@ const baselines = {
   // TASK-440 phase 2: lane gains taper on the road before (r:595 to r:1058 at Tor 5, the A 81's r:1255 to r:1252).
   // TASK-471 leftovers: moved lines keep off crossings, behind the node too, at one line.
   // TASK-447 C: conflicts also where two bodies meet (centre lines within 1.8 m).
-  'sindelfingen-a81': '50442fca5128049fdecfea491664648c8bff0dcfb803d39a6a878ef812889198',
+  // Merge with main 4fa981f3, York 45 and the rebuilt Sindelfingen archive (two roadside strip ends at moved crossing bands).
+  'sindelfingen-a81': '0e854580a977b9568b9089e4fb426ac3b868e82d85c78095967d68f949261e56',
 };
 const lampCounts = {
   grid: [0, 0],

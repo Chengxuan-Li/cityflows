@@ -268,11 +268,13 @@ const pins = {
     // TASK-440 phase 2: lane gains taper on the road before (r:595 to r:1058 at Tor 5, the A 81's r:1255 to r:1252).
     // TASK-471 leftovers: moved lines keep off crossings, behind the node too, at one line.
     // TASK-447 C: conflicts also where two bodies meet (centre lines within 1.8 m).
-    compile: '50442fca5128049fdecfea491664648c8bff0dcfb803d39a6a878ef812889198',
+    // Merge with main 4fa981f3, York 45 and the rebuilt Sindelfingen archive (two roadside strip ends at moved crossing bands).
+    compile: '0e854580a977b9568b9089e4fb426ac3b868e82d85c78095967d68f949261e56',
     // TASK-271: Sindelfingen's 48 passage roads at grade; a works block splits in two.
     // TASK-351: Entenseestraße's loop joins the circulation core; p:1408, p:1410 move onto it.
     // TASK-449: Sindelfingen's fork n:673 keeps Benzstraße's line (its branch follows that direction).
-    lamps: '4234d9cd1981d8504693dc48b973e9fd0f3d6ea1a7f66a3340ed5b52b4d5ed39',
+    // Merge with main 4fa981f3, York 45 and the rebuilt Sindelfingen archive (two roadside strip ends at moved crossing bands).
+    lamps: 'd3eeb69eeefb846aff8143647f453bd0b0fbd1ff078ea1a00049b88f303dac1e',
     // TASK-235 (TASK-221): lane transitions carried through plain nodes (Sindelfingen geometry moves by millimetres).
     // TASK-271: Sindelfingen's 48 passage roads at grade; a works block splits in two.
     // TASK-290: Sindelfingen's garage mouth moves from r:97 to r:954 and changes the curb openings.
@@ -284,7 +286,8 @@ const pins = {
     // TASK-432: lot aisles are drawn up to the kerb of a street they are not joined to.
     // TASK-449: Sindelfingen's fork n:673 keeps Benzstraße's line (its branch follows that direction).
     // TASK-440 phase 2: lane gains taper on the road before (r:595 to r:1058 at Tor 5, the A 81's r:1255 to r:1252).
-    curbs: '1dcdb1aa37bafb6de492983c2742e390ac4bad38d359e1496c6a720c7f364ac8',
+    // Merge with main 4fa981f3, York 45 and the rebuilt Sindelfingen archive (two roadside strip ends at moved crossing bands).
+    curbs: '339c185d69ed1778a712105a6a521942309d5c59d6d5c6c5d7dd0939392020c0',
     // TASK-233: 8 Sindelfingen roads are shared lanes (sharedLane inferred, no centre line).
     // TASK-240: arrows of the junction ahead on r:1057 and r:821.
     // TASK-241: no hatch at lane gains (5 roads).
@@ -303,7 +306,8 @@ const pins = {
     // TASK-449: Sindelfingen's fork n:673 keeps Benzstraße's line (its branch follows that direction).
     // TASK-440 phase 2: lane gains taper on the road before (r:595 to r:1058 at Tor 5, the A 81's r:1255 to r:1252).
     // TASK-471 leftovers: moved lines keep off crossings, behind the node too, at one line.
-    de: 'ba43772595a650f4100598468a3489121b81e3fcfe755c9a77ffa9d65cc02eed',
+    // Merge with main 4fa981f3, York 45 and the rebuilt Sindelfingen archive (two roadside strip ends at moved crossing bands).
+    de: '85cfdbcc92ecef30f6d73cb903c34db41c21c6392228b304a1aa081208d6c8d6',
     // TASK-235 (TASK-221): lane transitions carried through plain nodes (Sindelfingen geometry moves by millimetres).
     // TASK-240: arrows of the junction ahead on r:1057 and r:821.
     // TASK-241: no hatch at lane gains (5 roads).
@@ -322,7 +326,8 @@ const pins = {
     // TASK-449: Sindelfingen's fork n:673 keeps Benzstraße's line (its branch follows that direction).
     // TASK-440 phase 2: lane gains taper on the road before (r:595 to r:1058 at Tor 5, the A 81's r:1255 to r:1252).
     // TASK-471 leftovers: moved lines keep off crossings, behind the node too, at one line.
-    us: 'd0f6f96ecc0f205a12d02fd561072f83b31f9d424700a42f712fe54c31d6c2c8',
+    // Merge with main 4fa981f3, York 45 and the rebuilt Sindelfingen archive (two roadside strip ends at moved crossing bands).
+    us: '84c48c39ba34f04c2dc7aaf0dd5568daa7882f29b3df4a6d734691559fb2e02e',
   },
 } as const;
 const hash = (value: unknown) =>
