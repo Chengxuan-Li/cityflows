@@ -58,6 +58,17 @@ export const CURB_RADIUS_M: Record<RoadClass, number> = {
   ramp: 12,
 };
 
+/** TASK-432 (owner, 2026-12-05: "normal junction rules with smaller min radius"): the curb
+ * radius of a corner a car-park aisle turns, where the aisle is the minor arm or both are of one
+ * rank (an aisle meeting another, or the lot's drive). The geometric argument: the junction's
+ * outline already holds its movements' swept surfaces, so the curb only has to keep a turning car
+ * off the corner. A car turns there at walking pace near full lock: its inner rear wheel runs on
+ * about 3.3 m (2.7 m wheelbase, 1.5 m track, 5.5 m outer radius: sqrt(5.5^2 - 2.7^2) - 1.5).
+ * Turning from a 3 m lane (half a 6 m two-way aisle) with its side 0.6 m off the edge, that path
+ * clears a corner of 1.25 m radius or more ((3.3 - 0.6 - r) * sqrt(2) + r <= 3.3). 1.5 m also
+ * leaves the corner bay standing 0.75 m past the crossing aisle's edge (`stalls.ts`). */
+export const LOT_CURB_RADIUS_M = 1.5;
+
 /** Radius whose tangent length is added to a cut beyond the crossing it clears: 1 m at a right
  * angle, the TASK-061 margin. A class radius there would cost every approach up to 11 m of queue
  * storage (T38.4); the class-radius curb instead runs on along the road edges beyond the cut. */
@@ -1260,7 +1271,9 @@ function corner(a: PolygonEnd, b: PolygonEnd, surface: Vec2[] = []): JunctionCor
       : b.road.classRank < a.road.classRank
         ? [b.road]
         : [a.road, b.road];
-  const classRadius = Math.min(...lower.map((r) => CURB_RADIUS_M[r.roadClass]));
+  const classRadius = Math.min(
+    ...lower.map((r) => (r.lotAisle ? LOT_CURB_RADIUS_M : CURB_RADIUS_M[r.roadClass])),
+  );
   // TASK-131: a curb between a junction group's inner road and a member's arm rounds the median
   // between the group's carriageways, and the arm's far end, a node on along the carriageway, has
   // no curb on that edge: the arc may use the arm's whole edge (n:138's east nose).

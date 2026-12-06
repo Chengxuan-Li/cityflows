@@ -462,8 +462,13 @@ export function placeStreet(city: CompiledCity, source: CityGeometry, trees: rea
   for (const road of city.roads) {
     labels += busLabels(city, road, source).length;
     const rules: SignRule[] = [];
+    // TASK-432: a lot's own junction (inside the lot, reached only by service roads: its aisles
+    // and drive) is signed where the lot meets the street, not inside it.
+    const inLot =
+      city.nodes[road.from]!.lotInterior &&
+      incoming[road.from]!.every((r) => r.roadClass === 'service');
     for (const [kind, value] of road.access.entries()) {
-      if (value === 'yes') continue;
+      if (value === 'yes' || inLot) continue;
       // Ignore an opposing carriageway: driving back out of a zone is not an entry.
       const previous = incoming[road.from]!.filter((r) => r.from !== road.to);
       if (

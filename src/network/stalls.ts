@@ -13,9 +13,13 @@ import {
 import type { Vec2 } from '../geo/vec2';
 import type { City } from '../schema';
 import { gradeProfiles, laneHeightAt, levelClearanceM } from './heights';
+import { circulationBlockers } from './lot-paths';
 import type { CLot, CStall, CompiledCity } from './types';
 
 const closed = (ring: Vec2[]) => [...ring, ring[0]!];
+
+/** TASK-432: the step a lot-interior junction's first bay slides towards its corner. */
+const SLIDE_M = 0.25;
 
 function overlaps(a: PreparedRing, b: PreparedRing): boolean {
   if (
@@ -152,6 +156,16 @@ export function generateStalls(city: City, compiled: CompiledCity): CLot[] {
               .map((r) => city.roads[r]!.streetGroupId ?? r),
           ).size > 1,
       );
+      // TASK-432: a junction inside the lot is one of its own aisles (or its drive): its outline,
+      // with the aisle's small curb (`LOT_CURB_RADIUS_M`), is the clearance, and bays stand up to
+      // its corners. An aisle cut at a private drive's kerb inside the lot has no outline there;
+      // the drive's surface is the clearance. Where the lot meets the street, and at an aisle's
+      // dead end, six metres stay.
+      const inner = new Set(junctions.filter((node) => node.lotInterior).map((n) => n.idx));
+      const kept = junctions.filter((node) => !inner.has(node.idx));
+      // The bays of an aisle with such a junction at an end, and those within six metres of it.
+      const rows = new Set<CStall>(),
+        corner = new Set<CStall>();
       const seen = new Set<string>();
       for (const id of [...(lot.aisles ?? [])].sort()) {
         const road = city.roads[id];
@@ -179,67 +193,85 @@ export function generateStalls(city: City, compiled: CompiledCity): CLot[] {
         const pitch = 2.5 / Math.sin(angle);
         const cumulative = cumulativeLengths(road.centerline);
         const length = cumulative.at(-1)!;
+        const clear = (node: string) => (inner.has(compiled.index.node.get(node) ?? -1) ? 0 : 6);
+        const [startM, endM] = [clear(road.from), clear(road.to)];
+        // From a lot-interior junction the first bay slides up to its corner, `SLIDE_M` at a
+        // time, and the row goes on from it; elsewhere the six-metre grid stays.
+        const slide = startM === 0;
+        const first = slide ? pitch / 2 : 6 + pitch / 2;
+        const place = (side: number, s: number) => {
+          const p = pointAtDistance(road.centerline, cumulative, s);
+          const tangent = headingAtDistance(road.centerline, cumulative, s);
+          const heading = tangent + side * angle;
+          const along = { x: Math.cos(heading), y: Math.sin(heading) };
+          const across = { x: -along.y, y: along.x };
+          const normal = { x: -Math.sin(tangent), y: Math.cos(tangent) };
+          const offset =
+            (side < 0 ? left : right) +
+            side * (2.5 * Math.sin(angle) + 1.25 * Math.abs(Math.cos(angle)) + 0.2);
+          const position = { x: p.x + normal.x * offset, y: p.y + normal.y * offset };
+          const corners = [
+            [-1, -1],
+            [1, -1],
+            [1, 1],
+            [-1, 1],
+          ].map(([l, w]) => ({
+            x: position.x + l! * 2.5 * along.x + w! * 1.25 * across.x,
+            y: position.y + l! * 2.5 * along.y + w! * 1.25 * across.y,
+          }));
+          const outside = booleanOpD(ClipType.Difference, [corners], [shape], FillRule.EvenOdd, 4);
+          if (outside.reduce((sum, ring) => sum + Math.abs(areaD(ring)), 0) > 0.001) return false;
+          const candidate = prepareRing(closed(corners));
+          if (
+            local.some((obstacle) => overlaps(candidate, obstacle)) ||
+            taken(candidate) ||
+            above.some(
+              (o) =>
+                overlaps(candidate, o.ring) &&
+                overhead(o, corners, position, compiled.index.road.get(id)!),
+            )
+          )
+            return false;
+          // Keep the entire bay, rather than just its centre, six metres from junctions.
+          if (
+            kept.some(
+              (node) =>
+                pointInPolygon(node.pos, closed(corners)) ||
+                nearestOnPolyline(closed(corners), node.pos).away < 6,
+            )
+          )
+            return false;
+          occupy(candidate, layer);
+          const stall: CStall = {
+            layout: angle < Math.PI / 2 ? 'angled' : 'perpendicular',
+            access: p,
+            position,
+            heading,
+            widthM: 2.5,
+            lengthM: 5,
+            aisleRoad: id,
+            positionM: s,
+            corners,
+          };
+          stalls.push(stall);
+          if (startM === 0 || endM === 0) rows.add(stall);
+          if (
+            junctions.some(
+              (node) =>
+                inner.has(node.idx) &&
+                (pointInPolygon(node.pos, closed(corners)) ||
+                  nearestOnPolyline(closed(corners), node.pos).away < 6),
+            )
+          )
+            corner.add(stall);
+          return true;
+        };
         for (const side of [-1, 1]) {
-          for (let s = 6 + pitch / 2; s <= length - 6 - pitch / 2; s += pitch) {
-            const p = pointAtDistance(road.centerline, cumulative, s);
-            const tangent = headingAtDistance(road.centerline, cumulative, s);
-            const heading = tangent + side * angle;
-            const along = { x: Math.cos(heading), y: Math.sin(heading) };
-            const across = { x: -along.y, y: along.x };
-            const normal = { x: -Math.sin(tangent), y: Math.cos(tangent) };
-            const offset =
-              (side < 0 ? left : right) +
-              side * (2.5 * Math.sin(angle) + 1.25 * Math.abs(Math.cos(angle)) + 0.2);
-            const position = { x: p.x + normal.x * offset, y: p.y + normal.y * offset };
-            const corners = [
-              [-1, -1],
-              [1, -1],
-              [1, 1],
-              [-1, 1],
-            ].map(([l, w]) => ({
-              x: position.x + l! * 2.5 * along.x + w! * 1.25 * across.x,
-              y: position.y + l! * 2.5 * along.y + w! * 1.25 * across.y,
-            }));
-            const outside = booleanOpD(
-              ClipType.Difference,
-              [corners],
-              [shape],
-              FillRule.EvenOdd,
-              4,
-            );
-            if (outside.reduce((sum, ring) => sum + Math.abs(areaD(ring)), 0) > 0.001) continue;
-            const candidate = prepareRing(closed(corners));
-            if (
-              local.some((obstacle) => overlaps(candidate, obstacle)) ||
-              taken(candidate) ||
-              above.some(
-                (o) =>
-                  overlaps(candidate, o.ring) &&
-                  overhead(o, corners, position, compiled.index.road.get(id)!),
-              )
-            )
-              continue;
-            // Keep the entire bay, rather than just its centre, six metres from junctions.
-            if (
-              junctions.some(
-                (node) =>
-                  pointInPolygon(node.pos, closed(corners)) ||
-                  nearestOnPolyline(closed(corners), node.pos).away < 6,
-              )
-            )
-              continue;
-            occupy(candidate, layer);
-            stalls.push({
-              layout: angle < Math.PI / 2 ? 'angled' : 'perpendicular',
-              access: p,
-              position,
-              heading,
-              widthM: 2.5,
-              lengthM: 5,
-              aisleRoad: id,
-              positionM: s,
-              corners,
-            });
+          let placed = false;
+          for (let s = first; s <= length - endM - pitch / 2;) {
+            const ok = place(side, s);
+            s += ok || placed || !slide || s >= 6 + pitch / 2 ? pitch : SLIDE_M;
+            placed ||= ok;
           }
         }
       }
@@ -377,7 +409,12 @@ export function generateStalls(city: City, compiled: CompiledCity): CLot[] {
         }
         result.aislePaths = bestPaths;
       }
-      result.stallCount = stalls.length;
+      // Such bays must not cut a bay or an entry off (`circulationBlockers`): Sindelfingen's
+      // courtyard lot is entered through a building passage beside one of its own junctions, and
+      // a small Lübeck lot over a long link that a row from its inner corner would cross.
+      const blockers = circulationBlockers(city, compiled, result, stalls, rows, corner);
+      if (blockers.size) result.stalls = stalls.filter((stall) => !blockers.has(stall));
+      result.stallCount = result.stalls.length;
       return result;
     });
 }

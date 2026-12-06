@@ -13,6 +13,8 @@ export interface KeepClearZone {
   fromM: number;
   toM: number;
   kind: 'crosswalk' | 'mouth';
+  /** A mouth's facility (`CParking.idx`); of merged mouths, the first. */
+  facility?: number;
 }
 
 /** A mouth zone on the exit lane reaches this far back from the connector: a van's length
@@ -97,6 +99,7 @@ function addMouthZones(city: CompiledCity, byLane: KeepClearZone[][]) {
   const departures = new Set(
     city.parkingSpaces?.flatMap((s) => (s.departure === undefined ? [] : [s.departure])) ?? [],
   );
+  let current = -1;
   const mouth = (lane: number, fromM: number, toM: number) => {
     const length = city.lanes[lane]!.lengthM;
     if (fromM < length && toM > 0)
@@ -105,10 +108,12 @@ function addMouthZones(city: CompiledCity, byLane: KeepClearZone[][]) {
         fromM: Math.max(0, fromM),
         toM: Math.min(length, toM),
         kind: 'mouth',
+        facility: current,
       });
   };
   for (const facility of city.parking) {
     if ((facility.kind !== 'lot' && facility.kind !== 'garage') || !facility.capacity) continue;
+    current = facility.idx;
     for (const index of facility.connectorsOut) {
       const connector = city.connectors[index]!;
       const lane = city.lanes[connector.lane]!;

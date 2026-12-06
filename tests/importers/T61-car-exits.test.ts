@@ -360,7 +360,8 @@ test.each(
       // TASK-437: Munich's four lanes into n:635 stop 0.06 to 0.93 m farther back.
       // TASK-447 C: conflicts also where two bodies meet (centre lines within 1.8 m).
       // Merge with main 4fa981f3, York 45 (bands squared to their lanes) and the rebuilt archives (strip ends at moved bands).
-      'f92ef2cb885157d5df5c1f91c8fc8898b85a0c08e6332a4bdc4851b670e2c3a1',
+      // TASK-432: Munich's lot aisles that cross its service drives end at junctions there (r:10881-r:10888); bays stand up to the lots' own junction corners, clear of their circulation.
+      '8945b4722e69dd75a05edb18274f0face8d2f8abcfb3b1c3e52d52920b02ba27',
       '5fbe6831ef1c0914ee0a0f6f4064e2ad9d2912e82a8d0a6fc4333e556151c120',
       // TASK-447 rule H: pk:9255's one bay, between r:209 and r:1030, reaches a lane wherever it moves, so it goes.
       15,
@@ -382,10 +383,13 @@ test.each(
       '1bc0f2fa0aded6617fa4a4dce7408f57214fc1e8a8958bb8d2c966029a1feb8d',
       // TASK-271: Sindelfingen's 48 passage roads at grade; a works block splits in two.
       // Merge with main 4fa981f3, York 45 and the rebuilt Sindelfingen archive (two roadside strip ends at moved crossing bands).
-      '05d6c940a1448f7ad25dac92a1aeb58cd363210efbaff35fa2774b84620384ba',
+      // TASK-432: Benzstraße's strip pk:2370 gains a space (2 to 3): its end n:134 is a lot aisle's
+      // mouth, whose corner takes the aisle's 1.5 m curb.
+      '7056f61c06bac6095aabb12bbab274005ed4bb85aae343211050d70386f253b7',
       // TASK-351: Entenseestraße's loop, fed by a map entry and drained by an exit, is circulation.
+      // TASK-432: pk:2370 as above.
       21,
-      513,
+      514,
     ],
   ] as const),
 )(

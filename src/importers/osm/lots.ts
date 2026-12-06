@@ -21,7 +21,7 @@ import { clipPart, type Bounds } from './clip';
 import type { OsmData, OsmTags } from './parse';
 import { createRoads, roadSpecs } from './roads';
 import { junctions, splitWay } from './split';
-import { joinLotAisles } from './lot-junctions';
+import { addMappedLotPortals, joinLotAisles } from './lot-junctions';
 import { matchParkingEntrances, type ParkingFootprint } from './parking';
 import { connectCarExits, parkingEntranceConnector } from './places';
 
@@ -491,6 +491,36 @@ export function restoreLotJunctions(
   diagnostics: Diagnostic[],
   compiled: CompiledCity,
 ): CompiledCity | undefined {
+  return restoreJoins(city, data, positions, bounds, diagnostics, compiled, false)?.compiled;
+}
+
+/** TASK-432 (sprint group C): a car-park aisle meets a street only at a junction (an access or
+ * a mouth), and a carriageway is never drawn through another without one. After every other
+ * import, the airside's included, so that no id moves: an aisle crossing a street at a node of
+ * both ways, or ending on it off its smoothed vertex, is split there and joined to a plain service
+ * road; across any other street it ends at the kerb on each side, through mapped portals. */
+export function restoreLotCrossings(
+  city: City,
+  data: OsmData,
+  positions: Map<number, Vec2>,
+  bounds: Bounds,
+  diagnostics: Diagnostic[],
+  compiled: CompiledCity,
+) {
+  const result = restoreJoins(city, data, positions, bounds, diagnostics, compiled, true);
+  if (result?.cut.length)
+    addMappedLotPortals(city, data, diagnostics, result.compiled, new Set(result.cut));
+}
+
+function restoreJoins(
+  city: City,
+  data: OsmData,
+  positions: Map<number, Vec2>,
+  bounds: Bounds,
+  diagnostics: Diagnostic[],
+  compiled: CompiledCity,
+  late: boolean,
+) {
   const lots = Object.values(city.parking ?? {}).filter((lot) => lot.kind === 'lot');
   const aisleIds = new Set(lots.flatMap((lot) => lot.aisles ?? []));
   const holes = new Map(
@@ -508,6 +538,7 @@ export function restoreLotJunctions(
   const result = joinLotAisles(
     city,
     data,
+    positions,
     Object.values(city.roads).filter((r) => !aisleIds.has(r.id)),
     lots.flatMap((lot) =>
       (lot.aisles ?? []).map((id) => ({
@@ -517,9 +548,27 @@ export function restoreLotJunctions(
     ),
     diagnostics,
     compiled,
+    late,
   );
   if (!result) return;
   const joined = new Set(result.nodes);
+  // A late join replaces the mapped portals the end had at the street's kerb, and its notes.
+  if (late)
+    for (const lot of lots) {
+      const dropped = new Set(
+        (lot.mappedPortals ?? []).filter((p) => joined.has(p.nodeId)).map((p) => p.connectorId),
+      );
+      if (!dropped.size) continue;
+      lot.mappedPortals = lot.mappedPortals!.filter((p) => !joined.has(p.nodeId));
+      lot.connectors = lot.connectors.filter((c) => !dropped.has(c.id));
+    }
+  if (late)
+    for (let i = diagnostics.length - 1; i >= 0; i--)
+      if (
+        ['parking_entry_unreachable', 'parking_mapped_portal'].includes(diagnostics[i]!.code) &&
+        joined.has(diagnostics[i]!.refs[0]!)
+      )
+        diagnostics.splice(i, 1);
   const affected: ParkingFacility[] = [];
   const previous = new Map<string, ParkingFacility['connectors']>();
   for (const lot of lots) {
@@ -557,6 +606,36 @@ export function restoreLotJunctions(
       used.add(old.id);
     }
     lot.connectors.push(...retained.filter((c) => !used.has(c.id)));
+    // A late join is the lot's way in for the aisles leaving it and its way out for those
+    // arriving there. Exits from the aisles' ends give only the first; a one-way aisle that ends
+    // at the join (where its portal stood, Heathrow's long-stay rows) otherwise leads nowhere.
+    if (!late) continue;
+    for (const road of (lot.aisles ?? []).map((id) => city.roads[id]!)) {
+      const compiledRoad = result.compiled.roads[result.compiled.index.road.get(road.id)!];
+      if (!joined.has(road.to) || !compiledRoad) continue;
+      for (const idx of compiledRoad.lanes) {
+        const lane = result.compiled.lanes[idx]!;
+        if (
+          !lane.allowed.includes('car') ||
+          lot.connectors.some(
+            (c) =>
+              c.roadId === road.id &&
+              c.lane === lane.lane &&
+              c.direction !== 'in' &&
+              lane.lengthM - c.positionM < 1e-6,
+          )
+        )
+          continue;
+        lot.connectors.push({
+          id: allocateId(city, 'c'),
+          roadId: road.id,
+          lane: lane.lane,
+          positionM: lane.lengthM,
+          direction: 'out',
+          throughputPerMin: 30,
+        });
+      }
+    }
   }
-  return result.compiled;
+  return result;
 }

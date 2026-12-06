@@ -35,7 +35,8 @@ const baseline = {
     // TASK-233: Munich's 10 Trappentreustraße roads are shared lanes (sharedLane inferred, no centre line).
     // TASK-271: Munich's 14 passage roads and 77 passage walk links at grade.
     // TASK-290: Munich's aisle-stripped city retains garage connector c:1911 on r:1070.
-    '8904122b302fd63ef0f53a62aa8eded7aca869e657c2a06efe2afc5bbc265f43',
+    // TASK-432: Munich's lot aisles that cross its service drives end at junctions there (r:10881-r:10888); bays stand up to the lots' own junction corners, clear of their circulation.
+    'a15fa94758b4bac4a0417f6d70532d66c4e10e4a5c80a2caebada4cf760c5123',
     // TASK-175: compiled nodes, roads and lanes gain `grade`; with it stripped every pin equals 6ea2994's.
     // TASK-180: generated signal programs are fixed-time again (no `actuated`, as before TASK-170).
     // TASK-194: generated signal programs are actuated (`actuated: true`).
@@ -51,7 +52,8 @@ const baseline = {
     // TASK-440 phase 2: lane gains taper on the road before (gainWidenings) and the walk and rail beside them follow.
     // TASK-447 C: conflicts also where two bodies meet (centre lines within 1.8 m).
     // Merge with main 4fa981f3, York 45 (bands squared to their lanes) and the rebuilt archives (strip ends at moved bands).
-    '72b0153ce0c93ce6a76471d0f43c8e94851b878b94c9fe82db627827f2fee4c7',
+    // TASK-432: Munich's lot aisles that cross its service drives end at junctions there (r:10881-r:10888); bays stand up to the lots' own junction corners, clear of their circulation.
+    '9bced114e276245de82995909670a9e18051e932629975111fa0f147ca108153',
   ],
   'sindelfingen-a81': [
     // TASK-180: generated signal programs are fixed-time again (no `actuated`, as before TASK-170).
@@ -125,7 +127,8 @@ test.each(tierCities(['munich-donnersberger', 'sindelfingen-a81'] as const))(
     if (restored.length) expect(restored).toEqual([86, 17, 8, 2]);
     const counts = [lots.length, aisles.size, stalls - restored.reduce((sum, n) => sum + n, 0)];
     // TASK-103 also fills lots without mapped aisles, without adding a vehicle road.
-    const expected = name === 'munich-donnersberger' ? [25, 51, 395] : [31, 147, 505];
+    // TASK-432: Sindelfingen's bays stand up to the corners of its lots' own junctions (505 to 584).
+    const expected = name === 'munich-donnersberger' ? [25, 51, 395] : [31, 147, 584];
     counts.forEach((value, i) =>
       expect(Math.abs(value - expected[i]!)).toBeLessThanOrEqual(expected[i]! * 0.1),
     );

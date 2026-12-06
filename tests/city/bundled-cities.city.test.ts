@@ -59,7 +59,9 @@ test('the panel lists every bundled real place not held out of it, and each has 
 test.for([
   // Merge with main 4fa981f3, York 45 (bands squared to their lanes) and the rebuilt archives (strip ends at moved bands).
   // TASK-447 merged on main 76de5daa (TASK-488 water): rebuilt with the parking rules (4, H, G, F) on top.
-  ['london-city-airport', '8df2224f88b10af2df82ec4b9bc2592d23f47144f8e19044cc8e4da22dfbebfc'],
+  // TASK-432 merged on main d11b465b: the four airports rebuilt with the lot junction rules (late joins,
+  // exits at them); airside ids unchanged.
+  ['london-city-airport', '160c4a4fc8753221dacd01622bf10d8e896e56dabe1e3636308e6a95c03d1278'],
   // TASK-449/439: rebuilt with the slip-lane placement (Zurich's motorway trunks, Boston r:2840,
   // r:4300, Heathrow r:7529, r:9638) and the guessed widths fitted to the mapped spacing, every lane
   // 2.5 m or more (Zurich r:4129 to r:4132, Boston r:3907, r:3910, Heathrow's r:5070 to r:5079,
@@ -68,16 +70,16 @@ test.for([
   // TASK-447 rule H: two bays of pk:19949 on r:2571 that reached its lane are dropped, and the lot
   // pk:7260's way out, placed between bays, moves into their room (17.0 to 31.1 m).
   // TASK-447 merged on main 76de5daa (TASK-488 water): rebuilt with the parking rules (4, H, G, F) on top.
-  ['zurich-airport', 'f6387690e436841d198964dc4dfd3facd42d46369966b8db58f318d59495975b'],
+  ['zurich-airport', '94600e5a7be2097c84fcd6b655335c6b72a6bb2f0f860320c5cfe734de464cf7'],
   // Merge with main 4fa981f3, York 45 (bands squared to their lanes) and the rebuilt archives (strip ends at moved bands).
   // TASK-447 merged on main 76de5daa (TASK-488 water): rebuilt with the parking rules (4, H, G, F) on top.
-  ['boston-logan', 'a1b3f6f02652724b03048cff77e5c0cafeafa881610138e67deaa206b957721e'],
+  ['boston-logan', '9db4a5cdc33b33f761cf616c20eafaa2f7844d57c0172738d37ea346418d4063'],
   // TASK-440 phase 2: rebuilt with the gain tapers; pk:11453's entry road r:9814 now starts at full
   // width, so the lot holds 1 bay, not 2.
   // TASK-437 phase 4, on top: rebuilt on the merged code (Rule B moves p:10691's connector and the strips
   // pk:29161, pk:29164, pk:29226; bays unchanged).
   // Merge with main 4fa981f3, York 45 (bands squared to their lanes) and the rebuilt archives (strip ends at moved bands).
-  ['heathrow', 'c9bdbfa3a77ba0088560bfe3f065b9b41cb645268f2ebaa554221edacd0cbdec'],
+  ['heathrow', '5bae7294a41c1635c7739e999856f86b226734703f940cba889ad66df5bf2b24'],
 ] as const)('%s retains the reference archive bytes', ([id, sha256]) => {
   const archive = readFileSync(projectFile(id));
   expect(createHash('sha256').update(archive).digest('hex')).toBe(sha256);

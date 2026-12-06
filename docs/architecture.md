@@ -845,7 +845,17 @@ Capacity remains the canonical facility value; derived geometry is never saved. 
 of each physical aisle are sampled at 2.5 m pitch for perpendicular 2.5 × 5 m bays; a
 one-way aisle at most 4 m wide uses 60-degree bays and the corresponding pitch. Bays are
 kept wholly inside the lot and clear of road/junction surfaces, exclusions and earlier bays.
-Six metres at aisle ends and around entry/junction nodes remain clear. Facility, road and
+Six metres at aisle ends and around entry/junction nodes remain clear; TASK-432: at a junction of
+the lot's own network inside the lot (`CNode.lotInterior`: its aisles meeting each other or its
+drive, or an aisle cut at a private drive's kerb) the junction outline or the drive's surface is
+the clearance, and a row starting there slides its first bay up to the corner (0.25 m steps).
+Such bays must not cut a bay or an entry off (`circulationBlockers` in `lot-paths.ts`): a bay
+within six metres of that junction is left out where it stands on the circulation the lot has
+without those bays (an entry's approach or link, an aisle, a bridge or another bay's link) or
+where no entry then reaches it; where an entry is still lost, a bay of such a row on that
+entry's way in as the empty lot has it is left out too. The lot's own connectors are taken from
+its source here, since its facility is compiled after its bays.
+Facility, road and
 bay ordering is deterministic. Building exclusions are saved with lots so disabling display
 surroundings never changes compiled stalls.
 
@@ -870,6 +880,10 @@ prefers a link clear of exclusions; only when none exists may it pass under a bu
 exclusion, a courtyard reached through a building passage (Munich `pk:2037`, Sindelfingen
 `pk:1475`). A stall's access point joins the nearest aisle point over a clear link of up to
 5 m (one stall length), so a single row beside its aisle is usable.
+TASK-432: in a lot where an aisle meets the lot's drive at a junction inside the lot, that
+junction joins the aisle's pieces to the rest, so a one-way aisle's dead end (nothing leads into
+its start, or out of its end) takes its own shortest clear bridge to another aisle end, as the
+separate piece it was before the join did.
 `lot_stalls_unreachable` reports stalls without both an inbound and an outbound path.
 A bay retains its physical lane/station separately from its admission connector; curb
 openings and lamps continue to use physical bay access. No circulation edge enters the
@@ -1187,7 +1201,8 @@ routing, demand, the timetable or simulation state.
 - TASK-078 (curbs, B32). The drawn curb is separate from the setback. For each concave corner
   between two angular neighbours at a node with an outline, a curb apron fills the corner with
   an arc tangent to the two roads' facing edges, radius by the lower-ranked road's class
-  (service and residential 6 m, tertiary and secondary 9 m, primary, trunk and ramp 12 m),
+  (service and residential 6 m, tertiary and secondary 9 m, primary, trunk and ramp 12 m; TASK-432:
+  1.5 m where a lot aisle is the lower-ranked road or of equal rank, `LOT_CURB_RADIUS_M`),
   shrunk until its tangent points lie on those roads (within their first 40 percent) and the
   apron overlaps no other road's surface and no other apron. The apron is the region between
   the two edges and the arc outside both road surfaces; `CNode.curbs` carries the polygons
@@ -4570,7 +4585,11 @@ the city, and roads retain the strongest tone.
   on its lane, in the shared paint shapes (`keepClearMarkings`, hatch role): the `de` theme a
   box with a 0.12 m border and 0.3 m diagonal stripes every 1.5 m, the `us` and `uk` themes
   KEEP CLEAR in stencil letters across the lane, KEEP nearer the driver. Crosswalk zones draw
-  nothing of their own: their stripes are the marking.
+  nothing of their own: their stripes are the marking. TASK-432: none on a lot's own drive (both
+  ends `lotInterior`); a facility's mouth on both carriageways of one street (within 10 m) paints
+  its `us`/`uk` legend once, on the carriageway nearer the facility; the `de` box keeps both.
+- TASK-432: no access sign on a road leaving a `lotInterior` node that only service roads reach
+  (the lot's aisles and drive): the lot is signed where it meets the street.
 - TASK-117: access signs resolve in compiled road order, merging entries with the same street
   group, effective class access and entry rules when they stand within 15 m of each other (the
   far end of a long restricted street keeps its own sign). A later sign advances in 0.5 m steps along its
@@ -5300,6 +5319,8 @@ tram-stop import, retaining every pre-existing ID and the complete rail timetabl
 connector world positions are projected onto the corresponding split lane (TASK-432: so is a connector
 left past the end of a lane whose cut a join moved); the existing lot
 entry and car-egress inference refreshes only affected facilities and retains prior portals.
+TASK-432: a late join (after the airport import) is also the lot's way out for each aisle
+arriving there: such an aisle lane gets an `out` connector at its end, where its portal stood.
 Only newly allocated public halves carry the `lotJunction` inference marker. Compilation
 keeps ordinary ID order for unmarked roads, then appends marked halves in ID order. Thus
 original road/lane dense indices and their seeded road-noise streams survive the repair and

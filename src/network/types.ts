@@ -162,6 +162,9 @@ export interface CNode {
    * one priority, and of cars arriving together each gives way to the one on the side the
    * circulating traffic comes from (left in right-hand traffic, right in left-hand). */
   miniRoundabout?: true;
+  /** TASK-432: a junction of a surface lot's own network, inside the lot (its aisles meeting each
+   * other or its drive): no access sign or keep-clear legend, bays up to its corners. */
+  lotInterior?: true;
 }
 /** TASK-131: one lane path through a junction group, entry road to exit road. */
 export interface CChain {
@@ -216,6 +219,9 @@ export interface CRoad {
   group?: number; // TASK-131: the group it is an inner road of, if any
   /** TASK-389: a ring road of an editable roundabout (`Node.roundabout.ringRoads`). */
   roundaboutRing?: true;
+  /** TASK-432: a surface lot's aisle (`ParkingFacility.aisles`): its corners take
+   * `LOT_CURB_RADIUS_M`. */
+  lotAisle?: true;
 }
 export interface CLane {
   idx: number;

@@ -278,7 +278,9 @@ test('Freiburg passes its own gate at the showcase demand', () => {
     // TASK-447 rule 4: rebuilt; the garages pk:2643, pk:2677 and pk:2679, whose only ways in and out
     // were motorway ramps, lose those connectors.
     // TASK-447 merged on main 76de5daa (TASK-488 water): rebuilt with the parking rules on top.
-    'f051191f0e5db712ccacb14f8b41d437ab115579600fc6f90786a79d5c37c8c2',
+    // TASK-432 merged on main d11b465b: rebuilt; lot aisles and their mapped portals as the lot junction
+    // rules leave them (no id moves; nextId unchanged).
+    'ea272c5c398056ae20433b2bcf34d7dfff2042de4c90f032e7f623dc4e967a11',
   );
   // TASK-204 re-pinned (group chains follow the route's planned movements; changes off the
   // planned lane prepare for a later turn).
@@ -362,7 +364,9 @@ test('Freiburg passes its own gate at the showcase demand', () => {
   // TASK-447 rule H: a mapped area's bays move only within it (ten bays move less; 1,528
   // completed, 59.6 s).
   // TASK-447 merged on main 76de5daa: the parking rules on main's archive (1,528 completed, 61.0 to 60.9 s).
-  expect(morning.stateHash).toBe(2211263033);
+  // TASK-432 merged on main d11b465b: bays up to a lot's own junction corners, clear of its circulation
+  // (Freiburg 177 bays, 167 on main; 1,528 to 1,529 completed, 60.9 to 60.7 s).
+  expect(morning.stateHash).toBe(162610491);
   expect(morning.failedByReason.gridlocked).toBe(0);
   expect(morning.stalledHeads).toBe(0);
   expect(morning.failedByReason.no_route).toBe(0);

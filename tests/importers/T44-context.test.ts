@@ -58,7 +58,8 @@ test.each(tierCities(['munich-donnersberger', 'sindelfingen-a81']))(
             // TASK-233: Munich's 10 Trappentreustraße roads are shared lanes (sharedLane inferred, no centre line).
             // TASK-271: Munich's 14 passage roads and 77 passage walk links at grade.
             // TASK-290: Munich's mapped garage entrance moves c:1911 from r:1071 to r:1070.
-            '82dc815d243df3c49609f660abfbffd64e334bdcca18fc200792a0b104824db9',
+            // TASK-432: Munich's lot aisles that cross its service drives end at junctions there (r:10881-r:10888); bays stand up to the lots' own junction corners, clear of their circulation.
+            'd460d5d091b8a4f628dee6f9aab4bfb086efb3c2e9d830bc55f3f033fd464f7e',
             // TASK-152, TASK-156 and TASK-164 append 87 + 22 + 17 Munich bay departure connectors (lane connector lists too); with them
             // removed every pin equals 3e9951a's.
             // TASK-175: compiled nodes, roads and lanes gain `grade`; with it stripped every pin equals 6ea2994's.
@@ -79,7 +80,8 @@ test.each(tierCities(['munich-donnersberger', 'sindelfingen-a81']))(
             // Merge with main 4fa981f3, York 45 (bands squared to their lanes) and the rebuilt archives (strip ends at moved bands).
             // TASK-447 rule H: bays that reached a lane move clear of it, within a mapped area, or go.
             // TASK-447 merged on main 76de5daa: main's Munich geometry with the parking rules (4, H, G, F) on top.
-            '50c6a489db8528b70a463ecb22186569c1b4a8c85719c4b44533cf820bfb0c38',
+            // TASK-432: Munich's lot aisles that cross its service drives end at junctions there (r:10881-r:10888); bays stand up to the lots' own junction corners, clear of their circulation.
+            'f44acb342357102f53fdbae887c6d197ad6199326891fab1ead8b6ad0482ebae',
           ]
         : [
             // TASK-180: generated signal programs are fixed-time again (no `actuated`, as before TASK-170).
@@ -93,7 +95,10 @@ test.each(tierCities(['munich-donnersberger', 'sindelfingen-a81']))(
             // Merge with main 4fa981f3, York 45 and the rebuilt Sindelfingen archive (two roadside strip ends at moved crossing bands).
             // TASK-447 rule 4: lots pk:1497 and pk:1498 join service roads at their level, not tunnels below.
             // TASK-447 merged on main 76de5daa: main's Sindelfingen geometry with the parking rules (4, H, G, F) on top.
-            'b01f5e772a6051fda6e14c84fa2d3814ce23bd314834f50882096c2d13ea144e',
+            // TASK-432: lot aisles' corners take 1.5 m curbs; bays stand up to a lot's own junction
+            // corners (lot capacities inferred from bays follow).
+            // TASK-432: corner bays that would cut a bay or an entry off are left out (the courtyard lot pk:1476 keeps its passage).
+            'bb5d87ce1cc9910e534f2d3c3254e31f88bef438bbf50443cdd54fc1449e298f',
             // TASK-136/151: Sindelfingen's 18 crossing facilities gain `spans`, `stops` and `railSpans`; without them it equals main's pin.
             // TASK-175: compiled nodes, roads and lanes gain `grade`; with it stripped every pin equals 6ea2994's.
             // TASK-180: generated signal programs are fixed-time again (no `actuated`, as before TASK-170).
@@ -116,7 +121,8 @@ test.each(tierCities(['munich-donnersberger', 'sindelfingen-a81']))(
             // Merge with main 4fa981f3, York 45 and the rebuilt Sindelfingen archive (two roadside strip ends at moved crossing bands).
             // TASK-447 rules 4 and H: those lots' ways in; bays that reached a lane move clear of it or go.
             // TASK-447 merged on main 76de5daa: main's Sindelfingen geometry with the parking rules (4, H, G, F) on top.
-            '7393b534d9aaf829d8eb436d05a0d9c7e9219595d3dac6e1562a82c404adcd08',
+            // TASK-432: corner bays that would cut a bay or an entry off are left out (the courtyard lot pk:1476 keeps its passage).
+            '1b83ddfc1fc919b0990a1e5622cfa6f71c33dc868236fefc0c1f4c7ddcf8f4f3',
           ];
     // TASK-372's German country metadata and V114's display setting leave this network unchanged.
     const { markingTheme, country, ...originalCity } = off.city;

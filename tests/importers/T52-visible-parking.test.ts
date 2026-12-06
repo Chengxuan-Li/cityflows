@@ -10,10 +10,14 @@ import { buildCity } from '../../src/fixtures/build-city';
 import { allocateId } from '../../src/schema';
 import { importOsm } from '../../src/importers/osm';
 
-/** Lead (TASK-111 merge): a signal phase's walk list indexes walk links, which strips move. */
+/** Lead (TASK-111 merge): a signal phase's walk list indexes walk links, which strips move.
+ * TASK-432: `lotInterior` follows the lot's polygon, which the baseline below drops; it marks
+ * where bays and paint stop, not the vehicle network. */
 const vehicleNodes = (net: CompiledCity) =>
-  net.nodes.map((n) =>
-    n.signal
+  net.nodes.map((node) => {
+    const n = { ...node };
+    delete n.lotInterior;
+    return n.signal
       ? {
           ...n,
           signal: {
@@ -24,8 +28,8 @@ const vehicleNodes = (net: CompiledCity) =>
             })),
           },
         }
-      : n,
-  );
+      : n;
+  });
 
 test.each(['no', 'delivery'])('T52 closed lot access stays private: %s', (access) => {
   const result = importOsm(

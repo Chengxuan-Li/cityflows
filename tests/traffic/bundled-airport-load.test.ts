@@ -87,36 +87,41 @@ import { limit } from '../timeouts';
 // Merged on main 76de5daa with the TASK-447 archives rebuilt on it: the four graphs and loaded states move
 // (car-park ways in, bays clear of lanes); London City's transit moves with its one new way-out id. Every flight
 // board, the airside graphs and the other three cities' transit unchanged.
+// TASK-432 (sprint group C, lot junctions), rebuilt archives merged with d11b465b: aisles joined to the
+// streets they cross, 1.5 m curbs at a lot's own junctions, bays up to their corners and the circulation
+// rules (no bay on a lot's way in, exits at late joins, dead-end bridges) re-pin the four graphs and
+// startup states (more bays, so the lots' loaded occupancy moves). Transit moves with its ids, allocated
+// after the late joins' new ids. Flight boards unchanged (airside days identical to the references).
 const pins = [
   {
     id: 'london-city-airport',
-    compiled: '939b8bcfcfd27769f6843908f5be6fa0dce1a82de0881f94be53c459c255bcb4',
-    state: [4030464057, 1465627624],
+    compiled: '4bd965c9e3cdceec82bb9df05317ce8a8ea8714848f5626f33c4001d231692ba',
+    state: [2560145921, 4246034248],
     board: 'b1c98cc15570f53d5c02f8cf2828b09879337d4d04325b68fcb4eebfe15f180c',
-    transit: 'a14f5ff8a2d0f8282ecbd3aae961036890d8f6da115c0b4061ecbc3925b3e1ef',
+    transit: 'b08878babd6a0a3d275be4e50e98978772c3f3270e7cfe234c5895079fc87fb4',
   },
   {
     id: 'zurich-airport',
-    compiled: 'bc444d0524a9388bcdf9df1e15d0244c5ab1730e352ef4887585008955061fbf',
-    state: [1717531069, 609751688],
+    compiled: '727735d5f2e3057cf1e5b9b5db0c42cd5df080849c78846ba5af1a01c048fd14',
+    state: [1897884755, 3569739090],
     board: 'f0b7bc5b71b5e04b1cad6b1849863054b40c4b809fc960a0d72f7b80f1204ffe',
-    transit: 'b778ee4ee8e4bcfbacccc8f2aece7e03f106894fe0647f7bf7f6b19c7169a86f',
+    transit: '3676092536f62d20fae257a5a4a8648b5f173de84a718274c40e01c7f74b635f',
   },
   {
     id: 'boston-logan',
-    compiled: '96241ab2a7eb23a472c3919c197fffffebaa0b3e735e7ad17ca4f743520c3de8',
-    state: [801384431, 102687969],
+    compiled: '759d7e2e7fef0de46c3840a451b22ff72c9e88e10ffddd791cb1b2cbc90a402c',
+    state: [1562672522, 4247224802],
     board: 'fd7da6fa26993fa5da7501a6aab4159f8acf350f63799f2d24aeeb1644d461fb',
-    transit: 'b1e772f8bd61a869080591bb5ac15b3b27c6d9bcc64802642604c7d777a4bf1d',
+    transit: '586ea35d02c946603809518d953bf40684e55ef85b967a3cabbed2bbcaf018cd',
   },
   {
     id: 'heathrow',
     // TASK-440 phase 2: on the Heathrow archive rebuilt with the gain tapers (pk:11453 holds 1 bay, not 2);
     // TASK-437 phase 4 on top: rebuilt again with Rule B (p:10691's connector, three strips, bays unchanged).
-    compiled: 'afa7c85ed892969ad74e1276cfeef54122f2b16740a22c8839d902c5e2790fdb',
-    state: [3897399101, 2887965350],
+    compiled: '3bde2ec7c13c22067007233eea809116e289aa07890d4816e37cb5e9ad92bb70',
+    state: [3195388480, 1711188520],
     board: '435dc959537475c17c6bf90a6934b8882ab64c0773940341c03a49d4c60e3e98',
-    transit: '6f080c782129bf46fc7777ded1ef68cb79b6d66ebfef76f5ce4c8e1bdba03a94',
+    transit: '91d50e4ac03dbca582eccbff5255bf4eb702700486f8de820670d03ed9a8cc9a',
   },
 ];
 

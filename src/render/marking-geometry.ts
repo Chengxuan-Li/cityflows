@@ -209,10 +209,52 @@ export function keepClearBoxes(
       },
     ];
   });
-  const zones = keepClearZones(city)[lane.idx]!;
+  const road = city.roads[lane.road]!;
+  // TASK-432: a lot's own drive, between junctions inside it, is no street mouth.
+  if (city.nodes[road.from]!.lotInterior && city.nodes[road.to]!.lotInterior) return [];
+  const all = keepClearZones(city);
+  // TASK-432: a mouth's legend is painted once. Where a facility's mouth lies on both
+  // carriageways of a street (an aisle ending at both kerbs, or a mouth on a two-way street), the
+  // carriageway on the facility's side keeps the KEEP CLEAR text. The German box is one hatched
+  // area across the street, not a legend: it keeps both carriageways, as before.
+  const across = (zone: KeepClearZone) => {
+    const facility = zone.facility === undefined ? undefined : city.parking[zone.facility];
+    if (markingTheme.id === 'de' || !facility || road.streetGroupId === null) return false;
+    let groups = streetGroups.get(city);
+    if (!groups) {
+      groups = new Map();
+      for (const r of city.roads)
+        if (r.streetGroupId !== null)
+          groups.set(r.streetGroupId, [...(groups.get(r.streetGroupId) ?? []), r]);
+      streetGroups.set(city, groups);
+    }
+    const here = pointAtDistance(lane.polyline, lane.cumulative, (zone.fromM + zone.toM) / 2);
+    const own = distance(facility.centroid, here);
+    return groups.get(road.streetGroupId)!.some(
+      (other) =>
+        other !== road &&
+        other.lanes.some((i) => {
+          const near = nearestOnPolyline(city.lanes[i]!.polyline, here);
+          return (
+            near.away < MOUTH_ACROSS_M &&
+            // Nearer the facility, or as near and first: one of the two keeps it.
+            (distance(facility.centroid, near.point) < own - 1e-6 ||
+              (distance(facility.centroid, near.point) <= own + 1e-6 && i < lane.idx)) &&
+            all[i]!.some(
+              (z) =>
+                z.kind === 'mouth' &&
+                z.facility === zone.facility &&
+                z.fromM <= near.along &&
+                z.toM >= near.along,
+            )
+          );
+        }),
+    );
+  };
+  const zones = all[lane.idx]!;
   const straight = { fromM: lane.taperStartM, toM: lane.lengthM - lane.taperEndM };
   return zones
-    .filter((zone) => zone.kind === 'mouth')
+    .filter((zone) => zone.kind === 'mouth' && !across(zone))
     .map((zone) => ({
       ...zone,
       fromM: Math.max(zone.fromM, straight.fromM),
@@ -233,6 +275,9 @@ export function keepClearBoxes(
         zone.toM - zone.fromM >= 3 && (markingTheme.id === 'de' || keepClearGlyphM(zone) >= 0.8),
     );
 }
+/** TASK-432: a mouth's keep-clear stretches on two carriageways closer than this are one. */
+const MOUTH_ACROSS_M = 10;
+const streetGroups = new WeakMap<CompiledCity, Map<string, CRoad[]>>();
 const keepClearGlyphM = (zone: KeepClearZone) => Math.min(2.4, (zone.toM - zone.fromM - 1.5) / 2.5);
 
 /** TASK-169: the keep-clear markings of a lane's boxes (`keepClearBoxes`), one per lane and box:

@@ -11,13 +11,15 @@ import { limit } from '../timeouts';
 // none, its lines too short).
 
 const PINS: Record<string, { xml: string; city: string }> = {
+  // TASK-432: the import's late lot joins (aisles crossing a street end at a junction there) and their
+  // exits move both City pins; the XML is unchanged.
   organic: {
     xml: 'e940215cf81c42e0a95aa6d12681e5ba00d7c240745a8e160799c58e4c6480e7',
-    city: '7abb34cfea5e9a6e55717d0fc45db3f252130fb377867307a544b5817e7d0760',
+    city: '43e9a7a5b3f874331928fb8a3ad8c13778f3756037120b9d01715d497e9ca479',
   },
   radial: {
     xml: '8bc5c29dd637f691ddabd0c52d853a5615020cbd4d72a62b46f7eb6d7cc22466',
-    city: '1b4ef7d99f2f68c4841868158bada0bc74d283e3915131db7e939c00f35dd181',
+    city: 'd1ec0938605d1bc49335cd3e3947d9bf3c77c29101179e4e0f507b84afaf82a5',
   },
 };
 

@@ -71,7 +71,8 @@ test.each(tierCities(['munich', 'sindelfingen'] as const))(
           // TASK-437: r:636 and r:933 share one crossing band and stop line at n:635.
           // TASK-494: n:27's gore ends at r:958's stop lines at n:647.
           // Merge with main 4fa981f3, York 45 (bands squared to their lanes) and the rebuilt archives (strip ends at moved bands).
-          '14e32f10207a9e3391e7f9c66f3c27ec76df5891624a0921f6d18a08a016ca4a'
+          // TASK-432: bays stand up to Munich's lot junction corners, clear of the lots' circulation; the aisles crossing its service drives are drawn to their junctions.
+          'ce39b209c68b47f87a240d632797251887c255ed8abec74410dc9feceeb8a0ff'
         : // TASK-175: compiled nodes, roads and lanes gain `grade`; with it stripped every pin equals 6ea2994's.
           // TASK-214: lanes through splits and merges (Sindelfingen geometry moves by millimetres).
           // TASK-240: arrows of the junction ahead on r:1057 and r:821.
@@ -93,7 +94,10 @@ test.each(tierCities(['munich', 'sindelfingen'] as const))(
           // Merge with main 4fa981f3, York 45 and the rebuilt Sindelfingen archive (two roadside strip ends at moved crossing bands).
           // TASK-447 rule 4: lots pk:1497 and pk:1498 join service roads at their level, not tunnels below.
           // TASK-447 merged on main 76de5daa: main's Sindelfingen geometry with the parking rules (4, H, G, F) on top.
-          '819648c0df779b165bf0e9570c4103761aacedd86ccc021696e729f60be21c55',
+          // TASK-432: lot aisle corners take 1.5 m curbs; bays stand up to a lot's own junction corners;
+          // no access sign or keep-clear box on a lot's own drive.
+          // TASK-432: corner bays that would cut a bay or an entry off are left out (the courtyard lot pk:1476 keeps its passage).
+          'bdba3bb6217aad4ea1172411c780bd9c923ef0a9e0b333e697dd879daac914be',
     );
     expect(loadAuditCity(name).markingTheme).toBe('de');
   },
