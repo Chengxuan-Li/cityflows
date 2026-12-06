@@ -61,6 +61,8 @@ test.for([
   ['luebeck', { intercity: 3 }],
 ] as const)(
   '%s routes take their variants',
+  // Compiling Heathrow takes 50-70 s on CI since TASK-432's extra lot bays: allow 180 s.
+  { timeout: 180_000 },
   async ([id, expected]) => {
     const { city } = await openBundled(id);
     const result = compile(city);
@@ -103,7 +105,5 @@ test.for([
       };
       expect(builtVariant(trainVariantFor(route, rail, city.drivingSide)).id).toBe('nyc');
     }
-    // Compiling Heathrow takes 50-70 s on CI since TASK-432's extra lot bays: allow 180 s.
   },
-  180_000,
 );
