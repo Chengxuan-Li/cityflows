@@ -156,7 +156,8 @@ export function createIntersections(
       crosswalkEnd[lane.idx] = Math.max(crosswalkEnd[lane.idx]!, span.atM + span.halfM);
     }
   }
-  type GroupPath = { movements: number[]; route: Route; step: number };
+  type Plan = { route: Route; step: number };
+  type GroupPath = { movements: number[] } & Plan;
   // TASK-211: per-vehicle arrays are allocated whole; a sparse `[]` written at large ids turns
   // into a dictionary, and these are read for every car each step.
   const groupPaths = Array<GroupPath | undefined>(vehicles.count).fill(undefined);
@@ -185,7 +186,7 @@ export function createIntersections(
     | undefined
   )[] = Array(vehicles.count).fill(undefined);
 
-  function entryChain(id: number, movement: CMovement) {
+  function entryChain(id: number, movement: CMovement, given?: Plan) {
     const route = vehicles.route[id]!;
     const step = vehicles.routeStep[id]!;
     const version = options.routeVersion?.() ?? 0;
@@ -196,7 +197,7 @@ export function createIntersections(
     }
     if (cache.chains.has(movement.idx)) return cache.chains.get(movement.idx);
     const group = compiled.groups![compiled.nodes[movement.node]!.group!]!;
-    const plan = options.groupRoute ? options.groupRoute(id, movement) : { route, step };
+    const plan = given ?? (options.groupRoute ? options.groupRoute(id, movement) : { route, step });
     let chain: GroupPath | undefined;
     if (plan) {
       const lastRoad = plan.route.roads.at(-1)!;
@@ -308,9 +309,16 @@ export function createIntersections(
     return chain;
   }
 
+  // TASK-501: the no-room link (`CLane.noRoom`) a car was admitted onto, and the movement beyond
+  // it that showed green then; -1 for none. Like an inner link's, its far signal does not stop it.
+  const throughLink = new Int32Array(vehicles.count).fill(-1);
+  const onward = new Int32Array(vehicles.count).fill(-1);
+  let admittedOnto = -1;
+  let admittedOnward = -1;
+
   function signalAllows(id: number, movement: CMovement) {
     if (movement.neverGreen) return false;
-    if (inner(movement)) return true;
+    if (inner(movement) || throughLink[id] === movement.fromLane) return true;
     if (!compiled.nodes[movement.node]!.signal || colors[movement.idx] === GREEN) return true;
     if (onRed(movement)) return !!redGrants[id] || vehicles.stopped[id]! >= 1 - 1e-9;
     const distance = compiled.lanes[movement.fromLane]!.stopM - vehicles.position[id]!;
@@ -374,6 +382,18 @@ export function createIntersections(
       const movement = compiled.movements[idx]!;
       if (colors[idx] === GREEN) redGrants[id] = 0;
       if (compiled.nodes[movement.node]!.signal && !signalAllows(id, movement)) release(id);
+      // TASK-501: a car not yet past its line gives back a grant onto a no-room link when the light
+      // beyond the link changes, as it does for its own light's amber.
+      else if (
+        onward[id] !== -1 &&
+        colors[onward[id]!] !== GREEN &&
+        vehicles.lane[id] === movement.fromLane &&
+        vehicles.speed[id]! ** 2 <=
+          2 *
+            profile(id).idm.bMps2 *
+            (compiled.lanes[movement.fromLane]!.stopM - vehicles.position[id]!)
+      )
+        release(id);
     }
   }
 
@@ -393,9 +413,16 @@ export function createIntersections(
       compiled.lanes[movement.toLane]!.speedLimitMps,
       profile(id).maxSpeedMps,
     );
-  const candidateTime = (id: number, movement: CMovement, distance: number) =>
+  /** From the car's front to `distance` into `movement`; `baseM`, the way to the movement's start,
+   * is the rest of its lane unless the car is farther back (TASK-501: before a no-room link). */
+  const candidateTime = (
+    id: number,
+    movement: CMovement,
+    distance: number,
+    baseM = compiled.lanes[movement.fromLane]!.lengthM - vehicles.position[id]!,
+  ) =>
     travelTime(
-      compiled.lanes[movement.fromLane]!.lengthM - vehicles.position[id]! + distance,
+      baseM + distance,
       vehicles.speed[id]!,
       movementSpeed(movement, id),
       profile(id).idm.aMps2,
@@ -513,6 +540,7 @@ export function createIntersections(
     id: number,
     requester?: number,
     entry?: CMovement,
+    baseM?: number,
   ) {
     const held = groupPaths[id]!;
     const field = vehicles.lane[id]!;
@@ -550,6 +578,7 @@ export function createIntersections(
           requester,
           entry!,
           ahead + movement.conflictZones[i]![1] + profile(requester).lengthM,
+          baseM,
         );
         if (arrival < exit + params.intersection.zoneMarginS) return true;
       }
@@ -628,14 +657,21 @@ export function createIntersections(
     }
     return storage < profile(id).lengthM + gap;
   }
-  function blockedExit(id: number, movement: CMovement): 'exit-full' | 'box' | null {
+  /** Whether `movement`'s exit (a group's chain's) lacks room for car `id`. TASK-501: `onward` asks
+   * for a movement beyond a no-room link, `baseM` ahead, at `plan`'s step (null: as a reroute). */
+  function blockedExit(
+    id: number,
+    movement: CMovement,
+    onward?: { plan: Plan | null; baseM: number },
+  ): 'exit-full' | 'box' | null {
+    const baseM = onward?.baseM;
     const groupIndex = compiled.nodes[movement.node]!.group;
     if (groupIndex !== undefined && !inner(movement)) {
-      const chain = entryChain(id, movement);
+      const chain = entryChain(id, movement, onward?.plan ?? undefined);
       if (!chain) return 'box';
       for (const car of groupOccupants[groupIndex]!) {
         if (car === id) continue;
-        if (conflictsWithClearance(chain, car, id, movement)) return 'box';
+        if (conflictsWithClearance(chain, car, id, movement, baseM)) return 'box';
       }
       let distance = 0;
       for (const idx of chain.movements) {
@@ -659,7 +695,7 @@ export function createIntersections(
         if (tail !== -1) {
           const horizon = Math.min(
             params.intersection.boxWaitS,
-            candidateTime(id, movement, distance),
+            candidateTime(id, movement, distance, baseM),
           );
           const space = exitRear(tail, horizon);
           if (space < clearance) return 'exit-full';
@@ -673,7 +709,10 @@ export function createIntersections(
     const horizon =
       vehicles.stopped[id]! >= params.intersection.boxWaitS
         ? 0
-        : Math.min(params.intersection.boxWaitS, candidateTime(id, movement, movement.lengthM));
+        : Math.min(
+            params.intersection.boxWaitS,
+            candidateTime(id, movement, movement.lengthM, baseM),
+          );
     const exitTail = vehicles.last(movement.toLane);
     if (exitTail !== -1) {
       const space = exitRear(exitTail, horizon);
@@ -705,6 +744,74 @@ export function createIntersections(
   const roomTaken = (id: number, movement: CMovement) =>
     awaited.some((a) => a.lane === movement.toLane && a.lengthM > profile(id).lengthM);
 
+  /**
+   * TASK-501 (TASK-131 phase 3 item 2): where `movement` leads onto a no-room link (`CLane.noRoom`;
+   * a group's chain, through the group), the car goes only when it can also go on from the link:
+   * the movement it plans there shows green and its exit has room for its body. Else the reason it
+   * waits at its own line, not on the link with its tail in the junction behind. RiLSA keeps the
+   * inner area between coordinated signals clear; StVO section 11(1), Highway Code rule 174 and
+   * MUTCD 4D: no vehicle enters a junction (here its inner link) it cannot leave.
+   */
+  function linkRefusal(id: number, movement: CMovement): 'signal' | 'exit-full' | 'box' | null {
+    admittedOnto = -1;
+    admittedOnward = -1;
+    const grouped = compiled.nodes[movement.node]!.group !== undefined && !inner(movement);
+    const chain = grouped ? entryChain(id, movement) : undefined;
+    const path = chain ? chain.movements : [movement.idx];
+    const link = compiled.lanes[compiled.movements[path.at(-1)!]!.toLane]!;
+    if (!link.noRoom) return null;
+    const route = vehicles.route[id];
+    const step = vehicles.routeStep[id]!;
+    let plan: Plan | null = chain
+      ? { route: chain.route, step: chain.step + path.length }
+      : route && vehicles.movement[id] === movement.idx && route.roads[step + 1] === link.road
+        ? { route, step: step + 1 }
+        : null;
+    // The car's destination is on the link itself.
+    if (plan && plan.step >= plan.route.roads.length - 1) return null;
+    const allowed = allowedLanes[vehicles.vclass[id]!]!;
+    const planned = plan?.route.movements[plan.step] ?? -1;
+    let candidates =
+      compiled.movements[planned]?.fromLane === link.idx
+        ? [planned]
+        : link.out.filter(
+            (m) =>
+              allowed[compiled.movements[m]!.toLane] &&
+              compiled.lanes[compiled.movements[m]!.toLane]!.road ===
+                plan?.route.roads[plan.step + 1],
+          );
+    if (!candidates.length) {
+      plan = null;
+      candidates = link.out.filter((m) => allowed[compiled.movements[m]!.toLane]);
+    }
+    // Nor while a car ahead stands on the link, or beyond it closer than this car's body and gap.
+    for (let car = vehicles.first(link.idx); car !== -1; car = vehicles.next[car]!)
+      if (vehicles.speed[car]! < 0.1) return 'box';
+    const body = profile(id).lengthM + params.idm.minGapM;
+    for (const m of link.out)
+      for (let car = vehicles.first(-m - 1); car !== -1; car = vehicles.next[car]!)
+        if (vehicles.speed[car]! < 0.1 && vehicles.position[car]! - profile(car).lengthM < body)
+          return 'box';
+    let baseM = compiled.lanes[movement.fromLane]!.lengthM - vehicles.position[id]!;
+    for (const m of path)
+      baseM +=
+        compiled.movements[m]!.lengthM + compiled.lanes[compiled.movements[m]!.toLane]!.lengthM;
+    let reason: 'signal' | 'exit-full' | 'box' | null = 'signal';
+    for (const m of candidates) {
+      const next = compiled.movements[m]!;
+      if (next.neverGreen || colors[m] !== GREEN) continue;
+      const blocked = blockedExit(id, next, { plan, baseM });
+      if (blocked) {
+        reason = blocked;
+        continue;
+      }
+      admittedOnto = link.idx;
+      admittedOnward = m;
+      return null;
+    }
+    return reason;
+  }
+
   function canGrant(id: number, movement: CMovement) {
     if (!signalAllows(id, movement)) return refuse(id, movement, 'signal');
     const full = blockedExit(id, movement);
@@ -713,6 +820,8 @@ export function createIntersections(
       if (full && vehicles.stopped[id]! > 0) waitsForRoom(id, movement);
       return refuse(id, movement, blocked);
     }
+    const onLink = linkRefusal(id, movement);
+    if (onLink) return refuse(id, movement, onLink);
     if (roomTaken(id, movement)) return refuse(id, movement, 'exit-full');
     // TASK-490: a driver lets in a head that has waited long for this traffic or this room.
     const waiting = letWaitingHeadIn ? letsIn(id, movement) : null;
@@ -1089,6 +1198,10 @@ export function createIntersections(
             }
           }
           options.onDecision?.(id, movement, 'granted');
+          if (admittedOnto !== -1 || throughLink[id] !== movement.fromLane) {
+            throughLink[id] = admittedOnto;
+            onward[id] = admittedOnward;
+          } else onward[id] = -1;
           grants[id] = movement.idx;
           if (listed && grantedAt[id] === -1) grantedAt[id] = granted.push(id) - 1;
           redGrants[id] = Number(onRed(movement));

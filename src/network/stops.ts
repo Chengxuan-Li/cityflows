@@ -68,6 +68,30 @@ export function populateStops(
     for (const [lane, check] of checks) clearStop(lane, check);
     oneLine(lanes, checks, before, servedSignal(city, road));
   }
+  markNoRoom(city);
+}
+
+/**
+ * TASK-501 (TASK-131 phase 3 item 2): a link that runs from one signal control into another and
+ * whose stop line leaves no room for the design car and its gap (`DESIGN_CAR`, 6.5 m) is no
+ * waiting place: a car standing at its line has its tail in the junction behind. Such a link is
+ * part of the junction, as an inner link of a group is: a car is admitted onto it only when it can
+ * go on from it. RiLSA keeps the inner area between coordinated signals clear (a cleared vehicle
+ * does not stop in it), StVO section 11(1), Highway Code rule 174 and MUTCD 4D ("do not block").
+ */
+function markNoRoom(city: CompiledCity) {
+  for (const lane of city.lanes) {
+    delete lane.noRoom;
+    const road = city.roads[lane.road]!;
+    if (
+      road.group === undefined &&
+      lane.out.length &&
+      lane.stopM < DESIGN_CAR.lengthM + DESIGN_CAR.gapM &&
+      city.nodes[road.from]!.signal &&
+      servedSignal(city, road)
+    )
+      lane.noRoom = true;
+  }
 }
 
 /** TASK-471's design car: 4.5 by 1.8 m, waiting the simulation's standstill gap (`idm.minGapM`,

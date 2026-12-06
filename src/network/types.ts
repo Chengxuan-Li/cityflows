@@ -239,6 +239,10 @@ export interface CLane {
   /** TASK-471: `stopM` moved back from the lane's end, where a waiting car stood in another
    * road's lane or movement, to where it is clear (`populateStops`). */
   stopMoved?: true;
+  /** TASK-501: a link from one signal control into another whose stop line leaves no room for the
+   * design car and its gap (`populateStops`): a car enters it only when it can go on from it, as a
+   * group admits a car through its inner links (`sim/intersection.ts`). */
+  noRoom?: true;
   widthM: number;
   taperStartM: number;
   taperEndM: number;
