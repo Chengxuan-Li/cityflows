@@ -401,7 +401,8 @@ test.each(
         // TASK-294: four public roads only Munich's private r:1109 reaches are a pocket (zone ids).
         // TASK-437: Munich's four lanes into n:635 stop 0.06 to 0.93 m farther back.
         // TASK-447 C: conflicts also where two bodies meet (centre lines within 1.8 m).
-        '032d56992f4bb3b6e17effed9296fa7d6c26581f03032d4813c0f5517e3bbd94'
+        // Merge with main 4fa981f3, York 45 (bands squared to their lanes) and the rebuilt archives (strip ends at moved bands).
+        '4bc65940231303184cb12a50cbb0044a62e8078cc5cbf9768ccdf551d52a7ddd'
       : // TASK-175: compiled nodes, roads and lanes gain `grade`; with it stripped every pin equals 6ea2994's.
         // TASK-180: generated signal programs are fixed-time again (no `actuated`, as before TASK-170).
         // TASK-194: generated signal programs are actuated (`actuated: true`).

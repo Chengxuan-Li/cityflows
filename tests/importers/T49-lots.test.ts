@@ -50,7 +50,8 @@ const baseline = {
     // TASK-437: Munich's four lanes into n:635 stop 0.06 to 0.93 m farther back.
     // TASK-440 phase 2: lane gains taper on the road before (gainWidenings) and the walk and rail beside them follow.
     // TASK-447 C: conflicts also where two bodies meet (centre lines within 1.8 m).
-    'e9ef13c3b14f92ed64248fb65d21dfcb966253b40396972abf15c3a2bf3ddbd1',
+    // Merge with main 4fa981f3, York 45 (bands squared to their lanes) and the rebuilt archives (strip ends at moved bands).
+    '72b0153ce0c93ce6a76471d0f43c8e94851b878b94c9fe82db627827f2fee4c7',
   ],
   'sindelfingen-a81': [
     // TASK-180: generated signal programs are fixed-time again (no `actuated`, as before TASK-170).

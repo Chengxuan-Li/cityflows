@@ -210,7 +210,8 @@ const pins = {
     // TASK-279: crossing walk links that draw no paint are `unmarked` (Munich).
     // TASK-437: Munich's four lanes into n:635 stop 0.06 to 0.93 m farther back.
     // TASK-447 C: conflicts also where two bodies meet (centre lines within 1.8 m).
-    compile: 'a39c5208a2309dac62030c4a7c4c030715302771b7873f3bea547321f8c52ed8',
+    // Merge with main 4fa981f3, York 45 (bands squared to their lanes) and the rebuilt archives (strip ends at moved bands).
+    compile: '064f3226a55d28ea0c1ebd8ca895729f8b0b6a18f33f8360cb13595d69db0e16',
     lamps: '590e24d9f809e6783205ddc6810063cf7d7d287f940df54581f88120c400dd82',
     // TASK-190: the curbs open at each bay, and six bays are gone.
     // TASK-214: lanes through splits and merges (Munich: r:589, r:728, the n:27 and n:194 ramps).
@@ -218,7 +219,8 @@ const pins = {
     // TASK-290: Munich's garage mouth moves from r:1071 to r:1070 and changes the curb openings.
     // TASK-432: lot aisles are drawn up to the kerb of a street they are not joined to.
     // TASK-437: the curbs open at the one crossing band of r:636 and r:933 at n:635.
-    curbs: '877f48990238ad1561e468da0e2347dfa8d19d5dcb40ded374e1880754f5b853',
+    // Merge with main 4fa981f3, York 45 (bands squared to their lanes) and the rebuilt archives (strip ends at moved bands).
+    curbs: '0db2ae32ded5844fa5058c023c21004a3cee7233b42e7f50f3f0d0522847fc59',
     // TASK-229 (N1): the four dividers of the inner road r:267; without them both equal 5c47b75's.
     // TASK-233: Munich's 10 Trappentreustraße roads are shared lanes (sharedLane inferred, no centre line).
     // TASK-235 (TASK-221): lane transitions carried through plain nodes (Munich: the n:194 ramp, r:259).
@@ -231,7 +233,8 @@ const pins = {
     // TASK-432: lot aisles are drawn up to the kerb of a street they are not joined to.
     // TASK-437: r:636 and r:933 share one crossing band and stop line at n:635.
     // TASK-494: n:27's gore ends at r:958's stop lines at n:647.
-    de: 'f08e0b6d0ae1f9c9383f42a1c9296b49de69545866e957254d5ceb41e9f36b75',
+    // Merge with main 4fa981f3, York 45 (bands squared to their lanes) and the rebuilt archives (strip ends at moved bands).
+    de: '047f61c1f3b89bb30a51a0ee1fdba8b6045ece529ded26865c1504660adefe4d',
     // TASK-214: lanes through splits and merges (Munich: r:589, r:728, the n:27 and n:194 ramps).
     // TASK-233: Munich's 10 Trappentreustraße roads are shared lanes (sharedLane inferred, no centre line).
     // TASK-235 (TASK-221): lane transitions carried through plain nodes (Munich: the n:194 ramp, r:259).
@@ -244,7 +247,8 @@ const pins = {
     // TASK-437: r:636 and r:933 share one crossing band and stop line at n:635.
     // TASK-494: edge lines stop at other carriageways' lanes (12 roads); keep-clear legends of
     // lanes abreast stand side by side (17 roads); n:27's gore ends at r:958's stop lines.
-    us: '6ef38a9d0d9903728c484b01aeb74ea3fbd5910e6a5cfbd6a0e3bc5037480f4c',
+    // Merge with main 4fa981f3, York 45 (bands squared to their lanes) and the rebuilt archives (strip ends at moved bands).
+    us: '7adee7dc9cb7b7ca0608bb52beebf4325074e80c3c10928717a474b8394e94dc',
   },
   sindelfingen: {
     // TASK-136/151: Sindelfingen's 18 crossing facilities gain `spans`, `stops` and `railSpans`; without them it equals main's pin.

@@ -191,7 +191,8 @@ const baselines = {
   // TASK-279: crossing walk links that draw no paint are `unmarked` (Munich).
   // TASK-437: Munich's four lanes into n:635 stop 0.06 to 0.93 m farther back.
   // TASK-447 C: conflicts also where two bodies meet (centre lines within 1.8 m).
-  'munich-donnersberger': 'a39c5208a2309dac62030c4a7c4c030715302771b7873f3bea547321f8c52ed8',
+  // Merge with main 4fa981f3, York 45 (bands squared to their lanes) and the rebuilt archives (strip ends at moved bands).
+  'munich-donnersberger': '064f3226a55d28ea0c1ebd8ca895729f8b0b6a18f33f8360cb13595d69db0e16',
   // TASK-136/151: Sindelfingen's 18 crossing facilities gain `spans`, `stops` and `railSpans`; without them it equals main's pin.
   // TASK-175: compiled nodes, roads and lanes gain `grade`; with it stripped every pin equals 6ea2994's.
   // TASK-180: generated signal programs are fixed-time again (no `actuated`, as before TASK-170).

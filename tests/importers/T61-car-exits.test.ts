@@ -359,7 +359,8 @@ test.each(
       // TASK-271: Munich's 14 passage roads and 77 passage walk links at grade.
       // TASK-437: Munich's four lanes into n:635 stop 0.06 to 0.93 m farther back.
       // TASK-447 C: conflicts also where two bodies meet (centre lines within 1.8 m).
-      'a2f657d86ffe13ceab98f466dc97642a0199ae67dfaa199e896c0dbdaeab56e7',
+      // Merge with main 4fa981f3, York 45 (bands squared to their lanes) and the rebuilt archives (strip ends at moved bands).
+      'f92ef2cb885157d5df5c1f91c8fc8898b85a0c08e6332a4bdc4851b670e2c3a1',
       '5fbe6831ef1c0914ee0a0f6f4064e2ad9d2912e82a8d0a6fc4333e556151c120',
       14,
       79,

@@ -40,7 +40,8 @@ test.each(tierCities(['munich-donnersberger', 'sindelfingen-a81']))(
           // TASK-290: Munich's compiled garage connector c:1911 moves from r:1071 to r:1070.
           // TASK-437: Munich's four lanes into n:635 stop 0.06 to 0.93 m farther back.
           // TASK-447 C: conflicts also where two bodies meet (centre lines within 1.8 m).
-          '3ecd575eb65ed622f5c06a91e7ed16953ad7d5514b7a4f1f514df0dbe0422937'
+          // Merge with main 4fa981f3, York 45 (bands squared to their lanes) and the rebuilt archives (strip ends at moved bands).
+          '034af553026e240feb969fdb45ea42a9ea1153e331f005a456d84942f54f1ee2'
         : // TASK-214: lanes through splits and merges (Sindelfingen geometry moves by millimetres).
           // TASK-271: Sindelfingen's 48 passage roads at grade; a works block splits in two.
           // TASK-290: Sindelfingen's compiled garage connector c:1449 moves from r:97 to r:954.

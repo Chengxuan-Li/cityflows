@@ -350,7 +350,9 @@ test('Freiburg passes its own gate at the showcase demand', () => {
   // eases turned the lanes past 30 degrees; the branches keep their own lines. Merged on TASK-440
   // phase 2's tapers, the two together give this hash.
   // TASK-447 C: conflicts also where two bodies meet (centre lines within 1.8 m); 1,528 completed.
-  expect(morning.stateHash).toBe(1688664617);
+  // TASK-471 merged on main 4fa981f3 (TASK-437 phase 4, TASK-440 phase 2) with York 45 (a band
+  // squared to its lanes where they cross it): 1,528 completed.
+  expect(morning.stateHash).toBe(3596385273);
   expect(morning.failedByReason.gridlocked).toBe(0);
   expect(morning.stalledHeads).toBe(0);
   expect(morning.failedByReason.no_route).toBe(0);

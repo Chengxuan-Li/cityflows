@@ -76,7 +76,8 @@ test.each(tierCities(['munich-donnersberger', 'sindelfingen-a81']))(
             // TASK-294: four public roads only Munich's private r:1109 reaches are a pocket (zone ids).
             // TASK-437: Munich's four lanes into n:635 stop 0.06 to 0.93 m farther back.
             // TASK-447 C: conflicts also where two bodies meet (centre lines within 1.8 m).
-            'b5401ab8894395c20f86cf3657b2d4efcae9346feafa29178f100609af96a956',
+            // Merge with main 4fa981f3, York 45 (bands squared to their lanes) and the rebuilt archives (strip ends at moved bands).
+            'cb4201c74d327ae72e5fc04b232c9707cc4997d4f52f7d7c4ed839bef867446a',
           ]
         : [
             // TASK-180: generated signal programs are fixed-time again (no `actuated`, as before TASK-170).

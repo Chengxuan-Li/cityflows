@@ -153,11 +153,28 @@ Parked, with a finding:
   ends at n:672, a separate node 1.2 m away in no junction group; the rule checks the lanes and movements of the end
   node and its group only, and finds the place clear. The fix is n:672 and n:673 read as one junction (grouping), or
   a rule that also checks other roads' lanes within a body's reach; neither is built here.
-- **York 45**: the fix (a crossing band on the road's local axis, `network/crossings.ts`) moves `crossingSpan`, which
-  the strips importer reads, so it needs an archive rebuild; kept on `task/471-447a-york45` (commit `ae7df6ca`, pushed, not for merge).
+- **York 45** (parked first, in since the merge below): the fix (a crossing band on the road's local axis,
+  `network/crossings.ts`) moves `crossingSpan`, which the strips importer reads, so it needs an archive rebuild; it was
+  kept on `task/471-447a-york45` (commit `ae7df6ca`).
 
-Heathrow's archive is no longer a fresh build: `bus-stops.ts` reads the moved line, and sp:34897 moves 22.82 to 19.32 m
-in a fresh build (the city tier's one failure). The archive needs a rebuild; the branch does not rebuild archives.
+Merged 2026-12-05 with main `4fa981f3` (after batch 3d, PR 104): York 45 is in (merge `e7d862ae`), and the eight
+archives whose fresh build no longer matched are rebuilt (`cc3c573e`; each equals a fresh build, Freiburg and
+Philadelphia already did). Roadside strip ends at the moved bands move by up to 1.6 m: York 9, Heathrow 14, Zurich 16,
+London City 5, Sindelfingen, Boston and Lübeck 2 each; Zurich pk:20272 gains one bay; Munich sp:10885 moves 2.5 cm;
+Heathrow sp:34897 (`bus-stops.ts` places a stop at most 2 m before the line) moves 22.82 to 17.32 m. Airside on the
+four days equals the `984ebfb8` references.
+
+Places after the merge (the whole list, 753 places, main `4fa981f3` against the branch): 81 differ, 51 more than
+before the merge. Better 15: crossings on bending approaches drawn as one straight band, and their lines parallel to
+them (York 45 in two shots, York s35, Munich s13, s14, s26, s50, s52, r-n27, Philadelphia s12, s30, s36, s54, Boston s37, s59).
+Neutral 36: lane-line dash phases and arrows that start from a moved band (Heathrow r-13, s11), strip ends and parked
+cars (Heathrow r-42, Zurich s49), hatching phase (Lübeck s53), Boston s16's KEEP CLEAR box, and pixel shifts under
+100 px. Worse: none. Pairs `y45-*.png` in `docs/findings/2026-12-05-471-447a/` (main left, branch right).
+
+V217's M5 measured a band's step along the arm's axis; Freiburg n:347's band across r:351/r:352 is now one straight
+line (stripes within 0 cm of it, 25 cm before) at 16.6 degrees to that axis, which read as a 1.29 m step. M5 now
+counts a band across both directions whose stripes lie on one line as no step; n:94's one-road skewed band still
+counts. n:347 is a mini-roundabout whose arm draws no stripes, so its shot does not change.
 
 Results, shots, overlaps and traffic: with TASK-447 in `docs/tasks/TASK-447.md`.
 

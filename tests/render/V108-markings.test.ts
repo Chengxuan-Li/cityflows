@@ -116,9 +116,11 @@ const baseline = {
     // TASK-294: four public roads only Munich's private r:1109 reaches are a pocket (zone ids).
     // TASK-437: Munich's four lanes into n:635 stop 0.06 to 0.93 m farther back.
     // TASK-447 C: conflicts also where two bodies meet (centre lines within 1.8 m).
-    compile: '1cbef1344a3992d0b6ddd7e62587066aae80e1da8594875d3911ca59ec13965d',
+    // Merge with main 4fa981f3, York 45 (bands squared to their lanes) and the rebuilt archives (strip ends at moved bands).
+    compile: '1bf7e4dd3299d04432c0fbb6b52ac15bc31e06a830e13be7aec908cfb66c5187',
     // TASK-437: the arrows of r:636 and r:933 move with their stop lines at n:635.
-    arrows: 'ff4f8944f3ea6275f30eb0a970ce75d6d08b61a36680225d39442ff67a2b07f7',
+    // Merge with main 4fa981f3, York 45 (bands squared to their lanes) and the rebuilt archives (strip ends at moved bands).
+    arrows: '4a79f56e41540f77756ff0c6a431b57fd5f0a03ef4f4f9cacd40e6b484dc824f',
   },
 } as const;
 const hash = (value: unknown) =>
