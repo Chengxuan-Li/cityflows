@@ -48,8 +48,9 @@ const baseline = {
     // TASK-290: Munich's aisle-stripped compile places garage connector c:1911 on r:1070.
     // TASK-294: four public roads only Munich's private r:1109 reaches are a pocket (zone ids).
     // TASK-437: Munich's four lanes into n:635 stop 0.06 to 0.93 m farther back.
+    // TASK-440 phase 2: lane gains taper on the road before (gainWidenings) and the walk and rail beside them follow.
     // TASK-447 C: conflicts also where two bodies meet (centre lines within 1.8 m).
-    '38c4f1e4768876de0fc76d466573f3628b500e39019b044f3a76a36a9c778774',
+    'e9ef13c3b14f92ed64248fb65d21dfcb966253b40396972abf15c3a2bf3ddbd1',
   ],
   'sindelfingen-a81': [
     // TASK-180: generated signal programs are fixed-time again (no `actuated`, as before TASK-170).
@@ -75,9 +76,10 @@ const baseline = {
     // TASK-254: the A 81's `placement=right_of:1` (r:464, r:1252, r:1254 set 1.75 m right).
     // TASK-471: six stop lines move back where a waiting car stood in another road's lane.
     // TASK-449: Sindelfingen's fork n:673 keeps Benzstraße's line (its branch follows that direction).
+    // TASK-440 phase 2: lane gains taper on the road before (r:595 to r:1058 at Tor 5, the A 81's r:1255 to r:1252).
     // TASK-471 leftovers: moved lines keep off crossings, behind the node too, at one line.
     // TASK-447 C: conflicts also where two bodies meet (centre lines within 1.8 m).
-    '5adcedf7cea4c94a8036dc8a2e558b421b19c0bebfa94c9942e170ef733a5d70',
+    'eb08228f897c62664630e8a89b33c541d4a56ed52e43877030ad0d9bb3acdd4c',
   ],
 };
 

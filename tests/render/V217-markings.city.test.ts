@@ -384,9 +384,9 @@ test('M3 (TASK-386): no default crossing over a trunk road, unless OSM maps one'
 
 test('M5 (TASK-386): a crossing is one straight band across its arm, and its walk link runs on it', () => {
   // The audit's steps: n:11 4.1 m between the directions, n:276 2.3, n:18 2.0, n:4 1.6. Left as on
-  // main: n:403 (r:460, whose band would reach n:461's crossing: TASK-215 dropped one of the two,
-  // the doubled-crossing rule the owner declined), n:552 (r:1448, too short for a band clear of
-  // the far curb) and n:94, where a band costs an end stripes.
+  // main: n:552 (r:1448, too short for a band clear of the far curb) and n:94, where a band costs an
+  // end stripes. TASK-437 phase 4: n:403's step went with the side-by-side block r:405/r:460 no
+  // longer laid there (its ease turned the lanes past 30 degrees).
   const steps = new Map<string, number>();
   const ends = striped();
   for (const node of net.nodes)
@@ -412,7 +412,7 @@ test('M5 (TASK-386): a crossing is one straight band across its arm, and its wal
       .filter(([, step]) => step > 1)
       .map(([id]) => id)
       .sort(),
-  ).toEqual(['n:403', 'n:552', 'n:94']);
+  ).toEqual(['n:552', 'n:94']);
   // A generated walk link crosses each lane at that lane's stripes (as T71.1, lane by lane).
   let spans = 0;
   for (const link of net.walk.links)

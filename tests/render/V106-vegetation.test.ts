@@ -87,9 +87,10 @@ const baselines = {
   // TASK-254: the A 81's `placement=right_of:1` (r:464, r:1252, r:1254 set 1.75 m right).
   // TASK-471: six stop lines move back where a waiting car stood in another road's lane.
   // TASK-449: Sindelfingen's fork n:673 keeps Benzstraße's line (its branch follows that direction).
+  // TASK-440 phase 2: lane gains taper on the road before (r:595 to r:1058 at Tor 5, the A 81's r:1255 to r:1252).
   // TASK-471 leftovers: moved lines keep off crossings, behind the node too, at one line.
   // TASK-447 C: conflicts also where two bodies meet (centre lines within 1.8 m).
-  'sindelfingen-a81': '0031208d25febbf2dcd72742253592d863de7136f3961bc22e75d5d53fa68edc',
+  'sindelfingen-a81': '67dd1af92f54a7150d34b3ba7e94e156d9b799df5ff0187a66b43fff93b9ae1d',
 };
 
 unitTest(
