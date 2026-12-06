@@ -176,6 +176,12 @@ line (stripes within 0 cm of it, 25 cm before) at 16.6 degrees to that axis, whi
 counts a band across both directions whose stripes lie on one line as no step; n:94's one-road skewed band still
 counts. n:347 is a mini-roundabout whose arm draws no stripes, so its shot does not change.
 
+T53 (light traffic tier) fails on seed 1 after York 45: walkers' completed trips 1,814 against 1,944 without them,
+a 6.7% cost where the test allows 6% (before York 45 1,892 / 1,903, main 1,899 / 1,933). Over demand seeds 1 to 5
+York 45 raises completed trips without walkers from 1,902 to 1,943 (mean) and with them moves 1,909 to 1,894; the
+mean walker cost is 2.5% (seeds 6.7, 3.1, 1.3, 1.6, -0.1%), before it -0.4% (0.6, -3.4, 1.7, 0.7, -1.4%). No
+gridlock in any run. The threshold is left for the lead.
+
 Results, shots, overlaps and traffic: with TASK-447 in `docs/tasks/TASK-447.md`.
 
 ## Recount (main `6bc7c51e`, `docs/findings/2026-12-01-car-overlaps/recount.md`)
