@@ -22,7 +22,7 @@ Munich together still have 30 visible places, 15 of them acute or lobed junction
   - **before:** a worktree at `b63111d0`, the tree the 11-29 reviewers judged;
   - **after:** `898189df`.
 
-  The 11-29 list files were not kept, so the 11-29 framing could not be repeated. Each place was framed again on its
+  The 11-29 lists were not in the repository; 402c1's and 402c2's (not 402c3's) turned up afterwards in the reviewers' session notes (`402c1-shots`, `402c2-shots`), too late for this run, so the 11-29 framing was not repeated. Each place was framed again on its
   first 11-29 id. Every one of the 489 ids named in the 11-29 rows still exists today at the same position (to 1 m), so
   each place could be re-shot by its own id; none is "gone". Each committed image is one before/after pair, with the
   11-29 tree on the left.
