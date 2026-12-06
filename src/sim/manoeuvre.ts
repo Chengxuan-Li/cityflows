@@ -180,8 +180,9 @@ const DESIGN_CAR = { lengthM: 4.5, widthM: 1.8 };
  * design car bodies parked in the bays around; with none, the one that meets fewest. No plan backs
  * along the approach: a pull-in whose turn starts behind `pose` is taken only within `leadM` (the
  * straight run of the approach before `pose`), and `cutM` is how much earlier the approach then
- * ends; a leave drives ahead to `pose` after it has backed out. A parallel bay keeps TASK-447's
- * reverse S, which clears a car on either side.
+ * ends; a leave drives ahead to `pose` after it has backed out. Only lot stalls take the early
+ * turns: a street bay keeps TASK-447's turn, a parallel bay its reverse S, which clears a car on
+ * either side.
  */
 export function bayApproach(
   compiled: CompiledCity,
@@ -204,6 +205,9 @@ export function bayApproach(
     parkedOutline(compiled.parkingSpaces![o]!, DESIGN_CAR.lengthM, DESIGN_CAR.widthM),
   );
   const turned = (arm: number) => {
+    // A street bay is entered from the street's lane, where a turn begun earlier would sweep
+    // the lane behind: it keeps TASK-447's turn.
+    if (space.lotStall === undefined) return undefined;
     const plan = turnIn(pose, parked, lengthM, arm);
     if (!plan) return undefined;
     const { start, shiftM, turn } = plan;
