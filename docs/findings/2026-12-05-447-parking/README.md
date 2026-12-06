@@ -10,18 +10,21 @@ on top of it.
 
 4. **A car-park entrance never joins a motorway, trunk, ramp, tunnel or bridge** (`rejoinCarParks`,
    `src/importers/osm/places.ts`). A garage's snapped entrance, or a lot's inferred driveway, on a road a car may not
-   turn into from a car park moves to the nearest road it may join within the 30 m snap limit, keeping its id, or is
-   removed (the car park then has no way in and out and is dropped). A lot joins only roads at its own OSM layer. The
-   pass runs after the airport import, so no airside id moves. No id lists in code; Boston `pk:5077`, `pk:5085` and
-   `pk:5297` are test cases (`tests/importers/parking.test.ts`). *Reason:* controlled-access roads take no driveway
-   (AASHTO Green Book access control; UK special roads; German Autobahn and Kraftfahrstrasse); a driveway meets the
-   road at its own grade, not a tunnel below or a bridge above.
-   - Boston: `pk:5077`, `pk:5085` (garages) and `pk:5297` (lot) were on the Massachusetts Turnpike tunnel `r:2147` and
-     have no legal road within 30 m: left out. Terminal E's pick-up lot joins its own level.
+   turn into from a car park moves to the nearest road it may join, measured from the car park's outline (or its
+   point), keeping its id: first within the 30 m snap limit, then within a reach that grows with its size, half its
+   footprint's diagonal more than 30 m, at most 150 m (`carParkReachM`). Only a car park with no such road keeps no way
+   in and out and is left out at compile; the import warning gives its capacity and the place it serves. A lot joins
+   only roads at its own OSM layer. The pass runs after the airport import, so no airside id moves. No id lists in
+   code; Boston `pk:5077`, `pk:5085` and `pk:5297` are test cases (`tests/importers/parking.test.ts`). *Reason:*
+   controlled-access roads take no driveway (AASHTO Green Book access control; UK special roads; German Autobahn and
+   Kraftfahrstrasse); a driveway meets the road at its own grade, not a tunnel below or a bridge above; a large car
+   park has its entrance on whichever side a street passes.
    - Zurich `pk:7329` to `pk:7331` leave the `r:848` bridge; Freiburg's three garages leave the B31 ramps (`pk:2677`
      no longer opens onto ramp `r:244`); London City, Lübeck, Sindelfingen (`pk:1497`, `pk:1498` to the service roads
      `r:1146`, `r:1147` instead of the tunnel `r:480`, `r:483`) and York (Station Short Stay: an in and an out on
-     Leeman Road instead of its tunnel) leave tunnels and bridges for the street at grade.
+     Leeman Road instead of its tunnel) leave tunnels and bridges for the street at grade. Terminal E's pick-up lot in
+     Boston joins its own level.
+   - See "Car parks" for the ones left without a way in and out.
 H. **No bay whose body reaches the driven strip of a lane at its level** (`src/network/strips.ts`). A bay whose van
    body (else the design car's) reaches the driven strip of a lane or movement at its level, its own lane included,
    moves away from its lane by that reach, at most its own depth; only a bay that a body still reaches from every
@@ -48,6 +51,48 @@ F. **The joining car holds the stretch its body sweeps** (`exitSweep`, `src/sim/
    arrival into the same mouth stops short of it too. *Reason:* who enters the road from a property must not endanger
    anyone (StVO § 10; UK Highway Code rule 201; MUTCD/AASHTO driveway sight and gap): the road behind is clear of what
    the turning car sweeps, not only of where it ends up.
+
+## Car parks (rule 4)
+
+Garages and lots with a way in and a way out after compile, and their spaces, in the seven rebuilt cities (strip bays
+are in the next table). The reach that grows with a car park's size changes no archive: every car park rule 4 leaves
+without a way has no road it may join within its reach in the imported city.
+
+| City | car parks main | car parks branch | spaces main | spaces branch |
+| --- | ---: | ---: | ---: | ---: |
+| Boston | 259 | 256 | 52,039 | 50,239 |
+| Freiburg | 168 | 165 | 43,651 | 43,645 |
+| London City | 123 | 123 | 21,699 | 21,699 |
+| Lübeck | 271 | 271 | 56,540 | 56,540 |
+| Sindelfingen | 48 | 47 | 29,073 | 29,064 |
+| York | 256 | 256 | 34,861 | 34,861 |
+| Zurich | 274 | 274 | 74,383 | 74,383 |
+
+Left without a way in and out (reach from the outline, or 30 m from a point; the nearest road a car park may join in
+the imported city):
+
+| Car park | kind | spaces | serves | reach | nearest road it may join |
+| --- | --- | ---: | --- | ---: | --- |
+| Boston `pk:5077` (12 Dry Dock Avenue) | garage | 1,611 | `p:4485` | 127 m | `r:5724`, a private aisle, 176 m |
+| Boston `pk:5297` | lot | 188 | `p:4547` | 109 m | its own aisles (`r:5728`, 3 m), cut off from the network |
+| Boston `pk:5085` ABM Marine Park Garage | garage (point) | 1 | - | 30 m | `r:5724`, 359 m |
+| Freiburg `pk:2643` | garage | 3 | - | 37 m | `r:2893`, 220 m |
+| Freiburg `pk:2677` SPORT Bohny | garage (point) | 2 | - | 30 m | `r:2893`, 175 m |
+| Freiburg `pk:2679` | garage (point) | 1 | - | 30 m | `r:2893`, 234 m |
+| Zurich `pk:7331` | lot | 2 | `p:6493` | 43 m | keeps its way out on `r:5607`; no way in |
+
+- Boston's two are in the Seaport: Northern Avenue and Seafood Way pass 13 m from `pk:5077`, Drydock Avenue 15 m. They
+  are in the extract, but Boston's crop polygon cuts them off from the main network, so the import removes them
+  (`osm_polygon_pruned`, "pieces apart from the main network"). On main the garage and the lot were reached only
+  through the Massachusetts Turnpike tunnel (`r:2147`), 166 m from the garage and three levels below. Keeping them
+  needs the Seaport streets in Boston's crop, not a longer reach.
+- The places they serve (`p:4485`, `p:4547`, `p:6493`) are each car park's own place of kind `parking`, with no
+  population and no jobs; `p:4485`'s and `p:4547`'s car exits are on `r:1142`, 1.2 to 1.4 km away, on main and branch.
+- Sindelfingen `pk:1497` (9 spaces, `p:1376`) is not dropped by rule 4: it joins the service road `r:1146` at its
+  level, but the lot is a 70 m by 5 m strip, the new driveway is 14 m off its end, and the lot's path builder finds no
+  straight entry into it, so its 9 stalls compile unreachable (`lot_stalls_unreachable`). Left open.
+- Zurich keeps its count: `pk:7260` (2 spaces, none usable on main) is usable on the branch; its way out moves into
+  the room of two bays rule H drops (`pk:19949` on `r:2571`).
 
 ## Bays (rule H)
 

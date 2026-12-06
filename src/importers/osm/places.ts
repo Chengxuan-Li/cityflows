@@ -576,8 +576,9 @@ export function placeConnector(
   compiled: CompiledCity,
   parking = false,
   departureOnly = false,
-  /** TASK-447: a way in only, and the level of the car park's ground. */
-  { arrivalOnly = false, layer = 0 } = {},
+  /** TASK-447: a way in only, the level of the car park's ground, and how far from its outline
+   * (or point) a car park's way may lie. */
+  { arrivalOnly = false, layer = 0, reachM = PARKING_SNAP_LIMIT_M } = {},
 ) {
   const access = parkingEgress(compiled, 30);
   const bays = compiled.lanes.map((): number[] => []);
@@ -641,10 +642,10 @@ export function placeConnector(
     const id = existingId ?? allocateId(city, 'c');
     const rings = footprints.map((ring) => [...ring, ring[0]!]);
     const extent = rings.length ? rings.flat() : [point];
-    const minX = Math.min(...extent.map((p) => p.x)) - PARKING_SNAP_LIMIT_M;
-    const maxX = Math.max(...extent.map((p) => p.x)) + PARKING_SNAP_LIMIT_M;
-    const minY = Math.min(...extent.map((p) => p.y)) - PARKING_SNAP_LIMIT_M;
-    const maxY = Math.max(...extent.map((p) => p.y)) + PARKING_SNAP_LIMIT_M;
+    const minX = Math.min(...extent.map((p) => p.x)) - reachM;
+    const maxX = Math.max(...extent.map((p) => p.x)) + reachM;
+    const minY = Math.min(...extent.map((p) => p.y)) - reachM;
+    const maxY = Math.max(...extent.map((p) => p.y)) + reachM;
     const distanceToFootprint = (p: Vec2) =>
       rings.length
         ? Math.min(
@@ -692,7 +693,7 @@ export function placeConnector(
           }
         }
       }
-      if (parking && distance > PARKING_SNAP_LIMIT_M) continue;
+      if (parking && distance > reachM) continue;
       const rank = rings.length && !mappedEntrance ? distance : hit.away;
       if (!best || rank < best.rank) best = { lane, positionM: first + hit.along, rank };
     }
@@ -716,12 +717,28 @@ export function placeConnector(
  * their people walked instead and 33 walks found no path. */
 export const CAR_EXIT_MOVE_LIMIT_M = 1000;
 
+/** TASK-447: how far from its outline a car park's way may move off a road it may not join: the
+ * snap limit, or for a large one half its footprint's diagonal more, at most 150 m. A large garage
+ * or lot has its entrance on whichever side a street passes (Boston's 1,611-space pk:5077 on the
+ * Massachusetts Turnpike tunnel). */
+export const carParkReachM = (footprints: Vec2[][]) => {
+  const points = footprints.flat();
+  if (!points.length) return PARKING_SNAP_LIMIT_M;
+  const xs = points.map((p) => p.x),
+    ys = points.map((p) => p.y);
+  const halfDiagonal =
+    Math.hypot(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)) / 2;
+  return Math.min(150, Math.max(PARKING_SNAP_LIMIT_M, halfDiagonal + PARKING_SNAP_LIMIT_M));
+};
+
 /** TASK-447: a car park's snapped way in or out (a garage's, or a lot's inferred driveway) on a road
  * it may not join (`carParkJoins`; a lot's level is its OSM `layer`) moves to the nearest one it may
- * within the snap limit (`placeConnector`), keeping its id, or is removed. A way in and out with no
- * road for both becomes a way in and a way out where each has one. A car park left without a way in
- * and out is dropped with the others (`compileDroppingParking`). It runs after the airside import,
- * so that a new way out moves no airside id. Boston's Massachusetts Turnpike tunnel (r:2147) had three. */
+ * (`placeConnector`, measured from its outline), keeping its id, or is removed: first within the snap
+ * limit, then within `carParkReachM`. A way in and out with no road for both becomes a way in and a
+ * way out where each has one. A car park left without a way in and out is dropped with the others
+ * (`compileDroppingParking`); the warning gives its capacity and the place it serves. It runs after
+ * the airside import, so that a new way out moves no airside id. Boston's Massachusetts Turnpike
+ * tunnel (r:2147) had three. */
 export function rejoinCarParks(
   city: City,
   data: OsmData,
@@ -741,17 +758,28 @@ export function rejoinCarParks(
       (source.shape?.kind === 'polygon' ? [source.shape.ring] : []);
     const anchor =
       source.shape?.kind === 'point' ? source.shape.pos : polygonCenter(footprints[0] ?? [])!;
-    const snap = (direction: Place['connectors'][number]['direction'], id: string) =>
+    const reachM = carParkReachM(footprints);
+    const snap = (
+      direction: Place['connectors'][number]['direction'],
+      id: string,
+      within: number,
+    ) =>
       placeConnector(city, compiled, true, direction === 'out', {
         arrivalOnly: direction === 'in',
         layer: layer ?? 0,
+        reachM: within,
       })(anchor, footprints, false, id);
     for (const entry of [...source.connectors]) {
       if (carParkJoins(city.roads[entry.roadId]!, layer)) continue;
       const from = entry.roadId;
-      let ways = [snap(entry.direction, entry.id)];
-      if (!ways[0] && entry.direction === 'both') ways = [snap('in', entry.id), snap('out', '')];
-      const found = ways.filter((way) => !!way);
+      let found: NonNullable<ReturnType<typeof snap>>[] = [];
+      for (const within of new Set([PARKING_SNAP_LIMIT_M, reachM])) {
+        let ways = [snap(entry.direction, entry.id, within)];
+        if (!ways[0] && entry.direction === 'both')
+          ways = [snap('in', entry.id, within), snap('out', '', within)];
+        found = ways.filter((way) => !!way);
+        if (found.length) break;
+      }
       source.connectors.splice(
         source.connectors.indexOf(entry),
         1,
@@ -767,7 +795,7 @@ export function rejoinCarParks(
         refs: [source.id, entry.id],
         message: found.length
           ? `${source.name ?? source.id} joins ${found.map((way) => `${way.roadId} (${way.direction})`).join(' and ')}, not ${from}, which a car park may not join`
-          : `${source.name ?? source.id} loses its way ${entry.direction} on ${from}, which a car park may not join, and has no other within ${PARKING_SNAP_LIMIT_M} m`,
+          : `${source.name ?? source.id} (${source.capacity} spaces${source.placeId ? `, serving ${source.placeId}` : ''}) loses its way ${entry.direction} on ${from}, which a car park may not join, and has no other within ${Math.round(reachM)} m of its outline`,
       });
     }
   }
