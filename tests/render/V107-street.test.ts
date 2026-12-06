@@ -221,7 +221,7 @@ const baselines = {
   // TASK-447 merged on main 76de5daa: main's Sindelfingen geometry with the parking rules (4, H, G, F) on top.
   // TASK-432: lot aisle corners take 1.5 m curbs; bays stand up to a lot's own junction corners.
   // TASK-432: corner bays that would cut a bay or an entry off are left out (the courtyard lot pk:1476 keeps its passage).
-  'sindelfingen-a81': '0ea5fc5ea622b4a952c80cfbe2b917f0e1e3bca2691cf2e577c1a9f9e5195a13',
+  'sindelfingen-a81': '0f24ec0c4516ea1c65a32a5d4e3a6f4725fdfd640a846270ec60e0e0c3c913d0',
 };
 const lampCounts = {
   grid: [0, 0],

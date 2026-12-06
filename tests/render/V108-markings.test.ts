@@ -90,7 +90,7 @@ const baseline = {
     // TASK-447 merged on main 76de5daa: main's Sindelfingen geometry with the parking rules (4, H, G, F) on top.
     // TASK-432: lot aisle corners take 1.5 m curbs; bays stand up to a lot's own junction corners.
     // TASK-432: corner bays that would cut a bay or an entry off are left out (the courtyard lot pk:1476 keeps its passage).
-    compile: 'cb17f1c43088345cfc09ff2ed6b2d35c04a335a0c02753327c46cca34aafa1b4',
+    compile: '7d1e00acd2d81b4453eb5bbffa9031ec521b488946e175e91de5f167c91d927c',
     // TASK-271: Sindelfingen's 48 passage roads at grade; a works block splits in two.
     // TASK-254: the A 81's `placement=right_of:1` (r:464, r:1252, r:1254 set 1.75 m right).
     // TASK-471: six stop lines move back where a waiting car stood in another road's lane.

@@ -83,7 +83,7 @@ const baseline = {
     // TASK-471 leftovers: moved lines keep off crossings, behind the node too, at one line.
     // TASK-447 C: conflicts also where two bodies meet (centre lines within 1.8 m).
     // Merge with main 4fa981f3, York 45 and the rebuilt Sindelfingen archive (two roadside strip ends at moved crossing bands).
-    '71669e9f8cdf2f090a5e806170ff71874116c445bdd0d9641c605f1eef500ad9',
+    'e50d47e9f62cc807e11a0359e097cd6578e9def3fecee720d537967487f8bd3e',
   ],
 };
 

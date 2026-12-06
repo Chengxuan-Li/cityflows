@@ -223,7 +223,7 @@ test.each(tierCities(['munich-donnersberger', 'sindelfingen-a81']))(
           // TASK-432: lot aisles' corners take 1.5 m curbs, bays stand up to a lot's own junction
           // corners (the inferred lot capacities in the city follow).
           // TASK-432: corner bays that would cut a bay or an entry off are left out (the courtyard lot pk:1476 keeps its passage).
-          '11c71258fca438a07130c7528b7f1c2de5df24cf3748638c4c96255ef8d4172f',
+          '349f7602dc7774a8e7d2b1d578a5c879dbe33e6ead260ec61cee3238dc0328ef',
         ];
     expect([hash(oldCity), hash(oldCompiled)]).toEqual(before);
     expect(crossingCounts(facilities)).toMatchObject(

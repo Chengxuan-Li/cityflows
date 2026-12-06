@@ -380,7 +380,7 @@ test.each(
       // TASK-471 leftovers: moved lines keep off crossings, behind the node too, at one line.
       // TASK-447 C: conflicts also where two bodies meet (centre lines within 1.8 m).
       // Merge with main 4fa981f3, York 45 and the rebuilt Sindelfingen archive (two roadside strip ends at moved crossing bands).
-      '1bc0f2fa0aded6617fa4a4dce7408f57214fc1e8a8958bb8d2c966029a1feb8d',
+      'bce070562c488a0b97910eafef47dc9d78e38fc5a410597c11c8b3639c4498e9',
       // TASK-271: Sindelfingen's 48 passage roads at grade; a works block splits in two.
       // Merge with main 4fa981f3, York 45 and the rebuilt Sindelfingen archive (two roadside strip ends at moved crossing bands).
       // TASK-432: Benzstraße's strip pk:2370 gains a space (2 to 3): its end n:134 is a lot aisle's

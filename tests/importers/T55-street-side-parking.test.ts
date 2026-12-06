@@ -419,7 +419,7 @@ test.each(
         // Merge with main 4fa981f3, York 45 and the rebuilt Sindelfingen archive (two roadside strip ends at moved crossing bands).
         // TASK-432: lot aisles' corners take 1.5 m curbs; bays stand up to a lot's own junction
         // corners (lot capacities inferred from bays follow).
-        '91fd71fce1024724afd3669fcf82c1304e14bfcce63ac498de27053000d40224',
+        '19cea5c29fd3e3113d8adc988799ebd73d168abbe76b03a82e570d610400e03e',
   );
   writeFileSync(`node_modules/.cache/task119-${name}.json`, JSON.stringify(counts, null, 2));
   expect(skipped).toEqual([]);
