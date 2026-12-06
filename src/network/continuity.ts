@@ -7,7 +7,13 @@ import {
 import type { Vec2 } from '../geo/vec2';
 import type { Node, Road } from '../schema';
 import type { Reference } from './corridor';
-import { isSignalCrossing, SETBACK_CAP_M, STOP_POSITION, type ThroughPair } from './junctions';
+import {
+  CURB_RADIUS_M,
+  isSignalCrossing,
+  SETBACK_CAP_M,
+  STOP_POSITION,
+  type ThroughPair,
+} from './junctions';
 import type { CLane, CMovement, CNode, CRoad } from './types';
 import {
   CONVERGING,
@@ -926,6 +932,31 @@ function bendForks(groups: ContinuationGroup[], sources: Road[], ends: RoadConti
       chain: { roads: [road], starts: [0], length: lengths[i]!, junction: false },
       shift: windows[i]!.offsetM + windows[i]!.splitM!,
     }));
+    // How much farther than at the node branch `k`'s block, held on `line` up to its window's
+    // ease, lies off the branch's own place before it is back on it.
+    const pulledM = (line: Vec2[], k: number) => {
+      const window = windows[k]!;
+      const lineLengths = cumulativeLengths(line);
+      const total = lineLengths.at(-1)!;
+      const arm = { source: roads[k]!, atEnd: !split };
+      let atNode = 0,
+        worst = 0;
+      for (let a = 0; a <= Math.min(lengths[k]!, window.holdM + window.taperM); a++) {
+        const p = pointAtDistance(line, lineLengths, split ? a : total - a);
+        const h = headingAtDistance(line, lineLengths, split ? a : total - a);
+        const lateral =
+          roads[k]!.lateralOffsetM +
+          window.offsetM +
+          window.splitM! * smoothstep(a / window.taperM);
+        const own = blockPoint(arm, a, 0).point;
+        const off =
+          Math.hypot(p.x - Math.sin(h) * lateral - own.x, p.y + Math.cos(h) * lateral - own.y) *
+          (1 - smoothstep((a - window.holdM) / window.taperM));
+        if (a === 0) atNode = off;
+        worst = Math.max(worst, off);
+      }
+      return worst - atNode;
+    };
     const halves = members.filter((_, i) => roads[i]!.streetGroupId !== null);
     if (halves.length === 1) {
       const line = bentRay(
@@ -937,7 +968,13 @@ function bendForks(groups: ContinuationGroup[], sources: Road[], ends: RoadConti
         Math.max(...lengths),
         taperM,
       );
-      for (const end of windows) end.reference = line;
+      // TASK-498: as `forkLine` bends the ray only where it holds a branch a lane off its place,
+      // the direction's line is not taken where it holds the other branch more than a lane
+      // farther off its own place than at the node: there the branches part at an angle the
+      // direction's line does not follow, and held on it up to the ease the other branch swung out
+      // and back in an S, its island pinched to a needle (Heathrow n:3859).
+      if (roads.every((_, k) => pulledM(line, k) <= OFF_RAY_M))
+        for (const end of windows) end.reference = line;
       continue;
     }
     if (
@@ -1044,6 +1081,9 @@ function bentRay(
 const SHIFT_SLOPE = 1.5;
 /** The hardest a side-by-side block's ease may turn a branch's lanes: past it, the shift is a turn. */
 const BLOCK_TURN_MAX = Math.PI / 6;
+/** The chord the ease's bend is read on, so that the millimetre back-steps of smoothed
+ * centerlines do not count. */
+const CHORD_M = 2;
 
 /** TASK-080 (B36): a split or merge outside the continuation rule (a branch more than 30 degrees
  * off the trunk axis, an absorbing merge, lane rules that cross) keeps its junction, setbacks and
@@ -1056,7 +1096,10 @@ const BLOCK_TURN_MAX = Math.PI / 6;
  * (Heathrow n:2533). Where one branch alone has the trunk's street name (of unnamed roads, a
  * motorway and its slip, the trunk's class: Zurich n:1117), has its whole lane block (at the
  * median-side edge) and more lanes than the others, and the branches have room to part and ease
- * over the whole speed taper, the block follows that branch's own line. */
+ * over the whole speed taper, the block follows that branch's own line. TASK-498: unless its ease
+ * is not a lane shift (`blockAlong`); then the mean line, as before rule 2. The block holds only
+ * the branches whose own blocks overlap past the cuts; one that holds not the median-side branch
+ * lies on its own branches' mean line. */
 function sideBySide(
   node: CNode,
   nodes: CNode[],
@@ -1169,21 +1212,26 @@ function sideBySide(
       c.roads.map((r) => Math.max(15, Math.min(40, 0.4 * sources[r.idx]!.speedLimitMps * 3.6))),
     ),
   );
-  let apart = 0;
-  for (let k = 1; k < order.length; k++) {
-    const left = order[k - 1]!,
-      right = order[k]!;
-    apart = Math.max(
-      apart,
-      partingM(
-        Math.min(chains[left]!.length, chains[right]!.length),
-        Math.max(...cuts) + easeM,
-        (a) => point(left, a, 1),
-        (a) => point(right, a, -1),
-      ),
+  const partings = order.slice(1).map((right, k) => {
+    const left = order[k]!;
+    return partingM(
+      Math.min(chains[left]!.length, chains[right]!.length),
+      Math.max(...cuts) + easeM,
+      (a) => point(left, a, 1),
+      (a) => point(right, a, -1),
     );
-  }
-  if (apart <= Math.max(...cuts) + 0.5) return;
+  });
+  // TASK-498: the block holds the branches whose own blocks overlap past the cuts. A branch that
+  // has parted from its neighbour by the cut is an arm like any other: its junction ends it. Held
+  // in a block of the others, beside branches it never meets, its lanes were swung off their line
+  // (Heathrow n:2731: Inner Ring West, parted from Camberley Road at the cut, held at the edge of
+  // their block 15 m off its place, 36 degrees).
+  const overlapping = partings.map((m) => m > Math.max(...cuts) + 0.5);
+  const first = overlapping.indexOf(true),
+    last = overlapping.lastIndexOf(true);
+  if (first < 0 || overlapping.slice(first, last).includes(false)) return;
+  const held = order.slice(first, last + 2);
+  let apart = Math.max(...partings.slice(first, last + 1));
   const lanesOf = (i: number) => branches[i]!.lanes.length;
   const trunkSource = sources[trunk.idx]!;
   // The branch with the trunk's street name; of unnamed roads (a motorway), the one of its class.
@@ -1200,67 +1248,107 @@ function sideBySide(
     named[0] === street &&
     roadWidth(sources[branches[street]!.idx]!) === roadWidth(trunkSource) &&
     order.every((i) => i === street || lanesOf(i) < lanesOf(street)) &&
+    held.length === order.length &&
     apart + easeM <= shortest;
   // The group eases together: one taper, the shortest by speed, ending where every chain still
   // has room (a chain that reaches a junction may arrive there side by side).
-  const room = Math.min(...chains.map((c) => (c.junction ? Infinity : c.length)));
+  const room = Math.min(...held.map((i) => (chains[i]!.junction ? Infinity : chains[i]!.length)));
   const taperM = Math.min(room - Math.max(...cuts), easeM);
   if (taperM < 1) return;
   apart = Math.min(apart, room - taperM);
 
-  // The mean line of the branches' own block centres (or the street's) from the node outward,
-  // continued straight beyond the shortest chain.
-  const followed = runsOn ? [street] : chains.map((_, i) => i);
-  const lineM = Math.min(...followed.map((i) => chains[i]!.length));
-  const outward: Vec2[] = [];
-  for (let a = 0; ; a = Math.min(lineM, a + 1)) {
-    const points = followed.map((i) => point(i, a, 0).point);
-    outward.push({
-      x: points.reduce((sum, p) => sum + p.x, 0) / points.length,
-      y: points.reduce((sum, p) => sum + p.y, 0) / points.length,
-    });
-    if (a === lineM) break;
-  }
-  const tip = outward.at(-1)!,
-    before = outward.at(-2)!;
-  const direction = Math.atan2(tip.y - before.y, tip.x - before.x);
-  const beyond = Math.max(...chains.map((c) => c.length)) - lineM + 50;
-  outward.push({
-    x: tip.x + Math.cos(direction) * beyond,
-    y: tip.y + Math.sin(direction) * beyond,
-  });
-  const travel = split ? outward : [...outward].reverse();
-  const travelLengths = cumulativeLengths(travel);
-  const lineLength = travelLengths.at(-1)!;
-  const heading = headingAtDistance(travel, travelLengths, split ? 0 : lineLength);
-  const trunkCentre = blockPoint(trunkArm, 0, 0).point;
-  const centre =
-    -(trunkCentre.x - outward[0]!.x) * Math.sin(heading) +
-    (trunkCentre.y - outward[0]!.y) * Math.cos(heading);
   const widths = chains.map((c) => roadWidth(sources[c.roads[0]!.idx]!));
-  const total = widths.reduce((sum, w) => sum + w, 0);
+  const total = held.reduce((sum, i) => sum + widths[i]!, 0);
   const trunkWidth = roadWidth(sources[trunk.idx]!);
-  let edge = side === 'right' ? centre - trunkWidth / 2 : centre + trunkWidth / 2 - total;
-  // TASK-437 phase 4: the block's ease is a lane shift (`smoothstep`, slope 1.5 at its middle). One
-  // that would turn a branch's lanes by more than 30 degrees, as hard as a turn (the continuation
-  // layout runs branches on within 30 degrees), is not laid: the branches keep their places.
-  {
-    const at = split ? apart : lineLength - apart;
-    const p = pointAtDistance(travel, travelLengths, at);
-    const h = headingAtDistance(travel, travelLengths, at);
-    let held = edge;
-    for (const i of order) {
-      const own = point(i, apart, 0).point;
-      const lateral = -(own.x - p.x) * Math.sin(h) + (own.y - p.y) * Math.cos(h);
-      if (
-        (SHIFT_SLOPE * Math.abs(held + widths[i]! / 2 - lateral)) / taperM >
-        Math.tan(BLOCK_TURN_MAX)
-      )
-        return;
-      held += widths[i]!;
+  // The block along the mean line of the followed branches' own block centres from the node
+  // outward, continued straight beyond the shortest of them; undefined where its ease is not a
+  // lane shift.
+  const blockAlong = (followed: number[]) => {
+    const lineM = Math.min(...followed.map((i) => chains[i]!.length));
+    const outward: Vec2[] = [];
+    for (let a = 0; ; a = Math.min(lineM, a + 1)) {
+      const points = followed.map((i) => point(i, a, 0).point);
+      outward.push({
+        x: points.reduce((sum, p) => sum + p.x, 0) / points.length,
+        y: points.reduce((sum, p) => sum + p.y, 0) / points.length,
+      });
+      if (a === lineM) break;
     }
-  }
-  for (const i of order) {
+    const tip = outward.at(-1)!,
+      before = outward.at(-2)!;
+    const direction = Math.atan2(tip.y - before.y, tip.x - before.x);
+    const beyond = Math.max(...chains.map((c) => c.length)) - lineM + 50;
+    outward.push({
+      x: tip.x + Math.cos(direction) * beyond,
+      y: tip.y + Math.sin(direction) * beyond,
+    });
+    const travel = split ? outward : [...outward].reverse();
+    const travelLengths = cumulativeLengths(travel);
+    const lineLength = travelLengths.at(-1)!;
+    const heading = headingAtDistance(travel, travelLengths, split ? 0 : lineLength);
+    const trunkCentre = blockPoint(trunkArm, 0, 0).point;
+    const centre =
+      -(trunkCentre.x - outward[0]!.x) * Math.sin(heading) +
+      (trunkCentre.y - outward[0]!.y) * Math.cos(heading);
+    // The block keeps the trunk's median-side edge when it holds the branch there; else it lies
+    // on its own branches' line.
+    const edge = !held.includes(street)
+      ? -total / 2
+      : side === 'right'
+        ? centre - trunkWidth / 2
+        : centre + trunkWidth / 2 - total;
+    // The block's place `lateral` to the right of the line, `a` from the node.
+    const heldAt = (a: number, lateral: number) => {
+      const at = split ? a : lineLength - a;
+      const p = pointAtDistance(travel, travelLengths, at);
+      const h = headingAtDistance(travel, travelLengths, at);
+      return { x: p.x - Math.sin(h) * lateral, y: p.y + Math.cos(h) * lateral };
+    };
+    let place = edge;
+    for (const i of held) {
+      const lateral = place + widths[i]! / 2;
+      place += widths[i]!;
+      // TASK-437 phase 4: the block's ease is a lane shift (`smoothstep`, slope 1.5 at its
+      // middle). One that would turn a branch's lanes by more than 30 degrees, as hard as a turn
+      // (the continuation layout runs branches on within 30 degrees), is not laid.
+      const at = heldAt(apart, 0);
+      const h = headingAtDistance(travel, travelLengths, split ? apart : lineLength - apart);
+      const own = point(i, apart, 0).point;
+      const shift = lateral - (-(own.x - at.x) * Math.sin(h) + (own.y - at.y) * Math.cos(h));
+      if ((SHIFT_SLOPE * Math.abs(shift)) / taperM > Math.tan(BLOCK_TURN_MAX)) return undefined;
+      // TASK-498: nor one that bends the lanes, beyond what the two lines it blends bend there,
+      // tighter than the smallest street-corner kerb (`CURB_RADIUS_M`, 6 m): past `apart` the
+      // followed line may still curve away from the branch's own, and the ease then folds the
+      // lanes back across the gap in a kerb step (Heathrow n:3615 and n:3790, where rule 2 held a
+      // slip beside the curving gyratory link: steps of 3 to 4 m radius on 40 and 50 mph roads).
+      const path = (a: number) => {
+        const f = smoothstep((a - apart) / taperM);
+        const from = heldAt(a, lateral),
+          to = point(i, a, 0).point;
+        return [{ x: from.x * (1 - f) + to.x * f, y: from.y * (1 - f) + to.y * f }, from, to];
+      };
+      const bend = (p: Vec2, q: Vec2, r: Vec2) =>
+        Math.abs(
+          Math.atan2(
+            (q.x - p.x) * (r.y - q.y) - (q.y - p.y) * (r.x - q.x),
+            (q.x - p.x) * (r.x - q.x) + (q.y - p.y) * (r.y - q.y),
+          ),
+        );
+      const until = Math.min(apart + taperM, chains[i]!.length);
+      for (let a = apart; a + 2 * CHORD_M <= until; a++) {
+        const [p, q, r] = [path(a), path(a + CHORD_M), path(a + 2 * CHORD_M)];
+        const lines = Math.max(bend(p[1]!, q[1]!, r[1]!), bend(p[2]!, q[2]!, r[2]!));
+        if (bend(p[0]!, q[0]!, r[0]!) - lines > CHORD_M / CURB_RADIUS_M.service) return undefined;
+      }
+    }
+    return { travel, travelLengths, lineLength, edge };
+  };
+  // Rule 2's street line where the ease along it is a lane shift; else the mean line.
+  const block = (runsOn && blockAlong([street])) || blockAlong(held);
+  if (!block) return;
+  const { travel, travelLengths, lineLength } = block;
+  let { edge } = block;
+  for (const i of held) {
     const chain = chains[i]!;
     for (const [k, road] of chain.roads.entries()) {
       const near = chain.starts[k]! + (k === 0 ? trimmedCut(node, nodes, roads, road, pairs) : 0);
