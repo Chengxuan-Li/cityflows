@@ -146,8 +146,9 @@ const TOUCH_M = 0.25;
  * (`roomM`), off every other road's surface (Boston's deck r:700 widened along a curve over
  * r:675 below at 85 m) and off mapped footways beside it, and is not made unless it is then
  * longer than the second road's own taper. A road whose own start is such a gain is painted
- * from its lanes (`paintedCity`) and keeps no widening at its end. The compiled lanes do not
- * move. Not for a direction of a two-way street or a carriageway of a divided one, which would
+ * from its lanes (`paintedCity`) and keeps no widening at its end. Nor where the lanes' move
+ * and the widening would take the road up to a plain node behind it, or the gaining road is
+ * shorter than the width it adds and ends at a junction. The compiled lanes do not move. Not for a direction of a two-way street or a carriageway of a divided one, which would
  * widen across its other direction or median, and not for lane drops.
  */
 export function gainWidenings(
@@ -320,7 +321,18 @@ export function gainWidenings(
       let overM = Math.min(room, shiftTaperM(source, Math.max(...widenM)));
       if (Math.abs(moveM) > 0.01) overM = Math.min(overM, lineM);
       while (long(overM) && !clear(narrow, wide, widenM, overM)) overM *= 0.8;
-      if (long(overM)) {
+      // Where the lanes' move and the widening together take the whole road up to a plain node
+      // behind it, the move would have to run on onto the road before (TASK-221's carried
+      // transitions, decided before this): its lanes kinked there (Freiburg n:1367, 0.10 m).
+      const throughStart =
+        Math.abs(moveM) > 0.01 &&
+        !moves &&
+        incident[narrow.from]!.length === 2 &&
+        overM >= room - 0.01;
+      // A gaining road shorter than the width it adds ends in the junction beyond it, whose corner
+      // with the next arm is then drawn from the widening (Philadelphia n:1119 after a 2.6 m road).
+      const stub = incident[wide.to]!.length > 2 && roomM(wide.idx) < alignedM[0] + alignedM[1];
+      if (long(overM) && !throughStart && !stub) {
         end.widenM = widenM;
         end.widenOverM = overM;
         end.widenFromOwn = true;

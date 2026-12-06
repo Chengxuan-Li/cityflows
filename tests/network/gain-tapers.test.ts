@@ -10,7 +10,11 @@ import { osm } from '../importers/junction-group-osm';
 // gaining road's surface starts at its full width (Sindelfingen n:594: one lane opened to four
 // within 10 m of a 20 m way).
 
-function chain(lengths: number[], lanes: string[]) {
+function chain(
+  lengths: number[],
+  lanes: string[],
+  extra: { id: number; tags: Record<string, string>; points: [number, number][] }[] = [],
+) {
   let x = -lengths.reduce((a, b) => a + b) / 2;
   const ways = lengths.map((length, i) => {
     const points: [number, number][] = [
@@ -24,7 +28,7 @@ function chain(lengths: number[], lanes: string[]) {
       points,
     };
   });
-  const result = importOsm(osm(ways), { importerVersion: 'test' });
+  const result = importOsm(osm([...ways, ...extra]), { importerVersion: 'test' });
   if (!result.ok) throw new Error(JSON.stringify(result.diagnostics.slice(0, 3)));
   const compiled = compile(result.city);
   if (!compiled.ok) throw new Error(JSON.stringify(compiled.diagnostics.slice(0, 3)));
@@ -101,4 +105,32 @@ test('the edges run from the first road to the second block without a belly or a
     const [narrow, wide] = roads as [CRoad, CRoad, CRoad];
     expect(widthAt(narrow, last(narrow))).toBeCloseTo(widthAt(wide, 0), 2);
   }
+});
+
+test('the move of the lanes and the widening do not run up to a plain node behind the road', () => {
+  // Freiburg n:1367: the road before a gain would carry both over its whole length, and its lanes
+  // kinked where they continue the road behind it.
+  const { roads } = chain([120, 24, 40, 120], ['1', '1', '4', '4']);
+  const [, short, wide] = roads as [CRoad, CRoad, CRoad, CRoad];
+  expect(widthAt(short, last(short))).toBeCloseTo(widthAt(short, 0), 2);
+  expect(widthAt(wide, 0)).toBeLessThan(widthAt(wide, last(wide)) - 1);
+  // With room for both before the plain node, it widens (the first test's case).
+  const { roads: longer } = chain([120, 30, 40, 120], ['1', '1', '4', '4']);
+  expect(widthAt(longer[1]!, last(longer[1]!))).toBeGreaterThan(widthAt(longer[1]!, 0) + 1);
+});
+
+test('a gaining road shorter than the width it adds into a junction is left', () => {
+  // Philadelphia n:1119: a 2.6 m two-lane road between the gain and a junction; the widening
+  // drew the junction's corner with the next arm sharp.
+  const cross = (id: number, y: number) => ({
+    id,
+    tags: { highway: 'residential', name: `X${id}` },
+    points: [
+      [91, 0],
+      [91, y],
+    ] as [number, number][],
+  });
+  const { roads } = chain([120, 60, 2], ['1', '1', '2'], [cross(10, 60), cross(11, -60)]);
+  const [, before] = roads as [CRoad, CRoad, CRoad];
+  expect(widthAt(before, last(before))).toBeCloseTo(widthAt(before, 0), 2);
 });

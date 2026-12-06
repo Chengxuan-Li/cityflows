@@ -28,8 +28,9 @@ const pins = {
   // TASK-385: the walk meshes follow Freiburg's tagged road widths and placement.
   // TASK-431: four roads' forks; the sidewalk openings beside them move.
   // TASK-437 phase 3: the kerbs at n:651/n:652 and n:413 follow the transitions' lane blocks.
-  // TASK-440 phase 2: lane gains taper on the road before (gainWidenings) and the walk and rail beside them follow.
-  freiburg: 'da7b34266fd8bf2c9f1e63f837113b03f5a1c75279c4481ab15b965ad740d4ea',
+  // TASK-440 phase 2: lane gains taper on the road before (gainWidenings) and the walk and rail beside them
+  // follow; the guards leave r:1906's gain (n:1367) as on main.
+  freiburg: 'e42b08ea54bd0939c0ab065b643f1e01bee791728f8cf15fa40ff059377b5e63',
   // TASK-432: lot aisles are drawn up to the kerb of a street they are not joined to.
   munich: '4a35d558fc46ed8c1a6d901fcd04886d64eccaaa1bfbb6a98ea2eb27fecba110',
   // TASK-348 + TASK-351: both on main (crossings laid out as plain nodes; the new circulation core).

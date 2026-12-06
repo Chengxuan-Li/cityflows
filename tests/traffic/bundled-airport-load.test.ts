@@ -79,7 +79,8 @@ const pins = [
   },
   {
     id: 'heathrow',
-    compiled: '25dee678482959f9f8ada215aa36b41eb313cf4f06ffc65022e9966feeb4831c',
+    // TASK-440 phase 2: on the Heathrow archive rebuilt with the gain tapers (pk:11453 holds 1 bay, not 2)
+    compiled: 'a94fc87517f0ad260f0ff25fc3c66320b9bb20e80f636124a95ec573b941bac4',
     state: [1700090187, 1519748236],
     board: '435dc959537475c17c6bf90a6934b8882ab64c0773940341c03a49d4c60e3e98',
     transit: 'cd8475497a27509ea33bd051e388325dd032388ecfaf720b375a6766229165eb',

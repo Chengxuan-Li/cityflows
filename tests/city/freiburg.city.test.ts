@@ -273,7 +273,9 @@ test('Freiburg passes its own gate at the showcase demand', () => {
     // `transit` and `nextId` change, and the state hash stays (the station has no entrance, so no rider).
     // TASK-488: rebuilt; context water only (`sub` from `water=*` and the waterway class, 13 tunnelled
     // streams out); with those masked the city is as before, and the state hash stays.
-    'dcc080cc0f4f3d6a616ee797f2f3ccaa55bc3e9539730e72786b97eec4817e5f',
+    // TASK-440 phase 2: rebuilt with the gain tapers; p:2439's entry on r:2156 moves 2 cm (the gaining
+    // roads' geometry), no id shifts.
+    '0b9fa69cb579f44f13a5f5fa8f3bbdc52af03f32379f78a2c77e902c3e88ce26',
   );
   // TASK-204 re-pinned (group chains follow the route's planned movements; changes off the
   // planned lane prepare for a later turn).
@@ -342,8 +344,9 @@ test('Freiburg passes its own gate at the showcase demand', () => {
   // TASK-437 phase 3: three mapped transitions (r:775 at n:652, r:818 at n:413, r:877 at n:131)
   // run on from the lanes they continue; the cuts at those nodes move (1,528 completed).
   // TASK-440 phase 2: lane gains taper on the road before (`gainWidenings`; r:2171 into r:1548 and
-  // 12 more gains in Freiburg).
-  expect(morning.stateHash).toBe(3338435625);
+  // 11 more gains in Freiburg; r:1906's gain at n:1367 is left, where its lanes' move would run up to
+  // the plain node behind it), on the archive rebuilt with them (p:2439's entry moves 2 cm).
+  expect(morning.stateHash).toBe(352313848);
   expect(morning.failedByReason.gridlocked).toBe(0);
   expect(morning.stalledHeads).toBe(0);
   expect(morning.failedByReason.no_route).toBe(0);
