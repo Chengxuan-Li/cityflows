@@ -8,6 +8,7 @@ import {
   nearestOnPolyline,
   pointInPolygon,
   polylineCrossings,
+  segmentDistance,
   type PreparedRing,
 } from '../geo/polyline';
 import type { Vec2 } from '../geo/vec2';
@@ -20,6 +21,128 @@ const closed = (ring: Vec2[]) => [...ring, ring[0]!];
 
 /** TASK-432: the step a lot-interior junction's first bay slides towards its corner. */
 const SLIDE_M = 0.25;
+
+/** A body's outline: its middle `pose`, its heading, its length and width. */
+export function bodyQuad(
+  pose: Vec2 & { heading: number },
+  body: { lengthM: number; widthM: number },
+): Vec2[] {
+  const c = Math.cos(pose.heading),
+    s = Math.sin(pose.heading);
+  return [
+    [1, 1],
+    [1, -1],
+    [-1, -1],
+    [-1, 1],
+  ].map(([l, w]) => ({
+    x: pose.x + (c * l! * body.lengthM - s * w! * body.widthM) / 2,
+    y: pose.y + (s * l! * body.lengthM + c * w! * body.widthM) / 2,
+  }));
+}
+
+/** How deep two convex outlines overlap (separating axes): the least shift that parts them, at
+ * most 0 when they are apart. */
+export function overlapDepth(a: readonly Vec2[], b: readonly Vec2[]): number {
+  let least = Infinity;
+  for (const ring of [a, b])
+    for (let i = 0; i < ring.length; i++) {
+      const p = ring[i]!,
+        q = ring[(i + 1) % ring.length]!;
+      const length = Math.hypot(q.x - p.x, q.y - p.y);
+      if (length < 1e-9) continue;
+      const nx = (q.y - p.y) / length,
+        ny = (p.x - q.x) / length;
+      let minA = Infinity,
+        maxA = -Infinity,
+        minB = Infinity,
+        maxB = -Infinity;
+      for (const v of a) {
+        const d = v.x * nx + v.y * ny;
+        minA = Math.min(minA, d);
+        maxA = Math.max(maxA, d);
+      }
+      for (const v of b) {
+        const d = v.x * nx + v.y * ny;
+        minB = Math.min(minB, d);
+        maxB = Math.max(maxB, d);
+      }
+      least = Math.min(least, maxA - minB, maxB - minA);
+      if (least <= 0) return least;
+    }
+  return least;
+}
+
+/** TASK-503: the largest body that parks in a bay (the simulation's van) and the one that drives
+ * through a car park past it. */
+const VAN_BODY = { lengthM: 5.5, widthM: 2 };
+/** A body may touch another's outline; this is rounding, not reach. */
+const TOUCH_M = 0.02;
+
+/**
+ * TASK-503: where a van's body stands while it drives a bend of a lane or movement near `box`:
+ * front on the path, rear a body length back along it, so on a tight corner the body cuts the
+ * chord. Only the stretches whose body leaves the path's own band are kept (a straight one lies
+ * in the lane, which the road surface already keeps bays off). `grade` filters by level.
+ */
+function bendBodies(
+  compiled: CompiledCity,
+  box: { minX: number; minY: number; maxX: number; maxY: number },
+  level: (lane: number, node: number) => boolean,
+): { quad: Vec2[]; at: Vec2 }[] {
+  const reach = VAN_BODY.lengthM + 2;
+  const inBox = (line: readonly Vec2[]) =>
+    line.some(
+      (p) =>
+        p.x >= box.minX - reach &&
+        p.x <= box.maxX + reach &&
+        p.y >= box.minY - reach &&
+        p.y <= box.maxY + reach,
+    );
+  const paths: Vec2[][] = [];
+  for (const m of compiled.movements) {
+    if (m.lengthM <= 0.01 || !inBox(m.polyline) || !level(-1, m.node)) continue;
+    const from = compiled.lanes[m.fromLane]!,
+      to = compiled.lanes[m.toLane]!;
+    // The body length before the movement on its lane, and after it on the next.
+    const tail = from.polyline.filter(
+      (_, i) => from.cumulative[i]! >= from.lengthM - VAN_BODY.lengthM,
+    );
+    const head = to.polyline.filter((_, i) => to.cumulative[i]! <= VAN_BODY.lengthM);
+    paths.push([
+      pointAtDistance(from.polyline, from.cumulative, Math.max(0, from.lengthM - VAN_BODY.lengthM)),
+      ...tail.slice(0, -1),
+      ...m.polyline,
+      ...head.slice(1),
+      pointAtDistance(to.polyline, to.cumulative, Math.min(to.lengthM, VAN_BODY.lengthM)),
+    ]);
+  }
+  for (const lane of compiled.lanes)
+    if (lane.polyline.length > 2 && inBox(lane.polyline) && level(lane.idx, -1))
+      paths.push(lane.polyline);
+  const bodies: { quad: Vec2[]; at: Vec2 }[] = [];
+  for (const path of paths) {
+    const cumulative = cumulativeLengths(path),
+      length = cumulative.at(-1)!;
+    for (let s = VAN_BODY.lengthM; s <= length + 1e-9; s += 0.25) {
+      const front = pointAtDistance(path, cumulative, s),
+        rear = pointAtDistance(path, cumulative, s - VAN_BODY.lengthM);
+      // Straight between rear and front: the body lies in the path's band.
+      let bent = false;
+      for (let t = s - VAN_BODY.lengthM + 0.5; t < s && !bent; t += 0.5)
+        bent = segmentDistance(pointAtDistance(path, cumulative, t), rear, front) > 0.05;
+      if (!bent) continue;
+      const at = { x: (front.x + rear.x) / 2, y: (front.y + rear.y) / 2 };
+      bodies.push({
+        at,
+        quad: bodyQuad(
+          { ...at, heading: Math.atan2(front.y - rear.y, front.x - rear.x) },
+          VAN_BODY,
+        ),
+      });
+    }
+  }
+  return bodies;
+}
 
 function overlaps(a: PreparedRing, b: PreparedRing): boolean {
   if (
@@ -138,6 +261,16 @@ export function generateStalls(city: City, compiled: CompiledCity): CLot[] {
         ? obstacleIndex.search(minX, minY, maxX, maxY).map((i) => obstacles[i]!)
         : [];
       const above = nearby.filter((o) => !sameGrade(o.layer));
+      // TASK-503: a bay stands clear of the bodies that drive the bends near it at its level.
+      const bends = bendBodies(compiled, boundary.box, (lane, node) =>
+        sameGrade(
+          lane >= 0
+            ? (city.roads[compiled.roads[compiled.lanes[lane]!.road]!.id]!.layer ??
+                city.nodes[compiled.nodes[compiled.roads[compiled.lanes[lane]!.road]!.from]!.id]!
+                  .layer)
+            : city.nodes[compiled.nodes[node]!.id]!.layer,
+        ),
+      );
       const local = [
         ...nearby.filter((o) => sameGrade(o.layer)).map((o) => o.ring),
         ...(lot.exclusions ?? [])
@@ -229,6 +362,17 @@ export function generateStalls(city: City, compiled: CompiledCity): CLot[] {
               (o) =>
                 overlaps(candidate, o.ring) &&
                 overhead(o, corners, position, compiled.index.road.get(id)!),
+            )
+          )
+            return false;
+          // TASK-503: TASK-447 H in a car park: no parked body in what a body driving past
+          // sweeps, also where it turns a tight lot corner and cuts it (TASK-432's 1.5 m curbs).
+          const parked = bodyQuad({ ...position, heading }, VAN_BODY);
+          if (
+            bends.some(
+              ({ quad, at }) =>
+                Math.hypot(at.x - position.x, at.y - position.y) < VAN_BODY.lengthM + 0.5 &&
+                overlapDepth(parked, quad) > TOUCH_M,
             )
           )
             return false;

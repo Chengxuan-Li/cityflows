@@ -21,6 +21,9 @@ import { COMPLETED, FAILED, type Vehicles } from './vehicle';
 import { parkingHash } from './hash';
 import { KEEP_CLEAR_STOP_M, keepClearStand } from './keep-clear';
 import {
+  angleDelta,
+  bayApproach,
+  bayManoeuvre,
   bodyClearLane,
   bodyClearOf,
   exitSweep,
@@ -32,8 +35,11 @@ import {
   manoeuvrePath,
   manoeuvreLaneReach,
   motionPath,
+  nearBays,
+  parkedOutline,
   parkedPose,
   pathPose,
+  sweepMeets,
   type BodyLevel,
   type LaneBand,
   type LaneCrossing,
@@ -276,6 +282,145 @@ export function createParking(
   const prefersStreet = (id: number) =>
     rng.derive(trips[id]!.personId ?? trips[id]!.id).next() < params.streetParkingShare;
   const small = (id: number) => vehicles.vclass[id]! < 2;
+  /* TASK-503: bays are sized for the design car (2.5 m by 5.0 m, 5.5 m parallel), so a van's
+   * manoeuvre into or out of one, or a car's beside a parked van, can reach into the next bay.
+   * A vehicle takes a bay only where its manoeuvres clear the bodies in or bound for the bays
+   * around it and theirs clear its own: a van uses the next bay's room while it is free, as a
+   * driver of a long vehicle looks for two bays. Two cars are not checked: the bays and their
+   * manoeuvres are laid out for them. */
+  const bayPathCache = new Map<number, MotionPath[]>();
+  const bayHits = new Map<number, boolean>();
+  const pullIns = new Map<string, { drive: MotionPath; park: MotionPath }>();
+  const bodyOf = (van: boolean) => params.vehicleClasses[van ? 'van' : 'car'];
+  /** A lot's circulation path between a connector and a stall (`out`: from the stall). */
+  function lotRoute(slot: number, connector: number, direction: 'in' | 'out') {
+    const space = spaces[slot]!,
+      graph = lotGraph(space.parking);
+    const nodes = graph && lotPath(graph, connector, space.lotStall!, direction);
+    if (!nodes) return undefined;
+    if (direction === 'out') nodes.reverse();
+    const points = nodes.map((i) => graph.nodes[i]!);
+    if (points.length === 1) points.push(points[0]!);
+    return motionPath(points);
+  }
+  /** TASK-503: a lot arrival's drive to its stall and its pull-in. Where the pull-in turns before
+   * the stall's node (`bayApproach`), the drive ends there, on its last straight run. */
+  function lotPullIn(slot: number, connector: number, van: boolean) {
+    const key = `${slot}:${connector}:${Number(van)}`;
+    let plan = pullIns.get(key);
+    if (plan) return plan;
+    const route = lotRoute(slot, connector, 'in');
+    if (!route) throw new Error('Reserved stall has no circulation path');
+    // The straight run that ends at the stall's node: segments within 3 degrees of the last.
+    const { points, cumulative, lengthM: endM } = route,
+      direction = (i: number) =>
+        Math.atan2(points[i + 1]!.y - points[i]!.y, points[i + 1]!.x - points[i]!.x);
+    let first = points.length - 2;
+    while (
+      first > 0 &&
+      Math.abs(angleDelta(direction(first - 1), direction(points.length - 2))) < 0.05
+    )
+      first--;
+    const runM = first >= 0 ? endM - cumulative[first]! : 0;
+    const { lengthM, widthM } = bodyOf(van);
+    const { path, cutM } = bayApproach(
+      compiled,
+      spaces[slot]!,
+      pathPose(route, endM),
+      false,
+      lengthM,
+      widthM,
+      runM,
+    );
+    const atM = endM - cutM;
+    const kept = [
+      ...points.filter((_, i) => cumulative[i]! < atM - 1e-6),
+      pointAtDistance(points, cumulative, atM),
+    ];
+    if (kept.length === 1) kept.push(kept[0]!);
+    pullIns.set(key, (plan = { drive: cutM > 0 ? motionPath(kept) : route, park: path }));
+    return plan;
+  }
+  /** Every manoeuvre a car (`van`: a van) makes into and out of a bay, from and to each pose it
+   * can come from and leave to. */
+  function bayPaths(slot: number, van: boolean) {
+    const key = slot * 2 + Number(van);
+    let paths = bayPathCache.get(key);
+    if (paths) return paths;
+    const s = spaces[slot]!,
+      f = compiled.parking[s.parking]!,
+      graph = lotGraph(f.idx);
+    const at = (connector: number) => {
+      const c = compiled.connectors[connector]!,
+        l = compiled.lanes[c.lane]!;
+      return {
+        ...pointAtDistance(l.polyline, l.cumulative, c.positionM),
+        heading: headingAtDistance(l.polyline, l.cumulative, c.positionM),
+      };
+    };
+    const { lengthM, widthM } = bodyOf(van);
+    const poses: { pose: ParkingPose; leaving: boolean }[] = [],
+      ins: MotionPath[] = [];
+    if (!s.manoeuvre) paths = [];
+    else if (f.kind === 'lot') {
+      for (const c of f.connectorsIn)
+        if (graph && lotPath(graph, c, s.lotStall!, 'in')) ins.push(lotPullIn(slot, c, van).park);
+      for (const c of f.connectorsOut) {
+        const route = c === s.departure ? undefined : lotRoute(slot, c, 'out');
+        const pose = route ? pathPose(route, 0) : c === s.departure ? at(c) : undefined;
+        if (pose) poses.push({ pose, leaving: true });
+      }
+    } else if (s.connector >= 0)
+      poses.push(
+        { pose: at(s.connector), leaving: false },
+        { pose: at(s.connector), leaving: true },
+      );
+    const seen = new Set<string>();
+    paths ??= poses
+      .filter(({ pose, leaving }) => {
+        const k = `${leaving}:${pose.x.toFixed(2)}:${pose.y.toFixed(2)}:${pose.heading.toFixed(3)}`;
+        return !seen.has(k) && !!seen.add(k);
+      })
+      .map(({ pose, leaving }) => bayManoeuvre(compiled, s, pose, leaving, lengthM, widthM))
+      .concat(ins);
+    bayPathCache.set(key, paths);
+    return paths;
+  }
+  /** Whether a car (`van`) manoeuvring at bay `s` meets the body parked in bay `t`. */
+  function bayHit(s: number, van: boolean, t: number, tVan: boolean) {
+    const key = ((s * 2 + Number(van)) * spaces.length + t) * 2 + Number(tVan);
+    let hit = bayHits.get(key);
+    if (hit === undefined) {
+      const { lengthM, widthM } = bodyOf(van),
+        other = bodyOf(tVan);
+      const outline = parkedOutline(spaces[t]!, other.lengthM, other.widthM);
+      hit = bayPaths(s, van).some((p) => sweepMeets(p, lengthM, widthM, outline));
+      bayHits.set(key, hit);
+    }
+    return hit;
+  }
+  /** The bays around `slot` whose bodies vehicle `id`'s manoeuvres there would meet, or whose
+   * manoeuvres would meet its body (all of them: `first`, the first only). */
+  function bayConflicts(slot: number, id: number, first = false) {
+    const found: number[] = [];
+    if (id < 0 || !spaces[slot]!.manoeuvre) return found;
+    const van = vehicles.vclass[id] !== 0;
+    for (const t of nearBays(compiled, slot)) {
+      const holder =
+        stock[t] !== -1 ? stock[t]! : reserved[t] !== -1 ? reserved[t]! : claimedBy[t]!;
+      if (holder === -1 || holder === id) continue;
+      const tVan =
+        (holder === -2 || stock[t] !== -1 ? classes[t]! : vehicles.vclass[holder]!) !== 0;
+      if (!van && !tVan) continue;
+      if (bayHit(slot, van, t, tVan) || (spaces[t]!.manoeuvre && bayHit(t, tVan, slot, van))) {
+        found.push(t);
+        if (first) break;
+      }
+    }
+    return found;
+  }
+  /** Whether vehicle `id` may take bay `slot` beside the bodies around it. */
+  const bayFits = (slot: number, id: number) => !bayConflicts(slot, id, true).length;
   // Lead (TASK-103 merge): memoized per place; load asked it twice per trip.
   const nearHomeCache = new Map<number, CompiledCity['parking']>();
   const nearHome = (place: number) => {
@@ -519,7 +664,27 @@ export function createParking(
     if (facility) {
       available[facility.idx]!--;
       const eligible = usableSpaces(facility).filter(ours);
-      const slot = eligible.length ? rng.derive(`origin:${trip.id}`).pick(eligible) : undefined;
+      let slot = eligible.length ? rng.derive(`origin:${trip.id}`).pick(eligible) : undefined;
+      // TASK-503: a van starts where its manoeuvres clear its neighbours. With no such bay it
+      // takes one whose neighbours it meets hold only the stock no trip's car stands for; that
+      // stock leaves them, as a van parked in a row uses the next bay's room.
+      if (slot !== undefined && !bayFits(slot, id)) {
+        const fitting = eligible.filter((s) => bayFits(s, id));
+        const spare = (t: number) => stock[t] === -2 && availableSpaces[t] === -2;
+        const roomy = fitting.length
+          ? []
+          : eligible.filter((s) => bayConflicts(s, id).every(spare));
+        if (fitting.length) slot = rng.derive(`origin-fit:${trip.id}`).pick(fitting);
+        else if (roomy.length) {
+          slot = rng.derive(`origin-room:${trip.id}`).pick(roomy);
+          for (const t of bayConflicts(slot, id)) {
+            stock[t] = availableSpaces[t] = -1;
+            const f = spaces[t]!.parking;
+            occupied[f]!--;
+            if (available[f]! > 0) available[f]!--;
+          }
+        }
+      }
       if (slot !== undefined) {
         originSpaces[id] = slot;
         availableSpaces[slot] = -1;
@@ -767,12 +932,17 @@ export function createParking(
     const claim = claimedSpaces[id]!;
     if (claim >= 0)
       return claimReachable(compiled, connector, claim, id) ? spaces[claim] : undefined;
-    const scores = spaceScores(connector, id, vacated);
-    if (!scores.length) return undefined;
-    if (f.kind !== 'lot' || id < 0) return scores[0]!.slot;
-    const good = scores.filter(
-      (s) => s.score <= scores[0]!.score + params.stallChoiceSlackM + 1e-9,
-    );
+    const all = spaceScores(connector, id, vacated);
+    // TASK-503: only the bays whose manoeuvres clear the bodies around them (`bayFits`).
+    const first = all.findIndex((s) => bayFits(s.slot.idx, id));
+    if (first === -1) return undefined;
+    if (f.kind !== 'lot' || id < 0) return all[first]!.slot;
+    const good = all
+      .slice(first)
+      .filter(
+        (s) =>
+          s.score <= all[first]!.score + params.stallChoiceSlackM + 1e-9 && bayFits(s.slot.idx, id),
+      );
     return rng.derive(`stall:${trips[id]!.id}`).pick(good).slot;
   }
   /** The free spaces this car may take from `connector`, best first. */
@@ -836,7 +1006,8 @@ export function createParking(
         (f.kind === 'roadside'
           ? spaces[i]!.connector === connector
           : Number.isFinite(entry?.distances[graph!.stallNodes[spaces[i]!.lotStall!]!])) &&
-        (!checkExit || departure(nextTrip[id]!).spaces[i]),
+        (!checkExit || departure(nextTrip[id]!).spaces[i]) &&
+        (!needRoom || bayFits(i, id)),
     );
   }
   function full(connector: number, id = -1) {
@@ -858,6 +1029,8 @@ export function createParking(
   let approachReach = new Float64Array(spaces.length * 2).fill(NaN);
   /** TASK-164: the nearest lane station a lot bay's departure sweeps while it backs out. */
   let leaveRear = new Float64Array(spaces.length * 2).fill(NaN);
+  /** TASK-503: the lane reach of each bay's leave, by class (its pull-in's may differ). */
+  let leaveReach = new Float64Array(spaces.length * 2).fill(NaN);
   const clearHolds = new Map<number, boolean>();
   /** TASK-164: by bay, the exits its departure does not drive past. */
   const missed = new Map<number, number[]>();
@@ -939,14 +1112,9 @@ export function createParking(
     };
   };
   const localPath = (slot: number, connector: number, reverse = false) => {
-    const space = spaces[slot]!,
-      graph = lotGraph(space.parking)!;
-    const nodes = lotPath(graph, connector, space.lotStall!, reverse ? 'out' : 'in');
-    if (!nodes) throw new Error('Reserved stall has no circulation path');
-    if (reverse) nodes.reverse();
-    const points = nodes.map((i) => graph.nodes[i]!);
-    if (points.length === 1) points.push(points[0]!);
-    return motionPath(points);
+    const path = lotRoute(slot, connector, reverse ? 'out' : 'in');
+    if (!path) throw new Error('Reserved stall has no circulation path');
+    return path;
   };
   /** Whether a parked car leaving by `connector` starts in its lot: not by its bay's departure. */
   const isLotSpace = (id: number, connector: number) => {
@@ -1199,14 +1367,15 @@ export function createParking(
    * bounding box. They depend on the city alone, and an arrival blocked by departures tests every
    * space of the lot against them each step it waits, so they are kept (until a live edit). */
   const arrivalSweeps = new Map<string, { points: Vec2[]; bounds: number[] }>();
-  function arrivalSweep(s: CParkingSpace, connector: number, lengthM: number) {
-    const key = `${s.idx}:${connector}:${lengthM}`;
+  function arrivalSweep(s: CParkingSpace, connector: number, van: boolean) {
+    const { lengthM } = bodyOf(van),
+      key = `${s.idx}:${connector}:${lengthM}`;
     let sweep = arrivalSweeps.get(key);
     if (sweep) return sweep;
-    const p = localPath(s.idx, connector),
+    const { drive: p, park: into } = lotPullIn(s.idx, connector, van),
       parked = parkedPose(s, lengthM),
       points: Vec2[] = [body(parked, lengthM)[0]!];
-    for (const part of [p, manoeuvrePath(pathPose(p, p.lengthM), parked, false, false, lengthM)])
+    for (const part of [p, into])
       for (let at = 0; ; at = Math.min(part.lengthM, at + 0.5)) {
         points.push(pathPose(part, at));
         if (at >= part.lengthM) break;
@@ -1391,14 +1560,8 @@ export function createParking(
     if (!lot && available < approachReach[key]!) return undefined;
     const from = lanePose(connector);
     let path = lot
-      ? localPath(slot.idx, connector)
-      : manoeuvrePath(
-          from,
-          parkedPose(slot, length(id)),
-          slot.layout === 'parallel',
-          false,
-          length(id),
-        );
+      ? lotPullIn(slot.idx, connector, vehicles.vclass[id] !== 0).drive
+      : bayManoeuvre(compiled, slot, from, false, length(id), width(id));
     if (!lot && leader !== -1) {
       const lane = compiled.lanes[compiled.connectors[connector]!.lane]!;
       const reach = Number.isNaN(approachReach[key])
@@ -1433,7 +1596,7 @@ export function createParking(
           };
         });
       const clear = (s: CParkingSpace) => {
-        const { points, bounds } = arrivalSweep(s, connector, length(id));
+        const { points, bounds } = arrivalSweep(s, connector, vehicles.vclass[id] !== 0);
         return !departing.some(
           ({ bodies, clearance, box }) =>
             box[0]! <= bounds[2]! &&
@@ -1453,10 +1616,10 @@ export function createParking(
       if (departing.length && !clear(slot)) {
         const other = spaceScores(connector, id)
           .map((s) => s.slot)
-          .find((s) => s !== slot && clear(s));
+          .find((s) => s !== slot && clear(s) && bayFits(s.idx, id));
         if (!other) return undefined;
         slot = other;
-        path = localPath(other.idx, connector);
+        path = lotPullIn(other.idx, connector, vehicles.vclass[id] !== 0).drive;
       }
       if (
         [...atFacility(motionsIn, slot.parking)].some(([otherId, m]) => {
@@ -1682,6 +1845,25 @@ export function createParking(
               target,
               Math.max(m.progressM, hit.along - length(otherId) - params.idm.minGapM),
             );
+          // TASK-503: a body turning into or backing out of its bay can stand across this path
+          // off its line: the drive stops short of where it crosses.
+          if (other.phase === 'park' || other.phase === 'leave') {
+            const c = Math.cos(other.pose.heading),
+              s = Math.sin(other.pose.heading),
+              across = (width(id) + width(otherId)) / 2;
+            for (const back of [0, 0.5, 1]) {
+              const point = {
+                x: other.pose.x - c * back * length(otherId),
+                y: other.pose.y - s * back * length(otherId),
+              };
+              const crossing = nearestOnPolyline(m.path.points, point);
+              if (crossing.away < across && crossing.along >= m.progressM - 1e-6)
+                target = Math.min(
+                  target,
+                  Math.max(m.progressM, crossing.along - params.idm.minGapM),
+                );
+            }
+          }
           // The first shared vertex is a merge. Whoever is already across it keeps it
           // until their rear clears; simultaneous approaches use distance, then id.
           for (const { at, along } of meetings(m.path, other.path)) {
@@ -1760,12 +1942,7 @@ export function createParking(
       }
       if (target < end - 1e-8) continue;
       if (m.phase === 'drive_in') {
-        nextPath(
-          m,
-          manoeuvrePath(m.pose, parkedPose(space, length(id)), false, false, length(id)),
-          'park',
-          timeS,
-        );
+        nextPath(m, lotPullIn(m.slot, m.connector, vehicles.vclass[id] !== 0).park, 'park', timeS);
       } else if (m.phase === 'park') {
         if (m.laneHeld && m.lot) callbacks.occupy?.(id, -1, 0, 0);
         else if (m.laneHeld) callbacks.clearLane(id);
@@ -1936,22 +2113,11 @@ export function createParking(
       const c = compiled.connectors[slot.departure ?? slot.connector]!,
         lane = compiled.lanes[c.lane]!,
         key = slot.idx * 2 + vehicles.vclass[id]!;
-      const path = () =>
-        manoeuvrePath(
-          lanePose(c.idx),
-          parkedPose(slot, length(id)),
-          slot.layout === 'parallel',
-          false,
-          length(id),
-        );
-      if (Number.isNaN(approachReach[key]))
-        approachReach[key] = manoeuvreLaneReach(
-          path(),
-          lane,
-          length(id),
-          params.vehicleClasses[vehicles.vclass[id] === 0 ? 'car' : 'van'].widthM,
-        );
-      const reach = approachReach[key]!;
+      // TASK-503: the leave it will drive, which may back past the connector before it drives on.
+      const path = () => bayManoeuvre(compiled, slot, lanePose(c.idx), true, length(id), width(id));
+      if (Number.isNaN(leaveReach[key]))
+        leaveReach[key] = manoeuvreLaneReach(path(), lane, length(id), width(id));
+      const reach = leaveReach[key]!;
       for (let other = vehicles.last(c.lane); other !== -1; other = vehicles.previous[other]!) {
         if (vehicles.position[other]! < c.positionM) continue;
         if (vehicles.position[other]! - length(other) - params.idm.minGapM < reach) return false;
@@ -2103,7 +2269,7 @@ export function createParking(
           const out = lot ? driveOut(id, slot, connector) : null;
           const to = out ? pathPose(out.path, 0) : lanePose(connector);
           const pose = parkedPose(space, length(id));
-          const path = manoeuvrePath(pose, to, space.layout === 'parallel', true, length(id));
+          const path = bayManoeuvre(compiled, space, to, true, length(id), width(id));
           reserved[slot] = id;
           setMotion(id, {
             phase: 'leave',
@@ -2503,10 +2669,14 @@ export function createParking(
       prepareDepartures();
       approachReach = new Float64Array(spaces.length * 2).fill(NaN);
       leaveRear = new Float64Array(spaces.length * 2).fill(NaN);
+      leaveReach = new Float64Array(spaces.length * 2).fill(NaN);
       clearHolds.clear();
       missed.clear();
       drives.clear();
       arrivalSweeps.clear();
+      bayPathCache.clear();
+      bayHits.clear();
+      pullIns.clear();
       crosswalkStops.clear();
       markCrossings();
     },

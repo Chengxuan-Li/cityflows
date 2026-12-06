@@ -2,7 +2,7 @@ import { headingAtDistance, pointAtDistance } from '../geo/polyline';
 import type { CConnector, CompiledCity } from '../network';
 import type { SimParams } from '../schema';
 import { idmAcceleration } from './idm';
-import { manoeuvreLaneBounds, manoeuvrePath, parkedPose } from './manoeuvre';
+import { bayManoeuvre, manoeuvreLaneBounds } from './manoeuvre';
 import type { createParking } from './parking';
 import { createVehicleProfiles, DRIVING, QUEUED_ORIGIN, type Vehicles } from './vehicle';
 
@@ -74,12 +74,13 @@ export function createOriginCourtesy(
           ...pointAtDistance(lane.polyline, lane.cumulative, connector.positionM),
           heading: headingAtDistance(lane.polyline, lane.cumulative, connector.positionM),
         };
-        const path = manoeuvrePath(
-          parkedPose(slot, profile(id).lengthM),
+        const path = bayManoeuvre(
+          compiled,
+          slot,
           to,
-          slot.layout === 'parallel',
           true,
           profile(id).lengthM,
+          profile(id).widthM,
         );
         const bounds = manoeuvreLaneBounds(path, lane, profile(id).lengthM, profile(id).widthM);
         if (!bounds) return;
