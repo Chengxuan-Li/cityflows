@@ -19,25 +19,27 @@ import { limit } from '../timeouts';
 // a mapped area's bays move only within it (London City, Lübeck, Munich and Zurich lose a few more).
 // TASK-432 merged on main d11b465b: every city's lots gain bays up to their own junction corners, so the
 // cars parked at the start move every state (rebuilt archives; short trains and trams unchanged).
+// TASK-503: lot bays a turning van's body sweeps are left out, and a van starts only in a bay whose
+// manoeuvres clear its neighbours, so the cars parked at the start move every state.
 const cities = [
   // TASK-447 rule 4: Boston's and Zurich's car parks leave the motorway, ramp and bridge, so their parking state moves.
-  ['boston-logan', 23117427, 591283398, 3, 0],
-  ['freiburg', 2278829026, null, 1, 23],
+  ['boston-logan', 4275918505, 3539069984, 3, 0],
+  ['freiburg', 541781203, null, 1, 23],
   // TASK-440 phase 2: Heathrow's lane gains taper on the road before (`gainWidenings`).
   // TASK-447 merged on main 76de5daa: rebuilt archive (or main's archive compiled) with the parking rules on top.
-  ['heathrow', 1286175154, 712869206, 3, 0],
+  ['heathrow', 3846954022, 2962049450, 3, 0],
   // TASK-447 merged on main 76de5daa: rebuilt archive (or main's archive compiled) with the parking rules on top.
-  ['london-city-airport', 2744043541, 2440105447, 11, 0],
+  ['london-city-airport', 1550671889, 2888973275, 11, 0],
   // TASK-449: Lübeck's import allocates one id more, so its rail ids and train offsets move (as T454's).
-  ['luebeck', 749381886, 2271643866, 0, 0],
-  ['munich', 2034989881, 3240440510, 0, 2],
-  ['philadelphia', 1281234579, 3207829471, 10, 7],
-  ['sindelfingen', 2077855535, 4009911471, 0, 0],
+  ['luebeck', 3740205242, 3429284118, 0, 0],
+  ['munich', 563377414, 3887144881, 0, 2],
+  ['philadelphia', 365956582, 3250470794, 10, 7],
+  ['sindelfingen', 4230959185, 3003966929, 0, 0],
   // TASK-447 merged on main 76de5daa: rebuilt archive (or main's archive compiled) with the parking rules on top.
-  ['york', 1278969308, 3694143299, 0, 0],
+  ['york', 939674490, 954142013, 0, 0],
   // TASK-471 (York 45 and the leftovers): Zurich's rebuilt archive, 16 strip ends and pk:20272's bay.
   // TASK-447 merged on main 76de5daa: rebuilt archive (or main's archive compiled) with the parking rules on top.
-  ['zurich-airport', 1386010076, 3880879262, 0, 8],
+  ['zurich-airport', 1512442771, 2923659053, 0, 8],
 ] as const;
 
 test.each(cities)(
@@ -110,7 +112,8 @@ test(
       digest: false,
     });
     // TASK-432 merged on main d11b465b: Freiburg's lots gain ten bays, so its parked cars move.
-    expect(run.stateHash).toBe(3024322602);
+    // TASK-503: lot bays left out and vans placed beside a free bay move the parked cars.
+    expect(run.stateHash).toBe(4124010819);
   },
 );
 

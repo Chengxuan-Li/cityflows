@@ -92,25 +92,28 @@ import { limit } from '../timeouts';
 // rules (no bay on a lot's way in, exits at late joins, dead-end bridges) re-pin the four graphs and
 // startup states (more bays, so the lots' loaded occupancy moves). Transit moves with its ids, allocated
 // after the late joins' new ids. Flight boards unchanged (airside days identical to the references).
+// TASK-503 re-pins the four compiled graphs and startup states: lot bays a turning van's body sweeps
+// are left out, and a van starts only in a bay whose manoeuvres clear its neighbours. Transit,
+// airside and boards are unchanged.
 const pins = [
   {
     id: 'london-city-airport',
-    compiled: '4bd965c9e3cdceec82bb9df05317ce8a8ea8714848f5626f33c4001d231692ba',
-    state: [2560145921, 4246034248],
+    compiled: '9bd3e59f52782d6e59fc95968a7e702f27c49e2f4d8ddc2866db6c9749accc32',
+    state: [3258227307, 2305654403],
     board: 'b1c98cc15570f53d5c02f8cf2828b09879337d4d04325b68fcb4eebfe15f180c',
     transit: 'b08878babd6a0a3d275be4e50e98978772c3f3270e7cfe234c5895079fc87fb4',
   },
   {
     id: 'zurich-airport',
-    compiled: '727735d5f2e3057cf1e5b9b5db0c42cd5df080849c78846ba5af1a01c048fd14',
-    state: [1897884755, 3569739090],
+    compiled: '6e3094c20a421da4da459f3194906cef267bf07d34c93a02756b9f2d17064924',
+    state: [766010091, 1788049746],
     board: 'f0b7bc5b71b5e04b1cad6b1849863054b40c4b809fc960a0d72f7b80f1204ffe',
     transit: '3676092536f62d20fae257a5a4a8648b5f173de84a718274c40e01c7f74b635f',
   },
   {
     id: 'boston-logan',
-    compiled: '759d7e2e7fef0de46c3840a451b22ff72c9e88e10ffddd791cb1b2cbc90a402c',
-    state: [1562672522, 4247224802],
+    compiled: 'b3cb5047bced8fe8a60759abbf6de95f271de1f9fa4694d9339fc5617f650629',
+    state: [4107794890, 1789520875],
     board: 'fd7da6fa26993fa5da7501a6aab4159f8acf350f63799f2d24aeeb1644d461fb',
     transit: '586ea35d02c946603809518d953bf40684e55ef85b967a3cabbed2bbcaf018cd',
   },
@@ -118,8 +121,8 @@ const pins = [
     id: 'heathrow',
     // TASK-440 phase 2: on the Heathrow archive rebuilt with the gain tapers (pk:11453 holds 1 bay, not 2);
     // TASK-437 phase 4 on top: rebuilt again with Rule B (p:10691's connector, three strips, bays unchanged).
-    compiled: '3bde2ec7c13c22067007233eea809116e289aa07890d4816e37cb5e9ad92bb70',
-    state: [3195388480, 1711188520],
+    compiled: '6a7a99894b5386b4567945e9dc12473fea2f444a3aa2458fdaaf13c7f8db6821',
+    state: [2094750707, 3440532742],
     board: '435dc959537475c17c6bf90a6934b8882ab64c0773940341c03a49d4c60e3e98',
     transit: '91d50e4ac03dbca582eccbff5255bf4eb702700486f8de820670d03ed9a8cc9a',
   },

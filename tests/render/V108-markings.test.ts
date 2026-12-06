@@ -90,7 +90,8 @@ const baseline = {
     // TASK-447 merged on main 76de5daa: main's Sindelfingen geometry with the parking rules (4, H, G, F) on top.
     // TASK-432: lot aisle corners take 1.5 m curbs; bays stand up to a lot's own junction corners.
     // TASK-432: corner bays that would cut a bay or an entry off are left out (the courtyard lot pk:1476 keeps its passage).
-    compile: 'cb17f1c43088345cfc09ff2ed6b2d35c04a335a0c02753327c46cca34aafa1b4',
+    // TASK-503: lot bays a turning van's body sweeps are left out (lot capacities follow).
+    compile: '8e3e6bdeaa33719569167fc772ef050e7b6a37cfc9b080dc96d5036d23a61093',
     // TASK-271: Sindelfingen's 48 passage roads at grade; a works block splits in two.
     // TASK-254: the A 81's `placement=right_of:1` (r:464, r:1252, r:1254 set 1.75 m right).
     // TASK-471: six stop lines move back where a waiting car stood in another road's lane.
@@ -123,7 +124,8 @@ const baseline = {
     // Merge with main 4fa981f3, York 45 (bands squared to their lanes) and the rebuilt archives (strip ends at moved bands).
     // TASK-447 rule H: bays that reached a lane move clear of it, within a mapped area, or go.
     // TASK-447 merged on main 76de5daa: main's Munich geometry with the parking rules (4, H, G, F) on top.
-    compile: '1757515d3c9d041bb72cb13b897145f207e473f750f21acd4d02bf376a78e6b1',
+    // TASK-503: lot bays a turning van's body sweeps are left out (lot capacities follow).
+    compile: 'e8b90bbd57b5ff7f15d05ed289abf1ec21848d0fff78450593d2c8b39a96f5e3',
     // TASK-437: the arrows of r:636 and r:933 move with their stop lines at n:635.
     // Merge with main 4fa981f3, York 45 (bands squared to their lanes) and the rebuilt archives (strip ends at moved bands).
     // TASK-432: Munich's lot aisles that cross its service drives end at junctions there (r:10881-r:10888); bays stand up to the lots' own junction corners, clear of their circulation.

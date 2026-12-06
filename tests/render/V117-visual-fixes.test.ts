@@ -215,7 +215,8 @@ const pins = {
     // TASK-447 rule H: bays that reached a lane move clear of it, within a mapped area, or go.
     // TASK-447 merged on main 76de5daa: main's Munich geometry with the parking rules (4, H, G, F) on top.
     // TASK-432: bays stand up to Munich's lot junction corners, clear of the lots' circulation; the aisles crossing its service drives are drawn to their junctions.
-    compile: 'f059b2445b3086afdb49d768ea77c0da5daf9cb8c540672723fa1c7c7da47b87',
+    // TASK-503: lot bays a turning van's body sweeps are left out (lot capacities follow).
+    compile: '930516143877fb4f1c994b57fa556a01212d88287edc942a2bbe9e1facbc89d0',
     lamps: 'fc0f804eb0af78ddc0a059ce1b4e79a6a548ca52e9d98e28d1e78e684354b8f6',
     // TASK-190: the curbs open at each bay, and six bays are gone.
     // TASK-214: lanes through splits and merges (Munich: r:589, r:728, the n:27 and n:194 ramps).
@@ -225,7 +226,8 @@ const pins = {
     // TASK-437: the curbs open at the one crossing band of r:636 and r:933 at n:635.
     // Merge with main 4fa981f3, York 45 (bands squared to their lanes) and the rebuilt archives (strip ends at moved bands).
     // TASK-432: bays stand up to Munich's lot junction corners, clear of the lots' circulation; the aisles crossing its service drives are drawn to their junctions.
-    curbs: 'f0bdf9eb626108acfb31ddc2b180c0be82c067a6b2079a7a0c804a8b5ae091cb',
+    // TASK-503: lot bays a turning van's body sweeps are left out, and their kerbs with them.
+    curbs: 'a328f4260ea0d85e573001f0ba7a9044f4e2e96e013b466fdbac8aee9f8d7073',
     // TASK-229 (N1): the four dividers of the inner road r:267; without them both equal 5c47b75's.
     // TASK-233: Munich's 10 Trappentreustraße roads are shared lanes (sharedLane inferred, no centre line).
     // TASK-235 (TASK-221): lane transitions carried through plain nodes (Munich: the n:194 ramp, r:259).
@@ -284,7 +286,8 @@ const pins = {
     // TASK-447 merged on main 76de5daa: main's Sindelfingen geometry with the parking rules (4, H, G, F) on top.
     // TASK-432: lot aisle corners take 1.5 m curbs; bays stand up to a lot's own junction corners.
     // TASK-432: corner bays that would cut a bay or an entry off are left out (the courtyard lot pk:1476 keeps its passage).
-    compile: '0ea5fc5ea622b4a952c80cfbe2b917f0e1e3bca2691cf2e577c1a9f9e5195a13',
+    // TASK-503: lot bays a turning van's body sweeps are left out (lot capacities follow).
+    compile: 'e55a9f3f05ce9155b8ce2bc37dc2f175746b0263428264bca37c286eab4beeac',
     // TASK-271: Sindelfingen's 48 passage roads at grade; a works block splits in two.
     // TASK-351: Entenseestraße's loop joins the circulation core; p:1408, p:1410 move onto it.
     // TASK-449: Sindelfingen's fork n:673 keeps Benzstraße's line (its branch follows that direction).
@@ -303,7 +306,8 @@ const pins = {
     // TASK-440 phase 2: lane gains taper on the road before (r:595 to r:1058 at Tor 5, the A 81's r:1255 to r:1252).
     // Merge with main 4fa981f3, York 45 and the rebuilt Sindelfingen archive (two roadside strip ends at moved crossing bands).
     // TASK-432: lot aisle corners take 1.5 m curbs; bays stand up to a lot's own junction corners.
-    curbs: '74648aa1a053f6ef08ec8ee09d9f6eb56c3dbf64de4ac63c8c5c272dd388230c',
+    // TASK-503: lot bays a turning van's body sweeps are left out, and their kerbs with them.
+    curbs: 'cc4d4d96cd1dae42bf5640ec38fa9d508fdab97f5cc205bd7f0f5e2be4ad09db',
     // TASK-233: 8 Sindelfingen roads are shared lanes (sharedLane inferred, no centre line).
     // TASK-240: arrows of the junction ahead on r:1057 and r:821.
     // TASK-241: no hatch at lane gains (5 roads).
