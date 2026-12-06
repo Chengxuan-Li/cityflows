@@ -759,7 +759,8 @@ export function createIntersections(
     const chain = grouped ? entryChain(id, movement) : undefined;
     const path = chain ? chain.movements : [movement.idx];
     const link = compiled.lanes[compiled.movements[path.at(-1)!]!.toLane]!;
-    if (!link.noRoom) return null;
+    // A car on a no-room link already goes on: held there, it would stand on it.
+    if (!link.noRoom || compiled.lanes[movement.fromLane]!.noRoom) return null;
     const route = vehicles.route[id];
     const step = vehicles.routeStep[id]!;
     let plan: Plan | null = chain
@@ -797,8 +798,10 @@ export function createIntersections(
       baseM +=
         compiled.movements[m]!.lengthM + compiled.lanes[compiled.movements[m]!.toLane]!.lengthM;
     let reason: 'signal' | 'exit-full' | 'box' | null = 'signal';
+    let cycleS = 0;
     for (const m of candidates) {
       const next = compiled.movements[m]!;
+      cycleS = Math.max(cycleS, compiled.nodes[next.node]!.signal!.cycleS);
       if (next.neverGreen || colors[m] !== GREEN) continue;
       const blocked = blockedExit(id, next, { plan, baseM });
       if (blocked) {
@@ -809,7 +812,10 @@ export function createIntersections(
       admittedOnward = m;
       return null;
     }
-    return reason;
+    // Two controllers that have not shown the two greens together in a whole cycle of the far one
+    // are not coordinated for this way (London City's groups 3 and 10 changing in step): the car
+    // goes on its own green, as before, rather than wait for ever.
+    return reason === 'signal' && vehicles.stopped[id]! >= cycleS ? null : reason;
   }
 
   function canGrant(id: number, movement: CMovement) {
