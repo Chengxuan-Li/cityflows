@@ -17,6 +17,8 @@ import { throughputCities, throughputFixture, throughputRequests } from './throu
 // TASK-124 recaptures real-city samples because connector endpoints split or move; T61 pins the vehicle graph.
 // TASK-131 recaptures both real-city samples: keeping OSM geometry renumbers connectors (the keys)
 // and splits routes over the roads between nodes main merged.
+// TASK-432 recaptures six Munich routes (c:1559>c:1402, c:1783>c:1731): the same drive, but the lot
+// aisle they turn in (way 159640407) is split where its crossing aisles now join (r:10881-10884).
 const recorded = JSON.parse(readFileSync('tests/routing/throughput-routes.json', 'utf8')) as Record<
   string,
   Record<string, string[] | string>

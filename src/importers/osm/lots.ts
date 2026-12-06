@@ -606,6 +606,36 @@ function restoreJoins(
       used.add(old.id);
     }
     lot.connectors.push(...retained.filter((c) => !used.has(c.id)));
+    // A late join is the lot's way in for the aisles leaving it and its way out for those
+    // arriving there. Exits from the aisles' ends give only the first; a one-way aisle that ends
+    // at the join (where its portal stood, Heathrow's long-stay rows) otherwise leads nowhere.
+    if (!late) continue;
+    for (const road of (lot.aisles ?? []).map((id) => city.roads[id]!)) {
+      const compiledRoad = result.compiled.roads[result.compiled.index.road.get(road.id)!];
+      if (!joined.has(road.to) || !compiledRoad) continue;
+      for (const idx of compiledRoad.lanes) {
+        const lane = result.compiled.lanes[idx]!;
+        if (
+          !lane.allowed.includes('car') ||
+          lot.connectors.some(
+            (c) =>
+              c.roadId === road.id &&
+              c.lane === lane.lane &&
+              c.direction !== 'in' &&
+              lane.lengthM - c.positionM < 1e-6,
+          )
+        )
+          continue;
+        lot.connectors.push({
+          id: allocateId(city, 'c'),
+          roadId: road.id,
+          lane: lane.lane,
+          positionM: lane.lengthM,
+          direction: 'out',
+          throughputPerMin: 30,
+        });
+      }
+    }
   }
   return result;
 }

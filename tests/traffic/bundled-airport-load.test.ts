@@ -55,6 +55,8 @@ import { limit } from '../timeouts';
 // TASK-432 (sprint group C, lot junctions) re-pins the four graphs and startup states on the
 // archives as they are: aisle corners take 1.5 m curbs, bays stand up to the corners of a lot's own
 // junctions (more bays, so the lots' loaded occupancy moves). Transit and flight boards unchanged.
+// Its circulation rules (no bay on a lot's way in, exits at late joins, dead-end bridges) re-pin Zurich's,
+// Boston's and Heathrow's graphs and startup states again; London City unchanged. Boards and transit unchanged.
 const pins = [
   {
     id: 'london-city-airport',
@@ -65,22 +67,22 @@ const pins = [
   },
   {
     id: 'zurich-airport',
-    compiled: '48bf847a0503b4bca08ad2845f045ff28da2f150eefa50b24691224fe3c29a33',
-    state: [3391003942, 4277136988],
+    compiled: '9dad7c22909f02d3d4833d47766cd78b0f2a6dae42286f9471e1e06aa5e3af2a',
+    state: [2876082224, 1624194892],
     board: 'f0b7bc5b71b5e04b1cad6b1849863054b40c4b809fc960a0d72f7b80f1204ffe',
     transit: '80eceffc2dfa85d30394c907292f0e9134fbaa3a084cc5b19b6dc5f1dfd24833',
   },
   {
     id: 'boston-logan',
-    compiled: '7ade96c8656c518b9a21b7c10f504ee04e6589c8fecad37782a767f1f3dd244d',
-    state: [982637552, 4203176233],
+    compiled: 'b88d5ff4fb181da05aed5e89312e8483aa474a33496675e4cfc71343f1ec22bf',
+    state: [707935162, 203928700],
     board: 'fd7da6fa26993fa5da7501a6aab4159f8acf350f63799f2d24aeeb1644d461fb',
     transit: 'fb6e9975edc67bd07149f8157dc30b6876fff84ec16b085766eb944e59cb1333',
   },
   {
     id: 'heathrow',
-    compiled: '779a06057635dd60c64581fa8c19411a1a14e4a09d457d228c5372b3cfe1dd3e',
-    state: [462572817, 964585166],
+    compiled: '9934af458c86045ccb65cc1e5f56d781e854142d39de9cd1c4901b8bd0cd8039',
+    state: [1910358401, 1604998605],
     board: '435dc959537475c17c6bf90a6934b8882ab64c0773940341c03a49d4c60e3e98',
     transit: '4b66c842dd097781c87e880f0a785f6e0083e4f0921c9a1fae527de53a8cbc6f',
   },

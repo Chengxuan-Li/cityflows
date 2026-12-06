@@ -39,7 +39,8 @@ test.each(tierCities(['munich-donnersberger', 'sindelfingen-a81']))(
           // TASK-271: Munich's 14 passage roads and 77 passage walk links at grade.
           // TASK-290: Munich's compiled garage connector c:1911 moves from r:1071 to r:1070.
           // TASK-437: Munich's four lanes into n:635 stop 0.06 to 0.93 m farther back.
-          '6b11d09bf63919c58f89d51a659ffc54cd9d9b2f074de0a74b62f1b0e5115935'
+          // TASK-432: Munich's lot aisles that cross its service drives end at junctions there (r:10881-r:10888); bays stand up to the lots' own junction corners, clear of their circulation.
+          '004466589bdef97b828d3bcc28273fc574e26a39a4fe68ce404ce8e24c18beab'
         : // TASK-214: lanes through splits and merges (Sindelfingen geometry moves by millimetres).
           // TASK-271: Sindelfingen's 48 passage roads at grade; a works block splits in two.
           // TASK-290: Sindelfingen's compiled garage connector c:1449 moves from r:97 to r:954.

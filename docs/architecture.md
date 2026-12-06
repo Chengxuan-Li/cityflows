@@ -849,6 +849,12 @@ Six metres at aisle ends and around entry/junction nodes remain clear; TASK-432:
 the lot's own network inside the lot (`CNode.lotInterior`: its aisles meeting each other or its
 drive, or an aisle cut at a private drive's kerb) the junction outline or the drive's surface is
 the clearance, and a row starting there slides its first bay up to the corner (0.25 m steps).
+Such bays must not cut a bay or an entry off (`circulationBlockers` in `lot-paths.ts`): a bay
+within six metres of that junction is left out where it stands on the circulation the lot has
+without those bays (an entry's approach or link, an aisle, a bridge or another bay's link) or
+where no entry then reaches it; where an entry is still lost, a bay of such a row on that
+entry's way in as the empty lot has it is left out too. The lot's own connectors are taken from
+its source here, since its facility is compiled after its bays.
 Facility, road and
 bay ordering is deterministic. Building exclusions are saved with lots so disabling display
 surroundings never changes compiled stalls.
@@ -874,6 +880,10 @@ prefers a link clear of exclusions; only when none exists may it pass under a bu
 exclusion, a courtyard reached through a building passage (Munich `pk:2037`, Sindelfingen
 `pk:1475`). A stall's access point joins the nearest aisle point over a clear link of up to
 5 m (one stall length), so a single row beside its aisle is usable.
+TASK-432: in a lot where an aisle meets the lot's drive at a junction inside the lot, that
+junction joins the aisle's pieces to the rest, so a one-way aisle's dead end (nothing leads into
+its start, or out of its end) takes its own shortest clear bridge to another aisle end, as the
+separate piece it was before the join did.
 `lot_stalls_unreachable` reports stalls without both an inbound and an outbound path.
 A bay retains its physical lane/station separately from its admission connector; curb
 openings and lamps continue to use physical bay access. No circulation edge enters the
@@ -5303,6 +5313,8 @@ tram-stop import, retaining every pre-existing ID and the complete rail timetabl
 connector world positions are projected onto the corresponding split lane (TASK-432: so is a connector
 left past the end of a lane whose cut a join moved); the existing lot
 entry and car-egress inference refreshes only affected facilities and retains prior portals.
+TASK-432: a late join (after the airport import) is also the lot's way out for each aisle
+arriving there: such an aisle lane gets an `out` connector at its end, where its portal stood.
 Only newly allocated public halves carry the `lotJunction` inference marker. Compilation
 keeps ordinary ID order for unmarked roads, then appends marked halves in ID order. Thus
 original road/lane dense indices and their seeded road-noise streams survive the repair and

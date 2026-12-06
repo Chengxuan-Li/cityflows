@@ -3,9 +3,11 @@
 Status: started 2026-11-30 (owner: go, all defaults). Owner: Claude subagent. Sprint 2026-12-05 (group C, revived on
 `task/432-revive`): attempt 1 parked (−106 bays under the six-metre clearance). Revived 2026-12-05 by the owner's
 rule (lot roads use normal junction rules with a smaller minimum radius): attempt 3 on the branch, ready for review;
-1.5 m curbs at lot junctions, bays up to their corners (+3,312 bays over main, every lot but one at least main's), no
-signs or legends inside a lot, a mouth's legend once, airside ids identical. Archives not committed (batch 3e rebuilds);
-see `docs/findings/2026-12-05-432-revive/`.
+1.5 m curbs at lot junctions, bays up to their corners, no signs or legends inside a lot, a mouth's legend once,
+airside ids identical. A reachability census then added three circulation rules: no bay on a lot's way in or another
+bay's way out, a late join is also the lot's way out, a one-way aisle's dead end keeps its bridge. +3,090 bays and
++3,411 reachable bays over main; every lot reaches at least main's count but Lübeck `pk:3391` (7 to 5, its entry kept).
+Archives not committed (batch 3e rebuilds); see `docs/findings/2026-12-05-432-revive/`.
 
 **Finding (TASK-402).** Lot-aisle nodes lying on a road they are not joined to: Philadelphia 18, Lübeck 16, Boston 34, Zurich 35, and York, London City, Munich,
 Sindelfingen at single places. At the places checked OSM shares the node; `joinLotAisles` (`src/importers/osm/lot-junctions.ts`) leaves

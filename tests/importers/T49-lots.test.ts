@@ -35,7 +35,8 @@ const baseline = {
     // TASK-233: Munich's 10 Trappentreustraße roads are shared lanes (sharedLane inferred, no centre line).
     // TASK-271: Munich's 14 passage roads and 77 passage walk links at grade.
     // TASK-290: Munich's aisle-stripped city retains garage connector c:1911 on r:1070.
-    '8904122b302fd63ef0f53a62aa8eded7aca869e657c2a06efe2afc5bbc265f43',
+    // TASK-432: Munich's lot aisles that cross its service drives end at junctions there (r:10881-r:10888); bays stand up to the lots' own junction corners, clear of their circulation.
+    'a15fa94758b4bac4a0417f6d70532d66c4e10e4a5c80a2caebada4cf760c5123',
     // TASK-175: compiled nodes, roads and lanes gain `grade`; with it stripped every pin equals 6ea2994's.
     // TASK-180: generated signal programs are fixed-time again (no `actuated`, as before TASK-170).
     // TASK-194: generated signal programs are actuated (`actuated: true`).
@@ -48,7 +49,8 @@ const baseline = {
     // TASK-290: Munich's aisle-stripped compile places garage connector c:1911 on r:1070.
     // TASK-294: four public roads only Munich's private r:1109 reaches are a pocket (zone ids).
     // TASK-437: Munich's four lanes into n:635 stop 0.06 to 0.93 m farther back.
-    '2ed0fe88a2bb7405f6a8815ca82aab0600684547c01128c7ce6f8e2560b7065b',
+    // TASK-432: Munich's lot aisles that cross its service drives end at junctions there (r:10881-r:10888); bays stand up to the lots' own junction corners, clear of their circulation.
+    'c3a0366c858641c6d6e918e12c4fb061f745ff65a80dd7c8718c997b85a8e809',
   ],
   'sindelfingen-a81': [
     // TASK-180: generated signal programs are fixed-time again (no `actuated`, as before TASK-170).

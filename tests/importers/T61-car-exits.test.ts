@@ -358,7 +358,8 @@ test.each(
       // TASK-214: lanes through splits and merges (Munich: r:589, r:728, the n:27 and n:194 ramps).
       // TASK-271: Munich's 14 passage roads and 77 passage walk links at grade.
       // TASK-437: Munich's four lanes into n:635 stop 0.06 to 0.93 m farther back.
-      '0025bfb1ba4f0eb7568778cdce24f87f2336bb9ee5bad4ccb0ef027736b0c8d2',
+      // TASK-432: Munich's lot aisles that cross its service drives end at junctions there (r:10881-r:10888); bays stand up to the lots' own junction corners, clear of their circulation.
+      'bb84f744a71831df7ee33f567b7e33ce48bc08c3b63f1fe1baace402c064fb3f',
       '5fbe6831ef1c0914ee0a0f6f4064e2ad9d2912e82a8d0a6fc4333e556151c120',
       14,
       79,

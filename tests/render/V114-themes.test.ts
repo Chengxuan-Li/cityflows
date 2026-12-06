@@ -70,7 +70,8 @@ test.each(tierCities(['munich', 'sindelfingen'] as const))(
           // TASK-432: lot aisles are drawn up to the kerb of a street they are not joined to.
           // TASK-437: r:636 and r:933 share one crossing band and stop line at n:635.
           // TASK-494: n:27's gore ends at r:958's stop lines at n:647.
-          'cdb20db3aa0d523034a26243b5524cc42582a1ff8898032f9e87da04551ac74b'
+          // TASK-432: bays stand up to Munich's lot junction corners, clear of the lots' circulation; the aisles crossing its service drives are drawn to their junctions.
+          '275fa3a37be4c281c576ed99e19e3f392a37b3514851117e16e62b7e8bdf7375'
         : // TASK-175: compiled nodes, roads and lanes gain `grade`; with it stripped every pin equals 6ea2994's.
           // TASK-214: lanes through splits and merges (Sindelfingen geometry moves by millimetres).
           // TASK-240: arrows of the junction ahead on r:1057 and r:821.
@@ -89,7 +90,8 @@ test.each(tierCities(['munich', 'sindelfingen'] as const))(
           // TASK-449: Sindelfingen's fork n:673 keeps Benzstraße's line (its branch follows that direction).
           // TASK-432: lot aisle corners take 1.5 m curbs; bays stand up to a lot's own junction corners;
           // no access sign or keep-clear box on a lot's own drive.
-          '194e3c3c3975cb01eaf317a655f6942579565d0ca7fa3091482b3d2fa27550bd',
+          // TASK-432: corner bays that would cut a bay or an entry off are left out (the courtyard lot pk:1476 keeps its passage).
+          'f8f23bd70d8c8abcba448f86cde5367d4a324ff9d12a5019486405da831d302a',
     );
     expect(loadAuditCity(name).markingTheme).toBe('de');
   },

@@ -124,3 +124,52 @@ test.each([
     }
   },
 );
+
+test('a one-way aisle between two joined drives leaves the lot where it arrives', () => {
+  // Heathrow's long-stay rows: a one-way aisle crosses two service drives at shared nodes. Its
+  // piece between them is entered at the first join and left at the second, where an exit
+  // stands at the aisle's end (the join replaced the portal the aisle's end had).
+  const drive = (id: number, x: number) => ({
+    id,
+    tags: { highway: 'service', access: 'yes' },
+    points: [
+      [x, -150],
+      [x, 0],
+      [x, 150],
+    ] as Point[],
+  });
+  const { city, net, facility } = load([
+    drive(10, -40),
+    drive(13, 40),
+    {
+      id: 11,
+      tags: { highway: 'service', service: 'parking_aisle', oneway: 'yes' },
+      points: [
+        [-80, 0],
+        [-40, 0],
+        [40, 0],
+        [80, 0],
+      ],
+    },
+    lot(ring),
+  ]);
+  const middle = facility
+    .aisles!.map((id) => city.roads[id]!)
+    .find(
+      (r) =>
+        facility.entries!.includes(r.from) &&
+        facility.entries!.includes(r.to) &&
+        r.centerline[0]!.x < r.centerline.at(-1)!.x,
+    )!;
+  expect(middle).toBeDefined();
+  const lane = net.lanes[net.roads[net.index.road.get(middle.id)!]!.lanes[0]!]!;
+  expect(
+    facility.connectors.some(
+      (c) => c.roadId === middle.id && c.direction !== 'in' && lane.lengthM - c.positionM < 1e-6,
+    ),
+  ).toBe(true);
+  const lotC = net.lots![0]!;
+  const bays = lotC.stalls.flatMap((s, i) => (s.aisleRoad === middle.id ? [i] : []));
+  expect(bays.length).toBeGreaterThan(5);
+  expect(bays.filter((i) => lotC.circulation!.unreachable.includes(i))).toEqual([]);
+});

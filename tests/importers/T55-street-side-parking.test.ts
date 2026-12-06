@@ -400,7 +400,8 @@ test.each(
         // TASK-271: Munich's 14 passage roads and 77 passage walk links at grade.
         // TASK-294: four public roads only Munich's private r:1109 reaches are a pocket (zone ids).
         // TASK-437: Munich's four lanes into n:635 stop 0.06 to 0.93 m farther back.
-        '3594d788c85b1423f82b1fb2e21833729bb9814b6b15409e716c3a7805427f68'
+        // TASK-432: Munich's lot aisles that cross its service drives end at junctions there (r:10881-r:10888); bays stand up to the lots' own junction corners, clear of their circulation.
+        '27093e901ae6236f2c180d8987108da3ed2e51eaffa3291aef7be1681030939e'
       : // TASK-175: compiled nodes, roads and lanes gain `grade`; with it stripped every pin equals 6ea2994's.
         // TASK-180: generated signal programs are fixed-time again (no `actuated`, as before TASK-170).
         // TASK-194: generated signal programs are actuated (`actuated: true`).

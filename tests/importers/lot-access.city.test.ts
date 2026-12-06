@@ -33,7 +33,9 @@ test.each(['munich-donnersberger', 'sindelfingen-a81'])(
           (r) => !aisles.has(r.id) && (r.from === node.id || r.to === node.id),
         ),
     );
-    expect(restored.length).toBe(name === 'munich-donnersberger' ? 2 : 0);
+    // TASK-432: four more (1717584237, 1717584248, 8249838034, 8249838036), where Munich's lot aisles
+    // cross its service drives.
+    expect(restored.length).toBe(name === 'munich-donnersberger' ? 6 : 0);
     for (const node of restored) {
       const source = node.provenance.osmIds![0]!;
       const roads = Object.values(city.roads).filter((r) => r.from === node.id || r.to === node.id);
@@ -189,9 +191,11 @@ test.each(['munich-donnersberger', 'sindelfingen-a81'])(
 test.each([
   [
     'munich-donnersberger',
+    // TASK-432: the aisle crossings at 1717584237, 1717584248, 8249838034 and 8249838036 are
+    // junctions now (restored joins above), not mouths; the lot's other mouths are listed.
     [
-      846546795, 846546796, 1461102990, 4698232309, 1717584237, 1717584248, 8249838034, 8249838036,
-      3883875903, 15993165,
+      846546795, 846546796, 1461102990, 4698232309, 1717584268, 1717584297, 1717584301, 1717561493,
+      199165446, 3883875903, 15993165,
     ],
   ],
   [

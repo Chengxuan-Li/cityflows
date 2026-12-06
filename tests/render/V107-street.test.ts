@@ -188,7 +188,8 @@ const baselines = {
   // TASK-294: four public roads only Munich's private r:1109 reaches are a pocket (zone ids).
   // TASK-279: crossing walk links that draw no paint are `unmarked` (Munich).
   // TASK-437: Munich's four lanes into n:635 stop 0.06 to 0.93 m farther back.
-  'munich-donnersberger': '8875c61f5400b31be197df288baa2fa289206b00bb6ec0839ec130d3d5229e4d',
+  // TASK-432: Munich's lot aisles that cross its service drives end at junctions there (r:10881-r:10888); bays stand up to the lots' own junction corners, clear of their circulation.
+  'munich-donnersberger': '197fb78f07ea3f1e6a410c0ee9acdcbcd7e235263af99de8b879ca37d0cf506e',
   // TASK-136/151: Sindelfingen's 18 crossing facilities gain `spans`, `stops` and `railSpans`; without them it equals main's pin.
   // TASK-175: compiled nodes, roads and lanes gain `grade`; with it stripped every pin equals 6ea2994's.
   // TASK-180: generated signal programs are fixed-time again (no `actuated`, as before TASK-170).
@@ -207,7 +208,8 @@ const baselines = {
   // TASK-471: six stop lines move back where a waiting car stood in another road's lane.
   // TASK-449: Sindelfingen's fork n:673 keeps Benzstraße's line (its branch follows that direction).
   // TASK-432: lot aisle corners take 1.5 m curbs; bays stand up to a lot's own junction corners.
-  'sindelfingen-a81': 'ae08d45ed471c61abb70795ff0dbadea2c80db4413208ea77ede4e46a8baca26',
+  // TASK-432: corner bays that would cut a bay or an entry off are left out (the courtyard lot pk:1476 keeps its passage).
+  'sindelfingen-a81': 'fb535cf5ce82be1849b67883dcc74ef12e30e90d2910e7535ba280c9e09ef491',
 };
 const lampCounts = {
   grid: [0, 0],

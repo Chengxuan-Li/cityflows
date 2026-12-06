@@ -29,7 +29,8 @@ const hashes = {
   // TASK-351: Entenseestraße's loop joins the circulation core; p:1408, p:1410 move onto it.
   // TASK-449: Sindelfingen's fork n:673 keeps Benzstraße's line (its branch follows that direction).
   Sindelfingen: '2da0a2dece795efe5298658f258e53c8be8059d2cc46bb371072629d3effa4b6',
-  Munich: '4fc743e04e2f39c2105c779f1b5019a3674f1b9f5a025f13afd32379a5387040',
+  // TASK-432: Munich's lot aisles that cross its service drives end at junctions there (r:10881-r:10888); bays stand up to the lots' own junction corners, clear of their circulation.
+  Munich: 'a454179af720f0375365715c85055d98b359813d41513776c1b2bb493ed29ca4',
 };
 
 test.each(tierCities(throughputCities))(

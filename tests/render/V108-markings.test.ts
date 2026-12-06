@@ -80,7 +80,8 @@ const baseline = {
     // TASK-471: six stop lines move back where a waiting car stood in another road's lane.
     // TASK-449: Sindelfingen's fork n:673 keeps Benzstraße's line (its branch follows that direction).
     // TASK-432: lot aisle corners take 1.5 m curbs; bays stand up to a lot's own junction corners.
-    compile: 'bed45742565c1ecdeff29938afadd8c8054dc0567d3ce902b01205e011cabc09',
+    // TASK-432: corner bays that would cut a bay or an entry off are left out (the courtyard lot pk:1476 keeps its passage).
+    compile: 'a9ec0267f1fe411573b070a4d9e29c069938aec400bef7fa7675fc8d35adbf06',
     // TASK-271: Sindelfingen's 48 passage roads at grade; a works block splits in two.
     // TASK-254: the A 81's `placement=right_of:1` (r:464, r:1252, r:1254 set 1.75 m right).
     // TASK-471: six stop lines move back where a waiting car stood in another road's lane.
@@ -106,9 +107,10 @@ const baseline = {
     // TASK-290: Munich's compiled garage connector c:1911 moves from r:1071 to r:1070.
     // TASK-294: four public roads only Munich's private r:1109 reaches are a pocket (zone ids).
     // TASK-437: Munich's four lanes into n:635 stop 0.06 to 0.93 m farther back.
-    compile: '49ac5929c8995b4207b589ed84611e39825529fae5c91bac66b518b0a42531f1',
+    // TASK-432: Munich's lot aisles that cross its service drives end at junctions there (r:10881-r:10888); bays stand up to the lots' own junction corners, clear of their circulation.
+    compile: '5649c97e5bc4013d89da8cb24661bda00c8d4787bd282f25798c861675f010dd',
     // TASK-437: the arrows of r:636 and r:933 move with their stop lines at n:635.
-    arrows: '9a1ed8c8e35d86d8c6a61e69067fac7147e6f893cdbb4dad8e574443a8c67f4b',
+    arrows: '2011e6c8e8326c087c408af5ff91416708f103f7ed336d077408a94aad855793',
   },
 } as const;
 const hash = (value: unknown) =>

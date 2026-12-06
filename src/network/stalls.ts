@@ -13,6 +13,7 @@ import {
 import type { Vec2 } from '../geo/vec2';
 import type { City } from '../schema';
 import { gradeProfiles, laneHeightAt, levelClearanceM } from './heights';
+import { circulationBlockers } from './lot-paths';
 import type { CLot, CStall, CompiledCity } from './types';
 
 const closed = (ring: Vec2[]) => [...ring, ring[0]!];
@@ -162,6 +163,9 @@ export function generateStalls(city: City, compiled: CompiledCity): CLot[] {
       // dead end, six metres stay.
       const inner = new Set(junctions.filter((node) => node.lotInterior).map((n) => n.idx));
       const kept = junctions.filter((node) => !inner.has(node.idx));
+      // The bays of an aisle with such a junction at an end, and those within six metres of it.
+      const rows = new Set<CStall>(),
+        corner = new Set<CStall>();
       const seen = new Set<string>();
       for (const id of [...(lot.aisles ?? [])].sort()) {
         const road = city.roads[id];
@@ -238,7 +242,7 @@ export function generateStalls(city: City, compiled: CompiledCity): CLot[] {
           )
             return false;
           occupy(candidate, layer);
-          stalls.push({
+          const stall: CStall = {
             layout: angle < Math.PI / 2 ? 'angled' : 'perpendicular',
             access: p,
             position,
@@ -248,7 +252,18 @@ export function generateStalls(city: City, compiled: CompiledCity): CLot[] {
             aisleRoad: id,
             positionM: s,
             corners,
-          });
+          };
+          stalls.push(stall);
+          if (startM === 0 || endM === 0) rows.add(stall);
+          if (
+            junctions.some(
+              (node) =>
+                inner.has(node.idx) &&
+                (pointInPolygon(node.pos, closed(corners)) ||
+                  nearestOnPolyline(closed(corners), node.pos).away < 6),
+            )
+          )
+            corner.add(stall);
           return true;
         };
         for (const side of [-1, 1]) {
@@ -394,7 +409,12 @@ export function generateStalls(city: City, compiled: CompiledCity): CLot[] {
         }
         result.aislePaths = bestPaths;
       }
-      result.stallCount = stalls.length;
+      // Such bays must not cut a bay or an entry off (`circulationBlockers`): Sindelfingen's
+      // courtyard lot is entered through a building passage beside one of its own junctions, and
+      // a small Lübeck lot over a long link that a row from its inner corner would cross.
+      const blockers = circulationBlockers(city, compiled, result, stalls, rows, corner);
+      if (blockers.size) result.stalls = stalls.filter((stall) => !blockers.has(stall));
+      result.stallCount = result.stalls.length;
       return result;
     });
 }
