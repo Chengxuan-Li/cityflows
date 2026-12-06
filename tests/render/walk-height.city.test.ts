@@ -28,15 +28,26 @@ const pins = {
   // TASK-385: the walk meshes follow Freiburg's tagged road widths and placement.
   // TASK-431: four roads' forks; the sidewalk openings beside them move.
   // TASK-437 phase 3: the kerbs at n:651/n:652 and n:413 follow the transitions' lane blocks.
-  freiburg: 'f8f6d3eb8578a67d513b681206fd1496b78dfc16a620f1ee1505c0ab17829454',
+  // TASK-440 phase 2: lane gains taper on the road before (gainWidenings) and the walk and rail beside them
+  // follow; the guards leave r:1906's gain (n:1367) as on main.
+  // TASK-447 rule 4: three garages lose their connectors on motorway ramps, and their footway
+  // openings go.
+  // TASK-447 merged on main 76de5daa: the archive rebuilt with the parking rules on top.
+  freiburg: '57a5812b398830c392ed71c2b6cb5ba2d9a661aab8cc84f94f811bd047fb55b9',
   // TASK-432: lot aisles are drawn up to the kerb of a street they are not joined to.
-  munich: '4a35d558fc46ed8c1a6d901fcd04886d64eccaaa1bfbb6a98ea2eb27fecba110',
+  // TASK-432: Munich's lot aisles that cross its service drives end at junctions there (r:10881-r:10888).
+  munich: '1c9e3fc269f294e500950706a9ca99afac5f92aa428c9fbcda911972001bd82e',
   // TASK-348 + TASK-351: both on main (crossings laid out as plain nodes; the new circulation core).
   // TASK-385: the A 81's placement shifts three lane blocks 1.75 m outward.
   // TASK-432: lot aisles are drawn up to the kerb of a street they are not joined to.
   // TASK-449: Sindelfingen's fork n:673 keeps Benzstraße's line (its branch follows that direction).
+  // TASK-440 phase 2: lane gains taper on the road before (gainWidenings) and the walk and rail beside them follow.
+  // Merge with main 4fa981f3, York 45 (bands squared to their lanes) and the rebuilt archives (strip ends at moved bands).
+  // TASK-447 rule 4: lots pk:1497 and pk:1498 join the service roads at their level, not the
+  // tunnels below.
+  // TASK-447 merged on main 76de5daa: the archive rebuilt with the parking rules on top.
   // TASK-432: corner bays that would cut a bay or an entry off are left out (the courtyard lot pk:1476 keeps its passage).
-  sindelfingen: '18b2f650903ee02ee9b493a2ed57278bac2ce62c69bee2cde918b4f96043d3a9',
+  sindelfingen: 'b608e832a411723a00bb66d21acb872d3a4fd37376d58e6f34dcd79f6aa4e2dd',
 };
 
 for (const [name, pin] of Object.entries(pins))

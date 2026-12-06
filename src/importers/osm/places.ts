@@ -12,7 +12,14 @@ import { parkingEgress } from '../../network/parking-egress';
 import { compileVisibleParking } from '../../network/parking';
 import { lonLatToLocal } from '../../geo/projection';
 import type { CLane, CompiledCity, Diagnostic } from '../../network';
-import { allocateId, vehicleClasses, type City, type Place, type RoadClass } from '../../schema';
+import {
+  allocateId,
+  vehicleClasses,
+  type City,
+  type Place,
+  type Road,
+  type RoadClass,
+} from '../../schema';
 import { contains, type Bounds } from './clip';
 import type { OsmData, OsmTags } from './parse';
 import type { OsmRoad } from './roads';
@@ -402,6 +409,15 @@ export function polygonCenter(ring: Vec2[]): Vec2 | undefined {
   if (area !== 0) return { x: origin.x + x / (3 * area), y: origin.y + y / (3 * area) };
 }
 
+/** TASK-447: whether a car park's inferred way in and out may join `road`: never a motorway, trunk
+ * or ramp, whose access is controlled (AASHTO Green Book: no driveway connections on
+ * controlled-access highways; UK special roads; German Autobahn and Kraftfahrstraße), and, for a
+ * lot at `level`, never a tunnel or bridge at another layer. A garage has decks on several levels.
+ * A car park whose nearest road is not one joins the next that is. */
+export const carParkJoins = (road: Road, level?: number) =>
+  !['motorway', 'trunk', 'ramp'].includes(road.roadClass) &&
+  (level === undefined || (road.layer ?? 0) === level);
+
 function layoutSnap(
   city: City,
   compiled: CompiledCity,
@@ -560,6 +576,9 @@ export function placeConnector(
   compiled: CompiledCity,
   parking = false,
   departureOnly = false,
+  /** TASK-447: a way in only, the level of the car park's ground, and how far from its outline
+   * (or point) a car park's way may lie. */
+  { arrivalOnly = false, layer = 0, reachM = PARKING_SNAP_LIMIT_M } = {},
 ) {
   const access = parkingEgress(compiled, 30);
   const bays = compiled.lanes.map((): number[] => []);
@@ -573,14 +592,17 @@ export function placeConnector(
     const road = compiled.roads[lane.road]!,
       source = city.roads[road.id]!;
     if (
-      (source.layer ?? 0) !== 0 ||
+      (source.layer ?? 0) !== layer ||
       (!parking && source.provenance.inferred?.includes('lotAccess')) ||
       ['motorway', 'trunk', 'ramp'].includes(source.roadClass) ||
       lane.lane !== (city.drivingSide === 'left' ? 0 : road.lanes.length - 1)
     )
       return [];
     const inset = Math.min(10, lane.lengthM / 2);
-    const last = Math.min(lane.lengthM - inset, access.latestDeparture(lane.idx));
+    const last = Math.min(
+      lane.lengthM - inset,
+      arrivalOnly ? Infinity : access.latestDeparture(lane.idx),
+    );
     if (last < inset) return [];
     const first = departureOnly ? inset : Math.max(inset, access.earliestArrival(lane.idx));
     if (first > last) return [];
@@ -620,10 +642,10 @@ export function placeConnector(
     const id = existingId ?? allocateId(city, 'c');
     const rings = footprints.map((ring) => [...ring, ring[0]!]);
     const extent = rings.length ? rings.flat() : [point];
-    const minX = Math.min(...extent.map((p) => p.x)) - PARKING_SNAP_LIMIT_M;
-    const maxX = Math.max(...extent.map((p) => p.x)) + PARKING_SNAP_LIMIT_M;
-    const minY = Math.min(...extent.map((p) => p.y)) - PARKING_SNAP_LIMIT_M;
-    const maxY = Math.max(...extent.map((p) => p.y)) + PARKING_SNAP_LIMIT_M;
+    const minX = Math.min(...extent.map((p) => p.x)) - reachM;
+    const maxX = Math.max(...extent.map((p) => p.x)) + reachM;
+    const minY = Math.min(...extent.map((p) => p.y)) - reachM;
+    const maxY = Math.max(...extent.map((p) => p.y)) + reachM;
     const distanceToFootprint = (p: Vec2) =>
       rings.length
         ? Math.min(
@@ -671,7 +693,7 @@ export function placeConnector(
           }
         }
       }
-      if (parking && distance > PARKING_SNAP_LIMIT_M) continue;
+      if (parking && distance > reachM) continue;
       const rank = rings.length && !mappedEntrance ? distance : hit.away;
       if (!best || rank < best.rank) best = { lane, positionM: first + hit.along, rank };
     }
@@ -681,7 +703,7 @@ export function placeConnector(
         roadId: compiled.roads[best.lane.road]!.id,
         lane: best.lane.lane,
         positionM: best.positionM,
-        direction: departureOnly ? 'out' : 'both',
+        direction: departureOnly ? 'out' : arrivalOnly ? 'in' : 'both',
         throughputPerMin: 30,
       }
     );
@@ -694,6 +716,90 @@ export function placeConnector(
  * reach a public road within it; at the parking search radius (400 m) they lost their car exits,
  * their people walked instead and 33 walks found no path. */
 export const CAR_EXIT_MOVE_LIMIT_M = 1000;
+
+/** TASK-447: how far from its outline a car park's way may move off a road it may not join: the
+ * snap limit, or for a large one half its footprint's diagonal more, at most 150 m. A large garage
+ * or lot has its entrance on whichever side a street passes (Boston's 1,611-space pk:5077 on the
+ * Massachusetts Turnpike tunnel). */
+export const carParkReachM = (footprints: Vec2[][]) => {
+  const points = footprints.flat();
+  if (!points.length) return PARKING_SNAP_LIMIT_M;
+  const xs = points.map((p) => p.x),
+    ys = points.map((p) => p.y);
+  const halfDiagonal =
+    Math.hypot(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)) / 2;
+  return Math.min(150, Math.max(PARKING_SNAP_LIMIT_M, halfDiagonal + PARKING_SNAP_LIMIT_M));
+};
+
+/** TASK-447: a car park's snapped way in or out (a garage's, or a lot's inferred driveway) on a road
+ * it may not join (`carParkJoins`; a lot's level is its OSM `layer`) moves to the nearest one it may
+ * (`placeConnector`, measured from its outline), keeping its id, or is removed: first within the snap
+ * limit, then within `carParkReachM`. A way in and out with no road for both becomes a way in and a
+ * way out where each has one. A car park left without a way in and out is dropped with the others
+ * (`compileDroppingParking`); the warning gives its capacity and the place it serves. It runs after
+ * the airside import, so that a new way out moves no airside id. Boston's Massachusetts Turnpike
+ * tunnel (r:2147) had three. */
+export function rejoinCarParks(
+  city: City,
+  data: OsmData,
+  compiled: CompiledCity,
+  garageFootprints: ReadonlyMap<string, Vec2[][]>,
+  diagnostics: Diagnostic[],
+) {
+  const layers = new Map(
+    [...data.way, ...data.relation].map((e) => [e.id, Number(e.tag.layer ?? 0) || 0]),
+  );
+  for (const source of Object.values(city.parking ?? {}).sort((a, b) => a.id.localeCompare(b.id))) {
+    const lot = source.kind === 'lot' && !!source.provenance.inferred?.includes('driveway');
+    if (!lot && (source.kind !== 'garage' || source.provenance.source !== 'osm')) continue;
+    const layer = lot ? (layers.get(source.provenance.osmIds?.[0] ?? -1) ?? 0) : undefined;
+    const footprints =
+      garageFootprints.get(source.id) ??
+      (source.shape?.kind === 'polygon' ? [source.shape.ring] : []);
+    const anchor =
+      source.shape?.kind === 'point' ? source.shape.pos : polygonCenter(footprints[0] ?? [])!;
+    const reachM = carParkReachM(footprints);
+    const snap = (
+      direction: Place['connectors'][number]['direction'],
+      id: string,
+      within: number,
+    ) =>
+      placeConnector(city, compiled, true, direction === 'out', {
+        arrivalOnly: direction === 'in',
+        layer: layer ?? 0,
+        reachM: within,
+      })(anchor, footprints, false, id);
+    for (const entry of [...source.connectors]) {
+      if (carParkJoins(city.roads[entry.roadId]!, layer)) continue;
+      const from = entry.roadId;
+      let found: NonNullable<ReturnType<typeof snap>>[] = [];
+      for (const within of new Set([PARKING_SNAP_LIMIT_M, reachM])) {
+        let ways = [snap(entry.direction, entry.id, within)];
+        if (!ways[0] && entry.direction === 'both')
+          ways = [snap('in', entry.id, within), snap('out', '', within)];
+        found = ways.filter((way) => !!way);
+        if (found.length) break;
+      }
+      source.connectors.splice(
+        source.connectors.indexOf(entry),
+        1,
+        ...found.map((way, i) => ({
+          ...way,
+          id: i ? allocateId(city, 'c') : entry.id,
+          throughputPerMin: entry.throughputPerMin,
+        })),
+      );
+      diagnostics.push({
+        severity: 'warning',
+        code: 'parking_entrance_rejoined',
+        refs: [source.id, entry.id],
+        message: found.length
+          ? `${source.name ?? source.id} joins ${found.map((way) => `${way.roadId} (${way.direction})`).join(' and ')}, not ${from}, which a car park may not join`
+          : `${source.name ?? source.id} (${source.capacity} spaces${source.placeId ? `, serving ${source.placeId}` : ''}) loses its way ${entry.direction} on ${from}, which a car park may not join, and has no other within ${Math.round(reachM)} m of its outline`,
+      });
+    }
+  }
+}
 
 /** Final import pass: keep the mapped vehicle/parking layout, repair only trapped portals. */
 export function connectCarExits(

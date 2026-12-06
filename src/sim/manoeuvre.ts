@@ -8,6 +8,7 @@ import {
 import type { Vec2 } from '../geo/vec2';
 import type { CLane, CompiledCity, CParkingSpace } from '../network';
 import { laneHeightAt, levelClearanceM } from '../network/heights';
+import { stripPitch } from '../network/strips';
 
 export interface ParkingPose extends Vec2 {
   heading: number;
@@ -51,29 +52,35 @@ export function parkedPose(space: CParkingSpace, lengthM: number): ParkingPose {
   };
 }
 
-/** Front-bumper curves, with body heading retained during reverse travel. */
+/** Front-bumper curves, with body heading retained during reverse travel. TASK-447: given the
+ * parked body's length `bodyM`, a path into (or, `leaving`, out of) a bay clears the neighbouring
+ * bays' bodies. A parallel one stops farther ahead, reverses in an S to half the bay's spare length
+ * short of its place and pulls forward into it; a car between two cars clears them, a van in a
+ * 5.5 m bay cannot. Another turns in the lane and drives its last body length straight in, so it
+ * leaves straight out before it turns. Without `bodyM` (a merge) it is one curve. */
 export function manoeuvrePath(
   from: ParkingPose,
   to: ParkingPose,
   parallel: boolean,
   leaving = false,
+  bodyM?: number,
 ): MotionPath {
   if (leaving) {
-    const path = manoeuvrePath(to, from, parallel);
+    const path = manoeuvrePath(to, from, parallel, false, bodyM);
     return motionPath([...path.points].reverse(), [...path.headings!].reverse());
   }
   const points: Vec2[] = [],
     headings: number[] = [];
-  const curve = (a: ParkingPose, b: ParkingPose, reverse: boolean) => {
-    const span = Math.max(1, distance(a, b)) * 0.55,
+  const curve = (a: ParkingPose, b: ParkingPose, reverse: boolean, spans = [0.55, 0.55]) => {
+    const span = Math.max(1, distance(a, b)),
       sign = reverse ? -1 : 1;
     const c = {
-      x: a.x + Math.cos(a.heading) * span * sign,
-      y: a.y + Math.sin(a.heading) * span * sign,
+      x: a.x + Math.cos(a.heading) * span * spans[0]! * sign,
+      y: a.y + Math.sin(a.heading) * span * spans[0]! * sign,
     };
     const d = {
-      x: b.x - Math.cos(b.heading) * span * sign,
-      y: b.y - Math.sin(b.heading) * span * sign,
+      x: b.x - Math.cos(b.heading) * span * spans[1]! * sign,
+      y: b.y - Math.sin(b.heading) * span * spans[1]! * sign,
     };
     for (let i = 0; i <= 48; i++) {
       if (points.length && i === 0) continue;
@@ -88,14 +95,25 @@ export function manoeuvrePath(
       headings.push(Math.atan2(dy, dx) + (reverse ? Math.PI : 0));
     }
   };
+  const back = (pose: ParkingPose, m: number) => ({
+    x: pose.x - Math.cos(pose.heading) * m,
+    y: pose.y - Math.sin(pose.heading) * m,
+    heading: pose.heading,
+  });
   if (parallel) {
-    const approach = {
-      x: from.x + Math.cos(from.heading) * 5.5,
-      y: from.y + Math.sin(from.heading) * 5.5,
-      heading: from.heading,
-    };
+    const approach = back(from, bodyM === undefined ? -5.5 : -6.5);
     curve(from, approach, false);
-    curve(approach, to, true);
+    if (bodyM === undefined) curve(approach, to, true);
+    else {
+      const spare = Math.max(0, (stripPitch('parallel') - bodyM) / 2);
+      const short = back(to, spare);
+      curve(approach, short, true, [1.2, 0.2]);
+      if (spare > 0) curve(short, to, false, [1 / 3, 1 / 3]);
+    }
+  } else if (bodyM !== undefined) {
+    const mouth = back(to, bodyM);
+    curve(from, mouth, false);
+    curve(mouth, to, false, [1 / 3, 1 / 3]);
   } else curve(from, to, false);
   headings[0] = from.heading;
   headings[headings.length - 1] = to.heading;
@@ -277,6 +295,35 @@ export function laneCrossings(
     if (untilM >= 0) crossings.push({ lane: lane.idx, fromM, toM, untilM });
   }
   return crossings;
+}
+
+/** TASK-447 (F): the stretch of the exit lane behind where the joining car stands (`joinM`, its
+ * front bumper, a body length on from its rear) that its body sweeps while it merges: the merge
+ * turns in from the side, so its rear swings over the lane behind that. As a crossing span it holds
+ * that stretch for the lane's traffic, as the crossed lanes', and the grant needs the gap behind
+ * it. None when the body never reaches behind its own place on the lane. */
+export function exitSweep(
+  merge: MotionPath,
+  exit: CLane,
+  joinM: number,
+  lengthM: number,
+  widthM: number,
+  level?: BodyLevel,
+): LaneCrossing | undefined {
+  const rearM = joinM - lengthM;
+  let fromM = Infinity,
+    untilM = -1;
+  for (let i = 0; i < merge.points.length; i++) {
+    const pose = { ...merge.points[i]!, heading: merge.headings![i]! };
+    if (bodyClearOf(pose, exit, lengthM, widthM, level)) continue;
+    let back = Infinity;
+    for (const corner of corners(pose, lengthM, widthM))
+      back = Math.min(back, nearestOnPolyline(exit.polyline, corner).along);
+    if (back >= rearM - 0.05) continue;
+    fromM = Math.min(fromM, back);
+    untilM = merge.cumulative[i + 1] ?? merge.lengthM;
+  }
+  return untilM < 0 ? undefined : { lane: exit.idx, fromM, toM: joinM, untilM };
 }
 
 /** TASK-150: the lane station where a held car's front bumper joins: past the hold's nearest

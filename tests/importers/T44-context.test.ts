@@ -76,8 +76,12 @@ test.each(tierCities(['munich-donnersberger', 'sindelfingen-a81']))(
             // TASK-290: Munich's compiled garage connector c:1911 moves from r:1071 to r:1070.
             // TASK-294: four public roads only Munich's private r:1109 reaches are a pocket (zone ids).
             // TASK-437: Munich's four lanes into n:635 stop 0.06 to 0.93 m farther back.
+            // TASK-447 C: conflicts also where two bodies meet (centre lines within 1.8 m).
+            // Merge with main 4fa981f3, York 45 (bands squared to their lanes) and the rebuilt archives (strip ends at moved bands).
+            // TASK-447 rule H: bays that reached a lane move clear of it, within a mapped area, or go.
+            // TASK-447 merged on main 76de5daa: main's Munich geometry with the parking rules (4, H, G, F) on top.
             // TASK-432: Munich's lot aisles that cross its service drives end at junctions there (r:10881-r:10888); bays stand up to the lots' own junction corners, clear of their circulation.
-            '8daf68b42c4aac25acc248bbe85fc1439877375892d307a383e34daffa915eab',
+            'f44acb342357102f53fdbae887c6d197ad6199326891fab1ead8b6ad0482ebae',
           ]
         : [
             // TASK-180: generated signal programs are fixed-time again (no `actuated`, as before TASK-170).
@@ -88,10 +92,13 @@ test.each(tierCities(['munich-donnersberger', 'sindelfingen-a81']))(
             // TASK-290: Sindelfingen's mapped garage entrance moves c:1449 from r:97 to r:954.
             // TASK-351: Entenseestraße's loop joins the circulation core; p:1408, p:1410 move onto it.
             // TASK-254: the A 81's `placement=right_of:1` (r:464, r:1252, r:1254 set 1.75 m right).
+            // Merge with main 4fa981f3, York 45 and the rebuilt Sindelfingen archive (two roadside strip ends at moved crossing bands).
+            // TASK-447 rule 4: lots pk:1497 and pk:1498 join service roads at their level, not tunnels below.
+            // TASK-447 merged on main 76de5daa: main's Sindelfingen geometry with the parking rules (4, H, G, F) on top.
             // TASK-432: lot aisles' corners take 1.5 m curbs; bays stand up to a lot's own junction
             // corners (lot capacities inferred from bays follow).
             // TASK-432: corner bays that would cut a bay or an entry off are left out (the courtyard lot pk:1476 keeps its passage).
-            '00d38a6c4d734de479ab37743ecb20fe201d772058ca948b08993aa633b5cf4d',
+            'bb5d87ce1cc9910e534f2d3c3254e31f88bef438bbf50443cdd54fc1449e298f',
             // TASK-136/151: Sindelfingen's 18 crossing facilities gain `spans`, `stops` and `railSpans`; without them it equals main's pin.
             // TASK-175: compiled nodes, roads and lanes gain `grade`; with it stripped every pin equals 6ea2994's.
             // TASK-180: generated signal programs are fixed-time again (no `actuated`, as before TASK-170).
@@ -108,8 +115,14 @@ test.each(tierCities(['munich-donnersberger', 'sindelfingen-a81']))(
             // TASK-254: the A 81's `placement=right_of:1` (r:464, r:1252, r:1254 set 1.75 m right).
             // TASK-471: six stop lines move back where a waiting car stood in another road's lane.
             // TASK-449: Sindelfingen's fork n:673 keeps Benzstraße's line (its branch follows that direction).
+            // TASK-440 phase 2: lane gains taper on the road before (r:595 to r:1058 at Tor 5, the A 81's r:1255 to r:1252).
+            // TASK-471 leftovers: moved lines keep off crossings, behind the node too, at one line.
+            // TASK-447 C: conflicts also where two bodies meet (centre lines within 1.8 m).
+            // Merge with main 4fa981f3, York 45 and the rebuilt Sindelfingen archive (two roadside strip ends at moved crossing bands).
+            // TASK-447 rules 4 and H: those lots' ways in; bays that reached a lane move clear of it or go.
+            // TASK-447 merged on main 76de5daa: main's Sindelfingen geometry with the parking rules (4, H, G, F) on top.
             // TASK-432: corner bays that would cut a bay or an entry off are left out (the courtyard lot pk:1476 keeps its passage).
-            'ab8b66fc55bfe46b9f0292093041814e6e1cef8c348c83224e8b07621eb76c7d',
+            '1b83ddfc1fc919b0990a1e5622cfa6f71c33dc868236fefc0c1f4c7ddcf8f4f3',
           ];
     // TASK-372's German country metadata and V114's display setting leave this network unchanged.
     const { markingTheme, country, ...originalCity } = off.city;

@@ -400,8 +400,10 @@ test.each(
         // TASK-271: Munich's 14 passage roads and 77 passage walk links at grade.
         // TASK-294: four public roads only Munich's private r:1109 reaches are a pocket (zone ids).
         // TASK-437: Munich's four lanes into n:635 stop 0.06 to 0.93 m farther back.
+        // TASK-447 C: conflicts also where two bodies meet (centre lines within 1.8 m).
+        // Merge with main 4fa981f3, York 45 (bands squared to their lanes) and the rebuilt archives (strip ends at moved bands).
         // TASK-432: Munich's lot aisles that cross its service drives end at junctions there (r:10881-r:10888); bays stand up to the lots' own junction corners, clear of their circulation.
-        '27093e901ae6236f2c180d8987108da3ed2e51eaffa3291aef7be1681030939e'
+        'ff6c761e0a7cdc83c8c04c53842b7d0fdb4d37df1abb61f338c95afce9fcda67'
       : // TASK-175: compiled nodes, roads and lanes gain `grade`; with it stripped every pin equals 6ea2994's.
         // TASK-180: generated signal programs are fixed-time again (no `actuated`, as before TASK-170).
         // TASK-194: generated signal programs are actuated (`actuated: true`).
@@ -411,9 +413,13 @@ test.each(
         // TASK-254: the A 81's `placement=right_of:1` (r:464, r:1252, r:1254 set 1.75 m right).
         // TASK-471: six stop lines move back where a waiting car stood in another road's lane.
         // TASK-449: Sindelfingen's fork n:673 keeps Benzstraße's line (its branch follows that direction).
+        // TASK-440 phase 2: lane gains taper on the road before (r:595 to r:1058 at Tor 5, the A 81's r:1255 to r:1252).
+        // TASK-471 leftovers: moved lines keep off crossings, behind the node too, at one line.
+        // TASK-447 C: conflicts also where two bodies meet (centre lines within 1.8 m).
+        // Merge with main 4fa981f3, York 45 and the rebuilt Sindelfingen archive (two roadside strip ends at moved crossing bands).
         // TASK-432: lot aisles' corners take 1.5 m curbs; bays stand up to a lot's own junction
         // corners (lot capacities inferred from bays follow).
-        '287e772705cda90d981d39438fc08084a0ee5eba650b99569879fe00a060150d',
+        '91fd71fce1024724afd3669fcf82c1304e14bfcce63ac498de27053000d40224',
   );
   writeFileSync(`node_modules/.cache/task119-${name}.json`, JSON.stringify(counts, null, 2));
   expect(skipped).toEqual([]);

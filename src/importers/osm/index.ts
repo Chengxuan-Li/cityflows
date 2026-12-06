@@ -37,7 +37,13 @@ import {
 import { drivableClass } from './filter';
 import { parseOsm } from './parse';
 import { addOsmGarages, addParkingEntranceConnectors, compileDroppingParking } from './parking';
-import { addGateways, addOsmPlaces, connectCarExits, gatewayDiagnostics } from './places';
+import {
+  addGateways,
+  addOsmPlaces,
+  connectCarExits,
+  gatewayDiagnostics,
+  rejoinCarParks,
+} from './places';
 import { project } from './project';
 import {
   createRoads,
@@ -522,7 +528,15 @@ export function importOsm(xml: string, options: ImportOptions): ImportResult {
     addParkingEntranceConnectors(city, portalGeometry ?? parkingGraph, lots.entrances, diagnostics);
   // TASK-295: the airside last, so that no other id moves.
   importAirport(city, data, positions, bounds, diagnostics);
-  // TASK-432: an aisle's crossings of a street after it, so that no airside id moves either.
+  rejoinCarParks(
+    city,
+    data,
+    portalGeometry ?? parkingGraph,
+    new Map([...garageFootprints].map(([id, { rings }]) => [id, rings])),
+    diagnostics,
+  );
+  // TASK-432: an aisle's crossings of a street after it, so that no airside id moves either, and
+  // after the car parks' rejoined entrances, whose ids stay as they were; a split street re-homes them.
   restoreLotCrossings(city, data, positions, bounds, diagnostics, portalGeometry ?? parkingGraph);
 
   const clipped = roads.filter(({ cutStart, cutEnd }) => cutStart || cutEnd);

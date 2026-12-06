@@ -325,3 +325,46 @@ test.each([saveProject, saveProjectJson])(
     expect(await openProject(await save(project))).toEqual({ ok: true, project });
   },
 );
+
+test.each([
+  { label: 'garage', tags: '<tag k="building" v="parking"/><tag k="amenity" v="parking"/>' },
+  { label: 'surface lot', tags: '<tag k="amenity" v="parking"/><tag k="parking" v="surface"/>' },
+])('TASK-447: a $label beside a motorway tunnel joins the street, not the tunnel', ({ tags }) => {
+  // The tunnel passes 5 m from the car park, its middle 11 m away; the street is 28 m away.
+  const tunnel = `<node id="3" lat="0.0004" lon="-0.0008"/><node id="4" lat="0.0004" lon="0.0018"/>
+      <way id="11"><nd ref="3"/><nd ref="4"/><tag k="highway" v="motorway"/><tag k="oneway" v="yes"/><tag k="tunnel" v="yes"/><tag k="layer" v="-1"/></way>
+      <way id="12"><nd ref="1"/><nd ref="3"/><tag k="highway" v="motorway_link"/><tag k="oneway" v="yes"/></way>
+      <way id="13"><nd ref="4"/><nd ref="2"/><tag k="highway" v="motorway_link"/><tag k="oneway" v="yes"/></way>`;
+  const city = load(rectangle(20, 0.0001, 0.00025, 0.0003, 0.0001, tags), road + tunnel);
+  const [facility] = Object.values(city.parking ?? {}).filter(
+    (p) => p.provenance.source === 'osm' && p.kind !== 'roadside',
+  );
+  expect(facility!.connectors.length).toBeGreaterThan(0);
+  for (const entry of facility!.connectors)
+    expect(city.roads[entry.roadId]!.provenance.osmIds).toEqual([10]);
+});
+
+test.each([
+  { label: 'a large garage joins the street past it', width: 0.001, height: 0.0006, joins: true },
+  { label: 'a small garage is left out', width: 0.0003, height: 0.0001, joins: false },
+])(
+  'TASK-447: beside a motorway tunnel, with the street 67 m from its outline, $label',
+  ({ width, height, joins }) => {
+    // The tunnel passes 11 m below the garage; the street is 67 m below it. The reach grows with the
+    // car park's size (half its diagonal more than the 30 m snap limit): 95 m for the large garage,
+    // 47 m for the small one.
+    const tunnel = `<node id="3" lat="0.0005" lon="-0.0008"/><node id="4" lat="0.0005" lon="0.0018"/>
+      <way id="11"><nd ref="3"/><nd ref="4"/><tag k="highway" v="motorway"/><tag k="oneway" v="yes"/><tag k="tunnel" v="yes"/><tag k="layer" v="-1"/></way>
+      <way id="12"><nd ref="1"/><nd ref="3"/><tag k="highway" v="motorway_link"/><tag k="oneway" v="yes"/></way>
+      <way id="13"><nd ref="4"/><nd ref="2"/><tag k="highway" v="motorway_link"/><tag k="oneway" v="yes"/></way>`;
+    const garage = '<tag k="building" v="parking"/><tag k="amenity" v="parking"/>';
+    const city = load(rectangle(20, 0.0001, 0.0006, width, height, garage), road + tunnel);
+    const garages = explicit(city);
+    expect(garages).toHaveLength(1);
+    // One without a way in and out is left out at compile (`compileDroppingParking`).
+    if (!joins) return expect(garages[0]!.connectors).toEqual([]);
+    expect(garages[0]!.connectors.length).toBeGreaterThan(0);
+    for (const entry of garages[0]!.connectors)
+      expect(city.roads[entry.roadId]!.provenance.osmIds).toEqual([10]);
+  },
+);

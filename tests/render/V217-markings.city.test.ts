@@ -286,7 +286,8 @@ test('TASK-256: no keep-clear box on a shared one-lane carriageway (the promenad
   // TASK-294: two Freiburg places' driveways back in the pocket behind Anlieger streets: 141.
   // TASK-351: three car parks on the Schwabentorring leave by their own streets: 144.
   // TASK-254: Freiburg rebuilt with tagged widths and `placement` (46 roads off-centre): 146.
-  expect(boxes).toBe(146);
+  // TASK-447 rule 4: the garage pk:2677 no longer opens onto the ramp r:244, whose box goes: 145.
+  expect(boxes).toBe(145);
 });
 
 test('M4 dropped (TASK-217): of two crossings under 7.5 m apart on a road, both paint only at signals', () => {
@@ -384,9 +385,9 @@ test('M3 (TASK-386): no default crossing over a trunk road, unless OSM maps one'
 
 test('M5 (TASK-386): a crossing is one straight band across its arm, and its walk link runs on it', () => {
   // The audit's steps: n:11 4.1 m between the directions, n:276 2.3, n:18 2.0, n:4 1.6. Left as on
-  // main: n:403 (r:460, whose band would reach n:461's crossing: TASK-215 dropped one of the two,
-  // the doubled-crossing rule the owner declined), n:552 (r:1448, too short for a band clear of
-  // the far curb) and n:94, where a band costs an end stripes.
+  // main: n:552 (r:1448, too short for a band clear of the far curb) and n:94, where a band costs an
+  // end stripes. TASK-437 phase 4: n:403's step went with the side-by-side block r:405/r:460 no
+  // longer laid there (its ease turned the lanes past 30 degrees).
   const steps = new Map<string, number>();
   const ends = striped();
   for (const node of net.nodes)
@@ -403,7 +404,17 @@ test('M5 (TASK-386): a crossing is one straight band across its arm, and its wal
           along({ x: (s[0]!.x + s[3]!.x) / 2, y: (s[0]!.y + s[3]!.y) / 2 }),
         ),
       );
-      const step = Math.max(...near) - Math.min(...near);
+      // TASK-471 (York 45): a band across both directions is squared to their lanes where they
+      // cross it, so it can stand at an angle to the arm (Freiburg n:347's r:351/r:352, 16.6
+      // degrees); its stripes on one line (within 5 cm) are no step. A one-road band at a skew
+      // (n:94's r:1381, 45 degrees) still counts, as on main.
+      const mids = own.flatMap((e) =>
+        e.placement.stripes.map((s) => ({
+          x: (s[0]!.x + s[3]!.x) / 2,
+          y: (s[0]!.y + s[3]!.y) / 2,
+        })),
+      );
+      const step = own.length > 1 && straight(mids) ? 0 : Math.max(...near) - Math.min(...near);
       steps.set(node.id, Math.max(step, steps.get(node.id) ?? 0));
     }
   for (const id of ['n:11', 'n:276', 'n:18', 'n:4']) expect(steps.get(id), id).toBeLessThan(0.3);
@@ -412,7 +423,7 @@ test('M5 (TASK-386): a crossing is one straight band across its arm, and its wal
       .filter(([, step]) => step > 1)
       .map(([id]) => id)
       .sort(),
-  ).toEqual(['n:403', 'n:552', 'n:94']);
+  ).toEqual(['n:552', 'n:94']);
   // A generated walk link crosses each lane at that lane's stripes (as T71.1, lane by lane).
   let spans = 0;
   for (const link of net.walk.links)
@@ -454,6 +465,23 @@ const centroid = (points: Vec2[]) => ({
   x: points.reduce((sum, p) => sum + p.x, 0) / points.length,
   y: points.reduce((sum, p) => sum + p.y, 0) / points.length,
 });
+/** Whether points lie on one line, within `tol` of their best fit (principal axis). */
+const straight = (points: Vec2[], tol = 0.05) => {
+  if (points.length < 3) return true;
+  const c = centroid(points);
+  let xx = 0;
+  let xy = 0;
+  let yy = 0;
+  for (const p of points) {
+    xx += (p.x - c.x) ** 2;
+    xy += (p.x - c.x) * (p.y - c.y);
+    yy += (p.y - c.y) ** 2;
+  }
+  const t = 0.5 * Math.atan2(2 * xy, xx - yy);
+  return points.every(
+    (p) => Math.abs(-(p.x - c.x) * Math.sin(t) + (p.y - c.y) * Math.cos(t)) < tol,
+  );
+};
 /** All crossing paint (zebra stripes and signal dashes) within `m` of `p`. */
 const paintNear = (source: Pick<City, 'roads' | 'walk'>, p: Vec2, m: number) =>
   net.roads

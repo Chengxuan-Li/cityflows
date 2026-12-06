@@ -257,3 +257,36 @@ test.for(['right', 'left'] as const)('a kerb stop compiles on the %s in a %s-han
     expect(right).toBeCloseTo(side === 'right' ? half : -half, 6);
   }
 });
+
+test('TASK-471 a stop past its lane line, which moved after it was placed, stands at the line', () => {
+  const { city } = transitTown();
+  const before = compiled(city).compiled;
+  const at = onRoad(stopOf(city.transit, bus(city.transit, '2')));
+  const road = before.roads[before.index.road.get(at.roadId)!]!;
+  // The stop's lane, with its line made shorter than the lane as a moved one is (a signal at the
+  // road's end node).
+  const lane = before.lanes[road.lanes[at.lane]!]!;
+  const end = city.nodes[before.nodes[road.to]!.id]!;
+  const inbound = Object.values(city.roads).filter((r) => r.to === end.id);
+  end.control = 'signal';
+  end.signal = {
+    offsetS: 0,
+    amberS: 3,
+    allRedS: 1,
+    phases: inbound.map((r) => ({
+      durationS: 25,
+      groups: Object.values(city.roads)
+        .filter((o) => o.from === end.id && o.to !== r.from)
+        .map((o) => ({ from: r.id, to: o.id })),
+    })),
+  };
+  at.positionM = lane.lengthM - 0.5;
+  const result = compile(city);
+  const after = result.ok ? result.compiled : null;
+  expect(after, JSON.stringify(result.diagnostics.slice(0, 2))).not.toBeNull();
+  const moved = after!.lanes[lane.idx]!;
+  expect(moved.stopM).toBeLessThan(at.positionM);
+  const stop = after!.transit!.stops.find((s) => s.lane === lane.idx)!;
+  expect(stop.positionM).toBe(moved.stopM);
+  expect(result.diagnostics.filter((d) => d.code === 'transit_stop_off_lane')).toEqual([]);
+});

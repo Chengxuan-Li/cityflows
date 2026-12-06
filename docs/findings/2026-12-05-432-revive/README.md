@@ -1,10 +1,11 @@
 # Car-park aisles: lot junctions with tight curbs (TASK-432 revived, sprint group C, attempt 3)
 
-2026-12-05, branch `task/432-revive` on main `07797932`. Attempt 3 follows the owner's reading of the Lübeck P3
-picture: the lot's own road network uses normal junction rules with a smaller minimum radius. The code and the moved
-pins are on the branch. **The archives are not committed** (batch 3e holds the rebuild): they were rebuilt in scratch
-for every measure below. Until they are rebuilt on the merged tree, `test:city`'s staleness test ("the bundled archive
-is a fresh build of its extract") and its archive byte pins fail for the ten cities.
+2026-12-05, branch `task/432-revive`; merged with main `d11b465b` (batches 3b and 3e) on 2026-12-06. Attempt 3
+follows the owner's reading of the Lübeck P3 picture: the lot's own road network uses normal junction rules with a
+smaller minimum radius. The code, the moved pins and the ten archives, rebuilt on the merged tree
+(`bench/bundled-cities.ts`; every fresh build differed), are on the branch. Batch 3e's parking rules (4: car-park
+entrances off motorways, ramps, tunnels and bridges; H: no bay body in a driven strip; G; F) run first; the late lot
+joins run after its rejoined entrances, so their ids stay as main has them.
 
 Attempt 1 (the importer joins crossings or cuts them at the kerb) is unchanged and still in the branch; attempt 3 adds
 the rules below on top of it. Attempt 1's finding (diagnosis of York 30, York 34, London City 27 and 31; why bays went)
@@ -73,25 +74,33 @@ service drives) and the lot's other mouths.
 
 ## Bays per city
 
-Main code on main's archives against the branch code on the rebuilt archives. Lots per city are unchanged. "Reachable"
-counts the bays an entry reaches in and out (the facility's capacity; `lot_stalls_unreachable` reports the rest).
+Main `d11b465b` (code and archives) against the merged branch on its rebuilt archives. Lots per city are unchanged.
+"Reachable" counts the bays an entry reaches in and out (the facility's capacity; `lot_stalls_unreachable` reports
+the rest).
 
-| City | lots | bays main | attempt 1 | attempt 3 before rules 5-7 | attempt 3 | reachable main | reachable attempt 3 |
-| --- | --: | --: | --: | --: | --: | --: | --: |
-| Munich | 24 | 478 | 476 | 515 | 509 (+31) | 423 | 454 (+31) |
-| Sindelfingen | 31 | 486 | 486 | 584 | 582 (+96) | 463 | 559 (+96) |
-| Philadelphia | 48 | 1,150 | 1,150 | 1,269 | 1,244 (+94) | 990 | 1,083 (+93) |
-| Lübeck | 49 | 1,023 | 990 | 1,154 | 1,142 (+119) | 949 | 1,067 (+118) |
-| York | 62 | 834 | 832 | 937 | 937 (+103) | 724 | 827 (+103) |
-| London City | 68 | 1,652 | 1,647 | 1,791 | 1,791 (+139) | 1,510 | 1,649 (+139) |
-| Heathrow | 118 | 18,578 | 18,529 | 20,714 | 20,543 (+1,965) | 15,289 | 17,577 (+2,288) |
-| Zurich | 133 | 4,133 | 4,122 | 4,468 | 4,463 (+330) | 3,665 | 3,995 (+330) |
-| Boston | 76 | 3,300 | 3,296 | 3,504 | 3,503 (+203) | 3,017 | 3,220 (+203) |
-| Freiburg | 24 | 167 | 167 | 177 | 177 (+10) | 93 | 103 (+10) |
-| **Sum** | | **31,801** | **31,695** | **35,113** | **34,891 (+3,090)** | **27,123** | **30,534 (+3,411)** |
+| City | lots | bays main | bays branch | reachable main | reachable branch |
+| --- | --: | --: | --: | --: | --: |
+| Munich | 24 | 478 | 509 (+31) | 423 | 454 (+31) |
+| Sindelfingen | 31 | 486 | 582 (+96) | 454 | 550 (+96) |
+| Philadelphia | 48 | 1,150 | 1,244 (+94) | 990 | 1,083 (+93) |
+| Lübeck | 49 | 1,023 | 1,142 (+119) | 949 | 1,067 (+118) |
+| York | 62 | 834 | 937 (+103) | 724 | 827 (+103) |
+| London City | 68 | 1,652 | 1,791 (+139) | 1,510 | 1,649 (+139) |
+| Heathrow | 118 | 18,577 | 20,542 (+1,965) | 15,288 | 17,576 (+2,288) |
+| Zurich | 133 | 4,133 | 4,463 (+330) | 3,665 | 3,995 (+330) |
+| Boston | 76 | 3,300 | 3,502 (+202) | 2,829 | 3,015 (+186) |
+| Freiburg | 24 | 167 | 177 (+10) | 93 | 103 (+10) |
+| **Sum** | | **31,800** | **34,889 (+3,089)** | **26,925** | **30,319 (+3,394)** |
 
-Before rules 5-7 the branch had 35,113 bays but only 29,056 reachable (Heathrow `pk:11438` and `pk:11454`,
-Sindelfingen `pk:1476`); now every lot reaches at least main's count of bays but one (below).
+The same as before the merge to a bay (before it: +3,090 bays and +3,411 reachable over main `07797932`). Boston's
+reachable gain is 16 short of its bays' because of 3e's rule 4: its lot `pk:5297` lost its only way in (the
+Massachusetts Turnpike tunnel) and has none on main or the branch (188 bays on main, 204 on the branch).
+
+The attempts' totals over main `07797932`: attempt 1 31,695 (−106); attempt 3 before rules 5-7 35,113 bays, of them
+29,056 reachable.
+
+Before rules 5-7 the branch had only 29,056 reachable (Heathrow `pk:11438` and `pk:11454`, Sindelfingen `pk:1476`);
+now every lot reaches at least main's count of bays but one (below).
 
 "Equal to main" is not reachable with a general rule: the six metres were also keeping bays off every aisle-aisle
 junction main already had, so any rule that lets bays reach the corner of the new junctions does so at the old ones
@@ -116,11 +125,12 @@ Attempt 1's losses are all recovered (London City `pk:3208` 32 with the cut rule
 
 ## Places
 
-All 737 places of `places.json` in the ten cities, framed at main's coordinates; main's code and archives against
-the branch's code and the rebuilt archives: 589 identical, 148 changed (pixel threshold 24). Every changed place was
-looked at; none is new or worse. Rules 5-7 changed four places against the earlier attempt-3 shots: Lübeck s23, s24
-and s25 (parked cars in other bays) and Sindelfingen s10 (its German hatched box on Wolfgang-Brumme-Allee is back,
-as on main). Pairs in this folder (left main `07797932`, right the branch):
+All 737 places of `places.json` in the ten cities, framed at main's coordinates; main `d11b465b` against the merged
+branch on its rebuilt archives: 588 identical, 149 changed (pixel threshold 24), the same places as before the merge
+but London City s21 (a different car parks in one bay). Every changed place was compared with its pre-merge pair (the
+region that changed): all but three change where they did before; of those, York s13 differs only where 3e moved a
+street bay off the KEEP CLEAR on both sides, Lübeck s43 and London City s21 only in parked cars. None is new or
+worse. Pairs in this folder (left main `d11b465b`, right the merged branch):
 
 - **Lübeck P3** (`luebeck-s23.png`, `luebeck-s24.png`): the aisles meet the drive at ordinary T-junctions with tight
   corners instead of rounded lobes; bays stand up to the corners (the parked cars show it); no "Anlieger frei" at the
@@ -147,20 +157,26 @@ as on main). Pairs in this folder (left main `07797932`, right the branch):
 ## Airside and pins
 
 - `bench/airside-delay.ts --checks --vehicles` against the `984ebfb8` references (`D:/cityflows-wt/330-pilot/R/roads1204m/`), on the
-  rebuilt archives (with rules 5-7): LCY d1, ZRH d1 (`--daily 730`), LHR p1 (06:00-08:00) and BOS d1 all identical,
+  merged tree and its rebuilt archives: LCY d1, ZRH d1 (`--daily 730`), LHR p1 (06:00-08:00) and BOS d1 all identical,
   ids included.
-- Rebuild of the ten archives: no airside id moves and no id is lost. New ids, all after the airport's: Munich 8,
-  Philadelphia 3, Lübeck 24, York 7, London City 9, Boston 6, Zurich 20, Heathrow 74; Sindelfingen and Freiburg none
-  (rule 6's exits add connector ids after them: Heathrow 12, Zurich 3, London City and Munich 1).
-- `tests/traffic/bundled-airport-load.test.ts` on the rebuilt archives: the flight boards of all four airports are
-  identical to main's. The compiled graphs and the loaded states change, because the bays change (a loaded state
-  holds every lot's stalls); transit is identical once ids are renumbered (bus stops, lines and patterns are allocated
-  after the OSM import, so their ids follow the new ones: London City +28). On main's archives (the committed state)
-  the test is re-pinned for the new bays; boards and transit unchanged there.
+- Rebuilt archives against main's: each `airport` section is identical. The late joins add roads, nodes and
+  connectors after the airport's ids (Munich 8 roads, Philadelphia 3, Lübeck 20, York 6, London City 8, Boston 4,
+  Zurich 18, Heathrow 60; Sindelfingen and Freiburg none, their `nextId` unchanged). The ids that go are lot
+  connectors only: a late join replaces the kerb portals of the aisle it joins (Munich 16, Philadelphia 5, Lübeck 8,
+  York 4, London City 12, Zurich 24, Heathrow 50). Transit (bus stops, lines, patterns, vehicles) is allocated after
+  the import, so its ids follow.
+- `tests/traffic/bundled-airport-load.test.ts`: flight boards of all four airports unchanged; graphs, startup states
+  and transit re-pinned (more bays, so the lots' loaded occupancy moves; transit by its ids).
+- Re-pinned with their reasons: the archive bytes of the four airports and `freiburg.city` (`city.json`; its gate
+  morning 1,528 to 1,529 completed, 60.9 to 60.7 s, no gridlock or stalled head), T457's ten state hashes and
+  Freiburg's stateful trams (bays move the parked cars; short trains and trams unchanged), T465's two generated
+  `City` pins (the import's late joins), and the extract pins of T44, T49, T50, T55, T61, T62, T75, V106-V117 and
+  walk-height.
 
 ## Traffic mornings (reported, not gated)
 
-Seeds 1-3, 07:00-10:00 at 0.15, choice on; main (`07797932`, main archives) against the branch (rebuilt archives).
+Measured before the merge: seeds 1-3, 07:00-10:00 at 0.15, choice on; main (`07797932`, main archives) against
+the branch (archives rebuilt in scratch).
 Sums over the three seeds; delay is the mean of the three seeds' mean delays.
 
 | City | completed main / branch | failed | unfinished | respawns | mean delay s main / branch | drains |
@@ -183,16 +199,12 @@ trips beyond a few in thousands, and no city that drains on main stops draining.
 
 ## Tests
 
-On the committed tree (branch code, main's archives):
+On the merged tree with the rebuilt archives (2026-12-06):
 
-- `npm run check`: typecheck, lint, format and build pass; unit `Test Files  394 passed | 1 skipped (395)`,
-  `Tests  2854 passed | 5 skipped (2859)`.
-- `npm run test:city`: 101 files, then the 22 failing files re-run after the re-pins: 17 pass, 5 fail, all on the
-  archives (`Tests  33 failed | 108 passed | 1 skipped (142)`): T451 (an archive differs only in transit, ten
-  cities), T457 (state hashes, ten cities, and Freiburg's trams), T465 (pinned hashes), `bundled-cities` (a fresh build
-  of the extract, nine cities) and `freiburg.city` (its gate and curated build). They compare the committed archives
-  with a fresh build or pin states that hold the lots' stalls; they pass only once the archives are rebuilt, which
-  batch 3e owns.
+- `npm run check`: typecheck, lint, format and build pass; unit `Test Files  396 passed | 1 skipped (397)`,
+  `Tests  2875 passed | 5 skipped (2880)`.
+- `npm run test:city`: `Test Files  103 passed (103)`, `Tests  495 passed | 8 skipped (503)` (the staleness test, a
+  fresh build of each extract, passes for all ten).
 - `npm run test:traffic:light`: `Test Files  2 passed (2)`, `Tests  5 passed | 1 expected fail (6)`.
-- `tests/traffic/bundled-airport-load.test.ts`: `Tests  4 passed (4)` after the re-pin above.
-- `CITYFLOWS_TEST_PORT=5394 npm run test:e2e:light`: `80 passed (6.3m)`, 1 skipped.
+- `tests/traffic/bundled-airport-load.test.ts`: `Tests  4 passed (4)`.
+- `CITYFLOWS_TEST_PORT=5394 npm run test:e2e:light`: `80 passed (5.2m)`, 1 skipped.
