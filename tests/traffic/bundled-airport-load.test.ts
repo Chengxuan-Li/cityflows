@@ -56,6 +56,9 @@ import { limit } from '../timeouts';
 // (London City n:1185, Zurich n:1641, Boston n:3439, Heathrow n:2241, n:2731, n:4874, n:4924) and the bus
 // lines over London City's, Boston's and Heathrow's; London City's and Heathrow's road traffic after ten
 // minutes moves. Loaded states and flight boards unchanged (airside days identical to the references).
+// Its Heathrow and Zurich archives rebuilt (connectors and roadside strips on the compiled lanes: Zurich c:6604,
+// Heathrow p:10691's connector and three strips, bays unchanged) re-pin both graphs and Heathrow's loaded state;
+// Zurich's states, both boards and both bus lines unchanged.
 const pins = [
   {
     id: 'london-city-airport',
@@ -66,7 +69,7 @@ const pins = [
   },
   {
     id: 'zurich-airport',
-    compiled: 'd8faae7d4fa5b8b6a68bce3e980654ab61310f593501b4e52c1c0e6efffa8095',
+    compiled: 'b6de30faf34b8200b874645430a289341d6358caddf52c462284a214cba2c5b3',
     state: [3873271305, 941391468],
     board: 'f0b7bc5b71b5e04b1cad6b1849863054b40c4b809fc960a0d72f7b80f1204ffe',
     transit: '80eceffc2dfa85d30394c907292f0e9134fbaa3a084cc5b19b6dc5f1dfd24833',
@@ -80,8 +83,8 @@ const pins = [
   },
   {
     id: 'heathrow',
-    compiled: '6e385862e3e143be868674b9b7a5720af30d013138e47f67cee1d0fe9182da98',
-    state: [1974303804, 369075552],
+    compiled: '2d679921e8d090ad4a993736885b332904f618ac0f79d41c3068fb7c8cc92db1',
+    state: [1501465588, 3905349203],
     board: '435dc959537475c17c6bf90a6934b8882ab64c0773940341c03a49d4c60e3e98',
     transit: 'dd396ff1f3f3f93cdd2a3323a14ceb4332f53122d256c99e4bdf197fe93a4d4e',
   },

@@ -75,6 +75,7 @@ London City `n:1185`; Boston `n:3439`; Zurich `n:1641`; Heathrow `n:2241`, `n:27
 - Rule A (pave needles between a junction's arms, renderer) parked after two attempts: the first paved real medians,
   the second blunted real islands' noses; `junction-fill.patch` keeps it, with a third variant for the lead to choose.
 - Pins: Freiburg's gate hash, V217 M5, the four airports' graphs (airside days identical). The Heathrow and Zurich
-  archives go stale (connectors and roadside strips placed on compiled lanes) and need batch 3c's rebuild.
+  archives are rebuilt here (rights from the lead): connectors and roadside strips placed on compiled lanes move, bays
+  unchanged.
 - Traffic: equal within noise except London City seed 2 (6 gridlocked against 1). That is main's own hold at the
   `n:1106` signal, met more often under heavier airport queues; there is no standing car at the changed node.

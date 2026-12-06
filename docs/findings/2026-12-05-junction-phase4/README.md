@@ -116,9 +116,10 @@ shown at the rule's nodes; the `n:1106` hold is main's. Seeds 1 and 3 are equal 
 - Freiburg's gate hash (`tests/city/freiburg.city.test.ts`) and V217 M5's list of stepped crossings (`n:403` leaves
   it) move; the four bundled airports' graph pins move (`tests/traffic/bundled-airport-load.test.ts`): loaded states
   and flight boards unchanged.
-- Not done here (no archive rebuild in this package): the Heathrow and Zurich archives go stale, because the importer
-  places connectors and roadside strips on compiled lanes. Zurich: `c:6604` (`p:6603`/`pk:7039`) on `r:3915` moves
-  from 28.5 m to 19.5 m. Heathrow: `p:10691`'s connector, and three roadside strips' capacities (`pk:29161` 5 to 6,
-  `pk:29164` 3 to 1, `pk:29226` 1 to 2, its strip on `r:4139` from 20.1 m to 15.0 m). They need a rebuild by the batch
-  with rebuild rights (3c, TASK-432). Failing until then: `bundled-cities.city.test.ts` (Heathrow's and Zurich's
-  fresh builds) and `T451-stops.city.test.ts` (their archives differ only in transit and `nextId`).
+- The Heathrow and Zurich archives are rebuilt (the lead gave this package their rebuild rights): the importer places
+  connectors and roadside strips on compiled lanes. Zurich: `c:6604` (`p:6603`/`pk:7039`) on `r:3915` moves from
+  28.5 m to 19.5 m. Heathrow: `p:10691`'s connector, and three roadside strips (`pk:29161` 5 to 6 bays, `pk:29164` 3 to
+  1, `pk:29226` 1 to 2, its strip on `r:4139` from 20.1 m to 15.0 m). Nothing else in either archive changes. Bays are
+  equal to main: Heathrow 85,351 (roadside 4,019 in 483 strips), Zurich 82,685 (roadside 6,643 in 595). Their byte pins
+  and the airport graph pins move; airside days for ZRH d1 and LHR p1 on the rebuilt archives are identical to the
+  references.
