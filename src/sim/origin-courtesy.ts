@@ -79,6 +79,7 @@ export function createOriginCourtesy(
           to,
           slot.layout === 'parallel',
           true,
+          profile(id).lengthM,
         );
         const bounds = manoeuvreLaneBounds(path, lane, profile(id).lengthM, profile(id).widthM);
         if (!bounds) return;

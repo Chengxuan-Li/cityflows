@@ -362,7 +362,8 @@ test.each(
       // Merge with main 4fa981f3, York 45 (bands squared to their lanes) and the rebuilt archives (strip ends at moved bands).
       'f92ef2cb885157d5df5c1f91c8fc8898b85a0c08e6332a4bdc4851b670e2c3a1',
       '5fbe6831ef1c0914ee0a0f6f4064e2ad9d2912e82a8d0a6fc4333e556151c120',
-      14,
+      // TASK-447 rule H: pk:9255's one bay, between r:209 and r:1030, reaches a lane wherever it moves, so it goes.
+      15,
       79,
     ],
     [

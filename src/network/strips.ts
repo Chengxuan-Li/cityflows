@@ -11,7 +11,9 @@ import {
 import type { City, ParkingLayout, Road } from '../schema';
 import type { Vec2 } from '../geo/vec2';
 import { areaD, booleanOpD, ClipType, FillRule } from 'clipper2-ts';
+import Flatbush from 'flatbush';
 import { crossingSpan } from './crossings';
+import { gradeProfiles, laneHeightAt, levelClearanceM } from './heights';
 import type { CLane, CompiledCity, CParking, CParkingSpace, CStrip } from './types';
 
 export const stripPitch = (layout: ParkingLayout) =>
@@ -43,6 +45,143 @@ function bandPolygon(
       return { x: p.x - Math.sin(h) * offset, y: p.y + Math.cos(h) * offset };
     });
   return [...edge((sign * lane.widthM) / 2), ...edge(sign * (lane.widthM / 2 + width)).reverse()];
+}
+
+/** TASK-447: the bodies that park in a bay, the design car and the largest, a van (the
+ * simulation's `vehicleClasses`). */
+const CAR_BODY = { lengthM: 4.5, widthM: 1.8 },
+  VAN_BODY = { lengthM: 5.5, widthM: 2 };
+/** A bay body may touch a lane's edge; this is rounding, not reach. */
+const TOUCH_M = 0.02;
+
+/** Lane and movement segments, each with its band's half width and level (a road or a node). */
+interface DrivenSegments {
+  index: Flatbush;
+  /** ax, ay, bx, by, half width per segment. */
+  geometry: Float64Array;
+  /** The road (>= 0) or node (-1 - idx) of each segment's band. */
+  level: Int32Array;
+  /** 1: the band's first segment, 2: its last. */
+  ends: Uint8Array;
+}
+const drivenSegments = new WeakMap<CompiledCity, DrivenSegments>();
+
+function segmentsOf(compiled: CompiledCity): DrivenSegments {
+  const cached = drivenSegments.get(compiled);
+  if (cached) return cached;
+  const bands = [
+    ...compiled.lanes.flatMap((l) =>
+      l.allowed.length ? [{ polyline: l.polyline, halfM: l.widthM / 2, level: l.road }] : [],
+    ),
+    ...compiled.movements.flatMap((m) =>
+      m.lengthM > 0.01
+        ? [
+            {
+              polyline: m.polyline,
+              halfM: compiled.lanes[m.fromLane]!.widthM / 2,
+              level: -1 - m.node,
+            },
+          ]
+        : [],
+    ),
+  ];
+  const count = bands.reduce((n, b) => n + b.polyline.length - 1, 0);
+  const index = new Flatbush(Math.max(1, count));
+  const geometry = new Float64Array(count * 5),
+    level = new Int32Array(count),
+    ends = new Uint8Array(count);
+  let k = 0;
+  for (const { polyline, halfM, level: at } of bands)
+    for (let i = 1; i < polyline.length; i++, k++) {
+      const a = polyline[i - 1]!,
+        b = polyline[i]!;
+      geometry.set([a.x, a.y, b.x, b.y, halfM], k * 5);
+      level[k] = at;
+      ends[k] = (i === 1 ? 1 : 0) | (i === polyline.length - 1 ? 2 : 0);
+      index.add(
+        Math.min(a.x, b.x) - halfM,
+        Math.min(a.y, b.y) - halfM,
+        Math.max(a.x, b.x) + halfM,
+        Math.max(a.y, b.y) + halfM,
+      );
+    }
+  if (!count) index.add(0, 0, 0, 0);
+  index.finish();
+  const segments = { index, geometry, level, ends };
+  drivenSegments.set(compiled, segments);
+  return segments;
+}
+
+/** TASK-447: how deep a bay body whose middle is `pose` reaches into the driven strip of a lane or a
+ * movement (a movement at its lane's width) at the level of `lane`, the bay's own lane included. A
+ * band whose surface lies `levelClearanceM` or more above or below the bay's, or on another grade
+ * more than 0.5 m away or without a node in common, is another level (a bridge whose ramp the height
+ * profile brings nearer than its deck). Past a band's ends the next lane or movement is the band. */
+export function drivenReachM(
+  compiled: CompiledCity,
+  pose: Vec2 & { heading: number },
+  lane: CLane,
+  body = VAN_BODY,
+): number {
+  const { index, geometry, level, ends } = segmentsOf(compiled);
+  const { lengthM, widthM } = body;
+  const cos = Math.cos(pose.heading),
+    sin = Math.sin(pose.heading);
+  // The deepest point of a box in a band lies on its outline.
+  const points: Vec2[] = [];
+  const along = Math.ceil(lengthM / 0.5),
+    across = Math.ceil(widthM / 0.5);
+  for (let i = 0; i <= along; i++)
+    for (let j = 0; j <= across; j++) {
+      if (i > 0 && i < along && j > 0 && j < across) continue;
+      const a = (i / along - 0.5) * lengthM,
+        b = (j / across - 0.5) * widthM;
+      points.push({ x: pose.x + cos * a - sin * b, y: pose.y + sin * a + cos * b });
+    }
+  const xs = points.map((p) => p.x),
+    ys = points.map((p) => p.y);
+  const own = laneHeightAt(compiled, lane, pose);
+  const nodes = gradeProfiles(compiled).nodes;
+  const road = compiled.roads[lane.road]!;
+  const apart = new Map<number, boolean>();
+  let reach = 0;
+  for (const k of index.search(
+    Math.min(...xs),
+    Math.min(...ys),
+    Math.max(...xs),
+    Math.max(...ys),
+  )) {
+    const at = level[k]!;
+    let away = apart.get(at);
+    if (away === undefined) {
+      const other = at >= 0 ? compiled.roads[at]! : undefined;
+      const height = other ? laneHeightAt(compiled, { road: at }, pose) : nodes[-1 - at]!;
+      const grade = other ? other.grade : compiled.nodes[-1 - at]!.grade;
+      const joined = other
+        ? [other.from, other.to].some((n) => n === road.from || n === road.to)
+        : -1 - at === road.from || -1 - at === road.to;
+      // Another deck, also where the profiles ramp nearer than the clearance (TASK-447's measure).
+      away =
+        Math.abs(height - own) >= levelClearanceM ||
+        (grade !== road.grade && (Math.abs(height - own) > 0.5 || !joined));
+      apart.set(at, away);
+    }
+    if (away) continue;
+    const ax = geometry[k * 5]!,
+      ay = geometry[k * 5 + 1]!,
+      dx = geometry[k * 5 + 2]! - ax,
+      dy = geometry[k * 5 + 3]! - ay,
+      half = geometry[k * 5 + 4]!;
+    const squared = dx * dx + dy * dy;
+    if (squared === 0) continue;
+    for (const p of points) {
+      const t = ((p.x - ax) * dx + (p.y - ay) * dy) / squared;
+      if ((t <= 0 && ends[k]! & 1) || (t >= 1 && ends[k]! & 2)) continue;
+      const u = Math.max(0, Math.min(1, t));
+      reach = Math.max(reach, half - Math.hypot(p.x - ax - u * dx, p.y - ay - u * dy));
+    }
+  }
+  return reach;
 }
 
 /** One directed carriageway owns each outside curb of a paired street. */
@@ -244,6 +383,33 @@ export function compileStrip(city: City, compiled: CompiledCity, facility: CPark
       if (!intervals.length) continue;
       position = across(intervals[0]!.middle);
     }
+    const heading =
+      tangent +
+      (source.layout === 'parallel'
+        ? 0
+        : sign * (source.layout === 'angled' ? Math.PI / 3 : Math.PI / 2));
+    // TASK-447: no bay body reaches a driven strip at its level (RASt 06 / EAR 05, DMRB, AASHTO:
+    // parking lies outside the travelled way). A bay that does, a straight body on the inside of a
+    // bend or the middle of a mapped area too near the lane, moves away from its lane, at most its
+    // own depth: as far as a van needs, else as far as the design car needs. One that a car still
+    // reaches from every such place (another road's lane or movement beside it) is left out. A
+    // mapped area is where its bays are: a bay moves only within it.
+    const outward = { x: -Math.sin(tangent) * sign, y: Math.cos(tangent) * sign };
+    const mapped = source.ring && [...source.ring, source.ring[0]!];
+    const clearShift = (body: typeof VAN_BODY) => {
+      // A step of the reach clears a band along the curb at once; 0.1 m steps otherwise.
+      for (let shiftM = 0; shiftM <= width + 1e-9;) {
+        const at = { x: position.x + outward.x * shiftM, y: position.y + outward.y * shiftM };
+        if (mapped && !pointInPolygon(at, mapped)) return undefined;
+        const reach = drivenReachM(compiled, { ...at, heading }, lane, body);
+        if (reach <= TOUCH_M) return shiftM;
+        shiftM += Math.max(0.1, Math.ceil((reach - TOUCH_M) * 10) / 10);
+      }
+      return undefined;
+    };
+    const shiftM = clearShift(VAN_BODY) ?? clearShift(CAR_BODY);
+    if (shiftM === undefined) continue;
+    position = { x: position.x + outward.x * shiftM, y: position.y + outward.y * shiftM };
     const idx = (compiled.parkingSpaces ??= []).length;
     const space: CParkingSpace = {
       idx,
@@ -251,11 +417,7 @@ export function compileStrip(city: City, compiled: CompiledCity, facility: CPark
       lane: lane.idx,
       positionM,
       position,
-      heading:
-        tangent +
-        (source.layout === 'parallel'
-          ? 0
-          : sign * (source.layout === 'angled' ? Math.PI / 3 : Math.PI / 2)),
+      heading,
       widthM: source.layout === 'parallel' ? 2 : 2.5,
       lengthM: 5,
       layout: source.layout,

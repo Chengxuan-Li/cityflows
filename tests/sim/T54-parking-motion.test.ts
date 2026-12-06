@@ -5,8 +5,15 @@ import { parkingWorld } from '../parking-world';
 import { OFF_LANE } from '../../src/sim/vehicle';
 import { createParking } from '../../src/sim/parking';
 import { createVehicles } from '../../src/sim/vehicle';
+import { nearestOnPolyline } from '../../src/geo/polyline';
 import { DEFAULT_SIM_PARAMS } from '../../src/sim/params';
-import { bodyClearLane, parkedPose } from '../../src/sim/manoeuvre';
+import {
+  bodyClearLane,
+  manoeuvrePath,
+  parkedPose,
+  pathPose,
+  type ParkingPose,
+} from '../../src/sim/manoeuvre';
 import { createExportRecorder } from '../../src/host/export-data';
 import { buildCity } from '../../src/fixtures/build-city';
 import { allocateId } from '../../src/schema';
@@ -497,4 +504,112 @@ test('T54 ten-slot departures have low slot/departure rank correlation across se
     );
   }
   expect(Math.abs(correlations.reduce((a, b) => a + b, 0) / correlations.length)).toBeLessThan(0.5);
+});
+
+/** The body's corners from its front-bumper pose. */
+const bodyCorners = ({ x, y, heading }: ParkingPose, lengthM: number, widthM: number) =>
+  [
+    [0, widthM / 2],
+    [0, -widthM / 2],
+    [-lengthM, -widthM / 2],
+    [-lengthM, widthM / 2],
+  ].map(([a, b]) => ({
+    x: x + Math.cos(heading) * a! - Math.sin(heading) * b!,
+    y: y + Math.sin(heading) * a! + Math.cos(heading) * b!,
+  }));
+/** How deep two convex quadrilaterals overlap (separating axes); at most 0 when apart. */
+function overlapDepth(a: { x: number; y: number }[], b: { x: number; y: number }[]) {
+  let least = Infinity;
+  for (const p of [a, b])
+    for (let i = 0; i < 2; i++) {
+      const dx = p[i + 1]!.x - p[i]!.x,
+        dy = p[i + 1]!.y - p[i]!.y,
+        n = Math.hypot(dx, dy);
+      const on = (q: { x: number; y: number }[]) => q.map((c) => (c.x * dx + c.y * dy) / n);
+      const pa = on(a),
+        pb = on(b);
+      least = Math.min(least, Math.max(...pa) - Math.min(...pb), Math.max(...pb) - Math.min(...pa));
+    }
+  return least;
+}
+
+test.each([
+  ['parallel', 0, 2.5, 5.5],
+  ['perpendicular', Math.PI / 2, 4, 2.5],
+  ['angled', Math.PI / 3, 3.75, 2.8],
+] as const)(
+  'TASK-447: a car parks into the middle %s bay between two parked cars and leaves it without touching them',
+  (layout, heading, offsetM, pitchM) => {
+    const [lengthM, widthM] = [4.5, 1.8];
+    // The lane's driver at the bay's station; the bays' centres on a row `offsetM` to its side.
+    const lane: ParkingPose = { x: 0, y: 0, heading: 0 };
+    const front = (cx: number): ParkingPose => ({
+      x: cx + (Math.cos(heading) * lengthM) / 2,
+      y: offsetM + (Math.sin(heading) * lengthM) / 2,
+      heading,
+    });
+    const neighbours = [-pitchM, pitchM].map((cx) => bodyCorners(front(cx), lengthM, widthM));
+    const parallel = layout === 'parallel';
+    for (const path of [
+      manoeuvrePath(lane, front(0), parallel, false, lengthM),
+      manoeuvrePath(front(0), lane, parallel, true, lengthM),
+    ]) {
+      let deepest = -Infinity;
+      for (let at = 0; at <= path.lengthM; at += 0.05) {
+        const body = bodyCorners(pathPose(path, at), lengthM, widthM);
+        for (const n of neighbours) deepest = Math.max(deepest, overlapDepth(body, n));
+      }
+      expect(deepest).toBeLessThanOrEqual(0.01);
+    }
+  },
+);
+
+test('TASK-447: a car joining from a lot holds the stretch of the lane behind it that its body sweeps', () => {
+  const w = sharedMouthWorld(),
+    vehicles = createVehicles(2, w.net.lanes.length, w.net.movements.length);
+  const parking = createParking(w.net, w.trips, w.scenario, DEFAULT_SIM_PARAMS, vehicles);
+  const c = w.net.connectors[w.net.parking[w.net.index.parking.get(w.id)!]!.connectorsOut[0]!]!;
+  const lane = w.net.lanes[c.lane]!,
+    [lengthM, widthM] = [4.5, 1.8];
+  expect(parking.startsInLot(1, c.idx)).toBe(true);
+  parking.depart(1, 100, c.idx);
+  let join: { joinM: number; held: { fromM: number; toM: number }[] } | undefined;
+  let deepest = Infinity,
+    unheld = 0;
+  for (let step = 0; step < 3000 && (!join || parking.motion(1)); step++) {
+    parking.advance(100 + step / 10, {
+      clearLane: () => {},
+      park: () => {},
+      resume: () => {},
+      exit: (id, connector, joinM, crossings) => {
+        join = { joinM, held: crossings.filter((x) => x.lane === lane.idx) };
+        vehicles.insert(id, w.net.connectors[connector]!.lane, joinM);
+        return true;
+      },
+    });
+    const m = parking.motion(1);
+    if (!join || m?.phase !== 'merge' || bodyClearLane(m.pose, lane, lengthM, widthM)) continue;
+    // The rearmost point of the body along the lane, while it is on the lane.
+    const rearM = Math.min(
+      ...[0, -lengthM].flatMap((a) =>
+        [-widthM / 2, widthM / 2].map(
+          (b) =>
+            nearestOnPolyline(lane.polyline, {
+              x: m.pose.x + Math.cos(m.pose.heading) * a - Math.sin(m.pose.heading) * b,
+              y: m.pose.y + Math.sin(m.pose.heading) * a + Math.cos(m.pose.heading) * b,
+            }).along,
+        ),
+      ),
+    );
+    deepest = Math.min(deepest, rearM);
+    // Behind its own place on the lane, the lane's traffic stops short of the body.
+    if (rearM < join.joinM - lengthM - 0.05 && parking.crossingStop(lane.idx, 0) > rearM + 1e-6)
+      unheld++;
+  }
+  expect(join).toBeDefined();
+  // The merge turns in from the side, so its rear swings over the lane behind its place.
+  expect(deepest).toBeLessThan(join!.joinM - lengthM - 0.5);
+  expect(join!.held).toHaveLength(1);
+  expect(join!.held[0]!.fromM).toBeLessThanOrEqual(deepest + 1e-6);
+  expect(unheld).toBe(0);
 });

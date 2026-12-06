@@ -286,7 +286,8 @@ test('TASK-256: no keep-clear box on a shared one-lane carriageway (the promenad
   // TASK-294: two Freiburg places' driveways back in the pocket behind Anlieger streets: 141.
   // TASK-351: three car parks on the Schwabentorring leave by their own streets: 144.
   // TASK-254: Freiburg rebuilt with tagged widths and `placement` (46 roads off-centre): 146.
-  expect(boxes).toBe(146);
+  // TASK-447 rule 4: the garage pk:2677 no longer opens onto the ramp r:244, whose box goes: 145.
+  expect(boxes).toBe(145);
 });
 
 test('M4 dropped (TASK-217): of two crossings under 7.5 m apart on a road, both paint only at signals', () => {

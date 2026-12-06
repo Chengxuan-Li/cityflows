@@ -91,7 +91,9 @@ test.each(tierCities(['munich', 'sindelfingen'] as const))(
           // TASK-440 phase 2: lane gains taper on the road before (r:595 to r:1058 at Tor 5, the A 81's r:1255 to r:1252).
           // TASK-471 leftovers: moved lines keep off crossings, behind the node too, at one line.
           // Merge with main 4fa981f3, York 45 and the rebuilt Sindelfingen archive (two roadside strip ends at moved crossing bands).
-          '779282d7308e068044ef1f74e3dc23a85a2d0d400eca0dd1fa20dd0e6edac271',
+          // TASK-447 rule 4: lots pk:1497 and pk:1498 join service roads at their level, not tunnels below.
+          // TASK-447 merged on main 76de5daa: main's Sindelfingen geometry with the parking rules (4, H, G, F) on top.
+          '819648c0df779b165bf0e9570c4103761aacedd86ccc021696e729f60be21c55',
     );
     expect(loadAuditCity(name).markingTheme).toBe('de');
   },

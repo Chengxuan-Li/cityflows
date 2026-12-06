@@ -179,7 +179,9 @@ test.each(tierCities(['munich-donnersberger', 'sindelfingen-a81']))(
           // TASK-437: Munich's four lanes into n:635 stop 0.06 to 0.93 m farther back.
           // TASK-447 C: conflicts also where two bodies meet (centre lines within 1.8 m).
           // Merge with main 4fa981f3, York 45 (bands squared to their lanes) and the rebuilt archives (strip ends at moved bands).
-          '24843f5cdfa3c4a4ff51d6ce61751cb94ad29be73469c30cd305525a0bdca0f0',
+          // TASK-447 rule H: bays that reached a lane move clear of it, within a mapped area, or go.
+          // TASK-447 merged on main 76de5daa: main's Munich geometry with the parking rules (4, H, G, F) on top.
+          'b58a2e17922d252ae40a5e6e153d45a478effd157edd77cf7ae1137de1fddb44',
         ]
       : [
           // TASK-180: generated signal programs are fixed-time again (no `actuated`, as before TASK-170).
@@ -191,7 +193,9 @@ test.each(tierCities(['munich-donnersberger', 'sindelfingen-a81']))(
           // TASK-351: Entenseestraße's loop joins the circulation core; p:1408, p:1410 move onto it.
           // TASK-254: the A 81's `placement=right_of:1` (r:464, r:1252, r:1254 set 1.75 m right).
           // Merge with main 4fa981f3, York 45 and the rebuilt Sindelfingen archive (two roadside strip ends at moved crossing bands).
-          'a850375fbb965a85efbd910661cf55cdd26f1609ad9d9b9b83e4485339ed881c',
+          // TASK-447 rule 4: lots pk:1497 and pk:1498 join service roads at their level, not tunnels below.
+          // TASK-447 merged on main 76de5daa: main's Sindelfingen geometry with the parking rules (4, H, G, F) on top.
+          '1b17866bf04c870f830d9b658ded0e2904ec204f16eca05a1faf0d3c79b2dd13',
           // TASK-175: compiled nodes, roads and lanes gain `grade`; with it stripped every pin equals 6ea2994's.
           // TASK-180: generated signal programs are fixed-time again (no `actuated`, as before TASK-170).
           // TASK-194: generated signal programs are actuated (`actuated: true`).
@@ -211,7 +215,9 @@ test.each(tierCities(['munich-donnersberger', 'sindelfingen-a81']))(
           // TASK-471 leftovers: moved lines keep off crossings, behind the node too, at one line.
           // TASK-447 C: conflicts also where two bodies meet (centre lines within 1.8 m).
           // Merge with main 4fa981f3, York 45 and the rebuilt Sindelfingen archive (two roadside strip ends at moved crossing bands).
-          'f595f1576f046e529a9cb54eaabcc7a77467b79d1d03200a8d68cb1da756e6c7',
+          // TASK-447 rules 4 and H: those lots' ways in; bays that reached a lane move clear of it or go.
+          // TASK-447 merged on main 76de5daa: main's Sindelfingen geometry with the parking rules (4, H, G, F) on top.
+          'e6bcb02842193ccc35f90eb9e51e084139350772aec9648c5978fd045ee08732',
         ];
     expect([hash(oldCity), hash(oldCompiled)]).toEqual(before);
     expect(crossingCounts(facilities)).toMatchObject(

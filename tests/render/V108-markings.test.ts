@@ -86,7 +86,9 @@ const baseline = {
     // TASK-471 leftovers: moved lines keep off crossings, behind the node too, at one line.
     // TASK-447 C: conflicts also where two bodies meet (centre lines within 1.8 m).
     // Merge with main 4fa981f3, York 45 and the rebuilt Sindelfingen archive (two roadside strip ends at moved crossing bands).
-    compile: 'fdb9ebdea741e9b8025f451171fe5a509603e671a7a34357299d390eea365383',
+    // TASK-447 rules 4 and H: those lots' ways in; bays that reached a lane move clear of it or go.
+    // TASK-447 merged on main 76de5daa: main's Sindelfingen geometry with the parking rules (4, H, G, F) on top.
+    compile: 'd4f6a004cbb41ef39cf320cd5dd3bda9217efd288bbae05fe8e31e95fc03af75',
     // TASK-271: Sindelfingen's 48 passage roads at grade; a works block splits in two.
     // TASK-254: the A 81's `placement=right_of:1` (r:464, r:1252, r:1254 set 1.75 m right).
     // TASK-471: six stop lines move back where a waiting car stood in another road's lane.
@@ -117,7 +119,9 @@ const baseline = {
     // TASK-437: Munich's four lanes into n:635 stop 0.06 to 0.93 m farther back.
     // TASK-447 C: conflicts also where two bodies meet (centre lines within 1.8 m).
     // Merge with main 4fa981f3, York 45 (bands squared to their lanes) and the rebuilt archives (strip ends at moved bands).
-    compile: '1bf7e4dd3299d04432c0fbb6b52ac15bc31e06a830e13be7aec908cfb66c5187',
+    // TASK-447 rule H: bays that reached a lane move clear of it, within a mapped area, or go.
+    // TASK-447 merged on main 76de5daa: main's Munich geometry with the parking rules (4, H, G, F) on top.
+    compile: '0db4ebf1543c9c6cf80b8d1dd283dcdeeebc4c92fa8800b2a5abb7ba42c7d978',
     // TASK-437: the arrows of r:636 and r:933 move with their stop lines at n:635.
     // Merge with main 4fa981f3, York 45 (bands squared to their lanes) and the rebuilt archives (strip ends at moved bands).
     arrows: '4a79f56e41540f77756ff0c6a431b57fd5f0a03ef4f4f9cacd40e6b484dc824f',

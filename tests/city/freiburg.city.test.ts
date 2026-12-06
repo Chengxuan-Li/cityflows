@@ -275,7 +275,10 @@ test('Freiburg passes its own gate at the showcase demand', () => {
     // streams out); with those masked the city is as before, and the state hash stays.
     // TASK-440 phase 2: rebuilt with the gain tapers; p:2439's entry on r:2156 moves 2 cm (the gaining
     // roads' geometry), no id shifts.
-    '0b9fa69cb579f44f13a5f5fa8f3bbdc52af03f32379f78a2c77e902c3e88ce26',
+    // TASK-447 rule 4: rebuilt; the garages pk:2643, pk:2677 and pk:2679, whose only ways in and out
+    // were motorway ramps, lose those connectors.
+    // TASK-447 merged on main 76de5daa (TASK-488 water): rebuilt with the parking rules on top.
+    'f051191f0e5db712ccacb14f8b41d437ab115579600fc6f90786a79d5c37c8c2',
   );
   // TASK-204 re-pinned (group chains follow the route's planned movements; changes off the
   // planned lane prepare for a later turn).
@@ -352,7 +355,14 @@ test('Freiburg passes its own gate at the showcase demand', () => {
   // TASK-447 C: conflicts also where two bodies meet (centre lines within 1.8 m); 1,528 completed.
   // TASK-471 merged on main 4fa981f3 (TASK-437 phase 4, TASK-440 phase 2) with York 45 (a band
   // squared to its lanes where they cross it): 1,528 completed.
-  expect(morning.stateHash).toBe(3596385273);
+  // TASK-447 rule 4: three garages no longer open onto motorway ramps (1,528 completed, 60.3 to
+  // 59.8 s).
+  // TASK-447 rule H: bays that reached a lane move clear of it (1,528 completed, 59.8 s).
+  // TASK-447 rule G: manoeuvres that clear the neighbouring bays (1,528 completed, 59.8 to 59.6 s).
+  // TASK-447 rule H: a mapped area's bays move only within it (ten bays move less; 1,528
+  // completed, 59.6 s).
+  // TASK-447 merged on main 76de5daa: the parking rules on main's archive (1,528 completed, 61.0 to 60.9 s).
+  expect(morning.stateHash).toBe(2211263033);
   expect(morning.failedByReason.gridlocked).toBe(0);
   expect(morning.stalledHeads).toBe(0);
   expect(morning.failedByReason.no_route).toBe(0);

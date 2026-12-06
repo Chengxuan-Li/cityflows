@@ -211,7 +211,9 @@ const pins = {
     // TASK-437: Munich's four lanes into n:635 stop 0.06 to 0.93 m farther back.
     // TASK-447 C: conflicts also where two bodies meet (centre lines within 1.8 m).
     // Merge with main 4fa981f3, York 45 (bands squared to their lanes) and the rebuilt archives (strip ends at moved bands).
-    compile: '064f3226a55d28ea0c1ebd8ca895729f8b0b6a18f33f8360cb13595d69db0e16',
+    // TASK-447 rule H: bays that reached a lane move clear of it, within a mapped area, or go.
+    // TASK-447 merged on main 76de5daa: main's Munich geometry with the parking rules (4, H, G, F) on top.
+    compile: '63dcc64fd83a4c0e00a968fba399832c1fb61d62c4d56afecbf25e0bc493b291',
     lamps: '590e24d9f809e6783205ddc6810063cf7d7d287f940df54581f88120c400dd82',
     // TASK-190: the curbs open at each bay, and six bays are gone.
     // TASK-214: lanes through splits and merges (Munich: r:589, r:728, the n:27 and n:194 ramps).
@@ -273,7 +275,9 @@ const pins = {
     // TASK-471 leftovers: moved lines keep off crossings, behind the node too, at one line.
     // TASK-447 C: conflicts also where two bodies meet (centre lines within 1.8 m).
     // Merge with main 4fa981f3, York 45 and the rebuilt Sindelfingen archive (two roadside strip ends at moved crossing bands).
-    compile: '0e854580a977b9568b9089e4fb426ac3b868e82d85c78095967d68f949261e56',
+    // TASK-447 rules 4 and H: those lots' ways in; bays that reached a lane move clear of it or go.
+    // TASK-447 merged on main 76de5daa: main's Sindelfingen geometry with the parking rules (4, H, G, F) on top.
+    compile: '4d70456d0406dc0af655e346533f396230b9eb6cd46414aa9d8a58a2542e6c70',
     // TASK-271: Sindelfingen's 48 passage roads at grade; a works block splits in two.
     // TASK-351: Entenseestraße's loop joins the circulation core; p:1408, p:1410 move onto it.
     // TASK-449: Sindelfingen's fork n:673 keeps Benzstraße's line (its branch follows that direction).
@@ -311,7 +315,9 @@ const pins = {
     // TASK-440 phase 2: lane gains taper on the road before (r:595 to r:1058 at Tor 5, the A 81's r:1255 to r:1252).
     // TASK-471 leftovers: moved lines keep off crossings, behind the node too, at one line.
     // Merge with main 4fa981f3, York 45 and the rebuilt Sindelfingen archive (two roadside strip ends at moved crossing bands).
-    de: '85cfdbcc92ecef30f6d73cb903c34db41c21c6392228b304a1aa081208d6c8d6',
+    // TASK-447 rules 4 and H: those lots' ways in; bays that reached a lane move clear of it or go.
+    // TASK-447 merged on main 76de5daa: main's Sindelfingen geometry with the parking rules (4, H, G, F) on top.
+    de: '7607af4102ee36caa4eab20c8a3cb217f402d1219dc3e470ed0593ee2d06de5a',
     // TASK-235 (TASK-221): lane transitions carried through plain nodes (Sindelfingen geometry moves by millimetres).
     // TASK-240: arrows of the junction ahead on r:1057 and r:821.
     // TASK-241: no hatch at lane gains (5 roads).
@@ -331,7 +337,9 @@ const pins = {
     // TASK-440 phase 2: lane gains taper on the road before (r:595 to r:1058 at Tor 5, the A 81's r:1255 to r:1252).
     // TASK-471 leftovers: moved lines keep off crossings, behind the node too, at one line.
     // Merge with main 4fa981f3, York 45 and the rebuilt Sindelfingen archive (two roadside strip ends at moved crossing bands).
-    us: '84c48c39ba34f04c2dc7aaf0dd5568daa7882f29b3df4a6d734691559fb2e02e',
+    // TASK-447 rules 4 and H: those lots' ways in; bays that reached a lane move clear of it or go.
+    // TASK-447 merged on main 76de5daa: main's Sindelfingen geometry with the parking rules (4, H, G, F) on top.
+    us: '5fc771c7bef1fb9464bbcfffb6d1e86161a112f5d7e48c065e6ba1e86e647201',
   },
 } as const;
 const hash = (value: unknown) =>

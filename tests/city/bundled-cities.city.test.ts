@@ -54,17 +54,24 @@ test('the panel lists every bundled real place not held out of it, and each has 
 // TASK-437 phase 4: Zurich and Heathrow rebuilt (no side-by-side block whose ease turns lanes past 30
 // degrees moves the lanes connectors and roadside strips are placed on: Zurich c:6604 on r:3915, Heathrow
 // p:10691's connector and pk:29161, pk:29164, pk:29226, bays unchanged). Airport sections unchanged.
+// TASK-447 rule 4: car parks' ways in and out leave motorways, trunks, ramps, tunnels and bridges (Boston,
+// Zurich, London City, Freiburg, Lübeck, Sindelfingen, York); their airport sections are unchanged.
 test.for([
   // Merge with main 4fa981f3, York 45 (bands squared to their lanes) and the rebuilt archives (strip ends at moved bands).
-  ['london-city-airport', 'e8c888bb3825b1d4acef95d16cd1596c74ddae025974c18d59beef665d94b41c'],
+  // TASK-447 merged on main 76de5daa (TASK-488 water): rebuilt with the parking rules (4, H, G, F) on top.
+  ['london-city-airport', '8df2224f88b10af2df82ec4b9bc2592d23f47144f8e19044cc8e4da22dfbebfc'],
   // TASK-449/439: rebuilt with the slip-lane placement (Zurich's motorway trunks, Boston r:2840,
   // r:4300, Heathrow r:7529, r:9638) and the guessed widths fitted to the mapped spacing, every lane
   // 2.5 m or more (Zurich r:4129 to r:4132, Boston r:3907, r:3910, Heathrow's r:5070 to r:5079,
   // r:10086, r:10087, r:10406, r:10407).
   // Merge with main 4fa981f3, York 45 (bands squared to their lanes) and the rebuilt archives (strip ends at moved bands).
-  ['zurich-airport', 'e669661f2e070dc4ac4044461daf4145d27b70b9eb3868e45e2418948bd9a746'],
+  // TASK-447 rule H: two bays of pk:19949 on r:2571 that reached its lane are dropped, and the lot
+  // pk:7260's way out, placed between bays, moves into their room (17.0 to 31.1 m).
+  // TASK-447 merged on main 76de5daa (TASK-488 water): rebuilt with the parking rules (4, H, G, F) on top.
+  ['zurich-airport', 'f6387690e436841d198964dc4dfd3facd42d46369966b8db58f318d59495975b'],
   // Merge with main 4fa981f3, York 45 (bands squared to their lanes) and the rebuilt archives (strip ends at moved bands).
-  ['boston-logan', '272617326b45ec27cf95f8f9809f7ec0434deab956c4fc86a682890dafefa2b3'],
+  // TASK-447 merged on main 76de5daa (TASK-488 water): rebuilt with the parking rules (4, H, G, F) on top.
+  ['boston-logan', 'a1b3f6f02652724b03048cff77e5c0cafeafa881610138e67deaa206b957721e'],
   // TASK-440 phase 2: rebuilt with the gain tapers; pk:11453's entry road r:9814 now starts at full
   // width, so the lot holds 1 bay, not 2.
   // TASK-437 phase 4, on top: rebuilt on the merged code (Rule B moves p:10691's connector and the strips
