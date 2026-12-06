@@ -216,7 +216,8 @@ const baselines = {
   // TASK-447 C: conflicts also where two bodies meet (centre lines within 1.8 m).
   // Merge with main 4fa981f3, York 45 and the rebuilt Sindelfingen archive (two roadside strip ends at moved crossing bands).
   // TASK-447 rules 4 and H: those lots' ways in; bays that reached a lane move clear of it or go.
-  'sindelfingen-a81': '0e854580a977b9568b9089e4fb426ac3b868e82d85c78095967d68f949261e56',
+  // TASK-447 merged on main 76de5daa: main's Sindelfingen geometry with the parking rules (4, H, G, F) on top.
+  'sindelfingen-a81': '4d70456d0406dc0af655e346533f396230b9eb6cd46414aa9d8a58a2542e6c70',
 };
 const lampCounts = {
   grid: [0, 0],

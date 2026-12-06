@@ -58,7 +58,8 @@ test.each(tierCities(['munich-donnersberger', 'sindelfingen-a81']))(
           // TASK-447 C: conflicts also where two bodies meet (centre lines within 1.8 m).
           // Merge with main 4fa981f3, York 45 and the rebuilt Sindelfingen archive (two roadside strip ends at moved crossing bands).
           // TASK-447 rule 4: lots pk:1497 and pk:1498 join service roads at their level, not tunnels below.
-          '138745dc2a4b475448a85402beab62f016252ea369fb38afa4572f740000ce52',
+          // TASK-447 merged on main 76de5daa: main's Sindelfingen geometry with the parking rules (4, H, G, F) on top.
+          '12608006d3d863f0e69d615232628db386f81467263d6f2669be0e9b1b60cff7',
     );
     const g = result.compiled.walk;
     const expected = name.startsWith('munich')

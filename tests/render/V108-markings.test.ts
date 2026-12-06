@@ -87,7 +87,8 @@ const baseline = {
     // TASK-447 C: conflicts also where two bodies meet (centre lines within 1.8 m).
     // Merge with main 4fa981f3, York 45 and the rebuilt Sindelfingen archive (two roadside strip ends at moved crossing bands).
     // TASK-447 rules 4 and H: those lots' ways in; bays that reached a lane move clear of it or go.
-    compile: 'fdb9ebdea741e9b8025f451171fe5a509603e671a7a34357299d390eea365383',
+    // TASK-447 merged on main 76de5daa: main's Sindelfingen geometry with the parking rules (4, H, G, F) on top.
+    compile: 'd4f6a004cbb41ef39cf320cd5dd3bda9217efd288bbae05fe8e31e95fc03af75',
     // TASK-271: Sindelfingen's 48 passage roads at grade; a works block splits in two.
     // TASK-254: the A 81's `placement=right_of:1` (r:464, r:1252, r:1254 set 1.75 m right).
     // TASK-471: six stop lines move back where a waiting car stood in another road's lane.

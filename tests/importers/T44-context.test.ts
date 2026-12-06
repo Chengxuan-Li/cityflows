@@ -91,7 +91,8 @@ test.each(tierCities(['munich-donnersberger', 'sindelfingen-a81']))(
             // TASK-254: the A 81's `placement=right_of:1` (r:464, r:1252, r:1254 set 1.75 m right).
             // Merge with main 4fa981f3, York 45 and the rebuilt Sindelfingen archive (two roadside strip ends at moved crossing bands).
             // TASK-447 rule 4: lots pk:1497 and pk:1498 join service roads at their level, not tunnels below.
-            '9c9869e442dbac9af3deeabaac4f7405be00a771543e3d469f69ccc1a7ffac97',
+            // TASK-447 merged on main 76de5daa: main's Sindelfingen geometry with the parking rules (4, H, G, F) on top.
+            'b01f5e772a6051fda6e14c84fa2d3814ce23bd314834f50882096c2d13ea144e',
             // TASK-136/151: Sindelfingen's 18 crossing facilities gain `spans`, `stops` and `railSpans`; without them it equals main's pin.
             // TASK-175: compiled nodes, roads and lanes gain `grade`; with it stripped every pin equals 6ea2994's.
             // TASK-180: generated signal programs are fixed-time again (no `actuated`, as before TASK-170).
@@ -113,7 +114,8 @@ test.each(tierCities(['munich-donnersberger', 'sindelfingen-a81']))(
             // TASK-447 C: conflicts also where two bodies meet (centre lines within 1.8 m).
             // Merge with main 4fa981f3, York 45 and the rebuilt Sindelfingen archive (two roadside strip ends at moved crossing bands).
             // TASK-447 rules 4 and H: those lots' ways in; bays that reached a lane move clear of it or go.
-            'fa074c057c9b42c393e164ab397ef0cbfc86f0a61d3962ad3dcb2d74c9a6de8d',
+            // TASK-447 merged on main 76de5daa: main's Sindelfingen geometry with the parking rules (4, H, G, F) on top.
+            '7393b534d9aaf829d8eb436d05a0d9c7e9219595d3dac6e1562a82c404adcd08',
           ];
     // TASK-372's German country metadata and V114's display setting leave this network unchanged.
     const { markingTheme, country, ...originalCity } = off.city;

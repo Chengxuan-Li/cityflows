@@ -22,16 +22,20 @@ const cities = [
   ['boston-logan', 1805858541, 1007245372, 3, 0],
   ['freiburg', 3402942874, null, 1, 23],
   // TASK-440 phase 2: Heathrow's lane gains taper on the road before (`gainWidenings`).
-  ['heathrow', 3581362589, 10485197, 3, 0],
-  ['london-city-airport', 4103696974, 2649453092, 11, 0],
+  // TASK-447 merged on main 76de5daa: rebuilt archive (or main's archive compiled) with the parking rules on top.
+  ['heathrow', 3519071480, 492674796, 3, 0],
+  // TASK-447 merged on main 76de5daa: rebuilt archive (or main's archive compiled) with the parking rules on top.
+  ['london-city-airport', 1309709311, 4146975089, 11, 0],
   // TASK-449: Lübeck's import allocates one id more, so its rail ids and train offsets move (as T454's).
   ['luebeck', 199748448, 1433997472, 0, 0],
   ['munich', 717342743, 3621427124, 0, 2],
   ['philadelphia', 2101233929, 594223609, 10, 7],
   ['sindelfingen', 1981833353, 575886041, 0, 0],
-  ['york', 3137830013, 3645536490, 0, 0],
+  // TASK-447 merged on main 76de5daa: rebuilt archive (or main's archive compiled) with the parking rules on top.
+  ['york', 2099406786, 578333845, 0, 0],
   // TASK-471 (York 45 and the leftovers): Zurich's rebuilt archive, 16 strip ends and pk:20272's bay.
-  ['zurich-airport', 396204568, 2814144658, 0, 8],
+  // TASK-447 merged on main 76de5daa: rebuilt archive (or main's archive compiled) with the parking rules on top.
+  ['zurich-airport', 2386333872, 3400668154, 0, 8],
 ] as const;
 
 test.each(cities)(
