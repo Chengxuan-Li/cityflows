@@ -433,6 +433,8 @@ const PART_MAX_M = 1;
 const PART_STEP_M = 0.5;
 /** TASK-502: the half-width of the rounding of a parted path's shift. */
 const PART_ROUND_M = 1.5;
+/** TASK-502: how near the outline's edge a parted path's surface counts as on it (T38.2's 0.1 m). */
+const PART_PAVED_M = 0.1;
 
 const lineDistance = (p: Vec2, line: Vec2[]) => {
   let best = Infinity;
@@ -472,7 +474,7 @@ function densify(line: Vec2[], step: number): Vec2[] {
  * what is missing, over the stretch where they are near, and back to their lane ends on smooth
  * ramps no steeper than `PART_SLOPE` (so the lane ends and the headings there stay). A path moves
  * at most `PART_MAX_M`, crosses no other path at the node it did not cross, comes within a body
- * of no other road's path it was clear of, and keeps its body on the paved surface: inside the
+ * of no other road's path it was clear of, and keeps its surface on the paved surface: inside the
  * node's `outline`, drawn from the unparted paths, where it was inside before. Where an end of one already lies nearer the other path
  * than `PART_M` (the lanes there are that close), they part only as far as that end. Two paths
  * that cannot part to a body (`BODY_M`) within these bounds keep their shape; two that stay nearer
@@ -637,22 +639,24 @@ function tryParting(
       at = along.get(m)!,
       line = lines.get(m)!,
       n = normals.get(m)!;
-    // On the paved surface: the body's edge on the side the path moves to stays in the outline
-    // the unparted paths drew, where it was in before.
-    const edge = (k: number, by: number) => {
-      const side = (Math.sign(s[k]!) * BODY_M) / 2 + by;
-      return { x: line[k]!.x + n[k]!.x * side, y: line[k]!.y + n[k]!.y * side };
-    };
+    // On the paved surface: the path's surface (half its narrower lane either side, as the outline
+    // takes it in) stays inside the outline the unparted paths drew, where it was inside before.
+    const half = Math.min(lanes[m.fromLane]!.widthM, lanes[m.toLane]!.widthM) / 2;
+    const moved = result.get(m)!,
+      movedNormals = vertexNormals(moved);
+    const edge = (p: Vec2, normal: Vec2, side: number) => ({
+      x: p.x + normal.x * half * side,
+      y: p.y + normal.y * half * side,
+    });
     if (outline.length >= 3)
-      for (let k = 1; k < s.length - 1; k++)
-        if (
-          Math.abs(s[k]!) > 1e-3 &&
-          pointInPolygon(edge(k, 0), outline) &&
-          !pointInPolygon(edge(k, s[k]!), outline)
-        ) {
-          failed.add(m);
-          break;
-        }
+      for (let k = 1; k < s.length - 1 && !failed.has(m); k++)
+        for (const side of [-1, 1])
+          if (
+            Math.abs(s[k]!) > 1e-3 &&
+            pointInPolygon(edge(line[k]!, n[k]!, side), outline, PART_PAVED_M) &&
+            !pointInPolygon(edge(moved[k]!, movedNormals[k]!, side), outline, PART_PAVED_M)
+          )
+            failed.add(m);
     for (let k = 1; k < s.length; k++)
       if (
         Math.abs(s[k]!) > PART_MAX_M ||

@@ -94,9 +94,21 @@ test('TASK-502: paths of lanes side by side part to a body and a margin, their e
   const { net, paths } = pair(...beside(1.2, true), true);
   const [a, b] = paths;
   const ends = paths.map((p) => [p!.polyline[0], p!.polyline.at(-1)]);
+  const before = paths.map((p) => p!.polyline);
   const junction = net.nodes[a!.node]!;
   const rank = Math.max(a!.priority, b!.priority);
+  // On the outline the two paths pave, each outer edge is the outline's: no room, no parting.
   partPaths(junction, net.movements, net.lanes);
+  expect(paths.map((p) => p!.polyline)).toEqual(before);
+  // Paved wider (a junction whose other movements pave beside them), they part.
+  const paved = [
+    { x: -1, y: -8 },
+    { x: 31, y: -8 },
+    { x: 31, y: 5 },
+    { x: -1, y: 5 },
+    { x: -1, y: -8 },
+  ];
+  partPaths(junction, net.movements, net.lanes, paved);
   // Both move, each by half, and their lane ends stay where they were.
   expect(paths.map((p) => [p!.polyline[0], p!.polyline.at(-1)])).toEqual(ends);
   expect(gapOf(a!.polyline, b!.polyline)).toBeGreaterThan(PART_M - 0.1);

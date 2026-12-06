@@ -1415,8 +1415,8 @@ half of what is missing, over the stretch where they are near, on ramps no steep
 to their lane ends (which, with their headings, stay). The target is less where an end of one
 already lies nearer the other path (the lanes there are that close). A path moves at most 1 m,
 crosses no path at the node it did not cross, comes within a body of no other road's path it
-was clear of, and keeps its body inside the outline the unparted paths drew, where it was inside
-(parting uses the paved surface there is and paves none). A pair that cannot part within these
+was clear of, and keeps its surface (half its narrower lane either side) inside the outline the
+unparted paths drew, where it was inside (parting uses the paved surface there is and paves none). A pair that cannot part within these
 bounds keeps its shape, and one that stays nearer than `PART_M` less 0.1 m folds (5.3). Not at
 mini-roundabouts, whose paths are drawn round the island afterwards.
 
