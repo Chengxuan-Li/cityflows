@@ -160,6 +160,11 @@ const unsmoothedSurfaces = ['r:553'];
  *   Benzstraße's split cluster; r:873 continues r:868, the reference bends 12 degrees at 31 m)
  *   0.37 m at 21 m, back by 33 m; Munich r:1264/r:1265 (Barthstraße, the 11.4 m inner road of
  *   n:2 and n:993, each direction continuing r:3/r:4 across n:2's 11-degree joint) 0.062 m. */
+/** TASK-440 phase 2: the road before a lane gain widens to the gaining road's block over the
+ * speed's shifting taper with its lanes in place, which this measure reads as width (the A 81's
+ * r:1255, two lanes before r:1252's three, 7 to 10.5 m over 88 m). */
+const gainWidenings: Partial<Record<string, string[]>> = { sindelfingen: ['r:1255@152.5'] };
+
 const keptParting: Record<string, number> = {
   'sindelfingen r:175/r:176': 0.03,
   'munich r:552/r:553': 0.04,
@@ -183,7 +188,7 @@ test.each(tierCities(auditCities))(
       ...widthOutsideTransitions(city, net, road),
     }));
     const over = widths.filter((w) => w.errorM >= 0.05).map((w) => `${w.road}@${w.atM}`);
-    expect(over).toEqual([]);
+    expect(over).toEqual(gainWidenings[name] ?? []);
 
     // Gap: the two directions of a street (one `streetGroupId`) drawn on one centerline. Opposite
     // carriageways the source draws on one line without a street (Marsstraße, TASK-084's case)
