@@ -39,8 +39,10 @@ test.each(tierCities(['munich-donnersberger', 'sindelfingen-a81']))(
           // TASK-271: Munich's 14 passage roads and 77 passage walk links at grade.
           // TASK-290: Munich's compiled garage connector c:1911 moves from r:1071 to r:1070.
           // TASK-437: Munich's four lanes into n:635 stop 0.06 to 0.93 m farther back.
+          // TASK-447 C: conflicts also where two bodies meet (centre lines within 1.8 m).
+          // Merge with main 4fa981f3, York 45 (bands squared to their lanes) and the rebuilt archives (strip ends at moved bands).
           // TASK-447 rule H: bays that reached a lane move clear of it, within a mapped area, or go.
-          '4f9e386e4d46c1fa57d0d73d21d989ad915457156b58dd6979831fe3e25f16c7'
+          '034af553026e240feb969fdb45ea42a9ea1153e331f005a456d84942f54f1ee2'
         : // TASK-214: lanes through splits and merges (Sindelfingen geometry moves by millimetres).
           // TASK-271: Sindelfingen's 48 passage roads at grade; a works block splits in two.
           // TASK-290: Sindelfingen's compiled garage connector c:1449 moves from r:97 to r:954.
@@ -51,8 +53,12 @@ test.each(tierCities(['munich-donnersberger', 'sindelfingen-a81']))(
           // TASK-254: the A 81's `placement=right_of:1` (r:464, r:1252, r:1254 set 1.75 m right).
           // TASK-471: six stop lines move back where a waiting car stood in another road's lane.
           // TASK-449: Sindelfingen's fork n:673 keeps Benzstraße's line (its branch follows that direction).
+          // TASK-440 phase 2: lane gains taper on the road before (r:595 to r:1058 at Tor 5, the A 81's r:1255 to r:1252).
+          // TASK-471 leftovers: moved lines keep off crossings, behind the node too, at one line.
+          // TASK-447 C: conflicts also where two bodies meet (centre lines within 1.8 m).
+          // Merge with main 4fa981f3, York 45 and the rebuilt Sindelfingen archive (two roadside strip ends at moved crossing bands).
           // TASK-447 rule 4: lots pk:1497 and pk:1498 join service roads at their level, not tunnels below.
-          '6499a69665e3906b930c6c87190f2b4c60d38688fc5088c8255ad1948212f545',
+          '138745dc2a4b475448a85402beab62f016252ea369fb38afa4572f740000ce52',
     );
     const g = result.compiled.walk;
     const expected = name.startsWith('munich')

@@ -1,0 +1,216 @@
+diff --git a/src/render/layers/nodes.ts b/src/render/layers/nodes.ts
+index 533ce28c..dbadf5d3 100644
+--- a/src/render/layers/nodes.ts
++++ b/src/render/layers/nodes.ts
+@@ -6,6 +6,8 @@ import {
+   FillRule,
+   inflatePathsD,
+   JoinType,
++  rectClip,
++  simplifyPathsD,
+ } from 'clipper2-ts';
+ import type { Graphics } from 'pixi.js';
+ import {
+@@ -242,6 +244,194 @@ function buildGroupSurface(city: CompiledCity, index: number): Vec2[][] {
+   ).map((ring) => ring.map(({ x, y }) => ({ x, y })));
+ }
+ 
++/** Half the narrowest median or island a junction keeps. */
++export const ISLAND_HALF_M = 1;
++/** How far a closing's round joins may fall inside their arcs. */
++const CLOSE_TOLERANCE_M = 0.1;
++/** How far from a junction's surface a sliver between its arms is looked for. */
++const FILL_REACH_M = 30;
++/** Half the width under which a sliver is a needle (its tip, or a wedge), and the least such tip
++ * a sliver must hold to be paved. */
++const TIP_HALF_M = 0.5;
++const TIP_AREA_M2 = 0.25;
++
++const fills = new WeakMap<CompiledCity, Vec2[][][]>();
++
++/** TASK-437 phase 4: the slivers a junction's drawn surface paves between its arms, within
++ * `FILL_REACH_M` of it: what its surface, its arms' and the junctions at their far ends leave open
++ * narrower than an island (`ISLAND_HALF_M` twice), a median's needle or a splinter between two
++ * arms. An island they enclose that is somewhere an island's width is kept whole. */
++export function junctionFill(city: CompiledCity, node: CNode): Vec2[][] {
++  city = paintedCity(city);
++  let byNode = fills.get(city);
++  if (!byNode) fills.set(city, (byNode = []));
++  return (byNode[node.idx] ??= buildFill(city, node));
++}
++
++/** The roads a junction (a node, or a group at its first member) meets, its inner roads left out. */
++function junctionArms(city: CompiledCity, node: CNode) {
++  const members = node.group === undefined ? [node.idx] : city.groups![node.group]!.nodes;
++  const arms = [...new Set(members.flatMap((n) => nodeRoads(city, city.nodes[n]!)))].filter(
++    (r) => r.group === undefined || r.group !== node.group,
++  );
++  return { members, arms };
++}
++
++/** Whether two of the junction's arms run within an island's width of each other somewhere
++ * beyond their cuts, within `FILL_REACH_M`: else there is no sliver between them to pave. */
++function armsNear(city: CompiledCity, node: CNode): boolean {
++  const { members, arms } = junctionArms(city, node);
++  const edges = arms.map((road) => {
++    const ring = road.surface;
++    const half = ring.length / 2;
++    const left = ring.slice(0, half),
++      right = ring.slice(half).reverse();
++    // Outward from the junction, the arm's first metre left out (where it meets its neighbours).
++    const outward = (edge: Vec2[]) => {
++      const from =
++        members.includes(road.to) && !members.includes(road.from) ? [...edge].reverse() : edge;
++      const lengths = cumulativeLengths(from);
++      const points: Vec2[] = [];
++      for (let s = 1; s <= Math.min(FILL_REACH_M, lengths.at(-1)!); s += 1)
++        points.push(pointAtDistance(from, lengths, s));
++      const line = from.filter((_, i) => i === 0 || lengths[i - 1]! <= FILL_REACH_M + 1);
++      return { line, points, box: bounds(line), runsOn: lengths.at(-1)! > FILL_REACH_M };
++    };
++    return [outward(left), outward(right)];
++  });
++  const limit = 2 * ISLAND_HALF_M;
++  for (let i = 0; i < edges.length; i++)
++    for (let j = 0; j < edges.length; j++) {
++      if (i === j) continue;
++      for (const a of edges[i]!)
++        for (const b of edges[j]!) {
++          if (
++            a.points.length < 2 ||
++            a.box.minX > b.box.maxX + limit ||
++            b.box.minX > a.box.maxX + limit ||
++            a.box.minY > b.box.maxY + limit ||
++            b.box.minY > a.box.maxY + limit
++          )
++            continue;
++          const away = (p: Vec2) => nearestOnPolyline(b.line, p).away;
++          // A pair narrower all along, on beyond the reach (the median of a divided road), leaves
++          // no sliver to pave.
++          if (a.runsOn && away(a.points.at(-1)!) < limit) continue;
++          if (
++            a.points.some((p) => {
++              const d = away(p);
++              return d > 0.01 && d < limit;
++            })
++          )
++            return true;
++        }
++    }
++  return false;
++}
++
++function buildFill(city: CompiledCity, node: CNode): Vec2[][] {
++  const surface = drawnRings(city, node);
++  if (!surface.length || !armsNear(city, node)) return [];
++  const grow = (paths: Vec2[][], by: number, tolerance = ARC_TOLERANCE_M) =>
++    inflatePathsD(paths, by, JoinType.Round, EndType.Polygon, 2, 3, tolerance).map((r) =>
++      r.map(({ x, y }) => ({ x, y })),
++    );
++  const own = bounds(surface.flat());
++  const box = {
++    minX: own.minX - FILL_REACH_M,
++    minY: own.minY - FILL_REACH_M,
++    maxX: own.maxX + FILL_REACH_M,
++    maxY: own.maxY + FILL_REACH_M,
++  };
++  const rect = { left: box.minX, top: box.minY, right: box.maxX, bottom: box.maxY };
++  const { members, arms } = junctionArms(city, node);
++  const ends = new Set(arms.flatMap((r) => [r.from, r.to]).filter((n) => !members.includes(n)));
++  const near = [
++    ...surface,
++    ...arms.map((r) => r.surface),
++    ...[...ends].flatMap((n) => drawnRings(city, city.nodes[n]!)),
++  ]
++    .filter((ring) => ring.length > 2)
++    .flatMap((ring) => rectClip(rect, ring, 3));
++  // Simplified within 2 cm: the closing's cost grows with the vertices of the sampled curves.
++  const all = simplifyPathsD(
++    booleanOpD(ClipType.Union, near, null, FillRule.NonZero, 3),
++    0.02,
++    true,
++  ).map((ring) => ring.map(({ x, y }) => ({ x, y })));
++  const closed = grow(
++    grow(all, ISLAND_HALF_M, CLOSE_TOLERANCE_M),
++    -ISLAND_HALF_M,
++    CLOSE_TOLERANCE_M,
++  );
++  // An island the roads enclose that is somewhere as wide as an island is kept whole: the closing
++  // would pave its narrow waist and leave it in pieces.
++  const islands = all
++    .filter((ring) => areaD(ring) < 0)
++    .map((ring) => [...ring].reverse())
++    .filter((ring) => grow([ring], -ISLAND_HALF_M, CLOSE_TOLERANCE_M).length > 0);
++  // Opened by 5 cm: what the simplification left along the edges goes.
++  const added = grow(
++    grow(
++      booleanOpD(ClipType.Difference, closed, [...all, ...islands], FillRule.NonZero, 3),
++      -0.05,
++      CLOSE_TOLERANCE_M,
++    ),
++    0.05,
++    CLOSE_TOLERANCE_M,
++  );
++  // Where the roads close in to under a metre apart: a needle's tip or a wedge between two arms. A
++  // median that keeps its width to a rounded nose has none: it is a median, and is kept.
++  const tips = booleanOpD(
++    ClipType.Difference,
++    grow(grow(all, TIP_HALF_M, CLOSE_TOLERANCE_M), -TIP_HALF_M, CLOSE_TOLERANCE_M),
++    all,
++    FillRule.NonZero,
++    3,
++  );
++  const touching = grow(surface, 0.05);
++  const margin = 2 * ISLAND_HALF_M;
++  return added
++    .map((ring) => ring.map(({ x, y }) => ({ x, y })))
++    .filter((ring) => {
++      if (Math.abs(areaD(ring)) < 0.01) return false;
++      // A sliver reaching the window's edge runs on beyond it (a narrow median all along): kept.
++      const b = bounds(ring);
++      if (
++        b.minX < box.minX + margin ||
++        b.minY < box.minY + margin ||
++        b.maxX > box.maxX - margin ||
++        b.maxY > box.maxY - margin
++      )
++        return false;
++      const touch = booleanOpD(ClipType.Intersection, [ring], touching, FillRule.NonZero, 3);
++      if (!touch.some((r) => Math.abs(areaD(r)) > 1e-4)) return false;
++      const tip = booleanOpD(ClipType.Intersection, [ring], tips, FillRule.NonZero, 3);
++      return tip.reduce((sum, r) => sum + Math.abs(areaD(r)), 0) > TIP_AREA_M2;
++    });
++}
++
++interface Box {
++  minX: number;
++  minY: number;
++  maxX: number;
++  maxY: number;
++}
++
++function bounds(points: Vec2[]): Box {
++  let minX = Infinity,
++    minY = Infinity,
++    maxX = -Infinity,
++    maxY = -Infinity;
++  for (const p of points) {
++    minX = Math.min(minX, p.x);
++    minY = Math.min(minY, p.y);
++    maxX = Math.max(maxX, p.x);
++    maxY = Math.max(maxY, p.y);
++  }
++  return { minX, minY, maxX, maxY };
++}
++
+ /** What a node draws on its own: its strip, or its outline. */
+ export function nodeSurface(city: CompiledCity, node: CNode): Vec2[] {
+   return roadStrip(city, node) ?? node.outline;
+@@ -279,6 +469,7 @@ export function drawJunction(
+       .fill(color)
+       .stroke({ color, width: verge(nodeRoads(city, node)), join: 'round' });
+   else if (node.outline.length) nodes.poly(node.outline).fill(color);
++  for (const ring of junctionFill(city, node)) surfaces.poly(ring).fill(color);
+   if (node.group === undefined || city.groups![node.group]!.nodes[0] !== node.idx) return;
+   const group = city.groups![node.group]!;
+   const rings = groupSurface(city, node.group);

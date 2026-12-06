@@ -177,8 +177,10 @@ test.each(tierCities(['munich-donnersberger', 'sindelfingen-a81']))(
           // TASK-290: Munich's compiled garage connector c:1911 moves from r:1071 to r:1070.
           // TASK-294: four public roads only Munich's private r:1109 reaches are a pocket (zone ids).
           // TASK-437: Munich's four lanes into n:635 stop 0.06 to 0.93 m farther back.
+          // TASK-447 C: conflicts also where two bodies meet (centre lines within 1.8 m).
+          // Merge with main 4fa981f3, York 45 (bands squared to their lanes) and the rebuilt archives (strip ends at moved bands).
           // TASK-447 rule H: bays that reached a lane move clear of it, within a mapped area, or go.
-          '7589144245783e33d81cffb203dc6deb9e438a06d836cf7b6d7695da4cd2cb5b',
+          '24843f5cdfa3c4a4ff51d6ce61751cb94ad29be73469c30cd305525a0bdca0f0',
         ]
       : [
           // TASK-180: generated signal programs are fixed-time again (no `actuated`, as before TASK-170).
@@ -189,8 +191,9 @@ test.each(tierCities(['munich-donnersberger', 'sindelfingen-a81']))(
           // TASK-290: Sindelfingen's mapped garage entrance moves c:1449 from r:97 to r:954.
           // TASK-351: Entenseestraße's loop joins the circulation core; p:1408, p:1410 move onto it.
           // TASK-254: the A 81's `placement=right_of:1` (r:464, r:1252, r:1254 set 1.75 m right).
+          // Merge with main 4fa981f3, York 45 and the rebuilt Sindelfingen archive (two roadside strip ends at moved crossing bands).
           // TASK-447 rule 4: lots pk:1497 and pk:1498 join service roads at their level, not tunnels below.
-          '888e2d16d7106bbe655c0001064b2ad76b829941dd546ab913544f562f7f218c',
+          'a850375fbb965a85efbd910661cf55cdd26f1609ad9d9b9b83e4485339ed881c',
           // TASK-175: compiled nodes, roads and lanes gain `grade`; with it stripped every pin equals 6ea2994's.
           // TASK-180: generated signal programs are fixed-time again (no `actuated`, as before TASK-170).
           // TASK-194: generated signal programs are actuated (`actuated: true`).
@@ -206,8 +209,12 @@ test.each(tierCities(['munich-donnersberger', 'sindelfingen-a81']))(
           // TASK-254: the A 81's `placement=right_of:1` (r:464, r:1252, r:1254 set 1.75 m right).
           // TASK-471: six stop lines move back where a waiting car stood in another road's lane.
           // TASK-449: Sindelfingen's fork n:673 keeps Benzstraße's line (its branch follows that direction).
+          // TASK-440 phase 2: lane gains taper on the road before (r:595 to r:1058 at Tor 5, the A 81's r:1255 to r:1252).
+          // TASK-471 leftovers: moved lines keep off crossings, behind the node too, at one line.
+          // TASK-447 C: conflicts also where two bodies meet (centre lines within 1.8 m).
+          // Merge with main 4fa981f3, York 45 and the rebuilt Sindelfingen archive (two roadside strip ends at moved crossing bands).
           // TASK-447 rules 4 and H: those lots' ways in; bays that reached a lane move clear of it or go.
-          '07ab34f72ba4dc859a5f19d68d2ea125cffc4d631d521a6b83f275a79464e483',
+          'f595f1576f046e529a9cb54eaabcc7a77467b79d1d03200a8d68cb1da756e6c7',
         ];
     expect([hash(oldCity), hash(oldCompiled)]).toEqual(before);
     expect(crossingCounts(facilities)).toMatchObject(

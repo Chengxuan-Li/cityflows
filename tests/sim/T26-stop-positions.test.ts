@@ -229,15 +229,22 @@ citiesTest.each(tierCities(auditCities))(
       }
       counts.lanes++;
       const span = crossingSpan(city, lane, true);
+      // TASK-447 A: a signal's line moves back (at most 14 m) where its waiting car stood in another
+      // road's lane or movement (Munich r:728#0 at n:474, 2.2 m).
+      const back = (line: number) => {
+        if (!lane.stopMoved) return expect(lane.stopM).toBe(line);
+        expect(line - lane.stopM).toBeGreaterThan(0);
+        expect(line - lane.stopM).toBeLessThanOrEqual(14 + 1e-9);
+      };
       if (!span) {
         counts.fallback++;
         expect(crossingStripes(city, road, true)).toEqual([]);
-        expect(lane.stopM).toBe(lane.lengthM - (lane.lengthM >= 10 ? 3 : 0));
+        back(lane.lengthM - (lane.lengthM >= 10 ? 3 : 0));
         continue;
       }
       counts.crossing++;
-      expect(lane.stopM).toBe(span.farM - 0.5);
-      expect(lane.stopM).toBeGreaterThanOrEqual(lane.lengthM / 2);
+      back(span.farM - 0.5);
+      expect(span.farM - 0.5).toBeGreaterThanOrEqual(lane.lengthM / 2);
       expect(span.farM).toBeLessThan(span.nearM);
     }
     console.info('T26 stops', name, counts);

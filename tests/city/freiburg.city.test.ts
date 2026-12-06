@@ -273,9 +273,11 @@ test('Freiburg passes its own gate at the showcase demand', () => {
     // `transit` and `nextId` change, and the state hash stays (the station has no entrance, so no rider).
     // TASK-488: rebuilt; context water only (`sub` from `water=*` and the waterway class, 13 tunnelled
     // streams out); with those masked the city is as before, and the state hash stays.
+    // TASK-440 phase 2: rebuilt with the gain tapers; p:2439's entry on r:2156 moves 2 cm (the gaining
+    // roads' geometry), no id shifts.
     // TASK-447 rule 4: rebuilt; the garages pk:2643, pk:2677 and pk:2679, whose only ways in and out
     // were motorway ramps, lose those connectors.
-    '53ef434af0f58d38aa4bfd552a8cce4900ff9d4de8a8b845ed00399b49356c75',
+    '0b9fa69cb579f44f13a5f5fa8f3bbdc52af03f32379f78a2c77e902c3e88ce26',
   );
   // TASK-204 re-pinned (group chains follow the route's planned movements; changes off the
   // planned lane prepare for a later turn).
@@ -343,13 +345,22 @@ test('Freiburg passes its own gate at the showcase demand', () => {
   // TASK-471: r:818#0's stop line at n:413 moves back 0.7 m, clear of the other road's lane.
   // TASK-437 phase 3: three mapped transitions (r:775 at n:652, r:818 at n:413, r:877 at n:131)
   // run on from the lanes they continue; the cuts at those nodes move (1,528 completed).
+  // TASK-440 phase 2: lane gains taper on the road before (`gainWidenings`; r:2171 into r:1548 and
+  // 11 more gains in Freiburg; r:1906's gain at n:1367 is left, where its lanes' move would run up to
+  // the plain node behind it), on the archive rebuilt with them (p:2439's entry moves 2 cm).
+  // TASK-437 phase 4: no side-by-side block at n:390 (r:396/r:718) and n:403 (r:405/r:460), whose
+  // eases turned the lanes past 30 degrees; the branches keep their own lines. Merged on TASK-440
+  // phase 2's tapers, the two together give this hash.
+  // TASK-447 C: conflicts also where two bodies meet (centre lines within 1.8 m); 1,528 completed.
+  // TASK-471 merged on main 4fa981f3 (TASK-437 phase 4, TASK-440 phase 2) with York 45 (a band
+  // squared to its lanes where they cross it): 1,528 completed.
   // TASK-447 rule 4: three garages no longer open onto motorway ramps (1,528 completed, 60.3 to
   // 59.8 s).
   // TASK-447 rule H: bays that reached a lane move clear of it (1,528 completed, 59.8 s).
   // TASK-447 rule G: manoeuvres that clear the neighbouring bays (1,528 completed, 59.8 to 59.6 s).
   // TASK-447 rule H: a mapped area's bays move only within it (ten bays move less; 1,528
   // completed, 59.6 s).
-  expect(morning.stateHash).toBe(1967644363);
+  expect(morning.stateHash).toBe(3596385273);
   expect(morning.failedByReason.gridlocked).toBe(0);
   expect(morning.stalledHeads).toBe(0);
   expect(morning.failedByReason.no_route).toBe(0);

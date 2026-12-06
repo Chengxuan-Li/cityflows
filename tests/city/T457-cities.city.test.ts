@@ -21,15 +21,17 @@ const cities = [
   // TASK-447 rule 4: Boston's and Zurich's car parks leave the motorway, ramp and bridge, so their parking state moves.
   ['boston-logan', 1805858541, 1007245372, 3, 0],
   ['freiburg', 3402942874, null, 1, 23],
-  ['heathrow', 2389485883, 3055464323, 3, 0],
-  ['london-city-airport', 1309709311, 4146975089, 11, 0],
+  // TASK-440 phase 2: Heathrow's lane gains taper on the road before (`gainWidenings`).
+  ['heathrow', 3581362589, 10485197, 3, 0],
+  ['london-city-airport', 4103696974, 2649453092, 11, 0],
   // TASK-449: Lübeck's import allocates one id more, so its rail ids and train offsets move (as T454's).
   ['luebeck', 199748448, 1433997472, 0, 0],
   ['munich', 717342743, 3621427124, 0, 2],
   ['philadelphia', 2101233929, 594223609, 10, 7],
   ['sindelfingen', 1981833353, 575886041, 0, 0],
-  ['york', 2099406786, 578333845, 0, 0],
-  ['zurich-airport', 2329590272, 3910589322, 0, 8],
+  ['york', 3137830013, 3645536490, 0, 0],
+  // TASK-471 (York 45 and the leftovers): Zurich's rebuilt archive, 16 strip ends and pk:20272's bay.
+  ['zurich-airport', 396204568, 2814144658, 0, 8],
 ] as const;
 
 test.each(cities)(

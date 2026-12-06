@@ -28,6 +28,7 @@ import {
   hatchGeometry,
 } from '../../src/render/marking-geometry';
 import { markingTheme } from '../../src/render/style';
+import { transitionAt } from '../../src/render/road-paint';
 import { buildGeometry } from '../../src/render3d/geometry';
 import {
   pointInPolygon,
@@ -55,12 +56,14 @@ import { limit } from '../timeouts';
 const baseline = {
   grid: {
     // TASK-175: compiled nodes, roads and lanes gain `grade`; with it stripped every pin equals 6ea2994's.
-    compile: '4156fecd6e9e525741099b24bb0441f5a3c3dfcaf3fd4fc6ebc26112c54ed3dc',
+    // TASK-447 C: conflicts also where two bodies meet (centre lines within 1.8 m).
+    compile: 'd249cee6ccb5ef37d1d68e8ec9f7345668e314e60e7d0ba9b1c17501747d463d',
     arrows: '46a5ce9adeddd011af72c58a0c8ef9e9b315ad7f732ebfa71b2cff6c2d531748',
   },
   town: {
     // TASK-175: compiled nodes, roads and lanes gain `grade`; with it stripped every pin equals 6ea2994's.
-    compile: '7f5bfb562f0080553f42f174074ca87c31bf68c8be869201caca4f9cc55c72a4',
+    // TASK-447 C: conflicts also where two bodies meet (centre lines within 1.8 m).
+    compile: '425229e363eff6e809acc1c436a3ee3c76526dd255fc6bea674366abc5b65537',
     arrows: '7e7450ea45037fb309353bfcafce6cf910155b7eb5909a1db610e54aadd7e700',
   },
   sindelfingen: {
@@ -79,13 +82,20 @@ const baseline = {
     // TASK-254: the A 81's `placement=right_of:1` (r:464, r:1252, r:1254 set 1.75 m right).
     // TASK-471: six stop lines move back where a waiting car stood in another road's lane.
     // TASK-449: Sindelfingen's fork n:673 keeps Benzstraße's line (its branch follows that direction).
+    // TASK-440 phase 2: lane gains taper on the road before (r:595 to r:1058 at Tor 5, the A 81's r:1255 to r:1252).
+    // TASK-471 leftovers: moved lines keep off crossings, behind the node too, at one line.
+    // TASK-447 C: conflicts also where two bodies meet (centre lines within 1.8 m).
+    // Merge with main 4fa981f3, York 45 and the rebuilt Sindelfingen archive (two roadside strip ends at moved crossing bands).
     // TASK-447 rules 4 and H: those lots' ways in; bays that reached a lane move clear of it or go.
-    compile: 'a0b55e7ac17fdf1c6a13e9564f296bb3ea2580f529f6a862a0b2223c77b98033',
+    compile: 'fdb9ebdea741e9b8025f451171fe5a509603e671a7a34357299d390eea365383',
     // TASK-271: Sindelfingen's 48 passage roads at grade; a works block splits in two.
     // TASK-254: the A 81's `placement=right_of:1` (r:464, r:1252, r:1254 set 1.75 m right).
     // TASK-471: six stop lines move back where a waiting car stood in another road's lane.
     // TASK-449: Sindelfingen's fork n:673 keeps Benzstraße's line (its branch follows that direction).
-    arrows: '974479c22c5e54df7cfb893cc30d8d55bc94a68b8f1b0664954dd7604fae6645',
+    // TASK-440 phase 2: lane gains taper on the road before (r:595 to r:1058 at Tor 5, the A 81's r:1255 to r:1252).
+    // TASK-471 leftovers: moved lines keep off crossings, behind the node too, at one line.
+    // Merge with main 4fa981f3, York 45 and the rebuilt Sindelfingen archive (two roadside strip ends at moved crossing bands).
+    arrows: '2845424ed5a19ad0e4d7483858e0d56e98920e0a9b3d80a2a0a25cc411ecd6df',
   },
   munich: {
     // TASK-103 appends parking entries/spaces; the independent arrow hash stays pinned.
@@ -106,10 +116,13 @@ const baseline = {
     // TASK-290: Munich's compiled garage connector c:1911 moves from r:1071 to r:1070.
     // TASK-294: four public roads only Munich's private r:1109 reaches are a pocket (zone ids).
     // TASK-437: Munich's four lanes into n:635 stop 0.06 to 0.93 m farther back.
+    // TASK-447 C: conflicts also where two bodies meet (centre lines within 1.8 m).
+    // Merge with main 4fa981f3, York 45 (bands squared to their lanes) and the rebuilt archives (strip ends at moved bands).
     // TASK-447 rule H: bays that reached a lane move clear of it, within a mapped area, or go.
-    compile: 'a5d8016f205358a01832894145a29980436f30387e7f00ca9eaa8a362a8af7f4',
+    compile: '1bf7e4dd3299d04432c0fbb6b52ac15bc31e06a830e13be7aec908cfb66c5187',
     // TASK-437: the arrows of r:636 and r:933 move with their stop lines at n:635.
-    arrows: '9a1ed8c8e35d86d8c6a61e69067fac7147e6f893cdbb4dad8e574443a8c67f4b',
+    // Merge with main 4fa981f3, York 45 (bands squared to their lanes) and the rebuilt archives (strip ends at moved bands).
+    arrows: '4a79f56e41540f77756ff0c6a431b57fd5f0a03ef4f4f9cacd40e6b484dc824f',
   },
 } as const;
 const hash = (value: unknown) =>
@@ -451,14 +464,21 @@ test.each(tierCities(auditCities))(
   (name) => {
     const city = compileAuditCity(name),
       bad: string[] = [];
-    for (const road of city.roads.filter((r) => !offSurfaceArrows[name]?.includes(r.id)))
+    for (const road of city.roads.filter((r) => !offSurfaceArrows[name]?.includes(r.id))) {
+      // TASK-440 phase 2: a short road opened from a widened road before it (a transition) has
+      // its lanes painted from where that road reaches full width, so its arrows may stand on it
+      // (Sindelfingen's 12.7 m r:1058 after Tor 5's r:595).
+      const surfaces = [road, transitionAt(city, road, false)?.road]
+        .filter((r) => r !== undefined)
+        .map((r) => [...r.surface, r.surface[0]!]);
       for (const shape of [
         ...roadMarkingGeometry(city, road).above,
         ...transitionMarkings(city, road),
       ])
         if (shape.role === 'arrow')
           for (const p of shape.points)
-            if (!pointInPolygon(p, [...road.surface, road.surface[0]!], 0.02)) bad.push(road.id);
+            if (!surfaces.some((ring) => pointInPolygon(p, ring, 0.02))) bad.push(road.id);
+    }
     expect([...new Set(bad)]).toEqual([]);
   },
 );

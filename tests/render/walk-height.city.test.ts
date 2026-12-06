@@ -28,18 +28,22 @@ const pins = {
   // TASK-385: the walk meshes follow Freiburg's tagged road widths and placement.
   // TASK-431: four roads' forks; the sidewalk openings beside them move.
   // TASK-437 phase 3: the kerbs at n:651/n:652 and n:413 follow the transitions' lane blocks.
+  // TASK-440 phase 2: lane gains taper on the road before (gainWidenings) and the walk and rail beside them
+  // follow; the guards leave r:1906's gain (n:1367) as on main.
   // TASK-447 rule 4: three garages lose their connectors on motorway ramps, and their footway
   // openings go.
-  freiburg: 'ff81b41938c89b3d5a0fd0fe119d095c1204f818c3f9be523411b6f0a6271984',
+  freiburg: 'e42b08ea54bd0939c0ab065b643f1e01bee791728f8cf15fa40ff059377b5e63',
   // TASK-432: lot aisles are drawn up to the kerb of a street they are not joined to.
   munich: '4a35d558fc46ed8c1a6d901fcd04886d64eccaaa1bfbb6a98ea2eb27fecba110',
   // TASK-348 + TASK-351: both on main (crossings laid out as plain nodes; the new circulation core).
   // TASK-385: the A 81's placement shifts three lane blocks 1.75 m outward.
   // TASK-432: lot aisles are drawn up to the kerb of a street they are not joined to.
   // TASK-449: Sindelfingen's fork n:673 keeps Benzstraße's line (its branch follows that direction).
+  // TASK-440 phase 2: lane gains taper on the road before (gainWidenings) and the walk and rail beside them follow.
+  // Merge with main 4fa981f3, York 45 (bands squared to their lanes) and the rebuilt archives (strip ends at moved bands).
   // TASK-447 rule 4: lots pk:1497 and pk:1498 join the service roads at their level, not the
   // tunnels below.
-  sindelfingen: '452bda6a3aecb68a27f8b12d3623c1d9e34efed404aa14fcda9c8d93250b6f6a',
+  sindelfingen: 'b1de259c7eeb07a906ab197ff32978d0679122bbb9a4aacaaa3f5ee2c8c010b8',
 };
 
 for (const [name, pin] of Object.entries(pins))
