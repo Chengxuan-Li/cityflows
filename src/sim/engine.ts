@@ -349,6 +349,8 @@ function createRun({
   let connectorLanes = Int32Array.from(compiled.connectors, (c) => c.lane);
   const keepClearStop = new Float64Array(vehicles.count).fill(Infinity);
   const keepClearHeld = new Uint8Array(vehicles.count);
+  // TASK-500: the lane of a car that gave its grant back to stop at its line, until it is granted.
+  const heldAtLine = new Int32Array(vehicles.count).fill(-1);
   // TASK-180: the mouth (lane and zone start) where a standing car let a joining car in.
   const yieldedLane = new Int32Array(vehicles.count).fill(-1);
   const yieldedZoneM = new Float64Array(vehicles.count);
@@ -1016,6 +1018,23 @@ function createRun({
         const movement =
           vehicles.movement[id] === -1 ? undefined : compiled.movements[vehicles.movement[id]!];
         if (laneChanges.holding[id] && intersections.grants[id] !== -1) intersections.release(id);
+        // TASK-500: a grant is given on a predicted exit. A driver who sees that exit fill while
+        // they can still stop at their line at their comfortable rate gives the grant back and
+        // stops there, so no body stands past the line in the crossing or in another road's lane
+        // (StVO §11(1), Highway Code rule 174, MUTCD 3B.16). Past that point, or inside a group,
+        // the car carries on: this rule never stops one in the junction.
+        const grant = intersections.grants[id]!;
+        if (
+          lane &&
+          grant !== -1 &&
+          compiled.roads[lane.road]!.group === undefined &&
+          vehicles.speed[id]! ** 2 <=
+            2 * profile(id).idm.bMps2 * (lane.stopM - idm.minGapM - position) + 1e-9 &&
+          intersections.blockedExit(id, compiled.movements[grant]!)
+        ) {
+          intersections.release(id);
+          heldAtLine[id] = lane.idx;
+        }
         const busStop = buses ? buses.stopAhead(id, timeS, lane, path, movement) : Infinity;
         const granted =
           intersections.grants[id] !== -1 ||
@@ -1189,11 +1208,15 @@ function createRun({
         acceleration[id] = followingAcceleration;
         // TASK-443 (TASK-433's A): the head at a stop sign brakes to a stand where it waits (its line,
         // or the stand keep clear gives it) and follows only the car ahead past the line.
+        // TASK-500: so does a car that gave its grant back, at the rate it judged it could.
+        if (heldAtLine[id] !== -1 && (heldAtLine[id] !== lane?.idx || granted || !atStopLine))
+          heldAtLine[id] = -1;
         if (
-          params.driver.stopLineBraking &&
-          movement &&
-          atStopLine &&
-          intersections.stopSign(movement)
+          (params.driver.stopLineBraking &&
+            movement &&
+            atStopLine &&
+            intersections.stopSign(movement)) ||
+          heldAtLine[id] !== -1
         )
           acceleration[id] = Math.min(
             stopAcceleration(ownSpeed, obstacle - idm.minGapM - position, driving.idm.bMps2, dtS),
@@ -1812,6 +1835,7 @@ function createRun({
     for (const id of respawning) {
       const inLot = parking.motion(id);
       if (intersections.grants[id] !== -1) intersections.release(id);
+      heldAtLine[id] = -1;
       intersections.leaveGroup(id);
       unresolvedHeads[id] = undefined;
       pendingHead[id] = -1;
