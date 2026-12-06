@@ -43,11 +43,12 @@ test.each(['J1', 'J2'])('%s: a jammed road still lets its side street in', (id) 
   expect(flow.major).toBeGreaterThan(flow.minor!);
 });
 
+// Re-pinned for TASK-500 (a car passes its line only with room in its exit).
 test.each([
-  ['R1@400', roundabout, 1655501206],
-  ['R3', ring, 2737965662],
-  ['J1', jam, 1234403558],
-  ['J2', jam, 1498195310],
+  ['R1@400', roundabout, 1901954902],
+  ['R3', ring, 869717771],
+  ['J1', jam, 1011436999],
+  ['J2', jam, 2002921910],
 ] as const)(
   '%s with the option off equals the run before it',
   (id, cases, pin) => expect(run([...cases], id, false).hash).toBe(pin),

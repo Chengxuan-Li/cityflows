@@ -268,6 +268,6 @@ test('T67 homes of one person replay main: same trips and simulation hashes', ()
   expect(trips).toHaveLength(1614);
   // TASK-169 re-pinned (keep clear at crossings and garage mouths); TASK-204 re-pinned (changes
   // off the planned lane that prepare for a later turn); TASK-444 (tails in the mouth of a fork); TASK-460
-  // (the way ahead).
-  expect(hashes).toEqual([1985815826, 1962387687, 787052526]);
+  // (the way ahead); TASK-500 (a car passes its line only with room in its exit).
+  expect(hashes).toEqual([327057498, 1494313124, 2835650251]);
 });
