@@ -97,7 +97,8 @@ test.each(tierCities(['munich', 'sindelfingen'] as const))(
           // TASK-432: lot aisle corners take 1.5 m curbs; bays stand up to a lot's own junction corners;
           // no access sign or keep-clear box on a lot's own drive.
           // TASK-432: corner bays that would cut a bay or an entry off are left out (the courtyard lot pk:1476 keeps its passage).
-          'bdba3bb6217aad4ea1172411c780bd9c923ef0a9e0b333e697dd879daac914be',
+          // TASK-497: Sindelfingen's r:595 and r:1058 at Tor 5 keep off the building at n:594 (r:1058's outer lane opens 2 m on).
+          '7b6f0481c65d08d4a77fb40ec7a123df5a81d205831245cfef17a366414aa4ec',
     );
     expect(loadAuditCity(name).markingTheme).toBe('de');
   },
