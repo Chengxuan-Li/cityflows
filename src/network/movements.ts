@@ -5,9 +5,11 @@ import {
   sampleArc,
   sampleBezier,
   segmentDistance,
+  vertexNormals,
 } from '../geo/polyline';
 import type { Vec2 } from '../geo/vec2';
 import { movementId, type DrivingSide, type Node, type TurnRule } from '../schema';
+import { BODY_M, pathsIntersect, pathsNear } from './conflicts';
 import { defaultSlice, orderBranches, roadPair, type ContinuationPairs } from './continuity';
 import { lotTurnaroundPath } from './lot-turnaround';
 import type { CLane, CMovement, CNode, CRoad, Turn } from './types';
@@ -419,4 +421,258 @@ export function miniRoundaboutPaths(
     m.cumulative = cumulativeLengths(polyline);
     m.lengthM = m.cumulative.at(-1)!;
   }
+}
+
+/** TASK-502: how far apart the centre lines of two movements from neighbouring lanes of one road
+ * keep: a body (`BODY_M`, the design car) and a margin for a van (2.0 m) beside a car, or a straight
+ * body on a curved path. */
+export const PART_M = BODY_M + 0.3;
+/** TASK-502: the steepest a parted path leaves its old line, sideways per metre along it (1:4). */
+const PART_SLOPE = 0.25;
+/** TASK-502: the farthest a parted path leaves its old line. */
+const PART_MAX_M = 1;
+/** TASK-502: the spacing of a parted path's points. */
+const PART_STEP_M = 0.5;
+/** TASK-502: how much nearer than its target a pair may stay unparted (a shift too small to see
+ * or to matter for a body). */
+const PART_TOLERANCE_M = 0.1;
+/** TASK-502: the half-width of the rounding of a parted path's shift. */
+const PART_ROUND_M = 1.5;
+
+const lineDistance = (p: Vec2, line: Vec2[]) => {
+  let best = Infinity;
+  for (let i = 1; i < line.length; i++)
+    best = Math.min(best, segmentDistance(p, line[i - 1]!, line[i]!));
+  return best;
+};
+const lineGap = (a: Vec2[], b: Vec2[]) =>
+  Math.min(...a.map((p) => lineDistance(p, b)), ...b.map((p) => lineDistance(p, a)));
+
+/** TASK-502: how far apart two paths from one road part: `PART_M`, or less where an end of one
+ * is already nearer the other (lanes there are that close). */
+function partTarget(a: CMovement, b: CMovement) {
+  return Math.min(
+    PART_M,
+    ...[a.polyline[0]!, a.polyline.at(-1)!].map((p) => lineDistance(p, b.polyline)),
+    ...[b.polyline[0]!, b.polyline.at(-1)!].map((p) => lineDistance(p, a.polyline)),
+  );
+}
+
+/** `line` with points at most `step` apart, its own points kept. */
+function densify(line: Vec2[], step: number): Vec2[] {
+  const out = [line[0]!];
+  for (let i = 1; i < line.length; i++) {
+    const a = line[i - 1]!,
+      b = line[i]!;
+    const n = Math.max(1, Math.ceil(distance(a, b) / step));
+    for (let k = 1; k <= n; k++)
+      out.push({ x: a.x + ((b.x - a.x) * k) / n, y: a.y + ((b.y - a.y) * k) / n });
+  }
+  return out;
+}
+
+/**
+ * TASK-502: the movements from neighbouring lanes of one road part. Where two such paths that
+ * neither cross nor end in one lane come nearer than `PART_M`, both move apart, each by half of
+ * what is missing, over the stretch where they are near, and back to their lane ends on smooth
+ * ramps no steeper than `PART_SLOPE` (so the lane ends and the headings there stay). A path moves
+ * at most `PART_MAX_M`, crosses no other path at the node it did not cross, and comes within a body
+ * of no other road's path it was clear of. Where an end of one already lies nearer the other path
+ * than `PART_M` (the lanes there are that close), they part only as far as that end. Two paths
+ * that cannot part to a body (`BODY_M`) within these bounds keep their shape: they fold, and
+ * `populateConflicts` makes them a pair. Reason: two paths nearer than a body width cannot both
+ * be driven at once; where room allows, lanes keep a lane width apart through a junction as their
+ * markings do (RASt 06 and MUTCD 3B.09: lanes keep their width through a transition).
+ */
+export function partPaths(node: CNode, movements: CMovement[], lanes: CLane[]): void {
+  if (node.miniRoundabout) return;
+  const all = node.movements.map((idx) => movements[idx]!);
+  const byRoad = new Map<number, CMovement[]>();
+  for (const m of all) {
+    if (m.turn === 'uturn' || m.lengthM < 2 * PART_STEP_M) continue;
+    const road = lanes[m.fromLane]!.road;
+    byRoad.set(road, [...(byRoad.get(road) ?? []), m]);
+  }
+  for (const group of byRoad.values()) {
+    const beside: [CMovement, CMovement][] = [];
+    for (const [i, a] of group.entries())
+      for (const b of group.slice(i + 1))
+        if (
+          a.fromLane !== b.fromLane &&
+          a.toLane !== b.toLane &&
+          !pathsIntersect(a.polyline, b.polyline)
+        )
+          beside.push([a, b]);
+    const close = beside.filter(
+      ([a, b]) =>
+        partTarget(a, b) >= BODY_M + 0.05 &&
+        pathsNear(a.polyline, b.polyline, partTarget(a, b) - PART_TOLERANCE_M),
+    );
+    if (!close.length) continue;
+    const folded = new Set<CMovement>();
+    for (let round = 0; round <= group.length; round++) {
+      const failed = tryParting(
+        all,
+        beside,
+        close.filter(([a, b]) => !folded.has(a) && !folded.has(b)),
+        lanes,
+      );
+      if (!failed.length) break;
+      for (const m of failed) folded.add(m);
+    }
+  }
+}
+
+/** One try at parting `close` (see `partPaths`); returns the paths that broke a bound, and
+ * changes nothing then. */
+function tryParting(
+  all: CMovement[],
+  beside: [CMovement, CMovement][],
+  close: [CMovement, CMovement][],
+  lanes: CLane[],
+): CMovement[] {
+  if (!close.length) return [];
+  const moving = new Set(close.flat());
+  const lines = new Map<CMovement, Vec2[]>();
+  const normals = new Map<CMovement, Vec2[]>();
+  const along = new Map<CMovement, Float64Array>();
+  const shift = new Map<CMovement, Float64Array>();
+  for (const m of moving) {
+    const line = densify(m.polyline, PART_STEP_M);
+    lines.set(m, line);
+    normals.set(m, vertexNormals(line));
+    along.set(m, cumulativeLengths(line));
+    shift.set(m, new Float64Array(line.length));
+  }
+  const current = (m: CMovement) => {
+    const line = lines.get(m);
+    if (!line) return m.polyline;
+    const n = normals.get(m)!,
+      s = shift.get(m)!;
+    return line.map((p, k) => ({ x: p.x + n[k]!.x * s[k]!, y: p.y + n[k]!.y * s[k]! }));
+  };
+  // Which side of `m`'s normal `other` lies on, at their starts.
+  const sideOf = (m: CMovement, other: CMovement) => {
+    const n = normals.get(m)![0]!,
+      p = m.polyline[0]!,
+      q = other.polyline[0]!;
+    return Math.sign((q.x - p.x) * n.x + (q.y - p.y) * n.y) || 1;
+  };
+  const pushes = beside.filter(([a, b]) => moving.has(a) || moving.has(b));
+  const targets = new Map<CMovement, Map<CMovement, number>>();
+  for (const [a, b] of pushes) {
+    if (!targets.has(a)) targets.set(a, new Map());
+    targets.get(a)!.set(b, partTarget(a, b));
+  }
+  for (let iteration = 0; iteration < 40; iteration++) {
+    let open = false;
+    const paths = new Map([...moving].map((m) => [m, current(m)]));
+    const push = new Map([...moving].map((m) => [m, new Float64Array(lines.get(m)!.length)]));
+    for (const [a, b] of pushes)
+      for (const [m, other] of [
+        [a, b],
+        [b, a],
+      ] as const) {
+        if (!moving.has(m)) continue;
+        const line = paths.get(m)!;
+        const otherLine = paths.get(other) ?? other.polyline;
+        const away = -sideOf(m, other) / (moving.has(other) ? 2 : 1);
+        const target = targets.get(a)!.get(b)!;
+        const add = push.get(m)!;
+        for (let k = 1; k < line.length - 1; k++) {
+          const gap = lineDistance(line[k]!, otherLine);
+          if (gap >= target - 1e-3) continue;
+          // Half each when both move; all of it when the other keeps its line.
+          add[k] = add[k]! + away * (target - gap);
+          open = true;
+        }
+      }
+    if (!open) break;
+    for (const m of moving) {
+      const s = along.get(m)!;
+      const raw = shift.get(m)!.map((v, k) => v + push.get(m)![k]!);
+      // The least profile above every push that leaves its line no steeper than 0.8 `PART_SLOPE`
+      // (the rounding below steepens a ramp near an end a little).
+      const next = new Float64Array(raw.length);
+      for (let k = 1; k < raw.length - 1; k++) {
+        let up = 0,
+          down = 0;
+        for (let j = 1; j < raw.length - 1; j++) {
+          const fall = 0.8 * PART_SLOPE * Math.abs(s[k]! - s[j]!);
+          up = Math.max(up, raw[j]! - fall);
+          down = Math.min(down, raw[j]! + fall);
+        }
+        next[k] = up + down;
+      }
+      // Rounded off over `PART_ROUND_M` either side, so the path bends without corners; mirrored
+      // with the sign turned at both ends, so the ends stay where they are.
+      const total = s.at(-1)!;
+      const round = new Float64Array(raw.length);
+      for (let k = 1; k < raw.length - 1; k++) {
+        let sum = 0,
+          weight = 0;
+        for (let j = 0; j < raw.length; j++)
+          for (const [at, sign] of [
+            [s[j]!, 1],
+            [-s[j]!, -1],
+            [2 * total - s[j]!, -1],
+          ] as const) {
+            const w = PART_ROUND_M - Math.abs(s[k]! - at);
+            if (w <= 0) continue;
+            sum += w * sign * next[j]!;
+            weight += w;
+          }
+        round[k] = sum / weight;
+      }
+      shift.set(m, round);
+    }
+  }
+  const failed = new Set<CMovement>();
+  const result = new Map([...moving].map((m) => [m, current(m)]));
+  for (const m of moving) {
+    const s = shift.get(m)!,
+      at = along.get(m)!;
+    for (let k = 1; k < s.length; k++)
+      if (
+        Math.abs(s[k]!) > PART_MAX_M ||
+        Math.abs(s[k]! - s[k - 1]!) > PART_SLOPE * (at[k]! - at[k - 1]!) + 1e-9
+      ) {
+        failed.add(m);
+        break;
+      }
+  }
+  const pathOf = (m: CMovement) => result.get(m) ?? m.polyline;
+  // Bodies clear, and no other pair of the road nearer than before.
+  for (const [a, b] of close)
+    if (lineGap(pathOf(a), pathOf(b)) < BODY_M) [a, b].forEach((m) => failed.add(m));
+  for (const [a, b] of beside) {
+    if (!moving.has(a) && !moving.has(b)) continue;
+    const before = lineGap(a.polyline, b.polyline);
+    if (
+      pathsIntersect(pathOf(a), pathOf(b)) ||
+      lineGap(pathOf(a), pathOf(b)) < Math.min(before, partTarget(a, b)) - 0.05
+    )
+      [a, b].filter((m) => moving.has(m)).forEach((m) => failed.add(m));
+  }
+  // Nothing new at the node: no crossing, no body contact with another road's path.
+  for (const m of moving)
+    for (const other of all) {
+      if (other === m || other.fromLane === m.fromLane) continue;
+      const was = pathsIntersect(m.polyline, other.polyline);
+      if (
+        pathsIntersect(pathOf(m), pathOf(other)) !== was ||
+        (!was &&
+          lanes[other.fromLane]!.road !== lanes[m.fromLane]!.road &&
+          !pathsNear(m.polyline, other.polyline, BODY_M) &&
+          pathsNear(pathOf(m), pathOf(other), BODY_M))
+      )
+        failed.add(m);
+    }
+  if (failed.size) return [...failed];
+  for (const m of moving) {
+    m.polyline = result.get(m)!;
+    m.cumulative = cumulativeLengths(m.polyline);
+    m.lengthM = m.cumulative.at(-1)!;
+  }
+  return [];
 }

@@ -80,10 +80,8 @@ test.each(['right', 'left'] as const)(
     for (const a of movements)
       for (const b of movements) {
         if (a === b) continue;
-        // TASK-447 C: and from two roads, where two bodies following them meet.
-        const meet =
-          compiled.lanes[a.fromLane]!.road !== compiled.lanes[b.fromLane]!.road &&
-          near(a.polyline, b.polyline) < BODY_M;
+        // TASK-447 C: and where two bodies following them meet; TASK-502: lanes of one road too.
+        const meet = near(a.polyline, b.polyline) < BODY_M;
         const expected =
           a.fromLane !== b.fromLane && (a.toLane === b.toLane || crosses(a, b) || meet);
         expect(a.conflicts.includes(b.idx), `${a.id} / ${b.id}`).toBe(expected);

@@ -71,7 +71,7 @@ function conflictZone(a: CMovement, b: CMovement, width: number): [number, numbe
   return [start, a.toLane === b.toLane ? a.lengthM : end];
 }
 
-function pathsIntersect(a: Vec2[], b: Vec2[]): boolean {
+export function pathsIntersect(a: Vec2[], b: Vec2[]): boolean {
   for (let i = 1; i < a.length; i++) {
     for (let j = 1; j < b.length; j++) {
       if (segmentsIntersect(a[i - 1]!, a[i]!, b[j - 1]!, b[j]!)) return true;
@@ -87,10 +87,11 @@ export const BODY_M = 1.8;
 /**
  * The conflicts of a node's movements: two movements from different lanes conflict where they
  * end in one lane, where their centre lines cross, and (TASK-447 C) where the bodies of two cars
- * following them would meet, their centre lines nearer than `BODY_M`, unless both leave one road:
- * lanes side by side keep apart by their paths, and a pair from them would let only one lane go
- * at a time. A conflict's zone is the stretch where the two come within the mean of their lanes'
- * widths, or for a pair whose centre lines only come near, where the bodies meet.
+ * following them would meet, their centre lines nearer than `BODY_M`. TASK-502: lanes of one road
+ * side by side part their paths first (`partPaths`); two that still come within a body fold, and
+ * pair too, with a stated yield (`foldYield`). A conflict's zone is the stretch where the two come
+ * within the mean of their lanes' widths, or for a pair whose centre lines only come near, where
+ * the bodies meet.
  */
 export function populateConflicts(node: CNode, movements: CMovement[], lanes: CLane[]): void {
   for (const [i, idx] of node.movements.entries()) {
@@ -99,21 +100,59 @@ export function populateConflicts(node: CNode, movements: CMovement[], lanes: CL
       const b = movements[node.movements[j]!]!;
       if (a.fromLane === b.fromLane) continue;
       const cross = a.toLane === b.toLane || pathsIntersect(a.polyline, b.polyline);
-      const near =
-        !cross &&
-        lanes[a.fromLane]!.road !== lanes[b.fromLane]!.road &&
-        pathsNear(a.polyline, b.polyline, BODY_M);
+      const near = !cross && pathsNear(a.polyline, b.polyline, BODY_M);
       if (!cross && !near) continue;
       a.conflicts.push(b.idx);
       b.conflicts.push(a.idx);
       const width = cross ? (lanes[a.fromLane]!.widthM + lanes[b.fromLane]!.widthM) / 2 : BODY_M;
       a.conflictZones.push(conflictZone(a, b, width));
       b.conflictZones.push(conflictZone(b, a, width));
+      // TASK-269 (D4): on a mini-roundabout no movement ranks above another, a fold neither.
+      if (near && !node.miniRoundabout && lanes[a.fromLane]!.road === lanes[b.fromLane]!.road)
+        foldYield(a, b, lanes);
     }
   }
 }
 
-function pathsNear(a: Vec2[], b: Vec2[], width: number): boolean {
+/**
+ * TASK-502: of two movements from lanes of one road side by side whose bodies meet (a fold), the
+ * one that keeps its line has priority and the one that folds across into it yields: the zip
+ * merge at a lane reduction (StVO §7(4), Highway Code rule 134, MUTCD 3B.09). Where their ranks
+ * already differ (through above a turn, 5.3), the rank states it. Of two of one rank, the one whose
+ * path moves farther across towards the other (its end against its start, across its lane) folds,
+ * or of two that move as far, the one that turns more; it takes half a rank less, so that it yields
+ * to the movement it folds beside and to nothing it did not yield to before.
+ */
+function foldYield(a: CMovement, b: CMovement, lanes: CLane[]): void {
+  if (a.priority !== b.priority) return;
+  const across = (m: CMovement, other: CMovement) => {
+    const lane = lanes[m.fromLane]!;
+    const h = headingAt(lane.polyline, lane.polyline.length - 1);
+    const n = { x: -Math.sin(h), y: Math.cos(h) };
+    const start = m.polyline[0]!,
+      end = m.polyline.at(-1)!,
+      toward = other.polyline[0]!;
+    const side = Math.sign((toward.x - start.x) * n.x + (toward.y - start.y) * n.y) || 1;
+    return side * ((end.x - start.x) * n.x + (end.y - start.y) * n.y);
+  };
+  const turning = (m: CMovement) => {
+    const line = m.polyline;
+    const delta = headingAt(line, line.length - 1) - headingAt(line, 1);
+    return Math.abs(Math.atan2(Math.sin(delta), Math.cos(delta)));
+  };
+  const [x, y] = [across(a, b), across(b, a)];
+  const folds = Math.abs(x - y) > 0.1 ? (x > y ? a : b) : turning(a) >= turning(b) ? a : b;
+  folds.priority -= 0.5;
+}
+
+/** The heading of the segment of `line` that ends at point `i` (`i` >= 1). */
+function headingAt(line: Vec2[], i: number): number {
+  const p = line[Math.max(0, i - 1)]!,
+    q = line[Math.max(1, i)]!;
+  return Math.atan2(q.y - p.y, q.x - p.x);
+}
+
+export function pathsNear(a: Vec2[], b: Vec2[], width: number): boolean {
   for (let i = 1; i < a.length; i++) if (contacts(a[i - 1]!, a[i]!, b, width * width)) return true;
   return false;
 }

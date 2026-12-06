@@ -37,7 +37,7 @@ import {
   throughPath,
   transitionShifts,
 } from './junctions';
-import { generateMovements, miniRoundaboutPaths } from './movements';
+import { generateMovements, miniRoundaboutPaths, partPaths } from './movements';
 import { compileSignal, compileSignalWalk } from './signals';
 import { compileGroups, memberProgram } from './groups';
 import { buildLaneSpatial } from './spatial';
@@ -621,6 +621,8 @@ export function compile(city: City, deferWalk?: (finish: () => void) => void): C
               : undefined
         : undefined,
     );
+    // TASK-502: paths from neighbouring lanes of one road part before the outline takes them in.
+    partPaths(node, movements, lanes);
     node.outline = junctionPolygon(
       node,
       incident[node.idx]!,
