@@ -32,7 +32,8 @@ test.each([
     expect(plain.ok && plain.city).toStrictEqual(planar);
     expect(cachePath(xml, { ...options, relaxMaxM: 0 })).not.toBe(cachePath(xml, options));
   },
-  limit(60_000),
+  // Munich took 48 s and 64 s on CI on 2026-12-09, against 60: allow 120 s.
+  limit(120_000),
 );
 
 test('the cache key covers the importer, the network it compiles with and their libraries', () => {
