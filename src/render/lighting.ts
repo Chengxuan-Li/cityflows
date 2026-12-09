@@ -249,8 +249,9 @@ const effects = {
   focalBlur: false,
   clouds: false,
   precipitation: true,
-  // TASK-513 (docs/findings/2026-12-09-513-season): the seasonal trees and the snow cover cost the
-  // GPU at most a few per cent (the README's table), so they are on from Balanced.
+  // TASK-513 (docs/findings/2026-12-09-513-season): the seasonal trees cost the GPU at most 2.1%
+  // and the snow cover 2.0% at London City and Munich in 3D at 1920 x 1080, so they are on from
+  // Balanced.
   seasonalTrees: true,
   snowCover: true,
 } as const;

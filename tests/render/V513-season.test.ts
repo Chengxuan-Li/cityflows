@@ -201,6 +201,14 @@ describe('V513 seasonal trees', () => {
     });
     expect(blossom.length / spring.length).toBeGreaterThan(blossomShare * 0.5);
     expect(blossom.length / spring.length).toBeLessThan(blossomShare * 1.6);
+    // Woods and scrub do not blossom: their broadleaves flower inconspicuously.
+    const wood = buildVegetation(
+      trees.map((tree) => ({ ...tree, source: 'wood' as const })),
+      () => 0,
+      kits('spring'),
+    );
+    const woodRound = (wood.natural.children[0]!.children as InstancedMesh[])[0]!;
+    expect(colours(woodRound).filter((hex) => new Color(`#${hex}`).r > 0.85)).toEqual([]);
   });
 });
 

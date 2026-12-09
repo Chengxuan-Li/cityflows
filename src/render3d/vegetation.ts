@@ -232,6 +232,9 @@ function styled(base: readonly number[], look: TreeLook) {
  * apples and other early-flowering fruit and ornamental trees of streets and parks, which flower
  * with or before their leaves. Columnar kits (poplars, hornbeams) flower inconspicuously. */
 export const blossomShare = 0.12;
+/** Trees that may blossom: the planted ones (mapped, rows, parks, streets). Woods and scrub are
+ * beech, oak, hornbeam and ash, whose flowers do not colour the crown. */
+const planted = (tree: Tree) => tree.source !== 'wood' && tree.source !== 'scrub';
 
 /** Each tree's crown tone: by its index in the kit's palette (TASK-341), or with the seasonal look
  * by a hash of its position, so neighbours differ and a tree keeps its tone across rebuilds. */
@@ -245,6 +248,7 @@ function treeTones(look: TreeLook) {
     if (
       look.season === 'spring' &&
       (kit === 'round' || kit === 'spreading') &&
+      planted(tree) &&
       treeHash(tree, 0xc2b2ae35) < blossomShare
     )
       return blossom[Math.floor(pick * blossom.length)]!;
