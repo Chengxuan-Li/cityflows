@@ -2,7 +2,7 @@
 
 Branch `task/503-bays-manoeuvres` from main `533cb198`. No task file (the brief is the sprint package). The stalls
 compile at load (`src/network/stalls.ts`); the import uses them only to infer lot capacities, so a fresh archive
-differs from the committed one in those (see "Tests"); no archive is rebuilt or committed here. Defects from
+differs from the committed one in those; the archives are rebuilt on TASK-497's (see "Archives"). Defects from
 the 12-05/12-06 audits and the TASK-496 overlap bench: 8a "parked car in a lane" (9 pairs, from TASK-432's
 corner bays: Philadelphia `n:3026`) and 8b "manoeuvres through another car" (3,091 pairs).
 
@@ -212,14 +212,9 @@ airside file is touched.
   1,528 completed, 60.7 to 62.9 s); the compiled hashes of Sindelfingen and Munich in T44, T50, T62, T75, V106, V107,
   V108 and V117 (and V117's kerbs, which follow the lot bays); the airports' compiled graphs and startup states
   (boards and transit unchanged).
-- **The archives are not rebuilt** (as told: none committed until it is this package's turn). The import infers a
-  lot's capacity from its bays, so a fresh build differs from the committed archives in lot capacities only (scratch
-  builds in `D:/cityflows-wt/503-out/archives/`: Munich 4 lots, Sindelfingen 5, Philadelphia 9, Lübeck 10, York 2,
-  London City 9, Heathrow 24, Zurich 16, Boston 10; Freiburg's builds identical). Until they are rebuilt,
-  `T451-stops` "an archive differs only in transit and nextId" and `bundled-cities` "the bundled archive is a fresh
-  build of its extract" fail for those nine cities. The engine takes a lot's capacity from its compiled bays, so the
-  committed and the rebuilt archive should load to the same state (checked for Sindelfingen: its T457 hashes are the
-  same with either); the rebuild should leave the pins above as they are, to be confirmed when it is done.
+- The archives were not rebuilt until it was this package's turn; until then `T451-stops` "an archive differs only
+  in transit and nextId" and `bundled-cities` "the bundled archive is a fresh build of its extract" failed for nine
+  cities. See "Archives".
 - TASK-432's tests: `lot-crossings.test.ts`'s joined case allowed the nearest bay up to 6 m from the lot junction; the
   corner bays (5.1 m) are the ones a turning van sweeps, so the nearest is now one bay on (7.2 m) and the bound is
   8 m for the joined case (6 m for the others). `T54-lot-cities`, `lot-mouths`, `lot-admission`, `lot-aisle-lanes`,
@@ -227,6 +222,34 @@ airside file is touched.
 - New: `tests/sim/T503-van-bays.test.ts`, `tests/network/T503-lot-corner-bay.test.ts` (both fail on main, see above).
   `tests/sim/T52-parking-stock.test.ts`'s class-choice test loads a fresh engine per class (a van takes a 5.5 m bay
   only beside a free one, so it no longer takes the bay beside the car the same test just parked).
+
+## Archives
+
+Merged with `origin/task/497-widening-guard` (`3a9c5e48`, with 498, 499 and 505), then all ten real-place archives
+rebuilt with `bench/bundled-cities.ts`. Each differs from 497's only in lot capacities (the import infers them from
+the bays, and the bays a turning van sweeps are left out) and its manifest's city hash:
+
+| Archive | 497 (bytes) | Rebuilt | Lots changed | Capacity |
+| --- | --- | --- | --- | --- |
+| Freiburg | 5,886,874 | 5,886,874 | 0 | 0 |
+| Munich | 5,265,190 | 5,265,190 | 4 | -5 |
+| Sindelfingen | 1,951,708 | 1,951,708 | 5 | -21 |
+| Philadelphia | 6,615,273 | 6,615,273 | 9 | -23 |
+| Lübeck | 9,378,014 | 9,378,014 | 10 | -17 |
+| York | 7,117,115 | 7,117,115 | 2 | -2 |
+| London City | 5,195,942 | 5,195,942 | 9 | -16 |
+| Heathrow | 17,346,258 | 17,346,255 | 24 | -91 |
+| Zurich | 14,475,708 | 14,475,708 | 16 | -70 |
+| Boston | 12,657,957 | 12,657,957 | 10 | -16 |
+
+Three lots now store capacity 0 (York `pk:4502`, Heathrow `pk:11533`, Zurich `pk:7250`): every bay they had is one a
+turning van sweeps. The compiled capacities come from the bays and do not move; the compiled lots carry the stored
+capacity in `source`, so the four airports' compiled-graph pins in `bundled-airport-load` move, their startup states
+(Heathrow's apart, moved by the merge) do not. Airside on the rebuilt archives (LCY d1, ZRH d1, LHR p1, BOS d1) is
+identical to the `984ebfb8` references, `wallS` ignored (`D:/cityflows-wt/503-out/airside-rebuild/`).
+
+After the merge and rebuild: `npm run check` passes (unit 2,886 passed, 5 skipped); `test:city` 500 passed, 8 skipped; `test:traffic:light` 5 passed,
+1 expected fail; `test:e2e:light` 80 passed, 1 skipped; `bundled-airport-load` 4 passed.
 
 ## Pictures
 
