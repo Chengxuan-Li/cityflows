@@ -1854,6 +1854,16 @@ export class Scene3D {
     else if (this.styleExtras) this.disposeStyleExtras();
     const look = this.styles.style === 'standard' ? undefined : looks[this.styles.style];
     this.crowns?.show(!!look?.extras?.crowns);
+    if (this.crowns) {
+      // Up close the model city's trees grow branches: those within a radius of the orbit target,
+      // set by how near the camera is.
+      const d = this.camera.position.distanceTo(this.controls.target);
+      this.crowns.focus(
+        { x: this.controls.target.x, y: this.controls.target.z },
+        d < 700 ? Math.min(320, Math.max(140, d * 0.9)) : 0,
+      );
+      this.canvas.dataset.branchedTrees = String(this.crowns.branched);
+    }
     this.labels.setFamily(look?.labels ?? 'sans');
     if (this.night) {
       const lamps = look?.lamps;

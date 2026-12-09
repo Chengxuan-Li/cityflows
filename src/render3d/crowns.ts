@@ -4,12 +4,17 @@ import {
   CylinderGeometry,
   Float32BufferAttribute,
   IcosahedronGeometry,
+  InstancedBufferAttribute,
   InstancedMesh,
+  MeshDepthMaterial,
   MeshLambertMaterial,
+  RGBADepthPacking,
   Vector3,
   type Group,
+  type Material,
   type Object3D,
 } from 'three';
+import { branchedGeometry, branchedKits } from './branched-trees';
 import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import { style } from '../render/style';
 import type { TreeKit } from '../render/lighting';
@@ -135,23 +140,65 @@ export function crownGeometry(kit: TreeKit) {
 export const puffyKits = new Set<TreeKit>(Object.keys(lobes) as TreeKit[]);
 
 export interface CrownTwins {
-  /** Shows the twins (true) or the kit trees (false). */
+  /** Shows the model city's trees (true) or the kit trees (false). */
   show(puffy: boolean): void;
+  /** Draws the trees within `radiusM` of `centre` (x east, y the world's z) branched; 0: none. */
+  focus(centre: { x: number; y: number }, radiusM: number): void;
+  /** The trees drawn branched now (for tests and the canvas dataset). */
+  readonly branched: number;
   dispose(): void;
 }
 
+/** Makes a material skip the instances within `near` (x, y: centre; z: radius, 0 for none) of
+ * the centre, by their instance position, so the branched trees stand there alone. */
+function skipNear<M extends Material>(material: M, near: { value: Vector3 }) {
+  const previous = material.onBeforeCompile.bind(material);
+  material.onBeforeCompile = (shader, renderer) => {
+    previous(shader, renderer);
+    shader.uniforms.cfNear = near;
+    shader.vertexShader =
+      'uniform vec3 cfNear;\n' +
+      shader.vertexShader.replace(
+        '#include <project_vertex>',
+        `#include <project_vertex>
+#ifdef USE_INSTANCING
+  if (cfNear.z > 0.0 && distance(instanceMatrix[3].xz, cfNear.xy) < cfNear.z)
+    gl_Position = vec4(0.0, 0.0, 2.0, 1.0);
+#endif`,
+      );
+  };
+  material.customProgramCacheKey = () => 'cf-skip-near';
+  return material;
+}
+
 /** Adds a puffy twin beside each broadleaf kit mesh under `vegetation` (named `tree-<kit>` by
- * `buildVegetation`). In winter the broadleaves are bare, so no twins are made and the kits stay. */
+ * `buildVegetation`), and a branched tree for the kits near the camera. In winter the
+ * broadleaves are bare: no puffy twins, and the branched trees are bare too. */
 export function crownTwins(vegetation: Group, bare: boolean): CrownTwins {
-  const pairs: [InstancedMesh, InstancedMesh][] = [];
-  if (!bare)
-    vegetation.traverse((o: Object3D) => {
-      const kit = o.name.startsWith('tree-') ? (o.name.slice(5) as TreeKit) : undefined;
-      if (!kit || !puffyKits.has(kit) || !(o as InstancedMesh).isInstancedMesh) return;
-      const source = o as InstancedMesh;
+  const near = { value: new Vector3(0, 0, 0) };
+  type Kit = {
+    source: InstancedMesh;
+    twin?: InstancedMesh;
+    detail?: InstancedMesh;
+    /** The source's own depth material before, put back on dispose. */
+    depth: Material | undefined;
+    material: Material;
+  };
+  const kits: Kit[] = [];
+  vegetation.traverse((o: Object3D) => {
+    const kit = o.name.startsWith('tree-') ? (o.name.slice(5) as TreeKit) : undefined;
+    if (!kit || !(o as InstancedMesh).isInstancedMesh) return;
+    const source = o as InstancedMesh;
+    const entry: Kit = {
+      source,
+      depth: source.customDepthMaterial,
+      material: source.material as Material,
+    };
+    const depth = () => skipNear(new MeshDepthMaterial({ depthPacking: RGBADepthPacking }), near);
+    if (!bare && puffyKits.has(kit)) {
       const twin = new InstancedMesh(
         crownGeometry(kit),
-        new MeshLambertMaterial({ vertexColors: true }),
+        skipNear(new MeshLambertMaterial({ vertexColors: true }), near),
         source.count,
       );
       twin.instanceMatrix = source.instanceMatrix;
@@ -160,26 +207,122 @@ export function crownTwins(vegetation: Group, bare: boolean): CrownTwins {
       twin.castShadow = source.castShadow;
       twin.receiveShadow = source.receiveShadow;
       twin.boundingSphere = source.boundingSphere;
+      twin.customDepthMaterial = depth();
       twin.name = `crowns-${kit}`;
       twin.visible = false;
-      pairs.push([source, twin]);
-    });
-  for (const [source, twin] of pairs) source.parent!.add(twin);
+      entry.twin = twin;
+    } else if (branchedKits.has(kit)) {
+      // The kit itself is what the model city draws away from the camera: it skips the near ones.
+      skipNear(entry.material, near);
+      entry.material.needsUpdate = true;
+      source.customDepthMaterial = depth();
+    }
+    if (branchedKits.has(kit) && source.count > 0) {
+      const needle = kit === 'cone' || kit === 'cypress';
+      const detail = new InstancedMesh(
+        branchedGeometry(kit, bare && !needle),
+        new MeshLambertMaterial({ vertexColors: true }),
+        source.count,
+      );
+      detail.count = 0;
+      detail.castShadow = source.castShadow;
+      detail.receiveShadow = source.receiveShadow;
+      if (source.instanceColor)
+        detail.instanceColor = new InstancedBufferAttribute(
+          new Float32Array(source.instanceColor.array.length),
+          3,
+        );
+      detail.frustumCulled = false;
+      detail.name = `branched-${kit}`;
+      detail.visible = false;
+      entry.detail = detail;
+    }
+    kits.push(entry);
+  });
+  for (const { source, twin, detail } of kits) {
+    if (twin) source.parent!.add(twin);
+    if (detail) source.parent!.add(detail);
+  }
+  let shown = false;
+  let branched = 0;
+  const focused = { x: NaN, y: NaN, r: 0 };
+  const refill = (centre: { x: number; y: number }, r: number) => {
+    branched = 0;
+    for (const { source, detail } of kits) {
+      if (!detail) continue;
+      const from = source.instanceMatrix.array,
+        to = detail.instanceMatrix.array as Float32Array;
+      const colourFrom = source.instanceColor?.array,
+        colourTo = detail.instanceColor?.array as Float32Array | undefined;
+      let n = 0;
+      if (r > 0)
+        for (let i = 0; i < source.count; i++) {
+          const dx = from[i * 16 + 12]! - centre.x,
+            dz = from[i * 16 + 14]! - centre.y;
+          if (dx * dx + dz * dz >= r * r) continue;
+          for (let k = 0; k < 16; k++) to[n * 16 + k] = from[i * 16 + k]!;
+          if (colourFrom && colourTo)
+            for (let k = 0; k < 3; k++) colourTo[n * 3 + k] = colourFrom[i * 3 + k]!;
+          n++;
+        }
+      detail.count = n;
+      detail.instanceMatrix.needsUpdate = true;
+      if (detail.instanceColor) detail.instanceColor.needsUpdate = true;
+      branched += n;
+    }
+    near.value.set(centre.x, centre.y, r);
+  };
   return {
     show(puffy) {
-      for (const [source, twin] of pairs) {
-        source.visible = !puffy;
-        twin.visible = puffy;
-        twin.castShadow = source.castShadow;
+      shown = puffy;
+      for (const { source, twin, detail } of kits) {
+        source.visible = !puffy || !twin;
+        if (twin) {
+          twin.visible = puffy;
+          twin.castShadow = source.castShadow;
+        }
+        if (detail) {
+          detail.visible = puffy;
+          detail.castShadow = source.castShadow;
+        }
+      }
+      if (!puffy && near.value.z > 0) {
+        refill(focused, 0);
+        focused.r = 0;
       }
     },
+    focus(centre, radiusM) {
+      const r = shown ? radiusM : 0;
+      const moved = Math.hypot(centre.x - focused.x, centre.y - focused.y);
+      if (r === focused.r && (r === 0 || moved < 25)) return;
+      focused.x = centre.x;
+      focused.y = centre.y;
+      focused.r = r;
+      refill(centre, r);
+    },
+    get branched() {
+      return branched;
+    },
     dispose() {
-      for (const [source, twin] of pairs) {
+      for (const { source, twin, detail, depth } of kits) {
         source.visible = true;
-        twin.removeFromParent();
-        (twin.material as MeshLambertMaterial).dispose();
+        twin?.removeFromParent();
+        if (twin) {
+          (twin.material as Material).dispose();
+          twin.customDepthMaterial?.dispose();
+        }
+        detail?.removeFromParent();
+        if (detail) {
+          (detail.material as Material).dispose();
+          detail.dispose();
+        }
+        if (source.customDepthMaterial !== depth) {
+          source.customDepthMaterial?.dispose();
+          source.customDepthMaterial = depth;
+        }
       }
-      pairs.length = 0;
+      near.value.set(0, 0, 0);
+      kits.length = 0;
     },
   };
 }
