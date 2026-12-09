@@ -917,8 +917,6 @@ export function createAircraftFleet(graph: AirsideGraph, seed: number) {
   const independent = (r: number) => (areasByRunway[r]?.length ?? 0) === 0;
   const leadS = (r: number) => (independent(r) ? CLEAR_BEFORE_S : DECISION_S);
   const runwayClearS = new Float64Array(runwayOccupant.length);
-  /** TASK-507: per runway, when the first of the crossings on it together is clear (booked). */
-  const jointUntilS = new Float64Array(graph.runways.length);
   const lastArrival: ({ thresholdS: number; wake: Wake } | undefined)[] = graph.runways.map(
     () => undefined,
   );
@@ -3778,18 +3776,13 @@ export function createAircraftFleet(graph: AirsideGraph, seed: number) {
           }
         } else if (crossing && resource < graph.runways.length) {
           // TASK-507: every aircraft holding the runway is a landing it goes behind or a crossing
-          // whose span is clear of its own, and it is clear of the runway within RUNWAY_BUFFER_S
-          // of the first crossing on it (crossings go together in one gap; joining them does not
-          // stretch the gap).
+          // whose span is clear of its own.
           for (const o of crafts)
             if (
               o.id !== except &&
               o.runwayClaims.some((u) => u.resource === resource) &&
               !behind(o.id) &&
-              !(
-                spansApart(o.crossSpans, crossing.spans, resource) &&
-                clearS <= jointUntilS[resource]! + RUNWAY_BUFFER_S
-              )
+              !spansApart(o.crossSpans, crossing.spans, resource)
             )
               return false;
         } else if (!behind(occupant)) return false;
@@ -6412,15 +6405,12 @@ export function createAircraftFleet(graph: AirsideGraph, seed: number) {
         claimRunways(craft, booking);
         if (crossingAt) {
           // TASK-507 (counters): a crossing granted while another crossing holds its runway.
-          let joint = false;
-          for (const { resource } of crossingAt.spans) {
-            if (
-              crafts.some((o) => o !== craft && o.crossSpans.some((x) => x.resource === resource))
+          if (
+            crossingAt.spans.some(({ resource }) =>
+              crafts.some((o) => o !== craft && o.crossSpans.some((x) => x.resource === resource)),
             )
-              joint = true;
-            else jointUntilS[resource] = booking.find((u) => u.resource === resource)!.clearS;
-          }
-          if (joint) late.jointCrossings++;
+          )
+            late.jointCrossings++;
           late.crossings++;
           craft.crossSpans.push(...crossingAt.spans);
         }
