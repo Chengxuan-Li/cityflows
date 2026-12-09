@@ -9,6 +9,7 @@ import {
   foliageSeason,
   intensityRange,
   lightPlace,
+  mapStyles,
   parseVisual,
   qualityPresets,
   treeKits,
@@ -16,6 +17,7 @@ import {
   type FoliageColour,
   type LampMode,
   type LightingMode,
+  type MapStyle,
   type QualityPreset,
   type RenderScale,
   type Season,
@@ -104,6 +106,13 @@ const colourLabels: Record<FoliageColour, string> = {
   muted: 'Muted',
   map: 'Map',
 };
+const styleLabels: Record<MapStyle, string> = {
+  standard: 'Standard',
+  diorama: 'Diorama',
+  line: 'Linework',
+  lowpoly: 'Low poly',
+  cartoon: 'Cartoon',
+};
 const kelvins = [2000, 2500, 3500, 4500, 5500, 6500, 8000, 10000];
 const capital = (text: string) => text[0]!.toUpperCase() + text.slice(1);
 
@@ -188,6 +197,19 @@ export function VisualQuality() {
     <section className="visual-quality" aria-label="Visual quality">
       {view3d && (
         <>
+          <Field label="Style" cost={visual.style === 'standard' ? undefined : 'Medium'}>
+            <select
+              aria-label="Style"
+              value={visual.style}
+              onChange={(event) => update({ style: event.currentTarget.value as MapStyle })}
+            >
+              {mapStyles.map((value) => (
+                <option key={value} value={value}>
+                  {styleLabels[value]}
+                </option>
+              ))}
+            </select>
+          </Field>
           <Field label="Preset" cost={presets.find((p) => p.value === preset)?.cost}>
             <select
               aria-label="Preset"
