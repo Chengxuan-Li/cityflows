@@ -17,6 +17,11 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+# Test and hook limits doubled on hosted runners (lead, 2026-12-09): five tests ran past their
+# limits on 2026-12-07 and 2026-12-09 while several runs shared the runners (tests/timeouts.ts).
+env:
+  CITYFLOWS_TEST_TIMEOUT_MS: '120000'
+
 jobs:
   check:
     runs-on: ubuntu-latest

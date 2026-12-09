@@ -1,7 +1,7 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { performance } from 'node:perf_hooks';
 import { nearestOnPolyline } from '../src/geo/polyline';
-import { aircraftTypes } from '../src/schema/aircraft';
+import { aircraftCode, aircraftCodes, aircraftTypes } from '../src/schema/aircraft';
 import { compile } from '../src/network';
 import { compileAirside } from '../src/network/airside';
 import { openProject } from '../src/project/open';
@@ -16,6 +16,7 @@ import {
   runwayConflictCheck,
 } from '../tests/sim/aircraft-checks';
 import { groundOverlaps } from '../tests/sim/ground-vehicle-checks';
+import { taxiTurnCounter } from './taxi-turns';
 
 // TASK-317 / TASK-312: the airside alone (no roads, no rendering), sampled every simulated
 // second, with each movement's time split by the state it spends it in.
@@ -30,6 +31,8 @@ import { groundOverlaps } from '../tests/sim/ground-vehicle-checks';
 // that parked aircraft keep clear of) in place of the airside alone.
 // --vehicles (TASK-316): with the airside ground vehicles (implies --roads); with --checks, also
 // count vehicle overlaps with aircraft and with one another each second.
+// --wind FROM/KT (TASK-506): the wind at the start in place of the prevailing 240/8, to run the
+// other runway configuration.
 const args = process.argv.slice(2);
 const flag = (name: string) => {
   const at = args.indexOf(`--${name}`);
@@ -40,6 +43,7 @@ const fromH = Number(flag('from') ?? 0);
 const toH = Number(flag('to') ?? 24);
 const drainH = Number(flag('drain') ?? (toH >= 24 ? 0 : 1));
 const daily = flag('daily');
+const windArg = flag('wind')?.split('/').map(Number);
 const checks = flag('checks') !== undefined;
 const withVehicles = flag('vehicles') !== undefined;
 const roads = withVehicles || flag('roads') !== undefined;
@@ -251,7 +255,13 @@ let peakStuck = 0;
 let peakActive = 0;
 
 const wall0 = performance.now();
-const operations = createFlightOperations(fleet, seed, startS);
+const operations = createFlightOperations(
+  fleet,
+  seed,
+  startS,
+  undefined,
+  windArg ? { wind: { fromDeg: windArg[0]!, speedKt: windArg[1]! } } : {},
+);
 const ground =
   withVehicles && whole
     ? createGroundVehicles(whole.compiled, {
@@ -260,6 +270,13 @@ const ground =
         drainTurnarounds: () => operations.drainTurnarounds(),
       })
     : null;
+// TASK-506: reverse exits and zig-zags over triangle fillets, from the sampled routes.
+const taxiTurns = taxiTurnCounter(graph);
+const codeOfType = (typeId: string) => {
+  const type = aircraftTypes.find((t) => t.id === typeId);
+  const code = type && aircraftCode(type);
+  return code ? aircraftCodes.indexOf(code) : undefined;
+};
 let vehicleAircraftOverlaps = 0;
 let vehicleOverlaps = 0;
 const vehicleOverlapExamples: (ReturnType<typeof groundOverlaps> & { timeS: number })[] = [];
@@ -271,6 +288,7 @@ for (let step = startS * 10; step < endS * 10; step++) {
   ground?.step(timeS);
   if (step % 10) continue;
   const poses = fleet.snapshot();
+  taxiTurns.sample(poses, codeOfType);
   if (ground && checks) {
     const found = groundOverlaps(ground.snapshot(), poses);
     vehicleAircraftOverlaps += found.withAircraft.length;
@@ -616,6 +634,7 @@ const summary = {
   landings: perEnd(touchdowns),
   takeoffs: perEnd(rollStarts),
   departureCounts: fleet.departureCounts(),
+  taxiTurns: taxiTurns.summary(),
 };
 writeFileSync(output, JSON.stringify({ ...summary, arrivals, departures }, null, 2));
 console.info(JSON.stringify(summary, null, 1));

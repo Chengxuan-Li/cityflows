@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { beforeAll, describe, expect, test } from 'vitest';
+import { limit } from '../timeouts';
 import { compare, differs, second, start } from '../../bench/train-compare';
 import { buildCity } from '../../src/fixtures/build-city';
 import { compile } from '../../src/network';
@@ -267,7 +268,9 @@ describe('T423 real cities', () => {
       }
       cities[name] = { rail, table: railTimetable(rail) };
     }
-  });
+    // Opening three archives and compiling Sindelfingen ran past the 10 s hook default on CI on
+    // 2026-12-09: allow 60 s.
+  }, limit(60_000));
 
   // TASK-454 phase 5: Freiburg's rail lines, with route 1 over the second track of the Hauptbahnhof
   // (derived, bf158e53).
