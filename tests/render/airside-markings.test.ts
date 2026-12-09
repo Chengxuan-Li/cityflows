@@ -1,9 +1,13 @@
 import { describe, expect, test } from 'vitest';
 import type { Graphics } from 'pixi.js';
+import { areaD, FillRule, intersectD } from 'clipper2-ts';
+import { pointInPolygon } from '../../src/geo/polyline';
 import { airsideMarkings } from '../../src/render/airside-markings';
+import { runwayOutline } from '../../src/render/airside-geometry';
+import { markingPolygons, type MarkingShape } from '../../src/render/marking-geometry';
 import { drawContext } from '../../src/render/layers/context';
 import type { Vec2 } from '../../src/geo/vec2';
-import type { AirsideEdge, Airport, RunwayEnd } from '../../src/schema/airport';
+import type { AirsideEdge, Airport, Runway, RunwayEnd } from '../../src/schema/airport';
 
 const generated = { source: 'generated' } as const;
 const p = (x: number, y: number): Vec2 => ({ x, y });
@@ -210,6 +214,145 @@ describe('airside paint', () => {
     expect(paint.some((s) => s.kind === 'line' && s.widthM === 0.3 && s.points.length > 25)).toBe(
       true,
     );
+  });
+});
+
+/** TASK-508: 09/27 (3,000 m by 45 m) along y = 0 and 14/32 (2,000 m by 30 m) at 60 degrees through
+ * (1500, 0), crossing 320 m past its threshold 14, where its aiming point marks would lie; `tee`
+ * ends 14/32 on 09/27's centreline instead. */
+function crossedAirfield(tee = false): Airport {
+  const along = { x: Math.cos(Math.PI / 3), y: Math.sin(Math.PI / 3) };
+  const at = (s: number) => p(1500 + along.x * s, along.y * s);
+  const nodes: Airport['nodes'] = {};
+  const edges: Airport['edges'] = {};
+  const runways: Airport['runways'] = {};
+  const runway = (id: string, ref: string, from: Vec2, to: Vec2, widthM: number) => {
+    const heading = Math.atan2(to.y - from.y, to.x - from.x);
+    const [a, b] = ref.split('/') as [string, string];
+    for (const [key, pos] of [
+      [`${id}a`, from],
+      [`${id}b`, to],
+    ] as const)
+      nodes[key] = { id: key, pos, layer: 0, provenance: generated };
+    edges[id] = {
+      id,
+      from: `${id}a`,
+      to: `${id}b`,
+      kind: 'runway',
+      widthM,
+      line: [from, to],
+      layer: 0,
+      maxCode: 'C',
+      runway: id,
+      provenance: generated,
+    };
+    const end = (designator: string, node: string, pos: Vec2, h: number): RunwayEnd => ({
+      designator,
+      node,
+      pos,
+      threshold: { node, pos },
+      displacedM: 0,
+      heading: h,
+    });
+    runways[id] = {
+      id,
+      ref,
+      ends: [end(a, `${id}a`, from, heading), end(b, `${id}b`, to, heading + Math.PI)],
+      edges: [id],
+      lengthM: Math.hypot(to.x - from.x, to.y - from.y),
+      widthM,
+      stopways: [],
+      maxCode: 'C',
+      osmIds: [],
+      provenance: generated,
+    } satisfies Runway;
+  };
+  runway('main', '09/27', p(0, 0), p(3000, 0), 45);
+  runway('cross', '14/32', at(-320), tee ? at(0) : at(1680), 30);
+  return {
+    name: 'Synthetic crossing',
+    nodes,
+    edges,
+    runways,
+    holdingPositions: {},
+    stands: {},
+    surfaces: [],
+    gates: {},
+    terminals: {},
+    hangars: [],
+    helipads: {},
+    windsocks: [],
+    approachAids: [],
+    turnPads: [],
+    roadCrossings: [],
+  };
+}
+
+describe('runway intersection paint (TASK-508)', () => {
+  const area = (rings: Vec2[][]) => rings.reduce((sum, ring) => sum + Math.abs(areaD(ring)), 0);
+  /** Paint running at more than 30 degrees to 09/27: 14/32's. */
+  const crossing = (shape: MarkingShape) => {
+    const ring = markingPolygons(shape).flat();
+    const [a, b] = ring
+      .map((q, i) => [q, ring[(i + 1) % ring.length]!] as const)
+      .sort(
+        ([p1, q1], [p2, q2]) =>
+          Math.hypot(q2.x - p2.x, q2.y - p2.y) - Math.hypot(q1.x - p1.x, q1.y - p1.y),
+      )[0]!;
+    return Math.abs(b.y - a.y) > Math.abs(b.x - a.x) * Math.tan(Math.PI / 6);
+  };
+  const near = [p(1300, -22.5), p(1700, -22.5), p(1700, 22.5), p(1300, 22.5)];
+  const centreline = (paint: MarkingShape[]) =>
+    paint.filter((s) => s.kind === 'line' && s.points.every(({ y }) => Math.abs(y) < 1e-9));
+  const painted = (paint: MarkingShape[], q: Vec2) =>
+    paint.some((s) => markingPolygons(s).some((ring) => pointInPolygon(q, [...ring, ring[0]!])));
+
+  test('paints nothing of the shorter runway on the longer one, whose centreline runs through', () => {
+    const airport = crossedAirfield();
+    const paint = airsideMarkings(airport);
+    const secondary = paint.filter(crossing).flatMap(markingPolygons);
+    expect(area(intersectD(secondary, [near], FillRule.NonZero))).toBeLessThan(0.01);
+    // 14/32's own paint is still there: side stripes up to 09/27's edge, and the aiming point
+    // marks moved clear of it (at most 61 m).
+    const side = 14.55 / Math.sin(Math.PI / 3);
+    for (const y of [-23, 23])
+      for (const x of [-side, side])
+        expect(painted(paint, p(1500 + x + y / Math.tan(Math.PI / 3), y))).toBe(true);
+    const aiming = paint.filter(
+      (s) =>
+        s.kind === 'polygon' &&
+        crossing(s) &&
+        Math.abs(area([s.points]) - 45 * 5.4) < 1 &&
+        s.points.every(({ x }) => x < 1700),
+    );
+    expect(aiming).toHaveLength(2);
+    const lone = structuredClone(airport);
+    delete lone.runways.cross;
+    expect(centreline(paint)).toEqual(centreline(airsideMarkings(lone)));
+    expect(centreline(paint).some((s) => s.points.some(({ x }) => Math.abs(x - 1500) < 17))).toBe(
+      true,
+    );
+  });
+
+  test("breaks the longer runway's side stripes only where the other pavement continues", () => {
+    const stripe = 22.5 - 0.45;
+    const across = (y: number) => 1500 + y / Math.tan(Math.PI / 3);
+    const cross = airsideMarkings(crossedAirfield());
+    const tee = airsideMarkings(crossedAirfield(true));
+    for (const y of [-stripe, stripe]) {
+      expect(painted(cross, p(across(y), y))).toBe(false);
+      expect(painted(cross, p(across(y) - 40, y))).toBe(true);
+      expect(painted(cross, p(across(y) + 40, y))).toBe(true);
+    }
+    // The stripes meet without a gap where they cross at the corners.
+    const side = 14.55 / Math.sin(Math.PI / 3);
+    for (const y of [-stripe, stripe])
+      for (const x of [-side, side]) expect(painted(cross, p(across(y) + x, y))).toBe(true);
+    expect(painted(tee, p(across(-stripe), -stripe))).toBe(false);
+    expect(painted(tee, p(across(stripe), stripe))).toBe(true);
+    const pavement = runwayOutline([p(0, 0), p(3000, 0)], 45);
+    const secondary = tee.filter(crossing).flatMap(markingPolygons);
+    expect(area(intersectD(secondary, pavement, FillRule.NonZero))).toBeLessThan(0.01);
   });
 });
 
