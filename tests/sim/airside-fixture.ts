@@ -16,7 +16,9 @@ import type { Airport, AirsideEdge, StandKind } from '../../src/schema/airport';
 // of the taxiway at x = 1000, east of K, reached from the runway's exits along the taxiway past K.
 // `north` (TASK-367): a remote stand N north of the runway, reached across it by the x = -300
 // connector (held 100 m each side; the taxiway runs on 100 m north past N's root), the one a
-// landing on 27 leaves the runway by.
+// landing on 27 leaves the runway by. `vee` (TASK-506): a two-way rapid exit, its legs leaving
+// the runway at x = -250 and x = 100, 30 degrees off it, and meeting at (-75, 100), from where
+// a link runs on to the taxiway; the leg at x = 100 is the reverse leg for a landing on 09.
 
 const generated = { source: 'generated' as const };
 
@@ -27,6 +29,7 @@ export function airportFixture({
   far = false,
   north = false,
   intersectionX,
+  vee = false,
 }: {
   backtrack?: boolean;
   road?: boolean;
@@ -34,6 +37,7 @@ export function airportFixture({
   far?: boolean;
   north?: boolean;
   intersectionX?: number;
+  vee?: boolean;
 } = {}) {
   const { city, node, road: addRoad, place } = buildCity('Inline airport', 298);
   const airport: Airport = {
@@ -89,7 +93,9 @@ export function airportFixture({
   };
   const p = (x: number, y: number) => ({ x, y });
   // Runway nodes from the 09 end; connectors at each.
-  const runwayXs = [-1500, -900, -300, 300, 1400, 1500];
+  const runwayXs = vee
+    ? [-1500, -900, -300, -250, 100, 300, 1400, 1500]
+    : [-1500, -900, -300, 300, 1400, 1500];
   const runwayEdges = runwayXs
     .slice(1)
     .map((x, i) => edge('runway', [p(runwayXs[i]!, 0), p(x, 0)], 'E', { runway: 'rw:1' }));
@@ -110,13 +116,21 @@ export function airportFixture({
     };
   }
   // The parallel taxiway, split at every junction.
-  const taxiXs = [-1500, -1000, -900, -800, -600, -300, -150, -50, 50, 150, 300];
+  const taxiXs = vee
+    ? [-1500, -1000, -900, -800, -600, -300, -150, -75, -50, 50, 150, 300]
+    : [-1500, -1000, -900, -800, -600, -300, -150, -50, 50, 150, 300];
   if (hook) taxiXs.push(700);
   if (far) taxiXs.push(1000);
   taxiXs.push(backtrack ? 1400 : 1500);
   for (let i = 1; i < taxiXs.length; i++) {
     const [a, b] = [taxiXs[i - 1]!, taxiXs[i]!];
     edge('taxiway', [p(a, 200), p(b, 200)], a >= -1000 && b <= -300 ? 'C' : 'E');
+  }
+  if (vee) {
+    const apex = p(-75, 100);
+    edge('taxiway', [p(-250, 0), apex], 'E', { ref: 'V' });
+    edge('taxiway', [p(100, 0), apex], 'E', { ref: 'V' });
+    edge('taxiway', [apex, p(-75, 200)], 'E', { ref: 'V' });
   }
   // The code E loop round the code C stretch, crossed by the link at x = -600.
   edge('taxiway', [p(-1000, 200), p(-1000, 400), p(-800, 400)], 'E');

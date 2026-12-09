@@ -113,6 +113,12 @@ const steepApproachDeg: Record<string, number> = { EGLC: 5.5 };
 const GLIDE_DEG = 3;
 /** A landing hands over to taxi this far before its exit node. */
 const HANDOVER_M = 40;
+/** TASK-506 (owner item 7): the largest turn off the runway a landing takes in its roll-out. A
+ * rapid exit turns off 25 to 45 degrees, a right-angle exit 90 (ICAO Doc 9157 Part 2, 1.3; FAA
+ * AC 150/5300-13B, 4.8); one drawn up to 20 degrees past square is still a right-angle exit. A
+ * sharper turn-off runs back against the landing: the reverse leg of a two-way rapid exit, built
+ * for landings the other way (AC 150/5300-13B: no reverse-angle exits). */
+const MAX_TURN_OFF_RAD = (110 * Math.PI) / 180;
 /** TASK-330 (fix 4): how far a rounded bend may run inside the drawn centre line. */
 const CORNER_CUT_M = 3;
 /** Without a mapped holding position, aircraft hold this far short of the runway node. */
@@ -3443,8 +3449,9 @@ export function createAircraftFleet(graph: AirsideGraph, seed: number) {
   }
 
   /** The landings on `end` to `stand`, in order of preference: forward exits from the first
-   * usable (its node at least the landing roll and the handover beyond touchdown), then a
-   * backtrack from a reversing loop at the far end. */
+   * usable (its node at least the landing roll and the handover beyond touchdown), then, only
+   * where no forward exit leads to the stand, a turn-off back against the landing at taxi-turn
+   * speed (TASK-506), then a backtrack from a reversing loop at the far end. */
   function landings(
     craft: Craft,
     runway: AirsideRunwayC,
@@ -3460,12 +3467,12 @@ export function createAircraftFleet(graph: AirsideGraph, seed: number) {
     const goal = standGoal(stand);
     const half = craft.lengthM / 2;
     const result: (() => Landing | null)[] = [];
-    const finish = (exitU: number, segments: Segment[]): Landing | null => {
+    const finish = (exitU: number, segments: Segment[], slow = false): Landing | null => {
       const leg = buildLeg(craft, 'taxi', segments);
       addGates(craft, leg, -1, runway.idx);
       const vacateM = leg.gates[0]!.vacateM;
       const exitSpeedMps = Math.min(
-        p.taxiStraightMps,
+        slow ? p.taxiTurnMps : p.taxiStraightMps,
         taxiEntrySpeedMps(leg.path, p, {
           startStationM: half,
           stopStationM: Math.min(leg.endM, vacateM + half + 5),
@@ -3473,29 +3480,41 @@ export function createAircraftFleet(graph: AirsideGraph, seed: number) {
       );
       return { exitU, leg, vacateM, exitSpeedMps };
     };
-    for (const { u, i } of nodes) {
-      if (u - HANDOVER_M < aimU + p.landingRollM || i === 0 || i === runway.nodes.length - 1)
-        continue;
-      const inArc = runwayArc(runway, i, !towardEnd1);
-      if (inArc < 0) continue;
-      const arriving = reverseArc(inArc);
-      result.push(() => {
+    const exits = nodes.filter(
+      ({ u, i }) =>
+        u - HANDOVER_M >= aimU + p.landingRollM &&
+        i > 0 &&
+        i < runway.nodes.length - 1 &&
+        runwayArc(runway, i, !towardEnd1) >= 0,
+    );
+    let forward = false;
+    const exit =
+      ({ u, i }: (typeof nodes)[number], reverse: boolean) =>
+      () => {
+        if (reverse && forward) return null;
         const route = findRoute({
           code: craft.code,
           turnRadiusM: p.minTurnRadiusM,
-          from: { arc: arriving },
+          from: { arc: reverseArc(runwayArc(runway, i, !towardEnd1)) },
           goal,
           stand,
           exitRunway: true,
+          maxTurnOffRad: reverse ? undefined : MAX_TURN_OFF_RAD,
           factor: (arc) => oppositeFactor(craft, arc),
         });
         if (!route) return null;
-        return finish(u - HANDOVER_M, [
-          runwaySegment(runway, end, u - HANDOVER_M - half, u),
-          ...route.arcs.map((a) => arcSegment(a)),
-        ]);
-      });
-    }
+        if (!reverse) forward = true;
+        return finish(
+          u - HANDOVER_M,
+          [
+            runwaySegment(runway, end, u - HANDOVER_M - half, u),
+            ...route.arcs.map((a) => arcSegment(a)),
+          ],
+          reverse,
+        );
+      };
+    for (const node of exits) result.push(exit(node, false));
+    for (const node of exits) result.push(exit(node, true));
     // Backtrack: roll out to the loop at the far end and taxi back along the runway.
     const reach = balloonReach(p.minTurnRadiusM);
     const qU = runway.lengthM - reach;
@@ -4704,7 +4723,9 @@ export function createAircraftFleet(graph: AirsideGraph, seed: number) {
     };
     const arcs = arcsFrom(graph, s.root).filter(open);
     return arcs.some((back) =>
-      arcs.some((on) => on !== back && turnAllowed(graph, reverseArc(back), on, radius(craft))),
+      arcs.some(
+        (on) => on !== back && turnAllowed(graph, reverseArc(back), on, radius(craft), craft.code),
+      ),
     );
   }
 

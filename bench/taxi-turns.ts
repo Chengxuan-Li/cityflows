@@ -4,14 +4,14 @@ import type { AircraftPoseSnapshot } from '../src/sim/aircraft';
 // TASK-506: count, from the poses sampled each second, the taxi paths the owner's items 7 and 9
 // name. Each aircraft's traversed edges are rebuilt from the head of its route (edges it passed
 // between two samples come from the earlier route). Then:
-// - a reverse exit: a landing's first turn off the runway deflects more than 90 degrees from the
-//   landing direction (an acute turn-off back into the leg of a two-way rapid exit built for the
-//   other direction);
+// - a reverse exit: a landing's first turn off the runway deflects more than 110 degrees from
+//   the landing direction (`MAX_TURN_OFF_RAD` in src/sim/aircraft.ts: back into the leg of a
+//   two-way rapid exit built for the other direction);
 // - a zig-zag: two successive taxi edges X-Y, Y-Z of a triangle whose third side X-Z exists and
 //   admits the aircraft, with all three sides shorter than `TRIANGLE_SIDE_M` (a fillet at a T,
 //   not a loop of the taxiway system).
 const TRIANGLE_SIDE_M = 120;
-const REVERSE_EXIT_RAD = Math.PI / 2;
+const REVERSE_EXIT_RAD = (110 * Math.PI) / 180;
 const WINDOW_M = 30;
 
 function heading(graph: AirsideGraph, edge: number, fromNode: number, atEnd: boolean) {
