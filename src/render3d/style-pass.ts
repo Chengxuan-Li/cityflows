@@ -26,6 +26,7 @@ import {
   type WebGLRenderer,
 } from 'three';
 import type { MapStyle, SceneLight } from '../render/lighting';
+import { FrameEffects, type EffectsFrame } from './effects';
 import { smoothFacadeNormals } from './facade-normals';
 import { fragmentTail, head, looks, type DrawnStyle, type Element, type Part } from './style-looks';
 
@@ -35,6 +36,9 @@ import { fragmentTail, head, looks, type DrawnStyle, type Element, type Part } f
 // so Standard keeps its own programs. The scene draws into a target with depth, then a frame pass
 // draws outlines from depth, normals and the element each variant writes to alpha, haze, the glow
 // round lit things after dark, and the print grade.
+// TASK-510: the same target carries the view's effects (effects.ts): Standard draws into it when an
+// effect needs the frame, and a drawn style's frame takes the focal blur on its way to the screen.
+// Labels then draw over the finished frame, sharp.
 
 /** What the scene's parts are drawn as; `station` follows the style. */
 export interface StyleParts {
@@ -208,14 +212,18 @@ export class StylePass {
     scene: Scene;
     screen: OrthographicCamera;
   };
+  /** A drawn style's finished frame, before the focal blur. */
+  private styled?: WebGLRenderTarget;
   private readonly size = new Vector2();
   private readonly colour = new Color();
+  readonly effects: FrameEffects;
 
   constructor(
     private readonly renderer: WebGLRenderer,
     private readonly camera: PerspectiveCamera,
   ) {
     this.uniforms.styleCamera.value = camera.matrixWorld;
+    this.effects = new FrameEffects(camera);
   }
 
   /** The style the scene draws in now. */
@@ -251,6 +259,12 @@ export class StylePass {
   /** Resolves once the selected style draws. */
   whenReady() {
     return this.ready;
+  }
+
+  /** Compiles `scene`'s programs for Standard's draw into the frame target (TASK-510). */
+  compileFrame(scene: Scene) {
+    const frame = this.fitFrame();
+    this.into(frame.target, () => this.renderer.compile(scene, this.camera));
   }
 
   /** Compiles the shown style's variants, after the scene was rebuilt. */
@@ -483,15 +497,71 @@ export class StylePass {
     };
   }
 
-  /** Draws `scene` in the shown style, lit by `light` and `sun`. */
-  draw(scene: Scene, light: SceneLight, sun: DirectionalLight, parts: StyleParts) {
+  /** The frame target at the drawing buffer's size. */
+  private fitFrame() {
+    const frame = (this.frame ??= this.makeFrame());
+    this.renderer.getDrawingBufferSize(this.size);
+    if (frame.target.width !== this.size.x || frame.target.height !== this.size.y)
+      frame.target.setSize(this.size.x, this.size.y);
+    return frame;
+  }
+
+  /** Draws `scene` as Standard into the frame target, then the effects to the screen and `overlay`
+   * (the labels) over them. */
+  drawStandard(scene: Scene, effects: EffectsFrame, overlay: Object3D) {
+    const { renderer, camera } = this;
+    const frame = this.fitFrame();
+    this.withOverlay(overlay, () => {
+      this.into(frame.target, () => renderer.render(scene, camera));
+      this.effects.draw(renderer, frame.target.texture, frame.depth, effects);
+    });
+  }
+
+  /** Runs `draw` into `target`, then puts the renderer's target back. */
+  private into(target: WebGLRenderTarget, draw: () => void) {
+    const previous = this.renderer.getRenderTarget();
+    this.renderer.setRenderTarget(target);
+    try {
+      draw();
+    } finally {
+      this.renderer.setRenderTarget(previous);
+    }
+  }
+
+  /** Runs `draw` with `overlay` hidden, then draws `overlay` over its frame; the renderer's
+   * statistics sum the frame's draws. */
+  private withOverlay(overlay: Object3D, draw: () => void) {
+    const { renderer } = this;
+    const shown = overlay.visible;
+    const autoClear = renderer.autoClear;
+    renderer.info.autoReset = false;
+    renderer.info.reset();
+    overlay.visible = false;
+    try {
+      draw();
+      overlay.visible = shown;
+      renderer.autoClear = false;
+      if (shown) renderer.render(overlay, this.camera);
+    } finally {
+      overlay.visible = shown;
+      renderer.autoClear = autoClear;
+      renderer.info.autoReset = true;
+    }
+  }
+
+  /** Draws `scene` in the shown style, lit by `light` and `sun`; with `blur`, the frame takes the
+   * focal blur and `overlay` (the labels) draws over it. */
+  draw(
+    scene: Scene,
+    light: SceneLight,
+    sun: DirectionalLight,
+    parts: StyleParts,
+    blur?: { effects: EffectsFrame; overlay: Object3D },
+  ) {
     const style = this.shown as DrawnStyle;
     const look = looks[style];
     const { renderer, camera, uniforms } = this;
-    const frame = (this.frame ??= this.makeFrame());
-    renderer.getDrawingBufferSize(this.size);
-    if (frame.target.width !== this.size.x || frame.target.height !== this.size.y)
-      frame.target.setSize(this.size.x, this.size.y);
+    const frame = this.fitFrame();
     camera.updateMatrixWorld();
     const [dx, dy, dz] = light.sun;
     const strength = (sun.intensity * (sun.color.r + sun.color.g + sun.color.b)) / 3;
@@ -511,16 +581,50 @@ export class StylePass {
     // The scene sets the shadow camera every frame, but its filter only when the settings change.
     const radius = sun.shadow.radius;
     this.sharpen(sun);
+    const drawFrame = () => {
+      this.drawStyled(scene, style, parts, sun, radius, frame);
+      this.finish(look, sun, frame);
+      if (!blur) {
+        renderer.render(frame.scene, frame.screen);
+        return;
+      }
+      const styled = (this.styled ??= new WebGLRenderTarget(1, 1, { type: HalfFloatType }));
+      if (styled.width !== this.size.x || styled.height !== this.size.y)
+        styled.setSize(this.size.x, this.size.y);
+      this.into(styled, () => renderer.render(frame.scene, frame.screen));
+      this.effects.draw(renderer, styled.texture, frame.depth, blur.effects);
+    };
+    if (blur) this.withOverlay(blur.overlay, drawFrame);
+    else drawFrame();
+  }
+
+  /** The scene in `style`'s variants, into the frame target. */
+  private drawStyled(
+    scene: Scene,
+    style: DrawnStyle,
+    parts: StyleParts,
+    sun: DirectionalLight,
+    radius: number,
+    frame: NonNullable<StylePass['frame']>,
+  ) {
     const swapped = this.swap(scene, style, parts);
-    const target = renderer.getRenderTarget();
     try {
-      renderer.setRenderTarget(frame.target);
-      renderer.render(scene, camera);
+      this.into(frame.target, () => this.renderer.render(scene, this.camera));
     } finally {
-      renderer.setRenderTarget(target);
       this.restore(swapped);
       sun.shadow.radius = radius;
     }
+  }
+
+  /** The frame pass's settings for this frame. */
+  private finish(
+    look: (typeof looks)[DrawnStyle],
+    sun: DirectionalLight,
+    frame: NonNullable<StylePass['frame']>,
+  ) {
+    const { renderer, camera } = this;
+    const night = this.uniforms.styleNight.value;
+    const flip = this.uniforms.styleFlip.value;
     const u = frame.material.uniforms;
     const p = look.palette;
     u.resolution!.value.copy(this.size);
@@ -546,12 +650,13 @@ export class StylePass {
       u.hazeNear!.value = subject * 0.9;
       u.haze!.value = Math.max(150, subject * 1.2);
     }
-    renderer.render(frame.scene, frame.screen);
   }
 
   dispose() {
     for (const material of [...this.copies.keys(), ...this.blends.keys()])
       this.forget({ target: material });
+    this.effects.dispose();
+    this.styled?.dispose();
     if (!this.frame) return;
     this.frame.target.dispose();
     this.frame.depth.dispose();
