@@ -229,6 +229,14 @@ const HORIZON_S = 120;
 const EXIT_NEAR_M = 200;
 /** TASK-330 Phase 1e step 2: how far a landing aircraft's tail is past a crossing before it goes. */
 const CROSS_BEHIND_M = 60;
+/** TASK-507 (owner item 8): crossings of one runway at different taxiways go together where the
+ * stretches of runway they cover (`crossSpans`) leave at least this much between them. ICAO Doc
+ * 4444 7.6 / 7.10 and Doc 9870 ask that no crossing coincide with a landing or a take-off, and
+ * FAA JO 7110.65 3-7-2 allows more than one crossing clearance at different taxiways while no
+ * arrival or departure uses the runway; neither sets a distance between crossings. 15 m is our
+ * choice, above the wingtip clearance in Annex 14's taxiway-to-taxiway separations (Table 3-1,
+ * about 11 m beyond the span for codes C to F). */
+const JOINT_GAP_M = 15;
 /** An aircraft waiting this long at a hold gets a gap between arrivals. */
 const RUNWAY_GAP_WAIT_S = 30;
 /** TASK-330: radar spacing on final, threshold to threshold: the minimum, and the wake pairs
@@ -426,6 +434,15 @@ interface Gate {
    * stop bar is off from the grant until the tail passes the node. */
   hold: number;
   holdNodeM: number;
+  /** TASK-507: a crossing's spans on the runways it holds, found when first asked for. */
+  spans?: CrossSpan[];
+}
+
+/** TASK-507: the centreline interval (stations from `ends[0]`) a crossing covers on a runway. */
+interface CrossSpan {
+  resource: number;
+  lo: number;
+  hi: number;
 }
 
 interface RunwayUse {
@@ -577,6 +594,8 @@ interface Craft {
   stillSinceS: number;
   arrivalBooking: { fromS: number; uses: BookedUse[] } | null;
   runwayClaims: RunwayUse[];
+  /** TASK-507: the spans of the runway crossings it holds a grant for. */
+  crossSpans: CrossSpan[];
   /** Swept body of a pushback, reserved until the tug stops on the taxiway. */
   pushSweep?: Body[];
   /** Waiting at a hold for a runway window, since when, and the occupancy asked for. */
@@ -1006,6 +1025,7 @@ export function createAircraftFleet(graph: AirsideGraph, seed: number) {
       stillSinceS: 0,
       arrivalBooking: null,
       runwayClaims: [],
+      crossSpans: [],
     };
     return craft;
   }
@@ -2343,6 +2363,10 @@ export function createAircraftFleet(graph: AirsideGraph, seed: number) {
      * (`T367C`). */
     crossShort: 0,
     exitSwaps: 0,
+    /** TASK-507: runway crossings granted, and those granted while another crossing held the
+     * same runway (two or more on it together). */
+    crossings: 0,
+    jointCrossings: 0,
     ringKeys: new Set<string>(),
     deadKeys: new Set<string>(),
   };
@@ -3613,6 +3637,7 @@ export function createAircraftFleet(graph: AirsideGraph, seed: number) {
       const { resource, clearM } = craft.runwayClaims[i]!;
       if (stationM + 1e-6 < clearM) continue;
       craft.runwayClaims.splice(i, 1);
+      craft.crossSpans = craft.crossSpans.filter((span) => span.resource !== resource);
       if (runwayOccupant[resource] !== craft.id) continue;
       // Another aircraft still on it (one sharing it) holds it on.
       const still = crafts.find(
@@ -3716,7 +3741,7 @@ export function createAircraftFleet(graph: AirsideGraph, seed: number) {
     fromS: number,
     bufferS: number,
     except: number,
-    crossing?: { at: Vec2; halfM: number },
+    crossing?: { at: Vec2; halfM: number; spans: CrossSpan[] },
     lineUp?: LineUp,
   ) {
     sharedBy = '';
@@ -3749,6 +3774,17 @@ export function createAircraftFleet(graph: AirsideGraph, seed: number) {
             } else if (linedUpAhead(o, lineUp) && ++ahead < 2) sharedBy = 'multi';
             else return false;
           }
+        } else if (crossing && resource < graph.runways.length) {
+          // TASK-507: every aircraft holding the runway is a landing it goes behind or a crossing
+          // whose span is clear of its own.
+          for (const o of crafts)
+            if (
+              o.id !== except &&
+              o.runwayClaims.some((u) => u.resource === resource) &&
+              !behind(o.id) &&
+              !spansApart(o.crossSpans, crossing.spans, resource)
+            )
+              return false;
         } else if (!behind(occupant)) return false;
       }
       for (const other of crafts) {
@@ -3765,6 +3801,43 @@ export function createAircraftFleet(graph: AirsideGraph, seed: number) {
       }
     }
     return true;
+  }
+
+  /** TASK-507: whether two crossings' spans on `resource` leave JOINT_GAP_M between them. */
+  function spansApart(a: CrossSpan[], b: CrossSpan[], resource: number) {
+    const p = a.find((span) => span.resource === resource);
+    const q = b.find((span) => span.resource === resource);
+    return !!p && !!q && (p.hi + JOINT_GAP_M <= q.lo || q.hi + JOINT_GAP_M <= p.lo);
+  }
+
+  /** TASK-507: the stretch of each runway a crossing through `gate` covers while it holds the
+   * grant: its centre from the hold to the release, projected on the runway's centreline, each
+   * pose widened by its body's extent along the runway (half the length and half the span,
+   * by its heading against the runway's). */
+  function crossSpans(craft: Craft, leg: Leg, gate: Gate): CrossSpan[] {
+    const half = craft.lengthM / 2;
+    const halfSpan = craft.type.spanM / 2;
+    const fromM = Math.max(gate.holdM, leg.startM);
+    const toM = Math.min(gate.vacateM + half, leg.endM);
+    const spans: CrossSpan[] = [];
+    for (const { resource } of gate.uses) {
+      if (resource >= graph.runways.length) continue;
+      const runway = graph.runways[resource]!;
+      const heading = runway.ends[0]!.heading;
+      let lo = Infinity;
+      let hi = -Infinity;
+      for (let m = fromM; ; m = Math.min(m + 4, toM)) {
+        const pose = poseAt(leg, m);
+        const along = nearestOnPolyline(runway.line, pose.position).along;
+        const turn = pose.headingRad - heading;
+        const extent = half * Math.abs(Math.cos(turn)) + halfSpan * Math.abs(Math.sin(turn));
+        lo = Math.min(lo, along - extent);
+        hi = Math.max(hi, along + extent);
+        if (m >= toM) break;
+      }
+      spans.push({ resource, lo, hi });
+    }
+    return spans;
   }
 
   /** TASK-330 Phase 1e step 2: whether a landing aircraft on `runway` has its tail a margin past
@@ -4275,7 +4348,11 @@ export function createAircraftFleet(graph: AirsideGraph, seed: number) {
         }));
         const range = gateLeg.runwayRanges.find(([from]) => from >= gate.holdM);
         const crossingAt = range
-          ? { at: poseAt(gateLeg, (range[0] + range[1]) / 2).position, halfM: p.type.spanM / 2 }
+          ? {
+              at: poseAt(gateLeg, (range[0] + range[1]) / 2).position,
+              halfM: p.type.spanM / 2,
+              spans: (gate.spans ??= crossSpans(p, gateLeg, gate)),
+            }
           : undefined;
         const acrossS = bookingFits(uses, holdS, RUNWAY_BUFFER_S, p.id, crossingAt)
           ? Math.max(...uses.map((u) => u.clearS))
@@ -6309,6 +6386,7 @@ export function createAircraftFleet(graph: AirsideGraph, seed: number) {
           ? {
               at: poseAt(leg, (range[0] + range[1]) / 2).position,
               halfM: craft.type.spanM / 2,
+              spans: (gate.spans ??= crossSpans(craft, leg, gate)),
             }
           : undefined;
       // TASK-330 departure flow: a departure lines up behind one that has started its roll.
@@ -6325,6 +6403,17 @@ export function createAircraftFleet(graph: AirsideGraph, seed: number) {
         craft.claimHi = Math.max(through, craft.claimHi);
         publish(craft);
         claimRunways(craft, booking);
+        if (crossingAt) {
+          // TASK-507 (counters): a crossing granted while another crossing holds its runway.
+          if (
+            crossingAt.spans.some(({ resource }) =>
+              crafts.some((o) => o !== craft && o.crossSpans.some((x) => x.resource === resource)),
+            )
+          )
+            late.jointCrossings++;
+          late.crossings++;
+          craft.crossSpans.push(...crossingAt.spans);
+        }
         if (gate.vacateM === Infinity && next?.kind === 'takeoff') {
           craft.departRollS = bookedRoll.rollS;
           craft.departClearS = bookedRoll.clearS;
