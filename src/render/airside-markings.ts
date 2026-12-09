@@ -2,9 +2,11 @@ import {
   areaD,
   ClipperD,
   ClipType,
+  differenceD,
   EndType,
   FillRule,
   inflatePathsD,
+  intersectD,
   JoinType,
   unionD,
 } from 'clipper2-ts';
@@ -21,8 +23,8 @@ import {
 } from '../geo/polyline';
 import type { Vec2 } from '../geo/vec2';
 import type { AirsideEdge, Airport, Runway, RunwayEnd } from '../schema/airport';
-import { airsideAreas, runwayCentreline } from './airside-geometry';
-import type { MarkingShape } from './marking-geometry';
+import { airsideAreas, runwayCentreline, runwayOutline } from './airside-geometry';
+import { markingPolygons, type MarkingShape } from './marking-geometry';
 import { paintAirsideText } from './airside-lettering';
 
 const white = 0xf8f7ef;
@@ -54,7 +56,13 @@ function frame(pos: Vec2, heading: number) {
 
 // EASA CS ADR-DSN.L.525–550. Use dimensions in metres, fitting the longitudinal layout
 // to short fields and the lateral dimensions to unusually narrow pavement.
-function runwayEndPaint(end: RunwayEnd, width: number, between: number, lda: number) {
+function runwayEndPaint(
+  end: RunwayEnd,
+  width: number,
+  between: number,
+  lda: number,
+  clear: (group: MarkingShape[]) => boolean,
+) {
   const world = frame(end.threshold.pos, end.heading);
   const scale = Math.min(1, between / 700);
   const rect = (from: number, length: number, left: number, stripe: number) =>
@@ -65,35 +73,34 @@ function runwayEndPaint(end: RunwayEnd, width: number, between: number, lda: num
       world(from, left + stripe),
     ]);
   const paint: MarkingShape[] = [];
+  const put = (group: MarkingShape[]) => {
+    if (clear(group)) paint.push(...group);
+  };
   const bars = width >= 60 ? 16 : width >= 45 ? 12 : width >= 30 ? 8 : width >= 23 ? 6 : 4;
   const thresholdHalf = Math.min(27, width / 2 - Math.min(3, width / 6));
   const bar = thresholdHalf / bars;
-  for (let i = 0; i < bars / 2; i++) {
-    const inner = (2 * i + 1) * bar;
-    paint.push(
+  put(
+    Array.from({ length: bars / 2 }, (_, i) => (2 * i + 1) * bar).flatMap((inner) => [
       rect(6 * scale, 30 * scale, inner, bar),
       rect(6 * scale, 30 * scale, -inner - bar, bar),
-    );
-  }
+    ]),
+  );
   const [, number, suffix] = end.designator.toUpperCase().match(/^(\d{1,2})([LCR])?$/) ?? [];
   const labelHeight = Math.min(9 * scale, width / 3);
   const digits = number?.padStart(2, '0') ?? end.designator;
   const designator = (text: string, at: number) =>
     paintAirsideText(text, labelHeight, world, at * scale + labelHeight / 2, 0, white);
-  paint.push(...designator(digits, 43));
-  if (suffix) paint.push(...designator(suffix, 55));
+  put([...designator(digits, 43), ...(suffix ? designator(suffix, 55) : [])]);
   if (end.displacedM > 0) {
     const stripe = Math.min(1.8, end.displacedM);
-    paint.push(rect(-stripe, stripe, -width / 2, width));
+    put([rect(-stripe, stripe, -width / 2, width)]);
     const arrowCount = Math.max(1, Math.floor(end.displacedM / 30));
     const step = (end.displacedM - stripe) / arrowCount;
     const arrowScale = Math.min(1, step / 16, width / 12);
     for (let i = 0; i < arrowCount && arrowScale > 0; i++) {
       const tip = -stripe - (i + 0.2) * step;
       const a = (back: number, side: number) => world(tip - back * arrowScale, side * arrowScale);
-      paint.push(
-        fill([a(0, 0), a(5, 3), a(5, 0.4), a(12, 0.4), a(12, -0.4), a(5, -0.4), a(5, -3)]),
-      );
+      put([fill([a(0, 0), a(5, 3), a(5, 0.4), a(12, 0.4), a(12, -0.4), a(5, -0.4), a(5, -3)])]);
     }
   }
 
@@ -106,15 +113,19 @@ function runwayEndPaint(end: RunwayEnd, width: number, between: number, lda: num
           ? [300, 45, 18, 6]
           : [400, 45, 18, 8];
   const lateral = Math.min(1, (width / 2 - Math.min(1.5, width / 8)) / (innerGap / 2 + aimWidth));
-  const pair = (at: number, length: number, stripe: number) => {
+  const pair = (at: number, length: number, stripe: number, shiftM = 0) => {
     const offset = (innerGap / 2) * lateral;
     const barWidth = stripe * lateral;
-    paint.push(
-      rect(at * scale, length * scale, offset, barWidth),
-      rect(at * scale, length * scale, -offset - barWidth, barWidth),
-    );
+    return [
+      rect(at * scale + shiftM, length * scale, offset, barWidth),
+      rect(at * scale + shiftM, length * scale, -offset - barWidth, barWidth),
+    ];
   };
-  pair(aim, aimLength, aimWidth);
+  // FAA AC 150/5340-1 2.5b(1): at a runway intersection the aiming point marking may move up to
+  // 61 m (200 ft) either way to clear the other runway; beyond that it is interrupted.
+  const shifts = [0, ...Array.from({ length: 61 }, (_, i) => [i + 1, -i - 1]).flat()];
+  const aiming = shifts.map((shift) => pair(aim, aimLength, aimWidth, shift)).find(clear);
+  if (aiming) paint.push(...aiming);
   const pairs =
     between < 900 ? 1 : between < 1200 ? 2 : between < 1500 ? 3 : between < 2400 ? 4 : 6;
   const touchdown = Array.from({ length: pairs }, (_, i) => 150 * (i + 1)).filter(
@@ -122,12 +133,35 @@ function runwayEndPaint(end: RunwayEnd, width: number, between: number, lda: num
   );
   // On the short-field layout the first pair coincides with the aiming marks.
   if (!touchdown.length) touchdown.push(aim + 150);
-  for (const at of touchdown) if ((at + 22.5) * scale < between / 2) pair(at, 22.5, 3);
+  for (const at of touchdown) if ((at + 22.5) * scale < between / 2) put(pair(at, 22.5, 3));
 
   return paint;
 }
 
-function runwayPaint(airport: Airport, runway: Runway): MarkingShape[] {
+/** TASK-508: the white paint's area inside `region`. */
+function paintInside(shapes: MarkingShape[], region: Vec2[][]) {
+  if (!region.length) return 0;
+  const paint = shapes.flatMap(markingPolygons);
+  return intersectD(paint, region, FillRule.NonZero).reduce(
+    (sum, p) => sum + Math.abs(areaD(p)),
+    0,
+  );
+}
+
+/** TASK-508: at an intersection (ICAO Annex 14 Vol I 5.2.1.4, FAA AC 150/5340-1 2.2) the more
+ * important runway's markings run through and the other runway's are interrupted: none of its
+ * paint lies on the more important runway's pavement (`above`). Its threshold, designation and
+ * touchdown zone marks are left out whole rather than cut, and its aiming point marks move. Both
+ * runways' side stripes, which delineate the usable paved area (AC 150/5340-1 2.8), stop where
+ * the other runway's pavement continues (outside `crossing`; ICAO 5.2.1.4 allows interrupting
+ * the more important runway's). */
+function runwayPaint(
+  airport: Airport,
+  runway: Runway,
+  above: Vec2[][],
+  crossing: Vec2[][],
+): MarkingShape[] {
+  const clear = (group: MarkingShape[]) => paintInside(group, above) < 0.01;
   const path = runwayCentreline(airport, runway);
   const lengths = cumulativeLengths(path);
   const length = lengths.at(-1)!;
@@ -135,13 +169,37 @@ function runwayPaint(airport: Airport, runway: Runway): MarkingShape[] {
   const start = nearestOnPolyline(path, a.threshold.pos).along;
   const end = nearestOnPolyline(path, b.threshold.pos).along;
   const between = end - start;
-  const edge = runway.widthM >= 30 ? 0.9 : 0.45;
+  const edge = sideStripeM(runway);
   const offset = Math.min(30, runway.widthM / 2) - edge / 2;
-  const paint = [-offset, offset].map((side) => line(offsetPolyline(path, side), edge, white));
+  // Segments clear of the crossing pavements stay one stripe; a segment that meets one becomes
+  // its pieces outside them.
+  const paint = [-offset, offset].flatMap((side) => {
+    const points = offsetPolyline(path, side);
+    const stripes: MarkingShape[] = [];
+    let run: Vec2[] = [];
+    const flush = () => {
+      if (run.length > 1) stripes.push(line(run, edge, white));
+      run = [];
+    };
+    points.slice(1).forEach((to, i) => {
+      const segment = line([points[i]!, to], edge, white);
+      if (paintInside([segment], crossing) < 0.01) {
+        run.push(...(run.length ? [] : [points[i]!]), to);
+        return;
+      }
+      flush();
+      // Micrometres, not Clipper's default centimetres: a rounded outer edge lets the pavement
+      // show through the stripe in dots.
+      for (const ring of differenceD(markingPolygons(segment), crossing, FillRule.NonZero, 6))
+        stripes.push(fill(ring.map(({ x, y }) => ({ x, y }))));
+    });
+    flush();
+    return stripes;
+  });
   if (between <= 0) return paint;
   paint.push(
-    ...runwayEndPaint(a, runway.widthM, between, length - start),
-    ...runwayEndPaint(b, runway.widthM, between, end),
+    ...runwayEndPaint(a, runway.widthM, between, length - start, clear),
+    ...runwayEndPaint(b, runway.widthM, between, end, clear),
   );
 
   const margin = 66 * Math.min(1, between / 700);
@@ -151,19 +209,62 @@ function runwayPaint(airport: Airport, runway: Runway): MarkingShape[] {
   for (let i = 0; i < stripes; i++) {
     const from = start + margin + i * period;
     const to = from + period * 0.6;
-    paint.push(
-      line(
-        [
-          pointAtDistance(path, lengths, from),
-          ...path.filter((_, j) => lengths[j]! > from && lengths[j]! < to),
-          pointAtDistance(path, lengths, to),
-        ],
-        0.45,
-        white,
-      ),
+    const dash = line(
+      [
+        pointAtDistance(path, lengths, from),
+        ...path.filter((_, j) => lengths[j]! > from && lengths[j]! < to),
+        pointAtDistance(path, lengths, to),
+      ],
+      0.45,
+      white,
     );
+    if (clear([dash])) paint.push(dash);
   }
   return paint;
+}
+
+/** TASK-508: which runway's markings run through an intersection. ICAO Annex 14 Vol I 5.2.1.5
+ * ranks precision over non-precision over non-instrument runways; OSM tags no approach category
+ * (approach aids are mapped unevenly: Boston maps none on 4R/22L), so the longer runway ranks
+ * first, as the main runway usually is; then the wider; then the lower `ref`, only to be
+ * deterministic. */
+const outranks = (a: Runway, b: Runway) =>
+  a.lengthM !== b.lengthM
+    ? a.lengthM > b.lengthM
+    : a.widthM !== b.widthM
+      ? a.widthM > b.widthM
+      : a.ref < b.ref;
+
+const sideStripeM = (runway: Runway) => (runway.widthM >= 30 ? 0.9 : 0.45);
+
+/** Each runway's paint, given the pavements (between its ends, without stopways) of the runways
+ * that cross it. A more important runway's side stripes stop at the other runway's side stripes
+ * (`inside`), so they close the corners where the two stripes meet. */
+function runwaysPaint(airport: Airport): MarkingShape[] {
+  const runways = Object.values(airport.runways).map((runway) => {
+    const line = runwayCentreline(airport, runway);
+    const inside = 2 * (Math.min(30, runway.widthM / 2) - sideStripeM(runway));
+    return {
+      runway,
+      pavement: runwayOutline(line, runway.widthM),
+      inside: runwayOutline(line, inside),
+    };
+  });
+  return runways.flatMap(({ runway, pavement }) => {
+    const others = runways.filter(
+      (other) =>
+        other.runway !== runway &&
+        intersectD(pavement, other.pavement, FillRule.NonZero).some((p) => Math.abs(areaD(p)) > 1),
+    );
+    const above = others.filter((other) => outranks(other.runway, runway));
+    const union = (rings: Vec2[][]) => (rings.length ? unionD(rings, FillRule.NonZero) : []);
+    return runwayPaint(
+      airport,
+      runway,
+      union(above.flatMap((other) => other.pavement)),
+      union(others.flatMap((other) => (above.includes(other) ? other.pavement : other.inside))),
+    );
+  });
 }
 
 function holdingPaint(airport: Airport, incident: Map<string, AirsideEdge[]>): MarkingShape[] {
@@ -320,7 +421,7 @@ export function airsideMarkings(airport: Airport): MarkingShape[] {
       guides.push(line(trimPolyline(edge.line, from, to), 0.3));
   }
   const paint = [
-    ...Object.values(airport.runways).flatMap((runway) => runwayPaint(airport, runway)),
+    ...runwaysPaint(airport),
     ...pavementEdges(airport),
     ...guides,
     ...turnPadPaint(airport),
