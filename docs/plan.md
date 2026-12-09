@@ -6604,6 +6604,7 @@ each merge (44095d5, 60f2cdc, be205a5, 263ab29, da7179c); the city job took 29.6
 
 ## Owner decisions log
 
+- 2026-12-09 (owner): "Go" on the nine-task plan, unsupervised with the lead's defaults. TASK-506 rapid-exit turns and T-junction fillets, TASK-507 joint runway crossings (after 506), TASK-508 runway intersection paint, TASK-514 terrain, TASK-509 rail retaining walls and bridge clearance (after 514), TASK-510 visual effects foundation (after `showcase-captures`), then TASK-511 weather, TASK-512 water and TASK-513 season. Gates: every tier passes, a test fails without the change, Full is green, before/after pictures; airside tasks may change the reference days only with clean checks, no stuck aircraft, every day drained and mean taxi delay within +3%; the rest leave airside identical and make no place worse. Visual effects are visual-panel settings, on by default only at Balanced and above within 10% frame cost; Low keeps today's look. Two attempts per rule, then park. Editing and MCP stay held.
 - 2026-12-08 (owner): finish what is built, park the rest. The sprint paused on 2026-12-06 ("pause after all current
   agents have finished"). Done next, in order: TASK-505 (more test time for T12 York and route-audit, after the
   scheduled Full run on main went red on a 64 s timeout), TASK-497 (widening guard), TASK-503 (bays, with its archive
