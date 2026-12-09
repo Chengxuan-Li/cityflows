@@ -44,6 +44,9 @@ export function once(height: (p: Vec2) => number) {
 export interface RoadHeight extends RoadProfile {
   ground?: (s: number) => number;
   crossfall?: (s: number, p: Vec2) => number;
+  /** TASK-514: a level road at grade on terrain lies on the ground's own surface, which its
+   * station, ground and crossfall reproduce (to the last bit or so) at far greater cost. */
+  surface?: (p: Vec2) => number;
 }
 
 export function heightAt(road: RoadHeight, s: number): number {
@@ -69,6 +72,7 @@ export function levelRoad(road: RoadHeight): boolean {
  * skipped; the height is the 0 it would give. */
 export function roadSurfaceAt(road: CRoad, height: RoadHeight, p: Vec2): number {
   if (levelRoad(height)) return 0;
+  if (height.surface) return height.surface(p);
   const s = roadStation(road, p);
   return heightAt(height, s) + (height.crossfall?.(s, p) ?? 0);
 }
@@ -117,9 +121,12 @@ export function cityHeights(city: CompiledCity, source: CityGeometry) {
       );
       const blend = (s: number) =>
         amplitude ? Math.min(1, Math.abs(profileHeightAt(height, s)) / amplitude) : 0;
+      const level = levelRoad(height);
       height.ground = amplitude ? (s) => at(s) * (1 - blend(s)) + linear(s) * blend(s) : at;
-      if (roadGrades[road.idx] === 0)
+      if (roadGrades[road.idx] === 0) {
         height.crossfall = (s, p) => (terrain.surfaceAt(p.x, p.y) - at(s)) * (1 - blend(s));
+        if (level) height.surface = (p) => terrain.surfaceAt(p.x, p.y);
+      }
     }
     for (const node of city.nodes) nodes[node.idx]! += terrain.groundAt(node.pos.x, node.pos.y);
   }
