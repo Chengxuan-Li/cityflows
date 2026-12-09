@@ -369,7 +369,10 @@ test('Freiburg passes its own gate at the showcase demand', () => {
   // (Freiburg 177 bays, 167 on main; 1,528 to 1,529 completed, 60.9 to 60.7 s).
   // TASK-497: r:2156 no longer widens over the building at n:1691 (its gain into r:1692 parts on
   // r:1692 again); 1,529 completed, 60.7 s.
-  expect(morning.stateHash).toBe(481549040);
+  // TASK-503: lot bays a turning van sweeps left out (175 bays), bay manoeuvres planned around the
+  // bays beside them, vans in bays with room (1,529 to 1,528 completed, 60.7 to 62.9 s).
+  // TASK-503 merged with TASK-497: both changes together.
+  expect(morning.stateHash).toBe(2305051879);
   expect(morning.failedByReason.gridlocked).toBe(0);
   expect(morning.stalledHeads).toBe(0);
   expect(morning.failedByReason.no_route).toBe(0);

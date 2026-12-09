@@ -99,9 +99,12 @@ test.each([
     const at = net.nodes[net.index.node.get(node.id)!]!;
     expect(at.lotInterior).toBe(true);
     // The bays stand up to the corners, or to a cut aisle's kerb, not six metres off the node.
+    // TASK-503: at a joined junction a van turning the corner sweeps the corner bay (5.1 m off), so
+    // that one bay is left out and the next stands one bay on (7.2 m off).
     expect(
       net.lots![0]!.stalls.some(
-        (stall) => nearestOnPolyline([...stall.corners, stall.corners[0]!], at.pos).away < 6,
+        (stall) =>
+          nearestOnPolyline([...stall.corners, stall.corners[0]!], at.pos).away < (joined ? 8 : 6),
       ),
     ).toBe(true);
     if (joined) {

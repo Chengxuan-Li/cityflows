@@ -92,25 +92,30 @@ import { limit } from '../timeouts';
 // rules (no bay on a lot's way in, exits at late joins, dead-end bridges) re-pin the four graphs and
 // startup states (more bays, so the lots' loaded occupancy moves). Transit moves with its ids, allocated
 // after the late joins' new ids. Flight boards unchanged (airside days identical to the references).
+// TASK-503 re-pins the four compiled graphs and startup states: lot bays a turning van's body sweeps
+// are left out, and a van starts only in a bay whose manoeuvres clear its neighbours. Transit,
+// airside and boards are unchanged.
+// TASK-503's rebuilt archives store the lots' smaller capacities, which the compiled lots carry in
+// `source`, so the four compiled graphs move; the compiled capacities (from the bays) do not.
 const pins = [
   {
     id: 'london-city-airport',
-    compiled: '4bd965c9e3cdceec82bb9df05317ce8a8ea8714848f5626f33c4001d231692ba',
-    state: [2560145921, 4246034248],
+    compiled: '1eb97debf799452330ecff69b28f6b828cba2f33771e2e9bfd6df957997bec62',
+    state: [3258227307, 2305654403],
     board: 'b1c98cc15570f53d5c02f8cf2828b09879337d4d04325b68fcb4eebfe15f180c',
     transit: 'b08878babd6a0a3d275be4e50e98978772c3f3270e7cfe234c5895079fc87fb4',
   },
   {
     id: 'zurich-airport',
-    compiled: '727735d5f2e3057cf1e5b9b5db0c42cd5df080849c78846ba5af1a01c048fd14',
-    state: [1897884755, 3569739090],
+    compiled: '4331a420b394aa89650f8d85fac99eaced3ff765f858c0039de7dcce97e5d394',
+    state: [766010091, 1788049746],
     board: 'f0b7bc5b71b5e04b1cad6b1849863054b40c4b809fc960a0d72f7b80f1204ffe',
     transit: '3676092536f62d20fae257a5a4a8648b5f173de84a718274c40e01c7f74b635f',
   },
   {
     id: 'boston-logan',
-    compiled: '759d7e2e7fef0de46c3840a451b22ff72c9e88e10ffddd791cb1b2cbc90a402c',
-    state: [1562672522, 4247224802],
+    compiled: '55d788c493024170e8aa4e1bfcf6a95aaa59f011e34e6d32c63bb839695de7c3',
+    state: [4107794890, 1789520875],
     board: 'fd7da6fa26993fa5da7501a6aab4159f8acf350f63799f2d24aeeb1644d461fb',
     transit: '586ea35d02c946603809518d953bf40684e55ef85b967a3cabbed2bbcaf018cd',
   },
@@ -121,8 +126,9 @@ const pins = [
     // TASK-498: the arm rules move 16 roads' lanes (n:2731, n:3615, n:3790, n:3859 and the blocks
     // they share a rule with); rebuilt, two connectors and two roadside parkings follow. The graph,
     // the bus stops on those lanes and the startup state move; the board does not.
-    compiled: '63200c88e777c3c407c7f49b90d64fe9e78b300c678b058160f51f0f16ac4d54',
-    state: [3229578163, 4234587222],
+    compiled: '29c0127466ddfe9bb94e1cfd5e4a52c909a073e05613cf0be0faa8061b6883e7',
+    // TASK-503 merged with TASK-498: the van-bay rules on the arm rules' archive move the startup state.
+    state: [438588840, 1502993638],
     board: '435dc959537475c17c6bf90a6934b8882ab64c0773940341c03a49d4c60e3e98',
     transit: '7b08f20e4e9c2d0804fb5aae759aed6d356d124b7bb3996d2b4646c90a45d762',
   },
