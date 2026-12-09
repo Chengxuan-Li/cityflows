@@ -1,0 +1,187 @@
+import {
+  Color,
+  CylinderGeometry,
+  Group,
+  IcosahedronGeometry,
+  InstancedMesh,
+  Matrix4,
+  MeshLambertMaterial,
+  Quaternion,
+  Vector3,
+} from 'three';
+import type { Season } from '../render/lighting';
+import type { City } from '../schema';
+
+// The diorama style's scene extras (docs/decisions/2026-12-08-map-styles.md): what grows below
+// the trees. Shrub clumps along the edges of parks and in loose groups inside them, and flower beds
+// in a few colours, all seeded by position so they hold still across frames and rebuilds. The
+// season changes them: no flowers in winter and browner shrubs, more blossom in spring.
+
+type Features = NonNullable<City['context']>['features'];
+interface P {
+  x: number;
+  y: number;
+}
+
+const hash = (n: number) => {
+  const x = Math.sin(n * 127.1 + 311.7) * 43758.5453;
+  return x - Math.floor(x);
+};
+
+function inside(ring: readonly P[], p: P) {
+  let hit = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const a = ring[i]!,
+      b = ring[j]!;
+    if (a.y > p.y !== b.y > p.y && p.x < ((b.x - a.x) * (p.y - a.y)) / (b.y - a.y) + a.x)
+      hit = !hit;
+  }
+  return hit;
+}
+
+const SHRUB: Record<Season, number[]> = {
+  summer: [0x3f5238, 0x4a5d3f, 0x56663f, 0x384a35],
+  spring: [0x4f6a3d, 0x5b7344, 0x46613a],
+  autumn: [0x4a5a3a, 0x6b5a34, 0x7a4a2e, 0x55603c],
+  winter: [0x4b4d40, 0x5a564a, 0x3c4636],
+};
+const FLOWERS: Record<Season, number[]> = {
+  summer: [0xd99aab, 0xe9e2da, 0xb3392c, 0xe0b45a],
+  spring: [0xe3a7bb, 0xf0e6e6, 0xd98aa3, 0xe9d27a],
+  autumn: [0xb3392c, 0xd08a3a],
+  winter: [],
+};
+
+/** Shrubs and flower beds in the green areas within `radiusM` of `focus`. */
+export function greenery(
+  features: Features,
+  groundAt: (x: number, z: number) => number,
+  focus: P,
+  radiusM: number,
+  season: Season,
+) {
+  const shrubs: { at: Vector3; r: number; colour: number }[] = [],
+    flowers: { at: Vector3; r: number; colour: number }[] = [];
+  let k = 1;
+  const rand = () => hash(k++);
+  const pick = <T>(list: T[]) => list[Math.floor(rand() * list.length)]!;
+  const bloom = season === 'spring' ? 1.6 : season === 'autumn' ? 0.4 : 1;
+
+  for (const f of features) {
+    if (f.kind !== 'area' || f.class !== 'green' || !f.rings[0]) continue;
+    const ring = f.rings[0];
+    const holes = f.rings.slice(1);
+    const c = ring[0]!;
+    if (Math.hypot(c.x - focus.x, c.y - focus.y) > radiusM) continue;
+    let area = 0,
+      minX = Infinity,
+      minY = Infinity,
+      maxX = -Infinity,
+      maxY = -Infinity;
+    for (let i = 0; i < ring.length; i++) {
+      const a = ring[i]!,
+        b = ring[(i + 1) % ring.length]!;
+      area += a.x * b.y - b.x * a.y;
+      minX = Math.min(minX, a.x);
+      maxX = Math.max(maxX, a.x);
+      minY = Math.min(minY, a.y);
+      maxY = Math.max(maxY, a.y);
+    }
+    area = Math.abs(area) / 2;
+    if (area < 60) continue;
+    k = Math.round(c.x * 13 + c.y * 7) % 100000;
+    const ok = (p: P) => inside(ring, p) && !holes.some((h) => inside(h, p));
+    const at = (p: P) => new Vector3(p.x, groundAt(p.x, p.y), p.y);
+    const sign = Math.sign(
+      ring.reduce((s, a, i) => {
+        const b = ring[(i + 1) % ring.length]!;
+        return s + a.x * b.y - b.x * a.y;
+      }, 0),
+    );
+    let budget = 400;
+
+    // Clumps along the edge, a step in from it, with gaps.
+    for (let i = 0; i < ring.length && budget > 0; i++) {
+      const a = ring[i]!,
+        b = ring[(i + 1) % ring.length]!;
+      const l = Math.hypot(b.x - a.x, b.y - a.y);
+      const nx = (-(b.y - a.y) / (l || 1)) * sign,
+        ny = ((b.x - a.x) / (l || 1)) * sign;
+      for (let s = 2; s < l - 2 && budget > 0; s += 3.5 + rand() * 3) {
+        if (rand() < 0.45) continue;
+        const t = s / l;
+        const p = { x: a.x + (b.x - a.x) * t + nx * 1.8, y: a.y + (b.y - a.y) * t + ny * 1.8 };
+        if (!ok(p)) continue;
+        shrubs.push({ at: at(p), r: 0.9 + rand() * 0.9, colour: pick(SHRUB[season]) });
+        budget--;
+      }
+    }
+    const spot = () => {
+      for (let t = 0; t < 10; t++) {
+        const p = { x: minX + rand() * (maxX - minX), y: minY + rand() * (maxY - minY) };
+        if (ok(p)) return p;
+      }
+      return undefined;
+    };
+    // Loose groups inside.
+    for (let g = 0; g < Math.min(30, area / 500) && budget > 0; g++) {
+      const hub = spot();
+      if (!hub) continue;
+      for (let j = 0, n = 3 + Math.floor(rand() * 5); j < n && budget > 0; j++) {
+        const p = { x: hub.x + (rand() - 0.5) * 7, y: hub.y + (rand() - 0.5) * 7 };
+        if (!ok(p)) continue;
+        shrubs.push({ at: at(p), r: 0.8 + rand() * 1.1, colour: pick(SHRUB[season]) });
+        budget--;
+      }
+    }
+    // Flower beds: one colour each.
+    const palette = FLOWERS[season];
+    for (let g = 0; palette.length && g < Math.min(16, (area / 1100) * bloom) && budget > 0; g++) {
+      const hub = spot();
+      if (!hub) continue;
+      const colour = pick(palette);
+      for (let j = 0, n = 8 + Math.floor(rand() * 10); j < n && budget > 0; j++) {
+        const p = { x: hub.x + (rand() - 0.5) * 6, y: hub.y + (rand() - 0.5) * 4 };
+        if (!ok(p)) continue;
+        flowers.push({ at: at(p), r: 0.5 + rand() * 0.5, colour });
+        budget--;
+      }
+    }
+  }
+
+  const bush = new IcosahedronGeometry(1, 1).scale(1, 0.62, 1).translate(0, 0.45, 0);
+  const bed = new CylinderGeometry(1, 1, 0.35, 8).translate(0, 0.17, 0);
+  const material = new MeshLambertMaterial({ color: 0xffffff });
+  const group = new Group();
+  group.name = 'diorama-greenery';
+  const meshes: InstancedMesh[] = [];
+  const matrix = new Matrix4(),
+    turn = new Quaternion(),
+    up = new Vector3(0, 1, 0);
+  for (const [list, geometry] of [
+    [shrubs, bush],
+    [flowers, bed],
+  ] as const) {
+    if (!list.length) continue;
+    const mesh = new InstancedMesh(geometry, material, list.length);
+    list.forEach((item, i) => {
+      turn.setFromAxisAngle(up, hash(i * 3.1) * Math.PI);
+      mesh.setMatrixAt(i, matrix.compose(item.at, turn, new Vector3(item.r, item.r, item.r)));
+      mesh.setColorAt(i, new Color(item.colour));
+    });
+    mesh.castShadow = mesh.receiveShadow = true;
+    mesh.frustumCulled = false;
+    group.add(mesh);
+    meshes.push(mesh);
+  }
+  return {
+    group,
+    dispose() {
+      group.removeFromParent();
+      for (const m of meshes) m.dispose();
+      bush.dispose();
+      bed.dispose();
+      material.dispose();
+    },
+  };
+}

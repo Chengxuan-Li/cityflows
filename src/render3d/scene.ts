@@ -100,6 +100,10 @@ import { Labels3D, loadLabelAtlas } from './labels';
 import type { DebugSettings } from '../render/debug-settings';
 import { flatHeights, type DebugHeights, type DebugPalette } from '../render/debug-geometry';
 import { DebugPasses } from './debug-passes';
+import { StylePass, type StyleParts } from './style-pass';
+import type { Element } from './style-looks';
+import { rooftopProps } from './rooftops';
+import { greenery } from './greenery';
 import { detailRanges, projector3D, sceneHeights } from './debug-scene';
 
 export class Scene3D {
@@ -232,6 +236,18 @@ export class Scene3D {
   private debug: DebugSettings | null = null;
   private debugKey = '';
   private debugPasses: DebugPasses | undefined;
+  /** The drawn styles (docs/decisions/2026-12-08-map-styles.md). */
+  private readonly styles: StylePass;
+  /** The diorama's roof props, signs and greenery, around `centre` in `season`. */
+  private styleExtras:
+    | {
+        group: Group;
+        roofs: ReturnType<typeof rooftopProps>;
+        plants: ReturnType<typeof greenery>;
+        centre: Vec2;
+        season: string;
+      }
+    | undefined;
   private debugHeightsOf:
     { city: CompiledCity; geometry: unknown; heights: DebugHeights } | undefined;
   private readonly restoreContext = () => {
@@ -251,6 +267,8 @@ export class Scene3D {
     renderer.setClearColor(style.background);
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = PCFShadowMap;
+    this.styles = new StylePass(renderer, this.camera);
+    canvas.dataset.style = 'standard';
     this.scene.add(
       this.sky,
       this.sun,
@@ -771,6 +789,96 @@ export class Scene3D {
     if (settings !== previous) this.applyQuality(previous);
     this.buildTrees();
     this.applyLight();
+    if (settings.style !== this.styles.selected) this.selectStyle();
+  }
+
+  /** Switches to the visual settings' style once its programs are compiled; until then the scene
+   * draws in the style before (docs/decisions/2026-12-08-map-styles.md). */
+  private selectStyle() {
+    const style = this.visual.style;
+    if (style === 'diorama') this.updateStyleExtras(true);
+    void this.styles.select(style, this.scene, this.styleParts()).then(() => {
+      this.canvas.dataset.style = this.styles.style;
+      this.shadowView = '';
+      this.invalidate();
+    });
+  }
+
+  /** Resolves once `style` (by default the chosen one) draws; the capture tool waits for it
+   * before the app's next frame has passed the visual settings on. */
+  whenStyled(style = this.visual.style) {
+    if (style !== this.styles.selected) {
+      this.visual = { ...this.visual, style };
+      this.selectStyle();
+    }
+    return this.styles.whenReady();
+  }
+
+  /** The outline weight over the style's own: the capture tool's `ink`. */
+  setStyleInk(ink: number) {
+    this.styles.ink = ink;
+    this.invalidate();
+  }
+
+  /** What each part of the scene is drawn as in a drawn style. */
+  private styleParts(): StyleParts {
+    const roots = new Map<Object3D, Element | 'station'>();
+    const put = (o: Object3D | undefined, e: Element | 'station') => o && roots.set(o, e);
+    put(this.ground, 'ground');
+    put(this.surroundings, 'surroundings');
+    put(this.buildings, 'building');
+    put(this.footbridges, 'deck');
+    for (const o of Object.values(this.walk ?? {})) put(o, 'walk');
+    put(this.street?.group, 'furniture');
+    put(this.vegetation?.group, 'tree');
+    put(this.vehicles.group, 'vehicle');
+    put(this.parkedCars?.group, 'vehicle');
+    put(this.walkers.mesh, 'vehicle');
+    put(this.rail?.group, 'rail');
+    put(this.catenary?.group, 'rail');
+    put(this.trains?.group, 'vehicle');
+    put(this.stations?.group, 'station');
+    put(this.tramStops?.group, 'station');
+    put(this.aircraft?.group, 'aircraft');
+    put(this.groundVehicles?.group, 'vehicle');
+    put(this.content.getObjectByName('places'), 'place');
+    return { roots, airside: this.geometry?.airside };
+  }
+
+  /** The diorama's extras within 1.5 km of the camera's target, built again once the target has
+   * moved 500 m or the season changed. Seeded by each outline, so a rebuild moves nothing. */
+  private updateStyleExtras(visible: boolean) {
+    const features = this.source?.context?.features;
+    if (!features || !this.geometry) return;
+    const centre = { x: this.controls.target.x, y: this.controls.target.z };
+    const season = foliageSeason(this.visual, this.lightOrigin);
+    const extras = this.styleExtras;
+    if (
+      !extras ||
+      extras.season !== season ||
+      Math.hypot(centre.x - extras.centre.x, centre.y - extras.centre.y) > 500
+    ) {
+      this.disposeStyleExtras();
+      const terrain = this.geometry.heights.terrain;
+      const groundAt = (x: number, z: number) => terrain.groundAt(x, z);
+      const start = performance.now();
+      const roofs = rooftopProps(features, groundAt, centre, 1500);
+      const plants = greenery(features, groundAt, centre, 1500, season);
+      const group = new Group().add(roofs.group, plants.group);
+      this.scene.add(group);
+      this.styleExtras = { group, roofs, plants, centre, season };
+      this.canvas.dataset.styleExtrasMs = (performance.now() - start).toFixed(1);
+    }
+    this.styleExtras!.group.visible = visible && this.surroundingsVisible && this.buildingsVisible;
+    this.styleExtras!.roofs.setNight(this.light.artificial);
+  }
+
+  private disposeStyleExtras() {
+    if (!this.styleExtras) return;
+    this.styleExtras.group.removeFromParent();
+    this.styleExtras.roofs.dispose();
+    this.styleExtras.plants.dispose();
+    this.styleExtras = undefined;
   }
 
   private applyQuality(previous: VisualSettings) {
@@ -1651,10 +1759,12 @@ export class Scene3D {
     ]
       .map((n) => n.toFixed(4))
       .join(',')
-      .concat(this.lightKey);
+      .concat(this.lightKey, this.styles.style);
     this.renderer.shadowMap.autoUpdate = !cacheShadows;
     if (shadowView !== this.shadowView) this.renderer.shadowMap.needsUpdate = true;
     this.shadowView = shadowView;
+    if (this.styles.selected === 'diorama') this.updateStyleExtras(this.styles.style === 'diorama');
+    else if (this.styleExtras) this.disposeStyleExtras();
     const cachedRail = this.rail?.paintCache.update(
       this.renderer,
       this.camera,
@@ -1663,7 +1773,10 @@ export class Scene3D {
     // TASK-206: a rebuilt scene's programs are all requested before the draw, so the GPU process
     // compiles them in parallel; the draw alone compiles and waits for them one at a time (Freiburg's
     // first 3D frame: 0.33 s instead of 0.53 s).
-    if (this.compilePending) this.renderer.compile(this.scene, this.camera);
+    if (this.compilePending) {
+      this.renderer.compile(this.scene, this.camera);
+      this.styles.compile(this.scene, this.styleParts());
+    }
     this.compilePending = false;
     this.drawScene();
     if (import.meta.env.MODE === 'test') {
@@ -1693,7 +1806,8 @@ export class Scene3D {
     const debug = this.debug;
     const wire = !!debug?.overlays.wireframe;
     if (!debug || (debug.rendered && debug.shading === 'normal' && !wire)) {
-      this.renderer.render(this.scene, this.camera);
+      if (this.styles.style === 'standard') this.renderer.render(this.scene, this.camera);
+      else this.styles.draw(this.scene, this.light, this.sun, this.styleParts());
       return;
     }
     const { renderer } = this;
@@ -1847,6 +1961,7 @@ export class Scene3D {
   }
 
   private disposeContent() {
+    this.disposeStyleExtras();
     this.rail?.paintCache.dispose();
     if (this.geometry && this.buildings) {
       const context = this.geometry.context;
@@ -1886,6 +2001,7 @@ export class Scene3D {
     this.vehicles.destroy();
     this.walkers.destroy();
     this.labels.destroy();
+    this.styles.dispose();
     this.selection.geometry.dispose();
     this.selection.material.dispose();
     this.debugPasses?.dispose();

@@ -265,6 +265,7 @@ describe('V341 settings', () => {
       renderScale: 3,
       dropLines: 0,
       shadowRange: 'far',
+      style: 'sketch',
     });
     expect(parsed).toEqual({
       ...defaultVisual,
@@ -274,6 +275,7 @@ describe('V341 settings', () => {
       kitWeights: { ...defaultVisual.kitWeights, palm: 1 },
       shadowRange: 'far',
     });
+    expect(parseVisual({ style: 'diorama' }).style).toBe('diorama');
   });
 
   test('presets: Balanced is the default, a change shows Custom, Cinematic is offline', () => {
@@ -286,6 +288,8 @@ describe('V341 settings', () => {
     ).toBe('custom');
     // The light is the viewer's: presets keep it.
     expect(currentPreset({ ...defaultVisual, mode: 'night', exposure: 2 })).toBe('balanced');
+    // So is the style.
+    expect(currentPreset({ ...defaultVisual, style: 'line' })).toBe('balanced');
     const cinematic = { ...defaultVisual, ...qualityPresets.cinematic };
     expect(addsOffline(defaultVisual, cinematic)).toBe(true);
     expect(addsOffline(cinematic, { ...cinematic, shadowSoft: false })).toBe(false);
