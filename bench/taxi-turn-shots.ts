@@ -12,7 +12,8 @@ import { createFlightOperations } from '../src/sim/flight-operations';
 // ground vehicles) over the window and samples every pose each 0.5 s.
 //   node --experimental-strip-types --import ./bench/register.ts bench/taxi-turn-shots.ts \
 //     PROJECT SEED OUT-DIR FRAMES.json [--from H] [--to H] [--daily N]
-// FRAMES.json: [{ "name": "...", "node": "an:123" | "x": .., "y": .., "sizeM": 300 }].
+// FRAMES.json: [{ "name": "...", "node": "an:123" | "x": .., "y": .., "sizeM": 300,
+//   "mark": ["an:1", "an:2", "an:3"] }] (`mark`: nodes outlined, the place the picture is about).
 const args = process.argv.slice(2);
 const flag = (name: string) => {
   const at = args.indexOf(`--${name}`);
@@ -41,6 +42,7 @@ const frames = (
     x?: number;
     y?: number;
     sizeM: number;
+    mark?: string[];
   }[]
 ).map((f) => {
   const at = f.node ? graph.nodes[graph.index.node.get(f.node)!]!.pos : { x: f.x!, y: f.y! };
@@ -118,19 +120,23 @@ for (const f of frames) {
         const a = r.points[i - 1]!,
           b = r.points[i]!;
         along += Math.hypot(b.x - a.x, b.y - a.y);
-        if (along < 40) continue;
+        if (along < 60) continue;
         along = 0;
         const deg = (Math.atan2(b.y - a.y, b.x - a.x) * 180) / Math.PI;
         marks.push(
-          `<path d="M -5 -4 L 5 0 L -5 4 z" fill="${colour(r)}" fill-opacity="0.7" transform="translate(${sx(b.x)} ${sy(b.y)}) rotate(${deg.toFixed(0)})"/>`,
+          `<path d="M -4 -3 L 4 0 L -4 3 z" fill="${colour(r)}" fill-opacity="0.7" transform="translate(${sx(b.x)} ${sy(b.y)}) rotate(${deg.toFixed(0)})"/>`,
         );
       }
       return marks;
     })
     .join('');
+  const mark = (f.mark ?? []).map((id) => graph.nodes[graph.index.node.get(id)!]!.pos);
+  const outline = mark.length
+    ? `<polygon points="${line(mark)}" fill="none" stroke="#000" stroke-width="1.5" stroke-dasharray="6 4"/>`
+    : '';
   const bar = 50 * scale;
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="900" height="900" viewBox="0 0 900 900">
-<rect width="900" height="900" fill="#eeeae4"/>${pavement}${centre}${nodes}${paths}${arrows}
+<rect width="900" height="900" fill="#eeeae4"/>${pavement}${centre}${nodes}${paths}${arrows}${outline}
 <rect x="12" y="12" width="${(bar + 16).toFixed(0)}" height="40" fill="#ffffff" opacity="0.85"/>
 <line x1="20" y1="40" x2="${(20 + bar).toFixed(1)}" y2="40" stroke="#000" stroke-width="3"/>
 <text x="20" y="30" font-family="sans-serif" font-size="13">50 m</text>

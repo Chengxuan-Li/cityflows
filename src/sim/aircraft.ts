@@ -114,10 +114,10 @@ const GLIDE_DEG = 3;
 /** A landing hands over to taxi this far before its exit node. */
 const HANDOVER_M = 40;
 /** TASK-506 (owner item 7): the largest turn off the runway a landing takes in its roll-out. A
- * rapid exit turns off 25 to 45 degrees, a right-angle exit 90 (ICAO Doc 9157 Part 2, 1.3; FAA
- * AC 150/5300-13B, 4.8); one drawn up to 20 degrees past square is still a right-angle exit. A
- * sharper turn-off runs back against the landing: the reverse leg of a two-way rapid exit, built
- * for landings the other way (AC 150/5300-13B: no reverse-angle exits). */
+ * rapid exit turns off 25 to 45 degrees (30 preferred), a right-angle exit 90 (ICAO Doc 9157
+ * Part 2, chapter 1; FAA AC 150/5300-13B, 4.8.5 high-speed exits); one drawn up to 20 degrees
+ * past square is still a right-angle exit. A sharper turn-off runs back against the landing: the
+ * reverse leg of a two-way rapid exit, built for landings the other way. */
 const MAX_TURN_OFF_RAD = (110 * Math.PI) / 180;
 /** TASK-330 (fix 4): how far a rounded bend may run inside the drawn centre line. */
 const CORNER_CUT_M = 3;
