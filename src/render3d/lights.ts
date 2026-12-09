@@ -50,6 +50,18 @@ export function buildPools(points: readonly LightPoint[]) {
     polygonOffsetUnits: -4,
   });
   material.userData.lit = true;
+  // A style may draw the pools larger round their centres (the model city's lamps).
+  const poolScale = { value: 1 };
+  material.userData.poolScale = poolScale;
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.poolScale = poolScale;
+    shader.vertexShader = shader.vertexShader
+      .replace('void main() {', 'uniform float poolScale;\nvoid main() {')
+      .replace(
+        '#include <begin_vertex>',
+        'vec3 transformed = vec3(position.x * poolScale, position.y, position.z * poolScale);',
+      );
+  };
   const mesh = new InstancedMesh(
     new PlaneGeometry(1, 1).rotateX(-Math.PI / 2),
     material,
@@ -75,7 +87,8 @@ export function buildPools(points: readonly LightPoint[]) {
 /** Camera-facing glows at lamp heads and signal lights, sized in metres. */
 export function buildHalos(points: readonly LightPoint[]) {
   const material = new ShaderMaterial({
-    uniforms: { intensity: { value: 0 } },
+    // `boost`: a style's brighter halos (the model city's), over the light's own intensity.
+    uniforms: { intensity: { value: 0 }, boost: { value: 1 } },
     vertexShader: `
       varying vec2 vUv;
       varying vec3 vTint;
@@ -92,13 +105,13 @@ export function buildHalos(points: readonly LightPoint[]) {
         gl_Position = projectionMatrix * centre;
       }`,
     fragmentShader: `
-      uniform float intensity;
+      uniform float intensity, boost;
       varying vec2 vUv;
       varying vec3 vTint;
       void main() {
         float d = length(vUv - 0.5) * 2.0;
         float glow = pow(max(0.0, 1.0 - d), 2.5) + 0.6 * pow(max(0.0, 1.0 - d * 2.5), 2.0);
-        gl_FragColor = vec4(vTint * glow * intensity, 1.0);
+        gl_FragColor = vec4(vTint * glow * intensity * boost, 1.0);
         #include <colorspace_fragment>
       }`,
     transparent: true,

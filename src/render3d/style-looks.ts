@@ -102,6 +102,8 @@ export interface Look {
     /** Takes TASK-510's sky, its tone curve and its haze setting (effects.ts). */
     effects?: boolean;
   };
+  /** Street lamps: the pools' size and brightness and the halos' brightness, over the map's. */
+  lamps?: { poolScale: number; poolGlow: number; haloGlow: number };
   /** The face the 3D labels are set in; the app's sans when unset. */
   labels?: 'sans' | 'serif';
   /** Scene extras while the style is shown (docs/decisions/2026-12-09-model-city-style.md). */
@@ -645,6 +647,7 @@ export const looks: Record<DrawnStyle, Look> = {
     smoothFacades: true,
     seeded: true,
     labels: 'serif',
+    lamps: { poolScale: 1.3, poolGlow: 1.2, haloGlow: 1.4 },
     extras: { roofs: true, signs: false, plants: true, crowns: true, guessedRoofs: true },
     frame: {
       outline: 0.15,

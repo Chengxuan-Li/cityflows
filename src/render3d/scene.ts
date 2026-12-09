@@ -1841,6 +1841,14 @@ export class Scene3D {
     const look = this.styles.style === 'standard' ? undefined : looks[this.styles.style];
     this.crowns?.show(!!look?.extras?.crowns);
     this.labels.setFamily(look?.labels ?? 'sans');
+    if (this.night) {
+      const lamps = look?.lamps;
+      const pools = this.night.lampPools.material as MeshBasicMaterial;
+      (pools.userData.poolScale as { value: number }).value = lamps?.poolScale ?? 1;
+      pools.color.setScalar(lamps?.poolGlow ?? 1);
+      (this.night.lampHalos.material as ShaderMaterial).uniforms.boost!.value =
+        lamps?.haloGlow ?? 1;
+    }
     // TASK-510: Standard's effects. Each changes the programs once, when it turns on or off.
     const v = this.visual;
     const plain = this.plainStandard();
