@@ -8,6 +8,7 @@ import {
 import type { Vec2 } from '../geo/vec2';
 import type { CLane, CompiledCity, CParkingSpace } from '../network';
 import { laneHeightAt, levelClearanceM } from '../network/heights';
+import { bodyQuad, overlapDepth } from '../network/stalls';
 import { stripPitch } from '../network/strips';
 
 export interface ParkingPose extends Vec2 {
@@ -52,6 +53,209 @@ export function parkedPose(space: CParkingSpace, lengthM: number): ParkingPose {
   };
 }
 
+/** TASK-503: a turn into a bay that starts on the approach line before its mouth: from where a
+ * turn of equal arms (`arm` times the mouth's offset from the line) meets the bay's axis at the
+ * mouth, it turns there and drives its last body length straight in. `shiftM` is how far along
+ * the line that start lies ahead of `from` (behind it, negative). Undefined when the line runs
+ * along the axis. */
+function turnIn(
+  from: ParkingPose,
+  to: ParkingPose,
+  bodyM: number,
+  arm: number,
+): { start: ParkingPose; shiftM: number; turn: MotionPath } | undefined {
+  const t = { x: Math.cos(from.heading), y: Math.sin(from.heading) },
+    b = { x: Math.cos(to.heading), y: Math.sin(to.heading) };
+  const mouth = { x: to.x - b.x * bodyM, y: to.y - b.y * bodyM, heading: to.heading };
+  const cross = t.x * b.y - t.y * b.x;
+  if (Math.abs(cross) < 0.2) return undefined;
+  // Where the approach line meets the bay's axis, and the arms of the turn along each.
+  const along = ((mouth.x - from.x) * b.y - (mouth.y - from.y) * b.x) / cross;
+  const meet = { x: from.x + t.x * along, y: from.y + t.y * along };
+  const armM = Math.hypot(mouth.x - meet.x, mouth.y - meet.y) * arm;
+  const start = { x: meet.x - t.x * armM, y: meet.y - t.y * armM, heading: from.heading };
+  const shiftM = (start.x - from.x) * t.x + (start.y - from.y) * t.y;
+  // A cubic close to a circular arc between the arms (control lengths 0.55 of an arm at a right
+  // angle).
+  const control = 0.55 * armM;
+  const c = { x: start.x + t.x * control, y: start.y + t.y * control },
+    d = { x: mouth.x - b.x * control, y: mouth.y - b.y * control };
+  const turn: Vec2[] = [],
+    turnHeadings: number[] = [];
+  for (let i = 0; i <= 48; i++) {
+    const k = i / 48,
+      u = 1 - k;
+    turn.push({
+      x: u * u * u * start.x + 3 * u * u * k * c.x + 3 * u * k * k * d.x + k * k * k * mouth.x,
+      y: u * u * u * start.y + 3 * u * u * k * c.y + 3 * u * k * k * d.y + k * k * k * mouth.y,
+    });
+    const dx = 3 * u * u * (c.x - start.x) + 6 * u * k * (d.x - c.x) + 3 * k * k * (mouth.x - d.x),
+      dy = 3 * u * u * (c.y - start.y) + 6 * u * k * (d.y - c.y) + 3 * k * k * (mouth.y - d.y);
+    turnHeadings.push(Math.hypot(dx, dy) > 1e-9 ? Math.atan2(dy, dx) : from.heading);
+  }
+  return {
+    start,
+    shiftM,
+    turn: join([motionPath(turn, turnHeadings), manoeuvrePath(mouth, to, false)]),
+  };
+}
+const join = (legs: MotionPath[]) =>
+  motionPath(
+    legs.flatMap((leg, i) => (i ? leg.points.slice(1) : leg.points)),
+    legs.flatMap((leg, i) => (i ? leg.headings!.slice(1) : leg.headings!)),
+  );
+
+/** TASK-503: whether the body of a car driving `path` meets an outline, deeper than rounding. */
+export function sweepMeets(path: MotionPath, lengthM: number, widthM: number, outline: Vec2[]) {
+  for (let at = 0; ; at = Math.min(path.lengthM, at + 0.25)) {
+    const pose = pathPose(path, at);
+    const body = bodyQuad(
+      {
+        x: pose.x - (Math.cos(pose.heading) * lengthM) / 2,
+        y: pose.y - (Math.sin(pose.heading) * lengthM) / 2,
+        heading: pose.heading,
+      },
+      { lengthM, widthM },
+    );
+    if (overlapDepth(body, outline) > BODY_TOUCH_M) return true;
+    if (at >= path.lengthM) return false;
+  }
+}
+/** Two bodies may touch; this is rounding, not reach. */
+const BODY_TOUCH_M = 0.05;
+
+/** A parked body's outline: `lengthM` by `widthM`, in the middle of its bay. */
+export const parkedOutline = (space: CParkingSpace, lengthM: number, widthM: number) =>
+  bodyQuad({ ...space.position, heading: space.heading }, { lengthM, widthM });
+
+/** TASK-503: the other bays whose parked bodies a manoeuvre into a bay could reach (their middles
+ * within `NEAR_M`), at its level. */
+const NEAR_M = 14;
+const nearCache = new WeakMap<CompiledCity, { grid: Map<string, number[]>; near: number[][] }>();
+export function nearBays(compiled: CompiledCity, space: number): number[] {
+  const spaces = compiled.parkingSpaces ?? [];
+  let cache = nearCache.get(compiled);
+  if (!cache) {
+    const grid = new Map<string, number[]>();
+    for (const s of spaces) {
+      const key = `${Math.floor(s.position.x / NEAR_M)},${Math.floor(s.position.y / NEAR_M)}`;
+      const cell = grid.get(key);
+      if (cell) cell.push(s.idx);
+      else grid.set(key, [s.idx]);
+    }
+    nearCache.set(compiled, (cache = { grid, near: [] }));
+  }
+  let near = cache.near[space];
+  if (!near) {
+    const s = spaces[space]!,
+      [gx, gy] = [Math.floor(s.position.x / NEAR_M), Math.floor(s.position.y / NEAR_M)];
+    const height = laneHeightAt(compiled, compiled.lanes[s.lane]!, s.position);
+    near = [];
+    for (let i = -1; i <= 1; i++)
+      for (let j = -1; j <= 1; j++)
+        for (const o of cache.grid.get(`${gx + i},${gy + j}`) ?? []) {
+          const other = spaces[o]!;
+          if (
+            o !== space &&
+            Math.hypot(other.position.x - s.position.x, other.position.y - s.position.y) <=
+              NEAR_M &&
+            Math.abs(laneHeightAt(compiled, compiled.lanes[other.lane]!, other.position) - height) <
+              levelClearanceM
+          )
+            near.push(o);
+        }
+    near.sort((a, b) => a - b);
+    cache.near[space] = near;
+  }
+  return near;
+}
+
+/** The design car (EAR 05, RASt 06: the bay's 2.5 m by 5.0 m is sized for it). */
+const DESIGN_CAR = { lengthM: 4.5, widthM: 1.8 };
+
+/**
+ * TASK-503: a manoeuvre into (`leaving`: out of) a perpendicular or angled bay, planned so the
+ * body sweeps only the aisle and its own bay: of TASK-447's turn from `pose` and the turns that
+ * start on the approach line before the mouth (`turnIn`), the first whose body meets none of the
+ * design car bodies parked in the bays around; with none, the one that meets fewest. No plan backs
+ * along the approach: a pull-in whose turn starts behind `pose` is taken only within `leadM` (the
+ * straight run of the approach before `pose`), and `cutM` is how much earlier the approach then
+ * ends; a leave drives ahead to `pose` after it has backed out. Only lot stalls take the early
+ * turns: a street bay keeps TASK-447's turn, a parallel bay its reverse S, which clears a car on
+ * either side.
+ */
+export function bayApproach(
+  compiled: CompiledCity,
+  space: CParkingSpace,
+  pose: ParkingPose,
+  leaving: boolean,
+  lengthM: number,
+  widthM: number,
+  leadM = 0,
+): { path: MotionPath; cutM: number } {
+  const parked = parkedPose(space, lengthM);
+  if (space.layout === 'parallel')
+    return {
+      path: leaving
+        ? manoeuvrePath(parked, pose, true, true, lengthM)
+        : manoeuvrePath(pose, parked, true, false, lengthM),
+      cutM: 0,
+    };
+  const others = nearBays(compiled, space.idx).map((o) =>
+    parkedOutline(compiled.parkingSpaces![o]!, DESIGN_CAR.lengthM, DESIGN_CAR.widthM),
+  );
+  const turned = (arm: number) => {
+    // A street bay is entered from the street's lane, where a turn begun earlier would sweep
+    // the lane behind: it keeps TASK-447's turn.
+    if (space.lotStall === undefined) return undefined;
+    const plan = turnIn(pose, parked, lengthM, arm);
+    if (!plan) return undefined;
+    const { start, shiftM, turn } = plan;
+    if (Math.abs(shiftM) <= 0.05) return { path: turn, cutM: 0 };
+    // Ahead of the pose: a pull-in drives on to it, a leave would back along the aisle.
+    if (shiftM > 0)
+      return leaving
+        ? undefined
+        : { path: join([manoeuvrePath(pose, start, false), turn]), cutM: 0 };
+    // Behind: a pull-in turns where its approach is cut; a leave drives ahead after backing out.
+    if (leaving)
+      return {
+        path: join([manoeuvrePath(pose, start, false, false, undefined, true), turn]),
+        cutM: 0,
+      };
+    return -shiftM <= leadM ? { path: turn, cutM: -shiftM } : undefined;
+  };
+  let best: { path: MotionPath; cutM: number } | undefined,
+    fewest = Infinity;
+  for (const plan of [
+    () => ({ path: manoeuvrePath(pose, parked, false, false, lengthM), cutM: 0 }),
+    () => turned(1),
+    () => turned(1.5),
+  ]) {
+    const option = plan();
+    if (!option) continue;
+    const hits = others.filter((o) => sweepMeets(option.path, lengthM, widthM, o)).length;
+    if (hits < fewest) [best, fewest] = [option, hits];
+    if (!hits) break;
+  }
+  return leaving
+    ? {
+        path: motionPath([...best!.path.points].reverse(), [...best!.path.headings!].reverse()),
+        cutM: 0,
+      }
+    : best!;
+}
+
+/** TASK-503: `bayApproach`'s manoeuvre, from `pose` itself. */
+export const bayManoeuvre = (
+  compiled: CompiledCity,
+  space: CParkingSpace,
+  pose: ParkingPose,
+  leaving: boolean,
+  lengthM: number,
+  widthM: number,
+) => bayApproach(compiled, space, pose, leaving, lengthM, widthM).path;
+
 /** Front-bumper curves, with body heading retained during reverse travel. TASK-447: given the
  * parked body's length `bodyM`, a path into (or, `leaving`, out of) a bay clears the neighbouring
  * bays' bodies. A parallel one stops farther ahead, reverses in an S to half the bay's spare length
@@ -64,6 +268,7 @@ export function manoeuvrePath(
   parallel: boolean,
   leaving = false,
   bodyM?: number,
+  reverse = false,
 ): MotionPath {
   if (leaving) {
     const path = manoeuvrePath(to, from, parallel, false, bodyM);
@@ -114,7 +319,8 @@ export function manoeuvrePath(
     const mouth = back(to, bodyM);
     curve(from, mouth, false);
     curve(mouth, to, false, [1 / 3, 1 / 3]);
-  } else curve(from, to, false);
+  } else if (reverse) curve(from, to, true, [1 / 3, 1 / 3]);
+  else curve(from, to, false);
   headings[0] = from.heading;
   headings[headings.length - 1] = to.heading;
   return motionPath(points, headings);

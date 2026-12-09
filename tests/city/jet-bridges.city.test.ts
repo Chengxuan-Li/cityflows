@@ -61,39 +61,46 @@ test.each([
 test.each([
   ['boston-logan', 111, 'C9', 'BCS3'],
   ['heathrow', 15, '223', 'A21N'],
-])('%s draws all %i imported bridge ways and docks a jet', async (id, count, ref, typeId) => {
-  const { city } = await openBundled(id);
-  const result = compile(city);
-  if (!result.ok) throw new Error(`${id} does not compile`);
-  const airport = city.airport!;
-  const graph = result.compiled.airside!;
-  const { bridges } = apronLayout(airport, graph, city.context);
-  expect(airport.jetBridges).toHaveLength(count);
-  expect(bridges).toHaveLength(count);
-  for (const [i, bridge] of bridges.entries()) {
-    const { line, stand } = airport.jetBridges![i]!;
-    expect(graph.stands[bridge.index]?.id).toBe(stand);
-    expect(bridge.mappedTip).toEqual(line.at(-1));
-    expect(line).toContainEqual(bridge.rotunda);
-    if (bridge.link) expect(bridge.link[0]).toEqual(line[0]);
-  }
-  const stand = graph.stands.find((stand) => stand.ref === ref)!;
-  const fleet = createAircraftFleet(graph, 1);
-  expect(fleet.spawnParked({ typeId, stand: stand.id }).ok).toBe(true);
-  const states = new JetBridgeStates(bridges);
-  states.update(fleet.snapshot(), 0);
-  expect(
-    bridges.some((bridge, i) => bridge.stand === stand.id && states.progress(i, 0) === 1),
-  ).toBe(true);
+])(
+  '%s draws all %i imported bridge ways and docks a jet',
+  async (id, count, ref, typeId) => {
+    const { city } = await openBundled(id);
+    const result = compile(city);
+    if (!result.ok) throw new Error(`${id} does not compile`);
+    const airport = city.airport!;
+    const graph = result.compiled.airside!;
+    const { bridges } = apronLayout(airport, graph, city.context);
+    expect(airport.jetBridges).toHaveLength(count);
+    expect(bridges).toHaveLength(count);
+    for (const [i, bridge] of bridges.entries()) {
+      const { line, stand } = airport.jetBridges![i]!;
+      expect(graph.stands[bridge.index]?.id).toBe(stand);
+      expect(bridge.mappedTip).toEqual(line.at(-1));
+      expect(line).toContainEqual(bridge.rotunda);
+      if (bridge.link) expect(bridge.link[0]).toEqual(line[0]);
+    }
+    const stand = graph.stands.find((stand) => stand.ref === ref)!;
+    const fleet = createAircraftFleet(graph, 1);
+    expect(fleet.spawnParked({ typeId, stand: stand.id }).ok).toBe(true);
+    const states = new JetBridgeStates(bridges);
+    states.update(fleet.snapshot(), 0);
+    expect(
+      bridges.some((bridge, i) => bridge.stand === stand.id && states.progress(i, 0) === 1),
+    ).toBe(true);
 
-  if (id === 'boston-logan') {
-    // The parking lot under the elevated ramp keeps its ground entrance. The ramp's car
-    // connector cannot offer an isolated walk link that masks that entrance for parked cars.
-    const lot = Object.values(city.parking!).find((p) => p.provenance.osmIds?.includes(517101127))!;
-    const walk = result.compiled.walk;
-    const { labels, core } = walkComponents(walk);
-    expect(walk.parking.get(lot.id)?.some((node) => labels[node] === core)).toBe(true);
-    const ramp = walk.connectors.get(lot.connectors[0]!.id);
-    if (ramp !== undefined) expect(labels[ramp]).toBe(core);
-  }
-});
+    if (id === 'boston-logan') {
+      // The parking lot under the elevated ramp keeps its ground entrance. The ramp's car
+      // connector cannot offer an isolated walk link that masks that entrance for parked cars.
+      const lot = Object.values(city.parking!).find((p) =>
+        p.provenance.osmIds?.includes(517101127),
+      )!;
+      const walk = result.compiled.walk;
+      const { labels, core } = walkComponents(walk);
+      expect(walk.parking.get(lot.id)?.some((node) => labels[node] === core)).toBe(true);
+      const ramp = walk.connectors.get(lot.connectors[0]!.id);
+      if (ramp !== undefined) expect(labels[ramp]).toBe(core);
+    }
+    // Compiling Heathrow takes 50-70 s on CI since TASK-432's extra lot bays: allow 180 s.
+  },
+  180_000,
+);

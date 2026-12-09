@@ -134,3 +134,56 @@ test('a gaining road shorter than the width it adds into a junction is left', ()
   const [, before] = roads as [CRoad, CRoad, CRoad];
   expect(widthAt(before, last(before))).toBeCloseTo(widthAt(before, 0), 2);
 });
+
+// TASK-497: a widening or taper uses only room the road has: off buildings, with the pavement band
+// the importer lays beside the kerb (RASt 06 6.1.1 keeps the side space for pedestrians).
+const building = (id: number, [x0, y0, x1, y1]: [number, number, number, number]) => ({
+  id,
+  tags: { building: 'yes' },
+  points: [
+    [x0, y0],
+    [x1, y0],
+    [x1, y1],
+    [x0, y1],
+    [x0, y0],
+  ] as [number, number][],
+});
+const side = (road: CRoad, positive: boolean) =>
+  road.surface.filter((p) => (positive ? p.y > 0 : p.y < 0));
+
+test('a widening keeps the pavement off a building beside the road before (TASK-497)', () => {
+  // Freiburg r:2156: the widened kerb ran over a building's outline, no pavement left. The chain
+  // runs x -130..-10 (one lane), -10..10 (four), 10..130; the building stands 6 m off the line
+  // beside the road before, so its kerb with a 2 m pavement may reach 4 m.
+  const { roads, city } = chain([120, 20, 120], ['1', '4', '4'], [building(50, [-40, 6, -10, 25])]);
+  const [narrow, wide] = roads as [CRoad, CRoad, CRoad];
+  for (const p of narrow.surface.filter((p) => p.x > -40)) expect(p.y).toBeLessThanOrEqual(4);
+  // The gain parts on the gaining road instead, which reaches its full block.
+  const lane = city.roads[wide.id]!.lanes[0]!.widthM;
+  expect(widthAt(wide, 0)).toBeLessThan(4 * lane - 1);
+  expect(widthAt(wide, last(wide))).toBeCloseTo(4 * lane, 1);
+});
+
+test('the outermost added lane opens later where the gaining road has no room at the node', () => {
+  // Sindelfingen r:1058: its own four-lane block stood 0.9 m in a building's corner by n:594. The
+  // building stands 5.5 m off the line over the gaining road's first 9 m: the lane on that side
+  // opens past it, the other added lanes at the node, and the kerb keeps 0.5 m off it.
+  const { net, roads, city } = chain(
+    [120, 20, 120],
+    ['1', '4', '4'],
+    [building(50, [-8, 5.5, -1, 25])],
+  );
+  const [narrow, wide] = roads as [CRoad, CRoad, CRoad];
+  const lane = city.roads[wide.id]!.lanes[0]!.widthM;
+  for (const p of side(wide, true).filter((p) => p.x <= -1)) expect(p.y).toBeLessThanOrEqual(5.01);
+  const late = wide.lanes.map((i) => net.lanes[i]!).filter((l) => l.opensAt);
+  expect(late).toHaveLength(1);
+  expect(late[0]!.opensAt!.holdM).toBeGreaterThan(0);
+  // The road before still takes the taper of the lanes that open at the node.
+  expect(widthAt(narrow, last(narrow))).toBeCloseTo(3 * lane, 1);
+  expect(widthAt(wide, 0)).toBeCloseTo(3 * lane, 1);
+  expect(widthAt(wide, last(wide))).toBeCloseTo(4 * lane, 1);
+  // Without the building the road before takes all of it (the first test).
+  const open = chain([120, 20, 120], ['1', '4', '4']);
+  expect(open.roads[1]!.lanes.some((i) => open.net.lanes[i]!.opensAt)).toBe(false);
+});

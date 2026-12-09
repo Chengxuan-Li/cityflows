@@ -172,9 +172,10 @@ test('T52 street share zero keeps resident stock in garages; share one reserves 
 test('T52 cars and vans choose visible parking while trucks and buses choose the own garage', () => {
   const w = stockWorld();
   const requests = vehicleClasses.map((kind) => w.trip(kind, kind));
-  const parking = w.load(requests, 0);
   const own = w.compiled.parking.find((f) => f.place === w.compiled.index.place.get(w.shop.id))!;
   for (const [id, kind] of vehicleClasses.entries()) {
+    // TASK-503: each class chooses on its own: a van takes a 5.5 m bay only beside a free one.
+    const parking = w.load(requests, 0);
     expect(parking.choose(id, 100, () => true)).toBe(true);
     expect(parking.detail(id, 100).parkingFacility).toBe(
       kind === 'truck' || kind === 'bus' ? own.id : w.facility.id,

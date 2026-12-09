@@ -59,7 +59,9 @@ test.each(tierCities(['munich-donnersberger', 'sindelfingen-a81']))(
             // TASK-271: Munich's 14 passage roads and 77 passage walk links at grade.
             // TASK-290: Munich's mapped garage entrance moves c:1911 from r:1071 to r:1070.
             // TASK-432: Munich's lot aisles that cross its service drives end at junctions there (r:10881-r:10888); bays stand up to the lots' own junction corners, clear of their circulation.
-            'd460d5d091b8a4f628dee6f9aab4bfb086efb3c2e9d830bc55f3f033fd464f7e',
+            // TASK-497: imported roads gain `sideRoomM`, the room beside them free of buildings.
+            // TASK-503: lot bays a turning van's body sweeps are left out (lot capacities follow).
+            '61579ec138fbebcd10c19882eeca118eac727b38ad0a45c0c6ef45b84cd8bf7e',
             // TASK-152, TASK-156 and TASK-164 append 87 + 22 + 17 Munich bay departure connectors (lane connector lists too); with them
             // removed every pin equals 3e9951a's.
             // TASK-175: compiled nodes, roads and lanes gain `grade`; with it stripped every pin equals 6ea2994's.
@@ -81,7 +83,8 @@ test.each(tierCities(['munich-donnersberger', 'sindelfingen-a81']))(
             // TASK-447 rule H: bays that reached a lane move clear of it, within a mapped area, or go.
             // TASK-447 merged on main 76de5daa: main's Munich geometry with the parking rules (4, H, G, F) on top.
             // TASK-432: Munich's lot aisles that cross its service drives end at junctions there (r:10881-r:10888); bays stand up to the lots' own junction corners, clear of their circulation.
-            '19d889f2f17bf802103284b0ec92789e1dbf399159d2958f18ead726816a7465',
+            // TASK-503: lot bays a turning van's body sweeps are left out (lot capacities follow).
+            'f3c52f5234e2d5b8504eb7fe1c4233a093f71efe880fd37d14ad762a840dbb35',
           ]
         : [
             // TASK-180: generated signal programs are fixed-time again (no `actuated`, as before TASK-170).
@@ -98,7 +101,9 @@ test.each(tierCities(['munich-donnersberger', 'sindelfingen-a81']))(
             // TASK-432: lot aisles' corners take 1.5 m curbs; bays stand up to a lot's own junction
             // corners (lot capacities inferred from bays follow).
             // TASK-432: corner bays that would cut a bay or an entry off are left out (the courtyard lot pk:1476 keeps its passage).
-            'bb5d87ce1cc9910e534f2d3c3254e31f88bef438bbf50443cdd54fc1449e298f',
+            // TASK-497: imported roads gain `sideRoomM`, the room beside them free of buildings, with or without context.
+            // TASK-503: lot bays a turning van's body sweeps are left out (lot capacities follow).
+            '02fde6277b38862243a38f8b3c5b20dbad9baee78d4b4b7149fd874f54d98f1b',
             // TASK-136/151: Sindelfingen's 18 crossing facilities gain `spans`, `stops` and `railSpans`; without them it equals main's pin.
             // TASK-175: compiled nodes, roads and lanes gain `grade`; with it stripped every pin equals 6ea2994's.
             // TASK-180: generated signal programs are fixed-time again (no `actuated`, as before TASK-170).
@@ -122,7 +127,9 @@ test.each(tierCities(['munich-donnersberger', 'sindelfingen-a81']))(
             // TASK-447 rules 4 and H: those lots' ways in; bays that reached a lane move clear of it or go.
             // TASK-447 merged on main 76de5daa: main's Sindelfingen geometry with the parking rules (4, H, G, F) on top.
             // TASK-432: corner bays that would cut a bay or an entry off are left out (the courtyard lot pk:1476 keeps its passage).
-            'da33c203e6671b784541a7eaf8730f1e543942ab00904bdf4b8136249d7326ef',
+            // TASK-497: Sindelfingen's r:595 and r:1058 at Tor 5 keep off the building at n:594 by the imported side room.
+            // TASK-503: lot bays a turning van's body sweeps are left out (lot capacities follow).
+            'db3f9c1e02f49777f4026502b292a4634f1b51fe9fe4315cbaa876ce23c73c08',
           ];
     // TASK-372's German country metadata and V114's display setting leave this network unchanged.
     const { markingTheme, country, ...originalCity } = off.city;

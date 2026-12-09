@@ -280,7 +280,8 @@ test('Freiburg passes its own gate at the showcase demand', () => {
     // TASK-447 merged on main 76de5daa (TASK-488 water): rebuilt with the parking rules on top.
     // TASK-432 merged on main d11b465b: rebuilt; lot aisles and their mapped portals as the lot junction
     // rules leave them (no id moves; nextId unchanged).
-    'ea272c5c398056ae20433b2bcf34d7dfff2042de4c90f032e7f623dc4e967a11',
+    // TASK-497: rebuilt; roads gain `sideRoomM`, the room beside them free of buildings; nothing else moves.
+    'a508d9c648fa3f3afce20f5ec58e89290a2d8c3511506dea235b728886e235f4',
   );
   // TASK-204 re-pinned (group chains follow the route's planned movements; changes off the
   // planned lane prepare for a later turn).
@@ -366,8 +367,12 @@ test('Freiburg passes its own gate at the showcase demand', () => {
   // TASK-447 merged on main 76de5daa: the parking rules on main's archive (1,528 completed, 61.0 to 60.9 s).
   // TASK-432 merged on main d11b465b: bays up to a lot's own junction corners, clear of its circulation
   // (Freiburg 177 bays, 167 on main; 1,528 to 1,529 completed, 60.9 to 60.7 s).
-  // TASK-502: lanes of one road part their paths or fold with a stated yield (20 Freiburg nodes).
-  expect(morning.stateHash).toBe(3872427263);
+  // TASK-497: r:2156 no longer widens over the building at n:1691 (its gain into r:1692 parts on
+  // r:1692 again); 1,529 completed, 60.7 s.
+  // TASK-503: lot bays a turning van sweeps left out (175 bays), bay manoeuvres planned around the
+  // bays beside them, vans in bays with room (1,529 to 1,528 completed, 60.7 to 62.9 s).
+  // TASK-503 merged with TASK-497: both changes together.
+  expect(morning.stateHash).toBe(2305051879);
   expect(morning.failedByReason.gridlocked).toBe(0);
   expect(morning.stalledHeads).toBe(0);
   expect(morning.failedByReason.no_route).toBe(0);

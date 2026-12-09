@@ -109,6 +109,12 @@ export const roadSchema = z.object({
       right: z.enum(['yes', 'no', 'separate']).optional(),
     })
     .optional(),
+  sideRoomM: z
+    .object({
+      left: z.array(z.tuple([nonnegative, nonnegative])).optional(),
+      right: z.array(z.tuple([nonnegative, nonnegative])).optional(),
+    })
+    .optional(),
   provenance,
 });
 
