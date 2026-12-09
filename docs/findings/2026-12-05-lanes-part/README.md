@@ -6,6 +6,28 @@ one line in the importer's signal lane assignment (`src/importers/osm/controls.t
 shares its green). No renderer, simulation or airside file is touched; outlines, lanes, paint and
 the bundled archives are unchanged. Airside is identical on all four days.
 
+## Merged with 497 and 503
+
+`origin/task/503-bays-manoeuvres` (`c4a7f7cb`, on main `b0a972d4`: TASK-505, 497, 496) merged in at
+`494d56f6`. Code merged cleanly; only pinned hashes conflicted. The archives stay 503's: the bundled
+cities' fresh build and T451 pass on them (the `controls.ts` line leaves every import equal to its
+archive). Re-pinned at `0462b1ad` for 502 on 497's side room and 503's bays: Munich and Sindelfingen
+in T44, T49, T50, T55, T61, T62, T75, V106-V108, V117; Freiburg's gate state; the bundled airports'
+graphs, bus lines (London City, Boston, Heathrow) and first ten minutes (London City, Heathrow).
+Loaded states and boards unchanged; airside days identical to the 984ebfb8 references.
+
+Overlap bench (seed 1, as below), 503 head `c4a7f7cb` against the merge, all ten cities:
+
+| Cause | 503 | merge |
+|---|---|---|
+| 3a | 78 (63 `beside-in-junction`, 15 `adjacent-lanes`) | 25 (all `adjacent-lanes`: Boston n:1948 16, Munich n:201 3, Freiburg n:1531 2, Philadelphia n:162 2, Zurich n:1121 2) |
+| 3b | 619 | 709 (Boston 524 to 611) |
+| 7b | 152 | 123 |
+
+Tiers on the merge: `npm run check` 399 files passed, 1 skipped (2,888 tests passed, 5 skipped),
+build ok; `test:city` 105 files, 500 passed, 8 skipped; `test:traffic:light` 5 passed, 1 expected
+fail; `test:e2e:light` 80 passed, 1 skipped; bundled-airport-load 4 passed.
+
 ## Rules
 
 1. **Paths of neighbouring lanes of one road keep a body and a margin apart** (`partPaths`). Where
