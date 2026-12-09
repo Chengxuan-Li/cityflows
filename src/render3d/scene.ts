@@ -53,9 +53,12 @@ import { buildingMaterial, groundMaterial, setBuildingLights } from './context';
 import { buildWater, skipWater } from './water';
 import {
   defaultVisual,
+  climateZone,
   foliageSeason,
   lampColors,
+  lightPlace,
   type MapStyle,
+  type Season,
   lightKey,
   mixWeights,
   platformLights,
@@ -107,6 +110,8 @@ import { StylePass, type StyleParts } from './style-pass';
 import { looks, type Element } from './style-looks';
 import { crownTwins, type CrownTwins } from './crowns';
 import { guessedRoofs } from './guessed-roofs';
+import { grassPalette, setGrass } from './grass';
+import { groundCover } from './ground-cover';
 import { pitchMarkings } from './pitches';
 import { fairWeather, hazeFog, setSky, SkyDome, toneMappings, type EffectsFrame } from './effects';
 import { rooftopProps } from './rooftops';
@@ -273,6 +278,7 @@ export class Scene3D {
         plants: ReturnType<typeof greenery>;
         guessed: ReturnType<typeof guessedRoofs> | undefined;
         pitches: ReturnType<typeof pitchMarkings> | undefined;
+        cover: (ReturnType<typeof groundCover> & { centre: Vec2 }) | undefined;
         centre: Vec2;
         season: string;
         style: MapStyle;
@@ -828,6 +834,10 @@ export class Scene3D {
     this.light = sceneLight(settings, minute * 60, this.palette.background, origin);
     if (settings !== previous) this.applyQuality(previous);
     this.buildTrees();
+    // The lawns' colours: the place's climate in the season the trees show.
+    setGrass(
+      grassPalette(climateZone(lightPlace(settings, origin)), foliageSeason(settings, origin)),
+    );
     this.applyLight();
     this.styles.occlusion = settings.ambientOcclusion;
     this.styles.bloom = settings.bloom;
@@ -873,6 +883,12 @@ export class Scene3D {
     put(this.buildings, 'building');
     put(this.styleExtras?.guessed?.group, 'building');
     put(this.styleExtras?.pitches?.group, 'marking');
+    // Tufts are drawn as the lawn they grow from (no outline round each), flowers as markings
+    // (their own colour, lines only up close), shrubs as trees.
+    const cover = this.styleExtras?.cover?.parts;
+    put(cover?.tufts, 'surroundings');
+    put(cover?.blooms, 'marking');
+    put(cover?.bushes, 'tree');
     put(this.footbridges, 'deck');
     for (const o of Object.values(this.walk ?? {})) put(o, 'walk');
     put(this.street?.group, 'furniture');
@@ -928,7 +944,17 @@ export class Scene3D {
       const pitches = extras?.pitches ? pitchMarkings(features, groundAt, centre, 1500) : undefined;
       if (pitches) group.add(pitches.group);
       this.scene.add(group);
-      this.styleExtras = { group, roofs, plants, guessed, pitches, centre, season, style };
+      this.styleExtras = {
+        group,
+        roofs,
+        plants,
+        guessed,
+        pitches,
+        cover: undefined,
+        centre,
+        season,
+        style,
+      };
       this.shadowView = '';
       this.canvas.dataset.styleExtrasMs = (performance.now() - start).toFixed(1);
       this.canvas.dataset.styleExtras = JSON.stringify({
@@ -936,12 +962,40 @@ export class Scene3D {
         pitches: pitches?.count ?? 0,
       });
     }
+    this.updateGroundCover(centre, season);
     this.styleExtras!.group.visible = visible && this.surroundingsVisible && this.buildingsVisible;
     this.styleExtras!.roofs.setNight(this.light.artificial);
   }
 
+  /** The ground cover, nearer and denser than the other extras: within 450 m of the target, built
+   * again once it has moved 200 m. */
+  private updateGroundCover(centre: Vec2, season: Season) {
+    const extras = this.styleExtras,
+      features = this.source?.context?.features;
+    const style = this.styles.selected;
+    if (!extras || !features || !this.geometry) return;
+    if (style === 'standard' || !looks[style].extras?.groundCover) return;
+    const cover = extras.cover;
+    if (cover && Math.hypot(centre.x - cover.centre.x, centre.y - cover.centre.y) < 200) return;
+    cover?.dispose();
+    const terrain = this.geometry.heights.terrain;
+    const zone = climateZone(lightPlace(this.visual, this.lightOrigin));
+    const built = groundCover(
+      features,
+      (x, z) => terrain.groundAt(x, z),
+      centre,
+      450,
+      zone,
+      season,
+    );
+    extras.group.add(built.group);
+    extras.cover = { ...built, centre };
+    this.canvas.dataset.groundCover = String(built.count);
+  }
+
   private disposeStyleExtras() {
     if (!this.styleExtras) return;
+    this.styleExtras.cover?.dispose();
     this.styleExtras.group.removeFromParent();
     this.styleExtras.roofs.dispose();
     this.styleExtras.plants.dispose();

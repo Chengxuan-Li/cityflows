@@ -120,6 +120,8 @@ export interface Look {
     guessedRoofs?: boolean;
     /** Mown stripes and white lines on sports pitches (pitches.ts). */
     pitches?: boolean;
+    /** Grass tufts, wildflowers and low shrubs placed by a noise map (ground-cover.ts). */
+    groundCover?: boolean;
   };
 }
 
@@ -622,6 +624,18 @@ export const looks: Record<DrawnStyle, Look> = {
       surroundings: (p, part) =>
         `${snap(part)} float gv = cfNoise(wp.xz / 28.0) * 0.6 + cfNoise(wp.xz / 7.0) * 0.4;
          vec3 grass = ${vec(p.grass)} * (0.84 + 0.3 * gv);
+         #ifdef CF_GRASS
+         // The place's grass (grass.ts), at the palette's brightness.
+         grass = grassColour(wp.xz, step(1.5, vSurfaceIndex) * step(vSurfaceIndex, 2.5))
+           * dot(${vec(p.grass)}, vec3(0.2126, 0.7152, 0.0722))
+           / max(dot(grassLush, vec3(0.2126, 0.7152, 0.0722)), 1e-3);
+         grass = mix(vec3(dot(grass, vec3(0.2126, 0.7152, 0.0722))), grass, 0.78);
+         // A lawn is grass however dry: its surface says so, not its colour.
+         sGreen = max(sGreen, step(0.5, vSurfaceIndex) * step(vSurfaceIndex, 2.5));
+         #else
+         // Ground cover tufts (ground-cover.ts): the lawn's colour, lighter or darker by their own.
+         grass *= 0.72 + 2.0 * dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722));
+         #endif
          base = mix(mix(${vec(p.ground)}, grass, sGreen), ${vec(p.water)}, sBlue);`,
       place: (p) => `base = mix(${vec(p.ground)}, diffuseColor.rgb, 0.55);`,
       marking: (p, { coloured }) =>
@@ -659,6 +673,7 @@ export const looks: Record<DrawnStyle, Look> = {
       crowns: true,
       guessedRoofs: true,
       pitches: true,
+      groundCover: true,
     },
     frame: {
       outline: 0.15,

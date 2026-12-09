@@ -21,6 +21,7 @@ import { parallelOffset } from '../geo/polyline';
 import type { Vec2 } from '../geo/vec2';
 import type { ContextFeature } from '../schema';
 import { groundSurface, surfaceGrain, type Surface } from '../render/vegetation';
+import { grassGlsl, grassUniforms } from './grass';
 import { mapPalettes, overWater, style, waterwayWidthM, type MapPalette } from '../render/style';
 import { buildingRingHash, buildingSeed, lampColors, windowLitGlsl } from '../render/lighting';
 import {
@@ -565,17 +566,28 @@ export function groundMaterial() {
     depthWrite: false,
   });
   material.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, grassUniforms);
     shader.vertexShader =
-      'attribute float surfaceIndex; varying float vSurfaceIndex;\n' +
+      'attribute float surfaceIndex; varying float vSurfaceIndex; varying vec2 vGroundXZ;\n' +
       shader.vertexShader.replace(
         '#include <begin_vertex>',
-        '#include <begin_vertex>\nvSurfaceIndex = surfaceIndex;',
+        '#include <begin_vertex>\nvSurfaceIndex = surfaceIndex;\nvGroundXZ = (modelMatrix * vec4(transformed, 1.0)).xz;',
       );
+    // Lawns and meadows: the place's procedural grass (grass.ts), kept at the palette green's
+    // brightness so the map's light and dark palettes hold; the other surfaces their grain.
     shader.fragmentShader =
-      'varying float vSurfaceIndex;\n' +
+      'varying float vSurfaceIndex; varying vec2 vGroundXZ;\n' +
+      grassGlsl +
+      '\n' +
       shader.fragmentShader.replace(
         '#include <map_fragment>',
-        'diffuseColor *= texture2D(map, vec2((fract(vMapUv.x) * 63.0 + 0.5 + vSurfaceIndex * 64.0) / 320.0, fract(vMapUv.y)));',
+        `if (vSurfaceIndex > 0.5 && vSurfaceIndex < 2.5) {
+          vec3 g = grassColour(vGroundXZ, step(1.5, vSurfaceIndex));
+          float own = dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722));
+          float lush = dot(grassLush, vec3(0.2126, 0.7152, 0.0722));
+          diffuseColor.rgb = g * own / max(lush, 1e-3);
+        } else
+          diffuseColor *= texture2D(map, vec2((fract(vMapUv.x) * 63.0 + 0.5 + vSurfaceIndex * 64.0) / 320.0, fract(vMapUv.y)));`,
       );
   };
   return material;
