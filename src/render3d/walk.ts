@@ -291,7 +291,13 @@ export function walkHeight(
         ? heights.nodes[l.node]! -
           heights.terrain.groundAt(city.nodes[l.node]!.pos.x, city.nodes[l.node]!.pos.y)
         : heightAt(
-            { lengthM: l.lengthM, fromM: fromGrade * 5, toM: toGrade * 5, deckM: deck * 5 },
+            {
+              lengthM: l.lengthM,
+              fromM: fromGrade * 5,
+              toM: toGrade * 5,
+              deckM: deck * 5,
+              lift: heights.walks[l.idx],
+            },
             nearestOnPolyline(l.line, p).along,
           )) +
       paving
@@ -326,7 +332,12 @@ export function buildWalk(city: CompiledCity, source: CityGeometry, heights: Hei
       deck === 0 &&
       fromGrade === 0 &&
       toGrade === 0 &&
-      (!roadHeight || (roadHeight.fromM === 0 && roadHeight.toM === 0 && roadHeight.deckM === 0));
+      !heights.walks[l.idx] &&
+      (!roadHeight ||
+        (roadHeight.fromM === 0 &&
+          roadHeight.toM === 0 &&
+          roadHeight.deckM === 0 &&
+          !roadHeight.lift));
     const target = shape.sidewalk
       ? ground
         ? landSidewalks
@@ -350,15 +361,23 @@ export function buildWalk(city: CompiledCity, source: CityGeometry, heights: Hei
           ? heights.nodes[l.node]! -
             heights.terrain.groundAt(city.nodes[l.node]!.pos.x, city.nodes[l.node]!.pos.y)
           : heightAt(
-              { lengthM: l.lengthM, fromM: fromGrade * 5, toM: toGrade * 5, deckM: deck * 5 },
+              {
+                lengthM: l.lengthM,
+                fromM: fromGrade * 5,
+                toM: toGrade * 5,
+                deckM: deck * 5,
+                lift: heights.walks[l.idx],
+              },
               nearestOnPolyline(l.line, p).along,
             )) +
         paving
       );
     });
     const curvedHeight = roadHeight
-      ? roadHeight.fromM !== roadHeight.deckM || roadHeight.toM !== roadHeight.deckM
-      : fromGrade !== deck || toGrade !== deck;
+      ? !!roadHeight.lift ||
+        roadHeight.fromM !== roadHeight.deckM ||
+        roadHeight.toM !== roadHeight.deckM
+      : !!heights.walks[l.idx] || fromGrade !== deck || toGrade !== deck;
     // The corners with their heights; on a ramp split at the longest edge (the first of equals)
     // down to 2 m, each new corner's height looked up once and passed down.
     const emit = (p: Vec2, q: Vec2, r: Vec2, zp: number, zq: number, zr: number) => {

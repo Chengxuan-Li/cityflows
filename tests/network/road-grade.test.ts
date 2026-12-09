@@ -11,7 +11,8 @@ import {
 import { cityGrades } from '../../src/render/grades';
 import { cityHeights, heightAt } from '../../src/render3d/heights';
 import { pickLane3D } from '../../src/render3d/picking';
-import { allocateId, type TripRequest } from '../../src/schema';
+import { walkHeight } from '../../src/render3d/walk';
+import { allocateId, type City, type TripRequest } from '../../src/schema';
 import { createEngine } from '../../src/sim/engine';
 import {
   bodyClearLane,
@@ -361,4 +362,153 @@ test('TASK-515 a road bridge over a waterway clears its navigation class, its ra
     expect(c.heightM).toBe(c.baseM);
   }
   expect(tight.heights.roads.some((r) => r.lift)).toBe(false);
+});
+
+test('TASK-515 attempt 2: a road bridge and its footways rise as one, at the footway grade, or not at all', () => {
+  // The canal bridge of the test above (approaches 300 m), with a layer-1 footway 1.5 m off each
+  // kerb. `reach` is how far the footway stays a bridge from the canal: past it, it lands on
+  // ground walks at a junction. `over`, when set, is a footbridge across the west approach there.
+  const bridge = (reach: number, footways = true, over?: number) => {
+    const { city, node, street } = buildCity('Canal bridge with footways', 5152);
+    const [a, b, c, d] = [node(-320, 0), node(-20, 0), node(20, 0), node(320, 0)];
+    // The footways are mapped (`sidewalk=separate`), as at the Rehderbrücke.
+    for (const r of [...street(a!, b!), ...street(b!, c!), ...street(c!, d!)]) {
+      r.sidewalk = { left: 'separate', right: 'separate' };
+      if (Math.abs(city.nodes[r.from]!.pos.x) === 20 && Math.abs(city.nodes[r.to]!.pos.x) === 20)
+        r.layer = 1;
+    }
+    const nodes: NonNullable<City['walk']>['nodes'] = {},
+      links: NonNullable<City['walk']>['links'] = {};
+    const walkNode = (id: string, x: number, y: number, layer: number) =>
+      (nodes[id] = { id, pos: { x, y }, layer, provenance: { source: 'osm' } });
+    const link = (id: string, from: string, to: string, layer: number) =>
+      (links[id] = {
+        id,
+        from,
+        to,
+        line: [nodes[from]!.pos, nodes[to]!.pos],
+        kind: 'footway',
+        layer,
+        widthM: 1.5,
+        provenance: { source: 'osm' },
+      } as NonNullable<City['walk']>['links'][string]);
+    for (const [side, y] of footways
+      ? ([
+          ['n', 5.25],
+          ['s', -5.25],
+        ] as const)
+      : []) {
+      // Ground walks meet at a junction at each landing.
+      walkNode(`wn:${side}w`, -reach, y, 0);
+      walkNode(`wn:${side}1`, -20, y, 1);
+      walkNode(`wn:${side}2`, 20, y, 1);
+      walkNode(`wn:${side}e`, reach, y, 0);
+      link(`wl:${side}1`, `wn:${side}w`, `wn:${side}1`, 1);
+      link(`wl:${side}2`, `wn:${side}1`, `wn:${side}2`, 1);
+      link(`wl:${side}3`, `wn:${side}2`, `wn:${side}e`, 1);
+      for (const [end, x] of [
+        ['w', -reach],
+        ['e', reach],
+      ] as const)
+        for (const [k, dy] of [
+          [1, 20],
+          [2, -20],
+        ] as const) {
+          walkNode(`wn:${side}${end}${k}`, x + (end === 'w' ? -20 : 20), y + dy, 0);
+          link(`wl:${side}${end}${k}`, `wn:${side}${end}`, `wn:${side}${end}${k}`, 0);
+        }
+    }
+    if (over !== undefined) {
+      walkNode('wn:o1', over, -40, 1);
+      walkNode('wn:o2', over, 40, 1);
+      link('wl:o', 'wn:o1', 'wn:o2', 1);
+    }
+    city.walk = { nodes, links };
+    city.context = {
+      features: [
+        {
+          kind: 'line',
+          class: 'waterway',
+          sub: 'canal',
+          cemt: 'IV',
+          line: [
+            { x: 0, y: -100 },
+            { x: 0, y: 100 },
+          ],
+        },
+      ],
+    };
+    const result = compile(city);
+    if (!result.ok) throw new Error(JSON.stringify(result.diagnostics.slice(0, 3)));
+    const net = result.compiled;
+    const heights = cityHeights(net, city);
+    const road = (x: number) => {
+      const r = net.roads.find((r) => {
+        const xs = r.reference.map((p) => p.x);
+        return (
+          Math.min(...xs) <= x && x <= Math.max(...xs) && r.reference[0]!.x < r.reference.at(-1)!.x
+        );
+      })!;
+      return heightAt(heights.roads[r.idx]!, roadStation(r, { x, y: 0 }));
+    };
+    const footway = (x: number, y = 5.25) => {
+      const l = net.walk.links.find((l) => {
+        const xs = l.line.map((p) => p.x);
+        return (
+          l.kind === 'footway' &&
+          l.line[0]!.y === y &&
+          l.line.at(-1)!.y === y &&
+          Math.min(...xs) <= x &&
+          x <= Math.max(...xs)
+        );
+      })!;
+      return walkHeight(net, heights, l)({ x, y }) - 0.14;
+    };
+    return { net, heights, road, footway };
+  };
+  const steepest = (at: (x: number) => number, from: number, to: number) => {
+    let most = 0;
+    for (let x = from + 1; x <= to; x++) most = Math.max(most, Math.abs(at(x) - at(x - 1)));
+    return most;
+  };
+
+  // Room: the footways stay bridges 120 m out. Road and footways clear 6.05 m over the canal
+  // together, and both ramp at the footway's 6% (DIN 18040), the road on its approaches too.
+  const open = bridge(120);
+  // Each direction's carriageway has the footway at its own kerb; the bridge is all four.
+  expect(open.heights.clearance.map((c) => [c.footways.length, c.heldBy])).toEqual([
+    [1, undefined],
+    [1, undefined],
+  ]);
+  for (const x of [-4, 0, 4]) {
+    expect(open.road(x)).toBeCloseTo(6.05, 6);
+    expect(open.footway(x)).toBeCloseTo(6.05, 6);
+    expect(open.footway(x, -5.25)).toBeCloseTo(6.05, 6);
+  }
+  expect(open.heights.walks.filter(Boolean).length).toBeGreaterThan(0);
+  expect(steepest(open.road, -200, 200)).toBeLessThanOrEqual(0.06 + 1e-6);
+  expect(steepest(open.road, -200, 200)).toBeGreaterThan(0.059);
+  expect(steepest(open.footway, -30, 30)).toBeLessThanOrEqual(0.06 + 1e-6);
+  // Abreast of the road deck the footway is as high as the road.
+  for (const x of [-12, -8, 8, 12]) expect(open.footway(x)).toBeCloseTo(open.road(x), 6);
+
+  // No room: the footways land at junctions 25 m out. 6.05 m is out of their reach, so the road
+  // is held with them, and nothing rises: one bridge rises as a whole or not at all.
+  const tight = bridge(25);
+  for (const c of tight.heights.clearance) {
+    expect(c.heldBy).toBe('junction');
+    expect(c.heightM).toBe(c.baseM);
+  }
+  expect(tight.heights.roads.some((r) => r.lift)).toBe(false);
+  expect(tight.heights.walks.some(Boolean)).toBe(false);
+
+  // A footbridge over the west approach, 60 m out, holds the road there: the deck could rise to
+  // 6.05 m on its own (no footways), but not within 8% of the footbridge.
+  const alone = bridge(0, false);
+  expect(alone.heights.clearance.every((c) => !c.heldBy)).toBe(true);
+  const under = bridge(0, false, -60);
+  for (const c of under.heights.clearance) {
+    expect(c.heldBy).toBe('footbridge');
+    expect(c.heightM).toBe(c.baseM);
+  }
 });

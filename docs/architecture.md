@@ -834,9 +834,13 @@ deck clears the waterway's navigation clearance (`network/navigation.ts`, TASK-5
 waterway's drawn width, and ramps it down at no more than 8%, 4% on a motorway (DMRB CD 109
 Table 5.1), across continuation nodes onto the approaches, its own crest re-graded the same way
 (`raiseOverWaterways` in `render3d/heights.ts`). Junctions, dead ends, bus stops, place entrances,
-rail on or over the road, overpasses and tunnels hold their heights and bound the rise to the same
-grade; a deck they hold short is left as it is and reported (`cityHeights(...).clearance`), not
-forced up, and no surface is lowered.
+rail on or over the road, overpasses, footbridges and tunnels hold their heights and bound the
+rise to the same grade; a deck they hold short is left as it is and reported
+(`cityHeights(...).clearance`), not forced up, and no surface is lowered. A bridge is the road, the
+carriageways beside it over the same water (within 10 m) and the mapped footways beside any of them
+(within a 2.5 m pavement and their own width of the kerb): the footways take the same rise
+(`cityHeights(...).walks`, by walk link), all of it ramps at the footway's 6% (DIN 18040), and it
+rises as a whole or not at all.
 `laneHeightAt` keeps the grade profile: a raised stretch only gains height over what it already
 clears, so the levels the simulation tells apart are the same.
 
