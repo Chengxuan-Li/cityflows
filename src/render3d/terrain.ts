@@ -2,7 +2,7 @@ import { BufferGeometry, Float32BufferAttribute, ShapeUtils, Vector2 } from 'thr
 import { booleanOpD, ClipType, FillRule, areaD, simplifyPathD } from 'clipper2-ts';
 import { computeVertexNormals, mergeVertices } from './buffers';
 import Flatbush from 'flatbush';
-import { pointInPolygon } from '../geo/polyline';
+import { pointInPolygon, preparePolygon } from '../geo/polyline';
 import type { Vec2 } from '../geo/vec2';
 import type { City, ContextFeature } from '../schema/city';
 import type { Bounds } from '../render/camera';
@@ -12,7 +12,110 @@ export interface Terrain {
   groundAt(x: number, y: number): number;
   surfaceAt(x: number, y: number): number;
   patches: { rings: Vec2[][]; level: number; bounds: Bounds; building: boolean }[];
-  patchIndex?: Flatbush;
+  patchAreas?: PreparedAreas;
+}
+
+/** TASK-514: polygons (outer ring, then holes) prepared so that a triangle no polygon edge
+ * touches is classified by its centre alone, wholly inside or outside each polygon; only the
+ * triangles an edge touches need clipping. */
+export interface PreparedAreas {
+  /** The areas whose bounds overlap the box, in index order. */
+  near(minX: number, minY: number, maxX: number, maxY: number): number[];
+  /** The areas with an edge touching the closed triangle. */
+  crossing(triangle: readonly Vec2[]): Set<number>;
+  /** Even-odd over the area's rings. */
+  contains(area: number, point: Vec2): boolean;
+}
+
+export function prepareAreas(areas: readonly (readonly (readonly Vec2[])[])[]): PreparedAreas {
+  const edgeCount = areas.reduce(
+    (sum, rings) => sum + rings.reduce((n, ring) => n + ring.length, 0),
+    0,
+  );
+  const index = new Flatbush(Math.max(1, areas.length));
+  for (const rings of areas) {
+    let minX = Infinity,
+      minY = Infinity,
+      maxX = -Infinity,
+      maxY = -Infinity;
+    for (const p of rings[0] ?? []) {
+      minX = Math.min(minX, p.x);
+      minY = Math.min(minY, p.y);
+      maxX = Math.max(maxX, p.x);
+      maxY = Math.max(maxY, p.y);
+    }
+    index.add(minX, minY, maxX, maxY);
+  }
+  if (!areas.length) index.add(0, 0, 0, 0);
+  index.finish();
+  const edges = new Flatbush(Math.max(1, edgeCount));
+  const segments = new Float64Array(Math.max(1, edgeCount) * 4),
+    owners = new Int32Array(Math.max(1, edgeCount));
+  let e = 0;
+  areas.forEach((rings, area) => {
+    for (const ring of rings)
+      for (let i = 0; i < ring.length; i++) {
+        const a = ring[i]!,
+          b = ring[(i + 1) % ring.length]!;
+        segments.set([a.x, a.y, b.x, b.y], e * 4);
+        owners[e++] = area;
+        edges.add(Math.min(a.x, b.x), Math.min(a.y, b.y), Math.max(a.x, b.x), Math.max(a.y, b.y));
+      }
+  });
+  if (!edgeCount) edges.add(Infinity, Infinity, Infinity, Infinity);
+  edges.finish();
+  const testers: ((p: Vec2) => boolean)[][] = [];
+  return {
+    near: (minX, minY, maxX, maxY) =>
+      areas.length ? index.search(minX, minY, maxX, maxY).sort((a, b) => a - b) : [],
+    crossing(triangle) {
+      const found = new Set<number>();
+      if (!edgeCount) return found;
+      const [p, q, r] = triangle as [Vec2, Vec2, Vec2];
+      for (const i of edges.search(
+        Math.min(p.x, q.x, r.x),
+        Math.min(p.y, q.y, r.y),
+        Math.max(p.x, q.x, r.x),
+        Math.max(p.y, q.y, r.y),
+      ))
+        if (!found.has(owners[i]!) && segmentTouches(segments, i * 4, p, q, r))
+          found.add(owners[i]!);
+      return found;
+    },
+    contains(area, point) {
+      testers[area] ??= areas[area]!.map((ring) => preparePolygon([...ring, ring[0]!]));
+      let inside = false;
+      for (const test of testers[area]!) if (test(point)) inside = !inside;
+      return inside;
+    },
+  };
+}
+
+/** Separating axes of a segment and a closed triangle; a margin keeps near touches as touches. */
+function segmentTouches(s: Float64Array, at: number, p: Vec2, q: Vec2, r: Vec2) {
+  const ax = s[at]!,
+    ay = s[at + 1]!,
+    bx = s[at + 2]!,
+    by = s[at + 3]!;
+  const separated = (nx: number, ny: number) => {
+    const margin = 1e-7 * Math.hypot(nx, ny);
+    if (!margin) return false;
+    const s0 = nx * ax + ny * ay,
+      s1 = nx * bx + ny * by;
+    const t0 = nx * p.x + ny * p.y,
+      t1 = nx * q.x + ny * q.y,
+      t2 = nx * r.x + ny * r.y;
+    return (
+      Math.max(s0, s1) < Math.min(t0, t1, t2) - margin ||
+      Math.max(t0, t1, t2) < Math.min(s0, s1) - margin
+    );
+  };
+  return !(
+    separated(ay - by, bx - ax) ||
+    separated(p.y - q.y, q.x - p.x) ||
+    separated(q.y - r.y, r.x - q.x) ||
+    separated(r.y - p.y, p.x - r.x)
+  );
 }
 
 /** Share vertices before GPU upload; the clipped triangles otherwise repeat every corner. */
@@ -28,9 +131,13 @@ export function createTerrain(
   grid?: City['terrain'],
   features: readonly ContextFeature[] = [],
 ): Terrain {
+  // TASK-514: decoded once into metres above `baseM`; every 3D vertex on terrain reads it.
   const binary = grid ? atob(grid.heights) : '';
-  const bytes = Uint8Array.from(binary, (c) => c.charCodeAt(0));
-  const data = new DataView(bytes.buffer);
+  const heights = new Float64Array(binary.length / 2);
+  for (let i = 0; i < heights.length; i++) {
+    const value = binary.charCodeAt(2 * i) | (binary.charCodeAt(2 * i + 1) << 8);
+    heights[i] = ((value << 16) >> 16) / 10;
+  }
   const groundAt = (x: number, y: number): number => {
     if (!grid) return 0;
     const col = Math.max(0, Math.min(grid.cols - 1, (x - grid.originM.x) / grid.cellM));
@@ -39,13 +146,20 @@ export function createTerrain(
       r = Math.min(grid.rows - 2, Math.floor(row));
     const dx = col - c,
       dy = row - r;
-    const at = (c: number, r: number) => data.getInt16((r * grid.cols + c) * 2, true) / 10;
+    const i = r * grid.cols + c;
     return (
       grid.baseM +
-      (at(c, r) * (1 - dx) + at(c + 1, r) * dx) * (1 - dy) +
-      (at(c, r + 1) * (1 - dx) + at(c + 1, r + 1) * dx) * dy
+      (heights[i]! * (1 - dx) + heights[i + 1]! * dx) * (1 - dy) +
+      (heights[i + grid.cols]! * (1 - dx) + heights[i + grid.cols + 1]! * dx) * dy
     );
   };
+  // A grid node's height, clamped to the grid as `groundAt` clamps it.
+  const node = (col: number, row: number) =>
+    grid!.baseM +
+    heights[
+      Math.max(0, Math.min(grid!.rows - 1, row)) * grid!.cols +
+        Math.max(0, Math.min(grid!.cols - 1, col))
+    ]!;
   const surfaceAt = (x: number, y: number) => {
     if (!grid) return 0;
     const col = Math.floor((x - grid.originM.x) / grid.cellM),
@@ -55,17 +169,11 @@ export function createTerrain(
     const dx = (x - x0) / grid.cellM,
       dy = (y - y0) / grid.cellM;
     if (dx + dy <= 1) {
-      const h = groundAt(x0, y0);
-      return (
-        h + (groundAt(x0 + grid.cellM, y0) - h) * dx + (groundAt(x0, y0 + grid.cellM) - h) * dy
-      );
+      const h = node(col, row);
+      return h + (node(col + 1, row) - h) * dx + (node(col, row + 1) - h) * dy;
     }
-    const h = groundAt(x0 + grid.cellM, y0 + grid.cellM);
-    return (
-      h +
-      (groundAt(x0, y0 + grid.cellM) - h) * (1 - dx) +
-      (groundAt(x0 + grid.cellM, y0) - h) * (1 - dy)
-    );
+    const h = node(col + 1, row + 1);
+    return h + (node(col, row + 1) - h) * (1 - dx) + (node(col + 1, row) - h) * (1 - dy);
   };
   const patches = grid
     ? features.flatMap((feature) =>
@@ -85,27 +193,32 @@ export function createTerrain(
     : [];
   const terrain: Terrain = { grid, groundAt, surfaceAt, patches };
   if (patches.length) {
-    terrain.patchIndex = new Flatbush(patches.length);
-    for (const area of patches) {
-      area.level = lowestGround(area.rings, terrain, area.building);
-      const b = area.bounds;
-      terrain.patchIndex.add(b.minX, b.minY, b.maxX, b.maxY);
-    }
-    terrain.patchIndex.finish();
+    for (const area of patches) area.level = lowestGround(area.rings, terrain, area.building);
+    terrain.patchAreas = prepareAreas(patches.map((patch) => patch.rings));
   }
   return terrain;
 }
 
-function ringBounds(ring: Vec2[]): Bounds {
-  return {
-    minX: Math.min(...ring.map((p) => p.x)),
-    minY: Math.min(...ring.map((p) => p.y)),
-    maxX: Math.max(...ring.map((p) => p.x)),
-    maxY: Math.max(...ring.map((p) => p.y)),
-  };
+function ringBounds(ring: readonly Vec2[]): Bounds {
+  let minX = Infinity,
+    minY = Infinity,
+    maxX = -Infinity,
+    maxY = -Infinity;
+  for (const p of ring) {
+    if (p.x < minX) minX = p.x;
+    if (p.x > maxX) maxX = p.x;
+    if (p.y < minY) minY = p.y;
+    if (p.y > maxY) maxY = p.y;
+  }
+  return { minX, minY, maxX, maxY };
 }
+/** The ids of the patches whose bounds overlap the box. */
 const nearbyPatches = (terrain: Terrain, b: Bounds) =>
-  terrain.patchIndex?.search(b.minX, b.minY, b.maxX, b.maxY).map((i) => terrain.patches[i]!) ?? [];
+  terrain.patchAreas?.near(b.minX, b.minY, b.maxX, b.maxY) ?? [];
+const centreOf = ([a, b, c]: readonly Vec2[]) => ({
+  x: (a!.x + b!.x + c!.x) / 3,
+  y: (a!.y + b!.y + c!.y) / 3,
+});
 
 /** Beyond the sampled extent each axis is constant; retain only its two outer strips. */
 function gridAxis(min: number, max: number, origin: number, count: number, step: number) {
@@ -135,38 +248,36 @@ export function triangulate(rings: Vec2[][], simplify = true): Vec2[][] {
 }
 
 /** Union flat asphalt within each terrain triangle, avoiding the strip seams that
- * would otherwise multiply into thousands of tiny clipped triangles. */
+ * would otherwise multiply into thousands of tiny clipped triangles. Each nearby area is first
+ * cut to the cell (Sutherland-Hodgman, exact for any ring against a rectangle), so the union
+ * sees a few vertices instead of whole road outlines (TASK-514: 5 s in Sindelfingen). */
 export function terrainAreas(rings: Vec2[][], terrain: Terrain) {
   rings = rings.map((ring) => (areaD(ring) < 0 ? [...ring].reverse() : ring));
   const positions: number[] = [];
   if (rings.length) {
-    const index = new Flatbush(rings.length),
-      bounds = rings.map(ringBounds);
-    for (const b of bounds) index.add(b.minX, b.minY, b.maxX, b.maxY);
+    const index = new Flatbush(rings.length);
+    for (const ring of rings) {
+      const b = ringBounds(ring);
+      index.add(b.minX, b.minY, b.maxX, b.maxY);
+    }
     index.finish();
     const grid = terrain.grid!,
       step = grid.cellM;
-    const xs = gridAxis(
-      Math.min(...bounds.map((b) => b.minX)),
-      Math.max(...bounds.map((b) => b.maxX)),
-      grid.originM.x,
-      grid.cols,
-      step,
-    );
-    const ys = gridAxis(
-      Math.min(...bounds.map((b) => b.minY)),
-      Math.max(...bounds.map((b) => b.maxY)),
-      grid.originM.y,
-      grid.rows,
-      step,
-    );
+    const xs = gridAxis(index.minX, index.maxX, grid.originM.x, grid.cols, step);
+    const ys = gridAxis(index.minY, index.maxY, grid.originM.y, grid.rows, step);
     for (let row = 0; row < ys.length - 1; row++)
       for (let col = 0; col < xs.length - 1; col++) {
         const x = xs[col]!,
           y = ys[row]!,
           right = xs[col + 1]!,
           bottom = ys[row + 1]!;
-        const nearby = index.search(x, y, right, bottom).map((i) => rings[i]!);
+        const nearby = index.search(x, y, right, bottom).flatMap((i) => {
+          let ring = clipRing(rings[i]!, (p) => p.x - x);
+          ring = clipRing(ring, (p) => right - p.x);
+          ring = clipRing(ring, (p) => p.y - y);
+          ring = clipRing(ring, (p) => bottom - p.y);
+          return ring.length >= 3 ? [ring] : [];
+        });
         if (!nearby.length) continue;
         const cell = [
           { x, y },
@@ -210,8 +321,123 @@ export function terrainAreas(rings: Vec2[][], terrain: Terrain) {
   return merged;
 }
 
+/** Cuts a triangle by the grid's cells and, inside the grid, by each cell's fixed fold
+ * (x + y constant), so each piece lies on one plane of the ground; the pieces keep the
+ * triangle's winding. */
+function gridPieces(
+  triangle: readonly Vec2[],
+  grid: NonNullable<City['terrain']>,
+  emit: (a: Vec2, b: Vec2, c: Vec2) => void,
+) {
+  const step = grid.cellM;
+  const xs = gridAxis(
+    Math.min(triangle[0]!.x, triangle[1]!.x, triangle[2]!.x),
+    Math.max(triangle[0]!.x, triangle[1]!.x, triangle[2]!.x),
+    grid.originM.x,
+    grid.cols,
+    step,
+  );
+  const ys = gridAxis(
+    Math.min(triangle[0]!.y, triangle[1]!.y, triangle[2]!.y),
+    Math.max(triangle[0]!.y, triangle[1]!.y, triangle[2]!.y),
+    grid.originM.y,
+    grid.rows,
+    step,
+  );
+  for (let row = 0; row < ys.length - 1; row++)
+    for (let col = 0; col < xs.length - 1; col++) {
+      const left = xs[col]!,
+        right = xs[col + 1]!,
+        top = ys[row]!,
+        bottom = ys[row + 1]!;
+      let ring = clipRing(triangle, (p) => p.x - left);
+      ring = clipRing(ring, (p) => right - p.x);
+      ring = clipRing(ring, (p) => p.y - top);
+      ring = clipRing(ring, (p) => bottom - p.y);
+      if (ring.length < 3) continue;
+      const c = Math.floor(((left + right) / 2 - grid.originM.x) / step),
+        r = Math.floor(((top + bottom) / 2 - grid.originM.y) / step);
+      const inside = c >= 0 && c < grid.cols - 1 && r >= 0 && r < grid.rows - 1;
+      const x = grid.originM.x + c * step,
+        y = grid.originM.y + r * step;
+      for (const side of inside ? [-1, 1] : [0]) {
+        const half = side ? clipRing(ring, (p) => side * (p.x - x + p.y - y - step)) : ring;
+        for (let j = 1; j < half.length - 1; j++) {
+          const a = half[0]!,
+            b = half[j]!,
+            c = half[j + 1]!;
+          if (Math.abs((b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)) < 1e-8) continue;
+          emit(a, b, c);
+        }
+      }
+    }
+}
+
+/** Sutherland-Hodgman: the part of a convex ring where the distance is not negative. */
+function clipRing(ring: readonly Vec2[], distance: (p: Vec2) => number) {
+  const result: Vec2[] = [];
+  for (let i = 0; i < ring.length; i++) {
+    const a = ring[i]!,
+      b = ring[(i + 1) % ring.length]!,
+      da = distance(a),
+      db = distance(b);
+    if (da >= 0) result.push(a);
+    if (da >= 0 !== db >= 0) {
+      const t = da / (da - db);
+      result.push({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t });
+    }
+  }
+  return result;
+}
+
+/** A ground triangle within about 3 degrees of the vertical (an excavation bank): its plane is
+ * too near singular to carry heights to clipped pieces. `det` is twice its signed plan area. */
+export function steep(
+  a: Vec2 & { h: number },
+  b: Vec2 & { h: number },
+  c: Vec2 & { h: number },
+  det: number,
+) {
+  const ux = b.x - a.x,
+    uy = b.y - a.y,
+    uh = b.h - a.h,
+    vx = c.x - a.x,
+    vy = c.y - a.y,
+    vh = c.h - a.h;
+  const nx = uy * vh - uh * vy,
+    ny = uh * vx - ux * vh;
+  return Math.abs(det) < 1e-8 || Math.abs(det) < 0.05 * Math.hypot(nx, ny, det);
+}
+
+/** TASK-514: `rings` cut to a box (each ring on its own, so holes stay holes). Within the box
+ * the cut rings cover exactly what the rings cover; any slivers the cut leaves lie on the box's
+ * edges, so a boolean operation on a shape `marginM` inside the box gives the same result
+ * while clipping a few vertices rather than a whole land-use outline. Short rings are kept. */
+export function cropRings(
+  rings: Vec2[][],
+  minX: number,
+  minY: number,
+  maxX: number,
+  maxY: number,
+  marginM = 1,
+) {
+  if (rings.every((ring) => ring.length <= 32)) return rings;
+  const x0 = minX - marginM,
+    y0 = minY - marginM,
+    x1 = maxX + marginM,
+    y1 = maxY + marginM;
+  return rings.flatMap((ring) => {
+    if (ring.length <= 32) return [ring];
+    let cut = clipRing(ring, (p) => p.x - x0);
+    cut = clipRing(cut, (p) => x1 - p.x);
+    cut = clipRing(cut, (p) => p.y - y0);
+    cut = clipRing(cut, (p) => y1 - p.y);
+    return cut.length >= 3 ? [cut] : [];
+  });
+}
+
 /** Excavate water and building footprints, retaining island/courtyard holes. */
-function cutGround(geometry: BufferGeometry, terrain: Terrain) {
+function cutGround(geometry: BufferGeometry, terrain: Terrain, offset = 0) {
   if (!terrain.patches.length) return geometry;
   const input = geometry.index ? geometry.toNonIndexed() : geometry;
   const p = input.getAttribute('position'),
@@ -223,19 +449,29 @@ function cutGround(geometry: BufferGeometry, terrain: Terrain) {
     const nearby = nearbyPatches(terrain, ringBounds(triangle));
     let pieces = [triangle];
     if (nearby.length) {
-      if (areaD(triangle) < 0) triangle.reverse();
-      const rings = booleanOpD(
-        ClipType.Difference,
-        [triangle],
-        nearby.flatMap((area) => area.rings),
-        FillRule.NonZero,
-        5,
-      );
-      pieces = triangulate(rings).map((triangle) => triangle.reverse());
+      // A patch no edge touches holds the whole triangle or none of it; only the patches that
+      // cross it cut it, wound as the clipping winds its pieces.
+      const crossing = terrain.patchAreas!.crossing(triangle);
+      const centre = centreOf(triangle);
+      if (nearby.some((id) => !crossing.has(id) && terrain.patchAreas!.contains(id, centre)))
+        continue;
+      if (!crossing.size) {
+        if (areaD(triangle) > 0) triangle.reverse();
+      } else {
+        if (areaD(triangle) < 0) triangle.reverse();
+        const rings = booleanOpD(
+          ClipType.Difference,
+          [triangle],
+          [...crossing].flatMap((id) => terrain.patches[id]!.rings),
+          FillRule.NonZero,
+          5,
+        );
+        pieces = triangulate(rings).map((triangle) => triangle.reverse());
+      }
     }
     for (const part of pieces)
       for (const vertex of part) {
-        positions.push(vertex.x, terrain.surfaceAt(vertex.x, vertex.y), vertex.y);
+        positions.push(vertex.x, terrain.surfaceAt(vertex.x, vertex.y) + offset, vertex.y);
         if (color) colors.push(color.getX(i), color.getY(i), color.getZ(i));
       }
   }
@@ -256,11 +492,21 @@ function mergeGroundPlanes(geometry: BufferGeometry, terrain: Terrain, offset: n
   const input = geometry.index ? geometry.toNonIndexed() : geometry;
   const p = input.getAttribute('position'),
     positions: number[] = [];
-  const planes = new Map<string, { sx: number; sy: number; k: number; rings: Vec2[][] }>();
-  type Corner = Vec2 & { h: number; plane: string; shared: boolean };
-  const corners = new Map<string, Corner[]>();
-  const pointKey = (p: Vec2) => [Math.round(p.x * 1e5), Math.round(p.y * 1e5)].join(',');
+  // TASK-514: planes and corners keyed by numbers (nested maps), not joined strings.
+  interface Plane {
+    id: number;
+    sx: number;
+    sy: number;
+    k: number;
+    rings: Vec2[][];
+  }
+  const planes: Plane[] = [];
+  const planeIndex = new Map<number, Map<number, Map<number, Plane>>>();
+  type Corner = Vec2 & { h: number; plane: number; shared: boolean };
+  const corners = new Map<number, Map<number, Corner[]>>();
+  const cornersAt = (p: Vec2) => corners.get(Math.round(p.x * 1e5))?.get(Math.round(p.y * 1e5));
   const step = 0.1 / grid.cellM;
+  let unmerged = 0;
   for (let i = 0; i < p.count; i += 3) {
     const vertices = [0, 1, 2].map((j) => ({
       x: p.getX(i + j),
@@ -299,35 +545,47 @@ function mergeGroundPlanes(geometry: BufferGeometry, terrain: Terrain, offset: n
         (v) =>
           Math.abs(v.h - k - sx * (v.x - grid.originM.x) - sy * (v.y - grid.originM.y)) > 0.0001,
       );
-    const key = valid ? [sx, sy, k].join(',') : `unmerged:${i}`;
+    let plane: Plane | undefined;
+    if (valid) {
+      // As the joined-string key did, -0 and 0 are one slope.
+      let bySy = planeIndex.get(sx + 0);
+      if (!bySy) planeIndex.set(sx + 0, (bySy = new Map()));
+      let byK = bySy.get(sy + 0);
+      if (!byK) bySy.set(sy + 0, (byK = new Map()));
+      plane = byK.get(k);
+      if (!plane) {
+        plane = { id: planes.length, sx, sy, k, rings: [] };
+        byK.set(k, plane);
+        planes.push(plane);
+      }
+    }
+    const id = plane ? plane.id : -++unmerged;
     for (const v of vertices) {
-      const keyXY = pointKey(v),
-        list = corners.get(keyXY) ?? [];
+      const kx = Math.round(v.x * 1e5),
+        ky = Math.round(v.y * 1e5);
+      let column = corners.get(kx);
+      if (!column) corners.set(kx, (column = new Map()));
+      let list = column.get(ky);
+      if (!list) column.set(ky, (list = []));
       const stored = list.find((p) => p.h === v.h);
       if (stored) {
-        if (stored.plane !== key) stored.shared = true;
-      } else list.push({ ...v, plane: key, shared: false });
-      corners.set(keyXY, list);
+        if (stored.plane !== id) stored.shared = true;
+      } else list.push({ ...v, plane: id, shared: false });
     }
-    if (!valid) {
+    if (!plane) {
       for (const v of vertices) positions.push(v.x, v.h, v.y);
       continue;
-    }
-    let plane = planes.get(key);
-    if (!plane) {
-      plane = { sx, sy, k, rings: [] };
-      planes.set(key, plane);
     }
     const ring = vertices.map(({ x, y }) => ({ x, y }));
     if (areaD(ring) < 0) ring.reverse();
     plane.rings.push(ring);
   }
-  for (const { sx, sy, k, rings } of planes.values()) {
+  for (const { sx, sy, k, rings } of planes) {
     const height = (v: Vec2) => k + sx * (v.x - grid.originM.x) + sy * (v.y - grid.originM.y);
     const corner = (v: Vec2) => {
       let closest: Corner | undefined;
       let distance = 0.0002;
-      for (const c of corners.get(pointKey(v)) ?? []) {
+      for (const c of cornersAt(v) ?? []) {
         const d = Math.abs(c.h - height(v));
         if (d < distance) {
           closest = c;
@@ -346,7 +604,12 @@ function mergeGroundPlanes(geometry: BufferGeometry, terrain: Terrain, offset: n
         return Math.abs((v.x - a.x) * (b.y - v.y) - (v.y - a.y) * (b.x - v.x)) > 1e-8;
       }),
     );
-    for (const triangle of triangulate(paths, false))
+    // A lone triangle triangulates to itself (wound positive, as triangulating winds it).
+    const triangles =
+      paths.length === 1 && paths[0]!.length === 3 && union[0]!.length === 3
+        ? [areaD(paths[0]!) > 0 ? [...paths[0]!] : [...paths[0]!].reverse()]
+        : triangulate(paths, false);
+    for (const triangle of triangles)
       for (const v of triangle.reverse()) {
         const original = corner(v);
         positions.push(original?.x ?? v.x, original?.h ?? height(v), original?.y ?? v.y);
@@ -401,7 +664,23 @@ export function groundMesh(terrain: Terrain, bounds: Bounds, offset = 0) {
   geometry.setIndex(indices);
   computeVertexNormals(geometry);
   if (terrain.grid) {
-    geometry = drape(geometry, terrain, offset);
+    const grid = terrain.grid;
+    const onLine = (v: number, origin: number, count: number) => {
+      const n = (v - origin) / grid.cellM;
+      return n <= 0 || n >= count - 1 || Number.isInteger(n);
+    };
+    // TASK-514: with every edge on or beyond the grid's lines the mesh is the grid's own
+    // triangles, which only the patches cut; a basemap tile's partial cells are draped.
+    if (
+      ![
+        onLine(bounds.minX, grid.originM.x, grid.cols),
+        onLine(bounds.maxX, grid.originM.x, grid.cols),
+        onLine(bounds.minY, grid.originM.y, grid.rows),
+        onLine(bounds.maxY, grid.originM.y, grid.rows),
+      ].every(Boolean)
+    )
+      geometry = drape(geometry, terrain, offset);
+    else if (terrain.patches.length) geometry = cutGround(geometry, terrain, offset);
     const p = geometry.getAttribute('position'),
       uv: number[] = [];
     for (let i = 0; i < p.count; i++)
@@ -422,7 +701,8 @@ export function groundMesh(terrain: Terrain, bounds: Bounds, offset = 0) {
       { x: bounds.maxX, y: bounds.maxY },
       { x: bounds.minX, y: bounds.maxY },
     ];
-    for (const area of patches) {
+    for (const id of patches) {
+      const area = terrain.patches[id]!;
       const rings = booleanOpD(ClipType.Intersection, area.rings, [rectangle], FillRule.EvenOdd, 5);
       for (const triangle of triangulate(rings))
         for (const p of triangle.reverse()) positions.push(p.x, area.level + offset, p.y);
@@ -442,7 +722,13 @@ export function groundMesh(terrain: Terrain, bounds: Bounds, offset = 0) {
   geometry = mergeGroundPlanes(geometry, terrain, offset);
   // Excavation sides belong to the ground, even when Buildings/Surroundings is hidden.
   const positionsWithBanks = Array.from(geometry.getAttribute('position').array);
-  for (const patch of patches)
+  const grid = terrain.grid;
+  // The grid lines from first to last that can lie between two values, a line either side.
+  const lines = (u: number, v: number, origin: number, first: number, last: number) => [
+    Math.max(first, Math.ceil((Math.min(u, v) - origin) / grid.cellM) - 1),
+    Math.min(last, Math.floor((Math.max(u, v) - origin) / grid.cellM) + 1),
+  ];
+  for (const patch of patches.map((id) => terrain.patches[id]!))
     for (const ring of patch.rings)
       for (let i = 0; i < ring.length; i++) {
         const a = ring[i]!,
@@ -454,12 +740,14 @@ export function groundMesh(terrain: Terrain, bounds: Bounds, offset = 0) {
           const t = (value - start) / delta;
           if (t > 0 && t < 1) cuts.push(t);
         };
-        const grid = terrain.grid;
-        for (let c = 0; c < grid.cols; c++) crossing(grid.originM.x + c * grid.cellM, a.x, dx);
-        for (let r = 0; r < grid.rows; r++) crossing(grid.originM.y + r * grid.cellM, a.y, dy);
+        const [c0, c1] = lines(a.x, b.x, grid.originM.x, 0, grid.cols - 1);
+        for (let c = c0!; c <= c1!; c++) crossing(grid.originM.x + c * grid.cellM, a.x, dx);
+        const [r0, r1] = lines(a.y, b.y, grid.originM.y, 0, grid.rows - 1);
+        for (let r = r0!; r <= r1!; r++) crossing(grid.originM.y + r * grid.cellM, a.y, dy);
         // The fixed diagonal folds at x+y = origin.x+origin.y + k*cellM.
-        for (let k = 1; k < grid.cols + grid.rows - 2; k++)
-          crossing(grid.originM.x + grid.originM.y + k * grid.cellM, a.x + a.y, dx + dy);
+        const diagonal = grid.originM.x + grid.originM.y;
+        const [k0, k1] = lines(a.x + a.y, b.x + b.y, diagonal, 1, grid.cols + grid.rows - 3);
+        for (let k = k0!; k <= k1!; k++) crossing(diagonal + k * grid.cellM, a.x + a.y, dx + dy);
         for (const x of [bounds.minX, bounds.maxX]) crossing(x, a.x, dx);
         for (const y of [bounds.minY, bounds.maxY]) crossing(y, a.y, dy);
         cuts.sort((a, b) => a - b);
@@ -513,16 +801,7 @@ export function groundMesh(terrain: Terrain, bounds: Bounds, offset = 0) {
 /** TASK-201: the ground inside a polygon import's boundary ring (local metres, open), each
  * triangle cut where the ring crosses it and kept on its own plane. */
 export function clipGround(ground: BufferGeometry, ring: Vec2[]) {
-  const closed = [...ring, ring[0]!];
-  const edges = ring.map((a, i) => {
-    const b = ring[(i + 1) % ring.length]!;
-    return {
-      minX: Math.min(a.x, b.x),
-      minY: Math.min(a.y, b.y),
-      maxX: Math.max(a.x, b.x),
-      maxY: Math.max(a.y, b.y),
-    };
-  });
+  const boundary = prepareAreas([[ring]]);
   const p = ground.getAttribute('position');
   const count = ground.index?.count ?? p.count;
   const positions: number[] = [];
@@ -533,24 +812,29 @@ export function clipGround(ground: BufferGeometry, ring: Vec2[]) {
       Vec2 & { h: number },
       Vec2 & { h: number },
     ];
-    const minX = Math.min(a.x, b.x, c.x),
-      minY = Math.min(a.y, b.y, c.y),
-      maxX = Math.max(a.x, b.x, c.x),
-      maxY = Math.max(a.y, b.y, c.y);
-    const crossed = edges.some(
-      (e) => e.minX <= maxX && e.maxX >= minX && e.minY <= maxY && e.maxY >= minY,
-    );
     const det = (b.x - a.x) * (c.y - a.y) - (c.x - a.x) * (b.y - a.y);
-    if (!crossed || Math.abs(det) < 1e-8) {
+    if (steep(a, b, c, det) || !boundary.crossing([a, b, c]).size) {
       // Wholly inside or outside; a vertical bank goes with its midpoint.
-      const centre = { x: (a.x + b.x + c.x) / 3, y: (a.y + b.y + c.y) / 3 };
-      if (pointInPolygon(centre, closed)) for (const v of [a, b, c]) positions.push(v.x, v.h, v.y);
+      if (boundary.contains(0, centreOf([a, b, c])))
+        for (const v of [a, b, c]) positions.push(v.x, v.h, v.y);
       continue;
     }
     const triangle = [a, b, c].map(({ x, y }) => ({ x, y }));
     if (areaD(triangle) < 0) triangle.reverse();
     for (const piece of triangulate(
-      booleanOpD(ClipType.Intersection, [triangle], [ring], FillRule.NonZero, 5),
+      booleanOpD(
+        ClipType.Intersection,
+        [triangle],
+        cropRings(
+          [ring],
+          Math.min(a.x, b.x, c.x),
+          Math.min(a.y, b.y, c.y),
+          Math.max(a.x, b.x, c.x),
+          Math.max(a.y, b.y, c.y),
+        ),
+        FillRule.NonZero,
+        5,
+      ),
       false,
     ))
       for (const v of areaD(piece) * det > 0 ? piece : piece.reverse()) {
@@ -582,15 +866,20 @@ export function drape(
     for (let i = 0; i < p.count; i += 3) {
       const triangle = [0, 1, 2].map((j) => ({ x: p.getX(i + j), y: p.getZ(i + j) }));
       if (areaD(triangle) < 0) triangle.reverse();
-      for (const area of nearbyPatches(terrain, ringBounds(triangle))) {
-        const rings = booleanOpD(
-          ClipType.Intersection,
-          [triangle],
-          area.rings,
-          FillRule.EvenOdd,
-          5,
-        );
-        for (const part of triangulate(rings))
+      const nearby = nearbyPatches(terrain, ringBounds(triangle));
+      const crossing = nearby.length ? terrain.patchAreas!.crossing(triangle) : undefined;
+      const centre = centreOf(triangle);
+      for (const id of nearby) {
+        const area = terrain.patches[id]!;
+        // A patch no edge touches holds the whole triangle or none of it.
+        const rings = crossing!.has(id)
+          ? booleanOpD(ClipType.Intersection, [triangle], area.rings, FillRule.EvenOdd, 5)
+          : terrain.patchAreas!.contains(id, centre)
+            ? [triangle]
+            : [];
+        for (const part of rings.length === 1 && rings[0] === triangle
+          ? [[...triangle]]
+          : triangulate(rings))
           for (const vertex of part.reverse()) {
             patchPositions.push(vertex.x, area.level + offset, vertex.y);
             if (colors) patchColors.push(colors.getX(i), colors.getY(i), colors.getZ(i));
@@ -605,29 +894,15 @@ export function drape(
   const values: number[] = [];
   const inputColors = input.getAttribute('color'),
     colors: number[] = [];
-  const step = terrain.grid!.cellM;
-  const clip = (ring: Vec2[], distance: (p: Vec2) => number) => {
-    const result: Vec2[] = [];
-    for (let i = 0; i < ring.length; i++) {
-      const a = ring[i]!,
-        b = ring[(i + 1) % ring.length]!,
-        da = distance(a),
-        db = distance(b);
-      if (da >= 0) result.push(a);
-      if (da >= 0 !== db >= 0) {
-        const t = da / (da - db);
-        result.push({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t });
-      }
-    }
-    return result;
-  };
   for (let i = 0; i < position.count; i += 3) {
     const at = (j: number) => ({ x: position.getX(j), y: position.getZ(j) });
     const triangle = [at(i), at(i + 1), at(i + 2)];
     const [a, b, c] = triangle as [Vec2, Vec2, Vec2];
     const denominator = (b.y - c.y) * (a.x - c.x) + (c.x - b.x) * (a.y - c.y);
     if (Math.abs(denominator) < 1e-10) continue;
-    const heights = triangle.map((p, j) => position.getY(i + j) - terrain.surfaceAt(p.x, p.y));
+    const heights = relative
+      ? triangle.map((p, j) => position.getY(i + j) - terrain.surfaceAt(p.x, p.y))
+      : [];
     const relativeHeight = (p: Vec2) => {
       if (!relative) return 0;
       const u = ((b.y - c.y) * (p.x - c.x) + (c.x - b.x) * (p.y - c.y)) / denominator;
@@ -637,49 +912,12 @@ export function drape(
     const color = inputColors
       ? [inputColors.getX(i), inputColors.getY(i), inputColors.getZ(i)]
       : [];
-    const xs = gridAxis(
-      Math.min(...triangle.map((p) => p.x)),
-      Math.max(...triangle.map((p) => p.x)),
-      terrain.grid!.originM.x,
-      terrain.grid!.cols,
-      step,
-    );
-    const ys = gridAxis(
-      Math.min(...triangle.map((p) => p.y)),
-      Math.max(...triangle.map((p) => p.y)),
-      terrain.grid!.originM.y,
-      terrain.grid!.rows,
-      step,
-    );
-    for (let row = 0; row < ys.length - 1; row++)
-      for (let col = 0; col < xs.length - 1; col++) {
-        const left = xs[col]!,
-          right = xs[col + 1]!,
-          top = ys[row]!,
-          bottom = ys[row + 1]!;
-        let ring = clip(triangle, (p) => p.x - left);
-        ring = clip(ring, (p) => right - p.x);
-        ring = clip(ring, (p) => p.y - top);
-        ring = clip(ring, (p) => bottom - p.y);
-        const c = Math.floor(((left + right) / 2 - terrain.grid!.originM.x) / step),
-          r = Math.floor(((top + bottom) / 2 - terrain.grid!.originM.y) / step);
-        const inside = c >= 0 && c < terrain.grid!.cols - 1 && r >= 0 && r < terrain.grid!.rows - 1;
-        const x = terrain.grid!.originM.x + c * step,
-          y = terrain.grid!.originM.y + r * step;
-        for (const side of inside ? [-1, 1] : [0]) {
-          const half = side ? clip(ring, (p) => side * (p.x - x + p.y - y - step)) : ring;
-          for (let j = 1; j < half.length - 1; j++) {
-            const a = half[0]!,
-              b = half[j]!,
-              c = half[j + 1]!;
-            if (Math.abs((b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)) < 1e-8) continue;
-            for (const p of [a, b, c]) {
-              values.push(p.x, terrain.surfaceAt(p.x, p.y) + offset + relativeHeight(p), p.y);
-              if (inputColors) colors.push(...color);
-            }
-          }
-        }
+    gridPieces(triangle, terrain.grid!, (a, b, c) => {
+      for (const p of [a, b, c]) {
+        values.push(p.x, terrain.surfaceAt(p.x, p.y) + offset + relativeHeight(p), p.y);
+        if (inputColors) colors.push(...color);
       }
+    });
   }
   if (input !== geometry) input.dispose();
   geometry.dispose();

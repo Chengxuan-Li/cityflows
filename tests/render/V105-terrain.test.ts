@@ -1,7 +1,17 @@
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { expect, test } from 'vitest';
-import { Color, DoubleSide, Matrix4, Mesh, MeshBasicMaterial, Raycaster, Vector3 } from 'three';
+import {
+  BufferGeometry,
+  Color,
+  DoubleSide,
+  Float32BufferAttribute,
+  Matrix4,
+  Mesh,
+  MeshBasicMaterial,
+  Raycaster,
+  Vector3,
+} from 'three';
 import { grid5x5 } from '../../src/fixtures/grid5x5';
 import { town } from '../../src/fixtures/town';
 import { buildCity } from '../../src/fixtures/build-city';
@@ -230,6 +240,42 @@ unitTest('V105 coloured terrain preserves ground heights, holes and context draw
   result.opaque.dispose();
   result.transparent.dispose();
   material.dispose();
+});
+
+unitTest('TASK-514 an excavation bank off the vertical keeps its heights when coloured', () => {
+  // A bank 10 m tall whose top lies 0.017 mm off its foot (after snapping, as along Freiburg's
+  // river walls): its plane is nearly singular, so the clipping's rounding of a corner to 0.01 mm
+  // moved its height metres (hundreds of metres in Freiburg).
+  const ground = new BufferGeometry().setAttribute(
+    'position',
+    new Float32BufferAttribute([0, 0, 0, 10, 0, 0, 10, 10, 0.000017], 3),
+  );
+  ground.computeVertexNormals();
+  const third = 10 / 3;
+  const result = buildTerrainGround(ground, [
+    {
+      kind: 'area',
+      class: 'green',
+      rings: [
+        [
+          { x: third, y: -5 },
+          { x: 20, y: -5 },
+          { x: 20, y: 5 },
+          { x: third, y: 5 },
+        ],
+      ],
+    },
+  ]);
+  for (const mesh of [result.opaque, result.transparent]) {
+    const position = mesh.getAttribute('position');
+    expect(position.count).toBeGreaterThan(0);
+    for (let i = 0; i < position.count; i++) {
+      expect(position.getY(i)).toBeGreaterThanOrEqual(-0.001);
+      expect(position.getY(i)).toBeLessThanOrEqual(10.001);
+    }
+    mesh.dispose();
+  }
+  ground.dispose();
 });
 
 unitTest(

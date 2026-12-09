@@ -17,14 +17,21 @@ import {
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { computeVertexNormals, mergeVertices } from './buffers';
 import { areaD, booleanOpD, ClipType, FillRule } from 'clipper2-ts';
-import Flatbush from 'flatbush';
-import { parallelOffset, pointInPolygon } from '../geo/polyline';
+import { parallelOffset } from '../geo/polyline';
 import type { Vec2 } from '../geo/vec2';
 import type { ContextFeature } from '../schema';
 import { groundSurface, surfaceGrain, type Surface } from '../render/vegetation';
 import { mapPalettes, overWater, style, waterwayWidthM, type MapPalette } from '../render/style';
 import { buildingRingHash, buildingSeed, lampColors, windowLitGlsl } from '../render/lighting';
-import { drape, lowestGround, triangulate, type Terrain } from './terrain';
+import {
+  cropRings,
+  drape,
+  lowestGround,
+  prepareAreas,
+  steep,
+  triangulate,
+  type Terrain,
+} from './terrain';
 import { buildingPieces, buildRoof } from './roofs';
 import {
   elevatorLandings,
@@ -636,29 +643,9 @@ export function buildTerrainGround(
               : style.context[feature.class];
       return [{ rings, color: new Color(colour) }];
     });
-  const index = areas.length ? new Flatbush(areas.length) : undefined;
-  for (const { rings } of areas) {
-    const points = rings[0]!;
-    index!.add(
-      Math.min(...points.map((p) => p.x)),
-      Math.min(...points.map((p) => p.y)),
-      Math.max(...points.map((p) => p.x)),
-      Math.max(...points.map((p) => p.y)),
-    );
-  }
-  index?.finish();
-  // TASK-201: each area's edges, so a ground triangle no edge reaches is wholly inside or
-  // outside it and needs no clipping (Freiburg's 190,000 triangles took 14 s clipped each).
-  const edges = areas.map(({ rings }) => {
-    const tree = new Flatbush(rings.reduce((sum, ring) => sum + ring.length, 0));
-    for (const ring of rings)
-      ring.forEach((a, i) => {
-        const b = ring[(i + 1) % ring.length]!;
-        tree.add(Math.min(a.x, b.x), Math.min(a.y, b.y), Math.max(a.x, b.x), Math.max(a.y, b.y));
-      });
-    tree.finish();
-    return tree;
-  });
+  // TASK-201/514: a ground triangle no edge of an area touches is wholly inside or outside it
+  // and needs no clipping (Freiburg's 190,000 triangles took 14 s clipped each).
+  const prepared = prepareAreas(areas.map((area) => area.rings));
   const opaque = { positions: [] as number[], colors: [] as number[], normals: [] as number[] };
   const transparent = {
     positions: [] as number[],
@@ -678,8 +665,10 @@ export function buildTerrainGround(
       (typeof vertices)[number],
     ];
     const det = (b.x - a.x) * (c.y - a.y) - (c.x - a.x) * (b.y - a.y);
-    if (Math.abs(det) < 1e-8) {
-      // Vertical excavation banks must survive the planar context overlay pass.
+    if (steep(a, b, c, det)) {
+      // Vertical excavation banks must survive the planar context overlay pass. TASK-514: so
+      // must banks a few centimetres off the vertical, whose clipped pieces took their heights
+      // from a near-singular plane (spikes hundreds of metres tall in Freiburg).
       const color = new Color(palette.context.buildingEdge);
       for (const target of [opaque, transparent])
         for (const j of ids) {
@@ -691,9 +680,13 @@ export function buildTerrainGround(
     }
     const triangle = vertices.map(({ x, y }) => ({ x, y }));
     if (areaD(triangle) < 0) triangle.reverse();
+    const whole = triangle;
     let pieces = [triangle];
     const emit = (paths: Vec2[][], color: Color, covered: boolean) => {
-      for (const triangle of triangulate(paths))
+      // The whole triangle, wound as triangulating it would wind it.
+      for (const triangle of paths.length === 1 && paths[0] === whole
+        ? [[...whole]]
+        : triangulate(paths))
         for (const v of triangle.reverse()) {
           const u = ((v.x - a.x) * (c.y - a.y) - (v.y - a.y) * (c.x - a.x)) / det;
           const w = ((b.x - a.x) * (v.y - a.y) - (b.y - a.y) * (v.x - a.x)) / det;
@@ -710,41 +703,24 @@ export function buildTerrainGround(
           }
         }
     };
-    const nearby =
-      index
-        ?.search(
-          Math.min(a.x, b.x, c.x),
-          Math.min(a.y, b.y, c.y),
-          Math.max(a.x, b.x, c.x),
-          Math.max(a.y, b.y, c.y),
-        )
-        .sort((a, b) => b - a) ?? [];
+    const minX = Math.min(a.x, b.x, c.x),
+      minY = Math.min(a.y, b.y, c.y),
+      maxX = Math.max(a.x, b.x, c.x),
+      maxY = Math.max(a.y, b.y, c.y);
+    const nearby = prepared.near(minX, minY, maxX, maxY).reverse();
+    const crossing = nearby.length ? prepared.crossing(triangle) : undefined;
     const centre = { x: (a.x + b.x + c.x) / 3, y: (a.y + b.y + c.y) / 3 };
     for (const j of nearby) {
       const area = areas[j]!;
-      if (
-        edges[j]!.search(
-          Math.min(a.x, b.x, c.x),
-          Math.min(a.y, b.y, c.y),
-          Math.max(a.x, b.x, c.x),
-          Math.max(a.y, b.y, c.y),
-        ).length === 0
-      ) {
-        if (
-          area.rings.filter((ring) => pointInPolygon(centre, [...ring, ring[0]!])).length % 2 ===
-          0
-        )
-          continue;
+      if (!crossing!.has(j)) {
+        if (!prepared.contains(j, centre)) continue;
         emit(pieces, area.color, true);
         pieces = [];
         break;
       }
-      emit(
-        booleanOpD(ClipType.Intersection, pieces, area.rings, FillRule.NonZero, 5),
-        area.color,
-        true,
-      );
-      pieces = booleanOpD(ClipType.Difference, pieces, area.rings, FillRule.NonZero, 5);
+      const rings = cropRings(area.rings, minX, minY, maxX, maxY);
+      emit(booleanOpD(ClipType.Intersection, pieces, rings, FillRule.NonZero, 5), area.color, true);
+      pieces = booleanOpD(ClipType.Difference, pieces, rings, FillRule.NonZero, 5);
       if (!pieces.length) break;
     }
     emit(pieces, background, false);

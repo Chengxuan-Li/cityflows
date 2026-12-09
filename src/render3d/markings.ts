@@ -80,6 +80,9 @@ export function goreTriangles(
   const hit = cache.get(gore);
   if (hit) return hit;
   const result: GoreTriangle[] = [];
+  // TASK-514: the 2 m pieces share their corners; on terrain each height is several nearest-point
+  // searches, so each distinct point is looked up once.
+  const height = once((p: Vec2) => goreHeight(city, heights, gore.surface, p));
   const divide = (points: [Vec2, Vec2, Vec2]) => {
     const lengths = points.map((p, i) =>
       Math.hypot(p.x - points[(i + 1) % 3]!.x, p.y - points[(i + 1) % 3]!.y),
@@ -88,11 +91,7 @@ export function goreTriangles(
     if (lengths[edge]! <= 2) {
       result.push({
         points,
-        heights: points.map((p) => goreHeight(city, heights, gore.surface, p)) as [
-          number,
-          number,
-          number,
-        ],
+        heights: points.map(height) as [number, number, number],
       });
       return;
     }

@@ -5,6 +5,7 @@ import { transitTown } from '../../src/fixtures/transit-plan';
 import { compile } from '../../src/network';
 import { openProject } from '../../src/project/open';
 import { saveProject, saveProjectJson } from '../../src/project/save';
+import { readZip } from '../../src/project/zip';
 import {
   allocateId,
   citySchema,
@@ -77,7 +78,11 @@ describe('a plan survives JSON and ZIP', () => {
     const opened = await openProject(bytes);
     if (!opened.ok) throw new Error(`${opened.file}: ${opened.error}`);
     expect(opened.project).toEqual(project);
-    expect(await save(opened.project, metadata)).toEqual(await save(opened.project, metadata));
+    // fflate stamps each ZIP entry with the time it is written (2 s resolution), so two saves either
+    // side of a tick differ in bytes (CI, 2026-12-09): compare what the archives hold.
+    const [a, b] = [await save(opened.project, metadata), await save(opened.project, metadata)];
+    if (typeof a === 'string') expect(a).toEqual(b);
+    else expect(readZip(a)).toEqual(readZip(b as Uint8Array));
   });
 
   test('versions 1 and 2 pass it through', () => {
