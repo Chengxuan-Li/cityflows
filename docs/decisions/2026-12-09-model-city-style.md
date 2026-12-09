@@ -213,6 +213,29 @@ The look is a model city: solid, warm, readable from a few kilometres up, and st
   - water, weather and season;
   - sky, haze, tone and blur (510–513), taken when they merge.
 
+### Measured
+
+`bench/model-city-fx.ts`: 3D, canvas 1920×1080, Chromium on the GPU (RTX 5070 Laptop, ANGLE D3D11), no vsync, the
+place as the 3D view first frames it. GPU time by the view's timer query, median of 5 rounds against Standard at
+Balanced (1.56 ms Munich, 2.01 ms Lübeck).
+
+| Variant | Munich GPU | Lübeck GPU | Munich frame | Lübeck frame |
+| --- | --- | --- | --- | --- |
+| Diorama, Balanced (reference) | +18% | +12% | +8% | +1% |
+| Model city, Balanced | +13% | −1% | +4% | +19% |
+| Model city, High, no AO or bloom | +13% | −1% | +8% | +2% |
+| … with AO | +18% | 0% | +24% | +69% |
+| … with bloom | +27% | +12% | +96% | +193% |
+| Model city, High (AO and bloom) | +22% | +13% | +69% | +195% |
+
+- At Balanced, Model city costs no more than Diorama, the drawn style already shipped. What both cost over Standard
+  is the drawn styles' frame target and post pass, not Model city's own shading.
+- The frame column moves by ±15% between runs: at about 0.7 ms a frame it is bound by the CPU and the compositor.
+  Standard at High alone measured −6% to +15% GPU and −1% to +31% frame across two runs.
+- Bloom is the dear part: about 1 ms more a frame (10 render passes, each with its own target change) and +10 to
+  +15 points of GPU. AO adds about 5 points of GPU and 0.15–0.45 ms a frame. Both are on only from High up, where the
+  owner allowed more than 10%.
+
 ## Left to the builder
 
 - Exact palette values, brick and tile sizes, AO radius and bloom threshold, tuned against the references.
