@@ -286,7 +286,8 @@ const pins = {
     // TASK-447 merged on main 76de5daa: main's Sindelfingen geometry with the parking rules (4, H, G, F) on top.
     // TASK-432: lot aisle corners take 1.5 m curbs; bays stand up to a lot's own junction corners.
     // TASK-432: corner bays that would cut a bay or an entry off are left out (the courtyard lot pk:1476 keeps its passage).
-    compile: '0ea5fc5ea622b4a952c80cfbe2b917f0e1e3bca2691cf2e577c1a9f9e5195a13',
+    // TASK-497: Sindelfingen's r:595 and r:1058 at Tor 5 keep off the building at n:594 by the imported side room (r:1058's outer lane opens 2.5 m on).
+    compile: 'f6b5749cfada047430b8fba82fe218bb95036a95b81daf1dd469337ac540f5ec',
     // TASK-271: Sindelfingen's 48 passage roads at grade; a works block splits in two.
     // TASK-351: Entenseestraße's loop joins the circulation core; p:1408, p:1410 move onto it.
     // TASK-449: Sindelfingen's fork n:673 keeps Benzstraße's line (its branch follows that direction).
@@ -305,7 +306,8 @@ const pins = {
     // TASK-440 phase 2: lane gains taper on the road before (r:595 to r:1058 at Tor 5, the A 81's r:1255 to r:1252).
     // Merge with main 4fa981f3, York 45 and the rebuilt Sindelfingen archive (two roadside strip ends at moved crossing bands).
     // TASK-432: lot aisle corners take 1.5 m curbs; bays stand up to a lot's own junction corners.
-    curbs: '74648aa1a053f6ef08ec8ee09d9f6eb56c3dbf64de4ac63c8c5c272dd388230c',
+    // TASK-497: Sindelfingen's r:595 and r:1058 at Tor 5 keep off the building at n:594 by the imported side room (r:1058's outer lane opens 2.5 m on).
+    curbs: 'cb0f44b97c2f21f7f0350973ed5c08d1120e86345071c7d801ca3ae72a225b57',
     // TASK-233: 8 Sindelfingen roads are shared lanes (sharedLane inferred, no centre line).
     // TASK-240: arrows of the junction ahead on r:1057 and r:821.
     // TASK-241: no hatch at lane gains (5 roads).
@@ -331,7 +333,8 @@ const pins = {
     // no access sign or keep-clear box on a lot's own drive.
     // TASK-432: corner bays that would cut a bay or an entry off are left out (the courtyard lot pk:1476 keeps its passage).
     // TASK-499: the gore at n:462 holds no whole chevron: paved, not hatched.
-    de: 'a84eb839bba1673c35e9bd2dcf0ef4f6cd4b1ef81c571f184ae20af5fc19a42c',
+    // TASK-497 on top: Sindelfingen's r:595 and r:1058 at Tor 5 keep off the building at n:594 by the imported side room (r:1058's outer lane opens 2.5 m on).
+    de: 'dd203e247ae4f62cb9fee6bfbc0b116378295d99e7242ec0d3838ba995f17b33',
     // TASK-235 (TASK-221): lane transitions carried through plain nodes (Sindelfingen geometry moves by millimetres).
     // TASK-240: arrows of the junction ahead on r:1057 and r:821.
     // TASK-241: no hatch at lane gains (5 roads).
@@ -357,7 +360,8 @@ const pins = {
     // no access sign or keep-clear inside a lot; a mouth's KEEP CLEAR legend once per street.
     // TASK-432: corner bays that would cut a bay or an entry off are left out (the courtyard lot pk:1476 keeps its passage).
     // TASK-499: the gore at n:462 holds no whole chevron: paved, not hatched.
-    us: 'b98336ab8308cb9a25af11896132d6651396125e00c5386ee0de5b0cd32f54c2',
+    // TASK-497 on top: Sindelfingen's r:595 and r:1058 at Tor 5 keep off the building at n:594 by the imported side room, and US edge lines follow a widened road's kerb.
+    us: '2dfb8d5331d08fccf0827490957edf22aac7dc5dc613615119620d3b12a6a277',
   },
 } as const;
 const hash = (value: unknown) =>

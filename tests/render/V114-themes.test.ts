@@ -99,7 +99,8 @@ test.each(tierCities(['munich', 'sindelfingen'] as const))(
           // no access sign or keep-clear box on a lot's own drive.
           // TASK-432: corner bays that would cut a bay or an entry off are left out (the courtyard lot pk:1476 keeps its passage).
           // TASK-499: the gore at n:462 holds no whole chevron: paved, not hatched.
-          '7f6f248f95e4111807bd0d475f8d80fa43a89806f144c22e5f508d28fa361d90',
+          // TASK-497 on top: Sindelfingen's r:595 and r:1058 at Tor 5 keep off the building at n:594 by the imported side room (r:1058's outer lane opens 2.5 m on).
+          '0c1d8a6ad761f9108373cd0d6aa759bd0b2d649f99b290640e0b42834eef514c',
     );
     expect(loadAuditCity(name).markingTheme).toBe('de');
   },

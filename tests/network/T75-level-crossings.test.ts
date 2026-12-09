@@ -161,7 +161,8 @@ test.each(tierCities(['munich-donnersberger', 'sindelfingen-a81']))(
           // TASK-271: Munich's 14 passage roads and 77 passage walk links at grade.
           // TASK-290: Munich's mapped garage entrance moves c:1911 from r:1071 to r:1070.
           // TASK-432: Munich's lot aisles that cross its service drives end at junctions there (r:10881-r:10888); bays stand up to the lots' own junction corners, clear of their circulation.
-          '71240c52965ede95dc2edc4d8a761c0fe179625c98e5888514576a7f0f8991fa',
+          // TASK-497: imported roads gain `sideRoomM`, the room beside them free of buildings.
+          '7c4b8abc9e1891d8daa6aea4d1f2ab5de99a38e53eec1649ba475f8648824286',
           // TASK-152, TASK-156 and TASK-164 append 87 + 22 + 17 Munich bay departure connectors (lane connector lists too); with them
           // removed every pin equals 3e9951a's.
           // TASK-175: compiled nodes, roads and lanes gain `grade`; with it stripped every pin equals 6ea2994's.
@@ -198,7 +199,8 @@ test.each(tierCities(['munich-donnersberger', 'sindelfingen-a81']))(
           // TASK-447 rule 4: lots pk:1497 and pk:1498 join service roads at their level, not tunnels below.
           // TASK-447 merged on main 76de5daa: main's Sindelfingen geometry with the parking rules (4, H, G, F) on top.
           // TASK-432: corner bays that would cut a bay or an entry off are left out (the courtyard lot pk:1476 keeps its passage).
-          'e5005ae2b0dc479e1bd1b66121a64e47de3f4ca8c05d1515726cfefe16bc161a',
+          // TASK-497: imported roads gain `sideRoomM`, the room beside them free of buildings.
+          'a6cb36be8430d179a2398144b8bd697fc3020376f3384b4e9e356e2420487a35',
           // TASK-175: compiled nodes, roads and lanes gain `grade`; with it stripped every pin equals 6ea2994's.
           // TASK-180: generated signal programs are fixed-time again (no `actuated`, as before TASK-170).
           // TASK-194: generated signal programs are actuated (`actuated: true`).
@@ -223,7 +225,8 @@ test.each(tierCities(['munich-donnersberger', 'sindelfingen-a81']))(
           // TASK-432: lot aisles' corners take 1.5 m curbs, bays stand up to a lot's own junction
           // corners (the inferred lot capacities in the city follow).
           // TASK-432: corner bays that would cut a bay or an entry off are left out (the courtyard lot pk:1476 keeps its passage).
-          '11c71258fca438a07130c7528b7f1c2de5df24cf3748638c4c96255ef8d4172f',
+          // TASK-497: Sindelfingen's r:595 and r:1058 at Tor 5 keep off the building at n:594 by the imported side room.
+          'bf1e30cd6892927dc9db55f3a476b1d518967f7bc8c5e5ed4ceeb22a2d139e7c',
         ];
     expect([hash(oldCity), hash(oldCompiled)]).toEqual(before);
     expect(crossingCounts(facilities)).toMatchObject(

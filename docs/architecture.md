@@ -303,6 +303,11 @@ reservations remain `Lane.allowed`. `setRoadAccess` replaces or clears the road'
 object in one undo entry, using the normal version bump and live-edit path; project and
 history validation preserve it.
 
+TASK-497 adds the optional `Road.sideRoomM` the same way: per side of travel, `[station, metres]`
+pairs giving how far across from the centerline the ground is free of buildings (at most
+`SIDE_ROOM_CAP_M`), recorded by the OSM importer, which knows the buildings; compile keeps a lane
+gain's widening and the pavement beside it within it, and a road without it compiles as before.
+
 Phase 2 formats (lead, 2026-11-08) add optional parking facilities, a mapped walk network and
 road sidewalk tags without a schema-version change; old files omit them and open unchanged.
 IDs use the shared counter with prefixes `pk:`, `wn:` and `wl:`. TASK-102 to TASK-104 and

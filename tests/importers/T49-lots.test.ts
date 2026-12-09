@@ -36,7 +36,8 @@ const baseline = {
     // TASK-271: Munich's 14 passage roads and 77 passage walk links at grade.
     // TASK-290: Munich's aisle-stripped city retains garage connector c:1911 on r:1070.
     // TASK-432: Munich's lot aisles that cross its service drives end at junctions there (r:10881-r:10888); bays stand up to the lots' own junction corners, clear of their circulation.
-    'a15fa94758b4bac4a0417f6d70532d66c4e10e4a5c80a2caebada4cf760c5123',
+    // TASK-497: imported roads gain `sideRoomM`, the room beside them free of buildings.
+    'd034673779f083b7ed5aeca7a661ec5f8ebc7037e6712c313b7c067735a5d9f6',
     // TASK-175: compiled nodes, roads and lanes gain `grade`; with it stripped every pin equals 6ea2994's.
     // TASK-180: generated signal programs are fixed-time again (no `actuated`, as before TASK-170).
     // TASK-194: generated signal programs are actuated (`actuated: true`).
@@ -64,7 +65,8 @@ const baseline = {
     // TASK-290: Sindelfingen's aisle-stripped city retains garage connector c:1449 on r:954.
     // TASK-351: Entenseestraße's loop joins the circulation core; p:1408, p:1410 move onto it.
     // TASK-254: the A 81's `placement=right_of:1` (r:464, r:1252, r:1254 set 1.75 m right).
-    'e6b7b9a4f2517a9e2bd1b3cf77491e9578d7eab9613ae5ca8cbfea31b59b3925',
+    // TASK-497: imported roads gain `sideRoomM`, the room beside them free of buildings.
+    '7e5832360e34af9ed361290e04cafbf2b0490c431165a763a2b11f8d75b21368',
     // TASK-175: compiled nodes, roads and lanes gain `grade`; with it stripped every pin equals 6ea2994's.
     // TASK-180: generated signal programs are fixed-time again (no `actuated`, as before TASK-170).
     // TASK-194: generated signal programs are actuated (`actuated: true`).
@@ -83,7 +85,8 @@ const baseline = {
     // TASK-471 leftovers: moved lines keep off crossings, behind the node too, at one line.
     // TASK-447 C: conflicts also where two bodies meet (centre lines within 1.8 m).
     // Merge with main 4fa981f3, York 45 and the rebuilt Sindelfingen archive (two roadside strip ends at moved crossing bands).
-    '71669e9f8cdf2f090a5e806170ff71874116c445bdd0d9641c605f1eef500ad9',
+    // TASK-497: Sindelfingen's r:595 and r:1058 at Tor 5 keep off the building at n:594 by the imported side room.
+    '416b30c12cb6363d51ccbe9a4038516c7afeb7d5693f9ce9024516753f698bd8',
   ],
 };
 

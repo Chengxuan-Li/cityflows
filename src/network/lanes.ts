@@ -7,7 +7,7 @@ import {
   vertexNormals,
   type Box,
 } from '../geo/polyline';
-import { laneId, type Road } from '../schema';
+import { laneId, SIDE_ROOM_CAP_M, type Road } from '../schema';
 import type { Vec2 } from '../geo/vec2';
 import { jointReference, offsetLine, type Reference } from './corridor';
 import type { CLane, CRoad, Diagnostic } from './types';
@@ -54,6 +54,9 @@ export interface ContinuationEnd {
   /** TASK-440 phase 2: `widenM` is measured from the road's own edges, which its surface follows
    * over `widenOverM` instead of its lanes' side-by-side place (`gainWidenings`). */
   widenFromOwn?: true;
+  /** TASK-497: on an `opened` start, the outermost added lane on `side` (0 left) for which the
+   * block has no room at the node: the surface opens to it from `holdM` over `overM`. */
+  late?: { side: 0 | 1; lane: number; widthM: number; holdM: number; overM: number };
 }
 
 /** TASK-264: `Provenance.inferred` of a one-way road from a way tagged `placement=transition`, which
@@ -130,10 +133,130 @@ export function shiftTaperM(road: Road, byM: number): number {
   return Math.max(taperTargetM(road), (byM * (v < 70 ? (v * v) / 155 : v / 1.6)) / 2);
 }
 
+/** TASK-497: points of a road's surface edge on `side` (0 left), with the unit vector out across
+ * the road and their station: at its stations, or every half metre between them (`dense`). A
+ * dense edge runs on to the node at its `node` end on the road's reference line, at the edge's
+ * offset where the layout stops: the first layout is cut back from a continuation node, which
+ * the second leaves uncut (Sindelfingen r:1058 starts 7 m from n:594, r:595 ends 2.5 m short). */
+function edgeSamples(road: CRoad, side: 0 | 1, dense: boolean, node?: 'start' | 'end') {
+  const half = road.surface.length / 2;
+  const at = (i: number) => {
+    const k = side ? 2 * half - 1 - i : i;
+    return { p: road.surface[k]!, q: road.surface[2 * half - 1 - k]! };
+  };
+  const out: { s: number; p: Vec2; across: Vec2 }[] = [];
+  const push = (s: number, p: Vec2, q: Vec2) => {
+    const d = Math.hypot(p.x - q.x, p.y - q.y);
+    if (d > 0) out.push({ s, p, across: { x: (p.x - q.x) / d, y: (p.y - q.y) / d } });
+  };
+  for (let i = 0; i < half; i++) {
+    const a = at(i);
+    const b = i + 1 < half ? at(i + 1) : a;
+    const span = i + 1 < half ? road.stations[i + 1]! - road.stations[i]! : 0;
+    const steps = dense && span > 0 ? Math.ceil(span / 0.5) : 1;
+    for (let j = 0; j < steps; j++) {
+      const t = j / steps;
+      push(
+        road.stations[i]! + span * t,
+        { x: a.p.x + (b.p.x - a.p.x) * t, y: a.p.y + (b.p.y - a.p.y) * t },
+        { x: a.q.x + (b.q.x - a.q.x) * t, y: a.q.y + (b.q.y - a.q.y) * t },
+      );
+    }
+  }
+  if (!dense || !node || !half) return out;
+  const line: Reference = {
+    points: road.reference,
+    lengths: cumulativeLengths(road.reference),
+    normals: vertexNormals(road.reference),
+    eased: [],
+    needM: 0,
+    reversed: false,
+    source: -1,
+  };
+  const total = line.lengths.at(-1)!;
+  const i = node === 'start' ? 0 : half - 1;
+  const s0 = road.stations[i]!;
+  const gapM = node === 'start' ? s0 : total - s0;
+  if (gapM < 0.25) return out;
+  // The edge's and the other edge's offsets from the reference line where the layout stops.
+  const c = offsetLine(line, [s0], 0)[0]!;
+  const n = offsetLine(line, [s0], 1)[0]!;
+  const lateral = (p: Vec2) => (p.x - c.x) * (n.x - c.x) + (p.y - c.y) * (n.y - c.y);
+  const { p, q } = at(i);
+  const [lp, lq] = [lateral(p), lateral(q)];
+  const extra: typeof out = [];
+  const steps = Math.ceil(gapM / 0.5);
+  for (let j = 1; j <= steps; j++) {
+    const s = node === 'start' ? s0 - (gapM * j) / steps : s0 + (gapM * j) / steps;
+    const [ep, eq] = [offsetLine(line, [s], lp)[0]!, offsetLine(line, [s], lq)[0]!];
+    const d = Math.hypot(ep.x - eq.x, ep.y - eq.y);
+    if (d > 0) extra.push({ s, p: ep, across: { x: (ep.x - eq.x) / d, y: (ep.y - eq.y) / d } });
+  }
+  return node === 'start' ? [...extra.reverse(), ...out] : [...out, ...extra];
+}
+
+/** TASK-497: the room `Road.sideRoomM` records on `side` (0 left) at station `s` of its
+ * centerline, read linearly; Infinity where none is recorded or it reaches `SIDE_ROOM_CAP_M`. */
+export function sideRoomAt(road: Road, side: 0 | 1, s: number): number {
+  const profile = road.sideRoomM?.[side ? 'right' : 'left'];
+  if (!profile?.length) return Infinity;
+  let room = profile[0]![1];
+  if (s >= profile.at(-1)![0]) room = profile.at(-1)![1];
+  else
+    for (let i = 1; i < profile.length; i++) {
+      const [s1, r1] = profile[i]!;
+      if (s > s1) continue;
+      const [s0, r0] = profile[i - 1]!;
+      room = s1 > s0 ? r0 + ((r1 - r0) * Math.max(0, s - s0)) / (s1 - s0) : r1;
+      break;
+    }
+  return room >= SIDE_ROOM_CAP_M ? Infinity : room;
+}
+
+/** The line a road's `sideRoomM` is measured across, its reference (the centerline, eased at its
+ * joints); a profile whose length no longer fits it (an edit split or moved the road) is unused. */
+const sideLines = new WeakMap<CRoad, Reference>();
+function sideLine(road: CRoad): Reference {
+  let line = sideLines.get(road);
+  if (line === undefined) {
+    const lengths = cumulativeLengths(road.reference);
+    line = {
+      points: road.reference,
+      lengths,
+      normals: vertexNormals(road.reference),
+      eased: [],
+      needM: 0,
+      reversed: false,
+      source: -1,
+    };
+    sideLines.set(road, line);
+  }
+  return line;
+}
+
 /** TASK-440 phase 2: how far a widening keeps from a mapped footway beside the road. */
 const FOOTWAY_CLEAR_M = 1.5;
 /** How far a widening may reach into another road's surface (where two roads touch). */
 const TOUCH_M = 0.25;
+/** TASK-497: the pavement along a kerb: the sidewalk the compiler lays from it (`walk.ts`, 2 m),
+ * which a widened kerb takes with it. */
+const PAVEMENT_M = 2;
+/** TASK-497: the room a kerb without a pavement keeps from a building (RASt 06's safety room
+ * beside the carriageway, 0.5 m; cited from memory). */
+const SAFETY_M = 0.5;
+
+/**
+ * TASK-497: the side space (Seitenraum) beyond `road`'s kerb on `side` that no carriageway may
+ * take: the pavement band where the side has a pavement (as `walk.ts` lays one: not where tagged
+ * `no`, nor untagged on a motorway, trunk road, ramp or service road; a pavement mapped as its
+ * own way, `separate`, lies there too), else the safety room.
+ */
+export function sideSpaceM(road: Road, side: 'left' | 'right'): number {
+  const tag = road.sidewalk?.[side];
+  const none =
+    tag === 'no' || (!tag && ['motorway', 'trunk', 'ramp', 'service'].includes(road.roadClass));
+  return none ? SAFETY_M : PAVEMENT_M;
+}
 
 /**
  * TASK-440 phase 2 (class 7, lane fans): at a continuation node of two roads where the second
@@ -144,8 +267,9 @@ const TOUCH_M = 0.25;
  * alone is at most half that road (`taperLength`): one lane fanned into four within 10 m at
  * Sindelfingen's n:594. The widening is shortened to stay on the first road between its cuts
  * (`roomM`), off every other road's surface (Boston's deck r:700 widened along a curve over
- * r:675 below at 85 m) and off mapped footways beside it, and is not made unless it is then
- * longer than the second road's own taper. A road whose own start is such a gain is painted
+ * r:675 below at 85 m), off mapped footways beside it and (TASK-497) with its side space off
+ * every building, and is not made unless it is then longer than the second road's own taper, or
+ * where the second road's full block, over the stretch it opens, has no room for its side space. A road whose own start is such a gain is painted
  * from its lanes (`paintedCity`) and keeps no widening at its end. Nor where the lanes' move
  * and the widening would take the road up to a plain node behind it, or the gaining road is
  * shorter than the width it adds and ends at a junction. The compiled lanes do not move. Not for a direction of a two-way street or a carriageway of a divided one, which would
@@ -163,33 +287,87 @@ export function gainWidenings(
   const footways = footwayLines.map((points) => ({ points, box: boxOf(points) }));
   const reach = (end: ContinuationEnd) => end.holdM + end.taperM;
   let others: { road: CRoad; box: Box; inside?: (p: Vec2) => boolean }[] | undefined;
+  // Points of the road's edges (its first layout) widened by `widenM` at its end over `overM`,
+  // `f` of the way out, with the unit vector across the road there and the edge's side; at the
+  // road's stations, or (TASK-497, `dense`) every half metre between them: a first layout has
+  // stations only at its line's vertices, 20 m apart on Sindelfingen's r:1058.
+  const widened = (
+    road: CRoad,
+    widenM: [number, number],
+    overM: number,
+    fs: number[],
+    dense = false,
+  ) => {
+    // The surface takes the widening on toward its end node (where a dense edge runs on to).
+    const s1 = dense ? polylineLength(road.reference) : road.stations.at(-1)!;
+    const points: { s: number; p: Vec2; across: Vec2; byM: number; side: 0 | 1 }[] = [];
+    for (const side of [0, 1] as const)
+      for (const { s, p, across } of edgeSamples(road, side, dense, 'end')) {
+        const by = widenM[side] * (1 - smoothstep((s1 - s) / overM));
+        if (by < 0.1) continue;
+        for (const f of fs)
+          points.push({
+            s,
+            p: { x: p.x + across.x * by * f, y: p.y + across.y * by * f },
+            across,
+            byM: by * f,
+            side,
+          });
+      }
+    return points;
+  };
+  // TASK-497: the kerb on `side` of a gaining road's own block (its first layout) over the stretch
+  // from its start whose surface `layoutRoad` opens to the full block, every half metre; with
+  // `late`, its outermost lane, `widthM` wide, opened only from `holdM` over `overM`.
+  const openedKerb = (
+    road: CRoad,
+    end: ContinuationEnd,
+    side: 0 | 1,
+    late?: { widthM: number; holdM: number; overM: number },
+  ) => {
+    const reachM = late
+      ? late.holdM + late.overM
+      : Math.max(reach(end), taperLength(sources[road.idx]!));
+    return edgeSamples(road, side, true, 'start')
+      .filter(({ s }) => s <= reachM)
+      .map(({ s, p, across }) => {
+        const pull = late ? late.widthM * (1 - smoothstep((s - late.holdM) / late.overM)) : 0;
+        return { s, p: { x: p.x - across.x * pull, y: p.y - across.y * pull }, across, side };
+      });
+  };
+  // TASK-497: whether kerb points of `road`, with the side space beyond them (`sideSpaceM`, or
+  // `spaceM`), stay within the room its importer recorded free of buildings (`Road.sideRoomM`,
+  // across its reference line: compile does not read the display-only context). Only on the
+  // ground: a deck passes over buildings, a tunnel under them.
+  const roomy = (
+    road: CRoad,
+    kerb: readonly { s: number; p: Vec2; side: 0 | 1 }[],
+    spaceM?: number,
+  ) => {
+    const source = sources[road.idx]!;
+    if (!kerb.length || road.grade !== 0 || !source.sideRoomM) return true;
+    const line = sideLine(road);
+    const total = line.lengths.at(-1)!;
+    for (const profile of [source.sideRoomM.left, source.sideRoomM.right])
+      if (profile?.length && Math.abs(profile.at(-1)![0] - total) > 1) return true;
+    const spaces =
+      spaceM !== undefined
+        ? [spaceM, spaceM]
+        : [sideSpaceM(source, 'left'), sideSpaceM(source, 'right')];
+    return kerb.every(({ s, p, side }) => {
+      const room = sideRoomAt(source, side, s);
+      if (room === Infinity) return true;
+      const c = offsetLine(line, [s], 0)[0]!,
+        r = offsetLine(line, [s], 1)[0]!;
+      const out = ((p.x - c.x) * (r.x - c.x) + (p.y - c.y) * (r.y - c.y)) * (side ? 1 : -1);
+      return out + spaces[side]! <= room + 0.01;
+    });
+  };
   // Whether the road's surface (its first layout), widened by `widenM` at its end over `overM`,
   // stays off the other roads' surfaces, on any level (a deck widening over a road hides it).
   const clear = (road: CRoad, next: CRoad, widenM: [number, number], overM: number) => {
     others ??= roads.map((r) => ({ road: r, box: boxOf(r.surface) }));
-    const half = road.surface.length / 2;
-    const s1 = road.stations.at(-1)!;
-    // Points of the widened edge, with the unit vector across the road there.
-    const points: { p: Vec2; across: Vec2; byM: number }[] = [];
-    for (let i = 0; i < half; i++) {
-      const w = 1 - smoothstep((s1 - road.stations[i]!) / overM);
-      for (const [k, by] of [
-        [i, widenM[0]],
-        [2 * half - 1 - i, widenM[1]],
-      ] as const) {
-        const p = road.surface[k]!,
-          q = road.surface[2 * half - 1 - k]!;
-        const d = Math.hypot(p.x - q.x, p.y - q.y);
-        if (by * w < 0.1 || d === 0) continue;
-        const across = { x: (p.x - q.x) / d, y: (p.y - q.y) / d };
-        for (const f of [0.5, 1])
-          points.push({
-            p: { x: p.x + across.x * by * w * f, y: p.y + across.y * by * w * f },
-            across,
-            byM: by * w * f,
-          });
-      }
-    }
+    const points = widened(road, widenM, overM, [0.5, 1]);
     if (!points.length) return true;
     const box = boxOf(points.map(({ p }) => p));
     // A mapped footway running beside the road (within 30 degrees of it) keeps its place (the
@@ -320,7 +498,47 @@ export function gainWidenings(
       const long = (m: number) => m > taperLength(sources[wide.idx]!) && m > end.holdM + 1;
       let overM = Math.min(room, shiftTaperM(source, Math.max(...widenM)));
       if (Math.abs(moveM) > 0.01) overM = Math.min(overM, lineM);
-      while (long(overM) && !clear(narrow, wide, widenM, overM)) overM *= 0.8;
+      // TASK-497: a widening uses only room the road has. Its widened kerb keeps the side space
+      // beyond it (`sideSpaceM`) off every building, shortened to what fits (Freiburg r:2156 ran
+      // its kerb over a building's outline). The second road's own block must not stand in a
+      // building over the stretch its surface opens to it (Sindelfingen r:1058, 0.9 m in at
+      // n:594): then the outermost lane added on that side opens later along the second road,
+      // where its kerb keeps the safety room (`SAFETY_M`) off the building, if another added lane
+      // opens at the node; else the gain parts on the second road as without the widening. The
+      // checks sample every half metre on to the node: 440's clearance checks sampled the first
+      // layout's stations, which stop short of a continuation node, so they never saw the
+      // widening where it is widest (Sindelfingen r:595's last 2.5 m, r:1058's first 7 m).
+      let widen = widenM;
+      let late: ContinuationEnd['late'];
+      const blocked = ([0, 1] as const).filter(
+        (side) => alignedM[side] > 0.1 && !roomy(wide, openedKerb(wide, gain, side), 0),
+      );
+      const lanes = sources[wide.idx]!.lanes;
+      if (blocked.length === 1) {
+        const side = blocked[0]!;
+        const lane = side ? lanes.length - 1 : 0;
+        const next = side ? lane - 1 : lane + 1;
+        const overLate = taperLength(sources[wide.idx]!);
+        if (gain.tapers.includes(lane) && gain.tapers.includes(next))
+          for (let holdM = 0; holdM + overLate <= roomM(wide.idx); holdM += 0.5) {
+            const widthM = lanes[lane]!.widthM;
+            if (
+              !roomy(
+                wide,
+                openedKerb(wide, gain, side, { widthM, holdM, overM: overLate }),
+                SAFETY_M,
+              )
+            )
+              continue;
+            late = { side, lane, widthM, holdM, overM: overLate };
+            widen = side ? [widenM[0], widenM[1] - widthM] : [widenM[0] - widthM, widenM[1]];
+            break;
+          }
+      }
+      const opens = !blocked.length || !!late;
+      const fits = (m: number) =>
+        clear(narrow, wide, widen, m) && roomy(narrow, widened(narrow, widen, m, [1], true));
+      while (long(overM) && !fits(overM)) overM *= 0.8;
       // Where the lanes' move and the widening together take the whole road up to a plain node
       // behind it, the move would have to run on onto the road before (TASK-221's carried
       // transitions, decided before this): its lanes kinked there (Freiburg n:1367, 0.10 m).
@@ -332,8 +550,9 @@ export function gainWidenings(
       // A gaining road shorter than the width it adds ends in the junction beyond it, whose corner
       // with the next arm is then drawn from the widening (Philadelphia n:1119 after a 2.6 m road).
       const stub = incident[wide.to]!.length > 2 && roomM(wide.idx) < alignedM[0] + alignedM[1];
-      if (long(overM) && !throughStart && !stub) {
-        end.widenM = widenM;
+      if (opens && long(overM) && !throughStart && !stub) {
+        end.widenM = widen;
+        if (late) gain.late = late;
         end.widenOverM = overM;
         end.widenFromOwn = true;
         end.offsetM = moveM;
@@ -494,7 +713,9 @@ function paintedEdges(
       for (const { start, taper, line } of tapers) {
         const away = start ? lane.cumulative[i]! : lane.lengthM - lane.cumulative[i]!;
         if (away > taper) continue;
-        const f = smoothstep(away / taper);
+        // TASK-497: a late lane (`opensAt`) has no width over its hold.
+        const hold = start ? (lane.taperHoldM ?? 0) : 0;
+        const f = smoothstep(Math.max(0, away - hold) / (taper - hold));
         // Added lane centres already ease from the surviving edge in layoutRoad.
         // Only their width still needs to grow; easing the centre twice folds the paint.
         p =
@@ -669,7 +890,12 @@ export function layoutRoad(
     if (!end) return [];
     const reachM = atEnd
       ? end.widenFromOwn && Math.min(total, end.widenOverM!)
-      : end.opened && Math.max(end.holdM + end.taperM, taperLength(road));
+      : end.opened &&
+        Math.max(
+          end.holdM + end.taperM,
+          taperLength(road),
+          end.late ? end.late.holdM + end.late.overM : 0,
+        );
     return reachM ? [{ atEnd, heading: end.heading, reachM }] : [];
   });
   const blend = unique.map((s, k) => {
@@ -762,6 +988,9 @@ export function layoutRoad(
       widthM: spec.widthM,
       taperStartM: transition.start?.tapers.includes(lane) ? taperLength(road) : 0,
       taperEndM: transition.end?.tapers.includes(lane) ? taperLength(road) : 0,
+      ...(transition.start?.late?.lane === lane && {
+        opensAt: { holdM: transition.start.late.holdM, overM: transition.start.late.overM },
+      }),
       ...((narrowStart || narrowEnd) && {
         narrow: {
           ...(narrowStart && { start: narrowStart }),
@@ -854,6 +1083,25 @@ export function layoutRoad(
       compiled.surface[i] = ownEdges.left[i]!;
       compiled.surface[2 * n - 1 - i] = ownEdges.right[i]!;
     });
+    // TASK-497: the late lane's side opens to it from `holdM`.
+    const late = transition.start?.late;
+    if (late)
+      surfaceStations.forEach((s, i) => {
+        const away = s - s0;
+        if (away > late.holdM + late.overM) return;
+        const pull = late.widthM * (1 - smoothstep((away - late.holdM) / late.overM));
+        const l = compiled.surface[i]!,
+          r = compiled.surface[2 * n - 1 - i]!;
+        const d = Math.hypot(r.x - l.x, r.y - l.y);
+        if (d === 0) return;
+        const k = late.side ? 2 * n - 1 - i : i;
+        const p = compiled.surface[k]!;
+        const sign = late.side ? -1 : 1;
+        compiled.surface[k] = {
+          x: p.x + (sign * (r.x - l.x) * pull) / d,
+          y: p.y + (sign * (r.y - l.y) * pull) / d,
+        };
+      });
   }
   // TASK-264: a transition road's edges move out to the wider block at its node, from nothing at
   // its other end, across the end's heading at the node and the road's own normal upstream.

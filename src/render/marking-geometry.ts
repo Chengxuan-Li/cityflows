@@ -64,6 +64,7 @@ import {
   mouthLanes,
   paintedCity,
   paintedLaneEdges as laneEdges,
+  transitionKerbs,
   transitionLanes,
   transitionAt,
 } from './road-paint';
@@ -72,6 +73,19 @@ import type { CityGeometry } from './types';
 export type MarkingSource = CrossingSource & Pick<CityGeometry, 'country'>;
 
 const LINE_CLEAR_M = 0.5;
+
+/** TASK-497: at each point of the lane's `edge`, the `kerb` point instead where it lies further
+ * out from the lane's line. */
+function outermost(lane: CLane, edge: Vec2[], kerb: Vec2[]): Vec2[] {
+  return edge.map((p, i) => {
+    const c = lane.polyline[i]!,
+      k = kerb[i]!;
+    const d = Math.hypot(p.x - c.x, p.y - c.y);
+    if (d === 0) return p;
+    const out = ((k.x - c.x) * (p.x - c.x) + (k.y - c.y) * (p.y - c.y)) / d;
+    return out > d ? k : p;
+  });
+}
 /** TASK-215 (M2): an inner road's lanes carry lane lines from this length (the audit's 15 m). */
 const INNER_LINES_M = 15;
 
@@ -495,6 +509,7 @@ function buildRoadMarkings(
   source: MarkingSource | undefined,
   markingTheme: MarkingTheme,
 ) {
+  const compiled = city;
   city = mouthLanes(transitionLanes(city), city, road);
   road = city.roads[road.idx]!;
   const belowShapes: MarkingShape[] = [],
@@ -658,8 +673,18 @@ function buildRoadMarkings(
             : side < 0 && (road.corridorId !== null || road.roadClass === 'ramp')
               ? markingTheme.colors.centre
               : undefined;
-        // Compiled edges follow tapers and the road's lane-block normals.
-        const boundary = side < 0 ? edges.left : edges.right;
+        // Compiled edges follow tapers and the road's lane-block normals; on a transition road,
+        // the kerb where it runs outside them (TASK-497, `transitionKerbs`).
+        const kerbs = transitionKerbs(city, road, compiled);
+        const boundary = kerbs
+          ? outermost(
+              lane,
+              side < 0 ? edges.left : edges.right,
+              side < 0 ? kerbs.left : kerbs.right,
+            )
+          : side < 0
+            ? edges.left
+            : edges.right;
         for (const insetM of yellow ? KERB_LINES[yellow].insetsM : [0.15]) {
           const inset = parallelOffset(boundary, -side * insetM);
           const ratio = cumulativeLengths(inset).at(-1)! / lane.lengthM;
@@ -1582,7 +1607,9 @@ export function approachMarkings(city: CompiledCity, lane: CLane, crossingFarM =
     turns:
       road.group === undefined &&
       differ &&
-      (before !== null || arrowRoom(lane, crossingFarM)) &&
+      // TASK-497: none on a lane that opens only past the transition road (`opensAt`): its arrow
+      // there would lie on its neighbour's.
+      (before !== null ? !lane.opensAt : arrowRoom(lane, crossingFarM)) &&
       !onOtherRoad(city, lane, arrowAt)
         ? turns
         : [],

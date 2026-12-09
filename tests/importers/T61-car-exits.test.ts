@@ -380,7 +380,8 @@ test.each(
       // TASK-471 leftovers: moved lines keep off crossings, behind the node too, at one line.
       // TASK-447 C: conflicts also where two bodies meet (centre lines within 1.8 m).
       // Merge with main 4fa981f3, York 45 and the rebuilt Sindelfingen archive (two roadside strip ends at moved crossing bands).
-      '1bc0f2fa0aded6617fa4a4dce7408f57214fc1e8a8958bb8d2c966029a1feb8d',
+      // TASK-497: Sindelfingen's r:595 and r:1058 at Tor 5 keep off the building at n:594 by the imported side room (r:1058's outer lane opens 2.5 m on).
+      '2d100cd8d4fd806e589fa3581f746562e16548f837ffedd116d7b8c697cd543f',
       // TASK-271: Sindelfingen's 48 passage roads at grade; a works block splits in two.
       // Merge with main 4fa981f3, York 45 and the rebuilt Sindelfingen archive (two roadside strip ends at moved crossing bands).
       // TASK-432: Benzstraße's strip pk:2370 gains a space (2 to 3): its end n:134 is a lot aisle's

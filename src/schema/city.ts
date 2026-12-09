@@ -18,6 +18,10 @@ export type JunctionGroupId = string; // "jg:12"
 export type RoadClass =
   'motorway' | 'trunk' | 'primary' | 'secondary' | 'tertiary' | 'residential' | 'service' | 'ramp';
 export const vehicleClasses = ['car', 'van', 'truck', 'bus'] as const;
+
+/** TASK-497: `Road.sideRoomM` records room up to this far from the centerline; this much means no
+ * building that near on that side. */
+export const SIDE_ROOM_CAP_M = 15;
 export type VehicleClass = (typeof vehicleClasses)[number];
 export type AccessValue = 'yes' | 'no' | 'destination' | 'delivery' | 'private';
 export type Control = 'uncontrolled' | 'yield' | 'stop' | 'signal';
@@ -118,6 +122,13 @@ export interface Road {
   /** Sidewalks on each side of the travel direction, from OSM `sidewalk=*` (Phase 2 format,
    * TASK-110): `separate` means a mapped footway runs alongside. Absent = by road class. */
   sidewalk?: { left?: SidewalkValue; right?: SidewalkValue };
+  /** TASK-497: on each side of the travel direction, how far across from the centerline the
+   * ground is free of buildings: `[station, metres]` pairs, the station measured along the
+   * centerline from `from`, read linearly between them; at least `SIDE_ROOM_CAP_M` where the
+   * side has no building that near. Recorded by the importer, which knows the buildings; compile
+   * keeps a lane gain's widening and the pavement beside it within it. Absent (or for a side) =
+   * no limit, as before. */
+  sideRoomM?: { left?: [number, number][]; right?: [number, number][] };
   provenance: Provenance;
 }
 
