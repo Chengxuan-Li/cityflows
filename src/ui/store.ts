@@ -18,6 +18,7 @@ import type { Project } from '../project/types';
 import type { Pick as MapPick, VehicleSnapshot } from '../render/types';
 import { defaultLayers, type LayerVisibility } from '../render/types';
 import { placeHue } from '../render/style';
+import type { VisualSettings } from '../render/lighting';
 import type { Command, GeneratedCityOptions, ModeChoiceConfig, Person, Scenario } from '../schema';
 import type { DrawRoadOptions } from '../editor/commands/topology';
 import type { PaintKind } from './tools/place-paint';
@@ -1055,6 +1056,8 @@ declare global {
       selectionAnchor?: () => Vec2 | null;
       city?: () => Project['city'];
       commit?: (command: Command) => Promise<void>;
+      /** TASK-510: change the visual settings, as the Visual quality panel does. */
+      setVisual?: (next: Partial<VisualSettings>) => void;
       /** TASK-111: set the test pedestrians and restart the run with them. */
       setWalkers?: (walkers: TestWalkers) => Promise<void>;
       inspectWalker?: EngineClient['inspectWalker'];
