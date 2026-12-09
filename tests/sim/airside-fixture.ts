@@ -19,6 +19,9 @@ import type { Airport, AirsideEdge, StandKind } from '../../src/schema/airport';
 // landing on 27 leaves the runway by. `vee` (TASK-506): a two-way rapid exit, its legs leaving
 // the runway at x = -250 and x = 100, 30 degrees off it, and meeting at (-75, 100), from where
 // a link runs on to the taxiway; the leg at x = 100 is the reverse leg for a landing on 09.
+// `joint` (TASK-507): `north`, and two more remote stands north of the runway, each reached
+// across it by its own connector held 100 m each side: O by one at x = -340 (40 m west of N's)
+// and M by the x = 300 connector.
 
 const generated = { source: 'generated' as const };
 
@@ -30,6 +33,7 @@ export function airportFixture({
   north = false,
   intersectionX,
   vee = false,
+  joint = false,
 }: {
   backtrack?: boolean;
   road?: boolean;
@@ -38,6 +42,7 @@ export function airportFixture({
   north?: boolean;
   intersectionX?: number;
   vee?: boolean;
+  joint?: boolean;
 } = {}) {
   const { city, node, road: addRoad, place } = buildCity('Inline airport', 298);
   const airport: Airport = {
@@ -95,30 +100,37 @@ export function airportFixture({
   // Runway nodes from the 09 end; connectors at each.
   const runwayXs = vee
     ? [-1500, -900, -300, -250, 100, 300, 1400, 1500]
-    : [-1500, -900, -300, 300, 1400, 1500];
+    : joint
+      ? [-1500, -900, -340, -300, 300, 1400, 1500]
+      : [-1500, -900, -300, 300, 1400, 1500];
   const runwayEdges = runwayXs
     .slice(1)
     .map((x, i) => edge('runway', [p(runwayXs[i]!, 0), p(x, 0)], 'E', { runway: 'rw:1' }));
   const connectorXs = [-1500, -900, -300, 300, backtrack ? 1400 : 1500];
-  for (const x of connectorXs) {
-    const toward = edge('taxiway', [p(x, 0), p(x, 100)], 'E');
-    edge('taxiway', [p(x, 100), p(x, 200)], 'E');
+  if (joint) connectorXs.push(-340);
+  /** A connector from the runway at x to y = 2 * holdY, held at holdY. */
+  const connector = (x: number, holdY: number) => {
+    const toward = edge('taxiway', [p(x, 0), p(x, holdY)], 'E');
+    edge('taxiway', [p(x, holdY), p(x, 2 * holdY)], 'E');
     const id = `hp:${next++}`;
     airport.holdingPositions[id] = {
       id,
-      node: nodeAt(p(x, 100)),
+      node: nodeAt(p(x, holdY)),
       kind: 'runway',
       runway: 'rw:1',
-      side: 'right',
+      side: holdY > 0 ? 'right' : 'left',
       toward,
       osmId: next,
       provenance: generated,
     };
-  }
+  };
+  for (const x of connectorXs) connector(x, 100);
   // The parallel taxiway, split at every junction.
   const taxiXs = vee
     ? [-1500, -1000, -900, -800, -600, -300, -150, -75, -50, 50, 150, 300]
-    : [-1500, -1000, -900, -800, -600, -300, -150, -50, 50, 150, 300];
+    : joint
+      ? [-1500, -1000, -900, -800, -600, -340, -300, -150, -50, 50, 150, 300]
+      : [-1500, -1000, -900, -800, -600, -300, -150, -50, 50, 150, 300];
   if (hook) taxiXs.push(700);
   if (far) taxiXs.push(1000);
   taxiXs.push(backtrack ? 1400 : 1500);
@@ -181,7 +193,7 @@ export function airportFixture({
       : {}),
     ...(far ? { J: stand('J', p(1000, 200), p(1000, 290), 'E', 'contact') } : {}),
   };
-  if (north) {
+  if (north || joint) {
     const toward = edge('taxiway', [p(-300, 0), p(-300, -100)], 'E');
     edge('taxiway', [p(-300, -100), p(-300, -200)], 'E');
     edge('taxiway', [p(-300, -200), p(-300, -300)], 'E');
@@ -197,6 +209,16 @@ export function airportFixture({
       provenance: generated,
     };
     Object.assign(stands, { N: stand('N', p(-300, -200), p(-210, -200), 'E', 'remote') });
+  }
+  if (joint) {
+    for (const x of [-340, 300]) {
+      connector(x, -100);
+      edge('taxiway', [p(x, -200), p(x, -300)], 'E');
+    }
+    Object.assign(stands, {
+      O: stand('O', p(-340, -200), p(-430, -200), 'E', 'remote'),
+      M: stand('M', p(300, -200), p(390, -200), 'E', 'remote'),
+    });
   }
   if (hook) {
     airport.surfaces.push({
@@ -308,7 +330,8 @@ export function airportFixture({
   city.airport = airport;
   return {
     city,
-    stands: stands as typeof stands & Partial<Record<'South' | 'West' | 'East' | 'N', string>>,
+    stands: stands as typeof stands &
+      Partial<Record<'South' | 'West' | 'East' | 'N' | 'O' | 'M', string>>,
   };
 }
 
