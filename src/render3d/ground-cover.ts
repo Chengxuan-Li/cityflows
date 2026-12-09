@@ -88,7 +88,7 @@ function tuftGeometry() {
     const g = new ConeGeometry(0.035, 0.5, 3, 1, true);
     g.deleteAttribute('uv');
     g.translate(0, 0.25, 0);
-    g.rotateZ(0.35 + 0.1 * (i % 2));
+    g.rotateZ(0.55 + 0.12 * (i % 2));
     g.rotateY(a);
     blades.push(g.toNonIndexed());
   }

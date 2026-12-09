@@ -177,6 +177,33 @@ The look is a model city: solid, warm, readable from a few kilometres up, and st
 - Bare winter trees: until 513 lands, the existing bare kit is used as is.
 - Extras are built within 1.5 km of the camera target, like the diorama's. Beyond that, the kit trees take the
   style's colours.
+- **Branched trees up close** (`branched-trees.ts`, owner request of 9 Dec):
+  - When the camera is within 700 m of its target, the trees within 140–320 m of the target (nearer camera, wider
+    ring) are drawn with wood.
+  - Broadleaves: a tapered trunk forks into five or six limbs, each with two branches, and leaf clusters at the
+    branch tips and part way out, so the limbs show between them.
+  - In winter: bare limbs, branches and three twigs per branch tip.
+  - Conifers: a visible stem under five or six drooping whorls.
+  - The instances are copied from the kit mesh into a branched mesh per kit when the target moves 25 m. The puffy
+    crowns and kit trees skip those instances in their vertex and shadow shaders, by the instance's position.
+
+### Grass and ground cover
+
+- **Grass** (`grass.ts`, every style, Standard included): lawns and meadows are drawn by one shader instead of the
+  grain texture.
+  - It draws mown patches, dry patches, clover clumps, a blade grain that fades where a pixel spans more than a few
+    blades, and sparse flowers in meadows.
+  - Colours come from the place's climate zone (`climateZone`) and the season the trees show. A Mediterranean or
+    arid summer is drier and more straw, a temperate winter dull olive, spring fresher.
+  - The palette's own green sets the brightness, so the light and dark map palettes hold.
+- **Ground cover** (`ground-cover.ts`, model style): grass tufts, wildflowers and low shrubs on lawns and meadows
+  within 450 m of the target, rebuilt after 200 m, at most 24,000.
+  - A world noise map decides where they grow: dense drifts and bare stretches, the same on every rebuild.
+  - The climate sets how much grows; the season sets whether it flowers.
+  - Tufts are drawn as the lawn (no outline round each), flowers as markings, shrubs as trees.
+- **Paving** (model style): asphalt grain, patches and repaired strips on roads; small warm pavers in stretcher
+  bond on walks; concrete slabs on paved squares and car parks; a stone-dust grain on bare ground. Each fades to
+  its mean before it can shimmer.
 
 ### Night
 
@@ -200,6 +227,8 @@ The look is a model city: solid, warm, readable from a few kilometres up, and st
 ### Settings
 
 - Two new visual settings: `ambientOcclusion` and `bloom`, on at High and Ultra, off at Low and Balanced.
+- `shadowSoftness` (0.25–3, default 1): the soft-shadow edge width, shown as "Edge width" under Shadows when Soft
+  is on. It scales the PCF disk radius in every style.
 - They act only in the model style for now. The panel shows them in 3D when the model style is selected.
 
 ## Costs and limits

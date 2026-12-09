@@ -159,6 +159,33 @@ vec3 duskTint(float n) { return mix(vec3(1.0), vec3(0.72, 0.94, 1.30), 4.0 * n *
 float dots(vec2 q, float period, float width) {
   return hatch(q.x, period, width) * hatch(q.y, period, width);
 }
+// Asphalt (the model city): aggregate grain, older and newer patches and the odd repaired strip;
+// the grain fades out where a pixel spans more than a few centimetres. p in metres.
+vec3 cfAsphalt(vec3 c, vec2 p) {
+  float fw = length(fwidth(p));
+  c *= 0.9 + 0.2 * (cfNoise(p / 14.0) * 0.6 + cfNoise(p / 4.1 + 3.7) * 0.4);
+  vec2 cell = floor(p / vec2(11.0, 4.0));
+  vec2 f = fract(p / vec2(11.0, 4.0));
+  float strip = step(0.93, cfHash2(cell)) * step(0.15, f.x) * step(f.x, 0.85) * step(0.2, f.y) * step(f.y, 0.7);
+  c *= 1.0 - 0.12 * strip;
+  float grain = cfNoise(p * 9.0) * 0.5 + cfHash2(floor(p * 30.0)) * 0.5;
+  return c * mix(1.0, 0.88 + 0.24 * grain, 1.0 - smoothstep(0.05, 0.45, fw));
+}
+// Pavers in stretcher bond, size metres each, every one a shade apart, with sunken joints; they
+// blend to their mean where the joints would be finer than a pixel.
+vec3 cfPavers(vec3 c, vec2 p, vec2 size, float warm) {
+  float fw = length(fwidth(p));
+  vec2 q = p / size;
+  float row = floor(q.y);
+  q.x += 0.5 * mod(row, 2.0);
+  vec2 cell = floor(q), f = fract(q);
+  float h = cfHash2(cell + row * 7.1);
+  vec3 col = c * (0.9 + 0.18 * h) * mix(vec3(1.0), vec3(1.06, 0.97, 0.9), warm * cfHash2(cell + 3.3));
+  vec2 edge = min(f, 1.0 - f) * size;
+  float joint = 1.0 - smoothstep(0.0, 0.006 + fw * 0.6, min(edge.x, edge.y));
+  col = mix(col, c * 0.7, joint * 0.75);
+  return mix(col, c * 0.96, smoothstep(size.y * 0.12, size.y * 0.3, fw));
+}
 // Broken strokes: a hatch cut into dashes across it, each row offset.
 float strokes(float u, float v, float period, float width) {
   float fw = max(fwidth(u), 1e-5);
@@ -620,7 +647,9 @@ export const looks: Record<DrawnStyle, Look> = {
       inkNight: 0x0a0c10,
     },
     base: {
-      ground: (p) => `base = ${vec(p.ground)} * (0.95 + 0.08 * cfNoise(wp.xz * 0.05));`,
+      // Bare ground: stone dust, a fine grain that fades with distance.
+      ground: (p) => `base = ${vec(p.ground)} * (0.95 + 0.08 * cfNoise(wp.xz * 0.05));
+         base *= mix(1.0, 0.93 + 0.12 * cfNoise(wp.xz * 6.0), 1.0 - smoothstep(0.04, 0.3, length(fwidth(wp.xz))));`,
       surroundings: (p, part) =>
         `${snap(part)} float gv = cfNoise(wp.xz / 28.0) * 0.6 + cfNoise(wp.xz / 7.0) * 0.4;
          vec3 grass = ${vec(p.grass)} * (0.84 + 0.3 * gv);
@@ -634,12 +663,20 @@ export const looks: Record<DrawnStyle, Look> = {
          sGreen = max(sGreen, step(0.5, vSurfaceIndex) * step(vSurfaceIndex, 2.5));
          #else
          // Ground cover tufts (ground-cover.ts): the lawn's colour, lighter or darker by their own.
-         grass *= 0.72 + 2.0 * dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722));
+         grass *= 0.95 + 1.8 * dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722));
          #endif
-         base = mix(mix(${vec(p.ground)}, grass, sGreen), ${vec(p.water)}, sBlue);`,
+         base = mix(mix(${vec(p.ground)}, grass, sGreen), ${vec(p.water)}, sBlue);
+         #ifdef CF_GRASS
+         // Paved squares and car parks: concrete slabs.
+         if (vSurfaceIndex > 3.5) base = cfPavers(base, wp.xz, vec2(0.5, 0.5), 0.15);
+         #endif`,
       place: (p) => `base = mix(${vec(p.ground)}, diffuseColor.rgb, 0.55);`,
       marking: (p, { coloured }) =>
         coloured ? 'base = mix(base, vec3(1.0), 0.1);' : `base = ${vec(p.marking)};`,
+      // Asphalt on the roads, small pavers on the walks, as in the reference's streets.
+      road: (p) => `base = cfAsphalt(${vec(p.road)}, wp.xz);`,
+      walk: (p) => `base = cfPavers(${vec(p.walk)}, wp.xz, vec2(0.3, 0.15), 0.6);`,
+      deck: (p) => `base = cfPavers(${vec(p.deck)}, wp.xz, vec2(0.3, 0.3), 0.0);`,
       // The season's own colours, a little richer.
       tree: (p) =>
         `float tl = dot(diffuseColor.rgb, vec3(0.3333));
