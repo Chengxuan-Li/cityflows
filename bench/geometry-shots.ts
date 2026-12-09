@@ -12,6 +12,7 @@ import type { Vec2 } from '../src/geo/vec2';
 import { drivableClass } from '../src/importers/osm/filter';
 import { parseOsm } from '../src/importers/osm/parse';
 import { compile } from '../src/network';
+import { qualityPresets, type QualityPreset } from '../src/render/lighting';
 
 // Fixed-camera images of the geometry rework's cases (TASK-081, docs/plan.md "Geometry rework"):
 // starts the dev server on a free port, imports the Munich extract (or a shot's own, TASK-094)
@@ -20,6 +21,9 @@ import { compile } from '../src/network';
 // npm run geometry-shots -- <out-dir> [--only <id,id>] (TASK-090: only the named shots).
 // TASK-402: npm run geometry-shots -- <out-dir> --list <file.json> captures close-ups of the
 // bundled cities instead (`CloseUp`), one <city>-<id>.png per entry of the file's array.
+// TASK-510: with CITYFLOWS_SHOTS_3D=1 the close-ups are taken in 3D (pitch 50, bearing 30, the
+// place's size across the shorter side at the target), and CITYFLOWS_SHOTS_QUALITY=<preset> sets
+// the Visual quality preset first (each tree's own presets).
 
 const MUNICH = 'fixtures/osm/munich-donnersberger.osm';
 const SINDELFINGEN = 'fixtures/osm/sindelfingen-a81.osm';
@@ -924,7 +928,7 @@ async function hideLayers(page: Page) {
     await layers.getByLabel('Shadows', { exact: true }).uncheck();
 }
 
-/** Captures one bundled city's close-ups in 2D, in its own marking style. */
+/** Captures one bundled city's close-ups in 2D (or 3D), in its own marking style. */
 async function captureCloseUps(
   page: Page,
   url: string,
@@ -933,9 +937,21 @@ async function captureCloseUps(
   closeUps: Awaited<ReturnType<typeof readCloseUps>>,
 ) {
   const errors: string[] = [];
-  page.on('pageerror', (error) => errors.push(error.message));
+  const three = process.env.CITYFLOWS_SHOTS_3D === '1';
+  // The 3D view still asks for its tiles, which the route below aborts.
+  page.on('pageerror', (error) => {
+    if (!three || error.message !== 'A network error occurred.') errors.push(error.message);
+  });
   await page.route(/^https:\/\//, (route) => route.abort());
   page.setDefaultTimeout(420_000);
+  const quality = process.env.CITYFLOWS_SHOTS_QUALITY as QualityPreset | undefined;
+  if (quality) {
+    if (!qualityPresets[quality]) throw new Error(`CITYFLOWS_SHOTS_QUALITY=${quality}: no preset`);
+    await page.addInitScript(
+      (preset) => localStorage.setItem('cityflows.visual', JSON.stringify(preset)),
+      qualityPresets[quality],
+    );
+  }
   const address = new URL(url);
   address.searchParams.set('city', city);
   await page.goto(address.href, { waitUntil: 'domcontentloaded', timeout: 420_000 });
@@ -947,14 +963,35 @@ async function captureCloseUps(
   const markingStyle = await layers.getByLabel('Marking style').inputValue();
   await hideLayers(page);
   await button('Layers').click();
-  await page.addStyleTag({ content: ONLY_MAP });
-  const canvas = page.getByLabel('City map', { exact: true });
+  if (three) {
+    await button('3D').click();
+    await page.waitForFunction(
+      () =>
+        document.querySelector('canvas[data-view="3d"]')?.getAttribute('data-build-ms') &&
+        window.cityflows?.view3D?.(),
+    );
+    await page.mouse.move(0, 0);
+  }
+  await page.addStyleTag({
+    content: three
+      ? 'body * { visibility: hidden !important; } canvas[data-view="3d"] { visibility: visible !important; }'
+      : ONLY_MAP,
+  });
+  const canvas = page.getByLabel(three ? '3D city view' : 'City map', { exact: true });
   const records: unknown[] = [];
   for (const closeUp of closeUps) {
     const { centre, size, name } = closeUp;
     const box = (await canvas.boundingBox())!;
     const zoom = Math.min(box.width, box.height) / size;
-    const placed = await placeCamera(page, centre, zoom);
+    const placed = three
+      ? await page.evaluate(
+          ({ centre, zoom }) => {
+            window.cityflows!.setView3D!({ x: centre[0], y: centre[1] }, zoom, 50, 30);
+            return { error: 0, zoom, size: [innerWidth, innerHeight] };
+          },
+          { centre, zoom },
+        )
+      : await placeCamera(page, centre, zoom);
     await frames(page, 30);
     if (Math.abs(placed.zoom / zoom - 1) > 1e-3)
       throw new Error(`${name}: size ${size} m is beyond the map's zoom (${placed.zoom} px/m)`);
@@ -969,6 +1006,8 @@ async function captureCloseUps(
       canvas: placed.size,
       markingStyle,
       centreErrorPx: placed.error,
+      ...(three && { view: '3d', labels: await canvas.getAttribute('data-labels') }),
+      ...(quality && { quality }),
     });
     console.info(`${name}: (${centre.map((v) => v.toFixed(1)).join(', ')}), ${size} m -> ${path}`);
   }

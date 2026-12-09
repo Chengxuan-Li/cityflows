@@ -138,8 +138,10 @@ The look is a model city: solid, warm, readable from a few kilometres up, and st
   - At High and Ultra.
 - **Grade:**
   - Warm highlights, lifted shadows and saturation ×1.08.
-  - Haze stays the style's own until 510 lands. Then the model style takes 510's sky, haze, tone curve and focal
-    blur, and drops its own.
+  - Since TASK-510 merged, the model style takes 510's CIE sky pattern and sun glow, fed with the style's own
+    horizon colour (510's horizon is the theme's background, dark in the dark theme). The haze keeps the style's
+    distances and takes the sky's colour at the horizon behind each pixel. The Sky and Haze settings turn them
+    off; 510's tone curve applies to the frame, and the focal blur works as in the other styles.
 - **Outlines:** none, apart from a faint crease darkening at weight 0.15.
 
 ### Guessed roofs (a scene extra)

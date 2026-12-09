@@ -11,9 +11,11 @@ import {
   HemisphereLight,
   InstancedMesh,
   LineBasicMaterial,
+  Fog,
   Mesh,
   MeshBasicMaterial,
   MeshLambertMaterial,
+  NoToneMapping,
   Object3D,
   PCFShadowMap,
   PerspectiveCamera,
@@ -105,6 +107,7 @@ import { StylePass, type StyleParts } from './style-pass';
 import { looks, type Element } from './style-looks';
 import { crownTwins, type CrownTwins } from './crowns';
 import { guessedRoofs } from './guessed-roofs';
+import { fairWeather, hazeFog, setSky, SkyDome, toneMappings, type EffectsFrame } from './effects';
 import { rooftopProps } from './rooftops';
 import { greenery } from './greenery';
 import { detailRanges, projector3D, sceneHeights } from './debug-scene';
@@ -226,6 +229,13 @@ export class Scene3D {
   private signalStates: SignalStates | undefined;
   private lastSignalKey = '';
   private capture: { images: string[]; resolve: (images: string[]) => void } | null = null;
+  /** TASK-510, tests only: the GPU time of each frame's draw, where the timer query exists. */
+  private gpuTimer:
+    | { gl: WebGL2RenderingContext; ext: { TIME_ELAPSED_EXT: number; GPU_DISJOINT_EXT: number } }
+    | null
+    | undefined;
+  private readonly gpuQueries: WebGLQuery[] = [];
+  private gpuTime = { totalMs: 0, frames: 0 };
   private belowGround = false;
   private placesVisible = true;
   private walk:
@@ -248,6 +258,12 @@ export class Scene3D {
   private readonly styles: StylePass;
   /** The model city's puffy crowns beside the kit trees (crowns.ts). */
   private crowns: CrownTwins | undefined;
+  /** TASK-510: the sky and the air the effects draw; TASK-511's weather will set it. */
+  private readonly weather = fairWeather;
+  /** The sky behind Standard's scene (TASK-510). */
+  private readonly skyDome = new SkyDome();
+  /** Whether Standard drew into the frame target for the focal blur, last frame. */
+  private framed = false;
   /** A drawn style's roof props, signs and greenery, around `centre` in `season`. */
   private styleExtras:
     | {
@@ -279,6 +295,7 @@ export class Scene3D {
     renderer.setClearColor(style.background);
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = PCFShadowMap;
+    renderer.toneMapping = toneMappings[this.visual.toneMapping];
     this.styles = new StylePass(renderer, this.camera);
     canvas.dataset.style = 'standard';
     this.scene.add(
@@ -290,6 +307,7 @@ export class Scene3D {
       this.walkers.mesh,
       this.selection,
       this.labels.group,
+      this.skyDome.mesh,
     );
     this.selection.visible = false;
     this.selection.material.userData.lit = true;
@@ -811,6 +829,8 @@ export class Scene3D {
     this.applyLight();
     this.styles.occlusion = settings.ambientOcclusion;
     this.styles.bloom = settings.bloom;
+    this.styles.sky = settings.sky;
+    this.styles.haze = settings.haze;
     if (settings.style !== this.styles.selected) this.selectStyle();
   }
 
@@ -932,6 +952,12 @@ export class Scene3D {
     }
     // PCF with a wider sampling disk: three removed PCFSoftShadowMap (r187).
     this.sun.shadow.radius = v.shadowSoft ? 3 : 1;
+    // Each material applies the tone curve in its own shader: request every new program at once.
+    const toneMapping = toneMappings[v.toneMapping];
+    if (this.renderer.toneMapping !== toneMapping) {
+      this.renderer.toneMapping = toneMapping;
+      this.compilePending = true;
+    }
     if (v.renderScale !== previous.renderScale) {
       this.renderer.setPixelRatio(Math.min(2, window.devicePixelRatio) * v.renderScale);
       this.resize();
@@ -945,6 +971,11 @@ export class Scene3D {
       renderScale: v.renderScale,
       pixelRatio: this.renderer.getPixelRatio(),
       dropLines: v.dropLines,
+      toneMapping: v.toneMapping,
+      sky: v.sky,
+      haze: v.haze,
+      focalBlur: v.focalBlur,
+      blurStrength: v.blurStrength,
     });
   }
 
@@ -1045,6 +1076,7 @@ export class Scene3D {
     this.sun.intensity = light.sunIntensity;
     this.sun.castShadow = light.shadows && this.visual.shadows && light.sunIntensity > 0;
     this.renderer.setClearColor(light.background);
+    setSky(light, this.weather);
     // Unlit surfaces (rail paint, wires, sign faces, pedestrians) take the light a flat surface
     // receives, so they darken with the rest of the scene instead of glowing.
     const [r, g, b] = light.ambient;
@@ -1809,20 +1841,44 @@ export class Scene3D {
     const look = this.styles.style === 'standard' ? undefined : looks[this.styles.style];
     this.crowns?.show(!!look?.extras?.crowns);
     this.labels.setFamily(look?.labels ?? 'sans');
+    // TASK-510: Standard's effects. Each changes the programs once, when it turns on or off.
+    const v = this.visual;
+    const plain = this.plainStandard();
+    const framed = plain && v.focalBlur;
+    // The sky dome; with the dome off but a tone curve on, the flat background, so the curve reaches
+    // the background as it reaches the haze that meets it.
+    this.skyDome.mesh.visible = plain && (v.sky || v.toneMapping !== 'off');
+    this.skyDome.dome = v.sky;
+    const hazy = plain && v.haze;
+    if (hazy !== !!this.scene.fog) this.compilePending = true;
+    // The haze starts at the orbit target, so the subject stays clear.
+    const focus = this.camera.position.distanceTo(this.controls.target);
+    this.scene.fog = hazy ? hazeFog(this.scene.fog as Fog | null, focus, this.weather) : null;
+    // The cached rail paint is drawn to the screen as it is, past the tone curve, the haze and the
+    // frame.
     const cachedRail = this.rail?.paintCache.update(
       this.renderer,
       this.camera,
-      this.railVisible && !this.belowGround && !this.geometry?.heights.terrain.grid,
+      this.railVisible &&
+        !this.belowGround &&
+        !this.geometry?.heights.terrain.grid &&
+        !framed &&
+        !hazy &&
+        v.toneMapping === 'off',
     );
+    if (framed !== this.framed) this.compilePending = true;
+    this.framed = framed;
     // TASK-206: a rebuilt scene's programs are all requested before the draw, so the GPU process
     // compiles them in parallel; the draw alone compiles and waits for them one at a time (Freiburg's
     // first 3D frame: 0.33 s instead of 0.53 s).
     if (this.compilePending) {
-      this.renderer.compile(this.scene, this.camera);
+      if (framed) this.styles.compileFrame(this.scene);
+      else this.renderer.compile(this.scene, this.camera);
       this.styles.compile(this.scene, this.styleParts());
     }
     this.compilePending = false;
-    this.drawScene();
+    if (import.meta.env.MODE === 'test') this.timeGpu(() => this.drawScene());
+    else this.drawScene();
     if (import.meta.env.MODE === 'test') {
       this.canvas.dataset.railPaint = cachedRail ? 'cached' : 'mesh';
       this.canvas.dataset.frames = String(Number(this.canvas.dataset.frames) + 1);
@@ -1843,6 +1899,40 @@ export class Scene3D {
     this.canvas.dataset.vehicles = String(this.vehicles.mesh.count);
   }
 
+  /** Runs `draw` inside a GPU timer query and adds the finished queries' times to
+   * `data-gpu-time` (total ms and frames, for a sampler to difference); frames the GPU flagged as
+   * disjoint are left out. */
+  private timeGpu(draw: () => void) {
+    if (this.gpuTimer === undefined) {
+      const gl = this.renderer.getContext() as WebGL2RenderingContext;
+      const ext = gl.getExtension('EXT_disjoint_timer_query_webgl2');
+      this.gpuTimer = ext ? { gl, ext } : null;
+    }
+    const timer = this.gpuTimer;
+    if (!timer) return draw();
+    const { gl, ext } = timer;
+    const query = gl.createQuery()!;
+    gl.beginQuery(ext.TIME_ELAPSED_EXT, query);
+    try {
+      draw();
+    } finally {
+      gl.endQuery(ext.TIME_ELAPSED_EXT);
+      this.gpuQueries.push(query);
+    }
+    const disjoint = gl.getParameter(ext.GPU_DISJOINT_EXT) as boolean;
+    while (this.gpuQueries.length) {
+      const first = this.gpuQueries[0]!;
+      if (!gl.getQueryParameter(first, gl.QUERY_RESULT_AVAILABLE)) break;
+      if (!disjoint) {
+        this.gpuTime.totalMs += (gl.getQueryParameter(first, gl.QUERY_RESULT) as number) / 1e6;
+        this.gpuTime.frames++;
+      }
+      gl.deleteQuery(first);
+      this.gpuQueries.shift();
+    }
+    this.canvas.dataset.gpuTime = JSON.stringify(this.gpuTime);
+  }
+
   /** The scene draw: as it always was, unless a debug view changes it (TASK-400). Rendered view
    *  off leaves the canvas plain; a shading draws every material's debug variant; the wireframe
    *  goes over either, or alone. */
@@ -1850,13 +1940,37 @@ export class Scene3D {
     const debug = this.debug;
     const wire = !!debug?.overlays.wireframe;
     if (!debug || (debug.rendered && debug.shading === 'normal' && !wire)) {
-      if (this.styles.style === 'standard') this.renderer.render(this.scene, this.camera);
-      else this.styles.draw(this.scene, this.light, this.sun, this.styleParts());
+      const v = this.visual;
+      const effects: EffectsFrame = {
+        blurStrength: v.blurStrength,
+        focus: this.camera.position.distanceTo(this.controls.target),
+        toneMapped: true,
+      };
+      if (this.framed) this.styles.drawStandard(this.scene, effects, this.labels.group);
+      else if (this.styles.style === 'standard') this.renderer.render(this.scene, this.camera);
+      else
+        this.styles.draw(
+          this.scene,
+          this.light,
+          this.sun,
+          this.styleParts(),
+          // A drawn style keeps its own sky, haze and grade, unless it takes TASK-510's (the model
+          // city); every one takes the focal blur.
+          v.focalBlur
+            ? {
+                effects: { ...effects, toneMapped: !!looks[this.styles.style].frame.effects },
+                overlay: this.labels.group,
+              }
+            : undefined,
+        );
       return;
     }
     const { renderer } = this;
     const passes = (this.debugPasses ??= new DebugPasses());
     const autoClear = renderer.autoClear;
+    // The debug views draw as before the effects (TASK-400): no tone curve either.
+    const toneMapping = renderer.toneMapping;
+    renderer.toneMapping = NoToneMapping;
     renderer.info.autoReset = false;
     renderer.info.reset();
     renderer.autoClear = false;
@@ -1878,9 +1992,20 @@ export class Scene3D {
       }
       if (wire) passes.draw(renderer, this.scene, this.camera, 'wireframe');
     } finally {
+      renderer.toneMapping = toneMapping;
       renderer.autoClear = autoClear;
       renderer.info.autoReset = true;
     }
+  }
+
+  /** TASK-510: whether Standard draws as the viewer sees it, with its effects; the drawn styles
+   * keep their own sky and grade, and the debug views draw as before the effects. */
+  private plainStandard() {
+    const debug = this.debug;
+    return (
+      this.styles.style === 'standard' &&
+      (!debug || (debug.rendered && debug.shading === 'normal' && !debug.overlays.wireframe))
+    );
   }
 
   /** TASK-400: the debug views' settings for this view (null: off). */
@@ -2046,6 +2171,7 @@ export class Scene3D {
     this.walkers.destroy();
     this.labels.destroy();
     this.styles.dispose();
+    this.skyDome.dispose();
     this.selection.geometry.dispose();
     this.selection.material.dispose();
     this.debugPasses?.dispose();

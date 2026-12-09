@@ -26,6 +26,7 @@ import {
   type WebGLRenderer,
 } from 'three';
 import type { MapStyle, SceneLight } from '../render/lighting';
+import { FrameEffects, skyGlsl, skyUniforms, type EffectsFrame } from './effects';
 import { smoothFacadeNormals } from './facade-normals';
 import { fragmentTail, head, looks, type DrawnStyle, type Element, type Part } from './style-looks';
 import { Bloom, frameQuad, Occlusion, type Quad } from './style-frame';
@@ -36,6 +37,9 @@ import { Bloom, frameQuad, Occlusion, type Quad } from './style-frame';
 // so Standard keeps its own programs. The scene draws into a target with depth, then a frame pass
 // draws outlines from depth, normals and the element each variant writes to alpha, haze, the glow
 // round lit things after dark, and the print grade.
+// TASK-510: the same target carries the view's effects (effects.ts): Standard draws into it when an
+// effect needs the frame, and a drawn style's frame takes the focal blur on its way to the screen.
+// Labels then draw over the finished frame, sharp.
 
 /** What the scene's parts are drawn as; `station` follows the style. */
 export interface StyleParts {
@@ -80,6 +84,8 @@ const postFragment = `
 uniform sampler2D tColour, tDepth, tAo, tBloom;
 uniform float aoOn, bloomOn, bloomStrength, warm;
 uniform mat4 projectionInverse, cameraWorld;
+uniform float cieSky;
+${skyGlsl}
 uniform vec2 resolution;
 uniform vec3 horizon, zenith, ink;
 uniform float outline, px, night, pixelAngle, drawn, glowFloor, haze, hazeNear;
@@ -102,7 +108,10 @@ void main() {
   vec3 rgb = c.rgb;
   float depth = texture2D(tDepth, vUv).x;
   bool sky = depth >= 0.9999999;
-  if (sky) rgb = mix(horizon, zenith, smoothstep(0.35, 1.0, vUv.y));
+  // TASK-510's sky for the styles that take it: the CIE pattern toward this pixel's direction.
+  vec4 farView = projectionInverse * vec4(vUv * 2.0 - 1.0, 1.0, 1.0);
+  vec3 dir = normalize((cameraWorld * vec4(farView.xyz / farView.w, 0.0)).xyz);
+  if (sky) rgb = cieSky > 0.5 ? skyColour(dir) : mix(horizon, zenith, smoothstep(0.35, 1.0, vUv.y));
   if (aoOn > 0.5 && !sky) {
     // The half-resolution occlusion, blurred over four bilinear taps as it is read.
     vec2 t = 1.5 / resolution;
@@ -172,7 +181,9 @@ void main() {
   if (haze > 0.0 && !sky) {
     // A model city seen through evening air: far things lift toward the haze colour.
     float metres = -viewAt(vUv).z;
-    rgb = mix(rgb, hazeColour, (1.0 - exp(-max(0.0, metres - hazeNear) / haze)) * 0.35);
+    // With TASK-510's sky the air takes the sky's colour at the horizon behind it, sun glow and all.
+    vec3 air = cieSky > 0.5 ? skyColour(normalize(vec3(dir.x, 0.0, dir.z) + vec3(0.0, 1e-3, 0.0))) : hazeColour;
+    rgb = mix(rgb, air, (1.0 - exp(-max(0.0, metres - hazeNear) / haze)) * 0.35);
   }
   if (night > 0.02 && bloomOn < 0.5) {
     // Light spreads a little round lamps and lit windows.
@@ -199,6 +210,8 @@ void main() {
     rgb = 0.008 + 0.985 * mix(rgb, rgb * rgb * (3.0 - 2.0 * rgb), 0.6);
   }
   gl_FragColor = vec4(rgb, 1.0);
+  // TASK-510's tone curve, for the styles that take it (the material's toneMapped).
+  #include <tonemapping_fragment>
   #include <colorspace_fragment>
 }`;
 
@@ -208,7 +221,11 @@ export class StylePass {
   /** The visual settings' ambient occlusion and bloom, for the styles that take them. */
   occlusion = false;
   bloom = false;
-  private effects?: { quad: Quad; occlusion: Occlusion; bloom: Bloom };
+  /** TASK-510's sky and haze settings, for the styles that take its effects. */
+  sky = true;
+  haze = true;
+  /** The model city's ambient occlusion and bloom, made when first wanted. */
+  private frameFx?: { quad: Quad; occlusion: Occlusion; bloom: Bloom };
   private wanted: MapStyle = 'standard';
   private shown: MapStyle = 'standard';
   private ready: Promise<void> = Promise.resolve();
@@ -231,14 +248,18 @@ export class StylePass {
     scene: Scene;
     screen: OrthographicCamera;
   };
+  /** A drawn style's finished frame, before the focal blur. */
+  private styled?: WebGLRenderTarget;
   private readonly size = new Vector2();
   private readonly colour = new Color();
+  readonly effects: FrameEffects;
 
   constructor(
     private readonly renderer: WebGLRenderer,
     private readonly camera: PerspectiveCamera,
   ) {
     this.uniforms.styleCamera.value = camera.matrixWorld;
+    this.effects = new FrameEffects(camera);
   }
 
   /** The style the scene draws in now. */
@@ -274,6 +295,12 @@ export class StylePass {
   /** Resolves once the selected style draws. */
   whenReady() {
     return this.ready;
+  }
+
+  /** Compiles `scene`'s programs for Standard's draw into the frame target (TASK-510). */
+  compileFrame(scene: Scene) {
+    const frame = this.fitFrame();
+    this.into(frame.target, () => this.renderer.compile(scene, this.camera));
   }
 
   /** Compiles the shown style's variants, after the scene was rebuilt. */
@@ -495,6 +522,11 @@ export class StylePass {
         bloomOn: { value: 0 },
         bloomStrength: { value: 0 },
         warm: { value: 0 },
+        cieSky: { value: 0 },
+        // The CIE pattern and the sun are the scene's; the horizon is the style's own colour, so the
+        // sky stays the style's at every time of day whatever the theme's background.
+        ...skyUniforms,
+        skyHorizon: { value: new Vector3() },
       },
       vertexShader: postVertex,
       fragmentShader: postFragment,
@@ -512,15 +544,71 @@ export class StylePass {
     };
   }
 
-  /** Draws `scene` in the shown style, lit by `light` and `sun`. */
-  draw(scene: Scene, light: SceneLight, sun: DirectionalLight, parts: StyleParts) {
+  /** The frame target at the drawing buffer's size. */
+  private fitFrame() {
+    const frame = (this.frame ??= this.makeFrame());
+    this.renderer.getDrawingBufferSize(this.size);
+    if (frame.target.width !== this.size.x || frame.target.height !== this.size.y)
+      frame.target.setSize(this.size.x, this.size.y);
+    return frame;
+  }
+
+  /** Draws `scene` as Standard into the frame target, then the effects to the screen and `overlay`
+   * (the labels) over them. */
+  drawStandard(scene: Scene, effects: EffectsFrame, overlay: Object3D) {
+    const { renderer, camera } = this;
+    const frame = this.fitFrame();
+    this.withOverlay(overlay, () => {
+      this.into(frame.target, () => renderer.render(scene, camera));
+      this.effects.draw(renderer, frame.target.texture, frame.depth, effects);
+    });
+  }
+
+  /** Runs `draw` into `target`, then puts the renderer's target back. */
+  private into(target: WebGLRenderTarget, draw: () => void) {
+    const previous = this.renderer.getRenderTarget();
+    this.renderer.setRenderTarget(target);
+    try {
+      draw();
+    } finally {
+      this.renderer.setRenderTarget(previous);
+    }
+  }
+
+  /** Runs `draw` with `overlay` hidden, then draws `overlay` over its frame; the renderer's
+   * statistics sum the frame's draws. */
+  private withOverlay(overlay: Object3D, draw: () => void) {
+    const { renderer } = this;
+    const shown = overlay.visible;
+    const autoClear = renderer.autoClear;
+    renderer.info.autoReset = false;
+    renderer.info.reset();
+    overlay.visible = false;
+    try {
+      draw();
+      overlay.visible = shown;
+      renderer.autoClear = false;
+      if (shown) renderer.render(overlay, this.camera);
+    } finally {
+      overlay.visible = shown;
+      renderer.autoClear = autoClear;
+      renderer.info.autoReset = true;
+    }
+  }
+
+  /** Draws `scene` in the shown style, lit by `light` and `sun`; with `blur`, the frame takes the
+   * focal blur and `overlay` (the labels) draws over it. */
+  draw(
+    scene: Scene,
+    light: SceneLight,
+    sun: DirectionalLight,
+    parts: StyleParts,
+    blur?: { effects: EffectsFrame; overlay: Object3D },
+  ) {
     const style = this.shown as DrawnStyle;
     const look = looks[style];
     const { renderer, camera, uniforms } = this;
-    const frame = (this.frame ??= this.makeFrame());
-    renderer.getDrawingBufferSize(this.size);
-    if (frame.target.width !== this.size.x || frame.target.height !== this.size.y)
-      frame.target.setSize(this.size.x, this.size.y);
+    const frame = this.fitFrame();
     camera.updateMatrixWorld();
     const [dx, dy, dz] = light.sun;
     const strength = (sun.intensity * (sun.color.r + sun.color.g + sun.color.b)) / 3;
@@ -540,27 +628,62 @@ export class StylePass {
     // The scene sets the shadow camera every frame, but its filter only when the settings change.
     const radius = sun.shadow.radius;
     this.sharpen(sun);
+    const drawFrame = () => {
+      this.drawStyled(scene, style, parts, sun, radius, frame);
+      this.finish(look, sun, frame);
+      if (!blur) {
+        renderer.render(frame.scene, frame.screen);
+        return;
+      }
+      const styled = (this.styled ??= new WebGLRenderTarget(1, 1, { type: HalfFloatType }));
+      if (styled.width !== this.size.x || styled.height !== this.size.y)
+        styled.setSize(this.size.x, this.size.y);
+      this.into(styled, () => renderer.render(frame.scene, frame.screen));
+      this.effects.draw(renderer, styled.texture, frame.depth, blur.effects);
+    };
+    if (blur) this.withOverlay(blur.overlay, drawFrame);
+    else drawFrame();
+  }
+
+  /** The scene in `style`'s variants, into the frame target. */
+  private drawStyled(
+    scene: Scene,
+    style: DrawnStyle,
+    parts: StyleParts,
+    sun: DirectionalLight,
+    radius: number,
+    frame: NonNullable<StylePass['frame']>,
+  ) {
     const swapped = this.swap(scene, style, parts);
-    const target = renderer.getRenderTarget();
     try {
-      renderer.setRenderTarget(frame.target);
-      renderer.render(scene, camera);
+      this.into(frame.target, () => this.renderer.render(scene, this.camera));
     } finally {
-      renderer.setRenderTarget(target);
       this.restore(swapped);
       sun.shadow.radius = radius;
     }
+  }
+
+  /** The frame pass's settings for this frame. */
+  private finish(
+    look: (typeof looks)[DrawnStyle],
+    sun: DirectionalLight,
+    frame: NonNullable<StylePass['frame']>,
+  ) {
+    const { renderer, camera } = this;
+    const night = this.uniforms.styleNight.value;
+    const flip = this.uniforms.styleFlip.value;
     const u = frame.material.uniforms;
     const p = look.palette;
     const pixelAngle = 2 / (camera.projectionMatrix.elements[5]! * this.size.y);
     const occlusion = this.occlusion && !!look.frame.occlusion,
       bloom = this.bloom && !!look.frame.bloom;
     if (occlusion || bloom) {
-      const effects = (this.effects ??= {
+      const effects = (this.frameFx ??= {
         quad: frameQuad(),
         occlusion: new Occlusion(),
         bloom: new Bloom(),
       });
+      const target = renderer.getRenderTarget();
       try {
         if (occlusion)
           effects.occlusion.draw(
@@ -591,11 +714,18 @@ export class StylePass {
     // The chain adds five levels back up, so its sum is several times the light that passed.
     u.bloomStrength!.value = 0.05 + 0.1 * night;
     u.warm!.value = look.frame.grade === 'warm' ? 1 : 0;
+    const takes = !!look.frame.effects;
+    u.cieSky!.value = takes && this.sky ? 1 : 0;
+    if (frame.material.toneMapped !== takes) {
+      frame.material.toneMapped = takes;
+      frame.material.needsUpdate = true;
+    }
     u.resolution!.value.copy(this.size);
     u.px!.value = renderer.getPixelRatio();
     u.night!.value = night;
     u.outline!.value = look.frame.outline * this.ink;
-    u.haze!.value = look.frame.haze ? 1 : 0;
+    const hazy = look.frame.haze && (!look.frame.effects || this.haze);
+    u.haze!.value = hazy ? 1 : 0;
     u.drawn!.value = look.frame.drawn ? 1 : 0;
     u.glowFloor!.value = look.frame.glowFloor(night);
     u.pixelAngle!.value = pixelAngle;
@@ -607,24 +737,27 @@ export class StylePass {
       for (const c of [u.horizon!.value as Color, u.zenith!.value as Color])
         c.setRGB(c.r * (1 - 0.28 * dusk), c.g * (1 - 0.06 * dusk), c.b * (1 + 0.3 * dusk));
     }
+    const h = u.horizon!.value as Color;
+    (u.skyHorizon!.value as Vector3).set(h.r, h.g, h.b);
     (u.ink!.value as Color).setHex(p.ink).lerp(this.colour.setHex(p.inkNight), flip);
     (u.hazeColour!.value as Color).setHex(p.horizon).lerp(this.colour.setHex(0x2a3140), night);
-    if (look.frame.haze) {
+    if (hazy) {
       const subject = camera.position.distanceTo(sun.target.position);
       u.hazeNear!.value = subject * 0.9;
       u.haze!.value = Math.max(150, subject * 1.2);
     }
-    renderer.render(frame.scene, frame.screen);
   }
 
   dispose() {
-    if (this.effects) {
-      this.effects.quad.dispose();
-      this.effects.occlusion.dispose();
-      this.effects.bloom.dispose();
+    if (this.frameFx) {
+      this.frameFx.quad.dispose();
+      this.frameFx.occlusion.dispose();
+      this.frameFx.bloom.dispose();
     }
     for (const material of [...this.copies.keys(), ...this.blends.keys()])
       this.forget({ target: material });
+    this.effects.dispose();
+    this.styled?.dispose();
     if (!this.frame) return;
     this.frame.target.dispose();
     this.frame.depth.dispose();

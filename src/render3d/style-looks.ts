@@ -99,6 +99,8 @@ export interface Look {
     /** Takes the ambient occlusion and bloom settings. */
     occlusion?: boolean;
     bloom?: boolean;
+    /** Takes TASK-510's sky, its tone curve and its haze setting (effects.ts). */
+    effects?: boolean;
   };
   /** The face the 3D labels are set in; the app's sans when unset. */
   labels?: 'sans' | 'serif';
@@ -656,6 +658,7 @@ export const looks: Record<DrawnStyle, Look> = {
       grade: 'warm',
       occlusion: true,
       bloom: true,
+      effects: true,
     },
   },
   // Buildings and windows are chosen in the shader (dioramaBuilding); the palette is the rest.

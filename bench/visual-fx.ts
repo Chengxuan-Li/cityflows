@@ -1,0 +1,260 @@
+import { spawn } from 'node:child_process';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import process from 'node:process';
+import { chromium, type Page } from '@playwright/test';
+import { qualityPresets, type VisualSettings } from '../src/render/lighting';
+import { railFrameTiming } from '../tests/e2e/rail-frame-timing';
+
+// TASK-510: the frame cost of each 3D effect at London City and Munich, with the canvas at
+// 1920 x 1080, and pictures of the effects. Chromium runs on the GPU (ANGLE on Direct3D 11; the
+// renderer is in the report) without vsync or a frame-rate cap, so
+// the interval between animation frames is the frame's whole cost (CPU and GPU), not the display's
+// refresh. Each round draws every variant once in turn (`frames` frames after `warm`), so drift on
+// the machine falls on all of them; the report gives each variant's median over the rounds.
+// Usage: node --experimental-strip-types --import ./bench/register.ts bench/visual-fx.ts <out-dir>
+//   [--rounds N] [--frames N] [--places london-city-airport,munich] [--shots-only] [--dark]
+// Set CITYFLOWS_SHOTS_URL to use a running `vite --mode test` server.
+
+const args = process.argv.slice(2);
+const option = (name: string) => {
+  const at = args.indexOf(`--${name}`);
+  return at < 0 ? undefined : args[at + 1];
+};
+const out = resolve(args[0] ?? '');
+if (!args[0] || args[0].startsWith('--')) throw new Error('Usage: bench/visual-fx.ts <out-dir>');
+const rounds = Number(option('rounds') ?? 5);
+const frames = Number(option('frames') ?? 240);
+const warm = 40;
+const places = (option('places') ?? 'london-city-airport,munich').split(',');
+const shotsOnly = args.includes('--shots-only');
+
+const off = { toneMapping: 'off', sky: false, haze: false, focalBlur: false } as const;
+/** Balanced's quality with no effect, then each effect alone, then all of them. */
+const variants: Record<string, Partial<VisualSettings>> = {
+  base: { ...qualityPresets.balanced, ...off },
+  tone: { ...qualityPresets.balanced, ...off, toneMapping: 'highlights' },
+  sky: { ...qualityPresets.balanced, ...off, sky: true },
+  haze: { ...qualityPresets.balanced, ...off, haze: true },
+  blur: { ...qualityPresets.balanced, ...off, focalBlur: true, blurStrength: 1 },
+  // The new Balanced: tone mapping, the sky and the haze, without the blur.
+  balanced: { ...qualityPresets.balanced, blurStrength: 1 },
+  all: {
+    ...qualityPresets.balanced,
+    toneMapping: 'highlights',
+    sky: true,
+    haze: true,
+    focalBlur: true,
+    blurStrength: 1,
+  },
+};
+type View = { centre: { x: number; y: number }; zoom: number; pitch: number; bearing: number };
+/** The views (pitch: the camera's elevation): the place as the 3D view first frames it (timed), a
+ * close view at five times its zoom and a far view toward the horizon. Munich's close view looks
+ * at V98's buildings. */
+const views = (first: View, place: string): Record<string, View> => ({
+  timed: first,
+  close:
+    place === 'munich'
+      ? { centre: { x: -150, y: 90 }, zoom: 3, pitch: 30, bearing: 45 }
+      : { ...first, zoom: first.zoom * 5, pitch: 30, bearing: 30 },
+  far: { ...first, zoom: first.zoom * 2, pitch: 12 },
+});
+
+const settle = (page: Page, n: number) =>
+  page.evaluate(async (n) => {
+    for (let i = 0; i < n; i++) await new Promise((r) => requestAnimationFrame(r));
+  }, n);
+
+async function setVisual(page: Page, visual: Partial<VisualSettings>) {
+  await page.evaluate((v) => window.cityflows!.setVisual!(v), visual);
+  await settle(page, 10);
+}
+
+const gpuTime = async (page: Page) =>
+  JSON.parse(
+    (await page.getByLabel('3D city view', { exact: true }).getAttribute('data-gpu-time')) ??
+      '{"totalMs":0,"frames":0}',
+  ) as { totalMs: number; frames: number };
+
+/** T62's frame sampler (tests/e2e/rail-frame-timing.ts), the mean interval between animation
+ * frames while the 3D view draws every frame, checked to hold one render per frame; and the mean
+ * GPU time of the frames' draws (the view's timer query, `data-gpu-time`). */
+async function sample(page: Page) {
+  const before = await gpuTime(page);
+  const { frameMs } = await railFrameTiming(page, 'cityflows:render3d', {
+    frames: frames + warm,
+    warm,
+  });
+  const after = await gpuTime(page);
+  return { frameMs, gpuMs: (after.totalMs - before.totalMs) / (after.frames - before.frames) };
+}
+
+async function open(page: Page, url: string, place: string) {
+  const address = new URL(url);
+  address.searchParams.set('city', place);
+  await page.goto(address.href, { waitUntil: 'domcontentloaded', timeout: 420_000 });
+  const button = (name: string) => page.getByRole('button', { name, exact: true });
+  await button('Play').click({ trial: true, timeout: 420_000 });
+  for (const name of ['Hide sidebar', 'Hide inspector'])
+    if (await button(name).isVisible()) await button(name).click();
+  await button('3D').click();
+  await page.mouse.move(0, 400);
+  await page.waitForFunction(
+    () =>
+      document.querySelector('canvas[data-view="3d"]')?.getAttribute('data-build-ms') &&
+      window.cityflows?.view3D?.(),
+    undefined,
+    { timeout: 420_000 },
+  );
+  // The canvas, not the window, at 1920 x 1080.
+  const canvas = page.getByLabel('3D city view', { exact: true });
+  const box = (await canvas.boundingBox())!;
+  const viewport = page.viewportSize()!;
+  await page.setViewportSize({
+    width: viewport.width + 1920 - Math.round(box.width),
+    height: viewport.height + 1080 - Math.round(box.height),
+  });
+  await settle(page, 10);
+  const size = (await canvas.boundingBox())!;
+  if (Math.round(size.width) !== 1920 || Math.round(size.height) !== 1080)
+    throw new Error(`${place}: canvas ${size.width} x ${size.height}`);
+  return canvas;
+}
+
+async function main() {
+  mkdirSync(out, { recursive: true });
+  const port = 5372;
+  const url = process.env.CITYFLOWS_SHOTS_URL ?? `http://127.0.0.1:${port}/`;
+  const server = process.env.CITYFLOWS_SHOTS_URL
+    ? undefined
+    : spawn(
+        process.execPath,
+        [resolve('node_modules/vite/bin/vite.js'), '--mode', 'test', '--host', '127.0.0.1'].concat([
+          '--port',
+          String(port),
+          '--strictPort',
+        ]),
+        { stdio: 'ignore' },
+      );
+  const browser = await chromium.launch({
+    args: [
+      '--use-angle=d3d11',
+      '--enable-gpu',
+      '--ignore-gpu-blocklist',
+      '--disable-gpu-vsync',
+      '--disable-frame-rate-limit',
+    ],
+  });
+  const report: Record<string, unknown> = {};
+  try {
+    for (let i = 0; i < 120; i++) {
+      try {
+        if ((await fetch(url)).ok) break;
+      } catch {
+        await new Promise((r) => setTimeout(r, 500));
+      }
+    }
+    const context = await browser.newContext({
+      viewport: { width: 1920, height: 1200 },
+      deviceScaleFactor: 1,
+      reducedMotion: 'reduce',
+      // The dark map palette follows the system's colour scheme.
+      colorScheme: args.includes('--dark') ? 'dark' : 'light',
+    });
+    for (const place of places) {
+      const page = await context.newPage();
+      const errors: string[] = [];
+      page.on('pageerror', (error) => errors.push(error.message));
+      await page.route(/^https:\/\//, (route) => route.abort());
+      page.setDefaultTimeout(420_000);
+      const canvas = await open(page, url, place);
+      const renderer = await page.evaluate(() => {
+        const gl = document.createElement('canvas').getContext('webgl2')!;
+        const info = gl.getExtension('WEBGL_debug_renderer_info');
+        return info ? String(gl.getParameter(info.UNMASKED_RENDERER_WEBGL)) : 'unknown';
+      });
+      const first = (await page.evaluate(() => window.cityflows!.view3D!()))!;
+      const placeViews = views(first, place);
+      const look = async (name: string) => {
+        const v = placeViews[name]!;
+        await page.evaluate(
+          (v) => window.cityflows!.setView3D!(v.centre, v.zoom, v.pitch, v.bearing),
+          v,
+        );
+        await settle(page, 20);
+      };
+      const times: Record<string, { frameMs: number; gpuMs: number }[]> = Object.fromEntries(
+        Object.keys(variants).map((name) => [name, []]),
+      );
+      if (!shotsOnly) {
+        await look('timed');
+        // A round to warm up first: each variant's programs and targets, and the GPU's clocks.
+        for (const visual of Object.values(variants)) {
+          await setVisual(page, visual);
+          await sample(page);
+        }
+        for (let round = 0; round < rounds; round++)
+          for (const [name, visual] of Object.entries(variants)) {
+            await setVisual(page, visual);
+            times[name]!.push(await sample(page));
+          }
+      }
+      const median = (values: number[]) => {
+        const sorted = [...values].sort((a, b) => a - b);
+        return sorted[Math.floor(sorted.length / 2)]!;
+      };
+      // Each variant against the base of its own round, then the median over the rounds.
+      const summary = (key: 'frameMs' | 'gpuMs') =>
+        Object.fromEntries(
+          Object.entries(times).map(([name, values]) => [
+            name,
+            values.length
+              ? {
+                  ms: Number(median(values.map((v) => v[key])).toFixed(4)),
+                  costPercent: Number(
+                    (
+                      median(values.map((v, round) => v[key] / times.base![round]![key])) * 100 -
+                      100
+                    ).toFixed(1),
+                  ),
+                }
+              : null,
+          ]),
+        );
+      const frame = summary('frameMs'),
+        gpu = summary('gpuMs');
+      // Pictures in each view: Low, Balanced as before the effects (main's), Balanced, and Balanced
+      // with the focal blur.
+      const shots: string[] = [];
+      for (const view of Object.keys(placeViews)) {
+        await look(view);
+        for (const [name, visual] of [
+          ['low', qualityPresets.low],
+          ['before', variants.base!],
+          ['balanced', { ...qualityPresets.balanced, blurStrength: 1 }],
+          ['blur', { ...qualityPresets.balanced, focalBlur: true, blurStrength: 1 }],
+        ] as const) {
+          await setVisual(page, visual);
+          await settle(page, 20);
+          const file = `${place}-${view}-${name}.png`;
+          await canvas.screenshot({ path: join(out, file), animations: 'disabled' });
+          shots.push(file);
+        }
+      }
+      report[place] = { renderer, frame, gpu, times, shots, errors };
+      console.info(place, JSON.stringify({ frame, gpu }));
+      if (errors.length) console.error(errors.join('\n'));
+      await page.close();
+    }
+  } finally {
+    await browser.close();
+    server?.kill();
+  }
+  writeFileSync(
+    join(out, 'frames.json'),
+    JSON.stringify({ rounds, frames, warm, report }, null, 2),
+  );
+}
+
+await main();

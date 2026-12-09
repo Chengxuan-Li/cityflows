@@ -226,6 +226,7 @@ function AppContent() {
         useAppStore.getState().session!.engine.inspectWalker(id);
       window.cityflows.inspectPerson = (id) =>
         useAppStore.getState().session!.engine.inspectPerson(id);
+      window.cityflows.setVisual = (next) => useVisual.getState().setVisual(next);
       window.cityflows.setWalkers = async (walkers) => {
         const { setTestWalkers, control } = useAppStore.getState();
         await setTestWalkers(walkers);

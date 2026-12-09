@@ -1,6 +1,7 @@
 import { useMemo, useState, type ReactNode } from 'react';
 import {
   addsOffline,
+  blurRange,
   casters,
   category,
   climateZone,
@@ -12,6 +13,7 @@ import {
   mapStyles,
   parseVisual,
   qualityPresets,
+  toneMappings,
   treeKits,
   type Caster,
   type FoliageColour,
@@ -24,6 +26,7 @@ import {
   type ShadowRange,
   type ShadowResolution,
   type SpeciesMix,
+  type ToneMapping,
   type TreeKit,
   type VisualSettings,
 } from '../render/lighting';
@@ -113,6 +116,13 @@ const styleLabels: Record<MapStyle, string> = {
   model: 'Model city',
   lowpoly: 'Low poly',
   cartoon: 'Cartoon',
+};
+const toneLabels: Record<ToneMapping, string> = {
+  off: 'Off',
+  highlights: 'Highlights only',
+  neutral: 'Neutral',
+  agx: 'AgX',
+  aces: 'ACES filmic',
 };
 const kelvins = [2000, 2500, 3500, 4500, 5500, 6500, 8000, 10000];
 const capital = (text: string) => text[0]!.toUpperCase() + text.slice(1);
@@ -575,6 +585,56 @@ export function VisualQuality() {
             />
           </DisclosureGroup>
         </>
+      )}
+      {view3d && (
+        <DisclosureGroup title="Effects" defaultOpen={false}>
+          {visual.style !== 'standard' && (
+            <p className="muted">{styleLabels[visual.style]} keeps its own sky and tones.</p>
+          )}
+          <Field label="Tone mapping">
+            <select
+              aria-label="Tone mapping"
+              value={visual.toneMapping}
+              disabled={visual.style !== 'standard'}
+              onChange={(event) =>
+                update({ toneMapping: event.currentTarget.value as ToneMapping })
+              }
+            >
+              {toneMappings.map((value) => (
+                <option key={value} value={value}>
+                  {toneLabels[value]}
+                </option>
+              ))}
+            </select>
+          </Field>
+          <Switch
+            label="Sky"
+            checked={visual.sky}
+            disabled={visual.style !== 'standard'}
+            onChange={(event) => update({ sky: event.currentTarget.checked })}
+          />
+          <Switch
+            label="Distance haze"
+            checked={visual.haze}
+            disabled={visual.style !== 'standard'}
+            onChange={(event) => update({ haze: event.currentTarget.checked })}
+          />
+          <Switch
+            label="Focal blur"
+            checked={visual.focalBlur}
+            onChange={(event) => update({ focalBlur: event.currentTarget.checked })}
+          />
+          {/* Its cost (TASK-510's README) keeps it out of every preset. */}
+          <small className="cost-hint">High: off in every preset</small>
+          {visual.focalBlur && (
+            <Level
+              label="Blur strength"
+              value={visual.blurStrength}
+              range={blurRange}
+              onChange={(blurStrength) => update({ blurStrength })}
+            />
+          )}
+        </DisclosureGroup>
       )}
       <DisclosureGroup title="Render" defaultOpen={false}>
         {view3d && (
