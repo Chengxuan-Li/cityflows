@@ -118,6 +118,8 @@ export interface Look {
     crowns: boolean;
     /** Gabled and hipped roofs on small buildings the map leaves flat (guessed-roofs.ts). */
     guessedRoofs?: boolean;
+    /** Mown stripes and white lines on sports pitches (pitches.ts). */
+    pitches?: boolean;
   };
 }
 
@@ -128,7 +130,7 @@ export const vec = (hex: number) => {
 
 /** Declarations every variant's fragment shader gets. */
 export const head = `
-uniform float styleSun, styleNight, styleFlip, stylePx, styleLow;
+uniform float styleSun, styleNight, styleFlip, stylePx, styleLow, styleSunUp;
 uniform vec3 styleSunView;
 uniform mat4 styleCamera;
 // Lines a fixed distance apart on screen but anchored to the surface: u is a surface coordinate,
@@ -417,8 +419,10 @@ const modelShade: Code = (_p, { e }) => `float s = shade * clamp(ndl, 0.0, 1.0);
       }
       // The sun warms as it lowers (styleSunView.y is its height in view space only roughly, so
       // the scene's own sun colour does most of it); the fill takes a little of its warmth.
-      vec3 sunC = vec3(1.3, 1.04, 0.78);
-      amb *= vec3(1.04, 0.99, 0.92);
+      // The sun warms as it lowers: near white at midday, amber in the last hours.
+      float golden = 1.0 - smoothstep(0.12, 0.6, styleSunUp);
+      vec3 sunC = mix(vec3(1.1, 1.03, 0.95), vec3(1.32, 1.03, 0.74), golden);
+      amb *= mix(vec3(1.0), vec3(1.04, 0.99, 0.92), golden);
       col = base * (amb * 0.9 + sunC * s * 1.1);
       col = mix(col, winCol * (0.85 + 0.35 * s), pane * (1.0 - litw));`;
 
@@ -598,7 +602,7 @@ export const looks: Record<DrawnStyle, Look> = {
   // (docs/decisions/2026-12-09-model-city-style.md).
   model: {
     palette: {
-      ground: 0xb7b2a6,
+      ground: 0xb1afa8,
       grass: 0x7ea24f,
       water: 0x587a88,
       road: 0x8d8b86,
@@ -648,7 +652,14 @@ export const looks: Record<DrawnStyle, Look> = {
     seeded: true,
     labels: 'serif',
     lamps: { poolScale: 1.3, poolGlow: 1.2, haloGlow: 1.4 },
-    extras: { roofs: true, signs: false, plants: true, crowns: true, guessedRoofs: true },
+    extras: {
+      roofs: true,
+      signs: false,
+      plants: true,
+      crowns: true,
+      guessedRoofs: true,
+      pitches: true,
+    },
     frame: {
       outline: 0.15,
       haze: true,

@@ -235,6 +235,8 @@ export class StylePass {
     styleFlip: { value: 0 },
     stylePx: { value: 1 },
     styleLow: { value: 0 },
+    /** The sun's height: the sine of its elevation. */
+    styleSunUp: { value: 1 },
     styleSunView: { value: new Vector3(0, 1, 0) },
     styleCamera: { value: null as unknown },
   };
@@ -620,6 +622,7 @@ export class StylePass {
     // No cast shadows once the sun is at the horizon: they would run off the shadow map.
     const height = dy / Math.max(1e-6, Math.hypot(dx, dy, dz));
     uniforms.styleLow.value = Math.max(night, 1 - Math.min(1, Math.max(0, (height - 0.04) / 0.06)));
+    uniforms.styleSunUp.value = height;
     uniforms.stylePx.value = renderer.getPixelRatio();
     uniforms.styleSunView.value
       .set(dx, dy, dz)

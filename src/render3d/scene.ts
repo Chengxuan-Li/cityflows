@@ -107,6 +107,7 @@ import { StylePass, type StyleParts } from './style-pass';
 import { looks, type Element } from './style-looks';
 import { crownTwins, type CrownTwins } from './crowns';
 import { guessedRoofs } from './guessed-roofs';
+import { pitchMarkings } from './pitches';
 import { fairWeather, hazeFog, setSky, SkyDome, toneMappings, type EffectsFrame } from './effects';
 import { rooftopProps } from './rooftops';
 import { greenery } from './greenery';
@@ -271,6 +272,7 @@ export class Scene3D {
         roofs: ReturnType<typeof rooftopProps>;
         plants: ReturnType<typeof greenery>;
         guessed: ReturnType<typeof guessedRoofs> | undefined;
+        pitches: ReturnType<typeof pitchMarkings> | undefined;
         centre: Vec2;
         season: string;
         style: MapStyle;
@@ -870,6 +872,7 @@ export class Scene3D {
     put(this.surroundings, 'surroundings');
     put(this.buildings, 'building');
     put(this.styleExtras?.guessed?.group, 'building');
+    put(this.styleExtras?.pitches?.group, 'marking');
     put(this.footbridges, 'deck');
     for (const o of Object.values(this.walk ?? {})) put(o, 'walk');
     put(this.street?.group, 'furniture');
@@ -922,10 +925,16 @@ export class Scene3D {
       const plants = greenery(features, groundAt, centre, 1500, season);
       const group = new Group().add(roofs.group, plants.group);
       if (guessed) group.add(guessed.group);
+      const pitches = extras?.pitches ? pitchMarkings(features, groundAt, centre, 1500) : undefined;
+      if (pitches) group.add(pitches.group);
       this.scene.add(group);
-      this.styleExtras = { group, roofs, plants, guessed, centre, season, style };
+      this.styleExtras = { group, roofs, plants, guessed, pitches, centre, season, style };
       this.shadowView = '';
       this.canvas.dataset.styleExtrasMs = (performance.now() - start).toFixed(1);
+      this.canvas.dataset.styleExtras = JSON.stringify({
+        roofs: guessed?.count ?? 0,
+        pitches: pitches?.count ?? 0,
+      });
     }
     this.styleExtras!.group.visible = visible && this.surroundingsVisible && this.buildingsVisible;
     this.styleExtras!.roofs.setNight(this.light.artificial);
@@ -937,6 +946,7 @@ export class Scene3D {
     this.styleExtras.roofs.dispose();
     this.styleExtras.plants.dispose();
     this.styleExtras.guessed?.dispose();
+    this.styleExtras.pitches?.dispose();
     this.styleExtras = undefined;
   }
 

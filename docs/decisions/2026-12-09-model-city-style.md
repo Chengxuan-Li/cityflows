@@ -155,6 +155,14 @@ The look is a model city: solid, warm, readable from a few kilometres up, and st
   roof and drawn with the building material. Roof props skip the roofed buildings.
 - Display only: the city data and the other styles are untouched.
 
+### Pitches (a scene extra)
+
+- Sports pitches (green areas tagged `pitch`) within 1.5 km get mown stripes about 6 m wide and white lines, fitted
+  to the pitch's smallest bounding rectangle a metre inside the outline.
+- A football-sized pitch (45 m by 28 m or more, in proportion) gets the Laws of the Game layout scaled to it:
+  boundary, halfway line, centre circle, penalty and goal areas. A smaller court gets a boundary and a centre line.
+- The greenery extra no longer puts shrubs on pitches, in every drawn style.
+
 ### Trees (a scene extra)
 
 - While the model style is shown, the kit trees are hidden and puffy crowns are drawn in their place.
@@ -177,6 +185,7 @@ The look is a model city: solid, warm, readable from a few kilometres up, and st
   head reads as a point.
 - **Halos:** brighter.
 - **Ground:** the darkened ground keeps a little green and the road a little blue, as in the night references.
+- In the model style the lamp pools are drawn 1.3× wider and 1.2× brighter, the halos 1.4× brighter.
 
 ### Labels
 

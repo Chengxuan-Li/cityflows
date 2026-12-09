@@ -68,7 +68,8 @@ export function greenery(
   const bloom = season === 'spring' ? 1.6 : season === 'autumn' ? 0.4 : 1;
 
   for (const f of features) {
-    if (f.kind !== 'area' || f.class !== 'green' || !f.rings[0]) continue;
+    // No shrubs or beds on a sports pitch.
+    if (f.kind !== 'area' || f.class !== 'green' || f.sub === 'pitch' || !f.rings[0]) continue;
     const ring = f.rings[0];
     const holes = f.rings.slice(1);
     const c = ring[0]!;
