@@ -6,6 +6,7 @@ import { grid5x5 } from '../../src/fixtures/grid5x5';
 import { compile, type CompiledCity } from '../../src/network';
 import { openProject } from '../../src/project/open';
 import { citySchema, type City } from '../../src/schema';
+import { limit } from '../timeouts';
 
 // TASK-395: mini-roundabouts in the Roundabout tool: the node flag of TASK-269 added, removed and
 // converted to and from a ring, each one undoable command that survives save and load.
@@ -159,24 +160,29 @@ test('T12 a mini-roundabout refuses fast, wide, busy-class, grouped, tracked and
   expect(editor.city).toBe(before);
 });
 
-test('T12 York: an imported mini-roundabout is removed, added back, and no ring fits there', async () => {
-  const york = await open('york');
-  const editor = createEditor(york);
-  const imported = york.nodes['n:209']!;
-  expect(compiledNode(york, 'n:209').node.miniRoundabout).toBe(true);
-  expect(editor.apply({ kind: 'removeRoundabout', nodeId: 'n:209' }).ok).toBe(true);
-  const junction = editor.city.nodes['n:209']!;
-  // The tertiary road keeps priority; the residential arm gives way (the service arm only leaves).
-  const minor = junction.minorRoads.map((id) => york.roads[id]!.roadClass);
-  expect(junction.control).toBe('yield');
-  expect(minor).toEqual(['residential']);
-  expect(junction.provenance.inferred ?? []).not.toContain('miniRoundabout');
-  expect(compiledNode(editor.city, 'n:209').node.miniRoundabout).toBeUndefined();
-  expect(editor.undo()?.ok).toBe(true);
-  expect(editor.city.nodes['n:209']).toEqual(imported);
-  expect(editor.redo()?.ok).toBe(true);
-  expect(editor.apply({ kind: 'addMiniRoundabout', nodeId: 'n:209' }).ok).toBe(true);
-  expect(compiledNode(editor.city, 'n:209').node.miniRoundabout).toBe(true);
-  // A ring would run into the buildings round it (TASK-389).
-  expect(roundaboutFit(york, 'n:209').maxM).toBeNull();
-});
+test(
+  'T12 York: an imported mini-roundabout is removed, added back, and no ring fits there',
+  async () => {
+    const york = await open('york');
+    const editor = createEditor(york);
+    const imported = york.nodes['n:209']!;
+    expect(compiledNode(york, 'n:209').node.miniRoundabout).toBe(true);
+    expect(editor.apply({ kind: 'removeRoundabout', nodeId: 'n:209' }).ok).toBe(true);
+    const junction = editor.city.nodes['n:209']!;
+    // The tertiary road keeps priority; the residential arm gives way (the service arm only leaves).
+    const minor = junction.minorRoads.map((id) => york.roads[id]!.roadClass);
+    expect(junction.control).toBe('yield');
+    expect(minor).toEqual(['residential']);
+    expect(junction.provenance.inferred ?? []).not.toContain('miniRoundabout');
+    expect(compiledNode(editor.city, 'n:209').node.miniRoundabout).toBeUndefined();
+    expect(editor.undo()?.ok).toBe(true);
+    expect(editor.city.nodes['n:209']).toEqual(imported);
+    expect(editor.redo()?.ok).toBe(true);
+    expect(editor.apply({ kind: 'addMiniRoundabout', nodeId: 'n:209' }).ok).toBe(true);
+    expect(compiledNode(editor.city, 'n:209').node.miniRoundabout).toBe(true);
+    // A ring would run into the buildings round it (TASK-389).
+    expect(roundaboutFit(york, 'n:209').maxM).toBeNull();
+    // Opening and compiling York took 64 s on CI on 2026-12-07 (TASK-432's lot bays): allow 180 s.
+  },
+  limit(180_000),
+);
