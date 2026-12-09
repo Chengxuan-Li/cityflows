@@ -3,7 +3,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import process from 'node:process';
 import { chromium, type Page } from '@playwright/test';
-import { qualityPresets, type VisualSettings } from '../src/render/lighting';
+import { qualityPresets, weatherPresets, type VisualSettings } from '../src/render/lighting';
 import { railFrameTiming } from '../tests/e2e/rail-frame-timing';
 
 // TASK-510: the frame cost of each 3D effect at London City and Munich, with the canvas at
@@ -14,11 +14,14 @@ import { railFrameTiming } from '../tests/e2e/rail-frame-timing';
 // the machine falls on all of them; the report gives each variant's median over the rounds.
 // Usage: node --experimental-strip-types --import ./bench/register.ts bench/visual-fx.ts <out-dir>
 //   [--rounds N] [--frames N] [--places london-city-airport,munich] [--shots-only] [--dark]
-//   [--set water] [--orbit] [--night] [--views name:x,y,zoom,pitch,bearing;...]
+//   [--set water] [--orbit] [--night] [--at name:x,y,zoom,pitch,bearing;...]
 // TASK-512: --set water measures the water's looks against TASK-510's Balanced (flat water);
 // --orbit turns the camera 0.1 degree a frame while sampling, so whatever is drawn only when the
 // view changes (the reflected scene) is drawn every frame; --night shoots and times at night;
-// --views shoots the named views instead of the first framing, close and far views.
+// --at adds the named views and shoots them instead of the first framing, close and far views.
+//   [--weather] [--views timed,far] [--shot-views timed,close,far,inside,low]
+// TASK-511: --weather measures each weather preset at Balanced instead, with its clouds and rain
+// or snow and without them, against Balanced's clear day, and shoots each preset in each view.
 // Set CITYFLOWS_SHOTS_URL to use a running `vite --mode test` server.
 
 const args = process.argv.slice(2);
@@ -33,16 +36,45 @@ const frames = Number(option('frames') ?? 240);
 const warm = 40;
 const places = (option('places') ?? 'london-city-airport,munich').split(',');
 const shotsOnly = args.includes('--shots-only');
+const weatherMode = args.includes('--weather');
+const timedViews = (option('views') ?? 'timed').split(',');
+const shotViews = option('shot-views')?.split(',');
+
 const orbit = args.includes('--orbit');
 const water = option('set') === 'water';
 const night = args.includes('--night') ? ({ mode: 'night' } as const) : {};
 
-const off = { toneMapping: 'off', sky: false, haze: false, focalBlur: false } as const;
 /** TASK-512: TASK-510's Balanced (flat water), reflective water, and the reflected scene too. */
 const waterVariants: Record<string, Partial<VisualSettings>> = {
   base: { ...qualityPresets.balanced, water: 'flat', waterScene: false, ...night },
   water: { ...qualityPresets.balanced, water: 'reflective', waterScene: false, ...night },
   scene: { ...qualityPresets.balanced, water: 'reflective', waterScene: true, ...night },
+};
+
+const off = { toneMapping: 'off', sky: false, haze: false, focalBlur: false } as const;
+/** TASK-511: Balanced's clear day, then each preset with its clouds and rain or snow, and without;
+ * rain and snow also with their clouds alone, so the two effects' costs part. */
+const weatherVariants: Record<string, Partial<VisualSettings>> = {
+  base: { ...qualityPresets.balanced, weather: 'clear' },
+  ...Object.fromEntries(
+    weatherPresets
+      .filter((w) => w !== 'clear')
+      .flatMap((weather) => [
+        [weather, { ...qualityPresets.balanced, weather, clouds: true, precipitation: true }],
+        [
+          `${weather}-plain`,
+          { ...qualityPresets.balanced, weather, clouds: false, precipitation: false },
+        ],
+        ...(weather === 'rain' || weather === 'snow'
+          ? [
+              [
+                `${weather}-clouds`,
+                { ...qualityPresets.balanced, weather, clouds: true, precipitation: false },
+              ],
+            ]
+          : []),
+      ]),
+  ),
 };
 /** Balanced's quality with no effect, then each effect alone, then all of them. */
 const effectVariants: Record<string, Partial<VisualSettings>> = {
@@ -62,20 +94,22 @@ const effectVariants: Record<string, Partial<VisualSettings>> = {
     blurStrength: 1,
   },
 };
-const variants = water ? waterVariants : effectVariants;
+const variants = water ? waterVariants : weatherMode ? weatherVariants : effectVariants;
 type View = { centre: { x: number; y: number }; zoom: number; pitch: number; bearing: number };
 /** The views (pitch: the camera's elevation): the place as the 3D view first frames it (timed), a
  * close view at five times its zoom and a far view toward the horizon. Munich's close view looks
  * at V98's buildings. */
-const customViews = option('views')
+const customViews = option('at')
   ?.split(';')
   .map((entry) => {
     const [name, numbers] = entry.split(':');
     const [x, y, zoom, pitch, bearing] = numbers!.split(',').map(Number) as number[];
     return [name!, { centre: { x: x!, y: y! }, zoom: zoom!, pitch: pitch!, bearing: bearing! }];
   });
-const views = (first: View, place: string): Record<string, View> =>
-  customViews ? Object.fromEntries(customViews) : defaultViews(first, place);
+const views = (first: View, place: string): Record<string, View> => ({
+  ...defaultViews(first, place),
+  ...Object.fromEntries(customViews ?? []),
+});
 const defaultViews = (first: View, place: string): Record<string, View> => ({
   timed: first,
   close:
@@ -83,6 +117,10 @@ const defaultViews = (first: View, place: string): Record<string, View> => ({
       ? { centre: { x: -150, y: 90 }, zoom: 3, pitch: 30, bearing: 45 }
       : { ...first, zoom: first.zoom * 5, pitch: 30, bearing: 30 },
   far: { ...first, zoom: first.zoom * 2, pitch: 12 },
+  // TASK-511: the camera 1.6 km from the target at pitch 40, some 1,030 m up, inside each cloudy
+  // preset's layer; and a low camera, 250 m out at pitch 10, under the layer.
+  inside: { ...first, zoom: 1304 / 1600, pitch: 40, bearing: 30 },
+  low: { ...first, zoom: 1304 / 250, pitch: 10, bearing: 30 },
 });
 
 const settle = (page: Page, n: number) =>
@@ -226,64 +264,98 @@ async function main() {
         );
         await settle(page, 20);
       };
-      const times: Record<string, { frameMs: number; gpuMs: number }[]> = Object.fromEntries(
-        Object.keys(variants).map((name) => [name, []]),
-      );
-      if (!shotsOnly) {
-        await look('timed');
-        // A round to warm up first: each variant's programs and targets, and the GPU's clocks.
-        for (const visual of Object.values(variants)) {
-          await setVisual(page, visual);
-          await sample(page);
-        }
-        for (let round = 0; round < rounds; round++)
-          for (const [name, visual] of Object.entries(variants)) {
-            await setVisual(page, visual);
-            times[name]!.push(await sample(page));
-          }
-      }
-      const median = (values: number[]) => {
-        const sorted = [...values].sort((a, b) => a - b);
-        return sorted[Math.floor(sorted.length / 2)]!;
-      };
-      // Each variant against the base of its own round, then the median over the rounds.
-      const summary = (key: 'frameMs' | 'gpuMs') =>
-        Object.fromEntries(
-          Object.entries(times).map(([name, values]) => [
-            name,
-            values.length
-              ? {
-                  ms: Number(median(values.map((v) => v[key])).toFixed(4)),
-                  costPercent: Number(
-                    (
-                      median(values.map((v, round) => v[key] / times.base![round]![key])) * 100 -
-                      100
-                    ).toFixed(1),
-                  ),
-                }
-              : null,
-          ]),
+      const measured: Record<string, unknown> = {};
+      for (const timedView of shotsOnly ? [] : timedViews) {
+        const times: Record<string, { frameMs: number; gpuMs: number }[]> = Object.fromEntries(
+          Object.keys(variants).map((name) => [name, []]),
         );
-      const frame = summary('frameMs'),
-        gpu = summary('gpuMs');
+        {
+          await look(timedView);
+          // A round to warm up first: each variant's programs and targets, and the GPU's clocks.
+          for (const visual of Object.values(variants)) {
+            await setVisual(page, visual);
+            await sample(page);
+          }
+          for (let round = 0; round < rounds; round++)
+            for (const [name, visual] of Object.entries(variants)) {
+              await setVisual(page, visual);
+              times[name]!.push(await sample(page));
+            }
+        }
+        const median = (values: number[]) => {
+          const sorted = [...values].sort((a, b) => a - b);
+          return sorted[Math.floor(sorted.length / 2)]!;
+        };
+        // Each variant against the base of its own round, then the median over the rounds.
+        const summary = (key: 'frameMs' | 'gpuMs') =>
+          Object.fromEntries(
+            Object.entries(times).map(([name, values]) => [
+              name,
+              values.length
+                ? {
+                    ms: Number(median(values.map((v) => v[key])).toFixed(4)),
+                    costPercent: Number(
+                      (
+                        median(values.map((v, round) => v[key] / times.base![round]![key])) * 100 -
+                        100
+                      ).toFixed(1),
+                    ),
+                  }
+                : null,
+            ]),
+          );
+        const frame = summary('frameMs'),
+          gpu = summary('gpuMs');
+        // TASK-511: each preset's clouds and rain or snow (and its clouds alone) against the same
+        // preset without them.
+        const plainOf = (name: string) => `${name.replace(/-clouds$/, '')}-plain`;
+        const effect = (key: 'frameMs' | 'gpuMs') =>
+          Object.fromEntries(
+            Object.keys(times)
+              .filter((name) => name !== plainOf(name) && times[plainOf(name)]?.length)
+              .map((name) => [
+                name,
+                Number(
+                  (
+                    median(
+                      times[name]!.map((v, round) => v[key] / times[plainOf(name)]![round]![key]),
+                    ) *
+                      100 -
+                    100
+                  ).toFixed(1),
+                ),
+              ]),
+          );
+        measured[timedView] = {
+          frame,
+          gpu,
+          ...(weatherMode ? { effectFrame: effect('frameMs'), effectGpu: effect('gpuMs') } : {}),
+          times,
+        };
+        console.info(place, timedView, JSON.stringify(measured[timedView]));
+      }
       // Pictures in each view: Low, Balanced as before the effects (main's), Balanced, and Balanced
       // with the focal blur.
       const shots: string[] = [];
-      for (const view of Object.keys(placeViews)) {
-        await look(view);
-        for (const [name, visual] of water
-          ? ([
-              ['low', { ...qualityPresets.low, ...night }],
-              ['before', waterVariants.base!],
-              ['water', waterVariants.water!],
-              ['scene', waterVariants.scene!],
-            ] as const)
-          : ([
+      const shotVariants: [string, Partial<VisualSettings>][] = water
+        ? [
+            ['low', { ...qualityPresets.low, ...night }],
+            ['before', waterVariants.base!],
+            ['water', waterVariants.water!],
+            ['scene', waterVariants.scene!],
+          ]
+        : weatherMode
+          ? weatherPresets.map((weather) => [weather, { ...qualityPresets.balanced, weather }])
+          : [
               ['low', qualityPresets.low],
               ['before', variants.base!],
               ['balanced', { ...qualityPresets.balanced, blurStrength: 1 }],
               ['blur', { ...qualityPresets.balanced, focalBlur: true, blurStrength: 1 }],
-            ] as const)) {
+            ];
+      for (const view of shotViews ??
+        customViews?.map(([name]) => name as string) ?? ['timed', 'close', 'far']) {
+        await look(view);
+        for (const [name, visual] of shotVariants) {
           await setVisual(page, visual);
           await settle(page, 20);
           const file = `${place}-${view}-${name}.png`;
@@ -291,8 +363,7 @@ async function main() {
           shots.push(file);
         }
       }
-      report[place] = { renderer, frame, gpu, times, shots, errors };
-      console.info(place, JSON.stringify({ frame, gpu }));
+      report[place] = { renderer, measured, shots, errors };
       if (errors.length) console.error(errors.join('\n'));
       await page.close();
     }

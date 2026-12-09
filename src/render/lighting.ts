@@ -28,6 +28,16 @@ export const blurRange = { min: 0.25, max: 3, step: 0.05 } as const;
 /** TASK-512: the 3D view's water: TASK-488's flat surface, or reflective with waves. */
 export type WaterLook = 'flat' | 'reflective';
 export const waterLooks: readonly WaterLook[] = ['flat', 'reflective'];
+/** TASK-511: the 3D view's weather (src/render3d/weather.ts); visual only. */
+export type WeatherPreset = 'clear' | 'partlyCloudy' | 'overcast' | 'rain' | 'snow' | 'fog';
+export const weatherPresets: readonly WeatherPreset[] = [
+  'clear',
+  'partlyCloudy',
+  'overcast',
+  'rain',
+  'snow',
+  'fog',
+];
 
 export interface VisualSettings {
   mode: LightingMode;
@@ -80,6 +90,11 @@ export interface VisualSettings {
    * scene (buildings, bridges, banks, trees) as well as the sky. */
   water: WaterLook;
   waterScene: boolean;
+  /** TASK-511: the weather, the viewer's like the light; the cloud layer and the rain or snow
+   * round the camera are quality switches. */
+  weather: WeatherPreset;
+  clouds: boolean;
+  precipitation: boolean;
   /** TASK-400: shows the sidebar's Debug section. */
   developerTools: boolean;
 }
@@ -185,6 +200,9 @@ export const defaultVisual: VisualSettings = {
   blurStrength: 1,
   water: 'reflective',
   waterScene: false,
+  weather: 'clear',
+  clouds: false,
+  precipitation: true,
   developerTools: false,
 };
 
@@ -204,6 +222,8 @@ type PresetFields = Pick<
   | 'focalBlur'
   | 'water'
   | 'waterScene'
+  | 'clouds'
+  | 'precipitation'
 >;
 /** TASK-510: Low keeps the look before the effects; an effect is on from Balanced up only where
  * its frame cost at London City and Munich in 3D at 1920 x 1080 is at most 10% (owner rule,
@@ -217,10 +237,16 @@ const noEffects = {
   focalBlur: false,
   water: 'flat',
   waterScene: false,
+  clouds: false,
+  precipitation: false,
 } as const;
 // TASK-512: reflective water costs the GPU at most 1.4% at either place; the reflected scene costs
 // about 1% while the camera stands (it is cached) but 12% at London City while it moves, after four
 // attempts, so it is off in every preset (docs/findings/2026-12-09-512-water).
+// TASK-511 (docs/findings/2026-12-09-511-weather): the rain and snow cost the GPU at most 6%, so
+// they are on from Balanced. The cloud layer costs up to 9.5% in three presets but 14% with rain at
+// London City (its camera inside the nimbostratus), after two attempts, so it is off in every
+// preset, like the focal blur. Neither draws in the default clear weather.
 const effects = {
   toneMapping: 'highlights',
   sky: true,
@@ -228,14 +254,27 @@ const effects = {
   focalBlur: false,
   water: 'reflective',
   waterScene: false,
+  clouds: false,
+  precipitation: true,
 } as const;
-const effectsOf = ({ toneMapping, sky, haze, focalBlur, water, waterScene }: PresetFields) => ({
+const effectsOf = ({
   toneMapping,
   sky,
   haze,
   focalBlur,
   water,
   waterScene,
+  clouds,
+  precipitation,
+}: PresetFields) => ({
+  toneMapping,
+  sky,
+  haze,
+  focalBlur,
+  water,
+  waterScene,
+  clouds,
+  precipitation,
 });
 /** Quality presets move the settings whose cost or look is a matter of quality. Balanced is the
  * look before TASK-341; the light itself (mode, date, sources) is the viewer's and stays. */
@@ -453,15 +492,16 @@ export function parseVisual(value: unknown): VisualSettings {
     style: oneOf(v.style, mapStyles, d.style),
     ...noEffects,
     blurStrength: finite(v.blurStrength, blurRange.min, blurRange.max, d.blurStrength),
+    weather: oneOf(v.weather, weatherPresets, d.weather),
     developerTools: v.developerTools === true,
   };
-  // Settings stored before TASK-510 take the effects of the preset they match, so Low stays as it
-  // was; custom settings take Balanced's.
+  // Settings stored before TASK-510 (or TASK-511's switches) take the effects of the preset they
+  // match, so Low stays as it was; custom settings take Balanced's.
   const e =
     Object.entries(qualityPresets).find(
       ([name, preset]) => currentPreset({ ...parsed, ...effectsOf(preset) }) === name,
     )?.[1] ?? d;
-  const flag = (key: 'sky' | 'haze' | 'focalBlur' | 'waterScene') =>
+  const flag = (key: 'sky' | 'haze' | 'focalBlur' | 'waterScene' | 'clouds' | 'precipitation') =>
     typeof v[key] === 'boolean' ? (v[key] as boolean) : e[key];
   return {
     ...parsed,
@@ -471,6 +511,8 @@ export function parseVisual(value: unknown): VisualSettings {
     focalBlur: flag('focalBlur'),
     water: oneOf(v.water, waterLooks, e.water),
     waterScene: flag('waterScene'),
+    clouds: flag('clouds'),
+    precipitation: flag('precipitation'),
   };
 }
 

@@ -1,5 +1,5 @@
 import { Matrix4, MeshLambertMaterial, Vector2, type BufferGeometry, type Texture } from 'three';
-import { skyGlsl, skyUniforms } from './effects';
+import { fairWeather, skyGlsl, skyUniforms, type Weather } from './effects';
 
 // TASK-512: reflective water for the 3D view's Standard style. The surface keeps today's lit water
 // colour and mixes in what it reflects by Fresnel's law; waves tilt the surface, rough water blurs
@@ -26,7 +26,11 @@ import { skyGlsl, skyUniforms } from './effects';
 //   variance becomes roughness, which blurs the reflection and widens the glint (a variance-keeping
 //   filter, as Toksvig's). Even calm water keeps Cox and Munk's wind-free slope variance 0.003
 //   (1954), the capillary ripples always present, so no reflection is mirror-sharp.
-// - Rain roughens the surface; TASK-511 sets it (an assumption: 10 mm/h adds 0.02 to the variance).
+// - The wind is TASK-511's weather's (`waterWindOf`): its speed, taken as the 10 m wind the Shore
+//   Protection Manual's growth law asks for (511's is at roof height, about as high), and its
+//   direction. Rain roughens the surface: 511's rain is moderate, taken as 5 mm/h (the AMS's
+//   moderate rain is 2.5 to 7.6 mm/h), and 10 mm/h adds 0.02 to the slope variance (an
+//   assumption). Snow settles on water without stirring it.
 
 const g = 9.81;
 
@@ -37,12 +41,19 @@ export interface WaterWind {
   toward: { x: number; z: number };
   rainMmH: number;
 }
-/** Beaufort 2, "light breeze", from the west-south-west (247.5°), toward 67.5°. */
-export const lightBreeze: WaterWind = {
-  speedMS: 2.5,
-  toward: { x: Math.sin((67.5 * Math.PI) / 180), z: -Math.cos((67.5 * Math.PI) / 180) },
-  rainMmH: 0,
-};
+/** TASK-511's weather as the wind and rain over the water. */
+export function waterWindOf(
+  weather: Pick<Weather, 'windMs' | 'windFromDeg' | 'precipitation'>,
+): WaterWind {
+  const toward = ((weather.windFromDeg + 180) * Math.PI) / 180;
+  return {
+    speedMS: weather.windMs,
+    toward: { x: Math.sin(toward), z: -Math.cos(toward) },
+    rainMmH: weather.precipitation === 'rain' ? 5 : 0,
+  };
+}
+/** The clear day's: 511's fair weather, Beaufort 2 (3 m/s) from the west-south-west (250°). */
+export const lightBreeze: WaterWind = waterWindOf(fairWeather);
 
 /** Fetch-limited deep-water wind waves (Shore Protection Manual 1984, eqs 3-33 to 3-36): the
  * significant height and the peak wavelength for a wind of `speedMS` over `fetchM`. */

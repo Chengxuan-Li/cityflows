@@ -39,14 +39,18 @@ reason is also in the header comments.
   day and the night palette. A ray that waves tilt below the horizon is folded back up.
 - **Sun glint.** A GGX highlight with Smith visibility. It sits in the water's own `RE_Direct`, which
   wraps three's Lambert term, so the sun's shadow applies to the glint too.
-- **Waves by water type** (the wind is TASK-511's to set; the hook is `Scene3D.wind` and
-  `setWaterWind`):
+- **Waves by water type** (the wind and rain are TASK-511's weather's, `Scene3D.weather`, through
+  `waterWindOf` and `setWaterWind`):
   - **Wind waves.** The Shore Protection Manual (1984) gives fetch-limited growth: the significant
     height and the peak period for a wind over a fetch. The fetch is taken as twice the water body's
     mean width (2 × area / perimeter), its typical span. Four directional waves at λp, 0.61, 0.37 and
     0.23 λp, spread round the wind, travel at the deep-water speed.
-  - **Default wind.** Until TASK-511 sets one, a light breeze: Beaufort 2, 2.5 m/s from the
-    west-south-west, the prevailing wind over Central Europe and the British Isles.
+  - **Wind.** The weather's `windMs` and `windFromDeg`. Its speed is at roof height, taken as the
+    10 m wind the growth law asks for. The clear day's is 511's fair weather: Beaufort 2, 3 m/s
+    from the west-south-west (250°), the prevailing wind over Central Europe and the British Isles.
+    Before the merge with 511 the water had its own breeze, 2.5 m/s from 247.5°; at 3 m/s the
+    waves are about a fifth taller, which changes the clear-day frames by at most 5 levels of 255
+    (York Ouse, reflective and with the reflected scene, against the frames below).
   - **Canals** come out calm, by physics rather than by a constant. A 15 m canal has ripples 7 cm
     long, effectively a mirror. Its current is 0.1 m/s: a canal is still but for locks and ships.
   - **Rivers flow.** Surface boils (about the flow's depth across, a tenth of the width, 1 to 10 m)
@@ -55,7 +59,10 @@ reason is also in the header comments.
     uses a two-phase flow map (Vlachos 2010), so the pattern never stretches.
   - **Lakes, harbours and docks** are still, with wind waves only. A lake a kilometre across gets
     waves about a metre long.
-  - **Rain** adds 0.02 to the slope variance at 10 mm/h (an assumption; TASK-511 sets the rain).
+  - **Rain** roughens the water twice over: 511's rain blows at 8 m/s (Beaufort 5), so the
+    fetch-limited waves grow, and its moderate rain, taken as 5 mm/h (the AMS's moderate band is
+    2.5 to 7.6 mm/h), adds 0.01 to the slope variance (0.02 at 10 mm/h, an assumption). Snow
+    settles on water without stirring it; only its wind counts.
 - **Blur.** Waves shorter than about 4 px would shimmer, so they fade out. Their slope variance
   becomes roughness instead (variance-keeping, as Toksvig's filter). Calm water keeps Cox and Munk's
   wind-free variance 0.003, so no reflection is mirror-sharp.
@@ -215,6 +222,9 @@ and `CITYFLOWS_SHOTS_QUALITY=low` or `balanced`, with the trees off. That made f
     its banks), the contact line stands 2 cm off the wall, and no frame has speckled differences.
   - No black water: no frame has more near-black pixels than TASK-510's. At night the water is dark
     blue (the night picture below).
+- **After the merge with TASK-511 (and main's TASK-515):** every twelfth place of the list (66,
+  across all ten places) shot at Low on 511's branch tip (62a7cf26) and on the merge: all 66
+  pixel-identical.
 - **Visual only:** no file under `src/sim`, `src/network`, `src/routing`, `src/importers` or
   `src/schema` changed. The test tiers (`test:city`, `test:traffic:light`) check the hashes.
 
@@ -256,6 +266,19 @@ move.
   - **Limitation:** street lamps and lit windows are not reflected (they are not in the
     reflection layer's lights).
 
+## Weather (after the merge with TASK-511)
+
+York Ouse, Balanced, reflective water, 511's weather presets with their rain or snow (the cloud
+layer off, as in every preset): `york-ouse-rain-before.jpg` (flat water), `-rain-after.jpg`,
+`-rain-after-scene.jpg`, `york-ouse-snow-after.jpg`, `york-ouse-overcast-after.jpg`.
+
+- **Rain:** the water mirrors the grey nimbostratus sky, rougher and darker than on the clear day;
+  the reflected bridge is more blurred, by the 8 m/s wind's waves.
+- **Overcast:** a grey, even reflection with the reach brighter toward the horizon.
+- **Snow:** the haze (1.5 km visibility) lightens the water, and its 3 m/s ripples show against
+  the brighter sky.
+- **Clear:** as before the merge, within 5 levels (the wind above).
+
 ## Open risks
 
 - **Idle redraw.** While moving water is in view, the view redraws at up to 30 fps instead of
@@ -264,6 +287,8 @@ move.
   (at most 3.4 m).
 - **Water body colour.** The water body is darker at Balanced (0.55 of the palette colour lit), so
   the water looks deeper than TASK-488's.
+- **Rain's rate is assumed.** 511's presets name rain and snow but not a rate; the water takes
+  moderate rain as 5 mm/h.
 - **Generated rivers.** A generated city's river is an area with no waterway line, so it has wind
   waves and no current.
 - **No lamp reflections.** The night water reflects the sky, not the street lamps.

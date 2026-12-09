@@ -18,7 +18,9 @@ import {
   setWaterWind,
   waterMaterial,
   waterUniforms,
+  waterWindOf,
 } from '../../src/render3d/water-shader';
+import { weatherOf } from '../../src/render3d/weather';
 
 // TASK-512: reflective water in 3D, a Visual quality setting in the TASK-341 pattern.
 
@@ -154,9 +156,30 @@ describe('V512 the surface', () => {
     const built = buildWater({}, [water(rectangle(0, 0, 200, 40))], mapPalettes.light);
     setWaterWind(built.surface.geometry, lightBreeze);
     const wave = built.surface.geometry.getAttribute('wave');
-    const expected = fetchLimitedWaves(2.5, 2 * ((2 * 200 * 40) / 480));
+    const expected = fetchLimitedWaves(3, 2 * ((2 * 200 * 40) / 480));
     expect(wave.getX(0)).toBeCloseTo(expected.heightM, 6);
     expect(wave.getY(0)).toBeCloseTo(expected.lengthM, 6);
+  });
+
+  test("TASK-511's weather sets the wind and rain: clear is the breeze, rain roughens", () => {
+    expect(waterWindOf(weatherOf.clear)).toEqual(lightBreeze);
+    expect(lightBreeze.speedMS).toBe(3);
+    // From the west-south-west (250 degrees), so toward the east-north-east: east, a little north.
+    expect(lightBreeze.toward.x).toBeCloseTo(Math.sin((70 * Math.PI) / 180), 6);
+    expect(lightBreeze.toward.z).toBeCloseTo(-Math.cos((70 * Math.PI) / 180), 6);
+    const rain = waterWindOf(weatherOf.rain);
+    expect(rain).toMatchObject({ speedMS: 8, rainMmH: 5 });
+    expect(waterWindOf(weatherOf.snow).rainMmH).toBe(0);
+    const built = buildWater({}, [water(rectangle(0, 0, 200, 40))], mapPalettes.light);
+    const wave = built.surface.geometry.getAttribute('wave');
+    setWaterWind(built.surface.geometry, lightBreeze);
+    const calm = { height: wave.getX(0), length: wave.getY(0) };
+    expect(waterUniforms.waterRain.value).toBe(0);
+    setWaterWind(built.surface.geometry, rain);
+    expect(wave.getX(0)).toBeGreaterThan(2 * calm.height);
+    expect(wave.getY(0)).toBeGreaterThan(calm.length);
+    expect(waterUniforms.waterRain.value).toBe(0.5);
+    setWaterWind(built.surface.geometry, lightBreeze);
   });
 
   test('the mirror plane is the level of the water nearest the orbit target', () => {

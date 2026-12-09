@@ -10,7 +10,14 @@ import { crossingStripes } from '../render/layers/roads';
 import { signalLayout } from './signals';
 import { mapPalettes, placeColors, type MapPalette } from '../render/style';
 import type { CityGeometry } from '../render/types';
-import { cityHeights, heightAt, roadStation, roadSurfaceAt, type RoadHeight } from './heights';
+import {
+  cityHeights,
+  heightAt,
+  raisedRoad,
+  roadStation,
+  roadSurfaceAt,
+  type RoadHeight,
+} from './heights';
 import { buildMarkings, goreTriangles, triangleHeight } from './markings';
 import { paintedGores } from '../render/marking-geometry';
 import { buildContext } from './context';
@@ -67,7 +74,7 @@ export function buffer(positions: number[], smooth = false) {
  * avoids triangulating a long bridge into a single flat chord across its eased profile. */
 function roadSurface(surfaces: number[], slabs: number[], road: CRoad, height: RoadHeight) {
   const count = road.surface.length / 2;
-  const ramp = height.fromM !== height.deckM || height.toM !== height.deckM;
+  const ramp = height.fromM !== height.deckM || height.toM !== height.deckM || !!height.lift;
   for (let i = 1; i < count; i++) {
     const s0 = road.stations[i - 1]! - road.stations[0]!;
     const s1 = road.stations[i]! - road.stations[0]!;
@@ -109,7 +116,7 @@ function roadSurface(surfaces: number[], slabs: number[], road: CRoad, height: R
       }
     }
   }
-  if (Math.max(height.fromM, height.toM, height.deckM) > 0)
+  if (raisedRoad(height))
     for (const end of [0, count - 1]) {
       const z = heightAt(height, end === 0 ? 0 : height.lengthM);
       if (z - (height.ground?.(end === 0 ? 0 : height.lengthM) ?? 0) <= 0) continue;
@@ -138,14 +145,20 @@ export function buildGeometry(
     const height = heights.roads[road.idx]!;
     const surfaceTarget = height.crossfall ? landSurfaces : surfaces;
     const crossingTarget = height.crossfall ? landCrossings : crossings;
-    if (height.crossfall && height.fromM === 0 && height.toM === 0 && height.deckM === 0)
+    if (
+      height.crossfall &&
+      height.fromM === 0 &&
+      height.toM === 0 &&
+      height.deckM === 0 &&
+      !height.lift
+    )
       flatAreas.push(road.surface);
     else roadSurface(surfaceTarget, slabs, road, height);
     const z = (p: Vec2) => roadSurfaceAt(road, height, p) + 0.02;
     for (const atEnd of [false, true])
       for (const stripe of crossingStripes(city, road, atEnd, source))
         polygon(crossingTarget, stripe, z);
-    if (Math.max(height.fromM, height.toM, height.deckM) > 0) {
+    if (raisedRoad(height)) {
       // Midpoint between the two compiled surface edges, including carriageway shifts.
       const left = road.surface.slice(0, road.surface.length / 2);
       const right = road.surface.slice(road.surface.length / 2).reverse();
