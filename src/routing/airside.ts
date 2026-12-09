@@ -80,8 +80,22 @@ export const deflection = (from: number, to: number) =>
 
 /** A turn from arc `a` into arc `b` at their node: its deflection, measured over a turning
  * radius on each side, needs a tangent `R tan(θ/2)` no longer than the shorter of the two edges
- * or 1.5 R, whichever is more; a deflection of 165 degrees or more is never taken. */
-export function turnAllowed(graph: AirsideGraph, a: number, b: number, radiusM: number) {
+ * or 1.5 R, whichever is more; a deflection of 165 degrees or more is never taken.
+ *
+ * TASK-506 (owner item 9): nor is the turn between two taxi sides of a triangle whose third side,
+ * from `a`'s start to `b`'s end, admits the aircraft (`code`) that way. Such a triangle is a
+ * junction's fillet or the two legs of a branch meeting a taxiway (a T): its legs are for
+ * turning between the branch and the taxiway (ICAO Doc 9157 Part 2 and FAA AC 150/5300-13B
+ * widen a junction by fillets for that turn), and the third side is the way along. Run in a row,
+ * two sides swing off the way and back through a sharp middle turn: a zig-zag no taxi clearance
+ * asks for, taken only because the third side cost more (a flow or lock factor). */
+export function turnAllowed(
+  graph: AirsideGraph,
+  a: number,
+  b: number,
+  radiusM: number,
+  code: number,
+) {
   if (b === reverseArc(a)) return false;
   const theta = deflection(arcEndHeading(graph, a, radiusM), arcStartHeading(graph, b, radiusM));
   if (theta >= (165 * Math.PI) / 180) return false;
@@ -89,7 +103,28 @@ export function turnAllowed(graph: AirsideGraph, a: number, b: number, radiusM: 
     Math.min(graph.edges[arcEdge(a)]!.lengthM, graph.edges[arcEdge(b)]!.lengthM),
     1.5 * radiusM,
   );
-  return radiusM * Math.tan(theta / 2) <= available;
+  return radiusM * Math.tan(theta / 2) <= available && !triangleSides(graph, a, b, code);
+}
+
+const taxi = (graph: AirsideGraph, arc: number) => {
+  const { kind } = graph.edges[arcEdge(arc)]!;
+  return kind === 'taxiway' || kind === 'taxilane';
+};
+
+/** Whether taxi arcs `a` and `b` are two sides of a triangle whose third, a taxi edge from `a`'s
+ * start to `b`'s end, is open that way to `code`. */
+function triangleSides(graph: AirsideGraph, a: number, b: number, code: number) {
+  if (!taxi(graph, a) || !taxi(graph, b)) return false;
+  const from = arcStart(graph, a);
+  const to = arcEnd(graph, b);
+  if (from === to) return false;
+  return arcsFrom(graph, from).some(
+    (arc) =>
+      arc !== a &&
+      arcEnd(graph, arc) === to &&
+      taxi(graph, arc) &&
+      graph.edges[arcEdge(arc)]!.maxCode >= code,
+  );
 }
 
 export interface AirsideRouteQuery {
@@ -104,6 +139,9 @@ export interface AirsideRouteQuery {
   stand?: number;
   /** From `from.arc` on a runway, the first arc must leave the runway (a landing's exit). */
   exitRunway?: boolean;
+  /** With `exitRunway`, the largest deflection of the turn off the runway (default: any the
+   * turn check allows). */
+  maxTurnOffRad?: number;
   /** Extra cost factor of an arc (1 by default; runway arcs cost four times their length). */
   factor?: (arc: number) => number;
 }
@@ -116,17 +154,18 @@ export function routeAirside(graph: AirsideGraph, query: AirsideRouteQuery) {
 /** Reuse static turns across the many stand checks during flight setup. Access and costs
  * still belong to each search (aircraft code, stand lead-in, runway exit and direction). */
 export function createAirsideRouteFinder(graph: AirsideGraph) {
-  const byRadius = new Map<number, (number[] | undefined)[]>();
+  const byAircraft = new Map<string, (number[] | undefined)[]>();
   return (query: AirsideRouteQuery) => {
-    let turns = byRadius.get(query.turnRadiusM);
-    if (!turns) byRadius.set(query.turnRadiusM, (turns = []));
+    const key = `${query.turnRadiusM}/${query.code}`;
+    let turns = byAircraft.get(key);
+    if (!turns) byAircraft.set(key, (turns = []));
     const cached = turns;
     return search(
       graph,
       query,
       (arc) =>
         (cached[arc] ??= arcsFrom(graph, arcEnd(graph, arc)).filter((b) =>
-          turnAllowed(graph, arc, b, query.turnRadiusM),
+          turnAllowed(graph, arc, b, query.turnRadiusM, query.code),
         )),
     );
   };
@@ -143,7 +182,7 @@ function search(
   const heap = new MinHeap();
   const successors = (arc: number) => preparedTurns?.(arc) ?? arcsFrom(graph, arcEnd(graph, arc));
   const canTurn = (a: number, b: number) =>
-    preparedTurns !== undefined || turnAllowed(graph, a, b, query.turnRadiusM);
+    preparedTurns !== undefined || turnAllowed(graph, a, b, query.turnRadiusM, query.code);
   const admits = (arc: number) => {
     const edge = graph.edges[arcEdge(arc)]!;
     if (edge.maxCode < query.code) return false;
@@ -164,14 +203,16 @@ function search(
   };
   const start = 'arc' in query.from ? query.from.arc : -1;
   if ('arc' in query.from) {
-    const runway = graph.edges[arcEdge(start)]!.kind === 'runway';
+    const exit = query.exitRunway && graph.edges[arcEdge(start)]!.kind === 'runway';
+    const turnOff = (b: number) =>
+      graph.edges[arcEdge(b)]!.kind !== 'runway' &&
+      (query.maxTurnOffRad === undefined ||
+        deflection(
+          arcEndHeading(graph, start, query.turnRadiusM),
+          arcStartHeading(graph, b, query.turnRadiusM),
+        ) <= query.maxTurnOffRad);
     for (const b of successors(start))
-      if (
-        admits(b) &&
-        canTurn(start, b) &&
-        !(query.exitRunway && runway && graph.edges[arcEdge(b)]!.kind === 'runway')
-      )
-        relax(b, -1, 0);
+      if (admits(b) && canTurn(start, b) && (!exit || turnOff(b))) relax(b, -1, 0);
   } else for (const b of arcsFrom(graph, query.from.node)) if (admits(b)) relax(b, -1, 0);
   for (let arc = heap.pop(); arc !== undefined; arc = heap.pop()) {
     const reached = heap.cost;
