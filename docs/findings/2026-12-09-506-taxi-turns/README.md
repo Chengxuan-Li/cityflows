@@ -80,8 +80,19 @@ reverse exit to take; with the wind from 060 they land the other way.
 Checks clean on all. The Zurich reverse exit left on the branch is an A388 (code F) on 16/34 at `an:21542`: no exit
 within 110 degrees past its roll leads to its stand for code F, so rule 1's fallback takes the reverse leg, now at
 4 m/s. Heathrow's easterly morning is saturated on both: the branch completes 45 more movements in the window
-(its mean delay is over more and later movements), and 4 aircraft are still at 09:00. LHR_DRAIN
-
+(its mean delay is over more and later movements), and 4 aircraft are still at 09:00. Run on to 11:00 (`--drain 3`, outputs `506-out/drain`), the two differ in where the
+backlog waits: main has landed 97 and holds 109 arrivals in the air with 4 aircraft still on the ground 5 minutes
+or more; the branch has landed 133, holds 73 in the air and has 23 still on the ground (no gridlock by the bench's
+rule: completions go on). Main's easterly morning stalls its landings (airside-only probe `506-out/scripts/stuck506.ts`: 11 landed by
+07:50 on main and on attempt 1, rule 1 with the weak rule 2, against 20 by 07:20 on the branch), so the extra
+landings come from rule 2. The 23 on the branch
+are a line of 8 departures on B (y = -880) waiting for the runway, a jam of 6 round W / Link 42 to 44 and of 5 round
+S / T / V south of the central area, 2 holding at runway holds (N3, S7) and 2 tows; the longest have waited since
+10:00. Whether that is the ground's capacity at the higher landing rate or a jam rule 2 causes at the small
+junction triangles there (Link 43 / 44 have three with 15 m sides, `an:32118`, `an:32119`, `an:32124`) is not
+settled: this probe is outside the reference days, and both rules are at their attempt limit. Recommended before a
+merge: the lead's look at this probe, or a follow-up that runs it with rule 2 limited to triangles whose third side
+the turn into and out of can take.
 
 ## Pictures
 
@@ -93,7 +104,11 @@ arrows every 60 m the way driven, the triangle outlined dashed. Main is `-before
 - `lhr-link32-triangle-before.png`, `-after.png`: Heathrow A swinging up through Link 32's two legs; after, along A.
 - `lhr-K-triangle-before.png`, `-after.png`: the same at K / A.
 - `bos-Q-triangle-before.png`, `-after.png`: Boston Q / A.
-- `zrh-c2c3-triangle-before.png`, `-after.png`: Zurich C2 / C3 beside J, the dogleg.
+- `zrh-c2c3-triangle-before.png`, `-after.png`: Zurich C2 / C3 beside J, the dogleg; after, along J. The sharp
+  corner south-west of it (J into the diagonal) is one turn at a node, neither rule's case; it is unchanged.
+
+After, paths still run on a triangle's legs where they turn between the branch and the bar (one leg each), as the
+legs are for; none runs two in a row.
 
 ## Tests
 
@@ -102,4 +117,7 @@ reverse leg (main: x = 69, the 150-degree leg); where nothing else leads to the 
 (main: 9.9 m/s at handover); a route along a T's bar takes the bar, not two fillet sides (main took P-R-Q). All
 three fail on main.
 
-TESTS
+On the branch (`fdc05023`, comments since): `npm run check` passes (typecheck, lint, format, unit tier 400 files,
+2891 tests passed, 5 skipped; build); `npm run test:city` 105 files, 500 passed, 8 skipped (no pin moved: the
+importer and every road network are unchanged, and the airport city tests hold); `npm run test:traffic:light` 2
+files, 5 passed, 1 expected fail; `npm run test:e2e:light` 80 passed, 1 skipped.
