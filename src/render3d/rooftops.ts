@@ -1,0 +1,558 @@
+import {
+  BoxGeometry,
+  CanvasTexture,
+  Color,
+  ConeGeometry,
+  CylinderGeometry,
+  Group,
+  InstancedMesh,
+  Matrix4,
+  MeshLambertMaterial,
+  Quaternion,
+  SRGBColorSpace,
+  Vector3,
+  type BufferGeometry,
+} from 'three';
+import { buildingPieces } from './roofs';
+import type { City } from '../schema';
+
+// The diorama style's scene extras (docs/decisions/2026-12-08-map-styles.md): what a flat roof
+// carries, and the signs on a dense street. Parapets along each flat roof's edge, plant boxes,
+// stair bulkheads and the odd water tank on it; rooftop billboards and vertical blade signs in red,
+// white and navy. The signs are abstract (blocks and discs, no lettering or marks), lit a little
+// after dark. Placement is seeded by each building's outline, so it is the same in every frame,
+// every rebuild and every format.
+
+type Features = NonNullable<City['context']>['features'];
+type Area = Extract<Features[number], { kind: 'area' }>;
+interface P {
+  x: number;
+  y: number;
+}
+
+const hash = (n: number) => {
+  const x = Math.sin(n * 127.1 + 311.7) * 43758.5453;
+  return x - Math.floor(x);
+};
+const seedOf = (ring: readonly P[]) => {
+  let h = 2166136261;
+  for (const p of ring) for (const n of [p.x, p.y]) h = Math.imul(h ^ Math.round(n * 10), 16777619);
+  return (h >>> 8) / 65536;
+};
+
+function inside(ring: readonly P[], p: P) {
+  let hit = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const a = ring[i]!,
+      b = ring[j]!;
+    if (a.y > p.y !== b.y > p.y && p.x < ((b.x - a.x) * (p.y - a.y)) / (b.y - a.y) + a.x)
+      hit = !hit;
+  }
+  return hit;
+}
+function edgeDistance(ring: readonly P[], p: P) {
+  let best = Infinity;
+  for (let i = 1; i < ring.length; i++) {
+    const a = ring[i - 1]!,
+      b = ring[i]!;
+    const dx = b.x - a.x,
+      dy = b.y - a.y,
+      l = dx * dx + dy * dy;
+    const t = l ? Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / l)) : 0;
+    best = Math.min(best, Math.hypot(p.x - a.x - t * dx, p.y - a.y - t * dy));
+  }
+  return best;
+}
+function closed(ring: readonly P[]) {
+  const a = ring[0]!,
+    b = ring[ring.length - 1]!;
+  return a.x === b.x && a.y === b.y ? ring : [...ring, a];
+}
+
+/** Abstract signs: rows of glyph-like blocks, discs and stripes on red, white or navy. */
+function signTexture(design: number, wide: boolean) {
+  const w = wide ? 512 : 128,
+    h = wide ? 192 : 512;
+  const canvas = Object.assign(document.createElement('canvas'), { width: w, height: h });
+  const g = canvas.getContext('2d')!;
+  const red = '#c23a2c',
+    white = '#f1eee7',
+    navy = '#1f2b44',
+    ink = '#2a2c30';
+  let r = design * 17 + 3;
+  const rand = () => hash(r++);
+  const glyphs = (x0: number, y0: number, x1: number, y1: number, size: number, colour: string) => {
+    g.fillStyle = colour;
+    const vertical = y1 - y0 > x1 - x0;
+    const step = size * 1.25;
+    for (let a = vertical ? y0 : x0; a + size <= (vertical ? y1 : x1); a += step) {
+      const x = vertical ? x0 : a,
+        y = vertical ? a : y0;
+      // A glyph: two to four strokes inside its cell.
+      const strokes = 2 + Math.floor(rand() * 3);
+      for (let s = 0; s < strokes; s++) {
+        const horizontal = rand() < 0.5;
+        const p = rand() * 0.7,
+          q = 0.15 + rand() * 0.25;
+        if (horizontal) g.fillRect(x, y + p * size, size * (0.5 + rand() * 0.5), size * 0.16);
+        else g.fillRect(x + p * size, y, size * 0.16, size * (0.4 + q));
+      }
+    }
+  };
+  const disc = (x: number, y: number, radius: number, colour: string) => {
+    g.fillStyle = colour;
+    g.beginPath();
+    g.arc(x, y, radius, 0, Math.PI * 2);
+    g.fill();
+  };
+  if (wide) {
+    if (design === 0) {
+      g.fillStyle = red;
+      g.fillRect(0, 0, w, h);
+      glyphs(36, 54, 330, 54 + 80, 80, white);
+      disc(420, 96, 56, white);
+    } else if (design === 1) {
+      g.fillStyle = white;
+      g.fillRect(0, 0, w, h);
+      disc(100, 96, 62, red);
+      glyphs(200, 40, 480, 40 + 50, 50, ink);
+      glyphs(200, 110, 420, 110 + 40, 40, '#7a7d82');
+    } else if (design === 2) {
+      g.fillStyle = navy;
+      g.fillRect(0, 0, w, h);
+      glyphs(40, 44, 470, 44 + 70, 70, white);
+      g.fillStyle = red;
+      g.fillRect(0, h - 34, w, 34);
+    } else {
+      g.fillStyle = white;
+      g.fillRect(0, 0, w * 0.55, h);
+      g.fillStyle = red;
+      g.fillRect(w * 0.55, 0, w * 0.45, h);
+      glyphs(30, 60, 250, 60 + 72, 72, red);
+      glyphs(310, 66, 490, 66 + 60, 60, white);
+    }
+  } else if (design === 0) {
+    g.fillStyle = red;
+    g.fillRect(0, 0, w, h);
+    glyphs(24, 30, 24 + 80, h - 30, 80, white);
+  } else if (design === 2) {
+    // Stacked panels, one sign per storey of a tall corner billboard.
+    const bands: [number, string, string][] = [
+      [0.18, red, white],
+      [0.3, '#5f9a8a', white],
+      [0.22, '#e9e3d6', ink],
+      [0.3, red, white],
+    ];
+    let y = 0;
+    for (const [share, fill, mark] of bands) {
+      const bh = share * h;
+      g.fillStyle = fill;
+      g.fillRect(0, y, w, bh);
+      if (fill === red && y === 0) disc(w / 2, y + bh / 2, Math.min(36, bh * 0.35), mark);
+      else glyphs(22, y + 14, 22 + 84, y + bh - 14, Math.min(84, bh - 28), mark);
+      g.fillStyle = 'rgba(0,0,0,0.25)';
+      g.fillRect(0, y + bh - 4, w, 4);
+      y += bh;
+    }
+  } else if (design === 3) {
+    g.fillStyle = navy;
+    g.fillRect(0, 0, w, h * 0.3);
+    disc(w / 2, h * 0.15, 38, red);
+    g.fillStyle = white;
+    g.fillRect(0, h * 0.3, w, h * 0.5);
+    glyphs(26, h * 0.3 + 20, 26 + 76, h * 0.8 - 16, 76, red);
+    g.fillStyle = red;
+    g.fillRect(0, h * 0.8, w, h * 0.2);
+    glyphs(30, h * 0.8 + 18, 30 + 68, h - 16, 68, white);
+  } else {
+    g.fillStyle = white;
+    g.fillRect(0, 0, w, h);
+    g.fillStyle = red;
+    g.fillRect(0, 0, w, 110);
+    disc(w / 2, 55, 34, white);
+    glyphs(28, 140, 28 + 72, h - 24, 72, ink);
+  }
+  g.strokeStyle = 'rgba(0,0,0,0.35)';
+  g.lineWidth = 6;
+  g.strokeRect(3, 3, w - 6, h - 6);
+  const texture = new CanvasTexture(canvas);
+  texture.colorSpace = SRGBColorSpace;
+  texture.anisotropy = 8;
+  return texture;
+}
+
+class Batch {
+  readonly matrices: Matrix4[] = [];
+  readonly colours: Color[] = [];
+  constructor(
+    readonly geometry: BufferGeometry,
+    readonly material: MeshLambertMaterial,
+  ) {}
+  add(at: Vector3, angle: number, size: Vector3, colour?: number) {
+    this.matrices.push(
+      new Matrix4().compose(
+        at,
+        new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), angle),
+        size,
+      ),
+    );
+    this.colours.push(new Color(colour ?? 0xffffff));
+  }
+  mesh() {
+    const mesh = new InstancedMesh(this.geometry, this.material, Math.max(1, this.matrices.length));
+    mesh.count = this.matrices.length;
+    this.matrices.forEach((m, i) => {
+      mesh.setMatrixAt(i, m);
+      mesh.setColorAt(i, this.colours[i]!);
+    });
+    mesh.castShadow = mesh.receiveShadow = true;
+    mesh.frustumCulled = false;
+    return mesh;
+  }
+}
+
+const UNIT = [0xb9b7b1, 0xa3a4a4, 0xcfcdc6, 0x86888b, 0x6f7275];
+const AWNING = [0xb3392c, 0xb3392c, 0x22304a, 0x2a2c30, 0xd9d2c3];
+
+/** How commercial a spot is, 0 to 1: a smooth field a few blocks across, so signs and awnings
+ * gather on some streets and thin out on others rather than sprinkling evenly. */
+const commercial = (x: number, y: number) =>
+  Math.min(
+    1,
+    Math.max(
+      0,
+      0.5 +
+        0.32 * Math.sin(x / 150 + 1.3) * Math.sin(y / 180 + 0.7) +
+        0.28 * Math.sin((x + 0.6 * y) / 260 + 2.1),
+    ),
+  );
+
+/** Roof props and signs for the buildings within `radiusM` of `focus`: the group, `setNight`
+ * (0 day, 1 night) to light the signs, and its disposer. */
+export function rooftopProps(
+  features: Features,
+  groundAt: (x: number, z: number) => number,
+  focus: P,
+  radiusM: number,
+) {
+  const box = new BoxGeometry(1, 1, 1).translate(0, 0.5, 0);
+  const plain = new MeshLambertMaterial({ color: 0xffffff });
+  const tankGeometry = new CylinderGeometry(1, 1, 1, 12).translate(0, 0.5, 0);
+  const capGeometry = new ConeGeometry(1, 1, 12).translate(0, 0.5, 0);
+  const tankMaterial = new MeshLambertMaterial({ color: 0xffffff });
+  const sign = (design: number, wide: boolean) => {
+    const map = signTexture(design, wide);
+    return new MeshLambertMaterial({
+      map,
+      emissiveMap: map,
+      emissive: 0xffffff,
+      emissiveIntensity: 0,
+    });
+  };
+  const blocks = new Batch(box, plain);
+  const tanks = new Batch(tankGeometry, tankMaterial);
+  const caps = new Batch(capGeometry, tankMaterial);
+  const boards = [0, 1, 2, 3].map((d) => new Batch(box, sign(d, true)));
+  const blades = [0, 1].map((d) => new Batch(box, sign(d, false)));
+  const stacks = [2, 3].map((d) => new Batch(box, sign(d, false)));
+  const up = (x: number, y: number, z: number) => new Vector3(x, y, z);
+
+  for (const feature of features) {
+    if (feature.kind !== 'area' || feature.class !== 'building' || !feature.rings[0]) continue;
+    const outline = feature.rings[0];
+    const c = outline[0]!;
+    if (Math.hypot(c.x - focus.x, c.y - focus.y) > radiusM) continue;
+    let base = Infinity;
+    for (const p of outline) base = Math.min(base, groundAt(p.x, p.y));
+    if (!Number.isFinite(base)) base = 0;
+    const seed = seedOf(outline);
+    for (const piece of buildingPieces(feature as Area)) {
+      if (['roof', 'garage', 'garages', 'shed'].includes(piece.sub ?? '')) continue;
+      if (piece.roof?.shape && piece.roof.shape !== 'flat') continue;
+      const heightM = piece.heightM ?? (piece.levels === undefined ? 10 : piece.levels * 3);
+      if (heightM < 6) continue;
+      const ring = closed(piece.rings[0]!);
+      // Courtyards and light wells: the roof's holes.
+      const holes = piece.rings.slice(1).map(closed);
+      const roofY = base + heightM;
+      let area = 0,
+        longest = 0,
+        longI = 1;
+      for (let i = 1; i < ring.length; i++) {
+        const a = ring[i - 1]!,
+          b = ring[i]!;
+        area += a.x * b.y - b.x * a.y;
+        const l = Math.hypot(b.x - a.x, b.y - a.y);
+        if (l > longest) [longest, longI] = [l, i];
+      }
+      const sign = area > 0 ? 1 : -1;
+      area = Math.abs(area) / 2;
+      if (area < 40) continue;
+      const glass = piece.material === 'glass' || hash(seed * 5.1) < 0.12;
+      const busy = 0.3 + 1.4 * commercial(c.x, c.y);
+      let k = seed * 101 + heightM;
+      const rand = () => hash(k++);
+      // The wall's outward normal: right of the edge for a counter-clockwise ring.
+      const outward = (a: P, b: P) => {
+        const l = Math.hypot(b.x - a.x, b.y - a.y) || 1;
+        return { x: (-(b.y - a.y) / l) * sign * -1, y: ((b.x - a.x) / l) * sign * -1 };
+      };
+      const angleOf = (a: P, b: P) => -Math.atan2(b.y - a.y, b.x - a.x);
+
+      // Parapet: a low wall on the roof side of every edge, the courtyards' included.
+      const parapetColour = glass ? 0x74777c : rand() < 0.5 ? 0xbcb8af : 0xa4a19a;
+      for (const [r, edge] of [ring, ...holes].entries()) {
+        let turn = 0;
+        for (let i = 1; i < edge.length; i++)
+          turn += edge[i - 1]!.x * edge[i]!.y - edge[i]!.x * edge[i - 1]!.y;
+        // Away from this ring's own inside; the roof is inside the outline, outside a hole.
+        const side = (r === 0 ? -1 : 1) * (turn > 0 ? 1 : -1);
+        for (let i = 1; i < edge.length; i++) {
+          const a = edge[i - 1]!,
+            b = edge[i]!;
+          const l = Math.hypot(b.x - a.x, b.y - a.y);
+          if (l < 0.5) continue;
+          const nx = (b.y - a.y) / l,
+            ny = -(b.x - a.x) / l;
+          blocks.add(
+            up((a.x + b.x) / 2 + nx * side * 0.2, roofY, (a.y + b.y) / 2 + ny * side * 0.2),
+            angleOf(a, b),
+            up(l + 0.4, glass ? 1.1 : 0.9, 0.4),
+            parapetColour,
+          );
+        }
+      }
+
+      // Plant on the roof, kept clear of the edge.
+      const la = ring[longI - 1]!,
+        lb = ring[longI]!;
+      const axis = angleOf(la, lb);
+      let minX = Infinity,
+        minY = Infinity,
+        maxX = -Infinity,
+        maxY = -Infinity;
+      for (const p of ring) {
+        minX = Math.min(minX, p.x);
+        maxX = Math.max(maxX, p.x);
+        minY = Math.min(minY, p.y);
+        maxY = Math.max(maxY, p.y);
+      }
+      // On the roof: inside the outline, out of the courtyards, `clear` from every edge.
+      const fits = (p: P, clear: number) =>
+        inside(ring, p) &&
+        !holes.some((h) => inside(h, p)) &&
+        [ring, ...holes].every((e) => edgeDistance(e, p) > clear);
+      const spot = (clear: number) => {
+        for (let t = 0; t < 16; t++) {
+          const p = { x: minX + rand() * (maxX - minX), y: minY + rand() * (maxY - minY) };
+          if (fits(p, clear)) return p;
+        }
+        return undefined;
+      };
+      // Plant lines up with the nearest wall, as it is set out on a real roof.
+      const square = (p: P) => {
+        let best = Infinity,
+          angle = axis;
+        for (const e of [ring, ...holes])
+          for (let i = 1; i < e.length; i++) {
+            const a = e[i - 1]!,
+              b = e[i]!;
+            if (Math.hypot(b.x - a.x, b.y - a.y) < 2) continue;
+            const d = edgeDistance([a, b], p);
+            if (d < best) [best, angle] = [d, angleOf(a, b)];
+          }
+        return angle;
+      };
+      // Plant gathers in a few clusters, as it does on real roofs, rather than an even scatter.
+      const units = Math.min(30, Math.round((area / 150) * (glass ? 0.5 : 1)));
+      const hubs = [spot(5), spot(5)].filter((p): p is P => !!p);
+      for (let u = 0; u < units; u++) {
+        const w = 1.4 + rand() * 3.2,
+          d = 1.2 + rand() * 2.2,
+          h = 0.8 + rand() * 1.6;
+        const hub = hubs[u % Math.max(1, hubs.length)];
+        const clear = Math.hypot(w, d) / 2 + 1;
+        let p = spot(clear);
+        if (hub && p && rand() < 0.75) {
+          const q = { x: hub.x + (p.x - hub.x) * 0.3, y: hub.y + (p.y - hub.y) * 0.3 };
+          if (fits(q, clear)) p = q;
+        }
+        if (!p) continue;
+        blocks.add(
+          up(p.x, roofY, p.y),
+          square(p) + (rand() < 0.5 ? 0 : Math.PI / 2),
+          up(w, h, d),
+          UNIT[Math.floor(rand() * UNIT.length)],
+        );
+      }
+      if (heightM > 14 && area > 180) {
+        const p = spot(4.5);
+        if (p)
+          blocks.add(
+            up(p.x, roofY, p.y),
+            square(p),
+            up(3 + rand() * 2.5, 2.8 + rand() * 0.8, 3 + rand() * 1.5),
+            glass ? 0x2f3237 : 0xc9c5bc,
+          );
+      }
+      if (!glass && heightM > 14 && heightM < 70 && rand() < 0.28) {
+        const p = spot(3.5);
+        if (p) {
+          const r = 1.5 + rand() * 0.8,
+            h = 2.6 + rand() * 1.2,
+            legs = 1.8;
+          for (const [dx, dz] of [
+            [-1, -1],
+            [1, -1],
+            [1, 1],
+            [-1, 1],
+          ] as const)
+            blocks.add(
+              up(p.x + dx * r * 0.6, roofY, p.y + dz * r * 0.6),
+              0,
+              up(0.25, legs, 0.25),
+              0x3a3632,
+            );
+          tanks.add(up(p.x, roofY + legs, p.y), 0, up(r, h, r), 0x6b5643);
+          caps.add(up(p.x, roofY + legs + h, p.y), 0, up(r * 1.04, 0.9, r * 1.04), 0x4e4038);
+        }
+      }
+
+      // Awnings over the street storey, on pieces that stand on the ground.
+      if (!glass && (piece.minHeightM ?? 0) < 1 && heightM < 90) {
+        const colour = AWNING[Math.floor(rand() * AWNING.length)]!;
+        for (let i = 1; i < ring.length; i++) {
+          const a = ring[i - 1]!,
+            b = ring[i]!;
+          const l = Math.hypot(b.x - a.x, b.y - a.y);
+          if (l < 8 || rand() > 0.28 * busy) continue;
+          const n = outward(a, b);
+          const w = Math.min(18, l * (0.35 + rand() * 0.4)),
+            t = 0.5 + (rand() - 0.5) * (1 - w / l);
+          blocks.add(
+            up(a.x + (b.x - a.x) * t + n.x * 0.8, base + 3.2, a.y + (b.y - a.y) * t + n.y * 0.8),
+            angleOf(a, b),
+            up(w, 0.35, 1.6),
+            colour,
+          );
+        }
+      }
+
+      // A tall stacked billboard down a corner of a mid-rise, flat on the wall.
+      if (!glass && heightM > 18 && heightM < 75 && rand() < 0.3 * busy) {
+        const i = 1 + Math.floor(rand() * (ring.length - 1));
+        const a = ring[i - 1]!,
+          b = ring[i]!;
+        const l = Math.hypot(b.x - a.x, b.y - a.y);
+        if (l > 9) {
+          const n = outward(a, b);
+          const w = Math.min(5.5, l * 0.3),
+            h = Math.min(26, heightM * 0.55, w * 4.5);
+          const t = (w / 2 + 0.6) / l;
+          stacks[Math.floor(rand() * stacks.length)]!.add(
+            up(
+              a.x + (b.x - a.x) * t + n.x * 0.25,
+              roofY - h - 1,
+              a.y + (b.y - a.y) * t + n.y * 0.25,
+            ),
+            angleOf(a, b),
+            up(w, h, 0.3),
+          );
+        }
+      }
+
+      // A rooftop billboard over the longest street-facing edge.
+      if (heightM > 8 && heightM < 48 && longest > 12 && rand() < 0.3 * busy) {
+        const n = outward(la, lb);
+        const width = Math.min(16, longest * 0.6),
+          height = width * 0.375;
+        const m = { x: (la.x + lb.x) / 2 - n.x * 1.6, y: (la.y + lb.y) / 2 - n.y * 1.6 };
+        const lift = 1.4;
+        for (const s of [-0.35, 0.35]) {
+          const dx = (lb.x - la.x) / longest,
+            dy = (lb.y - la.y) / longest;
+          blocks.add(
+            up(m.x + dx * s * width - n.x * 0.5, roofY, m.y + dy * s * width - n.y * 0.5),
+            axis,
+            up(0.3, lift + height * 0.5, 0.3),
+            0x2b2d30,
+          );
+        }
+        boards[Math.floor(rand() * boards.length)]!.add(
+          up(m.x, roofY + lift, m.y),
+          axis,
+          up(width, height, 0.3),
+        );
+      }
+
+      // A blade sign on a long street wall, a storey up.
+      // A flat panel high on a wall, a few storeys tall.
+      if (!glass && heightM > 15 && heightM < 70 && rand() < 0.25 * busy) {
+        const i = 1 + Math.floor(rand() * (ring.length - 1));
+        const a = ring[i - 1]!,
+          b = ring[i]!;
+        const l = Math.hypot(b.x - a.x, b.y - a.y);
+        if (l > 8) {
+          const n = outward(a, b);
+          const tall = rand() < 0.6;
+          const w = tall ? Math.min(5, l * 0.3) : Math.min(14, l * 0.6),
+            h = tall ? Math.min(16, heightM * 0.4) : w * 0.375;
+          const t = 0.2 + rand() * 0.6;
+          (tall ? blades : boards)[
+            Math.floor(rand() * (tall ? blades.length : boards.length))
+          ]!.add(
+            up(
+              a.x + (b.x - a.x) * t + n.x * 0.2,
+              roofY - h - 1.5,
+              a.y + (b.y - a.y) * t + n.y * 0.2,
+            ),
+            angleOf(a, b),
+            up(w, h, 0.25),
+          );
+        }
+      }
+
+      if (heightM > 9 && heightM < 80 && area > 120 && rand() < 0.45 * busy) {
+        for (let tries = 0; tries < 4; tries++) {
+          const i = 1 + Math.floor(rand() * (ring.length - 1));
+          const a = ring[i - 1]!,
+            b = ring[i]!;
+          const l = Math.hypot(b.x - a.x, b.y - a.y);
+          if (l < 10) continue;
+          const n = outward(a, b);
+          const t = 0.15 + rand() * 0.2;
+          const h = Math.min(15, Math.max(5, heightM * 0.45));
+          blades[Math.floor(rand() * blades.length)]!.add(
+            up(a.x + (b.x - a.x) * t + n.x * 1.25, base + 4, a.y + (b.y - a.y) * t + n.y * 1.25),
+            angleOf(a, b) + Math.PI / 2,
+            up(2.2, h, 0.3),
+          );
+          break;
+        }
+      }
+    }
+  }
+
+  const group = new Group();
+  group.name = 'diorama-rooftops';
+  const meshes = [blocks, tanks, caps, ...boards, ...blades, ...stacks]
+    .filter((b) => b.matrices.length)
+    .map((b) => b.mesh());
+  group.add(...meshes);
+  const lit = [...boards, ...blades, ...stacks].map((b) => b.material);
+  return {
+    group,
+    setNight(night: number) {
+      for (const m of lit) m.emissiveIntensity = 0.04 + 0.28 * night;
+    },
+    dispose() {
+      group.removeFromParent();
+      for (const m of meshes) m.dispose();
+      for (const g of [box, tankGeometry, capGeometry]) g.dispose();
+      for (const m of [plain, tankMaterial, ...lit]) {
+        m.map?.dispose();
+        m.dispose();
+      }
+    },
+  };
+}

@@ -1,0 +1,561 @@
+import {
+  AdditiveBlending,
+  Color,
+  CustomBlending,
+  DepthTexture,
+  HalfFloatType,
+  Mesh,
+  NoBlending,
+  OneFactor,
+  OneMinusSrcAlphaFactor,
+  OrthographicCamera,
+  PlaneGeometry,
+  Scene,
+  ShaderMaterial,
+  SrcAlphaFactor,
+  Vector2,
+  Vector3,
+  WebGLRenderTarget,
+  ZeroFactor,
+  type BufferGeometry,
+  type DirectionalLight,
+  type Material,
+  type MeshLambertMaterial,
+  type Object3D,
+  type PerspectiveCamera,
+  type WebGLRenderer,
+} from 'three';
+import type { MapStyle, SceneLight } from '../render/lighting';
+import { smoothFacadeNormals } from './facade-normals';
+import { fragmentTail, head, looks, type DrawnStyle, type Element, type Part } from './style-looks';
+
+// The drawn styles' draw (docs/decisions/2026-12-08-map-styles.md). Like the debug views
+// (debug-passes.ts), each drawn material gets a variant per style that keeps its vertex stage
+// and replaces its colour; the variants are swapped in for the style's draw and put back after,
+// so Standard keeps its own programs. The scene draws into a target with depth, then a frame pass
+// draws outlines from depth, normals and the element each variant writes to alpha, haze, the glow
+// round lit things after dark, and the print grade.
+
+/** What the scene's parts are drawn as; `station` follows the style. */
+export interface StyleParts {
+  roots: ReadonlyMap<Object3D, Element | 'station'>;
+  /** The airside ground, vertex-coloured like the markings. */
+  airside?: BufferGeometry;
+}
+
+const KERB = 0xc9c9bb;
+/** The app's plain-coloured meshes (render/style.ts), by their colour. */
+const byColour = new Map<number, Element>([
+  [0xacb0b3, 'road'],
+  [0xfffcf3, 'marking'],
+  [0xf9f7ef, 'marking'],
+  [0xe5e4de, 'walk'],
+  [0x899b99, 'deck'],
+  [0x95a29c, 'deck'],
+  [0x9aa39f, 'deck'],
+  [0x56625f, 'deck'],
+]);
+
+type Synced = Material & {
+  color?: Color;
+  emissive?: Color;
+  emissiveIntensity?: number;
+  map?: unknown;
+  emissiveMap?: unknown;
+  defines?: Record<string, string>;
+};
+/** A material's blend state. */
+interface Blend {
+  blending: Material['blending'];
+  blendSrc: Material['blendSrc'];
+  blendDst: Material['blendDst'];
+  blendSrcAlpha: Material['blendSrcAlpha'];
+  blendDstAlpha: Material['blendDstAlpha'];
+}
+
+const postVertex =
+  'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }';
+const postFragment = `
+uniform sampler2D tColour, tDepth;
+uniform mat4 projectionInverse, cameraWorld;
+uniform vec2 resolution;
+uniform vec3 horizon, zenith, ink;
+uniform float outline, px, night, pixelAngle, drawn, glowFloor, haze, hazeNear;
+uniform vec3 hazeColour;
+varying vec2 vUv;
+vec3 viewAt(vec2 uv) {
+  vec4 v = projectionInverse * vec4(uv * 2.0 - 1.0, texture2D(tDepth, uv).x * 2.0 - 1.0, 1.0);
+  return v.xyz / v.w;
+}
+vec3 normalAt(vec2 uv, vec3 p, vec2 o) {
+  return normalize(cross(viewAt(uv + vec2(o.x, 0.0)) - p, viewAt(uv + vec2(0.0, o.y)) - p));
+}
+float idAt(vec2 uv) { return floor(texture2D(tColour, uv).a * 16.0 + 0.5); }
+// The heavy things: buildings, bridge decks, vehicles and aircraft.
+float heavy(float id) { return id == 8.0 || id == 7.0 || id == 10.0 || id == 12.0 ? 1.0 : 0.0; }
+// The soft things: ground, greens, footways and place tints.
+float softly(float id) { return id == 2.0 || id == 3.0 || id == 5.0 || id == 15.0 ? 1.0 : 0.0; }
+void main() {
+  vec4 c = texture2D(tColour, vUv);
+  vec3 rgb = c.rgb;
+  float depth = texture2D(tDepth, vUv).x;
+  bool sky = depth >= 0.9999999;
+  if (sky) rgb = mix(horizon, zenith, smoothstep(0.35, 1.0, vUv.y));
+  if (outline > 0.0) {
+    vec2 one = 1.0 / resolution;
+    vec3 p = viewAt(vUv);
+    float w0 = 1.0 / p.z, metres = -p.z, id = idAt(vUv);
+    float footprint = metres * pixelAngle * px;
+    vec3 n = normalAt(vUv, p, one);
+    float grazing = 1.0 - abs(dot(n, normalize(p)));
+    float e = 0.0;
+    float far = smoothstep(0.02, 0.12, footprint) * smoothstep(0.94, 0.985, grazing);
+    // Rings of one, two and three device pixels: fine, medium and heavy lines.
+    for (int ring = 1; ring <= 3; ring++) {
+      float r = float(ring) * px * 0.5;
+      float idEdge = 0.0, lap = 0.0, crease = 0.0, weight = 0.0, soft = 1.0, tree = 0.0, mark = 0.0;
+      vec2 grad = vec2(0.0);
+      for (int i = 0; i < 2; i++) {
+        vec2 o = (i == 0 ? vec2(one.x, 0.0) : vec2(0.0, one.y)) * r;
+        vec3 a = viewAt(vUv + o), b = viewAt(vUv - o);
+        float ia = idAt(vUv + o), ib = idAt(vUv - o);
+        float d = max(step(0.5, abs(ia - id)), step(0.5, abs(ib - id)));
+        idEdge = max(idEdge, d);
+        if (i == 0) grad.x = d; else grad.y = d;
+        weight = max(weight, max(heavy(id), max(heavy(ia), heavy(ib))));
+        tree = max(tree, max(step(8.5, id) * step(id, 9.5), max(step(8.5, ia) * step(ia, 9.5), step(8.5, ib) * step(ib, 9.5))));
+        mark = max(mark, max(step(5.5, id) * step(id, 6.5), max(step(5.5, ia) * step(ia, 6.5), step(5.5, ib) * step(ib, 6.5))));
+        soft = min(soft, softly(id) * max(softly(ia) * softly(ib), 0.0));
+        lap = max(lap, abs(1.0 / a.z + 1.0 / b.z - 2.0 * w0) / abs(w0) * metres);
+        if (ring == 1) crease = max(crease, 1.0 - min(dot(n, normalAt(vUv + o, a, one)), dot(n, normalAt(vUv - o, b, one))));
+      }
+      mark *= 1.0 - drawn;
+      float silhouette = smoothstep(0.5, 1.2, lap / (0.35 + footprint * 1.5));
+      if (ring == 1) {
+        float flat_ = idEdge * mix(0.85, 0.65 * (1.0 - smoothstep(0.05, 0.14, footprint)), mark);
+        if (drawn > 0.5 && soft > 0.5) {
+          // Boundaries between soft surfaces are dashed, anchored to the ground.
+          vec3 wp = (cameraWorld * vec4(p, 1.0)).xyz;
+          vec2 dir = grad.x > grad.y ? vec2(0.0, 1.0) : vec2(1.0, 0.0);
+          vec2 t = (cameraWorld * vec4(dir.x, dir.y, 0.0, 0.0)).xz;
+          t = abs(t.x) > abs(t.y) ? vec2(1.0, 0.0) : vec2(0.0, 1.0);
+          float period = exp2(floor(log2(max(footprint, 1e-4) * 14.0)) + 1.0);
+          flat_ *= step(0.42, fract(dot(wp.xz, t) / period));
+        }
+        e = max(e, flat_);
+        e = max(e, silhouette * mix(1.0, 0.6, tree) * (1.0 - mark * (1.0 - weight)));
+        e = max(e, smoothstep(0.25, 0.6, crease) * step(6.5, id) * (1.0 - smoothstep(0.5, 1.6, footprint)) * 0.7);
+      } else if (ring == 2) {
+        // Road edges and the outlines of heavy things.
+        float road = step(3.5, id) * step(id, 4.5);
+        e = max(e, idEdge * max(weight, drawn * road * (1.0 - mark) * 0.9) * (1.0 - tree));
+        e = max(e, silhouette * weight);
+      } else if (drawn > 0.5) {
+        e = max(e, silhouette * weight * idEdge * (1.0 - smoothstep(0.25, 0.9, footprint)));
+      }
+    }
+    e *= mix(1.0, 0.5, smoothstep(0.3, 2.0, footprint));
+    e *= 1.0 - 0.85 * far;
+    if (sky) e = max(0.0, e - 0.3);
+    rgb = mix(rgb, ink, clamp(e, 0.0, 1.0) * outline);
+  }
+  if (haze > 0.0 && !sky) {
+    // A model city seen through evening air: far things lift toward the haze colour.
+    float metres = -viewAt(vUv).z;
+    rgb = mix(rgb, hazeColour, (1.0 - exp(-max(0.0, metres - hazeNear) / haze)) * 0.35);
+  }
+  if (night > 0.02) {
+    // Light spreads a little round lamps and lit windows.
+    vec3 glow = vec3(0.0);
+    for (int i = 0; i < 24; i++) {
+      float a = 2.399963 * float(i), r = sqrt(float(i) + 0.5) * 2.4 * px;
+      vec3 g = texture2D(tColour, vUv + vec2(cos(a), sin(a)) * r / resolution).rgb;
+      glow += max(g - glowFloor, 0.0) * exp(-float(i) / 9.0);
+    }
+    rgb += min(glow / 6.0, vec3(0.6)) * night * vec3(1.0, 0.86, 0.66) * 0.75;
+  }
+  if (haze > 0.0) {
+    // Print: barely lifted blacks, a firm curve, a little less saturation.
+    rgb = mix(vec3(dot(rgb, vec3(0.299, 0.587, 0.114))), rgb, 0.93);
+    rgb = 0.008 + 0.985 * mix(rgb, rgb * rgb * (3.0 - 2.0 * rgb), 0.6);
+  }
+  gl_FragColor = vec4(rgb, 1.0);
+  #include <colorspace_fragment>
+}`;
+
+export class StylePass {
+  /** Outline weight over the style's own (the capture tool's `ink`). */
+  ink = 1;
+  private wanted: MapStyle = 'standard';
+  private shown: MapStyle = 'standard';
+  private ready: Promise<void> = Promise.resolve();
+  private readonly uniforms = {
+    styleSun: { value: 1 },
+    styleNight: { value: 0 },
+    styleFlip: { value: 0 },
+    stylePx: { value: 1 },
+    styleLow: { value: 0 },
+    styleSunView: { value: new Vector3(0, 1, 0) },
+    styleCamera: { value: null as unknown },
+  };
+  /** Per material, its variant in each style (the material itself where it has none). */
+  private readonly copies = new Map<Material, Map<DrawnStyle, Material>>();
+  private readonly blends = new Map<Material, Blend | null>();
+  private frame?: {
+    target: WebGLRenderTarget;
+    depth: DepthTexture;
+    material: ShaderMaterial;
+    scene: Scene;
+    screen: OrthographicCamera;
+  };
+  private readonly size = new Vector2();
+  private readonly colour = new Color();
+
+  constructor(
+    private readonly renderer: WebGLRenderer,
+    private readonly camera: PerspectiveCamera,
+  ) {
+    this.uniforms.styleCamera.value = camera.matrixWorld;
+  }
+
+  /** The style the scene draws in now. */
+  get style() {
+    return this.shown;
+  }
+  /** The style chosen, which may still be compiling. */
+  get selected() {
+    return this.wanted;
+  }
+
+  /** Draws in `style` once its programs are compiled, in the background (`compileAsync`); the
+   * scene draws in the style before until then. Resolves when `style` draws. */
+  select(style: MapStyle, scene: Scene, parts: StyleParts) {
+    if (style === this.wanted) return this.ready;
+    this.wanted = style;
+    if (style === 'standard') {
+      this.shown = style;
+      return (this.ready = Promise.resolve());
+    }
+    const swapped = this.swap(scene, style, parts);
+    let compiling: Promise<unknown>;
+    try {
+      compiling = this.renderer.compileAsync(scene, this.camera);
+    } finally {
+      this.restore(swapped);
+    }
+    return (this.ready = compiling.then(() => {
+      if (this.wanted === style) this.shown = style;
+    }));
+  }
+
+  /** Resolves once the selected style draws. */
+  whenReady() {
+    return this.ready;
+  }
+
+  /** Compiles the shown style's variants, after the scene was rebuilt. */
+  compile(scene: Scene, parts: StyleParts) {
+    if (this.shown === 'standard') return;
+    const swapped = this.swap(scene, this.shown, parts);
+    try {
+      this.renderer.compile(scene, this.camera);
+    } finally {
+      this.restore(swapped);
+    }
+  }
+
+  private classify(o: Object3D, style: DrawnStyle, parts: StyleParts): Element {
+    const m = (o as Mesh).material as MeshLambertMaterial;
+    if (m.color?.getHex() === KERB) return 'walk';
+    for (let q: Object3D | null = o; q; q = q.parent) {
+      const e = parts.roots.get(q);
+      if (e) return e === 'station' ? looks[style].stations : e;
+    }
+    if (m.vertexColors) return (o as Mesh).geometry === parts.airside ? 'airside' : 'marking';
+    return byColour.get(m.color?.getHex()) ?? 'other';
+  }
+
+  private make(o: Mesh, source: Material, style: DrawnStyle, parts: StyleParts) {
+    const e = this.classify(o, style, parts);
+    const lambert = source.type === 'MeshLambertMaterial';
+    if (!lambert && source.type !== 'MeshBasicMaterial') return source;
+    const look = looks[style];
+    const part: Part = {
+      e,
+      lambert,
+      coloured: (source as Synced & { vertexColors: boolean }).vertexColors || e === 'surroundings',
+      windowed: false,
+    };
+    const copy = source.clone();
+    const uniforms = this.uniforms;
+    copy.onBeforeCompile = (shader, renderer) => {
+      source.onBeforeCompile(shader, renderer);
+      Object.assign(shader.uniforms, uniforms);
+      const windowed = shader.fragmentShader.includes('varying vec3 vWindowInfo');
+      if (windowed && look.seeded) {
+        // The building's seed, for its finish and its lit-window pattern by day as by night.
+        shader.vertexShader =
+          '#ifndef LIT_WINDOWS\nattribute float windowSeed;\n#endif\nflat varying float vDioramaSeed;\n' +
+          shader.vertexShader.replace(
+            '#include <begin_vertex>',
+            '#include <begin_vertex>\nvDioramaSeed = windowSeed;',
+          );
+        shader.fragmentShader = 'flat varying float vDioramaSeed;\n' + shader.fragmentShader;
+      }
+      if (windowed && look.smoothFacades)
+        shader.vertexShader =
+          'attribute vec3 smoothNormal;\n' +
+          shader.vertexShader.replace(
+            '#include <beginnormal_vertex>',
+            'vec3 objectNormal = smoothNormal;\n#ifdef USE_TANGENT\nvec3 objectTangent = vec3(tangent.xyz);\n#endif',
+          );
+      const at = shader.fragmentShader.lastIndexOf('}');
+      shader.fragmentShader =
+        head +
+        shader.fragmentShader.slice(0, at) +
+        fragmentTail(style, { ...part, windowed: windowed && !!look.seeded });
+    };
+    const original = source.customProgramCacheKey();
+    copy.customProgramCacheKey = () => `style-${style}-${e}-${part.coloured}:${original}`;
+    if (source.transparent) copy.blending = NoBlending;
+    return copy;
+  }
+
+  /** Transparent materials keep their own shader and blend over the picture, leaving the
+   * element under them (null: no blending, nothing to change). Not the surroundings, which are
+   * transparent only for their draw order. */
+  private blendOf(o: Mesh, source: Material, style: DrawnStyle, parts: StyleParts) {
+    if (this.blends.has(source)) return this.blends.get(source)!;
+    if (!source.transparent || this.classify(o, style, parts) === 'surroundings') return undefined;
+    const { blending, blendSrc, blendDst } = source;
+    const blend: Blend | null =
+      blending === NoBlending
+        ? null
+        : {
+            blending: CustomBlending,
+            blendSrc:
+              blending === CustomBlending
+                ? blendSrc
+                : source.premultipliedAlpha
+                  ? OneFactor
+                  : SrcAlphaFactor,
+            blendDst:
+              blending === CustomBlending
+                ? blendDst
+                : blending === AdditiveBlending
+                  ? OneFactor
+                  : OneMinusSrcAlphaFactor,
+            blendSrcAlpha: ZeroFactor,
+            blendDstAlpha: OneFactor,
+          };
+    this.blends.set(source, blend);
+    source.addEventListener('dispose', this.forget);
+    return blend;
+  }
+
+  /** The variant `o` draws with in `style`, kept in step with its source. */
+  private variant(o: Mesh, source: Material, style: DrawnStyle, parts: StyleParts) {
+    let copies = this.copies.get(source);
+    if (!copies) {
+      this.copies.set(source, (copies = new Map()));
+      source.addEventListener('dispose', this.forget);
+    }
+    let copy = copies.get(style);
+    if (!copy) copies.set(style, (copy = this.make(o, source, style, parts)));
+    if (copy === source) return source;
+    // The scene changes its materials (appearance, night, lights on and off); the copies follow.
+    const from = source as Synced,
+      to = copy as Synced;
+    if (from.color && to.color) to.color.copy(from.color);
+    if (from.emissive && to.emissive) to.emissive.copy(from.emissive);
+    if (from.emissiveIntensity !== undefined) to.emissiveIntensity = from.emissiveIntensity;
+    if ('map' in from) to.map = from.map;
+    if ('emissiveMap' in from) to.emissiveMap = from.emissiveMap;
+    to.opacity = from.opacity;
+    to.visible = from.visible;
+    to.side = from.side;
+    const defines = from.defines ?? {};
+    if (Object.keys(defines).join() !== Object.keys(to.defines ?? {}).join()) {
+      to.defines = { ...defines };
+      to.needsUpdate = true;
+    }
+    if (looks[style].smoothFacades && o.geometry.getAttribute('windowInfo'))
+      smoothFacadeNormals(o.geometry);
+    return copy;
+  }
+
+  private readonly forget = ({ target }: { target: Material }) => {
+    for (const copy of this.copies.get(target)?.values() ?? []) if (copy !== target) copy.dispose();
+    this.copies.delete(target);
+    this.blends.delete(target);
+    target.removeEventListener('dispose', this.forget);
+  };
+
+  /** Puts every drawn mesh's variant in place; returns what to put back. */
+  private swap(scene: Scene, style: DrawnStyle, parts: StyleParts) {
+    const swapped: [Mesh, Material][] = [];
+    const blended: [Material, Blend][] = [];
+    scene.traverseVisible((o) => {
+      const mesh = o as Mesh;
+      if (!mesh.isMesh || !mesh.material || Array.isArray(mesh.material)) return;
+      const source = mesh.material;
+      const blend = this.blendOf(mesh, source, style, parts);
+      if (blend !== undefined) {
+        if (!blend) return;
+        const { blending, blendSrc, blendDst, blendSrcAlpha, blendDstAlpha } = source;
+        blended.push([source, { blending, blendSrc, blendDst, blendSrcAlpha, blendDstAlpha }]);
+        Object.assign(source, blend);
+        return;
+      }
+      const copy = this.variant(mesh, source, style, parts);
+      if (copy === source) return;
+      swapped.push([mesh, source]);
+      mesh.material = copy;
+    });
+    return { swapped, blended };
+  }
+
+  private restore({ swapped, blended }: ReturnType<StylePass['swap']>) {
+    for (const [mesh, material] of swapped) mesh.material = material;
+    for (const [material, blend] of blended) Object.assign(material, blend);
+  }
+
+  /** Crisp shadows: one texel of filter, and the shadow map fitted to what the lens sees (the
+   * scene fits it to the camera's distance, which a long lens makes far larger than the frame). */
+  private sharpen(sun: DirectionalLight) {
+    const { camera } = this;
+    const shadow = sun.shadow.camera;
+    const full = shadow.right;
+    const distance = camera.position.distanceTo(sun.target.position);
+    const halfHeight = distance * Math.tan((camera.fov * Math.PI) / 360);
+    const pitch = Math.max(0.15, (camera.position.y - sun.target.position.y) / distance);
+    const extent = Math.min(
+      full,
+      Math.max(halfHeight * camera.aspect, halfHeight / pitch) * 1.15 + 120,
+    );
+    sun.shadow.radius = 1;
+    shadow.left = shadow.bottom = -extent;
+    shadow.right = shadow.top = extent;
+    shadow.updateProjectionMatrix();
+    sun.shadow.normalBias = Math.max(0.03, (1.5 * extent) / sun.shadow.mapSize.x);
+  }
+
+  private makeFrame() {
+    const depth = new DepthTexture(1, 1);
+    const target = new WebGLRenderTarget(1, 1, {
+      type: HalfFloatType,
+      depthTexture: depth,
+      samples: this.renderer.getPixelRatio() >= 2 ? 0 : 4,
+    });
+    const material = new ShaderMaterial({
+      uniforms: {
+        tColour: { value: target.texture },
+        tDepth: { value: depth },
+        projectionInverse: { value: this.camera.projectionMatrixInverse },
+        resolution: { value: new Vector2() },
+        horizon: { value: new Color() },
+        zenith: { value: new Color() },
+        ink: { value: new Color() },
+        outline: { value: 0 },
+        haze: { value: 0 },
+        hazeNear: { value: 0 },
+        hazeColour: { value: new Color() },
+        px: { value: 1 },
+        drawn: { value: 0 },
+        cameraWorld: { value: this.camera.matrixWorld },
+        night: { value: 0 },
+        glowFloor: { value: 0.32 },
+        pixelAngle: { value: 1 },
+      },
+      vertexShader: postVertex,
+      fragmentShader: postFragment,
+      depthTest: false,
+      depthWrite: false,
+    });
+    const quad = new Mesh(new PlaneGeometry(2, 2), material);
+    quad.frustumCulled = false;
+    return {
+      target,
+      depth,
+      material,
+      scene: new Scene().add(quad),
+      screen: new OrthographicCamera(-1, 1, 1, -1, 0, 1),
+    };
+  }
+
+  /** Draws `scene` in the shown style, lit by `light` and `sun`. */
+  draw(scene: Scene, light: SceneLight, sun: DirectionalLight, parts: StyleParts) {
+    const style = this.shown as DrawnStyle;
+    const look = looks[style];
+    const { renderer, camera, uniforms } = this;
+    const frame = (this.frame ??= this.makeFrame());
+    renderer.getDrawingBufferSize(this.size);
+    if (frame.target.width !== this.size.x || frame.target.height !== this.size.y)
+      frame.target.setSize(this.size.x, this.size.y);
+    camera.updateMatrixWorld();
+    const [dx, dy, dz] = light.sun;
+    const strength = (sun.intensity * (sun.color.r + sun.color.g + sun.color.b)) / 3;
+    uniforms.styleSun.value = strength > 0.02 ? Math.PI / strength : 0;
+    const night = look.frame.night(light.artificial);
+    const flip = look.frame.flip(night);
+    uniforms.styleNight.value = night;
+    uniforms.styleFlip.value = flip;
+    // No cast shadows once the sun is at the horizon: they would run off the shadow map.
+    const height = dy / Math.max(1e-6, Math.hypot(dx, dy, dz));
+    uniforms.styleLow.value = Math.max(night, 1 - Math.min(1, Math.max(0, (height - 0.04) / 0.06)));
+    uniforms.stylePx.value = renderer.getPixelRatio();
+    uniforms.styleSunView.value
+      .set(dx, dy, dz)
+      .normalize()
+      .transformDirection(camera.matrixWorldInverse);
+    // The scene sets the shadow camera every frame, but its filter only when the settings change.
+    const radius = sun.shadow.radius;
+    this.sharpen(sun);
+    const swapped = this.swap(scene, style, parts);
+    const target = renderer.getRenderTarget();
+    try {
+      renderer.setRenderTarget(frame.target);
+      renderer.render(scene, camera);
+    } finally {
+      renderer.setRenderTarget(target);
+      this.restore(swapped);
+      sun.shadow.radius = radius;
+    }
+    const u = frame.material.uniforms;
+    const p = look.palette;
+    u.resolution!.value.copy(this.size);
+    u.px!.value = renderer.getPixelRatio();
+    u.night!.value = night;
+    u.outline!.value = look.frame.outline * this.ink;
+    u.haze!.value = look.frame.haze ? 1 : 0;
+    u.drawn!.value = look.frame.drawn ? 1 : 0;
+    u.glowFloor!.value = look.frame.glowFloor(night);
+    u.pixelAngle!.value = 2 / (camera.projectionMatrix.elements[5]! * this.size.y);
+    const nightSky = this.colour.setHex(look.frame.nightSky);
+    (u.horizon!.value as Color).setHex(p.horizon).lerp(nightSky, night);
+    (u.zenith!.value as Color).setHex(p.zenith).lerp(nightSky, night);
+    if (look.frame.duskSky) {
+      const dusk = 4 * night * (1 - night);
+      for (const c of [u.horizon!.value as Color, u.zenith!.value as Color])
+        c.setRGB(c.r * (1 - 0.28 * dusk), c.g * (1 - 0.06 * dusk), c.b * (1 + 0.3 * dusk));
+    }
+    (u.ink!.value as Color).setHex(p.ink).lerp(this.colour.setHex(p.inkNight), flip);
+    (u.hazeColour!.value as Color).setHex(p.horizon).lerp(this.colour.setHex(0x2a3140), night);
+    if (look.frame.haze) {
+      const subject = camera.position.distanceTo(sun.target.position);
+      u.hazeNear!.value = subject * 0.9;
+      u.haze!.value = Math.max(150, subject * 1.2);
+    }
+    renderer.render(frame.scene, frame.screen);
+  }
+
+  dispose() {
+    for (const material of [...this.copies.keys(), ...this.blends.keys()])
+      this.forget({ target: material });
+    if (!this.frame) return;
+    this.frame.target.dispose();
+    this.frame.depth.dispose();
+    this.frame.material.dispose();
+    (this.frame.scene.children[0] as Mesh).geometry.dispose();
+  }
+}

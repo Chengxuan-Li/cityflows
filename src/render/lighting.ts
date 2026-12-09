@@ -18,6 +18,9 @@ export type Season = 'spring' | 'summer' | 'autumn' | 'winter';
 export type FoliageColour = 'natural' | 'vivid' | 'muted' | 'map';
 export type RenderScale = 1 | 1.5 | 2;
 export type QualityPreset = 'low' | 'balanced' | 'high' | 'ultra' | 'cinematic';
+/** The 3D view's drawn style (docs/decisions/2026-12-08-map-styles.md); Standard is the map look. */
+export type MapStyle = 'standard' | 'diorama' | 'line' | 'lowpoly' | 'cartoon';
+export const mapStyles: readonly MapStyle[] = ['standard', 'diorama', 'line', 'lowpoly', 'cartoon'];
 
 export interface VisualSettings {
   mode: LightingMode;
@@ -58,6 +61,7 @@ export interface VisualSettings {
   /** Times the device pixel ratio (itself capped at 2). */
   renderScale: RenderScale;
   dropLines: boolean;
+  style: MapStyle;
   /** TASK-400: shows the sidebar's Debug section. */
   developerTools: boolean;
 }
@@ -155,6 +159,7 @@ export const defaultVisual: VisualSettings = {
   colourVariation: 0.3,
   renderScale: 1,
   dropLines: true,
+  style: 'standard',
   developerTools: false,
 };
 
@@ -377,6 +382,7 @@ export function parseVisual(value: unknown): VisualSettings {
     colourVariation: finite(v.colourVariation, 0, 1, d.colourVariation),
     renderScale: oneOf(v.renderScale, [1, 1.5, 2] as const, d.renderScale),
     dropLines: typeof v.dropLines === 'boolean' ? v.dropLines : d.dropLines,
+    style: oneOf(v.style, mapStyles, d.style),
     developerTools: v.developerTools === true,
   };
 }
