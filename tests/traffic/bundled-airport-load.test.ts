@@ -132,8 +132,10 @@ const pins = [
     // the bus stops on those lanes and the startup state move; the board does not.
     compiled: '359cb151eac08228641f4eba25c26016b74e2cfcd4126d0255f440d094372baa',
     // TASK-503 merged with TASK-498: the van-bay rules on the arm rules' archive move the startup state.
-    state: [438588840, 1659039831],
-    board: '435dc959537475c17c6bf90a6934b8882ab64c0773940341c03a49d4c60e3e98',
+    // TASK-506: taxi routes no longer take two sides of a taxi triangle, so the routes of the aircraft
+    // taxiing at load move, and the board with them; the graph does not.
+    state: [2256643079, 3163990872],
+    board: '94ba0b67bcc85f8c163040a02278f7ecc009f4f2060a68d19030386d55966ad6',
     transit: '40484f811ee2827f8dee0254cd4052820860bf8e2ad7f5e8e6923ebe53ddbbdc',
   },
 ];
