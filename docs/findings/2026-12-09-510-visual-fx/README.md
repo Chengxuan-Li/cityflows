@@ -116,7 +116,24 @@ Method: `bench/geometry-shots.ts --list` with the new `CITYFLOWS_SHOTS_3D=1` (pi
 across the canvas's shorter side) and `CITYFLOWS_SHOTS_QUALITY=<preset>`, trees off as in the audits. Main was shot in a
 scratch worktree.
 
-PLACES_RESULT
+Four runs of 787 frames each: main Low, branch Low, main Balanced, branch Balanced.
+
+- **Low: all 787 pixel-identical.** One frame differed in the batch: London City `w04`, a fade caught mid-way on
+  the branch. Re-shot on both trees, it is identical.
+- **Balanced (branch against main Balanced):**
+  - 12 frames are identical, and 594 differ by at most 8 levels. The largest difference anywhere is 34 levels.
+  - In every frame, at most 0.2% of the pixels differ by more than 8 levels (London City `s02`); the median frame
+    has none. The mean brightness falls by 0 to 2.6 levels: the highlight curve rolls off the bright paint and the
+    roofs.
+  - The close-ups are 50 to 100 m across at pitch 50, so they show no sky and almost no haze. The sky and the haze
+    are in the pictures below.
+  - No black frames: no frame has more near-black pixels than main.
+  - No z-fighting: it would show as speckled differences, and none differ beyond the highlight roll-off.
+  - No lost labels: each 3D frame's label counts (`data-labels`, in `shots.json`) are the same as main's in all
+    787.
+  - Picking: the sky quad's raycast is a no-op. The haze and the tone curve are shader-only, so picking, which
+    uses CPU raycasts, is unchanged.
+- V510's e2e spec checks that the labels draw over the blurred frame (hiding them changes the picture).
 
 ## Pictures
 
