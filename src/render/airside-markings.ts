@@ -188,8 +188,7 @@ function runwayPaint(
         return;
       }
       flush();
-      // Micrometres, not Clipper's default centimetres: a rounded outer edge lets the pavement
-      // show through the stripe in dots.
+      // Micrometres, not Clipper's default centimetres, keep the outer edge on the pavement edge.
       for (const ring of differenceD(markingPolygons(segment), crossing, FillRule.NonZero, 6))
         stripes.push(fill(ring.map(({ x, y }) => ({ x, y }))));
     });
