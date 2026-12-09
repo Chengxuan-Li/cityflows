@@ -1,10 +1,10 @@
 # TASK-514: terrain in 3D, made cheaper; no bundled place turned on
 
-Branch `task/514-terrain`, from main `2d9c910d`. The owner's rule (2026-12-09 run rules): terrain turns on in a bundled
+Branch `task/514-terrain`, from main `2d9c910d`, merged up to `2a83dc9e` (PR 116, drawn map styles). The owner's rule (2026-12-09 run rules): terrain turns on in a bundled
 place only if its 3D load stays within 1.5x the flat load; otherwise it stays off and the report says why.
 
-Result: terrain's 3D load is 1.8x (Freiburg), 1.6x (Munich) and 3.1x (Sindelfingen) faster than on main, with the
-same look. It still costs 2.4x to 3.2x the flat load, so **every bundled place stays flat** and no archive changes.
+Result: terrain's 3D load is 1.9x (Freiburg), 1.5x (Munich) and 3.1x (Sindelfingen) faster than on main, with the
+same look. It still costs 2.5x to 3.4x the flat load, so **every bundled place stays flat** and no archive changes.
 Along the way the speed work found and fixed a terrain defect on main: ground spikes hundreds of metres tall along
 excavation banks.
 
@@ -30,29 +30,38 @@ Production builds (`vite build`), Playwright Chromium with the GPU, 1440x900. Ea
 the first 2D frame, then clicks 3D. *Load* is the time from that click to the `cityflows:first-frame-3d` mark.
 *Build* is the 3D scene build (`canvas.dataset.buildMs`).
 
-Runs alternate main and branch: three rounds of all six variants. The figures are medians of 3. The machine was
-shared and heavily loaded (about 90% CPU), so read the ratios, not the absolute times. The `-terrain` variants are
-each committed archive plus its fixture grid. They were written to scratch, never committed, and removed afterwards.
+Runs alternate main and branch: three rounds of all six variants. The figures are medians of 3. The `-terrain`
+variants are each committed archive plus its fixture grid. They were written to scratch, never committed, and
+removed afterwards.
+
+On main `2a83dc9e` (after PR 116) and the merged branch, on a lightly loaded machine:
 
 | Place | | Flat load | Terrain load | Ratio | Flat build | Terrain build |
 |---|---|---|---|---|---|---|
-| Freiburg | main | 2,717 ms | 13,435 ms | 4.9x | 2,081 ms | 12,713 ms |
-| | branch | 2,960 ms | 7,655 ms | **2.6x** | 2,217 ms | 6,868 ms |
-| Munich | main | 2,892 ms | 9,054 ms | 3.1x | 2,295 ms | 8,381 ms |
-| | branch | 2,309 ms | 5,667 ms | **2.5x** | 1,664 ms | 5,022 ms |
-| Sindelfingen | main | 1,151 ms | 10,987 ms | 9.5x | 724 ms | 10,505 ms |
-| | branch | 1,143 ms | 3,596 ms | **3.1x** | 746 ms | 3,144 ms |
+| Freiburg | main | 1,725 ms | 8,373 ms | 4.9x | 1,282 ms | 7,872 ms |
+| | branch | 1,731 ms | 4,364 ms | **2.5x** | 1,286 ms | 3,855 ms |
+| Munich | main | 1,676 ms | 5,510 ms | 3.3x | 1,257 ms | 5,015 ms |
+| | branch | 1,437 ms | 3,578 ms | **2.5x** | 1,031 ms | 3,129 ms |
+| Sindelfingen | main | 720 ms | 7,336 ms | 10.2x | 453 ms | 7,035 ms |
+| | branch | 706 ms | 2,378 ms | **3.4x** | 439 ms | 2,059 ms |
+
+Before the merge, on main `2d9c910d` with the machine heavily loaded (about 90% CPU), the ratios were the same:
+
+| Place | main | branch |
+|---|---|---|
+| Freiburg | 4.9x (2,717 to 13,435 ms) | 2.6x (2,960 to 7,655 ms) |
+| Munich | 3.1x (2,892 to 9,054 ms) | 2.5x (2,309 to 5,667 ms) |
+| Sindelfingen | 9.5x (1,151 to 10,987 ms) | 3.1x (1,143 to 3,596 ms) |
 
 Flat rendering is identical on main and the branch. Scene signatures match for all ten bundled cities: triangle
-counts, area, height moments and colour sums of every layer. The flat load differences above are noise; a
-reversed-order check on Freiburg gave 2,730/2,521/4,113 ms for the branch and 2,637/2,840/3,711 ms for main. One
-exception is real: Munich's flat load gains from the gore-height cache (below), because its ramps make some roads
-non-level even without terrain.
+counts, area, height moments and colour sums of every layer. Flat load times match, with one exception: Munich's
+flat load is 14% faster. The gore-height cache (below) causes it, because Munich's ramps make some roads non-level
+even without terrain.
 
 ### Why 1.5x is out of reach this way
 
-To pass, the terrain load must stay within half the flat load: about 1.5 s in Freiburg, 1.2 s in Munich and 0.6 s in
-Sindelfingen. What remains on the branch is spread across many steps, each a few hundred milliseconds in Freiburg:
+To pass, the terrain load must stay within half the flat load: about 0.9 s in Freiburg, 0.7 s in Munich and 0.35 s in
+Sindelfingen. The branch spends 2.6 s, 2.1 s and 1.7 s. What remains on the branch is spread across many steps, each a few hundred milliseconds in Freiburg:
 
 - the land-use colouring of the ground (`buildTerrainGround`)
 - cutting building and water footprints out of the ground (`cutGround`)
@@ -138,6 +147,32 @@ the 12-05 or 12-06 `places.json` lists changes, and there were none to re-shoot.
 | Freiburg overview on terrain (branch) | Freiburg towards the Schlossberg (branch) |
 | ![Sindelfingen](sindelfingen-overview-branch.png) | ![Munich](munich-overview-branch.png) |
 | Sindelfingen on terrain (branch, identical to main) | Munich on terrain (branch, identical to main) |
+
+## Map styles (PR 116)
+
+The style pass draws outlines from depth and normals and gives Low poly flat facets, so the terrain was checked in
+every style of the Visual quality panel: Standard, Diorama, Linework, Low poly and Cartoon. Each style was shot in
+the three Freiburg views on main `2a83dc9e` and the branch, and in the Sindelfingen and Munich overviews on the
+branch. Every style draws the terrain without errors. No style outlines the grid's folds, and Low poly shows no
+facets on the gentle slopes.
+
+Main and the branch differ only where the branch fixes main:
+
+| Style | Freiburg Dreisam view | Overview and east views |
+|---|---|---|
+| Standard | 0.45% | 0.02% |
+| Diorama | 0.50% | 0.02 to 0.04% |
+| Linework | 0.91% | 0.04 to 0.06% |
+| Low poly | 0.55% | 0.02 to 0.04% |
+| Cartoon | 1.0% | 0.04 to 0.09% |
+
+The outline styles make main's spikes plainer. In Cartoon, main shows a green spike rising off the picture (top
+centre), a thin one over the blocks and the half-quad bank; the branch shows none of them.
+
+| | |
+|---|---|
+| ![Cartoon, main](freiburg-dreisam-cartoon-main.png) | ![Cartoon, branch](freiburg-dreisam-cartoon-branch.png) |
+| Freiburg, Dreisam, Cartoon, main `2a83dc9e` | Cartoon, branch |
 
 ## Gates
 
