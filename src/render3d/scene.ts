@@ -1652,6 +1652,7 @@ export class Scene3D {
         { x, y },
         (p, heightM) => this.worldToScreen(p, heightM + 0.02),
         this.belowGround,
+        this.geometry?.heights.roads,
       )
     );
   }

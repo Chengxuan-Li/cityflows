@@ -17,7 +17,6 @@ import {
 import { cumulativeLengths, nearestOnPolyline, preparePolygon } from '../geo/polyline';
 import type { Vec2 } from '../geo/vec2';
 import type { CompiledCity, WalkGraph } from '../network';
-import { profileHeightAt } from '../network/heights';
 import {
   labelCandidates,
   labelFont,
@@ -38,7 +37,7 @@ import {
 import { style, type MapPalette } from '../render/style';
 import type { CityGeometry } from '../render/types';
 import type { ContextFeature } from '../schema';
-import { heightAt, type cityHeights } from './heights';
+import { gradeAt, heightAt, type cityHeights } from './heights';
 import { buildingPieces } from './roofs';
 import { elevatorLandings, elevatorPoints, elevatorTopM, isElevator } from './elevators';
 import { lowestGround } from './terrain';
@@ -293,7 +292,8 @@ export function deckPrisms(city: CompiledCity, heights: ReturnType<typeof cityHe
   });
   for (const road of city.roads) {
     const height = heights.roads[road.idx]!;
-    if (Math.max(height.fromM, height.toM, height.deckM) < deckMinM) continue;
+    if (Math.max(height.fromM, height.toM, height.deckM, ...(height.lift ?? [])) < deckMinM)
+      continue;
     const count = road.surface.length / 2;
     for (let i = 1; i < count; i++) {
       const s0 = road.stations[i - 1]! - road.stations[0]!,
@@ -306,7 +306,7 @@ export function deckPrisms(city: CompiledCity, heights: ReturnType<typeof cityHe
       for (let j = 0; j < steps; j++) {
         const a = s0 + ((s1 - s0) * j) / steps,
           b = s0 + ((s1 - s0) * (j + 1)) / steps;
-        if (Math.max(profileHeightAt(height, a), profileHeightAt(height, b)) < deckMinM) continue;
+        if (Math.max(gradeAt(height, a), gradeAt(height, b)) < deckMinM) continue;
         const za = heightAt(height, a),
           zb = heightAt(height, b);
         const p = mix(left0, left1, j / steps),
