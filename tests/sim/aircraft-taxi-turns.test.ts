@@ -54,7 +54,7 @@ test('where no other exit leads to the stand, the reverse leg is taken at taxi-t
 
 test('a route takes the bar of a T, not two sides of its fillet triangle', () => {
   // A bar W-P-Q-E along y = 1000 and a stem from S up to R; R joins P and Q by 21 m fillet sides,
-  // a 90-degree turn at R between them. Code E (28 m radius) needs a 28 m tangent there.
+  // a 90-degree turn at R between them.
   const { city } = airportFixture();
   const airport = city.airport!;
   const node = (id: string, pos: Vec2) =>
@@ -97,13 +97,13 @@ test('a route takes the bar of a T, not two sides of its fillet triangle', () =>
   const route = routeAirside(graph, query)!;
   // On main: P-R, R-Q, Q-E.
   expect(route.arcs.map((a) => graph.edges[arcEdge(a)]!.id)).toEqual(['ae:t-pq', 'ae:t-qe']);
-  // A code C aircraft (16 m radius, 16 m tangent) fits the turn at R within the fillet's sides.
+  // So does a code C aircraft (16 m radius), though its turn at R would fit the fillet's sides.
   const small = routeAirside(graph, {
     ...query,
     code: aircraftCodes.indexOf('C'),
     turnRadiusM: 16,
   })!;
-  expect(small.arcs.map((a) => graph.edges[arcEdge(a)]!.id)).toContain('ae:t-pr');
+  expect(small.arcs.map((a) => graph.edges[arcEdge(a)]!.id)).toEqual(['ae:t-pq', 'ae:t-qe']);
   // Turning off the stem either way is open to code E.
   const stem = { ...query, from: { arc: arcOf(e('ae:t-rs'), false) } };
   expect(routeAirside(graph, stem)!.arcs.map((a) => graph.edges[arcEdge(a)]!.id)).toEqual([

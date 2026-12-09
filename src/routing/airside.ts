@@ -82,12 +82,13 @@ export const deflection = (from: number, to: number) =>
  * radius on each side, needs a tangent `R tan(θ/2)` no longer than the shorter of the two edges
  * or 1.5 R, whichever is more; a deflection of 165 degrees or more is never taken.
  *
- * TASK-506 (owner item 9): the 1.5 R allowance (a junction's fillet pavement lets the turn run
- * wider than its drawn edges) does not hold for the turn between two sides of a triangle whose
- * third side, from `a`'s start to `b`'s end, admits the aircraft (`code`). That is the fillet
- * structure at a T (ICAO Doc 9157 Part 2, FAA AC 150/5300-13B: fillets widen the pavement for
- * the turn between stem and bar; the bar is the way across). Running two of its sides makes a
- * zig-zag whose middle turn is tighter than the aircraft can steer; the third side is the way. */
+ * TASK-506 (owner item 9): nor is the turn between two taxi sides of a triangle whose third side,
+ * from `a`'s start to `b`'s end, admits the aircraft (`code`) that way. Such a triangle is a
+ * junction's fillet or the two legs of a branch meeting a taxiway (a T): its legs are for
+ * turning between the branch and the taxiway (ICAO Doc 9157 Part 2 and FAA AC 150/5300-13B
+ * widen a junction by fillets for that turn), and the third side is the way along. Run in a row,
+ * two sides swing off the way and back through a sharp middle turn: a zig-zag no taxi clearance
+ * asks for, taken only because the third side cost more (a flow or lock factor). */
 export function turnAllowed(
   graph: AirsideGraph,
   a: number,
@@ -98,27 +99,32 @@ export function turnAllowed(
   if (b === reverseArc(a)) return false;
   const theta = deflection(arcEndHeading(graph, a, radiusM), arcStartHeading(graph, b, radiusM));
   if (theta >= (165 * Math.PI) / 180) return false;
-  const tangent = radiusM * Math.tan(theta / 2);
-  const sides = Math.min(graph.edges[arcEdge(a)]!.lengthM, graph.edges[arcEdge(b)]!.lengthM);
-  if (tangent <= sides) return true;
-  return tangent <= 1.5 * radiusM && !hasDirectSide(graph, a, b, code);
+  const available = Math.max(
+    Math.min(graph.edges[arcEdge(a)]!.lengthM, graph.edges[arcEdge(b)]!.lengthM),
+    1.5 * radiusM,
+  );
+  return radiusM * Math.tan(theta / 2) <= available && !triangleSides(graph, a, b, code);
 }
 
-/** Whether a taxi edge other than `a`'s and `b`'s runs from `a`'s start to `b`'s end, open that
- * way to `code`. */
-function hasDirectSide(graph: AirsideGraph, a: number, b: number, code: number) {
+const taxi = (graph: AirsideGraph, arc: number) => {
+  const { kind } = graph.edges[arcEdge(arc)]!;
+  return kind === 'taxiway' || kind === 'taxilane';
+};
+
+/** Whether taxi arcs `a` and `b` are two sides of a triangle whose third, a taxi edge from `a`'s
+ * start to `b`'s end, is open that way to `code`. */
+function triangleSides(graph: AirsideGraph, a: number, b: number, code: number) {
+  if (!taxi(graph, a) || !taxi(graph, b)) return false;
   const from = arcStart(graph, a);
   const to = arcEnd(graph, b);
   if (from === to) return false;
-  return arcsFrom(graph, from).some((arc) => {
-    const edge = graph.edges[arcEdge(arc)]!;
-    return (
-      arcEnd(graph, arc) === to &&
+  return arcsFrom(graph, from).some(
+    (arc) =>
       arc !== a &&
-      (edge.kind === 'taxiway' || edge.kind === 'taxilane') &&
-      edge.maxCode >= code
-    );
-  });
+      arcEnd(graph, arc) === to &&
+      taxi(graph, arc) &&
+      graph.edges[arcEdge(arc)]!.maxCode >= code,
+  );
 }
 
 export interface AirsideRouteQuery {

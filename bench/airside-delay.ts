@@ -31,6 +31,8 @@ import { taxiTurnCounter } from './taxi-turns';
 // that parked aircraft keep clear of) in place of the airside alone.
 // --vehicles (TASK-316): with the airside ground vehicles (implies --roads); with --checks, also
 // count vehicle overlaps with aircraft and with one another each second.
+// --wind FROM/KT (TASK-506): the wind at the start in place of the prevailing 240/8, to run the
+// other runway configuration.
 const args = process.argv.slice(2);
 const flag = (name: string) => {
   const at = args.indexOf(`--${name}`);
@@ -41,6 +43,7 @@ const fromH = Number(flag('from') ?? 0);
 const toH = Number(flag('to') ?? 24);
 const drainH = Number(flag('drain') ?? (toH >= 24 ? 0 : 1));
 const daily = flag('daily');
+const windArg = flag('wind')?.split('/').map(Number);
 const checks = flag('checks') !== undefined;
 const withVehicles = flag('vehicles') !== undefined;
 const roads = withVehicles || flag('roads') !== undefined;
@@ -252,7 +255,13 @@ let peakStuck = 0;
 let peakActive = 0;
 
 const wall0 = performance.now();
-const operations = createFlightOperations(fleet, seed, startS);
+const operations = createFlightOperations(
+  fleet,
+  seed,
+  startS,
+  undefined,
+  windArg ? { wind: { fromDeg: windArg[0]!, speedKt: windArg[1]! } } : {},
+);
 const ground =
   withVehicles && whole
     ? createGroundVehicles(whole.compiled, {
