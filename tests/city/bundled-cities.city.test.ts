@@ -79,7 +79,9 @@ test.for([
   // TASK-437 phase 4, on top: rebuilt on the merged code (Rule B moves p:10691's connector and the strips
   // pk:29161, pk:29164, pk:29226; bays unchanged).
   // Merge with main 4fa981f3, York 45 (bands squared to their lanes) and the rebuilt archives (strip ends at moved bands).
-  ['heathrow', '5bae7294a41c1635c7739e999856f86b226734703f940cba889ad66df5bf2b24'],
+  // TASK-498: rebuilt with the arm rules (the connectors of the gateway p:10636 on r:3792 and of
+  // p:10691, and the Chester Road strips pk:29161, pk:29164 follow the moved lanes; bays unchanged).
+  ['heathrow', 'c0d5fcbc3eeabd19184e7de2f5834a2eafcd3e5432ddae979173e8da2c920fc7'],
 ] as const)('%s retains the reference archive bytes', ([id, sha256]) => {
   const archive = readFileSync(projectFile(id));
   expect(createHash('sha256').update(archive).digest('hex')).toBe(sha256);

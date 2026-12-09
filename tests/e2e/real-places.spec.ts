@@ -46,7 +46,8 @@ for (const [width, height] of [
     page,
   }, info) => {
     // TASK-357: Heathrow opens twice here, in up to 180 s each on a loaded machine.
-    test.setTimeout(600_000);
+    // Opening all ten places took 9.8 min on CI once TASK-432 added lot bays; allow 15.
+    test.setTimeout(900_000);
     const errors = pageErrors(page);
     await page.setViewportSize({ width, height });
     await page.goto('/?city=grid5x5');
