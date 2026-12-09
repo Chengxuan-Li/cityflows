@@ -29,7 +29,8 @@ const cities = [
   // TASK-447 merged on main 76de5daa: rebuilt archive (or main's archive compiled) with the parking rules on top.
   // TASK-498: the arm rules' lanes and the rebuilt archive (two connectors, two roadside parkings)
   // move the state, on the timetable and the stateful mover.
-  ['heathrow', 1224201866, 411822702, 3, 0],
+  // TASK-503 merged with TASK-498/497: the van-bay rules on the arm rules' archive.
+  ['heathrow', 557502708, 814787176, 3, 0],
   // TASK-447 merged on main 76de5daa: rebuilt archive (or main's archive compiled) with the parking rules on top.
   ['london-city-airport', 1550671889, 2888973275, 11, 0],
   // TASK-449: Lübeck's import allocates one id more, so its rail ids and train offsets move (as T454's).

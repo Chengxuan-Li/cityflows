@@ -92,7 +92,7 @@ const baseline = {
     // TASK-432: corner bays that would cut a bay or an entry off are left out (the courtyard lot pk:1476 keeps its passage).
     // TASK-497: Sindelfingen's r:595 and r:1058 at Tor 5 keep off the building at n:594 by the imported side room (r:1058's outer lane opens 2.5 m on).
     // TASK-503: lot bays a turning van's body sweeps are left out (lot capacities follow).
-    compile: 'df9b8f336bbf472e9e4d299d2382b7effce410bf22fb0540af88852d2e03ee9f',
+    compile: '741538436ec10092cff3bb27427bdf1bf53e7a06d500978f2ae8652941bb28c7',
     // TASK-271: Sindelfingen's 48 passage roads at grade; a works block splits in two.
     // TASK-254: the A 81's `placement=right_of:1` (r:464, r:1252, r:1254 set 1.75 m right).
     // TASK-471: six stop lines move back where a waiting car stood in another road's lane.

@@ -61,7 +61,7 @@ test.each(tierCities(['munich-donnersberger', 'sindelfingen-a81']))(
             // TASK-432: Munich's lot aisles that cross its service drives end at junctions there (r:10881-r:10888); bays stand up to the lots' own junction corners, clear of their circulation.
             // TASK-497: imported roads gain `sideRoomM`, the room beside them free of buildings.
             // TASK-503: lot bays a turning van's body sweeps are left out (lot capacities follow).
-            '7be1bf81b25db474c722e87f9597448059ab6438bbde6bc1ebaeae1ff9b97a12',
+            '61579ec138fbebcd10c19882eeca118eac727b38ad0a45c0c6ef45b84cd8bf7e',
             // TASK-152, TASK-156 and TASK-164 append 87 + 22 + 17 Munich bay departure connectors (lane connector lists too); with them
             // removed every pin equals 3e9951a's.
             // TASK-175: compiled nodes, roads and lanes gain `grade`; with it stripped every pin equals 6ea2994's.
@@ -103,7 +103,7 @@ test.each(tierCities(['munich-donnersberger', 'sindelfingen-a81']))(
             // TASK-432: corner bays that would cut a bay or an entry off are left out (the courtyard lot pk:1476 keeps its passage).
             // TASK-497: imported roads gain `sideRoomM`, the room beside them free of buildings, with or without context.
             // TASK-503: lot bays a turning van's body sweeps are left out (lot capacities follow).
-            'd82401ae2d9964207c94c363dd9d1757db79aa05f1ce2ba33ec498991977cad7',
+            '02fde6277b38862243a38f8b3c5b20dbad9baee78d4b4b7149fd874f54d98f1b',
             // TASK-136/151: Sindelfingen's 18 crossing facilities gain `spans`, `stops` and `railSpans`; without them it equals main's pin.
             // TASK-175: compiled nodes, roads and lanes gain `grade`; with it stripped every pin equals 6ea2994's.
             // TASK-180: generated signal programs are fixed-time again (no `actuated`, as before TASK-170).
@@ -129,7 +129,7 @@ test.each(tierCities(['munich-donnersberger', 'sindelfingen-a81']))(
             // TASK-432: corner bays that would cut a bay or an entry off are left out (the courtyard lot pk:1476 keeps its passage).
             // TASK-497: Sindelfingen's r:595 and r:1058 at Tor 5 keep off the building at n:594 by the imported side room.
             // TASK-503: lot bays a turning van's body sweeps are left out (lot capacities follow).
-            '46e26d0f23eadb118e87d380cd6c86a53a30c3d2a1050fb581b7d55b2db3c4be',
+            'db3f9c1e02f49777f4026502b292a4634f1b51fe9fe4315cbaa876ce23c73c08',
           ];
     // TASK-372's German country metadata and V114's display setting leave this network unchanged.
     const { markingTheme, country, ...originalCity } = off.city;

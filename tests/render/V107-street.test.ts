@@ -224,7 +224,7 @@ const baselines = {
   // TASK-432: corner bays that would cut a bay or an entry off are left out (the courtyard lot pk:1476 keeps its passage).
   // TASK-497: Sindelfingen's r:595 and r:1058 at Tor 5 keep off the building at n:594 by the imported side room (r:1058's outer lane opens 2.5 m on).
   // TASK-503: lot bays a turning van's body sweeps are left out (lot capacities follow).
-  'sindelfingen-a81': 'f6b5749cfada047430b8fba82fe218bb95036a95b81daf1dd469337ac540f5ec',
+  'sindelfingen-a81': '3835cb39f0b60b39d8f8d0c1fa98b7a8f120f6904508f3bc13bfc425e20ee45a',
 };
 const lampCounts = {
   grid: [0, 0],
