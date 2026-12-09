@@ -6601,6 +6601,18 @@ each merge (44095d5, 60f2cdc, be205a5, 263ab29, da7179c); the city job took 29.6
 
 ## Owner decisions log
 
+- 2026-12-08 (owner): finish what is built, park the rest. The sprint paused on 2026-12-06 ("pause after all current
+  agents have finished"). Done next, in order: TASK-505 (more test time for T12 York and route-audit, after the
+  scheduled Full run on main went red on a 64 s timeout), TASK-497 (widening guard), TASK-503 (bays, with its archive
+  rebuild), TASK-502 (lanes of one road part; its architecture §5.2/5.3 change and the Boston roads-alongside rise,
+  616 to 744, accepted), retiring the 130, 348, 368, 378 and 379 branches (tags `archive/task/...`) and this TASK-496
+  report. **Parked until the owner's next plan**: the Sindelfingen s06 renderer follow-up (`src/render/side-by-side.ts`);
+  TASK-500 (P1) rework (T58 grant/zone TypeError, short-link 3a rise); TASK-504 (P2b) attempt 3 and TASK-501 (P2);
+  P4 (waiting head by default); the seven packages of the 12-06 re-audit (437 phase 5, crossings in groups, inner
+  median links, 440 phase 3, 449 rule 3, 439 phase 3, edge lines second pass); Boston crop and Seaport garages,
+  Sindelfingen pk:1497; TASK-503 rule 4 (lot drives cutting corners); the re-audit after them. Editing and MCP stay
+  held.
+
 - 2026-12-05 (owner): the lead's recommended defaults, all but editing and MCP. (1) TASK-458 rule 2's 1,800 s rules
   apply below saturation only: a run with gridlocked car trips lists its long bus and train stands, it does not fail
   on them (`bench/day-gates.ts`). (2) The new-city dialog's largest size stays 19 blocks. (3) The default size moves to
