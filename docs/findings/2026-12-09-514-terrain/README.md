@@ -143,5 +143,6 @@ the 12-05 or 12-06 `places.json` lists changes, and there were none to re-shoot.
 
 - Traffic: terrain does not touch the network or the simulation (`src/network/heights.ts` has no terrain), and no
   archive changes, so the mornings were not run.
-- Airside: see the TASK-514 row in `docs/plan.md`.
+- Airside identical: `bench/airside-delay.ts --checks --vehicles` for LCY d1, ZRH d1 (`--daily 730`), LHR p1 (06-08)
+  and BOS d1 match the `984ebfb8` references in every field but `wallS`.
 - Archives: none rebuilt, so none changed.
