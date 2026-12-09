@@ -348,3 +348,83 @@ test('TASK-260 raised track side by side is one embankment, closed by a wall whe
   }
   expect(rail.structures).toMatchObject({ decks: 1, embankments: 2 });
 });
+
+test('TASK-509 a cutting slopes where it has room and stands on a retaining wall beside a building', () => {
+  // Track descends west to east into a tunnel at x = 0; a building stands north of the cutting
+  // (y > 0), open ground lies south of it.
+  const { city } = buildCity('Cutting', 1);
+  const building = [
+    { x: -90, y: 6 },
+    { x: -20, y: 6 },
+    { x: -20, y: 30 },
+    { x: -90, y: 30 },
+    { x: -90, y: 6 },
+  ];
+  city.context = { features: [{ kind: 'area', class: 'building', rings: [building] }] };
+  city.rail = {
+    nodes: {
+      'rn:1': { id: 'rn:1', pos: { x: -300, y: 0 }, kind: 'plain', layer: 0 },
+      'rn:2': { id: 'rn:2', pos: { x: 0, y: 0 }, kind: 'plain', layer: 0 },
+      'rn:3': { id: 'rn:3', pos: { x: 150, y: 0 }, kind: 'plain', layer: 0 },
+    },
+    tracks: {
+      'rt:1': {
+        id: 'rt:1',
+        from: 'rn:1',
+        to: 'rn:2',
+        line: [
+          { x: -300, y: 0 },
+          { x: 0, y: 0 },
+        ],
+        kind: 'rail',
+        layer: 0,
+      },
+      'rt:2': {
+        id: 'rt:2',
+        from: 'rn:2',
+        to: 'rn:3',
+        line: [
+          { x: 0, y: 0 },
+          { x: 150, y: 0 },
+        ],
+        kind: 'rail',
+        layer: -1,
+        tunnel: true,
+      },
+    },
+    platforms: {},
+  };
+  const result = compile(city);
+  if (!result.ok) throw Error('compile');
+  const compiled = result.compiled;
+  const rail = buildRail(compiled, city, cityHeights(compiled, city));
+  const p = (rail.group.getObjectByName('rail-structures') as Mesh).geometry.getAttribute(
+    'position',
+  );
+  const triangles = Array.from({ length: p.count / 3 }, (_, t) =>
+    [0, 1, 2].map((k) => new Vector3().fromBufferAttribute(p, t * 3 + k)),
+  );
+  const t = compiled.rail!.tracks.find((t) => t.id === 'rt:1')!;
+  for (const x of [-70, -50, -30]) {
+    const depth = -railHeightAt(rail.heights!, t, x + 300);
+    expect(depth).toBeGreaterThan(2);
+    // The cutting's side stands 1.5 m beyond the 2.7 m bed: south, a slope rises from its floor to
+    // the ground at 1:1.5; north, beside the building, a wall, and nothing lies beyond it.
+    const edge = 1.35 + 1.5,
+      out = 1.5 * depth;
+    expect(solidTop(triangles, x, -edge - out / 2)).toBeCloseTo(-depth / 2, 0);
+    expect(solidTop(triangles, x, edge - 0.5)).toBeCloseTo(-depth, 1);
+    expect(solidTop(triangles, x, edge + out / 2)).toBe(-Infinity);
+  }
+  expect(rail.structures).toMatchObject({
+    cuttingSlopes: expect.any(Number),
+    cuttingWalls: expect.any(Number),
+  });
+  expect(rail.structures!.cuttingSlopes).toBeGreaterThan(0);
+  expect(rail.structures!.cuttingWalls).toBeGreaterThan(0);
+  // The flat ground leaves the cutting and its slope open, so no tree stands in them.
+  expect(rail.opensGround).toBe(true);
+  expect([0, -4, 2].map((y) => rail.inCutting({ x: -50, y }))).toEqual([true, true, true]);
+  expect(rail.inCutting({ x: -50, y: 4 })).toBe(false);
+  expect(rail.inCutting({ x: -50, y: -40 })).toBe(false);
+});

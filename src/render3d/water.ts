@@ -298,8 +298,18 @@ export function buildWater(
   );
   body.name = 'water';
   body.receiveShadow = true;
+  const footprint = groundFootprint(maskGeometry);
+  footprint.name = 'water footprint';
+  stats.triangles = (positions.length + surface.length) / 9;
+  stats.buildMs = performance.now() - start;
+  return { body, footprint, stats, empty: !rings.length };
+}
+
+/** A footprint the ground skips (TASK-509: also a rail cutting's), marked in the stencil before
+ * the ground plane (render order 2) and the flat context ground (3) draw. */
+export function groundFootprint(geometry: BufferGeometry) {
   const footprint = new Mesh(
-    maskGeometry,
+    geometry,
     new MeshBasicMaterial({
       colorWrite: false,
       side: DoubleSide,
@@ -313,13 +323,9 @@ export function buildWater(
       stencilZFail: ReplaceStencilOp,
     }),
   );
-  footprint.name = 'water footprint';
-  // Before the ground plane (2) and the flat context ground (3).
   footprint.renderOrder = 1;
   footprint.frustumCulled = false;
-  stats.triangles = (positions.length + surface.length) / 9;
-  stats.buildMs = performance.now() - start;
-  return { body, footprint, stats, empty: !rings.length };
+  return footprint;
 }
 
 /** Whether a ground material skips the water's footprint (the ground plane, the flat context

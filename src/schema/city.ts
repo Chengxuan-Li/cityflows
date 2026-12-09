@@ -334,6 +334,11 @@ export type ContextFeature =
       line: Vec2[];
       /** TASK-488, waterways: the `waterway` value (river, stream, canal). */
       sub?: string;
+      /** TASK-509, waterways: the UNECE class (`CEMT`), the vessel height limit
+       * (`maxheight:physical`, else `maxheight`) and `boat`, when tagged. */
+      cemt?: string;
+      maxheightM?: number;
+      boat?: boolean;
       widthM?: number;
       layer?: number;
       spacingM?: number;

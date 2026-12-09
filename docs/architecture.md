@@ -391,7 +391,8 @@ type ContextFeature =
       colour?: string; material?: string; minHeightM?: number;
       parts?: BuildingPart[] }  // TASK-201, buildings only
   | { kind: 'line'; class: ContextLine; line: Vec2[]; widthM?: number; layer?: number; spacingM?: number;
-      heightM?: number; walkway?: true; bridge?: true }  // the last three: TASK-273, walls and gates
+      heightM?: number; walkway?: true; bridge?: true   // the last three: TASK-273, walls and gates
+      sub?: string; cemt?: string; maxheightM?: number; boat?: boolean }  // waterways: TASK-488, 509
   | { kind: 'point'; class: ContextPoint; pos: Vec2; heightM?: number; crownM?: number; sub?: string };
 // An area's own fields without kind, class and parts; `sub` is the `building:part` value.
 type BuildingPart = { rings: Vec2[][]; sub?: string; heightM?: number; levels?: number; roof?: …;
@@ -467,6 +468,15 @@ both are drawn over the water. In 3D (flat ground) the water lies below the land
 inside its edge: quay walls by roads, buildings, piers and built water, sand by beaches, grass
 elsewhere. No schema-version bump; old files still open, and render only: no network, demand or
 simulation module reads them.
+TASK-509 (navigation clearance): a waterway line also keeps its UNECE class (`cemt`, the `CEMT`
+tag when it names a class: 0, I to IV, Va, Vb, VIa to VIc, VII), its vessel height limit
+(`maxheightM`, from `maxheight:physical`, else `maxheight`) and `boat` (true or false, when tagged).
+`network/navigation.ts` turns them into the headroom a bridge leaves above the bank: the height
+limit if tagged, else the class's minimum height under bridges (I to III 4 m, IV to Vb 5.25 m, VIa
+and VIb 7 m, VIc and VII 9.1 m; ECMT Resolution 92/2), else 3 m on a river or canal (small craft),
+2 m on one tagged `boat=no` and 1 m on a stream. `compileRail` records where bridge track crosses an
+open waterway, with that clearance (`RailGraph.waterways`), for the rail heights (section 5); nothing
+else in the network, demand or simulation reads it. No schema-version bump; old files still open.
 
 Invariants (checked by compile, section 5):
 
@@ -1077,8 +1087,9 @@ TASK-132 derives each track's height profile, `railHeights(compiled, roadGrades,
 in `network/rail.ts`, cached by rail graph identity outside `CompiledCity` like the timetable.
 Tags decide the grade, not `layer`: `covered` track is at grade; a tunnel's rail top lies at
 -7 m (a 4.5 m train under 1 m of structure and 1.5 m of cover) and 5 m deeper per layer below
--1; a bridge deck at 5 m per layer, raised to clear every lower road it crosses by 4.7 m and
-every lower non-tunnel track by 6 m (overhead line), each under a 1 m deck; any other track,
+-1; a bridge deck at 5 m per layer, raised to clear every lower road it crosses by 4.7 m,
+every lower non-tunnel track by 6 m (overhead line) and (TASK-509) every open waterway by its
+navigation clearance, each under a 1 m deck; any other track,
 whatever its `layer`, at grade. Profiles are sampled every 2 m over the whole graph. Pins hold
 0 m: switches between non-structure tracks, level-crossing nodes, covered track, ground-track
 samples on a road or junction surface at grade or above (one sample beyond each edge), within
@@ -4285,8 +4296,15 @@ is a separate batch inside a translucent tube (walls 1 m beyond the bed, roof 6.
 rail), both shown only with See below ground, which also reveals the trains in it (they hide on
 tunnel track otherwise; covered track stays visible at grade). Portals are two jambs and a
 lintel at the tunnel's end, up to a headwall 0.9 m above the ground; ground track below grade
-runs between cutting walls that end in 0.9 m parapets; bridges have a 1 m slab with parapets
-on piers every 20 m; ground track raised toward a bridge stands on 1:1.5 embankments. Tunnel
+runs in a cutting whose floor reaches 1.5 m beyond the beds; bridges have a 1 m slab with parapets
+on piers every 20 m; ground track raised toward a bridge stands on an embankment. TASK-509: each
+side of a cutting or an embankment, per 2 m edge, is a grassed 1:1.5 slope where the slope's
+footprint covers no building, road or junction surface, water, track at grade or land of another
+use, and stays inside the railway land the track lies in; else a vertical retaining wall (a
+cutting's ending in a 0.9 m parapet), with no slope or wall run shorter than 10 m (a short wall
+grows into the slopes beside it, then a short slope is walled) and a wing where the two meet. On
+flat ground the ground plane and its cover leave a cutting's floor and slopes open (the water's
+stencil, TASK-488), and no tree stands in them. Tunnel
 tracks are not pickable in 3D unless See below ground is on.
 
 TASK-127 draws articulated red/white S-Bahn and blue/grey main-line cars in grade-local 2D

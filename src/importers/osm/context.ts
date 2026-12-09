@@ -6,6 +6,7 @@ import {
 } from '../../geo/polyline';
 import type { Vec2 } from '../../geo/vec2';
 import type { Diagnostic } from '../../network';
+import { cemtClearanceM } from '../../network/navigation';
 import type {
   ContextArea,
   ContextAreaFeature,
@@ -71,6 +72,20 @@ const cityWall = (tag: OsmTags) =>
   (!tag.building || tag.building === 'no');
 const walkways = new Set(['footway', 'path', 'pedestrian', 'cycleway', 'bridleway']);
 const waterways = new Set(['river', 'stream', 'canal']);
+const cemtClasses = new Set(Object.keys(cemtClearanceM));
+
+/** TASK-509: what a waterway's bridges must clear: its UNECE (CEMT) class, the vessel height
+ * limit tagged on it (`maxheight:physical`, else `maxheight`), and whether boats may use it. */
+function navigation(tag: OsmTags) {
+  const cemt = tag.CEMT?.trim();
+  const maxheightM = measurement(tag['maxheight:physical'] ?? tag.maxheight);
+  const boat = tag.boat === 'yes' ? true : tag.boat === 'no' ? false : undefined;
+  return {
+    ...(cemt && cemtClasses.has(cemt) && { cemt }),
+    ...(maxheightM !== undefined && { maxheightM }),
+    ...(boat !== undefined && { boat }),
+  };
+}
 
 function lineClass(tag: OsmTags): ContextLine | undefined {
   if (tag.natural === 'tree_row') return 'tree_row';
@@ -537,7 +552,7 @@ export function importContext(
           kind: 'line',
           class: kind!,
           line,
-          ...(kind === 'waterway' && { sub: way.tag.waterway }),
+          ...(kind === 'waterway' && { sub: way.tag.waterway, ...navigation(way.tag) }),
           ...(widthM !== undefined && { widthM }),
           ...(spacingM !== undefined && { spacingM }),
           ...(Number.isInteger(layer) && { layer }),
