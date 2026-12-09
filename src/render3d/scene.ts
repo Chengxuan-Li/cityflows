@@ -7,11 +7,13 @@ import {
   DirectionalLight,
   DoubleSide,
   Float32BufferAttribute,
+  Frustum,
   Group,
   HemisphereLight,
   InstancedMesh,
   LineBasicMaterial,
   Fog,
+  Matrix4,
   Mesh,
   MeshBasicMaterial,
   MeshLambertMaterial,
@@ -50,7 +52,16 @@ import { pickLane3D, pickVehicle3D, vehicleScreenPoint } from './picking';
 import { signalMountM, signalRotationY } from './signals';
 import { buildBeacons } from './markings';
 import { buildingMaterial, groundMaterial, setBuildingLights } from './context';
-import { buildWater, skipWater } from './water';
+import {
+  buildWater,
+  nearestLevel,
+  setReflective,
+  skipWater,
+  waterLevelAt,
+  type Water,
+} from './water';
+import { reflect, WaterReflection } from './reflection';
+import { lightBreeze, setWaterWind, waterUniforms } from './water-shader';
 import {
   defaultVisual,
   foliageSeason,
@@ -108,6 +119,8 @@ import type { Element } from './style-looks';
 import { rooftopProps } from './rooftops';
 import { greenery } from './greenery';
 import { detailRanges, projector3D, sceneHeights } from './debug-scene';
+
+const PIER_COLOUR = 0x95a29c;
 
 export class Scene3D {
   private readonly scene = new Scene();
@@ -254,6 +267,17 @@ export class Scene3D {
   private readonly skyDome = new SkyDome();
   /** Whether Standard drew into the frame target for the focal blur, last frame. */
   private framed = false;
+  /** TASK-512: the wind and rain on the water; TASK-511's weather will set them. */
+  private readonly wind = lightBreeze;
+  /** TASK-512: the scene the water reflects, and whether the water is reflective, reflects the
+   * scene and shows its moving waves, as the last frame drew it. */
+  private readonly reflection = new WaterReflection();
+  private waterLook = { reflective: false, scene: false, moving: false, plane: 0 };
+  private waterFrameMs = 0;
+  private readonly reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+  private readonly frustum = new Frustum();
+  /** TASK-512: where the bridge piers stand, for their feet in the lowered water. */
+  private pierSpots: readonly { x: number; y: number; height: number; base: number }[] = [];
   /** The diorama's roof props, signs and greenery, around `centre` in `season`. */
   private styleExtras:
     | {
@@ -304,6 +328,8 @@ export class Scene3D {
     this.sun.shadow.bias = -0.00008;
     this.sun.shadow.normalBias = 0.05;
     this.sun.shadow.camera.layers.enable(vehicleShadowLayer);
+    // TASK-512: the reflected scene is lit as the scene is.
+    reflect(this.sky, this.sun);
     this.controls = new MapControls(this.camera, canvas);
     this.controls.addEventListener('change', this.invalidate);
     this.controls.minPolarAngle = (5 * Math.PI) / 180;
@@ -554,7 +580,7 @@ export class Scene3D {
     this.canvas.dataset.nightLights = JSON.stringify(
       Object.fromEntries(Object.entries(this.night).map(([key, mesh]) => [key, mesh.count])),
     );
-    add(geometry.slabs, 0x899b99);
+    reflect(add(geometry.slabs, 0x899b99));
     const paint = add(geometry.markings, 0xffffff, false);
     paint.material.vertexColors = true;
     this.paint = [
@@ -603,9 +629,10 @@ export class Scene3D {
     const transform = new Object3D();
     const piers = new InstancedMesh(
       new BoxGeometry(1.2, 1, 1.2),
-      new MeshLambertMaterial({ color: 0x95a29c }),
+      new MeshLambertMaterial({ color: PIER_COLOUR }),
       geometry.piers.length,
     );
+    this.pierSpots = geometry.piers;
     geometry.piers.forEach((pier, i) => {
       transform.position.set(pier.x, pier.base + pier.height / 2, pier.y);
       transform.scale.set(1, pier.height, 1);
@@ -614,6 +641,13 @@ export class Scene3D {
     });
     piers.castShadow = piers.receiveShadow = true;
     this.content.add(piers);
+    // TASK-512: bridges, their piers and the buildings show in the water.
+    reflect(
+      piers,
+      this.buildings,
+      this.footbridges,
+      this.rail?.group.getObjectByName('rail-structures'),
+    );
     const poles = new InstancedMesh(
       new BoxGeometry(0.15, 6, 0.15),
       new MeshLambertMaterial({ color: 0x637773 }),
@@ -783,6 +817,8 @@ export class Scene3D {
       this.vegetation.street.visible = visible.street;
     }
     this.content.add(this.vegetation.group);
+    // TASK-512: the trees show in the water too.
+    reflect(this.vegetation.group);
     this.canvas.dataset.treeKits = JSON.stringify(this.vegetation.counts);
   }
 
@@ -1009,7 +1045,12 @@ export class Scene3D {
       this.surroundings!.geometry = context.ground;
     }
     if (this.water) {
-      for (const mesh of [this.water.body, this.water.footprint]) {
+      for (const mesh of [
+        this.water.body,
+        this.water.footprint,
+        this.water.surface,
+        ...(this.water.surface.children as Mesh<BufferGeometry, MeshLambertMaterial>[]),
+      ]) {
         mesh.removeFromParent();
         mesh.geometry.dispose();
         mesh.material.dispose();
@@ -1349,9 +1390,39 @@ export class Scene3D {
     const water = buildWater(source.roads ?? {}, source.context?.features ?? [], palette);
     this.canvas.dataset.water = JSON.stringify(water.stats);
     if (water.empty) return undefined;
-    this.content.add(water.body, water.footprint);
+    this.content.add(water.body, water.footprint, water.surface);
+    reflect(water.body);
+    this.addPierFeet(water);
+    reflect(...water.surface.children);
+    setWaterWind(water.surface.geometry, this.wind);
     this.applyWater(water);
     return water;
+  }
+  /** TASK-512: with the reflective look, the bridge piers that stand in the water reach down into it
+   * (TASK-488 lowered the water; the piers stop at the ground), so they meet their reflections. A
+   * child of the reflective surface, so it shows with it and Low draws as before. */
+  private addPierFeet(water: Water) {
+    const feet = this.pierSpots.flatMap((pier) => {
+      const level = waterLevelAt(water.levels, pier.x, pier.y);
+      return level === undefined || pier.base <= level ? [] : [{ ...pier, level }];
+    });
+    if (!feet.length) return;
+    const mesh = new InstancedMesh(
+      new BoxGeometry(1.2, 1, 1.2),
+      new MeshLambertMaterial({ color: PIER_COLOUR }),
+      feet.length,
+    );
+    const transform = new Object3D();
+    feet.forEach((foot, i) => {
+      const bottom = foot.level - 0.6;
+      transform.position.set(foot.x, (bottom + foot.base) / 2, foot.y);
+      transform.scale.set(1, foot.base - bottom, 1);
+      transform.updateMatrix();
+      mesh.setMatrixAt(i, transform.matrix);
+    });
+    mesh.name = 'pier feet';
+    mesh.castShadow = mesh.receiveShadow = true;
+    water.surface.add(mesh);
   }
   /** The water shows with the surroundings; the ground, the flat context ground and the tiles skip
    * its footprint while it shows. Below ground it is translucent, as the ground is. */
@@ -1359,13 +1430,14 @@ export class Scene3D {
     const shown = !!water && this.surroundingsVisible;
     if (water) {
       water.body.visible = water.footprint.visible = shown;
-      const material = water.body.material;
-      if (material.transparent !== this.belowGround) {
-        material.transparent = this.belowGround;
-        material.opacity = this.belowGround ? 0.4 : 1;
-        material.depthWrite = !this.belowGround;
-        material.needsUpdate = true;
-      }
+      setReflective(water, this.waterLook.reflective);
+      for (const material of [water.body.material, water.surface.material])
+        if (material.transparent !== this.belowGround) {
+          material.transparent = this.belowGround;
+          material.opacity = this.belowGround ? 0.4 : 1;
+          material.depthWrite = !this.belowGround;
+          material.needsUpdate = true;
+        }
     }
     // TASK-509: and the rail cuttings' footprint, which marks the same stencil.
     const skip = shown || !!this.rail?.opensGround;
@@ -1707,6 +1779,8 @@ export class Scene3D {
     this.canvas.dataset.crossings = String(
       this.geometry?.crossings.getAttribute('position').count ?? 0,
     );
+    // TASK-512: the waves keep moving while reflective water is in view, at up to 30 frames a second.
+    if (this.waterLook.moving && now - this.waterFrameMs >= 1000 / 30) this.invalidate();
     if (!this.demand.consume(renderContinuously())) return;
     if (this.trains) {
       this.trains.setDetail(this.camera, pixelScale(this.camera, this.canvas.clientHeight));
@@ -1815,6 +1889,7 @@ export class Scene3D {
     // The haze starts at the orbit target, so the subject stays clear.
     const focus = this.camera.position.distanceTo(this.controls.target);
     this.scene.fog = hazy ? hazeFog(this.scene.fog as Fog | null, focus, this.weather) : null;
+    this.updateWater(plain, now);
     // The cached rail paint is drawn to the screen as it is, past the tone curve, the haze and the
     // frame.
     const cachedRail = this.rail?.paintCache.update(
@@ -1907,6 +1982,20 @@ export class Scene3D {
         focus: this.camera.position.distanceTo(this.controls.target),
         toneMapped: true,
       };
+      if (
+        this.waterLook.scene &&
+        this.reflection.update(
+          this.renderer,
+          this.scene,
+          this.camera,
+          this.waterLook.plane,
+          this.reflectedView(),
+          this.water?.levels,
+        ) === 'deferred'
+      )
+        this.invalidate();
+      if (import.meta.env.MODE === 'test')
+        this.canvas.dataset.waterReflections = String(this.reflection.draws);
       if (this.framed) this.styles.drawStandard(this.scene, effects, this.labels.group);
       else if (this.styles.style === 'standard') this.renderer.render(this.scene, this.camera);
       else
@@ -1956,6 +2045,70 @@ export class Scene3D {
       renderer.autoClear = autoClear;
       renderer.info.autoReset = true;
     }
+  }
+
+  /** TASK-512: the water's look for this frame: reflective only in Standard as the viewer sees it
+   * (the drawn styles and the debug views keep the flat water), reflecting the scene where the
+   * setting asks, mirrored in the level of the water nearest the orbit target. The waves move by
+   * the clock, held still for a viewer who prefers reduced motion, and in tests unless the view
+   * draws continuously, so pictures repeat. */
+  private updateWater(plain: boolean, now: number) {
+    const water = this.water,
+      v = this.visual;
+    const reflective = !!water && plain && v.water === 'reflective';
+    let visible = false,
+      plane = this.waterLook.plane;
+    if (water) {
+      const shown = water.surface.visible;
+      setReflective(water, reflective);
+      if (water.surface.visible && !shown) this.compilePending = true;
+      visible =
+        water.surface.visible &&
+        this.frustum
+          .setFromProjectionMatrix(
+            new Matrix4().multiplyMatrices(
+              this.camera.projectionMatrix,
+              this.camera.matrixWorldInverse,
+            ),
+          )
+          .intersectsBox(water.surface.geometry.boundingBox!);
+      if (visible)
+        plane = nearestLevel(water.levels, this.controls.target.x, this.controls.target.z);
+    }
+    const clock =
+      !this.reducedMotion.matches && (import.meta.env.MODE !== 'test' || renderContinuously());
+    waterUniforms.waterTime.value = clock ? now / 1000 : 0;
+    this.waterFrameMs = now;
+    const look = { reflective, scene: visible && v.waterScene, moving: visible && clock, plane };
+    if (
+      Object.entries(look).some(
+        ([key, value]) => this.waterLook[key as keyof typeof look] !== value,
+      )
+    ) {
+      this.waterLook = look;
+      this.canvas.dataset.waterLook = JSON.stringify(look);
+    }
+    this.canvas.dataset.waterLook ??= JSON.stringify(look);
+    if (!look.scene) this.reflection.off();
+    if (import.meta.env.MODE === 'test')
+      this.canvas.dataset.waterReflections = String(this.reflection.draws);
+  }
+
+  /** TASK-512: what besides the camera changes the reflected picture. */
+  private reflectedView() {
+    return [
+      this.lightKey,
+      this.buildings?.visible,
+      this.buildings?.geometry.id,
+      this.water?.body.id,
+      this.water?.body.visible,
+      this.vegetation?.group.id,
+      this.vegetation?.natural.visible,
+      this.vegetation?.street.visible,
+      this.footbridges?.visible,
+      this.railVisible,
+      this.belowGround,
+    ].join();
   }
 
   /** TASK-510: whether Standard draws as the viewer sees it, with its effects; the drawn styles
@@ -2132,6 +2285,7 @@ export class Scene3D {
     this.labels.destroy();
     this.styles.dispose();
     this.skyDome.dispose();
+    this.reflection.dispose();
     this.selection.geometry.dispose();
     this.selection.material.dispose();
     this.debugPasses?.dispose();

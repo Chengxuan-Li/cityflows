@@ -14,6 +14,11 @@ import { railFrameTiming } from '../tests/e2e/rail-frame-timing';
 // the machine falls on all of them; the report gives each variant's median over the rounds.
 // Usage: node --experimental-strip-types --import ./bench/register.ts bench/visual-fx.ts <out-dir>
 //   [--rounds N] [--frames N] [--places london-city-airport,munich] [--shots-only] [--dark]
+//   [--set water] [--orbit] [--night] [--views name:x,y,zoom,pitch,bearing;...]
+// TASK-512: --set water measures the water's looks against TASK-510's Balanced (flat water);
+// --orbit turns the camera 0.1 degree a frame while sampling, so whatever is drawn only when the
+// view changes (the reflected scene) is drawn every frame; --night shoots and times at night;
+// --views shoots the named views instead of the first framing, close and far views.
 // Set CITYFLOWS_SHOTS_URL to use a running `vite --mode test` server.
 
 const args = process.argv.slice(2);
@@ -28,10 +33,19 @@ const frames = Number(option('frames') ?? 240);
 const warm = 40;
 const places = (option('places') ?? 'london-city-airport,munich').split(',');
 const shotsOnly = args.includes('--shots-only');
+const orbit = args.includes('--orbit');
+const water = option('set') === 'water';
+const night = args.includes('--night') ? ({ mode: 'night' } as const) : {};
 
 const off = { toneMapping: 'off', sky: false, haze: false, focalBlur: false } as const;
+/** TASK-512: TASK-510's Balanced (flat water), reflective water, and the reflected scene too. */
+const waterVariants: Record<string, Partial<VisualSettings>> = {
+  base: { ...qualityPresets.balanced, water: 'flat', waterScene: false, ...night },
+  water: { ...qualityPresets.balanced, water: 'reflective', waterScene: false, ...night },
+  scene: { ...qualityPresets.balanced, water: 'reflective', waterScene: true, ...night },
+};
 /** Balanced's quality with no effect, then each effect alone, then all of them. */
-const variants: Record<string, Partial<VisualSettings>> = {
+const effectVariants: Record<string, Partial<VisualSettings>> = {
   base: { ...qualityPresets.balanced, ...off },
   tone: { ...qualityPresets.balanced, ...off, toneMapping: 'highlights' },
   sky: { ...qualityPresets.balanced, ...off, sky: true },
@@ -48,11 +62,21 @@ const variants: Record<string, Partial<VisualSettings>> = {
     blurStrength: 1,
   },
 };
+const variants = water ? waterVariants : effectVariants;
 type View = { centre: { x: number; y: number }; zoom: number; pitch: number; bearing: number };
 /** The views (pitch: the camera's elevation): the place as the 3D view first frames it (timed), a
  * close view at five times its zoom and a far view toward the horizon. Munich's close view looks
  * at V98's buildings. */
-const views = (first: View, place: string): Record<string, View> => ({
+const customViews = option('views')
+  ?.split(';')
+  .map((entry) => {
+    const [name, numbers] = entry.split(':');
+    const [x, y, zoom, pitch, bearing] = numbers!.split(',').map(Number) as number[];
+    return [name!, { centre: { x: x!, y: y! }, zoom: zoom!, pitch: pitch!, bearing: bearing! }];
+  });
+const views = (first: View, place: string): Record<string, View> =>
+  customViews ? Object.fromEntries(customViews) : defaultViews(first, place);
+const defaultViews = (first: View, place: string): Record<string, View> => ({
   timed: first,
   close:
     place === 'munich'
@@ -81,12 +105,30 @@ const gpuTime = async (page: Page) =>
  * frames while the 3D view draws every frame, checked to hold one render per frame; and the mean
  * GPU time of the frames' draws (the view's timer query, `data-gpu-time`). */
 async function sample(page: Page) {
+  const start = (await page.evaluate(() => window.cityflows!.view3D!()))!;
+  if (orbit)
+    await page.evaluate((start) => {
+      const api = window.cityflows!;
+      window.cityflowsRenderContinuously = true;
+      let i = 0;
+      const turn = () => {
+        if (!window.cityflowsRenderContinuously) return;
+        api.setView3D!(start.centre, start.zoom, start.pitch, start.bearing + 0.1 * i++);
+        requestAnimationFrame(turn);
+      };
+      turn();
+    }, start);
   const before = await gpuTime(page);
   const { frameMs } = await railFrameTiming(page, 'cityflows:render3d', {
     frames: frames + warm,
     warm,
   });
   const after = await gpuTime(page);
+  if (orbit)
+    await page.evaluate(
+      (v) => window.cityflows!.setView3D!(v.centre, v.zoom, v.pitch, v.bearing),
+      start,
+    );
   return { frameMs, gpuMs: (after.totalMs - before.totalMs) / (after.frames - before.frames) };
 }
 
@@ -229,12 +271,19 @@ async function main() {
       const shots: string[] = [];
       for (const view of Object.keys(placeViews)) {
         await look(view);
-        for (const [name, visual] of [
-          ['low', qualityPresets.low],
-          ['before', variants.base!],
-          ['balanced', { ...qualityPresets.balanced, blurStrength: 1 }],
-          ['blur', { ...qualityPresets.balanced, focalBlur: true, blurStrength: 1 }],
-        ] as const) {
+        for (const [name, visual] of water
+          ? ([
+              ['low', { ...qualityPresets.low, ...night }],
+              ['before', waterVariants.base!],
+              ['water', waterVariants.water!],
+              ['scene', waterVariants.scene!],
+            ] as const)
+          : ([
+              ['low', qualityPresets.low],
+              ['before', variants.base!],
+              ['balanced', { ...qualityPresets.balanced, blurStrength: 1 }],
+              ['blur', { ...qualityPresets.balanced, focalBlur: true, blurStrength: 1 }],
+            ] as const)) {
           await setVisual(page, visual);
           await settle(page, 20);
           const file = `${place}-${view}-${name}.png`;

@@ -28,6 +28,7 @@ import { pointInPolygon, segmentDistance, segmentsIntersect } from '../geo/polyl
 import type { Vec2 } from '../geo/vec2';
 import type { ContextFeature, Road } from '../schema';
 import { overWater, waterwayWidthM, type MapPalette } from '../render/style';
+import { currentMS, waterMaterial } from './water-shader';
 
 /**
  * TASK-488: water lies below the land behind a bank inside the water polygon's edge, so roads,
@@ -48,6 +49,10 @@ const PIECE_M = 8;
 const URBAN_M = 14;
 const STENCIL = 1;
 const GROUND_M = -0.04;
+/** TASK-512: the wet line on a quay wall: from the water up this far, this far in front of the wall
+ * (dark, as wet stone is; the water's waves wet a band a few centimetres to a decimetre high). */
+const CONTACT_M = 0.1;
+const CONTACT_OFF_M = 0.02;
 /** `sub` values of water mapped as built: walled whatever lies beside them. */
 const WALLED = new Set(['canal', 'harbour', 'dock', 'lock', 'basin']);
 
@@ -175,7 +180,8 @@ export function buildWater(
   );
   const shore = segmentIndex(rings.flatMap((ring) => ringSegments(ring.points, true)));
   const positions: number[] = [],
-    colours: number[] = [];
+    colours: number[] = [],
+    contact: number[] = [];
   const wall = new Color(palette.context.waterWall),
     bank = new Color(palette.context.waterBank),
     sand = new Color(palette.context.landuseSub.beach);
@@ -257,6 +263,23 @@ export function buildWater(
         [fa, footM],
       ] as const;
       const colour = piece.walled ? wall : piece.beach ? sand : bank;
+      // TASK-512: the wet line where the water meets a wall, for the reflective look.
+      if (piece.walled) {
+        const off = (p: Vec2) => ({
+          x: p.x + piece.n.x * CONTACT_OFF_M,
+          y: p.y + piece.n.y * CONTACT_OFF_M,
+        });
+        const [ca, cb] = [off(piece.a), off(piece.b)];
+        for (const [p, y] of [
+          [ca, waterM],
+          [cb, waterM],
+          [cb, waterM + CONTACT_M],
+          [ca, waterM],
+          [cb, waterM + CONTACT_M],
+          [ca, waterM + CONTACT_M],
+        ] as const)
+          contact.push(p.x, y, p.y);
+      }
       for (const [p, y] of quad) {
         positions.push(p.x, y, p.y);
         colours.push(colour.r, colour.g, colour.b);
@@ -269,6 +292,12 @@ export function buildWater(
   // The surface and the footprint: one triangulation, at the water's level and at ground level.
   const surface: number[] = [],
     mask: number[] = [];
+  // TASK-512: the reflective surface's current, boil size and fetch at each vertex, and each water
+  // body's level and extent, for the mirror plane.
+  const currentAt = waterCurrents(features);
+  const flow: number[] = [],
+    fetch: number[] = [];
+  const levels: WaterLevel[] = [];
   for (const outer of rings.filter((r) => areaD(r.points) > 0)) {
     const holes = rings.filter(
       (r) =>
@@ -278,10 +307,30 @@ export function buildWater(
     const points = [outer.points, ...holes.map((h) => h.points)];
     const all = points.flat();
     const vectors = points.map((ring) => ring.map((p) => new Vector2(p.x, p.y)));
+    const box = {
+      minX: Infinity,
+      minY: Infinity,
+      maxX: -Infinity,
+      maxY: -Infinity,
+      y,
+      ring: outer.points,
+    };
+    for (const p of outer.points) {
+      box.minX = Math.min(box.minX, p.x);
+      box.minY = Math.min(box.minY, p.y);
+      box.maxX = Math.max(box.maxX, p.x);
+      box.maxY = Math.max(box.maxY, p.y);
+    }
+    levels.push(box);
+    const currents = new Map<Vec2, readonly [number, number, number]>();
     for (const triangle of ShapeUtils.triangulateShape(vectors[0]!, vectors.slice(1)))
       for (const p of triangle.map((i) => all[i]!)) {
         surface.push(p.x, y, p.y);
         mask.push(p.x, 0, p.y);
+        let current = currents.get(p);
+        if (!current) currents.set(p, (current = currentAt(p, outer.widthM)));
+        flow.push(...current);
+        fetch.push(2 * outer.widthM);
       }
   }
   const water = new Color(palette.context.water);
@@ -300,9 +349,143 @@ export function buildWater(
   body.receiveShadow = true;
   const footprint = groundFootprint(maskGeometry);
   footprint.name = 'water footprint';
+  // TASK-512: the same surface again, for the reflective look; shown instead of the body's own
+  // (`setReflective`).
+  const surfaceGeometry = new BufferGeometry();
+  surfaceGeometry.setAttribute('position', new Float32BufferAttribute(surface, 3));
+  surfaceGeometry.setAttribute('flow', new Float32BufferAttribute(flow, 3));
+  surfaceGeometry.setAttribute('wave', new Float32BufferAttribute(fetch.length * 2, 2));
+  surfaceGeometry.userData.fetch = new Float32Array(fetch);
+  surfaceGeometry.computeVertexNormals();
+  surfaceGeometry.computeBoundingBox();
+  const reflective = new Mesh(surfaceGeometry, waterMaterial(palette.context.water));
+  reflective.material.side = DoubleSide;
+  reflective.name = 'water surface';
+  reflective.receiveShadow = true;
+  reflective.visible = false;
+  // The wet line shows with the reflective surface (a child, so it hides with it).
+  const contactGeometry = new BufferGeometry();
+  contactGeometry.setAttribute('position', new Float32BufferAttribute(contact, 3));
+  contactGeometry.computeVertexNormals();
+  const wet = new Mesh(
+    contactGeometry,
+    new MeshLambertMaterial({ color: wall.clone().multiplyScalar(0.35), side: DoubleSide }),
+  );
+  wet.name = 'water contact line';
+  reflective.add(wet);
   stats.triangles = (positions.length + surface.length) / 9;
   stats.buildMs = performance.now() - start;
-  return { body, footprint, stats, empty: !rings.length };
+  return {
+    body,
+    footprint,
+    surface: reflective,
+    wallVertices: positions.length / 3,
+    levels,
+    stats,
+    empty: !rings.length,
+  };
+}
+
+export type Water = ReturnType<typeof buildWater>;
+
+/** A water body's level and its outer ring's extent (x east, y south). */
+export interface WaterLevel {
+  minX: number;
+  minY: number;
+  maxX: number;
+  maxY: number;
+  y: number;
+  /** The outer ring (x east, y south). */
+  ring: readonly Vec2[];
+}
+
+/** TASK-512: the level of the water at `x`, `y`, or undefined on land. */
+export function waterLevelAt(levels: readonly WaterLevel[], x: number, y: number) {
+  for (const l of levels)
+    if (
+      x >= l.minX &&
+      x <= l.maxX &&
+      y >= l.minY &&
+      y <= l.maxY &&
+      pointInPolygon({ x, y }, [...l.ring, l.ring[0]!])
+    )
+      return l.y;
+  return undefined;
+}
+
+/** TASK-512: the flat look draws the body whole, as TASK-488 did; the reflective look draws its
+ * banks and the reflective surface in place of its own. */
+export function setReflective(water: Water, reflective: boolean) {
+  water.body.geometry.setDrawRange(0, reflective ? water.wallVertices : Infinity);
+  water.surface.visible = reflective && water.body.visible;
+}
+
+/** The level of the water body nearest to `x`, `y`: the mirror plane for the view centred there. */
+export function nearestLevel(levels: readonly WaterLevel[], x: number, y: number) {
+  let best = levels[0]?.y ?? 0,
+    nearest = Infinity;
+  for (const l of levels) {
+    const d = Math.hypot(Math.max(l.minX - x, 0, x - l.maxX), Math.max(l.minY - y, 0, y - l.maxY));
+    if (d < nearest) [nearest, best] = [d, l.y];
+  }
+  return best;
+}
+
+/** Still water by its `water=*` kind: no current, whatever waterway runs through it. */
+const STILL = new Set([
+  'lake',
+  'pond',
+  'reservoir',
+  'basin',
+  'harbour',
+  'dock',
+  'lock',
+  'wastewater',
+  'reflecting_pool',
+  'fountain',
+  'sea',
+  'lagoon',
+  'bay',
+  'oxbow',
+]);
+
+/** A point's current (x and z, m/s) and boil size (m, 0 when still), for water `widthM` wide: along
+ * the nearest waterway within reach (OSM draws waterways downstream), at its class's speed, unless
+ * the point is in or on still water. */
+function waterCurrents(features: readonly ContextFeature[]) {
+  const ways: { a: Vec2; b: Vec2; speed: number }[] = [];
+  for (const f of features)
+    if (f.kind === 'line' && f.class === 'waterway' && currentMS[f.sub ?? ''])
+      for (let i = 1; i < f.line.length; i++)
+        ways.push({ a: f.line[i - 1]!, b: f.line[i]!, speed: currentMS[f.sub!]! });
+  const index = new Flatbush(Math.max(1, ways.length));
+  for (const { a, b } of ways)
+    index.add(Math.min(a.x, b.x), Math.min(a.y, b.y), Math.max(a.x, b.x), Math.max(a.y, b.y));
+  if (!ways.length) index.add(0, 0, 0, 0);
+  index.finish();
+  const stillRings = features.flatMap((f) =>
+    f.kind === 'area' && f.class === 'water' && STILL.has(f.sub ?? '') ? [f.rings[0]!] : [],
+  );
+  const stillEdges = segmentIndex(stillRings.flatMap((ring) => ringSegments(ring, false)));
+  const still = (p: Vec2) => stillEdges.near(p, 1) || stillRings.some((r) => pointInPolygon(p, r));
+  return (p: Vec2, widthM: number): readonly [number, number, number] => {
+    const reach = Math.max(10, widthM);
+    let best: (typeof ways)[number] | undefined,
+      nearest = reach;
+    for (const i of index.search(p.x - reach, p.y - reach, p.x + reach, p.y + reach)) {
+      const way = ways[i];
+      if (!way) continue;
+      const d = segmentDistance(p, way.a, way.b);
+      if (d < nearest) [nearest, best] = [d, way];
+    }
+    if (!best || still(p)) return [0, 0, 0];
+    const length = Math.hypot(best.b.x - best.a.x, best.b.y - best.a.y) || 1;
+    return [
+      ((best.b.x - best.a.x) / length) * best.speed,
+      ((best.b.y - best.a.y) / length) * best.speed,
+      Math.min(10, Math.max(1, widthM / 10)),
+    ];
+  };
 }
 
 /** A footprint the ground skips (TASK-509: also a rail cutting's), marked in the stencil before
