@@ -103,7 +103,18 @@ import type { DebugSettings } from '../render/debug-settings';
 import { flatHeights, type DebugHeights, type DebugPalette } from '../render/debug-geometry';
 import { DebugPasses } from './debug-passes';
 import { StylePass, type StyleParts } from './style-pass';
-import { fairWeather, hazeFog, setSky, SkyDome, toneMappings, type EffectsFrame } from './effects';
+import {
+  fairWeather,
+  hazeFog,
+  setSky,
+  SkyDome,
+  toneMappings,
+  type EffectsFrame,
+  type Weather,
+} from './effects';
+import { weatherLight, weatherOf } from './weather';
+import { Clouds } from './clouds';
+import { Precipitation } from './precipitation';
 import type { Element } from './style-looks';
 import { rooftopProps } from './rooftops';
 import { greenery } from './greenery';
@@ -248,8 +259,16 @@ export class Scene3D {
   private debugPasses: DebugPasses | undefined;
   /** The drawn styles (docs/decisions/2026-12-08-map-styles.md). */
   private readonly styles: StylePass;
-  /** TASK-510: the sky and the air the effects draw; TASK-511's weather will set it. */
-  private readonly weather = fairWeather;
+  /** TASK-510, TASK-511: the current weather, the one source for the sky, the air, the light, the
+   * clouds, the rain or snow, and TASK-512's water. Visual only. */
+  weather: Weather = fairWeather;
+  /** TASK-511: the weather's cloud layer and its rain or snow. */
+  private readonly clouds = new Clouds();
+  private readonly precipitation = new Precipitation();
+  /** The simulation time the clouds last drifted to. */
+  private cloudTimeS = 0;
+  private readonly reducedMotion =
+    typeof matchMedia === 'function' ? matchMedia('(prefers-reduced-motion: reduce)') : null;
   /** The sky behind Standard's scene (TASK-510). */
   private readonly skyDome = new SkyDome();
   /** Whether Standard drew into the frame target for the focal blur, last frame. */
@@ -296,6 +315,8 @@ export class Scene3D {
       this.selection,
       this.labels.group,
       this.skyDome.mesh,
+      this.clouds.group,
+      this.precipitation.mesh,
     );
     this.selection.visible = false;
     this.selection.material.userData.lit = true;
@@ -808,7 +829,11 @@ export class Scene3D {
     this.visual = settings;
     this.lightMinute = minute;
     this.lightOrigin = origin;
-    this.light = sceneLight(settings, minute * 60, this.palette.background, origin);
+    this.weather = weatherOf[settings.weather];
+    this.light = weatherLight(
+      sceneLight(settings, minute * 60, this.palette.background, origin),
+      this.weather,
+    );
     if (settings !== previous) this.applyQuality(previous);
     this.buildTrees();
     this.applyLight();
@@ -950,11 +975,9 @@ export class Scene3D {
     this.canvas.dataset.mapPalette = palette === mapPalettes.dark ? 'dark' : 'light';
     this.labels.setColours(palette.label);
     this.invalidate();
-    this.light = sceneLight(
-      this.visual,
-      this.lightMinute * 60,
-      palette.background,
-      this.lightOrigin,
+    this.light = weatherLight(
+      sceneLight(this.visual, this.lightMinute * 60, palette.background, this.lightOrigin),
+      this.weather,
     );
     if (this.city && this.source && this.builtPalette !== palette) this.recolour();
     this.applyLight();
@@ -1028,7 +1051,7 @@ export class Scene3D {
 
   private applyLight() {
     const light = this.light;
-    const key = `${lightKey(light)},${this.visual.shadows},${this.streetLightsVisible},${this.railVisible}`;
+    const key = `${lightKey(light)},${this.visual.shadows},${this.streetLightsVisible},${this.railVisible},${this.visual.weather}`;
     if (key === this.lightKey) return;
     this.lightKey = key;
     this.invalidate();
@@ -1041,6 +1064,8 @@ export class Scene3D {
     this.sun.castShadow = light.shadows && this.visual.shadows && light.sunIntensity > 0;
     this.renderer.setClearColor(light.background);
     setSky(light, this.weather);
+    this.clouds.setWeather(this.weather, light);
+    this.precipitation.setWeather(this.weather, light);
     // Unlit surfaces (rail paint, wires, sign faces, pedestrians) take the light a flat surface
     // receives, so they darken with the rest of the scene instead of glowing.
     const [r, g, b] = light.ambient;
@@ -1707,6 +1732,18 @@ export class Scene3D {
     this.canvas.dataset.crossings = String(
       this.geometry?.crossings.getAttribute('position').count ?? 0,
     );
+    // TASK-511: falling rain or snow draws every frame (held still under reduced motion); the
+    // clouds drift with the simulation's clock.
+    const weatherShown = this.plainStandard();
+    if (
+      weatherShown &&
+      this.visual.precipitation &&
+      this.weather.precipitation &&
+      !this.reducedMotion?.matches
+    )
+      this.invalidate();
+    if (weatherShown && this.visual.clouds && this.weather.clouds && timeS !== this.cloudTimeS)
+      this.invalidate();
     if (!this.demand.consume(renderContinuously())) return;
     if (this.trains) {
       this.trains.setDetail(this.camera, pixelScale(this.camera, this.canvas.clientHeight));
@@ -1814,7 +1851,33 @@ export class Scene3D {
     if (hazy !== !!this.scene.fog) this.compilePending = true;
     // The haze starts at the orbit target, so the subject stays clear.
     const focus = this.camera.position.distanceTo(this.controls.target);
-    this.scene.fog = hazy ? hazeFog(this.scene.fog as Fog | null, focus, this.weather) : null;
+    this.scene.fog = hazy
+      ? hazeFog(this.scene.fog as Fog | null, focus, this.weather, !framed)
+      : null;
+    // TASK-511: the cloud layer, and the rain or snow round the camera.
+    this.cloudTimeS = timeS;
+    const cloudsShown = this.clouds.group.visible,
+      fallShown = this.precipitation.mesh.visible;
+    const clouds = this.clouds.update(
+      this.camera,
+      this.weather,
+      { timeS, focus, haze: hazy ? this.weather.visibilityM : 0 },
+      plain && v.clouds,
+    );
+    const falling = this.precipitation.update(
+      this.renderer,
+      this.camera,
+      this.reducedMotion?.matches ? 0 : now / 1000,
+      plain && v.precipitation,
+    );
+    if (clouds !== cloudsShown || falling !== fallShown) this.compilePending = true;
+    const weatherState = JSON.stringify({
+      weather: v.weather,
+      clouds,
+      precipitation: falling ? this.weather.precipitation : null,
+      visibilityM: this.weather.visibilityM,
+    });
+    if (this.canvas.dataset.weather !== weatherState) this.canvas.dataset.weather = weatherState;
     // The cached rail paint is drawn to the screen as it is, past the tone curve, the haze and the
     // frame.
     const cachedRail = this.rail?.paintCache.update(
@@ -2132,6 +2195,8 @@ export class Scene3D {
     this.labels.destroy();
     this.styles.dispose();
     this.skyDome.dispose();
+    this.clouds.dispose();
+    this.precipitation.dispose();
     this.selection.geometry.dispose();
     this.selection.material.dispose();
     this.debugPasses?.dispose();
