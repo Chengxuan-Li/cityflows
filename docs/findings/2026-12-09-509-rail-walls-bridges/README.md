@@ -60,7 +60,7 @@ Counts per bundled place (2 m edges; main has no cutting sides, every one is a w
 
 The embankment walls grow because main sloped every embankment side, even where the slope ran under a building,
 a road or another track. Those sides are now walls. Most bundled rail is urban and tight, so walls dominate.
-Boston's Blue Line cutting by the airport is the one long stretch with room on one side.
+Boston's subway cutting by the airport is the one long stretch with room on one side.
 
 Build time of the rail meshes (`buildRail`, median of 5, Node, both trees under the same load): Munich 564 → 638 ms,
 London City 1,177 → 1,255 ms, Boston 85 → 128 ms, Zurich 1,024 → 1,025 ms, Heathrow 926 → 955 ms, Freiburg 721 →
@@ -150,10 +150,10 @@ Survey of road bridges (grade ≥ 1) over waterways, underside = surface − 0.8
 
 | Place | Crossings | Short | Where |
 |---|---|---|---|
-| Lübeck | 22 | 12 | Elbe-Lübeck canal (CEMT IV, 5.25 m): r:197/198, r:560/561, r:564/565 at 4.2 m; Trave (`maxheight` 6, 9.72 m): r:305, r:574, r:590/591 at 4.0 to 4.2 m; r:1485/1488 at 2.1 m over a 3 m river |
-| Heathrow | 28 | 15 | Colne and Duke of Northumberland's rivers (3 m): 0.15 to 2.96 m |
-| Zurich | 16 | 4 | Glatt (3 m): r:4314/4315 at 1.42 m, r:4320/4321 at 2.47 m |
-| York | 16 | 2 | Ouse/Foss (3 m): r:2702/2703 at 1.93 m |
+| Lübeck | 22 | 12 | canal, CEMT IV (5.25 m): r:197/198, r:560/561, r:564/565 at 4.2 m; rivers tagged `maxheight` (6 m, 9.72 m): r:305, r:574, r:590/591 at 4.0 to 4.2 m; r:1485/1488 at 2.1 m over a 3 m river |
+| Heathrow | 28 | 15 | rivers (3 m): 0.15 to 2.96 m |
+| Zurich | 16 | 4 | river (3 m): r:4314/4315 at 1.42 m, r:4320/4321 at 2.47 m |
+| York | 16 | 2 | river (3 m): r:2702/2703 at 1.93 m |
 | Freiburg | 11 | 0 | |
 | London City | 6 | 0 | |
 
@@ -179,9 +179,9 @@ These frames are 2D, and the change is 3D and context data only (the waterway ta
 
 | What | Main | Branch |
 |---|---|---|
-| Sloped cutting: Boston Blue Line by the airport. Main: hidden under the ground, parapets only. Branch: open; a grass slope to the south where the land is free, a wall to the north under the road. | ![](boston-sloped-cutting-main.png) | ![](boston-sloped-cutting-branch.png) |
+| Sloped cutting: Boston subway by the airport. Main: hidden under the ground, parapets only. Branch: open; a grass slope to the south where the land is free, a wall to the north beside the road. | ![](boston-sloped-cutting-main.png) | ![](boston-sloped-cutting-branch.png) |
 | Walled cutting: Munich Hauptbahnhof approach, between tracks at grade. | ![](munich-walled-cutting-main.png) | ![](munich-walled-cutting-branch.png) |
-| Walled cutting: London City DLR at Pontoon Dock, beside housing and Hartmann Road. | ![](lcy-walled-cutting-main.png) | ![](lcy-walled-cutting-branch.png) |
+| Walled cutting: London City DLR by Hartmann Road, beside housing. | ![](lcy-walled-cutting-main.png) | ![](lcy-walled-cutting-branch.png) |
 | Embankment beside buildings: Munich, Landsberger Straße. Main sloped under the houses; branch walls. | ![](munich-walled-embankment-main.png) | ![](munich-walled-embankment-branch.png) |
 | Embankment with room: Munich, approach to a road bridge, grass where the yard is free. | ![](munich-grassed-embankment-main.png) | ![](munich-grassed-embankment-branch.png) |
 | River bridge: Freiburg main line over the Dreisam, already clear of its 2 m (unchanged deck); the abutment banks turn to grass. | ![](freiburg-dreisam-rail-bridge-main.png) | ![](freiburg-dreisam-rail-bridge-branch.png) |
@@ -210,7 +210,7 @@ Zurich's archive was rebuilt (five waterway lines gain `boat`), and the day is s
 
 ## Traffic
 
-The change reads nothing the simulation reads: rail heights and render only, and context tags. TRAFFIC_RESULT
+The change reads nothing the simulation reads: rail heights and render only, and context tags. Traffic is unchanged: `test:traffic:light` (Munich morning, T53 pedestrians) passes on its unchanged state pins, and Freiburg's gate keeps its state hash and bars on the rebuilt archive. Traffic delta: none.
 
 ## Archives and pins
 
@@ -258,4 +258,22 @@ Not moved:
 
   It fails without the clearance line (`expected 4 to be close to 7`).
 
-TESTS_RESULT
+Tiers on the branch:
+
+- `npm run check`: 399 files passed, 1 skipped; 2,893 tests passed, 5 skipped; build ok.
+- `test:city`: 105 files, 500 passed, 8 skipped.
+- `test:traffic:light`: 5 passed, 1 expected fail.
+- `test:e2e:light`: 80 passed, 1 skipped.
+- `tests/traffic/bundled-airport-load.test.ts`: 4 passed.
+
+Touched specs: T488 water, T74 overhead lines, V105 terrain, V98 view3d, T62 (two cases), T64 (two cases) and T73
+tram stops pass. Two local-only frame gates (skipped on CI) sit at their 10% edge on this machine (software GL,
+about 230 ms frames) on the base as well:
+
+| Gate | Base `99042a3d` | Branch |
+|---|---|---|
+| T62 3D rail on/off | 228.6 / 208.2 = 1.098 (pass) | 231.8 / 209.9 = 1.104 (fail) |
+| T64 moving trains on/off | 242.7 > 239.8 (fail) | 242.3 > 240.0 (fail) |
+
+The branch adds about 0.6 points to T62's 3D ratio (the open cuttings' floors and slopes, and the stencil
+footprint).
