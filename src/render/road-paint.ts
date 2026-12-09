@@ -5,7 +5,7 @@ import type { Vec2 } from '../geo/vec2';
 import type { CLane, CompiledCity, CRoad } from '../network';
 import { corridorSurfaces } from '../network/corridor';
 import { endDirection, nodeRoads } from '../network/crossings';
-import { laneEdges } from '../network/lanes';
+import { laneEdges, smoothstep } from '../network/lanes';
 import { lotMouths, mouthLane, mouthNode, mouthRoad, shareMouths } from './lot-mouths';
 
 /** A road beside a mapped transition (TASK-264): the transition road, and the distance from their
@@ -49,7 +49,13 @@ export function transitionAt(city: CompiledCity, road: CRoad, atEnd: boolean): T
           atStart ? r.to === node && r.from !== narrow.to : r.from === node && r.to !== narrow.from,
         );
         if (wide.length !== 1) continue;
-        const added = widths(wide[0]!) - own;
+        // TASK-497: a lane the wider road opens to only further on (`opensAt`) is not taken on
+        // by the transition road.
+        const late = wide[0]!.lanes
+          .map((i) => city.lanes[i]!)
+          .filter((l) => atStart === false && l.opensAt)
+          .reduce((sum, l) => sum + l.widthM, 0);
+        const added = widths(wide[0]!) - own - late;
         const at = atStart ? 0 : half - 1;
         if (added < 1 || opened(at) < 0.9 * added) continue;
         let i = at;
@@ -65,6 +71,35 @@ export function transitionAt(city: CompiledCity, road: CRoad, atEnd: boolean): T
     }
   }
   return byRoad.get(road.idx)?.[atEnd ? 'end' : 'start'] ?? null;
+}
+
+/**
+ * TASK-497: the kerbs of `road` where it carries the widening of a lane gain or drop on the next
+ * road (`gainWidenings`: it is the transition road there, `transitionAt`, and that road's lanes
+ * still part from or close onto their neighbours in `compiled`, unlike at a mapped transition):
+ * where a kerb runs outside its lanes, the road's edge line follows the kerb, as an edge line
+ * follows a lane-addition taper, instead of ending at the node and starting again on the wider
+ * road's kerb (Philadelphia P35, a 7 m jump past an unmarked wedge). One point per station of the
+ * lanes of the paint's view `city`; null elsewhere.
+ */
+export function transitionKerbs(
+  city: CompiledCity,
+  road: CRoad,
+  compiled: CompiledCity,
+): { left: Vec2[]; right: Vec2[] } | null {
+  const half = road.surface.length / 2;
+  const of = (node: number, atEnd: boolean) =>
+    nodeRoads(city, city.nodes[node]!).some(
+      (other) =>
+        other !== road &&
+        transitionAt(city, other, atEnd)?.road.idx === road.idx &&
+        compiled.roads[other.idx]!.lanes.some((i) =>
+          atEnd ? compiled.lanes[i]!.taperEndM > 0 : compiled.lanes[i]!.taperStartM > 0,
+        ),
+    );
+  if (!of(road.to, false) && !of(road.from, true)) return null;
+  if (road.lanes.some((i) => city.lanes[i]!.polyline.length !== half)) return null;
+  return { left: road.surface.slice(0, half), right: road.surface.slice(half).reverse() };
 }
 
 const fullViews = new WeakMap<CompiledCity, CompiledCity>();
@@ -112,7 +147,14 @@ export function transitionLanes(city: CompiledCity): CompiledCity {
             y: ((p.y - q.y) / d) * Math.sign(base.lane - inner.lane),
           };
         }
-        return { x: p.x + n.x * lateral, y: p.y + n.y * lateral };
+        // TASK-497: a late lane parts from the lane beside it at `opensAt.holdM`, as a lane
+        // added at the road's start parts from its neighbour (`layoutRoad`).
+        const at = start ? lane.opensAt : undefined;
+        if (!at) return { x: p.x + n.x * lateral, y: p.y + n.y * lateral };
+        const from = lateral - (side * lane.widthM) / 2;
+        const g = smoothstep((base.cumulative[i]! - at.holdM) / at.overM);
+        const offset = from + (lateral - from) * g;
+        return { x: p.x + n.x * offset, y: p.y + n.y * offset };
       });
       const cumulative = cumulativeLengths(polyline);
       const lengthM = cumulative.at(-1)!;
@@ -122,7 +164,12 @@ export function transitionLanes(city: CompiledCity): CompiledCity {
         cumulative,
         lengthM,
         stopM: lengthM - (lane.lengthM - lane.stopM),
-        taperStartM: start ? 0 : lane.taperStartM,
+        taperStartM: start
+          ? lane.opensAt
+            ? lane.opensAt.holdM + lane.opensAt.overM
+            : 0
+          : lane.taperStartM,
+        ...(start && lane.opensAt && { taperHoldM: lane.opensAt.holdM }),
         taperEndM: end ? 0 : lane.taperEndM,
       };
     }

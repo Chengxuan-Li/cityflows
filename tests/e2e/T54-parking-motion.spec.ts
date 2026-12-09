@@ -145,7 +145,8 @@ async function capture(
 test('T54 Munich: select a car driving a lot and a strip car mid-manoeuvre in both views @smoke', async ({
   page,
 }, info) => {
-  test.setTimeout(420_000);
+  // 4-6.3 min on CI since TASK-432's lot bays, against 7: allow 10.
+  test.setTimeout(600_000);
   const errors = pageErrors(page);
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.emulateMedia({ reducedMotion: 'reduce' });

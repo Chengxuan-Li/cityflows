@@ -90,8 +90,9 @@ const baseline = {
     // TASK-447 merged on main 76de5daa: main's Sindelfingen geometry with the parking rules (4, H, G, F) on top.
     // TASK-432: lot aisle corners take 1.5 m curbs; bays stand up to a lot's own junction corners.
     // TASK-432: corner bays that would cut a bay or an entry off are left out (the courtyard lot pk:1476 keeps its passage).
+    // TASK-497: Sindelfingen's r:595 and r:1058 at Tor 5 keep off the building at n:594 by the imported side room (r:1058's outer lane opens 2.5 m on).
     // TASK-503: lot bays a turning van's body sweeps are left out (lot capacities follow).
-    compile: '8e3e6bdeaa33719569167fc772ef050e7b6a37cfc9b080dc96d5036d23a61093',
+    compile: 'df9b8f336bbf472e9e4d299d2382b7effce410bf22fb0540af88852d2e03ee9f',
     // TASK-271: Sindelfingen's 48 passage roads at grade; a works block splits in two.
     // TASK-254: the A 81's `placement=right_of:1` (r:464, r:1252, r:1254 set 1.75 m right).
     // TASK-471: six stop lines move back where a waiting car stood in another road's lane.
@@ -99,7 +100,8 @@ const baseline = {
     // TASK-440 phase 2: lane gains taper on the road before (r:595 to r:1058 at Tor 5, the A 81's r:1255 to r:1252).
     // TASK-471 leftovers: moved lines keep off crossings, behind the node too, at one line.
     // Merge with main 4fa981f3, York 45 and the rebuilt Sindelfingen archive (two roadside strip ends at moved crossing bands).
-    arrows: '2845424ed5a19ad0e4d7483858e0d56e98920e0a9b3d80a2a0a25cc411ecd6df',
+    // TASK-497: Sindelfingen's r:595 and r:1058 at Tor 5 keep off the building at n:594 by the imported side room (r:1058's outer lane opens 2.5 m on).
+    arrows: '430e9dd336a7511a76bcb244a6c23083e4ce42c4cb7e9e0cbff45e721fc44b3e',
   },
   munich: {
     // TASK-103 appends parking entries/spaces; the independent arrow hash stays pinned.
@@ -423,8 +425,11 @@ test.each(tierCities(['munich', 'sindelfingen'] as const))(
               )
             : [],
         );
+        // TASK-499: a gore whose piece holds no whole chevron (Sindelfingen `n:462`) is paved,
+        // not hatched.
         return (
           pairs.length > 0 &&
+          !paintedGores(city, node).length &&
           !nodeMarkingGeometry(city, node).some((s) => s.role === 'hatch') &&
           !incident.some((r) => transitionMarkings(city, r).some((s) => s.role === 'hatch'))
         );
@@ -564,7 +569,9 @@ test.each(tierCities(['sindelfingen', 'munich'] as const))(
           samples++;
         }
       }
-    expect(samples).toBeGreaterThan(0);
+    // TASK-499: Sindelfingen's one gore (`n:462`) holds no whole chevron, so it has no paint.
+    const hatched = city.nodes.some((node) => nodeMarkingGeometry(city, node).some((s) => s.gore));
+    expect(samples > 0).toBe(hatched);
   },
   limit(120_000),
 );

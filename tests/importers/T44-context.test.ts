@@ -59,8 +59,9 @@ test.each(tierCities(['munich-donnersberger', 'sindelfingen-a81']))(
             // TASK-271: Munich's 14 passage roads and 77 passage walk links at grade.
             // TASK-290: Munich's mapped garage entrance moves c:1911 from r:1071 to r:1070.
             // TASK-432: Munich's lot aisles that cross its service drives end at junctions there (r:10881-r:10888); bays stand up to the lots' own junction corners, clear of their circulation.
+            // TASK-497: imported roads gain `sideRoomM`, the room beside them free of buildings.
             // TASK-503: lot bays a turning van's body sweeps are left out (lot capacities follow).
-            '66dcc3588ccfe4addda61dbeef5311ef0e1fb03fb7fefa0c83a4946d28c2c9eb',
+            '7be1bf81b25db474c722e87f9597448059ab6438bbde6bc1ebaeae1ff9b97a12',
             // TASK-152, TASK-156 and TASK-164 append 87 + 22 + 17 Munich bay departure connectors (lane connector lists too); with them
             // removed every pin equals 3e9951a's.
             // TASK-175: compiled nodes, roads and lanes gain `grade`; with it stripped every pin equals 6ea2994's.
@@ -100,8 +101,9 @@ test.each(tierCities(['munich-donnersberger', 'sindelfingen-a81']))(
             // TASK-432: lot aisles' corners take 1.5 m curbs; bays stand up to a lot's own junction
             // corners (lot capacities inferred from bays follow).
             // TASK-432: corner bays that would cut a bay or an entry off are left out (the courtyard lot pk:1476 keeps its passage).
+            // TASK-497: imported roads gain `sideRoomM`, the room beside them free of buildings, with or without context.
             // TASK-503: lot bays a turning van's body sweeps are left out (lot capacities follow).
-            'f9873aa45c369f313b0ce3e10fe0ed02645c7d689e1e02d8fffaa8dcb203d73b',
+            'd82401ae2d9964207c94c363dd9d1757db79aa05f1ce2ba33ec498991977cad7',
             // TASK-136/151: Sindelfingen's 18 crossing facilities gain `spans`, `stops` and `railSpans`; without them it equals main's pin.
             // TASK-175: compiled nodes, roads and lanes gain `grade`; with it stripped every pin equals 6ea2994's.
             // TASK-180: generated signal programs are fixed-time again (no `actuated`, as before TASK-170).
@@ -125,8 +127,9 @@ test.each(tierCities(['munich-donnersberger', 'sindelfingen-a81']))(
             // TASK-447 rules 4 and H: those lots' ways in; bays that reached a lane move clear of it or go.
             // TASK-447 merged on main 76de5daa: main's Sindelfingen geometry with the parking rules (4, H, G, F) on top.
             // TASK-432: corner bays that would cut a bay or an entry off are left out (the courtyard lot pk:1476 keeps its passage).
+            // TASK-497: Sindelfingen's r:595 and r:1058 at Tor 5 keep off the building at n:594 by the imported side room.
             // TASK-503: lot bays a turning van's body sweeps are left out (lot capacities follow).
-            '97cc3ef683236ad258d2bb3fdaf47f83dc5170f8ba19e186a05672c03180edd7',
+            '46e26d0f23eadb118e87d380cd6c86a53a30c3d2a1050fb581b7d55b2db3c4be',
           ];
     // TASK-372's German country metadata and V114's display setting leave this network unchanged.
     const { markingTheme, country, ...originalCity } = off.city;

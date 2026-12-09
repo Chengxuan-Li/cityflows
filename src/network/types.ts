@@ -245,6 +245,12 @@ export interface CLane {
   /** TASK-440: how much narrower each side of a one-lane road is drawn at an end where the next
    * road is narrower (`narrowingEnd`), eased off over `overM`. */
   narrow?: { start?: { byM: number; overM: number }; end?: { byM: number; overM: number } };
+  /** TASK-497: an added lane whose road's surface opens to it only `holdM` from the start, over
+   * `overM` (`ContinuationEnd.late`): the paint parts it there from the lane beside it. The cars'
+   * lane still parts from the start (`taperStartM`). */
+  opensAt?: { holdM: number; overM: number };
+  /** TASK-497: in the paint's view, the start of `taperStartM` over which the lane has no width. */
+  taperHoldM?: number;
   allowed: VehicleClass[];
   speedLimitMps: number;
   left: number; // adjacent lane idx or -1

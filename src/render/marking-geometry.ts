@@ -64,6 +64,7 @@ import {
   mouthLanes,
   paintedCity,
   paintedLaneEdges as laneEdges,
+  transitionKerbs,
   transitionLanes,
   transitionAt,
 } from './road-paint';
@@ -72,6 +73,19 @@ import type { CityGeometry } from './types';
 export type MarkingSource = CrossingSource & Pick<CityGeometry, 'country'>;
 
 const LINE_CLEAR_M = 0.5;
+
+/** TASK-497: at each point of the lane's `edge`, the `kerb` point instead where it lies further
+ * out from the lane's line. */
+function outermost(lane: CLane, edge: Vec2[], kerb: Vec2[]): Vec2[] {
+  return edge.map((p, i) => {
+    const c = lane.polyline[i]!,
+      k = kerb[i]!;
+    const d = Math.hypot(p.x - c.x, p.y - c.y);
+    if (d === 0) return p;
+    const out = ((k.x - c.x) * (p.x - c.x) + (k.y - c.y) * (p.y - c.y)) / d;
+    return out > d ? k : p;
+  });
+}
 /** TASK-215 (M2): an inner road's lanes carry lane lines from this length (the audit's 15 m). */
 const INNER_LINES_M = 15;
 
@@ -495,6 +509,7 @@ function buildRoadMarkings(
   source: MarkingSource | undefined,
   markingTheme: MarkingTheme,
 ) {
+  const compiled = city;
   city = mouthLanes(transitionLanes(city), city, road);
   road = city.roads[road.idx]!;
   const belowShapes: MarkingShape[] = [],
@@ -658,8 +673,18 @@ function buildRoadMarkings(
             : side < 0 && (road.corridorId !== null || road.roadClass === 'ramp')
               ? markingTheme.colors.centre
               : undefined;
-        // Compiled edges follow tapers and the road's lane-block normals.
-        const boundary = side < 0 ? edges.left : edges.right;
+        // Compiled edges follow tapers and the road's lane-block normals; on a transition road,
+        // the kerb where it runs outside them (TASK-497, `transitionKerbs`).
+        const kerbs = transitionKerbs(city, road, compiled);
+        const boundary = kerbs
+          ? outermost(
+              lane,
+              side < 0 ? edges.left : edges.right,
+              side < 0 ? kerbs.left : kerbs.right,
+            )
+          : side < 0
+            ? edges.left
+            : edges.right;
         for (const insetM of yellow ? KERB_LINES[yellow].insetsM : [0.15]) {
           const inset = parallelOffset(boundary, -side * insetM);
           const ratio = cumulativeLengths(inset).at(-1)! / lane.lengthM;
@@ -1582,7 +1607,9 @@ export function approachMarkings(city: CompiledCity, lane: CLane, crossingFarM =
     turns:
       road.group === undefined &&
       differ &&
-      (before !== null || arrowRoom(lane, crossingFarM)) &&
+      // TASK-497: none on a lane that opens only past the transition road (`opensAt`): its arrow
+      // there would lie on its neighbour's.
+      (before !== null ? !lane.opensAt : arrowRoom(lane, crossingFarM)) &&
       !onOtherRoad(city, lane, arrowAt)
         ? turns
         : [],
@@ -2731,14 +2758,60 @@ function buildNodeMarkings(
   return [
     ...guides,
     ...stripLines(city, node, markingTheme),
-    ...paintedGores(city, node).flatMap((g) =>
-      hatchGeometry(g.ring, g.heading, g.road, g.holes, markingTheme).map((shape) => ({
-        ...shape,
-        gore: g,
-      })),
-    ),
+    ...paintedGores(city, node)
+      .filter((g) => goreHatched(city, node, g, markingTheme))
+      .flatMap((g) =>
+        hatchGeometry(g.ring, g.heading, g.road, g.holes, markingTheme).map((shape) => ({
+          ...shape,
+          gore: g,
+        })),
+      ),
     ...miniRoundaboutMarkings(city, node, markingTheme),
   ];
+}
+
+/**
+ * TASK-499: whether a gore piece (`paintedGores`) is hatched. Its pavement is drawn either way.
+ * - Both its sides are carriageway of one level: the gore's two roads and its node lie on one grade.
+ *   Chevron gore markings stand between the edge lines of two carriageways, on the paved surface
+ *   between them (TSRGD 2016 diagram 1040; MUTCD 2009 section 3B.24); between a road on a deck or
+ *   in a cutting and one at another level is a wall or a parapet, not pavement.
+ * - It holds one whole chevron stride. A cut (by lanes drawn over the gore, or at a stop line)
+ *   can leave a stub of the gore: an outline with a stripe or two and a thin tail, which reads as
+ *   no marking of any guidance (York `n:1211` once `r:1213`'s lane lay over most of its gore;
+ *   Boston `n:585`, a stub between the tunnel tubes). The room for chevrons is the piece inside
+ *   its outline where a stripe fits (a part thinner than a stripe is a solid sliver of outline);
+ *   a chevron's arms run back at 45 degrees to the outline, so a piece holds one whole chevron
+ *   wherever the pattern falls when that room is at least one spacing plus half its width long.
+ */
+function goreHatched(
+  city: CompiledCity,
+  node: CNode,
+  gore: PaintedGore,
+  markingTheme: MarkingTheme,
+): boolean {
+  if (gore.surface.roads.some((i) => city.roads[i]!.grade !== node.grade)) return false;
+  const line = markingTheme.classes[gore.road.roadClass].channel.widthM,
+    stripe = markingTheme.hatch.widthM;
+  const spacing = highway(gore.road)
+    ? markingTheme.hatch.highwaySpacingM
+    : markingTheme.hatch.townSpacingM;
+  const cos = Math.cos(gore.heading),
+    sin = Math.sin(gore.heading);
+  const room = offsetRings(
+    offsetRings([gore.ring, ...gore.holes], -(line + stripe / 2)),
+    stripe / 2,
+  );
+  return room
+    .filter((ring) => areaD(ring) > 0)
+    .some((ring) => {
+      const along = ring.map((p) => p.x * cos + p.y * sin),
+        across = ring.map((p) => -p.x * sin + p.y * cos);
+      return (
+        Math.max(...along) - Math.min(...along) >=
+        spacing + (Math.max(...across) - Math.min(...across)) / 2
+      );
+    });
 }
 
 /**

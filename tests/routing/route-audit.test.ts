@@ -30,7 +30,8 @@ test.each(['grid', 'town', 'Sindelfingen'])(
     if (name === 'Sindelfingen') expect(report.routable).toBeGreaterThan(5000);
     else expect(report.routable).toBe(report.pairs);
   },
-  limit(60_000),
+  // Sindelfingen took 44 s on CI on 2026-12-07, close to 60: allow 120 s.
+  limit(120_000),
 );
 
 test('audit catches a clamped lane drop even though its compiled movement exists', () => {

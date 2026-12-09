@@ -121,10 +121,13 @@ const pins = [
     id: 'heathrow',
     // TASK-440 phase 2: on the Heathrow archive rebuilt with the gain tapers (pk:11453 holds 1 bay, not 2);
     // TASK-437 phase 4 on top: rebuilt again with Rule B (p:10691's connector, three strips, bays unchanged).
-    compiled: '6a7a99894b5386b4567945e9dc12473fea2f444a3aa2458fdaaf13c7f8db6821',
-    state: [2094750707, 3440532742],
+    // TASK-498: the arm rules move 16 roads' lanes (n:2731, n:3615, n:3790, n:3859 and the blocks
+    // they share a rule with); rebuilt, two connectors and two roadside parkings follow. The graph,
+    // the bus stops on those lanes and the startup state move; the board does not.
+    compiled: '63200c88e777c3c407c7f49b90d64fe9e78b300c678b058160f51f0f16ac4d54',
+    state: [3229578163, 4234587222],
     board: '435dc959537475c17c6bf90a6934b8882ab64c0773940341c03a49d4c60e3e98',
-    transit: '91d50e4ac03dbca582eccbff5255bf4eb702700486f8de820670d03ed9a8cc9a',
+    transit: '7b08f20e4e9c2d0804fb5aae759aed6d356d124b7bb3996d2b4646c90a45d762',
   },
 ];
 

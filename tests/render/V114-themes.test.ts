@@ -72,7 +72,8 @@ test.each(tierCities(['munich', 'sindelfingen'] as const))(
           // TASK-494: n:27's gore ends at r:958's stop lines at n:647.
           // Merge with main 4fa981f3, York 45 (bands squared to their lanes) and the rebuilt archives (strip ends at moved bands).
           // TASK-432: bays stand up to Munich's lot junction corners, clear of the lots' circulation; the aisles crossing its service drives are drawn to their junctions.
-          'ce39b209c68b47f87a240d632797251887c255ed8abec74410dc9feceeb8a0ff'
+          // TASK-499: gores between roads of two levels (n:201, n:320) and stubs holding no whole chevron (n:27, n:194) are paved, not hatched.
+          'cb78b8e6b4061541970b5f6e55c0652b369f6da1c9157de01c4fbff5c651aac2'
         : // TASK-175: compiled nodes, roads and lanes gain `grade`; with it stripped every pin equals 6ea2994's.
           // TASK-214: lanes through splits and merges (Sindelfingen geometry moves by millimetres).
           // TASK-240: arrows of the junction ahead on r:1057 and r:821.
@@ -97,7 +98,9 @@ test.each(tierCities(['munich', 'sindelfingen'] as const))(
           // TASK-432: lot aisle corners take 1.5 m curbs; bays stand up to a lot's own junction corners;
           // no access sign or keep-clear box on a lot's own drive.
           // TASK-432: corner bays that would cut a bay or an entry off are left out (the courtyard lot pk:1476 keeps its passage).
-          'bdba3bb6217aad4ea1172411c780bd9c923ef0a9e0b333e697dd879daac914be',
+          // TASK-499: the gore at n:462 holds no whole chevron: paved, not hatched.
+          // TASK-497 on top: Sindelfingen's r:595 and r:1058 at Tor 5 keep off the building at n:594 by the imported side room (r:1058's outer lane opens 2.5 m on).
+          '0c1d8a6ad761f9108373cd0d6aa759bd0b2d649f99b290640e0b42834eef514c',
     );
     expect(loadAuditCity(name).markingTheme).toBe('de');
   },

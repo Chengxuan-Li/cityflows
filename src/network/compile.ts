@@ -560,6 +560,7 @@ export function compile(city: City, deferWalk?: (finish: () => void) => void): C
       original.taperStartM = lane.taperStartM;
       original.taperEndM = lane.taperEndM;
       if (lane.narrow) original.narrow = lane.narrow;
+      if (lane.opensAt) original.opensAt = lane.opensAt;
     }
   }
   // TASK-214: where a side-by-side block runs on through a plain node, both roads place their lane
