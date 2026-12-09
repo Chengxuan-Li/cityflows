@@ -1418,11 +1418,30 @@ on a shorter one), along it, and off it an eighth of a turn before its exit lane
 lane on its tangent; points still within 1 m of the island are pushed out to it. Lane ends stay.
 One path serves every class: trucks and buses follow it and may overrun the traversable island.
 The node's conflicts and zones (5.3) are then computed again on the new paths.
+TASK-502, lanes of one road part: after the junction polygon, where two movements from different
+lanes of one road neither cross nor end in one lane and their centre lines come nearer than
+`PART_M` (the design car's 1.8 m and 0.3 m), both move apart across their own headings, each by
+half of what is missing, over the stretch where they are near, on ramps no steeper than 1:4 back
+to their lane ends (which, with their headings, stay). The target is less where an end of one
+already lies nearer the other path (the lanes there are that close). A path moves at most 1 m,
+crosses no path at the node it did not cross, comes within a body of no other road's path it
+was clear of, and keeps its surface (half its narrower lane either side) inside the outline the
+unparted paths drew, where it was inside (parting uses the paved surface there is and paves none). A pair that cannot part within these
+bounds keeps its shape, and one that stays nearer than `PART_M` less 0.1 m folds (5.3). Not at
+mini-roundabouts, whose paths are drawn round the island afterwards.
 
 ### 5.3 Conflicts and priority
 
 - Two movements at the same node conflict if their sampled polylines cross, or they end in the
-  same lane. Movements from the same lane never conflict with each other.
+  same lane. Movements from the same lane never conflict with each other. TASK-447 C: they also
+  conflict where the bodies of two cars following them meet, their centre lines nearer than the
+  design car's width (1.8 m); such a pair shares a signal green and is ordered at its zone.
+- TASK-502, a fold: two movements from lanes of one road whose centre lines still come nearer than
+  a body and its margin (`PART_M` less 0.1 m, 2.0 m) after the paths part (5.2) conflict too. Where their ranks differ the rank orders them; of two of one rank, the
+  one whose path moves farther across towards the other (its end against its start, across its
+  lane's end heading; of two that move as far, the one that turns more) takes half a rank less:
+  it yields to the movement that keeps its line, the zip merge at a lane reduction (StVO §7(4),
+  Highway Code rule 134, MUTCD 3B.09), and to nothing it did not yield to before.
 - `classRank`: motorway 8, trunk 7, primary 6, secondary 5, tertiary 4, residential 3,
   service 2, ramp uses the rank of the road it joins minus one (minimum 1).
 - `priority = majorRank * 10 + turnRank` where `majorRank` is the incoming road's classRank,

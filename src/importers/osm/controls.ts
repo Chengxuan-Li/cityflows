@@ -1,5 +1,6 @@
 import { polylineLength } from '../../geo/polyline';
 import { intoInnerLane, type CompiledCity, type Diagnostic } from '../../network';
+import { bodiesOnly } from '../../network/conflicts';
 import { MINI_ROUNDABOUT } from '../../network/junctions';
 import type { City, Node, Road } from '../../schema';
 import { generateGroupSignalProgram, generateSignalProgram } from '../../network/signal-program';
@@ -144,9 +145,14 @@ export function assignSignalLanes(city: City, signals: string[], compiled: Compi
       const others = (idx: number) => compiled.lanes[compiled.movements[idx]!.fromLane]!.out.length;
       for (const idx of [...group].sort((a, b) => others(a) - others(b) || a - b)) {
         const m = compiled.movements[idx]!;
+        // TASK-502: two lanes whose paths only come near (a fold) share the green; the fold's
+        // yield orders them at the zone, so neither gives up the pair.
         if (
           !accepted.some(
-            (other) => m.conflicts.includes(other) && !intoInnerLane(compiled, m, other),
+            (other) =>
+              m.conflicts.includes(other) &&
+              !bodiesOnly(m, compiled.movements[other]!) &&
+              !intoInnerLane(compiled, m, other),
           )
         ) {
           accepted.push(idx);

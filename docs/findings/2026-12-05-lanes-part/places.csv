@@ -1,0 +1,94 @@
+city,place,lists,changed pixels,result
+boston-logan,s28,1205-screen 1206-screen,0,identical
+boston-logan,s45,1205-screen 1206-screen,0,identical
+boston-logan,s51,1205-screen 1206-screen,0,identical
+boston-logan,s59,1205-screen 1206-screen,0,identical
+boston-logan,s64,1205-screen 1206-screen,0,identical
+freiburg,n14,1205-recheck 1206-recheck,18,geometry unchanged; junction guide dashes follow the parted paths (not worse)
+freiburg,n1713,1205-recheck 1206-recheck,0,identical
+freiburg,n18,1205-recheck 1206-recheck,467,geometry unchanged; junction guide dashes follow the parted paths (not worse)
+freiburg,n651,1205-recheck 1206-recheck,0,identical
+freiburg,n799,1205-recheck 1206-recheck,0,identical
+freiburg,r1177-r1078,1205-recheck 1206-recheck,51,geometry unchanged; junction guide dashes follow the parted paths (not worse)
+freiburg,r1364-r433,1205-recheck 1206-recheck,0,identical
+freiburg,s03,1205-screen 1206-screen,0,identical
+freiburg,s10,1205-screen 1206-screen,51,geometry unchanged; junction guide dashes follow the parted paths (not worse)
+freiburg,s15,1205-screen 1206-screen,58,geometry unchanged; junction guide dashes follow the parted paths (not worse)
+freiburg,s17,1205-screen 1206-screen,68,geometry unchanged; junction guide dashes follow the parted paths (not worse)
+freiburg,s20,1205-screen 1206-screen,0,identical
+freiburg,s23,1205-screen 1206-screen,179,geometry unchanged; junction guide dashes follow the parted paths (not worse)
+freiburg,s25,1205-screen 1206-screen,0,identical
+freiburg,s37,1205-screen 1206-screen,0,identical
+freiburg,s40,1205-screen 1206-screen,0,identical
+freiburg,s43,1205-screen 1206-screen,55,geometry unchanged; junction guide dashes follow the parted paths (not worse)
+freiburg,s49,1205-screen 1206-screen,0,identical
+freiburg,s58,1205-screen 1206-screen,1,geometry unchanged; junction guide dashes follow the parted paths (not worse)
+freiburg,s60,1205-screen 1206-screen,182,geometry unchanged; junction guide dashes follow the parted paths (not worse)
+heathrow,13,1205-recheck 1206-recheck,117,geometry unchanged; junction guide dashes follow the parted paths (not worse)
+heathrow,26,1205-recheck 1206-recheck,319,geometry unchanged; junction guide dashes follow the parted paths (not worse)
+heathrow,32,1205-recheck 1206-recheck,0,identical
+heathrow,42,1205-recheck 1206-recheck,0,identical
+heathrow,e02,1206-new,318,geometry unchanged; junction guide dashes follow the parted paths (not worse)
+heathrow,s11,1205-screen 1206-screen,112,geometry unchanged; junction guide dashes follow the parted paths (not worse)
+heathrow,s19,1205-screen 1206-screen,0,identical
+heathrow,s21,1205-screen 1206-screen,59,geometry unchanged; junction guide dashes follow the parted paths (not worse)
+heathrow,s22,1205-screen 1206-screen,318,geometry unchanged; junction guide dashes follow the parted paths (not worse)
+heathrow,s24,1205-screen 1206-screen,0,identical
+heathrow,s25,1205-screen 1206-screen,0,identical
+heathrow,s28,1205-screen 1206-screen,0,identical
+heathrow,s30,1205-screen 1206-screen,0,identical
+heathrow,s37,1205-screen 1206-screen,0,identical
+heathrow,s45,1205-screen 1206-screen,0,identical
+heathrow,s51,1205-screen 1206-screen,0,identical
+heathrow,s53,1205-screen 1206-screen,0,identical
+heathrow,s56,1205-screen 1206-screen,0,identical
+heathrow,s63,1205-screen 1206-screen,0,identical
+heathrow,s66,1205-screen 1206-screen,12,geometry unchanged; junction guide dashes follow the parted paths (not worse)
+heathrow,w20,1205-recheck 1206-recheck,0,identical
+heathrow,x04,1206-new,0,identical
+london-city-airport,13,1205-recheck 1206-recheck,0,identical
+london-city-airport,s02,1205-screen 1206-screen,81,geometry unchanged; junction guide dashes follow the parted paths (not worse)
+london-city-airport,s12,1205-screen 1206-screen,0,identical
+london-city-airport,s13,1205-screen 1206-screen,0,identical
+london-city-airport,s22,1205-screen 1206-screen,0,identical
+london-city-airport,s29,1205-screen 1206-screen,78,geometry unchanged; junction guide dashes follow the parted paths (not worse)
+london-city-airport,s34,1205-screen 1206-screen,0,identical
+london-city-airport,s35,1205-screen 1206-screen,0,identical
+london-city-airport,s40,1205-screen 1206-screen,0,identical
+london-city-airport,s42,1205-screen 1206-screen,0,identical
+london-city-airport,w02,1205-recheck 1206-recheck,0,identical
+london-city-airport,w04,1205-recheck 1206-recheck,31,geometry unchanged; junction guide dashes follow the parted paths (not worse)
+luebeck,L13,1205-recheck 1206-recheck,0,identical
+luebeck,e01,1206-new,0,identical
+luebeck,s13,1205-screen 1206-screen,0,identical
+luebeck,s19,1205-screen 1206-screen,0,identical
+luebeck,s21,1205-screen 1206-screen,0,identical
+luebeck,s27,1205-screen 1206-screen,80,geometry unchanged; junction guide dashes follow the parted paths (not worse)
+luebeck,s30,1205-screen 1206-screen,0,identical
+luebeck,s50,1205-screen 1206-screen,0,identical
+luebeck,x04,1206-new,0,identical
+luebeck,x05,1206-new,0,identical
+munich,n27,1205-recheck 1206-recheck,0,identical
+munich,s13,1205-screen 1206-screen,0,identical
+munich,s14,1205-screen 1206-screen,0,identical
+munich,s15,1205-screen 1206-screen,0,identical
+munich,s16,1205-screen 1206-screen,0,identical
+munich,s18,1205-screen 1206-screen,0,identical
+munich,s26,1205-screen 1206-screen,0,identical
+munich,s32,1205-screen 1206-screen,0,identical
+munich,s50,1205-screen 1206-screen,0,identical
+munich,s52,1205-screen 1206-screen,0,identical
+philadelphia,P22,1205-recheck 1206-recheck,0,identical
+philadelphia,s04,1205-screen 1206-screen,0,identical
+philadelphia,s24,1205-screen 1206-screen,0,identical
+philadelphia,s29,1205-screen 1206-screen,0,identical
+philadelphia,s30,1205-screen 1206-screen,0,identical
+philadelphia,s38,1205-screen 1206-screen,0,identical
+sindelfingen,n87,1205-recheck 1206-recheck,0,identical
+sindelfingen,s43,1205-screen 1206-screen,0,identical
+sindelfingen,s58,1205-screen 1206-screen,0,identical
+york,s06,1205-screen 1206-screen,0,identical
+york,s14,1205-screen 1206-screen,0,identical
+york,s39,1205-screen 1206-screen,0,identical
+york,s46,1205-screen 1206-screen,81,geometry unchanged; junction guide dashes follow the parted paths (not worse)
+zurich-airport,x08,1206-new,0,identical

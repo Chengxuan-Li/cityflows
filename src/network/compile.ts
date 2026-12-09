@@ -37,7 +37,7 @@ import {
   throughPath,
   transitionShifts,
 } from './junctions';
-import { generateMovements, miniRoundaboutPaths } from './movements';
+import { generateMovements, miniRoundaboutPaths, partPaths } from './movements';
 import { compileSignal, compileSignalWalk } from './signals';
 import { compileGroups, memberProgram } from './groups';
 import { buildLaneSpatial } from './spatial';
@@ -632,6 +632,8 @@ export function compile(city: City, deferWalk?: (finish: () => void) => void): C
       movements,
       medianRoads,
     );
+    // TASK-502: paths from neighbouring lanes of one road part, on the surface the outline paves.
+    partPaths(node, movements, lanes);
     populateConflicts(node, movements, lanes);
   }
   corridorSurfaces(roads);

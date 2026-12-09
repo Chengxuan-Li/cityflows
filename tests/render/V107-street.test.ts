@@ -196,7 +196,8 @@ const baselines = {
   // TASK-447 merged on main 76de5daa: main's Munich geometry with the parking rules (4, H, G, F) on top.
   // TASK-432: Munich's lot aisles that cross its service drives end at junctions there (r:10881-r:10888); bays stand up to the lots' own junction corners, clear of their circulation.
   // TASK-503: lot bays a turning van's body sweeps are left out (lot capacities follow).
-  'munich-donnersberger': '930516143877fb4f1c994b57fa556a01212d88287edc942a2bbe9e1facbc89d0',
+  // TASK-502 merged with TASK-497 and TASK-503: lanes of one road part or fold (8 Munich nodes) on 497's side room and 503's bays.
+  'munich-donnersberger': '28c10da306e64908533656b3e873455c4a0eff8bf95beb685a988dc40072a1f1',
   // TASK-136/151: Sindelfingen's 18 crossing facilities gain `spans`, `stops` and `railSpans`; without them it equals main's pin.
   // TASK-175: compiled nodes, roads and lanes gain `grade`; with it stripped every pin equals 6ea2994's.
   // TASK-180: generated signal programs are fixed-time again (no `actuated`, as before TASK-170).
@@ -224,7 +225,8 @@ const baselines = {
   // TASK-432: corner bays that would cut a bay or an entry off are left out (the courtyard lot pk:1476 keeps its passage).
   // TASK-497: Sindelfingen's r:595 and r:1058 at Tor 5 keep off the building at n:594 by the imported side room (r:1058's outer lane opens 2.5 m on).
   // TASK-503: lot bays a turning van's body sweeps are left out (lot capacities follow).
-  'sindelfingen-a81': '3835cb39f0b60b39d8f8d0c1fa98b7a8f120f6904508f3bc13bfc425e20ee45a',
+  // TASK-502 merged with TASK-497 and TASK-503: lanes of one road part or fold (4 Sindelfingen nodes) on 497's side room and 503's bays.
+  'sindelfingen-a81': '04aa6ac8447356ac10db94bc3768be3386f684fb32ca9d287586d2a335e2e2a7',
 };
 const lampCounts = {
   grid: [0, 0],
