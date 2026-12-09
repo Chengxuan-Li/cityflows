@@ -13,6 +13,11 @@ export function runwayCentreline(airport: Airport, runway: Runway): Vec2[] {
   return runway.edges.flatMap((id, i) => airport.edges[id]!.line.slice(i ? 1 : 0));
 }
 
+/** A runway's pavement along `path`: square ends, mitred bends. */
+export function runwayOutline(path: Vec2[], widthM: number): Vec2[][] {
+  return inflatePathsD([path], widthM / 2, JoinType.Miter, EndType.Butt, 2, 2);
+}
+
 /** Outer rings with the holes inside each (Clipper's outers wind positive). */
 function polygons(paths: Vec2[][]): Vec2[][][] {
   const outers = paths.filter((p) => areaD(p) > 0).sort((a, b) => areaD(a) - areaD(b));
@@ -52,16 +57,24 @@ export function airsideAreas(airport: Airport): AirsideArea[] {
   const onRunway = new Set<string>();
   const runwayPaths = Object.values(airport.runways).flatMap((runway) => {
     runway.edges.forEach((id) => onRunway.add(id));
-    const line = runwayCentreline(airport, runway);
-    return [line, ...runway.stopways].flatMap((path) =>
-      inflatePathsD([path], runway.widthM / 2, JoinType.Miter, EndType.Butt, 2, 2),
-    );
+    // TASK-508: a stopway that starts at a runway end continues the runway's path, so the two
+    // butt ends, a fraction of a degree apart, leave no notch to the end node between them.
+    let line = runwayCentreline(airport, runway);
+    const loose: Vec2[][] = [];
+    const same = (p: Vec2, q: Vec2) => Math.hypot(p.x - q.x, p.y - q.y) < 0.01;
+    for (const stopway of runway.stopways) {
+      if (same(stopway.at(-1)!, line[0]!)) line = [...stopway, ...line.slice(1)];
+      else if (same(stopway[0]!, line[0]!)) line = [...stopway.toReversed(), ...line.slice(1)];
+      else if (same(stopway[0]!, line.at(-1)!)) line = [...line, ...stopway.slice(1)];
+      else if (same(stopway.at(-1)!, line.at(-1)!))
+        line = [...line, ...stopway.toReversed().slice(1)];
+      else loose.push(stopway);
+    }
+    return [line, ...loose].flatMap((path) => runwayOutline(path, runway.widthM));
   });
   for (const edge of Object.values(airport.edges))
     if (edge.kind === 'runway' && !onRunway.has(edge.id))
-      runwayPaths.push(
-        ...inflatePathsD([edge.line], edge.widthM / 2, JoinType.Miter, EndType.Butt, 2, 2),
-      );
+      runwayPaths.push(...runwayOutline(edge.line, edge.widthM));
   if (runwayPaths.length)
     for (const rings of polygons(unionD(runwayPaths, FillRule.NonZero)))
       areas.push({ kind: 'runway', rings });
