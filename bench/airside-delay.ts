@@ -1,7 +1,7 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { performance } from 'node:perf_hooks';
 import { nearestOnPolyline } from '../src/geo/polyline';
-import { aircraftTypes } from '../src/schema/aircraft';
+import { aircraftCode, aircraftCodes, aircraftTypes } from '../src/schema/aircraft';
 import { compile } from '../src/network';
 import { compileAirside } from '../src/network/airside';
 import { openProject } from '../src/project/open';
@@ -16,6 +16,7 @@ import {
   runwayConflictCheck,
 } from '../tests/sim/aircraft-checks';
 import { groundOverlaps } from '../tests/sim/ground-vehicle-checks';
+import { taxiTurnCounter } from './taxi-turns';
 
 // TASK-317 / TASK-312: the airside alone (no roads, no rendering), sampled every simulated
 // second, with each movement's time split by the state it spends it in.
@@ -260,6 +261,13 @@ const ground =
         drainTurnarounds: () => operations.drainTurnarounds(),
       })
     : null;
+// TASK-506: reverse exits and zig-zags over triangle fillets, from the sampled routes.
+const taxiTurns = taxiTurnCounter(graph);
+const codeOfType = (typeId: string) => {
+  const type = aircraftTypes.find((t) => t.id === typeId);
+  const code = type && aircraftCode(type);
+  return code ? aircraftCodes.indexOf(code) : undefined;
+};
 let vehicleAircraftOverlaps = 0;
 let vehicleOverlaps = 0;
 const vehicleOverlapExamples: (ReturnType<typeof groundOverlaps> & { timeS: number })[] = [];
@@ -271,6 +279,7 @@ for (let step = startS * 10; step < endS * 10; step++) {
   ground?.step(timeS);
   if (step % 10) continue;
   const poses = fleet.snapshot();
+  taxiTurns.sample(poses, codeOfType);
   if (ground && checks) {
     const found = groundOverlaps(ground.snapshot(), poses);
     vehicleAircraftOverlaps += found.withAircraft.length;
@@ -616,6 +625,7 @@ const summary = {
   landings: perEnd(touchdowns),
   takeoffs: perEnd(rollStarts),
   departureCounts: fleet.departureCounts(),
+  taxiTurns: taxiTurns.summary(),
 };
 writeFileSync(output, JSON.stringify({ ...summary, arrivals, departures }, null, 2));
 console.info(JSON.stringify(summary, null, 1));
