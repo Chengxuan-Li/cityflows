@@ -961,7 +961,9 @@ export class Scene3D {
       this.sun.shadow.map = null;
     }
     // PCF with a wider sampling disk: three removed PCFSoftShadowMap (r187).
-    this.sun.shadow.radius = v.shadowSoft ? 3 : 1;
+    this.sun.shadow.radius = v.shadowSoft ? 3 * v.shadowSoftness : 1;
+    // The drawn styles fit the shadow map tighter and draw crisp by default; soft follows the setting.
+    this.styles.shadowRadius = v.shadowSoft ? 3 * v.shadowSoftness : 1;
     // Each material applies the tone curve in its own shader: request every new program at once.
     const toneMapping = toneMappings[v.toneMapping];
     if (this.renderer.toneMapping !== toneMapping) {
@@ -977,6 +979,7 @@ export class Scene3D {
       shadowRange: v.shadowRange,
       shadowResolution: size,
       shadowSoft: v.shadowSoft,
+      shadowSoftness: v.shadowSoftness,
       casters: v.casters,
       renderScale: v.renderScale,
       pixelRatio: this.renderer.getPixelRatio(),

@@ -221,6 +221,8 @@ export class StylePass {
   /** The visual settings' ambient occlusion and bloom, for the styles that take them. */
   occlusion = false;
   bloom = false;
+  /** The shadows' filter radius in texels: 1 crisp, more with the Soft setting. */
+  shadowRadius = 1;
   /** TASK-510's sky and haze settings, for the styles that take its effects. */
   sky = true;
   haze = true;
@@ -485,7 +487,7 @@ export class StylePass {
       full,
       Math.max(halfHeight * camera.aspect, halfHeight / pitch) * 1.15 + 120,
     );
-    sun.shadow.radius = 1;
+    sun.shadow.radius = this.shadowRadius;
     shadow.left = shadow.bottom = -extent;
     shadow.right = shadow.top = extent;
     shadow.updateProjectionMatrix();

@@ -2,6 +2,7 @@ import { useMemo, useState, type ReactNode } from 'react';
 import {
   addsOffline,
   blurRange,
+  shadowSoftnessRange,
   casters,
   category,
   climateZone,
@@ -492,6 +493,14 @@ export function VisualQuality() {
                 onChange={(value) => update({ shadowSoft: value === 'soft' })}
               />
             </div>
+            {visual.shadows && visual.shadowSoft && (
+              <Level
+                label="Edge width"
+                value={visual.shadowSoftness}
+                range={shadowSoftnessRange}
+                onChange={(shadowSoftness) => update({ shadowSoftness })}
+              />
+            )}
             <fieldset className="quality-casters" disabled={!visual.shadows}>
               <legend>Shadow casters</legend>
               {casters

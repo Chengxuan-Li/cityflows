@@ -286,6 +286,12 @@ describe('V341 settings', () => {
       ambientOcclusion: true,
       bloom: true,
     });
+    // Soft shadows' edge width: the viewer's, clamped, and no preset of its own.
+    expect(parseVisual({}).shadowSoftness).toBe(1);
+    expect(parseVisual({ shadowSoftness: 2.5 }).shadowSoftness).toBe(2.5);
+    expect(parseVisual({ shadowSoftness: 40 }).shadowSoftness).toBe(3);
+    expect(parseVisual({ shadowSoftness: 'wide' }).shadowSoftness).toBe(1);
+    expect(currentPreset({ ...defaultVisual, shadowSoftness: 2 })).toBe('balanced');
   });
 
   test('presets: Balanced is the default, a change shows Custom, Cinematic is offline', () => {

@@ -32,6 +32,8 @@ export const mapStyles: readonly MapStyle[] = [
 export type ToneMapping = 'off' | 'highlights' | 'neutral' | 'agx' | 'aces';
 export const toneMappings: readonly ToneMapping[] = ['off', 'highlights', 'neutral', 'agx', 'aces'];
 export const blurRange = { min: 0.25, max: 3, step: 0.05 } as const;
+/** Soft shadows' width over the preset's: 1 is Soft as the presets set it. */
+export const shadowSoftnessRange = { min: 0.25, max: 3, step: 0.05 } as const;
 
 export interface VisualSettings {
   mode: LightingMode;
@@ -61,6 +63,9 @@ export interface VisualSettings {
   shadowRange: ShadowRange;
   shadowResolution: ShadowResolution;
   shadowSoft: boolean;
+  /** With soft shadows, how wide their edges blur, over Soft's own width (the viewer's, not a
+   * preset's). */
+  shadowSoftness: number;
   casters: Record<Caster, boolean>;
   speciesMix: SpeciesMix;
   /** Custom mix weights, 0 to 1 per kit. */
@@ -173,6 +178,7 @@ export const defaultVisual: VisualSettings = {
   shadowRange: 'near',
   shadowResolution: 2048,
   shadowSoft: false,
+  shadowSoftness: 1,
   casters: mapCasters,
   speciesMix: 'map',
   kitWeights: speciesMixes.temperate,
@@ -410,6 +416,12 @@ export function parseVisual(value: unknown): VisualSettings {
       d.shadowResolution,
     ),
     shadowSoft: typeof v.shadowSoft === 'boolean' ? v.shadowSoft : d.shadowSoft,
+    shadowSoftness: finite(
+      v.shadowSoftness,
+      shadowSoftnessRange.min,
+      shadowSoftnessRange.max,
+      d.shadowSoftness,
+    ),
     casters: record(v.casters, casters, d.casters, (x, f) => (typeof x === 'boolean' ? x : f)),
     speciesMix: oneOf(
       v.speciesMix,
