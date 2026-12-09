@@ -88,6 +88,11 @@ export interface VisualSettings {
   weather: WeatherPreset;
   clouds: boolean;
   precipitation: boolean;
+  /** TASK-513: trees follow the place's phenology: bare broadleaves in winter, autumn colours,
+   * spring blossom. Off keeps TASK-341's trees and calendar seasons. */
+  seasonalTrees: boolean;
+  /** TASK-513: snow lies on the ground, roofs and crowns while the weather has snow cover. */
+  snowCover: boolean;
   /** TASK-400: shows the sidebar's Debug section. */
   developerTools: boolean;
 }
@@ -194,6 +199,8 @@ export const defaultVisual: VisualSettings = {
   weather: 'clear',
   clouds: false,
   precipitation: true,
+  seasonalTrees: true,
+  snowCover: true,
   developerTools: false,
 };
 
@@ -213,6 +220,8 @@ type PresetFields = Pick<
   | 'focalBlur'
   | 'clouds'
   | 'precipitation'
+  | 'seasonalTrees'
+  | 'snowCover'
 >;
 /** TASK-510: Low keeps the look before the effects; an effect is on from Balanced up only where
  * its frame cost at London City and Munich in 3D at 1920 x 1080 is at most 10% (owner rule,
@@ -226,6 +235,8 @@ const noEffects = {
   focalBlur: false,
   clouds: false,
   precipitation: false,
+  seasonalTrees: false,
+  snowCover: false,
 } as const;
 // TASK-511 (docs/findings/2026-12-09-511-weather): the rain and snow cost the GPU at most 6%, so
 // they are on from Balanced. The cloud layer costs up to 9.5% in three presets but 14% with rain at
@@ -238,14 +249,29 @@ const effects = {
   focalBlur: false,
   clouds: false,
   precipitation: true,
+  // TASK-513 (docs/findings/2026-12-09-513-season): the seasonal trees and the snow cover cost the
+  // GPU at most a few per cent (the README's table), so they are on from Balanced.
+  seasonalTrees: true,
+  snowCover: true,
 } as const;
-const effectsOf = ({ toneMapping, sky, haze, focalBlur, clouds, precipitation }: PresetFields) => ({
+const effectsOf = ({
   toneMapping,
   sky,
   haze,
   focalBlur,
   clouds,
   precipitation,
+  seasonalTrees,
+  snowCover,
+}: PresetFields) => ({
+  toneMapping,
+  sky,
+  haze,
+  focalBlur,
+  clouds,
+  precipitation,
+  seasonalTrees,
+  snowCover,
 });
 /** Quality presets move the settings whose cost or look is a matter of quality. Balanced is the
  * look before TASK-341; the light itself (mode, date, sources) is the viewer's and stays. */
@@ -466,14 +492,15 @@ export function parseVisual(value: unknown): VisualSettings {
     weather: oneOf(v.weather, weatherPresets, d.weather),
     developerTools: v.developerTools === true,
   };
-  // Settings stored before TASK-510 (or TASK-511's switches) take the effects of the preset they
+  // Settings stored before TASK-510 (or TASK-511's and TASK-513's switches) take the effects of the preset they
   // match, so Low stays as it was; custom settings take Balanced's.
   const e =
     Object.entries(qualityPresets).find(
       ([name, preset]) => currentPreset({ ...parsed, ...effectsOf(preset) }) === name,
     )?.[1] ?? d;
-  const flag = (key: 'sky' | 'haze' | 'focalBlur' | 'clouds' | 'precipitation') =>
-    typeof v[key] === 'boolean' ? (v[key] as boolean) : e[key];
+  const flag = (
+    key: 'sky' | 'haze' | 'focalBlur' | 'clouds' | 'precipitation' | 'seasonalTrees' | 'snowCover',
+  ) => (typeof v[key] === 'boolean' ? (v[key] as boolean) : e[key]);
   return {
     ...parsed,
     toneMapping: oneOf(v.toneMapping, toneMappings, e.toneMapping),
@@ -482,6 +509,8 @@ export function parseVisual(value: unknown): VisualSettings {
     focalBlur: flag('focalBlur'),
     clouds: flag('clouds'),
     precipitation: flag('precipitation'),
+    seasonalTrees: flag('seasonalTrees'),
+    snowCover: flag('snowCover'),
   };
 }
 
@@ -687,13 +716,50 @@ export function climateZone({ lat, lon }: LonLat): ClimateZone {
   return 'temperate';
 }
 
-/** The season foliage shows: the chosen one, or the date's in the place's hemisphere. The tropics
- * and dry belts keep their leaves. */
+/** TASK-513: the phenological seasons' first days of the year at 51°N, the mean latitude of the
+ * German Weather Service's (DWD) phenological network, from its phenological clock for Germany,
+ * 1991–2020. Each season starts with the DWD's lead phase:
+ * - spring with Erstfrühling, forsythia flowering, 25 March: blossom and the first leaves;
+ * - summer with Frühsommer, black elder flowering, 27 May: the crowns in full leaf;
+ * - autumn with Spätherbst, the pedunculate oak's leaves colouring, 17 October;
+ * - winter with the oak's leaf fall, 5 November: deciduous trees bare. */
+export const phenologyDays = { spring: 84, summer: 147, autumn: 290, winter: 309 } as const;
+
+/** The latitude a place's phenology follows. Hopkins' bioclimatic law (Hopkins 1918) puts spring 4
+ * days later, and autumn as much earlier, per degree poleward; it holds within a climate region.
+ * Eastern North America's continental climate is colder than western Europe's maritime one at the
+ * same latitude: half the plants at the Arnold Arboretum (Boston, 42.3°N) had turned or dropped
+ * their leaves by 19 and 20 October (2012 and 2013; Gallinat, Primack et al. 2015), the stage
+ * Germany's oaks reach about 27 October (midway between colouring and fall), 7 days later, so
+ * Boston follows the clock 10 degrees further north. The law is a mid-latitude rule: the latitude
+ * is kept within 12 degrees of the clock's. */
+export function phenologyLatitude({ lat, lon }: LonLat) {
+  const eastNorthAmerica = lat >= 25 && lat <= 60 && lon >= -100 && lon <= -50;
+  return Math.min(63, Math.max(39, Math.abs(lat) + (eastNorthAmerica ? 10 : 0)));
+}
+
+/** The phenological season on `date` (`YYYY-MM-DD`) at a place: the clock's days shifted by
+ * Hopkins' 4 days per degree from 51°N, half a year on in the southern hemisphere. */
+export function phenologySeason(date: string, place: LonLat): Season {
+  const [y, m, d] = date.split('-').map(Number) as [number, number, number];
+  const day = (Date.UTC(y, m - 1, d) - Date.UTC(y, 0, 1)) / 86400000 + 1;
+  const local = place.lat < 0 ? ((day + 181) % 365) + 1 : day;
+  const shift = 4 * (phenologyLatitude(place) - 51);
+  const at = phenologyDays;
+  if (local < at.spring + shift || local >= at.winter - shift) return 'winter';
+  if (local < at.summer + shift) return 'spring';
+  return local < at.autumn - shift ? 'summer' : 'autumn';
+}
+
+/** The season foliage shows: the chosen one, or the date's at the place: by its phenology with
+ * seasonal trees (TASK-513), else by calendar month in the place's hemisphere (TASK-341). The
+ * tropics and dry belts keep their leaves. */
 export function foliageSeason(settings: VisualSettings, origin?: LonLat): Season {
   if (settings.foliageSeason !== 'auto') return settings.foliageSeason;
   const place = lightPlace(settings, origin);
   const zone = climateZone(place);
   if (zone === 'tropical' || zone === 'arid') return 'summer';
+  if (settings.seasonalTrees) return phenologySeason(settings.date, place);
   const month = Number(settings.date.slice(5, 7));
   const shifted = place.lat < 0 ? ((month + 5) % 12) + 1 : month;
   return shifted >= 3 && shifted <= 5

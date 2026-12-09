@@ -65,6 +65,7 @@ import type { LonLat } from '../geo/projection';
 import { buildHalos, buildPools, type LightPoint } from './lights';
 import { tramStopSize } from '../render/tram-stops';
 import { buildVegetation, surfaceTexture, treeDetailM, type TreeLook } from './vegetation';
+import { setSnow, snowColours, snowUniforms, snowy } from './snow';
 import type { placeTrees, Tree } from '../render/vegetation';
 import { placeDetails, type placeStreet } from '../render/street';
 import { buildStreet } from './street';
@@ -200,6 +201,8 @@ export class Scene3D {
   private source: CityGeometry | undefined;
   private geometry: ReturnType<typeof buildGeometry> | undefined;
   private vegetation: ReturnType<typeof buildVegetation> | undefined;
+  /** TASK-513: whether the snowy materials' programs carry the snow term; unset after a rebuild. */
+  private snowShown: boolean | undefined;
   private streetCounts: ReturnType<typeof placeStreet>['counts'] | undefined;
   private street: ReturnType<typeof buildStreet> | undefined;
   private paint: Mesh[] = [];
@@ -488,8 +491,10 @@ export class Scene3D {
     }
     this.source = source;
     this.renderedTerrain = this.terrainEnabled;
-    const add = (shape: BufferGeometry, color: number, shadow = true) => {
+    // TASK-513: `lies`, the share of the weather's snow cover that lies on the surface (snow.ts).
+    const add = (shape: BufferGeometry, color: number, shadow = true, lies?: number) => {
       const mesh = new Mesh(shape, new MeshLambertMaterial({ color, side: DoubleSide }));
+      if (lies !== undefined) snowy(mesh.material, lies);
       mesh.receiveShadow = true;
       mesh.castShadow = shadow;
       this.content.add(mesh);
@@ -497,7 +502,15 @@ export class Scene3D {
     };
     // Large airfields share the same opaque asphalt texture across road surfaces. Drawing
     // an untextured copy underneath repeats the entire road and its shadow pass.
-    if (!city.airside) add(geometry.surfaces, style.asphalt, !terrain.grid);
+    // Snow on the carriageway: a fifth of the cover, grey slush. Winter service ploughs and grits
+    // the roads first and traffic melts and throws off the rest, so roads stay darker than the
+    // snowy ground; footways, cleared by the frontagers along a narrow path, half; car parks,
+    // cleared round the parked cars, 0.6; airside paving, cleared under the airport's snow plan
+    // (ICAO Annex 14), as roads.
+    const roadSnow = 0.2,
+      footSnow = 0.5,
+      lotSnow = 0.6;
+    if (!city.airside) add(geometry.surfaces, style.asphalt, !terrain.grid, roadSnow);
     if (terrain.grid) {
       // Ground asphalt cannot cast a useful shadow onto itself. Only decks and
       // raised approaches enter the shadow pass; their visible mesh is unchanged.
@@ -522,12 +535,12 @@ export class Scene3D {
       caster.layers.set(vehicleShadowLayer);
       this.content.add(caster);
     }
-    const asphalt = add(geometry.surfaces, style.asphalt, !terrain.grid);
+    const asphalt = add(geometry.surfaces, style.asphalt, !terrain.grid, roadSnow);
     const walk = buildWalk(city, renderedSource, geometry.heights);
     this.walk = {
-      sidewalks: add(walk.sidewalks, this.palette.walk.sidewalk, false),
-      footways: add(walk.footways, this.palette.walk.footway, false),
-      steps: add(walk.steps, this.palette.walk.steps, false),
+      sidewalks: add(walk.sidewalks, this.palette.walk.sidewalk, false, footSnow),
+      footways: add(walk.footways, this.palette.walk.footway, false, footSnow),
+      steps: add(walk.steps, this.palette.walk.steps, false, footSnow),
     };
     const footbridges = buildFootbridges(city, renderedSource, geometry.heights);
     this.footbridges = footbridges.group;
@@ -576,35 +589,37 @@ export class Scene3D {
       Object.fromEntries(Object.entries(this.night).map(([key, mesh]) => [key, mesh.count])),
     );
     add(geometry.slabs, 0x899b99);
-    const paint = add(geometry.markings, 0xffffff, false);
+    const paint = add(geometry.markings, 0xffffff, false, roadSnow);
     paint.material.vertexColors = true;
     this.paint = [
       paint,
-      add(geometry.crossings, markingThemes[cityMarkingTheme(source)].colors.stop, false),
+      add(geometry.crossings, markingThemes[cityMarkingTheme(source)].colors.stop, false, roadSnow),
     ];
     const lots = lotGeometry(city, renderedSource, terrain);
-    this.lotSurface = add(lots.surface, this.palette.context.parking, false);
+    this.lotSurface = add(lots.surface, this.palette.context.parking, false, lotSnow);
     const strips = stripGeometry(city, renderedSource, geometry.heights);
-    add(strips.surface, style.context.parking, false);
-    add(strips.paint, style.stall, false);
-    this.parkingStalls = add(lots.paint, style.stall, false);
+    add(strips.surface, style.context.parking, false, lotSnow);
+    add(strips.paint, style.stall, false, lotSnow);
+    this.parkingStalls = add(lots.paint, style.stall, false, lotSnow);
     this.parkingStalls.visible = this.parkingStallsVisible;
     this.canvas.dataset.parkingStalls = String(
       this.parkingStallsVisible
         ? (city.lots?.reduce((sum, lot) => sum + lot.stallCount, 0) ?? 0)
         : 0,
     );
-    const places = add(geometry.places, 0xffffff, false);
+    // Open ground, roofs and place areas take the whole cover.
+    const places = add(geometry.places, 0xffffff, false, 1);
     places.material.vertexColors = true;
     places.name = 'places';
     places.visible = this.placesVisible;
-    if (geometry.airside) add(geometry.airside, 0xffffff, false).material.vertexColors = true;
+    if (geometry.airside)
+      add(geometry.airside, 0xffffff, false, roadSnow).material.vertexColors = true;
     this.buildings = add(
       this.buildingDetails ? geometry.context.detailedBuildings : geometry.context.buildings,
       0xffffff,
     );
     this.buildings.material.dispose();
-    this.buildings.material = buildingMaterial(this.palette.buildings.window);
+    this.buildings.material = snowy(buildingMaterial(this.palette.buildings.window), 1);
     this.buildings.material.side = DoubleSide;
     this.canvas.dataset.contextBuildMs = geometry.context.buildMs.toFixed(1);
     this.canvas.dataset.buildingTriangles = JSON.stringify(geometry.context.buildingTriangles);
@@ -613,7 +628,7 @@ export class Scene3D {
     this.surroundings = add(geometry.context.ground, 0xffffff, false);
     this.surroundings.material.vertexColors = true;
     this.surroundings.material.dispose();
-    this.surroundings.material = groundMaterial();
+    this.surroundings.material = snowy(groundMaterial(), 1);
     // Broad terrain first, then water/green and lines, in one ordered mesh.
     // It cannot write depth against itself where context areas overlap.
     this.surroundings.material.depthWrite = false;
@@ -717,7 +732,7 @@ export class Scene3D {
         : ring
           ? new ShapeGeometry(new Shape(ring.map(({ x, y }) => new Vector2(x, -y))))
           : new PlaneGeometry(width, depth),
-      new MeshLambertMaterial({ color: this.palette.background }),
+      snowy(new MeshLambertMaterial({ color: this.palette.background }), 1),
     );
     this.ground.renderOrder = 2;
     // TASK-488: water below the land behind its banks, on flat ground (on terrain it stays flat).
@@ -765,6 +780,7 @@ export class Scene3D {
     this.applyCasters();
     this.lightKey = '';
     this.applyLight();
+    this.snowShown = undefined;
     this.compilePending = true;
   }
 
@@ -778,6 +794,7 @@ export class Scene3D {
       colour: v.foliageColour,
       variation: v.colourVariation,
       castShadow: v.casters.trees,
+      seasonal: v.seasonalTrees,
     };
     const key = JSON.stringify({ ...look, castShadow: undefined });
     if (key === this.treeLook) return;
@@ -799,12 +816,19 @@ export class Scene3D {
       this.vegetation.group.removeFromParent();
     }
     this.vegetation = buildVegetation(this.trees.trees, this.trees.groundAt, look);
+    // TASK-513: crowns and branches hold most of the snow on their upper faces; wind and
+    // their movement shed some, so 0.7 of the cover, up to 85° (snow.ts).
+    this.vegetation.group.traverse((object) => {
+      if (object instanceof InstancedMesh) snowy(object.material as MeshLambertMaterial, 0.7, 85);
+    });
+    this.snowShown = undefined;
     if (visible) {
       this.vegetation.natural.visible = visible.natural;
       this.vegetation.street.visible = visible.street;
     }
     this.content.add(this.vegetation.group);
     this.canvas.dataset.treeKits = JSON.stringify(this.vegetation.counts);
+    this.canvas.dataset.treeLook = JSON.stringify({ season: look.season, seasonal: look.seasonal });
   }
 
   /** TASK-341: each caster class on or off in the sun's shadow. */
@@ -1016,8 +1040,9 @@ export class Scene3D {
     const buildings = this.buildings!;
     buildings.geometry = this.buildingDetails ? context.detailedBuildings : context.buildings;
     buildings.material.dispose();
-    buildings.material = buildingMaterial(palette.buildings.window);
+    buildings.material = snowy(buildingMaterial(palette.buildings.window), 1);
     buildings.material.side = DoubleSide;
+    this.snowShown = undefined;
     this.canvas.dataset.contextBuildMs = context.buildMs.toFixed(1);
     if (rendered.terrain) {
       this.terrainGround!.opaque.dispose();
@@ -1871,11 +1896,22 @@ export class Scene3D {
       plain && v.precipitation,
     );
     if (clouds !== cloudsShown || falling !== fallShown) this.compilePending = true;
+    // TASK-513: the snow cover, in Standard with its switch on, while the weather has snow lying.
+    const snow = plain && v.snowCover ? this.weather.snowCover : 0;
+    snowUniforms.snowCover.value = snow;
+    snowUniforms.snowColour.value.setHex(
+      this.palette === mapPalettes.dark ? snowColours.dark : snowColours.light,
+    );
+    if (snow > 0 !== this.snowShown) {
+      if (setSnow(this.content, snow > 0)) this.compilePending = true;
+      this.snowShown = snow > 0;
+    }
     const weatherState = JSON.stringify({
       weather: v.weather,
       clouds,
       precipitation: falling ? this.weather.precipitation : null,
       visibilityM: this.weather.visibilityM,
+      snowCover: snow,
     });
     if (this.canvas.dataset.weather !== weatherState) this.canvas.dataset.weather = weatherState;
     // The cached rail paint is drawn to the screen as it is, past the tone curve, the haze and the

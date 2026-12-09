@@ -548,6 +548,11 @@ export function VisualQuality() {
             {visual.foliageSeason === 'auto' && (
               <p className="muted">{seasonLabels[foliageSeason(visual, origin)]}</p>
             )}
+            <Switch
+              label="Seasonal trees"
+              checked={visual.seasonalTrees}
+              onChange={(event) => update({ seasonalTrees: event.currentTarget.checked })}
+            />
             <Field label="Foliage colour">
               <select
                 aria-label="Foliage colour"
@@ -654,6 +659,12 @@ export function VisualQuality() {
             checked={visual.precipitation}
             disabled={visual.style !== 'standard'}
             onChange={(event) => update({ precipitation: event.currentTarget.checked })}
+          />
+          <Switch
+            label="Snow cover"
+            checked={visual.snowCover}
+            disabled={visual.style !== 'standard'}
+            onChange={(event) => update({ snowCover: event.currentTarget.checked })}
           />
         </DisclosureGroup>
       )}

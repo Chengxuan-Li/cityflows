@@ -382,6 +382,13 @@ export const style = {
     /** TASK-341: bare winter broadleaves in the Map colours. */
     twigs: [0xc9c0b3, 0xbdb4a6, 0xd2cabd],
     palmTrunk: 0xa8987a,
+    /** TASK-513's seasonal trees in the Map colours, as light as the canopy. Autumn: yellows,
+     * oranges and reds, and a yellow-green for the trees that turn late. Bare branches: bark a
+     * step darker than the twigs, so a winter crown reads as a silhouette on the canvas. */
+    autumn: [0xe8d27e, 0xebb56c, 0xe2906f, 0xd2d796],
+    bark: [0xa39785, 0x988b78, 0xada291],
+    /** Blossom on early-flowering fruit and ornamental trees: white and pale pink. */
+    blossom: [0xf4f1ea, 0xf3d6df, 0xeec3d0],
   },
   /** TASK-341: Natural leaf colours per tree kit and season, three tones each; Vivid and Muted
    * derive from them. Winter broadleaves are bare: their twigs. */
