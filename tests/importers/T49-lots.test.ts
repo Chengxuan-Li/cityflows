@@ -54,7 +54,8 @@ const baseline = {
     // TASK-447 C: conflicts also where two bodies meet (centre lines within 1.8 m).
     // Merge with main 4fa981f3, York 45 (bands squared to their lanes) and the rebuilt archives (strip ends at moved bands).
     // TASK-432: Munich's lot aisles that cross its service drives end at junctions there (r:10881-r:10888); bays stand up to the lots' own junction corners, clear of their circulation.
-    '9bced114e276245de82995909670a9e18051e932629975111fa0f147ca108153',
+    // TASK-502 merged with TASK-497 and TASK-503: lanes of one road part or fold (8 Munich nodes) on 497's side room and 503's bays.
+    '8b4eaf1348a648178b7f3f05742007a49455dd216bee2093fc6189fc31376ec0',
   ],
   'sindelfingen-a81': [
     // TASK-180: generated signal programs are fixed-time again (no `actuated`, as before TASK-170).
@@ -86,7 +87,8 @@ const baseline = {
     // TASK-447 C: conflicts also where two bodies meet (centre lines within 1.8 m).
     // Merge with main 4fa981f3, York 45 and the rebuilt Sindelfingen archive (two roadside strip ends at moved crossing bands).
     // TASK-497: Sindelfingen's r:595 and r:1058 at Tor 5 keep off the building at n:594 by the imported side room.
-    '416b30c12cb6363d51ccbe9a4038516c7afeb7d5693f9ce9024516753f698bd8',
+    // TASK-502 merged with TASK-497 and TASK-503: lanes of one road part or fold (4 Sindelfingen nodes) on 497's side room and 503's bays.
+    'd795546358f02677d8d28edf96ff4f72be7626f1df63f8ca29c7065c9dee1878',
   ],
 };
 

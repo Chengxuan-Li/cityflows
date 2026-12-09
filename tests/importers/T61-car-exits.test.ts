@@ -361,7 +361,8 @@ test.each(
       // TASK-447 C: conflicts also where two bodies meet (centre lines within 1.8 m).
       // Merge with main 4fa981f3, York 45 (bands squared to their lanes) and the rebuilt archives (strip ends at moved bands).
       // TASK-432: Munich's lot aisles that cross its service drives end at junctions there (r:10881-r:10888); bays stand up to the lots' own junction corners, clear of their circulation.
-      '8945b4722e69dd75a05edb18274f0face8d2f8abcfb3b1c3e52d52920b02ba27',
+      // TASK-502 merged with TASK-497 and TASK-503: lanes of one road part or fold (8 Munich nodes) on 497's side room and 503's bays.
+      '264643451d668b344f38be6a6619158b81777e476aa2d7554720b99e5dcda782',
       '5fbe6831ef1c0914ee0a0f6f4064e2ad9d2912e82a8d0a6fc4333e556151c120',
       // TASK-447 rule H: pk:9255's one bay, between r:209 and r:1030, reaches a lane wherever it moves, so it goes.
       15,
@@ -381,7 +382,8 @@ test.each(
       // TASK-447 C: conflicts also where two bodies meet (centre lines within 1.8 m).
       // Merge with main 4fa981f3, York 45 and the rebuilt Sindelfingen archive (two roadside strip ends at moved crossing bands).
       // TASK-497: Sindelfingen's r:595 and r:1058 at Tor 5 keep off the building at n:594 by the imported side room (r:1058's outer lane opens 2.5 m on).
-      '2d100cd8d4fd806e589fa3581f746562e16548f837ffedd116d7b8c697cd543f',
+      // TASK-502 merged with TASK-497 and TASK-503: lanes of one road part or fold (4 Sindelfingen nodes) on 497's side room and 503's bays.
+      '268f84c89fbcd90c989d5cf26b2f575ae1731b985ca096c4a723246495c9156a',
       // TASK-271: Sindelfingen's 48 passage roads at grade; a works block splits in two.
       // Merge with main 4fa981f3, York 45 and the rebuilt Sindelfingen archive (two roadside strip ends at moved crossing bands).
       // TASK-432: Benzstraße's strip pk:2370 gains a space (2 to 3): its end n:134 is a lot aisle's
