@@ -190,7 +190,7 @@ void main() {
     rgb = min(rgb, vec3(1.0));
     float l = dot(rgb, vec3(0.299, 0.587, 0.114));
     rgb = max(mix(vec3(l), rgb, 1.08), 0.0);
-    rgb *= mix(vec3(0.97, 0.99, 1.04), vec3(1.05, 1.0, 0.93), smoothstep(0.08, 0.7, l));
+    rgb *= mix(vec3(0.99, 0.99, 1.02), vec3(1.08, 1.0, 0.89), smoothstep(0.08, 0.7, l));
     rgb = min(rgb, vec3(1.0));
     rgb = 0.012 + 0.985 * mix(rgb, rgb * rgb * (3.0 - 2.0 * rgb), 0.28);
   } else if (haze > 0.0) {
@@ -578,7 +578,7 @@ export class StylePass {
             effects.quad,
             frame.target.texture,
             this.size,
-            1.1 - 0.55 * night,
+            1.15 - 0.35 * night,
           );
       } finally {
         renderer.setRenderTarget(target);
@@ -588,7 +588,8 @@ export class StylePass {
     }
     u.aoOn!.value = occlusion ? 1 : 0;
     u.bloomOn!.value = bloom ? 1 : 0;
-    u.bloomStrength!.value = 0.18 + 0.5 * night;
+    // The chain adds five levels back up, so its sum is several times the light that passed.
+    u.bloomStrength!.value = 0.05 + 0.1 * night;
     u.warm!.value = look.frame.grade === 'warm' ? 1 : 0;
     u.resolution!.value.copy(this.size);
     u.px!.value = renderer.getPixelRatio();

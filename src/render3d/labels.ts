@@ -22,6 +22,7 @@ import {
   labelCandidates,
   labelFont,
   labelFonts,
+  type LabelFamily,
   labelInk,
   labelScale,
   measureText,
@@ -978,7 +979,7 @@ class GlyphAtlas implements LabelAtlas {
   private row = 0;
   private dirty = false;
 
-  constructor() {
+  constructor(private readonly family: LabelFamily = 'sans') {
     this.grow(256);
   }
 
@@ -986,7 +987,7 @@ class GlyphAtlas implements LabelAtlas {
     const key = `${s}/${text}`;
     let m = this.metrics.get(key);
     if (!m) {
-      m = measureText(this.context, text, s);
+      m = measureText(this.context, text, s, this.family);
       this.metrics.set(key, m);
     }
     return m;
@@ -1020,7 +1021,7 @@ class GlyphAtlas implements LabelAtlas {
     let cell = this.cells.get(key);
     if (!cell) {
       const halo = style.label.haloPx;
-      this.context.font = labelFont(s);
+      this.context.font = labelFont(s, this.family);
       const width = Math.ceil(this.context.measureText(char).width + 2 * halo + 2);
       const height = Math.ceil(labelFonts[s].sizePx * 1.4 + 2 * halo);
       if (this.x + width > this.width) {
@@ -1032,7 +1033,7 @@ class GlyphAtlas implements LabelAtlas {
       cell = { x: this.x, y: this.y, width, height };
       // A grown atlas has a new context.
       const c = this.context;
-      c.font = labelFont(s);
+      c.font = labelFont(s, this.family);
       c.lineWidth = 2 * halo;
       c.strokeStyle = '#ff0000';
       c.strokeText(char, cell.x + width / 2, cell.y + height / 2);
@@ -1142,6 +1143,11 @@ export class Labels3D {
   private capacity = 0;
   private placedCounts: LabelCounts = { street: 0, station: 0, stop: 0, place: 0, glyphs: 0 };
 
+  /** The app's sans atlas, and the serif one once a style asked for it. */
+  private sans: LabelAtlas | undefined;
+  private serif: LabelAtlas | undefined;
+  private family: LabelFamily = 'sans';
+
   constructor(atlas: Promise<LabelAtlas>) {
     this.meshes = [true, false].map((halo, i) => {
       const material = new ShaderMaterial({
@@ -1163,7 +1169,8 @@ export class Labels3D {
     this.group.visible = false;
     this.setColours(style.label);
     void atlas.then((a) => {
-      this.atlas = a;
+      this.sans = a;
+      if (this.family === 'sans') this.atlas = a;
       this.placedCurrent = false;
     });
   }
@@ -1200,6 +1207,14 @@ export class Labels3D {
     this.placed = [];
     this.placedCurrent = false;
     this.fill();
+  }
+
+  /** The face the labels are set in; a change places them again with that face's metrics. */
+  setFamily(family: LabelFamily) {
+    if (family === this.family) return;
+    this.family = family;
+    this.atlas = family === 'serif' ? (this.serif ??= new GlyphAtlas('serif')) : this.sans;
+    this.placedCurrent = false;
   }
 
   /** Whether the buildings are drawn, and so hide labels; the next settled frame places again. */
@@ -1374,6 +1389,7 @@ export class Labels3D {
       mesh.geometry.dispose();
       mesh.material.dispose();
     }
-    this.atlas?.texture.dispose();
+    this.sans?.texture.dispose();
+    this.serif?.texture.dispose();
   }
 }

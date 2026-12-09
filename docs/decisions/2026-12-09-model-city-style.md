@@ -142,6 +142,17 @@ The look is a model city: solid, warm, readable from a few kilometres up, and st
     blur, and drops its own.
 - **Outlines:** none, apart from a faint crease darkening at weight 0.15.
 
+### Guessed roofs (a scene extra)
+
+- Most small buildings in the map carry no roof shape, so an old town drew as grey slabs where the references show
+  tiled gables.
+- Within 1.5 km of the camera target, the model style puts a gabled roof (hipped for about a fifth) on 85% of the
+  untagged buildings that are one outline, 30–450 m² and 4–20 m tall, leaving halls, sheds, churches, offices and
+  apartment blocks flat. The pick is by the outline's hash, so it holds across rebuilds.
+- The pitch is roughly 40° over the short side, 2–6 m tall, built by the app's own roof code on top of the flat
+  roof and drawn with the building material. Roof props skip the roofed buildings.
+- Display only: the city data and the other styles are untouched.
+
 ### Trees (a scene extra)
 
 - While the model style is shown, the kit trees are hidden and puffy crowns are drawn in their place.
@@ -168,7 +179,8 @@ The look is a model city: solid, warm, readable from a few kilometres up, and st
 ### Labels
 
 - With the model style shown, labels use a serif stack: `Georgia, "Times New Roman", "Liberation Serif",
-  "DejaVu Serif", serif`. Water names are italic.
+  "DejaVu Serif", serif`, set lighter than the sans (bold for stations, semibold for places, regular for streets).
+- Italic water names are left for later: the label layer has no water label kind today.
 - This is a system stack, not a bundled font: adding a font package would be a download the owner did not clear.
   The look is close on Windows and macOS. Bundling a font is the owner's call.
 - The label layer builds a second glyph atlas for the serif face and lays out with its metrics, so placement is

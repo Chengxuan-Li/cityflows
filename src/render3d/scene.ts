@@ -102,8 +102,9 @@ import type { DebugSettings } from '../render/debug-settings';
 import { flatHeights, type DebugHeights, type DebugPalette } from '../render/debug-geometry';
 import { DebugPasses } from './debug-passes';
 import { StylePass, type StyleParts } from './style-pass';
-import { looks, type DrawnStyle, type Element } from './style-looks';
+import { looks, type Element } from './style-looks';
 import { crownTwins, type CrownTwins } from './crowns';
+import { guessedRoofs } from './guessed-roofs';
 import { rooftopProps } from './rooftops';
 import { greenery } from './greenery';
 import { detailRanges, projector3D, sceneHeights } from './debug-scene';
@@ -253,6 +254,7 @@ export class Scene3D {
         group: Group;
         roofs: ReturnType<typeof rooftopProps>;
         plants: ReturnType<typeof greenery>;
+        guessed: ReturnType<typeof guessedRoofs> | undefined;
         centre: Vec2;
         season: string;
         style: MapStyle;
@@ -847,6 +849,7 @@ export class Scene3D {
     put(this.ground, 'ground');
     put(this.surroundings, 'surroundings');
     put(this.buildings, 'building');
+    put(this.styleExtras?.guessed?.group, 'building');
     put(this.footbridges, 'deck');
     for (const o of Object.values(this.walk ?? {})) put(o, 'walk');
     put(this.street?.group, 'furniture');
@@ -884,12 +887,24 @@ export class Scene3D {
       const groundAt = (x: number, z: number) => terrain.groundAt(x, z);
       const start = performance.now();
       const style = this.styles.selected;
-      const signs = style === 'standard' || !!looks[style].extras?.signs;
-      const roofs = rooftopProps(features, groundAt, centre, 1500, signs);
+      const extras = style === 'standard' ? undefined : looks[style].extras;
+      const guessed =
+        extras?.guessedRoofs && this.buildings
+          ? guessedRoofs(features, groundAt, centre, 1500, this.buildings.material)
+          : undefined;
+      const roofs = rooftopProps(
+        guessed?.kept ?? features,
+        groundAt,
+        centre,
+        1500,
+        !!extras?.signs,
+      );
       const plants = greenery(features, groundAt, centre, 1500, season);
       const group = new Group().add(roofs.group, plants.group);
+      if (guessed) group.add(guessed.group);
       this.scene.add(group);
-      this.styleExtras = { group, roofs, plants, centre, season, style };
+      this.styleExtras = { group, roofs, plants, guessed, centre, season, style };
+      this.shadowView = '';
       this.canvas.dataset.styleExtrasMs = (performance.now() - start).toFixed(1);
     }
     this.styleExtras!.group.visible = visible && this.surroundingsVisible && this.buildingsVisible;
@@ -901,6 +916,7 @@ export class Scene3D {
     this.styleExtras.group.removeFromParent();
     this.styleExtras.roofs.dispose();
     this.styleExtras.plants.dispose();
+    this.styleExtras.guessed?.dispose();
     this.styleExtras = undefined;
   }
 
@@ -1790,9 +1806,9 @@ export class Scene3D {
     this.shadowView = shadowView;
     if (styleExtras(this.styles.selected)) this.updateStyleExtras(styleExtras(this.styles.style));
     else if (this.styleExtras) this.disposeStyleExtras();
-    this.crowns?.show(
-      this.styles.style !== 'standard' && !!looks[this.styles.style as DrawnStyle].extras?.crowns,
-    );
+    const look = this.styles.style === 'standard' ? undefined : looks[this.styles.style];
+    this.crowns?.show(!!look?.extras?.crowns);
+    this.labels.setFamily(look?.labels ?? 'sans');
     const cachedRail = this.rail?.paintCache.update(
       this.renderer,
       this.camera,

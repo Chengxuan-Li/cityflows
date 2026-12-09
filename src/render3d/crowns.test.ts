@@ -19,8 +19,14 @@ describe('crowns', () => {
       nHigh = 0;
     for (let i = 0; i < pos.count; i++) {
       const y = pos.getY(i);
-      if (y > 0.4 && y < 0.5) ((low += colour.getX(i)), nLow++);
-      if (y > 0.85) ((high += colour.getX(i)), nHigh++);
+      if (y > 0.4 && y < 0.5) {
+        low += colour.getX(i);
+        nLow++;
+      }
+      if (y > 0.85) {
+        high += colour.getX(i);
+        nHigh++;
+      }
     }
     expect(high / nHigh).toBeGreaterThan(low / nLow);
   });

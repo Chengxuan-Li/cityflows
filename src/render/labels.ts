@@ -21,9 +21,16 @@ export const labelFonts: Record<LabelStyle, { sizePx: number; maxPx: number; bol
   minor: { sizePx: 11, maxPx: 16, bold: false },
   area: { sizePx: 11, maxPx: 11, bold: false },
 };
-/** The canvas font of a style, as the glyph atlases draw it. */
-export const labelFont = (s: LabelStyle) =>
-  `${labelFonts[s].bold ? 'bold ' : ''}${labelFonts[s].sizePx}px Arimo, Arial, sans-serif`;
+/** The face labels are set in: the app's sans, or the model city style's serif
+ * (docs/decisions/2026-12-09-model-city-style.md), a system stack since no serif is bundled. */
+export type LabelFamily = 'sans' | 'serif';
+const serifStack = 'Georgia, "Times New Roman", "Liberation Serif", "DejaVu Serif", serif';
+/** The canvas font of a style, as the glyph atlases draw it. The serif is set lighter: bold
+ * only for stations, semibold for places, regular for streets. */
+export const labelFont = (s: LabelStyle, family: LabelFamily = 'sans') =>
+  family === 'serif'
+    ? `${s === 'station' ? 'bold ' : s === 'place' || s === 'area' ? '600 ' : ''}${labelFonts[s].sizePx + 1}px ${serifStack}`
+    : `${labelFonts[s].bold ? 'bold ' : ''}${labelFonts[s].sizePx}px Arimo, Arial, sans-serif`;
 /** The palette ink of each style. */
 export const labelInk: Record<LabelStyle, Exclude<keyof MapPalette['label'], 'halo'>> = {
   station: 'station',
@@ -53,8 +60,9 @@ export function measureText(
   context: CanvasRenderingContext2D,
   text: string,
   s: LabelStyle,
+  family: LabelFamily = 'sans',
 ): TextMetrics {
-  context.font = labelFont(s);
+  context.font = labelFont(s, family);
   const glyphs = Array.from(text);
   const offsets: number[] = [];
   let prefix = '';

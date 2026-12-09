@@ -100,6 +100,8 @@ export interface Look {
     occlusion?: boolean;
     bloom?: boolean;
   };
+  /** The face the 3D labels are set in; the app's sans when unset. */
+  labels?: 'sans' | 'serif';
   /** Scene extras while the style is shown (docs/decisions/2026-12-09-model-city-style.md). */
   extras?: {
     /** Roof props (rooftops.ts). */
@@ -110,6 +112,8 @@ export interface Look {
     plants: boolean;
     /** Puffy crowns in place of the kit trees (crowns.ts). */
     crowns: boolean;
+    /** Gabled and hipped roofs on small buildings the map leaves flat (guessed-roofs.ts). */
+    guessedRoofs?: boolean;
   };
 }
 
@@ -330,7 +334,8 @@ const modelBuilding: Code = (_p, { windowed }) => `vec3 sv = vColor.rgb;
     float lap = 0.82 + 0.18 * smoothstep(0.0, 0.75, fract(tv));
     float seam = 1.0 - (1.0 - smoothstep(0.03, 0.03 + 1.5 * et, min(fract(tu), 1.0 - fract(tu)))) * 0.35;
     float warm = max(smoothstep(0.17, 0.3, vColor.r - vColor.b), step(sh2, 0.62));
-    base = mix(${vec(0x474b54)}, mix(${vec(0x9e4f36)}, ${vec(0xb8653f)}, sh3), warm);
+    vec3 tiles = sh3 < 0.3 ? ${vec(0x6e4536)} : mix(${vec(0x94503a)}, ${vec(0xa9603f)}, (sh3 - 0.3) / 0.7);
+    base = mix(${vec(0x4b4e55)}, tiles, warm);
     base *= mix(0.96, (0.88 + 0.22 * tile) * lap * seam, near);
   }
   ${
@@ -374,7 +379,7 @@ const modelBuilding: Code = (_p, { windowed }) => `vec3 sv = vColor.rgb;
     float cell = fract(sin(dot(vec3(storey, run, sh * 37.0), vec3(12.9898, 78.233, 37.719))) * 43758.5453);
     float busy = 0.55 + 1.1 * fract(sin(storey * 91.7 + sh * 13.1) * 43758.5453);
     float tone = fract(cell * 97.13);
-    float share = busy * mix(0.06, 0.34, smoothstep(0.0, 0.6, styleNight));
+    float share = busy * mix(0.06, 0.42, smoothstep(0.0, 0.6, styleNight));
     litw = mix(step(cell, share), share, far);
     litCol = mix(${vec(0xffc27a)}, ${vec(0xe4ecf2)}, step(0.86, tone)) * (0.75 + 0.35 * tone);
     // The glass: dark, catching more of the sky higher up and on curtain walls.
@@ -399,15 +404,18 @@ const modelBuilding: Code = (_p, { windowed }) => `vec3 sv = vColor.rgb;
 /** The model city's light: a warm low sun, a sky-blue fill from above and a green-grey bounce
  * from below, so shade is cool and never black. */
 const modelShade: Code = (_p, { e }) => `float s = shade * clamp(ndl, 0.0, 1.0);
-      vec3 amb = mix(vec3(0.36, 0.38, 0.32), vec3(0.52, 0.6, 0.74), 0.5 + 0.5 * sw.y);
+      vec3 amb = mix(vec3(0.4, 0.38, 0.31), vec3(0.5, 0.55, 0.64), 0.5 + 0.5 * sw.y);
       ${
         e === 'tree'
           ? `s = shade * clamp(ndl * 0.75 + 0.25, 0.0, 1.0); // light wraps a little round a crown
       amb = mix(vec3(0.24, 0.3, 0.2), vec3(0.36, 0.44, 0.4), 0.5 + 0.5 * sw.y);`
           : ''
       }
-      vec3 sunC = mix(vec3(1.0), vec3(1.22, 1.02, 0.8), styleLow * 0.6 + 0.4);
-      col = base * (amb * 0.95 + sunC * s * 1.05);
+      // The sun warms as it lowers (styleSunView.y is its height in view space only roughly, so
+      // the scene's own sun colour does most of it); the fill takes a little of its warmth.
+      vec3 sunC = vec3(1.3, 1.04, 0.78);
+      amb *= vec3(1.04, 0.99, 0.92);
+      col = base * (amb * 0.9 + sunC * s * 1.1);
       col = mix(col, winCol * (0.85 + 0.35 * s), pane * (1.0 - litw));`;
 
 /** The night of lowpoly and cartoon: blue dark with a warm dusk on the way. */
@@ -597,7 +605,7 @@ export const looks: Record<DrawnStyle, Look> = {
       window: 0x2b333b,
       tree: 0x5e9a38,
       horizon: 0xeadcc2,
-      zenith: 0xa8c2d6,
+      zenith: 0xb6c5cf,
       ink: 0x2b2621,
       inkNight: 0x0a0c10,
     },
@@ -616,18 +624,26 @@ export const looks: Record<DrawnStyle, Look> = {
          vec3 rich = mix(vec3(tl), diffuseColor.rgb, 1.45);
          // Greens lean to the palette's leaf green; autumn and blossom keep their own colour.
          float green = smoothstep(0.0, 0.06, diffuseColor.g - max(diffuseColor.r, diffuseColor.b));
-         base = mix(rich, ${vec(p.tree)} * (0.7 + 1.1 * tl), 0.55 * green);`,
+         base = mix(rich, ${vec(p.tree)} * (0.55 + 0.9 * tl), 0.6 * green) * 0.92;`,
       building: modelBuilding,
     },
     shade: modelShade,
     // Night: deep blue-green, the ground and greens still read; lit windows and lamps carry it.
-    night: () => 'col *= mix(vec3(1.0), vec3(0.085, 0.105, 0.14), styleNight);',
+    night: (_p, { e }) =>
+      `col *= mix(vec3(1.0), ${
+        e === 'surroundings' || e === 'tree' || e === 'ground'
+          ? 'vec3(0.07, 0.1, 0.075)'
+          : e === 'road'
+            ? 'vec3(0.075, 0.09, 0.13)'
+            : 'vec3(0.08, 0.095, 0.125)'
+      }, styleNight);`,
     after: () => 'col = mix(col, litCol * mix(0.9, 1.6, styleNight), pane * litw);',
     emissive: 2.4,
     stations: 'furniture',
     smoothFacades: true,
     seeded: true,
-    extras: { roofs: true, signs: false, plants: true, crowns: true },
+    labels: 'serif',
+    extras: { roofs: true, signs: false, plants: true, crowns: true, guessedRoofs: true },
     frame: {
       outline: 0.15,
       haze: true,
