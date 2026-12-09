@@ -1,0 +1,196 @@
+# Model city: a sixth map style
+
+Date: 2026-12-09. Branch `claude/model-city-style`, local only: the owner asked that it is not pushed. It builds on the
+drawn map styles (`2026-12-08-map-styles.md`).
+
+## Owner brief
+
+The owner shared six reference renders of a Dutch brick city:
+- golden-hour aerials, far and near;
+- an autumn canal close-up;
+- a night aerial;
+- a night quay.
+
+The references stay private: they are not in git and not published.
+
+The owner's decisions (2026-12-09):
+- **Where:** a new entry in the Style menu, not a change to Standard.
+- **Cost:** High and Ultra may cost more than the 10% frame rule; Balanced keeps the rule.
+- **Textures:** procedural, in shaders. No image assets and no downloads.
+- **Scope:** facades and roofs, trees, night lighting, labels and ground. Cycle lanes are out.
+- **Parallel work:** another agent builds TASK-510 (tone mapping, sky, haze, focal blur), 511 (weather), 512 (water)
+  and 513 (season). This branch takes their work when it lands on main and does not redo it.
+
+## What the references show
+
+The look is a model city: solid, warm, readable from a few kilometres up, and still detailed at street level.
+
+1. **Buildings.**
+   - Walls are mostly red-brown brick in several shades, with buff brick, white render and grey concrete mixed in.
+   - Each building is one finish. Neighbours differ.
+   - Close up, the brick bond is visible. From far off it averages to a tone.
+   - Windows sit in floor-by-floor grids: white frames and dark glass that catches the sky.
+   - Shopfronts are larger panes on the ground floor of street buildings.
+   - Roofs:
+     - Pitched roofs are terracotta or dark slate tiles, with rows across the slope and a lighter ridge.
+     - Flat roofs are grey gravel or bitumen, with plant boxes and small rooftop structures (the diorama's props).
+2. **Light.**
+   - A warm low sun with long soft shadows.
+   - Shade is cool and lit by a blue sky and green bounce, never black.
+   - Contact darkening (ambient occlusion) where walls meet the ground, between houses and under trees gives the
+     model its weight.
+   - Highlights bloom slightly.
+   - The grade is warm, with lifted shadows and slightly raised saturation.
+   - Distance haze and a sky gradient: TASK-510.
+   - A shallow tilt-shift focus on the subject: TASK-510's focal blur.
+3. **Trees.**
+   - Crowns are soft, lumpy blobs, a few lobes each. The top is lighter than the underside, light wraps round the
+     crown, and each tree is a slightly different green.
+   - Slim dark cypress cones are mixed in.
+   - In autumn the crowns turn yellow, ochre and orange. In winter broadleaves are bare branches: TASK-513.
+4. **Night.**
+   - From above, the city is a carpet of warm points: lit windows on every block and street lamps along every street.
+   - Each lamp has a bright head and a soft pool of light on the ground.
+   - Windows vary: most warm, some cool white, many dark.
+   - Highlights bloom.
+   - Reflections in the water: TASK-512.
+5. **Ground and labels.**
+   - Grass varies slightly in tone. Sand and gravel plazas are pale. Sports fields have their lines.
+   - Place names use a serif face, italic for water, light with a dark halo.
+
+## What the app has today
+
+- **The drawn-style framework (`style-pass.ts`, `style-looks.ts`):**
+  - A variant of each material per style, with its own colour code per element.
+  - A frame pass with outlines, haze, night glow and a print grade.
+  - Background compilation, so switching never stalls a run.
+- **The diorama style already has:**
+  - A seeded building finish.
+  - Window grids from the facade's `windowInfo` attribute: metres along the facade, metres up, floor pitch.
+  - Smooth facade normals, rooftop props and shrub greenery.
+- **Night:**
+  - Lit windows: `LIT_WINDOWS` in the building material, seeded per building.
+  - Additive lamp pools and camera-facing halos (`lights.ts`).
+  - Vehicle lights.
+- **Trees:** instanced kits (`vegetation.ts`) with low-poly spheres and cones, coloured by the foliage settings.
+- **Labels (`render3d/labels.ts`):** one glyph atlas in Arimo, with halos in the red channel.
+
+## Approaches
+
+1. **A drawn style in the existing framework, with scene extras (chosen).**
+   - Add `model` to `looks`, with its own building, roof, ground and tree code.
+   - Add two frame features, ambient occlusion and bloom.
+   - Add one scene extra: puffy tree crowns.
+   - It reuses the variant swap, background compile and the frame pass. Every new piece is shared code that the
+     next style can use.
+2. **A richer Standard.** Rejected by the owner: the reference look is a new menu entry.
+3. **A separate renderer (deferred shading, real lights).** Thousands of real lights would read best at night, but
+   it doubles the render path and leaves 510–513 behind. Additive decals already give the night look cheaply.
+
+## Design
+
+### The style
+
+- Id `model`, label "Model city", added in `MapStyle`, `mapStyles`, `looks` and the panel's labels.
+- It is seeded (each building takes its seed) and uses smooth facades, like the diorama.
+
+### Shading (the variant's colour code)
+
+- **Light model:**
+  - The sun is warm. Its share comes from three's shadowed direct light, as in the other drawn styles.
+  - The fill is a hemisphere: sky blue from above, green-grey bounce from below.
+  - Facing the sun lifts saturation slightly.
+  - Shade is cool and never below a fixed floor.
+- **Buildings, by the building's seed:**
+  - Finishes, by share: red brick (several shades, about 55%), dark brown brick, buff brick, white render, grey
+    concrete, and dark glass for tall buildings.
+  - Brick: courses 7.5 cm tall and bricks 22 cm long in a running bond. The mortar is lighter and each brick is a
+    shade off its neighbours.
+  - The bond is drawn only while a brick is wider than about 1.5 px. Past that it fades to its average, so it
+    never shimmers.
+  - Windows: the diorama's grid, with a white frame round dark glass. The glass takes a little of the sky colour
+    on upper floors.
+  - Shopfronts: on buildings with more than two storeys, about half get a taller pane on the ground floor and a
+    dark fascia band above it.
+- **Roofs:**
+  - Pitched faces, with tiles in rows across the slope (along the horizontal direction of the face):
+    - terracotta where the map's roof colour is warm, else dark slate;
+    - each tile is a shade off, and every row is offset by half a tile;
+    - faded with distance the same way as the brick.
+  - Flat roofs: grey gravel with a fine noise, and lighter edges.
+- **Ground:**
+  - Grass varies in tone over about 30 m.
+  - Sand and gravel areas are pale and warm.
+  - Water keeps the palette colour until TASK-512.
+
+### Frame pass
+
+- **Ambient occlusion:**
+  - Screen space, from the frame target's depth.
+  - 12 samples in a hemisphere of world radius 2.5 m.
+  - The radius shrinks in pixels with distance, and the effect fades past 1.5 km.
+  - The result is blurred with a 4×4 box and multiplied into the colour before the grade.
+  - At High and Ultra.
+- **Bloom:**
+  - Pixels brighter than a threshold are taken at half resolution and spread by a small chain of downsamples and
+    upsamples (a dual-filter blur).
+  - The threshold is lower at night.
+  - At High and Ultra.
+- **Grade:**
+  - Warm highlights, lifted shadows and saturation ×1.08.
+  - Haze stays the style's own until 510 lands. Then the model style takes 510's sky, haze, tone curve and focal
+    blur, and drops its own.
+- **Outlines:** none, apart from a faint crease darkening at weight 0.15.
+
+### Trees (a scene extra)
+
+- While the model style is shown, the kit trees are hidden and puffy crowns are drawn in their place.
+- They come from the same tree list (position, height, crown size, kit) and the season's colours.
+- **Crown:** three to five lobes, each an icosphere (detail 2) displaced by value noise. The geometry is built once
+  and instanced, with four variants chosen by the tree's seed.
+- **Shading:**
+  - A vertical gradient: a darker underside and a lighter top.
+  - Wrap lighting.
+  - A hue shift per instance within the foliage colour variation.
+- Cone kits stay cones, slimmer and darker (cypresses).
+- Bare winter trees: until 513 lands, the existing bare kit is used as is.
+- Extras are built within 1.5 km of the camera target, like the diorama's. Beyond that, the kit trees take the
+  style's colours.
+
+### Night
+
+- **Lit windows:** the diorama's per-cell pattern, more windows lit, the glow raised.
+- **Lamp pools:** the existing pools at 1.3× radius, warmer and brighter in the model style. With bloom, each lamp
+  head reads as a point.
+- **Halos:** brighter.
+- **Ground:** the darkened ground keeps a little green and the road a little blue, as in the night references.
+
+### Labels
+
+- With the model style shown, labels use a serif stack: `Georgia, "Times New Roman", "Liberation Serif",
+  "DejaVu Serif", serif`. Water names are italic.
+- This is a system stack, not a bundled font: adding a font package would be a download the owner did not clear.
+  The look is close on Windows and macOS. Bundling a font is the owner's call.
+- The label layer builds a second glyph atlas for the serif face and lays out with its metrics, so placement is
+  right for the face drawn.
+
+### Settings
+
+- Two new visual settings: `ambientOcclusion` and `bloom`, on at High and Ultra, off at Low and Balanced.
+- They act only in the model style for now. The panel shows them in 3D when the model style is selected.
+
+## Costs and limits
+
+- The variant and extras cost about the same as the diorama's.
+- AO (12 taps plus a blur) and bloom (5 levels) are the new frame costs. They are measured at 1920×1080 in Lübeck
+  and Munich and are allowed past 10% only at High and Ultra.
+- The serif labels depend on fonts installed on the viewer's system.
+- Not done here:
+  - cycle lanes (owner);
+  - water, weather and season;
+  - sky, haze, tone and blur (510–513), taken when they merge.
+
+## Left to the builder
+
+- Exact palette values, brick and tile sizes, AO radius and bloom threshold, tuned against the references.
+- Comparison renders stay local, like the references.

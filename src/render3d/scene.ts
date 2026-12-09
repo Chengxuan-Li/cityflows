@@ -53,6 +53,7 @@ import {
   defaultVisual,
   foliageSeason,
   lampColors,
+  type MapStyle,
   lightKey,
   mixWeights,
   platformLights,
@@ -101,11 +102,17 @@ import type { DebugSettings } from '../render/debug-settings';
 import { flatHeights, type DebugHeights, type DebugPalette } from '../render/debug-geometry';
 import { DebugPasses } from './debug-passes';
 import { StylePass, type StyleParts } from './style-pass';
-import type { Element } from './style-looks';
+import { looks, type DrawnStyle, type Element } from './style-looks';
+import { crownTwins, type CrownTwins } from './crowns';
 import { rooftopProps } from './rooftops';
 import { greenery } from './greenery';
 import { detailRanges, projector3D, sceneHeights } from './debug-scene';
 
+/** Whether `style` draws roof props and greenery near the camera (docs/decisions/2026-12-08-map-styles.md). */
+function styleExtras(style: MapStyle) {
+  const extras = style === 'standard' ? undefined : looks[style].extras;
+  return !!extras && (extras.roofs || extras.plants);
+}
 export class Scene3D {
   private readonly scene = new Scene();
   private readonly demand = new FrameDemand();
@@ -238,7 +245,9 @@ export class Scene3D {
   private debugPasses: DebugPasses | undefined;
   /** The drawn styles (docs/decisions/2026-12-08-map-styles.md). */
   private readonly styles: StylePass;
-  /** The diorama's roof props, signs and greenery, around `centre` in `season`. */
+  /** The model city's puffy crowns beside the kit trees (crowns.ts). */
+  private crowns: CrownTwins | undefined;
+  /** A drawn style's roof props, signs and greenery, around `centre` in `season`. */
   private styleExtras:
     | {
         group: Group;
@@ -246,6 +255,7 @@ export class Scene3D {
         plants: ReturnType<typeof greenery>;
         centre: Vec2;
         season: string;
+        style: MapStyle;
       }
     | undefined;
   private debugHeightsOf:
@@ -749,6 +759,8 @@ export class Scene3D {
       natural: this.vegetation.natural.visible,
       street: this.vegetation.street.visible,
     };
+    this.crowns?.dispose();
+    this.crowns = undefined;
     if (this.vegetation) {
       this.vegetation.group.traverse((object) => {
         if (object instanceof InstancedMesh) {
@@ -765,6 +777,7 @@ export class Scene3D {
       this.vegetation.street.visible = visible.street;
     }
     this.content.add(this.vegetation.group);
+    this.crowns = crownTwins(this.vegetation.group, look.season === 'winter');
     this.canvas.dataset.treeKits = JSON.stringify(this.vegetation.counts);
   }
 
@@ -794,6 +807,8 @@ export class Scene3D {
     if (settings !== previous) this.applyQuality(previous);
     this.buildTrees();
     this.applyLight();
+    this.styles.occlusion = settings.ambientOcclusion;
+    this.styles.bloom = settings.bloom;
     if (settings.style !== this.styles.selected) this.selectStyle();
   }
 
@@ -801,7 +816,7 @@ export class Scene3D {
    * draws in the style before (docs/decisions/2026-12-08-map-styles.md). */
   private selectStyle() {
     const style = this.visual.style;
-    if (style === 'diorama') this.updateStyleExtras(true);
+    if (styleExtras(style)) this.updateStyleExtras(true);
     void this.styles.select(style, this.scene, this.styleParts()).then(() => {
       this.canvas.dataset.style = this.styles.style;
       this.shadowView = '';
@@ -850,7 +865,7 @@ export class Scene3D {
     return { roots, airside: this.geometry?.airside };
   }
 
-  /** The diorama's extras within 1.5 km of the camera's target, built again once the target has
+  /** A drawn style's extras within 1.5 km of the camera's target, built again once the target has
    * moved 500 m or the season changed. Seeded by each outline, so a rebuild moves nothing. */
   private updateStyleExtras(visible: boolean) {
     const features = this.source?.context?.features;
@@ -861,17 +876,20 @@ export class Scene3D {
     if (
       !extras ||
       extras.season !== season ||
+      extras.style !== this.styles.selected ||
       Math.hypot(centre.x - extras.centre.x, centre.y - extras.centre.y) > 500
     ) {
       this.disposeStyleExtras();
       const terrain = this.geometry.heights.terrain;
       const groundAt = (x: number, z: number) => terrain.groundAt(x, z);
       const start = performance.now();
-      const roofs = rooftopProps(features, groundAt, centre, 1500);
+      const style = this.styles.selected;
+      const signs = style === 'standard' || !!looks[style].extras?.signs;
+      const roofs = rooftopProps(features, groundAt, centre, 1500, signs);
       const plants = greenery(features, groundAt, centre, 1500, season);
       const group = new Group().add(roofs.group, plants.group);
       this.scene.add(group);
-      this.styleExtras = { group, roofs, plants, centre, season };
+      this.styleExtras = { group, roofs, plants, centre, season, style };
       this.canvas.dataset.styleExtrasMs = (performance.now() - start).toFixed(1);
     }
     this.styleExtras!.group.visible = visible && this.surroundingsVisible && this.buildingsVisible;
@@ -1770,8 +1788,11 @@ export class Scene3D {
     this.renderer.shadowMap.autoUpdate = !cacheShadows;
     if (shadowView !== this.shadowView) this.renderer.shadowMap.needsUpdate = true;
     this.shadowView = shadowView;
-    if (this.styles.selected === 'diorama') this.updateStyleExtras(this.styles.style === 'diorama');
+    if (styleExtras(this.styles.selected)) this.updateStyleExtras(styleExtras(this.styles.style));
     else if (this.styleExtras) this.disposeStyleExtras();
+    this.crowns?.show(
+      this.styles.style !== 'standard' && !!looks[this.styles.style as DrawnStyle].extras?.crowns,
+    );
     const cachedRail = this.rail?.paintCache.update(
       this.renderer,
       this.camera,

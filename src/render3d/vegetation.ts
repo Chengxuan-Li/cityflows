@@ -200,6 +200,7 @@ export function buildVegetation(
         mesh.setColorAt(i, palette[i % palette.length]!);
       });
       mesh.computeBoundingSphere();
+      mesh.name = `tree-${kit}`;
       near.add(mesh);
       meshes.push(mesh);
     }

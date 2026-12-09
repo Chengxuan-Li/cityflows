@@ -28,6 +28,7 @@ import {
 import type { MapStyle, SceneLight } from '../render/lighting';
 import { smoothFacadeNormals } from './facade-normals';
 import { fragmentTail, head, looks, type DrawnStyle, type Element, type Part } from './style-looks';
+import { Bloom, frameQuad, Occlusion, type Quad } from './style-frame';
 
 // The drawn styles' draw (docs/decisions/2026-12-08-map-styles.md). Like the debug views
 // (debug-passes.ts), each drawn material gets a variant per style that keeps its vertex stage
@@ -76,7 +77,8 @@ interface Blend {
 const postVertex =
   'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }';
 const postFragment = `
-uniform sampler2D tColour, tDepth;
+uniform sampler2D tColour, tDepth, tAo, tBloom;
+uniform float aoOn, bloomOn, bloomStrength, warm;
 uniform mat4 projectionInverse, cameraWorld;
 uniform vec2 resolution;
 uniform vec3 horizon, zenith, ink;
@@ -101,6 +103,13 @@ void main() {
   float depth = texture2D(tDepth, vUv).x;
   bool sky = depth >= 0.9999999;
   if (sky) rgb = mix(horizon, zenith, smoothstep(0.35, 1.0, vUv.y));
+  if (aoOn > 0.5 && !sky) {
+    // The half-resolution occlusion, blurred over four bilinear taps as it is read.
+    vec2 t = 1.5 / resolution;
+    float ao = 0.25 * (texture2D(tAo, vUv + vec2(-t.x, -t.y)).r + texture2D(tAo, vUv + vec2(t.x, -t.y)).r
+      + texture2D(tAo, vUv + vec2(-t.x, t.y)).r + texture2D(tAo, vUv + vec2(t.x, t.y)).r);
+    rgb *= mix(1.0, ao, 0.9 - 0.4 * night);
+  }
   if (outline > 0.0) {
     vec2 one = 1.0 / resolution;
     vec3 p = viewAt(vUv);
@@ -144,7 +153,8 @@ void main() {
         }
         e = max(e, flat_);
         e = max(e, silhouette * mix(1.0, 0.6, tree) * (1.0 - mark * (1.0 - weight)));
-        e = max(e, smoothstep(0.25, 0.6, crease) * step(6.5, id) * (1.0 - smoothstep(0.5, 1.6, footprint)) * 0.7);
+        // Creases on hard things only: a crown's facets are not edges.
+        e = max(e, smoothstep(0.25, 0.6, crease) * step(6.5, id) * (1.0 - step(8.5, id) * step(id, 9.5)) * (1.0 - smoothstep(0.5, 1.6, footprint)) * 0.7);
       } else if (ring == 2) {
         // Road edges and the outlines of heavy things.
         float road = step(3.5, id) * step(id, 4.5);
@@ -164,7 +174,7 @@ void main() {
     float metres = -viewAt(vUv).z;
     rgb = mix(rgb, hazeColour, (1.0 - exp(-max(0.0, metres - hazeNear) / haze)) * 0.35);
   }
-  if (night > 0.02) {
+  if (night > 0.02 && bloomOn < 0.5) {
     // Light spreads a little round lamps and lit windows.
     vec3 glow = vec3(0.0);
     for (int i = 0; i < 24; i++) {
@@ -174,7 +184,16 @@ void main() {
     }
     rgb += min(glow / 6.0, vec3(0.6)) * night * vec3(1.0, 0.86, 0.66) * 0.75;
   }
-  if (haze > 0.0) {
+  if (bloomOn > 0.5) rgb += texture2D(tBloom, vUv).rgb * bloomStrength;
+  if (warm > 0.5) {
+    // Warm: a little more colour, cool shade and warm light, lifted blacks, a gentle curve.
+    rgb = min(rgb, vec3(1.0));
+    float l = dot(rgb, vec3(0.299, 0.587, 0.114));
+    rgb = max(mix(vec3(l), rgb, 1.08), 0.0);
+    rgb *= mix(vec3(0.97, 0.99, 1.04), vec3(1.05, 1.0, 0.93), smoothstep(0.08, 0.7, l));
+    rgb = min(rgb, vec3(1.0));
+    rgb = 0.012 + 0.985 * mix(rgb, rgb * rgb * (3.0 - 2.0 * rgb), 0.28);
+  } else if (haze > 0.0) {
     // Print: barely lifted blacks, a firm curve, a little less saturation.
     rgb = mix(vec3(dot(rgb, vec3(0.299, 0.587, 0.114))), rgb, 0.93);
     rgb = 0.008 + 0.985 * mix(rgb, rgb * rgb * (3.0 - 2.0 * rgb), 0.6);
@@ -186,6 +205,10 @@ void main() {
 export class StylePass {
   /** Outline weight over the style's own (the capture tool's `ink`). */
   ink = 1;
+  /** The visual settings' ambient occlusion and bloom, for the styles that take them. */
+  occlusion = false;
+  bloom = false;
+  private effects?: { quad: Quad; occlusion: Occlusion; bloom: Bloom };
   private wanted: MapStyle = 'standard';
   private shown: MapStyle = 'standard';
   private ready: Promise<void> = Promise.resolve();
@@ -466,6 +489,12 @@ export class StylePass {
         night: { value: 0 },
         glowFloor: { value: 0.32 },
         pixelAngle: { value: 1 },
+        tAo: { value: null },
+        tBloom: { value: null },
+        aoOn: { value: 0 },
+        bloomOn: { value: 0 },
+        bloomStrength: { value: 0 },
+        warm: { value: 0 },
       },
       vertexShader: postVertex,
       fragmentShader: postFragment,
@@ -523,6 +552,44 @@ export class StylePass {
     }
     const u = frame.material.uniforms;
     const p = look.palette;
+    const pixelAngle = 2 / (camera.projectionMatrix.elements[5]! * this.size.y);
+    const occlusion = this.occlusion && !!look.frame.occlusion,
+      bloom = this.bloom && !!look.frame.bloom;
+    if (occlusion || bloom) {
+      const effects = (this.effects ??= {
+        quad: frameQuad(),
+        occlusion: new Occlusion(),
+        bloom: new Bloom(),
+      });
+      try {
+        if (occlusion)
+          effects.occlusion.draw(
+            renderer,
+            effects.quad,
+            frame.depth,
+            camera.projectionMatrixInverse,
+            this.size,
+            pixelAngle,
+          );
+        // Lamps and lit windows bloom after dark; by day only the brightest highlights.
+        if (bloom)
+          effects.bloom.draw(
+            renderer,
+            effects.quad,
+            frame.target.texture,
+            this.size,
+            1.1 - 0.55 * night,
+          );
+      } finally {
+        renderer.setRenderTarget(target);
+      }
+      u.tAo!.value = effects.occlusion.target.texture;
+      u.tBloom!.value = effects.bloom.texture;
+    }
+    u.aoOn!.value = occlusion ? 1 : 0;
+    u.bloomOn!.value = bloom ? 1 : 0;
+    u.bloomStrength!.value = 0.18 + 0.5 * night;
+    u.warm!.value = look.frame.grade === 'warm' ? 1 : 0;
     u.resolution!.value.copy(this.size);
     u.px!.value = renderer.getPixelRatio();
     u.night!.value = night;
@@ -530,7 +597,7 @@ export class StylePass {
     u.haze!.value = look.frame.haze ? 1 : 0;
     u.drawn!.value = look.frame.drawn ? 1 : 0;
     u.glowFloor!.value = look.frame.glowFloor(night);
-    u.pixelAngle!.value = 2 / (camera.projectionMatrix.elements[5]! * this.size.y);
+    u.pixelAngle!.value = pixelAngle;
     const nightSky = this.colour.setHex(look.frame.nightSky);
     (u.horizon!.value as Color).setHex(p.horizon).lerp(nightSky, night);
     (u.zenith!.value as Color).setHex(p.zenith).lerp(nightSky, night);
@@ -550,6 +617,11 @@ export class StylePass {
   }
 
   dispose() {
+    if (this.effects) {
+      this.effects.quad.dispose();
+      this.effects.occlusion.dispose();
+      this.effects.bloom.dispose();
+    }
     for (const material of [...this.copies.keys(), ...this.blends.keys()])
       this.forget({ target: material });
     if (!this.frame) return;

@@ -276,6 +276,16 @@ describe('V341 settings', () => {
       shadowRange: 'far',
     });
     expect(parseVisual({ style: 'diorama' }).style).toBe('diorama');
+    // The model city style and its two frame effects (docs/decisions/2026-12-09-model-city-style.md).
+    expect(parseVisual({ style: 'model' }).style).toBe('model');
+    expect(parseVisual({ ambientOcclusion: 'yes', bloom: 1 })).toMatchObject({
+      ambientOcclusion: false,
+      bloom: false,
+    });
+    expect(parseVisual({ ambientOcclusion: true, bloom: true })).toMatchObject({
+      ambientOcclusion: true,
+      bloom: true,
+    });
   });
 
   test('presets: Balanced is the default, a change shows Custom, Cinematic is offline', () => {
@@ -290,6 +300,11 @@ describe('V341 settings', () => {
     expect(currentPreset({ ...defaultVisual, mode: 'night', exposure: 2 })).toBe('balanced');
     // So is the style.
     expect(currentPreset({ ...defaultVisual, style: 'line' })).toBe('balanced');
+    // Ambient occlusion and bloom cost more than the 10% rule allows, so they start at High.
+    for (const name of ['low', 'balanced'] as const)
+      expect(qualityPresets[name]).toMatchObject({ ambientOcclusion: false, bloom: false });
+    for (const name of ['high', 'ultra', 'cinematic'] as const)
+      expect(qualityPresets[name]).toMatchObject({ ambientOcclusion: true, bloom: true });
     const cinematic = { ...defaultVisual, ...qualityPresets.cinematic };
     expect(addsOffline(defaultVisual, cinematic)).toBe(true);
     expect(addsOffline(cinematic, { ...cinematic, shadowSoft: false })).toBe(false);

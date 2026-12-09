@@ -94,6 +94,22 @@ export interface Look {
     flip: (night: number) => number;
     /** The sky goes blue at dusk rather than grey. */
     duskSky?: boolean;
+    /** The grade: 'print' (firm, a little less colour) or 'warm' (lifted shade, warm light). */
+    grade?: 'print' | 'warm';
+    /** Takes the ambient occlusion and bloom settings. */
+    occlusion?: boolean;
+    bloom?: boolean;
+  };
+  /** Scene extras while the style is shown (docs/decisions/2026-12-09-model-city-style.md). */
+  extras?: {
+    /** Roof props (rooftops.ts). */
+    roofs: boolean;
+    /** Rooftop billboards and blade signs with the props. */
+    signs: boolean;
+    /** Shrubs and flower beds (greenery.ts). */
+    plants: boolean;
+    /** Puffy crowns in place of the kit trees (crowns.ts). */
+    crowns: boolean;
   };
 }
 
@@ -118,6 +134,13 @@ float hatch(float u, float period, float width) {
   float l = log2(fw * period * stylePx), i = floor(l);
   float p = exp2(i + 1.0), w = width * stylePx * 0.5;
   return max(lineAt(u, p, fw, w), lineAt(u, p * 0.5, fw, w) * (1.0 - (l - i)));
+}
+float cfHash2(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
+// Value noise, 0 to 1, smooth across cells.
+float cfNoise(vec2 p) {
+  vec2 i = floor(p), f = fract(p), u = f * f * (3.0 - 2.0 * f);
+  return mix(mix(cfHash2(i), cfHash2(i + vec2(1.0, 0.0)), u.x),
+             mix(cfHash2(i + vec2(0.0, 1.0)), cfHash2(i + vec2(1.0, 1.0)), u.x), u.y);
 }
 // Half way from paper to night the sheet is blue, not grey.
 vec3 duskTint(float n) { return mix(vec3(1.0), vec3(0.72, 0.94, 1.30), 4.0 * n * (1.0 - n)); }
@@ -270,6 +293,122 @@ const dioramaBuilding: Code = (_p, { windowed }) => `vec3 sv = vColor.rgb;
   }`
       : ''
   }`;
+
+/** The model city's buildings (docs/decisions/2026-12-09-model-city-style.md): brick in several
+ * shades for most, buff brick, white render and grey concrete for the rest, by the building's
+ * seed. Brick courses and tiles are drawn while they are a few pixels wide and fade to their
+ * average beyond, so they never shimmer. Windows have white frames round dark glass. */
+const modelBuilding: Code = (_p, { windowed }) => `vec3 sv = vColor.rgb;
+  ${
+    windowed
+      ? 'sh = fract(sin(vDioramaSeed * 0.01371 + 1.7) * 43758.5453) * 10.0;'
+      : 'sh = fract(sin(dot(floor(sv * 300.0 + 0.5), vec3(12.9898, 78.233, 37.719))) * 43758.5453) * 10.0;'
+  }
+  float sh2 = fract(sh * 7.31), sh3 = fract(sh * 3.17);
+  float brick = 1.0 - step(7.6, sh);
+  float glassy = step(9.55, sh);
+  base = sh < 1.3 ? ${vec(0x9c4a33)} : sh < 2.5 ? ${vec(0xa95a3d)} : sh < 3.4 ? ${vec(0x8b4231)}
+    : sh < 4.3 ? ${vec(0xb76a4c)} : sh < 5.2 ? ${vec(0x7f4734)} : sh < 6.4 ? ${vec(0x5f3c2d)}
+    : sh < 7.6 ? ${vec(0xc6a27a)} : sh < 8.7 ? ${vec(0xe8e1d2)} : sh < 9.55 ? ${vec(0xaba79f)} : ${vec(0x2f3742)};
+  base *= 0.94 + 0.12 * sh3;
+  if (sw.y > 0.97) {
+    // Flat roofs: grey gravel and bitumen, a fine grain near, an even tone far.
+    float g = cfNoise(wp.xz * 3.1) * 0.6 + cfNoise(wp.xz * 0.37 + sh) * 0.4;
+    float near = 1.0 - smoothstep(0.08, 0.3, fwidth(wp.x * 3.1));
+    base = glassy > 0.5 ? ${vec(0x41454b)} : mix(${vec(0x8b8984)}, ${vec(0xa9a59e)}, sh2);
+    base *= mix(1.0, 0.9 + 0.2 * g, near) * (0.95 + 0.1 * cfNoise(wp.xz * 0.21));
+  } else if (sw.y > 0.12) {
+    // Pitched roofs: tiles in rows across the slope, each row half a tile off the one below, the
+    // lower edge of each row in its own shadow. Terracotta where the map's roof colour is warm
+    // and on most of the rest; dark slate otherwise.
+    vec2 down = normalize(sw.xz + 1e-5), across = vec2(-down.y, down.x);
+    float tv = dot(wp.xz, down) / max(sw.y, 0.35) / 0.32;
+    float tu = dot(wp.xz, across) / 0.27 + 0.5 * mod(floor(tv), 2.0);
+    float et = max(fwidth(tv), fwidth(tu));
+    float near = 1.0 - smoothstep(0.25, 0.6, et);
+    float tile = cfHash2(vec2(floor(tu), floor(tv)) + sh);
+    float lap = 0.82 + 0.18 * smoothstep(0.0, 0.75, fract(tv));
+    float seam = 1.0 - (1.0 - smoothstep(0.03, 0.03 + 1.5 * et, min(fract(tu), 1.0 - fract(tu)))) * 0.35;
+    float warm = max(smoothstep(0.17, 0.3, vColor.r - vColor.b), step(sh2, 0.62));
+    base = mix(${vec(0x474b54)}, mix(${vec(0x9e4f36)}, ${vec(0xb8653f)}, sh3), warm);
+    base *= mix(0.96, (0.88 + 0.22 * tile) * lap * seam, near);
+  }
+  ${
+    windowed
+      ? `if (vWindowInfo.z > 0.0 && abs(sw.y) < 0.12) {
+    bool g = glassy > 0.5;
+    float lv = vWindowInfo.y / vWindowInfo.z, al = vWindowInfo.x / (g ? 1.6 : 2.8);
+    float fl = fract(lv), fa = fract(al);
+    float rowPx = fwidth(lv), colPx = fwidth(al);
+    float er = clamp(rowPx, 0.02, 0.2), ec = clamp(colPx, 0.02, 0.2);
+    float far = smoothstep(0.18, 0.42, max(rowPx, colPx));
+    float near = 1.0 - smoothstep(0.15, 0.4, max(rowPx, colPx));
+    if (brick > 0.5) {
+      // Running bond: courses 7.5 cm, bricks 22 cm, light mortar, each brick a shade off.
+      float bv = vWindowInfo.y / 0.075, bu = vWindowInfo.x / 0.22 + 0.5 * mod(floor(bv), 2.0);
+      float eb = max(fwidth(bv), fwidth(bu));
+      float jv = 1.0 - smoothstep(0.07, 0.07 + 1.5 * eb, min(fract(bv), 1.0 - fract(bv)));
+      float ju = 1.0 - smoothstep(0.04, 0.04 + 1.5 * eb, min(fract(bu), 1.0 - fract(bu)));
+      float detail = 1.0 - smoothstep(0.3, 0.7, eb);
+      float tone = cfHash2(vec2(floor(bu), floor(bv)) + sh);
+      vec3 bricked = mix(base * (0.86 + 0.28 * tone), base * 1.25 + 0.06, max(jv, ju) * 0.7);
+      base = mix(base * 1.03, bricked, detail);
+      // Weathering: a little darker toward the ground, patchy over a few metres.
+      base *= 0.93 + 0.07 * smoothstep(0.0, 4.0, vWindowInfo.y) + 0.05 * (cfNoise(vec2(vWindowInfo.x, vWindowInfo.y) * 0.4) - 0.5);
+    } else if (!g) {
+      base *= 1.0 + 0.04 * (cfNoise(vec2(vWindowInfo.x, vWindowInfo.y) * 0.8) - 0.5);
+    }
+    vec2 ro = g ? vec2(0.04, 0.92) : vec2(0.27, 0.8), ri = g ? vec2(0.06, 0.9) : vec2(0.31, 0.76);
+    vec2 co = g ? vec2(0.05, 0.95) : vec2(0.2, 0.8), ci = g ? vec2(0.07, 0.93) : vec2(0.25, 0.75);
+    float outer = smoothstep(ro.x - er, ro.x + er, fl) * (1.0 - smoothstep(ro.y - er, ro.y + er, fl))
+      * smoothstep(co.x - ec, co.x + ec, fa) * (1.0 - smoothstep(co.y - ec, co.y + ec, fa));
+    float rows = smoothstep(ri.x - er, ri.x + er, fl) * (1.0 - smoothstep(ri.y - er, ri.y + er, fl));
+    float cols = smoothstep(ci.x - ec, ci.x + ec, fa) * (1.0 - smoothstep(ci.y - ec, ci.y + ec, fa));
+    rows = mix(rows, ri.y - ri.x, far);
+    cols = mix(cols, ci.y - ci.x, far);
+    pane = rows * cols;
+    float frameMask = max(outer - pane, 0.0) * (1.0 - far) * (g ? 0.4 : 1.0);
+    base = mix(base, ${vec(0xefeae0)}, frameMask);
+    float storey = floor(lv);
+    float run = g ? floor(al / 2.0) : floor(al);
+    float cell = fract(sin(dot(vec3(storey, run, sh * 37.0), vec3(12.9898, 78.233, 37.719))) * 43758.5453);
+    float busy = 0.55 + 1.1 * fract(sin(storey * 91.7 + sh * 13.1) * 43758.5453);
+    float tone = fract(cell * 97.13);
+    float share = busy * mix(0.06, 0.34, smoothstep(0.0, 0.6, styleNight));
+    litw = mix(step(cell, share), share, far);
+    litCol = mix(${vec(0xffc27a)}, ${vec(0xe4ecf2)}, step(0.86, tone)) * (0.75 + 0.35 * tone);
+    // The glass: dark, catching more of the sky higher up and on curtain walls.
+    winCol = mix(${vec(0x232b35)}, ${vec(0x6f8496)}, (g ? 0.35 : 0.18) + 0.25 * smoothstep(3.0, 30.0, vWindowInfo.y) * tone);
+    if (storey < 0.5 && vWindowInfo.y < 5.5 && !g && vWindowInfo.z > 3.2) {
+      // The street storey: shopfronts with a fascia over some, lit warm after dark.
+      float sa = vWindowInfo.x / 6.0, sf = fract(sa), es = clamp(fwidth(sa), 0.02, 0.2);
+      float shop = fract(sin(floor(sa) * 17.3 + sh * 5.7) * 43758.5453);
+      float fr = smoothstep(0.08 - er, 0.08 + er, fl) * (1.0 - smoothstep(0.7 - er, 0.7 + er, fl));
+      float fc = smoothstep(0.06 - es, 0.06 + es, sf) * (1.0 - smoothstep(0.94 - es, 0.94 + es, sf));
+      pane = mix(fr * fc, 0.55, far);
+      float band = step(0.74, fl) * (1.0 - step(0.9, fl)) * step(0.45, sh2);
+      base = mix(base, sh2 < 0.62 ? ${vec(0x2f3a2e)} : sh2 < 0.8 ? ${vec(0x22304a)} : ${vec(0x6a2a22)}, band);
+      litw = mix(0.12, 0.9, smoothstep(0.1, 0.6, styleNight)) * step(0.25, shop);
+      litCol = mix(${vec(0xffcf8a)}, ${vec(0xf6ead6)}, step(0.7, shop));
+      winCol = ${vec(0x2b333b)};
+    }
+  }`
+      : ''
+  }`;
+
+/** The model city's light: a warm low sun, a sky-blue fill from above and a green-grey bounce
+ * from below, so shade is cool and never black. */
+const modelShade: Code = (_p, { e }) => `float s = shade * clamp(ndl, 0.0, 1.0);
+      vec3 amb = mix(vec3(0.36, 0.38, 0.32), vec3(0.52, 0.6, 0.74), 0.5 + 0.5 * sw.y);
+      ${
+        e === 'tree'
+          ? `s = shade * clamp(ndl * 0.75 + 0.25, 0.0, 1.0); // light wraps a little round a crown
+      amb = mix(vec3(0.24, 0.3, 0.2), vec3(0.36, 0.44, 0.4), 0.5 + 0.5 * sw.y);`
+          : ''
+      }
+      vec3 sunC = mix(vec3(1.0), vec3(1.22, 1.02, 0.8), styleLow * 0.6 + 0.4);
+      col = base * (amb * 0.95 + sunC * s * 1.05);
+      col = mix(col, winCol * (0.85 + 0.35 * s), pane * (1.0 - litw));`;
 
 /** The night of lowpoly and cartoon: blue dark with a warm dusk on the way. */
 const blueNight: Code = () => `col *= mix(vec3(1.0), vec3(0.085, 0.12, 0.25), styleNight);
@@ -443,6 +582,66 @@ export const looks: Record<DrawnStyle, Look> = {
       duskSky: true,
     },
   },
+  // Brick, tile, soft lumpy trees, a warm low sun and a carpet of lights at night
+  // (docs/decisions/2026-12-09-model-city-style.md).
+  model: {
+    palette: {
+      ground: 0xb7b2a6,
+      grass: 0x7ea24f,
+      water: 0x587a88,
+      road: 0x8d8b86,
+      walk: 0xc4bdb0,
+      marking: 0xf3f0e7,
+      deck: 0xb9b3a8,
+      buildings: [0xa95a3d, 0xa95a3d, 0xa95a3d, 0xa95a3d, 0xa95a3d, 0xa95a3d],
+      window: 0x2b333b,
+      tree: 0x5e9a38,
+      horizon: 0xeadcc2,
+      zenith: 0xa8c2d6,
+      ink: 0x2b2621,
+      inkNight: 0x0a0c10,
+    },
+    base: {
+      ground: (p) => `base = ${vec(p.ground)} * (0.95 + 0.08 * cfNoise(wp.xz * 0.05));`,
+      surroundings: (p, part) =>
+        `${snap(part)} float gv = cfNoise(wp.xz / 28.0) * 0.6 + cfNoise(wp.xz / 7.0) * 0.4;
+         vec3 grass = ${vec(p.grass)} * (0.84 + 0.3 * gv);
+         base = mix(mix(${vec(p.ground)}, grass, sGreen), ${vec(p.water)}, sBlue);`,
+      place: (p) => `base = mix(${vec(p.ground)}, diffuseColor.rgb, 0.55);`,
+      marking: (p, { coloured }) =>
+        coloured ? 'base = mix(base, vec3(1.0), 0.1);' : `base = ${vec(p.marking)};`,
+      // The season's own colours, a little richer.
+      tree: (p) =>
+        `float tl = dot(diffuseColor.rgb, vec3(0.3333));
+         vec3 rich = mix(vec3(tl), diffuseColor.rgb, 1.45);
+         // Greens lean to the palette's leaf green; autumn and blossom keep their own colour.
+         float green = smoothstep(0.0, 0.06, diffuseColor.g - max(diffuseColor.r, diffuseColor.b));
+         base = mix(rich, ${vec(p.tree)} * (0.7 + 1.1 * tl), 0.55 * green);`,
+      building: modelBuilding,
+    },
+    shade: modelShade,
+    // Night: deep blue-green, the ground and greens still read; lit windows and lamps carry it.
+    night: () => 'col *= mix(vec3(1.0), vec3(0.085, 0.105, 0.14), styleNight);',
+    after: () => 'col = mix(col, litCol * mix(0.9, 1.6, styleNight), pane * litw);',
+    emissive: 2.4,
+    stations: 'furniture',
+    smoothFacades: true,
+    seeded: true,
+    extras: { roofs: true, signs: false, plants: true, crowns: true },
+    frame: {
+      outline: 0.15,
+      haze: true,
+      drawn: false,
+      nightSky: 0x0d1420,
+      glowFloor: (night) => 1.0 - 0.45 * night,
+      night: plainNight,
+      flip: (night) => night,
+      duskSky: true,
+      grade: 'warm',
+      occlusion: true,
+      bloom: true,
+    },
+  },
   // Buildings and windows are chosen in the shader (dioramaBuilding); the palette is the rest.
   diorama: {
     palette: {
@@ -484,6 +683,7 @@ export const looks: Record<DrawnStyle, Look> = {
     stations: 'furniture',
     smoothFacades: true,
     seeded: true,
+    extras: { roofs: true, signs: true, plants: true, crowns: false },
     frame: {
       outline: 0.4,
       haze: true,
@@ -511,6 +711,7 @@ export function fragmentTail(style: DrawnStyle, part: Part) {
     float ndl = 1.0, shade = 1.0, sh = 0.0, win = 0.0, pane = 0.0, litw = 0.0;
     vec3 litCol = vec3(1.0), winCol = vec3(0.2);
     vec2 q = vec2(0.0);
+    vec3 wp = vec3(0.0);
     ${
       lambert
         ? `vec3 sf = normalize(cross(dFdx(vViewPosition), dFdy(vViewPosition)));
@@ -522,7 +723,7 @@ export function fragmentTail(style: DrawnStyle, part: Part) {
     shade = smoothNdl > 0.02 ? smoothstep(0.40, 0.60, raw / smoothNdl) : 0.0;
     shade = mix(shade, 1.0, styleLow);
     ndl = mix(ndl, 0.25 + 0.75 * max(sw.y, 0.0), styleNight);
-    vec3 wp = (styleCamera * vec4(-vViewPosition, 1.0)).xyz;
+    wp = (styleCamera * vec4(-vViewPosition, 1.0)).xyz;
     q = abs(sw.y) > 0.6 ? wp.xz : vec2(dot(wp.xz, normalize(vec2(-sw.z, sw.x) + 1e-5)), wp.y);`
         : ''
     }

@@ -19,8 +19,15 @@ export type FoliageColour = 'natural' | 'vivid' | 'muted' | 'map';
 export type RenderScale = 1 | 1.5 | 2;
 export type QualityPreset = 'low' | 'balanced' | 'high' | 'ultra' | 'cinematic';
 /** The 3D view's drawn style (docs/decisions/2026-12-08-map-styles.md); Standard is the map look. */
-export type MapStyle = 'standard' | 'diorama' | 'line' | 'lowpoly' | 'cartoon';
-export const mapStyles: readonly MapStyle[] = ['standard', 'diorama', 'line', 'lowpoly', 'cartoon'];
+export type MapStyle = 'standard' | 'diorama' | 'model' | 'line' | 'lowpoly' | 'cartoon';
+export const mapStyles: readonly MapStyle[] = [
+  'standard',
+  'diorama',
+  'model',
+  'line',
+  'lowpoly',
+  'cartoon',
+];
 
 export interface VisualSettings {
   mode: LightingMode;
@@ -62,6 +69,10 @@ export interface VisualSettings {
   renderScale: RenderScale;
   dropLines: boolean;
   style: MapStyle;
+  /** Contact shadows from the frame's depth (docs/decisions/2026-12-09-model-city-style.md). */
+  ambientOcclusion: boolean;
+  /** Bright light spreads into its surroundings. */
+  bloom: boolean;
   /** TASK-400: shows the sidebar's Debug section. */
   developerTools: boolean;
 }
@@ -160,6 +171,8 @@ export const defaultVisual: VisualSettings = {
   renderScale: 1,
   dropLines: true,
   style: 'standard',
+  ambientOcclusion: false,
+  bloom: false,
   developerTools: false,
 };
 
@@ -173,6 +186,8 @@ type PresetFields = Pick<
   | 'speciesMix'
   | 'foliageColour'
   | 'renderScale'
+  | 'ambientOcclusion'
+  | 'bloom'
 >;
 /** Quality presets move the settings whose cost or look is a matter of quality. Balanced is the
  * look before TASK-341; the light itself (mode, date, sources) is the viewer's and stays. */
@@ -186,6 +201,8 @@ export const qualityPresets: Record<QualityPreset, PresetFields> = {
     speciesMix: 'map',
     foliageColour: 'map',
     renderScale: 1,
+    ambientOcclusion: false,
+    bloom: false,
   },
   balanced: {
     shadows: true,
@@ -196,6 +213,8 @@ export const qualityPresets: Record<QualityPreset, PresetFields> = {
     speciesMix: 'map',
     foliageColour: 'map',
     renderScale: 1,
+    ambientOcclusion: false,
+    bloom: false,
   },
   high: {
     shadows: true,
@@ -206,6 +225,8 @@ export const qualityPresets: Record<QualityPreset, PresetFields> = {
     speciesMix: 'auto',
     foliageColour: 'natural',
     renderScale: 1,
+    ambientOcclusion: true,
+    bloom: true,
   },
   ultra: {
     shadows: true,
@@ -216,6 +237,8 @@ export const qualityPresets: Record<QualityPreset, PresetFields> = {
     speciesMix: 'auto',
     foliageColour: 'natural',
     renderScale: 1.5,
+    ambientOcclusion: true,
+    bloom: true,
   },
   cinematic: {
     shadows: true,
@@ -226,6 +249,8 @@ export const qualityPresets: Record<QualityPreset, PresetFields> = {
     speciesMix: 'auto',
     foliageColour: 'natural',
     renderScale: 2,
+    ambientOcclusion: true,
+    bloom: true,
   },
 };
 
@@ -383,6 +408,9 @@ export function parseVisual(value: unknown): VisualSettings {
     renderScale: oneOf(v.renderScale, [1, 1.5, 2] as const, d.renderScale),
     dropLines: typeof v.dropLines === 'boolean' ? v.dropLines : d.dropLines,
     style: oneOf(v.style, mapStyles, d.style),
+    ambientOcclusion:
+      typeof v.ambientOcclusion === 'boolean' ? v.ambientOcclusion : d.ambientOcclusion,
+    bloom: typeof v.bloom === 'boolean' ? v.bloom : d.bloom,
     developerTools: v.developerTools === true,
   };
 }

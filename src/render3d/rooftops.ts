@@ -234,6 +234,7 @@ export function rooftopProps(
   groundAt: (x: number, z: number) => number,
   focus: P,
   radiusM: number,
+  signs = true,
 ) {
   const box = new BoxGeometry(1, 1, 1).translate(0, 0.5, 0);
   const plain = new MeshLambertMaterial({ color: 0xffffff });
@@ -468,7 +469,7 @@ export function rooftopProps(
           height = width * 0.375;
         const m = { x: (la.x + lb.x) / 2 - n.x * 1.6, y: (la.y + lb.y) / 2 - n.y * 1.6 };
         const lift = 1.4;
-        for (const s of [-0.35, 0.35]) {
+        for (const s of signs ? [-0.35, 0.35] : []) {
           const dx = (lb.x - la.x) / longest,
             dy = (lb.y - la.y) / longest;
           blocks.add(
@@ -535,7 +536,8 @@ export function rooftopProps(
 
   const group = new Group();
   group.name = 'diorama-rooftops';
-  const meshes = [blocks, tanks, caps, ...boards, ...blades, ...stacks]
+  // Without signs the same props stand where they did: only the signs' meshes are left out.
+  const meshes = [blocks, tanks, caps, ...(signs ? [...boards, ...blades, ...stacks] : [])]
     .filter((b) => b.matrices.length)
     .map((b) => b.mesh());
   group.add(...meshes);

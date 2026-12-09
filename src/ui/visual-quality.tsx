@@ -110,6 +110,7 @@ const styleLabels: Record<MapStyle, string> = {
   standard: 'Standard',
   diorama: 'Diorama',
   line: 'Linework',
+  model: 'Model city',
   lowpoly: 'Low poly',
   cartoon: 'Cartoon',
 };
@@ -210,6 +211,28 @@ export function VisualQuality() {
               ))}
             </select>
           </Field>
+          {visual.style === 'model' && (
+            <div className="quality-casters">
+              <label className="check-row">
+                <input
+                  type="checkbox"
+                  checked={visual.ambientOcclusion}
+                  onChange={(event) => update({ ambientOcclusion: event.currentTarget.checked })}
+                />
+                Ambient occlusion
+                <small className="cost-hint">High</small>
+              </label>
+              <label className="check-row">
+                <input
+                  type="checkbox"
+                  checked={visual.bloom}
+                  onChange={(event) => update({ bloom: event.currentTarget.checked })}
+                />
+                Bloom
+                <small className="cost-hint">Medium</small>
+              </label>
+            </div>
+          )}
           <Field label="Preset" cost={presets.find((p) => p.value === preset)?.cost}>
             <select
               aria-label="Preset"
