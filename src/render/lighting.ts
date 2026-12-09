@@ -21,6 +21,10 @@ export type QualityPreset = 'low' | 'balanced' | 'high' | 'ultra' | 'cinematic';
 /** The 3D view's drawn style (docs/decisions/2026-12-08-map-styles.md); Standard is the map look. */
 export type MapStyle = 'standard' | 'diorama' | 'line' | 'lowpoly' | 'cartoon';
 export const mapStyles: readonly MapStyle[] = ['standard', 'diorama', 'line', 'lowpoly', 'cartoon'];
+/** TASK-510: the tone curve from the scene's linear light to the screen (src/render3d/effects.ts). */
+export type ToneMapping = 'off' | 'highlights' | 'neutral' | 'agx' | 'aces';
+export const toneMappings: readonly ToneMapping[] = ['off', 'highlights', 'neutral', 'agx', 'aces'];
+export const blurRange = { min: 0.25, max: 3, step: 0.05 } as const;
 
 export interface VisualSettings {
   mode: LightingMode;
@@ -62,6 +66,13 @@ export interface VisualSettings {
   renderScale: RenderScale;
   dropLines: boolean;
   style: MapStyle;
+  /** TASK-510: the 3D view's effects (src/render3d/effects.ts). */
+  toneMapping: ToneMapping;
+  sky: boolean;
+  haze: boolean;
+  focalBlur: boolean;
+  /** Multiplies the focal blur's circle of confusion. */
+  blurStrength: number;
   /** TASK-400: shows the sidebar's Debug section. */
   developerTools: boolean;
 }
@@ -160,6 +171,11 @@ export const defaultVisual: VisualSettings = {
   renderScale: 1,
   dropLines: true,
   style: 'standard',
+  toneMapping: 'highlights',
+  sky: true,
+  haze: true,
+  focalBlur: false,
+  blurStrength: 1,
   developerTools: false,
 };
 
@@ -173,7 +189,24 @@ type PresetFields = Pick<
   | 'speciesMix'
   | 'foliageColour'
   | 'renderScale'
+  | 'toneMapping'
+  | 'sky'
+  | 'haze'
+  | 'focalBlur'
 >;
+/** TASK-510: Low keeps the look before the effects; an effect is on from Balanced up only where
+ * its frame cost at London City and Munich in 3D at 1920 x 1080 is at most 10% (owner rule,
+ * 2026-12-09; measured in docs/findings/2026-12-09-510-visual-fx). Tone mapping, the sky and the
+ * haze cost the GPU at most 6%. The focal blur draws the scene into a multisampled frame target
+ * and costs 86% at both places, after two attempts, so it is off in every preset. */
+const noEffects = { toneMapping: 'off', sky: false, haze: false, focalBlur: false } as const;
+const effects = { toneMapping: 'highlights', sky: true, haze: true, focalBlur: false } as const;
+const effectsOf = ({ toneMapping, sky, haze, focalBlur }: PresetFields) => ({
+  toneMapping,
+  sky,
+  haze,
+  focalBlur,
+});
 /** Quality presets move the settings whose cost or look is a matter of quality. Balanced is the
  * look before TASK-341; the light itself (mode, date, sources) is the viewer's and stays. */
 export const qualityPresets: Record<QualityPreset, PresetFields> = {
@@ -186,6 +219,7 @@ export const qualityPresets: Record<QualityPreset, PresetFields> = {
     speciesMix: 'map',
     foliageColour: 'map',
     renderScale: 1,
+    ...noEffects,
   },
   balanced: {
     shadows: true,
@@ -196,6 +230,7 @@ export const qualityPresets: Record<QualityPreset, PresetFields> = {
     speciesMix: 'map',
     foliageColour: 'map',
     renderScale: 1,
+    ...effects,
   },
   high: {
     shadows: true,
@@ -206,6 +241,7 @@ export const qualityPresets: Record<QualityPreset, PresetFields> = {
     speciesMix: 'auto',
     foliageColour: 'natural',
     renderScale: 1,
+    ...effects,
   },
   ultra: {
     shadows: true,
@@ -216,6 +252,7 @@ export const qualityPresets: Record<QualityPreset, PresetFields> = {
     speciesMix: 'auto',
     foliageColour: 'natural',
     renderScale: 1.5,
+    ...effects,
   },
   cinematic: {
     shadows: true,
@@ -226,6 +263,7 @@ export const qualityPresets: Record<QualityPreset, PresetFields> = {
     speciesMix: 'auto',
     foliageColour: 'natural',
     renderScale: 2,
+    ...effects,
   },
 };
 
@@ -312,7 +350,7 @@ export function parseVisual(value: unknown): VisualSettings {
   const location = v.location as Record<string, unknown> | null | undefined;
   const intensity = (key: keyof VisualSettings) =>
     finite(v[key], intensityRange.min, intensityRange.max, d[key] as number);
-  return {
+  const parsed: VisualSettings = {
     mode: oneOf(v.mode, lightingModes, d.mode),
     exposure: finite(v.exposure, exposureRange.min, exposureRange.max, d.exposure),
     date: validDate(v.date) ? (v.date as string) : (seasonDates[v.season as string] ?? d.date),
@@ -383,7 +421,24 @@ export function parseVisual(value: unknown): VisualSettings {
     renderScale: oneOf(v.renderScale, [1, 1.5, 2] as const, d.renderScale),
     dropLines: typeof v.dropLines === 'boolean' ? v.dropLines : d.dropLines,
     style: oneOf(v.style, mapStyles, d.style),
+    ...noEffects,
+    blurStrength: finite(v.blurStrength, blurRange.min, blurRange.max, d.blurStrength),
     developerTools: v.developerTools === true,
+  };
+  // Settings stored before TASK-510 take the effects of the preset they match, so Low stays as it
+  // was; custom settings take Balanced's.
+  const e =
+    Object.entries(qualityPresets).find(
+      ([name, preset]) => currentPreset({ ...parsed, ...effectsOf(preset) }) === name,
+    )?.[1] ?? d;
+  const flag = (key: 'sky' | 'haze' | 'focalBlur') =>
+    typeof v[key] === 'boolean' ? (v[key] as boolean) : e[key];
+  return {
+    ...parsed,
+    toneMapping: oneOf(v.toneMapping, toneMappings, e.toneMapping),
+    sky: flag('sky'),
+    haze: flag('haze'),
+    focalBlur: flag('focalBlur'),
   };
 }
 

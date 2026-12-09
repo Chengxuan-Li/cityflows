@@ -222,6 +222,16 @@ test('T62 cached paint keeps camera changes, selection, resize and rail edges vi
     await button(next, 'Layers').click();
     await closeSidebarOverlay(next);
     await (await toolbarAction(next, '3D')).click();
+    // TASK-510: the cached paint is drawn past the tone curve and the haze, so it serves only
+    // with the effects off, as at Low; Balanced's effects draw the rail as meshes.
+    await next.evaluate(() =>
+      window.cityflows!.setVisual!({
+        toneMapping: 'off',
+        sky: false,
+        haze: false,
+        focalBlur: false,
+      }),
+    );
     const canvas = next.getByLabel('3D city view', { exact: true });
     await expect(canvas).toHaveAttribute('data-terrain', 'false');
     await expect
