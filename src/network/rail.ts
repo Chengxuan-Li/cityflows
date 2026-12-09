@@ -16,6 +16,7 @@ import type { CompiledCity } from './types';
 import type { CatenaryMast, RailNode, RailTrack, RailPlatform, TramStop } from '../schema/rail';
 import { railLines } from './rail-lines';
 import { compileLevelCrossings, type LevelCrossing } from './level-crossings';
+import { navigationClearanceM } from './navigation';
 
 export interface RailGraph {
   nodes: (RailNode & { idx: number; tracks: number[]; boundary: boolean })[];
@@ -31,6 +32,8 @@ export interface RailGraph {
   connections: { node: number; from: number; to: number }[];
   components: number[][];
   crossings: { roadId: string; track: number; pos: Vec2; roadM: number; trackM: number }[];
+  /** TASK-509: bridge track over an open waterway, with the waterway's navigation clearance. */
+  waterways?: { track: number; trackM: number; clearanceM: number }[];
   /** TASK-134: mapped catenary masts, when the import found any. */
   masts?: CatenaryMast[];
   facilities?: LevelCrossing[];
@@ -177,6 +180,20 @@ export function compileRail(city: City, geometry?: CompiledCity): RailGraph | un
       }
     }
   }
+  // TASK-509: where bridge track crosses an open waterway, and the headroom it must leave there.
+  const waterways: NonNullable<RailGraph['waterways']> = [];
+  for (const feature of tracks.length ? (city.context?.features ?? []) : [])
+    if (feature.kind === 'line' && feature.class === 'waterway')
+      for (const i of spatial.search(...box(feature.line)).sort((a, b) => a - b)) {
+        const track = tracks[i]!;
+        if (trackGrade(track) !== 'bridge') continue;
+        for (const hit of polylineCrossings(track.line, feature.line))
+          waterways.push({
+            track: track.idx,
+            trackM: hit.alongA,
+            clearanceM: navigationClearanceM(feature),
+          });
+      }
   const graph: RailGraph = {
     nodes,
     tracks,
@@ -187,6 +204,7 @@ export function compileRail(city: City, geometry?: CompiledCity): RailGraph | un
       : {}),
     components,
     crossings,
+    ...(waterways.length ? { waterways } : {}),
     facilities: compileLevelCrossings(city, { nodes, tracks }, geometry),
     ...(city.rail.masts ? { masts: city.rail.masts } : {}),
   };
@@ -380,6 +398,8 @@ export function railHeights(
       (hit) => !shared.some((q) => distance(q, hit.point) < 1),
     );
   };
+  const waterways: NonNullable<RailGraph['waterways']>[] = [];
+  for (const w of rail.waterways ?? []) (waterways[w.track] ??= []).push(w);
   // Bridges clear what they cross, lower layers first so a bridge over a bridge clears its deck.
   for (const t of rail.tracks
     .filter((t) => grades[t.idx] === 'bridge')
@@ -392,6 +412,8 @@ export function railHeights(
           railGrade.layerM * s.grade + railGrade.roadClearanceM + railGrade.deckM,
         );
     }
+    for (const w of waterways[t.idx] ?? [])
+      levels[t.idx] = Math.max(levels[t.idx]!, w.clearanceM + railGrade.deckM);
     for (const i of trackIndex(t.line)) {
       const o = rail.tracks[i]!;
       if (o.layer < t.layer && grades[i] !== 'tunnel' && crossings(t, o).length)

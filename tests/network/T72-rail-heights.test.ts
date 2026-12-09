@@ -10,7 +10,7 @@ import { cityGrades } from '../../src/render/grades';
 import { railGeometry } from '../../src/render/rail-geometry';
 import { cityHeights } from '../../src/render3d/heights';
 import { buildRail } from '../../src/render3d/rail';
-import type { City } from '../../src/schema';
+import type { City, ContextFeature } from '../../src/schema';
 import type { RailNode, RailTrack } from '../../src/schema/rail';
 import { osm } from '../importers/junction-group-osm';
 
@@ -407,4 +407,52 @@ test('T72 same import, same hash: tunnels, building passages and bridges from OS
   for (const t of byWay(5)) expect(Array.from(one.heights.profiles[t.idx]!)).toEqual([0]);
   for (const t of byWay(3)) expect(one.heights.profiles[t.idx]!.every((h) => h === -7)).toBe(true);
   expect(one.heights.grades[byWay(5)[0]!.idx]).toBe('covered');
+});
+
+test('TASK-509 a bridge over a waterway clears its navigation class, within the ramp grade', () => {
+  const crossing = (waterway: Partial<Extract<ContextFeature, { kind: 'line' }>>, pin = false) => {
+    const { city } = buildCity('Waterway', 1);
+    city.context = {
+      features: [
+        {
+          kind: 'line',
+          class: 'waterway',
+          line: [
+            { x: 0, y: -100 },
+            { x: 0, y: 100 },
+          ],
+          ...waterway,
+        },
+      ],
+    };
+    // A long ground approach on each side, or a level crossing 30 m off the abutment.
+    const end = pin ? 70 : 400;
+    const { compiled, heights } = railway(
+      city,
+      {
+        'rn:1': [-end, 0, pin ? 'level_crossing' : undefined],
+        'rn:2': [-40, 0],
+        'rn:3': [40, 0],
+        'rn:4': [end, 0, pin ? 'level_crossing' : undefined],
+      },
+      [
+        ['rn:1', 'rn:2'],
+        ['rn:2', 'rn:3', { bridge: true, layer: 1 }],
+        ['rn:3', 'rn:4'],
+      ],
+    );
+    expect(steepest(compiled, heights)).toBeLessThanOrEqual(1 + 1e-9);
+    const bridge = track(compiled, 'rt:2');
+    return railHeightAt(heights, bridge, bridge.lengthM / 2) - railGrade.deckM;
+  };
+  // UNECE class VIb: 7 m under the deck, above the 5 m a layer gives.
+  expect(crossing({ sub: 'river', cemt: 'VIb' })).toBeCloseTo(7, 6);
+  expect(crossing({ sub: 'canal', cemt: 'IV' })).toBeCloseTo(5.25, 6);
+  // A tagged vessel height limit before the class.
+  expect(crossing({ sub: 'river', cemt: 'VIb', maxheightM: 9.72 })).toBeCloseTo(9.72, 6);
+  // Without a class the layer's 4 m already clears small craft, a closed river and a stream.
+  for (const sub of ['river', 'stream']) expect(crossing({ sub })).toBeCloseTo(4, 6);
+  // No room for the ramps: level crossings 70 m from mid-span hold the deck to the 4% grade
+  // from them (2.8 m rail top), short of the class; it is not raised further.
+  expect(crossing({ sub: 'river', cemt: 'VIb' }, true)).toBeCloseTo(70 * 0.04 - 1, 6);
 });

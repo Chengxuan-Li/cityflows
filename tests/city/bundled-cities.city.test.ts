@@ -74,7 +74,8 @@ test.for([
   // TASK-447 merged on main 76de5daa (TASK-488 water): rebuilt with the parking rules (4, H, G, F) on top.
   // TASK-497: rebuilt; roads gain `sideRoomM`, the room beside them free of buildings; nothing else moves.
   // TASK-503: rebuilt; lot capacities follow the bays left out where a turning van sweeps them.
-  ['zurich-airport', '577d06090b5741b5d61d40ac924841093d32f3474e50b0dcc516f70c1a7f90e5'],
+  // TASK-509: rebuilt; five waterway lines keep their `boat` tag (navigation clearance), nothing else.
+  ['zurich-airport', 'ba482b3b72be7627e157aa472b7ecdde3e5c91bccf31c3b4f680f6acb2401d84'],
   // Merge with main 4fa981f3, York 45 (bands squared to their lanes) and the rebuilt archives (strip ends at moved bands).
   // TASK-447 merged on main 76de5daa (TASK-488 water): rebuilt with the parking rules (4, H, G, F) on top.
   // TASK-497: rebuilt; roads gain `sideRoomM`, the room beside them free of buildings; nothing else moves.

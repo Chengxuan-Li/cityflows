@@ -281,7 +281,8 @@ test('Freiburg passes its own gate at the showcase demand', () => {
     // TASK-432 merged on main d11b465b: rebuilt; lot aisles and their mapped portals as the lot junction
     // rules leave them (no id moves; nextId unchanged).
     // TASK-497: rebuilt; roads gain `sideRoomM`, the room beside them free of buildings; nothing else moves.
-    'a508d9c648fa3f3afce20f5ec58e89290a2d8c3511506dea235b728886e235f4',
+    // TASK-509: rebuilt; 41 waterway lines keep their `boat` tag (navigation clearance), context only.
+    '6b058db411f4d5df2205c51e1c7f398201b78d3a189cd9636d968b5fbb9a1239',
   );
   // TASK-204 re-pinned (group chains follow the route's planned movements; changes off the
   // planned lane prepare for a later turn).

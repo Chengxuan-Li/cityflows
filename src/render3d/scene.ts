@@ -503,7 +503,11 @@ export class Scene3D {
     this.treeCounts = placed.counts;
     this.canvas.dataset.treeCounts = JSON.stringify(placed.counts);
     this.canvas.dataset.treeCap = String(placed.capped);
-    this.trees = { trees: placed.trees, groundAt: (p) => terrain.groundAt(p.x, p.y) };
+    // TASK-509: none in a rail cutting, where the ground is open.
+    this.trees = {
+      trees: placed.trees.filter((t) => !this.rail?.inCutting(t.pos)),
+      groundAt: (p) => terrain.groundAt(p.x, p.y),
+    };
     this.treeLook = '';
     this.buildTrees();
     const streetStart = performance.now();
@@ -679,6 +683,7 @@ export class Scene3D {
     this.ground.renderOrder = 2;
     // TASK-488: water below the land behind its banks, on flat ground (on terrain it stays flat).
     this.water = renderedSource.terrain ? undefined : this.addWater(renderedSource, this.palette);
+    this.applyWater();
     if (!renderedSource.terrain) {
       this.ground.rotation.x = -Math.PI / 2;
       if (ring) this.ground.position.set(0, -0.04, 0);
@@ -1332,9 +1337,11 @@ export class Scene3D {
         material.needsUpdate = true;
       }
     }
+    // TASK-509: and the rail cuttings' footprint, which marks the same stencil.
+    const skip = shown || !!this.rail?.opensGround;
     for (const material of [this.ground?.material, this.surroundings?.material])
-      if (material) skipWater(material, shown);
-    if (this.basemap) this.basemap.skipWater = shown;
+      if (material) skipWater(material, skip);
+    if (this.basemap) this.basemap.skipWater = skip;
     this.canvas.dataset.waterShown = String(shown);
     if (water) this.canvas.dataset.waterOpacity = String(water.body.material.opacity);
   }
