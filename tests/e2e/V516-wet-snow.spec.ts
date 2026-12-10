@@ -11,12 +11,18 @@ test('V516 rain wets the ground and snow lies on it, from Balanced, and clear st
 }) => {
   test.setTimeout(240_000);
   const errors = pageErrors(page);
-  // A viewer who chose Low before the wet surfaces existed.
+  // A viewer who chose Low before the wet surfaces existed (and after ambient occlusion moved to
+  // Balanced, so the stored Low has it off).
   await page.addInitScript(() => {
     if (!sessionStorage.getItem('v516'))
       localStorage.setItem(
         'cityflows.visual',
-        JSON.stringify({ shadows: false, shadowResolution: 1024, style: 'standard' }),
+        JSON.stringify({
+          shadows: false,
+          shadowResolution: 1024,
+          ambientOcclusion: false,
+          style: 'standard',
+        }),
       );
     sessionStorage.setItem('v516', '1');
   });
@@ -57,9 +63,13 @@ test('V516 rain wets the ground and snow lies on it, from Balanced, and clear st
   expect(await frame(page)).toBe(clear);
   await set({ surfaceWeather: true });
 
+  // In each style rain and snow change the picture, and the sky clearing gives the same picture as
+  // before any weather. (A style switch itself can redraw a few trees differently, so each style
+  // keeps its own clear picture.)
   for (const style of ['standard', 'model'] as const) {
-    await set({ style });
+    await set({ style, weather: 'clear' });
     await expect(view).toHaveAttribute('data-style', style);
+    const before = style === 'standard' ? clear : await frame(page);
     for (const [weather, state] of [
       ['rain', { wet: 1, puddles: 1, snow: 0 }],
       ['snow', { wet: 0, puddles: 0, snow: 1 }],
@@ -71,12 +81,10 @@ test('V516 rain wets the ground and snow lies on it, from Balanced, and clear st
       await expect.poll(surfaces).toMatchObject({ on: true, ...state });
       expect(await frame(page), `${style} ${weather}`).not.toBe(dry);
     }
+    await set({ weather: 'clear' });
+    await expect.poll(surfaces).toMatchObject({ on: false, wet: 0, puddles: 0, snow: 0 });
+    expect(await frame(page), `${style} clear again`).toBe(before);
   }
-
-  // The sky clears: the same picture as before any weather.
-  await set({ style: 'standard', weather: 'clear' });
-  await expect.poll(surfaces).toMatchObject({ on: false, wet: 0, puddles: 0, snow: 0 });
-  expect(await frame(page)).toBe(clear);
 
   expect(await stateHash(page)).toBe(hash);
   expect(errors).toEqual([]);

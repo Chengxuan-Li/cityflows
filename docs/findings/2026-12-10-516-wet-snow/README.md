@@ -159,7 +159,47 @@ from −14% to +53%.
 
 ## Checks
 
-CHECKS
+- **Unit tests** (`tests/render/V516-wet-snow.test.ts`, 12 tests):
+  - build-up and fade order, with clear weather staying exactly dry;
+  - snow following `snowCover` and rain melting it;
+  - puddle coverage against `puddleLevel`;
+  - settings: on from Balanced, off at Low, and settings stored before this task keeping their
+    preset;
+  - a weathered material's program equals the old one once `CF_WEATHER` is resolved away, and a
+    clear sky leaves a material untouched;
+  - one program per kind;
+  - the lamp pools;
+  - the drawn styles' tails, with line and water left out.
+
+  The file fails without the change.
+- **e2e** `tests/e2e/V516-wet-snow.spec.ts` (new): Low leaves rain's ground as it was. At Balanced,
+  clear is the same with the switch on or off. Rain and snow change the picture in Standard and
+  Model city, and clearing gives the clear picture back in each style. The simulation's hash is
+  unchanged. It passes.
+- **Existing e2e:** `T488-water` passes. `V510-visual-fx`, `V511-weather` and `V512-water` fail here,
+  and they fail the same way on the base commit 71268317. Their stored Low predates ambient
+  occlusion moving to Balanced on `claude/model-city-style`, so it now reads as Custom. That is not
+  this task's change. V516 stores ambient occlusion off with its Low.
+- **Pixel identity against 71268317.** Method: a scratch worktree, both trees in `vite --mode test`,
+  Chromium on the GPU at 1200 × 800 with reduced motion, Lübeck and Munich, two views each. 72
+  frames were shot:
+  - every style at Balanced on a clear day;
+  - Standard and Model city on a clear night;
+  - Low in clear, rain and snow in Standard, Model city and diorama;
+  - Low in rain at night.
+
+  54 frames are identical. 9 differ by at most 11 pixels of one level, and 1 (a Lübeck Model city
+  view) by 187 pixels. The same noise shows when a tree is compared with itself. The other 8 are
+  Model city in Munich, where a few trees differ (up to 3,900 pixels). This predates the change: on
+  the base commit, too, the first Model city picture differs from the same view after a style round
+  trip. Each state is identical between the trees.
+- **Visual only:** no file under `src/sim`, `src/network`, `src/routing`, `src/importers` or
+  `src/schema` changed.
+- `npm run check` (typecheck, lint, format, unit tests, build) passes.
+
+Pictures (local only, not committed) are in the session's scratch folder: Lübeck and Munich, Standard
+and Model city, rain close up and wide, snow, and rain at night, each with a before shot with the
+switch off. There are also rain and snow shots in diorama, low poly, cartoon and line.
 
 ## Gaps
 
