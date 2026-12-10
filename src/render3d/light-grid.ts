@@ -1,0 +1,124 @@
+import { DataTexture, LinearFilter, RGBAFormat, UnsignedByteType } from 'three';
+import type { LightPoint } from './lights';
+
+// Where the city's artificial light is (docs/decisions/2026-12-09-model-city-style.md, Night): a
+// grid over the city for the model city's night. The surfaces take a warm bounce from it, and the
+// frame pass scatters it in the fog.
+// - r: the street lamps' pools, each a soft disc of the pool's radius, 1 at a lamp's foot;
+// - g: r averaged over about 50 m, the light a lit street throws into the air above it;
+// - b: how built up the ground is (built-density.ts), averaged the same way: the lit windows'
+//   share of the city's glow.
+
+export interface LightGrid {
+  texture: DataTexture;
+  /** x and z of the grid's corner, and one over its width and depth, for the shaders. */
+  rect: [number, number, number, number];
+  /** The channels at a point, 0 to 1 (for tests and the sky's glow). */
+  at(x: number, z: number): [number, number, number];
+  dispose(): void;
+}
+
+/** The lamps' pools (`poolScale` times their radius) and the built-up share `built`, in cells of
+ * `cellM`, at most 2048 a side. Undefined when there is neither. */
+export function lightGrid(
+  lamps: readonly LightPoint[],
+  built: ((x: number, z: number) => number) | undefined,
+  builtRect: readonly [number, number, number, number] | undefined,
+  poolScale = 1.3,
+  cellM = 4,
+  broadM = 50,
+): LightGrid | undefined {
+  let minX = Infinity,
+    minY = Infinity,
+    maxX = -Infinity,
+    maxY = -Infinity;
+  for (const p of lamps) {
+    minX = Math.min(minX, p.x);
+    maxX = Math.max(maxX, p.x);
+    minY = Math.min(minY, p.y);
+    maxY = Math.max(maxY, p.y);
+  }
+  if (built && builtRect && builtRect[2] > 0) {
+    minX = Math.min(minX, builtRect[0]);
+    minY = Math.min(minY, builtRect[1]);
+    maxX = Math.max(maxX, builtRect[0] + 1 / builtRect[2]);
+    maxY = Math.max(maxY, builtRect[1] + 1 / builtRect[3]);
+  }
+  if (!(maxX > minX && maxY > minY)) return undefined;
+  const pad = broadM * 2;
+  minX -= pad;
+  minY -= pad;
+  maxX += pad;
+  maxY += pad;
+  const cell = Math.max(cellM, (maxX - minX) / 2048, (maxY - minY) / 2048);
+  const w = Math.ceil((maxX - minX) / cell),
+    h = Math.ceil((maxY - minY) / cell);
+  const pools = new Float32Array(w * h);
+  for (const p of lamps) {
+    const r = p.radiusM * poolScale;
+    const i0 = Math.max(0, Math.floor((p.x - r - minX) / cell)),
+      i1 = Math.min(w - 1, Math.ceil((p.x + r - minX) / cell)),
+      j0 = Math.max(0, Math.floor((p.y - r - minY) / cell)),
+      j1 = Math.min(h - 1, Math.ceil((p.y + r - minY) / cell));
+    for (let j = j0; j <= j1; j++)
+      for (let i = i0; i <= i1; i++) {
+        const d = Math.hypot(minX + (i + 0.5) * cell - p.x, minY + (j + 0.5) * cell - p.y) / r;
+        if (d < 1) pools[j * w + i] += (1 - d) * (1 - d) * (1 + 2 * d);
+      }
+  }
+  const glow = pools.slice(),
+    town = new Float32Array(w * h);
+  if (built)
+    for (let j = 0; j < h; j++)
+      for (let i = 0; i < w; i++)
+        town[j * w + i] = built(minX + (i + 0.5) * cell, minY + (j + 0.5) * cell);
+  // Two box blurs each way: close to a Gaussian over broadM.
+  const r = Math.max(1, Math.round(broadM / cell / 2));
+  const tmp = new Float32Array(w * h);
+  const blur = (src: Float32Array, dst: Float32Array, horizontal: boolean) => {
+    const [n, m] = horizontal ? [w, h] : [h, w];
+    for (let line = 0; line < m; line++) {
+      let sum = 0;
+      const at = (k: number) => (horizontal ? line * w + k : k * w + line);
+      for (let k = -r; k <= r; k++) sum += k >= 0 && k < n ? src[at(k)]! : 0;
+      for (let k = 0; k < n; k++) {
+        dst[at(k)] = sum / (2 * r + 1);
+        const out = k - r,
+          inn = k + r + 1;
+        if (out >= 0) sum -= src[at(out)]!;
+        if (inn < n) sum += src[at(inn)]!;
+      }
+    }
+  };
+  for (const field of built ? [glow, town] : [glow])
+    for (let pass = 0; pass < 2; pass++) {
+      blur(field, tmp, true);
+      blur(tmp, field, false);
+    }
+  // A street lit along its length averages about a fifth of a pool's peak: that reads as 1.
+  const bytes = new Uint8Array(w * h * 4);
+  const byte = (v: number) => Math.round(Math.min(1, v) * 255);
+  for (let k = 0; k < w * h; k++) {
+    bytes[k * 4] = byte(pools[k]!);
+    bytes[k * 4 + 1] = byte(glow[k]! * 5);
+    bytes[k * 4 + 2] = byte(town[k]!);
+    bytes[k * 4 + 3] = 255;
+  }
+  const texture = new DataTexture(bytes, w, h, RGBAFormat, UnsignedByteType);
+  texture.magFilter = texture.minFilter = LinearFilter;
+  texture.needsUpdate = true;
+  return {
+    texture,
+    rect: [minX, minY, 1 / (w * cell), 1 / (h * cell)],
+    at(x, z) {
+      const i = Math.floor((x - minX) / cell),
+        j = Math.floor((z - minY) / cell);
+      if (i < 0 || j < 0 || i >= w || j >= h) return [0, 0, 0];
+      const k = (j * w + i) * 4;
+      return [bytes[k]! / 255, bytes[k + 1]! / 255, bytes[k + 2]! / 255];
+    },
+    dispose() {
+      texture.dispose();
+    },
+  };
+}

@@ -120,7 +120,7 @@ import { Labels3D, loadLabelAtlas } from './labels';
 import type { DebugSettings } from '../render/debug-settings';
 import { flatHeights, type DebugHeights, type DebugPalette } from '../render/debug-geometry';
 import { DebugPasses } from './debug-passes';
-import { StylePass, type StyleParts } from './style-pass';
+import { fogScatter, nightScatter, StylePass, type StyleParts } from './style-pass';
 import { looks, type Element } from './style-looks';
 import { crownTwins, type CrownTwins } from './crowns';
 import { guessedRoofs } from './guessed-roofs';
@@ -128,6 +128,7 @@ import { grassPalette, setGrass } from './grass';
 import { groundCover, groveDensity, modelShrub } from './ground-cover';
 import { groveTrees } from './groves';
 import { builtDensity, type BuiltDensity } from './built-density';
+import { lightGrid, type LightGrid } from './light-grid';
 import { pitchMarkings } from './pitches';
 import {
   fairWeather,
@@ -321,6 +322,8 @@ export class Scene3D {
   private framed = false;
   /** How built up the ground is, for the model city's lawns, and the features it came from. */
   private density: { features: unknown; built: BuiltDensity | undefined } | undefined;
+  /** The model city's light grid (light-grid.ts), from the street lamps and the built density. */
+  private lightGrid: { lamps: unknown; built: unknown; grid: LightGrid | undefined } | undefined;
   /** TASK-512: the weather whose wind and rain the water's waves were last set for. */
   private waterWeather: Weather | undefined;
   /** TASK-512: the scene the water reflects, and whether the water is reflective, reflects the
@@ -967,6 +970,8 @@ export class Scene3D {
     this.styles.fog = {
       visibilityM: this.weather.visibilityM * settings.fogDistance,
       heightM: settings.fogHeight,
+      cover: this.weather.clouds?.cover ?? 0,
+      wet: !!this.weather.precipitation,
     };
     if (settings.style !== this.styles.selected) this.selectStyle();
   }
@@ -1047,6 +1052,19 @@ export class Scene3D {
       const built = builtDensity(features);
       this.density = { features, built };
       this.styles.setDensity(built?.texture ?? null, built?.rect ?? [0, 0, 0, 0]);
+    }
+    const lamps = this.street?.lampLights;
+    if (this.lightGrid?.lamps !== lamps || this.lightGrid?.built !== this.density.built) {
+      this.lightGrid?.grid?.dispose();
+      const built = this.density.built;
+      const grid = lightGrid(
+        (lamps ?? []).map((l) => l.pool),
+        built?.at,
+        built?.rect,
+        looks.model.lamps?.poolScale,
+      );
+      this.lightGrid = { lamps, built, grid };
+      this.styles.setLights(grid);
     }
     const centre = { x: this.controls.target.x, y: this.controls.target.z };
     const season = foliageSeason(this.visual, this.lightOrigin);
@@ -2166,8 +2184,13 @@ export class Scene3D {
       const pools = this.night.lampPools.material as MeshBasicMaterial;
       (pools.userData.poolScale as { value: number }).value = lamps?.poolScale ?? 1;
       pools.color.setScalar(lamps?.poolGlow ?? 1);
-      (this.night.lampHalos.material as ShaderMaterial).uniforms.boost!.value =
-        lamps?.haloGlow ?? 1;
+      const halo = (this.night.lampHalos.material as ShaderMaterial).uniforms;
+      halo.boost!.value = lamps?.haloGlow ?? 1;
+      // The model city's night air spreads a mist of light round each head: wider in fog.
+      const air =
+        look?.frame.effects && this.visual.haze ? nightScatter(this.styles.fog) / fogScatter : 0;
+      halo.spread!.value = 1 + 2.5 * air;
+      halo.mist!.value = 0.35 * air;
     }
     // TASK-510: Standard's effects. Each changes the programs once, when it turns on or off.
     const v = this.visual;

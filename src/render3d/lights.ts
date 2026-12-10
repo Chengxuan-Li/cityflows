@@ -88,8 +88,16 @@ export function buildPools(points: readonly LightPoint[]) {
 export function buildHalos(points: readonly LightPoint[]) {
   const material = new ShaderMaterial({
     // `boost`: a style's brighter halos (the model city's), over the light's own intensity.
-    uniforms: { intensity: { value: 0 }, boost: { value: 1 } },
+    // `spread`: the quad is that many times larger, for `mist`, a wide glow of the light the air
+    // scatters round the head (the model city's night in fog); the halo itself keeps its size.
+    uniforms: {
+      intensity: { value: 0 },
+      boost: { value: 1 },
+      spread: { value: 1 },
+      mist: { value: 0 },
+    },
     vertexShader: `
+      uniform float spread;
       varying vec2 vUv;
       varying vec3 vTint;
       void main() {
@@ -101,16 +109,17 @@ export function buildHalos(points: readonly LightPoint[]) {
           vTint = vec3(1.0);
         #endif
         vec4 centre = modelViewMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0);
-        centre.xy += position.xy * length(instanceMatrix[0].xyz);
+        centre.xy += position.xy * length(instanceMatrix[0].xyz) * spread;
         gl_Position = projectionMatrix * centre;
       }`,
     fragmentShader: `
-      uniform float intensity, boost;
+      uniform float intensity, boost, spread, mist;
       varying vec2 vUv;
       varying vec3 vTint;
       void main() {
-        float d = length(vUv - 0.5) * 2.0;
-        float glow = pow(max(0.0, 1.0 - d), 2.5) + 0.6 * pow(max(0.0, 1.0 - d * 2.5), 2.0);
+        float r = length(vUv - 0.5) * 2.0, d = r * spread;
+        float glow = pow(max(0.0, 1.0 - d), 2.5) + 0.6 * pow(max(0.0, 1.0 - d * 2.5), 2.0)
+          + mist * pow(max(0.0, 1.0 - r), 3.0);
         gl_FragColor = vec4(vTint * glow * intensity * boost, 1.0);
         #include <colorspace_fragment>
       }`,

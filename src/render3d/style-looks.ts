@@ -172,6 +172,18 @@ float cfBuilt(vec2 xz) {
   if (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0) return 0.0;
   return texture2D(styleDensity, uv).r;
 }
+// The city's artificial light (light-grid.ts), for the model city's night: x the lamps' pools, y
+// their light averaged along the street, z the built-up share, times the lamps' and the lit
+// windows' levels (styleCityLight). styleGround: the ground's height under the camera's target.
+uniform sampler2D styleLights;
+uniform vec4 styleLightsRect;
+uniform vec2 styleCityLight;
+uniform float styleGround;
+vec3 cfLights(vec2 xz) {
+  if (styleLightsRect.z <= 0.0) return vec3(0.0);
+  vec2 uv = (xz - styleLightsRect.xy) * styleLightsRect.zw;
+  return texture2D(styleLights, uv).rgb * styleCityLight.xxy;
+}
 ${grassGlsl}
 uniform vec3 styleSunView;
 uniform mat4 styleCamera;
@@ -637,6 +649,13 @@ const modelBuilding: Code = (_p, { windowed }) => `vec3 sv = vColor.rgb;
   }
   base = cfHueSat(base, styleBuildingSat, styleBuildingHue);`;
 
+// The model city's night light, linear, before the tone curve: the sky's (times the scene's sky
+// fill), the moon's (times the moon's level) and the city's warm light (times the light grid).
+const NIGHT_SKY = '1.0',
+  NIGHT_MOON = '0.25',
+  NIGHT_LAMPS = '0.5',
+  NIGHT_WINDOWS = '0.12';
+
 /** The model city's light, from the scene's (docs/decisions/2026-12-09-model-city-style.md): the
  * sun in its own colour, and a fill of two parts. The sky dome lights what faces up, cool; a wall
  * sees half the dome and half the street and the sunlit walls across it, whose bounce is warm. So
@@ -666,7 +685,27 @@ const modelShade: Code = (_p, { e, windowed }) => `float s = shade * clamp(ndl, 
       // In high dynamic range the sun is about five times the shade's light, as outdoors; not once
       // it is at the horizon, where nothing casts a shadow and its light reaches everything.
       col = base * (amb * mix(0.95, 0.42, styleHdr) + sunC * s * mix(1.12, 2.8, styleHdr * (1.0 - styleLow)));
-      col = mix(col, winCol * (0.85 + 0.35 * s) * mix(1.0, 0.8, styleHdr), pane * (1.0 - litw));`;
+      col = mix(col, winCol * (0.85 + 0.35 * s) * mix(1.0, 0.8, styleHdr), pane * (1.0 - litw));
+      // Night: the day's light above fades (the style's night), and this takes over. The sky's
+      // light is the scene's, so twilight dims into night with it, raised as the eye adapts; the
+      // moon lights what faces it; the city lights the air and the walls: lamps near the ground
+      // and along the street, lit windows across a built-up block.
+      vec3 nightLight = vec3(0.0);
+      if (styleNight > 0.0) {
+        float skyLum = dot(styleSkyFill, vec3(0.2126, 0.7152, 0.0722));
+        vec3 nightSky = styleSkyFill * vec3(1.2, 1.0, 1.0) * clamp(sqrt(0.12 / max(skyLum, 1e-4)), 1.0, 2.6);
+        vec3 moonDir = normalize((vec4(styleSunView, 0.0) * viewMatrix).xyz);
+        float moon = clamp(dot(sw, moonDir), 0.0, 1.0);
+        vec3 city = cfLights(wp.xz);
+        float above = wp.y - styleGround;
+        float wall = 1.0 - step(0.6, sw.y);
+        float lamps = city.x * (1.0 - smoothstep(3.0, 14.0, above)) * mix(0.25, 1.0, wall)
+          + city.y * mix(0.5, 0.2, smoothstep(5.0, 30.0, above));
+        float windows = city.z * mix(0.12, 0.4, wall);
+        nightLight = nightSky * mix(0.3, 1.0, skyward) * ${NIGHT_SKY}
+          + vec3(0.62, 0.72, 1.0) * dot(styleSunColour, vec3(0.2126, 0.7152, 0.0722)) * moon * ${NIGHT_MOON}
+          + vec3(1.0, 0.6, 0.32) * (lamps * ${NIGHT_LAMPS} + windows * ${NIGHT_WINDOWS});
+      }`;
 
 /** The night of lowpoly and cartoon: blue dark with a warm dusk on the way. */
 const blueNight: Code = () => `col *= mix(vec3(1.0), vec3(0.085, 0.12, 0.25), styleNight);
@@ -930,13 +969,13 @@ export const looks: Record<DrawnStyle, Look> = {
     shade: modelShade,
     // Night: deep blue-green, the ground and greens still read; lit windows and lamps carry it.
     night: (_p, { e }) =>
-      `col *= mix(vec3(1.0), ${
+      `col = col * mix(vec3(1.0), ${
         e === 'surroundings' || e === 'tree' || e === 'ground'
           ? 'vec3(0.07, 0.1, 0.075)'
           : e === 'road'
             ? 'vec3(0.075, 0.09, 0.13)'
             : 'vec3(0.08, 0.095, 0.125)'
-      }, styleNight);`,
+      }, styleNight) + base * nightLight * styleNight;`,
     after: () => 'col = mix(col, litCol * mix(0.9, 1.6, styleNight), pane * litw);',
     emissive: 2.4,
     stations: 'furniture',
