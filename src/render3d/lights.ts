@@ -42,22 +42,27 @@ function radialTexture(size = 64) {
 // reflected in it: its pool's quad reaches `poolReach` times further, and the wet paving and its
 // puddles take the lamp's head (over the pool, at the height street.ts sized the pool by) as a point
 // light's GGX highlight, falling off as the inverse square of the distance from it. Seen from afar
-// the highlight stretches toward the viewer, as a lamp's reflection does on a wet street.
+// the highlight stretches toward the viewer, as a lamp's reflection does on a wet street. Lamps more
+// than 300 to 800 m away keep their plain pool: their reflections are a few pixels, and the reach's
+// extra area is what a wet night costs.
 const poolWetVertex = `
 uniform float poolReach;
-varying vec3 vPoolWorld, vPoolLamp;`;
+varying vec3 vPoolWorld, vPoolLamp;
+varying float vPoolReach;`;
 const poolWetPlace = `
-transformed.xz *= poolReach;
+vec3 poolCentre = (modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
+vPoolReach = mix(poolReach, 1.0, smoothstep(300.0, 800.0, distance(cameraPosition, poolCentre)));
+transformed.xz *= vPoolReach;
 vPoolWorld = (modelMatrix * instanceMatrix * vec4(transformed, 1.0)).xyz;
 // Pools are max(7 m, 1.3 lamp heights) in radius (street.ts).
 float poolRadius = length(instanceMatrix[0].xyz) * 0.5;
-vPoolLamp = (modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz + vec3(0.0, max(5.0, poolRadius / 1.3), 0.0);`;
+vPoolLamp = poolCentre + vec3(0.0, max(5.0, poolRadius / 1.3), 0.0);`;
 const poolWetFragment = `
-uniform float poolReach;
 varying vec3 vPoolWorld, vPoolLamp;
+varying float vPoolReach;
 ${surfaceGlsl}`;
 const poolWetMap = `
-vec2 poolUv = (vMapUv - 0.5) * poolReach + 0.5;
+vec2 poolUv = (vMapUv - 0.5) * vPoolReach + 0.5;
 float poolDisc = all(lessThan(abs(poolUv - 0.5), vec2(0.5))) ? texture2D(map, poolUv).a : 0.0;`;
 const poolWetLight = `
 {

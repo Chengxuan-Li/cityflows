@@ -229,9 +229,16 @@ float cfwNoise(vec2 p) {
   vec2 i = floor(p), f = fract(p);
   return texture2D(surfNoise, (i + f * f * (3.0 - 2.0 * f) + 0.5) / ${lattice.toFixed(1)}).r;
 }
-// The paving's micro-relief, 0 to 1: water stands where it is low.
+// The paving's micro-relief, 0 to 1: water stands where it is low. An octave finer than about two
+// pixels gives way to its mean, so far paving neither aliases nor pays for it.
 float cfwRelief(vec2 p) {
-  return 0.5 * cfwNoise(p / 3.5) + 0.3 * cfwNoise(p / 1.3 + 17.3) + 0.2 * cfwNoise(p / 0.45 + 5.1);
+  float span = max(cfwSpan.x, cfwSpan.y);
+  float r = 0.5 * cfwNoise(p / 3.5);
+  float fine = smoothstep(0.3, 0.65, span);
+  r += fine < 1.0 ? mix(0.3 * cfwNoise(p / 1.3 + 17.3), 0.15, fine) : 0.15;
+  float finest = smoothstep(0.1, 0.225, span);
+  r += finest < 1.0 ? mix(0.2 * cfwNoise(p / 0.45 + 5.1), 0.1, finest) : 0.1;
+  return r;
 }
 // The albedo at world point p with world normal n, wet, under water and under snow; sets cfwPuddle,
 // cfwWet and cfwSnowy. level: the relief under which water stands when the puddles are full (0:
@@ -401,7 +408,7 @@ cfwWorld = ( vec4( -vViewPosition, 0.0 ) * viewMatrix ).xyz + cameraPosition;
 #if defined( CF_WEATHER ) && !defined( CF_DRAWN )
 {
   vec3 cfwV = normalize( cameraPosition - cfwWorld );
-  float cfwK = cfwReflectance( cfwN, cfwV );
+  float cfwK = cfwPuddle + cfwWet > 0.0 ? cfwReflectance( cfwN, cfwV ) : 0.0;
   if ( cfwK > 0.0 ) {
     // Wet paving's rough sheen, Fresnel's at a grazing angle, takes the horizon's light: the whole
     // sky's model only where water stands.
