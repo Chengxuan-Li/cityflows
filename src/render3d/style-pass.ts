@@ -17,6 +17,7 @@ import {
   PlaneGeometry,
   Scene,
   ShaderChunk,
+  LessEqualDepth,
   ShaderMaterial,
   SrcAlphaFactor,
   Vector2,
@@ -157,6 +158,25 @@ interface Blend {
   blendDstAlpha: Material['blendDstAlpha'];
 }
 
+// The drawn styles' sky, drawn with the scene where nothing else is (at the far plane), so the
+// weather's clouds and rain blend over it: TASK-510's CIE pattern toward each pixel's direction, or
+// the style's horizon to zenith, with the city's light on the air at night, brightest at the horizon.
+const skyVertex =
+  'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 1.0, 1.0); }';
+const skyFragment = `
+uniform mat4 projectionInverse, cameraWorld;
+uniform float cieSky;
+${skyGlsl}
+uniform vec3 horizon, zenith, skyGlow, nightSky;
+varying vec2 vUv;
+void main() {
+  vec4 farView = projectionInverse * vec4(vUv * 2.0 - 1.0, 1.0, 1.0);
+  vec3 dir = normalize((cameraWorld * vec4(farView.xyz / farView.w, 0.0)).xyz);
+  vec3 rgb = cieSky > 0.5 ? skyColour(dir) : mix(horizon, zenith, smoothstep(0.35, 1.0, vUv.y));
+  rgb += nightSky * (1.0 - 0.5 * max(dir.y, 0.0)) + skyGlow * exp(-abs(dir.y) * 7.0);
+  gl_FragColor = vec4(rgb, 1.0);
+}`;
+
 const postVertex =
   'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }';
 const postFragment = `
@@ -210,9 +230,7 @@ void main() {
   // TASK-510's sky for the styles that take it: the CIE pattern toward this pixel's direction.
   vec4 farView = projectionInverse * vec4(vUv * 2.0 - 1.0, 1.0, 1.0);
   vec3 dir = normalize((cameraWorld * vec4(farView.xyz / farView.w, 0.0)).xyz);
-  if (sky) rgb = cieSky > 0.5 ? skyColour(dir) : mix(horizon, zenith, smoothstep(0.35, 1.0, vUv.y));
-  // The city's light on the air at night, brightest at the horizon.
-  if (sky) rgb += nightSky * (1.0 - 0.5 * max(dir.y, 0.0)) + skyGlow * exp(-abs(dir.y) * 7.0);
+  // The sky is already in the picture (skyFragment), under the clouds and the rain.
   if (aoOn > 0.0 && !sky) {
     // The half-resolution occlusion, blurred over four bilinear taps as it is read.
     vec2 t = 1.5 / resolution;
@@ -470,6 +488,7 @@ export class StylePass {
     target: WebGLRenderTarget;
     depth: DepthTexture;
     material: ShaderMaterial;
+    sky: Mesh<PlaneGeometry, ShaderMaterial>;
     scene: Scene;
     screen: OrthographicCamera;
   };
@@ -494,6 +513,11 @@ export class StylePass {
   /** The style chosen, which may still be compiling. */
   get selected() {
     return this.wanted;
+  }
+
+  /** The drawn styles' horizon (the water's and the CIE sky's): the clouds fade into it. */
+  get horizon(): { value: Vector3 } {
+    return this.uniforms.skyHorizon;
   }
 
   /** Draws in `style` once its programs are compiled, in the background (`compileAsync`); the
@@ -815,10 +839,31 @@ export class StylePass {
     });
     const quad = new Mesh(new PlaneGeometry(2, 2), material);
     quad.frustumCulled = false;
+    // The sky: opaque, so it draws before every transparent thing; only where the depth is still
+    // the far plane's, and keeping the element ids in alpha.
+    const sky = new Mesh(
+      quad.geometry,
+      new ShaderMaterial({
+        uniforms: material.uniforms,
+        vertexShader: skyVertex,
+        fragmentShader: skyFragment,
+        depthFunc: LessEqualDepth,
+        depthWrite: false,
+        blending: CustomBlending,
+        blendSrc: OneFactor,
+        blendDst: ZeroFactor,
+        blendSrcAlpha: ZeroFactor,
+        blendDstAlpha: OneFactor,
+        toneMapped: false,
+      }),
+    );
+    sky.frustumCulled = false;
+    sky.name = 'style-sky';
     return {
       target,
       depth,
       material,
+      sky,
       scene: new Scene().add(quad),
       screen: new OrthographicCamera(-1, 1, 1, -1, 0, 1),
     };
@@ -925,8 +970,10 @@ export class StylePass {
     this.sharpen(sun);
     uniforms.styleGround.value = this.subject.y;
     const drawFrame = () => {
-      this.drawStyled(scene, style, parts, sun, radius, frame, reflect);
+      // The frame's settings first: the sky draws with the scene from them.
       this.finish(look, frame, filmic);
+      this.drawStyled(scene, style, parts, sun, radius, frame, reflect);
+      this.frameEffects(look, frame);
       if (!blur) {
         renderer.render(frame.scene, frame.screen);
         return;
@@ -958,8 +1005,10 @@ export class StylePass {
     try {
       // The water's reflection, in the style's variants (`reflected`), before the frame samples it.
       reflect?.();
+      scene.add(frame.sky);
       this.into(frame.target, () => this.renderer.render(scene, this.camera));
     } finally {
+      scene.remove(frame.sky);
       this.restore(swapped);
       sun.shadow.radius = radius;
     }
@@ -998,6 +1047,17 @@ export class StylePass {
       for (const c of [horizon, zenith])
         c.setRGB(c.r * (1 - 0.28 * dusk), c.g * (1 - 0.06 * dusk), c.b * (1 + 0.3 * dusk));
     }
+    // Under cloud the sky greys toward its own brightness: overcast, nearly all of it.
+    const grey = 0.75 * this.fog.cover;
+    if (grey > 0)
+      for (const c of [horizon, zenith]) {
+        const level = 0.9 * (0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b);
+        c.setRGB(
+          c.r + (level - c.r) * grey,
+          c.g + (level - c.g) * grey,
+          c.b + (level - c.b) * grey,
+        );
+      }
     const u = this.uniforms;
     u.styleHorizon.value.set(horizon.r, horizon.g, horizon.b);
     u.skyHorizon.value.copy(u.styleHorizon.value);
@@ -1020,6 +1080,49 @@ export class StylePass {
     const p = look.palette;
     const pixelAngle = 2 / (camera.projectionMatrix.elements[5]! * this.size.y);
     // What the camera looks at, before the shadow map's shift (sharpen).
+    const subject = camera.position.distanceTo(this.subject);
+    // The chain adds five levels back up, so its sum is several times the light that passed.
+    u.bloomStrength!.value = 0.05 + 0.1 * night;
+    u.warm!.value = look.frame.grade === 'warm' ? 1 : 0;
+    u.filmic!.value = filmic ? 1 : 0;
+    u.filmicNight!.value = night;
+    const takes = !!look.frame.effects;
+    u.cieSky!.value = takes && this.sky ? 1 : 0;
+    if (frame.material.toneMapped !== takes) {
+      frame.material.toneMapped = takes;
+      frame.material.needsUpdate = true;
+    }
+    u.resolution!.value.copy(this.size);
+    u.px!.value = renderer.getPixelRatio();
+    u.night!.value = night;
+    u.outline!.value = look.frame.outline * this.ink;
+    const hazy = look.frame.haze && (!look.frame.effects || this.haze);
+    u.haze!.value = hazy ? 1 : 0;
+    u.drawn!.value = look.frame.drawn ? 1 : 0;
+    u.glowFloor!.value = look.frame.glowFloor(night);
+    u.pixelAngle!.value = pixelAngle;
+    const { styleHorizon, styleZenith } = this.uniforms;
+    (u.horizon!.value as Color).setRGB(...styleHorizon.value.toArray());
+    (u.zenith!.value as Color).setRGB(...styleZenith.value.toArray());
+    (u.ink!.value as Color).setHex(p.ink).lerp(this.colour.setHex(p.inkNight), flip);
+    (u.hazeColour!.value as Color).setHex(p.horizon).lerp(this.colour.setHex(0x2a3140), night);
+    u.fogOn!.value = takes ? 1 : 0;
+    if (hazy) {
+      u.hazeNear!.value = subject * 0.9;
+      u.haze!.value = Math.max(150, subject * 1.2);
+      u.fogVisibility!.value = this.fog.visibilityM;
+      u.fogHeight!.value = this.fog.heightM;
+      u.fogBase!.value = this.subject.y;
+    }
+    this.nightAir(u, takes, takes && hazy && this.uniforms.styleNight.value > 0.02);
+  }
+
+  /** The frame's ambient occlusion and bloom, from the drawn scene. */
+  private frameEffects(look: (typeof looks)[DrawnStyle], frame: NonNullable<StylePass['frame']>) {
+    const { renderer, camera } = this;
+    const u = frame.material.uniforms;
+    const night = this.uniforms.styleNight.value;
+    const pixelAngle = 2 / (camera.projectionMatrix.elements[5]! * this.size.y);
     const subject = camera.position.distanceTo(this.subject);
     const occlusion = this.occlusion && !!look.frame.occlusion,
       bloom = this.bloom && !!look.frame.bloom;
@@ -1058,40 +1161,6 @@ export class StylePass {
     }
     u.aoOn!.value = occlusion ? this.occlusionStrength : 0;
     u.bloomOn!.value = bloom ? 1 : 0;
-    // The chain adds five levels back up, so its sum is several times the light that passed.
-    u.bloomStrength!.value = 0.05 + 0.1 * night;
-    u.warm!.value = look.frame.grade === 'warm' ? 1 : 0;
-    u.filmic!.value = filmic ? 1 : 0;
-    u.filmicNight!.value = night;
-    const takes = !!look.frame.effects;
-    u.cieSky!.value = takes && this.sky ? 1 : 0;
-    if (frame.material.toneMapped !== takes) {
-      frame.material.toneMapped = takes;
-      frame.material.needsUpdate = true;
-    }
-    u.resolution!.value.copy(this.size);
-    u.px!.value = renderer.getPixelRatio();
-    u.night!.value = night;
-    u.outline!.value = look.frame.outline * this.ink;
-    const hazy = look.frame.haze && (!look.frame.effects || this.haze);
-    u.haze!.value = hazy ? 1 : 0;
-    u.drawn!.value = look.frame.drawn ? 1 : 0;
-    u.glowFloor!.value = look.frame.glowFloor(night);
-    u.pixelAngle!.value = pixelAngle;
-    const { styleHorizon, styleZenith } = this.uniforms;
-    (u.horizon!.value as Color).setRGB(...styleHorizon.value.toArray());
-    (u.zenith!.value as Color).setRGB(...styleZenith.value.toArray());
-    (u.ink!.value as Color).setHex(p.ink).lerp(this.colour.setHex(p.inkNight), flip);
-    (u.hazeColour!.value as Color).setHex(p.horizon).lerp(this.colour.setHex(0x2a3140), night);
-    u.fogOn!.value = takes ? 1 : 0;
-    if (hazy) {
-      u.hazeNear!.value = subject * 0.9;
-      u.haze!.value = Math.max(150, subject * 1.2);
-      u.fogVisibility!.value = this.fog.visibilityM;
-      u.fogHeight!.value = this.fog.heightM;
-      u.fogBase!.value = this.subject.y;
-    }
-    this.nightAir(u, takes, takes && hazy && this.uniforms.styleNight.value > 0.02);
   }
 
   /** The model city's night air: lamp light scattered by the fog, and the city's glow in the sky. */

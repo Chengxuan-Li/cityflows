@@ -757,7 +757,7 @@ export function VisualQuality() {
             <select
               aria-label="Water"
               value={visual.water}
-              disabled={visual.style !== 'standard'}
+              disabled={visual.style === 'line'}
               onChange={(event) => update({ water: event.currentTarget.value as WaterLook })}
             >
               {waterLooks.map((value) => (
@@ -770,7 +770,7 @@ export function VisualQuality() {
           <Switch
             label="Reflected scene"
             checked={visual.waterScene}
-            disabled={visual.style !== 'standard' || visual.water !== 'reflective'}
+            disabled={visual.style === 'line' || visual.water !== 'reflective'}
             onChange={(event) => update({ waterScene: event.currentTarget.checked })}
           />
           {/* Its cost while the camera moves (TASK-512's README) keeps it out of every preset. */}
@@ -779,13 +779,6 @@ export function VisualQuality() {
       )}
       {view3d && (
         <DisclosureGroup title="Weather" defaultOpen={false}>
-          {visual.style !== 'standard' && (
-            <p className="muted">
-              {visual.style === 'model'
-                ? 'Model city takes the light and the visibility, without clouds, rain or snow.'
-                : `${styleLabels[visual.style]} keeps its own sky: the light only.`}
-            </p>
-          )}
           <Field label="Weather">
             <select
               aria-label="Weather"
@@ -802,7 +795,6 @@ export function VisualQuality() {
           <Switch
             label="Clouds"
             checked={visual.clouds}
-            disabled={visual.style !== 'standard'}
             onChange={(event) => update({ clouds: event.currentTarget.checked })}
           />
           {/* Its cost with rain (TASK-511's README) keeps it out of every preset. */}
@@ -810,7 +802,6 @@ export function VisualQuality() {
           <Switch
             label="Rain and snow"
             checked={visual.precipitation}
-            disabled={visual.style !== 'standard'}
             onChange={(event) => update({ precipitation: event.currentTarget.checked })}
           />
         </DisclosureGroup>

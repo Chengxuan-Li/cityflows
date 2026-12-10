@@ -2071,7 +2071,7 @@ export class Scene3D {
     if (this.waterLook.moving && now - this.waterFrameMs >= 1000 / 30) this.invalidate();
     // TASK-511: falling rain or snow draws every frame (held still under reduced motion); the
     // clouds drift with the simulation's clock.
-    const weatherShown = this.plainStandard();
+    const weatherShown = this.asSeen();
     if (
       weatherShown &&
       this.visual.precipitation &&
@@ -2232,17 +2232,20 @@ export class Scene3D {
     this.cloudTimeS = timeS;
     const cloudsShown = this.clouds.group.visible,
       fallShown = this.precipitation.mesh.visible;
+    this.clouds.fadeInto(plain ? undefined : this.styles.horizon);
     const clouds = this.clouds.update(
       this.camera,
       this.weather,
-      { timeS, focus, haze: hazy ? this.weather.visibilityM : 0 },
-      plain && v.clouds,
+      // The drawn styles' haze is their frame's, so the clouds fade into it at the horizon too.
+      { timeS, focus, haze: hazy || (!plain && v.haze) ? this.weather.visibilityM : 0 },
+      // The drawn styles show the weather's clouds and rain or snow too, over their own sky.
+      this.asSeen() && v.clouds,
     );
     const falling = this.precipitation.update(
       this.renderer,
       this.camera,
       this.reducedMotion?.matches ? 0 : now / 1000,
-      plain && v.precipitation,
+      this.asSeen() && v.precipitation,
     );
     if (clouds !== cloudsShown || falling !== fallShown) this.compilePending = true;
     const weatherState = JSON.stringify({

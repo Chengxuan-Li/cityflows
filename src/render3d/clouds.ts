@@ -136,7 +136,7 @@ const fragmentShader = `
 precision highp sampler3D;
 uniform sampler3D cloudNoise;
 uniform vec3 skyHorizon;
-uniform float cloudBase, cloudTop, cloudThreshold, cloudStratiform;
+uniform float cloudBase, cloudTop, cloudThreshold, cloudStratiform, cloudThin;
 uniform vec2 cloudFadeUp, cloudFadeDown;
 uniform float cloudMaxT, cloudScale, hazeStart, hazeVisibility;
 uniform vec2 cloudDrift;
@@ -214,7 +214,10 @@ void main() {
   vec3 colour = light / weight;
   if (hazeVisibility > 0.0) {
     float x = max(0.0, weightT / weight - hazeStart) / hazeVisibility;
-    colour = mix(skyHorizon, colour, exp(-3.912 * x * x));
+    float clear = exp(-3.912 * x * x);
+    colour = mix(skyHorizon, colour, clear);
+    // Over a drawn style's own sky the farthest clouds also thin out, so they meet it without an edge.
+    alpha *= 1.0 - cloudThin * smoothstep(0.45, 1.085, x);
   }
   gl_FragColor = vec4(colour, alpha);
   #include <tonemapping_fragment>
@@ -242,6 +245,7 @@ export class Clouds {
     this.material = new ShaderMaterial({
       uniforms: {
         skyHorizon: skyUniforms.skyHorizon,
+        cloudThin: { value: 0 },
         cloudNoise: { value: noise.texture },
         cloudBase: { value: 0 },
         cloudTop: { value: 1 },
@@ -327,6 +331,12 @@ export class Clouds {
     (u.cloudSun!.value as Vector3).set(sun[0]!, sun[1]!, sun[2]!);
     (u.cloudSky!.value as Vector3).set(sky[0]!, sky[1]!, sky[2]!);
     (u.cloudSunDir!.value as Vector3).set(...light.sun).normalize();
+  }
+
+  /** The horizon the haze fades the clouds into: the scene's, or a drawn style's own. */
+  fadeInto(horizon: { value: Vector3 } = skyUniforms.skyHorizon) {
+    for (const mesh of [this.base, this.top]) mesh.material.uniforms.skyHorizon = horizon;
+    this.material.uniforms.cloudThin!.value = horizon === skyUniforms.skyHorizon ? 0 : 1;
   }
 
   /** Places the rings for this frame; returns whether the layer draws. */
