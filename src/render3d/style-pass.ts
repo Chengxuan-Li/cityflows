@@ -2,6 +2,7 @@ import {
   AdditiveBlending,
   Color,
   CustomBlending,
+  DepthStencilFormat,
   DepthTexture,
   HalfFloatType,
   Mesh,
@@ -13,6 +14,7 @@ import {
   Scene,
   ShaderMaterial,
   SrcAlphaFactor,
+  UnsignedInt248Type,
   Vector2,
   Vector3,
   WebGLRenderTarget,
@@ -455,10 +457,13 @@ export class StylePass {
   }
 
   private makeFrame() {
-    const depth = new DepthTexture(1, 1);
+    // With a stencil, so the ground skips the lowered water's footprint here as it does on screen.
+    const depth = new DepthTexture(1, 1, UnsignedInt248Type);
+    depth.format = DepthStencilFormat;
     const target = new WebGLRenderTarget(1, 1, {
       type: HalfFloatType,
       depthTexture: depth,
+      stencilBuffer: true,
       samples: this.renderer.getPixelRatio() >= 2 ? 0 : 4,
     });
     const material = new ShaderMaterial({

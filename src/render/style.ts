@@ -347,6 +347,9 @@ export const style = {
     // TASK-488: a quay wall and a grass bank down to the lowered water (3D).
     waterWall: 0x8e897f,
     waterBank: 0xb9d6ad,
+    // A quay wall's coping stone, and the damp earth a grass bank turns to at the waterline (3D).
+    waterCoping: 0xc4bfb4,
+    waterEarth: 0x8c7d64,
   },
   buildings: {
     taggedColourStrength: 0.28,
@@ -558,7 +561,9 @@ export interface MapPalette {
     | 'wall'
     | 'wallEdge'
     | 'waterWall'
-    | 'waterBank',
+    | 'waterBank'
+    | 'waterCoping'
+    | 'waterEarth',
     number
   > & {
     landuseSub: Record<string, number>;
@@ -613,6 +618,8 @@ export const mapPalettes: Record<'light' | 'dark', MapPalette> = {
       wallEdge: 0x6d675b,
       waterWall: 0x4b4842,
       waterBank: 0x1d2f22,
+      waterCoping: 0x5f5b53,
+      waterEarth: 0x352f27,
     },
     buildings: {
       walls: darkMaterial(darkBuilding, style.buildings.walls),
