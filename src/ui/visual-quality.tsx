@@ -19,6 +19,8 @@ import {
   qualityPresets,
   toneMappings,
   treeKits,
+  waterLooks,
+  weatherPresets,
   type Caster,
   type FoliageColour,
   type LampMode,
@@ -33,6 +35,8 @@ import {
   type ToneMapping,
   type TreeKit,
   type VisualSettings,
+  type WaterLook,
+  type WeatherPreset,
 } from '../render/lighting';
 import { DisclosureGroup, SegmentedControl, Sheet, Slider, Stepper, Switch } from './controls';
 import { useVisual } from './lighting-store';
@@ -127,6 +131,15 @@ const toneLabels: Record<ToneMapping, string> = {
   neutral: 'Neutral',
   agx: 'AgX',
   aces: 'ACES filmic',
+};
+const waterLabels: Record<WaterLook, string> = { flat: 'Flat', reflective: 'Reflective' };
+const weatherLabels: Record<WeatherPreset, string> = {
+  clear: 'Clear',
+  partlyCloudy: 'Partly cloudy',
+  overcast: 'Overcast',
+  rain: 'Rain',
+  snow: 'Snow',
+  fog: 'Fog',
 };
 const kelvins = [2000, 2500, 3500, 4500, 5500, 6500, 8000, 10000];
 const capital = (text: string) => text[0]!.toUpperCase() + text.slice(1);
@@ -674,6 +687,62 @@ export function VisualQuality() {
               onChange={(blurStrength) => update({ blurStrength })}
             />
           )}
+          <Field label="Water">
+            <select
+              aria-label="Water"
+              value={visual.water}
+              disabled={visual.style !== 'standard'}
+              onChange={(event) => update({ water: event.currentTarget.value as WaterLook })}
+            >
+              {waterLooks.map((value) => (
+                <option key={value} value={value}>
+                  {waterLabels[value]}
+                </option>
+              ))}
+            </select>
+          </Field>
+          <Switch
+            label="Reflected scene"
+            checked={visual.waterScene}
+            disabled={visual.style !== 'standard' || visual.water !== 'reflective'}
+            onChange={(event) => update({ waterScene: event.currentTarget.checked })}
+          />
+          {/* Its cost while the camera moves (TASK-512's README) keeps it out of every preset. */}
+          <small className="cost-hint">Costs more while moving: off in every preset</small>
+        </DisclosureGroup>
+      )}
+      {view3d && (
+        <DisclosureGroup title="Weather" defaultOpen={false}>
+          {visual.style !== 'standard' && (
+            <p className="muted">{styleLabels[visual.style]} keeps its own sky: the light only.</p>
+          )}
+          <Field label="Weather">
+            <select
+              aria-label="Weather"
+              value={visual.weather}
+              onChange={(event) => update({ weather: event.currentTarget.value as WeatherPreset })}
+            >
+              {weatherPresets.map((value) => (
+                <option key={value} value={value}>
+                  {weatherLabels[value]}
+                </option>
+              ))}
+            </select>
+          </Field>
+          <Switch
+            label="Clouds"
+            checked={visual.clouds}
+            disabled={visual.style !== 'standard'}
+            onChange={(event) => update({ clouds: event.currentTarget.checked })}
+          />
+          {/* Its cost with rain (TASK-511's README) keeps it out of every preset. */}
+          <small className="cost-hint">Medium: off in every preset</small>
+          <Switch
+            label="Rain and snow"
+            checked={visual.precipitation}
+            disabled={visual.style !== 'standard'}
+            onChange={(event) => update({ precipitation: event.currentTarget.checked })}
+          />
         </DisclosureGroup>
       )}
       <DisclosureGroup title="Render" defaultOpen={false}>

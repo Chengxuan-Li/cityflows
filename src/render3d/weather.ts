@@ -1,0 +1,156 @@
+import type { SceneLight, WeatherPreset } from '../render/lighting';
+import { hexToLinear, linearToHex } from '../render/lighting';
+import { clearSky, fairWeather, type CieSky, type Weather } from './effects';
+
+// TASK-511: the weather in the 3D view. Visual only: nothing here reaches the simulation.
+// Each preset names its reasons:
+// - the sky's luminance pattern: a CIE standard general sky type (ISO 15469:2004, table 1);
+// - the visibility: the WMO international visibility code's bands (fog under 1 km, mist 1 to
+//   2 km, poor 2 to 4 km, moderate 4 to 10 km, good 10 to 20 km);
+// - the light: a clearness index kt per sky, which gives the diffuse share of the daylight
+//   (Erbs, Klein and Duffie 1982) and its level;
+// - the cloud layer: the genus's usual base and depth (WMO International Cloud Atlas);
+// - the wind: the Beaufort force such a day has, from the mid-latitudes' prevailing west-south-west.
+
+/** CIE standard general sky types (ISO 15469:2004): the gradation (a, b) and indicatrix (c, d, e)
+ * parameters. Type 12 is 510's clear sky. */
+const cie = (a: number, b: number, c: number, d: number, e: number): CieSky => ({ a, b, c, d, e });
+export const cieSkies = {
+  /** Type 1: overcast, steep gradation toward the zenith, uniform in azimuth (the CIE standard
+   * overcast sky of 1955). */
+  1: cie(4, -0.7, 0, -1, 0),
+  /** Type 3: overcast, moderate gradation, uniform in azimuth. */
+  3: cie(1.1, -0.8, 0, -1, 0),
+  /** Type 5: a sky of uniform luminance. */
+  5: cie(0, -1, 0, -1, 0),
+  /** Type 10: partly cloudy, with a brighter circumsolar region. */
+  10: cie(-1, -0.55, 5, -2.5, 0.3),
+  12: clearSky,
+} as const;
+
+export const weatherOf: Record<WeatherPreset, Weather> = {
+  // 510's fair day, unchanged: the default look is 510's.
+  clear: fairWeather,
+  partlyCloudy: {
+    ...fairWeather,
+    sky: cieSkies[10],
+    // Cumulus grow in a well-mixed layer that lifts the city's haze: the "good" band, 10 to 20 km.
+    visibilityM: 15_000,
+    // Light scattered by the cumulus whitens the blue between them a little.
+    blue: 0.85,
+    clearness: 0.55,
+    // Scattered (3 to 4 oktas) fair-weather cumulus. Their base is the lifting condensation level,
+    // about 125 m per kelvin of dew-point spread: 8 K gives 1 km. Humilis to mediocris are a few
+    // hundred metres to about a kilometre deep.
+    clouds: { genus: 'cumulus', cover: 3.5 / 8, baseM: 1_000, thicknessM: 700 },
+    // Beaufort 3, a gentle breeze.
+    windMs: 5,
+  },
+  overcast: {
+    ...fairWeather,
+    sky: cieSkies[3],
+    // A stable layer under the deck keeps the city's haze in: the "moderate" band, 4 to 10 km.
+    visibilityM: 6_000,
+    blue: 0,
+    clearness: 0.25,
+    // Stratocumulus, 8 oktas: a low cloud, its base mostly 600 to 1,500 m, its layer a few
+    // hundred metres deep.
+    clouds: { genus: 'stratocumulus', cover: 1, baseM: 700, thicknessM: 400 },
+    windMs: 4,
+  },
+  rain: {
+    ...fairWeather,
+    sky: cieSkies[1],
+    // Moderate rain: the drops scatter little, the "moderate" band, 4 to 10 km.
+    visibilityM: 5_000,
+    blue: 0,
+    clearness: 0.15,
+    // Nimbostratus: a low base (often near 600 m) and a layer several kilometres deep; 2 km of it
+    // already leave its base dark.
+    clouds: { genus: 'nimbostratus', cover: 1, baseM: 600, thicknessM: 2_000 },
+    precipitation: 'rain',
+    // Beaufort 5, a fresh breeze, as with a front's rain.
+    windMs: 8,
+  },
+  snow: {
+    ...fairWeather,
+    sky: cieSkies[1],
+    // Moderate snow: flakes scatter far more than drops at the same rate, the 1 to 2 km band.
+    visibilityM: 1_500,
+    blue: 0,
+    clearness: 0.2,
+    clouds: { genus: 'nimbostratus', cover: 1, baseM: 500, thicknessM: 1_500 },
+    precipitation: 'snow',
+    windMs: 3,
+    snowCover: 1,
+  },
+  fog: {
+    ...fairWeather,
+    // The sky seen through fog is an even glow.
+    sky: cieSkies[5],
+    // Fog is visibility under 1 km; light fog, 500 m to 1 km. It is cloud on the ground, drawn by
+    // the haze; there is no layer above it to draw.
+    visibilityM: 600,
+    blue: 0,
+    clearness: 0.3,
+    clouds: null,
+    // Fog lasts only in light air, Beaufort 0 to 1.
+    windMs: 1,
+  },
+};
+
+/** The diffuse share of the global horizontal irradiance for a clearness index kt (Erbs, Klein and
+ * Duffie 1982). */
+export function diffuseFraction(kt: number) {
+  if (kt <= 0.22) return 1 - 0.09 * kt;
+  if (kt > 0.8) return 0.165;
+  return 0.9511 - 0.1604 * kt + 4.388 * kt ** 2 - 16.638 * kt ** 3 + 12.336 * kt ** 4;
+}
+
+/** How the weather changes the clear day's light, relative to clear:
+ * - `direct`, the sun's share: (1 − kd(kt)) / (1 − kd(kt clear)), the rest goes to the sky's
+ *   diffuse light, so a shadow (which takes away only the direct light) weakens with it;
+ * - `level`, the whole light: (kt / kt clear)^(1/3). A camera's meter, like the eye, makes up most
+ *   of the fall in daylight; a third of it, in log terms, is left so that a rainy day reads darker
+ *   than a clear one while the map stays readable. */
+export function weatherBalance(weather: Weather) {
+  const kt0 = fairWeather.clearness,
+    kt = weather.clearness;
+  return {
+    direct: (1 - diffuseFraction(kt)) / (1 - diffuseFraction(kt0)),
+    level: Math.cbrt(kt / kt0),
+  };
+}
+
+/** Below a tenth of the clear day's direct light a shadow is too faint to draw: overcast, rain,
+ * snow and fog drop the shadow map. */
+export const shadowDirect = 0.1;
+
+const luminance = ([r, g, b]: readonly number[]) => 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
+/** `hex` with its colour taken out by `grey` (0 to 1) and its level times `level`, in linear light. */
+const greyed = (hex: number, grey: number, level: number) => {
+  const c = hexToLinear(hex);
+  const y = luminance(c);
+  return linearToHex(c.map((v) => (v + (y - v) * grey) * level) as [number, number, number]);
+};
+
+/** The scene's light under `weather`: the sun's direct light moves into the sky's diffuse light,
+ * the whole light falls with the clearness, and the sky's colours grey under cloud. Clear leaves
+ * the light as it is. */
+export function weatherLight(light: SceneLight, weather: Weather): SceneLight {
+  if (weather.clearness === fairWeather.clearness && weather.blue === 1) return light;
+  const { direct, level } = weatherBalance(weather);
+  const sunHorizontal =
+    luminance(hexToLinear(light.sunColor)) * light.sunIntensity * Math.max(0, light.sun[1]);
+  const skyLuminance = Math.max(1e-6, luminance(hexToLinear(light.sky)));
+  const grey = 1 - weather.blue;
+  return {
+    ...light,
+    sunIntensity: light.sunIntensity * direct * level,
+    shadows: light.shadows && direct >= shadowDirect,
+    sky: greyed(light.sky, grey, 1),
+    skyIntensity: (light.skyIntensity + (sunHorizontal * (1 - direct)) / skyLuminance) * level,
+    background: greyed(light.background, grey, level),
+    ambient: light.ambient.map((v) => v * level) as unknown as SceneLight['ambient'],
+  };
+}

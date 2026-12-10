@@ -3,6 +3,7 @@ import {
   AgXToneMapping,
   CustomToneMapping,
   Fog,
+  LinearSRGBColorSpace,
   Mesh,
   NeutralToneMapping,
   NoToneMapping,
@@ -11,6 +12,7 @@ import {
   Scene,
   ShaderChunk,
   ShaderMaterial,
+  SRGBColorSpace,
   Vector2,
   Vector3,
   type DepthTexture,
@@ -49,17 +51,51 @@ export interface CieSky {
 /** Type 12, the CIE standard clear sky with low luminance turbidity. */
 export const clearSky: CieSky = { a: -1, b: -0.32, c: 10, d: -3, e: 0.45 };
 
-/** TASK-511's hook: a weather sets the sky's luminance pattern (another CIE type) and the air's
- * visibility. Clear by default. */
+/** A cloud layer (TASK-511): its genus fixes the base and the thickness (weather.ts). */
+export interface CloudLayer {
+  genus: 'cumulus' | 'stratocumulus' | 'nimbostratus';
+  /** The share of the sky covered, oktas / 8. */
+  cover: number;
+  /** Above the ground, m. */
+  baseM: number;
+  thicknessM: number;
+}
+
+/** The view's weather: the sky's luminance pattern (a CIE type), the air's visibility, and
+ * TASK-511's light, clouds, rain or snow and wind (weather.ts holds the presets). Visual only.
+ * `Scene3D.weather` is the one current weather; TASK-512's water reads its wind. */
 export interface Weather {
   sky: CieSky;
   /** Meteorological visibility, m: the distance at which a black object's contrast against the
    * horizon falls to 2% (Koschmieder). */
   visibilityM: number;
+  /** The share of the clear sky's Rayleigh blue left: 1 clear, 0 under a cloud deck. */
+  blue: number;
+  /** The clearness index kt, the global horizontal irradiance over the extraterrestrial: it sets
+   * the light's direct share (Erbs et al. 1982) and its level. */
+  clearness: number;
+  clouds: CloudLayer | null;
+  precipitation: 'rain' | 'snow' | null;
+  /** Wind at roof height, m/s, and the direction it blows from, degrees clockwise from north. */
+  windMs: number;
+  windFromDeg: number;
+  /** TASK-513's hook: snow lying on the ground, 0 to 1. Nothing draws it yet. */
+  snowCover: number;
 }
 /** A fair day's city air: a clear sky, and visibility in the WMO's "moderate" band (4 to 10 km),
- * so the haze shows across a city's few kilometres. */
-export const fairWeather: Weather = { sky: clearSky, visibilityM: 8_000 };
+ * so the haze shows across a city's few kilometres. A clearness index of 0.75 is a cloudless
+ * mid-latitude day; a light breeze (Beaufort 2) from the prevailing west-south-west. */
+export const fairWeather: Weather = {
+  sky: clearSky,
+  visibilityM: 8_000,
+  blue: 1,
+  clearness: 0.75,
+  clouds: null,
+  precipitation: null,
+  windMs: 3,
+  windFromDeg: 250,
+  snowCover: 0,
+};
 
 // Khronos PBR Neutral's shoulder alone: the map's palette is chosen in display colours, so every
 // value below 0.76 passes unchanged and only highlights roll off toward white, without a hue shift,
@@ -113,6 +149,7 @@ export const skyUniforms = {
   skySunTint: { value: new Vector3(1, 1, 1) },
   skyCie: { value: [0, 0, 0, 0, 0] },
   skyNorm: { value: 1 },
+  skyBlue: { value: 1 },
 };
 
 /** The sky for the scene's light and the weather: the horizon is the background colour, which
@@ -128,6 +165,7 @@ export function setSky(light: SceneLight, weather: Weather) {
   const { a, b: gradation, c, d, e } = weather.sky;
   u.skyCie.value = [a, gradation, c, d, e];
   u.skyNorm.value = 1 / horizonMean(weather.sky, light.sun);
+  u.skyBlue.value = weather.blue;
 }
 
 /** `skyColour(dir)`: the sky's linear radiance toward a unit world direction (x east, y up, z
@@ -136,7 +174,7 @@ export function setSky(light: SceneLight, weather: Weather) {
 export const skyGlsl = `
 uniform vec3 skyHorizon, skySun, skySunTint;
 uniform float skyCie[5];
-uniform float skyNorm;
+uniform float skyNorm, skyBlue;
 // Rayleigh scattering goes as the inverse fourth power of the wavelength: at the dominant
 // wavelengths of the sRGB primaries (612, 549, 465 nm), normalised to unit luminance.
 const vec3 skyRayleigh = vec3(0.654, 1.006, 1.957);
@@ -146,7 +184,8 @@ vec3 skyColour(vec3 dir) {
   // horizon. The sky whitens toward the horizon as its light scatters many times on the way.
   float airmass = 1.0 / (up + 0.50572 * pow(degrees(asin(up)) + 6.07995, -1.6364));
   float blue = (1.0 / airmass - 1.0 / 37.92) / (1.0 - 1.0 / 37.92);
-  vec3 base = skyHorizon * mix(vec3(1.0), skyRayleigh, blue);
+  // Under cloud (TASK-511) the blue gives way to the cloud's grey.
+  vec3 base = skyHorizon * mix(vec3(1.0), skyRayleigh, blue * skyBlue);
   float gradation = 1.0 + skyCie[0] * exp(skyCie[1] / max(up, 1e-4));
   float chi = acos(clamp(dot(dir, skySun), -1.0, 1.0));
   float c = cos(chi);
@@ -224,11 +263,15 @@ ShaderChunk.fog_fragment = `
 `;
 
 /** The scene's fog for the haze: the air beyond `start` m, at the weather's visibility, toward the
- * sky's horizon colour. */
-export function hazeFog(fog: Fog | null, start: number, weather: Weather) {
+ * sky's horizon colour. `toScreen`: the scene draws to the canvas, not into a frame target. */
+export function hazeFog(fog: Fog | null, start: number, weather: Weather, toScreen: boolean) {
   const haze = fog ?? new Fog(0xffffff);
   const { x, y, z } = skyUniforms.skyHorizon.value;
-  haze.color.setRGB(x, y, z);
+  // three hands a fog colour to the shader in the output's colour space, sRGB on the canvas, for
+  // its fog after the tone curve; the haze mixes before it, in linear light. Given as sRGB, the
+  // linear colour reaches the shader unchanged (TASK-511: the fog preset showed it, its far city
+  // fading to a white brighter than the sky).
+  haze.color.setRGB(x, y, z, toScreen ? SRGBColorSpace : LinearSRGBColorSpace);
   haze.near = start;
   haze.far = weather.visibilityM;
   return haze;
