@@ -651,7 +651,7 @@ const modelBuilding: Code = (_p, { windowed }) => `vec3 sv = vColor.rgb;
 
 // The model city's night light, linear, before the tone curve: the sky's (times the scene's sky
 // fill), the moon's (times the moon's level) and the city's warm light (times the light grid).
-const NIGHT_SKY = '0.4',
+const NIGHT_SKY = '0.47',
   NIGHT_MOON = '0.03',
   NIGHT_LAMPS = '0.1',
   NIGHT_WINDOWS = '0.04';
@@ -687,13 +687,14 @@ const modelShade: Code = (_p, { e, windowed }) => `float s = shade * clamp(ndl, 
       col = base * (amb * mix(0.95, 0.42, styleHdr) + sunC * s * mix(1.12, 2.8, styleHdr * (1.0 - styleLow)));
       col = mix(col, winCol * (0.85 + 0.35 * s) * mix(1.0, 0.8, styleHdr), pane * (1.0 - litw));
       // Night: the day's light above fades (the style's night), and this takes over. The sky's
-      // light is the scene's, so twilight dims into night with it, raised as the eye adapts; the
+      // light is the scene's, blue-violet, so twilight dims into night with it (to the 0.8th
+      // power: the eye adapts a little); the
       // moon lights what faces it; the city lights the air and the walls: lamps near the ground
       // and along the street, lit windows across a built-up block.
       vec3 nightLight = vec3(0.0);
       if (styleNight > 0.0) {
         float skyLum = dot(styleSkyFill, vec3(0.2126, 0.7152, 0.0722));
-        vec3 nightSky = skyLum * vec3(0.6, 0.72, 1.4) * clamp(sqrt(0.12 / max(skyLum, 1e-4)), 1.0, 2.6);
+        vec3 nightSky = pow(skyLum, 0.8) * vec3(0.6, 0.72, 1.4);
         vec3 moonDir = normalize((vec4(styleSunView, 0.0) * viewMatrix).xyz);
         float moon = clamp(dot(sw, moonDir), 0.0, 1.0);
         vec3 city = cfLights(wp.xz);
