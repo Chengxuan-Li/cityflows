@@ -222,7 +222,10 @@ function bridgeWalks(
         const road = city.roads[l.road]!;
         return gradeAt(roads[l.road]!, roadStation(road, p));
       }
-      return gradeAt({ lengthM: l.lengthM, fromM: 0, toM: 0, deckM: 0, lift: walks[l.idx] }, near.along);
+      return gradeAt(
+        { lengthM: l.lengthM, fromM: 0, toM: 0, deckM: 0, lift: walks[l.idx] },
+        near.along,
+      );
     }
     return undefined;
   };
@@ -843,7 +846,9 @@ export function profileBridges(
       .search(p.x - reach, p.y - reach, p.x + reach, p.y + reach)
       .some(
         (i) =>
-          i < segments.length && (!atGrade || ground[i]) && segmentDistance(p, ...segments[i]!) < reach,
+          i < segments.length &&
+          (!atGrade || ground[i]) &&
+          segmentDistance(p, ...segments[i]!) < reach,
       );
   };
   const sampled: { first: number; count: number; step: number }[] = [];
@@ -1005,7 +1010,9 @@ export function profileBridges(
           if (span.from <= s && s <= span.to)
             n = Math.max(
               n,
-              (span.road ? roadSurfaceAt(span.road, roads[span.road.idx]!, p) + railGrade.roadClearanceM : railGrade.trackClearanceM) + deck,
+              (span.road
+                ? roadSurfaceAt(span.road, roads[span.road.idx]!, p) + railGrade.roadClearanceM
+                : railGrade.trackClearanceM) + deck,
             );
       }
     }
@@ -1133,8 +1140,7 @@ export function profileBridges(
   // `structureM` of the water along the structure; past that a long viaduct keeps its height.
   // A node where a bridge way lands joins it too, so the carriageways of one bridge, joined there,
   // are one structure.
-  const joins = (w: number) =>
-    !holds(w) && (base[w]! > eps || layerOf[w]! >= 1 || owner[w]! < 0);
+  const joins = (w: number) => !holds(w) && (base[w]! > eps || layerOf[w]! >= 1 || owner[w]! < 0);
   const reached = new Map<number, number>();
   const heap = new MinHeap();
   for (const seed of seeds) {
@@ -1286,7 +1292,13 @@ export function profileBridges(
           const [ax, ay] = [pos[a]!.x - pos[v]!.x, pos[a]!.y - pos[v]!.y];
           const [bx, by] = [pos[b]!.x - pos[v]!.x, pos[b]!.y - pos[v]!.y];
           if (ax * bx + ay * by >= -0.5 * Math.hypot(ax, ay) * Math.hypot(bx, by)) continue;
-          f = Math.max(f, Math.min(F.get(a) ?? raised.get(a) ?? -Infinity, F.get(b) ?? raised.get(b) ?? -Infinity));
+          f = Math.max(
+            f,
+            Math.min(
+              F.get(a) ?? raised.get(a) ?? -Infinity,
+              F.get(b) ?? raised.get(b) ?? -Infinity,
+            ),
+          );
         }
       if (f > -Infinity) F.set(v, f);
     }
@@ -1358,7 +1370,8 @@ export function profileBridges(
       const near = values.map(() => false);
       for (let k = 1; k < count; k++)
         if (solved.has(vertex(e, k)))
-          for (let j = Math.max(1, k - reach); j <= Math.min(count - 1, k + reach); j++) near[j] = true;
+          for (let j = Math.max(1, k - reach); j <= Math.min(count - 1, k + reach); j++)
+            near[j] = true;
       for (let k = 1; k < count; k++) {
         const v = vertex(e, k);
         if (!near[k] || holds(v) || other(v)) continue;
@@ -1406,7 +1419,7 @@ export function profileBridges(
     writes[id] = [];
     steepByRegion[id] = { ...by, held: true };
   };
-  for (let changed = true; changed; ) {
+  for (let changed = true; changed;) {
     changed = false;
     beside.forEach((roadRegions, walk) => {
       for (const road of roadRegions) {

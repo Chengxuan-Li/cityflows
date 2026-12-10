@@ -19,7 +19,12 @@ function footbridge(nodes: [number, number][], features: ContextFeature[], stree
   for (const x of streets) street(node(x, -300), node(x, 300));
   const walk: Walk = { nodes: {}, links: {} };
   nodes.forEach(([x, layer], i) => {
-    walk.nodes[`wn:${i}`] = { id: `wn:${i}`, pos: { x, y: 0 }, layer, provenance: { source: 'osm' } };
+    walk.nodes[`wn:${i}`] = {
+      id: `wn:${i}`,
+      pos: { x, y: 0 },
+      layer,
+      provenance: { source: 'osm' },
+    };
     if (i)
       walk.links[`wl:${i}`] = {
         id: `wl:${i}`,
@@ -131,9 +136,12 @@ test('T518 a footbridge over two roads and the river between them is one deck wi
   // 4.7 m over each road (TASK-509's road clearance), and the deck's 0.36 m.
   const need = 4.7 + 0.36;
   const overRoad = (x: number) =>
-    net.roads.some((r) => r.grade === 0 && pointInPolygon({ x, y: 0 }, [...r.surface, r.surface[0]!]));
+    net.roads.some(
+      (r) => r.grade === 0 && pointInPolygon({ x, y: 0 }, [...r.surface, r.surface[0]!]),
+    );
   expect(overRoad(-30) && overRoad(30)).toBe(true);
-  for (let x = -40; x <= 40; x += 0.5) if (overRoad(x)) expect(deck(x)).toBeGreaterThanOrEqual(need - 1e-6);
+  for (let x = -40; x <= 40; x += 0.5)
+    if (overRoad(x)) expect(deck(x)).toBeGreaterThanOrEqual(need - 1e-6);
   // Level between the roads, not a hump and a dip, and it falls monotonically to each landing.
   for (let x = -25; x <= 25; x++) expect(deck(x)).toBeCloseTo(need, 6);
   for (let x = -129; x <= -31; x++) {

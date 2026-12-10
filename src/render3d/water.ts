@@ -107,8 +107,8 @@ export function waterLevels(features: readonly ContextFeature[]): WaterLevel[] {
         maxX = Math.max(maxX, p.x);
         maxY = Math.max(maxY, p.y);
       }
-      const inside = holes.filter(
-        (h) => pointInPolygon(h.points[0]!, [...outer.points, outer.points[0]!]),
+      const inside = holes.filter((h) =>
+        pointInPolygon(h.points[0]!, [...outer.points, outer.points[0]!]),
       );
       return {
         minX,
