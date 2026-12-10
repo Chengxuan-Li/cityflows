@@ -279,10 +279,11 @@ The look is a model city: solid, warm, readable from a few kilometres up, and st
   - Spring fresh greens, summer deeper greens.
   - Autumn oranges, russets and browns, a fifth evergreen.
   - Winter: about two thirds bare brown twigs (a `twigs` shape of thin forked stems), the rest dark evergreen.
-- **Nothing grows on track** (`vegetationClearance`, `render/vegetation.ts`): the beds of rail and tram track
-  at or above ground, half a metre wider each side, join the places trees keep off (roads, paths,
-  buildings, water, pitches). Every style's trees, and the drawn styles' shrubs, flower beds, tufts and
-  groves, use the same test; it also keeps shrubs off footpaths.
+- **Nothing grows on track** (`vegetationClearance`, `render/vegetation.ts`): in 3D the beds of rail and tram
+  track at or above ground, half a metre wider each side, join the places trees keep off (roads, paths,
+  buildings, water, pitches). The 3D view's trees in every style, and the drawn styles' shrubs, flower beds,
+  tufts and groves, use the same test; it also keeps shrubs off footpaths. The placement itself
+  (`placeTrees`), the 2D map and the street furniture placed around the trees are unchanged.
 - **Tram grass beds** (model style): one even lawn green, without the bed's mottle, lit by the sun's height
   as a lawn is; the rail paint is unlit and drew pale under AgX before. They take no sun shadow.
 - **Groves** (`groves.ts`, model style, a scene extra): more trees on parks, meadows and other green areas

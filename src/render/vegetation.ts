@@ -41,10 +41,10 @@ const ringArea = (ring: Vec2[]) =>
   );
 
 /** Where nothing grows: road and junction surfaces, crossings, stops, parking, buildings, water,
- * paths, piers, pitches, playgrounds, mapped lines, and the beds of rail and tram track at or above
- * ground. `clear(p, radius, mapped)` is false where a plant of `radius` at `p` would reach one;
- * a mapped plant may stand in a parking band. */
-export function vegetationClearance(city: CompiledCity, source: CityGeometry) {
+ * paths, piers, pitches, playgrounds and mapped lines; with `tracks`, also the beds of rail and
+ * tram track at or above ground (the 3D view's vegetation). `clear(p, radius, mapped)` is false
+ * where a plant of `radius` at `p` would reach one; a mapped plant may stand in a parking band. */
+export function vegetationClearance(city: CompiledCity, source: CityGeometry, tracks = false) {
   const features = source.context?.features ?? [];
   const obstacles: Obstacle[] = [];
   for (const strip of city.strips ?? [])
@@ -92,8 +92,9 @@ export function vegetationClearance(city: CompiledCity, source: CityGeometry) {
       });
   }
   // No tree, shrub or tuft on a track bed, with half a metre each side.
-  for (const track of city.rail?.tracks ?? [])
-    if (track.layer >= 0) obstacles.push({ line: track.line, width: bedWidthM(track) + 1 });
+  if (tracks)
+    for (const track of city.rail?.tracks ?? [])
+      if (track.layer >= 0) obstacles.push({ line: track.line, width: bedWidthM(track) + 1 });
   const index = new Flatbush(Math.max(1, obstacles.length));
   for (const obstacle of obstacles) {
     const points =

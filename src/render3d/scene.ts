@@ -604,9 +604,12 @@ export class Scene3D {
     this.treeCounts = placed.counts;
     this.canvas.dataset.treeCounts = JSON.stringify(placed.counts);
     this.canvas.dataset.treeCap = String(placed.capped);
-    // TASK-509: none in a rail cutting, where the ground is open.
+    // TASK-509: none in a rail cutting, where the ground is open; none reaching a track bed.
+    const clear = this.vegetationClear();
     this.trees = {
-      trees: placed.trees.filter((t) => !this.rail?.inCutting(t.pos)),
+      trees: placed.trees.filter((t) =>
+        clear(t.pos, t.crownM / 2, t.source === 'osm' || t.source === 'row'),
+      ),
       groundAt: (p) => terrain.groundAt(p.x, p.y),
     };
     this.treeLook = '';
@@ -849,15 +852,16 @@ export class Scene3D {
     };
   }
 
-  /** Where no vegetation grows (render/vegetation.ts), for the style extras; and none in a rail
-   * cutting (TASK-509). Built once per city. */
+  /** Where no vegetation grows in 3D (render/vegetation.ts, with the track beds), for the trees
+   * and the style extras; and none in a rail cutting (TASK-509). Built once per city. */
   private vegetationClear() {
     const { city, source } = this;
     if (!city || !source) return () => true;
     if (this.clearance?.city !== city || this.clearance.source !== source)
-      this.clearance = { city, source, clear: vegetationClearance(city, source) };
+      this.clearance = { city, source, clear: vegetationClearance(city, source, true) };
     const clear = this.clearance.clear;
-    return (p: Vec2, radius: number) => clear(p, radius, false) && !this.rail?.inCutting(p);
+    return (p: Vec2, radius: number, mapped = false) =>
+      clear(p, radius, mapped) && !this.rail?.inCutting(p);
   }
 
   /** TASK-341: the trees in the settings' look, rebuilt only when it changes. */
