@@ -331,12 +331,25 @@ function inside(p: Vec2, ring: Vec2[]) {
   return contains;
 }
 
+/** The sheet's tracks fade out over this distance, ending 0.25 m inside the reach: a sample
+ * lies within 1 m along of any point, so a track that far inside the reach is always found. */
+const fadeM = 1.5,
+  fadeEndM = railSheetReachM - 0.25;
 /**
  * TASK-260: the rail height across a structure's outline, one continuous sheet through every
  * track on it: each track near `p` gives its height at the station abreast, weighted by the
- * inverse square of the distance beyond its bed, so the sheet meets each bed at that track's
- * height and blends between tracks that the profiles leave at different heights; on a bed it is
- * that track's height.
+ * inverse of the distance beyond its bed, so the sheet meets each bed at that track's height and
+ * blends between tracks that the profiles leave at different heights; on a bed it is that track's
+ * height. A track's weight fades out with its centerline's distance over the last `fadeM` of
+ * the reach, and a nearer track the same way from `p` hides it: across a gap only the two beds
+ * facing each other count.
+ *
+ * So between two beds that a structure joins the sheet is linear interpolation across the gap:
+ * a plane, which the cells cut without creases at any angle to the tracks. An S-curve across the
+ * gap (the inverse square, or the far tracks of two pairs taking part), or a weight that comes
+ * and goes with the samples 2 m apart (a cut-off at the nearest sample's distance), drew a
+ * sawtooth of tilted triangles between beds at different heights (Munich's viaduct over
+ * Landsberger Straße).
  */
 function heightField(rail: RailHeights, points: Sample[]) {
   if (!points.length) return () => 0;
@@ -344,6 +357,8 @@ function heightField(rail: RailHeights, points: Sample[]) {
   for (const { p } of points) spatial.add(p.x, p.y, p.x, p.y);
   spatial.finish();
   const nearest = new Map<Track, { q: Sample; d: number }>();
+  const near: { h: number; w: number; center: number; x: number; y: number }[] = [];
+  const smooth = (t: number) => (t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t));
   return (p: Vec2) => {
     // Each track's nearest sample within reach.
     nearest.clear();
@@ -354,9 +369,8 @@ function heightField(rail: RailHeights, points: Sample[]) {
         best = nearest.get(q.track);
       if (d <= reach * reach && (!best || d < best.d)) nearest.set(q.track, { q, d });
     }
-    let sum = 0,
-      weights = 0,
-      onBed = Infinity;
+    let onBed = Infinity;
+    near.length = 0;
     for (const { q } of nearest.values()) {
       const ux = Math.cos(q.heading),
         uy = Math.sin(q.heading),
@@ -365,16 +379,33 @@ function heightField(rail: RailHeights, points: Sample[]) {
       const along = q.s + dx * ux + dy * uy,
         s = Math.max(0, Math.min(q.track.lengthM, along)),
         past = Math.abs(along - s),
-        aside = Math.abs(dx * uy - dy * ux) - q.half,
+        across = Math.abs(dx * uy - dy * ux),
+        aside = across - q.half,
         h = railHeightAt(rail, q.track, s);
       if (aside < 1e-3 && past < 1e-3) onBed = Math.min(onBed, h);
-      const w = 1 / (Math.hypot(Math.max(0, aside), past) + 0.05) ** 2;
-      sum += w * h;
-      weights += w;
+      // The direction to the track's nearest point.
+      const center = Math.hypot(across, past),
+        x = (q.p.x + ux * (s - q.s) - p.x) / center,
+        y = (q.p.y + uy * (s - q.s) - p.y) / center;
+      // Off the beds (`onBed` returns first), at least 1 mm beyond this one.
+      const w = smooth((fadeEndM - center) / fadeM) / Math.hypot(Math.max(0, aside), past);
+      near.push({ h, w, center, x, y });
     }
     // On overlapping beds the lowest bed's height, so the sheet never covers a bed (TASK-280: the
     // network gives tracks that share a bed one profile, so their heights agree to a few cm).
     if (onBed < Infinity) return onBed;
+    let sum = 0,
+      weights = 0;
+    for (const a of near) {
+      // A track 1 m or more nearer within 20 degrees of its direction hides it, fading to none at
+      // 0 m nearer or 45 degrees.
+      let seen = 1;
+      for (const b of near)
+        seen *=
+          1 - smooth(a.center - b.center) * smooth((a.x * b.x + a.y * b.y - 0.71) / (0.94 - 0.71));
+      sum += a.w * seen * a.h;
+      weights += a.w * seen;
+    }
     if (weights) return sum / weights;
     const q = points[spatial.neighbors(p.x, p.y, 1)[0]!]!;
     return railHeightAt(rail, q.track, q.s);
