@@ -1,10 +1,14 @@
 import {
+  ACESFilmicToneMapping,
   AdditiveBlending,
+  AgXToneMapping,
   Color,
   CustomBlending,
   DepthTexture,
   HalfFloatType,
+  Matrix4,
   Mesh,
+  NeutralToneMapping,
   NoBlending,
   OneFactor,
   OneMinusSrcAlphaFactor,
@@ -29,7 +33,14 @@ import {
   type WebGLRenderer,
 } from 'three';
 import type { MapStyle, SceneLight } from '../render/lighting';
-import { FrameEffects, skyGlsl, skyUniforms, type EffectsFrame } from './effects';
+import {
+  filmicGrain,
+  filmicLook,
+  FrameEffects,
+  skyGlsl,
+  skyUniforms,
+  type EffectsFrame,
+} from './effects';
 import { smoothFacadeNormals } from './facade-normals';
 import { grassUniforms } from './grass';
 import { fragmentTail, head, looks, type DrawnStyle, type Element, type Part } from './style-looks';
@@ -126,7 +137,7 @@ const postVertex =
   'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }';
 const postFragment = `
 uniform sampler2D tColour, tDepth, tAo, tBloom;
-uniform float aoOn, bloomOn, bloomStrength, warm;
+uniform float aoOn, bloomOn, bloomStrength, warm, filmic, filmicNight;
 uniform mat4 projectionInverse, cameraWorld;
 uniform float cieSky;
 ${skyGlsl}
@@ -161,7 +172,8 @@ void main() {
     vec2 t = 1.5 / resolution;
     float ao = 0.25 * (texture2D(tAo, vUv + vec2(-t.x, -t.y)).r + texture2D(tAo, vUv + vec2(t.x, -t.y)).r
       + texture2D(tAo, vUv + vec2(-t.x, t.y)).r + texture2D(tAo, vUv + vec2(t.x, t.y)).r);
-    rgb *= mix(1.0, ao, aoOn * (0.9 - 0.4 * night));
+    // A little cool, as the sky is what an occluded corner still sees.
+    rgb *= mix(vec3(1.0), vec3(ao, ao * 0.985 + 0.015, ao * 0.96 + 0.04), aoOn * (0.9 - 0.4 * night));
   }
   if (outline > 0.0) {
     vec2 one = 1.0 / resolution;
@@ -240,7 +252,11 @@ void main() {
     rgb += min(glow / 6.0, vec3(0.6)) * night * vec3(1.0, 0.86, 0.66) * 0.75;
   }
   if (bloomOn > 0.5) rgb += texture2D(tBloom, vUv).rgb * bloomStrength;
-  if (warm > 0.5) {
+  if (filmic > 0.5) {
+    // A light vignette, before the curve.
+    vec2 v = (vUv - 0.5) * vec2(0.9, 1.0);
+    rgb *= 1.0 - dot(v, v) * 0.36;
+  } else if (warm > 0.5) {
     // Warm: a little more colour, cool shade and warm light, lifted blacks, a gentle curve.
     rgb = min(rgb, vec3(1.0));
     float l = dot(rgb, vec3(0.299, 0.587, 0.114));
@@ -256,7 +272,9 @@ void main() {
   gl_FragColor = vec4(rgb, 1.0);
   // TASK-510's tone curve, for the styles that take it (the material's toneMapped).
   #include <tonemapping_fragment>
+  ${filmicLook}
   #include <colorspace_fragment>
+  ${filmicGrain}
 }`;
 
 export class StylePass {
@@ -302,6 +320,7 @@ export class StylePass {
     styleBuildingHue: { value: 0 },
     styleSunColour: { value: new Vector3(1, 1, 1) },
     styleSkyFill: { value: new Vector3(1, 1, 1) },
+    styleHdr: { value: 0 },
     /** A metre in the sun's shadow map depth (its camera's near to far is 0 to 1). */
     styleShadowDepth: { value: 0.001 },
     styleSunView: { value: new Vector3(0, 1, 0) },
@@ -545,24 +564,63 @@ export class StylePass {
   }
 
   /** Crisp shadows: one texel of filter, and the shadow map fitted to what the lens sees (the
-   * scene fits it to the camera's distance, which a long lens makes far larger than the frame). */
+   * scene fits it to the camera's distance, which a long lens makes far larger than the frame).
+   * As living-boston fits its sun's map: the map's centre moves away from the camera, toward the
+   * far half of a tilted view where most of the visible ground is, and snaps to whole texels in
+   * the light's view, and its size to steps of a twelfth of an octave, so shadow edges do not
+   * crawl as the camera moves. */
   private sharpen(sun: DirectionalLight) {
     const { camera } = this;
     const shadow = sun.shadow.camera;
     const full = shadow.right;
-    const distance = camera.position.distanceTo(sun.target.position);
+    const target = sun.target.position;
+    this.subject.copy(target);
+    const distance = camera.position.distanceTo(target);
     const halfHeight = distance * Math.tan((camera.fov * Math.PI) / 360);
-    const pitch = Math.max(0.15, (camera.position.y - sun.target.position.y) / distance);
-    const extent = Math.min(
+    const pitch = Math.max(0.15, (camera.position.y - target.y) / distance);
+    const fitted = Math.min(
       full,
       Math.max(halfHeight * camera.aspect, halfHeight / pitch) * 1.15 + 120,
     );
+    const extent = Math.min(full, 2 ** (Math.ceil(Math.log2(fitted) * 12) / 12));
     sun.shadow.radius = this.shadowRadius;
     shadow.left = shadow.bottom = -extent;
     shadow.right = shadow.top = extent;
     shadow.updateProjectionMatrix();
     sun.shadow.normalBias = Math.max(0.03, (1.5 * extent) / sun.shadow.mapSize.x);
+    // Forward along the view, more the lower the camera looks.
+    const toLight = this.toLight.subVectors(sun.position, target);
+    const forward = this.forward.subVectors(target, camera.position).setY(0);
+    const level = forward.length();
+    const centre = this.centre.copy(target);
+    if (level > 1e-6)
+      centre.addScaledVector(
+        forward,
+        (Math.sqrt(1 - Math.min(1, pitch * pitch)) * extent * 0.3) / level,
+      );
+    // Snap in the light's view, as the shadow camera looks along it.
+    const basis = this.basis.lookAt(toLight, this.origin, shadow.up);
+    const texel = (2 * extent) / sun.shadow.mapSize.x;
+    this.axisX.setFromMatrixColumn(basis, 0);
+    this.axisY.setFromMatrixColumn(basis, 1);
+    const x = centre.dot(this.axisX),
+      y = centre.dot(this.axisY);
+    centre
+      .addScaledVector(this.axisX, Math.round(x / texel) * texel - x)
+      .addScaledVector(this.axisY, Math.round(y / texel) * texel - y);
+    target.copy(centre);
+    sun.position.copy(centre).add(toLight);
+    sun.target.updateMatrixWorld();
+    sun.updateMatrixWorld();
   }
+  private readonly subject = new Vector3();
+  private readonly toLight = new Vector3();
+  private readonly forward = new Vector3();
+  private readonly centre = new Vector3();
+  private readonly origin = new Vector3();
+  private readonly axisX = new Vector3();
+  private readonly axisY = new Vector3();
+  private readonly basis = new Matrix4();
 
   private makeFrame() {
     const depth = new DepthTexture(1, 1);
@@ -596,6 +654,8 @@ export class StylePass {
         bloomOn: { value: 0 },
         bloomStrength: { value: 0 },
         warm: { value: 0 },
+        filmic: { value: 0 },
+        filmicNight: { value: 0 },
         cieSky: { value: 0 },
         // The CIE pattern and the sun are the scene's; the horizon is the style's own colour, so the
         // sky stays the style's at every time of day whatever the theme's background.
@@ -700,6 +760,12 @@ export class StylePass {
     const skyColour = new Color(light.sky).multiplyScalar(light.skyIntensity / 2);
     uniforms.styleSunColour.value.set(sunColour.r, sunColour.g, sunColour.b);
     uniforms.styleSkyFill.value.set(skyColour.r, skyColour.g, skyColour.b);
+    const filmic =
+      !!look.frame.effects &&
+      (renderer.toneMapping === AgXToneMapping ||
+        renderer.toneMapping === ACESFilmicToneMapping ||
+        renderer.toneMapping === NeutralToneMapping);
+    uniforms.styleHdr.value = filmic ? 1 : 0;
     const shadowCamera = sun.shadow.camera;
     uniforms.styleShadowDepth.value = 1 / Math.max(1, shadowCamera.far - shadowCamera.near);
     uniforms.stylePx.value = renderer.getPixelRatio();
@@ -712,7 +778,7 @@ export class StylePass {
     this.sharpen(sun);
     const drawFrame = () => {
       this.drawStyled(scene, style, parts, sun, radius, frame);
-      this.finish(look, sun, frame);
+      this.finish(look, frame, filmic);
       if (!blur) {
         renderer.render(frame.scene, frame.screen);
         return;
@@ -721,7 +787,10 @@ export class StylePass {
       if (styled.width !== this.size.x || styled.height !== this.size.y)
         styled.setSize(this.size.x, this.size.y);
       this.into(styled, () => renderer.render(frame.scene, frame.screen));
-      this.effects.draw(renderer, styled.texture, frame.depth, blur.effects);
+      this.effects.draw(renderer, styled.texture, frame.depth, {
+        ...blur.effects,
+        filmic: filmic ? { night } : undefined,
+      });
     };
     if (blur) this.withOverlay(blur.overlay, drawFrame);
     else drawFrame();
@@ -748,8 +817,8 @@ export class StylePass {
   /** The frame pass's settings for this frame. */
   private finish(
     look: (typeof looks)[DrawnStyle],
-    sun: DirectionalLight,
     frame: NonNullable<StylePass['frame']>,
+    filmic: boolean,
   ) {
     const { renderer, camera } = this;
     const night = this.uniforms.styleNight.value;
@@ -757,6 +826,8 @@ export class StylePass {
     const u = frame.material.uniforms;
     const p = look.palette;
     const pixelAngle = 2 / (camera.projectionMatrix.elements[5]! * this.size.y);
+    // What the camera looks at, before the shadow map's shift (sharpen).
+    const subject = camera.position.distanceTo(this.subject);
     const occlusion = this.occlusion && !!look.frame.occlusion,
       bloom = this.bloom && !!look.frame.bloom;
     if (occlusion || bloom) {
@@ -775,6 +846,7 @@ export class StylePass {
             camera.projectionMatrixInverse,
             this.size,
             pixelAngle,
+            subject,
           );
         // Lamps and lit windows bloom after dark; by day only the brightest highlights.
         if (bloom)
@@ -796,6 +868,8 @@ export class StylePass {
     // The chain adds five levels back up, so its sum is several times the light that passed.
     u.bloomStrength!.value = 0.05 + 0.1 * night;
     u.warm!.value = look.frame.grade === 'warm' ? 1 : 0;
+    u.filmic!.value = filmic ? 1 : 0;
+    u.filmicNight!.value = night;
     const takes = !!look.frame.effects;
     u.cieSky!.value = takes && this.sky ? 1 : 0;
     if (frame.material.toneMapped !== takes) {
@@ -824,7 +898,6 @@ export class StylePass {
     (u.ink!.value as Color).setHex(p.ink).lerp(this.colour.setHex(p.inkNight), flip);
     (u.hazeColour!.value as Color).setHex(p.horizon).lerp(this.colour.setHex(0x2a3140), night);
     if (hazy) {
-      const subject = camera.position.distanceTo(sun.target.position);
       u.hazeNear!.value = subject * 0.9;
       u.haze!.value = Math.max(150, subject * 1.2);
     }

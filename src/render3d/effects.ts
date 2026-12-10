@@ -234,13 +234,36 @@ export function hazeFog(fog: Fog | null, start: number, weather: Weather) {
   return haze;
 }
 
+/** The look after a filmic tone curve (AgX, ACES, Neutral), for the model city: Blender's AgX
+ * Punchy, as living-boston grades. A firmer toe and a third more colour, gentler at night so the
+ * dark keeps its colour, then a warm cast. In the pass that tone maps (TONE_MAPPING is defined only
+ * when drawing to the screen); needs the uniforms filmic (0 or 1) and filmicNight. The curve's
+ * output is linear, so a power here is the same power on the display's values. */
+export const filmicLook = `
+#ifdef TONE_MAPPING
+if (filmic > 0.5) {
+  vec3 fv = pow(max(gl_FragColor.rgb, 0.0), vec3(mix(1.5, 1.25, filmicNight)));
+  float fl = dot(fv, vec3(0.2126, 0.7152, 0.0722));
+  fv = max(fl + (fv - fl) * mix(1.08, 1.3, filmicNight), 0.0);
+  fv = mix(fv, fv * vec3(1.025, 1.0, 0.965), 1.0 - 0.6 * filmicNight);
+  gl_FragColor.rgb = min(fv, vec3(1.0));
+}
+#endif`;
+/** With the filmic look, after the colour space: a grain finer than a step of eight bits, against
+ * banding in the sky and the haze. */
+export const filmicGrain = `
+#ifdef TONE_MAPPING
+if (filmic > 0.5)
+  gl_FragColor.rgb += (fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453) - 0.5) * 0.008;
+#endif`;
+
 const vertexShader =
   'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }';
 const fragmentShader = `
 #include <packing>
 uniform sampler2D tColour, tDepth;
 uniform vec2 resolution;
-uniform float cameraNear, cameraFar, focus, cocInfinity, cocMax;
+uniform float cameraNear, cameraFar, focus, cocInfinity, cocMax, filmic, filmicNight;
 varying vec2 vUv;
 float depthAt(vec2 uv) {
   return -perspectiveDepthToViewZ(texture2D(tDepth, uv).x, cameraNear, cameraFar);
@@ -273,7 +296,9 @@ void main() {
   vec3 rgb = focal(texture2D(tColour, vUv).rgb, depthAt(vUv));
   gl_FragColor = vec4(rgb, 1.0);
   #include <tonemapping_fragment>
+  ${filmicLook}
   #include <colorspace_fragment>
+  ${filmicGrain}
 }`;
 
 export interface EffectsFrame {
@@ -283,6 +308,8 @@ export interface EffectsFrame {
   focus: number;
   /** Whether the frame takes the renderer's tone mapping: the drawn styles keep their own grade. */
   toneMapped: boolean;
+  /** The model city's look after a filmic curve (filmicLook), and how far into night it is. */
+  filmic?: { night: number };
 }
 
 /** The focal blur's frame pass. Its two materials differ only in whether they tone map. */
@@ -310,6 +337,8 @@ export class FrameEffects {
         focus: { value: 1 },
         cocInfinity: { value: 0 },
         cocMax: { value: 0 },
+        filmic: { value: 0 },
+        filmicNight: { value: 0 },
       },
       vertexShader,
       fragmentShader,
@@ -336,6 +365,8 @@ export class FrameEffects {
     const coc = 2 * frame.blurStrength * (this.size.y / 1080);
     u.cocInfinity!.value = coc;
     u.cocMax!.value = coc * 3;
+    u.filmic!.value = frame.filmic ? 1 : 0;
+    u.filmicNight!.value = frame.filmic?.night ?? 0;
     this.quad.material = material;
     renderer.render(this.scene, this.screen);
   }

@@ -44,7 +44,9 @@ class Quad {
 
 /** Ambient occlusion at half resolution: for each pixel, how much of the hemisphere over its
  * surface the depth buffer closes within `radiusM` (Alchemy AO, McGuire et al. 2011), from 12
- * taps on a spiral turned per pixel. The frame shader blurs it as it reads it. */
+ * taps on a spiral turned per pixel. The frame shader blurs it as it reads it. The radius grows
+ * with the camera's distance from what it looks at, as living-boston's does: close up it finds a
+ * wall's foot and the gap between houses, from the air whole street canyons and courtyards. */
 export class Occlusion {
   readonly target = new WebGLRenderTarget(1, 1, {
     format: RedFormat,
@@ -111,6 +113,7 @@ export class Occlusion {
     projectionInverse: Matrix4,
     size: Vector2,
     pixelAngle: number,
+    subject: number,
   ) {
     const w = Math.max(1, Math.floor(size.x / 2)),
       h = Math.max(1, Math.floor(size.y / 2));
@@ -120,6 +123,8 @@ export class Occlusion {
     u.projectionInverse!.value = projectionInverse;
     (u.resolution!.value as Vector2).set(w, h);
     u.pixelAngle!.value = pixelAngle * 2;
+    u.radiusM!.value = Math.min(48, 2.5 + subject * 0.008);
+    u.fadeM!.value = Math.max(1500, subject * 4);
     quad.draw(renderer, this.material, this.target);
   }
 

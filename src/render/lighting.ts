@@ -350,7 +350,8 @@ export const styleLooks: Record<MapStyle, Partial<VisualSettings>> = {
     ambientOcclusion: true,
     occlusionStrength: 0.4,
     bloom: false,
-    toneMapping: 'highlights',
+    // AgX: the model city lights in high dynamic range under a filmic curve (style-looks.ts).
+    toneMapping: 'agx',
     sky: true,
     haze: true,
     focalBlur: false,

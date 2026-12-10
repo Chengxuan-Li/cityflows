@@ -127,12 +127,24 @@ The look is a model city: solid, warm, readable from a few kilometres up, and st
     1.12, for the references' high key: shade keeps about half the sunlit level after the tone curve.
   - Flat roofs are lighter (warm grey, 0xa9a6a0 to 0xc8c4bc), as the references' are.
   - Tone mapping, sky and haze controls in Effects are enabled for the model style, which takes TASK-510's.
+- **High dynamic range under a filmic curve** (owner, 9 Dec, after a read of living-boston's renderer, MIT,
+  github.com/RealMithrandir/living-boston): with AgX, ACES or Neutral tone mapping (`styleHdr`), the sun is 2.8
+  and the fill 0.42, about five to one on a sunlit roof, as outdoors and as living-boston lights (its sun about six
+  times its sky). With Highlights or Off the old 1.12 and 0.95 hold. The boost fades with the sun at the horizon,
+  where nothing casts a shadow and a strong sun would light everything evenly.
+  - After the curve, the look of Blender's AgX Punchy, as living-boston grades (`filmicLook` in `effects.ts`): a
+    power of 1.5 (1.25 at night), saturation ×1.08 (×1.3 at night), a warm cast; before it a light vignette, and
+    after the colour space a grain under one 8-bit step against banding. It runs in whichever pass tone maps: the
+    frame pass, or the focal blur's when the tilt-shift is on. The warm grade's curve is not used then.
+  - The model look chooses AgX. Highlights is still a choice, and looks as before.
+- **Wall foot** (model style, walls with the window grid): the sky light on a wall falls to half at the ground and
+  is full by about 9 m (three storeys), as the street hides the sky from a wall's foot. Sunlight is not touched.
 - **Ambient occlusion strength** (`occlusionStrength`, 0–1, default 0.45, the viewer's): a slider under the
   checkbox. The old fixed strength was 1.
 - **Style looks** (`styleLooks` in `lighting.ts`, owner request of 9 Dec): choosing a style sets its look, which
   the viewer can change afterwards; choosing a style again sets it again. Values the same change sets win.
   - Model city: exposure 1.05, sun 1.1 at 4500 K, sky 0.9, shadows on with soft edges at 1.6, occlusion at 0.4,
-    no bloom or focal blur, highlights tone curve with sky and haze, natural foliage at 0.35 variation, building
+    no bloom or focal blur, AgX tone curve with sky and haze, natural foliage at 0.35 variation, building
     saturation 0.75. The 4500 K sun replaces the clock's own colour, so a low sun is less orange until the Colour
     control goes back to Preset.
   - The other styles put the light back to neutral (exposure, sun, sky, colour, softness, occlusion strength, foliage
@@ -173,9 +185,13 @@ The look is a model city: solid, warm, readable from a few kilometres up, and st
 
 - **Ambient occlusion:**
   - Screen space, from the frame target's depth.
-  - 12 samples in a hemisphere of world radius 2.5 m.
-  - The radius shrinks in pixels with distance, and the effect fades past 1.5 km.
-  - The result is blurred with a 4×4 box and multiplied into the colour before the grade.
+  - 12 samples in a hemisphere whose world radius grows with the camera's distance from its target: 2.5 m plus
+    0.8% of the distance, at most 48 m (living-boston: 10 m plus 0.35%, at most 90 m). Close up it finds a wall's
+    foot; from the air, whole street canyons and courtyards.
+  - The radius shrinks in pixels with distance, and the effect fades past 1.5 km or four times the camera's
+    distance, whichever is further.
+  - The result is blurred over four bilinear taps and multiplied into the colour before the grade, a little cool
+    (the blue channel least occluded), as an occluded corner still sees the sky.
   - At High and Ultra.
 - **Bloom:**
   - Pixels brighter than a threshold are taken at half resolution and spread by a small chain of downsamples and
@@ -189,6 +205,10 @@ The look is a model city: solid, warm, readable from a few kilometres up, and st
     distances and takes the sky's colour at the horizon behind each pixel. The Sky and Haze settings turn them
     off; 510's tone curve applies to the frame, and the focal blur works as in the other styles.
 - **Outlines:** none, apart from a faint crease darkening at weight 0.15.
+- **Sun's shadow map** (every drawn style): fitted to what the lens sees, as before, then moved away from the camera
+  by up to 0.3 of its half-width (more the lower the camera looks), where most of a tilted view's ground is, so the
+  far half keeps its shadows. Its centre snaps to whole texels in the light's view and its size to twelfths of an
+  octave, so shadow edges do not crawl as the camera moves, as living-boston fits its map.
 
 ### Guessed roofs (a scene extra)
 
@@ -310,6 +330,11 @@ Balanced (1.56 ms Munich, 2.01 ms Lübeck).
 - Bloom is the dear part: about 1 ms more a frame (10 render passes, each with its own target change) and +10 to
   +15 points of GPU. AO adds about 5 points of GPU and 0.15–0.45 ms a frame. Both are on only from High up, where the
   owner allowed more than 10%.
+- The high dynamic range look (AgX and its grade, the wider occlusion, the shifted shadow map), 9 Dec, 3 rounds
+  with the dev server's own 3D tab open on the same GPU: the AgX variants against the same variants with
+  Highlights, frame time +0.9% to −1.7% (Balanced) and +2.0% to +2.3% (High); GPU time −5% to +4%, apart from one
+  Lübeck Balanced round at +21%. Within this run's noise; the absolute costs against Standard were disturbed by the
+  other tab and are not used.
 
 ## Left to the builder
 

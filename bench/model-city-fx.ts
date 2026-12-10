@@ -41,6 +41,9 @@ const variants: Record<string, Partial<VisualSettings>> = {
   modelHighAo: { ...high, style: 'model', ambientOcclusion: true, bloom: false },
   modelHighBloom: { ...high, style: 'model', ambientOcclusion: false, bloom: true },
   modelHigh: { ...high, style: 'model' },
+  // The model city's own look: high dynamic range under AgX (its style look's tone curve).
+  modelAgx: { ...balanced, style: 'model', toneMapping: 'agx' },
+  modelHighAgx: { ...high, style: 'model', toneMapping: 'agx' },
 };
 const settle = (page: Page, n: number) =>
   page.evaluate(async (n) => {

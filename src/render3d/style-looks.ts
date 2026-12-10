@@ -144,6 +144,9 @@ uniform float styleSun, styleNight, styleFlip, stylePx, styleLow, styleSunUp, st
 // the Day light, so the Visual quality panel's sun, sky fill, colour and exposure reach the styles
 // that light by them (the model city).
 uniform vec3 styleSunColour, styleSkyFill;
+// 1 where the frame goes through a filmic tone curve (AgX, ACES, Neutral): the model city then
+// lights in high dynamic range, the sun several times the sky, and the curve brings it back.
+uniform float styleHdr;
 // The model city's building colours (the viewer's): saturation times styleBuildingSat, hue turned
 // by styleBuildingHue radians about the grey axis, at the same luminance.
 uniform float styleBuildingSat, styleBuildingHue;
@@ -472,7 +475,7 @@ const modelBuilding: Code = (_p, { windowed }) => `vec3 sv = vColor.rgb;
  * sun in its own colour, and a fill of two parts. The sky dome lights what faces up, cool; a wall
  * sees half the dome and half the street and the sunlit walls across it, whose bounce is warm. So
  * a shaded roof reads blue-grey and a shaded brick wall stays brick, with half its light. */
-const modelShade: Code = (_p, { e }) => `float s = shade * clamp(ndl, 0.0, 1.0);
+const modelShade: Code = (_p, { e, windowed }) => `float s = shade * clamp(ndl, 0.0, 1.0);
       float skyward = 0.5 + 0.5 * sw.y;
       float golden = 1.0 - smoothstep(0.12, 0.6, styleSunUp);
       vec3 sunC = styleSunColour;
@@ -487,8 +490,17 @@ const modelShade: Code = (_p, { e }) => `float s = shade * clamp(ndl, 0.0, 1.0);
       amb = dome * mix(0.5, 0.9, skyward) * vec3(0.85, 1.0, 0.85) + bounce * 0.5;`
           : ''
       }
-      col = base * (amb * 0.95 + sunC * s * 1.12);
-      col = mix(col, winCol * (0.85 + 0.35 * s), pane * (1.0 - litw));`;
+      ${
+        e === 'building' && windowed
+          ? `// The street canyon hides the sky from a wall's foot: its sky light falls to half at the
+      // ground, full by the third storey. Sunlight is not touched.
+      if (sw.y < 0.6) amb *= mix(0.52, 1.0, smoothstep(-1.0, 9.0, vWindowInfo.y));`
+          : ''
+      }
+      // In high dynamic range the sun is about five times the shade's light, as outdoors; not once
+      // it is at the horizon, where nothing casts a shadow and its light reaches everything.
+      col = base * (amb * mix(0.95, 0.42, styleHdr) + sunC * s * mix(1.12, 2.8, styleHdr * (1.0 - styleLow)));
+      col = mix(col, winCol * (0.85 + 0.35 * s) * mix(1.0, 0.8, styleHdr), pane * (1.0 - litw));`;
 
 /** The night of lowpoly and cartoon: blue dark with a warm dusk on the way. */
 const blueNight: Code = () => `col *= mix(vec3(1.0), vec3(0.085, 0.12, 0.25), styleNight);
