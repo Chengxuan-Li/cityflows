@@ -36,6 +36,9 @@ export const blurRange = { min: 0.25, max: 3, step: 0.05 } as const;
 export const shadowSoftnessRange = { min: 0.25, max: 3, step: 0.05 } as const;
 /** How dark ambient occlusion draws: 0 none, 1 full. */
 export const occlusionStrengthRange = { min: 0, max: 1, step: 0.05 } as const;
+/** The model city's building colours: saturation as a factor, hue as a turn in degrees. */
+export const buildingSaturationRange = { min: 0, max: 2, step: 0.05 } as const;
+export const buildingHueRange = { min: -30, max: 30, step: 1 } as const;
 
 export interface VisualSettings {
   mode: LightingMode;
@@ -84,6 +87,10 @@ export interface VisualSettings {
   ambientOcclusion: boolean;
   /** How dark the occlusion draws (the viewer's; no preset of its own). */
   occlusionStrength: number;
+  /** The model city's building colours, around its palette: saturation times this. */
+  buildingSaturation: number;
+  /** ... and hue turned by this many degrees. */
+  buildingHue: number;
   /** Bright light spreads into its surroundings. */
   bloom: boolean;
   /** TASK-510: the 3D view's effects (src/render3d/effects.ts). */
@@ -194,6 +201,8 @@ export const defaultVisual: VisualSettings = {
   style: 'standard',
   ambientOcclusion: true,
   occlusionStrength: 0.45,
+  buildingSaturation: 1,
+  buildingHue: 0,
   bloom: false,
   toneMapping: 'highlights',
   sky: true,
@@ -301,6 +310,55 @@ export const qualityPresets: Record<QualityPreset, PresetFields> = {
     ambientOcclusion: true,
     bloom: true,
     ...effects,
+  },
+};
+
+/** The look each style sets when it is chosen (owner request, 2026-12-09): the viewer can change
+ * any of it afterwards, and choosing a style again sets it again. The model city brings the light
+ * and effects its look was tuned with (docs/decisions/2026-12-09-model-city-style.md); the other
+ * styles put the light back to neutral. Quality (resolution, range, casters, render scale) stays
+ * the viewer's, except that the model city turns on the shadows, soft edges and occlusion its
+ * look rests on. The time of day and the place stay the viewer's in every style. */
+const neutralLook = {
+  exposure: 1,
+  sunIntensity: 1,
+  sunKelvin: null,
+  skyIntensity: 1,
+  shadowSoftness: 1,
+  occlusionStrength: 0.45,
+  colourVariation: 0.3,
+  blurStrength: 1,
+  buildingSaturation: 1,
+  buildingHue: 0,
+} satisfies Partial<VisualSettings>;
+export const styleLooks: Record<MapStyle, Partial<VisualSettings>> = {
+  standard: neutralLook,
+  diorama: neutralLook,
+  line: neutralLook,
+  lowpoly: neutralLook,
+  cartoon: neutralLook,
+  model: {
+    // A warm afternoon sun over a slightly dimmer sky, a little over the neutral exposure: the
+    // references' high key.
+    exposure: 1.05,
+    sunIntensity: 1.1,
+    sunKelvin: 4500,
+    skyIntensity: 0.9,
+    shadows: true,
+    shadowSoft: true,
+    shadowSoftness: 1.6,
+    ambientOcclusion: true,
+    occlusionStrength: 0.4,
+    bloom: false,
+    toneMapping: 'highlights',
+    sky: true,
+    haze: true,
+    focalBlur: false,
+    blurStrength: 1,
+    foliageColour: 'natural',
+    colourVariation: 0.35,
+    buildingSaturation: 1,
+    buildingHue: 0,
   },
 };
 
@@ -472,6 +530,13 @@ export function parseVisual(value: unknown): VisualSettings {
       occlusionStrengthRange.max,
       d.occlusionStrength,
     ),
+    buildingSaturation: finite(
+      v.buildingSaturation,
+      buildingSaturationRange.min,
+      buildingSaturationRange.max,
+      d.buildingSaturation,
+    ),
+    buildingHue: finite(v.buildingHue, buildingHueRange.min, buildingHueRange.max, d.buildingHue),
     bloom: typeof v.bloom === 'boolean' ? v.bloom : d.bloom,
     ...noEffects,
     blurStrength: finite(v.blurStrength, blurRange.min, blurRange.max, d.blurStrength),

@@ -129,6 +129,19 @@ The look is a model city: solid, warm, readable from a few kilometres up, and st
   - Tone mapping, sky and haze controls in Effects are enabled for the model style, which takes TASK-510's.
 - **Ambient occlusion strength** (`occlusionStrength`, 0–1, default 0.45, the viewer's): a slider under the
   checkbox. The old fixed strength was 1.
+- **Style looks** (`styleLooks` in `lighting.ts`, owner request of 9 Dec): choosing a style sets its look, which
+  the viewer can change afterwards; choosing a style again sets it again. Values the same change sets win.
+  - Model city: exposure 1.05, sun 1.1 at 4500 K, sky 0.9, shadows on with soft edges at 1.6, occlusion at 0.4,
+    no bloom or focal blur, highlights tone curve with sky and haze, natural foliage at 0.35 variation, building
+    colours neutral. The 4500 K sun replaces the clock's own colour, so a low sun is less orange until the Colour
+    control goes back to Preset.
+  - The other styles put the light back to neutral (exposure, sun, sky, colour, softness, occlusion strength, foliage
+    variation, blur strength, building colours) and leave quality alone.
+  - The time of day, date, mode and place stay the viewer's in every style.
+- **Building colours** (`buildingSaturation` 0–2, `buildingHue` ±30°, the viewer's, in the model style's panel): a
+  saturation factor and a hue turn about the grey axis (YIQ), at the same luminance, on walls and roofs. The palette
+  itself moved toward the references: brick more orange and saturated (0xae4f2d to 0xc77245, buff 0xd0a470), tiles
+  0xa2533a to 0xb5663f.
 - **Urban ground** (`built-density.ts`): building footprints are filled into a 4 m grid and averaged over about
   28 m, giving the share built up around each point.
   - The model style's bare ground, and residential land use, draw as lawn where under about half the

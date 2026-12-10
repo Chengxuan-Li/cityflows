@@ -8,12 +8,19 @@ import {
   localToUtc,
   parseVisual,
   qualityPresets,
+  styleLooks,
   sceneLight,
   solarPosition,
   zoneFor,
   type VisualSettings,
 } from '../../src/render/lighting';
-import { lightingKey, loadVisual, saveVisual, visualKey } from '../../src/ui/lighting-store';
+import {
+  lightingKey,
+  loadVisual,
+  saveVisual,
+  useVisual,
+  visualKey,
+} from '../../src/ui/lighting-store';
 
 const utc = (date: string, time: string, zone: string) => {
   const [h, m] = time.split(':').map(Number) as [number, number];
@@ -288,6 +295,10 @@ describe('V341 settings', () => {
       ambientOcclusion: true,
       bloom: true,
     });
+    // The model city's building colours, clamped.
+    expect(parseVisual({ buildingSaturation: 5 }).buildingSaturation).toBe(2);
+    expect(parseVisual({ buildingHue: -90 }).buildingHue).toBe(-30);
+    expect(parseVisual({}).buildingHue).toBe(0);
     // Occlusion strength: the viewer's, clamped.
     expect(parseVisual({}).occlusionStrength).toBe(0.45);
     expect(parseVisual({ occlusionStrength: 2 }).occlusionStrength).toBe(1);
@@ -322,5 +333,39 @@ describe('V341 settings', () => {
     expect(addsOffline(defaultVisual, cinematic)).toBe(true);
     expect(addsOffline(cinematic, { ...cinematic, shadowSoft: false })).toBe(false);
     expect(addsOffline(defaultVisual, { ...defaultVisual, ...qualityPresets.ultra })).toBe(false);
+  });
+});
+
+// Owner request, 2026-12-09: a style brings its look when chosen; the viewer can change it after,
+// and choosing the style again sets it again. The time and place stay the viewer's.
+describe('style looks', () => {
+  test('choosing a style sets its look, and the viewer can change it after', () => {
+    const { setVisual } = useVisual.getState();
+    setVisual({ ...defaultVisual, style: 'standard', time: '17:40', mode: 'fixed' });
+    setVisual({ style: 'model' });
+    let v = useVisual.getState().visual;
+    expect(v.sunKelvin).toBe(styleLooks.model.sunKelvin);
+    expect(v.shadowSoft).toBe(true);
+    expect(v.time).toBe('17:40');
+    expect(v.mode).toBe('fixed');
+    setVisual({ buildingSaturation: 1.4 });
+    expect(useVisual.getState().visual.buildingSaturation).toBe(1.4);
+    // A change that does not move the style keeps the viewer's values.
+    setVisual({ style: 'model', exposure: 1.3 });
+    v = useVisual.getState().visual;
+    expect(v.buildingSaturation).toBe(1.4);
+    expect(v.exposure).toBe(1.3);
+    // Leaving and coming back sets the look again.
+    setVisual({ style: 'standard' });
+    expect(useVisual.getState().visual.sunKelvin).toBeNull();
+    setVisual({ style: 'model' });
+    expect(useVisual.getState().visual.buildingSaturation).toBe(1);
+  });
+
+  test('values set with the style win over its look', () => {
+    const { setVisual } = useVisual.getState();
+    setVisual({ style: 'standard' });
+    setVisual({ style: 'model', exposure: 2 });
+    expect(useVisual.getState().visual.exposure).toBe(2);
   });
 });

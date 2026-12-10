@@ -264,6 +264,11 @@ export class StylePass {
   ink = 1;
   /** The visual settings' ambient occlusion and bloom, for the styles that take them. */
   occlusion = false;
+  /** The model city's building colours: saturation as a factor, hue turned in degrees. */
+  setBuildingColour(saturation: number, hueDegrees: number) {
+    this.uniforms.styleBuildingSat.value = saturation;
+    this.uniforms.styleBuildingHue.value = (hueDegrees * Math.PI) / 180;
+  }
   /** How built up the ground is (built-density.ts), for the model city's lawns; none: all paved. */
   setDensity(texture: Texture | null, rect: [number, number, number, number]) {
     this.uniforms.styleDensity.value = texture;
@@ -293,6 +298,8 @@ export class StylePass {
     ...grassUniforms,
     styleDensity: { value: null as Texture | null },
     styleDensityRect: { value: new Vector4(0, 0, 0, 0) },
+    styleBuildingSat: { value: 1 },
+    styleBuildingHue: { value: 0 },
     styleSunColour: { value: new Vector3(1, 1, 1) },
     styleSkyFill: { value: new Vector3(1, 1, 1) },
     /** A metre in the sun's shadow map depth (its camera's near to far is 0 to 1). */

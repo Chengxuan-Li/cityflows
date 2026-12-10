@@ -4,6 +4,8 @@ import {
   blurRange,
   shadowSoftnessRange,
   occlusionStrengthRange,
+  buildingSaturationRange,
+  buildingHueRange,
   casters,
   category,
   climateZone,
@@ -154,12 +156,15 @@ function Level({
   onChange,
   range = intensityRange,
   unit = '×',
+  reset = 1,
 }: {
   label: string;
   value: number;
   onChange: (value: number) => void;
   range?: { min: number; max: number; step: number };
   unit?: string;
+  /** The value a double click puts back. */
+  reset?: number;
 }) {
   return (
     <label className="edit-field">
@@ -173,7 +178,7 @@ function Level({
         step={range.step}
         value={value}
         onChange={(event) => onChange(event.currentTarget.valueAsNumber)}
-        onDoubleClick={() => onChange(1)}
+        onDoubleClick={() => onChange(reset)}
       />
     </label>
   );
@@ -245,6 +250,20 @@ export function VisualQuality() {
                   onChange={(occlusionStrength) => update({ occlusionStrength })}
                 />
               )}
+              <Level
+                label="Building saturation"
+                value={visual.buildingSaturation}
+                range={buildingSaturationRange}
+                onChange={(buildingSaturation) => update({ buildingSaturation })}
+              />
+              <Level
+                label="Building hue"
+                value={visual.buildingHue}
+                range={buildingHueRange}
+                unit="°"
+                reset={0}
+                onChange={(buildingHue) => update({ buildingHue })}
+              />
               <label className="check-row">
                 <input
                   type="checkbox"

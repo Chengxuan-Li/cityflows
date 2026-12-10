@@ -844,6 +844,7 @@ export class Scene3D {
     this.applyLight();
     this.styles.occlusion = settings.ambientOcclusion;
     this.styles.occlusionStrength = settings.occlusionStrength;
+    this.styles.setBuildingColour(settings.buildingSaturation, settings.buildingHue);
     this.styles.bloom = settings.bloom;
     this.styles.sky = settings.sky;
     this.styles.haze = settings.haze;

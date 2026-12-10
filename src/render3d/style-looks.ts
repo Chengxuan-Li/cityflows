@@ -144,6 +144,16 @@ uniform float styleSun, styleNight, styleFlip, stylePx, styleLow, styleSunUp, st
 // the Day light, so the Visual quality panel's sun, sky fill, colour and exposure reach the styles
 // that light by them (the model city).
 uniform vec3 styleSunColour, styleSkyFill;
+// The model city's building colours (the viewer's): saturation times styleBuildingSat, hue turned
+// by styleBuildingHue radians about the grey axis, at the same luminance.
+uniform float styleBuildingSat, styleBuildingHue;
+vec3 cfHueSat(vec3 c, float sat, float hue) {
+  float y = dot(c, vec3(0.299, 0.587, 0.114));
+  vec2 iq = vec2(dot(c, vec3(0.596, -0.274, -0.322)), dot(c, vec3(0.211, -0.523, 0.312)));
+  float cs = cos(hue), sn = sin(hue);
+  iq = vec2(cs * iq.x - sn * iq.y, sn * iq.x + cs * iq.y) * sat;
+  return max(vec3(y + 0.956 * iq.x + 0.621 * iq.y, y - 0.272 * iq.x - 0.647 * iq.y, y - 1.106 * iq.x + 1.703 * iq.y), 0.0);
+}
 // How built up the ground is (built-density.ts): a grid over the city, and where it lies.
 uniform sampler2D styleDensity;
 uniform vec4 styleDensityRect;
@@ -367,9 +377,9 @@ const modelBuilding: Code = (_p, { windowed }) => `vec3 sv = vColor.rgb;
   float sh2 = fract(sh * 7.31), sh3 = fract(sh * 3.17);
   float brick = 1.0 - step(7.6, sh);
   float glassy = step(9.55, sh);
-  base = sh < 1.3 ? ${vec(0x9c4a33)} : sh < 2.5 ? ${vec(0xa95a3d)} : sh < 3.4 ? ${vec(0x8b4231)}
-    : sh < 4.3 ? ${vec(0xb76a4c)} : sh < 5.2 ? ${vec(0x7f4734)} : sh < 6.4 ? ${vec(0x5f3c2d)}
-    : sh < 7.6 ? ${vec(0xc6a27a)} : sh < 8.7 ? ${vec(0xe8e1d2)} : sh < 9.55 ? ${vec(0xaba79f)} : ${vec(0x2f3742)};
+  base = sh < 1.3 ? ${vec(0xae4f2d)} : sh < 2.5 ? ${vec(0xbc6034)} : sh < 3.4 ? ${vec(0x98432a)}
+    : sh < 4.3 ? ${vec(0xc77245)} : sh < 5.2 ? ${vec(0x8a472c)} : sh < 6.4 ? ${vec(0x6a3c27)}
+    : sh < 7.6 ? ${vec(0xd0a470)} : sh < 8.7 ? ${vec(0xe8e1d2)} : sh < 9.55 ? ${vec(0xaba79f)} : ${vec(0x2f3742)};
   base *= 0.94 + 0.12 * sh3;
   if (sw.y > 0.97) {
     // Flat roofs: grey gravel and bitumen, a fine grain near, an even tone far.
@@ -390,7 +400,7 @@ const modelBuilding: Code = (_p, { windowed }) => `vec3 sv = vColor.rgb;
     float lap = 0.82 + 0.18 * smoothstep(0.0, 0.75, fract(tv));
     float seam = 1.0 - (1.0 - smoothstep(0.03, 0.03 + 1.5 * et, min(fract(tu), 1.0 - fract(tu)))) * 0.35;
     float warm = max(smoothstep(0.17, 0.3, vColor.r - vColor.b), step(sh2, 0.62));
-    vec3 tiles = sh3 < 0.3 ? ${vec(0x6e4536)} : mix(${vec(0x94503a)}, ${vec(0xa9603f)}, (sh3 - 0.3) / 0.7);
+    vec3 tiles = sh3 < 0.3 ? ${vec(0x744332)} : mix(${vec(0xa2533a)}, ${vec(0xb5663f)}, (sh3 - 0.3) / 0.7);
     base = mix(${vec(0x4b4e55)}, tiles, warm);
     base *= mix(0.96, (0.88 + 0.22 * tile) * lap * seam, near);
   }
@@ -455,7 +465,8 @@ const modelBuilding: Code = (_p, { windowed }) => `vec3 sv = vColor.rgb;
     }
   }`
       : ''
-  }`;
+  }
+  base = cfHueSat(base, styleBuildingSat, styleBuildingHue);`;
 
 /** The model city's light, from the scene's (docs/decisions/2026-12-09-model-city-style.md): the
  * sun in its own colour, and a fill of two parts. The sky dome lights what faces up, cool; a wall
