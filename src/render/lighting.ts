@@ -308,8 +308,9 @@ const noEffects = {
 // they are on from Balanced. The cloud layer costs up to 9.5% in three presets but 14% with rain at
 // London City (its camera inside the nimbostratus), after two attempts, so it is off in every
 // preset, like the focal blur. Neither draws in the default clear weather.
-// TASK-516 (docs/findings/2026-12-10-516-wet-snow): wet and snowy surfaces pass the 10% bar, so
-// they are on from Balanced; they draw nothing until rain or snow has fallen.
+// TASK-516 (docs/findings/2026-12-10-516-wet-snow): wet and snowy surfaces cost the GPU at most
+// 0.09 ms (8.4% of the Balanced frame) and the frame at most 8% at London City and Munich, so they
+// are on from Balanced; they draw nothing until rain or snow has fallen.
 const effects = {
   toneMapping: 'highlights',
   sky: true,

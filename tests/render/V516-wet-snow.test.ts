@@ -144,8 +144,9 @@ describe('V516 settings', () => {
   });
 
   test('settings stored before TASK-516 take their preset’s, so Low stays Low', () => {
-    const stored = (v: VisualSettings) => {
-      const { surfaceWeather: _, ...rest } = v;
+    const stored = (v: VisualSettings): Partial<VisualSettings> => {
+      const rest: Partial<VisualSettings> = { ...v };
+      delete rest.surfaceWeather;
       return rest;
     };
     const low = parseVisual(stored({ ...defaultVisual, ...qualityPresets.low }));
