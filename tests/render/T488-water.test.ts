@@ -2,9 +2,9 @@ import { Color, type BufferGeometry } from 'three';
 import { expect, test } from 'vitest';
 import { pointInPolygon } from '../../src/geo/polyline';
 import type { Vec2 } from '../../src/geo/vec2';
-import type { ContextFeature, Road } from '../../src/schema';
+import type { ContextFeature, Road, WalkLink } from '../../src/schema';
 import { mapPalettes } from '../../src/render/style';
-import { buildWater } from '../../src/render3d/water';
+import { buildWater, smoothRing } from '../../src/render3d/water';
 import { drawContext } from '../../src/render/layers/context';
 
 // TASK-488: water below the land behind a bank inside the water polygon's edge.
@@ -55,13 +55,34 @@ test('T488 a river lies below the ground, walled beside a road and sloped elsewh
   expect(Math.max(...surface.map((v) => v.height))).toBeCloseTo(-2);
   expect(stats.wallM).toBeGreaterThanOrEqual(200);
   expect(stats.slopeM).toBeGreaterThanOrEqual(200);
-  // The north edge is a vertical wall; the south slope's foot reaches 8 m in, below the surface.
+  // The north edge is a vertical wall under a coping 0.45 m deep, its face 6 cm back under it; the
+  // south slope's foot reaches 8 m in, below the surface.
   const walls = all.filter((v) => same(v.colour, palette.context.waterWall));
-  expect(walls.some((v) => v.at.y === 0 && v.height < -2)).toBe(true);
+  expect(walls.some((v) => Math.abs(v.at.y - 0.39) < 1e-3 && v.height < -2)).toBe(true);
+  const copings = all.filter((v) => same(v.colour, palette.context.waterCoping));
+  expect(copings.some((v) => Math.abs(v.at.y) < 1e-6 && v.at.x > 50 && v.at.x < 150)).toBe(true);
+  expect(all.some((v) => Math.abs(v.at.y - 32) < 1e-3 && v.height < -2)).toBe(true);
+  // Grass down the slope, damp earth at the waterline (and the land's colour at its top).
   const slopes = all.filter((v) => same(v.colour, palette.context.waterBank));
-  expect(slopes.some((v) => Math.abs(v.at.y - 32) < 1e-3 && v.height < -2)).toBe(true);
+  expect(slopes.some((v) => v.at.y > 32 && v.height > -1.7)).toBe(true);
+  const wetEarth = new Color(palette.context.waterEarth).multiplyScalar(0.72).getHex();
+  expect(
+    all.some((v) => v.at.y > 32 && Math.abs(v.height + 2) < 1e-6 && same(v.colour, wetEarth)),
+  ).toBe(true);
+  expect(
+    all.some(
+      (v) =>
+        Math.abs(v.at.y - 40) < 1e-6 &&
+        Math.abs(v.height + 0.04) < 1e-6 &&
+        same(v.colour, palette.background),
+    ),
+  ).toBe(true);
   expect(footprint.geometry.getAttribute('position').count).toBeGreaterThan(0);
 });
+
+/** How far a vertex lies in from a rectangle's edge. */
+const inFrom = (at: Vec2, width: number, depth: number) =>
+  Math.min(at.x, width - at.x, at.y, depth - at.y);
 
 test('T488 two touching water areas have no bank between them', () => {
   const { body, stats } = buildWater(
@@ -70,11 +91,9 @@ test('T488 two touching water areas have no bank between them', () => {
     mapPalettes.light,
   );
   expect(stats.rings).toBe(1);
+  // The bank's top (its shoulder and the rounded corners included) keeps to the outer edge.
   for (const v of vertices(body.geometry))
-    if (v.height > -0.1)
-      expect([0, 30].includes(v.at.y) || [0, 200].includes(v.at.x), JSON.stringify(v.at)).toBe(
-        true,
-      );
+    if (v.height > -0.1) expect(inFrom(v.at, 200, 30), JSON.stringify(v.at)).toBeLessThan(3);
 });
 
 test('T488 a waterway inside a water area makes no bank, whichever way either winds', () => {
@@ -91,8 +110,7 @@ test('T488 a waterway inside a water area makes no bank, whichever way either wi
       );
       expect(stats.rings).toBe(1);
       for (const v of vertices(body.geometry))
-        if (v.height > -0.1)
-          expect([0, 30].includes(v.at.y) || [0, 200].includes(v.at.x)).toBe(true);
+        if (v.height > -0.1) expect(inFrom(v.at, 200, 30)).toBeLessThan(3);
     }
 });
 
@@ -100,7 +118,9 @@ test('T488 a basin is walled with nothing beside it; a pond is sloped', () => {
   const palette = mapPalettes.dark;
   const basin = buildWater({}, [water(rectangle(0, 0, 60, 40), 'basin')], palette);
   expect(basin.stats.slopeM).toBe(0);
-  expect(basin.stats.wallM).toBeCloseTo(200);
+  // All 200 m of its edge, less what rounding its four corners saves.
+  expect(basin.stats.wallM).toBeGreaterThan(185);
+  expect(basin.stats.wallM).toBeLessThan(200);
   expect(vertices(basin.body.geometry).some((v) => same(v.colour, palette.context.waterWall))).toBe(
     true,
   );
@@ -125,10 +145,15 @@ test('T488 a slope never reaches across a narrow neck: every bank vertex stays i
     { x: 0, y: 100 },
     { x: 0, y: 0 },
   ];
-  const { body, stats } = buildWater({}, [water(lake)], mapPalettes.light);
+  const { body, stats, levels } = buildWater({}, [water(lake)], mapPalettes.light);
   expect(stats.shortened).toBeGreaterThan(0);
+  // In the water as mapped, or as rounded (the rounding takes the land's corners off).
+  const rounded = [...levels[0]!.ring, levels[0]!.ring[0]!];
   for (const v of vertices(body.geometry))
-    expect(pointInPolygon(v.at, lake, 1e-3), JSON.stringify(v.at)).toBe(true);
+    expect(
+      pointInPolygon(v.at, lake, 1e-3) || pointInPolygon(v.at, rounded, 1e-3),
+      JSON.stringify(v.at),
+    ).toBe(true);
 });
 
 // Phases 3 and 4.
@@ -176,11 +201,12 @@ test('T488 a pier is cut out of the water and walled; a beach slopes in sand', (
     expect(pointInPolygon(centre, rectangle(-5, 60, 60, 45))).toBe(false);
   }
   const all = vertices(body.geometry);
-  // The pier's sides (x = 90 and 110, down to y = 55) are walls; the beach's edge slopes in sand.
+  // The pier's sides (x = 90 and 110, down to y = 55) are walls, their corners kept square under
+  // the deck; the beach's edge slopes in sand.
   expect(
     all.some(
       (v) =>
-        same(v.colour, palette.context.waterWall) && v.at.x === 90 && v.at.y > 10 && v.at.y < 50,
+        same(v.colour, palette.context.waterCoping) && v.at.x === 90 && v.at.y > 10 && v.at.y < 50,
     ),
   ).toBe(true);
   expect(
@@ -211,11 +237,126 @@ test('T488 an island in a lake keeps a hole in the surface and a bank round it',
         (mask.getX(i + 1) - mask.getX(i)) * (mask.getZ(i + 2) - mask.getZ(i)) -
           (mask.getZ(i + 1) - mask.getZ(i)) * (mask.getX(i + 2) - mask.getX(i)),
       ) / 2;
-  expect(covered).toBeCloseTo(200 * 200 - 40 * 40);
+  // All of the lake, and the island's corners the rounding took off.
+  expect(covered).toBeGreaterThan(200 * 200 - 40 * 40 - 1e-6);
+  expect(covered).toBeLessThan(200 * 200 - 40 * 40 + 40);
   // The island's shore slopes away from it, into the lake.
   expect(
     vertices(body.geometry).some(
       (v) => v.height < -2 && v.at.x < 80 && v.at.y > 80 && v.at.y < 120,
     ),
   ).toBe(true);
+});
+
+// Smooth banks: rounded plans, eased natural slopes, coped walls, and which is which.
+
+const turnAt = (ring: readonly Vec2[], i: number) => {
+  const a = ring[(i + ring.length - 1) % ring.length]!,
+    p = ring[i]!,
+    b = ring[(i + 1) % ring.length]!;
+  const d1 = Math.atan2(p.y - a.y, p.x - a.x),
+    d2 = Math.atan2(b.y - p.y, b.x - p.x);
+  return Math.abs(Math.atan2(Math.sin(d2 - d1), Math.cos(d2 - d1)));
+};
+
+test('a corner is rounded by an arc within its limit of the corner; a limit of 0 (beside a pier) keeps it', () => {
+  const square = rectangle(0, 0, 100, 100).slice(0, -1);
+  const rounded = smoothRing(square, 40, () => 2);
+  // No corner left: every turn a step of the arc, 10 degrees at most.
+  for (let i = 0; i < rounded.length; i++)
+    expect(turnAt(rounded, i)).toBeLessThan((10.01 * Math.PI) / 180);
+  // The arc passes 2 m from each corner (its steps a little further), and nothing moves out of
+  // the square.
+  const near = Math.min(...rounded.map((p) => Math.hypot(p.x, p.y)));
+  expect(near).toBeGreaterThan(1.9);
+  expect(near).toBeLessThan(2.1);
+  for (const p of rounded) expect(pointInPolygon(p, rectangle(0, 0, 100, 100), 1e-6)).toBe(true);
+  expect(smoothRing(square, 40, () => 0)).toEqual(square);
+});
+
+test('the rounding gives the corners it takes off the water back as land: the footprint covers the outline', () => {
+  const basin = rectangle(0, 0, 60, 40);
+  const { footprint, body, stats } = buildWater({}, [water(basin, 'basin')], mapPalettes.light);
+  expect(stats.apronM2).toBeGreaterThan(1);
+  const mask = footprint.geometry.getAttribute('position');
+  let covered = 0;
+  for (let i = 0; i < mask.count; i += 3)
+    covered +=
+      Math.abs(
+        (mask.getX(i + 1) - mask.getX(i)) * (mask.getZ(i + 2) - mask.getZ(i)) -
+          (mask.getZ(i + 1) - mask.getZ(i)) * (mask.getX(i + 2) - mask.getX(i)),
+      ) / 2;
+  expect(Math.abs(covered - 60 * 40)).toBeLessThan(0.5);
+  // At the ground's level, in the canvas's colour, at the corner itself.
+  expect(
+    vertices(body.geometry).some(
+      (v) =>
+        v.at.x === 0 &&
+        v.at.y === 0 &&
+        Math.abs(v.height + 0.04) < 1e-6 &&
+        same(v.colour, mapPalettes.light.background),
+    ),
+  ).toBe(true);
+});
+
+test('a natural bank eases down: level at the top, steepest midway, with smooth shading', () => {
+  const { body } = buildWater({}, [water(rectangle(0, 0, 200, 40), 'river')], mapPalettes.light);
+  const p = body.geometry.getAttribute('position'),
+    n = body.geometry.getAttribute('normal');
+  // The profile across the south bank at x = 100 (y = 40 at the top), from its normals.
+  const profile = new Map<number, number>();
+  for (let i = 0; i < p.count; i++)
+    if (Math.abs(p.getX(i) - 100) < 3 && p.getZ(i) > 31.9 && p.getY(i) > -2.65)
+      profile.set(Math.round((40 - p.getZ(i)) * 100) / 100, n.getY(i));
+  const rows = [...profile].sort((a, b) => a[0] - b[0]);
+  expect(rows[0]![0]).toBe(0);
+  expect(rows[0]![1]).toBeGreaterThan(0.95);
+  const steepest = Math.min(...rows.map(([, up]) => up));
+  // A drop of 2.56 m over 8 m on a cosine: at most 0.5 steep, a normal 0.89 up.
+  expect(steepest).toBeLessThan(0.9);
+  expect(rows.at(-1)![1]).toBeGreaterThan(steepest);
+});
+
+test('green land at the edge slopes the bank though a road runs near; a paved walk at the edge walls it; a canal is walled unless green', () => {
+  const palette = mapPalettes.light;
+  const river = water(rectangle(0, 0, 200, 40), 'river');
+  const nearRoad = road([
+    { x: 0, y: -10 },
+    { x: 200, y: -10 },
+  ]);
+  const meadow: ContextFeature = {
+    kind: 'area',
+    class: 'green',
+    sub: 'meadow',
+    rings: [rectangle(0, -9, 200, 9)],
+  };
+  // TASK-488's rule alone walls the north edge (the road 10 m off); the meadow between slopes it.
+  expect(buildWater(nearRoad, [river], palette).stats.wallM).toBeGreaterThan(190);
+  expect(buildWater(nearRoad, [river, meadow], palette).stats.wallM).toBeLessThan(10);
+  // A promenade along the edge walls it, meadow or not.
+  const promenade = {
+    id: 'w:1',
+    from: 'wn:1',
+    to: 'wn:2',
+    kind: 'footway',
+    line: [
+      { x: 0, y: -1.5 },
+      { x: 200, y: -1.5 },
+    ],
+  } as WalkLink;
+  expect(buildWater(nearRoad, [river, meadow], palette, [promenade]).stats.wallM).toBeGreaterThan(
+    190,
+  );
+  // A canal is walled with nothing beside it, and sloped by a park.
+  const canal = water(rectangle(0, 0, 200, 20), 'canal');
+  expect(buildWater({}, [canal], palette).stats.slopeM).toBe(0);
+  const park: ContextFeature = {
+    kind: 'area',
+    class: 'green',
+    sub: 'park',
+    rings: [rectangle(0, -30, 200, 30)],
+  };
+  const parked = buildWater({}, [canal, park], palette).stats;
+  expect(parked.slopeM).toBeGreaterThan(190);
+  expect(parked.wallM).toBeGreaterThan(190);
 });

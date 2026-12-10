@@ -1015,6 +1015,8 @@ export class Scene3D {
     const put = (o: Object3D | undefined, e: Element | 'station' | 'lot') => o && roots.set(o, e);
     put(this.ground, 'ground');
     put(this.surroundings, 'surroundings');
+    // The lowered water's banks and surface take the style's ground, grass and water by colour.
+    put(this.water?.body, 'surroundings');
     put(this.buildings, 'building');
     put(this.styleExtras?.guessed?.group, 'building');
     put(this.styleExtras?.pitches?.group, 'marking');
@@ -1666,7 +1668,12 @@ export class Scene3D {
   }
   /** TASK-488: build the lowered water, add it and cut the ground's footprint. */
   private addWater(source: CityGeometry, palette: MapPalette) {
-    const water = buildWater(source.roads ?? {}, source.context?.features ?? [], palette);
+    const water = buildWater(
+      source.roads ?? {},
+      source.context?.features ?? [],
+      palette,
+      Object.values(source.walk?.links ?? {}),
+    );
     this.canvas.dataset.water = JSON.stringify(water.stats);
     if (water.empty) return undefined;
     this.content.add(water.body, water.footprint, water.surface);
