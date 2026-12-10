@@ -273,6 +273,7 @@ export class Scene3D {
     | Record<'sidewalks' | 'footways' | 'steps', Mesh<BufferGeometry, MeshLambertMaterial>>
     | undefined;
   private lotSurface: Mesh<BufferGeometry, MeshLambertMaterial> | undefined;
+  private stripSurface: Mesh<BufferGeometry, MeshLambertMaterial> | undefined;
   private walkVisibility = { sidewalks: true, footways: true };
   private footbridges: Group | undefined;
   private basemap: Basemap3D | undefined;
@@ -633,7 +634,7 @@ export class Scene3D {
     const lots = lotGeometry(city, renderedSource, terrain);
     this.lotSurface = add(lots.surface, this.palette.context.parking, false);
     const strips = stripGeometry(city, renderedSource, geometry.heights);
-    add(strips.surface, style.context.parking, false);
+    this.stripSurface = add(strips.surface, style.context.parking, false);
     add(strips.paint, style.stall, false);
     this.parkingStalls = add(lots.paint, style.stall, false);
     this.parkingStalls.visible = this.parkingStallsVisible;
@@ -941,8 +942,8 @@ export class Scene3D {
 
   /** What each part of the scene is drawn as in a drawn style. */
   private styleParts(): StyleParts {
-    const roots = new Map<Object3D, Element | 'station'>();
-    const put = (o: Object3D | undefined, e: Element | 'station') => o && roots.set(o, e);
+    const roots = new Map<Object3D, Element | 'station' | 'lot'>();
+    const put = (o: Object3D | undefined, e: Element | 'station' | 'lot') => o && roots.set(o, e);
     put(this.ground, 'ground');
     put(this.surroundings, 'surroundings');
     put(this.buildings, 'building');
@@ -969,6 +970,8 @@ export class Scene3D {
     put(this.aircraft?.group, 'aircraft');
     put(this.groundVehicles?.group, 'vehicle');
     put(this.content.getObjectByName('places'), 'place');
+    put(this.lotSurface, 'lot');
+    put(this.stripSurface, 'lot');
     return { roots, airside: this.geometry?.airside };
   }
 

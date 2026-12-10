@@ -75,6 +75,9 @@ export interface Look {
   emissive: number;
   /** Stations and stops are drawn as this element. */
   stations: Element;
+  /** Parking lots and roadside bays are drawn as this element: their colour is the map palette's,
+   * which differs between the light and dark appearances, so they are not told by it. */
+  lots: Element;
   /** The building variant uses the facade's smoothed normals (`smoothNormal`). */
   smoothFacades?: boolean;
   /** The building variant takes each building's seed, for its finish and lit windows. */
@@ -569,6 +572,7 @@ export const looks: Record<DrawnStyle, Look> = {
     night: blueNight,
     emissive: 1.9,
     stations: 'furniture',
+    lots: 'walk',
     frame: {
       outline: 0,
       haze: false,
@@ -605,6 +609,7 @@ export const looks: Record<DrawnStyle, Look> = {
     night: blueNight,
     emissive: 1.9,
     stations: 'furniture',
+    lots: 'walk',
     frame: {
       outline: 1,
       haze: false,
@@ -672,6 +677,7 @@ export const looks: Record<DrawnStyle, Look> = {
         : '',
     emissive: 1.2,
     stations: 'walk',
+    lots: 'walk',
     frame: {
       outline: 1,
       haze: false,
@@ -760,6 +766,8 @@ export const looks: Record<DrawnStyle, Look> = {
     after: () => 'col = mix(col, litCol * mix(0.9, 1.6, styleNight), pane * litw);',
     emissive: 2.4,
     stations: 'furniture',
+    // Car parks are asphalt, as the streets are.
+    lots: 'road',
     smoothFacades: true,
     seeded: true,
     labels: 'serif',
@@ -830,6 +838,7 @@ export const looks: Record<DrawnStyle, Look> = {
     after: () => 'col = mix(col, litCol * mix(0.9, 1.1, styleNight), pane * litw);',
     emissive: 1.9,
     stations: 'furniture',
+    lots: 'walk',
     smoothFacades: true,
     seeded: true,
     extras: { roofs: true, signs: true, plants: true, crowns: false },

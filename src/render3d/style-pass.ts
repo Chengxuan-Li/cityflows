@@ -96,9 +96,9 @@ export const contactShadowChunk = pcf.test(ShaderChunk.shadowmap_pars_fragment)
 // effect needs the frame, and a drawn style's frame takes the focal blur on its way to the screen.
 // Labels then draw over the finished frame, sharp.
 
-/** What the scene's parts are drawn as; `station` follows the style. */
+/** What the scene's parts are drawn as; `station` and `lot` follow the style. */
 export interface StyleParts {
-  roots: ReadonlyMap<Object3D, Element | 'station'>;
+  roots: ReadonlyMap<Object3D, Element | 'station' | 'lot'>;
   /** The airside ground, vertex-coloured like the markings. */
   airside?: BufferGeometry;
 }
@@ -115,6 +115,18 @@ const byColour = new Map<number, Element>([
   [0x9aa39f, 'deck'],
   [0x56625f, 'deck'],
 ]);
+
+/** The element `o` is drawn as in `style`: by the part it belongs to, else by its colour. */
+export function elementOf(o: Object3D, style: DrawnStyle, parts: StyleParts): Element {
+  const m = (o as Mesh).material as MeshLambertMaterial;
+  if (m.color?.getHex() === KERB) return 'walk';
+  for (let q: Object3D | null = o; q; q = q.parent) {
+    const e = parts.roots.get(q);
+    if (e) return e === 'station' ? looks[style].stations : e === 'lot' ? looks[style].lots : e;
+  }
+  if (m.vertexColors) return (o as Mesh).geometry === parts.airside ? 'airside' : 'marking';
+  return byColour.get(m.color?.getHex()) ?? 'other';
+}
 
 type Synced = Material & {
   color?: Color;
@@ -402,19 +414,8 @@ export class StylePass {
     }
   }
 
-  private classify(o: Object3D, style: DrawnStyle, parts: StyleParts): Element {
-    const m = (o as Mesh).material as MeshLambertMaterial;
-    if (m.color?.getHex() === KERB) return 'walk';
-    for (let q: Object3D | null = o; q; q = q.parent) {
-      const e = parts.roots.get(q);
-      if (e) return e === 'station' ? looks[style].stations : e;
-    }
-    if (m.vertexColors) return (o as Mesh).geometry === parts.airside ? 'airside' : 'marking';
-    return byColour.get(m.color?.getHex()) ?? 'other';
-  }
-
   private make(o: Mesh, source: Material, style: DrawnStyle, parts: StyleParts) {
-    const e = this.classify(o, style, parts);
+    const e = elementOf(o, style, parts);
     const lambert = source.type === 'MeshLambertMaterial';
     if (!lambert && source.type !== 'MeshBasicMaterial') return source;
     const look = looks[style];
@@ -469,7 +470,7 @@ export class StylePass {
    * transparent only for their draw order. */
   private blendOf(o: Mesh, source: Material, style: DrawnStyle, parts: StyleParts) {
     if (this.blends.has(source)) return this.blends.get(source)!;
-    if (!source.transparent || this.classify(o, style, parts) === 'surroundings') return undefined;
+    if (!source.transparent || elementOf(o, style, parts) === 'surroundings') return undefined;
     const { blending, blendSrc, blendDst } = source;
     const blend: Blend | null =
       blending === NoBlending

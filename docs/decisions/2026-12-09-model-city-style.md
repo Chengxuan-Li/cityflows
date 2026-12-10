@@ -270,6 +270,11 @@ The look is a model city: solid, warm, readable from a few kilometres up, and st
 - **Paving** (model style): asphalt grain, patches and repaired strips on roads; small warm pavers in stretcher
   bond on walks; concrete slabs on paved squares and car parks; a stone-dust grain on bare ground. Each fades to
   its mean before it can shimmer.
+- **Car parks** (10 Dec): lots and roadside bays are asphalt, as the roads are, with the stall lines as markings.
+  - The drawn styles told a lot by its colour. The light palette's lot colour is the walks' (so lots drew as pavers);
+    the dark palette's matched nothing, so lots kept the dark map's grey, which the model's AgX curve took to black.
+  - Lots are now a part of their own (`lot` in the style parts), drawn as each look's `lots` element: road in the
+    model city, walk in the other drawn styles, as the light appearance already drew them.
 
 ### Night
 
