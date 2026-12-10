@@ -79,6 +79,50 @@ const wound = (ring: Vec2[], outer: boolean) =>
  * other before the union, so a non-zero union keeps holes and fills where one area overlaps
  * another's hole. */
 function waterRings(features: readonly ContextFeature[]): Ring[] {
+  let rings = ringCache.get(features);
+  if (!rings) ringCache.set(features, (rings = unitedRings(features)));
+  return rings;
+}
+/** TASK-518: the union is built once per feature list, for the water and for the bridge heights. */
+const ringCache = new WeakMap<readonly ContextFeature[], Ring[]>();
+
+/** The level of water `widthM` wide (its mean width), below the land: 0.1 W, 0.3 to 2 m. */
+const levelOf = (widthM: number) => -Math.min(2, Math.max(0.3, 0.1 * widthM));
+
+/** TASK-518: each water body's level and extent (`WaterLevel`), as `buildWater` lowers it on flat
+ * ground; `waterLevelAt` looks a point up. */
+export function waterLevels(features: readonly ContextFeature[]): WaterLevel[] {
+  const rings = waterRings(features);
+  const holes = rings.filter((r) => areaD(r.points) < 0);
+  return rings
+    .filter((r) => areaD(r.points) > 0)
+    .map((outer) => {
+      let minX = Infinity,
+        minY = Infinity,
+        maxX = -Infinity,
+        maxY = -Infinity;
+      for (const p of outer.points) {
+        minX = Math.min(minX, p.x);
+        minY = Math.min(minY, p.y);
+        maxX = Math.max(maxX, p.x);
+        maxY = Math.max(maxY, p.y);
+      }
+      const inside = holes.filter(
+        (h) => pointInPolygon(h.points[0]!, [...outer.points, outer.points[0]!]),
+      );
+      return {
+        minX,
+        minY,
+        maxX,
+        maxY,
+        y: levelOf(outer.widthM),
+        ring: outer.points,
+        holes: inside.map((h) => h.points),
+      };
+    });
+}
+
+function unitedRings(features: readonly ContextFeature[]): Ring[] {
   const paths: Vec2[][] = [];
   for (const f of features) {
     if (f.kind === 'area' && f.class === 'water')
@@ -193,7 +237,6 @@ export function buildWater(
     triangles: 0,
     buildMs: 0,
   };
-  const level = new Map<Ring, number>();
   /** A pier's side is a wall; a beach slopes in sand; else a wall in town or by built water. */
   const bankOf = (middle: Vec2) => {
     if (piers.near(middle, 1)) return { walled: true, beach: false };
@@ -201,10 +244,9 @@ export function buildWater(
     return { walled: urban.near(middle, URBAN_M) || built.near(middle, 1), beach: false };
   };
   for (const ring of rings) {
-    const waterM = -Math.min(2, Math.max(0.3, 0.1 * ring.widthM));
+    const waterM = levelOf(ring.widthM);
     const footM = waterM - 0.6;
     const slopeM = Math.min(8, Math.max(0.8, 0.3 * ring.widthM));
-    level.set(ring, waterM);
     // Water lies left of travel (outer rings counter-clockwise by `areaD`, holes clockwise), so
     // the inward normal is (-dy, dx).
     const pieces: { a: Vec2; b: Vec2; n: Vec2; walled: boolean; beach: boolean }[] = [];
@@ -297,31 +339,16 @@ export function buildWater(
   const currentAt = waterCurrents(features);
   const flow: number[] = [],
     fetch: number[] = [];
-  const levels: WaterLevel[] = [];
-  for (const outer of rings.filter((r) => areaD(r.points) > 0)) {
+  const levels = waterLevels(features);
+  for (const [k, outer] of rings.filter((r) => areaD(r.points) > 0).entries()) {
     const holes = rings.filter(
       (r) =>
         areaD(r.points) < 0 && pointInPolygon(r.points[0]!, [...outer.points, outer.points[0]!]),
     );
-    const y = level.get(outer)!;
+    const y = levels[k]!.y;
     const points = [outer.points, ...holes.map((h) => h.points)];
     const all = points.flat();
     const vectors = points.map((ring) => ring.map((p) => new Vector2(p.x, p.y)));
-    const box = {
-      minX: Infinity,
-      minY: Infinity,
-      maxX: -Infinity,
-      maxY: -Infinity,
-      y,
-      ring: outer.points,
-    };
-    for (const p of outer.points) {
-      box.minX = Math.min(box.minX, p.x);
-      box.minY = Math.min(box.minY, p.y);
-      box.maxX = Math.max(box.maxX, p.x);
-      box.maxY = Math.max(box.maxY, p.y);
-    }
-    levels.push(box);
     const currents = new Map<Vec2, readonly [number, number, number]>();
     for (const triangle of ShapeUtils.triangulateShape(vectors[0]!, vectors.slice(1)))
       for (const p of triangle.map((i) => all[i]!)) {
@@ -397,6 +424,8 @@ export interface WaterLevel {
   y: number;
   /** The outer ring (x east, y south). */
   ring: readonly Vec2[];
+  /** TASK-518: its islands (`waterLevels` only). */
+  holes?: readonly (readonly Vec2[])[];
 }
 
 /** TASK-512: the level of the water at `x`, `y`, or undefined on land. */
