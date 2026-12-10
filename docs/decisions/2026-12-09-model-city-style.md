@@ -371,6 +371,12 @@ Balanced (1.56 ms Munich, 2.01 ms Lübeck).
   Highlights, frame time +0.9% to −1.7% (Balanced) and +2.0% to +2.3% (High); GPU time −5% to +4%, apart from one
   Lübeck Balanced round at +21%. Within this run's noise; the absolute costs against Standard were disturbed by the
   other tab and are not used.
+- Facade kinds, 10 Dec, 3 rounds each, one run before and two after, with other agents on the same GPU: Model city
+  at Balanced, GPU 2.48 ms before and 2.69 to 3.01 ms after in Lübeck, 2.28 ms before and 2.23 to 2.56 ms after in
+  Munich. Against the diorama in the same run (which the change does not touch), −21% to +6% in Lübeck and +2% to
+  +14% in Munich. Standard alone moved from 3.1 to 6.3 ms between runs, so this is noise, not a cost. Plain
+  buildings pay one comparison more; the new code runs only on the pixels of offices and churches, about 4% to 6%
+  of the buildings.
 
 ## Left to the builder
 
