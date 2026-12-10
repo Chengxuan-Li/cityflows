@@ -357,7 +357,8 @@ export const styleLooks: Record<MapStyle, Partial<VisualSettings>> = {
     blurStrength: 1,
     foliageColour: 'natural',
     colourVariation: 0.35,
-    buildingSaturation: 1,
+    // The references' brick and tiles are muted beside the palette's.
+    buildingSaturation: 0.75,
     buildingHue: 0,
   },
 };

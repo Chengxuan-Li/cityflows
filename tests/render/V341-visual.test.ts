@@ -359,7 +359,9 @@ describe('style looks', () => {
     setVisual({ style: 'standard' });
     expect(useVisual.getState().visual.sunKelvin).toBeNull();
     setVisual({ style: 'model' });
-    expect(useVisual.getState().visual.buildingSaturation).toBe(1);
+    expect(useVisual.getState().visual.buildingSaturation).toBe(
+      styleLooks.model.buildingSaturation,
+    );
   });
 
   test('values set with the style win over its look', () => {
