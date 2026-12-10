@@ -140,6 +140,9 @@ export interface VisualSettings {
   weather: WeatherPreset;
   clouds: boolean;
   precipitation: boolean;
+  /** TASK-516: wet paving and puddles after rain, snow lying after snow (src/render3d/wet-snow.ts);
+   * a quality switch, like the rain and snow. */
+  surfaceWeather: boolean;
   /** TASK-400: shows the sidebar's Debug section. */
   developerTools: boolean;
 }
@@ -256,6 +259,7 @@ export const defaultVisual: VisualSettings = {
   weather: 'clear',
   clouds: false,
   precipitation: true,
+  surfaceWeather: true,
   developerTools: false,
 };
 
@@ -279,6 +283,7 @@ type PresetFields = Pick<
   | 'waterScene'
   | 'clouds'
   | 'precipitation'
+  | 'surfaceWeather'
 >;
 /** TASK-510: Low keeps the look before the effects; an effect is on from Balanced up only where
  * its frame cost at London City and Munich in 3D at 1920 x 1080 is at most 10% (owner rule,
@@ -294,6 +299,7 @@ const noEffects = {
   waterScene: false,
   clouds: false,
   precipitation: false,
+  surfaceWeather: false,
 } as const;
 // TASK-512: reflective water costs the GPU at most 1.4% at either place; the reflected scene costs
 // about 1% while the camera stands (it is cached) but 12% at London City while it moves, after four
@@ -302,6 +308,8 @@ const noEffects = {
 // they are on from Balanced. The cloud layer costs up to 9.5% in three presets but 14% with rain at
 // London City (its camera inside the nimbostratus), after two attempts, so it is off in every
 // preset, like the focal blur. Neither draws in the default clear weather.
+// TASK-516 (docs/findings/2026-12-10-516-wet-snow): wet and snowy surfaces pass the 10% bar, so
+// they are on from Balanced; they draw nothing until rain or snow has fallen.
 const effects = {
   toneMapping: 'highlights',
   sky: true,
@@ -311,6 +319,7 @@ const effects = {
   waterScene: false,
   clouds: false,
   precipitation: true,
+  surfaceWeather: true,
 } as const;
 const effectsOf = ({
   toneMapping,
@@ -321,6 +330,7 @@ const effectsOf = ({
   waterScene,
   clouds,
   precipitation,
+  surfaceWeather,
 }: PresetFields) => ({
   toneMapping,
   sky,
@@ -330,6 +340,7 @@ const effectsOf = ({
   waterScene,
   clouds,
   precipitation,
+  surfaceWeather,
 });
 /** Quality presets move the settings whose cost or look is a matter of quality. Balanced is the
  * look before TASK-341; the light itself (mode, date, sources) is the viewer's and stays. */
@@ -646,8 +657,10 @@ export function parseVisual(value: unknown): VisualSettings {
     Object.entries(qualityPresets).find(
       ([name, preset]) => currentPreset({ ...parsed, ...effectsOf(preset) }) === name,
     )?.[1] ?? d;
-  const flag = (key: 'sky' | 'haze' | 'focalBlur' | 'waterScene' | 'clouds' | 'precipitation') =>
-    typeof v[key] === 'boolean' ? (v[key] as boolean) : e[key];
+  const flag = (
+    key:
+      'sky' | 'haze' | 'focalBlur' | 'waterScene' | 'clouds' | 'precipitation' | 'surfaceWeather',
+  ) => (typeof v[key] === 'boolean' ? (v[key] as boolean) : e[key]);
   return {
     ...parsed,
     toneMapping: oneOf(v.toneMapping, toneMappings, e.toneMapping),
@@ -658,6 +671,7 @@ export function parseVisual(value: unknown): VisualSettings {
     waterScene: flag('waterScene'),
     clouds: flag('clouds'),
     precipitation: flag('precipitation'),
+    surfaceWeather: flag('surfaceWeather'),
   };
 }
 

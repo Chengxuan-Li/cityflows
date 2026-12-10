@@ -68,6 +68,33 @@ const variants: Record<string, Partial<VisualSettings>> = {
   modelNightFog: { ...balanced, style: 'model', ...night, weather: 'fog' },
   modelHighNight: { ...high, style: 'model', ...night },
   modelHighNightFog: { ...high, style: 'model', ...night, weather: 'fog' },
+  // TASK-516: wet and snowy surfaces, each against the same weather with them off.
+  standardRain: { ...balanced, style: 'standard', weather: 'rain' },
+  standardRainOff: { ...balanced, style: 'standard', weather: 'rain', surfaceWeather: false },
+  standardSnow: { ...balanced, style: 'standard', weather: 'snow' },
+  standardSnowOff: { ...balanced, style: 'standard', weather: 'snow', surfaceWeather: false },
+  standardNightRain: { ...balanced, style: 'standard', ...night, weather: 'rain' },
+  standardNightRainOff: {
+    ...balanced,
+    style: 'standard',
+    ...night,
+    weather: 'rain',
+    surfaceWeather: false,
+  },
+  modelRain: { ...balanced, style: 'model', weather: 'rain' },
+  modelRainOff: { ...balanced, style: 'model', weather: 'rain', surfaceWeather: false },
+  modelSnow: { ...balanced, style: 'model', weather: 'snow' },
+  modelSnowOff: { ...balanced, style: 'model', weather: 'snow', surfaceWeather: false },
+  modelNightRain: { ...balanced, style: 'model', ...night, weather: 'rain' },
+  modelNightRainOff: {
+    ...balanced,
+    style: 'model',
+    ...night,
+    weather: 'rain',
+    surfaceWeather: false,
+  },
+  modelHighRain: { ...high, style: 'model', weather: 'rain' },
+  modelHighRainOff: { ...high, style: 'model', weather: 'rain', surfaceWeather: false },
 };
 // The day variants keep the clock's light; the night ones set their own.
 // Each variant is set in full, from the defaults, so nothing one sets (the water's reflected scene,

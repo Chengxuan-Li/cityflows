@@ -121,7 +121,18 @@ import { Labels3D, loadLabelAtlas } from './labels';
 import type { DebugSettings } from '../render/debug-settings';
 import { flatHeights, type DebugHeights, type DebugPalette } from '../render/debug-geometry';
 import { DebugPasses } from './debug-passes';
-import { fogScatter, nightScatter, StylePass, type StyleParts } from './style-pass';
+import { elementOf, fogScatter, nightScatter, StylePass, type StyleParts } from './style-pass';
+import {
+  anyWeather,
+  setWeatherDefine,
+  settled,
+  stepSurfaces,
+  surfaceKinds,
+  surfaceTarget,
+  surfaceUniforms,
+  weatherMaterial,
+  type SurfaceState,
+} from './wet-snow';
 import { looks, type Element } from './style-looks';
 import { crownTwins, type CrownTwins } from './crowns';
 import { guessedRoofs } from './guessed-roofs';
@@ -325,6 +336,13 @@ export class Scene3D {
   private density: { features: unknown; built: BuiltDensity | undefined } | undefined;
   /** The model city's light grid (light-grid.ts), from the street lamps and the built density. */
   private lightGrid: { lamps: unknown; built: unknown; grid: LightGrid | undefined } | undefined;
+  /** TASK-516: the water and snow lying (wet-snow.ts), when they last moved, whether they draw and
+   * are still moving, and when the scene's materials were last looked over for them. */
+  private surfaces: SurfaceState | undefined;
+  private surfaceMs = 0;
+  private surfacesOn = false;
+  private surfacesMoving = false;
+  private surfacesMarkedMs = -Infinity;
   /** TASK-512: the weather whose wind and rain the water's waves were last set for. */
   private waterWeather: Weather | undefined;
   /** TASK-512: the scene the water reflects, and whether the water is reflective, reflects the
@@ -2081,6 +2099,8 @@ export class Scene3D {
       this.invalidate();
     if (weatherShown && this.visual.clouds && this.weather.clouds && timeS !== this.cloudTimeS)
       this.invalidate();
+    // TASK-516: water and snow build up and fade at up to 10 frames a second.
+    if (this.surfacesMoving && now - this.surfaceMs >= 100) this.invalidate();
     if (!this.demand.consume(renderContinuously())) return;
     if (this.railVisible && this.trackDetail?.update(this.camera)) this.invalidate();
     if (import.meta.env.MODE === 'test' && this.trackDetail) {
@@ -2256,6 +2276,7 @@ export class Scene3D {
     });
     if (this.canvas.dataset.weather !== weatherState) this.canvas.dataset.weather = weatherState;
     this.updateWater(plain, now);
+    this.updateSurfaces(now);
     // The cached rail paint is drawn to the screen as it is, past the tone curve, the haze and the
     // frame.
     const cachedRail = this.rail?.paintCache.update(
@@ -2489,6 +2510,80 @@ export class Scene3D {
     if (!look.scene) this.reflection.off();
     if (import.meta.env.MODE === 'test')
       this.canvas.dataset.waterReflections = String(this.reflection.draws);
+  }
+
+  /** TASK-516: the water and snow lying on the city's surfaces this frame (wet-snow.ts). They move
+   * toward the weather's in real time, and settle at once in a view that has just opened, for a
+   * viewer who prefers reduced motion, and in tests unless the view draws continuously, so pictures
+   * repeat. The code compiles into the weathered materials only while something lies, in a style
+   * that draws it, as the viewer sees it. */
+  private updateSurfaces(now: number) {
+    const animate =
+      !this.reducedMotion?.matches && (import.meta.env.MODE !== 'test' || renderContinuously());
+    const target = surfaceTarget(this.weather);
+    const s = (this.surfaces =
+      this.surfaces && animate
+        ? stepSurfaces(this.surfaces, this.weather, (now - this.surfaceMs) / 1000)
+        : target);
+    this.surfaceMs = now;
+    const shown = this.visual.surfaceWeather && this.asSeen() && this.styles.style !== 'line';
+    this.surfacesMoving = shown && !settled(s, target);
+    const on = shown && anyWeather(s);
+    const u = surfaceUniforms;
+    u.surfWet.value = s.wet;
+    u.surfPuddle.value = s.puddles;
+    u.surfSnow.value = s.snow;
+    u.surfTime.value = animate ? now / 1000 : 0;
+    u.surfRain.value = this.weather.precipitation === 'rain' ? 1 : 0;
+    u.poolReach.value = 1 + 3 * s.wet;
+    // New materials (trees, a style's extras, parked cars' models) are looked over every 2 s.
+    if (
+      on !== this.surfacesOn ||
+      (on && (this.compilePending || now - this.surfacesMarkedMs > 2000))
+    ) {
+      if (this.markSurfaces(on)) this.compilePending = true;
+      this.surfacesOn = on;
+      this.surfacesMarkedMs = now;
+    }
+    const state = JSON.stringify({
+      on,
+      wet: Math.round(s.wet * 100) / 100,
+      puddles: Math.round(s.puddles * 100) / 100,
+      snow: Math.round(s.snow * 100) / 100,
+    });
+    if (this.canvas.dataset.surfaces !== state) this.canvas.dataset.surfaces = state;
+  }
+
+  /** Gives the Lambert materials of the parts that weather (wet-snow.ts `surfaceKinds`, by the
+   * drawn styles' elements; of the vehicles, only the parked) the weather's code, on or off, and
+   * the lamp pools their reflections. Airside stays as it is. Returns whether a program changed. */
+  private markSurfaces(on: boolean) {
+    const parts = this.styleParts();
+    const parked = this.parkedCars?.group;
+    const airside = new Set<Object3D | undefined>([
+      this.apron?.group,
+      this.aircraft?.group,
+      this.groundVehicles?.group,
+      this.airfieldLights?.group,
+    ]);
+    const under = (o: Object3D, root: Object3D | undefined) => {
+      for (let q: Object3D | null = o; q; q = q.parent) if (q === root) return true;
+      return false;
+    };
+    let changed = false;
+    this.scene.traverse((o) => {
+      const mesh = o as Mesh;
+      if (!mesh.isMesh || !mesh.material) return;
+      const element = elementOf(mesh, 'model', parts);
+      const kind = surfaceKinds.find((k) => k === element);
+      if (!kind || (kind === 'vehicle' && !under(mesh, parked))) return;
+      for (let q: Object3D | null = mesh; q; q = q.parent) if (airside.has(q)) return;
+      for (const m of [mesh.material].flat())
+        if (m instanceof MeshLambertMaterial && weatherMaterial(m, kind, on)) changed = true;
+    });
+    if (this.night)
+      changed = setWeatherDefine(this.night.lampPools.material as MeshBasicMaterial, on) || changed;
+    return changed;
   }
 
   /** TASK-512: what besides the camera changes the reflected picture. */

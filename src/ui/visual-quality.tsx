@@ -804,6 +804,11 @@ export function VisualQuality() {
             checked={visual.precipitation}
             onChange={(event) => update({ precipitation: event.currentTarget.checked })}
           />
+          <Switch
+            label="Wet and snowy surfaces"
+            checked={visual.surfaceWeather}
+            onChange={(event) => update({ surfaceWeather: event.currentTarget.checked })}
+          />
         </DisclosureGroup>
       )}
       <DisclosureGroup title="Render" defaultOpen={false}>

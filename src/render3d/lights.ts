@@ -11,6 +11,7 @@ import {
   RGBAFormat,
   ShaderMaterial,
 } from 'three';
+import { surfaceCall, surfaceGlsl, surfaceUniforms } from './wet-snow';
 
 /** TASK-163: artificial light as cheap additive decals and sprites, never real lights. */
 export interface LightPoint {
@@ -37,6 +38,42 @@ function radialTexture(size = 64) {
   return texture;
 }
 
+// TASK-516: while the ground is wet (CF_WEATHER, wet-snow.ts), each street lamp is also drawn
+// reflected in it: its pool's quad reaches `poolReach` times further, and the wet paving and its
+// puddles take the lamp's head (over the pool, at the height street.ts sized the pool by) as a point
+// light's GGX highlight, falling off as the inverse square of the distance from it. Seen from afar
+// the highlight stretches toward the viewer, as a lamp's reflection does on a wet street.
+const poolWetVertex = `
+uniform float poolReach;
+varying vec3 vPoolWorld, vPoolLamp;`;
+const poolWetPlace = `
+transformed.xz *= poolReach;
+vPoolWorld = (modelMatrix * instanceMatrix * vec4(transformed, 1.0)).xyz;
+// Pools are max(7 m, 1.3 lamp heights) in radius (street.ts).
+float poolRadius = length(instanceMatrix[0].xyz) * 0.5;
+vPoolLamp = (modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz + vec3(0.0, max(5.0, poolRadius / 1.3), 0.0);`;
+const poolWetFragment = `
+uniform float poolReach;
+varying vec3 vPoolWorld, vPoolLamp;
+${surfaceGlsl}`;
+const poolWetMap = `
+vec2 poolUv = (vMapUv - 0.5) * poolReach + 0.5;
+float poolDisc = all(lessThan(abs(poolUv - 0.5), vec2(0.5))) ? texture2D(map, poolUv).a : 0.0;`;
+const poolWetLight = `
+{
+  vec3 up = vec3(0.0, 1.0, 0.0);
+  vec3 ground = ${surfaceCall('road', 'vec3(0.0)', 'vPoolWorld', 'up', '1.0', '0.0')};
+  vec3 n = cfwNormal(vPoolWorld, up);
+  vec3 v = normalize(cameraPosition - vPoolWorld);
+  vec3 toLamp = vPoolLamp - vPoolWorld;
+  vec3 l = normalize(toLamp);
+  float shine = max(cfwPuddle, cfwWet * 0.35);
+  float glint = shine * cfwSpecular(n, l, v, cfwRoughness()) * clamp(dot(n, l), 0.0, 1.0)
+    * toLamp.y * toLamp.y / dot(toLamp, toLamp);
+  outgoingLight = diffuseColor.rgb * diffuseColor.a * (poolDisc + 3.0 * glint);
+  diffuseColor.a = 1.0;
+}`;
+
 /** Warm pools on the ground under street lamps and along platforms: one instanced, additive
  * quad each. The material colour scales them all with the scene's artificial light. */
 export function buildPools(points: readonly LightPoint[]) {
@@ -55,11 +92,26 @@ export function buildPools(points: readonly LightPoint[]) {
   material.userData.poolScale = poolScale;
   material.onBeforeCompile = (shader) => {
     shader.uniforms.poolScale = poolScale;
+    Object.assign(shader.uniforms, surfaceUniforms);
     shader.vertexShader = shader.vertexShader
-      .replace('void main() {', 'uniform float poolScale;\nvoid main() {')
+      .replace(
+        'void main() {',
+        'uniform float poolScale;\n#ifdef CF_WEATHER\n' + poolWetVertex + '\n#endif\nvoid main() {',
+      )
       .replace(
         '#include <begin_vertex>',
-        'vec3 transformed = vec3(position.x * poolScale, position.y, position.z * poolScale);',
+        'vec3 transformed = vec3(position.x * poolScale, position.y, position.z * poolScale);\n' +
+          `#ifdef CF_WEATHER\n${poolWetPlace}\n#endif`,
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace('void main() {', `#ifdef CF_WEATHER\n${poolWetFragment}\n#endif\nvoid main() {`)
+      .replace(
+        '#include <map_fragment>',
+        `#ifdef CF_WEATHER\n${poolWetMap}\n#else\n#include <map_fragment>\n#endif`,
+      )
+      .replace(
+        'vec3 outgoingLight = reflectedLight.indirectDiffuse;',
+        `vec3 outgoingLight = reflectedLight.indirectDiffuse;\n#ifdef CF_WEATHER\n${poolWetLight}\n#endif`,
       );
   };
   const mesh = new InstancedMesh(

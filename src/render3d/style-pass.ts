@@ -606,7 +606,9 @@ export class StylePass {
             'vec3 objectNormal = smoothNormal;\n#ifdef USE_TANGENT\nvec3 objectTangent = vec3(tangent.xyz);\n#endif',
           );
       const at = shader.fragmentShader.lastIndexOf('}');
+      // TASK-516: a weathered source's Standard code stays out; the tail colours it (wet-snow.ts).
       shader.fragmentShader =
+        '#define CF_DRAWN\n' +
         head +
         (e === 'water' ? waterHead : '') +
         shader.fragmentShader.slice(0, at) +

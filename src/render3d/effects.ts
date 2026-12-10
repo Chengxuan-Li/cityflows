@@ -84,7 +84,7 @@ export interface Weather {
   /** Wind at roof height, m/s, and the direction it blows from, degrees clockwise from north. */
   windMs: number;
   windFromDeg: number;
-  /** TASK-513's hook: snow lying on the ground, 0 to 1. Nothing draws it yet. */
+  /** Snow lying on the ground, 0 to 1: TASK-516 draws it (wet-snow.ts); TASK-513's hook. */
   snowCover: number;
 }
 /** A fair day's city air: a clear sky, and visibility in the WMO's "moderate" band (4 to 10 km),

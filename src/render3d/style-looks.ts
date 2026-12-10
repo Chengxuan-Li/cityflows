@@ -1,6 +1,7 @@
 import { Color } from 'three';
 import type { MapStyle } from '../render/lighting';
 import { grassGlsl } from './grass';
+import { surfaceCall, surfaceKinds } from './wet-snow';
 
 // The drawn styles (docs/decisions/2026-12-08-map-styles.md). Each of the scene's materials is
 // sorted into an element and drawn by a variant whose colour code is the style's: `lowpoly` flat
@@ -1240,6 +1241,55 @@ export const looks: Record<DrawnStyle, Look> = {
   },
 };
 
+/** TASK-516's wet and snowy surfaces in a drawn style (wet-snow.ts), compiled in while the
+ * material's CF_WEATHER is set: the albedo wet, under water or snow before the style's light
+ * (`before`), the style's sky in the puddles and the wet paving's sheen and the sun's glint after it
+ * (`after`). The line style stays ink on paper: snow on white paper is nothing, and a reflection
+ * would be a third, photographic layer, as with its water. Cartoon puddles have a hard edge; the
+ * diorama's reflection is grey and soft, as its water's. */
+function surfaceWeather(style: DrawnStyle, e: Element) {
+  const kind = surfaceKinds.find((k) => k === e);
+  if (style === 'line' || !kind) return undefined;
+  const surroundings = kind === 'surroundings';
+  const call = surroundings
+    ? surfaceCall(kind, 'base', 'wp', 'sw', 'cfwPaved', '(1.0 - sBlue)')
+    : surfaceCall(kind, 'base', 'wp', 'sw');
+  const before = `#ifdef CF_WEATHER
+    ${
+      surroundings
+        ? `#ifdef CF_SURFACES
+    float cfwPaved = abs(vSurfaceIndex - 4.0) < 0.5 || abs(vSurfaceIndex - 6.0) < 0.5 ? 1.0 : 0.0;
+    #else
+    float cfwPaved = 0.0;
+    #endif`
+        : ''
+    }
+    base = ${call};
+    ${style === 'cartoon' ? 'cfwPuddle = step(0.5, cfwPuddle);' : ''}
+    vec3 cfwN = cfwNormal(wp, sw);
+    #endif`;
+  const after = `#ifdef CF_WEATHER
+    {
+      vec3 cfwV = normalize(cameraPosition - wp);
+      float cfwK = cfwReflectance(cfwN, cfwV);
+      if (cfwK > 0.0) {
+        vec3 cfwR = reflect(-cfwV, cfwN);
+        cfwR.y = abs(cfwR.y);
+        cfwR = normalize(cfwR);
+        vec3 cfwEnv = ${styleSky('cfwR')};
+        ${style === 'diorama' ? 'cfwEnv = mix(vec3(dot(cfwEnv, vec3(0.299, 0.587, 0.114))), cfwEnv, 0.55) * 0.85;' : ''}
+        col = mix(col, cfwEnv, cfwK);
+      }
+      vec3 cfwNv = normalize((viewMatrix * vec4(cfwN, 0.0)).xyz);
+      col += styleSunColour * shade * (1.0 - styleNight) * max(cfwPuddle, cfwWet * 0.5)
+        * clamp(dot(cfwNv, styleSunView), 0.0, 1.0)
+        * min(cfwSpecular(cfwNv, styleSunView, normalize(vViewPosition), cfwRoughness()), 40.0)
+        * ${style === 'model' ? 'mix(0.5, 1.0, styleHdr)' : '0.5'};
+    }
+    #endif`;
+  return { before, after };
+}
+
 /** Appended to a material's main: replaces its colour by the style's, and writes the element. */
 export function fragmentTail(style: DrawnStyle, part: Part) {
   const look = looks[style];
@@ -1249,6 +1299,7 @@ export function fragmentTail(style: DrawnStyle, part: Part) {
   // The diorama's buildings draw their own lit windows; the rest add the material's glow back.
   const glow = lambert && !(look.after && e === 'building');
   const water = e === 'water' ? look.water : undefined;
+  const weather = lambert && !water ? surfaceWeather(style, e) : undefined;
   return `
   {
     vec3 sw = vec3(0.0, 1.0, 0.0);
@@ -1281,10 +1332,12 @@ export function fragmentTail(style: DrawnStyle, part: Part) {
       water
         ? water(p, part)
         : `${base}
+    ${weather?.before ?? ''}
     ${look.shade(p, part)}
     ${look.night(p, part)}
     ${look.after?.(p, part) ?? ''}
-    ${glow ? `col += min(totalEmissiveRadiance * ${look.emissive.toFixed(2)}, vec3(1.7));` : ''}`
+    ${glow ? `col += min(totalEmissiveRadiance * ${look.emissive.toFixed(2)}, vec3(1.7));` : ''}
+    ${weather?.after ?? ''}`
     }
     if (any(isnan(col)) || any(isinf(col))) col = base;
     gl_FragColor = vec4(col, max(styleCoverage, ${(element[e] / 16).toFixed(4)}));
