@@ -14,6 +14,11 @@ import { railFrameTiming } from '../tests/e2e/rail-frame-timing';
 // the machine falls on all of them; the report gives each variant's median over the rounds.
 // Usage: node --experimental-strip-types --import ./bench/register.ts bench/visual-fx.ts <out-dir>
 //   [--rounds N] [--frames N] [--places london-city-airport,munich] [--shots-only] [--dark]
+//   [--set water] [--orbit] [--night] [--at name:x,y,zoom,pitch,bearing;...]
+// TASK-512: --set water measures the water's looks against TASK-510's Balanced (flat water);
+// --orbit turns the camera 0.1 degree a frame while sampling, so whatever is drawn only when the
+// view changes (the reflected scene) is drawn every frame; --night shoots and times at night;
+// --at adds the named views and shoots them instead of the first framing, close and far views.
 //   [--weather] [--views timed,far] [--shot-views timed,close,far,inside,low]
 // TASK-511: --weather measures each weather preset at Balanced instead, with its clouds and rain
 // or snow and without them, against Balanced's clear day, and shoots each preset in each view.
@@ -37,6 +42,17 @@ const weatherMode = args.includes('--weather');
 const seasonMode = args.includes('--season');
 const timedViews = (option('views') ?? 'timed').split(',');
 const shotViews = option('shot-views')?.split(',');
+
+const orbit = args.includes('--orbit');
+const water = option('set') === 'water';
+const night = args.includes('--night') ? ({ mode: 'night' } as const) : {};
+
+/** TASK-512: TASK-510's Balanced (flat water), reflective water, and the reflected scene too. */
+const waterVariants: Record<string, Partial<VisualSettings>> = {
+  base: { ...qualityPresets.balanced, water: 'flat', waterScene: false, ...night },
+  water: { ...qualityPresets.balanced, water: 'reflective', waterScene: false, ...night },
+  scene: { ...qualityPresets.balanced, water: 'reflective', waterScene: true, ...night },
+};
 
 const off = { toneMapping: 'off', sky: false, haze: false, focalBlur: false } as const;
 /** TASK-511: Balanced's clear day, then each preset with its clouds and rain or snow, and without;
@@ -108,12 +124,29 @@ const seasonVariants: Record<string, Partial<VisualSettings>> = {
   'snow-plain': { ...before511, weather: 'snow', precipitation: false },
   balanced: day513,
 };
-const variants = weatherMode ? weatherVariants : seasonMode ? seasonVariants : effectVariants;
+const variants = water
+  ? waterVariants
+  : weatherMode
+    ? weatherVariants
+    : seasonMode
+      ? seasonVariants
+      : effectVariants;
 type View = { centre: { x: number; y: number }; zoom: number; pitch: number; bearing: number };
 /** The views (pitch: the camera's elevation): the place as the 3D view first frames it (timed), a
  * close view at five times its zoom and a far view toward the horizon. Munich's close view looks
  * at V98's buildings. */
+const customViews = option('at')
+  ?.split(';')
+  .map((entry) => {
+    const [name, numbers] = entry.split(':');
+    const [x, y, zoom, pitch, bearing] = numbers!.split(',').map(Number) as number[];
+    return [name!, { centre: { x: x!, y: y! }, zoom: zoom!, pitch: pitch!, bearing: bearing! }];
+  });
 const views = (first: View, place: string): Record<string, View> => ({
+  ...defaultViews(first, place),
+  ...Object.fromEntries(customViews ?? []),
+});
+const defaultViews = (first: View, place: string): Record<string, View> => ({
   timed: first,
   close:
     place === 'munich'
@@ -151,12 +184,30 @@ const gpuTime = async (page: Page) =>
  * frames while the 3D view draws every frame, checked to hold one render per frame; and the mean
  * GPU time of the frames' draws (the view's timer query, `data-gpu-time`). */
 async function sample(page: Page) {
+  const start = (await page.evaluate(() => window.cityflows!.view3D!()))!;
+  if (orbit)
+    await page.evaluate((start) => {
+      const api = window.cityflows!;
+      window.cityflowsRenderContinuously = true;
+      let i = 0;
+      const turn = () => {
+        if (!window.cityflowsRenderContinuously) return;
+        api.setView3D!(start.centre, start.zoom, start.pitch, start.bearing + 0.1 * i++);
+        requestAnimationFrame(turn);
+      };
+      turn();
+    }, start);
   const before = await gpuTime(page);
   const { frameMs } = await railFrameTiming(page, 'cityflows:render3d', {
     frames: frames + warm,
     warm,
   });
   const after = await gpuTime(page);
+  if (orbit)
+    await page.evaluate(
+      (v) => window.cityflows!.setView3D!(v.centre, v.zoom, v.pitch, v.bearing),
+      start,
+    );
   return { frameMs, gpuMs: (after.totalMs - before.totalMs) / (after.frames - before.frames) };
 }
 
@@ -335,39 +386,47 @@ async function main() {
         date,
         time,
       });
-      const shotVariants: [string, Partial<VisualSettings>][] = weatherMode
-        ? weatherPresets.map((weather) => [weather, { ...day513, weather }])
-        : seasonMode
-          ? [
-              ...Object.entries(seasonDates).map(
-                ([season, date]): [string, Partial<VisualSettings>] => [
-                  season,
-                  { ...day513, date },
+      const shotVariants: [string, Partial<VisualSettings>][] = water
+        ? [
+            ['low', { ...qualityPresets.low, ...night }],
+            ['before', waterVariants.base!],
+            ['water', waterVariants.water!],
+            ['scene', waterVariants.scene!],
+          ]
+        : weatherMode
+          ? weatherPresets.map((weather) => [weather, { ...qualityPresets.balanced, weather }])
+          : seasonMode
+            ? [
+                ...Object.entries(seasonDates).map(
+                  ([season, date]): [string, Partial<VisualSettings>] => [
+                    season,
+                    { ...day513, date },
+                  ],
+                ),
+                ['winter-before', { ...before511, date: seasonDates.winter }],
+                ['autumn-before', { ...before511, date: seasonDates.autumn }],
+                ['winter-snow', { ...day513, date: seasonDates.winter, weather: 'snow' }],
+                [
+                  'winter-snow-ground',
+                  {
+                    ...day513,
+                    date: seasonDates.winter,
+                    weather: 'snow',
+                    precipitation: false,
+                  },
                 ],
-              ),
-              ['winter-before', { ...before511, date: seasonDates.winter }],
-              ['autumn-before', { ...before511, date: seasonDates.autumn }],
-              ['winter-snow', { ...day513, date: seasonDates.winter, weather: 'snow' }],
-              [
-                'winter-snow-ground',
-                {
-                  ...day513,
-                  date: seasonDates.winter,
-                  weather: 'snow',
-                  precipitation: false,
-                },
-              ],
-              // Solar noon at Munich: 12:20 CET on 21 December, 13:20 CEST on 21 June.
-              ['noon-winter', noon('2026-12-21', '12:20')],
-              ['noon-summer', noon('2026-06-21', '13:20')],
-            ]
-          : [
-              ['low', qualityPresets.low],
-              ['before', variants.base!],
-              ['balanced', { ...day513, blurStrength: 1 }],
-              ['blur', { ...day513, focalBlur: true, blurStrength: 1 }],
-            ];
+                // Solar noon at Munich: 12:20 CET on 21 December, 13:20 CEST on 21 June.
+                ['noon-winter', noon('2026-12-21', '12:20')],
+                ['noon-summer', noon('2026-06-21', '13:20')],
+              ]
+            : [
+                ['low', qualityPresets.low],
+                ['before', variants.base!],
+                ['balanced', { ...qualityPresets.balanced, blurStrength: 1 }],
+                ['blur', { ...qualityPresets.balanced, focalBlur: true, blurStrength: 1 }],
+              ];
       for (const view of shotViews ??
+        customViews?.map(([name]) => name as string) ??
         (seasonMode ? ['close', 'park'] : ['timed', 'close', 'far'])) {
         await look(view);
         for (const [name, visual] of shotVariants) {

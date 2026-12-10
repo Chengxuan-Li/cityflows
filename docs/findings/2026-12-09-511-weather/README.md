@@ -151,6 +151,19 @@ Attempts (the cloud layer, with rain, London City timed, where it is worst):
    pass (at most +6.3%) and are on from Balanced. Neither draws in the default clear weather, so Balanced's default
    frame is unchanged.
 
+Lead's reading (2026-12-09): clouds on from Balanced if every preset with its clouds stays within 10% of Balanced's
+clear frame. Measured with clouds (and rain or snow) on, against Balanced clear, GPU:
+
+| Preset | LCY timed | LCY far | Munich timed | Munich far |
+| --- | ---: | ---: | ---: | ---: |
+| Partly cloudy | +0.1% | **+10.9%** | +1.1% | **+12.8%** |
+| Overcast | -20.3% | -15.4% | -21.4% | -22.2% |
+| Rain | -6.6% | -9.8% | -18.1% | -13.7% |
+| Snow | -19.9% | -11.8% | -14.8% | -8.2% |
+
+Partly cloudy keeps the sun's shadow pass (55% of the clear day's direct light), so it gains nothing back and its far
+views exceed the bar: the clouds stay off under that reading too.
+
 Frame times (CPU and GPU together) varied by more than the GPU's differences between rounds (the machine ran other
 captures); the GPU timer is the measure, as in 510.
 

@@ -9,9 +9,10 @@ import {
 import { distance, nearestOnPolyline } from '../geo/polyline';
 import type { Vec2 } from '../geo/vec2';
 import type { CompiledCity } from '../network';
-import { gradeProfiles, profileHeightAt, roadStation } from '../network/heights';
+import { gradeProfiles, roadStation } from '../network/heights';
 import { style } from '../render/style';
 import type { Pick } from '../render/types';
+import { gradeAt, type RoadHeight } from './heights';
 
 export function vehicleScreenPoint(
   mesh: InstancedMesh,
@@ -65,14 +66,15 @@ export function pickVehicle3D(
 /** TASK-175: the lane drawn under a screen point in 3D. Each lane's centreline is projected at its
  * surface height (every 5 m on a ramp) and hit within half its projected width (at least 3 px);
  * where lanes overlap on screen the highest grade wins, as in the 2D picker. Lanes below ground
- * count only with "See below ground". */
+ * count only with "See below ground". `roads`: the profiles as drawn (TASK-515: with their lifts). */
 export function pickLane3D(
   city: CompiledCity,
   screen: Vec2,
   project: (p: Vec2, heightM: number) => Vec2,
   belowGround = false,
+  roads: readonly RoadHeight[] = gradeProfiles(city).roads,
 ): Pick | null {
-  const profiles = gradeProfiles(city).roads;
+  const profiles = roads;
   let hit: Pick | null = null,
     grade = -Infinity,
     best = Infinity;
@@ -80,7 +82,7 @@ export function pickLane3D(
     if ((lane.grade < 0 && !belowGround) || lane.grade < grade) continue;
     const road = city.roads[lane.road]!,
       profile = profiles[road.idx]!;
-    const flat = !profile.fromM && !profile.toM && !profile.deckM;
+    const flat = !profile.fromM && !profile.toM && !profile.deckM && !profile.lift;
     const points: Vec2[] = [lane.polyline[0]!];
     for (let i = 1; i < lane.polyline.length; i++) {
       const a = lane.polyline[i - 1]!,
@@ -89,7 +91,7 @@ export function pickLane3D(
       for (let j = 1; j <= steps; j++)
         points.push({ x: a.x + ((b.x - a.x) * j) / steps, y: a.y + ((b.y - a.y) * j) / steps });
     }
-    const heights = points.map((p) => (flat ? 0 : profileHeightAt(profile, roadStation(road, p))));
+    const heights = points.map((p) => (flat ? 0 : gradeAt(profile, roadStation(road, p))));
     const line = points.map((p, i) => project(p, heights[i]!));
     const { along, away } = nearestOnPolyline(line, screen);
     let i = 1,

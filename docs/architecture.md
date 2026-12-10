@@ -829,6 +829,20 @@ abreast of a point. Two surfaces 4.5 m or more apart (`levelClearanceM`: a 3.5 m
 ground is at ground level there. 2D grade groups, picking and shadows (`render/grades.ts`) and
 3D heights read these compiled grades, so the views and the simulation agree. The simulation
 uses levels only in lot exits (section 8); routing, demand and conflicts are unchanged.
+TASK-515 (render only): the 3D view raises a road bridge over an open waterway until its 0.8 m
+deck clears the waterway's navigation clearance (`network/navigation.ts`, TASK-509) over the
+waterway's drawn width, and ramps it down at no more than 8%, 4% on a motorway (DMRB CD 109
+Table 5.1), across continuation nodes onto the approaches, its own crest re-graded the same way
+(`raiseOverWaterways` in `render3d/heights.ts`). Junctions, dead ends, bus stops, place entrances,
+rail on or over the road, overpasses, footbridges and tunnels hold their heights and bound the
+rise to the same grade; a deck they hold short is left as it is and reported
+(`cityHeights(...).clearance`), not forced up, and no surface is lowered. A bridge is the road, the
+carriageways beside it over the same water (within 10 m) and the mapped footways beside any of them
+(within a 2.5 m pavement and their own width of the kerb): the footways take the same rise
+(`cityHeights(...).walks`, by walk link), all of it ramps at the footway's 6% (DIN 18040), and it
+rises as a whole or not at all.
+`laneHeightAt` keeps the grade profile: a raised stretch only gains height over what it already
+clears, so the levels the simulation tells apart are the same.
 
 `CParking` carries canonical identity/kind/access/capacity, owner place index (`-1` when
 unowned), centroid, entry/exit connector indices, initial occupancy fraction, resident count

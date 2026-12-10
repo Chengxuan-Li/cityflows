@@ -11,7 +11,8 @@ import { Color, Material, type Object3D } from 'three';
 //   snow on their foliage and twigs, not on a smooth face: their cover ends 25° steeper (at 85°),
 //   so a conifer's steep crown (about 70° in the map's kit) is half white.
 // The term is compiled in only while snow shows (`CF_SNOW`), so without it every program is as
-// before and Low draws exactly as it did.
+// before and Low draws exactly as it did. A material whose surfaces are partly snow-free (open
+// water in the context ground) defines `CF_SNOW_HERE` as a GLSL expression, 0 where none lies.
 
 export const snowUniforms = {
   snowCover: { value: 0 },
@@ -28,6 +29,9 @@ const chunk = `#include <normal_fragment_maps>
   vec3 snowUp = inverseTransformDirection(normal, viewMatrix);
   float snowPitch = degrees(acos(clamp(snowUp.y, -1.0, 1.0)));
   float snowShare = clamp((snowSteep - snowPitch) / 30.0, 0.0, 1.0);
+  #ifdef CF_SNOW_HERE
+  snowShare *= CF_SNOW_HERE;
+  #endif
   diffuseColor.rgb = mix(diffuseColor.rgb, snowColour, snowCover * snowLies * snowShare);
 }
 #endif`;

@@ -80,6 +80,10 @@ Munich and Boston on the same date differ: 20 March (Munich spring, Boston winte
 - Share by surface: open ground, land use, places and roofs 1; carriageways and their paint 0.2 (winter service ploughs
   and grits the roads first and traffic melts the rest, so roads stay darker); footways 0.5 (cleared along a narrow
   path); car parks 0.6; airside paving 0.2 (cleared under the airport's snow plan, ICAO Annex 14); tree crowns 0.7.
+- No snow on water (after the merge with TASK-512): open water does not hold snow, and rivers, canals and docks stay
+  open in an ordinary winter. TASK-512's water (flat or reflective) has its own materials, never snowy; the context
+  ground's water and waterway areas (on flat ground and on terrain, where TASK-488's lowered water is not drawn) carry
+  a surface index of their own, and the snow term multiplies by `step(vSurfaceIndex, 4.5)` there (`CF_SNOW_HERE`).
 - Colour: fresh snow's albedo of about 0.8 to 0.9, a white with a faint blue (0xf4f6f8); on the dark map palette the
   lightest ground tone (0x6b7178), as TASK-166 keeps that canvas dark.
 - Tied to the weather: the cover is `Weather.snowCover`, 1 in the snow preset and 0 in the others. The other map styles keep their
@@ -149,6 +153,7 @@ change. Dates: spring 20 April, summer 15 July, autumn 1 November, winter 15 Jan
 | `munich-winter-snow-ground.jpg` | the same with the falling snow off, to see the cover |
 | `munich-wide-autumn.jpg`, `munich-wide-snow.jpg` | the wider "close" view of TASK-510: autumn and snow cover over several blocks (trees far off draw as blobs) |
 | `lcy-snow.jpg` | London City in the snow preset: grass white, runway, taxiways and apron grey (airside 0.2) |
+| `york-ouse-snow.jpg`, `york-ouse-snow-falling.jpg` | after the merge with TASK-512: York, the Ouse at Ouse Bridge, 15 January in the snow preset (falling snow off, then on), Balanced with reflective water: the river stays open and mirrors the snow sky, its quay walls dark; roofs and ground white, roads darker, broadleaves bare, conifers green |
 | `munich-noon-winter.jpg`, `munich-noon-summer.jpg` | light mode Clock at solar noon, 21 December (12:20 CET) and 21 June (13:20 CEST), seasonal trees: the sun at 18.4 and 65.3 degrees, so the winter shadows run three to four storeys across the courtyards and the summer ones barely leave the walls |
 
 ## Open risks
@@ -162,7 +167,7 @@ change. Dates: spring 20 April, summer 15 July, autumn 1 November, winter 15 Jan
   colouring to leaf fall), so it is easy to miss on a calendar.
 - Deciduous by kit: evergreen broadleaves (holly, holm oak, cherry laurel) and larches (deciduous conifers) are
   drawn wrong in winter, as OSM's `leaf_cycle` does not reach the tree points.
-- Snow: context water on terrain takes the ground's snow (its material is the surroundings'); rail grass beds, parked
-  and moving vehicles, aircraft, street furniture and bridges get none. The other map styles (Diorama, Line, Low poly, Cartoon) have no snow.
-- The weather agent's last TASK-511 commit (clouds from Balanced) will be merged in by the lead; the frame costs above
-  are against 511 without it.
+- Snow: rail grass beds, parked and moving vehicles, aircraft, street furniture and bridges get none; frozen still
+  water (lake ice) stays dark too. The other map styles (Diorama, Line, Low poly, Cartoon) have no snow.
+- The frame costs above are against 511 before its last commits and without TASK-512's water; the merge with 512 added
+  only the water mask (one `step` in the context ground's shader while snow shows).

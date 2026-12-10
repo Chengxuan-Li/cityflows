@@ -1,5 +1,15 @@
 import { describe, expect, test } from 'vitest';
-import { Color, Group, InstancedMesh, Mesh, MeshLambertMaterial, PlaneGeometry } from 'three';
+import {
+  Color,
+  Group,
+  InstancedMesh,
+  Mesh,
+  MeshBasicMaterial,
+  MeshLambertMaterial,
+  PlaneGeometry,
+  Raycaster,
+  Vector3,
+} from 'three';
 import {
   currentPreset,
   defaultVisual,
@@ -16,7 +26,9 @@ import {
   type VisualSettings,
 } from '../../src/render/lighting';
 import type { Tree } from '../../src/render/vegetation';
+import { buildTerrainGround, groundMaterial } from '../../src/render3d/context';
 import { setSnow, snowUniforms, snowy } from '../../src/render3d/snow';
+import { createTerrain, groundMesh } from '../../src/render3d/terrain';
 import {
   blossomShare,
   buildVegetation,
@@ -269,5 +281,40 @@ describe('V513 presets', () => {
     void [seasonalTrees, snowCover];
     expect(currentPreset(parseVisual(stored))).toBe('low');
     expect(parseVisual({ ...stored, snowCover: true }).snowCover).toBe(true);
+  });
+});
+
+describe('V513 no snow on open water', () => {
+  test('context water carries the snow-free surface index, flat and on terrain', () => {
+    expect(groundMaterial().defines?.CF_SNOW_HERE).toBe('step(vSurfaceIndex, 4.5)');
+    const ring = (x: number, y: number, w: number, h: number) => [
+      { x, y },
+      { x: x + w, y },
+      { x: x + w, y: y + h },
+      { x, y: y + h },
+    ];
+    const terrain = createTerrain({
+      source: 'Test elevations',
+      originM: { x: 0, y: 0 },
+      cellM: 10,
+      cols: 2,
+      rows: 2,
+      baseM: 100,
+      heights: Buffer.from([0, 0, 100, 0, 200, 0, 44, 1]).toString('base64'),
+    });
+    const ground = groundMesh(terrain, { minX: 0, minY: 0, maxX: 10, maxY: 10 });
+    const result = buildTerrainGround(ground, [
+      { kind: 'area', class: 'green', rings: [ring(0, 0, 5, 10)] },
+      { kind: 'area', class: 'water', rings: [ring(5, 0, 5, 10)] },
+    ]);
+    const mesh = new Mesh(result.opaque, new MeshBasicMaterial());
+    const surfaceAt = (x: number, y: number) => {
+      const hit = new Raycaster(new Vector3(x, 500, y), new Vector3(0, -1, 0)).intersectObject(
+        mesh,
+      )[0]!;
+      return result.opaque.getAttribute('surfaceIndex').getX(hit.face!.a);
+    };
+    expect(surfaceAt(2, 5)).toBe(0);
+    expect(surfaceAt(8, 5)).toBe(5);
   });
 });
