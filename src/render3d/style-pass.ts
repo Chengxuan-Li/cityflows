@@ -45,7 +45,16 @@ import {
 } from './effects';
 import { smoothFacadeNormals } from './facade-normals';
 import { grassUniforms } from './grass';
-import { fragmentTail, head, looks, type DrawnStyle, type Element, type Part } from './style-looks';
+import { styleReflectionLayer } from './reflection';
+import {
+  fragmentTail,
+  head,
+  looks,
+  waterHead,
+  type DrawnStyle,
+  type Element,
+  type Part,
+} from './style-looks';
 import { Bloom, frameQuad, Occlusion, type Quad } from './style-frame';
 
 /** three's shadow lookup with contact hardening, for the styles that ask for it (the model city):
@@ -358,7 +367,16 @@ export class StylePass {
     styleShadowDepth: { value: 0.001 },
     styleSunView: { value: new Vector3(0, 1, 0) },
     styleCamera: { value: null as unknown },
+    styleCoverage: { value: 0 },
+    /** The frame pass's sky, for the water's reflection: its horizon (also the CIE sky's, in
+     * place of the scene's), its zenith, and whether the style takes the CIE sky. */
+    styleHorizon: { value: new Vector3() },
+    styleZenith: { value: new Vector3() },
+    styleCieSky: { value: 0 },
+    skyHorizon: { value: new Vector3() },
   };
+  /** The sun's direction in the world, for `styleSunView` in another camera's view. */
+  private readonly sunWorld = new Vector3(0, 1, 0);
   /** Per material, its variant in each style (the material itself where it has none). */
   private readonly copies = new Map<Material, Map<DrawnStyle, Material>>();
   private readonly blends = new Map<Material, Blend | null>();
@@ -480,6 +498,7 @@ export class StylePass {
       const at = shader.fragmentShader.lastIndexOf('}');
       shader.fragmentShader =
         head +
+        (e === 'water' ? waterHead : '') +
         shader.fragmentShader.slice(0, at) +
         fragmentTail(style, { ...part, windowed: windowed && !!look.seeded });
     };
@@ -695,7 +714,7 @@ export class StylePass {
         // The CIE pattern and the sun are the scene's; the horizon is the style's own colour, so the
         // sky stays the style's at every time of day whatever the theme's background.
         ...skyUniforms,
-        skyHorizon: { value: new Vector3() },
+        skyHorizon: this.uniforms.skyHorizon,
       },
       vertexShader: postVertex,
       fragmentShader: postFragment,
@@ -773,6 +792,7 @@ export class StylePass {
     sun: DirectionalLight,
     parts: StyleParts,
     blur?: { effects: EffectsFrame; overlay: Object3D },
+    reflect?: () => void,
   ) {
     const style = this.shown as DrawnStyle;
     const look = looks[style];
@@ -804,15 +824,14 @@ export class StylePass {
     const shadowCamera = sun.shadow.camera;
     uniforms.styleShadowDepth.value = 1 / Math.max(1, shadowCamera.far - shadowCamera.near);
     uniforms.stylePx.value = renderer.getPixelRatio();
-    uniforms.styleSunView.value
-      .set(dx, dy, dz)
-      .normalize()
-      .transformDirection(camera.matrixWorldInverse);
+    this.sunWorld.set(dx, dy, dz).normalize();
+    uniforms.styleSunView.value.copy(this.sunWorld).transformDirection(camera.matrixWorldInverse);
+    this.setSky(look, night);
     // The scene sets the shadow camera every frame, but its filter only when the settings change.
     const radius = sun.shadow.radius;
     this.sharpen(sun);
     const drawFrame = () => {
-      this.drawStyled(scene, style, parts, sun, radius, frame);
+      this.drawStyled(scene, style, parts, sun, radius, frame, reflect);
       this.finish(look, frame, filmic);
       if (!blur) {
         renderer.render(frame.scene, frame.screen);
@@ -839,15 +858,58 @@ export class StylePass {
     sun: DirectionalLight,
     radius: number,
     frame: NonNullable<StylePass['frame']>,
+    reflect?: () => void,
   ) {
     const swapped = this.swap(scene, style, parts);
     try {
+      // The water's reflection, in the style's variants (`reflected`), before the frame samples it.
+      reflect?.();
       this.into(frame.target, () => this.renderer.render(scene, this.camera));
     } finally {
       this.restore(swapped);
       sun.shadow.radius = radius;
     }
   }
+
+  /** Draws `scene` from `camera` (the water's mirrored camera, reflection.ts) in the variants that
+   * `draw` swapped in: lit for that camera's view, with coverage in alpha, and with the lights only
+   * the drawn styles reflect. */
+  reflected(scene: Scene, camera: PerspectiveCamera) {
+    const u = this.uniforms;
+    const view = u.styleCamera.value;
+    const sunView = this.toLight.copy(u.styleSunView.value);
+    u.styleCamera.value = camera.matrixWorld;
+    u.styleSunView.value.copy(this.sunWorld).transformDirection(camera.matrixWorldInverse);
+    u.styleCoverage.value = 1;
+    camera.layers.enable(styleReflectionLayer);
+    try {
+      this.renderer.render(scene, camera);
+    } finally {
+      camera.layers.disable(styleReflectionLayer);
+      u.styleCamera.value = view;
+      u.styleSunView.value.copy(sunView);
+      u.styleCoverage.value = 0;
+    }
+  }
+
+  /** The style's sky for this frame: the frame pass's horizon and zenith, and the water's. */
+  private setSky(look: (typeof looks)[DrawnStyle], night: number) {
+    const p = look.palette;
+    const horizon = this.colour.setHex(p.horizon).lerp(this.nightSky.setHex(look.frame.nightSky), night);
+    const zenith = this.zenith.setHex(p.zenith).lerp(this.nightSky, night);
+    if (look.frame.duskSky) {
+      const dusk = 4 * night * (1 - night);
+      for (const c of [horizon, zenith])
+        c.setRGB(c.r * (1 - 0.28 * dusk), c.g * (1 - 0.06 * dusk), c.b * (1 + 0.3 * dusk));
+    }
+    const u = this.uniforms;
+    u.styleHorizon.value.set(horizon.r, horizon.g, horizon.b);
+    u.skyHorizon.value.copy(u.styleHorizon.value);
+    u.styleZenith.value.set(zenith.r, zenith.g, zenith.b);
+    u.styleCieSky.value = look.frame.effects && this.sky ? 1 : 0;
+  }
+  private readonly nightSky = new Color();
+  private readonly zenith = new Color();
 
   /** The frame pass's settings for this frame. */
   private finish(
@@ -920,16 +982,9 @@ export class StylePass {
     u.drawn!.value = look.frame.drawn ? 1 : 0;
     u.glowFloor!.value = look.frame.glowFloor(night);
     u.pixelAngle!.value = pixelAngle;
-    const nightSky = this.colour.setHex(look.frame.nightSky);
-    (u.horizon!.value as Color).setHex(p.horizon).lerp(nightSky, night);
-    (u.zenith!.value as Color).setHex(p.zenith).lerp(nightSky, night);
-    if (look.frame.duskSky) {
-      const dusk = 4 * night * (1 - night);
-      for (const c of [u.horizon!.value as Color, u.zenith!.value as Color])
-        c.setRGB(c.r * (1 - 0.28 * dusk), c.g * (1 - 0.06 * dusk), c.b * (1 + 0.3 * dusk));
-    }
-    const h = u.horizon!.value as Color;
-    (u.skyHorizon!.value as Vector3).set(h.r, h.g, h.b);
+    const { styleHorizon, styleZenith } = this.uniforms;
+    (u.horizon!.value as Color).setRGB(...styleHorizon.value.toArray());
+    (u.zenith!.value as Color).setRGB(...styleZenith.value.toArray());
     (u.ink!.value as Color).setHex(p.ink).lerp(this.colour.setHex(p.inkNight), flip);
     (u.hazeColour!.value as Color).setHex(p.horizon).lerp(this.colour.setHex(0x2a3140), night);
     u.fogOn!.value = takes ? 1 : 0;

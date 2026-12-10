@@ -56,11 +56,12 @@ import {
   buildWater,
   nearestLevel,
   setReflective,
+  shoreDistance,
   skipWater,
   waterLevelAt,
   type Water,
 } from './water';
-import { reflect, WaterReflection } from './reflection';
+import { reflect, reflectInStyles, WaterReflection } from './reflection';
 import { setWaterWind, waterUniforms, waterWindOf } from './water-shader';
 import {
   defaultVisual,
@@ -327,6 +328,8 @@ export class Scene3D {
    * scene and shows its moving waves, as the last frame drew it. */
   private readonly reflection = new WaterReflection();
   private waterLook = { reflective: false, scene: false, moving: false, plane: 0 };
+  /** The drawn styles' water: metres to the bank, made when their reflective water first shows. */
+  private shore: { water: Water; grid: ReturnType<typeof shoreDistance> } | undefined;
   private waterFrameMs = 0;
   private readonly frustum = new Frustum();
   /** TASK-512: where the bridge piers stand, for their feet in the lowered water. */
@@ -658,6 +661,8 @@ export class Scene3D {
       ),
     };
     this.content.add(...Object.values(this.night));
+    // The drawn styles' water draws the street lamps out into streaks after dark.
+    reflectInStyles(this.street.heads, this.night.lampHalos);
     this.canvas.dataset.nightLights = JSON.stringify(
       Object.fromEntries(Object.entries(this.night).map(([key, mesh]) => [key, mesh.count])),
     );
@@ -1034,6 +1039,10 @@ export class Scene3D {
     put(this.content.getObjectByName('places'), 'place');
     put(this.lotSurface, 'lot');
     put(this.stripSurface, 'lot');
+    // The reflective water's surface; its wet line and the piers' feet are its children.
+    put(this.water?.surface, 'water');
+    for (const child of this.water?.surface.children ?? [])
+      put(child, child.name === 'pier feet' ? 'deck' : 'other');
     return { roots, airside: this.geometry?.airside };
   }
 
@@ -1106,6 +1115,8 @@ export class Scene3D {
       }
       const pitches = extras?.pitches ? pitchMarkings(features, groundAt, centre, 1500) : undefined;
       if (pitches) group.add(pitches.group);
+      // The guessed roofs, groves, props and plants show in the drawn styles' water.
+      reflect(group);
       this.scene.add(group);
       this.styleExtras = {
         group,
@@ -2301,20 +2312,25 @@ export class Scene3D {
         focus: this.camera.position.distanceTo(this.controls.target),
         toneMapped: true,
       };
-      if (
-        this.waterLook.scene &&
-        this.reflection.update(
-          this.renderer,
-          this.scene,
-          this.camera,
-          this.waterLook.plane,
-          this.reflectedView(),
-          this.water?.levels,
-        ) === 'deferred'
-      )
-        this.invalidate();
-      if (import.meta.env.MODE === 'test')
-        this.canvas.dataset.waterReflections = String(this.reflection.draws);
+      // A drawn style draws the reflection in its own variants, inside its draw.
+      const reflectWater = (draw?: (mirrored: PerspectiveCamera) => void) => {
+        if (
+          this.waterLook.scene &&
+          this.reflection.update(
+            this.renderer,
+            this.scene,
+            this.camera,
+            this.waterLook.plane,
+            this.reflectedView(),
+            this.water?.levels,
+            draw,
+          ) === 'deferred'
+        )
+          this.invalidate();
+        if (import.meta.env.MODE === 'test')
+          this.canvas.dataset.waterReflections = String(this.reflection.draws);
+      };
+      if (this.framed || this.styles.style === 'standard') reflectWater();
       if (this.framed) this.styles.drawStandard(this.scene, effects, this.labels.group);
       else if (this.styles.style === 'standard') this.renderer.render(this.scene, this.camera);
       else
@@ -2338,6 +2354,7 @@ export class Scene3D {
                 overlay: this.labels.group,
               }
             : undefined,
+          () => reflectWater((mirrored) => this.styles.reflected(this.scene, mirrored)),
         );
       return;
     }
@@ -2382,7 +2399,10 @@ export class Scene3D {
   private updateWater(plain: boolean, now: number) {
     const water = this.water,
       v = this.visual;
-    const reflective = !!water && plain && v.water === 'reflective';
+    // The drawn styles with a water look of their own draw it too, through their frame pass.
+    const style = this.styles.style;
+    const drawn = style !== 'standard' && !!looks[style].water && this.asSeen();
+    const reflective = !!water && (plain || drawn) && v.water === 'reflective';
     let visible = false,
       plane = this.waterLook.plane;
     if (water) {
@@ -2393,6 +2413,15 @@ export class Scene3D {
       }
       const shown = water.surface.visible;
       setReflective(water, reflective);
+      if (drawn && reflective && this.shore?.water !== water) {
+        this.shore?.grid?.texture.dispose();
+        const start = performance.now();
+        const grid = shoreDistance(water.rings);
+        this.shore = { water, grid };
+        waterUniforms.waterShore.value = grid?.texture ?? null;
+        waterUniforms.waterShoreRect.value.set(...(grid?.rect ?? [0, 0, 0, 0]));
+        this.canvas.dataset.waterShoreMs = (performance.now() - start).toFixed(1);
+      }
       if (water.surface.visible && !shown) this.compilePending = true;
       visible =
         water.surface.visible &&
@@ -2437,6 +2466,9 @@ export class Scene3D {
       this.vegetation?.group.id,
       this.vegetation?.natural.visible,
       this.vegetation?.street.visible,
+      this.styles.style,
+      this.styleExtras?.group.id,
+      this.styleExtras?.group.visible,
       this.footbridges?.visible,
       this.railVisible,
       this.belowGround,
@@ -2446,11 +2478,12 @@ export class Scene3D {
   /** TASK-510: whether Standard draws as the viewer sees it, with its effects; the drawn styles
    * keep their own sky and grade, and the debug views draw as before the effects. */
   private plainStandard() {
+    return this.styles.style === 'standard' && this.asSeen();
+  }
+  /** Whether the scene draws as the viewer sees it, not a debug view. */
+  private asSeen() {
     const debug = this.debug;
-    return (
-      this.styles.style === 'standard' &&
-      (!debug || (debug.rendered && debug.shading === 'normal' && !debug.overlays.wireframe))
-    );
+    return !debug || (debug.rendered && debug.shading === 'normal' && !debug.overlays.wireframe);
   }
 
   /** TASK-400: the debug views' settings for this view (null: off). */
@@ -2618,6 +2651,7 @@ export class Scene3D {
     this.styles.dispose();
     this.skyDome.dispose();
     this.reflection.dispose();
+    this.shore?.grid?.texture.dispose();
     this.clouds.dispose();
     this.precipitation.dispose();
     this.selection.geometry.dispose();

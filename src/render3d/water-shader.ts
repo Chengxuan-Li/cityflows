@@ -1,4 +1,11 @@
-import { Matrix4, MeshLambertMaterial, Vector2, type BufferGeometry, type Texture } from 'three';
+import {
+  Matrix4,
+  MeshLambertMaterial,
+  Vector2,
+  Vector4,
+  type BufferGeometry,
+  type Texture,
+} from 'three';
 import { fairWeather, skyGlsl, skyUniforms, type Weather } from './effects';
 
 // TASK-512: reflective water for the 3D view's Standard style. The surface keeps today's lit water
@@ -97,6 +104,10 @@ export const waterUniforms = {
   reflectHeight: { value: 1 },
   reflectLods: { value: 0 },
   tanHalfFov: { value: 0.4 },
+  /** The drawn styles' water: metres to the bank (water.ts `shoreDistance`), and where the grid
+   * lies (x, z of its corner, one over its width and depth; zero width: none). */
+  waterShore: { value: null as Texture | null },
+  waterShoreRect: { value: new Vector4(0, 0, 0, 0) },
 };
 
 const vertexDeclarations = `
@@ -120,7 +131,7 @@ const fragmentDeclarations = `
 uniform float waterTime, waterRain, reflectScene, reflectHeight, reflectLods, tanHalfFov;
 uniform vec2 waterWind;
 uniform sampler2D reflectMap, reflectDepth;
-uniform mat4 reflectTextureMatrix, reflectProjectionInverse;
+uniform mat4 reflectTextureMatrix, reflectView, reflectProjectionInverse;
 varying vec3 vWaterWorld, vFlow, vReflectView;
 varying vec2 vWave;
 varying vec4 vReflectUv;
@@ -204,6 +215,8 @@ void waterSurface() {
   waterNView = normalize( ( viewMatrix * vec4( waterN, 0.0 ) ).xyz );
   waterSigma2 = lost + 0.003 + 0.02 * waterRain;
 }
+// The blur's widest mip level: a drawn style may hold it lower (style-looks.ts).
+float waterLodCap = 32.0;
 // The reflected scene seen in the water at this point moved along the water by 'along' (m), for
 // the surface normal n with slope variance s2; its colour carries its coverage (alpha). Clear
 // where the point leaves the picture.
@@ -226,11 +239,20 @@ vec4 waterScene( vec3 n, float s2, vec2 along ) {
   // Rough water spreads the reflection over a cone of about 2σ: 2σL metres at the reflected
   // point, in pixels of the target seen from D + L.
   float metresPerPixel = ( toSurface + reach ) * 2.0 * tanHalfFov / reflectHeight;
-  float lod = clamp( log2( max( 1.0, 2.0 * sqrt( s2 ) * reach / metresPerPixel ) ), 0.0, reflectLods );
+  float lod = clamp( log2( max( 1.0, 2.0 * sqrt( s2 ) * reach / metresPerPixel ) ), 0.0, min( reflectLods, waterLodCap ) );
   // Off the picture (cropped to the water on screen), nothing.
   vec2 shiftedUv = shifted.xy / shifted.w;
   return all( greaterThanEqual( shiftedUv, vec2( 0.0 ) ) ) && all( lessThanEqual( shiftedUv, vec2( 1.0 ) ) )
     ? textureLod( reflectMap, shiftedUv, lod )
+    : vec4( 0.0 );
+}
+// The reflected scene at this point moved along the water, at mip level lod, without the waves'
+// shift: for the drawn styles' streaks of light.
+vec4 waterSceneAt( vec2 along, float lod ) {
+  vec4 projected = vReflectUv + reflectTextureMatrix * vec4( along.x, 0.0, along.y, 0.0 );
+  vec2 uv = projected.xy / projected.w;
+  return all( greaterThanEqual( uv, vec2( 0.0 ) ) ) && all( lessThanEqual( uv, vec2( 1.0 ) ) )
+    ? textureLod( reflectMap, uv, lod )
     : vec4( 0.0 );
 }
 // GGX with Smith's height-correlated visibility and Schlick's Fresnel for water.

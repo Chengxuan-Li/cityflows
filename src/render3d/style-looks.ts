@@ -29,6 +29,7 @@ export const element = {
   airside: 13,
   furniture: 14,
   place: 15,
+  water: 16,
 } as const;
 export type Element = keyof typeof element;
 
@@ -69,6 +70,9 @@ export interface Look {
   shade: Code;
   /** Darkens `col` by `styleNight`. */
   night: Code;
+  /** Reflective water's colour (water-shader.ts's surface): sets `col` by itself, night and all.
+   * A style without it keeps the flat water whatever the Water setting. */
+  water?: Code;
   /** After the night: lit windows and the like. */
   after?: Code;
   /** The materials' own glow (lamps, signals, lit windows) added back, times this. */
@@ -146,6 +150,12 @@ export const vec = (hex: number) => {
 /** Declarations every variant's fragment shader gets. */
 export const head = `
 uniform float styleSun, styleNight, styleFlip, stylePx, styleLow, styleSunUp, styleShadowDepth;
+// 1 while the water's reflection draws: alpha is coverage there, not the element.
+uniform float styleCoverage;
+// The style's sky (the frame pass's): its horizon and zenith, and whether it takes TASK-510's CIE
+// sky (skyColour, with the style's horizon) rather than a gradient between them.
+uniform vec3 styleHorizon, styleZenith;
+uniform float styleCieSky;
 // The scene's light, linear: the sun's colour times its intensity and the sky's, each relative to
 // the Day light, so the Visual quality panel's sun, sky fill, colour and exposure reach the styles
 // that light by them (the model city).
@@ -710,6 +720,163 @@ const openGround = (xz: string) =>
 
 const plainNight = (artificial: number) => artificial;
 
+/** Declarations the reflective water's variant gets (style-pass.ts), besides water-shader.ts's. */
+export const waterHead = `
+uniform sampler2D waterShore;
+uniform vec4 waterShoreRect;
+// Metres to the nearest bank (water.ts shoreDistance); far where there is no grid.
+float cfShore(vec2 xz) {
+  if (waterShoreRect.z <= 0.0) return 48.0;
+  return texture2D(waterShore, (xz - waterShoreRect.xy) * waterShoreRect.zw).r * 48.0;
+}
+`;
+
+/** The water's own frame, for every style's water: toward the camera, the distance, a pixel's
+ * size, the distance to the bank, the view's direction along the water, how calm it is. */
+const waterFrame = `vec3 wv = normalize(cameraPosition - vWaterWorld);
+    float wDist = distance(cameraPosition, vWaterWorld);
+    float wPixel = max(length(fwidth(vWaterWorld.xz)), 1e-4);
+    float wShore = cfShore(vWaterWorld.xz);
+    vec2 wAway = normalize(vWaterWorld.xz - cameraPosition.xz + vec2(1e-4, 0.0));
+    vec2 wWind = normalize(waterWind);
+    // The blur and calm: a fifth of the waves' unresolved slope variance (water-shader.ts) over
+    // calm water's, so a canal reads glassy where the physical surface would blur it as a lake's.
+    float wS2 = mix(0.003, waterSigma2, 0.2);
+    float wCalm = exp(-wS2 / 0.03);
+    vec3 wEye = normalize(vViewPosition);`;
+/** The style's sky toward the unit direction `r`: TASK-510's with the style's horizon, else the
+ * frame pass's gradient. */
+const styleSky = (r: string) =>
+  `(styleCieSky > 0.5 ? skyColour(${r}) : mix(styleHorizon, styleZenith, smoothstep(0.0, 0.7, ${r}.y)))`;
+
+/** The model city's water (docs/decisions/2026-12-09-model-city-style.md), after living-boston's
+ * (MIT): a dark green body that deepens away from the banks, the sky and the scene mixed in by
+ * Fresnel's law raised toward a mirror on calm water, soft ripples that bend the reflection, a
+ * reflection drawn out toward the viewer, lamps and lit windows stretched into broken columns
+ * after dark, and the sun's glint. In high dynamic range, as the rest of the style. */
+const modelWater: Code = () => `${waterFrame}
+    // Soft ripples over the physical waves (water-shader.ts): three octaves of value noise drifting
+    // with the wind, gentle on a canal, more on a river (by the waves' height), calmer by the quays,
+    // each fading where it would be finer than a few pixels.
+    float t = waterTime;
+    float amp = clamp(vWave.x * 1.1, 0.008, 0.035) * mix(0.45, 1.0, smoothstep(1.0, 8.0, wShore));
+    vec2 rs = waterNoiseGradient(vWaterWorld.xz / 6.5 + wWind * t * 0.07) * 0.9 * clamp(6.5 / (4.0 * wPixel) - 1.0, 0.0, 1.0)
+      + waterNoiseGradient(vWaterWorld.xz / 2.4 - wWind.yx * t * 0.16 + 3.7) * 0.55 * clamp(2.4 / (4.0 * wPixel) - 1.0, 0.0, 1.0)
+      + waterNoiseGradient(vWaterWorld.xz / 21.0 + wWind * t * 0.03 + 1.3) * 1.3;
+    vec3 n = normalize(waterN + vec3(-rs.x, 0.0, -rs.y) * amp);
+    // Glassier than the other styles: calm water sharp but for its ripples.
+    float s2 = mix(0.0008, waterSigma2, 0.08) + amp * amp * 0.5;
+    float fresnel = 0.0201 + 0.9799 * pow(1.0 - clamp(dot(n, wv), 0.0, 1.0), 5.0);
+    vec3 r = reflect(-wv, n);
+    r.y = abs(r.y);
+    r = normalize(r);
+    vec3 sky = ${styleSky('r')};
+    // The scene, three taps drawn out along the view: the ripples stretch a reflection toward the
+    // viewer, the more the farther it is.
+    vec4 sc = vec4(0.0);
+    float smear = wDist * amp * 0.08;
+    // Where the ray meets only sky the blur would spread the whole picture's lights over the
+    // water at night: a level and a half at most.
+    waterLodCap = 1.5;
+    if (reflectScene > 0.5)
+      sc = (waterScene(n, s2, -wAway * smear) + waterScene(n, s2, vec2(0.0))
+        + waterScene(n, s2, wAway * smear)) / 3.0;
+    // The quays darken the water at their foot: less sky reaches it.
+    float edge = smoothstep(0.0, 4.0, wShore);
+    vec3 env = (sc.rgb + (1.0 - sc.a) * sky) * mix(0.7, 1.0, edge);
+    // The body: green-grey by the banks, a deeper blue-green in the middle; lit by the sky dome and
+    // a little by the sun through the surface.
+    vec3 body = mix(vec3(0.085, 0.14, 0.12), vec3(0.03, 0.07, 0.08), smoothstep(1.0, 14.0, wShore));
+    vec3 dome = styleSkyFill * vec3(0.8, 0.88, 1.0);
+    body *= dome * mix(0.95, 0.42, styleHdr) * 1.2
+      + styleSunColour * shade * max(styleSunUp, 0.0) * mix(1.12, 2.8, styleHdr) * 0.5;
+    body *= mix(0.55, 1.0, edge);
+    body *= mix(vec3(1.0), vec3(0.08, 0.095, 0.125), styleNight);
+    // Fresnel's law, raised toward a mirror on calm water (as water-shader.ts's WATER_MIRROR), more
+    // where the scene stands over it.
+    float k = max(fresnel, mix(0.45, 0.75, wCalm) * mix(0.85, 1.0, sc.a));
+    col = mix(body, env, k);
+    // After dark, lamps and lit windows far up the water become broken columns toward the viewer:
+    // only what is brighter than daylight surfaces would be carries.
+    if (reflectScene > 0.5 && styleNight > 0.02) {
+      vec3 streak = vec3(0.0);
+      float thr = mix(3.0, 0.28, styleNight), reach = wDist * (0.06 + 1.5 * amp), tw = 0.0;
+      vec2 across = vec2(-wAway.y, wAway.x);
+      for (int i = 1; i <= 6; i++) {
+        float f = float(i) / 6.0, w = exp(-f * 2.4);
+        vec4 s = waterSceneAt(wAway * (f * f * reach) + across * (rs.x * amp * 1.2 * f * reach), 1.0);
+        streak += max(s.rgb - thr, 0.0) * w;
+        tw += w;
+      }
+      float broken = cfNoise(vec2(dot(vWaterWorld.xz, across) * 0.7, dot(vWaterWorld.xz, wAway) * 0.12) + wWind * t * 0.05);
+      col += streak / tw * (0.35 + 1.6 * smoothstep(0.35, 0.72, broken + rs.y * amp * 4.0)) * 4.0;
+    }
+    // The sun's glint and a sparkle of the ripples' crests.
+    vec3 nView = normalize((viewMatrix * vec4(n, 0.0)).xyz);
+    float alpha = max(sqrt(2.0 * s2), 0.025);
+    float glint = min(waterSpecular(nView, styleSunView, wEye, alpha) * clamp(dot(nView, styleSunView), 0.0, 1.0), 40.0);
+    col += styleSunColour * glint * shade * mix(0.5, 1.0, styleHdr) * (1.0 - styleLow * 0.6) * (1.0 - styleNight);`;
+
+/** The diorama's water: dark slate, its reflection grey and soft, as a model under dusk light. */
+const dioramaWater: Code = (p) => `${waterFrame}
+    base = ${vec(p.water)};
+    vec3 r = reflect(-wv, waterN);
+    r.y = abs(r.y);
+    r = normalize(r);
+    float fresnel = 0.0201 + 0.9799 * pow(1.0 - clamp(dot(waterN, wv), 0.0, 1.0), 5.0);
+    vec4 sc = reflectScene > 0.5 ? waterScene(waterN, wS2 + 0.012, vec2(0.0)) : vec4(0.0);
+    vec3 env = sc.rgb + (1.0 - sc.a) * ${styleSky('r')};
+    env = mix(vec3(dot(env, vec3(0.299, 0.587, 0.114))), env, 0.55) * 0.85;
+    vec3 body = base * 0.55 * mix(vec3(0.6, 0.63, 0.7), vec3(1.1, 1.06, 0.98), 0.3 + 0.7 * shade);
+    body *= mix(0.7, 1.0, smoothstep(0.0, 4.0, wShore));
+    body *= mix(vec3(1.0), vec3(0.85, 0.83, 0.86), styleNight);
+    col = mix(body, env, max(fresnel, 0.45 * wCalm));`;
+
+/** Low poly water: a sheet of flat triangles, each tilted its own way and turning slowly, so the
+ * sky and the scene break into facets; the style's soft light on each. */
+const lowpolyWater: Code = (p) => `${waterFrame}
+    base = ${vec(p.water)};
+    vec2 g = vWaterWorld.xz / 6.0;
+    vec2 skew = vec2(g.x - g.y * 0.57735, g.y * 1.1547);
+    vec2 cell = floor(skew), f = fract(skew);
+    float id = cfHash2(cell + (f.x > f.y ? vec2(0.37, 0.0) : vec2(0.0, 0.61)));
+    float turn = id * 6.2832 + waterTime * 0.25 * (0.5 + id);
+    vec2 tilt = vec2(cos(turn), sin(turn)) * (0.04 + 0.05 * fract(id * 7.31)) * mix(0.6, 1.0, smoothstep(0.0, 6.0, wShore));
+    vec3 n = normalize(vec3(-tilt.x, 1.0, -tilt.y));
+    vec3 r = reflect(-wv, n);
+    r.y = abs(r.y);
+    r = normalize(r);
+    float fresnel = 0.0201 + 0.9799 * pow(1.0 - clamp(dot(n, wv), 0.0, 1.0), 5.0);
+    vec4 sc = reflectScene > 0.5 ? waterScene(n, wS2 + 0.004, vec2(0.0)) : vec4(0.0);
+    vec3 env = sc.rgb + (1.0 - sc.a) * ${styleSky('r')};
+    float s = shade * smoothstep(0.0, 0.22, dot(normalize((viewMatrix * vec4(n, 0.0)).xyz), styleSunView));
+    vec3 body = base * mix(vec3(0.46, 0.53, 0.72), vec3(1.03, 1.0, 0.96), s) * (0.92 + 0.16 * id);
+    body *= mix(vec3(1.0), vec3(0.085, 0.12, 0.25), styleNight);
+    col = mix(body, env, max(fresnel, 0.42 * wCalm));`;
+
+/** Cartoon water: bright flat blue, the reflection reduced to two tones of it (dark under what
+ * stands over the water, light where it shows something bright), a pale band at grazing angles,
+ * white wave strokes that drift with the wind, and a hard glint. */
+const cartoonWater: Code = (p) => `${waterFrame}
+    base = ${vec(p.water)};
+    float lit = shade > 0.5 ? 0.96 : 0.0;
+    vec3 body = base * mix(vec3(0.32, 0.35, 0.58), vec3(1.0), lit);
+    body *= mix(vec3(1.0), vec3(0.085, 0.12, 0.25), styleNight);
+    vec4 sc = reflectScene > 0.5 ? waterScene(waterN, wS2, vec2(0.0)) : vec4(0.0);
+    float rl = dot(sc.rgb, vec3(0.3333)) / max(sc.a, 1e-3);
+    vec3 refl = rl > 0.75 ? sc.rgb / max(sc.a, 1e-3) : body * 0.6;
+    col = mix(body, refl, step(0.5, sc.a) * 0.8);
+    float fresnel = 0.0201 + 0.9799 * pow(1.0 - clamp(dot(waterN, wv), 0.0, 1.0), 5.0);
+    col = mix(col, styleHorizon * (1.0 - 0.8 * styleNight), step(0.3, fresnel) * 0.55 * (1.0 - step(0.5, sc.a)));
+    vec2 along = vec2(dot(vWaterWorld.xz, wWind), dot(vWaterWorld.xz, vec2(-wWind.y, wWind.x)));
+    float wave = cfNoise(along / vec2(2.8, 11.0) + vec2(waterTime * 0.08, 0.0));
+    float fw = fwidth(wave);
+    float stroke = (1.0 - smoothstep(0.0, fw * 1.5 + 0.004, abs(wave - 0.62))) * (1.0 - smoothstep(0.05, 0.12, fw));
+    col = mix(col, vec3(1.0) * (1.0 - 0.75 * styleNight), stroke * 0.8 * (1.0 - 0.6 * step(0.5, sc.a)));
+    vec3 nView = normalize((viewMatrix * vec4(waterN, 0.0)).xyz);
+    float glint = waterSpecular(nView, styleSunView, wEye, 0.08) * clamp(dot(nView, styleSunView), 0.0, 1.0);
+    col = mix(col, vec3(1.0), step(4.0, glint) * shade * (1.0 - styleNight));`;
+
 export const looks: Record<DrawnStyle, Look> = {
   lowpoly: {
     palette: {
@@ -733,6 +900,7 @@ export const looks: Record<DrawnStyle, Look> = {
     shade: () => `float s = shade * smoothstep(0.0, 0.22, ndl);
       col = base * mix(vec3(0.46, 0.53, 0.72) * (0.94 + 0.10 * sw.y), vec3(1.03, 1.0, 0.96) * (0.90 + 0.10 * sw.y), s);`,
     night: blueNight,
+    water: lowpolyWater,
     emissive: 1.9,
     stations: 'furniture',
     lots: 'walk',
@@ -770,6 +938,7 @@ export const looks: Record<DrawnStyle, Look> = {
       col = mix(vec3(dot(col, vec3(0.3333))), col, 1.14);
       col = pow(max(col, 0.0), vec3(1.13)) * 1.05;`,
     night: blueNight,
+    water: cartoonWater,
     emissive: 1.9,
     stations: 'furniture',
     lots: 'walk',
@@ -938,6 +1107,7 @@ export const looks: Record<DrawnStyle, Look> = {
             : 'vec3(0.08, 0.095, 0.125)'
       }, styleNight);`,
     after: () => 'col = mix(col, litCol * mix(0.9, 1.6, styleNight), pane * litw);',
+    water: modelWater,
     emissive: 2.4,
     stations: 'furniture',
     // Car parks are asphalt, as the streets are.
@@ -1011,6 +1181,7 @@ export const looks: Record<DrawnStyle, Look> = {
     // Dusk, not night: the finishes still read.
     night: () => 'col *= mix(vec3(1.0), vec3(0.85, 0.83, 0.86), styleNight);',
     after: () => 'col = mix(col, litCol * mix(0.9, 1.1, styleNight), pane * litw);',
+    water: dioramaWater,
     emissive: 1.9,
     stations: 'furniture',
     lots: 'walk',
@@ -1038,6 +1209,7 @@ export function fragmentTail(style: DrawnStyle, part: Part) {
   const base = (look.base[e] ?? sharedBase[e])?.(p, part) ?? '';
   // The diorama's buildings draw their own lit windows; the rest add the material's glow back.
   const glow = lambert && !(look.after && e === 'building');
+  const water = e === 'water' ? look.water : undefined;
   return `
   {
     vec3 sw = vec3(0.0, 1.0, 0.0);
@@ -1066,13 +1238,17 @@ export function fragmentTail(style: DrawnStyle, part: Part) {
     }
     vec3 base = diffuseColor.rgb;
     vec3 col;
-    ${base}
+    ${
+      water
+        ? water(p, part)
+        : `${base}
     ${look.shade(p, part)}
     ${look.night(p, part)}
     ${look.after?.(p, part) ?? ''}
-    ${glow ? `col += min(totalEmissiveRadiance * ${look.emissive.toFixed(2)}, vec3(1.7));` : ''}
+    ${glow ? `col += min(totalEmissiveRadiance * ${look.emissive.toFixed(2)}, vec3(1.7));` : ''}`
+    }
     if (any(isnan(col)) || any(isinf(col))) col = base;
-    gl_FragColor = vec4(col, ${(element[e] / 16).toFixed(4)});
+    gl_FragColor = vec4(col, max(styleCoverage, ${(element[e] / 16).toFixed(4)}));
   }
 }`;
 }
