@@ -278,10 +278,12 @@ describe('V341 settings', () => {
     expect(parseVisual({ style: 'diorama' }).style).toBe('diorama');
     // The model city style and its two frame effects (docs/decisions/2026-12-09-model-city-style.md).
     expect(parseVisual({ style: 'model' }).style).toBe('model');
+    // Malformed: the defaults, occlusion on and bloom off.
     expect(parseVisual({ ambientOcclusion: 'yes', bloom: 1 })).toMatchObject({
-      ambientOcclusion: false,
+      ambientOcclusion: true,
       bloom: false,
     });
+    expect(parseVisual({ ambientOcclusion: false })).toMatchObject({ ambientOcclusion: false });
     expect(parseVisual({ ambientOcclusion: true, bloom: true })).toMatchObject({
       ambientOcclusion: true,
       bloom: true,
@@ -306,9 +308,10 @@ describe('V341 settings', () => {
     expect(currentPreset({ ...defaultVisual, mode: 'night', exposure: 2 })).toBe('balanced');
     // So is the style.
     expect(currentPreset({ ...defaultVisual, style: 'line' })).toBe('balanced');
-    // Ambient occlusion and bloom cost more than the 10% rule allows, so they start at High.
-    for (const name of ['low', 'balanced'] as const)
-      expect(qualityPresets[name]).toMatchObject({ ambientOcclusion: false, bloom: false });
+    // Bloom costs more than the 10% rule allows, so it starts at High; ambient occlusion costs
+    // about 2% of the model city's frame, so it starts at Balanced.
+    expect(qualityPresets.low).toMatchObject({ ambientOcclusion: false, bloom: false });
+    expect(qualityPresets.balanced).toMatchObject({ ambientOcclusion: true, bloom: false });
     for (const name of ['high', 'ultra', 'cinematic'] as const)
       expect(qualityPresets[name]).toMatchObject({ ambientOcclusion: true, bloom: true });
     const cinematic = { ...defaultVisual, ...qualityPresets.cinematic };

@@ -2042,9 +2042,16 @@ export class Scene3D {
           this.styleParts(),
           // A drawn style keeps its own sky, haze and grade, unless it takes TASK-510's (the model
           // city); every one takes the focal blur.
-          v.focalBlur
+          // The model city keeps a mild tilt-shift with the tone curve on (above Low).
+          v.focalBlur || (looks[this.styles.style].frame.tiltShift && v.toneMapping !== 'off')
             ? {
-                effects: { ...effects, toneMapped: !!looks[this.styles.style].frame.effects },
+                effects: {
+                  ...effects,
+                  blurStrength: v.focalBlur
+                    ? v.blurStrength
+                    : looks[this.styles.style].frame.tiltShift!,
+                  toneMapped: !!looks[this.styles.style].frame.effects,
+                },
                 overlay: this.labels.group,
               }
             : undefined,

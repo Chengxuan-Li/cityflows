@@ -11,6 +11,7 @@ import {
   OrthographicCamera,
   PlaneGeometry,
   Scene,
+  ShaderChunk,
   ShaderMaterial,
   SrcAlphaFactor,
   Vector2,
@@ -30,6 +31,46 @@ import { FrameEffects, skyGlsl, skyUniforms, type EffectsFrame } from './effects
 import { smoothFacadeNormals } from './facade-normals';
 import { fragmentTail, head, looks, type DrawnStyle, type Element, type Part } from './style-looks';
 import { Bloom, frameQuad, Occlusion, type Quad } from './style-frame';
+
+/** three's shadow lookup with contact hardening, for the styles that ask for it (the model city):
+ * a search over a wide disk finds how far the blockers are from the surface, by testing the shadow
+ * map at two depths nearer the light, and the filter widens with that distance. A shadow is sharp
+ * where a wall meets the ground and blurs out under a tree's crown, as the reference renders' do.
+ * Twelve taps more than three's five, none where no blocker is in reach. */
+const pcf =
+  /shadow = \(\s*texture\( shadowMap, vec3\( shadowCoord\.xy \+ vogelDiskSample\( 0, 5[\s\S]*?\) \* 0\.2;/;
+export const contactShadowChunk = pcf.test(ShaderChunk.shadowmap_pars_fragment)
+  ? ShaderChunk.shadowmap_pars_fragment.replace(
+      pcf,
+      `#ifdef USE_REVERSED_DEPTH_BUFFER
+        float toLight = 1.0;
+      #else
+        float toLight = -1.0;
+      #endif
+      float o0 = 0.0, o1 = 0.0, o2 = 0.0;
+      vec2 searchR = shadowRadius * 4.0 * texelSize;
+      for (int i = 0; i < 4; i++) {
+        vec2 uv = shadowCoord.xy + vogelDiskSample(i, 4, phi + 1.3) * searchR;
+        o0 += 1.0 - texture(shadowMap, vec3(uv, shadowCoord.z));
+        o1 += 1.0 - texture(shadowMap, vec3(uv, shadowCoord.z + toLight * styleShadowDepth * 1.5));
+        o2 += 1.0 - texture(shadowMap, vec3(uv, shadowCoord.z + toLight * styleShadowDepth * 6.0));
+      }
+      if (o0 < 0.01) {
+        shadow = 1.0;
+      } else {
+        // The blockers' distance, roughly, in metres: 0 to 6.
+        float far = (o1 * 1.5 + o2 * 4.5) / o0;
+        radius *= clamp(0.45 + far * 0.6, 0.45, 4.0);
+        shadow = (
+          texture( shadowMap, vec3( shadowCoord.xy + vogelDiskSample( 0, 5, phi ) * radius, shadowCoord.z ) ) +
+          texture( shadowMap, vec3( shadowCoord.xy + vogelDiskSample( 1, 5, phi ) * radius, shadowCoord.z ) ) +
+          texture( shadowMap, vec3( shadowCoord.xy + vogelDiskSample( 2, 5, phi ) * radius, shadowCoord.z ) ) +
+          texture( shadowMap, vec3( shadowCoord.xy + vogelDiskSample( 3, 5, phi ) * radius, shadowCoord.z ) ) +
+          texture( shadowMap, vec3( shadowCoord.xy + vogelDiskSample( 4, 5, phi ) * radius, shadowCoord.z ) )
+        ) * 0.2;
+      }`,
+    )
+  : undefined;
 
 // The drawn styles' draw (docs/decisions/2026-12-08-map-styles.md). Like the debug views
 // (debug-passes.ts), each drawn material gets a variant per style that keeps its vertex stage
@@ -239,6 +280,8 @@ export class StylePass {
     styleLow: { value: 0 },
     /** The sun's height: the sine of its elevation. */
     styleSunUp: { value: 1 },
+    /** A metre in the sun's shadow map depth (its camera's near to far is 0 to 1). */
+    styleShadowDepth: { value: 0.001 },
     styleSunView: { value: new Vector3(0, 1, 0) },
     styleCamera: { value: null as unknown },
   };
@@ -345,6 +388,11 @@ export class StylePass {
     copy.onBeforeCompile = (shader, renderer) => {
       source.onBeforeCompile(shader, renderer);
       Object.assign(shader.uniforms, uniforms);
+      if (look.frame.contactShadows && contactShadowChunk)
+        shader.fragmentShader = shader.fragmentShader.replace(
+          '#include <shadowmap_pars_fragment>',
+          contactShadowChunk,
+        );
       const windowed = shader.fragmentShader.includes('varying vec3 vWindowInfo');
       if (windowed && look.seeded) {
         // The building's seed, for its finish and its lit-window pattern by day as by night.
@@ -625,6 +673,8 @@ export class StylePass {
     const height = dy / Math.max(1e-6, Math.hypot(dx, dy, dz));
     uniforms.styleLow.value = Math.max(night, 1 - Math.min(1, Math.max(0, (height - 0.04) / 0.06)));
     uniforms.styleSunUp.value = height;
+    const shadowCamera = sun.shadow.camera;
+    uniforms.styleShadowDepth.value = 1 / Math.max(1, shadowCamera.far - shadowCamera.near);
     uniforms.stylePx.value = renderer.getPixelRatio();
     uniforms.styleSunView.value
       .set(dx, dy, dz)

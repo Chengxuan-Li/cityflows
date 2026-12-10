@@ -188,7 +188,7 @@ export const defaultVisual: VisualSettings = {
   renderScale: 1,
   dropLines: true,
   style: 'standard',
-  ambientOcclusion: false,
+  ambientOcclusion: true,
   bloom: false,
   toneMapping: 'highlights',
   sky: true,
@@ -253,7 +253,8 @@ export const qualityPresets: Record<QualityPreset, PresetFields> = {
     speciesMix: 'map',
     foliageColour: 'map',
     renderScale: 1,
-    ambientOcclusion: false,
+    // About 2% of the model city's frame (docs/decisions/2026-12-09-model-city-style.md).
+    ambientOcclusion: true,
     bloom: false,
     ...effects,
   },

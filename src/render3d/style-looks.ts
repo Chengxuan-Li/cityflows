@@ -101,6 +101,12 @@ export interface Look {
     bloom?: boolean;
     /** Takes TASK-510's sky, its tone curve and its haze setting (effects.ts). */
     effects?: boolean;
+    /** Shadows sharp at contact, blurring with the blocker's distance (style-pass.ts). */
+    contactShadows?: boolean;
+    /** Keeps the shadow filter's soft edge rather than drawing it as a line. */
+    softShade?: boolean;
+    /** A mild focal blur with the tone curve on, when the focal blur setting is off. */
+    tiltShift?: number;
   };
   /** Street lamps: the pools' size and brightness and the halos' brightness, over the map's. */
   lamps?: { poolScale: number; poolGlow: number; haloGlow: number };
@@ -132,7 +138,7 @@ export const vec = (hex: number) => {
 
 /** Declarations every variant's fragment shader gets. */
 export const head = `
-uniform float styleSun, styleNight, styleFlip, stylePx, styleLow, styleSunUp;
+uniform float styleSun, styleNight, styleFlip, stylePx, styleLow, styleSunUp, styleShadowDepth;
 uniform vec3 styleSunView;
 uniform mat4 styleCamera;
 // Lines a fixed distance apart on screen but anchored to the surface: u is a surface coordinate,
@@ -439,7 +445,11 @@ const modelBuilding: Code = (_p, { windowed }) => `vec3 sv = vColor.rgb;
 /** The model city's light: a warm low sun, a sky-blue fill from above and a green-grey bounce
  * from below, so shade is cool and never black. */
 const modelShade: Code = (_p, { e }) => `float s = shade * clamp(ndl, 0.0, 1.0);
-      vec3 amb = mix(vec3(0.4, 0.38, 0.31), vec3(0.5, 0.55, 0.64), 0.5 + 0.5 * sw.y);
+      // The fill: the sky from above, cool, and the sunlit ground's bounce from below and the side,
+      // warm, so the shade reads blue-grey against warm sunlit brick and keeps half its light.
+      float skyward = 0.5 + 0.5 * sw.y;
+      vec3 skyFill = vec3(0.47, 0.55, 0.72), bounce = vec3(0.56, 0.45, 0.34);
+      vec3 amb = skyFill * mix(0.55, 1.0, skyward) + bounce * (1.0 - skyward) * 0.55;
       ${
         e === 'tree'
           ? `s = shade * clamp(ndl * 0.75 + 0.25, 0.0, 1.0); // light wraps a little round a crown
@@ -451,8 +461,10 @@ const modelShade: Code = (_p, { e }) => `float s = shade * clamp(ndl, 0.0, 1.0);
       // The sun warms as it lowers: near white at midday, amber in the last hours.
       float golden = 1.0 - smoothstep(0.12, 0.6, styleSunUp);
       vec3 sunC = mix(vec3(1.1, 1.03, 0.95), vec3(1.32, 1.03, 0.74), golden);
-      amb *= mix(vec3(1.0), vec3(1.04, 0.99, 0.92), golden);
-      col = base * (amb * 0.9 + sunC * s * 1.1);
+      // Low sun: the sky fill bluer, the bounce warmer, the split stronger.
+      amb *= mix(vec3(1.0), vec3(0.94, 0.98, 1.1), golden * skyward);
+      amb += bounce * golden * (1.0 - skyward) * 0.25;
+      col = base * (amb * 1.15 + sunC * s * 0.95);
       col = mix(col, winCol * (0.85 + 0.35 * s), pane * (1.0 - litw));`;
 
 /** The night of lowpoly and cartoon: blue dark with a warm dusk on the way. */
@@ -713,7 +725,7 @@ export const looks: Record<DrawnStyle, Look> = {
       groundCover: true,
     },
     frame: {
-      outline: 0.15,
+      outline: 0.1,
       haze: true,
       drawn: false,
       nightSky: 0x0d1420,
@@ -725,6 +737,9 @@ export const looks: Record<DrawnStyle, Look> = {
       occlusion: true,
       bloom: true,
       effects: true,
+      contactShadows: true,
+      softShade: true,
+      tiltShift: 0.45,
     },
   },
   // Buildings and windows are chosen in the shader (dioramaBuilding); the palette is the rest.
@@ -805,7 +820,11 @@ export function fragmentTail(style: DrawnStyle, part: Part) {
     ndl = dot(nv, styleSunView);
     float smoothNdl = dot(normal, styleSunView);
     float raw = styleSun * dot(reflectedLight.directDiffuse, vec3(1.0)) / max(dot(diffuseColor.rgb, vec3(1.0)), 0.004);
-    shade = smoothNdl > 0.02 ? smoothstep(0.40, 0.60, raw / smoothNdl) : 0.0;
+    shade = smoothNdl > 0.02 ? ${
+      look.frame.softShade
+        ? 'smoothstep(0.03, 0.97, raw / smoothNdl)'
+        : 'smoothstep(0.40, 0.60, raw / smoothNdl)'
+    } : 0.0;
     shade = mix(shade, 1.0, styleLow);
     ndl = mix(ndl, 0.25 + 0.75 * max(sw.y, 0.0), styleNight);
     wp = (styleCamera * vec4(-vViewPosition, 1.0)).xyz;

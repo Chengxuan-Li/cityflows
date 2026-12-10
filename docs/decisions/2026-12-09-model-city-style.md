@@ -101,6 +101,22 @@ The look is a model city: solid, warm, readable from a few kilometres up, and st
   - The fill is a hemisphere: sky blue from above, green-grey bounce from below.
   - Facing the sun lifts saturation slightly.
   - Shade is cool and never below a fixed floor.
+- **Soft light (owner request of 9 Dec, after a reference frame with blurred tree shadows on facades):**
+  - The shadow filter's soft edge is kept as it is. The other drawn styles still draw it as a line
+    (`smoothstep(0.4, 0.6)`), which had made the Edge width slider all but invisible in the model style.
+  - **Contact-hardening shadows** (`contactShadowChunk`, style-pass.ts): three's PCF lookup, extended with a
+    search over a disk four times the filter radius. It tests the shadow map at the surface's depth and 1.5 m and
+    6 m nearer the sun, estimates how far the blockers are, and widens the filter from 0.45× to 4× with that
+    distance. A wall's shadow stays sharp at its foot; a crown's shadow on a facade blurs out. Twelve taps more
+    than three's five, skipped where no blocker is in reach. Only the model style asks for it.
+  - **Fill:** cool sky from above, warm bounce from the sunlit ground below and to the side. Shade keeps about
+    40% of the sunlit level before the tone curve, about half after it. At golden hour the sky fill turns bluer
+    and the bounce warmer.
+  - **Tilt-shift:** a mild focal blur (strength 0.45) whenever the tone curve is on (above Low), with the focal
+    blur setting off. Turning the setting on uses its own strength.
+  - **Ambient occlusion** now starts at Balanced: it measured about 2% of the model style's GPU frame. Bloom stays
+    at High.
+  - Outlines are lighter: 0.1 of full ink, down from 0.15.
 - **Buildings, by the building's seed:**
   - Finishes, by share: red brick (several shades, about 55%), dark brown brick, buff brick, white render, grey
     concrete, and dark glass for tall buildings.
@@ -226,7 +242,7 @@ The look is a model city: solid, warm, readable from a few kilometres up, and st
 
 ### Settings
 
-- Two new visual settings: `ambientOcclusion` and `bloom`, on at High and Ultra, off at Low and Balanced.
+- Two new visual settings: `ambientOcclusion` (on from Balanced) and `bloom` (on from High).
 - `shadowSoftness` (0.25–3, default 1): the soft-shadow edge width, shown as "Edge width" under Shadows when Soft
   is on. It scales the PCF disk radius in every style.
 - They act only in the model style for now. The panel shows them in 3D when the model style is selected.
