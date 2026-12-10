@@ -8,7 +8,8 @@ import {
 } from 'three';
 import { fairWeather, skyGlsl, skyUniforms, type Weather } from './effects';
 
-// TASK-512: reflective water for the 3D view's Standard style. The surface keeps today's lit water
+// TASK-512: reflective water for the 3D view's Standard style; the drawn styles take its waves,
+// roughness and reflection and colour it their own way (style-looks.ts). The surface keeps today's lit water
 // colour and mixes in what it reflects by Fresnel's law; waves tilt the surface, rough water blurs
 // the reflection, and the sun leaves a glint. Rules and their reasons:
 // - Fresnel: Schlick's approximation for water, n = 1.33, so F0 = ((n − 1) / (n + 1))² = 0.0201:

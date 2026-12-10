@@ -215,7 +215,7 @@ The look is a model city: solid, warm, readable from a few kilometres up, and st
 - **Ground:**
   - Grass varies in tone over about 30 m.
   - Sand and gravel areas are pale and warm.
-  - Water keeps the palette colour until TASK-512.
+  - Water: see Water below.
 
 ### Frame pass
 
@@ -363,6 +363,43 @@ The look is a model city: solid, warm, readable from a few kilometres up, and st
 - **Ground:** the darkened ground keeps a little green and the road a little blue, as in the night references.
 - In the model style the lamp pools are drawn 1.3× wider and 1.2× brighter, the halos 1.4× brighter.
 
+### Water (TASK-512 in the drawn styles, 10 Dec)
+
+- **What it takes from Standard:** the reflective surface (`water-shader.ts`): its waves, roughness, sky and
+  reflected scene. The drawn styles colour it in their own variant (`style-looks.ts`, the `water` element), drawn
+  through their frame pass, and the reflected scene is drawn with their variants too (`StylePass.reflected`).
+- **Settings:** as Standard. Flat draws exactly as before in every style (checked pixel for pixel against the
+  branch's base). Reflective follows the Water setting; the reflected scene only where Reflected scene is on, which
+  no preset turns on (Standard measured +12% while moving, TASK-512). Low stays flat.
+- **From living-boston's water:** Fresnel's law raised toward a mirror on calm water; a body colour by the distance
+  to the bank (green-grey by the quays, deeper blue-green in the middle), lit by the sky dome and a little by the
+  sun; three drifting octaves of noise for the ripples, faded where finer than a few pixels; after dark only what is
+  brighter than daylight surfaces is drawn out into streaks toward the viewer, broken by noise. Done here in the
+  style's own light and grade, with the app's own waves and sky; nothing copied.
+- **Distance to the bank:** a grid of 2 m cells (at most 2,048 a side) over the water's rings, a chamfer distance
+  up to 48 m in one byte, made once when a drawn style's reflective water first shows (`water.ts`
+  `shoreDistance`).
+- **Model city:**
+  - Ripples by the waves' height: glassy on the Stadtgraben, more texture on the Trave, calmer within 8 m of a quay.
+  - The reflection's blur is a fifth of the unresolved waves' over calm water's, plus the ripples': facades and
+    trees show as soft wobbling colour, not the lake-like smear Standard's physical blur gives a canal seen far off.
+    The blur never spreads past a level and a half of mips, so a night picture's lights do not wash the water.
+  - The water darkens within 4 m of the quays (less sky reaches it).
+  - After dark the lamps' heads and halos are drawn in the reflection too (only in the drawn styles' pass), and
+    lit windows and lamps stretch into broken columns. With Reflected scene off, the sky alone: warm by day, dark at
+    night.
+  - The sun's glint by Standard's GGX, in the style's high dynamic range.
+- **Diorama:** the dark slate of its palette, the reflection grey and soft, as a model under dusk light.
+- **Low poly:** flat triangles of 6 m, each tilted its own way and turning slowly, so sky and scene break into
+  facets.
+- **Cartoon:** its bright flat blue, unshadowed like its flat water, the reflection in two tones, a pale band at
+  grazing angles, white wave strokes drifting with the wind, a hard glint.
+- **Line:** keeps the flat water. Ink on paper in two tones; a reflection would be a third, photographic layer.
+- The frame pass draws no edges inside the water: its waves would otherwise outline themselves (the cartoon's far
+  water went dark with them).
+- Left: the reflected windows blur to colour at a distance. The diorama draws its flat water near white (as
+  before), so switching it to reflective, slate, is a visible change.
+
 ### Labels
 
 - With the model style shown, labels use a serif stack: `Georgia, "Times New Roman", "Liberation Serif",
@@ -392,7 +429,7 @@ The look is a model city: solid, warm, readable from a few kilometres up, and st
 - The serif labels depend on fonts installed on the viewer's system.
 - Not done here:
   - cycle lanes (owner);
-  - water, weather and season;
+  - weather and season;
   - sky, haze, tone and blur (510–513), taken when they merge.
 
 ### Measured

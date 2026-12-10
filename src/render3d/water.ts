@@ -395,8 +395,8 @@ export function buildWater(
 
 /** How far each point of the water lies from its nearest bank, for the drawn styles' water
  * (style-looks.ts): the rings filled into a grid of `cellM` cells (coarser over a very large city,
- * at most 2048 a side) by even-odd scanlines, then a chamfer distance (Borgefors's 3-4, as
- * 1 and 1.4 cells) to the nearest cell outside. In the texture, metres over `SHORE_MAX_M`. */
+ * at most 2048 a side) by even-odd scanlines, then a chamfer distance (steps of 1 and √2 cells)
+ * to the nearest cell outside. In the texture, metres over `SHORE_MAX_M`. */
 export const SHORE_MAX_M = 48;
 export function shoreDistance(rings: readonly (readonly Vec2[])[], cellM = 2) {
   let minX = Infinity,

@@ -897,7 +897,9 @@ export class StylePass {
   /** The style's sky for this frame: the frame pass's horizon and zenith, and the water's. */
   private setSky(look: (typeof looks)[DrawnStyle], night: number) {
     const p = look.palette;
-    const horizon = this.colour.setHex(p.horizon).lerp(this.nightSky.setHex(look.frame.nightSky), night);
+    const horizon = this.colour
+      .setHex(p.horizon)
+      .lerp(this.nightSky.setHex(look.frame.nightSky), night);
     const zenith = this.zenith.setHex(p.zenith).lerp(this.nightSky, night);
     if (look.frame.duskSky) {
       const dusk = 4 * night * (1 - night);

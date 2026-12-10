@@ -2391,11 +2391,11 @@ export class Scene3D {
     }
   }
 
-  /** TASK-512: the water's look for this frame: reflective only in Standard as the viewer sees it
-   * (the drawn styles and the debug views keep the flat water), reflecting the scene where the
-   * setting asks, mirrored in the level of the water nearest the orbit target. The waves move by
-   * the clock, held still for a viewer who prefers reduced motion, and in tests unless the view
-   * draws continuously, so pictures repeat. */
+  /** TASK-512: the water's look for this frame: reflective in Standard and in the drawn styles with
+   * a water look of their own as the viewer sees them (the line style and the debug views keep the
+   * flat water), reflecting the scene where the setting asks, mirrored in the level of the water
+   * nearest the orbit target. The waves move by the clock, held still for a viewer who prefers
+   * reduced motion, and in tests unless the view draws continuously, so pictures repeat. */
   private updateWater(plain: boolean, now: number) {
     const water = this.water,
       v = this.visual;

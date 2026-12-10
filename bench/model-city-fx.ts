@@ -12,7 +12,10 @@ import { railFrameTiming } from '../tests/e2e/rail-frame-timing';
 // round, medians over the rounds against Standard at Balanced. No pictures: comparison renders of
 // this style stay local.
 // Usage: node --experimental-strip-types --import ./bench/register.ts bench/model-city-fx.ts <out-dir>
-//   [--rounds N] [--frames N] [--places luebeck,munich]
+//   [--rounds N] [--frames N] [--places luebeck,munich] [--only a,b] [--orbit]
+//   [--at x,y,zoom,pitch,bearing]
+// --only times the named variants (and base); --orbit turns the camera 0.1 degree a frame while
+// sampling, so the water's reflected scene draws every frame; --at times that view, not the first.
 // Set CITYFLOWS_SHOTS_URL to use a running `vite --mode test` server.
 
 const args = process.argv.slice(2);
@@ -26,6 +29,9 @@ const rounds = Number(option('rounds') ?? 5);
 const frames = Number(option('frames') ?? 240);
 const warm = 40;
 const places = (option('places') ?? 'luebeck,munich').split(',');
+const only = option('only')?.split(',');
+const orbit = args.includes('--orbit');
+const at = option('at')?.split(',').map(Number);
 
 const balanced = { ...qualityPresets.balanced, blurStrength: 1 };
 const high = { ...qualityPresets.high, blurStrength: 1 };
@@ -47,7 +53,17 @@ const variants: Record<string, Partial<VisualSettings>> = {
   // The height fog: the model city at Balanced without its haze, and in fog lying low.
   modelNoHaze: { ...balanced, style: 'model', haze: false },
   modelLowFog: { ...balanced, style: 'model', weather: 'fog', fogHeight: 40 },
+  // The water (TASK-512): flat, reflective as Balanced and High have it, and with the scene.
+  modelAgxFlat: { ...balanced, style: 'model', toneMapping: 'agx', water: 'flat' },
+  modelAgxScene: { ...balanced, style: 'model', toneMapping: 'agx', waterScene: true },
+  modelHighAgxFlat: { ...high, style: 'model', toneMapping: 'agx', water: 'flat' },
+  modelHighAgxScene: { ...high, style: 'model', toneMapping: 'agx', waterScene: true },
+  cartoonFlat: { ...balanced, style: 'cartoon', water: 'flat' },
+  cartoon: { ...balanced, style: 'cartoon' },
 };
+if (only)
+  for (const name of Object.keys(variants))
+    if (name !== 'base' && !only.includes(name)) delete variants[name];
 const settle = (page: Page, n: number) =>
   page.evaluate(async (n) => {
     for (let i = 0; i < n; i++) await new Promise((r) => requestAnimationFrame(r));
@@ -68,12 +84,30 @@ const gpuTime = async (page: Page) =>
  * frames while the 3D view draws every frame, checked to hold one render per frame; and the mean
  * GPU time of the frames' draws (the view's timer query, `data-gpu-time`). */
 async function sample(page: Page) {
+  const start = (await page.evaluate(() => window.cityflows!.view3D!()))!;
+  if (orbit)
+    await page.evaluate((start) => {
+      const api = window.cityflows!;
+      window.cityflowsRenderContinuously = true;
+      let i = 0;
+      const turn = () => {
+        if (!window.cityflowsRenderContinuously) return;
+        api.setView3D!(start.centre, start.zoom, start.pitch, start.bearing + 0.1 * i++);
+        requestAnimationFrame(turn);
+      };
+      turn();
+    }, start);
   const before = await gpuTime(page);
   const { frameMs } = await railFrameTiming(page, 'cityflows:render3d', {
     frames: frames + warm,
     warm,
   });
   const after = await gpuTime(page);
+  if (orbit)
+    await page.evaluate(
+      (v) => window.cityflows!.setView3D!(v.centre, v.zoom, v.pitch, v.bearing),
+      start,
+    );
   return { frameMs, gpuMs: (after.totalMs - before.totalMs) / (after.frames - before.frames) };
 }
 
@@ -161,6 +195,12 @@ async function main() {
         const info = gl.getExtension('WEBGL_debug_renderer_info');
         return info ? String(gl.getParameter(info.UNMASKED_RENDERER_WEBGL)) : 'unknown';
       });
+      if (at)
+        await page.evaluate(
+          ([x, y, zoom, pitch, bearing]) =>
+            window.cityflows!.setView3D!({ x: x!, y: y! }, zoom!, pitch!, bearing!),
+          at,
+        );
       const first = (await page.evaluate(() => window.cityflows!.view3D!()))!;
       const times: Record<string, { frameMs: number; gpuMs: number }[]> = Object.fromEntries(
         Object.keys(variants).map((name) => [name, []]),

@@ -1219,7 +1219,7 @@ export function fragmentTail(style: DrawnStyle, part: Part) {
     ${
       lambert
         ? `vec3 sf = normalize(cross(dFdx(vViewPosition), dFdy(vViewPosition)));
-    ${water ? "vec3 nv = normalize((viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz);" : `vec3 nv = ${look.flat ? 'sf' : 'normal'};`}
+    ${water ? 'vec3 nv = normalize((viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz);' : `vec3 nv = ${look.flat ? 'sf' : 'normal'};`}
     sw = normalize((vec4(nv, 0.0) * viewMatrix).xyz);
     ndl = dot(nv, styleSunView);
     float smoothNdl = dot(${water ? 'nv' : 'normal'}, styleSunView);
