@@ -184,6 +184,20 @@ describe('V516 shaders', () => {
     }
   });
 
+  test('a clear sky leaves a material as it was, so nothing recompiles', () => {
+    const material = new MeshLambertMaterial();
+    const [hook, key, version] = [
+      material.onBeforeCompile,
+      material.customProgramCacheKey(),
+      material.version,
+    ];
+    expect(weatherMaterial(material, 'road', false)).toBe(false);
+    expect(material.onBeforeCompile).toBe(hook);
+    expect(material.customProgramCacheKey()).toBe(key);
+    expect(material.version).toBe(version);
+    expect(material.userData.surfaceKind).toBeUndefined();
+  });
+
   test('each kind compiles its own program', () => {
     const keys = surfaceKinds.map((kind) => {
       const material = new MeshLambertMaterial();

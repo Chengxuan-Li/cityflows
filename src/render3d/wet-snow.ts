@@ -423,8 +423,10 @@ cfwWorld = ( vec4( -vViewPosition, 0.0 ) * viewMatrix ).xyz + cameraPosition;
 }
 
 /** Gives `material` the weather's code for `kind` (once: the first kind found for it stays) and
- * turns it on or off. Returns whether its programs change. */
+ * turns it on or off. Returns whether its programs change. A material is left untouched until the
+ * weather first turns it on, so a clear sky never recompiles anything. */
 export function weatherMaterial(material: MeshLambertMaterial, kind: SurfaceKind, on: boolean) {
+  if (!on && material.userData.surfaceKind === undefined) return false;
   if (material.userData.surfaceKind === undefined) {
     material.userData.surfaceKind = kind;
     const previous = material.onBeforeCompile;
