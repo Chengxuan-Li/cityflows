@@ -47,7 +47,8 @@ import { currentMS, waterMaterial } from './water-shader';
  */
 const PIECE_M = 8;
 const URBAN_M = 14;
-const STENCIL = 1;
+/** The stencil bit the ground skips: the lowered water, rail cuttings and tunnel trenches. */
+export const GROUND_STENCIL = 1;
 const GROUND_M = -0.04;
 /** TASK-512: the wet line on a quay wall: from the water up this far, this far in front of the wall
  * (dark, as wet stone is; the water's waves wet a band a few centimetres to a decimetre high). */
@@ -499,7 +500,7 @@ export function groundFootprint(geometry: BufferGeometry) {
       depthWrite: false,
       depthTest: false,
       stencilWrite: true,
-      stencilRef: STENCIL,
+      stencilRef: GROUND_STENCIL,
       stencilFunc: AlwaysStencilFunc,
       stencilZPass: ReplaceStencilOp,
       stencilFail: ReplaceStencilOp,
@@ -517,7 +518,8 @@ export function skipWater(material: Material, skip = true) {
   if (material.stencilWrite === skip) return;
   material.stencilWrite = skip;
   material.stencilWriteMask = 0;
-  material.stencilRef = STENCIL;
+  material.stencilRef = GROUND_STENCIL;
+  material.stencilFuncMask = GROUND_STENCIL;
   material.stencilFunc = NotEqualStencilFunc;
   material.needsUpdate = true;
 }

@@ -91,6 +91,7 @@ import { ParkedCars3D } from './parked-cars';
 import { buildWalk } from './walk';
 import { buildFootbridges } from './footbridges';
 import { buildRail, pickRail3D } from './rail';
+import { buildTunnels, markTrench, skipTrench } from './tunnels';
 import { buildCatenary } from './catenary';
 import { Trains3D } from './trains';
 import { Aircraft3D } from './aircraft';
@@ -182,6 +183,8 @@ export class Scene3D {
   private content = new Group();
   private city: CompiledCity | undefined;
   private rail: ReturnType<typeof buildRail> | undefined;
+  /** Road trenches and portals, and every tunnel's mouth. */
+  private tunnels: ReturnType<typeof buildTunnels> | undefined;
   private railVisible = true;
   private catenary: ReturnType<typeof buildCatenary> | undefined;
   private overheadVisible = true;
@@ -409,6 +412,12 @@ export class Scene3D {
     const terrain = geometry.heights.terrain;
     const platformPools: LightPoint[] = [];
     this.rail = buildRail(city, renderedSource, geometry.heights);
+    this.tunnels = buildTunnels(city, geometry.heights, this.rail.heights);
+    const cutting = this.rail.group.getObjectByName('rail cutting footprint');
+    if (cutting) markTrench(cutting as Mesh);
+    const opensGround = this.tunnels.opensGround || this.rail.opensGround;
+    this.content.add(this.tunnels.group);
+    this.canvas.dataset.tunnels = JSON.stringify(this.tunnels.counts);
     this.crossingStates = undefined;
     if (city.rail) {
       const table = trainTimetable(city.rail);
@@ -548,7 +557,7 @@ export class Scene3D {
       this.content.add(caster);
     }
     const asphalt = add(geometry.surfaces, style.asphalt, !terrain.grid);
-    const walk = buildWalk(city, renderedSource, geometry.heights);
+    const walk = buildWalk(city, renderedSource, geometry.heights, this.tunnels.rings);
     this.walk = {
       sidewalks: add(walk.sidewalks, this.palette.walk.sidewalk, false),
       footways: add(walk.footways, this.palette.walk.footway, false),
@@ -569,7 +578,7 @@ export class Scene3D {
     this.canvas.dataset.treeCap = String(placed.capped);
     // TASK-509: none in a rail cutting, where the ground is open.
     this.trees = {
-      trees: placed.trees.filter((t) => !this.rail?.inCutting(t.pos)),
+      trees: placed.trees.filter((t) => !this.rail?.inCutting(t.pos) && !this.tunnels?.open(t.pos)),
       groundAt: (p) => terrain.groundAt(p.x, p.y),
     };
     this.treeLook = '';
@@ -609,6 +618,7 @@ export class Scene3D {
     ];
     const lots = lotGeometry(city, renderedSource, terrain);
     this.lotSurface = add(lots.surface, this.palette.context.parking, false);
+    if (opensGround) skipTrench(this.lotSurface.material);
     const strips = stripGeometry(city, renderedSource, geometry.heights);
     add(strips.surface, style.context.parking, false);
     add(strips.paint, style.stall, false);
@@ -622,6 +632,7 @@ export class Scene3D {
     const places = add(geometry.places, 0xffffff, false);
     places.material.vertexColors = true;
     places.name = 'places';
+    if (opensGround) skipTrench(places.material);
     places.visible = this.placesVisible;
     if (geometry.airside) add(geometry.airside, 0xffffff, false).material.vertexColors = true;
     this.buildings = add(
@@ -918,6 +929,8 @@ export class Scene3D {
     put(this.parkedCars?.group, 'vehicle');
     put(this.walkers.mesh, 'vehicle');
     put(this.rail?.group, 'rail');
+    put(this.tunnels?.group, 'deck');
+    put(this.tunnels?.mouths, 'other');
     put(this.catenary?.group, 'rail');
     put(this.trains?.group, 'vehicle');
     put(this.stations?.group, 'station');
@@ -1301,6 +1314,7 @@ export class Scene3D {
     this.belowGround = enabled;
     this.rail?.setBelowGround(enabled);
     this.catenary?.setBelowGround(enabled);
+    this.tunnels?.setBelowGround(enabled);
     if (this.surroundings) this.surroundings.material.opacity = enabled ? 0.4 : 1;
     this.applyWater();
     this.updateTerrainBackdrop();
@@ -1464,8 +1478,8 @@ export class Scene3D {
           material.needsUpdate = true;
         }
     }
-    // TASK-509: and the rail cuttings' footprint, which marks the same stencil.
-    const skip = shown || !!this.rail?.opensGround;
+    // TASK-509: and the rail cuttings' and the tunnel trenches' footprints, which mark it too.
+    const skip = shown || !!this.rail?.opensGround || !!this.tunnels?.opensGround;
     for (const material of [this.ground?.material, this.surroundings?.material])
       if (material) skipWater(material, skip);
     if (this.basemap) this.basemap.skipWater = skip;

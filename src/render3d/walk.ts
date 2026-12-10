@@ -9,6 +9,7 @@ import type { CityGeometry } from '../render/types';
 import { cumulativeLengths, distance, nearestOnPolyline, pointInPolygon } from '../geo/polyline';
 import type { Vec2 } from '../geo/vec2';
 import { computeVertexNormals } from './buffers';
+import { outsideTrench } from './tunnels';
 
 type Heights = ReturnType<typeof cityHeights>;
 const paving = 0.14;
@@ -305,7 +306,14 @@ export function walkHeight(
   };
 }
 
-export function buildWalk(city: CompiledCity, source: CityGeometry, heights: Heights) {
+/** Walks at grade leave the open tunnel trenches (outlined by `trench`, tunnels.ts) uncovered. */
+export function buildWalk(
+  city: CompiledCity,
+  source: CityGeometry,
+  heights: Heights,
+  trench: Vec2[][] = [],
+) {
+  const outside = outsideTrench(trench);
   const sidewalks: number[] = [],
     footways: number[] = [],
     steps: number[] = [];
@@ -401,7 +409,9 @@ export function buildWalk(city: CompiledCity, source: CityGeometry, heights: Hei
       }
       target.push(r.x, zr, r.y, q.x, zq, q.y, p.x, zp, p.y);
     };
-    for (const [p, q, r] of shape.polygons) emit(p!, q!, r!, z(p!), z(q!), z(r!));
+    for (const triangle of shape.polygons)
+      for (const [p, q, r] of ground ? outside(triangle) : [triangle])
+        emit(p!, q!, r!, z(p!), z(q!), z(r!));
     for (const [a, b] of shape.hatches) {
       const dx = b!.x - a!.x,
         dy = b!.y - a!.y,

@@ -2,6 +2,7 @@ import {
   AdditiveBlending,
   Color,
   CustomBlending,
+  DepthStencilFormat,
   DepthTexture,
   HalfFloatType,
   Mesh,
@@ -23,6 +24,7 @@ import {
   type MeshLambertMaterial,
   type Object3D,
   type PerspectiveCamera,
+  UnsignedInt248Type,
   type WebGLRenderer,
 } from 'three';
 import type { MapStyle, SceneLight } from '../render/lighting';
@@ -455,10 +457,14 @@ export class StylePass {
   }
 
   private makeFrame() {
-    const depth = new DepthTexture(1, 1);
+    // With a stencil, as the canvas has: the ground skips the lowered water and the open cuttings
+    // and trenches by it (water.ts, tunnels.ts).
+    const depth = new DepthTexture(1, 1, UnsignedInt248Type);
+    depth.format = DepthStencilFormat;
     const target = new WebGLRenderTarget(1, 1, {
       type: HalfFloatType,
       depthTexture: depth,
+      stencilBuffer: true,
       samples: this.renderer.getPixelRatio() >= 2 ? 0 : 4,
     });
     const material = new ShaderMaterial({
