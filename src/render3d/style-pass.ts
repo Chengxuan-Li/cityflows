@@ -169,7 +169,18 @@ uniform vec4 lightsRect;
 uniform vec2 cityLight;
 uniform float scatter;
 uniform vec3 skyGlow;
+uniform vec3 nightSky;
 varying vec2 vUv;
+// Where a ray from o along the unit d, len long, is below the height h: from x to y (none if y <= x).
+vec2 below(vec3 o, vec3 d, float len, float h) {
+  if (o.y > h) return d.y < -1e-4 ? vec2((h - o.y) / d.y, len) : vec2(len, 0.0);
+  return vec2(0.0, d.y > 1e-4 ? min(len, (h - o.y) / d.y) : len);
+}
+// The height fog's mean density times t along a straight ray from the height yc to yq, exactly.
+float airDepth(float yc, float yq, float t) {
+  float a = max(0.0, yc - fogBase) / fogHeight, b = max(0.0, yq - fogBase) / fogHeight;
+  return t * (abs(b - a) < 1e-3 ? exp(-a) : (exp(-a) - exp(-b)) / (b - a));
+}
 vec3 viewAt(vec2 uv) {
   vec4 v = projectionInverse * vec4(uv * 2.0 - 1.0, texture2D(tDepth, uv).x * 2.0 - 1.0, 1.0);
   return v.xyz / v.w;
@@ -192,7 +203,7 @@ void main() {
   vec3 dir = normalize((cameraWorld * vec4(farView.xyz / farView.w, 0.0)).xyz);
   if (sky) rgb = cieSky > 0.5 ? skyColour(dir) : mix(horizon, zenith, smoothstep(0.35, 1.0, vUv.y));
   // The city's light on the air at night, brightest at the horizon.
-  if (sky) rgb += skyGlow * exp(-max(dir.y, 0.0) * 7.0);
+  if (sky) rgb += nightSky * (1.0 - 0.5 * max(dir.y, 0.0)) + skyGlow * exp(-abs(dir.y) * 7.0);
   if (aoOn > 0.0 && !sky) {
     // The half-resolution occlusion, blurred over four bilinear taps as it is read.
     vec2 t = 1.5 / resolution;
@@ -263,7 +274,7 @@ void main() {
   if (haze > 0.0 && !sky) {
     vec3 p = viewAt(vUv);
     // With TASK-510's sky the air takes the sky's colour at the horizon behind it, sun glow and all.
-    vec3 air = (cieSky > 0.5 ? skyColour(normalize(vec3(dir.x, 0.0, dir.z) + vec3(0.0, 1e-3, 0.0))) : hazeColour) + skyGlow;
+    vec3 air = (cieSky > 0.5 ? skyColour(normalize(vec3(dir.x, 0.0, dir.z) + vec3(0.0, 1e-3, 0.0))) : hazeColour) + nightSky + skyGlow;
     if (fogOn > 0.5) {
       // Height fog: Standard's haze (effects.ts, Koschmieder's law squared over the air past the
       // subject) with an air density exp(-h / H) over the subject's ground, integrated along the
@@ -282,45 +293,46 @@ void main() {
     }
   }
   if (scatter > 0.0) {
-    // Lamp light scattered by the air toward the eye (the model city at night): the view ray is
-    // marched through the air near the ground, where the light grid's lamps light it, in eight
-    // steps closer together near the eye and jittered per pixel. Under each lamp a column of light
-    // that narrows toward the head (the pool's profile raised to a higher power with height); over
-    // a lit street or block a dome of light that thins upward. Each step adds what it scatters
-    // (the coefficient times the height fog's density) times what still reaches the eye.
+    // Lamp light scattered by the air toward the eye (the model city at night), marched along the
+    // view ray through the light grid with a jitter per pixel. Two marches: six steps where the ray
+    // is below the lamp heads, through a column of light under each lamp that narrows toward its
+    // head (the pool's profile raised to a higher power with height); four steps, closer together
+    // near the eye, through the 60 m of air over the ground, a dome of light over every lit street
+    // and block that thins upward. Each step adds what it scatters (the coefficient times the
+    // height fog's density) times what still reaches the eye.
     vec3 cam = cameraWorld[3].xyz;
     vec3 ray = (sky ? cam + dir * 4000.0 : (cameraWorld * vec4(viewAt(vUv), 1.0)).xyz) - cam;
     float len = length(ray);
     vec3 rd = ray / max(len, 1e-3);
-    float top = fogBase + 60.0;
-    float t0 = 0.0, t1 = len;
-    if (cam.y > top) t0 = rd.y < -1e-4 ? (top - cam.y) / rd.y : len;
-    else if (rd.y > 1e-4) t1 = min(len, (top - cam.y) / rd.y);
-    if (t1 > t0) {
-      // The air above the layer, on the way down to it.
-      float a = max(0.0, cam.y - fogBase) / fogHeight, b = max(0.0, top - fogBase) / fogHeight;
-      float mean0 = abs(a - b) < 1e-3 ? exp(-a) : (exp(-b) - exp(-a)) / (a - b);
-      float transmit = exp(-scatter * t0 * mean0);
-      float jitter = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
-      float lamps = 0.0, glow = 0.0, prev = t0;
-      for (int i = 0; i < 8; i++) {
-        float f = (float(i) + jitter) / 8.0;
-        float t = t0 + (t1 - t0) * f * f;
-        float dt = max(t - prev, (t1 - t0) * 0.5 / 64.0);
-        prev = t;
-        vec3 q = cam + rd * t;
-        float above = max(q.y - fogBase, 0.0);
-        vec3 l = texture2D(tLights, (q.xz - lightsRect.xy) * lightsRect.zw).rgb;
-        float under = 1.0 - smoothstep(6.0, 11.0, above);
-        // Long steps cannot find a lamp's column: they take the street's mean light instead.
-        float column = mix(pow(l.r, mix(1.0, 4.0, min(above / 9.0, 1.0))), l.g * 0.2, smoothstep(4.0, 24.0, dt));
-        float s = scatter * exp(-above / fogHeight) * dt * transmit;
-        lamps += s * column * under;
-        glow += s * (l.g * cityLight.x * 0.3 + l.b * cityLight.y * 0.4) * exp(-above / 25.0);
-        transmit *= exp(-scatter * exp(-above / fogHeight) * dt);
-      }
-      rgb += (lamps * cityLight.x * 1.6 + glow * 0.15) * vec3(1.0, 0.66, 0.38);
+    // Past the model's edge the sky's rays stop at the ground, not under the city.
+    if (sky && rd.y < -1e-4) len = min(len, max(0.0, (fogBase - cam.y) / rd.y));
+    float jitter = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+    float lamps = 0.0, glow = 0.0;
+    vec2 span = below(cam, rd, len, fogBase + 11.0);
+    float dt = (span.y - span.x) / 6.0;
+    // Long steps cannot find a lamp's column: they take the street's mean light instead.
+    float coarse = smoothstep(4.0, 24.0, dt);
+    for (int i = 0; i < 6; i++) {
+      if (dt <= 0.0) break;
+      float t = span.x + (float(i) + jitter) * dt;
+      vec3 q = cam + rd * t;
+      float above = max(q.y - fogBase, 0.0);
+      vec3 l = texture2D(tLights, (q.xz - lightsRect.xy) * lightsRect.zw).rgb;
+      float column = mix(pow(l.r, mix(1.0, 4.0, min(above / 9.0, 1.0))), l.g * 0.2, coarse);
+      lamps += column * (1.0 - smoothstep(6.0, 11.0, above)) * exp(-above / fogHeight - scatter * airDepth(cam.y, q.y, t)) * dt;
     }
+    span = below(cam, rd, len, fogBase + 60.0);
+    for (int i = 0; i < 4; i++) {
+      if (span.y <= span.x) break;
+      float f0 = (float(i) + jitter) / 4.0, f1 = (float(i) + 1.0 + jitter) / 4.0;
+      float t = span.x + (span.y - span.x) * f0 * f0;
+      vec3 q = cam + rd * t;
+      float above = max(q.y - fogBase, 0.0);
+      vec3 l = texture2D(tLights, (q.xz - lightsRect.xy) * lightsRect.zw).rgb;
+      glow += (l.g * cityLight.x * 0.3 + l.b * cityLight.y * 0.4) * exp(-above / 25.0)
+        * exp(-above / fogHeight - scatter * airDepth(cam.y, q.y, t)) * (span.y - span.x) * (f1 * f1 - f0 * f0);
+    }
+    rgb += scatter * (lamps * cityLight.x * 6.0 + glow * 0.4) * vec3(1.0, 0.66, 0.38);
   }
   if (night > 0.02 && bloomOn < 0.5) {
     // Light spreads a little round lamps and lit windows.
@@ -754,6 +766,7 @@ export class StylePass {
         cityLight: { value: new Vector2() },
         scatter: { value: 0 },
         skyGlow: { value: new Vector3() },
+        nightSky: { value: new Vector3() },
         px: { value: 1 },
         drawn: { value: 0 },
         cameraWorld: { value: this.camera.matrixWorld },
@@ -1019,13 +1032,15 @@ export class StylePass {
       u.fogHeight!.value = this.fog.heightM;
       u.fogBase!.value = this.subject.y;
     }
-    this.nightAir(u, takes && hazy && this.uniforms.styleNight.value > 0.02);
+    this.nightAir(u, takes, takes && hazy && this.uniforms.styleNight.value > 0.02);
   }
 
   /** The model city's night air: lamp light scattered by the fog, and the city's glow in the sky. */
-  private nightAir(u: Record<string, { value: unknown }>, on: boolean) {
+  private nightAir(u: Record<string, { value: unknown }>, model: boolean, on: boolean) {
     const grid = this.lights;
     const night = this.uniforms.styleNight.value;
+    // A dark blue night sky rather than black, lighter at the horizon.
+    (u.nightSky!.value as Vector3).set(0.008, 0.011, 0.028).multiplyScalar(model ? night : 0);
     const city = this.uniforms.styleCityLight.value;
     const scatter = on && grid ? nightScatter(this.fog) : 0;
     u.scatter!.value = scatter * night;
@@ -1047,7 +1062,7 @@ export class StylePass {
       }
     // Clouds over a city reflect its light; the air between scatters it.
     const level =
-      (sum / 25) * 0.05 * (1 + 1.5 * this.fog.cover) * Math.sqrt(scatter / clearScatter) * night;
+      (sum / 25) * 0.025 * (1 + 1.5 * this.fog.cover) * Math.sqrt(scatter / clearScatter) * night;
     glow.set(level, level * 0.62, level * 0.36);
   }
 

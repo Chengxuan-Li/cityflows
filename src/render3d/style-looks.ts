@@ -651,10 +651,10 @@ const modelBuilding: Code = (_p, { windowed }) => `vec3 sv = vColor.rgb;
 
 // The model city's night light, linear, before the tone curve: the sky's (times the scene's sky
 // fill), the moon's (times the moon's level) and the city's warm light (times the light grid).
-const NIGHT_SKY = '1.0',
-  NIGHT_MOON = '0.25',
-  NIGHT_LAMPS = '0.5',
-  NIGHT_WINDOWS = '0.12';
+const NIGHT_SKY = '0.4',
+  NIGHT_MOON = '0.03',
+  NIGHT_LAMPS = '0.1',
+  NIGHT_WINDOWS = '0.04';
 
 /** The model city's light, from the scene's (docs/decisions/2026-12-09-model-city-style.md): the
  * sun in its own colour, and a fill of two parts. The sky dome lights what faces up, cool; a wall
@@ -693,14 +693,14 @@ const modelShade: Code = (_p, { e, windowed }) => `float s = shade * clamp(ndl, 
       vec3 nightLight = vec3(0.0);
       if (styleNight > 0.0) {
         float skyLum = dot(styleSkyFill, vec3(0.2126, 0.7152, 0.0722));
-        vec3 nightSky = styleSkyFill * vec3(1.2, 1.0, 1.0) * clamp(sqrt(0.12 / max(skyLum, 1e-4)), 1.0, 2.6);
+        vec3 nightSky = skyLum * vec3(0.6, 0.72, 1.4) * clamp(sqrt(0.12 / max(skyLum, 1e-4)), 1.0, 2.6);
         vec3 moonDir = normalize((vec4(styleSunView, 0.0) * viewMatrix).xyz);
         float moon = clamp(dot(sw, moonDir), 0.0, 1.0);
         vec3 city = cfLights(wp.xz);
         float above = wp.y - styleGround;
         float wall = 1.0 - step(0.6, sw.y);
         float lamps = city.x * (1.0 - smoothstep(3.0, 14.0, above)) * mix(0.25, 1.0, wall)
-          + city.y * mix(0.5, 0.2, smoothstep(5.0, 30.0, above));
+          + city.y * 0.2 * (1.0 - smoothstep(4.0, 20.0, above));
         float windows = city.z * mix(0.12, 0.4, wall);
         nightLight = nightSky * mix(0.3, 1.0, skyward) * ${NIGHT_SKY}
           + vec3(0.62, 0.72, 1.0) * dot(styleSunColour, vec3(0.2126, 0.7152, 0.0722)) * moon * ${NIGHT_MOON}

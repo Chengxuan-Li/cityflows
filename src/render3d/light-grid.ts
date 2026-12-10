@@ -44,7 +44,7 @@ export function lightGrid(
     maxX = Math.max(maxX, builtRect[0] + 1 / builtRect[2]);
     maxY = Math.max(maxY, builtRect[1] + 1 / builtRect[3]);
   }
-  if (!(maxX > minX && maxY > minY)) return undefined;
+  if (!Number.isFinite(minX)) return undefined;
   const pad = broadM * 2;
   minX -= pad;
   minY -= pad;
@@ -95,12 +95,12 @@ export function lightGrid(
       blur(field, tmp, true);
       blur(tmp, field, false);
     }
-  // A street lit along its length averages about a fifth of a pool's peak: that reads as 1.
+  // A street lit along its length averages about a twelfth of a pool's peak: that reads as 1.
   const bytes = new Uint8Array(w * h * 4);
   const byte = (v: number) => Math.round(Math.min(1, v) * 255);
   for (let k = 0; k < w * h; k++) {
     bytes[k * 4] = byte(pools[k]!);
-    bytes[k * 4 + 1] = byte(glow[k]! * 5);
+    bytes[k * 4 + 1] = byte(glow[k]! * 12);
     bytes[k * 4 + 2] = byte(town[k]!);
     bytes[k * 4 + 3] = 255;
   }

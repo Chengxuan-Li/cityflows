@@ -12,7 +12,7 @@ import { railFrameTiming } from '../tests/e2e/rail-frame-timing';
 // round, medians over the rounds against Standard at Balanced. No pictures: comparison renders of
 // this style stay local.
 // Usage: node --experimental-strip-types --import ./bench/register.ts bench/model-city-fx.ts <out-dir>
-//   [--rounds N] [--frames N] [--places luebeck,munich]
+//   [--rounds N] [--frames N] [--places luebeck,munich] [--variants model,modelNight,...]
 // Set CITYFLOWS_SHOTS_URL to use a running `vite --mode test` server.
 
 const args = process.argv.slice(2);
@@ -28,6 +28,7 @@ const warm = 40;
 const places = (option('places') ?? 'luebeck,munich').split(',');
 
 const balanced = { ...qualityPresets.balanced, blurStrength: 1 };
+const night = { mode: 'fixed', date: '2026-06-20', time: '22:30', lampMode: 'auto' } as const;
 const high = { ...qualityPresets.high, blurStrength: 1 };
 /** Standard and the model city at Balanced, then the model city at High without its frame effects,
  * with each and with both (High as shipped). */
@@ -47,7 +48,20 @@ const variants: Record<string, Partial<VisualSettings>> = {
   // The height fog: the model city at Balanced without its haze, and in fog lying low.
   modelNoHaze: { ...balanced, style: 'model', haze: false },
   modelLowFog: { ...balanced, style: 'model', weather: 'fog', fogHeight: 40 },
+  // Night (22:30 at midsummer, the lamps on): the night light and the lamp light the air scatters,
+  // clear and in fog, at Balanced and High.
+  modelNight: { ...balanced, style: 'model', ...night },
+  modelNightFog: { ...balanced, style: 'model', ...night, weather: 'fog' },
+  modelHighNight: { ...high, style: 'model', ...night },
+  modelHighNightFog: { ...high, style: 'model', ...night, weather: 'fog' },
 };
+// The day variants keep the clock's light; the night ones set their own.
+for (const [name, visual] of Object.entries(variants))
+  if (!name.includes('Night')) Object.assign(visual, { mode: 'day' });
+const only = option('variants')?.split(',');
+if (only)
+  for (const name of Object.keys(variants))
+    if (name !== 'base' && !only.includes(name)) delete variants[name];
 const settle = (page: Page, n: number) =>
   page.evaluate(async (n) => {
     for (let i = 0; i < n; i++) await new Promise((r) => requestAnimationFrame(r));
