@@ -1804,10 +1804,13 @@ export class Scene3D {
     this.camera.updateProjectionMatrix();
     this.camera.updateMatrixWorld();
     const now = performance.now();
+    // Labels settle by the clock (120 ms and three animation frames still), so a test capture's two
+    // frames could straddle the settling: a capture places them at once instead.
     if (
       this.labels.update(
         { camera: this.camera, width: this.canvas.clientWidth, height: this.canvas.clientHeight },
         now,
+        import.meta.env.MODE === 'test' && this.capture !== null,
       )
     ) {
       this.invalidate();
