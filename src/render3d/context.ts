@@ -17,7 +17,7 @@ import {
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { computeVertexNormals, mergeVertices } from './buffers';
 import { areaD, booleanOpD, ClipType, FillRule } from 'clipper2-ts';
-import { parallelOffset } from '../geo/polyline';
+import { parallelOffset, pointInPolygon } from '../geo/polyline';
 import type { Vec2 } from '../geo/vec2';
 import type { ContextFeature } from '../schema';
 import { groundSurface, surfaceGrain, type Surface } from '../render/vegetation';
@@ -46,7 +46,58 @@ import type { WalkGraph } from '../network';
 
 type Building = Extract<ContextFeature, { kind: 'area' }>;
 
-function windowInfo(geometry: BufferGeometry, values?: number[], seed = 0) {
+/** The model city's facade kinds (docs/decisions/2026-12-09-model-city-style.md), drawn by
+ * its building shader; the other styles ignore them. `plain` keeps the style's own finishes. */
+export const facadeKinds = {
+  plain: 0,
+  ribbon: 1,
+  curtain: 2,
+  stone: 3,
+  church: 4,
+  chapel: 5,
+} as const;
+export type FacadeKind = keyof typeof facadeKinds;
+
+const churchKinds = new Set(['church', 'cathedral', 'basilica', 'chapel']);
+const officeKinds = new Set([
+  'office',
+  'commercial',
+  'retail',
+  'supermarket',
+  'government',
+  'bank',
+]);
+const untagged = new Set(['yes', 'building']);
+
+/** A building's facade kind from its OSM `building` value, its height and footprint, and whether
+ * it stands on commercial or retail land. Churches by their tag; offices by theirs, and untagged
+ * buildings that are tall, or big and on commercial land. `variant` (0 to 1, from the building's
+ * seed) chooses among the office kinds: towers mostly curtain wall, the rest ribbon windows or
+ * stone. Houses, flats and everything else stay `plain`. */
+export function facadeKind(
+  sub: string | undefined,
+  heightM: number,
+  areaM2: number,
+  commercialLand: boolean,
+  variant: number,
+): FacadeKind {
+  if (churchKinds.has(sub ?? '')) return sub === 'chapel' || areaM2 < 180 ? 'chapel' : 'church';
+  const office =
+    officeKinds.has(sub ?? '') ||
+    (untagged.has(sub ?? 'yes') &&
+      (heightM >= 30 ||
+        (areaM2 >= 1500 && heightM >= 14) ||
+        (commercialLand && areaM2 >= 600 && heightM >= 12)));
+  if (!office) return 'plain';
+  if (heightM >= 28) return variant < 0.55 ? 'curtain' : variant < 0.82 ? 'ribbon' : 'stone';
+  if (heightM <= 8) return variant < 0.5 ? 'ribbon' : 'stone';
+  return variant < 0.42 ? 'ribbon' : variant < 0.62 ? 'curtain' : 'stone';
+}
+
+/** `facade`: the kind with the building's variant (kind + 0.9 × variant), the wall's height, and
+ * where its wall segment starts along the facade (`windowInfo.x`) and how long it is, so the
+ * model city fits a whole number of bays to each wall. Roofs and gables carry the kind alone. */
+function windowInfo(geometry: BufferGeometry, values?: number[], seed = 0, facade?: number[]) {
   const count = geometry.getAttribute('position').count;
   geometry.setAttribute(
     'windowInfo',
@@ -57,12 +108,24 @@ function windowInfo(geometry: BufferGeometry, values?: number[], seed = 0) {
     'windowSeed',
     new Float32BufferAttribute(new Float32Array(count).fill(seed), 1),
   );
+  let walls = facade;
+  if (facade && facade.length === 1) {
+    walls = new Array<number>(count * 4).fill(0);
+    for (let i = 0; i < count; i++) walls[i * 4] = facade[0]!;
+  }
+  geometry.setAttribute(
+    'facade',
+    new Float32BufferAttribute(walls ?? new Float32Array(count * 4), 4),
+  );
   return geometry;
 }
 
-function facade(feature: Building, low: number, high: number) {
+const variantOf = (seed: number) => (Math.imul(seed, 0x9e3779b1) >>> 0) / 4294967296;
+
+function facade(feature: Building, low: number, high: number, kind = 0) {
   const positions: number[] = [],
-    bands: number[] = [];
+    bands: number[] = [],
+    walls: number[] = [];
   const windows =
     !['roof', 'garage', 'garages', 'shed'].includes(feature.sub ?? '') &&
     !(feature.sub === 'industrial' && feature.levels === undefined && high - low > 3);
@@ -86,6 +149,7 @@ function facade(feature: Building, low: number, high: number) {
       ] as const) {
         positions.push(p.x, h, p.y);
         bands.push(u, h - low, pitch);
+        walls.push(kind, high - low, distance, length);
       }
       distance += length;
     }
@@ -99,7 +163,30 @@ function facade(feature: Building, low: number, high: number) {
     'uv',
     new Float32BufferAttribute(new Float32Array((positions.length / 3) * 2), 2),
   );
-  return windowInfo(geometry, bands, buildingSeed(feature.rings[0]!));
+  return windowInfo(geometry, bands, buildingSeed(feature.rings[0]!), walls);
+}
+
+/** The building's facade kind and variant as `facade.x` carries them (`windowInfo`). */
+function packedFacadeKind(feature: Building, pieces: Building[], commercial: Building[]) {
+  const ring = feature.rings[0]!;
+  let area = 0,
+    x = 0,
+    y = 0;
+  for (let i = 0; i < ring.length; i++) {
+    const a = ring[i]!,
+      b = ring[(i + 1) % ring.length]!;
+    area += a.x * b.y - b.x * a.y;
+    x += a.x;
+    y += a.y;
+  }
+  const centre = { x: x / ring.length, y: y / ring.length };
+  const heightM = Math.max(
+    ...pieces.map((p) => p.heightM ?? (p.levels === undefined ? 10 : p.levels * 3)),
+  );
+  const land = commercial.some((f) => pointInPolygon(centre, f.rings[0]!));
+  const variant = variantOf(buildingSeed(ring));
+  const kind = facadeKind(feature.sub, heightM, Math.abs(area) / 2, land, variant);
+  return facadeKinds[kind] + 0.9 * variant;
 }
 
 function buildingColour(feature: Building, palette: MapPalette, ring = feature.rings[0]!) {
@@ -372,6 +459,10 @@ export function buildContext(
     f.kind === 'area' && f.sub === 'path' ? 3.5 : overWater(f) ? 2.5 : order[f.class];
   // TASK-274: elevators mapped only as nodes, a small shaft from the ground or their tower's.
   const { towers, shafts } = elevatorPoints(features, walk);
+  const commercial = features.filter(
+    (f): f is Building =>
+      f.kind === 'area' && f.class === 'landuse' && ['commercial', 'retail'].includes(f.sub ?? ''),
+  );
   for (const shaft of shafts) {
     const base = terrain?.grid ? lowestGround(shaft.rings, terrain, true) : 0;
     const block = new ExtrudeGeometry(shape(shaft.rings), {
@@ -402,7 +493,9 @@ export function buildContext(
     if (feature.kind === 'area' && feature.class === 'building') {
       buildingCount++;
       const base = terrain?.grid ? lowestGround(feature.rings, terrain, true) : 0;
-      for (const piece of buildingPieces(feature)) {
+      const pieces = buildingPieces(feature);
+      const kind = packedFacadeKind(feature, pieces, commercial);
+      for (const piece of pieces) {
         const canopy = piece.sub === 'roof';
         const minimum = piece.minHeightM ?? (canopy ? 3 : 0);
         const landings =
@@ -454,9 +547,9 @@ export function buildContext(
           : Object.hasOwn(palette.buildings.roofs, piece.roof?.material ?? '')
             ? palette.buildings.roofs[piece.roof!.material!]!
             : defaultRoof;
-        const parts = [windowInfo(paint(roof.roof, roofColour))];
+        const parts = [windowInfo(paint(roof.roof, roofColour), undefined, 0, [kind])];
         if (canopy) roof.infill.dispose();
-        else parts.push(windowInfo(paint(roof.infill, wallColour)));
+        else parts.push(windowInfo(paint(roof.infill, wallColour), undefined, 0, [kind]));
         if (canopy) {
           // A thin slab, with a visible underside and no facade down to the ground.
           const slab = new ExtrudeGeometry(shape(piece.rings), {
@@ -467,9 +560,9 @@ export function buildContext(
           })
             .rotateX(-Math.PI / 2)
             .translate(0, roof.wallHeightM - 0.2, 0);
-          parts.push(windowInfo(paint(slab, roofColour)));
+          parts.push(windowInfo(paint(slab, roofColour), undefined, 0, [kind]));
         } else if (roof.wallHeightM > minimum)
-          parts.push(paint(facade(piece, minimum, roof.wallHeightM), wallColour));
+          parts.push(paint(facade(piece, minimum, roof.wallHeightM, kind), wallColour));
         for (const part of parts) detailed.push(part.translate(0, base, 0));
         roofStats.shapes[roof.shape] = (roofStats.shapes[roof.shape] ?? 0) + 1;
         if (roof.fallbackReason)

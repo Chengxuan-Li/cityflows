@@ -170,6 +170,42 @@ The look is a model city: solid, warm, readable from a few kilometres up, and st
     on upper floors.
   - Shopfronts: on buildings with more than two storeys, about half get a taller pane on the ground floor and a
     dark fascia band above it.
+- **Facade kinds** (owner request of 10 Dec): offices and churches get facades of their own; houses and flats keep
+  the finishes above.
+  - The kind is chosen when the buildings are built (`facadeKind` in `context.ts`), from what the city data
+    already holds, so no archive changes:
+    - churches: `building=church|cathedral|basilica|chapel`; a chapel by its tag or under 180 m²;
+    - offices: `building=office|commercial|retail|supermarket|government|bank`, and untagged buildings 30 m or
+      taller, 1,500 m² and 14 m or more, or 600 m² and 12 m or more on `landuse=commercial|retail`.
+    - `amenity=place_of_worship`, `building:use`, `office=*` and `shop=*` are not in the city data; carrying them
+      would change the schema and every bundled archive. In Lübeck, Freiburg and Munich only a few small
+      churches are tagged `building=yes`.
+    - Among the office kinds the building's seed decides: 28 m and taller mostly curtain wall, 8 m and lower
+      ribbon windows or stone, the rest about two fifths ribbon, a fifth curtain wall, two fifths stone.
+  - It reaches the shader as one more attribute, `facade`: the kind plus 0.9 × the building's variant, the wall's
+    height, and where each wall segment starts along the facade and how long it is. Bays are fitted to each
+    segment, a whole number of them, so a pier or mullion stands at every corner. Roofs and gables carry the kind
+    alone. The other styles ignore it.
+  - **Ribbon windows:** a band of blue-grey glass in every storey (about 55% of it), between tan, sandstone,
+    concrete or white spandrels a shade apart floor by floor, with a shadow under each sill and under each band's
+    head; mullions every 1.35 m; the street storey glazed nearly full height. About a seventh of the panes lit at
+    night.
+  - **Curtain wall:** a transom at each slab and one over the darker spandrel glass, mullions every 1.5 m, dark or
+    silver frames. Each pane a slightly different tone, about one in seven catching the sky, and a broad sheen.
+    At night about two fifths of the panes lit, warm and cool, scattered pane by pane rather than floor by
+    floor; none by day, where a lit pane read as a beige panel. Its flat roof is darker.
+  - **Stone office:** large punched windows in limestone, concrete or sandstone, every 2.7 m, the head and a jamb
+    of each opening in shadow and a light sill under it; stone courses 0.6 m; a darker ground storey with taller
+    openings.
+  - **Church:** medieval brick (29 cm by 9.5 cm) in three shades. Bays of about 5.6 m between piers, which are
+    darker and shade the wall beside them. Each bay has a tall pointed window of dark glass with diamond leading
+    and saddle bars, and a shadowed reveal; windows over 1.3 m wide get a mullion, two pointed lights and a ring
+    in the head, in light stone. Walls taller than about 20 m get a tier of windows every 15 m or so. A stone
+    plinth with a weathering course, and a light band under the eaves. Pitched roofs are green copper or slate.
+    At night the windows stay dark, with a faint warm glow in some churches.
+  - **Chapel:** bays of 3.6 m, smaller round-headed windows, a lower plinth and band.
+  - Every fine pattern (mullions, leading, stone courses) fades to its average where it would be finer than a
+    pixel or two, and lit panes to their share, as the windows above do.
 - **Roofs:**
   - Pitched faces, with tiles in rows across the slope (along the horizontal direction of the face):
     - terracotta where the map's roof colour is warm, else dark slate;
