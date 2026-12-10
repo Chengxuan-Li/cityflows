@@ -370,6 +370,144 @@ const dioramaBuilding: Code = (_p, { windowed }) => `vec3 sv = vColor.rgb;
       : ''
   }`;
 
+/** The model city's offices and churches, in the window block of `modelBuilding` (lv, fl, er,
+ * far and the rest are its). Bays are fitted to each wall segment (vFacade.z, .w): a whole number
+ * of them, so a pier or mullion stands at every corner. Fine detail fades to its average where
+ * it would be finer than a pixel or two, and lit panes to their share. */
+const modelFacadeKinds = `
+  float segU = vWindowInfo.x - vFacade.z, segL = max(vFacade.w, 0.01), wallH = vFacade.y;
+  float y = vWindowInfo.y, storey = floor(lv);
+  float lights = smoothstep(0.0, 0.6, styleNight);
+  if (fk < 3.5) {
+    // Offices: storeys from the facade's pitch; bays of about 1.35 m (ribbon), 1.5 m (curtain
+    // wall) or 2.7 m (stone).
+    float bayW = fk < 1.5 ? 1.35 : fk < 2.5 ? 1.5 : 2.7;
+    float nb = max(1.0, floor(segL / bayW + 0.5));
+    float bu = segU / segL * nb, bf = fract(bu), bw = segL / nb;
+    float bpx = fwidth(bu), eb = clamp(bpx, 0.01, 0.25);
+    float farB = smoothstep(0.18, 0.42, max(rowPx, bpx));
+    float cell = cfHash2(vec2(storey + 0.37, floor(bu) + vFacade.z * 1.618) + fv * 57.0);
+    float ptone = mix(fract(cell * 97.13), 0.5, farB);
+    float busy = 0.5 + fract(sin(storey * 91.7 + fv * 13.1) * 43758.5453);
+    if (fk < 1.5) {
+      // Ribbon windows: a band of glass in every storey, between solid spandrels; the street
+      // storey glazed nearly full height.
+      vec2 gb = storey < 0.5 && vWindowInfo.z > 3.2 ? vec2(0.05, 0.86) : vec2(0.36, 0.9);
+      float rows = smoothstep(gb.x - er, gb.x + er, fl) * (1.0 - smoothstep(gb.y - er, gb.y + er, fl));
+      float mw = 0.035 / bw;
+      float cols = smoothstep(mw - 0.5 * eb, mw + 0.5 * eb, min(bf, 1.0 - bf));
+      pane = mix(rows, gb.y - gb.x, far) * mix(cols, 1.0 - 2.0 * mw, farB);
+      // Each spandrel a shade apart, a shadow under its sill.
+      base *= 0.96 + 0.08 * cfHash2(vec2(storey, fv * 13.0));
+      base *= 1.0 - 0.2 * (1.0 - far) * smoothstep(gb.x - 0.07, gb.x - 0.01, fl) * (1.0 - step(gb.x, fl));
+      winCol = mix(${vec(0x3c4c5b)}, ${vec(0x8ea4b6)}, 0.2 + 0.3 * ptone * ptone + 0.25 * smoothstep(3.0, 40.0, y));
+      winCol *= 1.0 - 0.35 * (1.0 - far) * smoothstep(gb.y - 0.12, gb.y, fl);
+      float share = busy * 0.14 * lights;
+      litw = mix(step(cell, share), share, farB);
+      litCol = mix(${vec(0xffd49a)}, ${vec(0xeef2f4)}, step(0.55, ptone)) * (0.75 + 0.3 * ptone);
+    } else if (fk < 2.5) {
+      // Curtain wall: a transom at each floor slab and one over the spandrel glass, mullions
+      // every bay; each pane a slightly different tone, some catching the sky.
+      float split = 0.24;
+      float tw = 0.06 / vWindowInfo.z, tw2 = 0.025 / vWindowInfo.z, mw = 0.03 / bw;
+      float tr = max(1.0 - smoothstep(tw - 0.5 * er, tw + 0.5 * er, min(fl, 1.0 - fl)),
+                     1.0 - smoothstep(tw2 - 0.5 * er, tw2 + 0.5 * er, abs(fl - split)));
+      float ml = 1.0 - smoothstep(mw - 0.5 * eb, mw + 0.5 * eb, min(bf, 1.0 - bf));
+      pane = mix((1.0 - tr) * (1.0 - ml), (1.0 - 2.0 * (tw + tw2)) * (1.0 - 2.0 * mw), farB);
+      float vision = mix(step(split, fl), 1.0 - split, far);
+      float pt = mix(cfHash2(vec2(storey * 2.0 + step(split, fl), floor(bu) + vFacade.z * 1.618) + fv * 31.0), 0.45, farB);
+      winCol = mix(${vec(0x2b3845)}, ${vec(0x41566a)}, pt);
+      winCol = mix(winCol, ${vec(0x9fb3c3)}, 0.4 * mix(step(0.9, pt), 0.1, farB));
+      float sheen = smoothstep(0.5, 1.0, sin(vWindowInfo.x * 0.05 + y * 0.035 + fv * 6.0));
+      winCol += ${vec(0x18222c)} * (0.4 * smoothstep(0.0, 80.0, y) + 0.5 * sheen);
+      winCol *= mix(0.7, 1.0, vision);
+      float share = (0.75 + 0.5 * fh) * 0.42 * lights;
+      litw = vision * mix(step(cell, share), share, farB);
+      litCol = mix(${vec(0xffcf8c)}, ${vec(0xe6edf2)}, step(0.62, fract(cell * 31.7))) * (0.7 + 0.35 * ptone);
+    } else {
+      // Stone office: large punched windows in a stone face, set back in a reveal (the head
+      // and a jamb in shadow), a light sill under each; stone courses 0.6 m; a darker ground
+      // storey with taller openings.
+      bool ground = storey < 0.5 && vWindowInfo.z > 3.2;
+      vec2 rb = ground ? vec2(0.1, 0.86) : vec2(0.24, 0.84), cb = ground ? vec2(0.1, 0.9) : vec2(0.2, 0.8);
+      float rows = smoothstep(rb.x - er, rb.x + er, fl) * (1.0 - smoothstep(rb.y - er, rb.y + er, fl));
+      float cols = smoothstep(cb.x - eb, cb.x + eb, bf) * (1.0 - smoothstep(cb.y - eb, cb.y + eb, bf));
+      pane = mix(rows, rb.y - rb.x, far) * mix(cols, cb.y - cb.x, farB);
+      float reveal = max(smoothstep(rb.y - 0.1, rb.y, fl), 1.0 - smoothstep(cb.x, cb.x + 0.05, bf));
+      winCol = mix(${vec(0x26303a)}, ${vec(0x7a91a3)}, 0.18 + 0.3 * ptone + 0.2 * smoothstep(3.0, 30.0, y));
+      winCol *= 1.0 - 0.45 * reveal * (1.0 - farB);
+      float sill = smoothstep(rb.x - 0.07, rb.x - 0.05, fl) * (1.0 - smoothstep(rb.x - 0.015, rb.x, fl)) * cols;
+      base = mix(base, base * 1.12 + 0.03, sill * (1.0 - far));
+      float cv = y / 0.6, ecv = fwidth(cv);
+      base *= 1.0 - 0.07 * (1.0 - smoothstep(0.03, 0.03 + 1.5 * ecv, min(fract(cv), 1.0 - fract(cv)))) * (1.0 - smoothstep(0.2, 0.5, ecv));
+      if (ground) base *= 0.9;
+      float share = busy * mix(0.01, 0.3, lights);
+      litw = mix(step(cell, share), share, farB);
+      litCol = mix(${vec(0xffc27a)}, ${vec(0xe4ecf2)}, step(0.8, ptone)) * (0.75 + 0.35 * ptone);
+    }
+  } else {
+    // Churches: bays of about 5.6 m (a chapel 3.6) between piers, each with a tall pointed
+    // window (a chapel's round-headed and smaller) with leaded glass, stone tracery in the wide
+    // ones; a stone plinth and a light band under the eaves. Tall walls get a tier of windows
+    // every 15 m or so.
+    bool chapel = fk > 4.5;
+    float nb = floor(segL / (chapel ? 3.6 : 5.6) + 0.5);
+    float bu = segU / segL * max(nb, 1.0), bf = fract(bu), bw = segL / max(nb, 1.0);
+    float x = (bf - 0.5) * bw;
+    float aa = max(max(fwidth(vWindowInfo.x), fwidth(y)), 0.004);
+    float plinth = chapel ? 0.6 : 1.1, eaves = wallH - (chapel ? 0.45 : 0.9);
+    // Piers, and their shadow on the wall beside them.
+    float pw = chapel ? 0.28 : 0.45, edge = min(bf, 1.0 - bf) * bw;
+    float pier = step(0.5, nb) * (1.0 - smoothstep(pw - aa, pw + aa, edge));
+    float beside = step(0.5, nb) * (1.0 - smoothstep(pw, pw + 0.18 + aa, edge)) * (1.0 - pier);
+    base *= (1.0 - 0.12 * pier) * (1.0 - 0.22 * beside * (1.0 - far));
+    // The window: a rectangle up to the springing line, then the arch.
+    float usable = max(eaves - plinth, 0.5);
+    float tiers = max(1.0, floor(usable / 15.0 + 0.6)), th = usable / tiers;
+    float ly = y - plinth - clamp(floor((y - plinth) / th), 0.0, tiers - 1.0) * th;
+    float ww = chapel ? min(0.42 * bw, 1.0) : min(0.4 * bw, 2.4), hw = 0.5 * ww;
+    float sill = chapel ? min(1.0, 0.25 * th) : min(2.2, 0.22 * th);
+    float spring = th - (chapel ? 0.45 : 1.1) - (chapel ? hw : 0.866 * ww);
+    float arch = chapel ? length(vec2(x, ly - spring)) - hw : length(vec2(abs(x) + hw, ly - spring)) - ww;
+    float d = max(ly < spring ? abs(x) - hw : arch, sill - ly);
+    float win = (1.0 - smoothstep(-aa, aa, d)) * step(0.5, nb) * step(3.0, wallH) * step(y, eaves) * step(plinth, y);
+    // The splayed reveal round it, in shadow.
+    base *= 1.0 - 0.3 * (1.0 - smoothstep(0.0, 0.22 + aa, d)) * (1.0 - win) * step(0.5, nb) * (1.0 - far);
+    // Tracery: a mullion splits a wide window into two lights, each with its own arch, and a
+    // ring in the head; light stone.
+    float bars = 0.0;
+    if (ww > 1.3 && !chapel) {
+      float mullion = (1.0 - smoothstep(0.06, 0.06 + aa, abs(x))) * step(ly, spring);
+      float sub = length(vec2(abs(abs(x) - 0.5 * hw) + 0.5 * hw, ly - spring)) - hw;
+      float heads = (1.0 - smoothstep(0.05, 0.05 + aa, abs(sub))) * step(spring, ly) * step(ly, spring + 0.866 * hw);
+      float ring = 1.0 - smoothstep(0.05, 0.05 + aa, abs(length(vec2(x, ly - spring - 1.25 * hw)) - 0.32 * hw));
+      bars = max(max(mullion, heads), ring) * (1.0 - far);
+    }
+    // Leaded glass: diamond quarries of about 30 cm and a saddle bar every 0.9 m, dark on dark
+    // glass, fading to a slightly darker glass where finer than a pixel.
+    vec2 dq = vec2(x + ly, x - ly) / 0.3;
+    float eq = max(fwidth(dq.x), 1e-4);
+    vec2 gq = min(fract(dq), 1.0 - fract(dq));
+    float lead = max(1.0 - smoothstep(0.04, 0.04 + 1.5 * eq, min(gq.x, gq.y)),
+                     1.0 - smoothstep(0.02, 0.02 + 1.5 * fwidth(ly / 0.9), abs(fract(ly / 0.9 + 0.5) - 0.5)));
+    lead = mix(lead, 0.22, smoothstep(0.15, 0.4, eq));
+    base = mix(base, ${vec(0xcdc3b0)}, win * bars);
+    pane = win * (1.0 - bars);
+    float glass = cfHash2(vec2(floor(bu) + vFacade.z, floor(ly / 0.9)) + fv * 7.0);
+    winCol = mix(${vec(0x1c232b)}, ${vec(0x3e4a57)}, 0.3 + 0.25 * mix(glass, 0.5, far) + 0.25 * smoothstep(4.0, 30.0, y));
+    winCol *= mix(vec3(1.0), vec3(1.12, 0.96, 0.9), step(0.6, glass) * (1.0 - far)) * (1.0 - 0.5 * lead);
+    // The stone plinth with a light weathering course on top, and the band under the eaves.
+    float pl = 1.0 - smoothstep(plinth - aa, plinth + aa, y);
+    float course = (1.0 - smoothstep(0.0, 0.08 + aa, abs(y - plinth - 0.04))) * (1.0 - far);
+    base = mix(base, ${vec(0xaea594)} * (0.94 + 0.1 * cfNoise(vec2(vWindowInfo.x, y) * 0.9)), max(pl, course * 0.8));
+    float band = smoothstep(eaves - aa, eaves + aa, y);
+    base = mix(base, ${vec(0xd9d0bf)}, band * (1.0 - pier * 0.5));
+    base *= 1.0 - 0.3 * (1.0 - smoothstep(0.0, 0.1 + aa, eaves - y)) * (1.0 - band) * (1.0 - far);
+    // Mostly dark at night; a faint warm glow in some.
+    litw = (0.06 + 0.08 * fh) * smoothstep(0.25, 0.8, styleNight) * step(0.4, fh);
+    litCol = ${vec(0xd99a55)} * (1.0 - 0.6 * lead);
+  }`;
+
 /** The model city's buildings (docs/decisions/2026-12-09-model-city-style.md): brick in several
  * shades for most, buff brick, white render and grey concrete for the rest, by the building's
  * seed. Brick courses and tiles are drawn while they are a few pixels wide and fade to their
@@ -387,13 +525,27 @@ const modelBuilding: Code = (_p, { windowed }) => `vec3 sv = vColor.rgb;
     : sh < 4.3 ? ${vec(0xb76a4c)} : sh < 5.2 ? ${vec(0x7f4734)} : sh < 6.4 ? ${vec(0x5f3c2d)}
     : sh < 7.6 ? ${vec(0xc6a27a)} : sh < 8.7 ? ${vec(0xe8e1d2)} : sh < 9.55 ? ${vec(0xaba79f)} : ${vec(0x2f3742)};
   base *= 0.94 + 0.12 * sh3;
+  // The facade kind (context.ts facadeKind): 0 the finishes above, 1 ribbon windows, 2 curtain
+  // wall, 3 stone office, 4 church, 5 chapel; and the building's variant, 0 to 1.
+  float fk = 0.0, fv = 0.0;
+  ${windowed ? 'fk = floor(vFacade.x + 0.01); fv = (vFacade.x - fk) / 0.9;' : ''}
+  float fh = cfHash2(vec2(fv * 17.0, 2.3));
+  if (fk > 0.5) {
+    brick = step(3.5, fk);
+    glassy = 0.0;
+    base = fk < 1.5 ? (fh < 0.6 ? mix(${vec(0xc4ab84)}, ${vec(0xd2bf9c)}, fh / 0.6) : fh < 0.82 ? ${vec(0xcbc6bb)} : ${vec(0xe2ddd1)})
+      : fk < 2.5 ? (fh < 0.6 ? ${vec(0x3d434a)} : ${vec(0x9aa1a8)})
+      : fk < 3.5 ? (fh < 0.45 ? ${vec(0xd6cdbb)} : fh < 0.75 ? ${vec(0xbab5ab)} : ${vec(0xc9ad88)})
+      : (fh < 0.45 ? ${vec(0xa4553b)} : fh < 0.78 ? ${vec(0x925038)} : ${vec(0xb06644)});
+  }
   if (sw.y > 0.97) {
     // Flat roofs: grey gravel and bitumen, a fine grain near, an even tone far.
     float g = cfNoise(wp.xz * 3.1) * 0.6 + cfNoise(wp.xz * 0.37 + sh) * 0.4;
     float near = 1.0 - smoothstep(0.08, 0.3, fwidth(wp.x * 3.1));
-    base = glassy > 0.5 ? ${vec(0x41454b)} : mix(${vec(0xa9a6a0)}, ${vec(0xc8c4bc)}, sh2);
+    base = glassy > 0.5 ? ${vec(0x41454b)} : fk > 1.5 && fk < 2.5 ? ${vec(0x6a6d72)} : mix(${vec(0xa9a6a0)}, ${vec(0xc8c4bc)}, sh2);
     base *= mix(1.0, 0.9 + 0.2 * g, near) * (0.95 + 0.1 * cfNoise(wp.xz * 0.21));
-  } else if (sw.y > 0.12) {
+  } else if (sw.y > 0.12${windowed ? ' || (fk > 3.5 && sw.y > 0.025 && vWindowInfo.z <= 0.0)' : ''}) {
+    // (A church's spire is steeper than a roof, and still roof rather than wall.)
     // Pitched roofs: tiles in rows across the slope, each row half a tile off the one below, the
     // lower edge of each row in its own shadow. Terracotta where the map's roof colour is warm
     // and on most of the rest; dark slate otherwise.
@@ -408,6 +560,8 @@ const modelBuilding: Code = (_p, { windowed }) => `vec3 sv = vColor.rgb;
     float warm = max(smoothstep(0.17, 0.3, vColor.r - vColor.b), step(sh2, 0.62));
     vec3 tiles = sh3 < 0.3 ? ${vec(0x6e4536)} : mix(${vec(0x94503a)}, ${vec(0xa9603f)}, (sh3 - 0.3) / 0.7);
     base = mix(${vec(0x4b4e55)}, tiles, warm);
+    // Churches: copper gone green, or slate.
+    if (fk > 3.5) base = fh < 0.55 ? ${vec(0x6d9583)} : ${vec(0x4a4f57)};
     base *= mix(0.96, (0.88 + 0.22 * tile) * lap * seam, near);
   }
   ${
@@ -421,8 +575,10 @@ const modelBuilding: Code = (_p, { windowed }) => `vec3 sv = vColor.rgb;
     float far = smoothstep(0.18, 0.42, max(rowPx, colPx));
     float near = 1.0 - smoothstep(0.15, 0.4, max(rowPx, colPx));
     if (brick > 0.5) {
-      // Running bond: courses 7.5 cm, bricks 22 cm, light mortar, each brick a shade off.
-      float bv = vWindowInfo.y / 0.075, bu = vWindowInfo.x / 0.22 + 0.5 * mod(floor(bv), 2.0);
+      // Running bond: courses 7.5 cm, bricks 22 cm, light mortar, each brick a shade off. A
+      // church's medieval bricks are bigger: 9.5 by 29 cm.
+      vec2 bs = fk > 3.5 ? vec2(0.29, 0.095) : vec2(0.22, 0.075);
+      float bv = vWindowInfo.y / bs.y, bu = vWindowInfo.x / bs.x + 0.5 * mod(floor(bv), 2.0);
       float eb = max(fwidth(bv), fwidth(bu));
       float jv = 1.0 - smoothstep(0.07, 0.07 + 1.5 * eb, min(fract(bv), 1.0 - fract(bv)));
       float ju = 1.0 - smoothstep(0.04, 0.04 + 1.5 * eb, min(fract(bu), 1.0 - fract(bu)));
@@ -435,6 +591,7 @@ const modelBuilding: Code = (_p, { windowed }) => `vec3 sv = vColor.rgb;
     } else if (!g) {
       base *= 1.0 + 0.04 * (cfNoise(vec2(vWindowInfo.x, vWindowInfo.y) * 0.8) - 0.5);
     }
+    if (fk < 0.5) {
     vec2 ro = g ? vec2(0.04, 0.92) : vec2(0.27, 0.8), ri = g ? vec2(0.06, 0.9) : vec2(0.31, 0.76);
     vec2 co = g ? vec2(0.05, 0.95) : vec2(0.2, 0.8), ci = g ? vec2(0.07, 0.93) : vec2(0.25, 0.75);
     float outer = smoothstep(ro.x - er, ro.x + er, fl) * (1.0 - smoothstep(ro.y - er, ro.y + er, fl))
@@ -468,6 +625,9 @@ const modelBuilding: Code = (_p, { windowed }) => `vec3 sv = vColor.rgb;
       litw = mix(0.12, 0.9, smoothstep(0.1, 0.6, styleNight)) * step(0.25, shop);
       litCol = mix(${vec(0xffcf8a)}, ${vec(0xf6ead6)}, step(0.7, shop));
       winCol = ${vec(0x2b333b)};
+    }
+    } else {
+      ${modelFacadeKinds}
     }
   }`
       : ''

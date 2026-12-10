@@ -316,7 +316,8 @@ export function elevatorShaft(
     .setAttribute('color', new Float32BufferAttribute(colours, 3))
     .setAttribute('uv', new Float32BufferAttribute(new Float32Array(count * 2), 2))
     .setAttribute('windowInfo', new Float32BufferAttribute(windows, 3))
-    .setAttribute('windowSeed', new Float32BufferAttribute(new Float32Array(count), 1));
+    .setAttribute('windowSeed', new Float32BufferAttribute(new Float32Array(count), 1))
+    .setAttribute('facade', new Float32BufferAttribute(new Float32Array(count * 4), 4));
   geometry.computeVertexNormals();
   return geometry;
 }

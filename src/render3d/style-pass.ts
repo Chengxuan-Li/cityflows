@@ -456,14 +456,17 @@ export class StylePass {
         );
       const windowed = shader.fragmentShader.includes('varying vec3 vWindowInfo');
       if (windowed && look.seeded) {
-        // The building's seed, for its finish and its lit-window pattern by day as by night.
+        // The building's seed, for its finish and its lit-window pattern by day as by night; and
+        // its facade kind (context.ts `windowInfo`), for the model city's offices and churches.
         shader.vertexShader =
           '#ifndef LIT_WINDOWS\nattribute float windowSeed;\n#endif\nflat varying float vDioramaSeed;\n' +
+          'attribute vec4 facade;\nflat varying vec4 vFacade;\n' +
           shader.vertexShader.replace(
             '#include <begin_vertex>',
-            '#include <begin_vertex>\nvDioramaSeed = windowSeed;',
+            '#include <begin_vertex>\nvDioramaSeed = windowSeed;\nvFacade = facade;',
           );
-        shader.fragmentShader = 'flat varying float vDioramaSeed;\n' + shader.fragmentShader;
+        shader.fragmentShader =
+          'flat varying float vDioramaSeed;\nflat varying vec4 vFacade;\n' + shader.fragmentShader;
       }
       if (windowed && look.smoothFacades)
         shader.vertexShader =
