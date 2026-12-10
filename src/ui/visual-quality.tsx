@@ -619,8 +619,6 @@ export function VisualQuality() {
             checked={visual.focalBlur}
             onChange={(event) => update({ focalBlur: event.currentTarget.checked })}
           />
-          {/* Its cost (TASK-510's README) keeps it out of every preset. */}
-          <small className="cost-hint">High: off in every preset</small>
           {visual.focalBlur && (
             <Level
               label="Blur strength"

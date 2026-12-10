@@ -32,12 +32,13 @@ describe('V510 effect settings', () => {
       haze: false,
       focalBlur: false,
     });
-    // Tone mapping, the sky and the haze cost at most 6% at both places; the focal blur 86%.
+    // Tone mapping, the sky and the haze cost at most 6% at both places; the focal blur 86%, and
+    // at most 3% since TASK-517.
     expect(effects({ ...defaultVisual, ...qualityPresets.balanced })).toEqual({
       toneMapping: 'highlights',
       sky: true,
       haze: true,
-      focalBlur: false,
+      focalBlur: true,
     });
     for (const name of ['high', 'ultra', 'cinematic'] as const)
       expect(effects({ ...defaultVisual, ...qualityPresets[name] })).toEqual(

@@ -237,8 +237,8 @@ type PresetFields = Pick<
 /** TASK-510: Low keeps the look before the effects; an effect is on from Balanced up only where
  * its frame cost at London City and Munich in 3D at 1920 x 1080 is at most 10% (owner rule,
  * 2026-12-09; measured in docs/findings/2026-12-09-510-visual-fx). Tone mapping, the sky and the
- * haze cost the GPU at most 6%. The focal blur draws the scene into a multisampled frame target
- * and costs 86% at both places, after two attempts, so it is off in every preset. */
+ * haze cost the GPU at most 6%. The focal blur cost 86% at both places (TASK-510's multisampled
+ * frame target); TASK-517 brought it within the bar (below, at `effects`). */
 const noEffects = {
   toneMapping: 'off',
   sky: false,
@@ -262,7 +262,11 @@ const effects = {
   toneMapping: 'highlights',
   sky: true,
   haze: true,
-  focalBlur: false,
+  // TASK-517 (docs/findings/2026-12-10-517-focal-blur): the focal blur, drawn without
+  // multisampling and gathered at half resolution, costs the GPU at most +3.1% at London City and
+  // Munich, standing or orbiting (TASK-510's: +62% to +76% in the same runs), so it is on from
+  // Balanced.
+  focalBlur: true,
   water: 'reflective',
   waterScene: false,
   clouds: false,
