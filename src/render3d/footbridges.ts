@@ -63,6 +63,8 @@ interface Floor {
   z: (p: Vec2) => number;
   building?: boolean;
   carriageway?: boolean;
+  /** TASK-518: a footbridge's deck. */
+  bridge?: boolean;
 }
 
 const closed = (ring: Vec2[]) =>
@@ -150,16 +152,18 @@ function model(city: CompiledCity, source: CityGeometry, heights: Heights): Mode
   for (const shape of shapes) {
     const l = shape.link;
     const z = walkHeight(city, heights, l);
+    const bridge = isFootbridge(city, l);
     floors.push({
       box: bounds(shape.polygons.flat()),
       shape,
       inside: (p) => shape.polygons.some((t) => inTriangle(p, t)),
       z,
+      bridge,
     });
     // A compiled piece of a mapped way keeps its id before the slash and its direction.
     const mapped = l.generated ? undefined : source.walk?.links[l.id.split('/')[0]!];
     const way: Way = { shape, z, handrail: mapped?.handrail, covered: mapped?.covered === true };
-    if (isFootbridge(city, l)) bridges.push(way);
+    if (bridge) bridges.push(way);
     else if (
       way.handrail &&
       l.kind === 'steps' &&
@@ -328,6 +332,8 @@ export function buildFootbridges(city: CompiledCity, source: CityGeometry, heigh
   const m = model(city, source, heights);
   const size = footbridgeSize;
   const ground = (p: Vec2) => heights.terrain.groundAt(p.x, p.y);
+  /** TASK-518: what a deck's edge drops to, the drawn water surface where it is below the ground. */
+  const below = (p: Vec2) => Math.min(ground(p), heights.waterAt(p.x, p.y) ?? Infinity);
   const deck: number[] = [],
     rails: number[] = [],
     canopy: number[] = [];
@@ -374,7 +380,7 @@ export function buildFootbridges(city: CompiledCity, source: CityGeometry, heigh
   /** TASK-275: whether something stands over the paving at `p`, height `z`: a roof (a footbridge
    * canopy or any `building=roof`) above it, a building taller than it, a road, junction, walk or
    * platform surface more than 1 m above it, or a bridge track's deck (within `trackOverM` of its
-   * centre line) more than 1 m above it. */
+   * centre line) more than 1 m above it; TASK-518: or a footbridge deck whose underside is above it. */
   const over = (p: Vec2, z: number) => {
     for (const { ring, box, under } of roofRings)
       if (
@@ -388,7 +394,9 @@ export function buildFootbridges(city: CompiledCity, source: CityGeometry, heigh
         return true;
     for (const i of m.floorIndex.search(p.x, p.y, p.x, p.y)) {
       const floor = m.floors[i]!;
-      if (floor.inside(p) && floor.z(p) > z + 1) return true;
+      // TASK-518: a footbridge's deck covers a way it crosses at any height its underside clears.
+      if (floor.inside(p) && (floor.z(p) > z + 1 || (floor.bridge && floor.z(p) - size.deckM > z)))
+        return true;
     }
     if (m.trackIndex)
       for (const i of m.trackIndex.search(
@@ -564,7 +572,7 @@ export function buildFootbridges(city: CompiledCity, source: CityGeometry, heigh
     boundary(shape, ({ p0, p1, mid, lengthM, first }, nx, ny, side) => {
       if (first) run = false;
       const zm = z(mid),
-        h = zm - ground(mid);
+        h = zm - below(mid);
       const open = h > 0.3 && !meets({ x: mid.x + nx * 0.3, y: mid.y + ny * 0.3 }, zm, shape);
       const z0 = z(p0),
         z1 = z(p1);

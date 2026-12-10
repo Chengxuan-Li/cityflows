@@ -2,6 +2,7 @@ import { expect, test } from 'vitest';
 import { buildCity } from '../../src/fixtures/build-city';
 import { pointInPolygon } from '../../src/geo/polyline';
 import { compile } from '../../src/network';
+import { buildFootbridges } from '../../src/render3d/footbridges';
 import { cityHeights } from '../../src/render3d/heights';
 import { walkHeight } from '../../src/render3d/walk';
 import type { City, ContextFeature } from '../../src/schema';
@@ -12,8 +13,13 @@ import type { City, ContextFeature } from '../../src/schema';
 type Walk = NonNullable<City['walk']>;
 
 /** A footbridge along y = 0 from x = -`reach` to `reach`, its walk nodes at `nodes` (x, layer), over
- * `features`; a street far away so the city compiles. */
-function footbridge(nodes: [number, number][], features: ContextFeature[], streets: number[] = []) {
+ * `features`; a street far away so the city compiles; `more` adds walk ways. */
+function footbridge(
+  nodes: [number, number][],
+  features: ContextFeature[],
+  streets: number[] = [],
+  more?: (walk: Walk) => void,
+) {
   const { city, node, street } = buildCity('Footbridge', 518);
   street(node(-300, 400), node(300, 400));
   for (const x of streets) street(node(x, -300), node(x, 300));
@@ -37,6 +43,7 @@ function footbridge(nodes: [number, number][], features: ContextFeature[], stree
         provenance: { source: 'osm' },
       };
   });
+  more?.(walk);
   city.walk = walk;
   city.context = { features };
   const result = compile(city);
@@ -51,7 +58,7 @@ function footbridge(nodes: [number, number][], features: ContextFeature[], stree
     })!;
     return walkHeight(net, heights, l)({ x, y: 0 }) - 0.14;
   };
-  return { net, heights, deck };
+  return { city, net, heights, deck };
 }
 
 /** A river 30 m wide (`half` either side) along x = 0 (its bank area and its centre line), lowered
@@ -203,4 +210,58 @@ test('T518 a structure that cannot clear a road beneath it but by a wall keeps o
       expect(deck(x)).toBeGreaterThanOrEqual(
         Math.min(4.7 + 0.36, 0.5 * (45 - Math.abs(x)) - 0.5) - 1e-6,
       );
+});
+
+test('T518 a low deck over lowered water keeps its railings, and covers a covered way beneath it', () => {
+  // Over a `boat=no` river 2 m below its banks the deck stands 0.5 m above the bank (0.36 m and the
+  // paving), 2.5 m above the water: its railings follow the drop to the water (TASK-262: an open
+  // edge 1 m up), not to the bank.
+  const low = footbridge(
+    [
+      [-40, 0],
+      [40, 0],
+    ],
+    river({ boat: false }),
+  );
+  const railed = buildFootbridges(low.net, low.city, low.heights).counts;
+  expect(railed.railings).toBe(2);
+  expect(railed.railingM).toBeGreaterThanOrEqual(2 * 28);
+  expect(railed.railingM).toBeLessThanOrEqual(2 * 32);
+
+  // A covered way at grade crosses under a class IV footbridge's ramp where the deck's underside is
+  // 0.6 m above it: the deck is its cover, so its light canopy (3 m up) stops either side of the
+  // deck instead of running through it.
+  const covered = footbridge(
+    [
+      [-80, 0],
+      [80, 0],
+    ],
+    river({ cemt: 'IV' }),
+    [],
+    (walk) => {
+      for (const [id, y] of [
+        ['wn:c0', -10],
+        ['wn:c1', 10],
+      ] as const)
+        walk.nodes[id] = { id, pos: { x: 62.5, y }, layer: 0, provenance: { source: 'osm' } };
+      walk.links['wl:c'] = {
+        id: 'wl:c',
+        from: 'wn:c0',
+        to: 'wn:c1',
+        line: [walk.nodes['wn:c0']!.pos, walk.nodes['wn:c1']!.pos],
+        kind: 'footway',
+        layer: 0,
+        widthM: 2,
+        covered: true,
+        provenance: { source: 'osm' },
+      };
+    },
+  );
+  const under = covered.deck(62.5) + 0.14 - 0.5;
+  expect(under).toBeGreaterThan(0.14 + 0.3);
+  expect(under).toBeLessThan(0.14 + 1 - 0.5);
+  const { counts } = buildFootbridges(covered.net, covered.city, covered.heights);
+  expect(counts.lightCanopies).toBe(1);
+  expect(counts.lightCanopyM2).toBeGreaterThanOrEqual(30);
+  expect(counts.lightCanopyM2).toBeLessThanOrEqual(37);
 });

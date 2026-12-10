@@ -136,14 +136,8 @@ export function cityHeights(city: CompiledCity, source: CityGeometry) {
   const roads = profiles.roads.map((road): RoadHeight => ({ ...road }));
   const walks: (Float64Array | undefined)[] = [];
   const features = source.context?.features ?? [];
-  const clearance = profileBridges(
-    city,
-    features,
-    waterUnder(features, !source.terrain),
-    roads,
-    nodes,
-    walks,
-  );
+  const water = waterUnder(features, !source.terrain);
+  const clearance = profileBridges(city, features, water, roads, nodes, walks);
   const terrain = createTerrain(source.terrain, source.context?.features);
   if (source.terrain) {
     for (const road of city.roads) {
@@ -186,6 +180,10 @@ export function cityHeights(city: CompiledCity, source: CityGeometry) {
     clearance,
     walks,
     bridgeWalkAt: bridgeWalks(city, roads, walks),
+    /** TASK-518: the drawn water surface at a point over lowered water (none on terrain, where the
+     * view keeps the water at the ground). */
+    waterAt: (x: number, y: number): number | undefined =>
+      source.terrain ? undefined : water.at({ x, y })?.levelM,
   };
 }
 

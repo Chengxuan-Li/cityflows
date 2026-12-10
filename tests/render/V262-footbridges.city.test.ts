@@ -20,7 +20,10 @@ test(
     const { counts, piers } = buildFootbridges(compiled, city, heights);
     // Lead merge with TASK-261: stair ends at their landings leave fewer raised spans (76 to 72).
     // TASK-254: Freiburg rebuilt with tagged widths and `placement`: one pier fewer (72 to 71).
-    expect(counts).toMatchObject({ bridges: 65, links: 230, piers: 71, canopies: 2 });
+    // TASK-518: Freiburg's footbridges over the Dreisam re-profiled from the water's surface; four
+    // (wl:3313, wl:6157, wl:8796, wl:8807/8809) now lie 1 to 1.4 m above the bank over the water
+    // alone and span it without piers (11 go), and wl:6341's level deck takes one more (71 to 61).
+    expect(counts).toMatchObject({ bridges: 65, links: 230, piers: 61, canopies: 2 });
     // TASK-262b: none on a stair flight (three did after TASK-261's flights: (638, 239), (302,
     // 581), (637, 87)).
     const flights = walkGeometry(compiled, city)

@@ -222,6 +222,33 @@ the drawn water within the waterway's width. "Short" means more than 1 cm below 
 | Zurich, r:4320/4321 | `zurich-r4320-main.jpg` | `zurich-r4320-branch.jpg` | main's steep hump becomes a low deck with gentle ramps, 0.8 m above the bank over the untagged river |
 | Lübeck, Trave bridge (r:305/574) | `luebeck-trave-main.jpg` | `luebeck-trave-branch.jpg` | unchanged: held by its junctions, short of the class clearance as on main |
 
+### Footbridge piers, railings and canopies (PR CI city tests)
+
+PR CI's city job failed three Freiburg pins: walk-height, V262 and V275. What changed, and why:
+
+- **Walk heights.** 36 of 17,850 walk links move, all in TASK-518 structures:
+  - the re-profiled footbridges;
+  - the sidewalks of the roads TASK-518 re-profiles (r:268/269, r:1025/1026, r:1028/1029, r:2188/2189);
+  - flight wl:6225, whose top lands on Schnewlinstraße's raised deck.
+- **Piers, 71 → 61.** Piers stand only where a deck is more than 1.5 m above the ground (TASK-262).
+  - 11 go from four Dreisam footbridges (wl:3313, wl:6157, wl:8796, wl:8807/8809). Their decks now lie 1 to
+    1.4 m above the bank over the water alone, so they span it from bank to bank.
+  - wl:6341's level deck under the rail viaduct takes one more.
+  - No deck over a road or track lost a pier.
+- **Railings (fixed).** A railing stands on an open edge 1 m up. Measured from the bank, the low decks
+  (0.99 m) had lost their railings over the river, where they stand 2.5 m above the water. The drop is now
+  measured to the drawn water surface where that is lower (`waterAt` on the heights). Railing length is
+  4,710 m on main and 4,738 m on the branch. The mapped handrails are unchanged (58 links, 15 m of centre
+  rail).
+- **Light canopies (fixed).** Four covered bank paths at grade (wl:9170, wl:9179, wl:9181, wl:9190) pass under
+  re-profiled footbridges, whose decks are now less than 1 m above them. TASK-275 counted only a floor more
+  than 1 m up as cover, so the light canopy, 3 m up, ran through the decks. A footbridge deck whose underside
+  is above a way now covers it. The raised Schnewlinstraße also covers more of wl:9151/9154. Result: 90 → 89
+  canopies, 534 → 483 m².
+- **Open: headroom.** These bank paths sit at the bank's height under the bridges. On main the decks above
+  them were already only 0.7 to 2.1 m up, too low to walk under. On the river, these paths run down by the
+  water under the bridges. No rule lowers them yet (a walk profile change).
+
 ## Checks
 
 - `npm run check` (round 2, `CITYFLOWS_TEST_WORKERS=3`, the machine was loaded): typecheck, lint, format and
