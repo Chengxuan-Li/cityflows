@@ -91,10 +91,22 @@ export function vegetationClearance(city: CompiledCity, source: CityGeometry, tr
         width: feature.class === 'waterway' ? waterwayWidthM(feature) : (feature.widthM ?? 2.5),
       });
   }
-  // No tree, shrub or tuft on a track bed, with half a metre each side.
-  if (tracks)
+  // No tree, shrub or tuft on a track bed, with half a metre each side, or, beside heavy rail,
+  // within the trains' clearance (a metre and a half past the ballast's shoulder); none on a
+  // platform either.
+  if (tracks) {
     for (const track of city.rail?.tracks ?? [])
-      if (track.layer >= 0) obstacles.push({ line: track.line, width: bedWidthM(track) + 1 });
+      if (track.layer >= 0)
+        obstacles.push({
+          line: track.line,
+          width: bedWidthM(track) + (track.kind === 'tram' ? 1 : 3),
+        });
+    for (const platform of Object.values(city.rail?.platforms ?? {}))
+      if (platform.layer >= 0 && platform.shape.kind === 'polygon')
+        obstacles.push({ rings: [closed(platform.shape.ring)] });
+      else if (platform.layer >= 0 && platform.shape.kind === 'line')
+        obstacles.push({ line: platform.shape.line, width: 4 });
+  }
   const index = new Flatbush(Math.max(1, obstacles.length));
   for (const obstacle of obstacles) {
     const points =

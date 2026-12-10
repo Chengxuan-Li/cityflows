@@ -912,7 +912,7 @@ export const looks: Record<DrawnStyle, Look> = {
       // unlit).
       rail: (
         p,
-      ) => `if (diffuseColor.g > diffuseColor.r + 0.06 && diffuseColor.g > diffuseColor.b + 0.06) {
+      ) => `if (diffuseColor.g > diffuseColor.r + 0.06 && diffuseColor.g > diffuseColor.b + 0.15) {
            vec3 bed = grassLush * dot(${vec(p.grass)}, vec3(0.2126, 0.7152, 0.0722))
              / max(dot(grassLush, vec3(0.2126, 0.7152, 0.0722)), 1e-3);
            base = mix(vec3(dot(bed, vec3(0.2126, 0.7152, 0.0722))), bed, 0.78) * 0.97;
