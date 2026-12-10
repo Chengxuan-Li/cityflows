@@ -2192,8 +2192,8 @@ export class Scene3D {
       // The model city's night air spreads a mist of light round each head: wider in fog.
       const air =
         look?.frame.effects && this.visual.haze ? nightScatter(this.styles.fog) / fogScatter : 0;
-      halo.spread!.value = 1 + 4 * air;
-      halo.mist!.value = 0.9 * air;
+      halo.spread!.value = 1 + 2 * air;
+      halo.mist!.value = 1.2 * air;
     }
     // TASK-510: Standard's effects. Each changes the programs once, when it turns on or off.
     const v = this.visual;
