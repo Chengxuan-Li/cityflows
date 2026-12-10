@@ -362,6 +362,39 @@ The look is a model city: solid, warm, readable from a few kilometres up, and st
 - **Halos:** brighter.
 - **Ground:** the darkened ground keeps a little green and the road a little blue, as in the night references.
 - In the model style the lamp pools are drawn 1.3× wider and 1.2× brighter, the halos 1.4× brighter.
+- **A readable night** (owner, 10 Dec: at 22:30 everything outside the lamp pools and lit windows was black; the day's
+  light times about 0.08 went to black under AgX). The style's night still dims the day's light; a night light is
+  added in its place (`nightLight` in `modelShade`), all of it linear before the tone curve:
+  - **Sky:** the scene's sky fill, as luminance to the 0.8th power (the eye adapts a little), tinted blue-violet
+    (0.6, 0.72, 1.4), times 0.47; full on what faces up, 0.3 on what faces down. It follows the scene's sky, so
+    twilight dims smoothly into night: the blue hour is about four times as light as 02:00. Roofs read blue-grey
+    against the sky.
+  - **Moon:** the moon's level, cool (0.62, 0.72, 1.0), on what faces it, times 0.03.
+  - **City glow, warm (1, 0.6, 0.32):** from the light grid below. Lamps light walls within about 14 m of the ground
+    (a quarter of that on what faces up: the pools already light the ground), lit streets lift walls and ground
+    below about 20 m, and a built-up block lifts its walls a little more than its roofs, by the lit windows'
+    share. Its levels are the scene's lamps and lit windows, so 02:00, with fewer windows lit, is darker.
+  - **Sky colour:** a dark blue (0.008, 0.011, 0.028), lighter at the horizon, is added to the sky and the fog's air
+    at night, where TASK-510's sky goes black.
+  - Day and golden hour are untouched: every term is multiplied by the style's night, 0 by day. Noon and 20:45 in
+    Lübeck and Munich are the same pixels before and after.
+- **Light grid** (`light-grid.ts`), built with the built density, when the model style is chosen: one RGBA8 texture
+  over the city in 4 m cells (at most 2048 a side). R: each lamp's pool (its radius times 1.3), 1 at the foot;
+  G: R averaged over about 50 m, scaled so a lit street reads about 1; B: the built density averaged the same way.
+- **Light in the fog** (frame pass, while Haze is on, at night): lamp light scattered toward the eye.
+  - The air scatters `β = 3.912 / V + 3.912 / 4 km` a metre at the ground (Koschmieder; the second term is a
+    town's haze, so a clear night still glows a little), half again in rain or snow, times the height fog's
+    density `exp(−h / H)`. V and H are the fog sliders, so thicker or lower fog glows more.
+  - Two short marches along the view ray, jittered per pixel: six steps through the air below 11 m, where each
+    lamp stands in a column of light, its pool's profile raised to a power from 1 at the ground to 4 at 9 m, so it
+    narrows to the head; four steps, closer together near the eye, through the 60 m over the ground, where every
+    lit street and block has a dome of light that thins over 25 m. Steps too long to find a column (over about
+    4–24 m) take the street's mean. Each step adds β × density × light × step × `exp(−β × depth to the eye)`.
+  - **Sky glow:** the grid's street and block light round the camera's target (25 samples over 1.6 km) lights the
+    sky at the horizon and the fog's air, warm, more under cloud (×(1 + 1.5 × cover)) and in thicker air.
+  - **Mist round the lamp heads:** the halos' quad grows by `1 + 4a` and a wide soft glow of `0.9a` is added, with
+    `a` the air's β over fog's; the halo itself keeps its size.
+  - Ten taps of the grid a pixel, only at night with Haze on; nothing by day.
 
 ### Labels
 

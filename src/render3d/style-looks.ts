@@ -687,10 +687,10 @@ const modelShade: Code = (_p, { e, windowed }) => `float s = shade * clamp(ndl, 
       col = base * (amb * mix(0.95, 0.42, styleHdr) + sunC * s * mix(1.12, 2.8, styleHdr * (1.0 - styleLow)));
       col = mix(col, winCol * (0.85 + 0.35 * s) * mix(1.0, 0.8, styleHdr), pane * (1.0 - litw));
       // Night: the day's light above fades (the style's night), and this takes over. The sky's
-      // light is the scene's, blue-violet, so twilight dims into night with it (to the 0.8th
-      // power: the eye adapts a little); the
-      // moon lights what faces it; the city lights the air and the walls: lamps near the ground
-      // and along the street, lit windows across a built-up block.
+      // light is the scene's, made blue-violet, so twilight dims into night with it (to the 0.8th
+      // power: the eye adapts a little). The moon lights what faces it. The city's light (the
+      // light grid) lifts walls and ground near lamps and along lit streets, and walls across a
+      // built-up block with lit windows; roofs keep the sky's blue.
       vec3 nightLight = vec3(0.0);
       if (styleNight > 0.0) {
         float skyLum = dot(styleSkyFill, vec3(0.2126, 0.7152, 0.0722));

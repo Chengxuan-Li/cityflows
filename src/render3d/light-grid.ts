@@ -63,7 +63,7 @@ export function lightGrid(
     for (let j = j0; j <= j1; j++)
       for (let i = i0; i <= i1; i++) {
         const d = Math.hypot(minX + (i + 0.5) * cell - p.x, minY + (j + 0.5) * cell - p.y) / r;
-        if (d < 1) pools[j * w + i] += (1 - d) * (1 - d) * (1 + 2 * d);
+        if (d < 1) pools[j * w + i] = pools[j * w + i]! + (1 - d) * (1 - d) * (1 + 2 * d);
       }
   }
   const glow = pools.slice(),

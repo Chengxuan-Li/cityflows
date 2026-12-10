@@ -1054,7 +1054,10 @@ export class Scene3D {
       this.styles.setDensity(built?.texture ?? null, built?.rect ?? [0, 0, 0, 0]);
     }
     const lamps = this.street?.lampLights;
-    if (this.lightGrid?.lamps !== lamps || this.lightGrid?.built !== this.density.built) {
+    if (
+      this.styles.selected === 'model' &&
+      (this.lightGrid?.lamps !== lamps || this.lightGrid?.built !== this.density.built)
+    ) {
       this.lightGrid?.grid?.dispose();
       const built = this.density.built;
       const grid = lightGrid(
