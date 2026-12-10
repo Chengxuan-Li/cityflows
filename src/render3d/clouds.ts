@@ -587,7 +587,7 @@ export class Clouds {
     this.march.uniforms.cloudGlowShare!.value = c.glowShare;
   }
 
-  /** Places the rings for this frame and marches the layer; returns whether it draws. */
+  /** Places the rings for this frame; returns whether the layer draws (`draw` marches it). */
   update(
     renderer: WebGLRenderer,
     camera: PerspectiveCamera,
@@ -651,6 +651,13 @@ export class Clouds {
     if (this.target.width !== width || this.target.height !== height)
       this.target.setSize(width, height);
     u.cloudPixel!.value = 2 / (camera.projectionMatrix.elements[5]! * height);
+    return true;
+  }
+
+  /** Marches the layer into its half-resolution target, for the composite to read; the caller
+   * runs it just before the scene's draw (inside its GPU timer), after `update` placed the rings. */
+  draw(renderer: WebGLRenderer, camera: PerspectiveCamera) {
+    if (!this.group.visible) return;
     const previous = renderer.getRenderTarget();
     renderer.getClearColor(this.clearColor);
     const clearAlpha = renderer.getClearAlpha();
@@ -663,7 +670,6 @@ export class Clouds {
       renderer.setRenderTarget(previous);
       renderer.setClearColor(this.clearColor, clearAlpha);
     }
-    return true;
   }
 
   dispose() {

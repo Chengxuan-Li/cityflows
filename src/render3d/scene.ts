@@ -2301,8 +2301,12 @@ export class Scene3D {
       this.styles.compile(this.scene, this.styleParts());
     }
     this.compilePending = false;
-    if (import.meta.env.MODE === 'test') this.timeGpu(() => this.drawScene());
-    else this.drawScene();
+    const draw = () => {
+      this.clouds.draw(this.renderer, this.camera);
+      this.drawScene();
+    };
+    if (import.meta.env.MODE === 'test') this.timeGpu(draw);
+    else draw();
     if (import.meta.env.MODE === 'test') {
       this.canvas.dataset.railPaint = cachedRail ? 'cached' : 'mesh';
       this.canvas.dataset.frames = String(Number(this.canvas.dataset.frames) + 1);
