@@ -2535,7 +2535,7 @@ export class Scene3D {
     u.surfSnow.value = s.snow;
     u.surfTime.value = animate ? now / 1000 : 0;
     u.surfRain.value = this.weather.precipitation === 'rain' ? 1 : 0;
-    u.poolReach.value = 1 + 3 * s.wet;
+    u.poolReach.value = 1 + 2 * s.wet;
     // New materials (trees, a style's extras, parked cars' models) are looked over every 2 s.
     if (
       on !== this.surfacesOn ||

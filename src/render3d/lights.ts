@@ -62,14 +62,16 @@ float poolDisc = all(lessThan(abs(poolUv - 0.5), vec2(0.5))) ? texture2D(map, po
 const poolWetLight = `
 {
   vec3 up = vec3(0.0, 1.0, 0.0);
-  vec3 ground = ${surfaceCall('road', 'vec3(0.0)', 'vPoolWorld', 'up', '1.0', '0.0')};
-  vec3 n = cfwNormal(vPoolWorld, up);
   vec3 v = normalize(cameraPosition - vPoolWorld);
   vec3 toLamp = vPoolLamp - vPoolWorld;
   vec3 l = normalize(toLamp);
+  float falloff = toLamp.y * toLamp.y / dot(toLamp, toLamp);
+  // Most of the reach lies outside the highlight: leave it before the noise.
+  if (poolDisc <= 0.0 && cfwSpecular(up, l, v, 0.35) * falloff < 0.01) discard;
+  vec3 ground = ${surfaceCall('road', 'vec3(0.0)', 'vPoolWorld', 'up', '1.0', '0.0')};
+  vec3 n = cfwNormal(vPoolWorld, up);
   float shine = max(cfwPuddle, cfwWet * 0.35);
-  float glint = shine * cfwSpecular(n, l, v, cfwRoughness()) * clamp(dot(n, l), 0.0, 1.0)
-    * toLamp.y * toLamp.y / dot(toLamp, toLamp);
+  float glint = shine * cfwSpecular(n, l, v, cfwRoughness()) * clamp(dot(n, l), 0.0, 1.0) * falloff;
   outgoingLight = diffuseColor.rgb * diffuseColor.a * (poolDisc + 3.0 * glint);
   diffuseColor.a = 1.0;
 }`;

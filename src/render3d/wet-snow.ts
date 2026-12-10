@@ -184,6 +184,8 @@ export const surfaceUniforms = {
 export const surfaceGlsl = `
 uniform float surfWet, surfPuddle, surfSnow, surfTime, surfRain;
 float cfwPuddle = 0.0, cfwWet = 0.0, cfwSnowy = 0.0;
+// The ground a pixel spans, in metres: taken outside every branch, as derivatives must be.
+vec2 cfwSpan = vec2(0.0);
 float cfwHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 float cfwNoise(vec2 p) {
   vec2 i = floor(p), f = fract(p), u = f * f * (3.0 - 2.0 * f);
@@ -199,23 +201,32 @@ float cfwRelief(vec2 p) {
 // none); dark: the albedo wet, over dry; clear: the share of snow traffic clears; paved: takes
 // water (0 to 1); snowable: holds snow.
 vec3 cfwSurface(vec3 albedo, vec3 p, vec3 n, float level, float dark, float clear, float paved, float snowable) {
-  float relief = cfwRelief(p.xz);
-  float flatness = smoothstep(0.96, 0.99, n.y);
-  float aa = fwidth(relief) + 0.003;
-  float water = mix(0.1, level, surfPuddle);
-  cfwPuddle = level > 0.0 ? paved * flatness * (1.0 - smoothstep(water - aa, water + aa, relief)) : 0.0;
-  cfwWet = paved * smoothstep(0.2, 0.6, n.y) * smoothstep(relief - 0.15, relief + 0.15, surfWet * 1.45 - 0.15);
-  albedo *= mix(1.0, dark, cfwWet) * mix(1.0, 0.5, cfwPuddle);
-  float up = smoothstep(0.45, 0.85, n.y);
-  float drift = cfwNoise(p.xz / 2.1) * 0.65 + cfwNoise(p.xz / 0.6 + 3.3) * 0.35;
-  cfwSnowy = snowable * up * smoothstep(drift - 0.08, drift + 0.08, surfSnow * (1.0 - clear) * 1.3 - 0.12);
-  // Fresh snow's albedo is about 0.85; slush, driven or trodden, greyer.
-  return mix(albedo, vec3(0.83, 0.86, 0.9) * mix(1.0, 0.62, clear), cfwSnowy);
+  cfwSpan = fwidth(p.xz);
+  // Each part only while it lies and where it can: walls, grass and water skip the noise.
+  float takes = paved * smoothstep(0.2, 0.6, n.y);
+  if ((surfWet > 0.0 || surfPuddle > 0.0) && takes > 0.0) {
+    float relief = cfwRelief(p.xz);
+    float flatness = smoothstep(0.96, 0.99, n.y);
+    // The relief changes by up to about 0.8 a metre.
+    float aa = 0.8 * (cfwSpan.x + cfwSpan.y) + 0.003;
+    float water = mix(0.1, level, surfPuddle);
+    cfwPuddle = level > 0.0 ? paved * flatness * (1.0 - smoothstep(water - aa, water + aa, relief)) : 0.0;
+    cfwWet = takes * smoothstep(relief - 0.15, relief + 0.15, surfWet * 1.45 - 0.15);
+    albedo *= mix(1.0, dark, cfwWet) * mix(1.0, 0.5, cfwPuddle);
+  }
+  float up = snowable * smoothstep(0.45, 0.85, n.y);
+  if (surfSnow > 0.0 && up > 0.0) {
+    float drift = cfwNoise(p.xz / 2.1) * 0.65 + cfwNoise(p.xz / 0.6 + 3.3) * 0.35;
+    cfwSnowy = up * smoothstep(drift - 0.08, drift + 0.08, surfSnow * (1.0 - clear) * 1.3 - 0.12);
+    // Fresh snow's albedo is about 0.85; slush, driven or trodden, greyer.
+    albedo = mix(albedo, vec3(0.83, 0.86, 0.9) * mix(1.0, 0.62, clear), cfwSnowy);
+  }
+  return albedo;
 }
 // Rain's rings on standing water: in each cell of 0.6 m a ring grows from a random point 1.2 times
 // a second, in two offset layers; faded out where a pixel spans more than a few centimetres.
 vec2 cfwRipples(vec2 p) {
-  float fade = 1.0 - smoothstep(0.015, 0.05, length(fwidth(p)));
+  float fade = 1.0 - smoothstep(0.015, 0.05, length(cfwSpan));
   if (fade <= 0.0) return vec2(0.0);
   vec2 slope = vec2(0.0);
   for (int k = 0; k < 2; k++) {
