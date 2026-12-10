@@ -24,6 +24,8 @@ import { railFrameTiming } from '../tests/e2e/rail-frame-timing';
 // or snow and without them, against Balanced's clear day, and shoots each preset in each view.
 // TASK-513: --season measures the seasonal trees (winter and autumn) and the snow cover against
 // the same day without them, and shoots each season, the snow and the noon shadows.
+// TASK-517: --paired N times the variants in N cycles of short turns instead of rounds (see
+// `pairedSample`); --only a,b keeps the named variants; --no-shots skips the pictures.
 // Set CITYFLOWS_SHOTS_URL to use a running `vite --mode test` server.
 
 const args = process.argv.slice(2);
@@ -124,13 +126,17 @@ const seasonVariants: Record<string, Partial<VisualSettings>> = {
   'snow-plain': { ...before511, weather: 'snow', precipitation: false },
   balanced: day513,
 };
-const variants = water
+const only = option('only')?.split(',');
+const variants0 = water
   ? waterVariants
   : weatherMode
     ? weatherVariants
     : seasonMode
       ? seasonVariants
       : effectVariants;
+const variants = only
+  ? Object.fromEntries(Object.entries(variants0).filter(([name]) => only.includes(name)))
+  : variants0;
 type View = { centre: { x: number; y: number }; zoom: number; pitch: number; bearing: number };
 /** The views (pitch: the camera's elevation): the place as the 3D view first frames it (timed), a
  * close view at five times its zoom and a far view toward the horizon. Munich's close view looks
@@ -209,6 +215,56 @@ async function sample(page: Page) {
       start,
     );
   return { frameMs, gpuMs: (after.totalMs - before.totalMs) / (after.frames - before.frames) };
+}
+
+/** TASK-517 (--paired): on a machine whose CPU is loaded, the frames come at about 2.5 ms, the GPU
+ * sits in a lower clock state and its time per frame wanders by half between rounds of 600 frames.
+ * Here the variants take turns every `turnFrames` frames (--window, 60), `cycles` times, so
+ * neighbouring turns ran at the same clocks; each variant's cost is the median over the cycles of
+ * its GPU time over the base's in the same cycle. */
+async function pairedSample(
+  page: Page,
+  list: [string, Partial<VisualSettings>][],
+  cycles: number,
+  turnFrames: number,
+) {
+  return page.evaluate(
+    async ({ list, cycles, turnFrames, orbit }) => {
+      const api = window.cityflows!;
+      const canvas = document.querySelector<HTMLCanvasElement>('canvas[data-view="3d"]')!;
+      const gpu = () =>
+        JSON.parse(canvas.dataset.gpuTime ?? '{"totalMs":0,"frames":0}') as {
+          totalMs: number;
+          frames: number;
+        };
+      const frame = () => new Promise((r) => requestAnimationFrame(r));
+      window.cityflowsRenderContinuously = true;
+      const start = api.view3D!()!;
+      let turn = 0;
+      const times: Record<string, number[]> = Object.fromEntries(list.map(([n]) => [n, []]));
+      for (let c = 0; c < cycles; c++)
+        for (const [name, visual] of list) {
+          api.setVisual!(visual);
+          for (let i = 0; i < 8; i++) {
+            if (orbit)
+              api.setView3D!(start.centre, start.zoom, start.pitch, start.bearing + 0.1 * turn++);
+            await frame();
+          }
+          const before = gpu();
+          for (let i = 0; i < turnFrames; i++) {
+            if (orbit)
+              api.setView3D!(start.centre, start.zoom, start.pitch, start.bearing + 0.1 * turn++);
+            await frame();
+          }
+          const after = gpu();
+          times[name]!.push((after.totalMs - before.totalMs) / (after.frames - before.frames));
+        }
+      api.setView3D!(start.centre, start.zoom, start.pitch, start.bearing);
+      window.cityflowsRenderContinuously = false;
+      return times;
+    },
+    { list, cycles, turnFrames, orbit },
+  );
 }
 
 async function open(page: Page, url: string, place: string) {
@@ -306,7 +362,35 @@ async function main() {
         await settle(page, 20);
       };
       const measured: Record<string, unknown> = {};
-      for (const timedView of shotsOnly ? [] : timedViews) {
+      const paired = option('paired');
+      for (const timedView of paired && !shotsOnly ? timedViews : []) {
+        await look(timedView);
+        const list = Object.entries(variants);
+        // A cycle to warm up: each variant's programs and targets.
+        await pairedSample(page, list, 1, 60);
+        const times = await pairedSample(
+          page,
+          list,
+          Number(paired),
+          Number(option('window') ?? 60),
+        );
+        const median = (values: number[]) =>
+          [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)]!;
+        const gpu = Object.fromEntries(
+          Object.entries(times).map(([name, values]) => [
+            name,
+            {
+              ms: Number(median(values).toFixed(4)),
+              costPercent: Number(
+                (median(values.map((v, i) => v / times.base![i]!)) * 100 - 100).toFixed(1),
+              ),
+            },
+          ]),
+        );
+        measured[`${timedView}-paired`] = { gpu, times };
+        console.info(place, timedView, 'paired', JSON.stringify(gpu));
+      }
+      for (const timedView of shotsOnly || paired ? [] : timedViews) {
         const times: Record<string, { frameMs: number; gpuMs: number }[]> = Object.fromEntries(
           Object.keys(variants).map((name) => [name, []]),
         );
@@ -425,9 +509,11 @@ async function main() {
                 ['balanced', { ...qualityPresets.balanced, blurStrength: 1 }],
                 ['blur', { ...qualityPresets.balanced, focalBlur: true, blurStrength: 1 }],
               ];
-      for (const view of shotViews ??
-        customViews?.map(([name]) => name as string) ??
-        (seasonMode ? ['close', 'park'] : ['timed', 'close', 'far'])) {
+      for (const view of args.includes('--no-shots')
+        ? []
+        : (shotViews ??
+          customViews?.map(([name]) => name as string) ??
+          (seasonMode ? ['close', 'park'] : ['timed', 'close', 'far']))) {
         await look(view);
         for (const [name, visual] of shotVariants) {
           await setVisual(page, visual);
