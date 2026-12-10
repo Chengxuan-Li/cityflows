@@ -201,7 +201,7 @@ export const defaultVisual: VisualSettings = {
   toneMapping: 'highlights',
   sky: true,
   haze: true,
-  focalBlur: false,
+  focalBlur: true,
   blurStrength: 1,
   water: 'reflective',
   waterScene: false,
