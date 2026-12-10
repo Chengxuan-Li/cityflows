@@ -514,6 +514,11 @@ export interface WaterwayCrossing {
   steepBy?: LiftPin;
   /** The grade of the steepest such ramp. */
   steepGrade?: number;
+  /** TASK-518: where clearing a road beneath the structure would take a ramp steeper than
+   * `wallGrade` from this pin, the structure keeps one profile and gives up that much of the road's
+   * clearance (the deck rises from the pin at `wallGrade` at most). */
+  cappedBy?: LiftPin;
+  cappedM?: number;
 }
 
 /**
@@ -613,6 +618,18 @@ export function waterUnder(features: readonly ContextFeature[], lowered: boolean
     (f): f is Extract<ContextFeature, { kind: 'line' }> =>
       f.kind === 'line' && f.class === 'waterway',
   );
+  // Each line's box, so a body tests only the lines that reach it.
+  const boxes = lines.map((w) => {
+    let [x0, y0, x1, y1] = [Infinity, Infinity, -Infinity, -Infinity];
+    for (const p of w.line)
+      [x0, y0, x1, y1] = [
+        Math.min(x0, p.x),
+        Math.min(y0, p.y),
+        Math.max(x1, p.x),
+        Math.max(y1, p.y),
+      ];
+    return { x0, y0, x1, y1 };
+  });
   const bodies = waterLevels(features).map((l) => {
     const inside = preparePolygon([...l.ring, l.ring[0]!]);
     return {
@@ -620,9 +637,13 @@ export function waterUnder(features: readonly ContextFeature[], lowered: boolean
       inside,
       islands: (l.holes ?? []).map((h) => preparePolygon([...h, h[0]!])),
       lines: lines.filter(
-        (w) =>
-          w.line.some((p) => inside(p)) ||
-          polylineCrossings(w.line, [...l.ring, l.ring[0]!]).length > 0,
+        (w, i) =>
+          boxes[i]!.x1 >= l.minX &&
+          boxes[i]!.x0 <= l.maxX &&
+          boxes[i]!.y1 >= l.minY &&
+          boxes[i]!.y0 <= l.maxY &&
+          (w.line.some((p) => inside(p)) ||
+            polylineCrossings(w.line, [...l.ring, l.ring[0]!]).length > 0),
       ),
     };
   });
@@ -991,32 +1012,57 @@ export function profileBridges(
       });
     return wet;
   };
-  const needs = new Map<number, number>();
+  /** On the first sample past the water's drawn edge, the water next to it: the deck holds the
+   * clearance across the edge between two samples. */
+  const pastEdge = (v: number) => {
+    let wet: WaterUnder | undefined;
+    if (owner[v]! >= 0)
+      neighbors(v, (w) => {
+        wet ??= water(pos[w]!);
+      });
+    return wet;
+  };
+  // What a vertex must clear, split: the water under it (and track), the water's edge beside it,
+  // and the roads beneath it. The last two give way past a wall.
+  const needs = new Map<number, number>(),
+    waterNeeds = new Map<number, number>(),
+    edgeNeeds = new Map<number, number>(),
+    roadNeeds = new Map<number, number>();
   const need = (v: number) => {
     let n = needs.get(v);
     if (n !== undefined) return n;
     n = -Infinity;
+    let overRoad = -Infinity;
     const L = layerOf[v]!,
       p = pos[v]!;
     if (L >= 1) {
       const deck = isWalk(v) ? walkDeckM : roadDeckM;
       const wet = wetAt(v);
       if (wet) n = soffitM(wet.levelM, wet.clearanceM) + deck;
+      else {
+        const edge = pastEdge(v);
+        if (edge) edgeNeeds.set(v, soffitM(edge.levelM, edge.clearanceM) + deck);
+      }
       const e = owner[v]!;
       if (e >= 0) {
         const { first, step } = sample(e);
         const s = (v - first) * step;
         for (const span of crossedBy(e))
-          if (span.from <= s && s <= span.to)
-            n = Math.max(
-              n,
-              (span.road
-                ? roadSurfaceAt(span.road, roads[span.road.idx]!, p) + railGrade.roadClearanceM
-                : railGrade.trackClearanceM) + deck,
-            );
+          if (span.from <= s && s <= span.to) {
+            if (span.road)
+              overRoad = Math.max(
+                overRoad,
+                roadSurfaceAt(span.road, roads[span.road.idx]!, p) +
+                  railGrade.roadClearanceM +
+                  deck,
+              );
+            else n = Math.max(n, railGrade.trackClearanceM + deck);
+          }
       }
     }
-    needs.set(v, n);
+    waterNeeds.set(v, n);
+    roadNeeds.set(v, overRoad);
+    needs.set(v, (n = Math.max(n, overRoad)));
     return n;
   };
 
@@ -1201,7 +1247,19 @@ export function profileBridges(
       b = height.get(vertex(r.idx, i + 1)) ?? base[vertex(r.idx, i + 1)]!;
     return a + (b - a) * (x - i);
   };
-  const solve = (members: number[], id: number) => {
+  /** Structures whose deck does not carry the water's edge out to the next sample. */
+  const noEdge = new Set<number>();
+  /** A structure's outcome: the pin that steepened its ramps most and that grade (when `steep`),
+   * whether it is held, and how much clearance over a road beneath it gave up past a wall. */
+  type Solved = {
+    pin: LiftPin;
+    grade: number;
+    steep: boolean;
+    held?: boolean;
+    cappedM: number;
+    cappedBy?: LiftPin;
+  };
+  const solve = (members: number[], id: number, limits?: Map<number, number>): Solved => {
     const inside = new Set(members);
     // Another structure's vertices are its own.
     const other = (v: number) => region.has(v) && region.get(v) !== id;
@@ -1215,8 +1273,19 @@ export function profileBridges(
           }),
         );
     const N = new Map<number, number>();
+    let cappedM = 0;
+    const edgeOf = (v: number) => (noEdge.has(id) ? -Infinity : (edgeNeeds.get(v) ?? -Infinity));
     for (const v of members) {
-      let n = need(v);
+      let n = Math.max(need(v), edgeOf(v));
+      // Past a wall: a road beneath gives up its clearance down to what the pins allow, and the
+      // water's edge beside the deck is not carried out.
+      const limit = limits?.get(v);
+      if (limits && n > waterNeeds.get(v)!) {
+        const edge = edgeOf(v);
+        const road = Math.min(roadNeeds.get(v)!, limit ?? Infinity);
+        cappedM = Math.max(cappedM, roadNeeds.get(v)! - road);
+        n = Math.max(waterNeeds.get(v)!, road, edge <= (limit ?? Infinity) ? edge : -Infinity);
+      }
       // A footway beside a road bridge stands at least as high as the road abreast of it.
       if (walk && v >= nodes.length && !walkNodeOf.has(v))
         for (const r of besideRoads.get(owner[v]!) ?? []) {
@@ -1333,7 +1402,8 @@ export function profileBridges(
       neighbors(v, (w) => {
         if (holds(w)) pinsMet.add(w);
       });
-    const cap = new Map<number, number>();
+    const cap = new Map<number, number>(),
+      wall = new Map<number, number>();
     let steep: { pin: LiftPin; grade: number } | undefined;
     for (const p of pinsMet) {
       const d = distances(p, touched);
@@ -1341,10 +1411,28 @@ export function profileBridges(
       for (const [v, dv] of d) if (v !== p && dv > 0) g = Math.max(g, (must(v) - base[p]!) / dv);
       if (g > grade + 1e-9 && (!steep || g > steep.grade)) steep = { pin: pinOf(p), grade: g };
       for (const [v, dv] of d)
-        if (v !== p) cap.set(v, Math.min(cap.get(v) ?? Infinity, base[p]! + g * dv));
+        if (v !== p) {
+          cap.set(v, Math.min(cap.get(v) ?? Infinity, base[p]! + g * dv));
+          wall.set(v, Math.min(wall.get(v) ?? Infinity, base[p]! + wallGrade * dv));
+        }
     }
-    // Steeper than `wallGrade` a ramp is a wall: the structure keeps its grade profile.
-    if (steep && steep.grade > wallGrade) return { ...steep, held: true };
+    if (steep && steep.grade > wallGrade) {
+      if (limits) return { ...steep, held: true, steep: true, cappedM: 0 };
+      // Steeper than `wallGrade` a ramp is a wall. Where a road beneath asks for it, that road's
+      // clearance is given up down to what the pins allow at `wallGrade`, and the structure is
+      // solved again with one profile; where the water asks for it, the structure keeps its grade
+      // profile.
+      const overWall = members.some(
+        (v) =>
+          Math.max(roadNeeds.get(v) ?? -Infinity, edgeOf(v)) >
+          Math.max(waterNeeds.get(v) ?? -Infinity, wall.get(v) ?? Infinity) + 1e-9,
+      );
+      if (!limits && overWall) {
+        const again = solve(members, id, wall);
+        return again?.held ? again : { ...again!, cappedBy: steep.pin };
+      }
+      return { ...steep, held: true, steep: true, cappedM: 0 };
+    }
     const solved = new Map<number, number>();
     for (const [v, h] of H) solved.set(v, Math.min(h, cap.get(v) ?? Infinity));
     // Round the kinks: each sample takes the mean over `roundM` either side along its way, no
@@ -1389,16 +1477,10 @@ export function profileBridges(
         height.set(v, inside.has(v) ? h : Math.max(h, height.get(v) ?? -Infinity));
         writes[id]!.push(v);
       }
-    return steep;
+    return { pin: steep?.pin ?? 'junction', grade: steep?.grade ?? grade, steep: !!steep, cappedM };
   };
   const writes = regions.map((): number[] => []);
-  const steepByRegion = regions.map(
-    () => undefined as { pin: LiftPin; grade: number; held?: boolean } | undefined,
-  );
-  for (const walkPass of [false, true])
-    regions.forEach((members, id) => {
-      if (isWalk(members[0]!) === walkPass) steepByRegion[id] = solve(members, id);
-    });
+  const steepByRegion = regions.map(() => undefined as Solved | undefined);
   // A road bridge and the footways beside it are one deck: where either is held, both are.
   const beside = regions.map((members) => {
     const roadsBeside = new Set(
@@ -1414,23 +1496,43 @@ export function profileBridges(
     }
     return [...ids];
   });
-  const hold = (id: number, by: { pin: LiftPin; grade: number }) => {
+  const hold = (id: number, by: Solved) => {
     for (const v of writes[id]!) height.delete(v);
     writes[id] = [];
-    steepByRegion[id] = { ...by, held: true };
+    steepByRegion[id] = { ...by, held: true, cappedM: 0 };
   };
-  for (let changed = true; changed;) {
-    changed = false;
+  const solveAll = () => {
+    height.clear();
+    writes.forEach((_, id) => (writes[id] = []));
+    for (const walkPass of [false, true])
+      regions.forEach((members, id) => {
+        if (isWalk(members[0]!) === walkPass) steepByRegion[id] = solve(members, id);
+      });
+    for (let changed = true; changed;) {
+      changed = false;
+      beside.forEach((roadRegions, walk) => {
+        for (const road of roadRegions) {
+          const [a, b] = [steepByRegion[walk], steepByRegion[road]];
+          if (a?.held && !b?.held) hold(road, a);
+          else if (b?.held && !a?.held) hold(walk, b);
+          else continue;
+          changed = true;
+        }
+      });
+    }
+  };
+  solveAll();
+  // The water's edge carried out to the next sample gives way too where a structure, or the deck
+  // beside it, ended up held: those are solved again without it.
+  regions.forEach((_, id) => {
+    if (!steepByRegion[id]?.held) return;
+    noEdge.add(id);
+    for (const road of beside[id]!) noEdge.add(road);
     beside.forEach((roadRegions, walk) => {
-      for (const road of roadRegions) {
-        const [a, b] = [steepByRegion[walk], steepByRegion[road]];
-        if (a?.held && !b?.held) hold(road, a);
-        else if (b?.held && !a?.held) hold(walk, b);
-        else continue;
-        changed = true;
-      }
+      if (roadRegions.includes(id)) noEdge.add(walk);
     });
-  }
+  });
+  if (noEdge.size) solveAll();
 
   // The new profiles, sampled; a way's ends meet its nodes.
   for (const [v, h] of height) if (v < nodes.length) nodes[v] = h;
@@ -1453,7 +1555,10 @@ export function profileBridges(
     const vs = spanVertices({ way: road, s, ...span });
     const final = (v: number) => height.get(v) ?? base[v]!;
     const short = vs.find((v) => final(v) < needM - 1e-6);
-    const steep = vs.map((v) => region.get(v)).find((id) => id !== undefined && steepByRegion[id]);
+    const ids = vs.map((v) => region.get(v)).filter((id) => id !== undefined);
+    const at = (id: number | undefined) => (id === undefined ? undefined : steepByRegion[id]);
+    const steep = ids.find((id) => at(id)?.held || at(id)?.steep);
+    const capped = at(ids.find((id) => (at(id)?.cappedM ?? 0) > 0));
     return {
       road,
       s,
@@ -1462,6 +1567,7 @@ export function profileBridges(
       heightM: Math.min(...vs.map(final)),
       footways: [...new Set(footways.map((f) => f.way - R))],
       ...(short !== undefined && holds(short) && { heldBy: pinOf(short) }),
+      ...(capped && { cappedBy: capped.cappedBy ?? capped.pin, cappedM: capped.cappedM }),
       ...(steep !== undefined &&
         (steepByRegion[steep]!.held
           ? { heldBy: steepByRegion[steep]!.pin, steepGrade: steepByRegion[steep]!.grade }

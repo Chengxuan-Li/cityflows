@@ -847,8 +847,12 @@ held decks beside it), than the lower of them (the upper envelope over a spannin
 structure, cut where loops are raised); (3) ramps at 8%, 4% on a motorway (DMRB CD 109 Table 5.1),
 6% (DIN 18040) on a footbridge and on a road bridge with footways beside it, onto the approaches
 where it must. A pin caps a ramp at the steepest grade that still clears everything (reported as
-`steepBy` in `cityHeights(...).clearance`); kinks are rounded over 5 m either side without falling
-below what the deck clears or ramping steeper. So a layer's 5 m deck over a river already below its
+`steepBy` in `cityHeights(...).clearance`). Past 1 in 2 (`wallGrade`) a ramp is a wall: where a road
+beneath asks for it, that road's clearance is given up down to what the pins allow at 1 in 2
+(`cappedBy`, `cappedM`), and the bridge keeps one profile; where the water asks for it, the bridge
+keeps its grade profile (`heldBy`). Water is cleared out to the first sample past its drawn edge.
+Kinks are rounded over 5 m either side without falling below what the deck clears or ramping
+steeper. So a layer's 5 m deck over a river already below its
 bank comes down, and a deck through a road under it goes up. The footways beside a road bridge
 (within a 2.5 m pavement and their own width of the kerb, over the same water) stand at least as
 high as the road abreast (`cityHeights(...).walks`, by walk link). `gradeAt` reads the new profile

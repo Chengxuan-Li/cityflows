@@ -7,15 +7,17 @@ banks and height differences, some bridges need not be lifted. Figure 1's bridge
 shape fixed. Figure 2's should be lifted only a little, if at all. The owner asked for a general rule, not a
 fix per bridge.
 
-Result:
+Result (round 2, after the lead's review of round 1):
 
 - **Figure 2 (Kronenbrücke): fixed.** Its carriageways and the two footbridges beside it now lie 1.29 m above
   the bank. That is 2.8 m above the water, which is 2 m of `boat=no` freeboard plus the deck. On main they were
   5 m humps.
-- **Figure 1 (Schnewlinstraße): not fixed after two attempts.** It keeps main's shape. Its footway must clear
-  the bank trunk road at 5.06 m, but that point is 4.9 m from a ground junction. The rise would need a 1:1
-  ramp, which is a wall, so the structure is held whole (see "Figure 1" below). A third rule is proposed under
-  open questions.
+- **Figure 1 (Schnewlinstraße): one level 5.50 m deck now (rule (2) below), but its carriageway ramps are
+  about 1:3.** Rule (1), lowering the bank trunk roads under the deck, ran and lowers nothing: the water bound
+  lets them dip 0.91 m at most, not the 4.5 to 4.8 m they need. Even ignoring the water, the best split
+  between the deck's rise and the road's dip leaves the north side at 1:6.6 (see "Figure 1: the split"). That
+  is steeper than the lead's 1:8, so it waits for the lead's decision.
+- **No place is worse than main over the width**: Heathrow 5 → 4, Zurich 4 → 2 (round 1: 13 and 5).
 - **Render only.** The network grade profile the simulation reads is unchanged. No archive or pin moves, and
   traffic and airside stay identical.
 
@@ -79,7 +81,8 @@ So the heights in both figures come from the layer (5 m), not from what the brid
   A pin caps the ramp at the same grade. If clearing the need asks for more, the ramp goes as steep as
   clearing asks (reported as `steepBy`).
 - **A wall is not a ramp.** A structure whose ramp from a pin would be steeper than 1:2 (`wallGrade`) keeps its
-  grade profile (`heldBy`). A road bridge and the footways beside it are held together, so they stay one deck.
+  grade profile (`heldBy`). Where a road beneath, not the water, asks for the wall, its need is capped instead
+  (round 2, rule (2)). A road bridge and the footways beside it are held together, so they stay one deck.
 - **A smooth crest.** Kinks are rounded by a ±5 m mean. The mean is never below what the sample must hold,
   carried down at the grade, and never above the caps, so rounding never makes a ramp steeper. Ramp feet on
   the approaches are rounded too.
@@ -90,78 +93,163 @@ So the heights in both figures come from the layer (5 m), not from what the brid
 - **Lowering.** A bridge whose layer put it higher than it needs is lowered to the envelope. Only the 3D view
   changes: `RoadHeight.lift` replaces the grade profile in `gradeAt`.
 
-### Figure 1: why the rule holds it
+- **The water's edge.** A deck is held at its water need out to the first sample past the water's drawn
+  edge, so a deck lowered to exactly its need is not short between two samples. Where a structure, or the
+  deck beside it, is held, it is solved again without that carry.
 
-Schnewlinstraße's southern footway crosses the bank trunk road r:1496 within 4.9 m of the walk
-junction (-570, 320) where it meets the ground crossing. Over r:1496 the footway must stand at 5.06 m (the
-road's surface + 4.7 m + 0.36 m deck). From the junction that is a grade of 1.04, so the structure (r:369,
-r:1220 and their footways) is held and keeps main's profile. On main the deck passes the trunk roads at only
-2 to 2.5 m, so in the city either they lie lower than the bank or the landing is further out than OSM maps
-it. OSM maps the trunk roads at layer 0 with no cutting, and the simulation's profile keeps them at the bank.
-No rule within "render only" can lower them.
+## Round 2
 
-Attempt 1 (no wall limit) let ramps run as steep as clearing asked. That gave cliffs of 0.9 to 5 (a 5 m rise
-in 1 to 5 m) across the places, Figure 1 included. Attempt 2 added the wall limit and holds those structures.
+### Rule (1): lower the road beneath (none can be lowered)
+
+The lead's rule: lower a road under the deck at its own grade (8%, 4% on a motorway), deep enough for 4.7 m
+plus the deck with the deck raised as far as its pins allow, never below the water level plus the freeboard
+beside it, and never through its own pins.
+
+Vehicles, labels and picking were checked first: they read `heightAt` / `gradeAt` (render), so a lowered road
+would carry its traffic in 3D. A dip would also need an opening in the ground: the ground stencil
+(`groundFootprint`) cuts only water and rail cuttings today.
+
+Every structure held by a road beneath it was probed. The dip each needs and its bounds:
+
+| Road beneath (structure) | Dip needed, deck at its grade | Water bound (water level + freeboard) | Its own pins |
+|---|---|---|---|
+| Freiburg r:1496 (figure 1, south) | 4.77 m (the footway's walk junction 4.9 m from it) | 0.91 m, 26 m from the water | n:447 50 m, n:242 161 m |
+| Freiburg r:1505 (figure 1, north) | 4.6 m | 0.91 m | n:537 157 m, n:1206 19 m |
+| Lübeck r:1307 | 4.5 to 4.6 m | 1.40 m, 52 m from the water | a junction 17.6 m away |
+| Lübeck r:911 / r:912 | 4.5 to 4.9 m | 72 to 75 m from the water | 110 m between junctions |
+| York r:1518 | 4.54 to 4.59 m | 1.40 m, 19.9 m from the water | — |
+
+The rule was evaluated with a probe on every such structure before building it: within the water bound no
+dip lets the deck reach the road's clearance without a ramp past 1:2, so it would lower nothing and was not
+added to the code. Lowered roads: 0 in every place (counts column below).
+
+### Rule (2): cap the road need, keep one profile
+
+Where clearing a road beneath would take a ramp steeper than 1:2 (`wallGrade`) from a pin, the structure is
+solved again with the road's need capped at what a 1:2 ramp from that pin reaches (`cappedBy`, `cappedM` on
+the crossing). Water still holds a structure (`heldBy`). In figure 1 this gives one level 5.50 m deck over
+the river and both trunk roads (held on main and in round 1). Its steepest ramps:
+
+| Way | Steepest grade |
+|---|---|
+| r:369 (carriageway, to a place entrance 17.1 to 17.8 m from the trunk road) | 0.326 (1:3.1) |
+| r:2128 | 0.311 (1:3.2) |
+| r:1017 | 0.175 (1:5.7) |
+| r:1220 | 0 (level) |
+| footway wl:10625 (walk junction 4.9 m from r:1496, capped) | 0.500 (1:2) |
+| footways wl:10633 / wl:10634, wl:9346 / wl:9347 | 0.295 to 0.326 |
+| the other footways | 0.06 |
+
+### Figure 1: the split between the deck's rise and the road's dip
+
+The carriageway needs 5.50 m over the trunk road (4.7 m + 0.8 m deck). The deck rises h from its place
+entrance pin, and the road dips D = 5.50 − h from its nearer pin; the split that minimises the steeper of the
+two grades makes them equal.
+
+| Side | Deck pin to the road | Road room to its pin | Best split (both grades) | Road at its 8% | Water bound (D ≤ 0.91 m) |
+|---|---|---|---|---|---|
+| South, r:1496 | 17.5 m | 50 m (to n:447) | h 1.43 m, D 4.07 m: 8.1% (1:12) | D 4.00 m, deck 1.50 m: 8.6% (1:11.7) | deck 4.59 m: 26% (1:3.8) |
+| North, r:1505 | 17.1 m | 19 m (to n:1206) | h 2.61 m, D 2.89 m: 15.2% (1:6.6) | D 1.52 m, deck 3.98 m: 23% (1:4.3) | deck 4.59 m: 27% (1:3.7) |
+
+- South: the carriageway can reach about 1:12 if the road dips 4.07 m, 2.56 m below the water surface beside
+  it. The footway's junction 4.9 m from r:1496 then still needs 0.99 m: 1:5 (1:8 would need a 4.45 m dip,
+  8.9% on the road).
+- North: n:1206 is 19 m from the deck, so the best split is 1:6.6 on both, with the road 1.38 m below the
+  water surface.
+- So the place entrance pin forces more than 1:8 on the north side even after the dip, and every split that
+  helps breaks the water bound. Not built; the numbers are for the lead's decision.
+
+### Load time
+
+`cityHeights`, first call / median of four warm calls, in ms (a quiet run; separate processes for main and
+branch):
+
+| Place | Main | Branch | Added |
+|---|---|---|---|
+| Freiburg | 18 / 12 | 57 / 31 | +39 / +19 |
+| London City | 16 / 11 | 49 / 33 | +33 / +22 |
+| Zurich | 34 / 27 | 77 / 56 | +43 / +29 |
+| Heathrow | 85 / 65 | 162 / 111 | +77 / +46 |
+| York | 21 / 17 | 51 / 44 | +30 / +27 |
+| Lübeck | 23 / 17 | 86 / 65 | +63 / +48 |
+
+Every place stays within the lead's +0.2 s (at most +77 ms on the first call).
+
+At Zurich `cityHeights` took about 130 ms a call before the line box filter: `profileBridges` about 65 ms,
+`waterUnder` about 60 ms. Each body's waterway lines are now filtered by bounding box first.
 
 ## Counts, main → branch
 
 Every raised way (road or footbridge walk link) over a waterway line, checked against the branch's need over
 the drawn water within the waterway's width. "Short" means more than 1 cm below the need.
 
-| Place | Crossings | Short, centre | Short, width | > 1 m too high | Mean excess m | Ways with a sag | Ways steeper than permitted | Ways lowered / raised | Road crossings steep / held | cityHeights ms |
+| Place | Crossings | Short, centre | Short, width | > 1 m too high | Mean excess m | Ways with a sag | Ways steeper than permitted | Ways lowered / raised | Road crossings steep / held / capped | Roads lowered beneath |
 |---|---|---|---|---|---|---|---|---|---|---|
-| Freiburg | 38 (10 road / 27 footbridge ways) | 1 → 1 | 5 → 5 | 26 → 20 | 2.07 → 1.57 | 0 → 0 | 32 → 31 | 10 / 9 | 4 / 2 | 735 → 1529 |
-| York | 25 (16 / 9) | 0 → 0 | 3 → 3 | 15 → 13 | 1.60 → 1.60 | 2 → 0 | 17 → 19 | 6 / 7 | 7 / 9 | 225 → 753 |
-| Lübeck | 42 (22 / 20) | 3 → 3 | 10 → 10 | 23 → 11 | 0.92 → 0.18 | 0 → 0 | 39 → 37 | 15 / 15 | 6 / 14 | 135 → 414 |
-| Heathrow | 52 (20 / 23) | 0 → 0 | 5 → 13 | 37 → 7 | 2.38 → 0.55 | 0 → 0 | 37 → 32 | 38 / 28 | 19 / 0 | 2007 → 2641 |
-| Zurich | 25 (16 / 9) | 1 → 1 | 4 → 5 | 17 → 4 | 1.99 → 0.39 | 0 → 0 | 25 → 12 | 17 / 12 | 2 / 2 | 749 → 1596 |
-| London City | 8 (6 / 2) | 0 → 0 | 0 → 0 | 8 → 4 | 2.90 → 1.52 | 0 → 0 | 6 → 7 | 4 / 3 | 2 / 2 | 37 → 752 |
-| Munich, Boston, Philadelphia, Sindelfingen | 0 | — | — | — | — | — | — | — | — | |
+| Freiburg | 38 (10 road / 27 footbridge ways) | 1 → 1 | 5 → 5 | 26 → 20 | 2.07 → 1.64 | 0 → 0 | 32 → 31 | 10 / 13 | 6 / 0 / 0 | 0 |
+| York | 25 (16 / 9) | 0 → 0 | 3 → 3 | 15 → 13 | 1.60 → 1.60 | 2 → 0 | 17 → 19 | 6 / 7 | 7 / 9 / 0 | 0 |
+| Lübeck | 42 (22 / 20) | 3 → 3 | 10 → 10 | 23 → 9 | 0.92 → 0.09 | 0 → 0 | 39 → 37 | 19 / 19 | 8 / 12 / 0 | 0 |
+| Heathrow | 52 (20 / 23) | 0 → 0 | 5 → 4 | 37 → 7 | 2.38 → 0.56 | 0 → 0 | 37 → 34 | 38 / 28 | 19 / 0 / 0 | 0 |
+| Zurich | 25 (16 / 9) | 1 → 1 | 4 → 2 | 17 → 4 | 1.99 → 0.39 | 0 → 0 | 25 → 14 | 17 / 12 | 4 / 2 / 0 | 0 |
+| London City | 8 (6 / 2) | 0 → 0 | 0 → 0 | 8 → 4 | 2.90 → 1.52 | 0 → 0 | 6 → 7 | 4 / 3 | 2 / 2 / 0 | 0 |
+| Munich, Boston, Philadelphia, Sindelfingen | 0 | — | — | — | — | — | — | — | — | 0 |
 
-- **Short over the width** rises at Heathrow (5 → 13) and Zurich (4 → 5). Each new short is a deck lowered to
-  exactly its need that misses it by 2 to 9 cm at the water's drawn edge, between 1 m samples (Heathrow
-  r:2124/2125 0.71 of 0.80 m, r:894/895 0.76, r:2109/2110 0.76; Zurich r:916 0.77, r:1049 1.46 of 1.50). None
-  is short at the centre line.
+- **Short over the width** is now no worse than main anywhere (Heathrow 5 → 4, Zurich 4 → 2; round 1 had
+  13 and 5). Decks are held at their water need out to the first sample past the drawn edge.
+- **Capped.** No road crossing is capped. Rule (2) caps only figure 1's southern footway (wl:10625) over
+  r:1496; the carriageways beside it clear the trunk roads at 5.50 m.
+- **Freiburg** has no held structure now (round 1: 2); its 6 steep road crossings include figure 1's.
 - **Decks still short, as on main.** These are held by a junction or entrance, as TASK-515 listed: Lübeck
   r:590/591 and wl:8114 (the 10.52 m `maxheight`), r:305/574 and their footways, r:1485/1488; York r:1752 and
   wl:10859/10870.
 - **Sags** (dips over 0.25 m) fall from 2 to 0: York's Skeldergate Bridge.
 - **Ways steeper than permitted** fall in four places. They rise at York (17 → 19) and London City (6 → 7),
   where pins make a ramp steeper than its grade to reach the clearance (at most 1:2).
-- **cityHeights time** grows by 0.05 to 0.8 s per place (single runs on a loaded machine).
+- **cityHeights time**: see "Load time" above (+30 to +77 ms per place).
 
 ## Pictures (3D, main → branch)
 
 | View | Main | Branch | What changed |
 |---|---|---|---|
-| Owner figure 1 | `owner1-main.jpg` | `owner1-branch.jpg` | the bridge unchanged (held, above); behind it, the footways under the rail viaduct (wl:6341, wl:6355, wl:6462) take one level deck at 5.06 m over the road below them (main: 3.9 to 5.0 m) |
-| Owner figure 1, from the side | `owner1-side-main.jpg` | `owner1-side-branch.jpg` | unchanged |
+| Owner figure 1 | `owner1-main.jpg` | `owner1-branch.jpg` | main's cubic hump and short-ramped deck become one level 5.50 m deck over the river and both trunk roads; behind it, the footways under the rail viaduct (wl:6341, wl:6355, wl:6462) take one level deck at 5.06 m |
+| Owner figure 1, from the side | `owner1-side-main.jpg` | `owner1-side-branch.jpg` | the level deck and its steep ramp onto the western approach (r:369, about 1:3) |
+| Owner figure 1, low side view | `owner1-low-main.jpg` | `owner1-low-branch.jpg` | the ramp grades seen from near the ground: level deck, ramps to the place entrances |
+| Owner figure 1, low and far | `owner1-low-far-main.jpg` | `owner1-low-far-branch.jpg` | the whole structure from downstream, under the rail viaduct |
 | Owner figure 2 | `owner2-main.jpg` | `owner2-branch.jpg` | the Kronenbrücke's humps and both footbridges' arches become one level deck 1.29 m above the bank |
 | Owner figure 2, from the side | `owner2-side-main.jpg` | `owner2-side-branch.jpg` | the same, from upstream |
+| Owner figure 2, low side view | `owner2-low-main.jpg` | `owner2-low-branch.jpg` | the low flat deck with gentle ramps |
 | York, Skeldergate Bridge (r:2702/2703) | `york-skeldergate-main.jpg` | `york-skeldergate-branch.jpg` | TASK-515's raised deck sagged 0.4 m between its two crossings; now one level deck over the Ouse and the bank road |
-| Heathrow, r:864/865 and r:894/895 | `heathrow-r864-main.jpg` | `heathrow-r864-branch.jpg` | two humps up to 10 m over small untagged channels become decks 0.8 m above the bank |
+| Heathrow, r:864/865 and r:894/895 | `heathrow-r864-main.jpg` | `heathrow-r864-branch.jpg` | two humps up to 10 m over small untagged channels become low decks 0.8 m above the bank (round 2 keeps this with the edge carry) |
 | Zurich, r:4320/4321 | `zurich-r4320-main.jpg` | `zurich-r4320-branch.jpg` | main's steep hump becomes a low deck with gentle ramps, 0.8 m above the bank over the untagged river |
 | Lübeck, Trave bridge (r:305/574) | `luebeck-trave-main.jpg` | `luebeck-trave-branch.jpg` | unchanged: held by its junctions, short of the class clearance as on main |
 
 ## Checks
 
-CHECKS
+- `npm run check` (round 2, `CITYFLOWS_TEST_WORKERS=3`, the machine was loaded): typecheck, lint, format and
+  build clean; unit tests 406 files passed, 1 skipped; 2943 tests passed, 5 skipped.
+- `tests/render/T518-bridge-profile.test.ts`, `tests/network/road-grade.test.ts` (TASK-515's tests) and
+  `src/render3d/heights.test.ts`: 17 passed. Round 2 adds a test for the water's edge between two samples, and
+  one for a road beneath capped at 1:2 instead of holding the structure. No V515 spec exists.
+- `test:city` and the light e2e are left to PR CI (the owner's rule).
 
 ## Open questions
 
-1. **Figure 1.** Proposed third rule: a road-under need that no ramp from the structure's pins can reach at
-   up to 1:2 is lowered to what the pins allow, rather than holding the whole structure. The deck would then
-   take one clean shape over the water and give up clearance over the bank road (as main does, at 2 to 2.5 m).
-   The alternative is to treat a road along the bank inside the river's corridor as lowered. That is a sim
-   profile change, so it was not tried.
+1. **Figure 1's ramps (the lead's decision).** The branch gives one level 5.50 m deck with carriageway ramps
+   up to 1:3.1 (r:369) and the footway at 1:2. Within the water bound nothing better exists. Options:
+   - keep it;
+   - let the trunk roads dip below the water level beside them (south 1:12 at a 4.07 m dip; north 1:6.6 at
+     2.89 m, still past 1:8), which also needs a ground opening for a road;
+   - lower the deck's need over the trunk roads (for example cap at 1:8 from the pins: about 2.1 to 2.2 m over
+     the roads, about main's 2.0 to 2.5 m, so traffic passes through the deck as on main).
 2. **Steep ramps up to 1:2.** Clearance currently wins up to 1:2. Should the limit be lower (for example
-   1:4), holding more decks at their grade profile?
+   1:4 or 1:8), capping or holding more decks?
 3. **Untagged river 0.6 m and stream 1 m.** A stream asks more than an untagged river. The brief kept the
    tagged classes as they were.
 4. **Heathrow r:864/865 and r:894/895 (the road at (1252, 1170))** were humps up to 10 m above the bank over
    two small untagged channels on main. They now lie 0.8 m above the bank, their need. If a layer-2 tag meant
    something else there (a road crossing below that OSM does not map), the deck is now too low.
-5. **Performance.** `cityHeights` costs 0.05 to 0.8 s more per place.
-6. **`owner-figure-2.webp`** lost one byte (a `\r`) to a line-ending clean-up of the untracked files in this
+5. **Steeper than permitted** still rises at York (17 → 19) and London City (6 → 7): pins make ramps steeper
+   than their grade to reach the clearance (at most 1:2).
+6. **`owner-figure-2.webp`** lost one byte (a `
+`) to a line-ending clean-up of the untracked files in this
    folder. It was restored by re-inserting the byte at offset 14114. The RIFF size matches (86,644 bytes) and
    the image decodes clean. `owner-figure-1.webp` was not changed.

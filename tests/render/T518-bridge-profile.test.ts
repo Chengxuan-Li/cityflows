@@ -54,20 +54,23 @@ function footbridge(nodes: [number, number][], features: ContextFeature[], stree
   return { net, heights, deck };
 }
 
-/** A river 30 m wide along x = 0 (its bank area and its centre line), lowered 2 m below its banks
- * (TASK-488: 0.1 x its mean width, at most 2 m). */
-const river = (tags: Partial<Extract<ContextFeature, { kind: 'line' }>> = {}): ContextFeature[] => [
+/** A river 30 m wide (`half` either side) along x = 0 (its bank area and its centre line), lowered
+ * 2 m below its banks (TASK-488: 0.1 x its mean width, at most 2 m). */
+const river = (
+  tags: Partial<Extract<ContextFeature, { kind: 'line' }>> = {},
+  half = 15,
+): ContextFeature[] => [
   {
     kind: 'area',
     class: 'water',
     sub: 'river',
     rings: [
       [
-        { x: -15, y: -300 },
-        { x: 15, y: -300 },
-        { x: 15, y: 300 },
-        { x: -15, y: 300 },
-        { x: -15, y: -300 },
+        { x: -half, y: -300 },
+        { x: half, y: -300 },
+        { x: half, y: 300 },
+        { x: -half, y: 300 },
+        { x: -half, y: -300 },
       ],
     ],
   },
@@ -153,4 +156,51 @@ test('T518 a footbridge over two roads and the river between them is one deck wi
     expect(deck(x - 1) - deck(x)).toBeLessThanOrEqual(0.06 + 1e-6);
   }
   expect(deck(-130)).toBe(0);
+});
+
+test('T518 a deck holds its clearance across the drawn edge of the water between two samples', () => {
+  // The river's edge at x = +-15.3 falls between the deck's 1 m samples at 15 and 16. The deck at
+  // exactly its need over the water (3.61 m, class IV) holds it out to the first sample on the bank,
+  // so it does not dip below it over the last 0.3 m of water.
+  const { deck } = footbridge(
+    [
+      [-80, 0],
+      [80, 0],
+    ],
+    river({ cemt: 'IV' }, 15.3),
+  );
+  for (let x = -15.3; x <= 15.3 + 1e-9; x += 0.1)
+    expect(deck(x)).toBeGreaterThanOrEqual(3.61 - 1e-6);
+});
+
+test('T518 a structure that cannot clear a road beneath it but by a wall keeps one profile, its ramps at most 1:2', () => {
+  // The footbridge lands 5 m past each of two streets either side of the river (their surfaces
+  // reach 1.5 to 8.5 m from the landings). Clearing them by 4.7 m would take a ramp of 3:1 from the
+  // landing. TASK-518's first round held such a structure at its grade profile; now it gives up that
+  // road's clearance down to what the landings allow at 1:2 and still takes one level deck.
+  const { deck, heights, net } = footbridge(
+    [
+      [-45, 0],
+      [45, 0],
+    ],
+    river({ boat: false }),
+    [-40, 40],
+  );
+  expect(heights.walks.some(Boolean)).toBe(true);
+  for (let x = -45; x <= 45; x += 0.5)
+    expect(deck(x)).toBeLessThanOrEqual(0.5 * (45 - Math.abs(x)) + 1e-6);
+  // Level between the streets: no sag over the river.
+  const top = deck(0);
+  expect(top).toBeGreaterThan(2);
+  for (let x = -36; x <= 36; x++) expect(deck(x)).toBeCloseTo(top, 6);
+  // Over the streets' surfaces, as high as the landings allow, or the full clearance.
+  const overRoad = (x: number) =>
+    net.roads.some(
+      (r) => r.grade === 0 && pointInPolygon({ x, y: 0 }, [...r.surface, r.surface[0]!]),
+    );
+  for (let x = -44; x <= 44; x += 0.5)
+    if (overRoad(x))
+      expect(deck(x)).toBeGreaterThanOrEqual(
+        Math.min(4.7 + 0.36, 0.5 * (45 - Math.abs(x)) - 0.5) - 1e-6,
+      );
 });
