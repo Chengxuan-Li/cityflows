@@ -16,6 +16,7 @@ import { railFrameTiming } from '../tests/e2e/rail-frame-timing';
 //   [--at x,y,zoom,pitch,bearing]
 // --only times the named variants (and base); --orbit turns the camera 0.1 degree a frame while
 // sampling, so the water's reflected scene draws every frame; --at times that view, not the first.
+//   [--variants model,modelNight,...]
 // Set CITYFLOWS_SHOTS_URL to use a running `vite --mode test` server.
 
 const args = process.argv.slice(2);
@@ -29,11 +30,12 @@ const rounds = Number(option('rounds') ?? 5);
 const frames = Number(option('frames') ?? 240);
 const warm = 40;
 const places = (option('places') ?? 'luebeck,munich').split(',');
-const only = option('only')?.split(',');
+const only = (option('only') ?? option('variants'))?.split(',');
 const orbit = args.includes('--orbit');
 const at = option('at')?.split(',').map(Number);
 
 const balanced = { ...qualityPresets.balanced, blurStrength: 1 };
+const night = { mode: 'fixed', date: '2026-06-20', time: '22:30', lampMode: 'auto' } as const;
 const high = { ...qualityPresets.high, blurStrength: 1 };
 /** Standard and the model city at Balanced, then the model city at High without its frame effects,
  * with each and with both (High as shipped). */
@@ -60,7 +62,16 @@ const variants: Record<string, Partial<VisualSettings>> = {
   modelHighAgxScene: { ...high, style: 'model', toneMapping: 'agx', waterScene: true },
   cartoonFlat: { ...balanced, style: 'cartoon', water: 'flat' },
   cartoon: { ...balanced, style: 'cartoon' },
+  // Night (22:30 at midsummer, the lamps on): the night light and the lamp light the air scatters,
+  // clear and in fog, at Balanced and High.
+  modelNight: { ...balanced, style: 'model', ...night },
+  modelNightFog: { ...balanced, style: 'model', ...night, weather: 'fog' },
+  modelHighNight: { ...high, style: 'model', ...night },
+  modelHighNightFog: { ...high, style: 'model', ...night, weather: 'fog' },
 };
+// The day variants keep the clock's light; the night ones set their own.
+for (const [name, visual] of Object.entries(variants))
+  if (!name.includes('Night')) Object.assign(visual, { mode: 'day' });
 if (only)
   for (const name of Object.keys(variants))
     if (name !== 'base' && !only.includes(name)) delete variants[name];
