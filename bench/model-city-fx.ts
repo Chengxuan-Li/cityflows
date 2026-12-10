@@ -3,7 +3,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import process from 'node:process';
 import { chromium, type Page } from '@playwright/test';
-import { qualityPresets, type VisualSettings } from '../src/render/lighting';
+import { defaultVisual, qualityPresets, type VisualSettings } from '../src/render/lighting';
 import { railFrameTiming } from '../tests/e2e/rail-frame-timing';
 
 // The model city style's frame cost (docs/decisions/2026-12-09-model-city-style.md), measured as
@@ -70,8 +70,14 @@ const variants: Record<string, Partial<VisualSettings>> = {
   modelHighNightFog: { ...high, style: 'model', ...night, weather: 'fog' },
 };
 // The day variants keep the clock's light; the night ones set their own.
+// Each variant is set in full, from the defaults, so nothing one sets (the water's reflected scene,
+// fog, the night clock) carries over into the variants timed after it.
 for (const [name, visual] of Object.entries(variants))
-  if (!name.includes('Night')) Object.assign(visual, { mode: 'day' });
+  variants[name] = {
+    ...defaultVisual,
+    ...(name.includes('Night') ? {} : { mode: 'day' }),
+    ...visual,
+  };
 if (only)
   for (const name of Object.keys(variants))
     if (name !== 'base' && !only.includes(name)) delete variants[name];
