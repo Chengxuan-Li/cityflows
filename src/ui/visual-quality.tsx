@@ -619,8 +619,8 @@ export function VisualQuality() {
             checked={visual.focalBlur}
             onChange={(event) => update({ focalBlur: event.currentTarget.checked })}
           />
-          {/* Its cost (TASK-510's README) keeps it out of every preset. */}
-          <small className="cost-hint">High: off in every preset</small>
+          {/* Cheap since TASK-517, but thin lines in focus lose their antialiasing (its README). */}
+          <small className="cost-hint">Low: off in every preset</small>
           {visual.focalBlur && (
             <Level
               label="Blur strength"
