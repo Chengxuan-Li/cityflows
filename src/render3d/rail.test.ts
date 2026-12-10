@@ -220,6 +220,77 @@ test.each([
     for (const y of [-2, 0, 2]) expect(solidTop(triangles, x, y) - 1).toBeGreaterThanOrEqual(min);
 });
 
+/** Two parallel tracks `spacing` apart at 35 degrees to the cells, over the road at x = 0 on
+ * bridges 80 m long, the north one a layer higher, raised ground track either side; the solid top
+ * across the gap between their beds, sampled every 5 cm at stations `along` the tracks. */
+function gapProfiles(spacing: number, along: number[]) {
+  const u = { x: Math.cos(0.61), y: Math.sin(0.61) },
+    v = { x: -u.y, y: u.x };
+  const at = (s: number, d: number): [number, number] => [u.x * s + v.x * d, u.y * s + v.y * d];
+  const { triangles, track, heightOf } = railway(
+    {
+      'rn:1': at(-250, 0),
+      'rn:2': at(-40, 0),
+      'rn:3': at(40, 0),
+      'rn:4': at(250, 0),
+      'rn:5': at(-250, spacing),
+      'rn:6': at(-40, spacing),
+      'rn:7': at(40, spacing),
+      'rn:8': at(250, spacing),
+    },
+    [
+      ['rn:1', 'rn:2'],
+      ['rn:2', 'rn:3', { bridge: true, layer: 1 }],
+      ['rn:3', 'rn:4'],
+      ['rn:5', 'rn:6'],
+      ['rn:6', 'rn:7', { bridge: true, layer: 2 }],
+      ['rn:7', 'rn:8'],
+    ],
+  );
+  const height = (id: string, s: number) => {
+    const t = track(id);
+    return heightOf(t, nearestOnPolyline(t.line, { x: at(s, 0)[0], y: at(s, 0)[1] }).along);
+  };
+  const half = 1.35,
+    gap = spacing - 2 * half;
+  return along.map((s) => {
+    const low = height(s < -40 ? 'rt:1' : s > 40 ? 'rt:3' : 'rt:2', s),
+      high = height(s < -40 ? 'rt:4' : s > 40 ? 'rt:6' : 'rt:5', s);
+    const tops: number[] = [];
+    for (let d = half + 0.05; d < half + gap - 0.01; d += 0.05)
+      tops.push(solidTop(triangles, ...at(s, d)));
+    return { low, high, gap, tops };
+  });
+}
+
+test('the sheet between beds at different heights is a plane across the gap, not a sawtooth', () => {
+  // Munich's viaduct over Landsberger Straße: two pairs of tracks side by side on one deck and
+  // embankment, one pair 2 to 3 m above the other, at an angle to the 2 m and 4 m cells. An
+  // inverse-square blend across the gap was flat at each bed and steep between, and stepped where
+  // the far bed came into the sheet's 5 m reach; the cells sampled it as tilted triangles
+  // alternating along the gap, dark in the sun.
+  const stations = Array.from({ length: 50 }, (_, i) => -30 + i * 1.23);
+  for (const { low, high, gap, tops } of gapProfiles(4.5, stations)) {
+    expect(high - low).toBeGreaterThan(1);
+    tops.forEach((top, i) =>
+      expect(Math.abs(top - (low + ((i + 1) * 0.05 * (high - low)) / gap))).toBeLessThan(0.05),
+    );
+  }
+  // A wider gap, on the decks and the embankments beyond them: across it the top may curve, but
+  // it is the same curve at every station, not tilted triangles alternating along the tracks.
+  for (const along of [stations, stations.map((s) => s + 80)]) {
+    const residuals = gapProfiles(7, along).map(({ low, high, gap, tops }) =>
+      tops.map((top, i) => top - (low + ((i + 1) * 0.05 * (high - low)) / gap)),
+    );
+    let worst = 0;
+    for (let i = 0; i < residuals[0]!.length; i++) {
+      const across = residuals.map((r) => r[i]!);
+      worst = Math.max(worst, Math.max(...across) - Math.min(...across));
+    }
+    expect(worst).toBeLessThan(0.1);
+  }
+});
+
 test('TASK-291 a tram keeps the height of the street sharing its deck', () => {
   const { at } = railway(
     { 'rn:1': [-35, 0], 'rn:2': [35, 0] },
