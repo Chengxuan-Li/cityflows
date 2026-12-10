@@ -204,6 +204,17 @@ The look is a model city: solid, warm, readable from a few kilometres up, and st
     horizon colour (510's horizon is the theme's background, dark in the dark theme). The haze keeps the style's
     distances and takes the sky's colour at the horizon behind each pixel. The Sky and Haze settings turn them
     off; 510's tone curve applies to the frame, and the focal blur works as in the other styles.
+- **Height fog** (owner request of 10 Dec), in place of the haze above, while Haze is on:
+  - Standard's haze law (`effects.ts`): the air past 0.9 of the camera's distance to its target, Koschmieder's
+    2% threshold at the visibility V, squared, so the subject stays clear: `T = exp(−3.912 x²)`.
+  - The air's density falls with height, `exp(−h / H)` over the target's ground (none below it). `x` is the ray's
+    length past the start times the density's mean along it, over V. For a straight ray from height a to b (in units
+    of H) the mean is `(e^−a − e^−b) / (b − a)`, exact, so it costs one pass over nothing but depth.
+  - V is the weather's visibility (TASK-511: clear 8 km, fog 600 m) times the viewer's Fog distance; H is the Fog
+    height. Low H keeps the fog in the streets: towers, spires and hills stand out of it, and from the air a low fog
+    hardly shows. High H is even haze.
+  - The fogged colour is the sky's at the horizon behind the pixel, as before, so the far ground and the sky still
+    meet. The diorama keeps the old capped haze.
 - **Outlines:** none, apart from a faint crease darkening at weight 0.15.
 - **Sun's shadow map** (every drawn style): fitted to what the lens sees, as before, then moved away from the camera
   by up to 0.3 of its half-width (more the lower the camera looks), where most of a tilted view's ground is, so the
@@ -301,6 +312,10 @@ The look is a model city: solid, warm, readable from a few kilometres up, and st
 - `shadowSoftness` (0.25–3, default 1): the soft-shadow edge width, shown as "Edge width" under Shadows when Soft
   is on. It scales the PCF disk radius in every style.
 - They act only in the model style for now. The panel shows them in 3D when the model style is selected.
+- `fogDistance` (0.1–4, default 1) times the weather's visibility, shown as the distance it gives, and `fogHeight`
+  (5–5,000 m, default 600 m): the height fog's sliders, under the building colours while Haze is on. Both move in
+  steps of their logarithm. The style looks put them back to 1 and 600 m. The weather's visibilities moved to
+  `weatherVisibilityM` in `lighting.ts`, so the panel reads them without the 3D view's code.
 
 ## Costs and limits
 
@@ -340,6 +355,12 @@ Balanced (1.56 ms Munich, 2.01 ms Lübeck).
   Highlights, frame time +0.9% to −1.7% (Balanced) and +2.0% to +2.3% (High); GPU time −5% to +4%, apart from one
   Lübeck Balanced round at +21%. Within this run's noise; the absolute costs against Standard were disturbed by the
   other tab and are not used.
+- The height fog, 10 Dec, 5 rounds, with four other agents' work on the same GPU: the model city at Balanced
+  against itself with Haze off, in the same rounds, frame −1% (Lübeck) and −13% (Munich), GPU +7% and −27%; in low
+  fog (600 m, H 40 m) GPU 0% and −7%. It adds a dozen operations and two exponentials a pixel to a pass that already
+  ran: nothing measurable. Model city at Balanced against Standard measured +20% and +6% frame, the diorama +27% and
+  0% in the same run, so the drawn styles' share is as before; GPU times against Standard were disturbed (the
+  diorama, unchanged, at +378%) and are not used.
 
 ## Left to the builder
 

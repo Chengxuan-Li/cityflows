@@ -21,7 +21,12 @@ import {
   type ToneMapping as ThreeToneMapping,
   type WebGLRenderer,
 } from 'three';
-import { hexToLinear, type SceneLight, type ToneMapping } from '../render/lighting';
+import {
+  hexToLinear,
+  weatherVisibilityM,
+  type SceneLight,
+  type ToneMapping,
+} from '../render/lighting';
 
 // TASK-510: the 3D view's effects, each where it costs least:
 // - tone mapping, from the scene's linear light to the screen: three applies it in every
@@ -87,7 +92,7 @@ export interface Weather {
  * mid-latitude day; a light breeze (Beaufort 2) from the prevailing west-south-west. */
 export const fairWeather: Weather = {
   sky: clearSky,
-  visibilityM: 8_000,
+  visibilityM: weatherVisibilityM.clear,
   blue: 1,
   clearness: 0.75,
   clouds: null,

@@ -6,6 +6,8 @@ import {
   occlusionStrengthRange,
   buildingSaturationRange,
   buildingHueRange,
+  fogDistanceRange,
+  fogHeightRange,
   casters,
   category,
   climateZone,
@@ -21,6 +23,7 @@ import {
   treeKits,
   waterLooks,
   weatherPresets,
+  weatherVisibilityM,
   type Caster,
   type FoliageColour,
   type LampMode,
@@ -197,6 +200,49 @@ function Level({
   );
 }
 
+/** A slider over a value's logarithm, for ranges that span orders of magnitude; `text` shows it. */
+function LogLevel({
+  label,
+  value,
+  range,
+  text,
+  reset,
+  onChange,
+}: {
+  label: string;
+  value: number;
+  range: { min: number; max: number };
+  text: string;
+  reset: number;
+  onChange: (value: number) => void;
+}) {
+  return (
+    <label className="edit-field">
+      <span>
+        {label} <output>{text}</output>
+      </span>
+      <Slider
+        aria-label={label}
+        aria-valuetext={text}
+        min={Math.log10(range.min)}
+        max={Math.log10(range.max)}
+        step={0.01}
+        value={Math.log10(value)}
+        onChange={(event) => {
+          const v = 10 ** event.currentTarget.valueAsNumber;
+          // Three significant figures, so the stored value reads as it is shown.
+          onChange(Math.min(range.max, Math.max(range.min, Number(v.toPrecision(3)))));
+        }}
+        onDoubleClick={() => onChange(reset)}
+      />
+    </label>
+  );
+}
+
+/** A distance for reading: metres to the nearest ten under 1 km, else kilometres. */
+const metres = (m: number) =>
+  m < 1000 ? `${Math.round(m / 10) * 10 || Math.round(m)} m` : `${(m / 1000).toFixed(1)} km`;
+
 const degrees = (value: number, positive: string, negative: string) =>
   `${Math.abs(value).toFixed(2)}° ${value >= 0 ? positive : negative}`;
 
@@ -277,6 +323,26 @@ export function VisualQuality() {
                 reset={0}
                 onChange={(buildingHue) => update({ buildingHue })}
               />
+              {visual.haze && (
+                <>
+                  <LogLevel
+                    label="Fog distance"
+                    value={visual.fogDistance}
+                    range={fogDistanceRange}
+                    text={metres(weatherVisibilityM[visual.weather] * visual.fogDistance)}
+                    reset={1}
+                    onChange={(fogDistance) => update({ fogDistance })}
+                  />
+                  <LogLevel
+                    label="Fog height"
+                    value={visual.fogHeight}
+                    range={fogHeightRange}
+                    text={metres(visual.fogHeight)}
+                    reset={600}
+                    onChange={(fogHeight) => update({ fogHeight })}
+                  />
+                </>
+              )}
               <label className="check-row">
                 <input
                   type="checkbox"
@@ -714,7 +780,11 @@ export function VisualQuality() {
       {view3d && (
         <DisclosureGroup title="Weather" defaultOpen={false}>
           {visual.style !== 'standard' && (
-            <p className="muted">{styleLabels[visual.style]} keeps its own sky: the light only.</p>
+            <p className="muted">
+              {visual.style === 'model'
+                ? 'Model city takes the light and the visibility, without clouds, rain or snow.'
+                : `${styleLabels[visual.style]} keeps its own sky: the light only.`}
+            </p>
           )}
           <Field label="Weather">
             <select

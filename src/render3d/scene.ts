@@ -909,6 +909,10 @@ export class Scene3D {
     this.styles.bloom = settings.bloom;
     this.styles.sky = settings.sky;
     this.styles.haze = settings.haze;
+    this.styles.fog = {
+      visibilityM: this.weather.visibilityM * settings.fogDistance,
+      heightM: settings.fogHeight,
+    };
     if (settings.style !== this.styles.selected) this.selectStyle();
   }
 

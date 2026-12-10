@@ -44,6 +44,9 @@ const variants: Record<string, Partial<VisualSettings>> = {
   // The model city's own look: high dynamic range under AgX (its style look's tone curve).
   modelAgx: { ...balanced, style: 'model', toneMapping: 'agx' },
   modelHighAgx: { ...high, style: 'model', toneMapping: 'agx' },
+  // The height fog: the model city at Balanced without its haze, and in fog lying low.
+  modelNoHaze: { ...balanced, style: 'model', haze: false },
+  modelLowFog: { ...balanced, style: 'model', weather: 'fog', fogHeight: 40 },
 };
 const settle = (page: Page, n: number) =>
   page.evaluate(async (n) => {

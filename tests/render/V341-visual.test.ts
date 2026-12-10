@@ -299,6 +299,25 @@ describe('V341 settings', () => {
     expect(parseVisual({ buildingSaturation: 5 }).buildingSaturation).toBe(2);
     expect(parseVisual({ buildingHue: -90 }).buildingHue).toBe(-30);
     expect(parseVisual({}).buildingHue).toBe(0);
+    // The model city's fog: a factor on the weather's visibility and a scale height, clamped,
+    // and no preset of their own.
+    expect(parseVisual({})).toMatchObject({ fogDistance: 1, fogHeight: 600 });
+    expect(parseVisual({ fogDistance: 0.25, fogHeight: 40 })).toMatchObject({
+      fogDistance: 0.25,
+      fogHeight: 40,
+    });
+    expect(parseVisual({ fogDistance: 0, fogHeight: 1e6 })).toMatchObject({
+      fogDistance: 0.1,
+      fogHeight: 5000,
+    });
+    expect(parseVisual({ fogDistance: 'thick', fogHeight: NaN })).toMatchObject({
+      fogDistance: 1,
+      fogHeight: 600,
+    });
+    expect(currentPreset({ ...defaultVisual, fogDistance: 0.3, fogHeight: 50 })).toBe('balanced');
+    // Choosing a style puts the fog back to its look's.
+    expect(styleLooks.model).toMatchObject({ fogDistance: 1, fogHeight: 600 });
+    expect(styleLooks.standard).toMatchObject({ fogDistance: 1, fogHeight: 600 });
     // Occlusion strength: the viewer's, clamped.
     expect(parseVisual({}).occlusionStrength).toBe(0.45);
     expect(parseVisual({ occlusionStrength: 2 }).occlusionStrength).toBe(1);

@@ -157,6 +157,8 @@ uniform vec2 resolution;
 uniform vec3 horizon, zenith, ink;
 uniform float outline, px, night, pixelAngle, drawn, glowFloor, haze, hazeNear;
 uniform vec3 hazeColour;
+// The model city's fog: the visibility (m), the scale height (m) and the height it is measured from.
+uniform float fogOn, fogVisibility, fogHeight, fogBase;
 varying vec2 vUv;
 vec3 viewAt(vec2 uv) {
   vec4 v = projectionInverse * vec4(uv * 2.0 - 1.0, texture2D(tDepth, uv).x * 2.0 - 1.0, 1.0);
@@ -247,11 +249,25 @@ void main() {
     rgb = mix(rgb, ink, clamp(e, 0.0, 1.0) * outline);
   }
   if (haze > 0.0 && !sky) {
-    // A model city seen through evening air: far things lift toward the haze colour.
-    float metres = -viewAt(vUv).z;
+    vec3 p = viewAt(vUv);
     // With TASK-510's sky the air takes the sky's colour at the horizon behind it, sun glow and all.
     vec3 air = cieSky > 0.5 ? skyColour(normalize(vec3(dir.x, 0.0, dir.z) + vec3(0.0, 1e-3, 0.0))) : hazeColour;
-    rgb = mix(rgb, air, (1.0 - exp(-max(0.0, metres - hazeNear) / haze)) * 0.35);
+    if (fogOn > 0.5) {
+      // Height fog: Standard's haze (effects.ts, Koschmieder's law squared over the air past the
+      // subject) with an air density exp(-h / H) over the subject's ground, integrated along the
+      // ray from where the haze starts to the surface. The effective distance is the ray's length
+      // there times the density's mean over it, exactly for a straight ray.
+      float len = length(p), t0 = min(hazeNear, len);
+      float yc = cameraWorld[3].y, yp = (cameraWorld * vec4(p, 1.0)).y;
+      float a = max(0.0, mix(yc, yp, t0 / max(len, 1e-3)) - fogBase) / fogHeight;
+      float b = max(0.0, yp - fogBase) / fogHeight;
+      float meanDensity = abs(b - a) < 1e-3 ? exp(-a) : (exp(-a) - exp(-b)) / (b - a);
+      float x = (len - t0) * meanDensity / fogVisibility;
+      rgb = mix(air, rgb, exp(-3.912 * x * x));
+    } else {
+      // A model city seen through evening air: far things lift toward the haze colour.
+      rgb = mix(rgb, air, (1.0 - exp(-max(0.0, -p.z - hazeNear) / haze)) * 0.35);
+    }
   }
   if (night > 0.02 && bloomOn < 0.5) {
     // Light spreads a little round lamps and lit windows.
@@ -312,6 +328,9 @@ export class StylePass {
   /** TASK-510's sky and haze settings, for the styles that take its effects. */
   sky = true;
   haze = true;
+  /** The model city's fog: the visibility, m (the weather's times the viewer's factor), and its
+   * scale height, m. */
+  fog = { visibilityM: 8000, heightM: 600 };
   /** The model city's ambient occlusion and bloom, made when first wanted. */
   private frameFx?: { quad: Quad; occlusion: Occlusion; bloom: Bloom };
   private wanted: MapStyle = 'standard';
@@ -643,6 +662,10 @@ export class StylePass {
         haze: { value: 0 },
         hazeNear: { value: 0 },
         hazeColour: { value: new Color() },
+        fogOn: { value: 0 },
+        fogVisibility: { value: 8000 },
+        fogHeight: { value: 600 },
+        fogBase: { value: 0 },
         px: { value: 1 },
         drawn: { value: 0 },
         cameraWorld: { value: this.camera.matrixWorld },
@@ -898,9 +921,13 @@ export class StylePass {
     (u.skyHorizon!.value as Vector3).set(h.r, h.g, h.b);
     (u.ink!.value as Color).setHex(p.ink).lerp(this.colour.setHex(p.inkNight), flip);
     (u.hazeColour!.value as Color).setHex(p.horizon).lerp(this.colour.setHex(0x2a3140), night);
+    u.fogOn!.value = takes ? 1 : 0;
     if (hazy) {
       u.hazeNear!.value = subject * 0.9;
       u.haze!.value = Math.max(150, subject * 1.2);
+      u.fogVisibility!.value = this.fog.visibilityM;
+      u.fogHeight!.value = this.fog.heightM;
+      u.fogBase!.value = this.subject.y;
     }
   }
 

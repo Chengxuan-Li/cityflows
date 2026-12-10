@@ -39,6 +39,10 @@ export const occlusionStrengthRange = { min: 0, max: 1, step: 0.05 } as const;
 /** The model city's building colours: saturation as a factor, hue as a turn in degrees. */
 export const buildingSaturationRange = { min: 0, max: 2, step: 0.05 } as const;
 export const buildingHueRange = { min: -30, max: 30, step: 1 } as const;
+/** The model city's fog: the weather's visibility times `fogDistance`, and the height over which the
+ * fog thins by e, m. Both sliders move in steps of their logarithm. */
+export const fogDistanceRange = { min: 0.1, max: 4 } as const;
+export const fogHeightRange = { min: 5, max: 5000 } as const;
 /** TASK-512: the 3D view's water: TASK-488's flat surface, or reflective with waves. */
 export type WaterLook = 'flat' | 'reflective';
 export const waterLooks: readonly WaterLook[] = ['flat', 'reflective'];
@@ -52,6 +56,16 @@ export const weatherPresets: readonly WeatherPreset[] = [
   'snow',
   'fog',
 ];
+/** Each weather's meteorological visibility, m (the reasons are in src/render3d/weather.ts), here
+ * so the Visual quality panel can show the model city's fog distance without the 3D view's code. */
+export const weatherVisibilityM: Record<WeatherPreset, number> = {
+  clear: 8_000,
+  partlyCloudy: 15_000,
+  overcast: 6_000,
+  rain: 5_000,
+  snow: 1_500,
+  fog: 600,
+};
 
 export interface VisualSettings {
   mode: LightingMode;
@@ -104,6 +118,10 @@ export interface VisualSettings {
   buildingSaturation: number;
   /** ... and hue turned by this many degrees. */
   buildingHue: number;
+  /** The model city's fog: how far one sees, times the weather's visibility. */
+  fogDistance: number;
+  /** ... and its scale height, m: low values keep the fog near the ground, high ones make it even. */
+  fogHeight: number;
   /** Bright light spreads into its surroundings. */
   bloom: boolean;
   /** TASK-510: the 3D view's effects (src/render3d/effects.ts). */
@@ -225,6 +243,8 @@ export const defaultVisual: VisualSettings = {
   occlusionStrength: 0.45,
   buildingSaturation: 1,
   buildingHue: 0,
+  fogDistance: 1,
+  fogHeight: 600,
   bloom: false,
   toneMapping: 'highlights',
   sky: true,
@@ -399,6 +419,8 @@ const neutralLook = {
   blurStrength: 1,
   buildingSaturation: 1,
   buildingHue: 0,
+  fogDistance: 1,
+  fogHeight: 600,
 } satisfies Partial<VisualSettings>;
 export const styleLooks: Record<MapStyle, Partial<VisualSettings>> = {
   standard: neutralLook,
@@ -430,6 +452,8 @@ export const styleLooks: Record<MapStyle, Partial<VisualSettings>> = {
     // The references' brick and tiles are muted beside the palette's.
     buildingSaturation: 0.75,
     buildingHue: 0,
+    fogDistance: 1,
+    fogHeight: 600,
   },
 };
 
@@ -608,6 +632,8 @@ export function parseVisual(value: unknown): VisualSettings {
       d.buildingSaturation,
     ),
     buildingHue: finite(v.buildingHue, buildingHueRange.min, buildingHueRange.max, d.buildingHue),
+    fogDistance: finite(v.fogDistance, fogDistanceRange.min, fogDistanceRange.max, d.fogDistance),
+    fogHeight: finite(v.fogHeight, fogHeightRange.min, fogHeightRange.max, d.fogHeight),
     bloom: typeof v.bloom === 'boolean' ? v.bloom : d.bloom,
     ...noEffects,
     blurStrength: finite(v.blurStrength, blurRange.min, blurRange.max, d.blurStrength),
