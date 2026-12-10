@@ -38,7 +38,7 @@ type Track = RailGraph['tracks'][number];
  * toe meets the formation (the rail height the structures and the paint lie on) 2 m out. Switches
  * and crossings overlap their tracks' beds and rails; platforms stay flat paint.
  */
-export const trackLod = { chunkM: 100, rangeM: 160, sleeperRangeM: 100, stepM: 4 };
+export const trackLod = { chunkM: 100, rangeM: 240, sleeperRangeM: 100, stepM: 4 };
 
 const gauge = 1.435;
 const rail = {
