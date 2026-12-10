@@ -212,7 +212,7 @@ void main() {
     // Rings of one, two and three device pixels: fine, medium and heavy lines.
     for (int ring = 1; ring <= 3; ring++) {
       float r = float(ring) * px * 0.5;
-      float idEdge = 0.0, lap = 0.0, crease = 0.0, weight = 0.0, soft = 1.0, tree = 0.0, mark = 0.0;
+      float idEdge = 0.0, lap = 0.0, crease = 0.0, weight = 0.0, soft = 1.0, tree = 0.0, mark = 0.0, wet = 1.0;
       vec2 grad = vec2(0.0);
       for (int i = 0; i < 2; i++) {
         vec2 o = (i == 0 ? vec2(one.x, 0.0) : vec2(0.0, one.y)) * r;
@@ -225,11 +225,13 @@ void main() {
         tree = max(tree, max(step(8.5, id) * step(id, 9.5), max(step(8.5, ia) * step(ia, 9.5), step(8.5, ib) * step(ib, 9.5))));
         mark = max(mark, max(step(5.5, id) * step(id, 6.5), max(step(5.5, ia) * step(ia, 6.5), step(5.5, ib) * step(ib, 6.5))));
         soft = min(soft, softly(id) * max(softly(ia) * softly(ib), 0.0));
+        wet = min(wet, step(15.5, id) * step(15.5, ia) * step(15.5, ib));
         lap = max(lap, abs(1.0 / a.z + 1.0 / b.z - 2.0 * w0) / abs(w0) * metres);
         if (ring == 1) crease = max(crease, 1.0 - min(dot(n, normalAt(vUv + o, a, one)), dot(n, normalAt(vUv - o, b, one))));
       }
       mark *= 1.0 - drawn;
-      float silhouette = smoothstep(0.5, 1.2, lap / (0.35 + footprint * 1.5));
+      // The reflective water's waves are no edges.
+      float silhouette = smoothstep(0.5, 1.2, lap / (0.35 + footprint * 1.5)) * (1.0 - wet);
       if (ring == 1) {
         float flat_ = idEdge * mix(0.85, 0.65 * (1.0 - smoothstep(0.05, 0.14, footprint)), mark);
         if (drawn > 0.5 && soft > 0.5) {
@@ -244,7 +246,7 @@ void main() {
         e = max(e, flat_);
         e = max(e, silhouette * mix(1.0, 0.6, tree) * (1.0 - mark * (1.0 - weight)));
         // Creases on hard things only: a crown's facets are not edges.
-        e = max(e, smoothstep(0.25, 0.6, crease) * step(6.5, id) * (1.0 - step(8.5, id) * step(id, 9.5)) * (1.0 - smoothstep(0.5, 1.6, footprint)) * 0.7);
+        e = max(e, smoothstep(0.25, 0.6, crease) * step(6.5, id) * step(id, 15.5) * (1.0 - step(8.5, id) * step(id, 9.5)) * (1.0 - smoothstep(0.5, 1.6, footprint)) * 0.7);
       } else if (ring == 2) {
         // Road edges and the outlines of heavy things.
         float road = step(3.5, id) * step(id, 4.5);

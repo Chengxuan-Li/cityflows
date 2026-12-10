@@ -859,9 +859,8 @@ const lowpolyWater: Code = (p) => `${waterFrame}
  * white wave strokes that drift with the wind, and a hard glint. */
 const cartoonWater: Code = (p) => `${waterFrame}
     base = ${vec(p.water)};
-    float lit = shade > 0.5 ? 0.96 : 0.0;
-    vec3 body = base * mix(vec3(0.32, 0.35, 0.58), vec3(1.0), lit);
-    body *= mix(vec3(1.0), vec3(0.085, 0.12, 0.25), styleNight);
+    // Flat as the style's flat water: no shadow on it.
+    vec3 body = base * mix(vec3(1.0), vec3(0.085, 0.12, 0.25), styleNight);
     vec4 sc = reflectScene > 0.5 ? waterScene(waterN, wS2, vec2(0.0)) : vec4(0.0);
     float rl = dot(sc.rgb, vec3(0.3333)) / max(sc.a, 1e-3);
     vec3 refl = rl > 0.75 ? sc.rgb / max(sc.a, 1e-3) : body * 0.6;
@@ -875,7 +874,7 @@ const cartoonWater: Code = (p) => `${waterFrame}
     col = mix(col, vec3(1.0) * (1.0 - 0.75 * styleNight), stroke * 0.8 * (1.0 - 0.6 * step(0.5, sc.a)));
     vec3 nView = normalize((viewMatrix * vec4(waterN, 0.0)).xyz);
     float glint = waterSpecular(nView, styleSunView, wEye, 0.08) * clamp(dot(nView, styleSunView), 0.0, 1.0);
-    col = mix(col, vec3(1.0), step(4.0, glint) * shade * (1.0 - styleNight));`;
+    col = mix(col, vec3(1.0), step(4.0, glint) * (1.0 - styleNight));`;
 
 export const looks: Record<DrawnStyle, Look> = {
   lowpoly: {
@@ -1220,10 +1219,10 @@ export function fragmentTail(style: DrawnStyle, part: Part) {
     ${
       lambert
         ? `vec3 sf = normalize(cross(dFdx(vViewPosition), dFdy(vViewPosition)));
-    vec3 nv = ${look.flat ? 'sf' : 'normal'};
+    ${water ? "vec3 nv = normalize((viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz);" : `vec3 nv = ${look.flat ? 'sf' : 'normal'};`}
     sw = normalize((vec4(nv, 0.0) * viewMatrix).xyz);
     ndl = dot(nv, styleSunView);
-    float smoothNdl = dot(normal, styleSunView);
+    float smoothNdl = dot(${water ? 'nv' : 'normal'}, styleSunView);
     float raw = styleSun * dot(reflectedLight.directDiffuse, vec3(1.0)) / max(dot(diffuseColor.rgb, vec3(1.0)), 0.004);
     shade = smoothNdl > 0.02 ? ${
       look.frame.softShade
