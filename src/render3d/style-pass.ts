@@ -464,6 +464,8 @@ export class StylePass {
       type: HalfFloatType,
       depthTexture: depth,
       stencilBuffer: true,
+      // The stencil is needed only while the scene draws; resolving it is slow on Direct3D (three#27799).
+      resolveStencilBuffer: false,
       samples: this.renderer.getPixelRatio() >= 2 ? 0 : 4,
     });
     const material = new ShaderMaterial({
