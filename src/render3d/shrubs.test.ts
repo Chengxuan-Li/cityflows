@@ -16,7 +16,7 @@ describe('shrubs', () => {
   });
 
   it('stands each shape on the ground, about a unit across', () => {
-    for (const shape of shrubShapes) {
+    for (const shape of [...shrubShapes, 'twigs'] as const) {
       const g = shrubGeometry(shape);
       g.computeBoundingBox();
       const box = g.boundingBox!;

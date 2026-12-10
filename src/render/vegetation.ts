@@ -13,6 +13,7 @@ import type { Vec2 } from '../geo/vec2';
 import type { CompiledCity } from '../network';
 import type { CityGeometry } from './types';
 import { cityGrades } from './grades';
+import { bedWidthM } from './rail-geometry';
 import { waterwayWidthM } from './style';
 
 export type TreeSource = 'osm' | 'row' | 'wood' | 'scrub' | 'park' | 'street';
@@ -39,13 +40,11 @@ const ringArea = (ring: Vec2[]) =>
     }, 0) / 2,
   );
 
-/** Pure display geometry. Exclusions test the whole canopy, including imported trees. */
-export function placeTrees(city: CompiledCity, source: CityGeometry) {
-  const trees: Tree[] = [];
-  const counts = { osm: 0, row: 0, wood: 0, scrub: 0, park: 0, street: 0 };
-  let generated = 0,
-    capped = false;
-  const root = createRandom(106);
+/** Where nothing grows: road and junction surfaces, crossings, stops, parking, buildings, water,
+ * paths, piers, pitches, playgrounds, mapped lines, and the beds of rail and tram track at or above
+ * ground. `clear(p, radius, mapped)` is false where a plant of `radius` at `p` would reach one;
+ * a mapped plant may stand in a parking band. */
+export function vegetationClearance(city: CompiledCity, source: CityGeometry) {
   const features = source.context?.features ?? [];
   const obstacles: Obstacle[] = [];
   for (const strip of city.strips ?? [])
@@ -92,6 +91,9 @@ export function placeTrees(city: CompiledCity, source: CityGeometry) {
         width: feature.class === 'waterway' ? waterwayWidthM(feature) : (feature.widthM ?? 2.5),
       });
   }
+  // No tree, shrub or tuft on a track bed, with half a metre each side.
+  for (const track of city.rail?.tracks ?? [])
+    if (track.layer >= 0) obstacles.push({ line: track.line, width: bedWidthM(track) + 1 });
   const index = new Flatbush(Math.max(1, obstacles.length));
   for (const obstacle of obstacles) {
     const points =
@@ -136,6 +138,18 @@ export function placeTrees(city: CompiledCity, source: CityGeometry) {
     }
     return true;
   };
+  return clear;
+}
+
+/** Pure display geometry. Exclusions test the whole canopy, including imported trees. */
+export function placeTrees(city: CompiledCity, source: CityGeometry) {
+  const trees: Tree[] = [];
+  const counts = { osm: 0, row: 0, wood: 0, scrub: 0, park: 0, street: 0 };
+  let generated = 0,
+    capped = false;
+  const root = createRandom(106);
+  const features = source.context?.features ?? [];
+  const clear = vegetationClearance(city, source);
   // A small dynamic grid bounds Poisson-disc neighbour work, including the 60000-tree case.
   const cells = new Map<string, Tree[]>();
   const neighbours = (p: Vec2, radius: number, reject: (t: Tree) => boolean) => {

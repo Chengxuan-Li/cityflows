@@ -1,6 +1,7 @@
 import {
   BufferGeometry,
   Color,
+  CylinderGeometry,
   IcosahedronGeometry,
   InstancedMesh,
   Matrix4,
@@ -16,15 +17,18 @@ import { mix32 } from '../render/lighting';
 // and stands on y = 0, sunk a little into the ground. The shape, turn and stretch of each shrub
 // come from a hash of where it stands, so a rebuild keeps every shrub as it was.
 
-export type ShrubShape = 'mound' | 'cluster' | 'columnar' | 'spreading' | 'hedge';
-export const shrubShapes: readonly ShrubShape[] = [
+/** The leafy shapes, picked by position. */
+export type LeafyShape = 'mound' | 'cluster' | 'columnar' | 'spreading' | 'hedge';
+/** A leafy shape, or a bare winter shrub's twigs (only when asked for). */
+export type ShrubShape = LeafyShape | 'twigs';
+export const shrubShapes: readonly LeafyShape[] = [
   'mound',
   'cluster',
   'columnar',
   'spreading',
   'hedge',
 ];
-export type ShrubWeights = Record<ShrubShape, number>;
+export type ShrubWeights = Record<LeafyShape, number>;
 export const shrubWeights: ShrubWeights = {
   mound: 0.3,
   cluster: 0.25,
@@ -141,6 +145,33 @@ export function shrubGeometry(shape: ShrubShape): BufferGeometry {
       ]);
     // A clipped hedge: a block with rounded edges (a superellipsoid), longer than wide and a
     // little narrower at the top.
+    // Bare winter twigs: thin stems fanning up and out from the root, a few forked.
+    case 'twigs': {
+      const parts: BufferGeometry[] = [];
+      for (let i = 0; i < 9; i++) {
+        const a = (i / 9) * Math.PI * 2 + 0.4 * (i % 2);
+        const lean = 0.25 + 0.06 * ((i * 5) % 7);
+        const h = 0.75 + 0.05 * ((i * 3) % 7);
+        const stem = new CylinderGeometry(0.022, 0.05, h, 3, 1, true);
+        stem.deleteAttribute('uv');
+        stem
+          .translate(0, h / 2, 0)
+          .rotateZ(lean)
+          .rotateY(a);
+        parts.push(stem);
+        if (i % 3 === 0) {
+          const fork = new CylinderGeometry(0.015, 0.025, h * 0.45, 3, 1, true);
+          fork.deleteAttribute('uv');
+          fork
+            .translate(0, h * 0.225, 0)
+            .rotateZ(lean + 0.5)
+            .translate(Math.sin(lean) * -h * 0.55, Math.cos(lean) * h * 0.55, 0)
+            .rotateY(a);
+          parts.push(fork);
+        }
+      }
+      return merged(parts);
+    }
     case 'hedge': {
       const g = new IcosahedronGeometry(1, 1);
       g.deleteAttribute('uv');
@@ -179,7 +210,7 @@ export function shrubMeshes(list: readonly Shrub[], material: Material, castShad
     up = new Vector3(0, 1, 0),
     scale = new Vector3(),
     colour = new Color();
-  for (const shape of shrubShapes) {
+  for (const shape of [...shrubShapes, 'twigs'] as const) {
     const items = byShape.get(shape);
     if (!items) continue;
     const mesh = new InstancedMesh(shrubGeometry(shape), material, items.length);

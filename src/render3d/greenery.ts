@@ -10,7 +10,7 @@ import {
 } from 'three';
 import type { Season } from '../render/lighting';
 import type { City } from '../schema';
-import { shrubMeshes, shrubShape, type Shrub, type ShrubWeights } from './shrubs';
+import { shrubMeshes, shrubShape, type Shrub, type ShrubShape, type ShrubWeights } from './shrubs';
 
 // The diorama style's scene extras (docs/decisions/2026-12-08-map-styles.md): what grows below
 // the trees. Shrub clumps along the edges of parks and in loose groups inside them, and flower beds
@@ -60,6 +60,16 @@ const FLOWERS: Record<Season, number[]> = {
   winter: [],
 };
 
+export interface GreeneryOptions {
+  /** Where a shrub or bed of radius `r` may stand: off roads, paths, buildings, water and track
+   * beds (render/vegetation.ts's clearance). */
+  clear?: (p: P, r: number) => boolean;
+  /** A style's own shrub colour, and shape if it has one, by a uniform value. */
+  shrub?: (u: number) => { colour: number; shape?: ShrubShape };
+  /** Where a loose group of shrubs may gather (a noise map's thickets); more are tried. */
+  hub?: (p: P) => boolean;
+}
+
 /** Shrubs and flower beds in the green areas within `radiusM` of `focus`. */
 export function greenery(
   features: Features,
@@ -67,7 +77,11 @@ export function greenery(
   focus: P,
   radiusM: number,
   season: Season,
+  options: GreeneryOptions = {},
 ) {
+  const { clear = () => true, hub: gathers } = options;
+  const shrubLook = (u: number) =>
+    options.shrub?.(u) ?? { colour: SHRUB[season][Math.floor(u * SHRUB[season].length)]! };
   const shrubs: Shrub[] = [],
     flowers: { at: Vector3; r: number; colour: number }[] = [];
   let k = 1;
@@ -120,12 +134,14 @@ export function greenery(
         if (rand() < 0.45) continue;
         const t = s / l;
         const p = { x: a.x + (b.x - a.x) * t + nx * 1.8, y: a.y + (b.y - a.y) * t + ny * 1.8 };
-        if (!ok(p)) continue;
-        const shape = shrubShape(p.x, p.y, EDGE);
+        const r = 0.9 + rand() * 0.9;
+        if (!ok(p) || !clear(p, r * 0.8)) continue;
+        const look = shrubLook(rand());
+        const shape = look.shape ?? shrubShape(p.x, p.y, EDGE);
         shrubs.push({
           at: at(p),
-          r: 0.9 + rand() * 0.9,
-          colour: pick(SHRUB[season]),
+          r,
+          colour: look.colour,
           shape,
           yaw: shape === 'hedge' ? -Math.atan2(b.y - a.y, b.x - a.x) : undefined,
         });
@@ -140,13 +156,14 @@ export function greenery(
       return undefined;
     };
     // Loose groups inside.
-    for (let g = 0; g < Math.min(30, area / 500) && budget > 0; g++) {
+    for (let g = 0; g < Math.min(30, area / 500) * (gathers ? 3 : 1) && budget > 0; g++) {
       const hub = spot();
-      if (!hub) continue;
+      if (!hub || (gathers && !gathers(hub))) continue;
       for (let j = 0, n = 3 + Math.floor(rand() * 5); j < n && budget > 0; j++) {
         const p = { x: hub.x + (rand() - 0.5) * 7, y: hub.y + (rand() - 0.5) * 7 };
-        if (!ok(p)) continue;
-        shrubs.push({ at: at(p), r: 0.8 + rand() * 1.1, colour: pick(SHRUB[season]) });
+        const r = 0.8 + rand() * 1.1;
+        if (!ok(p) || !clear(p, r * 0.8)) continue;
+        shrubs.push({ at: at(p), r, ...shrubLook(rand()) });
         budget--;
       }
     }
@@ -158,7 +175,7 @@ export function greenery(
       const colour = pick(palette);
       for (let j = 0, n = 8 + Math.floor(rand() * 10); j < n && budget > 0; j++) {
         const p = { x: hub.x + (rand() - 0.5) * 6, y: hub.y + (rand() - 0.5) * 4 };
-        if (!ok(p)) continue;
+        if (!ok(p) || !clear(p, 0.5)) continue;
         flowers.push({ at: at(p), r: 0.5 + rand() * 0.5, colour });
         budget--;
       }
