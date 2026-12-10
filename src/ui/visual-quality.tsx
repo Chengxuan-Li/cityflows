@@ -649,8 +649,9 @@ export function VisualQuality() {
             disabled={visual.style !== 'standard' || visual.water !== 'reflective'}
             onChange={(event) => update({ waterScene: event.currentTarget.checked })}
           />
-          {/* Its cost while the camera moves (TASK-512's README) keeps it out of every preset. */}
-          <small className="cost-hint">Costs more while moving: off in every preset</small>
+          {/* Its cost while the camera moves (TASK-512's README; owner, 2026-12-10) keeps it to High
+          and up. */}
+          <small className="cost-hint">Costs more while moving: on from High</small>
         </DisclosureGroup>
       )}
       {view3d && (
@@ -677,8 +678,9 @@ export function VisualQuality() {
             disabled={visual.style !== 'standard'}
             onChange={(event) => update({ clouds: event.currentTarget.checked })}
           />
-          {/* Its cost with rain (TASK-511's README) keeps it out of every preset. */}
-          <small className="cost-hint">Medium: off in every preset</small>
+          {/* Its cost (TASK-511's README) is over the 10% bar; the owner took it from Balanced
+          (2026-12-10). */}
+          <small className="cost-hint">Medium: on from Balanced</small>
           <Switch
             label="Rain and snow"
             checked={visual.precipitation}
