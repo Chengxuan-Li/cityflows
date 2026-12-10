@@ -206,7 +206,7 @@ export const defaultVisual: VisualSettings = {
   water: 'reflective',
   waterScene: false,
   weather: 'clear',
-  clouds: false,
+  clouds: true,
   precipitation: true,
   seasonalTrees: true,
   snowCover: true,
@@ -252,12 +252,14 @@ const noEffects = {
   snowCover: false,
 } as const;
 // TASK-512: reflective water costs the GPU at most 1.4% at either place; the reflected scene costs
-// about 1% while the camera stands (it is cached) but 12% at London City while it moves, after four
-// attempts, so it is off in every preset (docs/findings/2026-12-09-512-water).
+// about 1% while the camera stands (it is cached) but 12.1% at London City while it moves, after four
+// attempts (docs/findings/2026-12-09-512-water).
 // TASK-511 (docs/findings/2026-12-09-511-weather): the rain and snow cost the GPU at most 6%, so
-// they are on from Balanced. The cloud layer costs up to 9.5% in three presets but 14% with rain at
-// London City (its camera inside the nimbostratus), after two attempts, so it is off in every
-// preset, like the focal blur. Neither draws in the default clear weather.
+// they are on from Balanced. The cloud layer costs up to 10.9% at London City and 12.8% at Munich
+// (partly cloudy, far views), 14% with rain at London City (its camera inside the nimbostratus).
+// Neither draws in the default clear weather.
+// TASK-516: the owner accepted these costs over the 10% rule (2026-12-10): the cloud layer is on
+// from Balanced, the reflected scene from High.
 const effects = {
   toneMapping: 'highlights',
   sky: true,
@@ -265,12 +267,12 @@ const effects = {
   // TASK-517 (docs/findings/2026-12-10-517-focal-blur): the focal blur, drawn without
   // multisampling and gathered at half resolution, costs the GPU about 0% at London City and
   // Munich, standing or orbiting (at most +3.1%; TASK-510's: +62% to +76% in the same runs). It
-  // stays off in every preset (lead, 2026-12-10): in focus FXAA replaces the canvas's 4x MSAA, and
-  // thin lines (wires, rails) step and break. The lead asks the owner.
+  // stays off in every preset (owner, 2026-12-10): in focus FXAA replaces the canvas's 4x MSAA, and
+  // thin lines (wires, rails) step and break; the owner agreed ("Keep it off", 2026-12-10).
   focalBlur: false,
   water: 'reflective',
   waterScene: false,
-  clouds: false,
+  clouds: true,
   precipitation: true,
   // TASK-513 (docs/findings/2026-12-09-513-season): the seasonal trees cost the GPU at most 2.1%
   // and the snow cover 2.0% at London City and Munich in 3D at 1920 x 1080, so they are on from
@@ -278,6 +280,7 @@ const effects = {
   seasonalTrees: true,
   snowCover: true,
 } as const;
+const highEffects = { ...effects, waterScene: true } as const;
 const effectsOf = ({
   toneMapping,
   sky,
@@ -335,7 +338,7 @@ export const qualityPresets: Record<QualityPreset, PresetFields> = {
     speciesMix: 'auto',
     foliageColour: 'natural',
     renderScale: 1,
-    ...effects,
+    ...highEffects,
   },
   ultra: {
     shadows: true,
@@ -346,7 +349,7 @@ export const qualityPresets: Record<QualityPreset, PresetFields> = {
     speciesMix: 'auto',
     foliageColour: 'natural',
     renderScale: 1.5,
-    ...effects,
+    ...highEffects,
   },
   cinematic: {
     shadows: true,
@@ -357,7 +360,7 @@ export const qualityPresets: Record<QualityPreset, PresetFields> = {
     speciesMix: 'auto',
     foliageColour: 'natural',
     renderScale: 2,
-    ...effects,
+    ...highEffects,
   },
 };
 
