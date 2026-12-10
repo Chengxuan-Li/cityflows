@@ -267,6 +267,36 @@ The look is a model city: solid, warm, readable from a few kilometres up, and st
   - A world noise map decides where they grow: dense drifts and bare stretches, the same on every rebuild.
   - The climate sets how much grows; the season sets whether it flowers.
   - Tufts are drawn as the lawn (no outline round each), flowers as markings, shrubs as trees.
+
+### Shrubs, groves and track beds (owner request of 10 Dec)
+
+- **Shrub shapes** (`shrubs.ts`, every style that draws shrubs): five low-poly shapes, a lumpy mound, a
+  multi-lobed cluster, an upright bush, a low spreading bush and a rounded hedge, picked by a hash of the
+  shrub's position, with a random turn and a mild stretch. One instanced mesh per shape. Along a park's edge,
+  hedges and mounds are more common and hedges turn along the edge.
+- **Shrub colours** (`modelShrub`, model style): by the season the trees show, as bright as the trees' leaves,
+  so a shrub reads as foliage at noon, golden hour and dusk rather than a dark blob.
+  - Spring fresh greens, summer deeper greens.
+  - Autumn oranges, russets and browns, a fifth evergreen.
+  - Winter: about two thirds bare brown twigs (a `twigs` shape of thin forked stems), the rest dark evergreen.
+- **Nothing grows on track** (`vegetationClearance`, `render/vegetation.ts`): the beds of rail and tram track
+  at or above ground, half a metre wider each side, join the places trees keep off (roads, paths,
+  buildings, water, pitches). Every style's trees, and the drawn styles' shrubs, flower beds, tufts and
+  groves, use the same test; it also keeps shrubs off footpaths.
+- **Tram grass beds** (model style): one even lawn green, without the bed's mottle, lit by the sun's height
+  as a lawn is; the rail paint is unlit and drew pale under AgX before. They take no sun shadow.
+- **Groves** (`groves.ts`, model style, a scene extra): more trees on parks, meadows and other green areas
+  over 600 m², and on open residential ground (under about a third built up), within 1.5 km of the target.
+  - A world noise map (`groveDensity`, about 60 m drifts broken by 19 m clumps) places them: groves where it
+    is high, thinning at their edges, clearings where it is low. At most one tree per 8 m cell, none on an
+    existing tree's cell, at most 3,000.
+  - Drawn by the same kit and puffy-crown code as the map's trees, in the same look, branched up close.
+- **Ground cover**, changed:
+  - Tufts cover lawns and meadows evenly (a jittered 1.5 m grid, sparser in a dry climate), one colour with a
+    slight shade per tuft; the nearest 24,000 to the target.
+  - Shrubs gather by the groves' noise map: thickets at the groves' edges, an understorey under them, a lone
+    shrub now and then. Flowers grow in patches of one colour.
+  - Greenery's loose shrub groups gather in the same thickets in the model style.
 - **Paving** (model style): asphalt grain, patches and repaired strips on roads; small warm pavers in stretcher
   bond on walks; concrete slabs on paved squares and car parks; a stone-dust grain on bare ground. Each fades to
   its mean before it can shimmer.

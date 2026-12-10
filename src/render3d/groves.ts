@@ -40,7 +40,7 @@ export function groveTrees(
   clear: (p: Vec2, radius: number) => boolean,
   built: ((x: number, y: number) => number) | undefined,
   existing: readonly Tree[],
-  budget = 5000,
+  budget = 3000,
 ): Tree[] {
   const cell = 8;
   const taken = new Set<string>();

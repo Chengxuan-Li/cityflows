@@ -135,7 +135,7 @@ export function groundCover(
   zone: ClimateZone,
   season: Season,
   clear: (p: P, radius: number) => boolean = () => true,
-  budget = 36000,
+  budget = 24000,
 ): GroundCover {
   const { amount, tuft } = growth[zone];
   const tuftSpots: { x: number; y: number; d: number; meadow: number }[] = [],
