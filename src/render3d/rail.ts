@@ -1201,10 +1201,13 @@ export function buildRail(
       passages.atPavement,
     );
   }
-  // Tracks above ground in one batch; tunnel track in another shown with "See below ground".
-  const batches = [0, 1].map(() => ({
+  // Tracks above ground in one batch; tunnel track in another shown with "See below ground";
+  // tram grass beds above ground in a third, lit, that a style can recolor on its own.
+  const batches = [0, 1, 2].map(() => ({
     positions: [] as number[],
     colors: [] as number[],
+    /** Per vertex: 1 where the 3D track replaces the paint near the camera (`track-detail.ts`). */
+    replaced: [] as number[],
     spans: [] as { pick: Pick | undefined; from: number; to: number }[],
   }));
   // TASK-220: embedded track's street paving, lit and grained as the road asphalt it continues.
@@ -1214,7 +1217,7 @@ export function buildRail(
   for (const shape of railGeometry(city, source)) {
     if (shape.only2d) continue;
     const track = shape.pick?.kind === 'track' ? city.rail!.tracks[shape.pick.track] : undefined;
-    const batch = batches[track && rail!.grades[track.idx] === 'tunnel' ? 1 : 0]!;
+    const batch = batches[track && rail!.grades[track.idx] === 'tunnel' ? 1 : shape.grass ? 2 : 0]!;
     const { positions, colors } = shape.tram === 'paving' ? paving : batch;
     const from = colors.length;
     color.setHex(shape.color);
@@ -1284,19 +1287,36 @@ export function buildRail(
           );
           for (let k = 0; k < 6; k++) colors.push(side.r, side.g, side.b);
         }
-    if (shape.tram !== 'paving') batch.spans.push({ pick: shape.pick, from, to: colors.length });
+    if (shape.tram !== 'paving') {
+      batch.spans.push({ pick: shape.pick, from, to: colors.length });
+      const replaced =
+        !shape.onWalk &&
+        (shape.crossing ||
+          shape.tram === 'rail' ||
+          shape.tram === 'sleepers' ||
+          shape.tram === 'street');
+      while (batch.replaced.length < colors.length / 3) batch.replaced.push(replaced ? 1 : 0);
+    }
   }
-  const meshes = batches.map(({ positions, colors }) => {
+  const meshes = batches.map(({ positions, colors, replaced }, i) => {
     const geometry = new BufferGeometry()
       .setAttribute('position', new Float32BufferAttribute(positions, 3))
-      .setAttribute('color', new Float32BufferAttribute(colors, 3));
+      .setAttribute('color', new Float32BufferAttribute(colors, 3))
+      .setAttribute('replaced', new Float32BufferAttribute(replaced, 1));
+    if (i === 2) geometry.computeVertexNormals();
     const mesh = new Mesh(
       geometry,
-      new MeshBasicMaterial({ vertexColors: true, side: DoubleSide }),
+      i === 2
+        ? new MeshLambertMaterial({ vertexColors: true, side: DoubleSide })
+        : new MeshBasicMaterial({ vertexColors: true, side: DoubleSide }),
     );
     group.add(mesh);
     return mesh;
   });
+  const grassBed = meshes[2]!;
+  grassBed.name = 'tram-grass-bed';
+  grassBed.receiveShadow = true;
+  if (!batches[2]!.positions.length) group.remove(grassBed);
   const below = meshes[1]!;
   below.name = 'rail-below';
   below.visible = false;
@@ -1306,7 +1326,7 @@ export function buildRail(
     buildStructures(city, source, rail, heights, bridge, passages, deckRaised, rail !== base);
   if (structures) group.add(structures.solidMesh, structures.tubeMesh);
   if (structures?.footprint) group.add(structures.footprint);
-  const paintCache = new RailPaintCache(meshes[0]!);
+  const paintCache = new RailPaintCache(meshes[0] as Mesh<BufferGeometry, MeshBasicMaterial>);
   group.add(paintCache.mesh);
   if (paving.positions.length) {
     const mesh = new Mesh(
@@ -1360,6 +1380,10 @@ export function buildRail(
     select,
     setBelowGround,
     paintCache,
+    /** The paint above ground, whose replaced parts give way to the 3D track near the camera. */
+    paint: meshes[0] as Mesh<BufferGeometry, MeshBasicMaterial>,
+    /** TASK-135: the tram's grass beds, one lit mesh of their own (empty when there are none). */
+    grassBed,
     heights: rail,
     structures: structures?.counts,
     /** TASK-509: the ground leaves the cuttings open, where nothing stands on it. */

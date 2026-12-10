@@ -91,6 +91,8 @@ import { ParkedCars3D } from './parked-cars';
 import { buildWalk } from './walk';
 import { buildFootbridges } from './footbridges';
 import { buildRail, pickRail3D } from './rail';
+import { fadePaint, TrackDetail3D } from './track-detail';
+import { trackRise } from './track-rise';
 import { buildCatenary } from './catenary';
 import { Trains3D } from './trains';
 import { Aircraft3D } from './aircraft';
@@ -186,6 +188,8 @@ export class Scene3D {
   private catenary: ReturnType<typeof buildCatenary> | undefined;
   private overheadVisible = true;
   private trains: Trains3D | undefined;
+  /** 3D track near the camera, over the rail paint (`track-detail.ts`). */
+  private trackDetail: TrackDetail3D | undefined;
   private aircraft: Aircraft3D | undefined;
   /** TASK-316: airside ground vehicles. */
   private groundVehicles: GroundVehicles3D | undefined;
@@ -409,6 +413,12 @@ export class Scene3D {
     const terrain = geometry.heights.terrain;
     const platformPools: LightPoint[] = [];
     this.rail = buildRail(city, renderedSource, geometry.heights);
+    const rise = this.rail.heights ? trackRise(city, this.rail.heights) : undefined;
+    this.trackDetail = rise && new TrackDetail3D(city, geometry.heights, this.rail.heights!, rise);
+    if (this.trackDetail) {
+      this.rail.group.add(this.trackDetail.group);
+      fadePaint(this.rail.paint.material, this.trackDetail.radius);
+    }
     this.crossingStates = undefined;
     if (city.rail) {
       const table = trainTimetable(city.rail);
@@ -418,6 +428,7 @@ export class Scene3D {
         this.rail.heights!,
         railTimetable(city.rail),
         city.drivingSide,
+        rise,
       );
       this.content.add(this.trains.group);
       this.stations = new Stations3D(
@@ -485,7 +496,7 @@ export class Scene3D {
       : undefined;
     if (this.airfieldLights) this.content.add(this.airfieldLights.group);
     this.content.add(this.rail.group);
-    this.catenary = buildCatenary(city, geometry.heights, this.rail.heights);
+    this.catenary = buildCatenary(city, geometry.heights, this.rail.heights, rise);
     this.catenary.setBelowGround(this.belowGround);
     this.content.add(this.catenary.group);
     this.setRail(this.railVisible);
@@ -1225,6 +1236,7 @@ export class Scene3D {
     if (this.railSelection !== key) {
       this.railSelection = key;
       this.rail?.select(pick);
+      this.trackDetail?.select(pick);
       this.busStops?.select(pick?.kind === 'busStop' ? pick.stop : null);
       this.invalidate();
     }
@@ -1820,6 +1832,11 @@ export class Scene3D {
     if (weatherShown && this.visual.clouds && this.weather.clouds && timeS !== this.cloudTimeS)
       this.invalidate();
     if (!this.demand.consume(renderContinuously())) return;
+    if (this.railVisible && this.trackDetail?.update(this.camera)) this.invalidate();
+    if (import.meta.env.MODE === 'test' && this.trackDetail) {
+      const counts = JSON.stringify(this.trackDetail.counts());
+      if (this.canvas.dataset.trackDetail !== counts) this.canvas.dataset.trackDetail = counts;
+    }
     if (this.trains) {
       this.trains.setDetail(this.camera, pixelScale(this.camera, this.canvas.clientHeight));
       if (import.meta.env.MODE === 'test')
