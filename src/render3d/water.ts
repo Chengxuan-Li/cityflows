@@ -2,14 +2,18 @@ import {
   AlwaysStencilFunc,
   BufferGeometry,
   Color,
+  DataTexture,
   DoubleSide,
   Float32BufferAttribute,
+  LinearFilter,
   Mesh,
   MeshBasicMaterial,
   MeshLambertMaterial,
   NotEqualStencilFunc,
+  RedFormat,
   ReplaceStencilOp,
   ShapeUtils,
+  UnsignedByteType,
   Vector2,
   type Material,
 } from 'three';
@@ -382,8 +386,101 @@ export function buildWater(
     surface: reflective,
     wallVertices: positions.length / 3,
     levels,
+    /** Every ring of the water's outline, holes included, for `shoreDistance`. */
+    rings: rings.map((r) => r.points),
     stats,
     empty: !rings.length,
+  };
+}
+
+/** How far each point of the water lies from its nearest bank, for the drawn styles' water
+ * (style-looks.ts): the rings filled into a grid of `cellM` cells (coarser over a very large city,
+ * at most 2048 a side) by even-odd scanlines, then a chamfer distance (Borgefors's 3-4, as
+ * 1 and 1.4 cells) to the nearest cell outside. In the texture, metres over `SHORE_MAX_M`. */
+export const SHORE_MAX_M = 48;
+export function shoreDistance(rings: readonly (readonly Vec2[])[], cellM = 2) {
+  let minX = Infinity,
+    minY = Infinity,
+    maxX = -Infinity,
+    maxY = -Infinity;
+  for (const ring of rings)
+    for (const p of ring) {
+      minX = Math.min(minX, p.x);
+      maxX = Math.max(maxX, p.x);
+      minY = Math.min(minY, p.y);
+      maxY = Math.max(maxY, p.y);
+    }
+  if (!(maxX > minX && maxY > minY)) return undefined;
+  const cell = Math.max(cellM, (maxX - minX + 4 * cellM) / 2048, (maxY - minY + 4 * cellM) / 2048);
+  minX -= 2 * cell;
+  minY -= 2 * cell;
+  const w = Math.ceil((maxX - minX) / cell) + 2,
+    h = Math.ceil((maxY - minY) / cell) + 2;
+  const far = 1e9;
+  const d = new Float32Array(w * h);
+  // Crossings per row, all rings together: even-odd leaves the islands out.
+  const rows: number[][] = Array.from({ length: h }, () => []);
+  for (const ring of rings)
+    for (let i = 0, k = ring.length - 1; i < ring.length; k = i++) {
+      const a = ring[i]!,
+        b = ring[k]!;
+      const j0 = Math.max(0, Math.ceil((Math.min(a.y, b.y) - minY) / cell - 0.5)),
+        j1 = Math.min(h - 1, Math.floor((Math.max(a.y, b.y) - minY) / cell - 0.5));
+      for (let j = j0; j <= j1; j++) {
+        const y = minY + (j + 0.5) * cell;
+        if (a.y > y !== b.y > y) rows[j]!.push(a.x + ((y - a.y) / (b.y - a.y)) * (b.x - a.x));
+      }
+    }
+  rows.forEach((xs, j) => {
+    xs.sort((a, b) => a - b);
+    for (let n = 0; n + 1 < xs.length; n += 2) {
+      const i0 = Math.max(0, Math.ceil((xs[n]! - minX) / cell - 0.5)),
+        i1 = Math.min(w - 1, Math.floor((xs[n + 1]! - minX) / cell - 0.5));
+      for (let i = i0; i <= i1; i++) d[j * w + i] = far;
+    }
+  });
+  const diagonal = Math.SQRT2;
+  for (let j = 1; j < h; j++)
+    for (let i = 1; i < w - 1; i++) {
+      const at = j * w + i;
+      if (!d[at]) continue;
+      d[at] = Math.min(
+        d[at]!,
+        d[at - 1]! + 1,
+        d[at - w]! + 1,
+        d[at - w - 1]! + diagonal,
+        d[at - w + 1]! + diagonal,
+      );
+    }
+  for (let j = h - 2; j >= 0; j--)
+    for (let i = w - 2; i >= 1; i--) {
+      const at = j * w + i;
+      if (!d[at]) continue;
+      d[at] = Math.min(
+        d[at]!,
+        d[at + 1]! + 1,
+        d[at + w]! + 1,
+        d[at + w + 1]! + diagonal,
+        d[at + w - 1]! + diagonal,
+      );
+    }
+  const bytes = new Uint8Array(w * h);
+  for (let i = 0; i < bytes.length; i++)
+    bytes[i] = Math.round(Math.min(1, (d[i]! * cell) / SHORE_MAX_M) * 255);
+  const texture = new DataTexture(bytes, w, h, RedFormat, UnsignedByteType);
+  texture.magFilter = texture.minFilter = LinearFilter;
+  texture.unpackAlignment = 1;
+  texture.needsUpdate = true;
+  return {
+    texture,
+    /** x and z of the grid's corner, and one over its width and depth. */
+    rect: [minX, minY, 1 / (w * cell), 1 / (h * cell)] as [number, number, number, number],
+    /** Metres to the bank at a point (for tests). */
+    at: (x: number, z: number) => {
+      const i = Math.floor((x - minX) / cell),
+        j = Math.floor((z - minY) / cell);
+      return i < 0 || j < 0 || i >= w || j >= h ? 0 : d[j * w + i]! * cell;
+    },
   };
 }
 
