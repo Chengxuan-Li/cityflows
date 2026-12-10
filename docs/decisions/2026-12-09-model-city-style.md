@@ -116,7 +116,25 @@ The look is a model city: solid, warm, readable from a few kilometres up, and st
     blur setting off. Turning the setting on uses its own strength.
   - **Ambient occlusion** now starts at Balanced: it measured about 2% of the model style's GPU frame. Bloom stays
     at High.
-  - Outlines are lighter: 0.1 of full ink, down from 0.15.
+  - Outlines are lighter: 0.06 of full ink, down from 0.15.
+- **Light from the scene (owner request of 9 Dec, with four more reference frames):**
+  - The style lights by the scene's sun and sky (`styleSunColour`, `styleSkyFill`: colour times intensity,
+    relative to the Day light). The sun's own colour warms as it lowers; the panel's sun, sky fill, colour and
+    exposure now change the model style, which they did not before.
+  - **Fill:** the sky dome, a little bluer overhead, lights what faces up, so a shaded roof reads blue-grey. A wall
+    sees half the dome and half the street and the sunlit walls across it, a warm bounce (sunlight times a pale
+    brick albedo, more at a low sun), so a shaded brick wall stays brick. The fill is 0.95 of the dome and the sun
+    1.12, for the references' high key: shade keeps about half the sunlit level after the tone curve.
+  - Flat roofs are lighter (warm grey, 0xa9a6a0 to 0xc8c4bc), as the references' are.
+  - Tone mapping, sky and haze controls in Effects are enabled for the model style, which takes TASK-510's.
+- **Ambient occlusion strength** (`occlusionStrength`, 0–1, default 0.45, the viewer's): a slider under the
+  checkbox. The old fixed strength was 1.
+- **Urban ground** (`built-density.ts`): building footprints are filled into a 4 m grid and averaged over about
+  28 m, giving the share built up around each point.
+  - The model style's bare ground, and residential land use, draw as lawn where under about half the
+    neighbourhood is built and paved where over about three fifths is, with a ragged edge from noise.
+  - Commercial, retail, industrial, railway and construction land use stays paved whatever the density.
+  - Standard draws all of it as before.
 - **Buildings, by the building's seed:**
   - Finishes, by share: red brick (several shades, about 55%), dark brown brick, buff brick, white render, grey
     concrete, and dark glass for tall buildings.

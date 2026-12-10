@@ -516,9 +516,17 @@ export function buildContext(
       } else geometry = drape(geometry, terrain, lift);
     }
     const surface = feature.kind === 'area' ? groundSurface(feature) : undefined;
+    // 5 and 6: residential and hard land use (the model city's ground; Standard draws them plain).
+    const hard = ['commercial', 'retail', 'industrial', 'railway', 'construction'];
     const surfaceIndex = surface
       ? ['grass', 'meadow', 'forest', 'pavement'].indexOf(surface) + 1
-      : 0;
+      : feature.kind === 'area' && feature.class === 'landuse'
+        ? hard.includes(feature.sub ?? '')
+          ? 6
+          : feature.sub === 'residential'
+            ? 5
+            : 0
+        : 0;
     const p = geometry.getAttribute('position');
     const uv = new Float32BufferAttribute(new Float32Array(p.count * 2), 2);
     for (let i = 0; i < p.count; i++) uv.setXY(i, p.getX(i) / 2.56, p.getZ(i) / 2.56);
@@ -576,7 +584,7 @@ export function groundMaterial() {
     // Lawns and meadows: the place's procedural grass (grass.ts), kept at the palette green's
     // brightness so the map's light and dark palettes hold; the other surfaces their grain.
     shader.fragmentShader =
-      'varying float vSurfaceIndex; varying vec2 vGroundXZ;\n' +
+      '#define CF_SURFACES\nvarying float vSurfaceIndex; varying vec2 vGroundXZ;\n' +
       grassGlsl +
       '\n' +
       shader.fragmentShader.replace(
@@ -587,7 +595,7 @@ export function groundMaterial() {
           float lush = dot(grassLush, vec3(0.2126, 0.7152, 0.0722));
           diffuseColor.rgb = g * own / max(lush, 1e-3);
         } else
-          diffuseColor *= texture2D(map, vec2((fract(vMapUv.x) * 63.0 + 0.5 + vSurfaceIndex * 64.0) / 320.0, fract(vMapUv.y)));`,
+          diffuseColor *= texture2D(map, vec2((fract(vMapUv.x) * 63.0 + 0.5 + (vSurfaceIndex > 4.5 ? 0.0 : vSurfaceIndex) * 64.0) / 320.0, fract(vMapUv.y)));`,
       );
   };
   return material;

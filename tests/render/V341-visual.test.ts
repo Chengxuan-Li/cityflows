@@ -288,6 +288,10 @@ describe('V341 settings', () => {
       ambientOcclusion: true,
       bloom: true,
     });
+    // Occlusion strength: the viewer's, clamped.
+    expect(parseVisual({}).occlusionStrength).toBe(0.45);
+    expect(parseVisual({ occlusionStrength: 2 }).occlusionStrength).toBe(1);
+    expect(parseVisual({ occlusionStrength: 'dark' }).occlusionStrength).toBe(0.45);
     // Soft shadows' edge width: the viewer's, clamped, and no preset of its own.
     expect(parseVisual({}).shadowSoftness).toBe(1);
     expect(parseVisual({ shadowSoftness: 2.5 }).shadowSoftness).toBe(2.5);

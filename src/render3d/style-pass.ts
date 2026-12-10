@@ -16,6 +16,7 @@ import {
   SrcAlphaFactor,
   Vector2,
   Vector3,
+  Vector4,
   WebGLRenderTarget,
   ZeroFactor,
   type BufferGeometry,
@@ -24,11 +25,13 @@ import {
   type MeshLambertMaterial,
   type Object3D,
   type PerspectiveCamera,
+  type Texture,
   type WebGLRenderer,
 } from 'three';
 import type { MapStyle, SceneLight } from '../render/lighting';
 import { FrameEffects, skyGlsl, skyUniforms, type EffectsFrame } from './effects';
 import { smoothFacadeNormals } from './facade-normals';
+import { grassUniforms } from './grass';
 import { fragmentTail, head, looks, type DrawnStyle, type Element, type Part } from './style-looks';
 import { Bloom, frameQuad, Occlusion, type Quad } from './style-frame';
 
@@ -153,12 +156,12 @@ void main() {
   vec4 farView = projectionInverse * vec4(vUv * 2.0 - 1.0, 1.0, 1.0);
   vec3 dir = normalize((cameraWorld * vec4(farView.xyz / farView.w, 0.0)).xyz);
   if (sky) rgb = cieSky > 0.5 ? skyColour(dir) : mix(horizon, zenith, smoothstep(0.35, 1.0, vUv.y));
-  if (aoOn > 0.5 && !sky) {
+  if (aoOn > 0.0 && !sky) {
     // The half-resolution occlusion, blurred over four bilinear taps as it is read.
     vec2 t = 1.5 / resolution;
     float ao = 0.25 * (texture2D(tAo, vUv + vec2(-t.x, -t.y)).r + texture2D(tAo, vUv + vec2(t.x, -t.y)).r
       + texture2D(tAo, vUv + vec2(-t.x, t.y)).r + texture2D(tAo, vUv + vec2(t.x, t.y)).r);
-    rgb *= mix(1.0, ao, 0.9 - 0.4 * night);
+    rgb *= mix(1.0, ao, aoOn * (0.9 - 0.4 * night));
   }
   if (outline > 0.0) {
     vec2 one = 1.0 / resolution;
@@ -261,6 +264,13 @@ export class StylePass {
   ink = 1;
   /** The visual settings' ambient occlusion and bloom, for the styles that take them. */
   occlusion = false;
+  /** How built up the ground is (built-density.ts), for the model city's lawns; none: all paved. */
+  setDensity(texture: Texture | null, rect: [number, number, number, number]) {
+    this.uniforms.styleDensity.value = texture;
+    this.uniforms.styleDensityRect.value.set(...rect);
+  }
+  /** How dark the occlusion draws, 0 to 1. */
+  occlusionStrength = 0.45;
   bloom = false;
   /** The shadows' filter radius in texels: 1 crisp, more with the Soft setting. */
   shadowRadius = 1;
@@ -280,6 +290,11 @@ export class StylePass {
     styleLow: { value: 0 },
     /** The sun's height: the sine of its elevation. */
     styleSunUp: { value: 1 },
+    ...grassUniforms,
+    styleDensity: { value: null as Texture | null },
+    styleDensityRect: { value: new Vector4(0, 0, 0, 0) },
+    styleSunColour: { value: new Vector3(1, 1, 1) },
+    styleSkyFill: { value: new Vector3(1, 1, 1) },
     /** A metre in the sun's shadow map depth (its camera's near to far is 0 to 1). */
     styleShadowDepth: { value: 0.001 },
     styleSunView: { value: new Vector3(0, 1, 0) },
@@ -673,6 +688,11 @@ export class StylePass {
     const height = dy / Math.max(1e-6, Math.hypot(dx, dy, dz));
     uniforms.styleLow.value = Math.max(night, 1 - Math.min(1, Math.max(0, (height - 0.04) / 0.06)));
     uniforms.styleSunUp.value = height;
+    // The scene's sun and sky, relative to the Day light (sun 0.95, sky 2 of white).
+    const sunColour = new Color(light.sunColor).multiplyScalar(light.sunIntensity / 0.95);
+    const skyColour = new Color(light.sky).multiplyScalar(light.skyIntensity / 2);
+    uniforms.styleSunColour.value.set(sunColour.r, sunColour.g, sunColour.b);
+    uniforms.styleSkyFill.value.set(skyColour.r, skyColour.g, skyColour.b);
     const shadowCamera = sun.shadow.camera;
     uniforms.styleShadowDepth.value = 1 / Math.max(1, shadowCamera.far - shadowCamera.near);
     uniforms.stylePx.value = renderer.getPixelRatio();
@@ -764,7 +784,7 @@ export class StylePass {
       u.tAo!.value = effects.occlusion.target.texture;
       u.tBloom!.value = effects.bloom.texture;
     }
-    u.aoOn!.value = occlusion ? 1 : 0;
+    u.aoOn!.value = occlusion ? this.occlusionStrength : 0;
     u.bloomOn!.value = bloom ? 1 : 0;
     // The chain adds five levels back up, so its sum is several times the light that passed.
     u.bloomStrength!.value = 0.05 + 0.1 * night;

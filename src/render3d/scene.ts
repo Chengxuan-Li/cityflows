@@ -112,6 +112,7 @@ import { crownTwins, type CrownTwins } from './crowns';
 import { guessedRoofs } from './guessed-roofs';
 import { grassPalette, setGrass } from './grass';
 import { groundCover } from './ground-cover';
+import { builtDensity, type BuiltDensity } from './built-density';
 import { pitchMarkings } from './pitches';
 import { fairWeather, hazeFog, setSky, SkyDome, toneMappings, type EffectsFrame } from './effects';
 import { rooftopProps } from './rooftops';
@@ -270,6 +271,8 @@ export class Scene3D {
   private readonly skyDome = new SkyDome();
   /** Whether Standard drew into the frame target for the focal blur, last frame. */
   private framed = false;
+  /** How built up the ground is, for the model city's lawns, and the features it came from. */
+  private density: { features: unknown; built: BuiltDensity | undefined } | undefined;
   /** A drawn style's roof props, signs and greenery, around `centre` in `season`. */
   private styleExtras:
     | {
@@ -840,6 +843,7 @@ export class Scene3D {
     );
     this.applyLight();
     this.styles.occlusion = settings.ambientOcclusion;
+    this.styles.occlusionStrength = settings.occlusionStrength;
     this.styles.bloom = settings.bloom;
     this.styles.sky = settings.sky;
     this.styles.haze = settings.haze;
@@ -912,6 +916,12 @@ export class Scene3D {
   private updateStyleExtras(visible: boolean) {
     const features = this.source?.context?.features;
     if (!features || !this.geometry) return;
+    if (this.density?.features !== features) {
+      this.density?.built?.dispose();
+      const built = builtDensity(features);
+      this.density = { features, built };
+      this.styles.setDensity(built?.texture ?? null, built?.rect ?? [0, 0, 0, 0]);
+    }
     const centre = { x: this.controls.target.x, y: this.controls.target.z };
     const season = foliageSeason(this.visual, this.lightOrigin);
     const extras = this.styleExtras;

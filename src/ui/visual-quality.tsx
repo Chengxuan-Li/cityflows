@@ -3,6 +3,7 @@ import {
   addsOffline,
   blurRange,
   shadowSoftnessRange,
+  occlusionStrengthRange,
   casters,
   category,
   climateZone,
@@ -184,6 +185,9 @@ const degrees = (value: number, positive: string, negative: string) =>
 export function VisualQuality() {
   const { visual, setVisual } = useVisual();
   const view3d = useAppStore((state) => state.viewMode === '3d');
+  // Standard and the model city take TASK-510's tone curve, sky and haze; the other styles keep
+  // their own.
+  const ownEffects = visual.style === 'standard' || visual.style === 'model';
   const origin = useAppStore((state) => state.session?.project.city.geo?.origin);
   const hasAirside = useAppStore((state) => Boolean(state.session?.compiled.airside));
   const hasRail = useAppStore((state) => Boolean(state.session?.compiled.rail));
@@ -231,8 +235,16 @@ export function VisualQuality() {
                   onChange={(event) => update({ ambientOcclusion: event.currentTarget.checked })}
                 />
                 Ambient occlusion
-                <small className="cost-hint">High</small>
+                <small className="cost-hint">Low</small>
               </label>
+              {visual.ambientOcclusion && (
+                <Level
+                  label="Occlusion strength"
+                  value={visual.occlusionStrength}
+                  range={occlusionStrengthRange}
+                  onChange={(occlusionStrength) => update({ occlusionStrength })}
+                />
+              )}
               <label className="check-row">
                 <input
                   type="checkbox"
@@ -597,14 +609,14 @@ export function VisualQuality() {
       )}
       {view3d && (
         <DisclosureGroup title="Effects" defaultOpen={false}>
-          {visual.style !== 'standard' && (
+          {!ownEffects && (
             <p className="muted">{styleLabels[visual.style]} keeps its own sky and tones.</p>
           )}
           <Field label="Tone mapping">
             <select
               aria-label="Tone mapping"
               value={visual.toneMapping}
-              disabled={visual.style !== 'standard'}
+              disabled={!ownEffects}
               onChange={(event) =>
                 update({ toneMapping: event.currentTarget.value as ToneMapping })
               }
@@ -619,13 +631,13 @@ export function VisualQuality() {
           <Switch
             label="Sky"
             checked={visual.sky}
-            disabled={visual.style !== 'standard'}
+            disabled={!ownEffects}
             onChange={(event) => update({ sky: event.currentTarget.checked })}
           />
           <Switch
             label="Distance haze"
             checked={visual.haze}
-            disabled={visual.style !== 'standard'}
+            disabled={!ownEffects}
             onChange={(event) => update({ haze: event.currentTarget.checked })}
           />
           <Switch

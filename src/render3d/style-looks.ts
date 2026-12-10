@@ -1,5 +1,6 @@
 import { Color } from 'three';
 import type { MapStyle } from '../render/lighting';
+import { grassGlsl } from './grass';
 
 // The drawn styles (docs/decisions/2026-12-08-map-styles.md). Each of the scene's materials is
 // sorted into an element and drawn by a variant whose colour code is the style's: `lowpoly` flat
@@ -139,6 +140,20 @@ export const vec = (hex: number) => {
 /** Declarations every variant's fragment shader gets. */
 export const head = `
 uniform float styleSun, styleNight, styleFlip, stylePx, styleLow, styleSunUp, styleShadowDepth;
+// The scene's light, linear: the sun's colour times its intensity and the sky's, each relative to
+// the Day light, so the Visual quality panel's sun, sky fill, colour and exposure reach the styles
+// that light by them (the model city).
+uniform vec3 styleSunColour, styleSkyFill;
+// How built up the ground is (built-density.ts): a grid over the city, and where it lies.
+uniform sampler2D styleDensity;
+uniform vec4 styleDensityRect;
+float cfBuilt(vec2 xz) {
+  if (styleDensityRect.z <= 0.0) return 1.0;
+  vec2 uv = (xz - styleDensityRect.xy) * styleDensityRect.zw;
+  if (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0) return 0.0;
+  return texture2D(styleDensity, uv).r;
+}
+${grassGlsl}
 uniform vec3 styleSunView;
 uniform mat4 styleCamera;
 // Lines a fixed distance apart on screen but anchored to the surface: u is a surface coordinate,
@@ -360,7 +375,7 @@ const modelBuilding: Code = (_p, { windowed }) => `vec3 sv = vColor.rgb;
     // Flat roofs: grey gravel and bitumen, a fine grain near, an even tone far.
     float g = cfNoise(wp.xz * 3.1) * 0.6 + cfNoise(wp.xz * 0.37 + sh) * 0.4;
     float near = 1.0 - smoothstep(0.08, 0.3, fwidth(wp.x * 3.1));
-    base = glassy > 0.5 ? ${vec(0x41454b)} : mix(${vec(0x8b8984)}, ${vec(0xa9a59e)}, sh2);
+    base = glassy > 0.5 ? ${vec(0x41454b)} : mix(${vec(0xa9a6a0)}, ${vec(0xc8c4bc)}, sh2);
     base *= mix(1.0, 0.9 + 0.2 * g, near) * (0.95 + 0.1 * cfNoise(wp.xz * 0.21));
   } else if (sw.y > 0.12) {
     // Pitched roofs: tiles in rows across the slope, each row half a tile off the one below, the
@@ -442,29 +457,26 @@ const modelBuilding: Code = (_p, { windowed }) => `vec3 sv = vColor.rgb;
       : ''
   }`;
 
-/** The model city's light: a warm low sun, a sky-blue fill from above and a green-grey bounce
- * from below, so shade is cool and never black. */
+/** The model city's light, from the scene's (docs/decisions/2026-12-09-model-city-style.md): the
+ * sun in its own colour, and a fill of two parts. The sky dome lights what faces up, cool; a wall
+ * sees half the dome and half the street and the sunlit walls across it, whose bounce is warm. So
+ * a shaded roof reads blue-grey and a shaded brick wall stays brick, with half its light. */
 const modelShade: Code = (_p, { e }) => `float s = shade * clamp(ndl, 0.0, 1.0);
-      // The fill: the sky from above, cool, and the sunlit ground's bounce from below and the side,
-      // warm, so the shade reads blue-grey against warm sunlit brick and keeps half its light.
       float skyward = 0.5 + 0.5 * sw.y;
-      vec3 skyFill = vec3(0.47, 0.55, 0.72), bounce = vec3(0.56, 0.45, 0.34);
-      vec3 amb = skyFill * mix(0.55, 1.0, skyward) + bounce * (1.0 - skyward) * 0.55;
+      float golden = 1.0 - smoothstep(0.12, 0.6, styleSunUp);
+      vec3 sunC = styleSunColour;
+      // The dome: the scene's sky, a little bluer overhead.
+      vec3 dome = styleSkyFill * vec3(0.8, 0.88, 1.0);
+      // Bounce: sunlight off pale ground and brick, warm, and more of it from walls at a low sun.
+      vec3 bounce = sunC * vec3(0.95, 0.7, 0.52) * (0.2 + 0.12 * golden) + styleSkyFill * 0.06;
+      vec3 amb = dome * mix(0.42, 1.0, skyward) + bounce * (1.0 - skyward) * 1.7;
       ${
         e === 'tree'
           ? `s = shade * clamp(ndl * 0.75 + 0.25, 0.0, 1.0); // light wraps a little round a crown
-      amb = mix(vec3(0.24, 0.3, 0.2), vec3(0.36, 0.44, 0.4), 0.5 + 0.5 * sw.y);`
+      amb = dome * mix(0.5, 0.9, skyward) * vec3(0.85, 1.0, 0.85) + bounce * 0.5;`
           : ''
       }
-      // The sun warms as it lowers (styleSunView.y is its height in view space only roughly, so
-      // the scene's own sun colour does most of it); the fill takes a little of its warmth.
-      // The sun warms as it lowers: near white at midday, amber in the last hours.
-      float golden = 1.0 - smoothstep(0.12, 0.6, styleSunUp);
-      vec3 sunC = mix(vec3(1.1, 1.03, 0.95), vec3(1.32, 1.03, 0.74), golden);
-      // Low sun: the sky fill bluer, the bounce warmer, the split stronger.
-      amb *= mix(vec3(1.0), vec3(0.94, 0.98, 1.1), golden * skyward);
-      amb += bounce * golden * (1.0 - skyward) * 0.25;
-      col = base * (amb * 1.15 + sunC * s * 0.95);
+      col = base * (amb * 0.95 + sunC * s * 1.12);
       col = mix(col, winCol * (0.85 + 0.35 * s), pane * (1.0 - litw));`;
 
 /** The night of lowpoly and cartoon: blue dark with a warm dusk on the way. */
@@ -494,6 +506,18 @@ const linePattern: Partial<Record<Element, string>> = {
         : sh < 3.6 ? hatch(q.y, 13.0, 0.9) * 0.34 : sh < 4.8 ? hatch(q.x * 0.7071 + q.y * 0.7071, 13.0, 0.9) * 0.34
         : dots(q, 11.0, 1.8) * 0.45;`,
 };
+
+/** The model city's lawn colour at wp: the place's grass (grass.ts) at the palette's brightness,
+ * a little muted. Declares \`vec3 lawn\`. */
+const modelLawn = (p: Palette, meadow = '0.0') =>
+  `vec3 lawn = grassColour(wp.xz, ${meadow}) * dot(${vec(p.grass)}, vec3(0.2126, 0.7152, 0.0722))
+     / max(dot(grassLush, vec3(0.2126, 0.7152, 0.0722)), 1e-3);
+   lawn = mix(vec3(dot(lawn, vec3(0.2126, 0.7152, 0.0722))), lawn, 0.78);`;
+
+/** How open the ground is at xz, 0 to 1: lawn where under about half of the neighbourhood is
+ * built, paving where over about three fifths is, with a ragged edge between. */
+const openGround = (xz: string) =>
+  `(1.0 - smoothstep(0.45, 0.62, cfBuilt(${xz}) + (cfNoise(${xz} / 9.0) - 0.5) * 0.14))`;
 
 const plainNight = (artificial: number) => artificial;
 
@@ -661,16 +685,16 @@ export const looks: Record<DrawnStyle, Look> = {
     base: {
       // Bare ground: stone dust, a fine grain that fades with distance.
       ground: (p) => `base = ${vec(p.ground)} * (0.95 + 0.08 * cfNoise(wp.xz * 0.05));
-         base *= mix(1.0, 0.93 + 0.12 * cfNoise(wp.xz * 6.0), 1.0 - smoothstep(0.04, 0.3, length(fwidth(wp.xz))));`,
+         base *= mix(1.0, 0.93 + 0.12 * cfNoise(wp.xz * 6.0), 1.0 - smoothstep(0.04, 0.3, length(fwidth(wp.xz))));
+         ${modelLawn(p)}
+         base = mix(base, lawn, ${openGround('wp.xz')});`,
       surroundings: (p, part) =>
         `${snap(part)} float gv = cfNoise(wp.xz / 28.0) * 0.6 + cfNoise(wp.xz / 7.0) * 0.4;
          vec3 grass = ${vec(p.grass)} * (0.84 + 0.3 * gv);
-         #ifdef CF_GRASS
+         #ifdef CF_SURFACES
          // The place's grass (grass.ts), at the palette's brightness.
-         grass = grassColour(wp.xz, step(1.5, vSurfaceIndex) * step(vSurfaceIndex, 2.5))
-           * dot(${vec(p.grass)}, vec3(0.2126, 0.7152, 0.0722))
-           / max(dot(grassLush, vec3(0.2126, 0.7152, 0.0722)), 1e-3);
-         grass = mix(vec3(dot(grass, vec3(0.2126, 0.7152, 0.0722))), grass, 0.78);
+         ${modelLawn(p, 'step(1.5, vSurfaceIndex) * step(vSurfaceIndex, 2.5)')}
+         grass = lawn;
          // A lawn is grass however dry: its surface says so, not its colour.
          sGreen = max(sGreen, step(0.5, vSurfaceIndex) * step(vSurfaceIndex, 2.5));
          #else
@@ -678,9 +702,11 @@ export const looks: Record<DrawnStyle, Look> = {
          grass *= 0.95 + 1.8 * dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722));
          #endif
          base = mix(mix(${vec(p.ground)}, grass, sGreen), ${vec(p.water)}, sBlue);
-         #ifdef CF_GRASS
+         #ifdef CF_SURFACES
          // Paved squares and car parks: concrete slabs.
-         if (vSurfaceIndex > 3.5) base = cfPavers(base, wp.xz, vec2(0.5, 0.5), 0.15);
+         if (vSurfaceIndex > 3.5 && vSurfaceIndex < 4.5) base = cfPavers(base, wp.xz, vec2(0.5, 0.5), 0.15);
+         // Residential land: lawn and gardens where it is open, paving where it is built up.
+         if (vSurfaceIndex > 4.5 && vSurfaceIndex < 5.5) base = mix(base, lawn, ${openGround('wp.xz')});
          #endif`,
       place: (p) => `base = mix(${vec(p.ground)}, diffuseColor.rgb, 0.55);`,
       marking: (p, { coloured }) =>
@@ -725,7 +751,7 @@ export const looks: Record<DrawnStyle, Look> = {
       groundCover: true,
     },
     frame: {
-      outline: 0.1,
+      outline: 0.06,
       haze: true,
       drawn: false,
       nightSky: 0x0d1420,

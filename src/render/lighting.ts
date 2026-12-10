@@ -34,6 +34,8 @@ export const toneMappings: readonly ToneMapping[] = ['off', 'highlights', 'neutr
 export const blurRange = { min: 0.25, max: 3, step: 0.05 } as const;
 /** Soft shadows' width over the preset's: 1 is Soft as the presets set it. */
 export const shadowSoftnessRange = { min: 0.25, max: 3, step: 0.05 } as const;
+/** How dark ambient occlusion draws: 0 none, 1 full. */
+export const occlusionStrengthRange = { min: 0, max: 1, step: 0.05 } as const;
 
 export interface VisualSettings {
   mode: LightingMode;
@@ -80,6 +82,8 @@ export interface VisualSettings {
   style: MapStyle;
   /** Contact shadows from the frame's depth (docs/decisions/2026-12-09-model-city-style.md). */
   ambientOcclusion: boolean;
+  /** How dark the occlusion draws (the viewer's; no preset of its own). */
+  occlusionStrength: number;
   /** Bright light spreads into its surroundings. */
   bloom: boolean;
   /** TASK-510: the 3D view's effects (src/render3d/effects.ts). */
@@ -189,6 +193,7 @@ export const defaultVisual: VisualSettings = {
   dropLines: true,
   style: 'standard',
   ambientOcclusion: true,
+  occlusionStrength: 0.45,
   bloom: false,
   toneMapping: 'highlights',
   sky: true,
@@ -461,6 +466,12 @@ export function parseVisual(value: unknown): VisualSettings {
     style: oneOf(v.style, mapStyles, d.style),
     ambientOcclusion:
       typeof v.ambientOcclusion === 'boolean' ? v.ambientOcclusion : d.ambientOcclusion,
+    occlusionStrength: finite(
+      v.occlusionStrength,
+      occlusionStrengthRange.min,
+      occlusionStrengthRange.max,
+      d.occlusionStrength,
+    ),
     bloom: typeof v.bloom === 'boolean' ? v.bloom : d.bloom,
     ...noEffects,
     blurStrength: finite(v.blurStrength, blurRange.min, blurRange.max, d.blurStrength),
