@@ -25,6 +25,9 @@ export const mapStyles: readonly MapStyle[] = ['standard', 'diorama', 'line', 'l
 export type ToneMapping = 'off' | 'highlights' | 'neutral' | 'agx' | 'aces';
 export const toneMappings: readonly ToneMapping[] = ['off', 'highlights', 'neutral', 'agx', 'aces'];
 export const blurRange = { min: 0.25, max: 3, step: 0.05 } as const;
+/** TASK-512: the 3D view's water: TASK-488's flat surface, or reflective with waves. */
+export type WaterLook = 'flat' | 'reflective';
+export const waterLooks: readonly WaterLook[] = ['flat', 'reflective'];
 /** TASK-511: the 3D view's weather (src/render3d/weather.ts); visual only. */
 export type WeatherPreset = 'clear' | 'partlyCloudy' | 'overcast' | 'rain' | 'snow' | 'fog';
 export const weatherPresets: readonly WeatherPreset[] = [
@@ -83,6 +86,10 @@ export interface VisualSettings {
   focalBlur: boolean;
   /** Multiplies the focal blur's circle of confusion. */
   blurStrength: number;
+  /** TASK-512: the water (src/render3d/water-shader.ts), and whether reflective water shows the
+   * scene (buildings, bridges, banks, trees) as well as the sky. */
+  water: WaterLook;
+  waterScene: boolean;
   /** TASK-511: the weather, the viewer's like the light; the cloud layer and the rain or snow
    * round the camera are quality switches. */
   weather: WeatherPreset;
@@ -191,6 +198,8 @@ export const defaultVisual: VisualSettings = {
   haze: true,
   focalBlur: false,
   blurStrength: 1,
+  water: 'reflective',
+  waterScene: false,
   weather: 'clear',
   clouds: false,
   precipitation: true,
@@ -211,6 +220,8 @@ type PresetFields = Pick<
   | 'sky'
   | 'haze'
   | 'focalBlur'
+  | 'water'
+  | 'waterScene'
   | 'clouds'
   | 'precipitation'
 >;
@@ -224,9 +235,14 @@ const noEffects = {
   sky: false,
   haze: false,
   focalBlur: false,
+  water: 'flat',
+  waterScene: false,
   clouds: false,
   precipitation: false,
 } as const;
+// TASK-512: reflective water costs the GPU at most 1.4% at either place; the reflected scene costs
+// about 1% while the camera stands (it is cached) but 12% at London City while it moves, after four
+// attempts, so it is off in every preset (docs/findings/2026-12-09-512-water).
 // TASK-511 (docs/findings/2026-12-09-511-weather): the rain and snow cost the GPU at most 6%, so
 // they are on from Balanced. The cloud layer costs up to 9.5% in three presets but 14% with rain at
 // London City (its camera inside the nimbostratus), after two attempts, so it is off in every
@@ -236,14 +252,27 @@ const effects = {
   sky: true,
   haze: true,
   focalBlur: false,
+  water: 'reflective',
+  waterScene: false,
   clouds: false,
   precipitation: true,
 } as const;
-const effectsOf = ({ toneMapping, sky, haze, focalBlur, clouds, precipitation }: PresetFields) => ({
+const effectsOf = ({
   toneMapping,
   sky,
   haze,
   focalBlur,
+  water,
+  waterScene,
+  clouds,
+  precipitation,
+}: PresetFields) => ({
+  toneMapping,
+  sky,
+  haze,
+  focalBlur,
+  water,
+  waterScene,
   clouds,
   precipitation,
 });
@@ -472,7 +501,7 @@ export function parseVisual(value: unknown): VisualSettings {
     Object.entries(qualityPresets).find(
       ([name, preset]) => currentPreset({ ...parsed, ...effectsOf(preset) }) === name,
     )?.[1] ?? d;
-  const flag = (key: 'sky' | 'haze' | 'focalBlur' | 'clouds' | 'precipitation') =>
+  const flag = (key: 'sky' | 'haze' | 'focalBlur' | 'waterScene' | 'clouds' | 'precipitation') =>
     typeof v[key] === 'boolean' ? (v[key] as boolean) : e[key];
   return {
     ...parsed,
@@ -480,6 +509,8 @@ export function parseVisual(value: unknown): VisualSettings {
     sky: flag('sky'),
     haze: flag('haze'),
     focalBlur: flag('focalBlur'),
+    water: oneOf(v.water, waterLooks, e.water),
+    waterScene: flag('waterScene'),
     clouds: flag('clouds'),
     precipitation: flag('precipitation'),
   };

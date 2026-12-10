@@ -15,6 +15,7 @@ import {
   qualityPresets,
   toneMappings,
   treeKits,
+  waterLooks,
   weatherPresets,
   type Caster,
   type FoliageColour,
@@ -30,6 +31,7 @@ import {
   type ToneMapping,
   type TreeKit,
   type VisualSettings,
+  type WaterLook,
   type WeatherPreset,
 } from '../render/lighting';
 import { DisclosureGroup, SegmentedControl, Sheet, Slider, Stepper, Switch } from './controls';
@@ -125,6 +127,7 @@ const toneLabels: Record<ToneMapping, string> = {
   agx: 'AgX',
   aces: 'ACES filmic',
 };
+const waterLabels: Record<WaterLook, string> = { flat: 'Flat', reflective: 'Reflective' };
 const weatherLabels: Record<WeatherPreset, string> = {
   clear: 'Clear',
   partlyCloudy: 'Partly cloudy',
@@ -621,6 +624,28 @@ export function VisualQuality() {
               onChange={(blurStrength) => update({ blurStrength })}
             />
           )}
+          <Field label="Water">
+            <select
+              aria-label="Water"
+              value={visual.water}
+              disabled={visual.style !== 'standard'}
+              onChange={(event) => update({ water: event.currentTarget.value as WaterLook })}
+            >
+              {waterLooks.map((value) => (
+                <option key={value} value={value}>
+                  {waterLabels[value]}
+                </option>
+              ))}
+            </select>
+          </Field>
+          <Switch
+            label="Reflected scene"
+            checked={visual.waterScene}
+            disabled={visual.style !== 'standard' || visual.water !== 'reflective'}
+            onChange={(event) => update({ waterScene: event.currentTarget.checked })}
+          />
+          {/* Its cost while the camera moves (TASK-512's README) keeps it out of every preset. */}
+          <small className="cost-hint">Costs more while moving: off in every preset</small>
         </DisclosureGroup>
       )}
       {view3d && (
