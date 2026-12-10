@@ -132,6 +132,9 @@ export interface Look {
     pitches?: boolean;
     /** Grass tufts, wildflowers and low shrubs placed by a noise map (ground-cover.ts). */
     groundCover?: boolean;
+    /** More trees on open ground, in groves and clearings by a noise map (groves.ts); with it,
+     * shrubs in the style's seasonal colours, in thickets by the same map. */
+    groves?: boolean;
   };
 }
 
@@ -904,6 +907,17 @@ export const looks: Record<DrawnStyle, Look> = {
       road: (p) => `base = cfAsphalt(${vec(p.road)}, wp.xz);`,
       walk: (p) => `base = cfPavers(${vec(p.walk)}, wp.xz, vec2(0.3, 0.15), 0.6);`,
       deck: (p) => `base = cfPavers(${vec(p.deck)}, wp.xz, vec2(0.3, 0.3), 0.0);`,
+      // A tram's grass bed and grassed earthworks (the rail meshes' green): one even lawn green,
+      // no mottle, lit by the sun's height as the lawns are rather than full on (rail paint is
+      // unlit).
+      rail: (
+        p,
+      ) => `if (diffuseColor.g > diffuseColor.r + 0.06 && diffuseColor.g > diffuseColor.b + 0.06) {
+           vec3 bed = grassLush * dot(${vec(p.grass)}, vec3(0.2126, 0.7152, 0.0722))
+             / max(dot(grassLush, vec3(0.2126, 0.7152, 0.0722)), 1e-3);
+           base = mix(vec3(dot(bed, vec3(0.2126, 0.7152, 0.0722))), bed, 0.78) * 0.97;
+           ndl = clamp(dot(normalize((viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz), styleSunView), 0.0, 1.0);
+         }`,
       // The season's own colours, a little richer.
       tree: (p) =>
         `float tl = dot(diffuseColor.rgb, vec3(0.3333));
@@ -940,6 +954,7 @@ export const looks: Record<DrawnStyle, Look> = {
       guessedRoofs: true,
       pitches: true,
       groundCover: true,
+      groves: true,
     },
     frame: {
       outline: 0.06,

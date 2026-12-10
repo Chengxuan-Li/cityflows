@@ -80,7 +80,7 @@ import type { LonLat } from '../geo/projection';
 import { buildHalos, buildPools, type LightPoint } from './lights';
 import { tramStopSize } from '../render/tram-stops';
 import { buildVegetation, surfaceTexture, treeDetailM, type TreeLook } from './vegetation';
-import type { placeTrees, Tree } from '../render/vegetation';
+import { vegetationClearance, type placeTrees, type Tree } from '../render/vegetation';
 import { placeDetails, type placeStreet } from '../render/street';
 import { buildStreet } from './street';
 import { Vehicles3D } from './vehicles';
@@ -123,7 +123,8 @@ import { looks, type Element } from './style-looks';
 import { crownTwins, type CrownTwins } from './crowns';
 import { guessedRoofs } from './guessed-roofs';
 import { grassPalette, setGrass } from './grass';
-import { groundCover } from './ground-cover';
+import { groundCover, groveDensity, modelShrub } from './ground-cover';
+import { groveTrees } from './groves';
 import { builtDensity, type BuiltDensity } from './built-density';
 import { pitchMarkings } from './pitches';
 import {
@@ -293,6 +294,13 @@ export class Scene3D {
   private readonly styles: StylePass;
   /** The model city's puffy crowns beside the kit trees (crowns.ts). */
   private crowns: CrownTwins | undefined;
+  private clearance:
+    | {
+        city: CompiledCity;
+        source: CityGeometry;
+        clear: ReturnType<typeof vegetationClearance>;
+      }
+    | undefined;
   /** TASK-510, TASK-511: the current weather, the one source for the sky, the air, the light, the
    * clouds, the rain or snow, and TASK-512's water. Visual only. */
   weather: Weather = fairWeather;
@@ -328,9 +336,15 @@ export class Scene3D {
         guessed: ReturnType<typeof guessedRoofs> | undefined;
         pitches: ReturnType<typeof pitchMarkings> | undefined;
         cover: (ReturnType<typeof groundCover> & { centre: Vec2 }) | undefined;
+        /** The model city's groves: their trees and puffy crowns (groves.ts). */
+        groves:
+          | { vegetation: ReturnType<typeof buildVegetation>; crowns: CrownTwins; count: number }
+          | undefined;
         centre: Vec2;
         season: string;
         style: MapStyle;
+        /** The tree look the groves were built in. */
+        treeLook: string;
       }
     | undefined;
   private debugHeightsOf:
@@ -600,9 +614,12 @@ export class Scene3D {
     this.treeCounts = placed.counts;
     this.canvas.dataset.treeCounts = JSON.stringify(placed.counts);
     this.canvas.dataset.treeCap = String(placed.capped);
-    // TASK-509: none in a rail cutting, where the ground is open.
+    // TASK-509: none in a rail cutting, where the ground is open; none reaching a track bed.
+    const clear = this.vegetationClear();
     this.trees = {
-      trees: placed.trees.filter((t) => !this.rail?.inCutting(t.pos) && !this.tunnels?.open(t.pos)),
+      trees: placed.trees.filter((t) =>
+        clear(t.pos, t.crownM / 2, t.source === 'osm' || t.source === 'row'),
+      ),
       groundAt: (p) => terrain.groundAt(p.x, p.y),
     };
     this.treeLook = '';
@@ -836,17 +853,33 @@ export class Scene3D {
     this.compilePending = true;
   }
 
-  /** TASK-341: the trees in the settings' look, rebuilt only when it changes. */
-  private buildTrees() {
-    if (!this.trees) return;
+  private currentTreeLook(): TreeLook {
     const v = this.visual;
-    const look: TreeLook = {
+    return {
       weights: mixWeights(v, this.lightOrigin),
       season: foliageSeason(v, this.lightOrigin),
       colour: v.foliageColour,
       variation: v.colourVariation,
       castShadow: v.casters.trees,
     };
+  }
+
+  /** Where no vegetation grows in 3D (render/vegetation.ts, with the track beds), for the trees
+   * and the style extras; and none in a rail cutting (TASK-509). Built once per city. */
+  private vegetationClear() {
+    const { city, source } = this;
+    if (!city || !source) return () => true;
+    if (this.clearance?.city !== city || this.clearance.source !== source)
+      this.clearance = { city, source, clear: vegetationClearance(city, source, true) };
+    const clear = this.clearance.clear;
+    return (p: Vec2, radius: number, mapped = false) =>
+      clear(p, radius, mapped) && !this.rail?.inCutting(p) && !this.tunnels?.open(p);
+  }
+
+  /** TASK-341: the trees in the settings' look, rebuilt only when it changes. */
+  private buildTrees() {
+    if (!this.trees) return;
+    const look = this.currentTreeLook();
     const key = JSON.stringify({ ...look, castShadow: undefined });
     if (key === this.treeLook) return;
     this.treeLook = key;
@@ -970,6 +1003,7 @@ export class Scene3D {
     put(cover?.tufts, 'surroundings');
     put(cover?.blooms, 'marking');
     put(cover?.bushes, 'tree');
+    put(this.styleExtras?.groves?.vegetation.group, 'tree');
     put(this.footbridges, 'deck');
     for (const o of Object.values(this.walk ?? {})) put(o, 'walk');
     put(this.street?.group, 'furniture');
@@ -1010,6 +1044,7 @@ export class Scene3D {
       !extras ||
       extras.season !== season ||
       extras.style !== this.styles.selected ||
+      extras.treeLook !== this.treeLook ||
       Math.hypot(centre.x - extras.centre.x, centre.y - extras.centre.y) > 500
     ) {
       this.disposeStyleExtras();
@@ -1029,9 +1064,35 @@ export class Scene3D {
         1500,
         !!extras?.signs,
       );
-      const plants = greenery(features, groundAt, centre, 1500, season);
+      const clear = this.vegetationClear();
+      // The model city's shrubs take its seasonal colours and gather where the groves' noise
+      // puts thickets (ground-cover.ts).
+      const plants = greenery(features, groundAt, centre, 1500, season, {
+        clear,
+        ...(extras?.groves && {
+          shrub: (u: number) => modelShrub(season, u),
+          hub: (p: Vec2) => Math.abs(groveDensity(p.x, p.y) - 0.55) < 0.1,
+        }),
+      });
       const group = new Group().add(roofs.group, plants.group);
       if (guessed) group.add(guessed.group);
+      let groves: NonNullable<typeof this.styleExtras>['groves'];
+      if (extras?.groves && this.trees) {
+        const look = this.currentTreeLook();
+        const trees = groveTrees(
+          features,
+          centre,
+          1500,
+          clear,
+          this.density?.built?.at,
+          this.trees.trees,
+        );
+        const vegetation = buildVegetation(trees, this.trees.groundAt, look);
+        vegetation.group.name = 'groves';
+        const crowns = crownTwins(vegetation.group, look.season === 'winter');
+        group.add(vegetation.group);
+        groves = { vegetation, crowns, count: trees.length };
+      }
       const pitches = extras?.pitches ? pitchMarkings(features, groundAt, centre, 1500) : undefined;
       if (pitches) group.add(pitches.group);
       this.scene.add(group);
@@ -1042,15 +1103,18 @@ export class Scene3D {
         guessed,
         pitches,
         cover: undefined,
+        groves,
         centre,
         season,
         style,
+        treeLook: this.treeLook,
       };
       this.shadowView = '';
       this.canvas.dataset.styleExtrasMs = (performance.now() - start).toFixed(1);
       this.canvas.dataset.styleExtras = JSON.stringify({
         roofs: guessed?.count ?? 0,
         pitches: pitches?.count ?? 0,
+        groves: groves?.count ?? 0,
       });
     }
     this.updateGroundCover(centre, season);
@@ -1078,6 +1142,7 @@ export class Scene3D {
       450,
       zone,
       season,
+      this.vegetationClear(),
     );
     extras.group.add(built.group);
     extras.cover = { ...built, centre };
@@ -1087,6 +1152,17 @@ export class Scene3D {
   private disposeStyleExtras() {
     if (!this.styleExtras) return;
     this.styleExtras.cover?.dispose();
+    const groves = this.styleExtras.groves;
+    if (groves) {
+      groves.crowns.dispose();
+      groves.vegetation.group.traverse((object) => {
+        if (object instanceof InstancedMesh) {
+          object.geometry.dispose();
+          (object.material as MeshLambertMaterial).dispose();
+          object.dispose();
+        }
+      });
+    }
     this.styleExtras.group.removeFromParent();
     this.styleExtras.roofs.dispose();
     this.styleExtras.plants.dispose();
@@ -2016,6 +2092,7 @@ export class Scene3D {
     shadow.far = extent * 5;
     shadow.updateProjectionMatrix();
     this.vegetation?.update(distance);
+    this.styleExtras?.groves?.vegetation.update(distance);
     this.catenary?.setZoom(
       this.canvas.clientHeight / (2 * Math.tan((this.camera.fov * Math.PI) / 360) * distance),
     );
@@ -2055,10 +2132,15 @@ export class Scene3D {
       // Up close the model city's trees grow branches: those within a radius of the orbit target,
       // set by how near the camera is.
       const d = this.camera.position.distanceTo(this.controls.target);
-      this.crowns.focus(
-        { x: this.controls.target.x, y: this.controls.target.z },
-        d < 700 ? Math.min(320, Math.max(140, d * 0.9)) : 0,
-      );
+      const radius = d < 700 ? Math.min(320, Math.max(140, d * 0.9)) : 0;
+      this.crowns.focus({ x: this.controls.target.x, y: this.controls.target.z }, radius);
+      const groves = this.styleExtras?.groves;
+      if (groves) {
+        groves.vegetation.setCastShadow(this.visual.casters.trees);
+        groves.crowns.show(!!look?.extras?.crowns);
+        groves.crowns.focus({ x: this.controls.target.x, y: this.controls.target.z }, radius);
+        groves.vegetation.group.visible = !!this.vegetation?.natural.visible;
+      }
       this.canvas.dataset.branchedTrees = String(this.crowns.branched);
     }
     this.labels.setFamily(look?.labels ?? 'sans');
