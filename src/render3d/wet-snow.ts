@@ -242,13 +242,18 @@ vec3 cfwSurface(vec3 albedo, vec3 p, vec3 n, float level, float dark, float clea
   // Each part only while it lies and where it can: walls, grass and water skip the noise.
   float takes = paved * smoothstep(0.2, 0.6, n.y);
   if ((surfWet > 0.0 || surfPuddle > 0.0) && takes > 0.0) {
-    float relief = cfwRelief(p.xz);
     float flatness = smoothstep(0.96, 0.99, n.y);
-    // The relief changes by up to about 0.8 a metre.
-    float aa = 0.8 * (cfwSpan.x + cfwSpan.y) + 0.003;
-    float water = mix(0.1, level, surfPuddle);
-    cfwPuddle = level > 0.0 ? paved * flatness * (1.0 - smoothstep(water - aa, water + aa, relief)) : 0.0;
-    cfwWet = takes * smoothstep(relief - 0.15, relief + 0.15, surfWet * 1.45 - 0.15);
+    bool pools = level > 0.0 && flatness > 0.0 && surfPuddle > 0.0;
+    // Soaked paving (surfWet over 0.9) is wet whatever its relief: the noise only where puddles
+    // may stand or the paving is still wetting or drying.
+    if (pools || surfWet < 0.9) {
+      float relief = cfwRelief(p.xz);
+      // The relief changes by up to about 0.8 a metre.
+      float aa = 0.8 * (cfwSpan.x + cfwSpan.y) + 0.003;
+      float water = mix(0.1, level, surfPuddle);
+      cfwPuddle = pools ? paved * flatness * (1.0 - smoothstep(water - aa, water + aa, relief)) : 0.0;
+      cfwWet = takes * smoothstep(relief - 0.15, relief + 0.15, surfWet * 1.45 - 0.15);
+    } else cfwWet = takes;
     albedo *= mix(1.0, dark, cfwWet) * mix(1.0, 0.5, cfwPuddle);
   }
   float up = snowable * smoothstep(0.45, 0.85, n.y);
@@ -294,7 +299,10 @@ float cfwReflectance(vec3 n, vec3 v) {
 // GGX's alpha: broad on wet paving, narrow on still water, wider while rain rings it.
 float cfwRoughness() { return mix(0.3, mix(0.06, 0.16, surfRain), cfwPuddle); }
 // GGX with Smith's height-correlated visibility and Schlick's Fresnel for water, as the river's.
+// Nothing where the light lies more than about 66 degrees off the mirror direction, where the
+// broadest lobe here (alpha 0.35) has fallen to a tenth of its peak: most pixels stop there.
 float cfwSpecular(vec3 n, vec3 l, vec3 v, float alpha) {
+  if (dot(reflect(-v, n), l) < 0.4) return 0.0;
   vec3 h = normalize(l + v);
   float nh = clamp(dot(n, h), 0.0, 1.0), nl = clamp(dot(n, l), 0.0, 1.0);
   float nv = max(dot(n, v), 1e-3), vh = clamp(dot(v, h), 0.0, 1.0);

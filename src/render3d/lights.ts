@@ -66,8 +66,8 @@ const poolWetLight = `
   vec3 toLamp = vPoolLamp - vPoolWorld;
   vec3 l = normalize(toLamp);
   float falloff = toLamp.y * toLamp.y / dot(toLamp, toLamp);
-  // Most of the reach lies outside the highlight: leave it before the noise.
-  if (poolDisc <= 0.0 && cfwSpecular(up, l, v, 0.35) * falloff < 0.01) discard;
+  // Most of the reach lies outside the highlight (cfwSpecular's cut): leave it before the noise.
+  if (poolDisc <= 0.0 && dot(reflect(-v, up), l) < 0.4) discard;
   vec3 ground = ${surfaceCall('road', 'vec3(0.0)', 'vPoolWorld', 'up', '1.0', '0.0')};
   vec3 n = cfwNormal(vPoolWorld, up);
   float shine = max(cfwPuddle, cfwWet * 0.35);
