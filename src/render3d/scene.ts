@@ -2252,8 +2252,9 @@ export class Scene3D {
     this.cloudTimeS = timeS;
     const cloudsShown = this.clouds.group.visible,
       fallShown = this.precipitation.mesh.visible;
-    this.clouds.fadeInto(plain ? undefined : this.styles.horizon);
+    this.clouds.setStyle(this.styles.style, this.styles.skyColors);
     const clouds = this.clouds.update(
+      this.renderer,
       this.camera,
       this.weather,
       // The drawn styles' haze is their frame's, so the clouds fade into it at the horizon too.

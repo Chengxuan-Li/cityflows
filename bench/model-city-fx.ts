@@ -95,6 +95,13 @@ const variants: Record<string, Partial<VisualSettings>> = {
   },
   modelHighRain: { ...high, style: 'model', weather: 'rain' },
   modelHighRainOff: { ...high, style: 'model', weather: 'rain', surfaceWeather: false },
+  // The cloud layer (off in every preset, a switch away), against the same weather without it.
+  standardCloudy: { ...balanced, style: 'standard', weather: 'partlyCloudy' },
+  standardCloudyClouds: { ...balanced, style: 'standard', weather: 'partlyCloudy', clouds: true },
+  standardRainClouds: { ...balanced, style: 'standard', weather: 'rain', clouds: true },
+  modelCloudy: { ...balanced, style: 'model', weather: 'partlyCloudy' },
+  modelCloudyClouds: { ...balanced, style: 'model', weather: 'partlyCloudy', clouds: true },
+  modelRainClouds: { ...balanced, style: 'model', weather: 'rain', clouds: true },
 };
 // The day variants keep the clock's light; the night ones set their own.
 // Each variant is set in full, from the defaults, so nothing one sets (the water's reflected scene,

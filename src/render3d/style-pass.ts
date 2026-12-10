@@ -515,9 +515,15 @@ export class StylePass {
     return this.wanted;
   }
 
-  /** The drawn styles' horizon (the water's and the CIE sky's): the clouds fade into it. */
-  get horizon(): { value: Vector3 } {
-    return this.uniforms.skyHorizon;
+  /** The drawn styles' sky, for the clouds to fade into: its horizon (the water's and the CIE
+   * sky's), its zenith, and whether it takes the CIE sky. */
+  get skyColors(): {
+    horizon: { value: Vector3 };
+    zenith: { value: Vector3 };
+    cie: { value: number };
+  } {
+    const u = this.uniforms;
+    return { horizon: u.skyHorizon, zenith: u.styleZenith, cie: u.styleCieSky };
   }
 
   /** Draws in `style` once its programs are compiled, in the background (`compileAsync`); the
