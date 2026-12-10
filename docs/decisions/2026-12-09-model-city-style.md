@@ -471,6 +471,14 @@ Balanced (1.56 ms Munich, 2.01 ms Lübeck).
   +14% in Munich. Standard alone moved from 3.1 to 6.3 ms between runs, so this is noise, not a cost. Plain
   buildings pay one comparison more; the new code runs only on the pixels of offices and churches, about 4% to 6%
   of the buildings.
+- The drawn styles' water, 10 Dec, with other agents on the same GPU (rounds swing from 0.3× to 1.3×), the
+  reflective water against the flat in the same rounds (`--only`, `--orbit`, `--at` in `bench/model-city-fx.ts`):
+  - Model city at Balanced, the place as first framed, 7 rounds: frame −2% (Lübeck) and +1% (Munich), GPU −14%
+    and −6%. A 5-round run gave frame +12% and +10%, GPU −7% and −11%: noise, either way under 10%.
+  - Over the Trave (`--at -110,-430,3,14,-90`), turning 0.1° a frame, 5 rounds: Balanced frame −2%, GPU −3%; High
+    frame −3%, GPU +1%; cartoon frame +3%, GPU −7%.
+  - With Reflected scene on (no preset), turning: Balanced frame +26%, GPU +17%; High +27% and +9%. As in
+    Standard, it stays off by default.
 
 ## Left to the builder
 
