@@ -201,7 +201,7 @@ export const defaultVisual: VisualSettings = {
   toneMapping: 'highlights',
   sky: true,
   haze: true,
-  focalBlur: true,
+  focalBlur: false,
   blurStrength: 1,
   water: 'reflective',
   waterScene: false,
@@ -238,7 +238,7 @@ type PresetFields = Pick<
  * its frame cost at London City and Munich in 3D at 1920 x 1080 is at most 10% (owner rule,
  * 2026-12-09; measured in docs/findings/2026-12-09-510-visual-fx). Tone mapping, the sky and the
  * haze cost the GPU at most 6%. The focal blur cost 86% at both places (TASK-510's multisampled
- * frame target); TASK-517 brought it within the bar (below, at `effects`). */
+ * frame target); TASK-517's costs about 0% but is off in every preset (below, at `effects`). */
 const noEffects = {
   toneMapping: 'off',
   sky: false,
@@ -263,10 +263,11 @@ const effects = {
   sky: true,
   haze: true,
   // TASK-517 (docs/findings/2026-12-10-517-focal-blur): the focal blur, drawn without
-  // multisampling and gathered at half resolution, costs the GPU at most +3.1% at London City and
-  // Munich, standing or orbiting (TASK-510's: +62% to +76% in the same runs), so it is on from
-  // Balanced.
-  focalBlur: true,
+  // multisampling and gathered at half resolution, costs the GPU about 0% at London City and
+  // Munich, standing or orbiting (at most +3.1%; TASK-510's: +62% to +76% in the same runs). It
+  // stays off in every preset (lead, 2026-12-10): in focus FXAA replaces the canvas's 4x MSAA, and
+  // thin lines (wires, rails) step and break. The lead asks the owner.
+  focalBlur: false,
   water: 'reflective',
   waterScene: false,
   clouds: false,

@@ -4,12 +4,14 @@ Branch `task/517-focal-blur`, from main `61831261`. Owner rule of 2026-12-09: an
 if its GPU frame cost is at most 10% at London City and Munich in 3D at 1920 x 1080. Follow-up asked for on 2026-12-10.
 
 Result: TASK-510's lens (c = 2 px x |1 - s/z|, labels drawn after) now costs the GPU at most +3.1% at either place,
-standing or orbiting, against +62% to +76% for TASK-510's blur in the same runs. It is on from Balanced (`focalBlur:
-true` in the Balanced+ `effects` of `src/render/lighting.ts`). Low is unchanged.
+standing or orbiting (about 0% when chosen), against +62% to +76% for TASK-510's blur in the same runs. It passes the
+cost bar, but it stays off in every preset (lead decision, 2026-12-10; `focalBlur: false` in the Balanced+ `effects` of
+`src/render/lighting.ts`, as on main). A viewer can turn it on in Visual quality > Effects. Low is unchanged.
 
-The price is antialiasing: the frame the blur reads is drawn without multisampling, so pixels in focus get FXAA instead
-of the canvas's 4x MSAA. Edges of buildings, roads and roofs look as before; lines thinner than a pixel (catenary wires,
-rails at a distance) draw one pixel wide and lighter than MSAA draws them. See "Look" and the open questions.
+Why off: the frame the blur reads is drawn without multisampling, so pixels in focus get FXAA instead of the canvas's
+4x MSAA. Edges of buildings, roads and roofs look as before, but lines thinner than a pixel (catenary wires, rails)
+come out stair-stepped and broken where MSAA draws them smooth (`munich-rail-yard-in-focus.jpg`). The owner's priority
+is geometry cleanness, so that is a visible regression at the default. The lead asks the owner.
 
 ## Where TASK-510's cost went
 
@@ -121,7 +123,8 @@ Frame interval (T62's sampler) in those runs: -1% to +6% for either blur; the fr
 
 All runs: `frames.json` (`paired-*`, `rounds-*`, `diagnosis-*`).
 
-Verdict: at most +3.1% at both places, standing and orbiting, at Balanced's settings, so the blur is on from Balanced.
+Verdict: at most +3.1% at both places, standing and orbiting, at Balanced's settings: within the 10% bar. The blur
+stays off by default all the same, for the in-focus aliasing on thin lines (above); the lead asks the owner.
 
 ## Look
 
@@ -174,12 +177,10 @@ Result: all 788 pictures are pixel-identical (RGBA difference empty in every one
 
 ## Open questions
 
-- **Antialiasing in focus.** With the blur on, the pixels in focus get FXAA instead of 4x MSAA: edges look the same, but
-  lines thinner than a pixel draw thinner and lighter (`munich-rail-yard-in-focus.jpg`), and they may shimmer more while
-  the camera moves. TASK-510 judged an unantialiased frame a visible loss at Balanced; FXAA answers it for edges, not for
-  wires. Every multisampled variant measured stayed above 10% (best +15%). If the lead prefers MSAA in focus, the one
-  line `focalBlur: true` in `effects` goes back to `false`, and the viewer keeps a blur that now costs nothing.
-- **Returning viewers.** A viewer whose settings were stored with Balanced before this branch has `focalBlur: false`
-  stored, so their preset now reads "Custom" and their blur stays off; new viewers get Balanced with the blur. No
-  migration was added.
+- **On by default? (for the owner)** With the blur on, the pixels in focus get FXAA instead of 4x MSAA: edges look the
+  same, but lines thinner than a pixel step and break (`munich-rail-yard-in-focus.jpg`), and they may shimmer more
+  while the camera moves. Every multisampled variant measured stayed above 10% (best +15%: 8-bit colour, no depth
+  resolve, which would need the depth some other way). Turning it on from Balanced is the one line `focalBlur: true` in
+  `effects` and in `defaultVisual`, with the V510 settings test. A cleaner in-focus picture would need the multisampled
+  frame back for pixels in focus at a cost not yet found under 10%, or thin lines drawn as meshes rather than GL lines.
 - **Strength.** The new blur is a little stronger at the same `blurStrength` (above). The default stays 1.
