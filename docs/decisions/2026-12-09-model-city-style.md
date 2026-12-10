@@ -392,7 +392,7 @@ The look is a model city: solid, warm, readable from a few kilometres up, and st
     4–24 m) take the street's mean. Each step adds β × density × light × step × `exp(−β × depth to the eye)`.
   - **Sky glow:** the grid's street and block light round the camera's target (25 samples over 1.6 km) lights the
     sky at the horizon and the fog's air, warm, more under cloud (×(1 + 1.5 × cover)) and in thicker air.
-  - **Mist round the lamp heads:** the halos' quad grows by `1 + 4a` and a wide soft glow of `0.9a` is added, with
+  - **Mist round the lamp heads:** the halos' quad grows by `1 + 2a` and a wide soft glow of `1.2a` is added, with
     `a` the air's β over fog's; the halo itself keeps its size.
   - Ten taps of the grid a pixel, only at night with Haze on; nothing by day.
 
@@ -467,6 +467,15 @@ Balanced (1.56 ms Munich, 2.01 ms Lübeck).
   +14% in Munich. Standard alone moved from 3.1 to 6.3 ms between runs, so this is noise, not a cost. Plain
   buildings pay one comparison more; the new code runs only on the pixels of offices and churches, about 4% to 6%
   of the buildings.
+
+- The night light and the light in the fog, 10 Dec: `bench/model-city-fx.ts` with night variants (22:30 at
+  midsummer, clear and fog), and a local copy of it that opens the code before and after in two pages of one
+  browser and alternates them every round (5 rounds), so the other agents' load on the GPU falls on both. Model city
+  at Balanced, GPU time before → after: Lübeck clear 2.28 → 2.22 ms, fog 2.34 → 2.20 ms; Munich clear 2.25 →
+  2.27 ms, fog 2.16 → 2.30 ms (+7%); frame time +3% and 0% in fog. By day the same pixels; GPU 0% (Lübeck) and +10%
+  (Munich, where Standard in the same pages read 1.71 and 0.53 ms: noise). A first try spread the fog's mist five
+  times the halo's size and cost +13% to +19% in fog; the halo quads draw into the multisampled target, so the mist
+  now spreads three times.
 
 ## Left to the builder
 
