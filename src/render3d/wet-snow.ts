@@ -1,4 +1,13 @@
-import { Material, type MeshLambertMaterial, type WebGLProgramParametersWithUniforms } from 'three';
+import {
+  DataTexture,
+  LinearFilter,
+  Material,
+  RedFormat,
+  RepeatWrapping,
+  type MeshLambertMaterial,
+  type WebGLProgramParametersWithUniforms,
+} from 'three';
+import { mix32 } from '../render/lighting';
 import { skyGlsl, skyUniforms, type Weather } from './effects';
 
 // TASK-516: wet and snowy surfaces in the 3D view while rain or snow falls, in Standard and the
@@ -126,11 +135,37 @@ export const settled = (a: SurfaceState, b: SurfaceState) =>
   a.wet === b.wet && a.puddles === b.puddles && a.snow === b.snow;
 export const anyWeather = (s: SurfaceState) => s.wet > 0 || s.puddles > 0 || s.snow > 0;
 
-// The relief's noise in JavaScript, as the shader's `cfwRelief` (to float precision), for the
-// puddles' levels and their test.
-const hash = (x: number, y: number) => {
-  const s = Math.sin(x * 127.1 + y * 311.7) * 43758.5453;
-  return s - Math.floor(s);
+// The noise's lattice: a random value at each integer point, repeating every `lattice` cells, kept
+// in a texture so the shader reads a cell's four corners in one filtered fetch (a value noise of
+// sine hashes cost Standard about 15% of its GPU frame). The fetch lands between the texel centres
+// by the smoothstep of the cell's fraction, so the noise is as smooth as the hashed one, and the
+// JavaScript twin below matches it (to the filter's precision). The values are 0 to 255, each
+// sixteen times in a random order, so the noise's mean is exactly a half.
+const lattice = 64;
+const latticeValues = (() => {
+  const keys = Array.from({ length: lattice * lattice }, (_, i) =>
+    mix32(i * 2654435761 + 0x51ed270b),
+  );
+  const values = new Uint8Array(keys.length);
+  keys
+    .map((_, i) => i)
+    .sort((a, b) => keys[a]! - keys[b]!)
+    .forEach((i, rank) => (values[i] = Math.floor((rank * 256) / keys.length)));
+  return values;
+})();
+let latticeTexture: DataTexture | undefined;
+function noiseLattice() {
+  if (!latticeTexture) {
+    latticeTexture = new DataTexture(latticeValues, lattice, lattice, RedFormat);
+    latticeTexture.wrapS = latticeTexture.wrapT = RepeatWrapping;
+    latticeTexture.magFilter = latticeTexture.minFilter = LinearFilter;
+    latticeTexture.needsUpdate = true;
+  }
+  return latticeTexture;
+}
+const at = (x: number, y: number) => {
+  const m = (v: number) => ((v % lattice) + lattice) % lattice;
+  return latticeValues[m(y) * lattice + m(x)]! / 255;
 };
 const noise = (x: number, y: number) => {
   const ix = Math.floor(x),
@@ -139,10 +174,10 @@ const noise = (x: number, y: number) => {
     fy = y - iy;
   const ux = fx * fx * (3 - 2 * fx),
     uy = fy * fy * (3 - 2 * fy);
-  const a = hash(ix, iy),
-    b = hash(ix + 1, iy),
-    c = hash(ix, iy + 1),
-    d = hash(ix + 1, iy + 1);
+  const a = at(ix, iy),
+    b = at(ix + 1, iy),
+    c = at(ix, iy + 1),
+    d = at(ix + 1, iy + 1);
   return a + (b - a) * ux + (c - a) * uy + (a - b - c + d) * ux * uy;
 };
 /** The paving's micro-relief at (x, z), 0 to 1: three octaves, 3.5, 1.3 and 0.45 m. */
@@ -155,7 +190,7 @@ export function relief(x: number, z: number) {
 }
 
 /** The relief's level under which `share` of the ground lies: the puddles' water line when full.
- * The relief is near normal, mean 0.5 and standard deviation 0.132 (measured on its JavaScript
+ * The relief is near normal, mean 0.5 and standard deviation 0.133 (measured on its JavaScript
  * twin); the quantile by Abramowitz and Stegun's 26.2.23. */
 export function puddleLevel(share: number) {
   if (share <= 0) return 0;
@@ -165,7 +200,7 @@ export function puddleLevel(share: number) {
     t -
     (2.515517 + 0.802853 * t + 0.010328 * t * t) /
       (1 + 1.432788 * t + 0.189269 * t * t + 0.001308 * t * t * t);
-  return 0.5 + 0.132 * (share < 0.5 ? -z : z);
+  return 0.5 + 0.133 * (share < 0.5 ? -z : z);
 }
 
 /** Shared by every weathered material; the scene sets them each frame. `surfTime`: seconds, for
@@ -178,19 +213,21 @@ export const surfaceUniforms = {
   surfTime: { value: 0 },
   surfRain: { value: 0 },
   poolReach: { value: 1 },
+  surfNoise: { value: noiseLattice() },
 };
 
 /** The shader functions, for Standard's patch, the drawn styles' variants and the lamp pools. */
 export const surfaceGlsl = `
 uniform float surfWet, surfPuddle, surfSnow, surfTime, surfRain;
+uniform sampler2D surfNoise;
 float cfwPuddle = 0.0, cfwWet = 0.0, cfwSnowy = 0.0;
 // The ground a pixel spans, in metres: taken outside every branch, as derivatives must be.
 vec2 cfwSpan = vec2(0.0);
 float cfwHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+// Value noise on the lattice texture: one filtered fetch, between texel centres by the smoothstep.
 float cfwNoise(vec2 p) {
-  vec2 i = floor(p), f = fract(p), u = f * f * (3.0 - 2.0 * f);
-  return mix(mix(cfwHash(i), cfwHash(i + vec2(1.0, 0.0)), u.x),
-             mix(cfwHash(i + vec2(0.0, 1.0)), cfwHash(i + vec2(1.0, 1.0)), u.x), u.y);
+  vec2 i = floor(p), f = fract(p);
+  return texture2D(surfNoise, (i + f * f * (3.0 - 2.0 * f) + 0.5) / ${lattice.toFixed(1)}).r;
 }
 // The paving's micro-relief, 0 to 1: water stands where it is low.
 float cfwRelief(vec2 p) {
@@ -358,9 +395,11 @@ cfwWorld = ( vec4( -vViewPosition, 0.0 ) * viewMatrix ).xyz + cameraPosition;
   vec3 cfwV = normalize( cameraPosition - cfwWorld );
   float cfwK = cfwReflectance( cfwN, cfwV );
   if ( cfwK > 0.0 ) {
+    // Wet paving's rough sheen, Fresnel's at a grazing angle, takes the horizon's light: the whole
+    // sky's model only where water stands.
     vec3 cfwR = reflect( -cfwV, cfwN );
     cfwR.y = abs( cfwR.y );
-    outgoingLight = mix( outgoingLight, skyColour( normalize( cfwR ) ), cfwK );
+    outgoingLight = mix( outgoingLight, cfwPuddle > 0.0 ? skyColour( normalize( cfwR ) ) : skyHorizon, cfwK );
   }
   outgoingLight += reflectedLight.directSpecular;
 }

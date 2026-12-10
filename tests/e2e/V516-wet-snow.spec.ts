@@ -1,0 +1,83 @@
+import { expect, test, type Page } from '@playwright/test';
+import { button, pageErrors, sidebarSection, stateHash } from './helpers';
+
+// TASK-516: wet and snowy surfaces while rain or snow falls. Low leaves them off; from Balanced
+// rain wets the ground and snow lies on it, in Standard and in the drawn styles; the switch, or a
+// clear sky, gives the same picture as without them; none of it reaches the simulation.
+const frame = async (page: Page) => (await page.evaluate(() => window.cityflows!.capture3D!()))[1]!;
+
+test('V516 rain wets the ground and snow lies on it, from Balanced, and clear stays as it was', async ({
+  page,
+}) => {
+  test.setTimeout(240_000);
+  const errors = pageErrors(page);
+  // A viewer who chose Low before the wet surfaces existed.
+  await page.addInitScript(() => {
+    if (!sessionStorage.getItem('v516'))
+      localStorage.setItem(
+        'cityflows.visual',
+        JSON.stringify({ shadows: false, shadowResolution: 1024, style: 'standard' }),
+      );
+    sessionStorage.setItem('v516', '1');
+  });
+  await page.goto('/?city=grid5x5');
+  await expect(button(page, 'Play')).toBeEnabled();
+  await page.evaluate(() =>
+    window.cityflows!.openGenerated({ pattern: 'organic', seed: 1, blocks: 6, river: true }),
+  );
+  await page.evaluate(() => window.cityflows!.step(600));
+  const hash = await stateHash(page);
+  await button(page, '3D').click();
+  const view = page.getByLabel('3D city view', { exact: true });
+  // Close over the streets, pitched so the paving reflects the sky.
+  await page.evaluate(() => window.cityflows!.setView3D!({ x: 0, y: 0 }, 5, 35, 30));
+  const surfaces = async () =>
+    JSON.parse((await view.getAttribute('data-surfaces')) ?? '{}') as {
+      on: boolean;
+      wet: number;
+      puddles: number;
+      snow: number;
+    };
+  const set = (next: Record<string, unknown>) =>
+    page.evaluate((v) => window.cityflows!.setVisual!(v), next);
+
+  await (await sidebarSection(page, 'Visual quality')).click();
+  const panel = page.getByRole('region', { name: 'Visual quality' });
+  const preset = panel.getByLabel('Preset', { exact: true });
+  await expect(preset).toHaveValue('low');
+  // At Low rain leaves the ground as it was (in tests the surfaces settle at once).
+  await set({ weather: 'rain' });
+  await expect.poll(surfaces).toMatchObject({ on: false, wet: 1, puddles: 1 });
+  await set({ weather: 'clear' });
+
+  await preset.selectOption('balanced');
+  await expect.poll(surfaces).toMatchObject({ on: false, wet: 0, snow: 0 });
+  const clear = await frame(page);
+  await set({ surfaceWeather: false });
+  expect(await frame(page)).toBe(clear);
+  await set({ surfaceWeather: true });
+
+  for (const style of ['standard', 'model'] as const) {
+    await set({ style });
+    await expect(view).toHaveAttribute('data-style', style);
+    for (const [weather, state] of [
+      ['rain', { wet: 1, puddles: 1, snow: 0 }],
+      ['snow', { wet: 0, puddles: 0, snow: 1 }],
+    ] as const) {
+      await set({ weather, surfaceWeather: false });
+      await expect.poll(surfaces).toMatchObject({ on: false, ...state });
+      const dry = await frame(page);
+      await set({ surfaceWeather: true });
+      await expect.poll(surfaces).toMatchObject({ on: true, ...state });
+      expect(await frame(page), `${style} ${weather}`).not.toBe(dry);
+    }
+  }
+
+  // The sky clears: the same picture as before any weather.
+  await set({ style: 'standard', weather: 'clear' });
+  await expect.poll(surfaces).toMatchObject({ on: false, wet: 0, puddles: 0, snow: 0 });
+  expect(await frame(page)).toBe(clear);
+
+  expect(await stateHash(page)).toBe(hash);
+  expect(errors).toEqual([]);
+});
