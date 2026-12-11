@@ -15,6 +15,22 @@ const archives = import.meta.glob<string>('../../fixtures/projects/*.cityflows.j
   query: '?raw',
   import: 'default',
 });
+/** TASK-523: a sharded place's core and 2 km tiles of context, gzipped, served as assets. */
+const shards = import.meta.glob<string>('../../fixtures/projects/*/**/*.json.gz', {
+  query: '?url',
+  import: 'default',
+});
+
+/** A gzipped asset's text (a server may already have undone the gzip). */
+async function gunzipped(url: string) {
+  const response = await fetch(url);
+  if (!response.ok) throw new Error(`${url}: ${response.status}`);
+  const bytes = new Uint8Array(await response.arrayBuffer());
+  if (bytes[0] !== 0x1f || bytes[1] !== 0x8b) return new TextDecoder().decode(bytes);
+  const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
+  return new Response(stream).text();
+}
+
 const generators: Record<string, (seed: number) => City> = {
   signalApproach,
   bypass,
@@ -91,6 +107,16 @@ export const realPlaces = [
 async function readBundle(id: string): Promise<OpenResult> {
   const archive = archives[`../../fixtures/projects/${id}.cityflows.json`];
   if (archive) return openProject(await archive());
+  const dir = `../../fixtures/projects/${id}/`;
+  const core = shards[`${dir}core.cityflows.json.gz`];
+  if (core)
+    return openProject(await gunzipped(await core()), {
+      tile: async (file) => {
+        const tile = shards[`${dir}${file}.gz`];
+        if (!tile) throw new Error(`Missing tile ${file}`);
+        return gunzipped(await tile());
+      },
+    });
   const scenario = scenarios.find((entry) => entry.id === id);
   const generate = generators[id];
   if (!scenario || !generate) throw new Error(`Missing bundled project ${id}`);

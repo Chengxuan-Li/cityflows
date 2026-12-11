@@ -63,9 +63,9 @@ Settled already (interim report, 2026-12-11):
 **Interfaces:**
 - Produces: `node --experimental-strip-types --import ./bench/register.ts bench/region-perf.ts <out-dir> --place <id> [--rounds N]`, writing `<out-dir>/region-perf.json` with, per place: `importS`, `importPeakGB`, `archiveMB` (sum of shards), `loadToFirstFrameS` (2D), `loadToReadyS`, `firstFrame3dS`, `heapMB`, `gpuMB` (if readable), and per camera path (`overview`, `mid`, `street-oldtown`, `airport`, `flyover`): `frameMsMedian`, `frameMsP95`, `gpuMsMedian`, `longestFrameMs`; and `simSpeed` (sim seconds per wall second at max speed, at 07:00–09:00) and `simStepMsMedian`.
 
-- [ ] **Step 1:** Write the harness with the five camera paths defined in `luebeck-region` coordinates (overview: whole square from high; mid: 3 km view over the city; street-oldtown: 150 m over the Altstadt; airport: 400 m over EDHL's apron; flyover: a 20 s scripted pan corner to corner at 1.5 km).
-- [ ] **Step 2:** Run it on `luebeck` (Altstadt) and on the coarse `luebeck-region` build; record both as the baseline in the findings doc.
-- [ ] **Step 3:** Commit (`bench: region performance harness and baseline`).
+- [x] **Step 1:** Write the harness with the five camera paths defined in `luebeck-region` coordinates (overview: whole square from high; mid: 3 km view over the city; street-oldtown: 150 m over the Altstadt; airport: 400 m over EDHL's apron; flyover: a 20 s scripted pan corner to corner at 1.5 km).
+- [x] **Step 2:** Run it on `luebeck` (Altstadt) and on the coarse `luebeck-region` build; record both as the baseline in the findings doc.
+- [x] **Step 3:** Commit (`bench: region performance harness and baseline`).
 
 ## Phase B: Full-detail import that fits
 
@@ -78,6 +78,15 @@ Settled already (interim report, 2026-12-11):
 **Interfaces:**
 - Produces: a manifest field `shards: { core: string; tiles: Array<{ id: string; bounds: [number, number, number, number]; file: string; bytes: number }> }` (absent for every other place); `openProject` accepts it and returns the same in-memory `City` shape as today, with context loadable per tile through `loadTileContext(tileId: string): Promise<TileContext>`; save/export writes a sharded archive back (or a single file when under the limit).
 - Decision: core = network (roads, junctions, lanes, signals, transit, rail, walk graph topology), demand, scenarios, airport; tiles = 2 km × 2 km (121 tiles) of context (buildings, parking geometry, trees, furniture, land use, water and green geometry, labels). Parking that the simulation needs (capacities, access links) stays in core; its drawn geometry goes to tiles.
+
+**Refinement (2026-12-11, at the start of Phase B):**
+- `src/project/manifest.ts`: optional `shards: { tileM: number; tiles: TileShard[] }`, `TileShard = { id: string ('<col>-<row>'); bounds: [minX, minY, maxX, maxY] (the 2 km cell, local m); extent: [..] (its features' union box); file: string ('tiles/<id>.json'); sha256: string (of the tile JSON); features: number }`. Absent for every other place, so their manifests and hashes are unchanged.
+- `src/project/shards.ts` (new): `shardProject(project, metadata, tileM = 2000): Promise<{ core: string; tiles: Record<string, string> }>`: every `city.context.features` element goes to the one cell holding its box's centre; a tile document is `{ indices: number[]; features: ContextFeature[] }` (indices into the original list, so opening restores the order exactly); the core is `saveProjectJson`'s document with the features taken out and `manifest.shards` set (`files['city.json']` hashes the core city). Compression is the caller's: committed shards are gzip (`.gz`), level 9, deterministic.
+- `src/project/open.ts`: `openProject(input, { tile?: (file: string) => Promise<string> })`; with `manifest.shards` it reads every tile through `tile`, checks its SHA-256, and puts the features back in their order (eager; Phase C adds lazy per-tile loading for the chunked view). Without `tile` a sharded core fails with `Missing tile loader`.
+- `save.ts`/`zip.ts`: unchanged; saving or exporting an opened sharded place writes today's single archive of the merged city (zip compresses it); round-trip holds.
+- Parking geometry stays in the core for now (measured in Task 3; moved to tiles only if the core's gzip exceeds 25 MB).
+- Bundled: `fixtures/projects/<id>/core.cityflows.json.gz` and `fixtures/projects/<id>/tiles/<id>.json.gz`, served as Vite asset URLs (`import.meta.glob(..., { query: '?url' })`), fetched and gunzipped with `DecompressionStream`; the core first, then the tiles in parallel. `bench/bundled-cities.ts`: `readArchive(id)` (core text and tile reader, from disk) used by `openBundled`, the builder writes the sharded form for places with `shard: true`; the T450/T451/staleness tests read through `readArchive`.
+- Tests (`tests/project/T523-sharded-archive.test.ts`): `round-trips a sharded place to an equal city` (a small generated city and luebeck, both sharded at 500 m), `opens every other bundled place exactly as before` (archive hash and opened-city hash of `luebeck`, `freiburg`, `munich`, `london-city-airport` against `openProject` of the same text with and without a tile loader), `no shard over 95 MB and tiles cover the square without overlap`.
 
 - [ ] **Step 1: Write the failing tests:** `round-trips a sharded place to an equal city`; `opens every other bundled place exactly as before` (hash of the opened city unchanged for `luebeck`, `freiburg`, `munich`, `london-city-airport`); `no shard over 95 MB and tiles cover the square without overlap`.
 - [ ] **Step 2:** Run; expect FAIL.

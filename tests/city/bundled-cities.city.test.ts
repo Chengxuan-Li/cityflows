@@ -2,20 +2,26 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { describe, expect, test } from 'vitest';
 import {
+  archiveOf,
   heldOutOfPanel,
   openBundled,
   projectFile,
+  readArchive,
   realPlaceBuilds,
 } from '../../bench/bundled-cities';
 import { probeMorning } from '../../bench/import-probe';
 import { compile } from '../../src/network';
+import type { Manifest } from '../../src/project/manifest';
 import { realPlaces } from '../../src/ui/bundled-projects';
 import { limit } from '../timeouts';
 
 // TASK-258: the real places of the New city panel, as bundled (fixtures/projects/<id>.cityflows.json).
 
-const manifest = (json: string) =>
-  (JSON.parse(json) as { manifest: { files: Record<string, string> } }).manifest.files;
+// TASK-523: a sharded place's manifest also lists its tiles' hashes.
+const manifest = (json: string) => {
+  const { files, shards } = (JSON.parse(json) as { manifest: Manifest }).manifest;
+  return { files, shards };
+};
 
 test('the panel lists every bundled real place not held out of it, and each has a build', () => {
   expect(realPlaces.map((place) => place.id).sort()).toEqual(
@@ -117,9 +123,9 @@ test.for(Object.keys(realPlaceBuilds).filter((id) => id !== 'freiburg'))(
   // Heathrow's fresh build takes 10 to 26 s here and over 120 s on a CI runner (Full 45064837109).
   { timeout: limit(600_000) },
   async (id) => {
-    const archive = readFileSync(projectFile(id), 'utf8');
+    const archive = (await readArchive(id)).core;
     expect(
-      manifest(await realPlaceBuilds[id]!()),
+      manifest((await archiveOf(id, await realPlaceBuilds[id]!())).core),
       `${projectFile(id)} is stale: run bench/bundled-cities.ts`,
     ).toEqual(manifest(archive));
   },

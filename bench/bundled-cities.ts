@@ -1,7 +1,12 @@
-import { readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname } from 'node:path';
+import { gunzipSync, gzipSync } from 'node:zlib';
 import process from 'node:process';
+import { manifestSchema, type Manifest } from '../src/project/manifest';
 import { openProject } from '../src/project/open';
+import { joinTiles, shardProject, type TileDocument } from '../src/project/shards';
 import type { Project } from '../src/project/types';
+import type { City } from '../src/schema';
 import { importOsmCached } from './city-cache';
 import {
   buildFreiburgProject,
@@ -23,6 +28,67 @@ import { loadAuditCity } from './junction-audit';
 // or some of them by id (`... bench/bundled-cities.ts munich sindelfingen`).
 
 export const projectFile = (id: string) => `fixtures/projects/${id}.cityflows.json`;
+
+/** TASK-523: the places too large for one archive file, stored as a core and 2 km tiles of context
+ * (`src/project/shards.ts`), gzipped, under `fixtures/projects/<id>/`. */
+export const shardedPlaces = new Set(['luebeck-region']);
+export const shardDir = (id: string) => `fixtures/projects/${id}`;
+const coreFile = (id: string) => `${shardDir(id)}/core.cityflows.json.gz`;
+
+/** A built archive as committed: one document, or for a sharded place its core and tiles. */
+export async function archiveOf(id: string, json: string) {
+  if (!shardedPlaces.has(id)) return { core: json, tiles: {} as Record<string, string> };
+  const { manifest } = JSON.parse(json) as { manifest: unknown };
+  const { projectId, savedAt, licenses } = manifestSchema.parse(manifest);
+  const opened = await openProject(json);
+  if (!opened.ok) throw new Error(opened.error);
+  return shardProject(opened.project, { projectId, savedAt, licenses });
+}
+
+/** Writes a built archive (gzip level 9, which is deterministic, for a sharded place). */
+export async function writeArchive(id: string, json: string) {
+  if (!shardedPlaces.has(id)) return writeFileSync(projectFile(id), json);
+  const { core, tiles } = await archiveOf(id, json);
+  rmSync(shardDir(id), { recursive: true, force: true });
+  for (const [file, text] of Object.entries({ 'core.cityflows.json': core, ...tiles })) {
+    const path = `${shardDir(id)}/${file}.gz`;
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, gzipSync(text, { level: 9 }));
+  }
+}
+
+/** The committed archive as one parsed document, as `saveProjectJson` writes it: a sharded place's
+ * core with its context features back and without `manifest.shards` (its `city.json` hash stays
+ * the core's). */
+export async function archiveDocument(id: string) {
+  const { core, tile } = await readArchive(id);
+  const document = JSON.parse(core) as { manifest: Manifest; city: City } & Record<string, unknown>;
+  const shards = document.manifest.shards;
+  if (shards) {
+    const tiles = await Promise.all(
+      shards.tiles.map(async ({ file }) => JSON.parse(await tile(file)) as TileDocument),
+    );
+    document.city.context = { ...document.city.context, features: joinTiles(tiles) };
+    delete document.manifest.shards;
+  }
+  return document;
+}
+
+/** The committed archive's document (a sharded place's core) and a reader of its tiles. */
+export async function readArchive(id: string) {
+  if (existsSync(coreFile(id)))
+    return {
+      core: gunzipSync(readFileSync(coreFile(id))).toString('utf8'),
+      tile: async (file: string) =>
+        gunzipSync(readFileSync(`${shardDir(id)}/${file}.gz`)).toString('utf8'),
+    };
+  return {
+    core: readFileSync(projectFile(id), 'utf8'),
+    tile: async (file: string): Promise<string> => {
+      throw new Error(`${id} has no tile ${file}`);
+    },
+  };
+}
 
 /** The committed extract of a real place. */
 const extracts: Record<string, string> = {
@@ -251,7 +317,8 @@ async function rebuildBoston(switches = bundledStops): Promise<string> {
 
 /** The committed bundled project, opened as the app opens it. */
 export async function openBundled(id: string): Promise<Project> {
-  const result = await openProject(readFileSync(projectFile(id), 'utf8'));
+  const { core, tile } = await readArchive(id);
+  const result = await openProject(core, { tile });
   if (!result.ok) throw new Error(`${result.file}: ${result.error}`);
   return result.project;
 }
@@ -262,7 +329,9 @@ if (process.argv[1]?.replaceAll('\\', '/').endsWith('bench/bundled-cities.ts')) 
     const build = realPlaceBuilds[id];
     if (!build) throw new Error(`Unknown real place ${id}: ${Object.keys(realPlaceBuilds)}`);
     const json = await build();
-    writeFileSync(projectFile(id), json);
-    console.info(`${projectFile(id)}: ${(json.length / 1e6).toFixed(2)} MB`);
+    await writeArchive(id, json);
+    console.info(
+      `${id}: ${(json.length / 1e6).toFixed(2)} MB${shardedPlaces.has(id) ? ' (sharded)' : ''}`,
+    );
   }
 }

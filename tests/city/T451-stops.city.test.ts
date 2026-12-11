@@ -1,12 +1,16 @@
 import { readFileSync } from 'node:fs';
 import { isDeepStrictEqual } from 'node:util';
 import { beforeAll, describe, expect, test } from 'vitest';
-import { extractFile, projectFile, realPlaceBuilds } from '../../bench/bundled-cities';
+import {
+  archiveDocument,
+  extractFile,
+  openBundled,
+  realPlaceBuilds,
+} from '../../bench/bundled-cities';
 import { nearestOnPolyline } from '../../src/geo/polyline';
 import { lonLatToLocal } from '../../src/geo/projection';
 import { parseOsm } from '../../src/importers/osm/parse';
 import { compile } from '../../src/network';
-import { openProject } from '../../src/project/open';
 import type { City, TransitStopSpec } from '../../src/schema';
 import { limit } from '../timeouts';
 
@@ -40,10 +44,8 @@ describe.for(Object.keys(realPlaceBuilds))('%s', (id) => {
   let bare: Archive;
   let city: City;
   beforeAll(async () => {
-    const json = readFileSync(projectFile(id), 'utf8');
-    const opened = await openProject(json);
-    if (!opened.ok) throw new Error(opened.error);
-    archive = JSON.parse(json);
+    archive = (await archiveDocument(id)) as unknown as Archive;
+    const opened = { project: await openBundled(id) };
     bare = JSON.parse(await realPlaceBuilds[id]!({ busStops: false }));
     city = opened.project.city;
   }, limit(600_000));

@@ -12,6 +12,7 @@ import {
   type OpenResult,
 } from './types';
 import { readZip } from './zip';
+import { joinTiles, type TileDocument } from './shards';
 import { baselineSchema } from './scenarios';
 
 const jsonDocumentSchema = z.record(z.string(), z.unknown());
@@ -23,7 +24,15 @@ function households(city: City, persons: z.infer<typeof populationSchema>, seed:
     : withHouseholds(city, persons, seed);
 }
 
-export async function openProject(input: Uint8Array | string): Promise<OpenResult> {
+export interface OpenOptions {
+  /** TASK-523: reads a sharded place's tile member (`manifest.shards`) by name. */
+  tile?: (file: string) => Promise<string>;
+}
+
+export async function openProject(
+  input: Uint8Array | string,
+  options: OpenOptions = {},
+): Promise<OpenResult> {
   let file = 'manifest.json';
   const decoder = new TextDecoder('utf-8', { fatal: true });
 
@@ -58,7 +67,26 @@ export async function openProject(input: Uint8Array | string): Promise<OpenResul
       return parse(JSON.parse(json ?? decoder.decode(bytes)));
     }
 
-    const city = await read('city.json', migrateCity);
+    const city = await read('city.json', async (value) => {
+      const shards = manifest.shards;
+      if (!shards) return migrateCity(value);
+      // TASK-523: the context features come back from the tiles, in their order, before migration.
+      if (!options.tile) throw new Error('Missing tile loader');
+      const documents = await Promise.all(
+        shards.tiles.map(async ({ file: name, sha256: expected }) => {
+          const json = await options.tile!(name);
+          if ((await sha256(encoder.encode(json))) !== expected) {
+            file = name;
+            throw new Error('SHA-256 hash mismatch');
+          }
+          return JSON.parse(json) as TileDocument;
+        }),
+      );
+      const raw = value as { context?: { features: unknown[] } };
+      raw.context = { ...raw.context, features: joinTiles(documents) };
+      file = 'city.json';
+      return migrateCity(raw);
+    });
     const scenarios = await read('scenarios.json', (value) => scenariosSchema.parse(value));
     const project = { city, scenarios };
     const baseline =

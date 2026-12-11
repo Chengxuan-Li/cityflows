@@ -5,6 +5,20 @@ import type { ProjectKey } from './types';
 
 export type ProjectFile = `${ProjectKey}.json`;
 
+const box = z.tuple([z.number(), z.number(), z.number(), z.number()]);
+
+/** TASK-523: one 2 km cell of a sharded place's context: the cell (`bounds`, local m), its
+ * features' union box (`extent`), the member holding them and the SHA-256 of that member's JSON. */
+export const tileShardSchema = z.object({
+  id: z.string(),
+  bounds: box,
+  extent: box.nullable(),
+  file: z.string(),
+  sha256: z.string().regex(/^[0-9a-f]{64}$/),
+  features: z.int().nonnegative(),
+});
+export type TileShard = z.infer<typeof tileShardSchema>;
+
 export const manifestSchema = z.object({
   format: z.literal('cityflows'),
   schemaVersion: z.int().positive(), // the city schema version at save time; migrateCity handles it
@@ -25,6 +39,8 @@ export const manifestSchema = z.object({
   ),
   licenses: z.array(z.string()),
   attribution: z.string().nullable(),
+  /** TASK-523: a place too large for one file keeps its context in tiles; absent otherwise. */
+  shards: z.object({ tileM: z.number().positive(), tiles: z.array(tileShardSchema) }).optional(),
 });
 
 export type Manifest = z.infer<typeof manifestSchema>;
