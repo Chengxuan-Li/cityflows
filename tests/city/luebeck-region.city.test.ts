@@ -6,7 +6,7 @@ import type { Project } from '../../src/project/types';
 import { limit } from '../timeouts';
 
 // TASK-523 (owner item of 2026-12-11): Lübeck and its surroundings, a 22 km square with a plain past its edge,
-// as bundled (fixtures/projects/luebeck-region.cityflows.json; docs/findings/2026-12-11-523-luebeck-region).
+// as bundled (fixtures/projects/luebeck-region/, a core and 2 km tiles; docs/findings/2026-12-11-523-luebeck-region).
 // bundled-cities.city.test.ts checks that the archive is a fresh build of its extract.
 
 let project: Project;

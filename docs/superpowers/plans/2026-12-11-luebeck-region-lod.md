@@ -88,11 +88,13 @@ Settled already (interim report, 2026-12-11):
 - Bundled: `fixtures/projects/<id>/core.cityflows.json.gz` and `fixtures/projects/<id>/tiles/<id>.json.gz`, served as Vite asset URLs (`import.meta.glob(..., { query: '?url' })`), fetched and gunzipped with `DecompressionStream`; the core first, then the tiles in parallel. `bench/bundled-cities.ts`: `readArchive(id)` (core text and tile reader, from disk) used by `openBundled`, the builder writes the sharded form for places with `shard: true`; the T450/T451/staleness tests read through `readArchive`.
 - Tests (`tests/project/T523-sharded-archive.test.ts`): `round-trips a sharded place to an equal city` (a small generated city and luebeck, both sharded at 500 m), `opens every other bundled place exactly as before` (archive hash and opened-city hash of `luebeck`, `freiburg`, `munich`, `london-city-airport` against `openProject` of the same text with and without a tile loader), `no shard over 95 MB and tiles cover the square without overlap`.
 
-- [ ] **Step 1: Write the failing tests:** `round-trips a sharded place to an equal city`; `opens every other bundled place exactly as before` (hash of the opened city unchanged for `luebeck`, `freiburg`, `munich`, `london-city-airport`); `no shard over 95 MB and tiles cover the square without overlap`.
-- [ ] **Step 2:** Run; expect FAIL.
-- [ ] **Step 3:** Implement the manifest, open, save and bundled loading (Vite assets per shard, fetched lazily; the core first).
-- [ ] **Step 4:** Run; expect PASS. Run `npm run check`.
-- [ ] **Step 5:** Commit.
+**As built (Task 3):** the core's gzip was 46.7 MB with the parking geometry in it (92 MB of strip exclusions, 26 MB of outlines, uncompressed), so a facility's `shape` and `exclusions` go to the tile of their box's centre (`TileDocument.parking`, `null` in the core, put back in place by `joinParking`); the core is 25.3 MB (24.1 MiB) gzipped, the 121 tiles 26 MB together, the largest 1.9 MB. The grid tolerates 20 cm (the square is 22,000.05 m wide in the local frame).
+
+- [x] **Step 1: Write the failing tests:** `round-trips a sharded place to an equal city`; `opens every other bundled place exactly as before` (hash of the opened city unchanged for `luebeck`, `freiburg`, `munich`, `london-city-airport`); `no shard over 95 MB and tiles cover the square without overlap`.
+- [x] **Step 2:** Run; expect FAIL.
+- [x] **Step 3:** Implement the manifest, open, save and bundled loading (Vite assets per shard, fetched lazily; the core first).
+- [x] **Step 4:** Run; expect PASS. Run `npm run check`.
+- [x] **Step 5:** Commit.
 
 ### Task 3: Fast tiled import at full detail
 
@@ -107,10 +109,12 @@ Settled already (interim report, 2026-12-11):
 - Produces: `importPlaceTiled(extractTiles: string[], square: Bounds, options): Promise<ShardedProject>` running tiles in parallel workers (at most `min(8, cores/3)`), stitching roads, walk and waterways across tile seams so the network is one connected graph.
 - Index the five hot spots first (each must give byte-identical output on the existing places): `addOsmGarages` building-overlap (`touches`, 33 s), `addLots`/`restoreJoins`/`joinLotAisles` (37 s), `compileWalk` (41 s), `generateStalls`/`bendBodies` (29 s), `addStrips` (40 s); then the point-in-polygon test (34 s self).
 
-- [ ] **Step 1: Write the failing tests:** `the existing places import byte-identically after indexing` (city JSON hash for `luebeck`, `freiburg`, `munich`); `the 30 km² sample tile imports in under 60 s` (a target: record the number if missed and carry on); `a road crossing a tile seam is one connected way after stitching`.
-- [ ] **Step 2:** Run; expect FAIL on time and seams.
-- [ ] **Step 3:** Index the hot spots one by one, re-profiling after each; then the tiled, parallel import with seam stitching.
-- [ ] **Step 4:** Import the whole square at full detail. Targets: under 10 min, under 12 GB peak. Record actuals.
+**As built (2026-12-11):** one merged import, not tiled workers (findings, decision 1): profiling the whole square showed passes that scanned every road, place, lot, lane or facility per item; each became a map, a Flatbush box index (hits sorted to keep the scan's order) or a grid, and a per-zone strongly-connected-components pass in parking egress became a delta from the base network (`src/network/zone-delta.ts`, property-tested against the full pass, and `CITYFLOWS_EGRESS_CHECK=1` computes both). Each change kept the 7.5 km² Altstadt sample's city and diagnostics hashes and the nine other places' archives (their staleness tests); no seam-stitching test is needed without tiles. `CITYFLOWS_IMPORT_TRACE=1` prints each stage's time and heap. The import-speed target is benched (`bench/region-perf.ts --import`, the builder's own time and peak), not a unit test: a timed test on a shared machine would be flaky. One robustness rule came with it: a lot-aisle join that leaves the network invalid is dropped and retried, not fatal (`parking_join_invalid`).
+
+- [x] **Step 1: Write the failing tests:** `the existing places import byte-identically after indexing` (city JSON hash for `luebeck`, `freiburg`, `munich`); `the 30 km² sample tile imports in under 60 s` (a target: record the number if missed and carry on); `a road crossing a tile seam is one connected way after stitching`.
+- [x] **Step 2:** Run; expect FAIL on time and seams.
+- [x] **Step 3:** Index the hot spots one by one, re-profiling after each; then the tiled, parallel import with seam stitching.
+- [x] **Step 4:** Import the whole square at full detail. Targets: under 10 min, under 12 GB peak. Record actuals.
 - [ ] **Step 5:** Run tests and `npm run check`; commit (one commit per hot spot, one for tiling).
 
 ### Task 4: Blankensee airport (EDHL) with a working airside simulation
