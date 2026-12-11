@@ -99,6 +99,13 @@ export const weatherOf: Record<WeatherPreset, Weather> = {
   },
 };
 
+/** Whether the rain or snow falls at the height `heightM`, m: below the top of the cloud it falls
+ * from (anywhere, without a layer), so a camera that climbs out of the deck leaves it behind. */
+export function fallsAt(weather: Weather, heightM: number) {
+  const layer = weather.clouds;
+  return !layer || heightM < layer.baseM + layer.thicknessM;
+}
+
 /** The diffuse share of the global horizontal irradiance for a clearness index kt (Erbs, Klein and
  * Duffie 1982). */
 export function diffuseFraction(kt: number) {

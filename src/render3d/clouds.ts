@@ -2,20 +2,25 @@ import {
   BufferAttribute,
   BufferGeometry,
   Color,
+  CustomBlending,
   Data3DTexture,
-  DoubleSide,
   Group,
   HalfFloatType,
   LinearFilter,
   LinearMipmapLinearFilter,
+  Matrix4,
   Mesh,
+  OneMinusSrcAlphaFactor,
+  OneFactor,
   RepeatWrapping,
   RGFormat,
   Scene,
   ShaderMaterial,
+  SrcAlphaFactor,
   Vector2,
   Vector3,
   WebGLRenderTarget,
+  ZeroFactor,
   type PerspectiveCamera,
   type WebGLRenderer,
 } from 'three';
@@ -25,18 +30,18 @@ import { looks } from './style-looks';
 import { diffuseFraction, weatherBalance } from './weather';
 
 // TASK-511's cloud layer, drawn as volumes (docs/findings/2026-12-10-clouds).
-// - Only the layer's boundary planes are drawn, as rings round the camera: the plane the camera's
-//   rays enter by (the base from below, the top from above, both from inside). The ring's hole
-//   leaves out the air near the camera where every cloud has faded.
-// - Two passes. The march draws the rings at half the screen's width and height, without the
-//   scene's depth, into a target of four numbers a pixel: the sunlight and the skylight the cloud
-//   sends toward the eye, the share of it the haze leaves, and the cloud's opacity. The composite
-//   draws the same rings into the scene with its depth test, so buildings hide the layer, and turns
-//   those numbers into the style's colors. A quarter of the pixels pays for the light march.
-// - Looking down, where a cloud would hide the ground, the layer is drawn only beyond the camera's
-//   distance to the orbit target, fading in over the next half of it: a cloud between the camera
-//   and the subject is never drawn. Looking up, where the clouds are the sky, it fades in from 180
-//   to 300 m, so a camera that enters a cloud sees clear air round it.
+// - The layer lies at its genus's height (weather.ts), whatever the camera's: the camera can look
+//   up at it, climb into it and look down on it over the city.
+// - Two passes, each a triangle over the whole screen. The march follows each pixel's ray through
+//   the layer's slab at half the screen's width and height, without the scene's depth, into a
+//   target of four numbers a pixel: the sunlight and the skylight the cloud sends toward the eye,
+//   the share of it the haze leaves, and the cloud's opacity. The composite draws into the scene at
+//   the depth where the ray enters the slab, so buildings in front of the layer hide it and the
+//   layer hides what lies beyond it, and turns those numbers into the style's colors. A quarter of
+//   the pixels pays for the light march.
+// - A camera in the layer clears the cloud round it: the density fades out within a few hundred
+//   meters of the camera, so the view is not a wall of white, and it does so at every height, so
+//   nothing pops as the camera crosses the base or the top.
 // - Shape: a low-frequency coverage field over the ground, thresholded at its (1 − cover)
 //   quantile so the share of sky covered is the layer's oktas. Cumulus: the noise survives where
 //   the field is deep, more of it lower down, so each cloud is a dome on a flat base, taller where
@@ -136,50 +141,46 @@ export function coverageRange(slice: readonly number[], layer: CloudLayer): [num
   return layer.genus === 'cumulus' ? [q(1 - layer.cover), q(0.995)] : [q(0.1), q(0.9)];
 }
 
-/** A ring in the xz plane: `radial` 0 on the inner edge, 1 on the outer, crowded toward the inner
- * edge, where the layer is nearest the camera and depth changes fastest. */
-function ringGeometry(segments = 96, rings = 12) {
-  const positions: number[] = [];
-  const index: number[] = [];
-  for (let r = 0; r <= rings; r++)
-    for (let s = 0; s <= segments; s++) {
-      const a = (s / segments) * 2 * Math.PI;
-      positions.push(Math.cos(a), (r / rings) ** 3, Math.sin(a));
-    }
-  for (let r = 0; r < rings; r++)
-    for (let s = 0; s < segments; s++) {
-      const i = r * (segments + 1) + s,
-        j = i + segments + 1;
-      index.push(i, j, i + 1, i + 1, j, j + 1);
-    }
+/** One triangle over the whole screen, in clip space. */
+function screenTriangle() {
   const geometry = new BufferGeometry();
-  geometry.setAttribute('position', new BufferAttribute(new Float32Array(positions), 3));
-  geometry.setIndex(index);
+  geometry.setAttribute(
+    'position',
+    new BufferAttribute(new Float32Array([-1, -1, 0, 3, -1, 0, -1, 3, 0]), 3),
+  );
   return geometry;
 }
 
 const vertexShader = `
-uniform vec2 ringRadii;
-uniform float planeY;
-varying vec3 vWorld;
+uniform mat4 cloudInverse;
+varying vec3 vRay;
 void main() {
-  // position.xz: the direction round the ring; position.y: 0 inner edge to 1 outer.
-  float r = mix(ringRadii.x, ringRadii.y, position.y);
-  vWorld = vec3(cameraPosition.x + position.x * r, planeY, cameraPosition.z + position.z * r);
-  gl_Position = projectionMatrix * viewMatrix * vec4(vWorld, 1.0);
-  // Past the far plane, the ring stays at it: behind everything the scene drew.
-  gl_Position.z = min(gl_Position.z, gl_Position.w);
+  // Each pixel's ray, from the camera to the far plane: with a perspective camera the far point is
+  // linear across the screen, so the triangle interpolates it exactly.
+  vec4 far = cloudInverse * vec4(position.xy, 1.0, 1.0);
+  vRay = far.xyz / far.w - cameraPosition;
+  gl_Position = vec4(position.xy, 1.0, 1.0);
+}`;
+
+// Where the ray enters and leaves the layer's slab, m along it (t1 <= t0: it misses).
+const slabGlsl = `
+uniform float cloudBase, cloudTop;
+vec2 slab(vec3 ro, vec3 rd) {
+  float ry = abs(rd.y) < 1e-6 ? 1e-6 : rd.y;
+  float ta = (cloudBase - ro.y) / ry, tb = (cloudTop - ro.y) / ry;
+  return vec2(max(min(ta, tb), 0.0), max(ta, tb));
 }`;
 
 const marchShader = `
 precision highp sampler3D;
 uniform sampler3D cloudNoise;
-uniform float cloudBase, cloudTop, cloudGenus, cloudThin, cloudAmbient, cloudGlowShare;
-uniform vec2 cloudRange, cloudFadeUp, cloudFadeDown;
+uniform float cloudGenus, cloudThin, cloudAmbient, cloudGlowShare;
+uniform vec2 cloudRange, cloudClear;
 uniform float cloudMaxT, cloudScale, cloudPixel, hazeStart, hazeVisibility;
 uniform vec2 cloudDrift;
 uniform vec3 cloudSunDir;
-varying vec3 vWorld;
+varying vec3 vRay;
+${slabGlsl}
 // Extinction in the cloud, per meter at full density: a cumulus core is opaque within some 100 m,
 // its edges thin.
 const float sigma = 0.035;
@@ -192,8 +193,10 @@ float hazeDensity(float a, float b) {
   a = max(a, 0.0) / HAZE_HEIGHT; b = max(b, 0.0) / HAZE_HEIGHT;
   return abs(b - a) < 1e-3 ? exp(-a) : (exp(-a) - exp(-b)) / (b - a);
 }
+// The field is moved off its deepest trough, which lay under the world's origin, the middle of the
+// cities' first views: a typical stretch of it, clouds and gaps, lies there instead.
 float coverageAt(vec2 xz) {
-  float n = textureLod(cloudNoise, vec3(xz / cloudScale, COVERAGE_SLICE), 0.0).r;
+  float n = textureLod(cloudNoise, vec3((xz + vec2(-4000.0, 3000.0)) / cloudScale, COVERAGE_SLICE), 0.0).r;
   return clamp((n - cloudRange.x) / (cloudRange.y - cloudRange.x), 0.0, 1.0);
 }
 // How thick a deck is, 0 to 1: the field's cells, and the lumps within them.
@@ -209,30 +212,33 @@ float bodyAt(float c, float h, float s) {
   }
   // A deck: its base rises up to 120 m over the shape's troughs; its top falls over the field's
   // troughs, by up to half its depth, so the deck thins there (and lets more light through) but
-  // never breaks. Its density ramps up over 60 m from either side.
+  // never breaks. Its density ramps up over 60 m from the base, a firm underside, and over a
+  // third of its depth (80 to 300 m) from the top, which the billows break into lumps.
   float depth = cloudTop - cloudBase, y = h * depth;
   float base = 120.0 * (1.0 - s);
   float top = depth * (1.0 - 0.5 * (1.0 - deckAt(c, s)));
-  return clamp(min(y - base, top - y) / 60.0, 0.0, 1.0) * (0.5 + 0.5 * deckAt(c, s));
+  float ramp = min((y - base) / 60.0, (top - y) / clamp(0.3 * depth, 80.0, 300.0));
+  return clamp(ramp, 0.0, 1.0) * (0.5 + 0.5 * deckAt(c, s));
 }
 
 void main() {
   vec3 ro = cameraPosition;
-  vec3 rd = normalize(vWorld - ro);
-  float ta = (cloudBase - ro.y) / rd.y, tb = (cloudTop - ro.y) / rd.y;
-  vec2 fade = mix(cloudFadeUp, cloudFadeDown, 1.0 - smoothstep(-0.02, 0.02, rd.y));
-  float fadeNear = fade.x, fadeFar = fade.y;
-  float t0 = max(max(min(ta, tb), 0.0), fadeNear);
-  float t1 = min(max(ta, tb), cloudMaxT);
+  vec3 rd = normalize(vRay);
+  vec2 span = slab(ro, rd);
+  // The cloud round the camera is cleared, so the march starts past it.
+  float t0 = max(span.x, cloudClear.x);
+  float t1 = min(span.y, cloudMaxT);
   if (t1 <= t0) discard;
   float depthM = cloudTop - cloudBase;
   bool cumulus = cloudGenus < 0.5;
-  // Steps grow with the distance, as a pixel's footprint does: fine near, coarse far.
+  // Steps grow with the distance, as a pixel's footprint does (fine near, coarse far), but take at
+  // least 16 through the slab, which a camera above the layer looks straight through.
   float minStep = cumulus ? 40.0 : 30.0;
+  float maxStep = max(minStep, (t1 - t0) / 16.0);
   // Interleaved gradient noise (Jimenez 2014): each pixel starts at its own fraction of a step, so
   // the steps do not band.
   float jitter = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
-  float t = t0 + jitter * max(minStep, t0 * 0.02);
+  float t = t0 + jitter * clamp(t0 * 0.02, minStep, maxStep);
   float cosSun = dot(rd, cloudSunDir);
   // Henyey-Greenstein, g = 0.7, over a flat part: the silver lining toward the sun; the light
   // scattered many times, flatter.
@@ -244,7 +250,7 @@ void main() {
   vec3 sum = vec3(0.0);
   for (int i = 0; i < STEPS; i++) {
     if (t >= t1 || transmittance < 0.02) break;
-    float dt = max(minStep, t * 0.02);
+    float dt = clamp(t * 0.02, minStep, maxStep);
     vec3 p = ro + rd * t;
     vec2 xz = p.xz - cloudDrift;
     float c = coverageAt(xz);
@@ -261,9 +267,9 @@ void main() {
     float s = clamp((mix(sn.r, sn.g, 0.6) - 0.29) / 0.4, 0.0, 1.0);
     float d = bodyAt(c, h, s);
     if (d <= 0.0) { t += dt; continue; }
-    // The billows: inverted Worley cells eat the edges, the thin parts most; far away they would
-    // shimmer, so they fade out.
-    float near = 1.0 - smoothstep(5000.0, 9000.0, t);
+    // The billows: inverted Worley cells eat the edges, the thin parts most; with steps longer than
+    // their cells they would shimmer, so they fade out (5 to 9 km away, looking along the layer).
+    float near = 1.0 - smoothstep(100.0, 180.0, dt);
     if (near > 0.0 && d < 0.95) {
       float lodD = log2(max(1.0, t * cloudPixel * 64.0 / detailTile));
       float billow = textureLod(cloudNoise, q / detailTile + vec3(0.0, 0.3, 0.0), lodD).g;
@@ -272,15 +278,15 @@ void main() {
       billow = mix(1.0 - billow, billow, smoothstep(0.05, 0.3, h));
       d = clamp(d - (1.0 - billow) * 0.6 * near * (1.0 - d), 0.0, 1.0);
     }
-    d *= smoothstep(fadeNear, fadeFar, t) * (1.0 - smoothstep(cloudMaxT * 0.7, cloudMaxT, t));
+    d *= smoothstep(cloudClear.x, cloudClear.y, t) * (1.0 - smoothstep(cloudMaxT * 0.7, cloudMaxT, t));
     float x = hazeVisibility > 0.0
       ? max(0.0, t - hazeStart) / hazeVisibility * hazeDensity(ro.y, p.y) : 0.0;
     // Over a drawn style's own sky the farthest clouds also thin out, so they meet it without an
     // edge.
     d *= 1.0 - cloudThin * smoothstep(0.45, 1.085, x);
     if (d <= 0.001) { t += dt; continue; }
-    // The sun through the cloud toward it: three samples of the field (no billows), 50, 150 and
-    // 350 m along the sun.
+    // The sun through the cloud toward it: three samples of the field and its lumps (no billows),
+    // 50, 150 and 350 m along the sun, so the turrets shade one another.
     float tau = 0.0;
     for (int k = 0; k < 3; k++) {
       float along = k == 0 ? 50.0 : k == 1 ? 150.0 : 350.0;
@@ -288,7 +294,9 @@ void main() {
       vec3 l = q + toSun * along;
       float hl = (l.y - cloudBase) / depthM;
       if (hl > 1.0) break;
-      tau += bodyAt(coverageAt(l.xz), hl, 0.5) * len;
+      vec2 sl = textureLod(cloudNoise, l / shapeTile, lod + 1.0).rg;
+      float sk = clamp((mix(sl.r, sl.g, 0.6) - 0.29) / 0.4, 0.0, 1.0);
+      tau += bodyAt(coverageAt(l.xz), hl, sk) * len;
     }
     // Light scattered many times goes much further than the extinction alone allows: the march
     // toward the sun takes a third of it.
@@ -305,7 +313,12 @@ void main() {
     } else {
       float k = deckAt(c, s);
       float above = max(0.0, 1.0 - 0.5 * (1.0 - k) - h) * depthM * (0.5 + 0.5 * k);
-      sky = pow(cloudAmbient / (1.0 + 0.1125 * sigma * above), 2.5);
+      // Squared and a half for contrast where the base is seen from below. Toward the top the
+      // light is the sun's, scattered (above), and the sky's is the clear sky's over the deck: about
+      // half the overcast's below it.
+      sky = pow(min(cloudAmbient / (1.0 + 0.1125 * sigma * above), 1.3), 2.5);
+      float belowTop = (1.0 - 0.5 * (1.0 - k) - h) * depthM;
+      sky = mix(sky, 0.5, 1.0 - smoothstep(0.0, 300.0, belowTop));
     }
     // The city's light on the bases at night: the share of the ambient it is.
     sky = mix(sky, 0.25 + exp(-h * depthM / 150.0), cloudGlowShare);
@@ -325,8 +338,17 @@ uniform sampler2D cloudFrame;
 uniform vec2 cloudFrameSize;
 uniform vec3 skyHorizon, styleZenith, cloudSun, cloudSky, cloudInk;
 uniform float cloudToon, cloudLine, cloudDrawn, styleCieSky;
-varying vec3 vWorld;
+uniform mat4 projectionMatrix;
+varying vec3 vRay;
+${slabGlsl}
 void main() {
+  // The depth where the ray enters the layer (in it, just ahead of the camera): what the scene
+  // drew nearer hides the cloud, what lies beyond is behind it.
+  vec3 rd = normalize(vRay);
+  vec2 span = slab(cameraPosition, rd);
+  if (span.y <= span.x) discard;
+  vec4 clip = projectionMatrix * viewMatrix * vec4(cameraPosition + rd * max(span.x, 1.0), 1.0);
+  gl_FragDepth = clamp(0.5 + 0.5 * clip.z / clip.w, 0.0, 1.0);
   // The march's half-resolution frame over 2 x 2 of its pixels, which smooths its dither.
   vec2 uv = gl_FragCoord.xy / cloudFrameSize, o = 1.0 / cloudFrameSize;
   vec4 s = 0.25 * (texture2D(cloudFrame, uv - o) + texture2D(cloudFrame, uv + vec2(o.x, -o.y))
@@ -381,6 +403,17 @@ export function hazeDensity(a: number, b: number) {
   return Math.abs(y - x) < 1e-3 ? Math.exp(-x) : (Math.exp(-x) - Math.exp(-y)) / (y - x);
 }
 
+/** The radius, m, within which the cloud round a camera at the height `y` clears (from a third of
+ * it out): in the layer, 0.8 of the camera's distance to the subject (400 m to 4 km), so the
+ * subject shows through the cloud the camera is in. Outside, it shrinks by the camera's height
+ * above the layer (or below it), so it reaches into the layer less and less and is gone at half
+ * that radius off: the layer comes back as the camera leaves it, without a pop at the base or the
+ * top. */
+export function clearRadius(focus: number, y: number, layer: CloudLayer) {
+  const off = Math.max(0, y - layer.baseM - layer.thicknessM, layer.baseM - y);
+  return Math.max(1, Math.min(4000, Math.max(400, 0.8 * focus)) - off);
+}
+
 const luminance = (c: readonly number[]) => 0.2126 * c[0]! + 0.7152 * c[1]! + 0.0722 * c[2]!;
 
 /** The colors the cloud's sunlight and skylight take in a style, linear: Standard's physical light
@@ -427,16 +460,16 @@ export function cloudColors(style: MapStyle, light: SceneLight, weather: Weather
   };
 }
 
-type Ring = Mesh<BufferGeometry, ShaderMaterial>;
-
 /** The weather's cloud layer round the camera. */
 export class Clouds {
   readonly group = new Group();
   private readonly march: ShaderMaterial;
   private readonly composite: ShaderMaterial;
-  /** The march's rings, drawn into `target`; the composite's, in the scene. */
+  /** The march, drawn into `target`; the composite, in the scene. */
   private readonly marchScene = new Scene();
-  private readonly rings: { march: Ring; composite: Ring }[];
+  private readonly meshes: Mesh<BufferGeometry, ShaderMaterial>[];
+  /** Clip space to the world, for each pixel's ray. */
+  private readonly inverse = new Matrix4();
   private readonly target = new WebGLRenderTarget(1, 1, {
     type: HalfFloatType,
     depthBuffer: false,
@@ -451,7 +484,6 @@ export class Clouds {
   private style: MapStyle = 'standard';
 
   constructor() {
-    const ringRadii = () => ({ value: new Vector2() });
     this.march = new ShaderMaterial({
       uniforms: {
         cloudNoise: { value: null },
@@ -462,8 +494,8 @@ export class Clouds {
         cloudAmbient: { value: 1 },
         cloudGlowShare: { value: 0 },
         cloudRange: { value: new Vector2(0.5, 1) },
-        cloudFadeUp: { value: new Vector2(180, 300) },
-        cloudFadeDown: { value: new Vector2() },
+        cloudInverse: { value: this.inverse },
+        cloudClear: { value: new Vector2() },
         cloudMaxT: { value: 1 },
         // The coverage field's tile: cumulus cells some 1 to 2 km across.
         cloudScale: { value: 12_000 },
@@ -482,11 +514,13 @@ export class Clouds {
       fragmentShader: marchShader,
       depthTest: false,
       depthWrite: false,
-      side: DoubleSide,
     });
     this.composite = new ShaderMaterial({
       uniforms: {
         cloudFrame: { value: this.target.texture },
+        cloudInverse: this.march.uniforms.cloudInverse!,
+        cloudBase: this.march.uniforms.cloudBase!,
+        cloudTop: this.march.uniforms.cloudTop!,
         cloudFrameSize: { value: this.size },
         skyHorizon: skyUniforms.skyHorizon,
         styleZenith: { value: new Vector3() },
@@ -502,31 +536,26 @@ export class Clouds {
       fragmentShader: compositeShader,
       transparent: true,
       depthWrite: false,
-      side: DoubleSide,
+      // The cloud over the color; the alpha (a drawn style's element ids) as it was.
+      blending: CustomBlending,
+      blendSrc: SrcAlphaFactor,
+      blendDst: OneMinusSrcAlphaFactor,
+      blendSrcAlpha: ZeroFactor,
+      blendDstAlpha: OneFactor,
     });
-    const geometry = ringGeometry();
-    // Each plane has its own radii and height, shared by its two materials.
-    const ring = () => {
-      const own = { ringRadii: ringRadii(), planeY: { value: 0 } };
-      const mesh = (base: ShaderMaterial) => {
-        const material = base.clone();
-        material.uniforms = { ...base.uniforms, ...own };
-        const m = new Mesh(geometry, material);
-        m.frustumCulled = false;
-        m.raycast = () => {};
-        return m;
-      };
-      const composite = mesh(this.composite);
-      // After the scene's transparent surfaces, before the precipitation and the labels.
-      composite.renderOrder = 900_000;
-      return { march: mesh(this.march), composite };
-    };
-    this.rings = [ring(), ring()];
-    const [base, top] = this.rings;
-    base!.composite.name = 'clouds-base';
-    top!.composite.name = 'clouds-top';
-    this.group.add(base!.composite, top!.composite);
-    this.marchScene.add(base!.march, top!.march);
+    const geometry = screenTriangle();
+    this.meshes = [this.march, this.composite].map((material) => {
+      const mesh = new Mesh(geometry, material);
+      mesh.frustumCulled = false;
+      mesh.raycast = () => {};
+      return mesh;
+    });
+    const [march, composite] = this.meshes;
+    // After the scene's transparent surfaces, before the precipitation and the labels.
+    composite!.renderOrder = 900_000;
+    composite!.name = 'clouds-layer';
+    this.group.add(composite!);
+    this.marchScene.add(march!);
     this.group.name = 'clouds';
     this.group.visible = false;
   }
@@ -557,15 +586,13 @@ export class Clouds {
     sky: { horizon: { value: Vector3 }; zenith: { value: Vector3 }; cie: { value: number } },
   ) {
     const drawn = style !== 'standard';
-    for (const { composite } of this.rings) {
-      const u = composite.material.uniforms;
-      u.skyHorizon = drawn ? sky.horizon : skyUniforms.skyHorizon;
-      u.styleZenith = sky.zenith;
-      // With the CIE sky, its pattern is the scene's and its horizon the style's: the far clouds
-      // meet it there.
-      u.styleCieSky = sky.cie;
-    }
-    this.composite.uniforms.cloudDrawn!.value = drawn ? 1 : 0;
+    const u = this.composite.uniforms;
+    u.skyHorizon = drawn ? sky.horizon : skyUniforms.skyHorizon;
+    u.styleZenith = sky.zenith;
+    // With the CIE sky, its pattern is the scene's and its horizon the style's: the far clouds meet
+    // it there.
+    u.styleCieSky = sky.cie;
+    u.cloudDrawn!.value = drawn ? 1 : 0;
     this.march.uniforms.cloudThin!.value = drawn ? 1 : 0;
     if (style === this.style) return;
     this.style = style;
@@ -587,7 +614,7 @@ export class Clouds {
     this.march.uniforms.cloudGlowShare!.value = c.glowShare;
   }
 
-  /** Places the rings for this frame; returns whether the layer draws (`draw` marches it). */
+  /** Sets the layer up for this frame; returns whether it draws (`draw` marches it). */
   update(
     renderer: WebGLRenderer,
     camera: PerspectiveCamera,
@@ -604,18 +631,23 @@ export class Clouds {
     const u = this.march.uniforms;
     u.cloudNoise!.value = noise.texture;
     (u.cloudRange!.value as Vector2).set(...coverageRange(noise.slice, layer));
-    const fadeUp = (u.cloudFadeUp!.value as Vector2).x,
-      fadeDown = Math.max(300, frame.focus);
+    const y = camera.position.y;
+    const base = layer.baseM,
+      top = layer.baseM + layer.thicknessM;
+    const off = Math.max(0, y - top, base - y);
+    const clear = clearRadius(frame.focus, y, layer);
+    (u.cloudClear!.value as Vector2).set(clear / 3, clear);
     // The haze leaves 1% of the contrast at start + V·√(ln 100 / 3.912), over its mean density
-    // along a path to the layer's base, where it is thickest.
+    // along a path to the layer, where it is thickest; and the layer stops at 30 km, or, seen from
+    // high above, three times the camera's height over it.
+    const far = Math.max(30_000, 3 * off);
     const maxT =
       frame.haze > 0
         ? Math.min(
-            30_000,
-            frame.focus + (1.085 * frame.haze) / hazeDensity(camera.position.y, layer.baseM),
+            far,
+            frame.focus + (1.085 * frame.haze) / hazeDensity(y, Math.min(Math.max(y, base), top)),
           )
-        : 30_000;
-    (u.cloudFadeDown!.value as Vector2).set(fadeDown, 1.5 * fadeDown);
+        : far;
     u.cloudMaxT!.value = maxT;
     u.hazeStart!.value = frame.focus;
     u.hazeVisibility!.value = frame.haze;
@@ -625,25 +657,6 @@ export class Clouds {
       Math.sin(toward) * weather.windMs * frame.timeS,
       -Math.cos(toward) * weather.windMs * frame.timeS,
     );
-    const y = camera.position.y;
-    const base = layer.baseM,
-      top = layer.baseM + layer.thicknessM;
-    const place = (
-      { march, composite }: (typeof this.rings)[number],
-      planeY: number,
-      shown: boolean,
-    ) => {
-      march.visible = composite.visible = shown;
-      if (!shown) return;
-      const dy = Math.abs(planeY - y);
-      const fadeNear = planeY > y ? fadeUp : fadeDown;
-      const inner = Math.sqrt(Math.max(0, fadeNear * fadeNear - dy * dy));
-      const outer = Math.sqrt(Math.max(0, maxT * maxT - dy * dy));
-      march.material.uniforms.planeY!.value = planeY;
-      (march.material.uniforms.ringRadii!.value as Vector2).set(inner, Math.max(inner, outer));
-    };
-    place(this.rings[0]!, base, y < top);
-    place(this.rings[1]!, top, y > base);
     // The march, at half the drawing buffer's width and height.
     renderer.getDrawingBufferSize(this.size);
     const width = Math.ceil(this.size.x / 2),
@@ -654,10 +667,20 @@ export class Clouds {
     return true;
   }
 
+  /** The march's frame (its alpha the clouds' opacity) and the layer's base and top, m, while the
+   * layer draws: a drawn style keeps the clouds out of its outlines and air (style-pass.ts). */
+  get cover() {
+    if (!this.group.visible || !this.layer) return null;
+    const { baseM, thicknessM } = this.layer;
+    return { texture: this.target.texture, base: baseM, top: baseM + thicknessM };
+  }
+
   /** Marches the layer into its half-resolution target, for the composite to read; the caller
-   * runs it just before the scene's draw (inside its GPU timer), after `update` placed the rings. */
+   * runs it just before the scene's draw (inside its GPU timer), after `update`. */
   draw(renderer: WebGLRenderer, camera: PerspectiveCamera) {
     if (!this.group.visible) return;
+    camera.updateMatrixWorld();
+    this.inverse.multiplyMatrices(camera.matrixWorld, camera.projectionMatrixInverse);
     const previous = renderer.getRenderTarget();
     renderer.getClearColor(this.clearColor);
     const clearAlpha = renderer.getClearAlpha();
@@ -673,11 +696,7 @@ export class Clouds {
   }
 
   dispose() {
-    this.rings[0]!.march.geometry.dispose();
-    for (const { march, composite } of this.rings) {
-      march.material.dispose();
-      composite.material.dispose();
-    }
+    this.meshes[0]!.geometry.dispose();
     this.march.dispose();
     this.composite.dispose();
     this.target.dispose();

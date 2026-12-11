@@ -153,7 +153,7 @@ import {
   type EffectsFrame,
   type Weather,
 } from './effects';
-import { weatherLight, weatherOf } from './weather';
+import { fallsAt, weatherLight, weatherOf } from './weather';
 import { Clouds } from './clouds';
 import { Precipitation } from './precipitation';
 import { rooftopProps } from './rooftops';
@@ -2272,11 +2272,12 @@ export class Scene3D {
       // The drawn styles show the weather's clouds and rain or snow too, over their own sky.
       this.asSeen() && v.clouds,
     );
+    this.styles.setClouds(this.clouds.cover);
     const falling = this.precipitation.update(
       this.renderer,
       this.camera,
       this.reducedMotion?.matches ? 0 : now / 1000,
-      this.asSeen() && v.precipitation,
+      this.asSeen() && v.precipitation && fallsAt(this.weather, this.camera.position.y),
     );
     if (clouds !== cloudsShown || falling !== fallShown) this.compilePending = true;
     const weatherState = JSON.stringify({

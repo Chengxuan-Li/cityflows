@@ -200,6 +200,10 @@ uniform vec2 cityLight;
 uniform float scatter;
 uniform vec3 skyGlow;
 uniform vec3 nightSky;
+// The weather's clouds (clouds.ts): their opacity, at half resolution, and the layer's base, top
+// and whether it is drawn.
+uniform sampler2D tClouds;
+uniform vec3 cloudSlab;
 varying vec2 vUv;
 // Where a ray from o along the unit d, len long, is below the height h: from x to y (none if y <= x).
 vec2 below(vec3 o, vec3 d, float len, float h) {
@@ -364,6 +368,15 @@ void main() {
     }
     rgb += scatter * (lamps * cityLight.x * 6.0 + glow * 0.4) * vec3(1.0, 0.66, 0.38);
   }
+  if (cloudSlab.z > 0.5 && !sky) {
+    // A cloud in front of the surface keeps the color it was drawn in: the outlines, occlusion and
+    // air above belong to the surface behind it.
+    vec3 cam = cameraWorld[3].xyz;
+    float ry = abs(dir.y) < 1e-6 ? 1e-6 : dir.y;
+    float ta = (cloudSlab.x - cam.y) / ry, tb = (cloudSlab.y - cam.y) / ry;
+    if (max(ta, tb) > max(min(ta, tb), 0.0) && max(min(ta, tb), 0.0) < length(viewAt(vUv)))
+      rgb = mix(rgb, c.rgb, texture2D(tClouds, vUv).a);
+  }
   if (night > 0.02 && bloomOn < 0.5) {
     // Light spreads a little round lamps and lit windows.
     vec3 glow = vec3(0.0);
@@ -414,6 +427,16 @@ export class StylePass {
   ink = 1;
   /** The visual settings' ambient occlusion and bloom, for the styles that take them. */
   occlusion = false;
+  /** The weather's clouds over the frame (clouds.ts). */
+  private readonly clouds = {
+    tClouds: { value: null as Texture | null },
+    cloudSlab: { value: new Vector3() },
+  };
+  /** The clouds' opacity and the layer's base and top, m, or none. */
+  setClouds(clouds: { texture: Texture; base: number; top: number } | null) {
+    this.clouds.tClouds.value = clouds?.texture ?? null;
+    this.clouds.cloudSlab.value.set(clouds?.base ?? 0, clouds?.top ?? 0, clouds ? 1 : 0);
+  }
   /** The model city's building colours: saturation as a factor, hue turned in degrees. */
   setBuildingColour(saturation: number, hueDegrees: number) {
     this.uniforms.styleBuildingSat.value = saturation;
@@ -824,6 +847,7 @@ export class StylePass {
         scatter: { value: 0 },
         skyGlow: { value: new Vector3() },
         nightSky: { value: new Vector3() },
+        ...this.clouds,
         px: { value: 1 },
         drawn: { value: 0 },
         cameraWorld: { value: this.camera.matrixWorld },

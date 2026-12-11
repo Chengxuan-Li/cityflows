@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import { defaultVisual, sceneLight } from '../render/lighting';
-import { cloudColors, coverageRange, hazeDensity, noiseTexture } from './clouds';
-import { weatherLight, weatherOf } from './weather';
+import { clearRadius, cloudColors, coverageRange, hazeDensity, noiseTexture } from './clouds';
+import { fallsAt, weatherLight, weatherOf } from './weather';
 
 const { texture, slice } = noiseTexture();
 const data = texture.image.data as Uint8Array;
@@ -81,5 +81,41 @@ describe('cloud colors by style', () => {
     expect(contrast(diorama)).toBeLessThan(contrast(standard));
     expect(cloudColors('cartoon', lit, weatherOf.partlyCloudy).toon).toBe(true);
     expect(cloudColors('line', lit, weatherOf.partlyCloudy).line).toBe(true);
+  });
+});
+
+describe('a camera in and above the layer', () => {
+  const cu = weatherOf.partlyCloudy.clouds!;
+  const top = cu.baseM + cu.thicknessM;
+
+  test('in the layer the cloud clears round the camera, by its distance to the subject', () => {
+    expect(clearRadius(1000, cu.baseM + 300, cu)).toBe(800);
+    expect(clearRadius(100, cu.baseM + 300, cu)).toBe(400);
+    expect(clearRadius(50_000, cu.baseM + 300, cu)).toBe(4000);
+  });
+
+  test('outside, the clearing shrinks smoothly and is gone half its radius off the layer', () => {
+    // No step at the base or the top.
+    for (const edge of [cu.baseM, top])
+      expect(
+        Math.abs(clearRadius(3000, edge + 0.01, cu) - clearRadius(3000, edge - 0.01, cu)),
+      ).toBeLessThan(0.1);
+    // How far the clear sphere reaches into the layer, from above it.
+    const reach = (above: number) => clearRadius(3000, top + above, cu) - above;
+    expect(reach(0)).toBe(2400);
+    expect(reach(600)).toBeCloseTo(1200);
+    expect(reach(1200)).toBeLessThanOrEqual(0);
+    expect(reach(5000)).toBeLessThan(0);
+    for (let above = 0; above < 2000; above += 100)
+      expect(reach(above + 100)).toBeLessThan(reach(above));
+  });
+
+  test('the rain falls below the top of its cloud, not above it', () => {
+    const rain = weatherOf.rain;
+    const deckTop = rain.clouds!.baseM + rain.clouds!.thicknessM;
+    expect(fallsAt(rain, 0)).toBe(true);
+    expect(fallsAt(rain, deckTop - 1)).toBe(true);
+    expect(fallsAt(rain, deckTop + 1)).toBe(false);
+    expect(fallsAt(weatherOf.clear, 30_000)).toBe(true);
   });
 });
