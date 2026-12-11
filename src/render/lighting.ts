@@ -143,6 +143,9 @@ export interface VisualSettings {
   /** TASK-516: wet paving and puddles after rain, snow lying after snow (src/render3d/wet-snow.ts);
    * a quality switch, like the rain and snow. */
   surfaceWeather: boolean;
+  /** TASK-517: churches floodlit from the foot of their walls while the street lamps are on, their
+   * windows glowing softly (src/render3d/church-lights.ts); a quality switch. */
+  churchLights: boolean;
   /** TASK-400: shows the sidebar's Debug section. */
   developerTools: boolean;
 }
@@ -260,6 +263,7 @@ export const defaultVisual: VisualSettings = {
   clouds: false,
   precipitation: true,
   surfaceWeather: true,
+  churchLights: true,
   developerTools: false,
 };
 
@@ -284,6 +288,7 @@ type PresetFields = Pick<
   | 'clouds'
   | 'precipitation'
   | 'surfaceWeather'
+  | 'churchLights'
 >;
 /** TASK-510: Low keeps the look before the effects; an effect is on from Balanced up only where
  * its frame cost at London City and Munich in 3D at 1920 x 1080 is at most 10% (owner rule,
@@ -300,6 +305,7 @@ const noEffects = {
   clouds: false,
   precipitation: false,
   surfaceWeather: false,
+  churchLights: false,
 } as const;
 // TASK-512: reflective water costs the GPU at most 1.4% at either place; the reflected scene costs
 // about 1% while the camera stands (it is cached) but 12% at London City while it moves, after four
@@ -312,6 +318,8 @@ const noEffects = {
 // map, grains, roof lift and snow banks) cost the GPU at most 0.07 ms (6.4% of the Balanced frame)
 // and the frame at most 6% at London City and Munich, so they are on from Balanced; they draw
 // nothing until rain or snow has fallen.
+// TASK-517 (docs/findings/2026-12-11-517-church-lights): floodlit churches cost nothing by day and
+// little at night (see its README), so they are on from Balanced.
 const effects = {
   toneMapping: 'highlights',
   sky: true,
@@ -322,6 +330,7 @@ const effects = {
   clouds: false,
   precipitation: true,
   surfaceWeather: true,
+  churchLights: true,
 } as const;
 const effectsOf = ({
   toneMapping,
@@ -333,6 +342,7 @@ const effectsOf = ({
   clouds,
   precipitation,
   surfaceWeather,
+  churchLights,
 }: PresetFields) => ({
   toneMapping,
   sky,
@@ -343,6 +353,7 @@ const effectsOf = ({
   clouds,
   precipitation,
   surfaceWeather,
+  churchLights,
 });
 /** Quality presets move the settings whose cost or look is a matter of quality. Balanced is the
  * look before TASK-341; the light itself (mode, date, sources) is the viewer's and stays. */
@@ -661,7 +672,14 @@ export function parseVisual(value: unknown): VisualSettings {
     )?.[1] ?? d;
   const flag = (
     key:
-      'sky' | 'haze' | 'focalBlur' | 'waterScene' | 'clouds' | 'precipitation' | 'surfaceWeather',
+      | 'sky'
+      | 'haze'
+      | 'focalBlur'
+      | 'waterScene'
+      | 'clouds'
+      | 'precipitation'
+      | 'surfaceWeather'
+      | 'churchLights',
   ) => (typeof v[key] === 'boolean' ? (v[key] as boolean) : e[key]);
   return {
     ...parsed,
@@ -674,6 +692,7 @@ export function parseVisual(value: unknown): VisualSettings {
     clouds: flag('clouds'),
     precipitation: flag('precipitation'),
     surfaceWeather: flag('surfaceWeather'),
+    churchLights: flag('churchLights'),
   };
 }
 

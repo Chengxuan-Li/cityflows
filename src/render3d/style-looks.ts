@@ -77,6 +77,10 @@ export interface Look {
   /** Reflective water's colour (water-shader.ts's surface): sets `col` by itself, night and all.
    * A style without it keeps the flat water whatever the Water setting. */
   water?: Code;
+  /** TASK-517: a church's floodlight on the building's albedo (`cfFloodLight`, church-lights.ts),
+   * after the night and before `after`; it may also set its windows' glow. Compiled in only while
+   * the churches' night shader is (CHURCH_LIGHTS). A style without it keeps its walls dark. */
+  flood?: Code;
   /** After the night: lit windows and the like. */
   after?: Code;
   /** The materials' own glow (lamps, signals, lit windows) added back, times this. */
@@ -532,9 +536,16 @@ const modelFacadeKinds = `
     float band = smoothstep(eaves - aa, eaves + aa, y);
     base = mix(base, ${vec(0xd9d0bf)}, band * (1.0 - pier * 0.5));
     base *= 1.0 - 0.3 * (1.0 - smoothstep(0.0, 0.1 + aa, eaves - y)) * (1.0 - band) * (1.0 - far);
+    #ifdef CHURCH_LIGHTS
+    // TASK-517: every window glows softly and warmly from inside, each light a little apart, the
+    // leading dark across it.
+    litw = (0.2 + 0.1 * mix(glass, 0.5, far)) * lights;
+    litCol = ${vec(0xe8a45c)} * (1.0 - 0.55 * lead);
+    #else
     // Mostly dark at night; a faint warm glow in some.
     litw = (0.06 + 0.08 * fh) * smoothstep(0.25, 0.8, styleNight) * step(0.4, fh);
     litCol = ${vec(0xd99a55)} * (1.0 - 0.6 * lead);
+    #endif
   }`;
 
 /** The model city's buildings (docs/decisions/2026-12-09-model-city-style.md): brick in several
@@ -943,6 +954,8 @@ export const looks: Record<DrawnStyle, Look> = {
     shade: () => `float s = shade * smoothstep(0.0, 0.22, ndl);
       col = base * mix(vec3(0.46, 0.53, 0.72) * (0.94 + 0.10 * sw.y), vec3(1.03, 1.0, 0.96) * (0.90 + 0.10 * sw.y), s);`,
     night: blueNight,
+    // Smooth up the wall without the projectors' cones: the faces stay plain.
+    flood: () => 'col += base * cfFloodLight(sw.y, 0.0, false) * 0.4;',
     water: lowpolyWater,
     emissive: 1.9,
     stations: 'furniture',
@@ -981,6 +994,11 @@ export const looks: Record<DrawnStyle, Look> = {
       col = mix(vec3(dot(col, vec3(0.3333))), col, 1.14);
       col = pow(max(col, 0.0), vec3(1.13)) * 1.05;`,
     night: blueNight,
+    // In three steps, as the style's own light.
+    flood:
+      () => `float fl = dot(cfFloodLight(sw.y, vWindowInfo.x, vWindowInfo.z > 0.0), vec3(0.2126, 0.7152, 0.0722));
+      float fs = fl > 0.36 ? 1.0 : fl > 0.17 ? 0.55 : fl > 0.07 ? 0.25 : 0.0;
+      col += base * floodColour * fs * floodLevel * 0.45;`,
     water: cartoonWater,
     emissive: 1.9,
     stations: 'furniture',
@@ -1152,6 +1170,13 @@ export const looks: Record<DrawnStyle, Look> = {
         : `col = col * mix(vec3(1.0), ${
             e === 'road' ? 'vec3(0.075, 0.09, 0.13)' : 'vec3(0.08, 0.095, 0.125)'
           }, styleNight) + base * nightLight * styleNight;`,
+    // The projectors light the stone, not the glass, and catch the sheen of a slate or copper
+    // spire (a little light whatever its colour). The style's saturated brick is eased a third
+    // toward its grey under them, as warm light over red brick reads in a night photograph.
+    // The night above and the light grid stay.
+    flood: () =>
+      `col += (mix(base, vec3(dot(base, vec3(0.2126, 0.7152, 0.0722))), 0.33) + (vWindowInfo.z > 0.0 ? 0.04 : 0.15))
+        * cfFloodLight(sw.y, vWindowInfo.x, vWindowInfo.z > 0.0) * 0.35 * (1.0 - 0.85 * pane);`,
     after: () => 'col = mix(col, litCol * mix(0.9, 1.6, styleNight), pane * litw);',
     water: modelWater,
     emissive: 2.4,
@@ -1226,6 +1251,14 @@ export const looks: Record<DrawnStyle, Look> = {
       col = mix(col, winCol * (0.8 + 0.3 * s), pane * (1.0 - litw));`,
     // Dusk, not night: the finishes still read.
     night: () => 'col *= mix(vec3(1.0), vec3(0.85, 0.83, 0.86), styleNight);',
+    // Its dusk is light: the projectors show as a warm wash at the foot; a church's windows glow
+    // softly, every one.
+    flood:
+      () => `col += base * cfFloodLight(sw.y, vWindowInfo.x, vWindowInfo.z > 0.0) * 0.35 * (1.0 - pane);
+      if (vChurch.x > 3.5) {
+        litw = 0.3 * smoothstep(0.0, 0.5, styleNight);
+        litCol = ${vec(0xe8a45c)};
+      }`,
     after: () => 'col = mix(col, litCol * mix(0.9, 1.1, styleNight), pane * litw);',
     water: dioramaWater,
     emissive: 1.9,
@@ -1341,6 +1374,13 @@ export function fragmentTail(style: DrawnStyle, part: Part) {
     ${weather?.before ?? ''}
     ${look.shade(p, part)}
     ${look.night(p, part)}
+    ${
+      e === 'building' && look.flood
+        ? `#ifdef CHURCH_LIGHTS
+    ${look.flood(p, part)}
+    #endif`
+        : ''
+    }
     ${look.after?.(p, part) ?? ''}
     ${glow ? `col += min(totalEmissiveRadiance * ${look.emissive.toFixed(2)}, vec3(1.7));` : ''}
     ${weather?.after ?? ''}`

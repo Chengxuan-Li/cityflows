@@ -516,6 +516,11 @@ export function VisualQuality() {
                 <option value="off">Off</option>
               </select>
             </Field>
+            <Switch
+              label="Floodlit churches"
+              checked={visual.churchLights}
+              onChange={(event) => update({ churchLights: event.currentTarget.checked })}
+            />
             <Level
               label="Windows lit"
               value={visual.windowShare}
