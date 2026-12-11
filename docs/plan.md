@@ -6616,6 +6616,11 @@ each merge (44095d5, 60f2cdc, be205a5, 263ab29, da7179c); the city job took 29.6
 
 ## Owner decisions log
 
+- 2026-12-10 (owner): "Keep steep ramps": TASK-518's owner figure 1 (Freiburg, Schnewlinstraße over the Dreisam and
+  its bank trunk roads) keeps one level 5.50 m deck clearing the bank roads, with short ramps of up to about 1:3 where
+  a place entrance and a ground junction lie 5 to 17 m from them, rather than ramps capped at 1:8 with the deck only
+  2.1 to 2.2 m over the bank roads. Lowering the bank roads under the deck was ruled out: they would sink 4.5 to 4.9 m,
+  below the river beside them.
 - 2026-12-10 (owner): "Keep it off": TASK-517's focal blur (about 0% GPU cost, against TASK-510's +62% to +76%)
   stays off in every preset, because pixels in focus take FXAA instead of 4x MSAA and thin lines (catenary wires,
   rails) come out stair-stepped (`docs/findings/2026-12-10-517-focal-blur/munich-rail-yard-in-focus.jpg`). The viewer
