@@ -15,7 +15,12 @@ import Flatbush from 'flatbush';
 import type { Vec2 } from '../geo/vec2';
 import type { CompiledCity, CRoad, CWalkLink } from '../network';
 import { gradeProfiles, profileAt, profileHeightAt, type RoadProfile } from '../network/heights';
-import { navigationClearanceM, smallCraftClearanceM, soffitM } from '../network/navigation';
+import {
+  freeboardM,
+  navigationClearanceM,
+  smallCraftClearanceM,
+  soffitM,
+} from '../network/navigation';
 import {
   railGrade,
   railHeightAt,
@@ -138,6 +143,8 @@ export function cityHeights(city: CompiledCity, source: CityGeometry) {
   const features = source.context?.features ?? [];
   const water = waterUnder(features, !source.terrain);
   const clearance = profileBridges(city, features, water, roads, nodes, walks);
+  const bankPaths = profileBankPaths(city, source, water, roads, walks);
+  const dipped = new Set(bankPaths.dipped);
   const terrain = createTerrain(source.terrain, source.context?.features);
   if (source.terrain) {
     for (const road of city.roads) {
@@ -179,7 +186,19 @@ export function cityHeights(city: CompiledCity, source: CityGeometry) {
     nodeGrades,
     clearance,
     walks,
-    bridgeWalkAt: bridgeWalks(city, roads, walks),
+    /** TASK-519: the paths at grade under low decks and what their dips leave. */
+    bankPaths: bankPaths.crossings,
+    bridgeWalkAt: walkLookup(
+      city,
+      roads,
+      walks,
+      (l) =>
+        (!!walks[l.idx] && !dipped.has(l.idx)) || (l.road !== undefined && !!roads[l.road]!.lift),
+    ),
+    /** TASK-519: the bank paths dipped under a deck (walk link indices), and a walker's height
+     * above the ground on one. */
+    bankDips: dipped as ReadonlySet<number>,
+    bankWalkAt: walkLookup(city, roads, walks, (l) => dipped.has(l.idx)),
     /** TASK-518: the drawn water surface at a point over lowered water (none on terrain, where the
      * view keeps the water at the ground). */
     waterAt: (x: number, y: number): number | undefined =>
@@ -188,21 +207,20 @@ export function cityHeights(city: CompiledCity, source: CityGeometry) {
 }
 
 /**
- * TASK-518: a walker's height above the ground on a bridge whose profile `profileBridges` set (a
- * footbridge's own, or a road bridge's footway that rides on the road), at `p`; undefined anywhere
- * else, where a walker keeps its layer's 5 m (TASK-111).
+ * TASK-518: a walker's height above the ground on a walk link `included` takes (a footbridge whose
+ * profile `profileBridges` set, or a road bridge's footway that rides on the road; TASK-519: a bank
+ * path's dip), at `p`; undefined anywhere else, where a walker keeps its layer's (TASK-111).
  */
-function bridgeWalks(
+function walkLookup(
   city: CompiledCity,
   roads: readonly RoadHeight[],
   walks: readonly (Float64Array | undefined)[],
+  included: (l: CWalkLink) => boolean,
 ) {
   let index: Flatbush | undefined, found: CWalkLink[];
   return (p: Vec2): number | undefined => {
     if (!index) {
-      found = city.walk.links.filter(
-        (l) => walks[l.idx] || (l.road !== undefined && roads[l.road]!.lift),
-      );
+      found = city.walk.links.filter(included);
       index = new Flatbush(Math.max(1, found.length));
       for (const l of found) {
         const b = boxOf(l.line);
@@ -667,7 +685,22 @@ export function waterUnder(features: readonly ContextFeature[], lowered: boolean
   /** Whether a box meets a water body's extent. */
   const near = (x0: number, y0: number, x1: number, y1: number) =>
     bodies.length > 0 && index.search(x0, y0, x1, y1).length > 0;
-  return { at, near };
+  /** TASK-519: the water body nearest a point within `reach` of its drawn edge (0 inside it, an
+   * island being land): its level, the distance and its mean width. */
+  const beside = (p: Vec2, reach: number) => {
+    let best: { levelM: number; awayM: number; widthM: number } | undefined;
+    for (const i of index.search(p.x - reach, p.y - reach, p.x + reach, p.y + reach)) {
+      const b = bodies[i];
+      if (!b) continue;
+      const island = b.islands.findIndex((inside) => inside(p));
+      const ring = island >= 0 ? b.holes![island]! : b.ring;
+      const awayM = island < 0 && b.inside(p) ? 0 : nearestOnPolyline([...ring, ring[0]!], p).away;
+      if (awayM <= reach && awayM < (best?.awayM ?? Infinity))
+        best = { levelM: lowered ? b.y : 0, awayM, widthM: b.widthM ?? 0 };
+    }
+    return best;
+  };
+  return { at, near, beside };
 }
 export type WaterLookup = ReturnType<typeof waterUnder>;
 
@@ -1572,4 +1605,386 @@ export function profileBridges(
           : { steepBy: steepByRegion[steep]!.pin, steepGrade: steepByRegion[steep]!.grade })),
     };
   });
+}
+
+/**
+ * TASK-519: the headroom a path needs under a structure, from its walking surface to the deck's
+ * underside. A shared foot and cycle path (`highway=path`, usually `bicycle=designated` beside a
+ * German river) needs ERA 2010's clear space for cycle traffic: 2.25 m of traffic space and 0.25 m
+ * of safety space, 2.5 m (checked through the Bavarian cycle-route guide that quotes it). A
+ * footway needs 2.3 m: the pedestrian headroom usually quoted from DMRB CD 143, just above the
+ * German guides' 2.25 m traffic space (CD 143's clause not checked against its text; see the
+ * TASK-519 findings).
+ */
+export const pathHeadroomM = (link: Pick<CWalkLink, 'kind'>) => (link.kind === 'path' ? 2.5 : 2.3);
+/** TASK-519: a path may dip only in the river's corridor: inside the drawn water body (on its
+ * bank) or within one water width W of its drawn edge (`bankBandM`), as a town river's berms beside
+ * its low-water channel, but at least the 5 m riparian strip of WHG section 38 (3) and at most the
+ * 14 m within which TASK-488 counts a road or a building as standing on the bank. */
+export const bankBandM = (widthM: number) => Math.min(14, Math.max(5, widthM));
+const paving = 0.14;
+
+/** What holds a bank path's height: the end of the mapped way, a walk junction with anything but
+ * another bank path (a sidewalk, a crossing, a footbridge), stairs, an entrance, a road or junction
+ * at grade it crosses, or a point outside the corridor (`bankBandM`). */
+export type BankPin = 'end' | 'junction' | 'stairs' | 'entrance' | 'road' | 'corridor';
+
+/** TASK-519: a path at grade passing under a deck with less headroom than it needs, before and
+ * after the dip. */
+export interface BankCrossing {
+  link: number;
+  /** The deck: a footbridge's walk link id or a road id. */
+  deck: string;
+  needM: number;
+  /** The least headroom under the deck at the path's grade, and with the dip. */
+  beforeM: number;
+  afterM: number;
+  /** Whether the path lies in the corridor under the deck. */
+  corridor: boolean;
+  /** Where the path cannot dip far enough: the pin that holds it, or the water bound. */
+  cappedBy?: BankPin | 'water';
+  /** The path's lowest floor under the deck, and that above the water's drawn surface. */
+  floorM: number;
+  aboveWaterM?: number;
+}
+
+/**
+ * TASK-519: riverside paths dip under low decks, in 3D. A footway or path at grade (not stairs,
+ * not a sidewalk, crossing or footbridge) that passes under a footbridge's or a road's deck with
+ * less headroom than it needs (`pathHeadroomM`, from its paving to the deck's underside) gets its
+ * own profile, as a riverside path runs down by the water under a bridge:
+ *
+ * 1. Where. Only in the river's corridor (`bankBandM`); a path elsewhere under a low deck is only
+ *    reported.
+ * 2. How deep. Under the deck the path's floor is the deck's underside less the headroom, never
+ *    below the drawn water surface beside it plus `freeboardM` (TASK-518's freeboard of an untagged
+ *    river: the floating debris a soffit clears also stays off the path).
+ * 3. The profile. The dip holds its depth `roundM` past the deck and ramps up at 6%
+ *    (`footwayRampGrade`, DIN 18040), rounded by the mean over `roundM` either side as TASK-518's
+ *    crests are, never deeper than the deck asks carried up at the grade. The pins (`BankPin`) keep
+ *    the ground's height; one too near caps the dip at what the grade allows from it, as does the
+ *    water, and the shortfall is reported (`cappedBy`).
+ *
+ * Render only, like `profileBridges`: the profiles go to `walks` (by walk link, from the ground),
+ * which the walk meshes and 3D walkers read. Returns every such crossing, dipped or not.
+ */
+export function profileBankPaths(
+  city: CompiledCity,
+  source: CityGeometry,
+  { beside }: WaterLookup,
+  roads: readonly RoadHeight[],
+  walks: (Float64Array | undefined)[],
+): { crossings: BankCrossing[]; dipped: number[] } {
+  const links = city.walk.links,
+    walkNodes = city.walk.nodes;
+  const levels = walkLevels(city);
+  const eligible = (l: CWalkLink) =>
+    (l.kind === 'footway' || l.kind === 'path') &&
+    l.layer === 0 &&
+    !l.generated &&
+    l.road === undefined &&
+    l.node === undefined &&
+    levels[l.from] === 0 &&
+    levels[l.to] === 0 &&
+    !isFootbridge(city, l);
+  // The decks: footbridges (not stairs) and raised roads, with their surface above the ground.
+  interface Deck {
+    id: string;
+    line: readonly Vec2[];
+    widthM: number;
+    surface: (p: Vec2) => number;
+    underM: number;
+    ends: Vec2[];
+  }
+  const decks: Deck[] = [];
+  for (const l of links)
+    if (l.layer >= 1 && l.kind !== 'steps' && isFootbridge(city, l)) {
+      const profile: RoadHeight = {
+        lengthM: l.lengthM,
+        fromM: levels[l.from]! * 5,
+        toM: levels[l.to]! * 5,
+        deckM: l.layer * 5,
+        ...(walks[l.idx] && { lift: walks[l.idx] }),
+      };
+      decks.push({
+        id: l.id,
+        line: l.line,
+        widthM: l.widthM,
+        surface: (p) => gradeAt(profile, nearestOnPolyline(l.line, p).along) + paving,
+        underM: footbridgeSize.deckM,
+        ends: [walkNodes[l.from]!.pos, walkNodes[l.to]!.pos],
+      });
+    }
+  for (const r of city.roads)
+    if (raisedRoad(roads[r.idx]!))
+      decks.push({
+        id: r.id,
+        line: r.reference,
+        widthM: r.lanes.reduce((sum, l) => sum + city.lanes[l]!.widthM, 0),
+        surface: (p) => gradeAt(roads[r.idx]!, roadStation(r, p)),
+        underM: roadDeckM,
+        ends: [],
+      });
+  if (!decks.length) return { crossings: [], dipped: [] };
+  const deckIndex = new Flatbush(decks.length);
+  for (const d of decks) {
+    const b = boxOf(d.line);
+    deckIndex.add(b.minX, b.minY, b.maxX, b.maxY);
+  }
+  deckIndex.finish();
+
+  // The crossings: a deck's line over a path's, not where the two meet at a walk node.
+  const crossings: {
+    link: CWalkLink;
+    deck: Deck;
+    from: number;
+    to: number;
+    vertices: number[];
+    beforeM: number;
+  }[] = [];
+  for (const l of links) {
+    if (!eligible(l)) continue;
+    const b = boxOf(l.line);
+    for (const k of deckIndex.search(b.minX, b.minY, b.maxX, b.maxY)) {
+      const d = decks[k]!;
+      for (const hit of polylineCrossings(l.line, d.line)) {
+        if (d.ends.some((q) => Math.hypot(q.x - hit.point.x, q.y - hit.point.y) < 1)) continue;
+        const u = headingAtDistance(l.line, l.cumulative, hit.alongA);
+        const v = headingAtDistance(d.line, cumulativeLengths(d.line), hit.alongB);
+        const half = d.widthM / 2 / Math.max(0.3, Math.abs(Math.sin(u - v))) + l.widthM / 2;
+        crossings.push({
+          link: l,
+          deck: d,
+          from: Math.max(0, hit.alongA - half),
+          to: Math.min(l.lengthM, hit.alongA + half),
+          vertices: [],
+          beforeM: Infinity,
+        });
+      }
+    }
+  }
+  if (!crossings.length) return { crossings: [], dipped: [] };
+
+  // The graph: walk nodes are vertices 0..N-1, then each bank path's samples (`liftStepM`).
+  const N = walkNodes.length;
+  const pos: Vec2[] = walkNodes.map((n) => n.pos),
+    ownerOf: number[] = walkNodes.map(() => -1);
+  const sampled = new Map<number, { first: number; count: number; step: number }>();
+  const sample = (l: CWalkLink) => {
+    let entry = sampled.get(l.idx);
+    if (entry) return entry;
+    const count = Math.max(1, Math.ceil(l.lengthM / liftStepM));
+    entry = { first: pos.length - 1, count, step: l.lengthM / count };
+    sampled.set(l.idx, entry);
+    for (let i = 1; i < count; i++) {
+      pos.push(pointAtDistance(l.line, l.cumulative, i * entry.step));
+      ownerOf.push(l.idx);
+    }
+    return entry;
+  };
+  const vertex = (l: CWalkLink, i: number) => {
+    const { first, count } = sample(l);
+    return i <= 0 ? l.from : i >= count ? l.to : first + i;
+  };
+  const neighbors = (v: number, visit: (w: number, lengthM: number) => void) => {
+    const at =
+      v < N ? walkNodes[v]!.links.map((j) => links[j]!).filter(eligible) : [links[ownerOf[v]!]!];
+    for (const l of at) {
+      const { first, count, step } = sample(l);
+      const i = v === l.from ? 0 : v === l.to ? count : v - first;
+      if (i > 0) visit(vertex(l, i - 1), step);
+      if (i < count) visit(vertex(l, i + 1), step);
+    }
+  };
+
+  // The corridor: the water beside a vertex within its band.
+  const corridorOf = new Map<number, { levelM: number } | null>();
+  const corridor = (v: number) => {
+    let c = corridorOf.get(v);
+    if (c !== undefined) return c;
+    const w = beside(pos[v]!, 14);
+    c = w && w.awayM <= bankBandM(w.widthM) ? { levelM: w.levelM } : null;
+    corridorOf.set(v, c);
+    return c;
+  };
+  // Roads and junctions at grade, which a path crossing them meets at their height.
+  let atGrade: Flatbush | undefined, gradeRings: Vec2[][];
+  const onRoad = (p: Vec2) => {
+    if (!atGrade) {
+      gradeRings = [
+        ...city.roads
+          .filter((r) => !raisedRoad(roads[r.idx]!) && r.grade === 0)
+          .map((r) => r.surface),
+        ...city.nodes.filter((n) => n.grade === 0).map((n) => n.outline),
+      ].filter((ring) => ring.length >= 3);
+      atGrade = new Flatbush(Math.max(1, gradeRings.length));
+      for (const ring of gradeRings) {
+        const b = boxOf(ring);
+        atGrade.add(b.minX, b.minY, b.maxX, b.maxY);
+      }
+      if (!gradeRings.length) atGrade.add(0, 0, 0, 0);
+      atGrade.finish();
+    }
+    return atGrade
+      .search(p.x, p.y, p.x, p.y)
+      .some((i) => gradeRings[i] && pointInPolygon(p, [...gradeRings[i]!, gradeRings[i]![0]!]));
+  };
+  const pinOf = new Map<number, BankPin | null>();
+  const pin = (v: number): BankPin | undefined => {
+    let p = pinOf.get(v);
+    if (p !== undefined) return p ?? undefined;
+    p = null;
+    if (v < N) {
+      const node = walkNodes[v]!;
+      // A place's generated access link is not drawn and holds nothing; a mapped entrance does.
+      const at = node.links.map((j) => links[j]!).filter((l) => l.kind !== 'access');
+      if (at.length < 2) p = 'end';
+      else if (at.some((l) => l.kind === 'steps')) p = 'stairs';
+      else if (node.sourceIds.some((id) => source.walk?.nodes[id]?.entrance)) p = 'entrance';
+      else if (
+        at.some((l) => l.kind === 'crossing' || l.kind === 'sidewalk' || l.kind === 'corner')
+      )
+        p = 'road';
+      else if (!at.every(eligible)) p = 'junction';
+    }
+    if (!p && !corridor(v)) p = 'corridor';
+    // A junction with a path that leaves the corridor.
+    if (!p && v < N)
+      neighbors(v, (w) => {
+        if (!corridor(w)) p = 'corridor';
+      });
+    if (!p && onRoad(pos[v]!)) p = 'road';
+    pinOf.set(v, p);
+    return p ?? undefined;
+  };
+
+  // 2. What each sample under a deck asks: its floor (from the ground) for the headroom.
+  const target = new Map<number, number>();
+  for (const c of crossings) {
+    const { count, step } = sample(c.link);
+    const need = pathHeadroomM(c.link);
+    for (let i = Math.floor(c.from / step); i <= Math.min(count, Math.ceil(c.to / step)); i++) {
+      const v = vertex(c.link, i);
+      const p = pos[v]!;
+      const top = c.deck.surface(p);
+      if (top <= paving + 0.05) continue;
+      const under = top - c.deck.underM;
+      c.vertices.push(v);
+      c.beforeM = Math.min(c.beforeM, under - paving);
+      // No deeper than the water allows: the dip's flat bottom then ends at the deck, not where a
+      // ramp from an unreachable depth would cross the water's bound.
+      if (pin(v)) continue;
+      const floor = Math.max(under - need - paving, corridor(v)!.levelM + freeboardM);
+      if (floor < -1e-6) target.set(v, Math.min(target.get(v) ?? 0, floor));
+    }
+  }
+  const grade = footwayRampGrade;
+  /** Distances from `from` along the bank paths within `reach`; pins are reached, not passed. */
+  const heap = new MinHeap();
+  const distances = (from: number, reach: number) => {
+    const d = new Map<number, number>([[from, 0]]);
+    heap.push(from, 0);
+    for (let v = heap.pop(); v !== undefined; v = heap.pop()) {
+      const dv = heap.cost;
+      if (dv !== d.get(v) || (v !== from && pin(v))) continue;
+      neighbors(v, (w, length) => {
+        const dw = dv + length;
+        if (dw <= reach && dw < (d.get(w) ?? Infinity)) {
+          d.set(w, dw);
+          heap.push(w, dw);
+        }
+      });
+    }
+    return d;
+  };
+  // 3. The dip: from each target its depth held `roundM` on, then up at the grade (`dip`); the
+  // strict need, up at the grade from the target itself (`deep`).
+  const dip = new Map<number, number>(),
+    deep = new Map<number, number>();
+  for (const [t, h] of target)
+    for (const [v, d] of distances(t, -h / grade + 2 * roundM + liftStepM)) {
+      dip.set(v, Math.min(dip.get(v) ?? 0, h + grade * Math.max(0, d - roundM)));
+      deep.set(v, Math.min(deep.get(v) ?? 0, h + grade * d));
+    }
+  // The floor: the pins at the ground, each vertex no lower than the water beside it allows, both
+  // carried down at the grade; and what set it.
+  const floor = new Map<number, number>(),
+    floorBy = new Map<number, BankPin | 'water'>();
+  for (const v of dip.keys()) {
+    const c = corridor(v);
+    const own = pin(v) ? 0 : Math.min(0, c!.levelM + freeboardM);
+    floor.set(v, own);
+    floorBy.set(v, pin(v) ?? 'water');
+    heap.push(v, -own);
+  }
+  for (let v = heap.pop(); v !== undefined; v = heap.pop()) {
+    const h = -heap.cost;
+    if (h !== floor.get(v)) continue;
+    neighbors(v, (w, length) => {
+      const down = h - grade * length;
+      if (!floor.has(w) || down <= floor.get(w)!) return;
+      floor.set(w, down);
+      floorBy.set(w, floorBy.get(v)!);
+      heap.push(w, -down);
+    });
+  }
+  const H = new Map<number, number>();
+  for (const [v, h] of dip) H.set(v, pin(v) ? 0 : Math.min(0, Math.max(h, floor.get(v)!)));
+
+  // Each path's profile, rounded: the mean over `roundM` either side, no deeper than the strict
+  // need and no lower than the floor.
+  const touched = new Set([...H.keys()].filter((v) => v >= N).map((v) => ownerOf[v]!));
+  for (const v of H.keys())
+    if (v < N) for (const j of walkNodes[v]!.links) if (eligible(links[j]!)) touched.add(j);
+  const final = new Map<number, number>(),
+    dipped: number[] = [];
+  for (const j of [...touched].sort((a, b) => a - b)) {
+    const l = links[j]!;
+    const { count, step } = sample(l);
+    const values = Array.from({ length: count + 1 }, (_, k) => H.get(vertex(l, k)) ?? 0);
+    const reach = Math.max(1, Math.round(roundM / step));
+    const profile = values.map((h, k) => {
+      const v = vertex(l, k);
+      if (k === 0 || k === count || !H.has(v) || pin(v)) return h;
+      const r = Math.min(reach, k, count - k);
+      let sum = 0;
+      for (let i = k - r; i <= k + r; i++) sum += values[i]!;
+      const h2 = Math.max(floor.get(v)!, Math.min(sum / (2 * r + 1), deep.get(v)!, 0));
+      final.set(v, h2);
+      return h2;
+    });
+    if (!profile.some((h) => h < -1e-6)) continue;
+    walks[j] = Float64Array.from(profile);
+    dipped.push(j);
+  }
+  for (const [v, h] of H) if (!final.has(v)) final.set(v, h);
+
+  // One report per path and deck: a path that crosses a deck's line twice keeps the worse.
+  const report = new Map<string, BankCrossing>();
+  for (const c of crossings) {
+    if (!c.vertices.length || c.beforeM >= pathHeadroomM(c.link) - 0.01) continue;
+    const need = pathHeadroomM(c.link);
+    let worst = c.vertices[0]!,
+      afterM = Infinity;
+    for (const v of c.vertices) {
+      const room = c.deck.surface(pos[v]!) - c.deck.underM - (final.get(v) ?? 0) - paving;
+      if (room < afterM) [worst, afterM] = [v, room];
+    }
+    const floorM = Math.min(...c.vertices.map((v) => final.get(v) ?? 0));
+    const water = corridor(worst);
+    const key = `${c.link.idx} ${c.deck.id}`;
+    if ((report.get(key)?.afterM ?? Infinity) <= afterM) continue;
+    report.set(key, {
+      link: c.link.idx,
+      deck: c.deck.id,
+      needM: need,
+      beforeM: c.beforeM,
+      afterM,
+      corridor: !!water,
+      ...(afterM < need - 0.01 && { cappedBy: pin(worst) ?? floorBy.get(worst) ?? 'water' }),
+      floorM,
+      ...(water && { aboveWaterM: floorM - water.levelM }),
+    });
+  }
+  return { crossings: [...report.values()], dipped };
 }

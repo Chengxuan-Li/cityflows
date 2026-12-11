@@ -11,6 +11,7 @@ import {
   Object3D,
 } from 'three';
 import {
+  distance,
   nearestOnPolyline,
   pointInPolygon,
   preparePolygon,
@@ -23,6 +24,7 @@ import { walkGeometry, type WalkShape } from '../render/walk-geometry';
 import type { ContextAreaFeature, ContextFeature, HandrailSide } from '../schema';
 import { roadSurfaceAt, type cityHeights } from './heights';
 import { walkHeight } from './walk';
+import { groundFootprint } from './water';
 
 type Heights = ReturnType<typeof cityHeights>;
 
@@ -51,6 +53,8 @@ export const footbridgeSize = {
   /** TASK-275: a bridge track's deck reaches this far from its centre line (half a bed, the
    * deck's 1 m beyond it, and a margin). */
   trackOverM: 3.5,
+  /** TASK-519: a bank path's retaining edge stands this far above the ground, a kerb's height. */
+  copingM: 0.1,
 };
 
 /** A walkable surface or a building, to tell an open deck edge (a drop) from one that meets
@@ -124,6 +128,8 @@ interface Way {
 
 interface Model {
   bridges: Way[];
+  /** TASK-519: bank paths dipped under a deck. */
+  cuts: Way[];
   /** TASK-275: stair flights off the decks whose handrails OSM maps, and covered ways at grade. */
   flights: Way[];
   coveredGround: Way[];
@@ -147,6 +153,7 @@ function model(city: CompiledCity, source: CityGeometry, heights: Heights): Mode
   const shapes = walkGeometry(city, source);
   const floors: Floor[] = [];
   const bridges: Way[] = [],
+    cuts: Way[] = [],
     flights: Way[] = [],
     coveredGround: Way[] = [];
   for (const shape of shapes) {
@@ -170,6 +177,7 @@ function model(city: CompiledCity, source: CityGeometry, heights: Heights): Mode
       Math.abs(z(l.line[0]!) - z(l.line.at(-1)!)) >= 0.3
     )
       flights.push(way);
+    if (heights.bankDips.has(l.idx)) cuts.push(way);
     if (
       way.covered &&
       l.layer === 0 &&
@@ -242,6 +250,7 @@ function model(city: CompiledCity, source: CityGeometry, heights: Heights): Mode
   }
   const result: Model = {
     bridges,
+    cuts,
     flights,
     coveredGround,
     floors,
@@ -324,6 +333,9 @@ export interface FootbridgeCounts {
   lightCanopies: number;
   lightCanopyM2: number;
   lightCanopyPosts: number;
+  /** TASK-519: bank paths dipped under a deck, and the length of their retaining edges. */
+  bankCuts: number;
+  bankWallM: number;
 }
 
 /** Decks with depth and fascias, railings along open edges, piers and canopy posts; TASK-275:
@@ -381,7 +393,7 @@ export function buildFootbridges(city: CompiledCity, source: CityGeometry, heigh
    * canopy or any `building=roof`) above it, a building taller than it, a road, junction, walk or
    * platform surface more than 1 m above it, or a bridge track's deck (within `trackOverM` of its
    * centre line) more than 1 m above it; TASK-518: or a footbridge deck whose underside is above it. */
-  const over = (p: Vec2, z: number) => {
+  const over = (p: Vec2, z: number, cut: boolean) => {
     for (const { ring, box, under } of roofRings)
       if (
         p.x >= box[0] &&
@@ -395,7 +407,13 @@ export function buildFootbridges(city: CompiledCity, source: CityGeometry, heigh
     for (const i of m.floorIndex.search(p.x, p.y, p.x, p.y)) {
       const floor = m.floors[i]!;
       // TASK-518: a footbridge's deck covers a way it crosses at any height its underside clears.
-      if (floor.inside(p) && (floor.z(p) > z + 1 || (floor.bridge && floor.z(p) - size.deckM > z)))
+      // TASK-519: a surface at grade does not cover a bank path dipped below the ground beside it:
+      // it ends at the cut's edge.
+      if (
+        floor.inside(p) &&
+        !(cut && floor.z(p) - ground(p) < 0.3) &&
+        (floor.z(p) > z + 1 || (floor.bridge && floor.z(p) - size.deckM > z))
+      )
         return true;
     }
     if (m.trackIndex)
@@ -426,6 +444,8 @@ export function buildFootbridges(city: CompiledCity, source: CityGeometry, heigh
     lightCanopies: 0,
     lightCanopyM2: 0,
     lightCanopyPosts: 0,
+    bankCuts: m.cuts.length,
+    bankWallM: 0,
   };
   const quad = (target: number[], a: number[], b: number[], c: number[], d: number[]) =>
     target.push(...a, ...b, ...c, ...a, ...c, ...d);
@@ -638,6 +658,7 @@ export function buildFootbridges(city: CompiledCity, source: CityGeometry, heigh
     const d = { x: (b.x - a.x) / length, y: (b.y - a.y) / length },
       n = { x: d.y, y: -d.x };
     const half = Math.min(l.widthM, 3) / 2;
+    const cut = heights.bankDips.has(l.idx);
     const station = (p: Vec2) => (p.x - a.x) * d.x + (p.y - a.y) * d.y;
     const at = (s: number, across: number) => ({
       x: a.x + d.x * s + n.x * across,
@@ -649,7 +670,7 @@ export function buildFootbridges(city: CompiledCity, source: CityGeometry, heigh
       const s = ((i + 0.5) * length) / steps;
       const clear = [0, half - 0.1, 0.1 - half].every((across) => {
         const p = at(s, across);
-        return !over(p, z(p));
+        return !over(p, z(p), cut);
       });
       if (!clear) continue;
       const s0 = (i * length) / steps,
@@ -732,6 +753,53 @@ export function buildFootbridges(city: CompiledCity, source: CityGeometry, heigh
       const inset = { x: mid.x - nx * 0.1, y: mid.y - ny * 0.1 };
       if (side && addPost(inset, zm, zm + size.canopyM, size.canopyPostSpacingM, side))
         counts.lightCanopyPosts++;
+    });
+  }
+  // TASK-519: a bank path dipped under a deck runs in a cut, as TASK-509's rail cuttings: the
+  // ground opens over its paving (the stencil the water's footprint marks) and a retaining edge
+  // stands on each side below the ground, from under the paving to a coping `copingM` above the
+  // ground; none where the side meets another walk surface at the path's height (a dipped path
+  // going on). The paving is the cut's floor; a slope would need room the bank's land use and
+  // the river wall seldom leave, and a dip of at most 1.4 m reads as a wall.
+  const open: number[] = [];
+  for (const { shape, z } of m.cuts) {
+    const below = (p: Vec2) => z(p) - ground(p) < 0.12;
+    // Split to 2 m at the longest edge, as the paving is drawn, so the opening ends with the dip.
+    const opening = (tri: Vec2[]) => {
+      const lengths = tri.map((p, i) => distance(p, tri[(i + 1) % 3]!));
+      const edge = lengths.indexOf(Math.max(...lengths));
+      if (lengths[edge]! > 2) {
+        const [a, b, c] = [tri[edge]!, tri[(edge + 1) % 3]!, tri[(edge + 2) % 3]!];
+        const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+        opening([a, mid, c]);
+        opening([mid, b, c]);
+      } else if (tri.some(below)) for (const p of tri) open.push(p.x, 0, p.y);
+    };
+    for (const tri of shape.polygons) opening(tri);
+    boundary(shape, ({ p0, p1, mid, lengthM }, nx, ny) => {
+      const zm = z(mid);
+      if (zm - ground(mid) > -0.02) return;
+      const q = { x: mid.x + nx * 0.3, y: mid.y + ny * 0.3 };
+      for (const i of m.floorIndex.search(q.x, q.y, q.x, q.y)) {
+        const floor = m.floors[i]!;
+        if (
+          floor.shape &&
+          floor.shape !== shape &&
+          floor.inside(q) &&
+          Math.abs(floor.z(q) - zm) < 0.2
+        )
+          return;
+      }
+      const z0 = z(p0),
+        z1 = z(p1);
+      quad(
+        deck,
+        [p0.x, z0 - 0.2, p0.y],
+        [p1.x, z1 - 0.2, p1.y],
+        [p1.x, ground(p1) + size.copingM, p1.y],
+        [p0.x, ground(p0) + size.copingM, p0.y],
+      );
+      counts.bankWallM += lengthM;
     });
   }
   // Bridges: groups of raised ways joined at a raised walk node (not through the ground).
@@ -900,10 +968,21 @@ export function buildFootbridges(city: CompiledCity, source: CityGeometry, heigh
     postMesh.setMatrixAt(i, transform.matrix);
   });
   group.add(pierMesh, postMesh);
+  // TASK-519: the cut's opening in the ground (flat ground only: on terrain no path dips).
+  const footprint = open.length
+    ? groundFootprint(
+        new BufferGeometry().setAttribute('position', new Float32BufferAttribute(open, 3)),
+      )
+    : undefined;
+  if (footprint) {
+    footprint.name = 'bank cut footprint';
+    group.add(footprint);
+  }
+  counts.bankWallM = Math.round(counts.bankWallM);
   counts.railingM = Math.round(counts.railingM);
   counts.centerRailM = Math.round(counts.centerRailM);
   counts.lightCanopyM2 = Math.round(counts.lightCanopyM2);
-  return { group, counts, piers };
+  return { group, counts, piers, opensGround: !!footprint };
 }
 
 function pointOn(link: CWalkLink, s: number): Vec2 {
