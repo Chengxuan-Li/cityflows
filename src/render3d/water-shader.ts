@@ -39,6 +39,28 @@ import { fairWeather, skyGlsl, skyUniforms, type Weather } from './effects';
 //   direction. Rain roughens the surface: 511's rain is moderate, taken as 5 mm/h (the AMS's
 //   moderate rain is 2.5 to 7.6 mm/h), and 10 mm/h adds 0.02 to the slope variance (an
 //   assumption). Snow settles on water without stirring it.
+// TASK-518 (owner, 2026-12-11: "smoke texture for reflectivity", the reference a golden-hour canal):
+// - Cat's-paws and slicks: wind gusts roughen open water in patches tens of metres across, which
+//   reflect duller and bluer (rippled, so they mirror more of the sky overhead) beside calm slicks
+//   that mirror the low sky brightly. A "smoke" field, domain-warped value noise (Quilez's fbm of
+//   fbm) about `smoke.scaleM` across and longer along the wind, sets where: 1 on a slick, 0 in a
+//   cat's-paw. It drifts with the gusts at `smoke.driftShare` of the wind speed and with the
+//   current (in the flow map's two phases, unshifted, so the blend is the same field), and changes
+//   shape slowly. Its contrast and drift are perceptual choices, not measurements. A cat's-paw
+//   ripples more (`ripplePaw` against `rippleSlick`), roughens by 0.004 of slope variance (Cox and
+//   Munk's slicks against a 3 m/s sea: about that much) and mirrors less (Standard: 0.5 against
+//   1.15 of the calm-water mirror) and higher up the sky.
+//   Rain makes the whole surface a cat's-paw.
+// - Ripples: wind ripples 2.2 and 0.9 m long, crests across the wind (2.6 times longer than wide),
+//   a perceptual stand-in for the wave groups the four waves leave out; they fade under four pixels
+//   into roughness, as the waves do, and grow with the wind.
+// - Reflections streak: a facet tilted toward the viewer by s turns the reflected ray up by 2s, one
+//   tilted sideways turns it by only 2s sin(e), e the view's elevation over the water (from
+//   r = d - 2(d.n)n). So a reflection spreads sin(e) times less across the view than along it: at
+//   a low view, long streaks. The scene is sampled over that cone, along the view in three taps
+//   (`waterStreaks`), across it by the mip chain; the ripples shift it as far sideways as along
+//   the view on the screen, so they break the streaks into wobbles (a perceptual choice: by the
+//   law above they would move it sin(e) as far).
 
 const g = 9.81;
 
@@ -76,6 +98,66 @@ export function fetchLimitedWaves(speedMS: number, fetchM: number) {
 /** Typical mean surface speed by waterway class, m/s. */
 export const currentMS: Record<string, number> = { river: 0.8, stream: 0.5, canal: 0.1 };
 
+/** TASK-518: the smoke field of cat's-paws and slicks (see the header): its size across the
+ * wind, m, and how much longer it is along it; the warp; the share of the wind speed it drifts at;
+ * how fast it changes shape, noise cells a second; and the noise values mapped to 0 and 1. */
+export const smoke = {
+  scaleM: 14,
+  stretch: 2.2,
+  warp: 1.4,
+  driftShare: 0.15,
+  evolvePerS: 0.003,
+  low: 0.32,
+  high: 0.68,
+};
+
+/** How the smoke field drifts under `wind`, m/s (x east, z south). */
+export const smokeDrift = (wind: WaterWind) => ({
+  x: wind.toward.x * wind.speedMS * smoke.driftShare,
+  z: wind.toward.z * wind.speedMS * smoke.driftShare,
+});
+
+const fract = (x: number) => x - Math.floor(x);
+const hash = (x: number, y: number) => fract(Math.sin(x * 127.1 + y * 311.7) * 43758.5453);
+function valueNoise(x: number, y: number) {
+  const ix = Math.floor(x),
+    iy = Math.floor(y);
+  const fx = x - ix,
+    fy = y - iy;
+  const ux = fx * fx * (3 - 2 * fx),
+    uy = fy * fy * (3 - 2 * fy);
+  const a = hash(ix, iy) + (hash(ix + 1, iy) - hash(ix, iy)) * ux;
+  const b = hash(ix, iy + 1) + (hash(ix + 1, iy + 1) - hash(ix, iy + 1)) * ux;
+  return a + (b - a) * uy;
+}
+const smoothstep = (a: number, b: number, x: number) => {
+  const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
+  return t * t * (3 - 2 * t);
+};
+
+/** The smoke field at (x, z) at `timeS` under `wind` on still water, 0 (a cat's-paw) to 1 (a
+ * slick): the shader's `waterSmokeAt` (double precision here, single there). */
+export function smokeAt(x: number, z: number, timeS: number, wind: WaterWind) {
+  const drift = smokeDrift(wind);
+  const px = x - drift.x * timeS,
+    pz = z - drift.z * timeS;
+  const w = Math.hypot(wind.toward.x, wind.toward.z);
+  const wx = wind.toward.x / w,
+    wz = wind.toward.z / w;
+  let u = (px * wx + pz * wz) / smoke.stretch / smoke.scaleM;
+  let v = (-px * wz + pz * wx) / smoke.scaleM;
+  const e = timeS * smoke.evolvePerS;
+  const warpU = valueNoise(u + 1.7 + e, v + 9.2 + e) - 0.5;
+  const warpV = valueNoise(u + 8.3 - e, v + 2.8 - e) - 0.5;
+  u += smoke.warp * warpU;
+  v += smoke.warp * warpV;
+  const f =
+    0.5 * valueNoise(u, v) +
+    0.3 * valueNoise(2.03 * u + 5.1, 2.03 * v + 5.1) +
+    0.2 * valueNoise(4.11 * u + 1.3, 4.11 * v + 1.3);
+  return smoothstep(smoke.low, smoke.high, f);
+}
+
 /** Sets the wave heights and lengths of a water surface (its `fetch` per vertex, kept in
  * `userData.fetch`) for `wind`, and the shared wind and rain uniforms. */
 export function setWaterWind(geometry: BufferGeometry, wind: WaterWind) {
@@ -87,6 +169,7 @@ export function setWaterWind(geometry: BufferGeometry, wind: WaterWind) {
   }
   wave.needsUpdate = true;
   waterUniforms.waterWind.value.set(wind.toward.x, wind.toward.z);
+  waterUniforms.waterWindMs.value = wind.speedMS;
   waterUniforms.waterRain.value = Math.min(1, wind.rainMmH / 10);
 }
 
@@ -94,6 +177,7 @@ export function setWaterWind(geometry: BufferGeometry, wind: WaterWind) {
 export const waterUniforms = {
   waterTime: { value: 0 },
   waterWind: { value: new Vector2(lightBreeze.toward.x, lightBreeze.toward.z) },
+  waterWindMs: { value: lightBreeze.speedMS },
   waterRain: { value: 0 },
   reflectScene: { value: 0 },
   reflectMap: { value: null as Texture | null },
@@ -128,8 +212,9 @@ vReflectUv = reflectTextureMatrix * waterWorld;
 vReflectView = ( reflectView * waterWorld ).xyz;
 `;
 
+const f = (x: number) => x.toFixed(4);
 const fragmentDeclarations = `
-uniform float waterTime, waterRain, reflectScene, reflectHeight, reflectLods, tanHalfFov;
+uniform float waterTime, waterRain, waterWindMs, reflectScene, reflectHeight, reflectLods, tanHalfFov;
 uniform vec2 waterWind;
 uniform sampler2D reflectMap, reflectDepth;
 uniform mat4 reflectTextureMatrix, reflectView, reflectProjectionInverse;
@@ -140,6 +225,8 @@ ${skyGlsl}
 // The wave-tilted normal (world and view space) and the slope variance left unresolved.
 vec3 waterN, waterNView;
 float waterSigma2;
+// TASK-518: the smoke field here, 1 on a calm slick, 0 in a cat's-paw.
+float waterSmokeM;
 const float WATER_G = 9.81;
 // The light the water sends up from below, as a share of the palette's water colour lit as land.
 const float WATER_BODY = 0.55;
@@ -149,6 +236,12 @@ const float WATER_MIRROR_SIGMA2 = 0.03;
 // The flow map's cycle, s: two layers half a cycle apart cross-fade, so the pattern drifts with
 // the current without stretching (Vlachos, "Water flow in Portal 2", 2010).
 const float WATER_CYCLE = 6.0;
+// TASK-518: the smoke field (smoke in the TypeScript above) and the ripples' slope amplitude in a
+// cat's-paw and on a slick, at 3 m/s.
+const float SMOKE_SCALE = ${f(smoke.scaleM)}, SMOKE_STRETCH = ${f(smoke.stretch)}, SMOKE_WARP = ${f(smoke.warp)};
+const float SMOKE_DRIFT = ${f(smoke.driftShare)}, SMOKE_EVOLVE = ${f(smoke.evolvePerS)};
+const float SMOKE_LOW = ${f(smoke.low)}, SMOKE_HIGH = ${f(smoke.high)};
+const float RIPPLE_PAW = 0.05, RIPPLE_SLICK = 0.014;
 
 float waterHash( vec2 p ) {
   return fract( sin( dot( p, vec2( 127.1, 311.7 ) ) ) * 43758.5453 );
@@ -163,6 +256,27 @@ vec2 waterNoiseGradient( vec2 p ) {
   float k4 = a - b - c + d;
   return du * vec2( b - a + k4 * u.y, c - a + k4 * u.x );
 }
+float waterValue( vec2 p ) {
+  vec2 i = floor( p ), f = fract( p );
+  vec2 u = f * f * ( 3.0 - 2.0 * f );
+  return mix( mix( waterHash( i ), waterHash( i + vec2( 1.0, 0.0 ) ), u.x ),
+    mix( waterHash( i + vec2( 0.0, 1.0 ) ), waterHash( i + vec2( 1.0, 1.0 ) ), u.x ), u.y );
+}
+// TASK-518: the smoke field at p (m, already moved by its drift): domain-warped value noise in the
+// wind's frame, longer along the wind, changing shape slowly; 0 in a cat's-paw, 1 on a slick.
+float waterSmokeAt( vec2 p ) {
+  vec2 w = normalize( waterWind );
+  vec2 u = vec2( dot( p, w ) / SMOKE_STRETCH, dot( p, vec2( -w.y, w.x ) ) ) / SMOKE_SCALE;
+  float e = waterTime * SMOKE_EVOLVE;
+  u += SMOKE_WARP * ( vec2( waterValue( u + vec2( 1.7, 9.2 ) + e ), waterValue( u + vec2( 8.3, 2.8 ) - e ) ) - 0.5 );
+  float f = 0.5 * waterValue( u ) + 0.3 * waterValue( 2.03 * u + 5.1 ) + 0.2 * waterValue( 4.11 * u + 1.3 );
+  return smoothstep( SMOKE_LOW, SMOKE_HIGH, f );
+}
+// The smoke field drifting with the gusts (not the current) at p: for a style that samples it
+// elsewhere than this fragment.
+float waterSmokeHere( vec2 p ) {
+  return waterSmokeAt( p - normalize( waterWind ) * waterWindMs * SMOKE_DRIFT * waterTime );
+}
 // One directional wave of wavelength λ and slope amplitude s (a k), travelling at the deep-water
 // speed. Shorter than four pixels, it fades and its slope variance s² / 2 becomes roughness.
 void waterWave( inout vec2 slope, inout float lost, vec2 p, vec2 dir, float lambda, float s, float pixel ) {
@@ -171,10 +285,21 @@ void waterWave( inout vec2 slope, inout float lost, vec2 p, vec2 dir, float lamb
   slope += dir * ( s * keep * cos( k * dot( dir, p ) - sqrt( WATER_G * k ) * waterTime ) );
   lost += 0.5 * s * s * ( 1.0 - keep * keep );
 }
-vec2 waterSlope( vec2 p, float pixel, inout float lost ) {
+vec2 waterSlope( vec2 p, float pixel, float ripple, inout float lost ) {
   vec2 slope = vec2( 0.0 );
   float hs = vWave.x, lp = max( vWave.y, 1e-3 );
   vec2 w = normalize( waterWind );
+  // TASK-518: wind ripples, crests across the wind, drifting downwind as they change.
+  vec2 across = vec2( -w.y, w.x );
+  vec2 q = vec2( dot( p, w ), dot( p, across ) );
+  for ( int i = 0; i < 2; i++ ) {
+    float lambda = i == 0 ? 2.2 : 0.9;
+    float keep = clamp( lambda / ( 4.0 * pixel ) - 1.0, 0.0, 1.0 );
+    vec2 g = waterNoiseGradient( q / vec2( lambda, 2.6 * lambda ) - vec2( waterTime * ( i == 0 ? 0.18 : 0.3 ), 0.0 ) + float( i ) * 7.3 );
+    vec2 r = ripple * keep * vec2( g.x, g.y / 2.6 );
+    slope += w * r.x + across * r.y;
+    lost += 0.35 * ripple * ripple * ( 1.0 - keep * keep );
+  }
   // Amplitudes a_i = √2 (Hs / 4) c_i with Σ c_i² = 1 (so 4σ = Hs), c falling as the wavelength.
   const vec4 c = vec4( 0.8063, 0.4838, 0.2903, 0.1774 );
   const vec4 lengths = vec4( 1.0, 0.61, 0.37, 0.23 );
@@ -201,27 +326,35 @@ void waterSurface() {
   float lost = 0.0;
   vec2 slope;
   vec2 current = vFlow.xy;
+  vec2 gusts = p - normalize( waterWind ) * waterWindMs * SMOKE_DRIFT * waterTime;
+  // The ripples grow with the wind, from a breath at 0.75 m/s to twice the breeze's at 6 m/s.
+  float breeze = clamp( waterWindMs / 3.0, 0.25, 2.0 );
   if ( dot( current, current ) > 1e-8 ) {
     float t0 = fract( waterTime / WATER_CYCLE ), t1 = fract( t0 + 0.5 );
     float w0 = 1.0 - abs( 2.0 * t0 - 1.0 );
+    waterSmokeM = mix( waterSmokeAt( gusts - current * ( t1 * WATER_CYCLE ) ), waterSmokeAt( gusts - current * ( t0 * WATER_CYCLE ) ), w0 );
+    waterSmokeM *= 1.0 - 0.8 * waterRain;
+    float ripple = mix( RIPPLE_PAW, RIPPLE_SLICK, waterSmokeM ) * breeze;
     float lost0 = 0.0, lost1 = 0.0;
-    vec2 s0 = waterSlope( p - current * ( t0 * WATER_CYCLE ), pixel, lost0 );
-    vec2 s1 = waterSlope( p - current * ( t1 * WATER_CYCLE ) + vec2( 37.0, 17.0 ), pixel, lost1 );
+    vec2 s0 = waterSlope( p - current * ( t0 * WATER_CYCLE ), pixel, ripple, lost0 );
+    vec2 s1 = waterSlope( p - current * ( t1 * WATER_CYCLE ) + vec2( 37.0, 17.0 ), pixel, ripple, lost1 );
     slope = mix( s1, s0, w0 );
     lost = mix( lost1, lost0, w0 );
   } else {
-    slope = waterSlope( p, pixel, lost );
+    waterSmokeM = waterSmokeAt( gusts ) * ( 1.0 - 0.8 * waterRain );
+    slope = waterSlope( p, pixel, mix( RIPPLE_PAW, RIPPLE_SLICK, waterSmokeM ) * breeze, lost );
   }
   waterN = normalize( vec3( -slope.x, 1.0, -slope.y ) );
   waterNView = normalize( ( viewMatrix * vec4( waterN, 0.0 ) ).xyz );
-  waterSigma2 = lost + 0.003 + 0.02 * waterRain;
+  waterSigma2 = lost + 0.003 + 0.004 * ( 1.0 - waterSmokeM ) + 0.02 * waterRain;
 }
 // The blur's widest mip level: a drawn style may hold it lower (style-looks.ts).
 float waterLodCap = 32.0;
 // The reflected scene seen in the water at this point moved along the water by 'along' (m), for
 // the surface normal n with slope variance s2; its colour carries its coverage (alpha). Clear
-// where the point leaves the picture.
-vec4 waterScene( vec3 n, float s2, vec2 along ) {
+// where the point leaves the picture. 'taps' samples along the view (1 or 3), the rest of the cone
+// by the mip chain.
+vec4 waterSceneTaps( vec3 n, float s2, vec2 along, const int taps ) {
   vec4 shift = vec4( along.x, 0.0, along.y, 0.0 );
   vec4 projected = vReflectUv + reflectTextureMatrix * shift;
   vec2 uv = projected.xy / projected.w;
@@ -232,20 +365,44 @@ vec4 waterScene( vec3 n, float s2, vec2 along ) {
   // an object beside it still shows instead of stopping in half-resolution steps.
   vec4 hit = reflectProjectionInverse * vec4( vec3( uv, depth ) * 2.0 - 1.0, 1.0 );
   float toSurface = distance( cameraPosition, at );
-  float reach = depth < 1.0 ? distance( hit.xyz / hit.w, vReflectView + ( reflectView * shift ).xyz ) : toSurface;
-  // A facet tilted by s moves the reflected point by about 2 s L, seen from D + L away: as far on
-  // the screen as a point on the water moved 2 s L D / (D + L).
-  vec3 moved = at + vec3( n.x, 0.0, n.z ) * ( 2.0 * reach * toSurface / ( toSurface + reach ) );
-  vec4 shifted = reflectTextureMatrix * vec4( moved, 1.0 );
-  // Rough water spreads the reflection over a cone of about 2σ: 2σL metres at the reflected
-  // point, in pixels of the target seen from D + L.
+  // (Within 40 m: the streaks below would otherwise draw the scene across the whole sky.)
+  float reach = depth < 1.0 ? distance( hit.xyz / hit.w, vReflectView + ( reflectView * shift ).xyz ) : min( toSurface, 40.0 );
+  // A facet tilted by s along the view turns the reflected ray by 2s (TASK-518, the header): it
+  // moves the reflected point 2 s L, seen from D + L away, as far on the screen as a point on the
+  // water moved 2 s L D / (D + L) / sin(e) along the view. Sideways the ray turns by only
+  // 2s sin(e), too little at a low view for the ripples to break a streak as the eye sees them do:
+  // the shift across is taken as the one along, seen on the screen (a perceptual choice).
+  vec3 eye = ( cameraPosition - at ) / toSurface;
+  float rise = clamp( eye.y, 0.1, 1.0 );
+  vec2 away = normalize( -eye.xz + vec2( 1e-5, 0.0 ) ), across = vec2( -away.y, away.x );
+  float k = 2.0 * reach * toSurface / ( toSurface + reach );
+  vec2 tilt = away * ( dot( n.xz, away ) / rise ) + across * dot( n.xz, across );
+  vec3 moved = at + vec3( tilt.x, 0.0, tilt.y ) * k;
+  // Rough water spreads the reflection over a cone of about 2σ: 2σL metres at the reflected point
+  // along the view, sin(e) of that across, in pixels of the target seen from D + L. Three taps
+  // along the view, at the shift of facets tilted 0.4σ either way, draw it into a streak still
+  // read as the thing it reflects; the mip level blurs the rest (and between the taps).
   float metresPerPixel = ( toSurface + reach ) * 2.0 * tanHalfFov / reflectHeight;
-  float lod = clamp( log2( max( 1.0, 2.0 * sqrt( s2 ) * reach / metresPerPixel ) ), 0.0, min( reflectLods, waterLodCap ) );
-  // Off the picture (cropped to the water on screen), nothing.
-  vec2 shiftedUv = shifted.xy / shifted.w;
-  return all( greaterThanEqual( shiftedUv, vec2( 0.0 ) ) ) && all( lessThanEqual( shiftedUv, vec2( 1.0 ) ) )
-    ? textureLod( reflectMap, shiftedUv, lod )
-    : vec4( 0.0 );
+  float spread = 2.0 * sqrt( s2 ) * reach / metresPerPixel;
+  float lod = clamp( log2( max( 1.0, taps == 1 ? spread : max( spread * rise, spread * 0.35 ) ) ), 0.0, min( reflectLods, waterLodCap ) );
+  vec4 sum = vec4( 0.0 );
+  for ( int i = 0; i < taps; i++ ) {
+    float o = taps == 1 ? 0.0 : float( i - 1 ) * 0.4;
+    vec4 shifted = reflectTextureMatrix * vec4( moved + vec3( away.x, 0.0, away.y ) * ( o * sqrt( s2 ) * k / rise ), 1.0 );
+    vec2 shiftedUv = shifted.xy / shifted.w;
+    // Off the picture (cropped to the water on screen), nothing.
+    sum += all( greaterThanEqual( shiftedUv, vec2( 0.0 ) ) ) && all( lessThanEqual( shiftedUv, vec2( 1.0 ) ) )
+      ? textureLod( reflectMap, shiftedUv, lod )
+      : vec4( 0.0 );
+  }
+  return sum / float( taps );
+}
+vec4 waterScene( vec3 n, float s2, vec2 along ) {
+  return waterSceneTaps( n, s2, along, 1 );
+}
+// TASK-518: the reflection drawn out along the view into streaks, as rough water spreads it.
+vec4 waterStreaks( vec3 n, float s2 ) {
+  return waterSceneTaps( n, s2, vec2( 0.0 ), 3 );
 }
 // The reflected scene at this point moved along the water, at mip level lod, without the waves'
 // shift: for the drawn styles' streaks of light.
@@ -285,18 +442,21 @@ vec3 waterView = normalize( cameraPosition - vWaterWorld );
 float waterCos = saturate( dot( waterN, waterView ) );
 float waterFresnel = 0.0201 + 0.9799 * pow( 1.0 - waterCos, 5.0 );
 vec3 waterRay = reflect( -waterView, waterN );
-waterRay.y = abs( waterRay.y );
+// A cat's-paw's ripples turn most of its facets' rays up: it mirrors the sky higher up, bluer and
+// darker than a slick's horizon (TASK-518).
+waterRay.y = abs( waterRay.y ) + 0.12 * ( 1.0 - waterSmokeM );
 vec3 waterEnvironment = skyColour( normalize( waterRay ) );
 if ( reflectScene > 0.5 ) {
-  vec4 scene = waterScene( waterN, waterSigma2, vec2( 0.0 ) );
+  vec4 scene = waterStreaks( waterN, waterSigma2 );
   // The target is cleared to transparent black, so its colours carry their coverage.
   waterEnvironment = scene.rgb + ( 1.0 - scene.a ) * waterEnvironment;
 }
 // Calm water reads as a near mirror: at the map's 30 to 60 degrees Fresnel gives 2 to 6%, yet a
 // photograph of a canal from there shows its reflections clearly, because the water itself is dark
 // and the eye and the camera adapt to it. With no such adaptation here, the reflection is raised to
-// WATER_MIRROR on calm water, fading as the waves roughen it.
-float waterReflectance = max( waterFresnel, WATER_MIRROR * exp( -waterSigma2 / WATER_MIRROR_SIGMA2 ) );
+// WATER_MIRROR on calm water, fading as the waves roughen it; a slick at 1.15 of it, a cat's-paw at
+// 0.5 (TASK-518).
+float waterReflectance = max( waterFresnel, WATER_MIRROR * mix( 0.5, 1.15, waterSmokeM ) * exp( -waterSigma2 / WATER_MIRROR_SIGMA2 ) );
 vec3 outgoingLight = mix( diffuseLight, waterEnvironment, waterReflectance ) + reflectedLight.directSpecular;
 `;
 

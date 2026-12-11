@@ -787,6 +787,8 @@ const waterFrame = `vec3 wv = normalize(cameraPosition - vWaterWorld);
     // calm water's, so a canal reads glassy where the physical surface would blur it as a lake's.
     float wS2 = mix(0.003, waterSigma2, 0.2);
     float wCalm = exp(-wS2 / 0.03);
+    // TASK-518: the smoke field (water-shader.ts), 1 on a calm slick, 0 in a cat's-paw.
+    float wSmoke = waterSmokeM;
     vec3 wEye = normalize(vViewPosition);`;
 /** The style's sky toward the unit direction `r`: TASK-510's with the style's horizon, else the
  * frame pass's gradient. */
@@ -796,35 +798,33 @@ const styleSky = (r: string) =>
 /** The model city's water (docs/decisions/2026-12-09-model-city-style.md), after living-boston's
  * (MIT): a dark green body that deepens away from the banks, the sky and the scene mixed in by
  * Fresnel's law raised toward a mirror on calm water, soft ripples that bend the reflection, a
- * reflection drawn out toward the viewer, lamps and lit windows stretched into broken columns
- * after dark, and the sun's glint. In high dynamic range, as the rest of the style. */
+ * reflection drawn out toward the viewer in streaks, lamps and lit windows stretched into broken
+ * columns after dark, and the sun's glint. TASK-518: slicks mirror the low sky brightly and
+ * cat's-paws ripple more and mirror the sky higher up, duller, with the low sun glittering on
+ * their ripples. In high dynamic range, as the rest of the style. */
 const modelWater: Code = () => `${waterFrame}
     // Soft ripples over the physical waves (water-shader.ts): three octaves of value noise drifting
     // with the wind, gentle on a canal, more on a river (by the waves' height), calmer by the quays,
-    // each fading where it would be finer than a few pixels.
+    // more in a cat's-paw, each fading where it would be finer than a few pixels.
     float t = waterTime;
-    float amp = clamp(vWave.x * 1.1, 0.008, 0.035) * mix(0.45, 1.0, smoothstep(1.0, 8.0, wShore));
+    float amp = clamp(vWave.x * 1.1, 0.008, 0.035) * mix(0.45, 1.0, smoothstep(1.0, 8.0, wShore)) * mix(1.6, 0.7, wSmoke);
     vec2 rs = waterNoiseGradient(vWaterWorld.xz / 6.5 + wWind * t * 0.07) * 0.9 * clamp(6.5 / (4.0 * wPixel) - 1.0, 0.0, 1.0)
-      + waterNoiseGradient(vWaterWorld.xz / 2.4 - wWind.yx * t * 0.16 + 3.7) * 0.55 * clamp(2.4 / (4.0 * wPixel) - 1.0, 0.0, 1.0)
-      + waterNoiseGradient(vWaterWorld.xz / 21.0 + wWind * t * 0.03 + 1.3) * 1.3;
+      + waterNoiseGradient(vWaterWorld.xz / 2.4 - wWind.yx * t * 0.16 + 3.7) * 0.9 * clamp(2.4 / (4.0 * wPixel) - 1.0, 0.0, 1.0)
+      + waterNoiseGradient(vWaterWorld.xz / 21.0 + wWind * t * 0.03 + 1.3) * 0.7;
     vec3 n = normalize(waterN + vec3(-rs.x, 0.0, -rs.y) * amp);
-    // Glassier than the other styles: calm water sharp but for its ripples.
-    float s2 = mix(0.0008, waterSigma2, 0.08) + amp * amp * 0.5;
+    // Glassier than the other styles: a slick sharp but for its ripples, a cat's-paw rougher.
+    float s2 = mix(0.0008, waterSigma2, 0.08) + amp * amp * 0.5 + 0.003 * (1.0 - wSmoke);
     float fresnel = 0.0201 + 0.9799 * pow(1.0 - clamp(dot(n, wv), 0.0, 1.0), 5.0);
     vec3 r = reflect(-wv, n);
-    r.y = abs(r.y);
+    r.y = abs(r.y) + 0.14 * (1.0 - wSmoke);
     r = normalize(r);
     vec3 sky = ${styleSky('r')};
-    // The scene, three taps drawn out along the view: the ripples stretch a reflection toward the
-    // viewer, the more the farther it is.
+    // The scene drawn out along the view in streaks (water-shader.ts waterStreaks).
     vec4 sc = vec4(0.0);
-    float smear = wDist * amp * 0.08;
     // Where the ray meets only sky the blur would spread the whole picture's lights over the
     // water at night: a level and a half at most.
     waterLodCap = 1.5;
-    if (reflectScene > 0.5)
-      sc = (waterScene(n, s2, -wAway * smear) + waterScene(n, s2, vec2(0.0))
-        + waterScene(n, s2, wAway * smear)) / 3.0;
+    if (reflectScene > 0.5) sc = waterStreaks(n, s2);
     // The quays darken the water at their foot: less sky reaches it.
     float edge = smoothstep(0.0, 4.0, wShore);
     vec3 env = (sc.rgb + (1.0 - sc.a) * sky) * mix(0.7, 1.0, edge);
@@ -837,8 +837,8 @@ const modelWater: Code = () => `${waterFrame}
     body *= mix(0.55, 1.0, edge);
     body *= mix(vec3(1.0), vec3(0.08, 0.095, 0.125), styleNight);
     // Fresnel's law, raised toward a mirror on calm water (as water-shader.ts's WATER_MIRROR), more
-    // where the scene stands over it.
-    float k = max(fresnel, mix(0.45, 0.75, wCalm) * mix(0.85, 1.0, sc.a));
+    // where the scene stands over it and on a slick.
+    float k = max(fresnel, min(mix(0.45, 0.75, wCalm) * mix(0.85, 1.0, sc.a) * mix(0.55, 1.15, wSmoke), 0.85));
     col = mix(body, env, k);
     // After dark, lamps and lit windows far up the water become broken columns toward the viewer:
     // only what is brighter than daylight surfaces would be carries.
@@ -859,33 +859,40 @@ const modelWater: Code = () => `${waterFrame}
     vec3 nView = normalize((viewMatrix * vec4(n, 0.0)).xyz);
     float alpha = max(sqrt(2.0 * s2), 0.025);
     float glint = min(waterSpecular(nView, styleSunView, wEye, alpha) * clamp(dot(nView, styleSunView), 0.0, 1.0), 40.0);
+    // The ripples' crests glitter in a cat's-paw: a sharper lobe, where the fine noise peaks.
+    float crest = smoothstep(0.58, 0.9, cfNoise(vWaterWorld.xz * 0.8 + wWind * t * 0.35)) * (1.0 - wSmoke) * clamp(1.6 / (4.0 * wPixel) - 1.0, 0.0, 1.0);
+    glint += crest * min(waterSpecular(nView, styleSunView, wEye, 0.06) * clamp(dot(nView, styleSunView), 0.0, 1.0), 40.0) * 0.6;
     col += styleSunColour * glint * shade * mix(0.5, 1.0, styleHdr) * (1.0 - styleLow * 0.6) * (1.0 - styleNight);`;
 
-/** The diorama's water: dark slate, its reflection grey and soft, as a model under dusk light. */
+/** The diorama's water: dark slate, its reflection grey and soft, as a model under dusk light;
+ * soft streaks, and the smoke field as a varnish rubbed thinner in patches (TASK-518). */
 const dioramaWater: Code = (p) => `${waterFrame}
     base = ${vec(p.water)};
     vec3 r = reflect(-wv, waterN);
-    r.y = abs(r.y);
+    r.y = abs(r.y) + 0.1 * (1.0 - wSmoke);
     r = normalize(r);
     float fresnel = 0.0201 + 0.9799 * pow(1.0 - clamp(dot(waterN, wv), 0.0, 1.0), 5.0);
-    vec4 sc = reflectScene > 0.5 ? waterScene(waterN, wS2 + 0.012, vec2(0.0)) : vec4(0.0);
+    vec4 sc = reflectScene > 0.5 ? waterStreaks(waterN, wS2 + 0.012) : vec4(0.0);
     vec3 env = sc.rgb + (1.0 - sc.a) * ${styleSky('r')};
     env = mix(vec3(dot(env, vec3(0.299, 0.587, 0.114))), env, 0.55) * 0.85;
     vec3 body = base * 0.55 * mix(vec3(0.6, 0.63, 0.7), vec3(1.1, 1.06, 0.98), 0.3 + 0.7 * shade);
-    body *= mix(0.7, 1.0, smoothstep(0.0, 4.0, wShore));
+    body *= mix(0.7, 1.0, smoothstep(0.0, 4.0, wShore)) * mix(0.9, 1.0, wSmoke);
     body *= mix(vec3(1.0), vec3(0.85, 0.83, 0.86), styleNight);
-    col = mix(body, env, max(fresnel, 0.45 * wCalm));`;
+    col = mix(body, env, max(fresnel, 0.45 * wCalm * mix(0.55, 1.15, wSmoke)));`;
 
 /** Low poly water: a sheet of flat triangles, each tilted its own way and turning slowly, so the
- * sky and the scene break into facets; the style's soft light on each. */
+ * sky and the scene break into facets; the style's soft light on each. TASK-518: the smoke field
+ * taken at each facet's centre, so slicks and cat's-paws are runs of facets, flat or tilted more. */
 const lowpolyWater: Code = (p) => `${waterFrame}
     base = ${vec(p.water)};
     vec2 g = vWaterWorld.xz / 6.0;
     vec2 skew = vec2(g.x - g.y * 0.57735, g.y * 1.1547);
     vec2 cell = floor(skew), f = fract(skew);
     float id = cfHash2(cell + (f.x > f.y ? vec2(0.37, 0.0) : vec2(0.0, 0.61)));
+    vec2 centre = cell + (f.x > f.y ? vec2(0.6667, 0.3333) : vec2(0.3333, 0.6667));
+    float facetSmoke = waterSmokeHere(vec2(centre.x + centre.y * 0.5, centre.y * 0.866) * 6.0) * (1.0 - 0.8 * waterRain);
     float turn = id * 6.2832 + waterTime * 0.25 * (0.5 + id);
-    vec2 tilt = vec2(cos(turn), sin(turn)) * (0.04 + 0.05 * fract(id * 7.31)) * mix(0.6, 1.0, smoothstep(0.0, 6.0, wShore));
+    vec2 tilt = vec2(cos(turn), sin(turn)) * (0.04 + 0.05 * fract(id * 7.31)) * mix(0.6, 1.0, smoothstep(0.0, 6.0, wShore)) * mix(1.5, 0.6, facetSmoke);
     vec3 n = normalize(vec3(-tilt.x, 1.0, -tilt.y));
     vec3 r = reflect(-wv, n);
     r.y = abs(r.y);
@@ -896,15 +903,18 @@ const lowpolyWater: Code = (p) => `${waterFrame}
     float s = shade * smoothstep(0.0, 0.22, dot(normalize((viewMatrix * vec4(n, 0.0)).xyz), styleSunView));
     vec3 body = base * mix(vec3(0.46, 0.53, 0.72), vec3(1.03, 1.0, 0.96), s) * (0.92 + 0.16 * id);
     body *= mix(vec3(1.0), vec3(0.085, 0.12, 0.25), styleNight);
-    col = mix(body, env, max(fresnel, 0.42 * wCalm));`;
+    col = mix(body, env, max(fresnel, 0.42 * wCalm * mix(0.5, 1.2, facetSmoke)));`;
 
 /** Cartoon water: bright flat blue, the reflection reduced to two tones of it (dark under what
- * stands over the water, light where it shows something bright), a pale band at grazing angles,
- * white wave strokes that drift with the wind, and a hard glint. */
+ * stands over the water, light where it shows something bright), its edges wobbling with the
+ * ripples, a pale band at grazing angles, white wave strokes that drift with the wind, and a hard
+ * glint. TASK-518: slicks are flat paler patches with a hard edge. */
 const cartoonWater: Code = (p) => `${waterFrame}
     base = ${vec(p.water)};
     // Flat as the style's flat water: no shadow on it.
     vec3 body = base * mix(vec3(1.0), vec3(0.085, 0.12, 0.25), styleNight);
+    float slickEdge = fwidth(wSmoke) + 1e-4;
+    body = mix(body, mix(body, styleHorizon * (1.0 - 0.8 * styleNight), 0.28), smoothstep(0.6 - slickEdge, 0.6 + slickEdge, wSmoke));
     vec4 sc = reflectScene > 0.5 ? waterScene(waterN, wS2, vec2(0.0)) : vec4(0.0);
     float rl = dot(sc.rgb, vec3(0.3333)) / max(sc.a, 1e-3);
     vec3 refl = rl > 0.75 ? sc.rgb / max(sc.a, 1e-3) : body * 0.6;
