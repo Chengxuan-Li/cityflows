@@ -691,7 +691,8 @@ export class Clouds {
     try {
       renderer.setRenderTarget(this.target);
       renderer.setClearColor(0x000000, 0);
-      renderer.clear(true, false, false);
+      // The render clears the target itself when the renderer clears automatically.
+      if (!renderer.autoClear) renderer.clear(true, false, false);
       renderer.render(this.marchScene, camera);
     } finally {
       renderer.setRenderTarget(previous);
