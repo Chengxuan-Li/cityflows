@@ -56,16 +56,21 @@ import {
   buildWater,
   nearestLevel,
   setReflective,
+  shoreDistance,
   skipWater,
   waterLevelAt,
   type Water,
 } from './water';
-import { reflect, WaterReflection } from './reflection';
+import { reflect, reflectInStyles, WaterReflection } from './reflection';
 import { setWaterWind, waterUniforms, waterWindOf } from './water-shader';
 import {
   defaultVisual,
+  climateZone,
   foliageSeason,
   lampColors,
+  lightPlace,
+  type MapStyle,
+  type Season,
   lightKey,
   mixWeights,
   platformLights,
@@ -76,8 +81,7 @@ import type { LonLat } from '../geo/projection';
 import { buildHalos, buildPools, type LightPoint } from './lights';
 import { tramStopSize } from '../render/tram-stops';
 import { buildVegetation, surfaceTexture, treeDetailM, type TreeLook } from './vegetation';
-import { setSnow, snowColours, snowUniforms, snowy } from './snow';
-import type { placeTrees, Tree } from '../render/vegetation';
+import { vegetationClearance, type placeTrees, type Tree } from '../render/vegetation';
 import { placeDetails, type placeStreet } from '../render/street';
 import { buildStreet } from './street';
 import { Vehicles3D } from './vehicles';
@@ -92,6 +96,9 @@ import { ParkedCars3D } from './parked-cars';
 import { buildWalk } from './walk';
 import { buildFootbridges } from './footbridges';
 import { buildRail, pickRail3D } from './rail';
+import { buildTunnels, markTrench, skipTrench } from './tunnels';
+import { fadePaint, TrackDetail3D } from './track-detail';
+import { trackRise } from './track-rise';
 import { buildCatenary } from './catenary';
 import { Trains3D } from './trains';
 import { Aircraft3D } from './aircraft';
@@ -114,7 +121,30 @@ import { Labels3D, loadLabelAtlas } from './labels';
 import type { DebugSettings } from '../render/debug-settings';
 import { flatHeights, type DebugHeights, type DebugPalette } from '../render/debug-geometry';
 import { DebugPasses } from './debug-passes';
-import { StylePass, type StyleParts } from './style-pass';
+import { elementOf, fogScatter, nightScatter, StylePass, type StyleParts } from './style-pass';
+import {
+  anyWeather,
+  setWeatherDefine,
+  settled,
+  stepSurfaces,
+  surfaceTarget,
+  surfaceUniforms,
+  weatherKind,
+  weatherMaterial,
+  type SurfaceState,
+} from './wet-snow';
+import { DrainMap, type DrainSources } from './drain-map';
+import { pileGround, SnowPiles } from './snow-banks';
+import { RoofSnow } from './roof-snow';
+import { looks, type Element } from './style-looks';
+import { crownTwins, type CrownTwins } from './crowns';
+import { guessedRoofs } from './guessed-roofs';
+import { grassPalette, setGrass } from './grass';
+import { groundCover, groveDensity, modelShrub } from './ground-cover';
+import { groveTrees } from './groves';
+import { builtDensity, type BuiltDensity } from './built-density';
+import { lightGrid, type LightGrid } from './light-grid';
+import { pitchMarkings } from './pitches';
 import {
   fairWeather,
   hazeFog,
@@ -124,14 +154,18 @@ import {
   type EffectsFrame,
   type Weather,
 } from './effects';
-import { weatherLight, weatherOf } from './weather';
+import { fallsAt, weatherLight, weatherOf } from './weather';
 import { Clouds } from './clouds';
 import { Precipitation } from './precipitation';
-import type { Element } from './style-looks';
 import { rooftopProps } from './rooftops';
 import { greenery } from './greenery';
 import { detailRanges, projector3D, sceneHeights } from './debug-scene';
 
+/** Whether `style` draws roof props and greenery near the camera (docs/decisions/2026-12-08-map-styles.md). */
+function styleExtras(style: MapStyle) {
+  const extras = style === 'standard' ? undefined : looks[style].extras;
+  return !!extras && (extras.roofs || extras.plants);
+}
 const PIER_COLOUR = 0x95a29c;
 
 export class Scene3D {
@@ -183,10 +217,14 @@ export class Scene3D {
   private content = new Group();
   private city: CompiledCity | undefined;
   private rail: ReturnType<typeof buildRail> | undefined;
+  /** Road trenches and portals, and every tunnel's mouth. */
+  private tunnels: ReturnType<typeof buildTunnels> | undefined;
   private railVisible = true;
   private catenary: ReturnType<typeof buildCatenary> | undefined;
   private overheadVisible = true;
   private trains: Trains3D | undefined;
+  /** 3D track near the camera, over the rail paint (`track-detail.ts`). */
+  private trackDetail: TrackDetail3D | undefined;
   private aircraft: Aircraft3D | undefined;
   /** TASK-316: airside ground vehicles. */
   private groundVehicles: GroundVehicles3D | undefined;
@@ -214,8 +252,6 @@ export class Scene3D {
   private source: CityGeometry | undefined;
   private geometry: ReturnType<typeof buildGeometry> | undefined;
   private vegetation: ReturnType<typeof buildVegetation> | undefined;
-  /** TASK-513: whether the snowy materials' programs carry the snow term; unset after a rebuild. */
-  private snowShown: boolean | undefined;
   private streetCounts: ReturnType<typeof placeStreet>['counts'] | undefined;
   private street: ReturnType<typeof buildStreet> | undefined;
   private paint: Mesh[] = [];
@@ -261,6 +297,7 @@ export class Scene3D {
     | Record<'sidewalks' | 'footways' | 'steps', Mesh<BufferGeometry, MeshLambertMaterial>>
     | undefined;
   private lotSurface: Mesh<BufferGeometry, MeshLambertMaterial> | undefined;
+  private stripSurface: Mesh<BufferGeometry, MeshLambertMaterial> | undefined;
   private walkVisibility = { sidewalks: true, footways: true };
   private footbridges: Group | undefined;
   /** TASK-519: whether bank paths dipped under decks open the ground. */
@@ -277,6 +314,15 @@ export class Scene3D {
   private debugPasses: DebugPasses | undefined;
   /** The drawn styles (docs/decisions/2026-12-08-map-styles.md). */
   private readonly styles: StylePass;
+  /** The model city's puffy crowns beside the kit trees (crowns.ts). */
+  private crowns: CrownTwins | undefined;
+  private clearance:
+    | {
+        city: CompiledCity;
+        source: CityGeometry;
+        clear: ReturnType<typeof vegetationClearance>;
+      }
+    | undefined;
   /** TASK-510, TASK-511: the current weather, the one source for the sky, the air, the light, the
    * clouds, the rain or snow, and TASK-512's water. Visual only. */
   weather: Weather = fairWeather;
@@ -291,24 +337,54 @@ export class Scene3D {
   private readonly skyDome = new SkyDome();
   /** Whether Standard drew into the frame target for the focal blur, last frame. */
   private framed = false;
+  /** How built up the ground is, for the model city's lawns, and the features it came from. */
+  private density: { features: unknown; built: BuiltDensity | undefined } | undefined;
+  /** The model city's light grid (light-grid.ts), from the street lamps and the built density. */
+  private lightGrid: { lamps: unknown; built: unknown; grid: LightGrid | undefined } | undefined;
+  /** TASK-524: the water and snow lying (wet-snow.ts), when they last moved, whether they draw and
+   * are still moving, and when the scene's materials were last looked over for them. */
+  private surfaces: SurfaceState | undefined;
+  private surfaceMs = 0;
+  private surfacesOn = false;
+  /** TASK-524: where water drains and snow is cleared round the view, drawn while either lies. */
+  private drain: DrainMap | undefined;
+  private drainFrom: { sources: DrainSources; version: string; ms: number } | undefined;
+  /** TASK-524: the snow-banks beside the cleared walks and roads, built when snow first lies. */
+  private snowBanks: SnowPiles | undefined;
+  /** TASK-524: the snow lying on the roofs, built round the view when snow first lies. */
+  private roofSnow: RoofSnow | undefined;
+  private surfacesMoving = false;
+  private surfacesMarkedMs = -Infinity;
   /** TASK-512: the weather whose wind and rain the water's waves were last set for. */
   private waterWeather: Weather | undefined;
   /** TASK-512: the scene the water reflects, and whether the water is reflective, reflects the
    * scene and shows its moving waves, as the last frame drew it. */
   private readonly reflection = new WaterReflection();
   private waterLook = { reflective: false, scene: false, moving: false, plane: 0 };
+  /** The drawn styles' water: metres to the bank, made when their reflective water first shows. */
+  private shore: { water: Water; grid: ReturnType<typeof shoreDistance> } | undefined;
   private waterFrameMs = 0;
   private readonly frustum = new Frustum();
   /** TASK-512: where the bridge piers stand, for their feet in the lowered water. */
   private pierSpots: readonly { x: number; y: number; height: number; base: number }[] = [];
-  /** The diorama's roof props, signs and greenery, around `centre` in `season`. */
+  /** A drawn style's roof props, signs and greenery, around `centre` in `season`. */
   private styleExtras:
     | {
         group: Group;
         roofs: ReturnType<typeof rooftopProps>;
         plants: ReturnType<typeof greenery>;
+        guessed: ReturnType<typeof guessedRoofs> | undefined;
+        pitches: ReturnType<typeof pitchMarkings> | undefined;
+        cover: (ReturnType<typeof groundCover> & { centre: Vec2 }) | undefined;
+        /** The model city's groves: their trees and puffy crowns (groves.ts). */
+        groves:
+          | { vegetation: ReturnType<typeof buildVegetation>; crowns: CrownTwins; count: number }
+          | undefined;
         centre: Vec2;
         season: string;
+        style: MapStyle;
+        /** The tree look the groves were built in. */
+        treeLook: string;
       }
     | undefined;
   private debugHeightsOf:
@@ -414,6 +490,18 @@ export class Scene3D {
     const terrain = geometry.heights.terrain;
     const platformPools: LightPoint[] = [];
     this.rail = buildRail(city, renderedSource, geometry.heights);
+    this.tunnels = buildTunnels(city, geometry.heights, this.rail.heights);
+    const cutting = this.rail.group.getObjectByName('rail cutting footprint');
+    if (cutting) markTrench(cutting as Mesh);
+    const opensGround = this.tunnels.opensGround || this.rail.opensGround;
+    this.content.add(this.tunnels.group);
+    this.canvas.dataset.tunnels = JSON.stringify(this.tunnels.counts);
+    const rise = this.rail.heights ? trackRise(city, this.rail.heights) : undefined;
+    this.trackDetail = rise && new TrackDetail3D(city, geometry.heights, this.rail.heights!, rise);
+    if (this.trackDetail) {
+      this.rail.group.add(this.trackDetail.group);
+      fadePaint(this.rail.paint.material, this.trackDetail.radius);
+    }
     this.crossingStates = undefined;
     if (city.rail) {
       const table = trainTimetable(city.rail);
@@ -423,6 +511,7 @@ export class Scene3D {
         this.rail.heights!,
         railTimetable(city.rail),
         city.drivingSide,
+        rise,
       );
       this.content.add(this.trains.group);
       this.stations = new Stations3D(
@@ -490,7 +579,7 @@ export class Scene3D {
       : undefined;
     if (this.airfieldLights) this.content.add(this.airfieldLights.group);
     this.content.add(this.rail.group);
-    this.catenary = buildCatenary(city, geometry.heights, this.rail.heights);
+    this.catenary = buildCatenary(city, geometry.heights, this.rail.heights, rise);
     this.catenary.setBelowGround(this.belowGround);
     this.content.add(this.catenary.group);
     this.setRail(this.railVisible);
@@ -518,10 +607,8 @@ export class Scene3D {
     }
     this.source = source;
     this.renderedTerrain = this.terrainEnabled;
-    // TASK-513: `lies`, the share of the weather's snow cover that lies on the surface (snow.ts).
-    const add = (shape: BufferGeometry, color: number, shadow = true, lies?: number) => {
+    const add = (shape: BufferGeometry, color: number, shadow = true) => {
       const mesh = new Mesh(shape, new MeshLambertMaterial({ color, side: DoubleSide }));
-      if (lies !== undefined) snowy(mesh.material, lies);
       mesh.receiveShadow = true;
       mesh.castShadow = shadow;
       this.content.add(mesh);
@@ -529,15 +616,7 @@ export class Scene3D {
     };
     // Large airfields share the same opaque asphalt texture across road surfaces. Drawing
     // an untextured copy underneath repeats the entire road and its shadow pass.
-    // Snow on the carriageway: a fifth of the cover, grey slush. Winter service ploughs and grits
-    // the roads first and traffic melts and throws off the rest, so roads stay darker than the
-    // snowy ground; footways, cleared by the frontagers along a narrow path, half; car parks,
-    // cleared round the parked cars, 0.6; airside paving, cleared under the airport's snow plan
-    // (ICAO Annex 14), as roads.
-    const roadSnow = 0.2,
-      footSnow = 0.5,
-      lotSnow = 0.6;
-    if (!city.airside) add(geometry.surfaces, style.asphalt, !terrain.grid, roadSnow);
+    if (!city.airside) add(geometry.surfaces, style.asphalt, !terrain.grid);
     if (terrain.grid) {
       // Ground asphalt cannot cast a useful shadow onto itself. Only decks and
       // raised approaches enter the shadow pass; their visible mesh is unchanged.
@@ -562,12 +641,12 @@ export class Scene3D {
       caster.layers.set(vehicleShadowLayer);
       this.content.add(caster);
     }
-    const asphalt = add(geometry.surfaces, style.asphalt, !terrain.grid, roadSnow);
-    const walk = buildWalk(city, renderedSource, geometry.heights);
+    const asphalt = add(geometry.surfaces, style.asphalt, !terrain.grid);
+    const walk = buildWalk(city, renderedSource, geometry.heights, this.tunnels.rings);
     this.walk = {
-      sidewalks: add(walk.sidewalks, this.palette.walk.sidewalk, false, footSnow),
-      footways: add(walk.footways, this.palette.walk.footway, false, footSnow),
-      steps: add(walk.steps, this.palette.walk.steps, false, footSnow),
+      sidewalks: add(walk.sidewalks, this.palette.walk.sidewalk, false),
+      footways: add(walk.footways, this.palette.walk.footway, false),
+      steps: add(walk.steps, this.palette.walk.steps, false),
     };
     const footbridges = buildFootbridges(city, renderedSource, geometry.heights);
     this.footbridges = footbridges.group;
@@ -583,9 +662,12 @@ export class Scene3D {
     this.treeCounts = placed.counts;
     this.canvas.dataset.treeCounts = JSON.stringify(placed.counts);
     this.canvas.dataset.treeCap = String(placed.capped);
-    // TASK-509: none in a rail cutting, where the ground is open.
+    // TASK-509: none in a rail cutting, where the ground is open; none reaching a track bed.
+    const clear = this.vegetationClear();
     this.trees = {
-      trees: placed.trees.filter((t) => !this.rail?.inCutting(t.pos)),
+      trees: placed.trees.filter((t) =>
+        clear(t.pos, t.crownM / 2, t.source === 'osm' || t.source === 'row'),
+      ),
       groundAt: (p) => terrain.groundAt(p.x, p.y),
     };
     this.treeLook = '';
@@ -613,41 +695,43 @@ export class Scene3D {
       ),
     };
     this.content.add(...Object.values(this.night));
+    // The drawn styles' water draws the street lamps out into streaks after dark.
+    reflectInStyles(this.street.heads, this.night.lampHalos);
     this.canvas.dataset.nightLights = JSON.stringify(
       Object.fromEntries(Object.entries(this.night).map(([key, mesh]) => [key, mesh.count])),
     );
     reflect(add(geometry.slabs, 0x899b99));
-    const paint = add(geometry.markings, 0xffffff, false, roadSnow);
+    const paint = add(geometry.markings, 0xffffff, false);
     paint.material.vertexColors = true;
     this.paint = [
       paint,
-      add(geometry.crossings, markingThemes[cityMarkingTheme(source)].colors.stop, false, roadSnow),
+      add(geometry.crossings, markingThemes[cityMarkingTheme(source)].colors.stop, false),
     ];
     const lots = lotGeometry(city, renderedSource, terrain);
-    this.lotSurface = add(lots.surface, this.palette.context.parking, false, lotSnow);
+    this.lotSurface = add(lots.surface, this.palette.context.parking, false);
+    if (opensGround) skipTrench(this.lotSurface.material);
     const strips = stripGeometry(city, renderedSource, geometry.heights);
-    add(strips.surface, style.context.parking, false, lotSnow);
-    add(strips.paint, style.stall, false, lotSnow);
-    this.parkingStalls = add(lots.paint, style.stall, false, lotSnow);
+    this.stripSurface = add(strips.surface, style.context.parking, false);
+    add(strips.paint, style.stall, false);
+    this.parkingStalls = add(lots.paint, style.stall, false);
     this.parkingStalls.visible = this.parkingStallsVisible;
     this.canvas.dataset.parkingStalls = String(
       this.parkingStallsVisible
         ? (city.lots?.reduce((sum, lot) => sum + lot.stallCount, 0) ?? 0)
         : 0,
     );
-    // Open ground, roofs and place areas take the whole cover.
-    const places = add(geometry.places, 0xffffff, false, 1);
+    const places = add(geometry.places, 0xffffff, false);
     places.material.vertexColors = true;
     places.name = 'places';
+    if (opensGround) skipTrench(places.material);
     places.visible = this.placesVisible;
-    if (geometry.airside)
-      add(geometry.airside, 0xffffff, false, roadSnow).material.vertexColors = true;
+    if (geometry.airside) add(geometry.airside, 0xffffff, false).material.vertexColors = true;
     this.buildings = add(
       this.buildingDetails ? geometry.context.detailedBuildings : geometry.context.buildings,
       0xffffff,
     );
     this.buildings.material.dispose();
-    this.buildings.material = snowy(buildingMaterial(this.palette.buildings.window), 1);
+    this.buildings.material = buildingMaterial(this.palette.buildings.window);
     this.buildings.material.side = DoubleSide;
     this.canvas.dataset.contextBuildMs = geometry.context.buildMs.toFixed(1);
     this.canvas.dataset.buildingTriangles = JSON.stringify(geometry.context.buildingTriangles);
@@ -656,7 +740,7 @@ export class Scene3D {
     this.surroundings = add(geometry.context.ground, 0xffffff, false);
     this.surroundings.material.vertexColors = true;
     this.surroundings.material.dispose();
-    this.surroundings.material = snowy(groundMaterial(), 1);
+    this.surroundings.material = groundMaterial();
     // Broad terrain first, then water/green and lines, in one ordered mesh.
     // It cannot write depth against itself where context areas overlap.
     this.surroundings.material.depthWrite = false;
@@ -768,7 +852,7 @@ export class Scene3D {
         : ring
           ? new ShapeGeometry(new Shape(ring.map(({ x, y }) => new Vector2(x, -y))))
           : new PlaneGeometry(width, depth),
-      snowy(new MeshLambertMaterial({ color: this.palette.background }), 1),
+      new MeshLambertMaterial({ color: this.palette.background }),
     );
     this.ground.renderOrder = 2;
     // TASK-488: water below the land behind its banks, on flat ground (on terrain it stays flat).
@@ -816,15 +900,12 @@ export class Scene3D {
     this.applyCasters();
     this.lightKey = '';
     this.applyLight();
-    this.snowShown = undefined;
     this.compilePending = true;
   }
 
-  /** TASK-341: the trees in the settings' look, rebuilt only when it changes. */
-  private buildTrees() {
-    if (!this.trees) return;
+  private currentTreeLook(): TreeLook {
     const v = this.visual;
-    const look: TreeLook = {
+    return {
       weights: mixWeights(v, this.lightOrigin),
       season: foliageSeason(v, this.lightOrigin),
       colour: v.foliageColour,
@@ -832,6 +913,24 @@ export class Scene3D {
       castShadow: v.casters.trees,
       seasonal: v.seasonalTrees,
     };
+  }
+
+  /** Where no vegetation grows in 3D (render/vegetation.ts, with the track beds), for the trees
+   * and the style extras; and none in a rail cutting (TASK-509). Built once per city. */
+  private vegetationClear() {
+    const { city, source } = this;
+    if (!city || !source) return () => true;
+    if (this.clearance?.city !== city || this.clearance.source !== source)
+      this.clearance = { city, source, clear: vegetationClearance(city, source, true) };
+    const clear = this.clearance.clear;
+    return (p: Vec2, radius: number, mapped = false) =>
+      clear(p, radius, mapped) && !this.rail?.inCutting(p) && !this.tunnels?.open(p);
+  }
+
+  /** TASK-341: the trees in the settings' look, rebuilt only when it changes. */
+  private buildTrees() {
+    if (!this.trees) return;
+    const look = this.currentTreeLook();
     const key = JSON.stringify({ ...look, castShadow: undefined });
     if (key === this.treeLook) return;
     this.treeLook = key;
@@ -841,6 +940,8 @@ export class Scene3D {
       natural: this.vegetation.natural.visible,
       street: this.vegetation.street.visible,
     };
+    this.crowns?.dispose();
+    this.crowns = undefined;
     if (this.vegetation) {
       this.vegetation.group.traverse((object) => {
         if (object instanceof InstancedMesh) {
@@ -852,17 +953,12 @@ export class Scene3D {
       this.vegetation.group.removeFromParent();
     }
     this.vegetation = buildVegetation(this.trees.trees, this.trees.groundAt, look);
-    // TASK-513: crowns and branches hold most of the snow on their upper faces; wind and
-    // their movement shed some, so 0.7 of the cover, up to 85° (snow.ts).
-    this.vegetation.group.traverse((object) => {
-      if (object instanceof InstancedMesh) snowy(object.material as MeshLambertMaterial, 0.7, 85);
-    });
-    this.snowShown = undefined;
     if (visible) {
       this.vegetation.natural.visible = visible.natural;
       this.vegetation.street.visible = visible.street;
     }
     this.content.add(this.vegetation.group);
+    this.crowns = crownTwins(this.vegetation.group, look.season === 'winter');
     // TASK-512: the trees show in the water too.
     reflect(this.vegetation.group);
     this.canvas.dataset.treeKits = JSON.stringify(this.vegetation.counts);
@@ -898,7 +994,23 @@ export class Scene3D {
     );
     if (settings !== previous) this.applyQuality(previous);
     this.buildTrees();
+    // The lawns' colours: the place's climate in the season the trees show.
+    setGrass(
+      grassPalette(climateZone(lightPlace(settings, origin)), foliageSeason(settings, origin)),
+    );
     this.applyLight();
+    this.styles.occlusion = settings.ambientOcclusion;
+    this.styles.occlusionStrength = settings.occlusionStrength;
+    this.styles.setBuildingColour(settings.buildingSaturation, settings.buildingHue);
+    this.styles.bloom = settings.bloom;
+    this.styles.sky = settings.sky;
+    this.styles.haze = settings.haze;
+    this.styles.fog = {
+      visibilityM: this.weather.visibilityM * settings.fogDistance,
+      heightM: settings.fogHeight,
+      cover: this.weather.clouds?.cover ?? 0,
+      wet: !!this.weather.precipitation,
+    };
     if (settings.style !== this.styles.selected) this.selectStyle();
   }
 
@@ -906,7 +1018,7 @@ export class Scene3D {
    * draws in the style before (docs/decisions/2026-12-08-map-styles.md). */
   private selectStyle() {
     const style = this.visual.style;
-    if (style === 'diorama') this.updateStyleExtras(true);
+    if (styleExtras(style)) this.updateStyleExtras(true);
     void this.styles.select(style, this.scene, this.styleParts()).then(() => {
       this.canvas.dataset.style = this.styles.style;
       this.shadowView = '';
@@ -932,11 +1044,22 @@ export class Scene3D {
 
   /** What each part of the scene is drawn as in a drawn style. */
   private styleParts(): StyleParts {
-    const roots = new Map<Object3D, Element | 'station'>();
-    const put = (o: Object3D | undefined, e: Element | 'station') => o && roots.set(o, e);
+    const roots = new Map<Object3D, Element | 'station' | 'lot'>();
+    const put = (o: Object3D | undefined, e: Element | 'station' | 'lot') => o && roots.set(o, e);
     put(this.ground, 'ground');
     put(this.surroundings, 'surroundings');
+    // The lowered water's banks and surface take the style's ground, grass and water by colour.
+    put(this.water?.body, 'surroundings');
     put(this.buildings, 'building');
+    put(this.styleExtras?.guessed?.group, 'building');
+    put(this.styleExtras?.pitches?.group, 'marking');
+    // Tufts are drawn as the lawn they grow from (no outline round each), flowers as markings
+    // (their own colour, lines only up close), shrubs as trees.
+    const cover = this.styleExtras?.cover?.parts;
+    put(cover?.tufts, 'surroundings');
+    put(cover?.blooms, 'marking');
+    put(cover?.bushes, 'tree');
+    put(this.styleExtras?.groves?.vegetation.group, 'tree');
     put(this.footbridges, 'deck');
     for (const o of Object.values(this.walk ?? {})) put(o, 'walk');
     put(this.street?.group, 'furniture');
@@ -945,6 +1068,8 @@ export class Scene3D {
     put(this.parkedCars?.group, 'vehicle');
     put(this.walkers.mesh, 'vehicle');
     put(this.rail?.group, 'rail');
+    put(this.tunnels?.group, 'deck');
+    put(this.tunnels?.mouths, 'other');
     put(this.catenary?.group, 'rail');
     put(this.trains?.group, 'vehicle');
     put(this.stations?.group, 'station');
@@ -952,42 +1077,178 @@ export class Scene3D {
     put(this.aircraft?.group, 'aircraft');
     put(this.groundVehicles?.group, 'vehicle');
     put(this.content.getObjectByName('places'), 'place');
+    put(this.lotSurface, 'lot');
+    put(this.stripSurface, 'lot');
+    // The reflective water's surface; its wet line and the piers' feet are its children.
+    put(this.water?.surface, 'water');
+    for (const child of this.water?.surface.children ?? [])
+      put(child, child.name === 'pier feet' ? 'deck' : 'other');
     return { roots, airside: this.geometry?.airside };
   }
 
-  /** The diorama's extras within 1.5 km of the camera's target, built again once the target has
+  /** A drawn style's extras within 1.5 km of the camera's target, built again once the target has
    * moved 500 m or the season changed. Seeded by each outline, so a rebuild moves nothing. */
   private updateStyleExtras(visible: boolean) {
     const features = this.source?.context?.features;
     if (!features || !this.geometry) return;
+    if (this.density?.features !== features) {
+      this.density?.built?.dispose();
+      const built = builtDensity(features);
+      this.density = { features, built };
+      this.styles.setDensity(built?.texture ?? null, built?.rect ?? [0, 0, 0, 0]);
+    }
+    const lamps = this.street?.lampLights;
+    if (
+      this.styles.selected === 'model' &&
+      (this.lightGrid?.lamps !== lamps || this.lightGrid?.built !== this.density.built)
+    ) {
+      this.lightGrid?.grid?.dispose();
+      const built = this.density.built;
+      const grid = lightGrid(
+        (lamps ?? []).map((l) => l.pool),
+        built?.at,
+        built?.rect,
+        looks.model.lamps?.poolScale,
+      );
+      this.lightGrid = { lamps, built, grid };
+      this.styles.setLights(grid);
+    }
     const centre = { x: this.controls.target.x, y: this.controls.target.z };
     const season = foliageSeason(this.visual, this.lightOrigin);
     const extras = this.styleExtras;
     if (
       !extras ||
       extras.season !== season ||
+      extras.style !== this.styles.selected ||
+      extras.treeLook !== this.treeLook ||
       Math.hypot(centre.x - extras.centre.x, centre.y - extras.centre.y) > 500
     ) {
       this.disposeStyleExtras();
       const terrain = this.geometry.heights.terrain;
       const groundAt = (x: number, z: number) => terrain.groundAt(x, z);
       const start = performance.now();
-      const roofs = rooftopProps(features, groundAt, centre, 1500);
-      const plants = greenery(features, groundAt, centre, 1500, season);
+      const style = this.styles.selected;
+      const extras = style === 'standard' ? undefined : looks[style].extras;
+      const guessed =
+        extras?.guessedRoofs && this.buildings
+          ? guessedRoofs(features, groundAt, centre, 1500, this.buildings.material)
+          : undefined;
+      const roofs = rooftopProps(
+        guessed?.kept ?? features,
+        groundAt,
+        centre,
+        1500,
+        !!extras?.signs,
+      );
+      const clear = this.vegetationClear();
+      // The model city's shrubs take its seasonal colours and gather where the groves' noise
+      // puts thickets (ground-cover.ts).
+      const plants = greenery(features, groundAt, centre, 1500, season, {
+        clear,
+        ...(extras?.groves && {
+          shrub: (u: number) => modelShrub(season, u),
+          hub: (p: Vec2) => Math.abs(groveDensity(p.x, p.y) - 0.55) < 0.1,
+        }),
+      });
       const group = new Group().add(roofs.group, plants.group);
+      if (guessed) group.add(guessed.group);
+      let groves: NonNullable<typeof this.styleExtras>['groves'];
+      if (extras?.groves && this.trees) {
+        const look = this.currentTreeLook();
+        const trees = groveTrees(
+          features,
+          centre,
+          1500,
+          clear,
+          this.density?.built?.at,
+          this.trees.trees,
+        );
+        const vegetation = buildVegetation(trees, this.trees.groundAt, look);
+        vegetation.group.name = 'groves';
+        const crowns = crownTwins(vegetation.group, look.season === 'winter');
+        group.add(vegetation.group);
+        groves = { vegetation, crowns, count: trees.length };
+      }
+      const pitches = extras?.pitches ? pitchMarkings(features, groundAt, centre, 1500) : undefined;
+      if (pitches) group.add(pitches.group);
+      // The guessed roofs, groves, props and plants show in the drawn styles' water.
+      reflect(group);
       this.scene.add(group);
-      this.styleExtras = { group, roofs, plants, centre, season };
+      this.styleExtras = {
+        group,
+        roofs,
+        plants,
+        guessed,
+        pitches,
+        cover: undefined,
+        groves,
+        centre,
+        season,
+        style,
+        treeLook: this.treeLook,
+      };
+      this.shadowView = '';
+      this.surfacesMarkedMs = -Infinity;
       this.canvas.dataset.styleExtrasMs = (performance.now() - start).toFixed(1);
+      this.canvas.dataset.styleExtras = JSON.stringify({
+        roofs: guessed?.count ?? 0,
+        pitches: pitches?.count ?? 0,
+        groves: groves?.count ?? 0,
+      });
     }
+    this.updateGroundCover(centre, season);
     this.styleExtras!.group.visible = visible && this.surroundingsVisible && this.buildingsVisible;
     this.styleExtras!.roofs.setNight(this.light.artificial);
   }
 
+  /** The ground cover, nearer and denser than the other extras: within 450 m of the target, built
+   * again once it has moved 200 m. */
+  private updateGroundCover(centre: Vec2, season: Season) {
+    const extras = this.styleExtras,
+      features = this.source?.context?.features;
+    const style = this.styles.selected;
+    if (!extras || !features || !this.geometry) return;
+    if (style === 'standard' || !looks[style].extras?.groundCover) return;
+    const cover = extras.cover;
+    if (cover && Math.hypot(centre.x - cover.centre.x, centre.y - cover.centre.y) < 200) return;
+    cover?.dispose();
+    const terrain = this.geometry.heights.terrain;
+    const zone = climateZone(lightPlace(this.visual, this.lightOrigin));
+    const built = groundCover(
+      features,
+      (x, z) => terrain.groundAt(x, z),
+      centre,
+      450,
+      zone,
+      season,
+      this.vegetationClear(),
+    );
+    extras.group.add(built.group);
+    extras.cover = { ...built, centre };
+    this.canvas.dataset.groundCover = String(built.count);
+    // TASK-524: its materials take the weather's code at the next frame, not up to 2 s later.
+    this.surfacesMarkedMs = -Infinity;
+  }
+
   private disposeStyleExtras() {
     if (!this.styleExtras) return;
+    this.styleExtras.cover?.dispose();
+    const groves = this.styleExtras.groves;
+    if (groves) {
+      groves.crowns.dispose();
+      groves.vegetation.group.traverse((object) => {
+        if (object instanceof InstancedMesh) {
+          object.geometry.dispose();
+          (object.material as MeshLambertMaterial).dispose();
+          object.dispose();
+        }
+      });
+    }
     this.styleExtras.group.removeFromParent();
     this.styleExtras.roofs.dispose();
     this.styleExtras.plants.dispose();
+    this.styleExtras.guessed?.dispose();
+    this.styleExtras.pitches?.dispose();
     this.styleExtras = undefined;
   }
 
@@ -1002,7 +1263,9 @@ export class Scene3D {
       this.sun.shadow.map = null;
     }
     // PCF with a wider sampling disk: three removed PCFSoftShadowMap (r187).
-    this.sun.shadow.radius = v.shadowSoft ? 3 : 1;
+    this.sun.shadow.radius = v.shadowSoft ? 3 * v.shadowSoftness : 1;
+    // The drawn styles fit the shadow map tighter and draw crisp by default; soft follows the setting.
+    this.styles.shadowRadius = v.shadowSoft ? 3 * v.shadowSoftness : 1;
     // Each material applies the tone curve in its own shader: request every new program at once.
     const toneMapping = toneMappings[v.toneMapping];
     if (this.renderer.toneMapping !== toneMapping) {
@@ -1018,6 +1281,7 @@ export class Scene3D {
       shadowRange: v.shadowRange,
       shadowResolution: size,
       shadowSoft: v.shadowSoft,
+      shadowSoftness: v.shadowSoftness,
       casters: v.casters,
       renderScale: v.renderScale,
       pixelRatio: this.renderer.getPixelRatio(),
@@ -1078,9 +1342,8 @@ export class Scene3D {
     const buildings = this.buildings!;
     buildings.geometry = this.buildingDetails ? context.detailedBuildings : context.buildings;
     buildings.material.dispose();
-    buildings.material = snowy(buildingMaterial(palette.buildings.window), 1);
+    buildings.material = buildingMaterial(palette.buildings.window);
     buildings.material.side = DoubleSide;
-    this.snowShown = undefined;
     this.canvas.dataset.contextBuildMs = context.buildMs.toFixed(1);
     if (rendered.terrain) {
       this.terrainGround!.opaque.dispose();
@@ -1253,6 +1516,7 @@ export class Scene3D {
     if (this.railSelection !== key) {
       this.railSelection = key;
       this.rail?.select(pick);
+      this.trackDetail?.select(pick);
       this.busStops?.select(pick?.kind === 'busStop' ? pick.stop : null);
       this.invalidate();
     }
@@ -1329,6 +1593,7 @@ export class Scene3D {
     this.belowGround = enabled;
     this.rail?.setBelowGround(enabled);
     this.catenary?.setBelowGround(enabled);
+    this.tunnels?.setBelowGround(enabled);
     if (this.surroundings) this.surroundings.material.opacity = enabled ? 0.4 : 1;
     this.applyWater();
     this.updateTerrainBackdrop();
@@ -1439,7 +1704,12 @@ export class Scene3D {
   }
   /** TASK-488: build the lowered water, add it and cut the ground's footprint. */
   private addWater(source: CityGeometry, palette: MapPalette) {
-    const water = buildWater(source.roads ?? {}, source.context?.features ?? [], palette);
+    const water = buildWater(
+      source.roads ?? {},
+      source.context?.features ?? [],
+      palette,
+      Object.values(source.walk?.links ?? {}),
+    );
     this.canvas.dataset.water = JSON.stringify(water.stats);
     if (water.empty) return undefined;
     this.content.add(water.body, water.footprint, water.surface);
@@ -1492,9 +1762,9 @@ export class Scene3D {
           material.needsUpdate = true;
         }
     }
-    // TASK-509: and the rail cuttings' footprint, which marks the same stencil; TASK-519: and the
-    // bank paths' cuts.
-    const skip = shown || !!this.rail?.opensGround || this.bankCuts;
+    // TASK-509: and the rail cuttings' and the tunnel trenches' footprints, which mark it too;
+    // TASK-519: and the bank paths' cuts.
+    const skip = shown || !!this.rail?.opensGround || !!this.tunnels?.opensGround || this.bankCuts;
     for (const material of [this.ground?.material, this.surroundings?.material])
       if (material) skipWater(material, skip);
     if (this.basemap) this.basemap.skipWater = skip;
@@ -1841,7 +2111,7 @@ export class Scene3D {
     if (this.waterLook.moving && now - this.waterFrameMs >= 1000 / 30) this.invalidate();
     // TASK-511: falling rain or snow draws every frame (held still under reduced motion); the
     // clouds drift with the simulation's clock.
-    const weatherShown = this.plainStandard();
+    const weatherShown = this.asSeen();
     if (
       weatherShown &&
       this.visual.precipitation &&
@@ -1851,7 +2121,14 @@ export class Scene3D {
       this.invalidate();
     if (weatherShown && this.visual.clouds && this.weather.clouds && timeS !== this.cloudTimeS)
       this.invalidate();
+    // TASK-524: water and snow build up and fade at up to 10 frames a second.
+    if (this.surfacesMoving && now - this.surfaceMs >= 100) this.invalidate();
     if (!this.demand.consume(renderContinuously())) return;
+    if (this.railVisible && this.trackDetail?.update(this.camera)) this.invalidate();
+    if (import.meta.env.MODE === 'test' && this.trackDetail) {
+      const counts = JSON.stringify(this.trackDetail.counts());
+      if (this.canvas.dataset.trackDetail !== counts) this.canvas.dataset.trackDetail = counts;
+    }
     if (this.trains) {
       this.trains.setDetail(this.camera, pixelScale(this.camera, this.canvas.clientHeight));
       if (import.meta.env.MODE === 'test')
@@ -1913,6 +2190,7 @@ export class Scene3D {
     shadow.far = extent * 5;
     shadow.updateProjectionMatrix();
     this.vegetation?.update(distance);
+    this.styleExtras?.groves?.vegetation.update(distance);
     this.catenary?.setZoom(
       this.canvas.clientHeight / (2 * Math.tan((this.camera.fov * Math.PI) / 360) * distance),
     );
@@ -1944,8 +2222,39 @@ export class Scene3D {
     this.renderer.shadowMap.autoUpdate = !cacheShadows;
     if (shadowView !== this.shadowView) this.renderer.shadowMap.needsUpdate = true;
     this.shadowView = shadowView;
-    if (this.styles.selected === 'diorama') this.updateStyleExtras(this.styles.style === 'diorama');
+    if (styleExtras(this.styles.selected)) this.updateStyleExtras(styleExtras(this.styles.style));
     else if (this.styleExtras) this.disposeStyleExtras();
+    const look = this.styles.style === 'standard' ? undefined : looks[this.styles.style];
+    this.crowns?.show(!!look?.extras?.crowns);
+    if (this.crowns) {
+      // Up close the model city's trees grow branches: those within a radius of the orbit target,
+      // set by how near the camera is.
+      const d = this.camera.position.distanceTo(this.controls.target);
+      const radius = d < 700 ? Math.min(320, Math.max(140, d * 0.9)) : 0;
+      this.crowns.focus({ x: this.controls.target.x, y: this.controls.target.z }, radius);
+      const groves = this.styleExtras?.groves;
+      if (groves) {
+        groves.vegetation.setCastShadow(this.visual.casters.trees);
+        groves.crowns.show(!!look?.extras?.crowns);
+        groves.crowns.focus({ x: this.controls.target.x, y: this.controls.target.z }, radius);
+        groves.vegetation.group.visible = !!this.vegetation?.natural.visible;
+      }
+      this.canvas.dataset.branchedTrees = String(this.crowns.branched);
+    }
+    this.labels.setFamily(look?.labels ?? 'sans');
+    if (this.night) {
+      const lamps = look?.lamps;
+      const pools = this.night.lampPools.material as MeshBasicMaterial;
+      (pools.userData.poolScale as { value: number }).value = lamps?.poolScale ?? 1;
+      pools.color.setScalar(lamps?.poolGlow ?? 1);
+      const halo = (this.night.lampHalos.material as ShaderMaterial).uniforms;
+      halo.boost!.value = lamps?.haloGlow ?? 1;
+      // The model city's night air spreads a mist of light round each head: wider in fog.
+      const air =
+        look?.frame.effects && this.visual.haze ? nightScatter(this.styles.fog) / fogScatter : 0;
+      halo.spread!.value = 1 + 2 * air;
+      halo.mist!.value = 1.2 * air;
+    }
     // TASK-510: Standard's effects. Each changes the programs once, when it turns on or off.
     const v = this.visual;
     const plain = this.plainStandard();
@@ -1965,38 +2274,33 @@ export class Scene3D {
     this.cloudTimeS = timeS;
     const cloudsShown = this.clouds.group.visible,
       fallShown = this.precipitation.mesh.visible;
+    this.clouds.setStyle(this.styles.style, this.styles.skyColors);
     const clouds = this.clouds.update(
+      this.renderer,
       this.camera,
       this.weather,
-      { timeS, focus, haze: hazy ? this.weather.visibilityM : 0 },
-      plain && v.clouds,
+      // The drawn styles' haze is their frame's, so the clouds fade into it at the horizon too.
+      { timeS, focus, haze: hazy || (!plain && v.haze) ? this.weather.visibilityM : 0 },
+      // The drawn styles show the weather's clouds and rain or snow too, over their own sky.
+      this.asSeen() && v.clouds,
     );
+    this.styles.setClouds(this.clouds.cover);
     const falling = this.precipitation.update(
       this.renderer,
       this.camera,
       this.reducedMotion?.matches ? 0 : now / 1000,
-      plain && v.precipitation,
+      this.asSeen() && v.precipitation && fallsAt(this.weather, this.camera.position.y),
     );
     if (clouds !== cloudsShown || falling !== fallShown) this.compilePending = true;
-    // TASK-513: the snow cover, in Standard with its switch on, while the weather has snow lying.
-    const snow = plain && v.snowCover ? this.weather.snowCover : 0;
-    snowUniforms.snowCover.value = snow;
-    snowUniforms.snowColour.value.setHex(
-      this.palette === mapPalettes.dark ? snowColours.dark : snowColours.light,
-    );
-    if (snow > 0 !== this.snowShown) {
-      if (setSnow(this.content, snow > 0)) this.compilePending = true;
-      this.snowShown = snow > 0;
-    }
     const weatherState = JSON.stringify({
       weather: v.weather,
       clouds,
       precipitation: falling ? this.weather.precipitation : null,
       visibilityM: this.weather.visibilityM,
-      snowCover: snow,
     });
     if (this.canvas.dataset.weather !== weatherState) this.canvas.dataset.weather = weatherState;
     this.updateWater(plain, now);
+    this.updateSurfaces(now);
     // The cached rail paint is drawn to the screen as it is, past the tone curve, the haze and the
     // frame.
     const cachedRail = this.rail?.paintCache.update(
@@ -2020,8 +2324,12 @@ export class Scene3D {
       this.styles.compile(this.scene, this.styleParts());
     }
     this.compilePending = false;
-    if (import.meta.env.MODE === 'test') this.timeGpu(() => this.drawScene());
-    else this.drawScene();
+    const draw = () => {
+      this.clouds.draw(this.renderer, this.camera);
+      this.drawScene();
+    };
+    if (import.meta.env.MODE === 'test') this.timeGpu(draw);
+    else draw();
     if (import.meta.env.MODE === 'test') {
       this.canvas.dataset.railPaint = cachedRail ? 'cached' : 'mesh';
       this.canvas.dataset.frames = String(Number(this.canvas.dataset.frames) + 1);
@@ -2089,20 +2397,25 @@ export class Scene3D {
         focus: this.camera.position.distanceTo(this.controls.target),
         toneMapped: true,
       };
-      if (
-        this.waterLook.scene &&
-        this.reflection.update(
-          this.renderer,
-          this.scene,
-          this.camera,
-          this.waterLook.plane,
-          this.reflectedView(),
-          this.water?.levels,
-        ) === 'deferred'
-      )
-        this.invalidate();
-      if (import.meta.env.MODE === 'test')
-        this.canvas.dataset.waterReflections = String(this.reflection.draws);
+      // A drawn style draws the reflection in its own variants, inside its draw.
+      const reflectWater = (draw?: (mirrored: PerspectiveCamera) => void) => {
+        if (
+          this.waterLook.scene &&
+          this.reflection.update(
+            this.renderer,
+            this.scene,
+            this.camera,
+            this.waterLook.plane,
+            this.reflectedView(),
+            this.water?.levels,
+            draw,
+          ) === 'deferred'
+        )
+          this.invalidate();
+        if (import.meta.env.MODE === 'test')
+          this.canvas.dataset.waterReflections = String(this.reflection.draws);
+      };
+      if (this.framed || this.styles.style === 'standard') reflectWater();
       if (this.framed) this.styles.drawStandard(this.scene, effects, this.labels.group);
       else if (this.styles.style === 'standard') this.renderer.render(this.scene, this.camera);
       else
@@ -2111,13 +2424,22 @@ export class Scene3D {
           this.light,
           this.sun,
           this.styleParts(),
-          // A drawn style keeps its own sky, haze and grade; it takes the focal blur.
-          v.focalBlur
+          // A drawn style keeps its own sky, haze and grade, unless it takes TASK-510's (the model
+          // city); every one takes the focal blur.
+          // The model city keeps a mild tilt-shift with the tone curve on (above Low).
+          v.focalBlur || (looks[this.styles.style].frame.tiltShift && v.toneMapping !== 'off')
             ? {
-                effects: { ...effects, toneMapped: false },
+                effects: {
+                  ...effects,
+                  blurStrength: v.focalBlur
+                    ? v.blurStrength
+                    : looks[this.styles.style].frame.tiltShift!,
+                  toneMapped: !!looks[this.styles.style].frame.effects,
+                },
                 overlay: this.labels.group,
               }
             : undefined,
+          () => reflectWater((mirrored) => this.styles.reflected(this.scene, mirrored)),
         );
       return;
     }
@@ -2154,15 +2476,18 @@ export class Scene3D {
     }
   }
 
-  /** TASK-512: the water's look for this frame: reflective only in Standard as the viewer sees it
-   * (the drawn styles and the debug views keep the flat water), reflecting the scene where the
-   * setting asks, mirrored in the level of the water nearest the orbit target. The waves move by
-   * the clock, held still for a viewer who prefers reduced motion, and in tests unless the view
-   * draws continuously, so pictures repeat. */
+  /** TASK-512: the water's look for this frame: reflective in Standard and in the drawn styles with
+   * a water look of their own as the viewer sees them (the line style and the debug views keep the
+   * flat water), reflecting the scene where the setting asks, mirrored in the level of the water
+   * nearest the orbit target. The waves move by the clock, held still for a viewer who prefers
+   * reduced motion, and in tests unless the view draws continuously, so pictures repeat. */
   private updateWater(plain: boolean, now: number) {
     const water = this.water,
       v = this.visual;
-    const reflective = !!water && plain && v.water === 'reflective';
+    // The drawn styles with a water look of their own draw it too, through their frame pass.
+    const style = this.styles.style;
+    const drawn = style !== 'standard' && !!looks[style].water && this.asSeen();
+    const reflective = !!water && (plain || drawn) && v.water === 'reflective';
     let visible = false,
       plane = this.waterLook.plane;
     if (water) {
@@ -2173,6 +2498,15 @@ export class Scene3D {
       }
       const shown = water.surface.visible;
       setReflective(water, reflective);
+      if (drawn && reflective && this.shore?.water !== water) {
+        this.shore?.grid?.texture.dispose();
+        const start = performance.now();
+        const grid = shoreDistance(water.rings);
+        this.shore = { water, grid };
+        waterUniforms.waterShore.value = grid?.texture ?? null;
+        waterUniforms.waterShoreRect.value.set(...(grid?.rect ?? [0, 0, 0, 0]));
+        this.canvas.dataset.waterShoreMs = (performance.now() - start).toFixed(1);
+      }
       if (water.surface.visible && !shown) this.compilePending = true;
       visible =
         water.surface.visible &&
@@ -2206,6 +2540,212 @@ export class Scene3D {
       this.canvas.dataset.waterReflections = String(this.reflection.draws);
   }
 
+  /** TASK-524: the water and snow lying on the city's surfaces this frame (wet-snow.ts). They move
+   * toward the weather's in real time, and settle at once in a view that has just opened, for a
+   * viewer who prefers reduced motion, and in tests unless the view draws continuously, so pictures
+   * repeat. The code compiles into the weathered materials only while something lies, in a style
+   * that draws it, as the viewer sees it. */
+  private updateSurfaces(now: number) {
+    const animate =
+      !this.reducedMotion?.matches && (import.meta.env.MODE !== 'test' || renderContinuously());
+    const target = surfaceTarget(this.weather);
+    const s = (this.surfaces =
+      this.surfaces && animate
+        ? stepSurfaces(this.surfaces, this.weather, (now - this.surfaceMs) / 1000)
+        : target);
+    this.surfaceMs = now;
+    const shown = this.visual.surfaceWeather && this.asSeen() && this.styles.style !== 'line';
+    this.surfacesMoving = shown && !settled(s, target);
+    const on = shown && anyWeather(s);
+    const u = surfaceUniforms;
+    u.surfWet.value = s.wet;
+    u.surfPuddle.value = s.puddles;
+    u.surfSnow.value = s.snow;
+    u.surfTime.value = animate ? now / 1000 : 0;
+    u.surfRain.value = this.weather.precipitation === 'rain' ? 1 : 0;
+    u.poolReach.value = 1 + 2 * s.wet;
+    if (on && (s.puddles > 0 || s.snow > 0) && this.geometry) {
+      const drain = (this.drain ??= new DrainMap());
+      const t = this.controls.target;
+      // What it is drawn from is looked over every 2 s, as the materials are, not every frame.
+      if (!this.drainFrom || now - this.drainFrom.ms > 2000) {
+        const sources = this.drainSources();
+        const version = Object.values(sources)
+          .flat()
+          .map((o) => o.id)
+          .join();
+        this.drainFrom = { sources, version, ms: now };
+      }
+      const { sources, version } = this.drainFrom;
+      if (drain.update(this.renderer, { x: t.x, z: t.z }, sources, version)) this.invalidate();
+      const [x, z, scale] = drain.box()!;
+      const drawn = `${x},${z}`;
+      if (this.canvas.dataset.drain !== drawn) this.canvas.dataset.drain = drawn;
+      u.surfDrain.value = drain.texture;
+      u.surfDrainBox.value.set(x, z, scale, 1);
+    } else u.surfDrainBox.value.w = 0;
+    if (on && s.snow > 0 && this.geometry && this.walk && this.city && this.source) {
+      if (!this.snowBanks) {
+        const start = performance.now();
+        const { sidewalks, footways, steps } = this.walk;
+        const terrain = this.geometry.heights.terrain;
+        // Piles keep off what the vegetation keeps off, but a junction's surroundings.
+        const clearance = vegetationClearance(this.city, this.source, true, 0);
+        const clearanceMs = performance.now() - start;
+        const clear = (x: number, z: number) => {
+          const p = { x, y: z };
+          return clearance(p, 0, false) && !this.rail?.inCutting(p) && !this.tunnels?.open(p);
+        };
+        this.snowBanks = new SnowPiles(
+          pileGround([sidewalks, footways, steps], this.drainSources().road, clear, (x, z) =>
+            terrain.groundAt(x, z),
+          ),
+        );
+        this.content.add(this.snowBanks.group);
+        this.snowBanks.stats.startMs = performance.now() - start;
+        this.snowBanks.stats.clearanceMs = clearanceMs;
+      }
+      this.snowBanks.group.visible = true;
+      // The lamps' pools carry on over the banks (snow-banks.ts).
+      const pools = this.night?.lampPools;
+      this.snowBanks.setPools(
+        this.street?.lampLights,
+        (pools?.material as MeshBasicMaterial | undefined)?.userData.poolScale?.value ?? 1,
+        pools,
+      );
+      const { built, pending } = this.snowBanks.update(this.camera.position);
+      if (built || pending) {
+        this.invalidate();
+        const { piles, tiles, edges, startMs, clearanceMs, edgesMs, frameMs, buildMs } =
+          this.snowBanks.stats;
+        this.canvas.dataset.snowBanks = JSON.stringify({
+          pieces: piles,
+          tiles,
+          edges,
+          startMs: Math.round(startMs),
+          clearanceMs: Math.round(clearanceMs),
+          edgesMs: Math.round(edgesMs),
+          frameMs: Math.round(frameMs),
+          buildMs: Math.round(buildMs),
+          pending,
+        });
+      }
+    } else if (this.snowBanks) this.snowBanks.group.visible = false;
+    if (on && s.snow > 0 && this.geometry && this.buildings?.visible) this.updateRoofSnow();
+    else if (this.roofSnow) this.roofSnow.group.visible = false;
+    // New materials (trees, a style's extras, parked cars' models) are looked over every 2 s.
+    if (
+      on !== this.surfacesOn ||
+      (on && (this.compilePending || now - this.surfacesMarkedMs > 2000))
+    ) {
+      if (this.markSurfaces(on)) this.compilePending = true;
+      this.surfacesOn = on;
+      this.surfacesMarkedMs = now;
+    }
+    const state = JSON.stringify({
+      on,
+      wet: Math.round(s.wet * 100) / 100,
+      puddles: Math.round(s.puddles * 100) / 100,
+      snow: Math.round(s.snow * 100) / 100,
+    });
+    if (this.canvas.dataset.surfaces !== state) this.canvas.dataset.surfaces = state;
+  }
+
+  /** TASK-524: the snow on the roofs round the view (roof-snow.ts), on the roofs as the style shown
+   * draws them: plain blocks without building details, the model city's guessed roofs and the
+   * drawn styles' roof props. */
+  private updateRoofSnow() {
+    const geometry = this.geometry!;
+    if (this.roofSnow?.roofs !== geometry.context.roofs) {
+      this.roofSnow?.dispose();
+      this.roofSnow = new RoofSnow(geometry.context.roofs);
+      this.content.add(this.roofSnow.group);
+    }
+    const terrain = geometry.heights.terrain;
+    const extras = styleExtras(this.styles.style) ? this.styleExtras : undefined;
+    this.roofSnow.setLook({
+      blocks: !this.buildingDetails,
+      // The guessed roofs' reach round the extras' centre (updateStyleExtras).
+      ...(extras?.guessed && { guessed: { centre: extras.centre, radiusM: 1500 } }),
+      ...(extras && { plans: extras.roofs.plans }),
+      groundAt: (x, z) => terrain.groundAt(x, z),
+    });
+    this.roofSnow.group.visible = true;
+    const { built, pending } = this.roofSnow.update(this.camera.position);
+    if (built || pending) {
+      this.invalidate();
+      const { roofs, tiles, triangles, indexMs, frameMs, roofMs, buildMs } = this.roofSnow.stats;
+      this.canvas.dataset.roofSnow = JSON.stringify({
+        roofs,
+        tiles,
+        triangles,
+        indexMs: Math.round(indexMs),
+        frameMs: Math.round(frameMs),
+        roofMs: Math.round(roofMs),
+        buildMs: Math.round(buildMs),
+        pending,
+      });
+    }
+  }
+
+  /** What the drainage map is drawn from: the carriageway (and car parks), the buildings, the
+   * walks. */
+  private drainSources(): DrainSources {
+    const surfaces = this.geometry?.surfaces;
+    const road: Object3D[] = this.content.children.filter(
+      (o) => (o as Mesh).isMesh && (o as Mesh).geometry === surfaces,
+    );
+    if (this.lotSurface) road.push(this.lotSurface);
+    if (this.stripSurface) road.push(this.stripSurface);
+    const building: Object3D[] = [];
+    if (this.buildings) building.push(this.buildings);
+    if (this.styleExtras?.guessed?.group) building.push(this.styleExtras.guessed.group);
+    return { road, building, walk: Object.values(this.walk ?? {}) };
+  }
+
+  /** Gives the Lambert materials of the parts that weather (wet-snow.ts `surfaceKinds`, by the
+   * drawn styles' elements; of the vehicles, only the parked) the weather's code, on or off, and
+   * the lamp pools their reflections. Airside stays as it is. Returns whether a program changed. */
+  private markSurfaces(on: boolean) {
+    const parts = this.styleParts();
+    const parked = this.parkedCars?.group;
+    const airside = new Set<Object3D | undefined>([
+      this.apron?.group,
+      this.aircraft?.group,
+      this.groundVehicles?.group,
+      this.airfieldLights?.group,
+    ]);
+    const under = (o: Object3D, root: Object3D | undefined) => {
+      for (let q: Object3D | null = o; q; q = q.parent) if (q === root) return true;
+      return false;
+    };
+    let changed = false;
+    this.scene.traverse((o) => {
+      const mesh = o as Mesh;
+      if (!mesh.isMesh || !mesh.material) return;
+      const element = elementOf(mesh, 'model', parts);
+      // Besides the surfaces: the drawn styles' shrubs take snow as trees do, a tram's grass bed as
+      // the ground, and the props (street furniture, stops, roof props, bus stops) on their tops.
+      const kind = weatherKind(
+        element,
+        under(mesh, this.styleExtras?.plants.group)
+          ? 'shrub'
+          : mesh.name === 'tram-grass-bed'
+            ? 'grass-bed'
+            : under(mesh, this.styleExtras?.roofs.group) || under(mesh, this.busStops?.group)
+              ? 'prop'
+              : undefined,
+      );
+      if (!kind || (kind === 'vehicle' && !under(mesh, parked))) return;
+      for (let q: Object3D | null = mesh; q; q = q.parent) if (airside.has(q)) return;
+      for (const m of [mesh.material].flat())
+        if (m instanceof MeshLambertMaterial && weatherMaterial(m, kind, on)) changed = true;
+    });
+    if (this.night)
+      changed = setWeatherDefine(this.night.lampPools.material as MeshBasicMaterial, on) || changed;
+    return changed;
+  }
+
   /** TASK-512: what besides the camera changes the reflected picture. */
   private reflectedView() {
     return [
@@ -2217,6 +2757,9 @@ export class Scene3D {
       this.vegetation?.group.id,
       this.vegetation?.natural.visible,
       this.vegetation?.street.visible,
+      this.styles.style,
+      this.styleExtras?.group.id,
+      this.styleExtras?.group.visible,
       this.footbridges?.visible,
       this.railVisible,
       this.belowGround,
@@ -2226,11 +2769,12 @@ export class Scene3D {
   /** TASK-510: whether Standard draws as the viewer sees it, with its effects; the drawn styles
    * keep their own sky and grade, and the debug views draw as before the effects. */
   private plainStandard() {
+    return this.styles.style === 'standard' && this.asSeen();
+  }
+  /** Whether the scene draws as the viewer sees it, not a debug view. */
+  private asSeen() {
     const debug = this.debug;
-    return (
-      this.styles.style === 'standard' &&
-      (!debug || (debug.rendered && debug.shading === 'normal' && !debug.overlays.wireframe))
-    );
+    return !debug || (debug.rendered && debug.shading === 'normal' && !debug.overlays.wireframe);
   }
 
   /** TASK-400: the debug views' settings for this view (null: off). */
@@ -2365,6 +2909,12 @@ export class Scene3D {
       ).dispose();
     }
     this.walk = undefined;
+    this.drain?.reset();
+    this.drainFrom = undefined;
+    this.snowBanks?.dispose();
+    this.snowBanks = undefined;
+    this.roofSnow?.dispose();
+    this.roofSnow = undefined;
     if (this.terrainGround) {
       const { opaque, transparent } = this.terrainGround;
       (this.surroundings?.geometry === opaque ? transparent : opaque).dispose();
@@ -2398,12 +2948,14 @@ export class Scene3D {
     this.styles.dispose();
     this.skyDome.dispose();
     this.reflection.dispose();
+    this.shore?.grid?.texture.dispose();
     this.clouds.dispose();
     this.precipitation.dispose();
     this.selection.geometry.dispose();
     this.selection.material.dispose();
     this.debugPasses?.dispose();
     this.sun.shadow.dispose();
+    this.drain?.dispose();
     this.renderer.dispose();
     this.renderer.forceContextLoss();
   }

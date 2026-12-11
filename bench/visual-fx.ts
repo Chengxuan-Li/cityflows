@@ -22,8 +22,9 @@ import { railFrameTiming } from '../tests/e2e/rail-frame-timing';
 //   [--weather] [--views timed,far] [--shot-views timed,close,far,inside,low]
 // TASK-511: --weather measures each weather preset at Balanced instead, with its clouds and rain
 // or snow and without them, against Balanced's clear day, and shoots each preset in each view.
-// TASK-513: --season measures the seasonal trees (winter and autumn) and the snow cover against
-// the same day without them, and shoots each season, the snow and the noon shadows.
+// TASK-513: --season measures the seasonal trees (winter and autumn) against the same day without
+// them, and shoots each season, the snow and the noon shadows. (Its snow cover was replaced by
+// TASK-524's wet and snowy surfaces, timed by bench/model-city-fx.ts.)
 // TASK-517: --paired N times the variants in N cycles of short turns instead of rounds (see
 // `pairedSample`); --only a,b keeps the named variants; --no-shots skips the pictures.
 // Set CITYFLOWS_SHOTS_URL to use a running `vite --mode test` server.
@@ -100,8 +101,7 @@ const effectVariants: Record<string, Partial<VisualSettings>> = {
   },
 };
 /** TASK-513: Balanced as TASK-511 left it, then each season effect with and without it: the trees
- * on a winter and an autumn day at both places (Munich and London City: 15 January and 1 November),
- * and the snow cover under the snow preset (the fall off, so the cover alone differs). */
+ * on a winter and an autumn day at both places (Munich and London City: 15 January and 1 November). */
 /** Settings merge into the view's: each variant names its whole day. */
 const day513: Partial<VisualSettings> = {
   ...qualityPresets.balanced,
@@ -109,7 +109,7 @@ const day513: Partial<VisualSettings> = {
   date: '2026-03-21',
   weather: 'clear',
 };
-const before511 = { ...day513, seasonalTrees: false, snowCover: false };
+const before511 = { ...day513, seasonalTrees: false };
 const seasonDates = {
   spring: '2026-04-20',
   summer: '2026-07-15',
@@ -118,12 +118,10 @@ const seasonDates = {
 } as const;
 const seasonVariants: Record<string, Partial<VisualSettings>> = {
   base: before511,
-  winter: { ...day513, date: seasonDates.winter, snowCover: false },
+  winter: { ...day513, date: seasonDates.winter },
   'winter-plain': { ...before511, date: seasonDates.winter },
-  autumn: { ...day513, date: seasonDates.autumn, snowCover: false },
+  autumn: { ...day513, date: seasonDates.autumn },
   'autumn-plain': { ...before511, date: seasonDates.autumn },
-  snow: { ...day513, weather: 'snow', precipitation: false, seasonalTrees: false },
-  'snow-plain': { ...before511, weather: 'snow', precipitation: false },
   balanced: day513,
 };
 const only = option('only')?.split(',');

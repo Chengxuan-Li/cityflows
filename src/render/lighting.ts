@@ -19,12 +19,30 @@ export type FoliageColour = 'natural' | 'vivid' | 'muted' | 'map';
 export type RenderScale = 1 | 1.5 | 2;
 export type QualityPreset = 'low' | 'balanced' | 'high' | 'ultra' | 'cinematic';
 /** The 3D view's drawn style (docs/decisions/2026-12-08-map-styles.md); Standard is the map look. */
-export type MapStyle = 'standard' | 'diorama' | 'line' | 'lowpoly' | 'cartoon';
-export const mapStyles: readonly MapStyle[] = ['standard', 'diorama', 'line', 'lowpoly', 'cartoon'];
+export type MapStyle = 'standard' | 'diorama' | 'model' | 'line' | 'lowpoly' | 'cartoon';
+export const mapStyles: readonly MapStyle[] = [
+  'standard',
+  'diorama',
+  'model',
+  'line',
+  'lowpoly',
+  'cartoon',
+];
 /** TASK-510: the tone curve from the scene's linear light to the screen (src/render3d/effects.ts). */
 export type ToneMapping = 'off' | 'highlights' | 'neutral' | 'agx' | 'aces';
 export const toneMappings: readonly ToneMapping[] = ['off', 'highlights', 'neutral', 'agx', 'aces'];
 export const blurRange = { min: 0.25, max: 3, step: 0.05 } as const;
+/** Soft shadows' width over the preset's: 1 is Soft as the presets set it. */
+export const shadowSoftnessRange = { min: 0.25, max: 3, step: 0.05 } as const;
+/** How dark ambient occlusion draws: 0 none, 1 full. */
+export const occlusionStrengthRange = { min: 0, max: 1, step: 0.05 } as const;
+/** The model city's building colours: saturation as a factor, hue as a turn in degrees. */
+export const buildingSaturationRange = { min: 0, max: 2, step: 0.05 } as const;
+export const buildingHueRange = { min: -30, max: 30, step: 1 } as const;
+/** The model city's fog: the weather's visibility times `fogDistance`, and the height over which the
+ * fog thins by e, m. Both sliders move in steps of their logarithm. */
+export const fogDistanceRange = { min: 0.1, max: 4 } as const;
+export const fogHeightRange = { min: 5, max: 5000 } as const;
 /** TASK-512: the 3D view's water: TASK-488's flat surface, or reflective with waves. */
 export type WaterLook = 'flat' | 'reflective';
 export const waterLooks: readonly WaterLook[] = ['flat', 'reflective'];
@@ -38,6 +56,16 @@ export const weatherPresets: readonly WeatherPreset[] = [
   'snow',
   'fog',
 ];
+/** Each weather's meteorological visibility, m (the reasons are in src/render3d/weather.ts), here
+ * so the Visual quality panel can show the model city's fog distance without the 3D view's code. */
+export const weatherVisibilityM: Record<WeatherPreset, number> = {
+  clear: 8_000,
+  partlyCloudy: 15_000,
+  overcast: 6_000,
+  rain: 5_000,
+  snow: 1_500,
+  fog: 600,
+};
 
 export interface VisualSettings {
   mode: LightingMode;
@@ -67,6 +95,9 @@ export interface VisualSettings {
   shadowRange: ShadowRange;
   shadowResolution: ShadowResolution;
   shadowSoft: boolean;
+  /** With soft shadows, how wide their edges blur, over Soft's own width (the viewer's, not a
+   * preset's). */
+  shadowSoftness: number;
   casters: Record<Caster, boolean>;
   speciesMix: SpeciesMix;
   /** Custom mix weights, 0 to 1 per kit. */
@@ -79,6 +110,20 @@ export interface VisualSettings {
   renderScale: RenderScale;
   dropLines: boolean;
   style: MapStyle;
+  /** Contact shadows from the frame's depth (docs/decisions/2026-12-09-model-city-style.md). */
+  ambientOcclusion: boolean;
+  /** How dark the occlusion draws (the viewer's; no preset of its own). */
+  occlusionStrength: number;
+  /** The model city's building colours, around its palette: saturation times this. */
+  buildingSaturation: number;
+  /** ... and hue turned by this many degrees. */
+  buildingHue: number;
+  /** The model city's fog: how far one sees, times the weather's visibility. */
+  fogDistance: number;
+  /** ... and its scale height, m: low values keep the fog near the ground, high ones make it even. */
+  fogHeight: number;
+  /** Bright light spreads into its surroundings. */
+  bloom: boolean;
   /** TASK-510: the 3D view's effects (src/render3d/effects.ts). */
   toneMapping: ToneMapping;
   sky: boolean;
@@ -98,8 +143,9 @@ export interface VisualSettings {
   /** TASK-513: trees follow the place's phenology: bare broadleaves in winter, autumn colours,
    * spring blossom. Off keeps TASK-341's trees and calendar seasons. */
   seasonalTrees: boolean;
-  /** TASK-513: snow lies on the ground, roofs and crowns while the weather has snow cover. */
-  snowCover: boolean;
+  /** TASK-524: wet paving and puddles after rain, snow lying after snow (src/render3d/wet-snow.ts);
+   * a quality switch, like the rain and snow. */
+  surfaceWeather: boolean;
   /** TASK-400: shows the sidebar's Debug section. */
   developerTools: boolean;
 }
@@ -189,6 +235,7 @@ export const defaultVisual: VisualSettings = {
   shadowRange: 'near',
   shadowResolution: 2048,
   shadowSoft: false,
+  shadowSoftness: 1,
   casters: mapCasters,
   speciesMix: 'map',
   kitWeights: speciesMixes.temperate,
@@ -198,6 +245,13 @@ export const defaultVisual: VisualSettings = {
   renderScale: 1,
   dropLines: true,
   style: 'standard',
+  ambientOcclusion: true,
+  occlusionStrength: 0.45,
+  buildingSaturation: 1,
+  buildingHue: 0,
+  fogDistance: 1,
+  fogHeight: 600,
+  bloom: false,
   toneMapping: 'highlights',
   sky: true,
   haze: true,
@@ -206,10 +260,10 @@ export const defaultVisual: VisualSettings = {
   water: 'reflective',
   waterScene: false,
   weather: 'clear',
-  clouds: true,
+  clouds: false,
   precipitation: true,
   seasonalTrees: true,
-  snowCover: true,
+  surfaceWeather: true,
   developerTools: false,
 };
 
@@ -223,6 +277,8 @@ type PresetFields = Pick<
   | 'speciesMix'
   | 'foliageColour'
   | 'renderScale'
+  | 'ambientOcclusion'
+  | 'bloom'
   | 'toneMapping'
   | 'sky'
   | 'haze'
@@ -232,7 +288,7 @@ type PresetFields = Pick<
   | 'clouds'
   | 'precipitation'
   | 'seasonalTrees'
-  | 'snowCover'
+  | 'surfaceWeather'
 >;
 /** TASK-510: Low keeps the look before the effects; an effect is on from Balanced up only where
  * its frame cost at London City and Munich in 3D at 1920 x 1080 is at most 10% (owner rule,
@@ -249,17 +305,21 @@ const noEffects = {
   clouds: false,
   precipitation: false,
   seasonalTrees: false,
-  snowCover: false,
+  surfaceWeather: false,
 } as const;
 // TASK-512: reflective water costs the GPU at most 1.4% at either place; the reflected scene costs
 // about 1% while the camera stands (it is cached) but 12.1% at London City while it moves, after four
 // attempts (docs/findings/2026-12-09-512-water).
 // TASK-511 (docs/findings/2026-12-09-511-weather): the rain and snow cost the GPU at most 6%, so
-// they are on from Balanced. The cloud layer costs up to 10.9% at London City and 12.8% at Munich
-// (partly cloudy, far views), 14% with rain at London City (its camera inside the nimbostratus).
-// Neither draws in the default clear weather.
-// TASK-516: the owner accepted these costs over the 10% rule (2026-12-10): the cloud layer is on
-// from Balanced, the reflected scene from High.
+// they are on from Balanced. The cloud layer costs up to 9.5% in three presets but 14% with rain at
+// London City (its camera inside the nimbostratus), after two attempts, so it is off in every
+// preset, like the focal blur, and so is the reflected scene. Neither draws in the default clear
+// weather. (Owner 2026-12-11: the model-city-style branch's presets win over main's TASK-516, which
+// had the cloud layer on from Balanced and the reflected scene from High.)
+// TASK-524 (docs/findings/2026-12-10-524-wet-snow): wet and snowy surfaces (with round 2's drainage
+// map, grains, roof lift and snow banks) cost the GPU at most 0.07 ms (6.4% of the Balanced frame)
+// and the frame at most 6% at London City and Munich, so they are on from Balanced; they draw
+// nothing until rain or snow has fallen. They replace TASK-513's snow cover.
 const effects = {
   toneMapping: 'highlights',
   sky: true,
@@ -272,16 +332,16 @@ const effects = {
   focalBlur: false,
   water: 'reflective',
   waterScene: false,
-  clouds: true,
+  clouds: false,
   precipitation: true,
   // TASK-513 (docs/findings/2026-12-09-513-season): the seasonal trees cost the GPU at most 2.1%
-  // and the snow cover 2.0% at London City and Munich in 3D at 1920 x 1080, so they are on from
-  // Balanced.
+  // at London City and Munich in 3D at 1920 x 1080, so they are on from Balanced.
   seasonalTrees: true,
-  snowCover: true,
+  surfaceWeather: true,
 } as const;
-const highEffects = { ...effects, waterScene: true } as const;
 const effectsOf = ({
+  ambientOcclusion,
+  bloom,
   toneMapping,
   sky,
   haze,
@@ -291,8 +351,10 @@ const effectsOf = ({
   clouds,
   precipitation,
   seasonalTrees,
-  snowCover,
+  surfaceWeather,
 }: PresetFields) => ({
+  ambientOcclusion,
+  bloom,
   toneMapping,
   sky,
   haze,
@@ -302,7 +364,7 @@ const effectsOf = ({
   clouds,
   precipitation,
   seasonalTrees,
-  snowCover,
+  surfaceWeather,
 });
 /** Quality presets move the settings whose cost or look is a matter of quality. Balanced is the
  * look before TASK-341; the light itself (mode, date, sources) is the viewer's and stays. */
@@ -316,6 +378,8 @@ export const qualityPresets: Record<QualityPreset, PresetFields> = {
     speciesMix: 'map',
     foliageColour: 'map',
     renderScale: 1,
+    ambientOcclusion: false,
+    bloom: false,
     ...noEffects,
   },
   balanced: {
@@ -327,6 +391,9 @@ export const qualityPresets: Record<QualityPreset, PresetFields> = {
     speciesMix: 'map',
     foliageColour: 'map',
     renderScale: 1,
+    // About 2% of the model city's frame (docs/decisions/2026-12-09-model-city-style.md).
+    ambientOcclusion: true,
+    bloom: false,
     ...effects,
   },
   high: {
@@ -338,7 +405,9 @@ export const qualityPresets: Record<QualityPreset, PresetFields> = {
     speciesMix: 'auto',
     foliageColour: 'natural',
     renderScale: 1,
-    ...highEffects,
+    ambientOcclusion: true,
+    bloom: true,
+    ...effects,
   },
   ultra: {
     shadows: true,
@@ -349,7 +418,9 @@ export const qualityPresets: Record<QualityPreset, PresetFields> = {
     speciesMix: 'auto',
     foliageColour: 'natural',
     renderScale: 1.5,
-    ...highEffects,
+    ambientOcclusion: true,
+    bloom: true,
+    ...effects,
   },
   cinematic: {
     shadows: true,
@@ -360,7 +431,64 @@ export const qualityPresets: Record<QualityPreset, PresetFields> = {
     speciesMix: 'auto',
     foliageColour: 'natural',
     renderScale: 2,
-    ...highEffects,
+    ambientOcclusion: true,
+    bloom: true,
+    ...effects,
+  },
+};
+
+/** The look each style sets when it is chosen (owner request, 2026-12-09): the viewer can change
+ * any of it afterwards, and choosing a style again sets it again. The model city brings the light
+ * and effects its look was tuned with (docs/decisions/2026-12-09-model-city-style.md); the other
+ * styles put the light back to neutral. Quality (resolution, range, casters, render scale) stays
+ * the viewer's, except that the model city turns on the shadows, soft edges and occlusion its
+ * look rests on. The time of day and the place stay the viewer's in every style. */
+const neutralLook = {
+  exposure: 1,
+  sunIntensity: 1,
+  sunKelvin: null,
+  skyIntensity: 1,
+  shadowSoftness: 1,
+  occlusionStrength: 0.45,
+  colourVariation: 0.3,
+  blurStrength: 1,
+  buildingSaturation: 1,
+  buildingHue: 0,
+  fogDistance: 1,
+  fogHeight: 600,
+} satisfies Partial<VisualSettings>;
+export const styleLooks: Record<MapStyle, Partial<VisualSettings>> = {
+  standard: neutralLook,
+  diorama: neutralLook,
+  line: neutralLook,
+  lowpoly: neutralLook,
+  cartoon: neutralLook,
+  model: {
+    // A warm afternoon sun over a slightly dimmer sky, a little over the neutral exposure: the
+    // references' high key.
+    exposure: 1.05,
+    sunIntensity: 1.1,
+    sunKelvin: 4500,
+    skyIntensity: 0.9,
+    shadows: true,
+    shadowSoft: true,
+    shadowSoftness: 1.6,
+    ambientOcclusion: true,
+    occlusionStrength: 0.4,
+    bloom: false,
+    // AgX: the model city lights in high dynamic range under a filmic curve (style-looks.ts).
+    toneMapping: 'agx',
+    sky: true,
+    haze: true,
+    focalBlur: false,
+    blurStrength: 1,
+    foliageColour: 'natural',
+    colourVariation: 0.35,
+    // The references' brick and tiles are muted beside the palette's.
+    buildingSaturation: 0.75,
+    buildingHue: 0,
+    fogDistance: 1,
+    fogHeight: 600,
   },
 };
 
@@ -482,6 +610,12 @@ export function parseVisual(value: unknown): VisualSettings {
       d.shadowResolution,
     ),
     shadowSoft: typeof v.shadowSoft === 'boolean' ? v.shadowSoft : d.shadowSoft,
+    shadowSoftness: finite(
+      v.shadowSoftness,
+      shadowSoftnessRange.min,
+      shadowSoftnessRange.max,
+      d.shadowSoftness,
+    ),
     casters: record(v.casters, casters, d.casters, (x, f) => (typeof x === 'boolean' ? x : f)),
     speciesMix: oneOf(
       v.speciesMix,
@@ -518,19 +652,40 @@ export function parseVisual(value: unknown): VisualSettings {
     renderScale: oneOf(v.renderScale, [1, 1.5, 2] as const, d.renderScale),
     dropLines: typeof v.dropLines === 'boolean' ? v.dropLines : d.dropLines,
     style: oneOf(v.style, mapStyles, d.style),
+    ambientOcclusion:
+      typeof v.ambientOcclusion === 'boolean' ? v.ambientOcclusion : d.ambientOcclusion,
+    occlusionStrength: finite(
+      v.occlusionStrength,
+      occlusionStrengthRange.min,
+      occlusionStrengthRange.max,
+      d.occlusionStrength,
+    ),
+    buildingSaturation: finite(
+      v.buildingSaturation,
+      buildingSaturationRange.min,
+      buildingSaturationRange.max,
+      d.buildingSaturation,
+    ),
+    buildingHue: finite(v.buildingHue, buildingHueRange.min, buildingHueRange.max, d.buildingHue),
+    fogDistance: finite(v.fogDistance, fogDistanceRange.min, fogDistanceRange.max, d.fogDistance),
+    fogHeight: finite(v.fogHeight, fogHeightRange.min, fogHeightRange.max, d.fogHeight),
+    bloom: typeof v.bloom === 'boolean' ? v.bloom : d.bloom,
     ...noEffects,
     blurStrength: finite(v.blurStrength, blurRange.min, blurRange.max, d.blurStrength),
     weather: oneOf(v.weather, weatherPresets, d.weather),
     developerTools: v.developerTools === true,
   };
-  // Settings stored before TASK-510 (or TASK-511's and TASK-513's switches) take the effects of the preset they
-  // match, so Low stays as it was; custom settings take Balanced's.
+  // Settings stored before TASK-510 (or TASK-511's, TASK-513's and TASK-524's switches, or the model
+  // city's ambient occlusion and bloom) take the effects of the preset they match, so Low stays as
+  // it was; custom settings take Balanced's.
   const e =
     Object.entries(qualityPresets).find(
       ([name, preset]) => currentPreset({ ...parsed, ...effectsOf(preset) }) === name,
     )?.[1] ?? d;
   const flag = (
     key:
+      | 'ambientOcclusion'
+      | 'bloom'
       | 'sky'
       | 'haze'
       | 'focalBlur'
@@ -538,10 +693,12 @@ export function parseVisual(value: unknown): VisualSettings {
       | 'clouds'
       | 'precipitation'
       | 'seasonalTrees'
-      | 'snowCover',
+      | 'surfaceWeather',
   ) => (typeof v[key] === 'boolean' ? (v[key] as boolean) : e[key]);
   return {
     ...parsed,
+    ambientOcclusion: flag('ambientOcclusion'),
+    bloom: flag('bloom'),
     toneMapping: oneOf(v.toneMapping, toneMappings, e.toneMapping),
     sky: flag('sky'),
     haze: flag('haze'),
@@ -551,7 +708,7 @@ export function parseVisual(value: unknown): VisualSettings {
     clouds: flag('clouds'),
     precipitation: flag('precipitation'),
     seasonalTrees: flag('seasonalTrees'),
-    snowCover: flag('snowCover'),
+    surfaceWeather: flag('surfaceWeather'),
   };
 }
 

@@ -6,7 +6,7 @@ import {
   type DebugOverlay,
   type DebugSettings,
 } from '../render/debug-settings';
-import { defaultVisual, parseVisual, type VisualSettings } from '../render/lighting';
+import { defaultVisual, parseVisual, styleLooks, type VisualSettings } from '../render/lighting';
 
 /** TASK-163, TASK-341: the scene lighting and render quality are a per-viewer view preference,
  * kept apart from the project. Lighting stored before TASK-341 under its own key migrates. */
@@ -50,7 +50,10 @@ export const useVisual = create<{
   visual: loadVisual(browserStorage()),
   offlineConfirmed: false,
   setVisual: (next) => {
-    const visual = parseVisual({ ...get().visual, ...next });
+    // A new style brings its look; what the same change sets itself wins.
+    const current = get().visual;
+    const look = next.style && next.style !== current.style ? styleLooks[next.style] : {};
+    const visual = parseVisual({ ...current, ...look, ...next });
     saveVisual(browserStorage(), visual);
     set({ visual });
   },

@@ -317,6 +317,7 @@ export function buildVegetation(
         mesh.setColorAt(i, toneOf(tree, kit, i));
       });
       mesh.computeBoundingSphere();
+      mesh.name = `tree-${kit}`;
       near.add(mesh);
       meshes.push(mesh);
     }

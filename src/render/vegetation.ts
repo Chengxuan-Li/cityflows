@@ -13,6 +13,7 @@ import type { Vec2 } from '../geo/vec2';
 import type { CompiledCity } from '../network';
 import type { CityGeometry } from './types';
 import { cityGrades } from './grades';
+import { bedWidthM } from './rail-geometry';
 import { waterwayWidthM } from './style';
 
 export type TreeSource = 'osm' | 'row' | 'wood' | 'scrub' | 'park' | 'street';
@@ -39,13 +40,18 @@ const ringArea = (ring: Vec2[]) =>
     }, 0) / 2,
   );
 
-/** Pure display geometry. Exclusions test the whole canopy, including imported trees. */
-export function placeTrees(city: CompiledCity, source: CityGeometry) {
-  const trees: Tree[] = [];
-  const counts = { osm: 0, row: 0, wood: 0, scrub: 0, park: 0, street: 0 };
-  let generated = 0,
-    capped = false;
-  const root = createRandom(106);
+/** Where nothing grows: road and junction surfaces, crossings, stops, parking, buildings, water,
+ * paths, piers, pitches, playgrounds and mapped lines; with `tracks`, also the beds of rail and
+ * tram track at or above ground (the 3D view's vegetation). `clear(p, radius, mapped)` is false
+ * where a plant of `radius` at `p` would reach one; a mapped plant may stand in a parking band.
+ * Every junction also keeps `junctionM` round its node clear (TASK-524's snow piles keep only its
+ * surface). */
+export function vegetationClearance(
+  city: CompiledCity,
+  source: CityGeometry,
+  tracks = false,
+  junctionM = 15,
+) {
   const features = source.context?.features ?? [];
   const obstacles: Obstacle[] = [];
   for (const strip of city.strips ?? [])
@@ -56,7 +62,7 @@ export function placeTrees(city: CompiledCity, source: CityGeometry) {
   for (const road of city.roads)
     if (road.surface.length) obstacles.push({ rings: [closed(road.surface)] });
   for (const node of city.nodes) {
-    obstacles.push({ pos: node.pos, radius: 15 });
+    if (junctionM > 0) obstacles.push({ pos: node.pos, radius: junctionM });
     if (node.outline.length) obstacles.push({ rings: [closed(node.outline)] });
   }
   for (const road of city.roads)
@@ -91,6 +97,22 @@ export function placeTrees(city: CompiledCity, source: CityGeometry) {
         line: feature.line,
         width: feature.class === 'waterway' ? waterwayWidthM(feature) : (feature.widthM ?? 2.5),
       });
+  }
+  // No tree, shrub or tuft on a track bed, with half a metre each side, or, beside heavy rail,
+  // within the trains' clearance (a metre and a half past the ballast's shoulder); none on a
+  // platform either.
+  if (tracks) {
+    for (const track of city.rail?.tracks ?? [])
+      if (track.layer >= 0)
+        obstacles.push({
+          line: track.line,
+          width: bedWidthM(track) + (track.kind === 'tram' ? 1 : 3),
+        });
+    for (const platform of Object.values(city.rail?.platforms ?? {}))
+      if (platform.layer >= 0 && platform.shape.kind === 'polygon')
+        obstacles.push({ rings: [closed(platform.shape.ring)] });
+      else if (platform.layer >= 0 && platform.shape.kind === 'line')
+        obstacles.push({ line: platform.shape.line, width: 4 });
   }
   const index = new Flatbush(Math.max(1, obstacles.length));
   for (const obstacle of obstacles) {
@@ -130,12 +152,24 @@ export function placeTrees(city: CompiledCity, source: CityGeometry) {
         if (nearestOnPolyline(obstacle.line, p).away < obstacle.width / 2 + radius) return false;
       } else if (
         inside(p, obstacle.rings) ||
-        obstacle.rings.some((r) => nearestOnPolyline(r, p).away < radius)
+        (radius > 0 && obstacle.rings.some((r) => nearestOnPolyline(r, p).away < radius))
       )
         return false;
     }
     return true;
   };
+  return clear;
+}
+
+/** Pure display geometry. Exclusions test the whole canopy, including imported trees. */
+export function placeTrees(city: CompiledCity, source: CityGeometry) {
+  const trees: Tree[] = [];
+  const counts = { osm: 0, row: 0, wood: 0, scrub: 0, park: 0, street: 0 };
+  let generated = 0,
+    capped = false;
+  const root = createRandom(106);
+  const features = source.context?.features ?? [];
+  const clear = vegetationClearance(city, source);
   // A small dynamic grid bounds Poisson-disc neighbour work, including the 60000-tree case.
   const cells = new Map<string, Tree[]>();
   const neighbours = (p: Vec2, radius: number, reject: (t: Tree) => boolean) => {
