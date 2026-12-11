@@ -49,6 +49,38 @@ shows in the tail: on the region every path has stalls of about 1.1 to 1.2 s (th
 and the heap after the 3D build is 5.6 GB. The full-detail import of one central 30 km² tile
 (24 MB of OSM) took 219 to 282 s at 3.2 to 3.3 GB and gave a 42 MB city.
 
+## Full-detail import (Task 3)
+
+The whole square at full detail, from the 16-tile extract (124.6 MB of OSM, 16.2 MB gzipped), in
+one merged import. Every speedup replaced a scan of all roads, places, lots, lanes, walk links or
+facilities per item with a map, a box index (Flatbush; hits sorted to keep the scan's order) or a
+grid, so the output is byte-identical: after each change the 7.5 km² Altstadt sample kept its city
+and diagnostics hashes, and the nine other places still rebuild to their committed archives.
+Parking egress found each access zone's circulation core with a fresh strongly-connected-components
+pass over the whole network; the region has thousands of zones (driveways, private estates), so a
+zone's core now grows from the base network's around its own lanes (`src/network/zone-delta.ts`,
+property-tested against the full pass; `CITYFLOWS_EGRESS_CHECK=1` runs both and fails on a
+difference, and the unit suite and the nine places pass with it).
+
+| stage (s) | before | after |
+| --- | ---: | ---: |
+| parse, roads, restrictions, geometry | 19 | 19 |
+| signals and compiles | 254 | 67 |
+| buildings | 318 | 2 |
+| lots | 318 | 74 |
+| walk | 30 | 26 |
+| strips and exits | 646 | 80 |
+| rail, tram, portals, crossings | 408 | 87 |
+| airport, car parks, lot crossings | not reached | 39 |
+| context, validation, final compile, bus stops | not reached | 78 |
+| **import** | 1,814 to the failure | **474** |
+
+"Before" is the first full-square attempt (it threw in the lot joins after 30 min); "after" is
+the traced build at commit 51780490, with a CPU profiler attached and other jobs running. The whole
+build (import, demand, transit lines, archive) took 783 s at a peak of 11.4 GB. The archive is
+287 MB of JSON: a 25.3 MB gzipped core and 121 tiles of 2 km (26 MB). The city has 39,320 lanes,
+24,404 parking facilities and 2,151 lot-aisle lanes reached through their lots' connectors.
+
 ## Blankensee airport, EDHL (Task 4)
 
 The full extract maps one aerodrome outline (Flughafen Lübeck-Blankensee, EDHL/LBC), runway 07/25

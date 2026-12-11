@@ -1,4 +1,5 @@
 import { expect, test } from 'vitest';
+import { openBundled } from '../../bench/bundled-cities';
 import { readOsmTiles } from '../../bench/osm-tiles';
 import { generateFlightSchedule, regionalAirportSchedule } from '../../src/demand/flight-schedule';
 import { importOsm } from '../../src/importers/osm';
@@ -126,4 +127,41 @@ test(
     expect(metrics.departed).toBeGreaterThan(2);
   },
   limit(300_000),
+);
+
+test(
+  'the bundled region runs EDHL’s whole day through the engine without conflict, and it drains',
+  async () => {
+    const project = await openBundled('luebeck-region');
+    const result = compile(project.city);
+    if (!result.ok || !result.compiled.airside)
+      throw new Error('The region must compile an airside');
+    const scenario = project.scenarios[0]!;
+    // Airside only (no road trips), from before the first movement to past the curfew.
+    const engine = createEngine();
+    engine.load({
+      compiled: result.compiled,
+      trips: [],
+      scenario: { ...scenario, startS: 5 * 3600, endS: 23 * 3600 },
+    });
+    const board = engine.flightBoard()!;
+    const scheduled = board.arrivals.length + board.departures.length;
+    expect(scheduled).toBeGreaterThan(20);
+    const runwayConflicts = runwayConflictCheck(result.compiled.airside);
+    let conflicts = 0;
+    for (let step = 0; engine.timeS < 23 * 3600; step++) {
+      engine.step();
+      if (step % 20) continue;
+      const aircraft = engine.snapshot().aircraft ?? [];
+      expect(overlaps(aircraft), `bodies at ${engine.timeS} s`).toEqual([]);
+      conflicts += runwayConflicts(aircraft);
+    }
+    const metrics = engine.metrics().aircraft!;
+    expect(conflicts).toBe(0);
+    expect(metrics.stuck).toBe(0);
+    // The day drains: every movement the board held is flown by the end of the curfew's first hour.
+    expect(engine.metrics().flights!.completed).toBe(metrics.landed + metrics.departed);
+    expect(metrics.landed + metrics.departed).toBeGreaterThanOrEqual(scheduled - 2);
+  },
+  limit(1_200_000),
 );
