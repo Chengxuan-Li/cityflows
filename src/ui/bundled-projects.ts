@@ -57,6 +57,11 @@ export const realPlaces = [
     note: 'Altstadt island and Hauptbahnhof: Holstentor, Trave bridges',
   },
   {
+    id: 'luebeck-region',
+    name: 'Lübeck and surroundings',
+    note: 'A 22 km square around the Altstadt: the Trave, A1 and A20, a plain beyond',
+  },
+  {
     id: 'york',
     name: 'York city centre',
     note: 'City walls and station: left-hand traffic, mini-roundabouts',

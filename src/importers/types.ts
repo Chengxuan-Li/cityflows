@@ -14,6 +14,9 @@ export interface ImportOptions {
   /** OSM only, the builders' bulk path (2026-12-11): lifts the 50 km² area cap; the 25 km side
    * cap, which keeps the local frame's scale error small, stays. Not offered in the UI. */
   bulk?: boolean;
+  /** OSM only (TASK-523): a ring of [longitude, latitude]; building footprints and land use give
+   * residents and jobs only inside it, and are drawn but house nobody outside it. Absent: all. */
+  demandArea?: [number, number][];
   /** Absent: inferred with the marking theme, from the country tags or the location (TASK-268). */
   drivingSide?: DrivingSide;
   context?: boolean;

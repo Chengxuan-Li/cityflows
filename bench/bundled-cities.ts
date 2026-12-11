@@ -104,9 +104,10 @@ async function polygonImport(
   return showcaseProject(result.city, id, '2026-11-21T00:00:00.000Z', xml);
 }
 
-/** Owner item of 2026-12-11: Lübeck and its surroundings in a 22 km square, axis-aligned in the
- * import's frame (origin at the square's centre in degrees), [longitude, latitude]
- * (docs/findings/2026-12-11-luebeck-region/README.md, fixtures/osm/ATTRIBUTION.txt). */
+/** TASK-523 (owner item of 2026-12-11): Lübeck and its surroundings in a 22 km square, its
+ * edges along the meridians and parallels, so axis-aligned in the import's frame (origin at the
+ * square's centre in degrees), [longitude, latitude]
+ * (docs/findings/2026-12-11-523-luebeck-region/README.md, fixtures/osm/ATTRIBUTION.txt). */
 export const luebeckRegionSquare: [number, number][] = [
   [10.532417, 53.769186],
   [10.867583, 53.769186],
@@ -114,14 +115,33 @@ export const luebeckRegionSquare: [number, number][] = [
   [10.532417, 53.966814],
 ];
 
-/** The square's import of its extract (the app's query, read in full inside the Altstadt core and
- * coarsely outside it), flat, with the plain past its edge; the bulk path lifts the 50 km² cap. */
+/** The core of the square: Lübeck Altstadt's polygon (the island and the Hbf). The extract reads
+ * the app's whole query there and only the coarse reading elsewhere, and only the core houses
+ * people: land use read without its buildings would house some 1.6 million. */
+export const luebeckRegionCore: [number, number][] = [
+  [10.6895, 53.876],
+  [10.682, 53.8738],
+  [10.6775, 53.8725],
+  [10.673, 53.8708],
+  [10.666, 53.868],
+  [10.669, 53.865],
+  [10.6745, 53.864],
+  [10.679, 53.8618],
+  [10.687, 53.856],
+  [10.695, 53.8612],
+  [10.6982, 53.8655],
+  [10.6985, 53.871],
+  [10.695, 53.8752],
+];
+
+/** The square's import, flat, with the plain past its edge; the bulk path lifts the 50 km² cap. */
 async function luebeckRegion(switches = bundledStops): Promise<string> {
   const xml = readFileSync(extractFile('luebeck-region'), 'utf8');
   const result = importOsmCached(xml, {
     importerVersion: '1',
     polygon: luebeckRegionSquare,
     bulk: true,
+    demandArea: luebeckRegionCore,
     terrain: false,
     ...switches,
   });
@@ -129,7 +149,7 @@ async function luebeckRegion(switches = bundledStops): Promise<string> {
   const { city } = result;
   city.name = 'Lübeck and surroundings';
   city.geo!.surroundings = 'plain';
-  // The 3D view from high over the Trave's mouth, the square and the plain past it.
+  // The 3D view from high over the south-west, the square and the plain past it.
   const view = {
     camera: { '3d': { centre: { x: 0, y: 0 }, scale: 0.85, pitch: 50, bearing: -25 } },
     layers: null,

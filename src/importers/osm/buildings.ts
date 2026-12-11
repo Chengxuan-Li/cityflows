@@ -204,6 +204,8 @@ export function addBuildings(
   positions: Map<number, Vec2>,
   bounds: Bounds,
   compiled: CompiledCity,
+  /** TASK-523: the closed ring (local) outside which footprints and land use house nobody. */
+  demandArea?: Vec2[],
 ): void {
   const shapes = polygons(data, positions, bounds);
   const land = shapes.filter((s) => uses.has(s.tag.landuse ?? '')).sort((a, b) => a.area - b.area);
@@ -289,6 +291,7 @@ export function addBuildings(
     .filter((r) => r.roadClass !== 'service')
     .flatMap((r) => r.centerline.slice(1).map((b, i) => [r.centerline[i]!, b] as const));
   for (const item of demand) {
+    if (demandArea && !pointInPolygon(item.center, demandArea)) continue;
     const group = groups.find(
       (g) =>
         g[0]!.use === item.use &&
