@@ -27,6 +27,7 @@ import Flatbush from 'flatbush';
 import { pointInPolygon, segmentDistance, segmentsIntersect } from '../geo/polyline';
 import type { Vec2 } from '../geo/vec2';
 import type { ContextFeature, Road } from '../schema';
+import { boundsOf } from '../render/camera';
 import { overWater, waterwayWidthM, type MapPalette } from '../render/style';
 import { currentMS, waterMaterial } from './water-shader';
 
@@ -500,7 +501,21 @@ function waterCurrents(features: readonly ContextFeature[]) {
     f.kind === 'area' && f.class === 'water' && STILL.has(f.sub ?? '') ? [f.rings[0]!] : [],
   );
   const stillEdges = segmentIndex(stillRings.flatMap((ring) => ringSegments(ring, false)));
-  const still = (p: Vec2) => stillEdges.near(p, 1) || stillRings.some((r) => pointInPolygon(p, r));
+  // TASK-523: only the rings whose box holds the point (a point within 1 m of an edge is still by
+  // `stillEdges`, so the test's tolerance never reaches past a box): Lübeck's region tested its
+  // 1,000-odd ponds and lakes for every point of its water, 12.7 s of the 3D build.
+  const stillBoxes = new Flatbush(Math.max(1, stillRings.length));
+  for (const ring of stillRings) {
+    const { minX, minY, maxX, maxY } = boundsOf(ring);
+    stillBoxes.add(minX, minY, maxX, maxY);
+  }
+  if (!stillRings.length) stillBoxes.add(0, 0, 0, 0);
+  stillBoxes.finish();
+  const still = (p: Vec2) =>
+    stillEdges.near(p, 1) ||
+    stillBoxes
+      .search(p.x, p.y, p.x, p.y)
+      .some((i) => !!stillRings[i] && pointInPolygon(p, stillRings[i]!));
   return (p: Vec2, widthM: number): readonly [number, number, number] => {
     const reach = Math.max(10, widthM);
     let best: (typeof ways)[number] | undefined,
