@@ -51,15 +51,17 @@ import { fairWeather, skyGlsl, skyUniforms, type Weather } from './effects';
 //   that mirror the low sky brightly. A "smoke" field, domain-warped value noise (Quilez's fbm of
 //   fbm) about `smoke.scaleM` across and longer along the wind, sets where: 1 on a slick, 0 in a
 //   cat's-paw. It drifts with the gusts at `smoke.driftShare` of the wind speed and with the
-//   current (in a flow map's two layers, unshifted, so the blend is the same field), and changes
-//   shape slowly. Its contrast and drift are perceptual choices, not measurements. A cat's-paw
-//   ripples more (`ripplePaw` against `rippleSlick`), roughens by 0.004 of slope variance (Cox and
-//   Munk's slicks against a 3 m/s sea: about that much) and mirrors less (Standard: 0.5 against
-//   1.15 of the calm-water mirror) and higher up the sky.
+//   current (in a flow map's two layers, unshifted, so the blend is the same field). Its noise is
+//   baked into a tiling texture (`waterNoise`). Its contrast and drift are perceptual choices, not
+//   measurements. A cat's-paw ripples more (RIPPLE_PAW against RIPPLE_SLICK), roughens by 0.006 of
+//   slope variance (of the order of Cox and Munk's slicks against a 3 m/s sea) and mirrors less
+//   (Standard: 0.4 against 1.2 of the calm-water mirror, and Fresnel's reflectance at 0.6, for
+//   Smith's masking), a darker sky higher up.
 //   Rain makes the whole surface a cat's-paw.
 // - Ripples: wind ripples 2.2 and 0.9 m long, crests across the wind (2.6 times longer than wide),
 //   a perceptual stand-in for the wave groups the four waves leave out; they fade under four pixels
-//   into roughness, as the waves do, and grow with the wind.
+//   into roughness, as the waves do, and grow with the wind. Their slope is baked with the smoke,
+//   and they ride the smoke's flow layers.
 // - Reflections streak: a facet tilted toward the viewer by s turns the reflected ray up by 2s, one
 //   tilted sideways turns it by only 2s sin(e), e the view's elevation over the water (from
 //   r = d - 2(d.n)n). So a reflection spreads sin(e) times less across the view than along it: at

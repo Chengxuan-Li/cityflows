@@ -176,8 +176,8 @@ rather than in each of the waves' two.
 
 - **Standard.**
   - Smoke, ripples and streaks as above.
-  - The slick/cat's-paw contrast is the reflectance and sky direction above. The lit body colour
-    shows through in the cat's-paws.
+  - The slick/cat's-paw contrast is the reflectance, Fresnel's masking share and the sky's
+    direction and brightness above. The lit body colour shows through in the cat's-paws.
   - The sun's glint, TASK-512's GGX, now falls on the ripple normals, so the low sun glitters.
 - **Model city** (after living-boston):
   - Its soft ripples are 1.6 times stronger in a cat's-paw and 0.7 times on a slick.
@@ -204,7 +204,7 @@ rather than in each of the waves' two.
 
 ## Pictures
 
-Not committed (comparison renders stay local). All are of Lübeck at Balanced with reduced motion,
+Not committed (comparison renders stay local). The notes describe round 2's final code. All are of Lübeck at Balanced with reduced motion,
 so the waves stand still, at 1700 × 720. The bundled Munich (Donnersbergerbrücke) has no river.
 Two views:
 
@@ -221,13 +221,16 @@ the picture is named "sky", plus a summer night at 22:30 and rain.
   - After: brighter and duller patches across the whole river. The sun's column glitters, and the
     trees' reflections are drawn down into wobbly streaks.
   - With the reflected scene off, the patches and the glitter remain.
-- **Standard, golden hour, the canal.** The change is small there. The pale sky mirrors almost
-  as pale as the patches, and faint warm columns now show under the buildings.
+- **Standard, golden hour, the canal.** Round 1 changed it little: the pale sky mirrored almost as
+  pale as the patches. In round 2, brighter slicks and duller blue-grey cat's-paws alternate
+  along the far half of the canal, and soft warm columns show under the buildings. The near half
+  stays quiet. The dark patch with a straight edge in the lower half is a building's shadow, in
+  the before and after pictures alike (round 2, item 3).
 - **Model city, golden hour, the canal.** This is the closest to the reference.
   - Before: crisp copies of the buildings and trees, rippled into small waves.
   - After: the buildings and trees are drawn down into streaks, broken sideways into zigzags.
-    The quay wall's warm reflection shows softly at its foot. Long soft bands of sky cross the
-    darker water.
+    The quay wall's warm reflection shows softly at its foot. Soft patches of sky lie across the
+    darker water; round 1's long bands fanning toward the viewer are gone (round 2, item 4).
 - **Diorama:** the slate water carries soft lighter and darker patches.
 - **Low poly:** runs of flatter, paler facets beside more tilted ones; subtle.
 - **Cartoon:** flat paler patches with hard edges, under the existing ripple lines.
@@ -243,66 +246,73 @@ timed against its flat water (Standard's base is its reflective water at Balance
 variants ran on their own, and each run alternated the variant order. The setup: 3D, canvas
 1920 × 1080, Chromium on the GPU (ANGLE D3D11, RTX 4070 SUPER), no vsync, reduced motion. Each
 cost is the median over the rounds of each round's ratio to its flat-water twin. "Old" is the same
-bench with be6505f0's `water-shader.ts` and `style-looks.ts` checked out in this tree.
+bench with be6505f0's `water-shader.ts` and `style-looks.ts` checked out in this tree. The figures
+below are round 2's final code unless marked.
 
 **The whole place, as the 3D view first frames it** (the rule's framing; 6 rounds of 240 frames),
 reflective against flat water, GPU / frame time:
 
 | Style | London City | Munich | Lübeck |
 |---|---|---|---|
-| Standard, run 1 | +3.4% / +7.8% | −2.8% / +9.2% | +6.6% / −4.8% |
-| Standard, run 2 | +5.1% / +2.3% | −0.6% / +2.7% | +2.0% / −0.8% |
+| Standard | +3.7% / +7.3% | +4.7% / +6.0% | +3.7% / +0.6% |
+| Standard, round 1 | +3.4% / +7.8% | −2.8% / +9.2% | +6.6% / −4.8% |
 | Standard, old code | +3.4% / +13.2% | +1.6% / +5.4% | +9.4% / +11.5% |
-| Model city (AgX) | +0.1% / −3.2% | +1.2% / +1.6% | +1.6% / −3.3% |
-| Model city High (AgX) | −2.5% / +3.9% | +2.8% / +3.0% | +1.1% / −1.5% |
-| Diorama | +0.2% / −0.6% | +1.0% / −2.5% | +3.1% / +2.5% |
-| Low poly | +0.9% / +2.0% | −1.0% / −4.4% | +3.8% / +3.0% |
-| Cartoon | +4.0% / +3.5% | +1.8% / +1.2% | +1.7% / +1.3% |
+| Model city (AgX) | −0.4% / +2.2% | +2.1% / +5.9% | +2.0% / +1.6% |
+| Model city High (AgX) | +0.9% / −0.1% | −1.0% / +8.3% | +3.4% / +3.4% |
+| Diorama | +0.7% / +1.5% | +2.0% / +2.2% | +1.0% / +1.7% |
+| Low poly | −0.1% / +1.8% | +1.7% / +7.1% | +2.6% / +4.2% |
+| Cartoon | +4.7% / +9.7% | −1.3% / +1.8% | +3.9% / +9.0% |
 
-At this framing, the new water can't be told apart from the old. The base frame is 0.6 to 0.8 ms
+At this framing the water can't be told apart from the old code's. The base frame is 0.6 to 0.8 ms
 of GPU time (Standard) and about 1 ms of frame time, which the CPU bounds. Frame time moves by
 ±10% from run to run for every variant alike.
 
 **A water close-up**, the worst case: the Trave view above (`--at -200,250,7,14,90`), the river
 filling the lower half of the frame. Reflective against flat water, GPU / frame time:
 
-| Style | Old code | New code |
-|---|---|---|
-| Standard (8 rounds) | +4.5% / +17.5% | +17.2% / +7.4% |
-| Model city (AgX) | +3.9% / +5.4% | +3.8% / +3.8% |
-| Model city High (AgX) | +0.8% / +0.4% | +3.3% / +4.6% |
-| Diorama | +4.6% / +6.9% | +3.9% / +4.9% |
-| Low poly | +0.6% / +0.8% | +2.7% / +2.7% |
-| Cartoon | +0.9% / +1.1% | +4.5% / +5.0% |
-| Model city, reflected scene | +4.6% / +5.9% | +4.5% / +4.2% |
-| Diorama, reflected scene | +4.2% / +6.6% | +6.0% / +10.8% |
-| Cartoon, reflected scene | +2.7% / +1.7% | +3.3% / +4.5% |
+| Style | Old code | Round 1 | Round 2 |
+|---|---|---|---|
+| Standard (8 rounds, two runs) | +4.5% / +17.5% | +17.2% / +7.4% | +4.7% / +3.9%, +5.2% / +5.8% |
+| Model city (AgX) | +3.9% / +5.4% | +3.8% / +3.8% | +1.8% / +0.8% |
+| Model city High (AgX) | +0.8% / +0.4% | +3.3% / +4.6% | +2.6% / +3.9% |
+| Diorama | +4.6% / +6.9% | +3.9% / +4.9% | +3.9% / +5.2% |
+| Low poly | +0.6% / +0.8% | +2.7% / +2.7% | +2.3% / +0.3% |
+| Cartoon | +0.9% / +1.1% | +4.5% / +5.0% | −0.1% / −0.8% |
+| Standard, reflected scene | | +21.6% / −1.4% | +13.9% / +5.4%, +4.1% / +1.9% |
+| Model city, reflected scene | +4.6% / +5.9% | +4.5% / +4.2% | +3.1% / +1.6% |
+| Diorama, reflected scene | +4.2% / +6.6% | +6.0% / +10.8% | +5.7% / +2.7% |
+| Cartoon, reflected scene | +2.7% / +1.7% | +3.3% / +4.5% | +3.1% / +2.9% |
 
-- **Measuring Standard's close-up.** Standard's frame there is about 0.6 ms of GPU time, and the
-  GPU's clock state moves it by up to 0.1 ms between rounds. To measure the water's own cost, the
-  view was also timed at render scale 2 (four times the pixels; temporary variants, not kept).
-  GPU time over flat water, Standard, 8 rounds of 300 frames:
-  - old code: +0.12 ms;
-  - first version: +0.30 ms;
-  - final code: +0.21 ms.
-  - So at render scale 1 the new water adds about 0.02 ms of GPU time over the old.
-  - Model city at render scale 2: +4.4% (old) and +4.1% (new) of a 9 ms frame.
-- **What the trim did.** The first version computed the smoke field twice on every flowing water
-  pixel, the flow map's two layers.
-  - Experiments at render scale 2: the smoke was about 0.13 ms of the +0.30. The ripples were
-    most of the rest. The streak taps and the hash cost nothing measurable: three taps against
-    one, and sine against arithmetic hashes, gave the same times.
-  - The final code has a flow cycle of the smoke's own in which one layer stands alone outside
-    short cross-fades. Its warp is one gradient noise instead of two value noises, its octaves
-    are two, and ripples that have faded under four pixels are skipped.
+- **Measuring Standard's close-up.** Standard's frame there is about 0.5 to 0.6 ms of GPU time,
+  and the GPU's clock state moves it by up to 0.1 ms between rounds. To measure the water's own
+  cost, the view was also timed at render scale 2 (four times the pixels; temporary variants, not
+  kept). GPU time over flat water, Standard, 8 rounds of 300 frames:
+  - old code: +0.12 ms (+9.4%);
+  - round 1, first version: +0.30 ms; as delivered: +0.21 ms (+16.5%);
+  - round 2, baked noise: +0.17 ms (+13.2%); ripples in the smoke's layers: +0.17 ms (+11.3%);
+    waves' layers standing alone: +0.13 ms (+9.0%), the final code.
+  - Model city at render scale 2 (round 1): +4.4% (old) and +4.1% (new) of a 9 ms frame.
+- **What the trims did.**
+  - Round 1's first version computed the smoke field twice on every flowing water pixel, the
+    flow map's two layers. The smoke was about 0.13 ms of its +0.30 at render scale 2, the
+    ripples most of the rest. The streak taps and the hash cost nothing measurable: three taps
+    against one, and sine against arithmetic hashes, gave the same times.
+  - Round 1 gave the smoke a flow cycle of its own, in which one layer stands alone outside
+    short cross-fades; round 2 baked its noise and the ripples' into a texture, drew the ripples
+    in the smoke's layers, and gave the waves' layers the same plateau.
 - **Reduced motion and the cross-fades.** The bench runs with reduced motion, so the time stands
-  at 0, where the smoke draws one layer. In motion, a quarter of the frames draw both layers
-  (each cross-fade takes an eighth of the 12 s cycle). On a river-filled close-up those frames
-  cost about what the first version did.
-- **Verdict.** Balanced stays within the 10% rule at the rule's framing in every style. At a
-  river-filled close-up, Standard's reflective water reads +17% GPU of its very small frame (about
-  0.1 ms) but +7% frame time. The drawn styles stay under 5% there. Sources: the bench JSON files
-  in the scratch folder, summarized here.
+  at 0, where every layer pair draws one layer. In motion, a quarter of the frames on flowing
+  water draw both (each cross-fade takes an eighth of the cycle). TASK-512's code drew the waves'
+  two layers in every frame.
+  - To time a cross-fade frame, the layers' weights were held at a half (both layers of the
+    smoke, the ripples and the waves at every pixel; a temporary edit, then restored).
+  - Standard's close-up then reads +8.3% GPU / +0.4% frame at render scale 1, and +0.20 ms
+    (+14.9%) at render scale 2.
+  - So even those frames are within the rule at render scale 1.
+- **Verdict.** Balanced is within the 10% rule in every style, at the rule's framing and at a
+  river-filled close-up. Standard's close-up with the reflected scene (off in every preset)
+  read +13.9% in one run and +4.1% in the other. Sources: the bench JSON files in the scratch
+  folder, summarized here.
 
 ## Checks
 
@@ -320,8 +330,10 @@ filling the lower half of the frame. Reflective against flat water, GPU / frame 
   - it is soft, with patches about 14 m across, and changes more slowly along the wind than
     across it;
   - it drifts downwind at 0.15 of the wind speed, faster in rain's wind;
+  - it is baked to tile without a seam, with a period over 200 m;
   - Standard's shader sets the smoke before the light and the reflection, uses it in the sky's
-    reflectance and direction outside the reflected-scene branch, and draws the streaks;
+    reflectance and direction outside the reflected-scene branch, draws the streaks, and reads
+    the smoke from the baked noise;
   - the weather's wind speed reaches the shader;
   - every drawn style with reflective water colours the smoke; low poly takes it per facet; Line
     has no water code.
@@ -330,17 +342,21 @@ filling the lower half of the frame. Reflective against flat water, GPU / frame 
 
 ## Known gaps
 
-- **Contrast in Standard.** Standard's palette and pale sky leave its patches and reflections
-  quieter than the reference. The reference is closest in Model city.
+- **Contrast in Standard.** Round 2 made Standard's patches plain on the Trave and visible on the
+  canal. Near the viewer, where the water mirrors the sky overhead, they stay quiet, because that
+  sky and the lit water body are of a tone. The reference is still closest in Model city.
 - **The sideways wobble is perceptual.** By the reflection law the ripples would move a reflection
   sideways only sin(e) as far as along the view. It is drawn as far as along the view on the
   screen, to read as the reference's zigzags.
-- **The smoke's numbers are perceptual choices:** its size, contrast, drift share, the
-  reflectance range and the sky lift. Only its direction (cat's-paws rougher and duller, slicks
-  brighter) is physical.
-- **Cross-fade frames.** During the smoke's cross-fades (a quarter of the time on flowing water),
-  the water pixels cost about 0.02 ms more at render scale 1. The bench, with reduced motion,
-  times the single layer.
+- **The smoke's numbers are perceptual choices:** its size, stretch, contrast, drift share, the
+  reflectance range, the masking share and the sky's lift and dimming. Only their direction
+  (cat's-paws rougher and duller, slicks brighter) is physical.
+- **The smoke repeats** every 224 m across the wind and 336 m along it, and no longer changes
+  shape as it drifts (round 1 did, slowly). A long straight river seen from high up could show
+  the repeat.
+- **Cross-fade frames** (a quarter of the time on flowing water) cost more than the bench's
+  single-layer frames: Standard's close-up +8.3% GPU against +5% (see "Frame cost").
+- **A shadow that comes and goes** (Standard, the canal at golden hour): a building's shadow on the
+  water appears in some runs and not in others with the same settings. It looks like the shadow
+  cache (`scene.ts`), outside this task; left as found.
 - **Puddles** (TASK-516) keep their own look, without the smoke.
-- **Standard's close-up** is over 10% of its GPU time (+17%, about 0.1 ms, of a 0.6 ms frame),
-  though under it in frame time (+7%). The rule's framing (the whole place) passes.
