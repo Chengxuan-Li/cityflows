@@ -116,6 +116,7 @@ export function waterLevels(features: readonly ContextFeature[]): WaterLevel[] {
         maxX,
         maxY,
         y: levelOf(outer.widthM),
+        widthM: outer.widthM,
         ring: outer.points,
         holes: inside.map((h) => h.points),
       };
@@ -422,6 +423,9 @@ export interface WaterLevel {
   maxX: number;
   maxY: number;
   y: number;
+  /** TASK-519: the water's mean width (2 × area / perimeter), which sets its level (`waterLevels`
+   * only). */
+  widthM?: number;
   /** The outer ring (x east, y south). */
   ring: readonly Vec2[];
   /** TASK-518: its islands (`waterLevels` only). */

@@ -39,7 +39,13 @@ const pins = {
   // re-profiles (r:268/269, 1025/1026, 1028/1029, 2188/2189), and flight wl:6225, whose top lands on
   // Schnewlinstraße's deck. Ten piers go under decks now low over the water; railings over the river
   // measure their drop from its surface; a footbridge deck covers the covered bank paths under it.
-  freiburg: '75de26ac6fc2cd0696866dcb1c5ff85da9ee391b17829ff2481d5981863bdc2a',
+  // TASK-519: 34 bank paths along the Dreisam dip under the footbridges and raised roads over them,
+  // no lower than 0.6 m above the water (among them wl:9170, 9178/9179, 9181, 9187, 9190/9192,
+  // 5315 and 5899); no other link moves. Their cuts open the ground and stand retaining walls.
+  // TASK-519 review: dips winning under 0.3 m dropped (wl:7921, 9170/1, 9170/2 stay at grade; the
+  // other 31 unchanged); cut walls in 0.25 m pieces that stop at junction mouths, and the ground
+  // opened only over paving below it, in 0.5 m triangles.
+  freiburg: '22f520e4dbcd64fd14aa28c09591c835982009fd16b9dedb00704f25100fa455',
   // TASK-432: lot aisles are drawn up to the kerb of a street they are not joined to.
   // TASK-432: Munich's lot aisles that cross its service drives end at junctions there (r:10881-r:10888).
   munich: '1c9e3fc269f294e500950706a9ca99afac5f92aa428c9fbcda911972001bd82e',

@@ -857,6 +857,15 @@ bank comes down, and a deck through a road under it goes up. The footways beside
 (within a 2.5 m pavement and their own width of the kerb, over the same water) stand at least as
 high as the road abreast (`cityHeights(...).walks`, by walk link). `gradeAt` reads the new profile
 where there is one, and 3D walkers on those links stand on it.
+TASK-519 (render only): a footway or path at grade in a river's corridor (on the drawn water's
+bank or within its mean width, 5 to 14 m, of the edge) that passes under such a deck with less
+headroom than it needs (2.5 m on a path, 2.3 m on a footway) dips toward the water
+(`profileBankPaths`): to the deck's underside less the headroom, never below the water + 0.6 m,
+ramping at 6% and capped by pins (dead ends, other walk junctions, stairs, entrances, roads at
+grade); a bank path joining the dip carries it, so paths meet at one height; a dip winning under
+0.3 m of headroom is dropped (`bankMinGainM`); every such crossing is reported
+(`cityHeights(...).bankPaths`). Its paving below the ground opens the ground through a stencil
+between retaining walls, and walkers on it read `bankWalkAt`.
 `laneHeightAt` keeps the grade profile: the simulation, archives and traffic are unchanged; only the
 drawn surface, labels, picking and walkers read the bridge profile.
 

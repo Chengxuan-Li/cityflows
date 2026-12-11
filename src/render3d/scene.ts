@@ -263,6 +263,8 @@ export class Scene3D {
   private lotSurface: Mesh<BufferGeometry, MeshLambertMaterial> | undefined;
   private walkVisibility = { sidewalks: true, footways: true };
   private footbridges: Group | undefined;
+  /** TASK-519: whether bank paths dipped under decks open the ground. */
+  private bankCuts = false;
   private basemap: Basemap3D | undefined;
   private tilesEnabled = defaultLayers.basemap;
   private lastRenderMs = performance.now();
@@ -569,6 +571,7 @@ export class Scene3D {
     };
     const footbridges = buildFootbridges(city, renderedSource, geometry.heights);
     this.footbridges = footbridges.group;
+    this.bankCuts = footbridges.opensGround;
     this.content.add(footbridges.group);
     this.canvas.dataset.footbridges = JSON.stringify(footbridges.counts);
     this.setWalkLayers(this.walkVisibility.sidewalks, this.walkVisibility.footways);
@@ -1489,8 +1492,9 @@ export class Scene3D {
           material.needsUpdate = true;
         }
     }
-    // TASK-509: and the rail cuttings' footprint, which marks the same stencil.
-    const skip = shown || !!this.rail?.opensGround;
+    // TASK-509: and the rail cuttings' footprint, which marks the same stencil; TASK-519: and the
+    // bank paths' cuts.
+    const skip = shown || !!this.rail?.opensGround || this.bankCuts;
     for (const material of [this.ground?.material, this.surroundings?.material])
       if (material) skipWater(material, skip);
     if (this.basemap) this.basemap.skipWater = skip;

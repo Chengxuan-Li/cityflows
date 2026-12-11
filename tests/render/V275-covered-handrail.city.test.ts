@@ -28,6 +28,8 @@ test(
     // TASK-518: Freiburg's footbridges over the Dreisam re-profiled from the water's surface: 61
     // piers (see V262); a footbridge deck covers the covered bank paths under it (wl:9170, 9179,
     // 9181), and the raised Schnewlinstraße covers more of wl:9151/9154 (90 to 89, 534 to 483 m²).
+    // TASK-519: the covered bank paths wl:5315, 5899, 9190 and 9192 dip under the decks over them,
+    // which now cover more of them (89 to 88, 483 to 444 m²).
     expect(counts).toMatchObject({
       bridges: 65,
       links: 230,
@@ -37,8 +39,8 @@ test(
       handrailLinks: 58,
       centerRailM: 15,
       coveredLinks: 172,
-      lightCanopies: 89,
-      lightCanopyM2: 483,
+      lightCanopies: 88,
+      lightCanopyM2: 444,
     });
     const p = (
       group.children[2] as never as {
