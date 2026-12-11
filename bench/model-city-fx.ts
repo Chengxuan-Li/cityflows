@@ -62,7 +62,7 @@ const variants: Record<string, Partial<VisualSettings>> = {
   modelHighAgxScene: { ...high, style: 'model', toneMapping: 'agx', waterScene: true },
   cartoonFlat: { ...balanced, style: 'cartoon', water: 'flat' },
   cartoon: { ...balanced, style: 'cartoon' },
-  // TASK-518: each style's reflective water against its flat water (Standard's own run: base is
+  // TASK-522: each style's reflective water against its flat water (Standard's own run: base is
   // Standard's reflective water at Balanced).
   standardFlat: { ...balanced, style: 'standard', water: 'flat' },
   standardScene: { ...balanced, style: 'standard', waterScene: true },

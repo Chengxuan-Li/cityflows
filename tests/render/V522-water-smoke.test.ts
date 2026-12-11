@@ -15,7 +15,7 @@ import {
 } from '../../src/render3d/water-shader';
 import { buildWater } from '../../src/render3d/water';
 
-// TASK-518: the water's smoke field of cat's-paws and slicks (water-shader.ts).
+// TASK-522: the water's smoke field of cat's-paws and slicks (water-shader.ts).
 
 const grid = (t: number, wind = lightBreeze, dx = 0, dz = 0) => {
   const values: number[] = [];
@@ -26,7 +26,7 @@ const grid = (t: number, wind = lightBreeze, dx = 0, dz = 0) => {
 const meanAbs = (a: number[], b: number[]) =>
   a.reduce((sum, v, i) => sum + Math.abs(v - b[i]!), 0) / a.length;
 
-describe('V518 the smoke field', () => {
+describe('V522 the smoke field', () => {
   test('lies in 0 to 1 with both slicks and cat’s-paws, and repeats exactly', () => {
     const values = grid(0);
     expect(Math.min(...values)).toBeGreaterThanOrEqual(0);
@@ -70,7 +70,7 @@ describe('V518 the smoke field', () => {
   });
 });
 
-describe('V518 the shaders', () => {
+describe('V522 the shaders', () => {
   test('Standard’s water takes the smoke and the streaks, with or without the reflected scene', () => {
     const material = waterMaterial(mapPalettes.light.context.water);
     const shader = {

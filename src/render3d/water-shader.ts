@@ -151,10 +151,7 @@ export function smokeAt(x: number, z: number, timeS: number, wind: WaterWind) {
   const warpV = valueNoise(u + 8.3 - e, v + 2.8 - e) - 0.5;
   u += smoke.warp * warpU;
   v += smoke.warp * warpV;
-  const f =
-    0.5 * valueNoise(u, v) +
-    0.3 * valueNoise(2.03 * u + 5.1, 2.03 * v + 5.1) +
-    0.2 * valueNoise(4.11 * u + 1.3, 4.11 * v + 1.3);
+  const f = 0.62 * valueNoise(u, v) + 0.38 * valueNoise(2.03 * u + 5.1, 2.03 * v + 5.1);
   return smoothstep(smoke.low, smoke.high, f);
 }
 
@@ -269,7 +266,7 @@ float waterSmokeAt( vec2 p ) {
   vec2 u = vec2( dot( p, w ) / SMOKE_STRETCH, dot( p, vec2( -w.y, w.x ) ) ) / SMOKE_SCALE;
   float e = waterTime * SMOKE_EVOLVE;
   u += SMOKE_WARP * ( vec2( waterValue( u + vec2( 1.7, 9.2 ) + e ), waterValue( u + vec2( 8.3, 2.8 ) - e ) ) - 0.5 );
-  float f = 0.5 * waterValue( u ) + 0.3 * waterValue( 2.03 * u + 5.1 ) + 0.2 * waterValue( 4.11 * u + 1.3 );
+  float f = 0.62 * waterValue( u ) + 0.38 * waterValue( 2.03 * u + 5.1 );
   return smoothstep( SMOKE_LOW, SMOKE_HIGH, f );
 }
 // The smoke field drifting with the gusts (not the current) at p: for a style that samples it
@@ -295,10 +292,11 @@ vec2 waterSlope( vec2 p, float pixel, float ripple, inout float lost ) {
   for ( int i = 0; i < 2; i++ ) {
     float lambda = i == 0 ? 2.2 : 0.9;
     float keep = clamp( lambda / ( 4.0 * pixel ) - 1.0, 0.0, 1.0 );
+    lost += 0.35 * ripple * ripple * ( 1.0 - keep * keep );
+    if ( keep <= 0.0 ) continue;
     vec2 g = waterNoiseGradient( q / vec2( lambda, 2.6 * lambda ) - vec2( waterTime * ( i == 0 ? 0.18 : 0.3 ), 0.0 ) + float( i ) * 7.3 );
     vec2 r = ripple * keep * vec2( g.x, g.y / 2.6 );
     slope += w * r.x + across * r.y;
-    lost += 0.35 * ripple * ripple * ( 1.0 - keep * keep );
   }
   // Amplitudes a_i = √2 (Hs / 4) c_i with Σ c_i² = 1 (so 4σ = Hs), c falling as the wavelength.
   const vec4 c = vec4( 0.8063, 0.4838, 0.2903, 0.1774 );
