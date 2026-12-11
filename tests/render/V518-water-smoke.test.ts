@@ -1,21 +1,30 @@
+import { ShaderLib } from 'three';
 import { describe, expect, test } from 'vitest';
+import { mapPalettes } from '../../src/render/style';
+import { fragmentTail, looks } from '../../src/render3d/style-looks';
 import { weatherOf } from '../../src/render3d/weather';
 import {
   lightBreeze,
+  setWaterWind,
   smoke,
   smokeAt,
   smokeDrift,
+  waterMaterial,
+  waterUniforms,
   waterWindOf,
 } from '../../src/render3d/water-shader';
+import { buildWater } from '../../src/render3d/water';
 
 // TASK-518: the water's smoke field of cat's-paws and slicks (water-shader.ts).
 
 const grid = (t: number, wind = lightBreeze, dx = 0, dz = 0) => {
   const values: number[] = [];
-  for (let x = 0; x < 1200; x += 9) for (let z = 0; z < 1200; z += 9) values.push(smokeAt(x + dx, z + dz, t, wind));
+  for (let x = 0; x < 1200; x += 9)
+    for (let z = 0; z < 1200; z += 9) values.push(smokeAt(x + dx, z + dz, t, wind));
   return values;
 };
-const meanAbs = (a: number[], b: number[]) => a.reduce((sum, v, i) => sum + Math.abs(v - b[i]!), 0) / a.length;
+const meanAbs = (a: number[], b: number[]) =>
+  a.reduce((sum, v, i) => sum + Math.abs(v - b[i]!), 0) / a.length;
 
 describe('V518 the smoke field', () => {
   test('lies in 0 to 1 with both slicks and cat’s-paws, and repeats exactly', () => {
@@ -31,8 +40,8 @@ describe('V518 the smoke field', () => {
   });
 
   test('is soft: patches tens of metres across, longer along the wind', () => {
-    // Neighbours 3 m apart differ little; points 3 patch sizes apart are unrelated.
-    const near = meanAbs(grid(0), grid(0, lightBreeze, 3, 0));
+    // Neighbours a tenth of a patch apart differ little; points 3 patch sizes apart are unrelated.
+    const near = meanAbs(grid(0), grid(0, lightBreeze, smoke.scaleM / 10, 0));
     const far = meanAbs(grid(0), grid(0, lightBreeze, 3 * smoke.scaleM, 0));
     expect(near).toBeLessThan(0.08);
     expect(far).toBeGreaterThan(3 * near);
@@ -58,5 +67,64 @@ describe('V518 the smoke field', () => {
     expect(Math.hypot(smokeDrift(rain).x, smokeDrift(rain).z)).toBeGreaterThan(
       Math.hypot(drift.x, drift.z),
     );
+  });
+});
+
+describe('V518 the shaders', () => {
+  test('Standard’s water takes the smoke and the streaks, with or without the reflected scene', () => {
+    const material = waterMaterial(mapPalettes.light.context.water);
+    const shader = {
+      uniforms: {} as Record<string, { value: unknown }>,
+      vertexShader: ShaderLib.lambert.vertexShader,
+      fragmentShader: ShaderLib.lambert.fragmentShader,
+    };
+    material.onBeforeCompile(shader as never, undefined as never);
+    const fragment = shader.fragmentShader;
+    // The smoke and the ripples are set with the surface, before the light and the reflection.
+    expect(fragment.indexOf('waterSmokeM = ')).toBeGreaterThan(0);
+    expect(fragment.indexOf('waterSmokeM = ')).toBeLessThan(fragment.indexOf('vec3 outgoingLight'));
+    // The sky's reflectance and direction follow the smoke whether or not the scene is reflected.
+    const reflection = fragment.slice(fragment.indexOf('vec3 diffuseLight'));
+    expect(reflection.indexOf('waterSmokeM')).toBeLessThan(
+      reflection.indexOf('reflectScene > 0.5'),
+    );
+    expect(reflection).toContain('waterStreaks( waterN, waterSigma2 )');
+    expect(fragment).toContain(`SMOKE_SCALE = ${smoke.scaleM.toFixed(4)}`);
+    expect(shader.uniforms.waterWindMs).toBe(waterUniforms.waterWindMs);
+  });
+
+  test('the wind’s speed reaches the shader with the weather', () => {
+    const built = buildWater(
+      {},
+      [
+        {
+          kind: 'area',
+          class: 'water',
+          rings: [
+            [
+              { x: 0, y: 0 },
+              { x: 100, y: 0 },
+              { x: 100, y: 30 },
+              { x: 0, y: 30 },
+              { x: 0, y: 0 },
+            ],
+          ],
+        },
+      ],
+      mapPalettes.light,
+    );
+    setWaterWind(built.surface.geometry, waterWindOf(weatherOf.rain));
+    expect(waterUniforms.waterWindMs.value).toBe(8);
+    setWaterWind(built.surface.geometry, lightBreeze);
+    expect(waterUniforms.waterWindMs.value).toBe(3);
+  });
+
+  test('every drawn style with reflective water colours the smoke its own way; the line has none', () => {
+    const part = { e: 'water', lambert: true, coloured: false, windowed: false } as const;
+    for (const style of ['diorama', 'lowpoly', 'cartoon', 'model'] as const)
+      expect(fragmentTail(style, part)).toMatch(/wSmoke|facetSmoke/);
+    // Low poly takes it once per facet, at the facet's centre.
+    expect(fragmentTail('lowpoly', part)).toContain('waterSmokeHere(');
+    expect(looks.line.water).toBeUndefined();
   });
 });

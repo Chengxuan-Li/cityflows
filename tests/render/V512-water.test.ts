@@ -273,7 +273,7 @@ describe('V512 the drawn styles’ water', () => {
     const part = { e: 'water', lambert: true, coloured: false, windowed: false } as const;
     for (const style of ['diorama', 'lowpoly', 'cartoon', 'model'] as const) {
       expect(looks[style].water).toBeDefined();
-      expect(fragmentTail(style, part)).toContain('waterScene(');
+      expect(fragmentTail(style, part)).toMatch(/waterScene\(|waterStreaks\(/);
     }
     expect(looks.line.water).toBeUndefined();
   });
