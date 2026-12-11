@@ -58,7 +58,7 @@ import { skyGlsl, skyUniforms, type Weather } from './effects';
 //   programs they drew before.
 
 /** What a surface is, for the rules: the drawn styles' elements (style-looks.ts) that weather, and
- * props (street furniture, roof props, bus stops: snow on their tops, a little darker wet). */
+ * props (street furniture, roof props, bus stops: snow on their tops only). */
 export type SurfaceKind =
   | 'road'
   | 'marking'
@@ -134,7 +134,8 @@ export const surfaceRules: Record<SurfaceKind, SurfaceRule> = {
   building: { drain: 'roof', pool: 0.38, dark: 0.75, cleared: false, trodden: 0 },
   tree: { drain: 'none', pool: 0, dark: 1, cleared: false, trodden: 0, holds: 0.45 },
   vehicle: { drain: 'none', pool: 0, dark: 1, cleared: false, trodden: 0 },
-  prop: { drain: 'none', pool: 0, dark: 0.85, cleared: false, trodden: 0, holds: 0.7 },
+  // Props take snow on their tops; too small to show a wet sheen worth its sky lookup.
+  prop: { drain: 'none', pool: 0, dark: 1, cleared: false, trodden: 0, holds: 0.7 },
 };
 
 /** How much water and snow lie: wet paving, the puddles' fill and the snow, each 0 to 1. */
