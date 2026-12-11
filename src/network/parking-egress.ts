@@ -1,7 +1,7 @@
 import type { CompiledCity } from './types';
 import { isLaneDrop } from './lane-drop';
 import { vehicleClasses, type VehicleClass } from '../schema';
-import { parkingConnectorPermitted } from './parking';
+import { lotOf, parkingConnectorPermitted } from './parking';
 import { zoneReach } from './zones';
 import { zoneCoreDelta } from './zone-delta';
 
@@ -317,7 +317,7 @@ function derive(
   let spaces: Uint8Array | undefined;
   const parkingSpaces = () => {
     const lots = city.parking.map((f) =>
-      f.kind === 'lot' ? city.lots!.find((l) => l.id === f.id)!.circulation! : undefined,
+      f.kind === 'lot' ? lotOf(city, f.id)!.circulation! : undefined,
     );
     return Uint8Array.from(city.parkingSpaces ?? [], (s) => {
       const facility = city.parking[s.parking]!;
