@@ -192,6 +192,37 @@ sun's samples now take the deck's density instead of three fetches, which halved
 most 7 levels in 2 pixels of 12 pictures). The frame times did not move beyond the runs' spread. The layer stays off
 in every preset.
 
+## Frame time (round 3)
+
+On the merged branch (e3d58f54) the benchmark showed the model city's whole-city frame about 1 ms longer with the
+layer on (Lübeck partly cloudy 1.28 → 2.32 ms, rain 0.86 → 1.59 ms) while its GPU time rose only 0.3 to 0.4 ms. The
+layer does not take that millisecond: the benchmark timed the variant without it at the wrong moment.
+
+- **The frames ran ahead of the GPU.** After a change that stalls the view (a new style's programs and extras), the
+  GPU's queue is empty, and for about half a second the main thread's draws fill the command buffer at its own pace
+  (about 1.1 ms a frame in Lübeck). Then the GPU's pace holds them back: the main thread waits on the buffer
+  (`CommandBufferHelper::WaitForAvailableEntries` and `WaitForGetOffset`, 50 to 60% of its time in a trace), the GPU
+  process is busy 95% of the time, and the frame settles at the GPU's time (about 3 ms). Watched after a switch from
+  Standard, with the model city already shown and the same draws: 1.1, 1.6, then 3.0 to 3.7 ms a frame within 0.75 s.
+- **The variant without the layer came first after the Standard base.** The benchmark sets each variant, waits 10
+  frames and times 40 + 240, so the first model city variant of each round was timed in that half second, and the
+  ones after it were not. With the layer on and off in turn after one switch, the variants timed in that half second
+  were fast (0.9 to 1.2 ms, on or off) and the later ones slow (2.9 to 4.4 ms, on or off). With a plain model city variant timed first
+  (`--only model,modelCloudy,modelCloudyClouds`), the layer's off and on frames matched (2.10 and 2.07 ms, 3.11 and
+  2.59). A frame shorter than its GPU time (1.20 ms against 3.06) was the sign.
+- **Fix: the benchmark draws every frame for 1.5 s after setting a variant** (`bench/model-city-fx.ts`, `hold`), so
+  each is timed at its own pace. The frame times then match the GPU times in every variant. Munich, five rounds:
+  partly cloudy 2.91 → 2.84 ms with the layer, rain 2.87 → 3.03. Lübeck varied by round between about 3 and 6 to 7 ms
+  for every variant (another program on the GPU); in the quiet rounds partly cloudy went 3.33 → 3.28 and
+  3.19 → 3.01 ms.
+- **What the layer costs in the frame.** Each part of the layer turned off in turn, after the same 1.5 s, Lübeck,
+  medians of four rounds: off 3.15 ms, on 3.21, without the march 3.09, without the composite 3.22, without either
+  3.13, without the drawn style's cloud test 3.28. All lie within the runs' spread (about ±0.1 ms); the layer's cost
+  is its GPU time, 0.3 to 0.4 ms at most. Its main-thread time is too small to see (the frame's draw takes 1.1 ms on
+  or off), and it reads nothing back from the GPU.
+- **One clear less.** The march cleared its target, and the renderer cleared it again in the render (three.js clears
+  when `autoClear` is on); it now clears once.
+
 ## Checks
 
 - `npm run check` (types, lint, format, 2,989 unit tests, build) passes, after round 2 as after round 1. `src/render3d/clouds.test.ts` (new): both
