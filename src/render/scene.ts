@@ -50,7 +50,7 @@ import { trainTimetable, type TrainPose } from '../network/trains';
 import { plannedTrains } from '../network/trams';
 import { railGeometry, pickRail } from './rail-geometry';
 import { drawLots } from './layers/stalls';
-import { walkGeometry } from './walk-geometry';
+import { forgetWalkGeometry, walkGeometry } from './walk-geometry';
 import { SIDE_BY_SIDE_EDGE_M, sideBySideEdges } from './side-by-side';
 import { drawWalk } from './layers/walk';
 import { drawHillshade } from './layers/hillshade';
@@ -723,6 +723,7 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
       canvas.dataset.differenceRoads = String(layerVisibility.difference ? differenceCount : 0);
     heat.roads.visible = layerVisibility.heat;
     heat.queues.visible = layerVisibility.queues;
+    heat.refresh();
     parking.visible = layerVisibility.parkingOccupancy;
     canvas.dataset.parkingFacilities = String(
       layerVisibility.parkingOccupancy ? (city?.parking.length ?? 0) : 0,
@@ -1103,16 +1104,20 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
       }
       walkerLayers = new Map(visibleGrades.map((grade) => [grade.layer, grade.walkers]));
       drawnWalkers = false;
-      let walkShapes: ReturnType<typeof walkGeometry> = [];
+      let walkDrawn = false;
       redrawWalk = () => {
         for (const grade of visibleGrades) {
           grade.sidewalks.clear();
           grade.footways.clear();
         }
-        for (const shape of walkShapes) {
+        if (!walkDrawn) return;
+        for (const shape of walkGeometry(compiled, source)) {
           const grade = grades.get(shape.layer)!;
           drawWalk(shape.sidewalk ? grade.sidewalks : grade.footways, shape, palette.walk);
         }
+        // TASK-523: a large map keeps its walk only as the tiles' record; a redraw (or the 3D
+        // view) works the shapes out again.
+        if (streamTiles) forgetWalkGeometry(compiled);
       };
       redrawWalk();
       for (const { group } of visibleGrades) map.addChild(group);
@@ -1380,7 +1385,7 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
         vegetation = fresh;
         tiledLayers = tiledIn(map);
         canvas.dataset.vegetationRebuildMs = String(performance.now() - vegetationStart);
-        walkShapes = walkGeometry(compiled, source);
+        walkDrawn = true;
         redrawWalk();
         // Guide lines do not depend on road-class tones; like the markings, they are hidden at
         // the overview zoom a city opens on.

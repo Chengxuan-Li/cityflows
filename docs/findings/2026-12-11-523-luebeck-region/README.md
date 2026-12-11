@@ -68,6 +68,22 @@ workers share one pointer cage of about 4 GB); main-thread heap is CDP's, both s
 
 The e2e gate (`tests/e2e/real-places.spec.ts`, 2D and 3D while the morning plays) passes on it.
 
+**Phase C step 1, 2D by tile (2026-12-11).** Measured on the 3 km window (w3-3) with a CDP sampling
+heap profile at ready, after a forced GC (dev server):
+
+| main-thread heap after GC, MB | w3-3 | tab (`performance.memory`) |
+| --- | ---: | ---: |
+| before | 966 | 1,183 |
+| Pixi keeps only a large context's GPU buffers (`src/render/slim-graphics.ts`) | 509 | 727 |
+| static layers drawn by 500 m tile, built near the view (`src/render/tiled-graphics.ts`) | 351 | 586 |
+
+Pixi held three JS-heap copies of each shape: the recorded path, the shapes built from it and the
+triangles (number arrays) it copies into the GPU buffers; each draw batch also listed every shape
+it packed, which kept the triangles alive. The tiled layers record shapes as 32-bit floats per tile
+(off the JS heap) and build a tile's `Graphics` only near the view on maps over 3 km. What remains
+on the main thread is the city document (about 40 MB from migration), the compiled network and the
+walk drawing geometry; those are steps 2 and 3.
+
 ## Full-detail import (Task 3)
 
 The whole square at full detail, from the 16-tile extract (124.6 MB of OSM, 16.2 MB gzipped), in

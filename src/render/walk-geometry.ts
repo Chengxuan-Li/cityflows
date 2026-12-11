@@ -70,6 +70,11 @@ export function walkGeometry(city: CompiledCity, source?: CityGeometry): WalkSha
   return shapes;
 }
 
+/** TASK-523: drops a city's cached walk shapes (a large map's 2D keeps them only as drawn). */
+export function forgetWalkGeometry(city: CompiledCity): void {
+  walkShapes.delete(city);
+}
+
 function buildWalkGeometry(city: CompiledCity, source?: CityGeometry): WalkShape[] {
   const { roadGrades, nodeGrades } = cityGrades(city);
   const obstacles = [
