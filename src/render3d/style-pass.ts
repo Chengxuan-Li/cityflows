@@ -1,20 +1,28 @@
 import {
+  ACESFilmicToneMapping,
   AdditiveBlending,
+  AgXToneMapping,
   Color,
   CustomBlending,
+  DepthStencilFormat,
   DepthTexture,
   HalfFloatType,
+  Matrix4,
   Mesh,
+  NeutralToneMapping,
   NoBlending,
   OneFactor,
   OneMinusSrcAlphaFactor,
   OrthographicCamera,
   PlaneGeometry,
   Scene,
+  ShaderChunk,
+  LessEqualDepth,
   ShaderMaterial,
   SrcAlphaFactor,
   Vector2,
   Vector3,
+  Vector4,
   WebGLRenderTarget,
   ZeroFactor,
   type BufferGeometry,
@@ -23,12 +31,74 @@ import {
   type MeshLambertMaterial,
   type Object3D,
   type PerspectiveCamera,
+  type Texture,
+  UnsignedInt248Type,
   type WebGLRenderer,
 } from 'three';
 import type { MapStyle, SceneLight } from '../render/lighting';
-import { FrameEffects, type EffectsFrame } from './effects';
+import {
+  filmicGrain,
+  filmicLook,
+  FrameEffects,
+  skyGlsl,
+  skyUniforms,
+  type EffectsFrame,
+} from './effects';
 import { smoothFacadeNormals } from './facade-normals';
-import { fragmentTail, head, looks, type DrawnStyle, type Element, type Part } from './style-looks';
+import { grassUniforms } from './grass';
+import type { LightGrid } from './light-grid';
+import { styleReflectionLayer } from './reflection';
+import {
+  fragmentTail,
+  head,
+  looks,
+  waterHead,
+  type DrawnStyle,
+  type Element,
+  type Part,
+} from './style-looks';
+import { Bloom, frameQuad, Occlusion, type Quad } from './style-frame';
+import type { SurfaceKind } from './wet-snow';
+
+/** three's shadow lookup with contact hardening, for the styles that ask for it (the model city):
+ * a search over a wide disk finds how far the blockers are from the surface, by testing the shadow
+ * map at two depths nearer the light, and the filter widens with that distance. A shadow is sharp
+ * where a wall meets the ground and blurs out under a tree's crown, as the reference renders' do.
+ * Twelve taps more than three's five, none where no blocker is in reach. */
+const pcf =
+  /shadow = \(\s*texture\( shadowMap, vec3\( shadowCoord\.xy \+ vogelDiskSample\( 0, 5[\s\S]*?\) \* 0\.2;/;
+export const contactShadowChunk = pcf.test(ShaderChunk.shadowmap_pars_fragment)
+  ? ShaderChunk.shadowmap_pars_fragment.replace(
+      pcf,
+      `#ifdef USE_REVERSED_DEPTH_BUFFER
+        float toLight = 1.0;
+      #else
+        float toLight = -1.0;
+      #endif
+      float o0 = 0.0, o1 = 0.0, o2 = 0.0;
+      vec2 searchR = shadowRadius * 4.0 * texelSize;
+      for (int i = 0; i < 4; i++) {
+        vec2 uv = shadowCoord.xy + vogelDiskSample(i, 4, phi + 1.3) * searchR;
+        o0 += 1.0 - texture(shadowMap, vec3(uv, shadowCoord.z));
+        o1 += 1.0 - texture(shadowMap, vec3(uv, shadowCoord.z + toLight * styleShadowDepth * 1.5));
+        o2 += 1.0 - texture(shadowMap, vec3(uv, shadowCoord.z + toLight * styleShadowDepth * 6.0));
+      }
+      if (o0 < 0.01) {
+        shadow = 1.0;
+      } else {
+        // The blockers' distance, roughly, in metres: 0 to 6.
+        float far = (o1 * 1.5 + o2 * 4.5) / o0;
+        radius *= clamp(0.45 + far * 0.6, 0.45, 4.0);
+        shadow = (
+          texture( shadowMap, vec3( shadowCoord.xy + vogelDiskSample( 0, 5, phi ) * radius, shadowCoord.z ) ) +
+          texture( shadowMap, vec3( shadowCoord.xy + vogelDiskSample( 1, 5, phi ) * radius, shadowCoord.z ) ) +
+          texture( shadowMap, vec3( shadowCoord.xy + vogelDiskSample( 2, 5, phi ) * radius, shadowCoord.z ) ) +
+          texture( shadowMap, vec3( shadowCoord.xy + vogelDiskSample( 3, 5, phi ) * radius, shadowCoord.z ) ) +
+          texture( shadowMap, vec3( shadowCoord.xy + vogelDiskSample( 4, 5, phi ) * radius, shadowCoord.z ) )
+        ) * 0.2;
+      }`,
+    )
+  : undefined;
 
 // The drawn styles' draw (docs/decisions/2026-12-08-map-styles.md). Like the debug views
 // (debug-passes.ts), each drawn material gets a variant per style that keeps its vertex stage
@@ -40,9 +110,9 @@ import { fragmentTail, head, looks, type DrawnStyle, type Element, type Part } f
 // Standard draws into a target of its own when the blur is on, without multisampling (TASK-517).
 // Labels then draw over the finished frame, sharp.
 
-/** What the scene's parts are drawn as; `station` follows the style. */
+/** What the scene's parts are drawn as; `station` and `lot` follow the style. */
 export interface StyleParts {
-  roots: ReadonlyMap<Object3D, Element | 'station'>;
+  roots: ReadonlyMap<Object3D, Element | 'station' | 'lot'>;
   /** The airside ground, vertex-coloured like the markings. */
   airside?: BufferGeometry;
 }
@@ -59,6 +129,18 @@ const byColour = new Map<number, Element>([
   [0x9aa39f, 'deck'],
   [0x56625f, 'deck'],
 ]);
+
+/** The element `o` is drawn as in `style`: by the part it belongs to, else by its colour. */
+export function elementOf(o: Object3D, style: DrawnStyle, parts: StyleParts): Element {
+  const m = (o as Mesh).material as MeshLambertMaterial;
+  if (m.color?.getHex() === KERB) return 'walk';
+  for (let q: Object3D | null = o; q; q = q.parent) {
+    const e = parts.roots.get(q);
+    if (e) return e === 'station' ? looks[style].stations : e === 'lot' ? looks[style].lots : e;
+  }
+  if (m.vertexColors) return (o as Mesh).geometry === parts.airside ? 'airside' : 'marking';
+  return byColour.get(m.color?.getHex()) ?? 'other';
+}
 
 type Synced = Material & {
   color?: Color;
@@ -77,16 +159,62 @@ interface Blend {
   blendDstAlpha: Material['blendDstAlpha'];
 }
 
+// The drawn styles' sky, drawn with the scene where nothing else is (at the far plane), so the
+// weather's clouds and rain blend over it: TASK-510's CIE pattern toward each pixel's direction, or
+// the style's horizon to zenith, with the city's light on the air at night, brightest at the horizon.
+const skyVertex =
+  'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 1.0, 1.0); }';
+const skyFragment = `
+uniform mat4 projectionInverse, cameraWorld;
+uniform float cieSky;
+${skyGlsl}
+uniform vec3 horizon, zenith, skyGlow, nightSky;
+varying vec2 vUv;
+void main() {
+  vec4 farView = projectionInverse * vec4(vUv * 2.0 - 1.0, 1.0, 1.0);
+  vec3 dir = normalize((cameraWorld * vec4(farView.xyz / farView.w, 0.0)).xyz);
+  vec3 rgb = cieSky > 0.5 ? skyColour(dir) : mix(horizon, zenith, smoothstep(0.35, 1.0, vUv.y));
+  rgb += nightSky * (1.0 - 0.5 * max(dir.y, 0.0)) + skyGlow * exp(-abs(dir.y) * 7.0);
+  gl_FragColor = vec4(rgb, 1.0);
+}`;
+
 const postVertex =
   'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }';
 const postFragment = `
-uniform sampler2D tColour, tDepth;
+uniform sampler2D tColour, tDepth, tAo, tBloom;
+uniform float aoOn, bloomOn, bloomStrength, warm, filmic, filmicNight;
 uniform mat4 projectionInverse, cameraWorld;
+uniform float cieSky;
+${skyGlsl}
 uniform vec2 resolution;
 uniform vec3 horizon, zenith, ink;
 uniform float outline, px, night, pixelAngle, drawn, glowFloor, haze, hazeNear;
 uniform vec3 hazeColour;
+// The model city's fog: the visibility (m), the scale height (m) and the height it is measured from.
+uniform float fogOn, fogVisibility, fogHeight, fogBase;
+// The model city's night air (light-grid.ts): the light grid, the lamps' and windows' levels, the
+// air's scattering coefficient per metre at the ground (0: none), and the city's glow in the sky.
+uniform sampler2D tLights;
+uniform vec4 lightsRect;
+uniform vec2 cityLight;
+uniform float scatter;
+uniform vec3 skyGlow;
+uniform vec3 nightSky;
+// The weather's clouds (clouds.ts): their opacity, at half resolution, and the layer's base, top
+// and whether it is drawn.
+uniform sampler2D tClouds;
+uniform vec3 cloudSlab;
 varying vec2 vUv;
+// Where a ray from o along the unit d, len long, is below the height h: from x to y (none if y <= x).
+vec2 below(vec3 o, vec3 d, float len, float h) {
+  if (o.y > h) return d.y < -1e-4 ? vec2((h - o.y) / d.y, len) : vec2(len, 0.0);
+  return vec2(0.0, d.y > 1e-4 ? min(len, (h - o.y) / d.y) : len);
+}
+// The height fog's mean density times t along a straight ray from the height yc to yq, exactly.
+float airDepth(float yc, float yq, float t) {
+  float a = max(0.0, yc - fogBase) / fogHeight, b = max(0.0, yq - fogBase) / fogHeight;
+  return t * (abs(b - a) < 1e-3 ? exp(-a) : (exp(-a) - exp(-b)) / (b - a));
+}
 vec3 viewAt(vec2 uv) {
   vec4 v = projectionInverse * vec4(uv * 2.0 - 1.0, texture2D(tDepth, uv).x * 2.0 - 1.0, 1.0);
   return v.xyz / v.w;
@@ -104,7 +232,18 @@ void main() {
   vec3 rgb = c.rgb;
   float depth = texture2D(tDepth, vUv).x;
   bool sky = depth >= 0.9999999;
-  if (sky) rgb = mix(horizon, zenith, smoothstep(0.35, 1.0, vUv.y));
+  // TASK-510's sky for the styles that take it: the CIE pattern toward this pixel's direction.
+  vec4 farView = projectionInverse * vec4(vUv * 2.0 - 1.0, 1.0, 1.0);
+  vec3 dir = normalize((cameraWorld * vec4(farView.xyz / farView.w, 0.0)).xyz);
+  // The sky is already in the picture (skyFragment), under the clouds and the rain.
+  if (aoOn > 0.0 && !sky) {
+    // The half-resolution occlusion, blurred over four bilinear taps as it is read.
+    vec2 t = 1.5 / resolution;
+    float ao = 0.25 * (texture2D(tAo, vUv + vec2(-t.x, -t.y)).r + texture2D(tAo, vUv + vec2(t.x, -t.y)).r
+      + texture2D(tAo, vUv + vec2(-t.x, t.y)).r + texture2D(tAo, vUv + vec2(t.x, t.y)).r);
+    // A little cool, as the sky is what an occluded corner still sees.
+    rgb *= mix(vec3(1.0), vec3(ao, ao * 0.985 + 0.015, ao * 0.96 + 0.04), aoOn * (0.9 - 0.4 * night));
+  }
   if (outline > 0.0) {
     vec2 one = 1.0 / resolution;
     vec3 p = viewAt(vUv);
@@ -117,7 +256,7 @@ void main() {
     // Rings of one, two and three device pixels: fine, medium and heavy lines.
     for (int ring = 1; ring <= 3; ring++) {
       float r = float(ring) * px * 0.5;
-      float idEdge = 0.0, lap = 0.0, crease = 0.0, weight = 0.0, soft = 1.0, tree = 0.0, mark = 0.0;
+      float idEdge = 0.0, lap = 0.0, crease = 0.0, weight = 0.0, soft = 1.0, tree = 0.0, mark = 0.0, wet = 1.0;
       vec2 grad = vec2(0.0);
       for (int i = 0; i < 2; i++) {
         vec2 o = (i == 0 ? vec2(one.x, 0.0) : vec2(0.0, one.y)) * r;
@@ -130,11 +269,13 @@ void main() {
         tree = max(tree, max(step(8.5, id) * step(id, 9.5), max(step(8.5, ia) * step(ia, 9.5), step(8.5, ib) * step(ib, 9.5))));
         mark = max(mark, max(step(5.5, id) * step(id, 6.5), max(step(5.5, ia) * step(ia, 6.5), step(5.5, ib) * step(ib, 6.5))));
         soft = min(soft, softly(id) * max(softly(ia) * softly(ib), 0.0));
+        wet = min(wet, step(15.5, id) * step(15.5, ia) * step(15.5, ib));
         lap = max(lap, abs(1.0 / a.z + 1.0 / b.z - 2.0 * w0) / abs(w0) * metres);
         if (ring == 1) crease = max(crease, 1.0 - min(dot(n, normalAt(vUv + o, a, one)), dot(n, normalAt(vUv - o, b, one))));
       }
       mark *= 1.0 - drawn;
-      float silhouette = smoothstep(0.5, 1.2, lap / (0.35 + footprint * 1.5));
+      // The reflective water's waves are no edges.
+      float silhouette = smoothstep(0.5, 1.2, lap / (0.35 + footprint * 1.5)) * (1.0 - wet);
       if (ring == 1) {
         float flat_ = idEdge * mix(0.85, 0.65 * (1.0 - smoothstep(0.05, 0.14, footprint)), mark);
         if (drawn > 0.5 && soft > 0.5) {
@@ -148,7 +289,8 @@ void main() {
         }
         e = max(e, flat_);
         e = max(e, silhouette * mix(1.0, 0.6, tree) * (1.0 - mark * (1.0 - weight)));
-        e = max(e, smoothstep(0.25, 0.6, crease) * step(6.5, id) * (1.0 - smoothstep(0.5, 1.6, footprint)) * 0.7);
+        // Creases on hard things only: a crown's facets are not edges.
+        e = max(e, smoothstep(0.25, 0.6, crease) * step(6.5, id) * step(id, 15.5) * (1.0 - step(8.5, id) * step(id, 9.5)) * (1.0 - smoothstep(0.5, 1.6, footprint)) * 0.7);
       } else if (ring == 2) {
         // Road edges and the outlines of heavy things.
         float road = step(3.5, id) * step(id, 4.5);
@@ -164,11 +306,78 @@ void main() {
     rgb = mix(rgb, ink, clamp(e, 0.0, 1.0) * outline);
   }
   if (haze > 0.0 && !sky) {
-    // A model city seen through evening air: far things lift toward the haze colour.
-    float metres = -viewAt(vUv).z;
-    rgb = mix(rgb, hazeColour, (1.0 - exp(-max(0.0, metres - hazeNear) / haze)) * 0.35);
+    vec3 p = viewAt(vUv);
+    // With TASK-510's sky the air takes the sky's colour at the horizon behind it, sun glow and all.
+    vec3 air = (cieSky > 0.5 ? skyColour(normalize(vec3(dir.x, 0.0, dir.z) + vec3(0.0, 1e-3, 0.0))) : hazeColour) + nightSky + skyGlow;
+    if (fogOn > 0.5) {
+      // Height fog: Standard's haze (effects.ts, Koschmieder's law squared over the air past the
+      // subject) with an air density exp(-h / H) over the subject's ground, integrated along the
+      // ray from where the haze starts to the surface. The effective distance is the ray's length
+      // there times the density's mean over it, exactly for a straight ray.
+      float len = length(p), t0 = min(hazeNear, len);
+      float yc = cameraWorld[3].y, yp = (cameraWorld * vec4(p, 1.0)).y;
+      float a = max(0.0, mix(yc, yp, t0 / max(len, 1e-3)) - fogBase) / fogHeight;
+      float b = max(0.0, yp - fogBase) / fogHeight;
+      float meanDensity = abs(b - a) < 1e-3 ? exp(-a) : (exp(-a) - exp(-b)) / (b - a);
+      float x = (len - t0) * meanDensity / fogVisibility;
+      rgb = mix(air, rgb, exp(-3.912 * x * x));
+    } else {
+      // A model city seen through evening air: far things lift toward the haze colour.
+      rgb = mix(rgb, air, (1.0 - exp(-max(0.0, -p.z - hazeNear) / haze)) * 0.35);
+    }
   }
-  if (night > 0.02) {
+  if (scatter > 0.0) {
+    // Lamp light scattered by the air toward the eye (the model city at night), marched along the
+    // view ray through the light grid with a jitter per pixel. Two marches: six steps where the ray
+    // is below the lamp heads, through a column of light under each lamp that narrows toward its
+    // head (the pool's profile raised to a higher power with height); four steps, closer together
+    // near the eye, through the 60 m of air over the ground, a dome of light over every lit street
+    // and block that thins upward. Each step adds what it scatters (the coefficient times the
+    // height fog's density) times what still reaches the eye.
+    vec3 cam = cameraWorld[3].xyz;
+    vec3 ray = (sky ? cam + dir * 4000.0 : (cameraWorld * vec4(viewAt(vUv), 1.0)).xyz) - cam;
+    float len = length(ray);
+    vec3 rd = ray / max(len, 1e-3);
+    // Past the model's edge the sky's rays stop at the ground, not under the city.
+    if (sky && rd.y < -1e-4) len = min(len, max(0.0, (fogBase - cam.y) / rd.y));
+    float jitter = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+    float lamps = 0.0, glow = 0.0;
+    vec2 span = below(cam, rd, len, fogBase + 11.0);
+    float dt = (span.y - span.x) / 6.0;
+    // Long steps cannot find a lamp's column: they take the street's mean light instead.
+    float coarse = smoothstep(4.0, 24.0, dt);
+    for (int i = 0; i < 6; i++) {
+      if (dt <= 0.0) break;
+      float t = span.x + (float(i) + jitter) * dt;
+      vec3 q = cam + rd * t;
+      float above = max(q.y - fogBase, 0.0);
+      vec3 l = texture2D(tLights, (q.xz - lightsRect.xy) * lightsRect.zw).rgb;
+      float column = mix(pow(l.r, mix(1.0, 4.0, min(above / 9.0, 1.0))), l.g * 0.2, coarse);
+      lamps += column * (1.0 - smoothstep(6.0, 11.0, above)) * exp(-above / fogHeight - scatter * airDepth(cam.y, q.y, t)) * dt;
+    }
+    span = below(cam, rd, len, fogBase + 60.0);
+    for (int i = 0; i < 4; i++) {
+      if (span.y <= span.x) break;
+      float f0 = (float(i) + jitter) / 4.0, f1 = (float(i) + 1.0 + jitter) / 4.0;
+      float t = span.x + (span.y - span.x) * f0 * f0;
+      vec3 q = cam + rd * t;
+      float above = max(q.y - fogBase, 0.0);
+      vec3 l = texture2D(tLights, (q.xz - lightsRect.xy) * lightsRect.zw).rgb;
+      glow += (l.g * cityLight.x * 0.3 + l.b * cityLight.y * 0.4) * exp(-above / 25.0)
+        * exp(-above / fogHeight - scatter * airDepth(cam.y, q.y, t)) * (span.y - span.x) * (f1 * f1 - f0 * f0);
+    }
+    rgb += scatter * (lamps * cityLight.x * 6.0 + glow * 0.4) * vec3(1.0, 0.66, 0.38);
+  }
+  if (cloudSlab.z > 0.5 && !sky) {
+    // A cloud in front of the surface keeps the color it was drawn in: the outlines, occlusion and
+    // air above belong to the surface behind it.
+    vec3 cam = cameraWorld[3].xyz;
+    float ry = abs(dir.y) < 1e-6 ? 1e-6 : dir.y;
+    float ta = (cloudSlab.x - cam.y) / ry, tb = (cloudSlab.y - cam.y) / ry;
+    if (max(ta, tb) > max(min(ta, tb), 0.0) && max(min(ta, tb), 0.0) < length(viewAt(vUv)))
+      rgb = mix(rgb, c.rgb, texture2D(tClouds, vUv).a);
+  }
+  if (night > 0.02 && bloomOn < 0.5) {
     // Light spreads a little round lamps and lit windows.
     vec3 glow = vec3(0.0);
     for (int i = 0; i < 24; i++) {
@@ -178,18 +387,86 @@ void main() {
     }
     rgb += min(glow / 6.0, vec3(0.6)) * night * vec3(1.0, 0.86, 0.66) * 0.75;
   }
-  if (haze > 0.0) {
+  if (bloomOn > 0.5) rgb += texture2D(tBloom, vUv).rgb * bloomStrength;
+  if (filmic > 0.5) {
+    // A light vignette, before the curve.
+    vec2 v = (vUv - 0.5) * vec2(0.9, 1.0);
+    rgb *= 1.0 - dot(v, v) * 0.36;
+  } else if (warm > 0.5) {
+    // Warm: a little more colour, cool shade and warm light, lifted blacks, a gentle curve.
+    rgb = min(rgb, vec3(1.0));
+    float l = dot(rgb, vec3(0.299, 0.587, 0.114));
+    rgb = max(mix(vec3(l), rgb, 1.08), 0.0);
+    rgb *= mix(vec3(0.99, 0.99, 1.02), vec3(1.08, 1.0, 0.89), smoothstep(0.08, 0.7, l));
+    rgb = min(rgb, vec3(1.0));
+    rgb = 0.012 + 0.985 * mix(rgb, rgb * rgb * (3.0 - 2.0 * rgb), 0.28);
+  } else if (haze > 0.0) {
     // Print: barely lifted blacks, a firm curve, a little less saturation.
     rgb = mix(vec3(dot(rgb, vec3(0.299, 0.587, 0.114))), rgb, 0.93);
     rgb = 0.008 + 0.985 * mix(rgb, rgb * rgb * (3.0 - 2.0 * rgb), 0.6);
   }
   gl_FragColor = vec4(rgb, 1.0);
+  // TASK-510's tone curve, for the styles that take it (the material's toneMapped).
+  #include <tonemapping_fragment>
+  ${filmicLook}
   #include <colorspace_fragment>
+  ${filmicGrain}
 }`;
+
+/** The model city's night air, per metre at the ground: 3.912 / V (Koschmieder: V is where a dark
+ * object fades to 2%), plus a town's haze of about 4 km even in clear weather; rain or snow half
+ * again. Thicker fog, more glow. */
+export const nightScatter = (fog: { visibilityM: number; wet: boolean }) =>
+  (3.912 / fog.visibilityM + 3.912 / 4000) * (fog.wet ? 1.5 : 1);
+const clearScatter = nightScatter({ visibilityM: 8000, wet: false });
+/** Fog's (600 m), for the halos' spread: about 0.2 clear, 1 in fog. */
+export const fogScatter = nightScatter({ visibilityM: 600, wet: false });
 
 export class StylePass {
   /** Outline weight over the style's own (the capture tool's `ink`). */
   ink = 1;
+  /** The visual settings' ambient occlusion and bloom, for the styles that take them. */
+  occlusion = false;
+  /** The weather's clouds over the frame (clouds.ts). */
+  private readonly clouds = {
+    tClouds: { value: null as Texture | null },
+    cloudSlab: { value: new Vector3() },
+  };
+  /** The clouds' opacity and the layer's base and top, m, or none. */
+  setClouds(clouds: { texture: Texture; base: number; top: number } | null) {
+    this.clouds.tClouds.value = clouds?.texture ?? null;
+    this.clouds.cloudSlab.value.set(clouds?.base ?? 0, clouds?.top ?? 0, clouds ? 1 : 0);
+  }
+  /** The model city's building colours: saturation as a factor, hue turned in degrees. */
+  setBuildingColour(saturation: number, hueDegrees: number) {
+    this.uniforms.styleBuildingSat.value = saturation;
+    this.uniforms.styleBuildingHue.value = (hueDegrees * Math.PI) / 180;
+  }
+  /** How built up the ground is (built-density.ts), for the model city's lawns; none: all paved. */
+  setDensity(texture: Texture | null, rect: [number, number, number, number]) {
+    this.uniforms.styleDensity.value = texture;
+    this.uniforms.styleDensityRect.value.set(...rect);
+  }
+  /** How dark the occlusion draws, 0 to 1. */
+  occlusionStrength = 0.45;
+  bloom = false;
+  /** The shadows' filter radius in texels: 1 crisp, more with the Soft setting. */
+  shadowRadius = 1;
+  /** TASK-510's sky and haze settings, for the styles that take its effects. */
+  sky = true;
+  haze = true;
+  /** The model city's fog: the visibility, m (the weather's times the viewer's factor), its scale
+   * height, m, the cloud cover (0 to 1) and whether rain or snow falls. */
+  fog = { visibilityM: 8000, heightM: 600, cover: 0, wet: false };
+  /** Where the city's artificial light is (light-grid.ts), for the model city's night. */
+  private lights?: LightGrid;
+  setLights(grid: LightGrid | undefined) {
+    this.lights = grid;
+    this.uniforms.styleLights.value = grid?.texture ?? null;
+    this.uniforms.styleLightsRect.value.set(...(grid?.rect ?? [0, 0, 0, 0]));
+  }
+  /** The model city's ambient occlusion and bloom, made when first wanted. */
+  private frameFx?: { quad: Quad; occlusion: Occlusion; bloom: Bloom };
   private wanted: MapStyle = 'standard';
   private shown: MapStyle = 'standard';
   private ready: Promise<void> = Promise.resolve();
@@ -199,9 +476,35 @@ export class StylePass {
     styleFlip: { value: 0 },
     stylePx: { value: 1 },
     styleLow: { value: 0 },
+    /** The sun's height: the sine of its elevation. */
+    styleSunUp: { value: 1 },
+    ...grassUniforms,
+    styleDensity: { value: null as Texture | null },
+    styleDensityRect: { value: new Vector4(0, 0, 0, 0) },
+    styleBuildingSat: { value: 1 },
+    styleBuildingHue: { value: 0 },
+    styleSunColour: { value: new Vector3(1, 1, 1) },
+    styleSkyFill: { value: new Vector3(1, 1, 1) },
+    styleHdr: { value: 0 },
+    styleLights: { value: null as Texture | null },
+    styleLightsRect: { value: new Vector4(0, 0, 0, 0) },
+    /** The lamps' level and the lit windows' (1 at a usual evening's share). */
+    styleCityLight: { value: new Vector2(0, 0) },
+    styleGround: { value: 0 },
+    /** A metre in the sun's shadow map depth (its camera's near to far is 0 to 1). */
+    styleShadowDepth: { value: 0.001 },
     styleSunView: { value: new Vector3(0, 1, 0) },
     styleCamera: { value: null as unknown },
+    styleCoverage: { value: 0 },
+    /** The frame pass's sky, for the water's reflection: its horizon (also the CIE sky's, in
+     * place of the scene's), its zenith, and whether the style takes the CIE sky. */
+    styleHorizon: { value: new Vector3() },
+    styleZenith: { value: new Vector3() },
+    styleCieSky: { value: 0 },
+    skyHorizon: { value: new Vector3() },
   };
+  /** The sun's direction in the world, for `styleSunView` in another camera's view. */
+  private readonly sunWorld = new Vector3(0, 1, 0);
   /** Per material, its variant in each style (the material itself where it has none). */
   private readonly copies = new Map<Material, Map<DrawnStyle, Material>>();
   private readonly blends = new Map<Material, Blend | null>();
@@ -209,6 +512,7 @@ export class StylePass {
     target: WebGLRenderTarget;
     depth: DepthTexture;
     material: ShaderMaterial;
+    sky: Mesh<PlaneGeometry, ShaderMaterial>;
     scene: Scene;
     screen: OrthographicCamera;
   };
@@ -236,6 +540,17 @@ export class StylePass {
   /** The style chosen, which may still be compiling. */
   get selected() {
     return this.wanted;
+  }
+
+  /** The drawn styles' sky, for the clouds to fade into: its horizon (the water's and the CIE
+   * sky's), its zenith, and whether it takes the CIE sky. */
+  get skyColors(): {
+    horizon: { value: Vector3 };
+    zenith: { value: Vector3 };
+    cie: { value: number };
+  } {
+    const u = this.uniforms;
+    return { horizon: u.skyHorizon, zenith: u.styleZenith, cie: u.styleCieSky };
   }
 
   /** Draws in `style` once its programs are compiled, in the background (`compileAsync`); the
@@ -294,19 +609,8 @@ export class StylePass {
     }
   }
 
-  private classify(o: Object3D, style: DrawnStyle, parts: StyleParts): Element {
-    const m = (o as Mesh).material as MeshLambertMaterial;
-    if (m.color?.getHex() === KERB) return 'walk';
-    for (let q: Object3D | null = o; q; q = q.parent) {
-      const e = parts.roots.get(q);
-      if (e) return e === 'station' ? looks[style].stations : e;
-    }
-    if (m.vertexColors) return (o as Mesh).geometry === parts.airside ? 'airside' : 'marking';
-    return byColour.get(m.color?.getHex()) ?? 'other';
-  }
-
   private make(o: Mesh, source: Material, style: DrawnStyle, parts: StyleParts) {
-    const e = this.classify(o, style, parts);
+    const e = elementOf(o, style, parts);
     const lambert = source.type === 'MeshLambertMaterial';
     if (!lambert && source.type !== 'MeshBasicMaterial') return source;
     const look = looks[style];
@@ -321,16 +625,24 @@ export class StylePass {
     copy.onBeforeCompile = (shader, renderer) => {
       source.onBeforeCompile(shader, renderer);
       Object.assign(shader.uniforms, uniforms);
+      if (look.frame.contactShadows && contactShadowChunk)
+        shader.fragmentShader = shader.fragmentShader.replace(
+          '#include <shadowmap_pars_fragment>',
+          contactShadowChunk,
+        );
       const windowed = shader.fragmentShader.includes('varying vec3 vWindowInfo');
       if (windowed && look.seeded) {
-        // The building's seed, for its finish and its lit-window pattern by day as by night.
+        // The building's seed, for its finish and its lit-window pattern by day as by night; and
+        // its facade kind (context.ts `windowInfo`), for the model city's offices and churches.
         shader.vertexShader =
           '#ifndef LIT_WINDOWS\nattribute float windowSeed;\n#endif\nflat varying float vDioramaSeed;\n' +
+          'attribute vec4 facade;\nflat varying vec4 vFacade;\n' +
           shader.vertexShader.replace(
             '#include <begin_vertex>',
-            '#include <begin_vertex>\nvDioramaSeed = windowSeed;',
+            '#include <begin_vertex>\nvDioramaSeed = windowSeed;\nvFacade = facade;',
           );
-        shader.fragmentShader = 'flat varying float vDioramaSeed;\n' + shader.fragmentShader;
+        shader.fragmentShader =
+          'flat varying float vDioramaSeed;\nflat varying vec4 vFacade;\n' + shader.fragmentShader;
       }
       if (windowed && look.smoothFacades)
         shader.vertexShader =
@@ -340,13 +652,19 @@ export class StylePass {
             'vec3 objectNormal = smoothNormal;\n#ifdef USE_TANGENT\nvec3 objectTangent = vec3(tangent.xyz);\n#endif',
           );
       const at = shader.fragmentShader.lastIndexOf('}');
+      // TASK-524: a weathered source's Standard code stays out; the tail colours it (wet-snow.ts).
       shader.fragmentShader =
+        '#define CF_DRAWN\n' +
         head +
+        (e === 'water' ? waterHead : '') +
         shader.fragmentShader.slice(0, at) +
-        fragmentTail(style, { ...part, windowed: windowed && !!look.seeded });
+        fragmentTail(style, { ...part, windowed: windowed && !!look.seeded, weather: weatherOf() });
     };
     const original = source.customProgramCacheKey();
-    copy.customProgramCacheKey = () => `style-${style}-${e}-${part.coloured}:${original}`;
+    // TASK-524: the kind its source weathers as (wet-snow.ts weatherMaterial), once it has one.
+    const weatherOf = () => source.userData.surfaceKind as SurfaceKind | undefined;
+    copy.customProgramCacheKey = () =>
+      `style-${style}-${e}-${part.coloured}${weatherOf() ? `-${weatherOf()}` : ''}:${original}`;
     if (source.transparent) copy.blending = NoBlending;
     return copy;
   }
@@ -356,7 +674,7 @@ export class StylePass {
    * transparent only for their draw order. */
   private blendOf(o: Mesh, source: Material, style: DrawnStyle, parts: StyleParts) {
     if (this.blends.has(source)) return this.blends.get(source)!;
-    if (!source.transparent || this.classify(o, style, parts) === 'surroundings') return undefined;
+    if (!source.transparent || elementOf(o, style, parts) === 'surroundings') return undefined;
     const { blending, blendSrc, blendDst } = source;
     const blend: Blend | null =
       blending === NoBlending
@@ -451,30 +769,75 @@ export class StylePass {
   }
 
   /** Crisp shadows: one texel of filter, and the shadow map fitted to what the lens sees (the
-   * scene fits it to the camera's distance, which a long lens makes far larger than the frame). */
+   * scene fits it to the camera's distance, which a long lens makes far larger than the frame).
+   * As living-boston fits its sun's map: the map's centre moves away from the camera, toward the
+   * far half of a tilted view where most of the visible ground is, and snaps to whole texels in
+   * the light's view, and its size to steps of a twelfth of an octave, so shadow edges do not
+   * crawl as the camera moves. */
   private sharpen(sun: DirectionalLight) {
     const { camera } = this;
     const shadow = sun.shadow.camera;
     const full = shadow.right;
-    const distance = camera.position.distanceTo(sun.target.position);
+    const target = sun.target.position;
+    this.subject.copy(target);
+    const distance = camera.position.distanceTo(target);
     const halfHeight = distance * Math.tan((camera.fov * Math.PI) / 360);
-    const pitch = Math.max(0.15, (camera.position.y - sun.target.position.y) / distance);
-    const extent = Math.min(
+    const pitch = Math.max(0.15, (camera.position.y - target.y) / distance);
+    const fitted = Math.min(
       full,
       Math.max(halfHeight * camera.aspect, halfHeight / pitch) * 1.15 + 120,
     );
-    sun.shadow.radius = 1;
+    const extent = Math.min(full, 2 ** (Math.ceil(Math.log2(fitted) * 12) / 12));
+    sun.shadow.radius = this.shadowRadius;
     shadow.left = shadow.bottom = -extent;
     shadow.right = shadow.top = extent;
     shadow.updateProjectionMatrix();
     sun.shadow.normalBias = Math.max(0.03, (1.5 * extent) / sun.shadow.mapSize.x);
+    // Forward along the view, more the lower the camera looks.
+    const toLight = this.toLight.subVectors(sun.position, target);
+    const forward = this.forward.subVectors(target, camera.position).setY(0);
+    const level = forward.length();
+    const centre = this.centre.copy(target);
+    if (level > 1e-6)
+      centre.addScaledVector(
+        forward,
+        (Math.sqrt(1 - Math.min(1, pitch * pitch)) * extent * 0.3) / level,
+      );
+    // Snap in the light's view, as the shadow camera looks along it.
+    const basis = this.basis.lookAt(toLight, this.origin, shadow.up);
+    const texel = (2 * extent) / sun.shadow.mapSize.x;
+    this.axisX.setFromMatrixColumn(basis, 0);
+    this.axisY.setFromMatrixColumn(basis, 1);
+    const x = centre.dot(this.axisX),
+      y = centre.dot(this.axisY);
+    centre
+      .addScaledVector(this.axisX, Math.round(x / texel) * texel - x)
+      .addScaledVector(this.axisY, Math.round(y / texel) * texel - y);
+    target.copy(centre);
+    sun.position.copy(centre).add(toLight);
+    sun.target.updateMatrixWorld();
+    sun.updateMatrixWorld();
   }
+  private readonly subject = new Vector3();
+  private readonly toLight = new Vector3();
+  private readonly forward = new Vector3();
+  private readonly centre = new Vector3();
+  private readonly origin = new Vector3();
+  private readonly axisX = new Vector3();
+  private readonly axisY = new Vector3();
+  private readonly basis = new Matrix4();
 
   private makeFrame() {
-    const depth = new DepthTexture(1, 1);
+    // With a stencil, as the canvas has: the ground skips the lowered water and the open cuttings
+    // and trenches by it (water.ts, tunnels.ts).
+    const depth = new DepthTexture(1, 1, UnsignedInt248Type);
+    depth.format = DepthStencilFormat;
     const target = new WebGLRenderTarget(1, 1, {
       type: HalfFloatType,
       depthTexture: depth,
+      stencilBuffer: true,
+      // The stencil is needed only while the scene draws; resolving it is slow on Direct3D (three#27799).
+      resolveStencilBuffer: false,
       samples: this.renderer.getPixelRatio() >= 2 ? 0 : 4,
     });
     const material = new ShaderMaterial({
@@ -490,12 +853,36 @@ export class StylePass {
         haze: { value: 0 },
         hazeNear: { value: 0 },
         hazeColour: { value: new Color() },
+        fogOn: { value: 0 },
+        fogVisibility: { value: 8000 },
+        fogHeight: { value: 600 },
+        fogBase: { value: 0 },
+        tLights: { value: null },
+        lightsRect: { value: new Vector4() },
+        cityLight: { value: new Vector2() },
+        scatter: { value: 0 },
+        skyGlow: { value: new Vector3() },
+        nightSky: { value: new Vector3() },
+        ...this.clouds,
         px: { value: 1 },
         drawn: { value: 0 },
         cameraWorld: { value: this.camera.matrixWorld },
         night: { value: 0 },
         glowFloor: { value: 0.32 },
         pixelAngle: { value: 1 },
+        tAo: { value: null },
+        tBloom: { value: null },
+        aoOn: { value: 0 },
+        bloomOn: { value: 0 },
+        bloomStrength: { value: 0 },
+        warm: { value: 0 },
+        filmic: { value: 0 },
+        filmicNight: { value: 0 },
+        cieSky: { value: 0 },
+        // The CIE pattern and the sun are the scene's; the horizon is the style's own colour, so the
+        // sky stays the style's at every time of day whatever the theme's background.
+        ...skyUniforms,
+        skyHorizon: this.uniforms.skyHorizon,
       },
       vertexShader: postVertex,
       fragmentShader: postFragment,
@@ -504,10 +891,31 @@ export class StylePass {
     });
     const quad = new Mesh(new PlaneGeometry(2, 2), material);
     quad.frustumCulled = false;
+    // The sky: opaque, so it draws before every transparent thing; only where the depth is still
+    // the far plane's, and keeping the element ids in alpha.
+    const sky = new Mesh(
+      quad.geometry,
+      new ShaderMaterial({
+        uniforms: material.uniforms,
+        vertexShader: skyVertex,
+        fragmentShader: skyFragment,
+        depthFunc: LessEqualDepth,
+        depthWrite: false,
+        blending: CustomBlending,
+        blendSrc: OneFactor,
+        blendDst: ZeroFactor,
+        blendSrcAlpha: ZeroFactor,
+        blendDstAlpha: OneFactor,
+        toneMapped: false,
+      }),
+    );
+    sky.frustumCulled = false;
+    sky.name = 'style-sky';
     return {
       target,
       depth,
       material,
+      sky,
       scene: new Scene().add(quad),
       screen: new OrthographicCamera(-1, 1, 1, -1, 0, 1),
     };
@@ -573,6 +981,7 @@ export class StylePass {
     sun: DirectionalLight,
     parts: StyleParts,
     blur?: { effects: EffectsFrame; overlay: Object3D },
+    reflect?: () => void,
   ) {
     const style = this.shown as DrawnStyle;
     const look = looks[style];
@@ -589,17 +998,34 @@ export class StylePass {
     // No cast shadows once the sun is at the horizon: they would run off the shadow map.
     const height = dy / Math.max(1e-6, Math.hypot(dx, dy, dz));
     uniforms.styleLow.value = Math.max(night, 1 - Math.min(1, Math.max(0, (height - 0.04) / 0.06)));
+    uniforms.styleSunUp.value = height;
+    // The scene's sun and sky, relative to the Day light (sun 0.95, sky 2 of white).
+    const sunColour = new Color(light.sunColor).multiplyScalar(light.sunIntensity / 0.95);
+    const skyColour = new Color(light.sky).multiplyScalar(light.skyIntensity / 2);
+    uniforms.styleSunColour.value.set(sunColour.r, sunColour.g, sunColour.b);
+    uniforms.styleSkyFill.value.set(skyColour.r, skyColour.g, skyColour.b);
+    const filmic =
+      !!look.frame.effects &&
+      (renderer.toneMapping === AgXToneMapping ||
+        renderer.toneMapping === ACESFilmicToneMapping ||
+        renderer.toneMapping === NeutralToneMapping);
+    uniforms.styleHdr.value = filmic ? 1 : 0;
+    uniforms.styleCityLight.value.set(light.lamps, (light.windows / 0.4) * light.windowGlow);
+    const shadowCamera = sun.shadow.camera;
+    uniforms.styleShadowDepth.value = 1 / Math.max(1, shadowCamera.far - shadowCamera.near);
     uniforms.stylePx.value = renderer.getPixelRatio();
-    uniforms.styleSunView.value
-      .set(dx, dy, dz)
-      .normalize()
-      .transformDirection(camera.matrixWorldInverse);
+    this.sunWorld.set(dx, dy, dz).normalize();
+    uniforms.styleSunView.value.copy(this.sunWorld).transformDirection(camera.matrixWorldInverse);
+    this.setSky(look, night);
     // The scene sets the shadow camera every frame, but its filter only when the settings change.
     const radius = sun.shadow.radius;
     this.sharpen(sun);
+    uniforms.styleGround.value = this.subject.y;
     const drawFrame = () => {
-      this.drawStyled(scene, style, parts, sun, radius, frame);
-      this.finish(look, sun, frame);
+      // The frame's settings first: the sky draws with the scene from them.
+      this.finish(look, frame, filmic);
+      this.drawStyled(scene, style, parts, sun, radius, frame, reflect);
+      this.frameEffects(look, frame);
       if (!blur) {
         renderer.render(frame.scene, frame.screen);
         return;
@@ -608,7 +1034,13 @@ export class StylePass {
       if (styled.width !== this.size.x || styled.height !== this.size.y)
         styled.setSize(this.size.x, this.size.y);
       this.into(styled, () => renderer.render(frame.scene, frame.screen));
-      this.effects.draw(renderer, styled.texture, frame.depth, blur.effects, false);
+      this.effects.draw(
+        renderer,
+        styled.texture,
+        frame.depth,
+        { ...blur.effects, filmic: filmic ? { night } : undefined },
+        false,
+      );
     };
     if (blur) this.withOverlay(blur.overlay, drawFrame);
     else drawFrame();
@@ -622,53 +1054,207 @@ export class StylePass {
     sun: DirectionalLight,
     radius: number,
     frame: NonNullable<StylePass['frame']>,
+    reflect?: () => void,
   ) {
     const swapped = this.swap(scene, style, parts);
     try {
+      // The water's reflection, in the style's variants (`reflected`), before the frame samples it.
+      reflect?.();
+      scene.add(frame.sky);
       this.into(frame.target, () => this.renderer.render(scene, this.camera));
     } finally {
+      scene.remove(frame.sky);
       this.restore(swapped);
       sun.shadow.radius = radius;
     }
   }
 
+  /** Draws `scene` from `camera` (the water's mirrored camera, reflection.ts) in the variants that
+   * `draw` swapped in: lit for that camera's view, with coverage in alpha, and with the lights only
+   * the drawn styles reflect. */
+  reflected(scene: Scene, camera: PerspectiveCamera) {
+    const u = this.uniforms;
+    const view = u.styleCamera.value;
+    const sunView = this.toLight.copy(u.styleSunView.value);
+    u.styleCamera.value = camera.matrixWorld;
+    u.styleSunView.value.copy(this.sunWorld).transformDirection(camera.matrixWorldInverse);
+    u.styleCoverage.value = 1;
+    camera.layers.enable(styleReflectionLayer);
+    try {
+      this.renderer.render(scene, camera);
+    } finally {
+      camera.layers.disable(styleReflectionLayer);
+      u.styleCamera.value = view;
+      u.styleSunView.value.copy(sunView);
+      u.styleCoverage.value = 0;
+    }
+  }
+
+  /** The style's sky for this frame: the frame pass's horizon and zenith, and the water's. */
+  private setSky(look: (typeof looks)[DrawnStyle], night: number) {
+    const p = look.palette;
+    const horizon = this.colour
+      .setHex(p.horizon)
+      .lerp(this.nightSky.setHex(look.frame.nightSky), night);
+    const zenith = this.zenith.setHex(p.zenith).lerp(this.nightSky, night);
+    if (look.frame.duskSky) {
+      const dusk = 4 * night * (1 - night);
+      for (const c of [horizon, zenith])
+        c.setRGB(c.r * (1 - 0.28 * dusk), c.g * (1 - 0.06 * dusk), c.b * (1 + 0.3 * dusk));
+    }
+    // Under cloud the sky greys toward its own brightness: overcast, nearly all of it.
+    const grey = 0.75 * this.fog.cover;
+    if (grey > 0)
+      for (const c of [horizon, zenith]) {
+        const level = 0.9 * (0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b);
+        c.setRGB(
+          c.r + (level - c.r) * grey,
+          c.g + (level - c.g) * grey,
+          c.b + (level - c.b) * grey,
+        );
+      }
+    const u = this.uniforms;
+    u.styleHorizon.value.set(horizon.r, horizon.g, horizon.b);
+    u.skyHorizon.value.copy(u.styleHorizon.value);
+    u.styleZenith.value.set(zenith.r, zenith.g, zenith.b);
+    u.styleCieSky.value = look.frame.effects && this.sky ? 1 : 0;
+  }
+  private readonly nightSky = new Color();
+  private readonly zenith = new Color();
+
   /** The frame pass's settings for this frame. */
   private finish(
     look: (typeof looks)[DrawnStyle],
-    sun: DirectionalLight,
     frame: NonNullable<StylePass['frame']>,
+    filmic: boolean,
   ) {
     const { renderer, camera } = this;
     const night = this.uniforms.styleNight.value;
     const flip = this.uniforms.styleFlip.value;
     const u = frame.material.uniforms;
     const p = look.palette;
+    const pixelAngle = 2 / (camera.projectionMatrix.elements[5]! * this.size.y);
+    // What the camera looks at, before the shadow map's shift (sharpen).
+    const subject = camera.position.distanceTo(this.subject);
+    // The chain adds five levels back up, so its sum is several times the light that passed.
+    u.bloomStrength!.value = 0.05 + 0.1 * night;
+    u.warm!.value = look.frame.grade === 'warm' ? 1 : 0;
+    u.filmic!.value = filmic ? 1 : 0;
+    u.filmicNight!.value = night;
+    const takes = !!look.frame.effects;
+    u.cieSky!.value = takes && this.sky ? 1 : 0;
+    if (frame.material.toneMapped !== takes) {
+      frame.material.toneMapped = takes;
+      frame.material.needsUpdate = true;
+    }
     u.resolution!.value.copy(this.size);
     u.px!.value = renderer.getPixelRatio();
     u.night!.value = night;
     u.outline!.value = look.frame.outline * this.ink;
-    u.haze!.value = look.frame.haze ? 1 : 0;
+    const hazy = look.frame.haze && (!look.frame.effects || this.haze);
+    u.haze!.value = hazy ? 1 : 0;
     u.drawn!.value = look.frame.drawn ? 1 : 0;
     u.glowFloor!.value = look.frame.glowFloor(night);
-    u.pixelAngle!.value = 2 / (camera.projectionMatrix.elements[5]! * this.size.y);
-    const nightSky = this.colour.setHex(look.frame.nightSky);
-    (u.horizon!.value as Color).setHex(p.horizon).lerp(nightSky, night);
-    (u.zenith!.value as Color).setHex(p.zenith).lerp(nightSky, night);
-    if (look.frame.duskSky) {
-      const dusk = 4 * night * (1 - night);
-      for (const c of [u.horizon!.value as Color, u.zenith!.value as Color])
-        c.setRGB(c.r * (1 - 0.28 * dusk), c.g * (1 - 0.06 * dusk), c.b * (1 + 0.3 * dusk));
-    }
+    u.pixelAngle!.value = pixelAngle;
+    const { styleHorizon, styleZenith } = this.uniforms;
+    (u.horizon!.value as Color).setRGB(...styleHorizon.value.toArray());
+    (u.zenith!.value as Color).setRGB(...styleZenith.value.toArray());
     (u.ink!.value as Color).setHex(p.ink).lerp(this.colour.setHex(p.inkNight), flip);
     (u.hazeColour!.value as Color).setHex(p.horizon).lerp(this.colour.setHex(0x2a3140), night);
-    if (look.frame.haze) {
-      const subject = camera.position.distanceTo(sun.target.position);
+    u.fogOn!.value = takes ? 1 : 0;
+    if (hazy) {
       u.hazeNear!.value = subject * 0.9;
       u.haze!.value = Math.max(150, subject * 1.2);
+      u.fogVisibility!.value = this.fog.visibilityM;
+      u.fogHeight!.value = this.fog.heightM;
+      u.fogBase!.value = this.subject.y;
     }
+    this.nightAir(u, takes, takes && hazy && this.uniforms.styleNight.value > 0.02);
+  }
+
+  /** The frame's ambient occlusion and bloom, from the drawn scene. */
+  private frameEffects(look: (typeof looks)[DrawnStyle], frame: NonNullable<StylePass['frame']>) {
+    const { renderer, camera } = this;
+    const u = frame.material.uniforms;
+    const night = this.uniforms.styleNight.value;
+    const pixelAngle = 2 / (camera.projectionMatrix.elements[5]! * this.size.y);
+    const subject = camera.position.distanceTo(this.subject);
+    const occlusion = this.occlusion && !!look.frame.occlusion,
+      bloom = this.bloom && !!look.frame.bloom;
+    if (occlusion || bloom) {
+      const effects = (this.frameFx ??= {
+        quad: frameQuad(),
+        occlusion: new Occlusion(),
+        bloom: new Bloom(),
+      });
+      const target = renderer.getRenderTarget();
+      try {
+        if (occlusion)
+          effects.occlusion.draw(
+            renderer,
+            effects.quad,
+            frame.depth,
+            camera.projectionMatrixInverse,
+            this.size,
+            pixelAngle,
+            subject,
+          );
+        // Lamps and lit windows bloom after dark; by day only the brightest highlights.
+        if (bloom)
+          effects.bloom.draw(
+            renderer,
+            effects.quad,
+            frame.target.texture,
+            this.size,
+            1.15 - 0.35 * night,
+          );
+      } finally {
+        renderer.setRenderTarget(target);
+      }
+      u.tAo!.value = effects.occlusion.target.texture;
+      u.tBloom!.value = effects.bloom.texture;
+    }
+    u.aoOn!.value = occlusion ? this.occlusionStrength : 0;
+    u.bloomOn!.value = bloom ? 1 : 0;
+  }
+
+  /** The model city's night air: lamp light scattered by the fog, and the city's glow in the sky. */
+  private nightAir(u: Record<string, { value: unknown }>, model: boolean, on: boolean) {
+    const grid = this.lights;
+    const night = this.uniforms.styleNight.value;
+    // A dark blue night sky rather than black, lighter at the horizon.
+    (u.nightSky!.value as Vector3).set(0.008, 0.011, 0.028).multiplyScalar(model ? night : 0);
+    const city = this.uniforms.styleCityLight.value;
+    const scatter = on && grid ? nightScatter(this.fog) : 0;
+    u.scatter!.value = scatter * night;
+    u.tLights!.value = grid?.texture ?? null;
+    (u.lightsRect!.value as Vector4).set(...(grid?.rect ?? [0, 0, 0, 0]));
+    (u.cityLight!.value as Vector2).copy(city);
+    const glow = u.skyGlow!.value as Vector3;
+    if (!scatter || !grid) {
+      glow.set(0, 0, 0);
+      return;
+    }
+    // The light of the city round the camera's target: the grid's street and block means over
+    // 1.6 km.
+    let sum = 0;
+    for (let i = -2; i <= 2; i++)
+      for (let j = -2; j <= 2; j++) {
+        const [, street, built] = grid.at(this.subject.x + i * 400, this.subject.z + j * 400);
+        sum += street * city.x * 0.3 + built * city.y * 0.4;
+      }
+    // Clouds over a city reflect its light; the air between scatters it.
+    const level =
+      (sum / 25) * 0.025 * (1 + 1.5 * this.fog.cover) * Math.sqrt(scatter / clearScatter) * night;
+    glow.set(level, level * 0.62, level * 0.36);
   }
 
   dispose() {
+    if (this.frameFx) {
+      this.frameFx.quad.dispose();
+      this.frameFx.occlusion.dispose();
+      this.frameFx.bloom.dispose();
+    }
     for (const material of [...this.copies.keys(), ...this.blends.keys()])
       this.forget({ target: material });
     this.effects.dispose();

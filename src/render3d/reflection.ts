@@ -25,6 +25,13 @@ export function reflect(...objects: (Object3D | undefined)[]) {
   for (const object of objects) object?.traverse((o) => o.layers.enable(reflectionLayer));
 }
 
+/** What only the drawn styles' water reflects: the street lamps' heads and halos, which their
+ * water draws out into streaks after dark (style-looks.ts). */
+export const styleReflectionLayer = 4;
+export function reflectInStyles(...objects: (Object3D | undefined)[]) {
+  for (const object of objects) object?.traverse((o) => o.layers.enable(styleReflectionLayer));
+}
+
 /**
  * TASK-512: the scene the water reflects, as a planar reflection: the reflection layer drawn from
  * the camera mirrored in the water's plane into a target at half the canvas's width and height,
@@ -71,7 +78,8 @@ export class WaterReflection {
   /** Draws the reflection for the plane y = `level`, unless `view` and `level` are as last time
    * ('cached') or the view moved last frame too ('deferred': draw another frame). A single jump
    * after the view stood draws at once. `view` names
-   * whatever else changes the reflected picture. */
+   * whatever else changes the reflected picture. `draw` draws the scene from the mirrored camera
+   * into the target (a drawn style draws its own variants). */
   update(
     renderer: WebGLRenderer,
     scene: Scene,
@@ -79,6 +87,7 @@ export class WaterReflection {
     level: number,
     view: string,
     areas: readonly WaterLevel[] = [],
+    draw: (mirrored: PerspectiveCamera) => void = (mirrored) => renderer.render(scene, mirrored),
   ) {
     renderer.getDrawingBufferSize(this.size);
     const width = Math.max(1, Math.round(this.size.x / 2)),
@@ -172,7 +181,7 @@ export class WaterReflection {
     renderer.setClearColor(0x000000, 0);
     renderer.setRenderTarget(target);
     try {
-      renderer.render(scene, v);
+      draw(v);
     } finally {
       renderer.setRenderTarget(previous);
       renderer.setClearColor(this.clearColour, alpha);

@@ -1,5 +1,5 @@
 import type { SceneLight, WeatherPreset } from '../render/lighting';
-import { hexToLinear, linearToHex } from '../render/lighting';
+import { hexToLinear, linearToHex, weatherVisibilityM } from '../render/lighting';
 import { clearSky, fairWeather, type CieSky, type Weather } from './effects';
 
 // TASK-511: the weather in the 3D view. Visual only: nothing here reaches the simulation.
@@ -35,7 +35,7 @@ export const weatherOf: Record<WeatherPreset, Weather> = {
     ...fairWeather,
     sky: cieSkies[10],
     // Cumulus grow in a well-mixed layer that lifts the city's haze: the "good" band, 10 to 20 km.
-    visibilityM: 15_000,
+    visibilityM: weatherVisibilityM.partlyCloudy,
     // Light scattered by the cumulus whitens the blue between them a little.
     blue: 0.85,
     clearness: 0.55,
@@ -50,7 +50,7 @@ export const weatherOf: Record<WeatherPreset, Weather> = {
     ...fairWeather,
     sky: cieSkies[3],
     // A stable layer under the deck keeps the city's haze in: the "moderate" band, 4 to 10 km.
-    visibilityM: 6_000,
+    visibilityM: weatherVisibilityM.overcast,
     blue: 0,
     clearness: 0.25,
     // Stratocumulus, 8 oktas: a low cloud, its base mostly 600 to 1,500 m, its layer a few
@@ -62,7 +62,7 @@ export const weatherOf: Record<WeatherPreset, Weather> = {
     ...fairWeather,
     sky: cieSkies[1],
     // Moderate rain: the drops scatter little, the "moderate" band, 4 to 10 km.
-    visibilityM: 5_000,
+    visibilityM: weatherVisibilityM.rain,
     blue: 0,
     clearness: 0.15,
     // Nimbostratus: a low base (often near 600 m) and a layer several kilometres deep; 2 km of it
@@ -76,7 +76,7 @@ export const weatherOf: Record<WeatherPreset, Weather> = {
     ...fairWeather,
     sky: cieSkies[1],
     // Moderate snow: flakes scatter far more than drops at the same rate, the 1 to 2 km band.
-    visibilityM: 1_500,
+    visibilityM: weatherVisibilityM.snow,
     blue: 0,
     clearness: 0.2,
     clouds: { genus: 'nimbostratus', cover: 1, baseM: 500, thicknessM: 1_500 },
@@ -90,7 +90,7 @@ export const weatherOf: Record<WeatherPreset, Weather> = {
     sky: cieSkies[5],
     // Fog is visibility under 1 km; light fog, 500 m to 1 km. It is cloud on the ground, drawn by
     // the haze; there is no layer above it to draw.
-    visibilityM: 600,
+    visibilityM: weatherVisibilityM.fog,
     blue: 0,
     clearness: 0.3,
     clouds: null,
@@ -98,6 +98,13 @@ export const weatherOf: Record<WeatherPreset, Weather> = {
     windMs: 1,
   },
 };
+
+/** Whether the rain or snow falls at the height `heightM`, m: below the top of the cloud it falls
+ * from (anywhere, without a layer), so a camera that climbs out of the deck leaves it behind. */
+export function fallsAt(weather: Weather, heightM: number) {
+  const layer = weather.clouds;
+  return !layer || heightM < layer.baseM + layer.thicknessM;
+}
 
 /** The diffuse share of the global horizontal irradiance for a clearness index kt (Erbs, Klein and
  * Duffie 1982). */

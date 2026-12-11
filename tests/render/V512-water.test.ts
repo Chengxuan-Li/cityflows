@@ -11,7 +11,14 @@ import {
 import { mapPalettes } from '../../src/render/style';
 import type { ContextFeature } from '../../src/schema';
 import { skyUniforms } from '../../src/render3d/effects';
-import { buildWater, nearestLevel, setReflective, waterLevelAt } from '../../src/render3d/water';
+import {
+  buildWater,
+  nearestLevel,
+  setReflective,
+  shoreDistance,
+  waterLevelAt,
+} from '../../src/render3d/water';
+import { fragmentTail, looks } from '../../src/render3d/style-looks';
 import {
   fetchLimitedWaves,
   lightBreeze,
@@ -46,21 +53,17 @@ const waterway = (line: Vec2[], sub: string): ContextFeature => ({
 const look = (v: VisualSettings) => ({ water: v.water, waterScene: v.waterScene });
 
 describe('V512 water settings', () => {
-  test('Low keeps the flat water; Balanced and up are reflective; High and up reflect the scene', () => {
+  test('Low keeps the flat water; Balanced and up are reflective, without the reflected scene', () => {
     expect(look({ ...defaultVisual, ...qualityPresets.low })).toEqual({
       water: 'flat',
       waterScene: false,
     });
-    // The reflected scene costs 12.1% at London City while the camera moves: the owner took it
-    // from High, not Balanced (TASK-516, 2026-12-10).
-    expect(look({ ...defaultVisual, ...qualityPresets.balanced })).toEqual({
-      water: 'reflective',
-      waterScene: false,
-    });
-    for (const name of ['high', 'ultra', 'cinematic'] as const)
+    // The reflected scene costs 12.1% at London City while the camera moves, so it is off in every
+    // preset (owner 2026-12-11: the branch's presets win over TASK-516's reflected scene from High).
+    for (const name of ['balanced', 'high', 'ultra', 'cinematic'] as const)
       expect(look({ ...defaultVisual, ...qualityPresets[name] })).toEqual({
         water: 'reflective',
-        waterScene: true,
+        waterScene: false,
       });
     expect(currentPreset(defaultVisual)).toBe('balanced');
     expect(look(defaultVisual)).toEqual(look({ ...defaultVisual, ...qualityPresets.balanced }));
@@ -257,5 +260,29 @@ describe('V512 shader hook', () => {
     // The sky and the reflection are shared, so the scene's light and the reflection reach it.
     expect(shader.uniforms.skyHorizon).toBe(skyUniforms.skyHorizon);
     expect(shader.uniforms.reflectMap).toBe(waterUniforms.reflectMap);
+  });
+});
+
+describe('V512 the drawn styles’ water', () => {
+  test('the distance to the bank grows to the middle of a channel and leaves an island out', () => {
+    const island = rectangle(90, 15, 20, 10);
+    const grid = shoreDistance([rectangle(0, 0, 200, 40), island])!;
+    // 2 m cells: the channel's middle lies 20 m from both banks, the island's middle on land.
+    expect(grid.at(40, 20)).toBeGreaterThan(18);
+    expect(grid.at(40, 20)).toBeLessThan(22);
+    expect(grid.at(40, 2)).toBeLessThanOrEqual(4);
+    expect(grid.at(100, 20)).toBe(0);
+    expect(grid.at(100, 12)).toBeLessThanOrEqual(4);
+    expect(grid.at(-10, 20)).toBe(0);
+    expect(shoreDistance([])).toBeUndefined();
+  });
+
+  test('every drawn style but the line colours the water its own way; the line keeps it flat', () => {
+    const part = { e: 'water', lambert: true, coloured: false, windowed: false } as const;
+    for (const style of ['diorama', 'lowpoly', 'cartoon', 'model'] as const) {
+      expect(looks[style].water).toBeDefined();
+      expect(fragmentTail(style, part)).toContain('waterScene(');
+    }
+    expect(looks.line.water).toBeUndefined();
   });
 });

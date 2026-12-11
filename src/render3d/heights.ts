@@ -306,7 +306,10 @@ export interface RailClearanceFloor {
   height: number;
 }
 
-export const railSheetReachM = 5;
+/** How far the rail structures' height sheet reaches from a track's centerline (`heightField`
+ * in rail.ts): past the widest gap between beds that a deck or embankment closes (5 m, plus the
+ * beds' halves) and the 1.5 m over which a track's weight fades. */
+export const railSheetReachM = 10;
 
 /** A render-only lower envelope, falling away from each clearance floor at the rail's grade
  * limit. It joins at rail nodes and follows nearby parallel beds on the same layer. The network
@@ -410,7 +413,8 @@ export function raiseRailProfiles(
     floor[i] = height;
     heap.push(i, -height);
   };
-  // The deck sheet blends samples up to 5 m away. Include their interpolation neighbours.
+  // The deck sheet blends samples up to `railSheetReachM` away. Include their interpolation
+  // neighbours.
   const reach = railSheetReachM + railGrade.stepM;
   for (const { p, height, layer } of floors)
     for (const i of near(p, reach)) {
