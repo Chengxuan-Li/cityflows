@@ -27,6 +27,34 @@ snow used the rain's mask. This round replaced:
 - the snow's drift splats with an even cover, cleared walks and roads, roofs that rise under the
   snow and banks along the cleared paving.
 
+**Round 3 (owner's review, 2026-12-10).** In Model city in snow at dusk near Freiburg's
+Stadttheater stop, snow seemed to lie only on the banks beside the walks: the lawns stayed green
+with pale blotches, the shrubs and the roofs' props bare. The wet grain's specks were too coarse.
+The causes:
+
+- **Meshes the weather never reached.** Snow is given to a material by its drawn element
+  (`surfaceKinds`). The Model city's greenery shrubs and its roofs' props (`greenery()` and
+  `rooftopProps()`, the drawn styles' extras) are not among the scene's element roots, so they fell
+  to "other" and took no snow; nor did street furniture, bus stops or a tram's grass bed. They now
+  weather as a tree, a prop and the ground (`weatherKind`), and a drawn style's variant takes its
+  source material's kind. A probe of every visible Lambert mesh in that view found nothing else
+  that faces up and stays bare, but moving vehicles (by design), level-crossing gear and the
+  tunnels' mouths.
+- **A slow, blotchy build-up beside banks that are white at once.** The cover grew over 60 s, and
+  a 6 m noise thinned it until the cover was nearly complete. At 20 s the lawns were still green with
+  pale blotches and the roofs patchy: the owner's picture. The banks are white from the start and
+  only grow. The cover is now whole from a third on, the noise breaking only the first tenth, and
+  settles in 30 s.
+- **Dusk tinted snow green.** Model city's night darkens grass, ground and trees through a green
+  tint. Snow on them now takes the stone's cool tint instead.
+- **Low poly crowns** held snow only on faces within about 30 degrees of level, so their cones
+  stayed green. Crowns and shrubs now hold it whole to about 63 degrees, props to about 45.
+- New ground cover and style extras built while it snows take the weather at the next frame, not
+  the next 2 s scan.
+
+The grain is now round specks in 4 mm and 1 cm cells, edged by the pixel's size and fading to
+their mean where cells shrink under two pixels (below).
+
 ## Method
 
 Code: `src/render3d/wet-snow.ts` holds the rules, the clock and the shader. It is wired into
@@ -94,9 +122,12 @@ Standard's Lambert materials through `weatherShader`, into the drawn styles' tai
 - **Wet paving has grains, not a mirror.** Round 1 gave wet paving 0.6 of Fresnel's share of the
   sky, and at a grazing view under an overcast sky that read almost white. Now wet paving reflects at
   most a fifth of Fresnel's share at a third, a third of it in specks, and the lights' glints only in
-  specks. The specks are cells of 3 and 9 cm, a tenth of them lit at random strengths, with a mean
-  of 1, so the paving's average stays as dark as its wet albedo. A layer whose cells are finer than
-  a pixel gives way to its mean, so far paving neither sparkles nor aliases.
+  specks. The specks are round, in cells of 4 mm and 1 cm (round 3; they were 3 and 9 cm squares),
+  a fifth of the cells lit at random strengths, with a mean of 1, so the paving's average stays as
+  dark as its wet albedo. Each speck's edge is as soft as a pixel is wide, and a layer gives way to
+  its mean as its cells shrink under two pixels, so far paving darkens smoothly and neither sparkles
+  nor aliases. The cells are hashed without a sine, on world positions wrapped every 4,096 cells, so
+  millimeters stay exact far from the origin.
 - **Distance.** Reflections and glints give way where a pixel's footprint spans more than 0.2 to
   0.7 m of ground (`cfwFade`): far streets, or any street at a grazing view from high, keep only
   their wet albedo and never turn into a pale sheet. A pixel-footprint fade rather than a distance
@@ -114,8 +145,9 @@ Standard's Lambert materials through `weatherShader`, into the drawn styles' tai
   Lamps 300 to 800 m from the camera keep their plain pool, because their reflections would be a
   few pixels.
 - **Snow is not rain.** It covers whatever faces up evenly (fully from about 30 degrees off level,
-  none past about 60 degrees) by `Weather.snowCover`. A noise (6 m) only thins it while it builds up,
-  and another (1.9 m) shades it by ±5%. Fresh snow's albedo is 0.83 to 0.9; paved squares take it a
+  none past about 60 degrees; crowns and shrubs fully to about 63 degrees, props to about 45) by
+  `Weather.snowCover`. It is whole from a third of the cover on, a noise (6 m) breaking only the first
+  tenth (round 3), and another (1.9 m) shades it by ±5%. Fresh snow's albedo is 0.83 to 0.9; paved squares take it a
   third trodden grey. Roads, walks and bridge decks are cleared: wet and dark, with grey, mottled
   slush along the kerb (the carriageway's hollow) and at a walk's margins (the walks' blurred
   cover). TASK-513's `snowCover` hook is the input, so a partial cover (for example 0.4) draws a
@@ -141,7 +173,7 @@ Standard's Lambert materials through `weatherShader`, into the drawn styles' tai
   "other" element, keeping their snow colour.
 - **Clock.** Values move linearly in real time toward the weather's target (`surfaceTimes`). Wet
   takes 20 s and dries in 90 s. Puddles take 45 s to fill and 150 s to drain, so the paving dries
-  before the puddles. Snow takes 60 s to settle and 120 s to melt, three times faster while rain
+  before the puddles. Snow takes 30 s to settle (60 s before round 3) and 120 s to melt, three times faster while rain
   falls. The times are compressed so a viewer sees it happen. A view that opens in rain or snow
   shows it settled. So does a viewer who prefers reduced motion, and so do tests that do not draw
   continuously; rain's rings also hold still then. While values move, the view redraws at 10 Hz at
@@ -242,6 +274,45 @@ and 1.04 ms in Munich, as in round 1. The Standard run timed its own base at hal
 Every Balanced variant stays within 6.4% of the base in GPU and within 6% in frame time.
 **Decision unchanged: on from Balanced.**
 
+**Round 3** (snow on shrubs, props and grass beds, even cover, finer grain; same bench, 6 rounds,
+Standard's three pairs in their own run):
+
+| Variant | LCY GPU | LCY frame | Munich GPU | Munich frame |
+| --- | --- | --- | --- | --- |
+| Standard, rain | +0.032 ms: 5.1% of base, 6.2% of off | +3.3% | +0.039 ms: 7.1%, 9.0% | +7.6% |
+| Standard, snow | +0.020 ms: 3.2%, 3.8% | +2.6% | +0.038 ms: 6.9%, 8.9% | +4.1% |
+| Standard, rain at night | +0.044 ms: 7.0%, 8.2% | +5.9% | +0.050 ms: 9.0%, 11.0% | +6.0% |
+
+The Standard run's base is again its own clocked-down 0.63 and 0.56 ms, so the shares of base
+above are the high side; against round 2's 1.2 and 1.0 ms base they are under 5%. Model city was
+run three times, as its first two runs disagreed (GPU on − off, ms; frame on over off):
+
+| Model city | LCY GPU | Munich GPU | Munich frame |
+| --- | --- | --- | --- |
+| rain | +0.013, +0.028, +0.005 | +0.130, +0.124, +0.110 | +5.0%, +10.4%, +3.6% |
+| snow | −0.08, −0.11, −0.10 | +0.021, +0.170, +0.054 | +9.4%, +53%, +28% |
+| rain at night | +0.21, +0.03, +0.02 | +0.18, +0.28, +0.03 | +1.7%, +3.0%, +6.8% |
+
+The third run is after props were kept dry in rain (they take snow only). Munich's snow frame
+swung by rounds from −23% to +73%. To settle whether round 3 costs anything, the same bench was
+pointed at two running servers, round 3 and its base cf15be57, alternating base, round 3, base,
+round 3 (4 rounds each, Munich, Model city). Medians:
+
+| Munich, Model city | GPU, base | GPU, round 3 | frame, base | frame, round 3 |
+| --- | --- | --- | --- | --- |
+| rain | 2.108, 2.124 ms | 2.152, 2.137 ms | 1.06, 1.04 ms | 0.96, 0.98 ms |
+| rain, surfaces off | 2.112, 2.116 ms | 2.147, 2.109 ms | 0.94, 0.99 ms | 0.95, 1.00 ms |
+| snow | 2.040, 2.076 ms | 2.044, 2.018 ms | 0.99, 1.00 ms | 1.02, 1.00 ms |
+| snow, surfaces off | 2.130, 2.123 ms | 2.140, 2.104 ms | 0.94, 0.97 ms | 0.96, 0.94 ms |
+
+Round 3 draws as its base does, within the runs' spread, in GPU and in frame time. So the full
+runs' larger single readings (Munich at night +0.28 ms, the snow frame's +53%) are the machine's
+drift between paired variants, not this round's change; round 2's costs stand. **Decision
+unchanged: on from Balanced.**
+The finer grain costs nothing in these views: its layers return their mean before any hashing where
+a pixel spans more than 2 cm, which is nearly every pixel of a whole-city view. Props in rain are
+kept dry because a sheen on a bollard is a few pixels and would cost the sky's lookup.
+
 The drainage map costs nothing while the view is still: it is drawn once (the carriageway, walks
 and buildings from above, then two blur passes over 1024² texels), and again only when the view's
 focus leaves its middle 192 m; a pixel reads one texel of it. The banks are not drawn in the
@@ -260,7 +331,7 @@ Two traps in timing this, found while measuring round 2:
 
 ## Checks
 
-- **Unit tests** (`tests/render/V516-wet-snow.test.ts`, 17 tests):
+- **Unit tests** (`tests/render/V516-wet-snow.test.ts`, 18 tests):
   - build-up and fade order, with clear weather staying exactly dry;
   - snow following `snowCover` and rain melting it;
   - where water stands (`standing`, the shader's JavaScript twin): about 2.5% of the open
@@ -268,6 +339,10 @@ Two traps in timing this, found while measuring round 2:
     from the kerb; nothing before the rain fills the puddles or on kinds that hold none;
   - the drainage map's square, kept while the focus stays in its middle and moved on the 64 m grid;
   - snow cleared off roads, markings, walks and decks, and covering everything else;
+  - in Model city, the ground, grass, squares, roofs and crowns weathering as themselves and
+    covered, the greenery's shrubs as trees, a tram's grass bed as the ground, roof props and
+    street furniture as props, rail and water not at all (round 3: fails if any of these takes no
+    snow);
   - banks along the outer edges of a road and the walk beside it (kerb, back of the walk, far
     edge, ends), none where two pieces of walk overlap, at the walk's height;
   - a building's `snowLip`: -1 on its roof, 1000 plus its height on the walls under a flat roof;
@@ -305,9 +380,18 @@ Two traps in timing this, found while measuring round 2:
   same: 49 identical, one-level noise on up to 24 pixels, the same Model city trees in Munich (up to
   3,900 pixels) and the Lübeck one (187). The buildings' new `snowLip` attribute and the code under
   `CF_WEATHER` leave clear weather and Low as they were.
+- **Pixel identity, round 3, against cf15be57**, the same 72 frames: 59 identical; 10 differ by one
+  level on at most 8 pixels; Model city at night in Lübeck by 105 pixels and in daylight in Munich
+  by up to 3,778, its few trees. cf15be57 against itself: 51 identical, the same Lübeck 105 pixels,
+  and Model city in Munich up to 3,900 pixels, at Low too. Clear weather and Low are unchanged.
 - **Visual only:** no file under `src/sim`, `src/network`, `src/routing`, `src/importers` or
   `src/schema` changed.
 - `npm run check` (typecheck, lint, format, unit tests, build) passes.
+
+Round 3's pictures (local only) recreate the owner's view (Freiburg by the Stadttheater, Model city,
+snow at 16:00 in January, 15, 30 and 60 s after the snow starts, and settled), show roofs in snow
+in Model city and Standard from above and close, and wet asphalt at eye height in Munich by day and
+night in Model city and Standard, each before (cf15be57) and after.
 
 Pictures (local only, not committed) are in the session's scratch folder. Lübeck and Munich, in
 Standard and Model city: rain from low over a street and from above, rain at night, snow on roofs,
@@ -328,7 +412,8 @@ the owner reviewed. There are also rain and snow shots in diorama, low poly, car
 - Roofs cast their shadows from where they were before they rose. 0.32 m is not worth a second
   shadow program.
 - Moving vehicles, aircraft and the apron get no snow. Only parked cars do.
-- Meshes that appear after the weather turns (parked car models, a style's extras) are found by a
-  scan every 2 s, so they can be dry for up to 2 s.
+- Meshes that appear after the weather turns are found by a scan every 2 s, so parked car models
+  can be dry for up to 2 s; the drawn styles' ground cover and extras are taken at once (round 3).
+- Level-crossing gear, tunnel mouths and moving trains, trams and buses take no snow.
 - The rings on puddles move only while the view draws continuously, as the river's waves do.
 - Line style is excluded by design.
