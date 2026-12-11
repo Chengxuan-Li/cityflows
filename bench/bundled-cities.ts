@@ -63,6 +63,17 @@ export async function writeArchive(id: string, json: string) {
  * the core's). */
 export async function archiveDocument(id: string) {
   const { core, tile } = await readArchive(id);
+  return joinedDocument(core, tile);
+}
+
+/** A built archive (`realPlaceBuilds`' JSON) as `archiveDocument` reads it once committed: a sharded
+ * place's is opened, saved and sharded first (`archiveOf`), which adds the schema's defaults. */
+export async function committedDocument(id: string, json: string) {
+  const { core, tiles } = await archiveOf(id, json);
+  return joinedDocument(core, async (file) => tiles[file]!);
+}
+
+async function joinedDocument(core: string, tile: (file: string) => Promise<string>) {
   const document = JSON.parse(core) as { manifest: Manifest; city: City } & Record<string, unknown>;
   const shards = document.manifest.shards;
   if (shards) {

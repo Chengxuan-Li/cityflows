@@ -41,8 +41,9 @@ test('the extent is a 22 km square, axis-aligned in the local frame, with a plai
 });
 
 test('the roads form one network: the drivable network beyond the core joins it', () => {
-  // Every street lane is in the main network. Car-park aisles reach the streets through their
-  // lot's connectors, not by road (5.5 % of the region's lanes, 9.6 % of the Altstadt's).
+  // Every street lane is in the main network but for a few dead ends. Car-park aisles reach the
+  // streets through their lot's connectors, not by road (5.5 % of the region's lanes, 9.6 % of the
+  // Altstadt's).
   const disconnected = new Set(
     diagnostics.find(({ code }) => code === 'disconnected_component')?.refs ?? [],
   );
@@ -53,7 +54,13 @@ test('the roads form one network: the drivable network beyond the core joins it'
         'lotAccess',
       ),
   );
-  expect(stray.map(({ id }) => id)).toEqual([]);
+  // The rest are dead ends the map makes: a two-way service way between one-way ones (ways
+  // 539409442 and 544897238, 2026-12-11), whose one direction has nowhere to go. Each is reported.
+  const deadEnds = new Set(
+    diagnostics.filter(({ code }) => code === 'dead_end').flatMap(({ refs }) => refs ?? []),
+  );
+  expect(stray.filter(({ id }) => !deadEnds.has(id)).map(({ id }) => id)).toEqual([]);
+  expect(stray.length).toBeLessThanOrEqual(5);
   // The motorways and federal roads that cross the square enter it by gateways.
   const gateways = Object.values(project.city.places).filter(({ kind }) => kind === 'gateway');
   expect(gateways.length).toBeGreaterThan(20);

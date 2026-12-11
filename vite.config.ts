@@ -50,6 +50,8 @@ export default defineConfig({
         test: {
           name: 'city',
           maxWorkers: Math.min(workers, 4),
+          // TASK-523: importing Lübeck and surroundings whole takes about 8 GB of heap.
+          execArgv: ['--max-old-space-size=16384'],
           globalSetup: 'tests/warm-cache.ts',
           include: [...tiered, 'tests/**/*.city.test.ts'],
           provide: { munich: true },

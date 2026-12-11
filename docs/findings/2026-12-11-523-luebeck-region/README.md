@@ -139,6 +139,19 @@ Each toward full detail and speed; each easy to revisit.
    as the line-up point. Checked with the London City aircraft, large-airport topology, jet-bridge,
    Zurich and London City city tests and the airport places' showcase gates (see below).
 
+8. **City-test workers get a 16 GB heap limit** (`vite.config.ts`, the `city` project). A test that
+   imports the whole region without the cache (T451's bare build) ran out of the default 4 GB.
+   The limit is a ceiling, not a reservation; other places' tests use what they used before.
+
+9. **The region's network gate allows dead ends the map makes.** Besides the 2,151 car-park
+   aisle lanes, two lanes are outside the main network: the far direction of two-way service ways
+   (539409442, 544897238) whose ends meet only one-way service ways, so it has nowhere to go. Each
+   is reported as `dead_end`; the gate requires that and at most 5 such lanes, and changes no import.
+10. **Stops and lines of the region, pinned.** T451: 2,533 bus stop nodes, 2,440 read, 1,202 stops,
+    2 refused, every pole on the right. T453: 8 bus lines (40 over the eleven places) plus 2 rail
+    lines. Region-scale tests get longer limits (T451's bare build 40 min, T453's checks 10 min), and
+    T451 compares the city's JSON field entry by field entry: as one string it is longer than V8 allows.
+
 ## Known gaps after Phase B
 
 - **EDHL's last turn of the day.** In the bundled region's airside day (05:00 to 23:00, no road

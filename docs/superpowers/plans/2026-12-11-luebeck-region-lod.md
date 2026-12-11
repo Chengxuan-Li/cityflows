@@ -114,7 +114,7 @@ Settled already (interim report, 2026-12-11):
 - [x] **Step 1: Write the failing tests:** `the existing places import byte-identically after indexing` (city JSON hash for `luebeck`, `freiburg`, `munich`); `the 30 km² sample tile imports in under 60 s` (a target: record the number if missed and carry on); `a road crossing a tile seam is one connected way after stitching`.
 - [x] **Step 2:** Run; expect FAIL on time and seams.
 - [x] **Step 3:** Index the hot spots one by one, re-profiling after each; then the tiled, parallel import with seam stitching.
-- [x] **Step 4:** Import the whole square at full detail. Targets: under 10 min, under 12 GB peak. Record actuals.
+- [x] **Step 4:** Import the whole square at full detail. Targets: under 10 min, under 12 GB peak. Record actuals. **Actual (traced, profiler on, shared machine): import 474 s; whole build 783 s at an 11.4 GB peak.**
 - [ ] **Step 5:** Run tests and `npm run check`; commit (one commit per hot spot, one for tiling).
 
 ### Task 4: Blankensee airport (EDHL) with a working airside simulation
@@ -139,8 +139,8 @@ Settled already (interim report, 2026-12-11):
 - [x] **Step 1: Write the failing tests:** `EDHL compiles an airside with its runway 07/25, taxiways and stands`; `a day's schedule at EDHL uses only aircraft that fit its stands`; `the other bundled airports are unchanged` (London City, Heathrow, Boston Logan airside and schedule hashes).
 - [x] **Step 2:** Run; expect FAIL.
 - [x] **Step 3:** Implement.
-- [ ] **Step 4:** Run the airside gates the other airports use (no gridlock, the day drains) on `luebeck-region`; PASS.
-- [ ] **Step 5:** Commit.
+- [x] **Step 4:** Run the airside gates the other airports use (no gridlock, the day drains) on `luebeck-region`; PASS. (No overlap, no runway conflict, none stuck over 05:00 to 23:00; 28 of 30 movements: the last B738 turn is held, a known gap. A backtracking line-up fix came out of it.)
+- [x] **Step 5:** Commit.
 
 **Milestone B report.**
 

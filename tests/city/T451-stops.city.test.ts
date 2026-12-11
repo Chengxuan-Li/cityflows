@@ -2,6 +2,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { beforeAll, describe, expect, test } from 'vitest';
 import {
   archiveDocument,
+  committedDocument,
   extractOf,
   openBundled,
   realPlaceBuilds,
@@ -35,71 +36,101 @@ const expected: Record<string, [string, number, number, number, number, number, 
   heathrow: ['left', 172, 154, 108, 0, 0, 133, 0],
   'zurich-airport': ['right', 151, 89, 46, 0, 1, 0, 14],
   'boston-logan': ['right', 91, 49, 46, 1, 0, 0, 44],
+  'luebeck-region': ['right', 2533, 2440, 1202, 2, 0, 0, 1164],
 };
 
+/** A city's JSON in pieces, one per entry of each of its fields: Lübeck and surroundings' city is
+ * longer than V8's longest string as one (TASK-523). */
+const pieces = (value: object) =>
+  Object.entries(value)
+    .filter(([, v]) => v !== undefined)
+    .flatMap(([key, v]) =>
+      v && typeof v === 'object'
+        ? [key, ...Object.entries(v).map(([k, e]) => `${k}:${JSON.stringify(e)}`)]
+        : [`${key}:${JSON.stringify(v)}`],
+    );
+
 describe.for(Object.keys(realPlaceBuilds))('%s', (id) => {
+  // TASK-523: Lübeck and surroundings' bare build alone takes about 8 min, its compile 1 min.
+  const region = id === 'luebeck-region';
   type Archive = { city: City; manifest: { files: Record<string, string> } };
   let archive: Archive;
   let bare: Archive;
   let city: City;
-  beforeAll(async () => {
-    archive = (await archiveDocument(id)) as unknown as Archive;
-    const opened = { project: await openBundled(id) };
-    bare = JSON.parse(await realPlaceBuilds[id]!({ busStops: false }));
-    city = opened.project.city;
-  }, limit(600_000));
+  beforeAll(
+    async () => {
+      archive = (await archiveDocument(id)) as unknown as Archive;
+      const opened = { project: await openBundled(id) };
+      // As committed: a sharded place's archive is saved through the schema (TASK-523).
+      bare = (await committedDocument(
+        id,
+        await realPlaceBuilds[id]!({ busStops: false }),
+      )) as unknown as Archive;
+      city = opened.project.city;
+    },
+    limit(region ? 2_400_000 : 600_000),
+  );
 
-  test("the ten cities give TASK-421's counts", { timeout: limit(120_000) }, () => {
-    const data = parseOsm(extractOf(id));
-    if (typeof data === 'string') throw new Error(data);
-    const result = compile(city);
-    if (!result.ok) throw new Error(JSON.stringify(result.diagnostics.slice(0, 3)));
-    expect(result.diagnostics.filter(({ code }) => code.startsWith('transit_'))).toEqual([]);
-    const { lanes, roads, index, drivingSide } = result.compiled;
-    const poles = new Map(
-      data.node.filter((n) => n.tag.highway === 'bus_stop').map((n) => [n.id, n]),
-    );
-    // The stops of the rail lines (TASK-454) are no bus stops.
-    const stops = Object.values(city.transit!.stops).filter(
-      ({ at }) => at.kind === 'road' || at.kind === 'unused',
-    );
-    const reason = (stop: (typeof stops)[number]) => stop.at.kind === 'unused' && stop.at.reason;
-    const read = stops.filter((s) => !reason(s) || reason(s) === 'junction_group');
-    let left = 0;
-    let right = 0;
-    for (const stop of stops) {
-      if (stop.at.kind !== 'road') continue;
-      const road = roads[index.road.get(stop.at.roadId)!]!;
-      const open = road.lanes.filter((lane) => lanes[lane]!.allowed.includes('bus'));
-      const kerb = lanes[drivingSide === 'left' ? open[0]! : open.at(-1)!]!;
-      expect(stop.at.lane, stop.id).toBe(kerb.lane);
-      if (stop.provenance?.inferred?.includes('platform')) continue;
-      for (const osmId of stop.osmIds!) {
-        const pole = poles.get(osmId);
-        if (!pole || pole.tag.public_transport === 'stop_position') continue;
-        const p = lonLatToLocal(city.geo!, pole);
-        const { point, direction } = nearestOnPolyline(kerb.polyline, p);
-        if ((p.y - point.y) * direction.x > (p.x - point.x) * direction.y) right++;
-        else left++;
+  test(
+    "the ten cities give TASK-421's counts",
+    { timeout: limit(region ? 600_000 : 120_000) },
+    () => {
+      const data = parseOsm(extractOf(id));
+      if (typeof data === 'string') throw new Error(data);
+      const result = compile(city);
+      if (!result.ok) throw new Error(JSON.stringify(result.diagnostics.slice(0, 3)));
+      expect(result.diagnostics.filter(({ code }) => code.startsWith('transit_'))).toEqual([]);
+      const { lanes, roads, index, drivingSide } = result.compiled;
+      const poles = new Map(
+        data.node.filter((n) => n.tag.highway === 'bus_stop').map((n) => [n.id, n]),
+      );
+      // The stops of the rail lines (TASK-454) are no bus stops.
+      const stops = Object.values(city.transit!.stops).filter(
+        ({ at }) => at.kind === 'road' || at.kind === 'unused',
+      );
+      const reason = (stop: (typeof stops)[number]) => stop.at.kind === 'unused' && stop.at.reason;
+      const read = stops.filter((s) => !reason(s) || reason(s) === 'junction_group');
+      let left = 0;
+      let right = 0;
+      for (const stop of stops) {
+        if (stop.at.kind !== 'road') continue;
+        const road = roads[index.road.get(stop.at.roadId)!]!;
+        const open = road.lanes.filter((lane) => lanes[lane]!.allowed.includes('bus'));
+        const kerb = lanes[drivingSide === 'left' ? open[0]! : open.at(-1)!]!;
+        expect(stop.at.lane, stop.id).toBe(kerb.lane);
+        if (stop.provenance?.inferred?.includes('platform')) continue;
+        for (const osmId of stop.osmIds!) {
+          const pole = poles.get(osmId);
+          if (!pole || pole.tag.public_transport === 'stop_position') continue;
+          const p = lonLatToLocal(city.geo!, pole);
+          const { point, direction } = nearestOnPolyline(kerb.polyline, p);
+          if ((p.y - point.y) * direction.x > (p.x - point.x) * direction.y) right++;
+          else left++;
+        }
       }
-    }
-    expect([
-      city.drivingSide,
-      new Set(stops.flatMap((s) => s.osmIds!)).size,
-      new Set(read.flatMap((s) => s.osmIds!)).size,
-      read.length,
-      read.filter(reason).length,
-      read.filter((s) => s.bay.kind !== 'lane').length,
-      left,
-      right,
-    ]).toEqual(expected[id]);
-  });
+      expect([
+        city.drivingSide,
+        new Set(stops.flatMap((s) => s.osmIds!)).size,
+        new Set(read.flatMap((s) => s.osmIds!)).size,
+        read.length,
+        read.filter(reason).length,
+        read.filter((s) => s.bay.kind !== 'lane').length,
+        left,
+        right,
+      ]).toEqual(expected[id]);
+    },
+  );
 
   test('an archive differs only in transit and nextId', () => {
     expect('transit' in bare.city).toBe(false);
     const { transit, nextId, ...rest } = archive.city;
     const { nextId: first, ...old } = bare.city;
-    expect(JSON.stringify(rest)).toBe(JSON.stringify(old));
+    // Field by field, in any order: a sharded archive is put together in another (TASK-523).
+    const fields = new Set([...Object.keys(rest), ...Object.keys(old)]);
+    const differs = [...fields].filter(
+      (key) => !isDeepStrictEqual(rest[key as keyof typeof rest], old[key as keyof typeof old]),
+    );
+    expect(differs).toEqual([]);
     const number = (key: string) => Number(key.slice(3));
     const ofRail = ({ at }: TransitStopSpec) => at.kind === 'platform' || at.kind === 'tramStop';
     const all = Object.values(transit!.stops);
@@ -111,8 +142,8 @@ describe.for(Object.keys(realPlaceBuilds))('%s', (id) => {
     ].map(number);
     // Boston's archive keeps its pinned airside, with the numbers of an earlier import.
     const own = id === 'boston-logan' ? { ...rest, airport: undefined } : rest;
-    const numbers = [...JSON.stringify(own).matchAll(/"[a-z]{1,2}:(\d+)"/g)].map((m) =>
-      Number(m[1]),
+    const numbers = pieces(own).flatMap((piece) =>
+      [...piece.matchAll(/"[a-z]{1,2}:(\d+)"/g)].map((m) => Number(m[1])),
     );
     expect(Math.min(...stops)).toBeGreaterThan(numbers.reduce((a, b) => Math.max(a, b), 0));
     if (id !== 'boston-logan') expect(Math.min(...stops)).toBe(first);
