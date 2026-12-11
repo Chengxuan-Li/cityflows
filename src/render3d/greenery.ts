@@ -11,6 +11,7 @@ import {
 import type { Season } from '../render/lighting';
 import type { City } from '../schema';
 import { shrubMeshes, shrubShape, type Shrub, type ShrubShape, type ShrubWeights } from './shrubs';
+import { finish } from './steps';
 
 // The diorama style's scene extras (docs/decisions/2026-12-08-map-styles.md): what grows below
 // the trees. Shrub clumps along the edges of parks and in loose groups inside them, and flower beds
@@ -71,7 +72,12 @@ export interface GreeneryOptions {
 }
 
 /** Shrubs and flower beds in the green areas within `radiusM` of `focus`. */
-export function greenery(
+export function greenery(...args: Parameters<typeof greenerySteps>) {
+  return finish(greenerySteps(...args));
+}
+
+/** `greenery` a shrub or flower at a time (steps.ts). */
+export function* greenerySteps(
   features: Features,
   groundAt: (x: number, z: number) => number,
   focus: P,
@@ -96,6 +102,7 @@ export function greenery(
     const holes = f.rings.slice(1);
     const c = ring[0]!;
     if (Math.hypot(c.x - focus.x, c.y - focus.y) > radiusM) continue;
+    yield;
     let area = 0,
       minX = Infinity,
       minY = Infinity,
@@ -131,6 +138,7 @@ export function greenery(
       const nx = (-(b.y - a.y) / (l || 1)) * sign,
         ny = ((b.x - a.x) / (l || 1)) * sign;
       for (let s = 2; s < l - 2 && budget > 0; s += 3.5 + rand() * 3) {
+        yield;
         if (rand() < 0.45) continue;
         const t = s / l;
         const p = { x: a.x + (b.x - a.x) * t + nx * 1.8, y: a.y + (b.y - a.y) * t + ny * 1.8 };
@@ -160,6 +168,7 @@ export function greenery(
       const hub = spot();
       if (!hub || (gathers && !gathers(hub))) continue;
       for (let j = 0, n = 3 + Math.floor(rand() * 5); j < n && budget > 0; j++) {
+        yield;
         const p = { x: hub.x + (rand() - 0.5) * 7, y: hub.y + (rand() - 0.5) * 7 };
         const r = 0.8 + rand() * 1.1;
         if (!ok(p) || !clear(p, r * 0.8)) continue;
@@ -174,6 +183,7 @@ export function greenery(
       if (!hub) continue;
       const colour = pick(palette);
       for (let j = 0, n = 8 + Math.floor(rand() * 10); j < n && budget > 0; j++) {
+        yield;
         const p = { x: hub.x + (rand() - 0.5) * 6, y: hub.y + (rand() - 0.5) * 4 };
         if (!ok(p) || !clear(p, 0.5)) continue;
         flowers.push({ at: at(p), r: 0.5 + rand() * 0.5, colour });

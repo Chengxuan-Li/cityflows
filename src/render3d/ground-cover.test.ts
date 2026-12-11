@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import { grassPalette } from './grass';
 import { Color } from 'three';
-import { groundCover, modelShrub } from './ground-cover';
+import { groundCover, groundCoverSteps, modelShrub } from './ground-cover';
 
 // The model city's grass and ground cover (docs/decisions/2026-12-09-model-city-style.md).
 describe('grass and ground cover', () => {
@@ -60,6 +60,40 @@ describe('grass and ground cover', () => {
     const arid = build('arid');
     expect(arid.count).toBeLessThan(a.count);
     [a, b, arid].forEach((c) => c.dispose());
+  });
+
+  // docs/findings/2026-12-11-camera-stall: the 3D view builds the cover a little each frame, and
+  // tests clearance only on the tufts nearest the focus, until the budget is filled.
+  test('built a step at a time, the cover is the one built at once; a budget keeps the nearest', () => {
+    const lawn = (x: number, y: number, w: number) => [
+      { x, y },
+      { x: x + w, y: y + 5 },
+      { x: x + w - 10, y: y + w },
+      { x: x + 3, y: y + w - 15 },
+    ];
+    const features = [
+      { kind: 'area', class: 'green', sub: 'park', rings: [lawn(0, 0, 120)] },
+      { kind: 'area', class: 'green', sub: 'meadow', rings: [lawn(150, -40, 90)] },
+    ] as unknown as Parameters<typeof groundCover>[0];
+    const clear = (p: { x: number; y: number }, r: number) =>
+      Math.abs(Math.sin(p.x / 7) * 9 + (p.y % 23)) > 3 + r;
+    const focus = { x: 100, y: 40 };
+    const args = (budget: number) =>
+      [features, () => 0, focus, 450, 'temperate', 'summer', clear, budget] as const;
+    const steps = groundCoverSteps(...args(24000));
+    let n = 0,
+      step = steps.next();
+    for (; !step.done; step = steps.next()) n++;
+    const once = groundCover(...args(24000));
+    const tufts = (c: typeof once) => Array.from(c.parts.tufts!.instanceMatrix.array);
+    expect(n).toBeGreaterThan(100);
+    expect(tufts(step.value)).toEqual(tufts(once));
+    expect(step.value.count).toBe(once.count);
+    // The nearest 1000 of all the clear tufts, in the same order.
+    const few = groundCover(...args(1000));
+    expect(few.parts.tufts!.count).toBe(1000);
+    expect(tufts(few)).toEqual(tufts(once).slice(0, 1000 * 16));
+    [step.value, once, few].forEach((c) => c.dispose());
   });
 
   test("shrubs take the season's colours: green in summer, warm in autumn, twigs in winter", () => {

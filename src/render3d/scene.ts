@@ -138,10 +138,10 @@ import { pileGround, SnowPiles } from './snow-banks';
 import { RoofSnow } from './roof-snow';
 import { looks, type Element } from './style-looks';
 import { crownTwins, type CrownTwins } from './crowns';
-import { guessedRoofs } from './guessed-roofs';
+import { guessedRoofsSteps, type guessedRoofs } from './guessed-roofs';
 import { grassPalette, setGrass } from './grass';
-import { groundCover, groveDensity, modelShrub } from './ground-cover';
-import { groveTrees } from './groves';
+import { groundCoverSteps, groveDensity, modelShrub, type GroundCover } from './ground-cover';
+import { groveTreesSteps } from './groves';
 import { builtDensity, type BuiltDensity } from './built-density';
 import { lightGrid, type LightGrid } from './light-grid';
 import { pitchMarkings } from './pitches';
@@ -157,8 +157,9 @@ import {
 import { fallsAt, weatherLight, weatherOf } from './weather';
 import { Clouds } from './clouds';
 import { Precipitation } from './precipitation';
-import { rooftopProps } from './rooftops';
-import { greenery } from './greenery';
+import { rooftopPropsSteps, type rooftopProps } from './rooftops';
+import { greenerySteps, type greenery } from './greenery';
+import { advance, type Steps } from './steps';
 import { detailRanges, projector3D, sceneHeights } from './debug-scene';
 
 /** Whether `style` draws roof props and greenery near the camera (docs/decisions/2026-12-08-map-styles.md). */
@@ -167,6 +168,43 @@ function styleExtras(style: MapStyle) {
   return !!extras && (extras.roofs || extras.plants);
 }
 const PIER_COLOUR = 0x95a29c;
+
+/** A drawn style's roof props, signs and greenery, around `centre` in `season`. */
+interface StyleExtras {
+  group: Group;
+  roofs: ReturnType<typeof rooftopProps>;
+  plants: ReturnType<typeof greenery>;
+  guessed: ReturnType<typeof guessedRoofs> | undefined;
+  pitches: ReturnType<typeof pitchMarkings> | undefined;
+  /** The model city's groves: their trees and puffy crowns (groves.ts). */
+  groves:
+    | { vegetation: ReturnType<typeof buildVegetation>; crowns: CrownTwins; count: number }
+    | undefined;
+  centre: Vec2;
+  season: string;
+  style: MapStyle;
+  /** The tree look the groves were built in. */
+  treeLook: string;
+}
+
+function disposeExtras(extras: StyleExtras) {
+  extras.group.removeFromParent();
+  const groves = extras.groves;
+  if (groves) {
+    groves.crowns.dispose();
+    groves.vegetation.group.traverse((object) => {
+      if (object instanceof InstancedMesh) {
+        object.geometry.dispose();
+        (object.material as MeshLambertMaterial).dispose();
+        object.dispose();
+      }
+    });
+  }
+  extras.roofs.dispose();
+  extras.plants.dispose();
+  extras.guessed?.dispose();
+  extras.pitches?.dispose();
+}
 
 export class Scene3D {
   private readonly scene = new Scene();
@@ -365,26 +403,39 @@ export class Scene3D {
   private readonly frustum = new Frustum();
   /** TASK-512: where the bridge piers stand, for their feet in the lowered water. */
   private pierSpots: readonly { x: number; y: number; height: number; base: number }[] = [];
-  /** A drawn style's roof props, signs and greenery, around `centre` in `season`. */
-  private styleExtras:
+  /** The model city's ground cover (ground-cover.ts) round `centre`, for the climate, season and
+   * features of `key`; and the one being built to replace it, a few milliseconds a frame. */
+  private cover: (GroundCover & { centre: Vec2; key: unknown[] }) | undefined;
+  private coverBuild:
     | {
-        group: Group;
-        roofs: ReturnType<typeof rooftopProps>;
-        plants: ReturnType<typeof greenery>;
-        guessed: ReturnType<typeof guessedRoofs> | undefined;
-        pitches: ReturnType<typeof pitchMarkings> | undefined;
-        cover: (ReturnType<typeof groundCover> & { centre: Vec2 }) | undefined;
-        /** The model city's groves: their trees and puffy crowns (groves.ts). */
-        groves:
-          | { vegetation: ReturnType<typeof buildVegetation>; crowns: CrownTwins; count: number }
-          | undefined;
+        steps: Steps<GroundCover>;
+        centre: Vec2;
+        key: unknown[];
+        /** Built, and its programs compiling (`ready` once they are). */
+        built?: GroundCover;
+        ready?: boolean;
+      }
+    | undefined;
+  /** What was taken out of the scene this frame, disposed after the frame is drawn: the
+   * replacements' materials then share its programs instead of compiling them again. */
+  private retired: (() => void)[] = [];
+  /** The style extras being built to replace `styleExtras`, a few milliseconds a frame. */
+  private extrasBuild:
+    | {
+        steps: Steps<StyleExtras>;
         centre: Vec2;
         season: string;
         style: MapStyle;
-        /** The tree look the groves were built in. */
         treeLook: string;
+        /** The time spent on it so far. */
+        ms: number;
+        /** Built, and its programs compiling (`ready` once they are). */
+        built?: StyleExtras;
+        ready?: boolean;
       }
     | undefined;
+  /** A drawn style's roof props, signs and greenery, around `centre` in `season`. */
+  private styleExtras: StyleExtras | undefined;
   private debugHeightsOf:
     { city: CompiledCity; geometry: unknown; heights: DebugHeights } | undefined;
   private readonly restoreContext = () => {
@@ -1037,8 +1088,12 @@ export class Scene3D {
     this.invalidate();
   }
 
-  /** What each part of the scene is drawn as in a drawn style. */
-  private styleParts(): StyleParts {
+  /** What each part of the scene is drawn as in a drawn style; with `extras` and `cover` in place
+   * of the ones shown, for a replacement's programs. */
+  private styleParts(
+    extras = this.styleExtras,
+    cover: { parts: GroundCover['parts'] } | undefined = this.cover,
+  ): StyleParts {
     const roots = new Map<Object3D, Element | 'station' | 'lot'>();
     const put = (o: Object3D | undefined, e: Element | 'station' | 'lot') => o && roots.set(o, e);
     put(this.ground, 'ground');
@@ -1046,15 +1101,14 @@ export class Scene3D {
     // The lowered water's banks and surface take the style's ground, grass and water by colour.
     put(this.water?.body, 'surroundings');
     put(this.buildings, 'building');
-    put(this.styleExtras?.guessed?.group, 'building');
-    put(this.styleExtras?.pitches?.group, 'marking');
+    put(extras?.guessed?.group, 'building');
+    put(extras?.pitches?.group, 'marking');
     // Tufts are drawn as the lawn they grow from (no outline round each), flowers as markings
     // (their own colour, lines only up close), shrubs as trees.
-    const cover = this.styleExtras?.cover?.parts;
-    put(cover?.tufts, 'surroundings');
-    put(cover?.blooms, 'marking');
-    put(cover?.bushes, 'tree');
-    put(this.styleExtras?.groves?.vegetation.group, 'tree');
+    put(cover?.parts.tufts, 'surroundings');
+    put(cover?.parts.blooms, 'marking');
+    put(cover?.parts.bushes, 'tree');
+    put(extras?.groves?.vegetation.group, 'tree');
     put(this.footbridges, 'deck');
     for (const o of Object.values(this.walk ?? {})) put(o, 'walk');
     put(this.street?.group, 'furniture');
@@ -1110,141 +1164,234 @@ export class Scene3D {
     }
     const centre = { x: this.controls.target.x, y: this.controls.target.z };
     const season = foliageSeason(this.visual, this.lightOrigin);
-    const extras = this.styleExtras;
+    const style = this.styles.selected;
+    const latest = this.extrasBuild ?? this.styleExtras;
     if (
-      !extras ||
-      extras.season !== season ||
-      extras.style !== this.styles.selected ||
-      extras.treeLook !== this.treeLook ||
-      Math.hypot(centre.x - extras.centre.x, centre.y - extras.centre.y) > 500
+      !latest ||
+      latest.season !== season ||
+      latest.style !== style ||
+      latest.treeLook !== this.treeLook ||
+      Math.hypot(centre.x - latest.centre.x, centre.y - latest.centre.y) > 500
     ) {
-      this.disposeStyleExtras();
-      const terrain = this.geometry.heights.terrain;
-      const groundAt = (x: number, z: number) => terrain.groundAt(x, z);
-      const start = performance.now();
-      const style = this.styles.selected;
-      const extras = style === 'standard' ? undefined : looks[style].extras;
-      const guessed =
-        extras?.guessedRoofs && this.buildings
-          ? guessedRoofs(features, groundAt, centre, 1500, this.buildings.material)
-          : undefined;
-      const roofs = rooftopProps(
-        guessed?.kept ?? features,
-        groundAt,
-        centre,
-        1500,
-        !!extras?.signs,
-      );
-      const clear = this.vegetationClear();
-      // The model city's shrubs take its seasonal colours and gather where the groves' noise
-      // puts thickets (ground-cover.ts).
-      const plants = greenery(features, groundAt, centre, 1500, season, {
-        clear,
-        ...(extras?.groves && {
-          shrub: (u: number) => modelShrub(season, u),
-          hub: (p: Vec2) => Math.abs(groveDensity(p.x, p.y) - 0.55) < 0.1,
-        }),
-      });
-      const group = new Group().add(roofs.group, plants.group);
-      if (guessed) group.add(guessed.group);
-      let groves: NonNullable<typeof this.styleExtras>['groves'];
-      if (extras?.groves && this.trees) {
-        const look = this.currentTreeLook();
-        const trees = groveTrees(
-          features,
-          centre,
-          1500,
-          clear,
-          this.density?.built?.at,
-          this.trees.trees,
-        );
-        const vegetation = buildVegetation(trees, this.trees.groundAt, look);
-        vegetation.group.name = 'groves';
-        const crowns = crownTwins(vegetation.group, look.season === 'winter');
-        group.add(vegetation.group);
-        groves = { vegetation, crowns, count: trees.length };
-      }
-      const pitches = extras?.pitches ? pitchMarkings(features, groundAt, centre, 1500) : undefined;
-      if (pitches) group.add(pitches.group);
-      // The guessed roofs, groves, props and plants show in the drawn styles' water.
-      reflect(group);
-      this.scene.add(group);
-      this.styleExtras = {
-        group,
-        roofs,
-        plants,
-        guessed,
-        pitches,
-        cover: undefined,
-        groves,
+      this.dropExtrasBuild();
+      this.extrasBuild = {
+        steps: this.styleExtrasSteps(features, centre, season, style),
         centre,
         season,
         style,
         treeLook: this.treeLook,
+        ms: 0,
       };
+    }
+    const build = this.extrasBuild;
+    if (build && !build.built) {
+      const start = performance.now();
+      const built = advance(build.steps, 4);
+      build.ms += performance.now() - start;
+      if (built) {
+        build.built = built.value;
+        void this.styles
+          .prepare(built.value.group, this.scene, style, this.styleParts(built.value))
+          .then(() => {
+            build.ready = true;
+            this.invalidate();
+          });
+      }
+      this.invalidate();
+    }
+    if (build?.built && build.ready) {
+      this.extrasBuild = undefined;
+      this.disposeStyleExtras(true);
+      const extras = build.built;
+      this.scene.add(extras.group);
+      this.styleExtras = extras;
       this.shadowView = '';
       this.surfacesMarkedMs = -Infinity;
-      this.canvas.dataset.styleExtrasMs = (performance.now() - start).toFixed(1);
+      this.canvas.dataset.styleExtrasMs = build.ms.toFixed(1);
       this.canvas.dataset.styleExtras = JSON.stringify({
-        roofs: guessed?.count ?? 0,
-        pitches: pitches?.count ?? 0,
-        groves: groves?.count ?? 0,
+        roofs: extras.guessed?.count ?? 0,
+        pitches: extras.pitches?.count ?? 0,
+        groves: extras.groves?.count ?? 0,
       });
+      this.invalidate();
     }
-    this.updateGroundCover(centre, season);
-    this.styleExtras!.group.visible = visible && this.surroundingsVisible && this.buildingsVisible;
-    this.styleExtras!.roofs.setNight(this.light.artificial);
+    const shown = visible && this.surroundingsVisible && this.buildingsVisible;
+    if (this.styleExtras) {
+      this.styleExtras.group.visible = shown;
+      this.styleExtras.roofs.setNight(this.light.artificial);
+    }
+    this.updateGroundCover(centre, season, shown);
+  }
+
+  /** A drawn style's extras within 1.5 km of `centre`, a piece at a time (steps.ts): built at
+   * once, they held a frame for up to 0.4 s (docs/findings/2026-12-11-camera-stall). */
+  private *styleExtrasSteps(
+    features: NonNullable<NonNullable<CityGeometry['context']>['features']>,
+    centre: Vec2,
+    season: Season,
+    style: MapStyle,
+  ): Steps<StyleExtras> {
+    const terrain = this.geometry!.heights.terrain;
+    const groundAt = (x: number, z: number) => terrain.groundAt(x, z);
+    const extras = style === 'standard' ? undefined : looks[style].extras;
+    const guessed =
+      extras?.guessedRoofs && this.buildings
+        ? yield* guessedRoofsSteps(features, groundAt, centre, 1500, this.buildings.material)
+        : undefined;
+    const roofs = yield* rooftopPropsSteps(
+      guessed?.kept ?? features,
+      groundAt,
+      centre,
+      1500,
+      !!extras?.signs,
+    );
+    const clear = this.vegetationClear();
+    // The model city's shrubs take its seasonal colours and gather where the groves' noise
+    // puts thickets (ground-cover.ts).
+    const plants = yield* greenerySteps(features, groundAt, centre, 1500, season, {
+      clear,
+      ...(extras?.groves && {
+        shrub: (u: number) => modelShrub(season, u),
+        hub: (p: Vec2) => Math.abs(groveDensity(p.x, p.y) - 0.55) < 0.1,
+      }),
+    });
+    const group = new Group().add(roofs.group, plants.group);
+    if (guessed) group.add(guessed.group);
+    let groves: StyleExtras['groves'];
+    if (extras?.groves && this.trees) {
+      const trees = yield* groveTreesSteps(
+        features,
+        centre,
+        1500,
+        clear,
+        this.density?.built?.at,
+        this.trees.trees,
+      );
+      yield;
+      const look = this.currentTreeLook();
+      const vegetation = buildVegetation(trees, this.trees.groundAt, look);
+      vegetation.group.name = 'groves';
+      const crowns = crownTwins(vegetation.group, look.season === 'winter');
+      group.add(vegetation.group);
+      groves = { vegetation, crowns, count: trees.length };
+    }
+    yield;
+    const pitches = extras?.pitches ? pitchMarkings(features, groundAt, centre, 1500) : undefined;
+    if (pitches) group.add(pitches.group);
+    // The guessed roofs, groves, props and plants show in the drawn styles' water.
+    reflect(group);
+    return {
+      group,
+      roofs,
+      plants,
+      guessed,
+      pitches,
+      groves,
+      centre,
+      season,
+      style,
+      treeLook: this.treeLook,
+    };
   }
 
   /** The ground cover, nearer and denser than the other extras: within 450 m of the target, built
-   * again once it has moved 200 m. */
-  private updateGroundCover(centre: Vec2, season: Season) {
-    const extras = this.styleExtras,
-      features = this.source?.context?.features;
+   * again once it has moved 200 m. It is built a few milliseconds a frame, the cover before
+   * showing until the new one is done: built at once, it held a frame for up to a second
+   * (docs/findings/2026-12-11-camera-stall). */
+  private updateGroundCover(centre: Vec2, season: Season, visible: boolean) {
+    const features = this.source?.context?.features;
     const style = this.styles.selected;
-    if (!extras || !features || !this.geometry) return;
-    if (style === 'standard' || !looks[style].extras?.groundCover) return;
-    const cover = extras.cover;
-    if (cover && Math.hypot(centre.x - cover.centre.x, centre.y - cover.centre.y) < 200) return;
-    cover?.dispose();
-    const terrain = this.geometry.heights.terrain;
+    if (!features || !this.geometry || style === 'standard' || !looks[style].extras?.groundCover)
+      return this.disposeGroundCover();
     const zone = climateZone(lightPlace(this.visual, this.lightOrigin));
-    const built = groundCover(
-      features,
-      (x, z) => terrain.groundAt(x, z),
-      centre,
-      450,
-      zone,
-      season,
-      this.vegetationClear(),
-    );
-    extras.group.add(built.group);
-    extras.cover = { ...built, centre };
-    this.canvas.dataset.groundCover = String(built.count);
-    // TASK-516: its materials take the weather's code at the next frame, not up to 2 s later.
-    this.surfacesMarkedMs = -Infinity;
+    const key = [features, zone, season];
+    const latest = this.coverBuild ?? this.cover;
+    if (
+      !latest ||
+      latest.key.some((k, i) => k !== key[i]) ||
+      Math.hypot(centre.x - latest.centre.x, centre.y - latest.centre.y) >= 200
+    ) {
+      this.dropCoverBuild();
+      const terrain = this.geometry.heights.terrain;
+      this.coverBuild = {
+        steps: groundCoverSteps(
+          features,
+          (x, z) => terrain.groundAt(x, z),
+          centre,
+          450,
+          zone,
+          season,
+          this.vegetationClear(),
+        ),
+        centre,
+        key,
+      };
+    }
+    const build = this.coverBuild;
+    if (build && !build.built) {
+      const built = advance(build.steps, 4);
+      if (built) {
+        build.built = built.value;
+        void this.styles
+          .prepare(built.value.group, this.scene, style, this.styleParts(undefined, built.value))
+          .then(() => {
+            build.ready = true;
+            this.invalidate();
+          });
+      }
+      this.invalidate();
+    }
+    if (build?.built && build.ready) {
+      this.coverBuild = undefined;
+      this.retire(this.cover);
+      this.cover = { ...build.built, centre: build.centre, key: build.key };
+      this.scene.add(this.cover.group);
+      this.canvas.dataset.groundCover = String(this.cover.count);
+      // TASK-516: its materials take the weather's code at the next frame, not up to 2 s later.
+      this.surfacesMarkedMs = -Infinity;
+      this.invalidate();
+    }
+    if (this.cover) this.cover.group.visible = visible;
   }
 
-  private disposeStyleExtras() {
-    if (!this.styleExtras) return;
-    this.styleExtras.cover?.dispose();
-    const groves = this.styleExtras.groves;
-    if (groves) {
-      groves.crowns.dispose();
-      groves.vegetation.group.traverse((object) => {
-        if (object instanceof InstancedMesh) {
-          object.geometry.dispose();
-          (object.material as MeshLambertMaterial).dispose();
-          object.dispose();
-        }
-      });
+  /** Drops the replacement being built; one built is disposed of (a build stopped half way has
+   * made nothing that needs it, steps.ts). */
+  private dropCoverBuild() {
+    this.coverBuild?.built?.dispose();
+    this.coverBuild = undefined;
+  }
+
+  private dropExtrasBuild() {
+    const built = this.extrasBuild?.built;
+    if (built) disposeExtras(built);
+    this.extrasBuild = undefined;
+  }
+
+  private disposeGroundCover() {
+    this.dropCoverBuild();
+    this.cover?.dispose();
+    this.cover = undefined;
+  }
+
+  /** Takes `part` out of the scene now and disposes of it once this frame is drawn. */
+  private retire(part: { group: Object3D; dispose(): void } | undefined) {
+    if (!part) return;
+    part.group.removeFromParent();
+    this.retired.push(() => part.dispose());
+  }
+
+  /** Disposes of the style extras; for a rebuild (`rebuilt`), the ground cover stays, and the
+   * extras are disposed once the frame is drawn (`retire`). */
+  private disposeStyleExtras(rebuilt = false) {
+    const extras = this.styleExtras;
+    if (!rebuilt) {
+      this.disposeGroundCover();
+      this.dropExtrasBuild();
     }
-    this.styleExtras.group.removeFromParent();
-    this.styleExtras.roofs.dispose();
-    this.styleExtras.plants.dispose();
-    this.styleExtras.guessed?.dispose();
-    this.styleExtras.pitches?.dispose();
+    if (!extras) return;
     this.styleExtras = undefined;
+    if (rebuilt) this.retire({ group: extras.group, dispose: () => disposeExtras(extras) });
+    else disposeExtras(extras);
   }
 
   private applyQuality(previous: VisualSettings) {
@@ -2214,7 +2361,7 @@ export class Scene3D {
     if (shadowView !== this.shadowView) this.renderer.shadowMap.needsUpdate = true;
     this.shadowView = shadowView;
     if (styleExtras(this.styles.selected)) this.updateStyleExtras(styleExtras(this.styles.style));
-    else if (this.styleExtras) this.disposeStyleExtras();
+    else if (this.styleExtras || this.extrasBuild) this.disposeStyleExtras();
     const look = this.styles.style === 'standard' ? undefined : looks[this.styles.style];
     this.crowns?.show(!!look?.extras?.crowns);
     if (this.crowns) {
@@ -2321,6 +2468,7 @@ export class Scene3D {
     };
     if (import.meta.env.MODE === 'test') this.timeGpu(draw);
     else draw();
+    for (const dispose of this.retired.splice(0)) dispose();
     if (import.meta.env.MODE === 'test') {
       this.canvas.dataset.railPaint = cachedRail ? 'cached' : 'mesh';
       this.canvas.dataset.frames = String(Number(this.canvas.dataset.frames) + 1);
@@ -2933,6 +3081,7 @@ export class Scene3D {
     this.controls.dispose();
     this.basemap?.destroy();
     this.disposeContent();
+    for (const dispose of this.retired.splice(0)) dispose();
     this.vehicles.destroy();
     this.walkers.destroy();
     this.labels.destroy();

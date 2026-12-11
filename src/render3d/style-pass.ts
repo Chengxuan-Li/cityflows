@@ -582,6 +582,24 @@ export class StylePass {
     this.into(frame.target, () => this.renderer.compile(scene, this.camera));
   }
 
+  /** Compiles `object`'s programs in `style`, as the style draws them (its variants, into the
+   * frame target), in the background, before `object` joins `scene`: resolves once they are
+   * ready, so the first frame that draws it does not wait on them
+   * (docs/findings/2026-12-11-camera-stall). */
+  prepare(object: Object3D, scene: Scene, style: MapStyle, parts: StyleParts) {
+    if (style === 'standard') return this.renderer.compileAsync(object, this.camera, scene);
+    const swapped = this.swap(object, style, parts);
+    try {
+      let compiling!: Promise<unknown>;
+      this.into(this.fitFrame().target, () => {
+        compiling = this.renderer.compileAsync(object, this.camera, scene);
+      });
+      return compiling;
+    } finally {
+      this.restore(swapped);
+    }
+  }
+
   /** Compiles the shown style's variants, after the scene was rebuilt. */
   compile(scene: Scene, parts: StyleParts) {
     if (this.shown === 'standard') return;
@@ -724,7 +742,7 @@ export class StylePass {
   };
 
   /** Puts every drawn mesh's variant in place; returns what to put back. */
-  private swap(scene: Scene, style: DrawnStyle, parts: StyleParts) {
+  private swap(scene: Object3D, style: DrawnStyle, parts: StyleParts) {
     const swapped: [Mesh, Material][] = [];
     const blended: [Material, Blend][] = [];
     scene.traverseVisible((o) => {
