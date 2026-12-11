@@ -397,7 +397,14 @@ async function main() {
       const entry: Record<string, unknown> = {
         archiveMB: archiveBytes(id) / 1e6,
       };
-      if (args.includes('--import')) Object.assign(entry, measureImport(id));
+      report[id] = entry;
+      // Each stage is written as it ends, so a later stage's failure keeps the earlier ones.
+      const stage = (name: string, values: Record<string, unknown>) => {
+        Object.assign(entry, values);
+        writeFileSync(join(out, 'region-perf.json'), JSON.stringify(report, null, 2));
+        console.info(id, name, JSON.stringify(values));
+      };
+      if (args.includes('--import')) stage('import', measureImport(id));
       if (browser) {
         const context = await browser.newContext({
           viewport: { width: 1920, height: 1080 },
@@ -412,14 +419,22 @@ async function main() {
         );
         const page = await context.newPage();
         page.setDefaultTimeout(900_000);
-        Object.assign(entry, await measureBrowser(page, url!, id, frames, rounds));
+        // A renderer that runs out of memory ends the page; waiting on it would last the timeout.
+        const crashed = new Promise<never>((_, reject) =>
+          page.on('crash', () => reject(new Error(`${id}: the page crashed`))),
+        );
+        try {
+          stage(
+            'browser',
+            await Promise.race([measureBrowser(page, url!, id, frames, rounds), crashed]),
+          );
+        } catch (error) {
+          stage('browser', { browserError: String(error) });
+        }
         await context.close();
       }
       if (!args.includes('--no-sim'))
-        Object.assign(entry, await measureSim(id, Number(option('sim-until') ?? 9)));
-      report[id] = entry;
-      writeFileSync(join(out, 'region-perf.json'), JSON.stringify(report, null, 2));
-      console.info(id, JSON.stringify(entry));
+        stage('sim', await measureSim(id, Number(option('sim-until') ?? 9)));
     }
   } finally {
     await browser?.close();
