@@ -1,7 +1,7 @@
 import { Color, Float32BufferAttribute, type BufferGeometry } from 'three';
 import { kelvinToHex } from '../render/lighting';
 
-// TASK-517: churches floodlit at night, as European towns light them: warm white projectors on the
+// TASK-521: churches floodlit at night, as European towns light them: warm white projectors on the
 // ground at the foot of the walls, aimed up and grazing the stone, brightest at the base and fading
 // up the wall, and narrower beams that carry the tower and spire softly to the top. No lights and
 // no shadow maps: a term in the building shader from each fragment's height above the church's

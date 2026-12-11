@@ -18,7 +18,7 @@ const rectangle = (x: number, y: number, w: number, d: number) => [
   { x, y },
 ];
 
-describe('V517 floodlight', () => {
+describe('V521 floodlight', () => {
   test('strongest at the foot, fading up the wall; the tower lit softly to the top', () => {
     let previous = Infinity;
     for (let h = 0; h <= 120; h += 2) {
@@ -102,7 +102,7 @@ describe('V517 floodlight', () => {
   });
 });
 
-describe('V517 night shader', () => {
+describe('V521 night shader', () => {
   const compile = (defines: Record<string, unknown>) => {
     const shader = {
       uniforms: {} as Record<string, { value: unknown }>,
@@ -159,7 +159,7 @@ describe('V517 night shader', () => {
   });
 });
 
-describe('V517 settings', () => {
+describe('V521 settings', () => {
   test('on from Balanced, off at Low', () => {
     expect({ ...defaultVisual, ...qualityPresets.low }.churchLights).toBe(false);
     for (const name of ['balanced', 'high', 'ultra', 'cinematic'] as const)
@@ -167,7 +167,7 @@ describe('V517 settings', () => {
     expect(currentPreset({ ...defaultVisual, churchLights: false })).toBe('custom');
   });
 
-  test('settings stored before TASK-517 take their preset’s, so Low stays Low', () => {
+  test('settings stored before TASK-521 take their preset’s, so Low stays Low', () => {
     const stored = (v: VisualSettings): Partial<VisualSettings> => {
       const rest: Partial<VisualSettings> = { ...v };
       delete rest.churchLights;

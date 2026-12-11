@@ -95,7 +95,7 @@ const variants: Record<string, Partial<VisualSettings>> = {
   },
   modelHighRain: { ...high, style: 'model', weather: 'rain' },
   modelHighRainOff: { ...high, style: 'model', weather: 'rain', surfaceWeather: false },
-  // TASK-517: floodlit churches at night, each against the same night with them off.
+  // TASK-521: floodlit churches at night, each against the same night with them off.
   standardNight: { ...balanced, style: 'standard', ...night },
   standardNightChurchOff: { ...balanced, style: 'standard', ...night, churchLights: false },
   modelNightChurchOff: { ...balanced, style: 'model', ...night, churchLights: false },

@@ -620,7 +620,7 @@ export class StylePass {
         // its facade kind (context.ts `windowInfo`), for the model city's offices and churches.
         shader.vertexShader =
           '#ifndef LIT_WINDOWS\nattribute float windowSeed;\n#endif\nflat varying float vDioramaSeed;\n' +
-          // (TASK-517: the churches' night shader declares `facade` itself.)
+          // (TASK-521: the churches' night shader declares `facade` itself.)
           '#ifndef CHURCH_LIGHTS\nattribute vec4 facade;\n#endif\nflat varying vec4 vFacade;\n' +
           shader.vertexShader.replace(
             '#include <begin_vertex>',

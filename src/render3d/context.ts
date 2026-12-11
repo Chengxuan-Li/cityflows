@@ -278,7 +278,7 @@ export function buildingMaterial(windowColour = style.buildings.window as number
           totalEmissiveRadiance += windowGlow * vec3(0.18, 0.2, 0.23);
         }
         #ifdef CHURCH_LIGHTS
-        // TASK-517: a church's lancets glow softly and warmly, every one, each a little apart;
+        // TASK-521: a church's lancets glow softly and warmly, every one, each a little apart;
         // their mean where they are under a few pixels.
         if (vWindowInfo.z > 0.0 && vChurch.x > 3.5) {
           float aa = max(max(fwidth(vWindowInfo.x), fwidth(vWindowInfo.y)), 0.004);
@@ -289,7 +289,7 @@ export function buildingMaterial(windowColour = style.buildings.window as number
         #endif
         #endif
         #if defined(CHURCH_LIGHTS) && !defined(CF_DRAWN)
-        // TASK-517: the floodlight, on the albedo (the glass is dark: little of it).
+        // TASK-521: the floodlight, on the albedo (the glass is dark: little of it).
         totalEmissiveRadiance += diffuseColor.rgb * ${STANDARD_FLOOD}
           * cfFloodLight(dot(normal, (viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz), vWindowInfo.x, vWindowInfo.z > 0.0);
         #endif`,
@@ -322,7 +322,7 @@ export function buildingMaterial(windowColour = style.buildings.window as number
   return material;
 }
 
-/** TASK-163: `share` of the windows lit with `glow`; a zero glow restores the Day shader. TASK-517:
+/** TASK-163: `share` of the windows lit with `glow`; a zero glow restores the Day shader. TASK-521:
  * `flood`, the churches' floodlights (the street lamps' level), or undefined where they are
  * switched off; the churches' night shader while either light is on. */
 export function setBuildingLights(

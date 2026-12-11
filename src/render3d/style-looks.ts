@@ -77,7 +77,7 @@ export interface Look {
   /** Reflective water's colour (water-shader.ts's surface): sets `col` by itself, night and all.
    * A style without it keeps the flat water whatever the Water setting. */
   water?: Code;
-  /** TASK-517: a church's floodlight on the building's albedo (`cfFloodLight`, church-lights.ts),
+  /** TASK-521: a church's floodlight on the building's albedo (`cfFloodLight`, church-lights.ts),
    * after the night and before `after`; it may also set its windows' glow. Compiled in only while
    * the churches' night shader is (CHURCH_LIGHTS). A style without it keeps its walls dark. */
   flood?: Code;
@@ -537,7 +537,7 @@ const modelFacadeKinds = `
     base = mix(base, ${vec(0xd9d0bf)}, band * (1.0 - pier * 0.5));
     base *= 1.0 - 0.3 * (1.0 - smoothstep(0.0, 0.1 + aa, eaves - y)) * (1.0 - band) * (1.0 - far);
     #ifdef CHURCH_LIGHTS
-    // TASK-517: every window glows softly and warmly from inside, each light a little apart, the
+    // TASK-521: every window glows softly and warmly from inside, each light a little apart, the
     // leading dark across it.
     litw = (0.2 + 0.1 * mix(glass, 0.5, far)) * lights;
     litCol = ${vec(0xe8a45c)} * (1.0 - 0.55 * lead);

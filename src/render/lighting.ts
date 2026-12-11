@@ -143,7 +143,7 @@ export interface VisualSettings {
   /** TASK-516: wet paving and puddles after rain, snow lying after snow (src/render3d/wet-snow.ts);
    * a quality switch, like the rain and snow. */
   surfaceWeather: boolean;
-  /** TASK-517: churches floodlit from the foot of their walls while the street lamps are on, their
+  /** TASK-521: churches floodlit from the foot of their walls while the street lamps are on, their
    * windows glowing softly (src/render3d/church-lights.ts); a quality switch. */
   churchLights: boolean;
   /** TASK-400: shows the sidebar's Debug section. */
@@ -318,7 +318,7 @@ const noEffects = {
 // map, grains, roof lift and snow banks) cost the GPU at most 0.07 ms (6.4% of the Balanced frame)
 // and the frame at most 6% at London City and Munich, so they are on from Balanced; they draw
 // nothing until rain or snow has fallen.
-// TASK-517 (docs/findings/2026-12-11-517-church-lights): floodlit churches cost nothing by day and
+// TASK-521 (docs/findings/2026-12-11-521-church-lights): floodlit churches cost nothing by day and
 // little at night (see its README), so they are on from Balanced.
 const effects = {
   toneMapping: 'highlights',
