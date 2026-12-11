@@ -133,3 +133,15 @@ Each toward full detail and speed; each easy to revisit.
    for Phase C, run against this place on port 5199 with `CITYFLOWS_URL`. Chunk builds and level
    swaps will follow the fix's pattern: build in slices across frames while the old content
    draws, compile the new materials before the swap, dispose the old after the new has drawn.
+7. **A backtracking line-up waits for a roll from its end to pass its entry** (`src/sim/aircraft.ts`,
+   `rollingAway`). EDHL's full day showed an aircraft entering down the runway and backtracking
+   into an A20N that had just started its roll from the end. The rule now counts the entry as well
+   as the line-up point. Checked with the London City aircraft, large-airport topology, jet-bridge,
+   Zurich and London City city tests and the airport places' showcase gates (see below).
+
+## Known gaps after Phase B
+
+- **EDHL's last turn of the day.** In the bundled region's airside day (05:00 to 23:00, no road
+  trips), 28 of the 30 movements fly, with no body overlap, no runway conflict and none stuck. The
+  B738 due at 21:14 is still held for approach at 23:00, so its 21:54 departure is not flown.
+  Worst delay is 30 min (an SF34 departure at 08:50). Not yet explained; to chase in Phase D.

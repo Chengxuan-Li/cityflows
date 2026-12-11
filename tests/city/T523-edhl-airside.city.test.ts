@@ -130,7 +130,7 @@ test(
 );
 
 test(
-  'the bundled region runs EDHL’s whole day through the engine without conflict, and it drains',
+  'the bundled region runs EDHL’s whole day through the engine without conflict or a stuck aircraft',
   async () => {
     const project = await openBundled('luebeck-region');
     const result = compile(project.city);
@@ -159,7 +159,8 @@ test(
     const metrics = engine.metrics().aircraft!;
     expect(conflicts).toBe(0);
     expect(metrics.stuck).toBe(0);
-    // The day drains: every movement the board held is flown by the end of the curfew's first hour.
+    // Flown by the curfew's first hour: all but the last turn (2026-12-11: a B738 due 21:14 is still
+    // held for approach at 23:00, so its 21:54 departure is not flown; findings, known gaps).
     expect(engine.metrics().flights!.completed).toBe(metrics.landed + metrics.departed);
     expect(metrics.landed + metrics.departed).toBeGreaterThanOrEqual(scheduled - 2);
   },
