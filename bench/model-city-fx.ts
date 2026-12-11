@@ -274,11 +274,18 @@ async function main() {
           await setVisual(page, visual);
           await sample(page);
         }
-        for (let round = 0; round < rounds; round++)
-          for (const [name, visual] of Object.entries(variants)) {
+        // Every other round runs the variants backwards. In a fixed order a variant timed right
+        // after its twin (rain with the wet surfaces, then without) read up to 25% cheaper in GPU
+        // and frame time whichever it was: the GPU's clocks and the machine's load drift within a
+        // round. Alternating cancels that over an even number of rounds.
+        for (let round = 0; round < rounds; round++) {
+          const order = Object.entries(variants);
+          if (round % 2) order.reverse();
+          for (const [name, visual] of order) {
             await setVisual(page, visual);
             times[name]!.push(await sample(page));
           }
+        }
       }
       const median = (values: number[]) => {
         const sorted = [...values].sort((a, b) => a - b);

@@ -1,5 +1,6 @@
 import {
   BufferGeometry,
+  Color,
   Float32BufferAttribute,
   Mesh,
   MeshBasicMaterial,
@@ -17,6 +18,9 @@ import {
 import { buildingMaterial, groundMaterial } from '../../src/render3d/context';
 import { drainCorner, drainMap } from '../../src/render3d/drain-map';
 import {
+  bankGeometry,
+  bankLamps,
+  bankPools,
   pileEdges,
   pileGround,
   pileHeight,
@@ -250,36 +254,50 @@ describe('V516 snow', () => {
     expect(surfaceRules.tree.holds).toBeLessThan(0.6);
   });
 
-  test('snow piles lie on free ground beside the walks and roads, never on them', () => {
-    // A road 0 to 7 m across and a walk 7 to 10 m beside it, each 40 m long, the walk in two
-    // overlapping pieces as walk links overlap at their joins; a building from 10.7 to 20 m beside
-    // the walk's second half, and a crossing road (-10 to 30 m, z 40 to 46) at its end.
-    const road = flat([...quad(0, 0, 7, 40), ...quad(-10, 40, 30, 46)]);
-    const walk = flat([...quad(7, 0, 10, 22), ...quad(7, 20, 10, 40)], 0.12);
-    const building = (x: number, z: number) => x > 10.7 && x < 20 && z > 20 && z < 40;
-    const ground = pileGround(
+  // A road 0 to 7 m across and a walk 7 to 10 m beside it, each 40 m long, the walk in two
+  // overlapping pieces as walk links overlap at their joins; a building from 10.7 to 20 m beside
+  // the walk's second half, and a crossing road (-10 to 30 m, z 40 to 46) at its end.
+  const road = flat([...quad(0, 0, 7, 40), ...quad(-10, 40, 30, 46)]);
+  const walk = flat([...quad(7, 0, 10, 22), ...quad(7, 20, 10, 40)], 0.12);
+  const building = (x: number, z: number) => x > 10.7 && x < 20 && z > 20 && z < 40;
+  const onRoad = (x: number, z: number) =>
+    (x > 0 && x < 7 && z > 0 && z < 40) || (x > -10 && x < 30 && z > 40 && z < 46);
+  const onWalk = (x: number, z: number) => x > 7 && x < 10 && z > 0 && z < 40;
+  // On the carriageway within `m` of a kerb with free ground behind it (the road's far kerb at
+  // x 0, the crossing road's at z 40 and 46), and not by the junction, where the road and the walk
+  // meet the crossing road, or by a road's open end.
+  const spiltOver = (x: number, z: number, m: number) =>
+    (x < m && z > 1.5 && z < 38.5) ||
+    (x > -8.5 && x < 28.5 && (z > 46 - m || (z < 40 + m && (x < -1.5 || x > 11.5))));
+  const pileGrounds = () =>
+    pileGround(
       [walk],
       [road],
       (x, z) => !building(x, z),
       () => 0,
     );
+
+  test('snow piles lie on free ground beside the walks and roads, never on them', () => {
+    const ground = pileGrounds();
     const edges = pileEdges(ground);
     const piles = samplePiles(ground, edges);
     expect(piles.length).toBeGreaterThan(40);
-    const onPaving = (x: number, z: number) =>
-      (x > 0 && x < 7 && z > 0 && z < 40) ||
-      (x > -10 && x < 30 && z > 40 && z < 46) ||
-      (x > 7 && x < 10 && z > 0 && z < 40);
     for (const p of piles) {
-      // Its foot's rim, all round, on free ground: not on the road, the walk or the building.
+      // Its foot's rim, all round, on free ground: not on the walk or the building, and on the
+      // road only where it spills over the kerb, by no more than it says.
       for (let k = 0; k < 16; k++) {
         const a = (k / 16) * Math.PI * 2;
-        const u = Math.cos(a) * 0.85,
-          v = Math.sin(a) * 0.85;
+        const u = Math.cos(a) * 0.95,
+          v = Math.sin(a) * 0.95;
         const x = p.x + p.along[0] * u * p.rAlong + p.out[0] * v * p.rAcross,
           z = p.z + p.along[1] * u * p.rAlong + p.out[1] * v * p.rAcross;
-        expect(onPaving(x, z) || building(x, z), `pile at ${p.x}, ${p.z}`).toBe(false);
+        expect(onWalk(x, z) || building(x, z), `pile at ${p.x}, ${p.z}`).toBe(false);
+        if (onRoad(x, z)) {
+          expect(p.spillM, `pile at ${p.x}, ${p.z}`).toBeGreaterThan(0);
+          expect(spiltOver(x, z, p.spillM + 0.01), `pile at ${p.x}, ${p.z}`).toBe(true);
+        }
       }
+      expect(p.spillM).toBeLessThanOrEqual(pileShape.spillM);
       expect(p.h).toBeGreaterThan(0);
       expect(p.h).toBeLessThanOrEqual(pileShape.capM);
       // Along, up and out right-handed, for the mound's winding.
@@ -288,6 +306,14 @@ describe('V516 snow', () => {
     // None between the road and the walk (the kerb); rows behind the walk and beyond the road's
     // far edge (and past the open end at z 0).
     expect(piles.filter((p) => p.x > 0 && p.x < 10 && p.z > 0 && p.z < 40)).toEqual([]);
+    // The road's banks spill over its kerb along the straight, not at the junction or the open
+    // end; the walk's never.
+    const spilt = piles.filter((p) => p.spillM > 0);
+    expect(spilt.filter((p) => p.x < 0 && p.z > 6 && p.z < 32).length).toBeGreaterThan(10);
+    expect(
+      spilt.filter((p) => (p.x > -2.5 && p.x < 12.5 && p.z > 37 && p.z < 40) || p.z < 2),
+    ).toEqual([]);
+    expect(spilt.filter((p) => p.x > 10 && p.z < 37)).toEqual([]);
     expect(piles.filter((p) => p.x > 10 && p.z < 18).length).toBeGreaterThan(10);
     expect(piles.filter((p) => p.x < 0 && p.z < 38).length).toBeGreaterThan(20);
     // Before the building, on its narrow strip (0.7 m free), the bank is lower than on open ground.
@@ -313,8 +339,67 @@ describe('V516 snow', () => {
       for (const cleared of [0, 2, 7, 12, 40])
         expect(pileHeight(free, cleared)).toBeLessThanOrEqual(pileShape.capM);
     // A wide road with a wide verge reaches nearly the cap; a footway's bank stays low.
-    expect(pileHeight(2.4, 12)).toBeGreaterThan(0.6);
+    expect(pileHeight(2.4, 12)).toBeGreaterThan(0.9);
+    expect(pileHeight(3, 12)).toBeGreaterThan(1.05);
     expect(pileHeight(2.4, 2)).toBeLessThan(0.3);
+  });
+
+  test('a bank is one smooth surface over its piles, and the lamps light it as the ground', () => {
+    const ground = pileGrounds();
+    const piles = samplePiles(ground, pileEdges(ground));
+    const geometry = bankGeometry(piles, () => 0)!;
+    const p = geometry.getAttribute('position'),
+      n = geometry.getAttribute('normal'),
+      h = geometry.getAttribute('pileH');
+    let snow = 0;
+    for (let k = 0; k < p.count; k++) {
+      const x = p.getX(k),
+        z = p.getZ(k),
+        lies = h.getX(k);
+      expect(lies).toBeLessThanOrEqual(pileShape.capM);
+      // Where it shows above the ground (its foot is 3 cm under it): never on the walk or the
+      // building; on the road only over the far kerb, along the straight.
+      if (lies <= 0.03) continue;
+      snow++;
+      expect(onWalk(x, z) || building(x, z), `snow at ${x}, ${z}`).toBe(false);
+      if (onRoad(x, z)) expect(spiltOver(x, z, pileShape.spillM), `snow at ${x}, ${z}`).toBe(true);
+    }
+    expect(snow).toBeGreaterThan(500);
+    // No seams: along the straight banks (beyond the road's far kerb, behind the walk's first
+    // half) the normals of points 0.25 m apart turn by a few degrees at most. Separate mounds
+    // turned by up to 18° where they met (their highest, with the same piles), besides the
+    // intersection lines between their meshes.
+    const at = new Map<string, number>();
+    for (let k = 0; k < p.count; k++)
+      at.set(
+        `${Math.round(p.getX(k) / pileShape.cellM)},${Math.round(p.getZ(k) / pileShape.cellM)}`,
+        k,
+      );
+    let turns = 0,
+      worst = 0;
+    for (const [key, k] of at) {
+      const [i, j] = key.split(',').map(Number) as [number, number];
+      const x = i * pileShape.cellM,
+        z = j * pileShape.cellM;
+      if (!((x < 0 && z > 6 && z < 34) || (x > 10 && z > 3 && z < 17))) continue;
+      const next = at.get(`${i},${j + 1}`);
+      if (next === undefined) continue;
+      const cos = n.getX(k) * n.getX(next) + n.getY(k) * n.getY(next) + n.getZ(k) * n.getZ(next);
+      worst = Math.max(worst, (Math.acos(Math.min(1, cos)) * 180) / Math.PI);
+      turns++;
+    }
+    expect(turns).toBeGreaterThan(500);
+    expect(worst).toBeLessThan(9);
+    // A lamp's pool on the bank as on the ground: its colour, full at its foot, gone at its rim.
+    const lamp = { x: -1.5, y: 20, z: 0, radiusM: 4, color: 0xffcc88 };
+    const light = bankPools(geometry, bankLamps([lamp], 1.5))!;
+    const colour = new Color().setHex(lamp.color);
+    for (let k = 0; k < p.count; k++) {
+      const d = Math.hypot(p.getX(k) - lamp.x, p.getZ(k) - lamp.y) / (lamp.radiusM * 1.5);
+      const s = Math.max(0, 1 - d);
+      expect(light[k * 3]).toBeCloseTo(colour.r * s * s * (3 - 2 * s), 5);
+    }
+    expect(Math.max(...light)).toBeGreaterThan(0.5);
   });
 });
 
