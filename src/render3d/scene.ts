@@ -135,6 +135,7 @@ import {
 } from './wet-snow';
 import { DrainMap, type DrainSources } from './drain-map';
 import { pileGround, SnowPiles } from './snow-banks';
+import { RoofSnow } from './roof-snow';
 import { looks, type Element } from './style-looks';
 import { crownTwins, type CrownTwins } from './crowns';
 import { guessedRoofs } from './guessed-roofs';
@@ -348,6 +349,8 @@ export class Scene3D {
   private drainFrom: { sources: DrainSources; version: string; ms: number } | undefined;
   /** TASK-516: the snow-banks beside the cleared walks and roads, built when snow first lies. */
   private snowBanks: SnowPiles | undefined;
+  /** TASK-516: the snow lying on the roofs, built round the view when snow first lies. */
+  private roofSnow: RoofSnow | undefined;
   private surfacesMoving = false;
   private surfacesMarkedMs = -Infinity;
   /** TASK-512: the weather whose wind and rain the water's waves were last set for. */
@@ -2612,6 +2615,8 @@ export class Scene3D {
         });
       }
     } else if (this.snowBanks) this.snowBanks.group.visible = false;
+    if (on && s.snow > 0 && this.geometry && this.buildings?.visible) this.updateRoofSnow();
+    else if (this.roofSnow) this.roofSnow.group.visible = false;
     // New materials (trees, a style's extras, parked cars' models) are looked over every 2 s.
     if (
       on !== this.surfacesOn ||
@@ -2628,6 +2633,43 @@ export class Scene3D {
       snow: Math.round(s.snow * 100) / 100,
     });
     if (this.canvas.dataset.surfaces !== state) this.canvas.dataset.surfaces = state;
+  }
+
+  /** TASK-516: the snow on the roofs round the view (roof-snow.ts), on the roofs as the style shown
+   * draws them: plain blocks without building details, the model city's guessed roofs and the
+   * drawn styles' roof props. */
+  private updateRoofSnow() {
+    const geometry = this.geometry!;
+    if (this.roofSnow?.roofs !== geometry.context.roofs) {
+      this.roofSnow?.dispose();
+      this.roofSnow = new RoofSnow(geometry.context.roofs);
+      this.content.add(this.roofSnow.group);
+    }
+    const terrain = geometry.heights.terrain;
+    const extras = styleExtras(this.styles.style) ? this.styleExtras : undefined;
+    this.roofSnow.setLook({
+      blocks: !this.buildingDetails,
+      // The guessed roofs' reach round the extras' centre (updateStyleExtras).
+      ...(extras?.guessed && { guessed: { centre: extras.centre, radiusM: 1500 } }),
+      ...(extras && { plans: extras.roofs.plans }),
+      groundAt: (x, z) => terrain.groundAt(x, z),
+    });
+    this.roofSnow.group.visible = true;
+    const { built, pending } = this.roofSnow.update(this.camera.position);
+    if (built || pending) {
+      this.invalidate();
+      const { roofs, tiles, triangles, indexMs, frameMs, roofMs, buildMs } = this.roofSnow.stats;
+      this.canvas.dataset.roofSnow = JSON.stringify({
+        roofs,
+        tiles,
+        triangles,
+        indexMs: Math.round(indexMs),
+        frameMs: Math.round(frameMs),
+        roofMs: Math.round(roofMs),
+        buildMs: Math.round(buildMs),
+        pending,
+      });
+    }
   }
 
   /** What the drainage map is drawn from: the carriageway (and car parks), the buildings, the
@@ -2855,6 +2897,8 @@ export class Scene3D {
     this.drainFrom = undefined;
     this.snowBanks?.dispose();
     this.snowBanks = undefined;
+    this.roofSnow?.dispose();
+    this.roofSnow = undefined;
     if (this.terrainGround) {
       const { opaque, transparent } = this.terrainGround;
       (this.surroundings?.geometry === opaque ? transparent : opaque).dispose();

@@ -14,7 +14,7 @@ import {
   qualityPresets,
   type VisualSettings,
 } from '../../src/render/lighting';
-import { buildContext, buildingMaterial, groundMaterial } from '../../src/render3d/context';
+import { buildingMaterial, groundMaterial } from '../../src/render3d/context';
 import { drainCorner, drainMap } from '../../src/render3d/drain-map';
 import {
   pileEdges,
@@ -29,7 +29,6 @@ import { fragmentTail } from '../../src/render3d/style-looks';
 import { weatherOf } from '../../src/render3d/weather';
 import {
   drySurfaces,
-  snowDepthM,
   standing,
   stepSurfaces,
   surfaceRules,
@@ -317,41 +316,6 @@ describe('V516 snow', () => {
     expect(pileHeight(2.4, 12)).toBeGreaterThan(0.6);
     expect(pileHeight(2.4, 2)).toBeLessThan(0.3);
   });
-
-  test('a roof rises with its snow and the walls under a flat one show its lip', () => {
-    const context = buildContext([
-      {
-        kind: 'area',
-        class: 'building',
-        sub: 'apartments',
-        rings: [
-          [
-            { x: 0, y: 0 },
-            { x: 20, y: 0 },
-            { x: 20, y: 12 },
-            { x: 0, y: 12 },
-          ],
-        ],
-        heightM: 15,
-      },
-    ]);
-    for (const geometry of [context.detailedBuildings, context.buildings]) {
-      const lip = geometry.getAttribute('snowLip');
-      const position = geometry.getAttribute('position');
-      const normal = geometry.getAttribute('normal');
-      expect(lip.count).toBe(position.count);
-      for (let i = 0; i < lip.count; i++) {
-        const v = lip.getX(i);
-        if (Math.abs(normal.getY(i)) > 0.5) {
-          if (normal.getY(i) > 0) expect(v).toBe(-1);
-        } else expect(v).toBe(15 + 1000);
-      }
-    }
-    expect(snowDepthM).toBeGreaterThan(0.2);
-    context.buildings.dispose();
-    context.detailedBuildings.dispose();
-    context.ground.dispose();
-  });
 });
 
 describe('V516 settings', () => {
@@ -397,8 +361,6 @@ describe('V516 shaders', () => {
         expect(shader.fragmentShader).not.toBe(plain.fragmentShader);
         expect(shader.fragmentShader).toContain('#define RE_Direct RE_Direct_Wet');
         expect(withoutWeather(shader.fragmentShader)).toBe(withoutWeather(plain.fragmentShader));
-        // A building's roof rises under snow (snowLip), in its vertex code: out with CF_WEATHER too.
-        if (kind === 'building') expect(shader.vertexShader).toContain('snowLip');
         expect(withoutWeather(shader.vertexShader)).toBe(withoutWeather(plain.vertexShader));
         expect(shader.uniforms.surfWet).toBe(surfaceUniforms.surfWet);
         expect(weatherMaterial(material, kind, false)).toBe(true);

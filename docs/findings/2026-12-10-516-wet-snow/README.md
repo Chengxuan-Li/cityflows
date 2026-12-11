@@ -10,8 +10,9 @@ along the edges of flat roofs, with the odd large puddle in the open. Puddles ar
 the sky, never a white sheet. Wet paving without standing water has no mirror sheen: its grains
 break the sun's, the sky's and the street lamps' light into specks. After dark the lamps streak
 through the puddles. While snow falls, it covers roofs, ground, grass, tree crowns and parked cars
-evenly. It has volume: roofs rise under it, with a lip of snow at the top of the walls under a
-flat roof, and the snow cleared off the walks and roads lies piled on the ground beside them. Roads, walks and bridge decks are
+evenly. It has volume: it lies on the roofs as a layer with depth that follows each roof's shape and
+rounds over the eaves (round 5), and the snow cleared off the walks and roads lies piled on the
+ground beside them. Roads, walks and bridge decks are
 cleared, wet and dark, with grey slush along the kerb. Both build up after the weather turns and
 fade after it clears. It works in Standard, Model city, diorama, low poly and cartoon. Line stays
 ink on paper. It is on from Balanced up and off at Low. See "Measured" for the frame costs.
@@ -68,6 +69,11 @@ separate pieces with flat, sharp ends, gaps and overlaps. The causes:
 The owner's suggestion is what was built: the banks are now piles sampled along the cleared edges,
 like the vegetation, each rejected where it would touch paving and sized by the free ground beside
 it (below, "Snow's volume: piles").
+
+**Round 5 (owner, 2026-12-11): "also make rooftop snow accumulation volumetric".** Round 2's
+0.32 m lift of the whole roof is replaced by a layer of snow with its own depth on each roof, by
+pitch (whole to 30 degrees, none from 60), with a rounded cornice over the eaves, drifts against
+parapets and stair housings, and gaps round the plant. See "Round 5: volumetric roof snow" below.
 
 ## Method
 
@@ -166,14 +172,9 @@ Standard's Lambert materials through `weatherShader`, into the drawn styles' tai
   slush along the kerb (the carriageway's hollow) and at a walk's margins (the walks' blurred
   cover). TASK-513's `snowCover` hook is the input, so a partial cover (for example 0.4) draws a
   partial snowfall.
-- **Snow's volume: roofs.** A building's vertices carry `snowLip` (context.ts). It is -1 for a
-  roof, its gables and a canopy, and for the top of the walls under a pitched roof. For a wall under a
-  flat roof it is 1000 plus the wall's top height. While snow lies, the building's vertex code raises
-  the -1 vertices, and the top of the walls under a flat roof, by 0.32 m × the snow. So the whole
-  roof sits on the snow's depth. The walls' raised top shows as a band of snow, the lip, with a
-  ragged lower edge, under a flat roof. Under a pitched roof the raised walls keep their colour, so
-  a gable shows no stripe. The guessed roofs of the drawn styles rise with their buildings. Shadows
-  are cast from the roofs as they were: 0.32 m is not worth a second shadow program.
+- **Snow's volume: roofs** (`roof-snow.ts`, round 5; round 2's 0.32 m lift of the whole roof is
+  gone). The snow lies on the roofs as a layer with depth, a mesh of its own over the roof as each
+  style draws it. See "Round 5: volumetric roof snow" below.
 - **Snow's volume: piles** (`snow-banks.ts`, round 4; round 2's extruded banks are gone).
   Ploughs and shovels throw the snow off what they clear onto the ground beside it. It is drawn as
   piles, as the vegetation is drawn as plants: soft mounds (height `(1 - r²)²` over an ellipse, no
@@ -217,8 +218,7 @@ Standard's Lambert materials through `weatherShader`, into the drawn styles' tai
   drawn styles' code is included only under `CF_DRAWN`, which `StylePass` defines in its variants,
   so Standard's weather code stays out of them. Low turns the switch off. The drainage map and the
   piles are made only once rain or snow lies with the switch on; the piles are hidden when the snow
-  is gone. The buildings' `snowLip` attribute is always there, but a program without `CF_WEATHER`
-  never reads it.
+  is gone. The roofs' snow layer is built only while snow lies and is hidden once it has melted.
 - **Cheap where it can be.** The noise reads a 64 × 64 lattice texture made in code (one filtered
   fetch per octave; no image files). Paving that is soaked (wet above 0.9) skips the relief unless
   puddles may stand on it. Relief octaves finer than about two pixels give way to their mean, and so
@@ -416,7 +416,6 @@ Two traps in timing this, found while measuring round 2:
     strip by the building than in the open, every height above 0 and under the cap, the same
     piles when sampled twice; a pile's height grows with the free ground and the cleared width and
     never passes the cap;
-  - a building's `snowLip`: -1 on its roof, 1000 plus its height on the walls under a flat roof;
   - settings: on from Balanced, off at Low, and settings stored before this task keeping their
     preset;
   - a weathered material's program equals the old one once `CF_WEATHER` is resolved away (the
@@ -481,6 +480,169 @@ Standard and Model city: rain from low over a street and from above, rain at nig
 and snow over a street with cleared walks. Each has a before shot of round 1 (269a65d7), the version
 the owner reviewed. There are also rain and snow shots in diorama, low poly, cartoon and line.
 
+## Round 5: volumetric roof snow (2026-12-11)
+
+Owner item of 2026-12-11: "also make rooftop snow accumulation volumetric". Built on
+`claude/roof-snow`, cut from e3d58f54.
+
+Round 2's roof volume lifted each building's roof vertices by 0.32 m × the snow, so the whole roof
+rose with a lip of wall color under flat roofs. It had no thickness of its own, no edge and no
+sense of pitch. It is gone (`snowLip`, the building vertex code and `snowDepthM`), and the snow now
+lies on the roofs as a layer: a mesh of its own, `roof-snow.ts`, over the roof as each style draws
+it.
+
+### Design
+
+- **Depth by pitch.** Eurocode 1 (EN 1991-1-3) keeps the roof snow load whole up to 30 degrees and
+  lets it fall linearly to nothing at 60 (the shape coefficient μ1). A face holds 0.3 m up to 30
+  degrees, less on steeper faces and none from 60. So an onion, the steep flanks of a dome or
+  barrel and a mansard's lower slopes stay bare; the roof's own whitening (round 2's shader) still
+  dusts them.
+- **It follows the roof.** The roof's own triangles (`buildRoof` for Standard's mapped roofs,
+  `guessRoof` for the model city's guessed ones, the outline's top for plain blocks) are welded at
+  the millimeter. Each corner of a snowy face is lifted straight up (snow falls vertically) by the
+  mean depth of the snowy faces round it, so ridges, hips and valleys stay joined and the layer is
+  closed over them.
+- **Soft edges and a cornice.** Where the snow ends (eaves, verges, a flat roof's edge, the break
+  onto a face too steep to hold it), its edge rounds over in a quarter round of four steps. It
+  reaches 0.5 × the depth past the edge and droops 0.35 × the depth below the roof's edge, then
+  closes back to the roof. An open edge is one held by a single snowy face; a T-junction test keeps
+  a snowy edge that runs along another snowy face from being taken as open.
+- **Parapets, drifts and gaps.** On the drawn styles' flat roofs with props (`rooftopProps`,
+  parapets 0.4 m deep, plant units, stair housings, water tanks, billboard posts), the snow lies
+  inside the parapet. It drifts up against the parapet and the stair housings, by up to 0.25 m more
+  over 1.5 m. It keeps 0.25 m clear of the warm plant units and rounds down to the roof over 0.3 m
+  there. The tank's legs and the billboard posts are too thin to shape it. The roof is tessellated
+  in bands inset 0.15, 0.5 and 1.5 m from the snow's edges (clipper2, then three's
+  `triangulateShape`), so the drift and the rounding have corners to lie on. Their normals come from
+  the height field's slope, so long thin triangles shade as the drift does.
+- **Build-up and melt.** Each corner carries its offset from the roof under it (`rise`). The
+  vertex code moves it back by `rise × (1 − surfSnow)`, so the layer grows out of the roof as the
+  snow settles (30 s) and sinks into it as it melts (120 s), on round 2's clock.
+- **Built near the camera, nearest first.** The roofs are binned once into 128 m tiles. Tiles
+  within 400 m of the camera are built nearest first, a roof at a time, within 4 ms a frame. Tiles
+  beyond 400 m are hidden, and built tiles are kept. A style or building-details switch changes the
+  roofs and rebuilds the tiles, keeping the old layer until each new tile is ready. Beyond 400 m
+  only the roof's whitening shows, at a distance where 0.3 m is under a pixel.
+- **Lit as the ground's snow.** One `MeshLambertMaterial` in the snow's color, receiving shadows
+  as the roofs do, with the lamps and the scene's lights. In the drawn styles it is an "other"
+  element, so it keeps its color and takes the style's shading and night tint, Model city's cool
+  stone tint included. A small polygon offset keeps the cornice's underside from fighting the roof.
+
+### Per style
+
+- **Standard.** The mapped roofs' shapes (flat, gabled, hipped, half-hipped, mansard, pyramidal,
+  skillion, gambrel, round, dome, onion) with buildings' details on; plain flat tops with them off.
+  There are no parapets or props in Standard, so no drifts.
+- **Model city.** Its guessed roofs within 1,500 m of the extras' center, on the same footing as
+  `guessRoof`'s, and the roofs with props (parapets, drifts, gaps). Lit by the style's shading and
+  night tint.
+- **Diorama.** The mapped roofs, as Standard, and its roof props (parapets, drifts, gaps); it
+  draws no guessed roofs.
+- **Low poly, cartoon.** The mapped roofs, as Standard; they draw no roof props. The layer takes
+  each style's shade (low poly's flat light, cartoon's bands and outline).
+- **Line.** No layer, as no surface weather: snow on white paper is nothing.
+- **Places and airside** are unchanged.
+
+### Build
+
+In the scene (`data-roof-snow`, Chromium on the GPU, 1600 × 1000, the views of the pictures
+below, two runs). The roofs are binned into tiles once (`indexMs`). The layer is then built within
+4 ms a frame, nearest tile first; a frame overshoots by the roof it is on.
+
+| Street view | Roofs (tiles) | Triangles | Building, in all | Longest frame |
+| --- | --- | --- | --- | --- |
+| Lübeck old town, Standard | 745 (28) | 41,846 | 34 to 35 ms | 4 ms |
+| Lübeck old town, Model city | 833 (29) | 66,899 | 108 to 113 ms | 5 ms |
+| Munich, Gollierstraße, Standard | 378 (33) | 31,261 | 27 to 37 ms | 4 to 5 ms |
+| Munich, Gollierstraße, Model city | 378 (33) | 69,656 | 146 to 158 ms | 10 to 11 ms |
+| Freiburg by the railway, Standard | 1,483 (44) | 124,929 | 99 to 106 ms | 5 to 6 ms |
+| Freiburg by the railway, Model city | 1,741 (57) | 200,468 | 331 to 394 ms | 10 to 12 ms |
+
+Binning the roofs into tiles takes 1 to 2 ms. A Standard roof takes at most 3 ms. A Model city
+flat roof with a parapet and props is the slowest, as its bands are clipped and triangulated: about
+5 ms for a large roof with 30 props, at most 10 ms seen in the cities. The first version took up to
+21 ms there (frames of 23 ms). Fewer bands (three, not four), mitred insets, the bands' shared rings
+evaluated once, and props too far off to shape a point skipped brought it to the above.
+
+### Measured
+
+`bench/model-city-fx.ts`, 3D at 1920 × 1080, Chromium on the GPU (RTX 5070 Laptop, ANGLE D3D11),
+reduced motion so the snow lies settled, 5 rounds, Balanced; Model city and Standard each in its own
+run. Medians.
+
+The layer is built only within 400 m of the camera. The bench's whole-city view is beyond that,
+and there Model city snow costs what it did (on over off +0.2% in Lübeck and +1.8% in Munich, GPU).
+The layer is timed in two street views instead: Lübeck by Schildstraße
+(`--at 440,240,14,45,200`) and Munich by Gollierstraße (`--at -140,570,12,45,30`), the bench
+pointed (`CITYFLOWS_SHOTS_URL`) at the base e3d58f54 and at this round in turn, both in
+`vite --mode test`:
+
+| Street view | GPU, base: on / off | GPU, round 5: on / off | Frame, base: on / off | Frame, round 5: on / off |
+| --- | --- | --- | --- | --- |
+| Lübeck, Standard | 0.694 / 0.494 ms | 0.781 / 0.538 ms | 0.616 / 0.585 ms | 0.659 / 0.549 ms |
+| Munich, Standard | 0.733 / 0.447 ms | 0.846 / 0.527 ms | 0.710 / 0.690 ms | 0.680 / 0.595 ms |
+| Lübeck, Model city | 2.934 / 2.847 ms | 2.951 / 3.023 ms | 0.882 / 0.791 ms | 0.954 / 0.768 ms |
+| Munich, Model city | 2.422 / 2.497 ms | 2.541 / 2.602 ms | 0.963 / 0.894 ms | 0.828 / 0.878 ms |
+
+"On" is snow with the surfaces on, "off" the same snowfall with them off (no layer, no lift).
+Between the two servers, "off" drifts by +0.04 to +0.18 ms of GPU, with nothing of this round
+drawn. With that drift taken off, the layer costs Standard about +0.03 to +0.05 ms of GPU over the
+lift it replaces, and Model city nothing measurable. It is 30,000 to 125,000 Lambert triangles a
+view, drawn once and into the shadow-receiving pass only.
+
+Against the 10% rule's reference, Balanced's clear-day Standard frame in the same run (0.68 and
+0.69 ms), Standard in snow takes 0.66 and 0.68 ms of frame time: no more. Its GPU time is +20% and
++42% over that clear frame (base: +10% and +26%), of a frame that is not GPU-bound. Snow over its
+surfaces off is about +0.25 to +0.3 ms of GPU in these views. That is round 4's piles, the
+cleared paving and the cover, plus this layer's few hundredths. A first A/B, with the bench's own
+servers, gave the same: Standard's layer +0.04 to +0.10 ms, Model city lost in the noise. Its base
+tree drew no labels (see the pixel identity check), so it is not tabled. **Decision unchanged: on
+from Balanced.**
+
+### Checks
+
+- **Unit tests** (`tests/render/V516-roof-snow.test.ts`, 7 tests): the depth by pitch; a flat
+  roof's layer covers its outline at the full depth, with the cornice reaching past the edge and
+  drooping below it, and collapsing onto the roof with no snow; a 35-degree gable holds the depth
+  for its pitch; a 70-degree gable holds none and a mansard only on its top; a courtyard stays
+  open; a roof with props holds its snow inside the parapet, higher at the parapet and the stair
+  housing than in the open, and clear of the plant; `buildContext`'s roof records, a hipped roof
+  against plain blocks, and the tiles built near the camera, none far off, and kept through a
+  rebuild. Round 2's `snowLip` test is gone with the attribute.
+- **e2e** `tests/e2e/V516-wet-snow.spec.ts` now also waits for the roofs' layer (`data-roof-snow`
+  triangles) in snow, in Standard and Model city.
+- **Pixel identity against e3d58f54**, round 4's method and 72 frames (both trees in
+  `vite --mode test`, Chromium on the GPU, 1200 × 800, reduced motion): 45 identical; 20 differ by
+  one level on at most 24 pixels; Model city at Low in Lübeck by up to 146 pixels and in Munich by
+  up to 3,900, its few trees, as round 4 found base against itself. Clear weather and Low are
+  unchanged: the layer is built only while snow lies with the surfaces on, and the buildings'
+  attributes without `snowLip` draw as before. (A first run differed by every label in Standard
+  and the drawn styles: the scratch base tree's `node_modules` is a junction to the branch's, and
+  its dev server refused to read the label font through it. Allowing that path made the labels
+  match.)
+- `npm run check` (typecheck, lint, format, unit tests, build) passes.
+
+Pictures (local only, not committed), each before (e3d58f54) and after, in snow at noon and 16:00
+on 15 January: Lübeck's old town gables, Munich's flat roofs by Gollierstraße, and Freiburg by the
+railway, in Standard and Model city; close-ups of the eaves in Lübeck and Freiburg, and of a Model
+city flat roof with a parapet, a stair housing and plant in Lübeck. There are also shots in
+diorama, low poly, cartoon and line, and of Freiburg's domes, onions and mansards and Lübeck's
+barrel roofs.
+
+### Gaps
+
+- No roof in any style has chimneys or vents, so there are no gaps or drifts round them. Drifts
+  and gaps are only where the drawn styles put props: parapets, stair housings and plant. Standard
+  has none of these, so its snow is even.
+- The layer receives shadows but casts none. At 0.3 m its shadow would be a sliver at the eaves
+  and not worth a second shadow pass.
+- It is built within 400 m of the camera. Beyond that, only the roof's whitening shows.
+- The layer's depth is the same on every roof that holds it fully. Wind does not move it, and it
+  does not slide off in clumps or hang in icicles.
+- Domes and barrels hold snow only on their flatter top, cut off where the pitch passes 60 degrees,
+  with a cornice at that line.
+
 ## Gaps
 
 - Puddles reflect the sky, not the scene (see above). Only the lamps' light reaches them.
@@ -488,15 +650,13 @@ the owner reviewed. There are also rain and snow shots in diorama, low poly, car
   drains or slopes. Outside the drainage map's 512 m square round the view, puddles lie only where
   the broad noise is high, which is far enough off to be a few pixels.
 - Lit windows do not reflect in puddles. Only the sky, the sun and the street lamps do.
-- Snow does not lie on walls' ledges, window sills or balconies: they are not in the meshes. Pitched
-  roofs rise as a whole and show no lip; only flat roofs have one.
+- Snow does not lie on walls' ledges, window sills or balconies: they are not in the meshes.
 - Piles follow the walks' and the carriageway's edges onto free ground, so a square's or a
   courtyard's paving that is neither (and not parking) can take them. Snow is not piled on the
   carriageway's median strips or against walls by hand, and there is no drift by the wind.
 - Piles are built round the view as it moves (at most 4 ms a frame), so a long jump shows the
   nearest tiles first and the rest within a second or two.
-- Roofs cast their shadows from where they were before they rose. 0.32 m is not worth a second
-  shadow program.
+- The roofs' snow receives shadows but casts none (see round 5's gaps).
 - Moving vehicles, aircraft and the apron get no snow. Only parked cars do.
 - Meshes that appear after the weather turns are found by a scan every 2 s, so parked car models
   can be dry for up to 2 s; the drawn styles' ground cover and extras are taken at once (round 3).

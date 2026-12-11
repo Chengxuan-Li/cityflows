@@ -46,8 +46,8 @@ import { skyGlsl, skyUniforms, type Weather } from './effects';
 // - Snow is not rain: it covers evenly what faces up (roofs to about 45 degrees, the ground,
 //   grass, tree crowns, shrubs, parked cars, props), a noise only shading it and breaking the first
 //   dusting.
-//   It has volume: a roof's snow lifts its top by up to 0.32 m, the lip showing as a band of snow
-//   at the top of the walls under a flat roof; snow cleared off the walks and roads lies piled on
+//   It has volume: a layer on the roofs, thinner on steeper pitches, rounded and overhanging at
+//   their edges (roof-snow.ts); snow cleared off the walks and roads lies piled on
 //   the free ground beside them (snow-banks.ts). Roads, walks and bridge decks are cleared: wet and dark, with grey slush along
 //   the kerb and a walk's margins (the drainage map's covers again).
 // - Both build up in real time after the weather changes and fade after it stops, compressed so a
@@ -258,10 +258,6 @@ export function standing(hollow: number, x: number, z: number, fill: number, poo
   return lie > 1.6 + (pool - 1.6) * fill;
 }
 
-/** The snow's lift on a roof, in metres, when the snow lies fully: the roof's top rises by it,
- * and under a flat roof the walls' top that much shows as the snow's lip. */
-export const snowDepthM = 0.32;
-
 /** A 1 by 1 placeholder for the drainage map until it is drawn: the open carriageway and walk. */
 const openDrain = new DataTexture(new Uint8Array([255, 0, 255, 255]), 1, 1, RGBAFormat);
 openDrain.needsUpdate = true;
@@ -346,16 +342,15 @@ float cfwGrain(vec2 p) {
 // the foot of walls, 3 a roof's edges); pool: the water line when the puddles are full (0: none);
 // dark: the albedo wet, over dry; cleared: 1 where snow is cleared; trodden: the share of covered
 // snow trodden grey; holds: the normal's upward share from which snow lies whole; paved: takes water
-// (0 to 1); snowable: holds snow; lip: over 0 in a roof's snow lip on a wall (the building's vertex
-// code).
-vec3 cfwSurface(vec3 albedo, vec3 p, vec3 n, float drain, float pool, float dark, float cleared, float trodden, float holds, float paved, float snowable, float lip) {
+// (0 to 1); snowable: holds snow.
+vec3 cfwSurface(vec3 albedo, vec3 p, vec3 n, float drain, float pool, float dark, float cleared, float trodden, float holds, float paved, float snowable) {
   cfwSpan = fwidth(p.xz);
   // Reflections give way where a pixel spans more than a few decimetres of ground (its footprint's
   // side), far off or at a grazing view from high: there only the wet albedo is left.
   cfwFade = 1.0 - smoothstep(0.2, 0.7, sqrt(cfwSpan.x * cfwSpan.y));
   float takes = paved * smoothstep(0.2, 0.6, n.y);
   float up = snowable * smoothstep(holds - 0.4, holds, n.y);
-  bool snows = surfSnow > 0.0 && (up > 0.0 || lip > -0.2);
+  bool snows = surfSnow > 0.0 && up > 0.0;
   // Cleared paving under snow is wet: what traffic, feet and salt leave of it.
   float wetting = max(surfWet, cleared * surfSnow);
   bool pools = pool > 0.0 && surfPuddle > 0.0 && n.y > 0.96;
@@ -391,8 +386,7 @@ vec3 cfwSurface(vec3 albedo, vec3 p, vec3 n, float drain, float pool, float dark
       // Even from the first dusting: whole by a third of the fall, the noise only breaking the
       // first tenth; it shades it a little.
       float thin = cfwNoise(p.xz / 6.0 + 3.3);
-      float lipped = lip > -0.08 * cfwNoise(p.xz / 0.9 + p.y) ? 1.0 : 0.0;
-      cfwSnowy = max(up, lipped) * smoothstep(0.0, 0.35, surfSnow - 0.1 * thin);
+      cfwSnowy = up * smoothstep(0.0, 0.35, surfSnow - 0.1 * thin);
       vec3 snow = vec3(0.83, 0.86, 0.9) * (0.95 + 0.1 * cfwNoise(p.xz / 1.9 + 11.0));
       albedo = mix(albedo, snow * mix(1.0, 0.72, trodden * paved), cfwSnowy);
     }
@@ -454,8 +448,7 @@ float cfwSpecular(vec3 n, vec3 l, vec3 v, float alpha) {
 `;
 
 /** The call that weathers an albedo `albedo` for `kind`, at world point `p` with world normal `n`;
- * `paved` and `snowable` are GLSL for the surroundings' (their surface and colour say), `lip` for
- * the buildings' (their vertex code). */
+ * `paved` and `snowable` are GLSL for the surroundings' (their surface and colour say). */
 export function surfaceCall(
   kind: SurfaceKind,
   albedo: string,
@@ -463,11 +456,10 @@ export function surfaceCall(
   n: string,
   paved = '1.0',
   snowable = '1.0',
-  lip = '-1.0',
 ) {
   const r = surfaceRules[kind];
   const takesWater = r.dark < 1 ? paved : '0.0';
-  return `cfwSurface(${albedo}, ${p}, ${n}, ${drainCode[r.drain].toFixed(1)}, ${r.pool.toFixed(3)}, ${r.dark.toFixed(3)}, ${r.cleared ? '1.0' : '0.0'}, ${r.trodden.toFixed(3)}, ${(r.holds ?? 0.85).toFixed(2)}, ${takesWater}, ${snowable}, ${lip})`;
+  return `cfwSurface(${albedo}, ${p}, ${n}, ${drainCode[r.drain].toFixed(1)}, ${r.pool.toFixed(3)}, ${r.dark.toFixed(3)}, ${r.cleared ? '1.0' : '0.0'}, ${r.trodden.toFixed(3)}, ${(r.holds ?? 0.85).toFixed(2)}, ${takesWater}, ${snowable})`;
 }
 
 /** The surroundings' paved share and water, from their surface (context.ts's `surfaceIndex`: 4
@@ -499,32 +491,11 @@ const outgoing =
 export function weatherShader(shader: WebGLProgramParametersWithUniforms, kind: SurfaceKind) {
   Object.assign(shader.uniforms, skyUniforms, surfaceUniforms);
   const surroundings = kind === 'surroundings';
-  const building = kind === 'building';
-  // A roof's snow (context.ts's `snowLip`): -1 rises with the roof; over 500, a wall under a flat
-  // roof whose top is at snowLip - 1000, its top rising and the rise its snow's lip.
-  if (building)
-    shader.vertexShader =
-      '#ifdef CF_WEATHER\nattribute float snowLip;\nuniform float surfSnow;\nvarying float vCfwLip;\n#endif\n' +
-      patch(
-        shader.vertexShader,
-        '#include <begin_vertex>',
-        `#include <begin_vertex>
-#ifdef CF_WEATHER
-{
-  float cfwRise = ${snowDepthM.toFixed(2)} * surfSnow;
-  bool cfwWall = snowLip > 500.0;
-  float cfwTop = snowLip - 1000.0;
-  if ( snowLip < -0.5 || ( cfwWall && transformed.y > cfwTop - 0.01 ) ) transformed.y += cfwRise;
-  vCfwLip = cfwWall ? transformed.y - cfwTop : -1000.0;
-}
-#endif`,
-      );
   let fragment = patch(
     shader.fragmentShader,
     '#include <lights_lambert_pars_fragment>',
     `#include <lights_lambert_pars_fragment>
 #ifdef CF_WEATHER
-${building ? 'varying float vCfwLip;' : ''}
 ${surfaceGlsl}
 ${skyGlsl}
 #ifndef CF_DRAWN
@@ -550,7 +521,7 @@ cfwWorld = ( vec4( -vViewPosition, 0.0 ) * viewMatrix ).xyz + cameraPosition;
 {
   vec3 cfwUp = normalize( ( vec4( normal, 0.0 ) * viewMatrix ).xyz );
   ${surroundings ? surroundingsGlsl : ''}
-  diffuseColor.rgb = ${surroundings ? surfaceCall(kind, 'diffuseColor.rgb', 'cfwWorld', 'cfwUp', 'cfwPaved', '(1.0 - cfwWater)') : surfaceCall(kind, 'diffuseColor.rgb', 'cfwWorld', 'cfwUp', '1.0', '1.0', building ? 'vCfwLip' : '-1.0')};
+  diffuseColor.rgb = ${surroundings ? surfaceCall(kind, 'diffuseColor.rgb', 'cfwWorld', 'cfwUp', 'cfwPaved', '(1.0 - cfwWater)') : surfaceCall(kind, 'diffuseColor.rgb', 'cfwWorld', 'cfwUp')};
   cfwN = cfwNormal( cfwWorld, cfwUp );
 }
 #endif

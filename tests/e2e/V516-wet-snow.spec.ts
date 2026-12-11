@@ -88,12 +88,18 @@ test('V516 rain wets the ground and snow lies on it, from Balanced, and clear st
       await expect.poll(surfaces).toMatchObject({ on: true, ...state });
       expect(await frame(page), `${style} ${weather}`).not.toBe(dry);
       // Water drains by the drainage map round the view; snow is piled beside the cleared walks
-      // and roads, sampled round the view over a few frames.
+      // and roads, and lies on the roofs as a layer, both built round the view over a few frames.
       await expect(view).toHaveAttribute('data-drain', /^-?\d+,-?\d+$/);
-      if (weather === 'snow')
+      if (weather === 'snow') {
         await expect
           .poll(async () => JSON.parse((await view.getAttribute('data-snow-banks')) ?? '{}').pieces)
           .toBeGreaterThan(0);
+        await expect
+          .poll(
+            async () => JSON.parse((await view.getAttribute('data-roof-snow')) ?? '{}').triangles,
+          )
+          .toBeGreaterThan(0);
+      }
     }
     await set({ weather: 'clear' });
     await expect.poll(surfaces).toMatchObject({ on: false, wet: 0, puddles: 0, snow: 0 });

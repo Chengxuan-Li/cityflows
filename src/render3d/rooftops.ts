@@ -227,8 +227,30 @@ const commercial = (x: number, y: number) =>
     ),
   );
 
+/** TASK-516: a flat roof with props, for the snow on it (roof-snow.ts): its outline and courtyards
+ * (closed rings), how deep its parapet reaches in from them, and what stands on it. */
+export interface RoofPlan {
+  ring: readonly P[];
+  holes: readonly (readonly P[])[];
+  parapetM: number;
+  items: RoofItem[];
+}
+/** A prop standing on a roof: a box `w` along its angle by `d` across, centred at (x, y), and how
+ * far the snow keeps from it (0: it drifts against it). */
+export interface RoofItem {
+  x: number;
+  y: number;
+  angle: number;
+  w: number;
+  d: number;
+  gapM: number;
+}
+/** The key of a building piece's roof plan: its outline's first corner, its corners and its height. */
+export const roofPlanKey = (ring: readonly P[], heightM: number) =>
+  `${ring[0]!.x.toFixed(2)},${ring[0]!.y.toFixed(2)},${ring.length},${heightM}`;
+
 /** Roof props and signs for the buildings within `radiusM` of `focus`: the group, `setNight`
- * (0 day, 1 night) to light the signs, and its disposer. */
+ * (0 day, 1 night) to light the signs, its disposer, and the plans of the roofs with props. */
 export function rooftopProps(
   features: Features,
   groundAt: (x: number, z: number) => number,
@@ -257,6 +279,7 @@ export function rooftopProps(
   const blades = [0, 1].map((d) => new Batch(box, sign(d, false)));
   const stacks = [2, 3].map((d) => new Batch(box, sign(d, false)));
   const up = (x: number, y: number, z: number) => new Vector3(x, y, z);
+  const plans = new Map<string, RoofPlan>();
 
   for (const feature of features) {
     if (feature.kind !== 'area' || feature.class !== 'building' || !feature.rings[0]) continue;
@@ -290,6 +313,12 @@ export function rooftopProps(
       area = Math.abs(area) / 2;
       if (area < 40) continue;
       const glass = piece.material === 'glass' || hash(seed * 5.1) < 0.12;
+      const plan: RoofPlan = { ring, holes, parapetM: 0.4, items: [] };
+      plans.set(roofPlanKey(piece.rings[0]!, heightM), plan);
+      // On the roof, with the snow's gap round it (warm plant melts it back; the rest it drifts
+      // against).
+      const onRoof = (p: P, angle: number, w: number, d: number, gapM: number) =>
+        plan.items.push({ x: p.x, y: p.y, angle, w, d, gapM });
       const busy = 0.3 + 1.4 * commercial(c.x, c.y);
       let k = seed * 101 + heightM;
       const rand = () => hash(k++);
@@ -379,22 +408,17 @@ export function rooftopProps(
           if (fits(q, clear)) p = q;
         }
         if (!p) continue;
-        blocks.add(
-          up(p.x, roofY, p.y),
-          square(p) + (rand() < 0.5 ? 0 : Math.PI / 2),
-          up(w, h, d),
-          UNIT[Math.floor(rand() * UNIT.length)],
-        );
+        const angle = square(p) + (rand() < 0.5 ? 0 : Math.PI / 2);
+        blocks.add(up(p.x, roofY, p.y), angle, up(w, h, d), UNIT[Math.floor(rand() * UNIT.length)]);
+        onRoof(p, angle, w, d, 0.25);
       }
       if (heightM > 14 && area > 180) {
         const p = spot(4.5);
-        if (p)
-          blocks.add(
-            up(p.x, roofY, p.y),
-            square(p),
-            up(3 + rand() * 2.5, 2.8 + rand() * 0.8, 3 + rand() * 1.5),
-            glass ? 0x2f3237 : 0xc9c5bc,
-          );
+        if (p) {
+          const size = up(3 + rand() * 2.5, 2.8 + rand() * 0.8, 3 + rand() * 1.5);
+          blocks.add(up(p.x, roofY, p.y), square(p), size, glass ? 0x2f3237 : 0xc9c5bc);
+          onRoof(p, square(p), size.x, size.z, 0);
+        }
       }
       if (!glass && heightM > 14 && heightM < 70 && rand() < 0.28) {
         const p = spot(3.5);
@@ -544,6 +568,7 @@ export function rooftopProps(
   const lit = [...boards, ...blades, ...stacks].map((b) => b.material);
   return {
     group,
+    plans,
     setNight(night: number) {
       for (const m of lit) m.emissiveIntensity = 0.04 + 0.28 * night;
     },
