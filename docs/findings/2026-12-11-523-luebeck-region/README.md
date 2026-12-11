@@ -92,3 +92,12 @@ Each toward full detail and speed; each easy to revisit.
    levels of detail; no place builds from it.
 4. **EDHL stands are inferred** by a general rule (airports that map no stand), since its mapping
    has none; see the EDHL section.
+5. **A car-park join that breaks the network is dropped, not fatal.** On the square one join of
+   a lot aisle to a street left the compiled network invalid and the importer threw. It now puts
+   the city back, leaves out the joins at the nodes the errors name, and retries (at most four
+   passes); failing that, no join is made in that pass and `parking_join_invalid` is reported.
+   Other places never reach this path (their archives are unchanged).
+6. **The camera-stall bench is in** (`bench/camera-stall.ts`, cherry-picked from the stall fix)
+   for Phase C, run against this place on port 5199 with `CITYFLOWS_URL`. Chunk builds and level
+   swaps will follow the fix's pattern: build in slices across frames while the old content
+   draws, compile the new materials before the swap, dispose the old after the new has drawn.
