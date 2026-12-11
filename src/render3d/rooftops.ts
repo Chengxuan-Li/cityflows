@@ -14,6 +14,7 @@ import {
   type BufferGeometry,
 } from 'three';
 import { buildingPieces } from './roofs';
+import { finish } from './steps';
 import type { City } from '../schema';
 
 // The diorama style's scene extras (docs/decisions/2026-12-08-map-styles.md): what a flat roof
@@ -229,7 +230,12 @@ const commercial = (x: number, y: number) =>
 
 /** Roof props and signs for the buildings within `radiusM` of `focus`: the group, `setNight`
  * (0 day, 1 night) to light the signs, and its disposer. */
-export function rooftopProps(
+export function rooftopProps(...args: Parameters<typeof rooftopPropsSteps>) {
+  return finish(rooftopPropsSteps(...args));
+}
+
+/** `rooftopProps` a building at a time (steps.ts). */
+export function* rooftopPropsSteps(
   features: Features,
   groundAt: (x: number, z: number) => number,
   focus: P,
@@ -262,6 +268,7 @@ export function rooftopProps(
     const outline = feature.rings[0];
     const c = outline[0]!;
     if (Math.hypot(c.x - focus.x, c.y - focus.y) > radiusM) continue;
+    yield;
     let base = Infinity;
     for (const p of outline) base = Math.min(base, groundAt(p.x, p.y));
     if (!Number.isFinite(base)) base = 0;
