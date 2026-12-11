@@ -12,7 +12,7 @@ import {
   type OpenResult,
 } from './types';
 import { readZip } from './zip';
-import { joinTiles, type TileDocument } from './shards';
+import { joinParking, joinTiles, type TileDocument } from './shards';
 import { baselineSchema } from './scenarios';
 
 const jsonDocumentSchema = z.record(z.string(), z.unknown());
@@ -82,8 +82,12 @@ export async function openProject(
           return JSON.parse(json) as TileDocument;
         }),
       );
-      const raw = value as { context?: { features: unknown[] } };
+      const raw = value as {
+        context?: { features: unknown[] };
+        parking?: Record<string, Record<string, unknown>>;
+      };
       raw.context = { ...raw.context, features: joinTiles(documents) };
+      joinParking(raw, documents);
       file = 'city.json';
       return migrateCity(raw);
     });

@@ -4,7 +4,7 @@ import { gunzipSync, gzipSync } from 'node:zlib';
 import process from 'node:process';
 import { manifestSchema, type Manifest } from '../src/project/manifest';
 import { openProject } from '../src/project/open';
-import { joinTiles, shardProject, type TileDocument } from '../src/project/shards';
+import { joinParking, joinTiles, shardProject, type TileDocument } from '../src/project/shards';
 import type { Project } from '../src/project/types';
 import type { City } from '../src/schema';
 import { importOsmCached } from './city-cache';
@@ -70,6 +70,7 @@ export async function archiveDocument(id: string) {
       shards.tiles.map(async ({ file }) => JSON.parse(await tile(file)) as TileDocument),
     );
     document.city.context = { ...document.city.context, features: joinTiles(tiles) };
+    joinParking(document.city as unknown as Parameters<typeof joinParking>[0], tiles);
     delete document.manifest.shards;
   }
   return document;
