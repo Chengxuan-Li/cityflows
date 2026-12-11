@@ -287,7 +287,8 @@ export function walkHeight(
       );
     return (
       heights.terrain.groundAt(p.x, p.y) +
-      (l.node !== undefined
+      // TASK-520: a corner carried up to a raised sidewalk follows its profile.
+      (l.node !== undefined && !heights.walks[l.idx]
         ? heights.nodes[l.node]! -
           heights.terrain.groundAt(city.nodes[l.node]!.pos.x, city.nodes[l.node]!.pos.y)
         : heightAt(
@@ -357,7 +358,8 @@ export function buildWalk(city: CompiledCity, source: CityGeometry, heights: Hei
         );
       return (
         heights.terrain.groundAt(p.x, p.y) +
-        (l.node !== undefined
+        // TASK-520: a corner carried up to a raised sidewalk follows its profile.
+        (l.node !== undefined && !heights.walks[l.idx]
           ? heights.nodes[l.node]! -
             heights.terrain.groundAt(city.nodes[l.node]!.pos.x, city.nodes[l.node]!.pos.y)
           : heightAt(

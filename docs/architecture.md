@@ -866,6 +866,13 @@ grade); a bank path joining the dip carries it, so paths meet at one height; a d
 0.3 m of headroom is dropped (`bankMinGainM`); every such crossing is reported
 (`cityHeights(...).bankPaths`). Its paving below the ground opens the ground through a stencil
 between retaining walls, and walkers on it read `bankWalkAt`.
+TASK-520 (render only): a walk link at grade that meets a surface TASK-518 raised (a sidewalk, road
+or junction on a bridge's approach) carries its height in (`profileRampJoins`): down at 6% (DIN
+18040) to the ground, steepened up to 1:12 where a pin (stairs, an entrance, a dead end, a road or
+junction at grade, a deck over it) is nearer, rounded over +-5 m; what even 1:12 cannot reach is
+met short and reported (`cityHeights(...).rampJoins`). Raised over the ground it stands on retaining
+walls, with railings from 1 m; walkers on it, and on 518's lifted sidewalks and crossings, read
+`rampWalkAt`.
 `laneHeightAt` keeps the grade profile: the simulation, archives and traffic are unchanged; only the
 drawn surface, labels, picking and walkers read the bridge profile.
 

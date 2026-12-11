@@ -57,6 +57,9 @@ export const footbridgeSize = {
   copingM: 0.1,
 };
 
+/** The walk's paving over its surface, as `walk.ts` draws it. */
+const paving = 0.14;
+
 /** A walkable surface or a building, to tell an open deck edge (a drop) from one that meets
  * another deck, a road, a platform, stairs or a building at the deck's height. */
 interface Floor {
@@ -130,6 +133,8 @@ interface Model {
   bridges: Way[];
   /** TASK-519: bank paths dipped under a deck. */
   cuts: Way[];
+  /** TASK-520: links at grade carried up to a raised surface. */
+  ramps: Way[];
   /** TASK-275: stair flights off the decks whose handrails OSM maps, and covered ways at grade. */
   flights: Way[];
   coveredGround: Way[];
@@ -154,6 +159,7 @@ function model(city: CompiledCity, source: CityGeometry, heights: Heights): Mode
   const floors: Floor[] = [];
   const bridges: Way[] = [],
     cuts: Way[] = [],
+    ramps: Way[] = [],
     flights: Way[] = [],
     coveredGround: Way[] = [];
   for (const shape of shapes) {
@@ -178,6 +184,7 @@ function model(city: CompiledCity, source: CityGeometry, heights: Heights): Mode
     )
       flights.push(way);
     if (heights.bankDips.has(l.idx)) cuts.push(way);
+    if (heights.rampLinks.has(l.idx)) ramps.push(way);
     if (
       way.covered &&
       l.layer === 0 &&
@@ -251,6 +258,7 @@ function model(city: CompiledCity, source: CityGeometry, heights: Heights): Mode
   const result: Model = {
     bridges,
     cuts,
+    ramps,
     flights,
     coveredGround,
     floors,
@@ -336,6 +344,11 @@ export interface FootbridgeCounts {
   /** TASK-519: bank paths dipped under a deck, and the length of their retaining edges. */
   bankCuts: number;
   bankWallM: number;
+  /** TASK-520: links at grade carried up to a raised surface, the length of the retaining edges
+   * under them and of their railings. */
+  rampLinks: number;
+  rampWallM: number;
+  rampRailM: number;
 }
 
 /** Decks with depth and fascias, railings along open edges, piers and canopy posts; TASK-275:
@@ -446,6 +459,9 @@ export function buildFootbridges(city: CompiledCity, source: CityGeometry, heigh
     lightCanopyPosts: 0,
     bankCuts: m.cuts.length,
     bankWallM: 0,
+    rampLinks: m.ramps.length,
+    rampWallM: 0,
+    rampRailM: 0,
   };
   const quad = (target: number[], a: number[], b: number[], c: number[], d: number[]) =>
     target.push(...a, ...b, ...c, ...a, ...c, ...d);
@@ -815,6 +831,47 @@ export function buildFootbridges(city: CompiledCity, source: CityGeometry, heigh
       0.25,
     );
   }
+  // TASK-520: a link at grade carried up to a raised surface stands on a retaining edge where its
+  // paving is above the ground: TASK-519's wall, here from the ground up to the paving, in 0.25 m
+  // pieces, none where the edge meets another walk, road or junction surface at about its height
+  // (the sidewalk or carriageway it climbs onto, the next piece of the way); and TASK-262's railing
+  // along an open edge 1 m up or more.
+  for (const { shape, z } of m.ramps)
+    boundary(
+      shape,
+      ({ p0, p1, mid, lengthM }, nx, ny) => {
+        const zm = z(mid),
+          h = zm - paving - ground(mid);
+        if (h <= 0.02) return;
+        for (const out of [0.05, 0.3]) {
+          const q = { x: mid.x + nx * out, y: mid.y + ny * out };
+          for (const i of m.floorIndex.search(q.x, q.y, q.x, q.y)) {
+            const floor = m.floors[i]!;
+            if (
+              !floor.building &&
+              floor.shape !== shape &&
+              floor.inside(q) &&
+              Math.abs(floor.z(q) - zm) < 0.2
+            )
+              return;
+          }
+        }
+        const z0 = z(p0),
+          z1 = z(p1);
+        quad(
+          deck,
+          [p0.x, z0, p0.y],
+          [p1.x, z1, p1.y],
+          [p1.x, ground(p1), p1.y],
+          [p0.x, ground(p0), p0.y],
+        );
+        counts.rampWallM += lengthM;
+        if (h < 1) return;
+        railing(p0, p1, z0, z1, nx, ny);
+        counts.rampRailM += lengthM;
+      },
+      0.25,
+    );
   // Bridges: groups of raised ways joined at a raised walk node (not through the ground).
   const parent = new Map<string, string>();
   const find = (key: string): string => {
@@ -992,6 +1049,8 @@ export function buildFootbridges(city: CompiledCity, source: CityGeometry, heigh
     group.add(footprint);
   }
   counts.bankWallM = Math.round(counts.bankWallM);
+  counts.rampWallM = Math.round(counts.rampWallM);
+  counts.rampRailM = Math.round(counts.rampRailM);
   counts.railingM = Math.round(counts.railingM);
   counts.centerRailM = Math.round(counts.centerRailM);
   counts.lightCanopyM2 = Math.round(counts.lightCanopyM2);
