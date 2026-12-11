@@ -1259,7 +1259,7 @@ function surfaceWeather(style: DrawnStyle, e: Element, other?: SurfaceKind) {
   const surroundings = kind === 'surroundings';
   const call = surroundings
     ? surfaceCall(kind, 'base', 'wp', 'sw', 'cfwPaved', '(1.0 - sBlue)')
-    : surfaceCall(kind, 'base', 'wp', 'sw', '1.0', '1.0', kind === 'building' ? 'vCfwLip' : '-1.0');
+    : surfaceCall(kind, 'base', 'wp', 'sw');
   const before = `#ifdef CF_WEATHER
     ${
       surroundings
