@@ -43,8 +43,15 @@ const ringArea = (ring: Vec2[]) =>
 /** Where nothing grows: road and junction surfaces, crossings, stops, parking, buildings, water,
  * paths, piers, pitches, playgrounds and mapped lines; with `tracks`, also the beds of rail and
  * tram track at or above ground (the 3D view's vegetation). `clear(p, radius, mapped)` is false
- * where a plant of `radius` at `p` would reach one; a mapped plant may stand in a parking band. */
-export function vegetationClearance(city: CompiledCity, source: CityGeometry, tracks = false) {
+ * where a plant of `radius` at `p` would reach one; a mapped plant may stand in a parking band.
+ * Every junction also keeps `junctionM` round its node clear (TASK-516's snow piles keep only its
+ * surface). */
+export function vegetationClearance(
+  city: CompiledCity,
+  source: CityGeometry,
+  tracks = false,
+  junctionM = 15,
+) {
   const features = source.context?.features ?? [];
   const obstacles: Obstacle[] = [];
   for (const strip of city.strips ?? [])
@@ -55,7 +62,7 @@ export function vegetationClearance(city: CompiledCity, source: CityGeometry, tr
   for (const road of city.roads)
     if (road.surface.length) obstacles.push({ rings: [closed(road.surface)] });
   for (const node of city.nodes) {
-    obstacles.push({ pos: node.pos, radius: 15 });
+    if (junctionM > 0) obstacles.push({ pos: node.pos, radius: junctionM });
     if (node.outline.length) obstacles.push({ rings: [closed(node.outline)] });
   }
   for (const road of city.roads)
@@ -145,7 +152,7 @@ export function vegetationClearance(city: CompiledCity, source: CityGeometry, tr
         if (nearestOnPolyline(obstacle.line, p).away < obstacle.width / 2 + radius) return false;
       } else if (
         inside(p, obstacle.rings) ||
-        obstacle.rings.some((r) => nearestOnPolyline(r, p).away < radius)
+        (radius > 0 && obstacle.rings.some((r) => nearestOnPolyline(r, p).away < radius))
       )
         return false;
     }

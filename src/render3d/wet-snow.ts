@@ -47,8 +47,8 @@ import { skyGlsl, skyUniforms, type Weather } from './effects';
 //   grass, tree crowns, shrubs, parked cars, props), a noise only shading it and breaking the first
 //   dusting.
 //   It has volume: a roof's snow lifts its top by up to 0.32 m, the lip showing as a band of snow
-//   at the top of the walls under a flat roof; snow-banks lie along the cleared walks and roads
-//   (snow-banks.ts). Roads, walks and bridge decks are cleared: wet and dark, with grey slush along
+//   at the top of the walls under a flat roof; snow cleared off the walks and roads lies piled on
+//   the free ground beside them (snow-banks.ts). Roads, walks and bridge decks are cleared: wet and dark, with grey slush along
 //   the kerb and a walk's margins (the drainage map's covers again).
 // - Both build up in real time after the weather changes and fade after it stops, compressed so a
 //   viewer sees it happen (`surfaceTimes`). A view that opens in rain or snow shows it settled, and

@@ -134,7 +134,7 @@ import {
   type SurfaceState,
 } from './wet-snow';
 import { DrainMap, type DrainSources } from './drain-map';
-import { bankPieces, buildSnowBanks, showSnowBanks } from './snow-banks';
+import { pileGround, SnowPiles } from './snow-banks';
 import { looks, type Element } from './style-looks';
 import { crownTwins, type CrownTwins } from './crowns';
 import { guessedRoofs } from './guessed-roofs';
@@ -347,7 +347,7 @@ export class Scene3D {
   private drain: DrainMap | undefined;
   private drainFrom: { sources: DrainSources; version: string; ms: number } | undefined;
   /** TASK-516: the snow-banks beside the cleared walks and roads, built when snow first lies. */
-  private snowBanks: Group | undefined;
+  private snowBanks: SnowPiles | undefined;
   private surfacesMoving = false;
   private surfacesMarkedMs = -Infinity;
   /** TASK-512: the weather whose wind and rain the water's waves were last set for. */
@@ -2571,23 +2571,46 @@ export class Scene3D {
       u.surfDrain.value = drain.texture;
       u.surfDrainBox.value.set(x, z, scale, 1);
     } else u.surfDrainBox.value.w = 0;
-    if (on && s.snow > 0 && this.geometry && this.walk) {
+    if (on && s.snow > 0 && this.geometry && this.walk && this.city && this.source) {
       if (!this.snowBanks) {
         const start = performance.now();
-        const { sidewalks, footways } = this.walk;
-        const pieces = bankPieces([sidewalks, footways], this.drainSources().road);
-        this.snowBanks = buildSnowBanks(pieces);
-        this.content.add(this.snowBanks);
-        this.canvas.dataset.snowBanks = JSON.stringify({
-          pieces: pieces.length,
-          tiles: this.snowBanks.children.length,
-          buildMs: Math.round(performance.now() - start),
-        });
-        this.compilePending = true;
+        const { sidewalks, footways, steps } = this.walk;
+        const terrain = this.geometry.heights.terrain;
+        // Piles keep off what the vegetation keeps off, but a junction's surroundings.
+        const clearance = vegetationClearance(this.city, this.source, true, 0);
+        const clearanceMs = performance.now() - start;
+        const clear = (x: number, z: number) => {
+          const p = { x, y: z };
+          return clearance(p, 0, false) && !this.rail?.inCutting(p) && !this.tunnels?.open(p);
+        };
+        this.snowBanks = new SnowPiles(
+          pileGround([sidewalks, footways, steps], this.drainSources().road, clear, (x, z) =>
+            terrain.groundAt(x, z),
+          ),
+        );
+        this.content.add(this.snowBanks.group);
+        this.snowBanks.stats.startMs = performance.now() - start;
+        this.snowBanks.stats.clearanceMs = clearanceMs;
       }
-      this.snowBanks.visible = true;
-      showSnowBanks(this.snowBanks, this.camera.position);
-    } else if (this.snowBanks) this.snowBanks.visible = false;
+      this.snowBanks.group.visible = true;
+      const { built, pending } = this.snowBanks.update(this.camera.position);
+      if (built || pending) {
+        this.invalidate();
+        const { piles, tiles, edges, startMs, clearanceMs, edgesMs, frameMs, buildMs } =
+          this.snowBanks.stats;
+        this.canvas.dataset.snowBanks = JSON.stringify({
+          pieces: piles,
+          tiles,
+          edges,
+          startMs: Math.round(startMs),
+          clearanceMs: Math.round(clearanceMs),
+          edgesMs: Math.round(edgesMs),
+          frameMs: Math.round(frameMs),
+          buildMs: Math.round(buildMs),
+          pending,
+        });
+      }
+    } else if (this.snowBanks) this.snowBanks.group.visible = false;
     // New materials (trees, a style's extras, parked cars' models) are looked over every 2 s.
     if (
       on !== this.surfacesOn ||
@@ -2829,6 +2852,7 @@ export class Scene3D {
     this.walk = undefined;
     this.drain?.reset();
     this.drainFrom = undefined;
+    this.snowBanks?.dispose();
     this.snowBanks = undefined;
     if (this.terrainGround) {
       const { opaque, transparent } = this.terrainGround;
