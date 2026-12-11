@@ -169,8 +169,11 @@ frame, in the owner's Chrome and in the harness. A page cannot raise the tab's h
   are bounded by it. A window houses its own people; persons outside it are not held (their count
   per window is the compact form until Phase D's meso layer); its edge gateways carry through
   traffic. The 22 km sharded archive stays the master build for the node-side tests.
-- D2 Window size from the heap budget: 4 km windows (about 41 MB at the densest, about 1.5 GB at
-  ready) on a 3.6 km pitch, 6 x 6, until D3 makes room for larger ones (then fewer windows).
+- D2 Window size from the heap budget: first 4 km windows, 6 x 6 (38 MB at the densest): the one
+  at the Altstadt opened (first 2D frame 10 s, ready 30 s, first 3D frame 4 s) but the tab's heap
+  (`performance.memory`, main thread and workers: they share one pointer cage of about 4 GB)
+  reached 2.2 GB at ready and 3.6 GB after 3D. So 3 km windows, 8 x 8, until D3 and removing the
+  duplicated compile (main thread and engine worker each compile the city) make room for larger ones.
 - D3 2D draws only what is on screen: per-2 km tile containers, culled; a tile's Graphics are built
   when it comes into view at a legible zoom and destroyed when out of range; overview zoom draws
   the far layer (Task 6, pulled forward).

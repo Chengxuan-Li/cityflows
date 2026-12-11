@@ -7,6 +7,7 @@ import { openProject } from '../src/project/open';
 import { joinParking, joinTiles, shardProject, type TileDocument } from '../src/project/shards';
 import type { Project } from '../src/project/types';
 import type { City } from '../src/schema';
+import { bundledRegionWindows, type RegionWindow } from '../src/project/windows';
 import { importOsmCached } from './city-cache';
 import { readOsmTiles } from './osm-tiles';
 import {
@@ -48,6 +49,10 @@ export async function archiveOf(id: string, json: string) {
 
 /** Writes a built archive (gzip level 9, which is deterministic, for a sharded place). */
 export async function writeArchive(id: string, json: string) {
+  if (id in regionWindowBuilds) {
+    mkdirSync(shardDir(id), { recursive: true });
+    return writeFileSync(coreFile(id), gzipSync(json, { level: 9 }));
+  }
   if (!shardedPlaces.has(id)) return writeFileSync(projectFile(id), json);
   const { core, tiles } = await archiveOf(id, json);
   rmSync(shardDir(id), { recursive: true, force: true });
@@ -219,14 +224,15 @@ export const luebeckRegionCore: [number, number][] = [
   [10.695, 53.8752],
 ];
 
-/** The square's import, flat, with the plain past its edge; the bulk path lifts the 50 km² cap. */
-async function luebeckRegion(switches = bundledStops): Promise<string> {
+/** The square's import, flat, with the plain past its edge; the bulk path lifts the 50 km² cap.
+ * TASK-523 (plan Task 5a, D1): a window of it is the same import over the window's box. */
+async function luebeckRegion(switches = bundledStops, window?: RegionWindow): Promise<string> {
   // TASK-523: the full extract, 16 tiles of the app's query (fixtures/osm/luebeck-region/). People
   // live everywhere in the square (`luebeckRegionCore` gave the coarse build its demand area).
   const xml = extractOf('luebeck-region');
   const result = importOsmCached(xml, {
     importerVersion: '1',
-    polygon: luebeckRegionSquare,
+    polygon: window?.polygon ?? luebeckRegionSquare,
     bulk: true,
     terrain: false,
     ...switches,
@@ -241,6 +247,8 @@ async function luebeckRegion(switches = bundledStops): Promise<string> {
     layers: null,
     selection: null,
   };
+  // A window opens framed on its own box, as other places do.
+  if (window) return showcaseProject(city, window.id, '2026-12-11T00:00:00.000Z', xml);
   return showcaseProject(city, 'luebeck-region', '2026-12-11T00:00:00.000Z', xml, view);
 }
 
@@ -335,6 +343,17 @@ async function rebuildBoston(switches = bundledStops): Promise<string> {
   return showcaseProject(city, id, '2026-11-21T00:00:00.000Z', xml);
 }
 
+/** TASK-523 (plan Task 5a): the windows the app opens of a region too large for one tab, each
+ * built as its region is over its own box and stored as one gzipped document,
+ * `fixtures/projects/<window id>/core.cityflows.json.gz`. */
+export const regionWindowBuilds: Record<string, (switches?: BuildSwitches) => Promise<string>> =
+  Object.fromEntries(
+    bundledRegionWindows['luebeck-region']!.map((window) => [
+      window.id,
+      (switches?: BuildSwitches) => luebeckRegion(switches, window),
+    ]),
+  );
+
 /** The committed bundled project, opened as the app opens it. */
 export async function openBundled(id: string): Promise<Project> {
   const { core, tile } = await readArchive(id);
@@ -345,11 +364,24 @@ export async function openBundled(id: string): Promise<Project> {
 
 if (process.argv[1]?.replaceAll('\\', '/').endsWith('bench/bundled-cities.ts')) {
   const ids = process.argv.slice(2);
-  for (const id of ids.length ? ids : Object.keys(realPlaceBuilds)) {
-    const build = realPlaceBuilds[id];
+  const windows = (id: string) =>
+    id.endsWith('-windows')
+      ? Object.keys(regionWindowBuilds).filter((w) => w.startsWith(id.slice(0, -'windows'.length)))
+      : [id];
+  for (const id of (ids.length ? ids : Object.keys(realPlaceBuilds)).flatMap(windows)) {
+    const build = realPlaceBuilds[id] ?? regionWindowBuilds[id];
     if (!build) throw new Error(`Unknown real place ${id}: ${Object.keys(realPlaceBuilds)}`);
     const start = performance.now();
-    const json = await build();
+    // A window with no drivable road (woods, fields, water) is no place: none is committed.
+    const json = await build().catch((error: unknown) => {
+      if (id in regionWindowBuilds && String(error).includes('osm_no_drivable_ways')) return '';
+      throw error;
+    });
+    if (!json) {
+      rmSync(shardDir(id), { recursive: true, force: true });
+      console.info(`${id}: no drivable road, no window`);
+      continue;
+    }
     await writeArchive(id, json);
     console.info(
       `${id}: ${(json.length / 1e6).toFixed(2)} MB${shardedPlaces.has(id) ? ' (sharded)' : ''}, ` +

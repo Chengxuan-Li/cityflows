@@ -158,6 +158,16 @@ Each toward full detail and speed; each easy to revisit.
     The test says so (`tests/city/bundled-cities.city.test.ts`) and it runs again in Phase D (Task 8).
     The harness measures the simulation's speed meanwhile (07:00 to 08:00).
 
+12. **The region opens as windows** (owner report: out of memory in a stock Chrome tab). Plan Task
+    5a has the measurements: the main thread holds about 35 MB of heap per MB of archive, half of
+    it Pixi's retained 2D geometry, so the 287 MB region cannot fit a tab's ~4 GB. The app now
+    opens the 3 km window nearest the focus (`?focus=<lon>,<lat>`, else the Altstadt), one of 8 x 8
+    overlapping windows (4 km windows opened but peaked at 3.6 GB after 3D; plan Task 5a D2) built by the same importer from the same extract
+    (`src/project/windows.ts`, `fixtures/projects/luebeck-region-w<col>-<row>/`). Each window houses its
+    own people; persons outside it are not held (item 3's compact form until Phase D's meso
+    layer). The 22 km sharded archive stays the master build for the node-side tests. Next: 2D
+    by tile (D3) to make room for larger windows, the far layer (D4) and switching (D5).
+
 ## Known gaps after Phase B
 
 - **EDHL's last turn of the day.** In the bundled region's airside day (05:00 to 23:00, no road

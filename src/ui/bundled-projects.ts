@@ -9,6 +9,7 @@ import { station } from '../fixtures/station';
 import { syntheticAirport, syntheticAirportBacktrack } from '../fixtures/synthetic-airport';
 import { openProject } from '../project/open';
 import type { OpenResult } from '../project/types';
+import { bundledRegionFocus, bundledRegionWindows, windowFor } from '../project/windows';
 import type { City } from '../schema';
 
 const archives = import.meta.glob<string>('../../fixtures/projects/*.cityflows.json', {
@@ -104,7 +105,25 @@ export const realPlaces = [
   },
 ];
 
-async function readBundle(id: string): Promise<OpenResult> {
+/** TASK-523 (plan Task 5a, D1): a region too large for one tab opens as the window nearest the
+ * focus, `?focus=<lon>,<lat>` or the region's own. */
+function windowOf(id: string): string {
+  const windows = bundledRegionWindows[id];
+  if (!windows) return id;
+  const asked = new URLSearchParams(globalThis.location?.search ?? '').get('focus')?.split(',');
+  const focus =
+    asked?.length === 2 && asked.every((n) => Number.isFinite(Number(n)))
+      ? { lon: Number(asked[0]), lat: Number(asked[1]) }
+      : bundledRegionFocus[id]!;
+  return windowFor(
+    windows,
+    focus,
+    (w) => `../../fixtures/projects/${w}/core.cityflows.json.gz` in shards,
+  )!.id;
+}
+
+async function readBundle(place: string): Promise<OpenResult> {
+  const id = windowOf(place);
   const archive = archives[`../../fixtures/projects/${id}.cityflows.json`];
   if (archive) return openProject(await archive());
   const dir = `../../fixtures/projects/${id}/`;

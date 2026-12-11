@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { describe, expect, test } from 'vitest';
 import {
   archiveOf,
@@ -8,10 +8,12 @@ import {
   projectFile,
   readArchive,
   realPlaceBuilds,
+  regionWindowBuilds,
 } from '../../bench/bundled-cities';
 import { probeMorning } from '../../bench/import-probe';
 import { compile } from '../../src/network';
 import type { Manifest } from '../../src/project/manifest';
+import { bundledRegionFocus, bundledRegionWindows, windowFor } from '../../src/project/windows';
 import { realPlaces } from '../../src/ui/bundled-projects';
 import { limit } from '../timeouts';
 
@@ -130,6 +132,34 @@ test.for(Object.keys(realPlaceBuilds).filter((id) => id !== 'freiburg'))(
     ).toEqual(manifest(archive));
   },
 );
+
+// TASK-523 (plan Task 5a): the windows the app opens of Lübeck and surroundings are built as the
+// region is, over their own boxes. Two are checked here (the one the region opens on, at the
+// Altstadt, and a corner); the others come from the same build. Rebuild all with
+//   node --experimental-strip-types --import ./bench/register.ts bench/bundled-cities.ts luebeck-region-windows
+test.for([
+  windowFor(bundledRegionWindows['luebeck-region']!, bundledRegionFocus['luebeck-region']!)!.id,
+  'luebeck-region-w0-0',
+])(
+  '%s: the bundled window is a fresh build of its extract',
+  { timeout: limit(600_000) },
+  async (id) => {
+    const archive = (await readArchive(id)).core;
+    expect(
+      manifest((await archiveOf(id, await regionWindowBuilds[id]!())).core),
+      `${id} is stale: run bench/bundled-cities.ts luebeck-region-windows`,
+    ).toEqual(manifest(archive));
+  },
+);
+
+// A window with no drivable road (woods, fields) is not built; all but a few are.
+test('the windows of the region are committed', () => {
+  const windows = bundledRegionWindows['luebeck-region']!;
+  const committed = windows.filter(({ id }) =>
+    existsSync(`fixtures/projects/${id}/core.cityflows.json.gz`),
+  );
+  expect(committed.length).toBeGreaterThanOrEqual(windows.length - 4);
+});
 
 // The showcase gate (TASK-258), as Freiburg's: the morning at the showcase demand (0.15 persons
 // per resident, mode choice on, the bundled population), 07:00 to 10:00. A place that fails it

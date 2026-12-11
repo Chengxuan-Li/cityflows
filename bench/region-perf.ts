@@ -1,5 +1,5 @@
 import { spawn, spawnSync } from 'node:child_process';
-import { mkdirSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import process from 'node:process';
 import { chromium, type Page } from '@playwright/test';
@@ -14,6 +14,7 @@ import {
   shardedPlaces,
 } from './bundled-cities';
 import { probeMorning } from './import-probe';
+import { bundledRegionFocus, bundledRegionWindows, windowFor } from '../src/project/windows';
 
 // TASK-523: the region harness. For each place: the import (with --import: the builder in a child
 // process, no cache, its time and peak memory), the archive's size, the load in the browser (first
@@ -190,7 +191,32 @@ async function setShot(page: Page, shot: Shot) {
 }
 
 async function measureBrowser(page: Page, url: string, id: string, frames: number, rounds: number) {
-  const { city } = await openBundled(id);
+  // A region served as windows (plan Task 5a) opens the window nearest its focus: its frame.
+  const opens = bundledRegionWindows[id]
+    ? windowFor(bundledRegionWindows[id], bundledRegionFocus[id]!, (w) =>
+        existsSync(`fixtures/projects/${w}/core.cityflows.json.gz`),
+      )!.id
+    : id;
+  const { city } = await openBundled(opens);
+  // Peak JS heap, sampled every second while the page answers: the main thread's (CDP) and the
+  // tab's (`performance.memory`, which counts the workers too: the isolates of a renderer share
+  // one pointer cage of about 4 GB, the ceiling a stock tab dies at).
+  const cdp = await page.context().newCDPSession(page);
+  let peakHeapMB = 0;
+  let peakTabHeapMB = 0;
+  const poll = setInterval(() => {
+    cdp
+      .send('Runtime.getHeapUsage')
+      .then(({ usedSize }) => (peakHeapMB = Math.max(peakHeapMB, usedSize / 1e6)))
+      .catch(() => {});
+    cdp
+      .send('Runtime.evaluate', {
+        expression: 'performance.memory.usedJSHeapSize',
+        returnByValue: true,
+      })
+      .then(({ result }) => (peakTabHeapMB = Math.max(peakTabHeapMB, Number(result.value) / 1e6)))
+      .catch(() => {});
+  }, 1000);
   const local = (p: { lon: number; lat: number }) => lonLatToLocal(city.geo!, p);
   const sw = local({ lon: square.west, lat: square.south }),
     ne = local({ lon: square.east, lat: square.north }),
@@ -308,7 +334,11 @@ async function measureBrowser(page: Page, url: string, id: string, frames: numbe
     const info = gl.getExtension('WEBGL_debug_renderer_info');
     return info ? String(gl.getParameter(info.UNMASKED_RENDERER_WEBGL)) : 'unknown';
   });
+  clearInterval(poll);
   return {
+    opens,
+    peakHeapMB,
+    peakTabHeapMB,
     loadToFirstFrameS: load.firstFrameMs / 1000,
     loadToReadyS: load.readyMs / 1000,
     firstFrame3dS: firstFrame3dMs / 1000,
