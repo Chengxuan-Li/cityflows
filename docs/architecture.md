@@ -862,8 +862,10 @@ bank or within its mean width, 5 to 14 m, of the edge) that passes under such a 
 headroom than it needs (2.5 m on a path, 2.3 m on a footway) dips toward the water
 (`profileBankPaths`): to the deck's underside less the headroom, never below the water + 0.6 m,
 ramping at 6% and capped by pins (dead ends, other walk junctions, stairs, entrances, roads at
-grade); every such crossing is reported (`cityHeights(...).bankPaths`). Its paving below the ground
-opens the ground through a stencil between retaining walls, and walkers on it read `bankWalkAt`.
+grade); a bank path joining the dip carries it, so paths meet at one height; a dip winning under
+0.3 m of headroom is dropped (`bankMinGainM`); every such crossing is reported
+(`cityHeights(...).bankPaths`). Its paving below the ground opens the ground through a stencil
+between retaining walls, and walkers on it read `bankWalkAt`.
 `laneHeightAt` keeps the grade profile: the simulation, archives and traffic are unchanged; only the
 drawn surface, labels, picking and walkers read the bridge profile.
 

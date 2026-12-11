@@ -1623,6 +1623,10 @@ export const pathHeadroomM = (link: Pick<CWalkLink, 'kind'>) => (link.kind === '
  * 14 m within which TASK-488 counts a road or a building as standing on the bank. */
 export const bankBandM = (widthM: number) => Math.min(14, Math.max(5, widthM));
 const paving = 0.14;
+/** TASK-519: the least headroom a dip must win under a deck to be drawn. A shallower cut does not
+ * change who fits under the deck (a cyclist's 2.25 m, a walker's 2.0 m) and reads as a defect in
+ * the bank, so the path stays at grade and the crossing is reported. */
+export const bankMinGainM = 0.3;
 
 /** What holds a bank path's height: the end of the mapped way, a walk junction with anything but
  * another bank path (a sidewalk, a crossing, a footbridge), stairs, an entrance, a road or junction
@@ -1643,6 +1647,8 @@ export interface BankCrossing {
   corridor: boolean;
   /** Where the path cannot dip far enough: the pin that holds it, or the water bound. */
   cappedBy?: BankPin | 'water';
+  /** The headroom a dip would have won, under `bankMinGainM`: the path stays at grade. */
+  shallowM?: number;
   /** The path's lowest floor under the deck, and that above the water's drawn surface. */
   floorM: number;
   aboveWaterM?: number;
@@ -1663,7 +1669,9 @@ export interface BankCrossing {
  *    (`footwayRampGrade`, DIN 18040), rounded by the mean over `roundM` either side as TASK-518's
  *    crests are, never deeper than the deck asks carried up at the grade. The pins (`BankPin`) keep
  *    the ground's height; one too near caps the dip at what the grade allows from it, as does the
- *    water, and the shortfall is reported (`cappedBy`).
+ *    water, and the shortfall is reported (`cappedBy`). A bank path joining the dip in the corridor
+ *    carries it at the grade, so paths meet at one height; any other link at a junction pins it.
+ * 4. Worth it. A dip that wins less than `bankMinGainM` under its deck is dropped (`shallowM`).
  *
  * Render only, like `profileBridges`: the profiles go to `walks` (by walk link, from the ground),
  * which the walk meshes and 3D walkers read. Returns every such crossing, dipped or not.
@@ -1899,65 +1907,99 @@ export function profileBankPaths(
   };
   // 3. The dip: from each target its depth held `roundM` on, then up at the grade (`dip`); the
   // strict need, up at the grade from the target itself (`deep`).
-  const dip = new Map<number, number>(),
-    deep = new Map<number, number>();
-  for (const [t, h] of target)
-    for (const [v, d] of distances(t, -h / grade + 2 * roundM + liftStepM)) {
-      dip.set(v, Math.min(dip.get(v) ?? 0, h + grade * Math.max(0, d - roundM)));
-      deep.set(v, Math.min(deep.get(v) ?? 0, h + grade * d));
+  const profileFrom = (target: ReadonlyMap<number, number>) => {
+    const dip = new Map<number, number>(),
+      deep = new Map<number, number>();
+    for (const [t, h] of target)
+      for (const [v, d] of distances(t, -h / grade + 2 * roundM + liftStepM)) {
+        dip.set(v, Math.min(dip.get(v) ?? 0, h + grade * Math.max(0, d - roundM)));
+        deep.set(v, Math.min(deep.get(v) ?? 0, h + grade * d));
+      }
+    // The floor: the pins at the ground, each vertex no lower than the water beside it allows, both
+    // carried down at the grade; and what set it.
+    const floor = new Map<number, number>(),
+      floorBy = new Map<number, BankPin | 'water'>();
+    for (const v of dip.keys()) {
+      const c = corridor(v);
+      const own = pin(v) ? 0 : Math.min(0, c!.levelM + freeboardM);
+      floor.set(v, own);
+      floorBy.set(v, pin(v) ?? 'water');
+      heap.push(v, -own);
     }
-  // The floor: the pins at the ground, each vertex no lower than the water beside it allows, both
-  // carried down at the grade; and what set it.
-  const floor = new Map<number, number>(),
-    floorBy = new Map<number, BankPin | 'water'>();
-  for (const v of dip.keys()) {
-    const c = corridor(v);
-    const own = pin(v) ? 0 : Math.min(0, c!.levelM + freeboardM);
-    floor.set(v, own);
-    floorBy.set(v, pin(v) ?? 'water');
-    heap.push(v, -own);
-  }
-  for (let v = heap.pop(); v !== undefined; v = heap.pop()) {
-    const h = -heap.cost;
-    if (h !== floor.get(v)) continue;
-    neighbors(v, (w, length) => {
-      const down = h - grade * length;
-      if (!floor.has(w) || down <= floor.get(w)!) return;
-      floor.set(w, down);
-      floorBy.set(w, floorBy.get(v)!);
-      heap.push(w, -down);
-    });
-  }
-  const H = new Map<number, number>();
-  for (const [v, h] of dip) H.set(v, pin(v) ? 0 : Math.min(0, Math.max(h, floor.get(v)!)));
+    for (let v = heap.pop(); v !== undefined; v = heap.pop()) {
+      const h = -heap.cost;
+      if (h !== floor.get(v)) continue;
+      neighbors(v, (w, length) => {
+        const down = h - grade * length;
+        if (!floor.has(w) || down <= floor.get(w)!) return;
+        floor.set(w, down);
+        floorBy.set(w, floorBy.get(v)!);
+        heap.push(w, -down);
+      });
+    }
+    const H = new Map<number, number>();
+    for (const [v, h] of dip) H.set(v, pin(v) ? 0 : Math.min(0, Math.max(h, floor.get(v)!)));
 
-  // Each path's profile, rounded: the mean over `roundM` either side, no deeper than the strict
-  // need and no lower than the floor.
-  const touched = new Set([...H.keys()].filter((v) => v >= N).map((v) => ownerOf[v]!));
-  for (const v of H.keys())
-    if (v < N) for (const j of walkNodes[v]!.links) if (eligible(links[j]!)) touched.add(j);
-  const final = new Map<number, number>(),
-    dipped: number[] = [];
-  for (const j of [...touched].sort((a, b) => a - b)) {
-    const l = links[j]!;
-    const { count, step } = sample(l);
-    const values = Array.from({ length: count + 1 }, (_, k) => H.get(vertex(l, k)) ?? 0);
-    const reach = Math.max(1, Math.round(roundM / step));
-    const profile = values.map((h, k) => {
-      const v = vertex(l, k);
-      if (k === 0 || k === count || !H.has(v) || pin(v)) return h;
-      const r = Math.min(reach, k, count - k);
-      let sum = 0;
-      for (let i = k - r; i <= k + r; i++) sum += values[i]!;
-      const h2 = Math.max(floor.get(v)!, Math.min(sum / (2 * r + 1), deep.get(v)!, 0));
-      final.set(v, h2);
-      return h2;
-    });
-    if (!profile.some((h) => h < -1e-6)) continue;
-    walks[j] = Float64Array.from(profile);
-    dipped.push(j);
+    // Each path's profile, rounded: the mean over `roundM` either side, no deeper than the strict
+    // need and no lower than the floor.
+    const touched = new Set([...H.keys()].filter((v) => v >= N).map((v) => ownerOf[v]!));
+    for (const v of H.keys())
+      if (v < N) for (const j of walkNodes[v]!.links) if (eligible(links[j]!)) touched.add(j);
+    const final = new Map<number, number>(),
+      profiles = new Map<number, Float64Array>();
+    for (const j of [...touched].sort((a, b) => a - b)) {
+      const l = links[j]!;
+      const { count, step } = sample(l);
+      const values = Array.from({ length: count + 1 }, (_, k) => H.get(vertex(l, k)) ?? 0);
+      const reach = Math.max(1, Math.round(roundM / step));
+      const profile = values.map((h, k) => {
+        const v = vertex(l, k);
+        if (k === 0 || k === count || !H.has(v) || pin(v)) return h;
+        const r = Math.min(reach, k, count - k);
+        let sum = 0;
+        for (let i = k - r; i <= k + r; i++) sum += values[i]!;
+        const h2 = Math.max(floor.get(v)!, Math.min(sum / (2 * r + 1), deep.get(v)!, 0));
+        final.set(v, h2);
+        return h2;
+      });
+      if (profile.some((h) => h < -1e-6)) profiles.set(j, Float64Array.from(profile));
+    }
+    for (const [v, h] of H) if (!final.has(v)) final.set(v, h);
+    return { final, floorBy, profiles };
+  };
+  const roomAt = (c: (typeof crossings)[number], v: number, final: ReadonlyMap<number, number>) =>
+    c.deck.surface(pos[v]!) - c.deck.underM - (final.get(v) ?? 0) - paving;
+  // 4. A dip that wins less than `bankMinGainM` under its deck is dropped and the rest re-profiled
+  // (a dip of one deck may deepen another's: repeated until none is dropped).
+  const first = profileFrom(target);
+  let result = first;
+  const targeted = crossings.filter((c) => c.vertices.some((v) => target.has(v)));
+  const done = new Set<(typeof crossings)[number]>(),
+    shallow = new Map<(typeof crossings)[number], number>(),
+    shallowBy = new Map<(typeof crossings)[number], BankPin | 'water'>();
+  for (let pass = 0; pass < 4; pass++) {
+    let dropped = false;
+    for (const c of targeted) {
+      if (done.has(c)) continue;
+      const rooms = c.vertices.map((v) => roomAt(c, v, result.final));
+      const gain = Math.min(...rooms) - c.beforeM;
+      if (gain >= bankMinGainM) continue;
+      done.add(c);
+      // A pin at the deck leaves no dip to drop; the crossing keeps the pin's report.
+      if (gain > 0.005) {
+        const worst = c.vertices[rooms.indexOf(Math.min(...rooms))]!;
+        shallow.set(c, gain);
+        shallowBy.set(c, pin(worst) ?? result.floorBy.get(worst) ?? 'water');
+      }
+      for (const v of c.vertices) target.delete(v);
+      dropped = true;
+    }
+    if (!dropped) break;
+    result = profileFrom(target);
   }
-  for (const [v, h] of H) if (!final.has(v)) final.set(v, h);
+  const { final, floorBy, profiles } = result;
+  const dipped = [...profiles.keys()];
+  for (const [j, profile] of profiles) walks[j] = profile;
 
   // One report per path and deck: a path that crosses a deck's line twice keeps the worse.
   const report = new Map<string, BankCrossing>();
@@ -1967,7 +2009,7 @@ export function profileBankPaths(
     let worst = c.vertices[0]!,
       afterM = Infinity;
     for (const v of c.vertices) {
-      const room = c.deck.surface(pos[v]!) - c.deck.underM - (final.get(v) ?? 0) - paving;
+      const room = roomAt(c, v, final);
       if (room < afterM) [worst, afterM] = [v, room];
     }
     const floorM = Math.min(...c.vertices.map((v) => final.get(v) ?? 0));
@@ -1981,7 +2023,15 @@ export function profileBankPaths(
       beforeM: c.beforeM,
       afterM,
       corridor: !!water,
-      ...(afterM < need - 0.01 && { cappedBy: pin(worst) ?? floorBy.get(worst) ?? 'water' }),
+      ...(afterM < need - 0.01 && {
+        cappedBy:
+          shallowBy.get(c) ??
+          pin(worst) ??
+          // A crossing left at grade keeps what held it before any dip was dropped.
+          (afterM - c.beforeM > 0.005 ? floorBy : first.floorBy).get(worst) ??
+          'water',
+      }),
+      ...(shallow.has(c) && { shallowM: Math.max(0, shallow.get(c)!) }),
       floorM,
       ...(water && { aboveWaterM: floorM - water.levelM }),
     });

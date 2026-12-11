@@ -138,9 +138,38 @@ test('T519 a path along lowered water under a low deck dips to its headroom', ()
 });
 
 test('T519 a pin near the deck caps the dip at the grade from it, and the shortfall is reported', () => {
-  // Stairs land on the path 6 m from the deck's centre line: the path holds its grade there, so it
+  // Stairs land on the path 10 m from the deck's centre line: the path holds its grade there, so it
   // dips at most 6% of the distance from them.
   const { floor, report } = city(
+    [
+      [
+        [16, -60],
+        [16, 10],
+        [16, 60],
+      ],
+    ],
+    [
+      [
+        [16, 10],
+        [24, 10],
+      ],
+    ],
+  );
+  expect(floor('wl:p0-1', 10)).toBe(0);
+  for (let y = -2; y <= 2; y += 0.5)
+    expect(floor('wl:p0-0', y)).toBeGreaterThanOrEqual(-0.06 * (10 - y) - 1e-6);
+  expect(floor('wl:p0-0', 0)).toBeLessThan(-0.35);
+  const [crossing] = report('wl:p0-0');
+  expect(crossing).toMatchObject({ corridor: true, cappedBy: 'stairs' });
+  expect(crossing!.afterM).toBeLessThan(2.3 - 0.3);
+  expect(crossing!.afterM - crossing!.beforeM).toBeGreaterThanOrEqual(0.3);
+  expect(crossing!.shallowM).toBeUndefined();
+});
+
+test('T519 a dip that wins less than 0.3 m is dropped and reported', () => {
+  // Stairs 6 m from the deck's centre line: the grade from them allows about 0.25 m under the deck,
+  // which changes nobody's fit, so the path stays at grade.
+  const { floor, report, heights, linkOf } = city(
     [
       [
         [16, -60],
@@ -155,14 +184,14 @@ test('T519 a pin near the deck caps the dip at the grade from it, and the shortf
       ],
     ],
   );
-  expect(floor('wl:p0-1', 6)).toBe(0);
-  for (let y = -2; y <= 2; y += 0.5)
-    expect(floor('wl:p0-0', y)).toBeGreaterThanOrEqual(-0.06 * (6 - y) - 1e-6);
-  expect(floor('wl:p0-0', 0)).toBeLessThan(-0.2);
+  for (let y = -10; y <= 10; y++) expect(floor('wl:p0-0', y)).toBe(0);
+  expect(heights.walks[linkOf('wl:p0-0').idx]).toBeUndefined();
+  expect(heights.bankDips.size).toBe(0);
   const [crossing] = report('wl:p0-0');
   expect(crossing).toMatchObject({ corridor: true, cappedBy: 'stairs' });
-  expect(crossing!.afterM).toBeLessThan(2.3 - 0.5);
-  expect(crossing!.afterM).toBeGreaterThan(crossing!.beforeM);
+  expect(crossing!.afterM).toBeCloseTo(crossing!.beforeM, 6);
+  expect(crossing!.shallowM).toBeGreaterThan(0.1);
+  expect(crossing!.shallowM).toBeLessThan(0.3);
 });
 
 test('T519 a path outside the corridor is not lowered, only reported', () => {
@@ -180,4 +209,54 @@ test('T519 a path outside the corridor is not lowered, only reported', () => {
   expect(crossing!.beforeM).toBeLessThan(1);
   expect(heights.walks[linkOf('wl:p0-0').idx]).toBeUndefined();
   for (const y of [-5, 0, 5]) expect(floor('wl:p0-0', y)).toBe(0);
+});
+
+test('T519 a path joining a dipped path ramps down to meet it, and no wall crosses its mouth', () => {
+  // A footway joins the bank path from the land side 12 m from the deck, inside the corridor; its
+  // far end is a dead end 10 m away, at grade.
+  const {
+    net,
+    heights,
+    linkOf,
+    city: c,
+  } = city([
+    [
+      [16, -60],
+      [16, 12],
+      [16, 60],
+    ],
+    [
+      [16, 12],
+      [26, 12],
+    ],
+  ]);
+  const at = (id: string, p: { x: number; y: number }) =>
+    walkHeight(net, heights, linkOf(id))(p) - 0.14;
+  const node = { x: 16, y: 12 };
+  // No step: the three links meet at one height, below the ground.
+  expect(at('wl:p0-0', node)).toBeLessThan(-0.2);
+  expect(at('wl:p0-1', node)).toBeCloseTo(at('wl:p0-0', node), 6);
+  expect(at('wl:p1-0', node)).toBeCloseTo(at('wl:p0-0', node), 6);
+  // The joining path carries the dip at 6% at most up to its dead end at grade.
+  expect(heights.bankDips.has(linkOf('wl:p1-0').idx)).toBe(true);
+  expect(at('wl:p1-0', { x: 26, y: 12 })).toBe(0);
+  for (let x = 17; x <= 26; x++)
+    expect(
+      Math.abs(at('wl:p1-0', { x, y: 12 }) - at('wl:p1-0', { x: x - 1, y: 12 })),
+    ).toBeLessThanOrEqual(0.06 + 1e-6);
+  // The bank path's cut walls stop at the mouth (x = 17, y from 11 to 13): nothing of the walls or
+  // their coping stands across it.
+  const { group } = buildFootbridges(net, c, heights);
+  const across: number[][] = [];
+  group.traverse((o) => {
+    const geometry = (
+      o as { geometry?: { attributes?: { position?: { array: ArrayLike<number> } } } }
+    ).geometry;
+    const p = geometry?.attributes?.position?.array;
+    if (!p || o.name === 'bank cut footprint') return;
+    for (let i = 0; i < p.length; i += 3)
+      if (Math.abs(p[i]! - 17) < 0.02 && p[i + 2]! > 11.2 && p[i + 2]! < 12.8)
+        across.push([p[i]!, p[i + 1]!, p[i + 2]!]);
+  });
+  expect(across).toEqual([]);
 });

@@ -42,7 +42,10 @@ const pins = {
   // TASK-519: 34 bank paths along the Dreisam dip under the footbridges and raised roads over them,
   // no lower than 0.6 m above the water (among them wl:9170, 9178/9179, 9181, 9187, 9190/9192,
   // 5315 and 5899); no other link moves. Their cuts open the ground and stand retaining walls.
-  freiburg: 'ab0a31bb424003f70d9a559fe324dfa057ae7f77ded04a54ffe8c264ec7a9f2b',
+  // TASK-519 review: dips winning under 0.3 m dropped (wl:7921, 9170/1, 9170/2 stay at grade; the
+  // other 31 unchanged); cut walls in 0.25 m pieces that stop at junction mouths, and the ground
+  // opened only over paving below it, in 0.5 m triangles.
+  freiburg: '22f520e4dbcd64fd14aa28c09591c835982009fd16b9dedb00704f25100fa455',
   // TASK-432: lot aisles are drawn up to the kerb of a street they are not joined to.
   // TASK-432: Munich's lot aisles that cross its service drives end at junctions there (r:10881-r:10888).
   munich: '1c9e3fc269f294e500950706a9ca99afac5f92aa428c9fbcda911972001bd82e',

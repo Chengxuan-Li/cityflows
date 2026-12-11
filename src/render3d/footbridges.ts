@@ -492,6 +492,7 @@ export function buildFootbridges(city: CompiledCity, source: CityGeometry, heigh
       ny: number,
       side: 'left' | 'right' | undefined,
     ) => void,
+    pieceM = 1,
   ) => {
     const ids = new Map<Vec2, number>();
     const id = (p: Vec2) => {
@@ -529,7 +530,7 @@ export function buildFootbridges(city: CompiledCity, source: CityGeometry, heigh
       }).direction;
       const left = nx * d.y - ny * d.x;
       const side = left > Math.SQRT1_2 ? 'left' : left < -Math.SQRT1_2 ? 'right' : undefined;
-      const pieces = Math.ceil(length / 1);
+      const pieces = Math.ceil(length / pieceM);
       for (let j = 0; j < pieces; j++) {
         const p0 = { x: a.x + ((b.x - a.x) * j) / pieces, y: a.y + ((b.y - a.y) * j) / pieces };
         const p1 = {
@@ -763,44 +764,56 @@ export function buildFootbridges(city: CompiledCity, source: CityGeometry, heigh
   // the river wall seldom leave, and a dip of at most 1.4 m reads as a wall.
   const open: number[] = [];
   for (const { shape, z } of m.cuts) {
-    const below = (p: Vec2) => z(p) - ground(p) < 0.12;
-    // Split to 2 m at the longest edge, as the paving is drawn, so the opening ends with the dip.
+    // The ground opens only over paving below it (within 2 cm), split to 0.5 m so the opening
+    // follows the dip: where the paving is still above the ground the ground stays, so no gap shows
+    // under the paving's edge at the cut's ends.
+    const below = (p: Vec2) => z(p) - ground(p) < 0.02;
     const opening = (tri: Vec2[]) => {
       const lengths = tri.map((p, i) => distance(p, tri[(i + 1) % 3]!));
       const edge = lengths.indexOf(Math.max(...lengths));
-      if (lengths[edge]! > 2) {
+      if (lengths[edge]! > 0.5) {
         const [a, b, c] = [tri[edge]!, tri[(edge + 1) % 3]!, tri[(edge + 2) % 3]!];
         const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
         opening([a, mid, c]);
         opening([mid, b, c]);
-      } else if (tri.some(below)) for (const p of tri) open.push(p.x, 0, p.y);
+      } else if (tri.every(below)) for (const p of tri) open.push(p.x, 0, p.y);
     };
     for (const tri of shape.polygons) opening(tri);
-    boundary(shape, ({ p0, p1, mid, lengthM }, nx, ny) => {
-      const zm = z(mid);
-      if (zm - ground(mid) > -0.02) return;
-      const q = { x: mid.x + nx * 0.3, y: mid.y + ny * 0.3 };
-      for (const i of m.floorIndex.search(q.x, q.y, q.x, q.y)) {
-        const floor = m.floors[i]!;
-        if (
-          floor.shape &&
-          floor.shape !== shape &&
-          floor.inside(q) &&
-          Math.abs(floor.z(q) - zm) < 0.2
-        )
-          return;
-      }
-      const z0 = z(p0),
-        z1 = z(p1);
-      quad(
-        deck,
-        [p0.x, z0 - 0.2, p0.y],
-        [p1.x, z1 - 0.2, p1.y],
-        [p1.x, ground(p1) + size.copingM, p1.y],
-        [p0.x, ground(p0) + size.copingM, p0.y],
-      );
-      counts.bankWallM += lengthM;
-    });
+    // A retaining wall on each open edge below the ground, in 0.25 m pieces. None where the edge
+    // lies on, or faces within 0.3 m, another walk surface at about the cut's height: a path that
+    // ramps down to meet the cut, or the overlapping end of the next piece of the same way. So no
+    // wall or coping crosses a junction's mouth.
+    boundary(
+      shape,
+      ({ p0, p1, mid, lengthM }, nx, ny) => {
+        const zm = z(mid);
+        if (zm - ground(mid) > -0.02) return;
+        for (const out of [0.05, 0.3]) {
+          const q = { x: mid.x + nx * out, y: mid.y + ny * out };
+          for (const i of m.floorIndex.search(q.x, q.y, q.x, q.y)) {
+            const floor = m.floors[i]!;
+            if (
+              floor.shape &&
+              floor.shape !== shape &&
+              floor.inside(q) &&
+              Math.abs(floor.z(q) - zm) < 0.2
+            )
+              return;
+          }
+        }
+        const z0 = z(p0),
+          z1 = z(p1);
+        quad(
+          deck,
+          [p0.x, z0 - 0.2, p0.y],
+          [p1.x, z1 - 0.2, p1.y],
+          [p1.x, ground(p1) + size.copingM, p1.y],
+          [p0.x, ground(p0) + size.copingM, p0.y],
+        );
+        counts.bankWallM += lengthM;
+      },
+      0.25,
+    );
   }
   // Bridges: groups of raised ways joined at a raised walk node (not through the ground).
   const parent = new Map<string, string>();
