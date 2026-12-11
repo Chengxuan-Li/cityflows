@@ -41,8 +41,9 @@ function radialTexture(size = 64) {
 // TASK-516: while the ground is wet (CF_WEATHER, wet-snow.ts), each street lamp is also drawn
 // reflected in it: its pool's quad reaches `poolReach` times further, and the wet paving and its
 // puddles take the lamp's head (over the pool, at the height street.ts sized the pool by) as a point
-// light's GGX highlight, falling off as the inverse square of the distance from it. Seen from afar
-// the highlight stretches toward the viewer, as a lamp's reflection does on a wet street. Lamps more
+// light's GGX highlight, falling off as the inverse square of the distance from it: a narrow streak
+// in standing water, scattered specks on the wet paving's grains (cfwShine). Seen from afar the
+// highlight stretches toward the viewer, as a lamp's reflection does on a wet street. Lamps more
 // than 300 to 800 m away keep their plain pool: their reflections are a few pixels, and the reach's
 // extra area is what a wet night costs.
 const poolWetVertex = `
@@ -75,7 +76,9 @@ const poolWetLight = `
   if (poolDisc <= 0.0 && dot(reflect(-v, up), l) < 0.4) discard;
   vec3 ground = ${surfaceCall('road', 'vec3(0.0)', 'vPoolWorld', 'up', '1.0', '0.0')};
   vec3 n = cfwNormal(vPoolWorld, up);
-  float shine = max(cfwPuddle, cfwWet * 0.35);
+  // The lamp in standing water, drawn out by a grazing view into a streak; on wet paving in its
+  // grains' specks.
+  float shine = cfwShine();
   float glint = shine * cfwSpecular(n, l, v, cfwRoughness()) * clamp(dot(n, l), 0.0, 1.0) * falloff;
   outgoingLight = diffuseColor.rgb * diffuseColor.a * (poolDisc + 3.0 * glint);
   diffuseColor.a = 1.0;

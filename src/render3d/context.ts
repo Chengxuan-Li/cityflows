@@ -411,6 +411,44 @@ export function wallPieces(feature: Wall, palette: MapPalette): BufferGeometry[]
   return pieces;
 }
 
+/** TASK-516: how a building piece rises under a roof's snow, as wet-snow.ts's building code reads
+ * `snowLip`: -1 rises; over 500, a wall under a flat roof whose top is at snowLip - 1000, whose top
+ * rises and shows the snow's lip; 0 stays. A roof rises whole; the walls under a pitched roof
+ * rise at their top; a plain block's top rises and its walls are under a flat roof. */
+function snowLip(geometry: BufferGeometry, how: 'roof' | 'flat walls' | 'pitched walls' | 'block') {
+  const p = geometry.getAttribute('position');
+  const n = geometry.getAttribute('normal');
+  let top = -Infinity;
+  for (let i = 0; i < p.count; i++) top = Math.max(top, p.getY(i));
+  const values = new Float32Array(p.count);
+  for (let i = 0; i < p.count; i++)
+    values[i] =
+      how === 'roof'
+        ? -1
+        : how === 'pitched walls'
+          ? p.getY(i) >= top - 0.01
+            ? -1
+            : 0
+          : how === 'block' && n && Math.abs(n.getY(i)) > 0.5
+            ? n.getY(i) > 0
+              ? -1
+              : 0
+            : top + 1000;
+  geometry.setAttribute('snowLip', new Float32BufferAttribute(values, 1));
+  return geometry;
+}
+
+/** Gives the pieces without a `snowLip` one that stays, so they merge with those that have one. */
+function withSnowLips(geometries: BufferGeometry[]) {
+  for (const g of geometries)
+    if (!g.getAttribute('snowLip'))
+      g.setAttribute(
+        'snowLip',
+        new Float32BufferAttribute(new Float32Array(g.getAttribute('position').count), 1),
+      );
+  return geometries;
+}
+
 function merged(geometries: BufferGeometry[]) {
   const geometry = geometries.length
     ? mergeGeometries(geometries, false)!
@@ -512,7 +550,9 @@ export function buildContext(
           curveSegments: 1,
         }).rotateX(-Math.PI / 2);
         if (terrain?.grid || low) geometry.translate(0, base + low, 0);
-        buildings.push(paint(geometry, palette.context.building, palette.context.buildingEdge));
+        buildings.push(
+          snowLip(paint(geometry, palette.context.building, palette.context.buildingEdge), 'block'),
+        );
         if (landings) {
           detailed.push(
             elevatorShaft(piece.rings, low, total, landings, palette).translate(0, base, 0),
@@ -548,6 +588,7 @@ export function buildContext(
             ? palette.buildings.roofs[piece.roof!.material!]!
             : defaultRoof;
         const parts = [windowInfo(paint(roof.roof, roofColour), undefined, 0, [kind])];
+        const walls: BufferGeometry[] = [];
         if (canopy) roof.infill.dispose();
         else parts.push(windowInfo(paint(roof.infill, wallColour), undefined, 0, [kind]));
         if (canopy) {
@@ -562,8 +603,15 @@ export function buildContext(
             .translate(0, roof.wallHeightM - 0.2, 0);
           parts.push(windowInfo(paint(slab, roofColour), undefined, 0, [kind]));
         } else if (roof.wallHeightM > minimum)
-          parts.push(paint(facade(piece, minimum, roof.wallHeightM, kind), wallColour));
-        for (const part of parts) detailed.push(part.translate(0, base, 0));
+          walls.push(paint(facade(piece, minimum, roof.wallHeightM, kind), wallColour));
+        for (const part of parts) detailed.push(snowLip(part.translate(0, base, 0), 'roof'));
+        for (const wall of walls)
+          detailed.push(
+            snowLip(
+              wall.translate(0, base, 0),
+              roof.shape === 'flat' ? 'flat walls' : 'pitched walls',
+            ),
+          );
         roofStats.shapes[roof.shape] = (roofStats.shapes[roof.shape] ?? 0) + 1;
         if (roof.fallbackReason)
           roofStats.fallbacks[roof.fallbackReason] =
@@ -630,8 +678,8 @@ export function buildContext(
     );
     ground.push(paint(geometry, color));
   }
-  const legacy = windowInfo(merged(buildings)),
-    details = merged(detailed);
+  const legacy = windowInfo(merged(withSnowLips(buildings))),
+    details = merged(withSnowLips(detailed));
   return {
     buildings: legacy,
     detailedBuildings: details,

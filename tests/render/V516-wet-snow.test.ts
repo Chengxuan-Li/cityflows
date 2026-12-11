@@ -1,4 +1,11 @@
-import { MeshBasicMaterial, MeshLambertMaterial, ShaderLib } from 'three';
+import {
+  BufferGeometry,
+  Float32BufferAttribute,
+  Mesh,
+  MeshBasicMaterial,
+  MeshLambertMaterial,
+  ShaderLib,
+} from 'three';
 import { describe, expect, test } from 'vitest';
 import {
   currentPreset,
@@ -7,16 +14,19 @@ import {
   qualityPresets,
   type VisualSettings,
 } from '../../src/render/lighting';
-import { buildingMaterial, groundMaterial } from '../../src/render3d/context';
+import { buildContext, buildingMaterial, groundMaterial } from '../../src/render3d/context';
+import { drainCorner, drainMap } from '../../src/render3d/drain-map';
+import { bankPieces, bankShape } from '../../src/render3d/snow-banks';
 import { fairWeather } from '../../src/render3d/effects';
 import { buildPools } from '../../src/render3d/lights';
 import { fragmentTail } from '../../src/render3d/style-looks';
 import { weatherOf } from '../../src/render3d/weather';
 import {
   drySurfaces,
-  puddleLevel,
-  relief,
+  snowDepthM,
+  standing,
   stepSurfaces,
+  surfaceRules,
   surfaceKinds,
   surfaceTarget,
   surfaceTimes,
@@ -117,19 +127,143 @@ describe('V516 build-up and fade', () => {
   });
 });
 
+/** The share of a field of points where water stands, with the drainage map's `hollow`. */
+const standingShare = (hollow: number, fill = 1, pool = surfaceRules.road.pool) => {
+  let wet = 0,
+    all = 0;
+  for (let i = 0; i < 250; i++)
+    for (let j = 0; j < 250; j++, all++)
+      if (standing(hollow, i * 1.37 - 40, j * 1.41 + 25, fill, pool)) wet++;
+  return wet / all;
+};
+
 describe('V516 puddles', () => {
-  test('full puddles cover about their share of flat paving, filling the relief’s hollows', () => {
-    const samples: number[] = [];
-    for (let i = 0; i < 300; i++)
-      for (let j = 0; j < 300; j++) samples.push(relief(i * 0.37 - 40, j * 0.41 + 25));
-    for (const share of [0.06, 0.08, 0.12]) {
-      const level = puddleLevel(share);
-      const covered = samples.filter((r) => r < level).length / samples.length;
-      expect(covered).toBeGreaterThan(share - 0.03);
-      expect(covered).toBeLessThan(share + 0.03);
+  test('water stands along the gutters and in corners, rarely in the open carriageway', () => {
+    // The drainage map's hollow: 0 in the open, a half at the kerb, three quarters in a corner.
+    const open = standingShare(0),
+      kerb = standingShare(0.5),
+      corner = standingShare(0.75);
+    expect(open).toBeGreaterThan(0.005);
+    expect(open).toBeLessThan(0.05);
+    expect(kerb).toBeGreaterThan(0.6);
+    expect(kerb).toBeLessThan(0.9);
+    expect(corner).toBeGreaterThan(0.9);
+    // A metre into the carriageway (sigma 1.6 m: a hollow of about 0.27) about a third.
+    expect(standingShare(0.27)).toBeGreaterThan(0.2);
+    expect(standingShare(0.27)).toBeLessThan(0.5);
+  });
+
+  test('the puddles fill with the rain and need flat paving that drains somewhere', () => {
+    expect(standingShare(0.5, 0)).toBe(0);
+    expect(standingShare(0.5, 0.5)).toBeLessThan(standingShare(0.5, 1));
+    expect(standingShare(0.5, 1, 0)).toBe(0);
+    for (const kind of ['ground', 'place', 'tree', 'vehicle'] as const)
+      expect(surfaceRules[kind].pool).toBe(0);
+    expect(surfaceRules.road.drain).toBe('gutter');
+    expect(surfaceRules.walk.drain).toBe('wall');
+    expect(surfaceRules.building.drain).toBe('roof');
+  });
+
+  test('the drainage map keeps its square while the view stays in its middle', () => {
+    const first = drainCorner({ x: 10, z: -20 });
+    expect(first.x % drainMap.stepM).toBe((-drainMap.sizeM / 2) % drainMap.stepM);
+    expect(first.x + drainMap.sizeM / 2).toBe(0);
+    expect(drainCorner({ x: 80, z: 60 }, first)).toBe(first);
+    const moved = drainCorner({ x: 300, z: -20 }, first);
+    expect(moved).not.toBe(first);
+    expect(moved.x + drainMap.sizeM / 2).toBe(320);
+  });
+});
+
+/** A mesh of the triangles `[x, z][][]`, flat at height `y`. */
+function flat(triangles: [number, number][][], y = 0) {
+  const position: number[] = [];
+  for (const t of triangles) for (const [x, z] of t) position.push(x, y, z);
+  return new Mesh(
+    new BufferGeometry().setAttribute('position', new Float32BufferAttribute(position, 3)),
+  );
+}
+const quad = (x0: number, z0: number, x1: number, z1: number): [number, number][][] => [
+  [
+    [x0, z0],
+    [x1, z0],
+    [x1, z1],
+  ],
+  [
+    [x0, z0],
+    [x1, z1],
+    [x0, z1],
+  ],
+];
+
+describe('V516 snow', () => {
+  test('snow covers evenly and clears off roads and walks', () => {
+    for (const kind of ['road', 'marking', 'walk', 'deck'] as const)
+      expect(surfaceRules[kind].cleared).toBe(true);
+    for (const kind of ['ground', 'place', 'surroundings', 'building', 'tree', 'vehicle'] as const)
+      expect(surfaceRules[kind].cleared).toBe(false);
+  });
+
+  test('banks lie along the outer edges of walks and roads, never inside them', () => {
+    // A road 0 to 7 m across and a walk 7 to 10 m beside it, each 20 m long; the walk in two
+    // overlapping pieces, as walk links overlap at their joins.
+    const road = flat(quad(0, 0, 7, 20));
+    const walk = flat([...quad(7, 0, 10, 12), ...quad(7, 10, 10, 20)], 0.12);
+    const pieces = bankPieces([walk], [road]);
+    const sides = new Set<string>();
+    for (const p of pieces) {
+      const x = (p.a[0] + p.b[0]) / 2,
+        z = (p.a[2] + p.b[2]) / 2;
+      // Along the kerb (x 7, banked by the walk on the road's side), the walk's back (x 10) and
+      // the road's far edge (x 0); the ends at z 0 and 20 too. None at the walk's join (z 10, 12).
+      if (Math.abs(x - 7) < 0.01) sides.add(`kerb ${p.out[0]}`);
+      else if (Math.abs(x - 10) < 0.01) sides.add(`back ${p.out[0]}`);
+      else if (Math.abs(x) < 0.01) sides.add(`far ${p.out[0]}`);
+      else expect(Math.min(Math.abs(z), Math.abs(z - 20))).toBeLessThan(0.01);
+      expect(Math.hypot(p.b[0] - p.a[0], p.b[2] - p.a[2])).toBeLessThanOrEqual(
+        bankShape.pieceM + 1e-6,
+      );
+      expect(p.ha).toBeGreaterThanOrEqual(0.45);
+      expect(p.ha).toBeLessThanOrEqual(1);
     }
-    expect(puddleLevel(0)).toBe(0);
-    expect(puddleLevel(0.06)).toBeLessThan(puddleLevel(0.12));
+    expect(sides).toEqual(new Set(['kerb -1', 'back 1', 'far -1']));
+    // The walk's pieces lie at its height.
+    expect(pieces.filter((p) => Math.abs(p.a[1] - 0.12) < 1e-6).length).toBeGreaterThan(0);
+  });
+
+  test('a roof rises with its snow and the walls under a flat one show its lip', () => {
+    const context = buildContext([
+      {
+        kind: 'area',
+        class: 'building',
+        sub: 'apartments',
+        rings: [
+          [
+            { x: 0, y: 0 },
+            { x: 20, y: 0 },
+            { x: 20, y: 12 },
+            { x: 0, y: 12 },
+          ],
+        ],
+        heightM: 15,
+      },
+    ]);
+    for (const geometry of [context.detailedBuildings, context.buildings]) {
+      const lip = geometry.getAttribute('snowLip');
+      const position = geometry.getAttribute('position');
+      const normal = geometry.getAttribute('normal');
+      expect(lip.count).toBe(position.count);
+      for (let i = 0; i < lip.count; i++) {
+        const v = lip.getX(i);
+        if (Math.abs(normal.getY(i)) > 0.5) {
+          if (normal.getY(i) > 0) expect(v).toBe(-1);
+        } else expect(v).toBe(15 + 1000);
+      }
+    }
+    expect(snowDepthM).toBeGreaterThan(0.2);
+    context.buildings.dispose();
+    context.detailedBuildings.dispose();
+    context.ground.dispose();
   });
 });
 
@@ -176,6 +310,9 @@ describe('V516 shaders', () => {
         expect(shader.fragmentShader).not.toBe(plain.fragmentShader);
         expect(shader.fragmentShader).toContain('#define RE_Direct RE_Direct_Wet');
         expect(withoutWeather(shader.fragmentShader)).toBe(withoutWeather(plain.fragmentShader));
+        // A building's roof rises under snow (snowLip), in its vertex code: out with CF_WEATHER too.
+        if (kind === 'building') expect(shader.vertexShader).toContain('snowLip');
+        expect(withoutWeather(shader.vertexShader)).toBe(withoutWeather(plain.vertexShader));
         expect(shader.uniforms.surfWet).toBe(surfaceUniforms.surfWet);
         expect(weatherMaterial(material, kind, false)).toBe(true);
         expect(material.defines).toEqual({});

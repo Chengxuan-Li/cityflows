@@ -1253,7 +1253,7 @@ function surfaceWeather(style: DrawnStyle, e: Element) {
   const surroundings = kind === 'surroundings';
   const call = surroundings
     ? surfaceCall(kind, 'base', 'wp', 'sw', 'cfwPaved', '(1.0 - sBlue)')
-    : surfaceCall(kind, 'base', 'wp', 'sw');
+    : surfaceCall(kind, 'base', 'wp', 'sw', '1.0', '1.0', kind === 'building' ? 'vCfwLip' : '-1.0');
   const before = `#ifdef CF_WEATHER
     ${
       surroundings
@@ -1278,10 +1278,10 @@ function surfaceWeather(style: DrawnStyle, e: Element) {
         cfwR = normalize(cfwR);
         vec3 cfwEnv = ${styleSky('cfwR')};
         ${style === 'diorama' ? 'cfwEnv = mix(vec3(dot(cfwEnv, vec3(0.299, 0.587, 0.114))), cfwEnv, 0.55) * 0.85;' : ''}
-        col = mix(col, cfwEnv, cfwK);
+        col = mix(col, cfwEnv * mix(1.0, 0.85, cfwPuddle), cfwK);
       }
       vec3 cfwNv = normalize((viewMatrix * vec4(cfwN, 0.0)).xyz);
-      col += styleSunColour * shade * (1.0 - styleNight) * max(cfwPuddle, cfwWet * 0.5)
+      col += styleSunColour * shade * (1.0 - styleNight) * cfwShine()
         * clamp(dot(cfwNv, styleSunView), 0.0, 1.0)
         * min(cfwSpecular(cfwNv, styleSunView, normalize(vViewPosition), cfwRoughness()), 40.0)
         * ${style === 'model' ? 'mix(0.5, 1.0, styleHdr)' : '0.5'};

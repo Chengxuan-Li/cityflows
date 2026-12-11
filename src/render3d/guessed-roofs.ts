@@ -90,6 +90,8 @@ function attributes(geometry: BufferGeometry, colour: [number, number, number], 
   g.setAttribute('windowInfo', new Float32BufferAttribute(new Float32Array(count * 3), 3));
   g.setAttribute('windowSeed', new Float32BufferAttribute(new Float32Array(count).fill(seed), 1));
   g.setAttribute('facade', new Float32BufferAttribute(new Float32Array(count * 4), 4));
+  // TASK-516: rises whole with the snow, as context.ts's roofs (`snowLip`).
+  g.setAttribute('snowLip', new Float32BufferAttribute(new Float32Array(count).fill(-1), 1));
   g.clearGroups();
   return g;
 }
