@@ -1,6 +1,12 @@
 import {
+  DataTexture,
+  LinearFilter,
+  LinearMipmapLinearFilter,
   Matrix4,
   MeshLambertMaterial,
+  RepeatWrapping,
+  RGBAFormat,
+  UnsignedByteType,
   Vector2,
   Vector4,
   type BufferGeometry,
@@ -100,15 +106,14 @@ export const currentMS: Record<string, number> = { river: 0.8, stream: 0.5, cana
 
 /** TASK-522: the smoke field of cat's-paws and slicks (see the header): its size across the
  * wind, m, and how much longer it is along it; the warp; the share of the wind speed it drifts at;
- * how fast it changes shape, noise cells a second; and the noise values mapped to 0 and 1. */
+ * and the noise values mapped to 0 and 1. */
 export const smoke = {
   scaleM: 14,
-  stretch: 2.2,
+  stretch: 1.5,
   warp: 1.4,
   driftShare: 0.15,
-  evolvePerS: 0.003,
-  low: 0.32,
-  high: 0.68,
+  low: 0.3,
+  high: 0.7,
 };
 
 /** How the smoke field drifts under `wind`, m/s (x east, z south). */
@@ -118,7 +123,7 @@ export const smokeDrift = (wind: WaterWind) => ({
 });
 
 const fract = (x: number) => x - Math.floor(x);
-/** The shader's `waterHash`: Dave Hoskins's hash12 ("Hash without Sine", MIT). */
+/** Dave Hoskins's hash12 ("Hash without Sine", MIT), as the shader's `waterHash`. */
 function hash(x: number, y: number) {
   let a = fract(x * 0.1031),
     b = fract(y * 0.1031),
@@ -129,19 +134,28 @@ function hash(x: number, y: number) {
   c += d;
   return fract((a + b) * c);
 }
-function valueNoise(x: number, y: number) {
+/** `hash` on a lattice that repeats every `period` cells. */
+const wrapped = (x: number, y: number, period: number) =>
+  hash(((x % period) + period) % period, ((y % period) + period) % period);
+/** Value noise (smoothstep fade) repeating every `period` cells. */
+function valueNoise(x: number, y: number, period: number) {
   const ix = Math.floor(x),
     iy = Math.floor(y);
   const fx = x - ix,
     fy = y - iy;
   const ux = fx * fx * (3 - 2 * fx),
     uy = fy * fy * (3 - 2 * fy);
-  const a = hash(ix, iy) + (hash(ix + 1, iy) - hash(ix, iy)) * ux;
-  const b = hash(ix, iy + 1) + (hash(ix + 1, iy + 1) - hash(ix, iy + 1)) * ux;
+  const h00 = wrapped(ix, iy, period),
+    h10 = wrapped(ix + 1, iy, period),
+    h01 = wrapped(ix, iy + 1, period),
+    h11 = wrapped(ix + 1, iy + 1, period);
+  const a = h00 + (h10 - h00) * ux;
+  const b = h01 + (h11 - h01) * ux;
   return a + (b - a) * uy;
 }
-/** The shader's `waterNoiseGradient`: value noise's gradient with the quintic fade. */
-function noiseGradient(x: number, y: number) {
+/** The gradient of value noise with the quintic fade (the shader's `waterNoiseGradient`),
+ * repeating every `period` cells. */
+function noiseGradient(x: number, y: number, period: number) {
   const ix = Math.floor(x),
     iy = Math.floor(y);
   const fx = x - ix,
@@ -150,10 +164,10 @@ function noiseGradient(x: number, y: number) {
     uy = fy * fy * fy * (fy * (fy * 6 - 15) + 10);
   const dx = 30 * fx * fx * (fx * (fx - 2) + 1),
     dy = 30 * fy * fy * (fy * (fy - 2) + 1);
-  const a = hash(ix, iy),
-    b = hash(ix + 1, iy),
-    c = hash(ix, iy + 1),
-    d = hash(ix + 1, iy + 1);
+  const a = wrapped(ix, iy, period),
+    b = wrapped(ix + 1, iy, period),
+    c = wrapped(ix, iy + 1, period),
+    d = wrapped(ix + 1, iy + 1, period);
   const k4 = a - b - c + d;
   return [dx * (b - a + k4 * uy), dy * (c - a + k4 * ux)] as const;
 }
@@ -162,8 +176,70 @@ const smoothstep = (a: number, b: number, x: number) => {
   return t * t * (3 - 2 * t);
 };
 
+/** TASK-522 round 2: the ripples' and the smoke's noise, baked once into a texture that repeats
+ * every `period` noise cells, `texels` across: a texture read costs the GPU far less than the
+ * hashes it replaces. Red and green: the ripples' slope (value noise's gradient, as
+ * `waterNoiseGradient`, over ±`slope`); blue: the smoke field's noise before its smoothstep. */
+export const waterNoise = { texels: 256, period: 16, slope: 2.5 };
+function bakeWaterNoise() {
+  const { texels, period, slope } = waterNoise;
+  const bytes = new Uint8Array(texels * texels * 4);
+  const byte = (x: number) => Math.round(Math.min(1, Math.max(0, x)) * 255);
+  for (let j = 0; j < texels; j++)
+    for (let i = 0; i < texels; i++) {
+      const u0 = (i / texels) * period,
+        v0 = (j / texels) * period;
+      const [gu, gv] = noiseGradient(u0, v0, period);
+      // Domain-warped (Quilez's fbm of fbm): one gradient moves the two octaves.
+      const [wu, wv] = noiseGradient(u0 + 1.7, v0 + 9.2, period);
+      const u = u0 + smoke.warp * 0.35 * wu,
+        v = v0 + smoke.warp * 0.35 * wv;
+      const f =
+        0.62 * valueNoise(u, v, period) + 0.38 * valueNoise(2 * u + 5, 2 * v + 5, 2 * period);
+      const k = (j * texels + i) * 4;
+      bytes[k] = byte(0.5 + gu / (2 * slope));
+      bytes[k + 1] = byte(0.5 + gv / (2 * slope));
+      bytes[k + 2] = byte(f);
+      bytes[k + 3] = 255;
+    }
+  return bytes;
+}
+const noiseBytes = bakeWaterNoise();
+function noiseTexture() {
+  const texture = new DataTexture(
+    noiseBytes,
+    waterNoise.texels,
+    waterNoise.texels,
+    RGBAFormat,
+    UnsignedByteType,
+  );
+  texture.wrapS = texture.wrapT = RepeatWrapping;
+  texture.magFilter = LinearFilter;
+  texture.minFilter = LinearMipmapLinearFilter;
+  texture.generateMipmaps = true;
+  texture.needsUpdate = true;
+  return texture;
+}
+/** The baked smoke noise at (u, v) noise cells, bilinear as the GPU reads it near by. */
+function smokeNoise(u: number, v: number) {
+  const { texels, period } = waterNoise;
+  const x = (u / period) * texels - 0.5,
+    y = (v / period) * texels - 0.5;
+  const ix = Math.floor(x),
+    iy = Math.floor(y);
+  const fx = x - ix,
+    fy = y - iy;
+  const at = (i: number, j: number) =>
+    noiseBytes[
+      ((((j % texels) + texels) % texels) * texels + (((i % texels) + texels) % texels)) * 4 + 2
+    ]! / 255;
+  const a = at(ix, iy) + (at(ix + 1, iy) - at(ix, iy)) * fx;
+  const b = at(ix, iy + 1) + (at(ix + 1, iy + 1) - at(ix, iy + 1)) * fx;
+  return a + (b - a) * fy;
+}
+
 /** The smoke field at (x, z) at `timeS` under `wind` on still water, 0 (a cat's-paw) to 1 (a
- * slick): the shader's `waterSmokeAt` (double precision here, single there). */
+ * slick): the shader's `waterSmokeAt` near by. */
 export function smokeAt(x: number, z: number, timeS: number, wind: WaterWind) {
   const drift = smokeDrift(wind);
   const px = x - drift.x * timeS,
@@ -171,14 +247,9 @@ export function smokeAt(x: number, z: number, timeS: number, wind: WaterWind) {
   const w = Math.hypot(wind.toward.x, wind.toward.z);
   const wx = wind.toward.x / w,
     wz = wind.toward.z / w;
-  let u = (px * wx + pz * wz) / smoke.stretch / smoke.scaleM;
-  let v = (-px * wz + pz * wx) / smoke.scaleM;
-  const e = timeS * smoke.evolvePerS;
-  const [warpU, warpV] = noiseGradient(u + 1.7 + e, v + 9.2 + e);
-  u += smoke.warp * 0.35 * warpU;
-  v += smoke.warp * 0.35 * warpV;
-  const f = 0.62 * valueNoise(u, v) + 0.38 * valueNoise(2.03 * u + 5.1, 2.03 * v + 5.1);
-  return smoothstep(smoke.low, smoke.high, f);
+  const u = (px * wx + pz * wz) / smoke.stretch / smoke.scaleM;
+  const v = (-px * wz + pz * wx) / smoke.scaleM;
+  return smoothstep(smoke.low, smoke.high, smokeNoise(u, v));
 }
 
 /** Sets the wave heights and lengths of a water surface (its `fetch` per vertex, kept in
@@ -216,6 +287,8 @@ export const waterUniforms = {
    * lies (x, z of its corner, one over its width and depth; zero width: none). */
   waterShore: { value: null as Texture | null },
   waterShoreRect: { value: new Vector4(0, 0, 0, 0) },
+  /** TASK-522: the baked ripple and smoke noise (`waterNoise`). */
+  waterNoise: { value: noiseTexture() as Texture },
 };
 
 const vertexDeclarations = `
@@ -239,7 +312,7 @@ const f = (x: number) => x.toFixed(4);
 const fragmentDeclarations = `
 uniform float waterTime, waterRain, waterWindMs, reflectScene, reflectHeight, reflectLods, tanHalfFov;
 uniform vec2 waterWind;
-uniform sampler2D reflectMap, reflectDepth;
+uniform sampler2D reflectMap, reflectDepth, waterNoise;
 uniform mat4 reflectTextureMatrix, reflectView, reflectProjectionInverse;
 varying vec3 vWaterWorld, vFlow, vReflectView;
 varying vec2 vWave;
@@ -262,13 +335,16 @@ const float WATER_CYCLE = 6.0;
 // TASK-522: the smoke field (smoke in the TypeScript above) and the ripples' slope amplitude in a
 // cat's-paw and on a slick, at 3 m/s.
 const float SMOKE_SCALE = ${f(smoke.scaleM)}, SMOKE_STRETCH = ${f(smoke.stretch)}, SMOKE_WARP = ${f(smoke.warp)};
-const float SMOKE_DRIFT = ${f(smoke.driftShare)}, SMOKE_EVOLVE = ${f(smoke.evolvePerS)};
+const float SMOKE_DRIFT = ${f(smoke.driftShare)};
 const float SMOKE_LOW = ${f(smoke.low)}, SMOKE_HIGH = ${f(smoke.high)};
 const float RIPPLE_PAW = 0.05, RIPPLE_SLICK = 0.014;
 // On flowing water the smoke drifts with the current in two layers of a 12 s cycle, as the waves
 // do, but each stands alone but for an eighth of the cycle round each cross-fade, so that most
 // frames draw one (the weights hang on the time alone: the whole frame takes the same branch).
 const float SMOKE_CYCLE = 12.0, SMOKE_FADE = 0.125;
+// The baked noise (waterNoise in the TypeScript above): its period in noise cells, its texels
+// across, and the slope its red and green span.
+const float NOISE_PERIOD = ${f(waterNoise.period)}, NOISE_TEXELS = ${f(waterNoise.texels)}, NOISE_SLOPE = ${f(waterNoise.slope)};
 
 // Dave Hoskins's "Hash without Sine" (MIT): arithmetic only, cheaper than a sine on the GPU.
 float waterHash( vec2 p ) {
@@ -286,26 +362,24 @@ vec2 waterNoiseGradient( vec2 p ) {
   float k4 = a - b - c + d;
   return du * vec2( b - a + k4 * u.y, c - a + k4 * u.x );
 }
-float waterValue( vec2 p ) {
-  vec2 i = floor( p ), f = fract( p );
-  vec2 u = f * f * ( 3.0 - 2.0 * f );
-  return mix( mix( waterHash( i ), waterHash( i + vec2( 1.0, 0.0 ) ), u.x ),
-    mix( waterHash( i + vec2( 0.0, 1.0 ) ), waterHash( i + vec2( 1.0, 1.0 ) ), u.x ), u.y );
+// The baked noise at 'cells' noise cells, for a pixel 'cellsPerPixel' cells across: the mip level
+// set here rather than by the screen's derivatives, which the branches below leave undefined.
+vec4 waterNoiseAt( vec2 cells, float cellsPerPixel ) {
+  float lod = log2( max( cellsPerPixel * NOISE_TEXELS / NOISE_PERIOD, 1.0 ) );
+  return textureLod( waterNoise, cells / NOISE_PERIOD, lod );
 }
-// TASK-522: the smoke field at p (m, already moved by its drift): domain-warped value noise in the
-// wind's frame, longer along the wind, changing shape slowly; 0 in a cat's-paw, 1 on a slick.
-float waterSmokeAt( vec2 p ) {
+// TASK-522: the smoke field at p (m, already moved by its drift) for a pixel 'pixel' m across:
+// domain-warped value noise (baked) in the wind's frame, longer along the wind; 0 in a cat's-paw,
+// 1 on a slick.
+float waterSmokeAt( vec2 p, float pixel ) {
   vec2 w = normalize( waterWind );
   vec2 u = vec2( dot( p, w ) / SMOKE_STRETCH, dot( p, vec2( -w.y, w.x ) ) ) / SMOKE_SCALE;
-  float e = waterTime * SMOKE_EVOLVE;
-  u += SMOKE_WARP * 0.35 * waterNoiseGradient( u + vec2( 1.7, 9.2 ) + e );
-  float f = 0.62 * waterValue( u ) + 0.38 * waterValue( 2.03 * u + 5.1 );
-  return smoothstep( SMOKE_LOW, SMOKE_HIGH, f );
+  return smoothstep( SMOKE_LOW, SMOKE_HIGH, waterNoiseAt( u, pixel / SMOKE_SCALE ).b );
 }
 // The smoke field drifting with the gusts (not the current) at p: for a style that samples it
 // elsewhere than this fragment.
 float waterSmokeHere( vec2 p ) {
-  return waterSmokeAt( p - normalize( waterWind ) * waterWindMs * SMOKE_DRIFT * waterTime );
+  return waterSmokeAt( p - normalize( waterWind ) * waterWindMs * SMOKE_DRIFT * waterTime, 0.0 );
 }
 // One directional wave of wavelength λ and slope amplitude s (a k), travelling at the deep-water
 // speed. Shorter than four pixels, it fades and its slope variance s² / 2 becomes roughness.
@@ -327,7 +401,10 @@ vec2 waterSlope( vec2 p, float pixel, float ripple, inout float lost ) {
     float keep = clamp( lambda / ( 4.0 * pixel ) - 1.0, 0.0, 1.0 );
     lost += 0.35 * ripple * ripple * ( 1.0 - keep * keep );
     if ( keep <= 0.0 ) continue;
-    vec2 g = waterNoiseGradient( q / vec2( lambda, 2.6 * lambda ) - vec2( waterTime * ( i == 0 ? 0.18 : 0.3 ), 0.0 ) + float( i ) * 7.3 );
+    // The baked slope; the shorter octave turned a little, so the two do not line up.
+    vec2 cells = q / vec2( lambda, 2.6 * lambda ) - vec2( waterTime * ( i == 0 ? 0.18 : 0.3 ), 0.0 ) + float( i ) * 7.3;
+    if ( i == 1 ) cells = mat2( 0.8, 0.6, -0.6, 0.8 ) * cells;
+    vec2 g = ( waterNoiseAt( cells, pixel / lambda ).rg * 2.0 - 1.0 ) * NOISE_SLOPE;
     vec2 r = ripple * keep * vec2( g.x, g.y / 2.6 );
     slope += w * r.x + across * r.y;
   }
@@ -364,8 +441,8 @@ void waterSurface() {
     float c0 = fract( waterTime / SMOKE_CYCLE ), c1 = fract( c0 + 0.5 );
     float v0 = clamp( ( 0.25 - abs( c0 - 0.5 ) ) / SMOKE_FADE + 0.5, 0.0, 1.0 );
     waterSmokeM = 0.0;
-    if ( v0 > 0.0 ) waterSmokeM += v0 * waterSmokeAt( gusts - current * ( c0 * SMOKE_CYCLE ) );
-    if ( v0 < 1.0 ) waterSmokeM += ( 1.0 - v0 ) * waterSmokeAt( gusts - current * ( c1 * SMOKE_CYCLE ) );
+    if ( v0 > 0.0 ) waterSmokeM += v0 * waterSmokeAt( gusts - current * ( c0 * SMOKE_CYCLE ), pixel );
+    if ( v0 < 1.0 ) waterSmokeM += ( 1.0 - v0 ) * waterSmokeAt( gusts - current * ( c1 * SMOKE_CYCLE ), pixel );
     waterSmokeM *= 1.0 - 0.8 * waterRain;
     float t0 = fract( waterTime / WATER_CYCLE ), t1 = fract( t0 + 0.5 );
     float w0 = 1.0 - abs( 2.0 * t0 - 1.0 );
@@ -376,12 +453,12 @@ void waterSurface() {
     slope = mix( s1, s0, w0 );
     lost = mix( lost1, lost0, w0 );
   } else {
-    waterSmokeM = waterSmokeAt( gusts ) * ( 1.0 - 0.8 * waterRain );
+    waterSmokeM = waterSmokeAt( gusts, pixel ) * ( 1.0 - 0.8 * waterRain );
     slope = waterSlope( p, pixel, mix( RIPPLE_PAW, RIPPLE_SLICK, waterSmokeM ) * breeze, lost );
   }
   waterN = normalize( vec3( -slope.x, 1.0, -slope.y ) );
   waterNView = normalize( ( viewMatrix * vec4( waterN, 0.0 ) ).xyz );
-  waterSigma2 = lost + 0.003 + 0.004 * ( 1.0 - waterSmokeM ) + 0.02 * waterRain;
+  waterSigma2 = lost + 0.003 + 0.006 * ( 1.0 - waterSmokeM ) + 0.02 * waterRain;
 }
 // The blur's widest mip level: a drawn style may hold it lower (style-looks.ts).
 float waterLodCap = 32.0;
@@ -479,8 +556,11 @@ float waterFresnel = 0.0201 + 0.9799 * pow( 1.0 - waterCos, 5.0 );
 vec3 waterRay = reflect( -waterView, waterN );
 // A cat's-paw's ripples turn most of its facets' rays up: it mirrors the sky higher up, bluer and
 // darker than a slick's horizon (TASK-522).
-waterRay.y = abs( waterRay.y ) + 0.12 * ( 1.0 - waterSmokeM );
+waterRay.y = abs( waterRay.y ) + 0.22 * ( 1.0 - waterSmokeM );
 vec3 waterEnvironment = skyColour( normalize( waterRay ) );
+// ... and others turn theirs down, onto the far bank and the water, darker than the sky that
+// replaces them here (the sky alone: the reflected scene draws the bank where it has it).
+waterEnvironment *= mix( 0.75, 1.0, waterSmokeM );
 if ( reflectScene > 0.5 ) {
   vec4 scene = waterStreaks( waterN, waterSigma2 );
   // The target is cleared to transparent black, so its colours carry their coverage.
@@ -489,9 +569,11 @@ if ( reflectScene > 0.5 ) {
 // Calm water reads as a near mirror: at the map's 30 to 60 degrees Fresnel gives 2 to 6%, yet a
 // photograph of a canal from there shows its reflections clearly, because the water itself is dark
 // and the eye and the camera adapt to it. With no such adaptation here, the reflection is raised to
-// WATER_MIRROR on calm water, fading as the waves roughen it; a slick at 1.15 of it, a cat's-paw at
-// 0.5 (TASK-522).
-float waterReflectance = max( waterFresnel, WATER_MIRROR * mix( 0.5, 1.15, waterSmokeM ) * exp( -waterSigma2 / WATER_MIRROR_SIGMA2 ) );
+// WATER_MIRROR on calm water, fading as the waves roughen it; a slick at 1.2 of it, a cat's-paw at
+// 0.4 (TASK-522). Far off, where Fresnel's law takes over, a cat's-paw still reflects less: its
+// ripples face many facets toward the viewer, where water reflects least, and hide others behind
+// their crests (Smith's masking), so Fresnel's reflectance falls to 0.6 of a slick's there.
+float waterReflectance = max( waterFresnel * mix( 0.6, 1.0, waterSmokeM ), WATER_MIRROR * mix( 0.4, 1.2, waterSmokeM ) * exp( -waterSigma2 / WATER_MIRROR_SIGMA2 ) );
 vec3 outgoingLight = mix( diffuseLight, waterEnvironment, waterReflectance ) + reflectedLight.directSpecular;
 `;
 
