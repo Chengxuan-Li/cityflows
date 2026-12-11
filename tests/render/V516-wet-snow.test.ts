@@ -31,6 +31,7 @@ import {
   surfaceTarget,
   surfaceTimes,
   surfaceUniforms,
+  weatherKind,
   weatherMaterial,
   type SurfaceState,
 } from '../../src/render3d/wet-snow';
@@ -115,7 +116,8 @@ describe('V516 build-up and fade', () => {
     expect(lying.snow).toBe(1);
     const thawing = after(lying, 'clear', surfaceTimes.snowS);
     expect(thawing.snow).toBeGreaterThan(0.4);
-    const raining = after(lying, 'rain', surfaceTimes.snowS);
+    // Rain melts it in a third of the time it takes to thaw.
+    const raining = after(lying, 'rain', surfaceTimes.meltS / 3 + 0.1);
     expect(raining.snow).toBe(0);
     expect(raining.wet).toBe(1);
   });
@@ -200,8 +202,47 @@ describe('V516 snow', () => {
   test('snow covers evenly and clears off roads and walks', () => {
     for (const kind of ['road', 'marking', 'walk', 'deck'] as const)
       expect(surfaceRules[kind].cleared).toBe(true);
-    for (const kind of ['ground', 'place', 'surroundings', 'building', 'tree', 'vehicle'] as const)
+    for (const kind of [
+      'ground',
+      'place',
+      'surroundings',
+      'building',
+      'tree',
+      'vehicle',
+      'prop',
+    ] as const)
       expect(surfaceRules[kind].cleared).toBe(false);
+  });
+
+  test('in the model city the ground, grass, squares, roofs, crowns, shrubs and props take snow', () => {
+    // The ground and grass (surroundings), paved squares (place), roofs (building), the crowns:
+    // each weathers as itself and is covered, not cleared.
+    const covered = ['ground', 'surroundings', 'place', 'building', 'tree'] as const;
+    const part = { lambert: true, coloured: false, windowed: false };
+    for (const e of covered) {
+      expect(weatherKind(e)).toBe(e);
+      expect(surfaceRules[e].cleared).toBe(false);
+      const tail = fragmentTail('model', { ...part, e });
+      expect(tail).toContain('#ifdef CF_WEATHER');
+      expect(tail).toMatch(/base = cfwSurface\(base, wp, sw, /);
+    }
+    // What the model city draws beside its surfaces: the greenery's shrubs, a tram's grass bed,
+    // the roofs' props and the street furniture.
+    expect(weatherKind('other', 'shrub')).toBe('tree');
+    expect(weatherKind('rail', 'grass-bed')).toBe('ground');
+    expect(weatherKind('other', 'prop')).toBe('prop');
+    expect(weatherKind('furniture')).toBe('prop');
+    expect(weatherKind('rail')).toBeUndefined();
+    expect(weatherKind('water')).toBeUndefined();
+    for (const weather of ['tree', 'prop'] as const)
+      expect(fragmentTail('model', { ...part, e: 'other', weather })).toContain(
+        '#ifdef CF_WEATHER',
+      );
+    expect(fragmentTail('model', { ...part, e: 'other' })).not.toContain('CF_WEATHER');
+    // Snow lies whole on what faces up: flat ground and roofs, a crown's and a prop's steeper sides.
+    for (const kind of surfaceKinds)
+      expect(surfaceRules[kind].holds ?? 0.85).toBeLessThanOrEqual(0.85);
+    expect(surfaceRules.tree.holds).toBeLessThan(0.6);
   });
 
   test('banks lie along the outer edges of walks and roads, never inside them', () => {
