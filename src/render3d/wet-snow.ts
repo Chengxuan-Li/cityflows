@@ -2,9 +2,12 @@ import {
   DataTexture,
   LinearFilter,
   Material,
+  RGBAFormat,
   RedFormat,
   RepeatWrapping,
+  Vector4,
   type MeshLambertMaterial,
+  type Texture,
   type WebGLProgramParametersWithUniforms,
 } from 'three';
 import { mix32 } from '../render/lighting';
@@ -17,21 +20,34 @@ import { skyGlsl, skyUniforms, type Weather } from './effects';
 //   leaves puddles on what is flat and paved: never on grass, water or walls. A wet porous surface
 //   is darker, because light caught in the water film is scattered back into it (Lekner and Dorf
 //   1988, "Why some things are darker when wet"); asphalt, with its dark binder, darkens most.
-// - Where water stands comes from a noise: the paving's micro-relief, metres across. Puddles fill
-//   its hollows first and the water's level rises with the rain (after Lagarde 2013, "Water drop
-//   2b: dynamic rain and its effects"); paving wets from the hollows up and dries back into them.
-//   "Low" is this relief only: the map has no drainage, kerb or camber data to put water in the
-//   gutters.
-// - A puddle reflects as TASK-512's river does: Schlick's Fresnel for water, raised toward a mirror
-//   on still water, the sky by `skyColour`, the sun's GGX glint; rain's rings roughen it. It does
-//   not reflect the scene: TASK-512's planar reflection mirrors one plane at the water's level,
-//   cropped to the water on screen, and puddles lie at every height of the city; a second planar
-//   draw cost +12% at London City while moving, so puddles take the sky alone. The street lamps
-//   are drawn into them after dark by their light pools (lights.ts), as a point light's highlight.
-//   Wet paving keeps a rough sheen: Fresnel's share of the sky at 0.6, and a broad glint.
-// - Snow settles on what faces up (roofs to about 45 degrees, the ground, tree crowns, parked
-//   cars) by `Weather.snowCover`, broken up by a drift noise that fills in as it deepens. Traffic
-//   and feet clear roads and walks to grey slush: roads keep less than half, walks about two thirds.
+// - Water runs to where the surface drains: the carriageway's gutters along the kerb and its inside
+//   corners, the foot of walls, the edges of flat roofs. The drainage map (drain-map.ts) is the
+//   carriageway's, the buildings' and the walks' cover from above round the view, blurred: one
+//   minus the carriageway's cover is a hollow that is a half at the kerb, more in a corner and
+//   nothing in the open; the buildings' cover is a half at the foot of a wall. Water stands where
+//   that hollow, a broad noise (9 m) and the paving's micro-relief (3.5 to 0.45 m) lie over the
+//   water line, which falls as the puddles fill: long puddles along the gutters, broken where the
+//   broad noise is low, and the odd large one in the open where it is high (after Lagarde 2013,
+//   "Water drop 2b: dynamic rain and its effects"). A screen-space occlusion would put water at the
+//   foot of every parked car and tree and change as the view moves; the map is the city's own.
+// - A puddle reflects as TASK-512's river does, Schlick's Fresnel for water and the sky by
+//   `skyColour`, but toned: never more than half the sky, so at a grazing view it is dark water
+//   showing the sky, not a white sheet; from above, at Fresnel's 2%, it is the darker, wetter
+//   ground. It does not reflect the scene: TASK-512's planar reflection mirrors one plane at the
+//   water's level and puddles lie at every height of the city; a second planar draw cost +12% at
+//   London City while moving. The street lamps are drawn into them after dark by their light
+//   pools (lights.ts), as a point light's highlight that a grazing view draws out into a streak.
+// - Wet paving without standing water is no mirror: its grains catch the light. A fine sparkle (3
+//   and 9 cm cells, a tenth of them lit, the mean kept as a pixel spans many) breaks the sun's and
+//   the lamps' glints into specks, and a little of the sky's sheen; the rest is the darker albedo.
+// - Reflections give way where a pixel spans more than 0.2 to 0.7 m of ground, so far streets keep
+//   only their wet albedo.
+// - Snow is not rain: it covers evenly what faces up (roofs to about 45 degrees, the ground,
+//   grass, tree crowns, parked cars), a noise only shading it and thinning it while it builds up.
+//   It has volume: a roof's snow lifts its top by up to 0.32 m, the lip showing as a band of snow
+//   at the top of the walls under a flat roof; snow-banks lie along the cleared walks and roads
+//   (snow-banks.ts). Roads, walks and bridge decks are cleared: wet and dark, with grey slush along
+//   the kerb and a walk's margins (the drainage map's covers again).
 // - Both build up in real time after the weather changes and fade after it stops, compressed so a
 //   viewer sees it happen (`surfaceTimes`). A view that opens in rain or snow shows it settled, and
 //   so does a viewer who prefers reduced motion (and tests that do not draw continuously).
@@ -64,28 +80,37 @@ export const surfaceKinds: readonly SurfaceKind[] = [
   'vehicle',
 ];
 
+/** Where water drains to on a surface (the drainage map's hollow): the carriageway's gutters and
+ * corners, the foot of walls, a roof's edges; or nowhere. */
+export type Drain = 'gutter' | 'wall' | 'roof' | 'none';
+const drainCode: Record<Drain, number> = { none: 0, gutter: 1, wall: 2, roof: 3 };
+
 interface SurfaceRule {
-  /** The share of the flat, paved surface under water once the puddles are full. */
-  puddles: number;
+  drain: Drain;
+  /** The water line over the hollow and the noise when the puddles are full: lower holds more
+   * water (`standing`); 0, none. */
+  pool: number;
   /** The albedo when wet, over dry: 1 takes no water. */
   dark: number;
-  /** The share of the snow cleared by traffic or feet. */
-  clear: number;
+  /** Cleared of snow (roads, walks): wet, with slush at the edges, instead of covered. */
+  cleared: boolean;
+  /** Of covered paving, how much of the snow is trodden grey. */
+  trodden: number;
 }
 /** Perceptual values, tuned against before/after pictures; the reasons are above. */
 export const surfaceRules: Record<SurfaceKind, SurfaceRule> = {
-  road: { puddles: 0.12, dark: 0.55, clear: 0.55 },
-  marking: { puddles: 0.12, dark: 0.85, clear: 0.55 },
-  walk: { puddles: 0.08, dark: 0.65, clear: 0.3 },
-  deck: { puddles: 0.06, dark: 0.7, clear: 0.4 },
-  ground: { puddles: 0, dark: 0.8, clear: 0 },
-  place: { puddles: 0, dark: 0.85, clear: 0 },
+  road: { drain: 'gutter', pool: 0.36, dark: 0.55, cleared: true, trodden: 0 },
+  marking: { drain: 'gutter', pool: 0.36, dark: 0.85, cleared: true, trodden: 0 },
+  walk: { drain: 'wall', pool: 0.4, dark: 0.65, cleared: true, trodden: 0 },
+  deck: { drain: 'wall', pool: 0.42, dark: 0.7, cleared: true, trodden: 0 },
+  ground: { drain: 'none', pool: 0, dark: 0.8, cleared: false, trodden: 0 },
+  place: { drain: 'none', pool: 0, dark: 0.85, cleared: false, trodden: 0 },
   // Puddles and wet only on paved squares and hard land use; grass takes the snow alone.
-  surroundings: { puddles: 0.08, dark: 0.7, clear: 0 },
-  // Roofs: flat ones hold water; walls neither wet nor hold snow.
-  building: { puddles: 0.06, dark: 0.75, clear: 0 },
-  tree: { puddles: 0, dark: 1, clear: 0 },
-  vehicle: { puddles: 0, dark: 1, clear: 0 },
+  surroundings: { drain: 'wall', pool: 0.4, dark: 0.7, cleared: false, trodden: 0.35 },
+  // Roofs: flat ones hold water at their edges; walls neither wet nor hold snow.
+  building: { drain: 'roof', pool: 0.38, dark: 0.75, cleared: false, trodden: 0 },
+  tree: { drain: 'none', pool: 0, dark: 1, cleared: false, trodden: 0 },
+  vehicle: { drain: 'none', pool: 0, dark: 1, cleared: false, trodden: 0 },
 };
 
 /** How much water and snow lie: wet paving, the puddles' fill and the snow, each 0 to 1. */
@@ -189,23 +214,37 @@ export function relief(x: number, z: number) {
   );
 }
 
-/** The relief's level under which `share` of the ground lies: the puddles' water line when full.
- * The relief is near normal, mean 0.5 and standard deviation 0.133 (measured on its JavaScript
- * twin); the quantile by Abramowitz and Stegun's 26.2.23. */
-export function puddleLevel(share: number) {
-  if (share <= 0) return 0;
-  const p = Math.min(share, 1 - share);
-  const t = Math.sqrt(-2 * Math.log(p));
-  const z =
-    t -
-    (2.515517 + 0.802853 * t + 0.010328 * t * t) /
-      (1 + 1.432788 * t + 0.189269 * t * t + 0.001308 * t * t * t);
-  return 0.5 + 0.133 * (share < 0.5 ? -z : z);
+/** The broad noise (9 m) that breaks the gutters' water and makes the odd large puddle in the open. */
+export const broad = (x: number, z: number) => noise(x / 9 + 41, z / 9 + 41);
+
+/** The weight of the broad noise and of the micro-relief (in its standard deviations, 0.133) in
+ * where water lies, over the drainage map's hollow. */
+export const puddleWeights = { broad: 0.82, relief: 0.07 };
+
+/** Whether water stands at (x, z), with the drainage map's `hollow` there (0 in the open, a half at
+ * a kerb or a wall), when the puddles are `fill` full, for a rule's water line `pool` (the shader's
+ * test, without its antialiasing). */
+export function standing(hollow: number, x: number, z: number, fill: number, pool: number) {
+  if (pool <= 0 || fill <= 0) return false;
+  const lie =
+    hollow +
+    puddleWeights.broad * (broad(x, z) - 0.5) +
+    (puddleWeights.relief * (relief(x, z) - 0.5)) / 0.133;
+  return lie > 1.6 + (pool - 1.6) * fill;
 }
+
+/** The snow's lift on a roof, in metres, when the snow lies fully: the roof's top rises by it,
+ * and under a flat roof the walls' top that much shows as the snow's lip. */
+export const snowDepthM = 0.32;
+
+/** A 1 by 1 placeholder for the drainage map until it is drawn: the open carriageway and walk. */
+const openDrain = new DataTexture(new Uint8Array([255, 0, 255, 255]), 1, 1, RGBAFormat);
+openDrain.needsUpdate = true;
 
 /** Shared by every weathered material; the scene sets them each frame. `surfTime`: seconds, for
  * rain's rings; `surfRain`: 1 while rain falls; `poolReach`: how far the lamps' pools reach for
- * their reflections. */
+ * their reflections; `surfDrain`: the drainage map (drain-map.ts), over `surfDrainBox`: its
+ * west edge, its south edge (z), one over its size, and 1 once drawn. */
 export const surfaceUniforms = {
   surfWet: { value: 0 },
   surfPuddle: { value: 0 },
@@ -214,13 +253,16 @@ export const surfaceUniforms = {
   surfRain: { value: 0 },
   poolReach: { value: 1 },
   surfNoise: { value: noiseLattice() },
+  surfDrain: { value: openDrain as Texture },
+  surfDrainBox: { value: new Vector4(0, 0, 0, 0) },
 };
 
 /** The shader functions, for Standard's patch, the drawn styles' variants and the lamp pools. */
 export const surfaceGlsl = `
 uniform float surfWet, surfPuddle, surfSnow, surfTime, surfRain;
-uniform sampler2D surfNoise;
-float cfwPuddle = 0.0, cfwWet = 0.0, cfwSnowy = 0.0;
+uniform sampler2D surfNoise, surfDrain;
+uniform vec4 surfDrainBox;
+float cfwPuddle = 0.0, cfwWet = 0.0, cfwSnowy = 0.0, cfwFade = 1.0, cfwSpeck = 1.0;
 // The ground a pixel spans, in metres: taken outside every branch, as derivatives must be.
 vec2 cfwSpan = vec2(0.0);
 float cfwHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
@@ -240,35 +282,78 @@ float cfwRelief(vec2 p) {
   r += finest < 1.0 ? mix(0.2 * cfwNoise(p / 0.45 + 5.1), 0.1, finest) : 0.1;
   return r;
 }
+// The drainage map at p: the carriageway's, the buildings' and the walks' cover round it, blurred,
+// and in a how far p is inside the map (0 outside it, where nothing drains anywhere).
+vec4 cfwField(vec2 p) {
+  vec2 uv = vec2(p.x - surfDrainBox.x, surfDrainBox.y - p.y) * surfDrainBox.z;
+  float inside = surfDrainBox.w * smoothstep(0.0, 0.06, min(min(uv.x, uv.y), 1.0 - max(uv.x, uv.y)));
+  return inside > 0.0 ? vec4(texture2D(surfDrain, uv).rgb, inside) : vec4(0.0);
+}
+// A wet grain's specks: in cells of 3 and 9 cm a tenth lit, at random strengths, with a mean of 1;
+// a layer whose cells are finer than a pixel gives way to that mean.
+float cfwGrainLayer(vec2 p, float cell, float span) {
+  float near = 1.0 - smoothstep(0.4 * cell, 1.2 * cell, span);
+  if (near <= 0.0) return 1.0;
+  float h = cfwHash(floor(p / cell));
+  return mix(1.0, step(0.9, h) * 20.0 * fract(h * 37.7), near);
+}
+float cfwGrain(vec2 p) {
+  float span = max(cfwSpan.x, cfwSpan.y);
+  return 0.5 * (cfwGrainLayer(p, 0.03, span) + cfwGrainLayer(p + 0.37, 0.09, span));
+}
 // The albedo at world point p with world normal n, wet, under water and under snow; sets cfwPuddle,
-// cfwWet and cfwSnowy. level: the relief under which water stands when the puddles are full (0:
-// none); dark: the albedo wet, over dry; clear: the share of snow traffic clears; paved: takes
-// water (0 to 1); snowable: holds snow.
-vec3 cfwSurface(vec3 albedo, vec3 p, vec3 n, float level, float dark, float clear, float paved, float snowable) {
+// cfwWet, cfwSnowy, cfwFade and cfwSpeck. drain: where water runs to (0 nowhere, 1 the gutters, 2
+// the foot of walls, 3 a roof's edges); pool: the water line when the puddles are full (0: none);
+// dark: the albedo wet, over dry; cleared: 1 where snow is cleared; trodden: the share of covered
+// snow trodden grey; paved: takes water (0 to 1); snowable: holds snow; lip: over 0 in a roof's
+// snow lip on a wall (the building's vertex code).
+vec3 cfwSurface(vec3 albedo, vec3 p, vec3 n, float drain, float pool, float dark, float cleared, float trodden, float paved, float snowable, float lip) {
   cfwSpan = fwidth(p.xz);
-  // Each part only while it lies and where it can: walls, grass and water skip the noise.
+  // Reflections give way where a pixel spans more than a few decimetres of ground (its footprint's
+  // side), far off or at a grazing view from high: there only the wet albedo is left.
+  cfwFade = 1.0 - smoothstep(0.2, 0.7, sqrt(cfwSpan.x * cfwSpan.y));
   float takes = paved * smoothstep(0.2, 0.6, n.y);
-  if ((surfWet > 0.0 || surfPuddle > 0.0) && takes > 0.0) {
-    float flatness = smoothstep(0.96, 0.99, n.y);
-    bool pools = level > 0.0 && flatness > 0.0 && surfPuddle > 0.0;
-    // Soaked paving (surfWet over 0.9) is wet whatever its relief: the noise only where puddles
-    // may stand or the paving is still wetting or drying.
-    if (pools || surfWet < 0.9) {
-      float relief = cfwRelief(p.xz);
-      // The relief changes by up to about 0.8 a metre.
-      float aa = 0.8 * (cfwSpan.x + cfwSpan.y) + 0.003;
-      float water = mix(0.1, level, surfPuddle);
-      cfwPuddle = pools ? paved * flatness * (1.0 - smoothstep(water - aa, water + aa, relief)) : 0.0;
-      cfwWet = takes * smoothstep(relief - 0.15, relief + 0.15, surfWet * 1.45 - 0.15);
-    } else cfwWet = takes;
-    albedo *= mix(1.0, dark, cfwWet) * mix(1.0, 0.5, cfwPuddle);
-  }
   float up = snowable * smoothstep(0.45, 0.85, n.y);
-  if (surfSnow > 0.0 && up > 0.0) {
-    float drift = cfwNoise(p.xz / 2.1) * 0.65 + cfwNoise(p.xz / 0.6 + 3.3) * 0.35;
-    cfwSnowy = up * smoothstep(drift - 0.08, drift + 0.08, surfSnow * (1.0 - clear) * 1.3 - 0.12);
-    // Fresh snow's albedo is about 0.85; slush, driven or trodden, greyer.
-    albedo = mix(albedo, vec3(0.83, 0.86, 0.9) * mix(1.0, 0.62, clear), cfwSnowy);
+  bool snows = surfSnow > 0.0 && (up > 0.0 || lip > -0.2);
+  // Cleared paving under snow is wet: what traffic, feet and salt leave of it.
+  float wetting = max(surfWet, cleared * surfSnow);
+  bool pools = pool > 0.0 && surfPuddle > 0.0 && n.y > 0.96;
+  vec4 field = drain > 0.5 && (pools || (snows && cleared > 0.5)) ? cfwField(p.xz) : vec4(0.0);
+  float hollow = field.a * (drain < 1.5 ? 1.0 - field.r : drain < 2.5 ? field.g : 1.0 - field.g);
+  // Each part only while it lies and where it can: walls, grass and water skip the noise.
+  if (wetting > 0.0 && takes > 0.0) {
+    // Soaked paving (over 0.9) is wet whatever its relief: the noise only where puddles may stand
+    // or the paving is still wetting or drying.
+    if (pools || wetting < 0.9) {
+      float relief = cfwRelief(p.xz);
+      if (pools) {
+        float lie = hollow + ${puddleWeights.broad.toFixed(2)} * (cfwNoise(p.xz / 9.0 + 41.0) - 0.5) + ${(puddleWeights.relief / 0.133).toFixed(4)} * (relief - 0.5);
+        // What lies changes by about 0.9 a metre: the relief's share, the broad noise's, the hollow's.
+        float aa = 0.45 * (cfwSpan.x + cfwSpan.y) + 0.002;
+        float line = mix(1.6, pool, surfPuddle);
+        cfwPuddle = paved * smoothstep(0.96, 0.99, n.y) * smoothstep(line - aa, line + aa, lie);
+      }
+      cfwWet = takes * smoothstep(relief - 0.15, relief + 0.15, wetting * 1.45 - 0.15);
+    } else cfwWet = takes;
+    cfwSpeck = cfwWet > cfwPuddle && cfwFade > 0.0 ? cfwGrain(p.xz) : 1.0;
+    // Cleared paving under snow is slush-wet and dirty: darker again.
+    albedo *= mix(1.0, dark, cfwWet) * mix(1.0, 0.3, cfwPuddle) * mix(1.0, 0.7, cleared * surfSnow);
+  }
+  if (snows) {
+    if (cleared > 0.5) {
+      // Slush where the plough and the shovels leave it: along the kerb, at a walk's margins.
+      float margin = field.a * (drain < 1.5 ? 1.0 - field.r : 1.0 - field.b);
+      float slush = smoothstep(0.3, 0.42, margin + 0.22 * (cfwNoise(p.xz / 1.7 + 7.0) - 0.5));
+      cfwSnowy = up * surfSnow * slush * (0.5 + 0.5 * cfwNoise(p.xz / 0.5 + 3.0));
+      albedo = mix(albedo, vec3(0.5, 0.52, 0.55), cfwSnowy);
+    } else {
+      // Even, thinning only while it builds up; the noise shades it a little.
+      float thin = cfwNoise(p.xz / 6.0 + 3.3);
+      float lipped = lip > -0.08 * cfwNoise(p.xz / 0.9 + p.y) ? 1.0 : 0.0;
+      cfwSnowy = max(up, lipped) * clamp(surfSnow * 1.6 - 0.6 * thin, 0.0, 1.0);
+      vec3 snow = vec3(0.83, 0.86, 0.9) * (0.95 + 0.1 * cfwNoise(p.xz / 1.9 + 11.0));
+      albedo = mix(albedo, snow * mix(1.0, 0.72, trodden * paved), cfwSnowy);
+    }
   }
   return albedo;
 }
@@ -295,16 +380,21 @@ vec3 cfwNormal(vec3 p, vec3 n) {
   vec2 s = surfRain > 0.0 ? cfwRipples(p.xz) * surfRain : vec2(0.0);
   return normalize(mix(n, vec3(-s.x, 1.0, -s.y), cfwPuddle));
 }
-// The share of the sky reflected toward v: on still water a near mirror, as TASK-512's
-// (water-shader.ts's WATER_MIRROR and its slope variance), rain's rings roughening it; on wet
-// paving a rough sheen, Fresnel's share at 0.6.
+// The share of the sky reflected toward v. Standing water: Schlick's Fresnel for water, as
+// TASK-512's river, at least 4% and at most a half, so a grazing view sees dark water showing the
+// sky. Wet paving: Fresnel's up to a fifth, at a third, a third of it in its grains' specks (the
+// lights' glints are all in them, cfwShine). Both give way as a pixel spans more ground.
 float cfwReflectance(vec3 n, vec3 v) {
   float f = 0.0201 + 0.9799 * pow(1.0 - clamp(dot(n, v), 0.0, 1.0), 5.0);
-  float mirror = max(f, 0.7 * exp(-(0.003 + 0.05 * surfRain) / 0.03));
-  return cfwPuddle * mirror + (1.0 - cfwPuddle) * cfwWet * f * 0.6;
+  float pond = clamp(f, 0.04, 0.5);
+  float grains = min(f, 0.2) * 0.33 * mix(1.0, cfwSpeck, 0.3);
+  return min(cfwFade * (cfwPuddle * pond + (1.0 - cfwPuddle) * cfwWet * grains), 1.0);
 }
+// How much of a light's glint the surface shows: all of it on standing water, wet paving's in its
+// specks, both faded with distance.
+float cfwShine() { return cfwFade * (cfwPuddle + (1.0 - cfwPuddle) * cfwWet * 0.5 * cfwSpeck); }
 // GGX's alpha: broad on wet paving, narrow on still water, wider while rain rings it.
-float cfwRoughness() { return mix(0.3, mix(0.06, 0.16, surfRain), cfwPuddle); }
+float cfwRoughness() { return mix(0.25, mix(0.05, 0.1, surfRain), cfwPuddle); }
 // GGX with Smith's height-correlated visibility and Schlick's Fresnel for water, as the river's.
 // Nothing where the light lies more than about 66 degrees off the mirror direction, where the
 // broadest lobe here (alpha 0.35) has fallen to a tenth of its peak: most pixels stop there.
@@ -317,12 +407,13 @@ float cfwSpecular(vec3 n, vec3 l, vec3 v, float alpha) {
   float d = nh * nh * (a2 - 1.0) + 1.0;
   float fresnel = 0.0201 + 0.9799 * pow(1.0 - vh, 5.0);
   float visibility = 0.5 / (nl * sqrt(nv * nv * (1.0 - a2) + a2) + nv * sqrt(nl * nl * (1.0 - a2) + a2) + 1e-5);
-  return a2 / (3.14159265 * d * d) * fresnel * visibility;
+  return min(a2 / (3.14159265 * d * d) * fresnel * visibility, 60.0);
 }
 `;
 
 /** The call that weathers an albedo `albedo` for `kind`, at world point `p` with world normal `n`;
- * `paved` and `snowable` are GLSL for the surroundings' (their surface and colour say). */
+ * `paved` and `snowable` are GLSL for the surroundings' (their surface and colour say), `lip` for
+ * the buildings' (their vertex code). */
 export function surfaceCall(
   kind: SurfaceKind,
   albedo: string,
@@ -330,10 +421,11 @@ export function surfaceCall(
   n: string,
   paved = '1.0',
   snowable = '1.0',
+  lip = '-1.0',
 ) {
   const r = surfaceRules[kind];
   const takesWater = r.dark < 1 ? paved : '0.0';
-  return `cfwSurface(${albedo}, ${p}, ${n}, ${puddleLevel(r.puddles).toFixed(4)}, ${r.dark.toFixed(3)}, ${r.clear.toFixed(3)}, ${takesWater}, ${snowable})`;
+  return `cfwSurface(${albedo}, ${p}, ${n}, ${drainCode[r.drain].toFixed(1)}, ${r.pool.toFixed(3)}, ${r.dark.toFixed(3)}, ${r.cleared ? '1.0' : '0.0'}, ${r.trodden.toFixed(3)}, ${takesWater}, ${snowable}, ${lip})`;
 }
 
 /** The surroundings' paved share and water, from their surface (context.ts's `surfaceIndex`: 4
@@ -365,18 +457,39 @@ const outgoing =
 export function weatherShader(shader: WebGLProgramParametersWithUniforms, kind: SurfaceKind) {
   Object.assign(shader.uniforms, skyUniforms, surfaceUniforms);
   const surroundings = kind === 'surroundings';
+  const building = kind === 'building';
+  // A roof's snow (context.ts's `snowLip`): -1 rises with the roof; over 500, a wall under a flat
+  // roof whose top is at snowLip - 1000, its top rising and the rise its snow's lip.
+  if (building)
+    shader.vertexShader =
+      '#ifdef CF_WEATHER\nattribute float snowLip;\nuniform float surfSnow;\nvarying float vCfwLip;\n#endif\n' +
+      patch(
+        shader.vertexShader,
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+#ifdef CF_WEATHER
+{
+  float cfwRise = ${snowDepthM.toFixed(2)} * surfSnow;
+  bool cfwWall = snowLip > 500.0;
+  float cfwTop = snowLip - 1000.0;
+  if ( snowLip < -0.5 || ( cfwWall && transformed.y > cfwTop - 0.01 ) ) transformed.y += cfwRise;
+  vCfwLip = cfwWall ? transformed.y - cfwTop : -1000.0;
+}
+#endif`,
+      );
   let fragment = patch(
     shader.fragmentShader,
     '#include <lights_lambert_pars_fragment>',
     `#include <lights_lambert_pars_fragment>
 #ifdef CF_WEATHER
+${building ? 'varying float vCfwLip;' : ''}
 ${surfaceGlsl}
 ${skyGlsl}
 #ifndef CF_DRAWN
 vec3 cfwWorld, cfwN;
 void RE_Direct_Wet( const in IncidentLight directLight, const in vec3 geometryPosition, const in vec3 geometryNormal, const in vec3 geometryViewDir, const in vec3 geometryClearcoatNormal, const in LambertMaterial material, inout ReflectedLight reflectedLight ) {
   RE_Direct_Lambert( directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight );
-  float shine = max( cfwPuddle, cfwWet * 0.5 );
+  float shine = cfwShine();
   if ( shine > 0.0 ) {
     vec3 n = normalize( ( viewMatrix * vec4( cfwN, 0.0 ) ).xyz );
     reflectedLight.directSpecular += shine * saturate( dot( n, directLight.direction ) ) * directLight.color * cfwSpecular( n, directLight.direction, geometryViewDir, cfwRoughness() );
@@ -395,7 +508,7 @@ cfwWorld = ( vec4( -vViewPosition, 0.0 ) * viewMatrix ).xyz + cameraPosition;
 {
   vec3 cfwUp = normalize( ( vec4( normal, 0.0 ) * viewMatrix ).xyz );
   ${surroundings ? surroundingsGlsl : ''}
-  diffuseColor.rgb = ${surroundings ? surfaceCall(kind, 'diffuseColor.rgb', 'cfwWorld', 'cfwUp', 'cfwPaved', '(1.0 - cfwWater)') : surfaceCall(kind, 'diffuseColor.rgb', 'cfwWorld', 'cfwUp')};
+  diffuseColor.rgb = ${surroundings ? surfaceCall(kind, 'diffuseColor.rgb', 'cfwWorld', 'cfwUp', 'cfwPaved', '(1.0 - cfwWater)') : surfaceCall(kind, 'diffuseColor.rgb', 'cfwWorld', 'cfwUp', '1.0', '1.0', building ? 'vCfwLip' : '-1.0')};
   cfwN = cfwNormal( cfwWorld, cfwUp );
 }
 #endif
@@ -410,11 +523,11 @@ cfwWorld = ( vec4( -vViewPosition, 0.0 ) * viewMatrix ).xyz + cameraPosition;
   vec3 cfwV = normalize( cameraPosition - cfwWorld );
   float cfwK = cfwPuddle + cfwWet > 0.0 ? cfwReflectance( cfwN, cfwV ) : 0.0;
   if ( cfwK > 0.0 ) {
-    // Wet paving's rough sheen, Fresnel's at a grazing angle, takes the horizon's light: the whole
-    // sky's model only where water stands.
+    // Wet paving's specks take the horizon's light; standing water the whole sky's model, darkened
+    // as water over asphalt is.
     vec3 cfwR = reflect( -cfwV, cfwN );
     cfwR.y = abs( cfwR.y );
-    outgoingLight = mix( outgoingLight, cfwPuddle > 0.0 ? skyColour( normalize( cfwR ) ) : skyHorizon, cfwK );
+    outgoingLight = mix( outgoingLight, cfwPuddle > 0.0 ? 0.85 * skyColour( normalize( cfwR ) ) : skyHorizon, cfwK );
   }
   outgoingLight += reflectedLight.directSpecular;
 }

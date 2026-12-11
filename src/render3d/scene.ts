@@ -133,6 +133,8 @@ import {
   weatherMaterial,
   type SurfaceState,
 } from './wet-snow';
+import { DrainMap, type DrainSources } from './drain-map';
+import { bankPieces, buildSnowBanks, showSnowBanks } from './snow-banks';
 import { looks, type Element } from './style-looks';
 import { crownTwins, type CrownTwins } from './crowns';
 import { guessedRoofs } from './guessed-roofs';
@@ -341,6 +343,11 @@ export class Scene3D {
   private surfaces: SurfaceState | undefined;
   private surfaceMs = 0;
   private surfacesOn = false;
+  /** TASK-516: where water drains and snow is cleared round the view, drawn while either lies. */
+  private drain: DrainMap | undefined;
+  private drainFrom: { sources: DrainSources; version: string; ms: number } | undefined;
+  /** TASK-516: the snow-banks beside the cleared walks and roads, built when snow first lies. */
+  private snowBanks: Group | undefined;
   private surfacesMoving = false;
   private surfacesMarkedMs = -Infinity;
   /** TASK-512: the weather whose wind and rain the water's waves were last set for. */
@@ -2536,6 +2543,43 @@ export class Scene3D {
     u.surfTime.value = animate ? now / 1000 : 0;
     u.surfRain.value = this.weather.precipitation === 'rain' ? 1 : 0;
     u.poolReach.value = 1 + 2 * s.wet;
+    if (on && (s.puddles > 0 || s.snow > 0) && this.geometry) {
+      const drain = (this.drain ??= new DrainMap());
+      const t = this.controls.target;
+      // What it is drawn from is looked over every 2 s, as the materials are, not every frame.
+      if (!this.drainFrom || now - this.drainFrom.ms > 2000) {
+        const sources = this.drainSources();
+        const version = Object.values(sources)
+          .flat()
+          .map((o) => o.id)
+          .join();
+        this.drainFrom = { sources, version, ms: now };
+      }
+      const { sources, version } = this.drainFrom;
+      if (drain.update(this.renderer, { x: t.x, z: t.z }, sources, version)) this.invalidate();
+      const [x, z, scale] = drain.box()!;
+      const drawn = `${x},${z}`;
+      if (this.canvas.dataset.drain !== drawn) this.canvas.dataset.drain = drawn;
+      u.surfDrain.value = drain.texture;
+      u.surfDrainBox.value.set(x, z, scale, 1);
+    } else u.surfDrainBox.value.w = 0;
+    if (on && s.snow > 0 && this.geometry && this.walk) {
+      if (!this.snowBanks) {
+        const start = performance.now();
+        const { sidewalks, footways } = this.walk;
+        const pieces = bankPieces([sidewalks, footways], this.drainSources().road);
+        this.snowBanks = buildSnowBanks(pieces);
+        this.content.add(this.snowBanks);
+        this.canvas.dataset.snowBanks = JSON.stringify({
+          pieces: pieces.length,
+          tiles: this.snowBanks.children.length,
+          buildMs: Math.round(performance.now() - start),
+        });
+        this.compilePending = true;
+      }
+      this.snowBanks.visible = true;
+      showSnowBanks(this.snowBanks, this.camera.position);
+    } else if (this.snowBanks) this.snowBanks.visible = false;
     // New materials (trees, a style's extras, parked cars' models) are looked over every 2 s.
     if (
       on !== this.surfacesOn ||
@@ -2552,6 +2596,21 @@ export class Scene3D {
       snow: Math.round(s.snow * 100) / 100,
     });
     if (this.canvas.dataset.surfaces !== state) this.canvas.dataset.surfaces = state;
+  }
+
+  /** What the drainage map is drawn from: the carriageway (and car parks), the buildings, the
+   * walks. */
+  private drainSources(): DrainSources {
+    const surfaces = this.geometry?.surfaces;
+    const road: Object3D[] = this.content.children.filter(
+      (o) => (o as Mesh).isMesh && (o as Mesh).geometry === surfaces,
+    );
+    if (this.lotSurface) road.push(this.lotSurface);
+    if (this.stripSurface) road.push(this.stripSurface);
+    const building: Object3D[] = [];
+    if (this.buildings) building.push(this.buildings);
+    if (this.styleExtras?.guessed?.group) building.push(this.styleExtras.guessed.group);
+    return { road, building, walk: Object.values(this.walk ?? {}) };
   }
 
   /** Gives the Lambert materials of the parts that weather (wet-snow.ts `surfaceKinds`, by the
@@ -2749,6 +2808,9 @@ export class Scene3D {
       ).dispose();
     }
     this.walk = undefined;
+    this.drain?.reset();
+    this.drainFrom = undefined;
+    this.snowBanks = undefined;
     if (this.terrainGround) {
       const { opaque, transparent } = this.terrainGround;
       (this.surroundings?.geometry === opaque ? transparent : opaque).dispose();
@@ -2789,6 +2851,7 @@ export class Scene3D {
     this.selection.material.dispose();
     this.debugPasses?.dispose();
     this.sun.shadow.dispose();
+    this.drain?.dispose();
     this.renderer.dispose();
     this.renderer.forceContextLoss();
   }
