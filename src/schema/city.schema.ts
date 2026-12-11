@@ -229,6 +229,7 @@ const geo = z.object({
     .array(z.tuple([z.number().min(-180).max(180), z.number().gt(-90).lt(90)]))
     .min(3)
     .optional(),
+  surroundings: z.literal('plain').optional(),
   source: z.object({
     kind: z.enum(['osm', 'file', 'generated']),
     snapshotDate: z.string().nullable(),

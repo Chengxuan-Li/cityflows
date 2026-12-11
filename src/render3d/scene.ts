@@ -132,6 +132,9 @@ import { greenery } from './greenery';
 import { detailRanges, projector3D, sceneHeights } from './debug-scene';
 
 const PIER_COLOUR = 0x95a29c;
+/** The side of a plain ground (`geo.surroundings`), m: 200 km each way from the centre, five
+ * times the farthest orbit (`maxDistance`), so its edge is lost in the distance. */
+const PLAIN_M = 400_000;
 
 export class Scene3D {
   private readonly scene = new Scene();
@@ -742,14 +745,19 @@ export class Scene3D {
     const ring = renderedSource.geo?.boundary?.map(([lon, lat]) =>
       lonLatToLocal(renderedSource.geo!, { lon, lat }),
     );
+    // A place whose ground goes on as a plain (`geo.surroundings`, 2026-12-11): one flat ground
+    // reaching the horizon at the farthest orbit (`maxDistance`), drawn as each style's ground.
+    const plain = !renderedSource.terrain && renderedSource.geo?.surroundings === 'plain';
     this.ground = new Mesh(
       renderedSource.terrain
         ? ring
           ? clipGround(groundMesh(terrain, bounds, -0.04), ring)
           : groundMesh(terrain, bounds, -0.04)
-        : ring
-          ? new ShapeGeometry(new Shape(ring.map(({ x, y }) => new Vector2(x, -y))))
-          : new PlaneGeometry(width, depth),
+        : plain
+          ? new PlaneGeometry(PLAIN_M, PLAIN_M)
+          : ring
+            ? new ShapeGeometry(new Shape(ring.map(({ x, y }) => new Vector2(x, -y))))
+            : new PlaneGeometry(width, depth),
       new MeshLambertMaterial({ color: this.palette.background }),
     );
     this.ground.renderOrder = 2;
@@ -758,7 +766,7 @@ export class Scene3D {
     this.applyWater();
     if (!renderedSource.terrain) {
       this.ground.rotation.x = -Math.PI / 2;
-      if (ring) this.ground.position.set(0, -0.04, 0);
+      if (ring || plain) this.ground.position.set(0, -0.04, 0);
       else
         this.ground.position.set((box.min.x + box.max.x) / 2, -0.04, (box.min.z + box.max.z) / 2);
     }

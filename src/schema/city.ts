@@ -377,6 +377,9 @@ export interface City {
         /** TASK-198: a polygon import's boundary ring, [longitude, latitude] pairs, open (the
          * last point is not repeated). Absent for a bbox import. */
         boundary?: [number, number][];
+        /** Display only (owner, 2026-12-11): the ground goes on past the boundary as a plain to
+         * the horizon, with nothing on it. Absent: the ground ends at the boundary (or the bbox). */
+        surroundings?: 'plain';
         source: GeoSource;
       })
     | null;

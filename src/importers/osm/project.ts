@@ -50,7 +50,7 @@ export function project(
   const se = lonLatToLocal(ref, { lon: east, lat: south });
   const width = se.x - nw.x;
   const height = se.y - nw.y;
-  if (width > 25000 || height > 25000 || width * height > 50_000_000) {
+  if (width > 25000 || height > 25000 || (!options.bulk && width * height > 50_000_000)) {
     return 'OSM bbox must fit within 25 km by 25 km and 50 square km';
   }
   return {

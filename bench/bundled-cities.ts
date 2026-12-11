@@ -104,6 +104,40 @@ async function polygonImport(
   return showcaseProject(result.city, id, '2026-11-21T00:00:00.000Z', xml);
 }
 
+/** Owner item of 2026-12-11: Lübeck and its surroundings in a 22 km square, axis-aligned in the
+ * import's frame (origin at the square's centre in degrees), [longitude, latitude]
+ * (docs/findings/2026-12-11-luebeck-region/README.md, fixtures/osm/ATTRIBUTION.txt). */
+export const luebeckRegionSquare: [number, number][] = [
+  [10.532417, 53.769186],
+  [10.867583, 53.769186],
+  [10.867583, 53.966814],
+  [10.532417, 53.966814],
+];
+
+/** The square's import of its extract (the app's query, read in full inside the Altstadt core and
+ * coarsely outside it), flat, with the plain past its edge; the bulk path lifts the 50 km² cap. */
+async function luebeckRegion(switches = bundledStops): Promise<string> {
+  const xml = readFileSync(extractFile('luebeck-region'), 'utf8');
+  const result = importOsmCached(xml, {
+    importerVersion: '1',
+    polygon: luebeckRegionSquare,
+    bulk: true,
+    terrain: false,
+    ...switches,
+  });
+  if (!result.ok) throw new Error(JSON.stringify(result.diagnostics.slice(-5)));
+  const { city } = result;
+  city.name = 'Lübeck and surroundings';
+  city.geo!.surroundings = 'plain';
+  // The 3D view from high over the Trave's mouth, the square and the plain past it.
+  const view = {
+    camera: { '3d': { centre: { x: 0, y: 0 }, scale: 0.85, pitch: 50, bearing: -25 } },
+    layers: null,
+    selection: null,
+  };
+  return showcaseProject(city, 'luebeck-region', '2026-12-11T00:00:00.000Z', xml, view);
+}
+
 /** Builds each bundled real place by its id (`?city=<id>`, `src/ui/bundled-projects.ts`). */
 export const realPlaceBuilds: Record<string, (switches?: BuildSwitches) => Promise<string>> = {
   freiburg: buildFreiburgProject,
@@ -162,6 +196,7 @@ export const realPlaceBuilds: Record<string, (switches?: BuildSwitches) => Promi
       on,
     ),
   'boston-logan': rebuildBoston,
+  'luebeck-region': luebeckRegion,
 };
 
 /** TASK-284: bundles available by `?city=<id>` while their showcase gates are pending. */

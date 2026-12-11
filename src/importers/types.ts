@@ -11,6 +11,9 @@ export interface ImportOptions {
    * Replaces the bbox: everything is clipped to the ring, the local frame and `geo.bbox` come
    * from its bounding box, and `geo.boundary` keeps the ring. */
   polygon?: [number, number][];
+  /** OSM only, the builders' bulk path (2026-12-11): lifts the 50 km² area cap; the 25 km side
+   * cap, which keeps the local frame's scale error small, stays. Not offered in the UI. */
+  bulk?: boolean;
   /** Absent: inferred with the marking theme, from the country tags or the location (TASK-268). */
   drivingSide?: DrivingSide;
   context?: boolean;

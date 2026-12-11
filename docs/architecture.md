@@ -74,7 +74,9 @@ clockwise turn as seen on screen, which is a right turn for the driver.
 - Scale error grows with distance from the origin latitude: roughly `d * tan(lat0) / R`. The
   frame is valid for cities up to 50 km from the origin at latitudes up to 60 degrees (error
   under 1.4 percent). The browser importer caps a bounding box at 25 km by 25 km and 50 km
-  squared of area; larger areas need the bulk path, which is not in release 1.
+  squared of area; larger areas need the bulk path, which is not in release 1. The bundled-place
+  builders' `ImportOptions.bulk` (2026-12-11, Lübeck and surroundings) lifts the area cap only;
+  the 25 km side cap stays.
 - Raster tiles (Gate 2) are placed with the affine `local = (merc - merc0) * scale`.
 - TASK-105 terrain uses the same local frame: `originM` is the north-west cell centre,
   rows grow south and columns east. Elevations are metres above the source datum, stored
@@ -254,6 +256,7 @@ interface City {
   geo: (GeoReference & {
     bbox: [number, number, number, number];
     boundary?: [number, number][]; // TASK-198: a polygon import's ring, [lon, lat], open
+    surroundings?: 'plain';  // display only (2026-12-11): the ground goes on past the boundary as a plain
     source: GeoSource;
   }) | null;
   nodes: Record<NodeId, Node>;
