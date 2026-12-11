@@ -1,0 +1,50 @@
+# TASK-523: Lübeck and surroundings
+
+Branch `claude/luebeck-region`. Plan: `docs/superpowers/plans/2026-12-11-luebeck-region-lod.md`.
+
+A new preloaded place, `luebeck-region` ("Lübeck and surroundings"): a 22 km x 22 km square around
+the Altstadt, axis-aligned (west 10.532417, south 53.769186, east 10.867583, north 53.966814;
+exactly 22,000 m a side in the app's frame), with a plain beyond it to the horizon. The existing
+`luebeck` (Lübeck Altstadt) stays as it is.
+
+## Measurement harness (Task 1)
+
+`bench/region-perf.ts` builds the app in test mode, serves it on port 5199, and per place records:
+the import (with `--import`: the builder in a child process without the cache, time and peak
+memory), the archive's size, the load in Chromium on the GPU (first 2D frame, ready to play, first
+3D frame, the 3D build, JS heap, the 3D scene's geometry bytes), the frame cost along five camera
+paths with vsync and the frame cap off (frame interval, GPU time from the view's timer query, the
+longest frame), and the simulation's speed headless (07:00 to 09:00 at the showcase demand, 0.15
+persons per resident, mode choice on). The paths are given in longitude and latitude, so each
+place frames the same ground: `overview` (the square from 30 km), `mid` (the city from 3 km),
+`street-oldtown` (the Altstadt from 150 m), `airport` (EDHL's Apron 1 from 400 m) and `flyover` (a
+20 s pan from the square's south-west corner to the north-east one, 1.5 km out).
+
+## Baseline (2026-12-11, two rounds, 1920 x 1080, RTX 5070 Laptop, machine shared with other agents)
+
+`luebeck` is the Altstadt; `luebeck-region` is the coarse build (full detail only in the Altstadt,
+the main network, water, woods and land use elsewhere; people only in the Altstadt), which stays
+committed as a possible far-LOD source.
+
+| | luebeck | luebeck-region (coarse) |
+| --- | ---: | ---: |
+| archive, MB | 9.4 | 24.9 |
+| first 2D frame, s | 4.8 | 22.8 |
+| ready to play, s | 15.0 | 44.0 |
+| first 3D frame, s | 2.9 | 23.0 |
+| 3D build, s | 2.1 | 20.4 |
+| JS heap ready / after 3D, MB | 541 / 1,557 | 2,771 / 5,626 |
+| 3D geometry, MB | 67 | 671 |
+| 2D first framing, frame median / p95, ms | 0.3 / 0.6 | 0.4 / 0.6 |
+| overview, frame median / p95 / GPU / longest, ms | 1.6 / 2.6 / 1.2 / 4 | 2.6 / 55 / 3.8 / 1,216 |
+| mid | 1.3 / 2.3 / 2.0 / 3 | 1.9 / 72 / 3.8 / 179 |
+| street-oldtown | 1.1 / 1.9 / 2.3 / 3 | 1.4 / 22 / 28.6 / 1,167 |
+| airport | 0.6 / 1.1 / 0.1 / 1 | 1.1 / 3.1 / 3.8 / 1,181 |
+| flyover | 0.7 / 3.9 / 0.1 / 14 | 1.6 / 8.5 / 6.4 / 1,095 |
+| sim speed, sim s per wall s (median step, ms) | 406 (0.17) | 135 (0.46) |
+| persons | 6,801 | 7,751 |
+
+Frame medians are low because the GPU is fast and the draw is one merged mesh per layer; the cost
+shows in the tail: on the region every path has stalls of about 1.1 to 1.2 s (the longest frame),
+and the heap after the 3D build is 5.6 GB. The full-detail import of one central 30 km² tile
+(24 MB of OSM) took 219 to 282 s at 3.2 to 3.3 GB and gave a 42 MB city.

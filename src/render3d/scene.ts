@@ -2310,6 +2310,34 @@ export class Scene3D {
     };
   }
 
+  /** TASK-523: the bytes of every geometry in the scene (attributes and indices, each buffer once),
+   * and the GPU's resident counts, for the region harness (`bench/region-perf.ts`). */
+  memoryStats() {
+    const buffers = new Set<ArrayBufferLike>();
+    let bytes = 0;
+    const count = (array: ArrayLike<number> & { buffer: ArrayBufferLike; byteLength: number }) => {
+      if (buffers.has(array.buffer)) return;
+      buffers.add(array.buffer);
+      bytes += array.byteLength;
+    };
+    const geometries = new Set<BufferGeometry>();
+    this.scene.traverse((object) => {
+      const geometry = (object as { geometry?: BufferGeometry }).geometry;
+      if (!geometry?.isBufferGeometry || geometries.has(geometry)) return;
+      geometries.add(geometry);
+      for (const attribute of Object.values(geometry.attributes))
+        if ('array' in attribute) count(attribute.array);
+      if (geometry.index) count(geometry.index.array);
+    });
+    const { memory } = this.renderer.info;
+    return {
+      geometryMB: bytes / 1e6,
+      sceneGeometries: geometries.size,
+      geometries: memory.geometries,
+      textures: memory.textures,
+    };
+  }
+
   setWalkLayers(sidewalks: boolean, footways: boolean) {
     if (this.walkVisibility.sidewalks !== sidewalks || this.walkVisibility.footways !== footways)
       this.invalidate();

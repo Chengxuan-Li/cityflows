@@ -1052,6 +1052,13 @@ declare global {
       capture3D?: () => Promise<string[]>;
       view3D?: () => { centre: Vec2; zoom: number; pitch: number; bearing: number } | null;
       setView3D?: (centre: Vec2, zoom: number, pitch?: number, bearing?: number) => void;
+      /** TASK-523: the 3D scene's geometry bytes and the GPU's resident counts. */
+      memory3D?: () => {
+        geometryMB: number;
+        sceneGeometries: number;
+        geometries: number;
+        textures: number;
+      } | null;
       worldToScreen?: (point: Vec2) => Vec2;
       selectionAnchor?: () => Vec2 | null;
       city?: () => Project['city'];

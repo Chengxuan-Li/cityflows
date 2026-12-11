@@ -542,6 +542,7 @@ export function MapView() {
         window.cityflows.aircraftToScreen = (id) => three?.aircraftToScreen(id) ?? null;
         window.cityflows.capture3D = () => three!.captureFrames();
         window.cityflows.view3D = () => three?.getView() ?? null;
+        window.cityflows.memory3D = () => three?.memoryStats() ?? null;
         window.cityflows.setView3D = (centre, zoom, pitch, bearing) =>
           three?.setView(centre, zoom, pitch, bearing);
       }
