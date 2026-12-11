@@ -120,9 +120,21 @@ const settle = (page: Page, n: number) =>
     for (let i = 0; i < n; i++) await new Promise((r) => requestAnimationFrame(r));
   }, n);
 
+/** Draws every frame for `ms`, and on into the sample. A change that stalls the view (a style's programs and extras)
+ * empties the GPU's queue; for about half a second after it, the draws run ahead into the command
+ * buffer at the main thread's pace, before the GPU's own pace holds them back. Timed in that
+ * time, the first variant after a change of style showed its CPU time, not its frame. */
+const hold = (page: Page, ms: number) =>
+  page.evaluate(async (ms) => {
+    window.cityflowsRenderContinuously = true;
+    const start = performance.now();
+    while (performance.now() - start < ms) await new Promise((r) => requestAnimationFrame(r));
+  }, ms);
+
 async function setVisual(page: Page, visual: Partial<VisualSettings>) {
   await page.evaluate((v) => window.cityflows!.setVisual!(v), visual);
   await settle(page, 10);
+  await hold(page, 1500);
 }
 
 const gpuTime = async (page: Page) =>
