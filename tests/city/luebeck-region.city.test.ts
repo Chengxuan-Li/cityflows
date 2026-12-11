@@ -41,8 +41,19 @@ test('the extent is a 22 km square, axis-aligned in the local frame, with a plai
 });
 
 test('the roads form one network: the drivable network beyond the core joins it', () => {
-  const disconnected = diagnostics.find(({ code }) => code === 'disconnected_component');
-  expect((disconnected?.refs.length ?? 0) / compiled.lanes.length).toBeLessThan(0.02);
+  // Every street lane is in the main network. Car-park aisles reach the streets through their
+  // lot's connectors, not by road (5.5 % of the region's lanes, 9.6 % of the Altstadt's).
+  const disconnected = new Set(
+    diagnostics.find(({ code }) => code === 'disconnected_component')?.refs ?? [],
+  );
+  const stray = compiled.lanes.filter(
+    (lane) =>
+      disconnected.has(lane.id) &&
+      !project.city.roads[compiled.roads[lane.road]!.id]!.provenance.inferred?.includes(
+        'lotAccess',
+      ),
+  );
+  expect(stray.map(({ id }) => id)).toEqual([]);
   // The motorways and federal roads that cross the square enter it by gateways.
   const gateways = Object.values(project.city.places).filter(({ kind }) => kind === 'gateway');
   expect(gateways.length).toBeGreaterThan(20);
