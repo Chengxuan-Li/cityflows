@@ -2,7 +2,7 @@
 
 Owner item of 2026-12-11, on `claude/model-city-style`: "reflective water surfaces: add smoke
 texture for reflectivity or resemble the living case (see ref img)". Built on `claude/water-smoke`,
-cut from be6505f0.
+cut from be6505f0. Round 2 (2026-12-11, the coordinator for the owner) follows round 1 below.
 
 **Result.** Reflective water no longer mirrors evenly. Soft patches drift across it: calm slicks
 that mirror the low sky brightly, and rippled cat's-paws that reflect duller and bluer. Reflections
@@ -11,6 +11,57 @@ into wobbles. The low sun glitters on the ripples. This applies in Standard, Mod
 low poly and cartoon, each in its own look; Line keeps its ink. It applies with the reflected
 scene off, where only the sky is mirrored, as well as with it on. Low is unchanged. See "Frame
 cost" for the 10% rule.
+
+## Round 2 (2026-12-11)
+
+The coordinator, deciding for the owner while away, asked for four things. What was found and done:
+
+1. **Standard's river close-up within the 10% rule at Balanced** (round 1: +17% GPU).
+   - **Why the suggested fix didn't apply.** The suggestion was one streak sample at Balanced and
+     three from High. But the streaks are only drawn with the reflected scene, which is off in
+     every preset. At Balanced the cost was the smoke and the ripples, hashed per pixel, and on
+     flowing water (every river and canal) the ripples were drawn in both of the waves' flow
+     layers.
+   - **Three changes, look kept:**
+     - The smoke and the ripples read one baked 256 × 256 noise texture instead of hashing.
+     - The ripples are drawn once, in the smoke's flow layers, which stand alone except around
+       their cross-fades.
+     - The waves' two flow layers (TASK-512) now stand alone except for an eighth of the cycle
+       around each cross-fade, instead of being blended all the time. TASK-512's blend drew all
+       four waves twice at every pixel and dulled them at mid-blend.
+   - **Result:**
+     - The close-up is +4.7% and +5.2% GPU in two runs at render scale 1.
+     - At render scale 2 it is +0.13 ms over flat water, as the old code (+0.12 ms); round 1
+       was +0.21 ms.
+     - The whole place is +4% to +5%.
+     - Cross-fade frames, a quarter of the time on flowing water, cost more; see "Frame cost".
+2. **Standard's patches were too faint** (the canal).
+   - In a cat's-paw the sky's reflection is now 0.75 as bright and comes from 0.22 higher up, the
+     mirror runs 0.4 to 1.2 of itself, and the slope variance rises 0.006.
+   - Far off, where Fresnel's law takes over from the raised mirror, a cat's-paw's reflectance is
+     0.6 of a slick's (the reasons are under "What it changes").
+   - On the canal the slicks now read as brighter patches against duller blue-grey cat's-paws.
+     Near the viewer the sky overhead and the water body are of a tone, so the patches stay
+     quieter there, as they do in photographs.
+3. **Standard's darker region with a hard straight edge** (the canal, before and after).
+   - It is the sun's shadow of a building, not the water:
+     - it vanishes with shadows off;
+     - of the shadow casters, the buildings alone make it;
+     - it moves with the time of day, from one side of the view at 15:00 to the middle at 19:00;
+     - it does not change with the shading range.
+   - The water in that shadow loses its lit body colour and its glint and keeps its reflection,
+     which is right. The edge is the roof line's shadow.
+   - What is not right, and is outside the water: between identical runs the shadow is there in
+     some shots and not in others. That points at the shadow cache (`scene.ts`, the light map
+     reused while its key is unchanged) catching or missing that building. It is left as found and
+     noted under "Known gaps".
+4. **Model city's light diagonal bands** (the golden canal).
+   - They are neither the three streak samples nor the sky's gradient. They stay with one sample
+     and with the reflected scene off.
+   - They are the smoke's slicks: 2.2 times longer along the wind, which there blows nearly along
+     the view, and foreshortened into long bands.
+   - The smoke is now 1.5 times longer along the wind, with softer edges (0.3 to 0.7). The bands
+     break into patches, as the reference's do.
 
 ## The reference
 
@@ -51,34 +102,44 @@ Code: `src/render3d/water-shader.ts` (shared by every style) and `src/render3d/s
     upward, so it mirrors the sky higher up: duller and bluer.
   - A slick mirrors the bright sky near the horizon.
 - **The field.** Domain-warped value noise (Quilez's fbm of fbm) in the wind's frame:
-  - 14 m across the wind, 2.2 times longer along it;
+  - 14 m across the wind, 1.5 times longer along it (2.2 in round 1);
   - two octaves, warped by one noise gradient;
-  - mapped through a smoothstep from 0.32 to 0.68, so each patch type covers broad areas with
-    soft edges between them.
-  - It changes shape slowly: 0.003 noise cells a second.
-  - The result runs from 0 (a cat's-paw) to 1 (a slick).
+  - mapped through a smoothstep from 0.3 to 0.7, so each patch type covers broad areas with soft
+    edges between them;
+  - baked once into a 256 × 256 texture that repeats every 16 noise cells, so every 224 m across
+    the wind and 336 m along it (round 2; round 1 hashed it per pixel and changed its shape
+    slowly, which the bake gives up: its drift carries the motion);
+  - the result runs from 0 (a cat's-paw) to 1 (a slick).
 - **Its drift.**
   - **With the gusts:** at 0.15 of the weather's wind speed, so 0.45 m/s on the clear day and
     1.2 m/s in rain. This is a perceptual choice: gusts travel near the wind speed, which on
     screen looks hurried.
   - **With the current, on flowing water:** in two layers of a 12 s flow-map cycle (Vlachos 2010,
-    as the waves already do). The layers are unshifted, so the blend is the same field.
+    as the waves already do). The layers are unshifted, so the blend is the same field. The
+    ripples ride the same layers (round 2).
   - **Cost.** Each layer stands alone except for an eighth of the cycle around each cross-fade.
     Most frames draw the field once. The weights depend only on the time, so the whole frame
     takes the same branch.
 - **What it changes, in every style** (Standard's values; each drawn style has its own):
   - **Ripples.** Their slope amplitude is 0.05 in a cat's-paw against 0.014 on a slick, at 3 m/s.
     It grows with the wind, from a quarter at 0.75 m/s to double at 6 m/s.
-  - **Roughness.** A cat's-paw adds 0.004 of slope variance, about the step between Cox and Munk's
-    slick and clean sea surfaces at a light wind. That blurs its reflection and widens its glint.
+  - **Roughness.** A cat's-paw adds 0.006 of slope variance (0.004 in round 1), of the order of
+    the step between Cox and Munk's slick and clean sea surfaces at a light wind. That blurs its
+    reflection and widens its glint.
   - **Reflectance.** Standard's calm-water mirror (TASK-512's 0.7 × exp(−σ²/0.03)) is taken at
-    1.15 of itself on a slick and 0.5 in a cat's-paw.
-  - **The sky's direction.** A cat's-paw mirrors the sky 0.12 higher up (added to the reflected
-    ray's height).
+    1.2 of itself on a slick and 0.4 in a cat's-paw (1.15 and 0.5 in round 1). Far off, where
+    Fresnel's law gives more than the mirror, a cat's-paw's Fresnel reflectance is 0.6 of a slick's
+    (round 2): its ripples turn many facets toward the viewer, where water reflects least, and hide
+    others behind their crests (Smith's masking). The share is a perceptual choice.
+  - **The sky's direction and brightness.** A cat's-paw mirrors the sky 0.22 higher up (added to
+    the reflected ray's height; 0.12 in round 1). Its sky is also 0.75 as bright (round 2): the
+    facets tilted away from the viewer turn their rays down onto the far bank and the water, which
+    are darker than the sky that the sky-only reflection puts there. Where the reflected scene is
+    on, it draws the bank where it has it.
   - **Rain.** Rain turns the whole surface toward a cat's-paw (the field × (1 − 0.8 × rain)).
-- **A TypeScript copy** (`smokeAt`, `smokeDrift`) computes the same field in double precision. V522
-  tests it: it stays in range and repeats exactly, it is soft and longer along the wind, and it
-  drifts downwind.
+- **A TypeScript copy** (`smokeAt`, `smokeDrift`) reads the same baked noise as the GPU does
+  near by (bilinear). V522 tests it: it stays in range and repeats exactly, it is soft and longer
+  along the wind, it drifts downwind, and it tiles without a seam.
 
 ### Ripples
 
@@ -86,7 +147,10 @@ Wind ripples 2.2 m and 0.9 m long, with crests across the wind (each 2.6 times l
 wide), drifting downwind as they change. They stand in for the short wave groups that TASK-512's
 four waves leave out, and they are a perceptual addition. Like the waves, a ripple shorter than
 four pixels fades and its slope variance becomes roughness, and the shader skips it once it has
-faded.
+faded. Round 2 reads their slope from the baked texture's red and green (value noise's gradient,
+as the shader's `waterNoiseGradient`, the shorter octave turned so the two do not line up), at a
+mip level set by the pixel's size, and evaluates them once per pixel in the smoke's flow layers
+rather than in each of the waves' two.
 
 ### Streaked reflections
 
