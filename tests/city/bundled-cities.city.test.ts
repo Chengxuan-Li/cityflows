@@ -136,6 +136,7 @@ test.for(Object.keys(realPlaceBuilds).filter((id) => id !== 'freiburg'))(
 // TASK-354: Heathrow joined the panel on the owner's word (2026-11-25) without this gate; its landside
 // morning is to be measured and improved in parallel.
 // TASK-391: Boston drains after the building demand repair and joins the panel.
+// TASK-523: Lübeck and surroundings, people in the Altstadt only, passes and joins the panel.
 describe.for([
   'munich',
   'sindelfingen',
@@ -145,6 +146,7 @@ describe.for([
   'london-city-airport',
   'zurich-airport',
   'boston-logan',
+  'luebeck-region',
 ])('%s at the showcase demand', (id) => {
   (id in heldOutOfPanel ? test.fails : test)(
     'drains: at most 3 gridlocked, no stalled head, no unroutable trip, no visit adds 1,800 s',

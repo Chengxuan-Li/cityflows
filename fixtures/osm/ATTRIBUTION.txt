@@ -170,3 +170,29 @@ a sand area) appended; 8,012,672 bytes, SHA-256
 d04224e1001d79f95eaa3bdd296fc5146b786b8227c70bc4360e55975d30b72c
 london-city-airport.osm: OSM snapshot 2026-12-03T06:34:04Z; 101 nodes, 16 ways (piers) appended;
 3,107,956 bytes, SHA-256 a0c832f51716171d127517b56a376ba35043c242f023d52a6e213f5162773df8
+
+luebeck-region.osm — Lübeck and surroundings: a 22 km square around the Altstadt, Schleswig-Holstein
+(TASK-523, 2026-12-11)
+Square (west, south, east, north): 10.532417, 53.769186, 10.867583, 53.966814; axis-aligned, 22 km a
+side in the importer's local frame.
+Query: the app's Overpass query (buildQuery in src/importers/overpass.ts, queryVersion 14) per tile,
+[timeout:300], the square split into 4 x 4 tiles of equal degrees, fetched one at a time 10 s
+apart, 2026-12-11T08:48Z to 09:13Z, from https://maps.mail.ru/osm/tools/overpass/api/interpreter
+(t01, t02, t03, t10, t11, t12, t21, t22, t30, t32), https://overpass-api.de/api/interpreter (t00,
+t13, t23, t31) and https://lz4.overpass-api.de/api/interpreter (t20, t33). OSM snapshots
+2026-12-11T08:47:13Z to 09:11:49Z; the file's osm_base is the earliest. The 16 tiles merged and
+deduplicated by id are 124,648,602 bytes (SHA-256
+fa3518319af2418a5a8239ea457330322b48453238e6abbd246376660363330d); this file keeps, unchanged:
+every element that touches the core below (a node in it, a way with a node in it, a relation with
+such a member), and elsewhere only highway motorway, trunk, primary, secondary and tertiary (and
+their links); railway rail, light_rail, subway, narrow_gauge and tram, platforms and stations
+(railway=platform or station, public_transport=platform or stop_area); natural water, wood,
+coastline, beach, sand and shingle; man_made=pier; waterway riverbank, river, stream and canal;
+landuse reservoir, basin, forest, recreation_ground, village_green, allotments, cemetery,
+residential, commercial, retail, industrial, railway and construction; leisure park and garden;
+with the nodes and relation members they need, and restriction relations whose ways are all kept.
+Core (lat lon), the Altstadt polygon of luebeck-altstadt.osm: 53.876 10.6895 53.8738 10.682 53.8725
+10.6775 53.8708 10.673 53.868 10.666 53.865 10.669 53.864 10.6745 53.8618 10.679 53.856 10.687
+53.8612 10.695 53.8655 10.6982 53.871 10.6985 53.8752 10.695
+172,132 nodes, 20,865 ways, 1,211 relations; 24,424,236 bytes, SHA-256
+ad89017bbb22c6fb655ea228c693c9ab12ab84b013852be6b72f4d4edaa9717a

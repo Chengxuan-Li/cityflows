@@ -484,7 +484,14 @@ export function importOsm(xml: string, options: ImportOptions): ImportResult {
   addGateways(city, roads, base.compiled);
   addOsmPlaces(city, data, positions, bounds, base.compiled);
   const demandArea = options.demandArea?.map(([lon, lat]) => lonLatToLocal(geo, { lon, lat }));
-  addBuildings(city, data, positions, bounds, base.compiled, demandArea && [...demandArea, demandArea[0]!]);
+  addBuildings(
+    city,
+    data,
+    positions,
+    bounds,
+    base.compiled,
+    demandArea && [...demandArea, demandArea[0]!],
+  );
   const garageFootprints = addOsmGarages(city, data, positions, bounds, base.compiled);
   addImplicitGarages(city);
   const lots = addLots(city, data, positions, bounds, diagnostics, { garageFootprints });
