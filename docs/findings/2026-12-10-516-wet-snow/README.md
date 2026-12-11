@@ -426,7 +426,8 @@ Two traps in timing this, found while measuring round 2:
   - the drawn styles' tails, with line and water left out.
 - **e2e** `tests/e2e/V516-wet-snow.spec.ts`: Low leaves rain's ground as it was. At Balanced,
   clear is the same with the switch on or off. Rain and snow change the picture in Standard and
-  Model city, the drainage map is drawn round the view in both, the piles are built in snow, and
+  Model city, the drainage map is drawn round the view in both, the piles are built in snow (8,650 in the
+  generated city's close view), and
   clearing gives the clear picture back in each style. The simulation's hash is unchanged.
 - **Existing e2e:** `T488-water` passes. `V510-visual-fx`, `V511-weather` and `V512-water` fail here,
   and they fail the same way on the base commit 71268317. Their stored Low predates ambient
