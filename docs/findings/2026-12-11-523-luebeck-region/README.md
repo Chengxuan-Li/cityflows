@@ -152,9 +152,16 @@ Each toward full detail and speed; each easy to revisit.
     lines. Region-scale tests get longer limits (T451's bare build 40 min, T453's checks 10 min), and
     T451 compares the city's JSON field entry by field entry: as one string it is longer than V8 allows.
 
+11. **The region's showcase gate is skipped until the simulation by level of detail.** At full
+    detail the archive holds 125,768 persons over the whole square, all simulated in detail; the
+    gate's 07:00 to 10:00 morning was still running after 40 min (its limit is 15) and was stopped.
+    The test says so (`tests/city/bundled-cities.city.test.ts`) and it runs again in Phase D (Task 8).
+    The harness measures the simulation's speed meanwhile (07:00 to 08:00).
+
 ## Known gaps after Phase B
 
 - **EDHL's last turn of the day.** In the bundled region's airside day (05:00 to 23:00, no road
   trips), 28 of the 30 movements fly, with no body overlap, no runway conflict and none stuck. The
   B738 due at 21:14 is still held for approach at 23:00, so its 21:54 departure is not flown.
   Worst delay is 30 min (an SF34 departure at 08:50). Not yet explained; to chase in Phase D.
+- **The showcase gate** at full detail (decision 11).

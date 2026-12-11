@@ -1,12 +1,18 @@
 import { spawn, spawnSync } from 'node:child_process';
-import { mkdirSync, statSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import process from 'node:process';
 import { chromium, type Page } from '@playwright/test';
 import { lonLatToLocal } from '../src/geo/projection';
 import type { Vec2 } from '../src/geo/vec2';
 import { compile } from '../src/network';
-import { openBundled, projectFile, realPlaceBuilds } from './bundled-cities';
+import {
+  openBundled,
+  projectFile,
+  realPlaceBuilds,
+  shardDir,
+  shardedPlaces,
+} from './bundled-cities';
 import { probeMorning } from './import-probe';
 
 // TASK-523: the region harness. For each place: the import (with --import: the builder in a child
@@ -79,6 +85,17 @@ function measureImport(id: string) {
   );
   if (child.status !== 0) throw new Error(`${id} import failed: ${child.stderr.slice(-2000)}`);
   return JSON.parse(child.stdout.trim().split('\n').at(-1)!) as Record<string, number>;
+}
+
+/** The archive's bytes as committed and served: a sharded place's gzipped core and tiles. */
+function archiveBytes(id: string): number {
+  if (!shardedPlaces.has(id)) return statSync(projectFile(id)).size;
+  const dir = shardDir(id);
+  const walk = (path: string): number =>
+    statSync(path).isDirectory()
+      ? readdirSync(path).reduce((sum, name) => sum + walk(join(path, name)), 0)
+      : statSync(path).size;
+  return walk(dir);
 }
 
 function measureSim(id: string, untilH: number) {
@@ -378,7 +395,7 @@ async function main() {
   try {
     for (const id of places) {
       const entry: Record<string, unknown> = {
-        archiveMB: statSync(projectFile(id)).size / 1e6,
+        archiveMB: archiveBytes(id) / 1e6,
       };
       if (args.includes('--import')) Object.assign(entry, measureImport(id));
       if (browser) {
