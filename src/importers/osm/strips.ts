@@ -8,7 +8,13 @@ import {
 import Flatbush from 'flatbush';
 import type { Vec2 } from '../../geo/vec2';
 import { compileWithoutWalk, type CompiledCity, type Diagnostic } from '../../network';
-import { curbLane, pairedRoads, safeStripRuns, stripPitch } from '../../network/strips';
+import {
+  curbLane,
+  pairedRoads,
+  safeStripRuns,
+  stripPitch,
+  walkCrossingIndex,
+} from '../../network/strips';
 import { allocateId, type City, type ParkingLayout } from '../../schema';
 import type { OsmData, OsmTags } from './parse';
 import { clip, polygonSources } from './buildings';
@@ -278,6 +284,18 @@ export function addStrips(
       const key = `${road.streetGroupId}|${road.from}|${road.to}`;
       directed.set(key, [...(directed.get(key) ?? []), road.id]);
     }
+  // TASK-523: the mapped strip areas by road and side, read once (the strips this loop adds
+  // have no ring, so they never count).
+  const crossingsNear = walkCrossingIndex(city);
+  const mappedStrips = new Map<string, (readonly [number, number])[]>();
+  for (const p of Object.values(city.parking ?? {}))
+    if (p.strip?.ring) {
+      const key = `${p.strip.roadId}|${p.strip.side}`;
+      const list = mappedStrips.get(key);
+      const span = [p.strip.fromM, p.strip.toM] as const;
+      if (list) list.push(span);
+      else mappedStrips.set(key, [span]);
+    }
   for (const road of Object.values(city.roads).sort((a, b) => a.id.localeCompare(b.id))) {
     const way = road.provenance.osmIds?.map((id) => ways.get(id)).find(Boolean);
     if (!way) continue;
@@ -323,14 +341,11 @@ export function addStrips(
         tag.layout,
         exclusions,
         pairedSet,
+        crossingsNear,
       );
-      const covered = Object.values(city.parking ?? {})
-        .flatMap((p) =>
-          p.strip?.ring && p.strip.roadId === road.id && p.strip.side === side
-            ? [[p.strip.fromM, p.strip.toM] as const]
-            : [],
-        )
-        .sort((a, b) => a[0] - b[0]);
+      const covered = [...(mappedStrips.get(`${road.id}|${side}`) ?? [])].sort(
+        (a, b) => a[0] - b[0],
+      );
       for (const [from, to] of covered) {
         for (let i = runs.length - 1; i >= 0; i--) {
           const run = runs[i]!;
