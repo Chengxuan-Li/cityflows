@@ -6617,6 +6617,12 @@ each merge (44095d5, 60f2cdc, be205a5, 263ab29, da7179c); the city job took 29.6
 
 ## Owner decisions log
 
+- 2026-12-11 (owner): "ramp step fix, and that only": TASK-520 removes the height steps where a walk link at grade
+  meets the raised sidewalk of a TASK-518 ramp (Lübeck 4, York 1, Zurich 1 nodes found by TASK-519); no other task
+  starts with it. Decks and ramps stay as TASK-518 left them.
+- 2026-12-10 (owner): "keep them as they are now is ok": decks over riverside paths are not raised for TASK-519's
+  bank paths (PR 132). Freiburg's Dreisam paths keep 0.6 to 1.1 m under their decks, held by the drawn water;
+  raising the decks would have changed TASK-518's profiles.
 - 2026-12-10 (owner): "Keep steep ramps": TASK-518's owner figure 1 (Freiburg, Schnewlinstraße over the Dreisam and
   its bank trunk roads) keeps one level 5.50 m deck clearing the bank roads, with short ramps of up to about 1:3 where
   a place entrance and a ground junction lie 5 to 17 m from them, rather than ramps capped at 1:8 with the deck only
