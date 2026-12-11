@@ -135,6 +135,13 @@ export function bandTouches(line: readonly Vec2[], box: readonly Vec2[]): boolea
   return false;
 }
 
+/** TASK-523: the roads at any of `nodes`, in road order (each once). */
+function roadsAt(city: CompiledCity, nodes: readonly number[]): CompiledCity['roads'] {
+  const found = new Set<number>();
+  for (const n of nodes) for (const r of nodeRoads(city, city.nodes[n]!)) found.add(r.idx);
+  return [...found].sort((a, b) => a - b).map((i) => city.roads[i]!);
+}
+
 /** The member nodes of a node's junction group, or the node alone. */
 function members(city: CompiledCity, node: number): number[] {
   const group = city.nodes[node]!.group;
@@ -150,9 +157,8 @@ export function otherFields(city: CompiledCity, lane: CLane): (readonly Vec2[])[
   const road = city.roads[lane.road]!;
   const at = members(city, road.to);
   const fields: (readonly Vec2[])[] = [];
-  for (const r of city.roads)
-    if (r.idx !== road.idx && (at.includes(r.from) || at.includes(r.to)))
-      for (const l of r.lanes) fields.push(city.lanes[l]!.polyline);
+  for (const r of roadsAt(city, at))
+    if (r.idx !== road.idx) for (const l of r.lanes) fields.push(city.lanes[l]!.polyline);
   for (const n of at)
     for (const m of city.nodes[n]!.movements) {
       const movement = city.movements[m]!;
@@ -177,8 +183,8 @@ export function startFields(city: CompiledCity, lane: CLane): (readonly Vec2[])[
       feeders.add(city.lanes[movement.fromLane]!.road);
     }
   const fields: (readonly Vec2[])[] = [];
-  for (const r of city.roads)
-    if (r.idx !== road.idx && !feeders.has(r.idx) && (at.includes(r.from) || at.includes(r.to)))
+  for (const r of roadsAt(city, at))
+    if (r.idx !== road.idx && !feeders.has(r.idx))
       for (const l of r.lanes) fields.push(city.lanes[l]!.polyline);
   for (const n of at)
     for (const m of city.nodes[n]!.movements) {

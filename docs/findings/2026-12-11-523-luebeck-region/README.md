@@ -73,3 +73,22 @@ AT76/DH8D/SF34, C25C/PC24. A mix with no aircraft for the stands or helipads now
 instead of throwing. The EDHL area imported on its own runs 06:00 to 11:00 through the engine with
 no overlap and no runway conflict (`tests/city/T523-edhl-airside.city.test.ts`). London City,
 Heathrow, Zurich and Boston Logan's airside topology tests are unchanged.
+
+## Decisions taken while the owner was away (2026-12-11)
+
+Each toward full detail and speed; each easy to revisit.
+
+1. **One merged import, not tiled workers (Task 3).** The plan's tiled, parallel import needs
+   seams stitched for roads, the walk network, rail and waterways, and one id space across workers.
+   Profiling the whole square instead showed the time went to a few passes that scanned every
+   road for every node (O(nodes x roads)): `mergeShortRoads` took 191 s on the square and takes
+   1.5 s indexed. So the importer keeps one pass over the merged extract, with those scans
+   replaced by maps and box indexes; each change is checked byte for byte (the nine other places
+   rebuild to their archives, the 7.5 km² Altstadt sample keeps its city and diagnostics hashes).
+   Tiling stays the fallback if the merged import misses its budget.
+2. **People everywhere in the square.** The builder no longer limits demand to the Altstadt
+   (`demandArea` stays an importer option).
+3. **The coarse extract stays committed** (`luebeck-region-coarse.osm`) as a source for far
+   levels of detail; no place builds from it.
+4. **EDHL stands are inferred** by a general rule (airports that map no stand), since its mapping
+   has none; see the EDHL section.

@@ -407,9 +407,18 @@ export function joinDividedFeeders(
   roads: OsmRoad[],
   protectedNodes: Set<string>,
 ): void {
+  const incidence = roadIncidence(roads);
+  const byName = new Map<string, OsmRoad[]>();
+  const named = (r: OsmRoad) => {
+    const name = r.road.name ?? '';
+    const list = byName.get(name);
+    if (list) list.push(r);
+    else byName.set(name, [r]);
+  };
+  for (const r of roads) named(r);
   for (const node of Object.values(city.nodes)) {
     if (protectedNodes.has(node.id)) continue;
-    const incident = roads.filter(({ road }) => road.from === node.id || road.to === node.id);
+    const incident = incidence.at(node.id);
     const main = incident.find(
       ({ road }) =>
         road.streetGroupId === null &&
@@ -433,7 +442,7 @@ export function joinDividedFeeders(
         ? roadHeading(feeder.road, true)
         : roadHeading(feeder.road, false) + Math.PI;
     const dir = { x: Math.cos(ahead), y: Math.sin(ahead) };
-    const candidates = roads
+    const candidates = (byName.get(main.road.name ?? '') ?? [])
       .flatMap((other) => {
         const { road } = other;
         if (
@@ -483,12 +492,9 @@ export function joinDividedFeeders(
       return (
         d < 1 ||
         (d < 3 &&
-          roads.some(
-            ({ road }) =>
-              (road.from === id || road.to === id) &&
-              road.name !== other.road.name &&
-              road.roadClass !== 'ramp',
-          ))
+          incidence
+            .at(id)
+            .some(({ road }) => road.name !== other.road.name && road.roadClass !== 'ramp'))
       );
     });
     if (!target) {
@@ -517,11 +523,15 @@ export function joinDividedFeeders(
           centerline: [pos, ...other.road.centerline.slice(i + 1)],
         },
       };
+      const oldTo = other.road.to;
       other.road.to = target;
+      incidence.moved(other, oldTo);
       other.road.centerline = [...other.road.centerline.slice(0, i + 1), pos];
       other.cutEnd = false;
       city.roads[tail.road.id] = tail.road;
       roads.push(tail);
+      incidence.add(tail);
+      named(tail);
     }
     const group = `osm:median/${node.id}/${target}`;
     for (const [from, to] of [
@@ -547,9 +557,58 @@ export function joinDividedFeeders(
         },
       };
       city.roads[road.id] = road;
-      roads.push({ ...feeder, road, cutStart: false, cutEnd: false, turnLanes: undefined });
+      const crossing: OsmRoad = {
+        ...feeder,
+        road,
+        cutStart: false,
+        cutEnd: false,
+        turnLanes: undefined,
+      };
+      roads.push(crossing);
+      incidence.add(crossing);
+      named(crossing);
     }
   }
+}
+
+/** TASK-523: the roads at each node in the order of the roads array, kept current by the caller,
+ * so a pass over the nodes does not scan every road per node (O(nodes x roads) on a region). */
+function roadIncidence(roads: readonly OsmRoad[]) {
+  const order = new Map<OsmRoad, number>();
+  const lists = new Map<string, OsmRoad[]>();
+  const link = (id: string, r: OsmRoad) => {
+    const list = lists.get(id);
+    if (!list) lists.set(id, [r]);
+    else if (!list.includes(r)) list.push(r);
+  };
+  const unlink = (id: string, r: OsmRoad) => {
+    const list = lists.get(id);
+    const i = list ? list.indexOf(r) : -1;
+    if (i >= 0) list!.splice(i, 1);
+  };
+  const add = (r: OsmRoad) => {
+    order.set(r, order.size);
+    link(r.road.from, r);
+    link(r.road.to, r);
+  };
+  for (const r of roads) add(r);
+  return {
+    add,
+    /** After one of `r`'s ends moved away from `old`. */
+    moved(r: OsmRoad, old: string) {
+      if (r.road.from !== old && r.road.to !== old) unlink(old, r);
+      link(r.road.from, r);
+      link(r.road.to, r);
+    },
+    remove(r: OsmRoad) {
+      unlink(r.road.from, r);
+      unlink(r.road.to, r);
+    },
+    /** The roads from or to `id`, in the roads array's order. */
+    at(id: string): OsmRoad[] {
+      return [...(lists.get(id) ?? [])].sort((a, b) => order.get(a)! - order.get(b)!);
+    },
+  };
 }
 
 function equalAttributes(a: Road, b: Road): boolean {
@@ -571,13 +630,16 @@ export function mergeShortRoads(
   protectedNodes: Set<string>,
   removedControls = new Set<string>(),
 ): void {
+  const incidence = roadIncidence(roads);
+  const removed = new Set<OsmRoad>();
   let changed = true;
   while (changed) {
     changed = false;
     for (const node of Object.values(city.nodes)) {
       if (node.control !== 'uncontrolled' || protectedNodes.has(node.id)) continue;
-      const incoming = roads.filter(({ road }) => road.to === node.id);
-      const outgoing = roads.filter(({ road }) => road.from === node.id);
+      const incident = incidence.at(node.id);
+      const incoming = incident.filter(({ road }) => road.to === node.id);
+      const outgoing = incident.filter(({ road }) => road.from === node.id);
       const neighbors = new Set([
         ...incoming.map(({ road }) => road.from),
         ...outgoing.map(({ road }) => road.to),
@@ -605,7 +667,9 @@ export function mergeShortRoads(
           a.road.streetGroupId === null
             ? null
             : [a.road.streetGroupId, b.road.streetGroupId].sort().join('+');
+        const oldTo = a.road.to;
         a.road.to = b.road.to;
+        incidence.moved(a, oldTo);
         a.road.centerline.push(...b.road.centerline.slice(1));
         a.road.provenance = {
           source: 'osm',
@@ -628,11 +692,18 @@ export function mergeShortRoads(
           );
         }
         delete city.roads[b.road.id];
-        roads.splice(roads.indexOf(b), 1);
+        incidence.remove(b);
+        removed.add(b);
       }
       delete city.nodes[node.id];
       changed = true;
     }
+  }
+  // The merged-away roads leave the array in one pass, the others keeping their order.
+  if (removed.size) {
+    let kept = 0;
+    for (const r of roads) if (!removed.has(r)) roads[kept++] = r;
+    roads.length = kept;
   }
 }
 
