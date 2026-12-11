@@ -15,6 +15,7 @@ import {
   SRGBColorSpace,
   Vector2,
   Vector3,
+  Vector4,
   type DepthTexture,
   type PerspectiveCamera,
   type Texture,
@@ -152,7 +153,11 @@ export const skyUniforms = {
   skyHorizon: { value: new Vector3() },
   skySun: { value: new Vector3(0, 1, 0) },
   skySunTint: { value: new Vector3(1, 1, 1) },
-  skyCie: { value: [0, 0, 0, 0, 0] },
+  // The CIE pattern's a, b, c, d (and e apart): vectors, not a float array, as three uploads an
+  // array uniform at every draw but skips a vector that has not changed (TASK-516: some fifty draws
+  // a frame once the wet surfaces reflect the sky).
+  skyCie: { value: new Vector4() },
+  skyCieE: { value: 0 },
   skyNorm: { value: 1 },
   skyBlue: { value: 1 },
 };
@@ -168,7 +173,8 @@ export function setSky(light: SceneLight, weather: Weather) {
   const luminance = 0.2126 * sun[0] + 0.7152 * sun[1] + 0.0722 * sun[2];
   u.skySunTint.value.set(...sun).divideScalar(Math.max(1e-6, luminance));
   const { a, b: gradation, c, d, e } = weather.sky;
-  u.skyCie.value = [a, gradation, c, d, e];
+  u.skyCie.value.set(a, gradation, c, d);
+  u.skyCieE.value = e;
   u.skyNorm.value = 1 / horizonMean(weather.sky, light.sun);
   u.skyBlue.value = weather.blue;
 }
@@ -178,7 +184,8 @@ export function setSky(light: SceneLight, weather: Weather) {
  * above, the CIE pattern brightens it toward the sun and the zenith turns blue. */
 export const skyGlsl = `
 uniform vec3 skyHorizon, skySun, skySunTint;
-uniform float skyCie[5];
+uniform vec4 skyCie;
+uniform float skyCieE;
 uniform float skyNorm, skyBlue;
 // Rayleigh scattering goes as the inverse fourth power of the wavelength: at the dominant
 // wavelengths of the sRGB primaries (612, 549, 465 nm), normalised to unit luminance.
@@ -191,10 +198,10 @@ vec3 skyColour(vec3 dir) {
   float blue = (1.0 / airmass - 1.0 / 37.92) / (1.0 - 1.0 / 37.92);
   // Under cloud (TASK-511) the blue gives way to the cloud's grey.
   vec3 base = skyHorizon * mix(vec3(1.0), skyRayleigh, blue * skyBlue);
-  float gradation = 1.0 + skyCie[0] * exp(skyCie[1] / max(up, 1e-4));
+  float gradation = 1.0 + skyCie.x * exp(skyCie.y / max(up, 1e-4));
   float chi = acos(clamp(dot(dir, skySun), -1.0, 1.0));
   float c = cos(chi);
-  float f = 1.0 + skyCie[2] * (exp(skyCie[3] * chi) - exp(skyCie[3] * 1.5707963)) + skyCie[4] * c * c;
+  float f = 1.0 + skyCie.z * (exp(skyCie.w * chi) - exp(skyCie.w * 1.5707963)) + skyCieE * c * c;
   // The indicatrix over its mean round the horizon, rising in over the first 5 degrees: the haze at
   // the horizon is lit evenly, the clear air above it toward the sun. The excess light round the
   // sun takes the sun's colour.
