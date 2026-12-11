@@ -127,9 +127,9 @@ import {
   setWeatherDefine,
   settled,
   stepSurfaces,
-  surfaceKinds,
   surfaceTarget,
   surfaceUniforms,
+  weatherKind,
   weatherMaterial,
   type SurfaceState,
 } from './wet-snow';
@@ -1180,6 +1180,7 @@ export class Scene3D {
         treeLook: this.treeLook,
       };
       this.shadowView = '';
+      this.surfacesMarkedMs = -Infinity;
       this.canvas.dataset.styleExtrasMs = (performance.now() - start).toFixed(1);
       this.canvas.dataset.styleExtras = JSON.stringify({
         roofs: guessed?.count ?? 0,
@@ -1217,6 +1218,8 @@ export class Scene3D {
     extras.group.add(built.group);
     extras.cover = { ...built, centre };
     this.canvas.dataset.groundCover = String(built.count);
+    // TASK-516: its materials take the weather's code at the next frame, not up to 2 s later.
+    this.surfacesMarkedMs = -Infinity;
   }
 
   private disposeStyleExtras() {
@@ -2639,7 +2642,18 @@ export class Scene3D {
       const mesh = o as Mesh;
       if (!mesh.isMesh || !mesh.material) return;
       const element = elementOf(mesh, 'model', parts);
-      const kind = surfaceKinds.find((k) => k === element);
+      // Besides the surfaces: the drawn styles' shrubs take snow as trees do, a tram's grass bed as
+      // the ground, and the props (street furniture, stops, roof props, bus stops) on their tops.
+      const kind = weatherKind(
+        element,
+        under(mesh, this.styleExtras?.plants.group)
+          ? 'shrub'
+          : mesh.name === 'tram-grass-bed'
+            ? 'grass-bed'
+            : under(mesh, this.styleExtras?.roofs.group) || under(mesh, this.busStops?.group)
+              ? 'prop'
+              : undefined,
+      );
       if (!kind || (kind === 'vehicle' && !under(mesh, parked))) return;
       for (let q: Object3D | null = mesh; q; q = q.parent) if (airside.has(q)) return;
       for (const m of [mesh.material].flat())

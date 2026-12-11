@@ -1,7 +1,7 @@
 import { Color } from 'three';
 import type { MapStyle } from '../render/lighting';
 import { grassGlsl } from './grass';
-import { surfaceCall, surfaceKinds } from './wet-snow';
+import { surfaceCall, surfaceKinds, type SurfaceKind } from './wet-snow';
 
 // The drawn styles (docs/decisions/2026-12-08-map-styles.md). Each of the scene's materials is
 // sorted into an element and drawn by a variant whose colour code is the style's: `lowpoly` flat
@@ -58,6 +58,9 @@ export interface Part {
   lambert: boolean;
   coloured: boolean;
   windowed: boolean;
+  /** TASK-516: the surface kind its material weathers as (wet-snow.ts), for an element that is not
+   * a surface itself (shrubs of the greenery, props). */
+  weather?: SurfaceKind;
 }
 type Code = (p: Palette, part: Part) => string;
 
@@ -1138,14 +1141,17 @@ export const looks: Record<DrawnStyle, Look> = {
     },
     shade: modelShade,
     // Night: deep blue-green, the ground and greens still read; lit windows and lamps carry it.
+    // Snow (TASK-516) takes the stone's cool night, not the greens'.
     night: (_p, { e }) =>
-      `col = col * mix(vec3(1.0), ${
-        e === 'surroundings' || e === 'tree' || e === 'ground'
-          ? 'vec3(0.07, 0.1, 0.075)'
-          : e === 'road'
-            ? 'vec3(0.075, 0.09, 0.13)'
-            : 'vec3(0.08, 0.095, 0.125)'
-      }, styleNight) + base * nightLight * styleNight;`,
+      e === 'surroundings' || e === 'tree' || e === 'ground'
+        ? `#ifdef CF_WEATHER
+      col = col * mix(vec3(1.0), mix(vec3(0.07, 0.1, 0.075), vec3(0.08, 0.095, 0.125), cfwSnowy), styleNight) + base * nightLight * styleNight;
+      #else
+      col = col * mix(vec3(1.0), vec3(0.07, 0.1, 0.075), styleNight) + base * nightLight * styleNight;
+      #endif`
+        : `col = col * mix(vec3(1.0), ${
+            e === 'road' ? 'vec3(0.075, 0.09, 0.13)' : 'vec3(0.08, 0.095, 0.125)'
+          }, styleNight) + base * nightLight * styleNight;`,
     after: () => 'col = mix(col, litCol * mix(0.9, 1.6, styleNight), pane * litw);',
     water: modelWater,
     emissive: 2.4,
@@ -1247,8 +1253,8 @@ export const looks: Record<DrawnStyle, Look> = {
  * (`after`). The line style stays ink on paper: snow on white paper is nothing, and a reflection
  * would be a third, photographic layer, as with its water. Cartoon puddles have a hard edge; the
  * diorama's reflection is grey and soft, as its water's. */
-function surfaceWeather(style: DrawnStyle, e: Element) {
-  const kind = surfaceKinds.find((k) => k === e);
+function surfaceWeather(style: DrawnStyle, e: Element, other?: SurfaceKind) {
+  const kind = surfaceKinds.find((k) => k === e) ?? other;
   if (style === 'line' || !kind) return undefined;
   const surroundings = kind === 'surroundings';
   const call = surroundings
@@ -1299,7 +1305,7 @@ export function fragmentTail(style: DrawnStyle, part: Part) {
   // The diorama's buildings draw their own lit windows; the rest add the material's glow back.
   const glow = lambert && !(look.after && e === 'building');
   const water = e === 'water' ? look.water : undefined;
-  const weather = lambert && !water ? surfaceWeather(style, e) : undefined;
+  const weather = lambert && !water ? surfaceWeather(style, e, part.weather) : undefined;
   return `
   {
     vec3 sw = vec3(0.0, 1.0, 0.0);

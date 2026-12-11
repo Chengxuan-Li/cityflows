@@ -58,6 +58,7 @@ import {
   type Part,
 } from './style-looks';
 import { Bloom, frameQuad, Occlusion, type Quad } from './style-frame';
+import type { SurfaceKind } from './wet-snow';
 
 /** three's shadow lookup with contact hardening, for the styles that ask for it (the model city):
  * a search over a wide disk finds how far the blockers are from the surface, by testing the shadow
@@ -618,10 +619,13 @@ export class StylePass {
         head +
         (e === 'water' ? waterHead : '') +
         shader.fragmentShader.slice(0, at) +
-        fragmentTail(style, { ...part, windowed: windowed && !!look.seeded });
+        fragmentTail(style, { ...part, windowed: windowed && !!look.seeded, weather: weatherOf() });
     };
     const original = source.customProgramCacheKey();
-    copy.customProgramCacheKey = () => `style-${style}-${e}-${part.coloured}:${original}`;
+    // TASK-516: the kind its source weathers as (wet-snow.ts weatherMaterial), once it has one.
+    const weatherOf = () => source.userData.surfaceKind as SurfaceKind | undefined;
+    copy.customProgramCacheKey = () =>
+      `style-${style}-${e}-${part.coloured}${weatherOf() ? `-${weatherOf()}` : ''}:${original}`;
     if (source.transparent) copy.blending = NoBlending;
     return copy;
   }
