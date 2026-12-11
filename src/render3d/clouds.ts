@@ -288,7 +288,11 @@ void main() {
     // The sun through the cloud toward it: three samples of the field and its lumps (no billows),
     // 50, 150 and 350 m along the sun, so the turrets shade one another.
     float tau = 0.0;
-    for (int k = 0; k < 3; k++) {
+    // Deeper than 400 m in a deck all three fall in the cloud's body: its density, without the
+    // fetches (a camera in a deck marches through it everywhere).
+    float underTop = cumulus ? 0.0 : (1.0 - 0.5 * (1.0 - deckAt(c, s)) - h) * depthM;
+    if (underTop > 400.0) tau = 500.0 * (0.5 + 0.5 * deckAt(c, s));
+    else for (int k = 0; k < 3; k++) {
       float along = k == 0 ? 50.0 : k == 1 ? 150.0 : 350.0;
       float len = k == 0 ? 100.0 : k == 1 ? 100.0 : 300.0;
       vec3 l = q + toSun * along;
