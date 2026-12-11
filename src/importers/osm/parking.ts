@@ -371,10 +371,11 @@ export function addOsmGarages(
   }
   if (!owners.length) ownerIndex.add(Infinity, Infinity, Infinity, Infinity);
   ownerIndex.finish();
-  /** The owners whose box meets `box`, in their order. */
+  /** The owners whose box comes within a meter of `box`, in their order: a superset of those
+   * `touches` accepts, whose shared edges can differ in the last bits (T48). */
   const ownersNear = (box: { minX: number; minY: number; maxX: number; maxY: number }) =>
     ownerIndex
-      .search(box.minX, box.minY, box.maxX, box.maxY)
+      .search(box.minX - 1, box.minY - 1, box.maxX + 1, box.maxY + 1)
       .sort((a, b) => a - b)
       .map((i) => owners[i]!);
   const parkingPlaces = new Map<number, (typeof city.places)[string]>();
