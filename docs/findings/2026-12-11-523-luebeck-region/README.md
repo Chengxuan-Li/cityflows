@@ -49,6 +49,25 @@ shows in the tail: on the region every path has stalls of about 1.1 to 1.2 s (th
 and the heap after the 3D build is 5.6 GB. The full-detail import of one central 30 km² tile
 (24 MB of OSM) took 219 to 282 s at 3.2 to 3.3 GB and gave a 42 MB city.
 
+## The region in a stock tab (plan Task 5a, 2026-12-11)
+
+Headless Chromium on the GPU, stock heap limits, `bench/region-perf.ts --no-sim`; `?city=luebeck-region`
+opens the window at the Altstadt. Tab heap is `performance.memory` (the main thread and its
+workers share one pointer cage of about 4 GB); main-thread heap is CDP's, both sampled each second.
+
+| | full region | 4 km window (w2-2) | 3 km window (w3-3) |
+| --- | ---: | ---: | ---: |
+| archive JSON, MB | 287 | 38 | 25 |
+| first 2D frame, s | tab dies | 10.5 | 6.9 |
+| ready to play, s | | 30.0 | 18.2 |
+| first 3D frame, s | | 4.4 | 2.9 |
+| peak heap, main thread / tab, MB | | 1,862 / not sampled | 1,234 / 2,448 |
+| tab heap at ready / after 3D, MB | | 2,180 / 3,625 | 1,464 / 2,579 |
+| 3D geometry, MB | | 238 | 164 |
+| frame median / p95 / longest, ms: overview | | 3.3 / 5.0 / 9 | 2.5 / 4.2 / 14 |
+
+The e2e gate (`tests/e2e/real-places.spec.ts`, 2D and 3D while the morning plays) passes on it.
+
 ## Full-detail import (Task 3)
 
 The whole square at full detail, from the 16-tile extract (124.6 MB of OSM, 16.2 MB gzipped), in

@@ -186,11 +186,11 @@ frame, in the owner's Chrome and in the harness. A page cannot raise the tab's h
   without a crash; the harness records first 2D frame, ready, first 3D frame and peak JS heap
   (CDP), and runs its browser without any heap flag.
 
-- [ ] **Step 1:** Window builds (`bench/bundled-cities.ts`: `luebeckRegionWindows`, each a sharded-dir
+- [x] **Step 1:** Window builds (`bench/bundled-cities.ts`: `luebeckRegionWindows`, each a sharded-dir
   place `luebeck-region/w<col>-<row>`); the app's `?city=luebeck-region` opens the window holding the
   view's focus (default the Altstadt's); test: each window's archive is a fresh build; the
   T523 window index covers the square with the stated overlap.
-- [ ] **Step 2:** Harness: peak heap via CDP, the window opened, no heap flag; gate test (e2e) for
+- [x] **Step 2:** Harness: peak heap via CDP, the window opened, no heap flag; gate test (e2e) for
   first 2D and 3D frames; record numbers.
 - [ ] **Step 3:** D3 (2D by tile, culled, built on demand, freed out of range); re-measure; grow windows.
 - [ ] **Step 4:** D4 far layer; D5 switching with prefetch.
