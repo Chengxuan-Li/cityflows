@@ -25,17 +25,20 @@ test(
     // piece in two (167 to 168, 529 to 534 m² of light canopy).
     // TASK-271 (lead merge): covered passages at grade split four covered pieces (168 to 172).
     // TASK-254: Freiburg rebuilt with tagged widths and `placement`: one pier fewer (72 to 71).
+    // TASK-518: Freiburg's footbridges over the Dreisam re-profiled from the water's surface: 61
+    // piers (see V262); a footbridge deck covers the covered bank paths under it (wl:9170, 9179,
+    // 9181), and the raised Schnewlinstraße covers more of wl:9151/9154 (90 to 89, 534 to 483 m²).
     expect(counts).toMatchObject({
       bridges: 65,
       links: 230,
-      piers: 71,
+      piers: 61,
       canopies: 2,
       canopyPosts: 18,
       handrailLinks: 58,
       centerRailM: 15,
       coveredLinks: 172,
-      lightCanopies: 90,
-      lightCanopyM2: 534,
+      lightCanopies: 89,
+      lightCanopyM2: 483,
     });
     const p = (
       group.children[2] as never as {

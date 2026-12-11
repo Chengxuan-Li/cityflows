@@ -16,9 +16,12 @@ import type { SignalStates, WalkerSnapshot } from '../render/types';
 import type { cityHeights } from './heights';
 
 /** TASK-111: a walker's height above its ground point: the walk surface's curb height, plus 5 m
- * per grade (architecture section 11) for footbridges and decks. */
+ * per grade (architecture section 11) for footbridges and decks; TASK-518: on a bridge over water,
+ * its profile's. */
 const groundZ = (heights: ReturnType<typeof cityHeights>, x: number, y: number, layer: number) =>
-  heights.terrain.groundAt(x, y) + layer * 5 + 0.14;
+  heights.terrain.groundAt(x, y) +
+  (layer > 0 ? (heights.bridgeWalkAt({ x, y }) ?? layer * 5) : layer * 5) +
+  0.14;
 
 /** Walkers as small upright capsules, instanced. */
 export class Walkers3D {
