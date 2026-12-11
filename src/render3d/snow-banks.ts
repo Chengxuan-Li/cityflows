@@ -241,6 +241,9 @@ export interface PileGround {
   clear: (x: number, z: number) => boolean;
   /** The ground's height. */
   groundAt: (x: number, z: number) => number;
+  /** Where the ground is opened (a rail cutting, a tunnel's mouth, a bank path's cut): no bank is
+   * drawn over it. */
+  opened?: (x: number, z: number) => boolean;
 }
 
 /** The ground piles are placed on, from the walks' and the carriageway's meshes. */
@@ -249,8 +252,9 @@ export function pileGround(
   roads: Object3D[],
   clear: (x: number, z: number) => boolean,
   groundAt: (x: number, z: number) => number,
+  opened?: (x: number, z: number) => boolean,
 ): PileGround {
-  return { walk: triangles(walks), road: triangles(roads), clear, groundAt };
+  return { walk: triangles(walks), road: triangles(roads), clear, groundAt, opened };
 }
 
 /** Whether (x, z) is free for a pile; `memo` keeps the answers to the decimetre. */
@@ -450,11 +454,14 @@ const belowM = 0.25;
 /** The bank over `piles` as one height field (see above), on the grid of `pileShape.cellM`: the
  * points where snow lies and their neighbours, at the ground (`groundAt`, 3 cm under it, so the
  * bank's rim meets the ground's snow without a seam), each with the bank's height over that when
- * the snow lies fully (`pileH`, below 0 beyond the feet) and the field's normal. Undefined when
- * there is no pile. */
+ * the snow lies fully (`pileH`, below 0 beyond the feet) and the field's normal. No cell is drawn
+ * with a corner where the ground is `opened`: there the field's skirt below the ground would show
+ * over what lies under it (a bank path's paving in its cut, TASK-519). Undefined when there is no
+ * pile. */
 export function bankGeometry(
   piles: readonly Pile[],
   groundAt: (x: number, z: number) => number,
+  opened?: (x: number, z: number) => boolean,
 ): BufferGeometry | undefined {
   if (!piles.length) return undefined;
   const { cellM: c, capM } = pileShape;
@@ -507,6 +514,14 @@ export function bankGeometry(
   const H = (i: number, j: number) =>
     height[Math.min(d - 1, Math.max(0, j)) * w + Math.min(w - 1, Math.max(0, i))]!;
   const vertex = new Int32Array(w * d).fill(-1);
+  // Whether a point lies where the ground is opened: 0 not known yet, 1 no, 2 yes.
+  const open = new Uint8Array(opened ? w * d : 0);
+  const isOpen = (i: number, j: number) => {
+    if (!opened) return false;
+    const k = j * w + i;
+    if (!open[k]) open[k] = opened((i0 + i) * c, (j0 + j) * c) ? 2 : 1;
+    return open[k] === 2;
+  };
   const position: number[] = [],
     normal: number[] = [],
     pileH: number[] = [],
@@ -528,6 +543,7 @@ export function bankGeometry(
   for (let j = 0; j + 1 < d; j++)
     for (let i = 0; i + 1 < w; i++) {
       if (!(H(i, j) > 0 || H(i + 1, j) > 0 || H(i, j + 1) > 0 || H(i + 1, j + 1) > 0)) continue;
+      if (isOpen(i, j) || isOpen(i + 1, j) || isOpen(i, j + 1) || isOpen(i + 1, j + 1)) continue;
       const a = point(i, j),
         b = point(i, j + 1),
         e = point(i + 1, j),
@@ -740,7 +756,7 @@ export class SnowPiles {
       if (tile.next < edges.length) break;
       tile.built = true;
       built = true;
-      const geometry = bankGeometry(tile.piles, this.ground.groundAt);
+      const geometry = bankGeometry(tile.piles, this.ground.groundAt, this.ground.opened);
       if (geometry) {
         tile.mesh = new Mesh(geometry, this.material);
         tile.mesh.receiveShadow = true;

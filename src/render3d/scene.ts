@@ -302,6 +302,8 @@ export class Scene3D {
   private footbridges: Group | undefined;
   /** TASK-519: whether bank paths dipped under decks open the ground. */
   private bankCuts = false;
+  /** TASK-519: whether a point lies in a bank path's cut, where the ground is opened. */
+  private inBankCut: ((p: Vec2) => boolean) | undefined;
   private basemap: Basemap3D | undefined;
   private tilesEnabled = defaultLayers.basemap;
   private lastRenderMs = performance.now();
@@ -651,6 +653,7 @@ export class Scene3D {
     const footbridges = buildFootbridges(city, renderedSource, geometry.heights);
     this.footbridges = footbridges.group;
     this.bankCuts = footbridges.opensGround;
+    this.inBankCut = footbridges.inCut;
     this.content.add(footbridges.group);
     this.canvas.dataset.footbridges = JSON.stringify(footbridges.counts);
     this.setWalkLayers(this.walkVisibility.sidewalks, this.walkVisibility.footways);
@@ -2592,13 +2595,19 @@ export class Scene3D {
         // Piles keep off what the vegetation keeps off, but a junction's surroundings.
         const clearance = vegetationClearance(this.city, this.source, true, 0);
         const clearanceMs = performance.now() - start;
-        const clear = (x: number, z: number) => {
+        // Nor where the ground is opened: a rail cutting, a tunnel's mouth, a bank path's cut.
+        const opened = (x: number, z: number) => {
           const p = { x, y: z };
-          return clearance(p, 0, false) && !this.rail?.inCutting(p) && !this.tunnels?.open(p);
+          return !!this.rail?.inCutting(p) || !!this.tunnels?.open(p) || !!this.inBankCut?.(p);
         };
+        const clear = (x: number, z: number) => clearance({ x, y: z }, 0, false) && !opened(x, z);
         this.snowBanks = new SnowPiles(
-          pileGround([sidewalks, footways, steps], this.drainSources().road, clear, (x, z) =>
-            terrain.groundAt(x, z),
+          pileGround(
+            [sidewalks, footways, steps],
+            this.drainSources().road,
+            clear,
+            (x, z) => terrain.groundAt(x, z),
+            opened,
           ),
         );
         this.content.add(this.snowBanks.group);

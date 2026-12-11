@@ -401,6 +401,27 @@ describe('V524 snow', () => {
     }
     expect(Math.max(...light)).toBeGreaterThan(0.5);
   });
+
+  test('no bank is drawn over opened ground, where its skirt would show (a bank path in its cut)', () => {
+    // Merge fix 2026-12-11: TASK-519's cut opens the ground over a dipped path's paving, and the
+    // bank's skirt below the ground beside the path showed over the paving as a sawtooth. Here the
+    // walk stands for such a cut, its edge off the bank's grid (as an edge at an angle to it is).
+    const ground = pileGrounds();
+    const piles = samplePiles(ground, pileEdges(ground));
+    const cut = (x: number, z: number) => x > 7 && x < 10.1 && z > 0 && z < 40;
+    const reaching = (geometry: ReturnType<typeof bankGeometry>) => {
+      const p = geometry!.getAttribute('position'),
+        index = geometry!.getIndex()!;
+      let n = 0;
+      for (let k = 0; k < index.count; k++) {
+        const v = index.getX(k);
+        if (cut(p.getX(v), p.getZ(v))) n++;
+      }
+      return n;
+    };
+    expect(reaching(bankGeometry(piles, () => 0))).toBeGreaterThan(0);
+    expect(reaching(bankGeometry(piles, () => 0, cut))).toBe(0);
+  });
 });
 
 describe('V524 settings', () => {
