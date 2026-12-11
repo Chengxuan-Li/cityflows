@@ -130,9 +130,11 @@ Settled already (interim report, 2026-12-11):
 - `src/demand/flight-schedule.ts`: `regionalAirportSchedule` (EDHL: narrow-body A20N/B738, regional E190/E175/CRJ9, turboprops AT76/DH8D/SF34, business jets C25C/PC24, a few movements an hour, curfew 22:00 to 06:00 as the airport's operating hours), in `airportSchedules` by `EDHL`. `scheduleTurns` no longer throws without a compatible type: it reports and schedules none (`noCompatibleAircraft`), and a type that fits no stand falls back to the largest type that does.
 - Tests: `tests/city/T523-edhl-airside.city.test.ts` on a sharded or plain import of the EDHL area of the full extract: `EDHL compiles an airside with its runway 07/25, taxiways and stands`, `a day's schedule at EDHL uses only aircraft that fit its stands`; `tests/demand/T523-schedules.test.ts`: `no compatible aircraft gives an empty schedule, not an error`; the other airports' airside and schedule hashes (`london-city-airport`, `heathrow`, `boston-logan`, `zurich-airport`) through their existing city tests.
 
-- [ ] **Step 1: Write the failing tests:** `EDHL compiles an airside with its runway 07/25, taxiways and stands`; `a day's schedule at EDHL uses only aircraft that fit its stands`; `the other bundled airports are unchanged` (London City, Heathrow, Boston Logan airside and schedule hashes).
-- [ ] **Step 2:** Run; expect FAIL.
-- [ ] **Step 3:** Implement.
+**As built (2026-12-11):** the aerodrome rule covers the facilities that can stand apart (runway and taxiway ways, helipads, windsocks): Heathrow maps two stands and a gate just past its outline, so stands, holds and gates are read wherever mapped. The strip rule is under 400 m, no `ref`, and continuing no other runway way (a displaced threshold piece is kept), or `model`/`ultralight`/`microlight` in its tags or name. Stands are inferred only when the airport maps none at all, along the layer-0 taxi edges on or beside each apron, nose-in with the tail at the taxilane object clearance, the largest of codes C, B, A that places any; EDHL gets 7 (5 code C, 2 code B). Tests: `tests/importers/T523-airport-rules.test.ts` (synthetic), `tests/demand/T523-schedules.test.ts`, `tests/city/T523-edhl-airside.city.test.ts` (EDHL area of the full extract; 06:00 to 11:00 through the engine with the standard runway-conflict and overlap gates).
+
+- [x] **Step 1: Write the failing tests:** `EDHL compiles an airside with its runway 07/25, taxiways and stands`; `a day's schedule at EDHL uses only aircraft that fit its stands`; `the other bundled airports are unchanged` (London City, Heathrow, Boston Logan airside and schedule hashes).
+- [x] **Step 2:** Run; expect FAIL.
+- [x] **Step 3:** Implement.
 - [ ] **Step 4:** Run the airside gates the other airports use (no gridlock, the day drains) on `luebeck-region`; PASS.
 - [ ] **Step 5:** Commit.
 

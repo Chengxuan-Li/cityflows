@@ -23,7 +23,11 @@ import {
   taxiEdgeCodes,
 } from '../../network/airside-codes';
 import { allocateId, type City, type Road } from '../../schema';
-import type { AircraftCode } from '../../schema/aircraft';
+import {
+  aircraftCodes,
+  codeSpanLimitM as codeSpanM,
+  type AircraftCode,
+} from '../../schema/aircraft';
 import {
   type AirsideEdgeKind,
   type AirsideSurface,
@@ -117,6 +121,8 @@ interface DraftStand {
   leadIn: DraftEdge[];
   tag: OsmTags;
   osmIds: number[];
+  /** TASK-523: inferred on an apron of an airport that maps no stand. */
+  inferred?: boolean;
   kind?: StandKind;
   gate?: number;
   code?: AircraftCode | null;
@@ -155,9 +161,14 @@ export function importAirport(
   // The airside is not clipped: a feature with a node inside the area is kept whole, so a
   // runway keeps both its ends.
   const aeroNodes = (value: string) =>
-    data.node.filter((n) => n.tag.aeroway === value && inside(n.id));
+    data.node.filter(
+      (n) =>
+        n.tag.aeroway === value &&
+        inside(n.id) &&
+        (!separate.has(value) || onAerodrome([n.id], `node/${n.id}`)),
+    );
   const isLine = (w: OsmWay) => w.tag.area !== 'yes' && w.nd.length >= 2;
-  const graphWays = data.way.filter(
+  const allGraphWays = data.way.filter(
     (w) => graphKinds[w.tag.aeroway ?? ''] && isLine(w) && w.nd.some(inside),
   );
   const standWays = data.way.filter(
@@ -193,6 +204,53 @@ export function importAirport(
           rings: [ring, ...holes.filter((hole) => pointInPolygon(hole[0]!, close(ring)))],
         }));
     });
+
+  // TASK-523: where the extract maps aerodrome outlines, the facilities that can stand apart from
+  // an airport (a runway or taxiway, a helipad, a windsock) are read only on them: one with no node
+  // on any aerodrome (a hospital's helipad, a farm strip nearby) is left out and reported. Stands,
+  // holds and gates join the taxi graph, so they are read wherever mapped (Heathrow maps a few
+  // just past its outline); approach aids stand outside by design. Without an aerodrome outline
+  // everything is read, as before.
+  const separate = new Set(['helipad', 'windsock']);
+  const aerodromes = areas((tag) => tag.aeroway === 'aerodrome').map((a) => a.rings.map(close));
+  const outside = new Set<string>();
+  function onAerodrome(refs: readonly number[], ref: string) {
+    return onAerodromeAt(
+      refs.flatMap((r) => positions.get(r) ?? []),
+      ref,
+    );
+  }
+  function onAerodromeAt(points: readonly Vec2[], ref: string) {
+    if (!aerodromes.length) return true;
+    const on = points.some((p) => {
+      return aerodromes.some(
+        ([outer, ...holes]) =>
+          pointInPolygon(p, outer!) && !holes.some((hole) => pointInPolygon(p, hole)),
+      );
+    });
+    if (!on) outside.add(ref);
+    return on;
+  }
+  // A runway shorter than 400 m without a `ref` that continues no other runway way, or one for model aircraft or ultralights, is no
+  // fixed-wing runway of the airport (Lübeck-Blankensee's model flying strips): left out, reported.
+  const lightStrips: string[] = [];
+  const lightStrip = (w: OsmWay) => {
+    if (w.tag.aeroway !== 'runway') return false;
+    const use = `${w.tag.model ?? ''} ${w.tag.usage ?? ''} ${w.tag.runway ?? ''} ${w.tag.name ?? ''}`;
+    const line = w.nd.map((r) => positions.get(r)).filter((p) => p !== undefined);
+    const light =
+      w.tag.model === 'yes' ||
+      /\b(model|ultralight|microlight)\b/i.test(use) ||
+      (!w.tag.ref &&
+        line.length === w.nd.length &&
+        polylineLength(line) < 400 &&
+        !allGraphWays.some(
+          (o) => o !== w && o.tag.aeroway === 'runway' && o.nd.some((r) => w.nd.includes(r)),
+        ));
+    if (light) lightStrips.push(`way/${w.id}`);
+    return light;
+  };
+  const graphWays = allGraphWays.filter((w) => onAerodrome(w.nd, `way/${w.id}`) && !lightStrip(w));
 
   // The graph: runway, taxiway and taxilane centrelines, split at every node two ways share and
   // at the nodes that mark something (holds, thresholds, turn pads, stands and their lead-ins,
@@ -704,6 +762,127 @@ export function importAirport(
     }
     stands.push(stand);
   }
+  // TASK-523: an airport that maps no stand at all (Lübeck-Blankensee, EDHL, maps aprons and their
+  // taxilanes only) gets nose-in stands inferred along the taxilanes on its aprons: the aircraft's
+  // tail at the taxilane's clearance to an object (Annex 14 Table 3-1), its body inside the apron,
+  // clear of the other taxi edges by the same clearance, of the other stands and of buildings by the
+  // stand clearance (3.13.6); the largest of codes C, B and A that places any on an apron. An
+  // airport with mapped stands keeps exactly those.
+  if (!stands.length) {
+    const taxiEdge = (e: DraftEdge) =>
+      (e.kind === 'taxiway' || e.kind === 'taxilane') && e.layer === 0;
+    const sampled = (line: Vec2[], stepM: number) => {
+      const lengths = cumulativeLengths(line);
+      const points: Vec2[] = [];
+      for (let s = 0; s <= lengths.at(-1)!; s += stepM)
+        points.push(pointAtDistance(line, lengths, s));
+      return [...points, line.at(-1)!];
+    };
+    let count = 0;
+    for (const apron of areas((tag) => tag.aeroway === 'apron')) {
+      const ring = close(apron.rings[0]!);
+      for (const code of ['C', 'B', 'A'] as const) {
+        const spanM = codeSpanM[code],
+          clearM = rules.standClearanceM[code],
+          tailM = rules.taxilaneObjectM[code];
+        // The taxi edges on the apron or along it, near enough to reach it with a stand.
+        const lanes = edges.filter(
+          (e) =>
+            taxiEdge(e) &&
+            sampled(e.line, 5).some(
+              (p) => pointInPolygon(p, ring) || pointToRing(p, apron.rings[0]!) < tailM + spanM,
+            ),
+        );
+        const placed: { pos: Vec2; heading: number; edge: DraftEdge; along: number }[] = [];
+        for (const edge of lanes) {
+          const lengths = cumulativeLengths(edge.line);
+          for (
+            let along = rules.sampleM;
+            along <= lengths.at(-1)! - rules.sampleM;
+            along += rules.sampleM
+          ) {
+            const p = pointAtDistance(edge.line, lengths, along);
+            const { direction } = nearestOnPolyline(edge.line, p);
+            for (const side of [1, -1]) {
+              const n = { x: -direction.y * side, y: direction.x * side };
+              const pos = { x: p.x + n.x * (tailM + spanM), y: p.y + n.y * (tailM + spanM) };
+              const angle = Math.atan2(n.y, n.x);
+              const shape = standShape(pos, angle, code);
+              const outline = shape.flatMap(({ a, b }) => [
+                a,
+                b,
+                { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 },
+              ]);
+              if (!outline.every((q) => pointInPolygon(q, ring))) continue;
+              if (
+                edges.some(
+                  (other) =>
+                    taxiEdge(other) &&
+                    outline.some(
+                      (q) =>
+                        nearestOnPolyline(other.line, q).away <
+                        (other === edge ? tailM - 0.5 : tailM),
+                    ),
+                )
+              )
+                continue;
+              if (placed.some((o) => shapeGap(shape, standShape(o.pos, o.heading, code)) < clearM))
+                continue;
+              const fits = standCode({ pos, heading: angle }, [], obstacles);
+              if (!fits || aircraftCodes.indexOf(fits) < aircraftCodes.indexOf(code)) continue;
+              placed.push({ pos, heading: angle, edge, along });
+            }
+          }
+        }
+        if (!placed.length) continue;
+        // Split each taxilane from its far end back, so the stations nearer its start stay on it.
+        const order = placed
+          .map((stand, i) => ({ ...stand, i }))
+          .sort(
+            (a, b) =>
+              lanes.indexOf(a.edge) - lanes.indexOf(b.edge) || b.along - a.along || a.i - b.i,
+          );
+        const made = new Map<number, DraftStand>();
+        for (const { pos, heading: angle, edge, along, i } of order) {
+          const key = `apron/${apron.id}/${count + i}`;
+          nodes.set(key, { key, pos, generated: true });
+          const root = splitAt(edge, along, `${key}/root`);
+          const stand: DraftStand = {
+            pos,
+            heading: angle,
+            leadIn: [],
+            tag: apron.tag,
+            osmIds: [apron.id],
+            inferred: true,
+          };
+          const lead: DraftEdge = {
+            from: root,
+            to: key,
+            line: [nodes.get(root)!.pos, pos],
+            kind: 'lead_in',
+            layer: 0,
+            tag: {},
+            osmIds: [apron.id],
+            generated: true,
+            stand,
+          };
+          edges.push(lead);
+          stand.leadIn.push(lead);
+          made.set(i, stand);
+        }
+        stands.push(...placed.map((_, i) => made.get(i)!));
+        count += placed.length;
+        break;
+      }
+    }
+    if (count)
+      diagnostics.push({
+        severity: 'info',
+        code: 'airport_stands_inferred',
+        refs: [],
+        message: `No stand is mapped: ${count} stands inferred along the taxilanes of the aprons`,
+      });
+  }
   if (unjoined.length)
     diagnostics.push({
       severity: 'warning',
@@ -719,6 +898,8 @@ export function importAirport(
       (tag.aeroway === 'helipad' && tag.area !== 'no') ||
       ((tag.area === 'yes' || tag.type === 'multipolygon') &&
         ['runway', 'taxiway', 'taxilane', 'turn_pad', 'helipad'].includes(tag.aeroway ?? '')),
+  ).filter(
+    ({ id, tag, rings }) => tag.aeroway === 'apron' || onAerodromeAt(rings[0]!, `way/${id}`),
   );
   const surfaces: AirsideSurface[] = surfaceAreas.map(({ id, tag, rings }) => ({
     kind: tag.aeroway as AirsideSurface['kind'],
@@ -1087,7 +1268,9 @@ export function importAirport(
       gate: stand.gate === undefined ? null : gateIds[stand.gate]!,
       maxCode: stand.code!,
       osmIds: stand.osmIds,
-      provenance: { source: 'osm', osmIds: stand.osmIds, inferred: ['kind', 'maxCode'] },
+      provenance: stand.inferred
+        ? { source: 'generated', osmIds: stand.osmIds, inferred: ['stand', 'kind', 'maxCode'] }
+        : { source: 'osm', osmIds: stand.osmIds, inferred: ['kind', 'maxCode'] },
     };
   for (const n of aeroNodes('helipad')) {
     const hid = allocateId(city, 'hl');
@@ -1174,6 +1357,20 @@ export function importAirport(
   }));
   const jetBridges = readJetBridges(data, positions, bounds, airport);
   if (jetBridges.length) airport.jetBridges = jetBridges;
+  if (outside.size)
+    diagnostics.push({
+      severity: 'info',
+      code: 'osm_airport_outside',
+      refs: [...outside].slice(0, 20),
+      message: `${outside.size} aeroway features lie on no aerodrome outline and are left out of the airside`,
+    });
+  if (lightStrips.length)
+    diagnostics.push({
+      severity: 'info',
+      code: 'osm_airport_light_strip',
+      refs: lightStrips.slice(0, 20),
+      message: `${lightStrips.length} runway ways are model, ultralight or short unnamed strips (under 400 m without a ref) and are left out of the airside`,
+    });
   city.airport = airport;
 }
 
