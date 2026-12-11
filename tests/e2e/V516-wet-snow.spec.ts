@@ -36,8 +36,14 @@ test('V516 rain wets the ground and snow lies on it, from Balanced, and clear st
   const hash = await stateHash(page);
   await button(page, '3D').click();
   const view = page.getByLabel('3D city view', { exact: true });
-  // Close over the streets, pitched so the paving reflects the sky.
-  await page.evaluate(() => window.cityflows!.setView3D!({ x: 0, y: 0 }, 5, 35, 30));
+  // Close over the streets, pitched so the paving reflects the sky (and near enough for the snow
+  // piles, built within 250 m of the camera). Set again until the 3D view has taken it.
+  await expect
+    .poll(async () => {
+      await page.evaluate(() => window.cityflows!.setView3D!({ x: 0, y: 0 }, 5, 35, 30));
+      return (await page.evaluate(() => window.cityflows!.view3D!()))?.zoom;
+    })
+    .toBeCloseTo(5);
   const surfaces = async () =>
     JSON.parse((await view.getAttribute('data-surfaces')) ?? '{}') as {
       on: boolean;
