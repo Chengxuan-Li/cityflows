@@ -50,7 +50,7 @@ import { surfaceUniforms } from './wet-snow';
 //   milliseconds a frame; it grows and melts with the snow (`surfSnow`) by scaling each corner's
 //   offset from the roof under it.
 
-/** The layer's sizes, in metres and degrees. */
+/** The layer's sizes, in meters and degrees. */
 export const roofSnowShape = {
   /** Its depth up to `holdDeg`, falling to none at `slideDeg`. */
   depthM: 0.3,
@@ -71,14 +71,14 @@ export const roofSnowShape = {
   rangeM: 400,
 };
 
-/** The snow's depth on a face of `pitchDeg` degrees, in metres. */
+/** The snow's depth on a face of `pitchDeg` degrees, in meters. */
 export function snowDepth(pitchDeg: number) {
   const { depthM, holdDeg, slideDeg } = roofSnowShape;
   return depthM * Math.min(1, Math.max(0, (slideDeg - pitchDeg) / (slideDeg - holdDeg)));
 }
 
 /** The fresh snow's albedo, as the ground's (wet-snow.ts's cfwSurface). */
-const snowColour = new Color().setRGB(0.83, 0.86, 0.9);
+const snowColor = new Color().setRGB(0.83, 0.86, 0.9);
 
 /** A layer under construction: corners at their full depth, each with its rise (its offset from
  * the roof it lies on, which the vertex code scales by the snow), and triangles. */
@@ -179,7 +179,7 @@ const UP = [0, 1, 0] as const;
 export function layOn(roof: ArrayLike<number>, out: SnowMesh) {
   const { overhang, droop, steps } = roofSnowShape;
   out.roof();
-  // The roof's corners, welded to the millimetre.
+  // The roof's corners, welded to the millimeter.
   const ids = new Map<string, number>();
   const at: number[] = [];
   const id = (i: number) => {
@@ -581,7 +581,7 @@ interface Tile {
 export class RoofSnow {
   readonly group = new Group();
   private readonly tiles = new Map<string, Tile>();
-  private readonly material = new MeshLambertMaterial({ color: snowColour });
+  private readonly material = new MeshLambertMaterial({ color: snowColor });
   private look: RoofLook | undefined;
   private lookKey = '';
   /** Roofs and tiles built, triangles drawn; times in ms: the tile index, the longest frame's

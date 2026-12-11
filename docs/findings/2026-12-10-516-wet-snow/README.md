@@ -486,7 +486,7 @@ Owner item of 2026-12-11: "also make rooftop snow accumulation volumetric". Buil
 `claude/roof-snow`, cut from e3d58f54.
 
 Round 2's roof volume lifted each building's roof vertices by 0.32 m × the snow, so the whole roof
-rose with a lip of wall colour under flat roofs. It had no thickness of its own, no edge and no
+rose with a lip of wall color under flat roofs. It had no thickness of its own, no edge and no
 sense of pitch. It is gone (`snowLip`, the building vertex code and `snowDepthM`), and the snow now
 lies on the roofs as a layer: a mesh of its own, `roof-snow.ts`, over the roof as each style draws
 it.
@@ -500,7 +500,7 @@ it.
   dusts them.
 - **It follows the roof.** The roof's own triangles (`buildRoof` for Standard's mapped roofs,
   `guessRoof` for the model city's guessed ones, the outline's top for plain blocks) are welded at
-  the millimetre. Each corner of a snowy face is lifted straight up (snow falls vertically) by the
+  the millimeter. Each corner of a snowy face is lifted straight up (snow falls vertically) by the
   mean depth of the snowy faces round it, so ridges, hips and valleys stay joined and the layer is
   closed over them.
 - **Soft edges and a cornice.** Where the snow ends (eaves, verges, a flat roof's edge, the break
@@ -524,9 +524,9 @@ it.
   beyond 400 m are hidden, and built tiles are kept. A style or building-details switch changes the
   roofs and rebuilds the tiles, keeping the old layer until each new tile is ready. Beyond 400 m
   only the roof's whitening shows, at a distance where 0.3 m is under a pixel.
-- **Lit as the ground's snow.** One `MeshLambertMaterial` in the snow's colour, receiving shadows
+- **Lit as the ground's snow.** One `MeshLambertMaterial` in the snow's color, receiving shadows
   as the roofs do, with the lamps and the scene's lights. In the drawn styles it is an "other"
-  element, so it keeps its colour and takes the style's shading and night tint, Model city's cool
+  element, so it keeps its color and takes the style's shading and night tint, Model city's cool
   stone tint included. A small polygon offset keeps the cornice's underside from fighting the roof.
 
 ### Per style
@@ -534,7 +534,7 @@ it.
 - **Standard.** The mapped roofs' shapes (flat, gabled, hipped, half-hipped, mansard, pyramidal,
   skillion, gambrel, round, dome, onion) with buildings' details on; plain flat tops with them off.
   There are no parapets or props in Standard, so no drifts.
-- **Model city.** Its guessed roofs within 1,500 m of the extras' centre, on the same footing as
+- **Model city.** Its guessed roofs within 1,500 m of the extras' center, on the same footing as
   `guessRoof`'s, and the roofs with props (parapets, drifts, gaps). Lit by the style's shading and
   night tint.
 - **Diorama.** The mapped roofs, as Standard, and its roof props (parapets, drifts, gaps); it
