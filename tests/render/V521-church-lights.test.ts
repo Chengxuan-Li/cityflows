@@ -144,7 +144,7 @@ describe('V521 night shader', () => {
     setBuildingLights(material, 0, 0, 0.5);
     expect(material.defines).toEqual({ CHURCH_LIGHTS: '' });
     // Another switch's define (TASK-516's weather) is left alone.
-    material.defines.CF_WEATHER = '';
+    material.defines = { ...material.defines, CF_WEATHER: '' };
     setBuildingLights(material, 0, 0, 0);
     expect(material.defines).toEqual({ CF_WEATHER: '' });
   });
