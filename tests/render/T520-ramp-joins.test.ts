@@ -175,12 +175,17 @@ test('T520 a footway at grade crossing a bridge approach meets its sidewalks and
   expect(heights.rampWalkAt({ x: -50, y: 10 })).toBeCloseTo(floor('wl:p0', -50, 10), 2);
   // (TASK-518 lifted the sidewalk with its road; walkers stood on the ground under it.)
   expect(heights.rampWalkAt({ x: -45, y: 4 })).toBeCloseTo(road(-45, 3)!, 1);
-  // Raised over the ground, it stands on retaining walls, with a railing where 1 m up.
+  // Raised over the ground, it stands on retaining walls, with a railing where 1 m up or more.
   const { counts } = buildFootbridges(net, c, heights);
   expect(counts.rampLinks).toBe(pieces('wl:p0').filter((l) => heights.rampLinks.has(l.idx)).length);
   expect(counts.rampLinks).toBeGreaterThan(0);
   expect(counts.rampWallM).toBeGreaterThan(2 * 20);
-  expect(counts.rampRailM).toBeGreaterThan(0);
+  // The railing runs along the wall both ways from 1 m up down to a 0.5 m drop: over 1 m for 5.5 m
+  // and from 1 to 0.5 m for 8.3 m at 6%, on both sides of both ramps (about 55 m; 22 m from 1 m up
+  // only), each run one rail with a post at either end.
+  expect(counts.rampRailM).toBeGreaterThan(40);
+  expect(counts.rampRails).toBeGreaterThan(0);
+  expect(counts.rampRailPosts).toBeGreaterThanOrEqual(2 * counts.rampRails);
 });
 
 test('T520 a pin too near for 6% steepens the ramp to 1:12 at most, and a surface beyond reach is met short and reported', () => {

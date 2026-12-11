@@ -871,7 +871,7 @@ or junction on a bridge's approach) carries its height in (`profileRampJoins`): 
 18040) to the ground, steepened up to 1:12 where a pin (stairs, an entrance, a dead end, a road or
 junction at grade, a deck over it) is nearer, rounded over +-5 m; what even 1:12 cannot reach is
 met short and reported (`cityHeights(...).rampJoins`). Raised over the ground it stands on retaining
-walls, with railings from 1 m; walkers on it, and on 518's lifted sidewalks and crossings, read
+walls; where the drop reaches 1 m a railing runs along them down to a 0.5 m drop; walkers on it, and on 518's lifted sidewalks and crossings, read
 `rampWalkAt`.
 `laneHeightAt` keeps the grade profile: the simulation, archives and traffic are unchanged; only the
 drawn surface, labels, picking and walkers read the bridge profile.

@@ -23,8 +23,10 @@ Result:
   places; bank dips, footbridge piers, canopies, railings and walls are unchanged; no carried sample rises
   under a deck.
 - **Walls and railings.** A carried link raised over the ground stands on a retaining wall (519's cut-wall
-  look: the deck colour, 0.25 m pieces), with a railing (TASK-262's) where it is 1 m up or more:
-  walls 58 / 93 / 71 / 14 / 11 m, railings 2 / 16 / 0 / 0 / 0 m (Freiburg, York, Lübeck, Heathrow, Zurich).
+  look: the deck colour, 0.25 m pieces). Where the drop reaches 1 m, TASK-262's railing runs along the wall
+  both ways down to a 0.5 m drop, one continuous rail with a post at each end (review fix): walls
+  58 / 93 / 71 / 14 / 11 m, railings 19 m in 3 runs / 25 m in 8 runs / 0 / 0 / 0 (Freiburg, York, Lübeck,
+  Heathrow, Zurich).
 
 ## Diagnosis (main 1698a5a9 and task/519-bank-paths 54ef1285: identical)
 
@@ -95,8 +97,12 @@ Heights in the probe are of the walk paving (0.14 m) above the ground; the table
    crossing reads the carriageway it spans under the walker. Footbridges and canopies (TASK-262, 275) keep
    reading `bridgeWalkAt`, which no longer counts carried links.
 9. **Side treatment.** A carried link raised more than 2 cm over the ground stands on a retaining wall down to
-   it, in 519's cut-wall look, unless other paving lies beside it at its height; from 1 m up, a railing as
-   TASK-262 draws on footbridges.
+   it, in 519's cut-wall look, unless other paving lies beside it at its height. The wall's pieces are chained
+   into runs; where a run's drop reaches 1 m, a railing as TASK-262 draws on footbridges runs along it both
+   ways down to a 0.5 m drop, as one rail with a post at each end and posts between at most 1.5 m apart,
+   however short the run (never a lone post). No published 0.5 m threshold was found; the nearest is the
+   600 mm level difference at which the Scottish Building Standards Technical Handbook (2022, 4.4) asks for a
+   pedestrian protective barrier (UK Approved Document K uses 600 mm too), so 0.5 m errs on the safe side.
 
 ## Counts (drawn steps over 2 cm, all causes)
 
@@ -151,8 +157,8 @@ Freiburg 70 / 42 → 86 / 50, York 80 / 50 → 96 / 63, Lübeck 115 / 80 → 134
   within +0.1 s.
 - **Tests.** `tests/render/T520-ramp-joins.test.ts`, one test per rule, each failing with its rule off
   (checked by switching each off in the source): the carry (all four fail), 1:12 near a pin (test 2), a node
-  on a raised carriageway (test 3), the deck pin (test 4). Freiburg's walk hash re-pinned (6 carried links,
-  58 m of wall, 2 m of railing); no other pin moved.
+  on a raised carriageway (test 3), the deck pin (test 4); the railing's run down to a 0.5 m drop (test 1: 19 m of railing with it off, over 40 m with it). Freiburg's walk hash re-pinned (6 carried links,
+  58 m of wall, 19 m of railing); no other pin moved.
 
 ## Pictures
 
@@ -163,8 +169,8 @@ Remaining steps (one per place with a 518 step left on the branch):
 - `freiburg-4596.jpg`: wl:11057 climbs onto r:1029's sidewalk but stops 0.12 m short, held by junction n:1027
   at grade 0.8 m away.
 - `york-4800.jpg`: wl:7169 under the footbridge rises only 0.30 m before the stairs wl:7165; the sidewalk is
-  3.69 m up. A short railing piece and a curved wall show where the carried link rises over 1 m on the
-  carriageway side (open question 7).
+  3.69 m up. Where the carried link's end stands 3.7 m over the ground for less than a metre, its wall is a
+  narrow sliver and its railing a short rail with two posts (open question 7).
 - `york-7325.jpg`, `york-6299.jpg`: shorter steps (0.86 m, 0.11 m).
 - `luebeck-6702.jpg`: wl:7880 by the stairs wl:7884; `luebeck-6000.jpg`: stairs wl:7820 on the lifted sidewalk
   (unchanged, a pin).
@@ -172,7 +178,7 @@ Remaining steps (one per place with a 518 step left on the branch):
 Fixed:
 
 - `freiburg-5831.jpg`: wl:4055 now climbs 1.12 m onto r:269's sidewalk at 6%, on a retaining wall, with a
-  railing piece where it is over 1 m.
+  continuous railing on both sides from the 0.5 m drop up to the sidewalk.
 - `york-5993.jpg`: the corner of n:209 meets r:210's sidewalk.
 - `luebeck-4707.jpg`: wl:4611 climbs 0.30 m to r:1012's sidewalk, its wall visible beneath.
 - `zurich-9603.jpg`, `zurich-8669.jpg`: the corner of n:613 and wl:19616 meet their sidewalks.
@@ -194,6 +200,7 @@ Fixed:
    Sindelfingen, Philadelphia 6) predate 518 and remain.
 6. **Corners of raised junctions on layer 0** now give walkers the junction's height (`rampWalkAt`); none
    occurs in the six bridge places, so this is untested on a real place.
-7. **Short railing pieces.** A carried link more than 1 m up for only a metre or two gets a railing of that
-   length, which reads as a lone post (York 4800, Freiburg 5831). A minimum railing length, or none on a
-   ramp's last metres, is a styling call.
+7. **Short wall runs.** (Review fix: railings now extend to a 0.5 m drop and are never a lone post.) Where a
+   carried link stands high for under a metre, beside surfaces that suppress the rest of its wall (York 4800's
+   end on the lifted carriageway, 3.7 m up), the wall is a narrow sliver and the railing a short two-post rail.
+   A minimum wall run, or a wall that follows the raised surface's own edge there, is a styling call.

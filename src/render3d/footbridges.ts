@@ -349,6 +349,9 @@ export interface FootbridgeCounts {
   rampLinks: number;
   rampWallM: number;
   rampRailM: number;
+  /** TASK-520: railing runs on carried links, and their posts (at least two each). */
+  rampRails: number;
+  rampRailPosts: number;
 }
 
 /** Decks with depth and fascias, railings along open edges, piers and canopy posts; TASK-275:
@@ -462,12 +465,22 @@ export function buildFootbridges(city: CompiledCity, source: CityGeometry, heigh
     rampLinks: m.ramps.length,
     rampWallM: 0,
     rampRailM: 0,
+    rampRails: 0,
+    rampRailPosts: 0,
   };
   const quad = (target: number[], a: number[], b: number[], c: number[], d: number[]) =>
     target.push(...a, ...b, ...c, ...a, ...c, ...d);
   /** A handrail (a band and its top) and a knee rail from `p0` to `p1` at paving heights `z0`,
    * `z1`, 4 cm inside an edge whose outward normal is `n`, with its posts. */
-  const railing = (p0: Vec2, p1: Vec2, z0: number, z1: number, nx: number, ny: number) => {
+  const railing = (
+    p0: Vec2,
+    p1: Vec2,
+    z0: number,
+    z1: number,
+    nx: number,
+    ny: number,
+    post = true,
+  ) => {
     const i0 = { x: p0.x - nx * 0.04, y: p0.y - ny * 0.04 },
       i1 = { x: p1.x - nx * 0.04, y: p1.y - ny * 0.04 };
     const top0 = z0 + size.railM,
@@ -493,7 +506,7 @@ export function buildFootbridges(city: CompiledCity, source: CityGeometry, heigh
       [i1.x, z1 + 0.46, i1.y],
       [i0.x, z0 + 0.46, i0.y],
     );
-    addPost(i0, z0, top0, size.postSpacingM);
+    if (post) addPost(i0, z0, top0, size.postSpacingM);
   };
   /**
    * The paving's boundary edges (those of one triangle only) in pieces of at most 1 m, each with
@@ -831,12 +844,28 @@ export function buildFootbridges(city: CompiledCity, source: CityGeometry, heigh
       0.25,
     );
   }
-  // TASK-520: a link at grade carried up to a raised surface stands on a retaining edge where its
-  // paving is above the ground: TASK-519's wall, here from the ground up to the paving, in 0.25 m
-  // pieces, none where the edge meets another walk, road or junction surface at about its height
-  // (the sidewalk or carriageway it climbs onto, the next piece of the way); and TASK-262's railing
-  // along an open edge 1 m up or more.
-  for (const { shape, z } of m.ramps)
+  // TASK-520: a link at grade carried up to a raised surface stands on a wall where its paving is
+  // above the ground: TASK-519's wall, here from the ground up to the paving, in 0.25 m pieces, none
+  // where the edge meets another walk, road or junction surface at about its height (the sidewalk or
+  // carriageway it climbs onto, the next piece of the way). Where the drop reaches 1 m, TASK-262's
+  // railing runs along the wall, both ways down to a 0.5 m drop (below the 600 mm at which
+  // Scotland's Building Standards handbook, 4.4, asks for a barrier), as one rail with a post at each
+  // end and posts between at most `postSpacingM` apart, however short.
+  interface WallPiece {
+    p0: Vec2;
+    p1: Vec2;
+    z0: number;
+    z1: number;
+    nx: number;
+    ny: number;
+    h: number;
+    lengthM: number;
+  }
+  const railFromM = 1,
+    railToM = 0.5;
+  const pointKey = (p: Vec2) => `${Math.round(p.x * 1000)},${Math.round(p.y * 1000)}`;
+  for (const { shape, z } of m.ramps) {
+    const pieces: WallPiece[] = [];
     boundary(
       shape,
       ({ p0, p1, mid, lengthM }, nx, ny) => {
@@ -866,12 +895,79 @@ export function buildFootbridges(city: CompiledCity, source: CityGeometry, heigh
           [p0.x, ground(p0), p0.y],
         );
         counts.rampWallM += lengthM;
-        if (h < 1) return;
-        railing(p0, p1, z0, z1, nx, ny);
-        counts.rampRailM += lengthM;
+        pieces.push({ p0, p1, z0, z1, nx, ny, h, lengthM });
       },
       0.25,
     );
+    if (!pieces.some((w) => w.h >= railFromM)) continue;
+    // The wall's runs: its pieces chained end to end, each oriented along the run.
+    const at = new Map<string, number[]>();
+    pieces.forEach((w, i) => {
+      for (const p of [w.p0, w.p1]) {
+        const key = pointKey(p);
+        at.set(key, [...(at.get(key) ?? []), i]);
+      }
+    });
+    const used = new Set<number>();
+    const runs: WallPiece[][] = [];
+    const chain = (first: number) => {
+      const run: WallPiece[] = [];
+      // Start from the end of `first` that meets no other piece, if there is one.
+      const w = pieces[first]!;
+      let from = (at.get(pointKey(w.p0))?.length ?? 0) > 1 ? w.p1 : w.p0;
+      for (let i: number | undefined = first; i !== undefined;) {
+        used.add(i);
+        const piece = pieces[i]!;
+        const forward = pointKey(piece.p0) === pointKey(from);
+        run.push(
+          forward ? piece : { ...piece, p0: piece.p1, p1: piece.p0, z0: piece.z1, z1: piece.z0 },
+        );
+        from = forward ? piece.p1 : piece.p0;
+        i = at.get(pointKey(from))!.find((j) => !used.has(j));
+      }
+      runs.push(run);
+    };
+    pieces.forEach((w, i) => {
+      if (!used.has(i) && at.get(pointKey(w.p0))!.length + at.get(pointKey(w.p1))!.length <= 3)
+        chain(i);
+    });
+    pieces.forEach((_, i) => {
+      if (!used.has(i)) chain(i);
+    });
+    for (const run of runs)
+      for (let a = 0; a < run.length;) {
+        if (run[a]!.h < railToM) {
+          a++;
+          continue;
+        }
+        let b = a;
+        while (b + 1 < run.length && run[b + 1]!.h >= railToM) b++;
+        const part = run.slice(a, b + 1);
+        a = b + 1;
+        if (!part.some((w) => w.h >= railFromM)) continue;
+        for (const w of part) {
+          railing(w.p0, w.p1, w.z0, w.z1, w.nx, w.ny, false);
+          counts.rampRailM += w.lengthM;
+        }
+        // Posts at both ends and evenly between.
+        counts.rampRails++;
+        const lengthM = part.reduce((sum, w) => sum + w.lengthM, 0);
+        const count = Math.max(1, Math.ceil(lengthM / size.postSpacingM));
+        let k = 0,
+          s = 0;
+        for (const w of part) {
+          for (; k <= count && (k * lengthM) / count <= s + w.lengthM + 1e-9; k++) {
+            const t = Math.min(1, Math.max(0, ((k * lengthM) / count - s) / w.lengthM));
+            const x = w.p0.x + (w.p1.x - w.p0.x) * t - w.nx * 0.04,
+              y = w.p0.y + (w.p1.y - w.p0.y) * t - w.ny * 0.04;
+            const base = w.z0 + (w.z1 - w.z0) * t;
+            posts.push({ p: { x, y }, base, top: base + size.railM });
+            counts.rampRailPosts++;
+          }
+          s += w.lengthM;
+        }
+      }
+  }
   // Bridges: groups of raised ways joined at a raised walk node (not through the ground).
   const parent = new Map<string, string>();
   const find = (key: string): string => {
