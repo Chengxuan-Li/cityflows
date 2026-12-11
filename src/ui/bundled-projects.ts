@@ -109,8 +109,13 @@ export const realPlaces = [
  * focus, `?focus=<lon>,<lat>` or the region's own. */
 function windowOf(id: string): string {
   const windows = bundledRegionWindows[id];
-  if (!windows) return id;
-  const asked = new URLSearchParams(globalThis.location?.search ?? '').get('focus')?.split(',');
+  const query = new URLSearchParams(globalThis.location?.search ?? '');
+  // TASK-523: `?window=full` opens the whole square (Phase C: until it fits a stock tab, for
+  // measuring); `?window=<id>` one window.
+  const chosen = query.get('window');
+  if (!windows || chosen === 'full') return id;
+  if (chosen && windows.some((w) => w.id === chosen)) return chosen;
+  const asked = query.get('focus')?.split(',');
   const focus =
     asked?.length === 2 && asked.every((n) => Number.isFinite(Number(n)))
       ? { lon: Number(asked[0]), lat: Number(asked[1]) }

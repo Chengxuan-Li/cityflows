@@ -100,6 +100,20 @@ import type {
   WalkerSnapshot,
 } from './types';
 import { defaultLayers, type LayerVisibility } from './types';
+import { slimGraphics } from './slim-graphics';
+import { drawnSize, TiledGraphics, type ViewBox } from './tiled-graphics';
+
+/** TASK-523: maps larger than this build their tiled layers near the view only. */
+const STREAM_TILES_M = 3000;
+/** TASK-523: the time a frame spends building tiles, at most (one tile a layer at least). */
+const TILE_BUDGET_MS = 8;
+const everywhere: ViewBox = { minX: -Infinity, minY: -Infinity, maxX: Infinity, maxY: Infinity };
+const grown = (box: ViewBox, by: number): ViewBox => ({
+  minX: box.minX - by,
+  minY: box.minY - by,
+  maxX: box.maxX + by,
+  maxY: box.maxY + by,
+});
 
 export function orderedLayers(layers: readonly number[]): number[] {
   return [...new Set([0, ...layers])].sort((a, b) => a - b);
@@ -128,18 +142,18 @@ export function pickThroughNode(
 export function createGrade(layer: number) {
   const group = new Container();
   const terrain = new Container();
-  const surfaces = new Graphics();
-  const rail = new Graphics();
-  const railDetail = new Graphics();
+  const surfaces = new TiledGraphics();
+  const rail = new TiledGraphics();
+  const railDetail = new TiledGraphics();
   const trains = new Graphics();
-  const tram = new Graphics();
-  const sidewalks = new Graphics();
-  const footways = new Graphics();
-  const markings = new Graphics();
-  const nodes = new Graphics();
-  const guides = new Graphics();
-  const arrows = new Graphics();
-  const crossings = new Graphics();
+  const tram = new TiledGraphics();
+  const sidewalks = new TiledGraphics();
+  const footways = new TiledGraphics();
+  const markings = new TiledGraphics();
+  const nodes = new TiledGraphics();
+  const guides = new TiledGraphics();
+  const arrows = new TiledGraphics();
+  const crossings = new TiledGraphics();
   const places = new Graphics();
   // TASK-167: place tints sit under the road surfaces at every zoom; outlines of lots and point
   // markers stay in `places` above.
@@ -150,8 +164,8 @@ export function createGrade(layer: number) {
   const vehicles = createVehicleLayer();
   const walkers = createWalkerLayer();
   const parkedCars = createVehicleLayer();
-  const bands = new Graphics();
-  const slotTicks = new Graphics();
+  const bands = new TiledGraphics();
+  const slotTicks = new TiledGraphics();
   terrain.addChild(
     placeFills,
     rail,
@@ -464,6 +478,57 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
 
   let redrawTerrain = () => {};
 
+  // TASK-523: the map's tiled layers. A map larger than STREAM_TILES_M builds only the tiles near
+  // the view, a few milliseconds' worth a frame, and destroys those far from it; a smaller one
+  // builds them all at its first frame.
+  let tiledLayers: TiledGraphics[] = [];
+  let streamTiles = false;
+  let tilesWaiting = false;
+  let firstTiled = 0;
+  const tiledIn = (node: Container): TiledGraphics[] =>
+    node instanceof TiledGraphics ? [node] : node.children.flatMap(tiledIn);
+  function updateTiledLayers(): boolean {
+    let near: ViewBox | null = null;
+    let keep: ViewBox | null = null;
+    if (streamTiles) {
+      const a = camera.screenToWorld({ x: 0, y: 0 }),
+        b = camera.screenToWorld({ x: app.screen.width, y: app.screen.height });
+      const view = {
+        minX: Math.min(a.x, b.x),
+        minY: Math.min(a.y, b.y),
+        maxX: Math.max(a.x, b.x),
+        maxY: Math.max(a.y, b.y),
+      };
+      const side = Math.max(view.maxX - view.minX, view.maxY - view.minY);
+      near = grown(view, side * 0.25);
+      keep = grown(view, side);
+    }
+    const start = performance.now();
+    let changed = false;
+    // Round the layers, so no layer waits behind another's tiles every frame.
+    firstTiled = (firstTiled + 1) % Math.max(1, tiledLayers.length);
+    for (let i = 0; i < tiledLayers.length; i++) {
+      const layer = tiledLayers[(firstTiled + i) % tiledLayers.length]!;
+      const spent = performance.now() - start;
+      const building = !streamTiles || spent < TILE_BUDGET_MS;
+      if (layer.update(building ? (near ?? everywhere) : null, keep, TILE_BUDGET_MS - spent))
+        changed = true;
+    }
+    tilesWaiting = streamTiles && tiledLayers.some((layer) => layer.pendingNear(near!));
+    if (changed)
+      for (const grade of visibleGrades)
+        if (grade.cacheResolution) grade.terrain.updateCacheTexture();
+    if (import.meta.env.MODE === 'test') {
+      const counts = tiledLayers.map((layer) => layer.counts);
+      canvas.dataset.tiles = JSON.stringify({
+        tiles: counts.reduce((n, c) => n + c.tiles, 0),
+        built: counts.reduce((n, c) => n + c.built, 0),
+        waiting: tilesWaiting,
+      });
+    }
+    return changed;
+  }
+
   function updateTerrainCache() {
     for (const grade of visibleGrades) grade.slotTicks.alpha = Math.min(1, camera.zoom / 1.5);
     if (lots) lots.stalls.alpha = Math.min(1, camera.zoom / 1.5);
@@ -494,7 +559,8 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
         airsidePaint.visible = layerVisibility.markings;
         grade.terrain.updateCacheTexture();
       }
-      const next = overview && grade.terrainSize * resolution <= 2048 ? resolution : 0;
+      const next =
+        !streamTiles && overview && grade.terrainSize * resolution <= 2048 ? resolution : 0;
       if (next === grade.cacheResolution) continue;
       grade.terrain.cacheAsTexture(false);
       if (next) grade.terrain.cacheAsTexture({ resolution: next, antialias: true });
@@ -606,8 +672,7 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
     if (hillshade && hillshade.visible !== layerVisibility.terrain) {
       hillshade.visible = layerVisibility.terrain;
       const grade = visibleGrades[0]!;
-      const bounds = grade.terrain.getLocalBounds();
-      grade.terrainSize = Math.max(bounds.width, bounds.height);
+      grade.terrainSize = drawnSize(grade.terrain);
       updateTerrainCache();
       grade.terrain.updateCacheTexture();
     }
@@ -631,8 +696,7 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
     if (surroundings && surroundings.walls.visible !== layerVisibility.context) {
       surroundings.setVisible(layerVisibility.context);
       const grade = visibleGrades[0]!;
-      const bounds = grade.terrain.getLocalBounds();
-      grade.terrainSize = Math.max(bounds.width, bounds.height);
+      grade.terrainSize = drawnSize(grade.terrain);
       updateTerrainCache();
       grade.terrain.updateCacheTexture();
     }
@@ -715,6 +779,7 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
         app.destroy(false, { children: true });
         return;
       }
+      slimGraphics(app.renderer);
       resizeObserver = new ResizeObserver(() => {
         app.renderer.resize(Math.max(1, canvas.clientWidth), Math.max(1, canvas.clientHeight));
         invalidate();
@@ -741,6 +806,8 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
         const deltaMS = Math.min(1000 / app.ticker.minFPS, Math.max(0, now - lastFrame));
         lastFrame = now;
         if (!active) return;
+        if (tiledLayers.length && (demand.pending || tilesWaiting) && updateTiledLayers())
+          invalidate();
         if (tilesEnabled && tiles && (demand.pending || tiles.needsUpdate)) {
           const { width, height } = app.screen;
           if (tiles.update(camera, width, height, deltaMS)) invalidate();
@@ -1077,6 +1144,10 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
       base.group.addChildAt(heat.roads, base.group.getChildIndex(base.connectors));
       base.group.addChildAt(difference, base.group.getChildIndex(base.connectors));
       applyVisibility();
+      tiledLayers = tiledIn(map);
+      streamTiles =
+        !!mapBounds &&
+        Math.max(mapBounds.maxX - mapBounds.minX, mapBounds.maxY - mapBounds.minY) > STREAM_TILES_M;
       // TASK-389: place tints stop at a roundabout's ring and island.
       const discs = source ? roundaboutDiscs(source) : [];
       shapes = city.places.map(({ id, centroid }) => {
@@ -1141,6 +1212,11 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
           drawRoadJoins(grade.surfaces, compiled, road, layerVisibility.roadClasses);
           drawCrossings(grade.crossings, compiled, road, sourceGeometry, markingTheme);
         }
+        // Junctions draw over every road, in whichever tile each lies.
+        for (const grade of visibleGrades) {
+          grade.surfaces.phase();
+          grade.nodes.phase();
+        }
         for (const node of compiled.nodes) {
           const grade = grades.get(nodeGrades[node.idx]!)!;
           drawJunction(grade.surfaces, grade.nodes, compiled, node, layerVisibility.roadClasses);
@@ -1192,8 +1268,7 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
       };
       redrawPlaces();
       for (const grade of visibleGrades) {
-        const bounds = grade.terrain.getLocalBounds();
-        grade.terrainSize = Math.max(bounds.width, bounds.height);
+        grade.terrainSize = drawnSize(grade.terrain);
       }
       updateTerrainCache();
       for (const update of updateSignals) update(0);
@@ -1260,8 +1335,7 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
           }
         }
         for (const grade of visibleGrades) {
-          const bounds = grade.terrain.getLocalBounds();
-          grade.terrainSize = Math.max(bounds.width, bounds.height);
+          grade.terrainSize = drawnSize(grade.terrain);
         }
         updateTerrainCache();
         applyVisibility();
@@ -1304,6 +1378,7 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
         terrain.addChildAt(fresh.container, terrain.getChildIndex(vegetation!.container));
         vegetation!.container.destroy({ children: true });
         vegetation = fresh;
+        tiledLayers = tiledIn(map);
         canvas.dataset.vegetationRebuildMs = String(performance.now() - vegetationStart);
         walkShapes = walkGeometry(compiled, source);
         redrawWalk();
@@ -1544,6 +1619,7 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
       walls.addChildAt(context.walls, walls.getChildIndex(surroundings.walls));
       surroundings.container.destroy({ children: true, context: true });
       surroundings = context;
+      tiledLayers = tiledIn(map);
       const fresh = drawLots(city!, sourceGeometry, palette.context.parking);
       fresh.stalls.visible = lots.stalls.visible;
       terrain.addChildAt(fresh.container, terrain.getChildIndex(lots.container));

@@ -1,4 +1,5 @@
 import { BufferImageSource, Container, FillPattern, Graphics, Matrix, Texture } from 'pixi.js';
+import { drawnSize, TiledGraphics } from '../tiled-graphics';
 import { parallelOffset } from '../../geo/polyline';
 import type { ContextFeature } from '../../schema';
 import { groundSurface, surfaceGrain, type Surface } from '../vegetation';
@@ -31,16 +32,16 @@ export function drawContext(
   container.on('destroyed', () => {
     for (const fill of patterns.values()) fill.destroy();
   });
-  const shapes = new Graphics();
-  const ties = new Graphics();
-  const land = aerodrome ? new Graphics() : shapes;
+  // TASK-523: drawn by tile, built near the view (`TiledGraphics`).
+  const shapes = new TiledGraphics();
+  const ties = new TiledGraphics();
+  const land = aerodrome ? new TiledGraphics() : shapes;
   const aerodromeTint = aerodrome ? new Graphics() : undefined;
   if (aerodromeTint) container.addChild(land, aerodromeTint);
   container.addChild(shapes, ties);
   // TASK-273: walls are drawn above the place tints (the scene puts this layer there), so a wall
   // through a tinted place still reads; it stays under the roads and the walk on the wall.
-  const walls = new Graphics();
-  walls.eventMode = 'none';
+  const walls = new TiledGraphics();
   container.on('destroyed', () => walls.destroy());
   // Broad terrain first, then water/green, then footprints and lines.
   const order = {
@@ -61,8 +62,15 @@ export function drawContext(
   };
   const rank = (f: ContextFeature) =>
     f.kind === 'area' && f.sub === 'path' ? 3.5 : overWater(f) ? 2.5 : order[f.class];
+  let drawnRank = NaN;
   for (const feature of [...features].sort((a, b) => rank(a) - rank(b))) {
     if (feature.kind === 'point' || feature.class === 'tree_row') continue;
+    // Each rank draws over the ranks before it, in every tile.
+    if (rank(feature) !== drawnRank) {
+      drawnRank = rank(feature);
+      land.phase();
+      shapes.phase();
+    }
     if (feature.kind === 'area') {
       const target = rank(feature) < order.water ? land : shapes;
       const color =
@@ -131,13 +139,13 @@ export function drawContext(
     }
   }
   ties.stroke({ color: style.context.rail, width: 0.35 });
-  const bounds = (aerodrome ? container : shapes).getLocalBounds();
+
   return {
     container,
     ties,
     walls,
     aerodromeTint,
-    size: Math.max(bounds.width, bounds.height),
+    size: drawnSize(aerodrome ? container : shapes),
     setVisible(visible: boolean) {
       if (aerodromeTint) land.visible = shapes.visible = visible;
       else container.visible = visible;

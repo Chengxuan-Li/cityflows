@@ -1,4 +1,5 @@
-import type { Graphics } from 'pixi.js';
+import type { Container } from 'pixi.js';
+import type { Pen } from '../tiled-graphics';
 import type { CompiledCity, CRoad, CMovement } from '../../network';
 import type { CrossingSource } from '../../network/crossings';
 import { roadFill } from './nodes';
@@ -18,20 +19,20 @@ export {
   crossingEnabled,
   crossingPlacement,
 } from '../../network/crossings';
-const zoomFades = new WeakMap<Graphics, { from: number; to: number }>();
+const zoomFades = new WeakMap<object, { from: number; to: number }>();
 
-export function fadeAtZoom(graphics: Graphics, from: number, to: number) {
+export function fadeAtZoom(graphics: object, from: number, to: number) {
   if (!zoomFades.has(graphics)) zoomFades.set(graphics, { from, to });
 }
 
 /** Apply before rendering: onRender changes otherwise need another frame to reach the GPU. */
-export function updateZoomFade(graphics: Graphics, zoom: number) {
+export function updateZoomFade(graphics: Container, zoom: number) {
   const range = zoomFades.get(graphics);
   if (range)
     graphics.alpha = Math.max(0, Math.min(1, (zoom - range.from) / (range.to - range.from)));
 }
 export function drawMarkings(
-  graphics: Graphics,
+  graphics: Pen,
   shapes: readonly MarkingShape[],
   markingTheme: MarkingTheme = defaultTheme,
 ) {
@@ -55,12 +56,12 @@ export function drawMarkings(
   }
 }
 export function drawRoad(
-  surface: Graphics,
-  markings: Graphics,
+  surface: Pen,
+  markings: Pen,
   city: CompiledCity,
   road: CRoad,
   roadClasses = false,
-  controls: Graphics = markings,
+  controls: Pen = markings,
   source?: MarkingSource,
   markingTheme: MarkingTheme = defaultTheme,
 ): void {
@@ -78,7 +79,7 @@ export function drawRoad(
   drawMarkings(controls, geometry.above, markingTheme);
 }
 export function drawMovementArrow(
-  graphics: Graphics,
+  graphics: Pen,
   movement: CMovement,
   markingTheme: MarkingTheme = defaultTheme,
 ): void {
@@ -86,7 +87,7 @@ export function drawMovementArrow(
   drawMarkings(graphics, movementMarkings(movement, markingTheme), markingTheme);
 }
 export function drawCrossings(
-  graphics: Graphics,
+  graphics: Pen,
   city: CompiledCity,
   road: CRoad,
   source?: CrossingSource,

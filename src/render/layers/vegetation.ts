@@ -1,4 +1,5 @@
-import { Container, Graphics } from 'pixi.js';
+import { Container } from 'pixi.js';
+import { TiledGraphics } from '../tiled-graphics';
 import { style } from '../style';
 import type { Tree } from '../vegetation';
 
@@ -6,8 +7,9 @@ import type { Tree } from '../vegetation';
 export function drawVegetation(trees: readonly Tree[]) {
   const container = new Container();
   container.eventMode = 'none';
-  const natural = new Graphics(),
-    street = new Graphics();
+  // TASK-523: drawn by tile, built near the view.
+  const natural = new TiledGraphics(),
+    street = new TiledGraphics();
   container.addChild(natural, street);
   for (const [graphics, generated] of [
     [natural, false],

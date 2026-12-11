@@ -1,5 +1,5 @@
 import { markingTheme as defaultTheme, type MarkingTheme } from '../style';
-import type { Graphics } from 'pixi.js';
+import type { Pen } from '../tiled-graphics';
 import type { CompiledCity, CRoad } from '../../network';
 import { roadFill } from './nodes';
 import { transitionGeometry, transitionMarkings } from '../marking-geometry';
@@ -7,8 +7,8 @@ import { drawMarkings } from './roads';
 import type { CityGeometry } from '../types';
 export { transitionGeometry, seams } from '../marking-geometry';
 export function drawTransitions(
-  surface: Graphics,
-  markings: Graphics,
+  surface: Pen,
+  markings: Pen,
   city: CompiledCity,
   road: CRoad,
   roadClasses = false,
