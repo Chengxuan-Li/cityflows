@@ -33,7 +33,23 @@ const pins = {
   // TASK-447 rule 4: three garages lose their connectors on motorway ramps, and their footway
   // openings go.
   // TASK-447 merged on main 76de5daa: the archive rebuilt with the parking rules on top.
-  freiburg: '57a5812b398830c392ed71c2b6cb5ba2d9a661aab8cc84f94f811bd047fb55b9',
+  // TASK-518: Freiburg's footbridges over the Dreisam re-profiled from the water's surface; 36
+  // links move, all in TASK-518 structures: the footbridges wl:3313, 3329, 6157, 6341, 6355/6356,
+  // 6462, 8796, 8807/8809, 9333-9347, 10004 and 10625-10634, the sidewalks of the roads it
+  // re-profiles (r:268/269, 1025/1026, 1028/1029, 2188/2189), and flight wl:6225, whose top lands on
+  // Schnewlinstraße's deck. Ten piers go under decks now low over the water; railings over the river
+  // measure their drop from its surface; a footbridge deck covers the covered bank paths under it.
+  // TASK-519: 34 bank paths along the Dreisam dip under the footbridges and raised roads over them,
+  // no lower than 0.6 m above the water (among them wl:9170, 9178/9179, 9181, 9187, 9190/9192,
+  // 5315 and 5899); no other link moves. Their cuts open the ground and stand retaining walls.
+  // TASK-519 review: dips winning under 0.3 m dropped (wl:7921, 9170/1, 9170/2 stay at grade; the
+  // other 31 unchanged); cut walls in 0.25 m pieces that stop at junction mouths, and the ground
+  // opened only over paving below it, in 0.5 m triangles.
+  // TASK-520: footways at grade wl:4055, 11022 and 11057 (two pieces each) climb at 6% onto the
+  // sidewalks and roads TASK-518 raised on Schnewlinstraße's approaches (nodes 4593, 5831; 4596 falls
+  // short at a junction 0.8 m off), with retaining walls under them (58 m). TASK-520 review: their
+  // railings run from 1 m up down to a 0.5 m drop, one rail with end posts each (2 m to 19 m, 3 runs).
+  freiburg: '937a7e729c9415cce38f116ad5aa03d9e21a6a8f8a832e985bf64bb42a981d76',
   // TASK-432: lot aisles are drawn up to the kerb of a street they are not joined to.
   // TASK-432: Munich's lot aisles that cross its service drives end at junctions there (r:10881-r:10888).
   munich: '1c9e3fc269f294e500950706a9ca99afac5f92aa428c9fbcda911972001bd82e',

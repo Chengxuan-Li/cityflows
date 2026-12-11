@@ -515,9 +515,11 @@ export function buildContext(
       } else geometry = drape(geometry, terrain, lift);
     }
     const surface = feature.kind === 'area' ? groundSurface(feature) : undefined;
-    const surfaceIndex = surface
-      ? ['grass', 'meadow', 'forest', 'pavement'].indexOf(surface) + 1
-      : 0;
+    const surfaceIndex = isWater(feature)
+      ? waterSurface
+      : surface
+        ? ['grass', 'meadow', 'forest', 'pavement'].indexOf(surface) + 1
+        : 0;
     const p = geometry.getAttribute('position');
     const uv = new Float32BufferAttribute(new Float32Array(p.count * 2), 2);
     for (let i = 0; i < p.count; i++) uv.setXY(i, p.getX(i) / 2.56, p.getZ(i) / 2.56);
@@ -546,6 +548,13 @@ export function buildContext(
 }
 
 /** One ordered context mesh, with five repeatable grains in one atlas and one draw call. */
+/** TASK-513: the context ground's surface index for open water: no grain (it draws as index 0),
+ * and no snow lies on it (`CF_SNOW_HERE`): rivers, canals and docks keep flowing or freeze dark,
+ * and snow on lake ice is beyond this view. */
+const waterSurface = 5;
+const isWater = (feature: ContextFeature) =>
+  feature.class === 'water' || feature.class === 'waterway';
+
 export function groundMaterial() {
   const pixels = new Uint8Array(320 * 64 * 4).fill(255);
   const surfaces: Surface[] = ['grass', 'meadow', 'forest', 'pavement'];
@@ -564,6 +573,7 @@ export function groundMaterial() {
     transparent: true,
     depthWrite: false,
   });
+  material.defines = { CF_SNOW_HERE: `step(vSurfaceIndex, ${waterSurface - 0.5})` };
   material.onBeforeCompile = (shader) => {
     shader.vertexShader =
       'attribute float surfaceIndex; varying float vSurfaceIndex;\n' +
@@ -575,7 +585,7 @@ export function groundMaterial() {
       'varying float vSurfaceIndex;\n' +
       shader.fragmentShader.replace(
         '#include <map_fragment>',
-        'diffuseColor *= texture2D(map, vec2((fract(vMapUv.x) * 63.0 + 0.5 + vSurfaceIndex * 64.0) / 320.0, fract(vMapUv.y)));',
+        `diffuseColor *= texture2D(map, vec2((fract(vMapUv.x) * 63.0 + 0.5 + (vSurfaceIndex > ${waterSurface - 0.5} ? 0.0 : vSurfaceIndex) * 64.0) / 320.0, fract(vMapUv.y)));`,
       );
   };
   return material;
@@ -641,16 +651,22 @@ export function buildTerrainGround(
             : feature.kind === 'area'
               ? palette.context[feature.class]
               : style.context[feature.class];
-      return [{ rings, color: new Color(colour) }];
+      return [{ rings, color: new Color(colour), surface: isWater(feature) ? waterSurface : 0 }];
     });
   // TASK-201/514: a ground triangle no edge of an area touches is wholly inside or outside it
   // and needs no clipping (Freiburg's 190,000 triangles took 14 s clipped each).
   const prepared = prepareAreas(areas.map((area) => area.rings));
-  const opaque = { positions: [] as number[], colors: [] as number[], normals: [] as number[] };
+  const opaque = {
+    positions: [] as number[],
+    colors: [] as number[],
+    normals: [] as number[],
+    surfaces: [] as number[],
+  };
   const transparent = {
     positions: [] as number[],
     colors: [] as number[],
     normals: [] as number[],
+    surfaces: [] as number[],
   };
   const p = ground.getAttribute('position'),
     n = ground.getAttribute('normal');
@@ -675,6 +691,7 @@ export function buildTerrainGround(
           target.positions.push(p.getX(j), p.getY(j), p.getZ(j));
           target.colors.push(color.r, color.g, color.b);
           target.normals.push(n.getX(j), n.getY(j), n.getZ(j));
+          target.surfaces.push(0);
         }
       continue;
     }
@@ -682,7 +699,7 @@ export function buildTerrainGround(
     if (areaD(triangle) < 0) triangle.reverse();
     const whole = triangle;
     let pieces = [triangle];
-    const emit = (paths: Vec2[][], color: Color, covered: boolean) => {
+    const emit = (paths: Vec2[][], color: Color, covered: boolean, surface = 0) => {
       // The whole triangle, wound as triangulating it would wind it.
       for (const triangle of paths.length === 1 && paths[0] === whole
         ? [[...whole]]
@@ -694,6 +711,7 @@ export function buildTerrainGround(
           for (const target of covered ? [opaque, transparent] : [opaque]) {
             target.positions.push(v.x, h, v.y);
             target.colors.push(color.r, color.g, color.b);
+            target.surfaces.push(surface);
             for (let axis = 0; axis < 3; axis++)
               target.normals.push(
                 n.getComponent(ids[0]!, axis) * (1 - u - w) +
@@ -714,12 +732,17 @@ export function buildTerrainGround(
       const area = areas[j]!;
       if (!crossing!.has(j)) {
         if (!prepared.contains(j, centre)) continue;
-        emit(pieces, area.color, true);
+        emit(pieces, area.color, true, area.surface);
         pieces = [];
         break;
       }
       const rings = cropRings(area.rings, minX, minY, maxX, maxY);
-      emit(booleanOpD(ClipType.Intersection, pieces, rings, FillRule.NonZero, 5), area.color, true);
+      emit(
+        booleanOpD(ClipType.Intersection, pieces, rings, FillRule.NonZero, 5),
+        area.color,
+        true,
+        area.surface,
+      );
       pieces = booleanOpD(ClipType.Difference, pieces, rings, FillRule.NonZero, 5);
       if (!pieces.length) break;
     }
@@ -730,6 +753,8 @@ export function buildTerrainGround(
     geometry.setAttribute('position', new Float32BufferAttribute(data.positions, 3));
     geometry.setAttribute('color', new Float32BufferAttribute(data.colors, 3));
     geometry.setAttribute('normal', new Float32BufferAttribute(data.normals, 3));
+    // TASK-513: open water's surface index keeps snow off it (`groundMaterial`).
+    geometry.setAttribute('surfaceIndex', new Float32BufferAttribute(data.surfaces, 1));
     const result = mergeVertices(geometry);
     geometry.dispose();
     return result;

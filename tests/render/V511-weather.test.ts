@@ -139,12 +139,13 @@ describe('V511 weather settings', () => {
       precipitation: false,
     });
     expect(currentPreset(defaultVisual)).toBe('balanced');
-    // The rain and snow pass the 10% frame-cost bar from Balanced; the cloud layer does not
-    // (14% with rain at London City), so it is off in every preset.
-    expect(switches(defaultVisual)).toEqual({ clouds: false, precipitation: true });
+    // The rain and snow pass the 10% frame-cost bar from Balanced; the cloud layer does not (up to
+    // 12.8%, 14% with rain at London City), but the owner took it from Balanced too (TASK-516,
+    // 2026-12-10).
+    expect(switches(defaultVisual)).toEqual({ clouds: true, precipitation: true });
     for (const name of ['balanced', 'high', 'ultra', 'cinematic'] as const)
       expect(switches({ ...defaultVisual, ...qualityPresets[name] })).toEqual({
-        clouds: false,
+        clouds: true,
         precipitation: true,
       });
     // The weather is the viewer's, like the light: it leaves the preset as it is.

@@ -36,8 +36,8 @@ import { fragmentTail, head, looks, type DrawnStyle, type Element, type Part } f
 // so Standard keeps its own programs. The scene draws into a target with depth, then a frame pass
 // draws outlines from depth, normals and the element each variant writes to alpha, haze, the glow
 // round lit things after dark, and the print grade.
-// TASK-510: the same target carries the view's effects (effects.ts): Standard draws into it when an
-// effect needs the frame, and a drawn style's frame takes the focal blur on its way to the screen.
+// TASK-510: a drawn style's frame takes the focal blur (effects.ts) on its way to the screen.
+// Standard draws into a target of its own when the blur is on, without multisampling (TASK-517).
 // Labels then draw over the finished frame, sharp.
 
 /** What the scene's parts are drawn as; `station` follows the style. */
@@ -212,6 +212,9 @@ export class StylePass {
     scene: Scene;
     screen: OrthographicCamera;
   };
+  /** TASK-517: Standard's frame for the focal blur, without multisampling: its depth texture needs
+   * no resolve, and the blur's composite antialiases the pixels in focus. */
+  private lens?: { target: WebGLRenderTarget; depth: DepthTexture };
   /** A drawn style's finished frame, before the focal blur. */
   private styled?: WebGLRenderTarget;
   private readonly size = new Vector2();
@@ -261,10 +264,23 @@ export class StylePass {
     return this.ready;
   }
 
-  /** Compiles `scene`'s programs for Standard's draw into the frame target (TASK-510). */
+  /** Compiles `scene`'s programs for Standard's draw into the focal blur's target (TASK-510). */
   compileFrame(scene: Scene) {
-    const frame = this.fitFrame();
-    this.into(frame.target, () => this.renderer.compile(scene, this.camera));
+    this.into(this.fitLens().target, () => this.renderer.compile(scene, this.camera));
+  }
+
+  /** Standard's frame for the focal blur at the drawing buffer's size. */
+  private fitLens() {
+    if (!this.lens) {
+      const depth = new DepthTexture(1, 1);
+      const target = new WebGLRenderTarget(1, 1, { type: HalfFloatType, depthTexture: depth });
+      this.lens = { target, depth };
+    }
+    this.renderer.getDrawingBufferSize(this.size);
+    const { target } = this.lens;
+    if (target.width !== this.size.x || target.height !== this.size.y)
+      target.setSize(this.size.x, this.size.y);
+    return this.lens;
   }
 
   /** Compiles the shown style's variants, after the scene was rebuilt. */
@@ -510,10 +526,10 @@ export class StylePass {
    * (the labels) over them. */
   drawStandard(scene: Scene, effects: EffectsFrame, overlay: Object3D) {
     const { renderer, camera } = this;
-    const frame = this.fitFrame();
+    const frame = this.fitLens();
     this.withOverlay(overlay, () => {
       this.into(frame.target, () => renderer.render(scene, camera));
-      this.effects.draw(renderer, frame.target.texture, frame.depth, effects);
+      this.effects.draw(renderer, frame.target.texture, frame.depth, effects, true);
     });
   }
 
@@ -592,7 +608,7 @@ export class StylePass {
       if (styled.width !== this.size.x || styled.height !== this.size.y)
         styled.setSize(this.size.x, this.size.y);
       this.into(styled, () => renderer.render(frame.scene, frame.screen));
-      this.effects.draw(renderer, styled.texture, frame.depth, blur.effects);
+      this.effects.draw(renderer, styled.texture, frame.depth, blur.effects, false);
     };
     if (blur) this.withOverlay(blur.overlay, drawFrame);
     else drawFrame();
@@ -657,6 +673,8 @@ export class StylePass {
       this.forget({ target: material });
     this.effects.dispose();
     this.styled?.dispose();
+    this.lens?.target.dispose();
+    this.lens?.depth.dispose();
     if (!this.frame) return;
     this.frame.target.dispose();
     this.frame.depth.dispose();

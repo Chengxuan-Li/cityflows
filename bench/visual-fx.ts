@@ -22,6 +22,10 @@ import { railFrameTiming } from '../tests/e2e/rail-frame-timing';
 //   [--weather] [--views timed,far] [--shot-views timed,close,far,inside,low]
 // TASK-511: --weather measures each weather preset at Balanced instead, with its clouds and rain
 // or snow and without them, against Balanced's clear day, and shoots each preset in each view.
+// TASK-513: --season measures the seasonal trees (winter and autumn) and the snow cover against
+// the same day without them, and shoots each season, the snow and the noon shadows.
+// TASK-517: --paired N times the variants in N cycles of short turns instead of rounds (see
+// `pairedSample`); --only a,b keeps the named variants; --no-shots skips the pictures.
 // Set CITYFLOWS_SHOTS_URL to use a running `vite --mode test` server.
 
 const args = process.argv.slice(2);
@@ -37,6 +41,7 @@ const warm = 40;
 const places = (option('places') ?? 'london-city-airport,munich').split(',');
 const shotsOnly = args.includes('--shots-only');
 const weatherMode = args.includes('--weather');
+const seasonMode = args.includes('--season');
 const timedViews = (option('views') ?? 'timed').split(',');
 const shotViews = option('shot-views')?.split(',');
 
@@ -94,7 +99,44 @@ const effectVariants: Record<string, Partial<VisualSettings>> = {
     blurStrength: 1,
   },
 };
-const variants = water ? waterVariants : weatherMode ? weatherVariants : effectVariants;
+/** TASK-513: Balanced as TASK-511 left it, then each season effect with and without it: the trees
+ * on a winter and an autumn day at both places (Munich and London City: 15 January and 1 November),
+ * and the snow cover under the snow preset (the fall off, so the cover alone differs). */
+/** Settings merge into the view's: each variant names its whole day. */
+const day513: Partial<VisualSettings> = {
+  ...qualityPresets.balanced,
+  mode: 'day',
+  date: '2026-03-21',
+  weather: 'clear',
+};
+const before511 = { ...day513, seasonalTrees: false, snowCover: false };
+const seasonDates = {
+  spring: '2026-04-20',
+  summer: '2026-07-15',
+  autumn: '2026-11-01',
+  winter: '2026-01-15',
+} as const;
+const seasonVariants: Record<string, Partial<VisualSettings>> = {
+  base: before511,
+  winter: { ...day513, date: seasonDates.winter, snowCover: false },
+  'winter-plain': { ...before511, date: seasonDates.winter },
+  autumn: { ...day513, date: seasonDates.autumn, snowCover: false },
+  'autumn-plain': { ...before511, date: seasonDates.autumn },
+  snow: { ...day513, weather: 'snow', precipitation: false, seasonalTrees: false },
+  'snow-plain': { ...before511, weather: 'snow', precipitation: false },
+  balanced: day513,
+};
+const only = option('only')?.split(',');
+const variants0 = water
+  ? waterVariants
+  : weatherMode
+    ? weatherVariants
+    : seasonMode
+      ? seasonVariants
+      : effectVariants;
+const variants = only
+  ? Object.fromEntries(Object.entries(variants0).filter(([name]) => only.includes(name)))
+  : variants0;
 type View = { centre: { x: number; y: number }; zoom: number; pitch: number; bearing: number };
 /** The views (pitch: the camera's elevation): the place as the 3D view first frames it (timed), a
  * close view at five times its zoom and a far view toward the horizon. Munich's close view looks
@@ -121,6 +163,11 @@ const defaultViews = (first: View, place: string): Record<string, View> => ({
   // preset's layer; and a low camera, 250 m out at pitch 10, under the layer.
   inside: { ...first, zoom: 1304 / 1600, pitch: 40, bearing: 30 },
   low: { ...first, zoom: 1304 / 250, pitch: 10, bearing: 30 },
+  // TASK-513: the trees close up, drawn as kits (the camera within 1.2 km of its target).
+  park:
+    place === 'munich'
+      ? { centre: { x: -480, y: 420 }, zoom: 7, pitch: 40, bearing: 20 }
+      : { ...first, zoom: first.zoom * 12, pitch: 35, bearing: 30 },
 });
 
 const settle = (page: Page, n: number) =>
@@ -168,6 +215,56 @@ async function sample(page: Page) {
       start,
     );
   return { frameMs, gpuMs: (after.totalMs - before.totalMs) / (after.frames - before.frames) };
+}
+
+/** TASK-517 (--paired): on a machine whose CPU is loaded, the frames come at about 2.5 ms, the GPU
+ * sits in a lower clock state and its time per frame wanders by half between rounds of 600 frames.
+ * Here the variants take turns every `turnFrames` frames (--window, 60), `cycles` times, so
+ * neighbouring turns ran at the same clocks; each variant's cost is the median over the cycles of
+ * its GPU time over the base's in the same cycle. */
+async function pairedSample(
+  page: Page,
+  list: [string, Partial<VisualSettings>][],
+  cycles: number,
+  turnFrames: number,
+) {
+  return page.evaluate(
+    async ({ list, cycles, turnFrames, orbit }) => {
+      const api = window.cityflows!;
+      const canvas = document.querySelector<HTMLCanvasElement>('canvas[data-view="3d"]')!;
+      const gpu = () =>
+        JSON.parse(canvas.dataset.gpuTime ?? '{"totalMs":0,"frames":0}') as {
+          totalMs: number;
+          frames: number;
+        };
+      const frame = () => new Promise((r) => requestAnimationFrame(r));
+      window.cityflowsRenderContinuously = true;
+      const start = api.view3D!()!;
+      let turn = 0;
+      const times: Record<string, number[]> = Object.fromEntries(list.map(([n]) => [n, []]));
+      for (let c = 0; c < cycles; c++)
+        for (const [name, visual] of list) {
+          api.setVisual!(visual);
+          for (let i = 0; i < 8; i++) {
+            if (orbit)
+              api.setView3D!(start.centre, start.zoom, start.pitch, start.bearing + 0.1 * turn++);
+            await frame();
+          }
+          const before = gpu();
+          for (let i = 0; i < turnFrames; i++) {
+            if (orbit)
+              api.setView3D!(start.centre, start.zoom, start.pitch, start.bearing + 0.1 * turn++);
+            await frame();
+          }
+          const after = gpu();
+          times[name]!.push((after.totalMs - before.totalMs) / (after.frames - before.frames));
+        }
+      api.setView3D!(start.centre, start.zoom, start.pitch, start.bearing);
+      window.cityflowsRenderContinuously = false;
+      return times;
+    },
+    { list, cycles, turnFrames, orbit },
+  );
 }
 
 async function open(page: Page, url: string, place: string) {
@@ -265,7 +362,35 @@ async function main() {
         await settle(page, 20);
       };
       const measured: Record<string, unknown> = {};
-      for (const timedView of shotsOnly ? [] : timedViews) {
+      const paired = option('paired');
+      for (const timedView of paired && !shotsOnly ? timedViews : []) {
+        await look(timedView);
+        const list = Object.entries(variants);
+        // A cycle to warm up: each variant's programs and targets.
+        await pairedSample(page, list, 1, 60);
+        const times = await pairedSample(
+          page,
+          list,
+          Number(paired),
+          Number(option('window') ?? 60),
+        );
+        const median = (values: number[]) =>
+          [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)]!;
+        const gpu = Object.fromEntries(
+          Object.entries(times).map(([name, values]) => [
+            name,
+            {
+              ms: Number(median(values).toFixed(4)),
+              costPercent: Number(
+                (median(values.map((v, i) => v / times.base![i]!)) * 100 - 100).toFixed(1),
+              ),
+            },
+          ]),
+        );
+        measured[`${timedView}-paired`] = { gpu, times };
+        console.info(place, timedView, 'paired', JSON.stringify(gpu));
+      }
+      for (const timedView of shotsOnly || paired ? [] : timedViews) {
         const times: Record<string, { frameMs: number; gpuMs: number }[]> = Object.fromEntries(
           Object.keys(variants).map((name) => [name, []]),
         );
@@ -329,7 +454,9 @@ async function main() {
         measured[timedView] = {
           frame,
           gpu,
-          ...(weatherMode ? { effectFrame: effect('frameMs'), effectGpu: effect('gpuMs') } : {}),
+          ...(weatherMode || seasonMode
+            ? { effectFrame: effect('frameMs'), effectGpu: effect('gpuMs') }
+            : {}),
           times,
         };
         console.info(place, timedView, JSON.stringify(measured[timedView]));
@@ -337,6 +464,12 @@ async function main() {
       // Pictures in each view: Low, Balanced as before the effects (main's), Balanced, and Balanced
       // with the focal blur.
       const shots: string[] = [];
+      const noon = (date: string, time: string): Partial<VisualSettings> => ({
+        ...day513,
+        mode: 'fixed',
+        date,
+        time,
+      });
       const shotVariants: [string, Partial<VisualSettings>][] = water
         ? [
             ['low', { ...qualityPresets.low, ...night }],
@@ -346,20 +479,51 @@ async function main() {
           ]
         : weatherMode
           ? weatherPresets.map((weather) => [weather, { ...qualityPresets.balanced, weather }])
-          : [
-              ['low', qualityPresets.low],
-              ['before', variants.base!],
-              ['balanced', { ...qualityPresets.balanced, blurStrength: 1 }],
-              ['blur', { ...qualityPresets.balanced, focalBlur: true, blurStrength: 1 }],
-            ];
-      for (const view of shotViews ??
-        customViews?.map(([name]) => name as string) ?? ['timed', 'close', 'far']) {
+          : seasonMode
+            ? [
+                ...Object.entries(seasonDates).map(
+                  ([season, date]): [string, Partial<VisualSettings>] => [
+                    season,
+                    { ...day513, date },
+                  ],
+                ),
+                ['winter-before', { ...before511, date: seasonDates.winter }],
+                ['autumn-before', { ...before511, date: seasonDates.autumn }],
+                ['winter-snow', { ...day513, date: seasonDates.winter, weather: 'snow' }],
+                [
+                  'winter-snow-ground',
+                  {
+                    ...day513,
+                    date: seasonDates.winter,
+                    weather: 'snow',
+                    precipitation: false,
+                  },
+                ],
+                // Solar noon at Munich: 12:20 CET on 21 December, 13:20 CEST on 21 June.
+                ['noon-winter', noon('2026-12-21', '12:20')],
+                ['noon-summer', noon('2026-06-21', '13:20')],
+              ]
+            : [
+                ['low', qualityPresets.low],
+                ['before', variants.base!],
+                ['balanced', { ...qualityPresets.balanced, blurStrength: 1 }],
+                ['blur', { ...qualityPresets.balanced, focalBlur: true, blurStrength: 1 }],
+              ];
+      for (const view of args.includes('--no-shots')
+        ? []
+        : (shotViews ??
+          customViews?.map(([name]) => name as string) ??
+          (seasonMode ? ['close', 'park'] : ['timed', 'close', 'far']))) {
         await look(view);
         for (const [name, visual] of shotVariants) {
           await setVisual(page, visual);
           await settle(page, 20);
-          const file = `${place}-${view}-${name}.png`;
-          await canvas.screenshot({ path: join(out, file), animations: 'disabled' });
+          const file = `${place}-${view}-${name}.${seasonMode ? 'jpg' : 'png'}`;
+          await canvas.screenshot({
+            path: join(out, file),
+            animations: 'disabled',
+            ...(seasonMode && { type: 'jpeg', quality: 82 }),
+          });
           shots.push(file);
         }
       }

@@ -3,6 +3,7 @@ import {
   AgXToneMapping,
   CustomToneMapping,
   Fog,
+  HalfFloatType,
   LinearSRGBColorSpace,
   Mesh,
   NeutralToneMapping,
@@ -15,6 +16,7 @@ import {
   SRGBColorSpace,
   Vector2,
   Vector3,
+  WebGLRenderTarget,
   type DepthTexture,
   type PerspectiveCamera,
   type Texture,
@@ -31,9 +33,10 @@ import { hexToLinear, type SceneLight, type ToneMapping } from '../render/lighti
 //   pixels (`SkyDome`);
 // - distance haze, Koschmieder's visibility law toward the sky's horizon colour: in every lit
 //   material's shader, through the scene's fog (`hazeFog`);
-// - focal blur, a thin lens's circle of confusion gathered over a golden-angle spiral: the only one
-//   that needs the whole frame, so the scene draws into the style pass's target with depth
-//   (style-pass.ts) and one frame pass blurs it and tone maps it (`FrameEffects`).
+// - focal blur, a thin lens's circle of confusion gathered over a golden-angle disc: the only one
+//   that needs the whole frame, so the scene draws into a target with depth (style-pass.ts), a
+//   half-resolution pass blurs it and a full-resolution pass composites it and tone maps it
+//   (`FrameEffects`, TASK-517).
 // The first attempt drew the sky and the haze in the frame pass too; drawing into the target cost
 // the GPU as much again as the scene (TASK-510's README), so they moved into the scene's own draw.
 
@@ -279,10 +282,18 @@ export function hazeFog(fog: Fog | null, start: number, weather: Weather, toScre
 
 const vertexShader =
   'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }';
-const fragmentShader = `
+
+// TASK-517: TASK-510's lens at a quarter of the cost. Its single full-resolution gather from a
+// multisampled frame cost the GPU +69% to +86%: the multisampled target and its colour and depth
+// resolves +44%, the gather the rest. Standard now draws into a target without multisampling (its
+// depth texture needs no resolve), the gather runs at half resolution, and a full-resolution
+// composite keeps each pixel in focus as drawn, with FXAA on its edges, and blends the blur in by
+// the pixel's own circle through a depth-aware upsample (README in
+// docs/findings/2026-12-10-517-focal-blur).
+const halfFragment = `
 #include <packing>
 uniform sampler2D tColour, tDepth;
-uniform vec2 resolution;
+uniform vec2 texel;
 uniform float cameraNear, cameraFar, focus, cocInfinity, cocMax;
 varying vec2 vUv;
 float depthAt(vec2 uv) {
@@ -292,28 +303,97 @@ float depthAt(vec2 uv) {
 // f)). With the aperture scaled to the focus distance, as for a miniature (tilt-shift) look, that
 // is c∞ |1 − s / z|: c∞ at the horizon, growing as s / z toward the near ground.
 float cocAt(float z) { return min(cocMax, cocInfinity * abs(1.0 - focus / z)); }
-// A gather over a golden-angle spiral (Gustafsson, "Bokeh depth of field in a single pass", 2018):
-// a sample counts where its own circle reaches this pixel; one behind this pixel reaches no
-// further than twice this pixel's circle, so a sharp subject does not smear onto the background.
-// The spiral's rings 1.5 / r px apart (about 12 samples at 6 px) look as smooth at these few pixels
-// as Gustafsson's 0.75 / r and cost the GPU half as much.
-vec3 focal(vec3 colour, float z) {
+// A gather in the manner of Gustafsson ("Bokeh depth of field in a single pass", 2018): a sample
+// counts where its own circle reaches this pixel; one behind this pixel reaches no further than
+// twice this pixel's circle, so a sharp subject does not smear onto the background.
+void main() {
+  // One full-resolution pixel of the four, its colour unmixed with the others', so the depth
+  // stored with it is its own.
+  vec2 centre = vUv - 0.5 * texel;
+  float z = depthAt(centre);
   float own = cocAt(z);
-  vec3 sum = colour;
-  float n = 1.0, r = 0.75;
-  for (float a = 0.0; r < cocMax; a += 2.39996323) {
-    vec2 uv = vUv + vec2(cos(a), sin(a)) * r / resolution;
+  // Averaged in a perceptual space (square roots of the linear light), as the screen's own
+  // multisampling averages its encoded colours: a dark wire thinner than a pixel keeps its weight.
+  vec3 sum = sqrt(texture2D(tColour, centre).rgb);
+  // The gather reaches as far as this pixel's own circle, or the horizon's where that is smaller,
+  // so the near field's wider circles spread at least that far over what lies behind them. Ten
+  // samples on a golden-angle (Vogel) disc, each a bilinear fetch of four pixels.
+  float reach = max(own, cocInfinity);
+  float n = 1.0;
+  for (int i = 0; i < 10; i++) {
+    float r = reach * sqrt((float(i) + 0.5) / 10.0), a = float(i) * 2.39996323;
+    vec2 uv = centre + vec2(cos(a), sin(a)) * r * texel;
     float sz = depthAt(uv);
     float size = cocAt(sz);
     if (sz > z) size = min(size, own * 2.0);
-    sum += mix(sum / n, texture2D(tColour, uv).rgb, smoothstep(r - 0.5, r + 0.5, size));
+    sum += mix(sum / n, sqrt(texture2D(tColour, uv).rgb), smoothstep(r - 0.5, r + 0.5, size));
     n += 1.0;
-    r += 1.5 / r;
   }
-  return sum / n;
+  sum /= n;
+  // The depth as a share of the far plane's, within a half float's range.
+  gl_FragColor = vec4(sum * sum, z / cameraFar);
+}`;
+const compositeFragment = `
+#include <packing>
+uniform sampler2D tColour, tDepth, tHalf;
+uniform vec2 halfSize, texel;
+uniform float cameraNear, cameraFar, focus, cocInfinity, cocMax, antialias;
+varying vec2 vUv;
+float cocAt(float z) { return min(cocMax, cocInfinity * abs(1.0 - focus / z)); }
+vec3 at(vec2 o) { return texture2D(tColour, vUv + o * texel).rgb; }
+// Perceptual: the frame holds linear light.
+float lumaOf(vec3 c) { return sqrt(dot(c, vec3(0.299, 0.587, 0.114))); }
+// Lottes' FXAA (NVIDIA 2009, the "PC low" variant): four bilinear taps at the pixel's corners find
+// an edge and its direction; two or four taps along the edge blend it.
+vec3 fxaa(vec3 m) {
+  float nw = lumaOf(at(vec2(-0.5, 0.5))), ne = lumaOf(at(vec2(0.5, 0.5)));
+  float sw = lumaOf(at(vec2(-0.5, -0.5))), se = lumaOf(at(vec2(0.5, -0.5)));
+  float lm = lumaOf(m);
+  float low = min(lm, min(min(nw, ne), min(sw, se)));
+  float high = max(lm, max(max(nw, ne), max(sw, se)));
+  if (high - low < max(0.0156, high * 0.0625)) return m;
+  // A pixel darker or lighter than all four corners is a line thinner than a pixel (a wire, a rail),
+  // not the step of an edge: blending it along itself would wash it out, so it stays.
+  float cornersLow = min(min(nw, ne), min(sw, se)), cornersHigh = max(max(nw, ne), max(sw, se));
+  if (lm < cornersLow - 0.004 || lm > cornersHigh + 0.004) return m;
+  // Along the edge: perpendicular to the luma gradient.
+  vec2 dir = vec2((nw + ne) - (sw + se), (nw + sw) - (ne + se));
+  float reduce = max((nw + ne + sw + se) * 0.03125, 1.0 / 128.0);
+  dir = clamp(dir / (min(abs(dir.x), abs(dir.y)) + reduce), -8.0, 8.0);
+  vec3 a = 0.5 * (at(dir * (1.0 / 3.0 - 0.5)) + at(dir * (2.0 / 3.0 - 0.5)));
+  vec3 b = 0.5 * a + 0.25 * (at(dir * -0.5) + at(dir * 0.5));
+  float lb = lumaOf(b);
+  return lb < low || lb > high ? a : b;
 }
 void main() {
-  vec3 rgb = focal(texture2D(tColour, vUv).rgb, depthAt(vUv));
+  vec3 rgb = texture2D(tColour, vUv).rgb;
+  float z = -perspectiveDepthToViewZ(texture2D(tDepth, vUv).x, cameraNear, cameraFar);
+  float coc = cocAt(z);
+  z /= cameraFar;
+  // The frame is drawn without multisampling: the pixels in focus are antialiased here.
+  if (antialias > 0.0 && coc < 1.5) rgb = fxaa(rgb);
+  if (coc > 0.5) {
+    // Where the four half-resolution pixels round this one lie at its depth, as almost everywhere,
+    // one bilinear fetch. Elsewhere a depth-aware upsample: each of the four weighs by its bilinear
+    // share and by how near its depth is to this pixel's, so a sharp edge does not spread a halo
+    // onto what lies behind it.
+    vec4 blurred = texture2D(tHalf, vUv);
+    if (abs(blurred.a - z) > 0.02 * z) {
+      vec2 p = vUv * halfSize - 0.5;
+      vec2 f = fract(p);
+      vec2 base = (floor(p) + 0.5) / halfSize;
+      vec4 sum = vec4(0.0);
+      for (int i = 0; i < 4; i++) {
+        vec2 o = vec2(float(i - (i / 2) * 2), float(i / 2));
+        vec4 h = texture2D(tHalf, base + o / halfSize);
+        float w = mix(1.0 - f.x, f.x, o.x) * mix(1.0 - f.y, f.y, o.y) + 1e-3;
+        w /= 1e-3 + abs(h.a - z) / z;
+        sum += vec4(h.rgb, 1.0) * w;
+      }
+      blurred.rgb = sum.rgb / sum.a;
+    }
+    rgb = mix(rgb, blurred.rgb, smoothstep(0.5, 1.5, coc));
+  }
   gl_FragColor = vec4(rgb, 1.0);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
@@ -328,9 +408,15 @@ export interface EffectsFrame {
   toneMapped: boolean;
 }
 
-/** The focal blur's frame pass. Its two materials differ only in whether they tone map. */
+/** The focal blur's frame passes: the gather at half resolution, then the composite, which tone
+ * maps or not (the drawn styles keep their own grade). */
 export class FrameEffects {
-  private readonly materials = new Map<boolean, ShaderMaterial>();
+  private readonly composites = new Map<boolean, ShaderMaterial>();
+  private half?: ShaderMaterial;
+  private readonly halfTarget = new WebGLRenderTarget(1, 1, {
+    type: HalfFloatType,
+    depthBuffer: false,
+  });
   private readonly quad = new Mesh(new PlaneGeometry(2, 2));
   private readonly scene = new Scene().add(this.quad);
   private readonly screen = new OrthographicCamera(-1, 1, 1, -1, 0, 1);
@@ -340,19 +426,22 @@ export class FrameEffects {
     this.quad.frustumCulled = false;
   }
 
-  private material(toneMapped: boolean) {
-    let material = this.materials.get(toneMapped);
-    if (material) return material;
-    material = new ShaderMaterial({
+  private material(
+    fragmentShader: string,
+    uniforms: Record<string, { value: unknown }>,
+    toneMapped: boolean,
+  ) {
+    return new ShaderMaterial({
       uniforms: {
         tColour: { value: null },
         tDepth: { value: null },
-        resolution: { value: new Vector2() },
+        texel: { value: new Vector2() },
         cameraNear: { value: 1 },
         cameraFar: { value: 2 },
         focus: { value: 1 },
         cocInfinity: { value: 0 },
         cocMax: { value: 0 },
+        ...uniforms,
       },
       vertexShader,
       fragmentShader,
@@ -360,18 +449,20 @@ export class FrameEffects {
       depthWrite: false,
       toneMapped,
     });
-    this.materials.set(toneMapped, material);
-    return material;
   }
 
-  /** Draws `colour`, blurred, to the renderer's current target. */
-  draw(renderer: WebGLRenderer, colour: Texture, depth: DepthTexture, frame: EffectsFrame) {
-    const material = this.material(frame.toneMapped);
+  /** Draws `material` over the renderer's current target, with the lens for `frame`. */
+  private pass(
+    renderer: WebGLRenderer,
+    material: ShaderMaterial,
+    colour: Texture,
+    depth: DepthTexture,
+    frame: EffectsFrame,
+  ) {
     const u = material.uniforms;
-    renderer.getDrawingBufferSize(this.size);
     u.tColour!.value = colour;
     u.tDepth!.value = depth;
-    u.resolution!.value.copy(this.size);
+    u.texel!.value.set(1 / this.size.x, 1 / this.size.y);
     u.cameraNear!.value = this.camera.near;
     u.cameraFar!.value = this.camera.far;
     u.focus!.value = frame.focus;
@@ -383,8 +474,47 @@ export class FrameEffects {
     renderer.render(this.scene, this.screen);
   }
 
+  /** Draws `colour`, blurred, to the renderer's current target. `antialias`: the frame was drawn
+   * without multisampling, so its pixels in focus are antialiased here. */
+  draw(
+    renderer: WebGLRenderer,
+    colour: Texture,
+    depth: DepthTexture,
+    frame: EffectsFrame,
+    antialias: boolean,
+  ) {
+    renderer.getDrawingBufferSize(this.size);
+    const target = renderer.getRenderTarget();
+    const width = Math.ceil(this.size.x / 2),
+      height = Math.ceil(this.size.y / 2);
+    if (this.halfTarget.width !== width || this.halfTarget.height !== height)
+      this.halfTarget.setSize(width, height);
+    renderer.setRenderTarget(this.halfTarget);
+    this.half ??= this.material(halfFragment, {}, false);
+    this.pass(renderer, this.half, colour, depth, frame);
+    renderer.setRenderTarget(target);
+    let composite = this.composites.get(frame.toneMapped);
+    if (!composite) {
+      composite = this.material(
+        compositeFragment,
+        {
+          tHalf: { value: this.halfTarget.texture },
+          halfSize: { value: new Vector2() },
+          antialias: { value: 0 },
+        },
+        frame.toneMapped,
+      );
+      this.composites.set(frame.toneMapped, composite);
+    }
+    composite.uniforms.halfSize!.value.set(width, height);
+    composite.uniforms.antialias!.value = antialias ? 1 : 0;
+    this.pass(renderer, composite, colour, depth, frame);
+  }
+
   dispose() {
-    for (const material of this.materials.values()) material.dispose();
+    for (const material of this.composites.values()) material.dispose();
+    this.half?.dispose();
+    this.halfTarget.dispose();
     this.quad.geometry.dispose();
   }
 }

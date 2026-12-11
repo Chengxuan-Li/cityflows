@@ -1224,8 +1224,10 @@ export class Labels3D {
   }
 
   /** Places the labels again once the camera has settled somewhere new; true when it did. While
-   * the camera moves, street labels follow their roads. */
-  update(view: LabelView, now: number) {
+   * the camera moves, street labels follow their roads. `settled` places them at once, without the
+   * wait: a test capture's frames then all show the labels as placed for their view, wherever the
+   * wait would have ended. */
+  update(view: LabelView, now: number, settled = false) {
     this.uniforms.viewport.value.set(view.width, view.height);
     if (!this.visible || !this.atlas) return false;
     const values = [...view.camera.matrixWorld.elements, view.camera.fov, view.width, view.height];
@@ -1240,10 +1242,12 @@ export class Labels3D {
       this.stillFrames = 0;
       this.placedCurrent = false;
       this.pose(view);
-      return false;
-    }
-    this.stillFrames++;
-    if (this.placedCurrent || now - this.movedAt < settleMs || this.stillFrames < settleFrames)
+      if (!settled) return false;
+    } else this.stillFrames++;
+    if (
+      this.placedCurrent ||
+      (!settled && (now - this.movedAt < settleMs || this.stillFrames < settleFrames))
+    )
       return false;
     this.placedCurrent = true;
     this.placed = placeLabels3D(

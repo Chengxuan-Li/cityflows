@@ -551,6 +551,11 @@ export function VisualQuality() {
             {visual.foliageSeason === 'auto' && (
               <p className="muted">{seasonLabels[foliageSeason(visual, origin)]}</p>
             )}
+            <Switch
+              label="Seasonal trees"
+              checked={visual.seasonalTrees}
+              onChange={(event) => update({ seasonalTrees: event.currentTarget.checked })}
+            />
             <Field label="Foliage colour">
               <select
                 aria-label="Foliage colour"
@@ -614,8 +619,8 @@ export function VisualQuality() {
             checked={visual.focalBlur}
             onChange={(event) => update({ focalBlur: event.currentTarget.checked })}
           />
-          {/* Its cost (TASK-510's README) keeps it out of every preset. */}
-          <small className="cost-hint">High: off in every preset</small>
+          {/* Cheap since TASK-517, but thin lines in focus lose their antialiasing (its README). */}
+          <small className="cost-hint">Low: off in every preset</small>
           {visual.focalBlur && (
             <Level
               label="Blur strength"
@@ -644,8 +649,9 @@ export function VisualQuality() {
             disabled={visual.style !== 'standard' || visual.water !== 'reflective'}
             onChange={(event) => update({ waterScene: event.currentTarget.checked })}
           />
-          {/* Its cost while the camera moves (TASK-512's README) keeps it out of every preset. */}
-          <small className="cost-hint">Costs more while moving: off in every preset</small>
+          {/* Its cost while the camera moves (TASK-512's README; owner, 2026-12-10) keeps it to High
+          and up. */}
+          <small className="cost-hint">Costs more while moving: on from High</small>
         </DisclosureGroup>
       )}
       {view3d && (
@@ -672,13 +678,20 @@ export function VisualQuality() {
             disabled={visual.style !== 'standard'}
             onChange={(event) => update({ clouds: event.currentTarget.checked })}
           />
-          {/* Its cost with rain (TASK-511's README) keeps it out of every preset. */}
-          <small className="cost-hint">Medium: off in every preset</small>
+          {/* Its cost (TASK-511's README) is over the 10% bar; the owner took it from Balanced
+          (2026-12-10). */}
+          <small className="cost-hint">Medium: on from Balanced</small>
           <Switch
             label="Rain and snow"
             checked={visual.precipitation}
             disabled={visual.style !== 'standard'}
             onChange={(event) => update({ precipitation: event.currentTarget.checked })}
+          />
+          <Switch
+            label="Snow cover"
+            checked={visual.snowCover}
+            disabled={visual.style !== 'standard'}
+            onChange={(event) => update({ snowCover: event.currentTarget.checked })}
           />
         </DisclosureGroup>
       )}

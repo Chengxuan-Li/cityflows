@@ -13,6 +13,8 @@ import {
   RGBAFormat,
   SphereGeometry,
   SRGBColorSpace,
+  Quaternion,
+  Vector3,
 } from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { Vec2 } from '../geo/vec2';
@@ -38,6 +40,9 @@ export interface TreeLook {
   colour: FoliageColour;
   variation: number;
   castShadow: boolean;
+  /** TASK-513: bare broadleaves in winter, autumn colours and spring blossom, each tree's tone by a
+   * hash of its position. Off keeps TASK-341's trees. */
+  seasonal: boolean;
 }
 /** The look before TASK-341: the map's round broadleaf and cone conifer in the map palette. */
 export const mapLook: TreeLook = {
@@ -46,6 +51,7 @@ export const mapLook: TreeLook = {
   colour: 'map',
   variation: 0.3,
   castShadow: false,
+  seasonal: false,
 };
 
 /** A kit's trunk and crown, one unit tall from the ground (the instance scales it to the tree's
@@ -86,6 +92,79 @@ function kitGeometry(kit: TreeKit) {
   return geometry;
 }
 
+/** TASK-513: a deciduous kit's crown envelope (as in `kitGeometry`): where its trunk ends, the
+ * crown's middle and half height, and its radius. */
+const envelopes: Partial<
+  Record<TreeKit, { trunk: number; middle: number; half: number; width: number }>
+> = {
+  round: { trunk: 0.5, middle: 0.65, half: 0.35, width: 1 },
+  spreading: { trunk: 0.55, middle: 0.73, half: 0.27, width: 1.2 },
+  columnar: { trunk: 0.3, middle: 0.55, half: 0.45, width: 0.5 },
+};
+
+/** TASK-513: a bare broadleaf in winter: the trunk, a leader and five limbs forking into ten twigs
+ * out to the leafed crown's envelope, so the tree keeps its outline as a silhouette. Rods are
+ * three-sided and open (112 triangles, the leafed round kit's 52). The instance colour is the
+ * bark; the trunk a shade darker. */
+function bareGeometry(kit: TreeKit) {
+  const { trunk, middle, half, width } = envelopes[kit]!;
+  const up = new Vector3(0, 1, 0);
+  const rod = (from: Vector3, to: Vector3, base: number, tip: number, shade = 1) => {
+    const along = to.clone().sub(from);
+    const geometry = new CylinderGeometry(tip, base, along.length(), 3, 1, true)
+      .translate(0, along.length() / 2, 0)
+      .applyQuaternion(new Quaternion().setFromUnitVectors(up, along.normalize()))
+      .translate(from.x, from.y, from.z);
+    const colors = new Float32Array(geometry.getAttribute('position').count * 3).fill(shade);
+    return geometry.setAttribute('color', new Float32BufferAttribute(colors, 3));
+  };
+  const stem = new CylinderGeometry(0.08, 0.11, trunk, 4).translate(0, trunk / 2, 0);
+  stem.setAttribute(
+    'color',
+    new Float32BufferAttribute(
+      new Float32Array(stem.getAttribute('position').count * 3).fill(0.85),
+      3,
+    ),
+  );
+  const fork = new Vector3(0, trunk * 0.92, 0);
+  const parts = [stem, rod(fork, new Vector3(0, middle + half * 0.85, 0), 0.06, 0.015, 0.92)];
+  for (let k = 0; k < 5; k++) {
+    const a = (k * 2 * Math.PI) / 5 + 0.3;
+    const end = new Vector3(
+      Math.cos(a) * width * 0.6,
+      middle + half * 0.35,
+      Math.sin(a) * width * 0.6,
+    );
+    parts.push(rod(fork, end, 0.05, 0.02));
+    const joint = fork.clone().lerp(end, 0.6);
+    for (const [turn, rise] of [
+      [0.45, 0.8],
+      [-0.45, 0.2],
+    ] as const)
+      parts.push(
+        rod(
+          joint,
+          new Vector3(
+            Math.cos(a + turn) * width * 0.95,
+            middle + half * rise,
+            Math.sin(a + turn) * width * 0.95,
+          ),
+          0.025,
+          0.006,
+        ),
+      );
+  }
+  const geometry = mergeGeometries(parts, false)!;
+  for (const part of parts) part.dispose();
+  return geometry;
+}
+
+/** A per-tree hash in [0, 1) from its position, apart from the kit's (`salt`). */
+const treeHash = (tree: Tree, salt: number) =>
+  mix32(
+    (Math.imul(Math.round(tree.pos.x * 10), 0x9e3779b1) ^ Math.round(tree.pos.y * 10) ^ salt) >>> 0,
+  ) / 4294967296;
+
 /** The kit a tree takes: a weighted pick among the kits of its leaf type, from a hash of its
  * position, so a tree keeps its kit as long as the mix stays. */
 export function treeKit(tree: Tree, weights: Record<TreeKit, number>): TreeKit {
@@ -101,17 +180,29 @@ export function treeKit(tree: Tree, weights: Record<TreeKit, number>): TreeKit {
   return kits[kits.length - 1]!.kit;
 }
 
-/** A kit's three leaf tones in the look's colour style, spread by its variation (0.3 keeps the
- * tones as they are, 0 gives their mean). */
-function tones(kit: TreeKit, look: TreeLook) {
-  const needle = treeKits.find((k) => k.kit === kit)!.needle;
-  const bare = look.season === 'winter' && !needle && kit !== 'palm';
-  const base =
-    look.colour === 'map'
-      ? bare
-        ? style.vegetation.twigs
-        : style.vegetation.canopy
-      : style.foliage[kit][look.season];
+const deciduous = (kit: TreeKit) => !treeKits.find((k) => k.kit === kit)!.needle && kit !== 'palm';
+/** TASK-513: whether the look draws `kit` bare (winter, seasonal, deciduous). Conifers and palms,
+ * evergreen, keep their crowns. OSM's leaf_type picks the kit's leaf type; the importer keeps no
+ * leaf_cycle, so the kit decides: every broadleaf kit is deciduous, as the temperate cities' street
+ * and park broadleaves are. */
+const bareIn = (kit: TreeKit, look: TreeLook) =>
+  look.seasonal && look.season === 'winter' && deciduous(kit);
+
+/** A kit's leaf tones (bark when bare) as sRGB hex: the Map colours, or the Natural ones by season
+ * (Vivid and Muted derive from them). */
+function baseTones(kit: TreeKit, look: TreeLook): readonly number[] {
+  if (look.colour !== 'map') return style.foliage[kit][look.season];
+  const v = style.vegetation;
+  if (look.seasonal && deciduous(kit)) {
+    if (look.season === 'winter') return v.bark;
+    if (look.season === 'autumn') return v.autumn;
+  }
+  return look.season === 'winter' && deciduous(kit) ? v.twigs : v.canopy;
+}
+
+/** Tones in the look's colour style, spread by its variation (0.3 keeps the tones as they are, 0
+ * gives their mean). */
+function styled(base: readonly number[], look: TreeLook) {
   const colours = base.map((hex) => {
     const color = new Color(hex);
     if (look.colour === 'vivid' || look.colour === 'muted') {
@@ -137,6 +228,34 @@ function tones(kit: TreeKit, look: TreeLook) {
   );
 }
 
+/** TASK-513: the share of round and spreading broadleaves in blossom in spring: the cherries,
+ * apples and other early-flowering fruit and ornamental trees of streets and parks, which flower
+ * with or before their leaves. Columnar kits (poplars, hornbeams) flower inconspicuously. */
+export const blossomShare = 0.12;
+/** Trees that may blossom: the planted ones (mapped, rows, parks, streets). Woods and scrub are
+ * beech, oak, hornbeam and ash, whose flowers do not colour the crown. */
+const planted = (tree: Tree) => tree.source !== 'wood' && tree.source !== 'scrub';
+
+/** Each tree's crown tone: by its index in the kit's palette (TASK-341), or with the seasonal look
+ * by a hash of its position, so neighbours differ and a tree keeps its tone across rebuilds. */
+function treeTones(look: TreeLook) {
+  const palettes = new Map(treeKits.map(({ kit }) => [kit, styled(baseTones(kit, look), look)]));
+  const blossom = styled(style.vegetation.blossom, look);
+  return (tree: Tree, kit: TreeKit, i: number) => {
+    const palette = palettes.get(kit)!;
+    if (!look.seasonal) return palette[i % palette.length]!;
+    const pick = treeHash(tree, 0x85ebca6b);
+    if (
+      look.season === 'spring' &&
+      (kit === 'round' || kit === 'spreading') &&
+      planted(tree) &&
+      treeHash(tree, 0xc2b2ae35) < blossomShare
+    )
+      return blossom[Math.floor(pick * blossom.length)]!;
+    return palette[Math.floor(pick * palette.length)]!;
+  };
+}
+
 /** Trees are drawn as kit models while the camera is nearer its target than this, else as blobs. */
 export const treeDetailM = 1200;
 
@@ -150,7 +269,7 @@ export function buildVegetation(
     street = new Group();
   group.add(natural, street);
   const transform = new Object3D();
-  const palettes = new Map(treeKits.map(({ kit }) => [kit, tones(kit, look)]));
+  const toneOf = treeTones(look);
   const details: Group[] = [],
     blobs: Group[] = [],
     meshes: InstancedMesh[] = [];
@@ -178,26 +297,24 @@ export function buildVegetation(
       transform.scale.set(tree.crownM / 2, tree.heightM * 0.32, tree.crownM / 2);
       transform.updateMatrix();
       blob.setMatrixAt(i, transform.matrix);
-      const palette = palettes.get(kits[i]!)!;
-      blob.setColorAt(i, palette[i % palette.length]!);
+      blob.setColorAt(i, toneOf(tree, kits[i]!, i));
     });
     for (const { kit } of treeKits) {
       const crowns = selected.filter((_, i) => kits[i] === kit);
       // The map's two meshes are always built, as before TASK-341; the other kits only when used.
       if (!crowns.length && kit !== 'round' && kit !== 'cone') continue;
       const mesh = new InstancedMesh(
-        kitGeometry(kit),
+        bareIn(kit, look) ? bareGeometry(kit) : kitGeometry(kit),
         new MeshLambertMaterial({ vertexColors: true }),
         crowns.length,
       );
-      const palette = palettes.get(kit)!;
       crowns.forEach((tree, i) => {
         transform.position.set(tree.pos.x, groundAt(tree.pos), tree.pos.y);
         transform.scale.set(tree.crownM / 2, tree.heightM, tree.crownM / 2);
         transform.rotation.y = tree.heightM;
         transform.updateMatrix();
         mesh.setMatrixAt(i, transform.matrix);
-        mesh.setColorAt(i, palette[i % palette.length]!);
+        mesh.setColorAt(i, toneOf(tree, kit, i));
       });
       mesh.computeBoundingSphere();
       near.add(mesh);

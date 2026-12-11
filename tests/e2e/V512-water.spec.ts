@@ -110,8 +110,13 @@ test('V512 reflective water, the reflected scene and moving waves, and Low stays
 
   // Balanced turns reflective water on.
   await preset.selectOption('balanced');
-  await expect(view).toHaveAttribute('data-water-look', /"reflective":true/);
+  await expect(view).toHaveAttribute('data-water-look', /"reflective":true,"scene":false/);
+  await expect(scene).not.toBeChecked();
   expect(await frame(page)).not.toBe(low);
+  // High adds the reflected scene (owner, 2026-12-10, TASK-516).
+  await preset.selectOption('high');
+  await expect(view).toHaveAttribute('data-water-look', /"reflective":true,"scene":true/);
+  await expect(scene).toBeChecked();
 
   expect(await stateHash(page)).toBe(hash);
   expect(errors).toEqual([]);

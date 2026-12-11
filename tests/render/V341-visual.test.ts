@@ -165,8 +165,9 @@ describe('V341 climate zones and foliage', () => {
   });
 
   test('Auto foliage takes the season of the date in the hemisphere', () => {
+    // TASK-341's calendar seasons: TASK-513's seasonal trees (V513) follow the phenology instead.
     const on = (date: string, lat: number, lon: number) =>
-      foliageSeason({ ...defaultVisual, date }, { lat, lon });
+      foliageSeason({ ...defaultVisual, date, seasonalTrees: false }, { lat, lon });
     expect(on('2026-03-21', 48.14, 11.58)).toBe('spring');
     expect(on('2026-07-01', 48.14, 11.58)).toBe('summer');
     expect(on('2026-12-21', 48.14, 11.58)).toBe('winter');
