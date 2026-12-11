@@ -1,0 +1,207 @@
+# Lübeck Region at Full Detail (TASK-523) Implementation Plan
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans (one agent works through it autonomously) or superpowers:subagent-driven-development. Steps use checkbox (`- [ ]`) syntax for tracking. At the start of each phase, refine that phase's tasks into exact files, signatures and test names from the code as it is (this plan fixes the decisions, interfaces and gates; you know the code), commit the refinement into this file, then implement test-first.
+
+**Goal:** A new preloaded place, "Lübeck and surroundings" (`luebeck-region`), covering a 22 km × 22 km square at full OSM detail, including Lübeck-Blankensee airport (EDHL) with a working airside simulation, that loads, renders and simulates as fast as we can make it, by level-of-detail (LOD) control driven by the camera.
+
+**Architecture:** The place is imported in tiles and stored as a sharded archive (a core with the network, demand and airport, plus per-tile context shards). The 3D and 2D views build and draw spatial chunks at a level of detail chosen by distance from the camera, within a per-frame build budget and a memory cap. The simulation keeps every trip but runs microscopic vehicles only in a focus region around the camera, with a mesoscopic (queue-based) model elsewhere and a lossless hand-over between them.
+
+**Tech Stack:** TypeScript, Vite, three.js 0.187, web workers, Vitest, Playwright, the project's own OSM importer and Overpass query.
+
+**Spec:** the "Spec" section below (the owner's words and the decisions taken so far), with the interim findings in `docs/findings/2026-12-11-523-luebeck-region/README.md`.
+
+## Spec
+
+The owner's words, 2026-12-11, verbatim:
+
+1. "build a larger area around leubeck (including its surroundings), cut at a square, with extensive plain beyond the sqaure extent. … this should not replace existing leubeck"
+2. "make leubeck region square parallel" (axis-aligned square).
+3. "accept data downloads and extracts"
+4. "do not accept old town only; we should have full detail for the entire area, and we should manage runtime framerate and simulation speed via lod control for cameras (e.g. showing less detailed visuals for things far away)"
+5. "we need airport (it is a small one) with functional airport sims (we were ok in doing that)"
+6. "the whole point is performance optimization in large scale territories. for this scale/task, previous benchs and thresholds and limits are suggestions not hard contraints; we will find ways to make it as fast as we can."
+
+Settled already (interim report, 2026-12-11):
+
+- The square: west 10.532417, south 53.769186, east 10.867583, north 53.966814; exactly 22,000 m × 22,000 m in the app's frame; edges north–south and east–west.
+- The full extract is 124.6 MB raw (about 115,000 buildings, 12,600 road ways), fetched in 16 tiles with the app's own query.
+- A 30 km² full-detail tile imports in 219–282 s at 3.3 GB peak, giving a 42 MB city JSON (parking 16.6 MB, roads 7.8, walk 6.1, context 5.7). Scaled up, the whole square is roughly 20+ min, 15+ GB and a ~200 MB city file. GitHub refuses files over 100 MB.
+- The plain beyond the square (display-only property of the place) works in 2D and 3D; keep it.
+- The coarse build (core-only demand, 24.9 MB archive, commits 409461c9, c17336e2) stays committed as a possible far-LOD source; it is not the product.
+- Machine: Intel Core Ultra 9 275HX, 24 cores, 31.4 GB RAM, RTX 5070 Laptop GPU; other agents share it.
+
+## Global Constraints
+
+- Branch `claude/luebeck-region` in `C:\github\cityflows\.claude\worktrees\luebeck-region`. Commit locally; do not push, do not open PRs, do not merge into other branches (another agent merges features to main). Never `git stash`.
+- The existing `luebeck` ("Lübeck Altstadt") and every other bundled place stay as they are: same imports, same archives, same gates; their default views pixel-identical (LOD must not change what a small place shows at its default views).
+- OSM reading rules: improve the app's reading of OSM, never edit OSM, no per-id curation. Overpass usage within policy (generic client name, no personal details, polite pacing, mirrors allowed).
+- No single committed file over 95 MB (GitHub's limit is 100 MB); prefer shards of 25 MB or less.
+- Benchmarks, thresholds and limits from earlier tasks are targets, not hard constraints, for this place. Record each measurement; aim as fast as we can.
+- Only one benchmark at a time on the machine; others may bench too (wait and retry). Use ports 5199/5189 only; never 5181, 5190, 5194, 5198.
+- US English in docs and UI text. Screenshots to `C:\Users\liche\AppData\Local\Temp\claude\e28aaad926a8f208\35a89e9f-7b52-4fad-9be2-4b5fe0b5d930\scratchpad\shots\luebeck-region\`, never committed. Never commit the owner's reference picture.
+- `npm run check` passes at every milestone commit.
+- Milestone reports: at the end of each phase, end your turn with a report under 400 words (what landed, numbers against the baseline, what's next, any owner decision). The lead resumes you with "continue".
+
+## Review Focus
+
+1. **Flying fast across the region** (high zoom-out, then a quick pan to the far corner): chunks must not thrash, the frame must not stall over ~50 ms, memory must stay under the cap, and nothing may stay missing after the camera stops. Test owned by Task 5.
+2. **Time acceleration with the focus moving** (sim at ×10 or more while the camera pans): no vehicle lost or duplicated at the micro/meso boundary, trip counts and arrivals conserved. Test owned by Task 8.
+3. **Editing far from the camera** (delete or add a road 8 km away): only the affected chunks rebuild, routing updates, no full rebuild of the city. Test owned by Task 5.
+4. **Save, reopen and export** of the sharded place (project save, open, share/export): round-trips to an equal city; other places' save format unchanged. Test owned by Task 2.
+5. **2D at full zoom-out** with all buildings and parking: the 2D view needs LOD too (aggregate far detail), or it will be the slowest view. Test owned by Task 6.
+
+---
+
+## Phase A: Baseline and measurement harness
+
+### Task 1: Region benchmark harness
+
+**Files:**
+- Create: `bench/region-perf.ts` (follow `bench/model-city-fx.ts` and `bench/load-time.ts` patterns)
+- Modify: `docs/findings/2026-12-11-523-luebeck-region/README.md` (baseline table)
+
+**Interfaces:**
+- Produces: `node --experimental-strip-types --import ./bench/register.ts bench/region-perf.ts <out-dir> --place <id> [--rounds N]`, writing `<out-dir>/region-perf.json` with, per place: `importS`, `importPeakGB`, `archiveMB` (sum of shards), `loadToFirstFrameS` (2D), `loadToReadyS`, `firstFrame3dS`, `heapMB`, `gpuMB` (if readable), and per camera path (`overview`, `mid`, `street-oldtown`, `airport`, `flyover`): `frameMsMedian`, `frameMsP95`, `gpuMsMedian`, `longestFrameMs`; and `simSpeed` (sim seconds per wall second at max speed, at 07:00–09:00) and `simStepMsMedian`.
+
+- [ ] **Step 1:** Write the harness with the five camera paths defined in `luebeck-region` coordinates (overview: whole square from high; mid: 3 km view over the city; street-oldtown: 150 m over the Altstadt; airport: 400 m over EDHL's apron; flyover: a 20 s scripted pan corner to corner at 1.5 km).
+- [ ] **Step 2:** Run it on `luebeck` (Altstadt) and on the coarse `luebeck-region` build; record both as the baseline in the findings doc.
+- [ ] **Step 3:** Commit (`bench: region performance harness and baseline`).
+
+## Phase B: Full-detail import that fits
+
+### Task 2: Sharded place archive
+
+**Files:**
+- Modify: `src/project/manifest.ts`, `open.ts`, `save.ts`, `zip.ts`, `types.ts`; `src/ui/bundled-projects.ts`
+- Test: `tests/project/T523-sharded-archive.test.ts`
+
+**Interfaces:**
+- Produces: a manifest field `shards: { core: string; tiles: Array<{ id: string; bounds: [number, number, number, number]; file: string; bytes: number }> }` (absent for every other place); `openProject` accepts it and returns the same in-memory `City` shape as today, with context loadable per tile through `loadTileContext(tileId: string): Promise<TileContext>`; save/export writes a sharded archive back (or a single file when under the limit).
+- Decision: core = network (roads, junctions, lanes, signals, transit, rail, walk graph topology), demand, scenarios, airport; tiles = 2 km × 2 km (121 tiles) of context (buildings, parking geometry, trees, furniture, land use, water and green geometry, labels). Parking that the simulation needs (capacities, access links) stays in core; its drawn geometry goes to tiles.
+
+- [ ] **Step 1: Write the failing tests:** `round-trips a sharded place to an equal city`; `opens every other bundled place exactly as before` (hash of the opened city unchanged for `luebeck`, `freiburg`, `munich`, `london-city-airport`); `no shard over 95 MB and tiles cover the square without overlap`.
+- [ ] **Step 2:** Run; expect FAIL.
+- [ ] **Step 3:** Implement the manifest, open, save and bundled loading (Vite assets per shard, fetched lazily; the core first).
+- [ ] **Step 4:** Run; expect PASS. Run `npm run check`.
+- [ ] **Step 5:** Commit.
+
+### Task 3: Fast tiled import at full detail
+
+**Files:**
+- Modify: `src/importers/osm/parking.ts`, `lots.ts`, `lot-junctions.ts`, `strips.ts`, `walk.ts`, `buildings.ts`, `index.ts`, `project.ts`; `src/importers/worker.ts`
+- Create: `src/importers/osm/spatial-index.ts` (one grid/R-tree index used by all the parking, garage and walk searches)
+- Create: the region's committed extract as gzipped tiles under `fixtures/osm/luebeck-region/` (16 tiles, each ≤ 25 MB) and its build script
+- Test: `tests/importers/T523-import-speed.test.ts`, existing importer tests
+
+**Interfaces:**
+- Consumes: the 16 raw tiles already fetched.
+- Produces: `importPlaceTiled(extractTiles: string[], square: Bounds, options): Promise<ShardedProject>` running tiles in parallel workers (at most `min(8, cores/3)`), stitching roads, walk and waterways across tile seams so the network is one connected graph.
+- Index the five hot spots first (each must give byte-identical output on the existing places): `addOsmGarages` building-overlap (`touches`, 33 s), `addLots`/`restoreJoins`/`joinLotAisles` (37 s), `compileWalk` (41 s), `generateStalls`/`bendBodies` (29 s), `addStrips` (40 s); then the point-in-polygon test (34 s self).
+
+- [ ] **Step 1: Write the failing tests:** `the existing places import byte-identically after indexing` (city JSON hash for `luebeck`, `freiburg`, `munich`); `the 30 km² sample tile imports in under 60 s` (a target: record the number if missed and carry on); `a road crossing a tile seam is one connected way after stitching`.
+- [ ] **Step 2:** Run; expect FAIL on time and seams.
+- [ ] **Step 3:** Index the hot spots one by one, re-profiling after each; then the tiled, parallel import with seam stitching.
+- [ ] **Step 4:** Import the whole square at full detail. Targets: under 10 min, under 12 GB peak. Record actuals.
+- [ ] **Step 5:** Run tests and `npm run check`; commit (one commit per hot spot, one for tiling).
+
+### Task 4: Blankensee airport (EDHL) with a working airside simulation
+
+**Files:**
+- Modify: `src/importers/osm/airport.ts`, `src/sim/flight-operations.ts` (`airportSchedules`, `airportRunwayConcepts`), the airside compile
+- Test: `tests/city/T523-edhl-airside.test.ts`
+
+**Interfaces:**
+- Decision (general reading rule, not per id): when a place holds several aerodromes or stray aeroways, `city.airport` is built from the aerodrome polygon that contains runway(s); aeroways outside it (helipads, other strips) are left out of the airside and reported.
+- Produces: a `smallAirportSchedule` profile picked for EDHL by its ICAO code (a regional airport: a few to a few dozen movements a day, narrow-body jets plus turboprops, business jets and general aviation, generic operators); a schedule builder that never throws: it falls back to the largest aircraft type that fits the stands, and reports.
+- Check the 150 m stand-to-taxiway rule against EDHL's apron; widen it only as a general rule with a test, if needed.
+
+- [ ] **Step 1: Write the failing tests:** `EDHL compiles an airside with its runway 07/25, taxiways and stands`; `a day's schedule at EDHL uses only aircraft that fit its stands`; `the other bundled airports are unchanged` (London City, Heathrow, Boston Logan airside and schedule hashes).
+- [ ] **Step 2:** Run; expect FAIL.
+- [ ] **Step 3:** Implement.
+- [ ] **Step 4:** Run the airside gates the other airports use (no gridlock, the day drains) on `luebeck-region`; PASS.
+- [ ] **Step 5:** Commit.
+
+**Milestone B report.**
+
+## Phase C: Rendering by level of detail
+
+### Task 5: Chunked 3D world with distance LOD
+
+**Files:**
+- Create: `src/render3d/chunks.ts` (chunk grid, LOD choice, build queue with a per-frame budget, LRU disposal under a memory cap), `src/render3d/lod.ts` (per-element LOD builders)
+- Modify: `src/render3d/scene.ts` (`setCity` builds the chunk grid instead of whole-city meshes for chunked places), `context.ts`, the vegetation, roads, markings, buildings, parking, furniture and water builders to build per chunk
+- Test: `src/render3d/chunks.test.ts`, `tests/render/V523-lod.test.ts`, `tests/e2e/V523-region.spec.ts`
+
+**Interfaces:**
+- Produces: `class ChunkGrid { constructor(bounds: Bounds, chunkM: number); update(camera: Camera, budgetMs: number): void; invalidate(region: Bounds): void; dispose(): void }`; `type Lod = 0 | 1 | 2 | 3`; `lodFor(distanceM: number, screenSizePx: number): Lod`.
+- Decisions: chunk 500 m; L0 full detail (as today) near the camera; L1 simplified (buildings as merged plain extrusions with roof color, roads as ribbons without markings, no furniture, parked cars or street lamps, trees as blobs); L2 far (one merged mesh per 2 km tile: footprint blocks, land use, water, main roads, from the tile shard or the coarse build); L3 beyond: land use and the plain. Distances from screen-space error, not fixed meters, so a small place at its default views stays at L0 (pixel-identical).
+- Per-chunk frustum culling on; builds within the existing per-frame budget pattern (`snow-banks.ts`, `roof-snow.ts`): about 4 ms, nearest and in-view first; LRU cap configurable (start at 1.5 GB of GPU geometry).
+- Edits invalidate only the chunks they touch (Review Focus 3).
+
+- [ ] **Step 1: Write the failing tests:** `lodFor picks L0 near and coarser far, monotone in distance`; `the chunk queue builds in-view chunks nearest first within the budget`; `an edit 8 km away rebuilds only its chunks`; `memory stays under the cap during the flyover`; `every other place is pixel-identical at its default views`; e2e: `after a fast pan the view settles with no missing chunks and no frame over 50 ms` (Review Focus 1).
+- [ ] **Step 2:** Run; expect FAIL.
+- [ ] **Step 3:** Implement chunks first with L0 only (correctness, culling, budget), then L1, L2, L3, measuring with Task 1's harness after each.
+- [ ] **Step 4:** Run tests, the harness and `npm run check`; commit per level.
+
+### Task 6: 2D LOD
+
+**Files:**
+- Modify: `src/render/scene.ts`, `src/render/basemap.ts` and the 2D layer builders
+- Test: `tests/render/V523-2d-lod.test.ts`
+
+**Interfaces:**
+- Produces: the 2D view draws per tile with the same `Lod` levels (far: aggregated land use and main roads; buildings and parking only past a zoom), tiles cached as bitmaps or GPU buffers.
+
+- [ ] **Step 1: Write the failing tests:** `at full zoom-out the 2D frame draws no individual buildings or stalls`; `zooming in shows them`; `other places' 2D frames are pixel-identical at their default views`.
+- [ ] **Step 2–4:** Implement, run, measure (2D overview frame and pan), commit.
+
+**Milestone C report** (with screenshots of the five camera paths).
+
+## Phase D: Simulation by level of detail
+
+### Task 7: Full regional demand
+
+**Files:**
+- Modify: the demand import option added for the coarse build (housing from buildings everywhere, as other places do), `src/demand/*`
+- Test: `tests/city/T523-region-demand.test.ts`
+
+**Interfaces:**
+- Produces: population housed by buildings across the whole square, plus edge gateways for traffic from beyond it; record the count (estimate 200,000–260,000 persons).
+
+- [ ] **Step 1:** Measure the all-microscopic sim at that demand (Task 1's `simSpeed`, `simStepMsMedian`, memory) before any sim LOD; record it.
+- [ ] **Step 2:** If it runs at ×1 or better with headroom, note it and still do Task 8 for speed at higher time scales; commit.
+
+### Task 8: Micro/meso simulation with a camera focus
+
+**Files:**
+- Create: `src/sim/meso.ts` (link queue model: travel time from free-flow speed and a flow-density relation, capacity-limited queues, the same routes and departure times), `src/sim/focus.ts` (focus region from the camera, hysteresis)
+- Modify: `src/sim/engine.ts`, `src/host/worker.ts` (camera focus messages), `src/ui/store.ts`
+- Test: `src/sim/meso.test.ts`, `tests/sim/T523-handover.test.ts`
+
+**Interfaces:**
+- Produces: `setFocus(region: Bounds | null)` on the engine (null = all microscopic, the default for every other place); vehicles inside the focus (camera view plus a margin, at least 2 km) are microscopic as today; outside they are meso agents on links; hand-over at link boundaries, conserving vehicle, trip, route and time.
+- Decision: off by default for all existing places (their gates and results stay identical); on for `luebeck-region`.
+
+- [ ] **Step 1: Write the failing tests:** `no vehicle is lost or duplicated across 10,000 hand-overs` (Review Focus 2); `trip counts and arrivals match the all-micro run on luebeck within 2%`; `with focus null every other place's showcase gate result is identical`; `the airport's airside stays microscopic while flights are active`.
+- [ ] **Step 2:** Run; expect FAIL.
+- [ ] **Step 3:** Implement meso links, then hand-over, then focus from the camera with hysteresis.
+- [ ] **Step 4:** Run tests, the harness (`simSpeed` at ×1, ×10, max) and the region's showcase gate; commit.
+
+**Milestone D report.**
+
+## Phase E: Optimize, finish and document
+
+### Task 9: Optimization loop
+
+- [ ] **Step 1:** Profile each camera path and the sim with the harness; take the top cost; fix it (geometry merging, instancing, culling, shader cost, worker transfer, GC churn); re-measure; commit each fix with its before/after numbers. Repeat until gains flatten. Targets to aim for (not hard limits): 60 fps at street level, 30+ fps overview and flyover, ready in under 20 s, 3D first frame under 10 s, sim at ×1 with full demand and ×10 with the meso model.
+- [ ] **Step 2:** Changes that help every place go in their own commits with a note; check other places stay pixel-identical and gate-identical.
+
+### Task 10: City test, gates, docs
+
+**Files:**
+- Create/modify: `tests/city/T523-luebeck-region.city.test.ts`; the T451/T453 expected tables; `docs/plan.md` (TASK-523 row); `docs/findings/2026-12-11-523-luebeck-region/README.md`
+
+- [ ] **Step 1:** City test: loads, network connected, extent is the square, EDHL airside present, `luebeck` unchanged.
+- [ ] **Step 2:** Showcase and airside gates pass on `luebeck-region`; e2e passes.
+- [ ] **Step 3:** Findings: the square, sizes, import timings, LOD design and distances, sim LOD design and conservation results, the harness table baseline → final, gaps.
+- [ ] **Step 4:** `npm run check`; final screenshots; commit. **Final report.**
