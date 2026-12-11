@@ -7,7 +7,7 @@ import {
   ringsOverlap,
 } from '../../geo/polyline';
 import type { Vec2 } from '../../geo/vec2';
-import { compile, type CompiledCity, type Diagnostic } from '../../network';
+import { compileWithoutWalk, type CompiledCity, type Diagnostic } from '../../network';
 import { lotTurnaroundPad, lotTurnaroundPath } from '../../network/lot-turnaround';
 import {
   allocateId,
@@ -306,7 +306,8 @@ export function addLots(
   const aisleIds = new Set(lots.flatMap((lot) => lot.aisles!));
   // A new mouth can consume a short road's existing connector. Keep that mapped access
   // disconnected and diagnose it rather than moving an unrelated place or its demand.
-  const attached = compiled && !includeAisles ? { ok: true as const, compiled } : compile(city);
+  const attached =
+    compiled && !includeAisles ? { ok: true as const, compiled } : compileWithoutWalk(city);
   if (!attached.ok) {
     const blocked = new Set(
       attached.diagnostics
@@ -349,7 +350,7 @@ export function addLots(
     }
   }
   // Entry reachability propagates through the mapped aisle network, including one-way direction.
-  const withAisles = attached.ok ? attached : compile(city);
+  const withAisles = attached.ok ? attached : compileWithoutWalk(city);
   if (!withAisles.ok) return { entrances };
   const unreachable: ParkingFacility[] = [];
   let snapEntrance: ReturnType<typeof parkingEntranceConnector> | undefined;
@@ -478,7 +479,7 @@ export function addLots(
     node.turnRules = node.turnRules.filter((r) => !removed.has(r.from) && !removed.has(r.to));
     node.minorRoads = node.minorRoads.filter((id) => !removed.has(id));
   }
-  const result = compile(city);
+  const result = compileWithoutWalk(city);
   return { compiled: result.ok ? result.compiled : undefined, entrances };
 }
 

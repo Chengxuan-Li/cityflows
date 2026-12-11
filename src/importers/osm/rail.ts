@@ -11,7 +11,7 @@ import {
 } from '../../geo/polyline';
 import type { Vec2 } from '../../geo/vec2';
 import type { CompiledCity, Diagnostic } from '../../network';
-import { curbLane, stripWidth } from '../../network/strips';
+import { curbLane, pairedRoads, stripWidth } from '../../network/strips';
 import { allocateId, type City, type Place } from '../../schema';
 import {
   railKinds,
@@ -525,13 +525,14 @@ export function assignTramForms(
             a.ring.some((q) => nearestOnPolyline(ring, q).away <= alongsideM)),
       );
   };
+  const paired = pairedRoads(city);
   const band = [
     ...Object.values(city.parking ?? {}).flatMap(({ strip }) => {
       const road = strip && city.roads[strip.roadId];
       if (!road || road.lanes.length !== 1) return [];
       const layer = road.layer ?? Math.min(nodeLayer(road.from), nodeLayer(road.to));
       if (strip.ring) return [{ ring: [...strip.ring, strip.ring[0]!], layer }];
-      const lane = curbLane(city, compiled, strip.roadId, strip.side);
+      const lane = curbLane(city, compiled, strip.roadId, strip.side, paired);
       if (!lane) return [];
       const cumulative = cumulativeLengths(road.centerline);
       const at = (station: number) =>

@@ -106,6 +106,11 @@ export function centroid(shape: Place['shape']): Vec2 | null {
   return { x: origin.x + x / (3 * area), y: origin.y + y / (3 * area) };
 }
 
+/** TASK-523: a compile for the importer's own passes, which read the road network and parking but
+ * not the pedestrian graph or the signals' walk phases: those stay empty (Lübeck's region spent a
+ * quarter of its import building walk graphs nobody read). */
+export const compileWithoutWalk = (city: City) => compile(city, () => {});
+
 /** `deferWalk`, when given, receives the step that compiles the pedestrian graph (and the
  * signals' walk phases) instead of compile running it: the caller runs it before using the walk
  * graph, which is empty until then (TASK-198: the landing city draws its first frame first). */

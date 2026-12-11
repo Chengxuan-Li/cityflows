@@ -7,7 +7,7 @@ import {
   polylineLength,
 } from '../../geo/polyline';
 import type { Vec2 } from '../../geo/vec2';
-import { compile, type CompiledCity, type Diagnostic } from '../../network';
+import { compileWithoutWalk, type CompiledCity, type Diagnostic } from '../../network';
 import { allocateId, type City, type Connector, type Node, type Road } from '../../schema';
 import type { OsmData } from './parse';
 
@@ -195,10 +195,28 @@ export function joinLotAisles(
       ),
     ),
   );
-  const mappedAt = (source: number) =>
-    publicRoads.filter((road) =>
-      road.provenance.osmIds?.some((osmId) => ways.get(osmId)?.nd.includes(source)),
-    );
+  // TASK-523: the public roads through each mapped node, and the public roads' ends, looked up
+  // once (Lübeck's region scanned every road's ways for every aisle end).
+  let byNode: Map<number, Road[]> | undefined;
+  const indexRoad = (road: Road) => {
+    const seen = new Set<number>();
+    for (const osmId of road.provenance.osmIds ?? [])
+      for (const nd of ways.get(osmId)?.nd ?? []) {
+        if (seen.has(nd)) continue;
+        seen.add(nd);
+        const list = byNode!.get(nd);
+        if (list) list.push(road);
+        else byNode!.set(nd, [road]);
+      }
+  };
+  const mappedAt = (source: number) => {
+    if (!byNode) {
+      byNode = new Map();
+      for (const road of publicRoads) indexRoad(road);
+    }
+    return [...(byNode.get(source) ?? [])];
+  };
+  const publicEnds = new Set(publicRoads.flatMap((road) => [road.from, road.to]));
   /** The directed roads of `mapped` through `pos`. Smoothing and relaxation may have dropped or
    * moved the vertex there (TASK-432: London City n:3427 lies 0.42 m off its street); the mapped
    * node is still on that street while it lies on its carriageway. */
@@ -238,7 +256,7 @@ export function joinLotAisles(
     const node = city.nodes[id]!;
     const source = node.provenance.osmIds?.[0];
     if (source === undefined) return [];
-    if (publicRoads.some((road) => road.from === id || road.to === id)) return [];
+    if (publicEnds.has(id)) return [];
     const mapped = mappedAt(source);
     if (!mapped.length) return [];
     // The early pass joins at the street's own vertex; the late one only what that left.
@@ -350,7 +368,11 @@ export function joinLotAisles(
         for (const portal of lot.mappedPortals ?? [])
           if (portal.aisleRoadId === road.id && portal.nodeId === end.id) portal.aisleRoadId = id;
       }
-      (lots.length ? aisleRoads : publicRoads).push(next);
+      if (lots.length) aisleRoads.push(next);
+      else {
+        publicRoads.push(next);
+        if (byNode) indexRoad(next);
+      }
       const original = [...replacements].find(([, ids]) => ids.includes(road.id))?.[0] ?? road.id;
       replacements.set(original, [...(replacements.get(original) ?? [road.id]), id]);
     }
@@ -391,7 +413,7 @@ export function joinLotAisles(
         sections.filter((road) => (road.streetGroupId ?? road.id) === key),
       );
   }
-  const geometry = compile({
+  const geometry = compileWithoutWalk({
     ...city,
     places: Object.fromEntries(
       Object.entries(city.places).map(([id, place]) => [id, { ...place, connectors: [] }]),

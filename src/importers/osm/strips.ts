@@ -7,8 +7,8 @@ import {
 } from '../../geo/polyline';
 import Flatbush from 'flatbush';
 import type { Vec2 } from '../../geo/vec2';
-import { compile, type CompiledCity, type Diagnostic } from '../../network';
-import { curbLane, safeStripRuns, stripPitch } from '../../network/strips';
+import { compileWithoutWalk, type CompiledCity, type Diagnostic } from '../../network';
+import { curbLane, pairedRoads, safeStripRuns, stripPitch } from '../../network/strips';
 import { allocateId, type City, type ParkingLayout } from '../../schema';
 import type { OsmData, OsmTags } from './parse';
 import { clip, polygonSources } from './buildings';
@@ -21,10 +21,11 @@ const streetSide = (tag: OsmTags) =>
   ['street_side', 'lane', 'layby', 'on_kerb', 'half_on_kerb'].includes(tag.parking ?? '');
 
 function areaRoads(city: City, compiled: CompiledCity) {
+  const paired = pairedRoads(city);
   const curbs = compiled.roads.flatMap((r) => {
     const road = city.roads[r.id]!;
     return (['left', 'right'] as const).flatMap((side) => {
-      const lane = curbLane(city, compiled, road.id, side);
+      const lane = curbLane(city, compiled, road.id, side, paired);
       if (!lane) return [];
       const line = offsetPolyline(lane.polyline, ((side === 'left' ? -1 : 1) * lane.widthM) / 2);
       return [{ road, lane, side, line }];
@@ -253,7 +254,7 @@ export function addStrips(
   // relation 2214067, touching the one-bay `parking=lane` area 681099117) serves no place.
   for (const facility of Object.values(city.parking ?? {}))
     if (facility.placeId !== null && removed.has(facility.placeId)) facility.placeId = null;
-  const result = compile(city);
+  const result = compileWithoutWalk(city);
   if (!result.ok) return;
   addMappedAreas(city, data, positions, bounds, result.compiled, diagnostics);
   const ways = new Map(data.way.map((way) => [way.id, way]));
@@ -270,6 +271,7 @@ export function addStrips(
   for (const { box } of buildings) buildingIndex.add(box.minX, box.minY, box.maxX, box.maxY);
   if (!buildings.length) buildingIndex.add(0, 0, 0, 0);
   buildingIndex.finish();
+  const pairedSet = pairedRoads(city);
   const directed = new Map<string, string[]>();
   for (const road of Object.values(city.roads))
     if (road.streetGroupId !== null) {
@@ -313,7 +315,15 @@ export function addStrips(
           Math.max(...ys) + padding,
         )
         .flatMap((i) => (buildings[i] ? [buildings[i]!.ring] : []));
-      const runs = safeStripRuns(city, result.compiled, road.id, side, tag.layout, exclusions);
+      const runs = safeStripRuns(
+        city,
+        result.compiled,
+        road.id,
+        side,
+        tag.layout,
+        exclusions,
+        pairedSet,
+      );
       const covered = Object.values(city.parking ?? {})
         .flatMap((p) =>
           p.strip?.ring && p.strip.roadId === road.id && p.strip.side === side
