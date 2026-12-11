@@ -179,9 +179,16 @@ frame, in the owner's Chrome and in the harness. A page cannot raise the tab's h
   the far layer (Task 6, pulled forward).
 - D4 Far layer: one region-wide asset of simplified land use, water, woods and main roads, drawn
   outside the window in 2D and 3D (L3).
-- D5 Switching: when the focus leaves a window's inner area the app loads the window holding it
-  (prefetched), keeping the camera and the clock; the simulation restarts there (v1). A seamless
-  hand-over comes with the meso layer (Task 8).
+- D5 Switching: dropped (coordinator, for the owner, after Milestone B). Restarting the simulation
+  when the camera moves cannot give one continuous region with the airport and the Altstadt in the
+  same running world. The windows stay as a stopgap opening and as test fixtures; Phase C makes
+  the whole square fit a stock tab instead (D7 to D9).
+- D7 Compile once: the engine worker owns the compiled network and the simulation; the main thread
+  keeps what it draws plus what selection and inspection need, fetched from the worker on demand.
+- D8 A lean main thread: the parsed city document is dropped once built; geometry is held in typed
+  arrays rather than per-feature objects; the archive is parsed per tile, never as one string.
+- D9 Far demand is compact: the whole region's network runs in the worker; persons away from the
+  camera are held as counts and schedules until the meso layer (Task 8), not as full persons.
 - D6 Gate: the region reaches its first 2D frame and its first 3D frame in stock-flag Chromium
   without a crash; the harness records first 2D frame, ready, first 3D frame and peak JS heap
   (CDP), and runs its browser without any heap flag.
@@ -192,9 +199,14 @@ frame, in the owner's Chrome and in the harness. A page cannot raise the tab's h
   T523 window index covers the square with the stated overlap.
 - [x] **Step 2:** Harness: peak heap via CDP, the window opened, no heap flag; gate test (e2e) for
   first 2D and 3D frames; record numbers.
-- [ ] **Step 3:** D3 (2D by tile, culled, built on demand, freed out of range); re-measure; grow windows.
-- [ ] **Step 4:** D4 far layer; D5 switching with prefetch.
-
+- [ ] **Step 3:** D3 2D by tile: only what is on screen is triangulated; a tile's Graphics are built
+  when it comes into range at a legible zoom and destroyed when it leaves; re-measure heap per
+  archive MB; try the full square, then 8 km and 5 km windows, in a stock tab.
+- [ ] **Step 4:** D7 compile once; re-measure; try the full square.
+- [ ] **Step 5:** D8 lean main thread; re-measure; try the full square.
+- [ ] **Step 6:** D4 far layer, 3D by chunk (Task 5) and D9 compact far demand. Milestone C: the full
+  square opens with the camera anywhere, peak JS heap under about 2.5 GB in a stock tab; if not,
+  report the numbers and the next lever (for example far tiles network-only), never window switching.
 
 ### Task 5: Chunked 3D world with distance LOD
 

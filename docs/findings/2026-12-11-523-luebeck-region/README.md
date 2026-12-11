@@ -184,8 +184,13 @@ Each toward full detail and speed; each easy to revisit.
     overlapping windows (4 km windows opened but peaked at 3.6 GB after 3D; plan Task 5a D2) built by the same importer from the same extract
     (`src/project/windows.ts`, `fixtures/projects/luebeck-region-w<col>-<row>/`). Each window houses its
     own people; persons outside it are not held (item 3's compact form until Phase D's meso
-    layer). The 22 km sharded archive stays the master build for the node-side tests. Next: 2D
-    by tile (D3) to make room for larger windows, the far layer (D4) and switching (D5).
+    layer). The 22 km sharded archive stays the master build for the node-side tests.
+13. **No window switching; the whole square must fit** (coordinator, for the owner, after
+    Milestone B). Switching windows restarts the simulation when the camera moves, so the airport
+    and the Altstadt would never run in one world. The windows stay as the stopgap opening and as
+    test fixtures. Phase C instead shrinks what a tab holds, in this order: 2D drawn by tile
+    (D3), one compile in the engine worker (D7), a lean main thread (D8); then the far layer, 3D
+    by chunk and compact far demand (D4, Task 5, D9). Plan Task 5a has the steps.
 
 ## Known gaps after Phase B
 
