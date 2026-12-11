@@ -2594,6 +2594,13 @@ export class Scene3D {
         this.snowBanks.stats.clearanceMs = clearanceMs;
       }
       this.snowBanks.group.visible = true;
+      // The lamps' pools carry on over the banks (snow-banks.ts).
+      const pools = this.night?.lampPools;
+      this.snowBanks.setPools(
+        this.street?.lampLights,
+        (pools?.material as MeshBasicMaterial | undefined)?.userData.poolScale?.value ?? 1,
+        pools,
+      );
       const { built, pending } = this.snowBanks.update(this.camera.position);
       if (built || pending) {
         this.invalidate();
