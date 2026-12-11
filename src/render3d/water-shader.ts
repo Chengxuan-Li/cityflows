@@ -330,7 +330,8 @@ const float WATER_BODY = 0.55;
 const float WATER_MIRROR = 0.7;
 const float WATER_MIRROR_SIGMA2 = 0.03;
 // The flow map's cycle, s: two layers half a cycle apart cross-fade, so the pattern drifts with
-// the current without stretching (Vlachos, "Water flow in Portal 2", 2010).
+// the current without stretching (Vlachos, "Water flow in Portal 2", 2010); since TASK-522 round 2
+// each stands alone but for an eighth of the cycle round each cross-fade (SMOKE_FADE).
 const float WATER_CYCLE = 6.0;
 // TASK-522: the smoke field (smoke in the TypeScript above) and the ripples' slope amplitude in a
 // cat's-paw and on a slick, at 3 m/s.
@@ -460,11 +461,14 @@ void waterSurface() {
       rippleLost = 0.0;
       slope += ( 1.0 - v0 ) * waterRipples( p - r1 + vec2( 19.0, 23.0 ), pixel, ripple, rippleLost );
     }
+    // The waves' layers too stand alone but around their cross-fades (TASK-522 round 2: TASK-512
+    // blended them all the time, so every pixel drew both, and their blend dulled the waves).
     float t0 = fract( waterTime / WATER_CYCLE ), t1 = fract( t0 + 0.5 );
-    float w0 = 1.0 - abs( 2.0 * t0 - 1.0 );
+    float w0 = clamp( ( 0.25 - abs( t0 - 0.5 ) ) / SMOKE_FADE + 0.5, 0.0, 1.0 );
     float lost0 = 0.0, lost1 = 0.0;
-    vec2 s0 = waterSlope( p - current * ( t0 * WATER_CYCLE ), pixel, lost0 );
-    vec2 s1 = waterSlope( p - current * ( t1 * WATER_CYCLE ) + vec2( 37.0, 17.0 ), pixel, lost1 );
+    vec2 s0 = vec2( 0.0 ), s1 = vec2( 0.0 );
+    if ( w0 > 0.0 ) s0 = waterSlope( p - current * ( t0 * WATER_CYCLE ), pixel, lost0 );
+    if ( w0 < 1.0 ) s1 = waterSlope( p - current * ( t1 * WATER_CYCLE ) + vec2( 37.0, 17.0 ), pixel, lost1 );
     slope += mix( s1, s0, w0 );
     lost = mix( lost1, lost0, w0 ) + rippleLost;
   } else {
