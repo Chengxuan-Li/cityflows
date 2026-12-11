@@ -146,6 +146,53 @@ Settled already (interim report, 2026-12-11):
 
 ## Phase C: Rendering by level of detail
 
+### Task 5a: The region opens in a stock browser tab (owner report, 2026-12-11; first item of Phase C)
+
+The full-detail region does not open: Chromium's renderer runs out of memory before the first 2D
+frame, in the owner's Chrome and in the harness. A page cannot raise the tab's heap ceiling (about
+4 GB), so the target is a peak JS heap under 2.5 GB with stock flags.
+
+**Measured (2026-12-11, dev server, headless Chromium, CDP `Runtime.getHeapUsage` and sampling heap profiles):**
+- The main thread holds about 35 MB of heap per MB of archive JSON: Lübeck Altstadt 9.4 MB, 373 MB
+  at ready; a 5 km window round the Altstadt (64 MB, 36,774 persons) ready in 62 s, 2.24 GB at
+  ready, 2.8 GB peak; an 8 km window (124 MB) passes 3.4 GB and the tab dies; the region (287 MB)
+  dies sooner. Of the 5 km window's heap, Pixi's retained Graphics geometry (built at the first 2D
+  render, `src/render/scene.ts` frame) is 1.0 to 1.3 GB; the migrated city about 100 MB, the main
+  thread's compile about 250 MB, the walk drawing about 200 MB.
+- In node the region opens to 758 MB and its compile adds about 700 MB, taking 97 s.
+- The 3D view adds little JS heap (its geometry is in ArrayBuffers): the Altstadt 373 to 407 MB.
+
+**Decisions:**
+- D1 Focus windows. The region's full detail is served as overlapping square windows, each built
+  by the same importer from the same extract (correct gateways at its edge by construction). The
+  app opens the window that holds the focus; the window's city, compile, 2D, 3D and simulation
+  are bounded by it. A window houses its own people; persons outside it are not held (their count
+  per window is the compact form until Phase D's meso layer); its edge gateways carry through
+  traffic. The 22 km sharded archive stays the master build for the node-side tests.
+- D2 Window size from the heap budget: 4 km windows (about 41 MB at the densest, about 1.5 GB at
+  ready) on a 3.6 km pitch, 6 x 6, until D3 makes room for larger ones (then fewer windows).
+- D3 2D draws only what is on screen: per-2 km tile containers, culled; a tile's Graphics are built
+  when it comes into view at a legible zoom and destroyed when out of range; overview zoom draws
+  the far layer (Task 6, pulled forward).
+- D4 Far layer: one region-wide asset of simplified land use, water, woods and main roads, drawn
+  outside the window in 2D and 3D (L3).
+- D5 Switching: when the focus leaves a window's inner area the app loads the window holding it
+  (prefetched), keeping the camera and the clock; the simulation restarts there (v1). A seamless
+  hand-over comes with the meso layer (Task 8).
+- D6 Gate: the region reaches its first 2D frame and its first 3D frame in stock-flag Chromium
+  without a crash; the harness records first 2D frame, ready, first 3D frame and peak JS heap
+  (CDP), and runs its browser without any heap flag.
+
+- [ ] **Step 1:** Window builds (`bench/bundled-cities.ts`: `luebeckRegionWindows`, each a sharded-dir
+  place `luebeck-region/w<col>-<row>`); the app's `?city=luebeck-region` opens the window holding the
+  view's focus (default the Altstadt's); test: each window's archive is a fresh build; the
+  T523 window index covers the square with the stated overlap.
+- [ ] **Step 2:** Harness: peak heap via CDP, the window opened, no heap flag; gate test (e2e) for
+  first 2D and 3D frames; record numbers.
+- [ ] **Step 3:** D3 (2D by tile, culled, built on demand, freed out of range); re-measure; grow windows.
+- [ ] **Step 4:** D4 far layer; D5 switching with prefetch.
+
+
 ### Task 5: Chunked 3D world with distance LOD
 
 **Files:**
