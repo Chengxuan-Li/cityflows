@@ -16,7 +16,13 @@ import {
 } from '../../src/render/lighting';
 import { buildContext, buildingMaterial, groundMaterial } from '../../src/render3d/context';
 import { drainCorner, drainMap } from '../../src/render3d/drain-map';
-import { bankPieces, bankShape } from '../../src/render3d/snow-banks';
+import {
+  pileEdges,
+  pileGround,
+  pileHeight,
+  pileShape,
+  samplePiles,
+} from '../../src/render3d/snow-banks';
 import { fairWeather } from '../../src/render3d/effects';
 import { buildPools } from '../../src/render3d/lights';
 import { fragmentTail } from '../../src/render3d/style-looks';
@@ -245,31 +251,71 @@ describe('V516 snow', () => {
     expect(surfaceRules.tree.holds).toBeLessThan(0.6);
   });
 
-  test('banks lie along the outer edges of walks and roads, never inside them', () => {
-    // A road 0 to 7 m across and a walk 7 to 10 m beside it, each 20 m long; the walk in two
-    // overlapping pieces, as walk links overlap at their joins.
-    const road = flat(quad(0, 0, 7, 20));
-    const walk = flat([...quad(7, 0, 10, 12), ...quad(7, 10, 10, 20)], 0.12);
-    const pieces = bankPieces([walk], [road]);
-    const sides = new Set<string>();
-    for (const p of pieces) {
-      const x = (p.a[0] + p.b[0]) / 2,
-        z = (p.a[2] + p.b[2]) / 2;
-      // Along the kerb (x 7, banked by the walk on the road's side), the walk's back (x 10) and
-      // the road's far edge (x 0); the ends at z 0 and 20 too. None at the walk's join (z 10, 12).
-      if (Math.abs(x - 7) < 0.01) sides.add(`kerb ${p.out[0]}`);
-      else if (Math.abs(x - 10) < 0.01) sides.add(`back ${p.out[0]}`);
-      else if (Math.abs(x) < 0.01) sides.add(`far ${p.out[0]}`);
-      else expect(Math.min(Math.abs(z), Math.abs(z - 20))).toBeLessThan(0.01);
-      expect(Math.hypot(p.b[0] - p.a[0], p.b[2] - p.a[2])).toBeLessThanOrEqual(
-        bankShape.pieceM + 1e-6,
-      );
-      expect(p.ha).toBeGreaterThanOrEqual(0.45);
-      expect(p.ha).toBeLessThanOrEqual(1);
+  test('snow piles lie on free ground beside the walks and roads, never on them', () => {
+    // A road 0 to 7 m across and a walk 7 to 10 m beside it, each 40 m long, the walk in two
+    // overlapping pieces as walk links overlap at their joins; a building from 10.7 to 20 m beside
+    // the walk's second half, and a crossing road (-10 to 30 m, z 40 to 46) at its end.
+    const road = flat([...quad(0, 0, 7, 40), ...quad(-10, 40, 30, 46)]);
+    const walk = flat([...quad(7, 0, 10, 22), ...quad(7, 20, 10, 40)], 0.12);
+    const building = (x: number, z: number) => x > 10.7 && x < 20 && z > 20 && z < 40;
+    const ground = pileGround(
+      [walk],
+      [road],
+      (x, z) => !building(x, z),
+      () => 0,
+    );
+    const edges = pileEdges(ground);
+    const piles = samplePiles(ground, edges);
+    expect(piles.length).toBeGreaterThan(40);
+    const onPaving = (x: number, z: number) =>
+      (x > 0 && x < 7 && z > 0 && z < 40) ||
+      (x > -10 && x < 30 && z > 40 && z < 46) ||
+      (x > 7 && x < 10 && z > 0 && z < 40);
+    for (const p of piles) {
+      // Its foot's rim, all round, on free ground: not on the road, the walk or the building.
+      for (let k = 0; k < 16; k++) {
+        const a = (k / 16) * Math.PI * 2;
+        const u = Math.cos(a) * 0.85,
+          v = Math.sin(a) * 0.85;
+        const x = p.x + p.along[0] * u * p.rAlong + p.out[0] * v * p.rAcross,
+          z = p.z + p.along[1] * u * p.rAlong + p.out[1] * v * p.rAcross;
+        expect(onPaving(x, z) || building(x, z), `pile at ${p.x}, ${p.z}`).toBe(false);
+      }
+      expect(p.h).toBeGreaterThan(0);
+      expect(p.h).toBeLessThanOrEqual(pileShape.capM);
+      // Along, up and out right-handed, for the mound's winding.
+      expect(-p.along[1] * p.out[0] + p.along[0] * p.out[1]).toBeGreaterThan(0.99);
     }
-    expect(sides).toEqual(new Set(['kerb -1', 'back 1', 'far -1']));
-    // The walk's pieces lie at its height.
-    expect(pieces.filter((p) => Math.abs(p.a[1] - 0.12) < 1e-6).length).toBeGreaterThan(0);
+    // None between the road and the walk (the kerb); rows behind the walk and beyond the road's
+    // far edge (and past the open end at z 0).
+    expect(piles.filter((p) => p.x > 0 && p.x < 10 && p.z > 0 && p.z < 40)).toEqual([]);
+    expect(piles.filter((p) => p.x > 10 && p.z < 18).length).toBeGreaterThan(10);
+    expect(piles.filter((p) => p.x < 0 && p.z < 38).length).toBeGreaterThan(20);
+    // Before the building, on its narrow strip (0.7 m free), the bank is lower than on open ground.
+    const mean = (list: typeof piles) => list.reduce((sum, p) => sum + p.h, 0) / list.length;
+    const narrow = piles.filter((p) => p.x > 10 && p.z > 24 && p.z < 36);
+    const open = piles.filter((p) => p.x > 10 && p.z > 2 && p.z < 16);
+    expect(narrow.length).toBeGreaterThan(5);
+    expect(mean(narrow)).toBeLessThan(mean(open) * 0.8);
+    // Seeded: the same piles every time.
+    expect(samplePiles(ground, edges)).toEqual(piles);
+  });
+
+  test('a pile grows with the free ground and the cleared paving, up to a cap', () => {
+    expect(pileHeight(0.3, 10)).toBe(0);
+    let last = 0;
+    for (const free of [0.5, 0.8, 1.2, 1.6, 2.4]) {
+      const h = pileHeight(free, 12);
+      expect(h).toBeGreaterThan(last);
+      last = h;
+    }
+    expect(pileHeight(2.4, 2)).toBeLessThan(pileHeight(2.4, 10));
+    for (const free of [0.5, 1, 2, 2.4, 10])
+      for (const cleared of [0, 2, 7, 12, 40])
+        expect(pileHeight(free, cleared)).toBeLessThanOrEqual(pileShape.capM);
+    // A wide road with a wide verge reaches nearly the cap; a footway's bank stays low.
+    expect(pileHeight(2.4, 12)).toBeGreaterThan(0.6);
+    expect(pileHeight(2.4, 2)).toBeLessThan(0.3);
   });
 
   test('a roof rises with its snow and the walls under a flat one show its lip', () => {

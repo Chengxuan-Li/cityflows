@@ -2,7 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { button, pageErrors, sidebarSection, stateHash } from './helpers';
 
 // TASK-516: wet and snowy surfaces while rain or snow falls. Low leaves them off; from Balanced
-// rain wets the ground and fills the gutters, and snow lies on it in banks beside the cleared walks
+// rain wets the ground and fills the gutters, and snow lies on it in piles beside the cleared walks
 // and roads, in Standard and in the drawn styles; the switch, or a clear sky, gives the same picture
 // as without them; none of it reaches the simulation.
 const frame = async (page: Page) => (await page.evaluate(() => window.cityflows!.capture3D!()))[1]!;
@@ -36,8 +36,14 @@ test('V516 rain wets the ground and snow lies on it, from Balanced, and clear st
   const hash = await stateHash(page);
   await button(page, '3D').click();
   const view = page.getByLabel('3D city view', { exact: true });
-  // Close over the streets, pitched so the paving reflects the sky.
-  await page.evaluate(() => window.cityflows!.setView3D!({ x: 0, y: 0 }, 5, 35, 30));
+  // Close over the streets, pitched so the paving reflects the sky (and near enough for the snow
+  // piles, built within 250 m of the camera). Set again until the 3D view has taken it.
+  await expect
+    .poll(async () => {
+      await page.evaluate(() => window.cityflows!.setView3D!({ x: 0, y: 0 }, 5, 35, 30));
+      return (await page.evaluate(() => window.cityflows!.view3D!()))?.zoom;
+    })
+    .toBeCloseTo(5);
   const surfaces = async () =>
     JSON.parse((await view.getAttribute('data-surfaces')) ?? '{}') as {
       on: boolean;
@@ -81,13 +87,13 @@ test('V516 rain wets the ground and snow lies on it, from Balanced, and clear st
       await set({ surfaceWeather: true });
       await expect.poll(surfaces).toMatchObject({ on: true, ...state });
       expect(await frame(page), `${style} ${weather}`).not.toBe(dry);
-      // Water drains by the drainage map round the view; snow lies in banks beside the cleared
-      // walks and roads.
+      // Water drains by the drainage map round the view; snow is piled beside the cleared walks
+      // and roads, sampled round the view over a few frames.
       await expect(view).toHaveAttribute('data-drain', /^-?\d+,-?\d+$/);
       if (weather === 'snow')
-        expect(
-          JSON.parse((await view.getAttribute('data-snow-banks')) ?? '{}').pieces,
-        ).toBeGreaterThan(0);
+        await expect
+          .poll(async () => JSON.parse((await view.getAttribute('data-snow-banks')) ?? '{}').pieces)
+          .toBeGreaterThan(0);
     }
     await set({ weather: 'clear' });
     await expect.poll(surfaces).toMatchObject({ on: false, wet: 0, puddles: 0, snow: 0 });
