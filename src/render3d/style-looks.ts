@@ -787,7 +787,7 @@ const waterFrame = `vec3 wv = normalize(cameraPosition - vWaterWorld);
     // calm water's, so a canal reads glassy where the physical surface would blur it as a lake's.
     float wS2 = mix(0.003, waterSigma2, 0.2);
     float wCalm = exp(-wS2 / 0.03);
-    // TASK-518: the smoke field (water-shader.ts), 1 on a calm slick, 0 in a cat's-paw.
+    // TASK-522: the smoke field (water-shader.ts), 1 on a calm slick, 0 in a cat's-paw.
     float wSmoke = waterSmokeM;
     vec3 wEye = normalize(vViewPosition);`;
 /** The style's sky toward the unit direction `r`: TASK-510's with the style's horizon, else the
@@ -799,7 +799,7 @@ const styleSky = (r: string) =>
  * (MIT): a dark green body that deepens away from the banks, the sky and the scene mixed in by
  * Fresnel's law raised toward a mirror on calm water, soft ripples that bend the reflection, a
  * reflection drawn out toward the viewer in streaks, lamps and lit windows stretched into broken
- * columns after dark, and the sun's glint. TASK-518: slicks mirror the low sky brightly and
+ * columns after dark, and the sun's glint. TASK-522: slicks mirror the low sky brightly and
  * cat's-paws ripple more and mirror the sky higher up, duller, with the low sun glittering on
  * their ripples. In high dynamic range, as the rest of the style. */
 const modelWater: Code = () => `${waterFrame}
@@ -865,7 +865,7 @@ const modelWater: Code = () => `${waterFrame}
     col += styleSunColour * glint * shade * mix(0.5, 1.0, styleHdr) * (1.0 - styleLow * 0.6) * (1.0 - styleNight);`;
 
 /** The diorama's water: dark slate, its reflection grey and soft, as a model under dusk light;
- * soft streaks, and the smoke field as a varnish rubbed thinner in patches (TASK-518). */
+ * soft streaks, and the smoke field as a varnish rubbed thinner in patches (TASK-522). */
 const dioramaWater: Code = (p) => `${waterFrame}
     base = ${vec(p.water)};
     vec3 r = reflect(-wv, waterN);
@@ -881,7 +881,7 @@ const dioramaWater: Code = (p) => `${waterFrame}
     col = mix(body, env, max(fresnel, 0.45 * wCalm * mix(0.55, 1.15, wSmoke)));`;
 
 /** Low poly water: a sheet of flat triangles, each tilted its own way and turning slowly, so the
- * sky and the scene break into facets; the style's soft light on each. TASK-518: the smoke field
+ * sky and the scene break into facets; the style's soft light on each. TASK-522: the smoke field
  * taken at each facet's centre, so slicks and cat's-paws are runs of facets, flat or tilted more. */
 const lowpolyWater: Code = (p) => `${waterFrame}
     base = ${vec(p.water)};
@@ -908,7 +908,7 @@ const lowpolyWater: Code = (p) => `${waterFrame}
 /** Cartoon water: bright flat blue, the reflection reduced to two tones of it (dark under what
  * stands over the water, light where it shows something bright), its edges wobbling with the
  * ripples, a pale band at grazing angles, white wave strokes that drift with the wind, and a hard
- * glint. TASK-518: slicks are flat paler patches with a hard edge. */
+ * glint. TASK-522: slicks are flat paler patches with a hard edge. */
 const cartoonWater: Code = (p) => `${waterFrame}
     base = ${vec(p.water)};
     // Flat as the style's flat water: no shadow on it.

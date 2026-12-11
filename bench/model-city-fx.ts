@@ -71,6 +71,12 @@ const variants: Record<string, Partial<VisualSettings>> = {
   lowpoly: { ...balanced, style: 'lowpoly' },
   lowpolyFlat: { ...balanced, style: 'lowpoly', water: 'flat' },
   cartoonScene: { ...balanced, style: 'cartoon', waterScene: true },
+  tmpS2Flat: { ...balanced, style: 'standard', water: 'flat', renderScale: 2 },
+  tmpS2Refl: { ...balanced, style: 'standard', renderScale: 2 },
+  tmpS2Scene: { ...balanced, style: 'standard', renderScale: 2, waterScene: true },
+  tmpM2Flat: { ...balanced, style: 'model', toneMapping: 'agx', water: 'flat', renderScale: 2 },
+  tmpM2Refl: { ...balanced, style: 'model', toneMapping: 'agx', renderScale: 2 },
+  tmpM2Scene: { ...balanced, style: 'model', toneMapping: 'agx', renderScale: 2, waterScene: true },
   // Night (22:30 at midsummer, the lamps on): the night light and the lamp light the air scatters,
   // clear and in fog, at Balanced and High.
   modelNight: { ...balanced, style: 'model', ...night },
