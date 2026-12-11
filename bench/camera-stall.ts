@@ -376,7 +376,7 @@ async function main() {
                       const d = (
                         document.querySelector('canvas[data-view="3d"]') as HTMLCanvasElement | null
                       )?.dataset;
-                      return d?.styleExtras && (style !== 'model' || d.groundCover);
+                      return d?.styleExtrasMs && (style !== 'model' || d.groundCover);
                     },
                     style,
                     { timeout: 60_000, polling: 'raf' },
