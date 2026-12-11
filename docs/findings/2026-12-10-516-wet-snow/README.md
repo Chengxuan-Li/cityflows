@@ -11,7 +11,7 @@ the sky, never a white sheet. Wet paving without standing water has no mirror sh
 break the sun's, the sky's and the street lamps' light into specks. After dark the lamps streak
 through the puddles. While snow falls, it covers roofs, ground, grass, tree crowns and parked cars
 evenly. It has volume: roofs rise under it, with a lip of snow at the top of the walls under a
-flat roof, and low banks lie along the cleared walks and roads. Roads, walks and bridge decks are
+flat roof, and the snow cleared off the walks and roads lies piled on the ground beside them. Roads, walks and bridge decks are
 cleared, wet and dark, with grey slush along the kerb. Both build up after the weather turns and
 fade after it clears. It works in Standard, Model city, diorama, low poly and cartoon. Line stays
 ink on paper. It is on from Balanced up and off at Low. See "Measured" for the frame costs.
@@ -54,6 +54,20 @@ The causes:
 
 The grain is now round specks in 4 mm and 1 cm cells, edged by the pixel's size and fading to
 their mean where cells shrink under two pixels (below).
+
+**Round 4 (owner's review, 2026-12-10).** In Model city at dusk the banks lay on the footpaths,
+not beside them (by the Stadttheater in Freiburg), and along Lübeck's Schildstraße they were
+separate pieces with flat, sharp ends, gaps and overlaps. The causes:
+
+- **Banks on the paving.** A bank was centred 0.15 m beyond its edge and 1.2 m wide, so its inner
+  0.45 m lay on the walk or the carriageway, and nothing checked what was under its outer side.
+- **Cut ends and overlaps.** A bank was one extruded piece per mesh edge, with flat end caps. A
+  path's outline is many short edges, so the pieces met at angles, overlapped on the inside of a
+  bend and left gaps on the outside.
+
+The owner's suggestion is what was built: the banks are now piles sampled along the cleared edges,
+like the vegetation, each rejected where it would touch paving and sized by the free ground beside
+it (below, "Snow's volume: piles").
 
 ## Method
 
@@ -160,17 +174,36 @@ Standard's Lambert materials through `weatherShader`, into the drawn styles' tai
   ragged lower edge, under a flat roof. Under a pitched roof the raised walls keep their colour, so
   a gable shows no stripe. The guessed roofs of the drawn styles rise with their buildings. Shadows
   are cast from the roofs as they were: 0.32 m is not worth a second shadow program.
-- **Snow's volume: banks** (`snow-banks.ts`). Ploughs and shovels throw the snow off what they
-  clear, so it lies in low banks along the edges. A bank is a mound 1.2 m wide, up to 0.45 m high
-  and 0.15 m beyond the edge, its height 0.45 to 1 of that by the relief noise. Banks lie on every
-  outer edge of the walks' and the carriageway's meshes. An edge is outer when the point 0.6 m
-  beyond it is not the same paving. A walk's edge on the carriageway is the kerb's bank; the
-  carriageway's own edge there is not banked twice. Edges shared by overlapping walk pieces are
-  skipped. The banks are built in JavaScript once snow first lies (Munich: 64,688 pieces in 0.5 s;
-  Lübeck: 118,389 in 1.1 s). They are drawn instanced in 128 m tiles that the frustum culls, and
-  tiles over 450 m away are hidden: there a bank is under two pixels. Each piece has 8 corners and
-  10 triangles. Banks rise and sink with the snow and cast no shadow. In the drawn styles they are an
-  "other" element, keeping their snow colour.
+- **Snow's volume: piles** (`snow-banks.ts`, round 4; round 2's extruded banks are gone).
+  Ploughs and shovels throw the snow off what they clear onto the ground beside it. It is drawn as
+  piles, as the vegetation is drawn as plants: soft mounds (height `(1 - r²)²` over an ellipse, no
+  edge or end cap), many in a row along an edge, long along it (1.5 times their width, at least
+  1 m), so neighbours overlap into one lumpy bank.
+  - *Where.* Candidates are the outer edges of the walks' and the carriageway's meshes (edges no
+    other triangle of the same paving shares). An edge counts only where the ground 0.3 m beyond
+    it is free: so a walk's edge on more walk, and the carriageway's edge at the kerb, take none;
+    the walk's back edge takes the kerb side's snow. Not along a bridge deck (the edge stands over
+    0.5 m above the ground).
+  - *Sampled.* One pile about every 0.9 m along an edge, its place jittered by a hash of where it
+    is: irregular, and the same every time.
+  - *Only on free ground.* From the edge, the free ground's width is walked out in 0.3 m steps to
+    2.4 m. Free means off the walks and the carriageway (their real triangles, junctions included)
+    and clear of what the vegetation keeps off: buildings, water, parking, crossings, connectors,
+    path lines, track beds, platforms, cuttings and tunnel mouths (`vegetationClearance`, here
+    without its 15 m disc round a junction, since the carriageway's own shape is tested). A pile is
+    then tested at six points round its foot and shrunk (by 0.65, four times at most) until it
+    fits, or dropped. So a bank tapers where the free ground narrows, at a junction, a crossing or
+    a wall, and there is none where there is no free ground (under 0.45 m).
+  - *Size.* Half the free width (less an 8 cm gap from the edge) sets its radius across, at most
+    1 m, and its height is at most 0.7 of that radius. The cleared width behind the edge (walked
+    inward to 12 m) sets the snow there is: 0.12 m plus 0.05 m a metre cleared. A wide road with a
+    broad verge reaches the cap, 0.75 m; a path's edge with a narrow strip takes about 0.2 m. Each
+    pile varies by −20% to +15%.
+  - *Built* once snow lies, in 128 m tiles within 250 m of the camera, nearest first: a tile's
+    edges are found and sampled a few milliseconds a frame, then drawn as one instanced mesh
+    (51 corners, 90 triangles a pile). Tiles left behind keep their piles. The piles rise and sink
+    with the snow (their height times the cover), cast no shadow, are the snow's colour and are lit
+    as the ground's snow; in the drawn styles they are an "other" element, keeping their colour.
 - **Clock.** Values move linearly in real time toward the weather's target (`surfaceTimes`). Wet
   takes 20 s and dries in 90 s. Puddles take 45 s to fill and 150 s to drain, so the paving dries
   before the puddles. Snow takes 30 s to settle (60 s before round 3) and 120 s to melt, three times faster while rain
@@ -183,7 +216,7 @@ Standard's Lambert materials through `weatherShader`, into the drawn styles' tai
   anything lies and clears it after. The drawn styles' variants copy their source's defines. The
   drawn styles' code is included only under `CF_DRAWN`, which `StylePass` defines in its variants,
   so Standard's weather code stays out of them. Low turns the switch off. The drainage map and the
-  banks are made only once rain or snow lies with the switch on; the banks are hidden when the snow
+  piles are made only once rain or snow lies with the switch on; the piles are hidden when the snow
   is gone. The buildings' `snowLip` attribute is always there, but a program without `CF_WEATHER`
   never reads it.
 - **Cheap where it can be.** The noise reads a 64 × 64 lattice texture made in code (one filtered
@@ -315,9 +348,43 @@ kept dry because a sheen on a bollard is a few pixels and would cost the sky's l
 
 The drainage map costs nothing while the view is still: it is drawn once (the carriageway, walks
 and buildings from above, then two blur passes over 1024² texels), and again only when the view's
-focus leaves its middle 192 m; a pixel reads one texel of it. The banks are not drawn in the
-bench's whole-city view: every tile is over 320 m from the camera. In a street view the tiles of
-256 m within 320 m are at most about 20 instanced draws, of 8 corners and 10 triangles a piece.
+focus leaves its middle 192 m; a pixel reads one texel of it.
+
+**Round 4** (snow piles). The piles are not built in the bench's whole-city view: no tile is
+within 250 m of the camera, so round 3's whole-city costs stand. They were timed in a street view
+instead: Lübeck by Schildstraße (`--at 440,240,8,45,200`, about 13,000 piles in 21 tiles), Balanced,
+6 rounds, the same bench pointed at round 4 and at its base 0a704ffd (round 3's banks) in turn.
+Medians:
+
+| Lübeck street view | GPU, base | GPU, round 4 | frame, base | frame, round 4 |
+| --- | --- | --- | --- | --- |
+| Standard, snow | 0.698 ms | 0.725 ms | 0.609 ms | 0.628 ms |
+| Standard, snow, surfaces off | 0.479 ms | 0.501 ms | 0.560 ms | 0.577 ms |
+| Model city, snow | 2.565 ms | 2.600 ms | 0.778 ms | 0.795 ms |
+| Model city, snow, surfaces off | 2.576 ms | 2.643 ms | 0.738 ms | 0.764 ms |
+
+The two servers differ by the same 0.02 to 0.07 ms with the surfaces off, where neither draws
+banks or piles, so the piles cost what the banks did: nothing measurable. About 20 instanced
+draws of 90 triangles a pile are under 1.5 million triangles a view, cheap next to the frame. In
+this view snow costs Standard +0.22 ms of GPU over the surfaces off (8% of Balanced's clear-day
+frame there, 2.69 ms) and Model city nothing; frame time +6% and +7%, inside the runs' spread
+(−24% to +31% by round). **Decision unchanged: on from Balanced.**
+
+The build, in the scene (`data-snow-banks`, Chromium on the GPU, two runs each):
+
+| | Lübeck (Schildstraße) | Munich (Landsberger Straße) | Freiburg (Stadttheater) |
+| --- | --- | --- | --- |
+| first frame: clearance, tile index | 68 to 71 ms | 46 to 50 ms | 49 to 58 ms |
+| longest frame's sampling | 9 to 11 ms | 12 to 13 ms | 16 ms |
+| all the sampling round the view | 1.13 to 1.15 s | 0.60 s | 0.77 s |
+| piles round the view (tiles) | 12,680 (21) | 15,795 (21) | 19,173 (22) |
+
+The sampling runs within 4 ms a frame, a tile's edge piece at a time, so the view stays smooth and
+the nearest tiles fill first; a frame overshoots when one tile's edges are found or its mesh is
+made. The first version found every edge in the city up front (Lübeck: 1.1 s in one frame, then
+up to 289 ms a tile); finding a tile's edges only when it is sampled, numeric edge keys, a
+decimetre memo of free ground and measuring the cleared width once an edge brought it to the
+above.
 
 Two traps in timing this, found while measuring round 2:
 
@@ -331,7 +398,7 @@ Two traps in timing this, found while measuring round 2:
 
 ## Checks
 
-- **Unit tests** (`tests/render/V516-wet-snow.test.ts`, 18 tests):
+- **Unit tests** (`tests/render/V516-wet-snow.test.ts`, 19 tests):
   - build-up and fade order, with clear weather staying exactly dry;
   - snow following `snowCover` and rain melting it;
   - where water stands (`standing`, the shader's JavaScript twin): about 2.5% of the open
@@ -343,8 +410,12 @@ Two traps in timing this, found while measuring round 2:
     covered, the greenery's shrubs as trees, a tram's grass bed as the ground, roof props and
     street furniture as props, rail and water not at all (round 3: fails if any of these takes no
     snow);
-  - banks along the outer edges of a road and the walk beside it (kerb, back of the walk, far
-    edge, ends), none where two pieces of walk overlap, at the walk's height;
+  - piles (round 4) beside a road with a crossing road, a walk in two overlapping pieces and a
+    building: no pile's foot on the carriageway, the walk or the building, none between the kerb
+    and the walk, rows behind the walk and beyond the road's far side, lower piles on the narrow
+    strip by the building than in the open, every height above 0 and under the cap, the same
+    piles when sampled twice; a pile's height grows with the free ground and the cleared width and
+    never passes the cap;
   - a building's `snowLip`: -1 on its roof, 1000 plus its height on the walls under a flat roof;
   - settings: on from Balanced, off at Low, and settings stored before this task keeping their
     preset;
@@ -355,7 +426,7 @@ Two traps in timing this, found while measuring round 2:
   - the drawn styles' tails, with line and water left out.
 - **e2e** `tests/e2e/V516-wet-snow.spec.ts`: Low leaves rain's ground as it was. At Balanced,
   clear is the same with the switch on or off. Rain and snow change the picture in Standard and
-  Model city, the drainage map is drawn round the view in both, the banks are built in snow, and
+  Model city, the drainage map is drawn round the view in both, the piles are built in snow, and
   clearing gives the clear picture back in each style. The simulation's hash is unchanged.
 - **Existing e2e:** `T488-water` passes. `V510-visual-fx`, `V511-weather` and `V512-water` fail here,
   and they fail the same way on the base commit 71268317. Their stored Low predates ambient
@@ -388,6 +459,17 @@ Two traps in timing this, found while measuring round 2:
   `src/schema` changed.
 - `npm run check` (typecheck, lint, format, unit tests, build) passes.
 
+- **Pixel identity, round 4, against 0a704ffd** (round 3's last commit), the same 72 frames: 59
+  identical; Model city in Lübeck at Low by up to 145 pixels and in Munich by up to 3,890, its
+  trees. 0a704ffd against itself: 65 identical, the same Lübeck 145 pixels, and Munich up to 3,190;
+  Munich's Model city at Low, rerun alone, differs by the same 1,219 and 3,986 pixels base against
+  branch, branch against base and base against itself. Clear weather and Low are unchanged.
+
+Round 4's pictures (local only) recreate the owner's two views in Model city, snow at 16:00 in
+January (Freiburg's footpaths among lawns by the Stadttheater, and Lübeck's Schildstraße), and add
+a wide road with verges by day (Freiburg's Rempartstraße) in Model city and Standard, and the
+footpaths by day in Standard and diorama, each before (0a704ffd) and after.
+
 Round 3's pictures (local only) recreate the owner's view (Freiburg by the Stadttheater, Model city,
 snow at 16:00 in January, 15, 30 and 60 s after the snow starts, and settled), show roofs in snow
 in Model city and Standard from above and close, and wet asphalt at eye height in Munich by day and
@@ -407,8 +489,11 @@ the owner reviewed. There are also rain and snow shots in diorama, low poly, car
 - Lit windows do not reflect in puddles. Only the sky, the sun and the street lamps do.
 - Snow does not lie on walls' ledges, window sills or balconies: they are not in the meshes. Pitched
   roofs rise as a whole and show no lip; only flat roofs have one.
-- Banks follow the walks' and the carriageway's outer edges, so they also lie where a walk meets a
-  square or a car park's paving.
+- Piles follow the walks' and the carriageway's edges onto free ground, so a square's or a
+  courtyard's paving that is neither (and not parking) can take them. Snow is not piled on the
+  carriageway's median strips or against walls by hand, and there is no drift by the wind.
+- Piles are built round the view as it moves (at most 4 ms a frame), so a long jump shows the
+  nearest tiles first and the rest within a second or two.
 - Roofs cast their shadows from where they were before they rose. 0.32 m is not worth a second
   shadow program.
 - Moving vehicles, aircraft and the apron get no snow. Only parked cars do.
