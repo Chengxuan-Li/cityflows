@@ -389,11 +389,11 @@ void waterWave( inout vec2 slope, inout float lost, vec2 p, vec2 dir, float lamb
   slope += dir * ( s * keep * cos( k * dot( dir, p ) - sqrt( WATER_G * k ) * waterTime ) );
   lost += 0.5 * s * s * ( 1.0 - keep * keep );
 }
-vec2 waterSlope( vec2 p, float pixel, float ripple, inout float lost ) {
+// TASK-522: wind ripples of slope amplitude 'ripple', crests across the wind, drifting downwind
+// as they change; shorter than four pixels, they fade into roughness.
+vec2 waterRipples( vec2 p, float pixel, float ripple, inout float lost ) {
   vec2 slope = vec2( 0.0 );
-  float hs = vWave.x, lp = max( vWave.y, 1e-3 );
   vec2 w = normalize( waterWind );
-  // TASK-522: wind ripples, crests across the wind, drifting downwind as they change.
   vec2 across = vec2( -w.y, w.x );
   vec2 q = vec2( dot( p, w ), dot( p, across ) );
   for ( int i = 0; i < 2; i++ ) {
@@ -408,6 +408,12 @@ vec2 waterSlope( vec2 p, float pixel, float ripple, inout float lost ) {
     vec2 r = ripple * keep * vec2( g.x, g.y / 2.6 );
     slope += w * r.x + across * r.y;
   }
+  return slope;
+}
+vec2 waterSlope( vec2 p, float pixel, inout float lost ) {
+  vec2 slope = vec2( 0.0 );
+  float hs = vWave.x, lp = max( vWave.y, 1e-3 );
+  vec2 w = normalize( waterWind );
   // Amplitudes a_i = √2 (Hs / 4) c_i with Σ c_i² = 1 (so 4σ = Hs), c falling as the wavelength.
   const vec4 c = vec4( 0.8063, 0.4838, 0.2903, 0.1774 );
   const vec4 lengths = vec4( 1.0, 0.61, 0.37, 0.23 );
@@ -432,29 +438,39 @@ void waterSurface() {
   vec2 p = vWaterWorld.xz;
   float pixel = max( length( fwidth( p ) ), 1e-4 );
   float lost = 0.0;
-  vec2 slope;
+  vec2 slope = vec2( 0.0 );
   vec2 current = vFlow.xy;
   vec2 gusts = p - normalize( waterWind ) * waterWindMs * SMOKE_DRIFT * waterTime;
   // The ripples grow with the wind, from a breath at 0.75 m/s to twice the breeze's at 6 m/s.
   float breeze = clamp( waterWindMs / 3.0, 0.25, 2.0 );
   if ( dot( current, current ) > 1e-8 ) {
+    // The smoke and the ripples ride the current in the smoke's layers, mostly one at a time.
     float c0 = fract( waterTime / SMOKE_CYCLE ), c1 = fract( c0 + 0.5 );
     float v0 = clamp( ( 0.25 - abs( c0 - 0.5 ) ) / SMOKE_FADE + 0.5, 0.0, 1.0 );
+    vec2 r0 = current * ( c0 * SMOKE_CYCLE ), r1 = current * ( c1 * SMOKE_CYCLE );
     waterSmokeM = 0.0;
-    if ( v0 > 0.0 ) waterSmokeM += v0 * waterSmokeAt( gusts - current * ( c0 * SMOKE_CYCLE ), pixel );
-    if ( v0 < 1.0 ) waterSmokeM += ( 1.0 - v0 ) * waterSmokeAt( gusts - current * ( c1 * SMOKE_CYCLE ), pixel );
+    if ( v0 > 0.0 ) waterSmokeM += v0 * waterSmokeAt( gusts - r0, pixel );
+    if ( v0 < 1.0 ) waterSmokeM += ( 1.0 - v0 ) * waterSmokeAt( gusts - r1, pixel );
     waterSmokeM *= 1.0 - 0.8 * waterRain;
+    float ripple = mix( RIPPLE_PAW, RIPPLE_SLICK, waterSmokeM ) * breeze;
+    // (The ripples' lost variance hangs on the pixel alone: the same in either layer.)
+    float rippleLost = 0.0;
+    if ( v0 > 0.0 ) slope += v0 * waterRipples( p - r0, pixel, ripple, rippleLost );
+    if ( v0 < 1.0 ) {
+      rippleLost = 0.0;
+      slope += ( 1.0 - v0 ) * waterRipples( p - r1 + vec2( 19.0, 23.0 ), pixel, ripple, rippleLost );
+    }
     float t0 = fract( waterTime / WATER_CYCLE ), t1 = fract( t0 + 0.5 );
     float w0 = 1.0 - abs( 2.0 * t0 - 1.0 );
-    float ripple = mix( RIPPLE_PAW, RIPPLE_SLICK, waterSmokeM ) * breeze;
     float lost0 = 0.0, lost1 = 0.0;
-    vec2 s0 = waterSlope( p - current * ( t0 * WATER_CYCLE ), pixel, ripple, lost0 );
-    vec2 s1 = waterSlope( p - current * ( t1 * WATER_CYCLE ) + vec2( 37.0, 17.0 ), pixel, ripple, lost1 );
-    slope = mix( s1, s0, w0 );
-    lost = mix( lost1, lost0, w0 );
+    vec2 s0 = waterSlope( p - current * ( t0 * WATER_CYCLE ), pixel, lost0 );
+    vec2 s1 = waterSlope( p - current * ( t1 * WATER_CYCLE ) + vec2( 37.0, 17.0 ), pixel, lost1 );
+    slope += mix( s1, s0, w0 );
+    lost = mix( lost1, lost0, w0 ) + rippleLost;
   } else {
     waterSmokeM = waterSmokeAt( gusts, pixel ) * ( 1.0 - 0.8 * waterRain );
-    slope = waterSlope( p, pixel, mix( RIPPLE_PAW, RIPPLE_SLICK, waterSmokeM ) * breeze, lost );
+    slope = waterRipples( p, pixel, mix( RIPPLE_PAW, RIPPLE_SLICK, waterSmokeM ) * breeze, lost );
+    slope += waterSlope( p, pixel, lost );
   }
   waterN = normalize( vec3( -slope.x, 1.0, -slope.y ) );
   waterNView = normalize( ( viewMatrix * vec4( waterN, 0.0 ) ).xyz );

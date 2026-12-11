@@ -10,6 +10,7 @@ import {
   smokeAt,
   smokeDrift,
   waterMaterial,
+  waterNoise,
   waterUniforms,
   waterWindOf,
 } from '../../src/render3d/water-shader';
@@ -57,7 +58,7 @@ describe('V522 the smoke field', () => {
     const t = 20;
     const drift = smokeDrift(lightBreeze);
     expect(Math.hypot(drift.x, drift.z)).toBeCloseTo(lightBreeze.speedMS * smoke.driftShare, 9);
-    // After t seconds the pattern stands drift × t downwind, changed only by its slow evolution.
+    // After t seconds the pattern stands drift × t downwind.
     const start = grid(0);
     const moved = grid(t, lightBreeze, drift.x * t, drift.z * t);
     const stayed = grid(t);
@@ -67,6 +68,22 @@ describe('V522 the smoke field', () => {
     expect(Math.hypot(smokeDrift(rain).x, smokeDrift(rain).z)).toBeGreaterThan(
       Math.hypot(drift.x, drift.z),
     );
+  });
+
+  test('is baked to tile seamlessly, a period of hundreds of metres', () => {
+    // One period along and across the wind lands on the same value (no seam), and the period is
+    // far wider than a canal or a river.
+    const w = lightBreeze.toward;
+    const along = waterNoise.period * smoke.stretch * smoke.scaleM,
+      across = waterNoise.period * smoke.scaleM;
+    expect(across).toBeGreaterThan(200);
+    for (let i = 0; i < 50; i++) {
+      const x = i * 13.7,
+        z = i * -7.1;
+      const here = smokeAt(x, z, 0, lightBreeze);
+      expect(smokeAt(x + w.x * along, z + w.z * along, 0, lightBreeze)).toBeCloseTo(here, 6);
+      expect(smokeAt(x - w.z * across, z + w.x * across, 0, lightBreeze)).toBeCloseTo(here, 6);
+    }
   });
 });
 
@@ -91,6 +108,10 @@ describe('V522 the shaders', () => {
     expect(reflection).toContain('waterStreaks( waterN, waterSigma2 )');
     expect(fragment).toContain(`SMOKE_SCALE = ${smoke.scaleM.toFixed(4)}`);
     expect(shader.uniforms.waterWindMs).toBe(waterUniforms.waterWindMs);
+    // The smoke and the ripples read the baked noise, not a hash per pixel.
+    const smokeCode = fragment.slice(fragment.indexOf('float waterSmokeAt('));
+    expect(smokeCode.slice(0, smokeCode.indexOf('}'))).toContain('waterNoiseAt(');
+    expect(shader.uniforms.waterNoise).toBe(waterUniforms.waterNoise);
   });
 
   test('the wind’s speed reaches the shader with the weather', () => {
