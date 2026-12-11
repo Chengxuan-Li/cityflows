@@ -85,6 +85,8 @@ const snowColour = new Color().setRGB(0.83, 0.86, 0.9);
 export class SnowMesh {
   readonly position: number[] = [];
   readonly rise: number[] = [];
+  /** A corner's own normal, or NaN to smooth it over its triangles. */
+  readonly normal: number[] = [];
   readonly index: number[] = [];
   private welds = new Map<string, number>();
 
@@ -93,7 +95,16 @@ export class SnowMesh {
     this.welds.clear();
   }
 
-  corner(x: number, y: number, z: number, rx: number, ry: number, rz: number, weld = false) {
+  corner(
+    x: number,
+    y: number,
+    z: number,
+    rx: number,
+    ry: number,
+    rz: number,
+    weld = false,
+    normal?: readonly [number, number, number],
+  ) {
     const key = weld
       ? `${Math.round(x * 1000)},${Math.round(y * 1000)},${Math.round(z * 1000)}`
       : '';
@@ -104,6 +115,7 @@ export class SnowMesh {
     const i = this.position.length / 3;
     this.position.push(x, y, z);
     this.rise.push(rx, ry, rz);
+    this.normal.push(...(normal ?? [NaN, NaN, NaN]));
     if (weld) this.welds.set(key, i);
     return i;
   }
@@ -128,7 +140,8 @@ export class SnowMesh {
     return this.index.length / 3;
   }
 
-  /** The geometry, with normals smoothed over the welded corners. */
+  /** The geometry, with normals smoothed over the welded corners where they have none of their
+   * own. */
   geometry() {
     const p = this.position;
     const normal = new Float32Array(p.length);
@@ -144,6 +157,8 @@ export class SnowMesh {
       for (const i of [a, b, c]) for (let k = 0; k < 3; k++) normal[i * 3 + k]! += n[k]!;
     }
     for (let i = 0; i < normal.length; i += 3) {
+      if (!Number.isNaN(this.normal[i]!))
+        for (let k = 0; k < 3; k++) normal[i + k] = this.normal[i + k]!;
       const l = Math.hypot(normal[i]!, normal[i + 1]!, normal[i + 2]!) || 1;
       normal[i]! /= l;
       normal[i + 1]! /= l;
@@ -359,19 +374,21 @@ function segmentDistance(p: Vec2, a: Vec2, b: Vec2) {
     dy = b.y - a.y,
     l = dx * dx + dy * dy;
   const t = l ? Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / l)) : 0;
-  return Math.hypot(p.x - a.x - t * dx, p.y - a.y - t * dy);
+  const x = p.x - a.x - t * dx,
+    y = p.y - a.y - t * dy;
+  return Math.sqrt(x * x + y * y);
 }
 
-/** The signed distance from p to a prop's box (negative inside). */
-function boxDistance(p: Vec2, item: RoofPlan['items'][number]) {
-  const c = Math.cos(item.angle),
-    s = Math.sin(item.angle);
+/** The signed distance from p to a prop's box (negative inside), its angle's cosine and sine `c`, `s`. */
+function boxDistance(p: Vec2, item: RoofPlan['items'][number], c: number, s: number) {
   // The box's own x runs along (cos, -sin) in plan (rooftops.ts's turn about the up axis).
   const dx = p.x - item.x,
     dy = p.y - item.y;
   const u = Math.abs(dx * c - dy * s) - item.w / 2,
     v = Math.abs(dx * s + dy * c) - item.d / 2;
-  return Math.hypot(Math.max(u, 0), Math.max(v, 0)) + Math.min(Math.max(u, v), 0);
+  const x = Math.max(u, 0),
+    y = Math.max(v, 0);
+  return Math.sqrt(x * x + y * y) + Math.min(Math.max(u, v), 0);
 }
 
 function boxPath(item: RoofPlan['items'][number]): PathsD[number] {
@@ -416,7 +433,7 @@ export function layWithProps(plan: RoofPlan, roofY: number, out: SnowMesh) {
   const inside = inflatePathsD(rings, -plan.parapetM, JoinType.Miter, EndType.Polygon, 2, 3);
   const props = plan.items.flatMap((item) =>
     item.gapM > 0
-      ? inflatePathsD([boxPath(item)], item.gapM, JoinType.Round, EndType.Polygon, 2, 3, 0.02)
+      ? inflatePathsD([boxPath(item)], item.gapM, JoinType.Round, EndType.Polygon, 2, 3, 0.05)
       : [boxPath(item)],
   );
   const region = props.length
@@ -424,13 +441,20 @@ export function layWithProps(plan: RoofPlan, roofY: number, out: SnowMesh) {
     : inside;
   if (!region.length) return;
   const edges = rings.flatMap((ring) => ring.map((a, i) => [a, ring[(i + 1) % ring.length]!]));
+  // Each prop's turn, and how far off it still shapes the snow (squared, from its middle).
+  const turns = plan.items.map((item) => [Math.cos(item.angle), Math.sin(item.angle)] as const);
+  const reach = plan.items.map(
+    (item) =>
+      (Math.hypot(item.w, item.d) / 2 + (item.gapM > 0 ? item.gapM + roundM : driftReachM)) ** 2,
+  );
   const height = (p: Vec2) => {
     let wall = Infinity;
     for (const [a, b] of edges) wall = Math.min(wall, segmentDistance(p, a!, b!));
     let drift = wall - plan.parapetM,
       gap = Infinity;
-    for (const item of plan.items) {
-      const d = boxDistance(p, item);
+    for (const [i, item] of plan.items.entries()) {
+      if ((p.x - item.x) ** 2 + (p.y - item.y) ** 2 > reach[i]!) continue;
+      const d = boxDistance(p, item, turns[i]![0], turns[i]![1]);
       if (item.gapM > 0) gap = Math.min(gap, d - item.gapM);
       else drift = Math.min(drift, d);
     }
@@ -440,10 +464,10 @@ export function layWithProps(plan: RoofPlan, roofY: number, out: SnowMesh) {
     return round * (depthM + (f >= 1 ? 0 : driftM * (1 - f) * (1 - f)));
   };
   // Bands inset from the snow's edges, then the middle.
-  const insets = [0.12, 0.35, 0.75, driftReachM];
+  const insets = [0.15, 0.5, driftReachM];
   const levels: PathsD[] = [
     region,
-    ...insets.map((d) => inflatePathsD(region, -d, JoinType.Round, EndType.Polygon, 2, 3, 0.05)),
+    ...insets.map((d) => inflatePathsD(region, -d, JoinType.Miter, EndType.Polygon, 2, 3)),
   ];
   const pieces: { outer: Vec2[]; holes: Vec2[][] }[] = [];
   for (let k = 0; k < levels.length; k++) {
@@ -455,11 +479,22 @@ export function layWithProps(plan: RoofPlan, roofY: number, out: SnowMesh) {
     else booleanOpDWithPolyTree(ClipType.Union, levels[k]!, null, tree, FillRule.NonZero, 3);
     pieces.push(...regions(tree));
   }
+  const shared = new Map<string, number>();
   for (const { outer, holes } of pieces) {
     const points = [outer, ...holes].flat();
+    // A ring is shared by the bands either side of it: its corners once.
     const corners = points.map((p) => {
-      const h = height(p);
-      return out.corner(p.x, roofY + h, p.y, 0, h, 0, true);
+      const key = `${Math.round(p.x * 1000)},${Math.round(p.y * 1000)}`;
+      let i = shared.get(key);
+      if (i === undefined) {
+        // The normal from the height's slope, so long thin triangles shade as the drift does.
+        const h = height(p);
+        const e = 0.02;
+        const nx = (h - height({ x: p.x + e, y: p.y })) / e,
+          nz = (h - height({ x: p.x, y: p.y + e })) / e;
+        shared.set(key, (i = out.corner(p.x, roofY + h, p.y, 0, h, 0, false, [nx, 1, nz])));
+      }
+      return i;
     });
     const triangles = ShapeUtils.triangulateShape(
       outer.map((p) => new Vector2(p.x, p.y)),

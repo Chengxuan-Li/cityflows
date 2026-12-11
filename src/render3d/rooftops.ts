@@ -431,15 +431,13 @@ export function rooftopProps(
             [1, -1],
             [1, 1],
             [-1, 1],
-          ] as const) {
+          ] as const)
             blocks.add(
               up(p.x + dx * r * 0.6, roofY, p.y + dz * r * 0.6),
               0,
               up(0.25, legs, 0.25),
               0x3a3632,
             );
-            onRoof({ x: p.x + dx * r * 0.6, y: p.y + dz * r * 0.6 }, 0, 0.25, 0.25, 0.08);
-          }
           tanks.add(up(p.x, roofY + legs, p.y), 0, up(r, h, r), 0x6b5643);
           caps.add(up(p.x, roofY + legs + h, p.y), 0, up(r * 1.04, 0.9, r * 1.04), 0x4e4038);
         }
@@ -498,9 +496,12 @@ export function rooftopProps(
         for (const s of signs ? [-0.35, 0.35] : []) {
           const dx = (lb.x - la.x) / longest,
             dy = (lb.y - la.y) / longest;
-          const post = { x: m.x + dx * s * width - n.x * 0.5, y: m.y + dy * s * width - n.y * 0.5 };
-          blocks.add(up(post.x, roofY, post.y), axis, up(0.3, lift + height * 0.5, 0.3), 0x2b2d30);
-          onRoof(post, axis, 0.3, 0.3, 0.08);
+          blocks.add(
+            up(m.x + dx * s * width - n.x * 0.5, roofY, m.y + dy * s * width - n.y * 0.5),
+            axis,
+            up(0.3, lift + height * 0.5, 0.3),
+            0x2b2d30,
+          );
         }
         boards[Math.floor(rand() * boards.length)]!.add(
           up(m.x, roofY + lift, m.y),
