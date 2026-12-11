@@ -65,6 +65,7 @@ import { setWaterWind, waterUniforms, waterWindOf } from './water-shader';
 import {
   defaultVisual,
   foliageSeason,
+  type Season,
   lampColors,
   lightKey,
   mixWeights,
@@ -128,11 +129,27 @@ import { weatherLight, weatherOf } from './weather';
 import { Clouds } from './clouds';
 import { Precipitation } from './precipitation';
 import type { Element } from './style-looks';
-import { rooftopProps } from './rooftops';
-import { greenery } from './greenery';
+import { rooftopPropsSteps, type rooftopProps } from './rooftops';
+import { greenerySteps, type greenery } from './greenery';
+import { advance, type Steps } from './steps';
 import { detailRanges, projector3D, sceneHeights } from './debug-scene';
 
 const PIER_COLOUR = 0x95a29c;
+
+/** The diorama's roof props, signs and greenery, around `centre` in `season`. */
+interface StyleExtras {
+  group: Group;
+  roofs: ReturnType<typeof rooftopProps>;
+  plants: ReturnType<typeof greenery>;
+  centre: Vec2;
+  season: Season;
+}
+
+function disposeExtras(extras: StyleExtras) {
+  extras.group.removeFromParent();
+  extras.roofs.dispose();
+  extras.plants.dispose();
+}
 
 export class Scene3D {
   private readonly scene = new Scene();
@@ -302,15 +319,23 @@ export class Scene3D {
   /** TASK-512: where the bridge piers stand, for their feet in the lowered water. */
   private pierSpots: readonly { x: number; y: number; height: number; base: number }[] = [];
   /** The diorama's roof props, signs and greenery, around `centre` in `season`. */
-  private styleExtras:
+  private styleExtras: StyleExtras | undefined;
+  /** The style extras being built to replace `styleExtras`, a few milliseconds a frame. */
+  private extrasBuild:
     | {
-        group: Group;
-        roofs: ReturnType<typeof rooftopProps>;
-        plants: ReturnType<typeof greenery>;
+        steps: Steps<StyleExtras>;
         centre: Vec2;
-        season: string;
+        season: Season;
+        /** The time spent on it so far. */
+        ms: number;
+        /** Built, and its programs compiling (`ready` once they are). */
+        built?: StyleExtras;
+        ready?: boolean;
       }
     | undefined;
+  /** What was taken out of the scene this frame, disposed after the frame is drawn: the
+   * replacements' materials then share its programs instead of compiling them again. */
+  private retired: (() => void)[] = [];
   private debugHeightsOf:
     { city: CompiledCity; geometry: unknown; heights: DebugHeights } | undefined;
   private readonly restoreContext = () => {
@@ -957,37 +982,88 @@ export class Scene3D {
 
   /** The diorama's extras within 1.5 km of the camera's target, built again once the target has
    * moved 500 m or the season changed. Seeded by each outline, so a rebuild moves nothing. */
+  /** The diorama's extras round the orbit target, rebuilt 500 m on, a piece a frame: built at
+   * once, they held a frame for up to 0.2 s (docs/findings/2026-12-11-camera-stall). */
   private updateStyleExtras(visible: boolean) {
     const features = this.source?.context?.features;
     if (!features || !this.geometry) return;
     const centre = { x: this.controls.target.x, y: this.controls.target.z };
     const season = foliageSeason(this.visual, this.lightOrigin);
-    const extras = this.styleExtras;
+    const latest = this.extrasBuild ?? this.styleExtras;
     if (
-      !extras ||
-      extras.season !== season ||
-      Math.hypot(centre.x - extras.centre.x, centre.y - extras.centre.y) > 500
+      !latest ||
+      latest.season !== season ||
+      Math.hypot(centre.x - latest.centre.x, centre.y - latest.centre.y) > 500
     ) {
-      this.disposeStyleExtras();
-      const terrain = this.geometry.heights.terrain;
-      const groundAt = (x: number, z: number) => terrain.groundAt(x, z);
-      const start = performance.now();
-      const roofs = rooftopProps(features, groundAt, centre, 1500);
-      const plants = greenery(features, groundAt, centre, 1500, season);
-      const group = new Group().add(roofs.group, plants.group);
-      this.scene.add(group);
-      this.styleExtras = { group, roofs, plants, centre, season };
-      this.canvas.dataset.styleExtrasMs = (performance.now() - start).toFixed(1);
+      this.dropExtrasBuild();
+      this.extrasBuild = {
+        steps: this.styleExtrasSteps(features, centre, season),
+        centre,
+        season,
+        ms: 0,
+      };
     }
-    this.styleExtras!.group.visible = visible && this.surroundingsVisible && this.buildingsVisible;
-    this.styleExtras!.roofs.setNight(this.light.artificial);
+    const build = this.extrasBuild;
+    if (build && !build.built) {
+      const start = performance.now();
+      const built = advance(build.steps, 4);
+      build.ms += performance.now() - start;
+      if (built) {
+        build.built = built.value;
+        void this.styles
+          .prepare(built.value.group, this.scene, this.styles.selected, this.styleParts())
+          .then(() => {
+            build.ready = true;
+            this.invalidate();
+          });
+      }
+      this.invalidate();
+    }
+    if (build?.built && build.ready) {
+      this.extrasBuild = undefined;
+      const old = this.styleExtras;
+      if (old) this.retire(() => disposeExtras(old), old.group);
+      this.scene.add(build.built.group);
+      this.styleExtras = build.built;
+      this.canvas.dataset.styleExtrasMs = build.ms.toFixed(1);
+      this.invalidate();
+    }
+    if (this.styleExtras) {
+      this.styleExtras.group.visible = visible && this.surroundingsVisible && this.buildingsVisible;
+      this.styleExtras.roofs.setNight(this.light.artificial);
+    }
+  }
+
+  private *styleExtrasSteps(
+    features: NonNullable<NonNullable<CityGeometry['context']>['features']>,
+    centre: Vec2,
+    season: StyleExtras['season'],
+  ): Steps<StyleExtras> {
+    const terrain = this.geometry!.heights.terrain;
+    const groundAt = (x: number, z: number) => terrain.groundAt(x, z);
+    const roofs = yield* rooftopPropsSteps(features, groundAt, centre, 1500);
+    const plants = yield* greenerySteps(features, groundAt, centre, 1500, season);
+    const group = new Group().add(roofs.group, plants.group);
+    return { group, roofs, plants, centre, season };
+  }
+
+  /** Takes `group` out of the scene now and runs `dispose` after the frame is drawn. */
+  private retire(dispose: () => void, group: Object3D) {
+    group.removeFromParent();
+    this.retired.push(dispose);
+  }
+
+  /** Drops the replacement being built; one built is disposed of (a build stopped half way has
+   * made nothing that needs it, steps.ts). */
+  private dropExtrasBuild() {
+    const built = this.extrasBuild?.built;
+    if (built) disposeExtras(built);
+    this.extrasBuild = undefined;
   }
 
   private disposeStyleExtras() {
-    if (!this.styleExtras) return;
-    this.styleExtras.group.removeFromParent();
-    this.styleExtras.roofs.dispose();
-    this.styleExtras.plants.dispose();
+    this.dropExtrasBuild();
+    if (this.styleExtras) disposeExtras(this.styleExtras);
     this.styleExtras = undefined;
   }
 
@@ -1945,7 +2021,7 @@ export class Scene3D {
     if (shadowView !== this.shadowView) this.renderer.shadowMap.needsUpdate = true;
     this.shadowView = shadowView;
     if (this.styles.selected === 'diorama') this.updateStyleExtras(this.styles.style === 'diorama');
-    else if (this.styleExtras) this.disposeStyleExtras();
+    else if (this.styleExtras || this.extrasBuild) this.disposeStyleExtras();
     // TASK-510: Standard's effects. Each changes the programs once, when it turns on or off.
     const v = this.visual;
     const plain = this.plainStandard();
@@ -2022,6 +2098,7 @@ export class Scene3D {
     this.compilePending = false;
     if (import.meta.env.MODE === 'test') this.timeGpu(() => this.drawScene());
     else this.drawScene();
+    for (const dispose of this.retired.splice(0)) dispose();
     if (import.meta.env.MODE === 'test') {
       this.canvas.dataset.railPaint = cachedRail ? 'cached' : 'mesh';
       this.canvas.dataset.frames = String(Number(this.canvas.dataset.frames) + 1);
@@ -2392,6 +2469,7 @@ export class Scene3D {
     this.controls.dispose();
     this.basemap?.destroy();
     this.disposeContent();
+    for (const dispose of this.retired.splice(0)) dispose();
     this.vehicles.destroy();
     this.walkers.destroy();
     this.labels.destroy();

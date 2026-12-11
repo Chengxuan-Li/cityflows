@@ -11,6 +11,7 @@ import {
 } from 'three';
 import type { Season } from '../render/lighting';
 import type { City } from '../schema';
+import { finish } from './steps';
 
 // The diorama style's scene extras (docs/decisions/2026-12-08-map-styles.md): what grows below
 // the trees. Shrub clumps along the edges of parks and in loose groups inside them, and flower beds
@@ -53,7 +54,12 @@ const FLOWERS: Record<Season, number[]> = {
 };
 
 /** Shrubs and flower beds in the green areas within `radiusM` of `focus`. */
-export function greenery(
+export function greenery(...args: Parameters<typeof greenerySteps>) {
+  return finish(greenerySteps(...args));
+}
+
+/** `greenery` a green area at a time (steps.ts). */
+export function* greenerySteps(
   features: Features,
   groundAt: (x: number, z: number) => number,
   focus: P,
@@ -73,6 +79,7 @@ export function greenery(
     const holes = f.rings.slice(1);
     const c = ring[0]!;
     if (Math.hypot(c.x - focus.x, c.y - focus.y) > radiusM) continue;
+    yield;
     let area = 0,
       minX = Infinity,
       minY = Infinity,
