@@ -48,3 +48,28 @@ Frame medians are low because the GPU is fast and the draw is one merged mesh pe
 shows in the tail: on the region every path has stalls of about 1.1 to 1.2 s (the longest frame),
 and the heap after the 3D build is 5.6 GB. The full-detail import of one central 30 km² tile
 (24 MB of OSM) took 219 to 282 s at 3.2 to 3.3 GB and gave a 42 MB city.
+
+## Blankensee airport, EDHL (Task 4)
+
+The full extract maps one aerodrome outline (Flughafen Lübeck-Blankensee, EDHL/LBC), runway 07/25
+(2,102 m mapped, with a displaced-threshold piece), 20 taxiways, 8 holding positions, 5 aprons, a
+terminal, two model-aircraft strips tagged `aeroway=runway` ("Harry West" and "Harry Ost", 300 m,
+15 m wide, no `ref`) and no stand at all. Three general reading rules, none keyed to an id:
+
+- An airport that maps no stand gets nose-in stands along the taxi edges on or beside each apron:
+  tail at the taxilane object clearance (Annex 14 Table 3-1), body inside the apron and clear of
+  the other taxi edges, the other stands (3.13.6) and buildings; the largest of codes C, B and A
+  that places any. Provenance `generated`, inferred `stand`. EDHL gets 7 (5 code C on Apron 1 and
+  the GA apron, 2 code B by the maintenance hangars on Apron 2). Airports with mapped stands keep
+  exactly theirs.
+- With aerodrome outlines mapped, runways, taxiways, helipads and windsocks on none of them are
+  left out (`osm_airport_outside`): the region's five other helipads. Stands, holds and gates are
+  read as before (Heathrow maps two stands and a gate just past its outline).
+- A runway under 400 m without a `ref` that continues no other runway way, or a model, ultralight
+  or microlight strip, is left out (`osm_airport_light_strip`).
+
+`regionalAirportSchedule` (EDHL): 30 movements a day, 06:00 to 22:00, A20N/B738, E190/E175/CRJ9,
+AT76/DH8D/SF34, C25C/PC24. A mix with no aircraft for the stands or helipads now schedules none
+instead of throwing. The EDHL area imported on its own runs 06:00 to 11:00 through the engine with
+no overlap and no runway conflict (`tests/city/T523-edhl-airside.city.test.ts`). London City,
+Heathrow, Zurich and Boston Logan's airside topology tests are unchanged.

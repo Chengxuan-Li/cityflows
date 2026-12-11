@@ -1,9 +1,8 @@
-import { readFileSync } from 'node:fs';
 import { isDeepStrictEqual } from 'node:util';
 import { beforeAll, describe, expect, test } from 'vitest';
 import {
   archiveDocument,
-  extractFile,
+  extractOf,
   openBundled,
   realPlaceBuilds,
 } from '../../bench/bundled-cities';
@@ -51,7 +50,7 @@ describe.for(Object.keys(realPlaceBuilds))('%s', (id) => {
   }, limit(600_000));
 
   test("the ten cities give TASK-421's counts", { timeout: limit(120_000) }, () => {
-    const data = parseOsm(readFileSync(extractFile(id), 'utf8'));
+    const data = parseOsm(extractOf(id));
     if (typeof data === 'string') throw new Error(data);
     const result = compile(city);
     if (!result.ok) throw new Error(JSON.stringify(result.diagnostics.slice(0, 3)));

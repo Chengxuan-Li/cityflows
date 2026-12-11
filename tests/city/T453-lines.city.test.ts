@@ -1,6 +1,5 @@
-import { readFileSync } from 'node:fs';
 import { beforeAll, describe, expect, test } from 'vitest';
-import { extractFile, openBundled, realPlaceBuilds } from '../../bench/bundled-cities';
+import { extractOf, openBundled, realPlaceBuilds } from '../../bench/bundled-cities';
 import { applyPatch } from '../../src/editor/patch';
 import { nearestOnPolyline } from '../../src/geo/polyline';
 import { lonLatToLocal } from '../../src/geo/projection';
@@ -86,7 +85,7 @@ describe.for(Object.keys(expected))('%s', (id) => {
     project = await openBundled(id);
     ({ city } = project);
     demand = project.scenarios[0]!.demand;
-    const parsed = parseOsm(readFileSync(extractFile(id), 'utf8'));
+    const parsed = parseOsm(extractOf(id));
     if (typeof parsed === 'string') throw new Error(parsed);
     data = parsed;
     const mapped = Object.entries(city.transit!.stops).filter(

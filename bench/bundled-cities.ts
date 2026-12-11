@@ -8,6 +8,7 @@ import { joinTiles, shardProject, type TileDocument } from '../src/project/shard
 import type { Project } from '../src/project/types';
 import type { City } from '../src/schema';
 import { importOsmCached } from './city-cache';
+import { readOsmTiles } from './osm-tiles';
 import {
   buildFreiburgProject,
   bundledStops,
@@ -100,7 +101,13 @@ const extracts: Record<string, string> = {
   york: 'york-walls-v11',
 };
 export const extractFile = (id: string) => `fixtures/osm/${extracts[id] ?? id}.osm`;
-const extractOf = (id: string) => readFileSync(extractFile(id), 'utf8');
+/** TASK-523: a place fetched in tiles keeps them gzipped in a directory of its id. */
+const tiledExtracts = new Set(['luebeck-region']);
+/** The committed extract of a real place as one OSM XML document, merged from its tiles if tiled. */
+export const extractOf = (id: string) =>
+  tiledExtracts.has(id)
+    ? readOsmTiles(`fixtures/osm/${id}`)
+    : readFileSync(extractFile(id), 'utf8');
 
 /** The bbox import as the city's tests make it, flat: with the terrain fixture the 3D scene took
  * 9.8 s (Munich) and 19.5 s (Sindelfingen) after the click against the landing budget of 5 s
@@ -202,12 +209,13 @@ export const luebeckRegionCore: [number, number][] = [
 
 /** The square's import, flat, with the plain past its edge; the bulk path lifts the 50 km² cap. */
 async function luebeckRegion(switches = bundledStops): Promise<string> {
-  const xml = readFileSync(extractFile('luebeck-region'), 'utf8');
+  // TASK-523: the full extract, 16 tiles of the app's query (fixtures/osm/luebeck-region/). People
+  // live everywhere in the square (`luebeckRegionCore` gave the coarse build its demand area).
+  const xml = extractOf('luebeck-region');
   const result = importOsmCached(xml, {
     importerVersion: '1',
     polygon: luebeckRegionSquare,
     bulk: true,
-    demandArea: luebeckRegionCore,
     terrain: false,
     ...switches,
   });
@@ -328,10 +336,13 @@ if (process.argv[1]?.replaceAll('\\', '/').endsWith('bench/bundled-cities.ts')) 
   for (const id of ids.length ? ids : Object.keys(realPlaceBuilds)) {
     const build = realPlaceBuilds[id];
     if (!build) throw new Error(`Unknown real place ${id}: ${Object.keys(realPlaceBuilds)}`);
+    const start = performance.now();
     const json = await build();
     await writeArchive(id, json);
     console.info(
-      `${id}: ${(json.length / 1e6).toFixed(2)} MB${shardedPlaces.has(id) ? ' (sharded)' : ''}`,
+      `${id}: ${(json.length / 1e6).toFixed(2)} MB${shardedPlaces.has(id) ? ' (sharded)' : ''}, ` +
+        `${((performance.now() - start) / 1000).toFixed(1)} s, ` +
+        `peak ${(process.resourceUsage().maxRSS / 1e6).toFixed(2)} GB`,
     );
   }
 }
