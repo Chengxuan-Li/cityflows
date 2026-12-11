@@ -17,13 +17,14 @@ import type { cityHeights } from './heights';
 
 /** TASK-111: a walker's height above its ground point: the walk surface's curb height, plus 5 m
  * per grade (architecture section 11) for footbridges and decks; TASK-518: on a bridge over water,
- * its profile's; TASK-519: on a bank path dipped under a deck, its dip's. */
+ * its profile's; TASK-519: on a bank path dipped under a deck, its dip's; TASK-520: on a link at
+ * grade carried up to a raised surface, or on a sidewalk or crossing of a road 518 lifted, theirs. */
 const groundZ = (heights: ReturnType<typeof cityHeights>, x: number, y: number, layer: number) =>
   heights.terrain.groundAt(x, y) +
   (layer > 0
     ? (heights.bridgeWalkAt({ x, y }) ?? layer * 5)
     : layer === 0
-      ? (heights.bankWalkAt({ x, y }) ?? 0)
+      ? (heights.bankWalkAt({ x, y }) ?? heights.rampWalkAt({ x, y }) ?? 0)
       : layer * 5) +
   0.14;
 

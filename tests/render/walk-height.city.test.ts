@@ -45,7 +45,11 @@ const pins = {
   // TASK-519 review: dips winning under 0.3 m dropped (wl:7921, 9170/1, 9170/2 stay at grade; the
   // other 31 unchanged); cut walls in 0.25 m pieces that stop at junction mouths, and the ground
   // opened only over paving below it, in 0.5 m triangles.
-  freiburg: '22f520e4dbcd64fd14aa28c09591c835982009fd16b9dedb00704f25100fa455',
+  // TASK-520: footways at grade wl:4055, 11022 and 11057 (two pieces each) climb at 6% onto the
+  // sidewalks and roads TASK-518 raised on Schnewlinstraße's approaches (nodes 4593, 5831; 4596 falls
+  // short at a junction 0.8 m off), with retaining walls under them (58 m). TASK-520 review: their
+  // railings run from 1 m up down to a 0.5 m drop, one rail with end posts each (2 m to 19 m, 3 runs).
+  freiburg: '937a7e729c9415cce38f116ad5aa03d9e21a6a8f8a832e985bf64bb42a981d76',
   // TASK-432: lot aisles are drawn up to the kerb of a street they are not joined to.
   // TASK-432: Munich's lot aisles that cross its service drives end at junctions there (r:10881-r:10888).
   munich: '1c9e3fc269f294e500950706a9ca99afac5f92aa428c9fbcda911972001bd82e',
