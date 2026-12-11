@@ -250,6 +250,11 @@ function sleeperBox() {
 
 export class TrackDetail3D {
   readonly group = new Group();
+  /** A chunk's two meshes, empty and hidden, standing for the chunks built as the camera comes
+   * near; added beside `group`, a drawn style compiles their programs with the rest of the scene,
+   * so the first chunk does not compile them on its first draw
+   * (docs/findings/2026-12-11-camera-stall). */
+  readonly samples: Group;
   /** Within this distance of the camera the rail paint the detail replaces is discarded. */
   readonly radius = { value: 0 };
   private readonly chunks: Chunk[] = [];
@@ -270,6 +275,7 @@ export class TrackDetail3D {
     private readonly rise: TrackRise,
   ) {
     this.group.name = 'track-detail';
+    this.samples = this.makeSamples();
     const graph = city.rail;
     if (!graph) return;
     const byKey = new Map<number, Chunk>();
@@ -307,6 +313,25 @@ export class TrackDetail3D {
       }
     }
     this.chunks = [...byKey.values()];
+  }
+
+  private makeSamples() {
+    const empty = () => new Float32BufferAttribute([], 3);
+    const geometry = new BufferGeometry()
+      .setAttribute('position', empty())
+      .setAttribute('normal', empty())
+      .setAttribute('color', empty())
+      .setAttribute('gravel', new Float32BufferAttribute([], 1));
+    const mesh = new Mesh(geometry, this.material);
+    mesh.receiveShadow = true;
+    const sleepers = new InstancedMesh(this.sleeperBox, this.sleeperMaterial, 1);
+    sleepers.setColorAt(0, new Color());
+    sleepers.count = 0;
+    sleepers.receiveShadow = true;
+    const group = new Group().add(mesh, sleepers);
+    group.name = 'track-detail-samples';
+    group.visible = false;
+    return group;
   }
 
   private formation(t: Track, p: Vec2, s: number) {
