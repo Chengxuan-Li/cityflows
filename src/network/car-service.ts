@@ -166,6 +166,18 @@ function derive(city: CompiledCity) {
       ? owned.map((f) => lanes(f.connectorsOut))
       : [lanes(city.places[place]!.connectorsOut)];
   };
+  // TASK-523: what a car reaches from public lanes (zone -1) is the same from every lane of one
+  // strongly connected part of them: `leaves` and `reachable` search once a part, not once a
+  // facility or lane (the Lübeck region searched its 200,000 lanes for each of 30,000 facilities).
+  const publicPart = strongParts(forward, (lane) => zone[lane] === -1);
+  const fromPart = new Map<number, Uint8Array>();
+  const reachForward = (seeds: number[]) => {
+    const part = seeds.length ? publicPart[seeds[0]!]! : -1;
+    if (part < 0 || seeds.some((lane) => publicPart[lane] !== part)) return reach(seeds, forward);
+    let reached = fromPart.get(part);
+    if (!reached) fromPart.set(part, (reached = reach(seeds, forward)));
+    return reached;
+  };
   const departures = new Map<number, Uint8Array>(),
     arrivals = new Map<number, Uint8Array>(),
     onward = new Map<string, Uint8Array>(),
@@ -209,7 +221,7 @@ function derive(city: CompiledCity) {
       if (!reached)
         fromFacility.set(
           facility,
-          (reached = reach(lanes(city.parking[facility]!.connectorsOut), forward)),
+          (reached = reachForward(lanes(city.parking[facility]!.connectorsOut))),
         );
       return touches(city.places[place]!, 'connectorsIn', reached);
     },
@@ -217,7 +229,7 @@ function derive(city: CompiledCity) {
      * in another part of a split network cannot be). */
     reachable(lane: number, connectors: number[]) {
       let reached = fromLane.get(lane);
-      if (!reached) fromLane.set(lane, (reached = reach([lane], forward)));
+      if (!reached) fromLane.set(lane, (reached = reachForward([lane])));
       return connectors.filter((c) => reached[city.connectors[c]!.lane]);
     },
     /** Whether a car on any of `lanes` can reach a facility the place's cars could park at. */
@@ -228,4 +240,61 @@ function derive(city: CompiledCity) {
       );
     },
   };
+}
+
+/** TASK-523: the strongly connected part of each node among those `inside` keeps (by the edges
+ * between them), numbered from 0; -1 for a node outside. Tarjan's algorithm, without recursion. */
+export function strongParts(edges: readonly number[][], inside: (node: number) => boolean) {
+  const n = edges.length;
+  const part = new Int32Array(n).fill(-1);
+  const index = new Int32Array(n).fill(-1),
+    low = new Int32Array(n);
+  const onStack = new Uint8Array(n);
+  const stack: number[] = [],
+    calls: number[] = [],
+    nextEdge: number[] = [];
+  let counter = 0,
+    parts = 0;
+  for (let root = 0; root < n; root++) {
+    if (index[root] !== -1 || !inside(root)) continue;
+    index[root] = low[root] = counter++;
+    stack.push(root);
+    onStack[root] = 1;
+    calls.push(root);
+    nextEdge.push(0);
+    while (calls.length) {
+      const v = calls[calls.length - 1]!;
+      const out = edges[v]!;
+      const i = nextEdge[nextEdge.length - 1]!;
+      if (i < out.length) {
+        nextEdge[nextEdge.length - 1] = i + 1;
+        const w = out[i]!;
+        if (!inside(w)) continue;
+        if (index[w] === -1) {
+          index[w] = low[w] = counter++;
+          stack.push(w);
+          onStack[w] = 1;
+          calls.push(w);
+          nextEdge.push(0);
+        } else if (onStack[w]) low[v] = Math.min(low[v]!, index[w]!);
+        continue;
+      }
+      calls.pop();
+      nextEdge.pop();
+      if (calls.length) {
+        const u = calls[calls.length - 1]!;
+        low[u] = Math.min(low[u]!, low[v]!);
+      }
+      if (low[v] === index[v]) {
+        let w: number;
+        do {
+          w = stack.pop()!;
+          onStack[w] = 0;
+          part[w] = parts;
+        } while (w !== v);
+        parts++;
+      }
+    }
+  }
+  return part;
 }
