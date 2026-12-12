@@ -517,8 +517,14 @@ Each toward full detail and speed; each easy to revisit.
       stores lie outside the cage. The values are the ones the attributes made before. Pixel
       check against 9d431672: `luebeck` identical in all seven views; `freiburg` (tram paving)
       identical except 1 pixel off by 1 level at 3 km.
-    - Other region-wide builders still use `number[]` (context, walk, markings, water); they are
-      the next candidates if a crash moves there.
+    - With only the rail converted, the next headed open still crashed (V8 OOM, about 20 s after
+      the click): a free block is luck, so any large growing list can be the one that fails.
+      The road surfaces and places (`geometry.ts`), the walk, the markings and the water now
+      fill `Floats` too (the context builds per-feature geometries and the far layer had typed
+      arrays already). Three headed opens of three then passed (main 1,752 to 1,761 MB, worker
+      778 MB after 3D). Pixel check against 9d431672: `luebeck` identical in all seven views;
+      `freiburg` and `heathrow` 3D within 1 level on at most 13 pixels, and their 2D, which this
+      does not touch, within 3 levels on at most 113 (moving aircraft and vehicles).
 
 ## Known gaps after Phase B
 

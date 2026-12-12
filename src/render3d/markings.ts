@@ -36,7 +36,7 @@ import { heightAt, levelRoad, once, roadStation, roadSurfaceAt, type cityHeights
 import { drape } from './terrain';
 import { finish, type Steps } from './steps';
 import { inFocus, type Focus } from '../render/focus';
-import { computeVertexNormals } from './buffers';
+import { computeVertexNormals, Floats } from './buffers';
 
 export function goreHeight(
   city: CompiledCity,
@@ -131,8 +131,9 @@ export function* buildMarkingsSteps(
   // TASK-105: paint on roads and junctions that follow the terrain is draped over the ground
   // grid (relative heights kept), as their surfaces are; decks, tunnels and gores stay absolute.
   const terrain = heights.terrain.grid ? heights.terrain : undefined;
-  const raised = { positions: [] as number[], colors: [] as number[] };
-  const land = { positions: [] as number[], colors: [] as number[] };
+  // TASK-523: typed arrays, outside the JS heap (`Floats`).
+  const raised = { positions: new Floats(), colors: new Floats() };
+  const land = { positions: new Floats(), colors: new Floats() };
   let target = raised;
   let airside = false;
   const emit = (polygon: Vec2[], color: number, height: (p: Vec2) => number) => {
@@ -248,8 +249,8 @@ export function* buildMarkingsSteps(
   }
   const buffer = ({ positions, colors }: typeof raised) => {
     const geometry = new BufferGeometry();
-    geometry.setAttribute('position', new Float32BufferAttribute(positions, 3));
-    geometry.setAttribute('color', new Float32BufferAttribute(colors, 3));
+    geometry.setAttribute('position', new Float32BufferAttribute(positions.array(), 3));
+    geometry.setAttribute('color', new Float32BufferAttribute(colors.array(), 3));
     return geometry;
   };
   let geometry = buffer(raised);

@@ -185,6 +185,12 @@ export function computeVertexNormals(geometry: BufferGeometry) {
   normal.needsUpdate = true;
 }
 
+/** Where vertex values go a few at a time: a `number[]` or `Floats`. */
+export type Sink = { push(...values: number[]): unknown };
+
+/** A vertex list's values for an attribute. */
+export const valuesOf = (list: number[] | Floats) => (list instanceof Floats ? list.array() : list);
+
 /**
  * TASK-523: a growing list of numbers kept in a `Float32Array`, for vertex attributes built a
  * value at a time. A plain `number[]` of millions lives in the JS heap and grows by copying into

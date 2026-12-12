@@ -1,7 +1,7 @@
 import { focusSource, inFocus, type Focus } from '../render/focus';
 import { BufferGeometry, Color, Float32BufferAttribute, ShapeUtils, Vector2 } from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { computeVertexNormals, mergeVertices } from './buffers';
+import { computeVertexNormals, Floats, mergeVertices, type Sink, valuesOf } from './buffers';
 import { areaD, differenceD, FillRule, unionD } from 'clipper2-ts';
 import { pointInPolygon } from '../geo/polyline';
 import type { Vec2 } from '../geo/vec2';
@@ -36,7 +36,7 @@ const mix = (a: Vec2, b: Vec2, t: number): Vec2 => ({
   y: a.y + (b.y - a.y) * t,
 });
 
-function polygon(target: number[], ring: Vec2[], z: (p: Vec2) => number) {
+function polygon(target: Sink, ring: Vec2[], z: (p: Vec2) => number) {
   const points = ring.map((p) => new Vector2(p.x, p.y));
   for (const triangle of ShapeUtils.triangulateShape(points, [])) {
     // x-east/z-south, y-up: reverse earcut's winding to face the sky.
@@ -60,13 +60,13 @@ function triangulateRings(rings: Vec2[][]): Vec2[][] {
   });
 }
 
-function quad(target: number[], a: Vertex, b: Vertex, c: Vertex, d: Vertex) {
+function quad(target: Sink, a: Vertex, b: Vertex, c: Vertex, d: Vertex) {
   target.push(...a, ...b, ...c, ...a, ...c, ...d);
 }
 
-export function buffer(positions: number[], smooth = false) {
+export function buffer(positions: number[] | Floats, smooth = false) {
   let geometry = new BufferGeometry();
-  geometry.setAttribute('position', new Float32BufferAttribute(positions, 3));
+  geometry.setAttribute('position', new Float32BufferAttribute(valuesOf(positions), 3));
   if (smooth) geometry = mergeVertices(geometry);
   computeVertexNormals(geometry);
   return geometry;
@@ -74,7 +74,7 @@ export function buffer(positions: number[], smooth = false) {
 
 /** Surface strips keep both edges at exactly the same station. Subdivision on ramps
  * avoids triangulating a long bridge into a single flat chord across its eased profile. */
-function roadSurface(surfaces: number[], slabs: number[], road: CRoad, height: RoadHeight) {
+function roadSurface(surfaces: Sink, slabs: Sink, road: CRoad, height: RoadHeight) {
   const count = road.surface.length / 2;
   const ramp = height.fromM !== height.deckM || height.toM !== height.deckM || !!height.lift;
   for (let i = 1; i < count; i++) {
@@ -147,11 +147,12 @@ export function* buildGeometrySteps(
   const heights = built ?? cityHeights(city, source);
   const whole = source;
   source = focusSource(source, focus);
-  const surfaces: number[] = [],
-    slabs: number[] = [],
-    crossings: number[] = [];
-  const landSurfaces: number[] = [],
-    landCrossings: number[] = [];
+  // TASK-523: typed arrays, outside the JS heap (`Floats`).
+  const surfaces = new Floats(),
+    slabs = new Floats(),
+    crossings = new Floats();
+  const landSurfaces = new Floats(),
+    landCrossings = new Floats();
   const flatAreas: Vec2[][] = [];
   const piers: { x: number; y: number; height: number; base: number }[] = [];
   for (const road of city.roads) {
@@ -244,8 +245,8 @@ export function* buildGeometrySteps(
       part.height += heights.roads[road.idx]!.crossfall?.(roadStation(road, part), part) ?? 0;
     }
   const terrainBuffer = (
-    flat: number[],
-    land: number[],
+    flat: Floats,
+    land: Floats,
     smooth = false,
     areas?: Vec2[][],
     areaOffset = 0,
@@ -397,8 +398,8 @@ function* buildPlacesSteps(
   palette: MapPalette,
 ) {
   let done = 0;
-  const places: number[] = [],
-    colors: number[] = [];
+  const places = new Floats(),
+    colors = new Floats();
   const tint = (kind: CompiledCity['places'][number]['kind'], start: number) => {
     // Vertex colours are linear (TASK-166: sRGB bytes read as linear washed the dark tints out).
     const { r, g, b } = new Color(placeColors(kind, palette.placeBase).fill);
@@ -429,7 +430,7 @@ function* buildPlacesSteps(
     tint(place.kind, start);
   }
   const geometry = buffer(places);
-  geometry.setAttribute('color', new Float32BufferAttribute(colors, 3));
+  geometry.setAttribute('color', new Float32BufferAttribute(colors.array(), 3));
   return source.terrain
     ? indexTerrain(drape(geometry, heights.terrain, -0.02, false, true))
     : geometry;
