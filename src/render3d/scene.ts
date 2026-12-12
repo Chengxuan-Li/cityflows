@@ -101,6 +101,7 @@ import { VehicleDetailView, vehicleShadowLayer } from './vehicle-detail';
 import { buildTerrainGround } from './context';
 import { Parking3D } from './parking';
 import { ParkedCars3D } from './parked-cars';
+import { groundTier, setGroundTier } from './ground-depth';
 import { buildWalk } from './walk';
 import { buildFootbridges } from './footbridges';
 import { buildRail, pickRail3D } from './rail';
@@ -190,6 +191,7 @@ const PIER_COLOUR = 0x95a29c;
 const PLAIN_M = 400_000;
 
 /** A drawn style's roof props, signs and greenery, around `centre` in `season`. */
+const PLAIN_CELLS = 64;
 interface StyleExtras {
   group: Group;
   roofs: ReturnType<typeof rooftopProps>;
@@ -890,7 +892,9 @@ export class Scene3D {
           ? clipGround(groundMesh(terrain, bounds, -0.04), ring)
           : groundMesh(terrain, bounds, -0.04)
         : plain
-          ? new PlaneGeometry(PLAIN_M, PLAIN_M)
+          ? // In cells of 6.25 km: a vertex 200 km out is off by a centimetre in single precision,
+            // which would tilt the whole plane against the layers above it.
+            new PlaneGeometry(PLAIN_M, PLAIN_M, PLAIN_CELLS, PLAIN_CELLS)
           : ring
             ? new ShapeGeometry(new Shape(ring.map(({ x, y }) => new Vector2(x, -y))))
             : new PlaneGeometry(width, depth),
@@ -903,6 +907,7 @@ export class Scene3D {
       : this.addWater(focusSource(renderedSource, this.focus), this.palette);
     this.applyWater();
     stage('water');
+    setGroundTier(this.ground.material, groundTier.base);
     if (!renderedSource.terrain) {
       this.ground.rotation.x = -Math.PI / 2;
       if (ring || plain) this.ground.position.set(0, -0.04, 0);
@@ -1349,8 +1354,11 @@ export class Scene3D {
     places.name = 'places';
     if (this.opensGround) skipTrench(places.material);
     places.visible = this.placesVisible;
-    if (geometry.airside)
-      this.addFocusMesh(geometry.airside, 0xffffff, false).material.vertexColors = true;
+    for (const { kind, geometry: shape } of geometry.airside ?? []) {
+      const airside = this.addFocusMesh(shape, 0xffffff, false);
+      airside.material.vertexColors = true;
+      setGroundTier(airside.material, groundTier[kind]);
+    }
     this.buildings = this.addFocusMesh(
       this.buildingDetails ? geometry.context.detailedBuildings : geometry.context.buildings,
       0xffffff,
@@ -1370,6 +1378,7 @@ export class Scene3D {
       this.setSurroundings(this.surroundingsVisible, this.buildingsVisible);
     } else this.addSurroundings(geometry);
     const transform = new Object3D();
+    setGroundTier(places.material, groundTier.places);
     const piers = new InstancedMesh(
       new BoxGeometry(1.2, 1, 1.2),
       new MeshLambertMaterial({ color: PIER_COLOUR }),
@@ -1625,7 +1634,7 @@ export class Scene3D {
     put(this.water?.surface, 'water');
     for (const child of this.water?.surface.children ?? [])
       put(child, child.name === 'pier feet' ? 'deck' : 'other');
-    return { roots, airside: this.geometry?.airside };
+    return { roots, airside: this.geometry?.airside?.map((part) => part.geometry) };
   }
 
   /** A drawn style's extras within 1.5 km of the camera's target, built again once the target has

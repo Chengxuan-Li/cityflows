@@ -14,6 +14,7 @@ import { style, type MapPalette } from '../render/style';
 import type { ContextFeature } from '../schema';
 import { buildingPieces } from './roofs';
 import type { Terrain } from './terrain';
+import { groundTier, setGroundTier } from './ground-depth';
 
 /**
  * TASK-523: the far layer of a place built round the camera (render/focus.ts). Beyond the focus,
@@ -23,8 +24,8 @@ import type { Terrain } from './terrain';
  *
  * Within the focus the far buildings sink into the ground over the band where the detailed ones
  * rise (`fadeToFocus` in context.ts), so the two cross-fade rather than meet at a wall; each
- * building fades as a whole, by its middle. A far road is hidden where its middle is in the focus,
- * whose roads are drawn in full.
+ * building fades as a whole, by its middle. A far road is cut away inside the focus's box, whose
+ * roads are drawn in full, and lies under them beyond it (ground-depth.ts).
  */
 
 /** Smallest footprint drawn far away, m²: garden sheds and garages add nothing at that range. */
@@ -188,9 +189,30 @@ export function setFarFocus(far: FarLayer, focus: Focus, fadeM: number) {
  * focus. */
 export function farMaterial(far: FarLayer, kind: 'building' | 'road') {
   const material = new MeshLambertMaterial({ vertexColors: true, flatShading: true });
-  material.defines = { CF_FAR: '', ...(kind === 'road' && { CF_FAR_ROAD: '' }) };
+  material.defines = { CF_FAR: '' };
+  // Under the focus's road surfaces where a focus road runs on past the box.
+  if (kind === 'road') setGroundTier(material, groundTier.farRoad);
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, far.uniforms);
+    if (kind === 'road') {
+      // Cut away inside the focus's box, where the focus draws every road in full: a long road
+      // whose middle is outside would otherwise lie over the focus's surfaces.
+      shader.vertexShader =
+        'varying vec2 vFarGround;\n' +
+        shader.vertexShader.replace(
+          '#include <begin_vertex>',
+          '#include <begin_vertex>\nvFarGround = (modelMatrix * vec4(transformed, 1.0)).xz;',
+        );
+      shader.fragmentShader =
+        'uniform vec4 farFocus; varying vec2 vFarGround;\n' +
+        shader.fragmentShader.replace(
+          '#include <clipping_planes_fragment>',
+          `#include <clipping_planes_fragment>
+          if (all(greaterThan(vFarGround, farFocus.xy)) && all(lessThan(vFarGround, farFocus.zw)))
+            discard;`,
+        );
+      return;
+    }
     shader.vertexShader =
       'uniform vec4 farFocus; uniform float farFadeM; attribute vec2 farCentre;\n' +
       shader.vertexShader.replace(
@@ -199,14 +221,9 @@ export function farMaterial(far: FarLayer, kind: 'building' | 'road') {
         {
           float edge = min(min(farCentre.x - farFocus.x, farFocus.z - farCentre.x),
             min(farCentre.y - farFocus.y, farFocus.w - farCentre.y));
-          #ifdef CF_FAR_ROAD
-          // Hidden, under the ground, where the focus draws the road in full.
-          if (edge > 0.0) transformed.y -= 1000.0;
-          #else
           float stands = 1.0 - smoothstep(0.0, farFadeM, edge);
           if (stands < 0.001) transformed.y -= 1000.0;
           else transformed.y *= stands;
-          #endif
         }`,
       );
   };
