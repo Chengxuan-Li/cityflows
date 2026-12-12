@@ -8,7 +8,7 @@ texture and thin paint, not depth.
 
 The context ground's grains (grass, meadow, forest and pavement: white noise, 64 texels repeating
 every 2.56 m, so 4 cm a texel) sat in one 320 x 64 atlas sampled nearest, without mipmaps. From
-a few hundred metres a pixel spans several texels and picks one at random, so the woods and paved
+a few hundred meters a pixel spans several texels and picks one at random, so the woods and paved
 squares speckled and the speckle crawled as the camera turned. The road surfaces' asphalt grain
 (`surfaceTexture`, vegetation.ts, also on tram paving) was the same: 64 x 64, nearest, no mipmaps.
 Grass and meadow are procedural (grass.ts) and already fade their detail by `fwidth`; the model
@@ -44,23 +44,23 @@ are unchanged (`paintLine` none).
 ## 3. The far water's banks
 
 The far water's banks were a vertical drop of 0.3 to 2 m. The focus's banks are mostly grass
-slopes `min(8, max(0.8, 0.3 W))` metres wide (W the body's mean width), reaching into the water, so
+slopes `min(8, max(0.8, 0.3 W))` meters wide (W the body's mean width), reaching into the water, so
 a river was up to 16 m wider on the far side of the focus's edge. The far banks are now a plain
 slope as wide (capped at 0.4 W), grass at the top and wet earth at the foot, each corner's foot
-stepped in along its mitred normal, no new triangles. Quay walls and beaches are not told apart
+stepped in along its mitered normal, no new triangles. Quay walls and beaches are not told apart
 beyond the focus.
 
 ## Validation (2026-12-12)
 
 RTX 5070 Laptop, Chrome through ANGLE on Direct3D 11, headed, 1920 x 1080, `vite build --mode
 test`, `luebeck-region`, the machine shared with other agents. Before: `7e0f58ad`. Views as in the
-depth findings, plus close views: the centre from 80 m (pitch 12), the airport apron from 120 m
-(pitch 12) and the woods east of the centre (10.75, 53.875) from 60 m (pitch 25). The moving pass turns the bearing 0.05° a
+depth findings, plus close views: the center from 80 m (pitch 12), the airport apron from 120 m
+(pitch 12) and the woods east of the center (10.75, 53.875) from 60 m (pitch 25). The moving pass turns the bearing 0.05° a
 frame over six frames; a flickering pixel changes and changes back.
 
 | view | Standard before | after | Model city before | after |
 | --- | ---: | ---: | ---: | ---: |
-| centre, 400 m | 12,697 | 11,437 | 25,099 | 25,128 |
+| center, 400 m | 12,697 | 11,437 | 25,099 | 25,128 |
 | Kücknitz, 400 m | 18,173 | 7,098 | 39,144 | 39,182 |
 | airport apron, 500 m | 8,823 | 3,243 | 25,273 | 22,546 |
 | `mid`, 3 km | 30,018 | 33,029 | 66,909 | 66,912 |
@@ -70,7 +70,7 @@ What remains is geometry: building edges and roofs, tree crowns and far road edg
 maps). The model city draws its own ground and was not crawling from the grain; its airside lines
 no longer break up (its apron count falls by a tenth).
 
-Close up: the centre from 80 m changes no pixel by more than 30 (of 765); the woods from 60 m
+Close up: the center from 80 m changes no pixel by more than 30 (of 765); the woods from 60 m
 keep their grain, texel for texel at the foot of the frame; the airport from 120 m changes only
 where the thin lines are.
 
@@ -86,11 +86,11 @@ out.
 
 | view | preset | before | before (2nd) | after | after (2nd) |
 | --- | --- | ---: | ---: | ---: | ---: |
-| Standard centre | Balanced | 2.81 | 3.58 | 3.50 | 3.45 |
+| Standard center | Balanced | 2.81 | 3.58 | 3.50 | 3.45 |
 | | High | 2.95 | 4.12 | 3.62 | 3.67 |
 | Standard `mid` | Balanced | 3.11 | 3.80 | 3.14 | 3.35 |
 | | High | 3.02 | 4.16 | 3.22 | 3.40 |
-| Model city centre | Balanced | 4.72 | 5.01 | 4.44 | 4.48 |
+| Model city center | Balanced | 4.72 | 5.01 | 4.44 | 4.48 |
 | | High | 5.38 | 5.90 | 5.15 | 5.19 |
 | Model city `mid` | Balanced | 5.35 | 5.40 | 6.18 | 4.99 |
 | | High | 6.07 | 5.70 | 6.77 | 6.22 |
