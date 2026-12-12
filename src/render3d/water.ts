@@ -1085,10 +1085,11 @@ export const FAR_WATER_STENCIL = 4;
  * TASK-523: the open water of a place built round the camera, beyond its focus: the whole place's
  * water outline (`outlineOf`, as the focus's own water and the bridges have it), each body at its
  * level, in the focus water's look (the same body colour and reflective surface, so the drawn styles
- * colour it as theirs). Banks are a plain drop from the ground to the water, which a kilometre out
- * is a pixel or two; its footprint makes the ground skip it as the focus's does. It skips the
- * focus's water (`GROUND_STENCIL`), which draws its own body over the same outline at the same
- * level with full banks, so the two meet at the focus's edge without a seam. Built once a city.
+ * colour it as theirs). Banks are a plain grass slope as wide as the focus's, without its quay
+ * walls, beaches and rounded corners, which two kilometres out are a pixel or two; its footprint
+ * makes the ground skip it as the focus's does. Inside the focus's box it gives way to the focus's
+ * water (`cutFocus`), cut from the same outline at the same levels, so the two meet at the box's
+ * edge without a seam. Built once a city.
  */
 export function buildFarWater(features: readonly ContextFeature[], palette: MapPalette) {
   const start = performance.now();
@@ -1097,34 +1098,59 @@ export function buildFarWater(features: readonly ContextFeature[], palette: MapP
   const positions = new Floats(),
     normals = new Floats(),
     colours = new Floats();
-  const wall = new Color(palette.context.waterWall),
+  const bank = new Color(palette.context.waterBank),
+    earth = new Color(palette.context.waterEarth).multiplyScalar(0.72),
     water = new Color(palette.context.water);
   const vertex = (x: number, y: number, z: number, n: readonly number[], colour: Color) => {
     positions.push(x, y, z);
     normals.push(n[0]!, n[1]!, n[2]!);
     colours.push(colour.r, colour.g, colour.b);
   };
-  // The drops: a face from the ground down to the water along every edge, facing the water.
+  // The banks: a slope from the ground at the edge down to the water as wide as the focus's
+  // (`buildWaterSteps`), grass at the top and wet earth at the foot, so a river is as wide on
+  // either side of the focus's edge. Each corner's foot steps in along its mitred normal.
   for (const body of bodies) {
     const y = waterLevelM(body.widthM);
-    for (const ring of [body.outer, ...body.holes])
-      for (let i = 0; i < ring.length; i++) {
+    const slopeM = Math.min(8, Math.max(0.8, 0.3 * body.widthM), 0.4 * body.widthM);
+    const rise = GROUND_M - y;
+    for (const ring of [body.outer, ...body.holes]) {
+      const count = ring.length;
+      // Water lies left of travel: each edge's inward normal is (-dy, dx).
+      const normals = ring.map((a, i) => {
+        const b = ring[(i + 1) % count]!;
+        const length = Math.hypot(b.x - a.x, b.y - a.y) || 1;
+        return { x: -(b.y - a.y) / length, y: (b.x - a.x) / length };
+      });
+      const feet = ring.map((p, i) => {
+        const before = normals[(i - 1 + count) % count]!,
+          after = normals[i]!;
+        const mx = before.x + after.x,
+          my = before.y + after.y;
+        const length = Math.hypot(mx, my);
+        if (length < 1e-6) return { x: p.x + after.x * slopeM, y: p.y + after.y * slopeM };
+        // The mitre, at most twice the slope's width at a sharp corner.
+        const reach = slopeM / Math.max(0.5, length / 2);
+        return { x: p.x + (mx / length) * reach, y: p.y + (my / length) * reach };
+      });
+      for (let i = 0; i < count; i++) {
+        const j = (i + 1) % count;
         const a = ring[i]!,
-          b = ring[(i + 1) % ring.length]!;
-        const length = Math.hypot(b.x - a.x, b.y - a.y);
-        if (!length) continue;
-        // Water lies left of travel: the inward normal is (-dy, dx).
-        const n = [-(b.y - a.y) / length, 0, (b.x - a.x) / length];
-        for (const [p, h] of [
-          [a, GROUND_M],
-          [b, y],
-          [b, GROUND_M],
-          [a, GROUND_M],
-          [a, y],
-          [b, y],
+          b = ring[j]!,
+          n = normals[i]!;
+        if (a.x === b.x && a.y === b.y) continue;
+        const length = Math.hypot(rise, slopeM);
+        const normal = [(n.x * rise) / length, slopeM / length, (n.y * rise) / length];
+        for (const [p, h, colour] of [
+          [a, GROUND_M, bank],
+          [feet[j]!, y, earth],
+          [b, GROUND_M, bank],
+          [a, GROUND_M, bank],
+          [feet[i]!, y, earth],
+          [feet[j]!, y, earth],
         ] as const)
-          vertex(p.x, h, p.y, n, wall);
+          vertex(p.x, h, p.y, normal, colour);
       }
+    }
   }
   const wallVertices = positions.length / 3;
   const surface = new Floats(),
