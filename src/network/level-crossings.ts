@@ -76,6 +76,25 @@ export function compileLevelCrossings(
   // TASK-523: an arm's road passes within a meter of its node (a mapped one within 20 m), so only roads whose box does are
   // tried, in their order; the roads ending at a node by node (Lübeck's region measured every
   // road for each crossing node, and scanned them all for every sample of an approach).
+  // TASK-523: the roads `sameRoad` pairs with a road (its id, or an OSM way they share), in
+  // their order, from an index by id and way rather than a test of every road per sample.
+  const order = new Map(roads.map((r, i) => [r, i]));
+  const byKey = new Map<string, Road[]>();
+  const keyed = (key: string, road: Road) => {
+    const list = byKey.get(key);
+    if (list) list.push(road);
+    else byKey.set(key, [road]);
+  };
+  for (const road of roads) {
+    keyed(`id:${road.id}`, road);
+    for (const id of new Set(road.provenance.osmIds ?? [])) keyed(`osm:${id}`, road);
+  }
+  const carriagewayOf = (road: Road) => {
+    const found = new Set(byKey.get(`id:${road.id}`) ?? []);
+    for (const id of road.provenance.osmIds ?? [])
+      for (const r of byKey.get(`osm:${id}`) ?? []) found.add(r);
+    return [...found].sort((a, b) => order.get(a)! - order.get(b)!);
+  };
   const roadBoxes = new Flatbush(Math.max(1, roads.length));
   for (const road of roads) {
     let minX = Infinity,
@@ -263,7 +282,7 @@ export function compileLevelCrossings(
         const cumulative = cumulativeLengths(road.centerline),
           width = road.lanes.reduce((n, l) => n + l.widthM, 0),
           side = city.drivingSide === 'left' ? -1 : 1;
-        const carriageway = roads.filter((r) => sameRoad(r, road));
+        const carriageway = carriagewayOf(road);
         for (let d = Math.max(0, 5 - travelled); d <= along; d += 0.5) {
           const s = along - d,
             p = pointAtDistance(road.centerline, cumulative, s),

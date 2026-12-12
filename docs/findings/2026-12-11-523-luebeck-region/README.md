@@ -587,6 +587,21 @@ Each toward full detail and speed; each easy to revisit.
       3D first frame still comes about 21 s after the click; main live after 3D 1,750 to
       1,757 MB, worker 746 MB; private peak 7.1 GB.
 
+34. **Load time, second pass: the compile's remaining per-item scans** (2026-12-12). A dev
+    profile after decision 33 had the compile at 30 s and the 2D map at 23 s, with no single
+    large cost left. Four more scans of a whole list per item go: each lot's junctions (stall
+    generation tested every node of the city for each lot; now its entries' and aisles' end
+    nodes, in index order), the walk curbs' parking bands (every strip per road side; now the
+    strips by road and side, shared with the 2D map, `stripsOn` in `network/strips.ts`), junction
+    guides' clipping rings (every road per node), and a level crossing's carriageway (every road
+    per approach sample; now by id and OSM way). Trips, engine state and 2D geometry hashes
+    unchanged on the six places. Full square, headed, alternated: ready 94.3 and 94.6 s before,
+    90.0 and 90.8 s after (compile 31.3 to 29.4 s, walk 9.7 to 8.9 s). What remains is spread
+    thin: the compile's walk graph (9 s), stalls (7 s, mostly polygon clipping), strips (4.5 s),
+    junction polygons (3 s); the 2D map's road and junction drawing (8.5 s) and detail pass
+    (10 s); Pixi's first render (4 s). The 3D first frame is unchanged at about 21 s after the
+    click.
+
 ## Known gaps after Phase B
 
 - **The worker's polylines as typed buffers (parked, coordinator's call 2026-12-12).** Main plus

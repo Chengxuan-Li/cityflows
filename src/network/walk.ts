@@ -30,6 +30,7 @@ import { junctionCorners } from './junctions';
 import { curbJoin, walkComponents, walkRoots, uncoveredCurb } from './walk-joins';
 import { detailTest, type DetailArea } from './detail';
 import type { CompiledCity, CRoad } from './types';
+import { stripsOn } from './strips';
 
 export interface CWalkNode {
   idx: number;
@@ -370,7 +371,7 @@ export function compileWalk(source: City, city: CompiledCity, detail?: DetailAre
       });
       if (internal) continue;
       const line = (() => {
-        const bands = city.strips?.filter((s) => s.road === r.idx && s.side === side) ?? [];
+        const bands = stripsOn(city, r.idx, side);
         if (!bands.length) return offsetPolyline(edge, sign);
         const edgeLengths = cumulativeLengths(edge),
           length = edgeLengths.at(-1)!;
