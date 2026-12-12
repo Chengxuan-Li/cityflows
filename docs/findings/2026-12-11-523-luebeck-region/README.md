@@ -330,6 +330,29 @@ Each toward full detail and speed; each easy to revisit.
     meso link densities far away (drawable as a shaded ribbon), and state sent to each consumer
     filtered by area, never broadcast whole.
 
+19. **The region's place tints, drawn from clean outlines** (`drawableAreas` in
+    `src/render3d/geometry.ts`). The fans and slivers across the overview were triangulation, not
+    flicker: the import's place outlines are street blocks traced round the street graph, and of
+    the 2,689 distinct ones 130 touch or cross themselves (a trace up a dead end and back, or over
+    a crossing with no junction). Earcut filled 13 of them with fans outside the block, up to
+    0.75 km² too much for one block of 3.4 km². And a block round a street network it does not
+    join covers that network's blocks: the outlines overlap by 3.6 km² of 257 km². In a place
+    compiled by detail each outline is now cleaned with Clipper's union, and loses the smaller
+    outlines it overlaps (smallest first), before triangulating with its holes: 257.7 km² of
+    tint, no overlap, 218,000 triangles, 0.45 s once per city (cached; a refocus reuses it).
+    Other places draw as before.
+
+20. **Parked cars only near the camera in a region.** On a place built round the camera, parked
+    cars are drawn only in the 3D focus, and never as the fixed-size dots of a far view: the
+    whole square's cars drew as coloured specks and strips from the overview and from 3 km.
+
+21. **The region's open ground everywhere, built once.** The woods, fields, water and waterways
+    of the whole square (about 15,000 areas and lines, 290,000 points) are one mesh made when the
+    3D view opens and kept when the focus moves; only buildings, roads, paint, furniture and
+    trees follow the camera. Toward the focus's edge the buildings sink into the ground over the
+    last 500 m (in the building shader, on flat ground), so the built area thins out instead of
+    stopping at a wall.
+
 ## Known gaps after Phase B
 
 - **EDHL's last turn of the day.** In the bundled region's airside day (05:00 to 23:00, no road
