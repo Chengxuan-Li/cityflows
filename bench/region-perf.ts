@@ -324,6 +324,7 @@ async function measureBrowser(
   const where = () =>
     page.evaluate(() => ({
       focus: document.querySelector<HTMLCanvasElement>('canvas[data-view="3d"]')?.dataset.focus,
+      refocus: document.querySelector<HTMLCanvasElement>('canvas[data-view="3d"]')?.dataset.refocus,
       // Each move clears the one before: the last one's start and length.
       lastDetailMove: performance
         .getEntriesByName('cityflows:detail-move')
@@ -383,6 +384,15 @@ async function measureBrowser(
     peakTabHeapMB,
     loadToFirstFrameS: load.firstFrameMs / 1000,
     loadToReadyS: load.readyMs / 1000,
+    // TASK-523: the load's stages (src/ui/store.ts), in seconds.
+    loadStagesS: await page.evaluate(() =>
+      Object.fromEntries(
+        performance
+          .getEntriesByType('measure')
+          .filter((e) => e.name.startsWith('cityflows:load-'))
+          .map((e) => [e.name.slice('cityflows:load-'.length), +(e.duration / 1000).toFixed(1)]),
+      ),
+    ),
     firstFrame3dS: firstFrame3dMs / 1000,
     build3dS: buildMs / 1000,
     heapMB: { ready: heapReadyMB, after3d: await heap() },

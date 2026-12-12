@@ -13,6 +13,7 @@ import {
   ShapeGeometry,
   ShapeUtils,
   Vector2,
+  Vector4,
 } from 'three';
 import { finish } from './steps';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
@@ -119,6 +120,22 @@ function mutedColour(colour: string, base: number) {
 /** One facade shader for the whole batch; roof and canopy vertices carry a zero pitch. After
  * dark (`setBuildingLights`) the same window grid lights up cell by cell from each building's
  * seed, by the pattern of `windowLit` in `render/lighting.ts`. */
+/** TASK-523: on a place built round the camera (render/focus.ts), its buildings sink into flat
+ * ground over the last `fadeM` to the focus's edge, so the built area thins out there rather
+ * than stopping at a wall. (Their shadows keep full height: the fade is far from the camera.) */
+export function fadeToFocus(
+  material: MeshLambertMaterial,
+  focus: { minX: number; minY: number; maxX: number; maxY: number },
+  fadeM: number,
+) {
+  material.defines = { ...material.defines, CF_FOCUS_FADE: '' };
+  material.userData.focusFade = {
+    focusBox: { value: new Vector4(focus.minX, focus.minY, focus.maxX, focus.maxY) },
+    focusFadeM: { value: fadeM },
+  };
+  material.needsUpdate = true;
+}
+
 export function buildingMaterial(windowColour = style.buildings.window as number) {
   const material = new MeshLambertMaterial({ vertexColors: true });
   material.userData.lights = {
@@ -129,7 +146,21 @@ export function buildingMaterial(windowColour = style.buildings.window as number
   material.onBeforeCompile = (shader) => {
     shader.uniforms.windowColour = { value: new Color(windowColour) };
     Object.assign(shader.uniforms, material.userData.lights);
+    if (material.userData.focusFade) Object.assign(shader.uniforms, material.userData.focusFade);
+    shader.vertexShader = shader.vertexShader.replace(
+      '#include <begin_vertex>',
+      `#include <begin_vertex>
+      #ifdef CF_FOCUS_FADE
+      {
+        vec2 ground = (modelMatrix * vec4(transformed, 1.0)).xz;
+        float edge = min(min(ground.x - focusBox.x, focusBox.z - ground.x),
+          min(ground.y - focusBox.y, focusBox.w - ground.y));
+        transformed.y *= smoothstep(0.0, focusFadeM, edge);
+      }
+      #endif`,
+    );
     shader.vertexShader =
+      '#ifdef CF_FOCUS_FADE\nuniform vec4 focusBox; uniform float focusFadeM;\n#endif\n' +
       'attribute vec3 windowInfo; varying vec3 vWindowInfo;\n' +
       '#ifdef LIT_WINDOWS\nattribute float windowSeed; flat varying float vWindowSeed;\n#endif\n' +
       shader.vertexShader.replace(

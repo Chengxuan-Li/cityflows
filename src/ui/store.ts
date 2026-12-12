@@ -420,6 +420,7 @@ export const useAppStore = create<AppState>((set, get) => {
       let compileWalk = () => {};
       // TASK-523: a large place compiles its walk graph on the cells round its middle.
       const detail = openingDetail(Object.values(opened.city.nodes).map(({ pos }) => pos));
+      const compileStarted = performance.now();
       const { city, validation } = compileOpened(
         opened.city,
         (finish) => (compileWalk = finish),
@@ -430,8 +431,17 @@ export const useAppStore = create<AppState>((set, get) => {
       }
       const project: Project = { ...opened, city };
       const editor = createEditor(project.city, validation);
+      performance.measure('cityflows:load-compile', {
+        start: compileStarted,
+        end: performance.now(),
+      });
       const scenario = project.scenarios[0]!;
+      const populationStarted = performance.now();
       const population = project.population ?? generatePopulation(editor.city, scenario.demand);
+      performance.measure('cityflows:load-population', {
+        start: populationStarted,
+        end: performance.now(),
+      });
       // Draw the city before the trips and the engine: the map shows it while they load.
       set({
         preview: {
@@ -452,13 +462,24 @@ export const useAppStore = create<AppState>((set, get) => {
       previewDrawn = undefined;
       // Let the frame reach the screen before the walk graph, the trips and the engine.
       await new Promise((resolve) => setTimeout(resolve));
+      // TASK-523: the load's stages, measured (bench/region-perf.ts reads them).
+      const stage = (name: string, start: number) =>
+        performance.measure(`cityflows:load-${name}`, { start, end: performance.now() });
+      let started = performance.now();
       compileWalk();
+      stage('walk', started);
+      started = performance.now();
       const trips = scheduleTrips(editor.city, population, scenario, editor.compiled);
+      stage('trips', started);
+      started = performance.now();
       const loading = engine.load({ compiled: editor.compiled, trips, scenario, population });
+      stage('post', started);
+      const engineStarted = performance.now();
       // The walk graph is compiled: the map draws the city's details while the engine loads.
       const { preview } = get();
       if (preview) set({ preview: { ...preview, complete: true } });
       await loading;
+      stage('engine', engineStarted);
       const { timeS, trips: counts } = await engine.metrics();
       const signalTiming = await engine.signalTiming();
       engine.onEvent((event) => onEvent(engine, event));

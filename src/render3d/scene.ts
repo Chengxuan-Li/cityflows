@@ -51,7 +51,13 @@ import { buildGeometry, buildGeometrySteps, buildMapContext, buildPlaces } from 
 import { pickLane3D, pickVehicle3D, vehicleScreenPoint } from './picking';
 import { signalMountM, signalRotationY } from './signals';
 import { buildBeacons } from './markings';
-import { buildingMaterial, groundMaterial, setBuildingLights } from './context';
+import {
+  buildContext,
+  buildingMaterial,
+  fadeToFocus,
+  groundMaterial,
+  setBuildingLights,
+} from './context';
 import {
   buildWater,
   nearestLevel,
@@ -186,7 +192,9 @@ function disposeObject(root: Object3D) {
 }
 
 /** TASK-523: how long a frame builds the next focus (steps.ts). */
-const REFOCUS_BUDGET_MS = 6;
+const REFOCUS_BUDGET_MS = 8;
+/** TASK-523: how far in from the focus's edge its buildings start to sink (`fadeToFocus`). */
+const FOCUS_FADE_M = 500;
 
 const ROAD_SNOW = 0.2,
   FOOT_SNOW = 0.5,
@@ -271,7 +279,14 @@ export class Scene3D {
   private source: CityGeometry | undefined;
   private geometry: ReturnType<typeof buildGeometry> | undefined;
   /** TASK-523: the next focus, built a few milliseconds a frame while the last one draws. */
-  private refocus: { focus: Focus; steps: Steps<NonNullable<Scene3D['geometry']>> } | undefined;
+  private refocus:
+    | {
+        focus: Focus;
+        startMs: number;
+        workMs: number;
+        steps: Steps<NonNullable<Scene3D['geometry']>>;
+      }
+    | undefined;
   /** TASK-523: the objects made from the focus's geometry, which a refocus replaces. */
   private focused: Object3D[] = [];
   /** Lights over rail and tram platforms (a refocus draws the night lights again). */
@@ -494,7 +509,7 @@ export class Scene3D {
     const geometry = (this.geometry = buildGeometry(
       city,
       renderedSource,
-      Boolean(renderedSource.terrain),
+      Boolean(renderedSource.terrain) || Boolean(this.focus),
       this.palette,
       this.focus,
     ));
@@ -732,14 +747,15 @@ export class Scene3D {
 
   /** TASK-341: the trees in the settings' look, rebuilt only when it changes. */
   /** TASK-523: once the camera's target is `FOCUS_MOVE_M` from the focus, builds the geometry
-   * round it a few milliseconds a frame (steps.ts) while the old focus draws, then swaps. A target
-   * that moves on as far again starts the build over round it. */
+   * round it a few milliseconds a frame (steps.ts) while the old focus draws, then swaps. A build
+   * runs to its end; a target that has moved on by then starts the next. */
   private followFocus() {
     const aim = this.controls.target;
-    const far = (focus: Focus) =>
-      Math.hypot(aim.x - focus.centre.x, aim.z - focus.centre.y) > FOCUS_MOVE_M;
     if (!this.focus || !this.city || !this.source || !this.geometry) return;
-    if (far(this.focus) && (!this.refocus || far(this.refocus.focus))) {
+    if (
+      !this.refocus &&
+      Math.hypot(aim.x - this.focus.centre.x, aim.z - this.focus.centre.y) > FOCUS_MOVE_M
+    ) {
       const focus = focusAround({ x: aim.x, y: aim.z });
       const source = this.source;
       const rendered = withRoundaboutIslands(
@@ -747,10 +763,12 @@ export class Scene3D {
       );
       this.refocus = {
         focus,
+        startMs: performance.now(),
+        workMs: 0,
         steps: buildGeometrySteps(
           this.city,
           rendered,
-          Boolean(rendered.terrain),
+          true,
           this.palette,
           focus,
           this.geometry.heights,
@@ -758,14 +776,22 @@ export class Scene3D {
       };
     }
     if (!this.refocus) return;
+    const sliceStart = performance.now();
     const built = advance(this.refocus.steps, REFOCUS_BUDGET_MS);
+    const refocus = this.refocus;
+    refocus.workMs += performance.now() - sliceStart;
     if (!built) {
       this.invalidate();
       return;
     }
-    const { focus } = this.refocus;
     this.refocus = undefined;
-    this.swapFocus(focus, built.value);
+    this.swapFocus(refocus.focus, built.value);
+    // The build's own time and the time from its start to the swap (bench/region-perf.ts).
+    this.canvas.dataset.refocus = JSON.stringify({
+      workMs: Math.round(refocus.workMs),
+      wallMs: Math.round(performance.now() - refocus.startMs),
+      swapMs: Number(this.canvas.dataset.swapMs),
+    });
   }
 
   /** TASK-523: the focus's objects made again from `geometry`, built round `focus`. */
@@ -784,7 +810,7 @@ export class Scene3D {
     this.updateParkedDataset();
     this.addSurfaces(city, geometry);
     this.addDetails(city, source, renderedSource, geometry);
-    this.addGround(geometry);
+    this.addGround(geometry, true);
     this.water = renderedSource.terrain
       ? undefined
       : this.addWater(focusSource(renderedSource, focus), this.palette);
@@ -962,8 +988,56 @@ export class Scene3D {
     ];
   }
 
+  /** TASK-523: a place built round the camera thins its buildings out toward the focus's edge
+   * (`fadeToFocus`), on flat ground. */
+  private fadeBuildings() {
+    if (this.focus && this.buildings && !(this.terrainEnabled && this.source?.terrain))
+      fadeToFocus(this.buildings.material, this.focus, FOCUS_FADE_M);
+  }
+
+  /** The context's open ground: one ordered mesh (`groundMaterial`). */
+  private addSurroundings(geometry: NonNullable<Scene3D['geometry']>) {
+    // On terrain the terrain's ground (`buildTerrainGround`) has the whole place's.
+    const wide = Boolean(this.focus) && !(this.terrainEnabled && this.source?.terrain);
+    const ground = wide ? this.wideGround() : geometry.context.ground;
+    if (wide) geometry.context.ground.dispose();
+    this.surroundings = this.focus
+      ? this.addMesh(ground, 0xffffff, false)
+      : this.addFocusMesh(ground, 0xffffff, false);
+    this.surroundings.material.vertexColors = true;
+    this.surroundings.material.dispose();
+    this.surroundings.material = snowy(groundMaterial(), 1);
+    // Broad terrain first, then water/green and lines, in one ordered mesh.
+    // It cannot write depth against itself where context areas overlap.
+    this.surroundings.material.depthWrite = false;
+    // Tiles are transparent too: keep terrain after them even at full opacity.
+    this.surroundings.material.transparent = true;
+    this.surroundings.renderOrder = 3;
+    this.setSurroundings(this.surroundingsVisible, this.buildingsVisible);
+  }
+
+  /** TASK-523: the whole place's open ground, for a place built round the camera: a few
+   * thousand land-use, green and water areas and waterways, light beside its buildings. */
+  private wideGround() {
+    const source = this.source!;
+    const features = (source.context?.features ?? []).filter(
+      (f) =>
+        (f.kind === 'area' && f.class !== 'building') ||
+        (f.kind === 'line' && f.class === 'waterway'),
+    );
+    const ground = buildContext(
+      features,
+      undefined,
+      true,
+      this.palette,
+      undefined,
+      Boolean(source.airport),
+    ).ground;
+    return ground;
+  }
+
   /** Place tints, airside paving, buildings, the surroundings, piers and signals. */
-  private addGround(geometry: NonNullable<Scene3D['geometry']>) {
+  private addGround(geometry: NonNullable<Scene3D['geometry']>, refocus = false) {
     // Open ground, roofs and place areas take the whole cover.
     const places = this.addFocusMesh(geometry.places, 0xffffff, false, 1);
     places.material.vertexColors = true;
@@ -978,22 +1052,19 @@ export class Scene3D {
     this.buildings.material.dispose();
     this.buildings.material = snowy(buildingMaterial(this.palette.buildings.window), 1);
     this.buildings.material.side = DoubleSide;
+    this.fadeBuildings();
     this.canvas.dataset.contextBuildMs = geometry.context.buildMs.toFixed(1);
     this.canvas.dataset.buildingTriangles = JSON.stringify(geometry.context.buildingTriangles);
     this.canvas.dataset.roofStats = JSON.stringify(geometry.context.roofStats);
     this.canvas.dataset.buildingDetails = String(this.buildingDetails);
-    this.surroundings = this.addFocusMesh(geometry.context.ground, 0xffffff, false);
-    this.surroundings.material.vertexColors = true;
-    this.surroundings.material.dispose();
-    this.surroundings.material = snowy(groundMaterial(), 1);
-    // Broad terrain first, then water/green and lines, in one ordered mesh.
-    // It cannot write depth against itself where context areas overlap.
-    this.surroundings.material.depthWrite = false;
-    // Tiles are transparent too: keep terrain after them even at full opacity.
-    this.surroundings.material.transparent = true;
-    this.surroundings.renderOrder = 3;
-    this.setSurroundings(this.surroundingsVisible, this.buildingsVisible);
+    // TASK-523: a place built round the camera has its woods, fields and water everywhere
+    // (`wideGround`), made once; a refocus keeps them.
+    if (this.focus && this.surroundings && refocus) {
+      geometry.context.ground.dispose();
+      this.setSurroundings(this.surroundingsVisible, this.buildingsVisible);
+    } else this.addSurroundings(geometry);
     const transform = new Object3D();
+
     const piers = new InstancedMesh(
       new BoxGeometry(1.2, 1, 1.2),
       new MeshLambertMaterial({ color: PIER_COLOUR }),
@@ -1368,7 +1439,7 @@ export class Scene3D {
       city,
       focused,
       geometry.heights,
-      Boolean(rendered.terrain),
+      Boolean(rendered.terrain) || Boolean(this.focus),
       palette,
     ));
     const buildings = this.buildings!;
@@ -1376,6 +1447,7 @@ export class Scene3D {
     buildings.material.dispose();
     buildings.material = snowy(buildingMaterial(palette.buildings.window), 1);
     buildings.material.side = DoubleSide;
+    this.fadeBuildings();
     this.snowShown = undefined;
     this.canvas.dataset.contextBuildMs = context.buildMs.toFixed(1);
     if (rendered.terrain) {
@@ -1388,7 +1460,11 @@ export class Scene3D {
       this.updateTerrainBackdrop();
     } else {
       previous.ground.dispose();
-      this.surroundings!.geometry = context.ground;
+      if (this.focus) {
+        context.ground.dispose();
+        this.surroundings!.geometry.dispose();
+        this.surroundings!.geometry = this.wideGround();
+      } else this.surroundings!.geometry = context.ground;
     }
     if (this.water) {
       this.removeWater();
