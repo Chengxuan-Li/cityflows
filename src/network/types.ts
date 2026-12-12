@@ -1,3 +1,4 @@
+import type { DetailArea } from './detail';
 import type Flatbush from 'flatbush';
 import type { WalkGraph } from './walk';
 import type { RailGraph } from './rail';
@@ -72,6 +73,9 @@ export interface CompiledCity {
     group?: Map<JunctionGroupId, number>;
   };
   laneSpatial: Flatbush; // lane segments, for picking and snapping
+  /** TASK-523: the cells the walk graph covers, in a place compiled by detail; absent (all of
+   * it) otherwise. Trips beyond it walk by a coarse stand-in. */
+  detail?: DetailArea;
 }
 
 export interface CParkingSpace {

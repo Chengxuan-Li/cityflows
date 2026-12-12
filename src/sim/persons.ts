@@ -71,6 +71,9 @@ export interface PersonMetrics {
   access: { count: number; meanTimeS: number; meanDistanceM: number };
   egress: { count: number; meanTimeS: number; meanDistanceM: number };
   walkFallbacks: number;
+  /** TASK-523: walks timed along a straight line, in a place compiled by detail, because an end
+   * lies beyond the walk graph's cells; present only there. */
+  coarseWalks?: number;
   /** TASK-129: trips that waited for a household car another member had not brought back. */
   carWaits: { count: number; medianS: number; maxS: number };
   /** TASK-113: person trips by mode when they started, in total and by hour of departure, and
@@ -95,6 +98,8 @@ export const hasPerson = (trip: TripRequest) =>
   (trip.purpose ?? 'private') === 'private' &&
   (trip.vehicleClass ?? 'car') === 'car';
 
+/** TASK-523: a coarse walk's detour over the straight line (as the mode choice's parking walks). */
+const COARSE_DETOUR = 1.3;
 /** Straight line to walk graph for the parking walks the mode choice estimates. */
 const PARKING_WALK_DETOUR = 1.3;
 /** Expected search for a space when the destination has no parking of its own with room. */
@@ -208,7 +213,8 @@ export function createPersons(
     failed = 0,
     walkTripsCompleted = 0,
     walkTripsFailed = 0,
-    walkFallbacks = 0;
+    walkFallbacks = 0,
+    coarseWalks = 0;
   let next = 0;
   let nowS = scenario.startS;
   let router = injectedRouter ?? createWalkRouter(city.walk);
@@ -453,7 +459,14 @@ export function createPersons(
     const trip = trips[id]!,
       item = leg(id, 'walk', timeS);
     const result = walkRoute(from, to, key);
+    const arrived = (at: number) => {
+      if (records[id]!.state !== 'active') return;
+      item.state = 'completed';
+      item.arrivedS = at;
+      done(at);
+    };
     if (!result.ok) {
+      if (city.detail) return coarse(id, item, straightM(from, to), timeS, arrived);
       finish(id, timeS, 'no_walk_route');
       return;
     }
@@ -470,13 +483,42 @@ export function createPersons(
       },
       (at, dropped) => {
         if (records[id]!.state !== 'active') return;
+        if (dropped && city.detail) return coarse(id, item, leftM(item, timeS, at), at, arrived);
         if (dropped) return finish(id, at, 'no_walk_route');
-        item.state = 'completed';
-        item.arrivedS = at;
-        done(at);
+        arrived(at);
       },
     );
   }
+  /** TASK-523: where an end lies beyond the walk graph's cells (`city.detail`), the walk is timed
+   * along the straight line between its ends with a detour, and no walker is drawn. */
+  function coarse(
+    id: number,
+    item: PersonLegDetail,
+    distanceM: number,
+    timeS: number,
+    done: (at: number) => void,
+  ) {
+    item.walkerId = null;
+    item.distanceM = distanceM;
+    coarseWalks++;
+    fallbackWalks.set(id, { endS: timeS + distanceM / params.walkSpeedMps, leg: item, done });
+  }
+  const positionPoint = (position: WalkPosition): Vec2 | undefined => {
+    if ('placeId' in position) return place(position.placeId).centroid;
+    if ('node' in position) return city.walk.nodes[position.node]?.pos;
+    const link = city.walk.links[position.link];
+    return link && pointAtDistance(link.line, link.cumulative, position.positionM);
+  };
+  /** The shortest straight walk between two sets of positions, with the coarse detour. */
+  const straightM = (from: WalkPosition[], to: WalkPosition[]) => {
+    let best = Infinity;
+    for (const a of from.map(positionPoint))
+      for (const b of to.map(positionPoint)) if (a && b) best = Math.min(best, distance(a, b));
+    return Number.isFinite(best) ? best * COARSE_DETOUR : 0;
+  };
+  /** What is left of a walk dropped at `at` that set out at `fromS`. */
+  const leftM = (item: PersonLegDetail, fromS: number, at: number) =>
+    Math.max(0, item.distanceM - (at - fromS) * params.walkSpeedMps);
   const nearest = <T extends { point: Vec2 }>(list: readonly T[], to: Vec2) =>
     list.reduce((a, b) => (distance(a.point, to) <= distance(b.point, to) ? a : b));
   interface Journey {
@@ -821,11 +863,15 @@ export function createPersons(
         },
         (at, dropped) => {
           if (!dropped) arrived(at);
+          else if (kind === 'walk' && city.detail)
+            coarse(id, item, leftM(item, timeS, at), at, arrived);
           else if (kind === 'walk') finish(id, at, 'no_walk_route');
           else fallback(id, kind, at, item, car!, placeId, 'live_edit', arrived);
         },
       );
-    } else if (kind === 'walk') finish(id, timeS, 'no_walk_route');
+    } else if (kind === 'walk' && city.detail)
+      coarse(id, item, straightM(from, to), timeS, arrived);
+    else if (kind === 'walk') finish(id, timeS, 'no_walk_route');
     else
       fallback(
         id,
@@ -1014,6 +1060,7 @@ export function createPersons(
         access: mean('access'),
         egress: mean('egress'),
         walkFallbacks,
+        ...(city.detail ? { coarseWalks } : {}),
         carWaits: (() => {
           const waits = carWaits.slice().sort((a, b) => a - b);
           return {

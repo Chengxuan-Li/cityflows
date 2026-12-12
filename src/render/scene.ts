@@ -454,6 +454,9 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
   let updatePlaces: ((zoom: number) => void) | undefined;
   let redrawPlaces = () => {};
   let redrawWalk = () => {};
+  /** TASK-523: draws the walk of a moved walk detail (`withWalkDetail`). */
+  let moveWalkDetail: (next: CompiledCity) => void = () => {};
+  let drawnWalk: CompiledCity['walk'] | undefined;
   let pendingDetails: (() => void) | undefined;
   function drawDetails() {
     const details = pendingDetails;
@@ -937,12 +940,24 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
       if (active) invalidate();
     },
     setCity(compiled, source, deferDetails = false) {
+      // TASK-523: the same city with its walk detail moved draws its walk again, and only that.
+      if (
+        city?.version === compiled.version &&
+        sourceGeometry === source &&
+        compiled.detail &&
+        drawnWalk !== compiled.walk
+      ) {
+        drawnWalk = compiled.walk;
+        moveWalkDetail(compiled);
+        return;
+      }
       compiled = paintedCity(compiled);
       const markingTheme = markingThemes[cityMarkingTheme(source)];
       // Versions identify edits within a city. Different source cities can share a version.
       if (city?.version === compiled.version && sourceGeometry === source) return;
       invalidate();
       previewLoaded = undefined;
+      drawnWalk = compiled.walk;
       const rebuildStart = import.meta.env.MODE === 'test' ? performance.now() : 0;
       city = compiled;
       // The map's edge: its nodes' extent (aircraft beyond it are not drawn in 2D).
@@ -1105,19 +1120,47 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
       walkerLayers = new Map(visibleGrades.map((grade) => [grade.layer, grade.walkers]));
       drawnWalkers = false;
       let walkDrawn = false;
+      // TASK-523: the painted city with the walk detail drawn, which moves with the camera.
+      let walkCity = compiled;
       redrawWalk = () => {
         for (const grade of visibleGrades) {
           grade.sidewalks.clear();
           grade.footways.clear();
         }
         if (!walkDrawn) return;
-        for (const shape of walkGeometry(compiled, source)) {
+        for (const shape of walkGeometry(walkCity, source)) {
           const grade = grades.get(shape.layer)!;
           drawWalk(shape.sidewalk ? grade.sidewalks : grade.footways, shape, palette.walk);
         }
         // TASK-523: a large map keeps its walk only as the tiles' record; a redraw (or the 3D
         // view) works the shapes out again.
-        if (streamTiles) forgetWalkGeometry(compiled);
+        if (streamTiles) forgetWalkGeometry(walkCity);
+      };
+      const walkLights: Graphics[] = [];
+      const walkLightUpdates = new Set<(timeS: number, states?: SignalStates) => void>();
+      const drawWalkLights = () => {
+        for (const node of walkCity.nodes)
+          if (node.signal) {
+            const update = drawWalkSignals(
+              walkCity,
+              node,
+              grades.get(nodeGrades[node.idx]!)!.signals,
+              walkLights,
+            );
+            walkLightUpdates.add(update);
+            updateSignals.push(update);
+          }
+      };
+      moveWalkDetail = (next) => {
+        walkCity = { ...compiled, walk: next.walk, nodes: next.nodes, detail: next.detail };
+        redrawWalk();
+        if (!walkDrawn) return;
+        for (const light of walkLights.splice(0)) light.destroy();
+        updateSignals = updateSignals.filter((update) => !walkLightUpdates.has(update));
+        walkLightUpdates.clear();
+        drawWalkLights();
+        for (const update of walkLightUpdates) update(0);
+        invalidate();
       };
       redrawWalk();
       for (const { group } of visibleGrades) map.addChild(group);
@@ -1407,11 +1450,7 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
           grade.group.addChildAt(container, grade.group.getChildIndex(after) + 1);
         }
         updateStations();
-        for (const node of compiled.nodes)
-          if (node.signal)
-            updateSignals.push(
-              drawWalkSignals(compiled, node, grades.get(nodeGrades[node.idx]!)!.signals),
-            );
+        drawWalkLights();
         for (const node of compiled.nodes)
           drawJunctionMarkings(
             grades.get(nodeGrades[node.idx]!)!.guides,

@@ -455,6 +455,9 @@ function bindPointer(
   };
 }
 
+/** TASK-523: the widest view (its longer side) that takes the walk detail with it. */
+const DETAIL_VIEW_M = 6000;
+
 export function MapView() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const canvas3DRef = useRef<HTMLCanvasElement>(null);
@@ -684,10 +687,19 @@ export function MapView() {
         }
       }
 
+      let detailCheck = 0;
       function frame(now: number) {
         animation = requestAnimationFrame(frame);
         if (!active3D) pointer.advance(now);
         const { session, selection, vehicle, walker, busy, preview } = getState();
+        // TASK-523: a place compiled by detail takes it to where the map looks, at street zoom.
+        if (session?.compiled.detail && !active3D && !busy && now - detailCheck > 1000) {
+          detailCheck = now;
+          const a = view.camera.screenToWorld({ x: 0, y: 0 }),
+            b = view.camera.screenToWorld({ x: canvas.clientWidth, y: canvas.clientHeight });
+          if (Math.max(Math.abs(b.x - a.x), Math.abs(b.y - a.y)) <= DETAIL_VIEW_M)
+            getState().moveDetail({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
+        }
         const elapsedS = Math.max(0, now - lastFrame) / 1000;
         lastFrame = now;
         // TASK-198: a city being opened is drawn while its trips and engine load; its session

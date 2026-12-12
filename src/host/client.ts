@@ -3,7 +3,7 @@ import type { FlightBoard } from '../sim/flight-operations';
 import type { AirportWind } from '../sim/runway-configuration';
 import type { DebugRequest } from '../sim/debug-snapshot';
 import type { CompiledCity } from '../network';
-import { disruptionsOnly } from '../sim/patch';
+import { disruptionsOnly, walkDetailOnly } from '../sim/patch';
 import type { City, Scenario } from '../schema';
 import type { GeneratedLines } from '../transit/generate';
 import type { RoadStats, TrajectoryRecord, TripRecord } from '../project/export-csv';
@@ -141,6 +141,18 @@ export function createEngineClient(worker: Worker): EngineClient {
           from: before.version,
           version: compiled.version,
           disruptions: compiled.transit!.disruptions,
+        });
+      if (before && walkDetailOnly(before, compiled))
+        return send({
+          type: 'walkDetail',
+          from: before.version,
+          walk: compiled.walk,
+          detail: compiled.detail!,
+          phases: compiled.nodes.flatMap((node) =>
+            node.signal
+              ? [[node.idx, node.signal.phases.map((phase) => phase.walk)] as [number, number[][]]]
+              : [],
+          ),
         });
       const { data, byteOffset } = compiled.laneSpatial;
       return send({

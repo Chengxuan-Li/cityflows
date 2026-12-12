@@ -1,4 +1,4 @@
-import { compile, type CompileResult, type Diagnostic } from '../network';
+import { compile, withWalkDetail, type CompileResult, type Diagnostic } from '../network';
 import { compileAirside } from '../network/airside';
 import { addImplicitGarages } from '../network/parking';
 import { compileDisruptions, DISRUPTION } from '../network/transit';
@@ -139,7 +139,8 @@ export function createEditor(initialCity: City, precompiled?: CompileResult): Ed
       ];
       return { ok: true, city, compiled, diagnostics: [...diagnostics, ...warnings] };
     }
-    const result = compile(candidate);
+    // TASK-523: an edit keeps the walk detail the city has.
+    const result = compile(candidate, undefined, { detail: compiled.detail });
     if (!result.ok) return result;
     city = candidate;
     compiled = result.compiled;
@@ -168,6 +169,10 @@ export function createEditor(initialCity: City, precompiled?: CompileResult): Ed
     },
     get canRedo() {
       return redoStack.length > 0;
+    },
+    moveDetail(detail) {
+      compiled = withWalkDetail(city, compiled, detail);
+      return compiled;
     },
     apply(command) {
       const { warnings, ...requested } = dispatch(city, command);

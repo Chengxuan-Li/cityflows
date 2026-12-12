@@ -50,6 +50,8 @@ export function drawWalkSignals(
   city: CompiledCity,
   node: CNode,
   container: Container,
+  /** TASK-523: collects the lights drawn, for a moved walk detail to take them down. */
+  drawn?: Graphics[],
 ): (timeS: number, states?: SignalStates) => void {
   const signal = node.signal!;
   const marks = walkSignalMarks(city, node).map(({ link, pos }) => ({
@@ -62,6 +64,7 @@ export function drawWalkSignals(
         .fill(0xffffff),
     ),
   }));
+  drawn?.push(...marks.map(({ graphic }) => graphic));
   let previous = '';
   return (timeS, states) => {
     const key = marks

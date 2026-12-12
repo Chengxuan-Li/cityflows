@@ -1,4 +1,4 @@
-import type { CompiledCity } from '../network';
+import type { CompiledCity, DetailArea, WalkGraph } from '../network';
 import type { City, Disruption, Person, Scenario, TripRequest } from '../schema';
 import type { Metrics, PatchResult, VehicleSnapshot } from '../sim/types';
 import type { AirportWind } from '../sim/runway-configuration';
@@ -57,6 +57,16 @@ export type HostRequest =
   /** TASK-489: a patch of the plan's disruptions alone, on the city of version `from`, the last
    * loaded or patched. */
   | { id: number; type: 'disrupt'; from: number; version: number; disruptions: Disruption[] }
+  /** TASK-523: the walk graph on another detail area (`withWalkDetail`), on the city of version
+   * `from`, with each signal's walk phases (by node index). */
+  | {
+      id: number;
+      type: 'walkDetail';
+      from: number;
+      walk: WalkGraph;
+      detail: DetailArea;
+      phases: [number, number[][]][];
+    }
   /** TASK-453: bus lines for the city; no run is needed and none is touched. */
   | {
       id: number;

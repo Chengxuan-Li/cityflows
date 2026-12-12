@@ -49,10 +49,35 @@ function load(input: Parameters<typeof engine.load>[0]) {
 function handle(request: Exclude<HostWireRequest, { type: 'snapshot' }>) {
   switch (request.type) {
     case 'patch':
+    case 'walkDetail':
     case 'disrupt': {
       if (!inputs) throw new Error('Load a scenario before using the traffic engine');
       let compiled: CompiledCity;
-      if (request.type === 'disrupt') {
+      if (request.type === 'walkDetail') {
+        const { compiled: current } = inputs;
+        if (current.version !== request.from)
+          throw new Error(`Walk detail for city version ${request.from}, not ${current.version}`);
+        const phases = new Map(request.phases);
+        compiled = {
+          ...current,
+          walk: request.walk,
+          detail: request.detail,
+          nodes: current.nodes.map((node) =>
+            node.signal
+              ? {
+                  ...node,
+                  signal: {
+                    ...node.signal,
+                    phases: node.signal.phases.map((phase, p) => ({
+                      ...phase,
+                      walk: phases.get(node.idx)?.[p] ?? [],
+                    })),
+                  },
+                }
+              : node,
+          ),
+        };
+      } else if (request.type === 'disrupt') {
         const { compiled: current } = inputs;
         if (current.version !== request.from || !current.transit)
           throw new Error(`Disruptions for city version ${request.from}, not ${current.version}`);

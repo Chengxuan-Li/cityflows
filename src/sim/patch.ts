@@ -92,6 +92,17 @@ export type PatchChanges = ReturnType<typeof patchChanges>;
 
 /** TASK-489: whether `next` is `before` with other disruptions of the plan and nothing else: every
  * other part the same object, as the editor keeps them for such an edit (`editor/editor.ts`). */
+/** TASK-523: whether `next` is `before` with its walk detail moved (`withWalkDetail`). */
+export function walkDetailOnly(before: CompiledCity, next: CompiledCity): boolean {
+  return (
+    !!next.detail &&
+    before.version === next.version &&
+    before.lanes === next.lanes &&
+    before.roads === next.roads &&
+    before.walk !== next.walk
+  );
+}
+
 export function disruptionsOnly(before: CompiledCity, next: CompiledCity): boolean {
   const same = <T extends object>(a: T, b: T, ...except: (keyof T)[]) => {
     const keys = Object.keys(b) as (keyof T)[];

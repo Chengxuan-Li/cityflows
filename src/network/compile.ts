@@ -41,6 +41,7 @@ import { generateMovements, miniRoundaboutPaths, partPaths } from './movements';
 import { compileSignal, compileSignalWalk } from './signals';
 import { compileGroups, memberProgram } from './groups';
 import { buildLaneSpatial } from './spatial';
+import type { DetailArea } from './detail';
 import { compileWalk, emptyWalkGraph } from './walk';
 import { populateStops } from './stops';
 import { compileBayDepartures, compileParking, compileVisibleParking } from './parking';
@@ -111,10 +112,48 @@ export function centroid(shape: Place['shape']): Vec2 | null {
  * quarter of its import building walk graphs nobody read). */
 export const compileWithoutWalk = (city: City) => compile(city, () => {});
 
+export interface CompileOptions {
+  /** TASK-523: compile the pedestrian detail only on these cells (`./detail`). */
+  detail?: DetailArea;
+}
+
+/** The signal programs a compiled city's walk phases come from, for `withWalkDetail`. */
+const signalPrograms = new WeakMap<
+  CompiledCity,
+  Map<number, { program: SignalProgram; vehicles: boolean[] }>
+>();
+
+/** TASK-523: the compiled city with its walk detail on other cells: a new walk graph and signal
+ * walk phases; the rest is shared (the signals are copied, as their walk phases change). */
+export function withWalkDetail(
+  source: City,
+  compiled: CompiledCity,
+  detail: DetailArea,
+): CompiledCity {
+  const programs = signalPrograms.get(compiled)!;
+  const nodes = compiled.nodes.map((node) =>
+    node.signal
+      ? {
+          ...node,
+          signal: { ...node.signal, phases: node.signal.phases.map((p) => ({ ...p, walk: [] })) },
+        }
+      : node,
+  );
+  const next: CompiledCity = { ...compiled, nodes, detail, walk: emptyWalkGraph() };
+  next.walk = compileWalk(source, next, detail);
+  compileSignalWalk(next, programs);
+  signalPrograms.set(next, programs);
+  return next;
+}
+
 /** `deferWalk`, when given, receives the step that compiles the pedestrian graph (and the
  * signals' walk phases) instead of compile running it: the caller runs it before using the walk
  * graph, which is empty until then (TASK-198: the landing city draws its first frame first). */
-export function compile(city: City, deferWalk?: (finish: () => void) => void): CompileResult {
+export function compile(
+  city: City,
+  deferWalk?: (finish: () => void) => void,
+  options: CompileOptions = {},
+): CompileResult {
   const diagnostics: Diagnostic[] = [];
   const sourceNodes = sortedValues(city.nodes);
   const sourceRoads = sortedValues(city.roads);
@@ -816,14 +855,16 @@ export function compile(city: City, deferWalk?: (finish: () => void) => void): C
     const transit = compileTransit(city, city.transit, compiled, diagnostics);
     if (transit) compiled.transit = transit;
   }
+  if (options.detail) compiled.detail = options.detail;
+  signalPrograms.set(compiled, programs);
   if (deferWalk)
     // Filled in place: views made of the compiled city before (paintedCity) share the graph.
     deferWalk(() => {
-      Object.assign(compiled.walk, compileWalk(city, compiled));
+      Object.assign(compiled.walk, compileWalk(city, compiled, options.detail));
       compileSignalWalk(compiled, programs);
     });
   else {
-    compiled.walk = compileWalk(city, compiled);
+    compiled.walk = compileWalk(city, compiled, options.detail);
     compileSignalWalk(compiled, programs);
   }
   return { ok: true, compiled, diagnostics };

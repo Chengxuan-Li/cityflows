@@ -1,4 +1,4 @@
-import type { CompiledCity, Diagnostic } from '../network';
+import type { CompiledCity, DetailArea, Diagnostic } from '../network';
 import type { City, Command, HistoryEntry } from '../schema';
 
 export type { Command, HistoryEntry, Patch } from '../schema';
@@ -18,4 +18,6 @@ export interface Editor {
   readonly canUndo: boolean;
   readonly canRedo: boolean;
   readonly history: readonly HistoryEntry[];
+  /** TASK-523: moves the compiled city's walk detail (`withWalkDetail`); not an edit. */
+  moveDetail(detail: DetailArea): CompiledCity;
 }

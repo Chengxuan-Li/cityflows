@@ -28,6 +28,7 @@ import {
 } from './crossings';
 import { junctionCorners } from './junctions';
 import { curbJoin, walkComponents, walkRoots, uncoveredCurb } from './walk-joins';
+import { detailTest, type DetailArea } from './detail';
 import type { CompiledCity, CRoad } from './types';
 
 export interface CWalkNode {
@@ -191,7 +192,11 @@ function prepareNearest(line: Vec2[]) {
 }
 
 /** Derived after the vehicle compile; never mutates City or vehicle geometry. */
-export function compileWalk(source: City, city: CompiledCity): WalkGraph {
+export function compileWalk(source: City, city: CompiledCity, detail?: DetailArea): WalkGraph {
+  // TASK-523: with a detail area, only the walk on its cells (roads by their middle, junctions,
+  // mapped links by their middle, anchors by their first point).
+  const keep = detail ? detailTest(detail) : () => true;
+  const middle = (line: readonly Vec2[]) => line[line.length >> 1]!;
   const raw: Raw[] = [];
   const sidewalks = new Map<string, Raw[]>();
   const joins: { a: Raw; b: Raw; link: Omit<Raw, 'cuts'> }[] = [];
@@ -311,7 +316,7 @@ export function compileWalk(source: City, city: CompiledCity): WalkGraph {
   };
 
   const mappedLinks = Object.values(source.walk?.links ?? {})
-    .filter((l) => polylineLength(l.line) >= 0.01)
+    .filter((l) => polylineLength(l.line) >= 0.01 && keep(middle(l.line)))
     .sort((a, b) => a.id.localeCompare(b.id));
   const mappedTree = spatial(mappedLinks.map((l) => l.line));
   const mappedIncident = new Map<string, typeof mappedLinks>();
@@ -333,6 +338,7 @@ export function compileWalk(source: City, city: CompiledCity): WalkGraph {
   }
   for (const r of city.roads)
     for (const side of SIDES) {
+      if (!keep(middle(r.reference))) continue;
       const original = source.roads[r.id]!,
         tag = original.sidewalk?.[side];
       if (
@@ -543,6 +549,7 @@ export function compileWalk(source: City, city: CompiledCity): WalkGraph {
     (link.side !== undefined &&
       source.roads[city.roads[link.road!]!.id]!.sidewalk?.[link.side] === 'separate');
   for (const node of city.nodes) {
+    if (!keep(node.pos)) continue;
     const joined = new Set<string>();
     const ends = incident[node.idx]!.flatMap((r) =>
       SIDES.flatMap((side) => {
@@ -920,6 +927,7 @@ export function compileWalk(source: City, city: CompiledCity): WalkGraph {
     // of a raised sidewalk on another level and mask the parking lot's pedestrian entrance.
     const checkEndpointLayer = type === 'connectors' && Boolean(source.airport?.jetBridges?.length);
     const points = shape.kind === 'point' ? [shape.pos] : [...shape.ring, shape.ring[0]!];
+    if (!keep(points[0]!)) return;
     const nearShape = shape.kind === 'polygon' ? prepareNearest(points) : undefined;
     let x0 = Infinity,
       y0 = Infinity,
@@ -1092,6 +1100,7 @@ export function compileWalk(source: City, city: CompiledCity): WalkGraph {
       const group = infillGroups.get(link.id);
       return group === undefined || neededInfill.has(group);
     }),
+    detail && keep,
   );
   addCrossingSpans(city, graph, layerOf);
   for (const a of anchors) {
@@ -1394,7 +1403,7 @@ function addCrossingSpans(city: CompiledCity, graph: WalkGraph, layerOf: (r: CRo
   }
 }
 
-function materializeWalk(source: City, raw: Raw[]) {
+function materializeWalk(source: City, raw: Raw[], keep?: (p: Vec2) => boolean) {
   const graph = emptyWalkGraph();
   const buckets = new Map<string, number[]>();
   const nodeAt = (pos: Vec2, layer: number) => {
@@ -1412,9 +1421,11 @@ function materializeWalk(source: City, raw: Raw[]) {
     buckets.set(key, ids);
     return idx;
   };
-  for (const n of Object.values(source.walk?.nodes ?? {}).sort((a, b) =>
-    a.id.localeCompare(b.id),
-  )) {
+  // TASK-523: with a detail area, the mapped nodes on it and those its links end at.
+  const ends = keep && new Set(raw.flatMap((link) => link.sourceEnds ?? []));
+  for (const n of Object.values(source.walk?.nodes ?? {})
+    .filter((n) => !keep || keep(n.pos) || ends!.has(n.id))
+    .sort((a, b) => a.id.localeCompare(b.id))) {
     const idx = nodeAt(n.pos, n.layer);
     graph.sourceNodes.set(n.id, idx);
     graph.nodes[idx]!.sourceIds.push(n.id);

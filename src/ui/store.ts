@@ -9,7 +9,13 @@ import { demandSummary, generatePopulation, scheduleTrips, type DemandSummary } 
 import { createEditor, type CommitResult, type Editor } from '../editor';
 import { createEngineClient, type EngineClient } from '../host/client';
 import type { HostEvent } from '../host/protocol';
-import type { CompiledCity, Diagnostic } from '../network';
+import {
+  detailAround,
+  detailCentre,
+  openingDetail,
+  type CompiledCity,
+  type Diagnostic,
+} from '../network';
 import { railPlatformWarnings } from '../network/trains';
 import { compileOpened } from '../project/fit-connectors';
 import { openProject } from '../project/open';
@@ -121,6 +127,9 @@ interface AppState {
   belowGround: boolean;
   buildings: boolean;
   toggleView: () => void;
+  /** TASK-523: a place compiled by detail moves its walk detail to the cells round `centre` once
+   * the view's centre leaves the middle of the cells it has. */
+  moveDetail: (centre: Vec2) => void;
   toggleBelowGround: () => void;
   toggleBuildings: () => void;
   compareOpen: boolean;
@@ -396,6 +405,9 @@ export const useAppStore = create<AppState>((set, get) => {
   }
 
   let previewDrawn: (() => void) | undefined;
+  let movingDetail = false;
+  /** TASK-523: how far the view's centre goes from the walk detail's middle before it moves. */
+  const DETAIL_MOVE_M = 1500;
 
   async function loadSession(opened: Project) {
     // The engine's worker loads its code while the city compiles (TASK-198).
@@ -406,7 +418,13 @@ export const useAppStore = create<AppState>((set, get) => {
       // The editor exposes the compiled city but does not retain the initial diagnostics. The
       // pedestrian graph compiles once the city is on screen (TASK-198).
       let compileWalk = () => {};
-      const { city, validation } = compileOpened(opened.city, (finish) => (compileWalk = finish));
+      // TASK-523: a large place compiles its walk graph on the cells round its middle.
+      const detail = openingDetail(Object.values(opened.city.nodes).map(({ pos }) => pos));
+      const { city, validation } = compileOpened(
+        opened.city,
+        (finish) => (compileWalk = finish),
+        detail && { detail },
+      );
       if (!validation.ok) {
         throw new Error(validation.diagnostics.map(({ message }) => message).join('\n'));
       }
@@ -502,6 +520,33 @@ export const useAppStore = create<AppState>((set, get) => {
     viewMode: '2d',
     belowGround: false,
     buildings: true,
+    moveDetail: (centre) => {
+      const { session, run, busy } = get();
+      const detail = session?.compiled.detail;
+      if (!session || !run || !detail || busy || movingDetail) return;
+      const middle = detailCentre(detail);
+      if (Math.hypot(centre.x - middle.x, centre.y - middle.y) < DETAIL_MOVE_M) return;
+      // A run on an edited city with retimed signals keeps its detail.
+      if (!run.stale && session.loadedCompiled !== session.compiled) return;
+      movingDetail = true;
+      const started = performance.now();
+      const compiled = session.editor.moveDetail(detailAround(centre));
+      const moved = run.stale ? Promise.resolve() : session.engine.patch(compiled);
+      set({
+        session: {
+          ...session,
+          compiled,
+          loadedCompiled: run.stale ? session.loadedCompiled : compiled,
+        },
+      });
+      void moved
+        .then(() => {
+          performance.clearMeasures('cityflows:detail-move');
+          performance.measure('cityflows:detail-move', { start: started, end: performance.now() });
+        })
+        .catch((error) => get().reportError(error))
+        .finally(() => (movingDetail = false));
+    },
     toggleView: () => {
       const { viewMode, selection, session, busy } = get();
       if (!session || busy) return;
