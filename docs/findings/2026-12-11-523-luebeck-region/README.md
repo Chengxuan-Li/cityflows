@@ -406,6 +406,26 @@ Each toward full detail and speed; each easy to revisit.
     real-places e2e keeps opening the Altstadt window (`&window=luebeck-region-w0-0`), as it did
     by default before.
 
+25. **The full square is at the edge of the tab's heap; the rail kept 235 MB it no longer
+    needed** (Phase C priority 3). Chromium's isolates in one tab share a 4 GB pointer-compression
+    cage, so main thread and worker together must fit with their garbage. Of ten untimed opens
+    and one timed run on 2026-12-12, two died of "V8 javascript OOM": the timed run at 245 s
+    (while loading, before ready) and one open at its 3D build. Sampling heap profiles (dev build,
+    live after collection):
+    - main thread after 3D, 2,047 MB: the city document as parsed (`migrateCity`, 316 MB), the
+      3D rail's working arrays (235 MB), the 2D walk geometry (103 MB), the walk geometry and
+      footbridge model caches (95 MB), the tree clearance and street placement caches (62 MB),
+      then the compiled network's lanes, junctions, strips and parking (about 30 MB each);
+    - worker at ready, 787 MB: the posted city as the worker holds it (518 MB), manoeuvre curves
+      (96 MB), persons (40 MB).
+    `buildRail` returned closures (selection, below-ground toggle, cutting test) made in its own
+    scope, which kept every array its closures share: the batches' plain-number positions,
+    colors and flags and the passages. They are now made apart and hold a `Float32Array` of the
+    colors (typed arrays live outside the cage). Main thread after 3D: 2,047 to 1,812 MB;
+    main plus worker 2.59 GB (target 2.5). Behavior and pixels are unchanged on every place.
+    Load stages on the full square (dev build): compile 35 s, walk 11 s, trips 21 s, post 2 s,
+    engine load in the worker 106 s, the largest item for the load-time step.
+
 ## Known gaps after Phase B
 
 - **EDHL's last turn of the day.** In the bundled region's airside day (05:00 to 23:00, no road
