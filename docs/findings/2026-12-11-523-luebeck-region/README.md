@@ -641,6 +641,26 @@ Each toward full detail and speed; each easy to revisit.
     simulation by level of detail (Task 8) alone would not reach x1 in the peak: the route
     searches have to get cheaper too.
 
+37. **Phase D: a failed route no longer searches every road for its reason** (2026-12-12). Counting
+    the searches over 07:05 to 07:10 at full demand: 82,807 of the 99,000 car route searches were
+    parking choices, and 80,912 of them failed (entries the car cannot reach under its access
+    rules; the restricted search gives up after 85 roads on average). Each failure then searched
+    the road graph without access rules, to tell `class_forbidden` from `no_path`: 960 M queue
+    pops, 64 s of the interval's 119 s. The parking choice reads only `ok`, so the reason is now
+    worked out when it is read (a getter on the failure; the same search, the same answer). The
+    engine hashes are unchanged on the six places, and the same cars drive at each mark.
+
+    | full demand, 5 sim min ending | before | after |
+    | --- | ---: | ---: |
+    | 07:05 (1,989 driving) | 98.0 s (x3.1) | 64.8 s (x4.6) |
+    | 07:10 (3,023) | 115.9 s (x2.6) | 52.7 s (x5.7) |
+    | 07:15 (3,961) | 205.2 s (x1.5) | 74.5 s (x4.0) |
+
+    Of the successful searches, 14,171 road searches popped 115 M roads (8,100 each, a plain
+    Dijkstra) and the 8,803 that needed lanes popped 72 M more. A* with the straight-line bound
+    (distance over the network's fastest road) cut the road pops by only 26% and the run's time
+    not measurably: a 34 m/s bound is far below town driving with turn and signal penalties.
+
 ## Known gaps after Phase B
 
 - **The worker's polylines as typed buffers (parked, coordinator's call 2026-12-12).** Main plus

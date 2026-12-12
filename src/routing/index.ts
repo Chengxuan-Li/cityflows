@@ -155,13 +155,24 @@ export function createRouteProvider({
         },
       );
       if (!path) {
+        // TASK-523: why there is no route is worked out only when asked. Most failures are
+        // parking choices trying entries they cannot reach, which read only `ok`; the search
+        // over every road took half the Lübeck region's simulation time at its own demand.
         const unrestricted = graphFor(compiled, null);
-        const connected = shortestPath(compiled.roads.length, from, to, 0, (road, relax) => {
-          const end = unrestricted.edgeStart[road + 1]!;
-          for (let edge = unrestricted.edgeStart[road]!; edge < end; edge++)
-            relax(unrestricted.edgeTo[edge]!, 1);
-        });
-        return { ok: false, reason: connected ? 'class_forbidden' : 'no_path' };
+        const roadCount = compiled.roads.length;
+        let reason: RouteFailure | undefined;
+        return {
+          ok: false,
+          get reason() {
+            return (reason ??= shortestPath(roadCount, from, to, 0, (road, relax) => {
+              const end = unrestricted.edgeStart[road + 1]!;
+              for (let edge = unrestricted.edgeStart[road]!; edge < end; edge++)
+                relax(unrestricted.edgeTo[edge]!, 1);
+            })
+              ? 'class_forbidden'
+              : 'no_path');
+          },
+        };
       }
 
       // Every lane-search edge pays its road's cheapest movement or a dearer one, plus lane
