@@ -426,6 +426,36 @@ Each toward full detail and speed; each easy to revisit.
     Load stages on the full square (dev build): compile 35 s, walk 11 s, trips 21 s, post 2 s,
     engine load in the worker 106 s, the largest item for the load-time step.
 
+26. **The 3D switch's peak came from the 2D map and two compile caches, not from the 3D build**
+    (owner report 2026-12-12: the tab crashed at every switch to 3D on the full square). Chrome's
+    memory-infra dump of the renderer (test build, at ready): V8 2.75 GB (main 1.94, worker
+    0.81), array buffers 2.73 GB, WebGL 0.82 GB; renderer private bytes 6.0 to 7.8 GB. A census of
+    live typed arrays by allocation site (an init script wrapping the constructors, dev build)
+    named the array buffers at ready:
+    - Pixi's batch arrays of the built 2D tiles, 0.68 GB, plus their GPU buffers (0.76 GB):
+      `TiledGraphics` destroyed a tile's `Graphics` when it left the view, but Pixi pools a
+      destroyed context's render data, batcher and all, and its arrays and buffers only grow, so
+      nothing was returned. A released tile now destroys its batcher first; the 3D view releases
+      every built tile of a streamed (large) map, and the 2D view builds them again from their
+      records, nearest first, when it shows again (about 1.5 s on the full square);
+    - the parking egress tables (`parkingEgress`, 241 MB of `Float64Array`s) and the strips'
+      driven segments (`drivenReachM`, 81 MB), kept per compiled city though only the compile
+      reads them: `compile` now drops both at its end; a later call derives them again, the same.
+    Full square, test build, one cold open each (untimed, `peak3d.mjs` in the session scratch):
+
+    | | before | after |
+    |---|---|---|
+    | tab heap (`usedJSHeapSize`), peak during the 3D build | 4,810 to 5,469 MB | 3,211 to 3,222 MB |
+    | tab heap after 3D, collected | 3,937 to 3,952 MB | 2,861 to 2,951 MB |
+    | renderer private bytes after 3D | 7.61 to 8.04 GB | 5.61 to 6.55 GB |
+    | main + worker live after 3D | 1,772 + 779 MB | 1,750 + 779 MB |
+
+    The renderer's private peak is now while loading (7.2 to 7.7 GB), not at the 3D switch.
+    Small places never release a tile, and the caches' results are unchanged. Pixel check
+    against the previous commit: `luebeck` identical in 2D, Standard, Model city and 2D after 3D;
+    the full square identical in Standard, Model city and 2D after 3D, and its first 2D frame
+    within 3 levels of 255 on 1,207 pixels (tile build order).
+
 ## Known gaps after Phase B
 
 - **EDHL's last turn of the day.** In the bundled region's airside day (05:00 to 23:00, no road

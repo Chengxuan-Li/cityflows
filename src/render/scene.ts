@@ -536,6 +536,7 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
       canvas.dataset.tiles = JSON.stringify({
         tiles: counts.reduce((n, c) => n + c.tiles, 0),
         built: counts.reduce((n, c) => n + c.built, 0),
+        recordedMB: Math.round(tiledLayers.reduce((n, layer) => n + layer.recordedBytes, 0) / 1e6),
         waiting: tilesWaiting,
       });
     }
@@ -945,6 +946,10 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
       };
     },
     setActive(next) {
+      // TASK-523: while the 3D view shows a large map, its built 2D tiles go (Pixi's and the GPU's
+      // copies, gigabytes on the full region); they are built again from their records, near the
+      // view first, when the map shows again.
+      if (!next && active && streamTiles) for (const layer of tiledLayers) layer.update(null, null);
       active = next;
       if (import.meta.env.MODE === 'test') canvas.dataset.active = String(active);
       if (active && hiddenWalkMove) {

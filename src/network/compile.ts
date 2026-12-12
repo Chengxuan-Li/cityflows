@@ -46,6 +46,8 @@ import { simplifyLine, simplifyStations, SIMPLIFY_M } from './simplify';
 import { compileWalk, emptyWalkGraph } from './walk';
 import { populateStops } from './stops';
 import { compileBayDepartures, compileParking, compileVisibleParking } from './parking';
+import { forgetParkingEgress } from './parking-egress';
+import { forgetDrivenSegments } from './strips';
 import { generateStalls } from './stalls';
 import { compileLotPaths } from './lot-paths';
 import { assignPocketZones } from './zones';
@@ -883,6 +885,9 @@ export function compile(
         road.corridorSurface = [];
   }
   signalPrograms.set(compiled, programs);
+  // TASK-523: what the parking steps derived is not read again for this city.
+  forgetParkingEgress(compiled);
+  forgetDrivenSegments(compiled);
   if (deferWalk)
     // Filled in place: views made of the compiled city before (paintedCity) share the graph.
     deferWalk(() => {

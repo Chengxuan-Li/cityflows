@@ -254,6 +254,20 @@ const REFOCUS_BUDGET_MS = 8;
 /** TASK-523: how far in from the focus's edge its buildings start to sink (`fadeToFocus`). */
 const FOCUS_FADE_M = 500;
 
+/** `finish(steps)`, calling `stage` with each named part as the next begins (the build's heap
+ * readings, TASK-523). */
+function finishStaged<T>(steps: Steps<T>, stage: (label: string) => void): T {
+  let last: unknown;
+  for (;;) {
+    const step = steps.next();
+    if (step.done) return step.value;
+    if (step.value !== last && typeof step.value === 'string') {
+      if (typeof last === 'string' || last === undefined) stage(String(last ?? 'heights'));
+      last = step.value;
+    }
+  }
+}
+
 /** `steps`, keeping in `longest[name]` the longest of their steps (ms). */
 function* timedSteps<T>(name: string, steps: Steps<T>, longest: Record<string, number>): Steps<T> {
   for (;;) {
@@ -625,6 +639,19 @@ export class Scene3D {
       return;
     this.invalidate();
     const start = performance.now();
+    // TASK-523: the JS heap after each part of the build (test builds; the region harness reads
+    // `buildStages`: name, ms, MB including garbage not yet collected).
+    const stages: [string, number, number][] = [];
+    const stage = (name: string) => {
+      if (import.meta.env.MODE !== 'test') return;
+      const memory = (performance as { memory?: { usedJSHeapSize: number } }).memory;
+      stages.push([
+        name,
+        Math.round(performance.now() - start),
+        Math.round((memory?.usedJSHeapSize ?? 0) / 1e6),
+      ]);
+    };
+    stage('start');
     this.shadowView = '';
     this.refocus = undefined;
     this.disposeContent();
@@ -649,13 +676,17 @@ export class Scene3D {
     // geometry keeps its arrays while referenced): on a large place both did not fit at once.
     this.geometry = undefined;
     this.rail = undefined;
-    const geometry = (this.geometry = buildGeometry(
-      city,
-      renderedSource,
-      Boolean(renderedSource.terrain) || Boolean(this.focus),
-      this.palette,
-      this.focus,
+    const geometry = (this.geometry = finishStaged(
+      buildGeometrySteps(
+        city,
+        renderedSource,
+        Boolean(renderedSource.terrain) || Boolean(this.focus),
+        this.palette,
+        this.focus,
+      ),
+      (label) => stage(`geometry ${label}`),
     ));
+    stage('geometry');
     const terrain = geometry.heights.terrain;
     this.platformPools = [];
     this.rail = buildRail(city, renderedSource, geometry.heights);
@@ -663,6 +694,7 @@ export class Scene3D {
     const cutting = this.rail.group.getObjectByName('rail cutting footprint');
     if (cutting) markTrench(cutting as Mesh);
     this.opensGround = this.tunnels.opensGround || this.rail.opensGround;
+    stage('rail');
     this.content.add(this.tunnels.group);
     this.canvas.dataset.tunnels = JSON.stringify(this.tunnels.counts);
     const rise = this.rail.heights ? trackRise(city, this.rail.heights) : undefined;
@@ -784,6 +816,7 @@ export class Scene3D {
     const add = (shape: BufferGeometry, color: number, shadow = true) =>
       this.addMesh(shape, color, shadow);
     this.focused = [];
+    stage('transit, airside, parking');
     this.addSurfaces(city, geometry);
     const walk = buildWalk(city, renderedSource, geometry.heights, this.tunnels.rings);
     this.walk = {
@@ -791,6 +824,7 @@ export class Scene3D {
       footways: add(walk.footways, this.palette.walk.footway, false),
       steps: add(walk.steps, this.palette.walk.steps, false),
     };
+    stage('walk');
     const footbridges = buildFootbridges(city, renderedSource, geometry.heights);
     this.footbridges = footbridges.group;
     this.bankCuts = footbridges.opensGround;
@@ -798,7 +832,9 @@ export class Scene3D {
     this.content.add(footbridges.group);
     this.canvas.dataset.footbridges = JSON.stringify(footbridges.counts);
     this.setWalkLayers(this.walkVisibility.sidewalks, this.walkVisibility.footways);
+    stage('footbridges');
     this.addDetails(city, source, renderedSource, geometry);
+    stage('details');
     const lots = lotGeometry(city, renderedSource, terrain);
     this.lotSurface = add(lots.surface, this.palette.context.parking, false);
     if (this.opensGround) skipTrench(this.lotSurface.material);
@@ -812,8 +848,11 @@ export class Scene3D {
         ? (city.lots?.reduce((sum, lot) => sum + lot.stallCount, 0) ?? 0)
         : 0,
     );
+    stage('lots, strips');
     this.addGround(geometry);
+    stage('ground');
     if (this.focus) this.addFar(city, renderedSource, geometry);
+    stage('far');
     this.walkSignals = buildWalkSignals(city, geometry.heights);
     this.content.add(this.walkSignals.group);
     geometry.surfaces.computeBoundingBox();
@@ -863,6 +902,7 @@ export class Scene3D {
       ? undefined
       : this.addWater(focusSource(renderedSource, this.focus), this.palette);
     this.applyWater();
+    stage('water');
     if (!renderedSource.terrain) {
       this.ground.rotation.x = -Math.PI / 2;
       if (ring || plain) this.ground.position.set(0, -0.04, 0);
@@ -886,6 +926,7 @@ export class Scene3D {
     this.setBelowGround(this.belowGround);
     this.labels.setCity(city, source, geometry.heights, this.focus);
     this.updateLabelDataset();
+    stage('labels');
     this.signalCity = city;
     this.lastSignalKey = '';
     this.setSignals(0);
@@ -901,6 +942,8 @@ export class Scene3D {
     this.lightKey = '';
     this.applyLight();
     this.compilePending = true;
+    stage('end');
+    if (stages.length) this.canvas.dataset.buildStages = JSON.stringify(stages);
   }
 
   /** TASK-523: once the camera's target is `FOCUS_MOVE_M` from the focus, builds the geometry
@@ -3471,26 +3514,37 @@ export class Scene3D {
   memoryStats() {
     const buffers = new Set<ArrayBufferLike>();
     let bytes = 0;
+    // TASK-523: the bytes by object (its name, else its parent's, else its type).
+    const byObject: Record<string, number> = {};
     const count = (
+      key: string,
       array: (ArrayLike<number> & { buffer: ArrayBufferLike; byteLength: number }) | null,
     ) => {
       // The far layer's arrays leave once uploaded (far.ts).
       if (!array || buffers.has(array.buffer)) return;
       buffers.add(array.buffer);
       bytes += array.byteLength;
+      byObject[key] = (byObject[key] ?? 0) + array.byteLength;
     };
     const geometries = new Set<BufferGeometry>();
     this.scene.traverse((object) => {
       const geometry = (object as { geometry?: BufferGeometry }).geometry;
       if (!geometry?.isBufferGeometry || geometries.has(geometry)) return;
       geometries.add(geometry);
+      const key = object.name || object.parent?.name || object.type;
       for (const attribute of Object.values(geometry.attributes))
-        if ('array' in attribute) count(attribute.array);
-      if (geometry.index) count(geometry.index.array);
+        if ('array' in attribute) count(key, attribute.array);
+      if (geometry.index) count(key, geometry.index.array);
     });
     const { memory } = this.renderer.info;
     return {
       geometryMB: bytes / 1e6,
+      byObjectMB: Object.fromEntries(
+        Object.entries(byObject)
+          .sort((x, y) => y[1] - x[1])
+          .slice(0, 30)
+          .map(([key, b]) => [key, Math.round(b / 1e5) / 10]),
+      ),
       sceneGeometries: geometries.size,
       geometries: memory.geometries,
       textures: memory.textures,

@@ -124,6 +124,14 @@ export class TiledGraphics extends Container implements Pen {
     return { tiles: this.tiles.size, built: this.built };
   }
 
+  /** The records' bytes. */
+  get recordedBytes() {
+    let bytes = 0;
+    for (const tile of this.tiles.values())
+      for (const ops of tile.phases.values()) bytes += ops.data.byteLength;
+    return bytes;
+  }
+
   /** The extent of everything recorded, built or not (null when empty). */
   get recordedBounds(): ViewBox | null {
     let box: ViewBox | null = null;
@@ -348,7 +356,17 @@ export class TiledGraphics extends Container implements Pen {
 
   private release(tile: Tile) {
     if (!tile.graphics) return;
-    for (const graphics of tile.graphics) graphics.destroy({ context: true });
+    for (const graphics of tile.graphics) {
+      // Pixi pools a destroyed context's render data with its batcher, whose vertex and index
+      // arrays and GPU buffers only grow: a released tile's go with it (TASK-523: 0.7 GB of
+      // arrays on the Lübeck region).
+      for (const gpu of Object.values(graphics.context._gpuData)) {
+        if (!gpu?.graphicsData) continue;
+        gpu.graphicsData.batcher.destroy();
+        gpu.graphicsData = null as never;
+      }
+      graphics.destroy({ context: true });
+    }
     tile.graphics = null;
     this.built--;
   }
