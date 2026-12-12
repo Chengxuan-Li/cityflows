@@ -695,6 +695,18 @@ Each toward full detail and speed; each easy to revisit.
     car, not the route searches, sets the peak: x1 there needs the simulation by level of detail
     (Task 8). The jams want a look of their own (a profile at the peak is still to take).
 
+39. **Why the flyover's median frame is 11.7 ms: the focus rebuilds the whole way** (2026-12-12,
+    24518c7e, headed, the same harness as 35 with the refocus record added). The flyover pans
+    the 31 km diagonal in 20 s, 1.5 km/s, while the focus is built anew each time the camera's
+    target is 1 km from its middle. Over the 1,199 frames, 10 refocuses swapped in and their
+    slices took 14.5 s of work in all: a refocus (about 1.45 s of work in 8 ms slices) never
+    catches the camera, so nearly every frame carries a slice. The GPU's median is 1.5 ms, so the
+    far layer's drawing is not the cost. The longest slice was 158 ms (steps that do not split);
+    those make the p95 (49 ms) and the longest frame (216 ms). No change: a person pans at a
+    fraction of that speed, and a frame is still under 16.7 ms at the median. Splitting the
+    longest steps is a follow-up. The other paths and the load match 35 (ready 87.9 s, 3D first
+    frame 17.0 s, tab heap after 3D 3,862 MB).
+
 ## Known gaps after Phase B
 
 - **The worker's polylines as typed buffers (parked, coordinator's call 2026-12-12).** Main plus

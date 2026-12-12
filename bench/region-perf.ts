@@ -162,6 +162,9 @@ async function sampleFrames(page: Page, frames: number, warm: number, move?: Sho
       window.cityflowsRenderContinuously = true;
       const intervals: number[] = [],
         gpus: number[] = [];
+      // Each refocus that swaps in during the sample (scene.ts `followFocus`).
+      const refocuses: { workMs: number; wallMs: number; sliceMs: number }[] = [];
+      let seen = canvas.dataset.refocus;
       let last = 0;
       const total = move ? move.length : frames + warm;
       for (let i = 0; i < total; i++) {
@@ -170,6 +173,10 @@ async function sampleFrames(page: Page, frames: number, warm: number, move?: Sho
         const before = gpu();
         const now = await new Promise<number>((r) => requestAnimationFrame(r));
         const after = gpu();
+        if (canvas.dataset.refocus !== seen) {
+          seen = canvas.dataset.refocus;
+          if (seen) refocuses.push(JSON.parse(seen));
+        }
         if (i >= (move ? 1 : warm)) {
           intervals.push(now - last);
           if (after.frames > before.frames)
@@ -178,7 +185,7 @@ async function sampleFrames(page: Page, frames: number, warm: number, move?: Sho
         last = now;
       }
       window.cityflowsRenderContinuously = false;
-      return { intervals, gpus };
+      return { intervals, gpus, refocuses };
     },
     { frames, warm, move },
   );
@@ -348,6 +355,7 @@ async function measureBrowser(
   );
   const paths: Record<string, Record<string, number>> = {};
   const samples: Record<string, { intervals: number[]; gpus: number[] }> = {};
+  const flyoverRefocuses: { workMs: number; wallMs: number; sliceMs: number }[] = [];
   for (let round = 0; round < rounds; round++) {
     for (const [name, shot] of Object.entries(shots)) {
       await setShot(page, shot);
@@ -370,6 +378,7 @@ async function measureBrowser(
       await page.screenshot({ path: join(shotDir, `${id}-flyover-end.png`) });
     (samples.flyover ??= { intervals: [], gpus: [] }).intervals.push(...s.intervals);
     samples.flyover!.gpus.push(...s.gpus);
+    flyoverRefocuses.push(...s.refocuses);
   }
   for (const [name, s] of Object.entries(samples))
     paths[name] = {
@@ -378,6 +387,14 @@ async function measureBrowser(
       gpuMsMedian: median(s.gpus),
       longestFrameMs: Math.max(...s.intervals),
       frames: s.intervals.length,
+      // The flyover crosses the square at 1.5 km/s: the focus is rebuilt in slices all the way.
+      ...(name === 'flyover'
+        ? {
+            refocuses: flyoverRefocuses.length,
+            refocusWorkMs: Math.round(flyoverRefocuses.reduce((sum, r) => sum + r.workMs, 0)),
+            refocusSliceMsMax: Math.max(0, ...flyoverRefocuses.map((r) => r.sliceMs)),
+          }
+        : {}),
     };
   // The scene's geometry after every path was drawn.
   const memory = await page.evaluate(() => window.cityflows!.memory3D?.() ?? null);
