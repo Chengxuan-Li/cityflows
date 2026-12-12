@@ -497,3 +497,7 @@ Each toward full detail and speed; each easy to revisit.
   B738 due at 21:14 is still held for approach at 23:00, so its 21:54 departure is not flown.
   Worst delay is 30 min (an SF34 departure at 08:50). Not yet explained; to chase in Phase D.
 - **The showcase gate** at full detail (decision 11).
+- **Far grass on small places (follow-up for main, not this branch).** The procedural lawn and
+  meadow green reads as lime from 3 km and farther on every place, the Altstadt included
+  (decision 27). This branch fades it to the palette's green only on places built round the
+  camera, so other cities keep their pixels; applying it everywhere is for main to decide.
