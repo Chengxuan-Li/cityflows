@@ -221,3 +221,31 @@ Core (lat lon), the Altstadt polygon of luebeck-altstadt.osm: 53.876 10.6895 53.
 53.8612 10.695 53.8655 10.6982 53.871 10.6985 53.8752 10.695
 172,132 nodes, 20,865 ways, 1,211 relations; 24,424,236 bytes, SHA-256
 ad89017bbb22c6fb655ea228c693c9ab12ab84b013852be6b72f4d4edaa9717a
+
+luebeck-region-landcover.osm.gz — Lübeck and surroundings, land cover only (2026-12-12;
+docs/findings/2026-12-12-land-cover): the fields, orchards, heath, wetland, golf, hedges and other
+land cover the app's query of version 14 (the luebeck-region/ tiles) did not ask for. The square of
+luebeck-region/ split the same way into 4 x 4 tiles, each fetched with
+  [out:xml][timeout:300];(way and rel[type=multipolygon] with landuse~"^(grass|meadow|forest|
+  recreation_ground|village_green|allotments|cemetery|farmland|farmyard|orchard|vineyard|
+  plant_nursery|greenhouse_horticulture|flowerbed|greenfield|brownfield|quarry|landfill|
+  animal_keeping)$", natural~"^(wood|scrub|grassland|heath|wetland|fell|moor|beach|sand|shingle|
+  dune|bare_rock|scree|mud)$", leisure~"^(park|garden|pitch|playground|golf_course|dog_park|
+  common)$", golf or amenity=grave_yard; way[barrier=hedge]);(._;>>;);out body;
+one at a time at least 12 s apart (more after a refusal), 2026-12-12T22:22Z to 22:41Z, from
+https://maps.mail.ru/osm/tools/overpass/api/interpreter (t00, t21, t23, t30, t32) and
+https://overpass-api.de/api/interpreter (the others). OSM snapshots 2026-12-12T22:21:19Z to
+22:39:51Z; the file's osm_base is the earliest. The 16 responses merged and deduplicated by id
+(bench/osm-tiles.ts), unchanged: 170,335 nodes, 13,496 ways, 656 relations; 18,497,657 bytes,
+SHA-256 e00b285936e9b3e68d64c4496b286095962242848f6c33f3c33bc40f0da0a607; gzipped (level 9)
+2,739,434 bytes. bench/bundled-cities.ts merges it after the tiles, which win where both hold an
+element.
+
+luebeck-wulfsdorf.osm — Wulfsdorf and Beidendorf, south of Lübeck, Schleswig-Holstein (2026-12-12;
+docs/findings/2026-12-12-land-cover): a land cover test place of fields and hedges (Knicks),
+meadows, scrub, woods, allotments, a reedbed and a nursery.
+Bbox (west, south, east, north): 10.662, 53.814, 10.703, 53.838, about 2.7 km square.
+Query: the app's Overpass query (buildQuery in src/importers/overpass.ts, queryVersion 15), from
+https://overpass-api.de/api/interpreter, 2026-12-12T22:18Z; OSM snapshot 2026-12-12T22:17:17Z.
+21,207 nodes, 4,118 ways, 50 relations; 3,193,789 bytes, SHA-256
+01c1405c0bdb944e601016429e24d892fda95703f35de056c32020df94c52e83

@@ -234,7 +234,7 @@ function styled(base: readonly number[], look: TreeLook) {
 export const blossomShare = 0.12;
 /** Trees that may blossom: the planted ones (mapped, rows, parks, streets). Woods and scrub are
  * beech, oak, hornbeam and ash, whose flowers do not colour the crown. */
-const planted = (tree: Tree) => tree.source !== 'wood' && tree.source !== 'scrub';
+const planted = (tree: Tree) => !['wood', 'scrub', 'shrub', 'hedge'].includes(tree.source);
 
 /** Each tree's crown tone: by its index in the kit's palette (TASK-341), or with the seasonal look
  * by a hash of its position, so neighbours differ and a tree keeps its tone across rebuilds. */

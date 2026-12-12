@@ -35,7 +35,13 @@ import { pointInPolygon, segmentDistance, segmentsIntersect } from '../geo/polyl
 import type { Vec2 } from '../geo/vec2';
 import type { ContextFeature, Road, WalkLink } from '../schema';
 import { boundsOf } from '../render/camera';
-import { overWater, waterwayWidthM, type MapPalette } from '../render/style';
+import {
+  areaColour,
+  contextRank,
+  overWater,
+  waterwayWidthM,
+  type MapPalette,
+} from '../render/style';
 import { currentMS, patch, waterMaterial } from './water-shader';
 
 /**
@@ -383,8 +389,7 @@ const ringSegments = (ring: Vec2[], closed: boolean) =>
 /** The ground's colour at a point as the flat context ground draws it (the topmost land use,
  * green or parking area there, else the canvas), and whether it is green. */
 function landAt(features: readonly ContextFeature[], palette: MapPalette) {
-  const rank = (f: ContextFeature) =>
-    f.class === 'landuse' ? (f.sub === 'path' ? 3.5 : 0) : f.class === 'green' ? 1 : 3;
+  const rank = contextRank;
   const areas = features.filter(
     (f): f is Extract<ContextFeature, { kind: 'area' }> =>
       f.kind === 'area' &&
@@ -419,11 +424,7 @@ function landAt(features: readonly ContextFeature[], palette: MapPalette) {
       )
         best = f;
     }
-    const colour = !best
-      ? palette.background
-      : best.class === 'landuse'
-        ? (palette.context.landuseSub[best.sub ?? ''] ?? palette.context.landuse)
-        : palette.context[best.class as 'green' | 'parking'];
+    const colour = !best ? palette.background : areaColour(best, palette, true);
     return { colour, green: best?.class === 'green' };
   };
 }
@@ -531,7 +532,7 @@ export function* buildWaterSteps(
       ),
     );
   const piers = areaEdges((f) => f.class === 'landuse' && f.sub === 'pier'),
-    beaches = areaEdges((f) => f.class === 'landuse' && f.sub === 'beach'),
+    beaches = areaEdges((f) => overWater(f) && f.sub !== 'pier'),
     harbours = areaEdges((f) => f.class === 'water' && HARBOUR.has(f.sub ?? '')),
     greens = areaEdges((f) => f.class === 'green');
   const canalLines = features.flatMap((f) =>

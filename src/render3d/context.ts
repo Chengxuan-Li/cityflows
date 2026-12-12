@@ -24,7 +24,14 @@ import type { Vec2 } from '../geo/vec2';
 import type { ContextFeature } from '../schema';
 import { groundSurface, surfaceGrain, type Surface } from '../render/vegetation';
 import { grassGlsl, grassUniforms } from './grass';
-import { mapPalettes, overWater, style, waterwayWidthM, type MapPalette } from '../render/style';
+import {
+  areaColour,
+  contextDrawOrder,
+  mapPalettes,
+  style,
+  waterwayWidthM,
+  type MapPalette,
+} from '../render/style';
 import { buildingRingHash, buildingSeed, lampColors, windowLitGlsl } from '../render/lighting';
 import {
   cropRings,
@@ -490,24 +497,6 @@ export function* buildContextSteps(
   };
   let groundCount = 0,
     buildingCount = 0;
-  const order = {
-    tree: -1,
-    street_lamp: -1,
-    elevator: -1,
-    tree_row: -1,
-    landuse: 0,
-    green: 1,
-    water: 2,
-    parking: 3,
-    building: 4,
-    waterway: 5,
-    rail: 6,
-    tram: 7,
-    city_wall: 4,
-    city_gate: 4,
-  };
-  const rank = (f: ContextFeature) =>
-    f.kind === 'area' && f.sub === 'path' ? 3.5 : overWater(f) ? 2.5 : order[f.class];
   // TASK-274: elevators mapped only as nodes, a small shaft from the ground or their tower's.
   const { towers, shafts } = elevatorPoints(features, walk);
   const commercial = features.filter(
@@ -529,7 +518,7 @@ export function* buildContextSteps(
       elevatorShaft(shaft.rings, 0, shaft.topM, shaft.landings, palette).translate(0, base, 0),
     );
   }
-  for (const feature of [...features].sort((a, b) => rank(a) - rank(b))) {
+  for (const feature of contextDrawOrder(features)) {
     if (++built % 16 === 0) yield 'context';
     if (feature.kind === 'point' || feature.class === 'tree_row') continue;
     if (feature.class === 'city_wall' || feature.class === 'city_gate') {
@@ -631,10 +620,7 @@ export function* buildContextSteps(
     let rings: Vec2[][], color: number;
     if (feature.kind === 'area') {
       rings = feature.rings;
-      color =
-        feature.class === 'landuse'
-          ? (palette.context.landuseSub[feature.sub ?? ''] ?? palette.context.landuse)
-          : palette.context[feature.class];
+      color = areaColour(feature, palette, true);
     } else {
       const width =
         feature.class === 'waterway'
@@ -779,62 +765,39 @@ export function buildTerrainGround(
   features: readonly ContextFeature[],
   palette: MapPalette = mapPalettes.light,
 ) {
-  const order = {
-    tree: -1,
-    street_lamp: -1,
-    elevator: -1,
-    tree_row: -1,
-    landuse: 0,
-    green: 1,
-    water: 2,
-    parking: 3,
-    building: 4,
-    waterway: 5,
-    rail: 6,
-    tram: 7,
-    city_wall: 4,
-    city_gate: 4,
-  };
-  // TASK-106's path areas rank between parking and buildings, as in the flat ground.
-  const rank = (f: ContextFeature) =>
-    f.kind === 'area' && f.sub === 'path' ? 3.5 : overWater(f) ? 2.5 : order[f.class];
-  const areas = [...features]
-    .sort((a, b) => rank(a) - rank(b))
-    .flatMap((feature) => {
-      if (feature.kind === 'point' || feature.class === 'tree_row') return [];
-      if (
-        feature.class === 'building' ||
-        feature.class === 'city_wall' ||
-        feature.class === 'city_gate'
-      )
-        return [];
-      let rings: Vec2[][];
-      if (feature.kind === 'area') rings = feature.rings;
-      else {
-        const width =
-          feature.class === 'waterway'
-            ? waterwayWidthM(feature)
-            : feature.class === 'tram'
-              ? 0.45
-              : 0.7;
-        rings = [
-          [
-            ...parallelOffset(feature.line, -width / 2),
-            ...parallelOffset(feature.line, width / 2).reverse(),
-          ],
-        ];
-      }
-      rings = rings.map((ring, i) => (areaD(ring) > 0 === (i === 0) ? ring : [...ring].reverse()));
-      const colour =
-        feature.class === 'landuse'
-          ? (palette.context.landuseSub[feature.sub ?? ''] ?? palette.context.landuse)
-          : feature.class === 'waterway'
-            ? palette.context.water
-            : feature.kind === 'area'
-              ? palette.context[feature.class]
-              : style.context[feature.class];
-      return [{ rings, color: new Color(colour), surface: isWater(feature) ? waterSurface : 0 }];
-    });
+  const areas = contextDrawOrder(features).flatMap((feature) => {
+    if (feature.kind === 'point' || feature.class === 'tree_row') return [];
+    if (
+      feature.class === 'building' ||
+      feature.class === 'city_wall' ||
+      feature.class === 'city_gate'
+    )
+      return [];
+    let rings: Vec2[][];
+    if (feature.kind === 'area') rings = feature.rings;
+    else {
+      const width =
+        feature.class === 'waterway'
+          ? waterwayWidthM(feature)
+          : feature.class === 'tram'
+            ? 0.45
+            : 0.7;
+      rings = [
+        [
+          ...parallelOffset(feature.line, -width / 2),
+          ...parallelOffset(feature.line, width / 2).reverse(),
+        ],
+      ];
+    }
+    rings = rings.map((ring, i) => (areaD(ring) > 0 === (i === 0) ? ring : [...ring].reverse()));
+    const colour =
+      feature.kind === 'area'
+        ? areaColour(feature, palette, true)
+        : feature.class === 'waterway'
+          ? palette.context.water
+          : style.context[feature.class];
+    return [{ rings, color: new Color(colour), surface: isWater(feature) ? waterSurface : 0 }];
+  });
   // TASK-201/514: a ground triangle no edge of an area touches is wholly inside or outside it
   // and needs no clipping (Freiburg's 190,000 triangles took 14 s clipped each).
   const prepared = prepareAreas(areas.map((area) => area.rings));

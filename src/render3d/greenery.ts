@@ -10,6 +10,7 @@ import {
 } from 'three';
 import type { Season } from '../render/lighting';
 import type { City } from '../schema';
+import { modelExtra } from '../render/land-cover';
 import { shrubMeshes, shrubShape, type Shrub, type ShrubShape, type ShrubWeights } from './shrubs';
 import { finish } from './steps';
 
@@ -97,7 +98,7 @@ export function* greenerySteps(
 
   for (const f of features) {
     // No shrubs or beds on a sports pitch.
-    if (f.kind !== 'area' || f.class !== 'green' || f.sub === 'pitch' || !f.rings[0]) continue;
+    if (f.kind !== 'area' || !modelExtra(f, 'plants') || !f.rings[0]) continue;
     const ring = f.rings[0];
     const holes = f.rings.slice(1);
     const c = ring[0]!;
