@@ -84,6 +84,28 @@ it packed, which kept the triangles alive. The tiled layers record shapes as 32-
 on the main thread is the city document (about 40 MB from migration), the compiled network and the
 walk drawing geometry; those are steps 2 and 3.
 
+**Milestone C (2026-12-11), after step 1 and the first parts of steps 2 and 3** (the worker gets the
+simulation view, heat and walk shapes on demand). Same harness; heap sampled every 5 s
+(`performance.memory` counts garbage not yet collected), "after GC" forced through CDP on the main
+thread at ready; the 5 and 8 km windows are ad hoc builds round the Altstadt, not committed.
+
+| | 3 km (w3-3) | 5 km | 8 km | full square |
+| --- | ---: | ---: | ---: | ---: |
+| archive JSON, MB | 25 | 63 | 124 | 287 |
+| before Phase C | ready 18 s, tab peak 2,448 MB | ready 62 s, tab peak 2.8 GB | tab dies past 3.4 GB | dies at 260 s |
+| first 2D frame, s | 7.3 | 17.9 | 33.1 | dies at 315 s, before it |
+| ready to play, s | 19 | 54 | 104 | |
+| main thread after GC at ready, MB | 304 | | 1,169 | (2.7 GB live when it died) |
+| tab peak sampled, MB | 974 | 2,825 | 3,431 | 5,359 |
+| first 3D frame after ready, s | | 10 | not in 6 min | |
+
+The full square is held whole twice over: the main thread keeps the city document (759 MB in
+node) and the compiled city (1,909 MB, of which 15.9 M `{x, y}` points take about 760 MB), and the
+worker keeps the simulation view (1,091 MB, was 2,031) and the simulation's own state. Node
+breakdown of the compiled region: walk graph 418 MB, junctions 201, lanes 151, strips 98, lots 70,
+movements 58, parking spaces 55, the rest shared through per-city caches. The 3D view builds the
+whole place at once (plan Task 5 chunks it).
+
 ## Full-detail import (Task 3)
 
 The whole square at full detail, from the 16-tile extract (124.6 MB of OSM, 16.2 MB gzipped), in
@@ -207,6 +229,17 @@ Each toward full detail and speed; each easy to revisit.
     test fixtures. Phase C instead shrinks what a tab holds, in this order: 2D drawn by tile
     (D3), one compile in the engine worker (D7), a lean main thread (D8); then the far layer, 3D
     by chunk and compact far demand (D4, Task 5, D9). Plan Task 5a has the steps.
+
+14. **Phase C, Milestone C: the full square still does not fit; the next levers.** Step 1 cut the
+    main thread's heap per archive MB from 38 to 12 on the 3 km window and opens the 8 km window,
+    but the full square dies at 315 s. Holding the region whole costs about 2.7 GB on the main
+    thread and 1.5 GB in the worker before anything is drawn. Estimated with the node figures:
+    completing D7 (the worker compiles; the main thread keeps a drawing view) brings the tab to
+    about 3.6 GB, D8 (the document per tile, geometry as typed arrays) to about 2.6 GB, and detail
+    by tile (the walk graph, lots, stalls and strips compiled only for tiles near the camera; the
+    lane network everywhere) to about 1.8 GB. Proposed next: detail by tile first (largest cut,
+    and Phase D's simulation by level of detail needs the same tile seams), then geometry as typed
+    arrays, then D7.
 
 ## Known gaps after Phase B
 

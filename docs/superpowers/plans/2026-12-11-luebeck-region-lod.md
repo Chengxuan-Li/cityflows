@@ -199,11 +199,17 @@ frame, in the owner's Chrome and in the harness. A page cannot raise the tab's h
   T523 window index covers the square with the stated overlap.
 - [x] **Step 2:** Harness: peak heap via CDP, the window opened, no heap flag; gate test (e2e) for
   first 2D and 3D frames; record numbers.
-- [ ] **Step 3:** D3 2D by tile: only what is on screen is triangulated; a tile's Graphics are built
-  when it comes into range at a legible zoom and destroyed when it leaves; re-measure heap per
-  archive MB; try the full square, then 8 km and 5 km windows, in a stock tab.
-- [ ] **Step 4:** D7 compile once; re-measure; try the full square.
-- [ ] **Step 5:** D8 lean main thread; re-measure; try the full square.
+- [x] **Step 3:** D3 2D by tile: `src/render/slim-graphics.ts` (Pixi keeps only a large
+  context's GPU buffers), `src/render/tiled-graphics.ts` (static layers recorded per 500 m tile as
+  32-bit floats, built near the view on maps over 3 km, destroyed far from it; subpaths routed by
+  tile, phases keep draw order); the 3 km window's main thread 966 to 351 MB after load.
+- [ ] **Step 4:** D7, first part done: the worker gets the simulation view (`src/host/sim-view.ts`,
+  no map-only geometry; the engine's state hashes match, `tests/city/T523-sim-view.city.test.ts`):
+  the region's worker copy 2,031 to 1,091 MB. Still open: one compile (the worker compiles; the main
+  thread keeps a drawing view and fetches the rest).
+- [ ] **Step 5:** D8, first part done: heat shapes built when shown, a large map's walk shapes
+  dropped once drawn (3 km window 304 MB). Still open: the city document per tile, geometry as
+  typed arrays.
 - [ ] **Step 6:** D4 far layer, 3D by chunk (Task 5) and D9 compact far demand. Milestone C: the full
   square opens with the camera anywhere, peak JS heap under about 2.5 GB in a stock tab; if not,
   report the numbers and the next lever (for example far tiles network-only), never window switching.
