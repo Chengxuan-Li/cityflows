@@ -14,6 +14,7 @@ import {
   ShapeUtils,
   Vector2,
 } from 'three';
+import { finish } from './steps';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { computeVertexNormals, mergeVertices } from './buffers';
 import { areaD, booleanOpD, ClipType, FillRule } from 'clipper2-ts';
@@ -333,7 +334,12 @@ function merged(geometries: BufferGeometry[]) {
 
 /** Display-only surroundings. Metric x/east, z/south, y/up; roofs retain courtyard holes. The
  * walk network gives the levels an elevator serves (TASK-263). */
-export function buildContext(
+export function buildContext(...args: Parameters<typeof buildContextSteps>) {
+  return finish(buildContextSteps(...args));
+}
+
+/** `buildContext` a few features at a time (steps.ts, TASK-523). */
+export function* buildContextSteps(
   features: readonly ContextFeature[],
   terrain?: Terrain,
   groundMeshes = true,
@@ -342,6 +348,7 @@ export function buildContext(
   aerodrome = false,
 ) {
   const start = performance.now();
+  let built = 0;
   const buildings: BufferGeometry[] = [],
     detailed: BufferGeometry[] = [],
     ground: BufferGeometry[] = [];
@@ -387,6 +394,7 @@ export function buildContext(
     );
   }
   for (const feature of [...features].sort((a, b) => rank(a) - rank(b))) {
+    if (++built % 16 === 0) yield;
     if (feature.kind === 'point' || feature.class === 'tree_row') continue;
     if (feature.class === 'city_wall' || feature.class === 'city_gate') {
       const ring = strip(feature.line, -1, 1);

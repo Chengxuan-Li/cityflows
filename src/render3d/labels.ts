@@ -1,4 +1,4 @@
-import { inFocus, type Focus } from '../render/focus';
+import { focusSource, inFocus, type Focus } from '../render/focus';
 import {
   CanvasTexture,
   DoubleSide,
@@ -1116,6 +1116,9 @@ export class Labels3D {
   private atlas: LabelAtlas | undefined;
   private city: CompiledCity | undefined;
   private source: CityGeometry | undefined;
+  private focus: Focus | undefined;
+  /** The city's label candidates; `candidates` those in the focus. */
+  private all: LabelCandidate[] = [];
   private candidates: readonly LabelCandidate[] = [];
   private lines: LabelLines = new Map();
   private pointHeight: (p: Vec2) => number = () => 0;
@@ -1176,15 +1179,19 @@ export class Labels3D {
     heights: ReturnType<typeof cityHeights>,
     focus?: Focus,
   ) {
-    if (city !== this.city || source !== this.source) {
-      // TASK-523: on a place built round the camera (render/focus.ts), the labels there.
-      this.candidates = labelCandidates(city, source).filter((c) =>
-        inFocus(focus, 'line' in c ? c.line : [c.pos]),
-      );
-      this.areas = pointAreas(city, source, this.candidates);
+    // TASK-523: on a place built round the camera (render/focus.ts), the labels and occluders
+    // there; a refocus filters the city's candidates again.
+    const focused = focusSource(source, focus);
+    if (city !== this.city || source !== this.source || focus !== this.focus) {
+      if (city !== this.city || source !== this.source) this.all = labelCandidates(city, source);
+      this.candidates = focus
+        ? this.all.filter((c) => inFocus(focus, 'line' in c ? c.line : [c.pos]))
+        : this.all;
+      this.areas = pointAreas(city, focused, this.candidates);
     }
     this.city = city;
     this.source = source;
+    this.focus = focus;
     // A street label sits on the road surface: decks and ramps at their height.
     const surface = new Map<Vec2, number>();
     for (const road of city.roads) {
@@ -1204,7 +1211,7 @@ export class Labels3D {
     this.pointHeight = (p) => heights.terrain.groundAt(p.x, p.y);
     this.lines = sampleLines(this.candidates, (p) => surface.get(p) ?? this.pointHeight(p));
     this.buildings = new Occluders(
-      buildingPrisms(source.context?.features ?? [], heights.terrain, city.walk),
+      buildingPrisms(focused.context?.features ?? [], heights.terrain, city.walk),
     );
     this.decks = new Occluders(deckPrisms(city, heights));
     this.placed = [];

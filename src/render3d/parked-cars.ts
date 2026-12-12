@@ -9,6 +9,7 @@ import {
   type BufferGeometry,
 } from 'three';
 import type { CompiledCity } from '../network';
+import type { Focus } from '../render/focus';
 import { occupiedSpaces, parkedColour } from '../render/parked-cars';
 import { style } from '../render/style';
 import type { ParkedCarsSnapshot } from '../render/types';
@@ -30,10 +31,13 @@ export class ParkedCars3D {
   private byClass = false;
   private zoom = 1;
 
+  /** TASK-523: on a place built round the camera (render/focus.ts), the cars in its focus only,
+   * and no dots: from afar, a whole region's parked cars drew as coloured specks and strips. */
   constructor(
     private readonly city: CompiledCity,
     private readonly heights: ReturnType<typeof cityHeights>,
     modelGeometries: readonly BufferGeometry[],
+    private focus?: Focus,
   ) {
     this.mesh = new InstancedMesh(
       new BoxGeometry(1, 1, 1).translate(0, 0.5, 0),
@@ -62,10 +66,22 @@ export class ParkedCars3D {
 
   setSnapshot(snapshot: ParkedCarsSnapshot | null) {
     this.snapshot = snapshot;
-    this.spaces = occupiedSpaces(snapshot, this.city.parkingSpaces?.length ?? 0);
+    const spaces = this.city.parkingSpaces ?? [];
+    const focus = this.focus;
+    this.spaces = occupiedSpaces(snapshot, spaces.length);
+    if (focus)
+      this.spaces = this.spaces.filter((index) => {
+        const { x, y } = spaces[index]!.position;
+        return x >= focus.minX && x <= focus.maxX && y >= focus.minY && y <= focus.maxY;
+      });
     if (snapshot)
       this.detail.reserve(this.spaces.length, (i) => this.modelAt(snapshot, this.spaces[i]!));
     this.update();
+  }
+
+  setFocus(focus: Focus) {
+    this.focus = focus;
+    this.setSnapshot(this.snapshot);
   }
 
   private modelAt(snapshot: ParkedCarsSnapshot, space: number) {
@@ -87,8 +103,9 @@ export class ParkedCars3D {
 
   private update() {
     this.detailDirty = true;
-    this.mesh.count = this.spaces.length;
-    if (!this.snapshot) return;
+    const dots = this.zoom < style.detailZoom;
+    this.mesh.count = this.focus && dots ? 0 : this.spaces.length;
+    if (!this.snapshot || !this.mesh.count) return;
     for (const [instance, index] of this.spaces.entries()) {
       const space = this.city.parkingSpaces![index]!;
       const road = this.city.roads[this.city.lanes[space.lane]!.road]!;
@@ -98,7 +115,7 @@ export class ParkedCars3D {
       this.transform.position.set(space.position.x, z + 0.015, space.position.y);
       this.transform.rotation.set(0, -space.heading, 0);
       const dimensions = style.vehicleClasses[vehicleClasses[this.snapshot.vclass[index]!]!];
-      const dot = this.zoom < style.detailZoom;
+      const dot = dots;
       const diameter = (2 * style.vehicleDotRadiusPx) / this.zoom;
       this.transform.scale.set(
         dot ? diameter : dimensions.lengthM,

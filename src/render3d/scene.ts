@@ -47,7 +47,7 @@ import {
 } from '../render/types';
 import type { PresentationSnapshot } from '../render/vehicle-pose';
 import { Basemap3D } from './basemap';
-import { buildGeometry, buildMapContext, buildPlaces } from './geometry';
+import { buildGeometry, buildGeometrySteps, buildMapContext, buildPlaces } from './geometry';
 import { pickLane3D, pickVehicle3D, vehicleScreenPoint } from './picking';
 import { signalMountM, signalRotationY } from './signals';
 import { buildBeacons } from './markings';
@@ -162,6 +162,35 @@ function disposeExtras(extras: StyleExtras) {
   extras.plants.dispose();
 }
 
+/**
+ * Snow on the carriageway: a fifth of the cover, grey slush. Winter service ploughs and grits
+ * the roads first and traffic melts and throws off the rest, so roads stay darker than the
+ * snowy ground; footways, cleared by the frontagers along a narrow path, half; car parks,
+ * cleared round the parked cars, 0.6; airside paving, cleared under the airport's snow plan
+ * (ICAO Annex 14), as roads.
+ */
+/** The meshes under `root`, with their geometries, materials and maps, freed. */
+function disposeObject(root: Object3D) {
+  root.traverse((object) => {
+    if (object instanceof Mesh) {
+      object.geometry.dispose();
+      const materials = Array.isArray(object.material) ? object.material : [object.material];
+      for (const material of materials) {
+        if (material instanceof MeshLambertMaterial || material instanceof MeshBasicMaterial)
+          material.map?.dispose();
+        material.dispose();
+      }
+      if (object instanceof InstancedMesh) object.dispose();
+    }
+  });
+}
+
+/** TASK-523: how long a frame builds the next focus (steps.ts). */
+const REFOCUS_BUDGET_MS = 6;
+
+const ROAD_SNOW = 0.2,
+  FOOT_SNOW = 0.5,
+  LOT_SNOW = 0.6;
 export class Scene3D {
   private readonly scene = new Scene();
   private readonly demand = new FrameDemand();
@@ -241,6 +270,14 @@ export class Scene3D {
   private railSelection: string | undefined;
   private source: CityGeometry | undefined;
   private geometry: ReturnType<typeof buildGeometry> | undefined;
+  /** TASK-523: the next focus, built a few milliseconds a frame while the last one draws. */
+  private refocus: { focus: Focus; steps: Steps<NonNullable<Scene3D['geometry']>> } | undefined;
+  /** TASK-523: the objects made from the focus's geometry, which a refocus replaces. */
+  private focused: Object3D[] = [];
+  /** Lights over rail and tram platforms (a refocus draws the night lights again). */
+  private platformPools: LightPoint[] = [];
+  /** Signal poles, arms and boxes, which cast shadows with the furniture. */
+  private signalPosts: InstancedMesh[] = [];
   /** TASK-523: where a place compiled by detail is built (`render/focus.ts`). */
   private focus: Focus | undefined;
   private vegetation: ReturnType<typeof buildVegetation> | undefined;
@@ -419,16 +456,10 @@ export class Scene3D {
     this.invalidate();
   }
 
-  setCity(
-    city: CompiledCity,
-    source: CityGeometry,
-    terrainEnabled = this.terrainEnabled,
-    refocus = false,
-  ) {
+  setCity(city: CompiledCity, source: CityGeometry, terrainEnabled = this.terrainEnabled) {
     city = paintedCity(city);
     this.terrainEnabled = terrainEnabled;
     if (
-      !refocus &&
       this.city === city &&
       this.source === source &&
       this.renderedTerrain === this.terrainEnabled &&
@@ -438,6 +469,7 @@ export class Scene3D {
     this.invalidate();
     const start = performance.now();
     this.shadowView = '';
+    this.refocus = undefined;
     this.disposeContent();
     if (this.city !== city) {
       this.vehicles.clear();
@@ -455,8 +487,6 @@ export class Scene3D {
       this.terrainEnabled ? source : { ...source, terrain: undefined },
     );
     this.builtPalette = this.palette;
-    // A refocus builds the same city again: its heights stay.
-    const heights = refocus ? this.geometry?.heights : undefined;
     // TASK-523: the old build's arrays go before the new one is made, not after (a disposed
     // geometry keeps its arrays while referenced): on a large place both did not fit at once.
     this.geometry = undefined;
@@ -467,10 +497,9 @@ export class Scene3D {
       Boolean(renderedSource.terrain),
       this.palette,
       this.focus,
-      heights,
     ));
     const terrain = geometry.heights.terrain;
-    const platformPools: LightPoint[] = [];
+    this.platformPools = [];
     this.rail = buildRail(city, renderedSource, geometry.heights);
     this.crossingStates = undefined;
     if (city.rail) {
@@ -502,7 +531,7 @@ export class Scene3D {
         for (const material of [mesh.material].flat())
           if (material instanceof MeshBasicMaterial) material.userData.lit = true;
       for (const p of platformLights(city, tramStops))
-        platformPools.push({
+        this.platformPools.push({
           ...p,
           z:
             terrain.groundAt(p.x, p.y) +
@@ -556,7 +585,12 @@ export class Scene3D {
     this.parking.group.visible = this.parkingVisible;
     this.parking.setCounts(this.parkingCounts);
     this.content.add(this.parking.group);
-    this.parkedCars = new ParkedCars3D(city, geometry.heights, this.vehicles.modelGeometries);
+    this.parkedCars = new ParkedCars3D(
+      city,
+      geometry.heights,
+      this.vehicles.modelGeometries,
+      this.focus,
+    );
     this.parkedCars.group.visible = this.parkedVisible;
     this.parkedCars.setStyle(this.getView().zoom, this.colourByClass);
     this.parkedCars.setSnapshot(this.parkedSnapshot);
@@ -576,56 +610,15 @@ export class Scene3D {
     }
     this.source = source;
     this.renderedTerrain = this.terrainEnabled;
-    // TASK-513: `lies`, the share of the weather's snow cover that lies on the surface (snow.ts).
-    const add = (shape: BufferGeometry, color: number, shadow = true, lies?: number) => {
-      const mesh = new Mesh(shape, new MeshLambertMaterial({ color, side: DoubleSide }));
-      if (lies !== undefined) snowy(mesh.material, lies);
-      mesh.receiveShadow = true;
-      mesh.castShadow = shadow;
-      this.content.add(mesh);
-      return mesh;
-    };
-    // Large airfields share the same opaque asphalt texture across road surfaces. Drawing
-    // an untextured copy underneath repeats the entire road and its shadow pass.
-    // Snow on the carriageway: a fifth of the cover, grey slush. Winter service ploughs and grits
-    // the roads first and traffic melts and throws off the rest, so roads stay darker than the
-    // snowy ground; footways, cleared by the frontagers along a narrow path, half; car parks,
-    // cleared round the parked cars, 0.6; airside paving, cleared under the airport's snow plan
-    // (ICAO Annex 14), as roads.
-    const roadSnow = 0.2,
-      footSnow = 0.5,
-      lotSnow = 0.6;
-    if (!city.airside) add(geometry.surfaces, style.asphalt, !terrain.grid, roadSnow);
-    if (terrain.grid) {
-      // Ground asphalt cannot cast a useful shadow onto itself. Only decks and
-      // raised approaches enter the shadow pass; their visible mesh is unchanged.
-      const positions: number[] = [],
-        p = geometry.surfaces.getAttribute('position');
-      const count = geometry.surfaces.index?.count ?? p.count;
-      for (let i = 0; i < count; i += 3) {
-        const indices = [0, 1, 2].map((j) => geometry.surfaces.index?.getX(i + j) ?? i + j);
-        if (!indices.some((j) => p.getY(j) - terrain.groundAt(p.getX(j), p.getZ(j)) > 0.3))
-          continue;
-        for (const j of indices) positions.push(p.getX(j), p.getY(j), p.getZ(j));
-      }
-      const caster = new Mesh(
-        new BufferGeometry().setAttribute('position', new Float32BufferAttribute(positions, 3)),
-        new MeshBasicMaterial({
-          side: DoubleSide,
-          colorWrite: false,
-          depthWrite: false,
-        }),
-      );
-      caster.castShadow = true;
-      caster.layers.set(vehicleShadowLayer);
-      this.content.add(caster);
-    }
-    const asphalt = add(geometry.surfaces, style.asphalt, !terrain.grid, roadSnow);
+    const add = (shape: BufferGeometry, color: number, shadow = true, lies?: number) =>
+      this.addMesh(shape, color, shadow, lies);
+    this.focused = [];
+    this.addSurfaces(city, geometry);
     const walk = buildWalk(city, renderedSource, geometry.heights);
     this.walk = {
-      sidewalks: add(walk.sidewalks, this.palette.walk.sidewalk, false, footSnow),
-      footways: add(walk.footways, this.palette.walk.footway, false, footSnow),
-      steps: add(walk.steps, this.palette.walk.steps, false, footSnow),
+      sidewalks: add(walk.sidewalks, this.palette.walk.sidewalk, false, FOOT_SNOW),
+      footways: add(walk.footways, this.palette.walk.footway, false, FOOT_SNOW),
+      steps: add(walk.steps, this.palette.walk.steps, false, FOOT_SNOW),
     };
     const footbridges = buildFootbridges(city, renderedSource, geometry.heights);
     this.footbridges = footbridges.group;
@@ -633,163 +626,20 @@ export class Scene3D {
     this.content.add(footbridges.group);
     this.canvas.dataset.footbridges = JSON.stringify(footbridges.counts);
     this.setWalkLayers(this.walkVisibility.sidewalks, this.walkVisibility.footways);
-    asphalt.material.map = surfaceTexture('asphalt');
-    const placementStart = performance.now();
-    const details = focusDetails(placeDetails(city, source, detailFocus(city)), this.focus);
-    const placed = details.trees;
-    this.canvas.dataset.treePlacementMs = String(performance.now() - placementStart);
-    this.treeCounts = placed.counts;
-    this.canvas.dataset.treeCounts = JSON.stringify(placed.counts);
-    this.canvas.dataset.treeCap = String(placed.capped);
-    // TASK-509: none in a rail cutting, where the ground is open.
-    this.trees = {
-      trees: placed.trees.filter((t) => !this.rail?.inCutting(t.pos)),
-      groundAt: (p) => terrain.groundAt(p.x, p.y),
-    };
-    this.treeLook = '';
-    this.buildTrees();
-    const streetStart = performance.now();
-    const furniture = details.street;
-    this.streetCounts = furniture.counts;
-    this.canvas.dataset.streetCounts = JSON.stringify(furniture.counts);
-    this.canvas.dataset.streetPlacementMs = String(performance.now() - streetStart);
-    this.street = buildStreet(furniture, city, geometry.heights);
-    this.street.signs.add(buildBeacons(city, renderedSource, geometry.heights));
-    this.content.add(this.street.group);
-    this.night = {
-      lampPools: buildPools(this.street.lampLights.map((l) => l.pool)),
-      lampHalos: buildHalos(this.street.lampLights.map((l) => l.halo)),
-      platformPools: buildPools(platformPools),
-      signalHalos: buildHalos(
-        geometry.heads.map((head) => ({
-          x: head.x,
-          y: head.y,
-          z: head.height + signalMountM,
-          radiusM: 0.75,
-          color: style.signalRed,
-        })),
-      ),
-    };
-    this.content.add(...Object.values(this.night));
-    this.canvas.dataset.nightLights = JSON.stringify(
-      Object.fromEntries(Object.entries(this.night).map(([key, mesh]) => [key, mesh.count])),
-    );
-    reflect(add(geometry.slabs, 0x899b99));
-    const paint = add(geometry.markings, 0xffffff, false, roadSnow);
-    paint.material.vertexColors = true;
-    this.paint = [
-      paint,
-      add(geometry.crossings, markingThemes[cityMarkingTheme(source)].colors.stop, false, roadSnow),
-    ];
+    this.addDetails(city, source, renderedSource, geometry);
     const lots = lotGeometry(city, renderedSource, terrain);
-    this.lotSurface = add(lots.surface, this.palette.context.parking, false, lotSnow);
+    this.lotSurface = add(lots.surface, this.palette.context.parking, false, LOT_SNOW);
     const strips = stripGeometry(city, renderedSource, geometry.heights);
-    add(strips.surface, style.context.parking, false, lotSnow);
-    add(strips.paint, style.stall, false, lotSnow);
-    this.parkingStalls = add(lots.paint, style.stall, false, lotSnow);
+    add(strips.surface, style.context.parking, false, LOT_SNOW);
+    add(strips.paint, style.stall, false, LOT_SNOW);
+    this.parkingStalls = add(lots.paint, style.stall, false, LOT_SNOW);
     this.parkingStalls.visible = this.parkingStallsVisible;
     this.canvas.dataset.parkingStalls = String(
       this.parkingStallsVisible
         ? (city.lots?.reduce((sum, lot) => sum + lot.stallCount, 0) ?? 0)
         : 0,
     );
-    // Open ground, roofs and place areas take the whole cover.
-    const places = add(geometry.places, 0xffffff, false, 1);
-    places.material.vertexColors = true;
-    places.name = 'places';
-    places.visible = this.placesVisible;
-    if (geometry.airside)
-      add(geometry.airside, 0xffffff, false, roadSnow).material.vertexColors = true;
-    this.buildings = add(
-      this.buildingDetails ? geometry.context.detailedBuildings : geometry.context.buildings,
-      0xffffff,
-    );
-    this.buildings.material.dispose();
-    this.buildings.material = snowy(buildingMaterial(this.palette.buildings.window), 1);
-    this.buildings.material.side = DoubleSide;
-    this.canvas.dataset.contextBuildMs = geometry.context.buildMs.toFixed(1);
-    this.canvas.dataset.buildingTriangles = JSON.stringify(geometry.context.buildingTriangles);
-    this.canvas.dataset.roofStats = JSON.stringify(geometry.context.roofStats);
-    this.canvas.dataset.buildingDetails = String(this.buildingDetails);
-    this.surroundings = add(geometry.context.ground, 0xffffff, false);
-    this.surroundings.material.vertexColors = true;
-    this.surroundings.material.dispose();
-    this.surroundings.material = snowy(groundMaterial(), 1);
-    // Broad terrain first, then water/green and lines, in one ordered mesh.
-    // It cannot write depth against itself where context areas overlap.
-    this.surroundings.material.depthWrite = false;
-    // Tiles are transparent too: keep terrain after them even at full opacity.
-    this.surroundings.material.transparent = true;
-    this.surroundings.renderOrder = 3;
-    this.setSurroundings(this.surroundingsVisible, this.buildingsVisible);
-    const transform = new Object3D();
-    const piers = new InstancedMesh(
-      new BoxGeometry(1.2, 1, 1.2),
-      new MeshLambertMaterial({ color: PIER_COLOUR }),
-      geometry.piers.length,
-    );
-    this.pierSpots = geometry.piers;
-    geometry.piers.forEach((pier, i) => {
-      transform.position.set(pier.x, pier.base + pier.height / 2, pier.y);
-      transform.scale.set(1, pier.height, 1);
-      transform.updateMatrix();
-      piers.setMatrixAt(i, transform.matrix);
-    });
-    piers.castShadow = piers.receiveShadow = true;
-    this.content.add(piers);
-    // TASK-512: bridges, their piers and the buildings show in the water.
-    reflect(
-      piers,
-      this.buildings,
-      this.footbridges,
-      this.rail?.group.getObjectByName('rail-structures'),
-    );
-    const poles = new InstancedMesh(
-      new BoxGeometry(0.15, 6, 0.15),
-      new MeshLambertMaterial({ color: 0x637773 }),
-      geometry.supports.length,
-    );
-    const arms = new InstancedMesh(
-      new BoxGeometry(1, 1, 1),
-      new MeshLambertMaterial({ color: 0x637773 }),
-      geometry.supports.length,
-    );
-    const boxes = new InstancedMesh(
-      new BoxGeometry(0.55, 0.95, 0.4),
-      new MeshLambertMaterial({ color: 0x344843 }),
-      geometry.heads.length,
-    );
-    this.lamps = new InstancedMesh(
-      new PlaneGeometry(0.32, 0.32).translate(0, 0, 0.205),
-      new MeshBasicMaterial(),
-      geometry.heads.length,
-    );
-    (this.lamps.material as MeshBasicMaterial).userData.lit = true;
-    transform.scale.setScalar(1);
-    geometry.supports.forEach((support, i) => {
-      transform.position.set(support.x, support.height + support.clearanceM / 2, support.y);
-      transform.updateMatrix();
-      poles.setMatrixAt(i, transform.matrix);
-      const from = new Vector3(support.x, support.height + support.clearanceM, support.y);
-      const to = new Vector3(support.end.x, support.end.height + support.clearanceM, support.end.y);
-      const direction = to.clone().sub(from);
-      transform.position.copy(from).add(to).multiplyScalar(0.5);
-      transform.quaternion.setFromUnitVectors(new Vector3(0, 1, 0), direction.clone().normalize());
-      transform.scale.set(0.12, direction.length(), 0.12);
-      transform.updateMatrix();
-      arms.setMatrixAt(i, transform.matrix);
-      transform.rotation.set(0, 0, 0);
-      transform.scale.setScalar(1);
-    });
-    geometry.heads.forEach((head, i) => {
-      transform.position.set(head.x, head.height + signalMountM, head.y);
-      transform.rotation.set(0, signalRotationY(head.heading), 0);
-      transform.updateMatrix();
-      boxes.setMatrixAt(i, transform.matrix);
-      this.lamps!.setMatrixAt(i, transform.matrix);
-    });
-    poles.castShadow = arms.castShadow = boxes.castShadow = true;
-    this.content.add(poles, arms, boxes, this.lamps);
+    this.addGround(geometry);
     this.walkSignals = buildWalkSignals(city, geometry.heights);
     this.content.add(this.walkSignals.group);
     geometry.surfaces.computeBoundingBox();
@@ -855,12 +705,12 @@ export class Scene3D {
         this.palette,
       );
       surface.dispose();
-      this.surroundings.geometry.dispose();
-      this.surroundings.material.forceSinglePass = true;
+      this.surroundings!.geometry.dispose();
+      this.surroundings!.material.forceSinglePass = true;
       this.updateTerrainBackdrop();
     }
     this.setBelowGround(this.belowGround);
-    this.labels.setCity(city, focusSource(source, this.focus), geometry.heights, this.focus);
+    this.labels.setCity(city, source, geometry.heights, this.focus);
     this.updateLabelDataset();
     this.signalCity = city;
     this.lastSignalKey = '';
@@ -872,12 +722,7 @@ export class Scene3D {
     this.camera.position.y += groundHeight - this.controls.target.y;
     this.controls.target.y = groundHeight;
     this.canvas.dataset.meshes = String(this.content.children.length + 1);
-    this.furniture = [];
-    for (const group of [this.street.group, this.walkSignals.group])
-      group.traverse((object) => {
-        if (object instanceof Mesh && object.castShadow) this.furniture.push(object);
-      });
-    this.furniture.push(poles, arms, boxes);
+    this.collectFurniture();
     this.applyCasters();
     this.lightKey = '';
     this.applyLight();
@@ -886,6 +731,339 @@ export class Scene3D {
   }
 
   /** TASK-341: the trees in the settings' look, rebuilt only when it changes. */
+  /** TASK-523: once the camera's target is `FOCUS_MOVE_M` from the focus, builds the geometry
+   * round it a few milliseconds a frame (steps.ts) while the old focus draws, then swaps. A target
+   * that moves on as far again starts the build over round it. */
+  private followFocus() {
+    const aim = this.controls.target;
+    const far = (focus: Focus) =>
+      Math.hypot(aim.x - focus.centre.x, aim.z - focus.centre.y) > FOCUS_MOVE_M;
+    if (!this.focus || !this.city || !this.source || !this.geometry) return;
+    if (far(this.focus) && (!this.refocus || far(this.refocus.focus))) {
+      const focus = focusAround({ x: aim.x, y: aim.z });
+      const source = this.source;
+      const rendered = withRoundaboutIslands(
+        this.terrainEnabled ? source : { ...source, terrain: undefined },
+      );
+      this.refocus = {
+        focus,
+        steps: buildGeometrySteps(
+          this.city,
+          rendered,
+          Boolean(rendered.terrain),
+          this.palette,
+          focus,
+          this.geometry.heights,
+        ),
+      };
+    }
+    if (!this.refocus) return;
+    const built = advance(this.refocus.steps, REFOCUS_BUDGET_MS);
+    if (!built) {
+      this.invalidate();
+      return;
+    }
+    const { focus } = this.refocus;
+    this.refocus = undefined;
+    this.swapFocus(focus, built.value);
+  }
+
+  /** TASK-523: the focus's objects made again from `geometry`, built round `focus`. */
+  private swapFocus(focus: Focus, geometry: NonNullable<Scene3D['geometry']>) {
+    const start = performance.now();
+    const city = this.city!,
+      source = this.source!;
+    const renderedSource = withRoundaboutIslands(
+      this.terrainEnabled ? source : { ...source, terrain: undefined },
+    );
+    this.disposeFocused();
+    this.focus = focus;
+    this.canvas.dataset.focus = `${focus.centre.x.toFixed(0)},${focus.centre.y.toFixed(0)}`;
+    this.geometry = geometry;
+    this.parkedCars?.setFocus(focus);
+    this.updateParkedDataset();
+    this.addSurfaces(city, geometry);
+    this.addDetails(city, source, renderedSource, geometry);
+    this.addGround(geometry);
+    this.water = renderedSource.terrain
+      ? undefined
+      : this.addWater(focusSource(renderedSource, focus), this.palette);
+    this.applyWater();
+    this.setBelowGround(this.belowGround);
+    this.labels.setCity(city, source, geometry.heights, focus);
+    this.updateLabelDataset();
+    this.lastSignalKey = '';
+    this.collectFurniture();
+    this.applyCasters();
+    this.lightKey = '';
+    this.applyLight();
+    this.snowShown = undefined;
+    this.compilePending = true;
+    this.shadowView = '';
+    this.invalidate();
+    this.canvas.dataset.swapMs = (performance.now() - start).toFixed(1);
+  }
+
+  /** Drops the focus's objects (`swapFocus`). */
+  private disposeFocused() {
+    this.disposeStyleExtras();
+    if (this.geometry && this.buildings) {
+      const context = this.geometry.context;
+      (this.buildings.geometry === context.buildings
+        ? context.detailedBuildings
+        : context.buildings
+      ).dispose();
+    }
+    for (const object of this.focused.splice(0)) {
+      object.removeFromParent();
+      disposeObject(object);
+    }
+    this.removeWater();
+  }
+
+  private removeWater() {
+    if (!this.water) return;
+    for (const mesh of [
+      this.water.body,
+      this.water.footprint,
+      this.water.surface,
+      ...(this.water.surface.children as Mesh<BufferGeometry, MeshLambertMaterial>[]),
+    ]) {
+      mesh.removeFromParent();
+      mesh.geometry.dispose();
+      mesh.material.dispose();
+    }
+    this.water = undefined;
+  }
+
+  /** The furniture that casts shadows (`applyCasters`). */
+  private collectFurniture() {
+    this.furniture = [];
+    for (const group of [this.street?.group, this.walkSignals?.group])
+      group?.traverse((object) => {
+        if (object instanceof Mesh && object.castShadow) this.furniture.push(object);
+      });
+    this.furniture.push(...this.signalPosts);
+  }
+
+  /** TASK-513: `lies`, the share of the weather's snow cover that lies on the surface (snow.ts). */
+  private addMesh(shape: BufferGeometry, color: number, shadow = true, lies?: number) {
+    const mesh = new Mesh(shape, new MeshLambertMaterial({ color, side: DoubleSide }));
+    if (lies !== undefined) snowy(mesh.material, lies);
+    mesh.receiveShadow = true;
+    mesh.castShadow = shadow;
+    this.content.add(mesh);
+    return mesh;
+  }
+  /** TASK-523: an object built from the focus's geometry, which a refocus replaces. */
+  private addFocused<T extends Object3D>(object: T): T {
+    this.content.add(object);
+    this.focused.push(object);
+    return object;
+  }
+  private addFocusMesh(shape: BufferGeometry, color: number, shadow = true, lies?: number) {
+    return this.addFocused(this.addMesh(shape, color, shadow, lies));
+  }
+
+  /** The road surfaces. */
+  private addSurfaces(city: CompiledCity, geometry: NonNullable<Scene3D['geometry']>) {
+    const terrain = geometry.heights.terrain;
+    // Large airfields share the same opaque asphalt texture across road surfaces. Drawing
+    // an untextured copy underneath repeats the entire road and its shadow pass.
+    if (!city.airside)
+      this.addFocusMesh(geometry.surfaces, style.asphalt, !terrain.grid, ROAD_SNOW);
+    if (terrain.grid) {
+      // Ground asphalt cannot cast a useful shadow onto itself. Only decks and
+      // raised approaches enter the shadow pass; their visible mesh is unchanged.
+      const positions: number[] = [],
+        p = geometry.surfaces.getAttribute('position');
+      const count = geometry.surfaces.index?.count ?? p.count;
+      for (let i = 0; i < count; i += 3) {
+        const indices = [0, 1, 2].map((j) => geometry.surfaces.index?.getX(i + j) ?? i + j);
+        if (!indices.some((j) => p.getY(j) - terrain.groundAt(p.getX(j), p.getZ(j)) > 0.3))
+          continue;
+        for (const j of indices) positions.push(p.getX(j), p.getY(j), p.getZ(j));
+      }
+      const caster = new Mesh(
+        new BufferGeometry().setAttribute('position', new Float32BufferAttribute(positions, 3)),
+        new MeshBasicMaterial({
+          side: DoubleSide,
+          colorWrite: false,
+          depthWrite: false,
+        }),
+      );
+      caster.castShadow = true;
+      caster.layers.set(vehicleShadowLayer);
+      this.addFocused(caster);
+    }
+    const asphalt = this.addFocusMesh(geometry.surfaces, style.asphalt, !terrain.grid, ROAD_SNOW);
+    asphalt.material.map = surfaceTexture('asphalt');
+  }
+
+  /** Trees, street furniture, night lights, slabs and paint. */
+  private addDetails(
+    city: CompiledCity,
+    source: CityGeometry,
+    renderedSource: CityGeometry,
+    geometry: NonNullable<Scene3D['geometry']>,
+  ) {
+    const terrain = geometry.heights.terrain;
+    const placementStart = performance.now();
+    const details = focusDetails(placeDetails(city, source, detailFocus(city)), this.focus);
+    const placed = details.trees;
+    this.canvas.dataset.treePlacementMs = String(performance.now() - placementStart);
+    this.treeCounts = placed.counts;
+    this.canvas.dataset.treeCounts = JSON.stringify(placed.counts);
+    this.canvas.dataset.treeCap = String(placed.capped);
+    // TASK-509: none in a rail cutting, where the ground is open.
+    this.trees = {
+      trees: placed.trees.filter((t) => !this.rail?.inCutting(t.pos)),
+      groundAt: (p) => terrain.groundAt(p.x, p.y),
+    };
+    this.treeLook = '';
+    this.buildTrees();
+    const streetStart = performance.now();
+    const furniture = details.street;
+    this.streetCounts = furniture.counts;
+    this.canvas.dataset.streetCounts = JSON.stringify(furniture.counts);
+    this.canvas.dataset.streetPlacementMs = String(performance.now() - streetStart);
+    this.street = buildStreet(furniture, city, geometry.heights);
+    this.street.signs.add(buildBeacons(city, renderedSource, geometry.heights));
+    this.addFocused(this.street.group);
+    this.night = {
+      lampPools: buildPools(this.street.lampLights.map((l) => l.pool)),
+      lampHalos: buildHalos(this.street.lampLights.map((l) => l.halo)),
+      platformPools: buildPools(this.platformPools),
+      signalHalos: buildHalos(
+        geometry.heads.map((head) => ({
+          x: head.x,
+          y: head.y,
+          z: head.height + signalMountM,
+          radiusM: 0.75,
+          color: style.signalRed,
+        })),
+      ),
+    };
+    for (const mesh of Object.values(this.night)) this.addFocused(mesh);
+    this.canvas.dataset.nightLights = JSON.stringify(
+      Object.fromEntries(Object.entries(this.night).map(([key, mesh]) => [key, mesh.count])),
+    );
+    reflect(this.addFocusMesh(geometry.slabs, 0x899b99));
+    const paint = this.addFocusMesh(geometry.markings, 0xffffff, false, ROAD_SNOW);
+    paint.material.vertexColors = true;
+    this.paint = [
+      paint,
+      this.addFocusMesh(
+        geometry.crossings,
+        markingThemes[cityMarkingTheme(source)].colors.stop,
+        false,
+        ROAD_SNOW,
+      ),
+    ];
+  }
+
+  /** Place tints, airside paving, buildings, the surroundings, piers and signals. */
+  private addGround(geometry: NonNullable<Scene3D['geometry']>) {
+    // Open ground, roofs and place areas take the whole cover.
+    const places = this.addFocusMesh(geometry.places, 0xffffff, false, 1);
+    places.material.vertexColors = true;
+    places.name = 'places';
+    places.visible = this.placesVisible;
+    if (geometry.airside)
+      this.addFocusMesh(geometry.airside, 0xffffff, false, ROAD_SNOW).material.vertexColors = true;
+    this.buildings = this.addFocusMesh(
+      this.buildingDetails ? geometry.context.detailedBuildings : geometry.context.buildings,
+      0xffffff,
+    );
+    this.buildings.material.dispose();
+    this.buildings.material = snowy(buildingMaterial(this.palette.buildings.window), 1);
+    this.buildings.material.side = DoubleSide;
+    this.canvas.dataset.contextBuildMs = geometry.context.buildMs.toFixed(1);
+    this.canvas.dataset.buildingTriangles = JSON.stringify(geometry.context.buildingTriangles);
+    this.canvas.dataset.roofStats = JSON.stringify(geometry.context.roofStats);
+    this.canvas.dataset.buildingDetails = String(this.buildingDetails);
+    this.surroundings = this.addFocusMesh(geometry.context.ground, 0xffffff, false);
+    this.surroundings.material.vertexColors = true;
+    this.surroundings.material.dispose();
+    this.surroundings.material = snowy(groundMaterial(), 1);
+    // Broad terrain first, then water/green and lines, in one ordered mesh.
+    // It cannot write depth against itself where context areas overlap.
+    this.surroundings.material.depthWrite = false;
+    // Tiles are transparent too: keep terrain after them even at full opacity.
+    this.surroundings.material.transparent = true;
+    this.surroundings.renderOrder = 3;
+    this.setSurroundings(this.surroundingsVisible, this.buildingsVisible);
+    const transform = new Object3D();
+    const piers = new InstancedMesh(
+      new BoxGeometry(1.2, 1, 1.2),
+      new MeshLambertMaterial({ color: PIER_COLOUR }),
+      geometry.piers.length,
+    );
+    this.pierSpots = geometry.piers;
+    geometry.piers.forEach((pier, i) => {
+      transform.position.set(pier.x, pier.base + pier.height / 2, pier.y);
+      transform.scale.set(1, pier.height, 1);
+      transform.updateMatrix();
+      piers.setMatrixAt(i, transform.matrix);
+    });
+    piers.castShadow = piers.receiveShadow = true;
+    this.addFocused(piers);
+    // TASK-512: bridges, their piers and the buildings show in the water.
+    reflect(
+      piers,
+      this.buildings,
+      this.footbridges,
+      this.rail?.group.getObjectByName('rail-structures'),
+    );
+    const poles = new InstancedMesh(
+      new BoxGeometry(0.15, 6, 0.15),
+      new MeshLambertMaterial({ color: 0x637773 }),
+      geometry.supports.length,
+    );
+    const arms = new InstancedMesh(
+      new BoxGeometry(1, 1, 1),
+      new MeshLambertMaterial({ color: 0x637773 }),
+      geometry.supports.length,
+    );
+    const boxes = new InstancedMesh(
+      new BoxGeometry(0.55, 0.95, 0.4),
+      new MeshLambertMaterial({ color: 0x344843 }),
+      geometry.heads.length,
+    );
+    this.lamps = new InstancedMesh(
+      new PlaneGeometry(0.32, 0.32).translate(0, 0, 0.205),
+      new MeshBasicMaterial(),
+      geometry.heads.length,
+    );
+    (this.lamps.material as MeshBasicMaterial).userData.lit = true;
+    transform.scale.setScalar(1);
+    geometry.supports.forEach((support, i) => {
+      transform.position.set(support.x, support.height + support.clearanceM / 2, support.y);
+      transform.updateMatrix();
+      poles.setMatrixAt(i, transform.matrix);
+      const from = new Vector3(support.x, support.height + support.clearanceM, support.y);
+      const to = new Vector3(support.end.x, support.end.height + support.clearanceM, support.end.y);
+      const direction = to.clone().sub(from);
+      transform.position.copy(from).add(to).multiplyScalar(0.5);
+      transform.quaternion.setFromUnitVectors(new Vector3(0, 1, 0), direction.clone().normalize());
+      transform.scale.set(0.12, direction.length(), 0.12);
+      transform.updateMatrix();
+      arms.setMatrixAt(i, transform.matrix);
+      transform.rotation.set(0, 0, 0);
+      transform.scale.setScalar(1);
+    });
+    geometry.heads.forEach((head, i) => {
+      transform.position.set(head.x, head.height + signalMountM, head.y);
+      transform.rotation.set(0, signalRotationY(head.heading), 0);
+      transform.updateMatrix();
+      boxes.setMatrixAt(i, transform.matrix);
+      this.lamps!.setMatrixAt(i, transform.matrix);
+    });
+    poles.castShadow = arms.castShadow = boxes.castShadow = true;
+    for (const mesh of [poles, arms, boxes, this.lamps]) this.addFocused(mesh);
+    this.signalPosts = [poles, arms, boxes];
+  }
+
   private buildTrees() {
     if (!this.trees) return;
     const v = this.visual;
@@ -1181,12 +1359,14 @@ export class Scene3D {
     const places = this.content.getObjectByName('places') as Mesh;
     places.geometry.dispose();
     places.geometry = geometry.places = buildPlaces(city, rendered, geometry.heights, palette);
+    // TASK-523: a place built round the camera draws its surroundings there only.
+    const focused = focusSource(rendered, this.focus);
     const previous = geometry.context;
     previous.buildings.dispose();
     previous.detailedBuildings.dispose();
     const context = (geometry.context = buildMapContext(
       city,
-      rendered,
+      focused,
       geometry.heights,
       Boolean(rendered.terrain),
       palette,
@@ -1211,16 +1391,7 @@ export class Scene3D {
       this.surroundings!.geometry = context.ground;
     }
     if (this.water) {
-      for (const mesh of [
-        this.water.body,
-        this.water.footprint,
-        this.water.surface,
-        ...(this.water.surface.children as Mesh<BufferGeometry, MeshLambertMaterial>[]),
-      ]) {
-        mesh.removeFromParent();
-        mesh.geometry.dispose();
-        mesh.material.dispose();
-      }
+      this.removeWater();
       this.water = this.addWater(focusSource(rendered, this.focus), palette);
     }
     const walk = this.walk!;
@@ -1899,14 +2070,7 @@ export class Scene3D {
   render(elapsedS: number, timeS: number, playing: boolean) {
     const renderStart = performance.now();
     this.controls.update();
-    const aim = this.controls.target;
-    if (
-      this.focus &&
-      this.city &&
-      this.source &&
-      Math.hypot(aim.x - this.focus.centre.x, aim.z - this.focus.centre.y) > FOCUS_MOVE_M
-    )
-      this.setCity(this.city, this.source, this.terrainEnabled, true);
+    this.followFocus();
     this.setSignals(timeS);
     if (this.city?.rail && this.trains && this.railVisible && this.trainTimeS !== timeS) {
       const snapshot = this.vehicles.poses.snapshot;
@@ -2525,19 +2689,10 @@ export class Scene3D {
     this.terrainGround = undefined;
     this.parkedCars?.destroy();
     this.parkedCars = undefined;
-    this.content.traverse((object) => {
-      if (object instanceof Mesh) {
-        object.geometry.dispose();
-        const materials = Array.isArray(object.material) ? object.material : [object.material];
-        for (const material of materials) {
-          if (material instanceof MeshLambertMaterial || material instanceof MeshBasicMaterial)
-            material.map?.dispose();
-          material.dispose();
-        }
-        if (object instanceof InstancedMesh) object.dispose();
-      }
-    });
+    disposeObject(this.content);
     this.content.clear();
+    this.focused = [];
+    this.water = undefined;
   }
   destroy() {
     this.canvas.removeEventListener('webglcontextrestored', this.restoreContext);

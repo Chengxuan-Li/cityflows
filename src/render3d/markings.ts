@@ -34,6 +34,7 @@ import type { CityGeometry } from '../render/types';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { heightAt, levelRoad, once, roadStation, roadSurfaceAt, type cityHeights } from './heights';
 import { drape } from './terrain';
+import { finish, type Steps } from './steps';
 import { inFocus, type Focus } from '../render/focus';
 import { computeVertexNormals } from './buffers';
 
@@ -114,12 +115,18 @@ export function goreTriangles(
 }
 
 /** All paint uses the same shapes as Pixi; only triangulation and height sampling belong here. */
-export function buildMarkings(
+export function buildMarkings(...args: Parameters<typeof buildMarkingsSteps>): BufferGeometry {
+  return finish(buildMarkingsSteps(...args));
+}
+
+/** `buildMarkings` a few roads or junctions at a time (steps.ts, TASK-523). */
+export function* buildMarkingsSteps(
   city: CompiledCity,
   source: CityGeometry,
   heights: ReturnType<typeof cityHeights>,
   focus?: Focus,
-): BufferGeometry {
+): Steps<BufferGeometry> {
+  let done = 0;
   const markingTheme = markingThemes[cityMarkingTheme(source)];
   // TASK-105: paint on roads and junctions that follow the terrain is draped over the ground
   // grid (relative heights kept), as their surfaces are; decks, tunnels and gores stay absolute.
@@ -201,6 +208,7 @@ export function buildMarkings(
   };
   for (const road of city.roads) {
     if (!inFocus(focus, road.surface)) continue;
+    if (++done % 16 === 0) yield;
     const geometry = roadMarkingGeometry(city, road, source, markingTheme);
     const profile = heights.roads[road.idx]!;
     target = terrain && profile.crossfall ? land : raised;
@@ -217,6 +225,7 @@ export function buildMarkings(
   }
   for (const node of city.nodes) {
     if (!inFocus(focus, [node.pos])) continue;
+    if (++done % 16 === 0) yield;
     const z = heights.nodes[node.idx]!;
     const followsGround = terrain && source.nodes[node.id]?.layer === 0;
     const ground = followsGround ? terrain.groundAt(node.pos.x, node.pos.y) : 0;
