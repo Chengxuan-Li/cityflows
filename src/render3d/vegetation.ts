@@ -4,6 +4,8 @@ import {
   ConeGeometry,
   CylinderGeometry,
   DataTexture,
+  NearestFilter,
+  NearestMipmapLinearFilter,
   Group,
   Float32BufferAttribute,
   InstancedMesh,
@@ -28,6 +30,11 @@ export const groundHeight: (point: Vec2) => number = () => 0;
 export function surfaceTexture(surface: Surface) {
   const texture = new DataTexture(surfaceGrain(surface), 64, 64, RGBAFormat);
   texture.wrapS = texture.wrapT = RepeatWrapping;
+  // TASK-523: texel by texel, as before, but from mipmaps where a pixel spans several texels:
+  // there the grain was a speckle that crawled as the camera moved.
+  texture.magFilter = NearestFilter;
+  texture.minFilter = NearestMipmapLinearFilter;
+  texture.generateMipmaps = true;
   texture.colorSpace = SRGBColorSpace;
   texture.needsUpdate = true;
   return texture;
