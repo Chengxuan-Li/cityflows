@@ -5,6 +5,9 @@ import {
   nearestOnPolyline,
   pointAtDistance,
   pointInPolygon,
+  polylineNearest,
+  preparePolygon,
+  type NearestOnPolyline,
 } from '../geo/polyline';
 import { createRandom } from '../geo/random';
 import { crossingEnabled, crossingPlacement } from '../network/crossings';
@@ -30,8 +33,29 @@ type Obstacle =
   | { rings: Vec2[][]; parkingBand?: boolean }
   | { pos: Vec2; radius: number }
   | { line: Vec2[]; width: number };
-const inside = (p: Vec2, rings: Vec2[][]) =>
-  pointInPolygon(p, rings[0]!) && !rings.slice(1).some((r) => pointInPolygon(p, r));
+/** TASK-523: point-in-rings and distance-to-ring tests for many points, with a ring of 16 points
+ * or more prepared on its first test (`preparePolygon`, `polylineNearest`: the same answers to
+ * the bit), and kept for one placement only. */
+function ringTests() {
+  const polygons = new Map<readonly Vec2[], (p: Vec2) => boolean>();
+  const nearest = new Map<readonly Vec2[], (p: Vec2) => NearestOnPolyline>();
+  const within = (p: Vec2, ring: readonly Vec2[]) => {
+    if (ring.length < 16) return pointInPolygon(p, ring);
+    let test = polygons.get(ring);
+    if (!test) polygons.set(ring, (test = preparePolygon(ring)));
+    return test(p);
+  };
+  return {
+    inside: (p: Vec2, rings: readonly (readonly Vec2[])[]) =>
+      within(p, rings[0]!) && !rings.slice(1).some((r) => within(p, r)),
+    away: (line: readonly Vec2[], p: Vec2) => {
+      if (line.length < 16) return nearestOnPolyline(line, p).away;
+      let near = nearest.get(line);
+      if (!near) nearest.set(line, (near = polylineNearest(line)));
+      return near(p).away;
+    },
+  };
+}
 const closed = (ring: Vec2[]) => [...ring, ring[0]!];
 const ringArea = (ring: Vec2[]) =>
   Math.abs(
@@ -139,6 +163,7 @@ export function vegetationClearance(
   }
   if (!obstacles.length) index.add(0, 0, 0, 0);
   index.finish();
+  const { inside, away } = ringTests();
   const clear = (p: Vec2, radius: number, mapped: boolean) => {
     for (const i of index.search(p.x - radius, p.y - radius, p.x + radius, p.y + radius)) {
       const obstacle = obstacles[i];
@@ -150,10 +175,10 @@ export function vegetationClearance(
       if ('pos' in obstacle) {
         if (distance(p, obstacle.pos) < obstacle.radius + radius) return false;
       } else if ('line' in obstacle) {
-        if (nearestOnPolyline(obstacle.line, p).away < obstacle.width / 2 + radius) return false;
+        if (away(obstacle.line, p) < obstacle.width / 2 + radius) return false;
       } else if (
         inside(p, obstacle.rings) ||
-        (radius > 0 && obstacle.rings.some((r) => nearestOnPolyline(r, p).away < radius))
+        (radius > 0 && obstacle.rings.some((r) => away(r, p) < radius))
       )
         return false;
     }
@@ -306,6 +331,7 @@ export function placeTrees(city: CompiledCity, source: CityGeometry, focus?: Foc
       y1 = Math.max(y1, p.y);
     }
     let placed = 0;
+    const rings = ringTests();
     for (let attempt = 0; placed < target && attempt < Math.min(target, 60000) * 40; attempt++) {
       if (generated >= 60000) {
         capped = true;
@@ -313,8 +339,8 @@ export function placeTrees(city: CompiledCity, source: CityGeometry, focus?: Foc
       }
       const tree = make({ x: rng.uniform(x0, x1), y: rng.uniform(y0, y1) }, kind, rng);
       if (
-        !inside(tree.pos, feature.rings) ||
-        feature.rings.some((r) => nearestOnPolyline(r, tree.pos).away < tree.crownM / 2)
+        !rings.inside(tree.pos, feature.rings) ||
+        feature.rings.some((r) => rings.away(r, tree.pos) < tree.crownM / 2)
       )
         continue;
       if (add(tree, Math.sqrt(density) * 0.7)) placed++;

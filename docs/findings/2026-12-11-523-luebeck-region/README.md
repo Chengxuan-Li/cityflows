@@ -560,6 +560,33 @@ Each toward full detail and speed; each easy to revisit.
       opens: trips 18 to 12.6 to 13 s, ready about 138 to 130 to 132 s; the renderer's private
       peak 7.3 to 6.7 to 7.1 GB (fewer cached reach arrays).
 
+33. **Load time: the common exits' search, painted crossings, and the 2D map's scans**
+    (2026-12-12). A dev profile of the full square's load (main thread) after decision 32 put
+    trip scheduling at 13 s, compile at 31 s and the 2D map's first build (scene `setCity` and
+    the detail pass) at 27 s.
+    - A place's exits include every facility all places (or all but homes) may use, so each
+      origin place's search started from thousands of lanes in many strongly connected parts and
+      ran in full, once a place. That common search now runs once (homes, and others); a place
+      whose own exit lanes all lie in its first phase (public and own-zone lanes) and add no zone
+      gets the same reached lanes, since that phase is closed under the lanes it may enter.
+      Others fall back to the full search.
+    - Compile: the lanes' stop check looked for painted crossing ways across every walk link of
+      the network, per lane; they now come from an index of the painted ones' boxes.
+    - 2D map: the transition roads (`transitionAt`) found a road's neighbours by scanning every
+      road, per road; mouth guides, painted gores, carriageway arrows and lot mouths did the same
+      per node or lane; parking strips were filtered from all strips per road and side; mapped
+      lamps were matched to roads by a scan of every road per lamp; tree placement tested large
+      rings point by point. Each now uses an index (the node's roads, the strips by road and side,
+      road boxes, prepared rings with the same answers to the bit).
+    - Trips and engine state hashes are unchanged on six places (decision 32's), and the 2D
+      geometry (road and node markings, junction guides, gores, lot mouths, strip ticks, street
+      furniture and trees) hashes the same on `luebeck`, `sindelfingen`, `munich`, `freiburg`,
+      `zurich-airport` and a region window.
+    - Full square, headed, cold open to 3D and a move, test-mode builds alternated: ready 131.8
+      and 128.8 s before, 93.7 and 94.2 s after; trips 12.4 to 3.0 s, compile 33 to 31 s. The
+      3D first frame still comes about 21 s after the click; main live after 3D 1,750 to
+      1,757 MB, worker 746 MB; private peak 7.1 GB.
+
 ## Known gaps after Phase B
 
 - **The worker's polylines as typed buffers (parked, coordinator's call 2026-12-12).** Main plus
