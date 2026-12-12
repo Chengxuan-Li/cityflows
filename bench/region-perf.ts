@@ -325,6 +325,10 @@ async function measureBrowser(
     page.evaluate(() => ({
       focus: document.querySelector<HTMLCanvasElement>('canvas[data-view="3d"]')?.dataset.focus,
       refocus: document.querySelector<HTMLCanvasElement>('canvas[data-view="3d"]')?.dataset.refocus,
+      refocusSteps:
+        document.querySelector<HTMLCanvasElement>('canvas[data-view="3d"]')?.dataset.refocusSteps,
+      afterSwapMs:
+        document.querySelector<HTMLCanvasElement>('canvas[data-view="3d"]')?.dataset.afterSwapMs,
       // Each move clears the one before: the last one's start and length.
       lastDetailMove: performance
         .getEntriesByName('cityflows:detail-move')
