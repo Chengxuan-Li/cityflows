@@ -5,6 +5,7 @@ import process from 'node:process';
 import { chromium, type Page } from '@playwright/test';
 import { qualityPresets, weatherPresets, type VisualSettings } from '../src/render/lighting';
 import { railFrameTiming } from '../tests/e2e/rail-frame-timing';
+import { standardLook } from '../tests/e2e/standard-look';
 
 // TASK-510: the frame cost of each 3D effect at London City and Munich, with the canvas at
 // 1920 x 1080, and pictures of the effects. Chromium runs on the GPU (ANGLE on Direct3D 11; the
@@ -336,6 +337,7 @@ async function main() {
       reducedMotion: 'reduce',
       // The dark map palette follows the system's colour scheme.
       colorScheme: args.includes('--dark') ? 'dark' : 'light',
+      storageState: standardLook(url),
     });
     for (const place of places) {
       const page = await context.newPage();

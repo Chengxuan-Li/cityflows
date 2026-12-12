@@ -6,7 +6,7 @@ import {
   type DebugOverlay,
   type DebugSettings,
 } from '../render/debug-settings';
-import { defaultVisual, parseVisual, styleLooks, type VisualSettings } from '../render/lighting';
+import { firstVisual, parseVisual, styleLooks, type VisualSettings } from '../render/lighting';
 
 /** TASK-163, TASK-341: the scene lighting and render quality are a per-viewer view preference,
  * kept apart from the project. Lighting stored before TASK-341 under its own key migrates. */
@@ -19,9 +19,9 @@ type Storage = Pick<globalThis.Storage, 'getItem' | 'setItem'>;
 export function loadVisual(storage: Storage | undefined): VisualSettings {
   try {
     const raw = storage?.getItem(visualKey) ?? storage?.getItem(lightingKey);
-    return raw ? parseVisual(JSON.parse(raw)) : defaultVisual;
+    return raw ? parseVisual(JSON.parse(raw)) : firstVisual;
   } catch {
-    return defaultVisual;
+    return firstVisual;
   }
 }
 

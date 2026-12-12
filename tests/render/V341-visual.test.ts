@@ -4,8 +4,10 @@ import {
   climateZone,
   currentPreset,
   defaultVisual,
+  firstVisual,
   foliageSeason,
   localToUtc,
+  mapVisual,
   parseVisual,
   qualityPresets,
   styleLooks,
@@ -197,7 +199,7 @@ describe('V341 settings', () => {
 
   test('settings round-trip through storage', () => {
     const storage = memory();
-    expect(loadVisual(storage)).toEqual(defaultVisual);
+    expect(loadVisual(storage)).toEqual(firstVisual);
     const changed: VisualSettings = {
       ...defaultVisual,
       mode: 'fixed',
@@ -237,10 +239,10 @@ describe('V341 settings', () => {
   });
 
   test('missing, broken or throwing storage falls back to the defaults', () => {
-    expect(loadVisual(undefined)).toEqual(defaultVisual);
+    expect(loadVisual(undefined)).toEqual(firstVisual);
     const broken = memory();
     broken.values.set(visualKey, '{not json');
-    expect(loadVisual(broken)).toEqual(defaultVisual);
+    expect(loadVisual(broken)).toEqual(firstVisual);
     const throwing = {
       getItem: () => {
         throw new Error('SecurityError');
@@ -249,8 +251,36 @@ describe('V341 settings', () => {
         throw new Error('QuotaExceededError');
       },
     };
-    expect(loadVisual(throwing)).toEqual(defaultVisual);
+    expect(loadVisual(throwing)).toEqual(firstVisual);
     expect(() => saveVisual(throwing, defaultVisual)).not.toThrow();
+  });
+
+  test('TASK-525: nothing stored opens the model city; stored settings without a style stay Standard', () => {
+    const storage = memory();
+    expect(loadVisual(storage)).toMatchObject({ style: 'model', ...styleLooks.model });
+    // As choosing the style in the panel sets it.
+    expect(parseVisual({ ...defaultVisual, ...styleLooks.model, style: 'model' })).toEqual(
+      firstVisual,
+    );
+    storage.values.set(visualKey, '{}');
+    expect(loadVisual(storage)).toEqual(defaultVisual);
+    storage.values.set(visualKey, '{"mode":"night"}');
+    expect(loadVisual(storage)).toEqual({ ...defaultVisual, mode: 'night' });
+  });
+
+  test("TASK-525: a style's look does not light the 2D map; what the viewer changes does", () => {
+    for (const mode of ['day', 'evening', 'night'] as const)
+      expect(sceneLight(mapVisual({ ...firstVisual, mode }), 0)).toEqual(
+        sceneLight({ ...defaultVisual, mode }, 0),
+      );
+    expect(mapVisual({ ...firstVisual, exposure: 1.5, sunKelvin: 3000 })).toMatchObject({
+      exposure: 1.5,
+      sunKelvin: 3000,
+      sunIntensity: 1,
+      skyIntensity: 1,
+    });
+    const standard = { ...defaultVisual, exposure: 0.8, skyIntensity: 1.4 };
+    expect(mapVisual(standard)).toEqual(standard);
   });
 
   test('each malformed field falls back on its own', () => {
