@@ -96,37 +96,22 @@ export function circulationCore(
     .flat();
 }
 
-/** Derived once per compile/class: reach the circulation core legal from the origin's access zone. */
-export function parkingEgress(
+/**
+ * TASK-523: the latest stations on each lane from which a car of `vehicleClass` still reaches the
+ * circulation core legal from an access zone (`latest(zone)`), grown for each zone from the
+ * lanes every such car may use (`zoneCoreDelta`); shared by the compiler and the engine, each with
+ * its own movement graph (`outgoing`, `incoming`) and cache (`shared`).
+ */
+export function zoneThresholds(
   city: CompiledCity,
-  changeDistanceM: number,
-  vehicleClass: VehicleClass = 'car',
-  delivery = false,
-) {
-  let entries = cache.get(city);
-  if (!entries) cache.set(city, (entries = new Map()));
-  const key = `${vehicleClass}:${delivery}:${changeDistanceM}`;
-  let result = entries.get(key);
-  if (!result) entries.set(key, (result = derive(city, changeDistanceM, vehicleClass, delivery)));
-  return result;
-}
-
-function derive(
-  city: CompiledCity,
-  changeDistanceM: number,
+  outgoing: number[][],
+  incoming: number[][],
   vehicleClass: VehicleClass,
   delivery: boolean,
+  changeDistanceM: number,
+  shared: Map<string, Float64Array>,
 ) {
   const kind = vehicleClasses.indexOf(vehicleClass);
-  let shared = reachability.get(city);
-  if (!shared) reachability.set(city, (shared = new Map()));
-  const outgoing = city.lanes.map((): number[] => []);
-  for (const movement of city.movements)
-    if (!movement.neverGreen && !isLaneDrop(city, movement))
-      outgoing[movement.fromLane]!.push(movement.toLane);
-  const incoming = city.lanes.map((): number[] => []);
-  for (let from = 0; from < outgoing.length; from++)
-    for (const to of outgoing[from]!) incoming[to]!.push(from);
   const coreFor = (allowed: ArrayLike<boolean | number>) =>
     circulationCore(city, outgoing, incoming, allowed);
 
@@ -241,6 +226,59 @@ function derive(
     shared!.set(key, result);
     return result;
   }
+  return {
+    coreFor,
+    allowedFor,
+    baseAllowed,
+    zoneLanes,
+    zoneDelta,
+    same,
+    latest,
+    sideOf: () => (deltas ??= zoneCoreDelta(city, outgoing, incoming, baseAllowed)).sideOf,
+  };
+}
+
+/** Derived once per compile/class: reach the circulation core legal from the origin's access zone. */
+export function parkingEgress(
+  city: CompiledCity,
+  changeDistanceM: number,
+  vehicleClass: VehicleClass = 'car',
+  delivery = false,
+) {
+  let entries = cache.get(city);
+  if (!entries) cache.set(city, (entries = new Map()));
+  const key = `${vehicleClass}:${delivery}:${changeDistanceM}`;
+  let result = entries.get(key);
+  if (!result) entries.set(key, (result = derive(city, changeDistanceM, vehicleClass, delivery)));
+  return result;
+}
+
+function derive(
+  city: CompiledCity,
+  changeDistanceM: number,
+  vehicleClass: VehicleClass,
+  delivery: boolean,
+) {
+  const kind = vehicleClasses.indexOf(vehicleClass);
+  let shared = reachability.get(city);
+  if (!shared) reachability.set(city, (shared = new Map()));
+  const outgoing = city.lanes.map((): number[] => []);
+  for (const movement of city.movements)
+    if (!movement.neverGreen && !isLaneDrop(city, movement))
+      outgoing[movement.fromLane]!.push(movement.toLane);
+  const incoming = city.lanes.map((): number[] => []);
+  for (let from = 0; from < outgoing.length; from++)
+    for (const to of outgoing[from]!) incoming[to]!.push(from);
+  const zones = zoneThresholds(
+    city,
+    outgoing,
+    incoming,
+    vehicleClass,
+    delivery,
+    changeDistanceM,
+    shared,
+  );
+  const { coreFor, allowedFor, baseAllowed, zoneLanes, zoneDelta, same, latest } = zones;
   // The forward counterpart is used only when placing a new, bidirectional portal.
   const arrivals = new Map<number, Float64Array>();
   function earliestFrom(allowed: ArrayLike<boolean | number>) {
@@ -289,7 +327,7 @@ function derive(
             queue.push(lane);
           }
           for (const x of lanes)
-            for (const from of [...incoming[x]!, ...deltas!.sideOf[x]!])
+            for (const from of [...incoming[x]!, ...zones.sideOf()[x]!])
               if (first[from]! < Infinity) queue.push(from);
           spreadEarliest(first, queue, d.allowed);
         }

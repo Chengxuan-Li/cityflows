@@ -855,7 +855,14 @@ export function compile(
     const transit = compileTransit(city, city.transit, compiled, diagnostics);
     if (transit) compiled.transit = transit;
   }
-  if (options.detail) compiled.detail = options.detail;
+  if (options.detail) {
+    compiled.detail = options.detail;
+    // TASK-523: a corridor's surface is read again only for a mini-roundabout's circle; a large
+    // place keeps it there alone.
+    for (const road of roads)
+      if (!nodes[road.from]!.miniRoundabout && !nodes[road.to]!.miniRoundabout)
+        road.corridorSurface = [];
+  }
   signalPrograms.set(compiled, programs);
   if (deferWalk)
     // Filled in place: views made of the compiled city before (paintedCity) share the graph.

@@ -22,6 +22,21 @@ function departure(from: Place, to: Place, earliest: number, fallback: number, r
   return day + random.uniform(Math.max(hour * 3600, after), (hour + 1) * 3600);
 }
 
+/** TASK-523: the places by id, sorted once per city, not per person (125,768 persons sorted
+ * Lübeck and surroundings' 3,504 places each). */
+const sorted = new WeakMap<City['places'], Place[]>();
+function sortedPlaces(city: City): Place[] {
+  let places = sorted.get(city.places);
+  if (!places)
+    sorted.set(
+      city.places,
+      (places = Object.values(city.places).sort((a, b) =>
+        a.id < b.id ? -1 : a.id > b.id ? 1 : 0,
+      )),
+    );
+  return places;
+}
+
 export function buildAgenda(
   city: City,
   person: Person,
@@ -35,9 +50,7 @@ export function buildAgenda(
   // Keep the original two draws intact so commute-only projects replay unchanged.
   const workStartS = Math.max(0, random.normal(workStart.meanS, workStart.sdS));
   const workDurationS = Math.max(0, random.normal(workDuration.meanS, workDuration.sdS));
-  const places = Object.values(city.places).sort((a, b) =>
-    a.id < b.id ? -1 : a.id > b.id ? 1 : 0,
-  );
+  const places = sortedPlaces(city);
   const chainRandom = random.derive('chains');
   const choose = (kind: Place['kind']) =>
     weightedChoice(
