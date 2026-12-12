@@ -42,6 +42,7 @@ import { compileSignal, compileSignalWalk } from './signals';
 import { compileGroups, memberProgram } from './groups';
 import { buildLaneSpatial } from './spatial';
 import type { DetailArea } from './detail';
+import { simplifyLine, simplifyStations, SIMPLIFY_M } from './simplify';
 import { compileWalk, emptyWalkGraph } from './walk';
 import { populateStops } from './stops';
 import { compileBayDepartures, compileParking, compileVisibleParking } from './parking';
@@ -631,6 +632,8 @@ export function compile(
       }
     });
   }
+  // TASK-523: a place compiled by detail leaves out the stations its lines do not bend at.
+  if (options.detail) for (const road of roads) simplifyStations(road, lanes);
   for (const lane of lanes) {
     lane.in = [];
     lane.out = [];
@@ -743,12 +746,17 @@ export function compile(
       id,
       roadId,
       lane: laneNumber,
-      positionM,
+      positionM: given,
       direction,
       throughputPerMin,
     } of source.connectors) {
       const road = roads[roadIndex.get(roadId)!]!;
       const lane = lanes[road.lanes[laneNumber]!]!;
+      // TASK-523: a simplified lane is up to a centimetre shorter.
+      const positionM =
+        options.detail && given > lane.lengthM && given - lane.lengthM < 1e-3
+          ? lane.lengthM
+          : given;
       if (positionM > lane.lengthM) {
         diagnostics.push({
           severity: 'error',
@@ -799,6 +807,7 @@ export function compile(
       parking: new Map(),
     },
     laneSpatial: buildLaneSpatial(lanes),
+    ...(options.detail && { detail: options.detail }),
   };
   assignPocketZones(compiled);
   compileParking(city, compiled, diagnostics, centroid);
@@ -856,7 +865,17 @@ export function compile(
     if (transit) compiled.transit = transit;
   }
   if (options.detail) {
-    compiled.detail = options.detail;
+    // TASK-523: references (shared by a corridor's roads), junction outlines and strip polygons
+    // without the vertices they do not bend at.
+    const references = new Map<Vec2[], Vec2[]>();
+    for (const road of roads) {
+      let reference = references.get(road.reference);
+      if (!reference) references.set(road.reference, (reference = simplifyLine(road.reference)));
+      road.reference = reference;
+    }
+    for (const node of nodes) node.outline = simplifyLine(node.outline, SIMPLIFY_M, true);
+    for (const strip of compiled.strips ?? [])
+      strip.polygon = simplifyLine(strip.polygon, SIMPLIFY_M, true);
     // TASK-523: a corridor's surface is read again only for a mini-roundabout's circle; a large
     // place keeps it there alone.
     for (const road of roads)

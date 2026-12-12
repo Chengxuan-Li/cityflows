@@ -1,5 +1,6 @@
 import { nearestOnPolyline, pointAtDistance, polylineLength } from '../geo/polyline';
 import type { Vec2 } from '../geo/vec2';
+import { SIMPLIFY_M } from './simplify';
 import {
   allocateId,
   vehicleClasses,
@@ -19,6 +20,10 @@ import { isLaneDrop } from './lane-drop';
  * a few ulps shorter (York's lot 1346647913 on Bootham Row, left-hand: 30.03074235393875 m
  * snapped against 30.03074235393865 m). It is compiled at the end. */
 const LANE_END_TOLERANCE_M = 1e-6;
+/** TASK-523: a place compiled by detail has simplified lanes, a little
+ * shorter (up to a centimetre) than the lines its entries were placed on. */
+const endTolerance = (compiled: CompiledCity) =>
+  compiled.detail ? SIMPLIFY_M : LANE_END_TOLERANCE_M;
 
 /** Source aisle permissions also apply to the fitted off-street leg at a mapped mouth. */
 export function parkingConnectorPermitted(
@@ -315,7 +320,7 @@ export function compileParking(
         if (
           !lane ||
           entry.positionM < 0 ||
-          entry.positionM > lane.lengthM + LANE_END_TOLERANCE_M ||
+          entry.positionM > lane.lengthM + endTolerance(compiled) ||
           entry.throughputPerMin <= 0
         )
           error(`Parking entry ${entry.id} has an invalid road, lane, position or throughput`);
@@ -381,7 +386,7 @@ export function compileParking(
       if (
         !lane ||
         entry.positionM < 0 ||
-        entry.positionM > lane.lengthM + LANE_END_TOLERANCE_M ||
+        entry.positionM > lane.lengthM + endTolerance(compiled) ||
         entry.throughputPerMin <= 0
       ) {
         error(`Parking entry ${entry.id} has an invalid road, lane, position or throughput`);

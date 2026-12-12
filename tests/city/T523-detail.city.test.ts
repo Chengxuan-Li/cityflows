@@ -2,6 +2,7 @@ import { expect, test } from 'vitest';
 import { openBundled } from '../../bench/bundled-cities';
 import { generatePopulation, scheduleTrips } from '../../src/demand';
 import { compile, detailAround, detailTest, withWalkDetail } from '../../src/network';
+import { nearestOnPolyline } from '../../src/geo/polyline';
 import { createEngine } from '../../src/sim/engine';
 import { limit } from '../timeouts';
 
@@ -22,7 +23,10 @@ test(
     };
     const west = detailAround({ x: middle.x - 700, y: middle.y }, 500);
     const result = compile(project.city, undefined, { detail: west });
-    if (!result.ok) throw new Error('compile with detail');
+    if (!result.ok)
+      throw new Error(
+        JSON.stringify(result.diagnostics.filter((d) => d.severity === 'error').slice(0, 3)),
+      );
     const { compiled } = result;
     expect(compiled.detail).toEqual(west);
     const walk = compiled.walk;
@@ -34,8 +38,17 @@ test(
     expect(walk.links.filter((l) => !l.line.some(near)).length).toBeLessThan(
       walk.links.length / 100,
     );
-    // The lane network is the whole place's.
+    // The lane network is the whole place's, with the vertices its lines do not bend at left out
+    // (lever 2): each lane keeps its length and its shape to a centimetre.
     expect(compiled.lanes.length).toBe(full.compiled.lanes.length);
+    const points = (city: typeof compiled) => city.lanes.reduce((n, l) => n + l.polyline.length, 0);
+    expect(points(compiled)).toBeLessThan(points(full.compiled) * 0.6);
+    for (const lane of compiled.lanes) {
+      const whole = full.compiled.lanes[lane.idx]!;
+      expect(Math.abs(lane.lengthM - whole.lengthM)).toBeLessThan(0.01);
+      for (const p of whole.polyline)
+        expect(nearestOnPolyline(lane.polyline, p).away).toBeLessThan(0.0101);
+    }
 
     const scenario = project.scenarios[0]!;
     const population = project.population ?? generatePopulation(project.city, scenario.demand);
