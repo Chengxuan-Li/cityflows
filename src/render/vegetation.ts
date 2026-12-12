@@ -13,6 +13,7 @@ import type { Vec2 } from '../geo/vec2';
 import type { CompiledCity } from '../network';
 import type { CityGeometry } from './types';
 import { cityGrades } from './grades';
+import { inFocus, type Focus } from './focus';
 import { waterwayWidthM } from './style';
 
 export type TreeSource = 'osm' | 'row' | 'wood' | 'scrub' | 'park' | 'street';
@@ -40,7 +41,7 @@ const ringArea = (ring: Vec2[]) =>
   );
 
 /** Pure display geometry. Exclusions test the whole canopy, including imported trees. */
-export function placeTrees(city: CompiledCity, source: CityGeometry) {
+export function placeTrees(city: CompiledCity, source: CityGeometry, focus?: Focus) {
   const trees: Tree[] = [];
   const counts = { osm: 0, row: 0, wood: 0, scrub: 0, park: 0, street: 0 };
   let generated = 0,
@@ -219,6 +220,7 @@ export function placeTrees(city: CompiledCity, source: CityGeometry) {
   const { nodeGrades, roadGrades } = cityGrades(city);
   for (const road of [...city.roads].sort((a, b) => a.id.localeCompare(b.id))) {
     if (!['residential', 'tertiary', 'secondary', 'primary'].includes(road.roadClass)) continue;
+    if (!inFocus(focus, road.surface)) continue;
     if (roadGrades[road.idx] || nodeGrades[road.from] || nodeGrades[road.to]) continue;
     const half = road.surface.length / 2;
     const edges = [road.surface.slice(0, half), road.surface.slice(half).reverse()];

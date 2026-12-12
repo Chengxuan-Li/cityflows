@@ -1,3 +1,4 @@
+import { shareExclusionRings } from './share-rings';
 import { z } from 'zod';
 import { withHouseholds } from '../demand/households';
 import type { City, Person } from '../schema';
@@ -89,7 +90,9 @@ export async function openProject(
       raw.context = { ...raw.context, features: joinTiles(documents) };
       joinParking(raw, documents);
       file = 'city.json';
-      return migrateCity(raw);
+      const city = migrateCity(raw);
+      shareExclusionRings(city);
+      return city;
     });
     const scenarios = await read('scenarios.json', (value) => scenariosSchema.parse(value));
     const project = { city, scenarios };

@@ -22,6 +22,7 @@ import { busLabels } from './marking-geometry';
 import type { CityGeometry } from './types';
 import { placeTrees, type Tree } from './vegetation';
 import { paintedCity } from './road-paint';
+import { focusSource, inFocus, type Focus } from './focus';
 
 export interface StreetLamp {
   road?: number;
@@ -175,20 +176,23 @@ const placements = new WeakMap<
   CompiledCity,
   WeakMap<
     CityGeometry,
-    { trees: ReturnType<typeof placeTrees>; street: ReturnType<typeof placeStreet> }
+    { key: string; trees: ReturnType<typeof placeTrees>; street: ReturnType<typeof placeStreet> }
   >
 >();
 
 /** TASK-198: a city's trees and street furniture, placed once for both views (the landing
  *  city's 3D view would otherwise place them again after the 2D view did). */
-export function placeDetails(city: CompiledCity, source: CityGeometry) {
+export function placeDetails(city: CompiledCity, source: CityGeometry, focus?: Focus) {
   city = paintedCity(city);
   let bySource = placements.get(city);
   if (!bySource) placements.set(city, (bySource = new WeakMap()));
+  // TASK-523: one placement a city and source, for one focus (the last asked for).
+  const key = focus ? `${focus.minX},${focus.minY},${focus.maxX},${focus.maxY}` : '';
   let placed = bySource.get(source);
-  if (!placed) {
-    const trees = placeTrees(city, treeContext(source));
-    placed = { trees, street: placeStreet(city, source, trees.trees) };
+  if (!placed || placed.key !== key) {
+    const focused = focusSource(source, focus);
+    const trees = placeTrees(city, treeContext(focused), focus);
+    placed = { key, trees, street: placeStreet(city, focused, trees.trees, focus) };
     bySource.set(source, placed);
   }
   return placed;
@@ -208,7 +212,12 @@ type Obstacle = { rings: Vec2[][]; road?: number; grade?: number };
 const closed = (ring: Vec2[]) => [...ring, ring[0]!];
 /** `nearestOnPolyline(ring, p).away < margin`, with its arithmetic, stopping at the first hit and
  * skipping segments whose box is beyond the margin (lead, TASK-107 merge: placement time). */
-function nearRing(ring: readonly Vec2[], p: Vec2, margin: number) {
+function nearRing(
+  ringRuns: Map<readonly Vec2[], { from: number; to: number; box: Box }[]>,
+  ring: readonly Vec2[],
+  p: Vec2,
+  margin: number,
+) {
   // TASK-287: by runs of 16 edges under their box, so a long ring (a road surface, a river)
   // tests only the edges near the point; a run's box test rejects exactly the edges each
   // edge's own test would.
@@ -235,7 +244,6 @@ function nearRing(ring: readonly Vec2[], p: Vec2, margin: number) {
   }
   return false;
 }
-const ringRuns = new WeakMap<readonly Vec2[], { from: number; to: number; box: Box }[]>();
 function nearEdges(ring: readonly Vec2[], from: number, to: number, p: Vec2, margin: number) {
   for (let i = from; i < to; i++) {
     const a = ring[i - 1]!,
@@ -299,7 +307,12 @@ export function parkingBandEdge(
 }
 
 /** Immutable render data only: neither canonical entities nor compiled arrays are written. */
-export function placeStreet(city: CompiledCity, source: CityGeometry, trees: readonly Tree[]) {
+export function placeStreet(
+  city: CompiledCity,
+  source: CityGeometry,
+  trees: readonly Tree[],
+  focus?: Focus,
+) {
   city = paintedCity(city);
   const features = source.context?.features ?? [];
   const { roadGrades, nodeGrades } = cityGrades(city);
@@ -386,6 +399,8 @@ export function placeStreet(city: CompiledCity, source: CityGeometry, trees: rea
   for (const f of features)
     if (f.kind === 'area' && ['building', 'water'].includes(f.class))
       obstacles.push({ rings: f.rings });
+  // TASK-523: by call, not kept by ring for good (162 MB on Lübeck and surroundings).
+  const ringRuns = new Map<readonly Vec2[], { from: number; to: number; box: Box }[]>();
   const index = new Flatbush(Math.max(1, obstacles.length));
   for (const obstacle of obstacles) {
     const ring = obstacle.rings[0]!;
@@ -412,7 +427,7 @@ export function placeStreet(city: CompiledCity, source: CityGeometry, trees: rea
       const o = obstacles[i];
       if (!o || ('road' in o && o.road === ownRoad)) return false;
       if (ownRoad !== -1 && o.grade !== undefined && o.grade !== roadGrades[ownRoad]) return false;
-      return o.rings.some((ring) => nearRing(ring, p, margin)) || inside(p, o.rings);
+      return o.rings.some((ring) => nearRing(ringRuns, ring, p, margin)) || inside(p, o.rings);
     });
   const treeIndex = new Flatbush(Math.max(1, trees.length));
   for (const tree of trees) treeIndex.add(tree.pos.x, tree.pos.y, tree.pos.x, tree.pos.y);
@@ -460,6 +475,7 @@ export function placeStreet(city: CompiledCity, source: CityGeometry, trees: rea
   const signCounts = { no: 0, destination: 0, delivery: 0, private: 0 };
   let labels = 0;
   for (const road of city.roads) {
+    if (!inFocus(focus, road.surface)) continue;
     labels += busLabels(city, road, source).length;
     const rules: SignRule[] = [];
     // TASK-432: a lot's own junction (inside the lot, reached only by service roads: its aisles

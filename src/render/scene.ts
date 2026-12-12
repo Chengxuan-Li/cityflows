@@ -1,3 +1,4 @@
+import { detailFocus } from './focus';
 import { cityMarkingTheme } from '../schema/marking-theme';
 import { markingThemes } from './style';
 import { Application, Container, Graphics, Polygon } from 'pixi.js';
@@ -157,8 +158,8 @@ export function createGrade(layer: number) {
   const places = new Graphics();
   // TASK-167: place tints sit under the road surfaces at every zoom; outlines of lots and point
   // markers stay in `places` above.
-  const placeFills = new Graphics();
-  const connectors = new Graphics();
+  const placeFills = new TiledGraphics();
+  const connectors = new TiledGraphics();
   const signals = new Container();
   signals.isRenderGroup = true;
   const vehicles = createVehicleLayer();
@@ -514,7 +515,14 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
       const layer = tiledLayers[(firstTiled + i) % tiledLayers.length]!;
       const spent = performance.now() - start;
       const building = !streamTiles || spent < TILE_BUDGET_MS;
-      if (layer.update(building ? (near ?? everywhere) : null, keep, TILE_BUDGET_MS - spent))
+      // Not streaming, every tile stays: a null `keep` would release them all each frame.
+      if (
+        layer.update(
+          building ? (near ?? everywhere) : null,
+          keep ?? everywhere,
+          TILE_BUDGET_MS - spent,
+        )
+      )
         changed = true;
     }
     tilesWaiting = streamTiles && tiledLayers.some((layer) => layer.pendingNear(near!));
@@ -1155,6 +1163,12 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
         walkCity = { ...compiled, walk: next.walk, nodes: next.nodes, detail: next.detail };
         redrawWalk();
         if (!walkDrawn) return;
+        // TASK-523: the trees and street furniture follow the detail.
+        const street = placeAndDraw(walkCity);
+        for (const layer of furniture) layer.container.destroy({ children: true });
+        furniture = drawStreet(street, roadGrades);
+        for (const layer of furniture) grades.get(layer.grade)!.group.addChild(layer.container);
+        applyVisibility();
         for (const light of walkLights.splice(0)) light.destroy();
         updateSignals = updateSignals.filter((update) => !walkLightUpdates.has(update));
         walkLightUpdates.clear();
@@ -1393,11 +1407,12 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
         performance.measure('cityflows:rebuild', { start: rebuildStart, end: performance.now() });
         performance.clearMeasures('cityflows:rebuild');
       }
-      const details = () => {
-        if (destroyed || city !== compiled) return;
+      /** Places trees and street furniture (in the detail area of a place compiled by detail) and
+       * draws the trees and lamp light; the furniture is drawn by the caller. */
+      const placeAndDraw = (focusOf: CompiledCity) => {
         const context = source ?? { nodes: {}, places: {} };
         const placementStart = performance.now();
-        const details = placeDetails(compiled, context);
+        const details = placeDetails(compiled, context, detailFocus(focusOf));
         const placed = details.trees;
         treeCounts = placed.counts;
         canvas.dataset.treePlacementMs = String(performance.now() - placementStart);
@@ -1428,6 +1443,12 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
         vegetation = fresh;
         tiledLayers = tiledIn(map);
         canvas.dataset.vegetationRebuildMs = String(performance.now() - vegetationStart);
+        return street;
+      };
+      const details = () => {
+        if (destroyed || city !== compiled) return;
+        const context = source ?? { nodes: {}, places: {} };
+        const street = placeAndDraw(compiled);
         walkDrawn = true;
         redrawWalk();
         // Guide lines do not depend on road-class tones; like the markings, they are hidden at

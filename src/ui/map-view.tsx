@@ -699,6 +699,16 @@ export function MapView() {
             b = view.camera.screenToWorld({ x: canvas.clientWidth, y: canvas.clientHeight });
           if (Math.max(Math.abs(b.x - a.x), Math.abs(b.y - a.y)) <= DETAIL_VIEW_M)
             getState().moveDetail({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
+        } else if (
+          session?.compiled.detail &&
+          active3D &&
+          three &&
+          !busy &&
+          now - detailCheck > 1000
+        ) {
+          // In 3D, to where the camera looks: the 3D view builds round it (render/focus.ts).
+          detailCheck = now;
+          getState().moveDetail(three.getView().centre);
         }
         const elapsedS = Math.max(0, now - lastFrame) / 1000;
         lastFrame = now;

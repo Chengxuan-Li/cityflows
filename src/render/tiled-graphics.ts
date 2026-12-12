@@ -111,7 +111,9 @@ export class TiledGraphics extends Container implements Pen {
   private built = 0;
   private nextObjectId = 0;
 
-  constructor(readonly cellM = 500) {
+  /** 2 km: Pixi's cost a frame grows with the tiles drawn; 500 m tiles took Heathrow's 2D frames
+   * from 0.55 to 2.8 ms of CPU, 2 km tiles to about 0.8. */
+  constructor(readonly cellM = 2000) {
     super();
     this.eventMode = 'none';
     this.phaseLayers.push(this.addChild(new Container()));

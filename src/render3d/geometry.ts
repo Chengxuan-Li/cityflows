@@ -1,3 +1,4 @@
+import { focusSource, inFocus, type Focus } from '../render/focus';
 import { BufferGeometry, Color, Float32BufferAttribute, ShapeUtils, Vector2 } from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { computeVertexNormals, mergeVertices } from './buffers';
@@ -131,9 +132,12 @@ export function buildGeometry(
   source: CityGeometry,
   omitContextGround = false,
   palette: MapPalette = mapPalettes.light,
+  focus?: Focus,
+  built?: ReturnType<typeof cityHeights>,
 ) {
   city = paintedCity(city);
-  const heights = cityHeights(city, source);
+  const heights = built ?? cityHeights(city, source);
+  source = focusSource(source, focus);
   const surfaces: number[] = [],
     slabs: number[] = [],
     crossings: number[] = [];
@@ -142,6 +146,7 @@ export function buildGeometry(
   const flatAreas: Vec2[][] = [];
   const piers: { x: number; y: number; height: number; base: number }[] = [];
   for (const road of city.roads) {
+    if (!inFocus(focus, road.surface)) continue;
     const height = heights.roads[road.idx]!;
     const surfaceTarget = height.crossfall ? landSurfaces : surfaces;
     const crossingTarget = height.crossfall ? landCrossings : crossings;
@@ -181,6 +186,7 @@ export function buildGeometry(
   const followsGround = (node: number) =>
     !!source.terrain && source.nodes[city.nodes[node]!.id]!.layer === 0;
   for (const node of city.nodes) {
+    if (!inFocus(focus, [node.pos])) continue;
     const z = heights.nodes[node.idx]!;
     const ground = heights.terrain.groundAt(node.pos.x, node.pos.y);
     // TASK-347: a node drawn as road draws its strip, a junction group its one surface at its
@@ -253,7 +259,7 @@ export function buildGeometry(
     context,
     surfaces: surfaceGeometry,
     slabs: buffer(slabs),
-    markings: buildMarkings(city, source, heights),
+    markings: buildMarkings(city, source, heights, focus),
     crossings: terrainBuffer(crossings, landCrossings),
     places: placeGeometry,
     airside: source.airport ? buildAirside(source, heights) : undefined,

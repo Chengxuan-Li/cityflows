@@ -1,0 +1,94 @@
+import type { Vec2 } from '../geo/vec2';
+import { detailBounds, type CompiledCity } from '../network';
+import type { ContextFeature } from '../schema';
+import type { CityGeometry } from './types';
+
+/**
+ * TASK-523 (plan Task 5): the 3D view of a place compiled by detail (one wider than 6 km,
+ * `CompiledCity.detail`) builds streets, their paint and furniture, buildings and trees only
+ * within this far of the camera's target, and again round the target once it has moved
+ * `FOCUS_MOVE_M`. Beyond, the ground and the basemap carry on to the horizon.
+ */
+export const FOCUS_HALF_M = 2000;
+export const FOCUS_MOVE_M = 1000;
+
+export interface Focus {
+  minX: number;
+  minY: number;
+  maxX: number;
+  maxY: number;
+  centre: Vec2;
+}
+
+export const focusAround = (centre: Vec2, halfM = FOCUS_HALF_M): Focus => ({
+  minX: centre.x - halfM,
+  minY: centre.y - halfM,
+  maxX: centre.x + halfM,
+  maxY: centre.y + halfM,
+  centre,
+});
+
+/** The detail area of a place compiled by detail, as a focus: the 2D view places its trees and
+ * street furniture only there, as the walk graph is compiled only there. */
+export function detailFocus(city: CompiledCity): Focus | undefined {
+  if (!city.detail) return undefined;
+  const box = detailBounds(city.detail);
+  return { ...box, centre: { x: (box.minX + box.maxX) / 2, y: (box.minY + box.maxY) / 2 } };
+}
+
+/** Whether the box of `points` meets `focus` (always, without a focus; never, without points). */
+export function inFocus(focus: Focus | undefined, points: Iterable<Vec2>): boolean {
+  if (!focus) return true;
+  let minX = Infinity,
+    minY = Infinity,
+    maxX = -Infinity,
+    maxY = -Infinity;
+  for (const p of points) {
+    if (p.x < minX) minX = p.x;
+    if (p.x > maxX) maxX = p.x;
+    if (p.y < minY) minY = p.y;
+    if (p.y > maxY) maxY = p.y;
+  }
+  return minX <= focus.maxX && maxX >= focus.minX && minY <= focus.maxY && maxY >= focus.minY;
+}
+
+const featurePoints = (f: ContextFeature): Iterable<Vec2> =>
+  f.kind === 'area' ? f.rings[0]! : f.kind === 'line' ? f.line : [f.pos];
+
+/** `source` with only the context features that meet `focus`. */
+export function focusSource(source: CityGeometry, focus: Focus | undefined): CityGeometry {
+  if (!focus || !source.context) return source;
+  return {
+    ...source,
+    context: {
+      ...source.context,
+      features: source.context.features.filter((f) => inFocus(focus, featurePoints(f))),
+    },
+  };
+}
+
+/** The trees and street furniture of `placeDetails` that stand in `focus`. */
+export function focusDetails<
+  T extends {
+    trees: { trees: readonly { pos: Vec2 }[] };
+    street: {
+      lamps: readonly { pos: Vec2 }[];
+      signs: readonly { pos: Vec2 }[];
+      curbs: readonly { points: Vec2[] }[];
+    };
+  },
+>(details: T, focus: Focus | undefined): T {
+  if (!focus) return details;
+  const near = (p: Vec2) =>
+    p.x >= focus.minX && p.x <= focus.maxX && p.y >= focus.minY && p.y <= focus.maxY;
+  return {
+    ...details,
+    trees: { ...details.trees, trees: details.trees.trees.filter((t) => near(t.pos)) },
+    street: {
+      ...details.street,
+      lamps: details.street.lamps.filter((l) => near(l.pos)),
+      signs: details.street.signs.filter((s) => near(s.pos)),
+      curbs: details.street.curbs.filter((c) => inFocus(focus, c.points)),
+    },
+  };
+}

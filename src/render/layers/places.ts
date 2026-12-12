@@ -1,15 +1,16 @@
 import { Graphics } from 'pixi.js';
+import type { Pen } from '../tiled-graphics';
 import type { CompiledCity } from '../../network';
 import type { Place } from '../../schema';
 import { connectorPosition } from '../picking';
 import { placeColors, style } from '../style';
 
-export function placePath(
-  graphics: Graphics,
+export function placePath<T extends Pen>(
+  graphics: T,
   shape: Place['shape'],
   kind: Place['kind'],
   zoom = 1,
-): Graphics {
+): T {
   if (shape.kind === 'polygon') return graphics.poly(shape.ring);
   const { x, y } = shape.pos;
   const radius = Math.max(style.pointRadiusM, 8 / zoom);
@@ -22,10 +23,10 @@ export function drawPlaces(
   graphics: Graphics,
   city: CompiledCity,
   shapes: readonly Place['shape'][],
-  connectorGraphics: Graphics = graphics,
-  fillGraphics: Graphics = graphics,
+  connectorGraphics: Pen = graphics,
+  fillGraphics: Pen = graphics,
   placeBase?: number,
-  aerodromeTint?: Graphics,
+  aerodromeTint?: Pen,
 ): (zoom: number) => void {
   for (const connector of city.connectors) {
     const { centroid } =
@@ -43,7 +44,7 @@ export function drawPlaces(
   for (const { idx, id, kind } of city.places) {
     if (kind === 'station' && city.rail?.platforms.some((p) => p.station === id)) continue;
     const shape = shapes[idx]!;
-    let target =
+    let target: Pen =
       shape.kind === 'polygon' && kind !== 'parking'
         ? kind === 'airport' && aerodromeTint
           ? aerodromeTint
@@ -51,10 +52,11 @@ export function drawPlaces(
         : graphics;
     let local = shape;
     if (shape.kind === 'point') {
-      target = new Graphics();
-      target.position.set(shape.pos.x, shape.pos.y);
-      graphics.addChild(target);
-      points.push(target);
+      const point = new Graphics();
+      point.position.set(shape.pos.x, shape.pos.y);
+      graphics.addChild(point);
+      points.push(point);
+      target = point;
       local = { kind: 'point', pos: { x: 0, y: 0 } };
     }
     const { fill, edge } = placeColors(kind, placeBase);

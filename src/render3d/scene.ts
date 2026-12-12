@@ -111,6 +111,7 @@ import { noTramStops, placeTramStops } from '../render/tram-stops';
 import { trainTimetable } from '../network/trains';
 import { plannedTrains, railTimetable } from '../network/trams';
 import { paintedCity } from '../render/road-paint';
+import { detailFocus, focusAround, focusDetails, FOCUS_MOVE_M, type Focus } from '../render/focus';
 import { Labels3D, loadLabelAtlas } from './labels';
 import type { DebugSettings } from '../render/debug-settings';
 import { flatHeights, type DebugHeights, type DebugPalette } from '../render/debug-geometry';
@@ -233,6 +234,8 @@ export class Scene3D {
   private railSelection: string | undefined;
   private source: CityGeometry | undefined;
   private geometry: ReturnType<typeof buildGeometry> | undefined;
+  /** TASK-523: where a place compiled by detail is built (`render/focus.ts`). */
+  private focus: Focus | undefined;
   private vegetation: ReturnType<typeof buildVegetation> | undefined;
   /** TASK-513: whether the snowy materials' programs carry the snow term; unset after a rebuild. */
   private snowShown: boolean | undefined;
@@ -409,10 +412,16 @@ export class Scene3D {
     this.invalidate();
   }
 
-  setCity(city: CompiledCity, source: CityGeometry, terrainEnabled = this.terrainEnabled) {
+  setCity(
+    city: CompiledCity,
+    source: CityGeometry,
+    terrainEnabled = this.terrainEnabled,
+    refocus = false,
+  ) {
     city = paintedCity(city);
     this.terrainEnabled = terrainEnabled;
     if (
+      !refocus &&
       this.city === city &&
       this.source === source &&
       this.renderedTerrain === this.terrainEnabled &&
@@ -429,15 +438,25 @@ export class Scene3D {
       this.parkedSnapshot = null;
     }
     this.city = city;
+    // TASK-523: a place compiled by detail is built round the camera's target (render/focus.ts).
+    this.focus = city.detail
+      ? focusAround({ x: this.controls.target.x, y: this.controls.target.z })
+      : undefined;
+    if (this.focus)
+      this.canvas.dataset.focus = `${this.focus.centre.x.toFixed(0)},${this.focus.centre.y.toFixed(0)}`;
     const renderedSource = withRoundaboutIslands(
       this.terrainEnabled ? source : { ...source, terrain: undefined },
     );
     this.builtPalette = this.palette;
+    // A refocus builds the same city again: its heights stay.
+    const heights = refocus ? this.geometry?.heights : undefined;
     const geometry = (this.geometry = buildGeometry(
       city,
       renderedSource,
       Boolean(renderedSource.terrain),
       this.palette,
+      this.focus,
+      heights,
     ));
     const terrain = geometry.heights.terrain;
     const platformPools: LightPoint[] = [];
@@ -605,7 +624,7 @@ export class Scene3D {
     this.setWalkLayers(this.walkVisibility.sidewalks, this.walkVisibility.footways);
     asphalt.material.map = surfaceTexture('asphalt');
     const placementStart = performance.now();
-    const details = placeDetails(city, source);
+    const details = focusDetails(placeDetails(city, source, detailFocus(city)), this.focus);
     const placed = details.trees;
     this.canvas.dataset.treePlacementMs = String(performance.now() - placementStart);
     this.treeCounts = placed.counts;
@@ -1867,6 +1886,14 @@ export class Scene3D {
   render(elapsedS: number, timeS: number, playing: boolean) {
     const renderStart = performance.now();
     this.controls.update();
+    const aim = this.controls.target;
+    if (
+      this.focus &&
+      this.city &&
+      this.source &&
+      Math.hypot(aim.x - this.focus.centre.x, aim.z - this.focus.centre.y) > FOCUS_MOVE_M
+    )
+      this.setCity(this.city, this.source, this.terrainEnabled, true);
     this.setSignals(timeS);
     if (this.city?.rail && this.trains && this.railVisible && this.trainTimeS !== timeS) {
       const snapshot = this.vehicles.poses.snapshot;

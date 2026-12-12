@@ -34,6 +34,7 @@ import type { CityGeometry } from '../render/types';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { heightAt, levelRoad, once, roadStation, roadSurfaceAt, type cityHeights } from './heights';
 import { drape } from './terrain';
+import { inFocus, type Focus } from '../render/focus';
 import { computeVertexNormals } from './buffers';
 
 export function goreHeight(
@@ -117,6 +118,7 @@ export function buildMarkings(
   city: CompiledCity,
   source: CityGeometry,
   heights: ReturnType<typeof cityHeights>,
+  focus?: Focus,
 ): BufferGeometry {
   const markingTheme = markingThemes[cityMarkingTheme(source)];
   // TASK-105: paint on roads and junctions that follow the terrain is draped over the ground
@@ -198,6 +200,7 @@ export function buildMarkings(
     }
   };
   for (const road of city.roads) {
+    if (!inFocus(focus, road.surface)) continue;
     const geometry = roadMarkingGeometry(city, road, source, markingTheme);
     const profile = heights.roads[road.idx]!;
     target = terrain && profile.crossfall ? land : raised;
@@ -213,6 +216,7 @@ export function buildMarkings(
     );
   }
   for (const node of city.nodes) {
+    if (!inFocus(focus, [node.pos])) continue;
     const z = heights.nodes[node.idx]!;
     const followsGround = terrain && source.nodes[node.id]?.layer === 0;
     const ground = followsGround ? terrain.groundAt(node.pos.x, node.pos.y) : 0;

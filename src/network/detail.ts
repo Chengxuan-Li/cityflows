@@ -70,3 +70,20 @@ export function detailCentre(area: DetailArea): Vec2 {
   const n = Math.max(1, area.cells.length);
   return { x: (x / n) * area.cellM, y: (y / n) * area.cellM };
 }
+
+/** The box round an area's cells. */
+export function detailBounds(area: DetailArea) {
+  let minX = Infinity,
+    minY = Infinity,
+    maxX = -Infinity,
+    maxY = -Infinity;
+  for (const key of area.cells) {
+    const ix = Math.floor(key / 65536) - OFFSET,
+      iy = (key % 65536) - OFFSET;
+    minX = Math.min(minX, ix * area.cellM);
+    minY = Math.min(minY, iy * area.cellM);
+    maxX = Math.max(maxX, (ix + 1) * area.cellM);
+    maxY = Math.max(maxY, (iy + 1) * area.cellM);
+  }
+  return { minX, minY, maxX, maxY };
+}

@@ -241,6 +241,60 @@ Each toward full detail and speed; each easy to revisit.
     and Phase D's simulation by level of detail needs the same tile seams), then geometry as typed
     arrays, then D7.
 
+15. **Detail by tile: the walk graph near the focus, coarse walks beyond** (Phase C lever 1,
+    `src/network/detail.ts`). A place wider than 6 km compiles its lane network whole and its walk
+    graph only for the 1 km cells within 3 km of the focus (the middle of the place when it
+    opens, then the 2D view's centre once the view is 6 km across or less and has moved 1.5 km;
+    `moveDetail` in the store). Moving the detail rebuilds only the walk graph and the walk phases
+    of the signals (`withWalkDetail`); the worker takes it as a `walkDetail` patch, so the run
+    goes on. A walking leg with no route in the detail, or a walker left outside a moved detail,
+    becomes a coarse walk: the straight line times 1.3 at walking speed, not drawn, counted as
+    `coarseWalks`, and it ends where the trip expected it to (parking, stop, place), so the
+    trip's next leg is unchanged. Edits and restarts keep the detail. Lots, stalls and strips
+    stay whole: they are small next to the walk graph (70 and 98 MB of the compiled region) and
+    the simulation parks in them everywhere.
+
+16. **Geometry without its collinear vertices** (lever 2, `src/network/simplify.ts`). Lanes,
+    references and road surfaces are stationed every half metre over transitions; three in four of
+    those vertices lie within 1 cm of the line through their neighbours. A place compiled by
+    detail drops a station wherever every lane line and both surface edges of the road stay within
+    1 cm without it, and simplifies references, junction outlines and strip polygons the same way;
+    lanes keep their length within 1 cm. The full square's compile fell from 1,465 to 859 MB and
+    from 96 to 52 s. Typed-array storage was not needed after this: the remaining points are
+    about a third of what they were. Equal exclusion rings of the car parks (copies of the
+    building beside them) now share one array when a tiled place opens (about 90 MB).
+
+17. **3D round the camera** (Task 5, `src/render/focus.ts`). The 3D view of a place compiled by
+    detail builds road surfaces, paint, buildings, trees and street furniture only within 2 km of
+    the camera's target, and again round the target once it has moved 1 km; the ground and the
+    basemap carry on beyond. The 2D view places trees and street furniture only in the detail
+    area (they follow it when it moves), and the 3D view filters that placement by its own box.
+    In 3D the detail follows the camera's target as it follows the 2D view's centre. The place
+    tints and connector lines are drawn by tile too (166 MB on the main thread before), and street
+    placement no longer keeps its per-ring edge boxes after it has run (162 MB).
+
+    Found on the way: since step 1, a map too small to stream released and rebuilt every tile
+    each frame (a null `keep` read as "keep nothing"), so Munich's 2D frames took 35 ms of CPU
+    instead of 0.5. And Pixi's cost a frame grows with the tiles drawn: 500 m tiles took
+    Heathrow's 2D frames from 0.55 to 2.8 ms, so tiles are now 2 km (1.1 ms, p95 1.7). The
+    real-places frame budgets pass again for every place.
+
+18. **What we take from a streamed-metro reference** (owner-approved notes on a read-only study of
+    an open-source browser city that streams a 49 by 48 km metro; it has no traffic simulation, so
+    nothing there bears on the engine; no code taken). Adopted now: build by distance under a
+    per-frame budget (the 3D focus of decision 17 and the existing `steps.ts` pattern), near tiles
+    only for detail with the far view left to the ground and basemap, and dropping the CPU copy
+    of what has reached the GPU (Pixi's, `slim-graphics.ts`, since step 1). Adopted as the plan
+    for what remains: the import emitting the region's drawing geometry as baked binary tiles
+    (typed arrays in local metres, delta-coded before gzip, decoded in a worker and handed over
+    as transferables), so the main thread never builds per-point objects for drawing; a far
+    layer of 4 km tiles (ground, and buildings over 10 m tall or 320 m² that a loaded near tile
+    does not already cover); streaming with a cap on fetches in flight, nearest first, stale
+    requests dropped and least-recently-used eviction under a byte budget; trees and furniture
+    instanced and thinned with distance. For Phase D: real agents only in loaded near tiles,
+    meso link densities far away (drawable as a shaded ribbon), and state sent to each consumer
+    filtered by area, never broadcast whole.
+
 ## Known gaps after Phase B
 
 - **EDHL's last turn of the day.** In the bundled region's airside day (05:00 to 23:00, no road
