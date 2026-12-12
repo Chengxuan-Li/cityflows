@@ -199,11 +199,14 @@ export async function showcaseProject(
   savedAt: string,
   xml: string,
   view?: Project['view'],
+  /** The showcase sample, 15% of the residents the import counts (TASK-523: the Lübeck region's
+   * is calibrated to its real population). */
+  personsPerResident = 0.15,
 ): Promise<string> {
   const scenario = defaultScenario('grid5x5');
   scenario.id = id;
   scenario.name = city.name;
-  scenario.demand.personsPerResident = 0.15;
+  scenario.demand.personsPerResident = personsPerResident;
   // The population ships with the project: generating it took 1.3 s of the landing load.
   const population = generatePopulation(city, scenario.demand);
   if (city.transit) {

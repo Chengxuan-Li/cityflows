@@ -224,6 +224,15 @@ export const luebeckRegionCore: [number, number][] = [
   [10.695, 53.8752],
 ];
 
+/**
+ * TASK-523: the region's demand, 15% of its real residents as elsewhere. The import counts 829,929
+ * residents in the square (untagged buildings count as homes of four storeys), some 2.8 times the
+ * real figure of about 300,000 (Lübeck's 218,000 and its neighbours inside the square), so the
+ * showcase's 0.15 a counted resident would be 42% of the real ones:
+ * 0.15 x 300,000 / 829,929 = 0.054 (findings 40). The windows, test fixtures, keep 0.15.
+ */
+export const LUEBECK_REGION_PERSONS_PER_RESIDENT = 0.054;
+
 /** The square's import, flat, with the plain past its edge; the bulk path lifts the 50 km² cap.
  * TASK-523 (plan Task 5a, D1): a window of it is the same import over the window's box. */
 async function luebeckRegion(switches = bundledStops, window?: RegionWindow): Promise<string> {
@@ -249,7 +258,14 @@ async function luebeckRegion(switches = bundledStops, window?: RegionWindow): Pr
   };
   // A window opens framed on its own box, as other places do.
   if (window) return showcaseProject(city, window.id, '2026-12-11T00:00:00.000Z', xml);
-  return showcaseProject(city, 'luebeck-region', '2026-12-11T00:00:00.000Z', xml, view);
+  return showcaseProject(
+    city,
+    'luebeck-region',
+    '2026-12-11T00:00:00.000Z',
+    xml,
+    view,
+    LUEBECK_REGION_PERSONS_PER_RESIDENT,
+  );
 }
 
 /** Builds each bundled real place by its id (`?city=<id>`, `src/ui/bundled-projects.ts`). */

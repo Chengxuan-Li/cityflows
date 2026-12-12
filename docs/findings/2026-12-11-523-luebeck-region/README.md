@@ -707,6 +707,34 @@ Each toward full detail and speed; each easy to revisit.
     longest steps is a follow-up. The other paths and the load match 35 (ready 87.9 s, 3D first
     frame 17.0 s, tab heap after 3D 3,862 MB).
 
+40. **The region's demand is calibrated to its real population; the import's resident count is
+    a follow-up for main** (2026-12-12, coordinator's decision). The showcase demand samples 0.15
+    persons a counted resident, meant as 15% of the real residents. The import counts 829,929
+    residents in the square, against about 300,000 real (Lübeck's some 218,000, nearly all
+    inside the square, with Bad Schwartau, Stockelsdorf and parts of their neighbours; round
+    figures, Statistikamt Nord's municipal counts), so 0.15 sampled 42% of the real residents:
+    125,768 persons, all with a car (carShare 1), work starting 08:00 with a 30 min spread. The
+    region now samples 0.054 a counted resident (0.15 x 300,000 / 829,929;
+    `LUEBECK_REGION_PERSONS_PER_RESIDENT`, bench/bundled-cities.ts): 45,238 persons. The
+    committed archive changed in its scenario and population only (the city, view and tiles
+    are byte for byte the same; the population drawn by today's generator from the committed
+    city). The windows, test fixtures, keep 0.15.
+
+    The 0.15 stress case is not in the Demand panel (it sets no sample size); to run it, set
+    `scenario.demand.personsPerResident = 0.15` and draw the population again
+    (`generatePopulation(city, scenario.demand)`) before `scheduleTrips`, as the node runs in 36
+    to 38 did with the earlier archive.
+
+    The count itself comes from `importers/osm/buildings.ts`: an untagged `building=yes` is a
+    home (or the land use's kind) of four storeys at 45 m² a person. It inflates every place
+    alike: the Altstadt counts 43,541 residents against about 12,000 real, the square 829,929
+    against about 300,000. Left for main (it changes every place's archive).
+
+    At 0.15 the places' exits also queued: each releases at most 30 cars a minute
+    (`throughputPerMin`, two seconds apart, and only into a gap), and 4,947 cars waited at
+    07:30, 8,996 at 07:50. That is the departures meeting full streets rather than a fault; at
+    the calibrated demand it is measured again.
+
 ## Known gaps after Phase B
 
 - **The worker's polylines as typed buffers (parked, coordinator's call 2026-12-12).** Main plus
