@@ -22,7 +22,7 @@ out, 6 mm at 2 km and 4 cm at 5 km. From 3 km out (near 300 m) it is about 2 cm 
 What it looked like: in the moving pass (the bearing turned 0.05° a frame, six frames), whole
 greens, water areas and place tints flipped on and off from 3 km (213,689 flickering pixels in the
 Standard style's `mid` view, 154,521 in Model city). One frame from 400 m over Kücknitz drew the
-whole ground washed out: the 400 km ground plane, two triangles, sat a centimetre off its height
+whole ground washed out: the 400 km ground plane, two triangles, sat a centimeter off its height
 200 km out in single precision, tilting it through the layers above it (508,025 flickering pixels).
 
 **Reversed depth was not used.** three 0.187's `reversedDepthBuffer` evens precision out only in a
