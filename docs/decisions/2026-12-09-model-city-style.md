@@ -14,7 +14,8 @@ The owner shared six reference renders of a Dutch brick city:
 The references stay private: they are not in git and not published.
 
 The owner's decisions (2026-12-09):
-- **Where:** a new entry in the Style menu, not a change to Standard.
+- **Where:** a new entry in the Style menu, not a change to Standard. Since 2026-12-12 it is the style a viewer with
+  no stored settings starts in (TASK-525); its light stays out of the 2D map.
 - **Cost:** High and Ultra may cost more than the 10% frame rule; Balanced keeps the rule.
 - **Textures:** procedural, in shaders. No image assets and no downloads.
 - **Scope:** facades and roofs, trees, night lighting, labels and ground. Cycle lanes are out.

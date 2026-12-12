@@ -5,6 +5,7 @@ import process from 'node:process';
 import { chromium, expect, type Page } from '@playwright/test';
 import type { GeneratedCityOptions } from '../src/schema';
 import { button } from '../tests/e2e/helpers';
+import { standardLook } from '../tests/e2e/standard-look';
 import { placeCamera } from './geometry-shots';
 
 // TASK-488: fixed-camera pictures of water in 2D and 3D, with the frame time of each 3D view.
@@ -115,6 +116,7 @@ async function main() {
           deviceScaleFactor: 1,
           reducedMotion: 'reduce',
           colorScheme: shot.dark ? 'dark' : 'light',
+          storageState: standardLook('http://localhost:5296'),
         });
         await page.route('https://**/*', (route) => route.abort());
         await page.goto(`http://localhost:5296/?city=${shot.city ?? 'grid5x5'}`, {
