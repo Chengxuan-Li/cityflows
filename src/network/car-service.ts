@@ -67,9 +67,17 @@ function derive(city: CompiledCity) {
       }
   }
 
-  function reach(seeds: number[], edges: number[][]) {
+  /** The zones a search from `lane` may enter besides the public lanes. */
+  const ownZones = (lane: number) => zones[zone[lane]!] ?? [zone[lane]!];
+  /** `firstPhase`, if given, sees the lanes reached by public and own-zone lanes, and the own
+   * zones, before the search steps into other zones. */
+  function reach(
+    seeds: number[],
+    edges: number[][],
+    firstPhase?: (queue: readonly number[], own: ReadonlySet<number>) => void,
+  ) {
     const reached = new Uint8Array(city.lanes.length);
-    const own = new Set(seeds.flatMap((lane) => zones[zone[lane]!] ?? [zone[lane]!]));
+    const own = new Set(seeds.flatMap(ownZones));
     const queue: number[] = [];
     for (const lane of seeds)
       if (zone[lane] !== CLOSED && !reached[lane]) {
@@ -82,6 +90,7 @@ function derive(city: CompiledCity) {
           reached[next] = 1;
           queue.push(next);
         }
+    firstPhase?.(queue, own);
     const zoned: number[] = [];
     for (const at of queue)
       for (const next of edges[at]!)
@@ -186,6 +195,47 @@ function derive(city: CompiledCity) {
   const reachForward = shared(forward, strongParts(forward, isPublic)),
     reachRouted = shared(routed, routedPart),
     reachRoutedBack = shared(routedBack, routedPart);
+  // TASK-523: a place's exits include every facility all places (or all but homes) may use, so
+  // each place's search started from thousands of lanes in many parts and ran in full. Those
+  // common lanes' own search is made once; where the place's own lanes all lie in its first
+  // phase and add no zone, the place's search reaches exactly the same lanes (that phase is
+  // closed under the lanes it may enter, and the rest follows from it).
+  const bases = new Map<
+    boolean,
+    { reached: Uint8Array; first: Uint8Array; own: ReadonlySet<number> }
+  >();
+  const commonBase = (homes: boolean) => {
+    let base = bases.get(homes);
+    if (!base) {
+      const first = new Uint8Array(city.lanes.length);
+      let zonesIn: ReadonlySet<number> = new Set();
+      const seeds = lanes(
+        [...common, ...(homes ? [] : customerLots)].flatMap((f) => f.connectorsOut),
+      );
+      const reached = reach(seeds, routed, (queue, own) => {
+        for (const lane of queue) first[lane] = 1;
+        zonesIn = own;
+      });
+      bases.set(homes, (base = { reached, first, own: zonesIn }));
+    }
+    return base;
+  };
+  const reachExits = (place: CPlace) => {
+    const base = commonBase(place.kind === 'residential');
+    const seeds = lanes([
+      ...place.connectorsOut,
+      ...(own.get(place.idx) ?? []).flatMap((f) => f.connectorsOut),
+    ]);
+    if (
+      seeds.every(
+        (lane) =>
+          ownZones(lane).every((z) => base.own.has(z)) &&
+          (zone[lane] === CLOSED || base.first[lane]),
+      )
+    )
+      return base.reached;
+    return reachRouted(exitLanes(place));
+  };
   const departures = new Map<number, Uint8Array>(),
     arrivals = new Map<number, Uint8Array>(),
     onward = new Map<string, Uint8Array>(),
@@ -209,14 +259,16 @@ function derive(city: CompiledCity) {
       // which the engine fails as `no_route`: it must reach the destination or any facility it
       // could park at, as `reachesParking` judges it there.
       if (!gateway(city.places[to]!)) {
-        const reaches = (lanes: () => number[], key: string) => {
+        const reaches = (search: () => Uint8Array, key: string) => {
           let reached = onward.get(key);
-          if (!reached) onward.set(key, (reached = reachRouted(lanes())));
+          if (!reached) onward.set(key, (reached = search()));
           return touches(city.places[to]!, 'connectorsIn', reached);
         };
         if (fromHome)
-          return homeStands(from).every((stand, i) => reaches(() => stand, `${from}:${i}`));
-        return reaches(() => exitLanes(city.places[from]!), `${from}`);
+          return homeStands(from).every((stand, i) =>
+            reaches(() => reachRouted(stand), `${from}:${i}`),
+          );
+        return reaches(() => reachExits(city.places[from]!), `${from}`);
       }
       const reached = memo(arrivals, to, () => reachRoutedBack(entryLanes(city.places[to]!)));
       if (fromHome) return homeStands(from).every((stand) => stand.some((lane) => reached[lane]));
