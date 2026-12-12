@@ -13,6 +13,7 @@ import {
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { ClimateZone, Season } from '../render/lighting';
 import { shrubMeshes, type Shrub, type ShrubShape } from './shrubs';
+import { finish, type Steps } from './steps';
 import type { City } from '../schema';
 
 // The model city's ground cover (docs/decisions/2026-12-09-model-city-style.md): grass tufts,
@@ -127,7 +128,12 @@ export interface GroundCover {
  * - Shrubs gather in thickets at the edges of the groves' noise map (groves.ts) and stand alone
  *   here and there; flowers grow in patches of one colour.
  * - Nothing grows where `clear(p, r)` says no: roads, paths, buildings, water, track beds. */
-export function groundCover(
+export function groundCover(...args: Parameters<typeof groundCoverSteps>): GroundCover {
+  return finish(groundCoverSteps(...args));
+}
+
+/** `groundCover` a column of its grids or a clearance test at a time (steps.ts). */
+export function* groundCoverSteps(
   features: Features,
   groundAt: (x: number, z: number) => number,
   focus: P,
@@ -136,7 +142,7 @@ export function groundCover(
   season: Season,
   clear: (p: P, radius: number) => boolean = () => true,
   budget = 24000,
-): GroundCover {
+): Steps<GroundCover> {
   const { amount, tuft } = growth[zone];
   const tuftSpots: { x: number; y: number; d: number; meadow: number }[] = [],
     blooms: { at: Vector3; s: number; c: Color }[] = [],
@@ -184,18 +190,20 @@ export function groundCover(
   for (const { f, ring, minX, minY, maxX, maxY } of areas) {
     const holes = f.rings.slice(1);
     const meadow = f.sub === 'meadow' || f.sub === 'grassland' ? 1 : 0;
-    const on = (p: P, r: number) =>
+    const within = (p: P) =>
       Math.hypot(p.x - focus.x, p.y - focus.y) <= radiusM &&
       inside(ring, p) &&
-      !holes.some((h) => inside(h, p)) &&
-      clear(p, r);
-    for (let gx = Math.floor(minX / step) * step; gx < maxX; gx += step)
+      !holes.some((h) => inside(h, p));
+    const on = (p: P, r: number) => within(p) && clear(p, r);
+    for (let gx = Math.floor(minX / step) * step; gx < maxX; gx += step) {
       for (let gy = Math.floor(minY / step) * step; gy < maxY; gy += step) {
         const p = { x: gx + hash2(gx, gy) * step, y: gy + hash2(gy + 7, gx - 3) * step };
-        if (on(p, 0.2))
+        if (within(p))
           tuftSpots.push({ ...p, d: Math.hypot(p.x - focus.x, p.y - focus.y), meadow });
       }
-    for (let gx = Math.floor(minX / coarse) * coarse; gx < maxX; gx += coarse)
+      yield;
+    }
+    for (let gx = Math.floor(minX / coarse) * coarse; gx < maxX; gx += coarse) {
       for (let gy = Math.floor(minY / coarse) * coarse; gy < maxY; gy += coarse) {
         const p = { x: gx + hash2(gx + 1, gy) * coarse, y: gy + hash2(gy - 5, gx + 2) * coarse };
         const r = hash2(p.x * 3.7, p.y * 1.9);
@@ -205,7 +213,9 @@ export function groundCover(
         const chance = amount * (0.008 + 0.4 * thicket + (g > 0.65 ? 0.1 : 0));
         if (r < chance) {
           const s = 0.55 + 0.6 * hash2(p.y, p.x);
-          if (!on(p, s)) continue;
+          const ok = on(p, s);
+          yield;
+          if (!ok) continue;
           bushes.push({
             at: new Vector3(p.x, groundAt(p.x, p.y), p.y),
             r: s,
@@ -216,7 +226,9 @@ export function groundCover(
           r > 1 - (0.1 + 0.25 * meadow) &&
           valueNoise(p.x / 13 + 4, p.y / 13) > 0.62
         ) {
-          if (!on(p, 0.3)) continue;
+          const ok = on(p, 0.3);
+          yield;
+          if (!ok) continue;
           // Flowers come in patches of one colour, by the noise cell they fall in.
           const c = new Color(
             palette[Math.floor(valueNoise(p.x / 9, p.y / 9) * palette.length * 0.999)]!,
@@ -231,11 +243,18 @@ export function groundCover(
           }
         }
       }
+      yield;
+    }
   }
-  // The budget goes to the tufts nearest the focus, so the cover ends in a circle round it.
+  // The budget goes to the tufts nearest the focus, so the cover ends in a circle round it. Only
+  // the nearest are tested for clearance (the costly test), until the budget is filled.
   tuftSpots.sort((a, b) => a.d - b.d);
-  tuftSpots.length = Math.min(tuftSpots.length, budget);
-  const tufts = tuftSpots.map((p) => {
+  const kept: typeof tuftSpots = [];
+  for (let i = 0; i < tuftSpots.length && kept.length < budget; i++) {
+    if (clear(tuftSpots[i]!, 0.2)) kept.push(tuftSpots[i]!);
+    yield;
+  }
+  const tufts = kept.map((p) => {
     const r = hash2(p.x * 3.7, p.y * 1.9);
     return {
       at: new Vector3(p.x, groundAt(p.x, p.y), p.y),

@@ -3,6 +3,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { buildingSeed } from '../render/lighting';
 import type { City } from '../schema';
 import { buildingPieces, buildRoof } from './roofs';
+import { finish } from './steps';
 
 // The model city's guessed roofs (docs/decisions/2026-12-09-model-city-style.md). Most small
 // buildings in the map carry no roof shape, so they draw flat; in an old town that reads as a
@@ -97,7 +98,12 @@ function attributes(geometry: BufferGeometry, colour: [number, number, number], 
 /** Guessed roofs on the buildings within `radiusM` of `focus`, drawn with `material` (the
  * scene's building material, so every style's building code reaches them). `features` keeps
  * the buildings that got none, for the roof props. */
-export function guessedRoofs(
+export function guessedRoofs(...args: Parameters<typeof guessedRoofsSteps>) {
+  return finish(guessedRoofsSteps(...args));
+}
+
+/** `guessedRoofs` a building at a time (steps.ts). */
+export function* guessedRoofsSteps(
   features: Features,
   groundAt: (x: number, z: number) => number,
   focus: { x: number; y: number },
@@ -116,6 +122,7 @@ export function guessedRoofs(
       kept.push(feature);
       continue;
     }
+    yield;
     let base = Infinity;
     for (const p of feature.rings[0]) base = Math.min(base, groundAt(p.x, p.y));
     if (!Number.isFinite(base)) base = 0;

@@ -3,6 +3,7 @@ import { mix32 } from '../render/lighting';
 import type { Tree } from '../render/vegetation';
 import type { City } from '../schema';
 import { groveDensity } from './ground-cover';
+import { finish, type Steps } from './steps';
 
 // The model city's groves (docs/decisions/2026-12-09-model-city-style.md): more trees on parks,
 // meadows and open urban ground, in clumps and groves with clearings between them rather than an
@@ -33,7 +34,12 @@ function inside(ring: readonly Vec2[], p: Vec2) {
  * crown of radius r may stand (roads, paths, buildings, water, pitches, track beds); `built(x, y)`
  * the share built up around a point, which keeps groves out of dense residential land; `existing`
  * trees keep the new ones off their crowns. */
-export function groveTrees(
+export function groveTrees(...args: Parameters<typeof groveTreesSteps>): Tree[] {
+  return finish(groveTreesSteps(...args));
+}
+
+/** `groveTrees` a column of the grid or a tree at a time (steps.ts). */
+export function* groveTreesSteps(
   features: Features,
   focus: Vec2,
   radiusM: number,
@@ -41,7 +47,7 @@ export function groveTrees(
   built: ((x: number, y: number) => number) | undefined,
   existing: readonly Tree[],
   budget = 3000,
-): Tree[] {
+): Steps<Tree[]> {
   const cell = 8;
   const taken = new Set<string>();
   for (const t of existing)
@@ -86,7 +92,8 @@ export function groveTrees(
     if (trees.length >= budget) break;
     const holes = f.rings.slice(1);
     const urban = f.class === 'landuse';
-    for (let gx = Math.floor(minX / step) * step; gx < maxX && trees.length < budget; gx += step)
+    for (let gx = Math.floor(minX / step) * step; gx < maxX && trees.length < budget; gx += step) {
+      yield;
       for (
         let gy = Math.floor(minY / step) * step;
         gy < maxY && trees.length < budget;
@@ -106,7 +113,9 @@ export function groveTrees(
         const key = `${Math.floor(p.x / cell)},${Math.floor(p.y / cell)}`;
         if (taken.has(key)) continue;
         const crownM = 4 + 3 * u();
-        if (!clear(p, crownM / 2)) continue;
+        const open = clear(p, crownM / 2);
+        yield;
+        if (!open) continue;
         taken.add(key);
         trees.push({
           pos: p,
@@ -116,6 +125,7 @@ export function groveTrees(
           source: 'park',
         });
       }
+    }
   }
   return trees;
 }
