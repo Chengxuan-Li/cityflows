@@ -4,6 +4,7 @@ import { createServer } from 'node:net';
 import { join, resolve } from 'node:path';
 import process from 'node:process';
 import { chromium, type Page } from '@playwright/test';
+import { standardLook } from '../tests/e2e/standard-look';
 import { fixtureTerrain } from '../tests/e2e/terrain-fixture';
 import { cumulativeLengths, pointAtDistance, polylineLength } from '../src/geo/polyline';
 import type { City } from '../src/schema';
@@ -1157,6 +1158,7 @@ if (process.argv[1]?.replaceAll('\\', '/').endsWith('/geometry-shots.ts')) {
       viewport: VIEWPORT,
       deviceScaleFactor: 1,
       reducedMotion: 'reduce',
+      storageState: standardLook(url),
     });
     for (const city of new Set(closeUps?.map((c) => c.city))) {
       const page = await context.newPage();

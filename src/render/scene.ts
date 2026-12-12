@@ -85,6 +85,7 @@ import { drawSignalPreview } from './layers/signal-preview';
 import { NightLayer, tinted } from './layers/night';
 import {
   defaultVisual,
+  mapVisual,
   lightKey,
   platformLights,
   sceneLight,
@@ -1565,7 +1566,7 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
       lighting = settings;
       lightMinute = minute;
       lightOrigin = origin;
-      light = sceneLight(settings, minute * 60, undefined, origin);
+      light = sceneLight(mapVisual(settings), minute * 60, undefined, origin);
       applyLight();
     },
     setDisconnected(lanes) {

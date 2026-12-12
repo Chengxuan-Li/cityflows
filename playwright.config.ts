@@ -1,4 +1,5 @@
 import { defineConfig } from '@playwright/test';
+import { standardLook } from './tests/e2e/standard-look';
 
 const port = Number(process.env.CITYFLOWS_TEST_PORT ?? 4173);
 const productionPort = Number(process.env.CITYFLOWS_PRODUCTION_TEST_PORT ?? port + 1);
@@ -110,7 +111,11 @@ export default defineConfig({
   retries: process.env.CI ? 1 : 0,
   // CI's default dot reporter hides per-test durations; list shows which case slows a group.
   reporter: 'list',
-  use: { baseURL: `http://localhost:${port}`, trace: 'retain-on-failure' },
+  use: {
+    baseURL: `http://localhost:${port}`,
+    storageState: standardLook(`http://localhost:${port}`, `http://localhost:${productionPort}`),
+    trace: 'retain-on-failure',
+  },
   webServer: [
     {
       command: `npm run build -- --mode test && npm run preview -- --port ${port} --strictPort`,

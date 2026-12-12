@@ -492,6 +492,30 @@ export const styleLooks: Record<MapStyle, Partial<VisualSettings>> = {
   },
 };
 
+/** A viewer with no stored settings starts in the model city, with its look (TASK-525, owner
+ * 2026-12-12). `defaultVisual` stays what a missing field of stored settings reads as, so a viewer
+ * who saved settings before the styles existed keeps Standard. */
+export const firstVisual: VisualSettings = {
+  ...defaultVisual,
+  ...styleLooks.model,
+  style: 'model',
+};
+
+/** The settings that light the 2D map. Styles draw in 3D only, so the light a style's look set
+ * reads as neutral there (TASK-525); light the viewer changed counts in both views. */
+export function mapVisual(settings: VisualSettings): VisualSettings {
+  const look = styleLooks[settings.style];
+  const own = <K extends 'exposure' | 'sunIntensity' | 'sunKelvin' | 'skyIntensity'>(key: K) =>
+    settings[key] === look[key] ? defaultVisual[key] : settings[key];
+  return {
+    ...settings,
+    exposure: own('exposure'),
+    sunIntensity: own('sunIntensity'),
+    sunKelvin: own('sunKelvin'),
+    skyIntensity: own('skyIntensity'),
+  };
+}
+
 /** The preset the settings match, or 'custom' once any of its settings changed. */
 export function currentPreset(settings: VisualSettings): QualityPreset | 'custom' {
   const match = Object.entries(qualityPresets).find(([, preset]) =>

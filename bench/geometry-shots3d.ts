@@ -4,6 +4,7 @@ import { join, resolve } from 'node:path';
 import process from 'node:process';
 import { chromium, expect, type Page } from '@playwright/test';
 import { button, importOsm, metrics } from '../tests/e2e/helpers';
+import { standardLook } from '../tests/e2e/standard-look';
 
 // node --experimental-strip-types --import ./bench/register.ts bench/geometry-shots3d.ts <out-dir> [--performance]
 // Fixed V98 cameras and two genuinely consecutive render frames. Port 5295 only.
@@ -160,6 +161,7 @@ async function main() {
         viewport: { width: 1280, height: 800 },
         deviceScaleFactor: 1,
         reducedMotion: 'reduce',
+        storageState: standardLook('http://localhost:5295'),
       });
       const errors: string[] = [];
       page.on('pageerror', (e) => errors.push(e.message));
