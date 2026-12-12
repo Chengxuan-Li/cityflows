@@ -490,6 +490,18 @@ Each toward full detail and speed; each easy to revisit.
     dead ends), so they are the same OSM conditions spread over 50 times the road. The info
     notes (8,129 `reference_eased`, 258 `lane_requires_merge`) are not counted in the 3,058.
 
+29. **The worker's engine load, 96 to 106 s, was mostly three scans of every parking facility**
+    (Phase C load time, 2026-12-12). A CPU profile of the worker from start to ready (dev build)
+    put 71 s in `createRun`, 46 s of it in `createParking`: the parking of each trip's origin
+    place found by filtering all 30,000 facilities (`firsts`, 14 s, and `exits`, 15 s, the same
+    scan again for a car with no origin facility), and `aisleSegmentsOf`, which scanned every
+    movement for each facility, aisles or not (7 s). The facilities of each place are now indexed
+    once (per compiled city, in their order), a lot is found by id, and a facility with no aisle
+    lanes skips the movements. Engine state hashes after 5, 10 and 15 simulated minutes are
+    unchanged on `luebeck`, `sindelfingen` and two region windows. Full square, test build, one
+    untimed open: engine load 96 to 106 s to 56 s, ready 195 s to 157 s. Next in the profile:
+    the reach searches of `carService` (9 s, one per facility) and the keep-clear zones (3 s).
+
 ## Known gaps after Phase B
 
 - **EDHL's last turn of the day.** In the bundled region's airside day (05:00 to 23:00, no road

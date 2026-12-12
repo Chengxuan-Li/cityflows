@@ -210,15 +210,21 @@ export function createParking(
    * each aisle lane a lane car can stand in: from where one enters it (by a movement, else at
    * its first spawning connector) to its end if it leads on, else to its last connector; and
    * each movement joining the aisle lanes that a lane car can drive, given its lane's width. */
-  const aisleSegmentsOf = (city: CompiledCity) =>
-    city.parking.map((f) => {
-      const lot = f.kind === 'lot' ? city.lots?.find((l) => l.id === f.id) : undefined;
+  const aisleSegmentsOf = (city: CompiledCity) => {
+    // TASK-523: each lot by id once, and no scan of the movements for a facility without aisles
+    // (the Lübeck region's 30,000 facilities took 7 s of its load).
+    const lotsById = new Map<string, NonNullable<CompiledCity['lots']>[number]>();
+    for (const l of city.lots ?? []) if (!lotsById.has(l.id)) lotsById.set(l.id, l);
+    return city.parking.map((f) => {
+      const lot = f.kind === 'lot' ? lotsById.get(f.id) : undefined;
       const lanes = (lot?.aisles ?? [])
         .flatMap((id) => city.roads[city.index.road.get(id) ?? -1]?.lanes ?? [])
         .filter((lane) => city.lanes[lane]!.allowed.includes('car'));
-      const movements = city.movements
-        .filter((m) => lanes.includes(m.fromLane) || lanes.includes(m.toLane))
-        .map((m) => -m.idx - 1);
+      const movements = lanes.length
+        ? city.movements
+            .filter((m) => lanes.includes(m.fromLane) || lanes.includes(m.toLane))
+            .map((m) => -m.idx - 1)
+        : [];
       const stands = lanes.flatMap((idx) => {
         const lane = city.lanes[idx]!,
           stations = lane.connectors.map((c) => city.connectors[c]!);
@@ -247,7 +253,24 @@ export function createParking(
         stands,
       };
     });
+  };
   let aisleSegments = aisleSegmentsOf(compiled);
+  /** TASK-523: the facilities of each place (or of none), in their order; the Lübeck region
+   * scanned its 30,000 facilities for each trip's origin (30 s of its load). */
+  type CParking = CompiledCity['parking'][number];
+  let byPlace: { city: CompiledCity; facilities: Map<number | undefined, CParking[]> } | undefined;
+  const facilitiesAt = (place: number | undefined): readonly CParking[] => {
+    if (byPlace?.city !== compiled) {
+      const facilities = new Map<number | undefined, CParking[]>();
+      for (const f of compiled.parking) {
+        const list = facilities.get(f.place);
+        if (list) list.push(f);
+        else facilities.set(f.place, [f]);
+      }
+      byPlace = { city: compiled, facilities };
+    }
+    return byPlace.facilities.get(place) ?? [];
+  };
   const eligibleSpaces = () =>
     compiled.parking.map((f) =>
       (f.spaces ?? []).filter(
@@ -579,7 +602,7 @@ export function createParking(
   const available = occupied.slice();
   const availableSpaces = stock.slice();
   const carsLeft = new Map<number, number>();
-  const carsAt = (place: number, own: CompiledCity['parking']) =>
+  const carsAt = (place: number, own: readonly CompiledCity['parking'][number][]) =>
     households
       ? homeCarCount(compiled, place)
       : Math.ceil(
@@ -635,7 +658,7 @@ export function createParking(
     const trip = trips[id]!;
     const place = compiled.index.place.get(trip.originPlaceId);
     if (place !== undefined && compiled.places[place]!.kind === 'gateway') continue;
-    const own = compiled.parking.filter((f) => f.place === place);
+    const own = facilitiesAt(place);
     const ours = (s: number) =>
       departure(id).spaces[s] &&
       availableSpaces[s] !== -1 &&
@@ -2235,9 +2258,7 @@ export function createParking(
       const f = compiled.parking[originFacility(id)];
       if (!f && previous[id] !== -1 && vehicles.state[previous[id]!] !== COMPLETED) {
         const place = compiled.index.place.get(trips[id]!.originPlaceId);
-        const own = compiled.parking
-          .filter((f) => f.place === place)
-          .flatMap((f) => f.connectorsOut);
+        const own = facilitiesAt(place).flatMap((f) => f.connectorsOut);
         if (own.length) return own;
         if (!fallback.length)
           return compiled.parking
