@@ -6,7 +6,7 @@ import { chromium, type Page } from '@playwright/test';
 import { lonLatToLocal } from '../src/geo/projection';
 import type { Vec2 } from '../src/geo/vec2';
 import type { Project } from '../src/project/types';
-import { compile } from '../src/network';
+import { compile, openingDetail } from '../src/network';
 import {
   openBundled,
   projectFile,
@@ -32,13 +32,18 @@ import { bundledRegionFocus, bundledRegionWindows, windowFor } from '../src/proj
 // Chromium runs on the GPU (ANGLE on Direct3D 11) without vsync or a frame cap, so the interval
 // between animation frames is the frame's whole cost; the GPU time is the view's timer query
 // (`data-gpu-time`). The sim is paused while frames are sampled. `simSpeed` is simulated seconds per
-// wall second from 07:00 to --sim-until (default 09:00) at the showcase demand (0.15 persons per
-// resident, mode choice on), headless, one core; `simStepMsMedian` the median step's wall time.
+// wall second from 07:00 to --sim-until (default 09:00) at the place's own demand (its scenario's
+// persons per resident, mode choice on), headless, one core; `simStepMsMedian` the median step's
+// wall time. --browser-sim <hour> runs the sim in the page instead, as the app runs it (its worker,
+// the bundled population, the view drawing): stepped as fast as it goes from the start to <hour>
+// (the speed of each 5 sim minutes), then played for --browser-sim-s wall seconds (default 120) at
+// x1 and at the fastest speed in 2D, then at both in 3D: whether the clock keeps up. --no-frames
+// skips the load and camera paths.
 // Usage:
 //   node --experimental-strip-types --import ./bench/register.ts bench/region-perf.ts <out-dir>
 //     --place <id>[,<id>...] [--rounds N] [--frames N] [--import] [--no-browser] [--no-sim]
 //     [--sim-until 9] [--url http://localhost:5199/] [--window full|<window id>] [--shots <dir>]
-//     [--headed]
+//     [--headed] [--browser-sim <hour> [--browser-sim-s 120]] [--no-frames]
 // --shots saves a screenshot of each camera path (the flyover's at its end) to <dir>.
 // Without --url it builds the app in test mode and serves it on port 5199.
 
@@ -104,15 +109,19 @@ function archiveBytes(id: string): number {
 }
 
 function measureSim(id: string, untilH: number) {
-  return openBundled(id).then(({ city }) => {
-    const result = compile(city);
+  return openBundled(id).then(({ city, scenarios }) => {
+    // As the app compiles it: a large place's walk graph on the cells round its middle (TASK-523).
+    const detail = openingDetail(Object.values(city.nodes).map(({ pos }) => pos));
+    const result = compile(city, undefined, detail && { detail });
     if (!result.ok) throw new Error(JSON.stringify(result.diagnostics.slice(0, 3)));
+    // The place's own sample (TASK-523: the region's is calibrated to its real residents).
+    const personsPerResident = scenarios[0]?.demand.personsPerResident ?? 0.15;
     const steps: number[] = [];
     let last = 0,
       first = 0,
       simStart = 0,
       simEnd = 0;
-    const morning = probeMorning(city, result.compiled, 0.15, {
+    const morning = probeMorning(city, result.compiled, personsPerResident, {
       untilS: untilH * 3600,
       observe(engine) {
         const now = performance.now();
@@ -129,6 +138,7 @@ function measureSim(id: string, untilH: number) {
       simStepMsMedian: steps[Math.floor(steps.length / 2)] ?? NaN,
       simStepMsP95: steps[Math.floor(steps.length * 0.95)] ?? NaN,
       simUntilH: untilH,
+      personsPerResident,
       persons: morning.persons,
       completed: morning.completed,
       failed: morning.failed,
@@ -436,6 +446,111 @@ async function measureBrowser(
   };
 }
 
+/** TASK-523: the sim's speed in the page (its worker), stepped flat out to `untilH`, then played. */
+async function measureBrowserSim(
+  page: Page,
+  url: string,
+  id: string,
+  untilH: number,
+  playS: number,
+  opening?: string,
+) {
+  const errors: string[] = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  const address = new URL(url);
+  address.searchParams.set('city', id);
+  if (opening) address.searchParams.set('window', opening);
+  await page.goto(address.href, { waitUntil: 'domcontentloaded', timeout: 900_000 });
+  await page.waitForFunction(
+    () => {
+      const play = document.querySelector<HTMLButtonElement>('button[aria-label="Play"]');
+      return play && !play.disabled;
+    },
+    null,
+    { timeout: 900_000, polling: 250 },
+  );
+  for (const name of ['Hide sidebar', 'Hide inspector']) {
+    const button = page.getByRole('button', { name, exact: true });
+    if (await button.isVisible()) await button.click();
+  }
+  const metrics = () =>
+    page.evaluate(async () => {
+      const { timeS, trips } = await window.cityflows!.metrics();
+      return { timeS, trips };
+    });
+  const tabHeapMB = () =>
+    page.evaluate(
+      () =>
+        ((performance as { memory?: { usedJSHeapSize: number } }).memory?.usedJSHeapSize ?? NaN) /
+        1e6,
+    );
+  const step = (steps: number) => page.evaluate((n) => window.cityflows!.step(n), steps);
+  const before = await metrics();
+  await step(1);
+  const dtS = (await metrics()).timeS - before.timeS;
+  // Flat out: 5 sim minutes a call, each call's wall time.
+  const stepped: { untilH: number; speed: number; driving: number; queuedOrigin: number }[] = [];
+  for (;;) {
+    const { timeS } = await metrics();
+    const left = Math.round((untilH * 3600 - timeS) / dtS);
+    if (left <= 0) break;
+    const steps = Math.min(left, Math.round(300 / dtS));
+    const start = performance.now();
+    await step(steps);
+    const wallS = (performance.now() - start) / 1000;
+    const now = await metrics();
+    stepped.push({
+      untilH: +(now.timeS / 3600).toFixed(3),
+      speed: +((steps * dtS) / wallS).toFixed(2),
+      driving: now.trips.driving,
+      queuedOrigin: now.trips.queuedOrigin,
+    });
+    console.info(id, 'browser-sim step', JSON.stringify(stepped.at(-1)));
+  }
+  // Played as the app plays: the clock against the wall, over `playS` seconds.
+  const play = async (label: string) => {
+    const start = await metrics();
+    const startMs = performance.now();
+    await page.waitForTimeout(playS * 1000);
+    const end = await metrics();
+    const result = {
+      speed: +((end.timeS - start.timeS) / ((performance.now() - startMs) / 1000)).toFixed(2),
+      fromH: +(start.timeS / 3600).toFixed(3),
+      toH: +(end.timeS / 3600).toFixed(3),
+      driving: end.trips.driving,
+      tabHeapMB: Math.round(await tabHeapMB()),
+    };
+    console.info(id, 'browser-sim', label, JSON.stringify(result));
+    return result;
+  };
+  const speeds = await page
+    .locator('label.ov-speed select option')
+    .evaluateAll((options) => options.map((o) => Number((o as HTMLOptionElement).value)));
+  const fastest = Math.max(...speeds);
+  await page.getByRole('button', { name: 'Play', exact: true }).click();
+  const x1 = await play('x1 2d');
+  await page.locator('label.ov-speed select').first().selectOption(String(fastest));
+  const fast2d = await play(`x${fastest} 2d`);
+  await page.getByRole('button', { name: '3D', exact: true }).click();
+  await page.waitForFunction(
+    () => performance.getEntriesByName('cityflows:first-frame-3d').length > 0,
+    null,
+    { timeout: 900_000, polling: 250 },
+  );
+  const fast3d = await play(`x${fastest} 3d`);
+  await page.locator('label.ov-speed select').first().selectOption('1');
+  const x13d = await play('x1 3d');
+  await page.getByRole('button', { name: 'Pause', exact: true }).click();
+  return {
+    browserSim: {
+      dtS,
+      stepped,
+      played: { x1, [`x${fastest}`]: fast2d, [`x${fastest}3d`]: fast3d, x13d },
+    },
+    browserSimErrors: errors,
+  };
+}
+
 async function main() {
   if (args[0] === '--child-import') return childImport(args[1]!);
   const out = resolve(args[0] ?? '');
@@ -515,7 +630,7 @@ async function main() {
         console.info(id, name, JSON.stringify(values));
       };
       if (args.includes('--import')) stage('import', measureImport(id));
-      if (browser) {
+      if (browser && !args.includes('--no-frames')) {
         const context = await browser.newContext({
           viewport: { width: 1920, height: 1080 },
           deviceScaleFactor: 1,
@@ -543,6 +658,40 @@ async function main() {
           );
         } catch (error) {
           stage('browser', { browserError: String(error) });
+        }
+        await context.close();
+      }
+      const browserSimH = option('browser-sim');
+      if (browser && browserSimH) {
+        const context = await browser.newContext({
+          viewport: { width: 1920, height: 1080 },
+          deviceScaleFactor: 1,
+          reducedMotion: 'reduce',
+          colorScheme: 'light',
+        });
+        await context.addInitScript(() => localStorage.setItem('cityflows.hints', 'done'));
+        const page = await context.newPage();
+        page.setDefaultTimeout(3_600_000);
+        const crashed = new Promise<never>((_, reject) =>
+          page.on('crash', () => reject(new Error(`${id}: the page crashed`))),
+        );
+        try {
+          stage(
+            'browser-sim',
+            await Promise.race([
+              measureBrowserSim(
+                page,
+                url!,
+                id,
+                Number(browserSimH),
+                Number(option('browser-sim-s') ?? 120),
+                option('window'),
+              ),
+              crashed,
+            ]),
+          );
+        } catch (error) {
+          stage('browser-sim', { browserSimError: String(error) });
         }
         await context.close();
       }
