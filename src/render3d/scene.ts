@@ -60,9 +60,11 @@ import {
   setBuildingLights,
 } from './context';
 import {
+  buildFarWater,
   buildWater,
   buildWaterSteps,
   nearestLevel,
+  setFarWaterFocus,
   setReflective,
   shoreDistance,
   skipWater,
@@ -99,9 +101,9 @@ import { lotGeometry } from './stalls';
 import { stripGeometry } from './strips';
 import { VehicleDetailView, vehicleShadowLayer } from './vehicle-detail';
 import { buildTerrainGround } from './context';
+import { groundTier, setGroundTier } from './ground-depth';
 import { Parking3D } from './parking';
 import { ParkedCars3D } from './parked-cars';
-import { groundTier, setGroundTier } from './ground-depth';
 import { buildWalk } from './walk';
 import { buildFootbridges } from './footbridges';
 import { buildRail, pickRail3D } from './rail';
@@ -189,9 +191,9 @@ const PIER_COLOUR = 0x95a29c;
 /** The side of a plain ground (`geo.surroundings`), m: 200 km each way from the centre, five
  * times the farthest orbit (`maxDistance`), so its edge is lost in the distance. */
 const PLAIN_M = 400_000;
+const PLAIN_CELLS = 64;
 
 /** A drawn style's roof props, signs and greenery, around `centre` in `season`. */
-const PLAIN_CELLS = 64;
 interface StyleExtras {
   group: Group;
   roofs: ReturnType<typeof rooftopProps>;
@@ -424,6 +426,8 @@ export class Scene3D {
   private surroundingsVisible = true;
   /** TASK-488: the lowered water and its banks, and the footprint the ground skips. */
   private water: ReturnType<typeof buildWater> | undefined;
+  /** TASK-523: a place built round the camera's water beyond its focus (`buildFarWater`). */
+  private farWater: Water | undefined;
   private buildingsVisible = true;
   private buildingDetails = true;
   private lamps: InstancedMesh | undefined;
@@ -516,6 +520,8 @@ export class Scene3D {
   private surfacesMarkedMs = -Infinity;
   /** TASK-512: the weather whose wind and rain the water's waves were last set for. */
   private waterWeather: Weather | undefined;
+  private farWeather: Weather | undefined;
+  private farReflective = false;
   /** TASK-512: the scene the water reflects, and whether the water is reflective, reflects the
    * scene and shows its moving waves, as the last frame drew it. */
   private readonly reflection = new WaterReflection();
@@ -901,13 +907,11 @@ export class Scene3D {
       new MeshLambertMaterial({ color: this.palette.background }),
     );
     this.ground.renderOrder = 2;
+    setGroundTier(this.ground.material, groundTier.base);
     // TASK-488: water below the land behind its banks, on flat ground (on terrain it stays flat).
-    this.water = renderedSource.terrain
-      ? undefined
-      : this.addWater(focusSource(renderedSource, this.focus), this.palette);
+    this.water = renderedSource.terrain ? undefined : this.addWater(renderedSource, this.palette);
     this.applyWater();
     stage('water');
-    setGroundTier(this.ground.material, groundTier.base);
     if (!renderedSource.terrain) {
       this.ground.rotation.x = -Math.PI / 2;
       if (ring || plain) this.ground.position.set(0, -0.04, 0);
@@ -1014,11 +1018,7 @@ export class Scene3D {
     );
     const water = rendered.terrain
       ? undefined
-      : yield* timedSteps(
-          'water',
-          this.waterSteps(focusSource(rendered, focus), palette, focus),
-          longest,
-        );
+      : yield* timedSteps('water', this.waterSteps(rendered, palette, focus), longest);
     const labels = yield* timedSteps(
       'labels',
       this.labels.prepare(city, source, geometry.heights, focus),
@@ -1051,6 +1051,7 @@ export class Scene3D {
     lap('dispose');
     this.focus = focus;
     if (this.far) setFarFocus(this.far.layer, focus, FOCUS_FADE_M);
+    setFarWaterFocus(focus);
     this.canvas.dataset.focus = `${focus.centre.x.toFixed(0)},${focus.centre.y.toFixed(0)}`;
     this.geometry = geometry;
     this.parkedCars?.setFocus(focus);
@@ -1069,7 +1070,7 @@ export class Scene3D {
       ? undefined
       : parts.water && parts.palette === this.palette
         ? this.attachWater(parts.water)
-        : this.addWater(focusSource(renderedSource, focus), this.palette);
+        : this.addWater(renderedSource, this.palette);
     this.applyWater();
     lap('water');
     this.setBelowGround(this.belowGround);
@@ -1281,6 +1282,7 @@ export class Scene3D {
       this.palette,
     );
     setFarFocus(far, this.focus!, FOCUS_FADE_M);
+    setFarWaterFocus(this.focus!);
     const buildings = new Mesh(far.buildings, farMaterial(far, 'building'));
     buildings.castShadow = buildings.receiveShadow = true;
     const roads = new Mesh(far.roads, farMaterial(far, 'road'));
@@ -1312,7 +1314,10 @@ export class Scene3D {
     // On terrain the terrain's ground (`buildTerrainGround`) has the whole place's.
     const wide = Boolean(this.focus) && !(this.terrainEnabled && this.source?.terrain);
     const ground = wide ? this.wideGround() : geometry.context.ground;
-    if (wide) geometry.context.ground.dispose();
+    if (wide) {
+      geometry.context.ground.dispose();
+      this.addFarWater();
+    }
     this.surroundings = this.focus
       ? this.addMesh(ground, 0xffffff, false)
       : this.addFocusMesh(ground, 0xffffff, false);
@@ -1326,6 +1331,24 @@ export class Scene3D {
     this.surroundings.material.transparent = true;
     this.surroundings.renderOrder = 3;
     this.setSurroundings(this.surroundingsVisible, this.buildingsVisible);
+  }
+
+  /** TASK-523: the water beyond the focus of a place built round the camera, made once (again
+   * for a new palette). */
+  private addFarWater() {
+    for (const mesh of [this.farWater?.body, this.farWater?.footprint, this.farWater?.surface])
+      if (mesh) {
+        mesh.removeFromParent();
+        disposeObject(mesh);
+      }
+    const far = buildFarWater(this.renderedSource!.context?.features ?? [], this.palette);
+    this.canvas.dataset.farWater = JSON.stringify(far.stats);
+    this.farWater = far.empty ? undefined : far;
+    if (!this.farWater) return;
+    this.content.add(far.body, far.footprint, far.surface);
+    reflect(far.body);
+    setWaterWind(far.surface.geometry, waterWindOf(this.weather));
+    this.applyWater();
   }
 
   /** TASK-523: the whole place's open ground, for a place built round the camera: a few
@@ -1352,6 +1375,7 @@ export class Scene3D {
     const places = this.addFocusMesh(geometry.places, 0xffffff, false);
     places.material.vertexColors = true;
     places.name = 'places';
+    setGroundTier(places.material, groundTier.places);
     if (this.opensGround) skipTrench(places.material);
     places.visible = this.placesVisible;
     for (const { kind, geometry: shape } of geometry.airside ?? []) {
@@ -1378,7 +1402,6 @@ export class Scene3D {
       this.setSurroundings(this.surroundingsVisible, this.buildingsVisible);
     } else this.addSurroundings(geometry);
     const transform = new Object3D();
-    setGroundTier(places.material, groundTier.places);
     const piers = new InstancedMesh(
       new BoxGeometry(1.2, 1, 1.2),
       new MeshLambertMaterial({ color: PIER_COLOUR }),
@@ -1632,6 +1655,7 @@ export class Scene3D {
     put(this.stripSurface, 'lot');
     // The reflective water's surface; its wet line and the piers' feet are its children.
     put(this.water?.surface, 'water');
+    put(this.farWater?.surface, 'water');
     for (const child of this.water?.surface.children ?? [])
       put(child, child.name === 'pier feet' ? 'deck' : 'other');
     return { roots, airside: this.geometry?.airside?.map((part) => part.geometry) };
@@ -2006,11 +2030,12 @@ export class Scene3D {
         context.ground.dispose();
         this.surroundings!.geometry.dispose();
         this.surroundings!.geometry = this.wideGround();
+        this.addFarWater();
       } else this.surroundings!.geometry = context.ground;
     }
     if (this.water) {
       this.removeWater();
-      this.water = this.addWater(focusSource(rendered, this.focus), palette);
+      this.water = this.addWater(rendered, palette);
     }
     const walk = this.walk!;
     walk.sidewalks.material.color.set(palette.walk.sidewalk);
@@ -2352,7 +2377,8 @@ export class Scene3D {
   /** The water of `source`, built a ring at a time (a refocus builds it while the old focus
    * draws), not yet in the scene (`attachWater`). */
   private *waterSteps(source: CityGeometry, palette: MapPalette, focus: Focus | undefined) {
-    // TASK-523: round the camera, the roads and walks there only (the banks look at them).
+    // TASK-523: round the camera, the roads and walks there only (the banks look at them), and the
+    // whole place's water cut to the focus's box (the far water carries on beyond it).
     return yield* buildWaterSteps(
       focus
         ? Object.fromEntries(
@@ -2361,9 +2387,10 @@ export class Scene3D {
             ),
           )
         : (source.roads ?? {}),
-      source.context?.features ?? [],
+      focusSource(source, focus).context?.features ?? [],
       palette,
       Object.values(source.walk?.links ?? {}).filter((link) => !focus || inFocus(focus, link.line)),
+      focus && { features: source.context?.features ?? [], box: focus },
     );
   }
 
@@ -2409,10 +2436,11 @@ export class Scene3D {
    * its footprint while it shows. Below ground it is translucent, as the ground is. */
   private applyWater(water = this.water) {
     const shown = !!water && this.surroundingsVisible;
-    if (water) {
-      water.body.visible = water.footprint.visible = shown;
-      setReflective(water, this.waterLook.reflective);
-      for (const material of [water.body.material, water.surface.material])
+    for (const w of [water, this.farWater]) {
+      if (!w) continue;
+      w.body.visible = w.footprint.visible = this.surroundingsVisible;
+      setReflective(w, w === water ? this.waterLook.reflective : this.farReflective);
+      for (const material of [w.body.material, w.surface.material])
         if (material.transparent !== this.belowGround) {
           material.transparent = this.belowGround;
           material.opacity = this.belowGround ? 0.4 : 1;
@@ -2422,7 +2450,12 @@ export class Scene3D {
     }
     // TASK-509: and the rail cuttings' and the tunnel trenches' footprints, which mark it too;
     // TASK-519: and the bank paths' cuts.
-    const skip = shown || !!this.rail?.opensGround || !!this.tunnels?.opensGround || this.bankCuts;
+    const skip =
+      shown ||
+      (!!this.farWater && this.surroundingsVisible) ||
+      !!this.rail?.opensGround ||
+      !!this.tunnels?.opensGround ||
+      this.bankCuts;
     for (const material of [this.ground?.material, this.surroundings?.material])
       if (material) skipWater(material, skip);
     if (this.basemap) this.basemap.skipWater = skip;
@@ -3153,9 +3186,21 @@ export class Scene3D {
     // The drawn styles with a water look of their own draw it too, through their frame pass.
     const style = this.styles.style;
     const drawn = style !== 'standard' && !!looks[style].water && this.asSeen();
-    const reflective = !!water && (plain || drawn) && v.water === 'reflective';
+    // The far water takes the look whether or not the focus has water of its own.
+    this.farReflective = (plain || drawn) && v.water === 'reflective';
+    const reflective = !!water && this.farReflective;
     let visible = false,
       plane = this.waterLook.plane;
+    const far = this.farWater;
+    if (far) {
+      if (this.farWeather !== this.weather) {
+        setWaterWind(far.surface.geometry, waterWindOf(this.weather));
+        this.farWeather = this.weather;
+      }
+      if (this.farReflective && !far.surface.visible && far.body.visible)
+        this.compilePending = true;
+      setReflective(far, this.farReflective);
+    }
     if (water) {
       // TASK-511's weather sets the wind and rain the waves grow in.
       if (this.waterWeather !== this.weather) {
@@ -3641,6 +3686,7 @@ export class Scene3D {
     this.far = undefined;
     this.focused = [];
     this.water = undefined;
+    this.farWater = undefined;
   }
   destroy() {
     this.canvas.removeEventListener('webglcontextrestored', this.restoreContext);
