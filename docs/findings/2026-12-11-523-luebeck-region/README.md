@@ -661,6 +661,40 @@ Each toward full detail and speed; each easy to revisit.
     (distance over the network's fastest road) cut the road pops by only 26% and the run's time
     not measurably: a 34 m/s bound is far below town driving with turn and signal penalties.
 
+38. **Phase D: A* with landmarks for the car searches; the full-demand morning to 08:30**
+    (2026-12-12). The road and lane searches pop by cost plus a lower bound (`routing/landmarks.ts`):
+    eight landmark roads round the edge of the place, the least cost from each to every road and
+    back under each edge's cheapest weight (travel time plus its cheapest movement penalty), times
+    the request's least noise factor, less a microsecond for rounding; the straight-line bound
+    stands in until the same link costs have served 16 routes (costs made for one lap check never
+    get landmarks). Sixteen searches over the road graph each minute of link costs.
+
+    A* alone can pick another of two equal-cost routes: T47's town routes caught one (two
+    routes of 119.76 s). The plain search settles nodes by (cost, index) and keeps a node's first
+    way in at its least cost, so the guided search keeps, among equal ways in, the one from the
+    lower (cost, index), and goes on through the entries keyed up to the destination's cost
+    before reading the path back. It returns the plain search's very path: T47's hashes hold, a
+    test compares the two searches on grids with whole-number costs (many ties), another checks
+    the bound against the exact costs, and the engine hashes are unchanged on the six places.
+    07:05 / 07:10 / 07:15 went from x4.6 / x5.7 / x4.0 to x5.1 / x6.7 / x4.6 (x5.1 / x6.3 / x4.7
+    with the tie rule, the same cars driving at each mark).
+
+    The same run on through the morning (5 sim min each, ending at; measured before the tie
+    rule, whose time cost is within the noise above):
+
+    | time | 07:20 | 07:25 | 07:30 | 07:35 | 07:40 | 07:45 | 07:50 | 07:55 | 08:00 | 08:05 | 08:10 | 08:15 | 08:20 | 08:25 | 08:30 |
+    | --- | --: | --: | --: | --: | --: | --: | --: | --: | --: | --: | --: | --: | --: | --: | --: |
+    | driving, k | 4.9 | 6.4 | 8.1 | 10.4 | 13.0 | 15.9 | 19.2 | 22.8 | 26.6 | 30.4 | 34.1 | 37.5 | 40.6 | 43.1 | 45.2 |
+    | speed | x3.5 | x2.5 | x1.8 | x1.5 | x1.4 | x1.2 | x1.0 | x0.9 | x0.8 | x0.7 | x0.7 | x0.7 | x0.6 | x0.5 | x0.5 |
+
+    The worst five minutes are the last, 08:25 to 08:30: x0.45 (663 s) with 45,156 cars
+    driving (step median 77 ms over the run). Cars driving had not peaked by 08:30: about 1,700
+    trips complete in five minutes against some 4,000 more cars setting out, so the network is
+    filling (jams) rather than the trips being long. The step's cost grows about in step with the
+    cars driving (some 5 microseconds a car a step at 4 k as at 45 k), so the cost of moving each
+    car, not the route searches, sets the peak: x1 there needs the simulation by level of detail
+    (Task 8). The jams want a look of their own (a profile at the peak is still to take).
+
 ## Known gaps after Phase B
 
 - **The worker's polylines as typed buffers (parked, coordinator's call 2026-12-12).** Main plus

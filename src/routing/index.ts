@@ -11,6 +11,7 @@ import {
 import { createLaneSearch } from './lane-search';
 import { resolveLanes } from './lanes';
 import { createPathSearch } from './search';
+import { createLandmarks } from './landmarks';
 import { parkingConnectorPermitted } from '../network/parking';
 import { zoneReach } from '../network/zones';
 
@@ -108,6 +109,7 @@ export function createRouteProvider({
   const searchLanes = createLaneSearch(laneChangeDistanceM);
   const shortestPath = createPathSearch();
   const noise = createNoiseMemo();
+  const boundsFor = createLandmarks();
   return {
     route(compiled, costs, request, boundS) {
       const destination = compiled.connectors[request.toConnector];
@@ -140,8 +142,18 @@ export function createRouteProvider({
           }
         : fast;
       if (!permits(from) || !permits(to)) return { ok: false, reason: 'class_forbidden' };
-      const weights = routeCosts(compiled, costsFor(costs), request, noise, checkSkips);
+      const linkCosts = costsFor(costs);
+      const weights = routeCosts(compiled, linkCosts, request, noise, checkSkips);
       const { edgeStart, edgeTo, edgePenalty } = graph;
+      // TASK-523: A* towards `to` (landmarks.ts); a noise factor is never below 1 - |noise|.
+      const estimate = boundsFor(
+        compiled,
+        graph,
+        costs,
+        linkCosts.roadTravelTimeS,
+        to,
+        1 - Math.abs(request.noise),
+      );
       const path = shortestPath(
         compiled.roads.length,
         from,
@@ -153,6 +165,7 @@ export function createRouteProvider({
             if (permits(next)) relax(next, weights.transition(next, edgePenalty[edge]!));
           }
         },
+        estimate,
       );
       if (!path) {
         // TASK-523: why there is no route is worked out only when asked. Most failures are
@@ -198,7 +211,7 @@ export function createRouteProvider({
           return { ok: true, route: { roads, ...lanes, costS: path.costS } };
       }
 
-      const route = searchLanes(compiled, graph, weights, request, destination, permits);
+      const route = searchLanes(compiled, graph, weights, request, destination, permits, estimate);
       if (checkSkips && route && route.costS < path.costS)
         throw new Error(
           `Lane search costs ${route.costS} s, below its road search's ${path.costS} s`,

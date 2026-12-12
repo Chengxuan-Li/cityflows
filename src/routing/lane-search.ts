@@ -104,6 +104,8 @@ export function createLaneSearch(changeDistanceM: number) {
     request: RouteRequest,
     destination: CConnector,
     permits: (road: number) => boolean,
+    /** TASK-523: the road search's bound by road (`createBoundCache`), for A* over lanes. */
+    roadEstimate?: (road: number) => number,
   ): Route | null => {
     let rows = cache.get(graph);
     if (!rows) {
@@ -124,42 +126,53 @@ export function createLaneSearch(changeDistanceM: number) {
       request.fromPosM,
     );
     const destinationRoad = compiled.lanes[destination.lane]!.road;
-    const path = shortestPath(goal + 1, origin, goal, costs.originCost, (node, relax) => {
-      const entry = node === origin ? request.fromLane : node;
-      // Arrival stops at the connector, independently of the budget for leaving this road.
-      if (laneRoad[entry] === destinationRoad)
-        for (const { lane, changes } of reachableLanes(
-          compiled,
-          graph.allowed,
-          entry,
-          destination.positionM,
-          changeDistanceM,
-          node === origin ? request.fromPosM : 0,
-        )) {
-          if (lane === destination.lane) relax(goal, changes * laneChangePenaltyS);
+    const estimate = roadEstimate
+      ? (node: number) =>
+          node === goal ? 0 : roadEstimate(node === origin ? originLane.road : laneRoad[node]!)
+      : undefined;
+    const path = shortestPath(
+      goal + 1,
+      origin,
+      goal,
+      costs.originCost,
+      (node, relax) => {
+        const entry = node === origin ? request.fromLane : node;
+        // Arrival stops at the connector, independently of the budget for leaving this road.
+        if (laneRoad[entry] === destinationRoad)
+          for (const { lane, changes } of reachableLanes(
+            compiled,
+            graph.allowed,
+            entry,
+            destination.positionM,
+            changeDistanceM,
+            node === origin ? request.fromPosM : 0,
+          )) {
+            if (lane === destination.lane) relax(goal, changes * laneChangePenaltyS);
+          }
+        // Fold a run of adjacent changes into the next movement. The shared budget
+        // prevents consecutive lane changes from each spending the same road length.
+        if (node === origin) {
+          for (const edge of originEdges) {
+            if (!permits(edge.road)) continue;
+            relax(
+              edge.to,
+              edge.changeCostS + costs.transition(edge.road, edge.penaltyS),
+              edge.movement,
+            );
+          }
+          return;
         }
-      // Fold a run of adjacent changes into the next movement. The shared budget
-      // prevents consecutive lane changes from each spending the same road length.
-      if (node === origin) {
-        for (const edge of originEdges) {
-          if (!permits(edge.road)) continue;
+        for (let edge = start[node]!, end = start[node + 1]!; edge < end; edge++) {
+          if (!permits(road[edge]!)) continue;
           relax(
-            edge.to,
-            edge.changeCostS + costs.transition(edge.road, edge.penaltyS),
-            edge.movement,
+            to[edge]!,
+            changeCostS[edge]! + costs.transition(road[edge]!, penaltyS[edge]!),
+            movement[edge],
           );
         }
-        return;
-      }
-      for (let edge = start[node]!, end = start[node + 1]!; edge < end; edge++) {
-        if (!permits(road[edge]!)) continue;
-        relax(
-          to[edge]!,
-          changeCostS[edge]! + costs.transition(road[edge]!, penaltyS[edge]!),
-          movement[edge],
-        );
-      }
-    });
+      },
+      estimate,
+    );
     if (!path) return null;
 
     const movements = path.via.slice(0, -1);
