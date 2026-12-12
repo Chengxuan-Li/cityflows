@@ -562,6 +562,11 @@ Each toward full detail and speed; each easy to revisit.
 
 ## Known gaps after Phase B
 
+- **The worker's polylines as typed buffers (parked, coordinator's call 2026-12-12).** Main plus
+  worker live is about 2.5 GB after 3D (main 1,750 MB, worker 747 MB), above the 2.2 GB aim but
+  with the crash gone and five of five headed opens passing. Packing the network's `{x, y}`
+  polylines into transferred typed buffers (decision 32) would cut the worker's view by roughly
+  100 MB, but it touches about 60 engine sites and risks the state hashes; not worth it now.
 - **EDHL's last turn of the day.** In the bundled region's airside day (05:00 to 23:00, no road
   trips), 28 of the 30 movements fly, with no body overlap, no runway conflict and none stuck. The
   B738 due at 21:14 is still held for approach at 23:00, so its 21:54 departure is not flown.
