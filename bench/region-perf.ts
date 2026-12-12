@@ -5,10 +5,12 @@ import process from 'node:process';
 import { chromium, type Page } from '@playwright/test';
 import { lonLatToLocal } from '../src/geo/projection';
 import type { Vec2 } from '../src/geo/vec2';
+import type { Project } from '../src/project/types';
 import { compile } from '../src/network';
 import {
   openBundled,
   projectFile,
+  readArchive,
   realPlaceBuilds,
   shardDir,
   shardedPlaces,
@@ -36,6 +38,7 @@ import { bundledRegionFocus, bundledRegionWindows, windowFor } from '../src/proj
 //   node --experimental-strip-types --import ./bench/register.ts bench/region-perf.ts <out-dir>
 //     --place <id>[,<id>...] [--rounds N] [--frames N] [--import] [--no-browser] [--no-sim]
 //     [--sim-until 9] [--url http://localhost:5199/] [--window full|<window id>] [--shots <dir>]
+//     [--headed]
 // --shots saves a screenshot of each camera path (the flyover's at its end) to <dir>.
 // Without --url it builds the app in test mode and serves it on port 5199.
 
@@ -211,7 +214,9 @@ async function measureBrowser(
           existsSync(`fixtures/projects/${w}/core.cityflows.json.gz`),
         )!.id
       : id;
-  const { city } = await openBundled(opens);
+  // Only the geo reference is needed: read from the core document, not by opening the place
+  // (the full square's shards took minutes in node before the page was even asked for).
+  const geo = (JSON.parse((await readArchive(opens)).core) as { city: Project['city'] }).city.geo!;
   // Peak JS heap, sampled every second while the page answers: the main thread's (CDP) and the
   // tab's (`performance.memory`, which counts the workers too: the isolates of a renderer share
   // one pointer cage of about 4 GB, the ceiling a stock tab dies at).
@@ -231,7 +236,7 @@ async function measureBrowser(
       .then(({ result }) => (peakTabHeapMB = Math.max(peakTabHeapMB, Number(result.value) / 1e6)))
       .catch(() => {});
   }, 1000);
-  const local = (p: { lon: number; lat: number }) => lonLatToLocal(city.geo!, p);
+  const local = (p: { lon: number; lat: number }) => lonLatToLocal(geo, p);
   const sw = local({ lon: square.west, lat: square.south }),
     ne = local({ lon: square.east, lat: square.north }),
     centre = local({
@@ -468,6 +473,8 @@ async function main() {
   }
   const browser = browserWanted
     ? await chromium.launch({
+        // --headed: a visible window, as the owner's Chrome runs (the acceptance runs are headed).
+        headless: !args.includes('--headed'),
         args: [
           '--use-angle=d3d11',
           '--enable-gpu',

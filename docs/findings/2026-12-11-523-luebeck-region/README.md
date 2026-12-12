@@ -602,6 +602,45 @@ Each toward full detail and speed; each easy to revisit.
     (10 s); Pixi's first render (4 s). The 3D first frame is unchanged at about 21 s after the
     click.
 
+35. **The region benchmark on the full square after the crash fix and the load work**
+    (2026-12-12, dc6b466f). `bench/region-perf.ts --window full --headed --no-sim --shots`
+    (`--headed` is new: a visible window, as the owner's Chrome runs; the harness also reads only
+    the place's geo reference now instead of opening it in node, which took minutes before the
+    page was asked for), test build, 1920 x 1080, RTX 5070 Laptop, one run, against the earlier
+    full-square run (headless, before decisions 29 to 34):
+
+    | | earlier | now |
+    | --- | ---: | ---: |
+    | first 2D frame / ready to play, s | 77.9 / 220.6 | 45.8 / 88.4 |
+    | first 3D frame after the click, s (build) | 21.3 (20.6) | 17.0 (16.1) |
+    | peak heap sampled: main thread / tab, MB | 2,732 / 6,030 | 2,618 / 5,639 |
+    | tab heap at ready / after 3D, MB | 3,078 / 4,796 | 2,529 / 4,087 |
+    | 3D geometry, MB | 262 | 339 |
+    | 2D whole-square framing, frame median / p95 / longest, ms | 7.3 / 12.6 / 112 | 3.7 / 9.5 / 39 |
+    | overview, frame median / p95 / longest, ms | 4.4 / 25.7 / 33 | 2.4 / 3.6 / 20 |
+    | mid | 2.3 / 23.7 / 110 | 1.6 / 2.3 / 4 |
+    | street-oldtown | 2.5 / 8.0 / 56 | 1.5 / 2.3 / 14 |
+    | airport | 1.2 / 2.0 / 4 | 1.4 / 2.0 / 14 |
+    | flyover | 2.1 / 56.6 / 21,501 | 11.3 / 48.6 / 209 |
+
+    The 3D geometry is larger than in the earlier run (339 MB against 262; not yet broken down).
+    The flyover no longer stalls for 21 s (its longest frame is 209 ms), but its median frame,
+    11.3 ms, is the highest of the paths: the next thing to profile there. The shots (mid over
+    the Altstadt, the EDHL apron) draw as expected.
+
+36. **Phase D, Task 7 step 1: the all-microscopic simulation at the place's own demand**
+    (2026-12-12, dc6b466f, node, one core). The full square's archive holds 125,768 persons and
+    their 251,500 trips; loaded in 137 s (3.3 GB heap). From 07:00, five simulated minutes at a
+    time: 98 s (x3.1, 1,989 cars driving at 07:05), 116 s (x2.6, 3,023 at 07:10), 205 s (x1.5,
+    3,961 at 07:15), when the run was stopped: the morning is still building, so the peak runs
+    below x1. A CPU profile of one simulated minute at 07:15 (29 ms a step under the profiler)
+    puts most of the time in route searches, not in driving: car routing 8.5 of 17.2 s (a plain
+    Dijkstra over the road graph, then lanes, for each plan from a lane, 6.0 s, and each parking
+    choice, 2.1 s; about 0.5 departures a step), mode choice 3.7 s (of which walk routing
+    2.7 s), and everything else (motion, lane changes, spawning, rerouting) about 5 s. So the
+    simulation by level of detail (Task 8) alone would not reach x1 in the peak: the route
+    searches have to get cheaper too.
+
 ## Known gaps after Phase B
 
 - **The worker's polylines as typed buffers (parked, coordinator's call 2026-12-12).** Main plus
