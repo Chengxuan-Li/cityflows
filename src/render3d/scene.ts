@@ -51,7 +51,7 @@ import { buildFarLayer, farMaterial, setFarFocus, type FarLayer } from './far';
 import { buildGeometry, buildGeometrySteps, buildMapContext, buildPlaces } from './geometry';
 import { pickLane3D, pickVehicle3D, vehicleScreenPoint } from './picking';
 import { signalMountM, signalRotationY } from './signals';
-import { buildBeacons } from './markings';
+import { buildBeacons, paintUniforms, thinPaint } from './markings';
 import {
   buildContext,
   buildingMaterial,
@@ -1258,6 +1258,7 @@ export class Scene3D {
     reflect(this.addFocusMesh(geometry.slabs, 0x899b99));
     const paint = this.addFocusMesh(geometry.markings, 0xffffff, false);
     paint.material.vertexColors = true;
+    thinPaint(paint.material);
     this.paint = [
       paint,
       this.addFocusMesh(
@@ -2993,6 +2994,7 @@ export class Scene3D {
     });
     if (this.canvas.dataset.weather !== weatherState) this.canvas.dataset.weather = weatherState;
     this.updateWater(plain, now);
+    this.renderer.getDrawingBufferSize(paintUniforms.paintViewport.value);
     this.updateSurfaces(now);
     // The cached rail paint is drawn to the screen as it is, past the tone curve, the haze and the
     // frame.

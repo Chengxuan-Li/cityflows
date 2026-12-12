@@ -11,6 +11,7 @@ import {
   Mesh,
   NeutralToneMapping,
   NoBlending,
+  NormalBlending,
   OneFactor,
   OneMinusSrcAlphaFactor,
   OrthographicCamera,
@@ -641,6 +642,12 @@ export class StylePass {
       windowed: false,
     };
     const copy = source.clone();
+    // TASK-523: thin paint's fade is the Standard frame's (markings.ts `thinPaint`): here the
+    // alpha carries the element.
+    if (source.userData.thinPaint) {
+      copy.alphaToCoverage = false;
+      copy.blending = NormalBlending;
+    }
     const uniforms = this.uniforms;
     copy.onBeforeCompile = (shader, renderer) => {
       source.onBeforeCompile(shader, renderer);
