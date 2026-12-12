@@ -538,6 +538,28 @@ Each toward full detail and speed; each easy to revisit.
     opens of d89f4183, headed), and ready from about 155 s to 136 to 141 s. Engine state hashes
     unchanged on four places.
 
+32. **The worker's copy of the city, and the trips' route searches** (2026-12-12). What the
+    worker gets, measured on the full square as the heap a structured clone of each part takes:
+    the city view 399 MB, the trips 96 MB, the population 55 MB. Of the view: walk 73 (links'
+    lines 26, their running lengths 16), movements 68 (polylines 36, running lengths 12), lanes 53
+    (polylines 28), parking 51 (its sources 42), lots 43 (circulation 35), parking spaces 41,
+    roads 29, connectors 25.
+    - The engine reads a facility's provenance and mapped portals, not the outline, connectors
+      or mapped strip area its source carries: the view leaves them out (db92a6ed). Worker heap at
+      ready 779 to 746 MB; the engine runs the same on the view (T523-sim-view).
+    - Most of the rest is the network's polylines as `{x, y}` objects (about 44 bytes a point in
+      V8, against 16 in a `Float64Array`). Moving them into transferred typed buffers means the
+      engine and the network helpers it calls (about 60 places) read packed geometry; that is a
+      refactor of its own, not done here. The trips and population stay because the worker
+      reloads from them on reset.
+    - On the main thread, scheduling the trips searched the routed lane graph once for each
+      origin place and each home's car stand (17 s of reach in a dev profile). Those searches,
+      and the arrivals' over the reversed graph, now run once a strongly connected public part,
+      as decision 31's do. Trips and engine state hashes are unchanged on `luebeck`,
+      `sindelfingen`, `munich`, `zurich-airport` and two region windows. Full square, headed, two
+      opens: trips 18 to 12.6 to 13 s, ready about 138 to 130 to 132 s; the renderer's private
+      peak 7.3 to 6.7 to 7.1 GB (fewer cached reach arrays).
+
 ## Known gaps after Phase B
 
 - **EDHL's last turn of the day.** In the bundled region's airside day (05:00 to 23:00, no road
