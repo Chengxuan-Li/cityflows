@@ -4,17 +4,18 @@ import {
   Color,
   DataTexture,
   DoubleSide,
+  EqualStencilFunc,
   Float32BufferAttribute,
   LinearFilter,
   Mesh,
   MeshBasicMaterial,
   MeshLambertMaterial,
-  NotEqualStencilFunc,
   RedFormat,
   ReplaceStencilOp,
   ShapeUtils,
   UnsignedByteType,
   Vector2,
+  Vector4,
   type Material,
 } from 'three';
 import { Floats } from './buffers';
@@ -35,7 +36,7 @@ import type { Vec2 } from '../geo/vec2';
 import type { ContextFeature, Road, WalkLink } from '../schema';
 import { boundsOf } from '../render/camera';
 import { overWater, waterwayWidthM, type MapPalette } from '../render/style';
-import { currentMS, waterMaterial } from './water-shader';
+import { currentMS, patch, waterMaterial } from './water-shader';
 
 /**
  * TASK-488: water lies below the land behind a bank inside the water polygon's edge, so roads,
@@ -93,7 +94,8 @@ const WALK_M = 2.5;
  * beyond it) or a paved walk is this near. */
 const URBAN_M = 14;
 
-type Bank = 'wall' | 'slope' | 'beach';
+/** `open`: along the cut of a place built round the camera (`clippedOutline`), no bank. */
+type Bank = 'wall' | 'slope' | 'beach' | 'open';
 
 interface Ring {
   points: Vec2[];
@@ -161,29 +163,79 @@ function waterOutline(features: readonly ContextFeature[]): Vec2[][] {
   ) as Vec2[][];
 }
 
-/** Each polygon's rings with its mean width. */
-function waterRings(outline: Vec2[][]): Omit<Ring, 'deviationM'>[] {
-  return polygons(outline).flatMap(({ outer, holes }) => {
+/** Each polygon of the outline with its mean width. */
+function waterBodies(outline: Vec2[][]) {
+  return polygons(outline).map(({ outer, holes }) => {
     const area = areaD(outer) + holes.reduce((s, h) => s + areaD(h), 0);
     const length = perimeter(outer) + holes.reduce((s, h) => s + perimeter(h), 0);
-    const widthM = (2 * area) / length;
-    return [outer, ...holes].map((points) => ({ points, widthM }));
+    return { outer, holes, widthM: (2 * area) / length, box: boundsOf(outer) };
   });
 }
+type Body = ReturnType<typeof waterBodies>[number];
+const bodyRings = (bodies: readonly Pick<Body, 'outer' | 'holes' | 'widthM'>[]) =>
+  bodies.flatMap(({ outer, holes, widthM }) =>
+    [outer, ...holes].map((points) => ({ points, widthM })),
+  );
 
 /** TASK-518: the outline and its rings, united once per feature list, for the water
  * (`buildWater`) and for the bridge heights (`waterLevels`). */
 const outlineCache = new WeakMap<
   readonly ContextFeature[],
-  { outline: Vec2[][]; rings: Omit<Ring, 'deviationM'>[] }
+  { outline: Vec2[][]; rings: Omit<Ring, 'deviationM'>[]; bodies: Body[] }
 >();
 function outlineOf(features: readonly ContextFeature[]) {
   let cached = outlineCache.get(features);
   if (!cached) {
     const outline = waterOutline(features);
-    outlineCache.set(features, (cached = { outline, rings: waterRings(outline) }));
+    const bodies = waterBodies(outline);
+    outlineCache.set(features, (cached = { outline, rings: bodyRings(bodies), bodies }));
   }
   return cached;
+}
+
+/** A box, x east and y south. */
+interface Box {
+  minX: number;
+  minY: number;
+  maxX: number;
+  maxY: number;
+}
+
+/**
+ * TASK-523: the water of the whole place's outline (`features`) within `box`, for a place built
+ * round the camera: each water body keeps its whole outline's mean width, so its level is the one
+ * the far water (`buildFarWater`) and the bridges (`waterLevels`) give it, and a river runs on past
+ * the focus's edge at the same level, without a bank across it where its OSM areas meet. The cut
+ * along the box's edges is open (`onCut`): no bank, the far water carries on beyond it.
+ */
+function clippedOutline(features: readonly ContextFeature[], box: Box) {
+  const rect = [
+    { x: box.minX, y: box.minY },
+    { x: box.maxX, y: box.minY },
+    { x: box.maxX, y: box.maxY },
+    { x: box.minX, y: box.maxY },
+  ];
+  const outline: Vec2[][] = [];
+  const bodies: Pick<Body, 'outer' | 'holes' | 'widthM'>[] = [];
+  for (const body of outlineOf(features).bodies) {
+    const b = body.box;
+    if (b.maxX < box.minX || b.minX > box.maxX || b.maxY < box.minY || b.minY > box.maxY) continue;
+    if (b.minX >= box.minX && b.maxX <= box.maxX && b.minY >= box.minY && b.maxY <= box.maxY) {
+      outline.push(body.outer, ...body.holes);
+      bodies.push(body);
+      continue;
+    }
+    const pieces = booleanOpD(
+      ClipType.Intersection,
+      [body.outer, ...body.holes],
+      [rect],
+      FillRule.NonZero,
+    ) as Vec2[][];
+    outline.push(...pieces);
+    for (const { outer, holes } of polygons(pieces))
+      bodies.push({ outer, holes, widthM: body.widthM });
+  }
+  return { outline, rings: bodyRings(bodies) };
 }
 
 /** The level of water `widthM` wide (its polygon's mean width in the OSM outline), below the land:
@@ -427,9 +479,28 @@ export function* buildWaterSteps(
   features: readonly ContextFeature[],
   palette: MapPalette,
   walks: readonly WalkLink[] = [],
+  /** TASK-523: a place built round the camera: the whole place's features, and the focus's box
+   * the water is cut to (`clippedOutline`). */
+  clip?: { features: readonly ContextFeature[]; box: Box },
 ) {
   const start = performance.now();
-  const { outline, rings: outlineRings } = outlineOf(features);
+  const { outline, rings: outlineRings } = clip
+    ? clippedOutline(clip.features, clip.box)
+    : outlineOf(features);
+  // A point on the cut, and an edge along it: kept sharp and left open.
+  const cutM = 0.05;
+  const onCut = (p: Vec2) =>
+    !!clip &&
+    (Math.abs(p.x - clip.box.minX) < cutM ||
+      Math.abs(p.x - clip.box.maxX) < cutM ||
+      Math.abs(p.y - clip.box.minY) < cutM ||
+      Math.abs(p.y - clip.box.maxY) < cutM);
+  const open = (a: Vec2, b: Vec2) =>
+    !!clip &&
+    ((Math.abs(a.x - clip.box.minX) < cutM && Math.abs(b.x - clip.box.minX) < cutM) ||
+      (Math.abs(a.x - clip.box.maxX) < cutM && Math.abs(b.x - clip.box.maxX) < cutM) ||
+      (Math.abs(a.y - clip.box.minY) < cutM && Math.abs(b.y - clip.box.minY) < cutM) ||
+      (Math.abs(a.y - clip.box.maxY) < cutM && Math.abs(b.y - clip.box.maxY) < cutM));
   yield 'outline';
   const buildings = features.flatMap((f) =>
     f.kind === 'area' && f.class === 'building' ? ringSegments(f.rings[0]!, false) : [],
@@ -483,11 +554,13 @@ export function* buildWaterSteps(
     yield 'rounding';
     const deviation = Math.min(2.5, Math.max(0.3, 0.1 * widthM));
     const rounded = smoothRing(points, Math.min(40, Math.max(6, 1.5 * widthM)), (p) =>
-      piers.near(p, 1) || beaches.near(p, 1) ? 0 : hard.near(p, 0) ? 0.3 : deviation,
+      onCut(p) || piers.near(p, 1) || beaches.near(p, 1) ? 0 : hard.near(p, 0) ? 0.3 : deviation,
     );
     rings.push({ points: rounded, widthM, deviationM: deviation });
   }
-  const shore = segmentIndex(rings.flatMap((ring) => ringSegments(ring.points, true)));
+  const shore = segmentIndex(
+    rings.flatMap((ring) => ringSegments(ring.points, true).filter(([a, b]) => !open(a, b))),
+  );
 
   /** A pier's side is a wall and a beach slopes in sand. Then a building, a road or a paved
    * walk at the edge, or a harbour, dock, lock or basin, walls it; green land at the edge slopes
@@ -603,6 +676,10 @@ export function* buildWaterSteps(
       const length = Math.hypot(b.x - a.x, b.y - a.y);
       if (!length) continue;
       const n = { x: -(b.y - a.y) / length, y: (b.x - a.x) / length };
+      if (open(a, b)) {
+        pieces.push({ a, n, bank: 'open', land: c(0) });
+        continue;
+      }
       const count = Math.ceil(length / PIECE_M);
       for (let k = 0; k < count; k++) {
         const p = { x: a.x + ((b.x - a.x) * k) / count, y: a.y + ((b.y - a.y) * k) / count };
@@ -629,8 +706,17 @@ export function* buildWaterSteps(
       const nx = piece.n.x + before.n.x,
         ny = piece.n.y + before.n.y;
       const length = Math.hypot(nx, ny);
-      const along = length < 1e-6 ? piece.n : { x: nx / length, y: ny / length };
-      const mitre = 1 / Math.max(0.5, length / 2);
+      // A bank's end at the cut lies along the cut (the open edge's direction, into the water).
+      const cut = piece.bank === 'open' ? piece : before.bank === 'open' ? before : undefined;
+      const along = cut
+        ? {
+            x: (cut === piece ? 1 : -1) * cut.n.y,
+            y: (cut === piece ? -1 : 1) * cut.n.x,
+          }
+        : length < 1e-6
+          ? piece.n
+          : { x: nx / length, y: ny / length };
+      const mitre = cut ? 1 : 1 / Math.max(0.5, length / 2);
       const walled = piece.bank === 'wall' || before.bank === 'wall';
       let rows: [number, number][];
       if (walled) rows = wallRows.map(([u, y]) => [u * mitre, y]);
@@ -675,6 +761,7 @@ export function* buildWaterSteps(
       return bank === 'beach' ? sunkSand : mud;
     };
     pieces.forEach((piece, i) => {
+      if (piece.bank === 'open') return;
       const from = profiles[i]!,
         to = profiles[(i + 1) % pieces.length]!;
       const facing = [piece.n.x, 0.3, piece.n.y] as const;
@@ -882,8 +969,16 @@ export function* buildWaterSteps(
     surface: reflective,
     wallVertices,
     levels,
-    /** Every ring of the water's outline, holes included, for `shoreDistance`. */
-    rings: rings.map((r) => r.points),
+    /** Every ring of the water's outline, holes included, for `shoreDistance`; cut to the focus's
+     * box widened by `SHORE_MAX_M`, so the cut is no bank to it. */
+    rings: clip
+      ? clippedOutline(clip.features, {
+          minX: clip.box.minX - SHORE_MAX_M,
+          minY: clip.box.minY - SHORE_MAX_M,
+          maxX: clip.box.maxX + SHORE_MAX_M,
+          maxY: clip.box.maxY + SHORE_MAX_M,
+        }).rings.map((r) => r.points)
+      : rings.map((r) => r.points),
     stats,
     empty: !rings.length,
   };
@@ -981,6 +1076,167 @@ export function shoreDistance(rings: readonly (readonly Vec2[])[], cellM = 2) {
 }
 
 export type Water = ReturnType<typeof buildWater>;
+
+/** TASK-523: the stencil bit the far water's footprint marks (`buildFarWater`); the ground skips
+ * it as it skips `GROUND_STENCIL` (`skipWater`). */
+export const FAR_WATER_STENCIL = 4;
+
+/**
+ * TASK-523: the open water of a place built round the camera, beyond its focus: the whole place's
+ * water outline (`outlineOf`, as the focus's own water and the bridges have it), each body at its
+ * level, in the focus water's look (the same body colour and reflective surface, so the drawn styles
+ * colour it as theirs). Banks are a plain drop from the ground to the water, which a kilometre out
+ * is a pixel or two; its footprint makes the ground skip it as the focus's does. It skips the
+ * focus's water (`GROUND_STENCIL`), which draws its own body over the same outline at the same
+ * level with full banks, so the two meet at the focus's edge without a seam. Built once a city.
+ */
+export function buildFarWater(features: readonly ContextFeature[], palette: MapPalette) {
+  const start = performance.now();
+  const { bodies } = outlineOf(features);
+  const currentAt = waterCurrents(features);
+  const positions = new Floats(),
+    normals = new Floats(),
+    colours = new Floats();
+  const wall = new Color(palette.context.waterWall),
+    water = new Color(palette.context.water);
+  const vertex = (x: number, y: number, z: number, n: readonly number[], colour: Color) => {
+    positions.push(x, y, z);
+    normals.push(n[0]!, n[1]!, n[2]!);
+    colours.push(colour.r, colour.g, colour.b);
+  };
+  // The drops: a face from the ground down to the water along every edge, facing the water.
+  for (const body of bodies) {
+    const y = waterLevelM(body.widthM);
+    for (const ring of [body.outer, ...body.holes])
+      for (let i = 0; i < ring.length; i++) {
+        const a = ring[i]!,
+          b = ring[(i + 1) % ring.length]!;
+        const length = Math.hypot(b.x - a.x, b.y - a.y);
+        if (!length) continue;
+        // Water lies left of travel: the inward normal is (-dy, dx).
+        const n = [-(b.y - a.y) / length, 0, (b.x - a.x) / length];
+        for (const [p, h] of [
+          [a, GROUND_M],
+          [b, y],
+          [b, GROUND_M],
+          [a, GROUND_M],
+          [a, y],
+          [b, y],
+        ] as const)
+          vertex(p.x, h, p.y, n, wall);
+      }
+  }
+  const wallVertices = positions.length / 3;
+  const surface = new Floats(),
+    mask = new Floats(),
+    flow = new Floats(),
+    fetch = new Floats();
+  const levels: WaterLevel[] = [];
+  for (const body of bodies) {
+    const y = waterLevelM(body.widthM);
+    levels.push({ ...body.box, y, ring: body.outer });
+    const currents = new Map<Vec2, readonly [number, number, number]>();
+    for (const t of triangulate([body.outer, ...body.holes])) {
+      const up =
+        (t[1]!.x - t[0]!.x) * (t[2]!.y - t[0]!.y) - (t[1]!.y - t[0]!.y) * (t[2]!.x - t[0]!.x) < 0;
+      for (const p of up ? t : [t[0]!, t[2]!, t[1]!]) {
+        surface.push(p.x, y, p.y);
+        mask.push(p.x, GROUND_M, p.y);
+        vertex(p.x, y, p.y, [0, 1, 0], water);
+        let current = currents.get(p);
+        if (!current) currents.set(p, (current = currentAt(p, body.widthM)));
+        flow.push(...current);
+        fetch.push(2 * body.widthM);
+      }
+    }
+  }
+  const bodyGeometry = new BufferGeometry();
+  bodyGeometry.setAttribute('position', new Float32BufferAttribute(positions.array(), 3));
+  bodyGeometry.setAttribute('normal', new Float32BufferAttribute(normals.array(), 3));
+  bodyGeometry.setAttribute('color', new Float32BufferAttribute(colours.array(), 3));
+  const body = new Mesh(
+    bodyGeometry,
+    new MeshLambertMaterial({ vertexColors: true, side: DoubleSide }),
+  );
+  body.name = 'far water';
+  body.receiveShadow = true;
+  const maskGeometry = new BufferGeometry();
+  maskGeometry.setAttribute('position', new Float32BufferAttribute(mask.array(), 3));
+  const footprint = groundFootprint(maskGeometry);
+  // Its own bit only, so the focus's water's and the trenches' marks stay.
+  footprint.material.stencilRef = footprint.material.stencilWriteMask = FAR_WATER_STENCIL;
+  footprint.name = 'far water footprint';
+  const surfaceGeometry = new BufferGeometry();
+  surfaceGeometry.setAttribute('position', new Float32BufferAttribute(surface.array(), 3));
+  surfaceGeometry.setAttribute('flow', new Float32BufferAttribute(flow.array(), 3));
+  surfaceGeometry.setAttribute('wave', new Float32BufferAttribute(fetch.length * 2, 2));
+  surfaceGeometry.userData.fetch = fetch.array();
+  surfaceGeometry.computeVertexNormals();
+  surfaceGeometry.computeBoundingBox();
+  const reflective = new Mesh(surfaceGeometry, waterMaterial(palette.context.water));
+  reflective.material.side = DoubleSide;
+  reflective.name = 'far water surface';
+  reflective.receiveShadow = true;
+  reflective.visible = false;
+  for (const mesh of [body, reflective, footprint]) {
+    // The whole place: never culled.
+    mesh.frustumCulled = false;
+    cutFocus(mesh.material);
+  }
+  return {
+    body,
+    footprint,
+    surface: reflective,
+    wallVertices,
+    levels,
+    rings: [],
+    stats: {
+      rings: bodies.length,
+      wallM: 0,
+      slopeM: 0,
+      shortened: 0,
+      apronM2: 0,
+      triangles: positions.length / 9,
+      buildMs: performance.now() - start,
+    },
+    empty: !bodies.length,
+  } satisfies Water;
+}
+
+/** The focus's box (min x, min z, max x, max z), inside which the far water gives way to the
+ * focus's own (`setFarWaterFocus`). */
+const farWaterFocus = { value: new Vector4() };
+export function setFarWaterFocus(box: Box) {
+  farWaterFocus.value.set(box.minX, box.minY, box.maxX, box.maxY);
+}
+
+/** The far water is cut away inside the focus's box, where the focus's water (cut to the same box,
+ * `clippedOutline`) lies at the same levels with its banks. */
+function cutFocus(material: Material) {
+  const base = material.onBeforeCompile;
+  material.onBeforeCompile = (shader, renderer) => {
+    base.call(material, shader, renderer);
+    shader.uniforms.farWaterFocus = farWaterFocus;
+    shader.vertexShader =
+      'varying vec2 vFarWater;\n' +
+      patch(
+        shader.vertexShader,
+        '#include <project_vertex>',
+        '#include <project_vertex>\nvFarWater = (modelMatrix * vec4(transformed, 1.0)).xz;',
+      );
+    shader.fragmentShader =
+      'uniform vec4 farWaterFocus; varying vec2 vFarWater;\n' +
+      patch(
+        shader.fragmentShader,
+        '#include <clipping_planes_fragment>',
+        `#include <clipping_planes_fragment>
+        if (all(greaterThan(vFarWater, farWaterFocus.xy)) && all(lessThan(vFarWater, farWaterFocus.zw)))
+          discard;`,
+      );
+  };
+  const key = material.customProgramCacheKey();
+  material.customProgramCacheKey = () => `${key}-far`;
+}
 
 /** A water body's level and its outer ring's extent (x east, y south). */
 export interface WaterLevel {
@@ -1125,13 +1381,13 @@ export function groundFootprint(geometry: BufferGeometry) {
 }
 
 /** Whether a ground material skips the water's footprint (the ground plane, the flat context
- * ground, basemap tiles). */
+ * ground, basemap tiles), and the far water's (`FAR_WATER_STENCIL`). */
 export function skipWater(material: Material, skip = true) {
   if (material.stencilWrite === skip) return;
   material.stencilWrite = skip;
   material.stencilWriteMask = 0;
-  material.stencilRef = GROUND_STENCIL;
-  material.stencilFuncMask = GROUND_STENCIL;
-  material.stencilFunc = NotEqualStencilFunc;
+  material.stencilRef = 0;
+  material.stencilFuncMask = GROUND_STENCIL | FAR_WATER_STENCIL;
+  material.stencilFunc = EqualStencilFunc;
   material.needsUpdate = true;
 }

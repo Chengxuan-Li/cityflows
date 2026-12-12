@@ -113,8 +113,8 @@ export const contactShadowChunk = pcf.test(ShaderChunk.shadowmap_pars_fragment)
 /** What the scene's parts are drawn as; `station` and `lot` follow the style. */
 export interface StyleParts {
   roots: ReadonlyMap<Object3D, Element | 'station' | 'lot'>;
-  /** The airside ground, vertex-coloured like the markings. */
-  airside?: BufferGeometry;
+  /** The airside ground, vertex-coloured like the markings: a geometry for each kind. */
+  airside?: readonly BufferGeometry[];
 }
 
 const KERB = 0xc9c9bb;
@@ -138,7 +138,7 @@ export function elementOf(o: Object3D, style: DrawnStyle, parts: StyleParts): El
     const e = parts.roots.get(q);
     if (e) return e === 'station' ? looks[style].stations : e === 'lot' ? looks[style].lots : e;
   }
-  if (m.vertexColors) return (o as Mesh).geometry === parts.airside ? 'airside' : 'marking';
+  if (m.vertexColors) return parts.airside?.includes((o as Mesh).geometry) ? 'airside' : 'marking';
   return byColour.get(m.color?.getHex()) ?? 'other';
 }
 
@@ -742,6 +742,9 @@ export class StylePass {
     to.opacity = from.opacity;
     to.visible = from.visible;
     to.side = from.side;
+    to.polygonOffset = from.polygonOffset;
+    to.polygonOffsetFactor = from.polygonOffsetFactor;
+    to.polygonOffsetUnits = from.polygonOffsetUnits;
     const defines = from.defines ?? {};
     if (Object.keys(defines).join() !== Object.keys(to.defines ?? {}).join()) {
       to.defines = { ...defines };

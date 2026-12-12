@@ -45,6 +45,7 @@ import {
 } from './elevators';
 import { footbridgeSize } from './footbridges';
 import type { WalkGraph } from '../network';
+import { groundTier, setGroundTier } from './ground-depth';
 
 type Building = Extract<ContextFeature, { kind: 'area' }>;
 
@@ -738,6 +739,7 @@ export function groundMaterial(farGreen = false) {
     transparent: true,
     depthWrite: false,
   });
+  setGroundTier(material, groundTier.context);
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, grassUniforms);
     shader.vertexShader =

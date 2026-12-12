@@ -768,10 +768,13 @@ const plainNight = (artificial: number) => artificial;
 export const waterHead = `
 uniform sampler2D waterShore;
 uniform vec4 waterShoreRect;
-// Metres to the nearest bank (water.ts shoreDistance); far where there is no grid.
+// Metres to the nearest bank (water.ts shoreDistance); far where there is no grid, and beyond it
+// (TASK-523: the far water of a place built round the camera).
 float cfShore(vec2 xz) {
   if (waterShoreRect.z <= 0.0) return 48.0;
-  return texture2D(waterShore, (xz - waterShoreRect.xy) * waterShoreRect.zw).r * 48.0;
+  vec2 uv = (xz - waterShoreRect.xy) * waterShoreRect.zw;
+  if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) return 48.0;
+  return texture2D(waterShore, uv).r * 48.0;
 }
 `;
 

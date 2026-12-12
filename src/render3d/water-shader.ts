@@ -301,7 +301,7 @@ vec3 outgoingLight = mix( diffuseLight, waterEnvironment, waterReflectance ) + r
 `;
 
 /** `source` with `find` replaced; throws if three's chunk changed so that `find` is gone. */
-function patch(source: string, find: string, replacement: string) {
+export function patch(source: string, find: string, replacement: string) {
   if (!source.includes(find)) throw new Error(`water shader: no "${find}" to patch`);
   return source.replace(find, replacement);
 }
