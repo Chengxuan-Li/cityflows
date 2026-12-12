@@ -400,6 +400,12 @@ Each toward full detail and speed; each easy to revisit.
     memory work (compile once). Other places are unchanged: without a focus every part runs at
     once as before.
 
+24. **`?city=luebeck-region` opens the whole square** (owner, 2026-12-12; `windowOf` in
+    `src/ui/bundled-projects.ts`). The 3 km windows and `?focus=` stay as test fixtures:
+    `?window=<id>` opens one window, `?focus=<lon>,<lat>` the window nearest that point. The
+    real-places e2e keeps opening the Altstadt window (`&window=luebeck-region-w0-0`), as it did
+    by default before.
+
 ## Known gaps after Phase B
 
 - **EDHL's last turn of the day.** In the bundled region's airside day (05:00 to 23:00, no road

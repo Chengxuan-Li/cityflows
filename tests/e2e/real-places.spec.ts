@@ -31,6 +31,10 @@ const realPlaces = [
   { id: 'boston-logan', name: 'Boston Logan Airport' },
 ];
 
+/** TASK-523: Lübeck and surroundings opens whole; these checks open its window at the Altstadt,
+ * a test fixture (`?window=`; other places ignore it), as before the square fitted a tab. */
+const fixture = '&window=luebeck-region-w0-0';
+
 /** The places whose archives load longest, given 180 s to open. */
 const slow = ['heathrow', 'zurich-airport', 'luebeck-region'];
 
@@ -54,7 +58,7 @@ for (const [width, height] of [
     test.setTimeout(900_000);
     const errors = pageErrors(page);
     await page.setViewportSize({ width, height });
-    await page.goto('/?city=grid5x5');
+    await page.goto(`/?city=grid5x5${fixture}`);
     await opened(page, '5 × 5 grid');
     for (const { id, name } of realPlaces) {
       await (await toolbarAction(page, 'New')).click();
@@ -83,7 +87,7 @@ for (const [width, height] of [
       const timeout = slow.includes(id) ? 180_000 : undefined;
       await place.click();
       await opened(page, name, timeout);
-      await page.goto(`/?city=${id}`);
+      await page.goto(`/?city=${id}${fixture}`);
       await opened(page, name, timeout);
     }
     expect(errors).toEqual([]);
@@ -100,7 +104,7 @@ for (const { id, name } of realPlaces.filter((place) => place.id !== 'freiburg')
       ]!;
     const errors = pageErrors(page);
     await page.setViewportSize({ width: 1440, height: 900 });
-    await page.goto(`/?city=${id}`);
+    await page.goto(`/?city=${id}${fixture}`);
     // Zurich's, Heathrow's and Lübeck and surroundings' archives load longest (TASK-302, TASK-523);
     // CI runners need longer.
     await opened(page, name, slow.includes(id) ? 180_000 : undefined);

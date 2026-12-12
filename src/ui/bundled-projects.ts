@@ -9,7 +9,7 @@ import { station } from '../fixtures/station';
 import { syntheticAirport, syntheticAirportBacktrack } from '../fixtures/synthetic-airport';
 import { openProject } from '../project/open';
 import type { OpenResult } from '../project/types';
-import { bundledRegionFocus, bundledRegionWindows, windowFor } from '../project/windows';
+import { bundledRegionWindows, windowFor } from '../project/windows';
 import type { City } from '../schema';
 
 const archives = import.meta.glob<string>('../../fixtures/projects/*.cityflows.json', {
@@ -105,21 +105,18 @@ export const realPlaces = [
   },
 ];
 
-/** TASK-523 (plan Task 5a, D1): a region too large for one tab opens as the window nearest the
- * focus, `?focus=<lon>,<lat>` or the region's own. */
+/** TASK-523: a region opens whole (Phase C: the full square fits a stock tab). As test fixtures,
+ * `?window=<id>` opens one of its windows (plan Task 5a, D1) and `?focus=<lon>,<lat>` the window
+ * nearest that point; `?window=full` is the default, the whole square. */
 function windowOf(id: string): string {
   const windows = bundledRegionWindows[id];
   const query = new URLSearchParams(globalThis.location?.search ?? '');
-  // TASK-523: `?window=full` opens the whole square (Phase C: until it fits a stock tab, for
-  // measuring); `?window=<id>` one window.
   const chosen = query.get('window');
   if (!windows || chosen === 'full') return id;
   if (chosen && windows.some((w) => w.id === chosen)) return chosen;
   const asked = query.get('focus')?.split(',');
-  const focus =
-    asked?.length === 2 && asked.every((n) => Number.isFinite(Number(n)))
-      ? { lon: Number(asked[0]), lat: Number(asked[1]) }
-      : bundledRegionFocus[id]!;
+  if (!(asked?.length === 2 && asked.every((n) => Number.isFinite(Number(n))))) return id;
+  const focus = { lon: Number(asked[0]), lat: Number(asked[1]) };
   return windowFor(
     windows,
     focus,
