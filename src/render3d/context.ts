@@ -717,8 +717,10 @@ const waterSurface = 7;
 const isWater = (feature: ContextFeature) =>
   feature.class === 'water' || feature.class === 'waterway';
 
-/** One ordered context mesh, with five repeatable grains in one atlas and one draw call. */
-export function groundMaterial() {
+/** One ordered context mesh, with five repeatable grains in one atlas and one draw call.
+ * `farGreen` (TASK-523, a place built round the camera): grass seen from kilometres away gives
+ * way to the palette's own green, as on the 2D map; its lush green reads as lime there. */
+export function groundMaterial(farGreen = false) {
   const pixels = new Uint8Array(320 * 64 * 4).fill(255);
   const surfaces: Surface[] = ['grass', 'meadow', 'forest', 'pavement'];
   surfaces.forEach((surface, i) => {
@@ -756,11 +758,16 @@ export function groundMaterial() {
           vec3 g = grassColour(vGroundXZ, step(1.5, vSurfaceIndex));
           float own = dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722));
           float lush = dot(grassLush, vec3(0.2126, 0.7152, 0.0722));
-          diffuseColor.rgb = g * own / max(lush, 1e-3);
+          diffuseColor.rgb = ${
+            farGreen
+              ? 'mix(g * own / max(lush, 1e-3), diffuseColor.rgb, smoothstep(3.0, 12.0, length(fwidth(vGroundXZ))))'
+              : 'g * own / max(lush, 1e-3)'
+          };
         } else
           diffuseColor *= texture2D(map, vec2((fract(vMapUv.x) * 63.0 + 0.5 + (vSurfaceIndex > 4.5 ? 0.0 : vSurfaceIndex) * 64.0) / 320.0, fract(vMapUv.y)));`,
       );
   };
+  if (farGreen) material.customProgramCacheKey = () => 'far-green';
   return material;
 }
 

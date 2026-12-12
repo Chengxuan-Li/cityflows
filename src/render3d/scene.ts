@@ -1313,7 +1313,7 @@ export class Scene3D {
       : this.addFocusMesh(ground, 0xffffff, false);
     this.surroundings.material.vertexColors = true;
     this.surroundings.material.dispose();
-    this.surroundings.material = groundMaterial();
+    this.surroundings.material = groundMaterial(Boolean(this.focus));
     // Broad terrain first, then water/green and lines, in one ordered mesh.
     // It cannot write depth against itself where context areas overlap.
     this.surroundings.material.depthWrite = false;

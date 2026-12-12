@@ -456,6 +456,19 @@ Each toward full detail and speed; each easy to revisit.
     the full square identical in Standard, Model city and 2D after 3D, and its first 2D frame
     within 3 levels of 255 on 1,207 pixels (tile build order).
 
+27. **Acceptance of the 3D switch, and the far grass** (2026-12-12, after 106006cc). Five cold
+    opens of the full square in a sandboxed headless shell, each to 3D and one camera move: no
+    crash in five; tab heap peak during the build 3,196 to 3,229 MB (target 3,500); main plus
+    worker live after 3D 2,528 to 2,538 MB (target 2,500, 1.3% over); renderer private bytes
+    after 3D 5.64 to 5.67 GB, peak 7.17 to 7.34 GB (while loading). Two attempts to close the
+    last 30 MB did not move it and were dropped: forgetting the walk shapes after the 3D build,
+    and keeping only the canopies of the footbridge model (something else still holds the
+    shapes). In the default Standard overview, lawns and meadows read lime (owner's host): the
+    procedural grass keeps its lush green at any distance. On a place built round the camera
+    (`groundMaterial(farGreen)`) it now gives way to the palette's green where a pixel spans 3
+    to 12 m, as on the 2D map. Other places are pixel-identical (Altstadt in 2D, Standard at
+    0.9, 3 and 30 km, Model city).
+
 ## Known gaps after Phase B
 
 - **EDHL's last turn of the day.** In the bundled region's airside day (05:00 to 23:00, no road
