@@ -502,6 +502,24 @@ Each toward full detail and speed; each easy to revisit.
     untimed open: engine load 96 to 106 s to 56 s, ready 195 s to 157 s. Next in the profile:
     the reach searches of `carService` (9 s, one per facility) and the keep-clear zones (3 s).
 
+30. **The 3D switch still crashed, in a headed window: a V8 out-of-memory in the 3D rail's
+    vertex lists** (owner's host on 9d431672, 2026-12-12). The acceptance of decision 27 ran in a
+    headless shell, so it missed it. A headed window crashed in two opens of two on 9d431672, and
+    then headless did too, in five of five. Playwright fires no `crash` event for it; the page
+    just stops answering. Chrome's log reads `V8 javascript OOM (CALL_AND_RETRY_LAST)`.
+    - The V8 trace shows the main isolate at 1.6 GB live, with last-resort collections freeing
+      nothing, far under its 4.4 GB limit. So no heap was full: one allocation found no free block
+      of its size in the tab's 4 GB pointer cage, shared with the worker (0.8 GB).
+    - Logging each build step placed it in `buildRail`, in the loop that lists the rail paint's
+      vertices for the whole square into plain `number[]`s. A plain array of millions of numbers
+      lives in the JS heap and grows by copying into one larger block.
+    - The rail's vertex lists (`Floats`, `render3d/buffers.ts`) now fill `Float32Array`s, whose
+      stores lie outside the cage. The values are the ones the attributes made before. Pixel
+      check against 9d431672: `luebeck` identical in all seven views; `freiburg` (tram paving)
+      identical except 1 pixel off by 1 level at 3 km.
+    - Other region-wide builders still use `number[]` (context, walk, markings, water); they are
+      the next candidates if a crash moves there.
+
 ## Known gaps after Phase B
 
 - **EDHL's last turn of the day.** In the bundled region's airside day (05:00 to 23:00, no road
