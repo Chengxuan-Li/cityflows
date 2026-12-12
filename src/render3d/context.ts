@@ -205,9 +205,6 @@ function mutedColour(colour: string, base: number) {
   return new Color(base).lerp(new Color(colour), style.buildings.taggedColourStrength).getHex();
 }
 
-/** One facade shader for the whole batch; roof and canopy vertices carry a zero pitch. After
- * dark (`setBuildingLights`) the same window grid lights up cell by cell from each building's
- * seed, by the pattern of `windowLit` in `render/lighting.ts`. */
 /** TASK-523: on a place built round the camera (render/focus.ts), its buildings sink into flat
  * ground over the last `fadeM` to the focus's edge, so the built area thins out there rather
  * than stopping at a wall. (Their shadows keep full height: the fade is far from the camera.) */
@@ -224,6 +221,9 @@ export function fadeToFocus(
   material.needsUpdate = true;
 }
 
+/** One facade shader for the whole batch; roof and canopy vertices carry a zero pitch. After
+ * dark (`setBuildingLights`) the same window grid lights up cell by cell from each building's
+ * seed, by the pattern of `windowLit` in `render/lighting.ts`. */
 export function buildingMaterial(windowColour = style.buildings.window as number) {
   const material = new MeshLambertMaterial({ vertexColors: true });
   material.userData.lights = {

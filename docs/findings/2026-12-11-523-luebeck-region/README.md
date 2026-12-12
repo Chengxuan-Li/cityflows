@@ -346,12 +346,35 @@ Each toward full detail and speed; each easy to revisit.
     cars are drawn only in the 3D focus, and never as the fixed-size dots of a far view: the
     whole square's cars drew as coloured specks and strips from the overview and from 3 km.
 
-21. **The region's open ground everywhere, built once.** The woods, fields, water and waterways
-    of the whole square (about 15,000 areas and lines, 290,000 points) are one mesh made when the
-    3D view opens and kept when the focus moves; only buildings, roads, paint, furniture and
-    trees follow the camera. Toward the focus's edge the buildings sink into the ground over the
-    last 500 m (in the building shader, on flat ground), so the built area thins out instead of
-    stopping at a wall.
+21. **The whole territory in 3D, always; detail round the camera** (owner, 2026-12-12: "only a
+    square ... i need the full territory"). Built once when the 3D view opens and kept when the
+    focus moves: the open ground of the whole square (about 15,000 land-use, green and water
+    areas and waterways, 290,000 points, one mesh), and a far layer (`src/render3d/far.ts`): every
+    building of 25 m² or more as a plain prism of its height (1.23 M vertices, flat-shaded, no
+    normals stored), and the motorways, trunk, primary, secondary and tertiary roads and ramps as
+    flat ribbons (205,000 vertices); 0.3 s to build. Rail and its structures were already drawn
+    for the whole place. The focus draws everything in full within 2 km of the camera's target.
+    The two cross-fade over the focus's last 500 m: the detailed buildings sink toward the edge
+    and the far ones rise from it (each far building by its middle), in the shaders, so the
+    built area never stops at a wall; a far road is hidden where its middle is in the focus. The
+    Model city style draws both with its own ground, building and road looks (they are
+    registered as its surroundings, buildings and roads); its seeded facades need the detailed
+    buildings' window attributes, so far buildings take its plain building colour.
+    Memory, full square, stock tab, live JS heap after a forced collection: 2,016 MB main and
+    779 MB worker after the 3D view opens (2.80 GB, as before the far layer: its arrays are
+    typed and leave the CPU once uploaded), 2,194 + 779 MB after moving the focus 5 km in both
+    styles. Known look gaps: a wood's trees stop where the focus's tree placement does; long
+    thin triangles of the ground's grain texture still streak large lakes and woods from the
+    overview.
+
+22. **A refocus is built in slices while the old focus draws** (Phase C priority 1,
+    `followFocus` in `src/render3d/scene.ts`). The focus's geometry builds a few roads, junctions,
+    places or features at a time (`buildGeometrySteps` and its parts, steps.ts), 8 ms a frame,
+    then swaps in one frame; the city-wide parts (rail, walk, footbridges, lots, parked cars,
+    the open ground, the far layer, the basemap) are kept. A build runs to its end; a target that
+    has moved on by then starts the next. First reading on the full square, 5 km move: 4.1 s of
+    work over 6.5 s, then a 1.6 s swap (street furniture, trees, water, labels and the GPU
+    upload) that is still one long frame, to cut next.
 
 ## Known gaps after Phase B
 

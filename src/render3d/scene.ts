@@ -47,6 +47,7 @@ import {
 } from '../render/types';
 import type { PresentationSnapshot } from '../render/vehicle-pose';
 import { Basemap3D } from './basemap';
+import { buildFarLayer, farMaterial, setFarFocus, type FarLayer } from './far';
 import { buildGeometry, buildGeometrySteps, buildMapContext, buildPlaces } from './geometry';
 import { pickLane3D, pickVehicle3D, vehicleScreenPoint } from './picking';
 import { signalMountM, signalRotationY } from './signals';
@@ -343,6 +344,8 @@ export class Scene3D {
         steps: Steps<NonNullable<Scene3D['geometry']>>;
       }
     | undefined;
+  /** TASK-523: the far layer of a place built round the camera (far.ts). */
+  private far: { layer: FarLayer; buildings: Mesh; roads: Mesh } | undefined;
   /** Whether a tunnel or rail cutting opens the ground (`skipTrench`). */
   private opensGround = false;
   /** TASK-523: the objects made from the focus's geometry, which a refocus replaces. */
@@ -773,6 +776,7 @@ export class Scene3D {
         : 0,
     );
     this.addGround(geometry);
+    if (this.focus) this.addFar(city, renderedSource, geometry);
     this.walkSignals = buildWalkSignals(city, geometry.heights);
     this.content.add(this.walkSignals.group);
     geometry.surfaces.computeBoundingBox();
@@ -920,6 +924,7 @@ export class Scene3D {
     );
     this.disposeFocused();
     this.focus = focus;
+    if (this.far) setFarFocus(this.far.layer, focus, FOCUS_FADE_M);
     this.canvas.dataset.focus = `${focus.centre.x.toFixed(0)},${focus.centre.y.toFixed(0)}`;
     this.geometry = geometry;
     this.parkedCars?.setFocus(focus);
@@ -1102,6 +1107,39 @@ export class Scene3D {
         false,
       ),
     ];
+  }
+
+  /** TASK-523: the far layer of a place built round the camera (far.ts), made once a city. */
+  private addFar(
+    city: CompiledCity,
+    renderedSource: CityGeometry,
+    geometry: NonNullable<Scene3D['geometry']>,
+  ) {
+    const start = performance.now();
+    const far = buildFarLayer(
+      city,
+      renderedSource.context?.features ?? [],
+      geometry.heights.terrain,
+      this.palette,
+    );
+    setFarFocus(far, this.focus!, FOCUS_FADE_M);
+    const buildings = new Mesh(far.buildings, farMaterial(far, 'building'));
+    buildings.castShadow = buildings.receiveShadow = true;
+    const roads = new Mesh(far.roads, farMaterial(far, 'road'));
+    roads.receiveShadow = true;
+    // Their boxes span the whole place: never culled.
+    buildings.frustumCulled = roads.frustumCulled = false;
+    // Their arrays leave once uploaded (far.ts): never picked.
+    buildings.raycast = roads.raycast = () => {};
+    buildings.name = 'far buildings';
+    roads.name = 'far roads';
+    this.content.add(buildings, roads);
+    this.far = { layer: far, buildings, roads };
+    this.canvas.dataset.far = JSON.stringify({
+      buildMs: Math.round(performance.now() - start),
+      buildingVertices: far.buildings.getAttribute('position').count,
+      roadVertices: far.roads.getAttribute('position').count,
+    });
   }
 
   /** TASK-523: a place built round the camera thins its buildings out toward the focus's edge
@@ -1401,6 +1439,8 @@ export class Scene3D {
     // The lowered water's banks and surface take the style's ground, grass and water by colour.
     put(this.water?.body, 'surroundings');
     put(this.buildings, 'building');
+    put(this.far?.buildings, 'building');
+    put(this.far?.roads, 'road');
     put(extras?.guessed?.group, 'building');
     put(extras?.pitches?.group, 'marking');
     // Tufts are drawn as the lawn they grow from (no outline round each), flowers as markings
@@ -3299,8 +3339,11 @@ export class Scene3D {
   memoryStats() {
     const buffers = new Set<ArrayBufferLike>();
     let bytes = 0;
-    const count = (array: ArrayLike<number> & { buffer: ArrayBufferLike; byteLength: number }) => {
-      if (buffers.has(array.buffer)) return;
+    const count = (
+      array: (ArrayLike<number> & { buffer: ArrayBufferLike; byteLength: number }) | null,
+    ) => {
+      // The far layer's arrays leave once uploaded (far.ts).
+      if (!array || buffers.has(array.buffer)) return;
       buffers.add(array.buffer);
       bytes += array.byteLength;
     };
@@ -3400,6 +3443,7 @@ export class Scene3D {
     this.parkedCars = undefined;
     disposeObject(this.content);
     this.content.clear();
+    this.far = undefined;
     this.focused = [];
     this.water = undefined;
   }
