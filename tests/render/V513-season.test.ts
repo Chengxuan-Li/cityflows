@@ -1,13 +1,11 @@
 import { describe, expect, test } from 'vitest';
 import {
   Color,
-  Group,
   InstancedMesh,
   Mesh,
   MeshBasicMaterial,
-  MeshLambertMaterial,
-  PlaneGeometry,
   Raycaster,
+  ShaderLib,
   Vector3,
 } from 'three';
 import {
@@ -27,7 +25,6 @@ import {
 } from '../../src/render/lighting';
 import type { Tree } from '../../src/render/vegetation';
 import { buildTerrainGround, groundMaterial } from '../../src/render3d/context';
-import { setSnow, snowUniforms, snowy } from '../../src/render3d/snow';
 import { createTerrain, groundMesh } from '../../src/render3d/terrain';
 import {
   blossomShare,
@@ -35,10 +32,10 @@ import {
   mapLook,
   type TreeLook,
 } from '../../src/render3d/vegetation';
-import { weatherOf } from '../../src/render3d/weather';
+import { weatherMaterial } from '../../src/render3d/wet-snow';
 
 // TASK-513: the season in the 3D view: the sun by date and place, the trees by the place's
-// phenology, and the snow cover tied to the weather.
+// phenology.
 const munich = { lat: 48.137, lon: 11.575 },
   boston = { lat: 42.36, lon: -71.06 },
   sydney = { lat: -33.87, lon: 151.2 };
@@ -224,69 +221,34 @@ describe('V513 seasonal trees', () => {
   });
 });
 
-describe('V513 snow cover', () => {
-  test('the snow preset lies 1; the term compiles in only while snow shows', () => {
-    expect(weatherOf.snow.snowCover).toBe(1);
-    const road = snowy(new MeshLambertMaterial(), 0.2),
-      ground = snowy(new MeshLambertMaterial(), 1);
-    const plain = new MeshLambertMaterial();
-    const root = new Group().add(
-      new Mesh(new PlaneGeometry(), road),
-      new Mesh(new PlaneGeometry(), ground),
-      new Mesh(new PlaneGeometry(), plain),
-    );
-    expect(setSnow(root, false)).toBe(false);
-    expect(road.defines).toEqual({});
-    const version = road.version;
-    expect(setSnow(root, true)).toBe(true);
-    expect(road.defines).toEqual({ CF_SNOW: '' });
-    expect(road.version).toBe(version + 1);
-    expect(plain.defines).toBeUndefined();
-    expect(setSnow(root, true)).toBe(false);
-    // Each material's own share, the weather's cover shared.
-    const shader = {
-      uniforms: {},
-      fragmentShader: '#include <normal_fragment_maps>',
-      vertexShader: '',
-    };
-    road.onBeforeCompile(shader as never, undefined as never);
-    expect(shader.uniforms).toMatchObject({ snowLies: { value: 0.2 } });
-    expect((shader.uniforms as Record<string, unknown>).snowCover).toBe(snowUniforms.snowCover);
-    // EN 1991-1-3's shape coefficient: whole up to 30°, none from 60°.
-    expect(shader.uniforms).toMatchObject({ snowSteep: { value: 60 } });
-    expect(shader.fragmentShader).toContain('clamp((snowSteep - snowPitch) / 30.0, 0.0, 1.0)');
-    expect(setSnow(root, false)).toBe(true);
-    expect(road.defines).toEqual({});
-  });
-
-  test('wrapped materials keep their own program keys', () => {
-    const a = new MeshLambertMaterial(),
-      b = new MeshLambertMaterial();
-    b.onBeforeCompile = (shader) => {
-      shader.fragmentShader = `// b\n${shader.fragmentShader}`;
-    };
-    snowy(a, 1);
-    snowy(b, 1);
-    expect(a.customProgramCacheKey()).not.toBe(b.customProgramCacheKey());
-  });
-});
-
 describe('V513 presets', () => {
-  test('Low keeps TASK-341’s trees and no snow; Balanced and above turn both on', () => {
-    expect(qualityPresets.low).toMatchObject({ seasonalTrees: false, snowCover: false });
+  test('Low keeps TASK-341’s trees; Balanced and above turn the seasonal trees on', () => {
+    expect(qualityPresets.low).toMatchObject({ seasonalTrees: false });
     for (const preset of ['balanced', 'high', 'ultra', 'cinematic'] as const)
-      expect(qualityPresets[preset]).toMatchObject({ seasonalTrees: true, snowCover: true });
+      expect(qualityPresets[preset]).toMatchObject({ seasonalTrees: true });
     // Low stored before TASK-513 stays Low.
-    const { seasonalTrees, snowCover, ...stored } = { ...defaultVisual, ...qualityPresets.low };
-    void [seasonalTrees, snowCover];
+    const { seasonalTrees, ...stored } = { ...defaultVisual, ...qualityPresets.low };
+    void seasonalTrees;
     expect(currentPreset(parseVisual(stored))).toBe('low');
-    expect(parseVisual({ ...stored, snowCover: true }).snowCover).toBe(true);
+    expect(parseVisual({ ...stored, seasonalTrees: true }).seasonalTrees).toBe(true);
   });
 });
 
+// TASK-513's snow cover was replaced by TASK-524's wet and snowy surfaces when
+// claude/model-city-style merged (2026-12-11); its surface index for open water stays, read by
+// wet-snow.ts (V524-wet-snow.test.ts tests the snow itself).
 describe('V513 no snow on open water', () => {
   test('context water carries the snow-free surface index, flat and on terrain', () => {
-    expect(groundMaterial().defines?.CF_SNOW_HERE).toBe('step(vSurfaceIndex, 4.5)');
+    const material = groundMaterial();
+    weatherMaterial(material, 'surroundings', true);
+    const shader = {
+      uniforms: {} as Record<string, { value: unknown }>,
+      vertexShader: ShaderLib.lambert.vertexShader,
+      fragmentShader: ShaderLib.lambert.fragmentShader,
+      defines: {},
+    };
+    material.onBeforeCompile(shader as never, undefined as never);
+    expect(shader.fragmentShader).toContain('float cfwOpenWater = step(6.5, vSurfaceIndex);');
     const ring = (x: number, y: number, w: number, h: number) => [
       { x, y },
       { x: x + w, y },
@@ -315,6 +277,6 @@ describe('V513 no snow on open water', () => {
       return result.opaque.getAttribute('surfaceIndex').getX(hit.face!.a);
     };
     expect(surfaceAt(2, 5)).toBe(0);
-    expect(surfaceAt(8, 5)).toBe(5);
+    expect(surfaceAt(8, 5)).toBe(7);
   });
 });

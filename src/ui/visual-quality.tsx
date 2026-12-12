@@ -2,6 +2,12 @@ import { useMemo, useState, type ReactNode } from 'react';
 import {
   addsOffline,
   blurRange,
+  shadowSoftnessRange,
+  occlusionStrengthRange,
+  buildingSaturationRange,
+  buildingHueRange,
+  fogDistanceRange,
+  fogHeightRange,
   casters,
   category,
   climateZone,
@@ -17,6 +23,7 @@ import {
   treeKits,
   waterLooks,
   weatherPresets,
+  weatherVisibilityM,
   type Caster,
   type FoliageColour,
   type LampMode,
@@ -117,6 +124,7 @@ const styleLabels: Record<MapStyle, string> = {
   standard: 'Standard',
   diorama: 'Diorama',
   line: 'Linework',
+  model: 'Model city',
   lowpoly: 'Low poly',
   cartoon: 'Cartoon',
 };
@@ -164,12 +172,15 @@ function Level({
   onChange,
   range = intensityRange,
   unit = '×',
+  reset = 1,
 }: {
   label: string;
   value: number;
   onChange: (value: number) => void;
   range?: { min: number; max: number; step: number };
   unit?: string;
+  /** The value a double click puts back. */
+  reset?: number;
 }) {
   return (
     <label className="edit-field">
@@ -183,11 +194,54 @@ function Level({
         step={range.step}
         value={value}
         onChange={(event) => onChange(event.currentTarget.valueAsNumber)}
-        onDoubleClick={() => onChange(1)}
+        onDoubleClick={() => onChange(reset)}
       />
     </label>
   );
 }
+
+/** A slider over a value's logarithm, for ranges that span orders of magnitude; `text` shows it. */
+function LogLevel({
+  label,
+  value,
+  range,
+  text,
+  reset,
+  onChange,
+}: {
+  label: string;
+  value: number;
+  range: { min: number; max: number };
+  text: string;
+  reset: number;
+  onChange: (value: number) => void;
+}) {
+  return (
+    <label className="edit-field">
+      <span>
+        {label} <output>{text}</output>
+      </span>
+      <Slider
+        aria-label={label}
+        aria-valuetext={text}
+        min={Math.log10(range.min)}
+        max={Math.log10(range.max)}
+        step={0.01}
+        value={Math.log10(value)}
+        onChange={(event) => {
+          const v = 10 ** event.currentTarget.valueAsNumber;
+          // Three significant figures, so the stored value reads as it is shown.
+          onChange(Math.min(range.max, Math.max(range.min, Number(v.toPrecision(3)))));
+        }}
+        onDoubleClick={() => onChange(reset)}
+      />
+    </label>
+  );
+}
+
+/** A distance for reading: metres to the nearest ten under 1 km, else kilometres. */
+const metres = (m: number) =>
+  m < 1000 ? `${Math.round(m / 10) * 10 || Math.round(m)} m` : `${(m / 1000).toFixed(1)} km`;
 
 const degrees = (value: number, positive: string, negative: string) =>
   `${Math.abs(value).toFixed(2)}° ${value >= 0 ? positive : negative}`;
@@ -195,6 +249,9 @@ const degrees = (value: number, positive: string, negative: string) =>
 export function VisualQuality() {
   const { visual, setVisual } = useVisual();
   const view3d = useAppStore((state) => state.viewMode === '3d');
+  // Standard and the model city take TASK-510's tone curve, sky and haze; the other styles keep
+  // their own.
+  const ownEffects = visual.style === 'standard' || visual.style === 'model';
   const origin = useAppStore((state) => state.session?.project.city.geo?.origin);
   const hasAirside = useAppStore((state) => Boolean(state.session?.compiled.airside));
   const hasRail = useAppStore((state) => Boolean(state.session?.compiled.rail));
@@ -233,6 +290,70 @@ export function VisualQuality() {
               ))}
             </select>
           </Field>
+          {visual.style === 'model' && (
+            <div className="quality-casters">
+              <label className="check-row">
+                <input
+                  type="checkbox"
+                  checked={visual.ambientOcclusion}
+                  onChange={(event) => update({ ambientOcclusion: event.currentTarget.checked })}
+                />
+                Ambient occlusion
+                <small className="cost-hint">Low</small>
+              </label>
+              {visual.ambientOcclusion && (
+                <Level
+                  label="Occlusion strength"
+                  value={visual.occlusionStrength}
+                  range={occlusionStrengthRange}
+                  onChange={(occlusionStrength) => update({ occlusionStrength })}
+                />
+              )}
+              <Level
+                label="Building saturation"
+                value={visual.buildingSaturation}
+                range={buildingSaturationRange}
+                onChange={(buildingSaturation) => update({ buildingSaturation })}
+              />
+              <Level
+                label="Building hue"
+                value={visual.buildingHue}
+                range={buildingHueRange}
+                unit="°"
+                reset={0}
+                onChange={(buildingHue) => update({ buildingHue })}
+              />
+              {visual.haze && (
+                <>
+                  <LogLevel
+                    label="Fog distance"
+                    value={visual.fogDistance}
+                    range={fogDistanceRange}
+                    text={metres(weatherVisibilityM[visual.weather] * visual.fogDistance)}
+                    reset={1}
+                    onChange={(fogDistance) => update({ fogDistance })}
+                  />
+                  <LogLevel
+                    label="Fog height"
+                    value={visual.fogHeight}
+                    range={fogHeightRange}
+                    text={metres(visual.fogHeight)}
+                    reset={600}
+                    onChange={(fogHeight) => update({ fogHeight })}
+                  />
+                </>
+              )}
+              <label className="check-row">
+                <input
+                  type="checkbox"
+                  checked={visual.bloom}
+                  onChange={(event) => update({ bloom: event.currentTarget.checked })}
+                />
+                Bloom
+                <small className="cost-hint">Medium</small>
+              </label>
+            </div>
+          )}
           <Field label="Preset" cost={presets.find((p) => p.value === preset)?.cost}>
             <select
               aria-label="Preset"
@@ -482,6 +603,14 @@ export function VisualQuality() {
                 onChange={(value) => update({ shadowSoft: value === 'soft' })}
               />
             </div>
+            {visual.shadows && visual.shadowSoft && (
+              <Level
+                label="Edge width"
+                value={visual.shadowSoftness}
+                range={shadowSoftnessRange}
+                onChange={(shadowSoftness) => update({ shadowSoftness })}
+              />
+            )}
             <fieldset className="quality-casters" disabled={!visual.shadows}>
               <legend>Shadow casters</legend>
               {casters
@@ -583,14 +712,14 @@ export function VisualQuality() {
       )}
       {view3d && (
         <DisclosureGroup title="Effects" defaultOpen={false}>
-          {visual.style !== 'standard' && (
+          {!ownEffects && (
             <p className="muted">{styleLabels[visual.style]} keeps its own sky and tones.</p>
           )}
           <Field label="Tone mapping">
             <select
               aria-label="Tone mapping"
               value={visual.toneMapping}
-              disabled={visual.style !== 'standard'}
+              disabled={!ownEffects}
               onChange={(event) =>
                 update({ toneMapping: event.currentTarget.value as ToneMapping })
               }
@@ -605,13 +734,13 @@ export function VisualQuality() {
           <Switch
             label="Sky"
             checked={visual.sky}
-            disabled={visual.style !== 'standard'}
+            disabled={!ownEffects}
             onChange={(event) => update({ sky: event.currentTarget.checked })}
           />
           <Switch
             label="Distance haze"
             checked={visual.haze}
-            disabled={visual.style !== 'standard'}
+            disabled={!ownEffects}
             onChange={(event) => update({ haze: event.currentTarget.checked })}
           />
           <Switch
@@ -633,7 +762,7 @@ export function VisualQuality() {
             <select
               aria-label="Water"
               value={visual.water}
-              disabled={visual.style !== 'standard'}
+              disabled={visual.style === 'line'}
               onChange={(event) => update({ water: event.currentTarget.value as WaterLook })}
             >
               {waterLooks.map((value) => (
@@ -646,19 +775,16 @@ export function VisualQuality() {
           <Switch
             label="Reflected scene"
             checked={visual.waterScene}
-            disabled={visual.style !== 'standard' || visual.water !== 'reflective'}
+            disabled={visual.style === 'line' || visual.water !== 'reflective'}
             onChange={(event) => update({ waterScene: event.currentTarget.checked })}
           />
-          {/* Its cost while the camera moves (TASK-512's README; owner, 2026-12-10) keeps it to High
-          and up. */}
-          <small className="cost-hint">Costs more while moving: on from High</small>
+          {/* Its cost while the camera moves (TASK-512's README) keeps it out of every preset (owner
+          2026-12-11: the model-city-style branch's presets win). */}
+          <small className="cost-hint">Costs more while moving: off in every preset</small>
         </DisclosureGroup>
       )}
       {view3d && (
         <DisclosureGroup title="Weather" defaultOpen={false}>
-          {visual.style !== 'standard' && (
-            <p className="muted">{styleLabels[visual.style]} keeps its own sky: the light only.</p>
-          )}
           <Field label="Weather">
             <select
               aria-label="Weather"
@@ -675,23 +801,20 @@ export function VisualQuality() {
           <Switch
             label="Clouds"
             checked={visual.clouds}
-            disabled={visual.style !== 'standard'}
             onChange={(event) => update({ clouds: event.currentTarget.checked })}
           />
-          {/* Its cost (TASK-511's README) is over the 10% bar; the owner took it from Balanced
-          (2026-12-10). */}
-          <small className="cost-hint">Medium: on from Balanced</small>
+          {/* Its cost with rain (TASK-511's README) keeps it out of every preset (owner 2026-12-11:
+          the model-city-style branch's presets win). */}
+          <small className="cost-hint">Medium: off in every preset</small>
           <Switch
             label="Rain and snow"
             checked={visual.precipitation}
-            disabled={visual.style !== 'standard'}
             onChange={(event) => update({ precipitation: event.currentTarget.checked })}
           />
           <Switch
-            label="Snow cover"
-            checked={visual.snowCover}
-            disabled={visual.style !== 'standard'}
-            onChange={(event) => update({ snowCover: event.currentTarget.checked })}
+            label="Wet and snowy surfaces"
+            checked={visual.surfaceWeather}
+            onChange={(event) => update({ surfaceWeather: event.currentTarget.checked })}
           />
         </DisclosureGroup>
       )}

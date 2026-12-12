@@ -17,13 +17,19 @@ import {
   Vector2,
   Vector3,
   WebGLRenderTarget,
+  Vector4,
   type DepthTexture,
   type PerspectiveCamera,
   type Texture,
   type ToneMapping as ThreeToneMapping,
   type WebGLRenderer,
 } from 'three';
-import { hexToLinear, type SceneLight, type ToneMapping } from '../render/lighting';
+import {
+  hexToLinear,
+  weatherVisibilityM,
+  type SceneLight,
+  type ToneMapping,
+} from '../render/lighting';
 
 // TASK-510: the 3D view's effects, each where it costs least:
 // - tone mapping, from the scene's linear light to the screen: three applies it in every
@@ -82,7 +88,7 @@ export interface Weather {
   /** Wind at roof height, m/s, and the direction it blows from, degrees clockwise from north. */
   windMs: number;
   windFromDeg: number;
-  /** TASK-513's hook: snow lying on the ground, 0 to 1. Nothing draws it yet. */
+  /** Snow lying on the ground, 0 to 1: TASK-524 draws it (wet-snow.ts); TASK-513's hook. */
   snowCover: number;
 }
 /** A fair day's city air: a clear sky, and visibility in the WMO's "moderate" band (4 to 10 km),
@@ -90,7 +96,7 @@ export interface Weather {
  * mid-latitude day; a light breeze (Beaufort 2) from the prevailing west-south-west. */
 export const fairWeather: Weather = {
   sky: clearSky,
-  visibilityM: 8_000,
+  visibilityM: weatherVisibilityM.clear,
   blue: 1,
   clearness: 0.75,
   clouds: null,
@@ -150,7 +156,11 @@ export const skyUniforms = {
   skyHorizon: { value: new Vector3() },
   skySun: { value: new Vector3(0, 1, 0) },
   skySunTint: { value: new Vector3(1, 1, 1) },
-  skyCie: { value: [0, 0, 0, 0, 0] },
+  // The CIE pattern's a, b, c, d (and e apart): vectors, not a float array, as three uploads an
+  // array uniform at every draw but skips a vector that has not changed (TASK-524: some fifty draws
+  // a frame once the wet surfaces reflect the sky).
+  skyCie: { value: new Vector4() },
+  skyCieE: { value: 0 },
   skyNorm: { value: 1 },
   skyBlue: { value: 1 },
 };
@@ -166,7 +176,8 @@ export function setSky(light: SceneLight, weather: Weather) {
   const luminance = 0.2126 * sun[0] + 0.7152 * sun[1] + 0.0722 * sun[2];
   u.skySunTint.value.set(...sun).divideScalar(Math.max(1e-6, luminance));
   const { a, b: gradation, c, d, e } = weather.sky;
-  u.skyCie.value = [a, gradation, c, d, e];
+  u.skyCie.value.set(a, gradation, c, d);
+  u.skyCieE.value = e;
   u.skyNorm.value = 1 / horizonMean(weather.sky, light.sun);
   u.skyBlue.value = weather.blue;
 }
@@ -176,7 +187,8 @@ export function setSky(light: SceneLight, weather: Weather) {
  * above, the CIE pattern brightens it toward the sun and the zenith turns blue. */
 export const skyGlsl = `
 uniform vec3 skyHorizon, skySun, skySunTint;
-uniform float skyCie[5];
+uniform vec4 skyCie;
+uniform float skyCieE;
 uniform float skyNorm, skyBlue;
 // Rayleigh scattering goes as the inverse fourth power of the wavelength: at the dominant
 // wavelengths of the sRGB primaries (612, 549, 465 nm), normalised to unit luminance.
@@ -189,10 +201,10 @@ vec3 skyColour(vec3 dir) {
   float blue = (1.0 / airmass - 1.0 / 37.92) / (1.0 - 1.0 / 37.92);
   // Under cloud (TASK-511) the blue gives way to the cloud's grey.
   vec3 base = skyHorizon * mix(vec3(1.0), skyRayleigh, blue * skyBlue);
-  float gradation = 1.0 + skyCie[0] * exp(skyCie[1] / max(up, 1e-4));
+  float gradation = 1.0 + skyCie.x * exp(skyCie.y / max(up, 1e-4));
   float chi = acos(clamp(dot(dir, skySun), -1.0, 1.0));
   float c = cos(chi);
-  float f = 1.0 + skyCie[2] * (exp(skyCie[3] * chi) - exp(skyCie[3] * 1.5707963)) + skyCie[4] * c * c;
+  float f = 1.0 + skyCie.z * (exp(skyCie.w * chi) - exp(skyCie.w * 1.5707963)) + skyCieE * c * c;
   // The indicatrix over its mean round the horizon, rising in over the first 5 degrees: the haze at
   // the horizon is lit evenly, the clear air above it toward the sun. The excess light round the
   // sun takes the sun's colour.
@@ -280,6 +292,29 @@ export function hazeFog(fog: Fog | null, start: number, weather: Weather, toScre
   return haze;
 }
 
+/** The look after a filmic tone curve (AgX, ACES, Neutral), for the model city: Blender's AgX
+ * Punchy, as living-boston grades. A firmer toe and a third more colour, gentler at night so the
+ * dark keeps its colour, then a warm cast. In the pass that tone maps (TONE_MAPPING is defined only
+ * when drawing to the screen); needs the uniforms filmic (0 or 1) and filmicNight. The curve's
+ * output is linear, so a power here is the same power on the display's values. */
+export const filmicLook = `
+#ifdef TONE_MAPPING
+if (filmic > 0.5) {
+  vec3 fv = pow(max(gl_FragColor.rgb, 0.0), vec3(mix(1.5, 1.25, filmicNight)));
+  float fl = dot(fv, vec3(0.2126, 0.7152, 0.0722));
+  fv = max(fl + (fv - fl) * mix(1.08, 1.3, filmicNight), 0.0);
+  fv = mix(fv, fv * vec3(1.025, 1.0, 0.965), 1.0 - 0.6 * filmicNight);
+  gl_FragColor.rgb = min(fv, vec3(1.0));
+}
+#endif`;
+/** With the filmic look, after the colour space: a grain finer than a step of eight bits, against
+ * banding in the sky and the haze. */
+export const filmicGrain = `
+#ifdef TONE_MAPPING
+if (filmic > 0.5)
+  gl_FragColor.rgb += (fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453) - 0.5) * 0.008;
+#endif`;
+
 const vertexShader =
   'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }';
 
@@ -337,7 +372,7 @@ const compositeFragment = `
 #include <packing>
 uniform sampler2D tColour, tDepth, tHalf;
 uniform vec2 halfSize, texel;
-uniform float cameraNear, cameraFar, focus, cocInfinity, cocMax, antialias;
+uniform float cameraNear, cameraFar, focus, cocInfinity, cocMax, antialias, filmic, filmicNight;
 varying vec2 vUv;
 float cocAt(float z) { return min(cocMax, cocInfinity * abs(1.0 - focus / z)); }
 vec3 at(vec2 o) { return texture2D(tColour, vUv + o * texel).rgb; }
@@ -396,7 +431,9 @@ void main() {
   }
   gl_FragColor = vec4(rgb, 1.0);
   #include <tonemapping_fragment>
+  ${filmicLook}
   #include <colorspace_fragment>
+  ${filmicGrain}
 }`;
 
 export interface EffectsFrame {
@@ -406,6 +443,8 @@ export interface EffectsFrame {
   focus: number;
   /** Whether the frame takes the renderer's tone mapping: the drawn styles keep their own grade. */
   toneMapped: boolean;
+  /** The model city's look after a filmic curve (filmicLook), and how far into night it is. */
+  filmic?: { night: number };
 }
 
 /** The focal blur's frame passes: the gather at half resolution, then the composite, which tone
@@ -441,6 +480,8 @@ export class FrameEffects {
         focus: { value: 1 },
         cocInfinity: { value: 0 },
         cocMax: { value: 0 },
+        filmic: { value: 0 },
+        filmicNight: { value: 0 },
         ...uniforms,
       },
       vertexShader,
@@ -470,6 +511,8 @@ export class FrameEffects {
     const coc = 2 * frame.blurStrength * (this.size.y / 1080);
     u.cocInfinity!.value = coc;
     u.cocMax!.value = coc * 3;
+    u.filmic!.value = frame.filmic ? 1 : 0;
+    u.filmicNight!.value = frame.filmic?.night ?? 0;
     this.quad.material = material;
     renderer.render(this.scene, this.screen);
   }

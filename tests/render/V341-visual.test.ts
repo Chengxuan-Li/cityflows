@@ -8,12 +8,19 @@ import {
   localToUtc,
   parseVisual,
   qualityPresets,
+  styleLooks,
   sceneLight,
   solarPosition,
   zoneFor,
   type VisualSettings,
 } from '../../src/render/lighting';
-import { lightingKey, loadVisual, saveVisual, visualKey } from '../../src/ui/lighting-store';
+import {
+  lightingKey,
+  loadVisual,
+  saveVisual,
+  useVisual,
+  visualKey,
+} from '../../src/ui/lighting-store';
 
 const utc = (date: string, time: string, zone: string) => {
   const [h, m] = time.split(':').map(Number) as [number, number];
@@ -277,6 +284,51 @@ describe('V341 settings', () => {
       shadowRange: 'far',
     });
     expect(parseVisual({ style: 'diorama' }).style).toBe('diorama');
+    // The model city style and its two frame effects (docs/decisions/2026-12-09-model-city-style.md).
+    expect(parseVisual({ style: 'model' }).style).toBe('model');
+    // Malformed: the defaults, occlusion on and bloom off.
+    expect(parseVisual({ ambientOcclusion: 'yes', bloom: 1 })).toMatchObject({
+      ambientOcclusion: true,
+      bloom: false,
+    });
+    expect(parseVisual({ ambientOcclusion: false })).toMatchObject({ ambientOcclusion: false });
+    expect(parseVisual({ ambientOcclusion: true, bloom: true })).toMatchObject({
+      ambientOcclusion: true,
+      bloom: true,
+    });
+    // The model city's building colours, clamped.
+    expect(parseVisual({ buildingSaturation: 5 }).buildingSaturation).toBe(2);
+    expect(parseVisual({ buildingHue: -90 }).buildingHue).toBe(-30);
+    expect(parseVisual({}).buildingHue).toBe(0);
+    // The model city's fog: a factor on the weather's visibility and a scale height, clamped,
+    // and no preset of their own.
+    expect(parseVisual({})).toMatchObject({ fogDistance: 1, fogHeight: 600 });
+    expect(parseVisual({ fogDistance: 0.25, fogHeight: 40 })).toMatchObject({
+      fogDistance: 0.25,
+      fogHeight: 40,
+    });
+    expect(parseVisual({ fogDistance: 0, fogHeight: 1e6 })).toMatchObject({
+      fogDistance: 0.1,
+      fogHeight: 5000,
+    });
+    expect(parseVisual({ fogDistance: 'thick', fogHeight: NaN })).toMatchObject({
+      fogDistance: 1,
+      fogHeight: 600,
+    });
+    expect(currentPreset({ ...defaultVisual, fogDistance: 0.3, fogHeight: 50 })).toBe('balanced');
+    // Choosing a style puts the fog back to its look's.
+    expect(styleLooks.model).toMatchObject({ fogDistance: 1, fogHeight: 600 });
+    expect(styleLooks.standard).toMatchObject({ fogDistance: 1, fogHeight: 600 });
+    // Occlusion strength: the viewer's, clamped.
+    expect(parseVisual({}).occlusionStrength).toBe(0.45);
+    expect(parseVisual({ occlusionStrength: 2 }).occlusionStrength).toBe(1);
+    expect(parseVisual({ occlusionStrength: 'dark' }).occlusionStrength).toBe(0.45);
+    // Soft shadows' edge width: the viewer's, clamped, and no preset of its own.
+    expect(parseVisual({}).shadowSoftness).toBe(1);
+    expect(parseVisual({ shadowSoftness: 2.5 }).shadowSoftness).toBe(2.5);
+    expect(parseVisual({ shadowSoftness: 40 }).shadowSoftness).toBe(3);
+    expect(parseVisual({ shadowSoftness: 'wide' }).shadowSoftness).toBe(1);
+    expect(currentPreset({ ...defaultVisual, shadowSoftness: 2 })).toBe('balanced');
   });
 
   test('presets: Balanced is the default, a change shows Custom, Cinematic is offline', () => {
@@ -291,9 +343,51 @@ describe('V341 settings', () => {
     expect(currentPreset({ ...defaultVisual, mode: 'night', exposure: 2 })).toBe('balanced');
     // So is the style.
     expect(currentPreset({ ...defaultVisual, style: 'line' })).toBe('balanced');
+    // Bloom costs more than the 10% rule allows, so it starts at High; ambient occlusion costs
+    // about 2% of the model city's frame, so it starts at Balanced.
+    expect(qualityPresets.low).toMatchObject({ ambientOcclusion: false, bloom: false });
+    expect(qualityPresets.balanced).toMatchObject({ ambientOcclusion: true, bloom: false });
+    for (const name of ['high', 'ultra', 'cinematic'] as const)
+      expect(qualityPresets[name]).toMatchObject({ ambientOcclusion: true, bloom: true });
     const cinematic = { ...defaultVisual, ...qualityPresets.cinematic };
     expect(addsOffline(defaultVisual, cinematic)).toBe(true);
     expect(addsOffline(cinematic, { ...cinematic, shadowSoft: false })).toBe(false);
     expect(addsOffline(defaultVisual, { ...defaultVisual, ...qualityPresets.ultra })).toBe(false);
+  });
+});
+
+// Owner request, 2026-12-09: a style brings its look when chosen; the viewer can change it after,
+// and choosing the style again sets it again. The time and place stay the viewer's.
+describe('style looks', () => {
+  test('choosing a style sets its look, and the viewer can change it after', () => {
+    const { setVisual } = useVisual.getState();
+    setVisual({ ...defaultVisual, style: 'standard', time: '17:40', mode: 'fixed' });
+    setVisual({ style: 'model' });
+    let v = useVisual.getState().visual;
+    expect(v.sunKelvin).toBe(styleLooks.model.sunKelvin);
+    expect(v.shadowSoft).toBe(true);
+    expect(v.time).toBe('17:40');
+    expect(v.mode).toBe('fixed');
+    setVisual({ buildingSaturation: 1.4 });
+    expect(useVisual.getState().visual.buildingSaturation).toBe(1.4);
+    // A change that does not move the style keeps the viewer's values.
+    setVisual({ style: 'model', exposure: 1.3 });
+    v = useVisual.getState().visual;
+    expect(v.buildingSaturation).toBe(1.4);
+    expect(v.exposure).toBe(1.3);
+    // Leaving and coming back sets the look again.
+    setVisual({ style: 'standard' });
+    expect(useVisual.getState().visual.sunKelvin).toBeNull();
+    setVisual({ style: 'model' });
+    expect(useVisual.getState().visual.buildingSaturation).toBe(
+      styleLooks.model.buildingSaturation,
+    );
+  });
+
+  test('values set with the style win over its look', () => {
+    const { setVisual } = useVisual.getState();
+    setVisual({ style: 'standard' });
+    setVisual({ style: 'model', exposure: 2 });
+    expect(useVisual.getState().visual.exposure).toBe(2);
   });
 });

@@ -16,6 +16,7 @@ import { polylineNearest } from '../geo/polyline';
 import type { CompiledCity } from '../network';
 import { catenary, catenaryRule, type Catenary } from '../network/catenary';
 import { railHeightAt, railHeights, type RailHeights } from '../network/rail';
+import type { TrackRise } from './track-rise';
 import { cityGrades } from '../render/grades';
 import { catenaryColors, catenaryZooms } from '../render/layers/catenary';
 import type { cityHeights } from './heights';
@@ -55,6 +56,8 @@ export function buildCatenary(
   city: CompiledCity,
   heights: ReturnType<typeof cityHeights>,
   raisedRail?: RailHeights,
+  /** The rail top above the rail height the trains run on (`track-rise.ts`); none, 0. */
+  rise?: TrackRise,
 ) {
   const group = new Group();
   const { roadGrades, nodeGrades } = cityGrades(city);
@@ -64,9 +67,9 @@ export function buildCatenary(
   const base = raisedRail && railHeights(city, roadGrades, nodeGrades);
   const tracks = city.rail?.tracks;
   const elevation = (track: number, s: number, h: number) =>
-    base && raisedRail && base.profiles[track] !== raisedRail.profiles[track]
+    (base && raisedRail && base.profiles[track] !== raisedRail.profiles[track]
       ? railHeightAt(raisedRail, tracks![track]!, s)
-      : h;
+      : h) + (rise?.(track, s) ?? 0);
   const nearest = new Map<number, ReturnType<typeof polylineNearest>>();
   const lift = (p: Vec2, indices: readonly number[]) => {
     if (

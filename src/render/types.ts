@@ -194,7 +194,7 @@ export const defaultLayers: LayerVisibility = {
   heat: false,
   queues: false,
   parkingOccupancy: false,
-  places: true,
+  places: false,
   connectors: true,
   signals: true,
   routes: true,

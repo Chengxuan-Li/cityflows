@@ -246,7 +246,11 @@ test('T519 a path joining a dipped path ramps down to meet it, and no wall cross
     ).toBeLessThanOrEqual(0.06 + 1e-6);
   // The bank path's cut walls stop at the mouth (x = 17, y from 11 to 13): nothing of the walls or
   // their coping stands across it.
-  const { group } = buildFootbridges(net, c, heights);
+  const { group, inCut } = buildFootbridges(net, c, heights);
+  // The opening, which TASK-524's snow banks keep off: over the dipped paving, not beside it.
+  expect(inCut({ x: 16, y: 5 })).toBe(true);
+  expect(inCut({ x: 18, y: 5 })).toBe(false);
+  expect(inCut({ x: 16, y: 55 })).toBe(false);
   const across: number[][] = [];
   group.traverse((o) => {
     const geometry = (

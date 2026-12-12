@@ -1144,13 +1144,37 @@ export function buildFootbridges(city: CompiledCity, source: CityGeometry, heigh
     footprint.name = 'bank cut footprint';
     group.add(footprint);
   }
+  // Whether a point lies in the opening, where the ground is not drawn: TASK-524's snow banks keep
+  // off it (their skirt below the ground would show over the paving).
+  const openTriangles = open.length / 9;
+  const openIndex = new Flatbush(Math.max(1, openTriangles));
+  const corner = (t: number, k: number) => ({
+    x: open[t * 9 + k * 3]!,
+    y: open[t * 9 + k * 3 + 2]!,
+  });
+  for (let t = 0; t < openTriangles; t++) {
+    const [a, b, c] = [corner(t, 0), corner(t, 1), corner(t, 2)];
+    openIndex.add(
+      Math.min(a.x, b.x, c.x),
+      Math.min(a.y, b.y, c.y),
+      Math.max(a.x, b.x, c.x),
+      Math.max(a.y, b.y, c.y),
+    );
+  }
+  if (!openTriangles) openIndex.add(0, 0, 0, 0);
+  openIndex.finish();
+  const inCut = (p: Vec2) =>
+    openTriangles > 0 &&
+    openIndex
+      .search(p.x, p.y, p.x, p.y)
+      .some((t) => pointInPolygon(p, [corner(t, 0), corner(t, 1), corner(t, 2), corner(t, 0)]));
   counts.bankWallM = Math.round(counts.bankWallM);
   counts.rampWallM = Math.round(counts.rampWallM);
   counts.rampRailM = Math.round(counts.rampRailM);
   counts.railingM = Math.round(counts.railingM);
   counts.centerRailM = Math.round(counts.centerRailM);
   counts.lightCanopyM2 = Math.round(counts.lightCanopyM2);
-  return { group, counts, piers, opensGround: !!footprint };
+  return { group, counts, piers, opensGround: !!footprint, inCut };
 }
 
 function pointOn(link: CWalkLink, s: number): Vec2 {

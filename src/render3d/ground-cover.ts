@@ -1,0 +1,300 @@
+import {
+  BufferGeometry,
+  Color,
+  ConeGeometry,
+  Group,
+  IcosahedronGeometry,
+  InstancedMesh,
+  Matrix4,
+  MeshLambertMaterial,
+  Quaternion,
+  Vector3,
+} from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import type { ClimateZone, Season } from '../render/lighting';
+import { shrubMeshes, type Shrub, type ShrubShape } from './shrubs';
+import type { City } from '../schema';
+
+// The model city's ground cover (docs/decisions/2026-12-09-model-city-style.md): grass tufts,
+// wildflowers and shrubs on lawns and meadows near the camera. The tufts cover the grass evenly;
+// shrubs and flowers follow noise maps over the world, in thickets and patches, the same on every
+// rebuild. The climate sets how much grows and how dry it is, the season the shrubs' colour and
+// whether flowers bloom.
+
+type Features = NonNullable<City['context']>['features'];
+interface P {
+  x: number;
+  y: number;
+}
+
+const hash2 = (x: number, y: number) => {
+  const v = Math.sin(x * 127.1 + y * 311.7) * 43758.5453;
+  return v - Math.floor(v);
+};
+/** Smooth value noise, 0 to 1. */
+export function valueNoise(x: number, y: number) {
+  const ix = Math.floor(x),
+    iy = Math.floor(y);
+  let fx = x - ix,
+    fy = y - iy;
+  fx = fx * fx * (3 - 2 * fx);
+  fy = fy * fy * (3 - 2 * fy);
+  const a = hash2(ix, iy),
+    b = hash2(ix + 1, iy),
+    c = hash2(ix, iy + 1),
+    d = hash2(ix + 1, iy + 1);
+  return a + (b - a) * fx + (c - a) * fy + (a - b - c + d) * fx * fy;
+}
+/** The noise map that places groves (groves.ts) and shrub thickets: about 0 to 1, groves where
+ * it is high, clearings where it is low; large drifts broken up by smaller clumps. */
+export function groveDensity(x: number, y: number) {
+  return valueNoise(x / 60 - 17, y / 60 + 5) * 0.7 + valueNoise(x / 19 + 31, y / 19 - 9) * 0.3;
+}
+
+function inside(ring: readonly P[], p: P) {
+  let hit = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const a = ring[i]!,
+      b = ring[j]!;
+    if (a.y > p.y !== b.y > p.y && p.x < ((b.x - a.x) * (p.y - a.y)) / (b.y - a.y) + a.x)
+      hit = !hit;
+  }
+  return hit;
+}
+
+/** How much grows in a zone (0 to 1), and the tuft colours, green to straw. */
+const growth: Record<ClimateZone, { amount: number; tuft: [number, number] }> = {
+  temperate: { amount: 1, tuft: [0x557f30, 0x8e9450] },
+  boreal: { amount: 0.85, tuft: [0x4f7535, 0x86865a] },
+  mediterranean: { amount: 0.7, tuft: [0x6b8a3a, 0xb09c5c] },
+  arid: { amount: 0.35, tuft: [0x7c8a45, 0xb7a26a] },
+  tropical: { amount: 1, tuft: [0x46852b, 0x76913a] },
+};
+const flowers: Record<Season, number[]> = {
+  spring: [0xf2efe6, 0xf0d35a, 0xd98aa3, 0x9f8fd6],
+  summer: [0xf2efe6, 0xe6c34a, 0xc8473a, 0x8f86cf],
+  autumn: [0xe2cf6a, 0xb1503a],
+  winter: [],
+};
+
+/** The model city's shrubs in a season, by a uniform value `u`: fresh greens in spring, deeper
+ * greens in summer, oranges, reds and browns in autumn with a few evergreens, and in winter bare
+ * brown twigs among dark evergreens. Bright enough to read as leaves under the style's light. */
+export function modelShrub(season: Season, u: number): { colour: number; shape?: ShrubShape } {
+  const of = (list: number[], v: number) =>
+    list[Math.min(list.length - 1, Math.floor(v * list.length))]!;
+  const evergreen = [0x4f7a3e, 0x557f38, 0x4a7446];
+  if (season === 'spring') return { colour: of([0x7fae4a, 0x8fbb55, 0x6f9f45, 0x9cc25e], u) };
+  if (season === 'summer') return { colour: of([0x5f8f3a, 0x6c9a44, 0x5a873c, 0x67924a], u) };
+  if (season === 'autumn')
+    return u < 0.2
+      ? { colour: of(evergreen, u / 0.2) }
+      : {
+          colour: of([0xc0682e, 0xa04a2e, 0xd09a3e, 0x8f5a30, 0x93402c, 0xb8802f], (u - 0.2) / 0.8),
+        };
+  return u < 0.35
+    ? { colour: of([0x2f5536, 0x355c3a, 0x325a33], u / 0.35) }
+    : { colour: of([0x7c6a58, 0x8a7864, 0x6e5e4e], (u - 0.35) / 0.65), shape: 'twigs' };
+}
+
+/** A tuft: a few thin blades leaning out, in the unit (half a metre tall at scale 1). */
+function tuftGeometry() {
+  const blades: BufferGeometry[] = [];
+  for (let i = 0; i < 5; i++) {
+    const a = (i / 5) * Math.PI * 2;
+    const g = new ConeGeometry(0.035, 0.5, 3, 1, true);
+    g.deleteAttribute('uv');
+    g.translate(0, 0.25, 0);
+    g.rotateZ(0.55 + 0.12 * (i % 2));
+    g.rotateY(a);
+    blades.push(g.toNonIndexed());
+  }
+  const g = mergeGeometries(blades)!;
+  blades.forEach((b) => b.dispose());
+  return g;
+}
+
+export interface GroundCover {
+  group: Group;
+  /** The tufts (drawn as the ground they grow from), flowers and shrubs, for the styles. */
+  parts: { tufts?: InstancedMesh; blooms?: InstancedMesh; bushes?: Group };
+  count: number;
+  dispose(): void;
+}
+
+/** Grass tufts, flowers and shrubs on the lawns and meadows within `radiusM` of `focus`.
+ * - Tufts cover the grass evenly, nearest the focus first, at most `budget`.
+ * - Shrubs gather in thickets at the edges of the groves' noise map (groves.ts) and stand alone
+ *   here and there; flowers grow in patches of one colour.
+ * - Nothing grows where `clear(p, r)` says no: roads, paths, buildings, water, track beds. */
+export function groundCover(
+  features: Features,
+  groundAt: (x: number, z: number) => number,
+  focus: P,
+  radiusM: number,
+  zone: ClimateZone,
+  season: Season,
+  clear: (p: P, radius: number) => boolean = () => true,
+  budget = 24000,
+): GroundCover {
+  const { amount, tuft } = growth[zone];
+  const tuftSpots: { x: number; y: number; d: number; meadow: number }[] = [],
+    blooms: { at: Vector3; s: number; c: Color }[] = [],
+    bushes: Shrub[] = [];
+  // One even colour, the zone's green turned a little to straw in a dry climate or season.
+  const dryness =
+    zone === 'arid' ? 0.6 : zone === 'mediterranean' && season === 'summer' ? 0.5 : 0.15;
+  const green = new Color(tuft[0]).lerp(new Color(tuft[1]), dryness);
+  const palette = flowers[season];
+  const areas = features
+    .filter(
+      (f): f is Extract<Features[number], { kind: 'area' }> =>
+        f.kind === 'area' &&
+        f.class === 'green' &&
+        f.sub !== 'pitch' &&
+        f.sub !== 'wood' &&
+        f.sub !== 'forest' &&
+        !!f.rings[0],
+    )
+    .map((f) => {
+      const ring = f.rings[0]!;
+      let minX = Infinity,
+        minY = Infinity,
+        maxX = -Infinity,
+        maxY = -Infinity;
+      for (const p of ring) {
+        minX = Math.min(minX, p.x);
+        maxX = Math.max(maxX, p.x);
+        minY = Math.min(minY, p.y);
+        maxY = Math.max(maxY, p.y);
+      }
+      const d = Math.hypot(
+        Math.max(minX - focus.x, 0, focus.x - maxX),
+        Math.max(minY - focus.y, 0, focus.y - maxY),
+      );
+      return { f, ring, minX, minY, maxX, maxY, d };
+    })
+    .filter((a) => a.d < radiusM)
+    .sort((a, b) => a.d - b.d);
+
+  // Even tufts: a jittered grid, denser where more grows.
+  const step = 1.5 / Math.sqrt(amount);
+  // Shrubs and flowers: a coarser grid, by the noise maps.
+  const coarse = 2.4;
+  for (const { f, ring, minX, minY, maxX, maxY } of areas) {
+    const holes = f.rings.slice(1);
+    const meadow = f.sub === 'meadow' || f.sub === 'grassland' ? 1 : 0;
+    const on = (p: P, r: number) =>
+      Math.hypot(p.x - focus.x, p.y - focus.y) <= radiusM &&
+      inside(ring, p) &&
+      !holes.some((h) => inside(h, p)) &&
+      clear(p, r);
+    for (let gx = Math.floor(minX / step) * step; gx < maxX; gx += step)
+      for (let gy = Math.floor(minY / step) * step; gy < maxY; gy += step) {
+        const p = { x: gx + hash2(gx, gy) * step, y: gy + hash2(gy + 7, gx - 3) * step };
+        if (on(p, 0.2))
+          tuftSpots.push({ ...p, d: Math.hypot(p.x - focus.x, p.y - focus.y), meadow });
+      }
+    for (let gx = Math.floor(minX / coarse) * coarse; gx < maxX; gx += coarse)
+      for (let gy = Math.floor(minY / coarse) * coarse; gy < maxY; gy += coarse) {
+        const p = { x: gx + hash2(gx + 1, gy) * coarse, y: gy + hash2(gy - 5, gx + 2) * coarse };
+        const r = hash2(p.x * 3.7, p.y * 1.9);
+        const g = groveDensity(p.x, p.y);
+        // Thickets at the groves' edges, an understorey under them, a lone shrub now and then.
+        const thicket = Math.max(0, 1 - Math.abs(g - 0.55) / 0.1);
+        const chance = amount * (0.008 + 0.4 * thicket + (g > 0.65 ? 0.1 : 0));
+        if (r < chance) {
+          const s = 0.55 + 0.6 * hash2(p.y, p.x);
+          if (!on(p, s)) continue;
+          bushes.push({
+            at: new Vector3(p.x, groundAt(p.x, p.y), p.y),
+            r: s,
+            ...modelShrub(season, hash2(p.x * 0.7 + 3, p.y * 1.3)),
+          });
+        } else if (
+          palette.length &&
+          r > 1 - (0.1 + 0.25 * meadow) &&
+          valueNoise(p.x / 13 + 4, p.y / 13) > 0.62
+        ) {
+          if (!on(p, 0.3)) continue;
+          // Flowers come in patches of one colour, by the noise cell they fall in.
+          const c = new Color(
+            palette[Math.floor(valueNoise(p.x / 9, p.y / 9) * palette.length * 0.999)]!,
+          );
+          for (let k = 0; k < 4; k++) {
+            const q = {
+              x: p.x + (hash2(p.x + k, p.y) - 0.5) * 2,
+              y: p.y + (hash2(p.y, p.x - k) - 0.5) * 2,
+            };
+            if (!inside(ring, q)) continue;
+            blooms.push({ at: new Vector3(q.x, groundAt(q.x, q.y), q.y), s: 0.6 + 0.5 * r, c });
+          }
+        }
+      }
+  }
+  // The budget goes to the tufts nearest the focus, so the cover ends in a circle round it.
+  tuftSpots.sort((a, b) => a.d - b.d);
+  tuftSpots.length = Math.min(tuftSpots.length, budget);
+  const tufts = tuftSpots.map((p) => {
+    const r = hash2(p.x * 3.7, p.y * 1.9);
+    return {
+      at: new Vector3(p.x, groundAt(p.x, p.y), p.y),
+      s: (0.75 + 0.25 * p.meadow) * (0.85 + 0.3 * r),
+      c: green.clone().multiplyScalar(0.94 + 0.12 * r),
+    };
+  });
+
+  const group = new Group();
+  group.name = 'ground-cover';
+  const geometries = {
+    tuft: tuftGeometry(),
+    bloom: new IcosahedronGeometry(0.09, 0).translate(0, 0.32, 0),
+  };
+  const meshes: InstancedMesh[] = [];
+  const parts: GroundCover['parts'] = {};
+  const matrix = new Matrix4(),
+    turn = new Quaternion(),
+    up = new Vector3(0, 1, 0),
+    scale = new Vector3();
+  for (const [list, geometry, key] of [
+    [tufts, geometries.tuft, 'tufts'],
+    [blooms, geometries.bloom, 'blooms'],
+  ] as const) {
+    if (!list.length) continue;
+    // A material each: the styles draw them apart (scene.ts).
+    const mesh = new InstancedMesh(geometry, new MeshLambertMaterial(), list.length);
+    list.forEach((item, i) => {
+      turn.setFromAxisAngle(up, hash2(item.at.x, item.at.z + 1.3) * Math.PI * 2);
+      mesh.setMatrixAt(i, matrix.compose(item.at, turn, scale.setScalar(item.s)));
+      mesh.setColorAt(i, item.c);
+    });
+    mesh.castShadow = false;
+    mesh.receiveShadow = true;
+    mesh.frustumCulled = false;
+    group.add(mesh);
+    meshes.push(mesh);
+    parts[key] = mesh;
+  }
+  const shrubMaterial = new MeshLambertMaterial();
+  const shrubs = shrubMeshes(bushes, shrubMaterial);
+  if (shrubs.meshes.length) {
+    parts.bushes = new Group().add(...shrubs.meshes);
+    parts.bushes.name = 'ground-cover-shrubs';
+    group.add(parts.bushes);
+  }
+  return {
+    group,
+    parts,
+    count: tufts.length + blooms.length + bushes.length,
+    dispose() {
+      group.removeFromParent();
+      meshes.forEach((m) => {
+        (m.material as MeshLambertMaterial).dispose();
+        m.dispose();
+      });
+      shrubs.dispose();
+      shrubMaterial.dispose();
+      Object.values(geometries).forEach((g) => g.dispose());
+    },
+  };
+}

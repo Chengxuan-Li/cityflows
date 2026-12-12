@@ -57,9 +57,11 @@ test('V511 weather presets change the 3D view, and clear at Low stays as it was'
   // With the effects, the clouds and the rain or snow on, every preset draws its own picture.
   await preset.selectOption('balanced');
   await expect(view).toHaveAttribute('data-quality', /"shadowResolution":2048/);
-  // Balanced turns the rain and snow and the cloud layer on (the clouds by the owner's choice of
-  // 2026-12-10, TASK-516).
-  for (const control of [clouds, fall]) await expect(control).toBeChecked();
+  // Balanced turns the rain and snow on; the cloud layer is off in every preset (its cost; owner
+  // 2026-12-11: the branch's presets win over TASK-516's clouds from Balanced).
+  await expect(fall).toBeChecked();
+  await expect(clouds).not.toBeChecked();
+  for (const control of [clouds, fall]) await control.check();
   const seen: string[] = [];
   const expected = {
     clear: { clouds: false, precipitation: null },
@@ -84,11 +86,12 @@ test('V511 weather presets change the 3D view, and clear at Low stays as it was'
   await clouds.check();
   await fall.check();
 
-  // A drawn style keeps its own sky: no layer, no fall, the switches disabled.
+  // The drawn styles show the weather's clouds and rain or snow too, over their own sky
+  // (claude/model-city-style, merged 2026-12-11: the branch's behaviour wins).
   await panel.getByLabel('Style', { exact: true }).selectOption('diorama');
   await expect(view).toHaveAttribute('data-style', 'diorama');
-  await expect(clouds).toBeDisabled();
-  await expect.poll(weatherState).toMatchObject({ clouds: false, precipitation: null });
+  await expect(clouds).toBeEnabled();
+  await expect.poll(weatherState).toMatchObject({ clouds: true, precipitation: 'snow' });
   await panel.getByLabel('Style', { exact: true }).selectOption('standard');
   await expect(view).toHaveAttribute('data-style', 'standard');
 

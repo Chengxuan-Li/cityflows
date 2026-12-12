@@ -2,7 +2,7 @@ import type { BufferGeometry } from 'three';
 import { expect, it } from 'vitest';
 import type { Vec2 } from '../geo/vec2';
 import type { ContextFeature } from '../schema';
-import { buildContext } from './context';
+import { buildContext, facadeKind, facadeKinds } from './context';
 
 const rectangle = (x: number, y: number, width = 10, depth = 10): Vec2[] => [
   { x, y },
@@ -119,5 +119,51 @@ it('accepts an empty legacy city without context', () => {
   expect(context.buildings.getAttribute('position').count).toBe(0);
   expect(context.ground.getAttribute('position').count).toBe(0);
   context.buildings.dispose();
+  context.ground.dispose();
+});
+
+it('sorts buildings into facade kinds and fits each wall segment its bays', () => {
+  expect(facadeKind('church', 20, 900, false, 0.3)).toBe('church');
+  expect(facadeKind('church', 8, 120, false, 0.3)).toBe('chapel');
+  expect(facadeKind('chapel', 8, 400, false, 0.3)).toBe('chapel');
+  expect(facadeKind('office', 40, 900, false, 0.2)).toBe('curtain');
+  expect(facadeKind('office', 40, 900, false, 0.7)).toBe('ribbon');
+  expect(facadeKind('retail', 6, 900, false, 0.7)).toBe('stone');
+  // Untagged: tall, or big, or big enough on commercial land; houses and flats never.
+  expect(facadeKind('yes', 32, 400, false, 0.3)).not.toBe('plain');
+  expect(facadeKind(undefined, 15, 2000, false, 0.3)).not.toBe('plain');
+  expect(facadeKind('yes', 12, 700, true, 0.3)).not.toBe('plain');
+  expect(facadeKind('yes', 12, 700, false, 0.3)).toBe('plain');
+  expect(facadeKind('yes', 12, 300, true, 0.3)).toBe('plain');
+  expect(facadeKind('apartments', 60, 3000, true, 0.3)).toBe('plain');
+
+  const context = buildContext([
+    {
+      kind: 'area',
+      class: 'building',
+      sub: 'church',
+      rings: [rectangle(0, 0, 30, 12)],
+      heightM: 18,
+    },
+    { kind: 'area', class: 'building', sub: 'house', rings: [rectangle(50, 0)], heightM: 9 },
+  ]);
+  const facade = context.detailedBuildings.getAttribute('facade');
+  const info = context.detailedBuildings.getAttribute('windowInfo');
+  const position = context.detailedBuildings.getAttribute('position');
+  const kinds = new Set<number>();
+  for (let i = 0; i < facade.count; i++) {
+    const kind = Math.floor(facade.getX(i) + 0.01);
+    expect(kind).toBe(position.getX(i) < 40 ? facadeKinds.church : facadeKinds.plain);
+    kinds.add(kind);
+    // A wall vertex lies on its segment: at its start or end along the facade.
+    if (info.getZ(i) > 0 && kind) {
+      const along = info.getX(i) - facade.getZ(i);
+      expect(Math.min(along, Math.abs(along - facade.getW(i)))).toBeCloseTo(0);
+      expect(facade.getY(i)).toBe(18);
+    }
+  }
+  expect(kinds).toEqual(new Set([facadeKinds.church, facadeKinds.plain]));
+  context.buildings.dispose();
+  context.detailedBuildings.dispose();
   context.ground.dispose();
 });

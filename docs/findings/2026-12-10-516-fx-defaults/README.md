@@ -3,6 +3,10 @@
 The owner's decisions of 2026-12-10 ("ok for all", questions (1) and (2) of the 2026-12-09 report): the cloud layer is
 on from Balanced and the water's reflected scene on at High and up, over the 10% rule. Low is unchanged.
 
+**Superseded 2026-12-11.** When `claude/model-city-style` merged into main, the owner's rule was that the
+branch's version wins where features conflict: its presets keep the cloud layer and the reflected scene off in
+every preset, so this task's two defaults were dropped (`src/render/lighting.ts`).
+
 Method: a scratch capture script (`bench/_516-shots.ts`, not committed) with `bench/visual-fx.ts`'s setup: 3D, canvas
 1920 x 1080, Chromium on the GPU (ANGLE D3D11), light palette, reduced motion (the waves hold still), the
 map's labels shown. "before" is main `61831261`'s `src/render/lighting.ts`, "after" the branch's; nothing

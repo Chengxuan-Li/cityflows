@@ -2,7 +2,6 @@ import {
   Color,
   CylinderGeometry,
   Group,
-  IcosahedronGeometry,
   InstancedMesh,
   Matrix4,
   MeshLambertMaterial,
@@ -11,6 +10,7 @@ import {
 } from 'three';
 import type { Season } from '../render/lighting';
 import type { City } from '../schema';
+import { shrubMeshes, shrubShape, type Shrub, type ShrubShape, type ShrubWeights } from './shrubs';
 import { finish } from './steps';
 
 // The diorama style's scene extras (docs/decisions/2026-12-08-map-styles.md): what grows below
@@ -46,6 +46,14 @@ const SHRUB: Record<Season, number[]> = {
   autumn: [0x4a5a3a, 0x6b5a34, 0x7a4a2e, 0x55603c],
   winter: [0x4b4d40, 0x5a564a, 0x3c4636],
 };
+// Along an edge: more hedges and mounds, turned along it, fewer upright bushes.
+const EDGE: ShrubWeights = {
+  mound: 0.3,
+  cluster: 0.2,
+  columnar: 0.05,
+  spreading: 0.15,
+  hedge: 0.3,
+};
 const FLOWERS: Record<Season, number[]> = {
   summer: [0xd99aab, 0xe9e2da, 0xb3392c, 0xe0b45a],
   spring: [0xe3a7bb, 0xf0e6e6, 0xd98aa3, 0xe9d27a],
@@ -53,20 +61,34 @@ const FLOWERS: Record<Season, number[]> = {
   winter: [],
 };
 
+export interface GreeneryOptions {
+  /** Where a shrub or bed of radius `r` may stand: off roads, paths, buildings, water and track
+   * beds (render/vegetation.ts's clearance). */
+  clear?: (p: P, r: number) => boolean;
+  /** A style's own shrub colour, and shape if it has one, by a uniform value. */
+  shrub?: (u: number) => { colour: number; shape?: ShrubShape };
+  /** Where a loose group of shrubs may gather (a noise map's thickets); more are tried. */
+  hub?: (p: P) => boolean;
+}
+
 /** Shrubs and flower beds in the green areas within `radiusM` of `focus`. */
 export function greenery(...args: Parameters<typeof greenerySteps>) {
   return finish(greenerySteps(...args));
 }
 
-/** `greenery` a green area at a time (steps.ts). */
+/** `greenery` a shrub or flower at a time (steps.ts). */
 export function* greenerySteps(
   features: Features,
   groundAt: (x: number, z: number) => number,
   focus: P,
   radiusM: number,
   season: Season,
+  options: GreeneryOptions = {},
 ) {
-  const shrubs: { at: Vector3; r: number; colour: number }[] = [],
+  const { clear = () => true, hub: gathers } = options;
+  const shrubLook = (u: number) =>
+    options.shrub?.(u) ?? { colour: SHRUB[season][Math.floor(u * SHRUB[season].length)]! };
+  const shrubs: Shrub[] = [],
     flowers: { at: Vector3; r: number; colour: number }[] = [];
   let k = 1;
   const rand = () => hash(k++);
@@ -74,7 +96,8 @@ export function* greenerySteps(
   const bloom = season === 'spring' ? 1.6 : season === 'autumn' ? 0.4 : 1;
 
   for (const f of features) {
-    if (f.kind !== 'area' || f.class !== 'green' || !f.rings[0]) continue;
+    // No shrubs or beds on a sports pitch.
+    if (f.kind !== 'area' || f.class !== 'green' || f.sub === 'pitch' || !f.rings[0]) continue;
     const ring = f.rings[0];
     const holes = f.rings.slice(1);
     const c = ring[0]!;
@@ -115,11 +138,21 @@ export function* greenerySteps(
       const nx = (-(b.y - a.y) / (l || 1)) * sign,
         ny = ((b.x - a.x) / (l || 1)) * sign;
       for (let s = 2; s < l - 2 && budget > 0; s += 3.5 + rand() * 3) {
+        yield;
         if (rand() < 0.45) continue;
         const t = s / l;
         const p = { x: a.x + (b.x - a.x) * t + nx * 1.8, y: a.y + (b.y - a.y) * t + ny * 1.8 };
-        if (!ok(p)) continue;
-        shrubs.push({ at: at(p), r: 0.9 + rand() * 0.9, colour: pick(SHRUB[season]) });
+        const r = 0.9 + rand() * 0.9;
+        if (!ok(p) || !clear(p, r * 0.8)) continue;
+        const look = shrubLook(rand());
+        const shape = look.shape ?? shrubShape(p.x, p.y, EDGE);
+        shrubs.push({
+          at: at(p),
+          r,
+          colour: look.colour,
+          shape,
+          yaw: shape === 'hedge' ? -Math.atan2(b.y - a.y, b.x - a.x) : undefined,
+        });
         budget--;
       }
     }
@@ -131,13 +164,15 @@ export function* greenerySteps(
       return undefined;
     };
     // Loose groups inside.
-    for (let g = 0; g < Math.min(30, area / 500) && budget > 0; g++) {
+    for (let g = 0; g < Math.min(30, area / 500) * (gathers ? 3 : 1) && budget > 0; g++) {
       const hub = spot();
-      if (!hub) continue;
+      if (!hub || (gathers && !gathers(hub))) continue;
       for (let j = 0, n = 3 + Math.floor(rand() * 5); j < n && budget > 0; j++) {
+        yield;
         const p = { x: hub.x + (rand() - 0.5) * 7, y: hub.y + (rand() - 0.5) * 7 };
-        if (!ok(p)) continue;
-        shrubs.push({ at: at(p), r: 0.8 + rand() * 1.1, colour: pick(SHRUB[season]) });
+        const r = 0.8 + rand() * 1.1;
+        if (!ok(p) || !clear(p, r * 0.8)) continue;
+        shrubs.push({ at: at(p), r, ...shrubLook(rand()) });
         budget--;
       }
     }
@@ -148,45 +183,42 @@ export function* greenerySteps(
       if (!hub) continue;
       const colour = pick(palette);
       for (let j = 0, n = 8 + Math.floor(rand() * 10); j < n && budget > 0; j++) {
+        yield;
         const p = { x: hub.x + (rand() - 0.5) * 6, y: hub.y + (rand() - 0.5) * 4 };
-        if (!ok(p)) continue;
+        if (!ok(p) || !clear(p, 0.5)) continue;
         flowers.push({ at: at(p), r: 0.5 + rand() * 0.5, colour });
         budget--;
       }
     }
   }
 
-  const bush = new IcosahedronGeometry(1, 1).scale(1, 0.62, 1).translate(0, 0.45, 0);
   const bed = new CylinderGeometry(1, 1, 0.35, 8).translate(0, 0.17, 0);
   const material = new MeshLambertMaterial({ color: 0xffffff });
   const group = new Group();
   group.name = 'diorama-greenery';
-  const meshes: InstancedMesh[] = [];
-  const matrix = new Matrix4(),
-    turn = new Quaternion(),
-    up = new Vector3(0, 1, 0);
-  for (const [list, geometry] of [
-    [shrubs, bush],
-    [flowers, bed],
-  ] as const) {
-    if (!list.length) continue;
-    const mesh = new InstancedMesh(geometry, material, list.length);
-    list.forEach((item, i) => {
+  const bushes = shrubMeshes(shrubs, material);
+  if (bushes.meshes.length) group.add(...bushes.meshes);
+  let beds: InstancedMesh | undefined;
+  if (flowers.length) {
+    beds = new InstancedMesh(bed, material, flowers.length);
+    const matrix = new Matrix4(),
+      turn = new Quaternion(),
+      up = new Vector3(0, 1, 0);
+    flowers.forEach((item, i) => {
       turn.setFromAxisAngle(up, hash(i * 3.1) * Math.PI);
-      mesh.setMatrixAt(i, matrix.compose(item.at, turn, new Vector3(item.r, item.r, item.r)));
-      mesh.setColorAt(i, new Color(item.colour));
+      beds!.setMatrixAt(i, matrix.compose(item.at, turn, new Vector3(item.r, item.r, item.r)));
+      beds!.setColorAt(i, new Color(item.colour));
     });
-    mesh.castShadow = mesh.receiveShadow = true;
-    mesh.frustumCulled = false;
-    group.add(mesh);
-    meshes.push(mesh);
+    beds.castShadow = beds.receiveShadow = true;
+    beds.frustumCulled = false;
+    group.add(beds);
   }
   return {
     group,
     dispose() {
       group.removeFromParent();
-      for (const m of meshes) m.dispose();
-      bush.dispose();
+      bushes.dispose();
+      beds?.dispose();
       bed.dispose();
       material.dispose();
     },

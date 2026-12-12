@@ -1,5 +1,7 @@
 import { Color } from 'three';
 import type { MapStyle } from '../render/lighting';
+import { grassGlsl } from './grass';
+import { surfaceCall, surfaceKinds, type SurfaceKind } from './wet-snow';
 
 // The drawn styles (docs/decisions/2026-12-08-map-styles.md). Each of the scene's materials is
 // sorted into an element and drawn by a variant whose colour code is the style's: `lowpoly` flat
@@ -28,6 +30,7 @@ export const element = {
   airside: 13,
   furniture: 14,
   place: 15,
+  water: 16,
 } as const;
 export type Element = keyof typeof element;
 
@@ -55,6 +58,9 @@ export interface Part {
   lambert: boolean;
   coloured: boolean;
   windowed: boolean;
+  /** TASK-524: the surface kind its material weathers as (wet-snow.ts), for an element that is not
+   * a surface itself (shrubs of the greenery, props). */
+  weather?: SurfaceKind;
 }
 type Code = (p: Palette, part: Part) => string;
 
@@ -68,12 +74,18 @@ export interface Look {
   shade: Code;
   /** Darkens `col` by `styleNight`. */
   night: Code;
+  /** Reflective water's colour (water-shader.ts's surface): sets `col` by itself, night and all.
+   * A style without it keeps the flat water whatever the Water setting. */
+  water?: Code;
   /** After the night: lit windows and the like. */
   after?: Code;
   /** The materials' own glow (lamps, signals, lit windows) added back, times this. */
   emissive: number;
   /** Stations and stops are drawn as this element. */
   stations: Element;
+  /** Parking lots and roadside bays are drawn as this element: their colour is the map palette's,
+   * which differs between the light and dark appearances, so they are not told by it. */
+  lots: Element;
   /** The building variant uses the facade's smoothed normals (`smoothNormal`). */
   smoothFacades?: boolean;
   /** The building variant takes each building's seed, for its finish and lit windows. */
@@ -94,6 +106,43 @@ export interface Look {
     flip: (night: number) => number;
     /** The sky goes blue at dusk rather than grey. */
     duskSky?: boolean;
+    /** The grade: 'print' (firm, a little less colour) or 'warm' (lifted shade, warm light). */
+    grade?: 'print' | 'warm';
+    /** Takes the ambient occlusion and bloom settings. */
+    occlusion?: boolean;
+    bloom?: boolean;
+    /** Takes TASK-510's sky, its tone curve and its haze setting (effects.ts). */
+    effects?: boolean;
+    /** Shadows sharp at contact, blurring with the blocker's distance (style-pass.ts). */
+    contactShadows?: boolean;
+    /** Keeps the shadow filter's soft edge rather than drawing it as a line. */
+    softShade?: boolean;
+    /** A mild focal blur with the tone curve on, when the focal blur setting is off. */
+    tiltShift?: number;
+  };
+  /** Street lamps: the pools' size and brightness and the halos' brightness, over the map's. */
+  lamps?: { poolScale: number; poolGlow: number; haloGlow: number };
+  /** The face the 3D labels are set in; the app's sans when unset. */
+  labels?: 'sans' | 'serif';
+  /** Scene extras while the style is shown (docs/decisions/2026-12-09-model-city-style.md). */
+  extras?: {
+    /** Roof props (rooftops.ts). */
+    roofs: boolean;
+    /** Rooftop billboards and blade signs with the props. */
+    signs: boolean;
+    /** Shrubs and flower beds (greenery.ts). */
+    plants: boolean;
+    /** Puffy crowns in place of the kit trees (crowns.ts). */
+    crowns: boolean;
+    /** Gabled and hipped roofs on small buildings the map leaves flat (guessed-roofs.ts). */
+    guessedRoofs?: boolean;
+    /** Mown stripes and white lines on sports pitches (pitches.ts). */
+    pitches?: boolean;
+    /** Grass tufts, wildflowers and low shrubs placed by a noise map (ground-cover.ts). */
+    groundCover?: boolean;
+    /** More trees on open ground, in groves and clearings by a noise map (groves.ts); with it,
+     * shrubs in the style's seasonal colours, in thickets by the same map. */
+    groves?: boolean;
   };
 }
 
@@ -104,7 +153,52 @@ export const vec = (hex: number) => {
 
 /** Declarations every variant's fragment shader gets. */
 export const head = `
-uniform float styleSun, styleNight, styleFlip, stylePx, styleLow;
+uniform float styleSun, styleNight, styleFlip, stylePx, styleLow, styleSunUp, styleShadowDepth;
+// 1 while the water's reflection draws: alpha is coverage there, not the element.
+uniform float styleCoverage;
+// The style's sky (the frame pass's): its horizon and zenith, and whether it takes TASK-510's CIE
+// sky (skyColour, with the style's horizon) rather than a gradient between them.
+uniform vec3 styleHorizon, styleZenith;
+uniform float styleCieSky;
+// The scene's light, linear: the sun's colour times its intensity and the sky's, each relative to
+// the Day light, so the Visual quality panel's sun, sky fill, colour and exposure reach the styles
+// that light by them (the model city).
+uniform vec3 styleSunColour, styleSkyFill;
+// 1 where the frame goes through a filmic tone curve (AgX, ACES, Neutral): the model city then
+// lights in high dynamic range, the sun several times the sky, and the curve brings it back.
+uniform float styleHdr;
+// The model city's building colours (the viewer's): saturation times styleBuildingSat, hue turned
+// by styleBuildingHue radians about the grey axis, at the same luminance.
+uniform float styleBuildingSat, styleBuildingHue;
+vec3 cfHueSat(vec3 c, float sat, float hue) {
+  float y = dot(c, vec3(0.299, 0.587, 0.114));
+  vec2 iq = vec2(dot(c, vec3(0.596, -0.274, -0.322)), dot(c, vec3(0.211, -0.523, 0.312)));
+  float cs = cos(hue), sn = sin(hue);
+  iq = vec2(cs * iq.x - sn * iq.y, sn * iq.x + cs * iq.y) * sat;
+  return max(vec3(y + 0.956 * iq.x + 0.621 * iq.y, y - 0.272 * iq.x - 0.647 * iq.y, y - 1.106 * iq.x + 1.703 * iq.y), 0.0);
+}
+// How built up the ground is (built-density.ts): a grid over the city, and where it lies.
+uniform sampler2D styleDensity;
+uniform vec4 styleDensityRect;
+float cfBuilt(vec2 xz) {
+  if (styleDensityRect.z <= 0.0) return 1.0;
+  vec2 uv = (xz - styleDensityRect.xy) * styleDensityRect.zw;
+  if (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0) return 0.0;
+  return texture2D(styleDensity, uv).r;
+}
+// The city's artificial light (light-grid.ts), for the model city's night: x the lamps' pools, y
+// their light averaged along the street, z the built-up share, times the lamps' and the lit
+// windows' levels (styleCityLight). styleGround: the ground's height under the camera's target.
+uniform sampler2D styleLights;
+uniform vec4 styleLightsRect;
+uniform vec2 styleCityLight;
+uniform float styleGround;
+vec3 cfLights(vec2 xz) {
+  if (styleLightsRect.z <= 0.0) return vec3(0.0);
+  vec2 uv = (xz - styleLightsRect.xy) * styleLightsRect.zw;
+  return texture2D(styleLights, uv).rgb * styleCityLight.xxy;
+}
+${grassGlsl}
 uniform vec3 styleSunView;
 uniform mat4 styleCamera;
 // Lines a fixed distance apart on screen but anchored to the surface: u is a surface coordinate,
@@ -119,10 +213,44 @@ float hatch(float u, float period, float width) {
   float p = exp2(i + 1.0), w = width * stylePx * 0.5;
   return max(lineAt(u, p, fw, w), lineAt(u, p * 0.5, fw, w) * (1.0 - (l - i)));
 }
+float cfHash2(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
+// Value noise, 0 to 1, smooth across cells.
+float cfNoise(vec2 p) {
+  vec2 i = floor(p), f = fract(p), u = f * f * (3.0 - 2.0 * f);
+  return mix(mix(cfHash2(i), cfHash2(i + vec2(1.0, 0.0)), u.x),
+             mix(cfHash2(i + vec2(0.0, 1.0)), cfHash2(i + vec2(1.0, 1.0)), u.x), u.y);
+}
 // Half way from paper to night the sheet is blue, not grey.
 vec3 duskTint(float n) { return mix(vec3(1.0), vec3(0.72, 0.94, 1.30), 4.0 * n * (1.0 - n)); }
 float dots(vec2 q, float period, float width) {
   return hatch(q.x, period, width) * hatch(q.y, period, width);
+}
+// Asphalt (the model city): aggregate grain, older and newer patches and the odd repaired strip;
+// the grain fades out where a pixel spans more than a few centimetres. p in metres.
+vec3 cfAsphalt(vec3 c, vec2 p) {
+  float fw = length(fwidth(p));
+  c *= 0.9 + 0.2 * (cfNoise(p / 14.0) * 0.6 + cfNoise(p / 4.1 + 3.7) * 0.4);
+  vec2 cell = floor(p / vec2(11.0, 4.0));
+  vec2 f = fract(p / vec2(11.0, 4.0));
+  float strip = step(0.93, cfHash2(cell)) * step(0.15, f.x) * step(f.x, 0.85) * step(0.2, f.y) * step(f.y, 0.7);
+  c *= 1.0 - 0.12 * strip;
+  float grain = cfNoise(p * 9.0) * 0.5 + cfHash2(floor(p * 30.0)) * 0.5;
+  return c * mix(1.0, 0.88 + 0.24 * grain, 1.0 - smoothstep(0.05, 0.45, fw));
+}
+// Pavers in stretcher bond, size metres each, every one a shade apart, with sunken joints; they
+// blend to their mean where the joints would be finer than a pixel.
+vec3 cfPavers(vec3 c, vec2 p, vec2 size, float warm) {
+  float fw = length(fwidth(p));
+  vec2 q = p / size;
+  float row = floor(q.y);
+  q.x += 0.5 * mod(row, 2.0);
+  vec2 cell = floor(q), f = fract(q);
+  float h = cfHash2(cell + row * 7.1);
+  vec3 col = c * (0.9 + 0.18 * h) * mix(vec3(1.0), vec3(1.06, 0.97, 0.9), warm * cfHash2(cell + 3.3));
+  vec2 edge = min(f, 1.0 - f) * size;
+  float joint = 1.0 - smoothstep(0.0, 0.006 + fw * 0.6, min(edge.x, edge.y));
+  col = mix(col, c * 0.7, joint * 0.75);
+  return mix(col, c * 0.96, smoothstep(size.y * 0.12, size.y * 0.3, fw));
 }
 // Broken strokes: a hatch cut into dashes across it, each row offset.
 float strokes(float u, float v, float period, float width) {
@@ -271,6 +399,329 @@ const dioramaBuilding: Code = (_p, { windowed }) => `vec3 sv = vColor.rgb;
       : ''
   }`;
 
+/** The model city's offices and churches, in the window block of `modelBuilding` (lv, fl, er,
+ * far and the rest are its). Bays are fitted to each wall segment (vFacade.z, .w): a whole number
+ * of them, so a pier or mullion stands at every corner. Fine detail fades to its average where
+ * it would be finer than a pixel or two, and lit panes to their share. */
+const modelFacadeKinds = `
+  float segU = vWindowInfo.x - vFacade.z, segL = max(vFacade.w, 0.01), wallH = vFacade.y;
+  float y = vWindowInfo.y, storey = floor(lv);
+  float lights = smoothstep(0.0, 0.6, styleNight);
+  if (fk < 3.5) {
+    // Offices: storeys from the facade's pitch; bays of about 1.35 m (ribbon), 1.5 m (curtain
+    // wall) or 2.7 m (stone).
+    float bayW = fk < 1.5 ? 1.35 : fk < 2.5 ? 1.5 : 2.7;
+    float nb = max(1.0, floor(segL / bayW + 0.5));
+    float bu = segU / segL * nb, bf = fract(bu), bw = segL / nb;
+    float bpx = fwidth(bu), eb = clamp(bpx, 0.01, 0.25);
+    float farB = smoothstep(0.18, 0.42, max(rowPx, bpx));
+    float cell = cfHash2(vec2(storey + 0.37, floor(bu) + vFacade.z * 1.618) + fv * 57.0);
+    float ptone = mix(fract(cell * 97.13), 0.5, farB);
+    float busy = 0.5 + fract(sin(storey * 91.7 + fv * 13.1) * 43758.5453);
+    if (fk < 1.5) {
+      // Ribbon windows: a band of glass in every storey, between solid spandrels; the street
+      // storey glazed nearly full height.
+      vec2 gb = storey < 0.5 && vWindowInfo.z > 3.2 ? vec2(0.05, 0.86) : vec2(0.36, 0.9);
+      float rows = smoothstep(gb.x - er, gb.x + er, fl) * (1.0 - smoothstep(gb.y - er, gb.y + er, fl));
+      float mw = 0.035 / bw;
+      float cols = smoothstep(mw - 0.5 * eb, mw + 0.5 * eb, min(bf, 1.0 - bf));
+      pane = mix(rows, gb.y - gb.x, far) * mix(cols, 1.0 - 2.0 * mw, farB);
+      // Each spandrel a shade apart, a shadow under its sill.
+      base *= 0.96 + 0.08 * cfHash2(vec2(storey, fv * 13.0));
+      base *= 1.0 - 0.2 * (1.0 - far) * smoothstep(gb.x - 0.07, gb.x - 0.01, fl) * (1.0 - step(gb.x, fl));
+      winCol = mix(${vec(0x3c4c5b)}, ${vec(0x8ea4b6)}, 0.2 + 0.3 * ptone * ptone + 0.25 * smoothstep(3.0, 40.0, y));
+      winCol *= 1.0 - 0.35 * (1.0 - far) * smoothstep(gb.y - 0.12, gb.y, fl);
+      float share = busy * 0.14 * lights;
+      litw = mix(step(cell, share), share, farB);
+      litCol = mix(${vec(0xffd49a)}, ${vec(0xeef2f4)}, step(0.55, ptone)) * (0.75 + 0.3 * ptone);
+    } else if (fk < 2.5) {
+      // Curtain wall: a transom at each floor slab and one over the spandrel glass, mullions
+      // every bay; each pane a slightly different tone, some catching the sky.
+      float split = 0.24;
+      float tw = 0.06 / vWindowInfo.z, tw2 = 0.025 / vWindowInfo.z, mw = 0.03 / bw;
+      float tr = max(1.0 - smoothstep(tw - 0.5 * er, tw + 0.5 * er, min(fl, 1.0 - fl)),
+                     1.0 - smoothstep(tw2 - 0.5 * er, tw2 + 0.5 * er, abs(fl - split)));
+      float ml = 1.0 - smoothstep(mw - 0.5 * eb, mw + 0.5 * eb, min(bf, 1.0 - bf));
+      pane = mix((1.0 - tr) * (1.0 - ml), (1.0 - 2.0 * (tw + tw2)) * (1.0 - 2.0 * mw), farB);
+      float vision = mix(step(split, fl), 1.0 - split, far);
+      float pt = mix(cfHash2(vec2(storey * 2.0 + step(split, fl), floor(bu) + vFacade.z * 1.618) + fv * 31.0), 0.45, farB);
+      winCol = mix(${vec(0x2b3845)}, ${vec(0x41566a)}, pt);
+      winCol = mix(winCol, ${vec(0x9fb3c3)}, 0.4 * mix(step(0.9, pt), 0.1, farB));
+      float sheen = smoothstep(0.5, 1.0, sin(vWindowInfo.x * 0.05 + y * 0.035 + fv * 6.0));
+      winCol += ${vec(0x18222c)} * (0.4 * smoothstep(0.0, 80.0, y) + 0.5 * sheen);
+      winCol *= mix(0.7, 1.0, vision);
+      float share = (0.75 + 0.5 * fh) * 0.42 * lights;
+      litw = vision * mix(step(cell, share), share, farB);
+      litCol = mix(${vec(0xffcf8c)}, ${vec(0xe6edf2)}, step(0.62, fract(cell * 31.7))) * (0.7 + 0.35 * ptone);
+    } else {
+      // Stone office: large punched windows in a stone face, set back in a reveal (the head
+      // and a jamb in shadow), a light sill under each; stone courses 0.6 m; a darker ground
+      // storey with taller openings.
+      bool ground = storey < 0.5 && vWindowInfo.z > 3.2;
+      vec2 rb = ground ? vec2(0.1, 0.86) : vec2(0.24, 0.84), cb = ground ? vec2(0.1, 0.9) : vec2(0.2, 0.8);
+      float rows = smoothstep(rb.x - er, rb.x + er, fl) * (1.0 - smoothstep(rb.y - er, rb.y + er, fl));
+      float cols = smoothstep(cb.x - eb, cb.x + eb, bf) * (1.0 - smoothstep(cb.y - eb, cb.y + eb, bf));
+      pane = mix(rows, rb.y - rb.x, far) * mix(cols, cb.y - cb.x, farB);
+      float reveal = max(smoothstep(rb.y - 0.1, rb.y, fl), 1.0 - smoothstep(cb.x, cb.x + 0.05, bf));
+      winCol = mix(${vec(0x26303a)}, ${vec(0x7a91a3)}, 0.18 + 0.3 * ptone + 0.2 * smoothstep(3.0, 30.0, y));
+      winCol *= 1.0 - 0.45 * reveal * (1.0 - farB);
+      float sill = smoothstep(rb.x - 0.07, rb.x - 0.05, fl) * (1.0 - smoothstep(rb.x - 0.015, rb.x, fl)) * cols;
+      base = mix(base, base * 1.12 + 0.03, sill * (1.0 - far));
+      float cv = y / 0.6, ecv = fwidth(cv);
+      base *= 1.0 - 0.07 * (1.0 - smoothstep(0.03, 0.03 + 1.5 * ecv, min(fract(cv), 1.0 - fract(cv)))) * (1.0 - smoothstep(0.2, 0.5, ecv));
+      if (ground) base *= 0.9;
+      float share = busy * mix(0.01, 0.3, lights);
+      litw = mix(step(cell, share), share, farB);
+      litCol = mix(${vec(0xffc27a)}, ${vec(0xe4ecf2)}, step(0.8, ptone)) * (0.75 + 0.35 * ptone);
+    }
+  } else {
+    // Churches: bays of about 5.6 m (a chapel 3.6) between piers, each with a tall pointed
+    // window (a chapel's round-headed and smaller) with leaded glass, stone tracery in the wide
+    // ones; a stone plinth and a light band under the eaves. Tall walls get a tier of windows
+    // every 15 m or so.
+    bool chapel = fk > 4.5;
+    float nb = floor(segL / (chapel ? 3.6 : 5.6) + 0.5);
+    float bu = segU / segL * max(nb, 1.0), bf = fract(bu), bw = segL / max(nb, 1.0);
+    float x = (bf - 0.5) * bw;
+    float aa = max(max(fwidth(vWindowInfo.x), fwidth(y)), 0.004);
+    float plinth = chapel ? 0.6 : 1.1, eaves = wallH - (chapel ? 0.45 : 0.9);
+    // Piers, and their shadow on the wall beside them.
+    float pw = chapel ? 0.28 : 0.45, edge = min(bf, 1.0 - bf) * bw;
+    float pier = step(0.5, nb) * (1.0 - smoothstep(pw - aa, pw + aa, edge));
+    float beside = step(0.5, nb) * (1.0 - smoothstep(pw, pw + 0.18 + aa, edge)) * (1.0 - pier);
+    base *= (1.0 - 0.12 * pier) * (1.0 - 0.22 * beside * (1.0 - far));
+    // The window: a rectangle up to the springing line, then the arch.
+    float usable = max(eaves - plinth, 0.5);
+    float tiers = max(1.0, floor(usable / 15.0 + 0.6)), th = usable / tiers;
+    float ly = y - plinth - clamp(floor((y - plinth) / th), 0.0, tiers - 1.0) * th;
+    float ww = chapel ? min(0.42 * bw, 1.0) : min(0.4 * bw, 2.4), hw = 0.5 * ww;
+    float sill = chapel ? min(1.0, 0.25 * th) : min(2.2, 0.22 * th);
+    float spring = th - (chapel ? 0.45 : 1.1) - (chapel ? hw : 0.866 * ww);
+    float arch = chapel ? length(vec2(x, ly - spring)) - hw : length(vec2(abs(x) + hw, ly - spring)) - ww;
+    float d = max(ly < spring ? abs(x) - hw : arch, sill - ly);
+    float win = (1.0 - smoothstep(-aa, aa, d)) * step(0.5, nb) * step(3.0, wallH) * step(y, eaves) * step(plinth, y);
+    // The splayed reveal round it, in shadow.
+    base *= 1.0 - 0.3 * (1.0 - smoothstep(0.0, 0.22 + aa, d)) * (1.0 - win) * step(0.5, nb) * (1.0 - far);
+    // Tracery: a mullion splits a wide window into two lights, each with its own arch, and a
+    // ring in the head; light stone.
+    float bars = 0.0;
+    if (ww > 1.3 && !chapel) {
+      float mullion = (1.0 - smoothstep(0.06, 0.06 + aa, abs(x))) * step(ly, spring);
+      float sub = length(vec2(abs(abs(x) - 0.5 * hw) + 0.5 * hw, ly - spring)) - hw;
+      float heads = (1.0 - smoothstep(0.05, 0.05 + aa, abs(sub))) * step(spring, ly) * step(ly, spring + 0.866 * hw);
+      float ring = 1.0 - smoothstep(0.05, 0.05 + aa, abs(length(vec2(x, ly - spring - 1.25 * hw)) - 0.32 * hw));
+      bars = max(max(mullion, heads), ring) * (1.0 - far);
+    }
+    // Leaded glass: diamond quarries of about 30 cm and a saddle bar every 0.9 m, dark on dark
+    // glass, fading to a slightly darker glass where finer than a pixel.
+    vec2 dq = vec2(x + ly, x - ly) / 0.3;
+    float eq = max(fwidth(dq.x), 1e-4);
+    vec2 gq = min(fract(dq), 1.0 - fract(dq));
+    float lead = max(1.0 - smoothstep(0.04, 0.04 + 1.5 * eq, min(gq.x, gq.y)),
+                     1.0 - smoothstep(0.02, 0.02 + 1.5 * fwidth(ly / 0.9), abs(fract(ly / 0.9 + 0.5) - 0.5)));
+    lead = mix(lead, 0.22, smoothstep(0.15, 0.4, eq));
+    base = mix(base, ${vec(0xcdc3b0)}, win * bars);
+    pane = win * (1.0 - bars);
+    float glass = cfHash2(vec2(floor(bu) + vFacade.z, floor(ly / 0.9)) + fv * 7.0);
+    winCol = mix(${vec(0x1c232b)}, ${vec(0x3e4a57)}, 0.3 + 0.25 * mix(glass, 0.5, far) + 0.25 * smoothstep(4.0, 30.0, y));
+    winCol *= mix(vec3(1.0), vec3(1.12, 0.96, 0.9), step(0.6, glass) * (1.0 - far)) * (1.0 - 0.5 * lead);
+    // The stone plinth with a light weathering course on top, and the band under the eaves.
+    float pl = 1.0 - smoothstep(plinth - aa, plinth + aa, y);
+    float course = (1.0 - smoothstep(0.0, 0.08 + aa, abs(y - plinth - 0.04))) * (1.0 - far);
+    base = mix(base, ${vec(0xaea594)} * (0.94 + 0.1 * cfNoise(vec2(vWindowInfo.x, y) * 0.9)), max(pl, course * 0.8));
+    float band = smoothstep(eaves - aa, eaves + aa, y);
+    base = mix(base, ${vec(0xd9d0bf)}, band * (1.0 - pier * 0.5));
+    base *= 1.0 - 0.3 * (1.0 - smoothstep(0.0, 0.1 + aa, eaves - y)) * (1.0 - band) * (1.0 - far);
+    // Mostly dark at night; a faint warm glow in some.
+    litw = (0.06 + 0.08 * fh) * smoothstep(0.25, 0.8, styleNight) * step(0.4, fh);
+    litCol = ${vec(0xd99a55)} * (1.0 - 0.6 * lead);
+  }`;
+
+/** The model city's buildings (docs/decisions/2026-12-09-model-city-style.md): brick in several
+ * shades for most, buff brick, white render and grey concrete for the rest, by the building's
+ * seed. Brick courses and tiles are drawn while they are a few pixels wide and fade to their
+ * average beyond, so they never shimmer. Windows have white frames round dark glass. */
+const modelBuilding: Code = (_p, { windowed }) => `vec3 sv = vColor.rgb;
+  ${
+    windowed
+      ? 'sh = fract(sin(vDioramaSeed * 0.01371 + 1.7) * 43758.5453) * 10.0;'
+      : 'sh = fract(sin(dot(floor(sv * 300.0 + 0.5), vec3(12.9898, 78.233, 37.719))) * 43758.5453) * 10.0;'
+  }
+  float sh2 = fract(sh * 7.31), sh3 = fract(sh * 3.17);
+  float brick = 1.0 - step(7.6, sh);
+  float glassy = step(9.55, sh);
+  base = sh < 1.3 ? ${vec(0x9c4a33)} : sh < 2.5 ? ${vec(0xa95a3d)} : sh < 3.4 ? ${vec(0x8b4231)}
+    : sh < 4.3 ? ${vec(0xb76a4c)} : sh < 5.2 ? ${vec(0x7f4734)} : sh < 6.4 ? ${vec(0x5f3c2d)}
+    : sh < 7.6 ? ${vec(0xc6a27a)} : sh < 8.7 ? ${vec(0xe8e1d2)} : sh < 9.55 ? ${vec(0xaba79f)} : ${vec(0x2f3742)};
+  base *= 0.94 + 0.12 * sh3;
+  // The facade kind (context.ts facadeKind): 0 the finishes above, 1 ribbon windows, 2 curtain
+  // wall, 3 stone office, 4 church, 5 chapel; and the building's variant, 0 to 1.
+  float fk = 0.0, fv = 0.0;
+  ${windowed ? 'fk = floor(vFacade.x + 0.01); fv = (vFacade.x - fk) / 0.9;' : ''}
+  float fh = cfHash2(vec2(fv * 17.0, 2.3));
+  if (fk > 0.5) {
+    brick = step(3.5, fk);
+    glassy = 0.0;
+    base = fk < 1.5 ? (fh < 0.6 ? mix(${vec(0xc4ab84)}, ${vec(0xd2bf9c)}, fh / 0.6) : fh < 0.82 ? ${vec(0xcbc6bb)} : ${vec(0xe2ddd1)})
+      : fk < 2.5 ? (fh < 0.6 ? ${vec(0x3d434a)} : ${vec(0x9aa1a8)})
+      : fk < 3.5 ? (fh < 0.45 ? ${vec(0xd6cdbb)} : fh < 0.75 ? ${vec(0xbab5ab)} : ${vec(0xc9ad88)})
+      : (fh < 0.45 ? ${vec(0xa4553b)} : fh < 0.78 ? ${vec(0x925038)} : ${vec(0xb06644)});
+  }
+  if (sw.y > 0.97) {
+    // Flat roofs: grey gravel and bitumen, a fine grain near, an even tone far.
+    float g = cfNoise(wp.xz * 3.1) * 0.6 + cfNoise(wp.xz * 0.37 + sh) * 0.4;
+    float near = 1.0 - smoothstep(0.08, 0.3, fwidth(wp.x * 3.1));
+    base = glassy > 0.5 ? ${vec(0x41454b)} : fk > 1.5 && fk < 2.5 ? ${vec(0x6a6d72)} : mix(${vec(0xa9a6a0)}, ${vec(0xc8c4bc)}, sh2);
+    base *= mix(1.0, 0.9 + 0.2 * g, near) * (0.95 + 0.1 * cfNoise(wp.xz * 0.21));
+  } else if (sw.y > 0.12${windowed ? ' || (fk > 3.5 && sw.y > 0.025 && vWindowInfo.z <= 0.0)' : ''}) {
+    // (A church's spire is steeper than a roof, and still roof rather than wall.)
+    // Pitched roofs: tiles in rows across the slope, each row half a tile off the one below, the
+    // lower edge of each row in its own shadow. Terracotta where the map's roof colour is warm
+    // and on most of the rest; dark slate otherwise.
+    vec2 down = normalize(sw.xz + 1e-5), across = vec2(-down.y, down.x);
+    float tv = dot(wp.xz, down) / max(sw.y, 0.35) / 0.32;
+    float tu = dot(wp.xz, across) / 0.27 + 0.5 * mod(floor(tv), 2.0);
+    float et = max(fwidth(tv), fwidth(tu));
+    float near = 1.0 - smoothstep(0.25, 0.6, et);
+    float tile = cfHash2(vec2(floor(tu), floor(tv)) + sh);
+    float lap = 0.82 + 0.18 * smoothstep(0.0, 0.75, fract(tv));
+    float seam = 1.0 - (1.0 - smoothstep(0.03, 0.03 + 1.5 * et, min(fract(tu), 1.0 - fract(tu)))) * 0.35;
+    float warm = max(smoothstep(0.17, 0.3, vColor.r - vColor.b), step(sh2, 0.62));
+    vec3 tiles = sh3 < 0.3 ? ${vec(0x6e4536)} : mix(${vec(0x94503a)}, ${vec(0xa9603f)}, (sh3 - 0.3) / 0.7);
+    base = mix(${vec(0x4b4e55)}, tiles, warm);
+    // Churches: copper gone green, or slate.
+    if (fk > 3.5) base = fh < 0.55 ? ${vec(0x6d9583)} : ${vec(0x4a4f57)};
+    base *= mix(0.96, (0.88 + 0.22 * tile) * lap * seam, near);
+  }
+  ${
+    windowed
+      ? `if (vWindowInfo.z > 0.0 && abs(sw.y) < 0.12) {
+    bool g = glassy > 0.5;
+    float lv = vWindowInfo.y / vWindowInfo.z, al = vWindowInfo.x / (g ? 1.6 : 2.8);
+    float fl = fract(lv), fa = fract(al);
+    float rowPx = fwidth(lv), colPx = fwidth(al);
+    float er = clamp(rowPx, 0.02, 0.2), ec = clamp(colPx, 0.02, 0.2);
+    float far = smoothstep(0.18, 0.42, max(rowPx, colPx));
+    float near = 1.0 - smoothstep(0.15, 0.4, max(rowPx, colPx));
+    if (brick > 0.5) {
+      // Running bond: courses 7.5 cm, bricks 22 cm, light mortar, each brick a shade off. A
+      // church's medieval bricks are bigger: 9.5 by 29 cm.
+      vec2 bs = fk > 3.5 ? vec2(0.29, 0.095) : vec2(0.22, 0.075);
+      float bv = vWindowInfo.y / bs.y, bu = vWindowInfo.x / bs.x + 0.5 * mod(floor(bv), 2.0);
+      float eb = max(fwidth(bv), fwidth(bu));
+      float jv = 1.0 - smoothstep(0.07, 0.07 + 1.5 * eb, min(fract(bv), 1.0 - fract(bv)));
+      float ju = 1.0 - smoothstep(0.04, 0.04 + 1.5 * eb, min(fract(bu), 1.0 - fract(bu)));
+      float detail = 1.0 - smoothstep(0.3, 0.7, eb);
+      float tone = cfHash2(vec2(floor(bu), floor(bv)) + sh);
+      vec3 bricked = mix(base * (0.86 + 0.28 * tone), base * 1.25 + 0.06, max(jv, ju) * 0.7);
+      base = mix(base * 1.03, bricked, detail);
+      // Weathering: a little darker toward the ground, patchy over a few metres.
+      base *= 0.93 + 0.07 * smoothstep(0.0, 4.0, vWindowInfo.y) + 0.05 * (cfNoise(vec2(vWindowInfo.x, vWindowInfo.y) * 0.4) - 0.5);
+    } else if (!g) {
+      base *= 1.0 + 0.04 * (cfNoise(vec2(vWindowInfo.x, vWindowInfo.y) * 0.8) - 0.5);
+    }
+    if (fk < 0.5) {
+    vec2 ro = g ? vec2(0.04, 0.92) : vec2(0.27, 0.8), ri = g ? vec2(0.06, 0.9) : vec2(0.31, 0.76);
+    vec2 co = g ? vec2(0.05, 0.95) : vec2(0.2, 0.8), ci = g ? vec2(0.07, 0.93) : vec2(0.25, 0.75);
+    float outer = smoothstep(ro.x - er, ro.x + er, fl) * (1.0 - smoothstep(ro.y - er, ro.y + er, fl))
+      * smoothstep(co.x - ec, co.x + ec, fa) * (1.0 - smoothstep(co.y - ec, co.y + ec, fa));
+    float rows = smoothstep(ri.x - er, ri.x + er, fl) * (1.0 - smoothstep(ri.y - er, ri.y + er, fl));
+    float cols = smoothstep(ci.x - ec, ci.x + ec, fa) * (1.0 - smoothstep(ci.y - ec, ci.y + ec, fa));
+    rows = mix(rows, ri.y - ri.x, far);
+    cols = mix(cols, ci.y - ci.x, far);
+    pane = rows * cols;
+    float frameMask = max(outer - pane, 0.0) * (1.0 - far) * (g ? 0.4 : 1.0);
+    base = mix(base, ${vec(0xefeae0)}, frameMask);
+    float storey = floor(lv);
+    float run = g ? floor(al / 2.0) : floor(al);
+    float cell = fract(sin(dot(vec3(storey, run, sh * 37.0), vec3(12.9898, 78.233, 37.719))) * 43758.5453);
+    float busy = 0.55 + 1.1 * fract(sin(storey * 91.7 + sh * 13.1) * 43758.5453);
+    float tone = fract(cell * 97.13);
+    float share = busy * mix(0.06, 0.42, smoothstep(0.0, 0.6, styleNight));
+    litw = mix(step(cell, share), share, far);
+    litCol = mix(${vec(0xffc27a)}, ${vec(0xe4ecf2)}, step(0.86, tone)) * (0.75 + 0.35 * tone);
+    // The glass: dark, catching more of the sky higher up and on curtain walls.
+    winCol = mix(${vec(0x232b35)}, ${vec(0x6f8496)}, (g ? 0.35 : 0.18) + 0.25 * smoothstep(3.0, 30.0, vWindowInfo.y) * tone);
+    if (storey < 0.5 && vWindowInfo.y < 5.5 && !g && vWindowInfo.z > 3.2) {
+      // The street storey: shopfronts with a fascia over some, lit warm after dark.
+      float sa = vWindowInfo.x / 6.0, sf = fract(sa), es = clamp(fwidth(sa), 0.02, 0.2);
+      float shop = fract(sin(floor(sa) * 17.3 + sh * 5.7) * 43758.5453);
+      float fr = smoothstep(0.08 - er, 0.08 + er, fl) * (1.0 - smoothstep(0.7 - er, 0.7 + er, fl));
+      float fc = smoothstep(0.06 - es, 0.06 + es, sf) * (1.0 - smoothstep(0.94 - es, 0.94 + es, sf));
+      pane = mix(fr * fc, 0.55, far);
+      float band = step(0.74, fl) * (1.0 - step(0.9, fl)) * step(0.45, sh2);
+      base = mix(base, sh2 < 0.62 ? ${vec(0x2f3a2e)} : sh2 < 0.8 ? ${vec(0x22304a)} : ${vec(0x6a2a22)}, band);
+      litw = mix(0.12, 0.9, smoothstep(0.1, 0.6, styleNight)) * step(0.25, shop);
+      litCol = mix(${vec(0xffcf8a)}, ${vec(0xf6ead6)}, step(0.7, shop));
+      winCol = ${vec(0x2b333b)};
+    }
+    } else {
+      ${modelFacadeKinds}
+    }
+  }`
+      : ''
+  }
+  base = cfHueSat(base, styleBuildingSat, styleBuildingHue);`;
+
+// The model city's night light, linear, before the tone curve: the sky's (times the scene's sky
+// fill), the moon's (times the moon's level) and the city's warm light (times the light grid).
+const NIGHT_SKY = '0.47',
+  NIGHT_MOON = '0.03',
+  NIGHT_LAMPS = '0.1',
+  NIGHT_WINDOWS = '0.04';
+
+/** The model city's light, from the scene's (docs/decisions/2026-12-09-model-city-style.md): the
+ * sun in its own colour, and a fill of two parts. The sky dome lights what faces up, cool; a wall
+ * sees half the dome and half the street and the sunlit walls across it, whose bounce is warm. So
+ * a shaded roof reads blue-grey and a shaded brick wall stays brick, with half its light. */
+const modelShade: Code = (_p, { e, windowed }) => `float s = shade * clamp(ndl, 0.0, 1.0);
+      float skyward = 0.5 + 0.5 * sw.y;
+      float golden = 1.0 - smoothstep(0.12, 0.6, styleSunUp);
+      vec3 sunC = styleSunColour;
+      // The dome: the scene's sky, a little bluer overhead.
+      vec3 dome = styleSkyFill * vec3(0.8, 0.88, 1.0);
+      // Bounce: sunlight off pale ground and brick, warm, and more of it from walls at a low sun.
+      vec3 bounce = sunC * vec3(0.95, 0.7, 0.52) * (0.2 + 0.12 * golden) + styleSkyFill * 0.06;
+      vec3 amb = dome * mix(0.42, 1.0, skyward) + bounce * (1.0 - skyward) * 1.7;
+      ${
+        e === 'tree'
+          ? `s = shade * clamp(ndl * 0.75 + 0.25, 0.0, 1.0); // light wraps a little round a crown
+      amb = dome * mix(0.5, 0.9, skyward) * vec3(0.85, 1.0, 0.85) + bounce * 0.5;`
+          : ''
+      }
+      ${
+        e === 'building' && windowed
+          ? `// The street canyon hides the sky from a wall's foot: its sky light falls to half at the
+      // ground, full by the third storey. Sunlight is not touched.
+      if (sw.y < 0.6) amb *= mix(0.52, 1.0, smoothstep(-1.0, 9.0, vWindowInfo.y));`
+          : ''
+      }
+      // In high dynamic range the sun is about five times the shade's light, as outdoors; not once
+      // it is at the horizon, where nothing casts a shadow and its light reaches everything.
+      col = base * (amb * mix(0.95, 0.42, styleHdr) + sunC * s * mix(1.12, 2.8, styleHdr * (1.0 - styleLow)));
+      col = mix(col, winCol * (0.85 + 0.35 * s) * mix(1.0, 0.8, styleHdr), pane * (1.0 - litw));
+      // Night: the day's light above fades (the style's night), and this takes over. The sky's
+      // light is the scene's, made blue-violet, so twilight dims into night with it (to the 0.8th
+      // power: the eye adapts a little). The moon lights what faces it. The city's light (the
+      // light grid) lifts walls and ground near lamps and along lit streets, and walls across a
+      // built-up block with lit windows; roofs keep the sky's blue.
+      vec3 nightLight = vec3(0.0);
+      if (styleNight > 0.0) {
+        float skyLum = dot(styleSkyFill, vec3(0.2126, 0.7152, 0.0722));
+        vec3 nightSky = pow(skyLum, 0.8) * vec3(0.6, 0.72, 1.4);
+        vec3 moonDir = normalize((vec4(styleSunView, 0.0) * viewMatrix).xyz);
+        float moon = clamp(dot(sw, moonDir), 0.0, 1.0);
+        vec3 city = cfLights(wp.xz);
+        float above = wp.y - styleGround;
+        float wall = 1.0 - step(0.6, sw.y);
+        float lamps = city.x * (1.0 - smoothstep(3.0, 14.0, above)) * mix(0.25, 1.0, wall)
+          + city.y * 0.2 * (1.0 - smoothstep(4.0, 20.0, above));
+        float windows = city.z * mix(0.12, 0.4, wall);
+        nightLight = nightSky * mix(0.3, 1.0, skyward) * ${NIGHT_SKY}
+          + vec3(0.62, 0.72, 1.0) * dot(styleSunColour, vec3(0.2126, 0.7152, 0.0722)) * moon * ${NIGHT_MOON}
+          + vec3(1.0, 0.6, 0.32) * (lamps * ${NIGHT_LAMPS} + windows * ${NIGHT_WINDOWS});
+      }`;
+
 /** The night of lowpoly and cartoon: blue dark with a warm dusk on the way. */
 const blueNight: Code = () => `col *= mix(vec3(1.0), vec3(0.085, 0.12, 0.25), styleNight);
        float duskness = 4.0 * styleNight * (1.0 - styleNight);
@@ -299,7 +750,175 @@ const linePattern: Partial<Record<Element, string>> = {
         : dots(q, 11.0, 1.8) * 0.45;`,
 };
 
+/** The model city's lawn colour at wp: the place's grass (grass.ts) at the palette's brightness,
+ * a little muted. Declares \`vec3 lawn\`. */
+const modelLawn = (p: Palette, meadow = '0.0') =>
+  `vec3 lawn = grassColour(wp.xz, ${meadow}) * dot(${vec(p.grass)}, vec3(0.2126, 0.7152, 0.0722))
+     / max(dot(grassLush, vec3(0.2126, 0.7152, 0.0722)), 1e-3);
+   lawn = mix(vec3(dot(lawn, vec3(0.2126, 0.7152, 0.0722))), lawn, 0.78);`;
+
+/** How open the ground is at xz, 0 to 1: lawn where under about half of the neighbourhood is
+ * built, paving where over about three fifths is, with a ragged edge between. */
+const openGround = (xz: string) =>
+  `(1.0 - smoothstep(0.45, 0.62, cfBuilt(${xz}) + (cfNoise(${xz} / 9.0) - 0.5) * 0.14))`;
+
 const plainNight = (artificial: number) => artificial;
+
+/** Declarations the reflective water's variant gets (style-pass.ts), besides water-shader.ts's. */
+export const waterHead = `
+uniform sampler2D waterShore;
+uniform vec4 waterShoreRect;
+// Metres to the nearest bank (water.ts shoreDistance); far where there is no grid.
+float cfShore(vec2 xz) {
+  if (waterShoreRect.z <= 0.0) return 48.0;
+  return texture2D(waterShore, (xz - waterShoreRect.xy) * waterShoreRect.zw).r * 48.0;
+}
+`;
+
+/** The water's own frame, for every style's water: toward the camera, the distance, a pixel's
+ * size, the distance to the bank, the view's direction along the water, how calm it is. */
+const waterFrame = `vec3 wv = normalize(cameraPosition - vWaterWorld);
+    float wDist = distance(cameraPosition, vWaterWorld);
+    float wPixel = max(length(fwidth(vWaterWorld.xz)), 1e-4);
+    float wShore = cfShore(vWaterWorld.xz);
+    vec2 wAway = normalize(vWaterWorld.xz - cameraPosition.xz + vec2(1e-4, 0.0));
+    vec2 wWind = normalize(waterWind);
+    // The blur and calm: a fifth of the waves' unresolved slope variance (water-shader.ts) over
+    // calm water's, so a canal reads glassy where the physical surface would blur it as a lake's.
+    float wS2 = mix(0.003, waterSigma2, 0.2);
+    float wCalm = exp(-wS2 / 0.03);
+    vec3 wEye = normalize(vViewPosition);`;
+/** The style's sky toward the unit direction `r`: TASK-510's with the style's horizon, else the
+ * frame pass's gradient. */
+const styleSky = (r: string) =>
+  `(styleCieSky > 0.5 ? skyColour(${r}) : mix(styleHorizon, styleZenith, smoothstep(0.0, 0.7, ${r}.y)))`;
+
+/** The model city's water (docs/decisions/2026-12-09-model-city-style.md), after living-boston's
+ * (MIT): a dark green body that deepens away from the banks, the sky and the scene mixed in by
+ * Fresnel's law raised toward a mirror on calm water, soft ripples that bend the reflection, a
+ * reflection drawn out toward the viewer, lamps and lit windows stretched into broken columns
+ * after dark, and the sun's glint. In high dynamic range, as the rest of the style. */
+const modelWater: Code = () => `${waterFrame}
+    // Soft ripples over the physical waves (water-shader.ts): three octaves of value noise drifting
+    // with the wind, gentle on a canal, more on a river (by the waves' height), calmer by the quays,
+    // each fading where it would be finer than a few pixels.
+    float t = waterTime;
+    float amp = clamp(vWave.x * 1.1, 0.008, 0.035) * mix(0.45, 1.0, smoothstep(1.0, 8.0, wShore));
+    vec2 rs = waterNoiseGradient(vWaterWorld.xz / 6.5 + wWind * t * 0.07) * 0.9 * clamp(6.5 / (4.0 * wPixel) - 1.0, 0.0, 1.0)
+      + waterNoiseGradient(vWaterWorld.xz / 2.4 - wWind.yx * t * 0.16 + 3.7) * 0.55 * clamp(2.4 / (4.0 * wPixel) - 1.0, 0.0, 1.0)
+      + waterNoiseGradient(vWaterWorld.xz / 21.0 + wWind * t * 0.03 + 1.3) * 1.3;
+    vec3 n = normalize(waterN + vec3(-rs.x, 0.0, -rs.y) * amp);
+    // Glassier than the other styles: calm water sharp but for its ripples.
+    float s2 = mix(0.0008, waterSigma2, 0.08) + amp * amp * 0.5;
+    float fresnel = 0.0201 + 0.9799 * pow(1.0 - clamp(dot(n, wv), 0.0, 1.0), 5.0);
+    vec3 r = reflect(-wv, n);
+    r.y = abs(r.y);
+    r = normalize(r);
+    vec3 sky = ${styleSky('r')};
+    // The scene, three taps drawn out along the view: the ripples stretch a reflection toward the
+    // viewer, the more the farther it is.
+    vec4 sc = vec4(0.0);
+    float smear = wDist * amp * 0.08;
+    // Where the ray meets only sky the blur would spread the whole picture's lights over the
+    // water at night: a level and a half at most.
+    waterLodCap = 1.5;
+    if (reflectScene > 0.5)
+      sc = (waterScene(n, s2, -wAway * smear) + waterScene(n, s2, vec2(0.0))
+        + waterScene(n, s2, wAway * smear)) / 3.0;
+    // The quays darken the water at their foot: less sky reaches it.
+    float edge = smoothstep(0.0, 4.0, wShore);
+    vec3 env = (sc.rgb + (1.0 - sc.a) * sky) * mix(0.7, 1.0, edge);
+    // The body: green-grey by the banks, a deeper blue-green in the middle; lit by the sky dome and
+    // a little by the sun through the surface.
+    vec3 body = mix(vec3(0.085, 0.14, 0.12), vec3(0.03, 0.07, 0.08), smoothstep(1.0, 14.0, wShore));
+    vec3 dome = styleSkyFill * vec3(0.8, 0.88, 1.0);
+    body *= dome * mix(0.95, 0.42, styleHdr) * 1.2
+      + styleSunColour * shade * max(styleSunUp, 0.0) * mix(1.12, 2.8, styleHdr) * 0.5;
+    body *= mix(0.55, 1.0, edge);
+    body *= mix(vec3(1.0), vec3(0.08, 0.095, 0.125), styleNight);
+    // Fresnel's law, raised toward a mirror on calm water (as water-shader.ts's WATER_MIRROR), more
+    // where the scene stands over it.
+    float k = max(fresnel, mix(0.45, 0.75, wCalm) * mix(0.85, 1.0, sc.a));
+    col = mix(body, env, k);
+    // After dark, lamps and lit windows far up the water become broken columns toward the viewer:
+    // only what is brighter than daylight surfaces would be carries.
+    if (reflectScene > 0.5 && styleNight > 0.02) {
+      vec3 streak = vec3(0.0);
+      float thr = mix(3.0, 0.28, styleNight), reach = wDist * (0.06 + 1.5 * amp), tw = 0.0;
+      vec2 across = vec2(-wAway.y, wAway.x);
+      for (int i = 1; i <= 6; i++) {
+        float f = float(i) / 6.0, w = exp(-f * 2.4);
+        vec4 s = waterSceneAt(wAway * (f * f * reach) + across * (rs.x * amp * 1.2 * f * reach), 1.0);
+        streak += max(s.rgb - thr, 0.0) * w;
+        tw += w;
+      }
+      float broken = cfNoise(vec2(dot(vWaterWorld.xz, across) * 0.7, dot(vWaterWorld.xz, wAway) * 0.12) + wWind * t * 0.05);
+      col += streak / tw * (0.35 + 1.6 * smoothstep(0.35, 0.72, broken + rs.y * amp * 4.0)) * 4.0;
+    }
+    // The sun's glint and a sparkle of the ripples' crests.
+    vec3 nView = normalize((viewMatrix * vec4(n, 0.0)).xyz);
+    float alpha = max(sqrt(2.0 * s2), 0.025);
+    float glint = min(waterSpecular(nView, styleSunView, wEye, alpha) * clamp(dot(nView, styleSunView), 0.0, 1.0), 40.0);
+    col += styleSunColour * glint * shade * mix(0.5, 1.0, styleHdr) * (1.0 - styleLow * 0.6) * (1.0 - styleNight);`;
+
+/** The diorama's water: dark slate, its reflection grey and soft, as a model under dusk light. */
+const dioramaWater: Code = (p) => `${waterFrame}
+    base = ${vec(p.water)};
+    vec3 r = reflect(-wv, waterN);
+    r.y = abs(r.y);
+    r = normalize(r);
+    float fresnel = 0.0201 + 0.9799 * pow(1.0 - clamp(dot(waterN, wv), 0.0, 1.0), 5.0);
+    vec4 sc = reflectScene > 0.5 ? waterScene(waterN, wS2 + 0.012, vec2(0.0)) : vec4(0.0);
+    vec3 env = sc.rgb + (1.0 - sc.a) * ${styleSky('r')};
+    env = mix(vec3(dot(env, vec3(0.299, 0.587, 0.114))), env, 0.55) * 0.85;
+    vec3 body = base * 0.55 * mix(vec3(0.6, 0.63, 0.7), vec3(1.1, 1.06, 0.98), 0.3 + 0.7 * shade);
+    body *= mix(0.7, 1.0, smoothstep(0.0, 4.0, wShore));
+    body *= mix(vec3(1.0), vec3(0.85, 0.83, 0.86), styleNight);
+    col = mix(body, env, max(fresnel, 0.45 * wCalm));`;
+
+/** Low poly water: a sheet of flat triangles, each tilted its own way and turning slowly, so the
+ * sky and the scene break into facets; the style's soft light on each. */
+const lowpolyWater: Code = (p) => `${waterFrame}
+    base = ${vec(p.water)};
+    vec2 g = vWaterWorld.xz / 6.0;
+    vec2 skew = vec2(g.x - g.y * 0.57735, g.y * 1.1547);
+    vec2 cell = floor(skew), f = fract(skew);
+    float id = cfHash2(cell + (f.x > f.y ? vec2(0.37, 0.0) : vec2(0.0, 0.61)));
+    float turn = id * 6.2832 + waterTime * 0.25 * (0.5 + id);
+    vec2 tilt = vec2(cos(turn), sin(turn)) * (0.04 + 0.05 * fract(id * 7.31)) * mix(0.6, 1.0, smoothstep(0.0, 6.0, wShore));
+    vec3 n = normalize(vec3(-tilt.x, 1.0, -tilt.y));
+    vec3 r = reflect(-wv, n);
+    r.y = abs(r.y);
+    r = normalize(r);
+    float fresnel = 0.0201 + 0.9799 * pow(1.0 - clamp(dot(n, wv), 0.0, 1.0), 5.0);
+    vec4 sc = reflectScene > 0.5 ? waterScene(n, wS2 + 0.004, vec2(0.0)) : vec4(0.0);
+    vec3 env = sc.rgb + (1.0 - sc.a) * ${styleSky('r')};
+    float s = shade * smoothstep(0.0, 0.22, dot(normalize((viewMatrix * vec4(n, 0.0)).xyz), styleSunView));
+    vec3 body = base * mix(vec3(0.46, 0.53, 0.72), vec3(1.03, 1.0, 0.96), s) * (0.92 + 0.16 * id);
+    body *= mix(vec3(1.0), vec3(0.085, 0.12, 0.25), styleNight);
+    col = mix(body, env, max(fresnel, 0.42 * wCalm));`;
+
+/** Cartoon water: bright flat blue, the reflection reduced to two tones of it (dark under what
+ * stands over the water, light where it shows something bright), a pale band at grazing angles,
+ * white wave strokes that drift with the wind, and a hard glint. */
+const cartoonWater: Code = (p) => `${waterFrame}
+    base = ${vec(p.water)};
+    // Flat as the style's flat water: no shadow on it.
+    vec3 body = base * mix(vec3(1.0), vec3(0.085, 0.12, 0.25), styleNight);
+    vec4 sc = reflectScene > 0.5 ? waterScene(waterN, wS2, vec2(0.0)) : vec4(0.0);
+    float rl = dot(sc.rgb, vec3(0.3333)) / max(sc.a, 1e-3);
+    vec3 refl = rl > 0.75 ? sc.rgb / max(sc.a, 1e-3) : body * 0.6;
+    col = mix(body, refl, step(0.5, sc.a) * 0.8);
+    float fresnel = 0.0201 + 0.9799 * pow(1.0 - clamp(dot(waterN, wv), 0.0, 1.0), 5.0);
+    col = mix(col, styleHorizon * (1.0 - 0.8 * styleNight), step(0.3, fresnel) * 0.55 * (1.0 - step(0.5, sc.a)));
+    vec2 along = vec2(dot(vWaterWorld.xz, wWind), dot(vWaterWorld.xz, vec2(-wWind.y, wWind.x)));
+    float wave = cfNoise(along / vec2(2.8, 11.0) + vec2(waterTime * 0.08, 0.0));
+    float fw = fwidth(wave);
+    float stroke = (1.0 - smoothstep(0.0, fw * 1.5 + 0.004, abs(wave - 0.62))) * (1.0 - smoothstep(0.05, 0.12, fw));
+    col = mix(col, vec3(1.0) * (1.0 - 0.75 * styleNight), stroke * 0.8 * (1.0 - 0.6 * step(0.5, sc.a)));
+    vec3 nView = normalize((viewMatrix * vec4(waterN, 0.0)).xyz);
+    float glint = waterSpecular(nView, styleSunView, wEye, 0.08) * clamp(dot(nView, styleSunView), 0.0, 1.0);
+    col = mix(col, vec3(1.0), step(4.0, glint) * (1.0 - styleNight));`;
 
 export const looks: Record<DrawnStyle, Look> = {
   lowpoly: {
@@ -324,8 +943,10 @@ export const looks: Record<DrawnStyle, Look> = {
     shade: () => `float s = shade * smoothstep(0.0, 0.22, ndl);
       col = base * mix(vec3(0.46, 0.53, 0.72) * (0.94 + 0.10 * sw.y), vec3(1.03, 1.0, 0.96) * (0.90 + 0.10 * sw.y), s);`,
     night: blueNight,
+    water: lowpolyWater,
     emissive: 1.9,
     stations: 'furniture',
+    lots: 'walk',
     frame: {
       outline: 0,
       haze: false,
@@ -360,8 +981,10 @@ export const looks: Record<DrawnStyle, Look> = {
       col = mix(vec3(dot(col, vec3(0.3333))), col, 1.14);
       col = pow(max(col, 0.0), vec3(1.13)) * 1.05;`,
     night: blueNight,
+    water: cartoonWater,
     emissive: 1.9,
     stations: 'furniture',
+    lots: 'walk',
     frame: {
       outline: 1,
       haze: false,
@@ -429,6 +1052,7 @@ export const looks: Record<DrawnStyle, Look> = {
         : '',
     emissive: 1.2,
     stations: 'walk',
+    lots: 'walk',
     frame: {
       outline: 1,
       haze: false,
@@ -441,6 +1065,129 @@ export const looks: Record<DrawnStyle, Look> = {
       night: (artificial) => 1 - (1 - Math.min(1, Math.max(0, (artificial - 0.35) / 0.3))) ** 4,
       flip: (night) => Math.min(1, Math.max(0, (night - 0.805) / 0.03)),
       duskSky: true,
+    },
+  },
+  // Brick, tile, soft lumpy trees, a warm low sun and a carpet of lights at night
+  // (docs/decisions/2026-12-09-model-city-style.md).
+  model: {
+    palette: {
+      ground: 0xb1afa8,
+      grass: 0x7ea24f,
+      water: 0x587a88,
+      road: 0x8d8b86,
+      walk: 0xc4bdb0,
+      marking: 0xf3f0e7,
+      deck: 0xb9b3a8,
+      buildings: [0xa95a3d, 0xa95a3d, 0xa95a3d, 0xa95a3d, 0xa95a3d, 0xa95a3d],
+      window: 0x2b333b,
+      tree: 0x5e9a38,
+      horizon: 0xeadcc2,
+      zenith: 0xb6c5cf,
+      ink: 0x2b2621,
+      inkNight: 0x0a0c10,
+    },
+    base: {
+      // Bare ground: stone dust, a fine grain that fades with distance.
+      ground: (p) => `base = ${vec(p.ground)} * (0.95 + 0.08 * cfNoise(wp.xz * 0.05));
+         base *= mix(1.0, 0.93 + 0.12 * cfNoise(wp.xz * 6.0), 1.0 - smoothstep(0.04, 0.3, length(fwidth(wp.xz))));
+         ${modelLawn(p)}
+         base = mix(base, lawn, ${openGround('wp.xz')});`,
+      surroundings: (p, part) =>
+        `${snap(part)} float gv = cfNoise(wp.xz / 28.0) * 0.6 + cfNoise(wp.xz / 7.0) * 0.4;
+         vec3 grass = ${vec(p.grass)} * (0.84 + 0.3 * gv);
+         #ifdef CF_SURFACES
+         // The place's grass (grass.ts), at the palette's brightness.
+         ${modelLawn(p, 'step(1.5, vSurfaceIndex) * step(vSurfaceIndex, 2.5)')}
+         grass = lawn;
+         // A lawn is grass however dry: its surface says so, not its colour.
+         sGreen = max(sGreen, step(0.5, vSurfaceIndex) * step(vSurfaceIndex, 2.5));
+         #else
+         // Ground cover tufts (ground-cover.ts): the lawn's colour, lighter or darker by their own.
+         grass *= 0.95 + 1.8 * dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722));
+         #endif
+         base = mix(mix(${vec(p.ground)}, grass, sGreen), ${vec(p.water)}, sBlue);
+         #ifdef CF_SURFACES
+         // Paved squares and car parks: concrete slabs.
+         if (vSurfaceIndex > 3.5 && vSurfaceIndex < 4.5) base = cfPavers(base, wp.xz, vec2(0.5, 0.5), 0.15);
+         // Residential land: lawn and gardens where it is open, paving where it is built up.
+         if (vSurfaceIndex > 4.5 && vSurfaceIndex < 5.5) base = mix(base, lawn, ${openGround('wp.xz')});
+         #endif`,
+      place: (p) => `base = mix(${vec(p.ground)}, diffuseColor.rgb, 0.55);`,
+      marking: (p, { coloured }) =>
+        coloured ? 'base = mix(base, vec3(1.0), 0.1);' : `base = ${vec(p.marking)};`,
+      // Asphalt on the roads, small pavers on the walks, as in the reference's streets.
+      road: (p) => `base = cfAsphalt(${vec(p.road)}, wp.xz);`,
+      walk: (p) => `base = cfPavers(${vec(p.walk)}, wp.xz, vec2(0.3, 0.15), 0.6);`,
+      deck: (p) => `base = cfPavers(${vec(p.deck)}, wp.xz, vec2(0.3, 0.3), 0.0);`,
+      // A tram's grass bed and grassed earthworks (the rail meshes' green): one even lawn green,
+      // no mottle, lit by the sun's height as the lawns are rather than full on (rail paint is
+      // unlit).
+      rail: (
+        p,
+      ) => `if (diffuseColor.g > diffuseColor.r + 0.06 && diffuseColor.g > diffuseColor.b + 0.15) {
+           vec3 bed = grassLush * dot(${vec(p.grass)}, vec3(0.2126, 0.7152, 0.0722))
+             / max(dot(grassLush, vec3(0.2126, 0.7152, 0.0722)), 1e-3);
+           base = mix(vec3(dot(bed, vec3(0.2126, 0.7152, 0.0722))), bed, 0.78) * 0.97;
+           ndl = clamp(dot(normalize((viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz), styleSunView), 0.0, 1.0);
+         }`,
+      // The season's own colours, a little richer.
+      tree: (p) =>
+        `float tl = dot(diffuseColor.rgb, vec3(0.3333));
+         vec3 rich = mix(vec3(tl), diffuseColor.rgb, 1.45);
+         // Greens lean to the palette's leaf green; autumn and blossom keep their own colour.
+         float green = smoothstep(0.0, 0.06, diffuseColor.g - max(diffuseColor.r, diffuseColor.b));
+         base = mix(rich, ${vec(p.tree)} * (0.55 + 0.9 * tl), 0.6 * green) * 0.92;`,
+      building: modelBuilding,
+    },
+    shade: modelShade,
+    // Night: deep blue-green, the ground and greens still read; lit windows and lamps carry it.
+    // Snow (TASK-524) takes the stone's cool night, not the greens'.
+    night: (_p, { e }) =>
+      e === 'surroundings' || e === 'tree' || e === 'ground'
+        ? `#ifdef CF_WEATHER
+      col = col * mix(vec3(1.0), mix(vec3(0.07, 0.1, 0.075), vec3(0.08, 0.095, 0.125), cfwSnowy), styleNight) + base * nightLight * styleNight;
+      #else
+      col = col * mix(vec3(1.0), vec3(0.07, 0.1, 0.075), styleNight) + base * nightLight * styleNight;
+      #endif`
+        : `col = col * mix(vec3(1.0), ${
+            e === 'road' ? 'vec3(0.075, 0.09, 0.13)' : 'vec3(0.08, 0.095, 0.125)'
+          }, styleNight) + base * nightLight * styleNight;`,
+    after: () => 'col = mix(col, litCol * mix(0.9, 1.6, styleNight), pane * litw);',
+    water: modelWater,
+    emissive: 2.4,
+    stations: 'furniture',
+    // Car parks are asphalt, as the streets are.
+    lots: 'road',
+    smoothFacades: true,
+    seeded: true,
+    labels: 'serif',
+    lamps: { poolScale: 1.3, poolGlow: 1.2, haloGlow: 1.4 },
+    extras: {
+      roofs: true,
+      signs: false,
+      plants: true,
+      crowns: true,
+      guessedRoofs: true,
+      pitches: true,
+      groundCover: true,
+      groves: true,
+    },
+    frame: {
+      outline: 0.06,
+      haze: true,
+      drawn: false,
+      nightSky: 0x0d1420,
+      glowFloor: (night) => 1.0 - 0.45 * night,
+      night: plainNight,
+      flip: (night) => night,
+      duskSky: true,
+      grade: 'warm',
+      occlusion: true,
+      bloom: true,
+      effects: true,
+      contactShadows: true,
+      softShade: true,
+      tiltShift: 0.45,
     },
   },
   // Buildings and windows are chosen in the shader (dioramaBuilding); the palette is the rest.
@@ -480,10 +1227,13 @@ export const looks: Record<DrawnStyle, Look> = {
     // Dusk, not night: the finishes still read.
     night: () => 'col *= mix(vec3(1.0), vec3(0.85, 0.83, 0.86), styleNight);',
     after: () => 'col = mix(col, litCol * mix(0.9, 1.1, styleNight), pane * litw);',
+    water: dioramaWater,
     emissive: 1.9,
     stations: 'furniture',
+    lots: 'walk',
     smoothFacades: true,
     seeded: true,
+    extras: { roofs: true, signs: true, plants: true, crowns: false },
     frame: {
       outline: 0.4,
       haze: true,
@@ -497,6 +1247,58 @@ export const looks: Record<DrawnStyle, Look> = {
   },
 };
 
+/** TASK-524's wet and snowy surfaces in a drawn style (wet-snow.ts), compiled in while the
+ * material's CF_WEATHER is set: the albedo wet, under water or snow before the style's light
+ * (`before`), the style's sky in the puddles and the wet paving's sheen and the sun's glint after it
+ * (`after`). The line style stays ink on paper: snow on white paper is nothing, and a reflection
+ * would be a third, photographic layer, as with its water. Cartoon puddles have a hard edge; the
+ * diorama's reflection is grey and soft, as its water's. */
+function surfaceWeather(style: DrawnStyle, e: Element, other?: SurfaceKind) {
+  const kind = surfaceKinds.find((k) => k === e) ?? other;
+  if (style === 'line' || !kind) return undefined;
+  const surroundings = kind === 'surroundings';
+  const call = surroundings
+    ? surfaceCall(kind, 'base', 'wp', 'sw', 'cfwPaved', '(1.0 - max(sBlue, cfwOpenWater))')
+    : surfaceCall(kind, 'base', 'wp', 'sw');
+  const before = `#ifdef CF_WEATHER
+    ${
+      surroundings
+        ? `#ifdef CF_SURFACES
+    float cfwPaved = abs(vSurfaceIndex - 4.0) < 0.5 || abs(vSurfaceIndex - 6.0) < 0.5 ? 1.0 : 0.0;
+    // TASK-513's open water (context.ts's waterSurface): no snow lies on it.
+    float cfwOpenWater = step(6.5, vSurfaceIndex);
+    #else
+    float cfwPaved = 0.0;
+    float cfwOpenWater = 0.0;
+    #endif`
+        : ''
+    }
+    base = ${call};
+    ${style === 'cartoon' ? 'cfwPuddle = step(0.5, cfwPuddle);' : ''}
+    vec3 cfwN = cfwNormal(wp, sw);
+    #endif`;
+  const after = `#ifdef CF_WEATHER
+    {
+      vec3 cfwV = normalize(cameraPosition - wp);
+      float cfwK = cfwReflectance(cfwN, cfwV);
+      if (cfwK > 0.0) {
+        vec3 cfwR = reflect(-cfwV, cfwN);
+        cfwR.y = abs(cfwR.y);
+        cfwR = normalize(cfwR);
+        vec3 cfwEnv = ${styleSky('cfwR')};
+        ${style === 'diorama' ? 'cfwEnv = mix(vec3(dot(cfwEnv, vec3(0.299, 0.587, 0.114))), cfwEnv, 0.55) * 0.85;' : ''}
+        col = mix(col, cfwEnv * mix(1.0, 0.85, cfwPuddle), cfwK);
+      }
+      vec3 cfwNv = normalize((viewMatrix * vec4(cfwN, 0.0)).xyz);
+      col += styleSunColour * shade * (1.0 - styleNight) * cfwShine()
+        * clamp(dot(cfwNv, styleSunView), 0.0, 1.0)
+        * min(cfwSpecular(cfwNv, styleSunView, normalize(vViewPosition), cfwRoughness()), 40.0)
+        * ${style === 'model' ? 'mix(0.5, 1.0, styleHdr)' : '0.5'};
+    }
+    #endif`;
+  return { before, after };
+}
+
 /** Appended to a material's main: replaces its colour by the style's, and writes the element. */
 export function fragmentTail(style: DrawnStyle, part: Part) {
   const look = looks[style];
@@ -505,36 +1307,49 @@ export function fragmentTail(style: DrawnStyle, part: Part) {
   const base = (look.base[e] ?? sharedBase[e])?.(p, part) ?? '';
   // The diorama's buildings draw their own lit windows; the rest add the material's glow back.
   const glow = lambert && !(look.after && e === 'building');
+  const water = e === 'water' ? look.water : undefined;
+  const weather = lambert && !water ? surfaceWeather(style, e, part.weather) : undefined;
   return `
   {
     vec3 sw = vec3(0.0, 1.0, 0.0);
     float ndl = 1.0, shade = 1.0, sh = 0.0, win = 0.0, pane = 0.0, litw = 0.0;
     vec3 litCol = vec3(1.0), winCol = vec3(0.2);
     vec2 q = vec2(0.0);
+    vec3 wp = vec3(0.0);
     ${
       lambert
         ? `vec3 sf = normalize(cross(dFdx(vViewPosition), dFdy(vViewPosition)));
-    vec3 nv = ${look.flat ? 'sf' : 'normal'};
+    ${water ? 'vec3 nv = normalize((viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz);' : `vec3 nv = ${look.flat ? 'sf' : 'normal'};`}
     sw = normalize((vec4(nv, 0.0) * viewMatrix).xyz);
     ndl = dot(nv, styleSunView);
-    float smoothNdl = dot(normal, styleSunView);
+    float smoothNdl = dot(${water ? 'nv' : 'normal'}, styleSunView);
     float raw = styleSun * dot(reflectedLight.directDiffuse, vec3(1.0)) / max(dot(diffuseColor.rgb, vec3(1.0)), 0.004);
-    shade = smoothNdl > 0.02 ? smoothstep(0.40, 0.60, raw / smoothNdl) : 0.0;
+    shade = smoothNdl > 0.02 ? ${
+      look.frame.softShade
+        ? 'smoothstep(0.03, 0.97, raw / smoothNdl)'
+        : 'smoothstep(0.40, 0.60, raw / smoothNdl)'
+    } : 0.0;
     shade = mix(shade, 1.0, styleLow);
     ndl = mix(ndl, 0.25 + 0.75 * max(sw.y, 0.0), styleNight);
-    vec3 wp = (styleCamera * vec4(-vViewPosition, 1.0)).xyz;
+    wp = (styleCamera * vec4(-vViewPosition, 1.0)).xyz;
     q = abs(sw.y) > 0.6 ? wp.xz : vec2(dot(wp.xz, normalize(vec2(-sw.z, sw.x) + 1e-5)), wp.y);`
         : ''
     }
     vec3 base = diffuseColor.rgb;
     vec3 col;
-    ${base}
+    ${
+      water
+        ? water(p, part)
+        : `${base}
+    ${weather?.before ?? ''}
     ${look.shade(p, part)}
     ${look.night(p, part)}
     ${look.after?.(p, part) ?? ''}
     ${glow ? `col += min(totalEmissiveRadiance * ${look.emissive.toFixed(2)}, vec3(1.7));` : ''}
+    ${weather?.after ?? ''}`
+    }
     if (any(isnan(col)) || any(isinf(col))) col = base;
-    gl_FragColor = vec4(col, ${(element[e] / 16).toFixed(4)});
+    gl_FragColor = vec4(col, max(styleCoverage, ${(element[e] / 16).toFixed(4)}));
   }
 }`;
 }

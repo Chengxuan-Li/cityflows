@@ -95,9 +95,10 @@ test('V512 reflective water, the reflected scene and moving waves, and Low stays
   await page.evaluate(() => (window.cityflowsRenderContinuously = false));
   await page.evaluate(({ at, bearing }) => window.cityflows!.setView3D!(at, 6, 20, bearing), river);
 
-  // A drawn style keeps its own flat water.
-  await panel.getByLabel('Style', { exact: true }).selectOption('diorama');
-  await expect(view).toHaveAttribute('data-style', 'diorama');
+  // The line style keeps its own flat water (the other drawn styles draw their own reflective
+  // water since claude/model-city-style, merged 2026-12-11).
+  await panel.getByLabel('Style', { exact: true }).selectOption('line');
+  await expect(view).toHaveAttribute('data-style', 'line');
   await expect(water).toBeDisabled();
   await expect(view).toHaveAttribute('data-water-look', /"reflective":false/);
   await panel.getByLabel('Style', { exact: true }).selectOption('standard');
@@ -113,10 +114,11 @@ test('V512 reflective water, the reflected scene and moving waves, and Low stays
   await expect(view).toHaveAttribute('data-water-look', /"reflective":true,"scene":false/);
   await expect(scene).not.toBeChecked();
   expect(await frame(page)).not.toBe(low);
-  // High adds the reflected scene (owner, 2026-12-10, TASK-516).
+  // High keeps the reflected scene off too: it is off in every preset (owner 2026-12-11: the
+  // branch's presets win over TASK-516's reflected scene from High).
   await preset.selectOption('high');
-  await expect(view).toHaveAttribute('data-water-look', /"reflective":true,"scene":true/);
-  await expect(scene).toBeChecked();
+  await expect(view).toHaveAttribute('data-water-look', /"reflective":true,"scene":false/);
+  await expect(scene).not.toBeChecked();
 
   expect(await stateHash(page)).toBe(hash);
   expect(errors).toEqual([]);

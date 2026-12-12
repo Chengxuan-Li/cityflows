@@ -1,7 +1,15 @@
-import { Matrix4, MeshLambertMaterial, Vector2, type BufferGeometry, type Texture } from 'three';
+import {
+  Matrix4,
+  MeshLambertMaterial,
+  Vector2,
+  Vector4,
+  type BufferGeometry,
+  type Texture,
+} from 'three';
 import { fairWeather, skyGlsl, skyUniforms, type Weather } from './effects';
 
-// TASK-512: reflective water for the 3D view's Standard style. The surface keeps today's lit water
+// TASK-512: reflective water for the 3D view's Standard style; the drawn styles take its waves,
+// roughness and reflection and colour it their own way (style-looks.ts). The surface keeps today's lit water
 // colour and mixes in what it reflects by Fresnel's law; waves tilt the surface, rough water blurs
 // the reflection, and the sun leaves a glint. Rules and their reasons:
 // - Fresnel: Schlick's approximation for water, n = 1.33, so F0 = ((n − 1) / (n + 1))² = 0.0201:
@@ -97,6 +105,10 @@ export const waterUniforms = {
   reflectHeight: { value: 1 },
   reflectLods: { value: 0 },
   tanHalfFov: { value: 0.4 },
+  /** The drawn styles' water: metres to the bank (water.ts `shoreDistance`), and where the grid
+   * lies (x, z of its corner, one over its width and depth; zero width: none). */
+  waterShore: { value: null as Texture | null },
+  waterShoreRect: { value: new Vector4(0, 0, 0, 0) },
 };
 
 const vertexDeclarations = `
@@ -120,7 +132,7 @@ const fragmentDeclarations = `
 uniform float waterTime, waterRain, reflectScene, reflectHeight, reflectLods, tanHalfFov;
 uniform vec2 waterWind;
 uniform sampler2D reflectMap, reflectDepth;
-uniform mat4 reflectTextureMatrix, reflectProjectionInverse;
+uniform mat4 reflectTextureMatrix, reflectView, reflectProjectionInverse;
 varying vec3 vWaterWorld, vFlow, vReflectView;
 varying vec2 vWave;
 varying vec4 vReflectUv;
@@ -204,6 +216,46 @@ void waterSurface() {
   waterNView = normalize( ( viewMatrix * vec4( waterN, 0.0 ) ).xyz );
   waterSigma2 = lost + 0.003 + 0.02 * waterRain;
 }
+// The blur's widest mip level: a drawn style may hold it lower (style-looks.ts).
+float waterLodCap = 32.0;
+// The reflected scene seen in the water at this point moved along the water by 'along' (m), for
+// the surface normal n with slope variance s2; its colour carries its coverage (alpha). Clear
+// where the point leaves the picture.
+vec4 waterScene( vec3 n, float s2, vec2 along ) {
+  vec4 shift = vec4( along.x, 0.0, along.y, 0.0 );
+  vec4 projected = vReflectUv + reflectTextureMatrix * shift;
+  vec2 uv = projected.xy / projected.w;
+  float depth = texture2D( reflectDepth, uv ).x;
+  vec3 at = vWaterWorld + shift.xyz;
+  // L: how far the reflected point is from the surface, along the reflected ray. Where the ray
+  // meets only sky, L is taken as the camera's distance, so that a wave-shifted, blurred sample of
+  // an object beside it still shows instead of stopping in half-resolution steps.
+  vec4 hit = reflectProjectionInverse * vec4( vec3( uv, depth ) * 2.0 - 1.0, 1.0 );
+  float toSurface = distance( cameraPosition, at );
+  float reach = depth < 1.0 ? distance( hit.xyz / hit.w, vReflectView + ( reflectView * shift ).xyz ) : toSurface;
+  // A facet tilted by s moves the reflected point by about 2 s L, seen from D + L away: as far on
+  // the screen as a point on the water moved 2 s L D / (D + L).
+  vec3 moved = at + vec3( n.x, 0.0, n.z ) * ( 2.0 * reach * toSurface / ( toSurface + reach ) );
+  vec4 shifted = reflectTextureMatrix * vec4( moved, 1.0 );
+  // Rough water spreads the reflection over a cone of about 2σ: 2σL metres at the reflected
+  // point, in pixels of the target seen from D + L.
+  float metresPerPixel = ( toSurface + reach ) * 2.0 * tanHalfFov / reflectHeight;
+  float lod = clamp( log2( max( 1.0, 2.0 * sqrt( s2 ) * reach / metresPerPixel ) ), 0.0, min( reflectLods, waterLodCap ) );
+  // Off the picture (cropped to the water on screen), nothing.
+  vec2 shiftedUv = shifted.xy / shifted.w;
+  return all( greaterThanEqual( shiftedUv, vec2( 0.0 ) ) ) && all( lessThanEqual( shiftedUv, vec2( 1.0 ) ) )
+    ? textureLod( reflectMap, shiftedUv, lod )
+    : vec4( 0.0 );
+}
+// The reflected scene at this point moved along the water, at mip level lod, without the waves'
+// shift: for the drawn styles' streaks of light.
+vec4 waterSceneAt( vec2 along, float lod ) {
+  vec4 projected = vReflectUv + reflectTextureMatrix * vec4( along.x, 0.0, along.y, 0.0 );
+  vec2 uv = projected.xy / projected.w;
+  return all( greaterThanEqual( uv, vec2( 0.0 ) ) ) && all( lessThanEqual( uv, vec2( 1.0 ) ) )
+    ? textureLod( reflectMap, uv, lod )
+    : vec4( 0.0 );
+}
 // GGX with Smith's height-correlated visibility and Schlick's Fresnel for water.
 float waterSpecular( vec3 n, vec3 l, vec3 v, float alpha ) {
   vec3 h = normalize( l + v );
@@ -236,31 +288,9 @@ vec3 waterRay = reflect( -waterView, waterN );
 waterRay.y = abs( waterRay.y );
 vec3 waterEnvironment = skyColour( normalize( waterRay ) );
 if ( reflectScene > 0.5 ) {
-  vec2 uv = vReflectUv.xy / vReflectUv.w;
-  float depth = texture2D( reflectDepth, uv ).x;
-  {
-    // L: how far the reflected point is from the surface, along the reflected ray. Where the
-    // ray meets only sky, L is taken as the camera's distance, so that a wave-shifted, blurred
-    // sample of an object beside it still shows instead of stopping in half-resolution steps.
-    vec4 hit = reflectProjectionInverse * vec4( vec3( uv, depth ) * 2.0 - 1.0, 1.0 );
-    float toSurface = distance( cameraPosition, vWaterWorld );
-    float reach = depth < 1.0 ? distance( hit.xyz / hit.w, vReflectView ) : toSurface;
-    // A facet tilted by s moves the reflected point by about 2 s L, seen from D + L away: as far
-    // on the screen as a point on the water moved 2 s L D / (D + L).
-    vec3 moved = vWaterWorld + vec3( waterN.x, 0.0, waterN.z ) * ( 2.0 * reach * toSurface / ( toSurface + reach ) );
-    vec4 shifted = reflectTextureMatrix * vec4( moved, 1.0 );
-    // Rough water spreads the reflection over a cone of about 2σ: 2σL metres at the reflected
-    // point, in pixels of the target seen from D + L.
-    float metresPerPixel = ( toSurface + reach ) * 2.0 * tanHalfFov / reflectHeight;
-    float lod = clamp( log2( max( 1.0, 2.0 * sqrt( waterSigma2 ) * reach / metresPerPixel ) ), 0.0, reflectLods );
-    // Off the picture (cropped to the water on screen), the sky alone.
-    vec2 shiftedUv = shifted.xy / shifted.w;
-    vec4 scene = all( greaterThanEqual( shiftedUv, vec2( 0.0 ) ) ) && all( lessThanEqual( shiftedUv, vec2( 1.0 ) ) )
-      ? textureLod( reflectMap, shiftedUv, lod )
-      : vec4( 0.0 );
-    // The target is cleared to transparent black, so its colours carry their coverage.
-    waterEnvironment = scene.rgb + ( 1.0 - scene.a ) * waterEnvironment;
-  }
+  vec4 scene = waterScene( waterN, waterSigma2, vec2( 0.0 ) );
+  // The target is cleared to transparent black, so its colours carry their coverage.
+  waterEnvironment = scene.rgb + ( 1.0 - scene.a ) * waterEnvironment;
 }
 // Calm water reads as a near mirror: at the map's 30 to 60 degrees Fresnel gives 2 to 6%, yet a
 // photograph of a canal from there shows its reflections clearly, because the water itself is dark

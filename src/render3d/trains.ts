@@ -23,6 +23,7 @@ import {
 import type { DrivingSide } from '../schema/city';
 import type { cityHeights } from './heights';
 import { railElevation } from './rail';
+import type { TrackRise } from './track-rise';
 import {
   bodyGeometry,
   bodyMaterial,
@@ -103,6 +104,8 @@ export class Trains3D {
     private readonly railHeights: RailHeights,
     private readonly timetable: TrainTimetable,
     drivingSide: DrivingSide,
+    /** The rail top the wheels stand on above the rail height (`track-rise.ts`); none, 0. */
+    private readonly rise?: TrackRise,
   ) {
     const used = new Map<TrainVariant, number>();
     this.routeVariant = timetable.routes.map((route) => {
@@ -293,7 +296,10 @@ export class Trains3D {
   }
 
   private elevation(p: TrainTrackPose) {
-    return railElevation(this.heights, this.railHeights, this.rail.tracks[p.track]!, p.trackM, p);
+    return (
+      railElevation(this.heights, this.railHeights, this.rail.tracks[p.track]!, p.trackM, p) +
+      (this.rise?.(p.track, p.trackM) ?? 0)
+    );
   }
 
   /** Restores a pick box from the staged matrix after the pick mesh grew. */
