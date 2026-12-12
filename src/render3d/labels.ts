@@ -1,3 +1,4 @@
+import { inFocus, type Focus } from '../render/focus';
 import {
   CanvasTexture,
   DoubleSide,
@@ -1169,9 +1170,17 @@ export class Labels3D {
   }
 
   /** The candidates of a new city or source, and the heights of a new 3D build. */
-  setCity(city: CompiledCity, source: CityGeometry, heights: ReturnType<typeof cityHeights>) {
+  setCity(
+    city: CompiledCity,
+    source: CityGeometry,
+    heights: ReturnType<typeof cityHeights>,
+    focus?: Focus,
+  ) {
     if (city !== this.city || source !== this.source) {
-      this.candidates = labelCandidates(city, source);
+      // TASK-523: on a place built round the camera (render/focus.ts), the labels there.
+      this.candidates = labelCandidates(city, source).filter((c) =>
+        inFocus(focus, 'line' in c ? c.line : [c.pos]),
+      );
       this.areas = pointAreas(city, source, this.candidates);
     }
     this.city = city;
@@ -1179,6 +1188,7 @@ export class Labels3D {
     // A street label sits on the road surface: decks and ramps at their height.
     const surface = new Map<Vec2, number>();
     for (const road of city.roads) {
+      if (!inFocus(focus, road.reference)) continue;
       const lengths = cumulativeLengths(road.reference),
         profile = heights.roads[road.idx]!;
       road.reference.forEach((p, i) =>

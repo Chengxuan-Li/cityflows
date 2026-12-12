@@ -111,7 +111,14 @@ import { noTramStops, placeTramStops } from '../render/tram-stops';
 import { trainTimetable } from '../network/trains';
 import { plannedTrains, railTimetable } from '../network/trams';
 import { paintedCity } from '../render/road-paint';
-import { detailFocus, focusAround, focusDetails, FOCUS_MOVE_M, type Focus } from '../render/focus';
+import {
+  detailFocus,
+  focusAround,
+  focusDetails,
+  focusSource,
+  FOCUS_MOVE_M,
+  type Focus,
+} from '../render/focus';
 import { Labels3D, loadLabelAtlas } from './labels';
 import type { DebugSettings } from '../render/debug-settings';
 import { flatHeights, type DebugHeights, type DebugPalette } from '../render/debug-geometry';
@@ -450,6 +457,10 @@ export class Scene3D {
     this.builtPalette = this.palette;
     // A refocus builds the same city again: its heights stay.
     const heights = refocus ? this.geometry?.heights : undefined;
+    // TASK-523: the old build's arrays go before the new one is made, not after (a disposed
+    // geometry keeps its arrays while referenced): on a large place both did not fit at once.
+    this.geometry = undefined;
+    this.rail = undefined;
     const geometry = (this.geometry = buildGeometry(
       city,
       renderedSource,
@@ -824,7 +835,9 @@ export class Scene3D {
     );
     this.ground.renderOrder = 2;
     // TASK-488: water below the land behind its banks, on flat ground (on terrain it stays flat).
-    this.water = renderedSource.terrain ? undefined : this.addWater(renderedSource, this.palette);
+    this.water = renderedSource.terrain
+      ? undefined
+      : this.addWater(focusSource(renderedSource, this.focus), this.palette);
     this.applyWater();
     if (!renderedSource.terrain) {
       this.ground.rotation.x = -Math.PI / 2;
@@ -847,7 +860,7 @@ export class Scene3D {
       this.updateTerrainBackdrop();
     }
     this.setBelowGround(this.belowGround);
-    this.labels.setCity(city, source, geometry.heights);
+    this.labels.setCity(city, focusSource(source, this.focus), geometry.heights, this.focus);
     this.updateLabelDataset();
     this.signalCity = city;
     this.lastSignalKey = '';
@@ -1208,7 +1221,7 @@ export class Scene3D {
         mesh.geometry.dispose();
         mesh.material.dispose();
       }
-      this.water = this.addWater(rendered, palette);
+      this.water = this.addWater(focusSource(rendered, this.focus), palette);
     }
     const walk = this.walk!;
     walk.sidewalks.material.color.set(palette.walk.sidewalk);

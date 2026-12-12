@@ -75,19 +75,54 @@ export function forgetWalkGeometry(city: CompiledCity): void {
   walkShapes.delete(city);
 }
 
+/** Whether a ring's box meets the box round the walk's links, grown by a walk's widest half
+ * (and a metre to spare). */
+function walkReach(city: CompiledCity): (ring: readonly Vec2[]) => boolean {
+  let x0 = Infinity,
+    y0 = Infinity,
+    x1 = -Infinity,
+    y1 = -Infinity;
+  for (const link of city.walk.links)
+    for (const p of link.line) {
+      if (p.x < x0) x0 = p.x;
+      if (p.y < y0) y0 = p.y;
+      if (p.x > x1) x1 = p.x;
+      if (p.y > y1) y1 = p.y;
+    }
+  const m = 2.5;
+  return (ring) => {
+    let a = Infinity,
+      b = Infinity,
+      c = -Infinity,
+      d = -Infinity;
+    for (const p of ring) {
+      if (p.x < a) a = p.x;
+      if (p.y < b) b = p.y;
+      if (p.x > c) c = p.x;
+      if (p.y > d) d = p.y;
+    }
+    return a <= x1 + m && c >= x0 - m && b <= y1 + m && d >= y0 - m;
+  };
+}
+
 function buildWalkGeometry(city: CompiledCity, source?: CityGeometry): WalkShape[] {
   const { roadGrades, nodeGrades } = cityGrades(city);
+  // TASK-523: a place compiled by detail has its walk only in the detail area; an obstacle beyond
+  // the walk's extent clips nothing, so only those near it are copied and indexed.
+  const near = city.detail ? walkReach(city) : () => true;
   const obstacles = [
-    ...city.roads.map((r) => ({
-      rings: [positive(r.surface)],
-      layer: roadGrades[r.idx]!,
-      building: false,
-    })),
+    ...city.roads
+      .filter((r) => near(r.surface))
+      .map((r) => ({
+        rings: [positive(r.surface)],
+        layer: roadGrades[r.idx]!,
+        building: false,
+      })),
     ...city.nodes
-      .filter((n) => n.outline.length)
+      .filter((n) => n.outline.length && near(n.outline))
       .map((n) => ({ rings: [positive(n.outline)], layer: nodeGrades[n.idx]!, building: false })),
     ...(source?.context?.features ?? []).flatMap((f) =>
-      f.kind === 'area' && f.class === 'building'
+      f.kind === 'area' && f.class === 'building' && near(f.rings[0]!)
         ? [
             {
               rings: [

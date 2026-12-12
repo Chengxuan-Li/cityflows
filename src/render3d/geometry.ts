@@ -282,9 +282,22 @@ export function buildPlaces(
 ) {
   const places: number[] = [],
     colors: number[] = [];
+  // TASK-523: a large import gives one land-use outline to several places (homes, work, shops);
+  // drawn at one height their tints fought, striping the ground. The first place's tint stands.
+  const drawn = city.detail ? new Set<string>() : undefined;
   for (const place of city.places) {
     if (source.places[place.id]!.station?.platforms.length) continue;
     const shape = source.places[place.id]!.shape;
+    if (drawn && shape.kind === 'polygon') {
+      const ring = shape.ring,
+        mid = ring[ring.length >> 1]!;
+      let sx = 0,
+        sy = 0;
+      for (const p of ring) [sx, sy] = [sx + p.x, sy + p.y];
+      const key = `${ring.length} ${ring[0]!.x},${ring[0]!.y} ${mid.x},${mid.y} ${sx},${sy}`;
+      if (drawn.has(key)) continue;
+      drawn.add(key);
+    }
     const ring =
       shape.kind === 'polygon'
         ? shape.ring

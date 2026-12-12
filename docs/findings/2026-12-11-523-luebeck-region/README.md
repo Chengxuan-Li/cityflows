@@ -99,6 +99,34 @@ thread at ready; the 5 and 8 km windows are ad hoc builds round the Altstadt, no
 | tab peak sampled, MB | 974 | 2,825 | 3,431 | 5,359 |
 | first 3D frame after ready, s | | 10 | not in 6 min | |
 
+**The full square in a stock tab, after levers 1 and 2 and the 3D focus (2026-12-12).**
+`bench/region-perf.ts --window full --shots`, test build, 1920 x 1080, RTX 5070 Laptop, one run:
+
+| | full square |
+| --- | ---: |
+| first 2D frame / ready to play, s | 77.9 / 220.6 |
+| first 3D frame after the click, s (build) | 21.3 (20.6) |
+| peak heap sampled: main thread / tab (counts uncollected garbage), MB | 2,732 / 6,030 |
+| tab heap at ready / after 3D, MB | 3,078 / 4,796 |
+| main thread / worker after GC, after 3D, MB (dev build) | 1,940 / 787 |
+| 3D geometry, MB | 262 |
+| 2D whole-square framing, frame median / p95 / longest, ms | 7.3 / 12.6 / 112 |
+| overview, frame median / p95 / longest, ms | 4.4 / 25.7 / 33 |
+| mid | 2.3 / 23.7 / 110 |
+| street-oldtown | 2.5 / 8.0 / 56 |
+| airport (a refocus 7 km away, 9 s) | 1.2 / 2.0 / 4 |
+| flyover | 2.1 / 56.6 / 21,501 |
+
+Every path draws, and the tab survives. The flyover's longest frame is a refocus: the 3D view
+builds the 2 km round the camera again at once, every 1 km. Before this run the tab died of
+"V8 javascript OOM" on the way to the airport: the walk detail followed the 3D camera, and its
+move compiled the walk, drew the hidden 2D map's walk against every road and building of the
+square, and rebuilt the 3D view with new heights, all in one task (decision 17).
+
+Known gaps seen in the shots: from the overview, overlapping land-use tints still fight at that
+distance and parked cars show as dots across the whole square; beyond the 2 km focus there is no
+forest, field or water (the far layer decision 18 plans); the focus ends at a hard edge.
+
 The full square is held whole twice over: the main thread keeps the city document (759 MB in
 node) and the compiled city (1,909 MB, of which 15.9 M `{x, y}` points take about 760 MB), and the
 worker keeps the simulation view (1,091 MB, was 2,031) and the simulation's own state. Node
@@ -265,11 +293,18 @@ Each toward full detail and speed; each easy to revisit.
     building beside them) now share one array when a tiled place opens (about 90 MB).
 
 17. **3D round the camera** (Task 5, `src/render/focus.ts`). The 3D view of a place compiled by
-    detail builds road surfaces, paint, buildings, trees and street furniture only within 2 km of
-    the camera's target, and again round the target once it has moved 1 km; the ground and the
-    basemap carry on beyond. The 2D view places trees and street furniture only in the detail
+    detail builds road surfaces, paint, buildings, water, labels, trees and street furniture only
+    within 2 km of the camera's target, and again round the target once it has moved 1 km; the
+    ground and the basemap carry on beyond. The 2D view places trees and street furniture only in the detail
     area (they follow it when it moves), and the 3D view filters that placement by its own box.
-    In 3D the detail follows the camera's target as it follows the 2D view's centre. The place
+    The walk detail follows the 2D view at street zoom but not the 3D camera: a move compiles the
+    walk again and, since the 3D heights depend on the walk, rebuilds the whole 3D view with them,
+    at once (72 s at a 1 km move on the full square, and past the tab's heap at a 7 km one). In 3D,
+    walkers away from the detail keep their coarse walks until the 3D view builds by chunks. A
+    hidden 2D map draws a moved walk when it is shown again, not on top of the 3D build, and the
+    walk's shapes are clipped only against road surfaces and buildings near the walk. In 3D, one
+    tint is drawn per distinct place outline: the import gives one land-use outline to several
+    places (up to 9 km across), and their tints at one height striped the ground. The place
     tints and connector lines are drawn by tile too (166 MB on the main thread before), and street
     placement no longer keeps its per-ring edge boxes after it has run (162 MB).
 

@@ -458,6 +458,8 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
   /** TASK-523: draws the walk of a moved walk detail (`withWalkDetail`). */
   let moveWalkDetail: (next: CompiledCity) => void = () => {};
   let drawnWalk: CompiledCity['walk'] | undefined;
+  /** A walk detail moved while the map was hidden (3D shown): drawn when it is shown again. */
+  let hiddenWalkMove: CompiledCity | undefined;
   let pendingDetails: (() => void) | undefined;
   function drawDetails() {
     const details = pendingDetails;
@@ -945,6 +947,11 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
     setActive(next) {
       active = next;
       if (import.meta.env.MODE === 'test') canvas.dataset.active = String(active);
+      if (active && hiddenWalkMove) {
+        const moved = hiddenWalkMove;
+        hiddenWalkMove = undefined;
+        moveWalkDetail(moved);
+      }
       if (active) invalidate();
     },
     setCity(compiled, source, deferDetails = false) {
@@ -956,9 +963,12 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
         drawnWalk !== compiled.walk
       ) {
         drawnWalk = compiled.walk;
-        moveWalkDetail(compiled);
+        // TASK-523: on top of the 3D view's own build, the hidden map's would double the peak.
+        if (active) moveWalkDetail(compiled);
+        else hiddenWalkMove = compiled;
         return;
       }
+      hiddenWalkMove = undefined;
       compiled = paintedCity(compiled);
       const markingTheme = markingThemes[cityMarkingTheme(source)];
       // Versions identify edits within a city. Different source cities can share a version.

@@ -35,7 +35,8 @@ import { bundledRegionFocus, bundledRegionWindows, windowFor } from '../src/proj
 // Usage:
 //   node --experimental-strip-types --import ./bench/register.ts bench/region-perf.ts <out-dir>
 //     --place <id>[,<id>...] [--rounds N] [--frames N] [--import] [--no-browser] [--no-sim]
-//     [--sim-until 9] [--url http://localhost:5199/]
+//     [--sim-until 9] [--url http://localhost:5199/] [--window full|<window id>] [--shots <dir>]
+// --shots saves a screenshot of each camera path (the flyover's at its end) to <dir>.
 // Without --url it builds the app in test mode and serves it on port 5199.
 
 const args = process.argv.slice(2);
@@ -190,13 +191,26 @@ async function setShot(page: Page, shot: Shot) {
   await page.waitForTimeout(3000);
 }
 
-async function measureBrowser(page: Page, url: string, id: string, frames: number, rounds: number) {
-  // A region served as windows (plan Task 5a) opens the window nearest its focus: its frame.
-  const opens = bundledRegionWindows[id]
-    ? windowFor(bundledRegionWindows[id], bundledRegionFocus[id]!, (w) =>
-        existsSync(`fixtures/projects/${w}/core.cityflows.json.gz`),
-      )!.id
-    : id;
+async function measureBrowser(
+  page: Page,
+  url: string,
+  id: string,
+  frames: number,
+  rounds: number,
+  opening?: string,
+  shotDir?: string,
+) {
+  // A region served as windows (plan Task 5a) opens the window nearest its focus (or the one
+  // `--window` names; `full` is the whole square): its frame.
+  const opens = opening
+    ? opening === 'full'
+      ? id
+      : opening
+    : bundledRegionWindows[id]
+      ? windowFor(bundledRegionWindows[id], bundledRegionFocus[id]!, (w) =>
+          existsSync(`fixtures/projects/${w}/core.cityflows.json.gz`),
+        )!.id
+      : id;
   const { city } = await openBundled(opens);
   // Peak JS heap, sampled every second while the page answers: the main thread's (CDP) and the
   // tab's (`performance.memory`, which counts the workers too: the isolates of a renderer share
@@ -246,6 +260,7 @@ async function measureBrowser(page: Page, url: string, id: string, frames: numbe
   page.on('pageerror', (error) => errors.push(error.message));
   const address = new URL(url);
   address.searchParams.set('city', id);
+  if (opening) address.searchParams.set('window', opening);
   await page.goto(address.href, { waitUntil: 'domcontentloaded', timeout: 900_000 });
   const load = await (
     await page.waitForFunction(
@@ -305,6 +320,22 @@ async function measureBrowser(page: Page, url: string, id: string, frames: numbe
     await page.locator('canvas[data-view="3d"]').getAttribute('data-build-ms'),
   );
   await page.mouse.move(0, 400);
+  // Where the 3D view is built round, and the walk detail's moves so far (TASK-523).
+  const where = () =>
+    page.evaluate(() => ({
+      focus: document.querySelector<HTMLCanvasElement>('canvas[data-view="3d"]')?.dataset.focus,
+      // Each move clears the one before: the last one's start and length.
+      lastDetailMove: performance
+        .getEntriesByName('cityflows:detail-move')
+        .map((e) => [Math.round(e.startTime), Math.round(e.duration)]),
+    }));
+  console.info(
+    id,
+    '3d',
+    `tab heap ${Math.round(await heap())} MB`,
+    await where(),
+    new Date().toISOString(),
+  );
   const paths: Record<string, Record<string, number>> = {};
   const samples: Record<string, { intervals: number[]; gpus: number[] }> = {};
   for (let round = 0; round < rounds; round++) {
@@ -313,9 +344,20 @@ async function measureBrowser(page: Page, url: string, id: string, frames: numbe
       const s = await sampleFrames(page, frames, 30);
       (samples[name] ??= { intervals: [], gpus: [] }).intervals.push(...s.intervals);
       samples[name]!.gpus.push(...s.gpus);
+      if (shotDir && round === 0)
+        await page.screenshot({ path: join(shotDir, `${id}-${name}.png`) });
+      console.info(
+        id,
+        name,
+        `tab heap ${Math.round(await heap())} MB`,
+        await where(),
+        new Date().toISOString(),
+      );
     }
     await setShot(page, flyover[0]!);
     const s = await sampleFrames(page, 0, 0, flyover);
+    if (shotDir && round === 0)
+      await page.screenshot({ path: join(shotDir, `${id}-flyover-end.png`) });
     (samples.flyover ??= { intervals: [], gpus: [] }).intervals.push(...s.intervals);
     samples.flyover!.gpus.push(...s.gpus);
   }
@@ -456,7 +498,10 @@ async function main() {
         try {
           stage(
             'browser',
-            await Promise.race([measureBrowser(page, url!, id, frames, rounds), crashed]),
+            await Promise.race([
+              measureBrowser(page, url!, id, frames, rounds, option('window'), option('shots')),
+              crashed,
+            ]),
           );
         } catch (error) {
           stage('browser', { browserError: String(error) });

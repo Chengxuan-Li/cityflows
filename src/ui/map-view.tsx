@@ -699,17 +699,10 @@ export function MapView() {
             b = view.camera.screenToWorld({ x: canvas.clientWidth, y: canvas.clientHeight });
           if (Math.max(Math.abs(b.x - a.x), Math.abs(b.y - a.y)) <= DETAIL_VIEW_M)
             getState().moveDetail({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
-        } else if (
-          session?.compiled.detail &&
-          active3D &&
-          three &&
-          !busy &&
-          now - detailCheck > 1000
-        ) {
-          // In 3D, to where the camera looks: the 3D view builds round it (render/focus.ts).
-          detailCheck = now;
-          getState().moveDetail(three.getView().centre);
         }
+        // Not in 3D: a move there compiles the walk and builds the 3D view again with new heights,
+        // all at once (72 s on the full square, past the tab's heap at a 7 km move). Until the 3D
+        // view builds by chunks, walkers away from the detail keep their coarse walks there.
         const elapsedS = Math.max(0, now - lastFrame) / 1000;
         lastFrame = now;
         // TASK-198: a city being opened is drawn while its trips and engine load; its session
