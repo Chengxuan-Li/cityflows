@@ -469,6 +469,27 @@ Each toward full detail and speed; each easy to revisit.
     to 12 m, as on the 2D map. Other places are pixel-identical (Altstadt in 2D, Standard at
     0.9, 3 and 30 km, Model city).
 
+28. **The region's 3,058 validation warnings are the data's, not the tiling's** (triage only,
+    nothing fixed; coordinator, 2026-12-12). Warnings by code on the full square, with those
+    within 150 m of the square's edge and those outside the walk detail (49 cells), against the
+    Altstadt place (`luebeck`, 65 km of road; the region has 3,257 km):
+
+    | code | region | at the edge | outside the detail | per 100 km of road | Altstadt per 100 km |
+    |---|---|---|---|---|---|
+    | `road_too_short` | 1,334 | 20 | 670 | 41 | 177 |
+    | `dead_end` | 1,238 | 7 | 655 | 38 | 145 |
+    | `lot_stalls_unreachable` | 423 | 3 | 276 | 13 | 15 |
+    | `signal_unserved_movement` | 33 | 0 | 10 | 1 | 0 |
+    | `parking_no_exit` | 23 | 3 | 9 | 0.7 | 12 |
+    | `connector_unreachable` | 4 | 0 | 0 | | |
+    | `disconnected_component` (2,151 lanes), `node_no_movements`, `inferred_attributes` | 1 each | 0 | 1 each | | |
+
+    Only 33 lie at the square's edge, and the warnings split evenly between the walk detail and
+    the coarse rest, so neither the edge nor the walk cutoff makes them. They come at a quarter of
+    the Altstadt's rate per km of road (the Altstadt's dense junctions give short roads and more
+    dead ends), so they are the same OSM conditions spread over 50 times the road. The info
+    notes (8,129 `reference_eased`, 258 `lane_requires_merge`) are not counted in the 3,058.
+
 ## Known gaps after Phase B
 
 - **EDHL's last turn of the day.** In the bundled region's airside day (05:00 to 23:00, no road
