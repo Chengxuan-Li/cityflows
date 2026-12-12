@@ -17,6 +17,7 @@ import {
   Vector2,
   type Material,
 } from 'three';
+import { finish } from './steps';
 import {
   areaD,
   booleanOpD,
@@ -414,7 +415,13 @@ const ease = (s: number) => (1 - Math.cos(Math.PI * s)) / 2;
 /** The fraction of a slope's width at which the cosine has dropped `d` of its depth. */
 const easeAt = (d: number) => Math.acos(1 - 2 * Math.min(1, Math.max(0, d))) / Math.PI;
 
-export function buildWater(
+export function buildWater(...args: Parameters<typeof buildWaterSteps>) {
+  return finish(buildWaterSteps(...args));
+}
+
+/** `buildWater` a ring at a time (steps.ts): a place built round the camera builds its next
+ * focus's water while the last one draws (TASK-523). */
+export function* buildWaterSteps(
   roads: Record<string, Road>,
   features: readonly ContextFeature[],
   palette: MapPalette,
@@ -422,6 +429,7 @@ export function buildWater(
 ) {
   const start = performance.now();
   const { outline, rings: outlineRings } = outlineOf(features);
+  yield 'outline';
   const buildings = features.flatMap((f) =>
     f.kind === 'area' && f.class === 'building' ? ringSegments(f.rings[0]!, false) : [],
   );
@@ -465,16 +473,19 @@ export function buildWater(
     canalLines.map((c) => c.half),
   );
   const land = landAt(features, palette);
+  yield 'indexes';
 
   // The plan: every ring rounded, keeping the mean width of the polygon it bounds in the OSM
   // outline. A rounding stays within its corner's triangle, so rings that did not cross do not.
-  const rings = outlineRings.map(({ points, widthM }) => {
+  const rings: { points: Vec2[]; widthM: number; deviationM: number }[] = [];
+  for (const { points, widthM } of outlineRings) {
+    yield 'rounding';
     const deviation = Math.min(2.5, Math.max(0.3, 0.1 * widthM));
     const rounded = smoothRing(points, Math.min(40, Math.max(6, 1.5 * widthM)), (p) =>
       piers.near(p, 1) || beaches.near(p, 1) ? 0 : hard.near(p, 0) ? 0.3 : deviation,
     );
-    return { points: rounded, widthM, deviationM: deviation };
-  });
+    rings.push({ points: rounded, widthM, deviationM: deviation });
+  }
   const shore = segmentIndex(rings.flatMap((ring) => ringSegments(ring.points, true)));
 
   /** A pier's side is a wall and a beach slopes in sand. Then a building, a road or a paved
@@ -559,6 +570,7 @@ export function buildWater(
   /** The land colour beside each piece, for the land given back at the rounded corners. */
   const sides: { at: Vec2; colour: Color }[] = [];
   for (const ring of rings) {
+    yield 'sides';
     const waterM = waterLevelM(ring.widthM);
     const footM = waterM - 0.6;
     const slopeM = Math.min(8, Math.max(0.8, 0.3 * ring.widthM));
@@ -584,6 +596,7 @@ export function buildWater(
     const pieces: { a: Vec2; n: Vec2; bank: Bank; land: Color }[] = [];
     const pts = ring.points;
     for (let i = 0; i < pts.length; i++) {
+      if (i % 200 === 199) yield 'banks';
       const a = pts[i]!,
         b = pts[(i + 1) % pts.length]!;
       const length = Math.hypot(b.x - a.x, b.y - a.y);
@@ -606,6 +619,7 @@ export function buildWater(
         else stats.slopeM += length / count;
       }
     }
+    yield 'banks';
     // Each piece start's profile, along the mean of its two pieces' normals (mitred): a wall's
     // where either piece is walled, else the slope's, its width halved until its foot crosses no
     // shore.
@@ -649,6 +663,7 @@ export function buildWater(
       });
       return { along, points, shading, walled };
     });
+    yield 'banks';
     const slopeTone = (bank: Bank, landColour: Color, s: number, y: number) => {
       const top = landColour.clone().lerp(bank === 'beach' ? sand : grass, Math.min(1, s / 0.35));
       if (y >= waterM + DAMP_M - 1e-6) return top;
@@ -748,7 +763,9 @@ export function buildWater(
   if (!sides.length) nearest.add(0, 0, 0, 0);
   nearest.finish();
   const mask: number[] = [];
+  let masked = 0;
   for (const t of apron) {
+    if (++masked % 500 === 0) yield 'mask';
     const centre = { x: (t[0]!.x + t[1]!.x + t[2]!.x) / 3, y: (t[0]!.y + t[1]!.y + t[2]!.y) / 3 };
     const colour = sides[nearest.neighbors(centre.x, centre.y, 1)[0]!]?.colour ?? c(0);
     triangle(
@@ -774,6 +791,7 @@ export function buildWater(
     fetch: number[] = [];
   const levels: WaterLevel[] = [];
   for (const outer of rings.filter((r) => areaD(r.points) > 0)) {
+    yield 'levels';
     const holes = rings.filter(
       (r) => areaD(r.points) < 0 && pointInPolygon(r.points[0]!, closed(outer.points)),
     );

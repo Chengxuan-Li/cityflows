@@ -1,4 +1,5 @@
 import { focusSource, inFocus, type Focus } from '../render/focus';
+import { finish } from './steps';
 import {
   CanvasTexture,
   DoubleSide,
@@ -1112,6 +1113,10 @@ export type LabelCounts = Record<'street' | 'station' | 'stop' | 'place' | 'glyp
 
 /** The 3D label layer: placement when the camera settles, two instanced draws (halos, then
  * fills). */
+/** `Labels3D.prepare`'s result. */
+export type PreparedLabels =
+  ReturnType<Labels3D['prepare']> extends Generator<unknown, infer R, unknown> ? R : never;
+
 export class Labels3D {
   readonly group = new Group();
   private atlas: LabelAtlas | undefined;
@@ -1186,19 +1191,28 @@ export class Labels3D {
     heights: ReturnType<typeof cityHeights>,
     focus?: Focus,
   ) {
+    this.apply(finish(this.prepare(city, source, heights, focus)));
+  }
+
+  /** What `setCity` computes, a part at a time (steps.ts): a refocus prepares its labels while
+   * the old focus draws (TASK-523), then `apply`s them. */
+  *prepare(
+    city: CompiledCity,
+    source: CityGeometry,
+    heights: ReturnType<typeof cityHeights>,
+    focus?: Focus,
+  ) {
     // TASK-523: on a place built round the camera (render/focus.ts), the labels and occluders
     // there; a refocus filters the city's candidates again.
     const focused = focusSource(source, focus);
+    let { all, candidates, areas } = this;
     if (city !== this.city || source !== this.source || focus !== this.focus) {
-      if (city !== this.city || source !== this.source) this.all = labelCandidates(city, source);
-      this.candidates = focus
-        ? this.all.filter((c) => inFocus(focus, 'line' in c ? c.line : [c.pos]))
-        : this.all;
-      this.areas = pointAreas(city, focused, this.candidates);
+      if (city !== this.city || source !== this.source) all = labelCandidates(city, source);
+      yield 'candidates';
+      candidates = focus ? all.filter((c) => inFocus(focus, 'line' in c ? c.line : [c.pos])) : all;
+      areas = pointAreas(city, focused, candidates);
+      yield 'areas';
     }
-    this.city = city;
-    this.source = source;
-    this.focus = focus;
     // A street label sits on the road surface: decks and ramps at their height.
     const surface = new Map<Vec2, number>();
     for (const road of city.roads) {
@@ -1215,12 +1229,20 @@ export class Labels3D {
         ),
       );
     }
-    this.pointHeight = (p) => heights.terrain.groundAt(p.x, p.y);
-    this.lines = sampleLines(this.candidates, (p) => surface.get(p) ?? this.pointHeight(p));
-    this.buildings = new Occluders(
+    yield 'surface';
+    const pointHeight = (p: Vec2) => heights.terrain.groundAt(p.x, p.y);
+    const lines = sampleLines(candidates, (p) => surface.get(p) ?? pointHeight(p));
+    yield 'lines';
+    const buildings = new Occluders(
       buildingPrisms(focused.context?.features ?? [], heights.terrain, city.walk),
     );
-    this.decks = new Occluders(deckPrisms(city, heights));
+    yield 'buildings';
+    const decks = new Occluders(deckPrisms(city, heights));
+    return { city, source, focus, all, candidates, areas, pointHeight, lines, buildings, decks };
+  }
+
+  apply(prepared: PreparedLabels) {
+    Object.assign(this, prepared);
     this.placed = [];
     this.placedCurrent = false;
     this.fill();

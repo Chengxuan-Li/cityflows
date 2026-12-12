@@ -208,7 +208,7 @@ export function* buildMarkingsSteps(
   };
   for (const road of city.roads) {
     if (!inFocus(focus, road.surface)) continue;
-    if (++done % 16 === 0) yield;
+    if (++done % 16 === 0) yield 'markings';
     const geometry = roadMarkingGeometry(city, road, source, markingTheme);
     const profile = heights.roads[road.idx]!;
     target = terrain && profile.crossfall ? land : raised;
@@ -225,7 +225,7 @@ export function* buildMarkingsSteps(
   }
   for (const node of city.nodes) {
     if (!inFocus(focus, [node.pos])) continue;
-    if (++done % 16 === 0) yield;
+    if (++done % 16 === 0) yield 'markings';
     const z = heights.nodes[node.idx]!;
     const followsGround = terrain && source.nodes[node.id]?.layer === 0;
     const ground = followsGround ? terrain.groundAt(node.pos.x, node.pos.y) : 0;

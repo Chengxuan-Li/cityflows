@@ -529,7 +529,7 @@ export function* buildContextSteps(
     );
   }
   for (const feature of [...features].sort((a, b) => rank(a) - rank(b))) {
-    if (++built % 16 === 0) yield;
+    if (++built % 16 === 0) yield 'context';
     if (feature.kind === 'point' || feature.class === 'tree_row') continue;
     if (feature.class === 'city_wall' || feature.class === 'city_gate') {
       const ring = strip(feature.line, -1, 1);
@@ -687,8 +687,12 @@ export function* buildContextSteps(
     );
     ground.push(paint(geometry, color));
   }
-  const legacy = windowInfo(merged(buildings)),
-    details = merged(detailed);
+  yield 'context';
+  const legacy = windowInfo(merged(buildings));
+  yield 'merge buildings';
+  const details = merged(detailed);
+  yield 'merge details';
+  const groundGeometry = merged(ground);
   return {
     buildings: legacy,
     detailedBuildings: details,
@@ -699,7 +703,7 @@ export function* buildContextSteps(
       plain: legacy.getAttribute('position').count / 3,
       detailed: details.getAttribute('position').count / 3,
     },
-    ground: merged(ground),
+    ground: groundGeometry,
     buildingCount,
     groundCount,
   };

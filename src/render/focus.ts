@@ -68,27 +68,47 @@ export function focusSource(source: CityGeometry, focus: Focus | undefined): Cit
 }
 
 /** The trees and street furniture of `placeDetails` that stand in `focus`. */
-export function focusDetails<
-  T extends {
-    trees: { trees: readonly { pos: Vec2 }[] };
-    street: {
-      lamps: readonly { pos: Vec2 }[];
-      signs: readonly { pos: Vec2 }[];
-      curbs: readonly { points: Vec2[] }[];
-    };
-  },
->(details: T, focus: Focus | undefined): T {
+export function focusDetails<T extends Details>(details: T, focus: Focus | undefined): T {
+  const steps = focusDetailsSteps(details, focus);
+  for (;;) {
+    const step = steps.next();
+    if (step.done) return step.value;
+  }
+}
+
+type Details = {
+  trees: { trees: readonly { pos: Vec2 }[] };
+  street: {
+    lamps: readonly { pos: Vec2 }[];
+    signs: readonly { pos: Vec2 }[];
+    curbs: readonly { points: Vec2[] }[];
+  };
+};
+
+/** `focusDetails` a few thousand at a time (render3d/steps.ts): a refocus does it while the
+ * last focus draws. */
+export function* focusDetailsSteps<T extends Details>(
+  details: T,
+  focus: Focus | undefined,
+): Generator<unknown, T, unknown> {
   if (!focus) return details;
   const near = (p: Vec2) =>
     p.x >= focus.minX && p.x <= focus.maxX && p.y >= focus.minY && p.y <= focus.maxY;
+  function* keep<I>(items: readonly I[], test: (item: I) => boolean) {
+    const kept: I[] = [];
+    for (let i = 0; i < items.length; i++) {
+      if (i % 8000 === 7999) yield 'focusing';
+      if (test(items[i]!)) kept.push(items[i]!);
+    }
+    return kept;
+  }
+  const trees = yield* keep(details.trees.trees, (t) => near(t.pos));
+  const lamps = yield* keep(details.street.lamps, (l) => near(l.pos));
+  const signs = yield* keep(details.street.signs, (s) => near(s.pos));
+  const curbs = yield* keep(details.street.curbs, (c) => inFocus(focus, c.points));
   return {
     ...details,
-    trees: { ...details.trees, trees: details.trees.trees.filter((t) => near(t.pos)) },
-    street: {
-      ...details.street,
-      lamps: details.street.lamps.filter((l) => near(l.pos)),
-      signs: details.street.signs.filter((s) => near(s.pos)),
-      curbs: details.street.curbs.filter((c) => inFocus(focus, c.points)),
-    },
+    trees: { ...details.trees, trees },
+    street: { ...details.street, lamps, signs, curbs },
   };
 }

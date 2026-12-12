@@ -14,6 +14,7 @@ import {
   SRGBColorSpace,
 } from 'three';
 import { computeVertexNormals, mergeVertices } from './buffers';
+import { finish } from './steps';
 import { cumulativeLengths, parallelOffset } from '../geo/polyline';
 import type { CompiledCity } from '../network';
 import {
@@ -65,13 +66,20 @@ function curbStations(a: number[][], b: number[][]) {
 }
 
 /** A 20cm strip with a 12cm top and vertical faces, sampled along the shared broken edge. */
-export function buildCurbs(
+export function buildCurbs(...args: Parameters<typeof buildCurbsSteps>) {
+  return finish(buildCurbsSteps(...args));
+}
+
+/** `buildCurbs` a few curbs at a time (steps.ts; TASK-523's refocus). */
+function* buildCurbsSteps(
   curbs: readonly Curb[],
   city: CompiledCity,
   heights: ReturnType<typeof cityHeights>,
 ) {
   const positions: number[] = [];
+  let done = 0;
   for (const curb of curbs) {
+    if (++done % 32 === 0) yield 'curbs';
     const half = curb.halfWidthM ?? 0.1;
     const a = parallelOffset(curb.points, -half),
       b = parallelOffset(curb.points, half);
@@ -137,6 +145,7 @@ export function buildCurbs(
     new Float32BufferAttribute(positions, 3),
   );
   computeVertexNormals(geometry);
+  yield 'curb normals';
   const indexed = mergeVertices(geometry);
   geometry.dispose();
   return indexed;
@@ -222,7 +231,13 @@ function signTexture(rules: readonly SignRule[], theme: ReturnType<typeof placeS
   return texture;
 }
 
-export function buildStreet(
+export function buildStreet(...args: Parameters<typeof buildStreetSteps>) {
+  return finish(buildStreetSteps(...args));
+}
+
+/** `buildStreet` a part at a time (steps.ts): a refocus builds its furniture while the last
+ * focus draws (TASK-523). */
+export function* buildStreetSteps(
   street: ReturnType<typeof placeStreet>,
   city: CompiledCity,
   heights: ReturnType<typeof cityHeights>,
@@ -257,6 +272,7 @@ export function buildStreet(
     light.push({ base });
   });
   lamps.add(poles, heads);
+  yield 'lamps';
   /** Where each lamp's light falls: a pool on the road beside it and a halo at its head. */
   const lampLights = street.lamps.map((lamp, i) => {
     // Generated heads reach over the road; mapped lamps carry no heading, so their pool centres
@@ -318,8 +334,9 @@ export function buildStreet(
     });
     signs.add(faces);
   }
+  yield 'signs';
   const curbs = new Mesh(
-    buildCurbs(street.curbs, city, heights),
+    yield* buildCurbsSteps(street.curbs, city, heights),
     new MeshLambertMaterial({ color: 0xc9c9bb }),
   );
   group.add(lamps, signs, curbs);

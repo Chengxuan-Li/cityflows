@@ -375,6 +375,30 @@ Each toward full detail and speed; each easy to revisit.
     has moved on by then starts the next. First reading on the full square, 5 km move: 4.1 s of
     work over 6.5 s, then a 1.6 s swap (street furniture, trees, water, labels and the GPU
     upload) that is still one long frame, to cut next.
+23. **The swap frame: everything a focus draws is built in the slices, the swap only adds it**
+    (`focusSteps` in `src/render3d/scene.ts`). The water (`buildWaterSteps`, a shore ring and a
+    few hundred bank pieces a step), the labels (`Labels3D.prepare`, then `apply`), the trees'
+    focus filter and clearance, and the street furniture (`buildStreetSteps`, curbs 32 a step)
+    now run in the refocus after the geometry. The water's banks look at the roads and walks in
+    the focus only. Each part's longest step is in `canvas.dataset.refocusSteps`, the swap's
+    parts in `swapStages`, the first frame after it in `afterSwapMs`. Readings on the full square
+    (untimed, shared machine; two Standard and two Model city moves of 3.6 to 6.4 km):
+
+    | | before (786cceb6) | after |
+    |---|---|---|
+    | swap frame | 1,215 to 1,924 ms | 27 to 48 ms |
+    | first frame after it | 12 to 56 ms | 12 to 46 ms |
+    | longest refocus slice | not measured (2.9 to 3.4 s, see below) | 132 to 669 ms |
+    | work / wall | 3.8 to 6.8 s / 6.2 to 11.5 s | 2.9 to 4.9 s / 4.1 to 9.1 s |
+
+    The labels found a 3 s step in every refocus: `liftCanopies` keyed the footbridge model on
+    the focus's source, a new object each time, so the whole region's footbridge model was made
+    again per refocus (and twice on opening 3D). It is now made on the whole source
+    (`buildMapContextSteps`' `whole`), and the scene keeps one drawn source a build
+    (`renderedSource`). What is left over 100 ms is mostly a major collection of the ~5 GB heap
+    landing in a step (the same step reads 20 to 30 ms on other moves); that belongs to the
+    memory work (compile once). Other places are unchanged: without a focus every part runs at
+    once as before.
 
 ## Known gaps after Phase B
 

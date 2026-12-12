@@ -145,6 +145,7 @@ export function* buildGeometrySteps(
   city = paintedCity(city);
   let done = 0;
   const heights = built ?? cityHeights(city, source);
+  const whole = source;
   source = focusSource(source, focus);
   const surfaces: number[] = [],
     slabs: number[] = [],
@@ -155,7 +156,7 @@ export function* buildGeometrySteps(
   const piers: { x: number; y: number; height: number; base: number }[] = [];
   for (const road of city.roads) {
     if (!inFocus(focus, road.surface)) continue;
-    if (++done % 16 === 0) yield;
+    if (++done % 16 === 0) yield 'roads';
     const height = heights.roads[road.idx]!;
     const surfaceTarget = height.crossfall ? landSurfaces : surfaces;
     const crossingTarget = height.crossfall ? landCrossings : crossings;
@@ -196,7 +197,7 @@ export function* buildGeometrySteps(
     !!source.terrain && source.nodes[city.nodes[node]!.id]!.layer === 0;
   for (const node of city.nodes) {
     if (!inFocus(focus, [node.pos])) continue;
-    if (++done % 16 === 0) yield;
+    if (++done % 16 === 0) yield 'nodes';
     const z = heights.nodes[node.idx]!;
     const ground = heights.terrain.groundAt(node.pos.x, node.pos.y);
     // TASK-347: a node drawn as road draws its strip, a junction group its one surface at its
@@ -234,8 +235,9 @@ export function* buildGeometrySteps(
         }
   }
   const placeGeometry = yield* buildPlacesSteps(city, source, heights, palette);
-  yield;
+  yield 'places-end';
   const { heads, supports } = signalLayout(city, heights);
+  yield 'signals';
   if (source.terrain)
     for (const part of [...heads, ...supports]) {
       const road = city.roads['road' in part ? part.road : city.lanes[part.lane]!.road]!;
@@ -259,19 +261,26 @@ export function* buildGeometrySteps(
     parts[2]?.dispose();
     return indexTerrain(result);
   };
-  const context = yield* buildMapContextSteps(city, source, heights, omitContextGround, palette);
-  yield;
+  const context = yield* buildMapContextSteps(
+    city,
+    source,
+    heights,
+    omitContextGround,
+    palette,
+    whole,
+  );
+  yield 'context-end';
   const surfaceGeometry = terrainBuffer(surfaces, landSurfaces, true, flatAreas);
   const positions = surfaceGeometry.getAttribute('position');
   const uv = new Float32BufferAttribute(new Float32Array(positions.count * 2), 2);
   for (let i = 0; i < positions.count; i++)
     uv.setXY(i, positions.getX(i) / 2.56, positions.getZ(i) / 2.56);
   surfaceGeometry.setAttribute('uv', uv);
-  yield;
+  yield 'surfaces';
   // In the order the object these went into made them (the geometries' ids).
   const slabGeometry = buffer(slabs);
   const markings = yield* buildMarkingsSteps(city, source, heights, focus);
-  yield;
+  yield 'markings-end';
   const crossingGeometry = terrainBuffer(crossings, landCrossings);
   const airside = source.airport ? buildAirside(source, heights) : undefined;
   return {
@@ -396,14 +405,16 @@ function* buildPlacesSteps(
     for (let i = start; i < places.length; i += 3) colors.push(r, g, b);
   };
   const clean = city.detail ? cleanPlaceAreas(city, source) : undefined;
+  yield 'clean';
   for (const area of clean ?? []) {
     const start = places.length;
     for (let i = 0; i < area.triangles.length; i += 2)
       places.push(area.triangles[i]!, -0.02, area.triangles[i + 1]!);
     tint(area.kind, start);
   }
+  yield 'clean-tints';
   for (const place of clean ? [] : city.places) {
-    if (++done % 32 === 0) yield;
+    if (++done % 32 === 0) yield 'places-loop';
     if (source.places[place.id]!.station?.platforms.length) continue;
     const shape = source.places[place.id]!.shape;
     const ring =
@@ -467,11 +478,15 @@ function* buildMapContextSteps(
   heights: Heights,
   omitContextGround: boolean,
   palette: MapPalette,
+  /** TASK-523: the place's whole source, round the camera: the footbridge model (canopies) is
+   * made and cached on it, not on each focus's. */
+  whole = source,
 ) {
+  const lifted = liftCanopies(city, whole, heights, source.context?.features ?? []);
+  const features = lifted.filter((f) => !city.rail || (f.class !== 'rail' && f.class !== 'tram'));
+  yield 'canopies';
   const context = yield* buildContextSteps(
-    liftCanopies(city, source, heights, source.context?.features ?? []).filter(
-      (f) => !city.rail || (f.class !== 'rail' && f.class !== 'tram'),
-    ),
+    features,
     heights.terrain,
     !omitContextGround,
     palette,

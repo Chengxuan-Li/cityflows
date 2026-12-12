@@ -61,6 +61,7 @@ import {
 } from './context';
 import {
   buildWater,
+  buildWaterSteps,
   nearestLevel,
   setReflective,
   shoreDistance,
@@ -90,7 +91,7 @@ import { tramStopSize } from '../render/tram-stops';
 import { buildVegetation, surfaceTexture, treeDetailM, type TreeLook } from './vegetation';
 import { vegetationClearance, type placeTrees, type Tree } from '../render/vegetation';
 import { placeDetails, type placeStreet } from '../render/street';
-import { buildStreet } from './street';
+import { buildStreet, buildStreetSteps } from './street';
 import { Vehicles3D } from './vehicles';
 import { buildWalkSignals, Walkers3D } from './walkers';
 import { clipGround, groundMesh } from './terrain';
@@ -127,12 +128,13 @@ import { paintedCity } from '../render/road-paint';
 import {
   detailFocus,
   focusAround,
-  focusDetails,
+  focusDetailsSteps,
   focusSource,
   FOCUS_MOVE_M,
+  inFocus,
   type Focus,
 } from '../render/focus';
-import { Labels3D, loadLabelAtlas } from './labels';
+import { Labels3D, loadLabelAtlas, type PreparedLabels } from './labels';
 import type { DebugSettings } from '../render/debug-settings';
 import { flatHeights, type DebugHeights, type DebugPalette } from '../render/debug-geometry';
 import { DebugPasses } from './debug-passes';
@@ -174,7 +176,7 @@ import { Clouds } from './clouds';
 import { Precipitation } from './precipitation';
 import { rooftopPropsSteps, type rooftopProps } from './rooftops';
 import { greenerySteps, type greenery } from './greenery';
-import { advance, type Steps } from './steps';
+import { advance, finish, type Steps } from './steps';
 import { detailRanges, projector3D, sceneHeights } from './debug-scene';
 
 /** Whether `style` draws roof props and greenery near the camera (docs/decisions/2026-12-08-map-styles.md). */
@@ -251,6 +253,33 @@ function disposeObject(root: Object3D) {
 const REFOCUS_BUDGET_MS = 8;
 /** TASK-523: how far in from the focus's edge its buildings start to sink (`fadeToFocus`). */
 const FOCUS_FADE_M = 500;
+
+/** `steps`, keeping in `longest[name]` the longest of their steps (ms). */
+function* timedSteps<T>(name: string, steps: Steps<T>, longest: Record<string, number>): Steps<T> {
+  for (;;) {
+    const start = performance.now();
+    const step = steps.next();
+    const key = step.done ? `${name}:end` : `${name}:${String(step.value ?? '')}`;
+    longest[key] = Math.max(longest[key] ?? 0, Math.round(performance.now() - start));
+    if (step.done) return step.value;
+    yield;
+  }
+}
+
+/** TASK-523: a new focus, built (`Scene3D.focusSteps`) and waiting to be swapped in. */
+type FocusParts = {
+  geometry: NonNullable<Scene3D['geometry']>;
+  palette: MapPalette;
+  water: Water | undefined;
+  labels: PreparedLabels;
+  details: {
+    details: ReturnType<typeof placeDetails>;
+    trees: Tree[];
+    street: ReturnType<typeof buildStreet>;
+    placementMs: number;
+    streetMs: number;
+  };
+};
 
 export class Scene3D {
   private readonly scene = new Scene();
@@ -336,12 +365,19 @@ export class Scene3D {
   private source: CityGeometry | undefined;
   private geometry: ReturnType<typeof buildGeometry> | undefined;
   /** TASK-523: the next focus, built a few milliseconds a frame while the last one draws. */
+  /** `setCity`'s source as drawn (`withRoundaboutIslands`, terrain as set): one object a build,
+   * so what is cached on it (the footbridge model) holds across a refocus (TASK-523). */
+  private renderedSource: CityGeometry | undefined;
+  /** When the last focus swap ended: the frame after it is timed (`afterSwapMs`). */
+  private swappedAt: number | undefined;
   private refocus:
     | {
         focus: Focus;
         startMs: number;
         workMs: number;
-        steps: Steps<NonNullable<Scene3D['geometry']>>;
+        /** The longest slice: what the old focus's frames carry at most. */
+        sliceMs: number;
+        steps: Steps<FocusParts>;
       }
     | undefined;
   /** TASK-523: the far layer of a place built round the camera (far.ts). */
@@ -607,6 +643,7 @@ export class Scene3D {
     const renderedSource = withRoundaboutIslands(
       this.terrainEnabled ? source : { ...source, terrain: undefined },
     );
+    this.renderedSource = renderedSource;
     this.builtPalette = this.palette;
     // TASK-523: the old build's arrays go before the new one is made, not after (a disposed
     // geometry keeps its arrays while referenced): on a large place both did not fit at once.
@@ -878,28 +915,22 @@ export class Scene3D {
     ) {
       const focus = focusAround({ x: aim.x, y: aim.z });
       const source = this.source;
-      const rendered = withRoundaboutIslands(
-        this.terrainEnabled ? source : { ...source, terrain: undefined },
-      );
+      const rendered = this.renderedSource!;
       this.refocus = {
         focus,
         startMs: performance.now(),
         workMs: 0,
-        steps: buildGeometrySteps(
-          this.city,
-          rendered,
-          true,
-          this.palette,
-          focus,
-          this.geometry.heights,
-        ),
+        sliceMs: 0,
+        steps: this.focusSteps(this.city, source, rendered, focus, this.geometry.heights),
       };
     }
     if (!this.refocus) return;
     const sliceStart = performance.now();
     const built = advance(this.refocus.steps, REFOCUS_BUDGET_MS);
     const refocus = this.refocus;
-    refocus.workMs += performance.now() - sliceStart;
+    const sliceMs = performance.now() - sliceStart;
+    refocus.workMs += sliceMs;
+    refocus.sliceMs = Math.max(refocus.sliceMs, sliceMs);
     if (!built) {
       this.invalidate();
       return;
@@ -910,19 +941,66 @@ export class Scene3D {
     this.canvas.dataset.refocus = JSON.stringify({
       workMs: Math.round(refocus.workMs),
       wallMs: Math.round(performance.now() - refocus.startMs),
+      sliceMs: Math.round(refocus.sliceMs),
       swapMs: Number(this.canvas.dataset.swapMs),
     });
   }
 
   /** TASK-523: the focus's objects made again from `geometry`, built round `focus`. */
-  private swapFocus(focus: Focus, geometry: NonNullable<Scene3D['geometry']>) {
-    const start = performance.now();
-    const city = this.city!,
-      source = this.source!;
-    const renderedSource = withRoundaboutIslands(
-      this.terrainEnabled ? source : { ...source, terrain: undefined },
+  /** TASK-523: everything a new focus draws, built a part at a time while the old one draws:
+   * the geometry, the water, the labels and the trees and street furniture. */
+  private *focusSteps(
+    city: CompiledCity,
+    source: CityGeometry,
+    rendered: CityGeometry,
+    focus: Focus,
+    heights: NonNullable<Scene3D['geometry']>['heights'],
+  ) {
+    const palette = this.palette;
+    // The longest step of each part (bench/region-perf.ts reads `refocusSteps`).
+    const longest: Record<string, number> = {};
+    const geometry = yield* timedSteps(
+      'geometry',
+      buildGeometrySteps(city, rendered, true, palette, focus, heights),
+      longest,
     );
+    const water = rendered.terrain
+      ? undefined
+      : yield* timedSteps(
+          'water',
+          this.waterSteps(focusSource(rendered, focus), palette, focus),
+          longest,
+        );
+    const labels = yield* timedSteps(
+      'labels',
+      this.labels.prepare(city, source, geometry.heights, focus),
+      longest,
+    );
+    const details = yield* timedSteps(
+      'details',
+      this.detailSteps(city, source, rendered, geometry, focus),
+      longest,
+    );
+    this.canvas.dataset.refocusSteps = JSON.stringify(longest);
+    return { geometry, palette, water, labels, details };
+  }
+
+  private swapFocus(focus: Focus, parts: FocusParts) {
+    const { geometry } = parts;
+    const start = performance.now();
+    // Where the swap's time goes (bench/region-perf.ts reads `swapStages`).
+    const stages: Record<string, number> = {};
+    let last = start;
+    const lap = (name: string) => {
+      const now = performance.now();
+      stages[name] = Math.round(now - last);
+      last = now;
+    };
+    const city = this.city!,
+      source = this.source!,
+      renderedSource = this.renderedSource!;
     this.disposeFocused();
+    lap('dispose');
     this.focus = focus;
     if (this.far) setFarFocus(this.far.layer, focus, FOCUS_FADE_M);
     this.canvas.dataset.focus = `${focus.centre.x.toFixed(0)},${focus.centre.y.toFixed(0)}`;
@@ -930,24 +1008,38 @@ export class Scene3D {
     this.parkedCars?.setFocus(focus);
     this.updateParkedDataset();
     this.addSurfaces(city, geometry);
-    this.addDetails(city, source, renderedSource, geometry);
+    lap('surfaces');
+    this.addDetails(city, source, renderedSource, geometry, parts.details);
+    lap('details');
     this.addGround(geometry, true);
+    lap('ground');
+    // The water was built in the old palette if it changed meanwhile: built again in this one.
+    if (parts.water && parts.palette !== this.palette)
+      for (const mesh of [parts.water.body, parts.water.footprint, parts.water.surface])
+        disposeObject(mesh);
     this.water = renderedSource.terrain
       ? undefined
-      : this.addWater(focusSource(renderedSource, focus), this.palette);
+      : parts.water && parts.palette === this.palette
+        ? this.attachWater(parts.water)
+        : this.addWater(focusSource(renderedSource, focus), this.palette);
     this.applyWater();
+    lap('water');
     this.setBelowGround(this.belowGround);
-    this.labels.setCity(city, source, geometry.heights, focus);
+    this.labels.apply(parts.labels);
     this.updateLabelDataset();
+    lap('labels');
     this.lastSignalKey = '';
     this.collectFurniture();
     this.applyCasters();
     this.lightKey = '';
     this.applyLight();
+    lap('light');
     this.compilePending = true;
     this.shadowView = '';
     this.invalidate();
     this.canvas.dataset.swapMs = (performance.now() - start).toFixed(1);
+    this.canvas.dataset.swapStages = JSON.stringify(stages);
+    this.swappedAt = performance.now();
   }
 
   /** Drops the focus's objects (`swapFocus`). */
@@ -1044,41 +1136,59 @@ export class Scene3D {
   }
 
   /** Trees, street furniture, night lights, slabs and paint. */
+  /** The focus's trees and street furniture before they are drawn (`addDetails`), a part at a
+   * time: a refocus prepares them while the old focus draws (TASK-523). */
+  private *detailSteps(
+    city: CompiledCity,
+    source: CityGeometry,
+    renderedSource: CityGeometry,
+    geometry: NonNullable<Scene3D['geometry']>,
+    focus: Focus | undefined,
+  ) {
+    const placementStart = performance.now();
+    const details = yield* focusDetailsSteps(placeDetails(city, source, detailFocus(city)), focus);
+    yield 'placed';
+    // TASK-509: none in a rail cutting, where the ground is open; none reaching a track bed.
+    const clear = this.vegetationClear();
+    const trees: Tree[] = [];
+    for (const [i, t] of details.trees.trees.entries()) {
+      if (i % 500 === 499) yield 'clearing';
+      if (clear(t.pos, t.crownM / 2, t.source === 'osm' || t.source === 'row')) trees.push(t);
+    }
+    const placementMs = performance.now() - placementStart;
+    yield 'cleared';
+    const streetStart = performance.now();
+    const street = yield* buildStreetSteps(details.street, city, geometry.heights);
+    yield 'street';
+    street.signs.add(buildBeacons(city, renderedSource, geometry.heights));
+    return { details, trees, street, placementMs, streetMs: performance.now() - streetStart };
+  }
+
   private addDetails(
     city: CompiledCity,
     source: CityGeometry,
     renderedSource: CityGeometry,
     geometry: NonNullable<Scene3D['geometry']>,
+    prepared = finish(this.detailSteps(city, source, renderedSource, geometry, this.focus)),
   ) {
     const terrain = geometry.heights.terrain;
-    const placementStart = performance.now();
-    const details = focusDetails(placeDetails(city, source, detailFocus(city)), this.focus);
+    const { details, trees, street } = prepared;
     const placed = details.trees;
-    this.canvas.dataset.treePlacementMs = String(performance.now() - placementStart);
+    this.canvas.dataset.treePlacementMs = String(prepared.placementMs);
     this.treeCounts = placed.counts;
     this.canvas.dataset.treeCounts = JSON.stringify(placed.counts);
     this.canvas.dataset.treeCap = String(placed.capped);
-    // TASK-509: none in a rail cutting, where the ground is open; none reaching a track bed.
-    const clear = this.vegetationClear();
-    this.trees = {
-      trees: placed.trees.filter((t) =>
-        clear(t.pos, t.crownM / 2, t.source === 'osm' || t.source === 'row'),
-      ),
-      groundAt: (p) => terrain.groundAt(p.x, p.y),
-    };
+    this.trees = { trees, groundAt: (p) => terrain.groundAt(p.x, p.y) };
     this.treeLook = '';
     this.buildTrees();
-    const streetStart = performance.now();
-    const furniture = details.street;
-    this.streetCounts = furniture.counts;
-    this.canvas.dataset.streetCounts = JSON.stringify(furniture.counts);
-    this.canvas.dataset.streetPlacementMs = String(performance.now() - streetStart);
-    this.street = buildStreet(furniture, city, geometry.heights);
-    this.street.signs.add(buildBeacons(city, renderedSource, geometry.heights));
-    this.addFocused(this.street.group);
+    this.streetCounts = details.street.counts;
+    this.canvas.dataset.streetCounts = JSON.stringify(details.street.counts);
+    this.canvas.dataset.streetPlacementMs = String(prepared.streetMs);
+    this.street = street;
+    this.addFocused(street.group);
     this.night = {
-      lampPools: buildPools(this.street.lampLights.map((l) => l.pool)),
-      lampHalos: buildHalos(this.street.lampLights.map((l) => l.halo)),
+      lampPools: buildPools(street.lampLights.map((l) => l.pool)),
+      lampHalos: buildHalos(street.lampLights.map((l) => l.halo)),
       platformPools: buildPools(this.platformPools),
       signalHalos: buildHalos(
         geometry.heads.map((head) => ({
@@ -1092,7 +1202,7 @@ export class Scene3D {
     };
     for (const mesh of Object.values(this.night)) this.addFocused(mesh);
     // The drawn styles' water draws the street lamps out into streaks after dark.
-    reflectInStyles(this.street.heads, this.night.lampHalos);
+    reflectInStyles(street.heads, this.night.lampHalos);
     this.canvas.dataset.nightLights = JSON.stringify(
       Object.fromEntries(Object.entries(this.night).map(([key, mesh]) => [key, mesh.count])),
     );
@@ -2184,12 +2294,28 @@ export class Scene3D {
   }
   /** TASK-488: build the lowered water, add it and cut the ground's footprint. */
   private addWater(source: CityGeometry, palette: MapPalette) {
-    const water = buildWater(
-      source.roads ?? {},
+    return this.attachWater(finish(this.waterSteps(source, palette, this.focus)));
+  }
+
+  /** The water of `source`, built a ring at a time (a refocus builds it while the old focus
+   * draws), not yet in the scene (`attachWater`). */
+  private *waterSteps(source: CityGeometry, palette: MapPalette, focus: Focus | undefined) {
+    // TASK-523: round the camera, the roads and walks there only (the banks look at them).
+    return yield* buildWaterSteps(
+      focus
+        ? Object.fromEntries(
+            Object.entries(source.roads ?? {}).filter(([, road]) =>
+              inFocus(focus, road.centerline),
+            ),
+          )
+        : (source.roads ?? {}),
       source.context?.features ?? [],
       palette,
-      Object.values(source.walk?.links ?? {}),
+      Object.values(source.walk?.links ?? {}).filter((link) => !focus || inFocus(focus, link.line)),
     );
+  }
+
+  private attachWater(water: Water) {
     this.canvas.dataset.water = JSON.stringify(water.stats);
     if (water.empty) return undefined;
     this.content.add(water.body, water.footprint, water.surface);
@@ -2534,6 +2660,7 @@ export class Scene3D {
     const renderStart = performance.now();
     this.controls.update();
     this.followFocus();
+    const afterSwap = this.swappedAt !== undefined && this.swappedAt < renderStart;
     this.setSignals(timeS);
     if (this.city?.rail && this.trains && this.railVisible && this.trainTimeS !== timeS) {
       const snapshot = this.vehicles.poses.snapshot;
@@ -2817,6 +2944,11 @@ export class Scene3D {
       this.canvas.dataset.frames = String(Number(this.canvas.dataset.frames) + 1);
       this.canvas.dataset.triangles = String(this.renderer.info.render.triangles);
       this.canvas.dataset.drawCalls = String(this.renderer.info.render.calls);
+    }
+    if (afterSwap) {
+      // TASK-523: the first frame to draw a new focus (its uploads and programs).
+      this.canvas.dataset.afterSwapMs = (performance.now() - renderStart).toFixed(1);
+      this.swappedAt = undefined;
     }
     if (import.meta.env.MODE === 'test') {
       performance.measure('cityflows:render3d', { start: renderStart, end: performance.now() });
