@@ -526,6 +526,18 @@ Each toward full detail and speed; each easy to revisit.
       `freiburg` and `heathrow` 3D within 1 level on at most 13 pixels, and their 2D, which this
       does not touch, within 3 levels on at most 113 (moving aircraft and vehicles).
 
+    Acceptance on d89f4183 (2026-12-12): five headed cold opens of five (d3d11, sandboxed,
+    stock heap) to 3D and one camera move, no crash; eight of eight with the three before it.
+    First 3D frame 19 to 20 s after the click; tab heap peak 3,009 to 3,524 MB; main plus worker
+    live after 3D 2,528 to 2,531 MB (main 1,750 to 1,753, worker 778); renderer private bytes
+    after 3D 5.38 to 5.45 GB, peak 7.24 to 7.31 GB while loading. Acceptance runs are headed from
+    now on.
+
+31. **The engine load's car-service searches and mouth zones** (7fcdbb6a). On the full square,
+    the worker's engine load fell from 55 to 56 s (five opens before) to 44.7 to 47.8 s (five
+    opens of d89f4183, headed), and ready from about 155 s to 136 to 141 s. Engine state hashes
+    unchanged on four places.
+
 ## Known gaps after Phase B
 
 - **EDHL's last turn of the day.** In the bundled region's airside day (05:00 to 23:00, no road
