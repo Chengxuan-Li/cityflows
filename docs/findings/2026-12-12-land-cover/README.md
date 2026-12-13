@@ -412,9 +412,9 @@ branch with the local archive):
 The land cover adds 13.5 MB of geometry (+3.9 %: the supplement's land cover areas and hedges,
 and the focus ground's edge bands) and 24 MB of JS heap at ready (+1 %). The heap read just after the 3D build is noisy (2.9 and 3.0 GB
 before, 4.2 and 5.1 GB after) and the sampled peak is not higher, so the difference there is
-uncollected garbage from the focus build (the bands and crops build in typed arrays, then drop
-them), not held memory; this was not checked with a forced collection. The flyover's frame median
-is 2 to 4 ms higher, its refocus work about the same.
+uncollected garbage from the focus build, not held memory; the next section checks it with a
+forced collection. The flyover's frame median is 2 to 4 ms higher, its refocus work about the same;
+the next section finds the cause and fixes it.
 
 **Frame cost** (`framecost.mjs`, a scratch bench: Wulfsdorf, the Balanced preset, three rounds of
 240 frames turning slowly, medians; frame = the requestAnimationFrame interval, GPU = the view's
@@ -431,7 +431,89 @@ The frame interval stays within 10 % of the base but in Standard's close view (+
 the rounds' spread). GPU time does not: Standard's oblique and field-edge views take about 0.3 ms
 more (on a base of 0.5 to 0.6 ms), and Model city's field edge 0.56 ms more (crops). The oblique
 view has no crops in reach, so its 0.27 ms is the land cover ground (textures, edge bands); which
-of the two has not been measured apart.
+of the two has not been measured apart; the next section does.
+
+### The fix: the flyover, the build's garbage
+
+**The flyover's cause** was the crops. The flyover path moves the camera's target about 25 m a
+frame, 1.5 km out; each move past a third of the crop reach restarted the crop build, nearly every
+frame, for plants that show only within 50 m of the camera. The crop layer now builds nothing
+while the camera is farther from its target than the reach plus the fade (`scene.ts`,
+`updateCrops`).
+
+**Flyover ablation, before the fix** (`bench/region-perf.ts --place luebeck-region --no-sim
+--headed`, under the bench lock, two rounds; base = `7e0f58ad`; head = `90ef6a4e`, with crops,
+edge bands or the land cover ground textures switched off in a scratch build; frame and GPU
+medians, the longest refocus slice):
+
+| Build | Frame median | Frame p95 | GPU median | Refocus work | Longest slice |
+| --- | --- | --- | --- | --- | --- |
+| base | 12.4, 12.6 ms | 50, 48 ms | 1.62, 1.65 ms | 14.5, 15.2 s | 205, 225 ms |
+| head | 15.2, 14.2 ms | 79, 82 ms | 1.73, 1.72 ms | 14.3, 14.9 s | 121, 206 ms |
+| head, no crops | 12.2, 12.9 ms | 46, 48 ms | 1.68, 1.52 ms | 14.9, 14.8 s | 392, 560 ms |
+| head, no edge bands | 14.8, 14.7 ms | 75, 81 ms | 1.73, 1.72 ms | 14.6, 15.4 s | 283, 506 ms |
+| head, no cover textures | 14.6, 14.4 ms | 81, 82 ms | 1.68, 1.69 ms | 14.6, 14.7 s | 279, 263 ms |
+
+Only switching the crops off brings the frame back to the base; the bands and textures cost the
+flyover nothing measurable.
+
+**After the fix** (the same bench, final = `57d50b9f`, and the final code with edge bands or cover
+textures switched off; all four builds made in one sitting; the heap read again after a forced
+collection, `HeapProfiler.collectGarbage`, just after the 3D build):
+
+| Build | Frame median | Frame p95 | GPU median | Refocus work | Longest slice | Heap after 3D, collected | Geometry |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| base | 12.2, 12.6 ms | 51, 53 ms | 1.59, 1.65 ms | 15.1, 15.0 s | 201, 203 ms | 1,765, 1,764 MB | 348.9, 344.6 MB |
+| final | 12.6, 12.6 ms | 49, 55 ms | 1.68, 1.72 ms | 15.5, 15.0 s | 405, 234 ms | 1,784, 1,773 MB | 358.2, 362.8 MB |
+| final, no edge bands | 12.3, 12.6 ms | 48, 48 ms | 1.67, 1.71 ms | 15.3, 15.0 s | 213, 366 ms | 1,772, 1,770 MB | 355.1, 351.5 MB |
+| final, no cover textures | 12.4, 12.5 ms | 51, 49 ms | 1.66, 1.67 ms | 15.3, 15.4 s | 134, 183 ms | 1,771, 1,772 MB | 356.9, 355.6 MB |
+
+The flyover's frame median is now the base's (+0 to 3 %), its p95 too. The heap after the 3D build
+read without a collection was 4.1 and 3.1 GB for the base itself in these runs (3.9 and 3.3 GB
+final): garbage waiting for the collector. Collected, the final build holds 1.8 GB against the
+base's 1.8 GB (+1 %). The longest refocus slice varies between runs of the same build (134 to
+405 ms across the ablations, which share all refocus code but the bands), so its 405 ms in one
+final round is not read as a change; the refocus work in all is 15.0 to 15.5 s.
+
+**Wulfsdorf after the fix** (`framecost-n.mjs`, the scratch bench above, the four builds in one
+sitting, three rounds, GPU medians against the base):
+
+| View | Standard final | no bands | no textures | Model city final | no bands | no textures |
+| --- | --- | --- | --- | --- | --- | --- |
+| top | 0.68 ms (+4 %) | +14 % | +14 % | 2.21 ms (−14 %) | −12 % | −16 % |
+| oblique, 700 m | 0.70 ms (+15 %) | +14 % | +25 % | 4.18 ms (+9 %) | +21 % | +6 % |
+| close | 0.62 ms (+13 %) | +11 % | +16 % | 3.30 ms (+3 %) | +17 % | −1 % |
+| field edge, 60 m, crops | 0.83 ms (+59 %) | +61 % | +67 % | 4.08 ms (+15 %) | +29 % | +16 % |
+
+(Base: Standard 0.65, 0.61, 0.55, 0.53 ms; Model city 2.58, 3.83, 3.20, 3.56 ms.) Before the
+fix, the oblique view drew the crops too (the camera far, the target in a field): head took 0.90
+ms there, without crops 0.70 ms. Now Standard is 0.07 to 0.09 ms above the base in the oblique
+and close views, and neither ablation removes it, so it is neither the bands nor the textures
+alone but the land cover ground itself (its areas, drawn where Standard drew nothing). The field
+edge view's 0.30 ms (Standard) and 0.52 ms (Model city) are the crop plants, which is the feature;
+the Balanced budget (30,000 plants within 90 m) is where to trim it if that is too much.
+
+**Allocations** (scratch harness: Node's sampling heap profiler, collected objects included,
+around the context build of the supplemented region document; MB allocated per build; base =
+`7e0f58ad`, head = `90ef6a4e`, final = `57d50b9f`):
+
+| Build | Base | Head | Final |
+| --- | --- | --- | --- |
+| whole region (the 2D context) | 31,002 MB, 21.7 s | 32,096 MB, 21.7 s | 11,544 MB, 9.9 s |
+| focus, old town | 1,362 | 1,395 | 1,253 |
+| focus, airport | 639 | 714 | 645 |
+| focus, Wulfsdorf | 958 | 1,059 | 900 |
+| focus, west | 857 | 932 | 748 |
+| focus, south | 622 | 672 | 583 |
+
+The whole region's facade kinds took 19.8 GB of it before (`pointInPolygon` against every
+commercial area for each building, 18.4 GB) and 38 MB now (a box grid of the commercial areas and
+an allocation-free point-in-ring test, `src/geo/box-grid.ts`). In a focus build, the cover edges
+went from 52–103 MB to 14–37 MB, the crops' first build from 42–118 MB to 14–42 MB, and a crop
+rebuild 30 m on from 52–125 MB to 6–18 MB. The outputs are the same: buildings and facade
+attributes identical at three centres, crop matrices and colours identical (27,228 plants), and
+the ground's edge bands differ in 12 of 15,494 areas, all of them ties between coincident outlines
+of two areas (now given to the upper area).
 
 ## 7. Coverage
 
