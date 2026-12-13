@@ -109,6 +109,8 @@ export class TiledGraphics extends Container implements Pen {
   private fillStyle = -1;
   private strokeStyle = -1;
   private built = 0;
+  /** Built tiles' graphics not yet on the stage (`update` with `attach` false, `attach`). */
+  private unattached: { phase: number; graphics: Graphics }[] = [];
   private nextObjectId = 0;
 
   /** 2 km: Pixi's cost a frame grows with the tiles drawn; 500 m tiles took Heathrow's 2D frames
@@ -288,9 +290,17 @@ export class TiledGraphics extends Container implements Pen {
   /**
    * Builds the tiles whose drawing reaches into `near` (nearest the view's center first, until
    * `budgetMs` is spent; all of them without a budget) and destroys those reaching nowhere into
-   * `keep`. Returns whether anything changed.
+   * `keep`. Returns whether anything on the stage changed. With `attach` false the tiles built
+   * wait off the stage for `attach` (TASK-523: each child added rebuilds Pixi's instructions for
+   * the whole stage, so tiles streamed in a few a frame across a large map made gigabytes of
+   * garbage in seconds; they join in batches instead).
    */
-  update(near: ViewBox | null, keep: ViewBox | null = near, budgetMs = Infinity): boolean {
+  update(
+    near: ViewBox | null,
+    keep: ViewBox | null = near,
+    budgetMs = Infinity,
+    attach = true,
+  ): boolean {
     let changed = false;
     for (const tile of this.tiles.values())
       if (tile.graphics && (!keep || !overlaps(tile.bounds, keep))) {
@@ -314,10 +324,18 @@ export class TiledGraphics extends Container implements Pen {
     // At least one tile a call, so the view fills in however slow a tile is to build.
     for (const tile of wanted) {
       this.build(tile);
-      changed = true;
       if (performance.now() - start > budgetMs) break;
     }
+    if (attach && this.attach()) changed = true;
     return changed;
+  }
+
+  /** Puts the tiles built since the last call on the stage; whether there were any. */
+  attach(): boolean {
+    if (!this.unattached.length) return false;
+    for (const { phase, graphics } of this.unattached) this.phaseLayers[phase]!.addChild(graphics);
+    this.unattached = [];
+    return true;
   }
 
   /** Whether some tile near `near` is still to be built. */
@@ -326,6 +344,11 @@ export class TiledGraphics extends Container implements Pen {
     for (const tile of this.tiles.values())
       if (!tile.graphics && overlaps(tile.bounds, near)) return true;
     return false;
+  }
+
+  /** Whether built tiles wait to be put on the stage (`attach`). */
+  get waiting(): boolean {
+    return this.unattached.length > 0;
   }
 
   override destroy(options?: Parameters<Container['destroy']>[0]) {
@@ -348,7 +371,7 @@ export class TiledGraphics extends Container implements Pen {
       // The tile is rebuilt from its record, never from Pixi's: Pixi may drop its own.
       graphics.context.autoGarbageCollect = false;
       replayable.add(graphics.context);
-      this.phaseLayers[phase]!.addChild(graphics);
+      this.unattached.push({ phase, graphics });
       tile.graphics.push(graphics);
     }
     this.built++;
@@ -356,6 +379,10 @@ export class TiledGraphics extends Container implements Pen {
 
   private release(tile: Tile) {
     if (!tile.graphics) return;
+    if (this.unattached.length) {
+      const going = new Set(tile.graphics);
+      this.unattached = this.unattached.filter(({ graphics }) => !going.has(graphics));
+    }
     for (const graphics of tile.graphics) {
       // Pixi pools a destroyed context's render data with its batcher, whose vertex and index
       // arrays and GPU buffers only grow: a released tile's go with it (TASK-523: 0.7 GB of

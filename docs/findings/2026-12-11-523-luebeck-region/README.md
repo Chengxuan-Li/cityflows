@@ -930,6 +930,19 @@ Each toward full detail and speed; each easy to revisit.
     half of one (`src/render3d/vehicles.test.ts`). After: the same probe, 56 snapshots in 20 s
     in 3D at x20, 59 frames a second, no page error.
 
+45. **Back to 2D, the streamed tiles join the stage in batches** (2026-12-13). Going back to 2D
+    after 3D, the main heap rose from about 1.9 GB to 2.98 GB used within 12 s (acc6, open 4),
+    with the worker's 0.95 GB: about 4.05 of the cage's 4.2 GB. All of it was garbage, which
+    was collected again (round trips stay level: entry 43). The 2D tiles dropped behind the 3D
+    view stream back a few a frame, and each tile added changed the stage, so Pixi rebuilt the
+    whole map's instructions every frame (`collectRenderablesSimple`). That came to 7,970 MB
+    allocated in the first 10 s back in 2D. Built tiles now wait off the stage
+    (`TiledGraphics.update` with `attach` false). They join at once after a pause (the view's
+    center, built first), then every 250 ms, and the last join when none is left to build;
+    places that do not stream attach as before. After: 1,014 MB in those 10 s, with no Pixi
+    rebuild among the top sites. Lübeck and Freiburg pixels are identical (repeat runs differ
+    by the same 1 to 16 pixels base against base).
+
 ## Known gaps after Phase B
 
 - **The worker's polylines as typed buffers (parked, coordinator's call 2026-12-12).** Main plus

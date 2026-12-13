@@ -109,6 +109,9 @@ import { drawnSize, TiledGraphics, type ViewBox } from './tiled-graphics';
 const STREAM_TILES_M = 3000;
 /** TASK-523: the time a frame spends building tiles, at most (one tile a layer at least). */
 const TILE_BUDGET_MS = 8;
+/** TASK-523: streamed tiles join the stage at most this often (the first at once); see
+ * `TiledGraphics.update`. */
+const TILE_ATTACH_MS = 250;
 const everywhere: ViewBox = { minX: -Infinity, minY: -Infinity, maxX: Infinity, maxY: Infinity };
 const grown = (box: ViewBox, by: number): ViewBox => ({
   minX: box.minX - by,
@@ -494,6 +497,7 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
   let streamTiles = false;
   let tilesWaiting = false;
   let firstTiled = 0;
+  let tilesAttachedAt = -Infinity;
   const tiledIn = (node: Container): TiledGraphics[] =>
     node instanceof TiledGraphics ? [node] : node.children.flatMap(tiledIn);
   function updateTiledLayers(): boolean {
@@ -526,11 +530,23 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
           building ? (near ?? everywhere) : null,
           keep ?? everywhere,
           TILE_BUDGET_MS - spent,
+          !streamTiles,
         )
       )
         changed = true;
     }
-    tilesWaiting = streamTiles && tiledLayers.some((layer) => layer.pendingNear(near!));
+    const building = streamTiles && tiledLayers.some((layer) => layer.pendingNear(near!));
+    // Streamed tiles join in batches: the first after a pause at once (the view's center, built
+    // first), then every TILE_ATTACH_MS, and the last when none is left to build.
+    if (streamTiles && (!building || start - tilesAttachedAt >= TILE_ATTACH_MS)) {
+      let attached = false;
+      for (const layer of tiledLayers) if (layer.attach()) attached = true;
+      if (attached) {
+        changed = true;
+        tilesAttachedAt = start;
+      }
+    }
+    tilesWaiting = building || tiledLayers.some((layer) => layer.waiting);
     if (changed)
       for (const grade of visibleGrades)
         if (grade.cacheResolution) grade.terrain.updateCacheTexture();
