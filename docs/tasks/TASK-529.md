@@ -20,6 +20,9 @@ map (the 2D drawing), walk (the walk graph and the signals' walk phases), trips 
 load), 3D view. A 2D open has the first five; a file, a new or an imported city has no download. The store records each
 stage's start, end, count and detail (`opening`), and times it as a `cityflows:open:<stage>` measure; the screen
 marks `cityflows:loading-shown` when it first shows and the store `cityflows:opened` when it ends.
+The map draws on the page while the worker goes on, so stages can end out of order and two can be under way: the list
+shows the stages done in the order they ended, then the open ones (each with its own timer), then those ahead, and
+never a ticked row below an open one; "Stage n / N" counts the stages done and one.
 
 **The open worker.** `src/ui/open-worker.ts` runs `prepareCity` (`src/ui/open-city.ts`): the download of a bundled
 archive (XHR, progress every 100 ms), `openProject`, `withAirportDay`, `compileOpened` with the walk graph deferred,

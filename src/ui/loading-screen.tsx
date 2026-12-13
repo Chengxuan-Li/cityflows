@@ -35,7 +35,9 @@ const tick = (
 );
 
 function Slim({ opening, rows, now }: { opening: Opening; rows: StageRow[]; now: number }) {
-  const current = rows.find(({ state }) => state === 'now') ?? rows.at(-1)!;
+  // The open stages (two while the map draws and the trips are planned), else the last one.
+  const open = rows.filter(({ state }) => state === 'now');
+  const current = open.length ? open.map(({ label }) => label).join(' · ') : rows.at(-1)!.label;
   return (
     <section className="loading-slim" aria-label={`Opening ${opening.name}`}>
       <div className="loading-segments" aria-hidden="true">
@@ -51,7 +53,7 @@ function Slim({ opening, rows, now }: { opening: Opening; rows: StageRow[]; now:
       </div>
       <div className="loading-caption">
         <strong>{opening.name}</strong>
-        <span aria-live="polite">{current.label}</span>
+        <span aria-live="polite">{current}</span>
         <em className="loading-mono">{headline(opening, now).stage}</em>
       </div>
     </section>

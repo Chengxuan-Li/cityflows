@@ -97,12 +97,18 @@ function progress(id: StageId, stage: StageState): Pick<StageRow, 'fraction' | '
   return { fraction, detail: stage.detail };
 }
 
+/** The rows in the order they read: the stages done in the order they ended, then the open ones
+ * (the map draws on the page while the open worker goes on, so two can be under way and either
+ * can end first), then those ahead; no ticked row ever sits below an open one. */
 export function stageRows(opening: Opening, nowMs: number): StageRow[] {
-  return stageIds(opening).map((id) => {
+  const ends = new Map<StageId, number>();
+  const rows = stageIds(opening).map((id): StageRow => {
     const stage = opening.stages[id] ?? {};
     const row = { id, label: label(id, stage) };
-    if (stage.endMs !== undefined)
+    if (stage.endMs !== undefined) {
+      ends.set(id, stage.endMs);
       return { ...row, state: 'done', time: seconds(stage.endMs - stage.startMs!) };
+    }
     if (opening.failed?.stage === id) return { ...row, state: 'failed', time: 'Stopped' };
     if (stage.startMs !== undefined && !opening.failed)
       return {
@@ -113,14 +119,19 @@ export function stageRows(opening: Opening, nowMs: number): StageRow[] {
       };
     return { ...row, state: 'ahead', time: '' };
   });
+  const rank = { done: 0, now: 1, failed: 1, ahead: 2 } as const;
+  // A stable sort: open and ahead rows keep their usual order, as do stages that ended together.
+  return rows.sort(
+    (a, b) => rank[a.state] - rank[b.state] || (ends.get(a.id) ?? 0) - (ends.get(b.id) ?? 0),
+  );
 }
 
-/** "Stage 3 / 5" and "25 s so far", or on failure "Stage 5 / 5 stopped" and "4 of 5 done". */
+/** "Stage 3 / 5" (the stages done and one) and "25 s so far", or on failure "Stage 5 / 5 stopped"
+ * and "4 of 5 done". */
 export function headline(opening: Opening, nowMs: number) {
   const rows = stageRows(opening, nowMs);
   const done = rows.filter(({ state }) => state === 'done').length;
-  const current = rows.findIndex(({ state }) => state !== 'done');
-  const at = `Stage ${(current === -1 ? rows.length : current + 1).toLocaleString('en-US')} / ${rows.length}`;
+  const at = `Stage ${Math.min(done + 1, rows.length).toLocaleString('en-US')} / ${rows.length}`;
   return opening.failed
     ? { stage: `${at} stopped`, aside: `${done} of ${rows.length} done` }
     : { stage: at, aside: `${seconds(nowMs - opening.startMs, 0)} so far` };

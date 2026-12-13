@@ -65,6 +65,48 @@ describe('stageRows', () => {
     expect(at(4_200_000).label).toBe('Downloading the city');
   });
 
+  it('lists stages done in the order they ended, then the open ones, then those ahead', () => {
+    // The map draws on the page while the open worker lays out the walk graph and plans the trips:
+    // the walk graph ends first, then the trips start alongside the map still drawing.
+    const stages: Opening['stages'] = {
+      download: { startMs: 0, endMs: 400 },
+      roads: { startMs: 400, endMs: 18_000 },
+      map: { startMs: 18_000, done: 4, total: 12 },
+      walk: { startMs: 18_000, endMs: 22_000 },
+      trips: { startMs: 22_000 },
+    };
+    const rows = stageRows(opening({ stages }), 30_000);
+    expect(rows.map(({ id, state }) => `${id} ${state}`)).toEqual([
+      'download done',
+      'roads done',
+      'walk done',
+      'map now',
+      'trips now',
+      'view3d ahead',
+    ]);
+    // Both open stages keep their own timers.
+    expect(rows[3]).toMatchObject({ time: '12 s', fraction: 1 / 3 });
+    expect(rows[4]).toMatchObject({ time: '8 s' });
+    expect(headline(opening({ stages }), 30_000).stage).toBe('Stage 4 / 6');
+
+    // The trips end before the map: still no ticked row below an open one.
+    const later = { ...stages, trips: { startMs: 22_000, endMs: 29_000 } };
+    const after = stageRows(opening({ stages: later }), 31_000);
+    expect(after.map(({ id, state }) => `${id} ${state}`)).toEqual([
+      'download done',
+      'roads done',
+      'walk done',
+      'trips done',
+      'map now',
+      'view3d ahead',
+    ]);
+    expect(headline(opening({ stages: later }), 31_000).stage).toBe('Stage 5 / 6');
+    for (const list of [rows, after]) {
+      const firstOpen = list.findIndex(({ state }) => state !== 'done');
+      expect(list.slice(firstOpen).some(({ state }) => state === 'done')).toBe(false);
+    }
+  });
+
   it('stops the stage that failed and starts none after it', () => {
     const rows = stageRows(
       opening({
