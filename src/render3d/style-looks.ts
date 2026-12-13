@@ -1122,6 +1122,8 @@ export const looks: Record<DrawnStyle, Look> = {
          // Land cover (land-cover.ts): fields, woods, heath and the rest in their model colours,
          // grassy kinds over the place's grass.
          if (vSurfaceIndex > ${(COVER_SURFACE - 0.5).toFixed(1)}) {
+           // A band over its neighbour (cover-edges.ts), stippled out.
+           if (cfCoverDrop(vCoverEdge, wp.xz)) discard;
            base = cfCoverGround(cfCoverModel(vSurfaceIndex), vSurfaceIndex, wp.xz, vCoverAxis);
            sGreen = max(sGreen, step(0.5, cfCoverGrass(vSurfaceIndex)));
          }

@@ -482,14 +482,16 @@ float cfwWater = cfwOpenWater;
 
 /** Land cover's own weather (land-cover.ts's `coverWeatherGlsl`) on a surroundings' albedo
  * `albedo` at world point `p`: declares `cfwAlbedo`, soaked, and `cfwCoverHold`, the share a snow
- * covers, for `surfaceCall`; other surfaces keep theirs. */
+ * covers, for `surfaceCall`; other grass darkens wet as a lawn does, the rest keeps its own. */
 export const coverWeatherCall = (albedo: string, p: string) => `
+  // Grass of no land cover kind (a lawn's surface, a bank): darker wet, as a lawn's kind.
+  vec3 cfwGrassWet = ${albedo} * (1.0 - 0.15 * surfWet * smoothstep(0.02, 0.06, ${albedo}.g - max(${albedo}.r, ${albedo}.b)));
 #if defined( CF_COVER ) && defined( CF_SURFACES )
   bool cfwCover = vSurfaceIndex > ${(COVER_SURFACE - 0.5).toFixed(1)};
-  vec3 cfwAlbedo = cfwCover ? cfCoverRain(${albedo}, vSurfaceIndex, ${p}.xz) : ${albedo};
+  vec3 cfwAlbedo = cfwCover ? cfCoverRain(${albedo}, vSurfaceIndex, ${p}.xz) : cfwGrassWet;
   float cfwCoverHold = cfwCover ? cfCoverSnow(vSurfaceIndex, ${p}.xz) : 1.0;
 #else
-  vec3 cfwAlbedo = ${albedo};
+  vec3 cfwAlbedo = cfwGrassWet;
   float cfwCoverHold = 1.0;
 #endif`;
 

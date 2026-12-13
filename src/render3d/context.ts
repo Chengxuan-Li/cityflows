@@ -27,6 +27,7 @@ import type { ContextFeature } from '../schema';
 import { groundSurface, surfaceGrain, type Surface } from '../render/vegetation';
 import { grassGlsl, grassUniforms } from './grass';
 import { COVER_SURFACE, coverGlsl, coverUniforms } from './land-cover';
+import { coverEdges } from './cover-edges';
 import { coverAxis, landCoverOf } from '../render/land-cover';
 import {
   areaColour,
@@ -488,6 +489,9 @@ export function* buildContextSteps(
   palette: MapPalette = mapPalettes.light,
   walk?: WalkGraph,
   aerodrome = false,
+  /** The land cover's soft edges (cover-edges.ts); a place's far ground, where they would be
+   * finer than a pixel, goes without. */
+  coverBands = true,
 ) {
   const start = performance.now();
   let built = 0;
@@ -522,7 +526,11 @@ export function* buildContextSteps(
       elevatorShaft(shaft.rings, 0, shaft.topM, shaft.landings, palette).translate(0, base, 0),
     );
   }
-  for (const feature of contextDrawOrder(features)) {
+  const ordered = contextDrawOrder(features);
+  // The land cover's edges (cover-edges.ts): each soft-edged area's band over its neighbours.
+  const edges = groundMeshes && coverBands && !terrain?.grid ? coverEdges(ordered) : undefined;
+  yield 'cover edges';
+  for (const feature of ordered) {
     if (++built % 16 === 0) yield 'context';
     if (feature.kind === 'point' || feature.class === 'tree_row') continue;
     if (feature.class === 'city_wall' || feature.class === 'city_gate') {
@@ -671,19 +679,27 @@ export function* buildContextSteps(
                 ? 5
                 : 0
             : 0;
-    const p = geometry.getAttribute('position');
     // TASK-523: the grain is laid by world position (`groundMaterial`), not by uv.
     if (geometry.getAttribute('uv')) geometry.deleteAttribute('uv');
-    geometry.setAttribute(
-      'surfaceIndex',
-      new Float32BufferAttribute(new Float32Array(p.count).fill(surfaceIndex), 1),
-    );
     const axis = cover && feature.kind === 'area' ? coverAxis(feature.rings[0]!) : 0;
-    geometry.setAttribute(
-      'coverAxis',
-      new Float32BufferAttribute(new Float32Array(p.count).fill(axis), 1),
-    );
-    ground.push(paint(geometry, color));
+    const surfaceAttributes = (target: BufferGeometry, edge?: BufferGeometry) => {
+      const count = target.getAttribute('position').count;
+      target.setAttribute(
+        'surfaceIndex',
+        new Float32BufferAttribute(new Float32Array(count).fill(surfaceIndex), 1),
+      );
+      target.setAttribute(
+        'coverAxis',
+        new Float32BufferAttribute(new Float32Array(count).fill(axis), 1),
+      );
+      if (!edge) target.setAttribute('coverEdge', new Float32BufferAttribute(count, 1));
+      return paint(target, color);
+    };
+    ground.push(surfaceAttributes(geometry));
+    // Its band over its neighbours, right after it: over the areas drawn before, under those after.
+    // Not on terrain: its ground takes each kind's colour without pattern (`buildTerrainGround`).
+    const band = terrain?.grid ? undefined : edges?.bandsOf(feature);
+    if (band) ground.push(surfaceAttributes(band.translate(0, lift, 0), band));
   }
   yield 'context';
   const legacy = windowInfo(merged(buildings));
@@ -758,15 +774,15 @@ export function groundMaterial(farGreen = false) {
       groundGrains: { value: groundGrains() },
     });
     shader.vertexShader =
-      'attribute float surfaceIndex, coverAxis; varying float vSurfaceIndex, vCoverAxis; varying vec2 vGroundXZ;\n' +
+      'attribute float surfaceIndex, coverAxis, coverEdge; varying float vSurfaceIndex, vCoverAxis, vCoverEdge; varying vec2 vGroundXZ;\n' +
       shader.vertexShader.replace(
         '#include <begin_vertex>',
-        '#include <begin_vertex>\nvSurfaceIndex = surfaceIndex;\nvCoverAxis = coverAxis;\nvGroundXZ = (modelMatrix * vec4(transformed, 1.0)).xz;',
+        '#include <begin_vertex>\nvSurfaceIndex = surfaceIndex;\nvCoverAxis = coverAxis;\nvCoverEdge = coverEdge;\nvGroundXZ = (modelMatrix * vec4(transformed, 1.0)).xz;',
       );
     // Land cover, lawns and meadows: procedural (land-cover.ts, grass.ts) in their own colour, so
     // the map's light and dark palettes hold; the other surfaces their grain.
     shader.fragmentShader =
-      '#define CF_SURFACES\nvarying float vSurfaceIndex, vCoverAxis; varying vec2 vGroundXZ;\n' +
+      '#define CF_SURFACES\nvarying float vSurfaceIndex, vCoverAxis, vCoverEdge; varying vec2 vGroundXZ;\n' +
       'uniform sampler2DArray groundGrains;\n' +
       grassGlsl +
       coverGlsl +
@@ -777,6 +793,8 @@ export function groundMaterial(farGreen = false) {
         // halved, so up to two texels a pixel it is drawn texel by texel as before (the near
         // look) and the mipmaps take over beyond.
         `vec2 grainUv = vGroundXZ / 2.56, grainDx = 0.5 * dFdx(grainUv), grainDy = 0.5 * dFdy(grainUv);
+        // A land cover band (cover-edges.ts) fades out over its neighbour.
+        diffuseColor.a *= cfCoverFade(vCoverEdge, vGroundXZ);
         // Land cover (land-cover.ts): its colour, over the place's grass for a grassy kind, and its
         // pattern; a lawn or meadow of no kind, the grass in its colour.
         if (vSurfaceIndex > ${COVER_SURFACE - 0.5} || (vSurfaceIndex > 0.5 && vSurfaceIndex < 2.5)) {

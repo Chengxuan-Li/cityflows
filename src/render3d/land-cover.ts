@@ -75,6 +75,34 @@ float cfCoverNoise(vec2 q) {
   return mix(mix(cfCoverHash(i), cfCoverHash(i + vec2(1.0, 0.0)), u.x),
              mix(cfCoverHash(i + vec2(0.0, 1.0)), cfCoverHash(i + vec2(1.0, 1.0)), u.x), u.y);
 }
+// A band's coverage at xz (cover-edges.ts): \`e\` 1 to 2 across a soft band, 3 to 4 across a mown
+// edge, under 0.5 none. Soft: a ragged line through the band's middle, its 1.6 m and 5 m noise each
+// giving way to the plain line before it would be finer than a few pixels; mown: a clean line, 0.4 m
+// out, antialiased.
+float cfCoverFade(float e, vec2 xz) {
+  if (e < 0.5) return 1.0;
+  float fw = length(fwidth(xz));
+  if (e > 2.5) {
+    float m = (e - 3.0) * 0.8, aa = 0.5 * fw + 0.02;
+    return 1.0 - smoothstep(0.4 - aa, 0.4 + aa, m);
+  }
+  // Whole at the area's edge and gone at the band's, so neither edge shows as a line.
+  float t = clamp(e - 1.0, 0.0, 1.0);
+  float d = t + 4.0 * t * (1.0 - t) * (
+    (cfCoverNoise(xz / 1.6 + 5.3) - 0.5) * 0.9 * (1.0 - smoothstep(0.25, 0.8, fw))
+    + (cfCoverNoise(xz / 5.0 + 1.7) - 0.5) * 0.8 * (1.0 - smoothstep(0.8, 2.5, fw)));
+  return 1.0 - smoothstep(0.0, 1.0, d);
+}
+// The drawn styles do not blend (their alpha names the element): whether a band's fragment is
+// dropped, by a stipple of 0.35 m noise against its coverage, which gives way to the plain line at
+// half coverage before its specks would come under about 2 px (a moving camera would make them
+// shimmer).
+bool cfCoverDrop(float e, vec2 xz) {
+  if (e < 0.5) return false;
+  float a = cfCoverFade(e, xz);
+  float k = e < 2.5 ? 1.0 - smoothstep(0.06, 0.17, length(fwidth(xz))) : 0.0;
+  return a < mix(0.5, smoothstep(0.2, 0.8, cfCoverNoise(xz / 0.35 + 7.7)), k);
+}
 vec3 cfCoverModel(float surface) { return cfCoverTexel(surface, 1).rgb; }
 // 0 no grass, 1 a lawn, 2 a meadow: the kind's ground is the place's grass in its colour.
 float cfCoverGrass(float surface) { return cfCoverTexel(surface, 2).g; }
