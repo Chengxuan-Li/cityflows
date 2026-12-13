@@ -195,7 +195,12 @@ test('a slow step ends the tick early, steps on straight after, and still report
       trips,
     }),
   };
-  const loop = createPlayLoop(engine, { dtS: 0.1, endS: 100, now: () => now, emit: (e) => events.push(e) });
+  const loop = createPlayLoop(engine, {
+    dtS: 0.1,
+    endS: 100,
+    now: () => now,
+    emit: (e) => events.push(e),
+  });
   loop.setSpeed(20);
   loop.play();
   now = 100;

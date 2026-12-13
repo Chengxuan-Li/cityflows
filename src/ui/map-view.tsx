@@ -680,11 +680,7 @@ export function MapView() {
             );
           }
           const arrival = performance.now();
-          if (
-            playbackSpeed > 0 &&
-            snapshot.timeS > snapshotTime &&
-            arrival > snapshotArrival
-          ) {
+          if (playbackSpeed > 0 && snapshot.timeS > snapshotTime && arrival > snapshotArrival) {
             const rate = Math.min(
               playbackSpeed,
               (snapshot.timeS - snapshotTime) / ((arrival - snapshotArrival) / 1000),

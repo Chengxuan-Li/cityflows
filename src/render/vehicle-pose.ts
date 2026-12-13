@@ -65,6 +65,22 @@ export class VehiclePoses {
   private widths = new Float32Array(0);
   private durationS = 0;
   private city: CompiledCity | undefined;
+  /** TASK-523: a new snapshot corrects each car a little (the motion between snapshots is a
+   * guess); the correction is blended in over `blendMs` of wall time, not drawn as a jump. */
+  static blendMs = 150;
+  private offX = new Float32Array(0);
+  private offY = new Float32Array(0);
+  private offH = new Float32Array(0);
+  private blending = false;
+  private blendFromMs = -Infinity;
+  private blendWeight = 0;
+  private lastElapsedS = 0;
+  private drawnX = new Float32Array(0);
+  private drawnY = new Float32Array(0);
+  private drawnH = new Float32Array(0);
+  private drawnStamp = new Uint32Array(0);
+  private stamp = 0;
+  private readonly scratch: Pose = { x: 0, y: 0, heading: 0 };
 
   setGeometry(city: CompiledCity, durationS = this.durationS) {
     this.city = city;
@@ -72,6 +88,7 @@ export class VehiclePoses {
   }
 
   update(snapshot: PresentationSnapshot) {
+    const carried = this.recordDrawn(snapshot);
     // TASK-523: a snapshot that cannot be placed (no geometry yet) leaves none, not half of one.
     this.snapshot = null;
     if (this.distances.length < snapshot.count) {
@@ -97,12 +114,97 @@ export class VehiclePoses {
     }
     this.segments.length = snapshot.count;
     this.snapshot = snapshot;
+    this.carryOffsets(snapshot, carried);
+  }
+
+  /** Where each car of the outgoing snapshot was last drawn, by id. */
+  private recordDrawn(next: PresentationSnapshot): boolean {
+    const previous = this.snapshot;
+    if (!previous?.count || !this.city) return false;
+    let maxId = 0;
+    for (let j = 0; j < previous.count; j++) maxId = Math.max(maxId, previous.id[j]!);
+    for (let i = 0; i < next.count; i++) maxId = Math.max(maxId, next.id[i]!);
+    if (this.drawnStamp.length <= maxId) {
+      const size = Math.max(maxId + 1, this.drawnStamp.length * 2);
+      this.drawnX = new Float32Array(size);
+      this.drawnY = new Float32Array(size);
+      this.drawnH = new Float32Array(size);
+      this.drawnStamp = new Uint32Array(size);
+      this.stamp = 0;
+    }
+    this.stamp = (this.stamp + 1) >>> 0 || 1;
+    if (this.stamp === 1) this.drawnStamp.fill(0);
+    const elapsedS = this.lastElapsedS;
+    const pose = this.scratch;
+    for (let j = 0; j < previous.count; j++) {
+      this.at(j, elapsedS, pose);
+      const id = previous.id[j]!;
+      this.drawnX[id] = pose.x;
+      this.drawnY[id] = pose.y;
+      this.drawnH[id] = pose.heading;
+      this.drawnStamp[id] = this.stamp;
+    }
+    return true;
+  }
+
+  private carryOffsets(snapshot: PresentationSnapshot, carried: boolean) {
+    if (this.offX.length < snapshot.count) {
+      this.offX = new Float32Array(snapshot.count);
+      this.offY = new Float32Array(snapshot.count);
+      this.offH = new Float32Array(snapshot.count);
+    }
+    this.blending = false;
+    const pose = this.scratch;
+    for (let i = 0; i < snapshot.count; i++) {
+      this.offX[i] = this.offY[i] = this.offH[i] = 0;
+      const id = snapshot.id[i]!;
+      if (!carried || this.drawnStamp[id] !== this.stamp) continue;
+      this.snapshotPose(i, 0, pose);
+      const dx = this.drawnX[id]! - pose.x,
+        dy = this.drawnY[id]! - pose.y;
+      // A car moved further than any guess could miss (a respawn, a parking manoeuvre's jump).
+      if (dx * dx + dy * dy > 15 * 15) continue;
+      const turn = this.drawnH[id]! - pose.heading;
+      this.offX[i] = dx;
+      this.offY[i] = dy;
+      this.offH[i] = Math.atan2(Math.sin(turn), Math.cos(turn));
+      if (dx !== 0 || dy !== 0 || this.offH[i] !== 0) this.blending = true;
+    }
+    this.blendFromMs = performance.now();
+    this.blendWeight = this.blending ? 1 : 0;
+  }
+
+  /** The share of the last correction still shown: 1 at the snapshot, 0 `blendMs` later. */
+  private weight() {
+    if (!this.blending) return 0;
+    const k = (performance.now() - this.blendFromMs) / VehiclePoses.blendMs;
+    if (k >= 1) {
+      this.blending = false;
+      return 0;
+    }
+    const s = Math.max(0, k);
+    return 1 - s * s * (3 - 2 * s);
   }
 
   /** The pose of vehicle `i` `elapsedS` after the snapshot, into `out` (TASK-523: one object
    * for a frame's vehicles, not four per vehicle; the same arithmetic as `advanceAlong` and
    * `laneChangePose`, to the bit). */
   at(i: number, elapsedS: number, out: Pose = { x: 0, y: 0, heading: 0 }): Pose {
+    // Once a frame (its first car): how much of the last correction is still shown.
+    if (i === 0 || elapsedS !== this.lastElapsedS) this.blendWeight = this.weight();
+    this.lastElapsedS = elapsedS;
+    this.snapshotPose(i, elapsedS, out);
+    const w = this.blendWeight;
+    if (w > 0) {
+      out.x += this.offX[i]! * w;
+      out.y += this.offY[i]! * w;
+      out.heading += this.offH[i]! * w;
+    }
+    return out;
+  }
+
+  /** The pose by the snapshot alone, without the blended correction (as the engine has it). */
+  snapshotPose(i: number, elapsedS: number, out: Pose): Pose {
     const snapshot = this.snapshot!;
     if ((snapshot.poseLane?.[i] ?? -1) >= 0) {
       out.x = snapshot.x[i]!;
