@@ -6,6 +6,7 @@ import {
   stationsOf,
   type Section,
   type SectionPoint,
+  type V3,
   type WheelSpec,
 } from './vehicle-kit';
 
@@ -280,6 +281,89 @@ function mirrors(kit: Kit, x: Range, y: Range, z: Range, housing: number) {
   );
 }
 
+/** Door mirrors at the base of the A-pillar: a wedge housing (deep at the arm, shallower at its
+ * outer end, its top and bottom drawn in towards the front) on a short arm from the door, the
+ * glass facing back. `back` is the glass's x, `y` the housing's bottom, `body` the door's half
+ * width there and `reach` how far the housing stands beyond it. */
+function doorMirrors(
+  kit: Kit,
+  {
+    back,
+    y,
+    body,
+    reach,
+    width = 0.22,
+    height = 0.13,
+    depth = 0.1,
+    housing = paint.body,
+    near = true,
+  }: {
+    back: number;
+    y: number;
+    body: number;
+    reach: number;
+    width?: number;
+    height?: number;
+    depth?: number;
+    housing?: number;
+    near?: boolean;
+  },
+) {
+  const outer = body + reach,
+    inner = outer - width;
+  for (const s of [1, -1] as const) {
+    const z = (v: number) => s * v;
+    // Back face (x = back) is the full rectangle; the front face is drawn in.
+    const b = (zz: number, yy: number): V3 => [back, yy, z(zz)];
+    const frontDepth = (zz: number) => depth * (zz === inner ? 1 : 0.62);
+    const f = (zz: number, yy: number, inset: number): V3 => [
+      back + frontDepth(zz),
+      yy + inset,
+      z(zz),
+    ];
+    const top = y + height,
+      tuck = height * 0.18;
+    const bi0 = b(inner, y),
+      bi1 = b(inner, top),
+      bo0 = b(outer, y),
+      bo1 = b(outer, top);
+    const fi0 = f(inner, y, tuck),
+      fi1 = f(inner, top, -tuck * 0.5),
+      fo0 = f(outer, y, tuck * 1.6),
+      fo1 = f(outer, top, -tuck);
+    const g = kit.group();
+    kit.quad(fi0, fo0, fo1, fi1, housing, g, 0, [1, 0, 0]);
+    kit.quad(bi1, bo1, fo1, fi1, housing, g, 0, [0.3, 1, 0]);
+    kit.quad(bi0, fi0, fo0, bo0, housing, g, 0, [0.3, -1, 0]);
+    kit.quad(bo0, fo0, fo1, bo1, housing, g, 0, [0.2, 0, s]);
+    kit.quad(bi0, bi1, fi1, fi0, housing, 0, 0, [0, 0, -s]);
+    kit.quad(bi0, bo0, bo1, bi1, paint.trim, 0, 0, [-1, 0, 0]);
+    if (near) {
+      const e = 0.018;
+      kit.quad(
+        [back - 0.004, y + e, z(inner + e)],
+        [back - 0.004, y + e, z(outer - e)],
+        [back - 0.004, top - e, z(outer - e)],
+        [back - 0.004, top - e, z(inner + e)],
+        paint.glass,
+        0,
+        0,
+        [-1, 0, 0],
+      );
+    }
+    // The arm: a short flat stalk from the door to the housing, low on the housing.
+    const ax: Range = [back + depth * 0.25, back + depth * 0.75];
+    const ay: Range = [y + height * 0.12, y + height * 0.42];
+    kit.box(
+      ax,
+      ay,
+      s > 0 ? [body - 0.05, inner + 0.005] : [-inner - 0.005, -body + 0.05],
+      housing,
+      'xXyY',
+    );
+  }
+}
+
 /** Door seams: a thin dark line per x over the given heights. */
 const seams = (xs: readonly number[], y: Range, extra: Partial<SideDecal> = {}): SideDecal[] =>
   xs.map((x) => ({ x: [x - 0.0045, x + 0.0045], y, p: paint.trim, near: true, ...extra }));
@@ -297,7 +381,8 @@ type CarSpec = {
   front: readonly EndDecal[];
   rear: readonly EndDecal[];
   side: readonly SideDecal[];
-  mirror: { x: Range; y: Range };
+  /** The mirror glass's x and the housing's bottom, at the beltline by the A-pillar. */
+  mirror: { back: number; y: number };
   roofRails?: { x: Range; y: Range; z: number };
 };
 
@@ -388,7 +473,7 @@ const carSpecs = {
     front: carFront([0.57, 0.64], [0.42, 0.56], 0.35),
     rear: carRear([0.8, 0.9], 0.62),
     side: [...lampWraps([0.57, 0.64], [0.8, 0.9]), ...seams([1.3, 2.02, 3.15], [0.22, 0.95])],
-    mirror: { x: [2.74, 2.92], y: [0.99, 1.12] },
+    mirror: { back: 2.8, y: 0.97 },
   },
   hatchback: {
     axles: [0.82, 3.6],
@@ -442,7 +527,7 @@ const carSpecs = {
     front: carFront([0.58, 0.65], [0.43, 0.57], 0.36, 0.34),
     rear: carRear([0.76, 0.9], 0.62, [0.5, 0.78]),
     side: [...lampWraps([0.58, 0.65], [0.76, 0.9]), ...seams([1.23, 2.02, 3.15], [0.22, 0.98])],
-    mirror: { x: [2.74, 2.92], y: [1.0, 1.13] },
+    mirror: { back: 2.8, y: 0.98 },
   },
   estate: {
     axles: [0.9, 3.6],
@@ -496,7 +581,7 @@ const carSpecs = {
     front: carFront([0.57, 0.64], [0.42, 0.56], 0.35),
     rear: carRear([0.78, 0.92], 0.62, [0.5, 0.78]),
     side: [...lampWraps([0.57, 0.64], [0.78, 0.92]), ...seams([1.28, 2.02, 3.15], [0.22, 0.95])],
-    mirror: { x: [2.74, 2.92], y: [0.99, 1.12] },
+    mirror: { back: 2.8, y: 0.97 },
     roofRails: { x: [0.45, 2.15], y: [1.445, 1.5], z: 0.56 },
   },
   suv: {
@@ -553,7 +638,7 @@ const carSpecs = {
     front: carFront([0.66, 0.75], [0.46, 0.64], 0.38, 0.4),
     rear: carRear([0.82, 0.96], 0.66, [0.52, 0.8]),
     side: [...lampWraps([0.66, 0.75], [0.82, 0.96]), ...seams([1.28, 2.02, 3.15], [0.3, 1.0])],
-    mirror: { x: [2.74, 2.92], y: [1.05, 1.19] },
+    mirror: { back: 2.8, y: 1.02 },
     roofRails: { x: [0.45, 2.25], y: [1.445, 1.5], z: 0.6 },
   },
   pickup: {
@@ -619,7 +704,7 @@ const carSpecs = {
       ...seams([1.52], [0.3, 1.04]),
       ...seams([2.0, 3.12], [0.3, 1.0]),
     ],
-    mirror: { x: [2.7, 2.88], y: [1.06, 1.22] },
+    mirror: { back: 2.76, y: 1.04 },
   },
 } satisfies Record<string, CarSpec>;
 
@@ -666,7 +751,7 @@ export function buildCar(name: CarName, detail: Detail) {
       );
     }
   kit.endBody();
-  mirrors(kit, spec.mirror.x, spec.mirror.y, [0.82, carHalf + 0.15], paint.body);
+  doorMirrors(kit, { ...spec.mirror, body: carHalf - 0.02, reach: 0.2, near: detail === 'near' });
   return kit.finish(name, carLength, 1.5, 1.8);
 }
 
@@ -769,7 +854,17 @@ export function buildVan(detail: Detail) {
   );
   wheels(kit, axles, half - 0.03, detail);
   kit.endBody();
-  mirrors(kit, [4.4, 4.58], [1.24, 1.52], [0.95, half + 0.2], paint.trim);
+  doorMirrors(kit, {
+    back: 4.46,
+    y: 1.2,
+    body: half - 0.02,
+    reach: 0.2,
+    width: 0.2,
+    height: 0.24,
+    depth: 0.11,
+    housing: paint.trim,
+    near: detail === 'near',
+  });
   return kit.finish('van', length, 2.2, 2);
 }
 

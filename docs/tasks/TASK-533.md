@@ -90,7 +90,8 @@ unchanged), country by rule, colours as today, and the default camera costs what
 - Simulation and 2D: the perf bench checks the simulation hash of main and branch at the same step (identical); the
   2D layer is not touched.
 - Pictures: `D:\cityflows-wt\533-shots\before-2` (main) and `after-3` (branch), York again in `before-2y` and `after-3y`
-  (the camera along the street, a bus the branch draws as a double-decker); Munich, York, Philadelphia, Lübeck;
+  (the camera along the street, a bus the branch draws as a double-decker), Munich Standard day again in `before-3` and
+  `after-4` after the door-mirror fix (wedge housings on arms at the beltline, lead review 2026-12-13); Munich, York, Philadelphia, Lübeck;
   Standard and Model city; day and night (Philadelphia day). Bus and truck close-ups use a picture-only demand with
   14% trucks and 14% buses (`classShares`), the same for both.
 
