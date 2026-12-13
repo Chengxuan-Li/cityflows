@@ -1,6 +1,7 @@
 import {
   distance as pointDistance,
   headingAtDistance,
+  awayOnPolyline,
   nearestOnPolyline,
   pointAtDistance,
 } from '../geo/polyline';
@@ -1638,7 +1639,7 @@ export function createParking(
                 q.y >= box[1]! &&
                 q.x <= box[2]! &&
                 q.y <= box[3]! &&
-                bodies.some((b) => nearestOnPolyline(b, q).away < clearance),
+                bodies.some((b) => awayOnPolyline(b, q) < clearance),
             ),
         );
       };

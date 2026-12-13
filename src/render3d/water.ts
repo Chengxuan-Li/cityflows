@@ -119,6 +119,27 @@ export interface WaterStats {
 const wound = (ring: Vec2[], outer: boolean) =>
   areaD(ring) > 0 === outer ? ring : [...ring].reverse();
 const closed = (ring: readonly Vec2[]) => [...ring, ring[0]!];
+/** TASK-523: the holes whose first point lies in `outer`, tested in its box (1 m wider than the
+ * edge tolerance) first and against one closed copy of it: a copy per hole was gigabytes of
+ * garbage in the full square's 3D build. The same holes in the same order. */
+function holesIn<T>(outer: readonly Vec2[], holes: readonly T[], first: (hole: T) => Vec2) {
+  let minX = Infinity,
+    minY = Infinity,
+    maxX = -Infinity,
+    maxY = -Infinity;
+  for (const p of outer) {
+    minX = Math.min(minX, p.x);
+    minY = Math.min(minY, p.y);
+    maxX = Math.max(maxX, p.x);
+    maxY = Math.max(maxY, p.y);
+  }
+  let ring: Vec2[] | undefined;
+  return holes.filter((h) => {
+    const p = first(h);
+    if (p.x < minX - 1 || p.x > maxX + 1 || p.y < minY - 1 || p.y > maxY + 1) return false;
+    return pointInPolygon(p, (ring ??= closed(outer)));
+  });
+}
 const perimeter = (r: Vec2[]) =>
   r.reduce((s, p, i) => {
     const q = r[(i + 1) % r.length]!;
@@ -131,7 +152,7 @@ function polygons(united: Vec2[][]) {
   const holes = united.filter((r) => areaD(r) < 0);
   return outers.map((outer) => ({
     outer,
-    holes: holes.filter((h) => pointInPolygon(h[0]!, closed(outer))),
+    holes: holesIn(outer, holes, (h) => h[0]!),
   }));
 }
 
@@ -264,7 +285,7 @@ export function waterLevels(features: readonly ContextFeature[]): WaterLevel[] {
         maxX = Math.max(maxX, p.x);
         maxY = Math.max(maxY, p.y);
       }
-      const inside = holes.filter((h) => pointInPolygon(h.points[0]!, closed(outer.points)));
+      const inside = holesIn(outer.points, holes, (h) => h.points[0]!);
       return {
         minX,
         minY,
@@ -879,11 +900,10 @@ export function* buildWaterSteps(
   const flow = new Floats(),
     fetch = new Floats();
   const levels: WaterLevel[] = [];
+  const negative = rings.filter((r) => areaD(r.points) < 0);
   for (const outer of rings.filter((r) => areaD(r.points) > 0)) {
     yield 'levels';
-    const holes = rings.filter(
-      (r) => areaD(r.points) < 0 && pointInPolygon(r.points[0]!, closed(outer.points)),
-    );
+    const holes = holesIn(outer.points, negative, (r) => r.points[0]!);
     const y = levelOf.get(outer)!;
     const box = {
       minX: Infinity,
@@ -1288,11 +1308,16 @@ export function waterLevelAt(levels: readonly WaterLevel[], x: number, y: number
       x <= l.maxX &&
       y >= l.minY &&
       y <= l.maxY &&
-      pointInPolygon({ x, y }, [...l.ring, l.ring[0]!])
+      pointInPolygon({ x, y }, closedRing(l.ring))
     )
       return l.y;
   return undefined;
 }
+
+/** TASK-523: each ring closed once, not for every point looked up. */
+const closedRings = new WeakMap<readonly Vec2[], Vec2[]>();
+const closedRing = (ring: readonly Vec2[]) =>
+  closedRings.get(ring) ?? closedRings.set(ring, closed(ring)).get(ring)!;
 
 /** TASK-512: the flat look draws the body whole, as TASK-488 did; the reflective look draws its
  * banks and the reflective surface in place of its own. */

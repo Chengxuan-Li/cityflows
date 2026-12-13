@@ -447,6 +447,8 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
     );
   };
   let parkingCounts: ArrayLike<number> | null = null;
+  /** Counts changed while the 3D view showed (TASK-523): drawn when the map shows again. */
+  let parkingStale = false;
   let tiles: Tiles | undefined;
   let tilesEnabled = defaultLayers.basemap;
   let sourceGeometry: CityGeometry | undefined;
@@ -957,6 +959,10 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
         const moved = hiddenWalkMove;
         hiddenWalkMove = undefined;
         moveWalkDetail(moved);
+      }
+      if (active && parkingStale && city) {
+        parkingStale = false;
+        drawParking(parking, city, parkingCounts, camera.zoom);
       }
       if (active) invalidate();
     },
@@ -1651,7 +1657,10 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
       parkingCounts = counts;
       if (same) return;
       invalidate();
-      if (city) drawParking(parking, city, counts, camera.zoom);
+      // TASK-523: behind the 3D view, redrawing every lot for each snapshot was 15 MB/s of
+      // garbage on the full region.
+      if (city && !active) parkingStale = true;
+      else if (city) drawParking(parking, city, counts, camera.zoom);
     },
     setDifference(roads) {
       invalidate();

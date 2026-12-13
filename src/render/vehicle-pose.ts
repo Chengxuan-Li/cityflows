@@ -1,8 +1,13 @@
-import { headingAtDistance, pointAtDistance } from '../geo/polyline';
+import { headingAtDistance, pointAtDistance, segmentAtDistance } from '../geo/polyline';
 import type { CLane, CMovement, CompiledCity } from '../network';
 import type { VehicleSnapshot } from './types';
 
 export type Segment = CLane | CMovement;
+export interface Pose {
+  x: number;
+  y: number;
+  heading: number;
+}
 
 export function distanceAlong(segment: Segment, x: number, y: number): number {
   let nearest = Infinity;
@@ -92,24 +97,60 @@ export class VehiclePoses {
     this.segments.length = snapshot.count;
   }
 
-  at(i: number, elapsedS: number) {
+  /** The pose of vehicle `i` `elapsedS` after the snapshot, into `out` (TASK-523: one object
+   * for a frame's vehicles, not four per vehicle; the same arithmetic as `advanceAlong` and
+   * `laneChangePose`, to the bit). */
+  at(i: number, elapsedS: number, out: Pose = { x: 0, y: 0, heading: 0 }): Pose {
     const snapshot = this.snapshot!;
-    if ((snapshot.poseLane?.[i] ?? -1) >= 0)
-      return { x: snapshot.x[i]!, y: snapshot.y[i]!, heading: snapshot.heading[i]! };
-    const pose =
-      elapsedS > 0
-        ? advanceAlong(this.segments[i]!, this.distances[i]!, snapshot.speed[i]!, elapsedS)
-        : { x: snapshot.x[i]!, y: snapshot.y[i]!, heading: snapshot.heading[i]! };
-    const { lateral, yaw } = laneChangePose(
-      snapshot.lateralM[i]!,
-      this.widths[i]!,
-      this.durationS,
-      elapsedS,
-    );
-    return {
-      x: pose.x - Math.sin(pose.heading) * lateral,
-      y: pose.y + Math.cos(pose.heading) * lateral,
-      heading: pose.heading + yaw,
-    };
+    if ((snapshot.poseLane?.[i] ?? -1) >= 0) {
+      out.x = snapshot.x[i]!;
+      out.y = snapshot.y[i]!;
+      out.heading = snapshot.heading[i]!;
+      return out;
+    }
+    let x: number, y: number, heading: number;
+    if (elapsedS > 0) {
+      const segment = this.segments[i]!;
+      const { polyline, cumulative } = segment;
+      const position = Math.min(
+        segment.lengthM,
+        this.distances[i]! + snapshot.speed[i]! * elapsedS,
+      );
+      // Indexed, not `at(-1)`: on a typed array that boxes its number (117 MB in 20 s, TASK-523).
+      if (position <= 0) ({ x, y } = polyline[0]!);
+      else if (position >= cumulative[cumulative.length - 1]!)
+        ({ x, y } = polyline[polyline.length - 1]!);
+      else {
+        const k = segmentAtDistance(cumulative, position);
+        const fraction = (position - cumulative[k]!) / (cumulative[k + 1]! - cumulative[k]!);
+        const a = polyline[k]!,
+          b = polyline[k + 1]!;
+        x = a.x + (b.x - a.x) * fraction;
+        y = a.y + (b.y - a.y) * fraction;
+      }
+      heading = headingAtDistance(polyline, cumulative, position);
+    } else {
+      x = snapshot.x[i]!;
+      y = snapshot.y[i]!;
+      heading = snapshot.heading[i]!;
+    }
+    const lateralM = snapshot.lateralM[i]!,
+      widthM = this.widths[i]!,
+      durationS = this.durationS;
+    let lateral = 0,
+      yaw = 0;
+    if (!(lateralM === 0 || durationS === 0)) {
+      const progress = Math.min(
+        1,
+        Math.max(0, 1 - Math.abs(lateralM) / widthM + elapsedS / durationS),
+      );
+      const smooth = progress * progress * (3 - 2 * progress);
+      lateral = Math.sign(lateralM) * widthM * (1 - smooth);
+      yaw = -Math.sign(lateralM) * 0.12 * 4 * progress * (1 - progress);
+    }
+    out.x = x - Math.sin(heading) * lateral;
+    out.y = y + Math.cos(heading) * lateral;
+    out.heading = heading + yaw;
+    return out;
   }
 }

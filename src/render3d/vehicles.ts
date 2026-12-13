@@ -77,6 +77,8 @@ export class Vehicles3D {
   );
   private model = new Uint8Array(1024);
   private readonly transform = new Object3D();
+  /** TASK-523: the pose each vehicle is read into, one object for the frame. */
+  private readonly pose = { x: 0, y: 0, heading: 0 };
   private readonly color = new Color();
   private colourByClass = false;
 
@@ -194,10 +196,11 @@ export class Vehicles3D {
     this.mesh.layers.set(view.active ? vehicleShadowLayer : 0);
     const terrain = heights.terrain.grid;
     for (let i = 0; i < snapshot.count; i++) {
-      const pose = this.poses.at(i, elapsedS);
+      const pose = this.poses.at(i, elapsedS, this.pose);
       const lane = (snapshot.poseLane?.[i] ?? -1) >= 0 ? snapshot.poseLane![i]! : snapshot.lane[i]!;
       let z: number,
-        slope = 0;
+        slope = 0,
+        station: number | undefined;
       if (lane < 0) {
         const movement = city.movements[-lane - 1]!;
         z = heights.nodes[movement.node]!;
@@ -207,11 +210,11 @@ export class Vehicles3D {
       } else {
         const road = city.roads[city.lanes[lane]!.road]!;
         const height = heights.roads[road.idx]!;
-        const s = roadStation(road, pose);
-        z = heightAt(height, s);
-        slope = heightSlopeAt(height, s);
+        station = roadStation(road, pose);
+        z = heightAt(height, station);
+        slope = heightSlopeAt(height, station);
       }
-      if (terrain) z += terrainVehicleOffset(city, heights, lane, pose);
+      if (terrain) z += terrainVehicleOffset(city, heights, lane, pose, station);
       this.transform.position.set(pose.x, z, pose.y);
       this.transform.rotation.set(0, -pose.heading, Math.atan(slope), 'YXZ');
       const dimensions = style.vehicleClasses[vehicleClasses[snapshot.vclass[i]!]!];

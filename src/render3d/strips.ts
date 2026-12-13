@@ -6,15 +6,18 @@ import type { CityGeometry } from '../render/types';
 import { stripTicks } from '../render/strip-geometry';
 import { roadSurfaceAt, type cityHeights } from './heights';
 import { triangulate } from './terrain';
+import { Floats } from './buffers';
 
 export function stripGeometry(
   city: CompiledCity,
   source: CityGeometry,
   heights: ReturnType<typeof cityHeights>,
 ) {
-  const surface: number[] = [],
-    paint: number[] = [];
-  const polygon = (target: number[], ring: Vec2[], roadIndex: number, offset: number) => {
+  // TASK-523: typed lists, outside the JS heap (on the full square plain lists of every vertex
+  // grew by copying into blocks of up to 17 MB during the 3D build).
+  const surface = new Floats(),
+    paint = new Floats();
+  const polygon = (target: Floats, ring: Vec2[], roadIndex: number, offset: number) => {
     const road = city.roads[roadIndex]!,
       height = heights.roads[roadIndex]!;
     for (const triangle of triangulate([areaD(ring) > 0 ? ring : [...ring].reverse()]))
@@ -55,10 +58,10 @@ export function stripGeometry(
       0.025,
     );
   }
-  const buffer = (positions: number[]) => {
+  const buffer = (positions: Floats) => {
     const geometry = new BufferGeometry().setAttribute(
       'position',
-      new Float32BufferAttribute(positions, 3),
+      new Float32BufferAttribute(positions.array(), 3),
     );
     geometry.computeVertexNormals();
     return geometry;

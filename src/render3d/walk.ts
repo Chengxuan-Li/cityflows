@@ -6,7 +6,13 @@ import { heightAt, once, roadSurfaceAt, type cityHeights } from './heights';
 import { walkGeometry } from '../render/walk-geometry';
 import type { CompiledCity, CWalkLink } from '../network';
 import type { CityGeometry } from '../render/types';
-import { cumulativeLengths, distance, nearestOnPolyline, pointInPolygon } from '../geo/polyline';
+import {
+  alongOnPolyline,
+  cumulativeLengths,
+  distance,
+  nearestOnPolyline,
+  pointInPolygon,
+} from '../geo/polyline';
 import type { Vec2 } from '../geo/vec2';
 import { computeVertexNormals, Floats, type Sink } from './buffers';
 import { outsideTrench } from './tunnels';
@@ -273,7 +279,7 @@ export function walkHeight(
   if (ends && Math.abs(ends[1]! - ends[0]!) >= 0.3) {
     const length = cumulativeLengths(l.line).at(-1)! || 1;
     return (p) => {
-      const t = Math.min(1, Math.max(0, nearestOnPolyline(l.line, p).along / length));
+      const t = Math.min(1, Math.max(0, alongOnPolyline(l.line, p) / length));
       return ends[0]! + (ends[1]! - ends[0]!) * t;
     };
   }
@@ -300,7 +306,7 @@ export function walkHeight(
               deckM: deck * 5,
               lift: heights.walks[l.idx],
             },
-            nearestOnPolyline(l.line, p).along,
+            alongOnPolyline(l.line, p),
           )) +
       paving
     );
@@ -379,7 +385,7 @@ export function buildWalk(
                 deckM: deck * 5,
                 lift: heights.walks[l.idx],
               },
-              nearestOnPolyline(l.line, p).along,
+              alongOnPolyline(l.line, p),
             )) +
         paving
       );

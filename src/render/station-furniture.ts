@@ -148,6 +148,9 @@ export function placeStationFurniture(city: CompiledCity, source: CityGeometry):
       ? [f.rings]
       : [],
   );
+  // The rings closed once, not for every half meter tested (TASK-523).
+  const closed = (r: Vec2[]) => (r.at(-1) === r[0] ? r : [...r, r[0]!]);
+  const closedRoofs = roofs.map((rings) => rings.map(closed));
   const stations = new Map<string, string>();
   for (const place of city.places) {
     const station = source.places[place.id]?.station;
@@ -233,12 +236,10 @@ export function placeStationFurniture(city: CompiledCity, source: CityGeometry):
 
     const covered: [number, number][] = [];
     const inRoof = (p: Vec2) =>
-      roofs.some(([outer, ...holes]) => {
-        const closed = (r: Vec2[]) => (r.at(-1) === r[0] ? r : [...r, r[0]!]);
-        return (
-          pointInPolygon(p, closed(outer!)) && !holes.some((h) => pointInPolygon(p, closed(h)))
-        );
-      });
+      closedRoofs.some(
+        ([outer, ...holes]) =>
+          pointInPolygon(p, outer!) && !holes.some((h) => pointInPolygon(p, h)),
+      );
     if (roofs.length) {
       let from: number | null = null;
       for (let a = 0; a <= length + 0.5; a += 0.5) {
