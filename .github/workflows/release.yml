@@ -1,0 +1,108 @@
+name: Release
+
+# TASK-528: the owner's control for the public site (Actions, Release, Run workflow). It checks
+# that CI passed on the commit, tags it `release-YYYY-MM-DD` (UTC; `.2`, `.3` for a second and
+# third release that day) and deploys; the site root shows the newest tag, /preview/ stays on
+# main. To roll back, release an older commit or tag: it gets a new tag, and the newest wins.
+# A tag pushed with the workflow token starts no workflow, so this one deploys itself.
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Commit, branch or tag to release (an older one rolls back)
+        type: string
+        default: main
+      note:
+        description: Release note, kept as the tag's message
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  tag:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      # History without file contents: the CI check below needs commits and trees only.
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+          fetch-depth: 0
+          filter: blob:none
+          sparse-checkout: .github
+      # Docs-only pushes skip CI (ci.yml paths-ignore) and build the same site, so a commit with
+      # no CI run of its own counts as tested when its nearest first-parent ancestor with a run
+      # passed and nothing outside docs/ and *.md changed since.
+      - name: Check that CI passed
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          sha=$(git rev-parse HEAD)
+          run=
+          for commit in $(git rev-list --first-parent -n 30 "$sha"); do
+            run=$(gh run list --workflow ci.yml --commit "$commit" --limit 1 \
+              --json status,conclusion,url --jq '.[] | "\(.status)|\(.conclusion)|\(.url)"')
+            [ -n "$run" ] && break
+          done
+          if [ -z "$run" ]; then
+            echo "::error::No CI run for $sha or its 30 previous commits on its first-parent line. Release refused."
+            exit 1
+          fi
+          IFS='|' read -r status conclusion url <<< "$run"
+          if [ "$status" != completed ]; then
+            echo "::error::CI is still running on $commit ($url). Run Release again when it has passed."
+            exit 1
+          fi
+          if [ "$conclusion" != success ]; then
+            echo "::error::CI did not pass on $commit ($conclusion: $url). Release refused."
+            exit 1
+          fi
+          if [ "$commit" != "$sha" ]; then
+            changed=$(git diff --no-renames --name-only "$commit" "$sha" | grep -Ev '^docs/|\.md$' || true)
+            if [ -n "$changed" ]; then
+              echo "::error::$sha has no CI run of its own, and it changes files beyond docs since $commit, the last commit CI passed: $(echo $changed | head -c 300). Release refused."
+              exit 1
+            fi
+          fi
+          echo "CI passed on $commit: $url"
+      - name: Tag the release
+        env:
+          NOTE: ${{ inputs.note }}
+        run: |
+          sha=$(git rev-parse HEAD)
+          day=$(date -u +%F)
+          tag=release-$day
+          n=1
+          while git rev-parse -q --verify "refs/tags/$tag" > /dev/null; do
+            n=$((n + 1))
+            tag=release-$day.$n
+          done
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git tag -a "$tag" -m "${NOTE:-Release of $sha}" "$sha"
+          git push origin "refs/tags/$tag"
+          {
+            echo "### Release \`$tag\`"
+            echo
+            git log -1 --format='`%h` %cs %s' "$sha"
+            echo
+            if [ -n "$NOTE" ]; then printf '%s\n\n' "$NOTE"; fi
+            echo "The deploy job publishes it at the site root."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  deploy:
+    needs: tag
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    uses: ./.github/workflows/pages.yml

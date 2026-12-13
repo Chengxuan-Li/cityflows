@@ -211,7 +211,9 @@ per-test limit and scales every limit written in a test file (`limit()`, `tests/
    copied code (with a `NOTICE` entry). Commit messages use Conventional Commits
    (`feat(sim): ...`, `fix(editor): ...`).
 6. The lead reviews semantic compatibility (connectivity, movement legality, determinism,
-   license) before merging. Do not merge your own PR.
+   license) before merging. Do not merge your own PR. A merge redeploys the preview site
+   (`/preview/`); the public site changes only when the owner runs the Release workflow
+   (TASK-528).
 
 ## Licensing
 
