@@ -54,6 +54,10 @@ export interface RouteProvider {
    * search's cost, a lower bound for every route the request can return, is at or above it, the
    * provider may return `above_bound` instead of resolving lanes and searching them. */
   route(compiled: CompiledCity, costs: LinkCosts, req: RouteRequest, boundS?: number): RouteResult;
+  /** TASK-523 (sim speed): `route(compiled, costs, req).ok`, for a request from the start of
+   * its lane (`fromPosM` 0). The answer is the lane graph's reach under the request's access
+   * (every link cost is finite and positive), so a provider may keep it per graph. */
+  reachable?(compiled: CompiledCity, costs: LinkCosts, req: RouteRequest): boolean;
 }
 
 export interface RoutingParams {
@@ -100,7 +104,7 @@ function graphAccessFilter(graph: RoadGraph, request: RouteRequest, from: number
   };
 }
 
-/** The unreachable pairs a provider keeps per graph before it starts again. */
+/** The pairs a provider's reach caches keep per graph before they start again. */
 const MAX_UNREACHABLE = 1 << 20;
 
 export function createRouteProvider({
@@ -137,7 +141,31 @@ export function createRouteProvider({
       },
     };
   }
-  return {
+  /** By graph, then by destination connector (times two, plus one for a delivery): whether a
+   * route exists from the start of each lane asked. */
+  const reachBy = new WeakMap<RoadGraph, { size: number; to: Map<number, Map<number, boolean>> }>();
+  const provider: RouteProvider = {
+    reachable(compiled, costs, request) {
+      if (request.fromPosM !== 0) return provider.route(compiled, costs, request).ok;
+      const graph = graphFor(compiled, request.vehicleClass);
+      let reach = reachBy.get(graph);
+      if (!reach) reachBy.set(graph, (reach = { size: 0, to: new Map() }));
+      const key = request.toConnector * 2 + (request.purpose === 'delivery' ? 1 : 0);
+      let froms = reach.to.get(key);
+      const known = froms?.get(request.fromLane);
+      if (known !== undefined) return known;
+      const ok = provider.route(compiled, costs, request).ok;
+      // A cache: emptied when large, it changes no answer.
+      if (reach.size >= MAX_UNREACHABLE) {
+        reach.to.clear();
+        reach.size = 0;
+        froms = undefined;
+      }
+      if (!froms) reach.to.set(key, (froms = new Map()));
+      froms.set(request.fromLane, ok);
+      reach.size++;
+      return ok;
+    },
     route(compiled, costs, request, boundS) {
       const destination = compiled.connectors[request.toConnector];
       if (!destination || destination.direction === 'out') {
@@ -256,5 +284,6 @@ export function createRouteProvider({
       return { ok: false, reason: withoutAccess ? 'class_forbidden' : 'lane_infeasible' };
     },
   };
+  return provider;
 }
 export * from './walk';
