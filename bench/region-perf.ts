@@ -44,7 +44,7 @@ import { bundledRegionFocus, bundledRegionWindows, windowFor } from '../src/proj
 //     --place <id>[,<id>...] [--rounds N] [--frames N] [--import] [--no-browser] [--no-sim]
 //     [--sim-until 9] [--url http://localhost:5199/] [--window full|<window id>] [--shots <dir>]
 //     [--headed] [--browser-sim <hour> [--browser-sim-s 120]] [--no-frames] [--cdp-port N] [--chrome-log <file>] [--trace-gc]
-//     [--switch-test <hour> [--switch-speed 0] [--opens 1] [--camera-s 180] [--alloc-profile <prefix>] [--live-profile <prefix>] [--cpu-profile <file>] [--round-trips N] [--back-profile <file>]]
+//     [--switch-test <hour> [--switch-speed 0] [--opens 1] [--camera-s 180] [--alloc-profile <prefix>] [--live-profile <prefix>] [--cpu-profile <file>] [--camera-cpu-profile <file>] [--round-trips N] [--back-profile <file>]]
 // --shots saves a screenshot of each camera path (the flyover's at its end) to <dir>.
 // Without --url it builds the app in test mode and serves it on port 5199.
 
@@ -750,6 +750,15 @@ async function measureSwitch(
       await page.mouse.up();
     };
     const cameraMs = Number(option('camera-s') ?? 180) * 1000;
+    // --camera-cpu-profile <file>: where the main thread's time goes while the camera moves
+    // (refocus builds, tiles, frames).
+    const cameraCpu = option('camera-cpu-profile');
+    const cameraCpuSession = cameraCpu ? await page.context().newCDPSession(page) : undefined;
+    if (cameraCpuSession) {
+      await cameraCpuSession.send('Profiler.enable');
+      await cameraCpuSession.send('Profiler.setSamplingInterval', { interval: 1000 });
+      await cameraCpuSession.send('Profiler.start');
+    }
     const cameraStart = performance.now();
     const before = await metrics();
     for (let k = 0; performance.now() - cameraStart < cameraMs; k++) {
@@ -762,6 +771,11 @@ async function measureSwitch(
       if (k % 8 === 7) await metrics();
     }
     const after = await metrics();
+    if (cameraCpuSession) {
+      const { profile: run } = await answer(cameraCpuSession.send('Profiler.stop'));
+      writeFileSync(cameraCpu!, JSON.stringify(run));
+      await cameraCpuSession.detach();
+    }
     result.clockWhileMoving = +(
       (after.timeS - before.timeS) /
       ((performance.now() - cameraStart) / 1000)
