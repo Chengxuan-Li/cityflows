@@ -1,3 +1,4 @@
+import { useRef } from 'react';
 import { cityMarkingTheme } from '../schema/marking-theme';
 import type { MarkingThemeId } from '../schema/city';
 import { CloseButton, DisclosureGroup, Switch } from './controls';
@@ -5,6 +6,7 @@ import { DebugSection } from './debug-section';
 import { groupDiagnostics } from './diagnostics';
 import { featureEnabled } from './features';
 import { Diagnostics } from './inspector/diagnostics';
+import { usePhone, useSheetReport } from './phone';
 import { LayerCheck, ShowPage } from './layers';
 import { useDebug, useVisual } from './lighting-store';
 import { GeneratedCityOptions } from './new-city/form';
@@ -154,9 +156,23 @@ function DevelopPage() {
 export function SidePanel() {
   const panel = useAppStore((state) => state.panel);
   if (!panel) return null;
+  return <Panel page={panel} />;
+}
+
+function Panel({ page: panel }: { page: PanelPage }) {
+  const phone = usePhone();
+  const element = useRef<HTMLElement>(null);
+  // TASK-534: on a phone the panel is a bottom sheet; the map keeps the city above it.
+  useSheetReport(element, 'panel', phone);
   const title = titles[panel];
   return (
-    <aside id="side-panel" className="side-panel" aria-label={title}>
+    <aside
+      ref={element}
+      id="side-panel"
+      className="side-panel"
+      aria-label={title}
+      data-sheet={phone ? 'panel' : undefined}
+    >
       <div className="sheet-grabber-bar" aria-hidden="true" />
       <div className="panel-head">
         <h2 className="ui-label">{title}</h2>

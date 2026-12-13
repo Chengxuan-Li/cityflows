@@ -71,6 +71,8 @@ test('QA phone selects a junction', async ({ page }) => {
   const inspector = page.getByRole('complementary', { name: 'Inspector' });
   await clickWorld(page, { x: 240, y: 240 });
   await reachable(inspector.getByRole('heading', { name: /^Signal / }));
+  // The sheet scrolls to it (TASK-534: its 44 px controls take more room).
+  await inspector.getByText('Turns', { exact: true }).scrollIntoViewIfNeeded();
   await reachable(inspector.getByText('Turns', { exact: true }));
   expect(errors).toEqual([]);
 });

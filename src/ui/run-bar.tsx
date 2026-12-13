@@ -3,6 +3,7 @@ import { useEnabled } from './commands';
 import { featureEnabled, isPreview } from './features';
 import { MenuButton, MenuItem, SegmentedControl, ToolbarButton } from './controls';
 import { Icon } from './icons';
+import { usePhone } from './phone';
 import { labels, withShortcut } from './shortcuts';
 
 function clock(timeS: number) {
@@ -110,6 +111,18 @@ export function MapCorners() {
   const run = useAppStore((state) => state.run);
   const session = useAppStore((state) => state.session !== null);
   const attribution = useAppStore((state) => state.session?.project.city.geo?.source.attribution);
+  const phone = usePhone();
+  const fit = session && (
+    <button
+      className="map-button"
+      title={withShortcut('Fit city in view', 'fit')}
+      aria-label={phone ? 'Fit city' : undefined}
+      onClick={() => useAppStore.getState().fitCity()}
+    >
+      <Icon name="fit" />
+      {!phone && 'Fit city'}
+    </button>
+  );
   return (
     <>
       <div className="map-corner start">
@@ -128,17 +141,10 @@ export function MapCorners() {
           <small className="chip preview-note">Preview: unreleased features from main</small>
         )}
       </div>
+      {/* TASK-534: on a phone, Fit city is an icon at the map's top right, clear of the sheets. */}
+      {phone && <div className="map-corner fit-corner">{fit}</div>}
       <div className="map-corner end">
-        {session && (
-          <button
-            className="map-button"
-            title={withShortcut('Fit city in view', 'fit')}
-            onClick={() => useAppStore.getState().fitCity()}
-          >
-            <Icon name="fit" />
-            Fit city
-          </button>
-        )}
+        {!phone && fit}
         {attribution && <small className="chip attribution">{attribution}</small>}
       </div>
     </>

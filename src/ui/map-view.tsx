@@ -156,12 +156,15 @@ const margin = 24;
 
 /** TASK-203: the part of the map the panels leave visible, in canvas pixels, less `inset` on each
  *  side. The floating panel and the details panel lie over the map's sides (TASK-531); under 600 px
- *  the details are a sheet over its lower part, whose settled height the sheet reports (TASK-196).
+ *  they are sheets over its lower part, whose settled height the sheets report (TASK-196,
+ *  TASK-534). A framing (an inset) also keeps clear of a phone's top row of notices and Fit city.
  *  When panels leave almost nothing (a full-height sheet), it is the whole map. */
 function visibleArea(canvas: HTMLCanvasElement, sheetHeight: number | null, inset = 0): Bounds {
   const map = canvas.getBoundingClientRect();
   const area = { minX: 0, minY: 0, maxX: map.width, maxY: map.height - (sheetHeight ?? 0) };
-  const panels = sheetHeight === null ? '#side-panel, #inspector-column' : '#side-panel';
+  const top = inset ? document.querySelector('.map-corner.fit-corner') : null;
+  if (top) area.minY = top.getBoundingClientRect().bottom - map.top;
+  const panels = '#side-panel:not([data-sheet]), #inspector-column:not([data-sheet])';
   for (const panel of document.querySelectorAll(panels)) {
     const box = panel.getBoundingClientRect();
     const width = Math.min(box.right, map.right) - Math.max(box.left, map.left);
@@ -573,6 +576,32 @@ export function MapView() {
       let revealFrame = 0;
       let fitRequested = false;
       const area = () => visibleArea(canvas, getState().sheetHeight, margin);
+      // TASK-534: on a phone a sheet that opens, settles at a new height or closes changes the
+      // map's visible part. While the camera is where the last fit left it, or the whole city
+      // shows and would not after the pan, the city is framed again in the new part; otherwise
+      // the view's centre moves to the new part's middle (a pan, in 2D and 3D). A selection's own
+      // rule (below) takes precedence.
+      let coverCheck = false;
+      let shownArea = visibleArea(canvas, getState().sheetHeight);
+      const cameraKey = (): number[] => {
+        if (active3D) {
+          const { centre, zoom, pitch, bearing } = three!.getView();
+          return [centre.x, centre.y, zoom, pitch, bearing];
+        }
+        const origin = view.camera.worldToScreen({ x: 0, y: 0 });
+        return [origin.x, origin.y, view.camera.zoom];
+      };
+      const fitted: { '2d': number[] | null; '3d': number[] | null } = { '2d': null, '3d': null };
+      const markFitted = () => (fitted[active3D ? '3d' : '2d'] = cameraKey());
+      const isFitted = () => {
+        const key = fitted[active3D ? '3d' : '2d'];
+        return (
+          key !== null &&
+          cameraKey().every(
+            (value, i) => Math.abs(value - key[i]!) <= 1e-6 * Math.max(1, Math.abs(value)),
+          )
+        );
+      };
       const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
       const project = (point: Vec2) =>
         active3D ? three!.worldToScreen(point) : view.camera.worldToScreen(point);
@@ -759,6 +788,7 @@ export function MapView() {
             done: () => {
               pointer.reset();
               fitCity(view, area(), drawing);
+              fitted['2d'] = cameraKey();
               fittedZoom = view.camera.zoom;
               requestAnimationFrame(() => performance.mark('cityflows:first-frame'));
               drawnPreview = drawing;
@@ -794,6 +824,24 @@ export function MapView() {
         if (active3D && (shift3D.x || shift3D.y))
           three!.panScreen(three!.getView().centre, shift3D.x, shift3D.y);
         shift3D = { x: 0, y: 0 };
+        if (coverCheck) {
+          coverCheck = false;
+          const before = shownArea;
+          shownArea = visibleArea(canvas, getState().sheetHeight);
+          const dx = (shownArea.minX + shownArea.maxX - before.minX - before.maxX) / 2,
+            dy = (shownArea.minY + shownArea.maxY - before.minY - before.maxY) / 2;
+          if ((dx || dy) && !fitRequested && !anchorOf(getState())) {
+            const city = boundsOf(cityOutline(session).map(project));
+            const inside = (area: Bounds, x = 0, y = 0) =>
+              city.minX + x >= area.minX &&
+              city.maxX + x <= area.maxX &&
+              city.minY + y >= area.minY &&
+              city.maxY + y <= area.maxY;
+            if (isFitted() || (inside(before) && !inside(shownArea, dx, dy))) fitRequested = true;
+            else if (active3D) three!.panScreen(three!.getView().centre, dx, dy);
+            else view.camera.pan(dx, dy);
+          }
+        }
         if (revealCheck) {
           revealCheck = false;
           const { sheetHeight } = getState();
@@ -845,8 +893,12 @@ export function MapView() {
           if (drawn?.editor !== session.editor) {
             pointer.reset();
             fitCity(view, area(), session);
+            fitted['2d'] = cameraKey();
             fittedZoom = view.camera.zoom;
-            if (active3D) three!.frame(cityOutline(session), area(), 55, 0);
+            if (active3D) {
+              three!.frame(cityOutline(session), area(), 55, 0);
+              markFitted();
+            }
           }
           drawn = session;
           drawnSelection = drawnRoute = drawnWalkerRoute = null;
@@ -867,7 +919,7 @@ export function MapView() {
         // in, or while it is dragged, the fit waits for it rather than framing under it.
         if (
           fitRequested &&
-          !(getState().sheetHeight === null && document.querySelector('[data-sheet]'))
+          document.querySelectorAll('[data-sheet]').length <= Object.keys(getState().sheets).length
         ) {
           fitRequested = false;
           revealing = null;
@@ -877,6 +929,7 @@ export function MapView() {
             const { pitch, bearing } = three!.getView();
             three!.frame(cityOutline(session), area(), pitch, bearing);
           } else fitCity(view, area(), session);
+          markFitted();
         }
         if (motionGeometry !== session.loadedCompiled) {
           motionGeometry = session.loadedCompiled;
@@ -1125,6 +1178,7 @@ export function MapView() {
             JSON.stringify(state.selection) !== JSON.stringify(previous.selection))
         )
           revealCheck = true;
+        if (state.sheetHeight !== previous.sheetHeight) coverCheck = true;
         if (state.fitRequest !== previous.fitRequest) fitRequested = true;
         if (
           state.viewMode !== previous.viewMode ||
