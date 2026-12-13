@@ -985,6 +985,35 @@ Each toward full detail and speed; each easy to revisit.
       back in 2D are byte-identical, base (this head without a2742449) against new. `npm run
       check` passes (447 files, 3,154 tests).
 
+47. **The compiled city in typed storage, first step: the worker's walk lines** (2026-12-13).
+    The page and the engine's worker each hold a compiled network (entry 43), in the one 4 GB
+    pointer cage the tab's heaps share. Measured on the full square as the heap a structured
+    clone takes (what posting it costs the worker), the worker's view came to 906 MB. Its
+    largest parts are `{x, y}` points, about 100 bytes each once posted:
+    - walk link lines: 1.67M points, 172 MB;
+    - lane polylines: 1.48M points, 145 MB;
+    - movement polylines: 0.61M points, 62 MB.
+
+    Of the 4.5M points the view holds, these three hold 3.8M. The page's own copy holds 15M,
+    mostly road and junction outlines the map draws.
+    - **The walk lines are packed.** The view's walk links come without their lines.
+      `simWalk` packs them into one `Float64Array` of coordinates and one `Uint32Array` of
+      offsets (16 bytes a point, outside the cage), the same on a walk-detail patch. The
+      engine's six reads go through `walkLine`, which hands back the points packed (the same
+      numbers, unpacked on demand): the person index, a walk's start, a position's point, a
+      stop's nearest link, and the walkers' snapshot. Each transit stop's nearest street link
+      used to scan every link. It now searches an index of the links' boxes, in link order (a
+      farther link is no nearer than its box), so results are the same.
+    - **Result.** Worker view 906 to 759 MB of heap (walk 353 to 206 MB); 402 to 389 MB on
+      the wire. Engine state hashes on the view equal those on the whole city after 5, 10 and
+      15 min on `luebeck`, `sindelfingen` and two region windows. `npm run check` passes (447
+      files, 3,155 tests).
+    - **Next: the lane and movement polylines** (207 MB). The engine reads them in about 60
+      places (parking, manoeuvres, junctions, buses, patches, airside service), some at load
+      over every lane. Reading them through the same kind of accessor needs a review of each
+      place for its cost per call. The walk's remaining 206 MB is per-link objects (297k
+      links: ids, running lengths, crossings) and nodes (68 MB).
+
 ## Known gaps after Phase B
 
 - **The worker's polylines as typed buffers (parked, coordinator's call 2026-12-12).** Main plus

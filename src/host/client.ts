@@ -7,7 +7,7 @@ import { disruptionsOnly, walkDetailOnly } from '../sim/patch';
 import type { City, Scenario } from '../schema';
 import type { GeneratedLines } from '../transit/generate';
 import type { RoadStats, TrajectoryRecord, TripRecord } from '../project/export-csv';
-import { simView } from './sim-view';
+import { simView, simWalk } from './sim-view';
 import type {
   HostEvent,
   HostReply,
@@ -148,7 +148,7 @@ export function createEngineClient(worker: Worker): EngineClient {
         return send({
           type: 'walkDetail',
           from: before.version,
-          walk: compiled.walk,
+          walk: simWalk(compiled.walk),
           detail: compiled.detail!,
           phases: compiled.nodes.flatMap((node) =>
             node.signal
