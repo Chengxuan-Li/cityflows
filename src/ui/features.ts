@@ -47,3 +47,18 @@ const shownOn: Record<Feature, Channel> = features;
 /** Whether the build (or the channel given) shows the feature. */
 export const featureEnabled = (id: Feature, on: Channel = channel) =>
   on === 'preview' || shownOn[id] === 'public';
+
+/** TASK-531: the panel's Develop page holds the unfinished features of the floating panel; a build
+ *  that hides them all has no such page. */
+export const developFeatures: readonly Feature[] = [
+  'demand',
+  'busLines',
+  'compare',
+  'validation',
+  'debug',
+  'generate',
+  'testLayouts',
+  'markingStyle',
+];
+export const hasDevelop = (on: Channel = channel) =>
+  developFeatures.some((id) => featureEnabled(id, on));

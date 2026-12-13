@@ -6,7 +6,14 @@ import {
   type DebugOverlay,
   type DebugSettings,
 } from '../render/debug-settings';
-import { firstVisual, parseVisual, styleLooks, type VisualSettings } from '../render/lighting';
+import {
+  firstVisual,
+  parseVisual,
+  qualityPresets,
+  styleLooks,
+  type QualityPreset,
+  type VisualSettings,
+} from '../render/lighting';
 import { featureEnabled } from './features';
 
 /** TASK-163, TASK-341: the scene lighting and render quality are a per-viewer view preference,
@@ -42,14 +49,38 @@ function browserStorage(): Storage | undefined {
   }
 }
 
+/** TASK-531: the quality preset the viewer chose last, so a changed setting reads as that preset,
+ *  modified. A per-viewer preference beside the settings. */
+export const qualityKey = 'cityflows.quality';
+
+function loadQuality(storage: Storage | undefined): QualityPreset | null {
+  try {
+    const value = storage?.getItem(qualityKey);
+    return value && value in qualityPresets ? (value as QualityPreset) : null;
+  } catch {
+    return null;
+  }
+}
+
 export const useVisual = create<{
   visual: VisualSettings;
   /** An offline (category 4) value was confirmed in this session; not stored. */
   offlineConfirmed: boolean;
   setVisual: (next: Partial<VisualSettings>) => void;
+  quality: QualityPreset | null;
+  setQuality: (preset: QualityPreset) => void;
 }>((set, get) => ({
   visual: loadVisual(browserStorage()),
   offlineConfirmed: false,
+  quality: loadQuality(browserStorage()),
+  setQuality: (quality) => {
+    try {
+      browserStorage()?.setItem(qualityKey, quality);
+    } catch {
+      // Storage blocked: the choice lasts for this visit.
+    }
+    set({ quality });
+  },
   setVisual: (next) => {
     // A new style brings its look; what the same change sets itself wins.
     const current = get().visual;

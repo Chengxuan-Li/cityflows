@@ -1,8 +1,8 @@
 import { useShallow } from 'zustand/react/shallow';
 import type { City, Command as Edit, RoadId } from '../schema';
-import { featureEnabled, type Feature } from './features';
+import { featureEnabled, hasDevelop, type Feature } from './features';
 import { bound, isTyping, pressesOnSpace, type CommandId } from './shortcuts';
-import { speeds, useAppStore, type SheetName } from './store';
+import { speeds, useAppStore, type PanelPage, type SheetName } from './store';
 
 type State = ReturnType<typeof useAppStore.getState>;
 
@@ -114,10 +114,8 @@ const tool = (
   run: () => store().setTool(id),
 });
 
-type Section = 'layers' | 'chart' | 'demand' | 'busLines' | 'compare' | 'validation';
+type Section = 'demand' | 'busLines' | 'compare' | 'validation';
 const sections = {
-  layers: ['Layers', 'layersOpen', 'toggleLayers', (s: State) => s.run !== null],
-  chart: ['Chart', 'metricsOpen', 'toggleMetrics', running],
   demand: ['Demand', 'demandOpen', 'toggleDemand', running],
   busLines: ['Bus lines', 'transitOpen', 'toggleTransit', running],
   compare: ['Compare', 'compareOpen', 'toggleCompare', (s: State) => s.run !== null],
@@ -129,34 +127,41 @@ const sections = {
   ],
 } as const;
 
+/** A section of the Develop page (TASK-531; preview builds): opens the page with the section. */
 const section = (id: Section): AppCommand => {
   const [title, open, toggle, enabled] = sections[id];
   return {
     id,
     group: 'View',
     name: `Show or hide ${title}`,
-    ...(id !== 'layers' && id !== 'chart' && { feature: id }),
-    label: (s) => `${s.sidebarOpen && s[open] ? 'Hide' : 'Show'} ${title}`,
+    feature: id,
+    label: (s) => `${s.panel === 'develop' && s[open] ? 'Hide' : 'Show'} ${title}`,
     enabled,
-    // A hidden sidebar opens first, so the section is seen.
     run: () => {
       const s = store();
-      if (!s.sidebarOpen) {
-        s.toggleSidebar();
+      if (s.panel !== 'develop') {
+        s.togglePanel('develop');
         if (!s[open]) s[toggle]();
       } else s[toggle]();
     },
   };
 };
 
-const toggle = (id: 'sidebar' | 'inspector', title: string): AppCommand => ({
+/** TASK-531: the floating panel's pages, each its top bar button's toggle. */
+export const pageTitles: Record<PanelPage, string> = {
+  look: 'Look',
+  show: 'Show',
+  data: 'Data',
+  advanced: 'Advanced',
+  develop: 'Develop',
+};
+const page = (id: PanelPage): AppCommand => ({
   id,
   group: 'View',
-  name: `Show or hide ${title}`,
-  label: (s) =>
-    `${(id === 'sidebar' ? s.sidebarOpen : s.inspectorOpen) ? 'Hide' : 'Show'} ${title}`,
+  name: `Open or close ${pageTitles[id]}`,
+  label: (s) => `${s.panel === id ? 'Close' : 'Open'} ${pageTitles[id]}`,
   enabled: () => true,
-  run: () => (id === 'sidebar' ? store().toggleSidebar() : store().toggleInspector()),
+  run: () => store().togglePanel(id),
 });
 
 const sheet = (
@@ -270,8 +275,7 @@ const all: AppCommand[] = [
   tool('roundabout', 'Roundabout'),
   tool('airside', 'Airside'),
   tool('transit', 'Transit'),
-  toggle('sidebar', 'sidebar'),
-  toggle('inspector', 'inspector'),
+  ...(['look', 'show', 'data', 'advanced', 'develop'] as const).map(page),
   {
     id: 'view3d',
     group: 'View',
@@ -307,7 +311,9 @@ const all: AppCommand[] = [
 ];
 
 /** The commands of this build (TASK-527: a channel's hidden features have none). */
-export const commands = all.filter((c) => !c.feature || featureEnabled(c.feature));
+export const commands = all.filter(
+  (c) => (!c.feature || featureEnabled(c.feature)) && (c.id !== 'develop' || hasDevelop()),
+);
 
 /** The commands by id; one this build hides is missing. */
 export const byId = Object.fromEntries(commands.map((c) => [c.id, c])) as Partial<

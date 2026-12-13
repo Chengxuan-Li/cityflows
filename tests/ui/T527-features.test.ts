@@ -47,7 +47,9 @@ describe('T527 top bar and commands per build', () => {
   async function build(value?: string) {
     vi.resetModules();
     // The store reads the window width once, on creation.
-    vi.stubGlobal('window', { matchMedia: () => ({ matches: false }) });
+    vi.stubGlobal('window', {
+      matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
+    });
     if (value !== undefined) vi.stubEnv('VITE_CITYFLOWS_CHANNEL', value);
     const [{ TopBar }, { commands }] = await Promise.all([
       import('../../src/ui/top-bar'),
@@ -78,13 +80,15 @@ describe('T527 top bar and commands per build', () => {
     'busLines',
     'compare',
     'validation',
+    // TASK-531: the preview build's page for the unfinished features.
+    'develop',
   ];
 
   it('shows everything and the Preview badge when the variable is unset or unknown', async () => {
     for (const value of [undefined, 'staging']) {
       const { html, ids } = await build(value);
       expect(ids).toEqual(expect.arrayContaining(gated));
-      for (const label of ['Import', 'Open', 'Save', 'Undo', 'Redo', 'Toolbox'])
+      for (const label of ['New', 'Import', 'Open', 'Save', 'Undo', 'Redo', 'Toolbox', 'Develop'])
         expect(html).toContain(`aria-label="${label}"`);
       expect(html).toContain('class="preview-badge"');
     }
@@ -93,12 +97,35 @@ describe('T527 top bar and commands per build', () => {
   it('hides the toolbox, Import, Open, Save, Undo and their commands on public', async () => {
     const { html, ids } = await build('public');
     expect(ids.filter((id) => gated.includes(id))).toEqual([]);
-    for (const kept of ['new', 'export', 'playPause', 'step', 'restart', 'layers', 'chart'])
+    for (const kept of [
+      'new',
+      'export',
+      'playPause',
+      'step',
+      'restart',
+      'look',
+      'show',
+      'data',
+      'advanced',
+    ])
       expect(ids).toContain(kept);
-    for (const label of ['Import', 'Open', 'Save', 'Undo', 'Redo', 'Toolbox', 'Open project'])
+    // TASK-531: the public site's way to another city is the Cities link (New stays a command);
+    // the export opens from Data.
+    for (const label of [
+      'New',
+      'Import',
+      'Open',
+      'Save',
+      'Undo',
+      'Redo',
+      'Toolbox',
+      'Open project',
+      'Develop',
+    ])
       expect(html).not.toContain(`aria-label="${label}"`);
-    expect(html).toContain('aria-label="New"');
-    expect(html).toContain('aria-label="Export"');
+    for (const label of ['Look', 'Show', 'Data', 'Advanced', 'Speed', 'Help'])
+      expect(html).toContain(`aria-label="${label}"`);
+    expect(html).toContain('>Cities</span>');
     expect(html).not.toContain('preview-badge');
   });
 });

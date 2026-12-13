@@ -15,10 +15,7 @@ import {
 } from '../../src/ui/appearance-store';
 
 const lit = (mode: VisualSettings['mode']): VisualSettings => ({ ...defaultVisual, mode });
-const settings = (appearance: AppearanceSettings['appearance'], matchLighting = false) => ({
-  appearance,
-  matchLighting,
-});
+const settings = (matchLighting = false): AppearanceSettings => ({ matchLighting });
 
 describe('V166 appearance setting', () => {
   test('stored per viewer, with a fallback for missing, malformed or blocked storage', () => {
@@ -28,10 +25,10 @@ describe('V166 appearance setting', () => {
       setItem: (key: string, value: string) => void values.set(key, value),
     };
     expect(loadAppearance(storage)).toEqual(defaultAppearance);
-    saveAppearance(storage, settings('dark', true));
-    expect(JSON.parse(values.get(appearanceKey)!)).toEqual(settings('dark', true));
-    expect(loadAppearance(storage)).toEqual(settings('dark', true));
-    values.set(appearanceKey, '{"appearance":"sepia","matchLighting":"yes"}');
+    saveAppearance(storage, settings(true));
+    expect(JSON.parse(values.get(appearanceKey)!)).toEqual(settings(true));
+    expect(loadAppearance(storage)).toEqual(settings(true));
+    values.set(appearanceKey, '{"matchLighting":"yes"}');
     expect(loadAppearance(storage)).toEqual(defaultAppearance);
     values.set(appearanceKey, 'not json');
     expect(loadAppearance(storage)).toEqual(defaultAppearance);
@@ -44,41 +41,34 @@ describe('V166 appearance setting', () => {
       },
     };
     expect(loadAppearance(blocked)).toEqual(defaultAppearance);
-    expect(() => saveAppearance(blocked, settings('light'))).not.toThrow();
+    expect(() => saveAppearance(blocked, settings())).not.toThrow();
     expect(loadAppearance(undefined)).toEqual(defaultAppearance);
   });
 
-  test('System follows the OS; Light and Dark ignore it', () => {
+  // TASK-531: the top bar's switch, shared with the front page; a first visit follows the system.
+  test('the switch decides; before any choice the system does', () => {
     for (const systemDark of [false, true]) {
-      const day = (a: AppearanceSettings) => resolveAppearance(a, systemDark, defaultVisual, 0);
-      expect(day(settings('system')).dark).toBe(systemDark);
-      expect(day(settings('light')).dark).toBe(false);
-      expect(day(settings('dark')).dark).toBe(true);
+      const day = (theme: 'light' | 'dark' | null) =>
+        resolveAppearance(settings(), theme, systemDark, defaultVisual, 0);
+      expect(day(null)).toBe(systemDark);
+      expect(day('light')).toBe(false);
+      expect(day('dark')).toBe(true);
     }
   });
 
-  test('Match lighting turns dark with Evening, Night and the clock after dusk only', () => {
-    const match = settings('light', true);
-    expect(resolveAppearance(match, false, lit('day'), 0).dark).toBe(false);
-    expect(resolveAppearance(match, false, lit('evening'), 0).dark).toBe(true);
-    expect(resolveAppearance(match, false, lit('night'), 0).dark).toBe(true);
-    expect(resolveAppearance(match, false, lit('clock'), 12 * 3600).dark).toBe(false);
-    expect(resolveAppearance(match, false, lit('clock'), 21 * 3600).dark).toBe(true);
-    expect(resolveAppearance(match, false, lit('clock'), 5 * 3600).dark).toBe(true);
+  test("Follow the city's light: dark with Evening, Night and the clock after dusk only", () => {
+    const follow = (lighting: VisualSettings, timeS: number) =>
+      resolveAppearance(settings(true), 'dark', false, lighting, timeS);
+    expect(follow(lit('day'), 0)).toBe(false);
+    expect(follow(lit('evening'), 0)).toBe(true);
+    expect(follow(lit('night'), 0)).toBe(true);
+    expect(follow(lit('clock'), 12 * 3600)).toBe(false);
+    expect(follow(lit('clock'), 21 * 3600)).toBe(true);
+    expect(follow(lit('clock'), 5 * 3600)).toBe(true);
     // Before a run starts, the clock reads as day.
     expect(nightLighting(lit('clock'), undefined)).toBe(false);
-    // Off by default: Evening alone leaves Light light.
-    expect(resolveAppearance(settings('light'), false, lit('evening'), 0).dark).toBe(false);
-  });
-
-  test('the map follows the chosen appearance, so a lighting change never rebuilds it', () => {
-    for (const mode of ['day', 'evening', 'night', 'clock'] as const) {
-      expect(resolveAppearance(settings('dark'), false, lit(mode), 12 * 3600).darkMap).toBe(true);
-      expect(resolveAppearance(settings('system'), true, lit(mode), 12 * 3600).darkMap).toBe(true);
-      expect(resolveAppearance(settings('light'), true, lit(mode), 12 * 3600).darkMap).toBe(false);
-      // Match lighting darkens only the chrome.
-      expect(resolveAppearance(settings('light', true), false, lit(mode), 0).darkMap).toBe(false);
-    }
+    // Off by default: Evening alone leaves a light interface light.
+    expect(resolveAppearance(settings(), 'light', false, lit('evening'), 0)).toBe(false);
   });
 });
 
