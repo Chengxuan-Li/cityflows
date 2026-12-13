@@ -93,6 +93,32 @@ export interface LandCoverType {
   open?: boolean;
   /** Drawn over the water it reaches into (TASK-488's beaches). */
   overWater?: boolean;
+  /** Its broad category (`coverCategory`), which decides how its edge meets its neighbour's. */
+  category: CoverCategory;
+  /** How it takes rain and snow (`coverWeather`). */
+  weather: CoverWeather;
+}
+
+/** The broad categories of land cover: open country (fields, meadows, heath, wetland), woods,
+ * managed green (parks, lawns, golf, cemeteries), built or paved ground, and bare ground. */
+export type CoverCategory = 'rural' | 'woodland' | 'managed' | 'built' | 'bare';
+
+/**
+ * How a kind takes the weather (TASK-516's wet and snowy surfaces, render3d/wet-snow.ts), drawn by
+ * render3d/land-cover.ts over its texture. `wetDark`: its albedo soaked, over dry (soil darkens
+ * more than grass), more saturated as it darkens; `sheen`: the share of a wet surface's sky
+ * reflection it shows (mud and wetland glisten, grass does not); `puddles`: how readily water
+ * stands in its lows (a field's tramlines and furrows, a wetland's pools; 0, none); `snow`: how
+ * much of it a full snow covers where its pattern is light (1 all of it); `snowSign`: +1 the snow
+ * gathers in the pattern (furrows, ruts), -1 the pattern pokes through (heather, reeds, clumps),
+ * 0 neither (a forest floor's snow is patchy under the crowns).
+ */
+export interface CoverWeather {
+  wetDark: number;
+  sheen: number;
+  puddles: number;
+  snow: number;
+  snowSign: -1 | 0 | 1;
 }
 
 const tree = (needle: number, heightM: [number, number], crownM: [number, number]): Plant => ({
@@ -138,12 +164,42 @@ function mixHex(a: number, b: number, t: number): number {
     Math.round(((a >> shift) & 255) * (1 - t) + ((b >> shift) & 255) * t) << shift;
   return channel(16) | channel(8) | channel(0);
 }
+/** The weather of each category, and of the kinds that differ from theirs (`coverWeather`). */
+const weathers = {
+  rural: { wetDark: 0.82, sheen: 0, puddles: 0, snow: 1, snowSign: 0 },
+  // Under the crowns the snow lies in patches; no water stands on the litter.
+  woodland: { wetDark: 0.8, sheen: 0, puddles: 0, snow: 0.55, snowSign: 0 },
+  managed: { wetDark: 0.86, sheen: 0, puddles: 0, snow: 1, snowSign: 0 },
+  built: { wetDark: 0.7, sheen: 0.3, puddles: 0.6, snow: 1, snowSign: 0 },
+  bare: { wetDark: 0.74, sheen: 0.15, puddles: 0.3, snow: 1, snowSign: 0 },
+  // Sown and ploughed soil: dark and saturated wet, puddles along the tramlines and in the
+  // furrows' lows; under snow mostly white, the furrows full and the ridges a little darker.
+  sown: { wetDark: 0.6, sheen: 0.15, puddles: 1, snow: 0.86, snowSign: 1 },
+  ploughed: { wetDark: 0.55, sheen: 0.2, puddles: 1, snow: 0.82, snowSign: 1 },
+  // Heather, scrub and reeds poke through the snow.
+  clumps: { wetDark: 0.8, sheen: 0, puddles: 0, snow: 0.5, snowSign: -1 },
+  // Wet ground: a sheen, water in its pools, its pools and tussocks showing through the snow.
+  wet: { wetDark: 0.74, sheen: 0.6, puddles: 1, snow: 0.6, snowSign: -1 },
+  mud: { wetDark: 0.7, sheen: 0.8, puddles: 1, snow: 1, snowSign: 0 },
+} satisfies Record<string, CoverWeather>;
+
 type Entry = Omit<
   LandCoverType,
-  'dark' | 'ground' | 'accent' | 'pattern' | 'periodM' | 'contrast' | 'layer'
+  | 'dark'
+  | 'ground'
+  | 'accent'
+  | 'pattern'
+  | 'periodM'
+  | 'contrast'
+  | 'layer'
+  | 'category'
+  | 'weather'
 > &
   Partial<LandCoverType>;
 const entry = (e: Entry): LandCoverType => ({
+  // Set below by kind (`coverCategories`, `coverWeather`).
+  category: 'rural',
+  weather: weathers.rural,
   dark: dark(e.light),
   ground: mixHex(e.light, e.model, 0.5),
   accent: 0xffffff,
@@ -573,6 +629,51 @@ export const landCoverTypes: Record<string, LandCoverType> = {
     contrast: 0.7,
   }),
 };
+const kindsOf = (category: CoverCategory, keys: string[]) =>
+  keys.map((key) => [key, category] as const);
+/** Each kind's category (`CoverCategory`); the rest is open country. */
+const coverCategories = new Map<string, CoverCategory>([
+  ...kindsOf('managed', [
+    'park',
+    'garden',
+    'grass',
+    'village_green',
+    'recreation_ground',
+    'pitch',
+    'playground',
+    'flowerbed',
+    'allotments',
+    'cemetery',
+    'golf_course',
+    'golf:fairway',
+    'golf:tee',
+    'golf:green',
+    'golf:rough',
+  ]),
+  ...kindsOf('woodland', ['forest', 'forest:broadleaved', 'forest:needleleaved', 'forest:mixed']),
+  ...kindsOf('built', ['farmyard', 'greenhouse_horticulture', 'brownfield', 'landfill']),
+  ...kindsOf('bare', ['golf:bunker', 'quarry', 'beach', 'sand', 'shingle', 'dune', 'mud', 'rock']),
+]);
+/** The weather of the kinds that differ from their category's. */
+const kindWeathers: Record<string, CoverWeather> = {
+  'farmland:ploughed': weathers.ploughed,
+  heath: weathers.clumps,
+  scrub: weathers.clumps,
+  'wetland:reedbed': { ...weathers.clumps, sheen: 0.4 },
+  'wetland:bog': { ...weathers.wet, snow: 0.55 },
+  mud: weathers.mud,
+};
+for (const [key, type] of Object.entries(landCoverTypes)) {
+  type.category = coverCategories.get(key) ?? 'rural';
+  type.weather =
+    kindWeathers[key] ??
+    (key.startsWith('farmland') && type.pattern !== 'stripes'
+      ? weathers.sown
+      : type.pattern === 'wet'
+        ? weathers.wet
+        : weathers[type.category]);
+}
+
 /** The keys of `landCoverTypes` in a fixed order: a key's index is its number on the 3D ground. */
 export const landCoverKeys = Object.keys(landCoverTypes);
 

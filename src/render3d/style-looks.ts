@@ -2,7 +2,7 @@ import { Color } from 'three';
 import type { MapStyle } from '../render/lighting';
 import { grassGlsl } from './grass';
 import { COVER_SURFACE } from './land-cover';
-import { surfaceCall, surfaceKinds, type SurfaceKind } from './wet-snow';
+import { coverWeatherCall, surfaceCall, surfaceKinds, type SurfaceKind } from './wet-snow';
 
 // The drawn styles (docs/decisions/2026-12-08-map-styles.md). Each of the scene's materials is
 // sorted into an element and drawn by a variant whose colour code is the style's: `lowpoly` flat
@@ -157,6 +157,8 @@ export const head = `
 uniform float styleSun, styleNight, styleFlip, stylePx, styleLow, styleSunUp, styleShadowDepth;
 // 1 while the water's reflection draws: alpha is coverage there, not the element.
 uniform float styleCoverage;
+// The weather's cloud cover, 0 clear to 1 overcast.
+uniform float styleCloud;
 // The style's sky (the frame pass's): its horizon and zenith, and whether it takes TASK-510's CIE
 // sky (skyColour, with the style's horizon) rather than a gradient between them.
 uniform vec3 styleHorizon, styleZenith;
@@ -842,7 +844,9 @@ const modelWater: Code = () => `${waterFrame}
     body *= mix(vec3(1.0), vec3(0.08, 0.095, 0.125), styleNight);
     // Fresnel's law, raised toward a mirror on calm water (as water-shader.ts's WATER_MIRROR), more
     // where the scene stands over it.
-    float k = max(fresnel, mix(0.45, 0.75, wCalm) * mix(0.85, 1.0, sc.a));
+    // Under an overcast sky, as bright as the light it gives, a mirror would draw the water as a
+    // sheet of white: there it keeps its dark body, the reflection at Fresnel's share and a little.
+    float k = max(fresnel, mix(0.45, 0.75, wCalm) * mix(0.85, 1.0, sc.a) * mix(1.0, 0.25, styleCloud));
     col = mix(body, env, k);
     // After dark, lamps and lit windows far up the water become broken columns toward the viewer:
     // only what is brighter than daylight surfaces would be carries.
@@ -1268,7 +1272,14 @@ function surfaceWeather(style: DrawnStyle, e: Element, other?: SurfaceKind) {
   if (style === 'line' || !kind) return undefined;
   const surroundings = kind === 'surroundings';
   const call = surroundings
-    ? surfaceCall(kind, 'base', 'wp', 'sw', 'cfwPaved', '(1.0 - max(sBlue, cfwOpenWater))')
+    ? surfaceCall(
+        kind,
+        'cfwAlbedo',
+        'wp',
+        'sw',
+        'cfwPaved',
+        '(1.0 - max(sBlue, cfwOpenWater)) * cfwCoverHold',
+      )
     : surfaceCall(kind, 'base', 'wp', 'sw');
   const before = `#ifdef CF_WEATHER
     ${
@@ -1280,7 +1291,8 @@ function surfaceWeather(style: DrawnStyle, e: Element, other?: SurfaceKind) {
     #else
     float cfwPaved = 0.0;
     float cfwOpenWater = 0.0;
-    #endif`
+    #endif
+    ${coverWeatherCall('base', 'wp')}`
         : ''
     }
     base = ${call};

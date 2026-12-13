@@ -11,13 +11,14 @@ import { landCoverKeys, landCoverTypes, patterns } from '../render/land-cover';
  */
 export const COVER_SURFACE = 16;
 
+const TEXELS = 4;
 let table: DataTexture | undefined;
-/** Three texels a kind, a row each: the accent and the pattern's number; the model city's colour
- * and the strength; the period, its grass (0 none, 1 lawn, 2 meadow) and its tramlines' spacing.
- * Linear colours. */
+/** Four texels a kind, a row each: the accent and the pattern's number; the model city's colour
+ * and the strength; the period, its grass (0 none, 1 lawn, 2 meadow), its tramlines' spacing and
+ * its snow's sign; its weather (wet albedo, sheen, puddles, snow cover). Linear colours. */
 function coverTable() {
   if (table) return table;
-  const data = new Float32Array(3 * 4 * landCoverKeys.length);
+  const data = new Float32Array(TEXELS * 4 * landCoverKeys.length);
   const linear = (hex: number) => new Color(hex);
   landCoverKeys.forEach((key, row) => {
     const type = landCoverTypes[key]!;
@@ -36,12 +37,16 @@ function coverTable() {
         type.periodM,
         type.grass === 'meadow' ? 2 : type.grass === 'lawn' ? 1 : 0,
         type.tramM ?? 0,
-        0,
+        type.weather.snowSign,
+        type.weather.wetDark,
+        type.weather.sheen,
+        type.weather.puddles,
+        type.weather.snow,
       ],
-      row * 12,
+      row * TEXELS * 4,
     );
   });
-  table = new DataTexture(data, 3, landCoverKeys.length, RGBAFormat, FloatType);
+  table = new DataTexture(data, TEXELS, landCoverKeys.length, RGBAFormat, FloatType);
   table.magFilter = table.minFilter = NearestFilter;
   table.needsUpdate = true;
   return table;
@@ -56,7 +61,11 @@ const p = (name: (typeof patterns)[number]) => patterns.indexOf(name).toFixed(1)
  * with its pattern; `cfCoverGround(c, ...)` the same over the place's grass for a grassy kind;
  * `cfCoverModel(surface)`, its model city colour. Needs grass.ts's `grassGlsl` before it. */
 export const coverGlsl = `
+#define CF_COVER
 uniform sampler2D landCoverTable;
+// The last cover drawn: its pattern's value (0 to 1, high in furrows, between rows, in pools, on
+// clumps) and its tramlines' wheel tracks, for the weather (\`coverWeatherGlsl\`).
+float cfCoverT = 0.0, cfCoverTrack = 0.0;
 vec4 cfCoverTexel(float surface, int k) {
   return texelFetch(landCoverTable, ivec2(k, int(surface - ${COVER_SURFACE.toFixed(1)} + 0.5)), 0);
 }
@@ -122,16 +131,59 @@ vec3 cfCover(vec3 c, float surface, vec2 xz, float axis) {
     float band = 0.5 + 0.5 * cos(6.2832 * q.y / 6.0);
     t = mix(t, max(t, band * 0.45), 1.0 - smoothstep(1.2, 3.6, fw));
   }
+  cfCoverTrack = 0.0;
   if (tram > 0.5) {
     float d = abs(fract(q.y / tram + 0.5) - 0.5) * tram;
     // Two wheel tracks 1 m either side of each tramline's centre, 0.4 m wide.
     float track = 1.0 - smoothstep(0.2, 0.2 + fw, abs(d - 1.0));
-    t = max(t, track * (1.0 - smoothstep(1.0, 4.0, fw)));
+    cfCoverTrack = track * (1.0 - smoothstep(1.0, 4.0, fw));
+    t = max(t, cfCoverTrack);
   }
-  return mix(c, c * a.rgb, clamp(t, 0.0, 1.0) * strength);
+  cfCoverT = clamp(t, 0.0, 1.0);
+  return mix(c, c * a.rgb, cfCoverT * strength);
 }
 vec3 cfCoverGround(vec3 own, float surface, vec2 xz, float axis) {
   float grass = cfCoverGrass(surface);
   return cfCover(grass > 0.5 ? grassTinted(own, xz, step(1.5, grass)) : own, surface, xz, axis);
+}
+`;
+
+/** The weather on land cover (TASK-516's wet-snow.ts, inside its CF_WEATHER code, after its
+ * declarations): `cfCoverRain(c, surface, xz)` soaks the colour by the kind's table (darker and
+ * more saturated, its sheen as \`cfwWet\`) and stands water in its lows (a field's tramlines and
+ * furrows, a wetland's pools; \`cfwPuddle\`); `cfCoverSnow(surface, xz)` the share of it a snow
+ * covers, as wet-snow.ts's \`snowable\`: furrows fill before ridges, heather and reeds poke
+ * through, a forest floor's snow lies in patches. Both read the last \`cfCover\`'s pattern. */
+export const coverWeatherGlsl = `
+vec3 cfCoverRain(vec3 c, float surface, vec2 xz) {
+  if (surfWet <= 0.0 && surfPuddle <= 0.0) return c;
+  vec4 w = cfCoverTexel(surface, 3);
+  float y = dot(c, vec3(0.2126, 0.7152, 0.0722));
+  // Soil richer as it darkens, grass hardly (its saturation would turn it lime).
+  vec3 rich = clamp(vec3(y) + (c - vec3(y)) * (1.0 + 0.8 * (1.0 - w.r)), 0.0, 1.0);
+  c = mix(c, rich * w.r, surfWet);
+  cfwWet = max(cfwWet, surfWet * w.g);
+  if (w.b > 0.0 && surfPuddle > 0.0) {
+    float fw = length(fwidth(xz));
+    // Water lies where the pattern is low ground (its value high) and the noise lets it.
+    float lie = 0.65 * max(cfCoverTrack, cfCoverT) + 0.5 * cfCoverNoise(xz / 3.0 + 9.1);
+    float line = mix(1.3, 0.72, surfPuddle * w.b);
+    float aa = 0.5 * fw + 0.03;
+    float pool = smoothstep(line - aa, line + aa, lie) * (1.0 - smoothstep(1.5, 5.0, fw));
+    c *= mix(1.0, 0.35, pool);
+    cfwPuddle = max(cfwPuddle, pool);
+  }
+  return c;
+}
+float cfCoverSnow(float surface, vec2 xz) {
+  float lo = cfCoverTexel(surface, 3).a, sgn = cfCoverTexel(surface, 2).a;
+  if (lo > 0.999) return 1.0;
+  float k = sgn > 0.5 ? cfCoverT : sgn < -0.5 ? 1.0 - cfCoverT : 0.0;
+  if (abs(sgn) < 0.5) {
+    // Patches, fading to their mean where a pixel spans a metre or more.
+    float fw = length(fwidth(xz));
+    k = mix(0.5, smoothstep(0.35, 0.65, cfCoverNoise(xz / 5.0 + 2.7)), 1.0 - smoothstep(1.0, 3.0, fw));
+  }
+  return mix(lo, 1.0, k);
 }
 `;

@@ -175,3 +175,20 @@ test("the model city's groves: full in a park, sparse on a meadow, rare on a law
   expect(modelExtra({ class: 'green', sub: 'village_green', rings: [ring] }, 'beds')).toBe(true);
   expect(modelExtra({ class: 'green', sub: 'park', rings: [ring] }, 'shrubs')).toBe(true);
 });
+
+test('every kind has a category and a weather; sown and ploughed fields lie mostly white under snow', () => {
+  for (const [key, type] of Object.entries(landCoverTypes)) {
+    expect(['rural', 'woodland', 'managed', 'built', 'bare'], key).toContain(type.category);
+    for (const v of [type.weather.wetDark, type.weather.snow]) {
+      expect(v, key).toBeGreaterThan(0);
+      expect(v, key).toBeLessThanOrEqual(1);
+    }
+  }
+  expect(landCoverTypes['forest']!.category).toBe('woodland');
+  expect(landCoverTypes['grass']!.category).toBe('managed');
+  expect(landCoverTypes['meadow']!.category).toBe('rural');
+  expect(landCoverTypes['farmland:ploughed']!.weather.snow).toBeGreaterThanOrEqual(0.8);
+  expect(landCoverTypes['farmland']!.weather.snow).toBeGreaterThanOrEqual(0.8);
+  expect(landCoverTypes['farmland']!.weather.puddles).toBe(1);
+  expect(landCoverTypes['grass']!.weather.puddles).toBe(0);
+});

@@ -12,6 +12,7 @@ import {
 } from 'three';
 import { mix32 } from '../render/lighting';
 import { skyGlsl, skyUniforms, type Weather } from './effects';
+import { COVER_SURFACE, coverWeatherGlsl } from './land-cover';
 
 // TASK-524: wet and snowy surfaces in the 3D view while rain or snow falls, in Standard and the
 // drawn styles (docs/findings/2026-12-10-524-wet-snow). Visual only, and the viewer's weather.
@@ -479,6 +480,19 @@ float cfwWater = max(cfwOpenWater, smoothstep(0.02, 0.07, vColor.b - vColor.r) *
 float cfwWater = cfwOpenWater;
 #endif`;
 
+/** Land cover's own weather (land-cover.ts's `coverWeatherGlsl`) on a surroundings' albedo
+ * `albedo` at world point `p`: declares `cfwAlbedo`, soaked, and `cfwCoverHold`, the share a snow
+ * covers, for `surfaceCall`; other surfaces keep theirs. */
+export const coverWeatherCall = (albedo: string, p: string) => `
+#if defined( CF_COVER ) && defined( CF_SURFACES )
+  bool cfwCover = vSurfaceIndex > ${(COVER_SURFACE - 0.5).toFixed(1)};
+  vec3 cfwAlbedo = cfwCover ? cfCoverRain(${albedo}, vSurfaceIndex, ${p}.xz) : ${albedo};
+  float cfwCoverHold = cfwCover ? cfCoverSnow(vSurfaceIndex, ${p}.xz) : 1.0;
+#else
+  vec3 cfwAlbedo = ${albedo};
+  float cfwCoverHold = 1.0;
+#endif`;
+
 /** `source` with `find` replaced; throws if three's chunk changed so that `find` is gone. */
 function patch(source: string, find: string, replacement: string) {
   if (!source.includes(find)) throw new Error(`wet-snow: no "${find}" to patch`);
@@ -501,6 +515,9 @@ export function weatherShader(shader: WebGLProgramParametersWithUniforms, kind: 
 #ifdef CF_WEATHER
 ${surfaceGlsl}
 ${skyGlsl}
+#ifdef CF_COVER
+${coverWeatherGlsl}
+#endif
 #ifndef CF_DRAWN
 vec3 cfwWorld, cfwN;
 void RE_Direct_Wet( const in IncidentLight directLight, const in vec3 geometryPosition, const in vec3 geometryNormal, const in vec3 geometryViewDir, const in vec3 geometryClearcoatNormal, const in LambertMaterial material, inout ReflectedLight reflectedLight ) {
@@ -524,7 +541,8 @@ cfwWorld = ( vec4( -vViewPosition, 0.0 ) * viewMatrix ).xyz + cameraPosition;
 {
   vec3 cfwUp = normalize( ( vec4( normal, 0.0 ) * viewMatrix ).xyz );
   ${surroundings ? surroundingsGlsl : ''}
-  diffuseColor.rgb = ${surroundings ? surfaceCall(kind, 'diffuseColor.rgb', 'cfwWorld', 'cfwUp', 'cfwPaved', '(1.0 - cfwWater)') : surfaceCall(kind, 'diffuseColor.rgb', 'cfwWorld', 'cfwUp')};
+  ${surroundings ? coverWeatherCall('diffuseColor.rgb', 'cfwWorld') : ''}
+  diffuseColor.rgb = ${surroundings ? surfaceCall(kind, 'cfwAlbedo', 'cfwWorld', 'cfwUp', 'cfwPaved', '(1.0 - cfwWater) * cfwCoverHold') : surfaceCall(kind, 'diffuseColor.rgb', 'cfwWorld', 'cfwUp')};
   cfwN = cfwNormal( cfwWorld, cfwUp );
 }
 #endif

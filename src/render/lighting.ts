@@ -1011,6 +1011,9 @@ export interface SceneLight {
   sky: number;
   ground: number;
   skyIntensity: number;
+  /** Of `skyIntensity`, the share a cloud took from the sun's direct light and scattered into the
+   * sky's (TASK-511's `weatherLight`); 0 or absent under a clear sky. */
+  skyFromSun?: number;
   background: number;
   /** Light on a flat, upward surface relative to the Day preset, per linear channel: it shades
    * the unlit 3D surfaces (rail paint, wires, sign faces) and tints the 2D map. */
