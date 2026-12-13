@@ -1,4 +1,5 @@
 import Flatbush from 'flatbush';
+import type { DetailArea } from '../network/detail';
 import { createEngine } from '../sim/engine';
 import { DEFAULT_SIM_PARAMS } from '../sim/params';
 import { generate } from '../transit/generate';
@@ -15,6 +16,8 @@ let multiplier = 1;
 let lastOverlayMs = -Infinity;
 let lastParkedRevision: number | undefined;
 let recorder: ReturnType<typeof createExportRecorder> | undefined;
+/** TASK-523 (sim speed): the walk detail the place opened with (a headless run's far field). */
+let openingFocus: DetailArea | undefined;
 
 function loadedRecorder() {
   if (!recorder) throw new Error('Load a scenario before exporting traffic');
@@ -101,6 +104,7 @@ function handle(request: Exclude<HostWireRequest, { type: 'snapshot' }>) {
     }
     case 'load': {
       const { compiled, trips, scenario, population, busService } = request;
+      openingFocus = compiled.detail;
       const { data, byteOffset } = compiled.laneSpatial;
       return load({
         compiled: { ...compiled, laneSpatial: Flatbush.from(data, byteOffset) },
@@ -148,7 +152,9 @@ function handle(request: Exclude<HostWireRequest, { type: 'snapshot' }>) {
       return loadedLoop().metricsSeries();
     case 'runHeadless':
       if (!inputs) throw new Error('Load a scenario before using the traffic engine');
-      return runHeadless(inputs, (timeS) =>
+      // TASK-523 (sim speed): the far field round the place's opening detail, wherever the
+      // view has moved the walk detail since.
+      return runHeadless({ ...inputs, farFieldFocus: openingFocus }, (timeS) =>
         self.postMessage({ type: 'headlessProgress', timeS } satisfies HostEvent),
       );
     case 'tripRecords':

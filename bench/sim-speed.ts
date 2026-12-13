@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { Session } from 'node:inspector/promises';
@@ -7,7 +8,7 @@ import { PerformanceObserver } from 'node:perf_hooks';
 import process from 'node:process';
 import { gunzipSync } from 'node:zlib';
 import { generatePopulation, scheduleTrips } from '../src/demand';
-import { createExportRecorder } from '../src/host/export-data';
+import { createExportRecorder, tripRecords } from '../src/host/export-data';
 import { simView } from '../src/host/sim-view';
 import { detailTest, openingDetail } from '../src/network/detail';
 import { compileOpened } from '../src/project/fit-connectors';
@@ -47,6 +48,10 @@ const profileAt = (option('profile-at') ?? '7.5,8')
 const profileS = Number(option('profile-s') ?? 60);
 const out = option('out');
 const outlierMs = Number(option('outlier-ms') ?? 300);
+// The far field (`simParams.farField`), and a file for the accuracy check: each road's passes
+// every whole hour and every trip's times at the end (bench/far-field-accuracy.ts compares two).
+const farField = option('far-field') as 'micro' | 'meso' | undefined;
+const accuracyOut = option('accuracy');
 // --low-priority: below-normal process priority, so a long run yields to the machine's other work.
 if (args.includes('--low-priority')) os.setPriority(os.constants.priority.PRIORITY_BELOW_NORMAL);
 // Engine phases, in `step`'s order, when the engine is built with its phase timers (a scratch
@@ -133,7 +138,8 @@ if (!opened.ok) throw new Error(`${opened.file}: ${opened.error}`);
 const detail = openingDetail(Object.values(opened.project.city.nodes).map(({ pos }) => pos));
 const { city, validation } = compileOpened(opened.project.city, undefined, detail && { detail });
 if (!validation.ok) throw new Error(JSON.stringify(validation.diagnostics.slice(0, 3)));
-const scenario = opened.project.scenarios[0]!;
+const opening = opened.project.scenarios[0]!;
+const scenario = farField ? { ...opening, simParams: { ...opening.simParams, farField } } : opening;
 const population = opened.project.population ?? generatePopulation(city, scenario.demand);
 const trips = scheduleTrips(city, population, scenario, validation.compiled);
 const compiled = simView(validation.compiled);
@@ -184,6 +190,8 @@ let observeSum = 0,
   stepCount = 0;
 const hashes: string[] = [];
 let parked: number | undefined;
+const passedByHour: Record<string, number[]> = {};
+let nextHourS = Math.floor(engine.timeS / 3600 + 1) * 3600;
 
 const session = profileDir || allocDir ? new Session() : undefined;
 session?.connect();
@@ -406,6 +414,12 @@ while (engine.timeS + 1e-8 < untilS) {
       nextHashS += hashEveryS;
     }
     bins.push(bin);
+    if (accuracyOut && engine.timeS + 1e-8 >= nextHourS) {
+      passedByHour[(engine.timeS / 3600).toFixed(2)] = recorder
+        .roadStats()
+        .map((stat) => stat.vehiclesPassed);
+      nextHourS += 3600;
+    }
     log(
       `${bin.untilH.toFixed(3)} h  driving ${bin.driving} (${bin.inDetail} in focus)  step p50 ${bin.stepP50} p95 ${bin.stepP95} ms  worker p50 ${bin.workerP50} p95 ${bin.workerP95}  observe ${bin.observeMean}  metrics ${bin.metricsMean}  snapshot ${bin.snapshotMs}  x${bin.simPerWall}${bin.hash ? '  hash ' + bin.hash : ''}`,
     );
@@ -416,6 +430,31 @@ while (engine.timeS + 1e-8 < untilS) {
     wallStart = performance.now();
   }
 }
+// The run's key: the commit it ran on (and whether the tree differed) and the demand, so a micro
+// reference is reused only for the same trips (lead, 2026-12-13: cache the micro reference).
+const git = (...command: string[]) => spawnSync('git', command, { encoding: 'utf8' }).stdout.trim();
+if (accuracyOut)
+  writeFileSync(
+    accuracyOut,
+    JSON.stringify({
+      key: {
+        commit: git('rev-parse', '--short=8', 'HEAD'),
+        dirty: git('status', '--porcelain', '--', 'src') !== '',
+        demand: createHash('sha256').update(JSON.stringify(trips)).digest('hex').slice(0, 16),
+        trips: trips.length,
+      },
+      hashes,
+      farField: scenario.simParams.farField ?? 'micro',
+      startH: opening.startS / 3600,
+      untilH,
+      passedByHour,
+      trips: tripRecords(engine, trips).map((trip) => [
+        trip.departure,
+        trip.arrival,
+        trip.delay === null || trip.travelTime === null ? null : trip.travelTime - trip.delay,
+      ]),
+    }),
+  );
 const stats = recorder.roadStats();
 const roadStatsHash = createHash('sha256').update(JSON.stringify(stats)).digest('hex').slice(0, 16);
 const final = engine.metrics();

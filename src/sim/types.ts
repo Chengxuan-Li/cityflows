@@ -1,5 +1,6 @@
 import type { TrainStatus } from '../network/trains';
 import type { CompiledCity } from '../network';
+import type { DetailArea } from '../network/detail';
 import type { DebugRequest, DebugSnapshot } from './debug-snapshot';
 import type { Route } from '../routing';
 import type {
@@ -55,6 +56,10 @@ export interface TrafficEngine {
     population?: Person[];
     /** TASK-452: drive the bus lines of the city's operations plan. Off by default. */
     busService?: boolean;
+    /** TASK-523 (sim speed): with `farField: 'meso'`, the area the far field is measured from,
+     * kept through patches; by default the city's walk detail, which follows the camera. A
+     * headless run keeps the place's opening detail, so its results do not depend on the view. */
+    farFieldFocus?: DetailArea;
   }): void;
   patch(compiled: CompiledCity): PatchResult;
   step(n?: number): void;

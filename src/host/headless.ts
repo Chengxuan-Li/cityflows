@@ -6,7 +6,7 @@ import type { HeadlessResult } from './protocol';
 
 type Input = Pick<
   Parameters<ReturnType<typeof createEngine>['load']>[0],
-  'compiled' | 'trips' | 'scenario' | 'population' | 'busService'
+  'compiled' | 'trips' | 'scenario' | 'population' | 'busService' | 'farFieldFocus'
 >;
 
 /** Uses a fresh engine; never pulls snapshots for rendering or emits interactive host events. */

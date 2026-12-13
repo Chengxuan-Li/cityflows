@@ -69,4 +69,8 @@ export interface SimParams {
   crossingClearM: number;
   /** TASK-454: trains on the timetable's clocks, or with blocks, braking and delays of their own. */
   trains: 'timetable' | 'stateful';
+  /** TASK-523 (sim speed): cars outside a place's walk detail (`CompiledCity.detail`) drive
+   * the roads between their first and last as point queues (`sim/meso.ts`) instead of lane by
+   * lane. Places without a walk detail are always micro. */
+  farField: 'micro' | 'meso';
 }

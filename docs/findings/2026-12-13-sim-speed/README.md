@@ -13,7 +13,7 @@ starts at 07:00 (`startS` 25200), so there is no 05:30 mark.
 | 02130af3 (exact changes) | x10.3 | x5.6 | x3.9 | x3.1 |
 
 Node, the engine with the worker's per-step work, flat out. The exact changes hold x5 to about
-07:47 and end the multi-second stalls. Past that the step is the cars themselves.
+07:47 and end the multi-second stalls. Past that the step is the cars themselves (section 4).
 
 ## Harness
 
@@ -132,7 +132,79 @@ x11.9, x11.4, x9.9 and x8.3 for each 5 minutes from 07:00 to 07:30; played at x5
 kept x4.8 (to 07:37); at x20 it reached x3.8 (07:37 to 07:43), about three quarters of node's
 flat-out speed at that time. The tab's heap held 2.4 to 2.7 GB.
 
-## Next
+## 4. The far field
 
-The far field as point queues (`simParams.farField: 'meso'`), approved with conditions: on the
-branch tip after these changes, with its own section here.
+The exact changes leave the step at 23 ms p50 at 08:00 with 9,700 cars driving, about 2.4 us a
+car, spread over car following, lane changes, junction grants and routing. x5 needs 20 ms at the
+p95, so the peak needs fewer cars simulated in full. About 60 % of the driving cars are outside
+the walk detail, where the camera does not look closely.
+
+`simParams.farField: 'micro' | 'meso'` (default `'micro'`). With `'meso'`, on a place compiled
+with a walk detail (`compiled.detail`), a car drives each far road of its route as a point queue
+(`src/sim/meso.ts`, `src/sim/far-field.ts`). Every other place, and every run with `'micro'`, is
+unchanged to the bit.
+
+- Far roads: no lane in the detail's cells, not joined at a junction to a road that has one (one
+  road of margin), not part of a junction group, and not crossed by a group's path before its
+  exit (a car holds a group path until its exit lane). A place without a detail has none.
+- A car's first and last roads stay micro (departure, parking and arrival are unchanged); a far
+  road in between is a FIFO queue: free-flow time at the car's own speed (limit x speed factor,
+  capped by the vehicle), then a capacity of 0.5 veh/s a lane (half at a signalled end), storage
+  of a lane length per 7.5 m a lane.
+- Spillback both ways: a micro car waits at its line (or the end of its movement) while the next
+  far road's queue is full; a queue's head waits for room behind the last car on its exit lane.
+  A head blocked longer than `gridlock.respawnS` goes on anyway, as a micro car does, so nothing
+  waits for ever. Tests: a full queue holds its micro feeder, and heavy demand drains with the
+  detail at either corner of the grid (`tests/sim/meso-queues.test.ts`,
+  `tests/sim/far-field.test.ts`).
+- Drawing: a queued car is drawn on its exit lane (the lane its next movement leaves from), at a
+  position that moves on smoothly towards its place in the queue, never back, and short of the
+  lane's last car; the lane-change offset blends it across from the lane it came in by, so it
+  keeps the polyline's heading and lane offset (not the road's centre line). It hands back to the
+  lanes 60 m before the road's end (half a shorter road) where it is drawn: the handover test
+  checks every handover within 1 m. A hop from one far queue to the next is not drawn across
+  the junction (10 to 30 m, away from the camera).
+- The live run's far field follows the walk detail as the view moves it (a walk-detail patch
+  rebuilds it). **Headless runs keep the place's opening walk detail as a fixed focus**
+  (`farFieldFocus`), so their results do not depend on where the view went; the benches
+  (`bench/sim-speed.ts`) and the hash checks use the opening detail too. A run recorded while
+  the view moved is reproducible only with the same moves.
+
+Speed (node, flat out, with the worker's per-step work; the junction penalty in):
+
+| sim time | micro (02130af3) | meso |
+|---|---|---|
+| 07:30 | x10.3 | x12.8 |
+| 07:45 | x5.6 | x7.5 |
+| 08:00 | x3.9 | x5.5 |
+| 08:15 | x3.1 | x4.8 |
+| 08:30 | x3.3 | x4.6 |
+| 08:45 | x3.5 | x5.7 |
+
+Accuracy, 07:00 to 09:00, the same 90,464 trips (`bench/sim-speed.ts --accuracy`, compared by
+`bench/far-field-accuracy.ts`; the micro reference is cached by commit in
+`node_modules/.cache/sim-speed-accuracy/`). Acceptance (lead): mean travel time within 10 %,
+GEH < 5 on at least 85 % of the roads with 50 or more vehicles an hour.
+
+| | 07:00 to 08:00 | 08:00 to 09:00 |
+|---|---|---|
+| roads with 50+ veh/h | 6,654 | 9,084 |
+| GEH < 5 | 92.1 % | **70.0 %** |
+| GEH < 10 | 99.2 % | 88.8 % |
+| flow R² | 0.927 | 0.767 |
+
+| free-flow time | completed, micro -> meso | mean travel time error | p90 micro -> meso |
+|---|---|---|---|
+| all | 34,547 -> 36,357 (+5.2 %) | -5.2 % | 2,397 -> 2,135 s |
+| under 5 min | +0.3 % | -0.5 % | 2,228 -> 2,197 s |
+| 5 to 10 min | +3.3 % | -4.6 % | 1,546 -> 1,315 s |
+| 10 to 20 min | +9.0 % | -7.3 % | 2,585 -> 2,106 s |
+| over 20 min | +6.7 % | -3.5 % | 3,275 -> 2,873 s |
+
+The medians agree within 1 to 3 % in every band: free flow is right. Meso misses the congested
+tail of the 08:00 peak, most for the longer trips that cross the most far roads: a point queue
+discharging at 0.5 veh/s a lane at an unsignalled end flows faster than a minor approach or a turn
+against traffic does in micro, so queues rarely spill back where micro jams. The mean travel time
+passes; GEH in the second hour does not, so `farField` stays `'micro'` by default.
+
+Next: the capacities measured from micro's own discharge at saturation, by movement class.
