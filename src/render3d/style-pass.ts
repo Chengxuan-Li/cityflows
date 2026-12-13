@@ -497,6 +497,8 @@ export class StylePass {
     styleSunView: { value: new Vector3(0, 1, 0) },
     styleCamera: { value: null as unknown },
     styleCoverage: { value: 0 },
+    /** The weather's cloud cover, 0 clear to 1 overcast (TASK-511): the water's mirror. */
+    styleCloud: { value: 0 },
     /** The frame pass's sky, for the water's reflection: its horizon (also the CIE sky's, in
      * place of the scene's), its zenith, and whether the style takes the CIE sky. */
     styleHorizon: { value: new Vector3() },
@@ -1031,15 +1033,23 @@ export class StylePass {
     uniforms.styleLow.value = Math.max(night, 1 - Math.min(1, Math.max(0, (height - 0.04) / 0.06)));
     uniforms.styleSunUp.value = height;
     // The scene's sun and sky, relative to the Day light (sun 0.95, sky 2 of white).
-    const sunColour = new Color(light.sunColor).multiplyScalar(light.sunIntensity / 0.95);
-    const skyColour = new Color(light.sky).multiplyScalar(light.skyIntensity / 2);
-    uniforms.styleSunColour.value.set(sunColour.r, sunColour.g, sunColour.b);
-    uniforms.styleSkyFill.value.set(skyColour.r, skyColour.g, skyColour.b);
     const filmic =
       !!look.frame.effects &&
       (renderer.toneMapping === AgXToneMapping ||
         renderer.toneMapping === ACESFilmicToneMapping ||
         renderer.toneMapping === NeutralToneMapping);
+    // Under cloud (TASK-511) the sun's light the cloud scatters lights the ground as the sky does,
+    // but the styles weigh the sky's light less than the sun's (style-looks.ts's modelShade: 0.42
+    // against 2.8 in high dynamic range): that share keeps the sun's weight, so an overcast or
+    // rainy day is about as bright as the light model says, not a sixth of it.
+    const hdr = filmic ? 1 : 0;
+    const lift = (1.12 + (2.8 - 1.12) * hdr) / (0.95 + (0.42 - 0.95) * hdr);
+    const sunColour = new Color(light.sunColor).multiplyScalar(light.sunIntensity / 0.95);
+    const skyColour = new Color(light.sky).multiplyScalar(
+      (light.skyIntensity + (light.skyFromSun ?? 0) * (lift - 1)) / 2,
+    );
+    uniforms.styleSunColour.value.set(sunColour.r, sunColour.g, sunColour.b);
+    uniforms.styleSkyFill.value.set(skyColour.r, skyColour.g, skyColour.b);
     uniforms.styleHdr.value = filmic ? 1 : 0;
     uniforms.styleCityLight.value.set(light.lamps, (light.windows / 0.4) * light.windowGlow);
     const shadowCamera = sun.shadow.camera;
@@ -1134,6 +1144,7 @@ export class StylePass {
         c.setRGB(c.r * (1 - 0.28 * dusk), c.g * (1 - 0.06 * dusk), c.b * (1 + 0.3 * dusk));
     }
     // Under cloud the sky greys toward its own brightness: overcast, nearly all of it.
+    this.uniforms.styleCloud.value = this.fog.cover;
     const grey = 0.75 * this.fog.cover;
     if (grey > 0)
       for (const c of [horizon, zenith]) {

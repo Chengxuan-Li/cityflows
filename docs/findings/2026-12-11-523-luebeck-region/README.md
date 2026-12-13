@@ -918,6 +918,31 @@ Each toward full detail and speed; each easy to revisit.
     more 2D/3D round trips keep the main heap level (GC-settled: 1,738 MB in 3D, then
     1,761/1,739, 1,770/1,739, 1,761/1,739, 1,771/1,740 MB in 2D/3D).
 
+44. **The sliced 3D build could end while a snapshot was on its way, and the vehicles froze**
+    (2026-12-13, found by the lead's motion probe on `0d182830`: x20 in 2D for 20 s, then 3D).
+    The page asks the worker for a snapshot and waits for it (about 2 s at x20, behind the
+    worker's tick); the sliced build ended in that wait, so the snapshot went to the 3D view
+    before any frame had given it the vehicles' geometry. `VehiclePoses.update` kept the
+    snapshot and threw on the missing lanes; the pull was marked failed (no more snapshots), and
+    every frame threw in `at`. Fixed three ways: the build's end gives the 3D view the vehicle
+    geometry and signals before it counts as drawn; a snapshot reaches the 3D view only once a
+    build of the session's city is drawn; and a snapshot that cannot be placed leaves none, not
+    half of one (`src/render3d/vehicles.test.ts`). After: the same probe, 56 snapshots in 20 s
+    in 3D at x20, 59 frames a second, no page error.
+
+45. **Back to 2D, the streamed tiles join the stage in batches** (2026-12-13). Going back to 2D
+    after 3D, the main heap rose from about 1.9 GB to 2.98 GB used within 12 s (acc6, open 4),
+    with the worker's 0.95 GB: about 4.05 of the cage's 4.2 GB. All of it was garbage, which
+    was collected again (round trips stay level: entry 43). The 2D tiles dropped behind the 3D
+    view stream back a few a frame, and each tile added changed the stage, so Pixi rebuilt the
+    whole map's instructions every frame (`collectRenderablesSimple`). That came to 7,970 MB
+    allocated in the first 10 s back in 2D. Built tiles now wait off the stage
+    (`TiledGraphics.update` with `attach` false). They join at once after a pause (the view's
+    center, built first), then every 250 ms, and the last join when none is left to build;
+    places that do not stream attach as before. After: 1,014 MB in those 10 s, with no Pixi
+    rebuild among the top sites. Lübeck and Freiburg pixels are identical (repeat runs differ
+    by the same 1 to 16 pixels base against base).
+
 ## Known gaps after Phase B
 
 - **The worker's polylines as typed buffers (parked, coordinator's call 2026-12-12).** Main plus

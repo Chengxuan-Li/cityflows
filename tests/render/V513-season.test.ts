@@ -248,7 +248,9 @@ describe('V513 no snow on open water', () => {
       defines: {},
     };
     material.onBeforeCompile(shader as never, undefined as never);
-    expect(shader.fragmentShader).toContain('float cfwOpenWater = step(6.5, vSurfaceIndex);');
+    expect(shader.fragmentShader).toContain(
+      'float cfwOpenWater = step(6.5, vSurfaceIndex) * step(vSurfaceIndex, 7.5);',
+    );
     const ring = (x: number, y: number, w: number, h: number) => [
       { x, y },
       { x: x + w, y },

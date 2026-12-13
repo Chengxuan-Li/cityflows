@@ -167,3 +167,43 @@ it('sizes each class, preserves destination colours and recolours a paused snaps
   expect(restored.getHex()).toBe(0x78b397);
   vehicles.destroy();
 });
+
+it('TASK-523: a snapshot before the vehicle geometry leaves no half-placed vehicles', () => {
+  const b = buildCity('Snapshot first', 523);
+  b.road(b.node(0, 0), b.node(240, 0));
+  const result = compile(b.city);
+  if (!result.ok) throw new Error(JSON.stringify(result.diagnostics));
+  const city = result.compiled;
+  const snapshot: PresentationSnapshot = {
+    timeS: 0,
+    count: 1,
+    id: new Uint32Array([1]),
+    vclass: new Uint8Array(1),
+    x: new Float32Array([20]),
+    y: new Float32Array(1),
+    heading: new Float32Array(1),
+    speed: new Float32Array([10]),
+    lateralM: new Float32Array(1),
+    lane: new Int32Array(1),
+    state: new Uint8Array(1).fill(1),
+    fade: new Float32Array([1]),
+  };
+  const heights = cityHeights(city, b.city),
+    view = new VehicleDetailView();
+  // A sliced 3D build can end while a snapshot is on its way, before a frame gives the geometry.
+  const vehicles = new Vehicles3D();
+  expect(() => vehicles.setSnapshot(snapshot)).toThrow();
+  expect(vehicles.poses.snapshot).toBeNull();
+  expect(() => vehicles.animate(0.5, city, heights, view)).not.toThrow();
+  vehicles.setGeometry(city);
+  vehicles.setSnapshot(snapshot);
+  vehicles.animate(0.5, city, heights, view);
+  const position = new Vector3().setFromMatrixPosition(
+    (() => {
+      const matrix = new Matrix4();
+      vehicles.mesh.getMatrixAt(0, matrix);
+      return matrix;
+    })(),
+  );
+  expect(position.x).toBeCloseTo(25, 1);
+});

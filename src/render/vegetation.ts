@@ -19,8 +19,16 @@ import { cityGrades } from './grades';
 import { inFocus, type Focus } from './focus';
 import { bedWidthM } from './rail-geometry';
 import { waterwayWidthM } from './style';
+import {
+  coverAxis,
+  landCoverOf,
+  valueNoise,
+  type Cover,
+  type Plant,
+  type TreeSource,
+} from './land-cover';
 
-export type TreeSource = 'osm' | 'row' | 'wood' | 'scrub' | 'park' | 'street';
+export type { TreeSource };
 export interface Tree {
   pos: Vec2;
   heightM: number;
@@ -113,8 +121,7 @@ export function vegetationClearance(
       (['building', 'water', 'parking'].includes(feature.class) ||
         feature.sub === 'path' ||
         feature.sub === 'pier' ||
-        feature.sub === 'pitch' ||
-        feature.sub === 'playground')
+        landCoverOf(feature)?.type.open)
     )
       obstacles.push({ rings: feature.rings });
     if (feature.kind === 'line' && feature.class !== 'tree_row')
@@ -190,7 +197,17 @@ export function vegetationClearance(
 /** Pure display geometry. Exclusions test the whole canopy, including imported trees. */
 export function placeTrees(city: CompiledCity, source: CityGeometry, focus?: Focus) {
   const trees: Tree[] = [];
-  const counts = { osm: 0, row: 0, wood: 0, scrub: 0, park: 0, street: 0 };
+  const counts: Record<TreeSource, number> = {
+    osm: 0,
+    row: 0,
+    wood: 0,
+    scrub: 0,
+    park: 0,
+    street: 0,
+    orchard: 0,
+    shrub: 0,
+    hedge: 0,
+  };
   let generated = 0,
     capped = false;
   const root = createRandom(106);
@@ -204,7 +221,8 @@ export function placeTrees(city: CompiledCity, source: CityGeometry, focus?: Foc
         if (cells.get(`${x},${y}`)?.some(reject)) return true;
     return false;
   };
-  const add = (tree: Tree, spacing = 0) => {
+  /** `spacing`: the least distance to any other tree; `floor`, to any, without it (2 m). */
+  const add = (tree: Tree, spacing = 0, floor = 2) => {
     if (!clear(tree.pos, tree.crownM / 2, tree.source === 'osm' || tree.source === 'row'))
       return false;
     if (
@@ -215,7 +233,9 @@ export function placeTrees(city: CompiledCity, source: CityGeometry, focus?: Foc
           distance(tree.pos, other.pos) <
           Math.max(
             spacing,
-            tree.source === 'street' && (other.source === 'osm' || other.source === 'row') ? 8 : 2,
+            tree.source === 'street' && (other.source === 'osm' || other.source === 'row')
+              ? 8
+              : floor,
           ),
       )
     )
@@ -256,16 +276,33 @@ export function placeTrees(city: CompiledCity, source: CityGeometry, focus?: Foc
   features.forEach((feature, i) => {
     if (feature.kind === 'point') add(make(feature.pos, 'osm', root.derive(`point:${i}`), feature));
   });
+  // Hedges (Knicks): shrubs close along the line, an oak standing over them now and then. Their
+  // shrubs share `hedgeBudget`, spaced wider where there are more metres of hedge.
+  const hedgeM = features.reduce(
+    (sum, f) =>
+      f.kind === 'line' && f.class === 'tree_row' && f.sub === 'hedge'
+        ? sum + cumulativeLengths(f.line).at(-1)!
+        : sum,
+    0,
+  );
+  const hedgeStep = Math.max(2, hedgeM / hedgeBudget);
   features.forEach((feature, i) => {
     if (feature.kind !== 'line' || feature.class !== 'tree_row') return;
     const lengths = cumulativeLengths(feature.line),
       rng = root.derive(`row:${i}`);
-    for (let s = 0; s <= lengths.at(-1)!; s += feature.spacingM ?? 8) {
+    const hedge = feature.sub === 'hedge';
+    let oak = hedge ? rng.uniform(5, 30) : Infinity;
+    for (let s = 0; s <= lengths.at(-1)!; s += hedge ? hedgeStep : (feature.spacingM ?? 8)) {
       if (generated >= 60000) {
         capped = true;
         break;
       }
-      add(make(pointAtDistance(feature.line, lengths, s), 'row', rng));
+      const pos = pointAtDistance(feature.line, lengths, s);
+      if (!hedge) add(make(pos, 'row', rng));
+      else if (s >= oak) {
+        add(plantAt(pos, overstander, rng), 0, 1.5);
+        oak = s + rng.uniform(25, 50);
+      } else add(plantAt(pos, hedgeShrub, rng), 0, Math.min(1.5, hedgeStep * 0.75));
     }
   });
   const corridors = new Map<string, typeof city.roads>();
@@ -311,51 +348,159 @@ export function placeTrees(city: CompiledCity, source: CityGeometry, focus?: Foc
     }
   }
   features.forEach((feature, i) => {
-    if (feature.kind !== 'area' || feature.class !== 'green') return;
-    const sub = feature.sub;
-    if (!['wood', 'forest', 'scrub', 'park'].includes(sub ?? '')) return;
-    const kind = sub === 'scrub' ? 'scrub' : sub === 'park' ? 'park' : 'wood';
-    const density = kind === 'wood' ? 40 : kind === 'scrub' ? 60 : 300;
-    const area =
-      ringArea(feature.rings[0]!) - feature.rings.slice(1).reduce((sum, r) => sum + ringArea(r), 0);
-    const target = Math.round(area / density),
-      rng = root.derive(`area:${i}`);
-    let x0 = Infinity,
-      y0 = Infinity,
-      x1 = -Infinity,
-      y1 = -Infinity;
-    for (const p of feature.rings[0]!) {
-      x0 = Math.min(x0, p.x);
-      y0 = Math.min(y0, p.y);
-      x1 = Math.max(x1, p.x);
-      y1 = Math.max(y1, p.y);
-    }
-    let placed = 0;
+    if (feature.kind !== 'area') return;
+    const type = landCoverOf(feature)?.type;
+    if (!type?.cover && !type?.edge) return;
+    const rng = root.derive(`area:${i}`);
     const rings = ringTests();
-    for (let attempt = 0; placed < target && attempt < Math.min(target, 60000) * 40; attempt++) {
-      if (generated >= 60000) {
-        capped = true;
-        break;
+    // A plant stands inside the area, its crown too.
+    const fits = (tree: Tree) =>
+      rings.inside(tree.pos, feature.rings) &&
+      !feature.rings.some((r) => rings.away(r, tree.pos) < tree.crownM / 2);
+    if (type.cover) {
+      const before = generated;
+      placeCover(feature.rings, type.cover, rng, fits, (tree, spacing, floor) => {
+        if (generated >= 60000) {
+          capped = true;
+          return 'stop';
+        }
+        if (type.cover!.kind === 'rows' && generated - before >= rowsBudget) return 'stop';
+        return add(tree, spacing, floor);
+      });
+    }
+    // A forest's margin: shrubs along its outer edge, just inside it.
+    if (type.edge) {
+      const ring = feature.rings[0]!;
+      const lengths = cumulativeLengths(ring);
+      for (
+        let s = rng.uniform(0, type.edge.spacingM);
+        s < lengths.at(-1)!;
+        s += type.edge.spacingM
+      ) {
+        if (generated >= 60000) {
+          capped = true;
+          break;
+        }
+        const p = pointAtDistance(ring, lengths, s);
+        const direction = nearestOnPolyline(ring, p).direction;
+        for (const side of [-1, 1]) {
+          const inward = rng.uniform(1.2, 2.5) * side;
+          const tree = plantAt(
+            { x: p.x - direction.y * inward, y: p.y + direction.x * inward },
+            type.edge.plant,
+            rng,
+          );
+          if (fits(tree)) {
+            add(tree, 0, 1.5);
+            break;
+          }
+        }
       }
-      const tree = make({ x: rng.uniform(x0, x1), y: rng.uniform(y0, y1) }, kind, rng);
-      if (
-        !rings.inside(tree.pos, feature.rings) ||
-        feature.rings.some((r) => rings.away(r, tree.pos) < tree.crownM / 2)
-      )
-        continue;
-      if (add(tree, Math.sqrt(density) * 0.7)) placed++;
     }
   });
   return { trees, counts, capped };
 }
 
+/** At most this many shrubs along a place's hedges, and plants in rows on one area (a vineyard's
+ * hectare has some 4,000 vines). */
+const hedgeBudget = 20000,
+  rowsBudget = 6000;
+const hedgeShrub: Plant = { needle: 0, heightM: [2.5, 4], crownM: [2.2, 3.2], source: 'hedge' };
+const overstander: Plant = { needle: 0, heightM: [12, 18], crownM: [7, 10], source: 'row' };
+
+/** A plant at `pos`, its size and leaf by `rng`. */
+export function plantAt(pos: Vec2, plant: Plant, rng: ReturnType<typeof createRandom>): Tree {
+  return {
+    pos,
+    source: plant.source,
+    heightM: rng.uniform(plant.heightM[0], plant.heightM[1]),
+    crownM: rng.uniform(plant.crownM[0], plant.crownM[1]),
+    leafType: rng.next() < plant.needle ? 'needleleaved' : 'broadleaved',
+  };
+}
+
+/** Plants of `cover` over `rings` (land-cover.ts `Cover`): candidates are drawn by `rng`, kept where
+ * `fits`, and handed to `add` with their spacing until it says `stop`. */
+export function placeCover(
+  rings: Vec2[][],
+  cover: Cover,
+  rng: ReturnType<typeof createRandom>,
+  fits: (tree: Tree) => boolean,
+  add: (tree: Tree, spacing: number, floor: number) => boolean | 'stop',
+) {
+  const outer = rings[0]!;
+  const area = ringArea(outer) - rings.slice(1).reduce((sum, r) => sum + ringArea(r), 0);
+  if (cover.kind === 'rows') {
+    // A lattice along the long axis, from the area's corner: rows `rowM` apart, plants `alongM`.
+    const angle = coverAxis(outer);
+    const u = { x: Math.cos(angle), y: Math.sin(angle) },
+      v = { x: -u.y, y: u.x };
+    let u0 = Infinity,
+      u1 = -Infinity,
+      v0 = Infinity,
+      v1 = -Infinity;
+    for (const p of outer) {
+      const a = p.x * u.x + p.y * u.y,
+        b = p.x * v.x + p.y * v.y;
+      u0 = Math.min(u0, a);
+      u1 = Math.max(u1, a);
+      v0 = Math.min(v0, b);
+      v1 = Math.max(v1, b);
+    }
+    const spacing = Math.min(cover.rowM, cover.alongM) * 0.6;
+    for (let b = v0 + cover.rowM / 2; b < v1; b += cover.rowM)
+      for (let a = u0 + cover.alongM / 2; a < u1; a += cover.alongM) {
+        // Gaps: a plant missing now and then, a few in a run where the noise is low.
+        const missing = rng.next() < cover.gaps;
+        const ja = rng.uniform(-cover.jitterM, cover.jitterM),
+          jb = rng.uniform(-cover.jitterM, cover.jitterM) * 0.5;
+        if (missing || valueNoise(a / 23 + 11.3, b / 31 - 7.1) < cover.gaps * 0.8) continue;
+        const pos = { x: u.x * (a + ja) + v.x * (b + jb), y: u.y * (a + ja) + v.y * (b + jb) };
+        const tree = plantAt(pos, cover.plant, rng);
+        if (!fits(tree)) continue;
+        if (add(tree, spacing, Math.min(2, spacing)) === 'stop') return;
+      }
+    return;
+  }
+  let x0 = Infinity,
+    y0 = Infinity,
+    x1 = -Infinity,
+    y1 = -Infinity;
+  for (const p of outer) {
+    x0 = Math.min(x0, p.x);
+    y0 = Math.min(y0, p.y);
+    x1 = Math.max(x1, p.x);
+    y1 = Math.max(y1, p.y);
+  }
+  const target = Math.round(area / cover.m2);
+  const spacing = cover.kind === 'scatter' ? Math.sqrt(cover.m2) * 0.7 : cover.spacingM;
+  let placed = 0;
+  for (let attempt = 0; placed < target && attempt < Math.min(target, 60000) * 40; attempt++) {
+    const pos = { x: rng.uniform(x0, x1), y: rng.uniform(y0, y1) };
+    // Clusters: kept where two octaves of noise are high, so thickets with clearings between.
+    if (cover.kind === 'clusters') {
+      const n =
+        0.65 * valueNoise(pos.x / cover.scaleM, pos.y / cover.scaleM) +
+        0.35 * valueNoise(pos.x / (cover.scaleM * 0.37) + 5.2, pos.y / (cover.scaleM * 0.37) - 1.7);
+      const t = Math.min(1, Math.max(0, (n - 0.38) / 0.3));
+      if (rng.next() >= t * t * (3 - 2 * t)) continue;
+    }
+    const tree = plantAt(pos, cover.plant, rng);
+    if (!fits(tree)) continue;
+    const added = add(tree, spacing, Math.min(2, spacing));
+    if (added === 'stop') return;
+    if (added) placed++;
+  }
+}
+
 export type Surface = 'grass' | 'meadow' | 'forest' | 'pavement' | 'asphalt';
 export function groundSurface(feature: Area): Surface | undefined {
   if (feature.class === 'parking' || feature.sub === 'path') return 'pavement';
-  if (feature.class !== 'green') return;
-  if (feature.sub === 'wood' || feature.sub === 'forest' || feature.sub === 'scrub')
-    return 'forest';
-  return feature.sub === 'meadow' ? 'meadow' : 'grass';
+  const pattern = landCoverOf(feature)?.type.pattern;
+  if (pattern === 'lawn') return 'grass';
+  if (pattern === 'meadow') return 'meadow';
+  if (pattern === 'litter' || feature.sub === 'scrub') return 'forest';
+  if (feature.class === 'green' && !pattern) return 'grass';
 }
 
 /** A repeatable, faint greyscale grain; consumers tint it with their existing palette. */

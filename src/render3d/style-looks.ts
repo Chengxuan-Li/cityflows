@@ -1,7 +1,8 @@
 import { Color } from 'three';
 import type { MapStyle } from '../render/lighting';
 import { grassGlsl } from './grass';
-import { surfaceCall, surfaceKinds, type SurfaceKind } from './wet-snow';
+import { COVER_SURFACE } from './land-cover';
+import { coverWeatherCall, surfaceCall, surfaceKinds, type SurfaceKind } from './wet-snow';
 
 // The drawn styles (docs/decisions/2026-12-08-map-styles.md). Each of the scene's materials is
 // sorted into an element and drawn by a variant whose colour code is the style's: `lowpoly` flat
@@ -156,6 +157,8 @@ export const head = `
 uniform float styleSun, styleNight, styleFlip, stylePx, styleLow, styleSunUp, styleShadowDepth;
 // 1 while the water's reflection draws: alpha is coverage there, not the element.
 uniform float styleCoverage;
+// The weather's cloud cover, 0 clear to 1 overcast.
+uniform float styleCloud;
 // The style's sky (the frame pass's): its horizon and zenith, and whether it takes TASK-510's CIE
 // sky (skyColour, with the style's horizon) rather than a gradient between them.
 uniform vec3 styleHorizon, styleZenith;
@@ -674,6 +677,15 @@ const NIGHT_SKY = '0.47',
  * sun in its own colour, and a fill of two parts. The sky dome lights what faces up, cool; a wall
  * sees half the dome and half the street and the sunlit walls across it, whose bounce is warm. So
  * a shaded roof reads blue-grey and a shaded brick wall stays brick, with half its light. */
+/** The model city's crop flowers in bloom (crops.ts): a tint against its warm sun and grade, which
+ * would turn their yellow orange (linear red, green, blue), saturation over their own colour, value,
+ * and how far the light wraps round them (0, as lit; 1, all lit). */
+export const CROP_BLOOM = { tint: [0.8, 1.2, 0.2], saturation: 1.5, value: 0.75, wrap: 0.5 };
+/** How far the light wraps round the model city's other crop plants, and how much of the sun gets
+ * through the field's own shadow (a dense crop shades itself almost black). */
+export const CROP_WRAP = 0.3,
+  CROP_SHADOW_LIGHT = 0.45;
+
 const modelShade: Code = (_p, { e, windowed }) => `float s = shade * clamp(ndl, 0.0, 1.0);
       float skyward = 0.5 + 0.5 * sw.y;
       float golden = 1.0 - smoothstep(0.12, 0.6, styleSunUp);
@@ -841,7 +853,9 @@ const modelWater: Code = () => `${waterFrame}
     body *= mix(vec3(1.0), vec3(0.08, 0.095, 0.125), styleNight);
     // Fresnel's law, raised toward a mirror on calm water (as water-shader.ts's WATER_MIRROR), more
     // where the scene stands over it.
-    float k = max(fresnel, mix(0.45, 0.75, wCalm) * mix(0.85, 1.0, sc.a));
+    // Under an overcast sky, as bright as the light it gives, a mirror would draw the water as a
+    // sheet of white: there it keeps its dark body, the reflection at Fresnel's share and a little.
+    float k = max(fresnel, mix(0.45, 0.75, wCalm) * mix(0.85, 1.0, sc.a) * mix(1.0, 0.25, styleCloud));
     col = mix(body, env, k);
     // After dark, lamps and lit windows far up the water become broken columns toward the viewer:
     // only what is brighter than daylight surfaces would be carries.
@@ -1114,10 +1128,37 @@ export const looks: Record<DrawnStyle, Look> = {
          if (vSurfaceIndex > 3.5 && vSurfaceIndex < 4.5) base = cfPavers(base, wp.xz, vec2(0.5, 0.5), 0.15);
          // Residential land: lawn and gardens where it is open, paving where it is built up.
          if (vSurfaceIndex > 4.5 && vSurfaceIndex < 5.5) base = mix(base, lawn, ${openGround('wp.xz')});
+         // Land cover (land-cover.ts): fields, woods, heath and the rest in their model colours,
+         // grassy kinds over the place's grass.
+         if (vSurfaceIndex > ${(COVER_SURFACE - 0.5).toFixed(1)}) {
+           // A band over its neighbour (cover-edges.ts), stippled out.
+           if (cfCoverDrop(vCoverEdge, wp.xz)) discard;
+           base = cfCoverGround(cfCoverModel(vSurfaceIndex), vSurfaceIndex, wp.xz, vCoverAxis);
+           sGreen = max(sGreen, step(0.5, cfCoverGrass(vSurfaceIndex)));
+         }
          #endif`,
       place: (p) => `base = mix(${vec(p.ground)}, diffuseColor.rgb, 0.55);`,
+      // Crop plants (crops.ts) keep their colour. Flowers in bloom stay the landscape's most vivid
+      // yellow under the warm sun and the filmic curve, which wash a plain yellow out to beige and
+      // its shaded side to olive: more colour, less value, and light that wraps round them.
       marking: (p, { coloured }) =>
-        coloured ? 'base = mix(base, vec3(1.0), 0.1);' : `base = ${vec(p.marking)};`,
+        coloured
+          ? `
+#ifdef CF_CROP_BLOOM
+          base *= vec3(${CROP_BLOOM.tint.map((t) => t.toFixed(2)).join(', ')});
+          base = mix(vec3(dot(base, vec3(0.2126, 0.7152, 0.0722))), base, ${CROP_BLOOM.saturation.toFixed(2)})
+            * ${CROP_BLOOM.value.toFixed(2)};
+          ndl = ndl * ${(1 - CROP_BLOOM.wrap).toFixed(2)} + ${CROP_BLOOM.wrap.toFixed(2)};
+#elif defined(CF_CROP)
+          ndl = ndl * ${(1 - CROP_WRAP).toFixed(2)} + ${CROP_WRAP.toFixed(2)};
+#endif
+#ifdef CF_CROP
+          shade = mix(shade, 1.0, ${CROP_SHADOW_LIGHT.toFixed(2)});
+#else
+          base = mix(base, vec3(1.0), 0.1);
+#endif
+`
+          : `base = ${vec(p.marking)};`,
       // Asphalt on the roads, small pavers on the walks, as in the reference's streets.
       road: (p) => `base = cfAsphalt(${vec(p.road)}, wp.xz);`,
       walk: (p) => `base = cfPavers(${vec(p.walk)}, wp.xz, vec2(0.3, 0.15), 0.6);`,
@@ -1212,10 +1253,15 @@ export const looks: Record<DrawnStyle, Look> = {
       inkNight: 0x07090c,
     },
     base: {
+      // Yellow paint is red here; crop plants (crops.ts) keep their own colour.
       marking: (p, { coloured }) =>
         coloured
-          ? `float yellow = smoothstep(0.08, 0.2, base.r - base.b);
-           base = mix(${vec(p.marking)}, ${vec(0xb3392c)}, yellow);`
+          ? `
+#ifndef CF_CROP
+          float yellow = smoothstep(0.08, 0.2, base.r - base.b);
+          base = mix(${vec(p.marking)}, ${vec(0xb3392c)}, yellow);
+#endif
+`
           : `base = ${vec(p.marking)};`,
       // The season's own colours, muted.
       tree: () => 'base = diffuseColor.rgb * vec3(0.74, 0.78, 0.7);',
@@ -1261,7 +1307,14 @@ function surfaceWeather(style: DrawnStyle, e: Element, other?: SurfaceKind) {
   if (style === 'line' || !kind) return undefined;
   const surroundings = kind === 'surroundings';
   const call = surroundings
-    ? surfaceCall(kind, 'base', 'wp', 'sw', 'cfwPaved', '(1.0 - max(sBlue, cfwOpenWater))')
+    ? surfaceCall(
+        kind,
+        'cfwAlbedo',
+        'wp',
+        'sw',
+        'cfwPaved',
+        '(1.0 - max(sBlue, cfwOpenWater)) * cfwCoverHold',
+      )
     : surfaceCall(kind, 'base', 'wp', 'sw');
   const before = `#ifdef CF_WEATHER
     ${
@@ -1269,11 +1322,12 @@ function surfaceWeather(style: DrawnStyle, e: Element, other?: SurfaceKind) {
         ? `#ifdef CF_SURFACES
     float cfwPaved = abs(vSurfaceIndex - 4.0) < 0.5 || abs(vSurfaceIndex - 6.0) < 0.5 ? 1.0 : 0.0;
     // TASK-513's open water (context.ts's waterSurface): no snow lies on it.
-    float cfwOpenWater = step(6.5, vSurfaceIndex);
+    float cfwOpenWater = step(6.5, vSurfaceIndex) * step(vSurfaceIndex, 7.5);
     #else
     float cfwPaved = 0.0;
     float cfwOpenWater = 0.0;
-    #endif`
+    #endif
+    ${coverWeatherCall('base', 'wp')}`
         : ''
     }
     base = ${call};
