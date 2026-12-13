@@ -1,6 +1,6 @@
 import process from 'node:process';
 import { expect, test, type Page } from '@playwright/test';
-import { toolbarAction } from './helpers';
+import { developGroup, toolbarAction } from './helpers';
 
 // TASK-464: the New-city sheet's "Generate a city" at the smallest size: generate, run, save and
 // reopen; the same options and seed twice; a radial plan with its river in the United Kingdom;
@@ -48,6 +48,7 @@ test.beforeEach(async ({ page }) => {
   await expect(button(page, 'Play')).toBeEnabled();
 });
 
+const generated = 'Generated cities and test layouts';
 const summary7 =
   'Organic grid · 4 × 4 blocks · 150 a hectare · river · Germany · bus plan · seed 7';
 
@@ -80,7 +81,8 @@ test('T464 generate, run one minute, save, reopen: the same hash', async ({ page
   await button(page, 'Save').click();
   const download = await downloading;
 
-  // Generate again: the inspector shows the options and fills the form with them.
+  // Generate again: Develop shows the options and fills the form with them (TASK-531).
+  await developGroup(page, generated);
   await expect(page.getByText(summary7)).toBeVisible();
   await button(page, 'Generate again…').click();
   await expect(form(page).getByRole('spinbutton', { name: 'Seed' })).toHaveValue('7');
@@ -90,6 +92,7 @@ test('T464 generate, run one minute, save, reopen: the same hash', async ({ page
 
   await page.getByLabel('Open project').setInputFiles((await download.path())!);
   await expect(button(page, 'Undo')).toBeDisabled();
+  await developGroup(page, generated);
   await expect(page.getByText(summary7)).toBeVisible();
   await expect(button(page, 'Play')).toBeEnabled();
   expect(await minuteHash(page)).toBe(first);
@@ -137,7 +140,8 @@ test('T464 a radial plan with its river in the United Kingdom', async ({ page })
   expect(city).toEqual({ drivingSide: 'left', markingTheme: 'uk', country: 'gb' });
   const first = await minuteHash(page);
 
-  // The inspector shows every option; Generate again fills them and makes the same city.
+  // Develop shows every option; Generate again fills them and makes the same city.
+  await developGroup(page, generated);
   const summary = page.getByText(
     'Radial · 6 blocks across · 80 a hectare · river · United Kingdom · bus plan · seed 2',
   );

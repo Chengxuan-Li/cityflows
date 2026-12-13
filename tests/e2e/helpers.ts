@@ -23,6 +23,14 @@ export async function sidebarSection(page: Page, name: string) {
   return button(page, name);
 }
 
+/** TASK-531: opens the Develop page with one of its groups expanded (Generated cities and test
+ *  layouts: the old inspector's generated-city summary and Generate again). */
+export async function developGroup(page: Page, title: string) {
+  await openPage(page, 'Develop');
+  const header = button(page, title);
+  if ((await header.getAttribute('aria-expanded')) === 'false') await header.click();
+}
+
 /** Closes the floating panel where it covers the map, leaving the map clear. */
 export async function closeSidebarOverlay(page: Page) {
   const close = page.locator('#side-panel .panel-head .close-button');
@@ -37,8 +45,8 @@ export async function toggleLayers(page: Page) {
   await tab.click();
   if (open) return;
   const region = page.getByRole('region', { name: 'Map layers' });
-  for (const header of await region.locator('.disclosure-header[aria-expanded="false"]').all())
-    await header.click();
+  const closed = region.locator('.disclosure-header[aria-expanded="false"]');
+  while ((await closed.count()) > 0) await closed.first().click();
 }
 
 /** TASK-531: opens the Look page (style, quality, time of day), its More part open. */
@@ -46,6 +54,32 @@ export async function look(page: Page) {
   await openPage(page, 'Look');
   const more = page.getByRole('button', { name: 'More', exact: true });
   if ((await more.getAttribute('aria-expanded')) === 'false') await more.click();
+}
+
+/** TASK-531: an option of Look's Quality or Style row (the old Preset and Style selects). */
+export const lookOption = (page: Page, row: 'Quality' | 'Style', name: string) =>
+  page
+    .locator('#side-panel')
+    .getByRole('group', { name: row, exact: true })
+    .getByRole('button', { name, exact: true });
+
+/** Chooses a quality preset or a style on Look. */
+export async function chooseLook(page: Page, row: 'Quality' | 'Style', name: string) {
+  await look(page);
+  await lookOption(page, row, name).click();
+}
+
+/** Look reads this quality preset, modified or not (the old select's "custom"). */
+export async function expectQuality(page: Page, name: string, modified = false) {
+  await look(page);
+  await expect(lookOption(page, 'Quality', name)).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('#side-panel .look-page .modified')).toHaveCount(modified ? 1 : 0);
+}
+
+/** TASK-531: the Export sheet opens from the Data page's "Export data…" (the old toolbar Export). */
+export async function openExport(page: Page) {
+  await openPage(page, 'Data');
+  await button(page, 'Export data…').click();
 }
 
 /** TASK-531: opens the Data page (the old Chart section). */
@@ -58,8 +92,11 @@ export const runAction = (page: Page, name: string) =>
 /** A toolbar action; Step and Restart sit in the Speed menu, and a narrow window keeps the file
  *  actions in the » overflow menu: the menu is opened first. */
 export async function toolbarAction(page: Page, name: string) {
+  const run = ['Step', 'Restart'].includes(name);
+  // A phone's panel sheet covers the run controls (TASK-531): close it first.
+  if (run && !(await button(page, 'Speed').isVisible())) await closeSidebarOverlay(page);
   if (!(await button(page, name).isVisible()))
-    await button(page, ['Step', 'Restart'].includes(name) ? 'Speed' : 'More toolbar items').click();
+    await button(page, run ? 'Speed' : 'More toolbar items').click();
   return button(page, name);
 }
 
@@ -212,7 +249,7 @@ export async function clickClearMapPoint(page: Page, points: Vec2[]) {
 
 /** Picks from the paused renderer snapshot through the map's real pointer path. */
 export async function clickVehicle(page: Page, id: number) {
-  if (await button(page, 'Pause').isEnabled()) await button(page, 'Pause').click();
+  if (await button(page, 'Pause').isVisible()) await button(page, 'Pause').click();
   // Play is enabled exactly when Step is (paused, not stale) and stays in a phone's toolbar.
   await expect(button(page, 'Play')).toBeEnabled();
   const timeS = (await metrics(page)).timeS;

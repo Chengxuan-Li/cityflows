@@ -117,8 +117,11 @@ for (const [label, content] of [
 test('QA phone trip counts are reachable', async ({ page }) => {
   await data(page);
   const counts = page.getByRole('button', { name: 'Trip counts', exact: true });
+  // The Data sheet scrolls to it (TASK-531).
+  await counts.scrollIntoViewIfNeeded();
   await reachable(counts);
   await counts.click();
+  await page.getByRole('definition').first().scrollIntoViewIfNeeded();
   await reachable(page.getByRole('definition').first());
   await counts.click();
 });
@@ -126,8 +129,10 @@ test('QA phone trip counts are reachable', async ({ page }) => {
 test('QA phone validation is reachable', async ({ page }) => {
   await sidebarSection(page, 'Validation');
   const validation = page.getByRole('button', { name: /^Validation/ });
+  await validation.scrollIntoViewIfNeeded();
   await reachable(validation);
   await validation.click();
+  await page.getByText('No network issues found.', { exact: true }).scrollIntoViewIfNeeded();
   await reachable(page.getByText('No network issues found.', { exact: true }));
 });
 

@@ -7,10 +7,11 @@ import {
   city,
   clickVehicle,
   clickWorld,
+  closeSidebarOverlay,
+  data,
   importOsm,
   metrics,
   pageErrors,
-  toggleLayers,
 } from './helpers';
 
 test('T63 Munich from 08:30 shows a searching car’s claimed strip space', async ({
@@ -35,12 +36,11 @@ test('T63 Munich from 08:30 shows a searching car’s claimed strip space', asyn
       timeout: 120_000,
     })
     .toBe(targetS);
-  await toggleLayers(page);
-  await page
-    .getByRole('region', { name: 'Map layers' })
-    .getByLabel('Parking occupancy', { exact: true })
-    .check();
-  await toggleLayers(page);
+  // TASK-531: parking occupancy is a data view, on the Data page.
+  await data(page);
+  await page.getByLabel('Parking occupancy', { exact: true }).check();
+  await data(page);
+  await closeSidebarOverlay(page);
   const claimant = () =>
     page.evaluate(async () => {
       const api = window.cityflows!,

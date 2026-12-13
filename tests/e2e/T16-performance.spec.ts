@@ -1,5 +1,5 @@
 import { expect, test, type CDPSession } from '@playwright/test';
-import { setSpeed } from './helpers';
+import { button, setSpeed, toolbarAction } from './helpers';
 import { readFile, writeFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { cpus } from 'node:os';
@@ -137,7 +137,7 @@ for (const name of ['grid5x5', 'grid5x5-stress', 'town'] satisfies WorkloadName[
       };
     });
     await page.goto('/?city=grid5x5');
-    await expect(page.getByRole('button', { name: 'Play', exact: true })).toBeEnabled();
+    await expect(button(page, 'Play')).toBeEnabled();
     const input = workload(name);
     // Distinguish the uploaded grid from the identically named initial project.
     input.city.name = `Performance: ${input.city.name}`;
@@ -164,7 +164,7 @@ for (const name of ['grid5x5', 'grid5x5-stress', 'town'] satisfies WorkloadName[
       buffer: Buffer.from(json),
     });
     await expect(page.getByRole('heading', { name: input.city.name, exact: true })).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Play', exact: true })).toBeEnabled();
+    await expect(button(page, 'Play')).toBeEnabled();
     await expect
       .poll(() => page.evaluate(() => window.cityflows!.metrics().then((m) => m.timeS)))
       .toBe(input.scenario.startS);
@@ -183,7 +183,7 @@ for (const name of ['grid5x5', 'grid5x5-stress', 'town'] satisfies WorkloadName[
       (sampleTimeS - input.scenario.startS) * 10,
     );
     await setSpeed(page, 10);
-    await page.getByRole('button', { name: 'Play', exact: true }).click();
+    await button(page, 'Play').click();
     await page.waitForTimeout(1000);
     const start = await page.evaluate(async () => {
       const metrics = await window.cityflows!.metrics();
@@ -207,7 +207,7 @@ for (const name of ['grid5x5', 'grid5x5-stress', 'town'] satisfies WorkloadName[
         samples: window.performanceSamples,
       };
     });
-    await page.getByRole('button', { name: 'Pause', exact: true }).click();
+    await button(page, 'Pause').click();
     await page.evaluate(async () => {
       const { timeS } = await window.cityflows!.metrics();
       await window.cityflows!.step(Math.round((10 * 3600 - timeS) * 10));
@@ -230,7 +230,7 @@ for (const name of ['grid5x5', 'grid5x5-stress', 'town'] satisfies WorkloadName[
     // history from a leak. The first cycle warms GPU geometry, JIT and particle pools.
     const retained = [afterPeak];
     for (let cycle = 0; cycle < 3; cycle++) {
-      await page.getByRole('button', { name: 'Restart', exact: true }).click();
+      await (await toolbarAction(page, 'Restart')).click();
       await expect
         .poll(() => page.evaluate(() => window.cityflows!.metrics().then((m) => m.timeS)))
         .toBe(input.scenario.startS);

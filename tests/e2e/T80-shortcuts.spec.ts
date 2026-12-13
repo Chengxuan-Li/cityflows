@@ -1,5 +1,14 @@
 import { expect, test, type Page } from '@playwright/test';
-import { button, city, clickGrid, clockTimeS, openPage, pageErrors, panelTab } from './helpers';
+import {
+  button,
+  city,
+  clickGrid,
+  clockTimeS,
+  openPage,
+  pageErrors,
+  panelTab,
+  runAction,
+} from './helpers';
 
 // TASK-168: ⌘ on a Mac, Ctrl elsewhere; the labels the app shows follow the same rule.
 const apple = process.platform === 'darwin';
@@ -225,5 +234,5 @@ test('the panel pages toggle on the keys, and tooltips and the menus show them',
   await page.keyboard.press('Escape');
   // Step and Restart sit in the speed menu, with their keys.
   await button(page, 'Speed').click();
-  await expect(button(page, 'Restart')).toContainText(shown('Ctrl+R', '⌘R'));
+  await expect(runAction(page, 'Restart')).toContainText(shown('Ctrl+R', '⌘R'));
 });

@@ -22,7 +22,7 @@ const hint = (page: Page) => page.getByRole('region', { name: 'Hint' });
 const showHints = (page: Page) => runAction(page, 'Show hints');
 async function reopenHints(page: Page) {
   await button(page, 'Help').click();
-  await reopenHints(page);
+  await showHints(page).click();
 }
 
 /** The soft ring sits around the control the hint is about, and that control is usable. */
@@ -109,7 +109,7 @@ test('a new player following only the hints completes the loop once', async ({ p
   await shot(7);
   await toggleLayers(page);
   const layers = page.getByRole('region', { name: 'Map layers' });
-  await expect(layers.getByLabel('Labels')).toBeVisible();
+  await expect(layers.getByLabel('Labels', { exact: true })).toBeVisible();
 
   // The last hint names a key, not a control, so nothing is ringed.
   await expect(hint(page)).toContainText(`Press ${commandKey} to find any command.`);

@@ -1,5 +1,13 @@
 import { expect, test, type Page } from '@playwright/test';
-import { button, look, pageErrors, stateHash } from './helpers';
+import {
+  button,
+  chooseLook,
+  expectQuality,
+  look,
+  openPage,
+  pageErrors,
+  stateHash,
+} from './helpers';
 
 // TASK-513: the season in the Visual quality panel. Low keeps TASK-341's trees; from Balanced the
 // trees follow the season (bare in winter); back at Low the picture is as before; none of it
@@ -33,29 +41,33 @@ test('V513 seasonal trees from Balanced; Low stays as it was', async ({ page }) 
   // Close enough that the trees draw as kits.
   await page.evaluate(() => window.cityflows!.setView3D!({ x: 120, y: 120 }, 4, 45, 25));
   await look(page);
-  const panel = page.getByRole('complementary', { name: 'Look' });
-  const preset = panel.getByLabel('Preset', { exact: true });
-  await expect(preset).toHaveValue('low');
+  // TASK-531: the season is a Look row; the seasonal trees are quality, on Advanced.
+  const panel = page.locator('#side-panel');
+  await expectQuality(page, 'Low');
   await expect.poll(treeLook).toEqual({ season: 'spring', seasonal: false });
   const low = await frame(page);
 
-  await panel.getByRole('button', { name: 'Vegetation', exact: true }).click();
   const season = panel.getByLabel('Foliage season', { exact: true });
   const seasonal = panel.getByRole('switch', { name: 'Seasonal trees', exact: true });
+  await openPage(page, 'Advanced');
   await expect(seasonal).not.toBeChecked();
 
   // Balanced turns the seasonal trees on.
-  await preset.selectOption('balanced');
+  await chooseLook(page, 'Quality', 'Balanced');
+  await openPage(page, 'Advanced');
   await expect(seasonal).toBeChecked();
 
   // Winter: the seasonal trees are bare, a different picture from TASK-341's winter crowns.
+  await look(page);
   await season.selectOption('winter');
   await expect.poll(treeLook).toEqual({ season: 'winter', seasonal: true });
   const winter = await frame(page);
+  await openPage(page, 'Advanced');
   await seasonal.uncheck();
   await expect.poll(treeLook).toEqual({ season: 'winter', seasonal: false });
   expect(await frame(page)).not.toBe(winter);
   await seasonal.check();
+  await look(page);
   await season.selectOption('autumn');
   await expect.poll(treeLook).toEqual({ season: 'autumn', seasonal: true });
   expect(await frame(page)).not.toBe(winter);
@@ -64,11 +76,11 @@ test('V513 seasonal trees from Balanced; Low stays as it was', async ({ page }) 
   await season.selectOption('auto');
   await page.evaluate(() => window.cityflows!.setVisual!({ date: '2026-11-01' }));
   await expect.poll(treeLook).toEqual({ season: 'autumn', seasonal: true });
-  await expect(panel.locator('p.muted', { hasText: /^Autumn$/ })).toBeVisible();
+  await expect(season.locator('option[value="auto"]')).toHaveText('Auto: autumn');
 
   // Back to the default day at Low: the same picture as before.
   await page.evaluate(() => window.cityflows!.setVisual!({ date: '2026-03-21' }));
-  await preset.selectOption('low');
+  await chooseLook(page, 'Quality', 'Low');
   await expect(view).toHaveAttribute('data-quality', /"toneMapping":"off"/);
   await expect.poll(treeLook).toEqual({ season: 'spring', seasonal: false });
   expect(await frame(page)).toBe(low);

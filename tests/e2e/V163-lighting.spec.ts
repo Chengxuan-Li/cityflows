@@ -3,7 +3,9 @@ import { button, city, look, pageErrors, stateHash } from './helpers';
 
 const panel = (page: Page) => page.getByRole('complementary', { name: 'Look' });
 const preset = (page: Page, name: string) =>
-  panel(page).getByRole('group', { name: 'Light' }).getByRole('button', { name, exact: true });
+  panel(page)
+    .getByRole('group', { name: 'Time of day' })
+    .getByRole('button', { name, exact: true });
 
 // TASK-163: the scene lighting is a per-viewer view preference. It persists across reloads, falls
 // back to Day on bad storage, and never reaches the simulation or the project. TASK-341 moved it

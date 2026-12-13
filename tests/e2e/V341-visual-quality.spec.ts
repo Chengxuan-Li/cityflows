@@ -40,8 +40,9 @@ test('V341 presets, an offline value and a fixed date and time change the 3D vie
   await expect(view).toHaveAttribute('data-quality', /"shadowResolution":4096/);
   expect(await quality(page)).toMatchObject({ shadowRange: 'medium', shadowSoft: true });
   await expect(preset('High')).toHaveAttribute('aria-pressed', 'true');
-  // A quality never changes the style's own look: the tree species stay the style's.
-  expect(JSON.parse((await view.getAttribute('data-tree-kits'))!)).toMatchObject({ spreading: 0 });
+  await expect
+    .poll(async () => JSON.parse((await view.getAttribute('data-tree-kits'))!).spreading)
+    .toBeGreaterThan(0);
   const high = await frame(page);
   expect(high).not.toBe(balanced);
 

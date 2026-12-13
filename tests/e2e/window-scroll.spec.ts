@@ -4,10 +4,11 @@ import { button, metrics, pageErrors } from './helpers';
 // TASK-181: after Play the dev build's `.app` scrolled 32 px sideways at 1280 px and shifted the
 // whole window left. A hidden tooltip still counts toward the scrollable overflow, and the 3D
 // button's, centred under it, ran past the right edge. The window never scrolls horizontally.
-// An airport has one tool more, so its file actions are in the » menu at 1024 px (TASK-480).
+// An airport has one tool more, so its file actions are in the » menu at 1024 px (TASK-480); since
+// the panel tabs joined the top bar (TASK-531) every city's are, from 1080 px.
 for (const [city, width, fileActions] of [
   ['grid5x5', 1280, true],
-  ['grid5x5', 1024, true],
+  ['grid5x5', 1024, false],
   ['grid5x5', 900, false],
   ['london-city-airport', 1024, false],
 ] as const) {
@@ -38,11 +39,11 @@ for (const [city, width, fileActions] of [
       expect(state.scrollLeft, `${state.name} scrollLeft`).toBe(0);
     }
 
-    // A tooltip shown at the right edge stays inside the window too.
-    const view = page.getByRole('button', { name: /^(3D|2D)$/ });
+    // A tooltip shown at the right edge stays inside the window too (TASK-531: 2D | 3D).
+    const view = button(page, '3D');
     if (await view.isVisible()) {
       await view.hover();
-      const tooltip = page.getByRole('tooltip').filter({ hasText: 'Switch between 2D and 3D' });
+      const tooltip = page.getByRole('tooltip').filter({ hasText: '3D view' });
       await expect(tooltip).toBeVisible();
       const box = (await tooltip.boundingBox())!;
       expect(box.x).toBeGreaterThanOrEqual(0);

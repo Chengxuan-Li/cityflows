@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { button, importOsm, openPage, panelTab, pageErrors, toggleLayers } from './helpers';
+import { button, importOsm, openPage, pageErrors, panelTab, toggleLayers } from './helpers';
 
 // TASK-183: street, station, stop and place labels in 3D, placed when the camera settles, with the
 // Labels layer toggle, legible in both appearances and every lighting preset.
@@ -103,10 +103,10 @@ test('V183 Munich 3D labels place when the camera settles, stay still and follow
   await look(page, cameras.overview);
   await shot('munich-3d-overview-light-evening');
   await preset('Night');
-  await layers(page, async (region) => {
-    await region.getByLabel('Appearance').selectOption('dark');
-  });
-  await expect(canvas).toHaveAttribute('data-map-palette', 'dark');
+  // TASK-531: the light/dark switch is the interface's; the map keeps its own palette.
+  await page.getByRole('button', { name: 'Dark interface', exact: true }).click();
+  await expect(page.locator('html')).toHaveAttribute('data-appearance', 'dark');
+  await expect(canvas).toHaveAttribute('data-map-palette', 'light');
   await expect(canvas).toHaveAttribute('data-lighting', /"mode":"night"/);
   await page.waitForTimeout(500);
   await shot('munich-3d-overview-dark-night');

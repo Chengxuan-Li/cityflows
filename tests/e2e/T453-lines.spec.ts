@@ -57,7 +57,7 @@ test('generate, save, reopen: the same lines', async ({ page }) => {
 
   // The run waits for a restart, and no bus drives the lines.
   await expect(page.getByText('Restart to apply changes')).toBeVisible();
-  await expect(button(page, 'Play')).toBeHidden();
+  await expect(button(page, 'Play')).toBeDisabled();
   await (await toolbarAction(page, 'Restart')).click();
   await expect(button(page, 'Play')).toBeEnabled();
 

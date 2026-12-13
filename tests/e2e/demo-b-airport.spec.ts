@@ -4,13 +4,13 @@ import { compile } from '../../src/network';
 import {
   button,
   city,
-  data,
   clickVehicle,
+  closeSidebarOverlay,
+  data,
   fitted,
   pageErrors,
   runAction,
   sampleQueues,
-  toggleLayers,
   toolbarAction,
   writeMetrics,
 } from './helpers';
@@ -56,9 +56,10 @@ test('demo B, terminal access: the 08:05 arrival wave queues cars; a dedicated a
 
   await (await toolbarAction(page, 'Restart')).click();
   await expect(runAction(page, 'Step')).toBeEnabled();
-  await toggleLayers(page);
+  // TASK-531: queues are a data view, on the Data page.
+  await data(page);
   await page.getByLabel('Queues', { exact: true }).check();
-  await toggleLayers(page);
+  await closeSidebarOverlay(page);
   const without = await sampleQueues(page, 8);
   expect(beforeEvent(without)).toBeLessThanOrEqual(2);
   await page.screenshot({ path: info.outputPath('queue-one-connector.png') });
@@ -213,7 +214,8 @@ test('the wind control changes the runway configuration of the synthetic airport
       },
       { timeout: 60_000, intervals: [100] },
     )
-    .toMatch(/In use\s*09[\s\S]*Last change\s*27 to 09/);
+    // TASK-531: the details' labels show in capitals.
+    .toMatch(/In use\s*09[\s\S]*Last change\s*27 to 09/i);
   await page.screenshot({ path: info.outputPath('runway-09.png') });
   expect(errors).toEqual([]);
 });
