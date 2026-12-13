@@ -461,6 +461,7 @@ const DETAIL_VIEW_M = 6000;
 export function MapView() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const canvas3DRef = useRef<HTMLCanvasElement>(null);
+  const building3DRef = useRef<HTMLParagraphElement>(null);
   const mode = useAppStore((state) => state.viewMode);
   const tool = useAppStore((state) => state.tool);
 
@@ -509,6 +510,19 @@ export function MapView() {
       let drawn3D: Session | null = null;
       let active3D = false;
       let loading3D = false;
+      /** TASK-523: a running clock pauses while the 3D city builds on a switch to 3D and plays on
+       * at its speed from the first 3D frame: the build's peak and a running simulation's
+       * garbage share the tab's heap, and on the full square together they ran it out. */
+      let pause3D: 'none' | 'pausing' | 'paused' = 'none';
+      /** TASK-523: a 3D build under way in slices (a place compiled by detail): the session it
+       * builds. Until it ends the 3D view is not drawn or changed. */
+      let build3D: { session: Session } | undefined;
+      const building3D = building3DRef.current!;
+      const resume3D = () => {
+        const paused = pause3D === 'paused';
+        pause3D = 'none';
+        if (paused && getState().run?.status === 'paused') void getState().control('play');
+      };
       const canvas3D = canvas3DRef.current!;
       async function load3D() {
         loading3D = true;
@@ -645,7 +659,7 @@ export function MapView() {
         if (snapshot.timeS !== snapshotTime) {
           const presentation = snapshotForMap(snapshot, session);
           const playbackSpeed = current.run?.status === 'playing' ? current.run.speed : 0;
-          if (active3D) three!.setSnapshot(presentation, playbackSpeed);
+          if (active3D && !build3D) three!.setSnapshot(presentation, playbackSpeed);
           else view.setSnapshot(presentation, playbackSpeed);
           if (window.cityflows) {
             drawnSnapshot = pausedSnapshot(
@@ -843,6 +857,25 @@ export function MapView() {
           snapshotAgeS = 0;
         }
         const want3D = getState().viewMode === '3d';
+        if (
+          want3D &&
+          !active3D &&
+          pause3D === 'none' &&
+          getState().run?.status === 'playing' &&
+          drawn3D?.compiled !== session.compiled
+        ) {
+          pause3D = 'pausing';
+          void getState()
+            .control('pause')
+            .finally(() => {
+              if (pause3D !== 'pausing') return;
+              pause3D = 'paused';
+              // A large place's engine gives its rebuildable caches back to the tab's heap while
+              // the 3D view is built; they refill after the clock plays on.
+              if (session.compiled.detail) void session.engine.releaseCaches();
+            });
+        }
+        if (!want3D && pause3D !== 'none') resume3D();
         if (want3D && !three && !loading3D) void load3D();
         if (want3D !== active3D && (!want3D || three)) {
           pointer.reset();
@@ -879,21 +912,47 @@ export function MapView() {
           view.setActive(!active3D);
           snapshotTime = NaN;
         }
-        if (active3D) three!.setMapPalette(palette);
+        if (active3D && !build3D) three!.setMapPalette(palette);
         if (
           active3D &&
+          !build3D &&
+          pause3D !== 'pausing' &&
           (drawn3D?.compiled !== session.compiled ||
             drawn3D?.project.city.markingTheme !== session.project.city.markingTheme)
         ) {
           three!.statefulTrains = session.project.scenarios[0]!.simParams.trains === 'stateful';
-          three!.setCity(session.compiled, session.project.city, layers.terrain);
-          if (!drawn3D) requestAnimationFrame(() => performance.mark('cityflows:first-frame-3d'));
-          three!.setParkingOccupancy(parkingCounts);
-          three!.setParkedCars(
-            remapParkedCars(getState().parkedCars, session.loadedCompiled, session.compiled),
-          );
-          drawn3D = session;
-          snapshotTime = NaN;
+          const built = (built: Session) => {
+            if (!drawn3D) requestAnimationFrame(() => performance.mark('cityflows:first-frame-3d'));
+            if (pause3D === 'paused') requestAnimationFrame(resume3D);
+            three!.setParkingOccupancy(parkingCounts);
+            three!.setParkedCars(
+              remapParkedCars(getState().parkedCars, built.loadedCompiled, built.compiled),
+            );
+            drawn3D = built;
+            snapshotTime = NaN;
+          };
+          if (session.compiled.detail) {
+            // TASK-523: a large place builds a slice a task, the page answering in between.
+            const job = { session };
+            build3D = job;
+            building3D.hidden = false;
+            void three!
+              .setCityInSlices(
+                session.compiled,
+                session.project.city,
+                layers.terrain,
+                () => build3D !== job || !active3D,
+              )
+              .then((done) => {
+                if (build3D !== job) return;
+                build3D = undefined;
+                building3D.hidden = true;
+                if (done) built(job.session);
+              });
+          } else {
+            three!.setCity(session.compiled, session.project.city, layers.terrain);
+            built(session);
+          }
         }
         // Edits change the displayed city; paths stay with the loaded run until restart.
         view.setVehicleGeometry(
@@ -901,7 +960,7 @@ export function MapView() {
           session.project.scenarios[0]!.simParams.laneChangeDurationS ??
             DEFAULT_SIM_PARAMS.laneChangeDurationS,
         );
-        if (active3D) {
+        if (active3D && !build3D) {
           three!.setTerrain(layers.terrain);
           three!.setParkingStalls(layers.parkingStalls);
           three!.setParkedCarsVisible(layers.parkedCars);
@@ -932,7 +991,7 @@ export function MapView() {
           );
         }
         // TASK-163, TASK-341: view-only lighting and quality, from their own per-viewer store.
-        if (active3D) three!.setVisual(lighting, getState().run?.timeS ?? 0, origin);
+        if (active3D && !build3D) three!.setVisual(lighting, getState().run?.timeS ?? 0, origin);
         else view.setLighting(lighting, getState().run?.timeS ?? 0, origin);
         if (selection !== drawnSelection) {
           view.setSelection(selection);
@@ -971,11 +1030,12 @@ export function MapView() {
           selection.id === followAircraft
             ? followAircraft
             : null;
-        if (active3D) three!.follow(followed);
+        if (active3D && !build3D) three!.follow(followed);
         const playing = run?.status === 'playing';
         debug.prepare(view, three, active3D);
-        if (active3D) three!.render(snapshotAgeS, run?.timeS ?? 0, playing);
-        else {
+        if (active3D) {
+          if (!build3D) three!.render(snapshotAgeS, run?.timeS ?? 0, playing);
+        } else {
           view.animateVehicles(snapshotAgeS, playing);
           if (followed !== null) {
             const pose = view.aircraftPosition(followed);
@@ -1124,6 +1184,9 @@ export function MapView() {
         tabIndex={mode === '3d' ? 0 : -1}
         style={{ position: 'absolute', inset: 0, visibility: mode === '3d' ? 'visible' : 'hidden' }}
       />
+      <p ref={building3DRef} className="building-3d" role="status" hidden>
+        Building the 3D view…
+      </p>
     </>
   );
 }

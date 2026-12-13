@@ -120,6 +120,10 @@ function handle(request: Exclude<HostWireRequest, { type: 'snapshot' }>) {
       return loadedLoop().play();
     case 'pause':
       return loadedLoop().pause();
+    case 'releaseCaches':
+      // TASK-523: the paused engine's rebuildable caches give their room back while the 3D view
+      // is built in the same tab's heap (a user's pause keeps them: they refill at a cost).
+      return engine.releaseCaches();
     case 'setSpeed':
       if (!Number.isFinite(request.multiplier) || request.multiplier <= 0) {
         throw new Error('Speed multiplier must be positive');

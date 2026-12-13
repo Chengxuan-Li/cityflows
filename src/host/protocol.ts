@@ -78,6 +78,7 @@ export type HostRequest =
     }
   | { id: number; type: 'play' }
   | { id: number; type: 'pause' }
+  | { id: number; type: 'releaseCaches' }
   | { id: number; type: 'setSpeed'; multiplier: number }
   | { id: number; type: 'step'; steps: number }
   | { id: number; type: 'restart' }

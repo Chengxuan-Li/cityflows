@@ -1195,6 +1195,25 @@ input[type='file']::file-selector-button {
   translate: none;
 }
 
+/* TASK-523: a large place's 3D view builds a slice at a time; this line shows while it does. */
+.building-3d {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  margin: 0;
+  padding: 6px 12px;
+  transform: translate(-50%, -50%);
+  border-radius: var(--radius-window);
+  color: var(--label);
+  background: var(--popover);
+  box-shadow: var(--shadow-popover);
+  pointer-events: none;
+}
+
+.building-3d[hidden] {
+  display: none;
+}
+
 .map-view {
   grid-area: content;
   position: relative;

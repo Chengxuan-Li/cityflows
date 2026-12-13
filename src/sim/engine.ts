@@ -2377,6 +2377,7 @@ function createRun({
   return {
     patch,
     time,
+    releaseCaches: () => parking.releaseCaches(),
     flightBoard: () => operations?.board?.(time()) ?? null,
     /** TASK-300: the airport's wind, from the UI's wind control. */
     setAirportWind(wind: AirportWind) {
@@ -2557,6 +2558,10 @@ export function createEngine() {
       run = createRun(busPlan ? { ...input, busPlan } : input);
     },
     patch: (compiled) => loaded().patch(compiled),
+    /** TASK-523: drops caches the engine fills again as asked (the state stays as it is). */
+    releaseCaches() {
+      run?.releaseCaches();
+    },
     get timeS() {
       return loaded().time();
     },
@@ -2579,5 +2584,6 @@ export function createEngine() {
     busRuns(): RunRecord[];
     flightBoard(): FlightBoard | null;
     setAirportWind(wind: AirportWind): void;
+    releaseCaches(): void;
   };
 }

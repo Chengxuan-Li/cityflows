@@ -35,6 +35,8 @@ export interface EngineClient {
   }): Promise<GeneratedLines>;
   play(): Promise<void>;
   pause(): Promise<void>;
+  /** TASK-523: the engine's rebuildable caches dropped (paused, before a 3D build). */
+  releaseCaches(): Promise<void>;
   setSpeed(multiplier: number): Promise<void>;
   step(steps: number): Promise<void>;
   restart(): Promise<void>;
@@ -182,6 +184,7 @@ export function createEngineClient(worker: Worker): EngineClient {
     },
     play: () => send({ type: 'play' }),
     pause: () => send({ type: 'pause' }),
+    releaseCaches: () => send({ type: 'releaseCaches' }),
     setSpeed: (multiplier) => send({ type: 'setSpeed', multiplier }),
     step: (steps) => send({ type: 'step', steps }),
     restart: () => send({ type: 'restart' }),

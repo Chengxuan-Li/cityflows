@@ -2013,6 +2013,18 @@ export function createParking(
           if (m.progressM < c.untilM) crossing.set(c.lane, [...(crossing.get(c.lane) ?? []), c]);
   }
   return {
+    /** TASK-523: drops the caches worked out from the city alone (they fill again as asked, with
+     * the same values): the worker drops them while the clock is paused, as the 3D view is built
+     * beside it in the tab's one heap. */
+    releaseCaches() {
+      candidates.clear();
+      nearHomeCache.clear();
+      routable.clear();
+      arrivalSweeps.clear();
+      bayPathCache.clear();
+      bayHits.clear();
+      pullIns.clear();
+    },
     location(id: number, atOrigin = false) {
       const facility = atOrigin ? originFacility(id) : parked[id]!;
       const space = atOrigin ? originSpace(id) : parkedSpaces[id]!;

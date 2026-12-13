@@ -258,9 +258,9 @@ const REFOCUS_BUDGET_MS = 8;
 /** TASK-523: how far in from the focus's edge its buildings start to sink (`fadeToFocus`). */
 const FOCUS_FADE_M = 500;
 
-/** `finish(steps)`, calling `stage` with each named part as the next begins (the build's heap
- * readings, TASK-523). */
-function finishStaged<T>(steps: Steps<T>, stage: (label: string) => void): T {
+/** `steps`, calling `stage` with each named part as the next begins (the build's heap readings,
+ * TASK-523). */
+function* stagedSteps<T>(steps: Steps<T>, stage: (label: string) => void): Steps<T> {
   let last: unknown;
   for (;;) {
     const step = steps.next();
@@ -269,8 +269,20 @@ function finishStaged<T>(steps: Steps<T>, stage: (label: string) => void): T {
       if (typeof last === 'string' || last === undefined) stage(String(last ?? 'heights'));
       last = step.value;
     }
+    yield;
   }
 }
+
+/** TASK-523: the longest a slice of a sliced build (`setCityInSlices`) runs before the page gets
+ * the thread back. */
+const BUILD_SLICE_MS = 50;
+
+/** The next task: `scheduler.yield` where the browser has it (the slice keeps its place ahead of
+ * other queued work), else a zero timeout. */
+const nextTask = () => {
+  const scheduler = (globalThis as { scheduler?: { yield?: () => Promise<void> } }).scheduler;
+  return scheduler?.yield ? scheduler.yield() : new Promise<void>((done) => setTimeout(done, 0));
+};
 
 /** `steps`, keeping in `longest[name]` the longest of their steps (ms). */
 function* timedSteps<T>(name: string, steps: Steps<T>, longest: Record<string, number>): Steps<T> {
@@ -500,6 +512,8 @@ export class Scene3D {
   private readonly skyDome = new SkyDome();
   /** Whether Standard drew into the frame target for the focal blur, last frame. */
   private framed = false;
+  /** Whether the last build ran to its end (TASK-523: a sliced build can be dropped half way). */
+  private built = false;
   /** How built up the ground is, for the model city's lawns, and the features it came from. */
   private density: { features: unknown; built: BuiltDensity | undefined } | undefined;
   /** The model city's light grid (light-grid.ts), from the street lamps and the built density. */
@@ -636,21 +650,55 @@ export class Scene3D {
   }
 
   setCity(city: CompiledCity, source: CityGeometry, terrainEnabled = this.terrainEnabled) {
+    finish(this.citySteps(city, source, terrainEnabled));
+  }
+
+  /** TASK-523: `setCity` a slice at a time, `sliceMs` a task, yielding to the page between: on the
+   * full square the build was one task of 20 to 25 s, a frozen page and a main thread whose
+   * collector could not run until its end. Resolves false if `cancelled` says so before the end
+   * (the scene is then half built: `built` stays false and the next `setCity` starts over). */
+  async setCityInSlices(
+    city: CompiledCity,
+    source: CityGeometry,
+    terrainEnabled: boolean,
+    cancelled: () => boolean,
+    sliceMs = BUILD_SLICE_MS,
+  ): Promise<boolean> {
+    const steps = this.citySteps(city, source, terrainEnabled);
+    for (;;) {
+      if (cancelled()) return false;
+      if (advance(steps, sliceMs)) return true;
+      await nextTask();
+    }
+  }
+
+  /** The part of the build under way (`setCityInSlices`), for the page's progress line. */
+  buildStage = '';
+
+  private *citySteps(
+    city: CompiledCity,
+    source: CityGeometry,
+    terrainEnabled: boolean,
+  ): Steps<void> {
     city = paintedCity(city);
     this.terrainEnabled = terrainEnabled;
     if (
       this.city === city &&
       this.source === source &&
       this.renderedTerrain === this.terrainEnabled &&
-      this.builtPalette === this.palette
+      this.builtPalette === this.palette &&
+      this.built
     )
       return;
+    this.built = false;
     this.invalidate();
     const start = performance.now();
     // TASK-523: the JS heap after each part of the build (test builds; the region harness reads
     // `buildStages`: name, ms, MB including garbage not yet collected).
     const stages: [string, number, number][] = [];
     const stage = (name: string) => {
+      this.buildStage = name;
+      this.canvas.dataset.buildStage = name;
       if (import.meta.env.MODE !== 'test') return;
       const memory = (performance as { memory?: { usedJSHeapSize: number } }).memory;
       stages.push([
@@ -658,8 +706,11 @@ export class Scene3D {
         Math.round(performance.now() - start),
         Math.round((memory?.usedJSHeapSize ?? 0) / 1e6),
       ]);
+      // As it goes, so a build that dies still names its last part (bench/region-perf.ts).
+      console.debug('[3d-build]', ...stages.at(-1)!);
     };
     stage('start');
+    yield;
     this.shadowView = '';
     this.refocus = undefined;
     this.disposeContent();
@@ -684,7 +735,7 @@ export class Scene3D {
     // geometry keeps its arrays while referenced): on a large place both did not fit at once.
     this.geometry = undefined;
     this.rail = undefined;
-    const geometry = (this.geometry = finishStaged(
+    const geometry = (this.geometry = yield* stagedSteps(
       buildGeometrySteps(
         city,
         renderedSource,
@@ -695,6 +746,7 @@ export class Scene3D {
       (label) => stage(`geometry ${label}`),
     ));
     stage('geometry');
+    yield;
     const terrain = geometry.heights.terrain;
     this.platformPools = [];
     this.rail = buildRail(city, renderedSource, geometry.heights);
@@ -703,6 +755,7 @@ export class Scene3D {
     if (cutting) markTrench(cutting as Mesh);
     this.opensGround = this.tunnels.opensGround || this.rail.opensGround;
     stage('rail');
+    yield;
     this.content.add(this.tunnels.group);
     this.canvas.dataset.tunnels = JSON.stringify(this.tunnels.counts);
     const rise = this.rail.heights ? trackRise(city, this.rail.heights) : undefined;
@@ -825,6 +878,7 @@ export class Scene3D {
       this.addMesh(shape, color, shadow);
     this.focused = [];
     stage('transit, airside, parking');
+    yield;
     this.addSurfaces(city, geometry);
     const walk = buildWalk(city, renderedSource, geometry.heights, this.tunnels.rings);
     this.walk = {
@@ -833,6 +887,7 @@ export class Scene3D {
       steps: add(walk.steps, this.palette.walk.steps, false),
     };
     stage('walk');
+    yield;
     const footbridges = buildFootbridges(city, renderedSource, geometry.heights);
     this.footbridges = footbridges.group;
     this.bankCuts = footbridges.opensGround;
@@ -841,8 +896,17 @@ export class Scene3D {
     this.canvas.dataset.footbridges = JSON.stringify(footbridges.counts);
     this.setWalkLayers(this.walkVisibility.sidewalks, this.walkVisibility.footways);
     stage('footbridges');
-    this.addDetails(city, source, renderedSource, geometry);
+    yield;
+    // TASK-523: the details and the water a step at a time, so a sliced build yields inside them.
+    this.addDetails(
+      city,
+      source,
+      renderedSource,
+      geometry,
+      yield* this.detailSteps(city, source, renderedSource, geometry, this.focus),
+    );
     stage('details');
+    yield;
     const lots = lotGeometry(city, renderedSource, terrain);
     this.lotSurface = add(lots.surface, this.palette.context.parking, false);
     if (this.opensGround) skipTrench(this.lotSurface.material);
@@ -857,10 +921,13 @@ export class Scene3D {
         : 0,
     );
     stage('lots, strips');
+    yield;
     this.addGround(geometry);
     stage('ground');
+    yield;
     if (this.focus) this.addFar(city, renderedSource, geometry);
     stage('far');
+    yield;
     this.walkSignals = buildWalkSignals(city, geometry.heights);
     this.content.add(this.walkSignals.group);
     geometry.surfaces.computeBoundingBox();
@@ -909,9 +976,12 @@ export class Scene3D {
     this.ground.renderOrder = 2;
     setGroundTier(this.ground.material, groundTier.base);
     // TASK-488: water below the land behind its banks, on flat ground (on terrain it stays flat).
-    this.water = renderedSource.terrain ? undefined : this.addWater(renderedSource, this.palette);
+    this.water = renderedSource.terrain
+      ? undefined
+      : this.attachWater(yield* this.waterSteps(renderedSource, this.palette, this.focus));
     this.applyWater();
     stage('water');
+    yield;
     if (!renderedSource.terrain) {
       this.ground.rotation.x = -Math.PI / 2;
       if (ring || plain) this.ground.position.set(0, -0.04, 0);
@@ -936,6 +1006,7 @@ export class Scene3D {
     this.labels.setCity(city, source, geometry.heights, this.focus);
     this.updateLabelDataset();
     stage('labels');
+    yield;
     this.signalCity = city;
     this.lastSignalKey = '';
     this.setSignals(0);
@@ -953,6 +1024,7 @@ export class Scene3D {
     this.compilePending = true;
     stage('end');
     if (stages.length) this.canvas.dataset.buildStages = JSON.stringify(stages);
+    this.built = true;
   }
 
   /** TASK-523: once the camera's target is `FOCUS_MOVE_M` from the focus, builds the geometry

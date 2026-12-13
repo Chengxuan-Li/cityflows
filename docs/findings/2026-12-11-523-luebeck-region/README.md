@@ -855,6 +855,69 @@ Each toward full detail and speed; each easy to revisit.
     compiled place carries no outline to measure from (`CPlace`), so this is left: the fix
     would carry it and walk from the outline's nearest point.
 
+43. **The 3D switch crashed with the clock running: the tab's one 4 GB heap ran out in the build**
+    (2026-12-12 and 13, headed, d3d11, full square at the calibrated demand). The owner's crash
+    reproduces when the switch to 3D comes while the simulation plays: played at x20 to about
+    07:40 (5,000 cars driving), the tab died in the 3D build in about one open in three. Earlier
+    acceptance runs (27, 30) switched with the clock paused.
+
+    - **What runs out.** Chrome's log names it: `V8 javascript OOM (CALL_AND_RETRY_LAST)` in the
+      renderer, 17 to 23 s after the click, the GPU process and the machine's memory far from
+      full. A synthetic page settles whose limit it is: the main thread alone reached 4,225 MB of
+      live objects; with its worker holding 2,208 MB first, it died at 2,017 MB. The page and its
+      workers share one pointer cage of about 4.2 GB of JS objects; `ArrayBuffer` storage lies
+      outside it. `performance.memory` (the harness's `heapPeakMB`, up to 5,500 MB in opens that
+      lived) is not that budget and is not quoted.
+    - **Who holds it at the click** (sampling profiles, objects still alive):
+      - Main thread, 1,320 to 1,440 MB: the compiled network 438 MB and its walk graph 82 MB, the
+        parsed `City` 322 MB (no raw JSON beside it), the 2D scene about 250 MB (120 MB of it
+        the road markings the 3D build reads too), Pixi 48 MB.
+      - Worker, 0.87 to 1.2 GB: a second compiled network (about 440 MB) and the engine (about
+        430 MB, 125 MB of it parking caches). Played at x20 it also carries 300 to 400 MB of
+        garbage, which V8's memory reducer collects only after some 14 s idle; neither freeing
+        nor allocating large blocks makes it collect sooner.
+      - The build itself keeps 428 MB of JS objects (158 MB the footbridge model with the walk
+        shapes, 58 MB rail, 45 MB vegetation clearing) and allocated 37 GB in its one 23 s task
+        before the fixes.
+    - **Fixes** (each the same numbers or pixels to the bit; engine hashes identical on six places):
+      - The build's churn: point-in-polygon, nearest-point and water-depth searches without
+        result objects or `Math.hypot` (the builtin allocates its arguments; `hypot2` is V8's
+        two-term algorithm, a test checks it); `waterUnder` closes and prepares each water body
+        once; water holes, station roofs and the 3D vehicles' stations likewise;
+        `signalLayout` groups heads by road once (3.3 s before). 37 GB fell to 19.7 GB.
+      - The largest single blocks: curbs, parking lots, strips and footbridge decks build into
+        typed lists (`Floats`) instead of plain arrays that grew by copying into blocks of up to
+        30 MB.
+      - Vehicles in 2D and 3D read their pose into one object a frame (`VehiclePoses.at(i, t,
+        out)`): 3D's allocation playing at x20 fell from 155 to 167 MB/s to 15 to 20 MB/s.
+      - The engine's churn (node, 07:30 to 07:40): a lot arrival's sweep past departing cars
+        measures with `awayOnPolyline`, and the landmark bound writes `Math.hypot` out; 111 GB
+        fell to 65.5 GB over the ten minutes.
+    - **The build in slices** (`Scene3D.setCityInSlices`, places compiled by detail): the old
+      synchronous build runs as a generator, advanced 50 ms at a time between tasks, with a
+      "Building the 3D view…" line. Its longest tasks are now single steps: the walk shapes
+      (about 3 s), rail and tunnels (0.9 s), the walk (0.8 s): the step-generator follow-up.
+    - **Mitigation** (`ui/map-view.tsx`): a switch to 3D while playing pauses the clock until the
+      first 3D frame, then plays on at the same speed. For a place compiled by detail that pause
+      also has the worker drop its parking caches (`releaseCaches`, a message of its own: they
+      refill at a cost, +2.4 s of engine time over the next 10 simulated seconds in node, so a
+      user's own pause keeps them).
+
+    Acceptance (headed, d3d11, five cold opens each: x20 to 07:40, 3D while playing, 3 min of
+    pans and zooms across a refocus, 2D, 3D again):
+
+    | | crashed | first 3D frame | longest task | clock while moving |
+    |---|---:|---|---|---|
+    | before (diagnostics) | 1 to 2 in 5 | 23 to 31 s | one 23 s task | x1.1 to x1.3 |
+    | typed lists, no worker changes | 0 of 5 | 19.2 to 28.4 s | 3.1 to 6.5 s | x1.15 to x1.74 |
+    | all of the above | 0 of 5 | 19.3 to 28.8 s | 2.8 to 6.0 s | x1.22 to x1.35 |
+
+    The worker plays at 770 to 950 MB used (0.9 to 1.26 GB before); its 2.0 to 2.2 GB peak is
+    the scenario's load, before play. The longest tasks over 5 s are the `details` part (1.1 s
+    in most opens), a sign of collections near the cage's end: where acc4's open died. Four
+    more 2D/3D round trips keep the main heap level (GC-settled: 1,738 MB in 3D, then
+    1,761/1,739, 1,770/1,739, 1,761/1,739, 1,771/1,740 MB in 2D/3D).
+
 ## Known gaps after Phase B
 
 - **The worker's polylines as typed buffers (parked, coordinator's call 2026-12-12).** Main plus
