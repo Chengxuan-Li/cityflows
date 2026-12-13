@@ -2,6 +2,7 @@ import type { Metrics, PersonDetail, VehicleDetail, WalkerDetail } from '../sim/
 import type { FlightBoard } from '../sim/flight-operations';
 import type { AirportWind } from '../sim/runway-configuration';
 import type { DebugRequest } from '../sim/debug-snapshot';
+import type { Bounds } from '../sim/focus';
 import type { CompiledCity } from '../network';
 import { disruptionsOnly, walkDetailOnly } from '../sim/patch';
 import type { City, Scenario } from '../schema';
@@ -38,6 +39,8 @@ export interface EngineClient {
   /** TASK-523: the engine's rebuildable caches dropped (paused, before a 3D build). */
   releaseCaches(): Promise<void>;
   setSpeed(multiplier: number): Promise<void>;
+  /** TASK-523 (plan Task 8): the camera's focus on the ground (`sim/focus.ts`); null: none. */
+  setFocus(bounds: Bounds | null): Promise<void>;
   step(steps: number): Promise<void>;
   restart(): Promise<void>;
   /** `debug` (TASK-400): also the debug views' sim state; it changes nothing in the run. */
@@ -186,6 +189,7 @@ export function createEngineClient(worker: Worker): EngineClient {
     pause: () => send({ type: 'pause' }),
     releaseCaches: () => send({ type: 'releaseCaches' }),
     setSpeed: (multiplier) => send({ type: 'setSpeed', multiplier }),
+    setFocus: (bounds) => send({ type: 'setFocus', bounds }),
     step: (steps) => send({ type: 'step', steps }),
     restart: () => send({ type: 'restart' }),
     snapshot(debug) {

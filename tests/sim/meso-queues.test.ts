@@ -54,3 +54,19 @@ test('queued cars are drawn at queue spacing behind the front', () => {
   ]);
   expect(queues.positionM(0, 5)).toBe(50);
 });
+
+test('each car takes its own discharge time of the exit', () => {
+  const queues = createMesoQueues(4, [road(2, 75)]);
+  // A slow movement (4 s a car) ahead of two at the road's own flow (1 s on two lanes).
+  queues.enter(0, 0, 0, 1, 0, 75, 4);
+  queues.enter(1, 0, 0, 1);
+  queues.enter(2, 0, 0, 1);
+  const left: [number, number][] = [];
+  for (let t = 0.1; t <= 20; t = Math.round((t + 0.1) * 10) / 10)
+    queues.step(t, 0.1, (id) => (left.push([id, t]), true));
+  expect(left).toEqual([
+    [0, 4],
+    [1, 5],
+    [2, 6],
+  ]);
+});

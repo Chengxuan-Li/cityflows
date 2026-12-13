@@ -2,7 +2,7 @@ import { expect, test } from 'vitest';
 import { grid5x5 } from '../../src/fixtures/grid5x5';
 import type { CompiledCity } from '../../src/network';
 import { cellKey, type DetailArea } from '../../src/network/detail';
-import { farRoads } from '../../src/sim/far-field';
+import { AIRSIDE_MARGIN_M, farRoads } from '../../src/sim/far-field';
 import { createEngine } from '../../src/sim/engine';
 import { scenario, setup, trips } from './fixtures';
 
@@ -60,6 +60,25 @@ test('a road a junction group path crosses before its exit is never far', () => 
   expect(far[road(a)]).toBe(0);
   // The path's exit road keeps its own answer: the car lets go of the path on entering it.
   expect(far[road(b)]).toBe(before[road(b)]);
+});
+
+test("the airport's airside stays microscopic while flights are active", () => {
+  // An airside node in the middle of the grid: the roads within 300 m of it stay near, though
+  // no cell has detail.
+  const base = city([]);
+  const pos = { x: 240, y: 240 };
+  const compiled = {
+    ...base,
+    airside: { nodes: [{ idx: 0, id: 'n', pos, edges: [], runways: [] }] },
+  } as unknown as CompiledCity;
+  const far = farRoads(compiled);
+  for (const lane of compiled.lanes) {
+    const by = lane.polyline.some(
+      (p) => Math.abs(p.x - pos.x) <= AIRSIDE_MARGIN_M && Math.abs(p.y - pos.y) <= AIRSIDE_MARGIN_M,
+    );
+    if (by) expect(far[lane.road]).toBe(0);
+  }
+  expect([...farRoads(base)].some((f, road) => f === 1 && far[road] === 0)).toBe(true);
 });
 
 test('a fixed far-field focus stands in for the walk detail', () => {

@@ -33,6 +33,8 @@ export interface MesoQueues {
   cars(road: number): readonly number[];
   count(road: number): number;
   hasRoom(road: number): boolean;
+  /** `dischargeS`: the time the car takes of its road's exit once at the front (by default the
+   * road's saturation flow over all its lanes, at its green share). */
   enter(
     id: number,
     road: number,
@@ -40,6 +42,7 @@ export interface MesoQueues {
     travelS: number,
     fromM?: number,
     toM?: number,
+    dischargeS?: number,
   ): void;
   /** Takes a car out of its queue wherever it stands (a patch, a failed trip). */
   remove(id: number): void;
@@ -47,8 +50,8 @@ export interface MesoQueues {
    * capacity allows and `exit` takes them (false: the way on is blocked, the queue waits). */
   step(timeS: number, dtS: number, exit: (id: number, road: number) => boolean): void;
   /** How far along its road a car is drawn: its free-flow progress from `fromM` to `toM`, held
-   * behind the cars ahead of it at queue spacing. */
-  positionM(id: number, timeS: number): number;
+   * behind the cars ahead of it at queue spacing. `ahead`: its place in the queue, when known. */
+  positionM(id: number, timeS: number, ahead?: number): number;
   /** The roads with cars, ascending. */
   readonly active: readonly number[];
   /** `hash` with each queue's road, cars and their times (FNV-1a, as `sim/hash.ts`). */
@@ -71,11 +74,16 @@ export function createMesoQueues(vehicleCount: number, roads: readonly MesoRoadS
   const fromM = new Float64Array(vehicleCount);
   const toM = new Float64Array(vehicleCount);
   const queues = roads.map((): number[] => []);
+  const dischargeOf = new Float64Array(vehicleCount);
+  // Each road's exit time in hand: it grows with the clock, at most to what its front car needs,
+  // and each car leaving spends its own discharge time.
   const credit = new Float64Array(roads.length);
   const storage = roads.map((spec) =>
     Math.max(1, Math.floor((spec.lanes * spec.lengthM) / MESO_SPACING_M)),
   );
-  const capacity = roads.map((spec) => spec.lanes * MESO_LANE_FLOW_VPS * spec.greenShare);
+  const defaultDischargeS = roads.map(
+    (spec) => 1 / (spec.lanes * MESO_LANE_FLOW_VPS * spec.greenShare),
+  );
   const active: number[] = [];
 
   function rank(value: number) {
@@ -111,7 +119,7 @@ export function createMesoQueues(vehicleCount: number, roads: readonly MesoRoadS
     cars: (at) => queues[at]!,
     count: (at) => queues[at]!.length,
     hasRoom: (at) => queues[at]!.length < storage[at]!,
-    enter(id, at, timeS, travelS, from = 0, to = roads[at]!.lengthM) {
+    enter(id, at, timeS, travelS, from = 0, to = roads[at]!.lengthM, dischargeS) {
       if (road[id] !== -1) leave(id);
       const queue = queues[at]!;
       if (!queue.length) active.splice(rank(at), 0, at);
@@ -121,6 +129,7 @@ export function createMesoQueues(vehicleCount: number, roads: readonly MesoRoadS
       readyS[id] = timeS + Math.max(0, travelS);
       fromM[id] = from;
       toM[id] = Math.max(from, to);
+      dischargeOf[id] = dischargeS ?? defaultDischargeS[at]!;
     },
     remove(id) {
       if (road[id] !== -1) leave(id);
@@ -130,14 +139,18 @@ export function createMesoQueues(vehicleCount: number, roads: readonly MesoRoadS
       // leaves it on a later step at the earliest (its free-flow time is positive).
       for (const at of active.slice()) {
         const queue = queues[at]!;
-        // Unused capacity does not bank beyond one car (a queue starts at saturation flow).
-        credit[at] = Math.min(credit[at]! + capacity[at]! * dtS, 1);
-        while (queue.length && credit[at]! >= 1 - 1e-9 && readyS[queue[0]!]! <= timeS) {
+        // Unused time does not bank beyond the front car's (a queue starts at saturation flow).
+        credit[at] = Math.min(credit[at]! + dtS, dischargeOf[queue[0]!]!);
+        while (
+          queue.length &&
+          credit[at]! >= dischargeOf[queue[0]!]! - 1e-9 &&
+          readyS[queue[0]!]! <= timeS
+        ) {
           const id = queue[0]!;
           if (!exit(id, at)) break;
           // `exit` may have moved the car on (enter) or out (remove); either way it left.
           if (road[id] === at) leave(id);
-          credit[at] = credit[at]! - 1;
+          credit[at] = credit[at]! - dischargeOf[id]!;
         }
       }
     },
@@ -153,12 +166,12 @@ export function createMesoQueues(vehicleCount: number, roads: readonly MesoRoadS
       }
       return h;
     },
-    positionM(id, timeS) {
+    positionM(id, timeS, rank) {
       const at = road[id]!;
       if (at === -1) return 0;
       const span = readyS[id]! - enteredS[id]!;
       const progress = span > 0 ? Math.min(1, (timeS - enteredS[id]!) / span) : 1;
-      const ahead = queues[at]!.indexOf(id);
+      const ahead = rank ?? queues[at]!.indexOf(id);
       const lanes = Math.max(1, roads[at]!.lanes);
       const held = toM[id]! - Math.floor(ahead / lanes) * MESO_SPACING_M;
       const along = fromM[id]! + progress * (toM[id]! - fromM[id]!);

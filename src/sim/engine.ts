@@ -1,5 +1,6 @@
 import { headingAtDistance, pointAtDistance } from '../geo/polyline';
 import type { CConnector, CLane, CMovement, CompiledCity } from '../network';
+import type { DetailArea } from '../network/detail';
 import {
   createRouteProvider,
   movementPenaltyS,
@@ -18,6 +19,7 @@ import type { RunRecord } from '../transit/ledger';
 import { createBuses, withBusPoints, type BusRecord } from './bus';
 import { createConnectors } from './connectors';
 import { createFarField } from './far-field';
+import { focusArea, type Bounds } from './focus';
 import { stateHash } from './hash';
 import { idmAcceleration, stopAcceleration } from './idm';
 import { createBusYield } from './bus-yield';
@@ -379,14 +381,14 @@ function createRun({
   const arrival = new Int32Array(vehicles.count).fill(-1);
   const parkingEdit = new Uint8Array(vehicles.count);
   // TASK-523 (sim speed): the far field's queues, with `farField: 'meso'` on a place with a walk
-  // detail; null otherwise, and then no hook below does anything.
-  const createFar = () => {
-    const focus = farFieldFocus ?? compiled.detail;
-    return params.farField === 'meso' && focus
-      ? createFarField(compiled, vehicles.count, focus)
-      : null;
-  };
+  // detail; null otherwise, and then no hook below does anything. The focus is the place's
+  // opening detail (or the headless run's fixed one) until the camera sets one (`setFocus`).
+  let focus: DetailArea | undefined = farFieldFocus ?? compiled.detail;
+  const createFar = () =>
+    params.farField === 'meso' && focus ? createFarField(compiled, vehicles.count, focus) : null;
   let farField = createFar();
+  /** Changes between the lanes and the far field's queues, both ways (`farFieldCounts`). */
+  let handovers = 0;
   const order = new Uint32Array(vehicles.count);
   const acceleration = new Float64Array(vehicles.count);
   const limit = new Float64Array(vehicles.count);
@@ -1582,6 +1584,7 @@ function createRun({
     const exit = compiled.lanes[compiled.movements[route.movements[step]!]!.fromLane]!;
     const entry = compiled.lanes[lane]!;
     const toMicro = !drivesQueued(id, route.roads[step + 1]!, step + 1);
+    if (ff.queues.road[id] === -1) handovers++;
     const endM = Math.max(0, exit.lengthM - ff.handoverM(road, toMicro));
     const fromM = Math.min(endM, (positionM * exit.lengthM) / Math.max(entry.lengthM, 1e-9));
     const speed = Math.max(
@@ -1593,7 +1596,17 @@ function createRun({
     const junctionS = toMicro
       ? 0
       : movementPenaltyS(compiled, compiled.movements[route.movements[step]!]!);
-    ff.queues.enter(id, road, timeS, (endM - fromM) / speed + junctionS, fromM, endM);
+    // Into a further far road the junction's discharge for the movement's class; back to the
+    // lanes the road's own flow (the lanes then give the junction its capacity).
+    ff.queues.enter(
+      id,
+      road,
+      timeS,
+      (endM - fromM) / speed + junctionS,
+      fromM,
+      endM,
+      toMicro ? undefined : ff.dischargeS(route.movements[step]!),
+    );
     ff.entryLane[id] = lane;
     vehicles.lane[id] = OFF_LANE;
     vehicles.position[id] = fromM;
@@ -1636,6 +1649,7 @@ function createRun({
     if (tail !== -1 && vehicles.position[tail]! - positionM < 50)
       speed = Math.min(speed, vehicles.speed[tail]!);
     farField!.queues.remove(id);
+    handovers++;
     vehicles.insert(id, lane, positionM);
     vehicles.speed[id] = speed;
     vehicles.stopped[id] = 0;
@@ -1650,10 +1664,12 @@ function createRun({
     const ff = farField!;
     // Each queued car is drawn moving on towards where its queue has it, no faster than it
     // drives, never back, and short of its exit lane's last car.
-    for (const road of ff.queues.active)
-      for (const id of ff.queues.cars(road)) {
+    for (const road of ff.queues.active) {
+      const cars = ff.queues.cars(road);
+      for (let rank = 0; rank < cars.length; rank++) {
+        const id = cars[rank]!;
         const previous = vehicles.position[id]!;
-        const target = Math.min(ff.queues.positionM(id, timeS), queueCap(id));
+        const target = Math.min(ff.queues.positionM(id, timeS, rank), queueCap(id));
         const speed = Math.max(
           0.1,
           Math.min(
@@ -1665,6 +1681,7 @@ function createRun({
         vehicles.position[id] = positionM;
         vehicles.speed[id] = (positionM - previous) / dtS;
       }
+    }
     ff.queues.step(timeS, dtS, (id, road) => {
       const route = vehicles.route[id]!;
       const step = vehicles.routeStep[id]!;
@@ -2567,6 +2584,24 @@ function createRun({
     patch,
     time,
     releaseCaches: () => parking.releaseCaches(),
+    /** TASK-523 (plan Task 8): the roads lane by lane are those on the walk detail's cells under
+     * `bounds` and one road beyond; null: all of them. The roads are marked again in place: a
+     * queued car on a road now near finishes its road as a queue and joins the lanes at its end, a
+     * car in the lanes on a road now far drives it out and queues from its next one. Only a place
+     * with a walk detail has a focus. */
+    setFocus(bounds: Bounds | null) {
+      if (params.farField !== 'meso' || !compiled.detail) return;
+      focus = bounds ? focusArea(bounds, compiled.detail.cellM) : undefined;
+      if (farField) farField.refocus(focus);
+      else farField = createFar();
+    },
+    farFieldCounts: () =>
+      farField
+        ? {
+            queued: farField.queues.active.reduce((n, road) => n + farField!.queues.count(road), 0),
+            handovers,
+          }
+        : null,
     flightBoard: () => operations?.board?.(time()) ?? null,
     /** TASK-300: the airport's wind, from the UI's wind control. */
     setAirportWind(wind: AirportWind) {
@@ -2753,6 +2788,11 @@ export function createEngine() {
     releaseCaches() {
       run?.releaseCaches();
     },
+    /** TASK-523 (plan Task 8): the camera's focus (`sim/focus.ts`); null: all microscopic. */
+    setFocus: (bounds: Bounds | null) => loaded().setFocus(bounds),
+    /** TASK-523 (plan Task 8): the far field's queued cars, and the changes between lanes and
+     * queues so far (null without a far field). */
+    farFieldCounts: () => loaded().farFieldCounts(),
     get timeS() {
       return loaded().time();
     },
@@ -2777,5 +2817,7 @@ export function createEngine() {
     flightBoard(): FlightBoard | null;
     setAirportWind(wind: AirportWind): void;
     releaseCaches(): void;
+    setFocus(bounds: Bounds | null): void;
+    farFieldCounts(): { queued: number; handovers: number } | null;
   };
 }

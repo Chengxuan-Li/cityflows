@@ -30,6 +30,7 @@ import {
   Vector3,
   WebGLRenderer,
 } from 'three';
+import { groundFootprint } from './footprint';
 import { MapControls } from 'three/addons/controls/MapControls.js';
 import { lonLatToLocal } from '../geo/projection';
 import type { Vec2 } from '../geo/vec2';
@@ -2826,6 +2827,10 @@ export class Scene3D {
     this.camera.position.add(shift);
     this.controls.target.add(shift);
     this.controls.update();
+  }
+  /** TASK-523 (plan Task 8): the view's box on the ground (`groundFootprint`). */
+  groundFootprint() {
+    return groundFootprint(this.camera, this.controls.target);
   }
   worldToScreen(point: Vec2, heightM = 1) {
     const p = new Vector3(

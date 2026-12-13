@@ -4,6 +4,7 @@ import { exportGeoJson } from '../project/geojson';
 import { exportTripsCsv, exportRoadMetricsCsv, exportTrajectoriesCsv } from '../project/export-csv';
 import { DEFAULT_SIM_PARAMS } from '../sim/params';
 import { patchSignals } from '../sim/signals';
+import { nextFocus, sameBounds, type Bounds } from '../sim/focus';
 import type { Vec2 } from '../geo/vec2';
 import { demandSummary, generatePopulation, scheduleTrips, type DemandSummary } from '../demand';
 import { createEditor, type CommitResult, type Editor } from '../editor';
@@ -130,6 +131,10 @@ interface AppState {
   /** TASK-523: a place compiled by detail moves its walk detail to the cells round `centre` once
    * the view's centre leaves the middle of the cells it has. */
   moveDetail: (centre: Vec2) => void;
+  /** TASK-523 (plan Task 8): a place compiled by detail takes the simulation's focus to the
+   * camera's view on the ground (`sim/focus.ts`: the view plus 2 km, held while the view stays
+   * inside it); the engine is told only when the focus moves. */
+  setSimFocus: (view: Bounds) => void;
   toggleBelowGround: () => void;
   toggleBuildings: () => void;
   compareOpen: boolean;
@@ -406,6 +411,8 @@ export const useAppStore = create<AppState>((set, get) => {
 
   let previewDrawn: (() => void) | undefined;
   let movingDetail = false;
+  /** TASK-523 (plan Task 8): the simulation focus last sent, and to which engine. */
+  let simFocus: { engine: EngineClient; bounds: Bounds } | null = null;
   /** TASK-523: how far the view's centre goes from the walk detail's middle before it moves. */
   const DETAIL_MOVE_M = 1500;
 
@@ -541,6 +548,15 @@ export const useAppStore = create<AppState>((set, get) => {
     viewMode: '2d',
     belowGround: false,
     buildings: true,
+    setSimFocus: (view) => {
+      const { session, run } = get();
+      if (!session?.compiled.detail || !run) return;
+      const current = simFocus?.engine === session.engine ? simFocus.bounds : null;
+      const bounds = nextFocus(view, current);
+      if (sameBounds(bounds, current)) return;
+      simFocus = { engine: session.engine, bounds };
+      void session.engine.setFocus(bounds).catch((error) => get().reportError(error));
+    },
     moveDetail: (centre) => {
       const { session, run, busy } = get();
       const detail = session?.compiled.detail;

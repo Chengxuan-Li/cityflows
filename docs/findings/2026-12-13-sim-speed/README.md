@@ -132,6 +132,20 @@ x11.9, x11.4, x9.9 and x8.3 for each 5 minutes from 07:00 to 07:30; played at x5
 kept x4.8 (to 07:37); at x20 it reached x3.8 (07:37 to 07:43), about three quarters of node's
 flat-out speed at that time. The tab's heap held 2.4 to 2.7 GB.
 
+Where the page's time goes (`--worker-profile`: the worker's CPU profile over CDP, sampled every
+500 us for 91 s a speed), on claude/luebeck-region at 87f71589 with its 40 ms tick budget:
+
+| played | sim time | reached | worker idle | step | of it routing | snapshot replies | GC |
+|---|---|---|---|---|---|---|---|
+| x5 | 07:30 to 07:36 | x3.8 | 34.9 % | 55 % | 22 % | 6.3 % | 0.8 % |
+| x20 | 07:36 to 07:43 | x4.7 | 3.0 % | 85 % | 33 % | 7.4 % | 1.3 % |
+
+At x5 the worker was idle a third of the time and still fell short: the play loop dropped the
+step a tick owed when its 40 ms budget cut the tick short (about one in five at x5), capping it
+near x4 (fixed in 572dd29e, the lead's). At x20 the worker is saturated and the page reaches 85 %
+of node's speed; the rest is the snapshot replies, the metrics and timers, and the browser's JIT
+and GC. There is no back-pressure from the page: `postMessage` does not wait for it.
+
 ## 4. The far field
 
 The exact changes leave the step at 23 ms p50 at 08:00 with 9,700 cars driving, about 2.4 us a
@@ -207,4 +221,16 @@ discharging at 0.5 veh/s a lane at an unsignalled end flows faster than a minor 
 against traffic does in micro, so queues rarely spill back where micro jams. The mean travel time
 passes; GEH in the second hour does not, so `farField` stays `'micro'` by default.
 
-Next: the capacities measured from micro's own discharge at saturation, by movement class.
+Calibration (in progress): each car takes its own time of a far road's exit, one lane's
+saturation flow for its movement's class (signal per green second, minor approach, turn against
+traffic, straight, right) over the lanes that lead its way. The rates come from micro's own
+queues of three or more whose exit lane has room; the same count without that condition, on
+both runs, is the cross-check.
+
+The focus follows the camera (`src/sim/focus.ts`): the view on the ground (in 3D the canvas
+corners' rays on the ground plane, at most 6 km from the target) plus 2 km, on the walk detail's
+1 km cells, held while the view plus 1 km stays inside it. Moving it re-marks the roads in
+place; cars change over at their road's end. Over three panning runs on the 5 x 5 grid with the
+focus jumping every sim second (sometimes to none), 11,710 changes between lanes and queues lost
+or doubled no car and no trip (`tests/sim/T523-handover.test.ts`). Roads within 300 m of an
+airport's airside stay in the lanes.
