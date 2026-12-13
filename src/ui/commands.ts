@@ -1,5 +1,6 @@
 import { useShallow } from 'zustand/react/shallow';
 import type { City, Command as Edit, RoadId } from '../schema';
+import { featureEnabled, type Feature } from './features';
 import { bound, isTyping, pressesOnSpace, type CommandId } from './shortcuts';
 import { speeds, useAppStore, type SheetName } from './store';
 
@@ -16,6 +17,8 @@ export interface AppCommand {
   run: () => void | Promise<void>;
   /** Still works while the command menu or the shortcut sheet is open: their own toggles. */
   insideSheet?: boolean;
+  /** TASK-527: the feature it belongs to; a build that hides it has no such command. */
+  feature?: Feature;
 }
 
 const store = useAppStore.getState;
@@ -106,6 +109,7 @@ const tool = (
   id,
   group: 'Tools',
   name: `${name} tool`,
+  feature: 'editing',
   enabled: id === 'airside' ? (s) => editing(s) && !!s.session?.project.city.airport : editing,
   run: () => store().setTool(id),
 });
@@ -131,6 +135,7 @@ const section = (id: Section): AppCommand => {
     id,
     group: 'View',
     name: `Show or hide ${title}`,
+    ...(id !== 'layers' && id !== 'chart' && { feature: id }),
     label: (s) => `${s.sidebarOpen && s[open] ? 'Hide' : 'Show'} ${title}`,
     enabled,
     // A hidden sidebar opens first, so the section is seen.
@@ -158,23 +163,26 @@ const sheet = (
   id: 'new' | 'generate' | 'import' | 'export',
   name: string,
   enabled: AppCommand['enabled'],
+  feature?: Feature,
 ): AppCommand => ({
   id,
   group: 'File',
   name,
   enabled,
+  ...(feature && { feature }),
   run: () => store().showSheet(id),
 });
 
 /** Every command, in the order the command menu and the shortcut sheet list them. */
-export const commands: AppCommand[] = [
+const all: AppCommand[] = [
   sheet('new', 'New city', idle),
-  sheet('generate', 'Generate a city', idle),
-  sheet('import', 'Import city', idle),
+  sheet('generate', 'Generate a city', idle, 'generate'),
+  sheet('import', 'Import city', idle, 'import'),
   {
     id: 'open',
     group: 'File',
     name: 'Open project',
+    feature: 'openSave',
     enabled: idle,
     run: () => document.querySelector<HTMLInputElement>('#open-project')!.click(),
   },
@@ -182,16 +190,32 @@ export const commands: AppCommand[] = [
     id: 'save',
     group: 'File',
     name: 'Save project',
+    feature: 'openSave',
     enabled: withSession,
     run: () => store().save(),
   },
   sheet('export', 'Export data', withSession),
-  { id: 'undo', group: 'Edit', name: 'Undo', enabled: canUndo, run: () => store().undo() },
-  { id: 'redo', group: 'Edit', name: 'Redo', enabled: canRedo, run: () => store().redo() },
+  {
+    id: 'undo',
+    group: 'Edit',
+    name: 'Undo',
+    feature: 'undo',
+    enabled: canUndo,
+    run: () => store().undo(),
+  },
+  {
+    id: 'redo',
+    group: 'Edit',
+    name: 'Redo',
+    feature: 'undo',
+    enabled: canRedo,
+    run: () => store().redo(),
+  },
   {
     id: 'deleteSelection',
     group: 'Edit',
     name: 'Delete selection',
+    feature: 'editing',
     enabled: (s) => idle(s) && deletion(s) !== null,
     run: () => {
       const edit = deletion(store());
@@ -282,9 +306,12 @@ export const commands: AppCommand[] = [
   },
 ];
 
-export const byId = Object.fromEntries(commands.map((c) => [c.id, c])) as Record<
-  CommandId,
-  AppCommand
+/** The commands of this build (TASK-527: a channel's hidden features have none). */
+export const commands = all.filter((c) => !c.feature || featureEnabled(c.feature));
+
+/** The commands by id; one this build hides is missing. */
+export const byId = Object.fromEntries(commands.map((c) => [c.id, c])) as Partial<
+  Record<CommandId, AppCommand>
 >;
 
 /** Which commands can run now, by id. */
@@ -320,6 +347,7 @@ export function installShortcuts() {
     const id = bound(event);
     if (!id) return;
     const command = byId[id];
+    if (!command) return;
     // A sheet takes the keys, except that the command menu and the shortcut sheet toggle each other.
     // The store, not the DOM, says which: the dialog opens in an effect after the store changes,
     // and a key pressed in between must already go to the sheet.

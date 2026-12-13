@@ -17,6 +17,7 @@ import {
   type Node,
   type SignalProgram,
 } from '../../schema';
+import { featureEnabled } from '../features';
 import { useAppStore } from '../store';
 import { isMiniRoundabout } from '../../network/junctions';
 import { MakeMiniRoundabout, MiniRoundaboutSection, RoundaboutInspector } from './roundabout';
@@ -130,6 +131,8 @@ export function NodeInspector({
   const group = Object.values(city.junctionGroups ?? {}).find((g) => g.nodes.includes(nodeId));
   const signal = group ? group.signal : source.signal;
   const mini = isMiniRoundabout(source);
+  // TASK-527: a build without editing shows the junction's facts and signal phases only.
+  const editing = featureEnabled('editing');
 
   return (
     <>
@@ -137,7 +140,7 @@ export function NodeInspector({
         {mini ? 'Mini-roundabout' : signal ? 'Signal' : 'Junction'} {nodeId}
       </h2>
       {mini && <MiniRoundaboutSection node={node} city={city} compiled={compiled} />}
-      {!mini && (
+      {editing && !mini && (
         <div className="edit-fields">
           <label className="edit-field">
             Control
@@ -172,13 +175,17 @@ export function NodeInspector({
           </label>
         </div>
       )}
-      {!mini && node.outline.length > 0 && <MakeMiniRoundabout nodeId={nodeId} city={city} />}
+      {editing && !mini && node.outline.length > 0 && (
+        <MakeMiniRoundabout nodeId={nodeId} city={city} />
+      )}
       {group && (
         <p className="muted" aria-label="Junction group">
           Junction {group.id}: {group.nodes.join(', ')}
         </p>
       )}
-      <JunctionGroupControls nodeId={nodeId} group={group} compiled={compiled} node={node} />
+      {editing && (
+        <JunctionGroupControls nodeId={nodeId} group={group} compiled={compiled} node={node} />
+      )}
       {signal && (
         <SignalInspector
           node={node}
@@ -187,77 +194,81 @@ export function NodeInspector({
           {...(group && { group })}
         />
       )}
-      {node.outline.length > 0 && <Crossings node={node} compiled={compiled} city={city} />}
-      <details className="disclosure">
-        <summary>Turns</summary>
-        <p className="muted">Incoming → outgoing · lane 1 is leftmost</p>
-        {roadPairs.length === 0 && <p className="muted">No road pairs at this node.</p>}
-        <ul className="item-list turn-list">
-          {roadPairs.map(({ from, to, roads, movements }) => (
-            <li key={`${from.id}>${to.id}`}>
-              <strong>
-                {from.id} → {to.id}
-              </strong>
-              <div className="controls">
-                {from.lanes.flatMap((fromIndex) =>
-                  to.lanes.map((toIndex) => {
-                    const a = compiled.lanes[fromIndex]!;
-                    const b = compiled.lanes[toIndex]!;
-                    if (!a.allowed.some((vehicle) => b.allowed.includes(vehicle))) return null;
-                    const id = movementId(a.id, b.id);
-                    const movementIndex = compiled.index.movement.get(id);
-                    const allowed = movementIndex !== undefined;
-                    const turn = movements.length
-                      ? compiled.movements[movements[0]!]!.turn
-                      : undefined;
-                    const rule = { ...roads, fromLane: a.lane, toLane: b.lane };
-                    const overridden = source.turnRules.some(
-                      (entry) =>
-                        samePair(entry, rule) &&
-                        entry.fromLane === a.lane &&
-                        entry.toLane === b.lane,
-                    );
-                    const label = `${from.id} lane ${a.lane + 1} → ${to.id} lane ${b.lane + 1}`;
-                    return (
-                      <div className="turn-toggle" key={id}>
-                        <button
-                          type="button"
-                          aria-label={label}
-                          aria-pressed={allowed}
-                          title={`${allowed ? 'Ban' : 'Allow'} ${label}`}
-                          onClick={() =>
-                            void commit({
-                              kind: 'setTurnRule',
-                              nodeId,
-                              rule: {
-                                ...rule,
-                                allowed: !allowed,
-                                provenance: { source: 'authored' },
-                              },
-                            })
-                          }
-                        >
-                          {a.lane + 1} {turn ? arrow[turn] : '→'} {b.lane + 1}
-                        </button>
-                        {overridden && (
+      {editing && node.outline.length > 0 && (
+        <Crossings node={node} compiled={compiled} city={city} />
+      )}
+      {editing && (
+        <details className="disclosure">
+          <summary>Turns</summary>
+          <p className="muted">Incoming → outgoing · lane 1 is leftmost</p>
+          {roadPairs.length === 0 && <p className="muted">No road pairs at this node.</p>}
+          <ul className="item-list turn-list">
+            {roadPairs.map(({ from, to, roads, movements }) => (
+              <li key={`${from.id}>${to.id}`}>
+                <strong>
+                  {from.id} → {to.id}
+                </strong>
+                <div className="controls">
+                  {from.lanes.flatMap((fromIndex) =>
+                    to.lanes.map((toIndex) => {
+                      const a = compiled.lanes[fromIndex]!;
+                      const b = compiled.lanes[toIndex]!;
+                      if (!a.allowed.some((vehicle) => b.allowed.includes(vehicle))) return null;
+                      const id = movementId(a.id, b.id);
+                      const movementIndex = compiled.index.movement.get(id);
+                      const allowed = movementIndex !== undefined;
+                      const turn = movements.length
+                        ? compiled.movements[movements[0]!]!.turn
+                        : undefined;
+                      const rule = { ...roads, fromLane: a.lane, toLane: b.lane };
+                      const overridden = source.turnRules.some(
+                        (entry) =>
+                          samePair(entry, rule) &&
+                          entry.fromLane === a.lane &&
+                          entry.toLane === b.lane,
+                      );
+                      const label = `${from.id} lane ${a.lane + 1} → ${to.id} lane ${b.lane + 1}`;
+                      return (
+                        <div className="turn-toggle" key={id}>
                           <button
                             type="button"
-                            aria-label={`Reset ${label}`}
-                            title="Clear turn override"
-                            onClick={() => void commit({ kind: 'clearTurnRule', nodeId, rule })}
+                            aria-label={label}
+                            aria-pressed={allowed}
+                            title={`${allowed ? 'Ban' : 'Allow'} ${label}`}
+                            onClick={() =>
+                              void commit({
+                                kind: 'setTurnRule',
+                                nodeId,
+                                rule: {
+                                  ...rule,
+                                  allowed: !allowed,
+                                  provenance: { source: 'authored' },
+                                },
+                              })
+                            }
                           >
-                            ×
+                            {a.lane + 1} {turn ? arrow[turn] : '→'} {b.lane + 1}
                           </button>
-                        )}
-                      </div>
-                    );
-                  }),
-                )}
-              </div>
-            </li>
-          ))}
-        </ul>
-      </details>
+                          {overridden && (
+                            <button
+                              type="button"
+                              aria-label={`Reset ${label}`}
+                              title="Clear turn override"
+                              onClick={() => void commit({ kind: 'clearTurnRule', nodeId, rule })}
+                            >
+                              ×
+                            </button>
+                          )}
+                        </div>
+                      );
+                    }),
+                  )}
+                </div>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
     </>
   );
 }

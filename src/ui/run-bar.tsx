@@ -1,5 +1,6 @@
 import { speeds, useAppStore } from './store';
 import { useEnabled } from './commands';
+import { featureEnabled } from './features';
 import { MenuItem, ToolbarButton, type ToolbarAction } from './controls';
 import { labels } from './shortcuts';
 import { useFlightBoard } from './flight-board-data';
@@ -178,12 +179,12 @@ export function StatusBar() {
           </details>
         </>
       )}
-      {run?.stale && (
+      {featureEnabled('editing') && run?.stale && (
         <span className="restart-notice" role="status">
           Restart to apply changes
         </span>
       )}
-      {!run?.stale && run?.patch && (
+      {featureEnabled('editing') && !run?.stale && run?.patch && (
         <span key={run.patch.version} className="live-edit-notice" role="status">
           Edit applied · {run.patch.rerouted} cars rerouted · {run.patch.stranded} removed
         </span>
