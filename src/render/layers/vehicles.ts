@@ -239,7 +239,8 @@ export class Vehicles {
     this.particles.length = count;
     // Lights first: animating places one light per vehicle, so there must be enough of them.
     if (this.lights) this.updateLights(snapshot);
-    this.animate(0);
+    // At the moment last drawn (TASK-523: the next frame moves them on from there).
+    this.animate(this.poses.drawnAgeS);
     for (const { count, container, pool } of this.layers) {
       const children = container.particleChildren;
       if (children.length === count) continue;
