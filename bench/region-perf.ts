@@ -1,8 +1,8 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { basename, join, resolve } from 'node:path';
 import process from 'node:process';
-import { chromium, type Page } from '@playwright/test';
+import { chromium, type CDPSession, type Page } from '@playwright/test';
 import { lonLatToLocal } from '../src/geo/projection';
 import type { Vec2 } from '../src/geo/vec2';
 import type { Project } from '../src/project/types';
@@ -43,7 +43,8 @@ import { bundledRegionFocus, bundledRegionWindows, windowFor } from '../src/proj
 //   node --experimental-strip-types --import ./bench/register.ts bench/region-perf.ts <out-dir>
 //     --place <id>[,<id>...] [--rounds N] [--frames N] [--import] [--no-browser] [--no-sim]
 //     [--sim-until 9] [--url http://localhost:5199/] [--window full|<window id>] [--shots <dir>]
-//     [--headed] [--browser-sim <hour> [--browser-sim-s 120]] [--no-frames]
+//     [--headed] [--browser-sim <hour> [--browser-sim-s 120]] [--no-frames] [--cdp-port N] [--chrome-log <file>] [--trace-gc]
+//     [--switch-test <hour> [--switch-speed 0] [--opens 1] [--camera-s 180] [--alloc-profile <prefix>] [--live-profile <prefix>] [--cpu-profile <file>] [--round-trips N] [--back-profile <file>]]
 // --shots saves a screenshot of each camera path (the flyover's at its end) to <dir>.
 // Without --url it builds the app in test mode and serves it on port 5199.
 
@@ -447,6 +448,381 @@ async function measureBrowser(
 }
 
 /** TASK-523: the sim's speed in the page (its worker), stepped flat out to `untilH`, then played. */
+/** TASK-523: the owner's crash: the switch to 3D with the clock running. A cold open steps flat out
+ * to 07:30, plays at `speed` (0: the fastest) to `toH`, switches to 3D while playing, moves the
+ * camera, switches back to 2D and again to 3D. A page that stops answering for 60 s has crashed
+ * (a V8 out-of-memory fires no crash event). */
+async function measureSwitch(
+  page: Page,
+  url: string,
+  id: string,
+  toH: number,
+  speed: number,
+  profile?: string,
+) {
+  // --alloc-profile <prefix>: the main thread's allocations over 20 s, in 2D and in 3D, playing.
+  const allocations = async (label: string) => {
+    if (!profile) return;
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send('HeapProfiler.enable');
+    await cdp.send('HeapProfiler.startSampling', {
+      samplingInterval: 16384,
+      includeObjectsCollectedByMajorGC: true,
+      includeObjectsCollectedByMinorGC: true,
+    });
+    const started = performance.now();
+    await page.waitForTimeout(20_000);
+    const { profile: sampled } = await cdp.send('HeapProfiler.stopSampling');
+    const wallS = (performance.now() - started) / 1000;
+    writeFileSync(`${profile}-${label}.heapprofile`, JSON.stringify(sampled));
+    const self = new Map<string, number>();
+    let total = 0;
+    type Node = (typeof sampled)['head'];
+    const walk = (node: Node) => {
+      const { functionName, url: source, lineNumber } = node.callFrame;
+      const name = `${functionName || '(anonymous)'} ${source.replace(/^.*\//, '')}:${lineNumber + 1}`;
+      total += node.selfSize;
+      if (node.selfSize) self.set(name, (self.get(name) ?? 0) + node.selfSize);
+      for (const child of node.children) walk(child);
+    };
+    walk(sampled.head);
+    const top = [...self]
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 25)
+      .map(([name, bytes]) => `${(bytes / 1e6).toFixed(1)} MB ${name}`);
+    console.info(id, `allocations ${label}`, (total / 1e6 / wallS).toFixed(1), 'MB/s');
+    for (const line of top) console.info('   ', line);
+    await cdp.detach();
+  };
+  const address = new URL(url);
+  address.searchParams.set('city', id);
+  const opened = performance.now();
+  // The 3D build's parts and the long tasks, logged as they come (a tab that dies still has
+  // said where it was).
+  const onConsole = (message: { text: () => string }) => {
+    const text = message.text();
+    if (text.startsWith('[3d-build]') || text.startsWith('[longtask]'))
+      console.info(id, new Date().toISOString().slice(11, 23), text);
+  };
+  page.on('console', onConsole);
+  await page.goto(address.href, { waitUntil: 'domcontentloaded', timeout: 900_000 });
+  // --live-profile <prefix>: what the main heap holds at the 3D click, by allocation site (a
+  // sampling profile from the page's start, keeping only objects still alive at its stop).
+  const live = option('live-profile');
+  let liveSession: CDPSession | undefined;
+  if (live) {
+    liveSession = await page.context().newCDPSession(page);
+    await liveSession.send('HeapProfiler.enable');
+    await liveSession.send('HeapProfiler.startSampling', { samplingInterval: 131072 });
+  }
+  await page.waitForFunction(
+    () => {
+      const play = document.querySelector<HTMLButtonElement>('button[aria-label="Play"]');
+      return play && !play.disabled;
+    },
+    null,
+    { timeout: 900_000, polling: 250 },
+  );
+  const readyS = Math.round((performance.now() - opened) / 1000);
+  for (const name of ['Hide sidebar', 'Hide inspector']) {
+    const button = page.getByRole('button', { name, exact: true });
+    if (await button.isVisible()) await button.click();
+  }
+  const answer = <T>(work: Promise<T>, s = 60) =>
+    Promise.race([
+      work,
+      new Promise<never>((_, reject) =>
+        setTimeout(() => reject(new Error(`no answer for ${s} s`)), s * 1000),
+      ),
+    ]);
+  const metrics = () =>
+    answer(
+      page.evaluate(async () => {
+        const { timeS, trips } = await window.cityflows!.metrics();
+        return { timeS, driving: trips.driving };
+      }),
+    );
+  const heapMB = () =>
+    answer(
+      page.evaluate(
+        () =>
+          ((performance as { memory?: { usedJSHeapSize: number } }).memory?.usedJSHeapSize ?? NaN) /
+          1e6,
+      ),
+    );
+  // Flat out to 07:30 (or `toH` if earlier).
+  const startH = Math.min(7.5, toH);
+  for (;;) {
+    const { timeS } = await metrics();
+    if (timeS >= startH * 3600 - 1) break;
+    await page.evaluate(
+      (n) => window.cityflows!.step(n),
+      Math.min(3000, Math.round(startH * 3600 - timeS) * 10),
+    );
+  }
+  const select = page.locator('label.ov-speed select').first();
+  const speeds = await select
+    .locator('option')
+    .evaluateAll((options) => options.map((o) => Number((o as HTMLOptionElement).value)));
+  const chosen = speed || Math.max(...speeds);
+  await select.selectOption(String(chosen));
+  await page.getByRole('button', { name: 'Play', exact: true }).click();
+  while ((await metrics()).timeS < toH * 3600) await page.waitForTimeout(2000);
+  await allocations('2d');
+  const atSwitch = await metrics();
+  const heaps: number[] = [];
+  const sample = setInterval(() => {
+    heapMB()
+      .then((mb) => heaps.push(Math.round(mb)))
+      .catch(() => {});
+  }, 2000);
+  const result: Record<string, unknown> = {
+    readyS,
+    speed: chosen,
+    switchAtH: +(atSwitch.timeS / 3600).toFixed(3),
+    drivingAtSwitch: atSwitch.driving,
+  };
+  try {
+    const toggle = page.getByRole('button', { name: '3D', exact: true });
+    // --alloc-profile: the build's allocations too, and its largest single blocks, the ones that
+    // need a free run of the tab's pointer cage.
+    let build: CDPSession | undefined;
+    if (profile) {
+      build = await page.context().newCDPSession(page);
+      await build.send('HeapProfiler.enable');
+      await build.send('HeapProfiler.startSampling', {
+        samplingInterval: 65536,
+        includeObjectsCollectedByMajorGC: true,
+        includeObjectsCollectedByMinorGC: true,
+      });
+    }
+    if (liveSession) {
+      const { profile: sampled } = await liveSession.send('HeapProfiler.stopSampling');
+      writeFileSync(`${live}-2d.heapprofile`, JSON.stringify(sampled));
+      const sites = new Map<string, number>();
+      let total = 0;
+      type Node = (typeof sampled)['head'];
+      const walk = (node: Node, path: string[]) => {
+        const { functionName, url: source, lineNumber } = node.callFrame;
+        const here = [
+          ...path,
+          `${functionName || '(anonymous)'} ${source.replace(/^.*\//, '')}:${lineNumber + 1}`,
+        ];
+        total += node.selfSize;
+        if (node.selfSize) {
+          const key = here.slice(-3).join(' < ');
+          sites.set(key, (sites.get(key) ?? 0) + node.selfSize);
+        }
+        for (const child of node.children) walk(child, here);
+      };
+      walk(sampled.head, []);
+      console.info(id, 'live at the click', (total / 1e6).toFixed(0), 'MB');
+      for (const [site, bytes] of [...sites].sort((a, b) => b[1] - a[1]).slice(0, 30))
+        console.info('   ', (bytes / 1e6).toFixed(0), 'MB', site);
+      // And what the build adds and keeps, from the click to the first 3D frame.
+      await liveSession.send('HeapProfiler.startSampling', { samplingInterval: 131072 });
+    }
+    // --cpu-profile <file>: where the build's time goes, from the click to the first 3D frame.
+    const cpu = option('cpu-profile');
+    let cpuSession: CDPSession | undefined;
+    if (cpu) {
+      cpuSession = await page.context().newCDPSession(page);
+      await cpuSession.send('Profiler.enable');
+      await cpuSession.send('Profiler.setSamplingInterval', { interval: 1000 });
+      await cpuSession.send('Profiler.start');
+    }
+    // The build's long tasks (over 50 ms), for the sliced build's longest (TASK-523).
+    await page.evaluate(() => {
+      const held = window as unknown as { longTasks: number[] };
+      held.longTasks = [];
+      new PerformanceObserver((list) => {
+        for (const entry of list.getEntries()) {
+          held.longTasks.push(entry.duration);
+          if (entry.duration > 100)
+            console.debug('[longtask]', Math.round(entry.startTime), Math.round(entry.duration));
+        }
+      }).observe({ type: 'longtask' });
+    });
+    const clicked = performance.now();
+    result.clickedAt = new Date().toISOString();
+    await toggle.click();
+    await answer(
+      page.waitForFunction(
+        () => performance.getEntriesByName('cityflows:first-frame-3d').length > 0,
+        null,
+        { timeout: 300_000, polling: 500 },
+      ),
+      300,
+    );
+    result.firstFrame3dS = +((performance.now() - clicked) / 1000).toFixed(1);
+    if (cpuSession) {
+      const { profile: run } = await cpuSession.send('Profiler.stop');
+      writeFileSync(cpu!, JSON.stringify(run));
+      const self = new Map<number, number>();
+      const gaps = run.timeDeltas ?? [];
+      run.samples?.forEach((node, i) => self.set(node, (self.get(node) ?? 0) + (gaps[i] ?? 0)));
+      const byName = new Map<string, number>();
+      for (const node of run.nodes) {
+        const { functionName, url: source, lineNumber, columnNumber } = node.callFrame;
+        const key = `${functionName || '(anonymous)'} ${source.replace(/^.*\//, '')}:${lineNumber + 1}:${columnNumber + 1}`;
+        byName.set(key, (byName.get(key) ?? 0) + (self.get(node.id) ?? 0));
+      }
+      console.info(id, 'build cpu, self ms');
+      for (const [name, us] of [...byName].sort((a, b) => b[1] - a[1]).slice(0, 25))
+        console.info('   ', (us / 1000).toFixed(0), name);
+      await cpuSession.detach();
+    }
+    if (liveSession) {
+      const { profile: sampled } = await liveSession.send('HeapProfiler.stopSampling');
+      writeFileSync(`${live}-3d.heapprofile`, JSON.stringify(sampled));
+      const total = (node: (typeof sampled)['head']): number =>
+        node.selfSize + node.children.reduce((sum, child) => sum + total(child), 0);
+      console.info(
+        id,
+        'live from the build at its first frame',
+        (total(sampled.head) / 1e6).toFixed(0),
+        'MB',
+      );
+      await liveSession.detach();
+    }
+    const long = await answer(
+      page.evaluate(() => (window as unknown as { longTasks: number[] }).longTasks.slice()),
+    );
+    result.longTasks = {
+      count: long.length,
+      over100: long.filter((ms) => ms > 100).length,
+      over500: long.filter((ms) => ms > 500).length,
+      longestMs: Math.round(Math.max(0, ...long)),
+      top: long
+        .sort((a, b) => b - a)
+        .slice(0, 8)
+        .map(Math.round),
+    };
+    // The build's parts: name, ms from its start, tab heap MB (test builds, render3d/scene.ts).
+    result.buildStages = await answer(
+      page.evaluate(() =>
+        JSON.parse(
+          document.querySelector<HTMLCanvasElement>('canvas[data-view="3d"]')?.dataset
+            .buildStages ?? 'null',
+        ),
+      ),
+    );
+    if (build) {
+      const { profile: sampled } = await build.send('HeapProfiler.stopSampling');
+      writeFileSync(`${profile}-build.heapprofile`, JSON.stringify(sampled));
+      const names = new Map<number, string>();
+      type Node = (typeof sampled)['head'];
+      const walk = (node: Node, path: string[]) => {
+        const { functionName, url: source, lineNumber } = node.callFrame;
+        const here = [
+          ...path,
+          `${functionName || '(anonymous)'} ${source.replace(/^.*\//, '')}:${lineNumber + 1}`,
+        ];
+        names.set(node.id, here.slice(-4).join(' < '));
+        for (const child of node.children) walk(child, here);
+      };
+      walk(sampled.head, []);
+      const total = sampled.samples.reduce((sum, { size }) => sum + size, 0);
+      console.info(id, 'allocations build', (total / 1e6).toFixed(0), 'MB');
+      for (const { size, nodeId } of [...sampled.samples]
+        .sort((a, b) => b.size - a.size)
+        .slice(0, 15))
+        console.info('   ', (size / 1e6).toFixed(1), 'MB block', names.get(nodeId));
+      await build.detach();
+    }
+    // The clock plays on by itself after the build.
+    await page.waitForTimeout(5000);
+    await allocations('3d');
+    const a = await metrics();
+    await page.waitForTimeout(5000);
+    const b = await metrics();
+    result.playsOnIn3d = b.timeS > a.timeS;
+    result.clockIn3d = +((b.timeS - a.timeS) / 5).toFixed(2);
+    // Playing on in 3D for `--camera-s` (default 180) with the camera moving all the while: pans
+    // and zooms, and a run of pans one way far enough to refocus, then back.
+    const box = (await page.locator('canvas').last().boundingBox())!;
+    const cx = box.x + box.width / 2,
+      cy = box.y + box.height / 2;
+    const drag = async (dx: number, dy: number) => {
+      await page.mouse.move(cx - dx / 2, cy - dy / 2);
+      await page.mouse.down();
+      await page.mouse.move(cx + dx / 2, cy + dy / 2, { steps: 15 });
+      await page.mouse.up();
+    };
+    const cameraMs = Number(option('camera-s') ?? 180) * 1000;
+    const cameraStart = performance.now();
+    const before = await metrics();
+    for (let k = 0; performance.now() - cameraStart < cameraMs; k++) {
+      const phase = k % 16;
+      if (phase < 5) await drag(-700, -250);
+      else if (phase < 10) await drag(700, 250);
+      else if (phase % 2) await page.mouse.wheel(0, -500);
+      else await page.mouse.wheel(0, 500);
+      await page.waitForTimeout(400);
+      if (k % 8 === 7) await metrics();
+    }
+    const after = await metrics();
+    result.clockWhileMoving = +(
+      (after.timeS - before.timeS) /
+      ((performance.now() - cameraStart) / 1000)
+    ).toFixed(2);
+    // --back-profile <file>: what the switch back to 2D allocates over its first 10 s.
+    const back = option('back-profile');
+    const backSession = back ? await page.context().newCDPSession(page) : undefined;
+    if (backSession) {
+      await backSession.send('HeapProfiler.enable');
+      await backSession.send('HeapProfiler.startSampling', {
+        samplingInterval: 65536,
+        includeObjectsCollectedByMajorGC: true,
+        includeObjectsCollectedByMinorGC: true,
+      });
+    }
+    await toggle.click();
+    await page.waitForTimeout(10_000);
+    if (backSession) {
+      const { profile: sampled } = await answer(backSession.send('HeapProfiler.stopSampling'));
+      writeFileSync(back!, JSON.stringify(sampled));
+      await backSession.detach();
+    }
+    await metrics();
+    await toggle.click();
+    await page.waitForTimeout(15_000);
+    const end = await metrics();
+    result.endH = +(end.timeS / 3600).toFixed(3);
+    result.drivingAtEnd = end.driving;
+    // --round-trips N: N more 2D/3D round trips, the main thread's heap after each view has
+    // settled 15 s and a full collection (MB used: what the views keep, trip by trip).
+    const trips = Number(option('round-trips') ?? 0);
+    if (trips) {
+      const settled = await page.context().newCDPSession(page);
+      const used = async () => {
+        await page.waitForTimeout(15_000);
+        await answer(settled.send('HeapProfiler.collectGarbage'));
+        const { usedSize } = await answer(settled.send('Runtime.getHeapUsage'));
+        return Math.round(usedSize / 1e6);
+      };
+      const kept: number[][] = [[await used()]];
+      for (let trip = 0; trip < trips; trip++) {
+        await toggle.click();
+        const in2d = await used();
+        await toggle.click();
+        kept.push([in2d, await used()]);
+      }
+      result.roundTripsMB = kept;
+      await settled.detach();
+    }
+    result.crashed = false;
+  } catch (error) {
+    result.crashed = String(error);
+  } finally {
+    clearInterval(sample);
+  }
+  result.heapPeakMB = Math.max(...heaps);
+  result.heaps = heaps;
+  console.info(id, 'switch', JSON.stringify(result));
+  return result;
+}
+
 async function measureBrowserSim(
   page: Page,
   url: string,
@@ -531,12 +907,41 @@ async function measureBrowserSim(
   const x1 = await play('x1 2d');
   await page.locator('label.ov-speed select').first().selectOption(String(fastest));
   const fast2d = await play(`x${fastest} 2d`);
+  // The switch to 3D with the clock running: the tab's heap every 2 s, and a crash ends the run.
+  const switchMs = performance.now();
+  const heaps: { s: number; mb: number }[] = [];
+  const sampler = setInterval(() => {
+    tabHeapMB()
+      .then((mb) => {
+        heaps.push({ s: Math.round((performance.now() - switchMs) / 1000), mb: Math.round(mb) });
+        console.info(id, 'browser-sim 3d switch heap', JSON.stringify(heaps.at(-1)));
+      })
+      .catch(() => {});
+  }, 2000);
   await page.getByRole('button', { name: '3D', exact: true }).click();
-  await page.waitForFunction(
-    () => performance.getEntriesByName('cityflows:first-frame-3d').length > 0,
-    null,
-    { timeout: 900_000, polling: 250 },
-  );
+  const crashed = await Promise.race([
+    page
+      .waitForFunction(
+        () => performance.getEntriesByName('cityflows:first-frame-3d').length > 0,
+        null,
+        { timeout: 900_000, polling: 250 },
+      )
+      .then(() => false),
+    new Promise<boolean>((done) => page.once('crash', () => done(true))),
+  ]).finally(() => clearInterval(sampler));
+  if (crashed) {
+    const atS = Math.round((performance.now() - switchMs) / 1000);
+    console.info(id, 'browser-sim tab crashed switching to 3D', JSON.stringify({ atS, heaps }));
+    return {
+      browserSim: {
+        dtS,
+        stepped,
+        played: { x1, [`x${fastest}`]: fast2d },
+        crashed3d: { atS, heaps },
+      },
+      browserSimErrors: errors,
+    };
+  }
   const fast3d = await play(`x${fastest} 3d`);
   await page.locator('label.ov-speed select').first().selectOption('1');
   const x13d = await play('x1 3d');
@@ -569,7 +974,9 @@ async function main() {
   let url = option('url') ?? process.env.CITYFLOWS_SHOTS_URL;
   const browserWanted = !args.includes('--no-browser');
   if (browserWanted && !url) {
-    const outDir = resolve('node_modules/.cache/region-perf-build');
+    // Per worktree: worktrees share one node_modules through junctions, and one agent's build
+    // replaced another's under its running server (2026-12-13).
+    const outDir = resolve('node_modules/.cache', `region-perf-build-${basename(process.cwd())}`);
     const vite = resolve('node_modules/vite/bin/vite.js');
     const built = spawnSync(
       process.execPath,
@@ -614,6 +1021,15 @@ async function main() {
           '--disable-gpu-vsync',
           '--disable-frame-rate-limit',
           '--enable-precise-memory-info',
+          // --cdp-port: an outside DevTools client can read the worker's heap too.
+          ...(option('cdp-port') ? [`--remote-debugging-port=${option('cdp-port')}`] : []),
+          // --trace-gc: every collection of every isolate, sizes before and after, on Chrome's
+          // stdout (run with DEBUG=pw:browser to see it).
+          ...(args.includes('--trace-gc') ? ['--js-flags=--trace-gc'] : []),
+          // --chrome-log <file>: Chrome's own log, where a V8 out-of-memory is named.
+          ...(option('chrome-log')
+            ? ['--enable-logging', '--v=0', `--log-file=${option('chrome-log')}`]
+            : []),
         ],
       })
     : undefined;
@@ -694,6 +1110,36 @@ async function main() {
           stage('browser-sim', { browserSimError: String(error) });
         }
         await context.close();
+      }
+      const switchH = option('switch-test');
+      if (browser && switchH) {
+        const opens: Record<string, unknown>[] = [];
+        for (let k = 0; k < Number(option('opens') ?? 1); k++) {
+          const context = await browser.newContext({
+            viewport: { width: 1920, height: 1080 },
+            deviceScaleFactor: 1,
+            colorScheme: 'light',
+          });
+          await context.addInitScript(() => localStorage.setItem('cityflows.hints', 'done'));
+          const page = await context.newPage();
+          page.setDefaultTimeout(3_600_000);
+          try {
+            opens.push(
+              await measureSwitch(
+                page,
+                url!,
+                id,
+                Number(switchH),
+                Number(option('switch-speed') ?? 0),
+                option('alloc-profile'),
+              ),
+            );
+          } catch (error) {
+            opens.push({ error: String(error) });
+          }
+          await context.close().catch(() => {});
+        }
+        stage('switch', { opens });
       }
       if (!args.includes('--no-sim'))
         stage('sim', await measureSim(id, Number(option('sim-until') ?? 9)));
