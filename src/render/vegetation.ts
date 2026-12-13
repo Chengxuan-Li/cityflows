@@ -79,32 +79,49 @@ const ringArea = (ring: Vec2[]) =>
  * where a plant of `radius` at `p` would reach one; a mapped plant may stand in a parking band.
  * Every junction also keeps `junctionM` round its node clear (TASK-524's snow piles keep only its
  * surface). */
-export function vegetationClearance(
+export function vegetationClearance(...args: Parameters<typeof vegetationClearanceSteps>) {
+  const steps = vegetationClearanceSteps(...args);
+  for (;;) {
+    const step = steps.next();
+    if (step.done) return step.value;
+  }
+}
+
+/** `vegetationClearance` a piece at a time (render3d/steps.ts): a quarter of a second of the 3D
+ * build in one task on a large place (TASK-523). */
+export function* vegetationClearanceSteps(
   city: CompiledCity,
   source: CityGeometry,
   tracks = false,
   junctionM = 15,
-) {
+): Generator<undefined, (p: Vec2, radius: number, mapped: boolean) => boolean, unknown> {
   const features = source.context?.features ?? [];
   const obstacles: Obstacle[] = [];
+  let done = 0;
   for (const strip of city.strips ?? [])
     obstacles.push({ rings: [closed(strip.polygon)], parkingBand: true });
   for (const lot of Object.values(source.parking ?? {}))
     if (lot.kind === 'lot' && lot.shape?.kind === 'polygon')
       obstacles.push({ rings: [closed(lot.shape.ring)] });
-  for (const road of city.roads)
+  for (const road of city.roads) {
+    if (++done % 2048 === 0) yield;
     if (road.surface.length) obstacles.push({ rings: [closed(road.surface)] });
+  }
   for (const node of city.nodes) {
+    if (++done % 2048 === 0) yield;
     if (junctionM > 0) obstacles.push({ pos: node.pos, radius: junctionM });
     if (node.outline.length) obstacles.push({ rings: [closed(node.outline)] });
   }
-  for (const road of city.roads)
+  for (const road of city.roads) {
+    if (++done % 512 === 0) yield;
     for (const end of [false, true]) {
       if (crossingEnabled(city, road, end, source))
         for (const stripe of crossingPlacement(city, road, end, source).stripes)
           obstacles.push({ rings: [closed(stripe)] });
     }
+  }
   for (const connector of city.connectors) {
+    if (++done % 2048 === 0) yield;
     if (connector.parking !== undefined && city.parking[connector.parking]!.kind === 'roadside')
       continue;
     const lane = city.lanes[connector.lane]!;
@@ -116,6 +133,7 @@ export function vegetationClearance(
     });
   }
   for (const feature of features) {
+    if (++done % 2048 === 0) yield;
     if (
       feature.kind === 'area' &&
       (['building', 'water', 'parking'].includes(feature.class) ||
@@ -146,8 +164,10 @@ export function vegetationClearance(
       else if (platform.layer >= 0 && platform.shape.kind === 'line')
         obstacles.push({ line: platform.shape.line, width: 4 });
   }
+  yield;
   const index = new Flatbush(Math.max(1, obstacles.length));
   for (const obstacle of obstacles) {
+    if (++done % 4096 === 0) yield;
     const points =
       'rings' in obstacle
         ? obstacle.rings[0]!
@@ -170,6 +190,7 @@ export function vegetationClearance(
   }
   if (!obstacles.length) index.add(0, 0, 0, 0);
   index.finish();
+  yield;
   const { inside, away } = ringTests();
   const clear = (p: Vec2, radius: number, mapped: boolean) => {
     for (const i of index.search(p.x - radius, p.y - radius, p.x + radius, p.y + radius)) {

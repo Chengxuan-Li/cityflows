@@ -521,6 +521,20 @@ function merged(geometries: BufferGeometry[]) {
   return geometry;
 }
 
+/** `merged`, a batch of pieces at a time, then the batches: the same arrays (a merge copies its
+ * pieces' arrays end to end), without one long task over a large place's thousands of pieces
+ * (TASK-523). */
+function* mergedSteps(geometries: BufferGeometry[]) {
+  const batch = 512;
+  if (geometries.length <= batch) return merged(geometries);
+  const batches: BufferGeometry[] = [];
+  for (let i = 0; i < geometries.length; i += batch) {
+    batches.push(merged(geometries.slice(i, i + batch)));
+    yield;
+  }
+  return merged(batches);
+}
+
 /** Display-only surroundings. Metric x/east, z/south, y/up; roofs retain courtyard holes. The
  * walk network gives the levels an elevator serves (TASK-263). */
 export function buildContext(...args: Parameters<typeof buildContextSteps>) {
@@ -740,11 +754,11 @@ export function* buildContextSteps(
     }
   }
   yield 'context';
-  const legacy = windowInfo(merged(buildings));
+  const legacy = windowInfo(yield* mergedSteps(buildings));
   yield 'merge buildings';
-  const details = merged(detailed);
+  const details = yield* mergedSteps(detailed);
   yield 'merge details';
-  const groundGeometry = surfaces.onto(merged(ground));
+  const groundGeometry = surfaces.onto(yield* mergedSteps(ground));
   return {
     buildings: legacy,
     detailedBuildings: details,

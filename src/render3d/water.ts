@@ -235,7 +235,7 @@ interface Box {
  * the focus's edge at the same level, without a bank across it where its OSM areas meet. The cut
  * along the box's edges is open (`onCut`): no bank, the far water carries on beyond it.
  */
-function clippedOutline(features: readonly ContextFeature[], box: Box) {
+function* clippedOutline(features: readonly ContextFeature[], box: Box) {
   const rect = [
     { x: box.minX, y: box.minY },
     { x: box.maxX, y: box.minY },
@@ -252,6 +252,8 @@ function clippedOutline(features: readonly ContextFeature[], box: Box) {
       bodies.push(body);
       continue;
     }
+    // A piece at a time: on a large place's refocus the cuts held a frame (TASK-523).
+    yield 'outline';
     const pieces = booleanOpD(
       ClipType.Intersection,
       [body.outer, ...body.holes],
@@ -259,6 +261,7 @@ function clippedOutline(features: readonly ContextFeature[], box: Box) {
       FillRule.NonZero,
     ) as Vec2[][];
     outline.push(...pieces);
+    yield 'outline';
     for (const { outer, holes } of polygons(pieces))
       bodies.push({ outer, holes, widthM: body.widthM });
   }
@@ -507,7 +510,7 @@ export function* buildWaterSteps(
 ) {
   const start = performance.now();
   const { outline, rings: outlineRings } = clip
-    ? clippedOutline(clip.features, clip.box)
+    ? yield* clippedOutline(clip.features, clip.box)
     : outlineOf(features);
   // A point on the cut, and an edge along it: kept sharp and left open.
   const cutM = 0.05;
@@ -993,12 +996,12 @@ export function* buildWaterSteps(
     /** Every ring of the water's outline, holes included, for `shoreDistance`; cut to the focus's
      * box widened by `SHORE_MAX_M`, so the cut is no bank to it. */
     rings: clip
-      ? clippedOutline(clip.features, {
+      ? (yield* clippedOutline(clip.features, {
           minX: clip.box.minX - SHORE_MAX_M,
           minY: clip.box.minY - SHORE_MAX_M,
           maxX: clip.box.maxX + SHORE_MAX_M,
           maxY: clip.box.maxY + SHORE_MAX_M,
-        }).rings.map((r) => r.points)
+        })).rings.map((r) => r.points)
       : rings.map((r) => r.points),
     stats,
     empty: !rings.length,
@@ -1112,10 +1115,18 @@ export const FAR_WATER_STENCIL = 4;
  * water (`cutFocus`), cut from the same outline at the same levels, so the two meet at the box's
  * edge without a seam. Built once a city.
  */
-export function buildFarWater(features: readonly ContextFeature[], palette: MapPalette) {
+export function buildFarWater(...args: Parameters<typeof buildFarWaterSteps>) {
+  return finish(buildFarWaterSteps(...args));
+}
+
+/** `buildFarWater` a piece at a time (steps.ts, TASK-523). */
+export function* buildFarWaterSteps(features: readonly ContextFeature[], palette: MapPalette) {
+  let done = 0;
   const start = performance.now();
   const { bodies } = outlineOf(features);
+  yield;
   const currentAt = waterCurrents(features);
+  yield;
   const positions = new Floats(),
     normals = new Floats(),
     colours = new Floats();
@@ -1131,6 +1142,7 @@ export function buildFarWater(features: readonly ContextFeature[], palette: MapP
   // (`buildWaterSteps`), grass at the top and wet earth at the foot, so a river is as wide on
   // either side of the focus's edge. Each corner's foot steps in along its mitred normal.
   for (const body of bodies) {
+    if (++done % 32 === 0) yield;
     const y = waterLevelM(body.widthM);
     const slopeM = Math.min(8, Math.max(0.8, 0.3 * body.widthM), 0.4 * body.widthM);
     const rise = GROUND_M - y;
@@ -1180,6 +1192,7 @@ export function buildFarWater(features: readonly ContextFeature[], palette: MapP
     fetch = new Floats();
   const levels: WaterLevel[] = [];
   for (const body of bodies) {
+    if (++done % 32 === 0) yield;
     const y = waterLevelM(body.widthM);
     levels.push({ ...body.box, y, ring: body.outer });
     const currents = new Map<Vec2, readonly [number, number, number]>();
@@ -1226,6 +1239,7 @@ export function buildFarWater(features: readonly ContextFeature[], palette: MapP
   reflective.receiveShadow = true;
   reflective.visible = false;
   for (const mesh of [body, reflective, footprint]) {
+    if (++done % 32 === 0) yield;
     // The whole place: never culled.
     mesh.frustumCulled = false;
     cutFocus(mesh.material);

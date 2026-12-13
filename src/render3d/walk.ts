@@ -3,7 +3,8 @@ import { BufferGeometry, Float32BufferAttribute } from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { drape } from './terrain';
 import { heightAt, once, roadSurfaceAt, type cityHeights } from './heights';
-import { walkGeometry } from '../render/walk-geometry';
+import { walkGeometrySteps } from '../render/walk-geometry';
+import { finish } from './steps';
 import type { CompiledCity, CWalkLink } from '../network';
 import type { CityGeometry } from '../render/types';
 import {
@@ -314,7 +315,13 @@ export function walkHeight(
 }
 
 /** Walks at grade leave the open tunnel trenches (outlined by `trench`, tunnels.ts) uncovered. */
-export function buildWalk(
+export function buildWalk(...args: Parameters<typeof buildWalkSteps>) {
+  return finish(buildWalkSteps(...args));
+}
+
+/** `buildWalk` a piece at a time (steps.ts): 0.9 s of the 3D build in one task on a large place
+ * (TASK-523). */
+export function* buildWalkSteps(
   city: CompiledCity,
   source: CityGeometry,
   heights: Heights,
@@ -330,7 +337,9 @@ export function buildWalk(
     landSteps = new Floats();
   const levels = walkLevels(city);
   let roads: Flatbush | undefined;
-  for (const shape of walkGeometry(city, source)) {
+  let done = 0;
+  for (const shape of yield* walkGeometrySteps(city, source)) {
+    if (++done % 64 === 0) yield;
     const l = shape.link;
     const roadHeight = l.road === undefined ? undefined : heights.roads[l.road];
     const fromGrade = levels[l.from]!,
@@ -456,9 +465,14 @@ export function buildWalk(
     if (b !== flat) flat.dispose();
     return result;
   };
+  yield;
+  const sidewalkSurface = surface(sidewalks, landSidewalks, paving);
+  yield;
+  const footwaySurface = surface(footways, landFootways, paving);
+  yield;
   return {
-    sidewalks: surface(sidewalks, landSidewalks, paving),
-    footways: surface(footways, landFootways, paving),
+    sidewalks: sidewalkSurface,
+    footways: footwaySurface,
     steps: surface(steps, landSteps, 0.15),
   };
 }

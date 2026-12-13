@@ -15,6 +15,7 @@ import type { ContextFeature } from '../schema';
 import { buildingPieces } from './roofs';
 import type { Terrain } from './terrain';
 import { groundTier, setGroundTier } from './ground-depth';
+import { finish, type Steps } from './steps';
 
 /**
  * TASK-523: the far layer of a place built round the camera (render/focus.ts). Beyond the focus,
@@ -120,15 +121,23 @@ function cap(ring: readonly Vec2[]) {
   );
 }
 
-export function buildFarLayer(
+export function buildFarLayer(...args: Parameters<typeof buildFarLayerSteps>): FarLayer {
+  return finish(buildFarLayerSteps(...args));
+}
+
+/** `buildFarLayer` a piece at a time (steps.ts): 0.6 s of the 3D build in one task on a large
+ * place (TASK-523). */
+export function* buildFarLayerSteps(
   city: CompiledCity,
   features: readonly ContextFeature[],
   terrain: Terrain,
   palette: MapPalette,
-): FarLayer {
+): Steps<FarLayer> {
   const buildings = new Batch();
   const colour = new Color();
+  let done = 0;
   for (const feature of features) {
+    if (++done % 1024 === 0) yield;
     if (feature.kind !== 'area' || feature.class !== 'building') continue;
     for (const piece of buildingPieces(feature as Area)) {
       const ring = piece.rings[0]!;
@@ -165,6 +174,7 @@ export function buildFarLayer(
   const roads = new Batch();
   colour.setHex(style.asphalt);
   for (const road of city.roads) {
+    if (++done % 1024 === 0) yield;
     if (!FAR_ROADS.has(road.roadClass) || road.surface.length < 3) continue;
     const ring = road.surface;
     const mid = road.reference[road.reference.length >> 1] ?? ring[0]!;
@@ -172,8 +182,11 @@ export function buildFarLayer(
     for (const p of ring) roads.vertex(p.x, terrain.groundAt(p.x, p.y) - 0.012, p.y, mid, colour);
     for (const [a, b, c] of cap(ring)) roads.triangle(first + c!, first + b!, first + a!);
   }
+  yield;
+  const buildingGeometry = buildings.geometry();
+  yield;
   return {
-    buildings: buildings.geometry(),
+    buildings: buildingGeometry,
     roads: roads.geometry(),
     uniforms: { farFocus: { value: new Vector4() }, farFadeM: { value: 500 } },
   };

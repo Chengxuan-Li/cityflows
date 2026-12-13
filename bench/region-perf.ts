@@ -501,7 +501,11 @@ async function measureSwitch(
   // said where it was).
   const onConsole = (message: { text: () => string }) => {
     const text = message.text();
-    if (text.startsWith('[3d-build]') || text.startsWith('[longtask]'))
+    if (
+      text.startsWith('[3d-build]') ||
+      text.startsWith('[3d-step]') ||
+      text.startsWith('[longtask]')
+    )
       console.info(id, new Date().toISOString().slice(11, 23), text);
   };
   page.on('console', onConsole);

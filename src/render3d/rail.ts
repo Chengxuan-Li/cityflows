@@ -25,7 +25,7 @@ import type { CompiledCity, CRoad } from '../network';
 import { railHeightAt, railHeights, type RailGraph, type RailHeights } from '../network/rail';
 import { cityGrades } from '../render/grades';
 import { bedWidthM, railGeometry, type RailShape } from '../render/rail-geometry';
-import { walkGeometry } from '../render/walk-geometry';
+import { walkGeometrySteps } from '../render/walk-geometry';
 import type { CityGeometry, Pick } from '../render/types';
 import { style, waterwayWidthM } from '../render/style';
 import { Floats } from './buffers';
@@ -54,6 +54,7 @@ import {
 } from '../geo/polyline';
 import { walkHeight } from './walk';
 import { groundFootprint } from './water';
+import { finish } from './steps';
 
 type Track = RailGraph['tracks'][number];
 
@@ -672,11 +673,17 @@ function preparePassage(ring: Vec2[]) {
 }
 
 /** Paved footprints and surface heights, indexed once for the deck cells and pier feet. */
-export function railPassages(
+export function railPassages(...args: Parameters<typeof railPassagesSteps>) {
+  return finish(railPassagesSteps(...args));
+}
+
+/** `railPassages` a piece at a time (steps.ts, TASK-523). */
+export function* railPassagesSteps(
   city: CompiledCity,
   source: CityGeometry,
   heights: ReturnType<typeof cityHeights>,
 ) {
+  let done = 0;
   const surfaces: {
     id: string;
     layer: number;
@@ -710,7 +717,10 @@ export function railPassages(
             ? heights.terrain.surfaceAt(p.x, p.y) - heights.terrain.groundAt(n.pos.x, n.pos.y)
             : 0),
       });
-  for (const { link, layer, polygons } of walkGeometry(city, source)) {
+  const shapes = yield* walkGeometrySteps(city, source);
+  yield;
+  for (const { link, layer, polygons } of shapes) {
+    if (++done % 32 === 0) yield;
     const pitch = walkHeight(city, heights, link);
     const rise =
       link.kind === 'steps' ? Math.abs(pitch(link.line[0]!) - pitch(link.line.at(-1)!)) : 0;
@@ -726,8 +736,10 @@ export function railPassages(
         height,
       });
   }
+  yield;
   const index = new Flatbush(Math.max(1, surfaces.length));
   for (const { ring } of surfaces) index.add(...bounds(ring));
+  yield;
   if (!surfaces.length) index.add(0, 0, 0, 0);
   index.finish();
   const contains = (s: (typeof surfaces)[number], p: Vec2) =>
@@ -859,9 +871,10 @@ function cuttingTest(open: boolean, mask: Float64Array) {
 /**
  * TASK-132: tunnel tubes, portals and cutting walls, bridge decks with parapets and piers, and
  * embankments under raised ground track. The translucent tube shows, with the tunnel's track and
- * trains, only when "See below ground" is on; the portals and cutting walls always do.
+ * trains, only when "See below ground" is on; the portals and cutting walls always do. A piece
+ * at a time (steps.ts, TASK-523).
  */
-function buildStructures(
+function* buildStructuresSteps(
   city: CompiledCity,
   source: CityGeometry,
   rail: RailHeights,
@@ -871,6 +884,7 @@ function buildStructures(
   deckRaised: Sample[],
   lifted: boolean,
 ) {
+  let done = 0;
   const graph = city.rail!;
   const ground = (p: Vec2) => heights.terrain.groundAt(p.x, p.y);
   const solid = new Builder(),
@@ -878,7 +892,9 @@ function buildStructures(
   const { concrete, deck, pier, bank, slope, tube: tubeColor } = structure.colors;
   // Tunnel tubes.
   const tunnels = samples(graph, rail, (t) => rail.grades[t.idx] === 'tunnel');
+  yield 'tunnel samples';
   const tubes = band(tunnels, structure.tubeM);
+  yield 'tubes band';
   for (const ring of tubes.rings)
     for (let i = 0; i < ring.length; i++) {
       const a = ring[i]!,
@@ -897,6 +913,7 @@ function buildStructures(
       );
     }
   for (const triangle of fill(tubes.rings)) {
+    if (++done % 16 === 0) yield;
     const [a, b, c] = triangle.map((p) => [
       p.x,
       ground(p) + tubes.nearest(p).h + structure.tubeHeightM,
@@ -905,6 +922,7 @@ function buildStructures(
     tube.triangle(a!, b!, c!, tubeColor);
   }
   // TASK-280: track at grade beside an embankment, which its slope would bury.
+  yield 'tubes';
   const flat = samples(graph, rail, (t, h) => rail.grades[t.idx] !== 'tunnel' && h <= 0.2);
   let roomOf: ReturnType<typeof slopeRoom> | undefined;
   const room: ReturnType<typeof slopeRoom> = (...edge) =>
@@ -912,7 +930,9 @@ function buildStructures(
   // TASK-509: the sides of a cutting beside ground track below grade: an earthwork slope where it
   // has room (`slopeRoom`), else a retaining wall ending above the ground as a parapet.
   const cuttings = samples(graph, rail, (t, h) => rail.grades[t.idx] === 'ground' && h < -0.2);
+  yield 'cutting samples';
   const cutting = band(cuttings, 1.5);
+  yield 'cutting band';
   const cutSign = cutting.rings.length ? Math.sign(signedArea(largest(cutting.rings))) : 1;
   // The cutting's floor, just under the paint at the rail top, and the slope's reach out from it.
   const formation = (p: Vec2) => ground(p) + cutting.nearest(p).h - 0.02;
@@ -924,12 +944,18 @@ function buildStructures(
   const open = (...points: number[][]) => {
     for (const [x, , y] of points) mask.push(x!, 0, y!);
   };
-  for (const [a, b, c] of cellTriangles(cutting.rings, band(cuttings, 0).rings, cuttings, 1.5, 4)) {
+  const cuttingInner = band(cuttings, 0).rings;
+  yield 'cutting inner';
+  const cuttingCells = cellTriangles(cutting.rings, cuttingInner, cuttings, 1.5, 4);
+  yield 'cutting cells';
+  for (const [a, b, c] of cuttingCells) {
+    if (++done % 16 === 0) yield;
     const [pa, pb, pc] = [a!, b!, c!].map((p) => [p.x, formation(p), p.y]);
     solid.triangle(pa!, pb!, pc!, bank);
     open(pa!, pb!, pc!);
   }
   for (const ring of cutting.rings) {
+    if (++done % 16 === 0) yield;
     const n = ring.length;
     const normal = (a: Vec2, b: Vec2) => {
       const d = distance(a, b) || 1;
@@ -976,6 +1002,7 @@ function buildStructures(
   }
   // Portals: two jambs and a lintel at the tunnel's mouth, up to a headwall above the ground.
   for (const portal of rail.portals.filter((p) => p.kind === 'tunnel')) {
+    if (++done % 16 === 0) yield;
     const t = graph.tracks[portal.track]!,
       p = graph.nodes[portal.node]!.pos,
       s = portal.atEnd ? t.lengthM : 0;
@@ -1003,13 +1030,17 @@ function buildStructures(
   // tracks closed; one height sheet through every track on either, so the deck surface, the
   // embankment top and the walls between them meet. Parapets and slopes stand on outer edges
   // only; where an embankment meets a deck or ends, a wall stands from the ground to its top.
+  yield 'cuttings';
   const { triangles: deckTriangles, outline: decks } = bridge;
   const { bridges } = bridge;
   const raised = samples(graph, rail, (t, h) => rail.grades[t.idx] === 'ground' && h > 0.2);
+  yield 'raised samples';
   const banks = band(raised, structure.deckM, structure.closeM, decks.rings);
+  yield 'banks band';
   const field = heightField(rail, [...bridges, ...raised]);
   // Ground track that joins an embankment after the lift can be lower than the neighbouring
   // deck. Keep the deck's original contributors so raising a profile cannot lower its sheet.
+  yield 'field';
   const deckField = lifted ? heightField(rail, [...bridges, ...deckRaised]) : field;
   // Triangles share their corner objects: each corner's height once.
   const memo = new Map<Vec2, number>();
@@ -1028,6 +1059,7 @@ function buildStructures(
   const onDeck = alongRings(decks.rings),
     onBank = alongRings(banks.rings);
   for (const [a, b, c] of deckTriangles) {
+    if (++done % 16 === 0) yield;
     const [za, zb, zc] = [deckTop(a!), deckTop(b!), deckTop(c!)],
       depth = structure.deckDepthM;
     solid.triangle([a!.x, za, a!.y], [b!.x, zb, b!.y], [c!.x, zc, c!.y], deck);
@@ -1038,6 +1070,7 @@ function buildStructures(
       deck,
     );
   }
+  yield 'decks';
   let parapets = 0;
   for (const ring of decks.rings)
     for (let i = 0; i < ring.length; i++) {
@@ -1078,6 +1111,7 @@ function buildStructures(
       );
       if (h > 0.5 && !obstructs) solid.box(p, u, half, half, base, base + h, pier);
     }
+  yield 'parapets';
   const bankTriangles = cellTriangles(
     banks.rings,
     band(raised, 0).rings,
@@ -1087,8 +1121,12 @@ function buildStructures(
     // embankment tops at the deck's resolution so a chord does not cut across a rail bed.
     lifted ? 2 : 4,
   );
-  for (const [a, b, c] of bankTriangles)
+  yield 'bank cells';
+  for (const [i, [a, b, c]] of bankTriangles.entries()) {
+    if (i % 2048 === 2047) yield 'banks';
     solid.triangle([a!.x, top(a!), a!.y], [b!.x, top(b!), b!.y], [c!.x, top(c!), c!.y], bank);
+  }
+  yield 'banks';
   let walls = 0;
   // Outward normals: the band lies on one side of every ring's direction (holes run the other
   // way round), the side the outer rings' signed area gives.
@@ -1099,6 +1137,7 @@ function buildStructures(
   flatIndex.finish();
   const bankReach = (p: Vec2) => structure.slope * Math.max(0, sheet(p));
   for (const ring of banks.rings) {
+    if (++done % 16 === 0) yield;
     const n = ring.length;
     const normal = (a: Vec2, b: Vec2) => {
       const d = distance(a, b) || 1;
@@ -1146,6 +1185,7 @@ function buildStructures(
         solid.triangle([b.x, top(b), b.y], foot[j]!, [b.x, ground(b), b.y], slope);
     }
   }
+  yield 'bank walls';
   const solidMesh = solid.mesh(new MeshLambertMaterial({ vertexColors: true, side: DoubleSide }));
   const tubeMesh = tube.mesh(new MeshLambertMaterial({ vertexColors: true, side: DoubleSide }));
   solidMesh.name = 'rail-structures';
@@ -1186,7 +1226,13 @@ function upNormals(count: number) {
   return normals;
 }
 
-export function buildRail(
+export function buildRail(...args: Parameters<typeof buildRailSteps>) {
+  return finish(buildRailSteps(...args));
+}
+
+/** `buildRail` a part at a time (steps.ts): 1.6 s of the 3D build in one task on a large place
+ * (TASK-523). */
+export function* buildRailSteps(
   city: CompiledCity,
   source: CityGeometry,
   heights: ReturnType<typeof cityHeights>,
@@ -1194,27 +1240,31 @@ export function buildRail(
   const group = new Group();
   const { roadGrades, nodeGrades } = cityGrades(city);
   const base = city.rail ? railHeights(city, roadGrades, nodeGrades) : undefined;
+  yield 'rail heights';
   let rail = base;
   const bridge = rail && bridgeDeck(city.rail!, rail);
-  const passages = bridge?.triangles.length ? railPassages(city, source, heights) : undefined;
+  yield 'bridge deck';
+  const passages = bridge?.triangles.length
+    ? yield* railPassagesSteps(city, source, heights)
+    : undefined;
+  yield 'passages';
   const deckRaised =
     base && passages
       ? samples(city.rail!, base, (t, h) => base.grades[t.idx] === 'ground' && h > 0.2)
       : [];
   if (rail && bridge && passages) {
+    yield;
     const sharedRoadDecks = new Set(
       city
         .rail!.tracks.filter((t) => rail!.grades[t.idx] === 'bridge' && passages.sharedRoadDeck(t))
         .map((t) => t.idx),
     );
-    rail = raiseRailProfiles(
-      city.rail!,
-      rail,
-      clearanceFloors(rail, heights, bridge, passages, deckRaised),
-      sharedRoadDecks,
-      passages.atPavement,
-    );
+    yield;
+    const floors = clearanceFloors(rail, heights, bridge, passages, deckRaised);
+    yield;
+    rail = raiseRailProfiles(city.rail!, rail, floors, sharedRoadDecks, passages.atPavement);
   }
+  yield 'raised';
   // Tracks above ground in one batch; tunnel track in another shown with "See below ground";
   // tram grass beds above ground in a third, lit, that a style can recolor on its own.
   // TASK-523: typed arrays, outside the JS heap (`Floats`).
@@ -1229,7 +1279,9 @@ export function buildRail(
   const paving = { positions: new Floats(), colors: new Floats(), uvs: new Floats() };
   const color = new Color();
   const side = new Color();
+  let done = 0;
   for (const shape of railGeometry(city, source)) {
+    if (++done % 32 === 0) yield 'paint';
     if (shape.only2d) continue;
     const track = shape.pick?.kind === 'track' ? city.rail!.tracks[shape.pick.track] : undefined;
     const batch = batches[track && rail!.grades[track.idx] === 'tunnel' ? 1 : shape.grass ? 2 : 0]!;
@@ -1335,10 +1387,21 @@ export function buildRail(
   const below = meshes[1]!;
   below.name = 'rail-below';
   below.visible = false;
+  yield 'meshes';
   const structures =
     rail &&
     bridge &&
-    buildStructures(city, source, rail, heights, bridge, passages, deckRaised, rail !== base);
+    (yield* buildStructuresSteps(
+      city,
+      source,
+      rail,
+      heights,
+      bridge,
+      passages,
+      deckRaised,
+      rail !== base,
+    ));
+  yield 'structures';
   if (structures) group.add(structures.solidMesh, structures.tubeMesh);
   if (structures?.footprint) group.add(structures.footprint);
   const paintCache = new RailPaintCache(meshes[0] as Mesh<BufferGeometry, MeshBasicMaterial>);

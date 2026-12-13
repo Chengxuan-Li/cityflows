@@ -37,7 +37,7 @@ import { markingThemes } from '../render/style';
 import type { CityGeometry } from '../render/types';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { heightAt, levelRoad, once, roadStation, roadSurfaceAt, type cityHeights } from './heights';
-import { drape } from './terrain';
+import { drapeSteps } from './terrain';
 import { finish, type Steps } from './steps';
 import { inFocus, type Focus } from '../render/focus';
 import { computeVertexNormals, Floats } from './buffers';
@@ -286,9 +286,12 @@ export function* buildMarkingsSteps(
       }
     }
   };
+  // TASK-523: on a large place most lie outside the focus; looking them over takes time too.
+  let seen = 0;
   for (const road of city.roads) {
+    if (++seen % 1024 === 0) yield 'markings';
     if (!inFocus(focus, road.surface)) continue;
-    if (++done % 16 === 0) yield 'markings';
+    if (++done % 4 === 0) yield 'markings';
     const geometry = roadMarkingGeometry(city, road, source, markingTheme);
     const profile = heights.roads[road.idx]!;
     target = terrain && profile.crossfall ? land : raised;
@@ -304,8 +307,9 @@ export function* buildMarkingsSteps(
     );
   }
   for (const node of city.nodes) {
+    if (++seen % 1024 === 0) yield 'markings';
     if (!inFocus(focus, [node.pos])) continue;
-    if (++done % 16 === 0) yield 'markings';
+    if (++done % 4 === 0) yield 'markings';
     const z = heights.nodes[node.idx]!;
     const followsGround = terrain && source.nodes[node.id]?.layer === 0;
     const ground = followsGround ? terrain.groundAt(node.pos.x, node.pos.y) : 0;
@@ -333,10 +337,12 @@ export function* buildMarkingsSteps(
     geometry.setAttribute('paintLine', new Float32BufferAttribute(lines.array(), 3));
     return geometry;
   };
+  yield 'markings';
   let geometry = buffer(raised);
   if (terrain && land.positions.length) {
     const flat = geometry,
-      draped = drape(buffer(land), terrain, 0, true);
+      draped = yield* drapeSteps(buffer(land), terrain, 0, true);
+    yield 'draped';
     draped.deleteAttribute('normal');
     const lines = draped.index ? draped.toNonIndexed() : draped;
     // Draped paint keeps its width (`paintLine` none).
@@ -348,6 +354,7 @@ export function* buildMarkingsSteps(
     flat.dispose();
     draped.dispose();
   }
+  yield 'merged';
   geometry.userData.markingCounts = counts;
   computeVertexNormals(geometry);
   return geometry;

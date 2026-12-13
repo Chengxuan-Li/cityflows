@@ -61,11 +61,24 @@ const walkShapes = new WeakMap<
 
 /** TASK-198: computed once per city for both views (the 3D build would repeat the 2D one). */
 export function walkGeometry(city: CompiledCity, source?: CityGeometry): WalkShape[] {
+  const steps = walkGeometrySteps(city, source);
+  for (;;) {
+    const step = steps.next();
+    if (step.done) return step.value;
+  }
+}
+
+/** `walkGeometry` a piece at a time (render3d/steps.ts): on a large place the shapes took 2.7 s
+ * of the 3D build in one task (TASK-523). */
+export function* walkGeometrySteps(
+  city: CompiledCity,
+  source?: CityGeometry,
+): Generator<undefined, WalkShape[], unknown> {
   const features = source?.context?.features;
   const cached = walkShapes.get(city);
   if (cached && cached.features === features && cached.links === city.walk.links)
     return cached.shapes;
-  const shapes = buildWalkGeometry(city, source);
+  const shapes = yield* buildWalkGeometry(city, source);
   walkShapes.set(city, { features, links: city.walk.links, shapes });
   return shapes;
 }
@@ -105,37 +118,37 @@ function walkReach(city: CompiledCity): (ring: readonly Vec2[]) => boolean {
   };
 }
 
-function buildWalkGeometry(city: CompiledCity, source?: CityGeometry): WalkShape[] {
+function* buildWalkGeometry(
+  city: CompiledCity,
+  source?: CityGeometry,
+): Generator<undefined, WalkShape[], unknown> {
   const { roadGrades, nodeGrades } = cityGrades(city);
+  yield;
   // TASK-523: a place compiled by detail has its walk only in the detail area; an obstacle beyond
   // the walk's extent clips nothing, so only those near it are copied and indexed.
   const near = city.detail ? walkReach(city) : () => true;
-  const obstacles = [
-    ...city.roads
-      .filter((r) => near(r.surface))
-      .map((r) => ({
-        rings: [positive(r.surface)],
-        layer: roadGrades[r.idx]!,
-        building: false,
-      })),
-    ...city.nodes
-      .filter((n) => n.outline.length && near(n.outline))
-      .map((n) => ({ rings: [positive(n.outline)], layer: nodeGrades[n.idx]!, building: false })),
-    ...(source?.context?.features ?? []).flatMap((f) =>
-      f.kind === 'area' && f.class === 'building' && near(f.rings[0]!)
-        ? [
-            {
-              rings: [
-                positive(f.rings[0]!),
-                ...f.rings.slice(1).map((r) => [...positive(r)].reverse()),
-              ],
-              layer: 0,
-              building: true,
-            },
-          ]
-        : [],
-    ),
-  ];
+  const obstacles: { rings: Vec2[][]; layer: number; building: boolean }[] = [];
+  let done = 0;
+  for (const r of city.roads) {
+    if (++done % 2048 === 0) yield;
+    if (near(r.surface))
+      obstacles.push({ rings: [positive(r.surface)], layer: roadGrades[r.idx]!, building: false });
+  }
+  for (const n of city.nodes) {
+    if (++done % 2048 === 0) yield;
+    if (n.outline.length && near(n.outline))
+      obstacles.push({ rings: [positive(n.outline)], layer: nodeGrades[n.idx]!, building: false });
+  }
+  for (const f of source?.context?.features ?? []) {
+    if (++done % 2048 === 0) yield;
+    if (f.kind === 'area' && f.class === 'building' && near(f.rings[0]!))
+      obstacles.push({
+        rings: [positive(f.rings[0]!), ...f.rings.slice(1).map((r) => [...positive(r)].reverse())],
+        layer: 0,
+        building: true,
+      });
+  }
+  yield;
   const tree = new Flatbush(Math.max(1, obstacles.length));
   const box = (points: Vec2[]) => {
     let x0 = Infinity,
@@ -161,6 +174,7 @@ function buildWalkGeometry(city: CompiledCity, source?: CityGeometry): WalkShape
     link.kind !== 'access' && link.kind !== 'crossing' && link.kind !== 'living_street';
   for (const link of city.walk.links) {
     if (!drawn(link)) continue;
+    if (++done % 16 === 0) yield;
     const sidewalk = link.kind === 'sidewalk' || link.kind === 'corner';
     const width = sidewalk ? 2 : Math.min(link.widthM, 3);
     let rings = inflatePathsD([link.line], width / 2, JoinType.Round, EndType.Butt, 2, 3);

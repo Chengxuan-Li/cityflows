@@ -1,3 +1,4 @@
+import Flatbush from 'flatbush';
 import { focusSource, inFocus, type Focus } from '../render/focus';
 import { BufferGeometry, Color, Float32BufferAttribute, ShapeUtils, Vector2 } from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
@@ -13,6 +14,7 @@ import { mapPalettes, placeColors, type MapPalette } from '../render/style';
 import type { CityGeometry } from '../render/types';
 import {
   cityHeights,
+  cityHeightsSteps,
   heightAt,
   raisedRoad,
   roadStation,
@@ -23,7 +25,7 @@ import { buildMarkingsSteps, goreTriangles, triangleHeight } from './markings';
 import { paintedGores } from '../render/marking-geometry';
 import { buildContextSteps } from './context';
 import { finish } from './steps';
-import { liftCanopies } from './footbridges';
+import { liftCanopiesSteps } from './footbridges';
 import { drape, indexTerrain, terrainAreas } from './terrain';
 import { paintedCity } from '../render/road-paint';
 import { airsideAreas } from '../render/airside-geometry';
@@ -143,8 +145,9 @@ export function* buildGeometrySteps(
   built?: ReturnType<typeof cityHeights>,
 ) {
   city = paintedCity(city);
-  let done = 0;
-  const heights = built ?? cityHeights(city, source);
+  let done = 0,
+    seen = 0;
+  const heights = built ?? (yield* cityHeightsSteps(city, source));
   const whole = source;
   source = focusSource(source, focus);
   // TASK-523: typed arrays, outside the JS heap (`Floats`).
@@ -156,6 +159,8 @@ export function* buildGeometrySteps(
   const flatAreas: Vec2[][] = [];
   const piers: { x: number; y: number; height: number; base: number }[] = [];
   for (const road of city.roads) {
+    // TASK-523: on a large place most lie outside the focus; looking them over takes time too.
+    if (++seen % 1024 === 0) yield 'roads';
     if (!inFocus(focus, road.surface)) continue;
     if (++done % 16 === 0) yield 'roads';
     const height = heights.roads[road.idx]!;
@@ -197,6 +202,7 @@ export function* buildGeometrySteps(
   const followsGround = (node: number) =>
     !!source.terrain && source.nodes[city.nodes[node]!.id]!.layer === 0;
   for (const node of city.nodes) {
+    if (++seen % 1024 === 0) yield 'nodes';
     if (!inFocus(focus, [node.pos])) continue;
     if (++done % 16 === 0) yield 'nodes';
     const z = heights.nodes[node.idx]!;
@@ -307,7 +313,10 @@ export function buildPlaces(...args: Parameters<typeof buildPlacesSteps>) {
   return finish(buildPlacesSteps(...args));
 }
 
-const cleanAreas = new WeakMap<CityGeometry['places'], ReturnType<typeof placeAreas>>();
+const cleanAreas = new WeakMap<
+  CityGeometry['places'],
+  { kind: CompiledCity['places'][number]['kind']; triangles: number[] }[]
+>();
 
 /** TASK-523: a large import's place outlines, drawable. Several places (homes, work, shops) share
  * one land-use outline, which draws once with the first one's tint; street blocks traced round
@@ -315,13 +324,13 @@ const cleanAreas = new WeakMap<CityGeometry['places'], ReturnType<typeof placeAr
  * outside the block, so each is cleaned (Clipper's union); and a block round a street network
  * it does not join covers that network's blocks, so each loses the smaller ones it overlaps.
  * Flat triangles (x, y pairs, sky side up as `polygon`'s), cached per city. */
-function cleanPlaceAreas(city: CompiledCity, source: CityGeometry) {
+function* cleanPlaceAreas(city: CompiledCity, source: CityGeometry) {
   let areas = cleanAreas.get(source.places);
-  if (!areas) cleanAreas.set(source.places, (areas = placeAreas(city, source)));
+  if (!areas) cleanAreas.set(source.places, (areas = yield* placeAreas(city, source)));
   return areas;
 }
 
-function placeAreas(city: CompiledCity, source: CityGeometry) {
+function* placeAreas(city: CompiledCity, source: CityGeometry) {
   const outlines = new Map<
     string,
     { ring: Vec2[]; kind: CompiledCity['places'][number]['kind'] }
@@ -343,12 +352,19 @@ function placeAreas(city: CompiledCity, source: CityGeometry) {
     const key = `${ring.length} ${ring[0]!.x},${ring[0]!.y} ${mid.x},${mid.y} ${sx},${sy}`;
     if (!outlines.has(key)) outlines.set(key, { ring, kind: place.kind });
   }
-  return drawableAreas([...outlines.values()]);
+  yield;
+  return yield* drawableAreasSteps([...outlines.values()]);
 }
 
 /** Outlines as flat triangles (x, y pairs) that neither cross themselves nor overlap: each loses
  * the smaller ones it overlaps (`cleanPlaceAreas`). */
 export function drawableAreas<K>(outlines: readonly { ring: Vec2[]; kind: K }[]) {
+  return finish(drawableAreasSteps(outlines));
+}
+
+/** `drawableAreas` a few outlines at a time (steps.ts), the smaller outlines under each found
+ * through an index of their boxes, in the same order (TASK-523). */
+function* drawableAreasSteps<K>(outlines: readonly { ring: Vec2[]; kind: K }[]) {
   const items = outlines
     .map((item) => {
       let minX = Infinity,
@@ -364,17 +380,27 @@ export function drawableAreas<K>(outlines: readonly { ring: Vec2[]; kind: K }[])
       return { ...item, area: Math.abs(areaD(item.ring)), box: { minX, minY, maxX, maxY } };
     })
     .sort((a, b) => a.area - b.area);
-  const done: typeof items = [];
-  return items.map((item) => {
+  yield;
+  const index = new Flatbush(Math.max(1, items.length));
+  for (const { box } of items) index.add(box.minX, box.minY, box.maxX, box.maxY);
+  if (!items.length) index.add(0, 0, 0, 0);
+  index.finish();
+  const result: { kind: K; triangles: number[] }[] = [];
+  for (const [at, item] of items.entries()) {
+    if (at % 32 === 31) yield;
     const { box } = item;
-    const under = done.filter(
-      (other) =>
-        other.box.minX < box.maxX &&
-        other.box.maxX > box.minX &&
-        other.box.minY < box.maxY &&
-        other.box.maxY > box.minY,
-    );
-    done.push(item);
+    const under = index
+      .search(box.minX, box.minY, box.maxX, box.maxY)
+      .filter((i) => i < at)
+      .sort((a, b) => a - b)
+      .map((i) => items[i]!)
+      .filter(
+        (other) =>
+          other.box.minX < box.maxX &&
+          other.box.maxX > box.minX &&
+          other.box.minY < box.maxY &&
+          other.box.maxY > box.minY,
+      );
     const pieces = under.length
       ? differenceD(
           [item.ring],
@@ -387,8 +413,9 @@ export function drawableAreas<K>(outlines: readonly { ring: Vec2[]; kind: K }[])
     for (const ring of triangulateRings(pieces)) polygon(flat, ring, () => 0);
     const triangles: number[] = [];
     for (let i = 0; i < flat.length; i += 3) triangles.push(flat[i]!, flat[i + 2]!);
-    return { kind: item.kind, triangles };
-  });
+    result.push({ kind: item.kind, triangles });
+  }
+  return result;
 }
 
 function* buildPlacesSteps(
@@ -405,9 +432,10 @@ function* buildPlacesSteps(
     const { r, g, b } = new Color(placeColors(kind, palette.placeBase).fill);
     for (let i = start; i < places.length; i += 3) colors.push(r, g, b);
   };
-  const clean = city.detail ? cleanPlaceAreas(city, source) : undefined;
+  const clean = city.detail ? yield* cleanPlaceAreas(city, source) : undefined;
   yield 'clean';
-  for (const area of clean ?? []) {
+  for (const [n, area] of (clean ?? []).entries()) {
+    if (n % 512 === 511) yield 'clean-tints';
     const start = places.length;
     for (let i = 0; i < area.triangles.length; i += 2)
       places.push(area.triangles[i]!, -0.02, area.triangles[i + 1]!);
@@ -489,7 +517,7 @@ function* buildMapContextSteps(
    * made and cached on it, not on each focus's. */
   whole = source,
 ) {
-  const lifted = liftCanopies(city, whole, heights, source.context?.features ?? []);
+  const lifted = yield* liftCanopiesSteps(city, whole, heights, source.context?.features ?? []);
   const features = lifted.filter((f) => !city.rail || (f.class !== 'rail' && f.class !== 'tram'));
   yield 'canopies';
   const context = yield* buildContextSteps(
