@@ -101,10 +101,10 @@ test('T527 public build hides unfinished features and still plays', async ({ pag
   for (const name of ['Demand', 'Bus lines', 'Compare', 'Debug'])
     await expect(button(page, name)).toHaveCount(0);
   await expect(page.locator('.debug-overlay')).toHaveCount(0);
-  // A first visit gets the hints, less the three about editing and Compare.
-  const hint = page.getByRole('region', { name: 'Hint' });
-  await expect(hint).toContainText('1 of 5');
-  await hint.getByRole('button', { name: 'Skip' }).click();
+  // A first visit gets the tour (TASK-534): the same three steps as a preview build.
+  const tour = page.getByRole('region', { name: 'Tour' });
+  await expect(tour).toContainText('1 / 3');
+  await tour.getByRole('button', { name: 'Skip' }).click();
   await data(page);
   await expect(button(page, 'Export data…')).toBeVisible();
   await openPage(page, 'Advanced');

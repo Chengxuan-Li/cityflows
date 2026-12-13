@@ -1,108 +1,63 @@
 import { useEffect, useRef } from 'react';
 import { MenuItem } from './controls';
-import { featureEnabled, type Feature } from './features';
-import { labels } from './shortcuts';
 import { useAppStore } from './store';
 
 type State = ReturnType<typeof useAppStore.getState>;
-type Side = 'right' | 'left' | 'below' | 'map';
 
-interface Spot {
-  /** The card sits beside this element. */
-  anchor: Element;
-  side: Side;
-  /** The control the hint is about; a soft ring marks it. */
-  ring?: Element;
-}
-
-interface Hint {
-  text: string;
-  locate: () => Spot | null;
-  /** Whether the user has done what the hint asks since it appeared. */
+interface Step {
+  title: string;
+  text: () => string;
+  /** The control the step is about: a ring marks it and the card's arrow points at it. */
+  target: () => Element | null;
+  /** Whether the viewer has done what the step shows since it appeared. */
   done: (state: State, start: State, clicked: Element | null) => boolean;
-  /** TASK-527: the feature the hint is about; a build that hides it skips the hint. */
-  feature?: Feature;
 }
 
-const key = 'cityflows.hints';
-// Icon buttons carry their name in aria-label; text buttons in their content.
-const find = (selector: string, text: string) =>
-  [...document.querySelectorAll(selector)].find(
-    (element) => (element.getAttribute('aria-label') ?? element.textContent) === text,
-  ) ?? null;
-const map = () => document.querySelector('[aria-label="City map"]');
-const streetSettings = () => find('.inspector summary', 'Lanes and street settings');
-const onMap = (): Spot | null => {
-  const anchor = map();
-  return anchor && { anchor, side: 'map' };
-};
-const beside = (selector: string, text: string, side: Side): Spot | null => {
-  const ring = find(selector, text);
-  return ring && { anchor: ring, side, ring };
-};
+/** TASK-534: the tour's "seen" mark. The 8-step hints' key (`cityflows.hints`) is read, never
+ *  written: a viewer who finished or skipped them does not get the tour either. */
+const key = 'cityflows.tour';
+const oldKey = 'cityflows.hints';
 
-const allHints: Hint[] = [
+const visible = (selector: string) =>
+  [...document.querySelectorAll(selector)].find(
+    (element) =>
+      element.getClientRects().length > 0 && getComputedStyle(element).visibility !== 'hidden',
+  ) ?? null;
+const touch = () => matchMedia('(pointer: coarse)').matches;
+
+/** TASK-534 (lead's defaults, owner-delegated): three short steps, the same on the public and the
+ *  preview build, on a computer and on a phone. */
+const steps: Step[] = [
   {
-    text: 'Choose a city to start from.',
-    // TASK-531: the public site's way to another city is the Cities link; a preview build has New.
-    locate: () =>
-      beside('.toolbar button', 'New', 'below') ?? beside('.toolbar a', 'Cities', 'below'),
-    done: (state, start) => state.session?.engine !== start.session?.engine,
+    title: 'Watch',
+    text: () => 'The day runs from 07:00. Pause, change the speed, or step.',
+    target: () => visible('.run-controls'),
+    done: (_state, _start, clicked) => clicked?.closest('.run-controls') != null,
   },
   {
-    text: 'Press Play to start the day.',
-    // TASK-531: one button that reads Pause once playing.
-    locate: () =>
-      beside('.run-controls button', 'Play', 'below') ??
-      beside('.run-controls button', 'Pause', 'below'),
-    done: (state) => state.run?.status === 'playing',
+    title: 'Look around',
+    text: () =>
+      touch()
+        ? 'Drag to move, pinch to zoom. Tap a car, bus, train or person to see where it is going and why it waits.'
+        : 'Drag to move, scroll to zoom. Click a car, bus, train or person to see where it is going and why it waits.',
+    target: () => visible('.runbar .segmented'),
+    done: (state, start) =>
+      (state.selection !== null && state.selection !== start.selection) ||
+      state.viewMode !== start.viewMode,
   },
   {
-    text: 'Click a car to see its trip and why it waits.',
-    locate: onMap,
-    done: (state) => state.selection?.kind === 'vehicle',
-  },
-  {
-    text: 'Click a street, then open its settings to change lanes or class.',
-    feature: 'editing',
-    locate: () => {
-      const ring = streetSettings();
-      // TASK-531: the details panel floats at the left, so the card stands to its right.
-      return ring ? { anchor: ring, side: 'right', ring } : onMap();
-    },
-    done: () => (streetSettings()?.parentElement as HTMLDetailsElement | undefined)?.open === true,
-  },
-  {
-    text: 'Restart to replay the day with your edits.',
-    feature: 'editing',
-    // Restart sits in the speed menu.
-    locate: () => beside('.run-controls button', 'Speed', 'below'),
-    done: (_state, _start, clicked) =>
-      clicked?.closest('button')?.classList.contains('restart-item') === true,
-  },
-  {
-    text: 'Compare runs before and after an edit.',
-    feature: 'compare',
-    locate: () => beside('.toolbar button', 'Develop', 'below'),
-    done: (state) => state.compareOpen,
-  },
-  {
-    text: 'Open Show for the layers and labels.',
-    locate: () => beside('.toolbar button', 'Show', 'below'),
-    done: (state) => state.panel === 'show',
-  },
-  {
-    text: `Press ${labels('commandMenu')[0]} to find any command.`,
-    locate: onMap,
-    done: (state) => state.sheet === 'commands',
+    title: 'Panels',
+    text: () =>
+      'Look sets the style, light and weather; Show picks what is drawn; Data has the day’s counts.',
+    target: () => visible('.panel-tabs'),
+    done: (state) => state.panel !== null,
   },
 ];
-const hints = allHints.filter(({ feature }) => !feature || featureEnabled(feature));
 
-// Storage can throw in private windows or when blocked; hints then simply show again next time.
-function read() {
+// Storage can throw in private windows or when blocked; the tour then simply shows again.
+function read(name: string) {
   try {
-    return localStorage.getItem(key);
+    return localStorage.getItem(name);
   } catch {
     return null;
   }
@@ -116,104 +71,87 @@ function write(value: string) {
   }
 }
 
-/** The hint to show on load: `?hints` reopens the sequence, otherwise resume until done. */
+/** The step on load: `?hints` opens the tour, a first visit gets it, anyone else does not. Test
+ *  builds start without it so scenarios see the map unobstructed; `?hints`, Help › Show the tour
+ *  or `window.cityflows.resetTour()` opens it. */
 function initialStep() {
   if (new URLSearchParams(location.search).has('hints')) return 0;
-  const value = read();
-  if (value === 'done') return null;
-  const step = Number(value);
-  if (value !== null && Number.isInteger(step) && step >= 0 && step < hints.length) return step;
-  // Test builds start without hints so scenarios see the map unobstructed; `?hints` or
-  // `window.cityflows.resetHints()` opens them.
+  if (read(key) === 'done' || read(oldKey) === 'done') return null;
   return import.meta.env.MODE === 'test' ? null : 0;
 }
 
-function place(card: HTMLElement, ring: HTMLElement, { anchor, side, ring: target }: Spot) {
-  const rect = anchor.getBoundingClientRect();
+/** Puts the card under its control, or over it where there is no room below (a phone's run
+ *  controls and tab bar sit at the foot of the screen), and the ring around the control. */
+function place(card: HTMLElement, ring: HTMLElement, target: Element) {
+  const rect = target.getBoundingClientRect();
   const { width, height } = card.getBoundingClientRect();
-  const gap = 10;
-  const inset = 16;
-  let left = rect.left;
-  let top = rect.top;
-  if (side === 'right' && rect.right + gap + width <= innerWidth - inset) left = rect.right + gap;
-  else if (side === 'right') top = rect.bottom + gap;
-  else if (side === 'left') left = rect.left - gap - width;
-  else if (side === 'below') {
-    left = rect.left + (rect.width - width) / 2;
-    // Clear of the ring, which stands 3 px off the control.
-    top = rect.bottom + gap + 4;
-  } else {
-    left = rect.left + (rect.width - width) / 2;
-    top = rect.top + 72;
-  }
-  left = Math.max(inset, Math.min(left, innerWidth - inset - width));
-  top = Math.max(inset, Math.min(top, innerHeight - inset - height));
-  card.style.left = `${left}px`;
-  card.style.top = `${top}px`;
-  // The card's arrow points at the middle of the control it is about.
-  const placed = side === 'right' && left < rect.right ? 'below' : side;
-  card.dataset.side = placed;
-  card.style.setProperty(
-    '--arrow',
-    placed === 'below'
-      ? `${rect.left + rect.width / 2 - left}px`
-      : `${rect.top + rect.height / 2 - top}px`,
+  // Clear of the ring, which stands 3 px off the control.
+  const gap = 12;
+  const inset = 12;
+  const below = rect.bottom + gap + height <= innerHeight - inset;
+  const left = Math.max(
+    inset,
+    Math.min(rect.left + (rect.width - width) / 2, innerWidth - inset - width),
   );
-  const marked = target?.getBoundingClientRect();
-  ring.hidden = !marked;
-  if (marked) {
-    ring.style.left = `${marked.left - 3}px`;
-    ring.style.top = `${marked.top - 3}px`;
-    ring.style.width = `${marked.width + 6}px`;
-    ring.style.height = `${marked.height + 6}px`;
-  }
+  const top = below ? rect.bottom + gap : rect.top - gap - height;
+  card.style.left = `${left}px`;
+  card.style.top = `${Math.max(inset, top)}px`;
+  card.dataset.side = below ? 'below' : 'above';
+  card.style.setProperty('--arrow', `${rect.left + rect.width / 2 - left}px`);
+  ring.hidden = false;
+  ring.style.left = `${rect.left - 3}px`;
+  ring.style.top = `${rect.top - 3}px`;
+  ring.style.width = `${rect.width + 6}px`;
+  ring.style.height = `${rect.height + 6}px`;
 }
 
 function go(next: number | null) {
-  const finished = next === null || next >= hints.length;
-  write(finished ? 'done' : String(next));
-  useAppStore.setState({ hintStep: finished ? null : next });
+  const finished = next === null || next >= steps.length;
+  if (finished) write('done');
+  useAppStore.setState({ tourStep: finished ? null : next });
 }
 
-/** Help › Show hints: reopens the hints. */
-export function ShowHintsItem() {
-  const step = useAppStore((state) => state.hintStep);
-  // While a hint shows, there is nothing to reopen.
+/** Help › Show the tour. */
+export function ShowTourItem() {
+  const step = useAppStore((state) => state.tourStep);
+  // While the tour shows, there is nothing to reopen.
   if (step !== null) return null;
-  return <MenuItem icon="help" label="Show hints" onClick={() => go(0)} />;
+  return <MenuItem icon="help" label="Show the tour" onClick={() => go(0)} />;
 }
 
-export function Onboarding() {
-  const step = useAppStore((state) => state.hintStep);
+/** TASK-534: the first visit's tour, a card beside the control each step is about. It waits for
+ *  the city to open (never over the loading screen) and hides while its control is off screen
+ *  (a phone's run controls under a sheet). Doing what a step shows moves on to the next. */
+export function Tour() {
+  const step = useAppStore((state) => state.tourStep);
   const card = useRef<HTMLElement>(null);
   const ring = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    useAppStore.setState({ hintStep: initialStep() });
-    if (window.cityflows) window.cityflows.resetHints = () => go(0);
+    useAppStore.setState({ tourStep: initialStep() });
+    if (window.cityflows) window.cityflows.resetTour = () => go(0);
   }, []);
 
   useEffect(() => {
     if (step === null) return;
-    const hint = hints[step]!;
+    const current = steps[step]!;
     let start: State | null = null;
     let clicked: Element | null = null;
     let frame = 0;
     const click = (event: MouseEvent) => {
       clicked = event.target as Element;
     };
-    // Targets move as sheets open and the window resizes, so the card follows them each frame.
-    // The loop stops when the hint is done; the next hint's effect starts its own.
+    // Controls move as sheets open and the window resizes, so the card follows them each frame.
+    // The loop stops when the step is done; the next step's effect starts its own.
     const follow = () => {
       const state = useAppStore.getState();
-      // TASK-529: not over the loading screen; a hint waits until the city has opened.
-      const spot = state.session && !state.opening ? hint.locate() : null;
-      card.current!.hidden = !spot;
-      if (!spot) ring.current!.hidden = true;
+      const target = state.session && !state.opening ? current.target() : null;
+      card.current!.hidden = !target;
+      if (!target) ring.current!.hidden = true;
       else {
         start ??= state;
-        if (hint.done(state, start, clicked)) return go(step + 1);
-        place(card.current!, ring.current!, spot);
+        if (current.done(state, start, clicked)) return go(step + 1);
+        place(card.current!, ring.current!, target);
       }
       frame = requestAnimationFrame(follow);
     };
@@ -226,17 +164,21 @@ export function Onboarding() {
   }, [step]);
 
   if (step === null) return null;
-  const last = step === hints.length - 1;
+  const { title, text } = steps[step]!;
+  const last = step === steps.length - 1;
   return (
     <>
-      <div ref={ring} className="hint-ring" aria-hidden="true" hidden />
-      <section ref={card} className="hint" aria-label="Hint" aria-live="polite" hidden>
-        <p>{hints[step]!.text}</p>
-        <div className="controls">
-          <small className="muted">
-            {step + 1} of {hints.length}
-          </small>
-          <button onClick={() => go(null)}>Skip</button>
+      <div ref={ring} className="tour-ring" aria-hidden="true" hidden />
+      <section ref={card} className="tour" aria-label="Tour" aria-live="polite" hidden>
+        <h2 className="ui-label">
+          <span>
+            {step + 1} / {steps.length}
+          </span>{' '}
+          {title}
+        </h2>
+        <p>{text()}</p>
+        <div className="tour-actions">
+          {!last && <button onClick={() => go(null)}>Skip</button>}
           <button className="primary" onClick={() => go(step + 1)}>
             {last ? 'Done' : 'Next'}
           </button>

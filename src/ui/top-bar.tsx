@@ -12,7 +12,7 @@ import { themeLabel } from '../site/theme';
 import { siteName } from '../site/pages';
 import { useAppearance } from './appearance-store';
 import { Icon, type IconName } from './icons';
-import { ShowHintsItem } from './onboarding';
+import { ShowTourItem } from './onboarding';
 import { usePhone } from './phone';
 import { withShortcut } from './shortcuts';
 import { realPlaces } from './bundled-projects';
@@ -131,14 +131,14 @@ function ThemeButton() {
   );
 }
 
-/** Help: the hints, the keyboard shortcuts, the command menu and the docs page. */
+/** Help: the tour, the keyboard shortcuts, the command menu and the docs page. */
 function HelpMenu() {
   const run = (id: CommandId) => () => void byId[id]!.run();
   // TASK-534: a phone has no keyboard to take shortcuts.
   const phone = usePhone();
   return (
     <MenuButton label="Help" icon="help" tooltip="Help" className="help-button" align="end">
-      <ShowHintsItem />
+      <ShowTourItem />
       {!phone && (
         <MenuItem
           icon="more"

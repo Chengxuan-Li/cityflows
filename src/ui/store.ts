@@ -178,8 +178,8 @@ interface AppState {
   /** TASK-456: the stops of the line the Transit tool draws or changes, and what it says. */
   transitDraft: TransitStopId[];
   transitHint: string;
-  /** The onboarding hint on screen, or null (onboarding.tsx). */
-  hintStep: number | null;
+  /** TASK-534: the tour's step on screen, or null (onboarding.tsx). */
+  tourStep: number | null;
   tool: 'select' | 'road' | 'place' | 'ramp' | 'roundabout' | 'airside' | 'transit';
   setTool: (tool: AppState['tool']) => void;
   selectionPoint: Vec2 | null;
@@ -854,7 +854,7 @@ export const useAppStore = create<AppState>((set, get) => {
     transitOptions: { mode: 'line', thereAndBack: true, change: null, depotFor: null },
     transitDraft: [],
     transitHint: '',
-    hintStep: null,
+    tourStep: null,
     tool: 'select',
     setTool: (tool) => {
       if (get().viewMode === '3d') return;
@@ -1259,7 +1259,7 @@ declare global {
       inspectWalker?: EngineClient['inspectWalker'];
       inspectPerson?: EngineClient['inspectPerson'];
       movementId(index: number): string;
-      resetHints?: () => void;
+      resetTour?: () => void;
       /** TASK-461: SHA-256 of a generated plan's XML, of its imported `City`, and of the `City`
        * rounded to 0.1 mm (`roundedCityJson`). */
       generatedHashes(

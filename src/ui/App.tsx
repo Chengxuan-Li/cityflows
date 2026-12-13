@@ -25,7 +25,7 @@ import { InspectorSheet } from './inspector-sheet';
 import { usePhone } from './phone';
 import { LoadingScreen } from './loading-screen';
 import { MapView } from './map-view';
-import { Onboarding } from './onboarding';
+import { Tour } from './onboarding';
 import { MapCorners } from './run-bar';
 import { SidePanel } from './side-panel';
 import { ToolOptions } from './tool-options';
@@ -288,7 +288,7 @@ function AppContent() {
           ))}
         <SidePanel />
       </main>
-      <Onboarding />
+      <Tour />
       <CommandMenu />
       <ShortcutSheet />
     </div>
