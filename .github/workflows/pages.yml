@@ -1,0 +1,115 @@
+name: Pages
+
+# TASK-528: one Pages site, two builds. The site root is the public site, built from the newest
+# `release-*` tag (release.yml makes them); /preview/ is the commit being deployed, normally the
+# head of main. CI calls this after every push to main, release.yml after it tags a release, and
+# "Run workflow" redeploys by hand (from main: the github-pages environment deploys main only).
+# Each run resolves the newest tag itself, so any deploy that runs after a release publishes it.
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  pages:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    # Only here, not on the calling jobs: a caller in the same group would wait on its own callee.
+    concurrency:
+      group: github-pages
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url || steps.deployment-retry.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: preview-src
+      - name: Find the release
+        id: release
+        working-directory: preview-src
+        run: |
+          git fetch --depth=1 origin '+refs/tags/release-*:refs/tags/release-*'
+          tag=$(git tag -l 'release-*' --sort=-creatordate | head -n 1)
+          if [ -n "$tag" ]; then
+            echo "sha=$(git rev-parse "$tag^{commit}")" >> "$GITHUB_OUTPUT"
+            echo "date=$(git for-each-ref --format='%(creatordate:short)' "refs/tags/$tag")" >> "$GITHUB_OUTPUT"
+          else
+            echo "sha=$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ steps.release.outputs.sha }}
+          path: release-src
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: '*-src/package-lock.json'
+      - uses: actions/configure-pages@v5
+        id: pages
+      - name: Build the preview
+        working-directory: preview-src
+        run: npm ci && npm run build
+        env:
+          CITYFLOWS_BASE_PATH: ${{ steps.pages.outputs.base_path }}/preview/
+          VITE_CITYFLOWS_CHANNEL: preview
+          VITE_TILE_URL: ${{ vars.VITE_TILE_URL }}
+          VITE_OVERPASS_URL: ${{ vars.VITE_OVERPASS_URL }}
+      - name: Build the public site
+        working-directory: release-src
+        run: npm ci && npm run build
+        env:
+          CITYFLOWS_BASE_PATH: ${{ steps.pages.outputs.base_path }}/
+          VITE_CITYFLOWS_CHANNEL: public
+          VITE_TILE_URL: ${{ vars.VITE_TILE_URL }}
+          VITE_OVERPASS_URL: ${{ vars.VITE_OVERPASS_URL }}
+      # The preview is not for search engines. robots.txt cannot do it: it is read only at the
+      # host's root, which is not this repository's site.
+      - name: Assemble the site
+        run: |
+          mv release-src/dist site
+          mv preview-src/dist site/preview
+          for page in site/preview/*.html; do
+            sed -i 's|<head>|<head>\n    <meta name="robots" content="noindex" />|' "$page"
+            grep -q '<meta name="robots" content="noindex" />' "$page"
+          done
+          du -sh site site/preview
+      - name: Job summary
+        env:
+          TAG: ${{ steps.release.outputs.tag }}
+          TAG_DATE: ${{ steps.release.outputs.date }}
+          URL: ${{ steps.pages.outputs.base_url }}
+        run: |
+          commit() { git -C "$1" log -1 --format='`%h` %cs %s' | sed 's/|/\\|/g'; }
+          {
+            echo "### Pages"
+            echo
+            echo "| Site | Built from |"
+            echo "|---|---|"
+            if [ -n "$TAG" ]; then
+              echo "| [Public]($URL/) | release \`$TAG\` ($TAG_DATE): $(commit release-src) |"
+            else
+              echo "| [Public]($URL/) | no \`release-*\` tag yet, so the deployed commit: $(commit release-src) |"
+            fi
+            echo "| [Preview]($URL/preview/) | $(commit preview-src) |"
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: site
+      # deploy-pages sometimes fails to find the artifact it was just given ("Fetching artifact
+      # metadata failed ... No artifacts named github-pages"); wait and try once more.
+      - uses: actions/deploy-pages@v4
+        id: deployment
+        continue-on-error: true
+      - if: steps.deployment.outcome == 'failure'
+        run: sleep 60
+      - uses: actions/deploy-pages@v4
+        id: deployment-retry
+        if: steps.deployment.outcome == 'failure'
