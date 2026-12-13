@@ -117,6 +117,9 @@ const hash2 = (x: number, y: number) => {
   return v - Math.floor(v);
 };
 
+/** Blades and stalks: finer than a pixel soonest, so lit as the ground and toned toward it. */
+const thin = (shape: Shape) => shape === 'tuft' || shape === 'sprout' || shape === 'stalk';
+
 /** The unit shapes (1 m tall), base at 0. */
 function shapeGeometry(shape: Shape): BufferGeometry {
   const parts: BufferGeometry[] = [];
@@ -149,10 +152,10 @@ function shapeGeometry(shape: Shape): BufferGeometry {
     return g.index ? g.toNonIndexed() : g;
   });
   const merged = mergeGeometries(flat)!;
-  // Lit as the ground they stand on (every normal up): blade by blade shading would flicker as the
-  // camera moves, finer than the pixels; the plants read by their colour and outline.
+  // Blades lit as the ground they stand on (every normal up): blade by blade shading would flicker
+  // as the camera moves, finer than the pixels; they read by their colour and outline.
   const normals = merged.getAttribute('normal');
-  for (let i = 0; i < normals.count; i++) normals.setXYZ(i, 0, 1, 0);
+  if (thin(shape)) for (let i = 0; i < normals.count; i++) normals.setXYZ(i, 0, 1, 0);
   // White vertex colours, under the plants' own: the drawn styles keep a vertex-coloured
   // marking's colour (style-pass.ts), as the instance colour multiplies it.
   merged.setAttribute(
@@ -341,7 +344,8 @@ export function* cropPlantsSteps(
       if (distance[i]! < limit && fade(distance[i]!) > 0.08) kept.push(i);
     if (!kept.length) continue;
     const layers: [Shape, number, number][] = [[stand.shape, stand.colour, 1]];
-    if (stand.tops) layers.push(['head', stand.tops, 0.35]);
+    // The drawn styles' warm, bright light turns a light yellow beige or orange: a greener one.
+    if (stand.tops) layers.push(['head', drawn ? 0xd2cc12 : stand.tops, 0.5]);
     for (const [shape, hex, size] of layers) {
       const mesh = new InstancedMesh(geometryOf(shape), cropMaterial(), kept.length);
       const matrices = mesh.instanceMatrix.array as Float32Array;
@@ -372,7 +376,7 @@ export function* cropPlantsSteps(
         // speckle of strong contrasts that would flicker as the camera moves.
         colour
           .setHex(hex)
-          .lerp(ground.setHex(at[4 * i + 3]!), size < 1 ? 0 : drawn ? 0.3 : 0.15)
+          .lerp(ground.setHex(at[4 * i + 3]!), size < 1 || !thin(shape) ? 0 : drawn ? 0.3 : 0.15)
           .multiplyScalar(0.94 + 0.12 * hash2(y * 2.3, x));
         colours.set([colour.r, colour.g, colour.b], n * 3);
       });
