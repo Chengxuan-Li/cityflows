@@ -125,6 +125,9 @@
   font: 16px/1.6 var(--font-sans);
   color: var(--ui-text-secondary);
   background: var(--ui-bg-base);
+  /* index.html covers the whole screen (viewport-fit=cover, TASK-534): keep text off the notch. */
+  padding-left: env(safe-area-inset-left, 0);
+  padding-right: env(safe-area-inset-right, 0);
 }
 .site,
 .site * {
