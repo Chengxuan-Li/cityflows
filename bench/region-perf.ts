@@ -44,7 +44,7 @@ import { bundledRegionFocus, bundledRegionWindows, windowFor } from '../src/proj
 //     --place <id>[,<id>...] [--rounds N] [--frames N] [--import] [--no-browser] [--no-sim]
 //     [--sim-until 9] [--url http://localhost:5199/] [--window full|<window id>] [--shots <dir>]
 //     [--headed] [--browser-sim <hour> [--browser-sim-s 120] [--browser-sim-speeds 5,20 [--worker-profile <prefix>]]] [--no-frames] [--cdp-port N] [--chrome-log <file>] [--trace-gc]
-//     [--switch-test <hour> [--switch-speed 0] [--opens 1] [--camera-s 180] [--alloc-profile <prefix>] [--live-profile <prefix>] [--cpu-profile <file>] [--camera-cpu-profile <file>] [--round-trips N] [--back-profile <file>]]
+//     [--switch-test <hour> [--switch-speed 0] [--opens 1] [--camera-s 180] [--alloc-profile <prefix>] [--live-profile <prefix>] [--cpu-profile <file>] [--camera-cpu-profile <file>] [--round-trips N] [--back-profile <file>] [--trips-cpu-profile <file>]]
 // --shots saves a screenshot of each camera path (the flyover's at its end) to <dir>.
 // Without --url it builds the app in test mode and serves it on port 5199.
 
@@ -504,7 +504,8 @@ async function measureSwitch(
     if (
       text.startsWith('[3d-build]') ||
       text.startsWith('[3d-step]') ||
-      text.startsWith('[longtask]')
+      text.startsWith('[longtask]') ||
+      text.startsWith('[phase]')
     )
       console.info(id, new Date().toISOString().slice(11, 23), text);
   };
@@ -754,6 +755,14 @@ async function measureSwitch(
       await page.mouse.up();
     };
     const cameraMs = Number(option('camera-s') ?? 180) * 1000;
+    // Where the run is, on the page's clock (the long tasks' `startTime`).
+    const phase = (name: string) =>
+      answer(
+        page.evaluate(
+          (name) => console.debug('[phase]', name, Math.round(performance.now())),
+          name,
+        ),
+      );
     // --camera-cpu-profile <file>: where the main thread's time goes while the camera moves
     // (refocus builds, tiles, frames).
     const cameraCpu = option('camera-cpu-profile');
@@ -763,6 +772,7 @@ async function measureSwitch(
       await cameraCpuSession.send('Profiler.setSamplingInterval', { interval: 1000 });
       await cameraCpuSession.send('Profiler.start');
     }
+    await phase('camera start');
     const cameraStart = performance.now();
     const before = await metrics();
     for (let k = 0; performance.now() - cameraStart < cameraMs; k++) {
@@ -775,6 +785,7 @@ async function measureSwitch(
       if (k % 8 === 7) await metrics();
     }
     const after = await metrics();
+    await phase('camera end');
     if (cameraCpuSession) {
       const { profile: run } = await answer(cameraCpuSession.send('Profiler.stop'));
       writeFileSync(cameraCpu!, JSON.stringify(run));
@@ -795,6 +806,15 @@ async function measureSwitch(
         includeObjectsCollectedByMinorGC: true,
       });
     }
+    // --trips-cpu-profile <file>: the main thread from the camera's end through the round trips.
+    const tripsCpu = option('trips-cpu-profile');
+    const tripsCpuSession = tripsCpu ? await page.context().newCDPSession(page) : undefined;
+    if (tripsCpuSession) {
+      await tripsCpuSession.send('Profiler.enable');
+      await tripsCpuSession.send('Profiler.setSamplingInterval', { interval: 1000 });
+      await tripsCpuSession.send('Profiler.start');
+    }
+    await phase('to 2D');
     await toggle.click();
     await page.waitForTimeout(10_000);
     if (backSession) {
@@ -803,6 +823,7 @@ async function measureSwitch(
       await backSession.detach();
     }
     await metrics();
+    await phase('to 3D');
     await toggle.click();
     await page.waitForTimeout(15_000);
     const end = await metrics();
@@ -815,19 +836,27 @@ async function measureSwitch(
       const settled = await page.context().newCDPSession(page);
       const used = async () => {
         await page.waitForTimeout(15_000);
+        await phase('full collection');
         await answer(settled.send('HeapProfiler.collectGarbage'));
         const { usedSize } = await answer(settled.send('Runtime.getHeapUsage'));
         return Math.round(usedSize / 1e6);
       };
       const kept: number[][] = [[await used()]];
       for (let trip = 0; trip < trips; trip++) {
+        await phase('trip to 2D');
         await toggle.click();
         const in2d = await used();
+        await phase('trip to 3D');
         await toggle.click();
         kept.push([in2d, await used()]);
       }
       result.roundTripsMB = kept;
       await settled.detach();
+    }
+    if (tripsCpuSession) {
+      const { profile: run } = await answer(tripsCpuSession.send('Profiler.stop'));
+      writeFileSync(tripsCpu!, JSON.stringify(run));
+      await tripsCpuSession.detach();
     }
     result.crashed = false;
   } catch (error) {
