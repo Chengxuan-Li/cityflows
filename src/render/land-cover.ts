@@ -295,7 +295,7 @@ export const landCoverTypes: Record<string, LandCoverType> = {
     accent: 0xc8b79a,
     periodM: 0.75,
   }),
-  'farmland:rapeseed': field(0xf1eaa8, 0xd9c542, { accent: 0xd8e2a0, periodM: 0.5 }),
+  'farmland:rapeseed': field(0xf1eaa8, 0xbcc83a, { accent: 0xa6c24c, periodM: 0.5 }),
   'farmland:vegetables': field(0xdcdcc0, 0x8c8a55, {
     pattern: 'rows',
     accent: 0xb89f82,

@@ -677,6 +677,15 @@ const NIGHT_SKY = '0.47',
  * sun in its own colour, and a fill of two parts. The sky dome lights what faces up, cool; a wall
  * sees half the dome and half the street and the sunlit walls across it, whose bounce is warm. So
  * a shaded roof reads blue-grey and a shaded brick wall stays brick, with half its light. */
+/** The model city's crop flowers in bloom (crops.ts): a tint against its warm sun and grade, which
+ * would turn their yellow orange (linear red, green, blue), saturation over their own colour, value,
+ * and how far the light wraps round them (0, as lit; 1, all lit). */
+export const CROP_BLOOM = { tint: [0.8, 1.2, 0.2], saturation: 1.5, value: 0.75, wrap: 0.5 };
+/** How far the light wraps round the model city's other crop plants, and how much of the sun gets
+ * through the field's own shadow (a dense crop shades itself almost black). */
+export const CROP_WRAP = 0.3,
+  CROP_SHADOW_LIGHT = 0.45;
+
 const modelShade: Code = (_p, { e, windowed }) => `float s = shade * clamp(ndl, 0.0, 1.0);
       float skyward = 0.5 + 0.5 * sw.y;
       float golden = 1.0 - smoothstep(0.12, 0.6, styleSunUp);
@@ -1129,8 +1138,27 @@ export const looks: Record<DrawnStyle, Look> = {
          }
          #endif`,
       place: (p) => `base = mix(${vec(p.ground)}, diffuseColor.rgb, 0.55);`,
+      // Crop plants (crops.ts) keep their colour. Flowers in bloom stay the landscape's most vivid
+      // yellow under the warm sun and the filmic curve, which wash a plain yellow out to beige and
+      // its shaded side to olive: more colour, less value, and light that wraps round them.
       marking: (p, { coloured }) =>
-        coloured ? 'base = mix(base, vec3(1.0), 0.1);' : `base = ${vec(p.marking)};`,
+        coloured
+          ? `
+#ifdef CF_CROP_BLOOM
+          base *= vec3(${CROP_BLOOM.tint.map((t) => t.toFixed(2)).join(', ')});
+          base = mix(vec3(dot(base, vec3(0.2126, 0.7152, 0.0722))), base, ${CROP_BLOOM.saturation.toFixed(2)})
+            * ${CROP_BLOOM.value.toFixed(2)};
+          ndl = ndl * ${(1 - CROP_BLOOM.wrap).toFixed(2)} + ${CROP_BLOOM.wrap.toFixed(2)};
+#elif defined(CF_CROP)
+          ndl = ndl * ${(1 - CROP_WRAP).toFixed(2)} + ${CROP_WRAP.toFixed(2)};
+#endif
+#ifdef CF_CROP
+          shade = mix(shade, 1.0, ${CROP_SHADOW_LIGHT.toFixed(2)});
+#else
+          base = mix(base, vec3(1.0), 0.1);
+#endif
+`
+          : `base = ${vec(p.marking)};`,
       // Asphalt on the roads, small pavers on the walks, as in the reference's streets.
       road: (p) => `base = cfAsphalt(${vec(p.road)}, wp.xz);`,
       walk: (p) => `base = cfPavers(${vec(p.walk)}, wp.xz, vec2(0.3, 0.15), 0.6);`,
@@ -1225,10 +1253,15 @@ export const looks: Record<DrawnStyle, Look> = {
       inkNight: 0x07090c,
     },
     base: {
+      // Yellow paint is red here; crop plants (crops.ts) keep their own colour.
       marking: (p, { coloured }) =>
         coloured
-          ? `float yellow = smoothstep(0.08, 0.2, base.r - base.b);
-           base = mix(${vec(p.marking)}, ${vec(0xb3392c)}, yellow);`
+          ? `
+#ifndef CF_CROP
+          float yellow = smoothstep(0.08, 0.2, base.r - base.b);
+          base = mix(${vec(p.marking)}, ${vec(0xb3392c)}, yellow);
+#endif
+`
           : `base = ${vec(p.marking)};`,
       // The season's own colours, muted.
       tree: () => 'base = diffuseColor.rgb * vec3(0.74, 0.78, 0.7);',

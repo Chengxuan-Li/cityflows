@@ -175,9 +175,11 @@ function shapeGeometry(shape: Shape): BufferGeometry {
 export const CROP_FADE_M = [30, 50] as const;
 
 /** The plants' material: their own colours, each plant shrinking to its root with the camera's
- * distance (`CROP_FADE_M`); the drawn styles' copies take the same (style-pass.ts). */
-function cropMaterial() {
+ * distance (`CROP_FADE_M`); the drawn styles' copies take the same (style-pass.ts). `CF_CROP` tells
+ * the drawn styles they are plants (style-looks.ts), and `CF_CROP_BLOOM` that they are flowers. */
+function cropMaterial(bloom: boolean) {
   const material = new MeshLambertMaterial({ vertexColors: true });
+  material.defines = bloom ? { CF_CROP: '', CF_CROP_BLOOM: '' } : { CF_CROP: '' };
   material.onBeforeCompile = (shader) => {
     shader.vertexShader = shader.vertexShader.replace(
       '#include <begin_vertex>',
@@ -188,7 +190,7 @@ function cropMaterial() {
       #endif`,
     );
   };
-  material.customProgramCacheKey = () => 'crops';
+  material.customProgramCacheKey = () => (bloom ? 'crops-bloom' : 'crops');
   return material;
 }
 
@@ -344,10 +346,10 @@ export function* cropPlantsSteps(
       if (distance[i]! < limit && fade(distance[i]!) > 0.08) kept.push(i);
     if (!kept.length) continue;
     const layers: [Shape, number, number][] = [[stand.shape, stand.colour, 1]];
-    // The drawn styles' warm, bright light turns a light yellow beige or orange: a greener one.
-    if (stand.tops) layers.push(['head', drawn ? 0xd2cc12 : stand.tops, 0.5]);
+    // The same flowers in every style: the drawn styles make up for their light (style-looks.ts).
+    if (stand.tops) layers.push(['head', stand.tops, 0.5]);
     for (const [shape, hex, size] of layers) {
-      const mesh = new InstancedMesh(geometryOf(shape), cropMaterial(), kept.length);
+      const mesh = new InstancedMesh(geometryOf(shape), cropMaterial(size < 1), kept.length);
       const matrices = mesh.instanceMatrix.array as Float32Array;
       const colours = new Float32Array(kept.length * 3);
       kept.forEach((i, n) => {

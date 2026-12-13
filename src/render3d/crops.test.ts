@@ -1,4 +1,4 @@
-import { InstancedMesh, Matrix4, Vector3 } from 'three';
+import { InstancedMesh, Matrix4, MeshLambertMaterial, Vector3 } from 'three';
 import { expect, test } from 'vitest';
 import type { City } from '../schema';
 import { coverAxis } from '../render/land-cover';
@@ -62,6 +62,14 @@ test('no crop on ploughed land or grass, nor maize in winter; rapeseed flowers i
     5000,
   );
   expect(rapeseed.group.children.map((m) => m.name).sort()).toEqual(['crops bush', 'crops head']);
+  // The drawn styles know the plants, and the flowers among them (style-looks.ts).
+  const defines = (name: string) =>
+    Object.keys(
+      (rapeseed.group.getObjectByName(name) as InstancedMesh<never, MeshLambertMaterial>).material
+        .defines ?? {},
+    ).sort();
+  expect(defines('crops bush')).toEqual(['CF_CROP']);
+  expect(defines('crops head')).toEqual(['CF_CROP', 'CF_CROP_BLOOM']);
 });
 
 test('reach by preset: none on Low, more above Balanced', () => {
