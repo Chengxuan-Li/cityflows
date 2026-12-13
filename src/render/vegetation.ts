@@ -5,6 +5,7 @@ import {
   nearestOnPolyline,
   pointAtDistance,
   pointInPolygon,
+  preparePolygon,
 } from '../geo/polyline';
 import { createRandom } from '../geo/random';
 import { crossingEnabled, crossingPlacement } from '../network/crossings';
@@ -32,6 +33,30 @@ type Obstacle =
 const inside = (p: Vec2, rings: Vec2[][]) =>
   pointInPolygon(p, rings[0]!) && !rings.slice(1).some((r) => pointInPolygon(p, r));
 const closed = (ring: Vec2[]) => [...ring, ring[0]!];
+/** `nearestOnPolyline(points, p).away < reach`, to the bit, measuring only the segments whose box
+ * `p` lies within `reach` of (with a millimetre against rounding): a road surface's or a water
+ * body's whole outline is not walked for each plant near its box. */
+function near(points: readonly Vec2[], p: Vec2, reach: number) {
+  const r = reach + 1e-3;
+  for (let i = 1; i < points.length; i++) {
+    const a = points[i - 1]!,
+      b = points[i]!;
+    if (
+      p.x < Math.min(a.x, b.x) - r ||
+      p.x > Math.max(a.x, b.x) + r ||
+      p.y < Math.min(a.y, b.y) - r ||
+      p.y > Math.max(a.y, b.y) + r
+    )
+      continue;
+    const dx = b.x - a.x,
+      dy = b.y - a.y;
+    const length = Math.hypot(dx, dy);
+    if (length === 0) continue;
+    const t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / length ** 2));
+    if (distance(p, { x: a.x + t * dx, y: a.y + t * dy }) < reach) return true;
+  }
+  return false;
+}
 const ringArea = (ring: Vec2[]) =>
   Math.abs(
     ring.reduce((sum, p, i) => {
@@ -115,7 +140,10 @@ export function vegetationClearance(
         obstacles.push({ line: platform.shape.line, width: 4 });
   }
   const index = new Flatbush(Math.max(1, obstacles.length));
-  for (const obstacle of obstacles) {
+  // Each obstacle's outer box without padding: off an area's box (by more than `pointInPolygon`'s
+  // 1 µm) a plant is not inside it.
+  const boxes = new Float64Array(obstacles.length * 4);
+  for (const [k, obstacle] of obstacles.entries()) {
     const points =
       'rings' in obstacle
         ? obstacle.rings[0]!
@@ -135,24 +163,42 @@ export function vegetationClearance(
       y1 = Math.max(y1, p.y);
     }
     index.add(x0 - padding, y0 - padding, x1 + padding, y1 + padding);
+    boxes.set([x0 - 1e-3, y0 - 1e-3, x1 + 1e-3, y1 + 1e-3], k * 4);
   }
   if (!obstacles.length) index.add(0, 0, 0, 0);
   index.finish();
+  // An area's rings, prepared for many points (`preparePolygon`) once a plant first comes into
+  // its box.
+  const prepared: ((p: Vec2) => boolean)[] = [];
+  const inArea = (p: Vec2, i: number, rings: Vec2[][]) => {
+    if (
+      p.x < boxes[i * 4]! ||
+      p.y < boxes[i * 4 + 1]! ||
+      p.x > boxes[i * 4 + 2]! ||
+      p.y > boxes[i * 4 + 3]!
+    )
+      return false;
+    if (!prepared[i]) {
+      const [outer, ...holes] = rings.map((ring) => preparePolygon(ring));
+      prepared[i] = (q) => outer!(q) && !holes.some((hole) => hole(q));
+    }
+    return prepared[i](p);
+  };
   const clear = (p: Vec2, radius: number, mapped: boolean) => {
     for (const i of index.search(p.x - radius, p.y - radius, p.x + radius, p.y + radius)) {
       const obstacle = obstacles[i];
       if (!obstacle) continue;
       if ('rings' in obstacle && obstacle.parkingBand) {
-        if (!mapped && inside(p, obstacle.rings)) return false;
+        if (!mapped && inArea(p, i, obstacle.rings)) return false;
         continue;
       }
       if ('pos' in obstacle) {
         if (distance(p, obstacle.pos) < obstacle.radius + radius) return false;
       } else if ('line' in obstacle) {
-        if (nearestOnPolyline(obstacle.line, p).away < obstacle.width / 2 + radius) return false;
+        if (near(obstacle.line, p, obstacle.width / 2 + radius)) return false;
       } else if (
-        inside(p, obstacle.rings) ||
-        (radius > 0 && obstacle.rings.some((r) => nearestOnPolyline(r, p).away < radius))
+        inArea(p, i, obstacle.rings) ||
+        (radius > 0 && obstacle.rings.some((r) => near(r, p, radius)))
       )
         return false;
     }

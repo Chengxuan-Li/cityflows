@@ -25,6 +25,7 @@ import { resolveAppearance, useAppearance } from './appearance-store';
 import { CommandMenu, ShortcutSheet } from './command-menu';
 import { installShortcuts } from './commands';
 import { CloseButton, ResizeHandle } from './controls';
+import { featureEnabled } from './features';
 import { InspectorSheet } from './inspector-sheet';
 import { LoadingScreen } from './loading-screen';
 import { MapView } from './map-view';
@@ -51,7 +52,7 @@ function Inspector() {
     project: { city },
     compiled,
   } = session;
-  if (selectedRoads.length >= 2)
+  if (selectedRoads.length >= 2 && featureEnabled('editing'))
     return (
       <BatchInspector
         key={`${city.version}:${selectedRoads.join(',')}`}
@@ -258,8 +259,8 @@ function AppContent() {
           />
         )}
         <Inspector />
-        <NodeTopologyActions />
-        {rejectedEdit.length > 0 && (
+        {featureEnabled('editing') && <NodeTopologyActions />}
+        {featureEnabled('editing') && rejectedEdit.length > 0 && (
           <div className="edit-diagnostics" role="alert">
             <strong>Edit rejected</strong>
             <ul>
@@ -275,7 +276,7 @@ function AppContent() {
     ) : (
       <div className="no-selection">
         <p>No selection</p>
-        <GeneratedCityOptions />
+        {featureEnabled('generate') && <GeneratedCityOptions />}
         <ShowHints />
       </div>
     );

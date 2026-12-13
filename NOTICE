@@ -71,6 +71,20 @@ releases were Apache-2.0; the files bundled here are OFL-1.1.
 Used as a dependency: src/ui/app.css loads its Latin and Latin Extended woff2 files, regular and
 bold, and the build ships them with the app. The font files are unmodified.
 
+Geist and Geist Mono fonts (variable weight, Latin and Latin Extended web subsets)
+Source: https://github.com/vercel/geist-font
+License: SIL Open Font License 1.1; copyright 2024 The Geist Project Authors (see
+src/site/fonts/OFL-Geist.txt and OFL-GeistMono.txt).
+Bundled in src/site/fonts/geist-*.woff2 (TASK-530) and shipped with the front page and the docs
+page; the files are web subsets (as Google Fonts serves them), not otherwise changed.
+
+Cormorant Garamond font (italic 500, Latin and Latin Extended web subsets)
+Source: https://github.com/CatharsisFonts/Cormorant
+License: SIL Open Font License 1.1; copyright 2015 the Cormorant Project Authors (see
+src/site/fonts/OFL-CormorantGaramond.txt).
+Bundled in src/site/fonts/cormorant-garamond-*.woff2 (TASK-530) for the front page's one serif
+phrase; the files are web subsets (as Google Fonts serves them), not otherwise changed.
+
 Flightradar24 3D models (fr24-3d-models), from the FlightGear FGMEMBERS hangar
 Source: https://github.com/Flightradar24/fr24-3d-models at commit dd53267 (models/*.glb)
 License: GPL-2.0 (the repository's LICENSE; its README credits the FlightGear project,

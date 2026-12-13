@@ -1,9 +1,10 @@
-import { useMemo, useRef, useState } from 'react';
+import { useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { pointAtDistance } from '../../geo/polyline';
 import { generateGroupSignalProgram, generateSignalProgram } from '../../network/signal-program';
 import { compile, type CNode, type CompiledCity } from '../../network';
 import { crossingArms } from '../../network/crossings';
 import type { City, JunctionGroup, Node, SignalProgram } from '../../schema';
+import { featureEnabled } from '../features';
 import { useAppStore } from '../store';
 import { NumberField } from './number-field';
 import { PopoverButton } from '../controls';
@@ -151,6 +152,25 @@ function SignalDraft({ node, source, compiled, city, group }: Props & { city: Ci
         : [...phase.groups, roads],
     });
   }
+  // TASK-527: a build without editing shows the program (cycle, timeline, phases on the
+  // schematic) without its edits.
+  const editing = featureEnabled('editing');
+  /** A schematic arrow or crossing: a checkbox of the shown phase while editing, else a picture. */
+  const switchable = (checked: boolean, onToggle: () => void) =>
+    editing
+      ? {
+          role: 'checkbox',
+          tabIndex: 0,
+          'aria-checked': checked,
+          onClick: onToggle,
+          onKeyDown: (event: KeyboardEvent) => {
+            if (event.key === ' ' || event.key === 'Enter') {
+              event.preventDefault();
+              onToggle();
+            }
+          },
+        }
+      : {};
   const extent = node.radiusM * 2.5;
   const path = (points: { x: number; y: number }[]) =>
     points.map((p, i) => `${i ? 'L' : 'M'}${p.x - node.pos.x},${p.y - node.pos.y}`).join(' ');
@@ -162,32 +182,38 @@ function SignalDraft({ node, source, compiled, city, group }: Props & { city: Ci
         {draft.demandSplit &&
           (split ? ', split by demand' : ', split by demand when the run loads')}
       </p>
-      <label className="phase-pair">
-        <input
-          type="checkbox"
-          checked={draft.demandSplit ?? false}
-          onChange={(event) =>
-            setDraft(withFlag(draft, 'demandSplit', event.currentTarget.checked))
-          }
-        />
-        Split green by demand
-      </label>
-      <label className="phase-pair">
-        <input
-          type="checkbox"
-          checked={draft.actuated ?? false}
-          onChange={(event) => setDraft(withFlag(draft, 'actuated', event.currentTarget.checked))}
-        />
-        Actuated: end a green early when no one waits
-      </label>
-      <label className="phase-pair">
-        <input
-          type="checkbox"
-          checked={draft.turnOnRed ?? false}
-          onChange={(event) => setDraft({ ...draft, turnOnRed: event.currentTarget.checked })}
-        />
-        {city.drivingSide === 'right' ? 'Right' : 'Left'} turn on red
-      </label>
+      {editing && (
+        <>
+          <label className="phase-pair">
+            <input
+              type="checkbox"
+              checked={draft.demandSplit ?? false}
+              onChange={(event) =>
+                setDraft(withFlag(draft, 'demandSplit', event.currentTarget.checked))
+              }
+            />
+            Split green by demand
+          </label>
+          <label className="phase-pair">
+            <input
+              type="checkbox"
+              checked={draft.actuated ?? false}
+              onChange={(event) =>
+                setDraft(withFlag(draft, 'actuated', event.currentTarget.checked))
+              }
+            />
+            Actuated: end a green early when no one waits
+          </label>
+          <label className="phase-pair">
+            <input
+              type="checkbox"
+              checked={draft.turnOnRed ?? false}
+              onChange={(event) => setDraft({ ...draft, turnOnRed: event.currentTarget.checked })}
+            />
+            {city.drivingSide === 'right' ? 'Right' : 'Left'} turn on red
+          </label>
+        </>
+      )}
       <div className="signal-timeline" aria-label="Signal timeline">
         {draft.phases.map((_, index) => (
           <div
@@ -205,50 +231,52 @@ function SignalDraft({ node, source, compiled, city, group }: Props & { city: Ci
               {index + 1}
               <small>{seconds(greenOf(index))}s</small>
             </button>
-            <button
-              type="button"
-              className="signal-duration"
-              role="slider"
-              aria-label={`Phase ${index + 1} duration`}
-              aria-valuemin={0.1}
-              aria-valuenow={greenOf(index)}
-              aria-valuetext={`${seconds(greenOf(index))} seconds`}
-              onPointerDown={(event) => {
-                const width = event.currentTarget
-                  .closest('.signal-timeline')!
-                  .getBoundingClientRect().width;
-                drag.current = {
-                  x: event.clientX,
-                  duration: greenOf(index),
-                  secondsPerPixel: cycle / width,
-                };
-                event.currentTarget.setPointerCapture(event.pointerId);
-                setActive(index);
-              }}
-              onPointerMove={(event) => {
-                if (!drag.current) return;
-                const durationS = Math.max(
-                  0.1,
-                  Math.round(
-                    drag.current.duration +
-                      (event.clientX - drag.current.x) * drag.current.secondsPerPixel,
-                  ),
-                );
-                if (durationS !== greenOf(index)) changeGreen(index, durationS);
-              }}
-              onLostPointerCapture={() => {
-                drag.current = null;
-              }}
-              onPointerUp={(event) => event.currentTarget.releasePointerCapture(event.pointerId)}
-              onKeyDown={(event) => {
-                if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
-                event.preventDefault();
-                changeGreen(
-                  index,
-                  Math.max(0.1, greenOf(index) + (event.key === 'ArrowRight' ? 1 : -1)),
-                );
-              }}
-            />
+            {editing && (
+              <button
+                type="button"
+                className="signal-duration"
+                role="slider"
+                aria-label={`Phase ${index + 1} duration`}
+                aria-valuemin={0.1}
+                aria-valuenow={greenOf(index)}
+                aria-valuetext={`${seconds(greenOf(index))} seconds`}
+                onPointerDown={(event) => {
+                  const width = event.currentTarget
+                    .closest('.signal-timeline')!
+                    .getBoundingClientRect().width;
+                  drag.current = {
+                    x: event.clientX,
+                    duration: greenOf(index),
+                    secondsPerPixel: cycle / width,
+                  };
+                  event.currentTarget.setPointerCapture(event.pointerId);
+                  setActive(index);
+                }}
+                onPointerMove={(event) => {
+                  if (!drag.current) return;
+                  const durationS = Math.max(
+                    0.1,
+                    Math.round(
+                      drag.current.duration +
+                        (event.clientX - drag.current.x) * drag.current.secondsPerPixel,
+                    ),
+                  );
+                  if (durationS !== greenOf(index)) changeGreen(index, durationS);
+                }}
+                onLostPointerCapture={() => {
+                  drag.current = null;
+                }}
+                onPointerUp={(event) => event.currentTarget.releasePointerCapture(event.pointerId)}
+                onKeyDown={(event) => {
+                  if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+                  event.preventDefault();
+                  changeGreen(
+                    index,
+                    Math.max(0.1, greenOf(index) + (event.key === 'ArrowRight' ? 1 : -1)),
+                  );
+                }}
+              />
+            )}
             <span
               className="signal-amber"
               style={{ flexGrow: draft.amberS }}
@@ -262,44 +290,46 @@ function SignalDraft({ node, source, compiled, city, group }: Props & { city: Ci
           </div>
         ))}
       </div>
-      <div className="controls">
-        <button
-          type="button"
-          onClick={() => {
-            setDraft({ ...draft, phases: [...draft.phases, { durationS: 15, groups: [] }] });
-            setActive(draft.phases.length);
-          }}
-        >
-          Add phase
-        </button>
-        {crossings.length > 0 && (
+      {editing && (
+        <div className="controls">
           <button
             type="button"
             onClick={() => {
-              setDraft({
-                ...draft,
-                phases: [
-                  ...draft.phases,
-                  { durationS: 10, groups: [], walk: crossings.map((c) => c.walk) },
-                ],
-              });
+              setDraft({ ...draft, phases: [...draft.phases, { durationS: 15, groups: [] }] });
               setActive(draft.phases.length);
             }}
           >
-            Add pedestrian phase
+            Add phase
           </button>
-        )}
-        <button
-          type="button"
-          disabled={draft.phases.length === 1}
-          onClick={() => {
-            setDraft({ ...draft, phases: draft.phases.filter((_, i) => i !== active) });
-            setActive(Math.max(0, active - 1));
-          }}
-        >
-          Remove phase
-        </button>
-      </div>
+          {crossings.length > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                setDraft({
+                  ...draft,
+                  phases: [
+                    ...draft.phases,
+                    { durationS: 10, groups: [], walk: crossings.map((c) => c.walk) },
+                  ],
+                });
+                setActive(draft.phases.length);
+              }}
+            >
+              Add pedestrian phase
+            </button>
+          )}
+          <button
+            type="button"
+            disabled={draft.phases.length === 1}
+            onClick={() => {
+              setDraft({ ...draft, phases: draft.phases.filter((_, i) => i !== active) });
+              setActive(Math.max(0, active - 1));
+            }}
+          >
+            Remove phase
+          </button>
+        </div>
+      )}
       {!group && (
         <svg
           className="signal-schematic"
@@ -349,18 +379,9 @@ function SignalDraft({ node, source, compiled, city, group }: Props & { city: Ci
             return (
               <g
                 key={crossing.arm}
-                role="checkbox"
-                tabIndex={0}
                 aria-label={`${phaseName} crossing ${crossing.label}`}
-                aria-checked={checked}
                 className={`signal-crossing ${checked ? 'served' : ''}`}
-                onClick={() => toggleWalk(active, crossing)}
-                onKeyDown={(event) => {
-                  if (event.key === ' ' || event.key === 'Enter') {
-                    event.preventDefault();
-                    toggleWalk(active, crossing);
-                  }
-                }}
+                {...switchable(checked, () => toggleWalk(active, crossing))}
               >
                 <title>Crossing {crossing.label}</title>
                 {crossing.links.map((i) => (
@@ -380,18 +401,9 @@ function SignalDraft({ node, source, compiled, city, group }: Props & { city: Ci
             return (
               <g
                 key={`${roads.from}>${roads.to}`}
-                role="checkbox"
-                tabIndex={0}
                 aria-label={`${phaseName} arrow ${roads.from} → ${roads.to}`}
-                aria-checked={checked}
                 className={`signal-movement ${checked ? 'served' : ''} ${conflict ? 'conflict' : ''}`}
-                onClick={() => toggle(active, roads)}
-                onKeyDown={(event) => {
-                  if (event.key === ' ' || event.key === 'Enter') {
-                    event.preventDefault();
-                    toggle(active, roads);
-                  }
-                }}
+                {...switchable(checked, () => toggle(active, roads))}
               >
                 <title>
                   {roads.from} → {roads.to}
@@ -411,8 +423,9 @@ function SignalDraft({ node, source, compiled, city, group }: Props & { city: Ci
         </svg>
       )}
       <p className="muted">
-        {phaseName} · select arrows to switch road pairs
-        {crossings.length > 0 ? ' and crossings to switch walk green' : ''}
+        {phaseName}
+        {editing && ' · select arrows to switch road pairs'}
+        {editing && crossings.length > 0 ? ' and crossings to switch walk green' : ''}
       </p>
       <div className="signal-validation" aria-live="polite">
         {!trial.ok && (
@@ -437,131 +450,138 @@ function SignalDraft({ node, source, compiled, city, group }: Props & { city: Ci
           </details>
         )}
       </div>
-      <div className="controls">
-        <button
-          type="button"
-          disabled={!trial.ok || busy || draft === program}
-          onClick={() =>
-            void useAppStore
-              .getState()
-              .commit({ kind: 'setSignal', nodeId: node.id, signal: draft })
-          }
-        >
-          Apply signal program
-        </button>
-        <button
-          type="button"
-          disabled={draft === program}
-          onClick={() => {
-            setDraft(program);
-            setActive(0);
-          }}
-        >
-          Discard changes
-        </button>
-      </div>
-      <ul className="item-list phase-list">
-        {draft.phases.map((phase, index) => (
-          <li key={index}>
-            <NumberField
-              label={`Phase ${index + 1} green (s)`}
-              value={seconds(greenOf(index))}
-              min={0.1}
-              onCommit={(durationS) => changeGreen(index, durationS!)}
-            />
-            <PopoverButton label={`Phase ${index + 1} road pairs`} onOpen={() => setActive(index)}>
-              {crossings.length > 0 && (
-                <p className="muted">
-                  Walk green {phase.walk ? 'set by hand' : 'where no traffic leaves the arm'}
-                  {phase.walk && (
-                    <>
-                      {' '}
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setDraft((current) => ({
-                            ...current,
-                            phases: current.phases.map((p, i) =>
-                              i === index ? { durationS: p.durationS, groups: p.groups } : p,
-                            ),
-                          }));
-                        }}
-                      >
-                        Derive
-                      </button>
-                    </>
+      {editing && (
+        <>
+          <div className="controls">
+            <button
+              type="button"
+              disabled={!trial.ok || busy || draft === program}
+              onClick={() =>
+                void useAppStore
+                  .getState()
+                  .commit({ kind: 'setSignal', nodeId: node.id, signal: draft })
+              }
+            >
+              Apply signal program
+            </button>
+            <button
+              type="button"
+              disabled={draft === program}
+              onClick={() => {
+                setDraft(program);
+                setActive(0);
+              }}
+            >
+              Discard changes
+            </button>
+          </div>
+          <ul className="item-list phase-list">
+            {draft.phases.map((phase, index) => (
+              <li key={index}>
+                <NumberField
+                  label={`Phase ${index + 1} green (s)`}
+                  value={seconds(greenOf(index))}
+                  min={0.1}
+                  onCommit={(durationS) => changeGreen(index, durationS!)}
+                />
+                <PopoverButton
+                  label={`Phase ${index + 1} road pairs`}
+                  onOpen={() => setActive(index)}
+                >
+                  {crossings.length > 0 && (
+                    <p className="muted">
+                      Walk green {phase.walk ? 'set by hand' : 'where no traffic leaves the arm'}
+                      {phase.walk && (
+                        <>
+                          {' '}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setDraft((current) => ({
+                                ...current,
+                                phases: current.phases.map((p, i) =>
+                                  i === index ? { durationS: p.durationS, groups: p.groups } : p,
+                                ),
+                              }));
+                            }}
+                          >
+                            Derive
+                          </button>
+                        </>
+                      )}
+                    </p>
                   )}
-                </p>
-              )}
-              {crossings.map((crossing) => (
-                <label className="phase-pair" key={crossing.arm}>
-                  <input
-                    type="checkbox"
-                    aria-label={`Phase ${index + 1} crossing ${crossing.label}`}
-                    checked={walkGreen(index, crossing)}
-                    onChange={() => {
-                      setActive(index);
-                      toggleWalk(index, crossing);
-                    }}
-                  />
-                  Walk: {crossing.label}
-                </label>
-              ))}
-              {[...groups.values()].map(({ roads }) => (
-                <label className="phase-pair" key={`${roads.from}>${roads.to}`}>
-                  <input
-                    type="checkbox"
-                    aria-label={`Phase ${index + 1} movement ${roads.from} → ${roads.to}`}
-                    checked={phase.groups.some((g) => sameGroup(g, roads))}
-                    onChange={() => {
-                      setActive(index);
-                      toggle(index, roads);
-                    }}
-                  />
-                  {roads.from} → {roads.to}
-                </label>
-              ))}
-            </PopoverButton>
-          </li>
-        ))}
-      </ul>
-      <div className="edit-fields">
-        <NumberField
-          label="Amber (s)"
-          value={draft.amberS}
-          onCommit={(amberS) => setDraft({ ...draft, amberS: amberS! })}
-        />
-        <NumberField
-          label="All red (s)"
-          value={draft.allRedS}
-          onCommit={(allRedS) => setDraft({ ...draft, allRedS: allRedS! })}
-        />
-        <NumberField
-          label="Offset (s)"
-          value={draft.offsetS}
-          min={-Number.MAX_VALUE}
-          onCommit={(offsetS) => setDraft({ ...draft, offsetS: offsetS! })}
-        />
-      </div>
-      <button
-        type="button"
-        onClick={() => {
-          setDraft(
-            group
-              ? generateGroupSignalProgram(group.id, compiled, [])
-              : generateSignalProgram(
-                  city,
-                  source,
-                  compiled.roads.filter((r) => r.to === node.idx).length,
-                  compiled,
-                  [],
-                ),
-          );
-          setActive(0);
-        }}
-      >
-        Generate default program
-      </button>
+                  {crossings.map((crossing) => (
+                    <label className="phase-pair" key={crossing.arm}>
+                      <input
+                        type="checkbox"
+                        aria-label={`Phase ${index + 1} crossing ${crossing.label}`}
+                        checked={walkGreen(index, crossing)}
+                        onChange={() => {
+                          setActive(index);
+                          toggleWalk(index, crossing);
+                        }}
+                      />
+                      Walk: {crossing.label}
+                    </label>
+                  ))}
+                  {[...groups.values()].map(({ roads }) => (
+                    <label className="phase-pair" key={`${roads.from}>${roads.to}`}>
+                      <input
+                        type="checkbox"
+                        aria-label={`Phase ${index + 1} movement ${roads.from} → ${roads.to}`}
+                        checked={phase.groups.some((g) => sameGroup(g, roads))}
+                        onChange={() => {
+                          setActive(index);
+                          toggle(index, roads);
+                        }}
+                      />
+                      {roads.from} → {roads.to}
+                    </label>
+                  ))}
+                </PopoverButton>
+              </li>
+            ))}
+          </ul>
+          <div className="edit-fields">
+            <NumberField
+              label="Amber (s)"
+              value={draft.amberS}
+              onCommit={(amberS) => setDraft({ ...draft, amberS: amberS! })}
+            />
+            <NumberField
+              label="All red (s)"
+              value={draft.allRedS}
+              onCommit={(allRedS) => setDraft({ ...draft, allRedS: allRedS! })}
+            />
+            <NumberField
+              label="Offset (s)"
+              value={draft.offsetS}
+              min={-Number.MAX_VALUE}
+              onCommit={(offsetS) => setDraft({ ...draft, offsetS: offsetS! })}
+            />
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              setDraft(
+                group
+                  ? generateGroupSignalProgram(group.id, compiled, [])
+                  : generateSignalProgram(
+                      city,
+                      source,
+                      compiled.roads.filter((r) => r.to === node.idx).length,
+                      compiled,
+                      [],
+                    ),
+              );
+              setActive(0);
+            }}
+          >
+            Generate default program
+          </button>
+        </>
+      )}
     </div>
   );
 }
