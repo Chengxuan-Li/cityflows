@@ -120,6 +120,10 @@ export interface Look {
     softShade?: boolean;
     /** A mild focal blur with the tone curve on, when the focal blur setting is off. */
     tiltShift?: number;
+    /** Airside lines under 1.5 pixels fade by coverage, as in Standard (markings.ts
+     * `thinPaint`), and take the element of the ground under them. Without it they are widened
+     * only: a faint line would still draw ink edges where the element changes. */
+    thinPaintFade?: boolean;
   };
   /** Street lamps: the pools' size and brightness and the halos' brightness, over the map's. */
   lamps?: { poolScale: number; poolGlow: number; haloGlow: number };
@@ -1219,6 +1223,7 @@ export const looks: Record<DrawnStyle, Look> = {
     frame: {
       outline: 0.06,
       haze: true,
+      thinPaintFade: true,
       drawn: false,
       nightSky: 0x0d1420,
       glowFloor: (night) => 1.0 - 0.45 * night,

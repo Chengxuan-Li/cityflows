@@ -644,9 +644,12 @@ export class StylePass {
       windowed: false,
     };
     const copy = source.clone();
-    // TASK-523: thin paint's fade is the Standard frame's (markings.ts `thinPaint`): here the
-    // alpha carries the element.
-    if (source.userData.thinPaint) {
+    // TASK-523: thin paint (markings.ts `thinPaint`) fades by coverage in the Standard frame. Here
+    // the alpha carries the element: a style that fades it too (the model city) writes the
+    // coverage to alpha and keeps the element of the ground under the line, by the source's
+    // blending; the others draw it widened only.
+    const fade = Boolean(source.userData.thinPaint) && Boolean(look.frame.thinPaintFade);
+    if (source.userData.thinPaint && !fade) {
       copy.alphaToCoverage = false;
       copy.blending = NormalBlending;
     }
@@ -688,6 +691,11 @@ export class StylePass {
         (e === 'water' ? waterHead : '') +
         shader.fragmentShader.slice(0, at) +
         fragmentTail(style, { ...part, windowed: windowed && !!look.seeded, weather: weatherOf() });
+      if (fade) {
+        const end = shader.fragmentShader.lastIndexOf('}');
+        shader.fragmentShader =
+          shader.fragmentShader.slice(0, end) + 'gl_FragColor.a = vPaintCover;\n}';
+      }
     };
     const original = source.customProgramCacheKey();
     // TASK-524: the kind its source weathers as (wet-snow.ts weatherMaterial), once it has one.
