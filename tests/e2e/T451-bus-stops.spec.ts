@@ -5,7 +5,14 @@ import { defaultScenario } from '../../src/fixtures/scenarios';
 import { transitTown } from '../../src/fixtures/transit-plan';
 import { compile } from '../../src/network';
 import { placeBusStops } from '../../src/render/bus-stops';
-import { button, clickWorld, pageErrors, sidebarSection } from './helpers';
+import {
+  button,
+  clickWorld,
+  closeSidebarOverlay,
+  openPage,
+  pageErrors,
+  toggleLayers,
+} from './helpers';
 
 // TASK-451: bus stops on the map, on a small synthetic city with an operations plan.
 
@@ -67,8 +74,9 @@ test('selecting a stop shows its name and bay', async ({ page }) => {
   await clickWorld(page, { x: 60, y: 60 });
   await expect(inspector).toBeHidden();
 
-  await (await sidebarSection(page, 'Layers')).click();
+  await toggleLayers(page);
   await page.getByRole('checkbox', { name: 'Bus stops', exact: true }).uncheck();
+  await toggleLayers(page);
   await expect(map).toHaveAttribute(
     'data-bus-stops',
     JSON.stringify({ stops: 0, shelters: 0, bays: 0 }),
@@ -86,8 +94,11 @@ test('selecting a stop shows its name and bay', async ({ page }) => {
   await expect(map).toHaveAttribute('data-bus-stops');
   await expect(button(page, 'Play')).toBeEnabled();
   const places = page.getByRole('checkbox', { name: 'Places and access', exact: true });
-  if (!(await places.isVisible())) await (await sidebarSection(page, 'Debug views')).click();
+  // TASK-531: the debug views are on the Develop page, under Debug (open with ?debug).
+  if (!(await places.isVisible())) await openPage(page, 'Develop');
+  if (!(await places.isVisible())) await button(page, 'Debug').click();
   await places.check();
+  await closeSidebarOverlay(page);
   await clickWorld(page, { x: 60, y: 60 });
   await expect(inspector.getByRole('heading', { name: 'Old Mill' })).toBeVisible();
   await expect(inspector).toContainText('wrong side of the roads');

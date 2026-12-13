@@ -8,7 +8,6 @@ import {
   fillsMap,
   importOsm,
   pageErrors,
-  sidebarSection,
   toggleLayers,
   toolbarAction,
 } from './helpers';
@@ -216,7 +215,7 @@ test('T62 cached paint keeps camera changes, selection, resize and rail edges vi
     await next.goto('/?city=grid5x5');
     await expect(button(next, 'Play')).toBeEnabled();
     await importOsm(next, 'fixtures/osm/munich-donnersberger.osm');
-    await (await sidebarSection(next, 'Layers')).click();
+    await toggleLayers(next);
     const layers = next.getByRole('region', { name: 'Map layers' });
     for (const label of ['Basemap', 'Entrances and exits', 'Terrain'])
       await layers.getByLabel(label, { exact: true }).uncheck();
@@ -265,8 +264,10 @@ test('T62 cached paint keeps camera changes, selection, resize and rail edges vi
     ['selected', 1.6, 40, 0],
     ['rotated', 3.2, 45, 70],
     ['far', 0.55, 55, 180],
-    ['resized', 2.5, 40, 25],
-    ['dpr', 1.6, 40, 0],
+    // Resized and at two pixels a point the camera stays beyond the 3D track's 240 m, so these
+    // two still test the cache (TASK-532; they were 2.5 and 1.6).
+    ['resized', 1.1, 40, 25],
+    ['dpr', 0.8, 40, 0],
     ['pan', 1.6, 40, 0],
     ['large', 1.6, 40, 0],
   ] as const) {
@@ -358,9 +359,13 @@ test('T62 cached paint keeps camera changes, selection, resize and rail edges vi
         restore: name === 'restored',
       },
     );
+    // The cache steps aside where the 3D track stands near the camera (TASK-532).
+    const detail = JSON.parse((await canvas.getAttribute('data-track-detail'))!) as {
+      shown: number;
+    };
     await expect(canvas).toHaveAttribute(
       'data-rail-paint',
-      cacheBackend && name !== 'large' ? 'cached' : 'mesh',
+      cacheBackend && name !== 'large' && !detail.shown ? 'cached' : 'mesh',
     );
     const [original, cached] = images.map((image) => Buffer.from(image.split(',')[1]!, 'base64'));
     await writeFile(info.outputPath(`${name}-mesh.png`), original!);
@@ -383,6 +388,7 @@ test('T62 cached paint keeps camera changes, selection, resize and rail edges vi
     reports.push({
       name,
       backend,
+      trackDetail: detail.shown,
       width: a.width,
       height: a.height,
       pixels,
@@ -403,7 +409,7 @@ test('T62 cached paint keeps camera changes, selection, resize and rail edges vi
     expect(totalDelta / pixels, `${name}: palette and coverage`).toBeLessThan(0.3);
   }
   // The window is 800 px wide here, where the sidebar floats and starts closed.
-  await (await sidebarSection(page, 'Layers')).click();
+  await toggleLayers(page);
   const terrain = page
     .getByRole('region', { name: 'Map layers' })
     .getByLabel('Terrain', { exact: true });

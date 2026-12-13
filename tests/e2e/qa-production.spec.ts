@@ -87,7 +87,8 @@ test('T527 public build hides unfinished features and still plays', async ({ pag
   await expect(
     page.getByRole('heading', { name: 'Freiburg im Breisgau', exact: true }),
   ).toBeVisible();
-  await expect(button(page, 'Play')).toBeEnabled();
+  // A computer opens the city playing (TASK-529).
+  await expect(button(page, 'Pause')).toBeEnabled({ timeout: 60_000 });
   await expect(page.getByRole('navigation', { name: 'Toolbox' })).toHaveCount(0);
   await expect(page.getByRole('combobox', { name: 'Tool' })).toHaveCount(0);
   for (const name of ['Import', 'Open', 'Save', 'Undo', 'Redo'])
@@ -115,8 +116,9 @@ test('T527 public build hides unfinished features and still plays', async ({ pag
   await page.keyboard.press('Escape');
   const clock = page.getByLabel('Simulation clock', { exact: true });
   const start = await clock.innerText();
-  await button(page, 'Play').click();
   await expect(clock).not.toHaveText(start);
   await button(page, 'Pause').click();
+  await button(page, 'Play').click();
+  await expect(button(page, 'Pause')).toBeEnabled();
   expect(errors).toEqual([]);
 });
