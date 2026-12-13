@@ -76,8 +76,10 @@ jobs:
         run: |
           mv release-src/dist site
           mv preview-src/dist site/preview
-          sed -i 's|<head>|<head>\n    <meta name="robots" content="noindex" />|' site/preview/index.html
-          grep -q '<meta name="robots" content="noindex" />' site/preview/index.html
+          for page in site/preview/*.html; do
+            sed -i 's|<head>|<head>\n    <meta name="robots" content="noindex" />|' "$page"
+            grep -q '<meta name="robots" content="noindex" />' "$page"
+          done
           du -sh site site/preview
       - name: Job summary
         env:
