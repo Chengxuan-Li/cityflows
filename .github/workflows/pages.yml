@@ -34,7 +34,10 @@ jobs:
         id: release
         working-directory: preview-src
         run: |
-          git fetch --depth=1 origin '+refs/tags/release-*:refs/tags/release-*'
+          # Before the first release there is no tag to fetch, and a fetch of a missing ref fails.
+          if git ls-remote --exit-code --tags origin 'release-*' > /dev/null; then
+            git fetch --depth=1 origin '+refs/tags/release-*:refs/tags/release-*'
+          fi
           tag=$(git tag -l 'release-*' --sort=-creatordate | head -n 1)
           if [ -n "$tag" ]; then
             echo "sha=$(git rev-parse "$tag^{commit}")" >> "$GITHUB_OUTPUT"
