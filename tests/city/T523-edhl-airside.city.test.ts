@@ -69,7 +69,7 @@ test(
 );
 
 test(
-  "a day's schedule at EDHL uses only aircraft that fit its stands, and its morning runs clear",
+  "a day's schedule at EDHL uses only aircraft that fit its stands, and the whole day flies clear",
   () => {
     const { city } = edhl();
     const result = compile(city);
@@ -93,7 +93,7 @@ test(
       name: 'EDHL',
       seed: 1,
       startS: 6 * 3600,
-      endS: 11 * 3600,
+      endS: 23.5 * 3600,
       demand: {
         seed: 1,
         personsPerResident: 0,
@@ -123,8 +123,13 @@ test(
     const metrics = engine.metrics().aircraft!;
     expect(conflicts).toBe(0);
     expect(metrics.stuck).toBe(0);
-    expect(metrics.landed).toBeGreaterThan(2);
-    expect(metrics.departed).toBeGreaterThan(2);
+    // Every movement of the day flies by the curfew's first hour (06:00 to 22:00, 30 movements).
+    // 2026-12-13: the GA apron's stand, laid out for code A, was given code C, so a PC24 parked
+    // there overnight stood across the way in to Apron 1 and the B738 due 21:14 never landed.
+    const day = engine.metrics().flights!;
+    expect(day.scheduled).toBe(30);
+    expect(day.completed).toBe(day.scheduled);
+    expect(metrics.landed + metrics.departed).toBe(day.scheduled);
   },
   limit(300_000),
 );
