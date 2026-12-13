@@ -70,7 +70,7 @@ async function capture(
 ) {
   const records = [];
   if ((await button(page, '3D').getAttribute('aria-pressed')) === 'true')
-    await button(page, '3D').click();
+    await button(page, '2D').click();
   await expect(page.getByLabel('City map', { exact: true })).toHaveAttribute(
     'aria-hidden',
     'false',

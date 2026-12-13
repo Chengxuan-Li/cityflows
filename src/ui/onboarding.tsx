@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react';
+import { MenuItem } from './controls';
 import { featureEnabled, type Feature } from './features';
 import { labels } from './shortcuts';
 import { useAppStore } from './store';
@@ -43,12 +44,17 @@ const beside = (selector: string, text: string, side: Side): Spot | null => {
 const allHints: Hint[] = [
   {
     text: 'Choose a city to start from.',
-    locate: () => beside('.toolbar button', 'New', 'below'),
+    // TASK-531: the public site's way to another city is the Cities link; a preview build has New.
+    locate: () =>
+      beside('.toolbar button', 'New', 'below') ?? beside('.toolbar a', 'Cities', 'below'),
     done: (state, start) => state.session?.engine !== start.session?.engine,
   },
   {
     text: 'Press Play to start the day.',
-    locate: () => beside('.run-controls button', 'Play', 'below'),
+    // TASK-531: one button that reads Pause once playing.
+    locate: () =>
+      beside('.run-controls button', 'Play', 'below') ??
+      beside('.run-controls button', 'Pause', 'below'),
     done: (state) => state.run?.status === 'playing',
   },
   {
@@ -61,27 +67,29 @@ const allHints: Hint[] = [
     feature: 'editing',
     locate: () => {
       const ring = streetSettings();
-      return ring ? { anchor: ring, side: 'left', ring } : onMap();
+      // TASK-531: the details panel floats at the left, so the card stands to its right.
+      return ring ? { anchor: ring, side: 'right', ring } : onMap();
     },
     done: () => (streetSettings()?.parentElement as HTMLDetailsElement | undefined)?.open === true,
   },
   {
     text: 'Restart to replay the day with your edits.',
     feature: 'editing',
-    locate: () => beside('.run-controls button', 'Restart', 'below'),
+    // Restart sits in the speed menu.
+    locate: () => beside('.run-controls button', 'Speed', 'below'),
     done: (_state, _start, clicked) =>
-      clicked !== null && clicked.closest('button') === find('.run-controls button', 'Restart'),
+      clicked?.closest('button')?.classList.contains('restart-item') === true,
   },
   {
     text: 'Compare runs before and after an edit.',
     feature: 'compare',
-    locate: () => beside('.sidebar button', 'Compare', 'right'),
+    locate: () => beside('.toolbar button', 'Develop', 'below'),
     done: (state) => state.compareOpen,
   },
   {
-    text: 'Open Layers for the appearance and labels.',
-    locate: () => beside('.sidebar button', 'Layers', 'right'),
-    done: (state) => state.layersOpen,
+    text: 'Open Show for the layers and labels.',
+    locate: () => beside('.toolbar button', 'Show', 'below'),
+    done: (state) => state.panel === 'show',
   },
   {
     text: `Press ${labels('commandMenu')[0]} to find any command.`,
@@ -167,14 +175,12 @@ function go(next: number | null) {
   useAppStore.setState({ hintStep: finished ? null : next });
 }
 
-/** Reopens the hints; it sits in the empty inspector, so a selection hides it. */
-export function ShowHints() {
+/** Help › Show hints: reopens the hints. */
+export function ShowHintsItem() {
   const step = useAppStore((state) => state.hintStep);
-  return step === null ? (
-    <button className="show-hints" onClick={() => go(0)}>
-      Show hints
-    </button>
-  ) : null;
+  // While a hint shows, there is nothing to reopen.
+  if (step !== null) return null;
+  return <MenuItem icon="help" label="Show hints" onClick={() => go(0)} />;
 }
 
 export function Onboarding() {

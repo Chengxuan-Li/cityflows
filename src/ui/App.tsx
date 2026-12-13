@@ -1,10 +1,5 @@
-import {
-  useEffect,
-  useLayoutEffect,
-  useState,
-  useSyncExternalStore,
-  type CSSProperties,
-} from 'react';
+import { useEffect, useLayoutEffect, useSyncExternalStore } from 'react';
+import { uiThemeKey } from '../site/theme';
 import { BusStopInspector } from './inspector/bus-stop';
 import { LineInspector } from './inspector/line';
 import { NodeInspector } from './inspector/node';
@@ -24,15 +19,15 @@ import { PersonInspector } from './inspector/person';
 import { resolveAppearance, useAppearance } from './appearance-store';
 import { CommandMenu, ShortcutSheet } from './command-menu';
 import { installShortcuts } from './commands';
-import { CloseButton, ResizeHandle } from './controls';
+import { CloseButton } from './controls';
 import { featureEnabled } from './features';
 import { InspectorSheet } from './inspector-sheet';
 import { LoadingScreen } from './loading-screen';
 import { MapView } from './map-view';
-import { GeneratedCityOptions } from './new-city/form';
-import { Onboarding, ShowHints } from './onboarding';
-import { StatusBar } from './run-bar';
-import { Sidebar } from './sidebar';
+import { Onboarding } from './onboarding';
+import { MapCorners } from './run-bar';
+import { SidePanel } from './side-panel';
+import { ToolOptions } from './tool-options';
 import { useAppStore } from './store';
 import { TopBar } from './top-bar';
 import { useVisual } from './lighting-store';
@@ -150,31 +145,6 @@ function Inspector() {
   }
 }
 
-const widths = { min: 220, max: 440 };
-
-/** A sidebar's width, remembered per viewer; storage can be blocked (private windows), and the
- *  width then lasts for the visit. */
-function useStoredWidth(key: string, initial: number) {
-  const [width, setWidth] = useState(() => {
-    try {
-      const stored = Number(localStorage.getItem(key));
-      return stored >= widths.min && stored <= widths.max ? stored : initial;
-    } catch {
-      return initial;
-    }
-  });
-  function change(next: number | null) {
-    setWidth(next ?? initial);
-    try {
-      if (next === null) localStorage.removeItem(key);
-      else localStorage.setItem(key, String(next));
-    } catch {
-      return;
-    }
-  }
-  return [width, change] as const;
-}
-
 /** The phone layout of app.css (its `@media (max-width: 600px)` rules). */
 const phoneQuery = '(max-width: 600px)';
 
@@ -189,24 +159,44 @@ function usePhone() {
   );
 }
 
-/** TASK-166: puts the resolved appearance on the root element, where app.css swaps the tokens. The
+/** TASK-166, TASK-531: puts the interface's appearance on the root element, where app.css swaps the
+ *  tokens: the light/dark switch, the system before any choice, or (opt-in) the city's light. The
  *  selector re-renders only when the answer changes, not on every clock tick. */
 function useDocumentAppearance() {
-  const { settings, systemDark } = useAppearance();
+  const { settings, theme, systemDark } = useAppearance();
   const lighting = useVisual((state) => state.visual);
-  const dark = useAppStore(
-    (state) =>
-      resolveAppearance(
-        settings,
-        systemDark,
-        lighting,
-        state.run?.timeS,
-        state.session?.project.city.geo?.origin,
-      ).dark,
+  const dark = useAppStore((state) =>
+    resolveAppearance(
+      settings,
+      theme,
+      systemDark,
+      lighting,
+      state.run?.timeS,
+      state.session?.project.city.geo?.origin,
+    ),
   );
   useLayoutEffect(() => {
     document.documentElement.dataset.appearance = dark ? 'dark' : 'light';
   }, [dark]);
+  // Another tab's switch.
+  useEffect(() => {
+    const changed = (event: StorageEvent) => {
+      if (event.key === uiThemeKey)
+        useAppearance.setState({
+          theme: event.newValue === 'dark' || event.newValue === 'light' ? event.newValue : null,
+        });
+    };
+    addEventListener('storage', changed);
+    return () => removeEventListener('storage', changed);
+  }, []);
+}
+
+/** The map's labels draw in Arimo (src/render); the interface no longer uses it, so the page
+ *  loads it itself before the first labels. */
+function useMapFonts() {
+  useEffect(() => {
+    void Promise.all([document.fonts.load('13px Arimo'), document.fonts.load('bold 13px Arimo')]);
+  }, []);
 }
 
 export function App() {
@@ -219,6 +209,7 @@ export function App() {
 
 function AppContent() {
   useDocumentAppearance();
+  useMapFonts();
   useEffect(() => {
     if (window.cityflows) {
       window.cityflows.city = () => useAppStore.getState().session!.project.city;
@@ -239,100 +230,72 @@ function AppContent() {
   const error = useAppStore((state) => state.error);
   const rejectedEdit = useAppStore((state) => state.rejectedEdit);
   const selection = useAppStore((state) => state.selection);
+  const tool = useAppStore((state) => state.tool);
   const airport = useAppStore((state) => state.session?.compiled.airside !== undefined);
-  const sidebarOpen = useAppStore((state) => state.sidebarOpen);
-  const inspectorOpen = useAppStore((state) => state.inspectorOpen);
   const phone = usePhone();
-  const [sidebarWidth, setSidebarWidth] = useStoredWidth('cityflows.sidebarWidth', 272);
-  const [inspectorWidth, setInspectorWidth] = useStoredWidth('cityflows.inspectorWidth', 280);
 
   useEffect(installShortcuts, []);
 
-  const inspector =
-    selection || (airport && !phone) ? (
-      <aside className="inspector" id="inspector" aria-label="Inspector">
-        {!phone && selection && (
-          <CloseButton
-            label="Close inspector"
-            className="close-sheet"
-            onClick={() => useAppStore.getState().select(null)}
-          />
-        )}
+  const rejected = featureEnabled('editing') && rejectedEdit.length > 0;
+  // TASK-531: the details panel floats at the map's left while something is selected (or a
+  // drawing tool is active, with its options); at an airport it shows the flight board, as the
+  // inspector did, and Data › Flights opens it on a phone.
+  const inspector = (selection || rejected || tool !== 'select' || (airport && !phone)) && (
+    <aside className="inspector" id="inspector" aria-label="Inspector">
+      {!phone && (
+        <div className="panel-head">
+          <span className="ui-label">{selection || tool === 'select' ? 'Details' : 'Tool'}</span>
+          {selection && (
+            <CloseButton
+              label="Close inspector"
+              onClick={() => useAppStore.getState().select(null)}
+            />
+          )}
+        </div>
+      )}
+      {selection || tool === 'select' ? (
         <Inspector />
-        {featureEnabled('editing') && <NodeTopologyActions />}
-        {featureEnabled('editing') && rejectedEdit.length > 0 && (
-          <div className="edit-diagnostics" role="alert">
-            <strong>Edit rejected</strong>
-            <ul>
-              {rejectedEdit
-                .filter(({ severity }) => severity === 'error')
-                .map(({ message }, index) => (
-                  <li key={index}>{message}</li>
-                ))}
-            </ul>
-          </div>
-        )}
-      </aside>
-    ) : (
-      <div className="no-selection">
-        <p>No selection</p>
-        {featureEnabled('generate') && <GeneratedCityOptions />}
-        <ShowHints />
-      </div>
-    );
+      ) : (
+        featureEnabled('editing') && <ToolOptions />
+      )}
+      {featureEnabled('editing') && <NodeTopologyActions />}
+      {rejected && (
+        <div className="edit-diagnostics" role="alert">
+          <strong>Edit rejected</strong>
+          <ul>
+            {rejectedEdit
+              .filter(({ severity }) => severity === 'error')
+              .map(({ message }, index) => (
+                <li key={index}>{message}</li>
+              ))}
+          </ul>
+        </div>
+      )}
+    </aside>
+  );
 
   return (
-    <div
-      className="app"
-      style={
-        {
-          '--sidebar-width': `${sidebarWidth}px`,
-          '--inspector-width': `${inspectorWidth}px`,
-        } as CSSProperties
-      }
-    >
+    <div className="app">
       <TopBar />
-      {sidebarOpen && <Sidebar />}
-      {sidebarOpen && (
-        <ResizeHandle
-          label="Sidebar width"
-          edge="end"
-          className="sidebar-edge"
-          value={sidebarWidth}
-          {...widths}
-          onChange={setSidebarWidth}
-          onReset={() => setSidebarWidth(null)}
-        />
-      )}
       <main className="map-view" aria-label="Map">
         <MapView />
+        <MapCorners />
         <LoadingScreen />
         {error && (
           <div className="map-error" role="alert">
             {error}
           </div>
         )}
+        {inspector &&
+          (phone && selection ? (
+            <InspectorSheet>{inspector}</InspectorSheet>
+          ) : (
+            <div id="inspector-column" className="inspector-column">
+              {inspector}
+            </div>
+          ))}
+        <SidePanel />
       </main>
-      {inspectorOpen && (
-        <ResizeHandle
-          label="Inspector width"
-          edge="start"
-          className="inspector-edge"
-          value={inspectorWidth}
-          {...widths}
-          onChange={setInspectorWidth}
-          onReset={() => setInspectorWidth(null)}
-        />
-      )}
-      {inspectorOpen &&
-        (phone && selection ? (
-          <InspectorSheet>{inspector}</InspectorSheet>
-        ) : (
-          <div id="inspector-column" className="inspector-column">
-            {inspector}
-          </div>
-        ))}
-      <StatusBar />
       <Onboarding />
       <CommandMenu />
       <ShortcutSheet />

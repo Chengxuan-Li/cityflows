@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { button, pageErrors, sidebarSection, stateHash } from './helpers';
+import { button, openPage, pageErrors, stateHash } from './helpers';
 
 // TASK-400: developer tools turn on the sidebar's Debug section. Rendered view off with Road graph
 // and Wireframe leaves only those on the plain canvas; Shading Unlit colour and back to Normal
@@ -53,14 +53,13 @@ test('V400 debug views: rendered view off, road graph and wireframe, unlit shadi
   await expect(page.locator('.debug-overlay')).toHaveCount(0);
   expect(await view.getAttribute('data-debug-rendered')).toBeNull();
 
-  // The switch sits in Visual quality's Render section; the Debug section follows it.
-  await (await sidebarSection(page, 'Visual quality')).click();
-  const quality = page.getByRole('region', { name: 'Visual quality' });
-  await quality.getByRole('button', { name: 'Render', exact: true }).click();
-  const tools = quality.getByRole('switch', { name: 'Developer tools' });
-  await expect(button(page, 'Debug')).toHaveCount(0);
-  await tools.check();
+  // TASK-531: the switch sits in Develop › Debug, the debug views under it.
+  await openPage(page, 'Develop');
+  await button(page, 'Debug').click();
+  const tools = page.locator('#side-panel').getByRole('switch', { name: 'Developer tools' });
   const debug = page.getByRole('region', { name: 'Debug views' });
+  await expect(debug).toHaveCount(0);
+  await tools.check();
   await expect(debug).toBeVisible();
   await expect(view).toHaveAttribute('data-debug-rendered', 'true');
   await expect(view).toHaveAttribute('data-debug-shading', 'normal');
@@ -76,7 +75,9 @@ test('V400 debug views: rendered view off, road graph and wireframe, unlit shadi
   await expect
     .poll(async () => JSON.parse((await view.getAttribute('data-debug-items')) ?? '{}').roadGraph)
     .toBeGreaterThan(0);
-  expect(await changed(page, before, await frame(page))).toBeGreaterThan(0.2);
+  // TASK-531: the panels float over the map, so the 3D view keeps the window's width and shows
+  // more of the plain ground round the city than beside the old sidebar and inspector (0.2).
+  expect(await changed(page, before, await frame(page))).toBeGreaterThan(0.1);
 
   await debug.getByRole('checkbox', { name: 'Rendered view', exact: true }).check();
   await debug.getByRole('checkbox', { name: 'Road graph', exact: true }).uncheck();
@@ -98,7 +99,7 @@ test('V400 debug views: rendered view off, road graph and wireframe, unlit shadi
 
   // In 2D the 3D-only views are hidden, not disabled.
   await tools.check();
-  await button(page, '3D').click();
+  await button(page, '2D').click();
   await expect(debug.getByRole('checkbox', { name: 'Road graph', exact: true })).toBeVisible();
   await expect(debug.getByRole('checkbox', { name: 'Wireframe', exact: true })).toHaveCount(0);
   await expect(shading.locator('option')).toHaveText(['Normal', 'Heights and grades']);

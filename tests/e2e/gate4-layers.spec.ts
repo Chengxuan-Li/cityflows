@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { button, data, panelTab, toggleLayers, toolbarAction } from './helpers';
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import type { City, Scenario } from '../../src/schema';
@@ -11,7 +12,7 @@ test('layer toggles leave the simulation unchanged; minute charts show the morni
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));
   await page.goto('/?city=grid5x5');
-  await expect(page.getByRole('button', { name: 'Play', exact: true })).toBeEnabled();
+  await expect(button(page, 'Play')).toBeEnabled();
   const fixture = JSON.parse(
     await readFile(
       new URL('../../fixtures/projects/grid5x5.cityflows.json', import.meta.url),
@@ -43,7 +44,7 @@ test('layer toggles leave the simulation unchanged; minute charts show the morni
     .toBe(4000);
   await page.evaluate(() => window.cityflows!.step(6000));
   const hash = await page.evaluate(() => window.cityflows!.hash());
-  await page.getByRole('button', { name: 'Layers', exact: true }).click();
+  await toggleLayers(page);
   const layers = page.getByRole('region', { name: 'Map layers' });
   await expect(layers.getByLabel('Road classes', { exact: true })).not.toBeChecked();
   // Wait for the paused snapshot throttle before comparing presentation-only changes.
@@ -51,7 +52,7 @@ test('layer toggles leave the simulation unchanged; minute charts show the morni
   const screenshotOptions = {
     // The floating sheet can paint outside its box after a checkbox scrolls into view.
     style: '.layers-sheet { opacity: 0 !important; }',
-    mask: [page.getByRole('button', { name: 'Layers', exact: true })],
+    mask: [page.locator('#side-panel')],
   };
   const asphalt = await page.getByLabel('City map', { exact: true }).screenshot(screenshotOptions);
   await layers.getByLabel('Road classes', { exact: true }).check();
@@ -76,12 +77,15 @@ test('layer toggles leave the simulation unchanged; minute charts show the morni
     expect(await page.evaluate(() => window.cityflows!.hash())).toBe(hash);
     await checkbox.click();
   }
-  await layers.getByLabel('Road speeds', { exact: true }).check();
-  await layers.getByLabel('Queues', { exact: true }).check();
-  await page.getByRole('button', { name: 'Layers', exact: true }).click();
+  await toggleLayers(page);
+  // TASK-531: the data views are on the Data page.
+  await data(page);
+  await page.getByLabel('Road speeds', { exact: true }).check();
+  await page.getByLabel('Queues', { exact: true }).check();
+  await panelTab(page, 'Data').click();
   await page.evaluate(() => window.cityflows!.step(174000)); // Through 11:00, including the falling side.
   const finalHash = await page.evaluate(() => window.cityflows!.hash());
-  await page.getByRole('button', { name: 'Chart', exact: true }).click();
+  await data(page);
   const chart = page.getByRole('region', { name: 'Traffic over time' });
   await expect(chart.getByText('Through 11:00 · every simulated minute')).toBeVisible();
   const points = await chart
@@ -96,24 +100,24 @@ test('layer toggles leave the simulation unchanged; minute charts show the morni
   );
   expect(peak).toBeGreaterThan(15);
   expect(peak).toBeLessThan(240); // Morning peak before 10:00; recovered trips can queue past 09:00.
-  expect(values[peak]![1]).toBeLessThan(values.at(-1)![1]! - 20);
+  // TASK-531: the compact plot spans 33 units, not 76: a quarter of its height, as before.
+  expect(values[peak]![1]).toBeLessThan(values.at(-1)![1]! - 9);
   expect(await page.evaluate(() => window.cityflows!.hash())).toBe(finalHash);
   await page.screenshot({ path: testInfo.outputPath('morning-chart.png') });
-  await page.getByRole('button', { name: 'Chart', exact: true }).click();
-  await page.getByRole('button', { name: 'Restart', exact: true }).click();
+  await data(page);
+  await (await toolbarAction(page, 'Restart')).click();
   await page.evaluate((steps) => window.cityflows!.step(steps), peak * 600);
   // Allow the 500 ms snapshot heat throttle to deliver the paused peak frame.
   await page.waitForTimeout(550);
   await page.screenshot({ path: testInfo.outputPath('morning-heat.png') });
-  await page.getByRole('button', { name: 'Layers', exact: true }).click();
+  await toggleLayers(page);
   await page.screenshot({ path: testInfo.outputPath('layer-list.png') });
-  await page.getByRole('button', { name: 'Layers', exact: true }).click();
+  await toggleLayers(page);
   await expect(layers).toBeHidden();
-  await page.getByRole('button', { name: 'Restart', exact: true }).click();
-  await page.getByRole('button', { name: 'Chart', exact: true }).click();
-  await expect(
-    chart.getByText('Run for a simulated minute, then refresh to see the curves.'),
-  ).toBeVisible();
+  await (await toolbarAction(page, 'Restart')).click();
+  await data(page);
+  // TASK-531: the plots refresh themselves while Data is open.
+  await expect(chart.getByText('Run for a simulated minute to see the curves.')).toBeVisible();
   expect(errors).toEqual([]);
 });
 
@@ -122,7 +126,7 @@ test('TASK-167 map labels show by default and follow their Layers toggle', async
   page.on('pageerror', (error) => errors.push(error.message));
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('/?city=grid5x5');
-  await expect(page.getByRole('button', { name: 'Play', exact: true })).toBeEnabled();
+  await expect(button(page, 'Play')).toBeEnabled();
   const map = page.getByLabel('City map', { exact: true });
   const labels = async () =>
     JSON.parse((await map.getAttribute('data-labels')) ?? '{}') as Record<string, number>;
@@ -136,16 +140,16 @@ test('TASK-167 map labels show by default and follow their Layers toggle', async
   const { width, height } = (await map.boundingBox())!;
   expect(drawn.drawnPx).toBeLessThan(0.1 * width * height);
   const shown = await map.screenshot();
-  await page.getByRole('button', { name: 'Layers', exact: true }).click();
+  await toggleLayers(page);
   const toggle = page
     .getByRole('region', { name: 'Map layers' })
     .getByLabel('Labels', { exact: true });
   await expect(toggle).toBeChecked();
   await toggle.uncheck();
-  await page.getByRole('button', { name: 'Layers', exact: true }).click();
+  await toggleLayers(page);
   await expect.poll(async () => (await labels()).glyphs).toBe(0);
   expect((await map.screenshot()).equals(shown)).toBe(false);
-  await page.getByRole('button', { name: 'Layers', exact: true }).click();
+  await toggleLayers(page);
   await toggle.check();
   await expect.poll(async () => (await labels()).place).toBe(2);
   expect(errors).toEqual([]);

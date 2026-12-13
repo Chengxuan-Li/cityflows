@@ -6,7 +6,7 @@ import { compileRail } from '../../src/network/rail';
 import { stationArrivals, type TrainPose } from '../../src/network/trains';
 import { railTimetable } from '../../src/network/trams';
 import { TRANSIT_RIDER_ID } from '../../src/sim/transit';
-import { button, city, importOsm, pageErrors } from './helpers';
+import { button, city, data, importOsm, pageErrors } from './helpers';
 
 type Snapshot = {
   timeS: number;
@@ -182,7 +182,7 @@ test('T80 Munich riders get off the S-Bahn, board and leave trams, and transit c
 
   // On to 09:30, for the morning's shares and riders per line.
   await seek(page, 9.5 * 3600);
-  await button(page, 'Chart').click();
+  await data(page);
   const shares = page
     .getByRole('region', { name: 'Traffic over time' })
     .getByRole('figure', { name: 'Mode shares' });

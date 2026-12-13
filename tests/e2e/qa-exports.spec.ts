@@ -1,5 +1,14 @@
 import { expect, test } from '@playwright/test';
-import { button, city, downloadText, metrics, pageErrors, writeMetrics } from './helpers';
+import {
+  button,
+  city,
+  downloadText,
+  metrics,
+  openExport,
+  pageErrors,
+  runAction,
+  writeMetrics,
+} from './helpers';
 
 test.setTimeout(420_000);
 
@@ -38,7 +47,7 @@ test('QA every export downloads parseable data with columns, feature counts and 
   await page.goto('/?city=grid5x5');
   await expect(button(page, 'Play')).toBeEnabled();
   const source = await city(page);
-  await button(page, 'Export').click();
+  await openExport(page);
   await page.getByLabel('Record trajectories', { exact: true }).click();
   await expect(page.getByLabel('Record trajectories', { exact: true })).toBeChecked();
   // Export is a modal sheet (TASK-160): close it to run, reopen it to download.
@@ -48,7 +57,7 @@ test('QA every export downloads parseable data with columns, feature counts and 
   await expect.poll(async () => (await metrics(page)).timeS).toBeGreaterThan(start);
   await button(page, 'Pause').click();
   // A step sent while Pause is still in flight is dropped (the store is busy).
-  await expect(button(page, 'Step')).toBeEnabled();
+  await expect(runAction(page, 'Step')).toBeEnabled();
   const paused = (await metrics(page)).timeS;
   await page.evaluate(() => window.cityflows!.step(600));
   const run = await metrics(page);
@@ -84,7 +93,7 @@ test('QA every export downloads parseable data with columns, feature counts and 
     ['Trajectories CSV', ['vehicle id', 'time', 'x', 'y', 'lane', 'speed']],
   ] as const;
   const counts: Record<string, number> = {};
-  await button(page, 'Export').click();
+  await openExport(page);
   for (const [label, columns] of headers) {
     await expect(button(page, label)).toBeEnabled();
     const downloaded = await downloadText(page, label);
@@ -158,6 +167,6 @@ test('QA GeoJSON export is clickable without the toolbox intercepting it @smoke'
 }) => {
   await page.goto('/?city=grid5x5');
   await expect(button(page, 'Play')).toBeEnabled();
-  await button(page, 'Export').click();
+  await openExport(page);
   await button(page, 'GeoJSON').click({ trial: true, timeout: 3000 });
 });

@@ -2,7 +2,7 @@ import { expect, test, type Locator, type Page, type TestInfo } from '@playwrigh
 import { createHash } from 'node:crypto';
 import { mkdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { button, city, importOsm, pageErrors } from './helpers';
+import { button, city, importOsm, pageErrors, toggleLayers } from './helpers';
 import { riderOf, stationRiders } from '../../src/demand/stations';
 import { defaultScenario } from '../../src/fixtures/scenarios';
 import { distance, nearestOnPolyline } from '../../src/geo/polyline';
@@ -123,11 +123,11 @@ test('T65 Munich riders walk out of Donnersbergerbrücke after an S-Bahn stop, 2
   const scenario = defaultScenario('grid5x5');
   scenario.demand.personsPerResident = 0.15;
   const { trips } = stationRiders(source, scenario);
-  await button(page, 'Layers').click();
+  await toggleLayers(page);
   const layers = page.getByRole('region', { name: 'Map layers' });
   for (const label of ['Basemap', 'Entrances and exits'])
     await layers.getByLabel(label, { exact: true }).uncheck();
-  await button(page, 'Layers').click();
+  await toggleLayers(page);
 
   // The first S-Bahn stop at the station after 07:15. TASK-174: its riders get off at doors along
   // the whole train, walk across the platform at walking pace and pass the entrance their walk out

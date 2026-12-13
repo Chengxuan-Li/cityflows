@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { button, importOsm, pageErrors } from './helpers';
+import { button, importOsm, openPage, pageErrors, panelTab, toggleLayers } from './helpers';
 
 // TASK-183: street, station, stop and place labels in 3D, placed when the camera settles, with the
 // Labels layer toggle, legible in both appearances and every lighting preset.
@@ -36,9 +36,9 @@ async function look(page: Page, camera: (typeof cameras)[keyof typeof cameras]) 
 }
 
 async function layers(page: Page, act: (region: ReturnType<Page['getByRole']>) => Promise<void>) {
-  await button(page, 'Layers').click();
+  await toggleLayers(page);
   await act(page.getByRole('region', { name: 'Map layers' }));
-  await button(page, 'Layers').click();
+  await toggleLayers(page);
 }
 
 test('V183 Munich 3D labels place when the camera settles, stay still and follow their layer', async ({
@@ -89,13 +89,13 @@ test('V183 Munich 3D labels place when the camera settles, stay still and follow
   // The labels keep their inks under every preset; the dark appearance swaps them. The light
   // presets sit in Visual quality (TASK-341).
   const preset = async (name: string) => {
-    await button(page, 'Visual quality').click();
+    await openPage(page, 'Look');
     await page
-      .getByRole('region', { name: 'Visual quality' })
-      .getByRole('group', { name: 'Light' })
+      .getByRole('complementary', { name: 'Look' })
+      .getByRole('group', { name: 'Time of day' })
       .getByRole('button', { name, exact: true })
       .click();
-    await button(page, 'Visual quality').click();
+    await panelTab(page, 'Look').click();
   };
   await preset('Evening');
   await expect(canvas).toHaveAttribute('data-lighting', /"mode":"evening"/);
@@ -103,10 +103,10 @@ test('V183 Munich 3D labels place when the camera settles, stay still and follow
   await look(page, cameras.overview);
   await shot('munich-3d-overview-light-evening');
   await preset('Night');
-  await layers(page, async (region) => {
-    await region.getByLabel('Appearance').selectOption('dark');
-  });
-  await expect(canvas).toHaveAttribute('data-map-palette', 'dark');
+  // TASK-531: the light/dark switch is the interface's; the map keeps its own palette.
+  await page.getByRole('button', { name: 'Dark interface', exact: true }).click();
+  await expect(page.locator('html')).toHaveAttribute('data-appearance', 'dark');
+  await expect(canvas).not.toHaveAttribute('data-map-palette', 'dark');
   await expect(canvas).toHaveAttribute('data-lighting', /"mode":"night"/);
   await page.waitForTimeout(500);
   await shot('munich-3d-overview-dark-night');

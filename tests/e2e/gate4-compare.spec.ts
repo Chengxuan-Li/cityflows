@@ -2,6 +2,7 @@ import { expect, test } from '@playwright/test';
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import type { City, Scenario } from '../../src/schema';
+import { openPage } from './helpers';
 
 test('baseline comparison detects a banned center turn and paints road usage differences @smoke', async ({
   page,
@@ -54,6 +55,8 @@ test('baseline comparison detects a banned center turn and paints road usage dif
       page.evaluate(() => window.cityflows!.metrics().then((metrics) => metrics.trips.pending)),
     )
     .toBe(300);
+  // TASK-531: Compare is a section of the preview build's Develop page.
+  await openPage(page, 'Develop');
   await button('Compare').click();
   await button('Save as baseline').click();
   await expect(page.getByText(/Baseline saved/)).toBeVisible();
@@ -80,8 +83,7 @@ test('baseline comparison detects a banned center turn and paints road usage dif
     .poll(async () => Number(await map.getAttribute('data-difference-roads')))
     .toBeGreaterThan(0);
   await page.screenshot({ path: testInfo.outputPath('comparison-panel.png') });
-  await button('Compare').click();
-  await button('Layers').click();
+  // The comparison's road usage layer sits in the Compare section (TASK-531).
   const toggle = page.getByLabel('Comparison road usage', { exact: true });
   await expect(toggle).toBeChecked();
   await toggle.uncheck();
@@ -91,8 +93,6 @@ test('baseline comparison detects a banned center turn and paints road usage dif
     .poll(async () => Number(await map.getAttribute('data-difference-roads')))
     .toBeGreaterThan(0);
   await page.screenshot({ path: testInfo.outputPath('comparison-difference-layer.png') });
-  await button('Layers').click();
-  await button('Compare').click();
   await button('Restore baseline').click();
   await expect(turn).toHaveAttribute('aria-pressed', 'true');
   await expect(table).toBeHidden();

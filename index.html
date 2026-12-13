@@ -13,19 +13,21 @@
       // `?hints` open the app too, as before). src/site/entry.ts reads `data-app`.
       {
         const query = new URLSearchParams(location.search);
+        // The remembered light/dark choice (src/site/theme.ts), before the first paint.
+        let theme = null;
+        try {
+          theme = localStorage.getItem('citywright.ui-theme');
+        } catch {
+          // Storage blocked: follow the system.
+        }
+        if (theme !== 'light' && theme !== 'dark') theme = null;
         if (['city', 'debug', 'hints'].some((name) => query.has(name))) {
           document.documentElement.dataset.app = '';
           document.title = 'CityFlows';
-        } else {
-          // The remembered light/dark choice (src/site/theme.ts), before the first paint.
-          let theme = null;
-          try {
-            theme = localStorage.getItem('citywright.ui-theme');
-          } catch {
-            // Storage blocked: follow the system.
-          }
-          if (theme === 'light' || theme === 'dark') document.documentElement.dataset.theme = theme;
-        }
+          // TASK-531: the app's interface follows the same switch (src/ui/appearance-store.ts).
+          document.documentElement.dataset.appearance =
+            theme ?? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+        } else if (theme) document.documentElement.dataset.theme = theme;
       }
     </script>
     <link rel="stylesheet" href="/src/site/site.css" />

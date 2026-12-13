@@ -1,7 +1,7 @@
 import { expect, test, type Locator, type Page, type TestInfo } from '@playwright/test';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
-import { button, city, clickWorld, importOsm, pageErrors } from './helpers';
+import { button, city, clickWorld, importOsm, pageErrors, toggleLayers } from './helpers';
 import { compile } from '../../src/network';
 import { placeTramStops, tramStopCounts } from '../../src/render/tram-stops';
 import type { Vec2 } from '../../src/geo/vec2';
@@ -124,11 +124,11 @@ test('T73 tram stops in Munich: both views, the Rail layer carries them, shots',
     },
   };
   expect(Object.values(sites).map((s) => s.stops.length)).toEqual([2, 1, 1]);
-  await button(page, 'Layers').click();
+  await toggleLayers(page);
   const layers = page.getByRole('region', { name: 'Map layers' }),
     toggle = layers.getByLabel('Rail', { exact: true });
   await layers.getByLabel('Entrances and exits', { exact: true }).uncheck();
-  await button(page, 'Layers').click();
+  await toggleLayers(page);
   for (const view of ['2d', '3d'] as const) {
     if (view === '3d') await button(page, '3D').click();
     const canvas = page.getByLabel(view === '2d' ? 'City map' : '3D city view', { exact: true });
@@ -163,13 +163,13 @@ test('T73 tram stops in Munich: both views, the Rail layer carries them, shots',
     }
     // The Rail layer carries the stops.
     const hash = await page.evaluate(() => window.cityflows!.hash());
-    await button(page, 'Layers').click();
+    await toggleLayers(page);
     await toggle.uncheck();
-    await button(page, 'Layers').click();
+    await toggleLayers(page);
     expect((await counts(canvas)).stops).toBe(0);
-    await button(page, 'Layers').click();
+    await toggleLayers(page);
     await toggle.check();
-    await button(page, 'Layers').click();
+    await toggleLayers(page);
     expect(await counts(canvas)).toEqual(expected);
     // Tram stops are visual only: the run's state hash does not move.
     expect(await page.evaluate(() => window.cityflows!.hash())).toBe(hash);

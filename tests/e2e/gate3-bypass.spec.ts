@@ -1,5 +1,12 @@
 import { expect, test } from '@playwright/test';
-import { button, clickGrid as click, gridPoint as point, runMorning } from './helpers';
+import {
+  button,
+  clickGrid as click,
+  gridPoint as point,
+  runAction,
+  runMorning,
+  toolbarAction,
+} from './helpers';
 
 test('demo C: draw an expressway and ramps, restart, use the bypass and reduce travel time', async ({
   page,
@@ -52,8 +59,8 @@ test('demo C: draw an expressway and ramps, restart, use the bypass and reduce t
       .sort(),
   ).toEqual([2, 2, 2, 3]);
   await button(page, 'Select').click();
-  await button(page, 'Restart').click();
-  await expect(button(page, 'Step')).toBeEnabled();
+  await (await toolbarAction(page, 'Restart')).click();
+  await expect(runAction(page, 'Step')).toBeEnabled();
   const after = await runMorning(page);
   const routes = await page.evaluate(async (ids) => {
     let inspected = 0,

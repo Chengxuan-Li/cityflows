@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import type { Vec2 } from '../../src/geo/vec2';
-import { button, city, clickWorld, pageErrors } from './helpers';
+import { button, city, clickWorld, pageErrors, runAction, toolbarAction } from './helpers';
 
 // TASK-305: airport editing in the app. Structure only; screenshots are evidence.
 
@@ -56,8 +56,8 @@ test('London City: a remote stand added with the Airside tool takes an arrival a
   await expect.poll(async () => (await city(page)).airport!.stands[id]!.maxCode).toBe('B');
   await page.screenshot({ path: info.outputPath('lcy-stand-added.png') });
 
-  await button(page, 'Restart').click();
-  await expect(button(page, 'Step')).toBeEnabled();
+  await (await toolbarAction(page, 'Restart')).click();
+  await expect(runAction(page, 'Step')).toBeEnabled();
   let used: { timeS: number; typeId: string; registration: string } | null = null;
   for (let minute = 0; minute < 120 && !used; minute++) {
     await page.evaluate(() => window.cityflows!.step(600));

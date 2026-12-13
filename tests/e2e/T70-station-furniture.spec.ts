@@ -2,7 +2,7 @@ import { expect, test, type Locator, type Page, type TestInfo } from '@playwrigh
 import { readFileSync } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
-import { button, city, importOsm, pageErrors } from './helpers';
+import { button, city, importOsm, pageErrors, toggleLayers, toolbarAction } from './helpers';
 import { importOsmCached } from '../../bench/city-cache';
 import { compile } from '../../src/network';
 import { platformDepartures, trainsAt, trainTimetable } from '../../src/network/trains';
@@ -137,19 +137,19 @@ test('T70 Donnersbergerbrücke furniture in 2D and 3D: displays follow the clock
     y: (west!.display!.y + east!.display!.y) / 2,
   };
   const board = west!.boards.find((b) => b.x < 200 && b.x > 170)!;
-  await button(page, 'Layers').click();
+  await toggleLayers(page);
   const layers = page.getByRole('region', { name: 'Map layers' }),
     toggle = layers.getByLabel('Rail', { exact: true });
   for (const label of ['Basemap', 'Entrances and exits'])
     await layers.getByLabel(label, { exact: true }).uncheck();
-  await button(page, 'Layers').click();
+  await toggleLayers(page);
   const start = 7 * 3600;
   await seek(page, start);
   for (const view of ['2d', '3d'] as const) {
     if (view === '3d') await button(page, '3D').click();
     const canvas = page.getByLabel(view === '2d' ? 'City map' : '3D city view', { exact: true });
     if (view === '3d') {
-      await button(page, 'Restart').click();
+      await (await toolbarAction(page, 'Restart')).click();
       await seek(page, start);
     }
     await expect(canvas).toHaveAttribute('data-station-furniture', /"displays":2/);
@@ -230,15 +230,15 @@ test('T70 Donnersbergerbrücke furniture in 2D and 3D: displays follow the clock
     }
     // The Rail layer carries the furniture.
     const hash = await page.evaluate(() => window.cityflows!.hash());
-    await button(page, 'Layers').click();
+    await toggleLayers(page);
     await toggle.uncheck();
-    await button(page, 'Layers').click();
+    await toggleLayers(page);
     await expect(canvas).toHaveAttribute('data-rail-tracks', '0');
     expect((await counts(canvas)).boards).toBe(0);
     expect(await displays(canvas)).toEqual([]);
-    await button(page, 'Layers').click();
+    await toggleLayers(page);
     await toggle.check();
-    await button(page, 'Layers').click();
+    await toggleLayers(page);
     await expect(canvas).toHaveAttribute('data-station-furniture', /"displays":2/);
     // Furniture is visual only: the run's state hash does not move.
     expect(await page.evaluate(() => window.cityflows!.hash())).toBe(hash);

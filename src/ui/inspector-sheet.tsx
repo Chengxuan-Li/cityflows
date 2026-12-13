@@ -55,7 +55,8 @@ export function InspectorSheet({ children }: { children: ReactNode }) {
 
   function start(event: PointerEvent<HTMLButtonElement>) {
     const sheet = column.current!;
-    const area = sheet.parentElement!.querySelector('.map-view')!.clientHeight;
+    // TASK-531: the sheet sits inside the map area.
+    const area = sheet.closest('.map-view')!.clientHeight;
     const gap = parseFloat(getComputedStyle(sheet).getPropertyValue('--sheet-gap'));
     gesture.current = {
       y: event.clientY,

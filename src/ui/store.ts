@@ -115,6 +115,8 @@ interface Run {
 type RunCommand = 'play' | 'pause' | 'step' | 'restart';
 export const speeds = [1, 2, 5, 10, 20];
 /** The modal sheet that is open, if any: one at a time. */
+/** TASK-531: the floating panel's pages; Develop is the preview build's (unfinished features). */
+export type PanelPage = 'look' | 'show' | 'data' | 'advanced' | 'develop';
 export type SheetName = 'new' | 'generate' | 'import' | 'export' | 'commands' | 'shortcuts';
 export type ExportFormat = 'geojson' | 'trips' | 'road-metrics' | 'trajectories';
 
@@ -140,8 +142,6 @@ interface AppState {
   runComparison: () => Promise<void>;
   cancelComparison: () => void;
   layers: LayerVisibility;
-  layersOpen: boolean;
-  metricsOpen: boolean;
   demandOpen: boolean;
   transitOpen: boolean;
   toggleTransit: () => void;
@@ -150,13 +150,16 @@ interface AppState {
   generatingLines: boolean;
   lineReport: LineReport | null;
   toggleLayer: (layer: keyof LayerVisibility) => void;
-  toggleLayers: () => void;
-  toggleMetrics: () => void;
+  /** TASK-531: a Show group's switch sets its layers together. */
+  setLayers: (next: Partial<LayerVisibility>) => void;
   toggleDemand: () => void;
-  sidebarOpen: boolean;
-  inspectorOpen: boolean;
-  toggleSidebar: () => void;
-  toggleInspector: () => void;
+  /** TASK-531: the one floating panel's page, or null when it is closed. */
+  panel: PanelPage | null;
+  /** Opens a page; the open page's own button closes it. */
+  togglePanel: (page: PanelPage) => void;
+  /** Disclosures of the panel left open, by key, so a page reopens as it was left. */
+  expanded: Record<string, boolean>;
+  toggleExpanded: (key: string) => void;
   sheet: SheetName | null;
   showSheet: (sheet: SheetName | null) => void;
   /** Options of the drawing tools, shown in the sidebar while the tool is active. */
@@ -783,13 +786,10 @@ export const useAppStore = create<AppState>((set, get) => {
       }
     },
     layers: { ...defaultLayers },
-    layersOpen: false,
-    metricsOpen: false,
     demandOpen: false,
     toggleLayer: (layer) =>
       set(({ layers }) => ({ layers: { ...layers, [layer]: !layers[layer] } })),
-    toggleLayers: () => set(({ layersOpen }) => ({ layersOpen: !layersOpen })),
-    toggleMetrics: () => set(({ metricsOpen }) => ({ metricsOpen: !metricsOpen })),
+    setLayers: (next) => set(({ layers }) => ({ layers: { ...layers, ...next } })),
     transitOpen: false,
     generatingLines: false,
     lineReport: null,
@@ -833,11 +833,11 @@ export const useAppStore = create<AppState>((set, get) => {
       });
     },
     toggleDemand: () => set(({ demandOpen }) => ({ demandOpen: !demandOpen })),
-    // Under 900 px the sidebar floats over the map, so it starts closed there.
-    sidebarOpen: !window.matchMedia('(max-width: 900px)').matches,
-    inspectorOpen: true,
-    toggleSidebar: () => set(({ sidebarOpen }) => ({ sidebarOpen: !sidebarOpen })),
-    toggleInspector: () => set(({ inspectorOpen }) => ({ inspectorOpen: !inspectorOpen })),
+    panel: null,
+    togglePanel: (page) => set(({ panel }) => ({ panel: panel === page ? null : page })),
+    expanded: {},
+    toggleExpanded: (key) =>
+      set(({ expanded }) => ({ expanded: { ...expanded, [key]: !expanded[key] } })),
     sheet: null,
     showSheet: (sheet) => set({ sheet }),
     roadOptions: { twoWay: true, lanes: 1, roadClass: 'residential', speedKph: 30 },

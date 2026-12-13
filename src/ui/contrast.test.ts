@@ -46,7 +46,7 @@ const ratio = (a: Rgba, b: Rgba) => {
 
 const chrome = ['--window', '--toolbar', '--sidebar', '--inspector', '--popover'];
 const text: [string, string[]][] = [
-  ['--label', [...chrome, '--field', '--control', '--control-pressed', '--segmented-key']],
+  ['--label', [...chrome, '--field', '--control', '--control-pressed']],
   ['--label', ['--hover over --sidebar', '--pressed over --toolbar', '--surface']],
   ['--label', ['--signal-green-fill', '--signal-amber-fill', '--signal-red-fill']],
   ['--label-secondary', [...chrome, '--field', '--surface']],
@@ -59,11 +59,22 @@ const text: [string, string[]][] = [
   ['--quality-experimental', ['--sidebar', '--window']],
   ['--quality-offline', ['--sidebar', '--window']],
   ['--danger-text', ['--danger-fill']],
+  // TASK-531: the redesign's palette: text on the panels, the inverted active block, the warning
+  // tags and the map-corner chips over the map.
+  ['--ui-text-primary', ['--ui-bg-base', '--ui-bg-surface-1']],
+  ['--ui-text-secondary', ['--ui-bg-base', '--ui-scrim over --canvas']],
+  ['--ui-text-muted', ['--ui-bg-base', '--ui-bg-surface-1']],
+  ['--ui-bg-base', ['--ui-text-primary']],
+  ['--ui-accent', ['--ui-bg-base']],
+  ['--ui-on-accent', ['--ui-accent']],
+  ['--ui-warning', ['--ui-bg-base', '--ui-scrim over --canvas']],
+  ['--ui-error', ['--ui-bg-base']],
   ['--usage-up', ['--sidebar']],
   ['--usage-down', ['--sidebar']],
 ];
 const graphics: [string, string[]][] = [
   ['--accent', [...chrome, '--field']],
+  ['--ui-border-interactive', ['--ui-bg-base']],
   ['--toolbar-glyph', ['--toolbar', '--pressed over --toolbar']],
   ['--signal-served', ['--surface']],
   ['--signal-conflict', ['--surface']],

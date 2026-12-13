@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import type { Vec2 } from '../../src/geo/vec2';
 import type { City, Place, Scenario } from '../../src/schema';
-import { button, city, metrics, pageErrors, toolbarAction } from './helpers';
+import { button, city, metrics, pageErrors, runAction, toolbarAction } from './helpers';
 
 // TASK-389: build a roundabout on the grid, edit it with its handles and the inspector, run
 // traffic round it and remove it. Each step leaves a screenshot cropped to the junction.
@@ -208,8 +208,8 @@ test('add, edit with handles and inspector, run and remove a roundabout', async 
   await shot(page, info, '08-north-crossing-off');
 
   // Traffic round the two-lane ring.
-  await button(page, 'Restart').click();
-  await expect(button(page, 'Step')).toBeEnabled();
+  await (await toolbarAction(page, 'Restart')).click();
+  await expect(runAction(page, 'Step')).toBeEnabled();
   await page.evaluate(() => window.cityflows!.step(9000));
   const ring = (await record(page))!.ringRoads;
   const circulating = await page.evaluate(async (ring) => {

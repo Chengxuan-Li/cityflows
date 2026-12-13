@@ -1,7 +1,17 @@
 import { expect, test, type Page } from '@playwright/test';
 import { basename } from 'node:path';
 import { compile } from '../../src/network';
-import { button, city, fitted, metrics, pageErrors, stateHash, writeMetrics } from './helpers';
+import {
+  button,
+  city,
+  fitted,
+  metrics,
+  pageErrors,
+  runAction,
+  stateHash,
+  toolbarAction,
+  writeMetrics,
+} from './helpers';
 
 const viewport = { width: 1440, height: 900 };
 const video = { width: 1440, height: 900 };
@@ -108,8 +118,8 @@ test('demo D, import-edit-share: import OSM, fix a turn restriction, save, reope
   expect(download.suggestedFilename()).toMatch(/\.cityflows$/);
   const archive = info.outputPath(download.suggestedFilename());
   await download.saveAs(archive);
-  await button(page, 'Restart').click();
-  await expect(button(page, 'Step')).toBeEnabled();
+  await (await toolbarAction(page, 'Restart')).click();
+  await expect(runAction(page, 'Step')).toBeEnabled();
   const here = await replay(page);
   expect(here.metrics.trips.completed + here.metrics.trips.driving).toBeGreaterThan(0);
   await page.screenshot({ path: info.outputPath('replayed-here.png') });

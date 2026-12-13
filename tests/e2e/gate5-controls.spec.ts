@@ -3,10 +3,20 @@ import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { migrateCity, type City, type Scenario } from '../../src/schema';
 import { compile } from '../../src/network';
-import { button, city, clickGrid, clickWorld, metrics, pageErrors, fitted } from './helpers';
+import {
+  button,
+  city,
+  clickGrid,
+  clickWorld,
+  fitted,
+  metrics,
+  pageErrors,
+  runAction,
+  toolbarAction,
+} from './helpers';
 
 async function step(page: Page, n: number) {
-  await expect(button(page, 'Step')).toBeEnabled();
+  await expect(runAction(page, 'Step')).toBeEnabled();
   await page.evaluate((n) => window.cityflows!.step(n), n);
 }
 async function openTraffic(page: Page, mode: 'stop' | 'red' | 'roundabout') {
@@ -99,7 +109,7 @@ test('stop control and restart grow the side-street queue @smoke', async ({ page
   const baseline = await queue(page, source);
   await page.getByRole('combobox', { name: 'Control', exact: true }).selectOption('stop');
   await expect(page.getByText(/^Edit applied ·/)).toBeVisible();
-  await button(page, 'Restart').click();
+  await (await toolbarAction(page, 'Restart')).click();
   await step(page, 1500);
   const stopped = await queue(page, source);
   expect(stopped.timeS).toBe(baseline.timeS);
@@ -125,7 +135,7 @@ test('turn on red and restart shrink the right-turn queue', async ({ page }, inf
   await page.getByText('Signal phases', { exact: true }).click();
   await page.getByLabel('Right turn on red').check();
   await button(page, 'Apply signal program').click();
-  await button(page, 'Restart').click();
+  await (await toolbarAction(page, 'Restart')).click();
   await step(page, 650);
   const permitted = await queue(page, source);
   expect(permitted.timeS).toBe(baseline.timeS);
@@ -166,7 +176,7 @@ test('draw a roundabout, restart, inspect circulating routes and restore the jun
     .toBe(8);
   const built = await city(page);
   const ring = built.nodes['n:13']!.roundabout!.ringRoads;
-  await button(page, 'Restart').click();
+  await (await toolbarAction(page, 'Restart')).click();
   await step(page, 3000);
   const routes = await page.evaluate(async (ring) => {
     const api = window.cityflows!;

@@ -1,197 +1,146 @@
 import { speeds, useAppStore } from './store';
 import { useEnabled } from './commands';
-import { featureEnabled } from './features';
-import { MenuItem, ToolbarButton, type ToolbarAction } from './controls';
-import { labels } from './shortcuts';
-import { useFlightBoard } from './flight-board-data';
+import { featureEnabled, isPreview } from './features';
+import { MenuButton, MenuItem, SegmentedControl, ToolbarButton } from './controls';
+import { Icon } from './icons';
+import { labels, withShortcut } from './shortcuts';
 
 function clock(timeS: number) {
   const pad = (value: number) => String(Math.floor(value)).padStart(2, '0');
   const tenths = Math.round(timeS * 10);
-  return `${pad(tenths / 36000)}:${pad((tenths / 600) % 60)}:${pad((tenths / 10) % 60)}.${tenths % 10}`;
+  return [
+    `${pad(tenths / 36000)}:${pad((tenths / 600) % 60)}:${pad((tenths / 10) % 60)}`,
+    `.${tenths % 10}`,
+  ];
 }
 
-/** Play, pause, step, restart, speed and the 2D / 3D switch. In the toolbar, Play and Pause
- *  always show; with `inMenu`, the items the toolbar overflows (Step and Restart, speed, 3D)
- *  render as overflow-menu entries, each hidden by CSS while the toolbar still has room for it. */
-export function RunControls({ inMenu = false }: { inMenu?: boolean }) {
-  const mode = useAppStore((state) => state.viewMode);
+/** TASK-531: Play or Pause (one button that shows the action), the speed menu with Step and
+ *  Restart the day, and the clock. On a phone they float over the map (app.css). */
+export function RunControls() {
   const run = useAppStore((state) => state.run);
   const can = useEnabled();
   const { control, setSpeed } = useAppStore.getState();
-  const disabled = !can.restart;
-  const steps: ToolbarAction[] = [
-    {
-      icon: 'step',
-      label: 'Step',
-      tooltip: 'Advance one step',
-      command: 'step',
-      disabled: !can.step,
-      onClick: () => void control('step'),
-    },
-    {
-      icon: 'restart',
-      label: 'Restart',
-      tooltip: 'Restart the day',
-      command: 'restart',
-      disabled,
-      onClick: () => void control('restart'),
-    },
-  ];
-  const speed = (
-    <label
-      className={`speed ov-speed${inMenu ? ' menu-row' : ''}`}
-      title={`Playback speed · ${labels('slower')[0]} slower · ${labels('faster')[0]} faster`}
-    >
-      <span className={inMenu ? undefined : 'visually-hidden'}>Speed</span>
-      <select
-        disabled={disabled}
-        value={run?.speed ?? 1}
-        onChange={(event) => void setSpeed(Number(event.currentTarget.value))}
+  const playing = run?.status === 'playing';
+  const [time, tenths] = run ? clock(run.timeS) : ['—', ''];
+  return (
+    <div className="run-controls" role="group" aria-label="Run controls">
+      <ToolbarButton
+        icon={playing ? 'pause' : 'play'}
+        label={playing ? 'Pause' : 'Play'}
+        tooltip={playing ? 'Pause the simulation' : 'Run the simulation'}
+        command="playPause"
+        className="play boxed"
+        disabled={!can.playPause}
+        onClick={() => void control(playing ? 'pause' : 'play')}
+      />
+      <MenuButton
+        label="Speed"
+        text={`×${run?.speed ?? 1}`}
+        tooltip={`Speed, Step and Restart the day · ${labels('slower')[0]} slower · ${labels('faster')[0]} faster`}
+        className="speed"
+        disabled={!can.restart}
+        width={200}
       >
-        {speeds.map((speed) => (
-          <option key={speed} value={speed}>
-            ×{speed}
-          </option>
-        ))}
-      </select>
-    </label>
-  );
-  const view = {
-    label: '3D',
-    disabled,
-    'aria-pressed': mode === '3d',
-    onClick: () => useAppStore.getState().toggleView(),
-  };
-  if (inMenu)
-    return (
-      <>
-        <div className="menu-group ov-steps">
-          {steps.map((action) => (
-            <MenuItem key={action.label} {...action} />
+        <div className="speed-options" role="group" aria-label="Playback speed">
+          {speeds.map((speed) => (
+            <button
+              key={speed}
+              className="menu-item"
+              aria-pressed={(run?.speed ?? 1) === speed}
+              onClick={(event) => {
+                event.currentTarget.closest<HTMLElement>('[popover]')?.hidePopover();
+                void setSpeed(speed);
+              }}
+            >
+              ×{speed}
+            </button>
           ))}
         </div>
-        <div className="menu-group ov-speed">
-          {speed}
-          <button {...view} className="menu-item view-toggle">
-            3D
-            <kbd aria-hidden="true">{labels('view3d')[0]}</kbd>
-          </button>
-        </div>
-      </>
-    );
-  return (
-    <div className="run-controls">
-      <div className="toolbar-group" role="group" aria-label="Run controls">
-        <ToolbarButton
-          icon="play"
-          label="Play"
-          tooltip="Run the simulation"
-          command="playPause"
-          className="play"
-          disabled={!can.playPause || run?.status === 'playing'}
-          onClick={() => void control('play')}
+        <MenuItem
+          icon="step"
+          label="Step"
+          tooltip="Advance one step"
+          command="step"
+          disabled={!can.step}
+          onClick={() => void control('step')}
         />
-        <ToolbarButton
-          icon="pause"
-          label="Pause"
-          tooltip="Pause the simulation"
-          command="playPause"
-          disabled={!can.playPause || run?.status !== 'playing'}
-          onClick={() => void control('pause')}
+        <MenuItem
+          icon="restart"
+          label="Restart"
+          tooltip="Restart the day"
+          command="restart"
+          className="restart-item"
+          disabled={!can.restart}
+          onClick={() => void control('restart')}
         />
-        {steps.map((action) => (
-          <ToolbarButton key={action.label} {...action} className="ov-steps" />
-        ))}
-      </div>
-      {speed}
-      <ToolbarButton
-        {...view}
-        tooltip="Switch between 2D and 3D"
-        command="view3d"
-        className="view-toggle ov-speed"
-      />
+      </MenuButton>
+      <output className="clock" aria-label="Simulation clock">
+        {time}
+        <small>{tenths}</small>
+      </output>
+      {run?.status === 'finished' && <span className="run-finished">Day finished</span>}
     </div>
   );
 }
 
-/** Clock, trip counts, run notices, the synthetic-traffic notice and map attribution. */
-export function StatusBar() {
-  const run = useAppStore((state) => state.run);
-  const flights = useFlightBoard();
-  const attribution = useAppStore((state) => state.session?.project.city.geo?.source.attribution);
-  const counts = run?.counts;
+/** 2D or 3D, as a segmented control so the current view reads at a glance (V switches). */
+export function ViewSwitch() {
+  const mode = useAppStore((state) => state.viewMode);
+  const can = useEnabled();
   return (
-    <footer className="status-bar" aria-label="Simulation">
-      <output className="clock" aria-label="Simulation clock">
-        {run ? clock(run.timeS) : '—'}
-      </output>
-      {flights && (
-        <button
-          aria-label="Open flight board"
-          aria-description={`${flights.completed} of ${flights.scheduled} movements complete`}
-          onClick={() => {
-            const { inspectorOpen, select, toggleInspector } = useAppStore.getState();
-            select({ kind: 'flight-board' });
-            if (!inspectorOpen) toggleInspector();
-          }}
-        >
-          {flights.completed} / {flights.scheduled} movements
-        </button>
-      )}
-      {counts && (
-        <>
-          <span className="status-counts">
-            {counts.driving} driving · {counts.completed} completed
+    <SegmentedControl
+      label="View"
+      className="view-switch"
+      options={[
+        { value: '2d', label: '2D', tooltip: withShortcut('Flat map', 'view3d') },
+        { value: '3d', label: '3D', tooltip: withShortcut('3D view', 'view3d') },
+      ]}
+      value={mode}
+      disabled={!can.restart}
+      onChange={(next) => {
+        if (next !== useAppStore.getState().viewMode) useAppStore.getState().toggleView();
+      }}
+    />
+  );
+}
+
+/** The map's corners: the run notices, the synthetic-traffic notice and the preview note at the
+ *  start; Fit city and the map attribution at the end. */
+export function MapCorners() {
+  const run = useAppStore((state) => state.run);
+  const session = useAppStore((state) => state.session !== null);
+  const attribution = useAppStore((state) => state.session?.project.city.geo?.source.attribution);
+  return (
+    <>
+      <div className="map-corner start">
+        {featureEnabled('editing') && run?.stale && (
+          <span className="chip restart-notice" role="status">
+            Restart to apply changes
           </span>
-          <details className="metrics">
-            <summary>Trip counts</summary>
-            <div className="metrics-sheet popover" data-placement="above" data-align="start">
-              <dl className="trip-counts" aria-label="Trip counts">
-                <div>
-                  <dt>Pending</dt>
-                  <dd>{counts.pending}</dd>
-                </div>
-                <div>
-                  <dt>Driving</dt>
-                  <dd>{counts.driving}</dd>
-                </div>
-                <div>
-                  <dt>Queued at origin</dt>
-                  <dd>{counts.queuedOrigin}</dd>
-                </div>
-                <div>
-                  <dt>Queued at destination</dt>
-                  <dd>{counts.queuedDestination}</dd>
-                </div>
-                <div>
-                  <dt>Completed</dt>
-                  <dd>{counts.completed}</dd>
-                </div>
-                <div>
-                  <dt>Failed</dt>
-                  <dd>{counts.failed}</dd>
-                </div>
-              </dl>
-              <p className="muted">achieved ×{(run?.achieved ?? 0).toFixed(1)}</p>
-              <p className="muted">Synthetic traffic, not observed traffic</p>
-            </div>
-          </details>
-        </>
-      )}
-      {featureEnabled('editing') && run?.stale && (
-        <span className="restart-notice" role="status">
-          Restart to apply changes
-        </span>
-      )}
-      {featureEnabled('editing') && !run?.stale && run?.patch && (
-        <span key={run.patch.version} className="live-edit-notice" role="status">
-          Edit applied · {run.patch.rerouted} cars rerouted · {run.patch.stranded} removed
-        </span>
-      )}
-      {run?.status === 'finished' && <span>Finished</span>}
-      <small className="traffic-notice">Synthetic traffic, not observed traffic</small>
-      {attribution && <small className="attribution">{attribution}</small>}
-    </footer>
+        )}
+        {featureEnabled('editing') && !run?.stale && run?.patch && (
+          <span key={run.patch.version} className="chip live-edit-notice" role="status">
+            Edit applied · {run.patch.rerouted} cars rerouted · {run.patch.stranded} removed
+          </span>
+        )}
+        <small className="chip traffic-notice">Synthetic traffic, not observed traffic</small>
+        {isPreview && (
+          <small className="chip preview-note">Preview: unreleased features from main</small>
+        )}
+      </div>
+      <div className="map-corner end">
+        {session && (
+          <button
+            className="map-button"
+            title={withShortcut('Fit city in view', 'fit')}
+            onClick={() => useAppStore.getState().fitCity()}
+          >
+            <Icon name="fit" />
+            Fit city
+          </button>
+        )}
+        {attribution && <small className="chip attribution">{attribution}</small>}
+      </div>
+    </>
   );
 }

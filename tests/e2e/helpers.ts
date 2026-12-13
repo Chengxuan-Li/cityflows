@@ -6,24 +6,118 @@ import type { City } from '../../src/schema';
 
 export const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
 
-/** A sidebar section's header. Under 900 px the sidebar floats over the map and starts closed,
- *  so it is opened first (TASK-160). */
+/** TASK-531: the top bar's page buttons (Look, Show, Data, Develop, Advanced). */
+export const panelTab = (page: Page, name: string) =>
+  page.getByRole('navigation', { name: 'Panels' }).getByRole('button', { name, exact: true });
+
+/** Opens a panel page unless it is open. */
+export async function openPage(page: Page, name: string) {
+  const tab = panelTab(page, name);
+  if ((await tab.getAttribute('aria-pressed')) !== 'true') await tab.click();
+}
+
+/** A section of the Develop page (Demand, Bus lines, Compare, Validation, Debug: the old
+ *  sidebar's sections), the page opened first (TASK-531). */
 export async function sidebarSection(page: Page, name: string) {
-  const show = button(page, 'Show sidebar');
-  if (await show.isVisible()) await show.click();
+  if (!(await button(page, name).isVisible())) await openPage(page, 'Develop');
   return button(page, name);
 }
 
-/** Closes the sidebar where it floats over the map (under 900 px), leaving the map clear. */
+/** TASK-531: opens the Develop page with one of its groups expanded (Generated cities and test
+ *  layouts: the old inspector's generated-city summary and Generate again). */
+export async function developGroup(page: Page, title: string) {
+  await openPage(page, 'Develop');
+  const header = button(page, title);
+  if ((await header.getAttribute('aria-expanded')) === 'false') await header.click();
+}
+
+/** Closes the floating panel where it covers the map, leaving the map clear. */
 export async function closeSidebarOverlay(page: Page) {
-  if (page.viewportSize()!.width <= 900 && (await button(page, 'Hide sidebar').isVisible()))
-    await button(page, 'Hide sidebar').click();
+  const close = page.locator('#side-panel .panel-head .close-button');
+  if (await close.isVisible()) await close.click();
 }
 
-/** A toolbar action; a narrow window keeps it in the » overflow menu, opened first. */
+/** TASK-531: opens or closes the Show page (the old Layers section's toggle), with its groups
+ *  open, so each layer's checkbox is in reach. */
+export async function toggleLayers(page: Page) {
+  const tab = panelTab(page, 'Show');
+  const open = (await tab.getAttribute('aria-pressed')) === 'true';
+  await tab.click();
+  if (open) return;
+  const region = page.getByRole('region', { name: 'Map layers' });
+  const closed = region.locator('.disclosure-header[aria-expanded="false"]');
+  while ((await closed.count()) > 0) await closed.first().click();
+}
+
+/** TASK-531: sets a box on the Show page and closes it again. The old sidebar's 3D view boxes,
+ *  See below ground and Buildings, sit in Show's Transit and Buildings and nature groups. */
+export async function showCheck(page: Page, label: string, on = true) {
+  const open = (await panelTab(page, 'Show').getAttribute('aria-pressed')) === 'true';
+  if (!open) await toggleLayers(page);
+  await page
+    .getByRole('region', { name: 'Map layers' })
+    .getByLabel(label, { exact: true })
+    .setChecked(on);
+  if (!open) await toggleLayers(page);
+}
+
+export const seeBelowGround = (page: Page, on = true) => showCheck(page, 'See below ground', on);
+
+/** TASK-531: opens the Look page (style, quality, time of day), its More part open. */
+export async function look(page: Page) {
+  await openPage(page, 'Look');
+  const more = page.getByRole('button', { name: 'More', exact: true });
+  if ((await more.getAttribute('aria-expanded')) === 'false') await more.click();
+}
+
+/** TASK-531: an option of Look's Quality or Style row (the old Preset and Style selects). */
+export const lookOption = (page: Page, row: 'Quality' | 'Style', name: string) =>
+  page
+    .locator('#side-panel')
+    .getByRole('group', { name: row, exact: true })
+    .getByRole('button', { name, exact: true });
+
+/** Chooses a quality preset or a style on Look. */
+export async function chooseLook(page: Page, row: 'Quality' | 'Style', name: string) {
+  await look(page);
+  await lookOption(page, row, name).click();
+}
+
+/** Look reads this quality preset, modified or not (the old select's "custom"). */
+export async function expectQuality(page: Page, name: string, modified = false) {
+  await look(page);
+  await expect(lookOption(page, 'Quality', name)).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('#side-panel .look-page .modified')).toHaveCount(modified ? 1 : 0);
+}
+
+/** TASK-531: the Export sheet opens from the Data page's "Export data…" (the old toolbar Export). */
+export async function openExport(page: Page) {
+  await openPage(page, 'Data');
+  await button(page, 'Export data…').click();
+}
+
+/** TASK-531: opens the Data page (the old Chart section). */
+export const data = (page: Page) => openPage(page, 'Data');
+
+/** A run action of the Speed menu (Step, Restart), for assertions while the menu is closed. */
+export const runAction = (page: Page, name: string) =>
+  page.getByRole('button', { name, exact: true, includeHidden: true });
+
+/** A toolbar action; Step and Restart sit in the Speed menu, and a narrow window keeps the file
+ *  actions in the » overflow menu: the menu is opened first. */
 export async function toolbarAction(page: Page, name: string) {
-  if (!(await button(page, name).isVisible())) await button(page, 'More toolbar items').click();
+  const run = ['Step', 'Restart'].includes(name);
+  // A phone's panel sheet covers the run controls (TASK-531): close it first.
+  if (run && !(await button(page, 'Speed').isVisible())) await closeSidebarOverlay(page);
+  if (!(await button(page, name).isVisible()))
+    await button(page, run ? 'Speed' : 'More toolbar items').click();
   return button(page, name);
+}
+
+/** TASK-531: the playback speed, from the Speed menu. */
+export async function setSpeed(page: Page, speed: number) {
+  await button(page, 'Speed').click();
+  await button(page, `×${speed}`).click();
 }
 
 /** The canvas's backing store matches the map area it fills, at the device pixel ratio. */
@@ -169,7 +263,7 @@ export async function clickClearMapPoint(page: Page, points: Vec2[]) {
 
 /** Picks from the paused renderer snapshot through the map's real pointer path. */
 export async function clickVehicle(page: Page, id: number) {
-  if (await button(page, 'Pause').isEnabled()) await button(page, 'Pause').click();
+  if (await button(page, 'Pause').isVisible()) await button(page, 'Pause').click();
   // Play is enabled exactly when Step is (paused, not stale) and stays in a phone's toolbar.
   await expect(button(page, 'Play')).toBeEnabled();
   const timeS = (await metrics(page)).timeS;

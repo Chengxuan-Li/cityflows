@@ -21,7 +21,6 @@ import type { MapTool } from './tools/pointer-tool';
 import { createPlacePaintTool } from './tools/place-paint';
 import { pausedSnapshot, remapParkedCars } from './drawn-snapshot';
 import { useVisual } from './lighting-store';
-import { resolveAppearance, useAppearance } from './appearance-store';
 import { selectionAnchor } from './selection-anchor';
 import { createDebugFrame } from './debug-frame';
 import { activeDebug } from '../render/debug-settings';
@@ -156,13 +155,13 @@ function cityOutline({ project, compiled }: Preview): Vec2[] {
 const margin = 24;
 
 /** TASK-203: the part of the map the panels leave visible, in canvas pixels, less `inset` on each
- *  side. Under 900 px the sidebar and inspector float over the map's sides; under 600 px the
- *  inspector is a sheet over its lower part, whose settled height the sheet reports (TASK-196).
+ *  side. The floating panel and the details panel lie over the map's sides (TASK-531); under 600 px
+ *  the details are a sheet over its lower part, whose settled height the sheet reports (TASK-196).
  *  When panels leave almost nothing (a full-height sheet), it is the whole map. */
 function visibleArea(canvas: HTMLCanvasElement, sheetHeight: number | null, inset = 0): Bounds {
   const map = canvas.getBoundingClientRect();
   const area = { minX: 0, minY: 0, maxX: map.width, maxY: map.height - (sheetHeight ?? 0) };
-  const panels = sheetHeight === null ? '#sidebar, #inspector-column' : '#sidebar';
+  const panels = sheetHeight === null ? '#side-panel, #inspector-column' : '#side-panel';
   for (const panel of document.querySelectorAll(panels)) {
     const box = panel.getBoundingClientRect();
     const width = Math.min(box.right, map.right) - Math.max(box.left, map.left);
@@ -751,18 +750,7 @@ export function MapView() {
             view.setTiles(getState().layers.basemap);
             drawnLayers = getState().layers;
           }
-          const appearance = useAppearance.getState();
-          view.setMapPalette(
-            resolveAppearance(
-              appearance.settings,
-              appearance.systemDark,
-              useVisual.getState().visual,
-              preview.project.scenarios[0]!.startS,
-              preview.project.city.geo?.origin,
-            ).darkMap
-              ? mapPalettes.dark
-              : mapPalettes.light,
-          );
+          view.setMapPalette(mapPalettes.light);
           view.setStatefulTrains(preview.project.scenarios[0]!.simParams.trains === 'stateful');
           const drawing = preview;
           build2D = {
@@ -834,19 +822,10 @@ export function MapView() {
           view.setTiles(layers.basemap);
           drawnLayers = layers;
         }
-        // TASK-166: the map's dark variant in the chosen dark appearance.
+        // TASK-531: the interface's light or dark never changes the city; the light does.
         const lighting = useVisual.getState().visual;
         const origin = session.project.city.geo?.origin;
-        const appearance = useAppearance.getState();
-        const palette = resolveAppearance(
-          appearance.settings,
-          appearance.systemDark,
-          lighting,
-          getState().run?.timeS,
-          origin,
-        ).darkMap
-          ? mapPalettes.dark
-          : mapPalettes.light;
+        const palette = mapPalettes.light;
         view.setMapPalette(palette);
         if (
           drawn?.compiled !== session.compiled ||

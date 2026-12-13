@@ -1,7 +1,7 @@
 import { expect, test, type Locator, type Page, type TestInfo } from '@playwright/test';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
-import { button, city, importOsm, pageErrors } from './helpers';
+import { button, city, importOsm, pageErrors, toggleLayers } from './helpers';
 import { compile } from '../../src/network';
 import { catenary } from '../../src/network/catenary';
 import { cityGrades } from '../../src/render/grades';
@@ -97,20 +97,20 @@ test('T74 Munich overhead lines in 2D and 3D: counts, the layer toggle, shots', 
     wires: lines.wires.filter((w) => !w.hidden).length,
   });
   expect(lines.supports.filter((s) => s.kind === 'portal').length).toBeGreaterThan(50);
-  await button(page, 'Layers').click();
+  await toggleLayers(page);
   const layers = page.getByRole('region', { name: 'Map layers' }),
     rail = layers.getByLabel('Rail', { exact: true }),
     overhead = layers.getByLabel('Overhead lines', { exact: true });
   for (const label of ['Basemap', 'Entrances and exits'])
     await layers.getByLabel(label, { exact: true }).uncheck();
   await expect(overhead).toBeChecked();
-  await button(page, 'Layers').click();
+  await toggleLayers(page);
   for (const view of ['2d', '3d'] as const) {
     if (view === '3d') await button(page, '3D').click();
     const canvas = page.getByLabel(view === '2d' ? 'City map' : '3D city view', { exact: true });
     await expect(canvas).toHaveAttribute('data-catenary', expected);
     // The sub-layer hides the overhead lines alone; Rail hides them with the tracks.
-    await button(page, 'Layers').click();
+    await toggleLayers(page);
     await overhead.uncheck();
     await expect(canvas).toHaveAttribute('data-catenary', '');
     await expect(canvas).not.toHaveAttribute('data-rail-tracks', '0');
@@ -121,7 +121,7 @@ test('T74 Munich overhead lines in 2D and 3D: counts, the layer toggle, shots', 
     await expect(canvas).toHaveAttribute('data-catenary', '');
     await rail.check();
     await expect(canvas).toHaveAttribute('data-catenary', expected);
-    await button(page, 'Layers').click();
+    await toggleLayers(page);
     for (const p of places) {
       await centre(page, p.point, view, view === '2d' ? p.zoom2d : p.zoom3d, p.pitch);
       await shot(canvas, info, `${p.name}-${view}.png`);

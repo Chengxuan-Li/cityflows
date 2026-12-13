@@ -8,8 +8,9 @@ import {
   fillsMap,
   importOsm,
   pageErrors,
-  sidebarSection,
+  toggleLayers,
   toolbarAction,
+  seeBelowGround,
 } from './helpers';
 import { railFrameTiming, railTimingEnvironment } from './rail-frame-timing';
 import { fixtureTerrain } from './terrain-fixture';
@@ -84,13 +85,13 @@ test('T62 Munich rail layers, station/platform/track inspection, pictures and fr
   await page.mouse.down({ button: 'middle' });
   await page.mouse.move(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2, { steps: 8 });
   await page.mouse.up({ button: 'middle' });
-  await button(page, 'Layers').click();
+  await toggleLayers(page);
   const layers = page.getByRole('region', { name: 'Map layers' }),
     toggle = layers.getByLabel('Rail', { exact: true });
   await expect(toggle).toBeChecked();
   for (const label of ['Basemap', 'Entrances and exits'])
     await layers.getByLabel(label, { exact: true }).uncheck();
-  await button(page, 'Layers').click();
+  await toggleLayers(page);
   await writeFile(
     info.outputPath('rail-environment.json'),
     JSON.stringify(await railTimingEnvironment(page), null, 2),
@@ -124,34 +125,34 @@ test('T62 Munich rail layers, station/platform/track inspection, pictures and fr
     const onImage = await canvas.screenshot({
       path: info.outputPath(`donnersberger-${view}-on.png`),
     });
-    await button(page, 'Layers').click();
+    await toggleLayers(page);
     await toggle.uncheck();
-    await button(page, 'Layers').click();
+    await toggleLayers(page);
     await expect(canvas).toHaveAttribute('data-rail-tracks', '0');
     const off = await timing(page, view === '2d' ? 'cityflows:render' : 'cityflows:render3d');
     const offImage = await canvas.screenshot({
       path: info.outputPath(`donnersberger-${view}-off.png`),
     });
     expect(onImage.equals(offImage)).toBe(false);
-    await button(page, 'Layers').click();
+    await toggleLayers(page);
     await toggle.check();
-    await button(page, 'Layers').click();
+    await toggleLayers(page);
     const onAgain = await timing(page, view === '2d' ? 'cityflows:render' : 'cityflows:render3d');
-    await button(page, 'Layers').click();
+    await toggleLayers(page);
     await toggle.uncheck();
-    await button(page, 'Layers').click();
+    await toggleLayers(page);
     const offAgain = await timing(page, view === '2d' ? 'cityflows:render' : 'cityflows:render3d');
     const onFrameMs = (on.frameMs + onAgain.frameMs) / 2,
       offFrameMs = (off.frameMs + offAgain.frameMs) / 2;
     reports.push({ view, on, off, onAgain, offAgain, onFrameMs, offFrameMs });
     await writeFile(info.outputPath('rail-frames.json'), JSON.stringify(reports, null, 2));
-    await button(page, 'Layers').click();
+    await toggleLayers(page);
     await toggle.check();
-    await button(page, 'Layers').click();
+    await toggleLayers(page);
   }
-  await button(page, 'Layers').click();
+  await toggleLayers(page);
   await layers.getByLabel('Places', { exact: true }).uncheck();
-  await button(page, 'Layers').click();
+  await toggleLayers(page);
   const tram = Object.values(rail.tracks)
     .filter((t) => t.kind === 'tram')
     .sort((a, b) => polylineLength(b.line) - polylineLength(a.line))[0]!;
@@ -162,7 +163,7 @@ test('T62 Munich rail layers, station/platform/track inspection, pictures and fr
   );
   await page.evaluate((p) => window.cityflows!.setView3D!(p, 2.5, 40, 0), tramPoint);
   await page.getByLabel('3D city view').screenshot({ path: info.outputPath('tram-street-3d.png') });
-  await button(page, '3D').click();
+  await button(page, '2D').click();
   await expect(map).toHaveAttribute('data-active', 'true');
   await click(page, tramPoint, '2d');
   await expect(page.getByRole('region', { name: 'Track inspector' })).toContainText('Tram');
@@ -215,11 +216,11 @@ test('T62 cached paint keeps camera changes, selection, resize and rail edges vi
     await next.goto('/?city=grid5x5');
     await expect(button(next, 'Play')).toBeEnabled();
     await importOsm(next, 'fixtures/osm/munich-donnersberger.osm');
-    await (await sidebarSection(next, 'Layers')).click();
+    await toggleLayers(next);
     const layers = next.getByRole('region', { name: 'Map layers' });
     for (const label of ['Basemap', 'Entrances and exits', 'Terrain'])
       await layers.getByLabel(label, { exact: true }).uncheck();
-    await button(next, 'Layers').click();
+    await toggleLayers(next);
     await closeSidebarOverlay(next);
     await (await toolbarAction(next, '3D')).click();
     // TASK-510: the cached paint is drawn past the tone curve and the haze, so it serves only
@@ -409,19 +410,19 @@ test('T62 cached paint keeps camera changes, selection, resize and rail edges vi
     expect(totalDelta / pixels, `${name}: palette and coverage`).toBeLessThan(0.3);
   }
   // The window is 800 px wide here, where the sidebar floats and starts closed.
-  await (await sidebarSection(page, 'Layers')).click();
+  await toggleLayers(page);
   const terrain = page
     .getByRole('region', { name: 'Map layers' })
     .getByLabel('Terrain', { exact: true });
   await terrain.check();
-  await button(page, 'Layers').click();
+  await toggleLayers(page);
   await expect(canvas).toHaveAttribute('data-terrain', 'true');
   await page.evaluate(() => window.cityflows!.capture3D!());
   await expect(canvas).toHaveAttribute('data-rail-paint', 'mesh');
-  await button(page, 'Layers').click();
+  await toggleLayers(page);
   await terrain.uncheck();
-  await button(page, 'Layers').click();
-  await page.getByLabel('See below ground', { exact: true }).check();
+  await toggleLayers(page);
+  await seeBelowGround(page);
   await page.evaluate(() => window.cityflows!.capture3D!());
   await expect(canvas).toHaveAttribute('data-rail-paint', 'mesh');
   expect(errors).toEqual([]);
