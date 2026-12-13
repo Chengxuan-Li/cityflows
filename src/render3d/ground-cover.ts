@@ -127,7 +127,16 @@ export interface GroundCover {
  * - Shrubs gather in thickets at the edges of the groves' noise map (groves.ts) and stand alone
  *   here and there; flowers grow in patches of one colour.
  * - Nothing grows where `clear(p, r)` says no: roads, paths, buildings, water, track beds. */
-export function groundCover(
+export function groundCover(...args: Parameters<typeof groundCoverParts>): GroundCover {
+  const parts = groundCoverParts(...args);
+  for (;;) {
+    const next = parts.next();
+    if (next.done) return next.value;
+  }
+}
+
+/** TASK-529: `groundCover`, yielding every grid column and every area (`Scene3D.buildCity`). */
+export function* groundCoverParts(
   features: Features,
   groundAt: (x: number, z: number) => number,
   focus: P,
@@ -136,7 +145,7 @@ export function groundCover(
   season: Season,
   clear: (p: P, radius: number) => boolean = () => true,
   budget = 24000,
-): GroundCover {
+): Generator<undefined, GroundCover> {
   const { amount, tuft } = growth[zone];
   const tuftSpots: { x: number; y: number; d: number; meadow: number }[] = [],
     blooms: { at: Vector3; s: number; c: Color }[] = [],
@@ -182,6 +191,7 @@ export function groundCover(
   // Shrubs and flowers: a coarser grid, by the noise maps.
   const coarse = 2.4;
   for (const { f, ring, minX, minY, maxX, maxY } of areas) {
+    yield;
     const holes = f.rings.slice(1);
     const meadow = f.sub === 'meadow' || f.sub === 'grassland' ? 1 : 0;
     const on = (p: P, r: number) =>
@@ -189,13 +199,16 @@ export function groundCover(
       inside(ring, p) &&
       !holes.some((h) => inside(h, p)) &&
       clear(p, r);
-    for (let gx = Math.floor(minX / step) * step; gx < maxX; gx += step)
+    for (let gx = Math.floor(minX / step) * step; gx < maxX; gx += step) {
+      yield;
       for (let gy = Math.floor(minY / step) * step; gy < maxY; gy += step) {
         const p = { x: gx + hash2(gx, gy) * step, y: gy + hash2(gy + 7, gx - 3) * step };
         if (on(p, 0.2))
           tuftSpots.push({ ...p, d: Math.hypot(p.x - focus.x, p.y - focus.y), meadow });
       }
-    for (let gx = Math.floor(minX / coarse) * coarse; gx < maxX; gx += coarse)
+    }
+    for (let gx = Math.floor(minX / coarse) * coarse; gx < maxX; gx += coarse) {
+      yield;
       for (let gy = Math.floor(minY / coarse) * coarse; gy < maxY; gy += coarse) {
         const p = { x: gx + hash2(gx + 1, gy) * coarse, y: gy + hash2(gy - 5, gx + 2) * coarse };
         const r = hash2(p.x * 3.7, p.y * 1.9);
@@ -231,6 +244,7 @@ export function groundCover(
           }
         }
       }
+    }
   }
   // The budget goes to the tufts nearest the focus, so the cover ends in a circle round it.
   tuftSpots.sort((a, b) => a.d - b.d);

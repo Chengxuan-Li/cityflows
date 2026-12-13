@@ -126,7 +126,17 @@ function roadSurface(surfaces: number[], slabs: number[], road: CRoad, height: R
     }
 }
 
-export function buildGeometry(
+export function buildGeometry(...args: Parameters<typeof buildGeometryParts>) {
+  const parts = buildGeometryParts(...args);
+  for (;;) {
+    const next = parts.next();
+    if (next.done) return next.value;
+  }
+}
+
+/** TASK-529: `buildGeometry`, yielding every 30 roads and junctions and between its layers
+ * (`Scene3D.buildCity`). */
+export function* buildGeometryParts(
   city: CompiledCity,
   source: CityGeometry,
   omitContextGround = false,
@@ -134,6 +144,7 @@ export function buildGeometry(
 ) {
   city = paintedCity(city);
   const heights = cityHeights(city, source);
+  yield;
   const surfaces: number[] = [],
     slabs: number[] = [],
     crossings: number[] = [];
@@ -142,6 +153,7 @@ export function buildGeometry(
   const flatAreas: Vec2[][] = [];
   const piers: { x: number; y: number; height: number; base: number }[] = [];
   for (const road of city.roads) {
+    if (road.idx % 30 === 29) yield;
     const height = heights.roads[road.idx]!;
     const surfaceTarget = height.crossfall ? landSurfaces : surfaces;
     const crossingTarget = height.crossfall ? landCrossings : crossings;
@@ -181,6 +193,7 @@ export function buildGeometry(
   const followsGround = (node: number) =>
     !!source.terrain && source.nodes[city.nodes[node]!.id]!.layer === 0;
   for (const node of city.nodes) {
+    if (node.idx % 30 === 29) yield;
     const z = heights.nodes[node.idx]!;
     const ground = heights.terrain.groundAt(node.pos.x, node.pos.y);
     // TASK-347: a node drawn as road draws its strip, a junction group its one surface at its
@@ -217,6 +230,7 @@ export function buildGeometry(
           quad(slabs, vertex(a, za), vertex(b, zb), vertex(b, zb - 0.8), vertex(a, za - 0.8));
         }
   }
+  yield;
   const placeGeometry = buildPlaces(city, source, heights, palette);
   const { heads, supports } = signalLayout(city, heights);
   if (source.terrain)
@@ -242,18 +256,23 @@ export function buildGeometry(
     parts[2]?.dispose();
     return indexTerrain(result);
   };
+  yield;
   const context = buildMapContext(city, source, heights, omitContextGround, palette);
+  yield;
   const surfaceGeometry = terrainBuffer(surfaces, landSurfaces, true, flatAreas);
   const positions = surfaceGeometry.getAttribute('position');
   const uv = new Float32BufferAttribute(new Float32Array(positions.count * 2), 2);
   for (let i = 0; i < positions.count; i++)
     uv.setXY(i, positions.getX(i) / 2.56, positions.getZ(i) / 2.56);
   surfaceGeometry.setAttribute('uv', uv);
+  yield;
+  const markings = buildMarkings(city, source, heights);
+  yield;
   return {
     context,
     surfaces: surfaceGeometry,
     slabs: buffer(slabs),
-    markings: buildMarkings(city, source, heights),
+    markings,
     crossings: terrainBuffer(crossings, landCrossings),
     places: placeGeometry,
     airside: source.airport ? buildAirside(source, heights) : undefined,

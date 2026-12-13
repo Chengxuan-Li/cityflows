@@ -27,6 +27,7 @@ import { installShortcuts } from './commands';
 import { CloseButton, ResizeHandle } from './controls';
 import { featureEnabled } from './features';
 import { InspectorSheet } from './inspector-sheet';
+import { LoadingScreen } from './loading-screen';
 import { MapView } from './map-view';
 import { GeneratedCityOptions } from './new-city/form';
 import { Onboarding, ShowHints } from './onboarding';
@@ -305,6 +306,7 @@ function AppContent() {
       )}
       <main className="map-view" aria-label="Map">
         <MapView />
+        <LoadingScreen />
         {error && (
           <div className="map-error" role="alert">
             {error}

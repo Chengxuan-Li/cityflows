@@ -308,7 +308,16 @@ export function walkHeight(
 }
 
 /** Walks at grade leave the open tunnel trenches (outlined by `trench`, tunnels.ts) uncovered. */
-export function buildWalk(
+export function buildWalk(...args: Parameters<typeof buildWalkParts>) {
+  const parts = buildWalkParts(...args);
+  for (;;) {
+    const next = parts.next();
+    if (next.done) return next.value;
+  }
+}
+
+/** TASK-529: `buildWalk`, yielding every 50 links and between its surfaces (`Scene3D.buildCity`). */
+export function* buildWalkParts(
   city: CompiledCity,
   source: CityGeometry,
   heights: Heights,
@@ -323,7 +332,9 @@ export function buildWalk(
     landSteps: number[] = [];
   const levels = walkLevels(city);
   let roads: Flatbush | undefined;
+  let built = 0;
   for (const shape of walkGeometry(city, source)) {
+    if (++built % 50 === 0) yield;
     const l = shape.link;
     const roadHeight = l.road === undefined ? undefined : heights.roads[l.road];
     const fromGrade = levels[l.from]!,
@@ -446,9 +457,9 @@ export function buildWalk(
     if (b !== flat) flat.dispose();
     return result;
   };
-  return {
-    sidewalks: surface(sidewalks, landSidewalks, paving),
-    footways: surface(footways, landFootways, paving),
-    steps: surface(steps, landSteps, 0.15),
-  };
+  yield;
+  const paved = surface(sidewalks, landSidewalks, paving);
+  yield;
+  const paths = surface(footways, landFootways, paving);
+  return { sidewalks: paved, footways: paths, steps: surface(steps, landSteps, 0.15) };
 }

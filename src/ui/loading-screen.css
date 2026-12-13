@@ -1,0 +1,399 @@
+/* TASK-529: the loading screen (loading-screen.tsx), in the app's tokens; the restyle (TASK-531)
+   swaps them here. The structure follows the TASK-526 mockup (526-mockups/loading.html). */
+
+.loading-mono {
+  font-size: var(--text-small);
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  font-variant-numeric: tabular-nums;
+  color: var(--label-secondary);
+}
+
+/* A small city: a bar per stage along the top of the map, a caption at its foot. */
+.loading-slim {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  pointer-events: none;
+}
+
+.loading-segments {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 3px;
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  gap: 3px;
+}
+
+.loading-segments span {
+  background: var(--track);
+}
+
+.loading-segments i {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  transition: width 0.25s linear;
+}
+
+.loading-caption {
+  position: absolute;
+  left: var(--inset);
+  bottom: var(--inset);
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  max-width: calc(100% - 2 * var(--inset));
+  padding: 10px 14px;
+  background: var(--surface);
+  border: 1px solid var(--separator);
+  box-shadow: var(--shadow-popover);
+}
+
+.loading-caption strong {
+  font-size: 15px;
+}
+
+.loading-caption span {
+  color: var(--label-secondary);
+}
+
+.loading-caption em {
+  font-style: normal;
+  color: var(--accent-text);
+}
+
+/* A large airport or a failed open: a panel of the stages over the map. */
+.loading-panel {
+  position: absolute;
+  z-index: 3;
+  left: 32px;
+  top: 32px;
+  width: 440px;
+  max-width: calc(100% - 64px);
+  max-height: calc(100% - 64px);
+  overflow: auto;
+  padding: 20px 26px 24px;
+  color: var(--label);
+  background: var(--surface);
+  border: 1px solid var(--separator);
+  box-shadow: var(--shadow-popover);
+}
+
+.loading-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.loading-head .loading-now {
+  color: var(--accent-text);
+}
+
+.loading-panel h1 {
+  margin: 0;
+  font-size: 22px;
+  line-height: 1.15;
+}
+
+.loading-note {
+  margin: 6px 0 0;
+  color: var(--label-secondary);
+  font-size: 14px;
+  line-height: 1.45;
+}
+
+.loading-admonition {
+  --state: var(--warning-text);
+  margin-top: 16px;
+  border: 1px solid var(--separator);
+  border-left: 2px solid var(--state);
+}
+
+.loading-admonition.loading-error {
+  --state: var(--danger-text);
+}
+
+.loading-title {
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--separator);
+  color: var(--state);
+  font-size: var(--text-small);
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+.loading-body {
+  padding: 8px 12px 10px;
+  color: var(--label-secondary);
+  line-height: 1.5;
+}
+
+.loading-body code {
+  display: block;
+  margin-top: 6px;
+  font-size: var(--text-small);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+/* The stages as a line: ticked squares for the done ones, the current one in the accent. */
+.loading-line {
+  --stop: 11px;
+  margin: 20px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.loading-line li {
+  position: relative;
+  display: grid;
+  grid-template-columns: var(--stop) 1fr auto;
+  column-gap: 12px;
+  align-items: start;
+  padding-bottom: 14px;
+}
+
+.loading-line li:last-child {
+  padding-bottom: 0;
+}
+
+.loading-line li::before {
+  content: '';
+  position: absolute;
+  left: calc(var(--stop) / 2 - 0.5px);
+  top: calc(var(--stop) + 3px);
+  bottom: -3px;
+  width: 1px;
+  background: var(--checkbox-edge);
+}
+
+.loading-line li:last-child::before {
+  display: none;
+}
+
+.loading-line li.done::before {
+  left: calc(var(--stop) / 2 - 1px);
+  width: 2px;
+  background: var(--label);
+}
+
+.loading-stop {
+  display: grid;
+  place-items: center;
+  width: var(--stop);
+  height: var(--stop);
+  margin-top: 3px;
+  box-sizing: border-box;
+  background: var(--surface);
+  border: 1px solid var(--checkbox-edge);
+}
+
+.done .loading-stop {
+  background: var(--label);
+  border-color: var(--label);
+}
+
+.done .loading-stop svg {
+  width: 9px;
+  height: 9px;
+  fill: none;
+  stroke: var(--surface);
+  stroke-width: 1.8;
+}
+
+.now .loading-stop {
+  border: 2px solid var(--accent);
+}
+
+.failed .loading-stop {
+  border-color: var(--label);
+}
+
+.loading-label {
+  font-size: 14px;
+  line-height: 18px;
+}
+
+.ahead .loading-label {
+  color: var(--label-secondary);
+}
+
+.now .loading-label {
+  color: var(--accent-text);
+  font-weight: 700;
+}
+
+.failed .loading-label {
+  font-weight: 700;
+}
+
+.loading-time {
+  min-width: 48px;
+  font-size: var(--text-small);
+  font-weight: 700;
+  line-height: 18px;
+  letter-spacing: 0.06em;
+  text-align: right;
+  text-transform: uppercase;
+  font-variant-numeric: tabular-nums;
+  color: var(--label-secondary);
+}
+
+.now .loading-time {
+  color: var(--accent-text);
+}
+
+.loading-progress {
+  grid-column: 2 / 4;
+  margin-top: 8px;
+}
+
+.loading-bar {
+  height: 2px;
+  overflow: hidden;
+  background: var(--track);
+}
+
+.loading-bar i {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  transition: width 0.25s linear;
+}
+
+/* A stage without counts: a short run along the bar, so it never stands still. */
+.loading-busy i {
+  animation: loading-run 1.4s ease-in-out infinite;
+}
+
+@keyframes loading-run {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(340%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .loading-busy i {
+    animation: none;
+  }
+}
+
+.loading-detail {
+  margin-top: 6px;
+}
+
+.loading-offer {
+  grid-column: 2 / 4;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 12px;
+}
+
+.loading-offer button {
+  flex: none;
+}
+
+.loading-offer p {
+  margin: 0;
+  color: var(--label-secondary);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.loading-aside {
+  margin: 20px 0 0;
+  padding-top: 14px;
+  border-top: 1px solid var(--separator);
+  color: var(--label-secondary);
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.loading-aside small {
+  display: block;
+  margin-top: 6px;
+  font-size: 12px;
+}
+
+.loading-foot {
+  margin-top: 20px;
+}
+
+.loading-tries {
+  display: grid;
+  gap: 14px;
+  margin: 20px 0 0;
+  padding: 16px 0 0;
+  border-top: 1px solid var(--separator);
+  list-style: none;
+}
+
+.loading-tries li {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: 16px;
+  line-height: 1.45;
+  color: var(--label-secondary);
+}
+
+.loading-tries b {
+  display: block;
+  color: var(--label);
+  font-size: 14px;
+}
+
+/* The 3D view built while the city played in 2D. */
+.loading-ready {
+  position: absolute;
+  z-index: 3;
+  left: var(--inset);
+  bottom: var(--inset);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px 8px 14px;
+  background: var(--surface);
+  border: 1px solid var(--separator);
+  box-shadow: var(--shadow-popover);
+}
+
+/* A phone: the panel is a sheet over the lower map. */
+@media (max-width: 600px) {
+  .loading-panel {
+    left: 0;
+    right: 0;
+    top: auto;
+    bottom: 0;
+    width: auto;
+    max-width: none;
+    max-height: 72%;
+    padding: 14px 16px 16px;
+    border-width: 1px 0 0;
+  }
+
+  .loading-panel h1 {
+    font-size: 19px;
+  }
+
+  .loading-line {
+    margin-top: 14px;
+  }
+
+  .loading-line li {
+    padding-bottom: 10px;
+  }
+}

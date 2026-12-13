@@ -200,7 +200,8 @@ export function Onboarding() {
     // The loop stops when the hint is done; the next hint's effect starts its own.
     const follow = () => {
       const state = useAppStore.getState();
-      const spot = state.session ? hint.locate() : null;
+      // TASK-529: not over the loading screen; a hint waits until the city has opened.
+      const spot = state.session && !state.opening ? hint.locate() : null;
       card.current!.hidden = !spot;
       if (!spot) ring.current!.hidden = true;
       else {

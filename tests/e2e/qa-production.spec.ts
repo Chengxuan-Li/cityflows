@@ -26,44 +26,43 @@ test('QA production Pages build loads and plays with no test API or requests out
   await page.goto('./?city=freiburg');
   // TASK-198: the landing city, drawn within its load budget: the first frame within 3 s of
   // page load, the 3D view within a further 5 s (this machine, idle; CI's software GPU and four
-  // cores report the figures without the gate, as T62 does).
+  // cores report the figures without the gate, as T62 does). TASK-529: a computer opens it in
+  // 3D, playing; the loading screen shows within 1 s and the map is drawn first, under its
+  // caption, within 4 s: the city is compiled in a worker and sent to the page (0.3 to 0.5 s
+  // more than the page compiling it itself), and the 3D view plays sooner.
   await page.waitForFunction(
     () => performance.getEntriesByName('cityflows:first-frame').length > 0,
     null,
     { timeout: 60_000 },
   );
-  const load = await page.evaluate(() => ({
-    pageLoadMs: performance.getEntriesByType('navigation')[0]!.toJSON().loadEventEnd as number,
-    firstFrameMs: performance.getEntriesByName('cityflows:first-frame')[0]!.startTime,
-  }));
-  await expect(
-    page.getByRole('heading', { name: 'Freiburg im Breisgau', exact: true }),
-  ).toBeVisible();
-  await expect(button(page, 'Play')).toBeEnabled();
-  await button(page, '3D').click();
   await page.waitForFunction(
     () => performance.getEntriesByName('cityflows:first-frame-3d').length > 0,
     null,
     { timeout: 60_000 },
   );
-  const threeDMs =
-    (await page.evaluate(
-      () => performance.getEntriesByName('cityflows:first-frame-3d')[0]!.startTime,
-    )) - load.firstFrameMs;
+  const load = await page.evaluate(() => ({
+    pageLoadMs: performance.getEntriesByType('navigation')[0]!.toJSON().loadEventEnd as number,
+    loadingShownMs: performance.getEntriesByName('cityflows:loading-shown')[0]!.startTime,
+    firstFrameMs: performance.getEntriesByName('cityflows:first-frame')[0]!.startTime,
+    firstFrame3DMs: performance.getEntriesByName('cityflows:first-frame-3d')[0]!.startTime,
+  }));
+  const threeDMs = load.firstFrame3DMs - load.firstFrameMs;
   console.info('Freiburg landing load', JSON.stringify({ ...load, threeDMs }));
   if (!process.env.CI) {
+    expect(load.loadingShownMs, 'loading screen').toBeLessThanOrEqual(1000);
     expect(load.firstFrameMs - load.pageLoadMs, 'first frame after page load').toBeLessThanOrEqual(
-      3000,
+      4000,
     );
     expect(threeDMs, '3D after the first frame').toBeLessThanOrEqual(5000);
   }
-  await button(page, '3D').click();
+  await expect(
+    page.getByRole('heading', { name: 'Freiburg im Breisgau', exact: true }),
+  ).toBeVisible();
+  await expect(button(page, '3D')).toHaveAttribute('aria-pressed', 'true');
   expect(await page.evaluate(() => window.cityflows)).toBeUndefined();
   const clock = page.getByLabel('Simulation clock', { exact: true });
-  const start = await clock.innerText();
-  expect(start).toBe('07:00:00.0');
-  await button(page, 'Play').click();
-  await expect(clock).not.toHaveText(start);
+  await expect(button(page, 'Pause')).toBeEnabled();
+  await expect(clock).not.toHaveText('07:00:00.0');
   await button(page, 'Pause').click();
   await expect(button(page, 'Step')).toBeEnabled();
   expect(requests.some((url) => /worker.*\.js/.test(url))).toBe(true);
@@ -88,7 +87,8 @@ test('T527 public build hides unfinished features and still plays', async ({ pag
   await expect(
     page.getByRole('heading', { name: 'Freiburg im Breisgau', exact: true }),
   ).toBeVisible();
-  await expect(button(page, 'Play')).toBeEnabled();
+  // A computer opens the city playing (TASK-529).
+  await expect(button(page, 'Pause')).toBeEnabled({ timeout: 60_000 });
   await expect(page.getByRole('navigation', { name: 'Toolbox' })).toHaveCount(0);
   await expect(page.getByRole('combobox', { name: 'Tool' })).toHaveCount(0);
   for (const name of ['Import', 'Open', 'Save', 'Undo', 'Redo'])
@@ -114,8 +114,9 @@ test('T527 public build hides unfinished features and still plays', async ({ pag
   await page.keyboard.press('Escape');
   const clock = page.getByLabel('Simulation clock', { exact: true });
   const start = await clock.innerText();
-  await button(page, 'Play').click();
   await expect(clock).not.toHaveText(start);
   await button(page, 'Pause').click();
+  await button(page, 'Play').click();
+  await expect(button(page, 'Pause')).toBeEnabled();
   expect(errors).toEqual([]);
 });

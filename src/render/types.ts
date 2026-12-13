@@ -212,6 +212,10 @@ export interface Scene {
    *  while its walk graph compiles. */
   setCity(compiled: CompiledCity, source?: CityGeometry, deferDetails?: boolean): void;
   drawDetails(): void;
+  /** TASK-529: `setCity` and `drawDetails` a part at a time, for a caller that spreads them over
+   *  frames; nothing else may be asked of the scene between their parts. */
+  buildCity(compiled: CompiledCity, source?: CityGeometry, deferDetails?: boolean): Generator;
+  buildDetails(): Generator;
   /** TASK-454: whether a run's trains have states of their own, so that displays shown without
    * one say that they show the plan. Before `setCity`. */
   setStatefulTrains(stateful: boolean): void;

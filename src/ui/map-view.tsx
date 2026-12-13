@@ -458,7 +458,8 @@ function bindPointer(
 export function MapView() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const canvas3DRef = useRef<HTMLCanvasElement>(null);
-  const mode = useAppStore((state) => state.viewMode);
+  // TASK-529: the 2D map shows while a city opens, also one opening in 3D (or its 3D view builds).
+  const mode = useAppStore((state) => (state.opening ? '2d' : state.viewMode));
   const tool = useAppStore((state) => state.tool);
 
   useEffect(() => {
@@ -501,22 +502,39 @@ export function MapView() {
 
       let drawn: Session | null = null;
       let drawnPreview: Preview | null = null;
+      /** TASK-529: the 2D drawing of a city being opened, part by part (`Scene.buildCity`). */
+      let build2D: { compiled: Session['compiled']; parts: Generator; done: () => void } | null =
+        null;
+      let detailed: Session['compiled'] | null = null;
       let showcased: Session['editor'] | null = null;
       let fittedZoom = 1;
       let drawn3D: Session | null = null;
       let active3D = false;
       let loading3D = false;
+      /** TASK-529: a session's first 3D view, built a few parts per frame (`Scene3D.buildCity`). */
+      let building: {
+        session: Session;
+        parts: Generator<string | undefined>;
+        part: string;
+      } | null = null;
+      let parts: readonly string[] = [];
+      let failed3D: Session['editor'] | null = null;
       const canvas3D = canvas3DRef.current!;
       async function load3D() {
         loading3D = true;
         try {
-          const { Scene3D } = await import('../render3d/scene');
+          const scene3D = await import('../render3d/scene');
+          parts = scene3D.cityParts;
           // The frame loop passes the terrain layer with the first setCity (TASK-115).
-          if (!signal.aborted) three = new Scene3D(canvas3D);
+          if (!signal.aborted) three = new scene3D.Scene3D(canvas3D);
         } catch (error) {
           if (!signal.aborted) {
-            setState({ viewMode: '2d' });
-            getState().reportError(error);
+            failed3D = getState().session?.editor ?? null;
+            if (getState().opening) getState().failStage('view3d', error);
+            else {
+              setState({ viewMode: '2d' });
+              getState().reportError(error);
+            }
           }
         } finally {
           loading3D = false;
@@ -683,6 +701,32 @@ export function MapView() {
         }
       }
 
+      /** The 3D camera on opening 3D: the first 3D view of a session with a showcase camera opens
+       * on it, any other on the 2D view's middle. */
+      let aimed: Session['editor'] | null = null;
+      function aim3D(session: Session) {
+        const showcase = showcased !== session.editor ? showcase3D(session.project) : undefined;
+        showcased = session.editor;
+        if (!showcase) {
+          const middle = { x: canvas.clientWidth / 2, y: canvas.clientHeight / 2 };
+          three!.setView(view.camera.screenToWorld(middle), view.camera.zoom);
+          return;
+        }
+        three!.setView(
+          showcase.centre,
+          fittedZoom * showcase.scale,
+          showcase.pitch,
+          showcase.bearing,
+        );
+        // TASK-203: the same view, centred in the part of the map the panels leave visible.
+        const { minX, minY, maxX, maxY } = area();
+        three!.panScreen(
+          showcase.centre,
+          (minX + maxX - canvas.clientWidth) / 2,
+          (minY + maxY - canvas.clientHeight) / 2,
+        );
+      }
+
       function frame(now: number) {
         animation = requestAnimationFrame(frame);
         if (!active3D) pointer.advance(now);
@@ -691,9 +735,17 @@ export function MapView() {
         lastFrame = now;
         // TASK-198: a city being opened is drawn while its trips and engine load; its session
         // then keeps this drawing (same compiled city) and fits it again to the settled map.
-        if (busy && preview?.complete && drawnPreview?.compiled === preview.compiled)
-          view.drawDetails();
-        if (busy && preview && !active3D && preview.compiled !== drawnPreview?.compiled) {
+        // TASK-529: it is drawn a few parts per frame (up to the third frame), its details once its
+        // walk graph is compiled, and the frame goes no further until both are drawn.
+        if (
+          preview &&
+          preview.compiled !== drawnPreview?.compiled &&
+          build2D?.compiled !== preview.compiled
+        ) {
+          if (active3D) {
+            active3D = false;
+            view.setActive(true);
+          }
           if (getState().layers !== drawnLayers) {
             view.setLayerVisibility(getState().layers);
             view.setTiles(getState().layers.basemap);
@@ -712,16 +764,43 @@ export function MapView() {
               : mapPalettes.light,
           );
           view.setStatefulTrains(preview.project.scenarios[0]!.simParams.trains === 'stateful');
-          view.setCity(preview.compiled, preview.project.city, true);
-          pointer.reset();
-          fitCity(view, area(), preview);
-          fittedZoom = view.camera.zoom;
-          requestAnimationFrame(() => {
-            performance.mark('cityflows:first-frame');
-            getState().previewShown();
-          });
-          drawnPreview = preview;
-          drawn = null;
+          const drawing = preview;
+          build2D = {
+            compiled: drawing.compiled,
+            parts: view.buildCity(drawing.compiled, drawing.project.city, true),
+            done: () => {
+              pointer.reset();
+              fitCity(view, area(), drawing);
+              fittedZoom = view.camera.zoom;
+              requestAnimationFrame(() => performance.mark('cityflows:first-frame'));
+              drawnPreview = drawing;
+              drawn = null;
+            },
+          };
+        }
+        const walked = preview
+          ? preview.complete && drawnPreview?.compiled === preview.compiled
+          : !busy && !!session && drawnPreview?.compiled === session.compiled;
+        if (!build2D && walked && detailed !== drawnPreview!.compiled) {
+          detailed = drawnPreview!.compiled;
+          build2D = {
+            compiled: detailed,
+            parts: view.buildDetails(),
+            done: () => getState().previewShown(),
+          };
+        }
+        if (build2D) {
+          // Ends just before the third frame from this one's start, so no frame waits idle for it,
+          // and runs 30 ms at least when this frame started late.
+          const deadline = Math.max(now + 46, performance.now() + 30);
+          let done = false;
+          while (!done && performance.now() < deadline) done = !!build2D.parts.next().done;
+          if (!done) return;
+          const finished = build2D;
+          build2D = null;
+          finished.done();
+          // The next frame starts the details (or draws the session): none of them in this one.
+          return;
         }
         if (!session || busy) return;
         if (active3D && (shift3D.x || shift3D.y))
@@ -827,29 +906,74 @@ export function MapView() {
           snapshotAgeS = 0;
         }
         const want3D = getState().viewMode === '3d';
-        if (want3D && !three && !loading3D) void load3D();
-        if (want3D !== active3D && (!want3D || three)) {
+        // A failed 3D view is tried again when 3D is asked for again.
+        if (!want3D && !getState().background3D) failed3D = null;
+        const build3D =
+          (want3D || getState().background3D) &&
+          failed3D !== session.editor &&
+          drawn3D?.editor !== session.editor;
+        if (build3D && !three && !loading3D) void load3D();
+        // TASK-529: a session's first 3D view is built a part at a time, as many parts per frame as
+        // fit before the third frame, and shown once it is complete; the stage reports its parts.
+        if (build3D && three) {
+          if (building?.session.compiled !== session.compiled) {
+            three.setMapPalette(palette);
+            // The style and the view first: the build ends by building the style's extras around
+            // the view and compiling the style's programs.
+            three.setVisual(lighting, getState().run?.timeS ?? 0, origin);
+            if (want3D) {
+              aim3D(session);
+              aimed = session.editor;
+            }
+            three.statefulTrains = session.project.scenarios[0]!.simParams.trains === 'stateful';
+            building = {
+              session,
+              parts: three.buildCity(session.compiled, session.project.city, layers.terrain, true),
+              part: parts[0]!,
+            };
+          }
+          // Shown in 3D while it builds: its stage (on its own after an open in 2D).
+          if (want3D) getState().beginView3D();
+          // As the 2D build's, leaving the map's own frame its time.
+          const deadline = Math.max(now + 40, performance.now() + 25);
+          let next: IteratorResult<string | undefined> | undefined;
+          try {
+            for (;;) {
+              next = building.parts.next();
+              if (!next.done && next.value) building.part = next.value;
+              if (next.done || performance.now() >= deadline) break;
+            }
+          } catch (error) {
+            building = null;
+            failed3D = session.editor;
+            getState().failStage('view3d', error);
+          }
+          if (building && next?.done) {
+            building = null;
+            if (!drawn3D) requestAnimationFrame(() => performance.mark('cityflows:first-frame-3d'));
+            three.setParkingOccupancy(parkingCounts);
+            three.setParkedCars(
+              remapParkedCars(getState().parkedCars, session.loadedCompiled, session.compiled),
+            );
+            drawn3D = session;
+            snapshotTime = NaN;
+            getState().finishStage('view3d');
+          } else if (building) {
+            const done = parts.indexOf(building.part);
+            getState().stageProgress('view3d', {
+              done,
+              total: parts.length,
+              detail: `${done} of ${parts.length} parts built; now ${building.part}`,
+            });
+          }
+        }
+        if (want3D !== active3D && (!want3D || (three && drawn3D?.editor === session.editor))) {
           pointer.reset();
           const middle = { x: canvas.clientWidth / 2, y: canvas.clientHeight / 2 };
-          // The first 3D view of a session with a showcase camera opens on it.
-          const showcase = showcased !== session.editor ? showcase3D(session.project) : undefined;
-          if (want3D) showcased = session.editor;
-          if (want3D && showcase) {
-            three!.setView(
-              showcase.centre,
-              fittedZoom * showcase.scale,
-              showcase.pitch,
-              showcase.bearing,
-            );
-            // TASK-203: the same view, centred in the part of the map the panels leave visible.
-            const { minX, minY, maxX, maxY } = area();
-            three!.panScreen(
-              showcase.centre,
-              (minX + maxX - canvas.clientWidth) / 2,
-              (minY + maxY - canvas.clientHeight) / 2,
-            );
-          } else if (want3D) three!.setView(view.camera.screenToWorld(middle), view.camera.zoom);
-          else {
+          // Aimed already where its build began (as it is shown).
+          if (want3D && aimed !== session.editor) aim3D(session);
+          aimed = null;
+          if (!want3D) {
             const { centre, zoom } = three!.getView();
             view.camera.zoomAt(middle, zoom / view.camera.zoom);
             const current = view.camera.screenToWorld(middle);
