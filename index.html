@@ -1,12 +1,182 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-channel="%SITE_CHANNEL%">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>CityFlows</title>
+    <title>%SITE_NAME%</title>
+    <meta
+      name="description"
+      content="Every car, bus, tram, train, pedestrian and aircraft of a real city, simulated in your browser."
+    />
+    <script>
+      // TASK-530: the front page, or the app when the address opens a city (`?city=`; `?debug` and
+      // `?hints` open the app too, as before). src/site/entry.ts reads the class.
+      {
+        const query = new URLSearchParams(location.search);
+        if (['city', 'debug', 'hints'].some((name) => query.has(name))) {
+          document.documentElement.classList.add('app');
+          document.title = 'CityFlows';
+        } else {
+          // The remembered light/dark choice (src/site/theme.ts), before the first paint.
+          let theme = null;
+          try {
+            theme = localStorage.getItem('citywright.ui-theme');
+          } catch {
+            // Storage blocked: follow the system.
+          }
+          if (theme === 'light' || theme === 'dark') document.documentElement.dataset.theme = theme;
+        }
+      }
+    </script>
+    <link rel="stylesheet" href="/src/site/site.css" />
+    <script type="module" src="/src/site/entry.ts"></script>
   </head>
   <body>
     <div id="root"></div>
-    <script type="module" src="/src/main.tsx"></script>
+    <div class="site landing" id="site">
+      <header class="topbar">
+        <a class="brand" href="./" aria-label="Home">
+          <svg class="mark" viewBox="0 0 18 18" aria-hidden="true">
+            <rect class="block" width="18" height="18" />
+            <path
+              class="road"
+              d="M3 13.5C7 13.5 8.5 4.5 15 4.5"
+              fill="none"
+              stroke-width="2.2"
+              stroke-linecap="round"
+            />
+            <circle class="car" cx="11.2" cy="6.2" r="1.7" />
+          </svg>
+          <span class="name">%SITE_NAME%</span>
+        </a>
+        <span class="badge" title="Latest main: unfinished features shown">Preview</span>
+        <nav aria-label="Site">
+          <a href="#cities" aria-current="page">Cities</a>
+          <a href="docs.html">Docs</a>
+          <a href="docs.html#about">About</a>
+        </nav>
+        <button class="ui-theme" type="button" aria-label="Dark interface">
+          <svg class="moon" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+            <path
+              d="M13.25 9.6A5.5 5.5 0 0 1 6.4 2.75a5.5 5.5 0 1 0 6.85 6.85Z"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.5"
+              stroke-linejoin="round"
+            />
+          </svg>
+          <svg class="sun" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+            <g fill="none" stroke="currentColor" stroke-width="1.5">
+              <circle cx="8" cy="8" r="2.75" />
+              <path
+                d="M8 1.5v1.5M8 13v1.5M1.5 8H3M13 8h1.5M3.4 3.4l1.06 1.06M11.54 11.54l1.06 1.06M3.4 12.6l1.06-1.06M11.54 4.46l1.06-1.06"
+              />
+            </g>
+          </svg>
+        </button>
+      </header>
+
+      <section class="hero" aria-labelledby="hero-title">
+        <div class="hero-text">
+          <h1 id="hero-title">
+            Every car, bus, tram, train, pedestrian and aircraft of a real city,
+            <span class="ui-serif">simulated in your browser.</span>
+          </h1>
+          <p class="lede">
+            Streets, rail and buildings come from OpenStreetMap. Nothing to install: pick a city and
+            watch its morning unfold.
+          </p>
+          <div class="go">
+            <a class="ui-button primary" href="./?city=freiburg"
+              >Open Freiburg<span class="desk">&nbsp;in 3D</span></a
+            >
+            <span class="when ui-label">Opens in about 5 s</span>
+          </div>
+        </div>
+        <div class="picture">
+          <img
+            src="/src/site/img/hero-1920.webp"
+            srcset="/src/site/img/hero-960.webp 960w, /src/site/img/hero-1920.webp 1920w"
+            sizes="100vw"
+            width="1920"
+            height="1018"
+            loading="lazy"
+            alt="Freiburg im Breisgau in 3D: the Hauptbahnhof, the Altstadt and the Dreisam, with traffic on the streets"
+          />
+        </div>
+      </section>
+      <p class="caption">
+        Freiburg im Breisgau shortly after 07:00, Model city style. Every picture on this page is a
+        screenshot of the running simulation.
+      </p>
+
+      <main>
+        <section class="group" id="cities" aria-labelledby="cities-title">
+          <h2 class="section-label" id="cities-title">
+            <span>01 / Cities</span
+            ><span class="note">Opens playing: 3D on a computer, 2D on a phone</span>
+          </h2>
+          <ul class="cards city">
+            <!-- cards:city -->
+          </ul>
+        </section>
+
+        <section class="group" id="airports" aria-labelledby="airports-title">
+          <h2 class="section-label" id="airports-title">
+            <span>02 / Airports</span
+            ><span class="note">A day of flights; the three large ones take longer to open</span>
+          </h2>
+          <ul class="cards airport">
+            <!-- cards:airport -->
+          </ul>
+        </section>
+
+        <section class="uses" aria-labelledby="uses-title">
+          <h2 class="section-label" id="uses-title"><span>03 / What you can do</span></h2>
+          <ul>
+            <li>
+              <span class="ui-label">A / Watch</span>
+              <p>
+                Press Play and the morning starts: people leave home, cars queue at signals, trams
+                and S-Bahn trains fill up, flights land and push back. Run it at up to twenty times
+                real speed, by day or by night.
+              </p>
+            </li>
+            <li>
+              <span class="ui-label">B / Explore</span>
+              <p>
+                Fly over the city in 3D or read it as a plan in 2D. Click a car to see its route, a
+                person to see where they live and work and how they travel, a junction to see its
+                signal phases.
+              </p>
+            </li>
+            <li>
+              <span class="ui-label">C / Read the traffic data</span>
+              <p>
+                The chart follows how many are driving and how many trips are done. Road speeds and
+                queues show on the map, so you can see where the city slows down.
+              </p>
+            </li>
+          </ul>
+        </section>
+      </main>
+
+      <footer class="footer">
+        <p class="brand-line">%SITE_NAME%</p>
+        <p class="right">
+          <a href="https://github.com/Chengxuan-Li/cityflows">Source on GitHub</a>, GPL-2.0-or-later
+        </p>
+        <p>
+          Map data ©
+          <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>, ODbL.
+          Synthetic traffic, not observed traffic.
+        </p>
+        <p class="right">Version %SITE_VERSION%, %SITE_DATE%</p>
+      </footer>
+    </div>
+    <script>
+      if (document.documentElement.classList.contains('app'))
+        document.getElementById('site').remove();
+    </script>
   </body>
 </html>

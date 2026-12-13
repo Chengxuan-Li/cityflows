@@ -23,7 +23,7 @@ test('QA production Pages build loads and plays with no test API or requests out
     if (response.status() >= 400) failed.push(response.url());
   });
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto('./');
+  await page.goto('./?city=freiburg');
   // TASK-198: the landing city, drawn within its load budget: the first frame within 3 s of
   // page load, the 3D view within a further 5 s (this machine, idle; CI's software GPU and four
   // cores report the figures without the gate, as T62 does).
