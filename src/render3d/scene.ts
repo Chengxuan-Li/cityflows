@@ -181,7 +181,7 @@ import { Precipitation } from './precipitation';
 import { rooftopPropsSteps, type rooftopProps } from './rooftops';
 import { greenerySteps, type greenery } from './greenery';
 import { advance, finish, type Steps } from './steps';
-import { cropPlantsSteps, cropReach, type Crops } from './crops';
+import { CROP_FADE_M, cropPlantsSteps, cropReach, type Crops } from './crops';
 import { detailRanges, projector3D, sceneHeights } from './debug-scene';
 
 /** Whether `style` draws roof props and greenery near the camera (docs/decisions/2026-12-08-map-styles.md). */
@@ -1907,12 +1907,15 @@ export class Scene3D {
   }
 
   /** The crop plants round the target: built again a little at a time once it has moved a third
-   * of their reach, or the season, the preset or the place changed; none on Low, and none under
-   * snow, which covers them. */
+   * of their reach, or the season, the preset or the place changed; none on Low, none under snow,
+   * which covers them, and none while the camera is too far off for any to show (each shrinks
+   * away by `CROP_FADE_M` from it): a flyover would otherwise start a build every frame. */
   private updateCrops(visible: boolean) {
     const features = this.source?.context?.features;
     const reach = cropReach[currentPreset(this.visual)];
     if (!features || !this.geometry || !reach.budget) return this.disposeCrops();
+    if (this.camera.position.distanceTo(this.controls.target) > reach.radiusM + CROP_FADE_M[1])
+      return this.disposeCrops();
     const centre = { x: this.controls.target.x, y: this.controls.target.z };
     const season = foliageSeason(this.visual, this.lightOrigin);
     const style = this.styles.selected;

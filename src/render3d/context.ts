@@ -21,13 +21,14 @@ import { finish } from './steps';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { computeVertexNormals, mergeVertices } from './buffers';
 import { areaD, booleanOpD, ClipType, FillRule } from 'clipper2-ts';
-import { parallelOffset, pointInPolygon } from '../geo/polyline';
+import { parallelOffset } from '../geo/polyline';
+import { BoxGrid, insideRing } from '../geo/box-grid';
 import type { Vec2 } from '../geo/vec2';
 import type { ContextFeature } from '../schema';
 import { groundSurface, surfaceGrain, type Surface } from '../render/vegetation';
 import { grassGlsl, grassUniforms } from './grass';
 import { COVER_SURFACE, coverGlsl, coverUniforms } from './land-cover';
-import { coverEdges } from './cover-edges';
+import { coverEdgesSteps } from './cover-edges';
 import { coverAxis, landCoverOf } from '../render/land-cover';
 import {
   areaColour,
@@ -181,8 +182,54 @@ function facade(feature: Building, low: number, high: number, kind = 0) {
   return windowInfo(geometry, bands, buildingSeed(feature.rings[0]!), walls);
 }
 
+/** Commercial and retail land, for the facade kinds: its outlines and a grid of their bounds, so
+ * a building tests only the land round it, without allocating (TASK-523). */
+function commercialLand(features: readonly ContextFeature[]) {
+  const areas = features.filter(
+    (f): f is Building =>
+      f.kind === 'area' && f.class === 'landuse' && (f.sub === 'commercial' || f.sub === 'retail'),
+  );
+  const bounds = new Float64Array(areas.length * 4);
+  areas.forEach((f, i) => {
+    let x0 = Infinity,
+      y0 = Infinity,
+      x1 = -Infinity,
+      y1 = -Infinity;
+    for (const p of f.rings[0]!) {
+      x0 = Math.min(x0, p.x);
+      y0 = Math.min(y0, p.y);
+      x1 = Math.max(x1, p.x);
+      y1 = Math.max(y1, p.y);
+    }
+    bounds[4 * i] = x0;
+    bounds[4 * i + 1] = y0;
+    bounds[4 * i + 2] = x1;
+    bounds[4 * i + 3] = y1;
+  });
+  const grid = new BoxGrid(bounds, 128);
+  // The query's point, in a typed array (a closure's numbers would be boxed), and whether found.
+  const at = new Float64Array(2),
+    found = new Uint8Array(1);
+  const holds = (i: number) => {
+    found[0] = +insideRing(at[0]!, at[1]!, areas[i]!.rings[0]!, 1e-6);
+    return found[0] === 1;
+  };
+  /** Whether (x, y) is on commercial or retail land, its outline included. */
+  return (x: number, y: number) => {
+    at[0] = x;
+    at[1] = y;
+    found[0] = 0;
+    grid.forEach(x, y, x, y, holds);
+    return found[0] === 1;
+  };
+}
+
 /** The building's facade kind and variant as `facade.x` carries them (`windowInfo`). */
-function packedFacadeKind(feature: Building, pieces: Building[], commercial: Building[]) {
+function packedFacadeKind(
+  feature: Building,
+  pieces: Building[],
+  onCommercialLand: (x: number, y: number) => boolean,
+) {
   const ring = feature.rings[0]!;
   let area = 0,
     x = 0,
@@ -194,11 +241,10 @@ function packedFacadeKind(feature: Building, pieces: Building[], commercial: Bui
     x += a.x;
     y += a.y;
   }
-  const centre = { x: x / ring.length, y: y / ring.length };
-  const heightM = Math.max(
-    ...pieces.map((p) => p.heightM ?? (p.levels === undefined ? 10 : p.levels * 3)),
-  );
-  const land = commercial.some((f) => pointInPolygon(centre, f.rings[0]!));
+  let heightM = -Infinity;
+  for (const p of pieces)
+    heightM = Math.max(heightM, p.heightM ?? (p.levels === undefined ? 10 : p.levels * 3));
+  const land = onCommercialLand(x / ring.length, y / ring.length);
   const variant = variantOf(buildingSeed(ring));
   const kind = facadeKind(feature.sub, heightM, Math.abs(area) / 2, land, variant);
   return facadeKinds[kind] + 0.9 * variant;
@@ -505,12 +551,10 @@ export function* buildContextSteps(
   };
   let groundCount = 0,
     buildingCount = 0;
+  const surfaces = groundSurfaces();
   // TASK-274: elevators mapped only as nodes, a small shaft from the ground or their tower's.
   const { towers, shafts } = elevatorPoints(features, walk);
-  const commercial = features.filter(
-    (f): f is Building =>
-      f.kind === 'area' && f.class === 'landuse' && ['commercial', 'retail'].includes(f.sub ?? ''),
-  );
+  const commercial = commercialLand(features);
   for (const shaft of shafts) {
     const base = terrain?.grid ? lowestGround(shaft.rings, terrain, true) : 0;
     const block = new ExtrudeGeometry(shape(shaft.rings), {
@@ -528,7 +572,8 @@ export function* buildContextSteps(
   }
   const ordered = contextDrawOrder(features);
   // The land cover's edges (cover-edges.ts): each soft-edged area's band over its neighbours.
-  const edges = groundMeshes && coverBands && !terrain?.grid ? coverEdges(ordered) : undefined;
+  const edges =
+    groundMeshes && coverBands && !terrain?.grid ? yield* coverEdgesSteps(ordered) : undefined;
   yield 'cover edges';
   for (const feature of ordered) {
     if (++built % 16 === 0) yield 'context';
@@ -682,31 +727,24 @@ export function* buildContextSteps(
     // TASK-523: the grain is laid by world position (`groundMaterial`), not by uv.
     if (geometry.getAttribute('uv')) geometry.deleteAttribute('uv');
     const axis = cover && feature.kind === 'area' ? coverAxis(feature.rings[0]!) : 0;
-    const surfaceAttributes = (target: BufferGeometry, edge?: BufferGeometry) => {
-      const count = target.getAttribute('position').count;
-      target.setAttribute(
-        'surfaceIndex',
-        new Float32BufferAttribute(new Float32Array(count).fill(surfaceIndex), 1),
-      );
-      target.setAttribute(
-        'coverAxis',
-        new Float32BufferAttribute(new Float32Array(count).fill(axis), 1),
-      );
-      if (!edge) target.setAttribute('coverEdge', new Float32BufferAttribute(count, 1));
-      return paint(target, color);
-    };
-    ground.push(surfaceAttributes(geometry));
+    ground.push(paint(geometry, color));
+    surfaces.add(geometry.getAttribute('position').count, surfaceIndex, axis);
     // Its band over its neighbours, right after it: over the areas drawn before, under those after.
     // Not on terrain: its ground takes each kind's colour without pattern (`buildTerrainGround`).
     const band = terrain?.grid ? undefined : edges?.bandsOf(feature);
-    if (band) ground.push(surfaceAttributes(band.translate(0, lift, 0), band));
+    if (band) {
+      const edge = band.getAttribute('coverEdge').array as Float32Array;
+      band.deleteAttribute('coverEdge');
+      ground.push(paint(band.translate(0, lift, 0), color));
+      surfaces.add(edge.length, surfaceIndex, axis, edge);
+    }
   }
   yield 'context';
   const legacy = windowInfo(merged(buildings));
   yield 'merge buildings';
   const details = merged(detailed);
   yield 'merge details';
-  const groundGeometry = merged(ground);
+  const groundGeometry = surfaces.onto(merged(ground));
   return {
     buildings: legacy,
     detailedBuildings: details,
@@ -720,6 +758,48 @@ export function* buildContextSteps(
     ground: groundGeometry,
     buildingCount,
     groundCount,
+  };
+}
+
+/** The ground pieces' per-vertex surface, land cover axis and band edge (`coverEdge`), set on the
+ * merged ground rather than on each piece, which the merge would copy and drop (TASK-523). */
+function groundSurfaces() {
+  let runs = new Float64Array(3 * 256),
+    count = 0,
+    vertices = 0;
+  const edges: { at: number; edge: Float32Array }[] = [];
+  return {
+    /** The next piece: its vertex count, surface index, axis, and band edge if a band. */
+    add(n: number, surfaceIndex: number, axis: number, edge?: Float32Array) {
+      if (3 * (count + 1) > runs.length) {
+        const grown = new Float64Array(runs.length * 2);
+        grown.set(runs);
+        runs = grown;
+      }
+      runs[3 * count] = n;
+      runs[3 * count + 1] = surfaceIndex;
+      runs[3 * count + 2] = axis;
+      count++;
+      if (edge) edges.push({ at: vertices, edge });
+      vertices += n;
+    },
+    onto(geometry: BufferGeometry) {
+      const total = geometry.getAttribute('position').count;
+      const surface = new Float32Array(total),
+        axes = new Float32Array(total),
+        edge = new Float32Array(total);
+      for (let r = 0, at = 0; r < count; r++) {
+        const n = runs[3 * r]!;
+        surface.fill(runs[3 * r + 1]!, at, at + n);
+        axes.fill(runs[3 * r + 2]!, at, at + n);
+        at += n;
+      }
+      for (const band of edges) edge.set(band.edge, band.at);
+      geometry.setAttribute('surfaceIndex', new Float32BufferAttribute(surface, 1));
+      geometry.setAttribute('coverAxis', new Float32BufferAttribute(axes, 1));
+      geometry.setAttribute('coverEdge', new Float32BufferAttribute(edge, 1));
+      return geometry;
+    },
   };
 }
 

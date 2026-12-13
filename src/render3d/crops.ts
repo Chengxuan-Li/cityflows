@@ -16,6 +16,7 @@ import type { QualityPreset, Season } from '../render/lighting';
 import type { City } from '../schema';
 import { valueNoise } from './ground-cover';
 import { finish, type Steps } from './steps';
+import { BoxGrid } from '../geo/box-grid';
 
 // Crop plants (docs/findings/2026-12-12-land-cover/README.md): small instanced plants on the fields
 // near the camera, in rows along the field's drilling (its long axis, `coverAxis`, on the rows its
@@ -176,8 +177,13 @@ export const CROP_FADE_M = [30, 50] as const;
 
 /** The plants' material: their own colours, each plant shrinking to its root with the camera's
  * distance (`CROP_FADE_M`); the drawn styles' copies take the same (style-pass.ts). `CF_CROP` tells
- * the drawn styles they are plants (style-looks.ts), and `CF_CROP_BLOOM` that they are flowers. */
+ * the drawn styles they are plants (style-looks.ts), and `CF_CROP_BLOOM` that they are flowers.
+ * Two for every build, kept. */
+const materials: Partial<Record<'plant' | 'bloom', MeshLambertMaterial>> = {};
 function cropMaterial(bloom: boolean) {
+  const which = bloom ? 'bloom' : 'plant';
+  const kept = materials[which];
+  if (kept) return kept;
   const material = new MeshLambertMaterial({ vertexColors: true });
   material.defines = bloom ? { CF_CROP: '', CF_CROP_BLOOM: '' } : { CF_CROP: '' };
   material.onBeforeCompile = (shader) => {
@@ -191,8 +197,16 @@ function cropMaterial(bloom: boolean) {
     );
   };
   material.customProgramCacheKey = () => (bloom ? 'crops-bloom' : 'crops');
-  return material;
+  return (materials[which] = material);
 }
+
+/** The unit shapes, made once and kept. */
+const shapes = new Map<Shape, BufferGeometry>();
+const shapeOf = (shape: Shape) => {
+  let g = shapes.get(shape);
+  if (!g) shapes.set(shape, (g = shapeGeometry(shape)));
+  return g;
+};
 
 export interface Crops {
   group: Group;
@@ -205,8 +219,76 @@ export function cropPlants(...args: Parameters<typeof cropPlantsSteps>): Crops {
   return finish(cropPlantsSteps(...args));
 }
 
+/** A place's fields that grow a crop, found once per feature list: their kind, axis, bounds and a
+ * grid of them, so a build visits only the fields round it. */
+interface Fields {
+  areas: Area[];
+  covers: NonNullable<ReturnType<typeof landCoverOf>>[];
+  crops: Crop[];
+  axes: Float64Array;
+  bounds: Float64Array;
+  grid: BoxGrid;
+}
+const fieldsOf = new WeakMap<Features, Fields>();
+function fieldIndex(features: Features): Fields {
+  let fields = fieldsOf.get(features);
+  if (fields) return fields;
+  const areas: Area[] = [],
+    covers: Fields['covers'] = [],
+    kinds: Crop[] = [];
+  for (const f of features) {
+    if (f.kind !== 'area' || (f.class !== 'landuse' && f.class !== 'green')) continue;
+    const cover = landCoverOf(f);
+    const crop = cover && crops[cover.key];
+    if (!crop) continue;
+    areas.push(f);
+    covers.push(cover);
+    kinds.push(crop);
+  }
+  const bounds = new Float64Array(areas.length * 4),
+    axes = new Float64Array(areas.length).fill(NaN);
+  areas.forEach((f, i) => {
+    let x0 = Infinity,
+      y0 = Infinity,
+      x1 = -Infinity,
+      y1 = -Infinity;
+    for (const p of f.rings[0]!) {
+      x0 = Math.min(x0, p.x);
+      y0 = Math.min(y0, p.y);
+      x1 = Math.max(x1, p.x);
+      y1 = Math.max(y1, p.y);
+    }
+    bounds[4 * i] = x0;
+    bounds[4 * i + 1] = y0;
+    bounds[4 * i + 2] = x1;
+    bounds[4 * i + 3] = y1;
+  });
+  fields = { areas, covers, crops: kinds, axes, bounds, grid: new BoxGrid(bounds, 256) };
+  fieldsOf.set(features, fields);
+  return fields;
+}
+
+/** A growable typed array. */
+function grow<T extends Float64Array | Int32Array>(array: T, n: number, make: (n: number) => T): T {
+  if (array.length >= n) return array;
+  const grown = make(Math.max(n, array.length * 2));
+  grown.set(array);
+  return grown;
+}
+
+/** The plants found so far: per plant x, y, its size, its field's colour, its stand, and its
+ * distance; with the scan lines' scratch. Grown as needed. */
+interface Found {
+  plants: Float64Array;
+  count: number;
+  edges: Float64Array;
+  crossings: Float64Array;
+}
+const PLANT = 6;
+
 /** `cropPlants` a field at a time (steps.ts). Each field's rows are cut by its outline as scan
- * lines (no test a plant), in typed arrays. */
+ * lines (no test a plant), in typed arrays grown as needed: nothing is allocated a plant
+ * (TASK-523). The work is in plain functions: a generator's own numbers are boxed. */
 export function* cropPlantsSteps(
   features: Features,
   groundAt: (x: number, z: number) => number,
@@ -217,145 +299,210 @@ export function* cropPlantsSteps(
   /** For a drawn style, whose ground takes the kinds' model colours. */
   drawn = false,
 ): Steps<Crops> {
-  // Per stand (crop and shape), per plant: x, y, its size, its field's colour.
-  const stands = new Map<Stand, { at: number[]; distance: number[] }>();
-  const fields = features.filter(
-    (f): f is Area => f.kind === 'area' && (f.class === 'landuse' || f.class === 'green'),
+  const fields = fieldIndex(features);
+  // The fields round the focus, in the place's order.
+  const near: number[] = [];
+  fields.grid.forEach(
+    focus.x - radiusM,
+    focus.y - radiusM,
+    focus.x + radiusM,
+    focus.y + radiusM,
+    (i) => void near.push(i),
   );
-  for (const f of fields) {
-    const cover = landCoverOf(f);
-    const crop = cover && crops[cover.key];
-    const stand = crop?.season[season];
-    if (!crop || !stand) continue;
-    const ring = f.rings[0]!;
-    let minX = Infinity,
-      minY = Infinity,
-      maxX = -Infinity,
-      maxY = -Infinity;
-    for (const p of ring) {
-      minX = Math.min(minX, p.x);
-      maxX = Math.max(maxX, p.x);
-      minY = Math.min(minY, p.y);
-      maxY = Math.max(maxY, p.y);
-    }
-    const boxDistance = Math.hypot(
-      Math.max(minX - focus.x, 0, focus.x - maxX),
-      Math.max(minY - focus.y, 0, focus.y - maxY),
-    );
-    if (boxDistance > radiusM) continue;
-    const axis = coverAxis(ring);
-    const c = Math.cos(axis),
-      s = Math.sin(axis);
-    // Along (u) and across (v) the field, as the texture's frame (land-cover.ts's cfCover).
-    const toU = (x: number, y: number) => c * x + s * y,
-      toV = (x: number, y: number) => -s * x + c * y;
-    const period = cover.type.periodM,
-      tram = cover.type.tramM ?? 0;
-    const step = period * crop.rows;
-    const fu = toU(focus.x, focus.y),
-      fv = toV(focus.x, focus.y);
-    // Every edge of every ring in (u, v), for the scan lines.
-    const edges: number[] = [];
-    for (const r of f.rings)
-      for (let k = 0; k + 1 < r.length; k++)
-        edges.push(
-          toU(r[k]!.x, r[k]!.y),
-          toV(r[k]!.x, r[k]!.y),
-          toU(r[k + 1]!.x, r[k + 1]!.y),
-          toV(r[k + 1]!.x, r[k + 1]!.y),
-        );
-    const list = stands.get(stand) ?? { at: [], distance: [] };
-    stands.set(stand, list);
-    const crossings: number[] = [];
-    // The rows between the texture's soil lines, the nearest to the focus first.
-    const first = Math.ceil((fv - radiusM) / step - 0.5),
-      last = Math.floor((fv + radiusM) / step - 0.5);
-    for (let row = first; row <= last; row++) {
-      if (crop.bed && ((row % crop.bed) + crop.bed) % crop.bed === crop.bed - 1) continue;
-      const v = (row + 0.5) * step;
-      // The tramlines' wheel tracks, 1 m either side of each centre, stay bare.
-      if (tram > 0) {
-        const d = Math.abs(((((v / tram + 0.5) % 1) + 1) % 1) - 0.5) * tram;
-        if (Math.abs(d - 1) < 0.35) continue;
-      }
-      const half = Math.sqrt(Math.max(0, radiusM * radiusM - (v - fv) ** 2));
-      if (!half) continue;
-      crossings.length = 0;
-      for (let e = 0; e < edges.length; e += 4) {
-        const v0 = edges[e + 1]!,
-          v1 = edges[e + 3]!;
-        if (v0 > v === v1 > v) continue;
-        crossings.push(edges[e]! + ((v - v0) / (v1 - v0)) * (edges[e + 2]! - edges[e]!));
-      }
-      crossings.sort((a, b) => a - b);
-      for (let k = 0; k + 1 < crossings.length; k += 2) {
-        const from = Math.max(crossings[k]!, fu - half),
-          to = Math.min(crossings[k + 1]!, fu + half);
-        for (let u = Math.ceil(from / crop.alongM) * crop.alongM; u < to; u += crop.alongM) {
-          const jitterU = u + (hash2(u, v) - 0.5) * 0.5 * crop.alongM;
-          const jitterV = v + (hash2(v, u) - 0.5) * 0.12 * step;
-          const x = c * jitterU - s * jitterV,
-            y = s * jitterU + c * jitterV;
-          // Gaps: thin and missing patches where the noise is low.
-          const gap = valueNoise(x / 7 + 3.1, y / 7 - 1.7) * 0.7 + hash2(x * 3.1, y * 1.7) * 0.3;
-          if (gap < 0.22) continue;
-          const d = Math.hypot(x - focus.x, y - focus.y);
-          if (d > radiusM) continue;
-          list.at.push(
-            x,
-            y,
-            0.75 + 0.5 * hash2(y, x) * Math.min(1, (gap - 0.22) * 4),
-            drawn ? cover.type.model : cover.type.light,
-          );
-          list.distance.push(d);
-        }
-      }
-    }
+  near.sort((a, b) => a - b);
+  const stands: Stand[] = [];
+  const found: Found = {
+    plants: new Float64Array(4096 * PLANT),
+    count: 0,
+    edges: new Float64Array(256),
+    crossings: new Float64Array(16),
+  };
+  for (const i of near) {
+    const stand = fields.crops[i]!.season[season];
+    if (!stand) continue;
+    let standIndex = stands.indexOf(stand);
+    if (standIndex < 0) standIndex = stands.push(stand) - 1;
+    scanField(fields, i, standIndex, focus, radiusM, drawn, found);
     yield;
   }
-  // The budget goes to the nearest: a distance each stand's plants must be within.
-  let total = 0;
-  for (const { distance } of stands.values()) total += distance.length;
-  let limit = radiusM + 1;
-  if (total > budget) {
-    const all = new Float64Array(total);
-    let i = 0;
-    for (const { distance } of stands.values()) for (const d of distance) all[i++] = d;
-    all.sort();
-    limit = all[budget]!;
-  }
+  const limit = budgetLimit(found, budget, radiusM);
   yield;
+  return plantMeshes(found, stands, limit, radiusM, groundAt, drawn);
+}
+
+/** Field `i`'s plants within `radiusM` of `focus`, into `found`. */
+function scanField(
+  fields: Fields,
+  i: number,
+  standIndex: number,
+  focus: P,
+  radiusM: number,
+  drawn: boolean,
+  found: Found,
+) {
+  const crop = fields.crops[i]!,
+    cover = fields.covers[i]!,
+    area = fields.areas[i]!;
+  if (Number.isNaN(fields.axes[i]!)) fields.axes[i] = coverAxis(area.rings[0]!);
+  const axis = fields.axes[i]!;
+  const c = Math.cos(axis),
+    s = Math.sin(axis);
+  // Along (u) and across (v) the field, as the texture's frame (land-cover.ts's cfCover).
+  const period = cover.type.periodM,
+    tram = cover.type.tramM ?? 0;
+  const step = period * crop.rows;
+  const fu = c * focus.x + s * focus.y,
+    fv = -s * focus.x + c * focus.y;
+  // Every edge of every ring in (u, v), for the scan lines.
+  let e = 0;
+  for (const r of area.rings) {
+    const edges = (found.edges = grow(found.edges, e + 4 * r.length, f64));
+    for (let k = 0; k + 1 < r.length; k++) {
+      const a = r[k]!,
+        b = r[k + 1]!;
+      edges[e++] = c * a.x + s * a.y;
+      edges[e++] = -s * a.x + c * a.y;
+      edges[e++] = c * b.x + s * b.y;
+      edges[e++] = -s * b.x + c * b.y;
+    }
+  }
+  const colour = drawn ? cover.type.model : cover.type.light;
+  // The rows between the texture's soil lines, the nearest to the focus first.
+  const first = Math.ceil((fv - radiusM) / step - 0.5),
+    last = Math.floor((fv + radiusM) / step - 0.5);
+  for (let row = first; row <= last; row++) {
+    if (crop.bed && ((row % crop.bed) + crop.bed) % crop.bed === crop.bed - 1) continue;
+    const v = (row + 0.5) * step;
+    // The tramlines' wheel tracks, 1 m either side of each centre, stay bare.
+    if (tram > 0) {
+      const d = Math.abs(((((v / tram + 0.5) % 1) + 1) % 1) - 0.5) * tram;
+      if (Math.abs(d - 1) < 0.35) continue;
+    }
+    const half = Math.sqrt(Math.max(0, radiusM * radiusM - (v - fv) * (v - fv)));
+    if (half)
+      scanRow(found, e, v, half, fu, c, s, step, crop.alongM, focus, radiusM, colour, standIndex);
+  }
+}
+
+const f64 = (n: number) => new Float64Array(n),
+  i32 = (n: number) => new Int32Array(n);
+
+/** One row's plants (at `v` across the field, within `half` of `fu` along it), into `found`: a
+ * function of its own, called row by row, so the engine optimises it whole. */
+function scanRow(
+  found: Found,
+  e: number,
+  v: number,
+  half: number,
+  fu: number,
+  c: number,
+  s: number,
+  step: number,
+  alongM: number,
+  focus: P,
+  radiusM: number,
+  colour: number,
+  standIndex: number,
+) {
+  const edges = found.edges;
+  // The row's crossings with the outline, in order as they come (a handful a row).
+  let n = 0;
+  for (let k = 0; k < e; k += 4) {
+    const v0 = edges[k + 1]!,
+      v1 = edges[k + 3]!;
+    if (v0 > v === v1 > v) continue;
+    const crossings = (found.crossings = grow(found.crossings, n + 1, f64));
+    const u = edges[k]! + ((v - v0) / (v1 - v0)) * (edges[k + 2]! - edges[k]!);
+    let at = n++;
+    while (at > 0 && crossings[at - 1]! > u) {
+      crossings[at] = crossings[at - 1]!;
+      at--;
+    }
+    crossings[at] = u;
+  }
+  const crossings = found.crossings;
+  for (let k = 0; k + 1 < n; k += 2) {
+    const from = Math.max(crossings[k]!, fu - half),
+      to = Math.min(crossings[k + 1]!, fu + half);
+    for (let u = Math.ceil(from / alongM) * alongM; u < to; u += alongM) {
+      const jitterU = u + (hash2(u, v) - 0.5) * 0.5 * alongM;
+      const jitterV = v + (hash2(v, u) - 0.5) * 0.12 * step;
+      const x = c * jitterU - s * jitterV,
+        y = s * jitterU + c * jitterV;
+      // Gaps: thin and missing patches where the noise is low.
+      const gap = valueNoise(x / 7 + 3.1, y / 7 - 1.7) * 0.7 + hash2(x * 3.1, y * 1.7) * 0.3;
+      if (gap < 0.22) continue;
+      const dx = x - focus.x,
+        dy = y - focus.y;
+      const d = Math.sqrt(dx * dx + dy * dy);
+      if (d > radiusM) continue;
+      const plants = (found.plants = grow(found.plants, (found.count + 1) * PLANT, f64));
+      const o = found.count++ * PLANT;
+      plants[o] = x;
+      plants[o + 1] = y;
+      plants[o + 2] = 0.75 + 0.5 * hash2(y, x) * Math.min(1, (gap - 0.22) * 4);
+      plants[o + 3] = colour;
+      plants[o + 4] = standIndex;
+      plants[o + 5] = d;
+    }
+  }
+}
+
+/** The budget goes to the nearest: the distance each plant must be within. */
+function budgetLimit(found: Found, budget: number, radiusM: number) {
+  if (found.count <= budget) return radiusM + 1;
+  const all = new Float64Array(found.count);
+  for (let k = 0; k < found.count; k++) all[k] = found.plants[k * PLANT + 5]!;
+  all.sort();
+  return all[budget]!;
+}
+
+/** The plants as instanced meshes, a stand (and its tops) at a time. */
+function plantMeshes(
+  found: Found,
+  stands: Stand[],
+  limit: number,
+  radiusM: number,
+  groundAt: (x: number, z: number) => number,
+  drawn: boolean,
+): Crops {
+  const { plants, count } = found;
   const group = new Group();
   group.name = 'crops';
-  const geometries = new Map<Shape, BufferGeometry>();
-  const geometryOf = (shape: Shape) => {
-    let g = geometries.get(shape);
-    if (!g) geometries.set(shape, (g = shapeGeometry(shape)));
-    return g;
-  };
   const meshes: InstancedMesh[] = [];
-  const colour = new Color(),
+  const tint = new Color(),
     ground = new Color();
-  let count = 0;
-  for (const [stand, { at, distance }] of stands) {
-    const kept: number[] = [];
-    // Shrinking into the texture over the outer third of their circle; gone before its edge.
-    const reach = Math.min(limit, radiusM);
-    const fade = (d: number) => Math.min(1, Math.max(0, (reach - d) / (0.35 * reach)));
-    for (let i = 0; i < distance.length; i++)
-      if (distance[i]! < limit && fade(distance[i]!) > 0.08) kept.push(i);
-    if (!kept.length) continue;
+  // Shrinking into the texture over the outer third of their circle; gone before its edge.
+  const reach = Math.min(limit, radiusM);
+  const fade = (d: number) => Math.min(1, Math.max(0, (reach - d) / (0.35 * reach)));
+  let kept = new Int32Array(1024);
+  let total = 0;
+  for (let si = 0; si < stands.length; si++) {
+    const stand = stands[si]!;
+    let m = 0;
+    for (let k = 0; k < count; k++) {
+      const o = k * PLANT;
+      if (plants[o + 4] !== si) continue;
+      const d = plants[o + 5]!;
+      if (d < limit && fade(d) > 0.08) {
+        kept = grow(kept, m + 1, i32);
+        kept[m++] = k;
+      }
+    }
+    if (!m) continue;
     const layers: [Shape, number, number][] = [[stand.shape, stand.colour, 1]];
     // The same flowers in every style: the drawn styles make up for their light (style-looks.ts).
     if (stand.tops) layers.push(['head', stand.tops, 0.5]);
     for (const [shape, hex, size] of layers) {
-      const mesh = new InstancedMesh(geometryOf(shape), cropMaterial(size < 1), kept.length);
+      const mesh = new InstancedMesh(shapeOf(shape), cropMaterial(size < 1), m);
       const matrices = mesh.instanceMatrix.array as Float32Array;
-      const colours = new Float32Array(kept.length * 3);
-      kept.forEach((i, n) => {
-        const x = at[4 * i]!,
-          y = at[4 * i + 1]!,
-          f = fade(distance[i]!) * at[4 * i + 2]!;
+      const colours = new Float32Array(m * 3);
+      const toned = size < 1 || !thin(shape) ? 0 : drawn ? 0.3 : 0.15;
+      for (let n = 0; n < m; n++) {
+        const o = kept[n]! * PLANT;
+        const x = plants[o]!,
+          y = plants[o + 1]!,
+          f = fade(plants[o + 5]!) * plants[o + 2]!;
         const h = stand.heightM * f,
           w = (stand.shape === 'bush' || stand.shape === 'head' ? stand.heightM : 1) * f;
         const turn = hash2(x + 1.3, y) * Math.PI * 2;
@@ -364,24 +511,26 @@ export function* cropPlantsSteps(
         const sx = w * size,
           sy = h * size;
         // Column-major: rotation about y, then scale; the tops sit on the bush.
-        const o = n * 16;
-        matrices[o] = cs * sx;
-        matrices[o + 2] = -sn * sx;
-        matrices[o + 5] = sy;
-        matrices[o + 8] = sn * sx;
-        matrices[o + 10] = cs * sx;
-        matrices[o + 12] = x;
-        matrices[o + 13] = groundAt(x, y) + (size < 1 ? h * 0.75 : 0);
-        matrices[o + 14] = y;
-        matrices[o + 15] = 1;
+        const q = n * 16;
+        matrices[q] = cs * sx;
+        matrices[q + 2] = -sn * sx;
+        matrices[q + 5] = sy;
+        matrices[q + 8] = sn * sx;
+        matrices[q + 10] = cs * sx;
+        matrices[q + 12] = x;
+        matrices[q + 13] = groundAt(x, y) + (size < 1 ? h * 0.75 : 0);
+        matrices[q + 14] = y;
+        matrices[q + 15] = 1;
         // Part of the way to the field's own colour in the style, so the rows read without a
         // speckle of strong contrasts that would flicker as the camera moves.
-        colour
+        tint
           .setHex(hex)
-          .lerp(ground.setHex(at[4 * i + 3]!), size < 1 || !thin(shape) ? 0 : drawn ? 0.3 : 0.15)
+          .lerp(ground.setHex(plants[o + 3]!), toned)
           .multiplyScalar(0.94 + 0.12 * hash2(y * 2.3, x));
-        colours.set([colour.r, colour.g, colour.b], n * 3);
-      });
+        colours[n * 3] = tint.r;
+        colours[n * 3 + 1] = tint.g;
+        colours[n * 3 + 2] = tint.b;
+      }
       mesh.instanceColor = new InstancedBufferAttribute(colours, 3);
       mesh.instanceMatrix.needsUpdate = true;
       mesh.castShadow = false;
@@ -390,19 +539,16 @@ export function* cropPlantsSteps(
       mesh.name = `crops ${shape}`;
       group.add(mesh);
       meshes.push(mesh);
-      count += kept.length;
+      total += m;
     }
   }
   return {
     group,
-    count,
+    count: total,
     dispose() {
       group.removeFromParent();
-      for (const m of meshes) {
-        (m.material as MeshLambertMaterial).dispose();
-        m.dispose();
-      }
-      for (const g of geometries.values()) g.dispose();
+      // The shapes and materials are kept for the next build.
+      for (const m of meshes) m.dispose();
     },
   };
 }
