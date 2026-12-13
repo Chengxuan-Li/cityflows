@@ -811,6 +811,10 @@ Each toward full detail and speed; each easy to revisit.
       | Inside the detail, on the walk graph | 988 | 181 m | 1,192 m | 4,019 m | 11,211 m |
       | Outside it, straight line (centroid to the car) | 2,023 | 107 m | 863 m | 1,930 m | 2,036 m |
       | To the home's own garage (centroids 0 m apart) | 2,173 | 147 m | 1,013 m | 2,180 m | 11,211 m |
+      | *With both rules (below), 3,041 legs:* | | | | | |
+      | Inside the detail, all | 1,015 | 63 m | 261 m | 893 m | 1,308 m |
+      | Outside it, all | 2,026 | 100 m | 134 m | 1,287 m | 2,036 m |
+      | To the home's own garage | 2,161 | 70 m | 100 m | 100 m | 629 m |
 
       Inside the detail the walk graph detours where a curb's sidewalk has no crossing for
       kilometres: p:58170's own garage exit is 144 m from the place's walk anchor and was walked
