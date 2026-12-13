@@ -24,8 +24,10 @@ test(
   'TASK-523: at x10 reached, with snapshots unevenly timed, no car runs back or jumps',
   () => {
     const { engine, compiled } = town();
-    // Before: 126 of 17,346 car-frames ran back (0.73%), 8 jumped.
-    const r = replayMotion(engine, compiled, { rate: 9.8, chosen: 20, jitter: 1 });
+    // As uneven as the page measured at x20 on the full region (a snapshot's moment off the
+    // steady rate by 0.6 of a pull, rms). Before: 0.7% of car-frames ran back; and with the
+    // frame stunted at each snapshot's arrival, 4.8% jumped.
+    const r = replayMotion(engine, compiled, { rate: 9.8, chosen: 20, jitter: 1.5 });
     expect(r.cars).toBeGreaterThan(20);
     expect(r.carFrames).toBeGreaterThan(10_000);
     expect(r.reversals / r.carFrames).toBeLessThan(0.001);
@@ -38,7 +40,7 @@ test(
   'TASK-523: at x1 the motion stays smooth',
   () => {
     const { engine, compiled } = town();
-    const r = replayMotion(engine, compiled, { rate: 1, jitter: 1 });
+    const r = replayMotion(engine, compiled, { rate: 1, jitter: 1.5 });
     expect(r.carFrames).toBeGreaterThan(10_000);
     expect(r.reversals).toBe(0);
     expect(r.jumps).toBe(0);

@@ -3,7 +3,7 @@
 // (a pull at most every 80 ms of wall time, the snapshot age advanced at the EMA'd rate, the
 // correction blended over a mocked wall clock) and follows the moving cars' drawn positions,
 // 60 frames a second, counting reversals and jumps as `bench/motion-smoothness.ts` does on
-// screen (1 m and 3 m standing in for its 1 px and 3 px at 1.2 km out).
+// screen (at about 2.5 px a metre, as for the cars it follows 1.2 km out).
 //
 //   node --experimental-strip-types --import ./bench/register.ts bench/motion-replay.ts \
 //     [--workload town] [--rates 1,5:4.4,20:9.8 (chosen:reached)] [--seconds 15] [--warm 1800] [--verbose]
@@ -27,6 +27,7 @@ const seconds = Number(arg('seconds', '15'));
 const warmS = Number(arg('warm', '1800'));
 const verbose = process.argv.includes('--verbose');
 const jitter = Number(arg('jitter', '0.25'));
+const arrivalResetsFrame = process.argv.includes('--arrival-resets-frame');
 
 for (const [chosen, reached] of rates) {
   const rate = reached ?? chosen;
@@ -38,7 +39,14 @@ for (const [chosen, reached] of rates) {
     `  opened in ${((t1 - t0) / 1000).toFixed(1)} s, warmed ${warmS} s in ` +
       `${((performance.now() - t1) / 1000).toFixed(1)} s, ${engine.snapshot(undefined, { vehiclesOnly: true }).count} cars`,
   );
-  const r = replayMotion(engine, compiled, { rate, chosen, seconds, verbose, jitter });
+  const r = replayMotion(engine, compiled, {
+    rate,
+    chosen,
+    seconds,
+    verbose,
+    jitter,
+    arrivalResetsFrame,
+  });
   console.log(
     `${name} x${chosen} (x${rate} reached): ${r.cars} cars, ${r.carFrames} car-frames, ${r.snapshots} snapshots, ` +
       `${r.reversals} reversals (${((100 * r.reversals) / r.carFrames).toFixed(2)}%), ` +

@@ -4,7 +4,7 @@
 // a fallback correction blended over a mocked wall clock), and the moving cars' drawn positions
 // are followed
 // 60 frames a second. Reversals and jumps are counted as `bench/motion-smoothness.ts` counts them
-// on screen, in metres (about a pixel a metre at its 1.2 km view).
+// on screen, at about 2.5 px a metre (the cars it follows in its 3D view 1.2 km out).
 import type { CompiledCity } from '../../src/network';
 import { MotionClock } from '../../src/render/motion-clock';
 import { VehiclePoses, type Segment } from '../../src/render/vehicle-pose';
@@ -28,6 +28,11 @@ export interface ReplayOptions {
   /** Most cars followed (moving faster than 3 m/s at the start). */
   cars?: number;
   verbose?: boolean;
+  /** Screen pixels a metre: the bench's 1 px and 3 px limits in metres (about 2.5 px a metre
+   * for the cars it follows in the 3D view 1.2 km out). */
+  pxPerM?: number;
+  /** Restart the frame's wall time at a snapshot's arrival (the page before this fix). */
+  arrivalResetsFrame?: boolean;
 }
 
 export interface ReplayResult {
@@ -56,7 +61,7 @@ export function replayMotion(
   compiled: CompiledCity,
   options: ReplayOptions,
 ): ReplayResult {
-  const { rate, seconds = 15, jitter = 0.25, cars = 40, verbose = false } = options;
+  const { rate, seconds = 15, jitter = 0.25, cars = 40, verbose = false, pxPerM = 2.5 } = options;
   const chosen = options.chosen ?? rate;
   let clock = 0;
   const realNow = performance.now;
@@ -124,7 +129,7 @@ export function replayMotion(
         snapshotArrival = pending;
         snapshotTime = snapshot.timeS;
         motion.arrive(snapshot.timeS, true);
-        lastFrame = pending;
+        if (options.arrivalResetsFrame) lastFrame = pending;
         pending = NaN;
         arrived = 'new';
       }
@@ -216,10 +221,10 @@ export function replayMotion(
           ay = b.y - a.y,
           bx = c.x - b.x,
           by = c.y - b.y;
-        const reversed = ax * bx + ay * by < 0 && Math.hypot(bx, by) > 1;
+        const reversed = ax * bx + ay * by < 0 && Math.hypot(bx, by) * pxPerM > 1;
         const va = Math.hypot(ax, ay) / (b.t - a.t),
           vb = Math.hypot(bx, by) / (c.t - b.t);
-        const jumped = va > 0.002 && vb > 3 * va && Math.hypot(bx, by) > 3;
+        const jumped = va * pxPerM > 0.002 && vb > 3 * va && Math.hypot(bx, by) * pxPerM > 3;
         if (reversed) reversals++;
         if (jumped) jumps++;
         // The frame that drew the reversal or jump, and the one before (where a snapshot may

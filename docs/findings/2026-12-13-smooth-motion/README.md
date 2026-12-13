@@ -59,3 +59,69 @@ parking searches (cause 5).
 
 The probe: `smooth2.mjs <worktree> <url> <out.json> <speeds> <seconds> <views>` (lead's
 scratch); `bench/motion-smoothness.ts` follows.
+
+## At a high reached speed (follow-up, `claude/motion-hs`)
+
+Once the engine reached x10 at x20 (the routing fixes), `bench/motion-smoothness.ts` failed in
+3D at x20: 673 snap-backs and 548 jumps in 15,611 car-frames (x5: 50 snap-backs, passing
+narrowly).
+
+### Causes
+
+Found with a Node replay of the page's schedule (`bench/motion-replay.ts`,
+`tests/render/motion-replay.ts`): an engine's snapshots go to `VehiclePoses` as the page pulls
+them, and the followed cars' drawn positions are checked frame by frame as the bench checks them.
+
+1. **Braking cars overshot.** Each car was carried on from the newest snapshot at its speed; at
+   x10 a snapshot is 0.8 s of the run, and a braking car ran past where the next snapshot put
+   it, which drew it back. With perfectly even snapshots this alone gave 0.2% of car-frames
+   running back at x10 (none at x1 or x5).
+2. **Snapshots come at uneven moments of the run.** The page measured snapshot gaps of 0.87 s
+   of the run on average at x20, with a standard deviation of 0.52 s (0.3 to 1.6 s, p10 to p90). Carried on at a
+   steady rate, cars ran ahead of a late snapshot and stalled at the end of their lane piece
+   (hypothesis 2), or fell behind an early one; each correction was drawn, back, forward, or
+   past 15 m as a jump. The replay at that unevenness: 0.6 to 1.7% of car-frames running back.
+3. The age cap (15 s of the run at x10) never bound, and the rate's average lagging was not
+   the issue: the unevenness is in the snapshots' moments, not in the rate.
+4. Found while fixing: a snapshot's arrival restarted the frame's wall time, so the frame after
+   an arrival moved the cars on by the few milliseconds since it and the next by a whole frame:
+   a jump by the bench's rule at every arrival once cars move several pixels a frame (4.8% of
+   car-frames in the replay at x10).
+
+### Fix
+
+- `render/motion-clock.ts` (`MotionClock`, used by `ui/map-view.tsx`): road vehicles and
+  trains are shown a little behind the newest snapshot, 1.5 snapshot intervals of the run
+  (about 0.2 s at x1, 1.5 s at x10; 150 to 190 ms of wall time at any speed). The shown moment
+  moves on by whole frames at the measured rate, a little faster or slower to hold that lag
+  (the pace changes gradually), never backwards. Aircraft and airside vehicles keep their own
+  age.
+- `render/vehicle-pose.ts`: on each snapshot every car glides from where it was last drawn to
+  where the snapshot has it at the snapshot's moment, along its lanes and movements (found
+  through the lanes' movements, up to eight segments on), as a monotone cubic from the drawn
+  speed to the snapshot's speed, so it never runs back. A lane change glides across. Past the
+  snapshot's moment a car is carried on as before. A car with no way to follow (a respawn, a
+  parking manoeuvre, one drawn ahead of where the snapshot has it) keeps the 150 ms blend.
+- 2D: a new snapshot draws the cars at the moment last drawn, and the timetabled trains wait
+  for the frame, so neither flickers ahead.
+
+### Measured
+
+Full region, test build, headed Chromium, the bench as above; base `40d389d5` (lead's run), fix
+this branch, same machine.
+
+| Row | Base fps | Fix fps | Base reached | Fix reached | Base snap-backs | Fix snap-backs | Base jumps | Fix jumps |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 2D x1 | 56.5 | 57.1 | 0.92 | 1.04 | | | | |
+| 2D x5 | 57.1 | 58.0 | 3.51 | 4.06 | | | | |
+| 2D x20 | 56.5 | 56.7 | 10.11 | 13.76 | | | | |
+| 3D x1 | 58.2 | 60.0 | 1.00 | 1.00 | 0 / 13,952 | 0 / 13,485 | 0 | 0 |
+| 3D x5 | 59.3 | 59.9 | 4.44 | 4.63 | 50 / 12,432 | 1 / 14,605 | 0 | 0 |
+| 3D x20 | 59.0 | 59.3 | 9.79 | 11.62 | 673 / 15,611 | 8 / 13,844 | 548 | 1 |
+
+All six rows pass. The speed reached varies between runs with the machine's load (other agents
+share it). `tests/render/motion-high-speed.test.ts` replays the fixture town at x10 reached as
+unevenly as the page measured.
+
+At x1 the cars are shown about 0.2 s of the run behind the worker (the clock shows tenths). Picking
+uses the drawn positions, so a click hits the car as drawn.
