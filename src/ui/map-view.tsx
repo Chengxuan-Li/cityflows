@@ -659,7 +659,10 @@ export function MapView() {
         if (snapshot.timeS !== snapshotTime) {
           const presentation = snapshotForMap(snapshot, session);
           const playbackSpeed = current.run?.status === 'playing' ? current.run.speed : 0;
-          if (active3D && !build3D) three!.setSnapshot(presentation, playbackSpeed);
+          // TASK-523: a sliced build can end while this snapshot was awaited; the 3D view takes
+          // it only once a build for this city is drawn (`built` gave it the vehicle geometry).
+          if (active3D && !build3D && drawn3D?.compiled === session.compiled)
+            three!.setSnapshot(presentation, playbackSpeed);
           else view.setSnapshot(presentation, playbackSpeed);
           if (window.cityflows) {
             drawnSnapshot = pausedSnapshot(
@@ -927,6 +930,16 @@ export function MapView() {
             three!.setParkingOccupancy(parkingCounts);
             three!.setParkedCars(
               remapParkedCars(getState().parkedCars, built.loadedCompiled, built.compiled),
+            );
+            // TASK-523: before any snapshot reaches the view (a sliced build ends between frames).
+            three!.setVehicleGeometry(
+              built.loadedCompiled,
+              built.project.scenarios[0]!.simParams.laneChangeDurationS ??
+                DEFAULT_SIM_PARAMS.laneChangeDurationS,
+            );
+            three!.setSignals(
+              getState().run?.timeS ?? 0,
+              getState().run?.stale ? null : built.loadedCompiled,
             );
             drawn3D = built;
             snapshotTime = NaN;

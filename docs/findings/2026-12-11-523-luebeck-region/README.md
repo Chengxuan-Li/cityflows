@@ -918,6 +918,18 @@ Each toward full detail and speed; each easy to revisit.
     more 2D/3D round trips keep the main heap level (GC-settled: 1,738 MB in 3D, then
     1,761/1,739, 1,770/1,739, 1,761/1,739, 1,771/1,740 MB in 2D/3D).
 
+44. **The sliced 3D build could end while a snapshot was on its way, and the vehicles froze**
+    (2026-12-13, found by the lead's motion probe on `0d182830`: x20 in 2D for 20 s, then 3D).
+    The page asks the worker for a snapshot and waits for it (about 2 s at x20, behind the
+    worker's tick); the sliced build ended in that wait, so the snapshot went to the 3D view
+    before any frame had given it the vehicles' geometry. `VehiclePoses.update` kept the
+    snapshot and threw on the missing lanes; the pull was marked failed (no more snapshots), and
+    every frame threw in `at`. Fixed three ways: the build's end gives the 3D view the vehicle
+    geometry and signals before it counts as drawn; a snapshot reaches the 3D view only once a
+    build of the session's city is drawn; and a snapshot that cannot be placed leaves none, not
+    half of one (`src/render3d/vehicles.test.ts`). After: the same probe, 56 snapshots in 20 s
+    in 3D at x20, 59 frames a second, no page error.
+
 ## Known gaps after Phase B
 
 - **The worker's polylines as typed buffers (parked, coordinator's call 2026-12-12).** Main plus

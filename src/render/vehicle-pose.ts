@@ -72,7 +72,8 @@ export class VehiclePoses {
   }
 
   update(snapshot: PresentationSnapshot) {
-    this.snapshot = snapshot;
+    // TASK-523: a snapshot that cannot be placed (no geometry yet) leaves none, not half of one.
+    this.snapshot = null;
     if (this.distances.length < snapshot.count) {
       this.distances = new Float64Array(snapshot.count);
       this.widths = new Float32Array(snapshot.count);
@@ -95,6 +96,7 @@ export class VehiclePoses {
       }
     }
     this.segments.length = snapshot.count;
+    this.snapshot = snapshot;
   }
 
   /** The pose of vehicle `i` `elapsedS` after the snapshot, into `out` (TASK-523: one object
