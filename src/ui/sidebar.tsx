@@ -4,6 +4,7 @@ import { Diagnostics } from './inspector/diagnostics';
 import { Layers } from './layers';
 import { VisualQuality } from './visual-quality';
 import { DebugSection } from './debug-section';
+import { featureEnabled } from './features';
 import { useDebug, useVisual } from './lighting-store';
 import { ComparePanel } from './panels/compare';
 import { DemandPanel } from './panels/demand';
@@ -127,7 +128,7 @@ export function Sidebar() {
   const compareOpen = useAppStore((state) => state.compareOpen);
   const developerSwitch = useVisual((state) => state.visual.developerTools);
   const developerUrl = useDebug((state) => state.fromUrl);
-  const developer = developerSwitch || developerUrl;
+  const developer = featureEnabled('debug') && (developerSwitch || developerUrl);
   const {
     toggleCompare,
     toggleLayers,
@@ -140,7 +141,7 @@ export function Sidebar() {
 
   return (
     <nav id="sidebar" className="sidebar" aria-label="Sidebar">
-      <ToolOptions />
+      {featureEnabled('editing') && <ToolOptions />}
       {mode === '3d' && (
         <DisclosureGroup title="3D view">
           <label className="check-row">
@@ -185,44 +186,52 @@ export function Sidebar() {
       >
         <MetricsPanel />
       </DisclosureGroup>
-      <DisclosureGroup
-        title="Demand"
-        open={demandOpen}
-        onToggle={toggleDemand}
-        controls="demand"
-        disabled={disabled}
-      >
-        <DemandPanel />
-      </DisclosureGroup>
-      <DisclosureGroup
-        title="Bus lines"
-        open={transitOpen}
-        onToggle={toggleTransit}
-        controls="bus-lines"
-        disabled={!run}
-      >
-        <TransitPanel />
-      </DisclosureGroup>
-      <DisclosureGroup
-        title="Compare"
-        open={compareOpen}
-        onToggle={toggleCompare}
-        controls="compare"
-        disabled={!run}
-      >
-        <ComparePanel />
-      </DisclosureGroup>
-      <DisclosureGroup
-        title="Validation"
-        label={`Validation (${diagnostics ?? 0})`}
-        count={diagnostics ?? 0}
-        open={diagnosticsOpen}
-        onToggle={toggleDiagnostics}
-        controls="diagnostics"
-        disabled={diagnostics === undefined}
-      >
-        <Validation />
-      </DisclosureGroup>
+      {featureEnabled('demand') && (
+        <DisclosureGroup
+          title="Demand"
+          open={demandOpen}
+          onToggle={toggleDemand}
+          controls="demand"
+          disabled={disabled}
+        >
+          <DemandPanel />
+        </DisclosureGroup>
+      )}
+      {featureEnabled('busLines') && (
+        <DisclosureGroup
+          title="Bus lines"
+          open={transitOpen}
+          onToggle={toggleTransit}
+          controls="bus-lines"
+          disabled={!run}
+        >
+          <TransitPanel />
+        </DisclosureGroup>
+      )}
+      {featureEnabled('compare') && (
+        <DisclosureGroup
+          title="Compare"
+          open={compareOpen}
+          onToggle={toggleCompare}
+          controls="compare"
+          disabled={!run}
+        >
+          <ComparePanel />
+        </DisclosureGroup>
+      )}
+      {featureEnabled('validation') && (
+        <DisclosureGroup
+          title="Validation"
+          label={`Validation (${diagnostics ?? 0})`}
+          count={diagnostics ?? 0}
+          open={diagnosticsOpen}
+          onToggle={toggleDiagnostics}
+          controls="diagnostics"
+          disabled={diagnostics === undefined}
+        >
+          <Validation />
+        </DisclosureGroup>
+      )}
       {developer && (
         <DisclosureGroup title="Debug">
           <DebugSection />

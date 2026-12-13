@@ -77,3 +77,45 @@ test('QA production Pages build loads and plays with no test API or requests out
   expect(failed).toEqual([]);
   expect(errors).toEqual([]);
 });
+
+// TASK-527: the Pages build is the public channel (playwright.config.ts builds it with
+// VITE_CITYFLOWS_CHANNEL=public): no toolbox, Import, Open, Save or Undo, no Preview badge, and
+// `?debug` does nothing, while the city still opens and plays.
+test('T527 public build hides unfinished features and still plays', async ({ page }) => {
+  const errors = pageErrors(page);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('./?debug');
+  await expect(
+    page.getByRole('heading', { name: 'Freiburg im Breisgau', exact: true }),
+  ).toBeVisible();
+  await expect(button(page, 'Play')).toBeEnabled();
+  await expect(page.getByRole('navigation', { name: 'Toolbox' })).toHaveCount(0);
+  await expect(page.getByRole('combobox', { name: 'Tool' })).toHaveCount(0);
+  for (const name of ['Import', 'Open', 'Save', 'Undo', 'Redo'])
+    await expect(button(page, name)).toHaveCount(0);
+  await expect(button(page, 'New')).toBeVisible();
+  await expect(button(page, 'Export')).toBeVisible();
+  await expect(page.getByText('Preview', { exact: true })).toHaveCount(0);
+  for (const name of ['Demand', 'Bus lines', 'Compare', 'Debug'])
+    await expect(button(page, name)).toHaveCount(0);
+  await expect(page.locator('.debug-overlay')).toHaveCount(0);
+  // A first visit gets the hints, less the three about editing and Compare.
+  const hint = page.getByRole('region', { name: 'Hint' });
+  await expect(hint).toContainText('1 of 5');
+  await hint.getByRole('button', { name: 'Skip' }).click();
+  const quality = page.getByRole('region', { name: 'Visual quality' });
+  await button(page, 'Visual quality').click();
+  await quality.getByRole('button', { name: 'Render', exact: true }).click();
+  await expect(quality.getByRole('switch', { name: 'Developer tools' })).toHaveCount(0);
+  // Neither the command menu nor the keys reach a hidden feature.
+  await page.keyboard.press('ControlOrMeta+k');
+  await page.getByRole('combobox', { name: 'Search commands' }).fill('import');
+  await expect(page.getByText('No matching command')).toBeVisible();
+  await page.keyboard.press('Escape');
+  const clock = page.getByLabel('Simulation clock', { exact: true });
+  const start = await clock.innerText();
+  await button(page, 'Play').click();
+  await expect(clock).not.toHaveText(start);
+  await button(page, 'Pause').click();
+  expect(errors).toEqual([]);
+});

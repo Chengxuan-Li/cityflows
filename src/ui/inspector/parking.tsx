@@ -1,6 +1,7 @@
 import type { CParking } from '../../network';
 import { vehicleClasses, type ParkingAccess } from '../../schema';
 import { useAppStore } from '../store';
+import { featureEnabled } from '../features';
 import { NumberField } from './number-field';
 import { remapParkedCars } from '../drawn-snapshot';
 import { HouseholdCar } from './vehicle';
@@ -40,43 +41,48 @@ export function ParkingInspector({ facility }: { facility: CParking }) {
           </>
         )}
       </dl>
-      <fieldset className="parking-fields edit-fields" disabled={viewMode === '3d' || busy}>
-        {facility.kind !== 'lot' && (
-          <NumberField
-            label="Parking capacity"
-            value={facility.capacity}
-            min={occupied ?? 0}
-            step={1}
-            onCommit={(capacity) =>
-              void commit({
-                kind: 'setParkingAttributes',
-                parkingId: facility.id,
-                capacity: capacity!,
-                source: facility.source,
-              })
-            }
-          />
-        )}
-        <label className="edit-field">
-          Parking access
-          <select
-            value={facility.access}
-            onChange={(event) =>
-              void commit({
-                kind: 'setParkingAttributes',
-                parkingId: facility.id,
-                access: event.currentTarget.value as ParkingAccess,
-                source: facility.source,
-              })
-            }
-          >
-            <option value="public">Public</option>
-            <option value="customers">Customers</option>
-            <option value="private">Private</option>
-          </select>
-        </label>
-      </fieldset>
-      {viewMode === '3d' && <p className="muted">Edit parking in 2D.</p>}
+      {/* TASK-527: the capacity and access edits. */}
+      {featureEnabled('editing') && (
+        <>
+          <fieldset className="parking-fields edit-fields" disabled={viewMode === '3d' || busy}>
+            {facility.kind !== 'lot' && (
+              <NumberField
+                label="Parking capacity"
+                value={facility.capacity}
+                min={occupied ?? 0}
+                step={1}
+                onCommit={(capacity) =>
+                  void commit({
+                    kind: 'setParkingAttributes',
+                    parkingId: facility.id,
+                    capacity: capacity!,
+                    source: facility.source,
+                  })
+                }
+              />
+            )}
+            <label className="edit-field">
+              Parking access
+              <select
+                value={facility.access}
+                onChange={(event) =>
+                  void commit({
+                    kind: 'setParkingAttributes',
+                    parkingId: facility.id,
+                    access: event.currentTarget.value as ParkingAccess,
+                    source: facility.source,
+                  })
+                }
+              >
+                <option value="public">Public</option>
+                <option value="customers">Customers</option>
+                <option value="private">Private</option>
+              </select>
+            </label>
+          </fieldset>
+          {viewMode === '3d' && <p className="muted">Edit parking in 2D.</p>}
+        </>
+      )}
     </>
   );
 }
