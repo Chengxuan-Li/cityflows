@@ -1,0 +1,75 @@
+diff --git a/src/sim/engine.ts b/src/sim/engine.ts
+index 8ab906fa..986c4d15 100644
+--- a/src/sim/engine.ts
++++ b/src/sim/engine.ts
+@@ -2443,19 +2443,34 @@ function createRun({
+     },
+     step(n: number) {
+       for (let i = 0; i < n; i++) {
++        const PT = (globalThis as { __phaseMs?: Float64Array }).__phaseMs;
++        let pt = PT ? performance.now() : 0;
++        const mark = (k: number) => { if (PT) { const now = performance.now(); PT[k] = PT[k]! + now - pt; pt = now; } };
+         const timeS = time();
+         intersections.signals(timeS);
++        mark(0);
+         railCrossings?.step(timeS);
++        mark(1);
+         operations?.step(timeS);
++        mark(2);
+         fleet?.step(timeS);
++        mark(3);
+         ground?.step(timeS);
++        mark(4);
+         giveWay?.update();
++        mark(5);
+         persons.step(timeS);
++        mark(6);
+         walkers?.step(timeS);
++        mark(7);
+         buses?.enter(timeS);
++        mark(8);
+         connectors.spawn(timeS, spawnGap, releaseTrip);
++        mark(9);
+         originCourtesy.refresh(timeS);
++        mark(10);
+         rerouter.updateEdits(timeS, editChecked);
++        mark(11);
+         rerouter.update(timeS, (id) => {
+           if (intersections.grants[id] !== -1) intersections.release(id);
+           routeReasons[id] = 'congestion';
+@@ -2463,12 +2478,19 @@ function createRun({
+           vehicles.stopped[id] = 0;
+           vehicles.junctionWaiting[id] = 0;
+         });
++        mark(12);
+         proposeLaneChanges();
++        mark(13);
+         resolve(timeS);
++        mark(14);
+         detourHeads();
++        mark(15);
+         tick++;
++        mark(16);
+         commit(time());
++        mark(17);
+         buses?.step(time());
++        mark(18);
+         parking.advance(time(), {
+           clearLane,
+           occupy(id, lane, positionM, speed) {
+@@ -2537,10 +2559,15 @@ function createRun({
+             }
+           },
+         });
++        mark(19);
+         recoverGridlock(time());
++        mark(20);
+         if (debugParkingClaims) parking.assertClaims();
++        mark(21);
+         if (debugLaneOrder) vehicles.assertOrdered();
++        mark(22);
+         observedCosts.update(time());
++        mark(23);
+       }
+     },
+   };

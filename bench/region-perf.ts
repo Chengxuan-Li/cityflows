@@ -43,7 +43,7 @@ import { bundledRegionFocus, bundledRegionWindows, windowFor } from '../src/proj
 //   node --experimental-strip-types --import ./bench/register.ts bench/region-perf.ts <out-dir>
 //     --place <id>[,<id>...] [--rounds N] [--frames N] [--import] [--no-browser] [--no-sim]
 //     [--sim-until 9] [--url http://localhost:5199/] [--window full|<window id>] [--shots <dir>]
-//     [--headed] [--browser-sim <hour> [--browser-sim-s 120]] [--no-frames] [--cdp-port N] [--chrome-log <file>] [--trace-gc]
+//     [--headed] [--browser-sim <hour> [--browser-sim-s 120] [--browser-sim-speeds 5,20 [--worker-profile <prefix>]]] [--no-frames] [--cdp-port N] [--chrome-log <file>] [--trace-gc]
 //     [--switch-test <hour> [--switch-speed 0] [--opens 1] [--camera-s 180] [--alloc-profile <prefix>] [--live-profile <prefix>] [--cpu-profile <file>] [--camera-cpu-profile <file>] [--round-trips N] [--back-profile <file>]]
 // --shots saves a screenshot of each camera path (the flyover's at its end) to <dir>.
 // Without --url it builds the app in test mode and serves it on port 5199.
@@ -841,6 +841,92 @@ async function measureSwitch(
   return result;
 }
 
+/** TASK-523 (sim speed): a CPU profile of the page's dedicated worker (the sim), through the
+ * page's auto-attached worker target; `stop()` ends it. */
+async function workerProfiler(page: Page) {
+  const session = await page.context().newCDPSession(page);
+  const attached = new Promise<string>((done) =>
+    session.on('Target.attachedToTarget', ({ sessionId, targetInfo }) => {
+      if (targetInfo.type === 'worker') done(sessionId);
+    }),
+  );
+  await session.send('Target.setAutoAttach', {
+    autoAttach: true,
+    waitForDebuggerOnStart: false,
+    flatten: false,
+  });
+  const sessionId = await attached;
+  const pending = new Map<number, (result: unknown) => void>();
+  session.on('Target.receivedMessageFromTarget', ({ message }) => {
+    const reply = JSON.parse(message) as { id?: number; result?: unknown };
+    if (reply.id !== undefined) pending.get(reply.id)?.(reply.result);
+  });
+  let next = 1;
+  const call = (method: string, params: object = {}) =>
+    new Promise<unknown>((done) => {
+      const id = next++;
+      pending.set(id, done);
+      void session.send('Target.sendMessageToTarget', {
+        sessionId,
+        message: JSON.stringify({ id, method, params }),
+      });
+    });
+  await call('Profiler.enable');
+  await call('Profiler.setSamplingInterval', { interval: 500 });
+  await call('Profiler.start');
+  return {
+    async stop() {
+      const { profile } = (await call('Profiler.stop')) as { profile: CpuProfile };
+      await session.detach();
+      return profile;
+    },
+  };
+}
+
+interface CpuProfile {
+  nodes: {
+    id: number;
+    callFrame: { functionName: string; url: string; lineNumber: number };
+    hitCount?: number;
+    children?: number[];
+  }[];
+  startTime: number;
+  endTime: number;
+}
+
+/** A CPU profile's share of the time by function: self, and inclusive (each name counted once a
+ * stack), the 25 largest of each. */
+function profileSummary(profile: CpuProfile) {
+  const byId = new Map(profile.nodes.map((node) => [node.id, node]));
+  const total = profile.nodes.reduce((sum, node) => sum + (node.hitCount ?? 0), 0);
+  const self = new Map<string, number>();
+  const inclusive = new Map<string, number>();
+  const name = (node: CpuProfile['nodes'][number]) =>
+    `${node.callFrame.functionName || '(anonymous)'} ${node.callFrame.url.split('/').pop()}:${node.callFrame.lineNumber}`;
+  const walk = (id: number, stack: Set<string>) => {
+    const node = byId.get(id)!;
+    const key = name(node);
+    const hits = node.hitCount ?? 0;
+    self.set(key, (self.get(key) ?? 0) + hits);
+    const fresh = !stack.has(key);
+    if (fresh) stack.add(key);
+    for (const key of stack) inclusive.set(key, (inclusive.get(key) ?? 0) + hits);
+    for (const child of node.children ?? []) walk(child, stack);
+    if (fresh) stack.delete(key);
+  };
+  walk(profile.nodes[0]!.id, new Set());
+  const top = (map: Map<string, number>) =>
+    [...map]
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 25)
+      .map(([key, hits]) => `${((hits / total) * 100).toFixed(1)} % ${key}`);
+  return {
+    wallS: (profile.endTime - profile.startTime) / 1e6,
+    self: top(self),
+    inclusive: top(inclusive),
+  };
+}
+
 async function measureBrowserSim(
   page: Page,
   url: string,
@@ -922,6 +1008,25 @@ async function measureBrowserSim(
     .evaluateAll((options) => options.map((o) => Number((o as HTMLOptionElement).value)));
   const fastest = Math.max(...speeds);
   await page.getByRole('button', { name: 'Play', exact: true }).click();
+  // TASK-523 (sim speed): --browser-sim-speeds 5,20 plays each of these in 2D in turn, and stops.
+  const only = option('browser-sim-speeds');
+  if (only) {
+    const played: Record<string, Awaited<ReturnType<typeof play>>> = {};
+    // --worker-profile <prefix>: the worker's CPU profile while each speed plays.
+    const prefix = option('worker-profile');
+    for (const speed of only.split(',')) {
+      await page.locator('label.ov-speed select').first().selectOption(speed);
+      const profiled = prefix ? await workerProfiler(page) : undefined;
+      played[`x${speed}`] = await play(`x${speed} 2d`);
+      if (profiled) {
+        const profile = await profiled.stop();
+        writeFileSync(`${prefix}-x${speed}.cpuprofile`, JSON.stringify(profile));
+        console.info(id, `worker profile x${speed}`, JSON.stringify(profileSummary(profile)));
+      }
+    }
+    await page.getByRole('button', { name: 'Pause', exact: true }).click();
+    return { browserSim: { dtS, stepped, played }, browserSimErrors: errors };
+  }
   const x1 = await play('x1 2d');
   await page.locator('label.ov-speed select').first().selectOption(String(fastest));
   const fast2d = await play(`x${fastest} 2d`);

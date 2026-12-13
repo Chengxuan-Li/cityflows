@@ -1,5 +1,6 @@
 import { headingAtDistance, pointAtDistance } from '../geo/polyline';
 import type { CConnector, CLane, CMovement, CompiledCity } from '../network';
+import type { DetailArea } from '../network/detail';
 import {
   createRouteProvider,
   movementPenaltyS,
@@ -17,6 +18,8 @@ import type { Operations } from '../transit/blocks';
 import type { RunRecord } from '../transit/ledger';
 import { createBuses, withBusPoints, type BusRecord } from './bus';
 import { createConnectors } from './connectors';
+import { createFarField } from './far-field';
+import { focusArea, type Bounds } from './focus';
 import { stateHash } from './hash';
 import { idmAcceleration, stopAcceleration } from './idm';
 import { createBusYield } from './bus-yield';
@@ -134,6 +137,7 @@ function createRun({
   debugLaneOrder = false,
   debugSkips = false,
   busPlan,
+  farFieldFocus,
   airsideOperations = (fleet) => createFlightOperations(fleet, scenario.seed, scenario.startS),
 }: LoadInput) {
   const params: SimParams = {
@@ -376,6 +380,15 @@ function createRun({
   const pendingHead = new Int32Array(vehicles.count).fill(-1);
   const arrival = new Int32Array(vehicles.count).fill(-1);
   const parkingEdit = new Uint8Array(vehicles.count);
+  // TASK-523 (sim speed): the far field's queues, with `farField: 'meso'` on a place with a walk
+  // detail; null otherwise, and then no hook below does anything. The focus is the place's
+  // opening detail (or the headless run's fixed one) until the camera sets one (`setFocus`).
+  let focus: DetailArea | undefined = farFieldFocus ?? compiled.detail;
+  const createFar = () =>
+    params.farField === 'meso' && focus ? createFarField(compiled, vehicles.count, focus) : null;
+  let farField = createFar();
+  /** Changes between the lanes and the far field's queues, both ways (`farFieldCounts`). */
+  let handovers = 0;
   const order = new Uint32Array(vehicles.count);
   const acceleration = new Float64Array(vehicles.count);
   const limit = new Float64Array(vehicles.count);
@@ -1533,6 +1546,166 @@ function createRun({
     vehicles.lane[id] = OFF_LANE;
   }
 
+  /** TASK-523 (sim speed): whether a car at step `step` of its route drives road `road` as a
+   * queue: a far road that is neither the first nor the last of its route (it departs and
+   * arrives in the lanes), with a movement on from it. Buses always drive in the lanes. */
+  function drivesQueued(id: number, road: number, step: number) {
+    if (!farField || id >= firstBus || !farField.far[road]) return false;
+    const route = vehicles.route[id];
+    return (
+      !!route &&
+      // A car still on a junction group's path drives it out on the lanes.
+      !intersections.groupPaths[id] &&
+      step > 0 &&
+      step < route.roads.length - 1 &&
+      route.roads[step] === road &&
+      (route.movements[step] ?? -1) !== -1
+    );
+  }
+
+  /** Whether movement `movement` takes a car at its route's step onto a far road whose queue
+   * is full: it waits at its line (or the movement's end) until the queue has room. */
+  function queueFull(id: number, movement: number) {
+    if (!farField) return false;
+    const route = vehicles.route[id];
+    const step = vehicles.routeStep[id]!;
+    if (!route || route.movements[step] !== movement) return false;
+    const road = route.roads[step + 1]!;
+    return drivesQueued(id, road, step + 1) && !farField.queues.hasRoom(road);
+  }
+
+  /** The car's queue on its road, from `positionM` of `lane` to its handover point, in the
+   * metres of its exit lane (where it is drawn and leaves for the lanes). */
+  function enterQueue(id: number, lane: number, positionM: number, timeS: number) {
+    const ff = farField!;
+    const route = vehicles.route[id]!;
+    const step = vehicles.routeStep[id]!;
+    const road = route.roads[step]!;
+    const exit = compiled.lanes[compiled.movements[route.movements[step]!]!.fromLane]!;
+    const entry = compiled.lanes[lane]!;
+    const toMicro = !drivesQueued(id, route.roads[step + 1]!, step + 1);
+    if (ff.queues.road[id] === -1) handovers++;
+    const endM = Math.max(0, exit.lengthM - ff.handoverM(road, toMicro));
+    const fromM = Math.min(endM, (positionM * exit.lengthM) / Math.max(entry.lengthM, 1e-9));
+    const speed = Math.max(
+      0.1,
+      Math.min(entry.speedLimitMps * vehicles.speedFactor[id]!, profile(id).maxSpeedMps),
+    );
+    // At least the free-flow time along the road; into a further far road, also the junction's
+    // delay as the router counts it (a car handed back to the lanes drives the junction itself).
+    const junctionS = toMicro
+      ? 0
+      : movementPenaltyS(compiled, compiled.movements[route.movements[step]!]!);
+    // Into a further far road the junction's discharge for the movement's class; back to the
+    // lanes the road's own flow (the lanes then give the junction its capacity).
+    ff.queues.enter(
+      id,
+      road,
+      timeS,
+      (endM - fromM) / speed + junctionS,
+      fromM,
+      endM,
+      toMicro ? undefined : ff.dischargeS(route.movements[step]!),
+    );
+    ff.entryLane[id] = lane;
+    vehicles.lane[id] = OFF_LANE;
+    vehicles.position[id] = fromM;
+    vehicles.speed[id] = speed;
+    vehicles.movement[id] = -1;
+    arrival[id] = -1;
+  }
+
+  /** A queued car's exit lane, where it is drawn and leaves the queue. */
+  function exitLane(id: number) {
+    return compiled.movements[vehicles.route[id]!.movements[vehicles.routeStep[id]!]!]!.fromLane;
+  }
+
+  /** How far along its exit lane a queued car may be drawn: short of the lane's last car. */
+  function queueCap(id: number) {
+    const tail = vehicles.last(exitLane(id));
+    return tail === -1 ? Infinity : vehicles.position[tail]! - profile(tail).lengthM - idm.minGapM;
+  }
+
+  /** Where a queued car is drawn: on its exit lane at its drawn position (`stepQueues`), and how
+   * far it is still across from its entry lane. */
+  function queuedPose(id: number) {
+    const ff = farField!;
+    const lane = exitLane(id);
+    const positionM = vehicles.position[id]!;
+    const span = ff.queues.toM[id]! - ff.queues.fromM[id]!;
+    const across = span > 0 ? Math.min(1, (positionM - ff.queues.fromM[id]!) / span) : 1;
+    return {
+      lane,
+      positionM,
+      lateralM: ff.lateralM(ff.entryLane[id]!, lane) * (1 - across),
+    };
+  }
+
+  /** A queued car joins its exit lane where it is drawn (`queuedPose`), with a plan there. */
+  function leaveQueue(id: number) {
+    const { lane, positionM, lateralM } = queuedPose(id);
+    const tail = vehicles.last(lane);
+    let speed = vehicles.speed[id]!;
+    if (tail !== -1 && vehicles.position[tail]! - positionM < 50)
+      speed = Math.min(speed, vehicles.speed[tail]!);
+    farField!.queues.remove(id);
+    handovers++;
+    vehicles.insert(id, lane, positionM);
+    vehicles.speed[id] = speed;
+    vehicles.stopped[id] = 0;
+    vehicles.junctionWaiting[id] = 0;
+    planLane(id, lane, positionM);
+    if (lateralM !== 0) laneChanges.slide(id, lateralM, tick);
+  }
+
+  /** Lets the far roads' queues go on, one road to the next or back to the lanes. A queue's
+   * head blocked longer than the gridlock time goes on anyway, so no queue waits for ever. */
+  function stepQueues(timeS: number) {
+    const ff = farField!;
+    // Each queued car is drawn moving on towards where its queue has it, no faster than it
+    // drives, never back, and short of its exit lane's last car.
+    for (const road of ff.queues.active) {
+      const cars = ff.queues.cars(road);
+      for (let rank = 0; rank < cars.length; rank++) {
+        const id = cars[rank]!;
+        const previous = vehicles.position[id]!;
+        const target = Math.min(ff.queues.positionM(id, timeS, rank), queueCap(id));
+        const speed = Math.max(
+          0.1,
+          Math.min(
+            compiled.roads[road]!.speedLimitMps * vehicles.speedFactor[id]!,
+            profile(id).maxSpeedMps,
+          ),
+        );
+        const positionM = Math.max(previous, Math.min(target, previous + speed * dtS));
+        vehicles.position[id] = positionM;
+        vehicles.speed[id] = (positionM - previous) / dtS;
+      }
+    }
+    ff.queues.step(timeS, dtS, (id, road) => {
+      const route = vehicles.route[id]!;
+      const step = vehicles.routeStep[id]!;
+      const movement = compiled.movements[route.movements[step]!]!;
+      const next = route.roads[step + 1]!;
+      const forced = timeS - ff.queues.readyS[id]! >= params.gridlock.respawnS;
+      if (drivesQueued(id, next, step + 1)) {
+        if (!forced && !ff.queues.hasRoom(next)) return false;
+        observedCosts.record(road, timeS - roadEnteredS[id]!, ff.queues.toM[id]!);
+        (visited[id] ??= new Set()).add(next);
+        vehicles.routeStep[id] = step + 1;
+        roadEnteredS[id] = timeS;
+        roadEnteredM[id] = 0;
+        enterQueue(id, movement.toLane, 0, timeS);
+        return true;
+      }
+      // Back to the lanes where it is drawn, once there and with room behind the lane's last car.
+      const positionM = vehicles.position[id]!;
+      if (!forced && (positionM < ff.queues.toM[id]! - 1 || positionM > queueCap(id))) return false;
+      leaveQueue(id);
+      return true;
+    });
+  }
+
   function enterLane(id: number, lane: number, position: number, timeS: number) {
     const road = compiled.lanes[lane]!.road;
     const from = vehicles.lane[id]!;
@@ -1572,6 +1745,10 @@ function createRun({
       vehicles.routeStep[id] = 0;
     } else {
       vehicles.routeStep[id] = vehicles.routeStep[id]! + 1;
+    }
+    if (drivesQueued(id, road, vehicles.routeStep[id]!)) {
+      enterQueue(id, lane, position, timeS);
+      return;
     }
     planLane(id, lane, 0);
     const destination = arrival[id] === -1 ? undefined : compiled.connectors[arrival[id]!];
@@ -1620,6 +1797,9 @@ function createRun({
           position = Math.max(previousPosition, zoneStart);
           accounting.zoneStop();
         }
+        // TASK-523 (sim speed): a far road's full queue holds the car at the movement's end.
+        if (position >= path.lengthM && queueFull(id, path.idx))
+          position = Math.max(previousPosition, path.lengthM - 1e-3);
         vehicles.speed[id] = (position - previousPosition) / dtS;
         if (position >= path.lengthM && !railCrossings?.blocksExit(id, path.lengthM))
           enterLane(id, path.toLane, position - path.lengthM, timeS);
@@ -1635,7 +1815,7 @@ function createRun({
         position >= lane.lengthM &&
         !intersections.continuations[granted] &&
         compiled.roads[lane.road]!.group === undefined &&
-        intersections.blockedExit(id, compiled.movements[granted]!)
+        (intersections.blockedExit(id, compiled.movements[granted]!) || queueFull(id, granted))
       ) {
         intersections.release(id);
         granted = -1;
@@ -2025,14 +2205,16 @@ function createRun({
     for (let id = 0; id < vehicles.count; id++) {
       const state = vehicles.state[id]!;
       if (state !== DRIVING && state !== QUEUED_DESTINATION && state !== IN_LOT) continue;
-      const field = vehicles.lane[id]!;
+      // TASK-523 (sim speed): a queued car is drawn on its exit lane (`queuedPose`).
+      const queued = farField && farField.queues.road[id] !== -1 ? queuedPose(id) : null;
+      const field = queued?.lane ?? vehicles.lane[id]!;
       const motion = parking.motion(id) ?? buses?.pose(id);
       const segment = motion
         ? null
         : field < 0
           ? compiled.movements[-field - 1]!
           : compiled.lanes[field]!;
-      const position = vehicles.position[id]!;
+      const position = queued?.positionM ?? vehicles.position[id]!;
       const point =
         motion?.pose ?? pointAtDistance(segment!.polyline, segment!.cumulative, position);
       snapshot.id[i] = id + 1;
@@ -2043,7 +2225,7 @@ function createRun({
       snapshot.speed[i] = motion?.speed ?? vehicles.speed[id]!;
       snapshot.lateralM[i] = motion
         ? 0
-        : laneChanges.lateralM(id, tick) + (buses?.lateralM(id, time()) ?? 0);
+        : (queued?.lateralM ?? laneChanges.lateralM(id, tick)) + (buses?.lateralM(id, time()) ?? 0);
       snapshot.poseLane![i] = motion?.lane ?? -1;
       snapshot.lane[i] = field;
       snapshot.state[i] = state;
@@ -2076,8 +2258,9 @@ function createRun({
       originPlace: trip?.originPlaceId ?? '',
       destinationPlace: trip?.destinationPlaceId ?? '',
       state: detailStates[state]!,
-      lane: vehicles.lane[id]!,
-      positionM: vehicles.position[id]!,
+      ...(farField && farField.queues.road[id] !== -1
+        ? (({ lane, positionM }) => ({ lane, positionM }))(queuedPose(id))
+        : { lane: vehicles.lane[id]!, positionM: vehicles.position[id]! }),
       speedMps: parking.motion(id)?.speed ?? vehicles.speed[id]!,
       // A deferred edit check can retain a broken internal plan until it is due. Do not
       // publish its removed indices as a drawable route.
@@ -2137,6 +2320,11 @@ function createRun({
       return { version: next.version, relocated: 0, stranded: 0, rerouted: 0 };
     }
     if (buses) next = withBusPoints(next, params.vehicleClasses.bus.lengthM);
+    // TASK-523 (sim speed): queued cars join their lanes where they are drawn, and the patch
+    // maps them as any other; the far field is worked out again for the patched city.
+    if (farField)
+      for (const road of farField.queues.active.slice())
+        for (const id of farField.queues.cars(road).slice()) leaveQueue(id);
     const before = compiled;
     headRoutes.clear();
     parking.patch(next);
@@ -2388,6 +2576,7 @@ function createRun({
     );
     giveWay = airsideGiveWay(next);
     buses?.patched((road) => changes.roads[road] ?? -1, time());
+    farField = createFar();
     return result;
   }
 
@@ -2395,6 +2584,24 @@ function createRun({
     patch,
     time,
     releaseCaches: () => parking.releaseCaches(),
+    /** TASK-523 (plan Task 8): the roads lane by lane are those on the walk detail's cells under
+     * `bounds` and one road beyond; null: all of them. The roads are marked again in place: a
+     * queued car on a road now near finishes its road as a queue and joins the lanes at its end, a
+     * car in the lanes on a road now far drives it out and queues from its next one. Only a place
+     * with a walk detail has a focus. */
+    setFocus(bounds: Bounds | null) {
+      if (params.farField !== 'meso' || !compiled.detail) return;
+      focus = bounds ? focusArea(bounds, compiled.detail.cellM) : undefined;
+      if (farField) farField.refocus(focus);
+      else farField = createFar();
+    },
+    farFieldCounts: () =>
+      farField
+        ? {
+            queued: farField.queues.active.reduce((n, road) => n + farField!.queues.count(road), 0),
+            handovers,
+          }
+        : null,
     flightBoard: () => operations?.board?.(time()) ?? null,
     /** TASK-300: the airport's wind, from the UI's wind control. */
     setAirportWind(wind: AirportWind) {
@@ -2456,7 +2663,8 @@ function createRun({
         fleet ?? undefined,
         railCrossings?.trainsHash(),
       );
-      return buses ? buses.hash(hash) : hash;
+      const queued = farField ? farField.queues.hash(hash) : hash;
+      return buses ? buses.hash(queued) : queued;
     },
     step(n: number) {
       for (let i = 0; i < n; i++) {
@@ -2485,6 +2693,7 @@ function createRun({
         detourHeads();
         tick++;
         commit(time());
+        if (farField) stepQueues(time());
         buses?.step(time());
         parking.advance(time(), {
           clearLane,
@@ -2579,6 +2788,11 @@ export function createEngine() {
     releaseCaches() {
       run?.releaseCaches();
     },
+    /** TASK-523 (plan Task 8): the camera's focus (`sim/focus.ts`); null: all microscopic. */
+    setFocus: (bounds: Bounds | null) => loaded().setFocus(bounds),
+    /** TASK-523 (plan Task 8): the far field's queued cars, and the changes between lanes and
+     * queues so far (null without a far field). */
+    farFieldCounts: () => loaded().farFieldCounts(),
     get timeS() {
       return loaded().time();
     },
@@ -2603,5 +2817,7 @@ export function createEngine() {
     flightBoard(): FlightBoard | null;
     setAirportWind(wind: AirportWind): void;
     releaseCaches(): void;
+    setFocus(bounds: Bounds | null): void;
+    farFieldCounts(): { queued: number; handovers: number } | null;
   };
 }

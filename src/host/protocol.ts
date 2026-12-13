@@ -3,6 +3,7 @@ import type { City, Disruption, Person, Scenario, TripRequest } from '../schema'
 import type { Metrics, PatchResult, VehicleSnapshot } from '../sim/types';
 import type { AirportWind } from '../sim/runway-configuration';
 import type { DebugRequest } from '../sim/debug-snapshot';
+import type { Bounds } from '../sim/focus';
 
 export interface HostPatchResult extends PatchResult {
   timeS: number;
@@ -80,6 +81,8 @@ export type HostRequest =
   | { id: number; type: 'pause' }
   | { id: number; type: 'releaseCaches' }
   | { id: number; type: 'setSpeed'; multiplier: number }
+  /** TASK-523 (plan Task 8): the simulation's focus from the camera (`sim/focus.ts`). */
+  | { id: number; type: 'setFocus'; bounds: Bounds | null }
   | { id: number; type: 'step'; steps: number }
   | { id: number; type: 'restart' }
   | { id: number; type: 'snapshot'; debug?: DebugRequest }

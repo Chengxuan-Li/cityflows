@@ -730,6 +730,7 @@ export function MapView() {
       }
 
       let detailCheck = 0;
+      let focusCheck = 0;
       function frame(now: number) {
         animation = requestAnimationFrame(frame);
         if (!active3D) pointer.advance(now);
@@ -741,6 +742,25 @@ export function MapView() {
             b = view.camera.screenToWorld({ x: canvas.clientWidth, y: canvas.clientHeight });
           if (Math.max(Math.abs(b.x - a.x), Math.abs(b.y - a.y)) <= DETAIL_VIEW_M)
             getState().moveDetail({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
+        }
+        // TASK-523 (plan Task 8): and the simulation's focus to the view on the ground, once a
+        // second at most (the store tells the engine only when the focus moves).
+        if (session?.compiled.detail && !busy && now - focusCheck > 1000) {
+          focusCheck = now;
+          if (!active3D) {
+            const corners = [
+              view.camera.screenToWorld({ x: 0, y: 0 }),
+              view.camera.screenToWorld({ x: canvas.clientWidth, y: 0 }),
+              view.camera.screenToWorld({ x: 0, y: canvas.clientHeight }),
+              view.camera.screenToWorld({ x: canvas.clientWidth, y: canvas.clientHeight }),
+            ];
+            getState().setSimFocus({
+              minX: Math.min(...corners.map((p) => p.x)),
+              minY: Math.min(...corners.map((p) => p.y)),
+              maxX: Math.max(...corners.map((p) => p.x)),
+              maxY: Math.max(...corners.map((p) => p.y)),
+            });
+          } else if (three && !build3D) getState().setSimFocus(three.groundFootprint());
         }
         // Not in 3D: a move there compiles the walk and builds the 3D view again with new heights,
         // all at once (72 s on the full square, past the tab's heap at a 7 km move). Until the 3D

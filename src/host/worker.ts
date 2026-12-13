@@ -1,4 +1,5 @@
 import Flatbush from 'flatbush';
+import type { DetailArea } from '../network/detail';
 import { createEngine } from '../sim/engine';
 import { DEFAULT_SIM_PARAMS } from '../sim/params';
 import { generate } from '../transit/generate';
@@ -7,6 +8,7 @@ import { runHeadless } from './headless';
 import { createExportRecorder, tripRecords } from './export-data';
 import type { HostEvent, HostReply, HostWireRequest } from './protocol';
 import type { CompiledCity } from '../network';
+import type { Bounds } from '../sim/focus';
 
 const engine = createEngine();
 let inputs: Parameters<typeof engine.load>[0] | undefined;
@@ -15,6 +17,10 @@ let multiplier = 1;
 let lastOverlayMs = -Infinity;
 let lastParkedRevision: number | undefined;
 let recorder: ReturnType<typeof createExportRecorder> | undefined;
+/** TASK-523 (sim speed): the walk detail the place opened with (a headless run's far field). */
+let openingFocus: DetailArea | undefined;
+/** TASK-523 (plan Task 8): the camera's focus since the load, kept over a restart. */
+let cameraFocus: Bounds | null | undefined;
 
 function loadedRecorder() {
   if (!recorder) throw new Error('Load a scenario before exporting traffic');
@@ -31,6 +37,7 @@ function load(input: Parameters<typeof engine.load>[0]) {
   const dtS = scenario.simParams.dtS ?? DEFAULT_SIM_PARAMS.dtS;
   if (!Number.isFinite(dtS) || dtS <= 0) throw new Error('Simulation step must be positive');
   engine.load(input);
+  if (cameraFocus !== undefined) engine.setFocus(cameraFocus);
   loop?.pause();
   inputs = input;
   lastOverlayMs = -Infinity;
@@ -101,6 +108,8 @@ function handle(request: Exclude<HostWireRequest, { type: 'snapshot' }>) {
     }
     case 'load': {
       const { compiled, trips, scenario, population, busService } = request;
+      openingFocus = compiled.detail;
+      cameraFocus = undefined;
       const { data, byteOffset } = compiled.laneSpatial;
       return load({
         compiled: { ...compiled, laneSpatial: Flatbush.from(data, byteOffset) },
@@ -124,6 +133,9 @@ function handle(request: Exclude<HostWireRequest, { type: 'snapshot' }>) {
       // TASK-523: the paused engine's rebuildable caches give their room back while the 3D view
       // is built in the same tab's heap (a user's pause keeps them: they refill at a cost).
       return engine.releaseCaches();
+    case 'setFocus':
+      cameraFocus = request.bounds;
+      return engine.setFocus(request.bounds);
     case 'setSpeed':
       if (!Number.isFinite(request.multiplier) || request.multiplier <= 0) {
         throw new Error('Speed multiplier must be positive');
@@ -148,7 +160,9 @@ function handle(request: Exclude<HostWireRequest, { type: 'snapshot' }>) {
       return loadedLoop().metricsSeries();
     case 'runHeadless':
       if (!inputs) throw new Error('Load a scenario before using the traffic engine');
-      return runHeadless(inputs, (timeS) =>
+      // TASK-523 (sim speed): the far field round the place's opening detail, wherever the
+      // view has moved the walk detail since.
+      return runHeadless({ ...inputs, farFieldFocus: openingFocus }, (timeS) =>
         self.postMessage({ type: 'headlessProgress', timeS } satisfies HostEvent),
       );
     case 'tripRecords':
