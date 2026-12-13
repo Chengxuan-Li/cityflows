@@ -91,6 +91,22 @@ test('an airport that maps no stand gets stands inferred along the taxi edges by
   );
 });
 
+test('an inferred stand takes no larger code than it was laid out for', () => {
+  // An apron by taxiway A only deep and wide enough for one code A stand (tail 12 m from the
+  // taxiway, nose 27 m): a larger aircraft parked there would stand across the taxiway. Nothing
+  // else limits the stand, so its clearance to buildings and stands alone would allow code F.
+  const south = 51.4995 - 28.5 / 111_320;
+  const narrow: Node[] = [
+    ...nodes.filter(([id]) => id < 10 || id > 13),
+    [10, 0.0049, south],
+    [11, 0.0052, south],
+    [12, 0.0052, 51.4994],
+    [13, 0.0049, 51.4994],
+  ];
+  const stands = Object.values(imported(narrow, ways).city.airport!.stands);
+  expect(stands.map((s) => s.maxCode)).toEqual(['A']);
+});
+
 test('an airport with a mapped stand keeps exactly its mapped stands', () => {
   const { city, diagnostics } = imported(
     [...nodes, [40, 0.005, 51.4992, { aeroway: 'parking_position', ref: '1' }]],

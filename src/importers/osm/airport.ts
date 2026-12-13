@@ -17,6 +17,7 @@ import {
   airsideObstacles,
   airsideRules,
   largestCode as largest,
+  lowerCode,
   shapeGap,
   standCode,
   standShape,
@@ -123,6 +124,9 @@ interface DraftStand {
   osmIds: number[];
   /** TASK-523: inferred on an apron of an airport that maps no stand. */
   inferred?: boolean;
+  /** TASK-523: the code an inferred stand was laid out for (its tail at that code's taxilane
+   * clearance); its code is no larger. */
+  laidOutFor?: AircraftCode;
   kind?: StandKind;
   gate?: number;
   code?: AircraftCode | null;
@@ -854,6 +858,7 @@ export function importAirport(
             tag: apron.tag,
             osmIds: [apron.id],
             inferred: true,
+            laidOutFor: code,
           };
           const lead: DraftEdge = {
             from: root,
@@ -981,8 +986,15 @@ export function importAirport(
   }
 
   // A stand's code: the largest whose aircraft keeps the stand clearance from the same code's
-  // aircraft on every other stand and from every building but one it stands in.
-  for (const stand of stands) stand.code = standCode(stand, stands, obstacles);
+  // aircraft on every other stand and from every building but one it stands in. An inferred
+  // stand's is no larger than the code it was laid out for: a larger aircraft's tail would stand
+  // inside the clearance of the taxi edge it leaves (2026-12-13: EDHL's GA apron stand, laid out
+  // for code A beside the taxiway to Apron 1, read as code C, so a PC24 parked there overnight
+  // stood across the way in to Apron 1's stands and the last arrival of the day never landed).
+  for (const stand of stands) {
+    const code = standCode(stand, stands, obstacles);
+    stand.code = stand.laidOutFor ? lowerCode(code, stand.laidOutFor) : code;
+  }
 
   // A taxi edge's code: the lower of what its mapped width allows and the largest code whose
   // separations hold along it (`taxiEdgeCodes`).

@@ -176,8 +176,9 @@ terminal, two model-aircraft strips tagged `aeroway=runway` ("Harry West" and "H
 - An airport that maps no stand gets nose-in stands along the taxi edges on or beside each apron:
   tail at the taxilane object clearance (Annex 14 Table 3-1), body inside the apron and clear of
   the other taxi edges, the other stands (3.13.6) and buildings; the largest of codes C, B and A
-  that places any. Provenance `generated`, inferred `stand`. EDHL gets 7 (5 code C on Apron 1 and
-  the GA apron, 2 code B by the maintenance hangars on Apron 2). Airports with mapped stands keep
+  that places any. Provenance `generated`, inferred `stand`. EDHL gets 7 (4 code C on Apron 1, 1 on
+  the GA apron, code A since 2026-12-13 (see below), 2 code B by the maintenance hangars on
+  Apron 2). Airports with mapped stands keep
   exactly theirs.
 - With aerodrome outlines mapped, runways, taxiways, helipads and windsocks on none of them are
   left out (`osm_airport_outside`): the region's five other helipads. Stands, holds and gates are
@@ -190,6 +191,22 @@ AT76/DH8D/SF34, C25C/PC24. A mix with no aircraft for the stands or helipads now
 instead of throwing. The EDHL area imported on its own runs 06:00 to 11:00 through the engine with
 no overlap and no runway conflict (`tests/city/T523-edhl-airside.city.test.ts`). London City,
 Heathrow, Zurich and Boston Logan's airside topology tests are unchanged.
+
+**The last evening turn (2026-12-13).** On the full day (the EDHL area alone, 06:00 to 23:30,
+seed 1) 28 of 30 movements flew: the B738 due 21:14 at st:2299 and its 21:54 departure. It never
+appeared on approach: it stood out of the landing order (TASK-363) for 2 h 16 min behind a PC24
+parked overnight at st:2303 (from 18:23), across its way in on the taxiway to Apron 1, 96 m short of
+its stand. The GA apron fits only a code A stand (C and B place none there), so st:2303 was laid
+out for code A, its tail 12 m from that taxiway, yet the code check (clearance from buildings and
+other stands) read it as code C; a PC24 or a B738 parked there stands across the taxiway. The same
+block held the SF34 due out at 08:50 from st:2299 for 31 min (the morning PC24 at st:2303), the
+day's worst delay. Rule now: an inferred stand's code is no larger than the code it was laid out
+for (`src/importers/osm/airport.ts`); st:2303 is code A and no aircraft of the mix uses it. The day
+flies 30 of 30 (worst delay 5 min); seed 7 had the same block (29 of 30) and flies 30. Mapped stands
+are unchanged, so no other place changes; the region's core archive and its windows w3-1 and w4-1
+hold the old stand codes until they are rebuilt. Seed 2 still diverts one A20N (20:51): three
+aircraft parked overnight from 18:26 and two evening turns need five code C stands of four; the
+generator draws times without stand occupancy (not this fault, and the same before the fix).
 
 ## Decisions taken while the owner was away (2026-12-11)
 
@@ -1021,10 +1038,12 @@ Each toward full detail and speed; each easy to revisit.
   with the crash gone and five of five headed opens passing. Packing the network's `{x, y}`
   polylines into transferred typed buffers (decision 32) would cut the worker's view by roughly
   100 MB, but it touches about 60 engine sites and risks the state hashes; not worth it now.
-- **EDHL's last turn of the day.** In the bundled region's airside day (05:00 to 23:00, no road
-  trips), 28 of the 30 movements fly, with no body overlap, no runway conflict and none stuck. The
-  B738 due at 21:14 is still held for approach at 23:00, so its 21:54 departure is not flown.
-  Worst delay is 30 min (an SF34 departure at 08:50). Not yet explained; to chase in Phase D.
+- **EDHL's last turn of the day (explained and fixed 2026-12-13, EDHL section).** In the bundled
+  region's airside day (05:00 to 23:00, no road trips), 28 of the 30 movements fly: the B738 due
+  at 21:14 waits behind a PC24 parked at the GA apron's stand, which was read as code C though laid
+  out for code A. The importer now caps an inferred stand's code at its layout's; the EDHL area
+  imported afresh flies all 30. The bundled region (core, windows w3-1 and w4-1) keeps the old
+  codes until rebuilt; its day was not rerun.
 - **The showcase gate** at full detail (decision 11).
 - **Far grass on small places (follow-up for main, not this branch).** The procedural lawn and
   meadow green reads as lime from 3 km and farther on every place, the Altstadt included
