@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 import type { City } from '../../src/schema';
 import { compile } from '../../src/network';
 import { placeStreet } from '../../src/render/street';
-import { button, pageErrors, toggleLayers } from './helpers';
+import { button, openPage, pageErrors, panelTab, toggleLayers } from './helpers';
 
 test('V117 all access rules change their actual sign faces in both views @smoke', async ({
   page,
@@ -48,9 +48,10 @@ test('V117 all access rules change their actual sign faces in both views @smoke'
     const canvas = page.getByLabel(three ? '3D city view' : 'City map', { exact: true });
     const images: Buffer[][] = [];
     for (const theme of ['de', 'us', 'uk'] as const) {
-      await toggleLayers(page);
-      await layers.getByLabel('Marking style').selectOption(theme);
-      await toggleLayers(page);
+      // TASK-531: the marking style is on the preview build's Develop page.
+      await openPage(page, 'Develop');
+      await page.getByLabel('Marking style', { exact: true }).selectOption(theme);
+      await panelTab(page, 'Develop').click();
       await expect(canvas).toHaveAttribute('data-marking-theme', theme);
       const faces: Buffer[] = [];
       for (const sign of signs) {

@@ -49,6 +49,20 @@ export async function toggleLayers(page: Page) {
   while ((await closed.count()) > 0) await closed.first().click();
 }
 
+/** TASK-531: sets a box on the Show page and closes it again. The old sidebar's 3D view boxes,
+ *  See below ground and Buildings, sit in Show's Transit and Buildings and nature groups. */
+export async function showCheck(page: Page, label: string, on = true) {
+  const open = (await panelTab(page, 'Show').getAttribute('aria-pressed')) === 'true';
+  if (!open) await toggleLayers(page);
+  await page
+    .getByRole('region', { name: 'Map layers' })
+    .getByLabel(label, { exact: true })
+    .setChecked(on);
+  if (!open) await toggleLayers(page);
+}
+
+export const seeBelowGround = (page: Page, on = true) => showCheck(page, 'See below ground', on);
+
 /** TASK-531: opens the Look page (style, quality, time of day), its More part open. */
 export async function look(page: Page) {
   await openPage(page, 'Look');

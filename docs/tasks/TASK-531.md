@@ -62,7 +62,10 @@ Built as specified, with these differences from the mockup and `inventory.html`:
 - A preview build's top bar holds the project, history and tools too: its page tabs show glyphs from 1480 px and
   the city's name gives way to the mark (still read out) from 1320 px, so a 1280 px window keeps every edit control
   in the bar; the tools become a pop-up under 1240 px, the file actions and history go into » under 1080 and
-  1000 px.
+  1000 px. Between 601 and 800 px the Preview badge gives way to the map corner's note and the bar tightens, so
+  the » button stays on screen.
+- The old sidebar's 3D view boxes moved into Show: See below ground in Transit (shown in 3D even where a city has
+  no transit layer) and Buildings in Buildings and nature.
 - Windows lit and Window brightness stay two sliders (row 92 asks for one); the clock keeps its tenths, small.
 - The map keeps its light palette: the interface switch never changes the city (the old dark map palette is not
   reachable from the UI).
@@ -71,3 +74,5 @@ Built as specified, with these differences from the mockup and `inventory.html`:
 - The layer once called "Shadows" (grade shading) reads "Grade shading"; Fixed time is a switch under More › Sun
   and place.
 - The Data plots are compact (38 units high) and refresh every 3 s; there is no Refresh button.
+- T62's 3D rail frame budget (rail on within 10 % of rail off) fails on this machine on main (68045917) too:
+  on/off 1.34 on main, 1.20 on this branch; the budget is unchanged.

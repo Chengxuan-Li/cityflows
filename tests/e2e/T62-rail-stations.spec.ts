@@ -10,6 +10,7 @@ import {
   pageErrors,
   toggleLayers,
   toolbarAction,
+  seeBelowGround,
 } from './helpers';
 import { railFrameTiming, railTimingEnvironment } from './rail-frame-timing';
 import { fixtureTerrain } from './terrain-fixture';
@@ -421,7 +422,7 @@ test('T62 cached paint keeps camera changes, selection, resize and rail edges vi
   await toggleLayers(page);
   await terrain.uncheck();
   await toggleLayers(page);
-  await page.getByLabel('See below ground', { exact: true }).check();
+  await seeBelowGround(page);
   await page.evaluate(() => window.cityflows!.capture3D!());
   await expect(canvas).toHaveAttribute('data-rail-paint', 'mesh');
   expect(errors).toEqual([]);

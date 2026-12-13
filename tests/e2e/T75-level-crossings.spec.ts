@@ -1,7 +1,7 @@
 import { expect, test, type Locator, type Page, type TestInfo } from '@playwright/test';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
-import { button, city, importOsm, pageErrors, toggleLayers } from './helpers';
+import { button, city, importOsm, pageErrors, toggleLayers, showCheck } from './helpers';
 import { compile } from '../../src/network';
 import { crossingCounts, noLevelCrossings } from '../../src/render/level-crossings';
 import type { Vec2 } from '../../src/geo/vec2';
@@ -102,7 +102,7 @@ for (const place of [
       );
       middle.x /= crossing.approaches.length + 1;
       middle.y /= crossing.approaches.length + 1;
-      if (view === '3d') await page.getByLabel('Buildings', { exact: true }).uncheck();
+      if (view === '3d') await showCheck(page, 'Buildings', false);
       await centre(page, middle, view, view === '2d' ? 20 : 28);
       await shot(canvas, info, `${place.name}-detail-${view}.png`);
       await toggleLayers(page);

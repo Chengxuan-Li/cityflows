@@ -91,6 +91,7 @@ export function ViewSwitch() {
   return (
     <SegmentedControl
       label="View"
+      className="view-switch"
       options={[
         { value: '2d', label: '2D', tooltip: withShortcut('Flat map', 'view3d') },
         { value: '3d', label: '3D', tooltip: withShortcut('3D view', 'view3d') },

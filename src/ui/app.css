@@ -4224,3 +4224,64 @@ h4.section-label {
     height: 44px;
   }
 }
+
+/* Between a phone and 800 px a preview top bar still holds every group: the Preview badge gives way
+   to the map corner's preview note, the clock drops its tenths and the bar tightens. */
+@media (min-width: 601px) and (max-width: 800px) {
+  .toolbar:has(> .preview-badge) {
+    gap: 4px;
+    padding: 0 6px;
+
+    > .preview-badge {
+      display: none;
+    }
+
+    > .tool-popup {
+      width: 84px;
+    }
+
+    .panel-tabs {
+      gap: 2px;
+    }
+
+    .clock small {
+      display: none;
+    }
+
+    .clock {
+      flex: none;
+    }
+
+    .menu-button.speed {
+      min-width: 0;
+      padding: 0 20px 0 6px;
+      background-position: right 5px center;
+    }
+
+    .panel-tabs .tab {
+      padding: 0 4px;
+    }
+
+    .view-switch button {
+      padding: 0 6px;
+    }
+
+    > .toolbar-divider {
+      display: none;
+    }
+  }
+}
+
+@media (min-width: 601px) and (max-width: 660px) {
+  .toolbar:has(> .preview-badge) {
+    gap: 3px;
+
+    > .tool-popup {
+      width: 64px;
+    }
+
+    .clock {
+      font-size: 12px;
+    }
+  }
+}

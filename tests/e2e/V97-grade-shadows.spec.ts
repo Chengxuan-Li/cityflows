@@ -89,7 +89,8 @@ test('V97 shadows expose changing under-deck signals and remove all effects when
   await expect(button(page, 'Play')).toBeEnabled();
   await toggleLayers(page);
   const layers = page.getByRole('region', { name: 'Map layers' });
-  const shadows = layers.getByLabel('Shadows', { exact: true });
+  // TASK-531: the layer once named Shadows reads Grade shading.
+  const shadows = layers.getByLabel('Grade shading', { exact: true });
   await expect(shadows).toBeChecked();
   for (const label of ['Basemap', 'Places', 'Entrances and exits'])
     await layers.getByLabel(label, { exact: true }).uncheck();
