@@ -4,6 +4,7 @@ import { lonLatToLocal } from '../geo/projection';
 import { distance, nearestOnPolyline } from '../geo/polyline';
 import type { Vec2 } from '../geo/vec2';
 import { boundsOf, type Bounds } from '../render/camera';
+import { MotionClock } from '../render/motion-clock';
 import { createScene } from '../render/scene';
 import { mapPalettes, style, placeHue } from '../render/style';
 import type { Pick, Scene, VehicleSnapshot } from '../render/types';
@@ -569,9 +570,15 @@ export function MapView() {
        * ran them ahead of the next snapshot, which then took them back: motion in jerks. */
       let snapshotRate = 0;
       const pullIntervalMs = 80;
+      /** TASK-523: the moment road vehicles and trains are shown at, a little behind the newest
+       * snapshot, so they move between two known places. */
+      const motion = new MotionClock();
       let pullStarted = -Infinity;
       let snapshotArrival = NaN;
       let lastFrame = performance.now();
+      /** The last frame's time: the shown moment moves on by whole frames (a snapshot's arrival
+       * restarts `snapshotAgeS`, not the motion; restarting both stunted that frame's motion). */
+      let lastMotionFrame = performance.now();
       // TASK-196: on a phone the inspector sheet covers the lower part of the map. When a selection
       // is made or the sheet settles at a new height with the selection's anchor under it, the
       // camera pans (in 2D and 3D, never zooms) to put the anchor in the middle of what is left.
@@ -688,6 +695,8 @@ export function MapView() {
             snapshotRate = snapshotRate > 0 ? snapshotRate + 0.3 * (rate - snapshotRate) : rate;
           } else if (playbackSpeed === 0) snapshotRate = 0;
           snapshotArrival = arrival;
+          if (!Number.isFinite(snapshotTime)) motion.reset();
+          motion.arrive(snapshot.timeS, playbackSpeed > 0);
           snapshotTime = snapshot.timeS;
           snapshotAgeS = 0;
           lastFrame = performance.now();
@@ -738,6 +747,8 @@ export function MapView() {
         // view builds by chunks, walkers away from the detail keep their coarse walks there.
         const elapsedS = Math.max(0, now - lastFrame) / 1000;
         lastFrame = now;
+        const frameS = Math.max(0, now - lastMotionFrame) / 1000;
+        lastMotionFrame = now;
         // TASK-198: a city being opened is drawn while its trips and engine load; its session
         // then keeps this drawing (same compiled city) and fits it again to the settled map.
         if (busy && preview?.complete && drawnPreview?.compiled === preview.compiled)
@@ -1055,15 +1066,22 @@ export function MapView() {
           // the run past the last snapshot (a worker stalled for a moment holds them there).
           const rate = snapshotRate > 0 ? Math.min(snapshotRate, run.speed) : run.speed;
           snapshotAgeS = Math.min(snapshotAgeS + elapsedS * rate, Math.max(1, 1.5 * rate));
+          motion.advance(frameS, rate);
         } else {
           // Measured afresh after a pause: its wall time brought no simulated time.
           snapshotAgeS = snapshotRate = 0;
           snapshotArrival = NaN;
+          motion.stop();
         }
-        // Trains run on the timetable: drawn where they are at the shown moment, each frame.
-        const motionTimeS = Number.isFinite(snapshotTime)
-          ? snapshotTime + snapshotAgeS
-          : (run?.timeS ?? 0);
+        // Road vehicles and trains (on the timetable) are drawn where they are at the shown
+        // moment, each frame; aircraft and airside vehicles are carried on from the newest
+        // snapshot (`snapshotAgeS`).
+        const motionTimeS =
+          Number.isFinite(snapshotTime) && Number.isFinite(motion.shownS)
+            ? motion.shownS
+            : Number.isFinite(snapshotTime)
+              ? snapshotTime
+              : (run?.timeS ?? 0);
         // TASK-301: the camera follows the selected aircraft (in 2D, within the map).
         const { followAircraft } = getState();
         const followed =

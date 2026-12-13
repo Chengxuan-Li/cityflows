@@ -340,6 +340,7 @@ export class Scene3D {
   private readonly demand = new FrameDemand();
   private readonly invalidate = this.demand.invalidate;
   private vehicleAgeS = 0;
+  private roadVehicleAgeS = 0;
   private colourByClass = false;
   private readonly renderer: WebGLRenderer;
   private readonly camera = new PerspectiveCamera(45, 1, 0.2, 50000);
@@ -3019,8 +3020,13 @@ export class Scene3D {
     }
     if (import.meta.env.MODE === 'test') this.stations?.report(this.canvas, this.railVisible);
     const advancing = this.vehicleAgeS !== elapsedS;
-    if (advancing && this.vehicles.mesh.count) this.invalidate();
+    // Road vehicles at the shown moment (TASK-523: behind the newest snapshot while playing).
+    const shown = this.vehicles.poses.snapshot;
+    const vehicleAgeS = playing && shown ? motionTimeS - shown.timeS : elapsedS;
+    if ((advancing || vehicleAgeS !== this.roadVehicleAgeS) && this.vehicles.mesh.count)
+      this.invalidate();
     this.vehicleAgeS = elapsedS;
+    this.roadVehicleAgeS = vehicleAgeS;
     if (this.aircraft) this.animateAircraft(elapsedS, advancing, playing);
     if (this.apron?.animate(elapsedS) || (advancing && this.apron?.moving)) this.invalidate();
     // Keep centimetre-separated ground/paint resolvable at city-scale camera distances.
@@ -3103,7 +3109,7 @@ export class Scene3D {
     this.parkedCars?.setStyle(zoom, this.colourByClass);
     this.parkedCars?.setDetail(this.vehicleDetail, vehicleViewChanged);
     if (this.city && this.geometry)
-      this.vehicles.animate(elapsedS, this.city, this.geometry.heights, this.vehicleDetail);
+      this.vehicles.animate(vehicleAgeS, this.city, this.geometry.heights, this.vehicleDetail);
     const index =
       this.selectedId === null
         ? -1

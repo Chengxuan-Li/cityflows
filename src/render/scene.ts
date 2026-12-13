@@ -1550,7 +1550,9 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
     setSnapshot(snapshot, playbackSpeed = 0) {
       invalidate();
       if (!city) return;
-      trainTimeS = snapshot.timeS;
+      // Playing, the next frame places the trains at the shown moment (TASK-523: behind this
+      // snapshot), not here.
+      if (!(playbackSpeed > 0)) trainTimeS = snapshot.timeS;
       vehicles.update(snapshot);
       crossingStates = snapshot.rail?.crossings;
       levelCrossings?.setSnapshot(crossingStates, snapshot.timeS, snapshot.rail?.railReady);
@@ -1600,7 +1602,11 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
       aircraftPlaying = playing;
       vehicleAgeS = elapsedS;
       if (vehicles.snapshot?.count) invalidate();
-      vehicles.animate(elapsedS);
+      // Road vehicles at the shown moment (TASK-523: behind the newest snapshot while playing).
+      const shown = vehicles.snapshot;
+      vehicles.animate(
+        playing && shown && motionTimeS !== undefined ? motionTimeS - shown.timeS : elapsedS,
+      );
       // Timetabled trains between snapshots too: else they moved in jumps, a snapshot apart.
       if (
         playing &&
