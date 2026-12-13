@@ -100,6 +100,9 @@ function graphAccessFilter(graph: RoadGraph, request: RouteRequest, from: number
   };
 }
 
+/** The unreachable pairs a provider keeps per graph before it starts again. */
+const MAX_UNREACHABLE = 1 << 20;
+
 export function createRouteProvider({
   laneChangeDistanceM = 30,
   checkSkips = false,
@@ -110,6 +113,30 @@ export function createRouteProvider({
   const shortestPath = createPathSearch();
   const noise = createNoiseMemo();
   const boundsFor = createLandmarks();
+  /** By destination road (times two, plus one for a delivery), the origin roads with no path. A
+   * graph belongs to one compiled city and version: an edit, a walk detail or disruptions patch
+   * makes a new one, so what an edit closed is never kept for the city that reopens it. */
+  const unreachableBy = new WeakMap<RoadGraph, { size: number; to: Map<number, Set<number>> }>();
+  /** TASK-523: why there is no route is worked out only when asked. Most failures are parking
+   * choices trying entries they cannot reach, which read only `ok`; the search over every road
+   * took half the Lübeck region's simulation time at its own demand. */
+  function noRoadPath(compiled: CompiledCity, from: number, to: number): RouteResult {
+    const unrestricted = graphFor(compiled, null);
+    const roadCount = compiled.roads.length;
+    let reason: RouteFailure | undefined;
+    return {
+      ok: false,
+      get reason() {
+        return (reason ??= shortestPath(roadCount, from, to, 0, (road, relax) => {
+          const end = unrestricted.edgeStart[road + 1]!;
+          for (let edge = unrestricted.edgeStart[road]!; edge < end; edge++)
+            relax(unrestricted.edgeTo[edge]!, 1);
+        })
+          ? 'class_forbidden'
+          : 'no_path');
+      },
+    };
+  }
   return {
     route(compiled, costs, request, boundS) {
       const destination = compiled.connectors[request.toConnector];
@@ -142,6 +169,15 @@ export function createRouteProvider({
           }
         : fast;
       if (!permits(from) || !permits(to)) return { ok: false, reason: 'class_forbidden' };
+      // TASK-523 (sim speed): whether any road path exists depends only on the graph and the
+      // access filter (every link cost is finite and positive), and the filter only on the two
+      // roads' zones and whether the trip delivers. A pair found unreachable is not searched
+      // again: a car searching for parking asked the same entries every second, each search
+      // running through the whole network (steps of 0.3 to 1.3 s on the Lübeck region).
+      let unreachable = unreachableBy.get(graph);
+      if (!unreachable) unreachableBy.set(graph, (unreachable = { size: 0, to: new Map() }));
+      const toKey = to * 2 + (request.purpose === 'delivery' ? 1 : 0);
+      if (unreachable.to.get(toKey)?.has(from)) return noRoadPath(compiled, from, to);
       const linkCosts = costsFor(costs);
       const weights = routeCosts(compiled, linkCosts, request, noise, checkSkips);
       const { edgeStart, edgeTo, edgePenalty } = graph;
@@ -168,24 +204,16 @@ export function createRouteProvider({
         estimate,
       );
       if (!path) {
-        // TASK-523: why there is no route is worked out only when asked. Most failures are
-        // parking choices trying entries they cannot reach, which read only `ok`; the search
-        // over every road took half the Lübeck region's simulation time at its own demand.
-        const unrestricted = graphFor(compiled, null);
-        const roadCount = compiled.roads.length;
-        let reason: RouteFailure | undefined;
-        return {
-          ok: false,
-          get reason() {
-            return (reason ??= shortestPath(roadCount, from, to, 0, (road, relax) => {
-              const end = unrestricted.edgeStart[road + 1]!;
-              for (let edge = unrestricted.edgeStart[road]!; edge < end; edge++)
-                relax(unrestricted.edgeTo[edge]!, 1);
-            })
-              ? 'class_forbidden'
-              : 'no_path');
-          },
-        };
+        // A cache: emptied when large, it changes no answer.
+        if (unreachable.size >= MAX_UNREACHABLE) {
+          unreachable.to.clear();
+          unreachable.size = 0;
+        }
+        let froms = unreachable.to.get(toKey);
+        if (!froms) unreachable.to.set(toKey, (froms = new Set()));
+        froms.add(from);
+        unreachable.size++;
+        return noRoadPath(compiled, from, to);
       }
 
       // Every lane-search edge pays its road's cheapest movement or a dearer one, plus lane
