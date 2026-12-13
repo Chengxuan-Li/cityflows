@@ -266,6 +266,19 @@ function disposeObject(root: Object3D) {
 const REFOCUS_BUDGET_MS = 8;
 /** TASK-523: how far in from the focus's edge its buildings start to sink (`fadeToFocus`). */
 const FOCUS_FADE_M = 500;
+/** TASK-523: the builds that follow the camera's target (the focus, a drawn style's extras, the
+ * ground cover and the crops) start, and take their slices, only once the camera has been still
+ * this long, or once what they show is `*_FAR_M` from the target: a camera kept moving otherwise
+ * starts and drops build after build (cg0: 35 s of a 90 s camera run). What is built stays shown. */
+const CAMERA_SETTLE_MS = 300;
+const FOCUS_FAR_M = 1500;
+const EXTRAS_MOVE_M = 500;
+const EXTRAS_FAR_M = 1000;
+const COVER_MOVE_M = 200;
+const COVER_FAR_M = 300;
+/** How far `a` is from `b` (Infinity without `b`). */
+const distanceTo = (a: Vec2, b: Vec2 | undefined) =>
+  b ? Math.hypot(a.x - b.x, a.y - b.y) : Infinity;
 
 /** `steps`, calling `stage` with each named part as the next begins (the build's heap readings,
  * TASK-523). */
@@ -586,12 +599,21 @@ export class Scene3D {
         /** Built, and its programs compiling (`ready` once they are). */
         built?: GroundCover;
         ready?: boolean;
+        /** Started for a change other than the target's (or with nothing shown): not held. */
+        urgent: boolean;
       }
     | undefined;
   /** Crop plants near the target (crops.ts), in every style; the next set while it is built. */
   private crops: (Crops & { centre: Vec2; key: unknown[] }) | undefined;
   private cropBuild:
-    | { steps: Steps<Crops>; centre: Vec2; key: unknown[]; built?: Crops; ready?: boolean }
+    | {
+        steps: Steps<Crops>;
+        centre: Vec2;
+        key: unknown[];
+        built?: Crops;
+        ready?: boolean;
+        urgent: boolean;
+      }
     | undefined;
   /** What was taken out of the scene this frame, disposed after the frame is drawn: the
    * replacements' materials then share its programs instead of compiling them again. */
@@ -609,10 +631,16 @@ export class Scene3D {
         /** Built, and its programs compiling (`ready` once they are). */
         built?: StyleExtras;
         ready?: boolean;
+        urgent: boolean;
       }
     | undefined;
   /** A drawn style's roof props, signs and greenery, around `centre` in `season`. */
   private styleExtras: StyleExtras | undefined;
+  /** TASK-523: when the camera last moved, and where it was then (`trackCamera`). */
+  private cameraMovedMs = -Infinity;
+  private readonly cameraAt = [NaN, NaN, NaN, NaN, NaN, NaN];
+  /** The frame asked for once the camera will have been still `CAMERA_SETTLE_MS` (`mayFollow`). */
+  private settleWake: ReturnType<typeof setTimeout> | undefined;
   private debugHeightsOf:
     { city: CompiledCity; geometry: unknown; heights: DebugHeights } | undefined;
   private readonly restoreContext = () => {
@@ -1085,16 +1113,51 @@ export class Scene3D {
     this.built = true;
   }
 
+  /** TASK-523: notes when the camera (its position or its target) last moved. */
+  private trackCamera(nowMs: number) {
+    const { x, y, z } = this.camera.position;
+    const target = this.controls.target;
+    const at = this.cameraAt;
+    if (
+      at[0] === x &&
+      at[1] === y &&
+      at[2] === z &&
+      at[3] === target.x &&
+      at[4] === target.y &&
+      at[5] === target.z
+    )
+      return;
+    at.splice(0, 6, x, y, z, target.x, target.y, target.z);
+    this.cameraMovedMs = nowMs;
+  }
+
+  /** TASK-523: whether a build that follows the camera's target may start or take a slice now:
+   * the camera has been still `CAMERA_SETTLE_MS`, or what is shown is `awayM` from the target,
+   * `farM` or more (Infinity with nothing shown). If not, a frame is asked for once the camera
+   * will have been still long enough. */
+  private mayFollow(awayM: number, farM: number): boolean {
+    if (awayM >= farM) return true;
+    const stillMs = performance.now() - this.cameraMovedMs;
+    if (stillMs >= CAMERA_SETTLE_MS) return true;
+    this.settleWake ??= setTimeout(
+      () => {
+        this.settleWake = undefined;
+        this.invalidate();
+      },
+      CAMERA_SETTLE_MS - stillMs + 5,
+    );
+    return false;
+  }
+
   /** TASK-523: once the camera's target is `FOCUS_MOVE_M` from the focus, builds the geometry
    * round it a few milliseconds a frame (steps.ts) while the old focus draws, then swaps. A build
-   * runs to its end; a target that has moved on by then starts the next. */
+   * runs to its end; a target that has moved on by then starts the next. While the camera moves,
+   * none starts or takes a slice until the target is `FOCUS_FAR_M` out (`mayFollow`). */
   private followFocus() {
     const aim = this.controls.target;
     if (!this.focus || !this.city || !this.source || !this.geometry) return;
-    if (
-      !this.refocus &&
-      Math.hypot(aim.x - this.focus.centre.x, aim.z - this.focus.centre.y) > FOCUS_MOVE_M
-    ) {
+    const away = Math.hypot(aim.x - this.focus.centre.x, aim.z - this.focus.centre.y);
+    if (!this.refocus && away > FOCUS_MOVE_M && this.mayFollow(away, FOCUS_FAR_M)) {
       const focus = focusAround({ x: aim.x, y: aim.z });
       const source = this.source;
       const rendered = this.renderedSource!;
@@ -1106,7 +1169,7 @@ export class Scene3D {
         steps: this.focusSteps(this.city, source, rendered, focus, this.geometry.heights),
       };
     }
-    if (!this.refocus) return;
+    if (!this.refocus || !this.mayFollow(away, FOCUS_FAR_M)) return;
     const sliceStart = performance.now();
     const built = advance(this.refocus.steps, REFOCUS_BUDGET_MS);
     const refocus = this.refocus;
@@ -1832,7 +1895,8 @@ export class Scene3D {
   }
 
   /** A drawn style's extras within 1.5 km of the camera's target, built again once the target has
-   * moved 500 m or the season changed. Seeded by each outline, so a rebuild moves nothing. */
+   * moved 500 m (and the camera is still, or 1 km: `mayFollow`) or the season changed. Seeded by
+   * each outline, so a rebuild moves nothing. */
   private updateStyleExtras(visible: boolean) {
     const features = this.source?.context?.features;
     if (!features || !this.geometry) return;
@@ -1875,12 +1939,15 @@ export class Scene3D {
     const season = foliageSeason(this.visual, this.lightOrigin);
     const style = this.styles.selected;
     const latest = this.extrasBuild ?? this.styleExtras;
-    if (
+    const shownAway = distanceTo(centre, this.styleExtras?.centre);
+    const urgent =
       !latest ||
       latest.season !== season ||
       latest.style !== style ||
-      latest.treeLook !== this.treeLook ||
-      Math.hypot(centre.x - latest.centre.x, centre.y - latest.centre.y) > 500
+      latest.treeLook !== this.treeLook;
+    if (
+      urgent ||
+      (distanceTo(centre, latest.centre) > EXTRAS_MOVE_M && this.mayFollow(shownAway, EXTRAS_FAR_M))
     ) {
       this.dropExtrasBuild();
       this.extrasBuild = {
@@ -1890,10 +1957,11 @@ export class Scene3D {
         style,
         treeLook: this.treeLook,
         ms: 0,
+        urgent,
       };
     }
     const build = this.extrasBuild;
-    if (build && !build.built) {
+    if (build && !build.built && (build.urgent || this.mayFollow(shownAway, EXTRAS_FAR_M))) {
       const start = performance.now();
       const built = advance(build.steps, 4);
       build.ms += performance.now() - start;
@@ -2015,10 +2083,11 @@ export class Scene3D {
     const zone = climateZone(lightPlace(this.visual, this.lightOrigin));
     const key = [features, zone, season];
     const latest = this.coverBuild ?? this.cover;
+    const shownAway = distanceTo(centre, this.cover?.centre);
+    const urgent = !latest || latest.key.some((k, i) => k !== key[i]);
     if (
-      !latest ||
-      latest.key.some((k, i) => k !== key[i]) ||
-      Math.hypot(centre.x - latest.centre.x, centre.y - latest.centre.y) >= 200
+      urgent ||
+      (distanceTo(centre, latest.centre) >= COVER_MOVE_M && this.mayFollow(shownAway, COVER_FAR_M))
     ) {
       this.dropCoverBuild();
       const terrain = this.geometry.heights.terrain;
@@ -2034,10 +2103,11 @@ export class Scene3D {
         ),
         centre,
         key,
+        urgent,
       };
     }
     const build = this.coverBuild;
-    if (build && !build.built) {
+    if (build && !build.built && (build.urgent || this.mayFollow(shownAway, COVER_FAR_M))) {
       const built = advance(build.steps, 4);
       if (built) {
         build.built = built.value;
@@ -2091,10 +2161,12 @@ export class Scene3D {
     const style = this.styles.selected;
     const key = [features, season, reach, style];
     const latest = this.cropBuild ?? this.crops;
+    const shownAway = distanceTo(centre, this.crops?.centre);
+    const urgent = !latest || latest.key.some((k, i) => k !== key[i]);
     if (
-      !latest ||
-      latest.key.some((k, i) => k !== key[i]) ||
-      Math.hypot(centre.x - latest.centre.x, centre.y - latest.centre.y) >= reach.radiusM / 3
+      urgent ||
+      (distanceTo(centre, latest.centre) >= reach.radiusM / 3 &&
+        this.mayFollow(shownAway, reach.radiusM / 2))
     ) {
       this.cropBuild?.built?.dispose();
       const terrain = this.geometry.heights.terrain;
@@ -2110,10 +2182,11 @@ export class Scene3D {
         ),
         centre,
         key,
+        urgent,
       };
     }
     const build = this.cropBuild;
-    if (build && !build.built) {
+    if (build && !build.built && (build.urgent || this.mayFollow(shownAway, reach.radiusM / 2))) {
       const built = advance(build.steps, 4);
       if (built) {
         build.built = built.value;
@@ -3008,6 +3081,7 @@ export class Scene3D {
   render(elapsedS: number, timeS: number, playing: boolean, motionTimeS = timeS) {
     const renderStart = performance.now();
     this.controls.update();
+    this.trackCamera(renderStart);
     this.followFocus();
     const afterSwap = this.swappedAt !== undefined && this.swappedAt < renderStart;
     this.setSignals(timeS);
@@ -3963,6 +4037,7 @@ export class Scene3D {
     this.farWater = undefined;
   }
   destroy() {
+    clearTimeout(this.settleWake);
     this.canvas.removeEventListener('webglcontextrestored', this.restoreContext);
     this.observer.disconnect();
     this.controls.dispose();
