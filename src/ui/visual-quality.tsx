@@ -42,6 +42,7 @@ import {
   type WeatherPreset,
 } from '../render/lighting';
 import { DisclosureGroup, SegmentedControl, Sheet, Slider, Stepper, Switch } from './controls';
+import { featureEnabled } from './features';
 import { useVisual } from './lighting-store';
 import { useAppStore } from './store';
 
@@ -849,11 +850,13 @@ export function VisualQuality() {
             )}
           </>
         )}
-        <Switch
-          label="Developer tools"
-          checked={visual.developerTools}
-          onChange={(event) => update({ developerTools: event.currentTarget.checked })}
-        />
+        {featureEnabled('debug') && (
+          <Switch
+            label="Developer tools"
+            checked={visual.developerTools}
+            onChange={(event) => update({ developerTools: event.currentTarget.checked })}
+          />
+        )}
       </DisclosureGroup>
       <Sheet title="Offline rendering" open={pending !== null} onClose={() => setPending(null)}>
         <p>

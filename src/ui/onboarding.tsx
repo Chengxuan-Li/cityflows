@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react';
+import { featureEnabled, type Feature } from './features';
 import { labels } from './shortcuts';
 import { useAppStore } from './store';
 
@@ -18,6 +19,8 @@ interface Hint {
   locate: () => Spot | null;
   /** Whether the user has done what the hint asks since it appeared. */
   done: (state: State, start: State, clicked: Element | null) => boolean;
+  /** TASK-527: the feature the hint is about; a build that hides it skips the hint. */
+  feature?: Feature;
 }
 
 const key = 'cityflows.hints';
@@ -37,7 +40,7 @@ const beside = (selector: string, text: string, side: Side): Spot | null => {
   return ring && { anchor: ring, side, ring };
 };
 
-const hints: Hint[] = [
+const allHints: Hint[] = [
   {
     text: 'Choose a city to start from.',
     locate: () => beside('.toolbar button', 'New', 'below'),
@@ -55,6 +58,7 @@ const hints: Hint[] = [
   },
   {
     text: 'Click a street, then open its settings to change lanes or class.',
+    feature: 'editing',
     locate: () => {
       const ring = streetSettings();
       return ring ? { anchor: ring, side: 'left', ring } : onMap();
@@ -63,12 +67,14 @@ const hints: Hint[] = [
   },
   {
     text: 'Restart to replay the day with your edits.',
+    feature: 'editing',
     locate: () => beside('.run-controls button', 'Restart', 'below'),
     done: (_state, _start, clicked) =>
       clicked !== null && clicked.closest('button') === find('.run-controls button', 'Restart'),
   },
   {
     text: 'Compare runs before and after an edit.',
+    feature: 'compare',
     locate: () => beside('.sidebar button', 'Compare', 'right'),
     done: (state) => state.compareOpen,
   },
@@ -83,6 +89,7 @@ const hints: Hint[] = [
     done: (state) => state.sheet === 'commands',
   },
 ];
+const hints = allHints.filter(({ feature }) => !feature || featureEnabled(feature));
 
 // Storage can throw in private windows or when blocked; hints then simply show again next time.
 function read() {
@@ -193,7 +200,8 @@ export function Onboarding() {
     // The loop stops when the hint is done; the next hint's effect starts its own.
     const follow = () => {
       const state = useAppStore.getState();
-      const spot = state.session ? hint.locate() : null;
+      // TASK-529: not over the loading screen; a hint waits until the city has opened.
+      const spot = state.session && !state.opening ? hint.locate() : null;
       card.current!.hidden = !spot;
       if (!spot) ring.current!.hidden = true;
       else {

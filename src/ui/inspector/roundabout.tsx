@@ -14,6 +14,7 @@ import { markingThemes } from '../../render/style';
 import type { City, Command, NodeId } from '../../schema';
 import { cityMarkingTheme } from '../../schema/marking-theme';
 import { SegmentedControl } from '../controls';
+import { featureEnabled } from '../features';
 import { useAppStore } from '../store';
 import { NumberField } from './number-field';
 
@@ -81,6 +82,8 @@ export function RoundaboutInspector({
   >;
   const edit = (change: Change) =>
     void commit({ kind: 'editRoundabout', ...target, ...change } as Command);
+  // TASK-527: every field below is an edit; a build without editing shows the title.
+  if (!featureEnabled('editing')) return <h2>{title}</h2>;
   return (
     <>
       <h2>{title}</h2>
@@ -213,26 +216,30 @@ export function MiniRoundaboutSection({
           : `Painted circle ${(2 * style.discM).toFixed(1)} m`}
         {' · every entry gives way'}
       </p>
-      <div className="controls">
-        <button
-          type="button"
-          disabled={busy || radiusM === null}
-          title={radiusM === null ? `No ring fits: ${fit.limit}` : undefined}
-          onClick={() =>
-            radiusM !== null && void commit({ kind: 'addRoundabout', nodeId: node.id, radiusM })
-          }
-        >
-          {radiusM === null ? 'Make a ring' : `Make a ${radiusM} m ring`}
-        </button>
-        <button
-          type="button"
-          disabled={busy}
-          onClick={() => void commit({ kind: 'removeRoundabout', nodeId: node.id })}
-        >
-          Remove mini-roundabout
-        </button>
-      </div>
-      {radiusM === null && <p className="muted">No ring fits: {fit.limit}</p>}
+      {featureEnabled('editing') && (
+        <div className="controls">
+          <button
+            type="button"
+            disabled={busy || radiusM === null}
+            title={radiusM === null ? `No ring fits: ${fit.limit}` : undefined}
+            onClick={() =>
+              radiusM !== null && void commit({ kind: 'addRoundabout', nodeId: node.id, radiusM })
+            }
+          >
+            {radiusM === null ? 'Make a ring' : `Make a ${radiusM} m ring`}
+          </button>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => void commit({ kind: 'removeRoundabout', nodeId: node.id })}
+          >
+            Remove mini-roundabout
+          </button>
+        </div>
+      )}
+      {featureEnabled('editing') && radiusM === null && (
+        <p className="muted">No ring fits: {fit.limit}</p>
+      )}
     </>
   );
 }

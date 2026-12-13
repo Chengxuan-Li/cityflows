@@ -1,5 +1,6 @@
 import type { Command, TransitStopSpec } from '../../schema';
 import { useAppStore } from '../store';
+import { featureEnabled } from '../features';
 import { selectLine } from '../tools/transit';
 import { NumberField } from './number-field';
 import { TextField } from './place';
@@ -161,26 +162,30 @@ export function BusStopInspector({ index }: { index: number }) {
           </dd>
         </dl>
       )}
-      <details className="disclosure" key={stop.id}>
-        <summary>Edit stop</summary>
-        <fieldset className="edit-fields line-fields" disabled={disabled}>
-          <StopFields stop={spec} />
-        </fieldset>
-        <p className="muted">
-          {viewMode === '3d'
-            ? 'Edit stops in 2D.'
-            : 'The Stop mode of the Transit tool moves it: drag it along a kerb.'}
-        </p>
-      </details>
-      <div className="controls line-actions">
-        <button
-          type="button"
-          disabled={disabled}
-          onClick={() => void commit({ kind: 'deleteStop', stopId: stop.id })}
-        >
-          Delete stop
-        </button>
-      </div>
+      {featureEnabled('editing') && (
+        <>
+          <details className="disclosure" key={stop.id}>
+            <summary>Edit stop</summary>
+            <fieldset className="edit-fields line-fields" disabled={disabled}>
+              <StopFields stop={spec} />
+            </fieldset>
+            <p className="muted">
+              {viewMode === '3d'
+                ? 'Edit stops in 2D.'
+                : 'The Stop mode of the Transit tool moves it: drag it along a kerb.'}
+            </p>
+          </details>
+          <div className="controls line-actions">
+            <button
+              type="button"
+              disabled={disabled}
+              onClick={() => void commit({ kind: 'deleteStop', stopId: stop.id })}
+            >
+              Delete stop
+            </button>
+          </div>
+        </>
+      )}
     </section>
   );
 }

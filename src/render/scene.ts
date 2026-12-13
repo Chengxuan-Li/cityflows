@@ -10,7 +10,7 @@ import { FrameDemand, renderContinuously } from './frame-demand';
 import type { DebugProjector } from './debug-canvas';
 import { drawVegetation } from './layers/vegetation';
 import type { placeTrees } from './vegetation';
-import { placeDetails, type placeStreet } from './street';
+import { placeDetailsParts, type placeStreet } from './street';
 import { drawStreet } from './layers/street';
 import { drawContext } from './layers/context';
 import { maskPlaceShape, maskRoundaboutIslands, roundaboutDiscs } from './islands';
@@ -441,11 +441,14 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
   let updatePlaces: ((zoom: number) => void) | undefined;
   let redrawPlaces = () => {};
   let redrawWalk = () => {};
-  let pendingDetails: (() => void) | undefined;
-  function drawDetails() {
+  let pendingDetails: (() => Generator) | undefined;
+  function* buildDetails() {
     const details = pendingDetails;
     pendingDetails = undefined;
-    details?.();
+    if (details) yield* details();
+  }
+  function drawDetails() {
+    for (const part of buildDetails()) void part;
   }
   let layerVisibility: LayerVisibility = defaultLayers;
   let visibleGrades: ReturnType<typeof createGrade>[] = [];
@@ -870,6 +873,9 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
       if (active) invalidate();
     },
     setCity(compiled, source, deferDetails = false) {
+      for (const part of this.buildCity(compiled, source, deferDetails)) void part;
+    },
+    *buildCity(compiled, source, deferDetails = false) {
       compiled = paintedCity(compiled);
       const markingTheme = markingThemes[cityMarkingTheme(source)];
       // Versions identify edits within a city. Different source cities can share a version.
@@ -965,6 +971,7 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
       map.addChild(surroundings.container);
       if (import.meta.env.MODE === 'test')
         canvas.dataset.contextRebuildMs = String(performance.now() - started);
+      yield;
       const { nodeGrades, roadGrades } = cityGrades(city);
       labels.setCandidates(labelCandidates(compiled, source ?? { nodes: {}, places: {} }));
       visibleGrades = orderedLayers([
@@ -992,6 +999,7 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
       } else {
         delete canvas.dataset.airsideMarkings;
       }
+      yield;
       stations = undefined;
       tramStops = compiled.rail ? drawTramStops(tramPlacements) : undefined;
       for (const [layer, { container }] of tramStops?.grades ?? []) {
@@ -1035,6 +1043,7 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
         const over = shape.tram === 'rail' || shape.tram === 'street' || shape.over;
         drawRail(over ? grade.tram : shape.detail ? grade.railDetail : grade.rail, shape);
       }
+      yield;
       walkerLayers = new Map(visibleGrades.map((grade) => [grade.layer, grade.walkers]));
       drawnWalkers = false;
       let walkShapes: ReturnType<typeof walkGeometry> = [];
@@ -1104,8 +1113,10 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
           : null;
       };
 
+      yield;
       const sideBySide = sideBySideEdges(compiled, source);
-      redrawTerrain = () => {
+      // TASK-529: in parts of 10 roads or junctions while the city is built.
+      const drawTerrain = function* () {
         for (const grade of visibleGrades) {
           grade.terrain.cacheAsTexture(false);
           grade.cacheResolution = 0;
@@ -1119,6 +1130,7 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
             graphics.clear();
         }
         for (const road of compiled.roads) {
+          if (road.idx % 10 === 9) yield;
           const grade = grades.get(roadGrades[road.idx]!)!;
           drawRoad(
             grade.surfaces,
@@ -1143,6 +1155,7 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
           drawCrossings(grade.crossings, compiled, road, sourceGeometry, markingTheme);
         }
         for (const node of compiled.nodes) {
+          if (node.idx % 10 === 9) yield;
           const grade = grades.get(nodeGrades[node.idx]!)!;
           drawJunction(grade.surfaces, grade.nodes, compiled, node, layerVisibility.roadClasses);
         }
@@ -1164,7 +1177,11 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
         }
         updateTerrainCache();
       };
-      redrawTerrain();
+      redrawTerrain = () => {
+        for (const part of drawTerrain()) void part;
+      };
+      yield* drawTerrain();
+      yield;
       canvas.dataset.markingTheme = markingTheme.id;
       for (const node of city.nodes) {
         const grade = grades.get(nodeGrades[node.idx]!)!;
@@ -1198,6 +1215,7 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
       }
       updateTerrainCache();
       for (const update of updateSignals) update(0);
+      yield;
       vehicles.setLayers(
         visibleGrades.map((grade) => grade.vehicles),
         city.lanes.map(({ road }) => grades.get(roadGrades[road]!)!.vehicles),
@@ -1213,6 +1231,7 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
         visibleGrades.map((grade) => grade.parkedCars),
         city.lanes.map(({ road }) => grades.get(roadGrades[road]!)!.parkedCars),
       );
+      yield;
       rebuildShadows = () => {
         for (const effect of gradeShadows) {
           effect.shadow.removeFromParent();
@@ -1272,16 +1291,17 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
         performance.measure('cityflows:rebuild', { start: rebuildStart, end: performance.now() });
         performance.clearMeasures('cityflows:rebuild');
       }
-      const details = () => {
+      const details = function* () {
         if (destroyed || city !== compiled) return;
         const context = source ?? { nodes: {}, places: {} };
         const placementStart = performance.now();
-        const details = placeDetails(compiled, context);
+        const details = yield* placeDetailsParts(compiled, context);
         const placed = details.trees;
         treeCounts = placed.counts;
         canvas.dataset.treePlacementMs = String(performance.now() - placementStart);
         canvas.dataset.treeCounts = JSON.stringify(placed.counts);
         canvas.dataset.treeCap = String(placed.capped);
+        yield;
         const streetStart = performance.now();
         const street = details.street;
         night.setPoints(
@@ -1306,8 +1326,10 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
         vegetation!.container.destroy({ children: true });
         vegetation = fresh;
         canvas.dataset.vegetationRebuildMs = String(performance.now() - vegetationStart);
+        yield;
         walkShapes = walkGeometry(compiled, source);
         redrawWalk();
+        yield;
         // Guide lines do not depend on road-class tones; like the markings, they are hidden at
         // the overview zoom a city opens on.
         // Stations place their entrances on walk nodes; walk signals mark signalised crossings.
@@ -1328,6 +1350,7 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
           grade.group.addChildAt(container, grade.group.getChildIndex(after) + 1);
         }
         updateStations();
+        yield;
         for (const node of compiled.nodes)
           if (node.signal)
             updateSignals.push(
@@ -1340,6 +1363,7 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
             node,
             markingTheme,
           );
+        yield;
         furniture = drawStreet(street, roadGrades);
         for (const layer of furniture) grades.get(layer.grade)!.group.addChild(layer.container);
         drawnLight = '';
@@ -1353,9 +1377,10 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
         invalidate();
       };
       pendingDetails = details;
-      if (!deferDetails) drawDetails();
+      if (!deferDetails) yield* buildDetails();
     },
     drawDetails,
+    buildDetails,
     setStatefulTrains(stateful) {
       statefulTrains = stateful;
     },

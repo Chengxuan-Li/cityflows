@@ -1,0 +1,341 @@
+<!doctype html>
+<html lang="en" data-channel="%SITE_CHANNEL%">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>%SITE_NAME% docs</title>
+    <script>
+      // TASK-530: the remembered light/dark choice (src/site/theme.ts), before the first paint.
+      try {
+        const theme = localStorage.getItem('citywright.ui-theme');
+        if (theme === 'light' || theme === 'dark') document.documentElement.dataset.theme = theme;
+      } catch {
+        // Storage blocked: follow the system.
+      }
+    </script>
+    <link rel="stylesheet" href="/src/site/site.css" />
+    <script type="module" src="/src/site/docs.ts"></script>
+  </head>
+  <body>
+    <div class="site">
+      <header class="topbar">
+        <a class="brand" href="./" aria-label="Home">
+          <svg class="mark" viewBox="0 0 18 18" aria-hidden="true">
+            <rect class="block" width="18" height="18" />
+            <path
+              class="road"
+              d="M3 13.5C7 13.5 8.5 4.5 15 4.5"
+              fill="none"
+              stroke-width="2.2"
+              stroke-linecap="round"
+            />
+            <circle class="car" cx="11.2" cy="6.2" r="1.7" />
+          </svg>
+          <span class="name">%SITE_NAME%</span>
+        </a>
+        <span class="badge" title="Latest main: unfinished features shown">Preview</span>
+        <nav aria-label="Site">
+          <a href="./#cities">Cities</a>
+          <a href="docs.html" aria-current="page">Docs</a>
+          <a href="#about">About</a>
+        </nav>
+        <button class="ui-theme" type="button" aria-label="Dark interface">
+          <svg class="moon" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+            <path
+              d="M13.25 9.6A5.5 5.5 0 0 1 6.4 2.75a5.5 5.5 0 1 0 6.85 6.85Z"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.5"
+              stroke-linejoin="round"
+            />
+          </svg>
+          <svg class="sun" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+            <g fill="none" stroke="currentColor" stroke-width="1.5">
+              <circle cx="8" cy="8" r="2.75" />
+              <path
+                d="M8 1.5v1.5M8 13v1.5M1.5 8H3M13 8h1.5M3.4 3.4l1.06 1.06M11.54 11.54l1.06 1.06M3.4 12.6l1.06-1.06M11.54 4.46l1.06-1.06"
+              />
+            </g>
+          </svg>
+        </button>
+      </header>
+
+      <div class="docs">
+        <nav class="toc" aria-label="On this page">
+          <p class="ui-label">On this page</p>
+          <ol>
+            <li>
+              <a href="#start" aria-current="true">Getting started</a>
+              <ol>
+                <li><a href="#open">Open a city</a></li>
+                <li><a href="#run">Play, pause and speed</a></li>
+                <li><a href="#camera">Move the camera</a></li>
+                <li><a href="#details">Click for details</a></li>
+                <li><a href="#keys">Keys</a></li>
+              </ol>
+            </li>
+            <li><a href="#look">Changing the look</a></li>
+            <li><a href="#see">What you see</a></li>
+            <li><a href="#data">Reading the traffic data</a></li>
+            <li><a href="#cities">The cities</a></li>
+            <li><a href="#how">How the simulation works</a></li>
+            <li><a href="#about">About and credits</a></li>
+          </ol>
+        </nav>
+
+        <article>
+          <h1>Using %SITE_NAME%</h1>
+          <p class="lede">
+            Open a real city, press Play and watch its traffic: every car, bus, tram, train,
+            pedestrian and aircraft is simulated in your browser.
+          </p>
+
+          <section id="start" aria-labelledby="start-title">
+            <h2 id="start-title">Getting started</h2>
+
+            <h3 id="open">Open a city</h3>
+            <p>
+              Choose a city on the <a href="./#cities">front page</a>. It opens in 3D in the
+              <span class="ui">Model city</span> style and starts playing at 07:00, as the morning
+              commute begins. On a phone it opens in 2D, which is lighter to draw.
+            </p>
+            <p>
+              Most cities open in about 5 seconds. Boston Logan, Zurich and Heathrow are large and
+              take 20 to 45 seconds; while a city opens, the screen says which stage it has reached,
+              so a long wait never looks stuck.
+            </p>
+
+            <h3 id="run">Play, pause and speed</h3>
+            <p>
+              The run controls sit in the middle of the top bar. <span class="ui">Play</span> and
+              <span class="ui">Pause</span> start and stop the clock; <kbd>Space</kbd> does the
+              same. While paused, <span class="ui">Step</span> or <kbd>.</kbd> moves the simulation
+              on by one step, so you can follow a single car through a junction.
+            </p>
+            <p>
+              The speed menu runs the clock at ×1, ×2, ×5, ×10 or ×20 real time; <kbd>[</kbd> and
+              <kbd>]</kbd> step slower and faster. <span class="ui">Restart</span>, or
+              <kbd>Ctrl+R</kbd>, goes back to the start of the run and replays the same people
+              making the same trips. The clock beside them shows the simulated time;
+              <span class="ui">Data</span> shows how many are driving and how many trips are done.
+            </p>
+
+            <h3 id="camera">Move the camera</h3>
+            <p>
+              <strong>In 3D</strong>, drag to move over the city, scroll to zoom towards the
+              pointer, and drag with the right mouse button to turn and tilt the view. On a
+              trackpad, hold <kbd>Shift</kbd> while you drag to turn and tilt. On a touch screen,
+              drag with one finger to move and use two fingers to zoom and turn. The tilt stops
+              short of the horizon so the city stays in view.
+            </p>
+            <p>
+              <strong>In 2D</strong>, drag to move the map and scroll to zoom. Holding
+              <kbd>Space</kbd> while you drag, or dragging with the middle button, always moves the
+              map, even when the drag starts on a vehicle.
+            </p>
+            <p>
+              <kbd>V</kbd> switches between 2D and 3D. <kbd>F</kbd> fits the whole city in view
+              again.
+            </p>
+
+            <h3 id="details">Click for details</h3>
+            <p>
+              Click a car, a tram, a person, a street, a junction or an aircraft and a details panel
+              on the left shows what it is doing: a car's household, with its route drawn on the
+              map, a person's home, work and trip legs, a tram's riders, a junction's signal phases.
+              <kbd>Esc</kbd> clears the selection.
+            </p>
+
+            <h3 id="keys">Keys</h3>
+            <p>
+              Press <kbd>Ctrl+K</kbd> to open the command menu: type to find any action and press
+              Enter to run it. <kbd>Ctrl+/</kbd> or <kbd>?</kbd> lists every shortcut. On a Mac,
+              read Ctrl as ⌘.
+            </p>
+            <table>
+              <thead>
+                <tr>
+                  <th scope="col">Key</th>
+                  <th scope="col">Action</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><kbd>Space</kbd></td>
+                  <td>Play or pause (hold Space and drag to move the map)</td>
+                </tr>
+                <tr>
+                  <td><kbd>.</kbd></td>
+                  <td>Step, while paused</td>
+                </tr>
+                <tr>
+                  <td><kbd>Ctrl+R</kbd></td>
+                  <td>Restart</td>
+                </tr>
+                <tr>
+                  <td><kbd>[</kbd> and <kbd>]</kbd></td>
+                  <td>Slower and faster</td>
+                </tr>
+                <tr>
+                  <td><kbd>V</kbd></td>
+                  <td>Switch between 2D and 3D</td>
+                </tr>
+                <tr>
+                  <td><kbd>F</kbd></td>
+                  <td>Fit the city in view</td>
+                </tr>
+                <tr>
+                  <td><kbd>Esc</kbd></td>
+                  <td>Clear the selection</td>
+                </tr>
+                <tr>
+                  <td><kbd>Ctrl+K</kbd></td>
+                  <td>Command menu</td>
+                </tr>
+                <tr>
+                  <td><kbd>Ctrl+/</kbd> or <kbd>?</kbd></td>
+                  <td>Keyboard shortcuts</td>
+                </tr>
+              </tbody>
+            </table>
+            <p>Keys do nothing while you type in a field or while a sheet is open.</p>
+          </section>
+
+          <section id="look" aria-labelledby="look-title">
+            <h2 id="look-title">Changing the look</h2>
+            <p>
+              How the city looks is a setting of your browser, not of the city: it stays the same
+              from one city to the next and never changes the simulation. All of it lives under
+              <span class="ui">Look</span> in the top bar.
+            </p>
+
+            <h3>Style</h3>
+            <p>
+              <span class="ui">Style</span> sets what the city is made of.
+              <span class="ui">Model city</span>, the default, builds it like a painted
+              architectural model: red roofs, brick and rendered walls, round trees.
+              <span class="ui">Standard</span>, <span class="ui">Diorama</span>,
+              <span class="ui">Linework</span>, <span class="ui">Low poly</span> and
+              <span class="ui">Cartoon</span> draw the same city in other ways.
+            </p>
+
+            <h3>Quality</h3>
+            <p>
+              <span class="ui">Quality</span> sets how much your computer draws:
+              <span class="ui">Low</span>, <span class="ui">Balanced</span>,
+              <span class="ui">High</span>, <span class="ui">Ultra</span> or
+              <span class="ui">Cinematic</span>. Each setting carries a cost hint (Low, Medium or
+              High) so you can see what slows the frame rate before you choose it. Style and quality
+              are independent: changing the style keeps your preset.
+            </p>
+            <p>
+              Change any single setting and the preset reads <span class="ui">High, modified</span>,
+              with a <span class="ui">Reset</span> beside it that returns every setting to the
+              preset.
+            </p>
+
+            <h3>Time of day</h3>
+            <p>
+              <span class="ui">Light</span> chooses <span class="ui">Day</span>,
+              <span class="ui">Evening</span> or <span class="ui">Night</span>, or
+              <span class="ui">Clock</span>, which follows the simulation clock: run long enough and
+              the sun sets, street lamps, lit windows and head- and tail-lamps come on.
+              <span class="ui">Fixed</span> sets a date and time of your own, and the sun stands
+              where it would over that city. <span class="ui">Exposure</span> brightens or darkens
+              the scene; double-click it to reset.
+            </p>
+
+            <h3>Weather</h3>
+            <p>
+              <span class="ui">Weather</span> is <span class="ui">Clear</span>,
+              <span class="ui">Partly cloudy</span>, <span class="ui">Overcast</span>,
+              <span class="ui">Rain</span>, <span class="ui">Snow</span> or
+              <span class="ui">Fog</span>, and changes the sky, the light and how far you can see.
+              Falling <span class="ui">Rain and snow</span> and
+              <span class="ui">Wet and snowy surfaces</span> cost the most to draw; the
+              <span class="ui">Low</span> preset leaves them off.
+            </p>
+            <div class="admonition" role="note">
+              <p class="title ui-label">Note</p>
+              <p>
+                Weather and time of day change only the picture. The traffic is the same in rain and
+                at night.
+              </p>
+            </div>
+          </section>
+
+          <section id="see" aria-labelledby="see-title">
+            <h2 id="see-title">What you see</h2>
+            <p>
+              Cars take a colour by their destination, or by class with
+              <span class="ui">Colour vehicles by class</span>; buses, trams, S-Bahn and main-line
+              trains run on their own lines and stop at their stations, and pedestrians walk the
+              sidewalks and crossings. At the airports aircraft land, taxi to their stands, turn
+              round and take off again.
+            </p>
+            <h3>Legend</h3>
+            <p>
+              Signal heads show each approach's red, amber and green. With
+              <span class="ui">Road speeds</span> on, darker roads are slower; with
+              <span class="ui">Queues</span> on, larger dots mean more stopped cars near a lane end.
+            </p>
+          </section>
+
+          <section id="data" aria-labelledby="data-title">
+            <h2 id="data-title">Reading the traffic data</h2>
+            <p>
+              <span class="ui">Data</span> in the top bar plots how many are driving and how many
+              trips are complete over simulated time, with the share of trips made on foot, by car
+              and by transit. Together with the road speeds and queues on the map, it shows when and
+              where the city slows down.
+            </p>
+          </section>
+
+          <section id="cities" aria-labelledby="cities-title">
+            <h2 id="cities-title">The cities</h2>
+            <p>
+              Six cities and four airports, each cut from OpenStreetMap around a place with
+              something to watch: Freiburg's trams through the Altstadt, Philadelphia's one-way
+              grid, York's left-hand traffic and mini-roundabouts, Heathrow's two runways. The
+              <a href="./#cities">front page</a> lists them all.
+            </p>
+          </section>
+
+          <section id="how" aria-labelledby="how-title">
+            <h2 id="how-title">How the simulation works</h2>
+            <p>
+              Each city is a network of lanes built from OpenStreetMap, and a population of people
+              with homes, workplaces and a day's schedule. People walk, drive or ride transit, and
+              every vehicle follows its route lane by lane, keeping its distance, changing lanes and
+              waiting its turn at junctions and signals. The traffic is synthetic: plausible for the
+              place, not counted on its streets.
+            </p>
+          </section>
+
+          <section id="about" aria-labelledby="about-title">
+            <h2 id="about-title">About and credits</h2>
+            <p>
+              %SITE_NAME% is open source under GPL-2.0-or-later; the code is
+              <a href="https://github.com/Chengxuan-Li/cityflows">on GitHub</a>. Map data ©
+              <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>,
+              available under the ODbL. Version %SITE_VERSION%, %SITE_DATE%.
+            </p>
+          </section>
+        </article>
+      </div>
+
+      <footer class="footer">
+        <p class="brand-line">%SITE_NAME%</p>
+        <p class="right">
+          <a href="https://github.com/Chengxuan-Li/cityflows">Source on GitHub</a>, GPL-2.0-or-later
+        </p>
+        <p>
+          Map data ©
+          <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>, ODbL.
+          Synthetic traffic, not observed traffic.
+        </p>
+        <p class="right">Version %SITE_VERSION%, %SITE_DATE%</p>
+      </footer>
+    </div>
+  </body>
+</html>
