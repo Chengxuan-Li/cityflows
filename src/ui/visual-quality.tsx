@@ -602,15 +602,12 @@ function MoreLook({ update }: { update: (next: Partial<VisualSettings>) => void 
               <option value="off">Off</option>
             </select>
           </Field>
+          {/* One "Lit windows" slider sets both how many windows light up and how bright they
+              glow (TASK-526 inventory row 92); a stored pair that differs shows the share. */}
           <Level
-            label="Windows lit"
+            label="Lit windows"
             value={visual.windowShare}
-            onChange={(windowShare) => update({ windowShare })}
-          />
-          <Level
-            label="Window brightness"
-            value={visual.windowBrightness}
-            onChange={(windowBrightness) => update({ windowBrightness })}
+            onChange={(level) => update({ windowShare: level, windowBrightness: level })}
           />
           <Level
             label="Vehicle lights"

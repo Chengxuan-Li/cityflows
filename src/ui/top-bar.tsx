@@ -134,7 +134,7 @@ function ThemeButton() {
 /** Help: the tour, the keyboard shortcuts, the command menu and the docs page. */
 function HelpMenu() {
   const run = (id: CommandId) => () => void byId[id]!.run();
-  // TASK-534: a phone has no keyboard to take shortcuts.
+  // TASK-534/535: a phone has no keyboard to take shortcuts or type into the command menu.
   const phone = usePhone();
   return (
     <MenuButton label="Help" icon="help" tooltip="Help" className="help-button" align="end">
@@ -147,12 +147,15 @@ function HelpMenu() {
           onClick={run('shortcuts')}
         />
       )}
-      <MenuItem
-        icon="more"
-        label="Command menu"
-        command="commandMenu"
-        onClick={run('commandMenu')}
-      />
+      {/* The command menu is a typed search; on a phone the sheet's pages hold every command. */}
+      {!phone && (
+        <MenuItem
+          icon="more"
+          label="Command menu"
+          command="commandMenu"
+          onClick={run('commandMenu')}
+        />
+      )}
       <a className="menu-item" href={`${import.meta.env.BASE_URL}docs.html`}>
         <Icon name="data" />
         How it works
