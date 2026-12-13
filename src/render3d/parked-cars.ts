@@ -6,7 +6,6 @@ import {
   MeshLambertMaterial,
   Matrix4,
   Object3D,
-  type BufferGeometry,
 } from 'three';
 import type { CompiledCity } from '../network';
 import { occupiedSpaces, parkedColour } from '../render/parked-cars';
@@ -15,7 +14,12 @@ import type { ParkedCarsSnapshot } from '../render/types';
 import { vehicleClasses } from '../schema/city';
 import { heightAt, roadStation, terrainVehicleOffset, type cityHeights } from './heights';
 import { VehicleDetailBatches, type VehicleDetailView } from './vehicle-detail';
-import { vehicleModelIndex } from './vehicle-models';
+import {
+  vehicleModelHeights,
+  vehicleModelIndex,
+  type VehicleModelSet,
+  type VehicleRegion,
+} from './vehicle-models';
 
 export class ParkedCars3D {
   readonly mesh: InstancedMesh<BoxGeometry, MeshLambertMaterial>;
@@ -33,7 +37,8 @@ export class ParkedCars3D {
   constructor(
     private readonly city: CompiledCity,
     private readonly heights: ReturnType<typeof cityHeights>,
-    modelGeometries: readonly BufferGeometry[],
+    models: VehicleModelSet,
+    private readonly region: VehicleRegion = 'eu',
   ) {
     this.mesh = new InstancedMesh(
       new BoxGeometry(1, 1, 1).translate(0, 0.5, 0),
@@ -44,7 +49,7 @@ export class ParkedCars3D {
     this.mesh.frustumCulled = false;
     // Static parked stock does not enter the moving-car shadow pass.
     this.mesh.receiveShadow = true;
-    this.detail = new VehicleDetailBatches(this.mesh, modelGeometries, true, {
+    this.detail = new VehicleDetailBatches(this.mesh, models, true, {
       value: city.drivingSide === 'left' ? -1 : 1,
     });
     this.group.add(this.mesh, this.detail.group);
@@ -69,7 +74,7 @@ export class ParkedCars3D {
   }
 
   private modelAt(snapshot: ParkedCarsSnapshot, space: number) {
-    return vehicleModelIndex(snapshot.vclass[space]!, snapshot.id[space] || space);
+    return vehicleModelIndex(snapshot.vclass[space]!, snapshot.id[space] || space, this.region);
   }
 
   setStyle(zoom: number, byClass: boolean) {
@@ -102,7 +107,7 @@ export class ParkedCars3D {
       const diameter = (2 * style.vehicleDotRadiusPx) / this.zoom;
       this.transform.scale.set(
         dot ? diameter : dimensions.lengthM,
-        dot ? 0.2 : dimensions.heightM,
+        dot ? 0.2 : vehicleModelHeights[this.modelAt(this.snapshot, index)]!,
         dot ? diameter : dimensions.widthM,
       );
       this.transform.updateMatrix();

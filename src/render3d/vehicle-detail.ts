@@ -11,9 +11,12 @@ import {
   type MeshLambertMaterial,
   type PerspectiveCamera,
 } from 'three';
-import { vehicleModelMaterial } from './vehicle-models';
+import { vehicleModelMaterial, type VehicleModelSet } from './vehicle-models';
 
 const modelPixelsPerMetre = 6;
+/** TASK-533: the near models (tyres and rims, mirrors, seams; 1 to 2.5 thousand triangles)
+ * from this scale; the mid models (about 300 to 600) from `modelPixelsPerMetre`. */
+const nearPixelsPerMetre = 18;
 // Keep the normal overview path cheap. Below half the model scale, even the near
 // pavement at the bottom of the usual view has little room to show wheel detail.
 export const vehicleDetailZoom = modelPixelsPerMetre / 2;
@@ -25,6 +28,7 @@ export class VehicleDetailView {
   private readonly frustum = new Frustum();
   private readonly sphere = new Sphere();
   private depth = 0;
+  private nearDepth = 0;
   private camera!: PerspectiveCamera;
   active = false;
 
@@ -40,6 +44,7 @@ export class VehicleDetailView {
     if (!active) return toggled;
     this.camera = camera;
     this.depth = (distance * zoom) / modelPixelsPerMetre;
+    this.nearDepth = (distance * zoom) / nearPixelsPerMetre;
     this.projection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
     if (!toggled && this.previous.equals(this.projection)) return false;
     this.previous.copy(this.projection);
@@ -47,7 +52,8 @@ export class VehicleDetailView {
     return true;
   }
 
-  /** The bounding sphere encloses the old box and every detailed model. */
+  /** -1 out of view, 0 the box, 1 the mid model, 2 the near model. The bounding sphere
+   * encloses the old box and every detailed model. */
   level(matrix: Matrix4, centred: boolean) {
     const e = matrix.elements;
     const centre = this.sphere.center.set(e[12]!, e[13]!, e[14]!);
@@ -69,13 +75,14 @@ export class VehicleDetailView {
     if (this.sphere.radius === 0 || !this.frustum.intersectsSphere(this.sphere)) return -1;
     const v = this.camera.matrixWorldInverse.elements;
     const depth = -(v[2]! * centre.x + v[6]! * centre.y + v[10]! * centre.z + v[14]!);
-    return Number(depth <= this.depth);
+    return depth <= this.nearDepth ? 2 : Number(depth <= this.depth);
   }
 
   private readonly sphereOffset = new Vector3();
 }
 
-/** One instanced draw per populated model, plus the cars still far enough to be boxes. */
+/** One instanced draw per populated model and level (near models first, then mid), plus the
+ * vehicles still far enough to be boxes. */
 export class VehicleDetailBatches {
   readonly group = new Group();
   private readonly models: InstancedMesh<BufferGeometry, MeshLambertMaterial>[];
@@ -83,18 +90,20 @@ export class VehicleDetailBatches {
   private readonly capacities: Uint32Array;
   private readonly matrix = new Matrix4();
   private readonly receiveShadow: boolean;
+  private readonly modelCount: number;
 
   constructor(
     base: InstancedMesh<BufferGeometry, MeshLambertMaterial>,
-    geometries: readonly BufferGeometry[],
+    set: VehicleModelSet,
     private readonly centred: boolean,
     kerbSide: { value: number },
     lights?: { value: number },
   ) {
     this.receiveShadow = base.receiveShadow;
     this.material = vehicleModelMaterial(kerbSide, lights);
+    this.modelCount = set.near.length;
     this.models = [
-      ...geometries.map((geometry) => this.makeMesh(geometry, this.material, 0)),
+      ...[...set.near, ...set.mid].map((geometry) => this.makeMesh(geometry, this.material, 0)),
       this.makeMesh(base.geometry, base.material, 0),
     ];
     this.capacities = new Uint32Array(this.models.length);
@@ -118,7 +127,11 @@ export class VehicleDetailBatches {
     const far = this.models.length - 1;
     this.capacities.fill(0);
     this.capacities[far] = count;
-    for (let i = 0; i < count; i++) this.capacities[classify(i)]!++;
+    for (let i = 0; i < count; i++) {
+      const model = classify(i);
+      this.capacities[model]!++;
+      this.capacities[this.modelCount + model]!++;
+    }
     for (let i = 0; i <= far; i++) {
       const old = this.models[i]!,
         needed = this.capacities[i]!;
@@ -144,7 +157,10 @@ export class VehicleDetailBatches {
   ) {
     const level = view.level(matrix, this.centred);
     if (level < 0) return;
-    const mesh = this.models[level ? model : this.models.length - 1]!;
+    const mesh =
+      this.models[
+        level === 2 ? model : level === 1 ? this.modelCount + model : this.models.length - 1
+      ]!;
     if (level && this.centred) {
       // The parking transform is centred in the space. Put the shared model's
       // front bumper half a length ahead of that point.
