@@ -142,6 +142,8 @@ export function replayMotion(
       const snapshot = poses.snapshot!;
       state.ageS = motion.shownS - snapshot.timeS;
       const index = new Map<number, number>();
+      // A frame, as the renderers draw one (every car here).
+      poses.beginFrame(state.ageS);
       for (let i = 0; i < snapshot.count; i++) {
         poses.at(i, state.ageS, pose);
         index.set(snapshot.id[i]!, i);
