@@ -89,6 +89,7 @@ const light = [
   'window-scroll',
   'qa-phone-sheet',
   'qa-phone-recentre',
+  'T530-landing',
 ];
 const group =
   process.env.CITYFLOWS_E2E_GROUP ??
