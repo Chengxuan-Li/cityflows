@@ -85,6 +85,7 @@ import { vegetationClearance, type placeTrees, type Tree } from '../render/veget
 import { placeDetailsParts, type placeStreet } from '../render/street';
 import { buildStreet } from './street';
 import { Vehicles3D } from './vehicles';
+import { vehicleRegion } from './vehicle-models';
 import { buildWalkSignals, Walkers3D } from './walkers';
 import { clipGround, groundMesh } from './terrain';
 import { lotGeometry } from './stalls';
@@ -626,7 +627,9 @@ export class Scene3D {
     this.parking.group.visible = this.parkingVisible;
     this.parking.setCounts(this.parkingCounts);
     this.content.add(this.parking.group);
-    this.parkedCars = new ParkedCars3D(city, geometry.heights, this.vehicles.modelGeometries);
+    const region = vehicleRegion(source);
+    this.vehicles.setRegion(region);
+    this.parkedCars = new ParkedCars3D(city, geometry.heights, this.vehicles.models, region);
     this.parkedCars.group.visible = this.parkedVisible;
     this.parkedCars.setStyle(this.getView().zoom, this.colourByClass);
     this.parkedCars.setSnapshot(this.parkedSnapshot);
