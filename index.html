@@ -10,11 +10,11 @@
     />
     <script>
       // TASK-530: the front page, or the app when the address opens a city (`?city=`; `?debug` and
-      // `?hints` open the app too, as before). src/site/entry.ts reads the class.
+      // `?hints` open the app too, as before). src/site/entry.ts reads `data-app`.
       {
         const query = new URLSearchParams(location.search);
         if (['city', 'debug', 'hints'].some((name) => query.has(name))) {
-          document.documentElement.classList.add('app');
+          document.documentElement.dataset.app = '';
           document.title = 'CityFlows';
         } else {
           // The remembered light/dark choice (src/site/theme.ts), before the first paint.
@@ -175,8 +175,7 @@
       </footer>
     </div>
     <script>
-      if (document.documentElement.classList.contains('app'))
-        document.getElementById('site').remove();
+      if ('app' in document.documentElement.dataset) document.getElementById('site').remove();
     </script>
   </body>
 </html>

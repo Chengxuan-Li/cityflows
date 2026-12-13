@@ -1,8 +1,8 @@
 /* TASK-530: the front page and the docs page (TASK-526 mockups, revision 2: the wiki-ui-alignment
    look without its grid lines). Flat and square, no shadows; Geist, Geist Mono for small uppercase
    labels, Cormorant Garamond italic for the one serif phrase of the hero. index.html also carries
-   the app: when it opens a city, <html> has the class `app`, the page's markup is gone and none of
-   these rules apply (every token sits on :root:not(.app), every other rule under .site). */
+   the app: when it opens a city, <html> has `data-app`, the page's markup is gone and none of
+   these rules apply (every token sits on :root:not([data-app]), every other rule under .site). */
 
 @font-face {
   font-family: 'Geist';
@@ -66,7 +66,7 @@
 
 /* The EnergyAtlas palette with its contrast adjustments: light by default, dark under the system's
    dark mode or <html data-theme="dark"> (theme.ts). */
-:root:not(.app) {
+:root:not([data-app]) {
   --font-sans: 'Geist', 'Helvetica Neue', Arial, sans-serif;
   --font-mono: 'Geist Mono', Consolas, monospace;
   --font-serif: 'Cormorant Garamond', Georgia, serif;
@@ -87,7 +87,7 @@
   --ui-warning: #9a6700;
 }
 @media (prefers-color-scheme: dark) {
-  :root:not(.app):not([data-theme='light']) {
+  :root:not([data-app]):not([data-theme='light']) {
     color-scheme: dark;
     --ui-accent: #4da3ff;
     --ui-accent-tint: rgba(77, 163, 255, 0.08);
@@ -101,7 +101,7 @@
     --ui-warning: #ffc107;
   }
 }
-:root:not(.app)[data-theme='dark'] {
+:root:not([data-app])[data-theme='dark'] {
   color-scheme: dark;
   --ui-accent: #4da3ff;
   --ui-accent-tint: rgba(77, 163, 255, 0.08);
@@ -114,10 +114,10 @@
   --ui-border-interactive: #6b6b6b;
   --ui-warning: #ffc107;
 }
-:root:not(.app) {
+:root:not([data-app]) {
   background: var(--ui-bg-base);
 }
-.app .site {
+[data-app] .site {
   display: none;
 }
 
