@@ -57,6 +57,13 @@ export type PresentationSnapshot = VehicleSnapshot & {
   motionLane?: Int32Array;
 };
 
+/** TASK-523: how far (m) a drawn car may be from its snapshot place, past its speed times the
+ * moment's age: the glide from where it was last drawn (at most 60 m and twice its speed over a
+ * 3 s snapshot interval), a correction blended in (at most 15 m), a lane change; also a lorry's
+ * shadow and its headlight beam. The renderers neither pose nor draw a car further than this
+ * outside their view. */
+export const vehicleCullMarginM = 300;
+
 /** The most lanes and movements a car is followed over from one snapshot to the next. */
 const maxPathSegments = 9;
 const smoothstep = (k: number) => k * k * (3 - 2 * k);
@@ -69,7 +76,12 @@ const smoothstep = (k: number) => k * k * (3 - 2 * k);
  * lanes and movements, arriving at the snapshot's moment at the snapshot's speed (a monotone
  * cubic: never backwards). Past the snapshot's moment it is carried on at its speed, as before.
  * A car with no way to follow (a respawn, a parking manoeuvre, a car drawn ahead of where the
- * snapshot has it) is corrected as before: blended in over `blendMs` of wall time. */
+ * snapshot has it) is corrected as before: blended in over `blendMs` of wall time.
+ *
+ * A renderer starts each frame with `beginFrame` and reads with `at` only the cars it draws (it
+ * may cull those far from its view): `at` records where each was drawn, and only the cars drawn
+ * in the latest frame glide on the next snapshot; the rest start at their snapshot pose, as a car
+ * new to the run does. */
 export class VehiclePoses {
   snapshot: PresentationSnapshot | null = null;
   private segments: Segment[] = [];
@@ -103,15 +115,16 @@ export class VehiclePoses {
   private path: Segment[] = [];
   private pathStart: number[] = [];
   private readonly route: Segment[] = [];
-  /** Where each car of the outgoing snapshot was last drawn, by id. */
+  /** Where each car was last drawn (by `at`), by id; `drawnFrame` the frame it was drawn in. */
   private drawnX = new Float32Array(0);
   private drawnY = new Float32Array(0);
   private drawnH = new Float32Array(0);
   private drawnSegment: (Segment | null)[] = [];
   private drawnAlong = new Float64Array(0);
   private drawnSpeed = new Float32Array(0);
-  private drawnStamp = new Uint32Array(0);
-  private stamp = 0;
+  private drawnFrame = new Uint32Array(0);
+  /** The latest frame (`beginFrame`). */
+  private frame = 1;
   private readonly scratch: Pose = { x: 0, y: 0, heading: 0 };
   /** Set by `place`: where along which segment the car is, at what speed (m/s of the run). */
   private placedSegment: Segment | null = null;
@@ -129,9 +142,18 @@ export class VehiclePoses {
     return this.lastElapsedS;
   }
 
+  /** Starts a frame at `elapsedS`: the cars read with `at` from here on are the ones drawn in it
+   * (the next snapshot glides only those on). */
+  beginFrame(elapsedS: number) {
+    this.frame++;
+    this.blendWeight = this.weight();
+    this.lastElapsedS = elapsedS;
+  }
+
   update(snapshot: PresentationSnapshot) {
     const previous = this.snapshot;
-    const carried = this.recordDrawn(snapshot);
+    const carried = !!previous?.count && !!this.city;
+    this.reserveDrawn(snapshot);
     const shownS = previous ? previous.timeS + this.lastElapsedS : snapshot.timeS;
     const intervalS = previous ? Math.min(3, Math.max(0, snapshot.timeS - previous.timeS)) : 0;
     // TASK-523: a snapshot that cannot be placed (no geometry yet) leaves none, not half of one.
@@ -167,41 +189,22 @@ export class VehiclePoses {
     this.planMotion(snapshot, carried);
   }
 
-  /** Where each car of the outgoing snapshot was last drawn, by id. */
-  private recordDrawn(next: PresentationSnapshot): boolean {
-    const previous = this.snapshot;
-    if (!previous?.count || !this.city) return false;
+  /** Room in the drawn poses for every id of `snapshot` (kept: those of the outgoing one). */
+  private reserveDrawn(snapshot: PresentationSnapshot) {
     let maxId = 0;
-    for (let j = 0; j < previous.count; j++) maxId = Math.max(maxId, previous.id[j]!);
-    for (let i = 0; i < next.count; i++) maxId = Math.max(maxId, next.id[i]!);
-    if (this.drawnStamp.length <= maxId) {
-      const size = Math.max(maxId + 1, this.drawnStamp.length * 2);
-      this.drawnX = new Float32Array(size);
-      this.drawnY = new Float32Array(size);
-      this.drawnH = new Float32Array(size);
-      this.drawnAlong = new Float64Array(size);
-      this.drawnSpeed = new Float32Array(size);
-      this.drawnStamp = new Uint32Array(size);
-      this.drawnSegment = [];
-      this.stamp = 0;
-    }
-    this.stamp = (this.stamp + 1) >>> 0 || 1;
-    if (this.stamp === 1) this.drawnStamp.fill(0);
-    const elapsedS = this.lastElapsedS;
-    this.blendWeight = this.weight();
-    const pose = this.scratch;
-    for (let j = 0; j < previous.count; j++) {
-      this.place(j, elapsedS, pose);
-      const id = previous.id[j]!;
-      this.drawnX[id] = pose.x;
-      this.drawnY[id] = pose.y;
-      this.drawnH[id] = pose.heading;
-      this.drawnSegment[id] = this.placedSegment;
-      this.drawnAlong[id] = this.placedAlong;
-      this.drawnSpeed[id] = this.placedSpeed;
-      this.drawnStamp[id] = this.stamp;
-    }
-    return true;
+    for (let i = 0; i < snapshot.count; i++) maxId = Math.max(maxId, snapshot.id[i]!);
+    if (this.drawnFrame.length > maxId) return;
+    const size = Math.max(maxId + 1, this.drawnFrame.length * 2);
+    const grow = <T extends Float32Array | Float64Array | Uint32Array>(old: T, next: T) => {
+      next.set(old);
+      return next;
+    };
+    this.drawnX = grow(this.drawnX, new Float32Array(size));
+    this.drawnY = grow(this.drawnY, new Float32Array(size));
+    this.drawnH = grow(this.drawnH, new Float32Array(size));
+    this.drawnAlong = grow(this.drawnAlong, new Float64Array(size));
+    this.drawnSpeed = grow(this.drawnSpeed, new Float32Array(size));
+    this.drawnFrame = grow(this.drawnFrame, new Uint32Array(size));
   }
 
   private planMotion(snapshot: PresentationSnapshot, carried: boolean) {
@@ -226,7 +229,8 @@ export class VehiclePoses {
       this.offX[i] = this.offY[i] = this.offH[i] = 0;
       this.glides[i] = 0;
       const id = snapshot.id[i]!;
-      if (!carried || this.drawnStamp[id] !== this.stamp) continue;
+      // Not drawn in the latest frame (culled, or new to the run): from its snapshot pose.
+      if (!carried || this.drawnFrame[id] !== this.frame) continue;
       if (this.glide(i, id)) continue;
       this.snapshotPose(i, ageS, pose);
       const dx = this.drawnX[id]! - pose.x,
@@ -387,10 +391,20 @@ export class VehiclePoses {
    * not four per vehicle; past the snapshot, the same arithmetic as `advanceAlong` and
    * `laneChangePose`, to the bit). */
   at(i: number, elapsedS: number, out: Pose = { x: 0, y: 0, heading: 0 }): Pose {
-    // Once a frame (its first car): how much of the last correction is still shown.
+    // Once a frame (its first car, or a new moment): how much of the last correction is shown.
     if (i === 0 || elapsedS !== this.lastElapsedS) this.blendWeight = this.weight();
     this.lastElapsedS = elapsedS;
-    return this.place(i, elapsedS, out);
+    this.place(i, elapsedS, out);
+    // Where it was drawn, for the next snapshot's glide (TASK-523; only the cars drawn).
+    const id = this.snapshot!.id[i]!;
+    this.drawnX[id] = out.x;
+    this.drawnY[id] = out.y;
+    this.drawnH[id] = out.heading;
+    this.drawnSegment[id] = this.placedSegment;
+    this.drawnAlong[id] = this.placedAlong;
+    this.drawnSpeed[id] = this.placedSpeed;
+    this.drawnFrame[id] = this.frame;
+    return out;
   }
 
   /** `at` without the frame's bookkeeping; sets `placed*`. */

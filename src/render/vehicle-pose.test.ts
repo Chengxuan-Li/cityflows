@@ -129,3 +129,52 @@ it('TASK-523: a new snapshot corrects a car without a jump, blended in over blen
     clock.mockRestore();
   }
 });
+
+it('TASK-523: only the cars drawn in the latest frame glide on; the rest start at their snapshot pose', () => {
+  const b = buildCity('Culled glide', 523);
+  b.road(b.node(0, 0), b.node(400, 0), { lanes: 1 });
+  const result = compile(b.city);
+  if (!result.ok) throw new Error(JSON.stringify(result.diagnostics));
+  const city = result.compiled;
+  const lane = city.lanes[0]!;
+  // Three cars, 100 m apart, at 10 m/s; the next snapshot has each 2 m short of the first's guess.
+  const three = (timeS: number, shiftM: number) => {
+    const along = [50, 150, 250].map((a) => a + shiftM);
+    return {
+      timeS,
+      count: 3,
+      id: Uint32Array.of(4, 5, 6),
+      x: Float32Array.from(along, (a) => pointAtDistance(lane.polyline, lane.cumulative, a).x),
+      y: Float32Array.from(along, (a) => pointAtDistance(lane.polyline, lane.cumulative, a).y),
+      heading: Float32Array.from(along, (a) =>
+        headingAtDistance(lane.polyline, lane.cumulative, a),
+      ),
+      speed: new Float32Array(3).fill(10),
+      lateralM: new Float32Array(3),
+      lane: new Int32Array(3),
+      state: new Uint8Array(3).fill(1),
+      vclass: new Uint8Array(3),
+      fade: new Float32Array(3).fill(1),
+    } as PresentationSnapshot;
+  };
+  const poses = new VehiclePoses();
+  poses.setGeometry(city, 2);
+  poses.update(three(0, 0));
+  // Frame 1 draws cars 4 and 5; frame 2 (the latest) only car 4.
+  poses.beginFrame(0.3);
+  poses.at(0, 0.3);
+  poses.at(1, 0.3);
+  poses.beginFrame(0.5);
+  const drawn = { ...poses.at(0, 0.5) };
+  poses.update(three(0.5, 3));
+  const along = (p: { x: number; y: number }) => distanceAlong(lane, p.x, p.y);
+  poses.beginFrame(0);
+  // Car 4 glides on from where it was drawn (55 m) to where the snapshot has it 0.5 s on (58 m).
+  const glided = poses.at(0, 0);
+  expect(glided.x).toBeCloseTo(drawn.x, 3);
+  expect(glided.y).toBeCloseTo(drawn.y, 3);
+  expect(along(poses.at(0, 0.5))).toBeCloseTo(58, 3);
+  // Car 5 (drawn a frame earlier) and car 6 (never drawn) start at their snapshot places.
+  expect(along(poses.at(1, 0))).toBeCloseTo(153, 3);
+  expect(along(poses.at(2, 0))).toBeCloseTo(253, 3);
+});

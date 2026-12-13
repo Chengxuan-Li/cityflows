@@ -791,6 +791,8 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
   }
   let selection: Pick | null = null;
   let selectedVehicle = -1;
+  /** TASK-523: the view moved since the vehicles were last drawn (only those near it are). */
+  let vehicleViewMoved = true;
   let destroyed = false;
   // TASK-400: draw calls and triangles, counted from the first stats readout on.
   let counting = false;
@@ -817,6 +819,7 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
       slimGraphics(app.renderer);
       resizeObserver = new ResizeObserver(() => {
         app.renderer.resize(Math.max(1, canvas.clientWidth), Math.max(1, canvas.clientHeight));
+        vehicleViewMoved = true;
         invalidate();
       });
       resizeObserver.observe(canvas);
@@ -872,6 +875,7 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
 
   const camera = new Camera(() => {
     invalidate();
+    vehicleViewMoved = true;
     const { x, y } = camera.worldToScreen({ x: 0, y: 0 });
     world.position.set(x, y);
     world.scale.set(camera.zoom);
@@ -1598,7 +1602,19 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
       vehicles.setGeometry(compiled, laneChangeDurationS);
     },
     animateVehicles(elapsedS, playing = false, motionTimeS) {
-      if (elapsedS === vehicleAgeS && !playing && !aircraftPlaying) return;
+      if (elapsedS === vehicleAgeS && !playing && !aircraftPlaying && !vehicleViewMoved) return;
+      if (vehicleViewMoved) {
+        // Paused too, a pan brings the vehicles near the new view in.
+        const a = camera.screenToWorld({ x: 0, y: 0 }),
+          b = camera.screenToWorld({ x: app.screen.width, y: app.screen.height });
+        vehicles.setView({
+          minX: Math.min(a.x, b.x),
+          minY: Math.min(a.y, b.y),
+          maxX: Math.max(a.x, b.x),
+          maxY: Math.max(a.y, b.y),
+        });
+        vehicleViewMoved = false;
+      }
       aircraftPlaying = playing;
       vehicleAgeS = elapsedS;
       if (vehicles.snapshot?.count) invalidate();

@@ -3,19 +3,26 @@ import {
   BoxGeometry,
   Color,
   DynamicDrawUsage,
+  Frustum,
   Group,
   InstancedMesh,
+  Matrix4,
   MeshBasicMaterial,
   MeshLambertMaterial,
   Object3D,
   PlaneGeometry,
+  type Camera,
 } from 'three';
 import { lampColors } from '../render/lighting';
 import { beamTexture } from './lights';
 import type { CompiledCity } from '../network';
 import { style } from '../render/style';
 import { vehicleClasses } from '../schema/city';
-import { VehiclePoses, type PresentationSnapshot } from '../render/vehicle-pose';
+import {
+  vehicleCullMarginM,
+  VehiclePoses,
+  type PresentationSnapshot,
+} from '../render/vehicle-pose';
 import {
   heightAt,
   heightSlopeAt,
@@ -76,6 +83,15 @@ export class Vehicles3D {
     this.lights,
   );
   private model = new Uint8Array(1024);
+  /** The snapshot car each instance draws (cars far outside the view are not drawn), and each
+   * snapshot car's instance (-1: not drawn). */
+  private order = new Int32Array(1024);
+  private slot = new Int32Array(1024);
+  /** Each snapshot car's colour (r, g, b), copied to its instance. */
+  private colours = new Float32Array(3 * 1024);
+  private readonly planes = new Float64Array(24);
+  private readonly projection = new Matrix4();
+  private readonly frustum = new Frustum();
   private readonly transform = new Object3D();
   /** TASK-523: the pose each vehicle is read into, one object for the frame. */
   private readonly pose = { x: 0, y: 0, heading: 0 };
@@ -152,15 +168,33 @@ export class Vehicles3D {
       previous.removeFromParent();
       previous.dispose();
       this.beams.instanceMatrix = this.mesh.instanceMatrix;
-      this.model = new Uint8Array(this.mesh.instanceMatrix.count);
+      const capacity = this.mesh.instanceMatrix.count;
+      this.model = new Uint8Array(capacity);
+      this.order = new Int32Array(capacity);
+      this.slot = new Int32Array(capacity);
+      this.colours = new Float32Array(3 * capacity);
     }
     this.detail.reserve(snapshot.count, (i) => {
       const model = vehicleModelIndex(snapshot.vclass[i]!, snapshot.id[i]!);
       this.model[i] = model;
       return model;
     });
+    // Each car its own instance until a frame culls: the matrices are the last frame's, as before.
+    for (let i = 0; i < snapshot.count; i++) this.order[i] = this.slot[i] = i;
     this.mesh.count = this.beams.count = snapshot.count;
     this.recolour();
+  }
+
+  /** The instance drawing car `id`, or -1 (none: not in the snapshot, or not drawn). */
+  instanceOf(id: number) {
+    const snapshot = this.poses.snapshot;
+    const i = snapshot ? snapshot.id.subarray(0, snapshot.count).indexOf(id) : -1;
+    return i < 0 ? -1 : this.slot[i]!;
+  }
+
+  /** The id of the car instance `instance` draws. */
+  idAt(instance: number) {
+    return this.poses.snapshot!.id[this.order[instance]!]!;
   }
 
   setColourByClass(enabled: boolean) {
@@ -178,16 +212,38 @@ export class Vehicles3D {
           ? style.vehicleClasses[vehicleClasses[snapshot.vclass[i]!]!].color
           : (snapshot.vehicleHues?.[snapshot.id[i]! - 1] ?? style.driving),
       );
-      this.mesh.setColorAt(i, this.color);
+      this.color.toArray(this.colours, 3 * i);
     }
+    // Every instance a frame may use (its car's colour stays with it while it draws the same car).
+    for (let k = 0; k < snapshot.count; k++)
+      this.mesh.setColorAt(k, this.color.fromArray(this.colours, 3 * this.order[k]!));
     if (this.mesh.instanceColor) this.mesh.instanceColor.needsUpdate = true;
   }
 
+  /** The camera's six frustum planes (normal x, y, z, constant), or none without a camera. */
+  private cullPlanes(camera: Camera | undefined) {
+    if (!camera) return null;
+    this.frustum.setFromProjectionMatrix(
+      this.projection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse),
+    );
+    this.frustum.planes.forEach(({ normal, constant }, p) => {
+      this.planes[4 * p] = normal.x;
+      this.planes[4 * p + 1] = normal.y;
+      this.planes[4 * p + 2] = normal.z;
+      this.planes[4 * p + 3] = constant;
+    });
+    return this.planes;
+  }
+
+  /** Poses and draws the cars at `elapsedS` after the snapshot. With `camera`, only those that
+   * can be in its view (TASK-523): a car whose snapshot place, at the ground's height, is further
+   * than `vehicleCullMarginM` and its speed times `elapsedS` outside the view is not posed. */
   animate(
     elapsedS: number,
     city: CompiledCity,
     heights: ReturnType<typeof cityHeights>,
     view: VehicleDetailView,
+    camera?: Camera,
   ) {
     const snapshot = this.poses.snapshot;
     if (!snapshot) return;
@@ -195,7 +251,26 @@ export class Vehicles3D {
     this.detail.group.visible = view.active;
     this.mesh.layers.set(view.active ? vehicleShadowLayer : 0);
     const terrain = heights.terrain.grid;
+    const planes = this.cullPlanes(camera);
+    this.poses.beginFrame(elapsedS);
+    const colours = this.mesh.instanceColor?.array as Float32Array | undefined;
+    let drawn = 0,
+      reordered = false;
     for (let i = 0; i < snapshot.count; i++) {
+      if (planes) {
+        const x = snapshot.x[i]!,
+          y = snapshot.y[i]!,
+          ground = terrain ? heights.terrain.groundAt(x, y) : 0;
+        const reach = -(vehicleCullMarginM + Math.abs(snapshot.speed[i]! * elapsedS));
+        let inside = true;
+        for (let p = 0; p < 24 && inside; p += 4)
+          inside =
+            planes[p]! * x + planes[p + 1]! * ground + planes[p + 2]! * y + planes[p + 3]! >= reach;
+        if (!inside) {
+          this.slot[i] = -1;
+          continue;
+        }
+      }
       const pose = this.poses.at(i, elapsedS, this.pose);
       const lane = (snapshot.poseLane?.[i] ?? -1) >= 0 ? snapshot.poseLane![i]! : snapshot.lane[i]!;
       let z: number,
@@ -225,16 +300,30 @@ export class Vehicles3D {
         dimensions.widthM * fade,
       );
       this.transform.updateMatrix();
-      this.mesh.setMatrixAt(i, this.transform.matrix);
+      const instance = drawn++;
+      this.mesh.setMatrixAt(instance, this.transform.matrix);
+      this.slot[i] = instance;
+      // The instances hold the drawn cars in order: a car's colour moves with its instance.
+      if (this.order[instance] !== i) {
+        this.order[instance] = i;
+        if (colours) {
+          colours[3 * instance] = this.colours[3 * i]!;
+          colours[3 * instance + 1] = this.colours[3 * i + 1]!;
+          colours[3 * instance + 2] = this.colours[3 * i + 2]!;
+        }
+        reordered = true;
+      }
       if (view.active)
         this.detail.append(
           view,
-          i,
+          instance,
           this.transform.matrix,
           this.model[i]!,
           this.mesh.instanceColor!,
         );
     }
+    this.mesh.count = this.beams.count = drawn;
+    if (reordered && this.mesh.instanceColor) this.mesh.instanceColor.needsUpdate = true;
     if (view.active) this.detail.flush();
     this.mesh.instanceMatrix.needsUpdate = true;
   }
