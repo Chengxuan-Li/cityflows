@@ -1,4 +1,5 @@
 import type { Vec2 } from '../geo/vec2';
+import { modelGroveShare } from '../render/land-cover';
 import { mix32 } from '../render/lighting';
 import type { Tree } from '../render/vegetation';
 import type { City } from '../schema';
@@ -15,9 +16,6 @@ const smooth = (a: number, b: number, x: number) => {
   const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
   return t * t * (3 - 2 * t);
 };
-
-/** Green areas that already have their own trees or must stay open. */
-const closed = new Set(['pitch', 'playground', 'wood', 'forest', 'scrub', 'beach', 'sand']);
 
 function inside(ring: readonly Vec2[], p: Vec2) {
   let hit = false;
@@ -58,8 +56,7 @@ export function* groveTreesSteps(
       (f): f is Extract<Features[number], { kind: 'area' }> =>
         f.kind === 'area' &&
         !!f.rings[0] &&
-        ((f.class === 'green' && !closed.has(f.sub ?? '')) ||
-          (f.class === 'landuse' && f.sub === 'residential')),
+        (modelGroveShare(f) > 0 || (f.class === 'landuse' && f.sub === 'residential')),
     )
     .map((f) => {
       const ring = f.rings[0]!;
@@ -80,7 +77,8 @@ export function* groveTreesSteps(
         Math.max(minX - focus.x, 0, focus.x - maxX),
         Math.max(minY - focus.y, 0, focus.y - maxY),
       );
-      return { f, ring, minX, minY, maxX, maxY, d, area: Math.abs(area) / 2 };
+      const share = f.class === 'green' ? modelGroveShare(f) : 1;
+      return { f, ring, minX, minY, maxX, maxY, d, area: Math.abs(area) / 2, share };
     })
     // Medium and large open spaces; small lawns keep their mapped trees only.
     .filter((a) => a.d < radiusM && a.area > 600)
@@ -88,7 +86,7 @@ export function* groveTreesSteps(
 
   const trees: Tree[] = [];
   const step = 6;
-  for (const { f, ring, minX, minY, maxX, maxY } of areas) {
+  for (const { f, ring, minX, minY, maxX, maxY, share } of areas) {
     if (trees.length >= budget) break;
     const holes = f.rings.slice(1);
     const urban = f.class === 'landuse';
@@ -106,7 +104,8 @@ export function* groveTreesSteps(
         // Groves where the noise is high, thinning at their edges, clearings where it is low;
         // fewer and only in the densest spots on open residential land.
         const g = groveDensity(p.x, p.y);
-        const chance = urban ? 0.5 * smooth(0.55, 0.72, g) : 0.95 * smooth(0.42, 0.62, g);
+        // A park's full groves, a meadow's sparse clumps, a lawn's occasional tree (land-cover.ts).
+        const chance = urban ? 0.5 * smooth(0.55, 0.72, g) : 0.95 * share * smooth(0.42, 0.62, g);
         if (u() >= chance) continue;
         if (!inside(ring, p) || holes.some((r) => inside(r, p))) continue;
         if (urban && (built?.(p.x, p.y) ?? 1) > 0.35) continue;

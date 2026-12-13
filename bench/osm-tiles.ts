@@ -36,12 +36,18 @@ export function mergeOsmTiles(tiles: readonly string[]): string {
   ].join('\n');
 }
 
-/** The merged extract of a directory of gzipped tiles (`*.osm.gz`), in name order. */
-export function readOsmTiles(dir: string): string {
+/** The merged extract of a directory of gzipped tiles (`*.osm.gz`), in name order, then of any
+ * `supplements` (gzipped extracts). The tiles' elements come first, so a supplement fetched later
+ * only adds what they lack: an element in both, a node a field shares with a road, keeps the
+ * tiles' version, and the roads, places and ids built from them do not change. */
+export function readOsmTiles(dir: string, supplements: readonly string[] = []): string {
   return mergeOsmTiles(
-    readdirSync(dir)
-      .filter((name) => name.endsWith('.osm.gz'))
-      .sort()
-      .map((name) => gunzipSync(readFileSync(`${dir}/${name}`)).toString('utf8')),
+    [
+      ...readdirSync(dir)
+        .filter((name) => name.endsWith('.osm.gz'))
+        .sort()
+        .map((name) => `${dir}/${name}`),
+      ...supplements,
+    ].map((path) => gunzipSync(readFileSync(path)).toString('utf8')),
   );
 }

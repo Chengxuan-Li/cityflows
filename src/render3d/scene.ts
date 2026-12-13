@@ -74,6 +74,7 @@ import {
 import { reflect, reflectInStyles, WaterReflection } from './reflection';
 import { setWaterWind, waterUniforms, waterWindOf } from './water-shader';
 import {
+  currentPreset,
   defaultVisual,
   climateZone,
   foliageSeason,
@@ -180,6 +181,7 @@ import { Precipitation } from './precipitation';
 import { rooftopPropsSteps, type rooftopProps } from './rooftops';
 import { greenerySteps, type greenery } from './greenery';
 import { advance, finish, type Steps } from './steps';
+import { CROP_FADE_M, cropPlantsSteps, cropReach, type Crops } from './crops';
 import { detailRanges, projector3D, sceneHeights } from './debug-scene';
 
 /** Whether `style` draws roof props and greenery near the camera (docs/decisions/2026-12-08-map-styles.md). */
@@ -558,6 +560,11 @@ export class Scene3D {
         built?: GroundCover;
         ready?: boolean;
       }
+    | undefined;
+  /** Crop plants near the target (crops.ts), in every style; the next set while it is built. */
+  private crops: (Crops & { centre: Vec2; key: unknown[] }) | undefined;
+  private cropBuild:
+    | { steps: Steps<Crops>; centre: Vec2; key: unknown[]; built?: Crops; ready?: boolean }
     | undefined;
   /** What was taken out of the scene this frame, disposed after the frame is drawn: the
    * replacements' materials then share its programs instead of compiling them again. */
@@ -1166,6 +1173,7 @@ export class Scene3D {
   /** Drops the focus's objects (`swapFocus`). */
   private disposeFocused() {
     this.disposeStyleExtras();
+    this.disposeCrops();
     if (this.geometry && this.buildings) {
       const context = this.geometry.context;
       (this.buildings.geometry === context.buildings
@@ -1440,6 +1448,7 @@ export class Scene3D {
       this.palette,
       undefined,
       Boolean(source.airport),
+      false,
     ).ground;
     return ground;
   }
@@ -1707,6 +1716,9 @@ export class Scene3D {
     put(cover?.parts.blooms, 'marking');
     put(cover?.parts.bushes, 'tree');
     put(extras?.groves?.vegetation.group, 'tree');
+    // Crops in their own colours, as the flowers.
+    put(this.crops?.group, 'marking');
+    put(this.cropBuild?.built?.group, 'marking');
     put(this.footbridges, 'deck');
     for (const o of Object.values(this.walk ?? {})) put(o, 'walk');
     put(this.street?.group, 'furniture');
@@ -1964,6 +1976,76 @@ export class Scene3D {
     const built = this.extrasBuild?.built;
     if (built) disposeExtras(built);
     this.extrasBuild = undefined;
+  }
+
+  /** The crop plants round the target: built again a little at a time once it has moved a third
+   * of their reach, or the season, the preset or the place changed; none on Low, none under snow,
+   * which covers them, and none while the camera is too far off for any to show (each shrinks
+   * away by `CROP_FADE_M` from it): a flyover would otherwise start a build every frame. */
+  private updateCrops(visible: boolean) {
+    const features = this.source?.context?.features;
+    const reach = cropReach[currentPreset(this.visual)];
+    if (!features || !this.geometry || !reach.budget) return this.disposeCrops();
+    if (this.camera.position.distanceTo(this.controls.target) > reach.radiusM + CROP_FADE_M[1])
+      return this.disposeCrops();
+    const centre = { x: this.controls.target.x, y: this.controls.target.z };
+    const season = foliageSeason(this.visual, this.lightOrigin);
+    const style = this.styles.selected;
+    const key = [features, season, reach, style];
+    const latest = this.cropBuild ?? this.crops;
+    if (
+      !latest ||
+      latest.key.some((k, i) => k !== key[i]) ||
+      Math.hypot(centre.x - latest.centre.x, centre.y - latest.centre.y) >= reach.radiusM / 3
+    ) {
+      this.cropBuild?.built?.dispose();
+      const terrain = this.geometry.heights.terrain;
+      this.cropBuild = {
+        steps: cropPlantsSteps(
+          features,
+          (x, z) => terrain.groundAt(x, z),
+          centre,
+          reach.radiusM,
+          season,
+          reach.budget,
+          style !== 'standard',
+        ),
+        centre,
+        key,
+      };
+    }
+    const build = this.cropBuild;
+    if (build && !build.built) {
+      const built = advance(build.steps, 4);
+      if (built) {
+        build.built = built.value;
+        if (style === 'standard') build.ready = true;
+        else
+          void this.styles
+            .prepare(built.value.group, this.scene, style, this.styleParts())
+            .then(() => {
+              build.ready = true;
+              this.invalidate();
+            });
+      }
+      this.invalidate();
+    }
+    if (build?.built && build.ready) {
+      this.cropBuild = undefined;
+      this.retire(this.crops);
+      this.crops = { ...build.built, centre: build.centre, key: build.key };
+      this.scene.add(this.crops.group);
+      this.canvas.dataset.crops = String(this.crops.count);
+      this.invalidate();
+    }
+    if (this.crops) this.crops.group.visible = visible && this.visual.weather !== 'snow';
+  }
+
+  private disposeCrops() {
+    this.cropBuild?.built?.dispose();
+    this.cropBuild = undefined;
+    this.crops?.dispose();
+    this.crops = undefined;
   }
 
   private disposeGroundCover() {
@@ -2990,6 +3072,7 @@ export class Scene3D {
     this.shadowView = shadowView;
     if (styleExtras(this.styles.selected)) this.updateStyleExtras(styleExtras(this.styles.style));
     else if (this.styleExtras || this.extrasBuild) this.disposeStyleExtras();
+    this.updateCrops(this.surroundingsVisible);
     const look = this.styles.style === 'standard' ? undefined : looks[this.styles.style];
     this.crowns?.show(!!look?.extras?.crowns);
     if (this.crowns) {
@@ -3733,6 +3816,7 @@ export class Scene3D {
 
   private disposeContent() {
     this.disposeStyleExtras();
+    this.disposeCrops();
     this.rail?.paintCache.dispose();
     if (this.geometry && this.buildings) {
       const context = this.geometry.context;

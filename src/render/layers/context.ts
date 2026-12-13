@@ -3,7 +3,16 @@ import { drawnSize, TiledGraphics } from '../tiled-graphics';
 import { parallelOffset } from '../../geo/polyline';
 import type { ContextFeature } from '../../schema';
 import { groundSurface, surfaceGrain, type Surface } from '../vegetation';
-import { mapPalettes, overWater, style, waterwayWidthM, type MapPalette } from '../style';
+import { coverAxis, landCoverOf, patternPixels, type Pattern } from '../land-cover';
+import {
+  areaColour,
+  contextDrawOrder,
+  contextRank,
+  mapPalettes,
+  style,
+  waterwayWidthM,
+  type MapPalette,
+} from '../style';
 
 export function drawContext(
   features: readonly ContextFeature[],
@@ -29,8 +38,30 @@ export function drawContext(
     }
     return patterns.get(surface)!;
   };
+  // Land cover's patterns (land-cover.ts `patternPixels`), mipmapped so they fade to their mean
+  // shade zoomed out rather than shimmer; scaled and turned per area.
+  const covers = new Map<string, Texture>();
+  const coverTexture = (pattern: Pattern, contrast: number) => {
+    const key = `${pattern}:${contrast}`;
+    if (!covers.has(key))
+      covers.set(
+        key,
+        new Texture({
+          source: new BufferImageSource({
+            resource: patternPixels(pattern, contrast),
+            width: 64,
+            height: 64,
+            alphaMode: 'no-premultiply-alpha',
+            autoGenerateMipmaps: true,
+            addressMode: 'repeat',
+          }),
+        }),
+      );
+    return covers.get(key)!;
+  };
   container.on('destroyed', () => {
     for (const fill of patterns.values()) fill.destroy();
+    for (const texture of covers.values()) texture.destroy(true);
   });
   // TASK-523: drawn by tile, built near the view (`TiledGraphics`).
   const shapes = new TiledGraphics();
@@ -43,27 +74,10 @@ export function drawContext(
   // through a tinted place still reads; it stays under the roads and the walk on the wall.
   const walls = new TiledGraphics();
   container.on('destroyed', () => walls.destroy());
-  // Broad terrain first, then water/green, then footprints and lines.
-  const order = {
-    tree: -1,
-    street_lamp: -1,
-    elevator: -1,
-    tree_row: -1,
-    landuse: 0,
-    green: 1,
-    water: 2,
-    parking: 3,
-    building: 4,
-    waterway: 5,
-    rail: 6,
-    tram: 7,
-    city_wall: 4.6,
-    city_gate: 4.7,
-  };
-  const rank = (f: ContextFeature) =>
-    f.kind === 'area' && f.sub === 'path' ? 3.5 : overWater(f) ? 2.5 : order[f.class];
+  // Broad terrain first, then land cover and water, then footprints and lines.
+  const rank = contextRank;
   let drawnRank = NaN;
-  for (const feature of [...features].sort((a, b) => rank(a) - rank(b))) {
+  for (const feature of contextDrawOrder(features)) {
     if (feature.kind === 'point' || feature.class === 'tree_row') continue;
     // Each rank draws over the ranks before it, in every tile.
     if (rank(feature) !== drawnRank) {
@@ -72,21 +86,28 @@ export function drawContext(
       shapes.phase();
     }
     if (feature.kind === 'area') {
-      const target = rank(feature) < order.water ? land : shapes;
-      const color =
-        feature.class === 'landuse'
-          ? (palette.context.landuseSub[feature.sub ?? ''] ?? palette.context.landuse)
-          : palette.context[feature.class];
+      const target = rank(feature) < 2 ? land : shapes;
+      const color = areaColour(feature, palette);
+      const cover = landCoverOf(feature)?.type;
       const surface = groundSurface(feature);
       target.poly(feature.rings[0]!).fill(
-        surface
+        cover && !['plain', 'lawn', 'meadow'].includes(cover.pattern)
           ? {
-              texture: pattern(surface).texture,
-              matrix: pattern(surface).transform,
+              texture: coverTexture(cover.pattern, cover.contrast),
+              matrix: new Matrix()
+                .scale(Math.max(cover.periodM, 2) / 16, Math.max(cover.periodM, 2) / 16)
+                .rotate(coverAxis(feature.rings[0]!)),
               textureSpace: 'global',
               color,
             }
-          : color,
+          : surface
+            ? {
+                texture: pattern(surface).texture,
+                matrix: pattern(surface).transform,
+                textureSpace: 'global',
+                color,
+              }
+            : color,
       );
       for (const hole of feature.rings.slice(1)) target.poly(hole);
       if (feature.rings.length > 1) target.cut();

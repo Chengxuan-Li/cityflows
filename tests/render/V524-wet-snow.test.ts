@@ -233,7 +233,7 @@ describe('V524 snow', () => {
       expect(surfaceRules[e].cleared).toBe(false);
       const tail = fragmentTail('model', { ...part, e });
       expect(tail).toContain('#ifdef CF_WEATHER');
-      expect(tail).toMatch(/base = cfwSurface\(base, wp, sw, /);
+      expect(tail).toMatch(/base = cfwSurface\((base|cfwAlbedo), wp, sw, /);
     }
     // What the model city draws beside its surfaces: the greenery's shrubs, a tram's grass bed,
     // the roofs' props and the street furniture.
