@@ -1,10 +1,4 @@
-import {
-  useEffect,
-  useLayoutEffect,
-  useState,
-  useSyncExternalStore,
-  type CSSProperties,
-} from 'react';
+import { useEffect, useLayoutEffect, useSyncExternalStore } from 'react';
 import { uiThemeKey } from '../site/theme';
 import { BusStopInspector } from './inspector/bus-stop';
 import { LineInspector } from './inspector/line';
@@ -25,7 +19,7 @@ import { PersonInspector } from './inspector/person';
 import { resolveAppearance, useAppearance } from './appearance-store';
 import { CommandMenu, ShortcutSheet } from './command-menu';
 import { installShortcuts } from './commands';
-import { CloseButton, ResizeHandle } from './controls';
+import { CloseButton } from './controls';
 import { featureEnabled } from './features';
 import { InspectorSheet } from './inspector-sheet';
 import { LoadingScreen } from './loading-screen';
@@ -151,32 +145,6 @@ function Inspector() {
   }
 }
 
-/** TASK-531: the details panel's width range (it floats at the map's left). */
-const widths = { min: 280, max: 480 };
-
-/** A panel's width, remembered per viewer; storage can be blocked (private windows), and the
- *  width then lasts for the visit. */
-function useStoredWidth(key: string, initial: number) {
-  const [width, setWidth] = useState(() => {
-    try {
-      const stored = Number(localStorage.getItem(key));
-      return stored >= widths.min && stored <= widths.max ? stored : initial;
-    } catch {
-      return initial;
-    }
-  });
-  function change(next: number | null) {
-    setWidth(next ?? initial);
-    try {
-      if (next === null) localStorage.removeItem(key);
-      else localStorage.setItem(key, String(next));
-    } catch {
-      return;
-    }
-  }
-  return [width, change] as const;
-}
-
 /** The phone layout of app.css (its `@media (max-width: 600px)` rules). */
 const phoneQuery = '(max-width: 600px)';
 
@@ -265,7 +233,6 @@ function AppContent() {
   const tool = useAppStore((state) => state.tool);
   const airport = useAppStore((state) => state.session?.compiled.airside !== undefined);
   const phone = usePhone();
-  const [inspectorWidth, setInspectorWidth] = useStoredWidth('cityflows.inspectorWidth', 340);
 
   useEffect(installShortcuts, []);
 
@@ -308,7 +275,7 @@ function AppContent() {
   );
 
   return (
-    <div className="app" style={{ '--inspector-width': `${inspectorWidth}px` } as CSSProperties}>
+    <div className="app">
       <TopBar />
       <main className="map-view" aria-label="Map">
         <MapView />
@@ -325,15 +292,6 @@ function AppContent() {
           ) : (
             <div id="inspector-column" className="inspector-column">
               {inspector}
-              <ResizeHandle
-                label="Inspector width"
-                edge="end"
-                className="inspector-edge"
-                value={inspectorWidth}
-                {...widths}
-                onChange={setInspectorWidth}
-                onReset={() => setInspectorWidth(null)}
-              />
             </div>
           ))}
         <SidePanel />

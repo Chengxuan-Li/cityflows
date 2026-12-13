@@ -18,6 +18,7 @@ import {
   mapStyles,
   parseVisual,
   qualityPresets,
+  styleLooks,
   toneMappings,
   treeKits,
   waterLooks,
@@ -263,27 +264,25 @@ const metres = (m: number) =>
 const degrees = (value: number, positive: string, negative: string) =>
   `${Math.abs(value).toFixed(2)}° ${value >= 0 ? positive : negative}`;
 
-/** TASK-531: what a quality preset sets: detail and speed. The style owns the look (its tone curve,
- *  sky and haze, focal blur, the trees' shapes and colours, and the model city's soft shadow edges,
- *  which its look rests on: styleLooks), so choosing a quality never changes the style's colours
- *  or light (TASK-526 inventory, rows 103 to 111). */
-const styleOwned = ['toneMapping', 'sky', 'haze', 'focalBlur', 'speciesMix', 'foliageColour'];
+/** TASK-531: the fields a quality preset sets (render/lighting.ts); choosing one sets them all, as
+ *  before (TASK-510: Low keeps the look before the effects). A field the style's own look sets
+ *  (the model city's tone curve, soft edges, occlusion, foliage colour) also matches while it holds
+ *  that look's value, so a first visit in the model city reads as its preset, not modified. */
 type Preset = (typeof qualityPresets)[QualityPreset];
-const qualityFields = (style: MapStyle) =>
-  (Object.keys(qualityPresets.low) as (keyof Preset)[]).filter(
-    (key) => !styleOwned.includes(key) && !(style === 'model' && key === 'shadowSoft'),
-  );
-const qualityOf = (preset: Preset, style: MapStyle) =>
-  Object.fromEntries(
-    qualityFields(style).map((key) => [key, preset[key]]),
-  ) as Partial<VisualSettings>;
+const qualityFields = Object.keys(qualityPresets.low) as (keyof Preset)[];
 const same = (a: unknown, b: unknown) =>
   typeof a === 'object' && a && b
     ? casters.every((c) => (a as Record<Caster, boolean>)[c] === (b as Record<Caster, boolean>)[c])
     : a === b;
-/** The quality fields of the settings that differ from the preset's. */
-const differences = (visual: VisualSettings, preset: QualityPreset) =>
-  qualityFields(visual.style).filter((key) => !same(visual[key], qualityPresets[preset][key]));
+/** The preset fields of the settings that differ from the preset's (and from the style's look). */
+const differences = (visual: VisualSettings, preset: QualityPreset) => {
+  const look: Partial<VisualSettings> = styleLooks[visual.style];
+  return qualityFields.filter(
+    (key) =>
+      !same(visual[key], qualityPresets[preset][key]) &&
+      !(key in look && same(visual[key], look[key])),
+  );
+};
 
 /** The preset the settings match on every quality field; else the preset chosen last (or the
  *  nearest), modified, with the fields that differ. */
@@ -411,7 +410,7 @@ export function LookPage() {
   const levels = category(visual);
   const choose = (next: QualityPreset) => {
     setQuality(next);
-    update(qualityOf(qualityPresets[next], visual.style));
+    update(qualityPresets[next]);
   };
   return (
     <section className="look-page">
@@ -452,7 +451,7 @@ export function LookPage() {
         <Note level={Math.max(levels.shadowResolution, levels.renderScale)} />
         <p className="panel-hint">
           {view3d
-            ? `Quality sets detail and speed; it never changes ${styleLabels[visual.style]}'s colours or light.`
+            ? 'Quality sets shadows, effects and detail: higher looks better and costs more.'
             : 'Style and quality draw in 3D.'}
         </p>
       </Block>

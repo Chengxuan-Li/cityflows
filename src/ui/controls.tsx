@@ -71,6 +71,8 @@ export function MenuItem({
     <button
       {...props}
       className={`menu-item${className ? ` ${className}` : ''}`}
+      // The name is the label alone, also where hidden text counts (a closed menu's items).
+      aria-label={label}
       title={tooltip}
       onClick={(event) => {
         event.currentTarget.closest<HTMLElement>('[popover]')?.hidePopover();
@@ -565,59 +567,5 @@ export function Sheet({
       </div>
       {children}
     </dialog>
-  );
-}
-
-/** The draggable inner edge of a sidebar, as in a Mac split view: drag or arrow keys resize it,
- *  a double click restores its default width. `edge` is the side of the column it sits on. */
-export function ResizeHandle({
-  label,
-  edge,
-  value,
-  min,
-  max,
-  onChange,
-  onReset,
-  className,
-}: {
-  label: string;
-  edge: 'start' | 'end';
-  value: number;
-  min: number;
-  max: number;
-  onChange: (value: number) => void;
-  onReset: () => void;
-  className: string;
-}) {
-  const sign = edge === 'end' ? 1 : -1;
-  const clamp = (next: number) => Math.round(Math.min(max, Math.max(min, next)));
-  return (
-    <div
-      role="separator"
-      aria-orientation="vertical"
-      aria-label={label}
-      aria-valuenow={value}
-      aria-valuemin={min}
-      aria-valuemax={max}
-      tabIndex={0}
-      className={`resize-handle ${className}`}
-      onPointerDown={(event) => {
-        const handle = event.currentTarget;
-        const start = event.clientX;
-        handle.setPointerCapture(event.pointerId);
-        const move = (next: PointerEvent) => onChange(clamp(value + sign * (next.clientX - start)));
-        handle.addEventListener('pointermove', move);
-        handle.addEventListener('lostpointercapture', () =>
-          handle.removeEventListener('pointermove', move),
-        );
-      }}
-      onDoubleClick={onReset}
-      onKeyDown={(event) => {
-        const step = { ArrowRight: 16, ArrowLeft: -16 }[event.key];
-        if (step === undefined) return;
-        event.preventDefault();
-        onChange(clamp(value + sign * step));
-      }}
-    />
   );
 }
