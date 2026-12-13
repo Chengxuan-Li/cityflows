@@ -8,6 +8,7 @@ import {
 } from '../../schema';
 import { vehicleClasses, type AccessValue } from '../../schema';
 import { PopoverButton } from '../controls';
+import { featureEnabled } from '../features';
 import { useAppStore } from '../store';
 import { NumberField } from './number-field';
 import { StreetTopologyActions } from '../tools/topology-actions';
@@ -85,12 +86,19 @@ export function StreetInspector({ road, city, lane }: { road: Road; city: City; 
     );
   }
 
-  return (
+  const head = (
     <>
       <h2>{road.name || `Street ${road.id}`}</h2>
       <p className="muted">
         {road.from} → {road.to} · lane {lane + 1}
       </p>
+    </>
+  );
+  // TASK-527: a build without editing shows the street's name only.
+  if (!featureEnabled('editing')) return head;
+  return (
+    <>
+      {head}
       <StreetTopologyActions road={road} />
       <details className="disclosure">
         <summary>Roadside parking</summary>

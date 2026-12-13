@@ -7,6 +7,7 @@ import { nearestPlaceLane } from '../tools/place-brush';
 import { NumberField } from './number-field';
 import { StationRailDetails } from './rail';
 import { Slider } from '../controls';
+import { featureEnabled } from '../features';
 
 const directions = { in: 'Arrivals', out: 'Departures', both: 'Arrivals and departures' };
 const kinds: PlaceKind[] = [
@@ -379,7 +380,9 @@ export function PlaceInspector({ place, connectorId }: { place: Place; connector
         {' · '}
         {summary?.departures ?? 0} trips produced · {summary?.arrivals ?? 0} attracted
       </p>
-      {!summary && <p className="muted">Regenerate demand to schedule this place.</p>}
+      {!summary && featureEnabled('demand') && (
+        <p className="muted">Regenerate demand to schedule this place.</p>
+      )}
       <StationRailDetails place={place} />
       {session.compiled.parking
         .filter((facility) => facility.source.placeId === place.id)
@@ -393,190 +396,200 @@ export function PlaceInspector({ place, connectorId }: { place: Place; connector
             {facility.name ?? 'Garage'} · {facility.capacity} spaces
           </button>
         ))}
-      <div className="edit-fields">
-        {(place.kind === 'residential'
-          ? (['population'] as const)
-          : place.kind === 'gateway'
-            ? (['population', 'jobs'] as const)
-            : (['jobs'] as const)
-        ).map((field) => (
-          <DemographicSlider
-            key={`${place.id}:${field}`}
-            label={field === 'population' ? 'Population' : 'Jobs'}
-            value={place[field]}
-            disabled={busy}
-            onCommit={(value) => update({ [field]: value })}
-          />
-        ))}
-        <NumberField
-          label="Capacity"
-          value={place.capacity}
-          nullable
-          step={1}
-          onCommit={(capacity) => update({ capacity })}
-        />
-      </div>
-      <details className="disclosure">
-        <summary>Place settings</summary>
-        <div className="edit-fields">
-          <label className="edit-field">
-            Type
-            <select
-              value={place.kind}
-              disabled={busy}
-              onChange={(event) => update({ kind: event.currentTarget.value as PlaceKind })}
-            >
-              {kinds.map((kind) => (
-                <option key={kind} value={kind} className="capitalize">
-                  {kind}
-                </option>
-              ))}
-            </select>
-          </label>
-          <NumberField
-            label="Attraction"
-            value={place.attraction}
-            onCommit={(attraction) => update({ attraction: attraction! })}
-          />
-        </div>
-      </details>
-      <details className="disclosure">
-        <summary>Hourly profile</summary>
-        {profile ? (
-          <>
-            <ProfileEditor
-              profile={profile}
-              disabled={busy}
-              onCommit={(profile) => update({ profile })}
+      {/* TASK-527: everything below edits the place. */}
+      {featureEnabled('editing') && (
+        <>
+          <div className="edit-fields">
+            {(place.kind === 'residential'
+              ? (['population'] as const)
+              : place.kind === 'gateway'
+                ? (['population', 'jobs'] as const)
+                : (['jobs'] as const)
+            ).map((field) => (
+              <DemographicSlider
+                key={`${place.id}:${field}`}
+                label={field === 'population' ? 'Population' : 'Jobs'}
+                value={place[field]}
+                disabled={busy}
+                onCommit={(value) => update({ [field]: value })}
+              />
+            ))}
+            <NumberField
+              label="Capacity"
+              value={place.capacity}
+              nullable
+              step={1}
+              onCommit={(capacity) => update({ capacity })}
             />
-            <button disabled={busy} onClick={() => update({ profile: null })}>
-              Use default timing
-            </button>
-          </>
-        ) : (
-          <>
-            <p className="muted">
-              Trips follow the scenario's work hours. A profile sets its own hourly weights.
-            </p>
-            <button disabled={busy} onClick={() => update({ profile: defaultProfile(place.kind) })}>
-              Add profile
-            </button>
-          </>
-        )}
-      </details>
-      <details className="disclosure">
-        <summary>Events</summary>
-        <EventList
-          placeId={place.id}
-          events={place.events}
-          disabled={busy}
-          onCommit={(events) => update({ events })}
-        />
-      </details>
-      <details className="disclosure">
-        <summary>Connectors</summary>
-        <button
-          disabled={busy || !available}
-          onClick={() => {
-            if (available)
-              setConnectors([
-                ...place.connectors,
-                {
-                  id: `c:${session.project.city.nextId}`,
-                  ...available,
-                  direction: 'both',
-                  throughputPerMin: 60,
-                },
-              ]);
-          }}
-        >
-          Add connector
-        </button>
-        {!available && <p className="muted">No room on a lane within 60 m.</p>}
-        {place.connectors.length ? (
-          <ul className="item-list">
-            {place.connectors.map((connector) => {
-              const lane = nearestPlaceLane(
-                session.compiled,
-                center,
-                place.connectors.filter((c) => c.id !== connector.id),
-              );
-              const unchanged =
-                lane?.roadId === connector.roadId &&
-                lane.lane === connector.lane &&
-                Math.abs(lane.positionM - connector.positionM) < 0.01;
-              const patch = (fields: Partial<Connector>) =>
-                setConnectors(
-                  place.connectors.map((entry) =>
-                    entry === connector ? { ...entry, ...fields } : entry,
-                  ),
-                );
-              return (
-                <li
-                  key={connector.id}
-                  className={connectorId === connector.id ? 'selected' : undefined}
+          </div>
+          <details className="disclosure">
+            <summary>Place settings</summary>
+            <div className="edit-fields">
+              <label className="edit-field">
+                Type
+                <select
+                  value={place.kind}
+                  disabled={busy}
+                  onChange={(event) => update({ kind: event.currentTarget.value as PlaceKind })}
                 >
-                  <span>
-                    {connector.roadId} · lane {connector.lane + 1} ·{' '}
-                    {Math.round(connector.positionM)} m
-                  </span>
-                  <div className="edit-fields">
-                    <label className="edit-field">
-                      Direction
-                      <select
-                        value={connector.direction}
-                        disabled={busy}
-                        onChange={(event) =>
-                          patch({ direction: event.currentTarget.value as Connector['direction'] })
-                        }
-                      >
-                        {(['in', 'out', 'both'] as const).map((direction) => (
-                          <option key={direction} value={direction}>
-                            {directions[direction]}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                    <NumberField
-                      label="Throughput (veh/min)"
-                      value={connector.throughputPerMin}
-                      onCommit={(throughputPerMin) =>
-                        patch({ throughputPerMin: throughputPerMin! })
-                      }
-                    />
-                  </div>
-                  <div className="controls">
-                    <button
-                      disabled={busy || !lane || unchanged}
-                      onClick={() => {
-                        if (lane) patch(lane);
-                      }}
+                  {kinds.map((kind) => (
+                    <option key={kind} value={kind} className="capitalize">
+                      {kind}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <NumberField
+                label="Attraction"
+                value={place.attraction}
+                onCommit={(attraction) => update({ attraction: attraction! })}
+              />
+            </div>
+          </details>
+          <details className="disclosure">
+            <summary>Hourly profile</summary>
+            {profile ? (
+              <>
+                <ProfileEditor
+                  profile={profile}
+                  disabled={busy}
+                  onCommit={(profile) => update({ profile })}
+                />
+                <button disabled={busy} onClick={() => update({ profile: null })}>
+                  Use default timing
+                </button>
+              </>
+            ) : (
+              <>
+                <p className="muted">
+                  Trips follow the scenario's work hours. A profile sets its own hourly weights.
+                </p>
+                <button
+                  disabled={busy}
+                  onClick={() => update({ profile: defaultProfile(place.kind) })}
+                >
+                  Add profile
+                </button>
+              </>
+            )}
+          </details>
+          <details className="disclosure">
+            <summary>Events</summary>
+            <EventList
+              placeId={place.id}
+              events={place.events}
+              disabled={busy}
+              onCommit={(events) => update({ events })}
+            />
+          </details>
+          <details className="disclosure">
+            <summary>Connectors</summary>
+            <button
+              disabled={busy || !available}
+              onClick={() => {
+                if (available)
+                  setConnectors([
+                    ...place.connectors,
+                    {
+                      id: `c:${session.project.city.nextId}`,
+                      ...available,
+                      direction: 'both',
+                      throughputPerMin: 60,
+                    },
+                  ]);
+              }}
+            >
+              Add connector
+            </button>
+            {!available && <p className="muted">No room on a lane within 60 m.</p>}
+            {place.connectors.length ? (
+              <ul className="item-list">
+                {place.connectors.map((connector) => {
+                  const lane = nearestPlaceLane(
+                    session.compiled,
+                    center,
+                    place.connectors.filter((c) => c.id !== connector.id),
+                  );
+                  const unchanged =
+                    lane?.roadId === connector.roadId &&
+                    lane.lane === connector.lane &&
+                    Math.abs(lane.positionM - connector.positionM) < 0.01;
+                  const patch = (fields: Partial<Connector>) =>
+                    setConnectors(
+                      place.connectors.map((entry) =>
+                        entry === connector ? { ...entry, ...fields } : entry,
+                      ),
+                    );
+                  return (
+                    <li
+                      key={connector.id}
+                      className={connectorId === connector.id ? 'selected' : undefined}
                     >
-                      Move to nearest lane
-                    </button>
-                    <button
-                      disabled={busy}
-                      onClick={() =>
-                        setConnectors(place.connectors.filter((c) => c.id !== connector.id))
-                      }
-                    >
-                      Remove
-                    </button>
-                  </div>
-                </li>
-              );
-            })}
-          </ul>
-        ) : (
-          <p className="muted">No connectors.</p>
-        )}
-      </details>
-      <button
-        disabled={busy}
-        onClick={() => void commit({ kind: 'deletePlace', placeId: place.id })}
-      >
-        Delete place
-      </button>
+                      <span>
+                        {connector.roadId} · lane {connector.lane + 1} ·{' '}
+                        {Math.round(connector.positionM)} m
+                      </span>
+                      <div className="edit-fields">
+                        <label className="edit-field">
+                          Direction
+                          <select
+                            value={connector.direction}
+                            disabled={busy}
+                            onChange={(event) =>
+                              patch({
+                                direction: event.currentTarget.value as Connector['direction'],
+                              })
+                            }
+                          >
+                            {(['in', 'out', 'both'] as const).map((direction) => (
+                              <option key={direction} value={direction}>
+                                {directions[direction]}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                        <NumberField
+                          label="Throughput (veh/min)"
+                          value={connector.throughputPerMin}
+                          onCommit={(throughputPerMin) =>
+                            patch({ throughputPerMin: throughputPerMin! })
+                          }
+                        />
+                      </div>
+                      <div className="controls">
+                        <button
+                          disabled={busy || !lane || unchanged}
+                          onClick={() => {
+                            if (lane) patch(lane);
+                          }}
+                        >
+                          Move to nearest lane
+                        </button>
+                        <button
+                          disabled={busy}
+                          onClick={() =>
+                            setConnectors(place.connectors.filter((c) => c.id !== connector.id))
+                          }
+                        >
+                          Remove
+                        </button>
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            ) : (
+              <p className="muted">No connectors.</p>
+            )}
+          </details>
+          <button
+            disabled={busy}
+            onClick={() => void commit({ kind: 'deletePlace', placeId: place.id })}
+          >
+            Delete place
+          </button>
+        </>
+      )}
     </>
   );
 }

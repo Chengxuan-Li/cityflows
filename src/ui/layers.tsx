@@ -6,6 +6,7 @@ import { treeContext } from '../render/street';
 import type { LayerVisibility } from '../render/types';
 import { useAppStore } from './store';
 import { AppearanceControls } from './appearance';
+import { featureEnabled } from './features';
 
 const labels: [keyof LayerVisibility, string][] = [
   ['basemap', 'Basemap'],
@@ -78,7 +79,7 @@ export function Layers() {
   const { toggleLayer } = useAppStore.getState();
   return (
     <section id="layers" className="panel layers-panel" aria-label="Map layers">
-      {session && (
+      {session && featureEnabled('markingStyle') && (
         <label>
           Marking style
           <select
@@ -113,7 +114,9 @@ export function Layers() {
             (key !== 'pedestrians' || hasWalkers) &&
             (key !== 'curbs' || view3d) &&
             // TASK-341: 3D sun shadows sit in Visual quality; here Shadows is the 2D grade shading.
-            (key !== 'shadows' || !view3d),
+            (key !== 'shadows' || !view3d) &&
+            (key !== 'difference' || featureEnabled('compare')) &&
+            (key !== 'disconnected' || featureEnabled('validation')),
         )
         .map(([key, label]) => (
           <label key={key}>

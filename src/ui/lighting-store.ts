@@ -7,6 +7,7 @@ import {
   type DebugSettings,
 } from '../render/debug-settings';
 import { firstVisual, parseVisual, styleLooks, type VisualSettings } from '../render/lighting';
+import { featureEnabled } from './features';
 
 /** TASK-163, TASK-341: the scene lighting and render quality are a per-viewer view preference,
  * kept apart from the project. Lighting stored before TASK-341 under its own key migrates. */
@@ -73,13 +74,15 @@ export function loadDebug(storage: Storage | undefined): DebugSettings {
 
 export const useDebug = create<{
   debug: DebugSettings;
-  /** `?debug` in the address: developer tools are on for this visit, the switch aside. */
+  /** `?debug` in the address: developer tools are on for this visit, the switch aside (not on a
+   *  build without developer tools, TASK-527). */
   fromUrl: boolean;
   setDebug: (next: Partial<DebugSettings>) => void;
   setOverlay: (key: DebugOverlay, on: boolean) => void;
 }>((set, get) => ({
   debug: loadDebug(browserStorage()),
-  fromUrl: typeof location !== 'undefined' && debugFromUrl(location.search),
+  fromUrl:
+    featureEnabled('debug') && typeof location !== 'undefined' && debugFromUrl(location.search),
   setDebug: (next) => {
     const debug = parseDebug({ ...get().debug, ...next });
     try {
@@ -92,6 +95,8 @@ export const useDebug = create<{
   setOverlay: (key, on) => get().setDebug({ overlays: { ...get().debug.overlays, [key]: on } }),
 }));
 
-/** Whether developer tools are on: the Visual quality switch, or `?debug`. */
+/** Whether developer tools are on: the Visual quality switch, or `?debug`; never on a build without
+ *  them (TASK-527), whatever a preview visit stored. */
 export const developerTools = () =>
-  useVisual.getState().visual.developerTools || useDebug.getState().fromUrl;
+  featureEnabled('debug') &&
+  (useVisual.getState().visual.developerTools || useDebug.getState().fromUrl);

@@ -5,6 +5,7 @@ import { airportRunwayConcepts, deriveRunwayConfigurations } from '../../sim/run
 import { Stepper } from '../controls';
 import { TextField } from './place';
 import { useAppStore } from '../store';
+import { featureEnabled } from '../features';
 import { aircraftStateLabels, flightBoardContext, useFlightBoard } from '../flight-board-data';
 
 export function FlightBoardProvider({ children }: { children: ReactNode }) {
@@ -353,7 +354,7 @@ export function FlightBoardInspector() {
     <section aria-label="Flight board" className="flight-board">
       <h2>Flight board</h2>
       {board.runways && <Runways runways={board.runways} />}
-      {board.runways && <RunwayTable />}
+      {board.runways && featureEnabled('editing') && <RunwayTable />}
       <Movements title="Departures" rows={board.departures} />
       <Movements title="Arrivals" rows={board.arrivals} />
     </section>
