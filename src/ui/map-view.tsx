@@ -577,18 +577,12 @@ export function MapView() {
       let fitRequested = false;
       const area = () => visibleArea(canvas, getState().sheetHeight, margin);
       // TASK-534: on a phone a sheet that opens, settles at a new height or closes changes the
-      // map's visible part. While the camera is where the last fit left it, the city is framed
-      // again in the new part; otherwise the view's centre moves to the new part's middle (a pan,
-      // in 2D and 3D). A selection's own rule (above) takes precedence.
+      // map's visible part. While the camera is where the last fit left it, or the whole city
+      // shows and would not after the pan, the city is framed again in the new part; otherwise
+      // the view's centre moves to the new part's middle (a pan, in 2D and 3D). A selection's own
+      // rule (below) takes precedence.
       let coverCheck = false;
-      const visibleOffset = () => {
-        const { minX, minY, maxX, maxY } = visibleArea(canvas, getState().sheetHeight);
-        return {
-          x: (minX + maxX - canvas.clientWidth) / 2,
-          y: (minY + maxY - canvas.clientHeight) / 2,
-        };
-      };
-      let shownOffset = visibleOffset();
+      let shownArea = visibleArea(canvas, getState().sheetHeight);
       const cameraKey = (): number[] => {
         if (active3D) {
           const { centre, zoom, pitch, bearing } = three!.getView();
@@ -832,12 +826,18 @@ export function MapView() {
         shift3D = { x: 0, y: 0 };
         if (coverCheck) {
           coverCheck = false;
-          const next = visibleOffset();
-          const dx = next.x - shownOffset.x,
-            dy = next.y - shownOffset.y;
-          shownOffset = next;
+          const before = shownArea;
+          shownArea = visibleArea(canvas, getState().sheetHeight);
+          const dx = (shownArea.minX + shownArea.maxX - before.minX - before.maxX) / 2,
+            dy = (shownArea.minY + shownArea.maxY - before.minY - before.maxY) / 2;
           if ((dx || dy) && !fitRequested && !anchorOf(getState())) {
-            if (isFitted()) fitRequested = true;
+            const city = boundsOf(cityOutline(session).map(project));
+            const inside = (area: Bounds, x = 0, y = 0) =>
+              city.minX + x >= area.minX &&
+              city.maxX + x <= area.maxX &&
+              city.minY + y >= area.minY &&
+              city.maxY + y <= area.maxY;
+            if (isFitted() || (inside(before) && !inside(shownArea, dx, dy))) fitRequested = true;
             else if (active3D) three!.panScreen(three!.getView().centre, dx, dy);
             else view.camera.pan(dx, dy);
           }
