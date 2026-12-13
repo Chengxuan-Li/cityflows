@@ -127,7 +127,8 @@ export default defineConfig({
       ? [
           {
             command: `npm run build -- --mode production --outDir dist-production && npm run preview -- --outDir dist-production --port ${productionPort} --strictPort`,
-            env: { CITYFLOWS_BASE_PATH: '/cityflows/' },
+            // TASK-527: the Pages site is the public channel.
+            env: { CITYFLOWS_BASE_PATH: '/cityflows/', VITE_CITYFLOWS_CHANNEL: 'public' },
             url: `http://localhost:${productionPort}/cityflows/`,
             reuseExistingServer: false,
             timeout: 420_000,

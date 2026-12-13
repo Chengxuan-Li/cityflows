@@ -1,6 +1,8 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
+import { scenarios } from './fixtures/scenarios';
 import { App } from './ui/App';
+import { featureEnabled } from './ui/features';
 import { useAppStore } from './ui/store';
 import './ui/app.css';
 
@@ -54,8 +56,11 @@ if (import.meta.env.DEV || import.meta.env.MODE === 'test') {
   };
 }
 
-// TASK-198: Freiburg opens by default; `?city=<id>` opens another bundled city by its id.
-void useAppStore.getState().open(new URLSearchParams(location.search).get('city') ?? undefined);
+// TASK-198: Freiburg opens by default; `?city=<id>` opens another bundled city by its id. TASK-527:
+// a build without test layouts opens Freiburg for one of them.
+const city = new URLSearchParams(location.search).get('city') ?? undefined;
+const hidden = !featureEnabled('testLayouts') && scenarios.some(({ id }) => id === city);
+void useAppStore.getState().open(hidden ? undefined : city);
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <App />
