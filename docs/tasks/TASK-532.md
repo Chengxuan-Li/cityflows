@@ -44,3 +44,61 @@ PR 135 (the model city style branch) and PR 137 (TASK-525). Every spec already o
 
 Files: `src/render3d/scene.ts`, `track-detail.ts`, `tunnels.ts`; `tests/e2e/T62-rail-stations.spec.ts`,
 `V115-redraw.spec.ts`, `freiburg-landing.spec.ts`.
+
+## Round 2: the 20 to 40% slower `rest` group (Full run 49089556168 on `4505cd9c`)
+
+Heathrow again ran out of its 480 s at the Pause click, and the `rest` group took 90 min against 45 to 56 before
+PR 135. The question was what in PR 135 makes every test slower.
+
+**Cause: the runner, not PR 135.** The slowdown is one factor on every test of the group, 2D and engine work
+included, and the same factor shows on runs without PR 135:
+
+- The light set inside `rest`, 76 tests summed: 427 to 574 s on eight Full runs before PR 135 (2026-12-09 to 12-11), but 675 s on Full run
+  48408814485 (`ad726116`, 2026-12-09, no PR 135); 671 and 691 s on the two runs since. A slow runner, drawn three
+  times out of eleven.
+- On that slow pre-135 runner the real-places figures match the two failing runs: Munich's 2D frame 222 ms (213 and
+  225 since; 117 to 123 on fast runners), its 3D first frame 9.3 s (10.0, 10.1), and **Heathrow failed at 8.1 min
+  and passed on retry at 6.8 min**. Heathrow already sat at its 480 s limit on a slow runner before PR 135; it takes
+  3.1 to 3.7 min on a fast one.
+- The PR CI `e2e` job (the light set) is no evidence either way: 720 and 724 s on two runs before PR 135, 529 s on
+  PR 135's own branch run (`4aa553a6`), 461 to 659 s since. Its 540 to 659 s step at the merge was a runner draw.
+- Locally, `5e2e4576` against this branch (test builds side by side, Standard look): an idle 2D map draws no frame
+  on either and costs the same main-thread time (150 against 160 ms in 5 s); T461's four generated cities in Chromium
+  take 7.7 against 7.6 s and 7.9 against 8.1 s; page load and bundle size are the same (main chunk +4 kB; the 3D
+  chunk loads only on the 3D switch). The serif label stack belongs to the model city only.
+
+**What PR 135 does add, in 3D (Standard look).** Like for like (slow runner against slow runner), the 3D build grew:
+Zurich 9.7 to 14.7 s, Boston 6.2 to 9.6 s, Munich 4.0 to 4.7 s; and the frame by 10 to 15% (Zurich 3.5 to 3.9 s,
+Boston 2.1 to 2.4 s). Triangles per frame grew 8% at Zurich (4.59 to 4.99 million: water walls and banks 19 to
+271 thousand, tunnels 67 thousand) and at Heathrow (7.79 to 8.44 million: tunnel structures 252 thousand, cast into
+the shadow map too, water 12 to 134 thousand). Those are the new content, not waste, and stay. CPU profiles of the
+build found three pieces of waste, removed here with the same output:
+
+1. `vegetationClearance` (`src/render/vegetation.ts`), which since PR 135 also filters the 3D trees again (with the
+   track beds): each plant walked every edge of every road surface, building and water body whose box its crown
+   met, with a `Math.hypot` and an object per edge. Now an area is tested by `preparePolygon` (once a plant enters
+   its unpadded box) and an edge's distance only where the plant is within reach of the edge's box. Zurich's 3D
+   tree filter took 0.9 s. The 2D tree placement uses the same test and gains too (Boston 2.8 to 0.5 s in Node).
+2. `waterCurrents` (`water.ts`) tested every point of the banks against every still-water ring; now only rings
+   whose box holds the point.
+3. The tunnels' `cells` (`tunnels.ts`) took the ring's min and max over all its points again for every cell; now
+   once per ring (Heathrow 0.71 to 0.25 s).
+
+Same output: for Zurich, Heathrow, Munich, Freiburg and Boston, `placeTrees` hashes the same and both clearances
+(tracks with 15 m and 0 m junctions) answer the same for every tree and 40 000 random points (0 differences; 3 to 10
+times faster). Every 3D object's geometry, index, instance matrices and colours hash the same as before at Zurich,
+Heathrow and Munich (430, 1034 and 343 objects), and the tree counts, triangles and draw calls match. Engine state
+is untouched (render code only).
+
+Timings (local, SwiftShader, test builds; open = `?city=` to Play enabled, build = `data-build-ms`):
+
+| Place    | open: `5e2e4576` / `4505cd9c` / now | 3D build: `5e2e4576` / `4505cd9c` / now |
+| -------- | ----------------------------------- | --------------------------------------- |
+| Zurich   | 32.1 / 31.2 / 25.6 s                | 3.6 / 6.1 / 4.6 s                       |
+| Heathrow | 41.0 / 40.9 / 40.9 s                | 5.7 / 8.3 / 7.5 s                       |
+| Boston   | 16.0 / 16.1 / 13.9 s                | 2.8 / 3.8 / 3.4 s                       |
+
+(Means of two runs each. Heathrow's remaining 1.8 s is the tunnels' own work: clipper offsets and the trench caps.)
+
+These cut the build only; the Heathrow test on a slow runner stays near its limit, as it was before PR 135. No limit
+was raised. What is left is the runner draw (lead's call: the Heathrow case's length on software GL, or its limit).

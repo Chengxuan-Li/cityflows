@@ -1045,7 +1045,23 @@ function waterCurrents(features: readonly ContextFeature[]) {
     f.kind === 'area' && f.class === 'water' && STILL.has(f.sub ?? '') ? [f.rings[0]!] : [],
   );
   const stillEdges = segmentIndex(stillRings.flatMap((ring) => ringSegments(ring, false)));
-  const still = (p: Vec2) => stillEdges.near(p, 1) || stillRings.some((r) => pointInPolygon(p, r));
+  // A ring's box first: outside it (by more than `pointInPolygon`'s 1 µm) a point is not inside.
+  const stillBoxes = stillRings.map((ring) => {
+    const xs = ring.map((q) => q.x),
+      ys = ring.map((q) => q.y);
+    return {
+      x0: Math.min(...xs) - 1,
+      y0: Math.min(...ys) - 1,
+      x1: Math.max(...xs) + 1,
+      y1: Math.max(...ys) + 1,
+    };
+  });
+  const still = (p: Vec2) =>
+    stillEdges.near(p, 1) ||
+    stillRings.some((r, k) => {
+      const { x0, y0, x1, y1 } = stillBoxes[k]!;
+      return p.x >= x0 && p.x <= x1 && p.y >= y0 && p.y <= y1 && pointInPolygon(p, r);
+    });
   return (p: Vec2, widthM: number): readonly [number, number, number] => {
     const reach = Math.max(10, widthM);
     let best: (typeof ways)[number] | undefined,
