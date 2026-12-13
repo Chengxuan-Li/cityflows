@@ -1,6 +1,6 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { basename, join, resolve } from 'node:path';
 import process from 'node:process';
 import { chromium, type Page } from '@playwright/test';
 import { lonLatToLocal } from '../src/geo/projection';
@@ -454,7 +454,9 @@ async function main() {
   let url = option('url') ?? process.env.CITYFLOWS_SHOTS_URL;
   const browserWanted = !args.includes('--no-browser');
   if (browserWanted && !url) {
-    const outDir = resolve('node_modules/.cache/region-perf-build');
+    // Per worktree: worktrees share one node_modules through junctions, and one agent's build
+    // replaced another's under its running server (2026-12-13).
+    const outDir = resolve('node_modules/.cache', `region-perf-build-${basename(process.cwd())}`);
     const vite = resolve('node_modules/vite/bin/vite.js');
     const built = spawnSync(
       process.execPath,
