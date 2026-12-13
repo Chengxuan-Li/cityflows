@@ -105,8 +105,6 @@ export function createPlayLoop(
       lastTickMs = wallMs;
       accrue(wallMs);
       const due = Math.floor(budget + stepEpsilon);
-      // Retain fractional steps, but drop whole steps the worker couldn't keep up with.
-      budget = Math.max(0, budget - due);
       const limit = Math.min(due, maxStepsPerTick);
       let steps = 0;
       // One step at a time while the tick's work budget lasts (the same steps as a batch).
@@ -119,6 +117,11 @@ export function createPlayLoop(
           break;
         }
       }
+      // Retain fractional steps and, when the work budget cut the tick short, the steps it owed
+      // (at most a tick's worth at this speed, so a slow place still drops what it can't keep up
+      // with); other whole steps the worker couldn't keep up with are dropped.
+      const owed = busy ? Math.min(limit - steps, (tickMs * multiplier) / (1000 * dtS)) : 0;
+      budget = Math.max(0, budget - due + owed);
       stepsSinceEmit += steps;
       // Ticks come back to back while the worker is behind; the page hears of them ten a second.
       const sinceEmitMs = wallMs - lastEmitMs;

@@ -221,3 +221,51 @@ test('a slow step ends the tick early, steps on straight after, and still report
   vi.advanceTimersByTime(1000);
   expect(steps).toBe(3);
 });
+
+test('steps a cut-short tick owed are kept: x5 holds with an 11 ms step', () => {
+  vi.useFakeTimers();
+  let now = 0;
+  let steps = 0;
+  const trips = {
+    pending: 0,
+    queuedOrigin: 0,
+    driving: 0,
+    queuedDestination: 0,
+    completed: 0,
+    failed: 0,
+  };
+  const engine = {
+    get timeS() {
+      return steps / 10;
+    },
+    step(count: number) {
+      steps += count;
+      now += 11 * count; // five steps owed a tick take 55 ms: over the 40 ms work budget
+    },
+    metrics: () => ({
+      meanDelayS: 0,
+      parking: {
+        facilities: [],
+        parked: 0,
+        arrivals: 0,
+        parkedWithoutExit: 0,
+        meanSearchTimeS: 0,
+        failed: 0,
+      },
+      trips,
+    }),
+  };
+  // Wall time moves with the fake timers as well as with the steps' own cost.
+  const loop = createPlayLoop(engine, { dtS: 0.1, endS: 1000, now: () => now, emit: () => {} });
+  loop.setSpeed(5);
+  loop.play();
+  while (now < 10_000) {
+    const before = now;
+    vi.advanceTimersByTime(1);
+    if (now === before) now += 1;
+  }
+  loop.pause();
+  // Ten seconds at x5: 500 steps (the old loop dropped a step a cut tick and reached x4).
+  expect(steps).toBeGreaterThanOrEqual(490);
+  expect(steps).toBeLessThanOrEqual(505);
+});
