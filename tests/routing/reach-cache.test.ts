@@ -49,10 +49,13 @@ test('a closure and its reopening each route afresh through one provider', () =>
     expect(result.ok).toBe(ok);
     expect(result).toEqual(plain(net, request));
     if (!result.ok) expect(result.reason).toBe('class_forbidden');
+    expect(provider.reachable!(net, costs, { ...request, fromPosM: 0 })).toBe(
+      plain(net, { ...request, fromPosM: 0 }).ok,
+    );
   }
 });
 
-test('a provider answers as a fresh one does, from the start of every lane, asked twice', () => {
+test('reachable answers as route does, from the start of every lane, asked twice', () => {
   const city = grid5x5();
   // Destination and private zones make some ways in reachable only from inside.
   const ids = Object.keys(city.roads);
@@ -77,6 +80,7 @@ test('a provider answers as a fresh one does, from the start of every lane, aske
           seed: lane.idx,
         };
         const ok = plain(net, request).ok;
+        expect(provider.reachable!(net, costs, request)).toBe(ok);
         expect(provider.route(net, costs, request).ok).toBe(ok);
         if (ok) reached++;
         else unreached++;
