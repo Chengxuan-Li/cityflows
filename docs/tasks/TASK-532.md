@@ -102,3 +102,9 @@ Timings (local, SwiftShader, test builds; open = `?city=` to Play enabled, build
 
 These cut the build only; the Heathrow test on a slow runner stays near its limit, as it was before PR 135. No limit
 was raised. What is left is the runner draw (lead's call: the Heathrow case's length on software GL, or its limit).
+
+## Round 2 decision (lead, 2026-12-13)
+
+Heathrow's render check gets 720 s on CI instead of 480 s. Its run time follows the runner: 3.1 to 3.7 min on
+fast runners, over 8 min on slow ones, before the model city merge (Full 48408814485, passed on retry) and after it
+(Full 49089556168). The frame budgets stay as they are; CI skips them on its software GPU, so only the wait changes.
