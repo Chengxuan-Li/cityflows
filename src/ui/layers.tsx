@@ -5,6 +5,7 @@ import type { LayerVisibility } from '../render/types';
 import { useAppStore } from './store';
 import { useVisual } from './lighting-store';
 import { PanelDisclosure } from './controls';
+import { featureEnabled } from './features';
 
 type Layer = keyof LayerVisibility;
 
@@ -105,7 +106,8 @@ function useAvailable(): (layer: Layer) => boolean {
     (key !== 'context' || Boolean(city?.context)) &&
     (key !== 'rail' || Boolean(city?.rail)) &&
     (key !== 'busStops' || Boolean(session?.compiled.transit)) &&
-    (key !== 'busLines' || (!view3d && Boolean(hasBusLines))) &&
+    // TASK-534: the bus lines belong to the Bus lines feature, which the public site hides.
+    (key !== 'busLines' || (featureEnabled('busLines') && !view3d && Boolean(hasBusLines))) &&
     (key !== 'overheadLines' || Boolean(city?.rail)) &&
     (key !== 'buildingDetails' || Boolean(showBuildingDetails)) &&
     (key !== 'trees' || Boolean(hasTrees)) &&
