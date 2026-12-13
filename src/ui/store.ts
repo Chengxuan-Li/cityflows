@@ -117,6 +117,8 @@ export const speeds = [1, 2, 5, 10, 20];
 /** The modal sheet that is open, if any: one at a time. */
 /** TASK-531: the floating panel's pages; Develop is the preview build's (unfinished features). */
 export type PanelPage = 'look' | 'show' | 'data' | 'advanced' | 'develop';
+/** TASK-534: a phone's bottom sheets: the details and the floating panel's page. */
+export type PhoneSheet = 'details' | 'panel';
 export type SheetName = 'new' | 'generate' | 'import' | 'export' | 'commands' | 'shortcuts';
 export type ExportFormat = 'geojson' | 'trips' | 'road-metrics' | 'trajectories';
 
@@ -181,10 +183,13 @@ interface AppState {
   tool: 'select' | 'road' | 'place' | 'ramp' | 'roundabout' | 'airside' | 'transit';
   setTool: (tool: AppState['tool']) => void;
   selectionPoint: Vec2 | null;
-  /** TASK-196: the phone inspector sheet's height in px once it has settled, null while it is
-   *  closed or being dragged (inspector-sheet.tsx); the map keeps the selection above it. */
+  /** TASK-196, TASK-534: the settled height in px of each phone bottom sheet on screen (the
+   *  details and the panel; inspector-sheet.tsx), absent while closed, dragged or moving. */
+  sheets: Partial<Record<PhoneSheet, number>>;
+  /** The map's lower part the phone sheets cover: the tallest settled sheet, null when none. The
+   *  map keeps the selection, or the city or the view's centre, above it. */
   sheetHeight: number | null;
-  setSheetHeight: (height: number | null) => void;
+  reportSheet: (sheet: PhoneSheet, height: number | null) => void;
   /** TASK-203: counts the Fit city commands; the map frames the city again on each. */
   fitRequest: number;
   fitCity: () => void;
@@ -865,8 +870,16 @@ export const useAppStore = create<AppState>((set, get) => {
       });
     },
     selectionPoint: null,
+    sheets: {},
     sheetHeight: null,
-    setSheetHeight: (sheetHeight) => set({ sheetHeight }),
+    reportSheet: (sheet, height) =>
+      set(({ sheets }) => {
+        const next = { ...sheets };
+        if (height === null) delete next[sheet];
+        else next[sheet] = height;
+        const heights = Object.values(next);
+        return { sheets: next, sheetHeight: heights.length ? Math.max(...heights) : null };
+      }),
     fitRequest: 0,
     fitCity: () => set(({ fitRequest }) => ({ fitRequest: fitRequest + 1 })),
     session: null,

@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useSyncExternalStore } from 'react';
+import { useEffect, useLayoutEffect } from 'react';
 import { uiThemeKey } from '../site/theme';
 import { BusStopInspector } from './inspector/bus-stop';
 import { LineInspector } from './inspector/line';
@@ -22,6 +22,7 @@ import { installShortcuts } from './commands';
 import { CloseButton } from './controls';
 import { featureEnabled } from './features';
 import { InspectorSheet } from './inspector-sheet';
+import { usePhone } from './phone';
 import { LoadingScreen } from './loading-screen';
 import { MapView } from './map-view';
 import { Onboarding } from './onboarding';
@@ -145,20 +146,6 @@ function Inspector() {
   }
 }
 
-/** The phone layout of app.css (its `@media (max-width: 600px)` rules). */
-const phoneQuery = '(max-width: 600px)';
-
-function usePhone() {
-  return useSyncExternalStore(
-    (notify) => {
-      const query = matchMedia(phoneQuery);
-      query.addEventListener('change', notify);
-      return () => query.removeEventListener('change', notify);
-    },
-    () => matchMedia(phoneQuery).matches,
-  );
-}
-
 /** TASK-166, TASK-531: puts the interface's appearance on the root element, where app.css swaps the
  *  tokens: the light/dark switch, the system before any choice, or (opt-in) the city's light. The
  *  selector re-renders only when the answer changes, not on every clock tick. */
@@ -235,6 +222,11 @@ function AppContent() {
   const phone = usePhone();
 
   useEffect(installShortcuts, []);
+  // TASK-534: a phone shows one sheet at a time; something new selected shows its details, so the
+  // panel's page gives way (a page opened over the details covers them until it is closed).
+  useEffect(() => {
+    if (phone && selection) useAppStore.setState({ panel: null });
+  }, [phone, selection]);
 
   const rejected = featureEnabled('editing') && rejectedEdit.length > 0;
   // TASK-531: the details panel floats at the map's left while something is selected (or a
