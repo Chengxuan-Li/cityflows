@@ -1,3 +1,4 @@
+import type { CSSProperties } from 'react';
 import { speeds, useAppStore } from './store';
 import { useEnabled } from './commands';
 import { featureEnabled, isPreview } from './features';
@@ -112,6 +113,8 @@ export function MapCorners() {
   const session = useAppStore((state) => state.session !== null);
   const attribution = useAppStore((state) => state.session?.project.city.geo?.source.attribution);
   const phone = usePhone();
+  // TASK-535: on a phone the credits stand above an open sheet rather than under it.
+  const sheetHeight = useAppStore((state) => state.sheetHeight);
   const fit = session && (
     <button
       className="map-button"
@@ -143,7 +146,15 @@ export function MapCorners() {
       </div>
       {/* TASK-534: on a phone, Fit city is an icon at the map's top right, clear of the sheets. */}
       {phone && <div className="map-corner fit-corner">{fit}</div>}
-      <div className="map-corner end">
+      <div
+        className="map-corner end"
+        data-above-sheet={phone && sheetHeight !== null ? '' : undefined}
+        style={
+          phone && sheetHeight !== null
+            ? ({ '--sheet-cover': `${sheetHeight}px` } as CSSProperties)
+            : undefined
+        }
+      >
         {!phone && fit}
         {attribution && <small className="chip attribution">{attribution}</small>}
       </div>

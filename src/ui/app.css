@@ -217,6 +217,9 @@
   --sidebar-width: 272px;
   --inspector-width: 280px;
   --inset: 10px;
+  /* TASK-535: the map's foot corners (Fit city and the credits, the traffic notice) stay clear of
+     the floating panels, also in a short window such as a phone held sideways. */
+  --map-corner-room: 64px;
   /* Behind the map while it loads: the map's canvas (src/render/style.ts `mapPalettes`). */
   --canvas: #f2f1ee;
   font: var(--text) / 1.3 var(--font);
@@ -1316,7 +1319,7 @@ input[type='file']::file-selector-button {
   left: var(--inset);
   z-index: 4;
   width: min(var(--details-width), calc(100% - 2 * var(--inset)));
-  max-height: calc(100% - 2 * var(--inset));
+  max-height: calc(100% - 2 * var(--inset) - var(--map-corner-room));
   overflow: auto;
   border: 1px solid var(--ui-border-subtle);
   background: var(--ui-bg-base);
@@ -3402,7 +3405,7 @@ a.menu-item:hover {
   display: flex;
   flex-direction: column;
   width: min(var(--panel-width), calc(100% - 2 * var(--inset)));
-  max-height: calc(100% - 2 * var(--inset));
+  max-height: calc(100% - 2 * var(--inset) - var(--map-corner-room));
   border: 1px solid var(--ui-border-subtle);
   background: var(--ui-bg-base);
   color: var(--ui-text-secondary);
@@ -3887,6 +3890,11 @@ h4.section-label {
 
   .map-corner.end {
     bottom: 72px;
+  }
+
+  /* TASK-535: an open sheet (its settled height) lifts the credits above it. */
+  .map-corner.end[data-above-sheet] {
+    bottom: calc(var(--sheet-cover) + var(--inset));
   }
 
   .map-corner.fit-corner {
