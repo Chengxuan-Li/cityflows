@@ -12,14 +12,20 @@ import type { HostEvent } from '../host/protocol';
 import type { CompiledCity, Diagnostic } from '../network';
 import { railPlatformWarnings } from '../network/trains';
 import { compileOpened } from '../project/fit-connectors';
-import { openProject } from '../project/open';
 import { saveProject } from '../project/save';
 import type { Project } from '../project/types';
 import type { Pick as MapPick, VehicleSnapshot } from '../render/types';
 import { defaultLayers, type LayerVisibility } from '../render/types';
 import { placeHue } from '../render/style';
 import type { VisualSettings } from '../render/lighting';
-import type { Command, GeneratedCityOptions, ModeChoiceConfig, Person, Scenario } from '../schema';
+import type {
+  Command,
+  GeneratedCityOptions,
+  ModeChoiceConfig,
+  Person,
+  Scenario,
+  TripRequest,
+} from '../schema';
 import type { DrawRoadOptions } from '../editor/commands/topology';
 import type { PaintKind } from './tools/place-paint';
 import type { AirsideOptions } from './tools/airside';
@@ -33,7 +39,9 @@ import type {
   VehicleDetail,
   WalkerDetail,
 } from '../sim/types';
-import { bundledProject } from './bundled-projects';
+import { archiveUrl, generatedBundle, realPlaces } from './bundled-projects';
+import { dayFact, largeCities, type Opening, type StageId, type StageState } from './loading';
+import { openInWorker, receiveCompiled, receiveWalk, type OpenRequest } from './open-city';
 import { selectionAfterEdit } from './edit-selection';
 import { restoreBaseline, saveBaseline, type Variant } from '../project/scenarios';
 import type { HeadlessResult } from '../host/protocol';
@@ -181,8 +189,27 @@ interface AppState {
   /** TASK-198: a city being opened, drawn before its demand and engine are ready (the landing
    *  view's first frame); null once its session is set or the open failed. */
   preview: (Pick<Session, 'project' | 'compiled' | 'editor'> & { complete?: boolean }) | null;
-  /** Called by the map once it has drawn `preview`. */
+  /** Called by the map once it has drawn `preview` and, its walk graph compiled, its details. */
   previewShown: () => void;
+  /** TASK-529: the city being opened and its stages (the loading screen); null once it plays,
+   *  the viewer watches it in 2D while its 3D view finishes, or the viewer closes a failed open. */
+  opening: Opening | null;
+  /** The 3D view of the session builds on while it plays in 2D ("Watch in 2D"). */
+  background3D: boolean;
+  /** That 3D view is built: the map offers to switch to it. */
+  ready3D: boolean;
+  /** Plays the city in 2D while its 3D view finishes building (`background`), or in 2D alone
+   *  after its 3D view failed. */
+  watchIn2D: (background?: boolean) => void;
+  /** After a failed open: the same open again, or (`dismissOpening`) back to the city before. */
+  retryOpen: () => void;
+  dismissOpening: () => void;
+  /** The map's own stages (the 2D map, the 3D view): their counts, their end, their failure. */
+  stageProgress: (stage: StageId, progress: StageState) => void;
+  finishStage: (stage: StageId) => void;
+  failStage: (stage: StageId, error: unknown) => void;
+  /** A 3D view built for a session opened before, while 3D is shown: its stage alone. */
+  beginView3D: () => void;
   run: Run | null;
   selection: MapPick | null;
   /** TASK-301: the aircraft the camera follows while it stays selected. */
@@ -223,6 +250,14 @@ interface AppState {
   setModeChoice: (change: Partial<ModeChoiceConfig>) => Promise<void>;
   /** TASK-111: replace the scenario's test pedestrians (undoable; restart to apply). */
   setTestWalkers: (walkers: TestWalkers) => Promise<void>;
+}
+
+/** TASK-529: a city opens in 3D on a computer and in 2D on a phone or tablet, told by a coarse
+ *  primary pointer (touch) or the phone layout's width (600 px or less). The test build, whose
+ *  specs were written for it, opens in 2D. */
+function initialView(): AppState['viewMode'] {
+  if (import.meta.env.MODE === 'test' || typeof matchMedia === 'undefined') return '2d';
+  return matchMedia('(pointer: coarse), (max-width: 600px)').matches ? '2d' : '3d';
 }
 
 export const useAppStore = create<AppState>((set, get) => {
@@ -395,71 +430,131 @@ export const useAppStore = create<AppState>((set, get) => {
     });
   }
 
-  let previewDrawn: (() => void) | undefined;
+  /** TASK-529: the stages of `opening`, timed (also as `cityflows:open:<stage>` measures). */
+  function updateStage(id: StageId, change: StageState) {
+    const { opening } = get();
+    if (!opening) return;
+    const stages = { ...opening.stages, [id]: { ...opening.stages[id], ...change } };
+    set({ opening: { ...opening, stages } });
+  }
+  function startStage(id: StageId) {
+    if (get().opening?.stages[id]?.startMs === undefined)
+      updateStage(id, { startMs: performance.now() });
+  }
+  function endStage(id: StageId) {
+    const stage = get().opening?.stages[id];
+    if (stage?.startMs === undefined || stage.endMs !== undefined) return;
+    const end = performance.now();
+    performance.measure(`cityflows:open:${id}`, { start: stage.startMs, end });
+    updateStage(id, { endMs: end });
+  }
+  /** Whether an open that succeeded starts playing (bundled cities, outside the test build). */
+  let autoplay = false;
+  let retry: (() => Promise<void>) | undefined;
+  /** Whether the session of `opening` is set: its traffic is ready. */
+  let loaded = false;
+  /** Ends `opening` once its traffic is ready and its view drawn (the map in 2D, the 3D view in
+   *  3D), or at once (`now`: the viewer watches in 2D). */
+  function finishOpening(now = false) {
+    const { opening, viewMode } = get();
+    if (!opening || opening.failed || !loaded) return;
+    const drawn = opening.stages[viewMode === '3d' ? 'view3d' : 'map']?.endMs !== undefined;
+    if (!now && !drawn) return;
+    performance.mark('cityflows:opened');
+    set({ opening: null });
+    if (autoplay && get().run?.status === 'paused') void get().control('play');
+    autoplay = false;
+  }
 
-  async function loadSession(opened: Project) {
+  async function loadSession(request: OpenRequest, transfer?: Transferable[]) {
     // The engine's worker loads its code while the city compiles (TASK-198).
     const engine = createEngineClient(
       new Worker(new URL('../host/worker.ts', import.meta.url), { type: 'module' }),
     );
+    let current: StageId = get().opening?.download ? 'download' : 'roads';
+    startStage(current);
     try {
-      // The editor exposes the compiled city but does not retain the initial diagnostics. The
-      // pedestrian graph compiles once the city is on screen (TASK-198).
-      let compileWalk = () => {};
-      const { city, validation } = compileOpened(opened.city, (finish) => (compileWalk = finish));
-      if (!validation.ok) {
-        throw new Error(validation.diagnostics.map(({ message }) => message).join('\n'));
+      // TASK-529: the open worker parses and compiles the city, its walk graph and its trips; the
+      // page draws the city (2D) while the walk graph and the trips are worked out.
+      let editor: Editor | undefined;
+      let project: (Project & { population: Person[] }) | undefined;
+      let diagnostics: Diagnostic[] = [];
+      let trips: TripRequest[] = [];
+      for await (const message of openInWorker(request, transfer)) {
+        if (message.type === 'download') {
+          updateStage('download', { done: message.loaded, total: message.total || undefined });
+        } else if (message.type === 'stage') {
+          if (message.stage !== current) {
+            endStage(current);
+            current = message.stage;
+            startStage(current);
+          }
+          if (message.detail) updateStage(current, { detail: message.detail });
+        } else if (message.type === 'compiled') {
+          diagnostics = message.diagnostics;
+          const compiled = receiveCompiled(message.compiled);
+          editor = createEditor(message.project.city, { ok: true, compiled, diagnostics });
+          project = { ...message.project, city: editor.city };
+          const scenario = project.scenarios[0]!;
+          const opening = get().opening;
+          if (opening)
+            set({
+              opening: {
+                ...opening,
+                ...(request.kind === 'bytes' && { name: project.city.name }),
+                airport: Boolean(compiled.airside),
+                fact: dayFact(scenario.startS, scenario.endS, 0),
+              },
+            });
+          // Draw the city before the walk graph, the trips and the engine: the map shows it while
+          // they load (behind the loading screen; a city opening in 3D builds its 3D view after).
+          endStage('roads');
+          startStage('map');
+          set({ preview: { project, compiled: editor.compiled, editor } });
+        } else if (message.type === 'walk') {
+          receiveWalk(editor!.compiled, message);
+          // The walk graph is compiled: the map draws the city's details while the engine loads.
+          const { preview } = get();
+          if (preview) set({ preview: { ...preview, complete: true } });
+        } else {
+          trips = message.trips;
+          project = { ...project!, population: message.population };
+        }
       }
-      const project: Project = { ...opened, city };
-      const editor = createEditor(project.city, validation);
-      const scenario = project.scenarios[0]!;
-      const population = project.population ?? generatePopulation(editor.city, scenario.demand);
-      // Draw the city before the trips and the engine: the map shows it while they load.
-      set({
-        preview: {
-          project: { ...project, city: editor.city, population },
-          compiled: editor.compiled,
-          editor,
-        },
-      });
-      await new Promise<void>((resolve) => {
-        // The 3D view draws no preview; a map that never draws it holds the load 2 s at most.
-        if (get().viewMode !== '2d') return resolve();
-        const timer = setTimeout(resolve, 2000);
-        previewDrawn = () => {
-          clearTimeout(timer);
-          resolve();
-        };
-      });
-      previewDrawn = undefined;
-      // Let the frame reach the screen before the walk graph, the trips and the engine.
-      await new Promise((resolve) => setTimeout(resolve));
-      compileWalk();
-      const trips = scheduleTrips(editor.city, population, scenario, editor.compiled);
-      const loading = engine.load({ compiled: editor.compiled, trips, scenario, population });
-      // The walk graph is compiled: the map draws the city's details while the engine loads.
-      const { preview } = get();
-      if (preview) set({ preview: { ...preview, complete: true } });
-      await loading;
+      const scenario = project!.scenarios[0]!;
+      const { population } = project!;
+      await engine.load({ compiled: editor!.compiled, trips, scenario, population });
       const { timeS, trips: counts } = await engine.metrics();
       const signalTiming = await engine.signalTiming();
       engine.onEvent((event) => onEvent(engine, event));
+      const flights = editor!.compiled.airside ? ((await engine.flightBoard())?.scheduled ?? 0) : 0;
       const replaced = get().session?.engine;
       signalEpochs.clear();
       cancelComparison();
-      set({ comparison: null, compareOpen: false });
+      endStage('trips');
+      const opening = get().opening;
+      set({
+        comparison: null,
+        compareOpen: false,
+        ...(opening && {
+          opening: {
+            ...opening,
+            fact: dayFact(scenario.startS, scenario.endS, flights, trips.length),
+          },
+        }),
+      });
       set({
         session: {
-          project: { ...project, city: editor.city, population },
+          project: project!,
           undoStack: [],
           redoStack: [],
-          populationKey: demandKey(project.city),
-          demandSummary: demandSummary(trips, project.city),
-          editor,
-          compiled: editor.compiled,
-          loadedCompiled: editor.compiled,
+          populationKey: demandKey(project!.city),
+          demandSummary: demandSummary(trips, project!.city),
+          editor: editor!,
+          compiled: editor!.compiled,
+          loadedCompiled: editor!.compiled,
           signalTiming,
-          diagnostics: validation.diagnostics,
+          diagnostics,
           engine,
           // Snapshot vehicle IDs are one-based indices into the loaded trip list.
           vehicleHues: Uint32Array.from(trips, ({ destinationPlaceId }) =>
@@ -470,7 +565,7 @@ export const useAppStore = create<AppState>((set, get) => {
         run: {
           status: 'paused',
           stale: false,
-          cityVersion: editor.city.version,
+          cityVersion: editor!.city.version,
           timeS,
           counts,
           speed: 1,
@@ -490,16 +585,47 @@ export const useAppStore = create<AppState>((set, get) => {
       // Requests already sent to the replaced engine (the map, inspectors, panels, the test hook
       // reading `session.engine`) get its replies instead of a rejection (TASK-200).
       replaced?.retire();
+      loaded = true;
     } catch (error) {
       engine.terminate();
-      throw error;
+      const opening = get().opening;
+      if (!opening) throw error;
+      const message = error instanceof Error ? error.message : String(error);
+      set({ opening: { ...opening, failed: { stage: current, message } } });
     } finally {
       set({ preview: null });
     }
   }
 
+  /** Opens a city behind the loading screen; `name` and `note` head it. */
+  async function openCity(
+    request: OpenRequest,
+    { name, note, id, play }: { name: string; note?: string; id?: string; play: boolean },
+    transfer?: Transferable[],
+  ) {
+    retry = () => openCity(request, { name, note, id, play });
+    loaded = false;
+    // TASK-529: a bundled city opens playing, except in the test build, whose specs start paused.
+    autoplay = play && import.meta.env.MODE !== 'test';
+    set({
+      opening: {
+        name,
+        note,
+        largeS: id ? largeCities[id] : undefined,
+        view: get().viewMode,
+        download: request.kind === 'url',
+        startMs: performance.now(),
+        stages: {},
+      },
+      background3D: false,
+      ready3D: false,
+    });
+    await perform(() => loadSession(request, transfer));
+    finishOpening();
+  }
+
   return {
-    viewMode: '2d',
+    viewMode: initialView(),
     belowGround: false,
     buildings: true,
     toggleView: () => {
@@ -781,7 +907,56 @@ export const useAppStore = create<AppState>((set, get) => {
     rejectedEdit: [],
     busy: false,
     preview: null,
-    previewShown: () => previewDrawn?.(),
+    previewShown: () => {
+      endStage('map');
+      finishOpening();
+    },
+    opening: null,
+    background3D: false,
+    ready3D: false,
+    watchIn2D: (background = true) => {
+      const { opening, viewMode, toggleView } = get();
+      if (viewMode === '3d') toggleView();
+      set({
+        background3D: background,
+        ...(opening && { opening: { ...opening, failed: undefined } }),
+      });
+      finishOpening(true);
+    },
+    retryOpen: () => void retry?.(),
+    dismissOpening: () => set({ opening: null }),
+    stageProgress: (stage, progress) => {
+      startStage(stage);
+      updateStage(stage, progress);
+    },
+    finishStage: (stage) => {
+      endStage(stage);
+      if (stage === 'view3d') {
+        const { opening, viewMode, background3D } = get();
+        set({ background3D: false, ready3D: background3D && viewMode === '2d' });
+        if (opening?.stages.view3d) finishOpening();
+      }
+    },
+    failStage: (stage, error) => {
+      const message = error instanceof Error ? error.message : String(error);
+      const { opening } = get();
+      set({ background3D: false });
+      if (opening) set({ opening: { ...opening, failed: { stage, message } } });
+      else get().reportError(error);
+    },
+    beginView3D: () => {
+      if (get().opening) return;
+      set({
+        opening: {
+          name: get().session?.project.city.name ?? '',
+          view: '3d',
+          only3D: true,
+          download: false,
+          startMs: performance.now(),
+          stages: {},
+        },
+      });
+    },
     error: null,
     select: (selection) =>
       set({
@@ -811,16 +986,21 @@ export const useAppStore = create<AppState>((set, get) => {
       return changeWalkers({ kind: 'walkers', before, after: walkers }, 'commit');
     },
     reportError: (error) => set({ error: error instanceof Error ? error.message : String(error) }),
-    open: (source = 'freiburg') =>
-      perform(async () => {
-        const result =
-          typeof source === 'string'
-            ? await bundledProject(source)
-            : await openProject(new Uint8Array(await source.arrayBuffer()));
-        if (!result.ok) throw new Error(`${result.file} — ${result.error}`);
-        const { project } = result;
-        await loadSession(project);
-      }),
+    open: async (source = 'freiburg') => {
+      if (get().busy) return;
+      if (typeof source !== 'string') {
+        const bytes = new Uint8Array(await source.arrayBuffer());
+        const name = source.name.replace(/\.cityflows$/, '');
+        return openCity({ kind: 'bytes', bytes }, { name, play: false });
+      }
+      const place = realPlaces.find(({ id }) => id === source);
+      const url = archiveUrl(source);
+      const request: OpenRequest = url
+        ? { kind: 'url', url: new URL(url, location.href).href, airportDay: true }
+        : { kind: 'project', project: generatedBundle(source), airportDay: true };
+      const name = place?.name ?? (request.kind === 'project' ? request.project.city.name : source);
+      return openCity(request, { name, note: place?.note, id: source, play: true });
+    },
     replaceQuestion: null,
     confirmReplace: () => {
       if (!get().session?.undoStack.length) return Promise.resolve(true);
@@ -833,7 +1013,10 @@ export const useAppStore = create<AppState>((set, get) => {
         }),
       );
     },
-    loadProject: (project) => perform(() => loadSession(project)),
+    loadProject: (project) =>
+      get().busy
+        ? Promise.resolve()
+        : openCity({ kind: 'project', project }, { name: project.city.name, play: false }),
     save: () =>
       perform(async () => {
         const { session } = get();

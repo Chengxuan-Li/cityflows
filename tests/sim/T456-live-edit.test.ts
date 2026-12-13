@@ -6,6 +6,7 @@ import type { HostReply, HostWireRequest } from '../../src/host/protocol';
 import type { Command, OperationsPlan, Pattern, Service } from '../../src/schema';
 import { createEngine } from '../../src/sim/engine';
 import { bundledProject } from '../../src/ui/bundled-projects';
+import { prepareCity, type OpenMessage, type OpenRequest } from '../../src/ui/open-city';
 import { limit } from '../timeouts';
 import {
   commuters,
@@ -385,10 +386,27 @@ test(
 
 afterEach(() => vi.unstubAllGlobals());
 
-/** A traffic worker with the engine in it, its bus service on. */
+/** A traffic worker with the engine in it, its bus service on; the open worker (TASK-529) runs
+ * `prepareCity` here. */
 class Worker extends EventTarget {
   engine = createEngine();
-  postMessage(request: HostWireRequest) {
+  readonly opens: boolean;
+  constructor(url: URL | string) {
+    super();
+    this.opens = String(url).includes('open-worker');
+  }
+  postMessage(request: HostWireRequest | OpenRequest) {
+    if (this.opens) {
+      const post = (message: OpenMessage) => {
+        const data = structuredClone(message);
+        queueMicrotask(() => this.dispatchEvent(new MessageEvent('message', { data })));
+      };
+      prepareCity(request as OpenRequest, post).catch((error: Error) =>
+        post({ type: 'error', message: error.message }),
+      );
+      return;
+    }
+    request = request as HostWireRequest;
     let reply: HostReply;
     try {
       reply = { id: request.id, ok: true, result: this.handle(request) };

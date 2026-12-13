@@ -47,7 +47,7 @@ import {
 } from '../render/types';
 import type { PresentationSnapshot } from '../render/vehicle-pose';
 import { Basemap3D } from './basemap';
-import { buildGeometry, buildMapContext, buildPlaces } from './geometry';
+import { buildGeometry, buildGeometryParts, buildMapContext, buildPlaces } from './geometry';
 import { pickLane3D, pickVehicle3D, vehicleScreenPoint } from './picking';
 import { signalMountM, signalRotationY } from './signals';
 import { buildBeacons } from './markings';
@@ -82,7 +82,7 @@ import { buildHalos, buildPools, type LightPoint } from './lights';
 import { tramStopSize } from '../render/tram-stops';
 import { buildVegetation, surfaceTexture, treeDetailM, type TreeLook } from './vegetation';
 import { vegetationClearance, type placeTrees, type Tree } from '../render/vegetation';
-import { placeDetails, type placeStreet } from '../render/street';
+import { placeDetailsParts, type placeStreet } from '../render/street';
 import { buildStreet } from './street';
 import { Vehicles3D } from './vehicles';
 import { buildWalkSignals, Walkers3D } from './walkers';
@@ -93,7 +93,7 @@ import { VehicleDetailView, vehicleShadowLayer } from './vehicle-detail';
 import { buildTerrainGround } from './context';
 import { Parking3D } from './parking';
 import { ParkedCars3D } from './parked-cars';
-import { buildWalk } from './walk';
+import { buildWalkParts } from './walk';
 import { buildFootbridges } from './footbridges';
 import { buildRail, pickRail3D } from './rail';
 import { buildTunnels, markTrench, skipTrench } from './tunnels';
@@ -140,7 +140,7 @@ import { looks, type Element } from './style-looks';
 import { crownTwins, type CrownTwins } from './crowns';
 import { guessedRoofs } from './guessed-roofs';
 import { grassPalette, setGrass } from './grass';
-import { groundCover, groveDensity, modelShrub } from './ground-cover';
+import { groundCoverParts, groveDensity, modelShrub, type groundCover } from './ground-cover';
 import { groveTrees } from './groves';
 import { builtDensity, type BuiltDensity } from './built-density';
 import { lightGrid, type LightGrid } from './light-grid';
@@ -158,7 +158,7 @@ import { fallsAt, weatherLight, weatherOf } from './weather';
 import { Clouds } from './clouds';
 import { Precipitation } from './precipitation';
 import { rooftopProps } from './rooftops';
-import { greenery } from './greenery';
+import { greeneryParts, type greenery } from './greenery';
 import { detailRanges, projector3D, sceneHeights } from './debug-scene';
 
 /** Whether `style` draws roof props and greenery near the camera (docs/decisions/2026-12-08-map-styles.md). */
@@ -167,6 +167,22 @@ function styleExtras(style: MapStyle) {
   return !!extras && (extras.roofs || extras.plants);
 }
 const PIER_COLOUR = 0x95a29c;
+
+/** TASK-529: the parts of a 3D city build (`Scene3D.buildCity`), in order. */
+export const cityParts = [
+  'roads',
+  'rail',
+  'stations',
+  'bus stops and airfield',
+  'overhead lines and parking',
+  'footpaths',
+  'trees',
+  'street furniture',
+  'buildings',
+  'signals',
+  'the ground',
+  'labels',
+];
 
 export class Scene3D {
   private readonly scene = new Scene();
@@ -460,6 +476,20 @@ export class Scene3D {
   }
 
   setCity(city: CompiledCity, source: CityGeometry, terrainEnabled = this.terrainEnabled) {
+    for (const part of this.buildCity(city, source, terrainEnabled)) void part;
+  }
+
+  /** TASK-529: `setCity` a part at a time. It yields the name of each part in `cityParts` as that
+   * part begins, and nothing (`undefined`) within a long part; the city is drawn once it is done,
+   * so the caller can spread the build over frames and the page stays responsive. Nothing else
+   * may be asked of the view between its yields. `precompile`: it ends once the GPU has compiled
+   * the new programs, in parallel (`compileAsync`), and the first frame does not wait for them. */
+  *buildCity(
+    city: CompiledCity,
+    source: CityGeometry,
+    terrainEnabled = this.terrainEnabled,
+    precompile = false,
+  ): Generator<string | undefined> {
     city = paintedCity(city);
     this.terrainEnabled = terrainEnabled;
     if (
@@ -483,16 +513,20 @@ export class Scene3D {
       this.terrainEnabled ? source : { ...source, terrain: undefined },
     );
     this.builtPalette = this.palette;
-    const geometry = (this.geometry = buildGeometry(
+    yield cityParts[0]!;
+    const geometry = (this.geometry = yield* buildGeometryParts(
       city,
       renderedSource,
       Boolean(renderedSource.terrain),
       this.palette,
     ));
+    yield cityParts[1]!;
     const terrain = geometry.heights.terrain;
     const platformPools: LightPoint[] = [];
     this.rail = buildRail(city, renderedSource, geometry.heights);
+    yield;
     this.tunnels = buildTunnels(city, geometry.heights, this.rail.heights);
+    yield;
     const cutting = this.rail.group.getObjectByName('rail cutting footprint');
     if (cutting) markTrench(cutting as Mesh);
     const opensGround = this.tunnels.opensGround || this.rail.opensGround;
@@ -504,6 +538,7 @@ export class Scene3D {
       this.rail.group.add(this.trackDetail.group);
       fadePaint(this.rail.paint.material, this.trackDetail.radius);
     }
+    yield cityParts[2]!;
     this.crossingStates = undefined;
     if (city.rail) {
       const table = trainTimetable(city.rail);
@@ -550,6 +585,7 @@ export class Scene3D {
       );
       this.content.add(this.levelCrossings.group);
     } else this.trains = this.stations = this.tramStops = this.levelCrossings = undefined;
+    yield cityParts[3]!;
     this.busStops = city.transit
       ? new BusStops3D(placeBusStops(city, source), city, geometry.heights)
       : undefined;
@@ -580,6 +616,7 @@ export class Scene3D {
         )
       : undefined;
     if (this.airfieldLights) this.content.add(this.airfieldLights.group);
+    yield cityParts[4]!;
     this.content.add(this.rail.group);
     this.catenary = buildCatenary(city, geometry.heights, this.rail.heights, rise);
     this.catenary.setBelowGround(this.belowGround);
@@ -609,6 +646,7 @@ export class Scene3D {
     }
     this.source = source;
     this.renderedTerrain = this.terrainEnabled;
+    yield cityParts[5]!;
     const add = (shape: BufferGeometry, color: number, shadow = true) => {
       const mesh = new Mesh(shape, new MeshLambertMaterial({ color, side: DoubleSide }));
       mesh.receiveShadow = true;
@@ -644,7 +682,7 @@ export class Scene3D {
       this.content.add(caster);
     }
     const asphalt = add(geometry.surfaces, style.asphalt, !terrain.grid);
-    const walk = buildWalk(city, renderedSource, geometry.heights, this.tunnels.rings);
+    const walk = yield* buildWalkParts(city, renderedSource, geometry.heights, this.tunnels.rings);
     this.walk = {
       sidewalks: add(walk.sidewalks, this.palette.walk.sidewalk, false),
       footways: add(walk.footways, this.palette.walk.footway, false),
@@ -658,8 +696,9 @@ export class Scene3D {
     this.canvas.dataset.footbridges = JSON.stringify(footbridges.counts);
     this.setWalkLayers(this.walkVisibility.sidewalks, this.walkVisibility.footways);
     asphalt.material.map = surfaceTexture('asphalt');
+    yield cityParts[6]!;
     const placementStart = performance.now();
-    const details = placeDetails(city, source);
+    const details = yield* placeDetailsParts(city, source);
     const placed = details.trees;
     this.canvas.dataset.treePlacementMs = String(performance.now() - placementStart);
     this.treeCounts = placed.counts;
@@ -675,6 +714,7 @@ export class Scene3D {
     };
     this.treeLook = '';
     this.buildTrees();
+    yield cityParts[7]!;
     const streetStart = performance.now();
     const furniture = details.street;
     this.streetCounts = furniture.counts;
@@ -703,6 +743,7 @@ export class Scene3D {
     this.canvas.dataset.nightLights = JSON.stringify(
       Object.fromEntries(Object.entries(this.night).map(([key, mesh]) => [key, mesh.count])),
     );
+    yield cityParts[8]!;
     reflect(add(geometry.slabs, 0x899b99));
     const paint = add(geometry.markings, 0xffffff, false);
     paint.material.vertexColors = true;
@@ -751,6 +792,7 @@ export class Scene3D {
     this.surroundings.material.transparent = true;
     this.surroundings.renderOrder = 3;
     this.setSurroundings(this.surroundingsVisible, this.buildingsVisible);
+    yield cityParts[9]!;
     const transform = new Object3D();
     const piers = new InstancedMesh(
       new BoxGeometry(1.2, 1, 1.2),
@@ -821,6 +863,7 @@ export class Scene3D {
     this.content.add(poles, arms, boxes, this.lamps);
     this.walkSignals = buildWalkSignals(city, geometry.heights);
     this.content.add(this.walkSignals.group);
+    yield cityParts[10]!;
     geometry.surfaces.computeBoundingBox();
     const box = geometry.surfaces.boundingBox!;
     if (box.isEmpty()) {
@@ -881,6 +924,7 @@ export class Scene3D {
       this.surroundings.material.forceSinglePass = true;
       this.updateTerrainBackdrop();
     }
+    yield cityParts[11]!;
     this.setBelowGround(this.belowGround);
     this.labels.setCity(city, source, geometry.heights);
     this.updateLabelDataset();
@@ -904,6 +948,15 @@ export class Scene3D {
     this.lightKey = '';
     this.applyLight();
     this.compilePending = true;
+    if (!precompile) return;
+    let compiled = false;
+    const done = () => (compiled = true);
+    // The style's extras (built at the first frame otherwise) are part of what it draws.
+    if (styleExtras(this.styles.selected))
+      yield* this.styleExtrasParts(styleExtras(this.styles.style));
+    yield;
+    this.styles.compileAsync(this.scene, this.styleParts()).then(done, done);
+    while (!compiled) yield;
   }
 
   private currentTreeLook(): TreeLook {
@@ -1092,6 +1145,11 @@ export class Scene3D {
   /** A drawn style's extras within 1.5 km of the camera's target, built again once the target has
    * moved 500 m or the season changed. Seeded by each outline, so a rebuild moves nothing. */
   private updateStyleExtras(visible: boolean) {
+    for (const part of this.styleExtrasParts(visible)) void part;
+  }
+
+  /** TASK-529: `updateStyleExtras`, yielding within its greenery and ground cover. */
+  private *styleExtrasParts(visible: boolean): Generator<undefined> {
     const features = this.source?.context?.features;
     if (!features || !this.geometry) return;
     if (this.density?.features !== features) {
@@ -1146,7 +1204,7 @@ export class Scene3D {
       const clear = this.vegetationClear();
       // The model city's shrubs take its seasonal colours and gather where the groves' noise
       // puts thickets (ground-cover.ts).
-      const plants = greenery(features, groundAt, centre, 1500, season, {
+      const plants = yield* greeneryParts(features, groundAt, centre, 1500, season, {
         clear,
         ...(extras?.groves && {
           shrub: (u: number) => modelShrub(season, u),
@@ -1199,14 +1257,14 @@ export class Scene3D {
         groves: groves?.count ?? 0,
       });
     }
-    this.updateGroundCover(centre, season);
+    yield* this.groundCoverParts(centre, season);
     this.styleExtras!.group.visible = visible && this.surroundingsVisible && this.buildingsVisible;
     this.styleExtras!.roofs.setNight(this.light.artificial);
   }
 
   /** The ground cover, nearer and denser than the other extras: within 450 m of the target, built
    * again once it has moved 200 m. */
-  private updateGroundCover(centre: Vec2, season: Season) {
+  private *groundCoverParts(centre: Vec2, season: Season): Generator<undefined> {
     const extras = this.styleExtras,
       features = this.source?.context?.features;
     const style = this.styles.selected;
@@ -1217,7 +1275,7 @@ export class Scene3D {
     cover?.dispose();
     const terrain = this.geometry.heights.terrain;
     const zone = climateZone(lightPlace(this.visual, this.lightOrigin));
-    const built = groundCover(
+    const built = yield* groundCoverParts(
       features,
       (x, z) => terrain.groundAt(x, z),
       centre,

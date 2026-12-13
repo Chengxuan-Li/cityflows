@@ -71,7 +71,16 @@ export interface GreeneryOptions {
 }
 
 /** Shrubs and flower beds in the green areas within `radiusM` of `focus`. */
-export function greenery(
+export function greenery(...args: Parameters<typeof greeneryParts>) {
+  const parts = greeneryParts(...args);
+  for (;;) {
+    const next = parts.next();
+    if (next.done) return next.value;
+  }
+}
+
+/** TASK-529: `greenery`, yielding before each green area it plants (`Scene3D.buildCity`). */
+export function* greeneryParts(
   features: Features,
   groundAt: (x: number, z: number) => number,
   focus: P,
@@ -112,6 +121,7 @@ export function greenery(
     }
     area = Math.abs(area) / 2;
     if (area < 60) continue;
+    yield;
     k = Math.round(c.x * 13 + c.y * 7) % 100000;
     const ok = (p: P) => inside(ring, p) && !holes.some((h) => inside(h, p));
     const at = (p: P) => new Vector3(p.x, groundAt(p.x, p.y), p.y);

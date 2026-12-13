@@ -20,7 +20,7 @@ import { boundsOf } from './camera';
 import { cityGrades } from './grades';
 import { busLabels } from './marking-geometry';
 import type { CityGeometry } from './types';
-import { placeTrees, type Tree } from './vegetation';
+import { placeTreesParts, type placeTrees, type Tree } from './vegetation';
 import { paintedCity } from './road-paint';
 
 export interface StreetLamp {
@@ -182,13 +182,22 @@ const placements = new WeakMap<
 /** TASK-198: a city's trees and street furniture, placed once for both views (the landing
  *  city's 3D view would otherwise place them again after the 2D view did). */
 export function placeDetails(city: CompiledCity, source: CityGeometry) {
+  const parts = placeDetailsParts(city, source);
+  for (;;) {
+    const next = parts.next();
+    if (next.done) return next.value;
+  }
+}
+
+/** TASK-529: `placeDetails` in parts, for a caller that spreads it over frames. */
+export function* placeDetailsParts(city: CompiledCity, source: CityGeometry) {
   city = paintedCity(city);
   let bySource = placements.get(city);
   if (!bySource) placements.set(city, (bySource = new WeakMap()));
   let placed = bySource.get(source);
   if (!placed) {
-    const trees = placeTrees(city, treeContext(source));
-    placed = { trees, street: placeStreet(city, source, trees.trees) };
+    const trees = yield* placeTreesParts(city, treeContext(source));
+    placed = { trees, street: yield* placeStreetParts(city, source, trees.trees) };
     bySource.set(source, placed);
   }
   return placed;
@@ -299,7 +308,20 @@ export function parkingBandEdge(
 }
 
 /** Immutable render data only: neither canonical entities nor compiled arrays are written. */
-export function placeStreet(city: CompiledCity, source: CityGeometry, trees: readonly Tree[]) {
+export function placeStreet(...args: Parameters<typeof placeStreetParts>) {
+  const parts = placeStreetParts(...args);
+  for (;;) {
+    const next = parts.next();
+    if (next.done) return next.value;
+  }
+}
+
+/** TASK-529: `placeStreet`, yielding every 50 lamps and every 20 roads. */
+export function* placeStreetParts(
+  city: CompiledCity,
+  source: CityGeometry,
+  trees: readonly Tree[],
+) {
   city = paintedCity(city);
   const features = source.context?.features ?? [];
   const { roadGrades, nodeGrades } = cityGrades(city);
@@ -319,7 +341,8 @@ export function placeStreet(city: CompiledCity, source: CityGeometry, trees: rea
   // OSM lamps have no road ID. Associate nearby carriageway edges for display grade/height.
   // TASK-206: a road whose surface box is beyond the best distance so far cannot be nearer.
   const surfaceBoxes = city.roads.map((road) => boundsOf(road.surface));
-  for (const lamp of lamps) {
+  for (const [i, lamp] of lamps.entries()) {
+    if (i % 50 === 49) yield;
     let best = 2.5;
     for (const road of city.roads) {
       if (roadGrades[road.idx]! < 0) continue;
@@ -460,6 +483,7 @@ export function placeStreet(city: CompiledCity, source: CityGeometry, trees: rea
   const signCounts = { no: 0, destination: 0, delivery: 0, private: 0 };
   let labels = 0;
   for (const road of city.roads) {
+    if (road.idx % 20 === 19) yield;
     labels += busLabels(city, road, source).length;
     const rules: SignRule[] = [];
     // TASK-432: a lot's own junction (inside the lot, reached only by service roads: its aisles

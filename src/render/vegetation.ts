@@ -162,7 +162,17 @@ export function vegetationClearance(
 }
 
 /** Pure display geometry. Exclusions test the whole canopy, including imported trees. */
-export function placeTrees(city: CompiledCity, source: CityGeometry) {
+export function placeTrees(...args: Parameters<typeof placeTreesParts>) {
+  const parts = placeTreesParts(...args);
+  for (;;) {
+    const next = parts.next();
+    if (next.done) return next.value;
+  }
+}
+
+/** TASK-529: `placeTrees`, yielding every 200 points, 20 roads and 500 tries in a green area, so a caller can spread
+ * it over frames (`placeDetailsParts`). */
+export function* placeTreesParts(city: CompiledCity, source: CityGeometry) {
   const trees: Tree[] = [];
   const counts = { osm: 0, row: 0, wood: 0, scrub: 0, park: 0, street: 0 };
   let generated = 0,
@@ -227,11 +237,14 @@ export function placeTrees(city: CompiledCity, source: CityGeometry) {
         ? 'needleleaved'
         : 'broadleaved',
   });
-  features.forEach((feature, i) => {
+  for (const [i, feature] of features.entries()) {
+    if (i % 200 === 199) yield;
     if (feature.kind === 'point') add(make(feature.pos, 'osm', root.derive(`point:${i}`), feature));
-  });
-  features.forEach((feature, i) => {
-    if (feature.kind !== 'line' || feature.class !== 'tree_row') return;
+  }
+  yield;
+  for (const [i, feature] of features.entries()) {
+    if (feature.kind !== 'line' || feature.class !== 'tree_row') continue;
+    yield;
     const lengths = cumulativeLengths(feature.line),
       rng = root.derive(`row:${i}`);
     for (let s = 0; s <= lengths.at(-1)!; s += feature.spacingM ?? 8) {
@@ -241,7 +254,7 @@ export function placeTrees(city: CompiledCity, source: CityGeometry) {
       }
       add(make(pointAtDistance(feature.line, lengths, s), 'row', rng));
     }
-  });
+  }
   const corridors = new Map<string, typeof city.roads>();
   for (const road of city.roads)
     if (road.corridorId) {
@@ -251,7 +264,9 @@ export function placeTrees(city: CompiledCity, source: CityGeometry) {
   // Street trees stand on the ground: none along bridges, tunnels or the ramps onto them, where
   // a ground-level tree would grow through a deck (seen in 3D at the TASK-105 merge).
   const { nodeGrades, roadGrades } = cityGrades(city);
+  let visited = 0;
   for (const road of [...city.roads].sort((a, b) => a.id.localeCompare(b.id))) {
+    if (++visited % 20 === 0) yield;
     if (!['residential', 'tertiary', 'secondary', 'primary'].includes(road.roadClass)) continue;
     if (roadGrades[road.idx] || nodeGrades[road.from] || nodeGrades[road.to]) continue;
     const half = road.surface.length / 2;
@@ -283,10 +298,11 @@ export function placeTrees(city: CompiledCity, source: CityGeometry) {
       }
     }
   }
-  features.forEach((feature, i) => {
-    if (feature.kind !== 'area' || feature.class !== 'green') return;
+  for (const [i, feature] of features.entries()) {
+    if (feature.kind !== 'area' || feature.class !== 'green') continue;
     const sub = feature.sub;
-    if (!['wood', 'forest', 'scrub', 'park'].includes(sub ?? '')) return;
+    if (!['wood', 'forest', 'scrub', 'park'].includes(sub ?? '')) continue;
+    yield;
     const kind = sub === 'scrub' ? 'scrub' : sub === 'park' ? 'park' : 'wood';
     const density = kind === 'wood' ? 40 : kind === 'scrub' ? 60 : 300;
     const area =
@@ -305,6 +321,7 @@ export function placeTrees(city: CompiledCity, source: CityGeometry) {
     }
     let placed = 0;
     for (let attempt = 0; placed < target && attempt < Math.min(target, 60000) * 40; attempt++) {
+      if (attempt % 500 === 499) yield;
       if (generated >= 60000) {
         capped = true;
         break;
@@ -317,7 +334,7 @@ export function placeTrees(city: CompiledCity, source: CityGeometry) {
         continue;
       if (add(tree, Math.sqrt(density) * 0.7)) placed++;
     }
-  });
+  }
   return { trees, counts, capped };
 }
 
