@@ -47,14 +47,14 @@ test('@smoke V109 pitched roofs, details and hidden buildings on terrain preserv
     const boxes = await canvas.screenshot({ path: info.outputPath(`${name}-boxes.png`) });
     expect(detailed.equals(boxes)).toBe(false);
     expect(await canvas.getAttribute('data-build-ms')).toBe(built);
-    await page.getByLabel('Buildings', { exact: true }).uncheck();
-    await expect(canvas).toHaveAttribute('data-buildings', '0');
     await toggleLayers(page);
+    await layers.getByLabel('Buildings', { exact: true }).uncheck();
+    await expect(canvas).toHaveAttribute('data-buildings', '0');
     await expect(details).toHaveCount(0);
     await toggleLayers(page);
     await canvas.screenshot({ path: info.outputPath(`${name}-no-buildings.png`) });
-    await page.getByLabel('Buildings', { exact: true }).check();
     await toggleLayers(page);
+    await layers.getByLabel('Buildings', { exact: true }).check();
     await details.check();
     await toggleLayers(page);
     await expect(canvas).toHaveAttribute('data-building-details', 'true');

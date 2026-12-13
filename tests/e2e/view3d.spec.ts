@@ -1,5 +1,14 @@
 import { expect, test, type Page } from '@playwright/test';
-import { button, clockTimeS, importOsm, metrics, pageErrors, toggleLayers } from './helpers';
+import {
+  button,
+  clockTimeS,
+  importOsm,
+  metrics,
+  pageErrors,
+  toggleLayers,
+  seeBelowGround,
+  showCheck,
+} from './helpers';
 
 test.use({ reducedMotion: 'no-preference' });
 
@@ -63,6 +72,8 @@ test('@smoke V98 Munich switches views, keeps playback and camera centre, and se
   // TASK-162: the OSM tiles are off by default.
   await expect(map3D).toHaveAttribute('data-tiles', '0');
   await expect.poll(() => map3D.getAttribute('data-crossings').then(Number)).toBeGreaterThan(0);
+  // TASK-531: the 3D Buildings box sits in Show's Buildings and nature group.
+  await toggleLayers(page);
   const buildings = page.getByLabel('Buildings', { exact: true });
   await expect(buildings).toBeChecked();
   const buildingCount = Number(await map3D.getAttribute('data-buildings'));
@@ -76,7 +87,6 @@ test('@smoke V98 Munich switches views, keeps playback and camera centre, and se
   await buildings.check();
   await expect(map3D).toHaveAttribute('data-buildings', String(buildingCount));
   await expect(map3D).toHaveAttribute('data-build-ms', buildMs!);
-  await toggleLayers(page);
   const layers = page.getByRole('region', { name: 'Map layers' });
   await layers.getByLabel('Basemap', { exact: true }).check();
   await expect.poll(() => map3D.getAttribute('data-tiles').then(Number)).toBeGreaterThan(0);
@@ -97,8 +107,8 @@ test('@smoke V98 Munich switches views, keeps playback and camera centre, and se
   const entered = await page.evaluate(() => window.cityflows!.view3D!()!.centre);
   expect(Math.hypot(entered.x - centre.x, entered.y - centre.y)).toBeLessThan(0.01);
   const beforePixel = await page.evaluate(() => window.cityflows!.view3D!()!);
-  await buildings.uncheck();
   await toggleLayers(page);
+  await buildings.uncheck();
   await layers.getByLabel('Places', { exact: true }).uncheck();
   // A grass patch clear of roads/buildings must cover the solid blue tile stub.
   await page.evaluate(() => window.cityflows!.setView3D!({ x: 595.8, y: -277.3 }, 8, 85));
@@ -112,10 +122,10 @@ test('@smoke V98 Munich switches views, keeps playback and camera centre, and se
   ).toBeGreaterThan(20);
   await layers.getByLabel('Surroundings', { exact: true }).check();
   await layers.getByLabel('Places', { exact: true }).check();
-  await toggleLayers(page);
   await buildings.check();
+  await toggleLayers(page);
   await page.evaluate((view) => window.cityflows!.setView3D!(view.centre, view.zoom), beforePixel);
-  await page.getByLabel('See below ground').check();
+  await seeBelowGround(page);
   const start = (await metrics(page)).timeS;
   await button(page, 'Play').click();
   await expect.poll(() => clockTimeS(page)).toBeGreaterThan(start);
@@ -146,7 +156,7 @@ test('@smoke V98 Munich switches views, keeps playback and camera centre, and se
     await button(page, 'Close inspector').click();
   }
   // Pan through MapControls and hand the resulting ground target back to 2D.
-  await buildings.uncheck();
+  await showCheck(page, 'Buildings', false);
   const box = (await map3D.boundingBox())!;
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
   await page.mouse.down();
@@ -170,9 +180,11 @@ test('@smoke V98 Munich switches views, keeps playback and camera centre, and se
   // Returning to 3D must not carry the previous pan's damping into the new target.
   await page.keyboard.press('v');
   await expect(map3D).toBeVisible();
-  await expect(buildings).not.toBeChecked();
   await expect(map3D).toHaveAttribute('data-buildings', '0');
+  await toggleLayers(page);
+  await expect(buildings).not.toBeChecked();
   await buildings.check();
+  await toggleLayers(page);
   await page.waitForTimeout(500);
   const restored = await page.evaluate(() => window.cityflows!.view3D!()!.centre);
   expect(Math.hypot(restored.x - leaving.centre.x, restored.y - leaving.centre.y)).toBeLessThan(

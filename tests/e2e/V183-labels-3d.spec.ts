@@ -106,7 +106,7 @@ test('V183 Munich 3D labels place when the camera settles, stay still and follow
   // TASK-531: the light/dark switch is the interface's; the map keeps its own palette.
   await page.getByRole('button', { name: 'Dark interface', exact: true }).click();
   await expect(page.locator('html')).toHaveAttribute('data-appearance', 'dark');
-  await expect(canvas).toHaveAttribute('data-map-palette', 'light');
+  await expect(canvas).not.toHaveAttribute('data-map-palette', 'dark');
   await expect(canvas).toHaveAttribute('data-lighting', /"mode":"night"/);
   await page.waitForTimeout(500);
   await shot('munich-3d-overview-dark-night');

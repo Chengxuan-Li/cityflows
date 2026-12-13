@@ -152,7 +152,9 @@ export function ShowPage() {
     <section id="layers" className="show-page" aria-label="Map layers">
       {groups.map(({ key, title, layers: all }) => {
         const shown = all.filter(available);
-        if (!shown.length) return null;
+        // See below ground stays reachable in 3D when a city has no transit layer.
+        const extra = view3d && (key === 'transit' || (key === 'nature' && hasBuildings));
+        if (!shown.length && !extra) return null;
         const on = shown.filter((layer) => layers[layer]).length;
         return (
           <PanelDisclosure
@@ -160,20 +162,26 @@ export function ShowPage() {
             open={Boolean(expanded[`show.${key}`])}
             onToggle={() => toggleExpanded(`show.${key}`)}
             title={title}
-            note={`${on} of ${shown.length}`}
-            sub={shown
-              .map((layer, index) => (index ? lower(labels[layer]!) : labels[layer]))
-              .join(', ')}
+            note={shown.length ? `${on} of ${shown.length}` : undefined}
+            sub={
+              shown.length
+                ? shown
+                    .map((layer, index) => (index ? lower(labels[layer]!) : labels[layer]))
+                    .join(', ')
+                : '3D view'
+            }
             trailing={
-              <input
-                type="checkbox"
-                role="switch"
-                aria-label={`All ${title.toLowerCase()} layers`}
-                checked={on > 0}
-                onChange={() =>
-                  setLayers(Object.fromEntries(shown.map((layer) => [layer, on === 0])))
-                }
-              />
+              shown.length > 0 && (
+                <input
+                  type="checkbox"
+                  role="switch"
+                  aria-label={`All ${title.toLowerCase()} layers`}
+                  checked={on > 0}
+                  onChange={() =>
+                    setLayers(Object.fromEntries(shown.map((layer) => [layer, on === 0])))
+                  }
+                />
+              )
             }
           >
             {shown.map((layer) => (
@@ -191,7 +199,12 @@ export function ShowPage() {
             )}
             {key === 'transit' && view3d && (
               <label className="check-row">
-                <input type="checkbox" checked={belowGround} onChange={toggleBelowGround} />
+                <input
+                  type="checkbox"
+                  aria-label="See below ground"
+                  checked={belowGround}
+                  onChange={toggleBelowGround}
+                />
                 See below ground
                 <small>Tunnels, stations</small>
               </label>
