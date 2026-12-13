@@ -369,7 +369,9 @@ export function importContext(
         : [[outer, ...holes]];
     });
   };
-  for (const source of polygonSources(data, (tag) => areaClass(tag) !== undefined)) {
+  for (const source of polygonSources(data, (tag) => areaClass(tag) !== undefined, {
+    ownInners: true,
+  })) {
     if (omitLots && surfaceLot(source.tag)) continue;
     for (const rings of areas(source)) {
       const tag = source.tag;

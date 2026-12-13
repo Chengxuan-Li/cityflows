@@ -468,7 +468,7 @@ export function surfaceCall(
 const surroundingsGlsl = `
 #ifdef CF_SURFACES
 float cfwPaved = abs(vSurfaceIndex - 4.0) < 0.5 || abs(vSurfaceIndex - 6.0) < 0.5 ? 1.0 : 0.0;
-float cfwOpenWater = step(6.5, vSurfaceIndex);
+float cfwOpenWater = step(6.5, vSurfaceIndex) * step(vSurfaceIndex, 7.5);
 #else
 float cfwPaved = 0.0;
 float cfwOpenWater = 0.0;

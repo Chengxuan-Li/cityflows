@@ -26,6 +26,8 @@ import type { Vec2 } from '../geo/vec2';
 import type { ContextFeature } from '../schema';
 import { groundSurface, surfaceGrain, type Surface } from '../render/vegetation';
 import { grassGlsl, grassUniforms } from './grass';
+import { COVER_SURFACE, coverGlsl, coverUniforms } from './land-cover';
+import { coverAxis, landCoverOf } from '../render/land-cover';
 import {
   areaColour,
   contextDrawOrder,
@@ -652,25 +654,34 @@ export function* buildContextSteps(
     }
     const surface = feature.kind === 'area' ? groundSurface(feature) : undefined;
     // 5 and 6: residential and hard land use (the model city's ground; Standard draws them plain);
-    // 7 (`waterSurface`): open water.
+    // 7 (`waterSurface`): open water; from `COVER_SURFACE` up, a land cover kind (land-cover.ts),
+    // drawn procedurally along its area's long axis (`coverAxis`).
     const hard = ['commercial', 'retail', 'industrial', 'railway', 'construction'];
+    const cover = feature.kind === 'area' ? landCoverOf(feature) : undefined;
     const surfaceIndex = isWater(feature)
       ? waterSurface
-      : surface
-        ? ['grass', 'meadow', 'forest', 'pavement'].indexOf(surface) + 1
-        : feature.kind === 'area' && feature.class === 'landuse'
-          ? hard.includes(feature.sub ?? '')
-            ? 6
-            : feature.sub === 'residential'
-              ? 5
-              : 0
-          : 0;
+      : cover
+        ? COVER_SURFACE + cover.index
+        : surface
+          ? ['grass', 'meadow', 'forest', 'pavement'].indexOf(surface) + 1
+          : feature.kind === 'area' && feature.class === 'landuse'
+            ? hard.includes(feature.sub ?? '')
+              ? 6
+              : feature.sub === 'residential'
+                ? 5
+                : 0
+            : 0;
     const p = geometry.getAttribute('position');
     // TASK-523: the grain is laid by world position (`groundMaterial`), not by uv.
     if (geometry.getAttribute('uv')) geometry.deleteAttribute('uv');
     geometry.setAttribute(
       'surfaceIndex',
       new Float32BufferAttribute(new Float32Array(p.count).fill(surfaceIndex), 1),
+    );
+    const axis = cover && feature.kind === 'area' ? coverAxis(feature.rings[0]!) : 0;
+    geometry.setAttribute(
+      'coverAxis',
+      new Float32BufferAttribute(new Float32Array(p.count).fill(axis), 1),
     );
     ground.push(paint(geometry, color));
   }
@@ -743,19 +754,22 @@ export function groundMaterial(farGreen = false) {
   });
   setGroundTier(material, groundTier.context);
   material.onBeforeCompile = (shader) => {
-    Object.assign(shader.uniforms, grassUniforms, { groundGrains: { value: groundGrains() } });
+    Object.assign(shader.uniforms, grassUniforms, coverUniforms(), {
+      groundGrains: { value: groundGrains() },
+    });
     shader.vertexShader =
-      'attribute float surfaceIndex; varying float vSurfaceIndex; varying vec2 vGroundXZ;\n' +
+      'attribute float surfaceIndex, coverAxis; varying float vSurfaceIndex, vCoverAxis; varying vec2 vGroundXZ;\n' +
       shader.vertexShader.replace(
         '#include <begin_vertex>',
-        '#include <begin_vertex>\nvSurfaceIndex = surfaceIndex;\nvGroundXZ = (modelMatrix * vec4(transformed, 1.0)).xz;',
+        '#include <begin_vertex>\nvSurfaceIndex = surfaceIndex;\nvCoverAxis = coverAxis;\nvGroundXZ = (modelMatrix * vec4(transformed, 1.0)).xz;',
       );
-    // Lawns and meadows: the place's procedural grass (grass.ts), kept at the palette green's
-    // brightness so the map's light and dark palettes hold; the other surfaces their grain.
+    // Land cover, lawns and meadows: procedural (land-cover.ts, grass.ts) in their own colour, so
+    // the map's light and dark palettes hold; the other surfaces their grain.
     shader.fragmentShader =
-      '#define CF_SURFACES\nvarying float vSurfaceIndex; varying vec2 vGroundXZ;\n' +
+      '#define CF_SURFACES\nvarying float vSurfaceIndex, vCoverAxis; varying vec2 vGroundXZ;\n' +
       'uniform sampler2DArray groundGrains;\n' +
       grassGlsl +
+      coverGlsl +
       '\n' +
       shader.fragmentShader.replace(
         '#include <map_fragment>',
@@ -763,14 +777,16 @@ export function groundMaterial(farGreen = false) {
         // halved, so up to two texels a pixel it is drawn texel by texel as before (the near
         // look) and the mipmaps take over beyond.
         `vec2 grainUv = vGroundXZ / 2.56, grainDx = 0.5 * dFdx(grainUv), grainDy = 0.5 * dFdy(grainUv);
-        if (vSurfaceIndex > 0.5 && vSurfaceIndex < 2.5) {
-          vec3 g = grassColour(vGroundXZ, step(1.5, vSurfaceIndex));
-          float own = dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722));
-          float lush = dot(grassLush, vec3(0.2126, 0.7152, 0.0722));
+        // Land cover (land-cover.ts): its colour, over the place's grass for a grassy kind, and its
+        // pattern; a lawn or meadow of no kind, the grass in its colour.
+        if (vSurfaceIndex > ${COVER_SURFACE - 0.5} || (vSurfaceIndex > 0.5 && vSurfaceIndex < 2.5)) {
+          vec3 g = vSurfaceIndex > ${COVER_SURFACE - 0.5}
+            ? cfCoverGround(diffuseColor.rgb, vSurfaceIndex, vGroundXZ, vCoverAxis)
+            : grassTinted(diffuseColor.rgb, vGroundXZ, step(1.5, vSurfaceIndex));
           diffuseColor.rgb = ${
             farGreen
-              ? 'mix(g * own / max(lush, 1e-3), diffuseColor.rgb, smoothstep(3.0, 12.0, length(fwidth(vGroundXZ))))'
-              : 'g * own / max(lush, 1e-3)'
+              ? 'mix(g, diffuseColor.rgb, smoothstep(3.0, 12.0, length(fwidth(vGroundXZ))))'
+              : 'g'
           };
         } else
           // Across, 63 of the 64 texels as the atlas before (the same texels close up).
