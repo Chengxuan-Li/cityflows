@@ -52,3 +52,22 @@ same; state hashes unchanged).
 `npm run check`; `test:e2e:light`; `test:city`; `test:traffic:light`; `qa-production`, `freiburg-landing`,
 `qa-framing`, `qa-mobile`, `qa-phone-sheet`, the T527 case and `T530-landing`. Screenshots in
 `D:/cityflows-wt/531-shots/`.
+
+## Result (2026-12-13)
+
+Built as specified, with these differences from the mockup and `inventory.html`:
+
+- The details panel floats at the map's left as in the mockup, so it can cover the city's western edge; the map
+  does not move when it opens. Under 1000 px the details (280 px) and the panel (300 px) narrow.
+- A preview build's top bar holds the project, history and tools too: its page tabs show glyphs from 1480 px and
+  the city's name gives way to the mark (still read out) from 1320 px, so a 1280 px window keeps every edit control
+  in the bar; the tools become a pop-up under 1240 px, the file actions and history go into » under 1080 and
+  1000 px.
+- Windows lit and Window brightness stay two sliders (row 92 asks for one); the clock keeps its tenths, small.
+- The map keeps its light palette: the interface switch never changes the city (the old dark map palette is not
+  reachable from the UI).
+- The public build has no New button (Cities goes back to the front page); the flight board still shows in the
+  details at an airport on a computer, and Data › Flights opens it.
+- The layer once called "Shadows" (grade shading) reads "Grade shading"; Fixed time is a switch under More › Sun
+  and place.
+- The Data plots are compact (38 units high) and refresh every 3 s; there is no Refresh button.

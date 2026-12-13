@@ -116,9 +116,8 @@ test('layer toggles leave the simulation unchanged; minute charts show the morni
   await expect(layers).toBeHidden();
   await (await toolbarAction(page, 'Restart')).click();
   await data(page);
-  await expect(
-    chart.getByText('Run for a simulated minute, then refresh to see the curves.'),
-  ).toBeVisible();
+  // TASK-531: the plots refresh themselves while Data is open.
+  await expect(chart.getByText('Run for a simulated minute to see the curves.')).toBeVisible();
   expect(errors).toEqual([]);
 });
 
