@@ -20,7 +20,8 @@ import {
 import type { Vec2 } from '../geo/vec2';
 import type { CompiledCity, CWalkLink } from '../network';
 import type { CityGeometry } from '../render/types';
-import { walkGeometry, type WalkShape } from '../render/walk-geometry';
+import { walkGeometrySteps, type WalkShape } from '../render/walk-geometry';
+import { finish, type Steps } from './steps';
 import type { ContextAreaFeature, ContextFeature, HandrailSide } from '../schema';
 import { roadSurfaceAt, type cityHeights } from './heights';
 import { walkHeight } from './walk';
@@ -152,11 +153,14 @@ interface Model {
 
 const models = new WeakMap<Heights, { source: CityGeometry; model: Model }>();
 
-function model(city: CompiledCity, source: CityGeometry, heights: Heights): Model {
+/** The footbridge model (walk shapes, floors, canopies), a piece at a time (steps.ts): on a
+ * large place the walk shapes under it held the 3D build's longest task, 3.4 s (TASK-523). */
+function* modelSteps(city: CompiledCity, source: CityGeometry, heights: Heights): Steps<Model> {
   const cached = models.get(heights);
   if (cached?.source === source) return cached.model;
   const ground = (p: Vec2) => heights.terrain.groundAt(p.x, p.y);
-  const shapes = walkGeometry(city, source);
+  const shapes = yield* walkGeometrySteps(city, source);
+  let done = 0;
   const floors: Floor[] = [];
   const bridges: Way[] = [],
     cuts: Way[] = [],
@@ -164,6 +168,7 @@ function model(city: CompiledCity, source: CityGeometry, heights: Heights): Mode
     flights: Way[] = [],
     coveredGround: Way[] = [];
   for (const shape of shapes) {
+    if (++done % 512 === 0) yield;
     const l = shape.link;
     const z = walkHeight(city, heights, l);
     const bridge = isFootbridge(city, l);
@@ -195,6 +200,7 @@ function model(city: CompiledCity, source: CityGeometry, heights: Heights): Mode
       coveredGround.push(way);
   }
   for (const road of city.roads) {
+    if (++done % 1024 === 0) yield;
     const ring = closed(road.surface);
     floors.push({
       box: bounds(ring),
@@ -204,6 +210,7 @@ function model(city: CompiledCity, source: CityGeometry, heights: Heights): Mode
     });
   }
   for (const node of city.nodes) {
+    if (++done % 1024 === 0) yield;
     if (node.outline.length < 3) continue;
     const ring = closed(node.outline);
     floors.push({
@@ -227,6 +234,7 @@ function model(city: CompiledCity, source: CityGeometry, heights: Heights): Mode
   }
   const roofs: ContextAreaFeature[] = [];
   for (const f of source.context?.features ?? []) {
+    if (++done % 2048 === 0) yield;
     if (f.kind !== 'area' || f.class !== 'building') continue;
     if (f.sub === 'roof') {
       roofs.push(f);
@@ -241,10 +249,12 @@ function model(city: CompiledCity, source: CityGeometry, heights: Heights): Mode
       building: true,
     });
   }
+  yield;
   const floorIndex = new Flatbush(Math.max(1, floors.length));
   for (const floor of floors) floorIndex.add(...floor.box);
   if (!floors.length) floorIndex.add(0, 0, 0, 0);
   floorIndex.finish();
+  yield;
   const open = (city.rail?.tracks ?? []).filter((t) => !t.tunnel);
   const tracks = open.flatMap((t) => t.line.slice(1).map((b, i) => [t.line[i]!, b]));
   const trackDecks = open.flatMap((t) =>
@@ -274,6 +284,7 @@ function model(city: CompiledCity, source: CityGeometry, heights: Heights): Mode
   // stands `canopyM` above the deck instead of the importer's default 3 m above the ground.
   const reach = footbridgeSize.canopyReachM;
   for (const roof of roofs) {
+    if (++done % 64 === 0) yield;
     const ring = closed(roof.rings[0]!);
     const [x0, y0, x1, y1] = bounds(ring);
     const decks = floorIndex.search(x0 - reach, y0 - reach, x1 + reach, y1 + reach).filter((i) => {
@@ -309,13 +320,18 @@ function model(city: CompiledCity, source: CityGeometry, heights: Heights): Mode
 }
 
 /** The context features with each footbridge canopy raised over its deck (TASK-262). */
-export function liftCanopies(
+export function liftCanopies(...args: Parameters<typeof liftCanopiesSteps>): ContextFeature[] {
+  return finish(liftCanopiesSteps(...args));
+}
+
+/** `liftCanopies` a piece at a time (steps.ts, TASK-523). */
+export function* liftCanopiesSteps(
   city: CompiledCity,
   source: CityGeometry,
   heights: Heights,
   features: ContextFeature[],
-): ContextFeature[] {
-  const { canopies } = model(city, source, heights);
+): Steps<ContextFeature[]> {
+  const { canopies } = yield* modelSteps(city, source, heights);
   if (!canopies.size) return features;
   return features.map((f) =>
     f.kind === 'area' && canopies.has(f) ? { ...f, minHeightM: canopies.get(f)! } : f,
@@ -357,8 +373,15 @@ export interface FootbridgeCounts {
 
 /** Decks with depth and fascias, railings along open edges, piers and canopy posts; TASK-275:
  * railings by the mapped `handrail`, and a light canopy over covered ways with nothing over them. */
-export function buildFootbridges(city: CompiledCity, source: CityGeometry, heights: Heights) {
-  const m = model(city, source, heights);
+export function buildFootbridges(...args: Parameters<typeof buildFootbridgesSteps>) {
+  return finish(buildFootbridgesSteps(...args));
+}
+
+/** `buildFootbridges` a part at a time (steps.ts): 0.3 s of the 3D build in one task on a large
+ * place (TASK-523). */
+export function* buildFootbridgesSteps(city: CompiledCity, source: CityGeometry, heights: Heights) {
+  const m = yield* modelSteps(city, source, heights);
+  let done = 0;
   const size = footbridgeSize;
   const ground = (p: Vec2) => heights.terrain.groundAt(p.x, p.y);
   /** TASK-518: what a deck's edge drops to, the drawn water surface where it is below the ground. */
@@ -594,6 +617,7 @@ export function buildFootbridges(city: CompiledCity, source: CityGeometry, heigh
     }
   };
   for (const way of m.bridges) {
+    if (++done % 32 === 0) yield;
     const { shape, z, handrail } = way;
     const raised = (p: Vec2) => z(p) - ground(p);
     const l = shape.link;
@@ -657,6 +681,7 @@ export function buildFootbridges(city: CompiledCity, source: CityGeometry, heigh
   }
   // TASK-275: stair flights off the decks carry their mapped handrails on the sides it names.
   for (const way of m.flights) {
+    if (++done % 32 === 0) yield;
     const { shape, z, handrail } = way;
     counts.handrailLinks++;
     let run = false;
@@ -680,6 +705,7 @@ export function buildFootbridges(city: CompiledCity, source: CityGeometry, heigh
   // paving is cut square to the link where open runs begin and end.
   const top = size.canopyM + size.lightCanopyDepthM;
   for (const way of [...m.bridges.filter((w) => w.covered), ...m.coveredGround]) {
+    if (++done % 32 === 0) yield;
     const { shape, z } = way;
     const l = shape.link;
     counts.coveredLinks++;
@@ -795,6 +821,7 @@ export function buildFootbridges(city: CompiledCity, source: CityGeometry, heigh
   // the river wall seldom leave, and a dip of at most 1.4 m reads as a wall.
   const open: number[] = [];
   for (const { shape, z } of m.cuts) {
+    if (++done % 32 === 0) yield;
     // The ground opens only over paving below it (within 2 cm), split to 0.5 m so the opening
     // follows the dip: where the paving is still above the ground the ground stays, so no gap shows
     // under the paving's edge at the cut's ends.
@@ -867,6 +894,7 @@ export function buildFootbridges(city: CompiledCity, source: CityGeometry, heigh
     railToM = 0.5;
   const pointKey = (p: Vec2) => `${Math.round(p.x * 1000)},${Math.round(p.y * 1000)}`;
   for (const { shape, z } of m.ramps) {
+    if (++done % 32 === 0) yield;
     const pieces: WallPiece[] = [];
     boundary(
       shape,
@@ -971,6 +999,7 @@ export function buildFootbridges(city: CompiledCity, source: CityGeometry, heigh
       }
   }
   // Bridges: groups of raised ways joined at a raised walk node (not through the ground).
+  yield;
   const parent = new Map<string, string>();
   const find = (key: string): string => {
     const up = parent.get(key);
@@ -982,6 +1011,7 @@ export function buildFootbridges(city: CompiledCity, source: CityGeometry, heigh
   const nodeKey = (l: CWalkLink, node: number) =>
     city.walk.nodes[node]!.layer > 0 ? `${node}` : `${node}@${l.idx}`;
   for (const { shape } of m.bridges) {
+    if (++done % 32 === 0) yield;
     const a = find(nodeKey(shape.link, shape.link.from)),
       b = find(nodeKey(shape.link, shape.link.to));
     if (a !== b) parent.set(a, b);
@@ -994,6 +1024,7 @@ export function buildFootbridges(city: CompiledCity, source: CityGeometry, heigh
   // deck spans them; none inside a building (it carries the deck), on a stair flight or along
   // stairs.
   const piers: { p: Vec2; base: number; top: number; heading: number; widthM: number }[] = [];
+  yield;
   const pierGrid = new Map<string, Vec2[]>();
   const near = (p: Vec2) => {
     const cell = size.pierMergeM;
@@ -1029,6 +1060,7 @@ export function buildFootbridges(city: CompiledCity, source: CityGeometry, heigh
     end: boolean;
   }[] = [];
   for (const { shape, z } of m.bridges) {
+    if (++done % 32 === 0) yield;
     const l = shape.link;
     if (l.kind === 'steps') continue;
     const at = (s: number) => pointOn(l, s);
@@ -1058,6 +1090,7 @@ export function buildFootbridges(city: CompiledCity, source: CityGeometry, heigh
   }
   candidates.sort((a, b) => Number(b.end) - Number(a.end));
   for (const c of candidates) {
+    if (++done % 32 === 0) yield;
     for (let offset = 0; offset <= size.pierSlideM; offset += 0.5) {
       const options = offset ? [c.s - offset, c.s + offset] : [c.s];
       const s = options.find((s) => {
@@ -1086,6 +1119,7 @@ export function buildFootbridges(city: CompiledCity, source: CityGeometry, heigh
     }
   }
   counts.piers = piers.length;
+  yield;
   const group = new Group();
   group.name = 'footbridges';
   const mesh = (positions: Floats, color: number, shadow: boolean) => {
@@ -1149,12 +1183,14 @@ export function buildFootbridges(city: CompiledCity, source: CityGeometry, heigh
   // Whether a point lies in the opening, where the ground is not drawn: TASK-524's snow banks keep
   // off it (their skirt below the ground would show over the paving).
   const openTriangles = open.length / 9;
+  yield;
   const openIndex = new Flatbush(Math.max(1, openTriangles));
   const corner = (t: number, k: number) => ({
     x: open[t * 9 + k * 3]!,
     y: open[t * 9 + k * 3 + 2]!,
   });
   for (let t = 0; t < openTriangles; t++) {
+    if (++done % 32 === 0) yield;
     const [a, b, c] = [corner(t, 0), corner(t, 1), corner(t, 2)];
     openIndex.add(
       Math.min(a.x, b.x, c.x),

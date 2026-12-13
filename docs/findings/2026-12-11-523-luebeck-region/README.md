@@ -918,6 +918,73 @@ Each toward full detail and speed; each easy to revisit.
     more 2D/3D round trips keep the main heap level (GC-settled: 1,738 MB in 3D, then
     1,761/1,739, 1,770/1,739, 1,761/1,739, 1,771/1,740 MB in 2D/3D).
 
+44. **The sliced 3D build could end while a snapshot was on its way, and the vehicles froze**
+    (2026-12-13, found by the lead's motion probe on `0d182830`: x20 in 2D for 20 s, then 3D).
+    The page asks the worker for a snapshot and waits for it (about 2 s at x20, behind the
+    worker's tick); the sliced build ended in that wait, so the snapshot went to the 3D view
+    before any frame had given it the vehicles' geometry. `VehiclePoses.update` kept the
+    snapshot and threw on the missing lanes; the pull was marked failed (no more snapshots), and
+    every frame threw in `at`. Fixed three ways: the build's end gives the 3D view the vehicle
+    geometry and signals before it counts as drawn; a snapshot reaches the 3D view only once a
+    build of the session's city is drawn; and a snapshot that cannot be placed leaves none, not
+    half of one (`src/render3d/vehicles.test.ts`). After: the same probe, 56 snapshots in 20 s
+    in 3D at x20, 59 frames a second, no page error.
+
+45. **Back to 2D, the streamed tiles join the stage in batches** (2026-12-13). Going back to 2D
+    after 3D, the main heap rose from about 1.9 GB to 2.98 GB used within 12 s (acc6, open 4),
+    with the worker's 0.95 GB: about 4.05 of the cage's 4.2 GB. All of it was garbage, which
+    was collected again (round trips stay level: entry 43). The 2D tiles dropped behind the 3D
+    view stream back a few a frame, and each tile added changed the stage, so Pixi rebuilt the
+    whole map's instructions every frame (`collectRenderablesSimple`). That came to 7,970 MB
+    allocated in the first 10 s back in 2D. Built tiles now wait off the stage
+    (`TiledGraphics.update` with `attach` false). They join at once after a pause (the view's
+    center, built first), then every 250 ms, and the last join when none is left to build;
+    places that do not stream attach as before. After: 1,014 MB in those 10 s, with no Pixi
+    rebuild among the top sites. Lübeck and Freiburg pixels are identical (repeat runs differ
+    by the same 1 to 16 pixels base against base).
+
+46. **The 3D build and refocus a step at a time, down to a tenth of a second** (2026-12-13,
+    a2742449 and after). Goal: no main-thread task over 100 ms in the 3D build or a refocus.
+    Test builds now log each build or refocus step over 50 ms (`[3d-step]`, its part and
+    label), which `bench/region-perf.ts` prints.
+    - **What was cut.** Each part that held the page now yields as it goes: the light grid; the
+      walk shapes and the footbridge model; the heights (water under, bridges, bank paths, ramp
+      joins); the rail (passages, raise, structures, paint); tunnels; far layer and far water;
+      the focus water's clip, per body; the context merges, in batches of 512 pieces (a merge
+      copies its pieces end to end, so the arrays are the same); vertex merging
+      (`mergeVerticesSteps`: curbs); draped paint (`drapeSteps`); markings; label point areas;
+      the place areas. Plain callers run the same generators to the end (`finish`), so other
+      places build as before.
+    - **Three scans removed.**
+      - The place areas checked each outline against every smaller one. They now go through an
+        index of the boxes, in the same order.
+      - Label candidates are made once per city and source, shared by 2D and 3D.
+      - The walk signals searched every walk link per mark (0.5 s), then again per signal node
+        (0.33 s). Both now use a map of each node's crossings, in link order.
+    - **Measurements.** Full square, headed (d3d11), one open each, 07:40 at x20 then a 90 s
+      camera move. The run before the work (sg0, f8467ccd) had the CPU profiler on, which slows
+      it by perhaps a tenth. The last run (sg5) is before the walk-signal map. Build window
+      (click to first frame), longest tasks:
+
+      | run | first 3D frame | longest | over 500 ms | next longest |
+      | --- | --- | --- | --- | --- |
+      | before (sg0) | 17.0 s | 2,727 ms | 7 | 2,231, 1,692, 1,609, 966 |
+      | after (sg5) | 17.2 s | 1,328 ms | 1 | 416, 338, 206, 193 |
+
+      The 1,328 ms is the first frame: shader programs linked (`getProgramInfoLog`, 0.3 s) and
+      buffers uploaded (`bufferData`, 0.2 s). Refocus steps topped at 622 ms before (roads)
+      with dozens of about 85 ms each (the water's clip). After: one at 499 ms (the context),
+      one at 154 ms, the rest under 90 ms.
+    - **Left over 100 ms in the build** (sg5): the water outline's union, made once (353 ms)
+      inside `waterUnder`; the bridge profiles (160 to 190 ms steps); the rail's cells and
+      paint (130 to 180 ms); the 3D track detail, stations and stops' constructors (105 to
+      145 ms); lots and strips (105 to 115 ms). Over the camera move, the 400 to 780 ms tasks
+      are mostly major garbage collections (414 ms of GC in one) of the page's 2.5 GB heap.
+      Shrinking that heap (the compiled city in typed storage, next) is the lever there.
+    - Lübeck and Freiburg: 2D, Standard (900 m, 3 km, 30 km), Model city (900 m, 30 km) and
+      back in 2D are byte-identical, base (this head without a2742449) against new. `npm run
+      check` passes (447 files, 3,154 tests).
+
 ## Known gaps after Phase B
 
 - **The worker's polylines as typed buffers (parked, coordinator's call 2026-12-12).** Main plus

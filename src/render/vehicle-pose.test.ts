@@ -1,4 +1,4 @@
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { buildCity } from '../fixtures/build-city';
 import { headingAtDistance, pointAtDistance } from '../geo/polyline';
 import { compile } from '../network';
@@ -81,4 +81,51 @@ it('TASK-523: a pose read into one object is the composed pose to the bit', () =
       expect(poses.at(i, elapsed, out)).toStrictEqual(expected);
       expect(poses.at(i, elapsed)).toStrictEqual(expected);
     }
+});
+
+it('TASK-523: a new snapshot corrects a car without a jump, blended in over blendMs', () => {
+  const b = buildCity('Blend', 523);
+  b.road(b.node(0, 0), b.node(400, 0), { lanes: 1 });
+  const result = compile(b.city);
+  if (!result.ok) throw new Error(JSON.stringify(result.diagnostics));
+  const city = result.compiled;
+  const lane = city.lanes[0]!;
+  const one = (timeS: number, along: number, speed: number) => {
+    const p = pointAtDistance(lane.polyline, lane.cumulative, along);
+    return {
+      timeS,
+      count: 1,
+      id: Uint32Array.of(7),
+      x: Float32Array.of(p.x),
+      y: Float32Array.of(p.y),
+      heading: Float32Array.of(headingAtDistance(lane.polyline, lane.cumulative, along)),
+      speed: Float32Array.of(speed),
+      lateralM: Float32Array.of(0),
+      lane: Int32Array.of(0),
+      state: Uint8Array.of(1),
+      vclass: Uint8Array.of(0),
+      fade: Float32Array.of(1),
+    } as PresentationSnapshot;
+  };
+  let now = 1000;
+  const clock = vi.spyOn(performance, 'now').mockImplementation(() => now);
+  try {
+    const poses = new VehiclePoses();
+    poses.setGeometry(city, 2);
+    poses.update(one(0, 100, 10));
+    // Drawn 0.5 s on at 10 m/s: 105 m. The next snapshot says the car braked: at 103 m.
+    const drawn = { ...poses.at(0, 0.5) };
+    const lane0 = city.lanes[0]!;
+    expect(distanceAlong(lane0, drawn.x, drawn.y)).toBeCloseTo(105, 3);
+    poses.update(one(0.5, 103, 2));
+    const after = poses.at(0, 0);
+    expect(after.x).toBeCloseTo(drawn.x, 3);
+    expect(after.y).toBeCloseTo(drawn.y, 3);
+    now += VehiclePoses.blendMs / 2;
+    expect(distanceAlong(lane0, poses.at(0, 0).x, poses.at(0, 0).y)).toBeCloseTo(104, 3);
+    now += VehiclePoses.blendMs;
+    expect(distanceAlong(lane0, poses.at(0, 0).x, poses.at(0, 0).y)).toBeCloseTo(103, 3);
+  } finally {
+    clock.mockRestore();
+  }
 });

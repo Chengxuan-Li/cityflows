@@ -120,10 +120,16 @@ const extracts: Record<string, string> = {
 export const extractFile = (id: string) => `fixtures/osm/${extracts[id] ?? id}.osm`;
 /** TASK-523: a place fetched in tiles keeps them gzipped in a directory of its id. */
 const tiledExtracts = new Set(['luebeck-region']);
+/** Land cover fetched after the tiles (docs/findings/2026-12-12-land-cover): fields, orchards,
+ * heath, wetland, golf and hedges the app's query of version 14 did not ask for, merged after the
+ * tiles (`readOsmTiles`). */
+const supplements: Record<string, string[]> = {
+  'luebeck-region': ['fixtures/osm/luebeck-region-landcover.osm.gz'],
+};
 /** The committed extract of a real place as one OSM XML document, merged from its tiles if tiled. */
 export const extractOf = (id: string) =>
   tiledExtracts.has(id)
-    ? readOsmTiles(`fixtures/osm/${id}`)
+    ? readOsmTiles(`fixtures/osm/${id}`, supplements[id])
     : readFileSync(extractFile(id), 'utf8');
 
 /** The bbox import as the city's tests make it, flat: with the terrain fixture the 3D scene took
@@ -327,10 +333,22 @@ export const realPlaceBuilds: Record<string, (switches?: BuildSwitches) => Promi
     ),
   'boston-logan': rebuildBoston,
   'luebeck-region': luebeckRegion,
+  // Land cover (docs/findings/2026-12-12-land-cover): Wulfsdorf and Beidendorf south of Lübeck,
+  // 2.7 km square: fields and Knicks, meadows, scrub, woods, allotments, a reedbed and a nursery.
+  'luebeck-wulfsdorf': (on) =>
+    polygonImport(
+      'luebeck-wulfsdorf',
+      'luebeck-wulfsdorf.osm',
+      '53.814 10.662 53.814 10.703 53.838 10.703 53.838 10.662',
+      'Lübeck Wulfsdorf',
+      on,
+    ),
 };
 
 /** TASK-284: bundles available by `?city=<id>` while their showcase gates are pending. */
-export const heldOutOfPanel: Record<string, string> = {};
+export const heldOutOfPanel: Record<string, string> = {
+  'luebeck-wulfsdorf': 'a test place for land cover (2026-12-12), not a traffic showcase',
+};
 
 /** TASK-391: rebuild the landside without replacing TASK-303's pinned apron layout. */
 async function rebuildBoston(switches = bundledStops): Promise<string> {

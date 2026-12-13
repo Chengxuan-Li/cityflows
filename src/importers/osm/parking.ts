@@ -6,6 +6,7 @@ import { allocateId, type City, type Connector, type ParkingFacility } from '../
 import { clip, polygonSources } from './buildings';
 import { contains, type Bounds } from './clip';
 import { drivableClass } from './filter';
+import { landCoverSinceV15 } from './land-cover';
 import type { OsmData, OsmTags } from './parse';
 import {
   connectCarExits,
@@ -334,7 +335,9 @@ export function addOsmGarages(
     return lane.allowed.includes('car') && access !== 'no' && access !== 'delivery';
   });
   const connector = hasEntry ? layoutConnector(city, compiled, true) : undefined;
-  const shapes = polygonSources(data, () => true).flatMap(({ id, rings }) =>
+  // Places' footprints by id; land cover fetched since the query of version 15 is none, and its
+  // multipolygons would hold a place's way as their member (docs/findings/2026-12-12-land-cover).
+  const shapes = polygonSources(data, (tag) => !landCoverSinceV15(tag)).flatMap(({ id, rings }) =>
     rings
       .filter((r) => r.role === 'outer')
       .flatMap(({ ids }) => {

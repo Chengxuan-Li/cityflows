@@ -160,3 +160,64 @@ test('stops at the end time and emits finished once', () => {
     { type: 'finished', timeS: 0.3 },
   ]);
 });
+
+test('a slow step ends the tick early, steps on straight after, and still reports ten a second', () => {
+  vi.useFakeTimers();
+  let now = 0;
+  let steps = 0;
+  const events: HostEvent[] = [];
+  const trips = {
+    pending: 0,
+    queuedOrigin: 0,
+    driving: 0,
+    queuedDestination: 0,
+    completed: 0,
+    failed: 0,
+  };
+  const engine = {
+    get timeS() {
+      return steps / 10;
+    },
+    step(count: number) {
+      steps += count;
+      now += 60 * count; // a large place: each step takes 60 ms of the worker's time
+    },
+    metrics: () => ({
+      meanDelayS: 0,
+      parking: {
+        facilities: [],
+        parked: 0,
+        arrivals: 0,
+        parkedWithoutExit: 0,
+        meanSearchTimeS: 0,
+        failed: 0,
+      },
+      trips,
+    }),
+  };
+  const loop = createPlayLoop(engine, {
+    dtS: 0.1,
+    endS: 100,
+    now: () => now,
+    emit: (e) => events.push(e),
+  });
+  loop.setSpeed(20);
+  loop.play();
+  now = 100;
+  vi.advanceTimersByTime(100);
+  // One step of the twenty due: the worker answers its messages before the next.
+  expect(steps).toBe(1);
+  expect(events).toHaveLength(1);
+  vi.advanceTimersByTime(1); // a zero delay set inside a timer fires 1 ms on (fake timers)
+  expect(steps).toBe(2);
+  expect(events).toHaveLength(1);
+  vi.advanceTimersByTime(1); // a zero delay set inside a timer fires 1 ms on (fake timers)
+  expect(steps).toBe(3);
+  // 100 ms after the last report: the next one, at the speed reached over those steps.
+  expect(events).toHaveLength(2);
+  // A step every 60 ms: x1.67, whatever speed was asked for.
+  expect((events.at(-1) as { achievedMultiplier: number }).achievedMultiplier).toBeCloseTo(5 / 3);
+  loop.pause();
+  vi.advanceTimersByTime(1000);
+  expect(steps).toBe(3);
+});

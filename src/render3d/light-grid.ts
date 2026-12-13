@@ -1,5 +1,6 @@
 import { DataTexture, LinearFilter, RGBAFormat, UnsignedByteType } from 'three';
 import type { LightPoint } from './lights';
+import { finish, type Steps } from './steps';
 
 // Where the city's artificial light is (docs/decisions/2026-12-09-model-city-style.md, Night): a
 // grid over the city for the model city's night. The surfaces take a warm bounce from it, and the
@@ -20,14 +21,20 @@ export interface LightGrid {
 
 /** The lamps' pools (`poolScale` times their radius) and the built-up share `built`, in cells of
  * `cellM`, at most 2048 a side. Undefined when there is neither. */
-export function lightGrid(
+export function lightGrid(...args: Parameters<typeof lightGridSteps>): LightGrid | undefined {
+  return finish(lightGridSteps(...args));
+}
+
+/** `lightGrid` a piece at a time (steps.ts): on a large place its 2048 cells a side took 0.5 s,
+ * made again for each focus's lamps (TASK-523). */
+export function* lightGridSteps(
   lamps: readonly LightPoint[],
   built: ((x: number, z: number) => number) | undefined,
   builtRect: readonly [number, number, number, number] | undefined,
   poolScale = 1.3,
   cellM = 4,
   broadM = 50,
-): LightGrid | undefined {
+): Steps<LightGrid | undefined> {
   let minX = Infinity,
     minY = Infinity,
     maxX = -Infinity,
@@ -54,7 +61,9 @@ export function lightGrid(
   const w = Math.ceil((maxX - minX) / cell),
     h = Math.ceil((maxY - minY) / cell);
   const pools = new Float32Array(w * h);
+  let done = 0;
   for (const p of lamps) {
+    if (++done % 256 === 0) yield;
     const r = p.radiusM * poolScale;
     const i0 = Math.max(0, Math.floor((p.x - r - minX) / cell)),
       i1 = Math.min(w - 1, Math.ceil((p.x + r - minX) / cell)),
@@ -69,15 +78,18 @@ export function lightGrid(
   const glow = pools.slice(),
     town = new Float32Array(w * h);
   if (built)
-    for (let j = 0; j < h; j++)
+    for (let j = 0; j < h; j++) {
+      if (j % 32 === 31) yield;
       for (let i = 0; i < w; i++)
         town[j * w + i] = built(minX + (i + 0.5) * cell, minY + (j + 0.5) * cell);
+    }
   // Two box blurs each way: close to a Gaussian over broadM.
   const r = Math.max(1, Math.round(broadM / cell / 2));
   const tmp = new Float32Array(w * h);
-  const blur = (src: Float32Array, dst: Float32Array, horizontal: boolean) => {
+  function* blur(src: Float32Array, dst: Float32Array, horizontal: boolean) {
     const [n, m] = horizontal ? [w, h] : [h, w];
     for (let line = 0; line < m; line++) {
+      if (line % 64 === 63) yield;
       let sum = 0;
       const at = (k: number) => (horizontal ? line * w + k : k * w + line);
       for (let k = -r; k <= r; k++) sum += k >= 0 && k < n ? src[at(k)]! : 0;
@@ -89,16 +101,17 @@ export function lightGrid(
         if (inn < n) sum += src[at(inn)]!;
       }
     }
-  };
+  }
   for (const field of built ? [glow, town] : [glow])
     for (let pass = 0; pass < 2; pass++) {
-      blur(field, tmp, true);
-      blur(tmp, field, false);
+      yield* blur(field, tmp, true);
+      yield* blur(tmp, field, false);
     }
   // A street lit along its length averages about a twelfth of a pool's peak: that reads as 1.
   const bytes = new Uint8Array(w * h * 4);
   const byte = (v: number) => Math.round(Math.min(1, v) * 255);
   for (let k = 0; k < w * h; k++) {
+    if (k % 65536 === 65535) yield;
     bytes[k * 4] = byte(pools[k]!);
     bytes[k * 4 + 1] = byte(glow[k]! * 12);
     bytes[k * 4 + 2] = byte(town[k]!);

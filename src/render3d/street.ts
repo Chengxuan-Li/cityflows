@@ -13,7 +13,7 @@ import {
   PlaneGeometry,
   SRGBColorSpace,
 } from 'three';
-import { computeVertexNormals, Floats, mergeVertices } from './buffers';
+import { computeVertexNormals, Floats, mergeVerticesSteps } from './buffers';
 import { finish } from './steps';
 import { cumulativeLengths, parallelOffset } from '../geo/polyline';
 import type { CompiledCity } from '../network';
@@ -81,7 +81,7 @@ function* buildCurbsSteps(
   const positions = new Floats();
   let done = 0;
   for (const curb of curbs) {
-    if (++done % 32 === 0) yield 'curbs';
+    if (++done % 8 === 0) yield 'curbs';
     const half = curb.halfWidthM ?? 0.1;
     const a = parallelOffset(curb.points, -half),
       b = parallelOffset(curb.points, half);
@@ -148,7 +148,7 @@ function* buildCurbsSteps(
   );
   computeVertexNormals(geometry);
   yield 'curb normals';
-  const indexed = mergeVertices(geometry);
+  const indexed = yield* mergeVerticesSteps(geometry);
   geometry.dispose();
   return indexed;
 }

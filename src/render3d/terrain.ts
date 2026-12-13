@@ -1,6 +1,7 @@
 import { BufferGeometry, Float32BufferAttribute, ShapeUtils, Vector2 } from 'three';
 import { booleanOpD, ClipType, FillRule, areaD, simplifyPathD } from 'clipper2-ts';
 import { computeVertexNormals, mergeVertices } from './buffers';
+import { finish } from './steps';
 import Flatbush from 'flatbush';
 import { pointInPolygon, preparePolygon } from '../geo/polyline';
 import type { Vec2 } from '../geo/vec2';
@@ -850,7 +851,13 @@ export function clipGround(ground: BufferGeometry, ring: Vec2[]) {
 }
 
 /** Clip to the ground's grid triangles so overlapping areas share exactly the same plane. */
-export function drape(
+export function drape(...args: Parameters<typeof drapeSteps>) {
+  return finish(drapeSteps(...args));
+}
+
+/** `drape` a run of triangles at a time (steps.ts): a large place's draped paint held the page
+ * for half a second on a refocus (TASK-523). */
+export function* drapeSteps(
   geometry: BufferGeometry,
   terrain: Terrain,
   offset = -0.025,
@@ -864,6 +871,7 @@ export function drape(
     const p = source.getAttribute('position'),
       colors = source.getAttribute('color');
     for (let i = 0; i < p.count; i += 3) {
+      if (i % 3072 === 3069) yield;
       const triangle = [0, 1, 2].map((j) => ({ x: p.getX(i + j), y: p.getZ(i + j) }));
       if (areaD(triangle) < 0) triangle.reverse();
       const nearby = nearbyPatches(terrain, ringBounds(triangle));
@@ -889,12 +897,14 @@ export function drape(
     if (source !== geometry) source.dispose();
   }
   if (!relative) geometry = cutGround(geometry, terrain);
+  yield;
   const input = geometry.index ? geometry.toNonIndexed() : geometry;
   const position = input.getAttribute('position');
   const values: number[] = [];
   const inputColors = input.getAttribute('color'),
     colors: number[] = [];
   for (let i = 0; i < position.count; i += 3) {
+    if (i % 12288 === 12285) yield;
     const at = (j: number) => ({ x: position.getX(j), y: position.getZ(j) });
     const triangle = [at(i), at(i + 1), at(i + 2)];
     const [a, b, c] = triangle as [Vec2, Vec2, Vec2];
@@ -928,6 +938,7 @@ export function drape(
     new Float32BufferAttribute(values, 3),
   );
   if (inputColors) result.setAttribute('color', new Float32BufferAttribute(colors, 3));
+  yield;
   computeVertexNormals(result);
   return result;
 }

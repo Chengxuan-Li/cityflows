@@ -326,6 +326,18 @@ const capitalised = (text: string) => text.charAt(0).toUpperCase() + text.slice(
 
 /** Every label the city can show, in placement order. */
 export function labelCandidates(city: CompiledCity, source: CityGeometry): LabelCandidate[] {
+  // TASK-523: the 2D map's and the 3D view's are the same list, made once (a large place's took a
+  // long task in the 3D build). Neither changes it.
+  let bySource = candidateCache.get(city);
+  if (!bySource) candidateCache.set(city, (bySource = new WeakMap()));
+  let cached = bySource.get(source);
+  if (!cached) bySource.set(source, (cached = makeLabelCandidates(city, source)));
+  return cached;
+}
+
+const candidateCache = new WeakMap<CompiledCity, WeakMap<CityGeometry, LabelCandidate[]>>();
+
+function makeLabelCandidates(city: CompiledCity, source: CityGeometry): LabelCandidate[] {
   const result: LabelCandidate[] = streetCandidates(city, source);
   for (const place of city.places) {
     const sourcePlace = source.places[place.id];

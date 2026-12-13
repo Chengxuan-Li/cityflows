@@ -1,4 +1,5 @@
 import { BufferAttribute, BufferGeometry } from 'three';
+import { finish } from './steps';
 
 // TASK-357: three's `mergeVertices` (BufferGeometryUtils) without its string keys, which were
 // about a tenth of Heathrow's 3D build, and `computeVertexNormals` on the arrays directly. Vertices merge exactly as there: each attribute
@@ -8,6 +9,12 @@ import { BufferAttribute, BufferGeometry } from 'three';
 const same = (a: number, b: number) => a === b || (Number.isNaN(a) && Number.isNaN(b));
 
 export function mergeVertices(geometry: BufferGeometry, tolerance = 1e-4) {
+  return finish(mergeVerticesSteps(geometry, tolerance));
+}
+
+/** `mergeVertices` a run of vertices at a time (steps.ts): a large place's curbs and ground held
+ * the page for a tenth of a second (TASK-523). */
+export function* mergeVerticesSteps(geometry: BufferGeometry, tolerance = 1e-4) {
   if (Object.keys(geometry.morphAttributes).length)
     throw new Error('mergeVertices: morph attributes are not supported');
   tolerance = Math.max(tolerance, Number.EPSILON);
@@ -41,6 +48,7 @@ export function mergeVertices(geometry: BufferGeometry, tolerance = 1e-4) {
     return h >>> 0;
   };
   for (let i = 0; i < vertexCount; i++) {
+    if (i % 65536 === 65535) yield;
     const index = indices ? indices.getX(i) : i;
     let c = 0;
     for (const attribute of attributes) {
@@ -98,6 +106,7 @@ export function mergeVertices(geometry: BufferGeometry, tolerance = 1e-4) {
     const remapped = new (array.constructor as new (length: number) => typeof array)(
       sourceIndices.length * itemSize,
     );
+    yield;
     for (let i = 0; i < sourceIndices.length; i++)
       for (let j = 0; j < itemSize; j++)
         remapped[i * itemSize + j] = array[sourceIndices[i]! * itemSize + j]!;

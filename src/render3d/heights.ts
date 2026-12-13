@@ -18,6 +18,7 @@ import {
 import Flatbush from 'flatbush';
 import type { Vec2 } from '../geo/vec2';
 import type { CompiledCity, CRoad, CWalkLink } from '../network';
+import { finish, type Steps } from './steps';
 import { gradeProfiles, profileAt, profileHeightAt, type RoadProfile } from '../network/heights';
 import {
   freeboardM,
@@ -138,19 +139,30 @@ export function heightSlopeAt(road: RoadHeight, s: number): number {
 }
 
 export function cityHeights(city: CompiledCity, source: CityGeometry) {
+  return finish(cityHeightsSteps(city, source));
+}
+
+/** `cityHeights` a part at a time (steps.ts): 1.2 s of the 3D build in one task on a large place
+ * (TASK-523). */
+export function* cityHeightsSteps(city: CompiledCity, source: CityGeometry) {
   const profiles = gradeProfiles(city);
+  yield 'grade profiles';
   const nodeGrades = city.nodes.map((n) => n.grade),
     roadGrades = city.roads.map((r) => r.grade);
   const nodes = profiles.nodes.slice();
   const roads = profiles.roads.map((road): RoadHeight => ({ ...road }));
   const walks: (Float64Array | undefined)[] = [];
   const features = source.context?.features ?? [];
-  const water = waterUnder(features, !source.terrain);
-  const clearance = profileBridges(city, features, water, roads, nodes, walks);
-  const bankPaths = profileBankPaths(city, source, water, roads, walks);
+  const water = yield* waterUnderSteps(features, !source.terrain);
+  yield 'water under';
+  const clearance = yield* profileBridgesSteps(city, features, water, roads, nodes, walks);
+  yield 'bridges';
+  const bankPaths = yield* profileBankPathsSteps(city, source, water, roads, walks);
   const dipped = new Set(bankPaths.dipped);
-  const joins = profileRampJoins(city, source, roads, nodes, walks);
+  yield 'bank paths';
+  const joins = yield* profileRampJoinsSteps(city, source, roads, nodes, walks);
   const ramped = new Set(joins.carried);
+  yield 'ramp joins';
   /** A junction's height above the ground (before the terrain is added below). */
   const nodeLift = nodes.slice();
   /** A walk link on a road 518 lifted: a sidewalk, a mapped way on it, or a crossing over it. */
@@ -159,8 +171,11 @@ export function cityHeights(city: CompiledCity, source: CityGeometry) {
     return road !== undefined && !!roads[road]!.lift;
   };
   const terrain = createTerrain(source.terrain, source.context?.features);
+  yield 'terrain';
   if (source.terrain) {
+    let done = 0;
     for (const road of city.roads) {
+      if (++done % 512 === 0) yield;
       const height = roads[road.idx]!;
       const cumulative = cumulativeLengths(road.reference);
       const at = (s: number) => {
@@ -192,6 +207,7 @@ export function cityHeights(city: CompiledCity, source: CityGeometry) {
     }
     for (const node of city.nodes) nodes[node.idx]! += terrain.groundAt(node.pos.x, node.pos.y);
   }
+  yield;
   return {
     nodes,
     roads,
@@ -676,6 +692,11 @@ export interface WaterUnder {
  * (`navigationClearanceM`); a body no waterway runs through (a dock, a lake) takes a small craft's.
  */
 export function waterUnder(features: readonly ContextFeature[], lowered: boolean) {
+  return finish(waterUnderSteps(features, lowered));
+}
+
+/** `waterUnder` a few water bodies at a time (steps.ts, TASK-523). */
+export function* waterUnderSteps(features: readonly ContextFeature[], lowered: boolean) {
   const lines = features.filter(
     (f): f is Extract<ContextFeature, { kind: 'line' }> =>
       f.kind === 'line' && f.class === 'waterway',
@@ -698,7 +719,7 @@ export function waterUnder(features: readonly ContextFeature[], lowered: boolean
   const away = new Map<readonly Vec2[], (p: Vec2) => number>();
   const awayFrom = (line: readonly Vec2[]) =>
     away.get(line) ?? away.set(line, polylineAway(line)).get(line)!;
-  const bodies = waterLevels(features).map((l) => {
+  const prepare = (l: ReturnType<typeof waterLevels>[number]) => {
     const ring = [...l.ring, l.ring[0]!];
     const inside = preparePolygon(ring);
     const crosses = polylineCrosser(ring);
@@ -718,7 +739,15 @@ export function waterUnder(features: readonly ContextFeature[], lowered: boolean
           (w.line.some((p) => inside(p)) || crosses(w.line)),
       ),
     };
-  });
+  };
+  const levels = waterLevels(features);
+  yield;
+  const bodies: ReturnType<typeof prepare>[] = [];
+  for (const l of levels) {
+    if (bodies.length % 8 === 7) yield;
+    bodies.push(prepare(l));
+  }
+  yield;
   const index = new Flatbush(Math.max(1, bodies.length));
   for (const b of bodies) index.add(b.minX, b.minY, b.maxX, b.maxY);
   if (!bodies.length) index.add(0, 0, 0, 0);
@@ -800,13 +829,21 @@ export type WaterLookup = ReturnType<typeof waterUnder>;
  * (footbridge links' profiles, sampled as a road's).
  */
 export function profileBridges(
+  ...args: Parameters<typeof profileBridgesSteps>
+): WaterwayCrossing[] {
+  return finish(profileBridgesSteps(...args));
+}
+
+/** `profileBridges` a piece at a time (steps.ts, TASK-523). */
+export function* profileBridgesSteps(
   city: CompiledCity,
   features: readonly ContextFeature[],
   { at: water, near: nearWater }: WaterLookup,
   roads: RoadHeight[],
   nodes: number[],
   walks: (Float64Array | undefined)[] = [],
-): WaterwayCrossing[] {
+): Steps<WaterwayCrossing[]> {
+  let done = 0;
   const waterways = features.filter(
     (f): f is Extract<ContextFeature, { kind: 'line' }> =>
       f.kind === 'line' && f.class === 'waterway',
@@ -862,10 +899,12 @@ export function profileBridges(
     layerOf: number[] = city.nodes.map((n) => n.grade);
   const at: number[][] = city.nodes.map(() => []);
   for (const r of city.roads) {
+    if (++done % 64 === 0) yield;
     at[r.from]!.push(r.idx);
     at[r.to]!.push(r.idx);
   }
   for (const n of city.nodes) {
+    if (++done % 64 === 0) yield;
     const others = new Set(at[n.idx]!.map((i) => city.roads[i]!.from + city.roads[i]!.to - n.idx));
     pins.push(
       n.grade < 0
@@ -1182,6 +1221,7 @@ export function profileBridges(
     return { u, half: waterwayWidthM(w) / 2 / Math.max(0.5, Math.abs(Math.sin(u - v))) };
   };
   for (const [k, w] of waterways.entries()) {
+    if (++done % 64 === 0) yield;
     const reach = box(w.line);
     const near = walkIndex
       .search(...reach)
@@ -1261,10 +1301,12 @@ export function profileBridges(
         if (find(r.way) === find(c.way) && !besideRoads.get(f.way)?.includes(r.way))
           besideRoads.set(f.way, [...(besideRoads.get(f.way) ?? []), r.way]);
 
+  yield;
   // 2. The structures: from each point over water, the vertices of bridge ways and the raised ones
   // reachable without crossing a pin or landing on the ground.
   const seeds: number[] = [];
   for (const e of candidates) {
+    if (++done % 64 === 0) yield;
     if (!nearWater(...box(way(e).line))) continue;
     const { count } = sample(e);
     for (let i = 1; i < count; i++) {
@@ -1280,10 +1322,12 @@ export function profileBridges(
   const reached = new Map<number, number>();
   const heap = new MinHeap();
   for (const seed of seeds) {
+    if (++done % 64 === 0) yield;
     reached.set(seed, 0);
     heap.push(seed, 0);
   }
   for (let v = heap.pop(); v !== undefined; v = heap.pop()) {
+    if (++done % 64 === 0) yield;
     const dv = heap.cost;
     if (dv !== reached.get(v) || dv > structureM) continue;
     neighbors(v, (w, length) => {
@@ -1296,6 +1340,7 @@ export function profileBridges(
   const region = new Map<number, number>();
   const regions: number[][] = [];
   for (const seed of seeds) {
+    if (++done % 64 === 0) yield;
     if (region.has(seed)) continue;
     const id = regions.length,
       members = [seed];
@@ -1309,6 +1354,7 @@ export function profileBridges(
     regions.push(members);
   }
 
+  yield;
   // 3. Each structure's profile. Roads first: their footways then stand at least as high abreast.
   const height = new Map<number, number>();
   /** Distances from `from` over the vertices `within` allows; pins are reached, not passed. */
@@ -1611,7 +1657,9 @@ export function profileBridges(
       });
     }
   };
+  yield;
   solveAll();
+  yield;
   // The water's edge carried out to the next sample gives way too where a structure, or the deck
   // beside it, ended up held: those are solved again without it.
   regions.forEach((_, id) => {
@@ -1622,7 +1670,9 @@ export function profileBridges(
       if (roadRegions.includes(id)) noEdge.add(walk);
     });
   });
+  yield;
   if (noEdge.size) solveAll();
+  yield;
 
   // The new profiles, sampled; a way's ends meet its nodes.
   for (const [v, h] of height) if (v < nodes.length) nodes[v] = h;
@@ -1735,13 +1785,19 @@ export interface BankCrossing {
  * Render only, like `profileBridges`: the profiles go to `walks` (by walk link, from the ground),
  * which the walk meshes and 3D walkers read. Returns every such crossing, dipped or not.
  */
-export function profileBankPaths(
+export function profileBankPaths(...args: Parameters<typeof profileBankPathsSteps>) {
+  return finish(profileBankPathsSteps(...args));
+}
+
+/** `profileBankPaths` a piece at a time (steps.ts, TASK-523). */
+export function* profileBankPathsSteps(
   city: CompiledCity,
   source: CityGeometry,
   { beside }: WaterLookup,
   roads: readonly RoadHeight[],
   walks: (Float64Array | undefined)[],
-): { crossings: BankCrossing[]; dipped: number[] } {
+): Steps<{ crossings: BankCrossing[]; dipped: number[] }> {
+  let sliceCount = 0;
   const links = city.walk.links,
     walkNodes = city.walk.nodes;
   const levels = walkLevels(city);
@@ -1795,6 +1851,7 @@ export function profileBankPaths(
   if (!decks.length) return { crossings: [], dipped: [] };
   const deckIndex = new Flatbush(decks.length);
   for (const d of decks) {
+    if (++sliceCount % 64 === 0) yield;
     const b = boxOf(d.line);
     deckIndex.add(b.minX, b.minY, b.maxX, b.maxY);
   }
@@ -1810,6 +1867,7 @@ export function profileBankPaths(
     beforeM: number;
   }[] = [];
   for (const l of links) {
+    if (++sliceCount % 64 === 0) yield;
     if (!eligible(l)) continue;
     const b = boxOf(l.line);
     for (const k of deckIndex.search(b.minX, b.minY, b.maxX, b.maxY)) {
@@ -1928,6 +1986,7 @@ export function profileBankPaths(
   // 2. What each sample under a deck asks: its floor (from the ground) for the headroom.
   const target = new Map<number, number>();
   for (const c of crossings) {
+    if (++sliceCount % 64 === 0) yield;
     const { count, step } = sample(c.link);
     const need = pathHeadroomM(c.link);
     for (let i = Math.floor(c.from / step); i <= Math.min(count, Math.ceil(c.to / step)); i++) {
@@ -2037,6 +2096,7 @@ export function profileBankPaths(
     shallow = new Map<(typeof crossings)[number], number>(),
     shallowBy = new Map<(typeof crossings)[number], BankPin | 'water'>();
   for (let pass = 0; pass < 4; pass++) {
+    if (++sliceCount % 64 === 0) yield;
     let dropped = false;
     for (const c of targeted) {
       if (done.has(c)) continue;
@@ -2063,6 +2123,7 @@ export function profileBankPaths(
   // One report per path and deck: a path that crosses a deck's line twice keeps the worse.
   const report = new Map<string, BankCrossing>();
   for (const c of crossings) {
+    if (++sliceCount % 64 === 0) yield;
     if (!c.vertices.length || c.beforeM >= pathHeadroomM(c.link) - 0.01) continue;
     const need = pathHeadroomM(c.link);
     let worst = c.vertices[0]!,
@@ -2145,13 +2206,19 @@ export interface RampJoin {
  *
  * Render only, like `profileBridges`: the profiles go to `walks` (by walk link, from the ground).
  */
-export function profileRampJoins(
+export function profileRampJoins(...args: Parameters<typeof profileRampJoinsSteps>) {
+  return finish(profileRampJoinsSteps(...args));
+}
+
+/** `profileRampJoins` a piece at a time (steps.ts, TASK-523). */
+export function* profileRampJoinsSteps(
   city: CompiledCity,
   source: CityGeometry,
   roads: readonly RoadHeight[],
   nodes: readonly number[],
   walks: (Float64Array | undefined)[],
-): { joins: RampJoin[]; carried: number[] } {
+): Steps<{ joins: RampJoin[]; carried: number[] }> {
+  let sliceCount = 0;
   const links = city.walk.links,
     walkNodes = city.walk.nodes;
   const levels = walkLevels(city);
@@ -2340,6 +2407,7 @@ export function profileRampJoins(
   // road or junction at grade.
   const seeds = new Set<number>();
   for (const l of links) {
+    if (++sliceCount % 64 === 0) yield;
     if (!carrier(l)) continue;
     for (const v of [l.from, l.to]) if ((anchor(v)?.h ?? 0) > raisedM) seeds.add(v);
     if (l.kind === 'corner') continue;
@@ -2360,10 +2428,12 @@ export function profileRampJoins(
   const up = new Map<number, number>(),
     pins = new Set<number>();
   for (const v of seeds) {
+    if (++sliceCount % 64 === 0) yield;
     up.set(v, anchor(v)!.h);
     heap.push(v, -anchor(v)!.h);
   }
   for (let v = heap.pop(); v !== undefined; v = heap.pop()) {
+    if (++sliceCount % 64 === 0) yield;
     const u = -heap.cost;
     if (u !== up.get(v)) continue;
     neighbors(v, (w, length) => {
@@ -2382,12 +2452,14 @@ export function profileRampJoins(
   const cap = new Map<number, number>(),
     capBy = new Map<number, JoinPin>();
   for (const v of pins) {
+    if (++sliceCount % 64 === 0) yield;
     const a = anchor(v)!;
     cap.set(v, a.h);
     capBy.set(v, a.pin ?? 'road');
     heap.push(v, a.h);
   }
   for (let v = heap.pop(); v !== undefined; v = heap.pop()) {
+    if (++sliceCount % 64 === 0) yield;
     const c = heap.cost;
     if (c !== cap.get(v)) continue;
     neighbors(v, (w, length) => {
@@ -2416,6 +2488,7 @@ export function profileRampJoins(
   const ends = new Map<string, number>(),
     short = new Map<string, JoinPin | undefined>();
   for (const j of [...touched].sort((a, b) => a - b)) {
+    if (++sliceCount % 64 === 0) yield;
     const l = links[j]!;
     const { count, step } = sample(l);
     const values = Array.from({ length: count + 1 }, (_, k) => H.get(vertex(l, k)) ?? 0);
@@ -2446,6 +2519,7 @@ export function profileRampJoins(
   // One report per carrier and raised surface, where it falls shortest, with the pin that held it.
   const report = new Map<string, RampJoin>();
   for (const v of seeds) {
+    if (++sliceCount % 64 === 0) yield;
     const a = anchor(v)!;
     const owners = v < N ? walkNodes[v]!.links.filter((j) => carrier(links[j]!)) : [ownerOf[v]!];
     for (const link of owners) {

@@ -12,6 +12,7 @@ const names = {
   disconnected: 'Disconnected network',
   syntheticAirport: 'Synthetic airport',
   syntheticAirportBacktrack: 'Synthetic airport (backtrack)',
+  landCoverSampler: 'Land cover',
 } as const;
 
 export type FixtureId = keyof typeof names;
@@ -50,4 +51,5 @@ export const scenarios = [
   defaultScenario('disconnected'),
   defaultScenario('syntheticAirport'),
   defaultScenario('syntheticAirportBacktrack'),
+  defaultScenario('landCoverSampler'),
 ];

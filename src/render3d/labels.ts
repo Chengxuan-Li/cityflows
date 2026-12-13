@@ -1,5 +1,5 @@
 import { focusSource, inFocus, type Focus } from '../render/focus';
-import { finish } from './steps';
+import { finish, type Steps } from './steps';
 import {
   CanvasTexture,
   DoubleSide,
@@ -654,15 +654,22 @@ function visibleSpot(
 
 /** TASK-195: the area of each station, stop and place label that has one (its place's outline,
  * its platform's or island's ring), closed. A candidate's key ends in its place's or stop's id. */
-export function pointAreas(
+export function pointAreas(...args: Parameters<typeof pointAreasSteps>) {
+  return finish(pointAreasSteps(...args));
+}
+
+/** `pointAreas` a share of the candidates at a time (steps.ts, TASK-523). */
+function* pointAreasSteps(
   city: CompiledCity,
   source: CityGeometry,
   candidates: readonly LabelCandidate[],
-): Map<LabelCandidate, readonly Vec2[]> {
+): Steps<Map<LabelCandidate, readonly Vec2[]>> {
   const result = new Map<LabelCandidate, readonly Vec2[]>();
   const stops = new Map((city.rail?.tramStops ?? []).map((s) => [s.id, s]));
   const platforms = new Map((city.rail?.platforms ?? []).map((p) => [p.id, p]));
+  let seen = 0;
   for (const c of candidates) {
+    if (++seen % 2048 === 0) yield 'areas';
     if (c.kind === 'street') continue;
     const id = c.key.slice(c.key.lastIndexOf('/') + 1);
     let ring: readonly Vec2[] | undefined;
@@ -1210,12 +1217,16 @@ export class Labels3D {
       if (city !== this.city || source !== this.source) all = labelCandidates(city, source);
       yield 'candidates';
       candidates = focus ? all.filter((c) => inFocus(focus, 'line' in c ? c.line : [c.pos])) : all;
-      areas = pointAreas(city, focused, candidates);
+      yield 'focused';
+      areas = yield* pointAreasSteps(city, focused, candidates);
       yield 'areas';
     }
     // A street label sits on the road surface: decks and ramps at their height.
     const surface = new Map<Vec2, number>();
+    let seen = 0;
     for (const road of city.roads) {
+      // TASK-523: a large place's roads, most outside the focus, a share at a time.
+      if (++seen % 1024 === 0) yield 'surface';
       if (!inFocus(focus, road.reference)) continue;
       const lengths = cumulativeLengths(road.reference),
         profile = heights.roads[road.idx]!;

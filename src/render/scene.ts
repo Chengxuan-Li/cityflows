@@ -109,6 +109,9 @@ import { drawnSize, TiledGraphics, type ViewBox } from './tiled-graphics';
 const STREAM_TILES_M = 3000;
 /** TASK-523: the time a frame spends building tiles, at most (one tile a layer at least). */
 const TILE_BUDGET_MS = 8;
+/** TASK-523: streamed tiles join the stage at most this often (the first at once); see
+ * `TiledGraphics.update`. */
+const TILE_ATTACH_MS = 250;
 const everywhere: ViewBox = { minX: -Infinity, minY: -Infinity, maxX: Infinity, maxY: Infinity };
 const grown = (box: ViewBox, by: number): ViewBox => ({
   minX: box.minX - by,
@@ -226,7 +229,8 @@ export function createGrade(layer: number) {
 
 export function createScene(canvas: HTMLCanvasElement): Scene & {
   setVehicleGeometry(city: CompiledCity, laneChangeDurationS: number): void;
-  animateVehicles(elapsedS: number, playing?: boolean): void;
+  /** `motionTimeS`: the moment shown (TASK-523), timetabled trains drawn at it while playing. */
+  animateVehicles(elapsedS: number, playing?: boolean, motionTimeS?: number): void;
   setWalkerRoute(links: readonly number[] | null): void;
   setLighting(settings: VisualSettings, timeS: number, origin?: LonLat): void;
   setMapPalette(palette: MapPalette): void;
@@ -494,6 +498,7 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
   let streamTiles = false;
   let tilesWaiting = false;
   let firstTiled = 0;
+  let tilesAttachedAt = -Infinity;
   const tiledIn = (node: Container): TiledGraphics[] =>
     node instanceof TiledGraphics ? [node] : node.children.flatMap(tiledIn);
   function updateTiledLayers(): boolean {
@@ -526,11 +531,23 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
           building ? (near ?? everywhere) : null,
           keep ?? everywhere,
           TILE_BUDGET_MS - spent,
+          !streamTiles,
         )
       )
         changed = true;
     }
-    tilesWaiting = streamTiles && tiledLayers.some((layer) => layer.pendingNear(near!));
+    const building = streamTiles && tiledLayers.some((layer) => layer.pendingNear(near!));
+    // Streamed tiles join in batches: the first after a pause at once (the view's center, built
+    // first), then every TILE_ATTACH_MS, and the last when none is left to build.
+    if (streamTiles && (!building || start - tilesAttachedAt >= TILE_ATTACH_MS)) {
+      let attached = false;
+      for (const layer of tiledLayers) if (layer.attach()) attached = true;
+      if (attached) {
+        changed = true;
+        tilesAttachedAt = start;
+      }
+    }
+    tilesWaiting = building || tiledLayers.some((layer) => layer.waiting);
     if (changed)
       for (const grade of visibleGrades)
         if (grade.cacheResolution) grade.terrain.updateCacheTexture();
@@ -1533,7 +1550,9 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
     setSnapshot(snapshot, playbackSpeed = 0) {
       invalidate();
       if (!city) return;
-      trainTimeS = snapshot.timeS;
+      // Playing, the next frame places the trains at the shown moment (TASK-523: behind this
+      // snapshot), not here.
+      if (!(playbackSpeed > 0)) trainTimeS = snapshot.timeS;
       vehicles.update(snapshot);
       crossingStates = snapshot.rail?.crossings;
       levelCrossings?.setSnapshot(crossingStates, snapshot.timeS, snapshot.rail?.railReady);
@@ -1578,12 +1597,29 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
     setVehicleGeometry(compiled, laneChangeDurationS) {
       vehicles.setGeometry(compiled, laneChangeDurationS);
     },
-    animateVehicles(elapsedS, playing = false) {
+    animateVehicles(elapsedS, playing = false, motionTimeS) {
       if (elapsedS === vehicleAgeS && !playing && !aircraftPlaying) return;
       aircraftPlaying = playing;
       vehicleAgeS = elapsedS;
       if (vehicles.snapshot?.count) invalidate();
-      vehicles.animate(elapsedS);
+      // Road vehicles at the shown moment (TASK-523: behind the newest snapshot while playing).
+      const shown = vehicles.snapshot;
+      vehicles.animate(
+        playing && shown && motionTimeS !== undefined ? motionTimeS - shown.timeS : elapsedS,
+      );
+      // Timetabled trains between snapshots too: else they moved in jumps, a snapshot apart.
+      if (
+        playing &&
+        motionTimeS !== undefined &&
+        motionTimeS !== trainTimeS &&
+        city?.rail &&
+        layerVisibility.rail &&
+        !vehicles.snapshot?.rail?.trains
+      ) {
+        trainTimeS = motionTimeS;
+        updateTrainPoses();
+        invalidate();
+      }
       let moved = false;
       for (const track of aircraftTracks.values())
         if (track.sample(elapsedS, playing)) moved = true;

@@ -12,6 +12,7 @@ import {
 } from 'three';
 import { mix32 } from '../render/lighting';
 import { skyGlsl, skyUniforms, type Weather } from './effects';
+import { COVER_SURFACE, coverWeatherGlsl } from './land-cover';
 
 // TASK-524: wet and snowy surfaces in the 3D view while rain or snow falls, in Standard and the
 // drawn styles (docs/findings/2026-12-10-524-wet-snow). Visual only, and the viewer's weather.
@@ -468,7 +469,7 @@ export function surfaceCall(
 const surroundingsGlsl = `
 #ifdef CF_SURFACES
 float cfwPaved = abs(vSurfaceIndex - 4.0) < 0.5 || abs(vSurfaceIndex - 6.0) < 0.5 ? 1.0 : 0.0;
-float cfwOpenWater = step(6.5, vSurfaceIndex);
+float cfwOpenWater = step(6.5, vSurfaceIndex) * step(vSurfaceIndex, 7.5);
 #else
 float cfwPaved = 0.0;
 float cfwOpenWater = 0.0;
@@ -477,6 +478,21 @@ float cfwOpenWater = 0.0;
 float cfwWater = max(cfwOpenWater, smoothstep(0.02, 0.07, vColor.b - vColor.r) * (1.0 - smoothstep(0.02, 0.06, vColor.g - max(vColor.r, vColor.b))));
 #else
 float cfwWater = cfwOpenWater;
+#endif`;
+
+/** Land cover's own weather (land-cover.ts's `coverWeatherGlsl`) on a surroundings' albedo
+ * `albedo` at world point `p`: declares `cfwAlbedo`, soaked, and `cfwCoverHold`, the share a snow
+ * covers, for `surfaceCall`; other grass darkens wet as a lawn does, the rest keeps its own. */
+export const coverWeatherCall = (albedo: string, p: string) => `
+  // Grass of no land cover kind (a lawn's surface, a bank): darker wet, as a lawn's kind.
+  vec3 cfwGrassWet = ${albedo} * (1.0 - 0.15 * surfWet * smoothstep(0.02, 0.06, ${albedo}.g - max(${albedo}.r, ${albedo}.b)));
+#if defined( CF_COVER ) && defined( CF_SURFACES )
+  bool cfwCover = vSurfaceIndex > ${(COVER_SURFACE - 0.5).toFixed(1)};
+  vec3 cfwAlbedo = cfwCover ? cfCoverRain(${albedo}, vSurfaceIndex, ${p}.xz) : cfwGrassWet;
+  float cfwCoverHold = cfwCover ? cfCoverSnow(vSurfaceIndex, ${p}.xz) : 1.0;
+#else
+  vec3 cfwAlbedo = cfwGrassWet;
+  float cfwCoverHold = 1.0;
 #endif`;
 
 /** `source` with `find` replaced; throws if three's chunk changed so that `find` is gone. */
@@ -501,6 +517,9 @@ export function weatherShader(shader: WebGLProgramParametersWithUniforms, kind: 
 #ifdef CF_WEATHER
 ${surfaceGlsl}
 ${skyGlsl}
+#ifdef CF_COVER
+${coverWeatherGlsl}
+#endif
 #ifndef CF_DRAWN
 vec3 cfwWorld, cfwN;
 void RE_Direct_Wet( const in IncidentLight directLight, const in vec3 geometryPosition, const in vec3 geometryNormal, const in vec3 geometryViewDir, const in vec3 geometryClearcoatNormal, const in LambertMaterial material, inout ReflectedLight reflectedLight ) {
@@ -524,7 +543,8 @@ cfwWorld = ( vec4( -vViewPosition, 0.0 ) * viewMatrix ).xyz + cameraPosition;
 {
   vec3 cfwUp = normalize( ( vec4( normal, 0.0 ) * viewMatrix ).xyz );
   ${surroundings ? surroundingsGlsl : ''}
-  diffuseColor.rgb = ${surroundings ? surfaceCall(kind, 'diffuseColor.rgb', 'cfwWorld', 'cfwUp', 'cfwPaved', '(1.0 - cfwWater)') : surfaceCall(kind, 'diffuseColor.rgb', 'cfwWorld', 'cfwUp')};
+  ${surroundings ? coverWeatherCall('diffuseColor.rgb', 'cfwWorld') : ''}
+  diffuseColor.rgb = ${surroundings ? surfaceCall(kind, 'cfwAlbedo', 'cfwWorld', 'cfwUp', 'cfwPaved', '(1.0 - cfwWater) * cfwCoverHold') : surfaceCall(kind, 'diffuseColor.rgb', 'cfwWorld', 'cfwUp')};
   cfwN = cfwNormal( cfwWorld, cfwUp );
 }
 #endif
