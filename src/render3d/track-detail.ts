@@ -252,6 +252,8 @@ export class TrackDetail3D {
   readonly group = new Group();
   /** Within this distance of the camera the rail paint the detail replaces is discarded. */
   readonly radius = { value: 0 };
+  /** Whether a chunk stands in range, as of the last `update`. */
+  shown = false;
   private readonly chunks: Chunk[] = [];
   private readonly material = grain(
     new MeshLambertMaterial({ vertexColors: true }),
@@ -321,6 +323,7 @@ export class TrackDetail3D {
     const start = performance.now();
     let radius = trackLod.rangeM,
       pending = false;
+    this.shown = false;
     const near = this.chunks
       .map((chunk) => ({ chunk, d: box.copy(eye).clamp(chunk.min, chunk.max).distanceTo(eye) }))
       .sort((a, b) => a.d - b.d);
@@ -339,6 +342,7 @@ export class TrackDetail3D {
       }
       if (chunk.group) {
         chunk.group.visible = inRange;
+        this.shown ||= inRange;
         chunk.sleepers!.visible = d < trackLod.sleeperRangeM;
       }
     }

@@ -2130,7 +2130,16 @@ export class Scene3D {
     // TASK-524: water and snow build up and fade at up to 10 frames a second.
     if (this.surfacesMoving && now - this.surfaceMs >= 100) this.invalidate();
     if (!this.demand.consume(renderContinuously())) return;
-    if (this.railVisible && this.trackDetail?.update(this.camera)) this.invalidate();
+    // As the labels: a test capture's two frames could straddle the chunks built under the frame
+    // budget, so a capture builds every chunk in range at once (TASK-532).
+    if (
+      this.railVisible &&
+      this.trackDetail?.update(
+        this.camera,
+        import.meta.env.MODE === 'test' && this.capture !== null ? Infinity : undefined,
+      )
+    )
+      this.invalidate();
     if (import.meta.env.MODE === 'test' && this.trackDetail) {
       const counts = JSON.stringify(this.trackDetail.counts());
       if (this.canvas.dataset.trackDetail !== counts) this.canvas.dataset.trackDetail = counts;
@@ -2308,11 +2317,13 @@ export class Scene3D {
     this.updateWater(plain, now);
     this.updateSurfaces(now);
     // The cached rail paint is drawn to the screen as it is, past the tone curve, the haze and the
-    // frame.
+    // frame. Nor where the 3D track stands: the cache tests one depth a pixel, which loses the
+    // paint's edges under the ballast's toes (TASK-532), where the mesh tests each sample.
     const cachedRail = this.rail?.paintCache.update(
       this.renderer,
       this.camera,
       this.railVisible &&
+        !this.trackDetail?.shown &&
         !this.belowGround &&
         !this.geometry?.heights.terrain.grid &&
         !framed &&

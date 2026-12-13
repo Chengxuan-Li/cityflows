@@ -77,9 +77,12 @@ for (const mode of ['2d', '3d'])
 
     before = await frames(canvas);
     await button(page, 'Layers').click();
-    await layers.getByLabel('Places', { exact: true }).uncheck();
+    // A layer switch redraws either way; Places starts off since the model city merge (TASK-532).
+    const places = layers.getByLabel('Places', { exact: true });
+    const shown = await places.isChecked();
+    await places.setChecked(!shown);
     await expect.poll(() => frames(canvas)).toBeGreaterThan(before);
-    await layers.getByLabel('Places', { exact: true }).check();
+    await places.setChecked(shown);
     await button(page, 'Layers').click();
     // Paused vehicles must also stop drawing; playing resumes every animation frame.
     await page.evaluate(() => window.cityflows!.step(6000));
