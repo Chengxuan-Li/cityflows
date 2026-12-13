@@ -51,7 +51,10 @@ const allHints: Hint[] = [
   },
   {
     text: 'Press Play to start the day.',
-    locate: () => beside('.run-controls button', 'Play', 'below'),
+    // TASK-531: one button that reads Pause once playing.
+    locate: () =>
+      beside('.run-controls button', 'Play', 'below') ??
+      beside('.run-controls button', 'Pause', 'below'),
     done: (state) => state.run?.status === 'playing',
   },
   {
@@ -64,7 +67,8 @@ const allHints: Hint[] = [
     feature: 'editing',
     locate: () => {
       const ring = streetSettings();
-      return ring ? { anchor: ring, side: 'left', ring } : onMap();
+      // TASK-531: the details panel floats at the left, so the card stands to its right.
+      return ring ? { anchor: ring, side: 'right', ring } : onMap();
     },
     done: () => (streetSettings()?.parentElement as HTMLDetailsElement | undefined)?.open === true,
   },

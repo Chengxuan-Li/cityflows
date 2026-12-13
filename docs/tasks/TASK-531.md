@@ -31,13 +31,12 @@ choosing a preset did not show what it set.
 
 ## Preset links
 
-A quality preset sets detail and speed only: shadows, their range, resolution and casters, render scale, occlusion,
-bloom, water and its reflected scene, clouds, rain and snow, wet surfaces and seasonal trees. The style owns its
-look: tone curve, sky, haze, focal blur, the trees' species and colours, and the model city's soft shadow edges.
-Look › Quality shows the preset whose fields the settings match; otherwise the preset chosen last (stored in
+A quality preset sets the fields it lists in `src/render/lighting.ts` (unchanged), as before: Low keeps the look
+before the effects (TASK-510). Look › Quality shows the preset whose fields the settings match; a field the style's
+own look sets (the model city's tone curve, soft edges, occlusion and foliage) matches while it holds that look's
+value, so a first visit reads as Balanced. Otherwise it shows the preset chosen last (stored in
 `cityflows.quality`) or the nearest one, "modified", with the fields that differ and Reset. Advanced shows "Set by
-quality: …" and a Modified tag on each setting that differs. `src/render/lighting.ts` is unchanged: choosing a
-preset in the UI applies its quality fields only.
+quality: …" and a Modified tag on each setting that differs.
 
 ## Scope
 

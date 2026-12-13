@@ -1315,7 +1315,7 @@ input[type='file']::file-selector-button {
   top: var(--inset);
   left: var(--inset);
   z-index: 4;
-  width: min(340px, calc(100% - 2 * var(--inset)));
+  width: min(var(--details-width), calc(100% - 2 * var(--inset)));
   max-height: calc(100% - 2 * var(--inset));
   overflow: auto;
   border: 1px solid var(--ui-border-subtle);
@@ -1427,31 +1427,33 @@ input[type='file']::file-selector-button {
   padding: 2px 8px;
 }
 
-/* TASK-531: where the top bar runs out of room, in this order: the file actions, then the history
-   move into » ; the tools become a pop-up menu; the panel tabs keep only their glyphs; the city's
-   name gives way to the mark. An airport's seven tools take more room. Under 600 px the run controls
-   and the tabs leave the top bar (the phone rules below). */
+/* TASK-531: where the top bar runs out of room, in this order: a preview build's panel tabs keep
+   only their glyphs, then its city's name gives way to the mark (still read out); the tools become
+   a pop-up menu; the file actions, then the history move into » (as before TASK-531, under 1080 px,
+   so a 1280 px window keeps every edit control in the bar). An airport's seven
+   tools take more room. Under 600 px the run controls and the tabs leave the top bar (the phone
+   rules below). */
 @media (max-width: 1400px) {
-  .toolbar > .ov-file {
+  .toolbar:has(> .preview-badge) .panel-tabs .tab:not(.tab-advanced) span {
     display: none;
   }
 
-  .overflow-menu .ov-file {
-    display: flex;
+  .toolbar:has(> .preview-badge) .panel-tabs .tab .icon {
+    display: block;
   }
 
-  .more-button {
-    display: inline-grid;
+  .toolbar:has(> .preview-badge) .toolbar-title small {
+    display: none;
   }
 }
 
 @media (max-width: 1320px) {
-  .toolbar > .ov-history {
-    display: none;
-  }
-
-  .overflow-menu .ov-history {
-    display: flex;
+  .toolbar:has(> .preview-badge) .toolbar-title {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
   }
 }
 
@@ -1466,16 +1468,38 @@ input[type='file']::file-selector-button {
 }
 
 @media (max-width: 1080px) {
-  .toolbar:has(> .preview-badge) .panel-tabs .tab:not(.tab-advanced) span {
+  .toolbar > .ov-file {
     display: none;
   }
 
-  .toolbar:has(> .preview-badge) .panel-tabs .tab .icon {
-    display: block;
+  .overflow-menu .ov-file {
+    display: flex;
+  }
+
+  .more-button {
+    display: inline-grid;
   }
 
   .toolbar-title small {
     display: none;
+  }
+}
+
+@media (max-width: 1000px) {
+  .toolbar > .ov-history {
+    display: none;
+  }
+
+  .overflow-menu .ov-history {
+    display: flex;
+  }
+}
+
+/* Narrow windows keep a strip of map between the details and the panel. */
+@media (max-width: 1000px) {
+  html:root {
+    --panel-width: 300px;
+    --details-width: 280px;
   }
 }
 
@@ -1486,10 +1510,6 @@ input[type='file']::file-selector-button {
     height: 1px;
     overflow: hidden;
     clip-path: inset(50%);
-  }
-
-  .toolbar:has(> .preview-badge) .toolbar-title {
-    display: none;
   }
 
   .panel-tabs .tab:not(.tab-advanced) span {
@@ -2757,6 +2777,7 @@ kbd {
    item of a group is an inverted block in a thin accent outline. */
 :root {
   --panel-width: 352px;
+  --details-width: 340px;
   --glyph-chevron-right: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10'%3E%3Cpath d='M3.5 2 6.5 5l-3 3' fill='none' stroke='%23768599' stroke-width='1.5'/%3E%3C/svg%3E");
 }
 
