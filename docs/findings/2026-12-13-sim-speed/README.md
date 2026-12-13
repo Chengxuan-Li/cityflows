@@ -1,0 +1,138 @@
+# TASK-523: simulation speed on the Lübeck region
+
+Branch `claude/sim-speed` (off `claude/luebeck-region`). Goal: the full region (`?city=luebeck-region`:
+the core and 121 tiles of 2 km, 45,238 persons, 90,464 trips, dt 0.1 s) keeps up with x5 from the
+start of the scenario through the 08:00 peak, worker alone and with the page in 2D. The scenario
+starts at 07:00 (`startS` 25200), so there is no 05:30 mark.
+
+## Where it stands
+
+| | 07:30 | 07:45 | 08:00 | 08:15 |
+|---|---|---|---|---|
+| 0d182830 (start) | x4.9 | x1.8 | x2.1 | x1.4 |
+| 02130af3 (exact changes) | x10.3 | x5.6 | x3.9 | x3.1 |
+
+Node, the engine with the worker's per-step work, flat out. The exact changes hold x5 to about
+07:47 and end the multi-second stalls. Past that the step is the cars themselves.
+
+## Harness
+
+`bench/sim-speed.ts` opens the bundled archive as the app does (the walk detail round the middle),
+loads the place's scenario and population, and steps one step at a time as the worker's play loop
+does: the export recorder observes after each step, and `metrics()` runs every 5th step (the
+loop's tick at x5). Each 5 simulated minutes it reports the step's p50 and p95 (engine alone, and
+with the worker's per-step work), the cars driving and how many are inside the walk detail, a
+timed `snapshot()` (the worker's options, median of nine) and simulated seconds per wall second.
+It logs every step over `--outlier-ms` with the phase that took it (when the engine carries the
+phase timers: `engine-phase-timers.patch` here, applied locally and never committed, fills
+`globalThis.__phaseMs`) and any GC that overlapped it, takes
+CPU and allocation profiles (`--profile`, `--alloc`), state hashes every 15 simulated minutes and a
+hash of the recorder's road statistics. All timings below ran under the bench lock, one region run
+at a time, on the shared 24-core machine (about 5.3 GB resident per run).
+
+## 1. The stalls (step-time outliers)
+
+In the browser at x1 the worker went silent for 1.5 to 2.5 s every 10 to 15 s. In node, from
+07:00 to 08:15, after the first step, 2,019 steps took over 150 ms, 128 over 300 ms and 3 over
+1 s (the longest 1,472 ms). None overlapped a GC (the 100 to 500 ms GC entries are incremental
+marking spread over steps). They were parking choices:
+
+| phase | what | size | how often |
+|---|---|---|---|
+| spawn | a departure's parking choice | 0.3 to 1.5 s | every 5 to 60 sim s |
+| resolve | the once-a-second re-check (`prepareTravel`) of a car whose target filled | 0.33 to 0.53 s | each second for 40 s and more |
+| first step | the 07:00 release of every trip before the start (persons 2.9 s, spawn 1.9 s) | 4.8 s | once |
+
+`parking.choose` asks a route to one candidate entry after another; most are entries the car
+cannot reach, and a failed search found no bound to stop it, running over the whole network (10 to
+40 ms each, 10 to 30 candidates a choice).
+
+## 2. Baseline profile (0d182830)
+
+Share of the engine's CPU in 60 simulated seconds:
+
+| | 07:30 | 07:45 | 08:00 |
+|---|---:|---:|---:|
+| routing (all) | 36 % | 67 % | 51 % |
+| of it: parking choice | | 51 % | 20 % |
+| of it: planLane's movement checks | | | 19 % |
+| of it: reroutes | | | 7 % |
+
+Top self time at 08:00: the landmark bound (21 %), the guided search (17 %), `prepareTravel`
+(8 %), `findTail` (4 %). The page's snapshot took 4 to 11 ms (the signals' scan of every walk link
+2 ms, the parked-car stock rebuilt each call 0.5 ms, walkers 1 ms, the vehicles 2.4 ms);
+`metrics()` 2.5 to 2.9 ms (the road speed ratio over every lane, the strip claims' held times
+sorted each call).
+
+## 3. Exact changes
+
+Each gives the same state to the bit: engine state hashes on the six hash places, and on the
+region at 07:15, 07:30, 07:45, 08:00 and 08:15 with the recorder's road statistics.
+
+| commit | what | where it acts |
+|---|---|---|
+| 00c8e76e | unreachable road pairs kept per graph (by destination road, delivery or not) | parking choice, reroutes |
+| 99ebdebf | `RouteProvider.reachable`: whether a route exists from a lane's start, kept per graph | planLane's movement checks |
+| 2d03465b | the landmark bound computed once per node per search | every guided search |
+| b146df77 | a search stops at the reroute's bound (`above_bound`) | reroutes |
+| 02130af3 | snapshot: the signals' crossings precomputed, the parked stock only when it changed, only the vehicles for the recorder; metrics: held times and home distances kept sorted, the speed ratio over occupied lanes only | the worker's per-step and per-tick work |
+
+Why they are exact. Every link cost is finite and positive, so whether a route exists depends
+only on the class graph and the access filter, and the filter only on the two roads' zones and
+whether the trip delivers. A graph is built per compiled city and version (an edit, a walk-detail
+move or a disruptions patch makes a new one), so a cache kept by graph cannot outlive what it
+describes; there are no time-dependent closures or turn bans (`neverGreen` is fixed at compile).
+The test `tests/routing/reach-cache.test.ts` closes every road but a route's ends, reopens them,
+closes them again and copies the city, and compares each answer with a fresh provider's. A* with
+the landmark bound is exact; stopping a search at a bound only drops paths at or above it, which
+the caller never takes.
+
+Steps, full region in node, 07:00 to 08:15 (step p50 / p95 in ms, sim seconds per wall second):
+
+| sim time | driving | 0d182830 | 00c8e76e | 99ebdebf | 2d03465b | b146df77 |
+|---|---:|---|---|---|---|---|
+| 07:15 | 1,942 | 6.3 / 27.0 x9.7 | 5.4 / 16.2 x12.4 | 5.2 / 16.1 x12.8 | 4.7 / 14.6 x14.0 | 4.3 / 14.1 x14.5 |
+| 07:30 | 3,517 | 15.7 / 37.6 x4.9 | 10.1 / 22.2 x7.7 | 8.6 / 20.9 x8.7 | 7.8 / 19.0 x9.6 | 7.2 / 17.9 x10.1 |
+| 07:45 | 6,305 | 24.6 / 183.8 x1.8 | 20.8 / 37.0 x4.2 | 17.5 / 32.9 x4.8 | 16.4 / 31.0 x5.1 | 14.9 / 29.1 x5.5 |
+| 08:00 | 9,656 | 33.8 / 98.3 x2.1 | 31.4 / 48.3 x2.9 | 25.5 / 41.0 x3.5 | 24.5 / 38.7 x3.6 | 22.8 / 37.2 x3.8 |
+| 08:15 | 12,236 | 43.4 / 192.8 x1.4 | 41.2 / 59.9 x2.2 | 32.4 / 48.1 x2.8 | 31.2 / 46.1 x2.9 | 29.2 / 43.7 x3.1 |
+
+Engine steps after the first, to 08:15 (the commit messages count from the logs, which also
+include the worker's observe and metrics, so they differ by one or two):
+
+| | 0d182830 | 00c8e76e | 99ebdebf | 2d03465b | b146df77 | 02130af3 |
+|---|---:|---:|---:|---:|---:|---:|
+| over 150 ms | 2,019 | 26 | 21 | 20 | 25 | 20 |
+| over 300 ms | 128 | 8 | 5 | 4 | 5 | 4 |
+| over 1 s | 3 | 0 | 0 | 0 | 0 | 0 |
+| longest | 1,472 ms | 603 ms | 569 ms | 601 ms | 564 ms | 613 ms |
+
+The first step (07:00) takes 4.3 to 4.8 s in every run: the release of all trips due before
+the start (persons 2.6 s, spawn 1.8 s). An earlier 2d03465b run, while another agent ran tests
+outside the lock, was 10 to 30 % slower throughout and is not used.
+
+02130af3 leaves the step alone and cuts the worker's work around it (ms, b146df77 -> 02130af3):
+
+| sim time | worker step p95 | recorder observe, mean | `metrics()` | `snapshot()` |
+|---|---|---|---|---|
+| 07:15 | 16.3 -> 14.7 | 0.55 -> 0.23 | 1.90 -> 1.54 | 4.6 -> 1.5 |
+| 07:30 | 20.8 -> 19.2 | 0.69 -> 0.36 | 2.13 -> 1.75 | 4.9 -> 2.6 |
+| 07:45 | 32.4 -> 30.6 | 0.96 -> 0.53 | 2.41 -> 1.97 | 6.4 -> 2.9 |
+| 08:00 | 42.4 -> 38.9 | 1.26 -> 0.75 | 2.76 -> 2.18 | 7.5 -> 4.8 |
+| 08:15 | 52.1 -> 48.5 | 1.51 -> 0.92 | 3.03 -> 2.39 | 9.0 -> 10.0 |
+
+The remaining spikes (0.3 to 0.6 s, one every few sim minutes) are single departures' parking
+choices. Searching a mapped lot's later portals only below the best portal's cost (exact) did not
+change them (longest 597 ms, 6 over 300 ms), so it was not kept; they are a hitch at x1, not a
+limit on the speed.
+
+In the page (`bench/region-perf.ts --browser-sim 7.5 --browser-sim-speeds 5,20 --headed`,
+Chromium on ANGLE/D3D11, 2D, the sidebars hidden), at 99ebdebf: stepped flat out x11.9, x15.1,
+x11.9, x11.4, x9.9 and x8.3 for each 5 minutes from 07:00 to 07:30; played at x5 from 07:30 it
+kept x4.8 (to 07:37); at x20 it reached x3.8 (07:37 to 07:43), about three quarters of node's
+flat-out speed at that time. The tab's heap held 2.4 to 2.7 GB.
+
+## Next
+
+The far field as point queues (`simParams.farField: 'meso'`), approved with conditions: on the
+branch tip after these changes, with its own section here.

@@ -43,7 +43,7 @@ import { bundledRegionFocus, bundledRegionWindows, windowFor } from '../src/proj
 //   node --experimental-strip-types --import ./bench/register.ts bench/region-perf.ts <out-dir>
 //     --place <id>[,<id>...] [--rounds N] [--frames N] [--import] [--no-browser] [--no-sim]
 //     [--sim-until 9] [--url http://localhost:5199/] [--window full|<window id>] [--shots <dir>]
-//     [--headed] [--browser-sim <hour> [--browser-sim-s 120]] [--no-frames] [--cdp-port N] [--chrome-log <file>] [--trace-gc]
+//     [--headed] [--browser-sim <hour> [--browser-sim-s 120] [--browser-sim-speeds 5,20]] [--no-frames] [--cdp-port N] [--chrome-log <file>] [--trace-gc]
 //     [--switch-test <hour> [--switch-speed 0] [--opens 1] [--camera-s 180] [--alloc-profile <prefix>] [--live-profile <prefix>] [--cpu-profile <file>] [--round-trips N] [--back-profile <file>]]
 // --shots saves a screenshot of each camera path (the flyover's at its end) to <dir>.
 // Without --url it builds the app in test mode and serves it on port 5199.
@@ -904,6 +904,17 @@ async function measureBrowserSim(
     .evaluateAll((options) => options.map((o) => Number((o as HTMLOptionElement).value)));
   const fastest = Math.max(...speeds);
   await page.getByRole('button', { name: 'Play', exact: true }).click();
+  // TASK-523 (sim speed): --browser-sim-speeds 5,20 plays each of these in 2D in turn, and stops.
+  const only = option('browser-sim-speeds');
+  if (only) {
+    const played: Record<string, Awaited<ReturnType<typeof play>>> = {};
+    for (const speed of only.split(',')) {
+      await page.locator('label.ov-speed select').first().selectOption(speed);
+      played[`x${speed}`] = await play(`x${speed} 2d`);
+    }
+    await page.getByRole('button', { name: 'Pause', exact: true }).click();
+    return { browserSim: { dtS, stepped, played }, browserSimErrors: errors };
+  }
   const x1 = await play('x1 2d');
   await page.locator('label.ov-speed select').first().selectOption(String(fastest));
   const fast2d = await play(`x${fastest} 2d`);
