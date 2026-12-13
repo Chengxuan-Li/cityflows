@@ -100,6 +100,15 @@ export const hasPerson = (trip: TripRequest) =>
 
 /** TASK-523: a coarse walk's detour over the straight line (as the mode choice's parking walks). */
 const COARSE_DETOUR = 1.3;
+/** TASK-523: in a place compiled by detail, a walk to or from the car longer than this, and than
+ * `ACCESS_DETOUR_FACTOR` times the straight line, is timed along the straight line instead: the
+ * region's walk graph has no crossing for kilometres where a curb's sidewalk ends (a home's own
+ * garage 144 m away walked as 11.2 km), and people cross the road instead. Places without detail
+ * keep their routed walks (the Altstadt's 1.1 to 1.4 km walks round the Trave stay). */
+const ACCESS_DETOUR_MIN_M = 1000;
+const ACCESS_DETOUR_FACTOR = 4;
+/** TASK-523: the walk between a home and its own inferred garage, at most, by detail only. */
+const OWN_GARAGE_WALK_M = 100;
 /** Straight line to walk graph for the parking walks the mode choice estimates. */
 const PARKING_WALK_DETOUR = 1.3;
 /** Expected search for a space when the destination has no parking of its own with room. */
@@ -744,7 +753,12 @@ export function createPersons(
       }
       accessCache.set(key, positions);
     }
-    return { positions, point, facilityId: facility?.id ?? null, key };
+    // TASK-523: an inferred home garage stands in for the parking beside each building of its place.
+    const implicitAt =
+      facility?.kind === 'garage' && facility.source.provenance.inferred?.includes('implicitGarage')
+        ? facility.place
+        : -1;
+    return { positions, point, facilityId: facility?.id ?? null, key, implicitAt };
   }
   function walkRoute(from: WalkPosition[], to: WalkPosition[], key: string): WalkResult {
     const cached = routeCache.get(key);
@@ -836,7 +850,6 @@ export function createPersons(
         : atOrigin
           ? car!.positions
           : [{ placeId }];
-    const result = walkRoute(from, to, `${kind}:${placeId}:${car?.key ?? trip.destinationPlaceId}`);
     const arrived = (at: number) => {
       if (records[id]!.state !== 'active') return;
       item.state = 'completed';
@@ -849,6 +862,29 @@ export function createPersons(
       }
       done(at);
     };
+    // TASK-523: in a place compiled by detail a home is a whole block; the walk between it and its
+    // own inferred garage is the walk to the parking beside the building, not across the block.
+    if (city.detail && kind !== 'walk' && car && car.implicitAt === city.index.place.get(placeId))
+      return fallback(
+        id,
+        kind,
+        timeS,
+        item,
+        car,
+        placeId,
+        'own_garage',
+        arrived,
+        Math.min(OWN_GARAGE_WALK_M, distance(place(placeId).centroid, car.point)),
+      );
+    const result = walkRoute(from, to, `${kind}:${placeId}:${car?.key ?? trip.destinationPlaceId}`);
+    if (
+      city.detail &&
+      kind !== 'walk' &&
+      result.ok &&
+      result.route.lengthM > ACCESS_DETOUR_MIN_M &&
+      result.route.lengthM > ACCESS_DETOUR_FACTOR * distance(place(placeId).centroid, car!.point)
+    )
+      return fallback(id, kind, timeS, item, car!, placeId, 'detour', arrived);
     if (result.ok) {
       item.distanceM = result.route.lengthM;
       item.walkerId = walkers!.spawn(
@@ -897,9 +933,10 @@ export function createPersons(
     placeId: PlaceId,
     reason: string,
     done: (at: number) => void,
+    distanceM = distance(place(placeId).centroid, car.point),
   ) {
     item.walkerId = null;
-    item.distanceM = distance(place(placeId).centroid, car.point);
+    item.distanceM = distanceM;
     walkFallbacks++;
     const key = `${kind}:${placeId}:${car.facilityId}:${reason}`;
     const count = fallbackCounts.get(key);

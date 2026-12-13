@@ -2,6 +2,7 @@ import { expect, test } from 'vitest';
 import { allocateId, type TripRequest } from '../../src/schema';
 import { createEngine } from '../../src/sim/engine';
 import { createWalkRouter } from '../../src/routing/walk';
+import { detailAround } from '../../src/network';
 import { parkingWorld } from '../parking-world';
 import { setup } from './fixtures';
 
@@ -240,4 +241,63 @@ test('T57 a future trip stays failed when its person is stranded before departur
   expect(engine.metrics().trips.failed).toBe(2);
   expect(engine.metrics().trips.queuedOrigin).toBe(0);
   expect(engine.inspectPerson('stranded')!.trips[1]!.state).toBe('failed');
+});
+
+test('T523 a routed access walk far longer than the straight line is timed straight, by detail only', () => {
+  const w = world();
+  const compiled = w.compiled;
+  // The walk graph goes round a block with no crossing: kilometres for metres.
+  const router = createWalkRouter(compiled.walk);
+  const detour = {
+    route(request: Parameters<typeof router.route>[0]) {
+      const result = router.route(request);
+      return result.ok ? { ...result, route: { ...result.route, lengthM: 5000 } } : result;
+    },
+  } as typeof router;
+  const run = (detail: boolean) => {
+    const engine = createEngine();
+    engine.load({
+      compiled: detail ? { ...compiled, detail: detailAround({ x: 0, y: 0 }) } : compiled,
+      trips: [w.trip('owner')],
+      scenario: w.scenario,
+      walkRouter: detour,
+    });
+    engine.step();
+    return { engine, leg: engine.inspectPerson('owner')!.currentLeg! };
+  };
+  const routed = run(false);
+  expect(routed.leg.kind).toBe('access');
+  expect(routed.leg.walkerId).not.toBeNull();
+  expect(routed.leg.distanceM).toBe(5000);
+  const straight = run(true);
+  expect(straight.leg.kind).toBe('access');
+  expect(straight.leg.walkerId).toBeNull();
+  expect(straight.leg.distanceM).toBeLessThan(1250);
+  expect(straight.engine.metrics().persons!.fallbacks.map((f) => f.reason)).toEqual(['detour']);
+});
+
+test('T523 by detail, a home walks to its own inferred garage as to the parking beside it', () => {
+  const w = parkingWorld();
+  const compiled = setup(w.city);
+  const run = (detail: boolean) => {
+    const engine = createEngine();
+    engine.load({
+      compiled: detail ? { ...compiled, detail: detailAround({ x: 0, y: 0 }) } : compiled,
+      trips: [w.trip('garage')],
+      scenario: w.scenario,
+    });
+    engine.step();
+    return { engine, leg: engine.inspectPerson('garage')!.currentLeg! };
+  };
+  const routed = run(false);
+  expect(routed.leg.walkerId).not.toBeNull();
+  const own = run(true);
+  const garage = compiled.parking.find(
+    (f) => f.id === own.engine.inspectPerson('garage')!.car.facility,
+  )!;
+  expect(garage.source.provenance.inferred).toContain('implicitGarage');
+  expect(own.leg.kind).toBe('access');
+  expect(own.leg.walkerId).toBeNull();
+  expect(own.leg.distanceM).toBeLessThanOrEqual(100);
+  expect(own.engine.metrics().persons!.fallbacks.map((f) => f.reason)).toEqual(['own_garage']);
 });

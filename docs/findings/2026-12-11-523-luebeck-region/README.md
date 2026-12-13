@@ -641,6 +641,10 @@ Each toward full detail and speed; each easy to revisit.
     simulation by level of detail (Task 8) alone would not reach x1 in the peak: the route
     searches have to get cheaper too.
 
+    *Old harness (no walk detail): measured in node with the city compiled without the app's
+    walk detail, so every access walk was routed on the walk graph of the whole square (see 42).
+    Do not quote these figures as current; the corrected runs in 42 and later replace them.*
+
 37. **Phase D: a failed route no longer searches every road for its reason** (2026-12-12). Counting
     the searches over 07:05 to 07:10 at full demand: 82,807 of the 99,000 car route searches were
     parking choices, and 80,912 of them failed (entries the car cannot reach under its access
@@ -649,6 +653,10 @@ Each toward full detail and speed; each easy to revisit.
     pops, 64 s of the interval's 119 s. The parking choice reads only `ok`, so the reason is now
     worked out when it is read (a getter on the failure; the same search, the same answer). The
     engine hashes are unchanged on the six places, and the same cars drive at each mark.
+
+    *Old harness (no walk detail): measured in node with the city compiled without the app's
+    walk detail, so every access walk was routed on the walk graph of the whole square (see 42).
+    Do not quote these figures as current; the corrected runs in 42 and later replace them.*
 
     | full demand, 5 sim min ending | before | after |
     | --- | ---: | ---: |
@@ -668,6 +676,10 @@ Each toward full detail and speed; each easy to revisit.
     the request's least noise factor, less a microsecond for rounding; the straight-line bound
     stands in until the same link costs have served 16 routes (costs made for one lap check never
     get landmarks). Sixteen searches over the road graph each minute of link costs.
+
+    *Old harness (no walk detail): measured in node with the city compiled without the app's
+    walk detail, so every access walk was routed on the walk graph of the whole square (see 42).
+    Do not quote these figures as current; the corrected runs in 42 and later replace them.*
 
     A* alone can pick another of two equal-cost routes: T47's town routes caught one (two
     routes of 119.76 s). The plain search settles nodes by (cost, index) and keeps a node's first
@@ -734,6 +746,110 @@ Each toward full detail and speed; each easy to revisit.
     (`throughputPerMin`, two seconds apart, and only into a gap), and 4,947 cars waited at
     07:30, 8,996 at 07:50. That is the departures meeting full streets rather than a fault; at
     the calibrated demand it is measured again.
+
+41. **The full-demand morning jams are queues, not a fault** (2026-12-12, the jam diagnostic at
+    0.15 a counted resident, ALT routing). Each car's last movement of more than 2 m was tracked
+    by snapshots 30 s apart; at each mark the driving cars were broken down:
+
+    *Old harness (no walk detail): measured in node with the city compiled without the app's
+    walk detail, so every access walk was routed on the walk graph of the whole square (see 42).
+    Do not quote these figures as current; the corrected runs in 42 and later replace them.*
+
+    | At | Driving | Moving | In a queue | Head held at a junction | Gridlock timer | Parking | No progress > 2 min | > 5 min | Wait-for rings | Respawned |
+    |---|---|---|---|---|---|---|---|---|---|---|
+    | 07:30 | 8,128 | 6,727 | 1,007 | 125 | 235 | 34 | 26 | 1 | 0 | 13 |
+    | 08:00 | 26,609 | 17,255 | 7,785 | 234 | 1,281 | 56 | 207 | 2 | 1 (2 cars) | 143 |
+
+    - **Deadlock:** one wait-for ring of two cars at 08:00 (two 20 m tertiary links at
+      n:7709/n:10449), which the gridlock timer clears; none at 07:30.
+    - **Parking cruising:** 16 cars searching at 08:00, none of the stalled; no loop that never
+      gives up.
+    - **Capacity:** the slowest roads carry their OSM lanes and limits: motorway ramps and
+      merges (r:10689, a 2-lane ramp, 154 slow cars; r:17210 motorway, 2 lanes), trunk merges
+      (r:33274, r:20206, r:33292), single-lane primaries (Mecklenburger Straße r:35604
+      and r:35603, 142 and 132) and single-lane secondaries (r:35708, 2.5 km, 131). The
+      queue heads are plain through nodes or merges; no link with a collapsed lane count or
+      speed was found.
+    - **Speeds at 08:00:** 10,493 cars under 0.5 m/s, 4,835 at 0.5 to 3, 5,300 at 3 to 8,
+      3,666 at 8 to 14, 2,318 over 14. Routes are long: 2,412 of 8 to 24 km, 1,290 over 24 km.
+    - **Exits:** 10,710 cars waited at their origin at 08:00 (4,947 at 07:30). A home place is
+      a block of buildings with one exit of 30 cars a minute: the largest counts 18,534
+      residents (2,780 persons at 0.15, 93 minutes of releases at best). The cap is the block
+      aggregation's, so it delays departures in every place alike; it is measured at the
+      calibrated demand (42) and not changed here.
+
+    So: demand above the network's morning capacity (decision 40), not gridlock or a sim fault.
+    The 08:30 mark was not reached: the diagnostic ran at a third of the plain run's speed and
+    was stopped to free the machine for the calibrated runs.
+
+42. **The origin waits were walks to the car, not exits; two walk faults fixed by detail**
+    (2026-12-12, calibrated demand, 0.054). Measured as release time against the schedule,
+    the cars due at 07:30 had waited p50 101 s, p90 539 s, p99 1,263 s, with 52 of 100 places
+    over 3 min at p90 (40 and 41's harness). Two exit changes were tried first, region only:
+    up to 24 exits a block, one each 2,000 people at least 100 m apart (148 exits at 81 places),
+    and keep-clear mouths on every place exit so a car can merge beside a standing queue. Neither
+    moved a single car's release: the p90 stayed 539 s. Both are set aside (not committed).
+    One lesson from the first try: an exit placed past its lane's last departure point
+    (`parkingEgress`'s `latestDeparture`) or off the curb lane hung the simulation at 07:03,
+    every route from it failing through the lane search without access rules (the eager
+    `withoutAccess` fallback, a full search per failure). Any connector placed there would do
+    the same; a follow-up for main is to make that fallback lazy as 37 did for the road search.
+
+    Why: a car is released only when its driver has walked to it, and that walk was the wait.
+    Two faults made it long.
+
+    - **The node harness compiled without the app's walk detail.** The app compiles a place
+      over 6 km with its walk graph on the cells within 3 km of the focus and coarse, straight
+      walks beyond (15). The node runs in 36 to 41 compiled the whole square's walk graph, so
+      every access walk was routed on it (p50 369 m, p90 3.6 km, p99 22 km at 07:00). Those
+      entries are marked; region-perf and the scratch runs now compile as the app does.
+    - **Under the app's detail, two walk faults remained** (access legs started 07:00 to 07:20,
+      3,054):
+
+      | Access legs | n | p50 | p90 | p99 | max |
+      |---|---:|---:|---:|---:|---:|
+      | Inside the detail, on the walk graph | 988 | 181 m | 1,192 m | 4,019 m | 11,211 m |
+      | Outside it, straight line (centroid to the car) | 2,023 | 107 m | 863 m | 1,930 m | 2,036 m |
+      | To the home's own garage (centroids 0 m apart) | 2,173 | 147 m | 1,013 m | 2,180 m | 11,211 m |
+
+      Inside the detail the walk graph detours where a curb's sidewalk has no crossing for
+      kilometres: p:58170's own garage exit is 144 m from the place's walk anchor and was walked
+      as 11.2 km (p:57592: 200 m as 4.9 km; p:56826: 209 m as 3.5 km). Now, by detail only, a
+      walk to or from the car over 1 km and over 4 times the straight line is timed along the
+      straight line (fallback `detour`, `src/sim/persons.ts`). Outside the detail the walk ran
+      from the block's centroid to its inferred garage's exit, up to 2 km, because a home is a
+      whole block (the largest 18,534 counted residents) and its inferred garage stands in for
+      the parking beside each building. Now, by detail only, the walk between a home and its
+      own inferred garage is the straight line up to 100 m (fallback `own_garage`; no walk
+      search, so no walk graph route either).
+
+    Both rules apply only to a place compiled by detail: the engine hashes of the six places
+    (luebeck, sindelfingen, zurich-airport, munich and two region windows) are unchanged. On
+    all places the detour rule would change luebeck (four walks of 1.0 to 1.4 km for 180 to
+    300 m, round the Trave, likely genuine) and sindelfingen (one egress of 1.9 km for 1 m,
+    p:1402 to pk:1454, likely a walk-graph fault): a follow-up for main.
+
+    Release wait of the cars released by each mark (release time against the schedule), in the
+    app's compile (walk detail round the middle):
+
+    | | 07:30 p50 / p90 / p99 | 08:00 p50 / p90 / p99 | places (10+ cars) with p90 over 3 min, 07:30 / 08:00 |
+    |---|---|---|---|
+    | Before (no walk rule) | 55 / 408 / 998 s | | 48 of 144 / |
+    | Detour rule | 54 / 404 / 873 s | 58 / 433 / 998 s | 48 of 146 / |
+    | Detour and own-garage rules | 47 / 93 / 509 s | 48 / 93 / 556 s | 27 of 156 / 90 of 535 |
+
+    Split, with both rules: walking to the car p50 57 s, p90 101 s, p99 582 s at 08:00, and
+    waiting at the exit once at the car p50 0, p90 0, p99 9 s, max 161 s (07:30: p99 20 s): no
+    place's exit wait has a p90 over 3 min, at either mark, with or without the rules. The
+    exits (one a block, 30 cars a minute) do not bind at the calibrated demand, so the block
+    exits stay as they are. Cars due but not yet released at 07:30 went from 965 to about 380.
+
+    What is left in the long tail is walks to street and lot spaces, which the parking choice
+    takes within 400 m of the home's centroid (`parkingSearchRadiusM`) and the walk then covers
+    from the centroid, up to 4 times as long on the walk graph or straight beyond the detail.
+    For a block of thousands of residents the centroid is not where the driver lives. The
+    compiled place carries no outline to measure from (`CPlace`), so this is left: the fix
+    would carry it and walk from the outline's nearest point.
 
 ## Known gaps after Phase B
 
