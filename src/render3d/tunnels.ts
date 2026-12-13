@@ -735,7 +735,10 @@ export function outsideTrench(rings: Vec2[][]) {
       ys = t.map((p) => p.y);
     const near = index.search(Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys));
     if (!near.length) return [t];
-    const rest = booleanOpD(ClipType.Difference, [t], rings, FillRule.NonZero, 3);
+    // Only the rings whose box meets the triangle's: clipping each walk triangle by every trench
+    // doubled Heathrow's 3D build (TASK-532).
+    const clip = near.map((i) => rings[i]!);
+    const rest = booleanOpD(ClipType.Difference, [t], clip, FillRule.NonZero, 3);
     const sign = Math.sign(signedArea(t));
     return fill(rest).map((piece) =>
       Math.sign(signedArea(piece)) === sign ? piece : piece.reverse(),
