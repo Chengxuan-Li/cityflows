@@ -1428,12 +1428,12 @@ input[type='file']::file-selector-button {
 }
 
 /* TASK-531: where the top bar runs out of room, in this order: a preview build's panel tabs keep
-   only their glyphs, then its city's name gives way to the mark (still read out); the tools become
-   a pop-up menu; the file actions, then the history move into » (as before TASK-531, under 1080 px,
-   so a 1280 px window keeps every edit control in the bar). An airport's seven
-   tools take more room. Under 600 px the run controls and the tabs leave the top bar (the phone
-   rules below). */
-@media (max-width: 1400px) {
+   only their glyphs (a city's long name and its tools fill a 1440 px bar), then the city's name
+   gives way to the mark (still read out); the tools become a pop-up menu; the file actions, then
+   the history move into » (as before TASK-531, under 1080 px, so a 1280 px window keeps every edit
+   control in the bar). An airport's seven tools take more room. Under 600 px the run controls and
+   the tabs leave the top bar (the phone rules below). */
+@media (max-width: 1480px) {
   .toolbar:has(> .preview-badge) .panel-tabs .tab:not(.tab-advanced) span {
     display: none;
   }
