@@ -226,7 +226,8 @@ export function createGrade(layer: number) {
 
 export function createScene(canvas: HTMLCanvasElement): Scene & {
   setVehicleGeometry(city: CompiledCity, laneChangeDurationS: number): void;
-  animateVehicles(elapsedS: number, playing?: boolean): void;
+  /** `motionTimeS`: the moment shown (TASK-523), timetabled trains drawn at it while playing. */
+  animateVehicles(elapsedS: number, playing?: boolean, motionTimeS?: number): void;
   setWalkerRoute(links: readonly number[] | null): void;
   setLighting(settings: VisualSettings, timeS: number, origin?: LonLat): void;
   setMapPalette(palette: MapPalette): void;
@@ -1578,12 +1579,25 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
     setVehicleGeometry(compiled, laneChangeDurationS) {
       vehicles.setGeometry(compiled, laneChangeDurationS);
     },
-    animateVehicles(elapsedS, playing = false) {
+    animateVehicles(elapsedS, playing = false, motionTimeS) {
       if (elapsedS === vehicleAgeS && !playing && !aircraftPlaying) return;
       aircraftPlaying = playing;
       vehicleAgeS = elapsedS;
       if (vehicles.snapshot?.count) invalidate();
       vehicles.animate(elapsedS);
+      // Timetabled trains between snapshots too: else they moved in jumps, a snapshot apart.
+      if (
+        playing &&
+        motionTimeS !== undefined &&
+        motionTimeS !== trainTimeS &&
+        city?.rail &&
+        layerVisibility.rail &&
+        !vehicles.snapshot?.rail?.trains
+      ) {
+        trainTimeS = motionTimeS;
+        updateTrainPoses();
+        invalidate();
+      }
       let moved = false;
       for (const track of aircraftTracks.values())
         if (track.sample(elapsedS, playing)) moved = true;

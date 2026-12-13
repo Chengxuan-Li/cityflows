@@ -2814,20 +2814,23 @@ export class Scene3D {
     this.followFrom = at.clone();
   }
 
-  render(elapsedS: number, timeS: number, playing: boolean) {
+  /** `motionTimeS` (TASK-523): the moment the moving things are shown at, between snapshots. */
+  render(elapsedS: number, timeS: number, playing: boolean, motionTimeS = timeS) {
     const renderStart = performance.now();
     this.controls.update();
     this.followFocus();
     const afterSwap = this.swappedAt !== undefined && this.swappedAt < renderStart;
     this.setSignals(timeS);
-    if (this.city?.rail && this.trains && this.railVisible && this.trainTimeS !== timeS) {
+    // Timetabled trains at the shown moment, so they glide between the clock's ticks.
+    const trainTimeS = playing ? motionTimeS : timeS;
+    if (this.city?.rail && this.trains && this.railVisible && this.trainTimeS !== trainTimeS) {
       const snapshot = this.vehicles.poses.snapshot;
-      const poses = snapshot?.rail?.trains ?? plannedTrains(this.city.rail, timeS).poses();
+      const poses = snapshot?.rail?.trains ?? plannedTrains(this.city.rail, trainTimeS).poses();
       this.trains.update(poses, this.belowGround, this.selectedTrain);
-      this.stations?.update(timeS, displaySource(snapshot?.rail, this.statefulTrains));
+      this.stations?.update(trainTimeS, displaySource(snapshot?.rail, this.statefulTrains));
       this.canvas.dataset.trains = String(poses.length);
       this.canvas.dataset.trams = String(poses.filter((p) => p.kind === 'tram').length);
-      this.trainTimeS = timeS;
+      this.trainTimeS = trainTimeS;
       this.invalidate();
     }
     if (import.meta.env.MODE === 'test') this.stations?.report(this.canvas, this.railVisible);
