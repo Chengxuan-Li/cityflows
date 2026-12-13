@@ -112,7 +112,7 @@ async function to3D(page: Page) {
 
 async function open(page: Page) {
   await page.route('https://**/*', (route) => route.abort());
-  await page.goto('/');
+  await page.goto('/?city=freiburg');
   await expect(
     page.getByRole('heading', { name: 'Freiburg im Breisgau', exact: true }),
   ).toBeVisible();

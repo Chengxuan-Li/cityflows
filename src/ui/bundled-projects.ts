@@ -27,61 +27,7 @@ const generators: Record<string, (seed: number) => City> = {
   syntheticAirportBacktrack,
 };
 
-/** TASK-258: the real places of the New city panel, each a bundled archive built by
- * `bench/bundled-cities.ts` from its committed extract; `?city=<id>` opens one, as it opens the
- * archives the builder holds out of the panel (TASK-284: York). */
-export const realPlaces = [
-  {
-    id: 'freiburg',
-    name: 'Freiburg im Breisgau',
-    note: 'Altstadt and Hauptbahnhof: trams, S-Bahn, Dreisam bridges',
-  },
-  {
-    id: 'munich',
-    name: 'Munich Donnersbergerbrücke',
-    note: 'Mittlerer Ring over the main line, S-Bahn and trams',
-  },
-  {
-    id: 'sindelfingen',
-    name: 'Sindelfingen A81',
-    note: 'A81 junction with roundabouts by the Mercedes-Benz plant',
-  },
-  {
-    id: 'philadelphia',
-    name: 'Philadelphia Center City',
-    note: 'One-way grid around City Hall: right on red, trains below',
-  },
-  {
-    id: 'luebeck',
-    name: 'Lübeck Altstadt',
-    note: 'Altstadt island and Hauptbahnhof: Holstentor, Trave bridges',
-  },
-  {
-    id: 'york',
-    name: 'York city centre',
-    note: 'City walls and station: left-hand traffic, mini-roundabouts',
-  },
-  {
-    id: 'london-city-airport',
-    name: 'London City Airport',
-    note: 'One runway between the docks: taxiways, stands, the DLR',
-  },
-  {
-    id: 'heathrow',
-    name: 'London Heathrow Airport',
-    note: 'Two runways, five terminals, the Piccadilly line: about 1,300 movements a day',
-  },
-  {
-    id: 'zurich-airport',
-    name: 'Zurich Airport',
-    note: 'Three runways, Dock E, the rail station under the terminal, Kloten',
-  },
-  {
-    id: 'boston-logan',
-    name: 'Boston Logan Airport',
-    note: 'Six runways, four terminals and the Ted Williams Tunnel',
-  },
-];
+export { realPlaces } from './real-places';
 
 async function readBundle(id: string): Promise<OpenResult> {
   const archive = archives[`../../fixtures/projects/${id}.cityflows.json`];
