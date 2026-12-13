@@ -13,6 +13,7 @@ import { siteName } from '../site/pages';
 import { useAppearance } from './appearance-store';
 import { Icon, type IconName } from './icons';
 import { ShowHintsItem } from './onboarding';
+import { usePhone } from './phone';
 import { withShortcut } from './shortcuts';
 import { realPlaces } from './bundled-projects';
 import { byId, closeSheet, pageTitles, useEnabled } from './commands';
@@ -133,15 +134,19 @@ function ThemeButton() {
 /** Help: the hints, the keyboard shortcuts, the command menu and the docs page. */
 function HelpMenu() {
   const run = (id: CommandId) => () => void byId[id]!.run();
+  // TASK-534: a phone has no keyboard to take shortcuts.
+  const phone = usePhone();
   return (
     <MenuButton label="Help" icon="help" tooltip="Help" className="help-button" align="end">
       <ShowHintsItem />
-      <MenuItem
-        icon="more"
-        label="Keyboard shortcuts"
-        command="shortcuts"
-        onClick={run('shortcuts')}
-      />
+      {!phone && (
+        <MenuItem
+          icon="more"
+          label="Keyboard shortcuts"
+          command="shortcuts"
+          onClick={run('shortcuts')}
+        />
+      )}
       <MenuItem
         icon="more"
         label="Command menu"

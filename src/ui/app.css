@@ -3896,8 +3896,17 @@ h4.section-label {
     bottom: 72px;
   }
 
-  .map-corner .map-button {
-    display: none;
+  .map-corner.fit-corner {
+    top: var(--inset);
+    right: var(--inset);
+    bottom: auto;
+  }
+
+  .map-corner.fit-corner .map-button {
+    justify-content: center;
+    width: 44px;
+    height: 44px;
+    padding: 0;
   }
 
   .side-panel {
@@ -4019,4 +4028,200 @@ h4.section-label {
 .panel-group-head .disclosure-header:enabled:active,
 .panel-group-head .disclosure-header[aria-expanded='true'] {
   background: transparent;
+}
+
+/* TASK-534: the phone pass. Every control a finger uses is 44 px at least, the tab bar and the
+   sheets keep clear of the device's safe areas, and the top bar of a preview build stays one row. */
+@media (max-width: 600px) {
+  .toolbar {
+    padding-right: max(6px, env(safe-area-inset-right));
+    padding-left: max(6px, env(safe-area-inset-left));
+  }
+
+  .toolbar .back-link,
+  .toolbar .ui-theme,
+  .toolbar .help-button,
+  .toolbar .more-button {
+    justify-content: center;
+    min-width: 44px;
+    min-height: 44px;
+    padding: 0;
+  }
+
+  .runbar {
+    bottom: calc(74px + env(safe-area-inset-bottom));
+    padding: 4px 6px;
+  }
+
+  .runbar .toolbar-button,
+  .runbar .menu-button,
+  .runbar .segmented button {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .panel-tabs {
+    height: calc(62px + env(safe-area-inset-bottom));
+    padding: 0 max(8px, env(safe-area-inset-right)) env(safe-area-inset-bottom)
+      max(8px, env(safe-area-inset-left));
+  }
+
+  .panel-tabs .tab,
+  .toolbar:has(> .preview-badge) .panel-tabs .tab {
+    height: 100%;
+    min-height: 44px;
+    padding: 0;
+  }
+
+  /* A preview build's tabs keep their names too: the tab bar has the room. */
+  .toolbar:has(> .preview-badge) .panel-tabs .tab:not(.tab-advanced) span {
+    display: inline;
+  }
+
+  .toolbar:has(> .preview-badge) .toolbar-button.boxed,
+  .toolbar:has(> .preview-badge) .runbar .segmented button {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  /* A preview build's bar holds the badge, the tool menu and » too: the mark gives way (the
+     city's name is still read out) and the tool menu narrows. */
+  .toolbar:has(> .preview-badge) {
+    gap: 2px;
+  }
+
+  .toolbar:has(> .preview-badge) .brand {
+    margin: 0;
+  }
+
+  .toolbar:has(> .preview-badge) .brand-mark {
+    display: none;
+  }
+
+  .toolbar:has(> .preview-badge) > .tool-popup {
+    width: 92px;
+    min-height: 44px;
+  }
+
+  .map-view {
+    margin-bottom: calc(62px + env(safe-area-inset-bottom));
+  }
+
+  .close-button,
+  .sheet-grab .close-button {
+    width: 44px;
+    height: 44px;
+  }
+
+  .sheet-grab {
+    grid-template-columns: 44px minmax(0, 1fr) 44px;
+  }
+
+  .sheet-grabber {
+    height: 44px;
+    border: 0;
+  }
+
+  .side-panel button,
+  .side-panel select,
+  .side-panel input:not([type='checkbox'], [type='radio']),
+  .inspector button,
+  .inspector select,
+  .inspector input:not([type='checkbox'], [type='radio']),
+  .tour button,
+  .popover .menu-item {
+    min-height: 44px;
+  }
+
+  .side-panel .check-row,
+  .side-panel .switch,
+  .inspector .check-row,
+  .inspector .switch,
+  .panel-group-head,
+  .panel-group-head .disclosure-header {
+    min-height: 44px;
+  }
+}
+
+/* TASK-534: under 900 px the page tabs are glyphs (the rule above, which the tabs' own rules
+   further down would otherwise undo). */
+@media (max-width: 900px) {
+  .panel-tabs .tab .icon {
+    display: block;
+  }
+}
+
+/* TASK-534: a phone held sideways (or a touch tablet) keeps the computer's layout with 44 px
+   targets in the top bar. */
+@media (pointer: coarse) and (min-width: 601px) {
+  .toolbar .back-link,
+  .toolbar .toolbar-button,
+  .toolbar .menu-button,
+  .toolbar .segmented button,
+  .toolbar .panel-tabs .tab {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .toolbar .panel-tabs {
+    gap: 0;
+  }
+
+  /* The city's name gives way first. */
+  .toolbar .brand {
+    flex: 0 1 auto;
+  }
+
+  .toolbar,
+  .toolbar:has(> .preview-badge),
+  .toolbar .runbar,
+  .toolbar .run-controls {
+    gap: 2px;
+  }
+
+  .toolbar .segmented button {
+    padding: 0;
+  }
+
+  .toolbar:has(> .preview-badge) .toolbar-button.boxed {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  /* A preview build's bar holds its tool menu and five tabs too: they are a little narrower. */
+  .toolbar:has(> .preview-badge) {
+    padding: 0 6px;
+  }
+
+  .toolbar:has(> .preview-badge) .panel-tabs {
+    gap: 0;
+  }
+
+  /* As on a phone, the mark gives way (the city's name is still read out). */
+  .toolbar:has(> .preview-badge) .brand {
+    margin: 0;
+  }
+
+  .toolbar:has(> .preview-badge) .brand-mark {
+    display: none;
+  }
+
+  .toolbar:has(> .preview-badge) .panel-tabs .tab {
+    min-width: 36px;
+    padding: 0;
+  }
+
+  .toolbar:has(> .preview-badge) > .tool-popup {
+    width: 84px;
+    min-height: 44px;
+  }
+
+  .toolbar > .toolbar-divider {
+    display: none;
+  }
+
+  .close-button {
+    width: 44px;
+    height: 44px;
+  }
 }
