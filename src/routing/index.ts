@@ -230,7 +230,11 @@ export function createRouteProvider({
           }
         },
         estimate,
+        // A path at or above the caller's bound is not wanted (TASK-251): the search leaves
+        // those ways out, and says so when it finds none below.
+        boundS,
       );
+      if (!path && shortestPath.pruned()) return { ok: false, reason: 'above_bound' };
       if (!path) {
         // A cache: emptied when large, it changes no answer.
         if (unreachable.size >= MAX_UNREACHABLE) {
