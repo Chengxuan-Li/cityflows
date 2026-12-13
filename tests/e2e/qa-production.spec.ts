@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { button, pageErrors } from './helpers';
+import { button, data, openPage, pageErrors, panelTab, runAction } from './helpers';
 
 // TASK-198: the budgets are this machine's, with its GPU (as TASK-197 measured); elsewhere the
 // browser keeps its default renderer and the figures are reported without the gate. A trace's
@@ -64,7 +64,7 @@ test('QA production Pages build loads and plays with no test API or requests out
   await expect(button(page, 'Pause')).toBeEnabled();
   await expect(clock).not.toHaveText('07:00:00.0');
   await button(page, 'Pause').click();
-  await expect(button(page, 'Step')).toBeEnabled();
+  await expect(runAction(page, 'Step')).toBeEnabled();
   expect(requests.some((url) => /worker.*\.js/.test(url))).toBe(true);
   const origin = new URL(baseURL!).origin;
   expect(
@@ -92,8 +92,10 @@ test('T527 public build hides unfinished features and still plays', async ({ pag
   await expect(page.getByRole('combobox', { name: 'Tool' })).toHaveCount(0);
   for (const name of ['Import', 'Open', 'Save', 'Undo', 'Redo'])
     await expect(button(page, name)).toHaveCount(0);
-  await expect(button(page, 'New')).toBeVisible();
-  await expect(button(page, 'Export')).toBeVisible();
+  // TASK-531: the way to another city is the Cities link; the export opens from Data.
+  await expect(button(page, 'New')).toHaveCount(0);
+  await expect(page.getByRole('link', { name: 'Cities' })).toBeVisible();
+  await expect(panelTab(page, 'Develop')).toHaveCount(0);
   await expect(page.getByText('Preview', { exact: true })).toHaveCount(0);
   for (const name of ['Demand', 'Bus lines', 'Compare', 'Debug'])
     await expect(button(page, name)).toHaveCount(0);
@@ -102,10 +104,10 @@ test('T527 public build hides unfinished features and still plays', async ({ pag
   const hint = page.getByRole('region', { name: 'Hint' });
   await expect(hint).toContainText('1 of 5');
   await hint.getByRole('button', { name: 'Skip' }).click();
-  const quality = page.getByRole('region', { name: 'Visual quality' });
-  await button(page, 'Visual quality').click();
-  await quality.getByRole('button', { name: 'Render', exact: true }).click();
-  await expect(quality.getByRole('switch', { name: 'Developer tools' })).toHaveCount(0);
+  await data(page);
+  await expect(button(page, 'Export data…')).toBeVisible();
+  await openPage(page, 'Advanced');
+  await expect(page.getByRole('switch', { name: 'Developer tools' })).toHaveCount(0);
   // Neither the command menu nor the keys reach a hidden feature.
   await page.keyboard.press('ControlOrMeta+k');
   await page.getByRole('combobox', { name: 'Search commands' }).fill('import');

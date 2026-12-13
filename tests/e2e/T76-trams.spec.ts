@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { writeFile, mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
-import { button, city, importOsm, pageErrors } from './helpers';
+import { button, city, importOsm, pageErrors, toggleLayers } from './helpers';
 import { compileRail } from '../../src/network/rail';
 import { railTimetable, tramCensus } from '../../src/network/trams';
 import { trainsAt, trainPoint, type TrainPose } from '../../src/network/trains';
@@ -139,16 +139,16 @@ test('T76 Munich synthetic tram stops and inspector agree in 2D and 3D, then dep
       await mkdir(process.env.CITYFLOWS_SHOT_DIR, { recursive: true });
       await page.screenshot({ path: join(process.env.CITYFLOWS_SHOT_DIR, name) });
     }
-    await button(page, 'Layers').click();
+    await toggleLayers(page);
     const toggle = page
       .getByRole('region', { name: 'Map layers' })
       .getByLabel('Rail', { exact: true });
     await toggle.uncheck();
-    await button(page, 'Layers').click();
+    await toggleLayers(page);
     await expect(canvas).toHaveAttribute('data-trams', '0');
-    await button(page, 'Layers').click();
+    await toggleLayers(page);
     await toggle.check();
-    await button(page, 'Layers').click();
+    await toggleLayers(page);
     await canvas.click({ position: screen });
   }
   await seek(page, time + 10);

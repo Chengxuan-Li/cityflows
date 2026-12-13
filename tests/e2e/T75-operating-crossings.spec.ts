@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { operatingCrossing } from '../../src/fixtures/operating-crossings';
 import { defaultScenario } from '../../src/fixtures/scenarios';
-import { button, metrics, pageErrors } from './helpers';
+import { button, metrics, pageErrors, toggleLayers, toolbarAction } from './helpers';
 
 async function synced(page: Page) {
   const time = (await metrics(page)).timeS;
@@ -71,7 +71,7 @@ async function bothViews(page: Page, info: TestInfo, name: string, state: number
       await expect(inspector).toContainText('Running');
       await button(page, 'Close inspector').click();
     }
-    await button(page, 'Layers').click();
+    await toggleLayers(page);
     const rail = page
       .getByRole('region', { name: 'Map layers' })
       .getByLabel('Rail', { exact: true });
@@ -79,7 +79,7 @@ async function bothViews(page: Page, info: TestInfo, name: string, state: number
     await expect(canvas).toHaveAttribute('data-level-crossing-states', '[]');
     await rail.check();
     await expect(canvas).toHaveAttribute('data-level-crossing-states', JSON.stringify([state]));
-    await button(page, 'Layers').click();
+    await toggleLayers(page);
   }
 }
 
@@ -133,11 +133,11 @@ for (const kind of ['rail', 'tram'] as const)
       buffer: Buffer.from(JSON.stringify({ manifest, ...project })),
     });
     await expect.poll(async () => (await metrics(page)).timeS).toBe(scenario.startS);
-    await button(page, 'Layers').click();
+    await toggleLayers(page);
     const layers = page.getByRole('region', { name: 'Map layers' });
     for (const label of ['Street trees', 'Overhead lines'])
       await layers.getByLabel(label, { exact: true }).uncheck();
-    await button(page, 'Layers').click();
+    await toggleLayers(page);
     await synced(page);
     await bothViews(page, info, `operating-${kind}-open`, 0);
     await page.evaluate(async () => {
@@ -194,7 +194,7 @@ for (const kind of ['rail', 'tram'] as const)
       body: JSON.stringify({ kind, stopped, passage, released }),
       contentType: 'application/json',
     });
-    await button(page, 'Restart').click();
+    await (await toolbarAction(page, 'Restart')).click();
     await expect.poll(async () => (await metrics(page)).timeS).toBe(scenario.startS);
     await synced(page);
     await expect(page.getByLabel('3D city view', { exact: true })).toHaveAttribute(

@@ -1,4 +1,5 @@
 import { expect, test, type CDPSession } from '@playwright/test';
+import { setSpeed } from './helpers';
 import { readFile, writeFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { cpus } from 'node:os';
@@ -181,7 +182,7 @@ for (const name of ['grid5x5', 'grid5x5-stress', 'town'] satisfies WorkloadName[
       (steps) => window.cityflows!.step(steps),
       (sampleTimeS - input.scenario.startS) * 10,
     );
-    await page.getByRole('combobox', { name: 'Speed', exact: true }).selectOption('10');
+    await setSpeed(page, 10);
     await page.getByRole('button', { name: 'Play', exact: true }).click();
     await page.waitForTimeout(1000);
     const start = await page.evaluate(async () => {

@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { button, clockTimeS, importOsm, metrics, pageErrors } from './helpers';
+import { button, clockTimeS, importOsm, metrics, pageErrors, toggleLayers } from './helpers';
 
 test.use({ reducedMotion: 'no-preference' });
 
@@ -76,7 +76,7 @@ test('@smoke V98 Munich switches views, keeps playback and camera centre, and se
   await buildings.check();
   await expect(map3D).toHaveAttribute('data-buildings', String(buildingCount));
   await expect(map3D).toHaveAttribute('data-build-ms', buildMs!);
-  await button(page, 'Layers').click();
+  await toggleLayers(page);
   const layers = page.getByRole('region', { name: 'Map layers' });
   await layers.getByLabel('Basemap', { exact: true }).check();
   await expect.poll(() => map3D.getAttribute('data-tiles').then(Number)).toBeGreaterThan(0);
@@ -88,7 +88,7 @@ test('@smoke V98 Munich switches views, keeps playback and camera centre, and se
   await expect(buildings).toBeDisabled();
   await layers.getByLabel('Surroundings', { exact: true }).check();
   await expect(map3D).toHaveAttribute('data-buildings', String(buildingCount));
-  await button(page, 'Layers').click();
+  await toggleLayers(page);
   for (const name of ['Select', 'Road', 'Place', 'Ramp', 'Roundabout']) {
     await expect(button(page, name)).toBeDisabled();
     // TASK-160: the tooltip is the button's accessible description.
@@ -98,7 +98,7 @@ test('@smoke V98 Munich switches views, keeps playback and camera centre, and se
   expect(Math.hypot(entered.x - centre.x, entered.y - centre.y)).toBeLessThan(0.01);
   const beforePixel = await page.evaluate(() => window.cityflows!.view3D!()!);
   await buildings.uncheck();
-  await button(page, 'Layers').click();
+  await toggleLayers(page);
   await layers.getByLabel('Places', { exact: true }).uncheck();
   // A grass patch clear of roads/buildings must cover the solid blue tile stub.
   await page.evaluate(() => window.cityflows!.setView3D!({ x: 595.8, y: -277.3 }, 8, 85));
@@ -112,7 +112,7 @@ test('@smoke V98 Munich switches views, keeps playback and camera centre, and se
   ).toBeGreaterThan(20);
   await layers.getByLabel('Surroundings', { exact: true }).check();
   await layers.getByLabel('Places', { exact: true }).check();
-  await button(page, 'Layers').click();
+  await toggleLayers(page);
   await buildings.check();
   await page.evaluate((view) => window.cityflows!.setView3D!(view.centre, view.zoom), beforePixel);
   await page.getByLabel('See below ground').check();

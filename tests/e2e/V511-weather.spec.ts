@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { button, pageErrors, sidebarSection, stateHash } from './helpers';
+import { button, look, pageErrors, stateHash } from './helpers';
 
 // TASK-511: the weather in the Visual quality panel. Low stays as it was; each preset changes the
 // view, with its clouds and its rain or snow where the switches allow; a drawn style keeps its own
@@ -34,8 +34,8 @@ test('V511 weather presets change the 3D view, and clear at Low stays as it was'
     };
   // Low, pitched toward the horizon so the sky and the cloud layer show.
   await page.evaluate(() => window.cityflows!.setView3D!({ x: 120, y: 120 }, 1.5, 10, 25));
-  await (await sidebarSection(page, 'Visual quality')).click();
-  const panel = page.getByRole('region', { name: 'Visual quality' });
+  await look(page);
+  const panel = page.getByRole('complementary', { name: 'Look' });
   const preset = panel.getByLabel('Preset', { exact: true });
   await expect(preset).toHaveValue('low');
   await expect.poll(async () => (await weatherState()).weather).toBe('clear');

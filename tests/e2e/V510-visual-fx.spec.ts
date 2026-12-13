@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { button, pageErrors, sidebarSection, stateHash } from './helpers';
+import { button, look, pageErrors, stateHash, toggleLayers } from './helpers';
 
 // TASK-510: the 3D effects in the Visual quality panel. Low draws as before them; each effect
 // changes the view; labels draw over the blurred frame; a drawn style takes the focal blur; going
@@ -29,8 +29,8 @@ test('V510 tone mapping, sky, haze and focal blur change the 3D view, and Low st
   await expect(view).toHaveAttribute('data-quality', /"toneMapping":"off"/);
   // Low, pitched toward the horizon so the sky and the haze show.
   await page.evaluate(() => window.cityflows!.setView3D!({ x: 120, y: 120 }, 2.5, 20, 25));
-  await (await sidebarSection(page, 'Visual quality')).click();
-  const panel = page.getByRole('region', { name: 'Visual quality' });
+  await look(page);
+  const panel = page.getByRole('complementary', { name: 'Look' });
   const preset = panel.getByLabel('Preset', { exact: true });
   await expect(preset).toHaveValue('low');
   const low = await frame(page);
@@ -61,14 +61,14 @@ test('V510 tone mapping, sky, haze and focal blur change the 3D view, and Low st
   await expect.poll(glyphs).toBeGreaterThan(0);
   const labelled = await frame(page);
   const labelsLayer = async (on: boolean) => {
-    await button(page, 'Layers').click();
+    await toggleLayers(page);
     await page
       .getByRole('region', { name: 'Map layers' })
       .getByLabel('Labels', { exact: true })
       .setChecked(on);
-    await button(page, 'Layers').click();
+    await toggleLayers(page);
     // The sidebar may have folded the panel meanwhile.
-    if (!(await panel.isVisible())) await (await sidebarSection(page, 'Visual quality')).click();
+    if (!(await panel.isVisible())) await look(page);
     if (!(await tone.isVisible()))
       await panel.getByRole('button', { name: 'Effects', exact: true }).click();
   };

@@ -1,5 +1,6 @@
 import process from 'node:process';
 import { expect, test, type Page } from '@playwright/test';
+import { toolbarAction } from './helpers';
 
 // TASK-464: the New-city sheet's "Generate a city" at the smallest size: generate, run, save and
 // reopen; the same options and seed twice; a radial plan with its river in the United Kingdom;
@@ -11,7 +12,7 @@ const title = (page: Page) => page.locator('.toolbar-title h1');
 const form = (page: Page) => page.getByRole('dialog', { name: 'Generate a city' });
 
 async function openForm(page: Page) {
-  await button(page, 'New').click();
+  await (await toolbarAction(page, 'New')).click();
   await page
     .getByRole('dialog', { name: 'New city' })
     .getByRole('button', { name: 'Generate a city…' })
@@ -169,7 +170,7 @@ test('T464 cancel keeps the old city', async ({ page }) => {
   await expect(button(page, 'Undo')).toBeEnabled();
   const question = page.getByRole('alertdialog', { name: 'Replace 5 × 5 grid?' });
 
-  await button(page, 'New').click();
+  await (await toolbarAction(page, 'New')).click();
   await page
     .getByRole('dialog', { name: 'New city' })
     .getByRole('button', { name: 'Town' })
@@ -203,7 +204,7 @@ test('T464 the credit line says generated', async ({ page }) => {
   await fill(page, 4, 1);
   await form(page).getByLabel('City name').fill('Testburg');
   await generate(page, 'Testburg');
-  await expect(page.locator('.status-bar .attribution')).toHaveText('Generated city');
+  await expect(page.locator('.attribution')).toHaveText('Generated city');
 });
 
 test('T464 no tile request', async ({ page, baseURL }) => {

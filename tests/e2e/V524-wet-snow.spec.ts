@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { button, pageErrors, sidebarSection, stateHash } from './helpers';
+import { button, look, pageErrors, stateHash } from './helpers';
 
 // TASK-524: wet and snowy surfaces while rain or snow falls. Low leaves them off; from Balanced
 // rain wets the ground and fills the gutters, and snow lies on it in piles beside the cleared walks
@@ -54,8 +54,8 @@ test('V524 rain wets the ground and snow lies on it, from Balanced, and clear st
   const set = (next: Record<string, unknown>) =>
     page.evaluate((v) => window.cityflows!.setVisual!(v), next);
 
-  await (await sidebarSection(page, 'Visual quality')).click();
-  const panel = page.getByRole('region', { name: 'Visual quality' });
+  await look(page);
+  const panel = page.getByRole('complementary', { name: 'Look' });
   const preset = panel.getByLabel('Preset', { exact: true });
   await expect(preset).toHaveValue('low');
   // At Low rain leaves the ground as it was (in tests the surfaces settle at once).

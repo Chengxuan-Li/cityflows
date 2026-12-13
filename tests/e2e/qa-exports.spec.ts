@@ -1,5 +1,13 @@
 import { expect, test } from '@playwright/test';
-import { button, city, downloadText, metrics, pageErrors, writeMetrics } from './helpers';
+import {
+  button,
+  city,
+  downloadText,
+  metrics,
+  pageErrors,
+  runAction,
+  writeMetrics,
+} from './helpers';
 
 test.setTimeout(420_000);
 
@@ -48,7 +56,7 @@ test('QA every export downloads parseable data with columns, feature counts and 
   await expect.poll(async () => (await metrics(page)).timeS).toBeGreaterThan(start);
   await button(page, 'Pause').click();
   // A step sent while Pause is still in flight is dropped (the store is busy).
-  await expect(button(page, 'Step')).toBeEnabled();
+  await expect(runAction(page, 'Step')).toBeEnabled();
   const paused = (await metrics(page)).timeS;
   await page.evaluate(() => window.cityflows!.step(600));
   const run = await metrics(page);

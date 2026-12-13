@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
-import { button, city, pageErrors, stateHash } from './helpers';
+import { button, city, look, pageErrors, stateHash } from './helpers';
 
-const panel = (page: Page) => page.getByRole('region', { name: 'Visual quality' });
+const panel = (page: Page) => page.getByRole('complementary', { name: 'Look' });
 const preset = (page: Page, name: string) =>
   panel(page).getByRole('group', { name: 'Light' }).getByRole('button', { name, exact: true });
 
@@ -21,7 +21,7 @@ test('V163 lighting persists per viewer and leaves the simulation and project un
   await page.evaluate(() => window.cityflows!.step(600));
   const dayHash = await stateHash(page);
 
-  await button(page, 'Visual quality').click();
+  await look(page);
   await expect(preset(page, 'Day')).toHaveAttribute('aria-pressed', 'true');
   await preset(page, 'Night').click();
   await expect(preset(page, 'Night')).toHaveAttribute('aria-pressed', 'true');
@@ -36,7 +36,7 @@ test('V163 lighting persists per viewer and leaves the simulation and project un
   await page.evaluate(() => window.cityflows!.step(600));
   expect(await stateHash(page)).toBe(dayHash);
   expect(await city(page)).toEqual(project);
-  await button(page, 'Visual quality').click();
+  await look(page);
   await expect(panel(page).getByRole('slider', { name: 'Exposure' })).toHaveValue('0.8');
   await expect(preset(page, 'Night')).toHaveAttribute('aria-pressed', 'true');
 
@@ -72,7 +72,7 @@ test('V184 the clock follows the date and a bundled run reaches evening in winte
   await expect(button(page, 'Play')).toBeEnabled();
   const map = page.getByLabel('City map', { exact: true });
   await expect(map).toHaveAttribute('data-lighting', /"mode":"clock","artificial":0/);
-  await button(page, 'Visual quality').click();
+  await look(page);
   const date = panel(page).getByLabel('Date', { exact: true });
   await expect(date).toHaveValue('2026-03-21');
   // At 17:00 in March it is still day; in December the sun set at 16:22.
@@ -91,7 +91,7 @@ test('V184 the clock follows the date and a bundled run reaches evening in winte
   await expect(date).toBeHidden();
   await page.reload();
   await expect(button(page, 'Play')).toBeEnabled();
-  await button(page, 'Visual quality').click();
+  await look(page);
   await preset(page, 'Clock').click();
   await expect(date).toHaveValue('2026-12-21');
   expect(errors).toEqual([]);

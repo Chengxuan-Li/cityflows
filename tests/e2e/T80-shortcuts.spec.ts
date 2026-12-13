@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { button, city, clickGrid, clockTimeS, pageErrors } from './helpers';
+import { button, city, clickGrid, clockTimeS, openPage, pageErrors, panelTab } from './helpers';
 
 // TASK-168: ⌘ on a Mac, Ctrl elsewhere; the labels the app shows follow the same rule.
 const apple = process.platform === 'darwin';
@@ -29,7 +29,7 @@ test('Space plays and pauses, number keys switch tools, and a field keeps its ke
 }) => {
   await key(page, 'Space');
   await expect(button(page, 'Pause')).toBeEnabled();
-  await expect(button(page, 'Play')).toBeDisabled();
+  await expect(button(page, 'Play')).toBeHidden();
   await key(page, 'Space');
   await expect(button(page, 'Play')).toBeEnabled();
 
@@ -50,13 +50,17 @@ test('Space plays and pauses, number keys switch tools, and a field keeps its ke
   await page.keyboard.up('Space');
   await expect(button(page, 'Play')).toBeEnabled();
 
-  // In a select, the keys belong to the field.
-  const speed = page.getByRole('combobox', { name: 'Speed', exact: true });
-  await speed.focus();
+  // In a select, the keys belong to the field (TASK-531: the speed is a menu now; the Develop
+  // page's marking style is a select).
+  await openPage(page, 'Develop');
+  const marking = page.getByRole('combobox', { name: 'Marking style', exact: true });
+  const value = await marking.inputValue();
+  await marking.focus();
   await key(page, '3');
   await key(page, ']');
   await expect(button(page, 'Select')).toHaveAttribute('aria-pressed', 'true');
-  await expect(speed).toHaveValue('1');
+  await expect(marking).toHaveValue(value);
+  await expect(button(page, 'Speed')).toHaveText('×1');
 });
 
 test('Undo and Redo follow the keys, Escape clears the selection and Delete deletes the street', async ({
@@ -162,7 +166,8 @@ test('the shortcut sheet opens on ? and the modifier with /, and lists every key
     shown('Ctrl+Shift+Z', '⇧⌘Z'),
     shown('Ctrl+K', '⌘K'),
     'S',
-    'I',
+    'L',
+    'D',
     'Space',
     'Esc',
   ])
@@ -184,17 +189,20 @@ test('the shortcut sheet opens on ? and the modifier with /, and lists every key
   await expect(shortcuts(page)).toBeHidden();
 });
 
-test('the sidebar and inspector toggle on the keys, and tooltips and the overflow menu show them', async ({
+test('the panel pages toggle on the keys, and tooltips and the menus show them', async ({
   page,
 }) => {
+  // TASK-531: S, L and D open Show, Look and Data; the open page's key closes it.
   await key(page, 's');
-  await expect(button(page, 'Show sidebar')).toBeVisible();
-  await key(page, 's');
-  await expect(button(page, 'Hide sidebar')).toBeVisible();
-  await key(page, 'i');
-  await expect(button(page, 'Show inspector')).toBeVisible();
-  await key(page, 'i');
-  await expect(button(page, 'Hide inspector')).toBeVisible();
+  await expect(panelTab(page, 'Show')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByRole('region', { name: 'Map layers' })).toBeVisible();
+  await key(page, 'l');
+  await expect(panelTab(page, 'Look')).toHaveAttribute('aria-pressed', 'true');
+  await expect(panelTab(page, 'Show')).toHaveAttribute('aria-pressed', 'false');
+  await key(page, 'd');
+  await expect(panelTab(page, 'Data')).toHaveAttribute('aria-pressed', 'true');
+  await key(page, 'd');
+  await expect(page.locator('#side-panel')).toBeHidden();
 
   await expect(button(page, 'Play')).toHaveAccessibleDescription('Run the simulation · Space');
   await expect(button(page, 'New')).toHaveAccessibleDescription('Start from a bundled city · N');
@@ -211,10 +219,11 @@ test('the sidebar and inspector toggle on the keys, and tooltips and the overflo
   await expect(overflow.getByRole('button', { name: 'Save', exact: true })).toContainText(
     shown('Ctrl+S', '⌘S'),
   );
-  await expect(overflow.getByRole('button', { name: 'Restart', exact: true })).toContainText(
-    shown('Ctrl+R', '⌘R'),
-  );
   await expect(overflow.getByRole('button', { name: 'Undo', exact: true })).toContainText(
     shown('Ctrl+Z', '⌘Z'),
   );
+  await page.keyboard.press('Escape');
+  // Step and Restart sit in the speed menu, with their keys.
+  await button(page, 'Speed').click();
+  await expect(button(page, 'Restart')).toContainText(shown('Ctrl+R', '⌘R'));
 });

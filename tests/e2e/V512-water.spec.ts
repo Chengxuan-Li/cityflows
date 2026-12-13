@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { button, pageErrors, sidebarSection, stateHash } from './helpers';
+import { button, look, pageErrors, stateHash } from './helpers';
 
 // TASK-512: the water in the Visual quality panel. Low draws the flat water as before; reflective
 // water and the reflected scene each change the view; the waves move while the view draws and hold
@@ -51,8 +51,8 @@ test('V512 reflective water, the reflected scene and moving waves, and Low stays
     };
   });
   await page.evaluate(({ at, bearing }) => window.cityflows!.setView3D!(at, 6, 20, bearing), river);
-  await (await sidebarSection(page, 'Visual quality')).click();
-  const panel = page.getByRole('region', { name: 'Visual quality' });
+  await look(page);
+  const panel = page.getByRole('complementary', { name: 'Look' });
   const preset = panel.getByLabel('Preset', { exact: true });
   await expect(preset).toHaveValue('low');
   await expect(view).toHaveAttribute('data-water-look', /"reflective":false/);

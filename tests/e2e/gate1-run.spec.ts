@@ -3,7 +3,13 @@ import { readFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { pointAtDistance } from '../../src/geo/polyline';
 import { compile } from '../../src/network';
-import { clickClearMapPoint, clickVehicle, departVehicle, driveEveryone } from './helpers';
+import {
+  clickClearMapPoint,
+  clickVehicle,
+  departVehicle,
+  driveEveryone,
+  setSpeed,
+} from './helpers';
 
 async function metrics(page: Page) {
   return page.evaluate(() => window.cityflows!.metrics());
@@ -42,7 +48,7 @@ test('runs, pauses, replays the same steps, and inspects the map @smoke', async 
   // TASK-113: car traffic as before mode choice (every driver drives).
   await driveEveryone(page);
   const start = await metrics(page);
-  await page.getByRole('combobox', { name: 'Speed', exact: true }).selectOption('20');
+  await setSpeed(page, 20);
   await page.getByRole('button', { name: 'Play', exact: true }).click();
   // The first worker tick must finish without relying on slow map redraws during the click.
   await expect.poll(async () => (await metrics(page)).trips.driving).toBeGreaterThan(0);
@@ -108,7 +114,7 @@ test('runs, pauses, replays the same steps, and inspects the map @smoke', async 
   await expect(inspector.getByRole('heading', { name: 'Offices' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Select', exact: true })).toBeVisible();
 
-  await page.getByRole('combobox', { name: 'Speed', exact: true }).selectOption('20');
+  await setSpeed(page, 20);
   await page.getByRole('button', { name: 'Play', exact: true }).click();
   await expect.poll(async () => (await metrics(page)).stepsPerSecond).toBeGreaterThan(50);
   await page.getByText('Trip counts', { exact: true }).click();

@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { writeFile } from 'node:fs/promises';
-import { button, city, importOsm, pageErrors } from './helpers';
+import { button, city, importOsm, pageErrors, setSpeed, toggleLayers } from './helpers';
 import { railFrameTiming, railTimingEnvironment } from './rail-frame-timing';
 import { compileRail } from '../../src/network/rail';
 import { trainTimetable, trainsAt, trainCensus, trainPoint } from '../../src/network/trains';
@@ -97,12 +97,12 @@ test('T64 Munich trains stop at both platforms, pass below bridge, select, pause
     info.outputPath('train-census.json'),
     JSON.stringify(trainCensus(rail, table), null, 2),
   );
-  await button(page, 'Layers').click();
+  await toggleLayers(page);
   const layers = page.getByRole('region', { name: 'Map layers' }),
     toggle = layers.getByLabel('Rail', { exact: true });
   for (const label of ['Basemap', 'Entrances and exits'])
     await layers.getByLabel(label, { exact: true }).uncheck();
-  await button(page, 'Layers').click();
+  await toggleLayers(page);
   for (const view of ['2d', '3d'] as const) {
     if (view === '3d') await button(page, '3D').click();
     const canvas = page.getByLabel(view === '2d' ? 'City map' : '3D city view', { exact: true });
@@ -164,14 +164,14 @@ test('T64 Munich trains stop at both platforms, pass below bridge, select, pause
     await page.waitForTimeout(400);
     expect(await canvas.getAttribute('data-frames')).toBe(frozen);
     const hash = await page.evaluate(() => window.cityflows!.hash());
-    await button(page, 'Layers').click();
+    await toggleLayers(page);
     await toggle.uncheck();
-    await button(page, 'Layers').click();
+    await toggleLayers(page);
     await expect(canvas).toHaveAttribute('data-trains', '0');
     await expect(canvas).toHaveAttribute('data-rail-tracks', '0');
-    await button(page, 'Layers').click();
+    await toggleLayers(page);
     await toggle.check();
-    await button(page, 'Layers').click();
+    await toggleLayers(page);
     expect(await page.evaluate(() => window.cityflows!.hash())).toBe(hash);
   }
   expect(errors).toEqual([]);
@@ -268,13 +268,13 @@ test('T64 Munich moving-train frame budget in both views, two runs', async ({ pa
     table = trainTimetable(rail),
     route = table.routes.find((r) => r.kind === 'sbahn')!,
     focus = trainPoint(rail, route, route.stops[0]!.positionM);
-  await button(page, 'Layers').click();
+  await toggleLayers(page);
   const layers = page.getByRole('region', { name: 'Map layers' }),
     toggle = layers.getByLabel('Rail', { exact: true });
   for (const label of ['Basemap', 'Entrances and exits'])
     await layers.getByLabel(label, { exact: true }).uncheck();
-  await button(page, 'Layers').click();
-  await page.getByRole('combobox', { name: 'Speed', exact: true }).selectOption('5');
+  await toggleLayers(page);
+  await setSpeed(page, 5);
   await writeFile(
     info.outputPath('train-environment.json'),
     JSON.stringify(await railTimingEnvironment(page), null, 2),
@@ -293,9 +293,9 @@ test('T64 Munich moving-train frame budget in both views, two runs', async ({ pa
         .poll(async () => Number(await canvas.getAttribute('data-trains')))
         .toBeGreaterThan(0);
       const on = await frameTiming(page, view === '2d' ? 'cityflows:render' : 'cityflows:render3d');
-      await button(page, 'Layers').click();
+      await toggleLayers(page);
       await toggle.uncheck();
-      await button(page, 'Layers').click();
+      await toggleLayers(page);
       await expect(canvas).toHaveAttribute('data-trains', '0');
       await expect(canvas).toHaveAttribute('data-rail-tracks', '0');
       const off = await frameTiming(
@@ -307,9 +307,9 @@ test('T64 Munich moving-train frame budget in both views, two runs', async ({ pa
         await page.evaluate(async () => (await window.cityflows!.metrics()).timeS),
       ).toBeGreaterThan(before);
       runs.push({ run, on, off, ratio: on.frameMs / off.frameMs });
-      await button(page, 'Layers').click();
+      await toggleLayers(page);
       await toggle.check();
-      await button(page, 'Layers').click();
+      await toggleLayers(page);
     }
     reports.push({ view, runs });
     await writeFile(info.outputPath('train-frames.json'), JSON.stringify(reports, null, 2));

@@ -2,7 +2,16 @@ import { expect, test } from '@playwright/test';
 import { writeFile } from 'node:fs/promises';
 import { compile } from '../../src/network';
 import { placeCamera } from '../../bench/geometry-shots';
-import { button, city, clickVehicle, clickWorld, importOsm, metrics, pageErrors } from './helpers';
+import {
+  button,
+  city,
+  clickVehicle,
+  clickWorld,
+  importOsm,
+  metrics,
+  pageErrors,
+  toggleLayers,
+} from './helpers';
 
 test('T63 Munich from 08:30 shows a searching car’s claimed strip space', async ({
   page,
@@ -26,12 +35,12 @@ test('T63 Munich from 08:30 shows a searching car’s claimed strip space', asyn
       timeout: 120_000,
     })
     .toBe(targetS);
-  await button(page, 'Layers').click();
+  await toggleLayers(page);
   await page
     .getByRole('region', { name: 'Map layers' })
     .getByLabel('Parking occupancy', { exact: true })
     .check();
-  await button(page, 'Layers').click();
+  await toggleLayers(page);
   const claimant = () =>
     page.evaluate(async () => {
       const api = window.cityflows!,

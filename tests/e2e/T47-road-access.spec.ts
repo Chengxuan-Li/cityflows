@@ -14,6 +14,7 @@ import {
   importOsm,
   metrics,
   pageErrors,
+  runAction,
 } from './helpers';
 
 test('T47 local traffic only reroutes a live through trip and undo restores access @smoke', async ({
@@ -21,7 +22,7 @@ test('T47 local traffic only reroutes a live through trip and undo restores acce
 }, info) => {
   const errors = pageErrors(page);
   await page.goto('/?city=grid5x5');
-  await expect(button(page, 'Step')).toBeEnabled();
+  await expect(runAction(page, 'Step')).toBeEnabled();
   // TASK-113: vehicle 1's driver may walk with mode choice on; this case follows a car.
   await driveEveryone(page);
   // TASK-112: wait for the first driver's access walk before inspecting their route.

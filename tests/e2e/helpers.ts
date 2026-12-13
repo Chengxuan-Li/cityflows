@@ -6,24 +6,67 @@ import type { City } from '../../src/schema';
 
 export const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
 
-/** A sidebar section's header. Under 900 px the sidebar floats over the map and starts closed,
- *  so it is opened first (TASK-160). */
+/** TASK-531: the top bar's page buttons (Look, Show, Data, Develop, Advanced). */
+export const panelTab = (page: Page, name: string) =>
+  page.getByRole('navigation', { name: 'Panels' }).getByRole('button', { name, exact: true });
+
+/** Opens a panel page unless it is open. */
+export async function openPage(page: Page, name: string) {
+  const tab = panelTab(page, name);
+  if ((await tab.getAttribute('aria-pressed')) !== 'true') await tab.click();
+}
+
+/** A section of the Develop page (Demand, Bus lines, Compare, Validation, Debug: the old
+ *  sidebar's sections), the page opened first (TASK-531). */
 export async function sidebarSection(page: Page, name: string) {
-  const show = button(page, 'Show sidebar');
-  if (await show.isVisible()) await show.click();
+  if (!(await button(page, name).isVisible())) await openPage(page, 'Develop');
   return button(page, name);
 }
 
-/** Closes the sidebar where it floats over the map (under 900 px), leaving the map clear. */
+/** Closes the floating panel where it covers the map, leaving the map clear. */
 export async function closeSidebarOverlay(page: Page) {
-  if (page.viewportSize()!.width <= 900 && (await button(page, 'Hide sidebar').isVisible()))
-    await button(page, 'Hide sidebar').click();
+  const close = page.locator('#side-panel .panel-head .close-button');
+  if (await close.isVisible()) await close.click();
 }
 
-/** A toolbar action; a narrow window keeps it in the » overflow menu, opened first. */
+/** TASK-531: opens or closes the Show page (the old Layers section's toggle), with its groups
+ *  open, so each layer's checkbox is in reach. */
+export async function toggleLayers(page: Page) {
+  const tab = panelTab(page, 'Show');
+  const open = (await tab.getAttribute('aria-pressed')) === 'true';
+  await tab.click();
+  if (open) return;
+  const region = page.getByRole('region', { name: 'Map layers' });
+  for (const header of await region.locator('.disclosure-header[aria-expanded="false"]').all())
+    await header.click();
+}
+
+/** TASK-531: opens the Look page (style, quality, time of day), its More part open. */
+export async function look(page: Page) {
+  await openPage(page, 'Look');
+  const more = page.getByRole('button', { name: 'More', exact: true });
+  if ((await more.getAttribute('aria-expanded')) === 'false') await more.click();
+}
+
+/** TASK-531: opens the Data page (the old Chart section). */
+export const data = (page: Page) => openPage(page, 'Data');
+
+/** A run action of the Speed menu (Step, Restart), for assertions while the menu is closed. */
+export const runAction = (page: Page, name: string) =>
+  page.getByRole('button', { name, exact: true, includeHidden: true });
+
+/** A toolbar action; Step and Restart sit in the Speed menu, and a narrow window keeps the file
+ *  actions in the » overflow menu: the menu is opened first. */
 export async function toolbarAction(page: Page, name: string) {
-  if (!(await button(page, name).isVisible())) await button(page, 'More toolbar items').click();
+  if (!(await button(page, name).isVisible()))
+    await button(page, ['Step', 'Restart'].includes(name) ? 'Speed' : 'More toolbar items').click();
   return button(page, name);
+}
+
+/** TASK-531: the playback speed, from the Speed menu. */
+export async function setSpeed(page: Page, speed: number) {
+  await button(page, 'Speed').click();
+  await button(page, `×${speed}`).click();
 }
 
 /** The canvas's backing store matches the map area it fills, at the device pixel ratio. */

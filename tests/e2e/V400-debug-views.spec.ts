@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { button, pageErrors, sidebarSection, stateHash } from './helpers';
+import { button, look, pageErrors, stateHash } from './helpers';
 
 // TASK-400: developer tools turn on the sidebar's Debug section. Rendered view off with Road graph
 // and Wireframe leaves only those on the plain canvas; Shading Unlit colour and back to Normal
@@ -54,8 +54,8 @@ test('V400 debug views: rendered view off, road graph and wireframe, unlit shadi
   expect(await view.getAttribute('data-debug-rendered')).toBeNull();
 
   // The switch sits in Visual quality's Render section; the Debug section follows it.
-  await (await sidebarSection(page, 'Visual quality')).click();
-  const quality = page.getByRole('region', { name: 'Visual quality' });
+  await look(page);
+  const quality = page.getByRole('complementary', { name: 'Look' });
   await quality.getByRole('button', { name: 'Render', exact: true }).click();
   const tools = quality.getByRole('switch', { name: 'Developer tools' });
   await expect(button(page, 'Debug')).toHaveCount(0);
@@ -98,7 +98,7 @@ test('V400 debug views: rendered view off, road graph and wireframe, unlit shadi
 
   // In 2D the 3D-only views are hidden, not disabled.
   await tools.check();
-  await button(page, '3D').click();
+  await button(page, '2D').click();
   await expect(debug.getByRole('checkbox', { name: 'Road graph', exact: true })).toBeVisible();
   await expect(debug.getByRole('checkbox', { name: 'Wireframe', exact: true })).toHaveCount(0);
   await expect(shading.locator('option')).toHaveText(['Normal', 'Heights and grades']);

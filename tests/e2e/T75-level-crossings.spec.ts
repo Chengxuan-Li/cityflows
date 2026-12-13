@@ -1,7 +1,7 @@
 import { expect, test, type Locator, type Page, type TestInfo } from '@playwright/test';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
-import { button, city, importOsm, pageErrors } from './helpers';
+import { button, city, importOsm, pageErrors, toggleLayers } from './helpers';
 import { compile } from '../../src/network';
 import { crossingCounts, noLevelCrossings } from '../../src/render/level-crossings';
 import type { Vec2 } from '../../src/geo/vec2';
@@ -84,12 +84,12 @@ for (const place of [
     expect(crossing.kind).toBe(place.kind);
     const point = source.rail!.nodes[crossing.nodes[0]!]!.pos;
     const expected = JSON.stringify(crossingCounts(facilities));
-    await button(page, 'Layers').click();
+    await toggleLayers(page);
     const layers = page.getByRole('region', { name: 'Map layers' }),
       toggle = layers.getByLabel('Rail', { exact: true });
     for (const label of ['Basemap', 'Entrances and exits', 'Overhead lines'])
       await layers.getByLabel(label, { exact: true }).uncheck();
-    await button(page, 'Layers').click();
+    await toggleLayers(page);
     for (const view of ['2d', '3d'] as const) {
       if (view === '3d') await button(page, '3D').click();
       const canvas = page.getByLabel(view === '2d' ? 'City map' : '3D city view', { exact: true });
@@ -105,7 +105,7 @@ for (const place of [
       if (view === '3d') await page.getByLabel('Buildings', { exact: true }).uncheck();
       await centre(page, middle, view, view === '2d' ? 20 : 28);
       await shot(canvas, info, `${place.name}-detail-${view}.png`);
-      await button(page, 'Layers').click();
+      await toggleLayers(page);
       await toggle.uncheck();
       await expect(canvas).toHaveAttribute(
         'data-level-crossings',
@@ -113,7 +113,7 @@ for (const place of [
       );
       await toggle.check();
       await expect(canvas).toHaveAttribute('data-level-crossings', expected);
-      await button(page, 'Layers').click();
+      await toggleLayers(page);
     }
     expect(errors).toEqual([]);
   });

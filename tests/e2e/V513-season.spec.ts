@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { button, pageErrors, sidebarSection, stateHash } from './helpers';
+import { button, look, pageErrors, stateHash } from './helpers';
 
 // TASK-513: the season in the Visual quality panel. Low keeps TASK-341's trees; from Balanced the
 // trees follow the season (bare in winter); back at Low the picture is as before; none of it
@@ -32,8 +32,8 @@ test('V513 seasonal trees from Balanced; Low stays as it was', async ({ page }) 
     };
   // Close enough that the trees draw as kits.
   await page.evaluate(() => window.cityflows!.setView3D!({ x: 120, y: 120 }, 4, 45, 25));
-  await (await sidebarSection(page, 'Visual quality')).click();
-  const panel = page.getByRole('region', { name: 'Visual quality' });
+  await look(page);
+  const panel = page.getByRole('complementary', { name: 'Look' });
   const preset = panel.getByLabel('Preset', { exact: true });
   await expect(preset).toHaveValue('low');
   await expect.poll(treeLook).toEqual({ season: 'spring', seasonal: false });

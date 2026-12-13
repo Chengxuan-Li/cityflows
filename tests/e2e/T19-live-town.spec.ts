@@ -3,7 +3,16 @@ import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { workload } from '../../bench/workloads';
 import { compile } from '../../src/network';
-import { button, city, fitted, metrics, pageErrors, writeMetrics } from './helpers';
+import {
+  button,
+  city,
+  fitted,
+  metrics,
+  pageErrors,
+  setSpeed,
+  toolbarAction,
+  writeMetrics,
+} from './helpers';
 
 test('T19 town at 10x applies a drawn road and turn ban, then restarts and retains demand policy', async ({
   page,
@@ -38,7 +47,7 @@ test('T19 town at 10x applies a drawn road and turn ban, then restarts and retai
   const compiled = compile(input.city);
   if (!compiled.ok) throw new Error('Town must compile');
   const point = fitted(compiled.compiled, input.city);
-  await page.getByRole('combobox', { name: 'Speed', exact: true }).selectOption('10');
+  await setSpeed(page, 10);
   await button(page, 'Play').click();
   const start = (await metrics(page)).timeS;
   await button(page, 'Road').click();
@@ -102,7 +111,7 @@ test('T19 town at 10x applies a drawn road and turn ban, then restarts and retai
     .evaluate(() => performance.getEntriesByName('cityflows.patch')[0]!.duration);
   await expect.poll(async () => (await metrics(page)).timeS).toBeGreaterThan(start);
   await page.screenshot({ path: info.outputPath('town-live-edit.png') });
-  await button(page, 'Restart').click();
+  await (await toolbarAction(page, 'Restart')).click();
   await expect.poll(async () => (await metrics(page)).timeS).toBe(input.scenario.startS);
   expect((await city(page)).roads[added[0]!]).toBeDefined();
   const home = Object.values((await city(page)).places).find(

@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { writeFile } from 'node:fs/promises';
-import { button, city, clickWorld, importOsm, pageErrors } from './helpers';
+import { button, city, clickWorld, importOsm, pageErrors, toggleLayers } from './helpers';
 import { placeCamera } from '../../bench/geometry-shots';
 import { compile } from '../../src/network';
 import { headingAtDistance, pointAtDistance } from '../../src/geo/polyline';
@@ -50,7 +50,7 @@ test('@smoke V107 street furniture shares counts, responds to edits and meets fr
   expect(parsed.lamps.generated).toBeGreaterThan(0);
   // TASK-131's preserved geometry ends r:968#3 before the former BUS label at 62 m.
   expect(parsed.busLabels).toBe(6);
-  await button(page, 'Layers').click();
+  await toggleLayers(page);
   const layers = page.getByRole('region', { name: 'Map layers' });
   for (const label of ['Basemap', 'Places', 'Entrances and exits'])
     await layers.getByLabel(label, { exact: true }).uncheck();
@@ -105,8 +105,8 @@ test('@smoke V107 street furniture shares counts, responds to edits and meets fr
     await layers.getByLabel('Lane markings', { exact: true }).check();
   }
   expect(await city(page)).toEqual(imported);
-  await button(page, 'Layers').click();
-  await button(page, '3D').click();
+  await toggleLayers(page);
+  await button(page, '2D').click();
   // An actual inspector edit must rebuild entry signs immediately, without restarting.
   const result = compile(imported);
   if (!result.ok) throw new Error('Munich must compile');

@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import type { City, Scenario } from '../../src/schema';
-import { button, clickVehicle, metrics, pageErrors } from './helpers';
+import { button, clickVehicle, metrics, pageErrors, toggleLayers } from './helpers';
 
 test('V100 all four classes remain selectable and class colours are presentation only @smoke', async ({
   page,
@@ -74,26 +74,26 @@ test('V100 all four classes remain selectable and class colours are presentation
       target.vehicleClass === 1 ? /delivery|service/ : 'private',
     );
   }
-  await button(page, 'Layers').click();
+  await toggleLayers(page);
   const layers = page.getByRole('region', { name: 'Map layers' });
   const colour = layers.getByLabel('Colour vehicles by class', { exact: true });
   await expect(colour).not.toBeChecked();
   const map = page.getByLabel('City map', { exact: true });
   const hash = await page.evaluate(() => window.cityflows!.hash());
-  await button(page, 'Layers').click();
+  await toggleLayers(page);
   const destinationColours = await map.screenshot();
-  await button(page, 'Layers').click();
+  await toggleLayers(page);
   await colour.check();
-  await button(page, 'Layers').click();
+  await toggleLayers(page);
   await expect.poll(async () => (await map.screenshot()).equals(destinationColours)).toBe(false);
   expect(await page.evaluate(() => window.cityflows!.hash())).toBe(hash);
-  await button(page, 'Layers').click();
+  await toggleLayers(page);
   await colour.uncheck();
-  await button(page, 'Layers').click();
+  await toggleLayers(page);
   await expect.poll(async () => (await map.screenshot()).equals(destinationColours)).toBe(true);
-  await button(page, 'Layers').click();
+  await toggleLayers(page);
   await colour.check();
-  await button(page, 'Layers').click();
+  await toggleLayers(page);
   await page.screenshot({ path: info.outputPath('four-classes-2d.png') });
   await button(page, '3D').click();
   const map3D = page.getByLabel('3D city view', { exact: true });
@@ -115,7 +115,7 @@ test('V100 all four classes remain selectable and class colours are presentation
     );
   }
   await page.screenshot({ path: info.outputPath('four-classes-3d.png') });
-  await button(page, 'Layers').click();
+  await toggleLayers(page);
   await expect(colour).toBeChecked();
   await colour.uncheck();
   expect(await page.evaluate(() => window.cityflows!.hash())).toBe(hash);
