@@ -184,7 +184,7 @@ interface AppState {
   setTool: (tool: AppState['tool']) => void;
   selectionPoint: Vec2 | null;
   /** TASK-196, TASK-534: the settled height in px of each phone bottom sheet on screen (the
-   *  details and the panel; inspector-sheet.tsx), absent while closed, dragged or moving. */
+   *  details and the panel; phone.ts), absent while closed, dragged or moving. */
   sheets: Partial<Record<PhoneSheet, number>>;
   /** The map's lower part the phone sheets cover: the tallest settled sheet, null when none. The
    *  map keeps the selection, or the city or the view's centre, above it. */

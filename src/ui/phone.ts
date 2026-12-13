@@ -12,6 +12,8 @@ export function usePhone() {
       return () => query.removeEventListener('change', notify);
     },
     () => matchMedia(phoneQuery).matches,
+    // Rendered outside a browser (tests): the computer's layout.
+    () => false,
   );
 }
 
