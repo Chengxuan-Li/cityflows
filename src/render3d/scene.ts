@@ -140,6 +140,7 @@ import { RoofSnow } from './roof-snow';
 import { looks, type Element } from './style-looks';
 import { crownTwins, type CrownTwins } from './crowns';
 import { guessedRoofs } from './guessed-roofs';
+import { roofRegion } from './roof-finish';
 import { grassPalette, setGrass } from './grass';
 import { groundCoverParts, groveDensity, modelShrub, type groundCover } from './ground-cover';
 import { groveTrees } from './groves';
@@ -1145,6 +1146,16 @@ export class Scene3D {
     return { roots, airside: this.geometry?.airside };
   }
 
+  /** TASK-541: the roofing region the model city's roofs follow (roof-finish.ts). */
+  private roofRegion() {
+    return roofRegion(this.source?.country, this.source?.geo?.origin);
+  }
+
+  /** Where the sun stands at noon, for the solar panels: south of the city, or north of it. */
+  private roofSun() {
+    return (this.source?.geo?.origin.lat ?? 1) < 0 ? -1 : 1;
+  }
+
   /** A drawn style's extras within 1.5 km of the camera's target, built again once the target has
    * moved 500 m or the season changed. Seeded by each outline, so a rebuild moves nothing. */
   private updateStyleExtras(visible: boolean) {
@@ -1195,7 +1206,15 @@ export class Scene3D {
       const extras = style === 'standard' ? undefined : looks[style].extras;
       const guessed =
         extras?.guessedRoofs && this.buildings
-          ? guessedRoofs(features, groundAt, centre, 1500, this.buildings.material)
+          ? guessedRoofs(
+              this.geometry.context.roofs,
+              features,
+              centre,
+              1500,
+              this.buildings.material,
+              this.roofRegion(),
+              this.roofSun(),
+            )
           : undefined;
       const roofs = rooftopProps(
         guessed?.kept ?? features,
@@ -1203,6 +1222,7 @@ export class Scene3D {
         centre,
         1500,
         !!extras?.signs,
+        extras?.guessedRoofs ? { region: this.roofRegion(), sun: this.roofSun() } : undefined,
       );
       const clear = this.vegetationClear();
       // The model city's shrubs take its seasonal colours and gather where the groves' noise
@@ -1256,6 +1276,7 @@ export class Scene3D {
       this.canvas.dataset.styleExtrasMs = (performance.now() - start).toFixed(1);
       this.canvas.dataset.styleExtras = JSON.stringify({
         roofs: guessed?.count ?? 0,
+        roofParts: guessed?.accessories ?? 0,
         pitches: pitches?.count ?? 0,
         groves: groves?.count ?? 0,
       });
@@ -2742,14 +2763,19 @@ export class Scene3D {
       this.roofSnow = new RoofSnow(geometry.context.roofs);
       this.content.add(this.roofSnow.group);
     }
-    const terrain = geometry.heights.terrain;
     const extras = styleExtras(this.styles.style) ? this.styleExtras : undefined;
     this.roofSnow.setLook({
       blocks: !this.buildingDetails,
       // The guessed roofs' reach round the extras' centre (updateStyleExtras).
-      ...(extras?.guessed && { guessed: { centre: extras.centre, radiusM: 1500 } }),
+      ...(extras?.guessed && {
+        guessed: {
+          centre: extras.centre,
+          radiusM: 1500,
+          region: this.roofRegion(),
+          sun: this.roofSun(),
+        },
+      }),
       ...(extras && { plans: extras.roofs.plans }),
-      groundAt: (x, z) => terrain.groundAt(x, z),
     });
     this.roofSnow.group.visible = true;
     const { built, pending } = this.roofSnow.update(this.camera.position);

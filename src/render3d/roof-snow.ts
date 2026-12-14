@@ -24,7 +24,9 @@ import {
 } from 'three';
 import type { Vec2 } from '../geo/vec2';
 import type { RoofSource } from './context';
-import { guessRoof } from './guessed-roofs';
+import { modelRoof } from './guessed-roofs';
+import { Parts } from './roof-accessories';
+import type { RoofRegion } from './roof-finish';
 import { buildRoof } from './roofs';
 import { roofPlanKey, type RoofPlan } from './rooftops';
 import { surfaceUniforms } from './wet-snow';
@@ -505,13 +507,13 @@ export function layWithProps(plan: RoofPlan, roofY: number, out: SnowMesh) {
 }
 
 /** What the roofs are drawn as: plain blocks (building details off) or their mapped shapes; the
- * model city's guessed roofs on the buildings within `radiusM` of `centre`; the roofs with props,
- * by `roofPlanKey`; and the ground, for the guessed roofs' footing. */
+ * model city's guessed roofs and roof accessories (TASK-541, in its roofing region, with the sun
+ * to the south or north) on the buildings within `radiusM` of `centre`; and the roofs with props,
+ * by `roofPlanKey`. */
 export interface RoofLook {
   blocks: boolean;
-  guessed?: { centre: Vec2; radiusM: number };
+  guessed?: { centre: Vec2; radiusM: number; region: RoofRegion; sun: 1 | -1 };
   plans?: ReadonlyMap<string, RoofPlan>;
-  groundAt: (x: number, z: number) => number;
 }
 
 /** Lays the snow on one building piece's roof as `look` draws it. */
@@ -523,26 +525,21 @@ export function roofSnow(source: RoofSource, look: RoofLook, out: SnowMesh) {
     Math.hypot(corner.x - look.guessed.centre.x, corner.y - look.guessed.centre.y) <=
       look.guessed.radiusM
   ) {
-    // As guessed-roofs.ts builds it, on the outline's lowest corner.
-    const guess = guessRoof(piece);
-    if (guess) {
-      const built = buildRoof({
-        ...piece,
-        heightM: guess.heightM + guess.roofM,
-        roof: { ...piece.roof, shape: guess.shape, heightM: guess.roofM },
-      });
-      built.infill.dispose();
-      const drawn = built.shape !== 'flat' && !built.fallbackReason;
-      if (drawn) {
-        let low = Infinity;
-        for (const p of outline.rings[0]!) low = Math.min(low, look.groundAt(p.x, p.y));
-        layOn(
-          built.roof.translate(0, Number.isFinite(low) ? low : 0, 0).getAttribute('position').array,
-          out,
-        );
-      }
-      built.roof.dispose();
-      if (drawn) return;
+    // As guessed-roofs.ts builds it: the guessed roof, and what stands on the pitched roofs.
+    const parts = new Parts();
+    const guessed = modelRoof(
+      source,
+      look.guessed.region,
+      look.guessed.sun,
+      parts,
+      look.guessed.centre,
+    );
+    if (parts.tops.length) layOn(parts.tops, out);
+    if (guessed) {
+      guessed.built.infill.dispose();
+      layOn(guessed.built.roof.getAttribute('position').array, out);
+      guessed.built.roof.dispose();
+      return;
     }
   }
   const plan = look.plans?.get(roofPlanKey(piece.rings[0]!, topM));
@@ -636,7 +633,7 @@ export class RoofSnow {
    * old layer until then. */
   setLook(look: RoofLook) {
     const g = look.guessed;
-    const key = `${look.blocks}|${g ? `${g.centre.x},${g.centre.y},${g.radiusM}` : ''}|${look.plans?.size ?? -1}`;
+    const key = `${look.blocks}|${g ? `${g.centre.x},${g.centre.y},${g.radiusM},${g.region},${g.sun}` : ''}|${look.plans?.size ?? -1}`;
     if (key === this.lookKey && look.plans === this.look?.plans) return;
     this.lookKey = key;
     this.look = look;

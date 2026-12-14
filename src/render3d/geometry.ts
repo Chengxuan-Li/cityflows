@@ -21,6 +21,7 @@ import {
 import { buildMarkings, goreTriangles, triangleHeight } from './markings';
 import { paintedGores } from '../render/marking-geometry';
 import { buildContext } from './context';
+import { roofRegion } from './roof-finish';
 import { liftCanopies } from './footbridges';
 import { drape, indexTerrain, terrainAreas } from './terrain';
 import { paintedCity } from '../render/road-paint';
@@ -367,6 +368,7 @@ export function buildMapContext(
     palette,
     city.walk,
     !!source.airport,
+    roofRegion(source.country, source.geo?.origin),
   );
   if (source.terrain) context.ground = indexTerrain(context.ground);
   return context;

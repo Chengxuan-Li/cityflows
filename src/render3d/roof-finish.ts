@@ -1,0 +1,216 @@
+import { Color } from 'three';
+import type { City, RoofShape } from '../schema';
+
+// TASK-541: what the model city's roofs are covered with. A roof's finish (clay tile, slate,
+// concrete tile, standing-seam metal, asphalt shingle, copper; gravel, bitumen, membrane or a green
+// roof when flat) and its colour come from the map where it says (`roof:material`,
+// `roof:colour`), and otherwise from a small palette, picked by the building's seed and weighted
+// by the city's roofing region. The model city's building shader (style-looks.ts) draws each
+// finish's courses, seams or grain from them; the other styles never read them.
+
+type Area = Extract<NonNullable<City['context']>['features'][number], { kind: 'area' }>;
+
+/** The roofing tradition the guesses follow: red-brown clay tile in central Europe, slate in the
+ * British Isles, asphalt shingle in North America, a neutral mix elsewhere. */
+export type RoofRegion = 'tile' | 'slate' | 'shingle' | 'neutral';
+
+const tileCountries = new Set(
+  'de at ch li cz sk pl hu si hr it es pt fr be nl lu dk se no fi'.split(' '),
+);
+
+/** The city's region, from its country when the city carries one, otherwise from where it lies
+ * (coarse boxes, as importers/country.ts infers a country). */
+export function roofRegion(
+  country: string | undefined,
+  origin: { lon: number; lat: number } | undefined,
+): RoofRegion {
+  if (country) {
+    if (country === 'gb' || country === 'ie') return 'slate';
+    if (country === 'us' || country === 'ca') return 'shingle';
+    return tileCountries.has(country) ? 'tile' : 'neutral';
+  }
+  if (!origin) return 'neutral';
+  const { lon, lat } = origin;
+  if (lon >= -10.7 && lon <= 1.8 && lat >= 49.8 && lat <= 61) return 'slate';
+  if (lon >= -170 && lon <= -52 && lat >= 24 && lat <= 72) return 'shingle';
+  if (lon >= -10 && lon <= 32 && lat >= 35 && lat <= 71) return 'tile';
+  return 'neutral';
+}
+
+/** The finishes, as the shader reads them (`facade.y` on a surface without windows; 0 leaves the
+ * surface to the style's own code). `glass` and `solar` are the roof windows and panels. */
+export const finishes = {
+  tile: 1,
+  slate: 2,
+  concrete: 3,
+  metal: 4,
+  shingle: 5,
+  copper: 6,
+  gravel: 7,
+  bitumen: 8,
+  membrane: 9,
+  green: 10,
+  glass: 11,
+  solar: 12,
+  plain: 13,
+} as const;
+export type FinishName = keyof typeof finishes;
+
+/** Colours per finish (sRGB). Muted, as a painted model's: the model city's building saturation
+ * and tone curve take them down a little further. */
+const palette: Record<Exclude<FinishName, 'plain'>, readonly number[]> = {
+  tile: [0x9e4e37, 0xa95d3f, 0x924833, 0x85503d, 0xb16b4b, 0x7a4a3a, 0x9a5641],
+  slate: [0x4b4e55, 0x565a61, 0x42464d, 0x5d6067],
+  concrete: [0x6d6762, 0x7b5249, 0x58544f, 0x83786c],
+  metal: [0x8e9397, 0x737a80, 0x50565c],
+  shingle: [0x5b5957, 0x6f6b65, 0x76655a, 0x4c4f54, 0x665248],
+  copper: [0x5f8574, 0x6b8f7e],
+  gravel: [0xa9a6a0, 0xb8b4ac, 0xc6c2ba],
+  bitumen: [0x5d5e61, 0x6a6a6b],
+  membrane: [0xcfcbc3, 0xbfc0bd],
+  green: [0x6f7b5a, 0x7a8462],
+  glass: [0x2c3640],
+  solar: [0x1f2a3a, 0x252c38],
+};
+/** In the British Isles, plain clay tiles weather browner than central Europe's. */
+const slateRegionTile = [0x8a5242, 0x7a4b3d, 0x94604b];
+
+type Weights = Partial<Record<FinishName, number>>;
+const pitchedWeights: Record<RoofRegion, Weights> = {
+  tile: { tile: 0.73, concrete: 0.1, slate: 0.07, metal: 0.08, copper: 0.02 },
+  slate: { slate: 0.6, tile: 0.24, concrete: 0.1, metal: 0.05, copper: 0.01 },
+  shingle: { shingle: 0.72, metal: 0.13, slate: 0.06, tile: 0.05, copper: 0.01, concrete: 0.03 },
+  neutral: { tile: 0.42, slate: 0.2, concrete: 0.14, metal: 0.13, shingle: 0.1, copper: 0.01 },
+};
+const flatWeights: Record<RoofRegion, Weights> = {
+  tile: { gravel: 0.52, bitumen: 0.26, membrane: 0.14, green: 0.08 },
+  slate: { gravel: 0.46, bitumen: 0.36, membrane: 0.14, green: 0.04 },
+  shingle: { gravel: 0.3, bitumen: 0.3, membrane: 0.35, green: 0.05 },
+  neutral: { gravel: 0.51, bitumen: 0.29, membrane: 0.15, green: 0.05 },
+};
+/** Mansards are slate or zinc; lean-tos, sheds' metal or felt. */
+const mansardWeights: Weights = { slate: 0.55, metal: 0.3, tile: 0.15 };
+const skillionWeights: Weights = { metal: 0.45, bitumen: 0.2, concrete: 0.15, tile: 0.2 };
+
+/** OSM `roof:material` values, by the finish they draw as (flat or pitched). */
+function mappedFinish(material: string, pitched: boolean): FinishName | undefined {
+  switch (material) {
+    case 'roof_tiles':
+    case 'tile':
+    case 'tiles':
+    case 'clay':
+    case 'ceramic':
+      return 'tile';
+    case 'slate':
+    case 'stone':
+      return 'slate';
+    case 'concrete':
+      return pitched ? 'concrete' : 'membrane';
+    case 'metal':
+    case 'metal_sheet':
+    case 'tin':
+    case 'zinc':
+    case 'steel':
+    case 'aluminium':
+      return 'metal';
+    case 'copper':
+      return 'copper';
+    case 'asphalt':
+    case 'asphalt_shingle':
+    case 'tar_paper':
+    case 'bitumen':
+    case 'roofing_felt':
+      return pitched ? 'shingle' : 'bitumen';
+    case 'wood':
+    case 'wood_shingle':
+      return 'shingle';
+    case 'gravel':
+    case 'pebbles':
+      return 'gravel';
+    case 'grass':
+    case 'plants':
+    case 'vegetation':
+      return 'green';
+    case 'glass':
+    case 'acrylic_glass':
+      return 'glass';
+  }
+  return undefined;
+}
+
+/** A hash of `seed` in [0, 1): the same building, the same roof. */
+export const roofHash = (seed: number, salt: number) => {
+  const x = Math.sin(seed * 0.0173 + salt * 12.9898) * 43758.5453;
+  return x - Math.floor(x);
+};
+
+function pick(weights: Weights, u: number): FinishName {
+  const entries = Object.entries(weights) as [FinishName, number][];
+  const total = entries.reduce((sum, [, w]) => sum + w, 0);
+  let at = u * total;
+  for (const [name, w] of entries) if ((at -= w) < 0) return name;
+  return entries[entries.length - 1]![0];
+}
+
+/** A mapped colour in the model's key: its hue kept, its saturation and lightness held to what a
+ * roof material shows. */
+function mutedMapped(colour: string) {
+  const c = new Color();
+  try {
+    c.setStyle(colour);
+  } catch {
+    return undefined;
+  }
+  const hsl = { h: 0, s: 0, l: 0 };
+  c.getHSL(hsl);
+  c.setHSL(hsl.h, Math.min(hsl.s, 0.42), Math.min(0.68, Math.max(0.18, hsl.l)));
+  return c.getHex();
+}
+
+export interface RoofFinish {
+  finish: FinishName;
+  /** sRGB, 0xRRGGBB. */
+  colour: number;
+  /** In [0, 1): offsets the courses' per-tile tones, so neighbours differ. */
+  tone: number;
+}
+
+/** A roof's finish: the mapped material and colour where there are, else a pick by `seed`. */
+export function roofFinish(
+  piece: Pick<Area, 'roof'>,
+  shape: RoofShape,
+  region: RoofRegion,
+  seed: number,
+): RoofFinish {
+  const pitched = shape !== 'flat';
+  const mapped = piece.roof?.material ? mappedFinish(piece.roof.material, pitched) : undefined;
+  const finish =
+    mapped ??
+    pick(
+      !pitched
+        ? flatWeights[region]
+        : shape === 'mansard'
+          ? mansardWeights
+          : shape === 'skillion'
+            ? skillionWeights
+            : pitchedWeights[region],
+      roofHash(seed, 1),
+    );
+  const colours =
+    finish === 'tile' && region === 'slate'
+      ? slateRegionTile
+      : palette[finish === 'plain' ? 'membrane' : finish];
+  const colour =
+    (piece.roof?.colour ? mutedMapped(piece.roof.colour) : undefined) ??
+    colours[Math.floor(roofHash(seed, 2) * colours.length)]!;
+  return { finish, colour, tone: roofHash(seed, 3) };
+}
+
+/** The `facade` attribute's four values on a roof surface: the facade kind, the finish, the colour
+ * packed as 0xRRGGBB (exact in a float) and the tone. */
+export const finishFacade = (kind: number, { finish, colour, tone }: RoofFinish) => [
+  kind,
+  finishes[finish],
+  colour,
+  tone,
+];
