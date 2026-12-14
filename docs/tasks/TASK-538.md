@@ -123,4 +123,22 @@ alone, as before. The chosen preset is never changed by a style switch.
 
 ## Evidence
 
-(Filled in below.)
+Screenshots in `D:/cityflows-wt/538-shots` (local, not in git), 1440×900, plain Node scripts in its `scripts`
+folder (`shots.mjs`, `reflect.mjs`, `first-visit.mjs`) against a dev server on port 5538: `before/` is main
+`de1a8313`, `after/` this branch, same camera and Day light. Each picks the style, then the preset, in the panel.
+
+- **Freiburg in 3D, over the Dreisam** (`centre 560,470`, zoom 3.5, pitch 28), Model city at Low, Balanced and
+  High (`model-low.png`, `model-balanced.png`, `model-high.png`). Before: Low drew the Model city with no tone
+  curve, sky or haze (bright, flat, vivid greens: the hybrid); Balanced with Highlights and hard shadows; High with
+  Highlights and bloom (washed out). After: all three keep the Model city's AgX grade, sky, haze and soft edges;
+  Low has no shadows or occlusion and flat water, Balanced and High show the reflected scene on the Dreisam.
+- **Standard at Balanced** (`standard-balanced.png`): the same picture but for the reflected scene on the river.
+- **Close over the Dreisam** (`model-balanced-close.png`, Model city at Balanced): before, the water shows the sky
+  only; after, it shows the bank, its trees and the wall reflected.
+- **Buildings reflected** (`after/river-model-balanced-reflected-scene-on.png` and `-off.png`): the generated river
+  city (organic, seed 1, 6 blocks), Model city at Balanced looking across the river; the far bank's brick blocks show
+  in the water with the reflected scene on (the new default) and not with it off.
+- **Panel** (`model-balanced-panel.png`): Model city at Balanced reads "Balanced", not modified, before and after.
+- **First visit, nothing stored**: the public build (`VITE_CITYFLOWS_CHANNEL=public`) and the preview build both open
+  Freiburg's 3D view in the Model city (`after/first-visit-public.png`, `first-visit-preview.png`); the public one
+  reports reflective water with the scene on.
