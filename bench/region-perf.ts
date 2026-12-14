@@ -1029,12 +1029,28 @@ async function measureSwitch(
       });
     }
     await phase('to 3D');
+    // After a detail move the return rebuilds: its end, which can come after the 15 s.
+    const rebuilt = new Promise<number>((done) => {
+      const onEnd = (message: { text: () => string }) => {
+        const end = /^\[3d-build\] end (\d+)/.exec(message.text());
+        if (!end) return;
+        page.off('console', onEnd);
+        done(Number(end[1]));
+      };
+      page.on('console', onEnd);
+    });
     await toggle.click();
     await page.waitForTimeout(15_000);
     if (returnSession) {
       const { profile: sampled } = await answer(returnSession.send('HeapProfiler.stopSampling'));
       writeFileSync(ret!, JSON.stringify(sampled));
       await returnSession.detach();
+    }
+    if (args.includes('--detail-move')) {
+      // The rebuild's wall time, then 20 s more in 3D, so that an outside recorder's last trace
+      // segment (15 s each, delivered at its end) covers the rebuild before the browser closes.
+      result.returnBuildMs = await answer(rebuilt, 180).catch(() => null);
+      await page.waitForTimeout(20_000);
     }
     const end = await metrics();
     result.endH = +(end.timeS / 3600).toFixed(3);
