@@ -7,7 +7,8 @@ import { limit } from '../timeouts';
 
 // TASK-445: with `driver.waitingHeadKeepsClaim` a car that outranks a stream is not passed by it
 // without end. Off, the cases are the run before the option to the bit (hashes of 62c41234), with
-// TASK-490's `letWaitingHeadIn` (on by default since 2026-12-03) off too, as it was then.
+// TASK-490's `letWaitingHeadIn` (on by default since 2026-12-03) off too, as it was then. Re-pinned for
+// TASK-540 (smooth stops at junctions), which the option does not touch.
 const run = (cases: CapacityCase[], id: string, waitingHeadKeepsClaim = true) =>
   runOnce(
     cases.find((c) => c.id === id)!,
@@ -44,10 +45,10 @@ test.each(['J1', 'J2'])('%s: a jammed road still lets its side street in', (id) 
 });
 
 test.each([
-  ['R1@400', roundabout, 1655501206],
-  ['R3', ring, 2737965662],
-  ['J1', jam, 1234403558],
-  ['J2', jam, 1498195310],
+  ['R1@400', roundabout, 1427960615],
+  ['R3', ring, 489933511],
+  ['J1', jam, 2865690777],
+  ['J2', jam, 612531896],
 ] as const)(
   '%s with the option off equals the run before it',
   (id, cases, pin) => expect(run([...cases], id, false).hash).toBe(pin),
