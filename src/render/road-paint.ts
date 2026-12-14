@@ -6,6 +6,7 @@ import type { CLane, CompiledCity, CRoad } from '../network';
 import { corridorSurfaces } from '../network/corridor';
 import { endDirection, nodeRoads } from '../network/crossings';
 import { laneEdges, smoothstep } from '../network/lanes';
+import { laneNormals } from '../network/walk-lines';
 import { lotMouths, mouthLane, mouthNode, mouthRoad, shareMouths } from './lot-mouths';
 
 /** A road beside a mapped transition (TASK-264): the transition road, and the distance from their
@@ -146,8 +147,9 @@ export function transitionLanes(city: CompiledCity): CompiledCity {
           (base.widthM + lane.widthM) / 2);
       // Across the block: from the next kept lane to the base where there is one (the side-by-side
       // block near the node lies across the node's heading), else the road's normals.
+      const normals = laneNormals(city, lane.idx);
       const polyline = base.polyline.map((p, i) => {
-        let n = lane.normals[i]!;
+        let n = normals[i]!;
         if (inner) {
           const q = inner.polyline[i]!;
           const d = Math.hypot(p.x - q.x, p.y - q.y);
@@ -198,7 +200,7 @@ export function mouthLanes(city: CompiledCity, painted: CompiledCity, road: CRoa
   if (!mouths.cuts.has(road.idx)) return city;
   let view = mouthViews.get(city);
   if (!view) {
-    const lanes = city.lanes.map((lane) => mouthLane(lane, mouths));
+    const lanes = city.lanes.map((lane) => mouthLane(lane, mouths, city));
     mouthViews.set(city, (view = { ...city, lanes }));
   }
   return view;

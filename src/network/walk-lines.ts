@@ -34,6 +34,40 @@ export function unpackLine({ coords, offsets }: PackedLines, i: number): Vec2[] 
   return line;
 }
 
+/** TASK-523: lane normals packed (`CompiledCity.packedNormals`): lane `i`'s are line `of[i]` of
+ * `lines`, one line for the lanes of a road that share theirs. As `{x, y}` objects they held
+ * 39 MB of the Lübeck region's main heap after the build, read again only for the paint. */
+export interface PackedNormals {
+  lines: PackedLines;
+  of: Uint32Array;
+}
+
+/** Packs `lanes`' normals, leaving each lane's own empty. */
+export function packLaneNormals(lanes: readonly { normals: Vec2[] }[]): PackedNormals {
+  const index = new Map<readonly Vec2[], number>();
+  const lines: Vec2[][] = [];
+  const of = new Uint32Array(lanes.length);
+  lanes.forEach((lane, i) => {
+    let line = index.get(lane.normals);
+    if (line === undefined) {
+      index.set(lane.normals, (line = lines.length));
+      lines.push(lane.normals);
+    }
+    of[i] = line;
+  });
+  for (const lane of lanes) lane.normals = [];
+  return { lines: packLines(lines), of };
+}
+
+/** Lane `lane`'s normals: unpacked (a new array) where the city packed them, else its own. */
+export function laneNormals(
+  city: { lanes: readonly { normals: Vec2[] }[]; packedNormals?: PackedNormals },
+  lane: number,
+): readonly Vec2[] {
+  const packed = city.packedNormals;
+  return packed ? unpackLine(packed.lines, packed.of[lane]!) : city.lanes[lane]!.normals;
+}
+
 /** Walk link `link`'s line: the link's own on the main thread; in the worker, whose links come
  * without them (`simView`), unpacked from `packedLines`. */
 export function walkLine(walk: WalkGraph, link: number): readonly Vec2[] {

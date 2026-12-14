@@ -14,6 +14,7 @@ import { populateConflicts } from './conflicts';
 import { validateCity, warnAboutConnectivity, warnAboutProvenance } from './diagnostics';
 import { continuationLayout, convergingFlows, convergingShifts } from './continuity';
 import { continuingRoad, corridorReferences, corridorSurfaces, EASED_NOTE_M } from './corridor';
+import { packLaneNormals } from './walk-lines';
 import {
   gainWidenings,
   INNER_LANE_M,
@@ -883,6 +884,8 @@ export function compile(
     for (const road of roads)
       if (!nodes[road.from]!.miniRoundabout && !nodes[road.to]!.miniRoundabout)
         road.corridorSurface = [];
+    // TASK-523: the lanes' normals are read again only for the paint: packed, out of the heap.
+    compiled.packedNormals = packLaneNormals(lanes);
   }
   signalPrograms.set(compiled, programs);
   // TASK-523: what the parking steps derived is not read again for this city.

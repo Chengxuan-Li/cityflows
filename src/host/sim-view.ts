@@ -23,6 +23,7 @@ export function simView(compiled: CompiledCity): CompiledCity {
     })),
     nodes: compiled.nodes.map((node) => ({ ...node, outline: [] })),
     lanes: compiled.lanes.map((lane) => ({ ...lane, normals: [] })),
+    packedNormals: undefined,
     // TASK-523: the engine reads a facility's provenance and mapped portals, not its outline,
     // connectors (compiled apart), exclusions or mapped strip area (42 MB on the Lübeck region).
     parking: compiled.parking.map((facility) => {

@@ -2,6 +2,7 @@ import { cumulativeLengths, preparePolygon } from '../geo/polyline';
 import type { Vec2 } from '../geo/vec2';
 import type { CLane, CNode, CompiledCity, CRoad } from '../network';
 import { nodeRoads } from '../network/crossings';
+import { laneNormals } from '../network/walk-lines';
 
 // TASK-432 (drawing only; the compiled lanes, entries and surfaces stay as the simulation reads
 // them). A lot aisle with a mapped portal (TASK-149) ends on the centre line of a street it is not
@@ -178,17 +179,16 @@ export function mouthNode(node: CNode, { outlines }: LotMouths): CNode {
 }
 
 /** `lane` of the undrawn `road` as the paint reads it, cut with the road's surface. */
-export function mouthLane(lane: CLane, { cuts }: LotMouths): CLane {
+export function mouthLane(lane: CLane, { cuts }: LotMouths, city: CompiledCity): CLane {
   const cut = cuts.get(lane.road);
   if (!cut || (!cut.startM && !cut.endM)) return lane;
   const from = cut.startM,
     to = lane.lengthM - cut.endM;
   if (to - from < LEAST_M / 2) return lane;
   const polyline = between(lane.cumulative, lane.polyline, from, to, mix);
+  const own = laneNormals(city, lane.idx);
   const normals =
-    lane.normals.length === lane.polyline.length
-      ? between(lane.cumulative, lane.normals, from, to, mix)
-      : lane.normals;
+    own.length === lane.polyline.length ? between(lane.cumulative, own, from, to, mix) : own;
   const cumulative = cumulativeLengths(polyline);
   const lengthM = cumulative.at(-1)!;
   return {
