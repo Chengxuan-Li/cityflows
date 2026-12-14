@@ -847,13 +847,18 @@ async function measureSwitch(
         );
       const from = await focusAt();
       let moved = 0;
-      for (let k = 0; k < 60 && from && moved < panOutM; k++) {
-        await drag(-700, -250);
-        await page.waitForTimeout(1500);
+      // Short drags (a long one at the camera's slant can throw the target tens of km), the
+      // focus after each logged.
+      const path: number[][] = [];
+      for (let k = 0; k < 120 && from && moved < panOutM; k++) {
+        await drag(-30, -10);
+        await page.waitForTimeout(1200);
         const at = await focusAt();
-        if (at) moved = Math.hypot(at[0]! - from[0]!, at[1]! - from[1]!);
+        if (!at) continue;
+        moved = Math.hypot(at[0]! - from[0]!, at[1]! - from[1]!);
+        path.push(at.map(Math.round));
       }
-      result.panOutM = Math.round(moved);
+      result.panOut = { from, path, movedM: Math.round(moved) };
     }
     const after = await metrics();
     await phase('camera end');
