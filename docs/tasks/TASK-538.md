@@ -100,7 +100,7 @@ alone, as before. The chosen preset is never changed by a style switch.
   - everything else stays the viewer's: quality fields, light, mode, date, time, place, time zone, weather.
   A viewer who then picks Standard keeps it: the stored version stops the move.
 - `tests/e2e/standard-look.ts` stores `{"version":1}`, so specs and review tools written for Standard stay in it;
-  the specs that store a Standard Low by hand (V510–V513, V524) add `version: 1`, and so does
+  the specs that store a Standard Low by hand (V510–V513, V524) and V301's night add `version: 1`, and so does
   `bench/geometry-shots.ts`'s `CITYFLOWS_SHOTS_QUALITY`.
 
 ## Tests
@@ -120,6 +120,9 @@ alone, as before. The chosen preset is never changed by a style switch.
   - `V510-effects.test.ts`, `V511-weather.test.ts`: the stored JSON carries the version.
   - `V512-water.test.ts` and `tests/e2e/V512-water.spec.ts`: the reflected scene is on from Balanced.
   - `tests/e2e/V510`–`V513`, `V524`: their stored Standard Low carries `version: 1`, so it stays Standard.
+  - `tests/e2e/V301-airfield-lights.spec.ts`: its night lighting from before TASK-341 carries `version: 1`, so it
+    stays Standard (moved to the Model city, its `data-airfield-lights` read only `{"on":true}`, without the counts
+    the spec checks).
 
 ## Evidence
 
