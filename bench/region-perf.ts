@@ -1487,14 +1487,11 @@ async function main() {
           }
           await context.close().catch(() => {});
         }
-        // TASK-523 gate: every open's 3D build under 3.0 GB of page heap after each part.
+        // TASK-523: the build's page heap after each part (`usedJSHeapSize`: the page's V8 heap
+        // and its `ArrayBuffer`s, garbage included, no worker), a watch figure; the gate is the
+        // page's and worker's heap after full collections (--trace-gc, findings entry 48).
         const peaks = opens.map((o) => o.stageHeapPeakMB as number | null | undefined);
-        console.info(
-          id,
-          'gate stage heap peak < 3000 MB:',
-          peaks.every((p) => typeof p === 'number' && p < 3000) ? 'pass' : 'FAIL',
-          JSON.stringify(peaks),
-        );
+        console.info(id, 'stage heap peaks (watch, MB):', JSON.stringify(peaks));
         stage('switch', { opens });
       }
       if (!args.includes('--no-sim'))
