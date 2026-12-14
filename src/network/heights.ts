@@ -1,6 +1,7 @@
 import { nearestOnPolyline } from '../geo/polyline';
 import type { Vec2 } from '../geo/vec2';
 import type { CLane, CompiledCity, CRoad } from './types';
+import { roadBasis } from './road-basis';
 
 /** TASK-175: road surface heights from compiled grades, the terrain-free part of TASK-132's 3D
  * height model (architecture section 5). A grade is 5 m; a road's ends sit at its nodes' grades
@@ -106,8 +107,10 @@ function buildProfiles(city: CompiledCity) {
 const cache = new WeakMap<CompiledCity, ReturnType<typeof buildProfiles>>();
 /** Node and road surface heights above ground, by compiled index. Shared: copy before changing. */
 export function gradeProfiles(city: CompiledCity) {
-  let profiles = cache.get(city);
-  if (!profiles) cache.set(city, (profiles = buildProfiles(city)));
+  // TASK-523: by the road basis, kept when the walk detail moves.
+  const basis = roadBasis(city);
+  let profiles = cache.get(basis);
+  if (!profiles) cache.set(basis, (profiles = buildProfiles(basis)));
   return profiles;
 }
 

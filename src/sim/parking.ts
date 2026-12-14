@@ -12,6 +12,7 @@ import { laneHeightAt } from '../network/heights';
 import { keepClearZones } from '../network/keep-clear';
 import { lotPath } from '../network/lot-paths';
 import { carService } from '../network/car-service';
+import { roadBasis } from '../network/road-basis';
 import { createRouteProvider, freeFlowLinkCosts } from '../routing';
 import { departureMisses, parkingConnectorPermitted } from '../network/parking';
 import { lanesNear } from '../network/walk';
@@ -625,7 +626,7 @@ export function createParking(
         .sort((a, b) => a.key - b.key || a.id - b.id)
         .map(({ id }) => id)
     : chronology.filter((id) => trips[id]!.mode === 'car' && previous[id] === -1);
-  const service = carService(compiled);
+  let service = carService(compiled);
   // TASK-351: a car bound for a map exit starts only where the router finds it a way there:
   // Zurich's terminal loop on Flughafenstrasse reaches the rest of the landside only by lane
   // changes no route makes, which `carService` does not judge.
@@ -2561,6 +2562,7 @@ export function createParking(
       // detail moving: the same arrays, by construction) keeps what was worked out from them.
       // Worked out again, the region's drive-outs cost 10 s and 9.5 GB in the worker per move.
       const sameGeometry = sameParkingGeometry(compiled, next, geometryKey);
+      const before = compiled;
       const topology = (city: CompiledCity, id: string) => {
         const graph = city.lots?.find((l) => l.id === id)?.circulation;
         return (
@@ -2636,7 +2638,9 @@ export function createParking(
       );
       rejected.clear();
       candidates.clear();
-      served = servedPlaces(next);
+      // TASK-523: the same lots and places serve the same places (a moved walk detail).
+      if (next.parking !== compiled.parking || next.places !== compiled.places)
+        served = servedPlaces(next);
       const oldSpaces = spaces,
         oldStock = stock,
         oldClasses = classes,
@@ -2730,10 +2734,18 @@ export function createParking(
         bayPathCache.clear();
         bayHits.clear();
         pullIns.clear();
+      } else {
+        // TASK-523: a kept drive-out's level reads the heights of the roads' basis, which keeps
+        // no walk graph (a moved walk detail; the same heights).
+        for (const out of drives.values()) out.level.city = roadBasis(next);
       }
       // Where a car stops short of a crosswalk changes with the walk.
       crosswalkStops.clear();
       if (checkGeometry) geometryKey = parkingGeometryKey(compiled);
+      // TASK-523: across a moved walk detail, the service of the roads' basis: the same answers,
+      // and the loaded city (its walk graph) no longer kept for them.
+      if (roadBasis(compiled) !== compiled && roadBasis(compiled) === roadBasis(before))
+        service = carService(roadBasis(compiled));
       markCrossings();
     },
   };

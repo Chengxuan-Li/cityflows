@@ -17,6 +17,7 @@ import { busBlocks } from '../transit/bus-operations';
 import type { Operations } from '../transit/blocks';
 import type { RunRecord } from '../transit/ledger';
 import { createBuses, withBusPoints, type BusRecord } from './bus';
+import { keepRoads, roadBasis } from '../network/road-basis';
 import { createConnectors } from './connectors';
 import { createFarField } from './far-field';
 import { focusArea, type Bounds } from './focus';
@@ -269,7 +270,8 @@ function createRun({
       purpose: vehiclePurposes[vehicles.purpose[id]!]!,
     });
   }
-  const loadedCity = compiled;
+  // TASK-523: after a moved walk detail, the loaded city's road basis (no walk graph to keep).
+  let loadedCity = compiled;
   let demand: Map<string, number> | undefined;
   const timed = (city: CompiledCity) =>
     timedSignals(
@@ -2327,6 +2329,9 @@ function createRun({
     if (buses?.needsRestart(next, time()))
       throw new Error('A plan that needs more buses requires a restart');
     const planOnly = disruptionsOnly(given, next);
+    // TASK-523: a moved walk detail keeps the roads, and the road work with them (`keepRoads`);
+    // the buses' stops as well, worked out from the same roads, lanes and transit.
+    const keptRoads = !planOnly && keepRoads(next, given) && compiled.transit === next.transit;
     given = next;
     buses?.operations.replan(next, time());
     // TASK-489: an edit of the plan's disruptions alone leaves the roads and everything on them as
@@ -2337,7 +2342,11 @@ function createRun({
       railCrossings?.trains?.disrupt(next.transit);
       return { version: next.version, relocated: 0, stranded: 0, rerouted: 0 };
     }
-    if (buses) next = withBusPoints(next, params.vehicleClasses.bus.lengthM);
+    if (buses)
+      next = keptRoads
+        ? { ...next, connectors: compiled.connectors, lanes: compiled.lanes, index: compiled.index }
+        : withBusPoints(next, params.vehicleClasses.bus.lengthM);
+    if (keptRoads && keepRoads(next, compiled)) loadedCity = roadBasis(loadedCity);
     // TASK-523 (sim speed): queued cars join their lanes where they are drawn, and the patch
     // maps them as any other; the far field is worked out again for the patched city.
     if (farField)
