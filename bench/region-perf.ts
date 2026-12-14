@@ -51,7 +51,7 @@ import { bundledRegionFocus, bundledRegionWindows, windowFor } from '../src/proj
 //     --place <id>[,<id>...] [--rounds N] [--frames N] [--import] [--no-browser] [--no-sim]
 //     [--sim-until 9] [--url http://localhost:5199/] [--window full|<window id>] [--shots <dir>]
 //     [--headed] [--channel chrome] [--browser-sim <hour> [--browser-sim-s 120] [--browser-sim-speeds 5,20 [--worker-profile <prefix>]]] [--no-frames] [--cdp-port N] [--chrome-log <file>] [--trace-gc]
-//     [--switch-test <hour> [--switch-speed 0] [--opens 1] [--camera-s 180] [--alloc-profile <prefix>] [--live-profile <prefix>] [--cpu-profile <file>] [--camera-cpu-profile <file>] [--round-trips N] [--back-profile <file>] [--trips-cpu-profile <file>] [--camera-mode continuous] [--pan-out-m <m>] [--return-profile <file>] [--detail-move] [--snapshot-2d <file>] [--collect-before-switch <opens>] [--build-idle-ms <ms>]]
+//     [--switch-test <hour> [--switch-speed 0] [--opens 1] [--camera-s 180] [--alloc-profile <prefix>] [--live-profile <prefix>] [--cpu-profile <file>] [--camera-cpu-profile <file>] [--round-trips N] [--back-profile <file>] [--trips-cpu-profile <file>] [--camera-mode continuous] [--pan-out-m <m>] [--return-profile <file>] [--detail-move] [--snapshot-2d <file>] [--live-profile-2d <prefix>] [--collect-before-switch <opens>] [--build-idle-ms <ms>]]
 // --channel chrome: the installed stock Chrome instead of Playwright's Chromium (the owner's browser,
 // whose V8 heap limit is lower: 3760 MB against 4396 MB on this machine), same flags.
 // --shots saves a screenshot of each camera path (the flyover's at its end) to <dir>.
@@ -530,6 +530,29 @@ async function measureSwitch(
     await liveSession.send('HeapProfiler.enable');
     await liveSession.send('HeapProfiler.startSampling', { samplingInterval: 131072 });
   }
+  // --live-profile-2d <prefix>: what the page still holds 10 s into 2D after 3D, by allocation
+  // site (a sampling profile from the page's start, objects alive after a full collection at its
+  // stop), to <prefix>-page.heapprofile, and the worker's likewise. An isolate has one sampling
+  // profile at a time, so it excludes the other heap profiles that span the 3D view.
+  const live2d = option('live-profile-2d');
+  if (live2d && (live || profile || option('back-profile')))
+    throw new Error(
+      '--live-profile-2d excludes --live-profile, --alloc-profile and --back-profile',
+    );
+  let live2dSession: CDPSession | undefined;
+  let live2dWorker: ReturnType<typeof workerTarget> | undefined;
+  if (live2d) {
+    live2dSession = await page.context().newCDPSession(page);
+    await live2dSession.send('HeapProfiler.enable');
+    await live2dSession.send('HeapProfiler.startSampling', { samplingInterval: 131072 });
+    // And the worker's, to <prefix>-worker.heapprofile, from when it starts.
+    live2dWorker = workerTarget(page).then(async (worker) => {
+      await worker.call('HeapProfiler.enable');
+      await worker.call('HeapProfiler.startSampling', { samplingInterval: 131072 });
+      return worker;
+    });
+    live2dWorker.catch(() => {});
+  }
   await page.waitForFunction(
     () => {
       const play = document.querySelector<HTMLButtonElement>('button[aria-label="Play"]');
@@ -614,26 +637,7 @@ async function measureSwitch(
     if (liveSession) {
       const { profile: sampled } = await liveSession.send('HeapProfiler.stopSampling');
       writeFileSync(`${live}-2d.heapprofile`, JSON.stringify(sampled));
-      const sites = new Map<string, number>();
-      let total = 0;
-      type Node = (typeof sampled)['head'];
-      const walk = (node: Node, path: string[]) => {
-        const { functionName, url: source, lineNumber } = node.callFrame;
-        const here = [
-          ...path,
-          `${functionName || '(anonymous)'} ${source.replace(/^.*\//, '')}:${lineNumber + 1}`,
-        ];
-        total += node.selfSize;
-        if (node.selfSize) {
-          const key = here.slice(-3).join(' < ');
-          sites.set(key, (sites.get(key) ?? 0) + node.selfSize);
-        }
-        for (const child of node.children) walk(child, here);
-      };
-      walk(sampled.head, []);
-      console.info(id, 'live at the click', (total / 1e6).toFixed(0), 'MB');
-      for (const [site, bytes] of [...sites].sort((a, b) => b[1] - a[1]).slice(0, 30))
-        console.info('   ', (bytes / 1e6).toFixed(0), 'MB', site);
+      liveSites(id, 'live at the click', sampled);
       // And what the build adds and keeps, from the click to the first 3D frame.
       await liveSession.send('HeapProfiler.startSampling', { samplingInterval: 131072 });
     }
@@ -914,6 +918,28 @@ async function measureSwitch(
     }
     await phase('to 2D');
     await toggle.click();
+    if (live2dSession) {
+      await page.waitForTimeout(10_000);
+      await answer(live2dSession.send('HeapProfiler.collectGarbage'), 120);
+      const { profile: sampled } = await answer(live2dSession.send('HeapProfiler.stopSampling'));
+      writeFileSync(`${live2d}-page.heapprofile`, JSON.stringify(sampled));
+      await live2dSession.detach();
+      liveSites(id, 'page live 10 s into 2D after 3D', sampled);
+      // The worker's, if it answers; the rest of the open goes on either way.
+      try {
+        const worker = await answer(live2dWorker!);
+        await answer(worker.call('HeapProfiler.collectGarbage'), 120);
+        const { profile: inWorker } = (await answer(worker.call('HeapProfiler.stopSampling'))) as {
+          profile: { head: HeapNode };
+        };
+        writeFileSync(`${live2d}-worker.heapprofile`, JSON.stringify(inWorker));
+        await worker.detach();
+        liveSites(id, 'worker live 10 s into 2D after 3D', inWorker);
+      } catch (error) {
+        console.info(id, 'worker live profile failed', String(error));
+      }
+      await phase('live profiles in 2D');
+    }
     // --detail-move: in 2D, in to street zoom and on until the walk detail moves (it moves only
     // in 2D, at street zoom, 1.5 km on: TASK-523, the owner's pan, 2D and back).
     if (args.includes('--detail-move')) {
@@ -1054,9 +1080,39 @@ async function measureSwitch(
   return result;
 }
 
-/** TASK-523 (sim speed): a CPU profile of the page's dedicated worker (the sim), through the
- * page's auto-attached worker target; `stop()` ends it. */
-async function workerProfiler(page: Page) {
+/** A sampling heap profile's node: its frame, the bytes sampled there and its callees. */
+interface HeapNode {
+  callFrame: { functionName: string; url: string; lineNumber: number };
+  selfSize: number;
+  children: HeapNode[];
+}
+
+/** A live sampling heap profile's total and its 30 largest sites (the innermost three frames). */
+function liveSites(id: string, label: string, sampled: { head: HeapNode }) {
+  const sites = new Map<string, number>();
+  let total = 0;
+  const walk = (node: HeapNode, path: string[]) => {
+    const { functionName, url: source, lineNumber } = node.callFrame;
+    const here = [
+      ...path,
+      `${functionName || '(anonymous)'} ${source.replace(/^.*\//, '')}:${lineNumber + 1}`,
+    ];
+    total += node.selfSize;
+    if (node.selfSize) {
+      const key = here.slice(-3).join(' < ');
+      sites.set(key, (sites.get(key) ?? 0) + node.selfSize);
+    }
+    for (const child of node.children) walk(child, here);
+  };
+  walk(sampled.head, []);
+  console.info(id, label, (total / 1e6).toFixed(0), 'MB');
+  for (const [site, bytes] of [...sites].sort((a, b) => b[1] - a[1]).slice(0, 30))
+    console.info('   ', (bytes / 1e6).toFixed(0), 'MB', site);
+}
+
+/** The page's dedicated worker (the sim) as a DevTools target, through the page's auto-attached
+ * worker target: `call` sends it a command, `detach` lets it go. Resolves once the worker exists. */
+async function workerTarget(page: Page) {
   const session = await page.context().newCDPSession(page);
   const attached = new Promise<string>((done) =>
     session.on('Target.attachedToTarget', ({ sessionId, targetInfo }) => {
@@ -1069,28 +1125,45 @@ async function workerProfiler(page: Page) {
     flatten: false,
   });
   const sessionId = await attached;
-  const pending = new Map<number, (result: unknown) => void>();
+  const pending = new Map<
+    number,
+    (reply: { result?: unknown; error?: { message: string } }) => void
+  >();
   session.on('Target.receivedMessageFromTarget', ({ message }) => {
-    const reply = JSON.parse(message) as { id?: number; result?: unknown };
-    if (reply.id !== undefined) pending.get(reply.id)?.(reply.result);
+    const reply = JSON.parse(message) as {
+      id?: number;
+      result?: unknown;
+      error?: { message: string };
+    };
+    if (reply.id !== undefined) pending.get(reply.id)?.(reply);
   });
   let next = 1;
   const call = (method: string, params: object = {}) =>
-    new Promise<unknown>((done) => {
+    new Promise<unknown>((done, fail) => {
       const id = next++;
-      pending.set(id, done);
+      pending.set(id, (reply) => {
+        pending.delete(id);
+        if (reply.error) fail(new Error(`${method}: ${reply.error.message}`));
+        else done(reply.result);
+      });
       void session.send('Target.sendMessageToTarget', {
         sessionId,
         message: JSON.stringify({ id, method, params }),
       });
     });
+  return { call, detach: () => session.detach() };
+}
+
+/** TASK-523 (sim speed): a CPU profile of the page's dedicated worker (the sim); `stop()` ends it. */
+async function workerProfiler(page: Page) {
+  const { call, detach } = await workerTarget(page);
   await call('Profiler.enable');
   await call('Profiler.setSamplingInterval', { interval: 500 });
   await call('Profiler.start');
   return {
     async stop() {
       const { profile } = (await call('Profiler.stop')) as { profile: CpuProfile };
-      await session.detach();
+      await detach();
       return profile;
     },
   };
