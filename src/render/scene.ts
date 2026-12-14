@@ -11,7 +11,7 @@ import { FrameDemand, renderContinuously } from './frame-demand';
 import type { DebugProjector } from './debug-canvas';
 import { drawVegetation } from './layers/vegetation';
 import type { placeTrees } from './vegetation';
-import { placeDetails, type placeStreet } from './street';
+import { placeDetails, placeDetailsSteps, type placeStreet } from './street';
 import { drawStreet } from './layers/street';
 import { drawContext } from './layers/context';
 import { maskPlaceShape, maskRoundaboutIslands, roundaboutDiscs } from './islands';
@@ -1225,8 +1225,10 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
       moveWalkDetail = (next) => {
         const moved = { ...compiled, walk: next.walk, nodes: next.nodes, detail: next.detail };
         walkMove = (function* () {
-          // The moved walk's shapes, cached for the redraw below (`walkGeometry`).
+          // The moved walk's shapes, cached for the redraw below (`walkGeometry`), and the trees
+          // and street furniture round the moved detail, cached for `placeAndDraw`.
           if (walkDrawn) yield* walkGeometrySteps(moved, source);
+          if (walkDrawn && source) yield* placeDetailsSteps(compiled, source, detailFocus(moved));
           return () => putUpWalk(moved);
         })();
         invalidate();
