@@ -56,6 +56,10 @@ Up to 0.07 ms a frame; not tied to the quality preset. The extras' one-off build
 about 100 to 190–200 ms in Freiburg (46,000 accessory triangles on 788 guessed and 998 mapped pitched roofs) and from
 67 to about 105 ms in Munich; the radius keeps it bounded.
 
+Gates on the branch merged with main `6fa92559`: `npm run check` passes (unit 3,112 passed, 5 skipped; build done);
+`test:city` 500 passed, 8 skipped, no hash re-pinned (display only); `test:traffic:light` 5 passed, 1 expected fail;
+`test:e2e:light` 86 passed, 1 skipped; V109, V115, V510, V511, V513, V524 and V525 9 passed.
+
 Screenshots (same camera before and after: 3D, Model city, daylight) in `D:/cityflows-wt/541-shots/`.
 
 ## Open questions
