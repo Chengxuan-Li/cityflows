@@ -40,7 +40,8 @@ import { finish, type Steps } from './steps';
  * the face's slope, and in the drawn styles its finish by the same seed and facade kind. A building
  * whose outline is close to a box and whose roof is pitched has a ridge over the box (a gable or a
  * hip); the small untagged houses the model city gives guessed roofs (guessed-roofs.ts) have one
- * that rises only in that style. After dark its windows light up as the near ones do, by the seed.
+ * that rises only in that style. After dark its walls glow by the share of lit windows, evenly:
+ * a window grid that far is below a pixel, and its program has no flat varyings (context.ts).
  *
  * Within the focus the far buildings sink into the ground over the band where the detailed ones
  * rise (`fadeToFocus` in context.ts), so the two cross-fade rather than meet at a wall; each

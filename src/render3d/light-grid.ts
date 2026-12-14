@@ -25,11 +25,11 @@ export function lightGrid(...args: Parameters<typeof lightGridSteps>): LightGrid
   return finish(lightGridSteps(...args));
 }
 
-/** A place built round the camera's lamps beyond its focus (far-lights.ts): x, height, z each,
- * pools of `radiusM`, none inside `hole`, where `lamps` are. */
+/** A place built round the camera's lamps beyond its focus (far-lights.ts): x, ground, z and
+ * height each, pooled as the near ones are (street.ts `lampLights`), none inside `hole`, where
+ * `lamps` are. */
 export interface FarLamps {
   points: Float32Array;
-  radiusM: number;
   hole: { minX: number; minY: number; maxX: number; maxY: number } | undefined;
 }
 
@@ -54,7 +54,7 @@ export function* lightGridSteps(
     minY = Math.min(minY, p.y);
     maxY = Math.max(maxY, p.y);
   }
-  for (let k = 0; far && k < far.points.length; k += 3) {
+  for (let k = 0; far && k < far.points.length; k += 4) {
     minX = Math.min(minX, far.points[k]!);
     maxX = Math.max(maxX, far.points[k]!);
     minY = Math.min(minY, far.points[k + 2]!);
@@ -91,12 +91,12 @@ export function* lightGridSteps(
   };
   if (far) {
     const { points, hole } = far;
-    for (let k = 0; k < points.length; k += 3) {
+    for (let k = 0; k < points.length; k += 4) {
       if (k % 6144 === 0) yield;
       const x = points[k]!,
         y = points[k + 2]!;
       if (hole && x > hole.minX && x < hole.maxX && y > hole.minY && y < hole.maxY) continue;
-      pool(x, y, far.radiusM);
+      pool(x, y, Math.max(7, points[k + 3]! * 1.3));
     }
   }
   for (const p of lamps) {

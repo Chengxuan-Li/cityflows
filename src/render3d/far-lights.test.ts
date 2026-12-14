@@ -13,9 +13,32 @@ describe('far lamps (TASK-523)', () => {
   if (!result.ok) throw new Error('grid5x5 does not compile');
   const city = result.compiled;
 
+  // The whole grid built up (render/built-up.ts).
+  const town = {
+    kind: 'area',
+    class: 'landuse',
+    sub: 'residential',
+    rings: [
+      [
+        { x: -5000, y: -5000 },
+        { x: 5000, y: -5000 },
+        { x: 5000, y: 5000 },
+        { x: -5000, y: 5000 },
+      ],
+    ],
+  } as ContextFeature;
+
+  it('lights no road outside a built-up area, but keeps the mapped lamps there', () => {
+    expect(farLampPoints(city, [], flat).length).toBe(0);
+    const mapped = [
+      { kind: 'point', class: 'street_lamp', pos: { x: 3, y: 4 } },
+    ] as ContextFeature[];
+    expect(farLampPoints(city, mapped, flat).length).toBe(4);
+  });
+
   it('lights the lit road classes at the near spacing, and leaves room round a mapped lamp', () => {
-    const points = farLampPoints(city, [], flat);
-    const lamps = points.length / 3;
+    const points = farLampPoints(city, [town], flat);
+    const lamps = points.length / 4;
     const lit = city.roads.filter(
       (r) =>
         r.grade >= 0 &&
@@ -33,22 +56,22 @@ describe('far lamps (TASK-523)', () => {
     expect(lamps).toBeGreaterThan(0);
     // One a curb every 30 to 40 m, on one or both curbs of a street.
     expect(lamps).toBeLessThan(metres / 15);
-    for (let k = 0; k < points.length; k += 3) expect(points[k + 1]).toBeGreaterThanOrEqual(7);
-    const first = { x: points[3]!, y: points[5]! };
-    const mapped = [{ kind: 'point', class: 'street_lamp', pos: first }] as ContextFeature[];
+    for (let k = 0; k < points.length; k += 4) expect(points[k + 3]).toBeGreaterThanOrEqual(7);
+    const first = { x: points[4]!, y: points[6]! };
+    const mapped = [town, { kind: 'point', class: 'street_lamp', pos: first }] as ContextFeature[];
     const withMapped = farLampPoints(city, mapped, flat);
     // The mapped lamp is drawn; the generated ones within 25 m of it are not.
     expect(withMapped[0]).toBe(first.x);
-    for (let k = 3; k < withMapped.length; k += 3)
+    for (let k = 4; k < withMapped.length; k += 4)
       expect(
         Math.hypot(withMapped[k]! - first.x, withMapped[k + 2]! - first.y),
       ).toBeGreaterThanOrEqual(25);
   });
 
   it('pools far lamps into the light grid outside the focus only', () => {
-    const points = new Float32Array([0, 7, 0, 500, 7, 0]);
+    const points = new Float32Array([0, 0, 0, 7, 500, 0, 0, 7]);
     const hole = { minX: 400, minY: -100, maxX: 600, maxY: 100 };
-    const grid = lightGrid([], undefined, undefined, 1, 4, 50, { points, radiusM: 9, hole })!;
+    const grid = lightGrid([], undefined, undefined, 1, 4, 50, { points, hole })!;
     expect(grid.at(0, 0)[0]).toBeGreaterThan(0.5);
     expect(grid.at(500, 0)[0]).toBe(0);
     grid.dispose();

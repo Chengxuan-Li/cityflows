@@ -335,19 +335,23 @@ export function buildingMaterial(windowColour = style.buildings.window as number
       farHeadGlsl +
       'varying vec3 vFarWorld; varying float vFarWindows;\n#endif\n' +
       'attribute vec3 windowInfo; varying vec3 vWindowInfo;\n' +
-      '#ifdef LIT_WINDOWS\nattribute float windowSeed; flat varying float vWindowSeed;\n#endif\n' +
+      // TASK-523: not on a far building (no window grid): a flat varying is a geometry shader's
+      // work under ANGLE's Direct3D 11, which measured 0.6 ms a frame on the far layer at night.
+      '#if defined(LIT_WINDOWS) && !defined(CF_FAR)\n' +
+      'attribute float windowSeed; flat varying float vWindowSeed;\n#endif\n' +
       shader.vertexShader.replace(
         '#include <begin_vertex>',
         '#include <begin_vertex>\nvWindowInfo = windowInfo;\n' +
-          '#ifdef LIT_WINDOWS\nvWindowSeed = windowSeed;\n#endif',
+          '#if defined(LIT_WINDOWS) && !defined(CF_FAR)\nvWindowSeed = windowSeed;\n#endif',
       );
     // TASK-523: a far building (far.ts) has no window attributes: its walls' window grid is laid
     // from where the fragment is, along the wall its flat normal gives, a storey every 3 m.
     shader.fragmentShader =
       'uniform vec3 windowColour; varying vec3 vWindowInfo;\n' +
       '#ifdef CF_FAR\nvarying vec3 vFarWorld; varying float vFarWindows;\n' +
-      'uniform vec3 farFlatRoof, farPitchedRoof;\nvec3 cfFarWin, cfFarN;\n#define vWindowInfo cfFarWin\n#endif\n' +
-      '#ifdef LIT_WINDOWS\nflat varying float vWindowSeed;\n' +
+      'uniform vec3 farFlatRoof, farPitchedRoof;\n' +
+      'vec3 cfFarN; float cfFarAverage;\n#define vWindowInfo vec3(0.0)\n#endif\n' +
+      '#ifdef LIT_WINDOWS\n#ifdef CF_FAR\n#define vWindowSeed 0.0\n#else\nflat varying float vWindowSeed;\n#endif\n' +
       'uniform float windowShare; uniform float windowGlow; uniform vec3 litColour;\n' +
       windowLitGlsl +
       '\n#endif\n' +
@@ -357,9 +361,10 @@ export function buildingMaterial(windowColour = style.buildings.window as number
           `void main() {
         #ifdef CF_FAR
         cfFarN = normalize(cross(dFdx(vFarWorld), dFdy(vFarWorld)));
-        cfFarWin = abs(cfFarN.y) < 0.12 && vFarWindows > 0.5
-          ? vec3(dot(vFarWorld.xz, normalize(vec2(-cfFarN.z, cfFarN.x) + 1e-5)), vFarWorld.y, 3.0)
-          : vec3(0.0);
+        // A far wall's windows are a pixel or less (a focus's edge is a kilometre off or more):
+        // no window grid, which the compiler drops (its blocks test vWindowInfo, a constant
+        // here); its lit windows at their average glow (litWindowFadeM), added flat.
+        cfFarAverage = abs(cfFarN.y) < 0.12 && vFarWindows > 0.5 ? 1.0 : 0.0;
         #endif`,
         )
         .replace(
@@ -385,6 +390,11 @@ export function buildingMaterial(windowColour = style.buildings.window as number
           // TASK-263: an elevator shaft's glass, lit evenly from inside.
           totalEmissiveRadiance += windowGlow * vec3(0.18, 0.2, 0.23);
         }
+        #ifdef CF_FAR
+        // The far walls' average: the cells' tones averaged (above), at the far mix.
+        totalEmissiveRadiance += cfFarAverage * windowGlow * 0.27 * windowShare * 0.825
+          * mix(litColour, vec3(0.62, 0.72, 1.0), 0.18);
+        #endif
         #endif`,
         )
         .replace(

@@ -48,7 +48,7 @@ import {
 } from '../render/types';
 import type { PresentationSnapshot } from '../render/vehicle-pose';
 import { Basemap3D } from './basemap';
-import { buildFarLamps, FAR_POOL_M, farLampPointsSteps } from './far-lights';
+import { buildFarLamps, farLampPointsSteps } from './far-lights';
 import {
   buildFarLayerSteps,
   farBuildingMaterial,
@@ -114,7 +114,12 @@ import {
   type placeTrees,
   type Tree,
 } from '../render/vegetation';
-import { placeDetails, placeDetailsIn, type placeStreet } from '../render/street';
+import {
+  placeDetailsSteps,
+  placeDetailsInSteps,
+  type placeDetailsIn,
+  type placeStreet,
+} from '../render/street';
 import { forgetWalkGeometry } from '../render/walk-geometry';
 import { buildStreet, buildStreetSteps } from './street';
 import { Vehicles3D } from './vehicles';
@@ -1411,7 +1416,9 @@ export class Scene3D {
         focus.minY >= detail.minY &&
         focus.maxY <= detail.maxY);
     const details = yield* focusDetailsSteps(
-      within ? placeDetails(city, source, detail) : placeDetailsIn(city, source, focus),
+      within
+        ? yield* placeDetailsSteps(city, source, detail)
+        : yield* placeDetailsInSteps(city, source, focus),
       focus,
     );
     yield 'placed';
@@ -1527,7 +1534,7 @@ export class Scene3D {
       renderedSource.context?.features ?? [],
       geometry.heights.terrain,
     );
-    const lamps = buildFarLamps(lampPoints);
+    const lamps = buildFarLamps(lampPoints, () => this.night);
     lamps.setHole(this.focus);
     this.content.add(buildings, roads, lamps.mesh);
     this.far = { layer: far, buildings, roads, lamps, lampPoints };
@@ -1957,7 +1964,7 @@ export class Scene3D {
         looks.model.lamps?.poolScale,
         undefined,
         undefined,
-        far && { points: far, radiusM: FAR_POOL_M, hole: this.focus },
+        far && { points: far, hole: this.focus },
       ] as const;
       let made: { value: LightGrid | undefined } | undefined;
       if (!this.focus) made = { value: lightGrid(...args) };
@@ -3286,6 +3293,14 @@ export class Scene3D {
     // shading range widens it to 2 or 4 times the camera's distance.
     const range = { near: 0.9, medium: 2, far: 4 }[this.visual.shadowRange];
     const extent = Math.max(40, this.camera.position.distanceTo(this.controls.target) * range);
+    // TASK-523: the far buildings cast shadows only when the shadow's square reaches past the
+    // focus's fade (it is drawn without culling: otherwise 1.4 million vertices a shadow update).
+    if (this.far && this.focus) {
+      const { x, z } = this.controls.target,
+        f = this.focus;
+      const edge = Math.min(x - f.minX, f.maxX - x, z - f.minY, f.maxY - z) - FOCUS_FADE_M;
+      this.far.buildings.castShadow = extent > edge;
+    }
     // A world-space texel offset keeps broad roofs free of self-shadow stripes.
     this.sun.shadow.normalBias = Math.max(0.05, (2 * extent) / this.sun.shadow.mapSize.x);
     const target = this.controls.target;
