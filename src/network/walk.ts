@@ -27,7 +27,15 @@ import {
   type CrossedEnd,
 } from './crossings';
 import { junctionCorners } from './junctions';
-import { bucketKey, curbJoin, walkComponents, walkRootsSteps, uncoveredCurb } from './walk-joins';
+import {
+  bucketKey,
+  curbJoin,
+  sourceWalkLinks,
+  sourceWalkNodes,
+  walkComponents,
+  walkRootsSteps,
+  uncoveredCurb,
+} from './walk-joins';
 import { detailTest, type DetailArea } from './detail';
 import type { CompiledCity, CRoad } from './types';
 import type { PackedLines } from './walk-lines';
@@ -344,9 +352,8 @@ export function* compileWalkSteps(
   };
 
   yield 'mapped tree';
-  const mappedLinks = Object.values(source.walk?.links ?? {})
-    .filter((l) => polylineLength(l.line) >= 0.01 && keep(middle(l.line)))
-    .sort((a, b) => a.id.localeCompare(b.id));
+  const mappedLinks = sourceWalkLinks(source).filter((l) => keep(middle(l.line)));
+  yield 'mapped tree';
   const mappedTree = spatial(mappedLinks.map((l) => l.line));
   const mappedIncident = new Map<string, typeof mappedLinks>();
   for (const link of mappedLinks) {
@@ -1521,11 +1528,9 @@ function* materializeWalkSteps(source: City, raw: Raw[], keep?: (p: Vec2) => boo
   // TASK-523: with a detail area, the mapped nodes on it and those its links end at.
   const ends = keep && new Set(raw.flatMap((link) => link.sourceEnds ?? []));
   yield 'mapped nodes';
-  const mapped = Object.values(source.walk?.nodes ?? {}).filter(
-    (n) => !keep || keep(n.pos) || ends!.has(n.id),
-  );
+  // In id order (`sourceWalkNodes`: sorted once a source).
+  const mapped = sourceWalkNodes(source).filter((n) => !keep || keep(n.pos) || ends!.has(n.id));
   yield 'mapped nodes';
-  mapped.sort((a, b) => a.id.localeCompare(b.id));
   for (const [i, n] of mapped.entries()) {
     if ((i & 1023) === 0) yield 'mapped nodes';
     const idx = nodeAt(n.pos, n.layer);

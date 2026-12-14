@@ -51,7 +51,7 @@ import { bundledRegionFocus, bundledRegionWindows, windowFor } from '../src/proj
 //     --place <id>[,<id>...] [--rounds N] [--frames N] [--import] [--no-browser] [--no-sim]
 //     [--sim-until 9] [--url http://localhost:5199/] [--window full|<window id>] [--shots <dir>]
 //     [--headed] [--channel chrome] [--browser-sim <hour> [--browser-sim-s 120] [--browser-sim-speeds 5,20 [--worker-profile <prefix>]]] [--no-frames] [--cdp-port N] [--chrome-log <file>] [--trace-gc]
-//     [--switch-test <hour> [--switch-speed 0] [--opens 1] [--camera-s 180] [--alloc-profile <prefix>] [--live-profile <prefix>] [--cpu-profile <file>] [--camera-cpu-profile <file>] [--round-trips N] [--back-profile <file>] [--trips-cpu-profile <file>] [--camera-mode continuous] [--pan-out-m <m>] [--return-profile <file>] [--detail-move] [--low-camera <m>] [--snapshot-2d <file>] [--live-profile-2d <prefix> [--live-profile-moved]] [--collect-before-switch <opens>] [--build-idle-ms <ms>]]
+//     [--switch-test <hour> [--switch-speed 0] [--opens 1] [--camera-s 180] [--alloc-profile <prefix>] [--live-profile <prefix>] [--cpu-profile <file>] [--camera-cpu-profile <file>] [--round-trips N] [--back-profile <file>] [--trips-cpu-profile <file>] [--camera-mode continuous] [--pan-out-m <m>] [--return-profile <file>] [--detail-move [--move-cpu-profile <file>] [--move-alloc-profile <file>]] [--low-camera <m>] [--snapshot-2d <file>] [--live-profile-2d <prefix> [--live-profile-moved]] [--collect-before-switch <opens>] [--build-idle-ms <ms>]]
 // --channel chrome: the installed stock Chrome instead of Playwright's Chromium (the owner's browser,
 // whose V8 heap limit is lower: 3760 MB against 4396 MB on this machine), same flags.
 // --shots saves a screenshot of each camera path (the flyover's at its end) to <dir>.
@@ -515,7 +515,8 @@ async function measureSwitch(
       text.startsWith('[3d-build]') ||
       text.startsWith('[3d-step]') ||
       text.startsWith('[longtask]') ||
-      text.startsWith('[phase]')
+      text.startsWith('[phase]') ||
+      text.startsWith('[clearance]')
     )
       console.info(id, new Date().toISOString().slice(11, 23), text);
   };
@@ -1012,6 +1013,26 @@ async function measureSwitch(
         );
       const was = await moves();
       await page.waitForTimeout(2000);
+      // --move-cpu-profile <file>: the main thread from the first step in to the move landing.
+      const moveCpu = option('move-cpu-profile');
+      const moveCpuSession = moveCpu ? await page.context().newCDPSession(page) : undefined;
+      if (moveCpuSession) {
+        await moveCpuSession.send('Profiler.enable');
+        await moveCpuSession.send('Profiler.setSamplingInterval', { interval: 1000 });
+        await moveCpuSession.send('Profiler.start');
+      }
+      // --move-alloc-profile <file>: what the main thread allocates over the same window, every
+      // object kept (collected or not), so the largest single allocations show.
+      const moveAlloc = option('move-alloc-profile');
+      const moveAllocSession = moveAlloc ? await page.context().newCDPSession(page) : undefined;
+      if (moveAllocSession) {
+        await moveAllocSession.send('HeapProfiler.enable');
+        await moveAllocSession.send('HeapProfiler.startSampling', {
+          samplingInterval: 32768,
+          includeObjectsCollectedByMajorGC: true,
+          includeObjectsCollectedByMinorGC: true,
+        });
+      }
       await page.mouse.move(cx, cy);
       const steps: string[] = [];
       let moved = false;
@@ -1038,6 +1059,20 @@ async function measureSwitch(
         .then((h) => h.jsonValue())
         .catch(() => null);
       result.detailMove = { steps, moved, ms: landed === null ? null : Math.round(landed) };
+      if (moveCpuSession || moveAllocSession) await page.waitForTimeout(3000);
+      if (moveCpuSession) {
+        const { profile: run } = await answer(moveCpuSession.send('Profiler.stop'), 120);
+        writeFileSync(moveCpu!, JSON.stringify(run));
+        await moveCpuSession.detach();
+      }
+      if (moveAllocSession) {
+        const { profile: sampled } = await answer(
+          moveAllocSession.send('HeapProfiler.stopSampling'),
+          120,
+        );
+        writeFileSync(moveAlloc!, JSON.stringify(sampled));
+        await moveAllocSession.detach();
+      }
       await phase(`detail moved ${moved}`);
     }
     if (moved2d && live2dSession) {
