@@ -1,13 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import { emptyWalkGraph } from './walk';
-import {
-  laneNormals,
-  packLaneNormals,
-  packLines,
-  unpackLine,
-  walkLine,
-  walkLineBox,
-} from './walk-lines';
+import { packLines, unpackLine, walkLine, walkLineBox } from './walk-lines';
 
 describe('packed walk lines (TASK-523)', () => {
   const lines = [
@@ -43,20 +36,4 @@ describe('packed walk lines (TASK-523)', () => {
     }
     expect(walkLineBox(plain, 2)).toEqual([-0.1, -1e6, 1e6 + 0.123456789, 8]);
   });
-});
-
-test('lane normals packed once per shared array read back the same, the lanes left empty (TASK-523)', () => {
-  const shared = [
-    { x: 0, y: 1 },
-    { x: 0.6, y: 0.8 },
-  ];
-  const own = [{ x: -1, y: 0 }];
-  const lanes = [{ normals: shared }, { normals: shared }, { normals: own }, { normals: [] }];
-  const before = lanes.map((lane) => lane.normals);
-  const packedNormals = packLaneNormals(lanes);
-  expect(lanes.every((lane) => lane.normals.length === 0)).toBe(true);
-  expect(packedNormals.lines.offsets.length).toBe(4);
-  const city = { lanes, packedNormals };
-  expect(before.map((_, i) => laneNormals(city, i))).toEqual(before);
-  expect(laneNormals({ lanes: [{ normals: own }] }, 0)).toBe(own);
 });

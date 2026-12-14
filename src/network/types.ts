@@ -1,7 +1,6 @@
 import type { DetailArea } from './detail';
 import type Flatbush from 'flatbush';
 import type { WalkGraph } from './walk';
-import type { PackedNormals } from './walk-lines';
 import type { RailGraph } from './rail';
 import type { AirsideGraph } from './airside';
 import type { Vec2 } from '../geo/vec2';
@@ -77,9 +76,6 @@ export interface CompiledCity {
   /** TASK-523: the cells the walk graph covers, in a place compiled by detail; absent (all of
    * it) otherwise. Trips beyond it walk by a coarse stand-in. */
   detail?: DetailArea;
-  /** TASK-523: in a place compiled by detail, the lanes' normals, packed (`laneNormals`): their
-   * own `normals` are left empty. */
-  packedNormals?: PackedNormals;
 }
 
 export interface CParkingSpace {
