@@ -42,10 +42,14 @@ interface Bounds {
   costs: LinkCosts;
   version: number;
   scale: number;
-  /** The least cost from each landmark to every road and from every road to it; null until the
-   * costs have been asked for `USES_BEFORE_LANDMARKS` times. */
-  from: Float64Array[] | null;
-  to: Float64Array[] | null;
+  /** The least cost from each landmark to every road and from every road to it, by road: road
+   * `r`'s from landmark `i` at `r * count + i` (TASK-523: the bound reads a road's in one place,
+   * not one array a landmark); null until the costs have been asked for `USES_BEFORE_LANDMARKS`
+   * times. */
+  from: Float64Array | null;
+  to: Float64Array | null;
+  /** The landmarks. */
+  count: number;
   uses: number;
 }
 
@@ -205,19 +209,25 @@ export function createLandmarks() {
       if (!(scale > 0 && Number.isFinite(scale))) scale = 0;
       // Costs made for one route each (the lap check's) come and go: keep the last few only.
       if (byCosts.size > 4) byCosts.clear();
-      entry = { costs, version: costs.version, scale, from: null, to: null, uses: 0 };
+      entry = { costs, version: costs.version, scale, from: null, to: null, count: 0, uses: 0 };
       byCosts.set(costs, entry);
     }
     if (!entry.from && ++entry.uses >= USES_BEFORE_LANDMARKS && shape.landmarks.length) {
-      const { edgeTo, edgePenalty } = graph;
+      const { edgeStart, edgeTo, edgePenalty } = graph;
       const weight = new Float64Array(edgeTo.length);
       for (let e = 0; e < edgeTo.length; e++) weight[e] = times[edgeTo[e]!]! + edgePenalty[e]!;
-      entry.from = Array.from(shape.landmarks, (l) =>
-        costsFrom(graph, shape, weight, l, true, queue),
-      );
-      entry.to = Array.from(shape.landmarks, (l) =>
-        costsFrom(graph, shape, weight, l, false, queue),
-      );
+      const byRoad = (forward: boolean) => {
+        const count = shape.landmarks.length;
+        const rows = new Float64Array((edgeStart.length - 1) * count);
+        shape.landmarks.forEach((l, i) => {
+          const cost = costsFrom(graph, shape, weight, l, forward, queue);
+          for (let road = 0; road < cost.length; road++) rows[road * count + i] = cost[road]!;
+        });
+        return rows;
+      };
+      entry.from = byRoad(true);
+      entry.to = byRoad(false);
+      entry.count = shape.landmarks.length;
     }
     // A margin of a billionth keeps the bound under the cost through rounding.
     const k = least * (1 - 1e-9);
@@ -243,20 +253,21 @@ export function createLandmarks() {
       if (!(straight > 0)) return undefined;
       return (road) => Math.max(0, straight * gap(road) - 1e-6);
     }
-    const n = from.length;
-    const fromTarget = Float64Array.from(from, (d) => d[target]!);
-    const toTarget = Float64Array.from(to, (d) => d[target]!);
+    const n = entry.count;
+    const fromTarget = from.slice(target * n, target * n + n);
+    const toTarget = to.slice(target * n, target * n + n);
     return (road) => {
       let best = straight * gap(road);
+      const row = road * n;
       for (let i = 0; i < n; i++) {
         const lt = fromTarget[i]!,
-          lv = from[i]![road]!;
+          lv = from[row + i]!;
         // d(L, t) <= d(L, v) + d(v, t); with t out of L's reach, so is every road L reaches.
         if (lt !== Infinity) {
           if (lv !== Infinity && (lt - lv) * k > best) best = (lt - lv) * k;
         } else if (lv !== Infinity) return Infinity;
         const tl = toTarget[i]!,
-          vl = to[i]![road]!;
+          vl = to[row + i]!;
         // d(v, L) <= d(v, t) + d(t, L); a road that cannot reach L cannot reach t either.
         if (tl !== Infinity) {
           if (vl === Infinity) return Infinity;
