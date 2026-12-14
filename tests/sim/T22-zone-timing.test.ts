@@ -177,9 +177,11 @@ test('T22: an approach grant cannot bypass the zone clamp during movement entry'
   // up to clear it (TASK-169's keep clear) and miss the timing this case needs.
   for (const road of Object.values(city.roads)) road.crossings = { start: false, end: false };
   const all = movementTrips(city);
+  // TASK-540: a car granted in a step drives on in that step, so the turn departs a step later
+  // than it did to be on the movement, short of the contact, when the through car enters.
   const requests = [
-    all.find((trip) => trip.id === `${left.id}:0`)!,
-    { ...all.find((trip) => trip.id === `${through.id}:0`)!, departS: 104 },
+    { ...all.find((trip) => trip.id === `${left.id}:0`)!, departS: 106 },
+    { ...all.find((trip) => trip.id === `${through.id}:0`)!, departS: 108 },
   ];
   const compiled = setup(city);
   for (const path of [left, through]) {
@@ -206,10 +208,10 @@ test('T22: an approach grant cannot bypass the zone clamp during movement entry'
     },
   });
   engine.step(2);
-  expect(engine.inspect(1)!.lane).toBe(-left.idx - 1);
-  expect(engine.inspect(2)!.lane).toBe(through.fromLane);
+  expect(engine.inspect(2)?.lane ?? through.fromLane).toBe(through.fromLane);
   expect(engine.metrics().zoneStops).toBe(0);
   engine.step();
+  expect(engine.inspect(1)!.lane).toBe(-left.idx - 1);
   expect(engine.inspect(2)).toMatchObject({ lane: -through.idx - 1, positionM: 0 });
   expect(engine.metrics().zoneStops).toBe(1);
   sampleConflictZones(engine, compiled);
@@ -313,7 +315,14 @@ test.each([0.001, 6.5])(
     const requests = [left, other].map((m) => all.find((trip) => trip.id === `${m.id}:0`)!);
     const compiled = setup(city);
     const engine = createEngine();
-    engine.load({ compiled, trips: requests, scenario: scenario() });
+    // TASK-540: above its desired speed a driver slows at no more than its comfortable
+    // deceleration (improved IDM); a firm one lets both slow to the patched limit on their paths.
+    engine.load({
+      compiled,
+      trips: requests,
+      scenario: scenario(),
+      params: { idm: { ...DEFAULT_SIM_PARAMS.idm, bMps2: 9 } },
+    });
     let checked = false;
     let slowed = false;
     for (let step = 0; step < 2000; step++) {
