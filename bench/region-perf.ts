@@ -748,6 +748,29 @@ async function measureSwitch(
         p95Ms: at(0.95),
         maxMs: +(frames.at(-1) ?? 0).toFixed(1),
       };
+      // And for 5 s once it is complete, the same view: what the frames cost without the second part.
+      const steady = (
+        await answer(
+          page.evaluate(
+            () =>
+              new Promise<number[]>((done) => {
+                const out: number[] = [];
+                const start = performance.now();
+                let last = start;
+                const tick = (t: number) => {
+                  if (t > last) out.push(t - last);
+                  last = t;
+                  if (t - start < 5000) requestAnimationFrame(tick);
+                  else done(out);
+                };
+                requestAnimationFrame(tick);
+              }),
+          ),
+        )
+      ).sort((x, y) => x - y);
+      const steadyAt = (q: number) =>
+        +(steady[Math.min(steady.length - 1, Math.floor(q * steady.length))] ?? 0).toFixed(1);
+      result.steadyFrames = { count: steady.length, p50Ms: steadyAt(0.5), p95Ms: steadyAt(0.95) };
       const after = switchHeaps.filter(([ms]) => ms >= firstFrameMs).map(([, mb]) => mb);
       result.completeHeapPeakMB = after.length ? Math.max(...after) : null;
       const committed = (from: number, to: number) => {
