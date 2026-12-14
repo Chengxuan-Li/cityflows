@@ -52,6 +52,13 @@ const outlierMs = Number(option('outlier-ms') ?? 300);
 // every whole hour and every trip's times at the end (bench/far-field-accuracy.ts compares two).
 const farField = option('far-field') as 'micro' | 'meso' | undefined;
 const accuracyOut = option('accuracy');
+// --capacity-from <micro accuracy file>: each far road discharges at least at its busiest 5-minute
+// flow a lane in that micro run (`farFieldCapacity`), from the file's `passedBy5Min`; with
+// --capacity-hourly, from its busiest hour times 1.25 instead (a 5-minute peak's rough estimate).
+const capacityFrom = option('capacity-from');
+const capacityHourly = args.includes('--capacity-hourly');
+/** A 5-minute peak over its hour's mean, for --capacity-hourly. */
+const PEAK_5MIN_FACTOR = 1.25;
 // --low-priority: below-normal process priority, so a long run yields to the machine's other work.
 if (args.includes('--low-priority')) os.setPriority(os.constants.priority.PRIORITY_BELOW_NORMAL);
 // Engine phases, in `step`'s order, when the engine is built with its phase timers (a scratch
@@ -146,7 +153,46 @@ const compiled = simView(validation.compiled);
 const openS = (performance.now() - t0) / 1000;
 t0 = performance.now();
 const engine = createEngine();
-engine.load({ compiled, trips, scenario, population });
+/** Each road's busiest 5-minute flow a lane in a micro run, vehicles a second, by road id. */
+function capacityByRoad(file: string) {
+  const reference = JSON.parse(readFileSync(file, 'utf8')) as {
+    passedBy5Min?: Record<string, number[]>;
+    passedByHour: Record<string, number[]>;
+    startH: number;
+  };
+  const bins = Object.entries(
+    capacityHourly
+      ? { [reference.startH.toFixed(2)]: [], ...reference.passedByHour }
+      : (reference.passedBy5Min ?? {}),
+  ).sort(([a], [b]) => +a - +b);
+  if (bins.length < 2)
+    throw new Error(`${file}: no ${capacityHourly ? 'hourly' : '5-minute'} passes`);
+  const factor = capacityHourly ? PEAK_5MIN_FACTOR : 1;
+  const capacity: Record<string, number> = {};
+  for (const [r, road] of compiled.roads.entries()) {
+    let peak = 0;
+    for (let b = 1; b < bins.length; b++) {
+      const [fromH, before] = bins[b - 1]!;
+      const [toH, after] = bins[b]!;
+      peak = Math.max(peak, (after[r]! - (before[r] ?? 0)) / ((+toH - +fromH) * 3600));
+    }
+    if (peak > 0) capacity[road.id] = (factor * peak) / Math.max(1, road.lanes.length);
+  }
+  return capacity;
+}
+const farFieldCapacity = capacityFrom ? capacityByRoad(capacityFrom) : undefined;
+// --capacity-out <file>: the capacities used, by road id (to compare the two estimates).
+if (farFieldCapacity && option('capacity-out'))
+  writeFileSync(option('capacity-out')!, JSON.stringify(farFieldCapacity));
+if (farFieldCapacity)
+  log(`capacity from ${capacityFrom}: ${Object.keys(farFieldCapacity).length} roads`);
+engine.load({
+  compiled,
+  trips,
+  scenario,
+  population,
+  ...(farFieldCapacity && { farFieldCapacity }),
+});
 const recorder = createExportRecorder(engine, compiled);
 const inFocus = detail && detailTest(detail);
 const loadS = (performance.now() - t0) / 1000;
@@ -191,6 +237,8 @@ let observeSum = 0,
 const hashes: string[] = [];
 let parked: number | undefined;
 const passedByHour: Record<string, number[]> = {};
+/** Each road's passes by the end of each 5-minute bin (the far field's capacities per road). */
+const passedBy5Min: Record<string, number[]> = {};
 let nextHourS = Math.floor(engine.timeS / 3600 + 1) * 3600;
 
 const session = profileDir || allocDir ? new Session() : undefined;
@@ -414,6 +462,8 @@ while (engine.timeS + 1e-8 < untilS) {
       nextHashS += hashEveryS;
     }
     bins.push(bin);
+    if (accuracyOut)
+      passedBy5Min[bin.untilH.toFixed(3)] = recorder.roadStats().map((stat) => stat.vehiclesPassed);
     if (accuracyOut && engine.timeS + 1e-8 >= nextHourS) {
       passedByHour[(engine.timeS / 3600).toFixed(2)] = recorder
         .roadStats()
@@ -448,6 +498,7 @@ if (accuracyOut)
       startH: opening.startS / 3600,
       untilH,
       passedByHour,
+      passedBy5Min,
       trips: tripRecords(engine, trips).map((trip) => [
         trip.departure,
         trip.arrival,
