@@ -192,7 +192,7 @@ export class Vehicles {
   }
 
   private animateLights() {
-    const count = this.lights ? (this.snapshot?.count ?? 0) : 0;
+    const count = this.lights ? Math.min(this.drawnCount(), this.lightParticles.length) : 0;
     for (let i = 0; i < count; i++) {
       const particle = this.lightParticles[i]!,
         body = this.particles[i]!;
@@ -257,6 +257,12 @@ export class Vehicles {
     }
   }
 
+  /** The vehicles that have a particle: the snapshot's all, unless `update` failed part way
+   * through it (TASK-523: one failure must not make every later frame throw too). */
+  private drawnCount(): number {
+    return Math.min(this.snapshot?.count ?? 0, this.particles.length);
+  }
+
   /** The view the next frames draw for (null: every vehicle). */
   setView(view: Bounds | null): void {
     this.view = view;
@@ -269,9 +275,10 @@ export class Vehicles {
     const snapshot = this.snapshot;
     if (!snapshot) return;
     const pose = this.pose,
-      view = this.view;
+      view = this.view,
+      count = this.drawnCount();
     this.poses.beginFrame(elapsedS);
-    for (let i = 0; i < snapshot.count; i++) {
+    for (let i = 0; i < count; i++) {
       if (view) {
         const x = snapshot.x[i]!,
           y = snapshot.y[i]!,
@@ -300,7 +307,7 @@ export class Vehicles {
   pickBody(point: Vec2): number | null {
     const snapshot = this.snapshot;
     if (this.dot || !snapshot) return null;
-    for (let i = snapshot.count - 1; i >= 0; i--) {
+    for (let i = this.drawnCount() - 1; i >= 0; i--) {
       const particle = this.particles[i]!;
       const dx = point.x - particle.x;
       const dy = point.y - particle.y;
