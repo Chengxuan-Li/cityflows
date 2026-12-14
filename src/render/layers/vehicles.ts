@@ -3,7 +3,8 @@ import type { Vec2 } from '../../geo/vec2';
 import type { CompiledCity } from '../../network';
 import { vehicleClasses, type VehicleClass } from '../../schema/city';
 import { style } from '../style';
-import { VehiclePoses, type PresentationSnapshot } from '../vehicle-pose';
+import type { Bounds } from '../camera';
+import { vehicleCullMarginM, VehiclePoses, type PresentationSnapshot } from '../vehicle-pose';
 import { vehicleLightSprite } from './night';
 export { advanceAlong, distanceAlong, laneChangePose } from '../vehicle-pose';
 
@@ -80,6 +81,9 @@ export function createVehicleLayer() {
 
 type VehicleLayer = ReturnType<typeof createVehicleLayer>;
 
+/** Where a vehicle not drawn (far outside the view) is put: off any view. */
+const offView = -1e7;
+
 export class Vehicles {
   private readonly atlas = vehicleTextures();
   private readonly textures = this.atlas.textures;
@@ -106,8 +110,11 @@ export class Vehicles {
   get snapshot() {
     return this.poses.snapshot;
   }
+  /** Where each vehicle is drawn (`offView` for one far outside the view, not drawn). */
   x = new Float32Array(0);
   y = new Float32Array(0);
+  /** TASK-523: the view (world bounds) the vehicles are drawn for; null: all of them. */
+  private view: Bounds | null = null;
 
   setGeometry(city: CompiledCity, laneChangeDurationS?: number): void {
     this.poses.setGeometry(city, laneChangeDurationS);
@@ -250,11 +257,37 @@ export class Vehicles {
     }
   }
 
+  /** The view the next frames draw for (null: every vehicle). */
+  setView(view: Bounds | null): void {
+    this.view = view;
+  }
+
+  /** Poses and draws the vehicles at `elapsedS` after the snapshot: within the view, only those
+   * that can be in it (TASK-523); one whose snapshot place is further than `vehicleCullMarginM`
+   * and its speed times `elapsedS` outside it is not posed, and is drawn far off. */
   animate(elapsedS: number): void {
     const snapshot = this.snapshot;
     if (!snapshot) return;
-    const pose = this.pose;
+    const pose = this.pose,
+      view = this.view;
+    this.poses.beginFrame(elapsedS);
     for (let i = 0; i < snapshot.count; i++) {
+      if (view) {
+        const x = snapshot.x[i]!,
+          y = snapshot.y[i]!,
+          reach = vehicleCullMarginM + Math.abs(snapshot.speed[i]! * elapsedS);
+        if (
+          x < view.minX - reach ||
+          x > view.maxX + reach ||
+          y < view.minY - reach ||
+          y > view.maxY + reach
+        ) {
+          // Its shadow and lights follow its particle; picking and the ring read `x`, `y`.
+          const particle = this.particles[i]!;
+          particle.x = particle.y = this.x[i] = this.y[i] = offView;
+          continue;
+        }
+      }
       this.poses.at(i, elapsedS, pose);
       const particle = this.particles[i]!;
       particle.x = this.x[i] = pose.x;

@@ -125,3 +125,64 @@ unevenly as the page measured.
 
 At x1 the cars are shown about 0.2 s of the run behind the worker (the clock shows tenths). Picking
 uses the drawn positions, so a click hits the car as drawn.
+
+## Posing only the cars near the view (follow-up, `claude/vehicle-cull`)
+
+A 90 s camera-move CPU profile on the full region showed the main thread busy 96% of the time,
+with `VehiclePoses.glidePose` alone at 10%. The 3D view (`render3d/vehicles.ts`) and the 2D view
+(`render/layers/vehicles.ts`) posed every moving car of the 22 km square every frame, about 6,300
+cars at 07:45. Each snapshot also posed every outgoing car again (`recordDrawn`) to find where it
+had been drawn.
+
+### Change
+
+- `render3d/vehicles.ts`: a car is posed and drawn only when its snapshot place, at the ground's
+  height, is within `vehicleCullMarginM` (300 m) plus its speed times the moment's age of the
+  camera's frustum. The margin covers a drawn car's distance from its snapshot place: the glide
+  (at most 60 m plus twice its speed over a 3 s interval), a blended correction (at most 15 m),
+  a lane change, and a lorry's shadow or headlight beam. The instance list is compacted, and a
+  car's color moves with its instance. Picking, the selection and `vehicleToScreen` map an
+  instance to its car (`idAt`, `instanceOf`). `vehicleToScreen` is null for a car that was not
+  drawn.
+- `render/layers/vehicles.ts`, `render/scene.ts`: the same test against the 2D view's bounds. A
+  culled car's particle, and with it its shadow and lights, is put far off. A pan or a resize
+  redraws the cars even while paused.
+- `render/vehicle-pose.ts`: `at` records where each car is drawn, and `beginFrame` marks a frame.
+  Only the cars drawn in the latest frame glide on to the next snapshot. A car the view did not
+  draw starts at its snapshot pose, as a car new to the run does, so a car coming into view never
+  glides from a stale pose. This replaces the per-snapshot pass.
+
+### Measured
+
+Test builds, headed Chromium, same machine. Base `1e98891c`, then the branch.
+`bench/region-perf.ts --switch-test 7.75 --switch-speed 20 --camera-s 60
+--camera-cpu-profile`: 3D at 07:45 at x20 (about 6,300 cars driving), the bench's pans and
+zooms, sampled every 1 ms, no frame cap. Frames are counted as runs of samples inside
+`Scene3D.render`.
+
+| 60 s camera move at 07:45 | Base | Culled |
+| --- | --- | --- |
+| `Vehicles3D.animate`, inclusive | 12.8 s (20.2%) | 9.6 s (14.8%) |
+| `glidePose`, self | 6.0 s (9.4%) | 3.6 s (5.5%) |
+| `roadStation` search, self | 2.7 s | 1.9 s |
+| `VehiclePoses.update`, inclusive | 5.0 s (7.9%) | 3.6 s (5.5%) |
+| Frames a second | about 27.7 | about 28.6 |
+| Vehicle animate per frame | 7.3 ms | 5.1 ms |
+
+The bench's camera stays at city scale, where most cars are in the view, so it saves about a
+third. At street level most of the square is outside the view and the saving is larger. The motion
+bench (`bench/motion-smoothness.ts`, view 1200 m) passes all six rows on both builds. Its fps is
+capped by vsync, so the two builds read about the same:
+
+| Row | Base fps | Culled fps | Culled snap-backs | Culled jumps |
+| --- | --- | --- | --- | --- |
+| 2D x1 | 57.3 | 56.3 | | 0 |
+| 2D x5 | 56.3 | 56.5 | | 0 |
+| 2D x20 | 55.9 | 56.1 | | 0 |
+| 3D x1 | 59.7 | 60.0 | 0 / 15,283 | 0 |
+| 3D x5 | 59.2 | 57.9 | 1 / 13,786 | 0 |
+| 3D x20 | 58.9 | 58.8 | 9 / 13,710 | 0 |
+
+A per-car hint for `roadStation` (start from the reference segment found last frame, with an exact
+clearance check) was tried and left out. The search is already a blocked box search at 0.12 to
+0.34 µs a call, and the hinted search was no faster in a micro-benchmark.

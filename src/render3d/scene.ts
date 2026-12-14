@@ -2926,8 +2926,8 @@ export class Scene3D {
     };
   }
   vehicleToScreen(id: number) {
-    const index =
-      this.vehicles.poses.snapshot?.id.subarray(0, this.vehicles.mesh.count).indexOf(id) ?? -1;
+    // TASK-523: null for a car the last frame did not draw (far outside the view).
+    const index = this.vehicles.instanceOf(id);
     return index < 0
       ? null
       : vehicleScreenPoint(
@@ -2966,7 +2966,7 @@ export class Scene3D {
       this.canvas.clientWidth,
       this.canvas.clientHeight,
     );
-    if (index !== null) return { kind: 'vehicle', id: this.vehicles.poses.snapshot!.id[index]! };
+    if (index !== null) return { kind: 'vehicle', id: this.vehicles.idAt(index) };
     const walker =
       this.pedestrians && this.walkers.mesh.count
         ? pickVehicle3D(
@@ -3188,13 +3188,15 @@ export class Scene3D {
     this.parkedCars?.setStyle(zoom, this.colourByClass);
     this.parkedCars?.setDetail(this.vehicleDetail, vehicleViewChanged);
     if (this.city && this.geometry)
-      this.vehicles.animate(vehicleAgeS, this.city, this.geometry.heights, this.vehicleDetail);
-    const index =
-      this.selectedId === null
-        ? -1
-        : (this.vehicles.poses.snapshot?.id
-            .subarray(0, this.vehicles.mesh.count)
-            .indexOf(this.selectedId) ?? -1);
+      // TASK-523: only the cars that can be in view are posed and drawn.
+      this.vehicles.animate(
+        vehicleAgeS,
+        this.city,
+        this.geometry.heights,
+        this.vehicleDetail,
+        this.camera,
+      );
+    const index = this.selectedId === null ? -1 : this.vehicles.instanceOf(this.selectedId);
     this.selection.visible = index >= 0;
     if (index >= 0) {
       this.vehicles.mesh.getMatrixAt(index, this.selection.matrix);
