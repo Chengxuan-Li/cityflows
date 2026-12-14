@@ -51,7 +51,7 @@ import { bundledRegionFocus, bundledRegionWindows, windowFor } from '../src/proj
 //     --place <id>[,<id>...] [--rounds N] [--frames N] [--import] [--no-browser] [--no-sim]
 //     [--sim-until 9] [--url http://localhost:5199/] [--window full|<window id>] [--shots <dir>]
 //     [--headed] [--channel chrome] [--browser-sim <hour> [--browser-sim-s 120] [--browser-sim-speeds 5,20 [--worker-profile <prefix>]]] [--no-frames] [--cdp-port N] [--chrome-log <file>] [--trace-gc]
-//     [--switch-test <hour> [--switch-speed 0] [--opens 1] [--camera-s 180] [--alloc-profile <prefix>] [--live-profile <prefix>] [--cpu-profile <file>] [--camera-cpu-profile <file>] [--round-trips N] [--back-profile <file>] [--trips-cpu-profile <file>] [--camera-mode continuous] [--pan-out-m <m>] [--return-profile <file>] [--detail-move] [--snapshot-2d <file>] [--live-profile-2d <prefix>] [--collect-before-switch <opens>] [--build-idle-ms <ms>]]
+//     [--switch-test <hour> [--switch-speed 0] [--opens 1] [--camera-s 180] [--alloc-profile <prefix>] [--live-profile <prefix>] [--cpu-profile <file>] [--camera-cpu-profile <file>] [--round-trips N] [--back-profile <file>] [--trips-cpu-profile <file>] [--camera-mode continuous] [--pan-out-m <m>] [--return-profile <file>] [--detail-move] [--snapshot-2d <file>] [--live-profile-2d <prefix> [--live-profile-moved]] [--collect-before-switch <opens>] [--build-idle-ms <ms>]]
 // --channel chrome: the installed stock Chrome instead of Playwright's Chromium (the owner's browser,
 // whose V8 heap limit is lower: 3760 MB against 4396 MB on this machine), same flags.
 // --shots saves a screenshot of each camera path (the flyover's at its end) to <dir>.
@@ -918,12 +918,19 @@ async function measureSwitch(
     }
     await phase('to 2D');
     await toggle.click();
+    // --live-profile-moved (with --live-profile-2d and --detail-move): both profiles start again
+    // at their stop and end once the detail move has landed, to <prefix>-page-moved and
+    // <prefix>-worker-moved: what the move added and kept.
+    const moved2d = !!live2dSession && args.includes('--live-profile-moved');
+    let movedWorker: Awaited<ReturnType<typeof workerTarget>> | undefined;
     if (live2dSession) {
       await page.waitForTimeout(10_000);
       await answer(live2dSession.send('HeapProfiler.collectGarbage'), 120);
       const { profile: sampled } = await answer(live2dSession.send('HeapProfiler.stopSampling'));
       writeFileSync(`${live2d}-page.heapprofile`, JSON.stringify(sampled));
-      await live2dSession.detach();
+      if (moved2d)
+        await live2dSession.send('HeapProfiler.startSampling', { samplingInterval: 131072 });
+      else await live2dSession.detach();
       liveSites(id, 'page live 10 s into 2D after 3D', sampled);
       // The worker's, if it answers; the rest of the open goes on either way.
       try {
@@ -933,7 +940,10 @@ async function measureSwitch(
           profile: { head: HeapNode };
         };
         writeFileSync(`${live2d}-worker.heapprofile`, JSON.stringify(inWorker));
-        await worker.detach();
+        if (moved2d) {
+          await worker.call('HeapProfiler.startSampling', { samplingInterval: 131072 });
+          movedWorker = worker;
+        } else await worker.detach();
         liveSites(id, 'worker live 10 s into 2D after 3D', inWorker);
       } catch (error) {
         console.info(id, 'worker live profile failed', String(error));
@@ -981,6 +991,27 @@ async function measureSwitch(
         .catch(() => null);
       result.detailMove = { steps, moved, ms: landed === null ? null : Math.round(landed) };
       await phase(`detail moved ${moved}`);
+    }
+    if (moved2d && live2dSession) {
+      await answer(live2dSession.send('HeapProfiler.collectGarbage'), 120);
+      const { profile: sampled } = await answer(live2dSession.send('HeapProfiler.stopSampling'));
+      writeFileSync(`${live2d}-page-moved.heapprofile`, JSON.stringify(sampled));
+      await live2dSession.detach();
+      liveSites(id, 'page live from the move, after it landed', sampled);
+      try {
+        if (movedWorker) {
+          await answer(movedWorker.call('HeapProfiler.collectGarbage'), 120);
+          const { profile: inWorker } = (await answer(
+            movedWorker.call('HeapProfiler.stopSampling'),
+          )) as { profile: { head: HeapNode } };
+          writeFileSync(`${live2d}-worker-moved.heapprofile`, JSON.stringify(inWorker));
+          await movedWorker.detach();
+          liveSites(id, 'worker live from the move, after it landed', inWorker);
+        }
+      } catch (error) {
+        console.info(id, 'worker live profile after the move failed', String(error));
+      }
+      await phase('live profiles after the move');
     }
     await page.waitForTimeout(10_000);
     if (backSession) {
