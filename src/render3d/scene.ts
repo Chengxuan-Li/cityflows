@@ -49,7 +49,13 @@ import {
 import type { PresentationSnapshot } from '../render/vehicle-pose';
 import { Basemap3D } from './basemap';
 import { buildFarLayerSteps, farMaterial, setFarFocus, type FarLayer } from './far';
-import { buildGeometry, buildGeometrySteps, buildMapContext, buildPlaces } from './geometry';
+import {
+  buildGeometry,
+  buildGeometrySteps,
+  buildMapContext,
+  buildPlaces,
+  forgetPlaceAreas,
+} from './geometry';
 import { pickLane3D, pickVehicle3D, vehicleScreenPoint } from './picking';
 import { signalMountM, signalRotationY } from './signals';
 import { buildBeacons, paintUniforms, thinPaint } from './markings';
@@ -101,6 +107,7 @@ import {
   type Tree,
 } from '../render/vegetation';
 import { placeDetails, type placeStreet } from '../render/street';
+import { forgetWalkGeometry } from '../render/walk-geometry';
 import { buildStreet, buildStreetSteps } from './street';
 import { Vehicles3D } from './vehicles';
 import { buildWalkSignals, Walkers3D } from './walkers';
@@ -973,6 +980,8 @@ export class Scene3D {
     this.content.add(footbridges.group);
     this.canvas.dataset.footbridges = JSON.stringify(footbridges.counts);
     this.setWalkLayers(this.walkVisibility.sidewalks, this.walkVisibility.footways);
+    // TASK-523: the walk, rail passages and footbridges are built; a refocus needs no walk shapes.
+    forgetWalkGeometry(city);
     stage('footbridges');
     yield;
     // TASK-523: the details and the water a step at a time, so a sliced build yields inside them.
@@ -1673,12 +1682,8 @@ export class Scene3D {
   }
 
   /** Where no vegetation grows in 3D (render/vegetation.ts, with the track beds), for the trees
-   * and the style extras; and none in a rail cutting (TASK-509). Built once per city. */
-  private vegetationClear() {
-    return finish(this.vegetationClearSteps());
-  }
-
-  /** `vegetationClear` a piece at a time (steps.ts, TASK-523). */
+   * and the style extras; and none in a rail cutting (TASK-509). Built once per city, a piece at
+   * a time (steps.ts, TASK-523); in 2D let go (`releaseRefocusCaches`). */
   private *vegetationClearSteps(): Steps<(p: Vec2, radius: number, mapped?: boolean) => boolean> {
     const { city, source } = this;
     if (!city || !source) return () => true;
@@ -1984,7 +1989,7 @@ export class Scene3D {
       1500,
       !!extras?.signs,
     );
-    const clear = this.vegetationClear();
+    const clear = yield* this.vegetationClearSteps();
     // The model city's shrubs take its seasonal colours and gather where the groves' noise
     // puts thickets (ground-cover.ts).
     const plants = yield* greenerySteps(features, groundAt, centre, 1500, season, {
@@ -2052,16 +2057,20 @@ export class Scene3D {
     ) {
       this.dropCoverBuild();
       const terrain = this.geometry.heights.terrain;
-      this.coverBuild = {
-        steps: groundCoverSteps(
+      const clearThenCover = function* (scene: Scene3D) {
+        const clear = yield* scene.vegetationClearSteps();
+        return yield* groundCoverSteps(
           features,
           (x, z) => terrain.groundAt(x, z),
           centre,
           450,
           zone,
           season,
-          this.vegetationClear(),
-        ),
+          clear,
+        );
+      };
+      this.coverBuild = {
+        steps: clearThenCover(this),
         centre,
         key,
       };
@@ -3998,6 +4007,13 @@ export class Scene3D {
    * dropped, so the fields are as they were before the first build (a disposed geometry keeps
    * its arrays while referenced): the next build starts on an empty scene, never beside the old
    * one. The tiles (`basemap`), the settings and the run's state (parking counts, weather) stay. */
+  /** TASK-523: in 2D, the caches a refocus rebuilds a part at a time (the vegetation clearance,
+   * the place areas): the 3D view keeps its scene for a quick return, not these. */
+  releaseRefocusCaches() {
+    this.clearance = undefined;
+    if (this.renderedSource) forgetPlaceAreas(this.renderedSource);
+  }
+
   private releaseCity() {
     this.disposeContent();
     for (const dispose of this.retired.splice(0)) dispose();

@@ -4,7 +4,12 @@ import { pointInPolygon } from '../../src/geo/polyline';
 import type { Vec2 } from '../../src/geo/vec2';
 import { compile } from '../../src/network';
 import { walkGeometry } from '../../src/render/walk-geometry';
-import { buildFootbridges, footbridgeSize, liftCanopies } from '../../src/render3d/footbridges';
+import {
+  buildFootbridges,
+  footbridgeModelKept,
+  footbridgeSize,
+  liftCanopies,
+} from '../../src/render3d/footbridges';
 import { cityHeights } from '../../src/render3d/heights';
 import type { City, ContextAreaFeature } from '../../src/schema';
 
@@ -185,4 +190,23 @@ test('V262 a roof over a footbridge deck is its canopy, on posts above the deck'
   expect(liftCanopies(again.compiled, city, again.heights, city.context!.features)).toBe(
     city.context!.features,
   );
+});
+
+test('TASK-523 once the footbridges are built only the canopies stay, and a refocus still lifts them', () => {
+  const { city, roof } = bridgeCity();
+  const result = compile(city);
+  if (!result.ok) throw new Error(JSON.stringify(result.diagnostics.slice(0, 3)));
+  const heights = cityHeights(result.compiled, city);
+  // The geometry's canopy lift makes the model, kept for the footbridges after it.
+  const first = liftCanopies(result.compiled, city, heights, city.context!.features);
+  expect(footbridgeModelKept(heights)).toBe('model');
+  buildFootbridges(result.compiled, city, heights);
+  expect(footbridgeModelKept(heights)).toBe('canopies');
+  // A refocus lifts the same roof from the canopies alone, without the model again.
+  const again = liftCanopies(result.compiled, city, heights, city.context!.features);
+  expect(footbridgeModelKept(heights)).toBe('canopies');
+  const lifted = (features: typeof first) =>
+    features.find((f) => f.kind === 'area' && f.rings === roof.rings);
+  expect(lifted(again)).toEqual(lifted(first));
+  expect(lifted(again)).toMatchObject({ minHeightM: 5.14 + footbridgeSize.canopyM });
 });

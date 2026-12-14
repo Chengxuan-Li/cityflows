@@ -324,6 +324,11 @@ const cleanAreas = new WeakMap<
  * outside the block, so each is cleaned (Clipper's union); and a block round a street network
  * it does not join covers that network's blocks, so each loses the smaller ones it overlaps.
  * Flat triangles (x, y pairs, sky side up as `polygon`'s), cached per city. */
+/** TASK-523: drops `source`'s cached place areas (the 3D view in 2D; a refocus makes them again). */
+export function forgetPlaceAreas(source: CityGeometry): void {
+  cleanAreas.delete(source.places);
+}
+
 function* cleanPlaceAreas(city: CompiledCity, source: CityGeometry) {
   let areas = cleanAreas.get(source.places);
   if (!areas) cleanAreas.set(source.places, (areas = yield* placeAreas(city, source)));

@@ -11,6 +11,7 @@ type Generator3D = Generator<unknown, void, unknown>;
 const proto = Scene3D.prototype as unknown as {
   citySteps(this: object, city: unknown, source: unknown, terrain: boolean): Generator3D;
   releaseCity(this: object): void;
+  releaseRefocusCaches(this: object): void;
 };
 
 function smallCity() {
@@ -133,5 +134,20 @@ describe('Scene3D rebuild', () => {
     expect(self.signalCity).toBeNull();
     expect(self.crowns).toBeUndefined();
     expect(self.shore).toBeUndefined();
+  });
+});
+
+describe('Scene3D in 2D', () => {
+  it('lets go of the caches a refocus rebuilds, and keeps the scene', () => {
+    const clear = () => true;
+    const geometry = { id: 'geometry' };
+    const self = {
+      clearance: { city: {}, source: {}, clear },
+      renderedSource: { places: {} },
+      geometry,
+    };
+    proto.releaseRefocusCaches.call(self);
+    expect(self.clearance).toBeUndefined();
+    expect(self.geometry).toBe(geometry);
   });
 });

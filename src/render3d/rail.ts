@@ -1453,12 +1453,18 @@ export function* buildRailSteps(
     structures: structures?.counts,
     /** TASK-509: the ground leaves the cuttings open, where nothing stands on it. */
     opensGround: !!structures?.footprint,
-    inCutting: (p: Vec2) => !!inCutting?.(p),
+    inCutting: cuttingOrNone(inCutting),
   };
 }
 
 // TASK-523: what `buildRail` returns holds no closure made in it, which would keep its working
 // arrays (the batches' plain arrays, the passages) alive with the scene: these are made here.
+/** TASK-523: made out here, the test keeps none of the build's scope; made in `buildRailSteps`, it
+ * kept the passages (55 MB on the full Lübeck square) alive with the scene. */
+function cuttingOrNone(inCutting: ((p: Vec2) => boolean) | undefined) {
+  return (p: Vec2) => !!inCutting?.(p);
+}
+
 function belowGroundToggle(below: Mesh, tubes: Mesh | undefined) {
   return (enabled: boolean) => {
     below.visible = enabled;

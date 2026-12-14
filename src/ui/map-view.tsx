@@ -950,6 +950,8 @@ export function MapView() {
             );
           } else if (want3D) three!.setView(view.camera.screenToWorld(middle), view.camera.zoom);
           else {
+            // TASK-523: the 3D scene stays for a quick return; the caches a refocus rebuilds go.
+            three!.releaseRefocusCaches();
             const { centre, zoom } = three!.getView();
             view.camera.zoomAt(middle, zoom / view.camera.zoom);
             const current = view.camera.screenToWorld(middle);

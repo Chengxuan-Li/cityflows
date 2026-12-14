@@ -151,13 +151,26 @@ interface Model {
   roofs: ContextAreaFeature[];
 }
 
-const models = new WeakMap<Heights, { source: CityGeometry; model: Model }>();
+/** TASK-523: the model of a build's heights, kept until its footbridges are built; then only its
+ * canopies, which each refocus lifts its roofs by (on the full Lübeck square the whole model held
+ * about 65 MB of the page's heap, its walk shapes 100 MB more, in 3D and in 2D after it). */
+const models = new WeakMap<
+  Heights,
+  { source: CityGeometry; model?: Model; canopies: Model['canopies'] }
+>();
+
+/** What the footbridges keep of `heights`' build: the whole model, its canopies only, or nothing
+ * (tests). */
+export function footbridgeModelKept(heights: Heights): 'model' | 'canopies' | undefined {
+  const kept = models.get(heights);
+  return kept?.model ? 'model' : kept && 'canopies';
+}
 
 /** The footbridge model (walk shapes, floors, canopies), a piece at a time (steps.ts): on a
  * large place the walk shapes under it held the 3D build's longest task, 3.4 s (TASK-523). */
 function* modelSteps(city: CompiledCity, source: CityGeometry, heights: Heights): Steps<Model> {
   const cached = models.get(heights);
-  if (cached?.source === source) return cached.model;
+  if (cached?.source === source && cached.model) return cached.model;
   const ground = (p: Vec2) => heights.terrain.groundAt(p.x, p.y);
   const shapes = yield* walkGeometrySteps(city, source);
   let done = 0;
@@ -315,7 +328,7 @@ function* modelSteps(city: CompiledCity, source: CityGeometry, heights: Heights)
     if (samples && hits >= samples / 2 && (roof.minHeightM ?? 3) < lifted)
       result.canopies.set(roof, lifted);
   }
-  models.set(heights, { source, model: result });
+  models.set(heights, { source, model: result, canopies: result.canopies });
   return result;
 }
 
@@ -331,7 +344,11 @@ export function* liftCanopiesSteps(
   heights: Heights,
   features: ContextFeature[],
 ): Steps<ContextFeature[]> {
-  const { canopies } = yield* modelSteps(city, source, heights);
+  const cached = models.get(heights);
+  const canopies =
+    cached?.source === source
+      ? cached.canopies
+      : (yield* modelSteps(city, source, heights)).canopies;
   if (!canopies.size) return features;
   return features.map((f) =>
     f.kind === 'area' && canopies.has(f) ? { ...f, minHeightM: canopies.get(f)! } : f,
@@ -1212,6 +1229,8 @@ export function* buildFootbridgesSteps(city: CompiledCity, source: CityGeometry,
   counts.railingM = Math.round(counts.railingM);
   counts.centerRailM = Math.round(counts.centerRailM);
   counts.lightCanopyM2 = Math.round(counts.lightCanopyM2);
+  // Built: later builds of these heights (a refocus) need only the canopies (`models`).
+  models.set(heights, { source, canopies: m.canopies });
   return { group, counts, piers, opensGround: !!footprint, inCut };
 }
 
