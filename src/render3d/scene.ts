@@ -1693,9 +1693,24 @@ export class Scene3D {
         source,
         clear: yield* vegetationClearanceSteps(city, source, true),
       };
-    const clear = this.clearance.clear;
+    // TASK-523: looked up at each call, not held, so the clearance goes when the scene lets go of
+    // it in 2D even where something keeps this test; a test called after that builds it again.
     return (p: Vec2, radius: number, mapped = false) =>
-      clear(p, radius, mapped) && !this.rail?.inCutting(p) && !this.tunnels?.open(p);
+      this.clearanceOf(city, source)(p, radius, mapped) &&
+      !this.rail?.inCutting(p) &&
+      !this.tunnels?.open(p);
+  }
+
+  private clearanceOf(city: CompiledCity, source: CityGeometry) {
+    if (this.clearance?.city === city && this.clearance.source === source)
+      return this.clearance.clear;
+    // Every caller in the build and refocus asks `vegetationClearSteps` first, which builds it a
+    // piece at a time; built here it is one long task, so test builds say so (bench/region-perf).
+    if (import.meta.env.MODE === 'test')
+      console.warn('[clearance] built in one task, not a piece at a time');
+    const clear = finish(vegetationClearanceSteps(city, source, true));
+    if (this.city === city && this.source === source) this.clearance = { city, source, clear };
+    return clear;
   }
 
   /** TASK-341: the trees in the settings' look, rebuilt only when it changes. */

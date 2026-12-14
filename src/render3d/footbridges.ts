@@ -1218,11 +1218,7 @@ export function* buildFootbridgesSteps(city: CompiledCity, source: CityGeometry,
   }
   if (!openTriangles) openIndex.add(0, 0, 0, 0);
   openIndex.finish();
-  const inCut = (p: Vec2) =>
-    openTriangles > 0 &&
-    openIndex
-      .search(p.x, p.y, p.x, p.y)
-      .some((t) => pointInPolygon(p, [corner(t, 0), corner(t, 1), corner(t, 2), corner(t, 0)]));
+  const inCut = openingTest(open, openIndex);
   counts.bankWallM = Math.round(counts.bankWallM);
   counts.rampWallM = Math.round(counts.rampWallM);
   counts.rampRailM = Math.round(counts.rampRailM);
@@ -1232,6 +1228,22 @@ export function* buildFootbridgesSteps(city: CompiledCity, source: CityGeometry,
   // Built: later builds of these heights (a refocus) need only the canopies (`models`).
   models.set(heights, { source, canopies: m.canopies });
   return { group, counts, piers, opensGround: !!footprint, inCut };
+}
+
+/** TASK-523: whether a point lies in the bank cut's opening (its triangles, `open`, three corners
+ * of x, y, z each). Made here, not in `buildFootbridgesSteps`: a closure made there shares that
+ * generator's scope, which keeps the footbridge model and its walk shapes (about 150 MB on the
+ * region) for as long as the 3D view keeps the test. */
+function openingTest(open: readonly number[], openIndex: Flatbush) {
+  const corner = (t: number, k: number) => ({
+    x: open[t * 9 + k * 3]!,
+    y: open[t * 9 + k * 3 + 2]!,
+  });
+  return (p: Vec2) =>
+    open.length > 0 &&
+    openIndex
+      .search(p.x, p.y, p.x, p.y)
+      .some((t) => pointInPolygon(p, [corner(t, 0), corner(t, 1), corner(t, 2), corner(t, 0)]));
 }
 
 function pointOn(link: CWalkLink, s: number): Vec2 {

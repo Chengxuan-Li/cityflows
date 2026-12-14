@@ -3,6 +3,7 @@ import { buildCity } from '../fixtures/build-city';
 import { compile } from '../network';
 import { paintedCity } from '../render/road-paint';
 import { Scene3D } from './scene';
+import { finish } from './steps';
 
 // TASK-523: a 3D rebuild (the walk detail moved, so a new compiled city) releases the old scene
 // whole, and yields once, before anything of the new one is made. Scene3D needs WebGL, so its
@@ -12,7 +13,10 @@ const proto = Scene3D.prototype as unknown as {
   citySteps(this: object, city: unknown, source: unknown, terrain: boolean): Generator3D;
   releaseCity(this: object): void;
   releaseRefocusCaches(this: object): void;
+  vegetationClearSteps(this: object): Generator<unknown, ClearTest, unknown>;
+  clearanceOf(this: object, city: unknown, source: unknown): ClearTest;
 };
+type ClearTest = (p: { x: number; y: number }, radius: number, mapped?: boolean) => boolean;
 
 function smallCity() {
   const b = buildCity('Release before build', 7);
@@ -149,5 +153,30 @@ describe('Scene3D in 2D', () => {
     proto.releaseRefocusCaches.call(self);
     expect(self.clearance).toBeUndefined();
     expect(self.geometry).toBe(geometry);
+  });
+
+  it('a clearance test kept from before 2D holds none of the clearance, and still answers', () => {
+    const { source, compiled } = smallCity();
+    const self = {
+      city: compiled,
+      source,
+      clearance: undefined as { clear: ClearTest } | undefined,
+      renderedSource: { places: {} },
+      clearanceOf: proto.clearanceOf,
+    };
+    const clear = finish(proto.vegetationClearSteps.call(self));
+    const built = self.clearance!.clear;
+    expect(clear({ x: 100, y: 0 }, 1)).toBe(false);
+    expect(clear({ x: 100, y: 60 }, 1)).toBe(true);
+    proto.releaseRefocusCaches.call(self);
+    expect(self.clearance).toBeUndefined();
+    // Asked again, it builds the clearance afresh rather than keeping the old one, in one task,
+    // which test builds report.
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    expect(clear({ x: 100, y: 0 }, 1)).toBe(false);
+    expect(warn).toHaveBeenCalledWith('[clearance] built in one task, not a piece at a time');
+    warn.mockRestore();
+    expect(clear({ x: 100, y: 60 }, 1)).toBe(true);
+    expect(self.clearance!.clear).not.toBe(built);
   });
 });
