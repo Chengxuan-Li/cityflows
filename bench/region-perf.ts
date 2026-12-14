@@ -51,7 +51,7 @@ import { bundledRegionFocus, bundledRegionWindows, windowFor } from '../src/proj
 //     --place <id>[,<id>...] [--rounds N] [--frames N] [--import] [--no-browser] [--no-sim]
 //     [--sim-until 9] [--url http://localhost:5199/] [--window full|<window id>] [--shots <dir>]
 //     [--headed] [--channel chrome] [--browser-sim <hour> [--browser-sim-s 120] [--browser-sim-speeds 5,20 [--worker-profile <prefix>]]] [--no-frames] [--cdp-port N] [--chrome-log <file>] [--trace-gc]
-//     [--switch-test <hour> [--switch-speed 0] [--opens 1] [--camera-s 180] [--alloc-profile <prefix>] [--live-profile <prefix>] [--cpu-profile <file>] [--camera-cpu-profile <file>] [--round-trips N] [--back-profile <file>] [--trips-cpu-profile <file>] [--camera-mode continuous] [--pan-out-m <m>] [--return-profile <file>] [--detail-move] [--snapshot-2d <file>] [--live-profile-2d <prefix> [--live-profile-moved]] [--collect-before-switch <opens>] [--build-idle-ms <ms>]]
+//     [--switch-test <hour> [--switch-speed 0] [--opens 1] [--camera-s 180] [--alloc-profile <prefix>] [--live-profile <prefix>] [--cpu-profile <file>] [--camera-cpu-profile <file>] [--round-trips N] [--back-profile <file>] [--trips-cpu-profile <file>] [--camera-mode continuous] [--pan-out-m <m>] [--return-profile <file>] [--detail-move] [--low-camera <m>] [--snapshot-2d <file>] [--live-profile-2d <prefix> [--live-profile-moved]] [--collect-before-switch <opens>] [--build-idle-ms <ms>]]
 // --channel chrome: the installed stock Chrome instead of Playwright's Chromium (the owner's browser,
 // whose V8 heap limit is lower: 3760 MB against 4396 MB on this machine), same flags.
 // --shots saves a screenshot of each camera path (the flyover's at its end) to <dir>.
@@ -915,6 +915,54 @@ async function measureSwitch(
       await tripsCpuSession.send('Profiler.enable');
       await tripsCpuSession.send('Profiler.setSamplingInterval', { interval: 1000 });
       await tripsCpuSession.send('Profiler.start');
+    }
+    // --low-camera <m>: before 2D, the 3D camera low over the ground, as the owner left it close
+    // up: about 100 m up at the flattest pitch the controls allow (10 degrees), looking east at a
+    // point <m> east of where the 3D view opened (the overview: the square's middle). With <m>
+    // 2,500 the focus round that point reaches 1.5 km past the walk-detail area (3 km round the
+    // middle), so the 3D view places its own trees and street furniture. The open waits for that
+    // refocus to land before going to 2D.
+    const lowM = option('low-camera');
+    if (lowM !== undefined) {
+      await phase('low camera');
+      const lowStart = performance.now();
+      const { before, target } = await answer(
+        page.evaluate((eastM) => {
+          const canvas = document.querySelector<HTMLCanvasElement>('canvas[data-view="3d"]')!;
+          const opened = window.cityflows!.view3D!()!.centre;
+          const target = { x: opened.x + eastM, y: opened.y };
+          const distanceM = 100 / Math.sin((10 * Math.PI) / 180);
+          const zoom = canvas.clientHeight / (2 * Math.tan((45 * Math.PI) / 360) * distanceM);
+          window.cityflowsRenderContinuously = true;
+          window.cityflows!.setView3D!(target, zoom, 10, -90);
+          return { before: canvas.dataset.focus ?? '', target };
+        }, Number(lowM)),
+      );
+      const focus = await answer(
+        page.waitForFunction(
+          (before) => {
+            const now =
+              document.querySelector<HTMLCanvasElement>('canvas[data-view="3d"]')!.dataset.focus;
+            return now && now !== before ? now : null;
+          },
+          before,
+          { timeout: 240_000, polling: 250 },
+        ),
+        250,
+      )
+        .then((h) => h.jsonValue())
+        .catch(() => null);
+      const refocusS = +((performance.now() - lowStart) / 1000).toFixed(1);
+      await page.waitForTimeout(5000);
+      result.lowCamera = {
+        target: { x: Math.round(target.x), y: Math.round(target.y) },
+        view: await answer(page.evaluate(() => window.cityflows!.view3D!())),
+        focusBefore: before,
+        focus,
+        refocusS: focus === null ? null : refocusS,
+      };
+      await answer(page.evaluate(() => (window.cityflowsRenderContinuously = false)));
+      await phase(`low camera refocused ${focus !== null}`);
     }
     await phase('to 2D');
     await toggle.click();
