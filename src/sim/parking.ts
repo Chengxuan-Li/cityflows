@@ -2740,9 +2740,10 @@ export function createParking(
 }
 
 /** TASK-523: whether `next` keeps the parking geometry of `before`: its facilities, bays, lot
- * circulation, lanes and connectors are the same arrays. Given `beforeKey`, the content `before`
- * had when it was taken (`parkingGeometryKey`, test builds), the same arrays must still hold it:
- * arrays changed in place since are an error, not the same geometry. */
+ * circulation, lanes, roads (a lot's aisles, by road) and connectors are the same arrays. Given
+ * `beforeKey`, the content `before` had when it was taken (`parkingGeometryKey`, test builds), the
+ * same arrays must still hold it: arrays changed in place since are an error, not the same
+ * geometry. What is kept is worked out from these alone, never from occupancy or the time. */
 export function sameParkingGeometry(
   before: CompiledCity,
   next: CompiledCity,
@@ -2753,6 +2754,7 @@ export function sameParkingGeometry(
     next.parkingSpaces === before.parkingSpaces &&
     next.lots === before.lots &&
     next.lanes === before.lanes &&
+    next.roads === before.roads &&
     next.connectors === before.connectors;
   if (same && beforeKey !== undefined && parkingGeometryKey(next) !== beforeKey)
     throw new Error('Parking geometry: the same arrays with other content');
@@ -2770,6 +2772,7 @@ export function parkingGeometryKey(city: CompiledCity): string {
     ['spaces', (city.parkingSpaces ?? []).map((b) => `${b.parking}:${b.connector}:${b.positionM}`)],
     ['lots', (city.lots ?? []).map((l) => l.id)],
     ['lanes', city.lanes.map((l) => l.id)],
+    ['roads', city.roads.map((r) => r.id)],
     ['connectors', city.connectors.map((c) => c.id)],
   ];
   const counts = parts.map(([name, ids]) => {
