@@ -71,6 +71,7 @@ test('V538 stored settings move to the model city once; presets and styles keep 
   // Low in the model city keeps its tone curve, sky and haze.
   await expect(view).toHaveAttribute('data-quality', /"toneMapping":"agx","sky":true,"haze":true/);
   await expect(view).toHaveAttribute('data-lighting', /"mode":"fixed"/);
+  await look(page);
   await expect(lookOption(page, 'Style', 'Model city')).toHaveAttribute('aria-pressed', 'true');
   await expectQuality(page, 'Low');
 
