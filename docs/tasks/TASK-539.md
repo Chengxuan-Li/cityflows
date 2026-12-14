@@ -89,4 +89,19 @@ already covered (A320 family, A220, E-jets, CJ4, G650).
 
 ## Gates
 
-GATES_PLACEHOLDER
+Run on Windows, RTX 4070 SUPER, 2026-12-14.
+
+- `npm run check` (after merging main `31528859`): exit 0; `Test Files  426 passed | 1 skipped (427)`,
+  `Tests  3101 passed | 5 skipped (3106)`, build `✓ built in 916ms`.
+- `src/render/aircraft-plan.test.ts`: 29 passed (each plan within and reaching its type's length and span; family
+  mapping; paint order; picking hits body, wings and tailplane, misses between wing tip and tail and beyond the
+  span or nose, and picks a parked nose at its stand's point).
+- `npm run test:city`: `Test Files  105 passed (105)`, `Tests  500 passed | 8 skipped (508)`.
+- `npm run test:traffic:light`: `Test Files  2 passed (2)`, `Tests  5 passed | 1 expected fail (6)`.
+- `npm run test:e2e:light`: `86 passed`, `1 skipped` (before the merge); after the merge again `86 passed (8.0m)`, `1 skipped`.
+- Aircraft specs in 2D: `airport-editing.spec.ts` (both; the London City stand pick failed once before the pick
+  margin, then passed twice), `demo-b-airport.spec.ts` (3), `V301-airfield-lights.spec.ts`, `T530-landing.spec.ts`
+  and `window-scroll.spec.ts` (in the light tier), `real-places.spec.ts`: all pass except Heathrow's "renders in 2D
+  and 3D while its morning plays", which fails its "one render submission per captured continuous frame" check
+  (151 renders for 150 frames) in 2D; it fails the same way twice on main `31528859` on this machine, so it is not
+  this change. gate1-save did not fail in these runs.
