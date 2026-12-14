@@ -54,7 +54,11 @@ path to the screen already did. State hashes are unchanged (drawing only).
 - New `tests/e2e/V536-near-vehicles.spec.ts` (full set): a first visit (model city, Balanced), cars coloured by class,
   each of three cars in the tilt-shift's near field; pure-black pixels in a 120 px box round the car under 300 (the
   tyres give about 50; before the fix about 2,000); state hash unchanged.
-- Gates: see the PR.
+- Gates: `npm run check` passes (unit 3,064 passed, 5 skipped; build done); `test:city` 500 passed, 8 skipped;
+  `test:traffic:light` 5 passed, 1 expected fail; `test:e2e:light` 85 passed, 1 skipped, 1 failed: `gate1-save`, a
+  flake on main too (2 of 5 repeats fail with main's two files, 1 of 3 with this branch's; 2D signal editing, which
+  this task does not touch). The 3D render specs V510, V511, V512, V513, V524, V525, V341, V400 and the new V536 pass
+  (9 passed). State hashes unchanged (V536, V525 and V510 check them).
 
 ## Limits
 
