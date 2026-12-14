@@ -286,6 +286,26 @@ function* stagedSteps<T>(steps: Steps<T>, stage: (label: string) => void): Steps
  * the thread back. */
 const BUILD_SLICE_MS = 50;
 
+/** TASK-523: after each major part of a sliced build, this long with the thread idle, so the
+ * collector's incremental and concurrent marking can finish and collect the part's garbage: on
+ * the full square from a freshly collected heap, the build otherwise ran to 4 GB before its
+ * first full collection. At most `BUILD_IDLE_TOTAL_MS` a build. Test builds read
+ * `localStorage['cityflows.buildIdleMs']` (bench/region-perf.ts's A/B). */
+const BUILD_IDLE_MS = 30,
+  BUILD_IDLE_TOTAL_MS = 500;
+const buildIdleMs = () => {
+  if (import.meta.env.MODE !== 'test') return BUILD_IDLE_MS;
+  const set = Number(globalThis.localStorage?.getItem('cityflows.buildIdleMs') ?? NaN);
+  return Number.isFinite(set) ? set : BUILD_IDLE_MS;
+};
+/** The build's parts after which it rests (`BUILD_IDLE_MS`): its stages, and the geometry's
+ * heaviest parts. */
+const restsAfter = (stage: string) =>
+  !stage.startsWith('geometry ') ||
+  stage === 'geometry context' ||
+  stage === 'geometry markings' ||
+  stage === 'geometry signals';
+
 /** The next task: `scheduler.yield` where the browser has it (the slice keeps its place ahead of
  * other queued work), else a zero timeout. */
 const nextTask = () => {
@@ -702,10 +722,23 @@ export class Scene3D {
       import.meta.env.MODE === 'test'
         ? loggedSteps(this.citySteps(city, source, terrainEnabled), () => this.buildStage)
         : this.citySteps(city, source, terrainEnabled);
+    const idleMs = buildIdleMs();
+    let rested = 0,
+      stage = this.buildStage;
     for (;;) {
       if (cancelled()) return false;
       if (advance(steps, sliceMs)) return true;
-      await nextTask();
+      if (
+        this.buildStage !== stage &&
+        restsAfter(this.buildStage) &&
+        idleMs > 0 &&
+        rested < BUILD_IDLE_TOTAL_MS
+      ) {
+        const ms = Math.min(idleMs, BUILD_IDLE_TOTAL_MS - rested);
+        rested += ms;
+        await new Promise<void>((done) => setTimeout(done, ms));
+      } else await nextTask();
+      stage = this.buildStage;
     }
   }
 
