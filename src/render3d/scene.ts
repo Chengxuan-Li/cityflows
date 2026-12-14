@@ -289,7 +289,8 @@ const REFOCUS_BUDGET_MS = 8;
 const FOCUS_FADE_M = 500;
 
 /** `steps`, calling `stage` with each named part as the next begins (the build's heap readings,
- * TASK-523). */
+ * TASK-523). A part runs from its label's first yield to the next label's, so a label names the
+ * work after it: one yielded at a part's end names the next part's time. */
 function* stagedSteps<T>(steps: Steps<T>, stage: (label: string) => void): Steps<T> {
   let last: unknown;
   for (;;) {
@@ -325,7 +326,7 @@ const restsAfter = (stage: string) =>
   !stage.startsWith('geometry ') ||
   stage === 'geometry context' ||
   stage === 'geometry markings' ||
-  stage === 'geometry signals';
+  stage === 'geometry canopies';
 
 /** The next task: `scheduler.yield` where the browser has it (the slice keeps its place ahead of
  * other queued work), else a zero timeout. */

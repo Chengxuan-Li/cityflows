@@ -83,6 +83,18 @@ export function* walkGeometrySteps(
   return shapes;
 }
 
+/** TASK-523: the shapes of `links` alone (a few footbridge decks), as `walkGeometrySteps` makes
+ * them but clipped only by the obstacles near them, so in another order (the same paving); not
+ * cached. A link the walk does not draw, or whose shape clips away, has none. */
+export function* walkShapesOfSteps(
+  city: CompiledCity,
+  source: CityGeometry | undefined,
+  links: readonly CWalkLink[],
+): Generator<undefined, WalkShape[], unknown> {
+  if (!links.length) return [];
+  return yield* buildWalkGeometry(city, source, new Set(links));
+}
+
 /** TASK-523: drops a city's cached walk shapes (a large map's 2D keeps them only as drawn). */
 export function forgetWalkGeometry(city: CompiledCity): void {
   walkShapes.delete(city);
@@ -118,15 +130,52 @@ function walkReach(city: CompiledCity): (ring: readonly Vec2[]) => boolean {
   };
 }
 
+/** Whether a ring's box meets the box round one of `links`, grown as `walkReach`'s. */
+function linksReach(links: ReadonlySet<CWalkLink>): (ring: readonly Vec2[]) => boolean {
+  const m = 2.5;
+  const index = new Flatbush(links.size);
+  for (const link of links) {
+    let x0 = Infinity,
+      y0 = Infinity,
+      x1 = -Infinity,
+      y1 = -Infinity;
+    for (const p of link.line) {
+      x0 = Math.min(x0, p.x);
+      y0 = Math.min(y0, p.y);
+      x1 = Math.max(x1, p.x);
+      y1 = Math.max(y1, p.y);
+    }
+    index.add(x0 - m, y0 - m, x1 + m, y1 + m);
+  }
+  index.finish();
+  return (ring) => {
+    let a = Infinity,
+      b = Infinity,
+      c = -Infinity,
+      d = -Infinity;
+    for (const p of ring) {
+      if (p.x < a) a = p.x;
+      if (p.y < b) b = p.y;
+      if (p.x > c) c = p.x;
+      if (p.y > d) d = p.y;
+    }
+    return index.search(a, b, c, d).length > 0;
+  };
+}
+
 function* buildWalkGeometry(
   city: CompiledCity,
   source?: CityGeometry,
+  /** TASK-523: only these links (`walkShapesOfSteps`). */
+  only?: ReadonlySet<CWalkLink>,
 ): Generator<undefined, WalkShape[], unknown> {
   const { roadGrades, nodeGrades } = cityGrades(city);
   yield;
   // TASK-523: a place compiled by detail has its walk only in the detail area; an obstacle beyond
-  // the walk's extent clips nothing, so only those near it are copied and indexed.
-  const near = city.detail ? walkReach(city) : () => true;
+  // the walk's extent clips nothing, so only those near it are copied and indexed. A link's
+  // shape stays within its widest half (1.5 m) of its line, so one beyond `linksReach` of the
+  // links asked for clips none of them.
+  const near = only ? linksReach(only) : city.detail ? walkReach(city) : () => true;
   const obstacles: { rings: Vec2[][]; layer: number; building: boolean }[] = [];
   let done = 0;
   for (const r of city.roads) {
@@ -173,7 +222,7 @@ function* buildWalkGeometry(
   const drawn = (link: CWalkLink) =>
     link.kind !== 'access' && link.kind !== 'crossing' && link.kind !== 'living_street';
   for (const link of city.walk.links) {
-    if (!drawn(link)) continue;
+    if (!drawn(link) || (only && !only.has(link))) continue;
     if (++done % 16 === 0) yield;
     const sidewalk = link.kind === 'sidewalk' || link.kind === 'corner';
     const width = sidewalk ? 2 : Math.min(link.widthM, 3);

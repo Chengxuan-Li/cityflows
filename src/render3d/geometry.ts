@@ -522,9 +522,10 @@ function* buildMapContextSteps(
    * made and cached on it, not on each focus's. */
   whole = source,
 ) {
+  // A stage is named by its first label (scene.ts `stagedSteps`): this one, before the work.
+  yield 'canopies';
   const lifted = yield* liftCanopiesSteps(city, whole, heights, source.context?.features ?? []);
   const features = lifted.filter((f) => !city.rail || (f.class !== 'rail' && f.class !== 'tram'));
-  yield 'canopies';
   const context = yield* buildContextSteps(
     features,
     heights.terrain,

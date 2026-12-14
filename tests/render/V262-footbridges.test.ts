@@ -197,9 +197,10 @@ test('TASK-523 once the footbridges are built only the canopies stay, and a refo
   const result = compile(city);
   if (!result.ok) throw new Error(JSON.stringify(result.diagnostics.slice(0, 3)));
   const heights = cityHeights(result.compiled, city);
-  // The geometry's canopy lift makes the model, kept for the footbridges after it.
+  // The geometry's canopy lift finds the canopies without the model (the first frame waits for
+  // no footbridges); the footbridges make the model, and keep only its canopies.
   const first = liftCanopies(result.compiled, city, heights, city.context!.features);
-  expect(footbridgeModelKept(heights)).toBe('model');
+  expect(footbridgeModelKept(heights)).toBe('canopies');
   buildFootbridges(result.compiled, city, heights);
   expect(footbridgeModelKept(heights)).toBe('canopies');
   // A refocus lifts the same roof from the canopies alone, without the model again.
