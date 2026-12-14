@@ -17,7 +17,7 @@ import { busBlocks } from '../transit/bus-operations';
 import type { Operations } from '../transit/blocks';
 import type { RunRecord } from '../transit/ledger';
 import { createBuses, withBusPoints, type BusRecord } from './bus';
-import { keepRoads, roadBasis } from '../network/road-basis';
+import { adoptRoadBasis, keepRoads, roadBasis } from '../network/road-basis';
 import { createConnectors } from './connectors';
 import { createFarField } from './far-field';
 import { focusArea, type Bounds } from './focus';
@@ -156,6 +156,9 @@ function createRun({
   /** The city as the caller gave it, before the bus points (TASK-489: `patch` compares with it). */
   let given = compiled;
   if (busPlan) compiled = withBusPoints(compiled, params.vehicleClasses.bus.lengthM);
+  // TASK-523: the city's road work is keyed by its road basis from the start, so a first move of
+  // the walk detail works none of it out again.
+  adoptRoadBasis(compiled);
   const provider =
     routeProvider ??
     createRouteProvider({
@@ -270,8 +273,8 @@ function createRun({
       purpose: vehiclePurposes[vehicles.purpose[id]!]!,
     });
   }
-  // TASK-523: after a moved walk detail, the loaded city's road basis (no walk graph to keep).
-  let loadedCity = compiled;
+  // TASK-523: the loaded city's road basis (`adoptRoadBasis`, at the top), which keeps no walk graph.
+  let loadedCity = roadBasis(compiled);
   let demand: Map<string, number> | undefined;
   const timed = (city: CompiledCity) =>
     timedSignals(

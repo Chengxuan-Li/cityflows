@@ -22,16 +22,14 @@ export function roadBasis(city: CompiledCity): CompiledCity {
   return bases.get(city) ?? city;
 }
 
-/** Gives `next` the basis of `from` when it keeps `from`'s roads (`sameRoads`); whether it did. */
-export function keepRoads(next: CompiledCity, from: CompiledCity): boolean {
-  if (next === from) return true;
-  const known = bases.get(next);
-  if (known) return known === bases.get(from);
-  if (!sameRoads(next, from)) return false;
-  let basis = bases.get(from);
+/** Gives a finished city its own basis, when it has none, and returns its basis (the engine's
+ * loaded city: its road work keyed by the basis from the start, so a first move works none of it
+ * out again). */
+export function adoptRoadBasis(city: CompiledCity): CompiledCity {
+  let basis = bases.get(city);
   if (!basis) {
     const roads: Record<string, unknown> = {};
-    for (const [key, value] of Object.entries(from)) if (key !== 'walk') roads[key] = value;
+    for (const [key, value] of Object.entries(city)) if (key !== 'walk') roads[key] = value;
     const made = roads as unknown as CompiledCity;
     Object.defineProperty(made, 'walk', {
       get() {
@@ -45,9 +43,20 @@ export function keepRoads(next: CompiledCity, from: CompiledCity): boolean {
       },
     });
     basis = made;
-    bases.set(from, basis);
+    bases.set(city, basis);
     bases.set(basis, basis);
+    latest.set(basis, new WeakRef(city));
   }
+  return basis;
+}
+
+/** Gives `next` the basis of `from` when it keeps `from`'s roads (`sameRoads`); whether it did. */
+export function keepRoads(next: CompiledCity, from: CompiledCity): boolean {
+  if (next === from) return true;
+  const known = bases.get(next);
+  if (known) return known === bases.get(from);
+  if (!sameRoads(next, from)) return false;
+  const basis = adoptRoadBasis(from);
   bases.set(next, basis);
   latest.set(basis, new WeakRef(next));
   return true;
