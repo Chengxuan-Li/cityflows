@@ -85,3 +85,11 @@ Files: `src/network/junctions.ts` (`nodeExtras`, `restoreNodeExtras`), `src/ui/o
 - `npm run test:traffic:light`: `Test Files  2 passed (2)`, `Tests  5 passed | 1 expected fail (6)`.
 - Touched and listed specs: crossings, T75 level and operating 6/6; T16 3/3; T54; T80; roundabout-imported;
   qa-production 2/2; V105, qa-phone-recentre:121, real-places:45 at 1440 and 390 px, qa-production 3/3 each.
+
+## V105 on CI (after the PR opened)
+
+The branch's Full run 49209593544 failed V105 at line 115 on both attempts: after the re-import
+without terrain, the 3D frame two animation frames later was not yet the flat frame. Since
+TASK-529 the 3D view rebuilds part by part, and CI's software GPU is slow. Both "back to the flat
+frame" checks now poll (60 s) until the frame is byte-identical again; the comparison itself is
+unchanged, so a real difference still fails. Locally: 2/2.
