@@ -849,7 +849,6 @@ export class Scene3D {
     }
     stage('start');
     yield 'released';
-    const warmed = new Set<Object3D>();
     this.city = city;
     // TASK-523: a place compiled by detail is built round the camera (render/focus.ts).
     this.focus = city.detail ? focusAround(this.focusAim()) : undefined;
@@ -1078,7 +1077,6 @@ export class Scene3D {
       : undefined;
     yield 'far water';
     this.addGround(geometry, false, wideGround, farWater);
-    yield* this.warmProgramsSteps(warmed, 'ground');
     stage('ground');
     yield;
     if (this.focus) yield* this.addFarSteps(city, renderedSource, geometry);
@@ -1181,7 +1179,6 @@ export class Scene3D {
     this.applyCasters();
     this.lightKey = '';
     this.applyLight();
-    yield* this.warmProgramsSteps(warmed, 'end');
     this.compilePending = true;
     stage('end');
     if (stages.length) this.canvas.dataset.buildStages = JSON.stringify(stages);
@@ -1220,7 +1217,7 @@ export class Scene3D {
     const details = yield* this.detailSteps(city, source, renderedSource, geometry, focus);
     // A refocus meanwhile has drawn its own.
     if (this.focus === focus && this.geometry === geometry) {
-      yield* this.warmProgramsSteps(new Set(), 'complete details', [details.street.group]);
+      yield* this.warmProgramsSteps('complete details', [details.street.group]);
       if (this.focus === focus && this.geometry === geometry) this.swapDetails(geometry, details);
     }
     stage('complete details');
@@ -1545,20 +1542,13 @@ export class Scene3D {
     asphalt.material.map = surfaceTexture('asphalt');
   }
 
-  /** Phase E (TASK-523): requests the programs of the scene's parts not yet requested, a part a
-   * step, while the build goes on. With KHR_parallel_shader_compile the GPU process compiles them
-   * meanwhile; the first frame's compile (`compilePending`) then finds them made instead of
-   * waiting on each (0.58 s of its 1.2 s on the Lübeck region). */
-  private *warmProgramsSteps(
-    warmed: Set<Object3D>,
-    label: string,
-    parts = [...this.content.children, ...this.scene.children.filter((c) => c !== this.content)],
-  ) {
+  /** Phase E (TASK-523): requests the programs of parts about to join the drawn scene, a part a
+   * step, so that the frame they join does not compile them. */
+  private *warmProgramsSteps(label: string, parts: readonly Object3D[]) {
     let busy = 0;
     const before = this.renderer.info.programs?.length ?? 0;
     for (const part of parts) {
-      if (warmed.has(part) || !part.visible) continue;
-      warmed.add(part);
+      if (!part.visible) continue;
       const start = performance.now();
       this.renderer.compile(part, this.camera, this.scene);
       busy += performance.now() - start;
