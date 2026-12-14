@@ -950,7 +950,8 @@ async function captureCloseUps(
     if (!qualityPresets[quality]) throw new Error(`CITYFLOWS_SHOTS_QUALITY=${quality}: no preset`);
     await page.addInitScript(
       (preset) => localStorage.setItem('cityflows.visual', JSON.stringify(preset)),
-      qualityPresets[quality],
+      // Standard, at TASK-538's stored version, so it does not move to the model city.
+      { ...qualityPresets[quality], version: 1 },
     );
   }
   const address = new URL(url);

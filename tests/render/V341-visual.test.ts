@@ -20,8 +20,10 @@ import {
   lightingKey,
   loadVisual,
   saveVisual,
+  toModelCity,
   useVisual,
   visualKey,
+  visualVersion,
 } from '../../src/ui/lighting-store';
 
 const utc = (date: string, time: string, zone: string) => {
@@ -215,24 +217,34 @@ describe('V341 settings', () => {
       renderScale: 1.5,
     };
     saveVisual(storage, changed);
-    expect(JSON.parse(storage.values.get(visualKey)!)).toEqual(changed);
+    expect(JSON.parse(storage.values.get(visualKey)!)).toEqual({
+      ...changed,
+      version: visualVersion,
+    });
     expect(loadVisual(storage)).toEqual(changed);
   });
 
   test('lighting stored before TASK-341 migrates, its season becoming a date', () => {
     const storage = memory();
     storage.values.set(lightingKey, '{"mode":"clock","exposure":0.8,"season":"winter"}');
-    expect(loadVisual(storage)).toEqual({
+    expect(parseVisual(JSON.parse(storage.values.get(lightingKey)!))).toEqual({
       ...defaultVisual,
       mode: 'clock',
       exposure: 0.8,
       date: '2026-12-21',
     });
+    // TASK-538: and moves to the model city, once.
+    expect(loadVisual(storage)).toEqual(
+      toModelCity({ ...defaultVisual, mode: 'clock', exposure: 0.8, date: '2026-12-21' }),
+    );
+    storage.values.delete(visualKey);
     expect(parseVisual({ season: 'summer' }).date).toBe('2026-06-21');
     expect(parseVisual({ season: 'equinox' }).date).toBe('2026-03-21');
     // Before TASK-184 there was no season.
     storage.values.set(lightingKey, '{"mode":"clock","exposure":0.9}');
-    expect(loadVisual(storage)).toEqual({ ...defaultVisual, mode: 'clock', exposure: 0.9 });
+    expect(loadVisual(storage)).toEqual(
+      toModelCity({ ...defaultVisual, mode: 'clock', exposure: 0.9 }),
+    );
     // The new key wins once written.
     saveVisual(storage, { ...defaultVisual, mode: 'night' });
     expect(loadVisual(storage).mode).toBe('night');
@@ -255,16 +267,20 @@ describe('V341 settings', () => {
     expect(() => saveVisual(throwing, defaultVisual)).not.toThrow();
   });
 
-  test('TASK-525: nothing stored opens the model city; stored settings without a style stay Standard', () => {
+  test('TASK-525: nothing stored opens the model city; TASK-538: so do settings stored before it', () => {
     const storage = memory();
     expect(loadVisual(storage)).toMatchObject({ style: 'model', ...styleLooks.model });
     // As choosing the style in the panel sets it.
     expect(parseVisual({ ...defaultVisual, ...styleLooks.model, style: 'model' })).toEqual(
       firstVisual,
     );
+    // TASK-525 kept settings stored without a style in Standard; TASK-538 moves them once.
     storage.values.set(visualKey, '{}');
-    expect(loadVisual(storage)).toEqual(defaultVisual);
+    expect(loadVisual(storage)).toEqual(firstVisual);
     storage.values.set(visualKey, '{"mode":"night"}');
+    expect(loadVisual(storage)).toEqual({ ...firstVisual, mode: 'night' });
+    // Stored at this version, Standard stays.
+    storage.values.set(visualKey, JSON.stringify({ mode: 'night', version: visualVersion }));
     expect(loadVisual(storage)).toEqual({ ...defaultVisual, mode: 'night' });
   });
 
