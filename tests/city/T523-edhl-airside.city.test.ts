@@ -164,10 +164,13 @@ test(
     const metrics = engine.metrics().aircraft!;
     expect(conflicts).toBe(0);
     expect(metrics.stuck).toBe(0);
-    // Flown by the curfew's first hour: all but the last turn (2026-12-11: a B738 due 21:14 is still
-    // held for approach at 23:00, so its 21:54 departure is not flown; findings, known gaps).
-    expect(engine.metrics().flights!.completed).toBe(metrics.landed + metrics.departed);
-    expect(metrics.landed + metrics.departed).toBeGreaterThanOrEqual(scheduled - 2);
+    // Every movement of the day flies by 23:00 (2026-12-13: with the GA stand capped at code A, the
+    // PC24 parked there no longer stands across the way in to Apron 1, so the B738 due 21:14 lands).
+    const day = engine.metrics().flights!;
+    expect(day.scheduled).toBe(30);
+    expect(scheduled).toBe(day.scheduled);
+    expect(day.completed).toBe(day.scheduled);
+    expect(metrics.landed + metrics.departed).toBe(day.scheduled);
   },
   limit(1_200_000),
 );
