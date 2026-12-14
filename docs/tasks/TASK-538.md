@@ -145,3 +145,13 @@ folder (`shots.mjs`, `reflect.mjs`, `first-visit.mjs`) against a dev server on p
 - **First visit, nothing stored**: the public build (`VITE_CITYFLOWS_CHANNEL=public`) and the preview build both open
   Freiburg's 3D view in the Model city (`after/first-visit-public.png`, `first-visit-preview.png`); the public one
   reports reflective water with the scene on.
+
+Gates (2026-12-14, this machine):
+
+- `npm run check`: typecheck, lint, format, unit tier (`Test Files 425 passed | 1 skipped (426)`, `Tests 3072 passed
+  | 5 skipped (3077)`), build (`✓ built`); exit 0.
+- `npm run test:e2e:light`: `86 passed (9.3m)`, 1 skipped (gate1-save, the known flake, passed).
+- `npm run test:city`: `Test Files 105 passed (105)`, `Tests 500 passed | 8 skipped (508)`.
+- `npm run test:traffic:light`: `Test Files 2 passed (2)`, `Tests 5 passed | 1 expected fail (6)`.
+- The specs touching presets and styles: V163, V184, V183, V301, V341, V510, V511, V512, V513, V524, V525, V538, V536
+  all pass (V301 and V538 after the fixes above, rerun: `3 passed`).
