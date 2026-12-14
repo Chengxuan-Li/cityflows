@@ -102,6 +102,8 @@ describe('picking an aircraft by its plan', () => {
       }
       expect(pick({ x: 0, y: type.spanM / 2 + 1 })).toBeNull();
       expect(pick({ x: type.lengthM / 2 + 1, y: 0 })).toBeNull();
+      // A parked nose stops on its stand's point: a click there picks the aircraft.
+      expect(pick({ x: type.lengthM / 2 + 0.2, y: 0 })).not.toBeNull();
     },
   );
 

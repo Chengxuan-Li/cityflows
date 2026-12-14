@@ -413,10 +413,12 @@ export function aircraftPlan(type: AircraftType) {
 }
 
 /** True when a point in the aircraft's local metres lies on its plan: a surface, a nacelle or
- * the fuselage (at least `bodyHalfWidthM` either side of the axis), or a helicopter's main rotor
- * disc. */
-export function planHolds(type: AircraftType, local: Vec2, bodyHalfWidthM = 1.5) {
-  if (Math.abs(local.x) <= type.lengthM / 2 && Math.abs(local.y) <= bodyHalfWidthM) return true;
+ * the fuselage (at least `bodyHalfWidthM` either side of the axis and `endMarginM` past the nose
+ * and tail, so a click on a stand's point, where a parked nose stops, still finds it), or a
+ * helicopter's main rotor disc. */
+export function planHolds(type: AircraftType, local: Vec2, bodyHalfWidthM = 1.5, endMarginM = 0.5) {
+  if (Math.abs(local.x) <= type.lengthM / 2 + endMarginM && Math.abs(local.y) <= bodyHalfWidthM)
+    return true;
   for (const part of aircraftPlan(type)) {
     if ('points' in part) {
       if (pointInPolygon(local, [...part.points, part.points[0]!])) return true;
