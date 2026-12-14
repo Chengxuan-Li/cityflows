@@ -22,8 +22,12 @@ async function capture(page: Page, info: TestInfo, name: string, view: '2d' | '3
 }
 async function bothViews(page: Page, info: TestInfo, name: string, state: number) {
   for (const view of ['2d', '3d'] as const) {
-    const toggle = button(page, '3D');
-    if ((await toggle.getAttribute('aria-pressed')) !== String(view === '3d')) await toggle.click();
+    // TASK-531: 2D and 3D are two buttons of one segmented control.
+    const toggle = button(page, view.toUpperCase());
+    if ((await toggle.getAttribute('aria-pressed')) !== 'true') await toggle.click();
+    // Its tooltip opens 0.7 s into a hover, over the top of the map, mid-way through the frozen
+    // frames below: the pointer leaves for the city's name.
+    await page.getByRole('heading', { level: 1 }).hover();
     await synced(page);
     const canvas = page.getByLabel(view === '2d' ? 'City map' : '3D city view', { exact: true });
     await expect(canvas).toHaveAttribute('data-level-crossing-states', JSON.stringify([state]));

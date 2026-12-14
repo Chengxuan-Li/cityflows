@@ -85,9 +85,30 @@ async function capture(
   for (const view of ['2d', '3d']) {
     if (view === '2d') await placeCamera(page, [centre.x, centre.y], zoom);
     else {
+      // TASK-529: a session's first 3D view is built a few parts per frame after the click, behind
+      // its opening stage (the 3D scene object of an earlier session already exists). The frame
+      // after the click starts that stage; the car is drawn in 3D once the view shows.
       await button(page, '3D').click();
+      await page.evaluate(
+        () =>
+          new Promise<void>((resolve) =>
+            requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+          ),
+      );
       await expect
-        .poll(() => page.evaluate(() => !!window.cityflows!.view3D?.()), { timeout: 120_000 })
+        .poll(
+          () =>
+            page.evaluate(
+              (id) =>
+                !document.querySelector('[aria-label^="Opening "]') &&
+                document
+                  .querySelector('canvas[aria-label="3D city view"]')!
+                  .getAttribute('aria-hidden') === 'false' &&
+                !!window.cityflows!.vehicleToScreen!(id),
+              id,
+            ),
+          { timeout: 120_000 },
+        )
         .toBe(true);
       await page.evaluate(
         ({ centre, zoom }) => window.cityflows!.setView3D!(centre, zoom, 55, 30),

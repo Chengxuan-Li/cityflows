@@ -34,7 +34,10 @@ function distribution(samples: number[]) {
 
 // A page's JS heap excludes the simulation worker. Query both isolates over CDP.
 function workerHeap(cdp: CDPSession) {
-  let workerSession: string | undefined;
+  // Short-lived workers come and go besides the engine's: TASK-529's open worker parses and
+  // compiles each city, then terminates. The engine is the newest worker still attached once the
+  // city has opened (a replaced engine terminates when its last reply arrives).
+  const workers: string[] = [];
   let nextId = 0;
   const pending = new Map<
     number,
@@ -44,10 +47,11 @@ function workerHeap(cdp: CDPSession) {
     }
   >();
   cdp.on('Target.attachedToTarget', ({ sessionId, targetInfo }) => {
-    if (targetInfo.type === 'worker') workerSession = sessionId;
+    if (targetInfo.type === 'worker') workers.push(sessionId);
   });
   cdp.on('Target.detachedFromTarget', ({ sessionId }) => {
-    if (sessionId === workerSession) workerSession = undefined;
+    const index = workers.indexOf(sessionId);
+    if (index >= 0) workers.splice(index, 1);
   });
   cdp.on('Target.receivedMessageFromTarget', ({ message }) => {
     const reply = JSON.parse(message);
@@ -58,6 +62,7 @@ function workerHeap(cdp: CDPSession) {
     else call.resolve(reply.result);
   });
   async function send(method: string) {
+    const workerSession = workers.at(-1);
     if (!workerSession) throw new Error('Simulation worker is not attached');
     const id = ++nextId;
     const result = new Promise<{ usedSize: number; backingStorageSize: number }>(
