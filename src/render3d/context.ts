@@ -33,6 +33,7 @@ import {
   triangulate,
   type Terrain,
 } from './terrain';
+import { finishFacade, roofFinish, type RoofRegion } from './roof-finish';
 import { buildingPieces, buildRoof } from './roofs';
 import {
   elevatorLandings,
@@ -109,9 +110,10 @@ function windowInfo(geometry: BufferGeometry, values?: number[], seed = 0, facad
     new Float32BufferAttribute(new Float32Array(count).fill(seed), 1),
   );
   let walls = facade;
-  if (facade && facade.length === 1) {
+  // One to four values: the same on every vertex, the rest zero.
+  if (facade && facade.length <= 4) {
     walls = new Array<number>(count * 4).fill(0);
-    for (let i = 0; i < count; i++) walls[i * 4] = facade[0]!;
+    for (let i = 0; i < count; i++) facade.forEach((value, k) => (walls![i * 4 + k] = value));
   }
   geometry.setAttribute(
     'facade',
@@ -439,6 +441,7 @@ export function buildContext(
   palette: MapPalette = mapPalettes.light,
   walk?: WalkGraph,
   aerodrome = false,
+  region: RoofRegion = 'neutral',
 ) {
   const start = performance.now();
   const buildings: BufferGeometry[] = [],
@@ -559,10 +562,22 @@ export function buildContext(
           : Object.hasOwn(palette.buildings.roofs, piece.roof?.material ?? '')
             ? palette.buildings.roofs[piece.roof!.material!]!
             : defaultRoof;
-        const parts = [windowInfo(paint(roof.roof, roofColour), undefined, 0, [kind])];
+        // TASK-541: the roof's finish for the model city (roof-finish.ts), by the outline's seed;
+        // churches and canopies keep the style's own roofs. Gables take the walls' seed.
+        const seed = buildingSeed(feature.rings[0]!);
+        const finish =
+          canopy || Math.floor(kind) >= facadeKinds.church
+            ? [kind]
+            : finishFacade(kind, roofFinish(piece, roof.shape, region, seed));
+        const parts = [windowInfo(paint(roof.roof, roofColour), undefined, 0, finish)];
         const walls: BufferGeometry[] = [];
         if (canopy) roof.infill.dispose();
-        else parts.push(windowInfo(paint(roof.infill, wallColour), undefined, 0, [kind]));
+        else
+          parts.push(
+            windowInfo(paint(roof.infill, wallColour), undefined, buildingSeed(piece.rings[0]!), [
+              kind,
+            ]),
+          );
         if (canopy) {
           // A thin slab, with a visible underside and no facade down to the ground.
           const slab = new ExtrudeGeometry(shape(piece.rings), {
