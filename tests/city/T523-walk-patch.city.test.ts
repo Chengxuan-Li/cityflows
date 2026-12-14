@@ -33,7 +33,7 @@ test(
     kept.load({ compiled, trips, scenario, population });
     full.load({ compiled, trips, scenario, population });
     const dtS = scenario.simParams.dtS ?? 0.1;
-    const steps = Math.max(0, Math.round((8 * 3600 - kept.time()) / dtS));
+    const steps = Math.max(0, Math.round((8 * 3600 - kept.timeS) / dtS));
     kept.step(steps);
     full.step(steps);
     expect(kept.stateHash()).toBe(full.stateHash());
