@@ -44,7 +44,7 @@ import { bundledRegionFocus, bundledRegionWindows, windowFor } from '../src/proj
 //     --place <id>[,<id>...] [--rounds N] [--frames N] [--import] [--no-browser] [--no-sim]
 //     [--sim-until 9] [--url http://localhost:5199/] [--window full|<window id>] [--shots <dir>]
 //     [--headed] [--browser-sim <hour> [--browser-sim-s 120] [--browser-sim-speeds 5,20 [--worker-profile <prefix>]]] [--no-frames] [--cdp-port N] [--chrome-log <file>] [--trace-gc]
-//     [--switch-test <hour> [--switch-speed 0] [--opens 1] [--camera-s 180] [--alloc-profile <prefix>] [--live-profile <prefix>] [--cpu-profile <file>] [--camera-cpu-profile <file>] [--round-trips N] [--back-profile <file>] [--trips-cpu-profile <file>]]
+//     [--switch-test <hour> [--switch-speed 0] [--opens 1] [--camera-s 180] [--alloc-profile <prefix>] [--live-profile <prefix>] [--cpu-profile <file>] [--camera-cpu-profile <file>] [--round-trips N] [--back-profile <file>] [--trips-cpu-profile <file>] [--camera-mode continuous]]
 // --shots saves a screenshot of each camera path (the flyover's at its end) to <dir>.
 // Without --url it builds the app in test mode and serves it on port 5199.
 
@@ -648,17 +648,39 @@ async function measureSwitch(
         }
       }).observe({ type: 'longtask' });
     });
+    // The page heap every 250 ms from the click to the first 3D frame, over CDP (served on V8's
+    // interrupts, so within long tasks too): its peak is the crash signal.
+    const switchHeap = await page.context().newCDPSession(page);
     const clicked = performance.now();
+    const switchHeaps: [number, number][] = [];
+    let sampling = false;
+    const switchSampler = setInterval(() => {
+      if (sampling) return;
+      sampling = true;
+      const atMs = performance.now() - clicked;
+      switchHeap
+        .send('Runtime.getHeapUsage')
+        .then(({ usedSize }) => switchHeaps.push([Math.round(atMs), Math.round(usedSize / 1e6)]))
+        .catch(() => {})
+        .finally(() => (sampling = false));
+    }, 250);
     result.clickedAt = new Date().toISOString();
     await toggle.click();
-    await answer(
-      page.waitForFunction(
-        () => performance.getEntriesByName('cityflows:first-frame-3d').length > 0,
-        null,
-        { timeout: 300_000, polling: 500 },
-      ),
-      300,
-    );
+    try {
+      await answer(
+        page.waitForFunction(
+          () => performance.getEntriesByName('cityflows:first-frame-3d').length > 0,
+          null,
+          { timeout: 300_000, polling: 500 },
+        ),
+        300,
+      );
+    } finally {
+      clearInterval(switchSampler);
+      result.switchHeapPeakMB = Math.max(...switchHeaps.map(([, mb]) => mb));
+      result.switchHeaps = switchHeaps;
+      await switchHeap.detach().catch(() => {});
+    }
     result.firstFrame3dS = +((performance.now() - clicked) / 1000).toFixed(1);
     if (cpuSession) {
       const { profile: run } = await cpuSession.send('Profiler.stop');
@@ -775,6 +797,32 @@ async function measureSwitch(
     await phase('camera start');
     const cameraStart = performance.now();
     const before = await metrics();
+    // --camera-mode continuous: the camera never rests instead. The mouse stays down and pans on
+    // a few pixels a frame, turning back every 5 s, as a hand dragging across the map does.
+    if (option('camera-mode') === 'continuous') {
+      await page.mouse.move(cx, cy);
+      await page.mouse.down();
+      let x = cx,
+        y = cy,
+        k = 0;
+      while (performance.now() - cameraStart < cameraMs) {
+        const side = Math.floor((performance.now() - cameraStart) / 5000) % 2 ? 1 : -1;
+        x += side * 6;
+        y += side * 2;
+        // Back to the middle (the button up and down) before the pointer leaves the canvas.
+        if (Math.abs(x - cx) > box.width / 2 - 20) {
+          await page.mouse.up();
+          x = cx;
+          y = cy;
+          await page.mouse.move(x, y);
+          await page.mouse.down();
+        }
+        await page.mouse.move(x, y);
+        await page.waitForTimeout(16);
+        if (++k % 300 === 0) await metrics();
+      }
+      await page.mouse.up();
+    }
     for (let k = 0; performance.now() - cameraStart < cameraMs; k++) {
       const phase = k % 16;
       if (phase < 5) await drag(-700, -250);
