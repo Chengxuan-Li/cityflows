@@ -4,6 +4,7 @@ import { vehicleClasses, type VehicleClass } from '../schema';
 import { lotOf, parkingConnectorPermitted } from './parking';
 import { zoneReach } from './zones';
 import { zoneCoreDelta } from './zone-delta';
+import { roadBasis } from './road-basis';
 
 /** TASK-523: set to compute every zone from scratch as well and fail on any difference. */
 const checkDeltas = typeof process !== 'undefined' && !!process.env?.CITYFLOWS_EGRESS_CHECK;
@@ -14,7 +15,8 @@ const reachability = new WeakMap<CompiledCity, Map<string, Float64Array>>();
 
 /** TASK-523: drops what `parkingEgress` keeps for `city` (240 MB of lane arrays on the Lübeck
  * region); a later call derives it again, the same. */
-export function forgetParkingEgress(city: CompiledCity): void {
+export function forgetParkingEgress(given: CompiledCity): void {
+  const city = roadBasis(given);
   cache.delete(city);
   reachability.delete(city);
   baseIds.delete(city);
@@ -248,11 +250,13 @@ export function zoneThresholds(
 
 /** Derived once per compile/class: reach the circulation core legal from the origin's access zone. */
 export function parkingEgress(
-  city: CompiledCity,
+  given: CompiledCity,
   changeDistanceM: number,
   vehicleClass: VehicleClass = 'car',
   delivery = false,
 ) {
+  // TASK-523: by the road basis, kept when the walk detail moves.
+  const city = roadBasis(given);
   let entries = cache.get(city);
   if (!entries) cache.set(city, (entries = new Map()));
   const key = `${vehicleClass}:${delivery}:${changeDistanceM}`;

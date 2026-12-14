@@ -4,6 +4,7 @@ import type { VehicleClass } from '../schema';
 import { vehicleClasses } from '../schema';
 import { movementPenaltyS } from './costs';
 import { zoneReach } from '../network/zones';
+import { roadBasis } from '../network/road-basis';
 
 /** A road's access rule for the graph's class, as a code (TASK-243: read per edge). */
 export const ACCESS_NO = 0;
@@ -105,7 +106,9 @@ export function createGraphCache() {
     CompiledCity,
     { version: number; graphs: Map<VehicleClass | null, RoadGraph> }
   >();
-  return (compiled: CompiledCity, vehicleClass: VehicleClass | null): RoadGraph => {
+  return (city: CompiledCity, vehicleClass: VehicleClass | null): RoadGraph => {
+    // TASK-523: by the road basis: a moved walk detail keeps the graphs.
+    const compiled = roadBasis(city);
     let entry = cache.get(compiled);
     if (entry?.version !== compiled.version) {
       entry = { version: compiled.version, graphs: new Map() };
