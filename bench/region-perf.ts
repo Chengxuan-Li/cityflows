@@ -44,7 +44,7 @@ import { bundledRegionFocus, bundledRegionWindows, windowFor } from '../src/proj
 //     --place <id>[,<id>...] [--rounds N] [--frames N] [--import] [--no-browser] [--no-sim]
 //     [--sim-until 9] [--url http://localhost:5199/] [--window full|<window id>] [--shots <dir>]
 //     [--headed] [--browser-sim <hour> [--browser-sim-s 120] [--browser-sim-speeds 5,20 [--worker-profile <prefix>]]] [--no-frames] [--cdp-port N] [--chrome-log <file>] [--trace-gc]
-//     [--switch-test <hour> [--switch-speed 0] [--opens 1] [--camera-s 180] [--alloc-profile <prefix>] [--live-profile <prefix>] [--cpu-profile <file>] [--camera-cpu-profile <file>] [--round-trips N] [--back-profile <file>] [--trips-cpu-profile <file>] [--camera-mode continuous]]
+//     [--switch-test <hour> [--switch-speed 0] [--opens 1] [--camera-s 180] [--alloc-profile <prefix>] [--live-profile <prefix>] [--cpu-profile <file>] [--camera-cpu-profile <file>] [--round-trips N] [--back-profile <file>] [--trips-cpu-profile <file>] [--camera-mode continuous] [--pan-out-m <m>] [--return-profile <file>]]
 // --shots saves a screenshot of each camera path (the flyover's at its end) to <dir>.
 // Without --url it builds the app in test mode and serves it on port 5199.
 
@@ -832,6 +832,29 @@ async function measureSwitch(
       await page.waitForTimeout(400);
       if (k % 8 === 7) await metrics();
     }
+    // --pan-out-m <m>: then one way until the 3D focus has moved that far from where it stood, so
+    // the switch back to 2D moves the walk detail (TASK-523: the owner's pan, 2D and back).
+    const panOutM = Number(option('pan-out-m') ?? 0);
+    if (panOutM) {
+      const focusAt = () =>
+        answer(
+          page.evaluate(() =>
+            document
+              .querySelector<HTMLCanvasElement>('canvas[data-view="3d"]')
+              ?.dataset.focus?.split(',')
+              .map(Number),
+          ),
+        );
+      const from = await focusAt();
+      let moved = 0;
+      for (let k = 0; k < 60 && from && moved < panOutM; k++) {
+        await drag(-700, -250);
+        await page.waitForTimeout(1500);
+        const at = await focusAt();
+        if (at) moved = Math.hypot(at[0]! - from[0]!, at[1]! - from[1]!);
+      }
+      result.panOutM = Math.round(moved);
+    }
     const after = await metrics();
     await phase('camera end');
     if (cameraCpuSession) {
@@ -871,9 +894,25 @@ async function measureSwitch(
       await backSession.detach();
     }
     await metrics();
+    // --return-profile <file>: what the switch back to 3D allocates over its first 15 s.
+    const ret = option('return-profile');
+    const returnSession = ret ? await page.context().newCDPSession(page) : undefined;
+    if (returnSession) {
+      await returnSession.send('HeapProfiler.enable');
+      await returnSession.send('HeapProfiler.startSampling', {
+        samplingInterval: 65536,
+        includeObjectsCollectedByMajorGC: true,
+        includeObjectsCollectedByMinorGC: true,
+      });
+    }
     await phase('to 3D');
     await toggle.click();
     await page.waitForTimeout(15_000);
+    if (returnSession) {
+      const { profile: sampled } = await answer(returnSession.send('HeapProfiler.stopSampling'));
+      writeFileSync(ret!, JSON.stringify(sampled));
+      await returnSession.detach();
+    }
     const end = await metrics();
     result.endH = +(end.timeS / 3600).toFixed(3);
     result.drivingAtEnd = end.driving;
