@@ -1077,6 +1077,31 @@ Each toward full detail and speed; each easy to revisit.
       a full collection then lands inside the build, the page answers CDP between parts, and the
       first 3D frame came no later (16.4 s with them, 16.8 s without, both from a collected
       heap; the old stage figure 3,809 against 4,322 MB).
+    - **The gate, revised after two deaths that passed it (coordinator's decision,
+      2026-12-14).** rt6b (0bc8a056, stock Chrome: 3D, back to 2D, the walk detail moved, 3D
+      again) died 8 s into the return rebuild with the live sum at 2,778 MB, under the limit;
+      rt7 (the render branch, the same path) died at the same point. Both died on the cage,
+      not on live data: at the page's death its live heap was 1,782 MB (rt7: 1,903), the
+      worker's 754, and the committed heaps (CDP `totalSize`) were 2,436 MB in the page and
+      1,441 in the worker, which held about 600 MB of garbage it had not collected since the
+      detail move. Committed size alone does not separate the opens that lived: page plus
+      worker reached 4,060 to 4,172 MB in all four (rt5, rt6 lived; rt6b, rt7 died), in the
+      load and after the switch. What does is the trace's "last resort" collections: none in
+      the opens that lived, 2 in rt6b and 7 in rt7, each after an allocation-failure
+      collection that freed under 5%. Allocation-failure collections that do free space are
+      ordinary (7 to 11 in every open). The gate is now:
+      - **Hard:** no "last resort" collection on the page or the worker anywhere in the open
+        (the trace records them while CDP is blind).
+      - **Hard:** the live sum, page plus worker after each one's last full mark-compact, under
+        2,820 MB.
+      - **No regress:** page plus worker committed (`totalSize`) at the return rebuild at or
+        below rt5's.
+      - **Watch:** allocation-failure collections that free under 5% (time and thread; two in
+        a row count against the run), committed peaks by phase (load, first build, 2D detail
+        move, return rebuild), the worker's used minus live after the move (garbage it has not
+        collected), and the longest collection pause. A blind CDP window next to a high sample
+        counts against the run.
+      Every gate runs in stock Chrome.
 
 ## Known gaps after Phase B
 
