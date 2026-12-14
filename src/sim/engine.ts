@@ -180,6 +180,10 @@ function createRun({
     );
   }
   const reservationAcceleration = new Float64Array(vehicles.count);
+  // TASK-540: a car that asks for its movement in this step while its own (ungranted) line is what
+  // brakes it, and the acceleration it has once granted: every other stop ahead, but not the line.
+  const lineBound: number[] = [];
+  const grantedAcceleration = new Float64Array(vehicles.count);
   let tick = 0;
   const time = () => scenario.startS + tick * dtS;
   const parking = createParking(compiled, trips, scenario, params, vehicles, debugSkips);
@@ -1044,6 +1048,7 @@ function createRun({
         let obstacle = rear;
         let leaderSpeed = leader === -1 ? 0 : vehicles.speed[leader]!;
         let stopAt = Infinity;
+        let lineStop = false;
         if (
           lane &&
           destination &&
@@ -1057,6 +1062,7 @@ function createRun({
           ((movement && !granted) || laneChanges.holding[id] || waitingForLane[id])
         ) {
           stopAt = lane.stopM;
+          lineStop = !laneChanges.holding[id] && !waitingForLane[id];
         }
         if (path) stopAt = intersections.zoneStop(path, position) + idm.minGapM;
         if (busStop < stopAt) stopAt = busStop;
@@ -1077,8 +1083,11 @@ function createRun({
           parkingOffset < Infinity || debugSkips ? parking.arrivalStop(id) : undefined;
         if (parkingStop && parkingStop.lane !== parkingLane)
           throw new Error(`Vehicle ${id}: lot stop off its destination's lane`);
-        if (parkingStop && parkingOffset < Infinity)
-          stopAt = Math.min(stopAt, parkingOffset + parkingStop.positionM + idm.minGapM);
+        const lotStop =
+          parkingStop && parkingOffset < Infinity
+            ? parkingOffset + parkingStop.positionM + idm.minGapM
+            : Infinity;
+        stopAt = Math.min(stopAt, lotStop);
         if (stopAt < obstacle) {
           obstacle = stopAt;
           leaderSpeed = 0;
@@ -1318,6 +1327,34 @@ function createRun({
           Math.min(lane.stopM, keepClearStop[id]! + idm.minGapM) - position <= requestDistance
         ) {
           intersections.request(id, movement);
+          // TASK-540: granted in this step's resolve, it drives on in this step. Braking for one
+          // step at a line it may cross stood a car entering a short lane at speed (a junction's
+          // inner road, a lane between two close nodes) still within one step.
+          if (lineStop && !keepClearHeld[id] && obstacle === lane.stopM) {
+            const stop = Math.min(
+              busStop,
+              lotStop,
+              crossingStop,
+              walkerStop,
+              railStop + idm.minGapM,
+              airsideStop + idm.minGapM,
+            );
+            const free = idmAcceleration(
+              driving.idm,
+              speed,
+              desiredSpeed,
+              stop < rear ? 0 : leader === -1 ? 0 : vehicles.speed[leader]!,
+              Math.min(stop, rear) - position,
+            );
+            grantedAcceleration[id] =
+              stop < rear && free < -driving.idm.bMps2
+                ? Math.max(
+                    free,
+                    stopAcceleration(speed, stop - idm.minGapM - position, driving.idm.bMps2, dtS),
+                  )
+                : free;
+            lineBound.push(id);
+          }
         }
         ahead = id;
       }
@@ -1338,6 +1375,9 @@ function createRun({
     busYield?.update(buses!.asking(), timeS);
     prepareTravel(timeS);
     intersections.resolve();
+    for (const id of lineBound)
+      if (intersections.grants[id] !== -1) acceleration[id] = grantedAcceleration[id]!;
+    lineBound.length = 0;
   }
 
   function detourHeads() {

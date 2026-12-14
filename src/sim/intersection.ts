@@ -161,6 +161,12 @@ export function createIntersections(
   // into a dictionary, and these are read for every car each step.
   const groupPaths = Array<GroupPath | undefined>(vehicles.count).fill(undefined);
   const groupOccupants = compiled.groups?.map(() => new Set<number>()) ?? [];
+  // TASK-540: the cars granted an entry into each group that have not yet entered it. Each one's
+  // chain is claimed: a later entry whose chain conflicts with it waits at its own line, where it
+  // can still brake, instead of passing the check and then failing its entry recheck at full speed.
+  const groupClaims = compiled.groups?.map(() => new Set<number>()) ?? [];
+  const entryGroup = (movement: CMovement) =>
+    inner(movement) ? undefined : compiled.nodes[movement.node]!.group;
 
   function leaveGroup(id: number, lane?: number) {
     const chain = groupPaths[id];
@@ -321,6 +327,8 @@ export function createIntersections(
   }
 
   function release(id: number) {
+    const group = grants[id] === -1 ? undefined : entryGroup(compiled.movements[grants[id]!]!);
+    if (group !== undefined) groupClaims[group]!.delete(id);
     if (vehicles.lane[id]! < 0) {
       exitedFrom[id] = grants[id]!;
       passed[id] = 0;
@@ -359,7 +367,11 @@ export function createIntersections(
         count++;
         if (listed && granted[grantedAt[id]!] !== id)
           throw new Error(`Vehicle ${id}: granted, but not listed`);
-        if (!listed) grantedAt[id] = granted.push(id) - 1;
+        if (!listed) {
+          grantedAt[id] = granted.push(id) - 1;
+          const group = entryGroup(compiled.movements[grants[id]!]!);
+          if (group !== undefined) groupClaims[group]!.add(id);
+        }
       }
       if (count !== granted.length) throw new Error('A listed car holds no grant');
       listed = true;
@@ -373,6 +385,9 @@ export function createIntersections(
       if (vehicles.lane[id]! < 0) continue;
       const movement = compiled.movements[idx]!;
       if (colors[idx] === GREEN) redGrants[id] = 0;
+      // TASK-540: a car whose front is over its stop line when the light turns red clears the
+      // junction; it stood there, on the crosswalk, from its full speed in one step.
+      if (vehicles.position[id]! >= compiled.lanes[movement.fromLane]!.stopM) continue;
       if (compiled.nodes[movement.node]!.signal && !signalAllows(id, movement)) release(id);
     }
   }
@@ -636,6 +651,22 @@ export function createIntersections(
       for (const car of groupOccupants[groupIndex]!) {
         if (car === id) continue;
         if (conflictsWithClearance(chain, car, id, movement)) return 'box';
+      }
+      // Only a driver that can still stop at its line at its comfortable deceleration waits for a
+      // claim; one too close goes, and the claimant meets it at its entry recheck, as before.
+      const room =
+        compiled.lanes[movement.fromLane]!.stopM - params.idm.minGapM - vehicles.position[id]!;
+      const canStop = vehicles.speed[id]! ** 2 <= 2 * profile(id).idm.bMps2 * Math.max(0, room);
+      for (const car of canStop ? groupClaims[groupIndex]! : []) {
+        if (car === id || groupOccupants[groupIndex]!.has(car)) continue;
+        const claimed = entryChain(car, compiled.movements[grants[car]!]!);
+        if (
+          claimed &&
+          chain.movements.some((m) =>
+            compiled.movements[m]!.conflicts.some((c) => claimed.movements.includes(c)),
+          )
+        )
+          return 'box';
       }
       let distance = 0;
       for (const idx of chain.movements) {
@@ -1091,6 +1122,8 @@ export function createIntersections(
           options.onDecision?.(id, movement, 'granted');
           grants[id] = movement.idx;
           if (listed && grantedAt[id] === -1) grantedAt[id] = granted.push(id) - 1;
+          const group = entryGroup(movement);
+          if (group !== undefined) groupClaims[group]!.add(id);
           redGrants[id] = Number(onRed(movement));
           occupancy[movement.idx] = occupancy[movement.idx]! + 1;
         }
