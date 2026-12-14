@@ -27,7 +27,7 @@ import {
   type CrossedEnd,
 } from './crossings';
 import { junctionCorners } from './junctions';
-import { curbJoin, walkComponents, walkRoots, uncoveredCurb } from './walk-joins';
+import { bucketKey, curbJoin, walkComponents, walkRoots, uncoveredCurb } from './walk-joins';
 import { detailTest, type DetailArea } from './detail';
 import type { CompiledCity, CRoad } from './types';
 import type { PackedLines } from './walk-lines';
@@ -102,6 +102,8 @@ const SIDES = ['left', 'right'] as const;
 const SNAP_M = 4;
 const COVER_M = 12;
 const ACCESS_M = 150;
+/** TASK-523: a shape with this many points or more finds its probes near a target by index. */
+const INDEXED_POINTS = 32;
 export const emptyWalkGraph = (): WalkGraph => ({
   nodes: [],
   links: [],
@@ -934,6 +936,15 @@ export function compileWalk(source: City, city: CompiledCity, detail?: DetailAre
     const points = shape.kind === 'point' ? [shape.pos] : [...shape.ring, shape.ring[0]!];
     if (!keep(points[0]!)) return;
     const nearShape = shape.kind === 'polygon' ? prepareNearest(points) : undefined;
+    let pointTree: Flatbush | undefined;
+    const shapePoints = () => {
+      if (!pointTree) {
+        pointTree = new Flatbush(points.length);
+        for (const p of points) pointTree.add(p.x, p.y, p.x, p.y);
+        pointTree.finish();
+      }
+      return pointTree;
+    };
     let x0 = Infinity,
       y0 = Infinity,
       x1 = -Infinity,
@@ -978,17 +989,11 @@ export function compileWalk(source: City, city: CompiledCity, detail?: DetailAre
         box: [minX, minY, maxX, maxY],
         near,
       } = prepare(target);
-      const probes = nearShape
-        ? [...points, ...target.line.map((p) => nearShape(p).point)]
-        : points;
-      let previousProbe: Vec2 | undefined;
-      for (const a of probes) {
-        if (previousProbe?.x === a.x && previousProbe.y === a.y) continue;
-        previousProbe = a;
+      const probe = (a: Vec2) => {
         if (best && best.rank === rank) {
           const dx = Math.max(minX! - a.x, 0, a.x - maxX!),
             dy = Math.max(minY! - a.y, 0, a.y - maxY!);
-          if (dx * dx + dy * dy > limit2) continue;
+          if (dx * dx + dy * dy > limit2) return;
         }
         const n = near(a);
         if (
@@ -1004,9 +1009,37 @@ export function compileWalk(source: City, city: CompiledCity, detail?: DetailAre
           (checkEndpointLayer && layerAt(target, n.point) !== layer) ||
           !clear(a, n.point, layer)
         )
-          continue;
+          return;
         best = { target, j, a, b: n.point, away: n.away, rank };
         limit2 = (n.away + tolerance) ** 2;
+      };
+      // The probes, in order: the shape's points, then (a polygon) the target's points projected
+      // onto it; a probe that repeats the one before it is skipped.
+      // TASK-523: once this target's rank has a best, a large shape's points come from their
+      // index: those outside the target's box widened by the bound would fail the box test, and
+      // the bound only tightens here. The rest are tried in their order, as before (Lübeck's
+      // region: a park's every point was box-tested against each path in it).
+      if (best && best.rank === rank && !preferred && points.length >= INDEXED_POINTS) {
+        const r = Math.sqrt(limit2) * (1 + 1e-9) + 1e-9;
+        const hits = shapePoints().search(minX! - r, minY! - r, maxX! + r, maxY! + r);
+        for (const i of hits.sort((a, b) => a - b)) {
+          const a = points[i]!,
+            before = points[i - 1];
+          if (before?.x !== a.x || before.y !== a.y) probe(a);
+        }
+      } else
+        for (let i = 0; i < points.length; i++) {
+          const a = points[i]!,
+            before = points[i - 1];
+          if (before?.x !== a.x || before.y !== a.y) probe(a);
+        }
+      if (nearShape) {
+        let before = points.at(-1);
+        for (const p of target.line) {
+          const a = nearShape(p).point;
+          if (before?.x !== a.x || before.y !== a.y) probe(a);
+          before = a;
+        }
       }
     }
     if (!best) return;
@@ -1024,13 +1057,20 @@ export function compileWalk(source: City, city: CompiledCity, detail?: DetailAre
       layer,
     });
   };
-  const entrances = Object.values(source.walk?.nodes ?? {}).filter((n) => n.entrance?.placeId);
+  // A place's doors, in the mapped nodes' order (one pass, not one filter a place).
+  const entrances = new Map<string, NonNullable<City['walk']>['nodes'][string][]>();
+  for (const n of Object.values(source.walk?.nodes ?? {}))
+    if (n.entrance?.placeId) {
+      const doors = entrances.get(n.entrance.placeId);
+      if (doors) doors.push(n);
+      else entrances.set(n.entrance.placeId, [n]);
+    }
   for (const p of Object.values(source.places).sort((a, b) => a.id.localeCompare(b.id))) {
     const road =
       p.kind === 'gateway'
         ? city.roads[city.index.road.get(p.connectors[0]?.roadId ?? '')!]
         : undefined;
-    const doors = entrances.filter((n) => n.entrance!.placeId === p.id);
+    const doors = entrances.get(p.id) ?? [];
     const before = anchors.length;
     for (const d of doors) attach(p.id, 'places', { kind: 'point', pos: d.pos }, d.layer);
     if (anchors.length === before) attach(p.id, 'places', p.shape, road ? layerOf(road) : 0);
@@ -1410,16 +1450,16 @@ function addCrossingSpans(city: CompiledCity, graph: WalkGraph, layerOf: (r: CRo
 
 function materializeWalk(source: City, raw: Raw[], keep?: (p: Vec2) => boolean) {
   const graph = emptyWalkGraph();
-  const buckets = new Map<string, number[]>();
+  const buckets = new Map<number | string, number[]>();
   const nodeAt = (pos: Vec2, layer: number) => {
     const x = Math.floor(pos.x * 20),
       y = Math.floor(pos.y * 20);
     for (let dx = -1; dx <= 1; dx++)
       for (let dy = -1; dy <= 1; dy++)
-        for (const idx of buckets.get(`${x + dx}:${y + dy}:${layer}`) ?? [])
+        for (const idx of buckets.get(bucketKey(x + dx, y + dy, layer)) ?? [])
           if (distance(graph.nodes[idx]!.pos, pos) < 0.05) return idx;
     const idx = graph.nodes.length,
-      key = `${x}:${y}:${layer}`;
+      key = bucketKey(x, y, layer);
     graph.nodes.push({ idx, pos, layer, links: [], sourceIds: [] });
     const ids = buckets.get(key) ?? [];
     ids.push(idx);
