@@ -1,5 +1,12 @@
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import {
+  createWriteStream,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { basename, join, resolve } from 'node:path';
 import process from 'node:process';
 import { chromium, type CDPSession, type Page } from '@playwright/test';
@@ -44,7 +51,7 @@ import { bundledRegionFocus, bundledRegionWindows, windowFor } from '../src/proj
 //     --place <id>[,<id>...] [--rounds N] [--frames N] [--import] [--no-browser] [--no-sim]
 //     [--sim-until 9] [--url http://localhost:5199/] [--window full|<window id>] [--shots <dir>]
 //     [--headed] [--browser-sim <hour> [--browser-sim-s 120] [--browser-sim-speeds 5,20 [--worker-profile <prefix>]]] [--no-frames] [--cdp-port N] [--chrome-log <file>] [--trace-gc]
-//     [--switch-test <hour> [--switch-speed 0] [--opens 1] [--camera-s 180] [--alloc-profile <prefix>] [--live-profile <prefix>] [--cpu-profile <file>] [--camera-cpu-profile <file>] [--round-trips N] [--back-profile <file>] [--trips-cpu-profile <file>] [--camera-mode continuous] [--pan-out-m <m>] [--return-profile <file>]]
+//     [--switch-test <hour> [--switch-speed 0] [--opens 1] [--camera-s 180] [--alloc-profile <prefix>] [--live-profile <prefix>] [--cpu-profile <file>] [--camera-cpu-profile <file>] [--round-trips N] [--back-profile <file>] [--trips-cpu-profile <file>] [--camera-mode continuous] [--pan-out-m <m>] [--return-profile <file>] [--detail-move] [--snapshot-2d <file>]]
 // --shots saves a screenshot of each camera path (the flyover's at its end) to <dir>.
 // Without --url it builds the app in test mode and serves it on port 5199.
 
@@ -892,6 +899,48 @@ async function measureSwitch(
     }
     await phase('to 2D');
     await toggle.click();
+    // --detail-move: in 2D, in to street zoom and on until the walk detail moves (it moves only
+    // in 2D, at street zoom, 1.5 km on: TASK-523, the owner's pan, 2D and back).
+    if (args.includes('--detail-move')) {
+      const moves = () =>
+        answer(
+          page.evaluate(() =>
+            performance
+              .getEntriesByName('cityflows:detail-move')
+              .map((e) => Math.round(e.startTime))
+              .join(),
+          ),
+        );
+      const was = await moves();
+      await page.waitForTimeout(2000);
+      await page.mouse.move(cx, cy);
+      const steps: string[] = [];
+      let moved = false;
+      for (let k = 0; k < 24 && !moved; k++) {
+        if (k < 3) {
+          await page.mouse.wheel(0, -500);
+          steps.push('in');
+        } else {
+          await drag(-700, -250);
+          steps.push('pan');
+        }
+        await page.waitForTimeout(1500);
+        moved = (await moves()) !== was;
+      }
+      // The move's own wall time, once it has landed (its measure ends when the engine has it).
+      const landed = await answer(
+        page.waitForFunction(
+          () => performance.getEntriesByName('cityflows:detail-move')[0]?.duration,
+          null,
+          { timeout: 120_000, polling: 250 },
+        ),
+        130,
+      )
+        .then((h) => h.jsonValue())
+        .catch(() => null);
+      result.detailMove = { steps, moved, ms: landed === null ? null : Math.round(landed) };
+      await phase(`detail moved ${moved}`);
+    }
     await page.waitForTimeout(10_000);
     if (backSession) {
       const { profile: sampled } = await answer(backSession.send('HeapProfiler.stopSampling'));
@@ -899,6 +948,34 @@ async function measureSwitch(
       await backSession.detach();
     }
     await metrics();
+    // --snapshot-2d <file>: the page's heap snapshot in 2D after 3D (what 2D keeps of the 3D
+    // view), streamed to the file; the snapshot's own full collection splits live from garbage.
+    const snapshot2d = option('snapshot-2d');
+    if (snapshot2d) {
+      const snap = await page.context().newCDPSession(page);
+      const usage = async () =>
+        Object.fromEntries(
+          Object.entries(await snap.send('Runtime.getHeapUsage')).map(([k, v]) => [
+            k,
+            Math.round(Number(v) / 1e6),
+          ]),
+        );
+      const before = await usage();
+      const file = createWriteStream(snapshot2d);
+      snap.on('HeapProfiler.addHeapSnapshotChunk', ({ chunk }) => file.write(chunk));
+      await snap.send('HeapProfiler.enable');
+      await phase('snapshot');
+      const started = performance.now();
+      await snap.send('HeapProfiler.takeHeapSnapshot', { reportProgress: false });
+      await new Promise<void>((done) => file.end(done));
+      result.snapshot2d = {
+        before,
+        after: await usage(),
+        ms: Math.round(performance.now() - started),
+      };
+      console.info(id, 'snapshot in 2D', JSON.stringify(result.snapshot2d));
+      await snap.detach();
+    }
     // --return-profile <file>: what the switch back to 3D allocates over its first 15 s.
     const ret = option('return-profile');
     const returnSession = ret ? await page.context().newCDPSession(page) : undefined;
