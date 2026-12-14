@@ -16,8 +16,14 @@ export function walkStatesOn(from: Walk, to: Walk, states: SignalStates): Signal
     forTo.set(from, index);
     indices.set(to, forTo);
   }
+  // Every walk light asks with the same states each update: remapped once for all of them.
+  if (last?.states === states && last.index === index) return last.out;
   const walk = new Uint8Array(index.length);
   for (let i = 0; i < index.length; i++) walk[i] = index[i]! < 0 ? 0 : states.walk[index[i]!]!;
-  return { ...states, walk };
+  const out = { ...states, walk };
+  last = { states, index, out };
+  return out;
 }
 const indices = new WeakMap<Walk, WeakMap<Walk, Int32Array>>();
+/** The last remap, for the next light with the same states. */
+let last: { states: SignalStates; index: Int32Array; out: SignalStates } | undefined;
