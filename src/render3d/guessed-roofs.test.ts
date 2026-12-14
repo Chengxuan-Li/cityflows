@@ -16,15 +16,17 @@ const building = (x: number, w: number, d: number, extra: object = {}) =>
   ({ kind: 'area', class: 'building', rings: [box(x, w, d)], levels: 3, ...extra }) as never;
 /** Houses of many sizes, in a grid of blocks 30 m apart. */
 const houses = (n: number) =>
-  Array.from({ length: n }, (_, i) => ({
-    ...building(0, 6 + ((i * 7) % 13), 5 + ((i * 5) % 9), { levels: 2 + (i % 4) }),
-    rings: [
-      box(0, 6 + ((i * 7) % 13), 5 + ((i * 5) % 9)).map((p) => ({
-        x: p.x + (i % 13) * 30,
-        y: p.y + Math.floor(i / 13) * 30,
-      })),
-    ],
-  })) as never[];
+  Array.from({ length: n }, (_, i) =>
+    building((i % 13) * 30, 6 + ((i * 7) % 13), 5 + ((i * 5) % 9), {
+      levels: 2 + (i % 4),
+      rings: [
+        box(0, 6 + ((i * 7) % 13), 5 + ((i * 5) % 9)).map((p) => ({
+          x: p.x + (i % 13) * 30,
+          y: p.y + Math.floor(i / 13) * 30,
+        })),
+      ],
+    }),
+  );
 
 describe('guessed roofs', () => {
   it('leaves tagged, large, tall and hall buildings flat', () => {
@@ -213,7 +215,9 @@ describe('TASK-541 roof accessories', () => {
     const mapped = Array.from({ length: 30 }, (_, i) =>
       building(i * 30, 12, 9, { roof: { shape: 'gabled' } }),
     );
-    const churches = mapped.map((f: object) => ({ ...f, sub: 'church' }) as never);
+    const churches = mapped.map((_, i) =>
+      building(i * 30, 12, 9, { roof: { shape: 'gabled' }, sub: 'church' }),
+    );
     const count = (list: never[]) => {
       const parts = new Parts();
       for (const source of buildContext(list).roofs) modelRoof(source, 'tile', 1, parts, far);

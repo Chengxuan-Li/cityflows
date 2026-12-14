@@ -64,7 +64,7 @@ const palette: Record<Exclude<FinishName, 'plain'>, readonly number[]> = {
   concrete: [0x6d6762, 0x7b5249, 0x58544f, 0x83786c],
   metal: [0x8e9397, 0x737a80, 0x50565c],
   shingle: [0x5b5957, 0x6f6b65, 0x76655a, 0x4c4f54, 0x665248],
-  copper: [0x6d9583, 0x7ba08f],
+  copper: [0x5f8574, 0x6b8f7e],
   gravel: [0xa9a6a0, 0xb8b4ac, 0xc6c2ba],
   bitumen: [0x5d5e61, 0x6a6a6b],
   membrane: [0xcfcbc3, 0xbfc0bd],
@@ -201,7 +201,7 @@ export function roofFinish(
       ? slateRegionTile
       : palette[finish === 'plain' ? 'membrane' : finish];
   const colour =
-    (piece.roof?.colour && mutedMapped(piece.roof.colour)) ??
+    (piece.roof?.colour ? mutedMapped(piece.roof.colour) : undefined) ??
     colours[Math.floor(roofHash(seed, 2) * colours.length)]!;
   return { finish, colour, tone: roofHash(seed, 3) };
 }
