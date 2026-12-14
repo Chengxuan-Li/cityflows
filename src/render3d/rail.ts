@@ -25,7 +25,11 @@ import type { CompiledCity, CRoad } from '../network';
 import { railHeightAt, railHeights, type RailGraph, type RailHeights } from '../network/rail';
 import { cityGrades } from '../render/grades';
 import { bedWidthM, railGeometry, type RailShape } from '../render/rail-geometry';
-import { cachedWalkGeometry, walkShapesOfSteps } from '../render/walk-geometry';
+import {
+  cachedWalkGeometry,
+  walkShapesOfSteps,
+  WALK_PAVING_REACH_M,
+} from '../render/walk-geometry';
 import type { CityGeometry, Pick } from '../render/types';
 import { style, waterwayWidthM } from '../render/style';
 import { Floats } from './buffers';
@@ -676,7 +680,7 @@ function preparePassage(ring: Vec2[]) {
  * within a track's reach. The queries are at track samples, on deck cells (a bed's half width,
  * the deck and the closing of neighbouring decks out from a track: closing stays within its
  * radius of the band it closes), at pier feet and across embedded tram beds; a link's paving
- * stays within 2.5 m of its line (render/walk-geometry.ts `linksReach`). */
+ * stays within `WALK_PAVING_REACH_M` of its line. */
 function* trackWalkLinksSteps(city: CompiledCity) {
   const tracks = city.rail?.tracks ?? [];
   let n = 0;
@@ -698,7 +702,7 @@ function* trackWalkLinksSteps(city: CompiledCity) {
   }
   index.finish();
   yield;
-  const reach = 2.5;
+  const reach = WALK_PAVING_REACH_M;
   const links: CompiledCity['walk']['links'] = [];
   let done = 0;
   for (const link of city.walk.links) {

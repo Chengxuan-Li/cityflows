@@ -20,7 +20,12 @@ import {
 import type { Vec2 } from '../geo/vec2';
 import type { CompiledCity, CWalkLink } from '../network';
 import type { CityGeometry } from '../render/types';
-import { cachedWalkGeometry, walkShapesOfSteps, type WalkShape } from '../render/walk-geometry';
+import {
+  cachedWalkGeometry,
+  walkShapesOfSteps,
+  WALK_PAVING_REACH_M,
+  type WalkShape,
+} from '../render/walk-geometry';
 import { finish, type Steps } from './steps';
 import type { ContextAreaFeature, ContextFeature, HandrailSide } from '../schema';
 import { roadSurfaceAt, type cityHeights } from './heights';
@@ -169,8 +174,7 @@ export function footbridgeModelKept(heights: Heights): 'model' | 'canopies' | un
 /** TASK-523: the walk links the model needs (`modelSteps`): the ways it may draw (decks, stair
  * flights with handrails, bank cuts, ramps and covered ways) and those whose paving may lie under
  * a query about them. Its walk queries are at points on those ways' paving or at most 0.3 m
- * beyond its edge, and a link's paving stays within 2.5 m of its line (render/walk-geometry.ts
- * `linksReach`). */
+ * beyond its edge, and a link's paving stays within `WALK_PAVING_REACH_M` of its line. */
 function* modelWalkLinksSteps(city: CompiledCity, source: CityGeometry, heights: Heights) {
   const mapped = (l: CWalkLink) =>
     l.generated ? undefined : source.walk?.links[l.id.split('/')[0]!];
@@ -186,7 +190,7 @@ function* modelWalkLinksSteps(city: CompiledCity, source: CityGeometry, heights:
   });
   yield;
   if (!ways.length) return [];
-  const paving = 2.5;
+  const paving = WALK_PAVING_REACH_M;
   const index = new Flatbush(ways.length);
   for (const l of ways) index.add(...bounds(l.line, paving + 0.3 + 1));
   index.finish();
