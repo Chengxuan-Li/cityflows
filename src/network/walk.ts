@@ -3,7 +3,10 @@ import {
   cumulativeLengths,
   distance,
   headingAtDistance,
+  alongOnPolyline,
   nearestOnPolyline,
+  nearestOnPolylineInto,
+  type Nearest,
   offsetPolyline,
   pointAtDistance,
   pointInPolygon,
@@ -145,13 +148,16 @@ function spatial(lines: readonly Vec2[][]) {
  * TASK-523: the segments in typed columns and the query's state in a typed array, so a query
  * makes only its result (a walk-detail move asks some millions; numbers a closure keeps were a new
  * heap number at each write). Same arithmetic and tie-break as before. */
-function prepareNearest(line: Vec2[]) {
-  if (line.length < 8) return (p: Vec2) => nearestOnPolyline(line, p);
+function prepareNearest(line: Vec2[]): (p: Vec2, out?: Nearest) => Nearest {
+  // With `out`, the result is written there (TASK-523: a caller that keeps none of it).
+  if (line.length < 8)
+    return (p, out) => (out ? nearestOnPolylineInto(line, p, out) : nearestOnPolyline(line, p));
   // The segments of nonzero length: start, step, length, length squared, box.
   const kept: number[] = [];
   for (let i = 1; i < line.length; i++)
     if (line[i]!.x !== line[i - 1]!.x || line[i]!.y !== line[i - 1]!.y) kept.push(i - 1);
-  if (!kept.length) return (p: Vec2) => nearestOnPolyline(line, p);
+  if (!kept.length)
+    return (p, out) => (out ? nearestOnPolylineInto(line, p, out) : nearestOnPolyline(line, p));
   const n = kept.length;
   const ax = new Float64Array(n),
     ay = new Float64Array(n),
@@ -204,7 +210,13 @@ function prepareNearest(line: Vec2[]) {
     const ex = px - nx,
       ey = py - ny;
     if (ex * ex + ey * ey > away * away * (1 + 1e-9)) return false;
-    const d = Math.hypot(ex, ey);
+    // `Math.hypot` written out (`hypot2`, as in `pointInPolygon`).
+    const mx = Math.abs(ex),
+      my = Math.abs(ey),
+      max = mx > my ? mx : my;
+    const f = mx / max,
+      g = my / max;
+    const d = max > 0 && max < Infinity ? Math.sqrt(f * f + g * g) * max : Math.hypot(ex, ey);
     if (d < away || (d === away && i < index)) {
       state[2] = d;
       state[3] = t * slength[i]!;
@@ -214,7 +226,7 @@ function prepareNearest(line: Vec2[]) {
     }
     return false;
   };
-  return (p: Vec2) => {
+  return (p, out) => {
     state[0] = p.x;
     state[1] = p.y;
     state[2] = Infinity;
@@ -224,6 +236,15 @@ function prepareNearest(line: Vec2[]) {
     index = -1;
     tree.neighbors(p.x, p.y, 1, Infinity, visit);
     const i = index;
+    if (out) {
+      out.point.x = state[4]!;
+      out.point.y = state[5]!;
+      out.along = state[3]!;
+      out.away = state[2]!;
+      out.direction.x = sdx[i]! / slength[i]!;
+      out.direction.y = sdy[i]! / slength[i]!;
+      return out;
+    }
     return {
       point: { x: state[4]!, y: state[5]! },
       along: state[3]!,
@@ -443,7 +464,7 @@ export function* compileWalkSteps(
           pointAtDistance(edge, edgeLengths, Math.min(length, i * 2)),
         );
         return points.map((p) => {
-          const station = nearestOnPolyline(r.reference, p).along;
+          const station = alongOnPolyline(r.reference, p);
           const width = Math.max(
             0,
             ...bands.filter((s) => station >= s.fromM && station <= s.toM).map((s) => s.widthM),
@@ -1013,6 +1034,14 @@ export function* compileWalkSteps(
     const points = shape.kind === 'point' ? [shape.pos] : [...shape.ring, shape.ring[0]!];
     if (!keep(points[0]!)) return;
     const nearShape = shape.kind === 'polygon' ? prepareNearest(points) : undefined;
+    // TASK-523: the probes' and projections' results, written in place (`prepareNearest`).
+    const probed: Nearest = { point: { x: 0, y: 0 }, along: 0, away: 0, direction: { x: 1, y: 0 } };
+    const projected: Nearest = {
+      point: { x: 0, y: 0 },
+      along: 0,
+      away: 0,
+      direction: { x: 1, y: 0 },
+    };
     let pointTree: Flatbush | undefined;
     const shapePoints = () => {
       if (!pointTree) {
@@ -1072,7 +1101,7 @@ export function* compileWalkSteps(
             dy = Math.max(minY! - a.y, 0, a.y - maxY!);
           if (dx * dx + dy * dy > limit2) return;
         }
-        const n = near(a);
+        const n = near(a, probed);
         if (
           n.away > ACCESS_M ||
           (best &&
@@ -1087,7 +1116,7 @@ export function* compileWalkSteps(
           !clear(a, n.point, layer)
         )
           return;
-        best = { target, j, a, b: n.point, away: n.away, rank };
+        best = { target, j, a, b: { x: n.point.x, y: n.point.y }, away: n.away, rank };
         limit2 = (n.away + tolerance) ** 2;
       };
       // The probes, in order: the shape's points, then (a polygon) the target's points projected
@@ -1113,7 +1142,8 @@ export function* compileWalkSteps(
       if (nearShape) {
         let before = points.at(-1);
         for (const p of target.line) {
-          const a = nearShape(p).point;
+          const { x, y } = nearShape(p, projected).point;
+          const a = { x, y };
           if (before?.x !== a.x || before.y !== a.y) probe(a);
           before = a;
         }

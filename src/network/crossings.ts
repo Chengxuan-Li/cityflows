@@ -331,22 +331,32 @@ function mappedArm(city: CompiledCity, road: CRoad, atEnd: boolean, source?: Cro
   const arm = crossingArms(city, node).find((a) =>
     a.some((e) => e.road.idx === road.idx && e.atEnd === atEnd),
   )!;
-  return links.filter((link) =>
-    arm.some(
-      (e) =>
-        link.grade === e.road.grade &&
-        e.road.lanes.some((i) => {
-          const lane = city.lanes[i]!;
-          // TASK-277: lines whose boxes do not meet cannot cross (Philadelphia: 4.8 s of the first
-          // frame and again of the 3D build went to testing every mapped crossing against every lane).
-          if (!boxesMeet(link.box, laneBox(lane))) return false;
-          return polylineCrossings(link.line, lane.polyline).some((hit) => {
-            const s = e.atEnd ? lane.lengthM - hit.alongB : hit.alongB;
-            return s <= MAPPED_M && s <= lane.lengthM / 2;
-          });
-        }),
-    ),
-  );
+  // TASK-523: loops, not a closure for each link and arm road (a walk-detail move asks every
+  // road end of the region: half a gigabyte of closures); the same tests in the same order.
+  const found: typeof links = [];
+  for (const link of links) {
+    let crosses = false;
+    for (const e of arm) {
+      if (link.grade !== e.road.grade) continue;
+      for (const i of e.road.lanes) {
+        const lane = city.lanes[i]!;
+        // TASK-277: lines whose boxes do not meet cannot cross (Philadelphia: 4.8 s of the first
+        // frame and again of the 3D build went to testing every mapped crossing against every lane).
+        if (!boxesMeet(link.box, laneBox(lane))) continue;
+        for (const hit of polylineCrossings(link.line, lane.polyline)) {
+          const s = e.atEnd ? lane.lengthM - hit.alongB : hit.alongB;
+          if (s <= MAPPED_M && s <= lane.lengthM / 2) {
+            crosses = true;
+            break;
+          }
+        }
+        if (crosses) break;
+      }
+      if (crosses) break;
+    }
+    if (crosses) found.push(link);
+  }
+  return found;
 }
 
 /** TASK-217 (D1): how a road end's crossing is painted; it changes nothing else (place, span,
