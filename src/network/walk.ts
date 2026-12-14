@@ -3,7 +3,10 @@ import {
   cumulativeLengths,
   distance,
   headingAtDistance,
+  alongOnPolyline,
   nearestOnPolyline,
+  nearestOnPolylineInto,
+  type Nearest,
   offsetPolyline,
   pointAtDistance,
   pointInPolygon,
@@ -141,72 +144,112 @@ function spatial(lines: readonly Vec2[][]) {
   return tree;
 }
 
-/** Exact nearest-point queries for the repeated polygon/curb projections used by access. */
-function prepareNearest(line: Vec2[]) {
-  if (line.length < 8) return (p: Vec2) => nearestOnPolyline(line, p);
-  const segments = line
-    .slice(1)
-    .flatMap((b, i) => (b.x === line[i]!.x && b.y === line[i]!.y ? [] : [[line[i]!, b]]));
-  if (!segments.length) return (p: Vec2) => nearestOnPolyline(line, p);
-  const tree = spatial(segments);
-  const geometry = segments.map(([a, b]) => {
-    const dx = b!.x - a!.x,
-      dy = b!.y - a!.y,
+/** Exact nearest-point queries for the repeated polygon/curb projections used by access.
+ * TASK-523: the segments in typed columns and the query's state in a typed array, so a query
+ * makes only its result (a walk-detail move asks some millions; numbers a closure keeps were a new
+ * heap number at each write). Same arithmetic and tie-break as before. */
+function prepareNearest(line: Vec2[]): (p: Vec2, out?: Nearest) => Nearest {
+  // With `out`, the result is written there (TASK-523: a caller that keeps none of it).
+  if (line.length < 8)
+    return (p, out) => (out ? nearestOnPolylineInto(line, p, out) : nearestOnPolyline(line, p));
+  // The segments of nonzero length: start, step, length, length squared, box.
+  const kept: number[] = [];
+  for (let i = 1; i < line.length; i++)
+    if (line[i]!.x !== line[i - 1]!.x || line[i]!.y !== line[i - 1]!.y) kept.push(i - 1);
+  if (!kept.length)
+    return (p, out) => (out ? nearestOnPolylineInto(line, p, out) : nearestOnPolyline(line, p));
+  const n = kept.length;
+  const ax = new Float64Array(n),
+    ay = new Float64Array(n),
+    sdx = new Float64Array(n),
+    sdy = new Float64Array(n),
+    slength = new Float64Array(n),
+    square = new Float64Array(n),
+    box = new Float64Array(n * 4);
+  const tree = new Flatbush(n);
+  for (const [i, k] of kept.entries()) {
+    const a = line[k]!,
+      b = line[k + 1]!;
+    const dx = b.x - a.x,
+      dy = b.y - a.y,
       length = Math.hypot(dx, dy);
+    ax[i] = a.x;
+    ay[i] = a.y;
+    sdx[i] = dx;
+    sdy[i] = dy;
+    slength[i] = length;
+    square[i] = length ** 2;
+    box[i * 4] = Math.min(a.x, b.x);
+    box[i * 4 + 1] = Math.min(a.y, b.y);
+    box[i * 4 + 2] = Math.max(a.x, b.x);
+    box[i * 4 + 3] = Math.max(a.y, b.y);
+    tree.add(box[i * 4]!, box[i * 4 + 1]!, box[i * 4 + 2]!, box[i * 4 + 3]!);
+  }
+  tree.finish();
+  // The query point, the best distance, its station and point.
+  const state = new Float64Array(6);
+  let index = -1;
+  // Best-first over segment boxes: stop once a box is farther than the best exact distance.
+  // Same result and tie-break (lowest index) as scanning every segment (lead, TASK-110 merge:
+  // a radius box search cost Sindelfingen's compile 8 times main's).
+  const visit = (i: number) => {
+    const px = state[0]!,
+      py = state[1]!,
+      away = state[2]!;
+    const dx = Math.max(box[i * 4]! - px, 0, px - box[i * 4 + 2]!),
+      dy = Math.max(box[i * 4 + 1]! - py, 0, py - box[i * 4 + 3]!);
+    if (dx * dx + dy * dy > away * away) return true;
+    const t = Math.max(
+      0,
+      Math.min(1, ((px - ax[i]!) * sdx[i]! + (py - ay[i]!) * sdy[i]!) / square[i]!),
+    );
+    const nx = ax[i]! + t * sdx[i]!,
+      ny = ay[i]! + t * sdy[i]!;
+    // TASK-523: a squared distance well past the best cannot win; Math.hypot (slow, and the
+    // distance compared) only for the rest.
+    const ex = px - nx,
+      ey = py - ny;
+    if (ex * ex + ey * ey > away * away * (1 + 1e-9)) return false;
+    // `Math.hypot` written out (`hypot2`, as in `pointInPolygon`).
+    const mx = Math.abs(ex),
+      my = Math.abs(ey),
+      max = mx > my ? mx : my;
+    const f = mx / max,
+      g = my / max;
+    const d = max > 0 && max < Infinity ? Math.sqrt(f * f + g * g) * max : Math.hypot(ex, ey);
+    if (d < away || (d === away && i < index)) {
+      state[2] = d;
+      state[3] = t * slength[i]!;
+      state[4] = nx;
+      state[5] = ny;
+      index = i;
+    }
+    return false;
+  };
+  return (p, out) => {
+    state[0] = p.x;
+    state[1] = p.y;
+    state[2] = Infinity;
+    state[3] = 0;
+    state[4] = 0;
+    state[5] = 0;
+    index = -1;
+    tree.neighbors(p.x, p.y, 1, Infinity, visit);
+    const i = index;
+    if (out) {
+      out.point.x = state[4]!;
+      out.point.y = state[5]!;
+      out.along = state[3]!;
+      out.away = state[2]!;
+      out.direction.x = sdx[i]! / slength[i]!;
+      out.direction.y = sdy[i]! / slength[i]!;
+      return out;
+    }
     return {
-      a: a!,
-      dx,
-      dy,
-      length,
-      square: length ** 2,
-      box: [Math.min(a!.x, b!.x), Math.min(a!.y, b!.y), Math.max(a!.x, b!.x), Math.max(a!.y, b!.y)],
-    };
-  });
-  return (p: Vec2) => {
-    // Best-first over segment boxes: stop once a box is farther than the best exact distance.
-    // Same result and tie-break (lowest index) as scanning every segment (lead, TASK-110 merge:
-    // a radius box search cost Sindelfingen's compile 8 times main's).
-    let index = -1,
-      away = Infinity,
-      along = 0,
-      x = 0,
-      y = 0;
-    tree.neighbors(p.x, p.y, 1, Infinity, (i) => {
-      const segment = geometry[i]!;
-      const [x0, y0, x1, y1] = segment.box;
-      const dx = Math.max(x0! - p.x, 0, p.x - x1!),
-        dy = Math.max(y0! - p.y, 0, p.y - y1!);
-      if (dx * dx + dy * dy > away * away) return true;
-      const t = Math.max(
-        0,
-        Math.min(
-          1,
-          ((p.x - segment.a.x) * segment.dx + (p.y - segment.a.y) * segment.dy) / segment.square,
-        ),
-      );
-      const nx = segment.a.x + t * segment.dx,
-        ny = segment.a.y + t * segment.dy;
-      // TASK-523: a squared distance well past the best cannot win; Math.hypot (slow, and the
-      // distance compared) only for the rest.
-      const ex = p.x - nx,
-        ey = p.y - ny;
-      if (ex * ex + ey * ey > away * away * (1 + 1e-9)) return false;
-      const d = Math.hypot(ex, ey);
-      if (d < away || (d === away && i < index)) {
-        away = d;
-        x = nx;
-        y = ny;
-        along = t * segment.length;
-        index = i;
-      }
-      return false;
-    });
-    const segment = geometry[index]!;
-    return {
-      point: { x, y },
-      along,
-      away,
-      direction: { x: segment.dx / segment.length, y: segment.dy / segment.length },
+      point: { x: state[4]!, y: state[5]! },
+      along: state[3]!,
+      away: state[2]!,
+      direction: { x: sdx[i]! / slength[i]!, y: sdy[i]! / slength[i]! },
     };
   };
 }
@@ -322,33 +365,38 @@ export function* compileWalkSteps(
   };
   yield 'road tree';
   const roadTree = spatial(city.roads.map((r) => r.reference));
+  // TASK-523: a loop over the hits, not a closure each call (a walk-detail move asks millions).
   const clear = (a: Vec2, b: Vec2, layer: number) => {
     const length = distance(a, b);
-    return roadTree
-      .search(Math.min(a.x, b.x), Math.min(a.y, b.y), Math.max(a.x, b.x), Math.max(a.y, b.y))
-      .every((i) => {
-        const r = city.roads[i];
-        // Access may cross a driveway/service aisle; an ordinary street needs a crossing.
-        if (!r || r.roadClass === 'service' || layerOf(r) !== layer) return true;
-        // polylineCrossings([a, b], reference) without its cumulative lengths of the reference.
-        const ref = r.reference;
-        for (let j = 1; j < ref.length; j++) {
-          const p = ref[j - 1]!,
-            q = ref[j]!;
-          if (
-            Math.max(a.x, b.x) < Math.min(p.x, q.x) ||
-            Math.max(p.x, q.x) < Math.min(a.x, b.x) ||
-            Math.max(a.y, b.y) < Math.min(p.y, q.y) ||
-            Math.max(p.y, q.y) < Math.min(a.y, b.y)
-          )
-            continue;
-          const point = segmentIntersection(a, b, p, q);
-          if (!point) continue;
-          const along = distance(a, point);
-          if (along > 0.2 && along < length - 0.2) return false;
-        }
-        return true;
-      });
+    const hits = roadTree.search(
+      Math.min(a.x, b.x),
+      Math.min(a.y, b.y),
+      Math.max(a.x, b.x),
+      Math.max(a.y, b.y),
+    );
+    for (const i of hits) {
+      const r = city.roads[i];
+      // Access may cross a driveway/service aisle; an ordinary street needs a crossing.
+      if (!r || r.roadClass === 'service' || layerOf(r) !== layer) continue;
+      // polylineCrossings([a, b], reference) without its cumulative lengths of the reference.
+      const ref = r.reference;
+      for (let j = 1; j < ref.length; j++) {
+        const p = ref[j - 1]!,
+          q = ref[j]!;
+        if (
+          Math.max(a.x, b.x) < Math.min(p.x, q.x) ||
+          Math.max(p.x, q.x) < Math.min(a.x, b.x) ||
+          Math.max(a.y, b.y) < Math.min(p.y, q.y) ||
+          Math.max(p.y, q.y) < Math.min(a.y, b.y)
+        )
+          continue;
+        const point = segmentIntersection(a, b, p, q);
+        if (!point) continue;
+        const along = distance(a, point);
+        if (along > 0.2 && along < length - 0.2) return false;
+      }
+    }
+    return true;
   };
 
   yield 'mapped tree';
@@ -416,7 +464,7 @@ export function* compileWalkSteps(
           pointAtDistance(edge, edgeLengths, Math.min(length, i * 2)),
         );
         return points.map((p) => {
-          const station = nearestOnPolyline(r.reference, p).along;
+          const station = alongOnPolyline(r.reference, p);
           const width = Math.max(
             0,
             ...bands.filter((s) => station >= s.fromM && station <= s.toM).map((s) => s.widthM),
@@ -986,6 +1034,14 @@ export function* compileWalkSteps(
     const points = shape.kind === 'point' ? [shape.pos] : [...shape.ring, shape.ring[0]!];
     if (!keep(points[0]!)) return;
     const nearShape = shape.kind === 'polygon' ? prepareNearest(points) : undefined;
+    // TASK-523: the probes' and projections' results, written in place (`prepareNearest`).
+    const probed: Nearest = { point: { x: 0, y: 0 }, along: 0, away: 0, direction: { x: 1, y: 0 } };
+    const projected: Nearest = {
+      point: { x: 0, y: 0 },
+      along: 0,
+      away: 0,
+      direction: { x: 1, y: 0 },
+    };
     let pointTree: Flatbush | undefined;
     const shapePoints = () => {
       if (!pointTree) {
@@ -1008,9 +1064,9 @@ export function* compileWalkSteps(
     // The shape's box gap to a target's box, squared: no probe (each lies in the shape's box)
     // comes nearer the target.
     const gap = (j: number) => {
-      const [tx0, ty0, tx1, ty1] = boxOf(raw[j]!) as [number, number, number, number];
-      const dx = Math.max(tx0 - x1, 0, x0 - tx1),
-        dy = Math.max(ty0 - y1, 0, y0 - ty1);
+      const box = boxOf(raw[j]!);
+      const dx = Math.max(box[0]! - x1, 0, x0 - box[2]!),
+        dy = Math.max(box[1]! - y1, 0, y0 - box[3]!);
       return dx * dx + dy * dy;
     };
     // TASK-287: the access is the valid probe of least rank, then distance, then target index
@@ -1045,7 +1101,7 @@ export function* compileWalkSteps(
             dy = Math.max(minY! - a.y, 0, a.y - maxY!);
           if (dx * dx + dy * dy > limit2) return;
         }
-        const n = near(a);
+        const n = near(a, probed);
         if (
           n.away > ACCESS_M ||
           (best &&
@@ -1060,7 +1116,7 @@ export function* compileWalkSteps(
           !clear(a, n.point, layer)
         )
           return;
-        best = { target, j, a, b: n.point, away: n.away, rank };
+        best = { target, j, a, b: { x: n.point.x, y: n.point.y }, away: n.away, rank };
         limit2 = (n.away + tolerance) ** 2;
       };
       // The probes, in order: the shape's points, then (a polygon) the target's points projected
@@ -1086,7 +1142,8 @@ export function* compileWalkSteps(
       if (nearShape) {
         let before = points.at(-1);
         for (const p of target.line) {
-          const a = nearShape(p).point;
+          const { x, y } = nearShape(p, projected).point;
+          const a = { x, y };
           if (before?.x !== a.x || before.y !== a.y) probe(a);
           before = a;
         }

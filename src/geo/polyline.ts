@@ -537,8 +537,16 @@ function nearBoundary(p: Vec2, ring: readonly Vec2[], margin: number): boolean {
 
 /** The point of a polyline nearest to `p`, its distance along the polyline, and the direction
  * of the segment it lies on (at a vertex, the segment ending there). */
-export function nearestOnPolyline(points: readonly Vec2[], p: Vec2) {
-  let best = { point: points[0]!, along: 0, away: Infinity, direction: { x: 1, y: 0 } };
+function nearestCore(points: readonly Vec2[], p: Vec2): boolean {
+  // TASK-523: the best so far in plain numbers, its objects made once at the end (a walk-detail
+  // move asks this some millions of times); the same arithmetic as a point object per segment.
+  let found = false,
+    bestX = 0,
+    bestY = 0,
+    bestAlong = 0,
+    bestAway = Infinity,
+    bestDx = 1,
+    bestDy = 0;
   let run = 0;
   for (let i = 1; i < points.length; i++) {
     const a = points[i - 1]!,
@@ -550,18 +558,79 @@ export function nearestOnPolyline(points: readonly Vec2[], p: Vec2) {
       length === 0
         ? 0
         : Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / length ** 2));
-    const point = { x: a.x + t * dx, y: a.y + t * dy };
-    const away = distance(p, point);
-    if (away < best.away && length > 0)
-      best = {
-        point,
-        along: run + t * length,
-        away,
-        direction: { x: dx / length, y: dy / length },
-      };
+    const x = a.x + t * dx,
+      y = a.y + t * dy;
+    // `Math.hypot` written out (`hypot2`, as in `pointInPolygon`): the builtin's result is a new
+    // heap number each call.
+    const ex = x - p.x,
+      ey = y - p.y;
+    const mx = Math.abs(ex),
+      my = Math.abs(ey),
+      max = mx > my ? mx : my;
+    const f = mx / max,
+      g = my / max;
+    const away = max > 0 && max < Infinity ? Math.sqrt(f * f + g * g) * max : Math.hypot(ex, ey);
+    if (away < bestAway && length > 0) {
+      found = true;
+      bestX = x;
+      bestY = y;
+      bestAlong = run + t * length;
+      bestAway = away;
+      bestDx = dx / length;
+      bestDy = dy / length;
+    }
     run += length;
   }
-  return best;
+  nearestBest[0] = bestX;
+  nearestBest[1] = bestY;
+  nearestBest[2] = bestAlong;
+  nearestBest[3] = bestAway;
+  nearestBest[4] = bestDx;
+  nearestBest[5] = bestDy;
+  return found;
+}
+
+/** `nearestCore`'s best: point x, y, station, distance, direction x, y. */
+const nearestBest = new Float64Array(6);
+
+/** A point of a polyline nearest another (`nearestOnPolyline`). */
+export interface Nearest {
+  point: Vec2;
+  along: number;
+  away: number;
+  direction: Vec2;
+}
+
+export function nearestOnPolyline(points: readonly Vec2[], p: Vec2): Nearest {
+  if (!nearestCore(points, p))
+    return { point: points[0]!, along: 0, away: Infinity, direction: { x: 1, y: 0 } };
+  return {
+    point: { x: nearestBest[0]!, y: nearestBest[1]! },
+    along: nearestBest[2]!,
+    away: nearestBest[3]!,
+    direction: { x: nearestBest[4]!, y: nearestBest[5]! },
+  };
+}
+
+/** TASK-523: `nearestOnPolyline` written into `out` (its point and direction objects too), for a
+ * caller that keeps none of it past its next call. */
+export function nearestOnPolylineInto(points: readonly Vec2[], p: Vec2, out: Nearest): Nearest {
+  if (!nearestCore(points, p)) {
+    out.point.x = points[0]?.x ?? NaN;
+    out.point.y = points[0]?.y ?? NaN;
+    out.along = 0;
+    out.away = Infinity;
+    out.direction.x = 1;
+    out.direction.y = 0;
+    return out;
+  }
+  out.point.x = nearestBest[0]!;
+  out.point.y = nearestBest[1]!;
+  out.along = nearestBest[2]!;
+  out.away = nearestBest[3]!;
+  out.direction.x = nearestBest[4]!;
+  out.direction.y = nearestBest[5]!;
+  return out;
 }
 
 /** TASK-523: `nearestOnPolyline(points, p).along`, the same arithmetic with `Math.hypot` written
