@@ -20,7 +20,7 @@ import {
 import type { Vec2 } from '../geo/vec2';
 import type { CompiledCity, CWalkLink } from '../network';
 import type { CityGeometry } from '../render/types';
-import { walkGeometrySteps, walkShapesOfSteps, type WalkShape } from '../render/walk-geometry';
+import { cachedWalkGeometry, walkShapesOfSteps, type WalkShape } from '../render/walk-geometry';
 import { finish, type Steps } from './steps';
 import type { ContextAreaFeature, ContextFeature, HandrailSide } from '../schema';
 import { roadSurfaceAt, type cityHeights } from './heights';
@@ -166,13 +166,50 @@ export function footbridgeModelKept(heights: Heights): 'model' | 'canopies' | un
   return kept?.model ? 'model' : kept && 'canopies';
 }
 
+/** TASK-523: the walk links the model needs (`modelSteps`): the ways it may draw (decks, stair
+ * flights with handrails, bank cuts, ramps and covered ways) and those whose paving may lie under
+ * a query about them. Its walk queries are at points on those ways' paving or at most 0.3 m
+ * beyond its edge, and a link's paving stays within 2.5 m of its line (render/walk-geometry.ts
+ * `linksReach`). */
+function* modelWalkLinksSteps(city: CompiledCity, source: CityGeometry, heights: Heights) {
+  const mapped = (l: CWalkLink) =>
+    l.generated ? undefined : source.walk?.links[l.id.split('/')[0]!];
+  const ways = city.walk.links.filter((l) => {
+    const way = mapped(l);
+    return (
+      isFootbridge(city, l) ||
+      heights.bankDips.has(l.idx) ||
+      heights.rampLinks.has(l.idx) ||
+      way?.covered === true ||
+      (l.kind === 'steps' && !!way?.handrail)
+    );
+  });
+  yield;
+  if (!ways.length) return [];
+  const paving = 2.5;
+  const index = new Flatbush(ways.length);
+  for (const l of ways) index.add(...bounds(l.line, paving + 0.3 + 1));
+  index.finish();
+  const links: CWalkLink[] = [];
+  let done = 0;
+  for (const l of city.walk.links) {
+    if (++done % 2048 === 0) yield;
+    if (index.search(...bounds(l.line, paving)).length) links.push(l);
+  }
+  return links;
+}
+
 /** The footbridge model (walk shapes, floors, canopies), a piece at a time (steps.ts): on a
  * large place the walk shapes under it held the 3D build's longest task, 3.4 s (TASK-523). */
 function* modelSteps(city: CompiledCity, source: CityGeometry, heights: Heights): Steps<Model> {
   const cached = models.get(heights);
   if (cached?.source === source && cached.model) return cached.model;
   const ground = (p: Vec2) => heights.terrain.groundAt(p.x, p.y);
-  const shapes = yield* walkGeometrySteps(city, source);
+  // TASK-523: the model draws and asks about the walk only on and beside its ways; the whole
+  // walk's shapes come after the first frame.
+  const shapes =
+    cachedWalkGeometry(city, source) ??
+    (yield* walkShapesOfSteps(city, source, yield* modelWalkLinksSteps(city, source, heights)));
   let done = 0;
   const floors: Floor[] = [];
   const bridges: Way[] = [],

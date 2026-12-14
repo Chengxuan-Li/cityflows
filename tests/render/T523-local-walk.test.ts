@@ -7,6 +7,7 @@ import { withRoundaboutIslands } from '../../src/render/islands';
 import { paintedCity } from '../../src/render/road-paint';
 import { forgetWalkGeometry, walkGeometry } from '../../src/render/walk-geometry';
 import { cityHeights } from '../../src/render3d/heights';
+import { buildFootbridges } from '../../src/render3d/footbridges';
 import { buildRail } from '../../src/render3d/rail';
 import { limit } from '../timeouts';
 
@@ -48,6 +49,27 @@ test.each(['freiburg', 'luebeck'] as const)(
       b = buffers(whole.group);
     expect(a.map(([k]) => k)).toEqual(b.map(([k]) => k));
     for (let i = 0; i < a.length; i++) expect(a[i]![1], a[i]![0]).toEqual(b[i]![1]);
+  },
+  limit(240_000),
+);
+
+// TASK-523: the footbridge model takes the walk on and beside its ways only: its buffers are those
+// it made with the whole walk's.
+test.each(['freiburg', 'luebeck'] as const)(
+  '%s: the footbridges with the walk near their ways are the footbridges with the whole walk',
+  async (id) => {
+    const { city, source } = await open(id);
+    forgetWalkGeometry(city);
+    const local = buildFootbridges(city, source, cityHeights(city, source));
+    walkGeometry(city, source);
+    const whole = buildFootbridges(city, source, cityHeights(city, source));
+    forgetWalkGeometry(city);
+    const a = buffers(local.group),
+      b = buffers(whole.group);
+    expect(a.map(([k]) => k)).toEqual(b.map(([k]) => k));
+    expect(a.reduce((n, [, v]) => n + v.length, 0)).toBeGreaterThan(0);
+    for (let i = 0; i < a.length; i++) expect(a[i]![1], a[i]![0]).toEqual(b[i]![1]);
+    expect(local.opensGround).toBe(whole.opensGround);
   },
   limit(240_000),
 );
