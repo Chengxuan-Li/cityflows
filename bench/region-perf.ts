@@ -514,6 +514,7 @@ async function measureSwitch(
     if (
       text.startsWith('[3d-build]') ||
       text.startsWith('[3d-step]') ||
+      text.startsWith('[3d-programs]') ||
       text.startsWith('[longtask]') ||
       text.startsWith('[phase]')
     )

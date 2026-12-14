@@ -823,6 +823,7 @@ export class Scene3D {
     }
     stage('start');
     yield 'released';
+    const warmed = new Set<Object3D>();
     this.city = city;
     // TASK-523: a place compiled by detail is built round the camera (render/focus.ts).
     this.focus = city.detail ? focusAround(this.focusAim()) : undefined;
@@ -1042,6 +1043,7 @@ export class Scene3D {
       : undefined;
     yield 'far water';
     this.addGround(geometry, false, wideGround, farWater);
+    yield* this.warmProgramsSteps(warmed, 'ground');
     stage('ground');
     yield;
     if (this.focus) yield* this.addFarSteps(city, renderedSource, geometry);
@@ -1142,6 +1144,7 @@ export class Scene3D {
     this.applyCasters();
     this.lightKey = '';
     this.applyLight();
+    yield* this.warmProgramsSteps(warmed, 'end');
     this.compilePending = true;
     stage('end');
     if (stages.length) this.canvas.dataset.buildStages = JSON.stringify(stages);
@@ -1393,6 +1396,35 @@ export class Scene3D {
     }
     const asphalt = this.addFocusMesh(geometry.surfaces, style.asphalt, !terrain.grid);
     asphalt.material.map = surfaceTexture('asphalt');
+  }
+
+  /** Phase E (TASK-523): requests the programs of the scene's parts not yet requested, a part a
+   * step, while the build goes on. With KHR_parallel_shader_compile the GPU process compiles them
+   * meanwhile; the first frame's compile (`compilePending`) then finds them made instead of
+   * waiting on each (0.58 s of its 1.2 s on the Lübeck region). */
+  private *warmProgramsSteps(warmed: Set<Object3D>, label: string) {
+    let busy = 0;
+    const before = this.renderer.info.programs?.length ?? 0;
+    const parts = [
+      ...this.content.children,
+      ...this.scene.children.filter((c) => c !== this.content),
+    ];
+    for (const part of parts) {
+      if (warmed.has(part) || !part.visible) continue;
+      warmed.add(part);
+      const start = performance.now();
+      this.renderer.compile(part, this.camera, this.scene);
+      busy += performance.now() - start;
+      yield;
+    }
+    if (import.meta.env.MODE === 'test')
+      console.debug(
+        '[3d-programs]',
+        label,
+        Math.round(busy),
+        before,
+        this.renderer.info.programs?.length ?? 0,
+      );
   }
 
   /** Trees, street furniture, night lights, slabs and paint. */
@@ -3446,18 +3478,33 @@ export class Scene3D {
     // TASK-206: a rebuilt scene's programs are all requested before the draw, so the GPU process
     // compiles them in parallel; the draw alone compiles and waits for them one at a time (Freiburg's
     // first 3D frame: 0.33 s instead of 0.53 s).
+    // Test builds log the programs a compile made, its time and the draw's after it.
+    const compiled =
+      this.compilePending && import.meta.env.MODE === 'test'
+        ? { start: performance.now(), before: this.renderer.info.programs?.length ?? 0, ms: 0 }
+        : undefined;
     if (this.compilePending) {
       if (framed) this.styles.compileFrame(this.scene);
       else this.renderer.compile(this.scene, this.camera);
       this.styles.compile(this.scene, this.styleParts());
     }
     this.compilePending = false;
+    if (compiled) compiled.ms = performance.now() - compiled.start;
     const draw = () => {
       this.clouds.draw(this.renderer, this.camera);
       this.drawScene();
     };
     if (import.meta.env.MODE === 'test') this.timeGpu(draw);
     else draw();
+    if (compiled)
+      console.debug(
+        '[3d-programs]',
+        framed ? 'draw framed' : 'draw',
+        Math.round(compiled.ms),
+        Math.round(performance.now() - compiled.start - compiled.ms),
+        compiled.before,
+        this.renderer.info.programs?.length ?? 0,
+      );
     for (const dispose of this.retired.splice(0)) dispose();
     if (import.meta.env.MODE === 'test') {
       this.canvas.dataset.railPaint = cachedRail ? 'cached' : 'mesh';
