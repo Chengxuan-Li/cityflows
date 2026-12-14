@@ -50,8 +50,10 @@ import { bundledRegionFocus, bundledRegionWindows, windowFor } from '../src/proj
 //   node --experimental-strip-types --import ./bench/register.ts bench/region-perf.ts <out-dir>
 //     --place <id>[,<id>...] [--rounds N] [--frames N] [--import] [--no-browser] [--no-sim]
 //     [--sim-until 9] [--url http://localhost:5199/] [--window full|<window id>] [--shots <dir>]
-//     [--headed] [--browser-sim <hour> [--browser-sim-s 120] [--browser-sim-speeds 5,20 [--worker-profile <prefix>]]] [--no-frames] [--cdp-port N] [--chrome-log <file>] [--trace-gc]
+//     [--headed] [--channel chrome] [--browser-sim <hour> [--browser-sim-s 120] [--browser-sim-speeds 5,20 [--worker-profile <prefix>]]] [--no-frames] [--cdp-port N] [--chrome-log <file>] [--trace-gc]
 //     [--switch-test <hour> [--switch-speed 0] [--opens 1] [--camera-s 180] [--alloc-profile <prefix>] [--live-profile <prefix>] [--cpu-profile <file>] [--camera-cpu-profile <file>] [--round-trips N] [--back-profile <file>] [--trips-cpu-profile <file>] [--camera-mode continuous] [--pan-out-m <m>] [--return-profile <file>] [--detail-move] [--snapshot-2d <file>] [--collect-before-switch <opens>] [--build-idle-ms <ms>]]
+// --channel chrome: the installed stock Chrome instead of Playwright's Chromium (the owner's browser,
+// whose V8 heap limit is lower: 3760 MB against 4396 MB on this machine), same flags.
 // --shots saves a screenshot of each camera path (the flyover's at its end) to <dir>.
 // Without --url it builds the app in test mode and serves it on port 5199.
 
@@ -1346,6 +1348,7 @@ async function main() {
   }
   const browser = browserWanted
     ? await chromium.launch({
+        ...(option('channel') ? { channel: option('channel') } : {}),
         // --headed: a visible window, as the owner's Chrome runs (the acceptance runs are headed).
         headless: !args.includes('--headed'),
         args: [
