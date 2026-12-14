@@ -1087,9 +1087,10 @@ Each toward full detail and speed; each easy to revisit.
       detail move. Committed size alone does not separate the opens that lived: page plus
       worker reached 4,060 to 4,172 MB in all four (rt5, rt6 lived; rt6b, rt7 died), in the
       load and after the switch. What does is the trace's "last resort" collections: none in
-      the opens that lived, 2 in rt6b and 7 in rt7, each after an allocation-failure
-      collection that freed under 5%. Allocation-failure collections that do free space are
-      ordinary (7 to 11 in every open). The gate is now:
+      the opens that lived, 2 in rt6b and 7 in rt7, each after a full allocation-failure
+      collection that freed under 5% (1 in rt6b, 6 in rt7, none in the opens that lived). Full
+      allocation-failure collections that do free space are ordinary (4 to 15 in every open).
+      The gate is now:
       - **Hard:** no "last resort" collection on the page or the worker anywhere in the open
         (the trace records them while CDP is blind).
       - **Hard:** the live sum, page plus worker after each one's last full mark-compact, under
