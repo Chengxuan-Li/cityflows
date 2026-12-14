@@ -83,6 +83,17 @@ export function* walkGeometrySteps(
   return shapes;
 }
 
+/** TASK-523: the whole walk's shapes if they are made already (`walkGeometrySteps`). */
+export function cachedWalkGeometry(
+  city: CompiledCity,
+  source?: CityGeometry,
+): WalkShape[] | undefined {
+  const cached = walkShapes.get(city);
+  return cached && cached.features === source?.context?.features && cached.links === city.walk.links
+    ? cached.shapes
+    : undefined;
+}
+
 /** TASK-523: the shapes of `links` alone (a few footbridge decks), as `walkGeometrySteps` makes
  * them but clipped only by the obstacles near them, so in another order (the same paving); not
  * cached. A link the walk does not draw, or whose shape clips away, has none. */
