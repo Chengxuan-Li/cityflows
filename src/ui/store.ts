@@ -415,6 +415,8 @@ export const useAppStore = create<AppState>((set, get) => {
   let simFocus: { engine: EngineClient; bounds: Bounds } | null = null;
   /** TASK-523: how far the view's centre goes from the walk detail's middle before it moves. */
   const DETAIL_MOVE_M = 1500;
+  /** TASK-523: the milliseconds a frame the moved walk detail's compile takes. */
+  const DETAIL_STEP_MS = 8;
 
   async function loadSession(opened: Project) {
     // The engine's worker loads its code while the city compiles (TASK-198).
@@ -567,19 +569,30 @@ export const useAppStore = create<AppState>((set, get) => {
       if (!run.stale && session.loadedCompiled !== session.compiled) return;
       movingDetail = true;
       const started = performance.now();
-      const compiled = session.editor.moveDetail(detailAround(centre));
-      const moved = run.stale ? Promise.resolve() : session.engine.patch(compiled);
-      set({
-        session: {
-          ...session,
-          compiled,
-          loadedCompiled: run.stale ? session.loadedCompiled : compiled,
-        },
-      });
-      void moved
-        .then(() => {
-          performance.clearMeasures('cityflows:detail-move');
-          performance.measure('cityflows:detail-move', { start: started, end: performance.now() });
+      // TASK-523: the new walk compiles a few milliseconds a frame; until it is done the page and
+      // the worker both keep the old one. Then, in one step, the worker is sent the new walk and
+      // the session takes it: snapshots asked for after that are answered behind the patch.
+      const steps = session.editor.moveDetailSteps(detailAround(centre));
+      void inFrames(steps, DETAIL_STEP_MS, () => get().session?.editor !== session.editor)
+        .then((compiled) => {
+          const now = get().session;
+          const nowRun = get().run;
+          if (!compiled || !now || !nowRun || now.compiled !== session.compiled) return;
+          const moved = nowRun.stale ? Promise.resolve() : now.engine.patch(compiled);
+          set({
+            session: {
+              ...now,
+              compiled,
+              loadedCompiled: nowRun.stale ? now.loadedCompiled : compiled,
+            },
+          });
+          return moved.then(() => {
+            performance.clearMeasures('cityflows:detail-move');
+            performance.measure('cityflows:detail-move', {
+              start: started,
+              end: performance.now(),
+            });
+          });
         })
         .catch((error) => get().reportError(error))
         .finally(() => (movingDetail = false));
@@ -1162,4 +1175,34 @@ declare global {
       openGenerated(options: GeneratedCityOptions): Promise<void>;
     };
   }
+}
+
+/** TASK-523: runs `steps` for up to `budgetMs` an animation frame (a task each, without one),
+ * resolving with their result, or with undefined once `dropped()` says it is no longer wanted. */
+export function inFrames<T>(
+  steps: Generator<unknown, T, void>,
+  budgetMs: number,
+  dropped: () => boolean,
+): Promise<T | undefined> {
+  const frame =
+    typeof requestAnimationFrame === 'function'
+      ? (run: () => void) => requestAnimationFrame(run)
+      : (run: () => void) => setTimeout(run, 0);
+  return new Promise((resolve, reject) => {
+    const tick = () => {
+      if (dropped()) return resolve(undefined);
+      try {
+        const start = performance.now();
+        for (;;) {
+          const step = steps.next();
+          if (step.done) return resolve(step.value);
+          if (performance.now() - start >= budgetMs) break;
+        }
+        frame(tick);
+      } catch (error) {
+        reject(error);
+      }
+    };
+    frame(tick);
+  });
 }

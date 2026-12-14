@@ -43,7 +43,7 @@ import { compileGroups, memberProgram } from './groups';
 import { buildLaneSpatial } from './spatial';
 import type { DetailArea } from './detail';
 import { simplifyLine, simplifyStations, SIMPLIFY_M } from './simplify';
-import { compileWalk, emptyWalkGraph } from './walk';
+import { compileWalk, compileWalkSteps, emptyWalkGraph } from './walk';
 import { populateStops } from './stops';
 import { compileBayDepartures, compileParking, compileVisibleParking } from './parking';
 import { forgetParkingEgress } from './parking-egress';
@@ -133,6 +133,20 @@ export function withWalkDetail(
   compiled: CompiledCity,
   detail: DetailArea,
 ): CompiledCity {
+  const steps = withWalkDetailSteps(source, compiled, detail);
+  for (;;) {
+    const step = steps.next();
+    if (step.done) return step.value;
+  }
+}
+
+/** TASK-523: `withWalkDetail` a piece at a time (`compileWalkSteps`), for the page to spread a
+ * detail move over frames. Each step yields the pass it is in. */
+export function* withWalkDetailSteps(
+  source: City,
+  compiled: CompiledCity,
+  detail: DetailArea,
+): Generator<string, CompiledCity, void> {
   const programs = signalPrograms.get(compiled)!;
   const nodes = compiled.nodes.map((node) =>
     node.signal
@@ -143,7 +157,8 @@ export function withWalkDetail(
       : node,
   );
   const next: CompiledCity = { ...compiled, nodes, detail, walk: emptyWalkGraph() };
-  next.walk = compileWalk(source, next, detail);
+  next.walk = yield* compileWalkSteps(source, next, detail);
+  yield 'signal walk';
   compileSignalWalk(next, programs);
   signalPrograms.set(next, programs);
   return next;
