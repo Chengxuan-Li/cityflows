@@ -109,6 +109,8 @@ export class TiledGraphics extends Container implements Pen {
   private fillStyle = -1;
   private strokeStyle = -1;
   private built = 0;
+  /** The recorded floats of every tile built so far (`update`'s `budgetFloats`). */
+  private floatsBuilt = 0;
   /** Built tiles' graphics not yet on the stage (`update` with `attach` false, `attach`). */
   private unattached: { phase: number; graphics: Graphics }[] = [];
   private nextObjectId = 0;
@@ -124,6 +126,11 @@ export class TiledGraphics extends Container implements Pen {
   /** Tiles recorded, and tiles built. */
   get counts() {
     return { tiles: this.tiles.size, built: this.built };
+  }
+
+  /** The recorded floats of every tile built so far. */
+  get floats() {
+    return this.floatsBuilt;
   }
 
   /** The records' bytes. */
@@ -293,13 +300,16 @@ export class TiledGraphics extends Container implements Pen {
    * `keep`. Returns whether anything on the stage changed. With `attach` false the tiles built
    * wait off the stage for `attach` (TASK-523: each child added rebuilds Pixi's instructions for
    * the whole stage, so tiles streamed in a few a frame across a large map made gigabytes of
-   * garbage in seconds; they join in batches instead).
+   * garbage in seconds; they join in batches instead). `budgetFloats` caps the recorded floats
+   * built in the call the same way (TASK-523: Pixi tessellates a tile when it is first drawn, in
+   * garbage of about 100 bytes a recorded float, so the floats built bound the garbage made).
    */
   update(
     near: ViewBox | null,
     keep: ViewBox | null = near,
     budgetMs = Infinity,
     attach = true,
+    budgetFloats = Infinity,
   ): boolean {
     let changed = false;
     for (const tile of this.tiles.values())
@@ -320,11 +330,13 @@ export class TiledGraphics extends Container implements Pen {
       wanted.push(tile);
     }
     wanted.sort((a, b) => a.distance - b.distance);
-    const start = performance.now();
+    const start = performance.now(),
+      floatsStart = this.floatsBuilt;
     // At least one tile a call, so the view fills in however slow a tile is to build.
     for (const tile of wanted) {
       this.build(tile);
-      if (performance.now() - start > budgetMs) break;
+      if (performance.now() - start > budgetMs || this.floatsBuilt - floatsStart > budgetFloats)
+        break;
     }
     if (attach && this.attach()) changed = true;
     return changed;
@@ -373,6 +385,7 @@ export class TiledGraphics extends Container implements Pen {
       replayable.add(graphics.context);
       this.unattached.push({ phase, graphics });
       tile.graphics.push(graphics);
+      this.floatsBuilt += ops.length;
     }
     this.built++;
   }

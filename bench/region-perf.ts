@@ -966,7 +966,40 @@ async function measureSwitch(
       await phase(`low camera refocused ${focus !== null}`);
     }
     await phase('to 2D');
+    // --fill-shots <dir>: how the 2D view fills in after 3D (TASK-523: tile builds are capped a
+    // frame): the animation frames and milliseconds from the click until no tile waits, a shot
+    // 0.5 s in and one once filled.
+    const fillShots = option('fill-shots');
+    if (fillShots) {
+      mkdirSync(fillShots, { recursive: true });
+      await answer(
+        page.evaluate(() => {
+          const fill = { frames: 0, waited: false, filledFrames: -1, filledMs: -1 };
+          (globalThis as { zzFill?: typeof fill }).zzFill = fill;
+          const start = performance.now();
+          const tick = () => {
+            fill.frames++;
+            const tiles = document.querySelector<HTMLElement>('canvas[data-tiles]')?.dataset.tiles;
+            const waiting = !!tiles && (JSON.parse(tiles) as { waiting: boolean }).waiting;
+            if (waiting) fill.waited = true;
+            else if (fill.waited) {
+              fill.filledFrames = fill.frames;
+              fill.filledMs = Math.round(performance.now() - start);
+              return;
+            }
+            if (performance.now() - start < 120_000) requestAnimationFrame(tick);
+          };
+          requestAnimationFrame(tick);
+        }),
+      );
+    }
     await toggle.click();
+    const earlyShot = fillShots
+      ? page
+          .waitForTimeout(500)
+          .then(() => page.screenshot({ path: join(fillShots, `${id}-to2d-0.5s.png`) }))
+          .catch((error: unknown) => console.info(id, 'fill shot failed', String(error)))
+      : undefined;
     // --live-profile-moved (with --live-profile-2d and --detail-move): both profiles start again
     // at their stop and end once the detail move has landed, to <prefix>-page-moved and
     // <prefix>-worker-moved: what the move added and kept.
@@ -998,6 +1031,24 @@ async function measureSwitch(
         console.info(id, 'worker live profile failed', String(error));
       }
       await phase('live profiles in 2D');
+    }
+    if (fillShots) {
+      await earlyShot;
+      await answer(
+        page.waitForFunction(
+          () =>
+            ((globalThis as { zzFill?: { filledFrames: number } }).zzFill?.filledFrames ?? -1) >= 0,
+          null,
+          { timeout: 120_000, polling: 250 },
+        ),
+        150,
+      ).catch(() => undefined);
+      result.fill = await answer(
+        page.evaluate(() => (globalThis as { zzFill?: unknown }).zzFill ?? null),
+      );
+      console.info(id, 'to 2D fill', JSON.stringify(result.fill));
+      await page.screenshot({ path: join(fillShots, `${id}-to2d-filled.png`) });
+      await phase('to 2D filled');
     }
     // --detail-move: in 2D, in to street zoom and on until the walk detail moves (it moves only
     // in 2D, at street zoom, 1.5 km on: TASK-523, the owner's pan, 2D and back).
