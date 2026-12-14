@@ -349,7 +349,8 @@ void main() {
   float own = cocAt(z);
   // Averaged in a perceptual space (square roots of the linear light), as the screen's own
   // multisampling averages its encoded colours: a dark wire thinner than a pixel keeps its weight.
-  vec3 sum = sqrt(texture2D(tColour, centre).rgb);
+  // A root of a negative channel is NaN, which the gather would spread (TASK-536).
+  vec3 sum = sqrt(max(texture2D(tColour, centre).rgb, 0.0));
   // The gather reaches as far as this pixel's own circle, or the horizon's where that is smaller,
   // so the near field's wider circles spread at least that far over what lies behind them. Ten
   // samples on a golden-angle (Vogel) disc, each a bilinear fetch of four pixels.
@@ -361,7 +362,7 @@ void main() {
     float sz = depthAt(uv);
     float size = cocAt(sz);
     if (sz > z) size = min(size, own * 2.0);
-    sum += mix(sum / n, sqrt(texture2D(tColour, uv).rgb), smoothstep(r - 0.5, r + 0.5, size));
+    sum += mix(sum / n, sqrt(max(texture2D(tColour, uv).rgb, 0.0)), smoothstep(r - 0.5, r + 0.5, size));
     n += 1.0;
   }
   sum /= n;
@@ -377,7 +378,7 @@ varying vec2 vUv;
 float cocAt(float z) { return min(cocMax, cocInfinity * abs(1.0 - focus / z)); }
 vec3 at(vec2 o) { return texture2D(tColour, vUv + o * texel).rgb; }
 // Perceptual: the frame holds linear light.
-float lumaOf(vec3 c) { return sqrt(dot(c, vec3(0.299, 0.587, 0.114))); }
+float lumaOf(vec3 c) { return sqrt(max(dot(c, vec3(0.299, 0.587, 0.114)), 0.0)); }
 // Lottes' FXAA (NVIDIA 2009, the "PC low" variant): four bilinear taps at the pixel's corners find
 // an edge and its direction; two or four taps along the edge blend it.
 vec3 fxaa(vec3 m) {
