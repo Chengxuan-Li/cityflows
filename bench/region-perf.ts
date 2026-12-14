@@ -668,6 +668,8 @@ async function measureSwitch(
     const switchHeap = await page.context().newCDPSession(page);
     const clicked = performance.now();
     const switchHeaps: [number, number][] = [];
+    // TASK-523 (Phase E): and the heap V8 has committed (`totalSize`), at the same moments.
+    const switchCommitted: [number, number][] = [];
     let sampling = false;
     const switchSampler = setInterval(() => {
       if (sampling) return;
@@ -675,7 +677,10 @@ async function measureSwitch(
       const atMs = performance.now() - clicked;
       switchHeap
         .send('Runtime.getHeapUsage')
-        .then(({ usedSize }) => switchHeaps.push([Math.round(atMs), Math.round(usedSize / 1e6)]))
+        .then(({ usedSize, totalSize }) => {
+          switchHeaps.push([Math.round(atMs), Math.round(usedSize / 1e6)]);
+          switchCommitted.push([Math.round(atMs), Math.round(totalSize / 1e6)]);
+        })
         .catch(() => {})
         .finally(() => (sampling = false));
     }, 250);
@@ -704,6 +709,21 @@ async function measureSwitch(
       // TASK-523 (Phase E): a place built round the camera completes its walk, trees and street
       // furniture after the first frame; its heap until then, sampled the same way.
       const firstFrameMs = performance.now() - clicked;
+      // The frames meanwhile: their intervals, the view drawing as the second part builds.
+      await answer(
+        page.evaluate(() => {
+          const held = window as unknown as { phase2Frames: number[] };
+          held.phase2Frames = [];
+          let last = performance.now();
+          const tick = (t: number) => {
+            held.phase2Frames.push(t - last);
+            last = t;
+            const canvas = document.querySelector<HTMLCanvasElement>('canvas[data-view="3d"]');
+            if (canvas?.dataset.complete === 'false') requestAnimationFrame(tick);
+          };
+          requestAnimationFrame(tick);
+        }),
+      );
       await answer(
         page.waitForFunction(
           () =>
@@ -715,8 +735,27 @@ async function measureSwitch(
         300,
       );
       result.completeS = +((performance.now() - clicked) / 1000).toFixed(1);
+      const frames = (
+        await answer(
+          page.evaluate(() => (window as unknown as { phase2Frames: number[] }).phase2Frames),
+        )
+      ).sort((x, y) => x - y);
+      const at = (q: number) =>
+        +(frames[Math.min(frames.length - 1, Math.floor(q * frames.length))] ?? 0).toFixed(1);
+      result.completeFrames = {
+        count: frames.length,
+        p50Ms: at(0.5),
+        p95Ms: at(0.95),
+        maxMs: +(frames.at(-1) ?? 0).toFixed(1),
+      };
       const after = switchHeaps.filter(([ms]) => ms >= firstFrameMs).map(([, mb]) => mb);
       result.completeHeapPeakMB = after.length ? Math.max(...after) : null;
+      const committed = (from: number, to: number) => {
+        const mb = switchCommitted.filter(([ms]) => ms >= from && ms < to).map(([, v]) => v);
+        return mb.length ? Math.max(...mb) : null;
+      };
+      result.buildCommittedPeakMB = committed(0, firstFrameMs);
+      result.completeCommittedPeakMB = committed(firstFrameMs, Infinity);
     } finally {
       clearInterval(switchSampler);
       result.switchHeaps = switchHeaps;
