@@ -50,6 +50,8 @@ test('the focus is built round the camera, toward its target', () => {
   expect(centre.x).toBeCloseTo(0);
   expect(centre.y).toBeCloseTo(2000);
   const box = focusAround(centre);
+  // From high over it, round the target.
+  expect(focusCentre({ x: 0, y: 3000 }, { x: 0, y: 0 }, 1500)).toEqual({ x: 0, y: 0 });
   for (const p of [
     { x: 0, y: 3000 },
     { x: 0, y: 0 },

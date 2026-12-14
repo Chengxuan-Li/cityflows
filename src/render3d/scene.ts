@@ -1194,7 +1194,11 @@ export class Scene3D {
   private focusAim() {
     const { position } = this.camera,
       { target } = this.controls;
-    return focusCentre({ x: position.x, y: position.z }, { x: target.x, y: target.z });
+    return focusCentre(
+      { x: position.x, y: position.z },
+      { x: target.x, y: target.z },
+      position.y - target.y,
+    );
   }
 
   /** TASK-523: the focus's objects made again from `geometry`, built round `focus`. */

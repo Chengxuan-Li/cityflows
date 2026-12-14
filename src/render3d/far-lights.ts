@@ -48,13 +48,25 @@ export function* farLampPointsSteps(
   features: readonly ContextFeature[],
   terrain: Terrain,
 ): Steps<Float32Array> {
-  const points: number[] = [];
+  // A typed array grown by half, outside the JS heap; trimmed to its lamps at the end.
+  let points = new Float32Array(3 << 14),
+    n = 0;
+  const push = (x: number, y: number, z: number) => {
+    if (n + 3 > points.length) {
+      const grown = new Float32Array(Math.ceil((points.length * 1.5) / 3) * 3);
+      grown.set(points);
+      points = grown;
+    }
+    points[n++] = x;
+    points[n++] = y;
+    points[n++] = z;
+  };
   // The map's lamps, in cells of 25 m: no generated lamp within 25 m of one (as near).
   const mapped = new Map<number, Vec2[]>();
   const cell = (x: number, y: number) => Math.floor(x / 25) * 65536 + Math.floor(y / 25);
   for (const f of features)
     if (f.kind === 'point' && f.class === 'street_lamp') {
-      points.push(f.pos.x, terrain.groundAt(f.pos.x, f.pos.y) + (f.heightM ?? 7), f.pos.y);
+      push(f.pos.x, terrain.groundAt(f.pos.x, f.pos.y) + (f.heightM ?? 7), f.pos.y);
       const key = cell(f.pos.x, f.pos.y);
       const list = mapped.get(key);
       if (list) list.push(f.pos);
@@ -95,10 +107,10 @@ export function* farLampPointsSteps(
     for (let s = start; s < end; s += spacing) {
       const p = pointAtDistance(right, lengths, s);
       if (nearMapped(p)) continue;
-      points.push(p.x, terrain.groundAt(p.x, p.y) + (across >= 10 ? 9 : 7), p.y);
+      push(p.x, terrain.groundAt(p.x, p.y) + (across >= 10 ? 9 : 7), p.y);
     }
   }
-  return new Float32Array(points);
+  return points.slice(0, n);
 }
 
 /** The lamps as one point each: a warm pool a far lamp throws on the street, and its head. Each is
