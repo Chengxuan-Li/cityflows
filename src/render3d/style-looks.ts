@@ -1349,7 +1349,11 @@ export function fragmentTail(style: DrawnStyle, part: Part) {
     ${weather?.after ?? ''}`
     }
     if (any(isnan(col)) || any(isinf(col))) col = base;
-    gl_FragColor = vec4(col, max(styleCoverage, ${(element[e] / 16).toFixed(4)}));
+    // Light is never negative (TASK-536). The saturation the vehicles and the model city's crowns
+    // take (a mix past 1) pushes a vivid colour's weakest channel below zero, and the focal blur
+    // and tilt-shift average square roots (effects.ts): a negative channel there was NaN, spread
+    // over the gather, which drew vehicles near the camera black.
+    gl_FragColor = vec4(max(col, 0.0), max(styleCoverage, ${(element[e] / 16).toFixed(4)}));
   }
 }`;
 }
