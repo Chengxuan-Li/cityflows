@@ -29,4 +29,13 @@ it('reads walk lights for the moved detail by link id until the map draws it (TA
     expect(onDrawn.walk[link.idx]).toBe(there ? states.walk[there.idx] : 0);
   }
   expect(walkStatesOn(drawn, drawn, states)).toBe(states);
+  // Remapped once for every light that asks with the same states, again for new states.
+  expect(walkStatesOn(moved, drawn, states)).toBe(onDrawn);
+  const later = { ...states, walk: Uint8Array.from(states.walk, (s) => 3 - s) };
+  const onLater = walkStatesOn(moved, drawn, later);
+  expect(onLater).not.toBe(onDrawn);
+  for (const link of drawn.links) {
+    const there = moved.links.find((l) => l.id === link.id);
+    expect(onLater.walk[link.idx]).toBe(there ? later.walk[there.idx] : 0);
+  }
 });
