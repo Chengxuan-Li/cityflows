@@ -147,7 +147,17 @@ both cars slow to the patched limit on their paths (improved IDM no longer brake
 
 ## Gates (2026-12-14, Windows)
 
-GATES
+- `npm run check`: typecheck, lint, format, `Test Files  425 passed | 1 skipped (426)`, `Tests  3066 passed | 5
+  skipped (3071)`, `✓ built in 1.37s`, exit 0.
+- `npm run test:city`: 104 of 105 files passed on the first run; Freiburg's showcase morning hash moved (re-pinned
+  above, 1,535 completed, no gridlock, no stalled heads); `tests/city/freiburg.city.test.ts` then 6 passed.
+- `npm run test:traffic:light`: `Test Files  2 passed (2)`, `Tests  5 passed | 1 expected fail (6)`.
+- `npm run test:e2e:light`: 85 passed, 1 skipped, 1 failed: gate1-save, the known flake (fails on main about two
+  runs in five); it passed on its rerun.
+- 3D vehicle specs: V524-wet-snow, V525-first-look, V536-near-vehicles, vehicle-classes (V100) and
+  T54-parking-motion: 6 passed (with gate1-save).
+- Preview: grid5x5 on this branch in 2D and 3D, the turning car stepped through its turn and played at ×1; no new
+  console errors (403s for remote resources only).
 
 Files: `src/sim/engine.ts`, `src/sim/intersection.ts`, `src/sim/walkers.ts`, `src/sim/idm.ts`,
 `src/render/vehicle-pose.ts`, `src/render/style.ts` (`rearAxleM`), `src/render/vehicle-pose.test.ts`; tests above.
