@@ -18,7 +18,7 @@ import {
   weatherOf,
 } from '../../src/render3d/weather';
 import { falls } from '../../src/render3d/precipitation';
-import { loadVisual, saveVisual, visualKey } from '../../src/ui/lighting-store';
+import { loadVisual, saveVisual, visualKey, visualVersion } from '../../src/ui/lighting-store';
 
 // TASK-511: the weather is a visual setting; its presets carry their reasons' values.
 const switches = (v: VisualSettings) => ({ clouds: v.clouds, precipitation: v.precipitation });
@@ -178,7 +178,7 @@ describe('V511 weather settings', () => {
         clouds: true,
       };
       saveVisual(storage, changed);
-      expect(JSON.parse(values.get(visualKey)!)).toEqual(changed);
+      expect(JSON.parse(values.get(visualKey)!)).toEqual({ ...changed, version: visualVersion });
       expect(loadVisual(storage)).toEqual(changed);
     }
     expect(parseVisual({ ...defaultVisual, weather: 'hail' }).weather).toBe('clear');

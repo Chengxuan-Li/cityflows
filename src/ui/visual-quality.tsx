@@ -17,8 +17,9 @@ import {
   lightPlace,
   mapStyles,
   parseVisual,
-  qualityPresets,
-  styleLooks,
+  presetFor,
+  presetKeys,
+  samePresetValue,
   toneMappings,
   treeKits,
   waterLooks,
@@ -29,6 +30,7 @@ import {
   type LampMode,
   type LightingMode,
   type MapStyle,
+  type PresetFields,
   type QualityPreset,
   type RenderScale,
   type Season,
@@ -265,23 +267,13 @@ const degrees = (value: number, positive: string, negative: string) =>
   `${Math.abs(value).toFixed(2)}° ${value >= 0 ? positive : negative}`;
 
 /** TASK-531: the fields a quality preset sets (render/lighting.ts); choosing one sets them all, as
- *  before (TASK-510: Low keeps the look before the effects). A field the style's own look sets
- *  (the model city's tone curve, soft edges, occlusion, foliage colour) also matches while it holds
- *  that look's value, so a first visit in the model city reads as its preset, not modified. */
-type Preset = (typeof qualityPresets)[QualityPreset];
-const qualityFields = Object.keys(qualityPresets.low) as (keyof Preset)[];
-const same = (a: unknown, b: unknown) =>
-  typeof a === 'object' && a && b
-    ? casters.every((c) => (a as Record<Caster, boolean>)[c] === (b as Record<Caster, boolean>)[c])
-    : a === b;
-/** The preset fields of the settings that differ from the preset's (and from the style's look). */
+ *  before (TASK-510: Low keeps the look before the effects). TASK-538: always the preset for the
+ *  current style (`presetFor`), which keeps the style's look. */
+type Preset = PresetFields;
+/** The preset fields of the settings that differ from the style's preset. */
 const differences = (visual: VisualSettings, preset: QualityPreset) => {
-  const look: Partial<VisualSettings> = styleLooks[visual.style];
-  return qualityFields.filter(
-    (key) =>
-      !same(visual[key], qualityPresets[preset][key]) &&
-      !(key in look && same(visual[key], look[key])),
-  );
+  const values = presetFor(visual.style, preset);
+  return presetKeys.filter((key) => !samePresetValue(visual[key], values[key]));
 };
 
 /** The preset the settings match on every quality field; else the preset chosen last (or the
@@ -339,7 +331,7 @@ function changeText(visual: VisualSettings, preset: QualityPreset, changed: (key
     .map((key) =>
       key === 'shadowSoft'
         ? `Edges ${visual.shadowSoft ? 'Soft' : 'Hard'} instead of ${visual.shadowSoft ? 'Hard' : 'Soft'}`
-        : `${fieldLabels[key]} ${valueText(key, visual[key])} instead of ${valueText(key, qualityPresets[preset][key])}`,
+        : `${fieldLabels[key]} ${valueText(key, visual[key])} instead of ${valueText(key, presetFor(visual.style, preset)[key])}`,
     )
     .join('. ');
 }
@@ -410,7 +402,7 @@ export function LookPage() {
   const levels = category(visual);
   const choose = (next: QualityPreset) => {
     setQuality(next);
-    update(qualityPresets[next]);
+    update(presetFor(visual.style, next));
   };
   return (
     <section className="look-page">
@@ -1002,9 +994,9 @@ export function AdvancedPage() {
         disabled={visual.style === 'line' || visual.water !== 'reflective'}
         update={update}
       />
-      {/* Its cost while the camera moves (TASK-512's README) keeps it out of every preset (owner
-      2026-12-11: the model-city-style branch's presets win). */}
-      <small className="cost-hint">Costs more while moving: off in every preset</small>
+      {/* On from Balanced despite its cost while the camera moves (TASK-512's README; owner
+      2026-12-14, TASK-538). */}
+      <small className="cost-hint">Costs more while moving: on from Balanced</small>
       <QualitySwitch field="clouds" label="Clouds" update={update} />
       {/* Its cost with rain (TASK-511's README) keeps it out of every preset (owner 2026-12-11:
       the model-city-style branch's presets win). */}

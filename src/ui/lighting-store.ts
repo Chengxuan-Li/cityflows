@@ -10,6 +10,7 @@ import {
   firstVisual,
   parseVisual,
   qualityPresets,
+  restyle,
   styleLooks,
   type QualityPreset,
   type VisualSettings,
@@ -21,13 +22,36 @@ import { featureEnabled } from './features';
 export const visualKey = 'cityflows.visual';
 export const lightingKey = 'cityflows.lighting';
 type Storage = Pick<globalThis.Storage, 'getItem' | 'setItem'>;
+/** TASK-538: stored settings carry the version they were saved at; settings without one were saved
+ * before it. tests/e2e/standard-look.ts writes it by hand. */
+export const visualVersion = 1;
+
+/** TASK-538 (owner 2026-12-14): settings saved before presets stayed within a style move to the
+ * model city once, with its look (a viewer already in it keeps theirs) and the reflected scene of
+ * their preset: on with reflective water, which is Balanced and up in every preset, off with flat
+ * water (Low). Quality, light, time, date, place and weather stay the viewer's. */
+export function toModelCity(settings: VisualSettings): VisualSettings {
+  return {
+    ...settings,
+    ...(settings.style === 'model' ? {} : styleLooks.model),
+    style: 'model',
+    waterScene: settings.water === 'reflective',
+  };
+}
 
 // Storage can be missing or throw (private windows, blocked site data): the settings then start
 // at their defaults and last for this visit only.
 export function loadVisual(storage: Storage | undefined): VisualSettings {
   try {
     const raw = storage?.getItem(visualKey) ?? storage?.getItem(lightingKey);
-    return raw ? parseVisual(JSON.parse(raw)) : firstVisual;
+    if (!raw) return firstVisual;
+    const stored: unknown = JSON.parse(raw);
+    const settings = parseVisual(stored);
+    if (Number((stored as { version?: unknown } | null)?.version) >= visualVersion) return settings;
+    // Saved at once, so the move happens once and a later choice of Standard stays.
+    const moved = toModelCity(settings);
+    saveVisual(storage, moved);
+    return moved;
   } catch {
     return firstVisual;
   }
@@ -35,7 +59,7 @@ export function loadVisual(storage: Storage | undefined): VisualSettings {
 
 export function saveVisual(storage: Storage | undefined, settings: VisualSettings) {
   try {
-    storage?.setItem(visualKey, JSON.stringify(settings));
+    storage?.setItem(visualKey, JSON.stringify({ ...settings, version: visualVersion }));
   } catch {
     return;
   }
@@ -82,10 +106,14 @@ export const useVisual = create<{
     set({ quality });
   },
   setVisual: (next) => {
-    // A new style brings its look; what the same change sets itself wins.
+    // A new style brings its look and the viewer's quality preset for it (TASK-538); what the same
+    // change sets itself wins.
     const current = get().visual;
-    const look = next.style && next.style !== current.style ? styleLooks[next.style] : {};
-    const visual = parseVisual({ ...current, ...look, ...next });
+    const base =
+      next.style && next.style !== current.style
+        ? restyle(current, next.style, get().quality)
+        : current;
+    const visual = parseVisual({ ...base, ...next });
     saveVisual(browserStorage(), visual);
     set({ visual });
   },

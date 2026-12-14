@@ -19,12 +19,13 @@ test('V510 tone mapping, sky, haze and focal blur change the 3D view, and Low st
 }) => {
   test.setTimeout(240_000);
   const errors = pageErrors(page);
-  // A viewer who chose Low before the effects existed.
+  // A viewer who chose Low before the effects existed, kept in Standard: stored at TASK-538's version,
+  // so it does not move to the model city.
   await page.addInitScript(() => {
     if (!sessionStorage.getItem('v510'))
       localStorage.setItem(
         'cityflows.visual',
-        JSON.stringify({ shadows: false, shadowResolution: 1024, style: 'standard' }),
+        JSON.stringify({ shadows: false, shadowResolution: 1024, style: 'standard', version: 1 }),
       );
     sessionStorage.setItem('v510', '1');
   });
