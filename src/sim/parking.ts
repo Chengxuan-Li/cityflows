@@ -73,6 +73,9 @@ interface ParkingMotion {
 /** How far an ownerless lot's car park reaches: the buildings beside it. */
 const LOT_SERVES_M = 200;
 
+/** Test builds (and tests) check what a kept parking geometry holds (`sameParkingGeometry`). */
+const checkGeometry = import.meta.env?.MODE === 'test';
+
 export function createParking(
   compiled: CompiledCity,
   trips: TripRequest[],
@@ -1064,6 +1067,8 @@ export function createParking(
   /** TASK-503: the lane reach of each bay's leave, by class (its pull-in's may differ). */
   let leaveReach = new Float64Array(spaces.length * 2).fill(NaN);
   const clearHolds = new Map<number, boolean>();
+  /** TASK-523: the parking geometry's content as last taken, in test builds (`patch`). */
+  let geometryKey = checkGeometry ? parkingGeometryKey(compiled) : undefined;
   /** TASK-164: by bay, the exits its departure does not drive past. */
   const missed = new Map<number, number[]>();
   const departureMissed = (slot: number) => {
@@ -2552,6 +2557,10 @@ export function createParking(
       };
     },
     patch(next: CompiledCity) {
+      // TASK-523: a patch that keeps the lots, their bays, the lanes and the connectors (the walk
+      // detail moving: the same arrays, by construction) keeps what was worked out from them.
+      // Worked out again, the region's drive-outs cost 10 s and 9.5 GB in the worker per move.
+      const sameGeometry = sameParkingGeometry(compiled, next, geometryKey);
       const topology = (city: CompiledCity, id: string) => {
         const graph = city.lots?.find((l) => l.id === id)?.circulation;
         return (
@@ -2710,20 +2719,67 @@ export function createParking(
       usable = eligibleSpaces();
       aisleSegments = aisleSegmentsOf(compiled);
       prepareDepartures();
-      approachReach = new Float64Array(spaces.length * 2).fill(NaN);
-      leaveRear = new Float64Array(spaces.length * 2).fill(NaN);
-      leaveReach = new Float64Array(spaces.length * 2).fill(NaN);
-      clearHolds.clear();
-      missed.clear();
-      drives.clear();
-      arrivalSweeps.clear();
-      bayPathCache.clear();
-      bayHits.clear();
-      pullIns.clear();
+      if (!sameGeometry) {
+        approachReach = new Float64Array(spaces.length * 2).fill(NaN);
+        leaveRear = new Float64Array(spaces.length * 2).fill(NaN);
+        leaveReach = new Float64Array(spaces.length * 2).fill(NaN);
+        clearHolds.clear();
+        missed.clear();
+        drives.clear();
+        arrivalSweeps.clear();
+        bayPathCache.clear();
+        bayHits.clear();
+        pullIns.clear();
+      }
+      // Where a car stops short of a crosswalk changes with the walk.
       crosswalkStops.clear();
+      if (checkGeometry) geometryKey = parkingGeometryKey(compiled);
       markCrossings();
     },
   };
+}
+
+/** TASK-523: whether `next` keeps the parking geometry of `before`: its facilities, bays, lot
+ * circulation, lanes, roads (a lot's aisles, by road) and connectors are the same arrays. Given
+ * `beforeKey`, the content `before` had when it was taken (`parkingGeometryKey`, test builds), the
+ * same arrays must still hold it: arrays changed in place since are an error, not the same
+ * geometry. What is kept is worked out from these alone, never from occupancy or the time. */
+export function sameParkingGeometry(
+  before: CompiledCity,
+  next: CompiledCity,
+  beforeKey?: string,
+): boolean {
+  const same =
+    next.parking === before.parking &&
+    next.parkingSpaces === before.parkingSpaces &&
+    next.lots === before.lots &&
+    next.lanes === before.lanes &&
+    next.roads === before.roads &&
+    next.connectors === before.connectors;
+  if (same && beforeKey !== undefined && parkingGeometryKey(next) !== beforeKey)
+    throw new Error('Parking geometry: the same arrays with other content');
+  return same;
+}
+
+/** Counts and a hash of the ids of the parking geometry's parts (`sameParkingGeometry`). */
+export function parkingGeometryKey(city: CompiledCity): string {
+  let hash = 2166136261;
+  const add = (id: string) => {
+    for (let i = 0; i < id.length; i++) hash = Math.imul(hash ^ id.charCodeAt(i), 16777619);
+  };
+  const parts: [string, readonly string[]][] = [
+    ['parking', city.parking.map((f) => f.id)],
+    ['spaces', (city.parkingSpaces ?? []).map((b) => `${b.parking}:${b.connector}:${b.positionM}`)],
+    ['lots', (city.lots ?? []).map((l) => l.id)],
+    ['lanes', city.lanes.map((l) => l.id)],
+    ['roads', city.roads.map((r) => r.id)],
+    ['connectors', city.connectors.map((c) => c.id)],
+  ];
+  const counts = parts.map(([name, ids]) => {
+    for (const id of ids) add(id);
+    return `${name} ${ids.length}`;
+  });
+  return `${counts.join(', ')}: ${(hash >>> 0).toString(16)}`;
 }
 
 /** Inserts `value` into the ascending `values` (TASK-523: the same order a numeric sort gives). */
