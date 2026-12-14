@@ -25,6 +25,14 @@ export function lightGrid(...args: Parameters<typeof lightGridSteps>): LightGrid
   return finish(lightGridSteps(...args));
 }
 
+/** A place built round the camera's lamps beyond its focus (far-lights.ts): x, ground, z and
+ * height each, pooled as the near ones are (street.ts `lampLights`), none inside `hole`, where
+ * `lamps` are. */
+export interface FarLamps {
+  points: Float32Array;
+  hole: { minX: number; minY: number; maxX: number; maxY: number } | undefined;
+}
+
 /** `lightGrid` a piece at a time (steps.ts): on a large place its 2048 cells a side took 0.5 s,
  * made again for each focus's lamps (TASK-523). */
 export function* lightGridSteps(
@@ -34,6 +42,7 @@ export function* lightGridSteps(
   poolScale = 1.3,
   cellM = 4,
   broadM = 50,
+  far?: FarLamps,
 ): Steps<LightGrid | undefined> {
   let minX = Infinity,
     minY = Infinity,
@@ -44,6 +53,12 @@ export function* lightGridSteps(
     maxX = Math.max(maxX, p.x);
     minY = Math.min(minY, p.y);
     maxY = Math.max(maxY, p.y);
+  }
+  for (let k = 0; far && k < far.points.length; k += 4) {
+    minX = Math.min(minX, far.points[k]!);
+    maxX = Math.max(maxX, far.points[k]!);
+    minY = Math.min(minY, far.points[k + 2]!);
+    maxY = Math.max(maxY, far.points[k + 2]!);
   }
   if (built && builtRect && builtRect[2] > 0) {
     minX = Math.min(minX, builtRect[0]);
@@ -62,18 +77,31 @@ export function* lightGridSteps(
     h = Math.ceil((maxY - minY) / cell);
   const pools = new Float32Array(w * h);
   let done = 0;
-  for (const p of lamps) {
-    if (++done % 256 === 0) yield;
-    const r = p.radiusM * poolScale;
-    const i0 = Math.max(0, Math.floor((p.x - r - minX) / cell)),
-      i1 = Math.min(w - 1, Math.ceil((p.x + r - minX) / cell)),
-      j0 = Math.max(0, Math.floor((p.y - r - minY) / cell)),
-      j1 = Math.min(h - 1, Math.ceil((p.y + r - minY) / cell));
+  const pool = (x: number, y: number, radiusM: number) => {
+    const r = radiusM * poolScale;
+    const i0 = Math.max(0, Math.floor((x - r - minX) / cell)),
+      i1 = Math.min(w - 1, Math.ceil((x + r - minX) / cell)),
+      j0 = Math.max(0, Math.floor((y - r - minY) / cell)),
+      j1 = Math.min(h - 1, Math.ceil((y + r - minY) / cell));
     for (let j = j0; j <= j1; j++)
       for (let i = i0; i <= i1; i++) {
-        const d = Math.hypot(minX + (i + 0.5) * cell - p.x, minY + (j + 0.5) * cell - p.y) / r;
+        const d = Math.hypot(minX + (i + 0.5) * cell - x, minY + (j + 0.5) * cell - y) / r;
         if (d < 1) pools[j * w + i] = pools[j * w + i]! + (1 - d) * (1 - d) * (1 + 2 * d);
       }
+  };
+  if (far) {
+    const { points, hole } = far;
+    for (let k = 0; k < points.length; k += 4) {
+      if (k % 6144 === 0) yield;
+      const x = points[k]!,
+        y = points[k + 2]!;
+      if (hole && x > hole.minX && x < hole.maxX && y > hole.minY && y < hole.maxY) continue;
+      pool(x, y, Math.max(7, points[k + 3]! * 1.3));
+    }
+  }
+  for (const p of lamps) {
+    if (++done % 256 === 0) yield;
+    pool(p.x, p.y, p.radiusM);
   }
   const glow = pools.slice(),
     town = new Float32Array(w * h);

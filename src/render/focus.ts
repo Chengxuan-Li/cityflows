@@ -20,6 +20,27 @@ export interface Focus {
   centre: Vec2;
 }
 
+/** Where the focus is built round: for a low camera, its ground point moved toward its target by
+ * up to `reachM`, so a camera looking along a street has its surroundings in the focus, a
+ * kilometre in from the edge, and its target too unless that is more than 3 km off. A camera
+ * `heightM` over the ground looks down on its target, and from 1,200 m up builds round it; in
+ * between the two are mixed. */
+export function focusCentre(
+  camera: Vec2,
+  target: Vec2,
+  heightM = 0,
+  reachM = FOCUS_HALF_M / 2,
+): Vec2 {
+  const dx = target.x - camera.x,
+    dy = target.y - camera.y;
+  const d = Math.hypot(dx, dy);
+  if (d <= reachM) return target;
+  const low = { x: camera.x + (dx * reachM) / d, y: camera.y + (dy * reachM) / d };
+  const t = Math.min(1, Math.max(0, (heightM - 400) / 800));
+  const high = t * t * (3 - 2 * t);
+  return { x: low.x + (target.x - low.x) * high, y: low.y + (target.y - low.y) * high };
+}
+
 export const focusAround = (centre: Vec2, halfM = FOCUS_HALF_M): Focus => ({
   minX: centre.x - halfM,
   minY: centre.y - halfM,

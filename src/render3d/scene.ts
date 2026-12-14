@@ -48,7 +48,15 @@ import {
 } from '../render/types';
 import type { PresentationSnapshot } from '../render/vehicle-pose';
 import { Basemap3D } from './basemap';
-import { buildFarLayerSteps, farMaterial, setFarFocus, type FarLayer } from './far';
+import { buildFarLamps, farLampPointsSteps } from './far-lights';
+import {
+  buildFarLayerSteps,
+  farBuildingMaterial,
+  farDepthMaterial,
+  farRoadMaterial,
+  setFarFocus,
+  type FarLayer,
+} from './far';
 import {
   buildGeometry,
   buildGeometrySteps,
@@ -106,7 +114,12 @@ import {
   type placeTrees,
   type Tree,
 } from '../render/vegetation';
-import { placeDetails, type placeStreet } from '../render/street';
+import {
+  placeDetailsSteps,
+  placeDetailsInSteps,
+  type placeDetailsIn,
+  type placeStreet,
+} from '../render/street';
 import { forgetWalkGeometry } from '../render/walk-geometry';
 import { buildStreet, buildStreetSteps } from './street';
 import { Vehicles3D } from './vehicles';
@@ -146,6 +159,7 @@ import { paintedCity } from '../render/road-paint';
 import {
   detailFocus,
   focusAround,
+  focusCentre,
   focusDetailsSteps,
   focusSource,
   FOCUS_MOVE_M,
@@ -355,7 +369,7 @@ type FocusParts = {
   water: Water | undefined;
   labels: PreparedLabels;
   details: {
-    details: ReturnType<typeof placeDetails>;
+    details: ReturnType<typeof placeDetailsIn>;
     trees: Tree[];
     street: ReturnType<typeof buildStreet>;
     placementMs: number;
@@ -464,7 +478,16 @@ export class Scene3D {
       }
     | undefined;
   /** TASK-523: the far layer of a place built round the camera (far.ts). */
-  private far: { layer: FarLayer; buildings: Mesh; roads: Mesh } | undefined;
+  private far:
+    | {
+        layer: FarLayer;
+        buildings: Mesh;
+        roads: Mesh;
+        /** The place's street lamps beyond the focus (far-lights.ts). */
+        lamps: ReturnType<typeof buildFarLamps>;
+        lampPoints: Float32Array;
+      }
+    | undefined;
   /** Whether a tunnel or rail cutting opens the ground (`skipTrench`). */
   private opensGround = false;
   /** TASK-523: the objects made from the focus's geometry, which a refocus replaces. */
@@ -570,10 +593,12 @@ export class Scene3D {
   /** How built up the ground is, for the model city's lawns, and the features it came from. */
   private density: { features: unknown; built: BuiltDensity | undefined } | undefined;
   /** The model city's light grid (light-grid.ts), from the street lamps and the built density. */
-  private lightGrid: { lamps: unknown; built: unknown; grid: LightGrid | undefined } | undefined;
+  private lightGrid:
+    { lamps: unknown; built: unknown; far: unknown; grid: LightGrid | undefined } | undefined;
   /** TASK-523: the next light grid of a place compiled by detail, made a piece a frame. */
   private lightGridBuild:
-    { lamps: unknown; built: unknown; steps: Steps<LightGrid | undefined> } | undefined;
+    | { lamps: unknown; built: unknown; far: unknown; steps: Steps<LightGrid | undefined> }
+    | undefined;
   /** TASK-524: the water and snow lying (wet-snow.ts), when they last moved, whether they draw and
    * are still moving, and when the scene's materials were last looked over for them. */
   private surfaces: SurfaceState | undefined;
@@ -798,10 +823,8 @@ export class Scene3D {
     stage('start');
     yield 'released';
     this.city = city;
-    // TASK-523: a place compiled by detail is built round the camera's target (render/focus.ts).
-    this.focus = city.detail
-      ? focusAround({ x: this.controls.target.x, y: this.controls.target.z })
-      : undefined;
+    // TASK-523: a place compiled by detail is built round the camera (render/focus.ts).
+    this.focus = city.detail ? focusAround(this.focusAim()) : undefined;
     if (this.focus)
       this.canvas.dataset.focus = `${this.focus.centre.x.toFixed(0)},${this.focus.centre.y.toFixed(0)}`;
     const renderedSource = withRoundaboutIslands(
@@ -1128,13 +1151,13 @@ export class Scene3D {
    * round it a few milliseconds a frame (steps.ts) while the old focus draws, then swaps. A build
    * runs to its end; a target that has moved on by then starts the next. */
   private followFocus() {
-    const aim = this.controls.target;
     if (!this.focus || !this.city || !this.source || !this.geometry) return;
+    const aim = this.focusAim();
     if (
       !this.refocus &&
-      Math.hypot(aim.x - this.focus.centre.x, aim.z - this.focus.centre.y) > FOCUS_MOVE_M
+      Math.hypot(aim.x - this.focus.centre.x, aim.y - this.focus.centre.y) > FOCUS_MOVE_M
     ) {
-      const focus = focusAround({ x: aim.x, y: aim.z });
+      const focus = focusAround(aim);
       const source = this.source;
       const rendered = this.renderedSource!;
       this.refocus = {
@@ -1169,6 +1192,18 @@ export class Scene3D {
       sliceMs: Math.round(refocus.sliceMs),
       swapMs: Number(this.canvas.dataset.swapMs),
     });
+  }
+
+  /** TASK-523: where the focus is built round: the camera's ground point, moved toward its target
+   * (`focusCentre`). */
+  private focusAim() {
+    const { position } = this.camera,
+      { target } = this.controls;
+    return focusCentre(
+      { x: position.x, y: position.z },
+      { x: target.x, y: target.z },
+      position.y - target.y,
+    );
   }
 
   /** TASK-523: the focus's objects made again from `geometry`, built round `focus`. */
@@ -1224,6 +1259,7 @@ export class Scene3D {
     lap('dispose');
     this.focus = focus;
     if (this.far) setFarFocus(this.far.layer, focus, FOCUS_FADE_M);
+    this.far?.lamps.setHole(focus);
     setFarWaterFocus(focus);
     this.canvas.dataset.focus = `${focus.centre.x.toFixed(0)},${focus.centre.y.toFixed(0)}`;
     this.geometry = geometry;
@@ -1369,7 +1405,22 @@ export class Scene3D {
     focus: Focus | undefined,
   ) {
     const placementStart = performance.now();
-    const details = yield* focusDetailsSteps(placeDetails(city, source, detailFocus(city)), focus);
+    // TASK-523: the 2D view's placement covers its detail area; a focus reaching beyond it places
+    // its own, so the trees and street furniture stand wherever the camera is.
+    const detail = detailFocus(city);
+    const within =
+      !focus ||
+      !detail ||
+      (focus.minX >= detail.minX &&
+        focus.maxX <= detail.maxX &&
+        focus.minY >= detail.minY &&
+        focus.maxY <= detail.maxY);
+    const details = yield* focusDetailsSteps(
+      within
+        ? yield* placeDetailsSteps(city, source, detail)
+        : yield* placeDetailsInSteps(city, source, focus),
+      focus,
+    );
     yield 'placed';
     // TASK-509: none in a rail cutting, where the ground is open; none reaching a track bed.
     const clear = yield* this.vegetationClearSteps();
@@ -1458,9 +1509,19 @@ export class Scene3D {
     );
     setFarFocus(far, this.focus!, FOCUS_FADE_M);
     setFarWaterFocus(this.focus!);
-    const buildings = new Mesh(far.buildings, farMaterial(far, 'building'));
+    const buildings = new Mesh(
+      far.buildings,
+      farBuildingMaterial(far, this.palette.buildings.window),
+    );
     buildings.castShadow = buildings.receiveShadow = true;
-    const roads = new Mesh(far.roads, farMaterial(far, 'road'));
+    buildings.customDepthMaterial = farDepthMaterial(far);
+    // The guessed ridges rise in the style that guesses roofs (far.ts).
+    buildings.onBeforeRender = () => {
+      const style = this.styles.selected;
+      this.far!.layer.uniforms.farGuess.value =
+        style !== 'standard' && looks[style].extras?.guessedRoofs ? 1 : 0;
+    };
+    const roads = new Mesh(far.roads, farRoadMaterial(far));
     roads.receiveShadow = true;
     // Their boxes span the whole place: never culled.
     buildings.frustumCulled = roads.frustumCulled = false;
@@ -1468,12 +1529,21 @@ export class Scene3D {
     buildings.raycast = roads.raycast = () => {};
     buildings.name = 'far buildings';
     roads.name = 'far roads';
-    this.content.add(buildings, roads);
-    this.far = { layer: far, buildings, roads };
+    const lampPoints = yield* farLampPointsSteps(
+      city,
+      renderedSource.context?.features ?? [],
+      geometry.heights.terrain,
+    );
+    const lamps = buildFarLamps(lampPoints, () => this.night);
+    lamps.setHole(this.focus);
+    this.content.add(buildings, roads, lamps.mesh);
+    this.far = { layer: far, buildings, roads, lamps, lampPoints };
     this.canvas.dataset.far = JSON.stringify({
       buildMs: Math.round(performance.now() - start),
       buildingVertices: far.buildings.getAttribute('position').count,
+      ...far.counts,
       roadVertices: far.roads.getAttribute('position').count,
+      lamps: lamps.count,
     });
   }
 
@@ -1893,9 +1963,13 @@ export class Scene3D {
       this.styles.setDensity(built?.texture ?? null, built?.rect ?? [0, 0, 0, 0]);
     }
     const lamps = this.street?.lampLights;
+    // TASK-523: and a place built round the camera's lamps beyond its focus (far-lights.ts).
+    const far = this.far?.lampPoints;
     if (
       this.styles.selected === 'model' &&
-      (this.lightGrid?.lamps !== lamps || this.lightGrid?.built !== this.density.built)
+      (this.lightGrid?.lamps !== lamps ||
+        this.lightGrid?.built !== this.density.built ||
+        this.lightGrid?.far !== far)
     ) {
       const built = this.density.built;
       const args = [
@@ -1903,25 +1977,32 @@ export class Scene3D {
         built?.at,
         built?.rect,
         looks.model.lamps?.poolScale,
+        undefined,
+        undefined,
+        far && { points: far, hole: this.focus },
       ] as const;
       let made: { value: LightGrid | undefined } | undefined;
       if (!this.focus) made = { value: lightGrid(...args) };
       else {
         // TASK-523: a focus's lamps light the grid a piece a frame; the last grid shows meanwhile.
         let job = this.lightGridBuild;
-        if (!job || job.lamps !== lamps || job.built !== built)
-          job = this.lightGridBuild = { lamps, built, steps: lightGridSteps(...args) };
+        if (!job || job.lamps !== lamps || job.built !== built || job.far !== far)
+          job = this.lightGridBuild = { lamps, built, far, steps: lightGridSteps(...args) };
         made = advance(job.steps, 4);
         this.invalidate();
       }
       if (made) {
         this.lightGridBuild = undefined;
         this.lightGrid?.grid?.dispose();
-        this.lightGrid = { lamps, built, grid: made.value };
+        this.lightGrid = { lamps, built, far, grid: made.value };
         this.styles.setLights(made.value);
       }
     }
-    const centre = { x: this.controls.target.x, y: this.controls.target.z };
+    // TASK-523: round the focus's aim on a place built round the camera, so a low camera has its
+    // roof props and guessed roofs round it.
+    const centre = this.focus
+      ? this.focusAim()
+      : { x: this.controls.target.x, y: this.controls.target.z };
     const season = foliageSeason(this.visual, this.lightOrigin);
     const style = this.styles.selected;
     const latest = this.extrasBuild ?? this.styleExtras;
@@ -2344,6 +2425,30 @@ export class Scene3D {
       this.removeWater();
       this.water = this.addWater(rendered, palette);
     }
+    // TASK-523: the far buildings' colours are the palette's (far.ts).
+    if (this.far) {
+      const far = finish(
+        buildFarLayerSteps(
+          city,
+          rendered.context?.features ?? [],
+          geometry.heights.terrain,
+          palette,
+        ),
+      );
+      setFarFocus(far, this.focus!, FOCUS_FADE_M);
+      const { buildings, roads } = this.far;
+      for (const mesh of [buildings, roads]) {
+        mesh.geometry.dispose();
+        (mesh.material as MeshLambertMaterial).dispose();
+      }
+      buildings.geometry = far.buildings;
+      buildings.material = farBuildingMaterial(far, palette.buildings.window);
+      buildings.customDepthMaterial?.dispose();
+      buildings.customDepthMaterial = farDepthMaterial(far);
+      roads.geometry = far.roads;
+      roads.material = farRoadMaterial(far);
+      this.far.layer = far;
+    }
     const walk = this.walk!;
     walk.sidewalks.material.color.set(palette.walk.sidewalk);
     walk.footways.material.color.set(palette.walk.footway);
@@ -2397,9 +2502,16 @@ export class Scene3D {
       this.canvas.dataset.airfieldLights = JSON.stringify(this.airfieldLights.counts());
     if (this.street) (this.street.heads.material as MeshLambertMaterial).emissiveIntensity = lamps;
     if (this.buildings) setBuildingLights(this.buildings.material, light.windows, light.windowGlow);
+    if (this.far)
+      setBuildingLights(
+        this.far.buildings.material as MeshLambertMaterial,
+        light.windows,
+        light.windowGlow,
+      );
     if (this.night) {
       const { lampPools, lampHalos, platformPools, signalHalos } = this.night;
       lampPools.visible = lampHalos.visible = lamps > 0 && this.streetLightsVisible;
+      this.far?.lamps.setLevel(lamps, this.streetLightsVisible);
       platformPools.visible = railLights > 0 && this.railVisible;
       signalHalos.visible = railLights > 0;
       (lampPools.material as MeshBasicMaterial).opacity = Math.min(1, 0.42 * lamps);
@@ -3196,6 +3308,14 @@ export class Scene3D {
     // shading range widens it to 2 or 4 times the camera's distance.
     const range = { near: 0.9, medium: 2, far: 4 }[this.visual.shadowRange];
     const extent = Math.max(40, this.camera.position.distanceTo(this.controls.target) * range);
+    // TASK-523: the far buildings cast shadows only when the shadow's square reaches past the
+    // focus's fade (it is drawn without culling: otherwise 1.4 million vertices a shadow update).
+    if (this.far && this.focus) {
+      const { x, z } = this.controls.target,
+        f = this.focus;
+      const edge = Math.min(x - f.minX, f.maxX - x, z - f.minY, f.maxY - z) - FOCUS_FADE_M;
+      this.far.buildings.castShadow = extent > edge;
+    }
     // A world-space texel offset keeps broad roofs free of self-shadow stripes.
     this.sun.shadow.normalBias = Math.max(0.05, (2 * extent) / this.sun.shadow.mapSize.x);
     const target = this.controls.target;
@@ -4011,6 +4131,7 @@ export class Scene3D {
     this.terrainGround = undefined;
     this.parkedCars?.destroy();
     this.parkedCars = undefined;
+    this.far?.lamps.dispose();
     disposeObject(this.content);
     this.content.clear();
     this.far = undefined;

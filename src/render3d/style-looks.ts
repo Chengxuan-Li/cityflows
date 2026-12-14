@@ -335,7 +335,18 @@ const dioramaBuilding: Code = (_p, { windowed }) => `vec3 sv = vColor.rgb;
   }
   ${
     windowed
-      ? `if (vWindowInfo.z > 0.0 && abs(sw.y) < 0.12) {
+      ? `#ifdef CF_FAR
+  // TASK-523: a far wall (far.ts): the window grid's average and its lit share, as below at a
+  // distance; no cladding, rooms or shopfronts.
+  if (abs(sw.y) < 0.12 && vFarWindows > 0.5) {
+    bool g = glassy > 0.5;
+    pane = g ? 0.71 : 0.24;
+    litw = mix(g ? 0.06 : 0.05, g ? 0.16 : 0.15, smoothstep(0.0, 0.5, styleNight));
+    litCol = mix(${vec(0xeab66e)}, ${vec(0xdfe3e4)}, 0.05) * 0.85 * mix(0.85, 1.0, glassy);
+    winCol = g ? mix(${vec(0x111418)}, ${vec(0x2b333c)}, 0.33) : mix(${vec(0x2a2e35)}, base * 0.42, 0.25);
+  }
+  #else
+  if (vWindowInfo.z > 0.0 && abs(sw.y) < 0.12) {
     bool g = glassy > 0.5;
     float sh2 = fract(sh * 7.31);
     // Some stone and render facades read as piers: tall window strips between light columns.
@@ -402,7 +413,8 @@ const dioramaBuilding: Code = (_p, { windowed }) => `vec3 sv = vColor.rgb;
       litCol = mix(${vec(0xf0c07a)}, ${vec(0xf3e6cf)}, step(0.7, shop));
       winCol = ${vec(0x2a2f36)};
     }
-  }`
+  }
+  #endif`
       : ''
   }`;
 
@@ -564,7 +576,7 @@ const modelBuilding: Code = (_p, { windowed }) => `vec3 sv = vColor.rgb;
   // The facade kind (context.ts facadeKind): 0 the finishes above, 1 ribbon windows, 2 curtain
   // wall, 3 stone office, 4 church, 5 chapel; and the building's variant, 0 to 1.
   float fk = 0.0, fv = 0.0;
-  ${windowed ? 'fk = floor(vFacade.x + 0.01); fv = (vFacade.x - fk) / 0.9;' : ''}
+  ${windowed ? 'fk = floor(vFacade.x + 0.01); fv = (vFacade.x - fk) / 0.9;\n  #ifdef CF_FAR\n  fv = floor(fv * 256.0 + 0.5) / 256.0; // interpolated: rounded, so its hash holds still\n  #endif' : ''}
   float fh = cfHash2(vec2(fv * 17.0, 2.3));
   if (fk > 0.5) {
     brick = step(3.5, fk);
@@ -602,7 +614,18 @@ const modelBuilding: Code = (_p, { windowed }) => `vec3 sv = vColor.rgb;
   }
   ${
     windowed
-      ? `if (vWindowInfo.z > 0.0 && abs(sw.y) < 0.12) {
+      ? `#ifdef CF_FAR
+  // TASK-523: a far wall (far.ts) is a few pixels: no bricks, frames or shopfronts, only their
+  // average, the panes' share and the lit share of them as below at a distance.
+  if (abs(sw.y) < 0.12 && vFarWindows > 0.5) {
+    bool g = glassy > 0.5 || (fk > 1.5 && fk < 2.5);
+    pane = fk > 3.5 ? 0.08 : g ? 0.72 : 0.22;
+    litw = 1.1 * mix(0.06, 0.42, smoothstep(0.0, 0.6, styleNight));
+    litCol = mix(${vec(0xffc27a)}, ${vec(0xe4ecf2)}, 0.14) * 0.93;
+    winCol = mix(${vec(0x232b35)}, ${vec(0x6f8496)}, g ? 0.42 : 0.25);
+  }
+  #else
+  if (vWindowInfo.z > 0.0 && abs(sw.y) < 0.12) {
     bool g = glassy > 0.5;
     float lv = vWindowInfo.y / vWindowInfo.z, al = vWindowInfo.x / (g ? 1.6 : 2.8);
     float fl = fract(lv), fa = fract(al);
@@ -665,7 +688,8 @@ const modelBuilding: Code = (_p, { windowed }) => `vec3 sv = vColor.rgb;
     } else {
       ${modelFacadeKinds}
     }
-  }`
+  }
+  #endif`
       : ''
   }
   base = cfHueSat(base, styleBuildingSat, styleBuildingHue);`;
@@ -709,7 +733,11 @@ const modelShade: Code = (_p, { e, windowed }) => `float s = shade * clamp(ndl, 
         e === 'building' && windowed
           ? `// The street canyon hides the sky from a wall's foot: its sky light falls to half at the
       // ground, full by the third storey. Sunlight is not touched.
-      if (sw.y < 0.6) amb *= mix(0.52, 1.0, smoothstep(-1.0, 9.0, vWindowInfo.y));`
+      #ifdef CF_FAR
+      if (sw.y < 0.6) amb *= 0.85;
+      #else
+      if (sw.y < 0.6) amb *= mix(0.52, 1.0, smoothstep(-1.0, 9.0, vWindowInfo.y));
+      #endif`
           : ''
       }
       // In high dynamic range the sun is about five times the shade's light, as outdoors; not once

@@ -20,7 +20,8 @@ import { boundsOf } from './camera';
 import { cityGrades } from './grades';
 import { busLabels } from './marking-geometry';
 import type { CityGeometry } from './types';
-import { placeTrees, type Tree } from './vegetation';
+import { placeTrees, placeTreesSteps, type Tree } from './vegetation';
+import { builtUpTest } from './built-up';
 import { paintedCity } from './road-paint';
 import { stripsOn } from '../network/strips';
 import { focusSource, inFocus, type Focus } from './focus';
@@ -183,20 +184,46 @@ const placements = new WeakMap<
 
 /** TASK-198: a city's trees and street furniture, placed once for both views (the landing
  *  city's 3D view would otherwise place them again after the 2D view did). */
-export function placeDetails(city: CompiledCity, source: CityGeometry, focus?: Focus) {
+export function placeDetails(...args: Parameters<typeof placeDetailsSteps>) {
+  const steps = placeDetailsSteps(...args);
+  for (;;) {
+    const step = steps.next();
+    if (step.done) return step.value;
+  }
+}
+
+/** `placeDetails` a piece at a time, so a view can place over several frames (TASK-523). */
+export function* placeDetailsSteps(city: CompiledCity, source: CityGeometry, focus?: Focus) {
   city = paintedCity(city);
   let bySource = placements.get(city);
   if (!bySource) placements.set(city, (bySource = new WeakMap()));
-  // TASK-523: one placement a city and source, for one focus (the last asked for).
+  // TASK-523: one placement a city and source, for one focus (the last placed).
   const key = focus ? `${focus.minX},${focus.minY},${focus.maxX},${focus.maxY}` : '';
   let placed = bySource.get(source);
   if (!placed || placed.key !== key) {
-    const focused = focusSource(source, focus);
-    const trees = placeTrees(city, treeContext(focused), focus);
-    placed = { key, trees, street: placeStreet(city, focused, trees.trees, focus) };
+    placed = { key, ...(yield* placeDetailsInSteps(city, source, focus)) };
     bySource.set(source, placed);
   }
   return placed;
+}
+
+/** `placeDetails` without its cache: the 3D view's focus beyond the 2D view's detail area
+ * (TASK-523) places its own, and leaves the 2D view's placement in the cache. */
+export function placeDetailsIn(...args: Parameters<typeof placeDetailsInSteps>) {
+  const steps = placeDetailsInSteps(...args);
+  for (;;) {
+    const step = steps.next();
+    if (step.done) return step.value;
+  }
+}
+
+/** `placeDetailsIn` a piece at a time (render3d/steps.ts). */
+export function* placeDetailsInSteps(city: CompiledCity, source: CityGeometry, focus?: Focus) {
+  city = paintedCity(city);
+  const focused = focusSource(source, focus);
+  yield;
+  const trees = yield* placeTreesSteps(city, treeContext(focused), focus);
+  return { trees, street: yield* placeStreetSteps(city, focused, trees.trees, focus) };
 }
 
 /** The context trees are placed from: no lamps or (TASK-274) elevators among the tree points. */
@@ -306,7 +333,16 @@ export function parkingBandEdge(
 }
 
 /** Immutable render data only: neither canonical entities nor compiled arrays are written. */
-export function placeStreet(
+export function placeStreet(...args: Parameters<typeof placeStreetSteps>) {
+  const steps = placeStreetSteps(...args);
+  for (;;) {
+    const step = steps.next();
+    if (step.done) return step.value;
+  }
+}
+
+/** `placeStreet` a piece at a time (render3d/steps.ts, TASK-523): the same furniture. */
+export function* placeStreetSteps(
   city: CompiledCity,
   source: CityGeometry,
   trees: readonly Tree[],
@@ -341,7 +377,9 @@ export function placeStreet(
   }
   if (!boxed.length) roadIndex.add(Infinity, Infinity, Infinity, Infinity);
   roadIndex.finish();
+  let done = 0;
   for (const lamp of lamps) {
+    if (++done % 4096 === 0) yield;
     let best = 2.5;
     const reach = 2.6;
     const near = roadIndex
@@ -486,9 +524,14 @@ export function placeStreet(
     list.push(c);
     accessByStreet.set(key, list);
   }
+  // TASK-523: a place compiled by detail reaches into the country, whose roads are unlit: lamps
+  // the map does not have are generated where it is built up only (render/built-up.ts).
+  const builtUp = city.detail ? builtUpTest(features) : undefined;
+  yield;
   const signCounts = { no: 0, destination: 0, delivery: 0, private: 0 };
   let labels = 0;
   for (const road of city.roads) {
+    if (road.idx % 256 === 255) yield;
     if (!inFocus(focus, road.surface)) continue;
     labels += busLabels(city, road, source).length;
     const rules: SignRule[] = [];
@@ -624,6 +667,7 @@ export function placeStreet(
       for (const s of lampStations) {
         const p = pointAtDistance(verge, vergeLengths, s);
         if (
+          (builtUp && !builtUp(p)) ||
           !clear(p, 0.15) ||
           nodeIndex
             .search(p.x - 12, p.y - 12, p.x + 12, p.y + 12)

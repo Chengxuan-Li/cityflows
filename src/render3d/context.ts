@@ -138,13 +138,17 @@ function windowInfo(geometry: BufferGeometry, values?: number[], seed = 0, facad
 
 const variantOf = (seed: number) => (Math.imul(seed, 0x9e3779b1) >>> 0) / 4294967296;
 
+/** Whether a building's walls `wallM` tall have windows: not a shed, a garage, a roof, nor a hall
+ * with no storeys mapped. */
+export const hasWindows = (feature: Building, wallM: number) =>
+  !['roof', 'garage', 'garages', 'shed'].includes(feature.sub ?? '') &&
+  !(feature.sub === 'industrial' && feature.levels === undefined && wallM > 3);
+
 function facade(feature: Building, low: number, high: number, kind = 0) {
   const positions: number[] = [],
     bands: number[] = [],
     walls: number[] = [];
-  const windows =
-    !['roof', 'garage', 'garages', 'shed'].includes(feature.sub ?? '') &&
-    !(feature.sub === 'industrial' && feature.levels === undefined && high - low > 3);
+  const windows = hasWindows(feature, high - low);
   const levels = feature.levels ?? Math.max(1, Math.floor((high - low) / 3));
   const pitch = windows ? (high - low) / levels : 0;
   for (let r = 0; r < feature.rings.length; r++) {
@@ -184,7 +188,7 @@ function facade(feature: Building, low: number, high: number, kind = 0) {
 
 /** Commercial and retail land, for the facade kinds: its outlines and a grid of their bounds, so
  * a building tests only the land round it, without allocating (TASK-523). */
-function commercialLand(features: readonly ContextFeature[]) {
+export function commercialLand(features: readonly ContextFeature[]) {
   const areas = features.filter(
     (f): f is Building =>
       f.kind === 'area' && f.class === 'landuse' && (f.sub === 'commercial' || f.sub === 'retail'),
@@ -225,7 +229,7 @@ function commercialLand(features: readonly ContextFeature[]) {
 }
 
 /** The building's facade kind and variant as `facade.x` carries them (`windowInfo`). */
-function packedFacadeKind(
+export function packedFacadeKind(
   feature: Building,
   pieces: Building[],
   onCommercialLand: (x: number, y: number) => boolean,
@@ -250,7 +254,7 @@ function packedFacadeKind(
   return facadeKinds[kind] + 0.9 * variant;
 }
 
-function buildingColour(feature: Building, palette: MapPalette, ring = feature.rings[0]!) {
+export function buildingColour(feature: Building, palette: MapPalette, ring = feature.rings[0]!) {
   if (feature.colour) return mutedColour(feature.colour, palette.context.building);
   const material = Object.hasOwn(palette.buildings.walls, feature.material ?? '')
     ? palette.buildings.walls[feature.material!]
@@ -263,6 +267,19 @@ function buildingColour(feature: Building, palette: MapPalette, ring = feature.r
 function mutedColour(colour: string, base: number) {
   return new Color(base).lerp(new Color(colour), style.buildings.taggedColourStrength).getHex();
 }
+
+/** TASK-523: a far building's vertex (far.ts): a ridge's rise (a guessed one's only where the style
+ * guesses roofs), then the building sinks as a whole, by its middle, where the focus draws it. */
+export const farHeadGlsl =
+  'uniform vec4 farFocus; uniform float farFadeM, farGuess; attribute vec4 farCentre;\n';
+export const farStandsGlsl = `{
+  transformed.y += farCentre.z > 0.0 ? farCentre.z : -farCentre.z * farGuess;
+  float edge = min(min(farCentre.x - farFocus.x, farFocus.z - farCentre.x),
+    min(farCentre.y - farFocus.y, farFocus.w - farCentre.y));
+  float stands = 1.0 - smoothstep(0.0, farFadeM, edge);
+  if (stands < 0.001) transformed.y -= 1000.0;
+  else transformed.y *= stands;
+}`;
 
 /** TASK-523: on a place built round the camera (render/focus.ts), its buildings sink into flat
  * ground over the last `fadeM` to the focus's edge, so the built area thins out there rather
@@ -294,6 +311,7 @@ export function buildingMaterial(windowColour = style.buildings.window as number
     shader.uniforms.windowColour = { value: new Color(windowColour) };
     Object.assign(shader.uniforms, material.userData.lights);
     if (material.userData.focusFade) Object.assign(shader.uniforms, material.userData.focusFade);
+    if (material.userData.far) Object.assign(shader.uniforms, material.userData.far);
     shader.vertexShader = shader.vertexShader.replace(
       '#include <begin_vertex>',
       `#include <begin_vertex>
@@ -304,24 +322,51 @@ export function buildingMaterial(windowColour = style.buildings.window as number
           min(ground.y - focusBox.y, focusBox.w - ground.y));
         transformed.y *= smoothstep(0.0, focusFadeM, edge);
       }
+      #endif
+      #ifdef CF_FAR
+      ${farStandsGlsl}
+      vFarWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;
+      vFarWindows = farCentre.w;
       #endif`,
     );
     shader.vertexShader =
       '#ifdef CF_FOCUS_FADE\nuniform vec4 focusBox; uniform float focusFadeM;\n#endif\n' +
+      '#ifdef CF_FAR\n' +
+      farHeadGlsl +
+      'varying vec3 vFarWorld; varying float vFarWindows;\n#endif\n' +
       'attribute vec3 windowInfo; varying vec3 vWindowInfo;\n' +
-      '#ifdef LIT_WINDOWS\nattribute float windowSeed; flat varying float vWindowSeed;\n#endif\n' +
+      // TASK-523: not on a far building (no window grid): a flat varying is a geometry shader's
+      // work under ANGLE's Direct3D 11, which measured 0.6 ms a frame on the far layer at night.
+      '#if defined(LIT_WINDOWS) && !defined(CF_FAR)\n' +
+      'attribute float windowSeed; flat varying float vWindowSeed;\n#endif\n' +
       shader.vertexShader.replace(
         '#include <begin_vertex>',
         '#include <begin_vertex>\nvWindowInfo = windowInfo;\n' +
-          '#ifdef LIT_WINDOWS\nvWindowSeed = windowSeed;\n#endif',
+          '#if defined(LIT_WINDOWS) && !defined(CF_FAR)\nvWindowSeed = windowSeed;\n#endif',
       );
+    // TASK-523: a far building (far.ts) has no window attributes: its walls' window grid is laid
+    // from where the fragment is, along the wall its flat normal gives, a storey every 3 m.
     shader.fragmentShader =
       'uniform vec3 windowColour; varying vec3 vWindowInfo;\n' +
-      '#ifdef LIT_WINDOWS\nflat varying float vWindowSeed;\n' +
+      '#ifdef CF_FAR\nvarying vec3 vFarWorld; varying float vFarWindows;\n' +
+      'uniform vec3 farFlatRoof, farPitchedRoof;\n' +
+      'vec3 cfFarN; float cfFarAverage;\n#define vWindowInfo vec3(0.0)\n#endif\n' +
+      '#ifdef LIT_WINDOWS\n#ifdef CF_FAR\n#define vWindowSeed 0.0\n#else\nflat varying float vWindowSeed;\n#endif\n' +
       'uniform float windowShare; uniform float windowGlow; uniform vec3 litColour;\n' +
       windowLitGlsl +
       '\n#endif\n' +
       shader.fragmentShader
+        .replace(
+          'void main() {',
+          `void main() {
+        #ifdef CF_FAR
+        cfFarN = normalize(cross(dFdx(vFarWorld), dFdy(vFarWorld)));
+        // A far wall's windows are a pixel or less (a focus's edge is a kilometre off or more):
+        // no window grid, which the compiler drops (its blocks test vWindowInfo, a constant
+        // here); its lit windows at their average glow (litWindowFadeM), added flat.
+        cfFarAverage = abs(cfFarN.y) < 0.12 && vFarWindows > 0.5 ? 1.0 : 0.0;
+        #endif`,
+        )
         .replace(
           '#include <emissivemap_fragment>',
           `#include <emissivemap_fragment>
@@ -345,11 +390,20 @@ export function buildingMaterial(windowColour = style.buildings.window as number
           // TASK-263: an elevator shaft's glass, lit evenly from inside.
           totalEmissiveRadiance += windowGlow * vec3(0.18, 0.2, 0.23);
         }
+        #ifdef CF_FAR
+        // The far walls' average: the cells' tones averaged (above), at the far mix.
+        totalEmissiveRadiance += cfFarAverage * windowGlow * 0.27 * windowShare * 0.825
+          * mix(litColour, vec3(0.62, 0.72, 1.0), 0.18);
+        #endif
         #endif`,
         )
         .replace(
           '#include <color_fragment>',
           `#include <color_fragment>
+        #ifdef CF_FAR
+        // The near roofs' colours (context.ts): flat and pitched, by the face's slope.
+        if (abs(cfFarN.y) >= 0.12) diffuseColor.rgb = cfFarN.y > 0.97 ? farFlatRoof : farPitchedRoof;
+        #endif
         if (vWindowInfo.z > 0.0) {
           float level = fract(vWindowInfo.y / vWindowInfo.z);
           float along = fract(vWindowInfo.x / 2.8);
@@ -367,7 +421,11 @@ export function buildingMaterial(windowColour = style.buildings.window as number
 export function setBuildingLights(material: MeshLambertMaterial, share: number, glow: number) {
   const on = glow > 0;
   if (on !== (material.defines?.LIT_WINDOWS !== undefined)) {
-    material.defines = on ? { LIT_WINDOWS: '' } : {};
+    // The other defines (the focus's fade, the far layer's) stay.
+    const defines = { ...material.defines };
+    if (on) defines.LIT_WINDOWS = '';
+    else delete defines.LIT_WINDOWS;
+    material.defines = defines;
     material.needsUpdate = true;
   }
   const lights = material.userData.lights as Record<string, { value: number }>;

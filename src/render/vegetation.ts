@@ -216,7 +216,22 @@ export function* vegetationClearanceSteps(
 }
 
 /** Pure display geometry. Exclusions test the whole canopy, including imported trees. */
-export function placeTrees(city: CompiledCity, source: CityGeometry, focus?: Focus) {
+export function placeTrees(...args: Parameters<typeof placeTreesSteps>) {
+  const steps = placeTreesSteps(...args);
+  for (;;) {
+    const step = steps.next();
+    if (step.done) return step.value;
+  }
+}
+
+/** `placeTrees` a piece at a time (render3d/steps.ts): the 3D view's focus beyond the 2D view's
+ * detail area places its own while the last focus draws (TASK-523). The same trees in the same
+ * order. */
+export function* placeTreesSteps(
+  city: CompiledCity,
+  source: CityGeometry,
+  focus?: Focus,
+): Generator<undefined, { trees: Tree[]; counts: Record<TreeSource, number>; capped: boolean }> {
   const trees: Tree[] = [];
   const counts: Record<TreeSource, number> = {
     osm: 0,
@@ -233,7 +248,7 @@ export function placeTrees(city: CompiledCity, source: CityGeometry, focus?: Foc
     capped = false;
   const root = createRandom(106);
   const features = source.context?.features ?? [];
-  const clear = vegetationClearance(city, source);
+  const clear = yield* vegetationClearanceSteps(city, source);
   // A small dynamic grid bounds Poisson-disc neighbour work, including the 60000-tree case.
   const cells = new Map<string, Tree[]>();
   const neighbours = (p: Vec2, radius: number, reject: (t: Tree) => boolean) => {
@@ -294,9 +309,11 @@ export function placeTrees(city: CompiledCity, source: CityGeometry, focus?: Foc
         ? 'needleleaved'
         : 'broadleaved',
   });
-  features.forEach((feature, i) => {
+  for (let i = 0; i < features.length; i++) {
+    if (i % 4096 === 4095) yield;
+    const feature = features[i]!;
     if (feature.kind === 'point') add(make(feature.pos, 'osm', root.derive(`point:${i}`), feature));
-  });
+  }
   // Hedges (Knicks): shrubs close along the line, an oak standing over them now and then. Their
   // shrubs share `hedgeBudget`, spaced wider where there are more metres of hedge.
   const hedgeM = features.reduce(
@@ -307,8 +324,10 @@ export function placeTrees(city: CompiledCity, source: CityGeometry, focus?: Foc
     0,
   );
   const hedgeStep = Math.max(2, hedgeM / hedgeBudget);
-  features.forEach((feature, i) => {
-    if (feature.kind !== 'line' || feature.class !== 'tree_row') return;
+  for (let i = 0; i < features.length; i++) {
+    if (i % 4096 === 4095) yield;
+    const feature = features[i]!;
+    if (feature.kind !== 'line' || feature.class !== 'tree_row') continue;
     const lengths = cumulativeLengths(feature.line),
       rng = root.derive(`row:${i}`);
     const hedge = feature.sub === 'hedge';
@@ -325,7 +344,7 @@ export function placeTrees(city: CompiledCity, source: CityGeometry, focus?: Foc
         oak = s + rng.uniform(25, 50);
       } else add(plantAt(pos, hedgeShrub, rng), 0, Math.min(1.5, hedgeStep * 0.75));
     }
-  });
+  }
   const corridors = new Map<string, typeof city.roads>();
   for (const road of city.roads)
     if (road.corridorId) {
@@ -335,7 +354,9 @@ export function placeTrees(city: CompiledCity, source: CityGeometry, focus?: Foc
   // Street trees stand on the ground: none along bridges, tunnels or the ramps onto them, where
   // a ground-level tree would grow through a deck (seen in 3D at the TASK-105 merge).
   const { nodeGrades, roadGrades } = cityGrades(city);
+  let roads = 0;
   for (const road of [...city.roads].sort((a, b) => a.id.localeCompare(b.id))) {
+    if (++roads % 256 === 0) yield;
     if (!['residential', 'tertiary', 'secondary', 'primary'].includes(road.roadClass)) continue;
     if (!inFocus(focus, road.surface)) continue;
     if (roadGrades[road.idx] || nodeGrades[road.from] || nodeGrades[road.to]) continue;
@@ -368,10 +389,13 @@ export function placeTrees(city: CompiledCity, source: CityGeometry, focus?: Foc
       }
     }
   }
-  features.forEach((feature, i) => {
-    if (feature.kind !== 'area') return;
+  for (let i = 0; i < features.length; i++) {
+    if (i % 1024 === 1023) yield;
+    const feature = features[i]!;
+    if (feature.kind !== 'area') continue;
     const type = landCoverOf(feature)?.type;
-    if (!type?.cover && !type?.edge) return;
+    if (!type?.cover && !type?.edge) continue;
+    yield;
     const rng = root.derive(`area:${i}`);
     const rings = ringTests();
     // A plant stands inside the area, its crown too.
@@ -418,7 +442,7 @@ export function placeTrees(city: CompiledCity, source: CityGeometry, focus?: Foc
         }
       }
     }
-  });
+  }
   return { trees, counts, capped };
 }
 

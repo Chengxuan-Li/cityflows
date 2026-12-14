@@ -666,15 +666,25 @@ export class StylePass {
       if (windowed && look.seeded) {
         // The building's seed, for its finish and its lit-window pattern by day as by night; and
         // its facade kind (context.ts `windowInfo`), for the model city's offices and churches.
+        // TASK-523: a far building's (CF_FAR) without flat varyings, which cost a geometry shader
+        // under ANGLE's Direct3D 11: the 24-bit seed in two halves that interpolate exactly enough
+        // to round back, the facade value as it is (its kind rounds; far.ts has no other parts).
         shader.vertexShader =
-          '#ifndef LIT_WINDOWS\nattribute float windowSeed;\n#endif\nflat varying float vDioramaSeed;\n' +
-          'attribute vec4 facade;\nflat varying vec4 vFacade;\n' +
+          '#if !defined(LIT_WINDOWS) || defined(CF_FAR)\nattribute float windowSeed;\n#endif\n' +
+          'attribute vec4 facade;\n' +
+          '#ifdef CF_FAR\nvarying vec3 vFarSeed;\n#else\nflat varying float vDioramaSeed;\nflat varying vec4 vFacade;\n#endif\n' +
           shader.vertexShader.replace(
             '#include <begin_vertex>',
-            '#include <begin_vertex>\nvDioramaSeed = windowSeed;\nvFacade = facade;',
+            '#include <begin_vertex>\n#ifdef CF_FAR\n' +
+              'vFarSeed = vec3(floor(windowSeed / 4096.0), mod(windowSeed, 4096.0), facade.x);\n' +
+              '#else\nvDioramaSeed = windowSeed;\nvFacade = facade;\n#endif',
           );
         shader.fragmentShader =
-          'flat varying float vDioramaSeed;\nflat varying vec4 vFacade;\n' + shader.fragmentShader;
+          '#ifdef CF_FAR\nvarying vec3 vFarSeed;\n' +
+          '#define vDioramaSeed (floor(vFarSeed.x + 0.5) * 4096.0 + floor(vFarSeed.y + 0.5))\n' +
+          '#define vFacade vec4(vFarSeed.z, 0.0, 0.0, 0.0)\n' +
+          '#else\nflat varying float vDioramaSeed;\nflat varying vec4 vFacade;\n#endif\n' +
+          shader.fragmentShader;
       }
       if (windowed && look.smoothFacades)
         shader.vertexShader =
