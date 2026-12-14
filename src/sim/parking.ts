@@ -3,6 +3,8 @@ import {
   headingAtDistance,
   awayOnPolyline,
   nearestOnPolyline,
+  nearestOnPolylineInto,
+  type Nearest,
   pointAtDistance,
 } from '../geo/polyline';
 import { createRandom } from '../geo/random';
@@ -1068,6 +1070,13 @@ export function createParking(
   /** TASK-503: the lane reach of each bay's leave, by class (its pull-in's may differ). */
   let leaveReach = new Float64Array(spaces.length * 2).fill(NaN);
   const clearHolds = new Map<number, boolean>();
+  /** `clearExit`'s nearest band point, written over corner by corner. */
+  const nearestHold: Nearest = {
+    point: { x: 0, y: 0 },
+    along: 0,
+    away: 0,
+    direction: { x: 1, y: 0 },
+  };
   /** TASK-523: the parking geometry's content as last taken, in test builds (`patch`). */
   let geometryKey = checkGeometry ? parkingGeometryKey(compiled) : undefined;
   /** TASK-164: by bay, the exits its departure does not drive past. */
@@ -1233,8 +1242,16 @@ export function createParking(
         aisleSegments[spaces[slot]!.parking]!.stands.every(({ lane, band, fromM, toM }) => {
           if (lane === exit || bodyClearOf(pose, band, length(id), width(id), out.level))
             return true;
-          const at = body.map((p) => nearestOnPolyline(band.polyline, p).along);
-          return Math.max(...at) <= fromM - length(id) + 1e-6 || Math.min(...at) >= toM - 1e-6;
+          // TASK-523: written out, no objects a corner (a walk-detail move asks this for every
+          // queued car's bay and exit not asked before).
+          let low = Infinity,
+            high = -Infinity;
+          for (const p of body) {
+            const along = nearestOnPolylineInto(band.polyline, p, nearestHold).along;
+            if (along < low) low = along;
+            if (along > high) high = along;
+          }
+          return high <= fromM - length(id) + 1e-6 || low >= toM - 1e-6;
         });
       clearHolds.set(key, clear);
     }

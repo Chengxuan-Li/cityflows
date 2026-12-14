@@ -2349,7 +2349,8 @@ function createRun({
       next = keptRoads
         ? { ...next, connectors: compiled.connectors, lanes: compiled.lanes, index: compiled.index }
         : withBusPoints(next, params.vehicleClasses.bus.lengthM);
-    if (keptRoads && keepRoads(next, compiled)) loadedCity = roadBasis(loadedCity);
+    const sameBasis = keptRoads && keepRoads(next, compiled);
+    if (sameBasis) loadedCity = roadBasis(loadedCity);
     // TASK-523 (sim speed): queued cars join their lanes where they are drawn, and the patch
     // maps them as any other; the far field is worked out again for the patched city.
     if (farField)
@@ -2363,7 +2364,7 @@ function createRun({
     unresolvedHeads.fill(undefined);
     visited.fill(undefined);
     pendingHead.fill(-1);
-    const changes = patchChanges(before, next);
+    const changes = patchChanges(before, next, sameBasis);
     const project = createProjector(next);
     const oldGrants = intersections.grants.slice();
     const oldRedGrants = intersections.redGrants.slice();
