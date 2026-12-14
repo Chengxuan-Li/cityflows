@@ -93,3 +93,12 @@ without terrain, the 3D frame two animation frames later was not yet the flat fr
 TASK-529 the 3D view rebuilds part by part, and CI's software GPU is slow. Both "back to the flat
 frame" checks now poll (60 s) until the frame is byte-identical again; the comparison itself is
 unchanged, so a real difference still fails. Locally: 2/2.
+
+## airport-editing on CI (after the PR opened)
+
+The same Full run, and main's run 49198318322, failed `airport-editing.spec.ts:20` on both
+attempts: the click on the new stand opened the Stand inspector (which already named G-ULNG as the
+occupant) instead of the aircraft's. The 2D map picks aircraft from the poses it last drew, which
+on CI's software GPU trail the snapshot the test stepped to. The click now repeats (60 s) until the
+aircraft inspector opens; the claim (a parked aircraft is picked over its stand) is unchanged.
+Locally: 2/2 in the file.
