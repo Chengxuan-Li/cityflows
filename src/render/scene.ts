@@ -116,6 +116,16 @@ const WALK_MOVE_MS = 6;
 /** TASK-523: streamed tiles join the stage at most this often (the first at once); see
  * `TiledGraphics.update`. */
 const TILE_ATTACH_MS = 250;
+/** TASK-523: the recorded floats a frame builds of a streamed map's tiles, at most (with
+ * TILE_BUDGET_MS; one tile at least). Pixi tessellates a tile when it is first drawn, in about
+ * 100 bytes of garbage a float: the full square's switch back to 2D built 66 million in a few
+ * seconds and ran the page's heap to its limit twice; built at this rate the collector keeps up. */
+const TILE_FLOATS = 30_000;
+/** TASK-523: the zooms (pixels a metre) below which a streamed map draws, builds and tessellates
+ * none of a layer whose parts are under a pixel across there: the place connectors' dots (1.4 m),
+ * and the sidewalk and footway paving (about 2.5 m). Smaller maps draw them at every zoom. */
+const CONNECTOR_ZOOM = 0.7,
+  PAVING_ZOOM = 0.4;
 const everywhere: ViewBox = { minX: -Infinity, minY: -Infinity, maxX: Infinity, maxY: Infinity };
 const grown = (box: ViewBox, by: number): ViewBox => ({
   minX: box.minX - by,
@@ -540,13 +550,15 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
       keep = grown(view, side);
     }
     const start = performance.now();
-    let changed = false;
+    let changed = false,
+      floats = 0;
     // Round the layers, so no layer waits behind another's tiles every frame.
     firstTiled = (firstTiled + 1) % Math.max(1, tiledLayers.length);
     for (let i = 0; i < tiledLayers.length; i++) {
       const layer = tiledLayers[(firstTiled + i) % tiledLayers.length]!;
       const spent = performance.now() - start;
-      const building = !streamTiles || spent < TILE_BUDGET_MS;
+      const building = !streamTiles || (spent < TILE_BUDGET_MS && floats < TILE_FLOATS);
+      const before = layer.floats;
       // Not streaming, every tile stays: a null `keep` would release them all each frame.
       if (
         layer.update(
@@ -554,9 +566,11 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
           keep ?? everywhere,
           TILE_BUDGET_MS - spent,
           !streamTiles,
+          streamTiles ? TILE_FLOATS - floats : Infinity,
         )
       )
         changed = true;
+      floats += layer.floats - before;
     }
     const building = streamTiles && tiledLayers.some((layer) => layer.pendingNear(near!));
     // Streamed tiles join in batches: the first after a pause at once (the view's center, built
@@ -585,6 +599,18 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
     return changed;
   }
 
+  /** Whether a streamed map's layer of parts drawn at `zoom` and above is under a pixel here. */
+  const subPixel = (zoom: number) => streamTiles && camera.zoom < zoom;
+  function showPaving(grade: (typeof visibleGrades)[number]) {
+    const paving = !subPixel(PAVING_ZOOM);
+    const sidewalks = layerVisibility.sidewalks && paving,
+      footways = layerVisibility.footways && paving;
+    if (grade.sidewalks.visible !== sidewalks || grade.footways.visible !== footways) {
+      grade.sidewalks.visible = sidewalks;
+      grade.footways.visible = footways;
+      grade.terrain.updateCacheTexture();
+    }
+  }
   function updateTerrainCache() {
     for (const grade of visibleGrades) grade.slotTicks.alpha = Math.min(1, camera.zoom / 1.5);
     if (lots) lots.stalls.alpha = Math.min(1, camera.zoom / 1.5);
@@ -607,6 +633,8 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
         updateZoomFade(graphics, camera.zoom);
       for (const child of grade.signals.children)
         if (child instanceof Graphics) updateZoomFade(child, camera.zoom);
+      showPaving(grade);
+      grade.connectors.visible = layerVisibility.connectors && !subPixel(CONNECTOR_ZOOM);
       grade.markings.visible = !overview && layerVisibility.markings;
       grade.guides.visible = !overview && layerVisibility.markings;
       grade.arrows.visible = !overview && layerVisibility.markings;
@@ -704,16 +732,7 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
         ? (city?.lots?.reduce((s, lot) => s + lot.stallCount, 0) ?? 0)
         : 0,
     );
-    for (const grade of visibleGrades) {
-      if (
-        grade.sidewalks.visible !== layerVisibility.sidewalks ||
-        grade.footways.visible !== layerVisibility.footways
-      ) {
-        grade.sidewalks.visible = layerVisibility.sidewalks;
-        grade.footways.visible = layerVisibility.footways;
-        grade.terrain.updateCacheTexture();
-      }
-    }
+    for (const grade of visibleGrades) showPaving(grade);
     canvas.dataset.sidewalks = String(layerVisibility.sidewalks);
     canvas.dataset.railTracks = String(layerVisibility.rail ? (city?.rail?.tracks.length ?? 0) : 0);
     selectionOverlay.visible =
@@ -796,7 +815,7 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
         grade.terrain.updateCacheTexture();
       }
       grade.places.visible = layerVisibility.places;
-      grade.connectors.visible = layerVisibility.connectors;
+      grade.connectors.visible = layerVisibility.connectors && !subPixel(CONNECTOR_ZOOM);
       grade.signals.visible = layerVisibility.signals;
     }
     const tint = surroundings?.aerodromeTint;
