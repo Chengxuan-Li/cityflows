@@ -3,7 +3,7 @@ import { BufferGeometry, Float32BufferAttribute } from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { drape } from './terrain';
 import { heightAt, once, roadSurfaceAt, type cityHeights } from './heights';
-import { walkGeometrySteps } from '../render/walk-geometry';
+import { walkGeometrySteps, walkShapesOfSteps, WALK_PAVING_REACH_M } from '../render/walk-geometry';
 import { finish } from './steps';
 import type { CompiledCity, CWalkLink } from '../network';
 import type { CityGeometry } from '../render/types';
@@ -326,6 +326,9 @@ export function* buildWalkSteps(
   source: CityGeometry,
   heights: Heights,
   trench: Vec2[][] = [],
+  /** TASK-523: only these links' paving (the 3D build's first frame draws the walk near the
+   * camera; the whole walk follows). */
+  only?: readonly CWalkLink[],
 ) {
   const outside = outsideTrench(trench);
   // TASK-523: typed arrays, outside the JS heap (`Floats`).
@@ -338,7 +341,10 @@ export function* buildWalkSteps(
   const levels = walkLevels(city);
   let roads: Flatbush | undefined;
   let done = 0;
-  for (const shape of yield* walkGeometrySteps(city, source)) {
+  const shapes = only
+    ? yield* walkShapesOfSteps(city, source, only)
+    : yield* walkGeometrySteps(city, source);
+  for (const shape of shapes) {
     if (++done % 64 === 0) yield;
     const l = shape.link;
     const roadHeight = l.road === undefined ? undefined : heights.roads[l.road];
@@ -475,4 +481,30 @@ export function* buildWalkSteps(
     footways: footwaySurface,
     steps: surface(steps, landSteps, 0.15),
   };
+}
+
+/** TASK-523: the walk links whose paving may meet `box` (`WALK_PAVING_REACH_M`). */
+export function walkLinksIn(
+  city: CompiledCity,
+  box: { minX: number; minY: number; maxX: number; maxY: number },
+): CWalkLink[] {
+  const reach = WALK_PAVING_REACH_M;
+  return city.walk.links.filter((link) => {
+    let minX = Infinity,
+      minY = Infinity,
+      maxX = -Infinity,
+      maxY = -Infinity;
+    for (const p of link.line) {
+      if (p.x < minX) minX = p.x;
+      if (p.x > maxX) maxX = p.x;
+      if (p.y < minY) minY = p.y;
+      if (p.y > maxY) maxY = p.y;
+    }
+    return (
+      minX - reach <= box.maxX &&
+      maxX + reach >= box.minX &&
+      minY - reach <= box.maxY &&
+      maxY + reach >= box.minY
+    );
+  });
 }

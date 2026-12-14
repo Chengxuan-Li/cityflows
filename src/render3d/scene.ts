@@ -132,7 +132,7 @@ import { buildTerrainGround } from './context';
 import { groundTier, setGroundTier } from './ground-depth';
 import { Parking3D } from './parking';
 import { ParkedCars3D } from './parked-cars';
-import { buildWalkSteps } from './walk';
+import { buildWalkSteps, walkLinksIn } from './walk';
 import { buildFootbridgesSteps } from './footbridges';
 import { buildRail, buildRailSteps, pickRail3D } from './rail';
 import { buildTunnels, buildTunnelsSteps, markTrench, skipTrench } from './tunnels';
@@ -287,6 +287,13 @@ function disposeObject(root: Object3D) {
 const REFOCUS_BUDGET_MS = 8;
 /** TASK-523: how far in from the focus's edge its buildings start to sink (`fadeToFocus`). */
 const FOCUS_FADE_M = 500;
+/** TASK-523 (Phase E): a place built round the camera draws its walk, trees and street furniture
+ * within this far of the focus's centre for its first frame; the rest follows
+ * (`completionSteps`). */
+const NEAR_HALF_M = 600;
+/** TASK-523 (Phase E): how long a frame builds the build's second part (`advanceCompletion`), as a
+ * refocus (`REFOCUS_BUDGET_MS`). */
+const COMPLETE_BUDGET_MS = REFOCUS_BUDGET_MS;
 
 /** `steps`, calling `stage` with each named part as the next begins (the build's heap readings,
  * TASK-523). A part runs from its label's first yield to the next label's, so a label names the
@@ -468,6 +475,9 @@ export class Scene3D {
   private renderedSource: CityGeometry | undefined;
   /** When the last focus swap ended: the frame after it is timed (`afterSwapMs`). */
   private swappedAt: number | undefined;
+  /** TASK-523 (Phase E): the rest of the walk, the trees and the street furniture, built after the
+   * first frame (`completionSteps`). */
+  private completion: Steps<void> | undefined;
   private refocus:
     | {
         focus: Focus;
@@ -738,6 +748,11 @@ export class Scene3D {
 
   setCity(city: CompiledCity, source: CityGeometry, terrainEnabled = this.terrainEnabled) {
     finish(this.citySteps(city, source, terrainEnabled));
+    const completion = this.completion;
+    if (completion) {
+      finish(completion);
+      if (this.completion === completion) this.completion = undefined;
+    }
   }
 
   /** TASK-523: `setCity` a slice at a time, `sliceMs` a task, yielding to the page between: on the
@@ -777,6 +792,17 @@ export class Scene3D {
 
   /** The part of the build under way (`setCityInSlices`), for the page's progress line. */
   buildStage = '';
+
+  /** TASK-523 (Phase E): the build's second part (`completionSteps`), `COMPLETE_BUDGET_MS` a frame
+   * while the 3D view draws (so not in 2D), after any refocus under way; dropped if another build
+   * starts. */
+  private advanceCompletion() {
+    const completion = this.completion;
+    if (!completion || this.refocus) return;
+    if (advance(completion, COMPLETE_BUDGET_MS) && this.completion === completion)
+      this.completion = undefined;
+    this.invalidate();
+  }
 
   private *citySteps(
     city: CompiledCity,
@@ -829,6 +855,9 @@ export class Scene3D {
     this.focus = city.detail ? focusAround(this.focusAim()) : undefined;
     if (this.focus)
       this.canvas.dataset.focus = `${this.focus.centre.x.toFixed(0)},${this.focus.centre.y.toFixed(0)}`;
+    // TASK-523 (Phase E): the walk, trees and street furniture near the camera first.
+    const near = this.focus ? focusAround(this.focus.centre, NEAR_HALF_M) : undefined;
+    this.canvas.dataset.complete = String(!near);
     const renderedSource = withRoundaboutIslands(
       this.terrainEnabled ? source : { ...source, terrain: undefined },
     );
@@ -990,7 +1019,13 @@ export class Scene3D {
     stage('transit, airside, parking');
     yield;
     this.addSurfaces(city, geometry);
-    const walk = yield* buildWalkSteps(city, renderedSource, geometry.heights, this.tunnels.rings);
+    const walk = yield* buildWalkSteps(
+      city,
+      renderedSource,
+      geometry.heights,
+      this.tunnels.rings,
+      near && walkLinksIn(city, near),
+    );
     this.walk = {
       sidewalks: add(walk.sidewalks, this.palette.walk.sidewalk, false),
       footways: add(walk.footways, this.palette.walk.footway, false),
@@ -1015,7 +1050,7 @@ export class Scene3D {
       source,
       renderedSource,
       geometry,
-      yield* this.detailSteps(city, source, renderedSource, geometry, this.focus),
+      yield* this.detailSteps(city, source, renderedSource, geometry, this.focus, near),
     );
     stage('details');
     yield;
@@ -1047,6 +1082,8 @@ export class Scene3D {
     stage('ground');
     yield;
     if (this.focus) yield* this.addFarSteps(city, renderedSource, geometry);
+    // Until the second part, the far lamps light all but the near street lamps' square.
+    if (near) this.far?.lamps.setHole(near);
     stage('far');
     yield;
     this.walkSignals = buildWalkSignals(city, geometry.heights);
@@ -1149,6 +1186,116 @@ export class Scene3D {
     stage('end');
     if (stages.length) this.canvas.dataset.buildStages = JSON.stringify(stages);
     this.built = true;
+    if (near && this.focus) {
+      const completion = this.completionSteps(
+        city,
+        source,
+        renderedSource,
+        geometry,
+        this.focus,
+        (name) => {
+          stage(name);
+          this.canvas.dataset.buildStages = JSON.stringify(stages);
+        },
+      );
+      // Test builds log its steps over 50 ms, as the first part's (`loggedSteps`).
+      this.completion =
+        import.meta.env.MODE === 'test'
+          ? loggedSteps(completion, () => 'completion ' + this.buildStage)
+          : completion;
+    }
+  }
+
+  /** TASK-523 (Phase E): what the first frame left out, built after it and swapped in, nearest
+   * first: the trees and street furniture of the whole focus, then the whole walk. Near the camera
+   * each is what was drawn (`NEAR_HALF_M`); beyond, it appears. */
+  private *completionSteps(
+    city: CompiledCity,
+    source: CityGeometry,
+    renderedSource: CityGeometry,
+    geometry: NonNullable<Scene3D['geometry']>,
+    focus: Focus,
+    stage: (name: string) => void,
+  ): Steps<void> {
+    const details = yield* this.detailSteps(city, source, renderedSource, geometry, focus);
+    // A refocus meanwhile has drawn its own.
+    if (this.focus === focus && this.geometry === geometry) {
+      yield* this.warmProgramsSteps(new Set(), 'complete details', [details.street.group]);
+      if (this.focus === focus && this.geometry === geometry) this.swapDetails(geometry, details);
+    }
+    stage('complete details');
+    yield;
+    const walk = yield* buildWalkSteps(
+      city,
+      renderedSource,
+      geometry.heights,
+      this.tunnels?.rings ?? [],
+    );
+    yield;
+    this.swapWalk(walk);
+    stage('complete walk');
+    this.canvas.dataset.complete = 'true';
+  }
+
+  /** TASK-523 (Phase E): the focus's trees and street furniture for those near the camera. */
+  private swapDetails(
+    geometry: NonNullable<Scene3D['geometry']>,
+    prepared: ReturnType<Scene3D['detailSteps']> extends Steps<infer T> ? T : never,
+  ) {
+    const street = this.street;
+    const shown = street && {
+      lamps: street.lamps.visible,
+      signs: street.signs.visible,
+      curbs: street.curbs.visible,
+    };
+    for (const object of [street?.group, ...Object.values(this.night ?? {})]) {
+      if (!object) continue;
+      object.removeFromParent();
+      disposeObject(object);
+      const i = this.focused.indexOf(object);
+      if (i >= 0) this.focused.splice(i, 1);
+    }
+    this.addDetailParts(geometry, prepared);
+    if (shown) {
+      this.street!.lamps.visible = shown.lamps;
+      this.street!.signs.visible = shown.signs;
+      this.street!.curbs.visible = shown.curbs;
+    }
+    this.far?.lamps.setHole(this.focus);
+    this.collectFurniture();
+    this.applyCasters();
+    this.lightKey = '';
+    this.applyLight();
+    this.shadowView = '';
+    this.surfacesMarkedMs = -Infinity;
+    this.invalidate();
+  }
+
+  /** TASK-523 (Phase E): the whole walk for the walk near the camera, in the same meshes. */
+  private swapWalk(walk: {
+    sidewalks: BufferGeometry;
+    footways: BufferGeometry;
+    steps: BufferGeometry;
+  }) {
+    if (!this.walk) {
+      for (const g of Object.values(walk)) g.dispose();
+      return;
+    }
+    for (const key of ['sidewalks', 'footways', 'steps'] as const) {
+      this.walk[key].geometry.dispose();
+      this.walk[key].geometry = walk[key];
+    }
+    // What is made from the walk's paving is made again.
+    if (this.snowBanks) {
+      this.snowBanks.group.removeFromParent();
+      this.snowBanks.dispose();
+      this.snowBanks = undefined;
+    }
+    this.drain?.reset();
+    this.drainFrom = undefined;
+    this.shadowView = '';
+    this.surfacesMarkedMs = -Infinity;
+    this.invalidate();
   }
 
   /** TASK-523: once the camera's target is `FOCUS_MOVE_M` from the focus, builds the geometry
@@ -1402,13 +1549,13 @@ export class Scene3D {
    * step, while the build goes on. With KHR_parallel_shader_compile the GPU process compiles them
    * meanwhile; the first frame's compile (`compilePending`) then finds them made instead of
    * waiting on each (0.58 s of its 1.2 s on the Lübeck region). */
-  private *warmProgramsSteps(warmed: Set<Object3D>, label: string) {
+  private *warmProgramsSteps(
+    warmed: Set<Object3D>,
+    label: string,
+    parts = [...this.content.children, ...this.scene.children.filter((c) => c !== this.content)],
+  ) {
     let busy = 0;
     const before = this.renderer.info.programs?.length ?? 0;
-    const parts = [
-      ...this.content.children,
-      ...this.scene.children.filter((c) => c !== this.content),
-    ];
     for (const part of parts) {
       if (warmed.has(part) || !part.visible) continue;
       warmed.add(part);
@@ -1436,6 +1583,8 @@ export class Scene3D {
     renderedSource: CityGeometry,
     geometry: NonNullable<Scene3D['geometry']>,
     focus: Focus | undefined,
+    /** TASK-523 (Phase E): only those within this part of `focus`, placed as for `focus`. */
+    keep: Focus | undefined = focus,
   ) {
     const placementStart = performance.now();
     // TASK-523: the 2D view's placement covers its detail area; a focus reaching beyond it places
@@ -1452,7 +1601,7 @@ export class Scene3D {
       within
         ? yield* placeDetailsSteps(city, source, detail)
         : yield* placeDetailsInSteps(city, source, focus),
-      focus,
+      keep,
     );
     yield 'placed';
     // TASK-509: none in a rail cutting, where the ground is open; none reaching a track bed.
@@ -1477,6 +1626,26 @@ export class Scene3D {
     renderedSource: CityGeometry,
     geometry: NonNullable<Scene3D['geometry']>,
     prepared = finish(this.detailSteps(city, source, renderedSource, geometry, this.focus)),
+  ) {
+    this.addDetailParts(geometry, prepared);
+    reflect(this.addFocusMesh(geometry.slabs, 0x899b99));
+    const paint = this.addFocusMesh(geometry.markings, 0xffffff, false);
+    paint.material.vertexColors = true;
+    thinPaint(paint.material);
+    this.paint = [
+      paint,
+      this.addFocusMesh(
+        geometry.crossings,
+        markingThemes[cityMarkingTheme(source)].colors.stop,
+        false,
+      ),
+    ];
+  }
+
+  /** The trees, street furniture and night lights of `addDetails`. */
+  private addDetailParts(
+    geometry: NonNullable<Scene3D['geometry']>,
+    prepared: ReturnType<Scene3D['detailSteps']> extends Steps<infer T> ? T : never,
   ) {
     const terrain = geometry.heights.terrain;
     const { details, trees, street } = prepared;
@@ -1513,18 +1682,6 @@ export class Scene3D {
     this.canvas.dataset.nightLights = JSON.stringify(
       Object.fromEntries(Object.entries(this.night).map(([key, mesh]) => [key, mesh.count])),
     );
-    reflect(this.addFocusMesh(geometry.slabs, 0x899b99));
-    const paint = this.addFocusMesh(geometry.markings, 0xffffff, false);
-    paint.material.vertexColors = true;
-    thinPaint(paint.material);
-    this.paint = [
-      paint,
-      this.addFocusMesh(
-        geometry.crossings,
-        markingThemes[cityMarkingTheme(source)].colors.stop,
-        false,
-      ),
-    ];
   }
 
   /** TASK-523: the far layer of a place built round the camera (far.ts), made once a city. */
@@ -3193,6 +3350,7 @@ export class Scene3D {
     const renderStart = performance.now();
     this.controls.update();
     this.followFocus();
+    this.advanceCompletion();
     const afterSwap = this.swappedAt !== undefined && this.swappedAt < renderStart;
     this.setSignals(timeS);
     // Timetabled trains at the shown moment, so they glide between the clock's ticks.
@@ -4184,6 +4342,7 @@ export class Scene3D {
   }
 
   private releaseCity() {
+    this.completion = undefined;
     this.disposeContent();
     for (const dispose of this.retired.splice(0)) dispose();
     this.crowns?.dispose();

@@ -699,13 +699,29 @@ async function measureSwitch(
         ),
         300,
       );
+      result.firstFrame3dS = +((performance.now() - clicked) / 1000).toFixed(1);
+      result.switchHeapPeakMB = Math.max(...switchHeaps.map(([, mb]) => mb));
+      // TASK-523 (Phase E): a place built round the camera completes its walk, trees and street
+      // furniture after the first frame; its heap until then, sampled the same way.
+      const firstFrameMs = performance.now() - clicked;
+      await answer(
+        page.waitForFunction(
+          () =>
+            document.querySelector<HTMLCanvasElement>('canvas[data-view="3d"]')?.dataset
+              .complete !== 'false',
+          null,
+          { timeout: 300_000, polling: 250 },
+        ),
+        300,
+      );
+      result.completeS = +((performance.now() - clicked) / 1000).toFixed(1);
+      const after = switchHeaps.filter(([ms]) => ms >= firstFrameMs).map(([, mb]) => mb);
+      result.completeHeapPeakMB = after.length ? Math.max(...after) : null;
     } finally {
       clearInterval(switchSampler);
-      result.switchHeapPeakMB = Math.max(...switchHeaps.map(([, mb]) => mb));
       result.switchHeaps = switchHeaps;
       await switchHeap.detach().catch(() => {});
     }
-    result.firstFrame3dS = +((performance.now() - clicked) / 1000).toFixed(1);
     if (cpuSession) {
       const { profile: run } = await cpuSession.send('Profiler.stop');
       writeFileSync(cpu!, JSON.stringify(run));
