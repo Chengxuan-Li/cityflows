@@ -139,6 +139,9 @@ export function createEngineClient(worker: Worker): EngineClient {
     patch(compiled) {
       const before = sent;
       sent = compiled;
+      // TASK-523: a snapshot asked for before this patch is answered on the city before it; one
+      // asked for after must not share that reply.
+      snapshotsInFlight.clear();
       // TASK-489: the worker's copy keeps its parts, so the engine leaves the roads as they are.
       if (before && disruptionsOnly(before, compiled))
         return send({

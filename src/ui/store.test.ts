@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { busTown } from '../fixtures/bus-town';
+import { buildCity } from '../fixtures/build-city';
 import { defaultScenario } from '../fixtures/scenarios';
 import type { HostReply, HostWireRequest } from '../host/protocol';
 import { generate } from '../transit/generate';
@@ -141,4 +142,53 @@ it('says why a city without stops has no bus lines (TASK-453)', async () => {
   expect(state().lineReport).toMatchObject({ reason: 'no_usable_stops', hubs: [], dropped: [] });
   expect(state().session!.project.city).toBe(city);
   expect(state().run!.stale).toBe(false);
+});
+
+it('keeps the walk detail until its move has compiled, then sends and takes it at once (TASK-523)', async () => {
+  vi.stubGlobal('Worker', FakeWorker);
+  vi.stubGlobal('window', { matchMedia: () => ({ matches: false }) });
+  const { useAppStore } = await import('./store');
+  const state = () => useAppStore.getState();
+  useAppStore.setState({ viewMode: '3d' });
+  // A grid at the origin and a street 7 km off: the city opens with a detail between them.
+  const { city, node, street } = buildCity('far grid', 1);
+  const grid = Array.from({ length: 3 }, (_, y) =>
+    Array.from({ length: 3 }, (_, x) => node(120 * x, 120 * y)),
+  );
+  for (const [y, row] of grid.entries())
+    for (const [x, here] of row.entries())
+      for (const there of [row[x + 1], grid[y + 1]?.[x]]) if (there) street(here, there, 1);
+  street(node(7000, 0), node(7120, 0), 1);
+  await state().loadProject({ city, population: [], scenarios: [defaultScenario('grid5x5')] });
+  expect(state().error).toBeNull();
+  const worker = FakeWorker.created.at(-1)!;
+  const sent: string[] = [];
+  const post = worker.postMessage.bind(worker);
+  worker.postMessage = (request: HostWireRequest) => {
+    sent.push(request.type);
+    post(request);
+  };
+  const before = state().session!;
+  expect(before.compiled.detail).toBeDefined();
+  expect(before.loadedCompiled).toBe(before.compiled);
+
+  // Each change of the session's walk comes with the worker's patch already sent.
+  const swaps: string[] = [];
+  const unsubscribe = useAppStore.subscribe((now) => {
+    if (now.session && now.session.compiled !== before.compiled && !swaps.length)
+      swaps.push(`${sent.at(-1)} ${now.session.loadedCompiled === now.session.compiled}`);
+  });
+  state().moveDetail({ x: 120, y: 120 });
+  expect(state().session).toBe(before);
+  expect(sent).not.toContain('walkDetail');
+  await vi.waitFor(() => expect(state().session!.compiled).not.toBe(before.compiled));
+  unsubscribe();
+  expect(swaps).toEqual(['walkDetail true']);
+  const { compiled } = state().session!;
+  expect(compiled.walk).not.toBe(before.compiled.walk);
+  expect(compiled.detail).not.toEqual(before.compiled.detail);
+  // Only the walk (and the signals' walk phases) is new; the rest is the city as it was.
+  expect(compiled.roads).toBe(before.compiled.roads);
+  expect(compiled.lanes).toBe(before.compiled.lanes);
+  expect(compiled.places).toBe(before.compiled.places);
 });

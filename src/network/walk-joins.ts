@@ -49,8 +49,18 @@ export function uncoveredCurb(line: Vec2[], covered: (p: Vec2, heading: number) 
   return runs;
 }
 
-/** Connectivity before access attachment, without allocating split link geometry. */
-export function walkRoots(
+/** `walkRootsSteps` at once. */
+export function walkRoots(...args: Parameters<typeof walkRootsSteps>) {
+  const steps = walkRootsSteps(...args);
+  for (;;) {
+    const step = steps.next();
+    if (step.done) return step.value;
+  }
+}
+
+/** Connectivity before access attachment, without allocating split link geometry. TASK-523: in
+ * steps (`compileWalkSteps`), a few hundred links each. */
+export function* walkRootsSteps(
   source: City,
   links: readonly {
     id: string;
@@ -60,7 +70,11 @@ export function walkRoots(
     sourceEnds?: [string, string];
     endpointLayers?: [number, number];
   }[],
-) {
+): Generator<
+  'roots',
+  { root: (id: string) => number; unite: (a: string, b: string) => void },
+  void
+> {
   const indices = new Map(links.map((l, i) => [l.id, i]));
   const parent = links.map((_, i) => i);
   const find = (i: number): number => {
@@ -92,7 +106,8 @@ export function walkRoots(
       .sort((a, b) => a.id.localeCompare(b.id))
       .map((n) => [n.id, nodeAt(n.pos, n.layer)]),
   );
-  links.forEach((l, i) => {
+  for (const [i, l] of links.entries()) {
+    if ((i & 255) === 0) yield 'roots';
     const lengths = cumulativeLengths(l.line),
       length = lengths.at(-1)!;
     const cuts = l.cuts
@@ -110,7 +125,7 @@ export function walkRoots(
       if (node.link === undefined) node.link = i;
       else parent[find(i)] = find(node.link);
     }
-  });
+  }
   const root = (id: string) => find(indices.get(id)!);
   return {
     root,

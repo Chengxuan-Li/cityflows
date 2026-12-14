@@ -20,4 +20,7 @@ export interface Editor {
   readonly history: readonly HistoryEntry[];
   /** TASK-523: moves the compiled city's walk detail (`withWalkDetail`); not an edit. */
   moveDetail(detail: DetailArea): CompiledCity;
+  /** TASK-523: `moveDetail` a piece at a time; it takes effect only once the steps end, and only
+   * if the compiled city is still the one they started from (else they return null). */
+  moveDetailSteps(detail: DetailArea): Generator<string, CompiledCity | null, void>;
 }

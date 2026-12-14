@@ -51,7 +51,9 @@ import { trainTimetable, type TrainPose } from '../network/trains';
 import { plannedTrains } from '../network/trams';
 import { railGeometry, pickRail } from './rail-geometry';
 import { drawLots } from './layers/stalls';
-import { forgetWalkGeometry, walkGeometry } from './walk-geometry';
+import { forgetWalkGeometry, walkGeometry, walkGeometrySteps } from './walk-geometry';
+import { advance } from '../render3d/steps';
+import { walkStatesOn } from './walk-states';
 import { SIDE_BY_SIDE_EDGE_M, sideBySideEdges } from './side-by-side';
 import { drawWalk } from './layers/walk';
 import { drawHillshade } from './layers/hillshade';
@@ -109,6 +111,8 @@ import { drawnSize, TiledGraphics, type ViewBox } from './tiled-graphics';
 const STREAM_TILES_M = 3000;
 /** TASK-523: the time a frame spends building tiles, at most (one tile a layer at least). */
 const TILE_BUDGET_MS = 8;
+/** TASK-523: the milliseconds a frame a moved walk detail's drawing is worked out. */
+const WALK_MOVE_MS = 6;
 /** TASK-523: streamed tiles join the stage at most this often (the first at once); see
  * `TiledGraphics.update`. */
 const TILE_ATTACH_MS = 250;
@@ -464,6 +468,9 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
   let redrawWalk = () => {};
   /** TASK-523: draws the walk of a moved walk detail (`withWalkDetail`). */
   let moveWalkDetail: (next: CompiledCity) => void = () => {};
+  /** TASK-523: a moved walk detail's drawing, worked out a few milliseconds a frame (the old one
+   * stays up meanwhile); it ends in the step that puts the new one up, in one frame. */
+  let walkMove: Generator<unknown, () => void, unknown> | undefined;
   let drawnWalk: CompiledCity['walk'] | undefined;
   /** A walk detail moved while the map was hidden (3D shown): drawn when it is shown again. */
   let hiddenWalkMove: CompiledCity | undefined;
@@ -844,6 +851,13 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
         const deltaMS = Math.min(1000 / app.ticker.minFPS, Math.max(0, now - lastFrame));
         lastFrame = now;
         if (!active) return;
+        if (walkMove) {
+          const done = advance(walkMove, WALK_MOVE_MS);
+          if (done) {
+            walkMove = undefined;
+            done.value();
+          }
+        }
         if (tiledLayers.length && (demand.pending || tilesWaiting) && updateTiledLayers())
           invalidate();
         if (tilesEnabled && tiles && (demand.pending || tiles.needsUpdate)) {
@@ -1002,6 +1016,7 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
         return;
       }
       hiddenWalkMove = undefined;
+      walkMove = undefined;
       compiled = paintedCity(compiled);
       const markingTheme = markingThemes[cityMarkingTheme(source)];
       // Versions identify edits within a city. Different source cities can share a version.
@@ -1190,20 +1205,34 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
       const walkLights: Graphics[] = [];
       const walkLightUpdates = new Set<(timeS: number, states?: SignalStates) => void>();
       const drawWalkLights = () => {
+        const lit = walkCity.walk;
         for (const node of walkCity.nodes)
           if (node.signal) {
-            const update = drawWalkSignals(
+            const light = drawWalkSignals(
               walkCity,
               node,
               grades.get(nodeGrades[node.idx]!)!.signals,
               walkLights,
             );
+            // TASK-523: the states come for the session's walk (`drawnWalk`), which a moved
+            // detail changes a few frames before these lights do.
+            const update = (timeS: number, states?: SignalStates) =>
+              light(timeS, states && drawnWalk && walkStatesOn(drawnWalk, lit, states));
             walkLightUpdates.add(update);
             updateSignals.push(update);
           }
       };
       moveWalkDetail = (next) => {
-        walkCity = { ...compiled, walk: next.walk, nodes: next.nodes, detail: next.detail };
+        const moved = { ...compiled, walk: next.walk, nodes: next.nodes, detail: next.detail };
+        walkMove = (function* () {
+          // The moved walk's shapes, cached for the redraw below (`walkGeometry`).
+          if (walkDrawn) yield* walkGeometrySteps(moved, source);
+          return () => putUpWalk(moved);
+        })();
+        invalidate();
+      };
+      const putUpWalk = (moved: CompiledCity) => {
+        walkCity = moved;
         redrawWalk();
         if (!walkDrawn) return;
         // TASK-523: the trees and street furniture follow the detail.

@@ -1,4 +1,10 @@
-import { compile, withWalkDetail, type CompileResult, type Diagnostic } from '../network';
+import {
+  compile,
+  withWalkDetail,
+  withWalkDetailSteps,
+  type CompileResult,
+  type Diagnostic,
+} from '../network';
 import { compileAirside } from '../network/airside';
 import { addImplicitGarages } from '../network/parking';
 import { compileDisruptions, DISRUPTION } from '../network/transit';
@@ -172,6 +178,13 @@ export function createEditor(initialCity: City, precompiled?: CompileResult): Ed
     },
     moveDetail(detail) {
       compiled = withWalkDetail(city, compiled, detail);
+      return compiled;
+    },
+    *moveDetailSteps(detail) {
+      const from = compiled;
+      const next = yield* withWalkDetailSteps(city, from, detail);
+      if (compiled !== from) return null;
+      compiled = next;
       return compiled;
     },
     apply(command) {
