@@ -183,9 +183,10 @@ test('T80 Munich riders get off the S-Bahn, board and leave trams, and transit c
   // On to 09:30, for the morning's shares and riders per line.
   await seek(page, 9.5 * 3600);
   await data(page);
-  const shares = page
-    .getByRole('region', { name: 'Traffic over time' })
-    .getByRole('figure', { name: 'Mode shares' });
+  // TASK-531: the mode shares sit in Data › Trips.
+  const chart = page.getByRole('region', { name: 'Traffic over time' });
+  await chart.getByRole('button', { name: 'Trips', exact: true }).click();
+  const shares = chart.getByRole('figure', { name: 'Mode shares' });
   await expect(shares.getByText(/^Person trips by mode/)).toContainText('transit');
   await expect(shares.getByRole('table', { name: 'Riders per line' })).toContainText('S-Bahn');
   await shares.scrollIntoViewIfNeeded();
