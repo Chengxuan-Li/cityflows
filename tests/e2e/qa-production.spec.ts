@@ -14,6 +14,10 @@ test('QA production Pages build loads and plays with no test API or requests out
   page,
   baseURL,
 }) => {
+  // The public build opens Freiburg playing in 3D (TASK-529); on CI's software GPU every step
+  // waits for its frames: 47.6 s for this test and over 60 s for T527 in Full 49198318322 (6.6 s
+  // each locally). The Freiburg landing's limit (TASK-532).
+  test.setTimeout(240_000);
   const errors = pageErrors(page);
   const requests: string[] = [];
   const failed: string[] = [];
@@ -81,6 +85,8 @@ test('QA production Pages build loads and plays with no test API or requests out
 // VITE_CITYFLOWS_CHANNEL=public): no toolbox, Import, Open, Save or Undo, no Preview badge, and
 // `?debug` does nothing, while the city still opens and plays.
 test('T527 public build hides unfinished features and still plays', async ({ page }) => {
+  // As above: the same Freiburg playing in 3D, more steps.
+  test.setTimeout(240_000);
   const errors = pageErrors(page);
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('./?debug');

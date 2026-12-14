@@ -2,6 +2,7 @@ import Flatbush from 'flatbush';
 import { generatePopulation, scheduleTrips } from '../demand';
 import { createEditor } from '../editor';
 import type { CompiledCity, Diagnostic } from '../network';
+import { nodeExtras, restoreNodeExtras, type NodeExtras } from '../network/junctions';
 import { compileOpened } from '../project/fit-connectors';
 import { openProject } from '../project/open';
 import type { Project } from '../project/types';
@@ -16,9 +17,12 @@ export type OpenRequest = (
 ) & { airportDay?: boolean };
 
 /** The compiled city as structured clone carries it: a Flatbush index has constructors that
- * clone cannot copy, so it travels as its buffer (as `HostWireRequest` does). */
+ * clone cannot copy, so it travels as its buffer (as `HostWireRequest` does). TASK-537: what
+ * compile keeps beside the nodes (`nodeExtras`: the junction corners and signalised crossings
+ * that crossings and curbs are placed by) travels by node. */
 export type WireCompiled = Omit<CompiledCity, 'laneSpatial'> & {
   laneSpatial: Pick<CompiledCity['laneSpatial'], 'data' | 'byteOffset'>;
+  nodeExtras: NodeExtras[];
 };
 
 export type OpenStage = 'download' | 'roads' | 'walk' | 'trips';
@@ -86,7 +90,11 @@ export async function prepareCity(
   post({
     type: 'compiled',
     project: { ...opened, city: editor.city, population },
-    compiled: { ...compiled, laneSpatial: { data, byteOffset } },
+    compiled: {
+      ...compiled,
+      laneSpatial: { data, byteOffset },
+      nodeExtras: compiled.nodes.map(nodeExtras),
+    },
     diagnostics: validation.diagnostics,
   });
   post({ type: 'stage', stage: 'walk', detail: count(compiled.roads.length, 'streets') });
@@ -104,8 +112,9 @@ export async function prepareCity(
 }
 
 /** The compiled city of a `compiled` message, with its lane index rebuilt. */
-export function receiveCompiled(wire: WireCompiled): CompiledCity {
+export function receiveCompiled({ nodeExtras, ...wire }: WireCompiled): CompiledCity {
   const { data, byteOffset } = wire.laneSpatial;
+  wire.nodes.forEach((node, i) => restoreNodeExtras(node, nodeExtras[i]!));
   return { ...wire, laneSpatial: Flatbush.from(data, byteOffset) };
 }
 

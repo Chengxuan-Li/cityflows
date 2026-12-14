@@ -96,7 +96,7 @@ test('@smoke V105 wizard terrain drapes 3D, shades 2D and toggles back to the pl
   await toggle.uncheck();
   await toggleLayers(page);
   await expect(three).toHaveAttribute('data-terrain', 'false');
-  expect((await windowFrames())[0]).toBe(flat[0]);
+  await settlesTo(flat[0]);
   await toggleLayers(page);
   await toggle.check();
   await layers.getByLabel('Basemap', { exact: true }).check();
@@ -112,8 +112,17 @@ test('@smoke V105 wizard terrain drapes 3D, shades 2D and toggles back to the pl
   expect(await city(page)).toEqual(network);
   await expect(three).toHaveAttribute('data-terrain', 'false');
   await page.evaluate(() => window.cityflows!.setView3D!({ x: 66, y: 203 }, 3, 35, 55));
-  expect((await windowFrames())[0]).toBe(flat[0]);
+  await settlesTo(flat[0]);
   expect(errors).toEqual([]);
+
+  /** TASK-537: since TASK-529 the 3D view is rebuilt part by part after an import or a layer
+   * change, so on a slow software GPU the frame two animation frames later can still be part
+   * way; wait until it is the exact frame again. */
+  async function settlesTo(frame: string | undefined) {
+    await expect
+      .poll(async () => (await windowFrames())[0], { timeout: 60_000, intervals: [250, 500, 1000] })
+      .toBe(frame);
+  }
 
   async function windowFrames() {
     await page.evaluate(

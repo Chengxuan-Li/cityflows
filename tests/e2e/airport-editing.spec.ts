@@ -73,10 +73,16 @@ test('London City: a remote stand added with the Airside tool takes an arrival a
   console.info({ used });
   await page.keyboard.press('Escape');
   await expect(page.getByRole('table', { name: 'Arrivals' })).toContainText('29');
-  // The parked aircraft is picked over its stand: its inspector names the stand.
-  await clickWorld(page, stand.pos);
+  // The parked aircraft is picked over its stand: its inspector names the stand. TASK-537: the
+  // map picks from the poses it last drew, which on CI's software GPU can trail the stepped
+  // snapshot, so the click is repeated until the drawn aircraft is there.
   const aircraft = page.getByRole('region', { name: 'Aircraft inspector' });
-  await expect(aircraft.getByRole('heading', { name: used!.registration })).toBeVisible();
+  await expect(async () => {
+    await clickWorld(page, stand.pos);
+    await expect(aircraft.getByRole('heading', { name: used!.registration })).toBeVisible({
+      timeout: 3_000,
+    });
+  }).toPass({ timeout: 60_000 });
   await expect(aircraft).toContainText('29');
   await page.screenshot({ path: info.outputPath('lcy-stand-in-use.png') });
   expect(errors).toEqual([]);
