@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest';
 import { detailAround } from '../network';
 import type { CompiledCity } from '../network';
-import { detailFocus, focusAround, focusDetails, focusSource, inFocus } from './focus';
+import { detailFocus, focusAround, focusCentre, focusDetails, focusSource, inFocus } from './focus';
 import type { CityGeometry } from './types';
 
 test('a focus keeps what meets its box; no focus keeps everything', () => {
@@ -40,4 +40,19 @@ test("a place's detail area is its focus for placing trees and furniture", () =>
   const focus = detailFocus({ detail } as CompiledCity)!;
   expect([focus.minX, focus.minY, focus.maxX, focus.maxY]).toEqual([-3000, -3000, 3000, 3000]);
   expect(detailFocus({} as CompiledCity)).toBeUndefined();
+});
+
+test('the focus is built round the camera, toward its target', () => {
+  // Over its target: the target.
+  expect(focusCentre({ x: 300, y: 400 }, { x: 0, y: 0 })).toEqual({ x: 0, y: 0 });
+  // A low camera 3 km off: 1 km in from the camera, so both stand in the 4 km box.
+  const centre = focusCentre({ x: 0, y: 3000 }, { x: 0, y: 0 });
+  expect(centre.x).toBeCloseTo(0);
+  expect(centre.y).toBeCloseTo(2000);
+  const box = focusAround(centre);
+  for (const p of [
+    { x: 0, y: 3000 },
+    { x: 0, y: 0 },
+  ])
+    expect(inFocus(box, [p])).toBe(true);
 });

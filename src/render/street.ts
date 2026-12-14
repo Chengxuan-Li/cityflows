@@ -191,12 +191,19 @@ export function placeDetails(city: CompiledCity, source: CityGeometry, focus?: F
   const key = focus ? `${focus.minX},${focus.minY},${focus.maxX},${focus.maxY}` : '';
   let placed = bySource.get(source);
   if (!placed || placed.key !== key) {
-    const focused = focusSource(source, focus);
-    const trees = placeTrees(city, treeContext(focused), focus);
-    placed = { key, trees, street: placeStreet(city, focused, trees.trees, focus) };
+    placed = { key, ...placeDetailsIn(city, source, focus) };
     bySource.set(source, placed);
   }
   return placed;
+}
+
+/** `placeDetails` without its cache: the 3D view's focus beyond the 2D view's detail area
+ * (TASK-523) places its own, and leaves the 2D view's placement in the cache. */
+export function placeDetailsIn(city: CompiledCity, source: CityGeometry, focus?: Focus) {
+  city = paintedCity(city);
+  const focused = focusSource(source, focus);
+  const trees = placeTrees(city, treeContext(focused), focus);
+  return { trees, street: placeStreet(city, focused, trees.trees, focus) };
 }
 
 /** The context trees are placed from: no lamps or (TASK-274) elevators among the tree points. */

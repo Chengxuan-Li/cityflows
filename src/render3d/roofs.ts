@@ -37,7 +37,7 @@ const area = (ring: readonly Vec2[]) =>
     return sum + p.x * q.y - q.x * p.y;
   }, 0) / 2;
 
-function openRing(ring: Vec2[]) {
+export function openRing(ring: Vec2[]) {
   const first = ring[0]!,
     last = ring[ring.length - 1]!;
   return first.x === last.x && first.y === last.y ? ring.slice(0, -1) : ring;
@@ -72,7 +72,8 @@ function bounds(ring: Vec2[], u: Vec2, v: Vec2) {
   return { minU, maxU, minV, maxV, area: (maxU - minU) * (maxV - minV) };
 }
 
-function rectangle(ring: Vec2[]) {
+/** The smallest box round `ring`, its long axis along `u`. */
+export function rectangle(ring: Vec2[]) {
   const convex = hull(ring);
   let best = {
     u: { x: 1, y: 0 },
