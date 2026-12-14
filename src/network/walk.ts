@@ -3,6 +3,7 @@ import {
   cumulativeLengths,
   distance,
   headingAtDistance,
+  hypot2,
   alongOnPolyline,
   nearestOnPolyline,
   nearestOnPolylineInto,
@@ -43,6 +44,7 @@ import { detailTest, type DetailArea } from './detail';
 import type { CompiledCity, CRoad } from './types';
 import type { PackedLines } from './walk-lines';
 import { stripsOn } from './strips';
+import { nearestVisit, searchInto } from './spatial';
 
 export interface CWalkNode {
   idx: number;
@@ -172,7 +174,7 @@ function prepareNearest(line: Vec2[]): (p: Vec2, out?: Nearest) => Nearest {
       b = line[k + 1]!;
     const dx = b.x - a.x,
       dy = b.y - a.y,
-      length = Math.hypot(dx, dy);
+      length = hypot2(dx, dy);
     ax[i] = a.x;
     ay[i] = a.y;
     sdx[i] = dx;
@@ -234,7 +236,7 @@ function prepareNearest(line: Vec2[]): (p: Vec2, out?: Nearest) => Nearest {
     state[4] = 0;
     state[5] = 0;
     index = -1;
-    tree.neighbors(p.x, p.y, 1, Infinity, visit);
+    nearestVisit(tree, state, visit);
     const i = index;
     if (out) {
       out.point.x = state[4]!;
@@ -366,16 +368,20 @@ export function* compileWalkSteps(
   yield 'road tree';
   const roadTree = spatial(city.roads.map((r) => r.reference));
   // TASK-523: a loop over the hits, not a closure each call (a walk-detail move asks millions).
+  // Its hits go to one array (`searchInto`); the answer does not depend on their order.
+  const hits: number[] = [];
   const clear = (a: Vec2, b: Vec2, layer: number) => {
     const length = distance(a, b);
-    const hits = roadTree.search(
+    const count = searchInto(
+      roadTree,
       Math.min(a.x, b.x),
       Math.min(a.y, b.y),
       Math.max(a.x, b.x),
       Math.max(a.y, b.y),
+      hits,
     );
-    for (const i of hits) {
-      const r = city.roads[i];
+    for (let h = 0; h < count; h++) {
+      const r = city.roads[hits[h]!];
       // Access may cross a driveway/service aisle; an ordinary street needs a crossing.
       if (!r || r.roadClass === 'service' || layerOf(r) !== layer) continue;
       // polylineCrossings([a, b], reference) without its cumulative lengths of the reference.
@@ -1081,25 +1087,29 @@ export function* compileWalkSteps(
       .sort((a, b) => (preferred ? a.j - b.j : a.rank - b.rank || a.gap - b.gap || a.j - b.j));
     let best: { target: Raw; j: number; a: Vec2; b: Vec2; away: number; rank: number } | undefined;
     const tolerance = preferred ? 1e-6 : 0;
-    let limit2 = Infinity;
+    // TASK-523: the bound in a typed slot (a double a closure writes is a new heap number each write).
+    const limit = new Float64Array(1);
+    limit[0] = Infinity;
     for (const { j, rank, gap: targetGap } of candidates) {
-      if (best && !preferred && (rank > best.rank || targetGap > limit2)) break;
+      if (best && !preferred && (rank > best.rank || targetGap > limit[0]!)) break;
       if (best) {
         // Every probe lies in the shape's box, so the per-probe tests below would reject this
         // whole target; skip its polygon projections (lead, TASK-110 merge: compile time).
         if (rank > best.rank) continue;
-        if (preferred && rank === best.rank && gap(j) > limit2) continue;
+        if (preferred && rank === best.rank && gap(j) > limit[0]!) continue;
       }
       const target = raw[j]!;
-      const {
-        box: [minX, minY, maxX, maxY],
-        near,
-      } = prepare(target);
+      const { box, near } = prepare(target);
+      const minX = box[0]!,
+        minY = box[1]!,
+        maxX = box[2]!,
+        maxY = box[3]!;
+      // A probe at `projected.point` is copied only if it becomes the best.
       const probe = (a: Vec2) => {
         if (best && best.rank === rank) {
-          const dx = Math.max(minX! - a.x, 0, a.x - maxX!),
-            dy = Math.max(minY! - a.y, 0, a.y - maxY!);
-          if (dx * dx + dy * dy > limit2) return;
+          const dx = Math.max(box[0]! - a.x, 0, a.x - box[2]!),
+            dy = Math.max(box[1]! - a.y, 0, a.y - box[3]!);
+          if (dx * dx + dy * dy > limit[0]!) return;
         }
         const n = near(a, probed);
         if (
@@ -1116,8 +1126,15 @@ export function* compileWalkSteps(
           !clear(a, n.point, layer)
         )
           return;
-        best = { target, j, a, b: { x: n.point.x, y: n.point.y }, away: n.away, rank };
-        limit2 = (n.away + tolerance) ** 2;
+        best = {
+          target,
+          j,
+          a: a === projected.point ? { x: a.x, y: a.y } : a,
+          b: { x: n.point.x, y: n.point.y },
+          away: n.away,
+          rank,
+        };
+        limit[0] = (n.away + tolerance) ** 2;
       };
       // The probes, in order: the shape's points, then (a polygon) the target's points projected
       // onto it; a probe that repeats the one before it is skipped.
@@ -1126,8 +1143,8 @@ export function* compileWalkSteps(
       // the bound only tightens here. The rest are tried in their order, as before (Lübeck's
       // region: a park's every point was box-tested against each path in it).
       if (best && best.rank === rank && !preferred && points.length >= INDEXED_POINTS) {
-        const r = Math.sqrt(limit2) * (1 + 1e-9) + 1e-9;
-        const hits = shapePoints().search(minX! - r, minY! - r, maxX! + r, maxY! + r);
+        const r = Math.sqrt(limit[0]!) * (1 + 1e-9) + 1e-9;
+        const hits = shapePoints().search(minX - r, minY - r, maxX + r, maxY + r);
         for (const i of hits.sort((a, b) => a - b)) {
           const a = points[i]!,
             before = points[i - 1];
@@ -1140,12 +1157,15 @@ export function* compileWalkSteps(
           if (before?.x !== a.x || before.y !== a.y) probe(a);
         }
       if (nearShape) {
-        let before = points.at(-1);
+        let beforeX = points.at(-1)!.x,
+          beforeY = points.at(-1)!.y;
         for (const p of target.line) {
-          const { x, y } = nearShape(p, projected).point;
-          const a = { x, y };
-          if (before?.x !== a.x || before.y !== a.y) probe(a);
-          before = a;
+          const a = nearShape(p, projected).point;
+          const x = a.x,
+            y = a.y;
+          if (beforeX !== x || beforeY !== y) probe(a);
+          beforeX = x;
+          beforeY = y;
         }
       }
     }

@@ -1,7 +1,9 @@
 import type { Vec2 } from './vec2';
 
+// TASK-523: the distances here are `hypot2`, `Math.hypot` to the bit without the builtin's heap
+// number per call (a walk-detail move of the full square took some hundreds of megabytes).
 export function distance(a: Vec2, b: Vec2): number {
-  return Math.hypot(b.x - a.x, b.y - a.y);
+  return hypot2(b.x - a.x, b.y - a.y);
 }
 
 export function cumulativeLengths(points: readonly Vec2[]): Float64Array {
@@ -203,7 +205,7 @@ export function segmentDistance(p: Vec2, a: Vec2, b: Vec2): number {
   const length2 = dx * dx + dy * dy;
   const t =
     length2 === 0 ? 0 : Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / length2));
-  return Math.hypot(p.x - a.x - t * dx, p.y - a.y - t * dy);
+  return hypot2(p.x - a.x - t * dx, p.y - a.y - t * dy);
 }
 
 export function trimPolyline(points: readonly Vec2[], startM: number, endM: number): Vec2[] {
@@ -530,7 +532,7 @@ function nearBoundary(p: Vec2, ring: readonly Vec2[], margin: number): boolean {
     const length2 = dx * dx + dy * dy;
     const t =
       length2 === 0 ? 0 : Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / length2));
-    if (Math.hypot(p.x - a.x - t * dx, p.y - a.y - t * dy) <= margin) return true;
+    if (hypot2(p.x - a.x - t * dx, p.y - a.y - t * dy) <= margin) return true;
   }
   return false;
 }
@@ -553,7 +555,7 @@ function nearestCore(points: readonly Vec2[], p: Vec2): boolean {
       b = points[i]!;
     const dx = b.x - a.x,
       dy = b.y - a.y;
-    const length = Math.hypot(dx, dy);
+    const length = hypot2(dx, dy);
     const t =
       length === 0
         ? 0
@@ -818,7 +820,7 @@ function polylineSearch(points: readonly Vec2[]) {
     const a = points[i]!,
       b = points[i + 1]!;
     runs[i] = run;
-    lengths[i] = Math.hypot(b.x - a.x, b.y - a.y);
+    lengths[i] = hypot2(b.x - a.x, b.y - a.y);
     run += lengths[i]!;
   }
   const size = 8,
@@ -982,7 +984,7 @@ function deepBoundary(of: PreparedRing, within: PreparedRing, margin: number): b
         length2 === 0
           ? 0
           : Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / length2));
-      if (Math.hypot(p.x - a.x - t * dx, p.y - a.y - t * dy) <= margin) return false;
+      if (hypot2(p.x - a.x - t * dx, p.y - a.y - t * dy) <= margin) return false;
     }
     return true;
   };
