@@ -51,7 +51,7 @@ import { bundledRegionFocus, bundledRegionWindows, windowFor } from '../src/proj
 //     --place <id>[,<id>...] [--rounds N] [--frames N] [--import] [--no-browser] [--no-sim]
 //     [--sim-until 9] [--url http://localhost:5199/] [--window full|<window id>] [--shots <dir>]
 //     [--headed] [--browser-sim <hour> [--browser-sim-s 120] [--browser-sim-speeds 5,20 [--worker-profile <prefix>]]] [--no-frames] [--cdp-port N] [--chrome-log <file>] [--trace-gc]
-//     [--switch-test <hour> [--switch-speed 0] [--opens 1] [--camera-s 180] [--alloc-profile <prefix>] [--live-profile <prefix>] [--cpu-profile <file>] [--camera-cpu-profile <file>] [--round-trips N] [--back-profile <file>] [--trips-cpu-profile <file>] [--camera-mode continuous] [--pan-out-m <m>] [--return-profile <file>] [--detail-move] [--snapshot-2d <file>]]
+//     [--switch-test <hour> [--switch-speed 0] [--opens 1] [--camera-s 180] [--alloc-profile <prefix>] [--live-profile <prefix>] [--cpu-profile <file>] [--camera-cpu-profile <file>] [--round-trips N] [--back-profile <file>] [--trips-cpu-profile <file>] [--camera-mode continuous] [--pan-out-m <m>] [--return-profile <file>] [--detail-move] [--snapshot-2d <file>] [--collect-before-switch <opens>]]
 // --shots saves a screenshot of each camera path (the flyover's at its end) to <dir>.
 // Without --url it builds the app in test mode and serves it on port 5199.
 
@@ -466,6 +466,7 @@ async function measureSwitch(
   toH: number,
   speed: number,
   profile?: string,
+  collect = false,
 ) {
   // --alloc-profile <prefix>: the main thread's allocations over 20 s, in 2D and in 3D, playing.
   const allocations = async (label: string) => {
@@ -671,6 +672,15 @@ async function measureSwitch(
         .catch(() => {})
         .finally(() => (sampling = false));
     }, 250);
+    // --collect-before-switch: the switch from a freshly collected heap, the case whose build ran
+    // to 4 GB before its first full collection (TASK-523).
+    if (collect) {
+      const gc = await page.context().newCDPSession(page);
+      await gc.send('HeapProfiler.collectGarbage');
+      const { usedSize } = await gc.send('Runtime.getHeapUsage');
+      result.collectedBeforeSwitchMB = Math.round(usedSize / 1e6);
+      await gc.detach();
+    }
     result.clickedAt = new Date().toISOString();
     await toggle.click();
     try {
@@ -741,6 +751,9 @@ async function measureSwitch(
         ),
       ),
     );
+    // The gate (TASK-523): the build's heap after each part stays under 3.0 GB, garbage included.
+    const stageHeaps = ((result.buildStages ?? []) as [string, number, number][]).map((s) => s[2]);
+    result.stageHeapPeakMB = stageHeaps.length ? Math.max(...stageHeaps) : null;
     if (build) {
       const { profile: sampled } = await build.send('HeapProfiler.stopSampling');
       writeFileSync(`${profile}-build.heapprofile`, JSON.stringify(sampled));
@@ -1452,7 +1465,11 @@ async function main() {
                 id,
                 Number(switchH),
                 Number(option('switch-speed') ?? 0),
-                option('alloc-profile'),
+                option('alloc-profile') && Number(option('opens') ?? 1) > 1
+                  ? `${option('alloc-profile')}-o${k + 1}`
+                  : option('alloc-profile'),
+                // --collect-before-switch <opens>: those opens (from 1, comma separated).
+                (option('collect-before-switch') ?? '').split(',').includes(String(k + 1)),
               ),
             );
           } catch (error) {
@@ -1460,6 +1477,14 @@ async function main() {
           }
           await context.close().catch(() => {});
         }
+        // TASK-523 gate: every open's 3D build under 3.0 GB of page heap after each part.
+        const peaks = opens.map((o) => o.stageHeapPeakMB as number | null | undefined);
+        console.info(
+          id,
+          'gate stage heap peak < 3000 MB:',
+          peaks.every((p) => typeof p === 'number' && p < 3000) ? 'pass' : 'FAIL',
+          JSON.stringify(peaks),
+        );
         stage('switch', { opens });
       }
       if (!args.includes('--no-sim'))
