@@ -138,6 +138,7 @@ function createRun({
   debugSkips = false,
   busPlan,
   farFieldFocus,
+  farFieldCapacity,
   airsideOperations = (fleet) => createFlightOperations(fleet, scenario.seed, scenario.startS),
 }: LoadInput) {
   const params: SimParams = {
@@ -385,7 +386,9 @@ function createRun({
   // opening detail (or the headless run's fixed one) until the camera sets one (`setFocus`).
   let focus: DetailArea | undefined = farFieldFocus ?? compiled.detail;
   const createFar = () =>
-    params.farField === 'meso' && focus ? createFarField(compiled, vehicles.count, focus) : null;
+    params.farField === 'meso' && focus
+      ? createFarField(compiled, vehicles.count, focus, farFieldCapacity)
+      : null;
   let farField = createFar();
   /** Changes between the lanes and the far field's queues, both ways (`farFieldCounts`). */
   let handovers = 0;

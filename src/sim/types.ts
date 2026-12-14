@@ -60,6 +60,10 @@ export interface TrafficEngine {
      * kept through patches; by default the city's walk detail, which follows the camera. A
      * headless run keeps the place's opening detail, so its results do not depend on the view. */
     farFieldFocus?: DetailArea;
+    /** TASK-523 (plan Task 8): with `farField: 'meso'`, a far road's own discharge, vehicles a
+     * second per lane, by road id (its busiest sustained flow in a micro run); a road's exit then
+     * discharges at this or its movement class's rate, whichever is higher. */
+    farFieldCapacity?: Record<string, number>;
   }): void;
   patch(compiled: CompiledCity): PatchResult;
   step(n?: number): void;

@@ -73,8 +73,10 @@ export const HANDOVER_M = 60;
 export type DischargeClass = 'signal' | 'minor' | 'against' | 'straight' | 'right';
 
 /**
- * Saturation flow a lane, in vehicles a second (a signal's: a green second), measured from the
- * micro run's own queues of three or more on the Lübeck region (docs/findings/2026-12-13-sim-speed).
+ * Saturation flow a lane, in vehicles a second (a signal's: a green second), by class. All 0.5
+ * (round 0 of the calibration, the closest to micro): the rates measured from micro's own queues
+ * (0.07 to 0.19) and each road's busiest 5 minutes in micro both made the far field jam where
+ * micro does not (docs/findings/2026-12-13-sim-speed).
  */
 export const DISCHARGE_VPS: Record<DischargeClass, number> = {
   signal: 0.5,
@@ -117,8 +119,10 @@ export function createFarField(
   compiled: CompiledCity,
   vehicleCount: number,
   focus: DetailArea | undefined = compiled.detail,
+  capacity?: Record<string, number>,
 ): FarField {
   const far = farRoads(compiled, focus);
+  const roadVps = compiled.roads.map((road) => capacity?.[road.id] ?? 0);
   const queues = createMesoQueues(
     vehicleCount,
     compiled.roads.map((road) => ({
@@ -152,7 +156,7 @@ export function createFarField(
         ways.get(from * compiled.roads.length + compiled.lanes[m.toLane]!.road)?.size ?? 1;
       const kind = dischargeClass(compiled, movement);
       const share = kind === 'signal' ? SIGNAL_GREEN_SHARE : 1;
-      return 1 / (DISCHARGE_VPS[kind] * share * lanes);
+      return 1 / (Math.max(DISCHARGE_VPS[kind] * share, roadVps[from]!) * lanes);
     },
     handoverM(road, toMicro) {
       const lengthM = compiled.roads[road]!.lengthM;

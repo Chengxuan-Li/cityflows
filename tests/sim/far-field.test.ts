@@ -2,7 +2,13 @@ import { expect, test } from 'vitest';
 import { grid5x5 } from '../../src/fixtures/grid5x5';
 import type { CompiledCity } from '../../src/network';
 import { cellKey, type DetailArea } from '../../src/network/detail';
-import { AIRSIDE_MARGIN_M, farRoads } from '../../src/sim/far-field';
+import {
+  AIRSIDE_MARGIN_M,
+  createFarField,
+  DISCHARGE_VPS,
+  dischargeClass,
+  farRoads,
+} from '../../src/sim/far-field';
 import { createEngine } from '../../src/sim/engine';
 import { scenario, setup, trips } from './fixtures';
 
@@ -175,3 +181,16 @@ for (const [name, cells] of [
     );
     expect(counts.completed).toBeGreaterThan(300);
   });
+
+test("a road's own measured flow raises its exit's discharge above its class rate", () => {
+  const compiled = city([]);
+  const movement = compiled.movements.find((m) => compiled.nodes[m.node]!.control !== 'signal')!;
+  const road = compiled.roads[compiled.lanes[movement.fromLane]!.road]!;
+  const plain = createFarField(compiled, 1, compiled.detail);
+  const kind = dischargeClass(compiled, movement.idx);
+  const fast = createFarField(compiled, 1, compiled.detail, { [road.id]: 2 * DISCHARGE_VPS[kind] });
+  expect(fast.dischargeS(movement.idx)).toBeCloseTo(plain.dischargeS(movement.idx) / 2, 9);
+  // Below the class rate it changes nothing.
+  const slow = createFarField(compiled, 1, compiled.detail, { [road.id]: DISCHARGE_VPS[kind] / 2 });
+  expect(slow.dischargeS(movement.idx)).toBe(plain.dischargeS(movement.idx));
+});

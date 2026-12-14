@@ -15,6 +15,12 @@ starts at 07:00 (`startS` 25200), so there is no 05:30 mark.
 Node, the engine with the worker's per-step work, flat out. The exact changes hold x5 to about
 07:47 and end the multi-second stalls. Past that the step is the cars themselves (section 4).
 
+The far field (point queues off camera, `farField: 'meso'`, section 4) adds x1.3 to x1.5 but does
+not yet match micro closely enough at the 08:00 peak (three calibration rounds), so it stays off
+by default; the camera focus, the hand-over and the airside rule are in, behind the switch. In the
+page, the play loop's dropped steps capped x5 near x4 (fixed by the lead, 572dd29e); saturated, the
+page reaches 85 % of node's speed.
+
 ## Harness
 
 `bench/sim-speed.ts` opens the bundled archive as the app does (the walk detail round the middle),
@@ -221,11 +227,49 @@ discharging at 0.5 veh/s a lane at an unsignalled end flows faster than a minor 
 against traffic does in micro, so queues rarely spill back where micro jams. The mean travel time
 passes; GEH in the second hour does not, so `farField` stays `'micro'` by default.
 
-Calibration (in progress): each car takes its own time of a far road's exit, one lane's
-saturation flow for its movement's class (signal per green second, minor approach, turn against
-traffic, straight, right) over the lanes that lead its way. The rates come from micro's own
-queues of three or more whose exit lane has room; the same count without that condition, on
-both runs, is the cross-check.
+### Calibration
+
+Each car takes its own time of a far road's exit: one lane's discharge for its movement's class
+(signal per green second at a green share of 0.5, minor approach, turn against traffic, straight,
+right) over the lanes that lead its way, or the road's own rate where that is higher (round 2).
+
+The class rates were measured in micro (scratch counters, not committed): departures from lanes
+with three or more cars within 25 m of the line, per second of such a queue, 07:00 to 08:30.
+
+| class, veh/s a lane | counted always | only while the exit lane has 10 m free | the same, stricter departure rule (round 1's run) |
+|---|---|---|---|
+| signal (per green s) | 0.22 | 0.27 | 0.19 |
+| minor approach | 0.07 | 0.11 | 0.08 |
+| turn against traffic | 0.08 | 0.13 | 0.07 |
+| straight | 0.06 | 0.12 | 0.12 |
+| right | 0.08 | 0.17 | 0.12 |
+
+They are far below a priority road's saturation flow (about 0.5 veh/s a lane): a queue of three
+at the line in micro is a queue held by gaps and conflicts, not one discharging, and micro carries
+more than 430 veh/h (0.12 veh/s on one lane) on 2,590 busy roads in the 08:00 hour.
+
+| round | exit rates | mean travel time | GEH < 5, 07-08 | GEH < 5, 08-09 | arrivals by 09:00 (micro 34,547) | speed at 08:15 |
+|---|---|---|---|---|---|---|
+| 0 | 0.5 a lane, halved at signals | -5.2 % | 92.1 % | 70.0 % | 36,357 | x4.8 |
+| 1 | the measured class rates | +44.1 % | 73.5 % | 54.9 % | 26,563 | x2.8 |
+| 2 | each road's busiest 5 minutes in micro, at least the class rate (round 1's stricter rates) | +29.2 % | 84.0 % | 62.6 % | 29,686 | - |
+
+Round 0 is too free and rounds 1 and 2 too tight; none meets the acceptance (mean travel time
+within 10 %, GEH < 5 on 85 % of busy roads in both hours), so `farField` stays `'micro'` by
+default and the region opens with it off. Speeds in rounds 1 and 2 are not comparable with round
+0's: the machine was shared more by then (the micro rerun ran at x2.6 at 08:00 against x3.9
+earlier).
+
+Why round 2 still jams: a road's busiest 5 minutes in micro is its demand, not its capacity, on
+every road micro never saturated. Most roads are quiet (the 5-minute peak's median is 0.023
+veh/s a lane, its 99th percentile 0.28, none above 0.5), so the class rate is the floor that
+binds almost everywhere, and a point queue with an exit slower than the road's real saturation
+flow builds queues out of the bunched arrivals micro lets through. The hourly peak times 1.25
+(the estimate without the rerun) is lower still: its median is 0.47 of the 5-minute peak.
+
+What would be next, not tried (lead: no third round): saturation flow (about 0.5 a lane, halved
+at signals) on every road micro did not saturate, and the road's own peak only where micro had a
+standing queue (its `maxQueue`), so the capacity binds only where micro binds.
 
 The focus follows the camera (`src/sim/focus.ts`): the view on the ground (in 3D the canvas
 corners' rays on the ground plane, at most 6 km from the target) plus 2 km, on the walk detail's
