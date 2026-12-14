@@ -8,7 +8,7 @@ import {
 } from '../../src/render/lighting';
 import { ShaderChunk } from 'three';
 import { clearSky, horizonMean, toneMappings } from '../../src/render3d/effects';
-import { loadVisual, saveVisual, visualKey } from '../../src/ui/lighting-store';
+import { loadVisual, saveVisual, visualKey, visualVersion } from '../../src/ui/lighting-store';
 
 // TASK-510: the 3D view's effects are visual settings in the TASK-341 pattern.
 const effects = (v: VisualSettings) => ({
@@ -84,7 +84,7 @@ describe('V510 effect settings', () => {
       blurStrength: 2.5,
     };
     saveVisual(storage, changed);
-    expect(JSON.parse(values.get(visualKey)!)).toEqual(changed);
+    expect(JSON.parse(values.get(visualKey)!)).toEqual({ ...changed, version: visualVersion });
     expect(loadVisual(storage)).toEqual(changed);
   });
 

@@ -21,12 +21,13 @@ test('V512 reflective water, the reflected scene and moving waves, and Low stays
 }) => {
   test.setTimeout(240_000);
   const errors = pageErrors(page);
-  // A viewer who chose Low before the water existed.
+  // A viewer who chose Low before the water existed, kept in Standard: stored at TASK-538's version,
+  // so it does not move to the model city.
   await page.addInitScript(() => {
     if (!sessionStorage.getItem('v512'))
       localStorage.setItem(
         'cityflows.visual',
-        JSON.stringify({ shadows: false, shadowResolution: 1024, style: 'standard' }),
+        JSON.stringify({ shadows: false, shadowResolution: 1024, style: 'standard', version: 1 }),
       );
     sessionStorage.setItem('v512', '1');
   });
@@ -118,18 +119,17 @@ test('V512 reflective water, the reflected scene and moving waves, and Low stays
   await expect(view).toHaveAttribute('data-water-look', /"reflective":false/);
   expect(await frame(page)).toBe(low);
 
-  // Balanced turns reflective water on.
+  // Balanced turns reflective water on, with the reflected scene (owner 2026-12-14, TASK-538; it
+  // was off in every preset from 2026-12-11).
   await chooseLook(page, 'Quality', 'Balanced');
-  await expect(view).toHaveAttribute('data-water-look', /"reflective":true,"scene":false/);
+  await expect(view).toHaveAttribute('data-water-look', /"reflective":true,"scene":true/);
   await openPage(page, 'Advanced');
-  await expect(scene).not.toBeChecked();
+  await expect(scene).toBeChecked();
   expect(await frame(page)).not.toBe(low);
-  // High keeps the reflected scene off too: it is off in every preset (owner 2026-12-11: the
-  // branch's presets win over TASK-516's reflected scene from High).
   await chooseLook(page, 'Quality', 'High');
-  await expect(view).toHaveAttribute('data-water-look', /"reflective":true,"scene":false/);
+  await expect(view).toHaveAttribute('data-water-look', /"reflective":true,"scene":true/);
   await openPage(page, 'Advanced');
-  await expect(scene).not.toBeChecked();
+  await expect(scene).toBeChecked();
 
   expect(await stateHash(page)).toBe(hash);
   expect(errors).toEqual([]);

@@ -13,7 +13,8 @@ test('V524 rain wets the ground and snow lies on it, from Balanced, and clear st
   test.setTimeout(240_000);
   const errors = pageErrors(page);
   // A viewer who chose Low before the wet surfaces existed (and after ambient occlusion moved to
-  // Balanced, so the stored Low has it off).
+  // Balanced, so the stored Low has it off), kept in Standard: stored at TASK-538's version, so it
+  // does not move to the model city.
   await page.addInitScript(() => {
     if (!sessionStorage.getItem('v524'))
       localStorage.setItem(
@@ -23,6 +24,7 @@ test('V524 rain wets the ground and snow lies on it, from Balanced, and clear st
           shadowResolution: 1024,
           ambientOcclusion: false,
           style: 'standard',
+          version: 1,
         }),
       );
     sessionStorage.setItem('v524', '1');
