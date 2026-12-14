@@ -10,7 +10,8 @@ test('V301 airfield lights follow the sim and the camera follows an aircraft', a
   await page.addInitScript(() =>
     localStorage.setItem(
       'cityflows.lighting',
-      JSON.stringify({ mode: 'night', exposure: 1, season: 'equinox' }),
+      // Standard: stored at TASK-538's version, so it does not move to the model city.
+      JSON.stringify({ mode: 'night', exposure: 1, season: 'equinox', version: 1 }),
     ),
   );
   await page.goto('/?city=syntheticAirport');

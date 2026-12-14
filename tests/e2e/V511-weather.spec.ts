@@ -19,12 +19,13 @@ test('V511 weather presets change the 3D view, and clear at Low stays as it was'
 }) => {
   test.setTimeout(240_000);
   const errors = pageErrors(page);
-  // A viewer who chose Low before the weather existed.
+  // A viewer who chose Low before the weather existed, kept in Standard: stored at TASK-538's version,
+  // so it does not move to the model city.
   await page.addInitScript(() => {
     if (!sessionStorage.getItem('v511'))
       localStorage.setItem(
         'cityflows.visual',
-        JSON.stringify({ shadows: false, shadowResolution: 1024, style: 'standard' }),
+        JSON.stringify({ shadows: false, shadowResolution: 1024, style: 'standard', version: 1 }),
       );
     sessionStorage.setItem('v511', '1');
   });
