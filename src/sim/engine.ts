@@ -1020,6 +1020,19 @@ function createRun({
         const movement =
           vehicles.movement[id] === -1 ? undefined : compiled.movements[vehicles.movement[id]!];
         if (laneChanges.holding[id] && intersections.grants[id] !== -1) intersections.release(id);
+        // TASK-540: it asks for its movement only behind a car on its lane that may go on, and so
+        // keeps its grant only behind one: a grant behind a car that lost its own (its exit filled)
+        // held the movement and kept a bus in its bay beyond the junction waiting.
+        const aheadMovement = ahead === -1 ? -1 : vehicles.movement[ahead]!;
+        if (
+          lane &&
+          aheadMovement !== -1 &&
+          intersections.grants[id] !== -1 &&
+          intersections.grants[ahead] === -1 &&
+          !(intersections.continuations[aheadMovement] && !laneChanges.holding[ahead]) &&
+          !intersections.groupPaths[id]
+        )
+          intersections.release(id);
         const busStop = buses ? buses.stopAhead(id, timeS, lane, path, movement) : Infinity;
         const granted =
           intersections.grants[id] !== -1 ||
