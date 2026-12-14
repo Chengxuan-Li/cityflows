@@ -1031,6 +1031,53 @@ Each toward full detail and speed; each easy to revisit.
       place for its cost per call. The walk's remaining 206 MB is per-link objects (297k
       links: ids, running lengths, crossings) and nodes (68 MB).
 
+48. **What the 3D build's heap gate measures (2026-12-14).** The region-perf gate first read
+    "the build's stage heap under 3.0 GB": `performance.memory.usedJSHeapSize` after each part of
+    the build (`render3d/scene.ts`, test builds). One open of the heap cuts reached 5,190 MB on
+    it and lived, so it is not the figure a tab dies at.
+    - **Limits on this machine.** `performance.memory.jsHeapSizeLimit` is 4,396 MB in the
+      bench's Chromium 156.0.8078.4 and 3,760 MB in stock Chrome 158.0.8127.108, the owner's
+      browser. The page and its workers also share one pointer cage: a synthetic page's main
+      thread alone reached 4,225 MB of live objects, and only 2,017 MB once its worker held
+      2,208 MB (entry 43).
+    - **What `usedJSHeapSize` counts.** A probe page adds known amounts one step at a time and
+      reads `performance.memory` and CDP `Runtime.getHeapUsage` of the page and of its worker
+      after each (bench Chromium, MB):
+
+      | step | `usedJSHeapSize` | page `usedSize` | page `backingStorageSize` | worker `usedSize` | worker `backingStorageSize` |
+      | --- | ---: | ---: | ---: | ---: | ---: |
+      | blank page | 1 | 1 | 0 | | |
+      | + page `ArrayBuffer`, 1,000 MB | 1,001 | 1 | 1,000 | | |
+      | + page objects, about 500 MB | 1,577 | 577 | 1,000 | | |
+      | + worker objects, about 1,000 MB | 1,577 | 577 | 1,000 | 1,056 | 0 |
+      | + worker `ArrayBuffer`, 500 MB | 1,577 | 577 | 1,000 | 1,056 | 500 |
+
+      It is the page's own V8 heap plus the page's `ArrayBuffer` storage, and nothing of the
+      worker. `embedderHeapUsedSize` stays at 0 to 2 MB.
+    - **Why it was the wrong measure.** It counts the build's typed arrays, which lie outside
+      the cage and cannot exhaust it, and leaves out the worker, which shares the cage. So it
+      overstates the page and misses the worker, and a fixed 3.0 GB on it means nothing for the
+      crash.
+    - **Sampled heaps are set by when V8 collects.** The page answers no CDP during the sliced
+      build without rests, nor for about 40 s of the load (fetch, decode, compile). Where it
+      does, page plus worker heap, garbage included, reached 3,507 MB in the load and 3,920 MB
+      in 2D at x20 before any 3D, in opens that lived; most of it went at the next collection
+      (the page from 2,965 to 1,520 MB within 2 s). A tab dies on live data, after V8's last
+      full collection, not on garbage it has yet to collect.
+    - **The gate (coordinator's decision, 2026-12-14).** The page's and the worker's heap after
+      each isolate's last full mark-compact, summed (V8's `--trace-gc`, wall-stamped), stay
+      under 2,820 MB, 75% of stock Chrome's 3,760 MB, at every moment of the open: the load, 2D
+      at x20, the 3D build, the 3D camera moving, back to 2D and to 3D again. Three opens: one
+      as the owner switches, one from a freshly collected 2D heap, one switched at 08:00, when
+      the worker's state is largest; in stock Chrome (`--channel chrome`), headed on Direct3D
+      11. Watch figures, without a limit: the sampled heaps (page and worker `usedSize`, and
+      `usedJSHeapSize`), the page's `ArrayBuffer` storage, and the longest single collection
+      pause (a long full collection near the limit is what the owner sees before a crash).
+    - **The rests stay.** The sliced build rests 30 ms after each major part (0.5 s at most):
+      a full collection then lands inside the build, the page answers CDP between parts, and the
+      first 3D frame came no later (16.4 s with them, 16.8 s without, both from a collected
+      heap; the old stage figure 3,809 against 4,322 MB).
+
 ## Known gaps after Phase B
 
 - **The worker's polylines as typed buffers (parked, coordinator's call 2026-12-12).** Main plus
