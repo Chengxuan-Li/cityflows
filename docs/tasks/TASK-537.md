@@ -9,7 +9,8 @@ main: update a spec that predates a deliberate change, fix the app where it regr
 3/3 alone.
 
 To see main's own state, a Full run was dispatched on `e4dc6c91` before any change (49198318322, on this branch
-before its first commit). It failed crossings and T16 (b), T54 (c) and T80 (e); V105 passed there.
+before its first commit). It failed crossings and T16 (b), T54 (c), T80 (e), and T75 operating, roundabout-imported and T527 (rest); V105,
+real places at 390 px and qa-phone-recentre passed there.
 
 ## Cause and fix per spec
 
@@ -38,17 +39,26 @@ before its first commit). It failed crossings and T16 (b), T54 (c) and T80 (e); 
    few parts per frame behind its opening stage. It clicked before the car was in the 3D scene. The spec now waits,
    two frames after pressing 3D, until no opening stage is shown, the 3D view is shown and `vehicleToScreen` finds
    the car.
-4. **T75-operating-crossings (rail and tram).** Not in the red run (its group passed); it failed on main after
-   TASK-531. Two spec causes: it pressed a pressed `3D` to get back to 2D, which the 2D/3D segmented control no
+4. **T75-operating-crossings (rail and tram).** Passed in the red run; failed on main after TASK-531 (locally and
+   in 49198318322, both attempts). Two spec causes: it pressed a pressed `3D` to get back to 2D, which the 2D/3D segmented control no
    longer toggles (so it read the hidden 2D map's crossing state); and the pressed button's tooltip opens 0.7 s
    into a hover, over the top of the map, between the spec's two "frozen" frames. It now presses `2D` or `3D` and
    moves the pointer onto the city's name.
 5. **T80-transit (Munich mode shares).** Failed in 49198318322 (group e, both attempts): TASK-531 moved the mode
    shares into Data › Trips, a closed disclosure; T79 was updated then, T80 was not. It now opens Trips as T79 does.
-6. **V105-terrain, real-places at 390 px, qa-phone-recentre:121, qa-production T527.** Pass on main: V105 passed in
-   49198318322 and 3/3 locally; qa-phone-recentre:121 (flaky in the red run) 3/3; real-places at 390 px 3/3 (in the
-   red run it caught the page error "Cannot read properties of null (reading 'set')" on both attempts); T527 passed
-   locally 3/3 (TASK-531 rewrote it after the red run). Not changed.
+6. **qa-production T527 (production project), "Test timeout of 60000ms exceeded".** Passes locally (6.7 s, 3/3) but
+   ran out of the 60 s default in both runs on CI, both attempts, at its last steps (Skip on the tour). Since
+   TASK-529 the public build opens Freiburg playing in 3D, and on CI's software GPU every step waits on 3D frames:
+   the first qa-production test took 47.6 s there. Both tests now take the 240 s limit the Freiburg landing and
+   real-places checks have had since TASK-532. Nothing it checks changed.
+7. **roundabout-imported (Sindelfingen), "Clipped area is either empty or outside the resulting image".** Passed in
+   the red run; fails on main locally and in 49198318322. Since TASK-531 the Details panel floats over the map's
+   left side. After selecting r:214 the spec frames r:1068 by dragging the ring to the map's middle; the drag
+   started on the panel, so the map did not move and the ring stayed off screen. `frame` now closes the inspector
+   first (the next step re-selects through the Roundabout tool anyway).
+8. **V105-terrain, real-places at 390 px, qa-phone-recentre:121.** Pass on main: all three passed in 49198318322
+   and 3/3 locally (qa-phone-recentre:121 was flaky in the red run; real-places at 390 px caught the page error
+   "Cannot read properties of null (reading 'set')" on both attempts there, gone since). Not changed.
 
 Local-only, not CI failures: real-places' frame budgets for Munich and London City (3D p95 6.6 ms against 6, a
 loaded shared machine) and Heathrow's "one render submission per captured frame" (151 against 150 over 180 frames);
@@ -64,4 +74,14 @@ CI skips the budgets and samples 12 frames.
 
 Files: `src/network/junctions.ts` (`nodeExtras`, `restoreNodeExtras`), `src/ui/open-city.ts`;
 `tests/ui/T529-open-worker.test.ts`; `tests/e2e/T16-performance.spec.ts`, `T54-parking-motion.spec.ts`,
-`T75-operating-crossings.spec.ts`, `T80-transit.spec.ts`.
+`T75-operating-crossings.spec.ts`, `T80-transit.spec.ts`, `roundabout-imported.spec.ts`, `qa-production.spec.ts`.
+
+## Gates (2026-12-14, Windows)
+
+- `npm run check`: exit 0; `Test Files  424 passed | 1 skipped (425)`, `Tests  3064 passed | 5 skipped (3069)`,
+  build `✓ built`.
+- `npm run test:e2e:light`: `86 passed (6.6m)` (gate1-save passed this time).
+- `npm run test:city`: `Test Files  105 passed (105)`, `Tests  500 passed | 8 skipped (508)`.
+- `npm run test:traffic:light`: `Test Files  2 passed (2)`, `Tests  5 passed | 1 expected fail (6)`.
+- Touched and listed specs: crossings, T75 level and operating 6/6; T16 3/3; T54; T80; roundabout-imported;
+  qa-production 2/2; V105, qa-phone-recentre:121, real-places:45 at 1440 and 390 px, qa-production 3/3 each.
