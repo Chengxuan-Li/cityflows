@@ -4,6 +4,8 @@ import { expect, it } from 'vitest';
 import { generatePopulation, scheduleTrips } from '../../src/demand';
 import { createEditor } from '../../src/editor';
 import type { CompiledCity } from '../../src/network';
+import { nodeExtras } from '../../src/network/junctions';
+import { crossingStripes } from '../../src/render/marking-geometry';
 import { compileOpened } from '../../src/project/fit-connectors';
 import { openProject } from '../../src/project/open';
 import { createEngine } from '../../src/sim/engine';
@@ -110,6 +112,16 @@ it.each(['freiburg', 'london-city-airport'])(
     expect(digest(workerIndex.data)).toBe(digest(pageIndex.data));
     expect(worker.compiled.walk.links.length).toBeGreaterThan(0);
     expect(digest(worker.city)).toBe(digest(page.city));
+    // TASK-537: what compile keeps beside the nodes arrives too (junction corners, signalised
+    // crossings), so the page draws the crossings where the compile placed them.
+    const extras = (compiled: CompiledCity) => compiled.nodes.map(nodeExtras);
+    expect(extras(page.compiled).some((e) => e.corners.length)).toBe(true);
+    expect(digest(extras(worker.compiled))).toBe(digest(extras(page.compiled)));
+    const stripes = ({ compiled, city }: typeof page) =>
+      compiled.roads.map((road) =>
+        [false, true].map((atEnd) => crossingStripes(compiled, road, atEnd, city)),
+      );
+    expect(digest(stripes(worker))).toBe(digest(stripes(page)));
     expect(digest(worker.population)).toBe(digest(page.population));
     expect(digest(worker.trips)).toBe(digest(page.trips));
     expect(worker.scenario).toEqual(page.scenario);

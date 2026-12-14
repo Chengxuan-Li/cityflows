@@ -1699,6 +1699,23 @@ export function junctionCorners(node: CNode): JunctionCorner[] {
   return cornersByNode.get(node) ?? [];
 }
 
+/** TASK-537: what compile keeps beside a node rather than on it (its corners, whether it is a
+ * signalised crossing), which a structured clone of the node alone does not carry; the open
+ * worker's compiled city reaches the page so. */
+export interface NodeExtras {
+  corners: JunctionCorner[];
+  signalCrossing: boolean;
+}
+export const nodeExtras = (node: CNode): NodeExtras => ({
+  corners: junctionCorners(node),
+  signalCrossing: isSignalCrossing(node),
+});
+/** Gives a clone of a compiled node its original's `nodeExtras`. */
+export function restoreNodeExtras(node: CNode, { corners, signalCrossing }: NodeExtras) {
+  cornersByNode.set(node, corners);
+  if (signalCrossing) markSignalCrossing(node);
+}
+
 /** Whether a closed ring has a proper crossing between two of its edges (a sweep along x). */
 function crossesItself(ring: PathD): boolean {
   const n = ring.length;
