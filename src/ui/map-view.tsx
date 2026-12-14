@@ -509,6 +509,7 @@ export function MapView() {
       let showcased: Session['editor'] | null = null;
       let fittedZoom = 1;
       let drawn3D: Session | null = null;
+      let marked3D = false;
       let active3D = false;
       let loading3D = false;
       /** TASK-523: a running clock pauses while the 3D city builds on a switch to 3D and plays on
@@ -970,9 +971,22 @@ export function MapView() {
           (drawn3D?.compiled !== session.compiled ||
             drawn3D?.project.city.markingTheme !== session.project.city.markingTheme)
         ) {
+          // TASK-523: nothing here keeps the old city while the new one builds (the scene drops
+          // its own parts as its build starts): never two cities' scenes at once.
+          if (drawn3D) {
+            drawn3D = null;
+            three!.setVehicleGeometry(
+              session.loadedCompiled,
+              session.project.scenarios[0]!.simParams.laneChangeDurationS ??
+                DEFAULT_SIM_PARAMS.laneChangeDurationS,
+            );
+          }
           three!.statefulTrains = session.project.scenarios[0]!.simParams.trains === 'stateful';
           const built = (built: Session) => {
-            if (!drawn3D) requestAnimationFrame(() => performance.mark('cityflows:first-frame-3d'));
+            if (!marked3D) {
+              marked3D = true;
+              requestAnimationFrame(() => performance.mark('cityflows:first-frame-3d'));
+            }
             if (pause3D === 'paused') requestAnimationFrame(resume3D);
             three!.setParkingOccupancy(parkingCounts);
             three!.setParkedCars(

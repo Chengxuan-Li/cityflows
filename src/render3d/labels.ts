@@ -1252,6 +1252,23 @@ export class Labels3D {
     return { city, source, focus, all, candidates, areas, pointHeight, lines, buildings, decks };
   }
 
+  /** TASK-523: the city's labels dropped before the next city's build, as before the first. */
+  clear() {
+    this.city = undefined;
+    this.source = undefined;
+    this.focus = undefined;
+    this.all = [];
+    this.candidates = [];
+    this.lines = new Map();
+    this.pointHeight = () => 0;
+    this.areas = new Map();
+    this.buildings = new Occluders([]);
+    this.decks = new Occluders([]);
+    this.placed = [];
+    this.placedCurrent = false;
+    this.fill();
+  }
+
   apply(prepared: PreparedLabels) {
     Object.assign(this, prepared);
     this.placed = [];

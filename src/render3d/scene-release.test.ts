@@ -1,0 +1,137 @@
+import { describe, expect, it, vi } from 'vitest';
+import { buildCity } from '../fixtures/build-city';
+import { compile } from '../network';
+import { paintedCity } from '../render/road-paint';
+import { Scene3D } from './scene';
+
+// TASK-523: a 3D rebuild (the walk detail moved, so a new compiled city) releases the old scene
+// whole, and yields once, before anything of the new one is made. Scene3D needs WebGL, so its
+// own build and release run here on a stand-in `this` holding the fields they read and write.
+type Generator3D = Generator<unknown, void, unknown>;
+const proto = Scene3D.prototype as unknown as {
+  citySteps(this: object, city: unknown, source: unknown, terrain: boolean): Generator3D;
+  releaseCity(this: object): void;
+};
+
+function smallCity() {
+  const b = buildCity('Release before build', 7);
+  b.road(b.node(0, 0), b.node(200, 0));
+  const result = compile(b.city);
+  if (!result.ok) throw new Error(JSON.stringify(result.diagnostics));
+  return { source: b.city, compiled: result.compiled };
+}
+
+describe('Scene3D rebuild', () => {
+  it('releases the old scene and yields before the new build starts', () => {
+    const { source, compiled } = smallCity();
+    const events: string[] = [];
+    const old = { id: 'old city' };
+    const self = {
+      city: old,
+      source,
+      terrainEnabled: true,
+      renderedTerrain: true,
+      palette: 1,
+      builtPalette: 1,
+      built: true,
+      buildStage: '',
+      canvas: { dataset: {} as Record<string, string> },
+      invalidate: () => {},
+      vehicles: { clear: () => events.push('vehicles cleared') },
+      walkers: { mesh: { count: 5 } },
+      parkedSnapshot: {},
+      releaseCity: vi.fn(() => events.push(`released ${self.city === old ? 'old' : 'other'}`)),
+    };
+    const steps = proto.citySteps.call(self, compiled, source, true);
+    const first = steps.next();
+    expect(first.done).toBe(false);
+    expect(first.value).toBe('released');
+    // The old scene went before the first yield; nothing of the new city is in place yet.
+    expect(self.releaseCity).toHaveBeenCalledTimes(1);
+    expect(events[0]).toBe('released old');
+    expect(self.city).toBe(old);
+    expect(self.built).toBe(false);
+    expect(self.walkers.mesh.count).toBe(0);
+    expect(self.parkedSnapshot).toBeNull();
+  });
+
+  it('keeps the scene when nothing changed', () => {
+    const { source, compiled } = smallCity();
+    const self = {
+      city: undefined as unknown,
+      source,
+      terrainEnabled: true,
+      renderedTerrain: true,
+      palette: 1,
+      builtPalette: 1,
+      built: true,
+      releaseCity: vi.fn(),
+    };
+    // The build paints the city first (road-paint.ts caches it): the same painted city, built
+    // with the same source, terrain and palette, is the scene already there.
+    self.city = paintedCity(compiled);
+    expect(proto.citySteps.call(self, compiled, source, true).next().done).toBe(true);
+    expect(self.releaseCity).not.toHaveBeenCalled();
+  });
+
+  it('drops every part of the old scene and frees what it drew', () => {
+    const disposed: string[] = [];
+    const part = () => ({});
+    const self: Record<string, unknown> = {
+      disposeContent: () => disposed.push('content'),
+      retired: [() => disposed.push('retired')],
+      crowns: { dispose: () => disposed.push('crowns') },
+      shore: { grid: { texture: { dispose: () => disposed.push('shore') } } },
+      labels: { clear: () => disposed.push('labels') },
+    };
+    const parts = [
+      'city',
+      'geometry',
+      'rail',
+      'tunnels',
+      'trackDetail',
+      'catenary',
+      'trains',
+      'stations',
+      'tramStops',
+      'levelCrossings',
+      'busStops',
+      'aircraft',
+      'groundVehicles',
+      'apron',
+      'airfieldLights',
+      'parking',
+      'walkSignals',
+      'footbridges',
+      'lotSurface',
+      'stripSurface',
+      'parkingStalls',
+      'ground',
+      'buildings',
+      'surroundings',
+      'lamps',
+      'night',
+      'street',
+      'vegetation',
+      'trees',
+      'clearance',
+      'density',
+      'lightGrid',
+      'refocus',
+      'focus',
+      'renderedSource',
+    ];
+    for (const name of parts) self[name] = part();
+    for (const name of ['platformPools', 'paint', 'furniture', 'signalPosts', 'pierSpots'])
+      self[name] = [part()];
+    self.signalCity = part();
+    proto.releaseCity.call(self);
+    expect(disposed.sort()).toEqual(['content', 'crowns', 'labels', 'retired', 'shore']);
+    for (const name of parts) expect(self[name], name).toBeUndefined();
+    for (const name of ['platformPools', 'paint', 'furniture', 'signalPosts', 'pierSpots'])
+      expect(self[name], name).toEqual([]);
+    expect(self.signalCity).toBeNull();
+    expect(self.crowns).toBeUndefined();
+    expect(self.shore).toBeUndefined();
+  });
+});

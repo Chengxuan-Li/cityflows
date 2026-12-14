@@ -729,6 +729,10 @@ export class Scene3D {
       return;
     this.built = false;
     this.invalidate();
+    // TASK-523: the old scene goes whole, and the page has a turn, before the new one is made:
+    // a rebuild after the walk detail moved held both scenes at once (4.98 GB on the region).
+    const changed = this.city !== city;
+    this.releaseCity();
     const start = performance.now();
     // TASK-523: the JS heap after each part of the build (test builds; the region harness reads
     // `buildStages`: name, ms, MB including garbage not yet collected).
@@ -746,16 +750,13 @@ export class Scene3D {
       // As it goes, so a build that dies still names its last part (bench/region-perf.ts).
       console.debug('[3d-build]', ...stages.at(-1)!);
     };
-    stage('start');
-    yield;
-    this.shadowView = '';
-    this.refocus = undefined;
-    this.disposeContent();
-    if (this.city !== city) {
+    if (changed) {
       this.vehicles.clear();
       this.walkers.mesh.count = 0;
       this.parkedSnapshot = null;
     }
+    stage('start');
+    yield 'released';
     this.city = city;
     // TASK-523: a place compiled by detail is built round the camera's target (render/focus.ts).
     this.focus = city.detail
@@ -768,10 +769,6 @@ export class Scene3D {
     );
     this.renderedSource = renderedSource;
     this.builtPalette = this.palette;
-    // TASK-523: the old build's arrays go before the new one is made, not after (a disposed
-    // geometry keeps its arrays while referenced): on a large place both did not fit at once.
-    this.geometry = undefined;
-    this.rail = undefined;
     const geometry = (this.geometry = yield* stagedSteps(
       buildGeometrySteps(
         city,
@@ -3964,6 +3961,73 @@ export class Scene3D {
     this.water = undefined;
     this.farWater = undefined;
   }
+  /** TASK-523: everything a city's build made, its GPU buffers freed and every reference
+   * dropped, so the fields are as they were before the first build (a disposed geometry keeps
+   * its arrays while referenced): the next build starts on an empty scene, never beside the old
+   * one. The tiles (`basemap`), the settings and the run's state (parking counts, weather) stay. */
+  private releaseCity() {
+    this.disposeContent();
+    for (const dispose of this.retired.splice(0)) dispose();
+    this.crowns?.dispose();
+    this.crowns = undefined;
+    this.vegetation = undefined;
+    this.treeLook = '';
+    this.trees = undefined;
+    this.shore?.grid?.texture.dispose();
+    this.shore = undefined;
+    this.labels.clear();
+    this.shadowView = '';
+    this.refocus = undefined;
+    this.swappedAt = undefined;
+    this.city = undefined;
+    this.renderedSource = undefined;
+    this.focus = undefined;
+    this.geometry = undefined;
+    this.rail = undefined;
+    this.tunnels = undefined;
+    this.trackDetail = undefined;
+    this.catenary = undefined;
+    this.trains = undefined;
+    this.stations = undefined;
+    this.tramStops = undefined;
+    this.levelCrossings = undefined;
+    this.crossingStates = undefined;
+    this.busStops = undefined;
+    this.aircraft = undefined;
+    this.groundVehicles = undefined;
+    this.apron = undefined;
+    this.airfieldLights = undefined;
+    this.parking = undefined;
+    this.platformPools = [];
+    this.walkSignals = undefined;
+    this.footbridges = undefined;
+    this.inBankCut = undefined;
+    this.bankCuts = false;
+    this.opensGround = false;
+    this.lotSurface = undefined;
+    this.stripSurface = undefined;
+    this.parkingStalls = undefined;
+    this.ground = undefined;
+    this.buildings = undefined;
+    this.surroundings = undefined;
+    this.lamps = undefined;
+    this.night = undefined;
+    this.paint = [];
+    this.street = undefined;
+    this.streetCounts = undefined;
+    this.treeCounts = undefined;
+    this.furniture = [];
+    this.signalPosts = [];
+    this.pierSpots = [];
+    this.clearance = undefined;
+    this.density = undefined;
+    this.lightGrid = undefined;
+    this.lightGridBuild = undefined;
+    this.signalCity = null;
+    this.signalStates = undefined;
+    this.lastSignalKey = '';
+  }
+
   destroy() {
     this.canvas.removeEventListener('webglcontextrestored', this.restoreContext);
     this.observer.disconnect();
