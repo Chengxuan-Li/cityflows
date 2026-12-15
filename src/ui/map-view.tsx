@@ -7,7 +7,7 @@ import { boundsOf, type Bounds } from '../render/camera';
 import { MotionClock } from '../render/motion-clock';
 import { createScene } from '../render/scene';
 import { mapPalettes, style, placeHue } from '../render/style';
-import type { Pick, Scene, VehicleSnapshot } from '../render/types';
+import type { ParkedCarsSnapshot, Pick, Scene, VehicleSnapshot } from '../render/types';
 import type { Route } from '../routing';
 import type { LaneId } from '../schema';
 import { DEFAULT_SIM_PARAMS } from '../sim/params';
@@ -579,7 +579,11 @@ export function MapView() {
       let drawnParkingCounts: number[] | null = null;
       if (window.cityflows) {
         window.cityflows.drawnSnapshot = () => drawnSnapshot;
-        window.cityflows.parkedCars = () => getState().parkedCars;
+        // The latest stock, even one waiting for the frame after it arrived (`showParked`).
+        window.cityflows.parkedCars = () => {
+          if (parkedPending) showParked(parkedPending);
+          return getState().parkedCars;
+        };
         window.cityflows.worldToScreen = (point) =>
           active3D ? three!.worldToScreen(point) : view.camera.worldToScreen(point);
         window.cityflows.vehicleToScreen = (id) => three?.vehicleToScreen(id) ?? null;
@@ -703,24 +707,36 @@ export function MapView() {
       };
       let occupancySet: Record<string, number> | null = null;
 
+      let parkedPending: { session: Session; stock: ParkedCarsSnapshot } | null = null;
+      function showParked(pending: typeof parkedPending) {
+        parkedPending = null;
+        if (!pending || signal.aborted || getState().session !== pending.session) return;
+        const { session, stock } = pending;
+        const { index, empty } = spaceHuesOf(session.loadedCompiled);
+        for (let k = 0; k < index.length; k++) {
+          const space = index[k]!,
+            id = stock.id[space]!;
+          stock.hues[space] = id ? (session.vehicleHues[id - 1] ?? style.driving) : empty[k]!;
+        }
+        setState({ parkedCars: stock });
+        const displayed = remapParkedCars(stock, session.loadedCompiled, session.compiled);
+        // TASK-523: the 2D map's only while it shows; it takes the latest on the way back.
+        if (!active3D) view.setParkedCars(displayed);
+        three?.setParkedCars(displayed);
+      }
+
       async function pull(session: Session) {
         const snapshot = await session.engine.snapshot(debug.request(active3D));
         const current = getState();
         if (signal.aborted || current.session !== session || current.busy) return;
         latestSnapshot = snapshot;
         if (snapshot.parkedCars) {
-          const stock = snapshot.parkedCars;
-          const { index, empty } = spaceHuesOf(session.loadedCompiled);
-          for (let k = 0; k < index.length; k++) {
-            const space = index[k]!,
-              id = stock.id[space]!;
-            stock.hues[space] = id ? (session.vehicleHues[id - 1] ?? style.driving) : empty[k]!;
-          }
-          setState({ parkedCars: stock });
-          const displayed = remapParkedCars(stock, session.loadedCompiled, session.compiled);
-          // TASK-523: the 2D map's only while it shows; it takes the latest on the way back.
-          if (!active3D) view.setParkedCars(displayed);
-          three?.setParkedCars(displayed);
+          // TASK-523 (street): the parked cars after the next frame (the latest stock, should
+          // two come first), so that a snapshot's moving and parked cars are not handled
+          // between the same two frames.
+          if (!parkedPending)
+            requestAnimationFrame(() => setTimeout(() => showParked(parkedPending)));
+          parkedPending = { session, stock: snapshot.parkedCars };
         }
         if (snapshot.parkingOccupancy) {
           const counts = snapshot.parkingOccupancy;
