@@ -44,12 +44,15 @@ describe('rasterSignature', () => {
     expect(rasterSignature(root, stamp)).not.toBe(before);
   });
 
-  it('does not change with a tint (the night tint applies over the raster) or a hidden layer drawn', () => {
+  it('does not change with a tint (the night tint applies over the raster), a fade or a hidden layer drawn', () => {
     const { root, tiled } = terrain();
     const stamp = rasterStamp(0, 1);
     const before = rasterSignature(root, stamp);
     root.tint = 0x334466;
     tiled.tint = 0x808080;
+    expect(rasterSignature(root, stamp)).toBe(before);
+    // The stall ticks fade with the zoom: within the raster zooms the raster stays.
+    tiled.alpha = 0.1;
     expect(rasterSignature(root, stamp)).toBe(before);
     tiled.visible = false;
     const hidden = rasterSignature(root, stamp);

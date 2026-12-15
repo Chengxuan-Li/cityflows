@@ -548,6 +548,12 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
   const rasterStamp = () => stampOf(paletteStamp, window.devicePixelRatio);
   /** Test builds: whether rasters were being drawn at the last frame (a burst's end is logged). */
   let wasRastering = false;
+  /** Every tiled layer of the map, those of a terrain waiting off the stage behind its raster
+   * (`TerrainRaster.show`) too. */
+  const mapTiled = () => [
+    ...tiledIn(map),
+    ...[...rasters.values()].filter((raster) => raster.active).flatMap((raster) => raster.layers),
+  ];
   function dropRasters() {
     for (const raster of rasters.values()) raster.destroy();
     rasters.clear();
@@ -1386,7 +1392,7 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
       base.group.addChildAt(heat.roads, base.group.getChildIndex(base.connectors));
       base.group.addChildAt(difference, base.group.getChildIndex(base.connectors));
       applyVisibility();
-      tiledLayers = tiledIn(map);
+      tiledLayers = mapTiled();
       streamTiles =
         !!mapBounds &&
         Math.max(mapBounds.maxX - mapBounds.minX, mapBounds.maxY - mapBounds.minY) > STREAM_TILES_M;
@@ -1621,7 +1627,7 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
         terrain.addChildAt(fresh.container, terrain.getChildIndex(vegetation!.container));
         vegetation!.container.destroy({ children: true });
         vegetation = fresh;
-        tiledLayers = tiledIn(map);
+        tiledLayers = mapTiled();
         canvas.dataset.vegetationRebuildMs = String(performance.now() - vegetationStart);
         return street;
       };
@@ -1898,7 +1904,7 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
       walls.addChildAt(context.walls, walls.getChildIndex(surroundings.walls));
       surroundings.container.destroy({ children: true, context: true });
       surroundings = context;
-      tiledLayers = tiledIn(map);
+      tiledLayers = mapTiled();
       const fresh = drawLots(city!, sourceGeometry, palette.context.parking);
       fresh.stalls.visible = lots.stalls.visible;
       terrain.addChildAt(fresh.container, terrain.getChildIndex(lots.container));

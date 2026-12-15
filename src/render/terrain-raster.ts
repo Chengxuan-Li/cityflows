@@ -259,27 +259,25 @@ export function rasterStamp(palette: number, pixelRatio: number): string {
   return `${palette}:${pixelRatio}`;
 }
 
-/** What the terrain draws and shows: its tiled layers' records, its other parts, which show and how
- * strongly. */
+/** What the terrain draws and shows: its tiled layers' records, its other parts, which show. */
 function signatureOf(node: Container): string {
   const parts: string[] = [];
   const visit = (n: Container) => {
+    // Shown or not, not how strongly: the stall ticks fade with the zoom (a raster keeps the fade
+    // it was drawn at), and the tunnel grades' dimming comes with their shadows' parts.
     if (!n.visible || n.alpha === 0) {
       parts.push(`${n.uid}h`);
       return;
     }
-    // Alphas in eighths: the stall ticks fade with the zoom, a raster's need not follow each step
-    // (the tunnel grades' dimming is a whole step).
-    const alpha = n.alpha === 1 ? '' : `a${Math.round(n.alpha * 8)}`;
     if (n instanceof TiledGraphics) {
-      parts.push(`${n.uid}${alpha}:${n.version}`);
+      parts.push(`${n.uid}:${n.version}`);
       return;
     }
     if (n instanceof Graphics) {
-      parts.push(`${n.uid}${alpha}g${n.context.uid}:${n.context.instructions.length}`);
+      parts.push(`${n.uid}g${n.context.uid}:${n.context.instructions.length}`);
       return;
     }
-    parts.push(`${n.uid}${alpha}`);
+    parts.push(`${n.uid}`);
     for (const child of n.children) visit(child);
   };
   visit(node);
