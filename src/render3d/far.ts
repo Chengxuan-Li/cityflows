@@ -87,8 +87,13 @@ const area = (ring: readonly Vec2[]) => {
   return sum / 2;
 };
 
+/** A far building's ground height, and whether its walls have windows, in one float (`farCentre.w`;
+ * context.ts `farStandsGlsl` reads both). */
+export const farWindows = (baseM: number, windows: boolean) => baseM + (windows ? 1e5 : 0);
+
 /** Typed arrays a mesh at a time; grown by doubling. `farCentre` is the building's middle (x, z),
- * the rise of a ridge vertex (negative: a guessed ridge) and whether its walls have windows. */
+ * the rise of a ridge vertex (negative: a guessed ridge), and its ground's height, plus 100 km
+ * where its walls have windows (`farWindows`: one float, no attribute more). */
 class Batch {
   positions = new Float32Array(1 << 16);
   centres = new Float32Array(1 << 16);
@@ -279,7 +284,7 @@ export function* buildFarLayerSteps(
       const eave = ridge && !ridge.guessed ? total - ridge.roofM : total;
       colour.setHex(buildingColour(piece, palette, (feature as Area).rings[0]));
       const seed = buildingSeed(piece.rings[0]!);
-      const windows = hasWindows(piece, eave - low) ? 1 : 0;
+      const windows = farWindows(base, hasWindows(piece, eave - low));
       const vertex = (p: Vec2, y: number, rise = 0) =>
         buildings.vertex(p.x, base + y, p.y, centre, colour, rise, windows, seed, facade);
       const first = buildings.vertices;

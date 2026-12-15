@@ -279,6 +279,11 @@ export const farStandsGlsl = `{
   float stands = 1.0 - smoothstep(0.0, farFadeM, edge);
   if (stands < 0.001) transformed.y -= 1000.0;
   else transformed.y *= stands;
+  // TASK-523: in the fade a sinking building's points near its ground (\`farCentre.w\`, far.ts) go
+  // well under it, so no roof or wall lies within a depth step of the focus's roads and lots there
+  // (a fight between them decided by fractions of a metre).
+  float farBase = farCentre.w > 5.0e4 ? farCentre.w - 1.0e5 : farCentre.w;
+  if (stands < 1.0 && transformed.y < farBase + 0.5) transformed.y = min(transformed.y, farBase - 5.0);
 }`;
 
 /** TASK-523: on a place built round the camera (render/focus.ts), its buildings sink into flat
@@ -326,7 +331,7 @@ export function buildingMaterial(windowColour = style.buildings.window as number
       #ifdef CF_FAR
       ${farStandsGlsl}
       vFarWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;
-      vFarWindows = farCentre.w;
+      vFarWindows = farCentre.w > 5.0e4 ? 1.0 : 0.0;
       #endif`,
     );
     shader.vertexShader =
