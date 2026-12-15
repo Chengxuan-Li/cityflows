@@ -813,6 +813,31 @@ async function measureSwitch(
           name,
         ),
       );
+    // --snapshot-before-2d <file>, --snapshot-2d-4s <file> (TASK-523): the page's heap snapshot in
+    // 3D just before the switch to 2D, and 4 s after it, streamed to the file (a separate run from
+    // the measured one: the snapshot's full collection and its own memory change what follows).
+    const heapSnapshot = async (file: string, label: string) => {
+      const snap = await page.context().newCDPSession(page);
+      const usage = async () =>
+        Object.fromEntries(
+          Object.entries(await snap.send('Runtime.getHeapUsage')).map(([k, v]) => [
+            k,
+            Math.round(Number(v) / 1e6),
+          ]),
+        );
+      const before = await usage();
+      const stream = createWriteStream(file);
+      snap.on('HeapProfiler.addHeapSnapshotChunk', ({ chunk }) => stream.write(chunk));
+      await snap.send('HeapProfiler.enable');
+      await phase(`snapshot ${label}`);
+      const started = performance.now();
+      await answer(snap.send('HeapProfiler.takeHeapSnapshot', { reportProgress: false }), 600);
+      await new Promise<void>((done) => stream.end(done));
+      const taken = { before, after: await usage(), ms: Math.round(performance.now() - started) };
+      console.info(id, `snapshot ${label}`, JSON.stringify(taken));
+      await snap.detach();
+      return taken;
+    };
     // --camera-cpu-profile <file>: where the main thread's time goes while the camera moves
     // (refocus builds, tiles, frames).
     const cameraCpu = option('camera-cpu-profile');
@@ -975,15 +1000,19 @@ async function measureSwitch(
       mkdirSync(fillShots, { recursive: true });
       await answer(
         page.evaluate(() => {
-          const fill = { frames: 0, waited: false, filledFrames: -1, filledMs: -1 };
+          const fill = { frames: 0, shownFrame: -1, waited: false, filledFrames: -1, filledMs: -1 };
           (globalThis as { zzFill?: typeof fill }).zzFill = fill;
           const start = performance.now();
           const tick = () => {
             fill.frames++;
-            const tiles = document.querySelector<HTMLElement>('canvas[data-tiles]')?.dataset.tiles;
+            const canvas = document.querySelector<HTMLElement>('canvas[data-tiles]');
+            const tiles = canvas?.dataset.tiles;
             const waiting = !!tiles && (JSON.parse(tiles) as { waiting: boolean }).waiting;
+            // A view drawn at once (the overview rasters kept through 3D) never waits: it is
+            // filled two frames after the 2D canvas shows.
+            if (fill.shownFrame < 0 && canvas?.checkVisibility()) fill.shownFrame = fill.frames;
             if (waiting) fill.waited = true;
-            else if (fill.waited) {
+            else if (fill.waited || (fill.shownFrame >= 0 && fill.frames - fill.shownFrame >= 2)) {
               fill.filledFrames = fill.frames;
               fill.filledMs = Math.round(performance.now() - start);
               return;
@@ -994,7 +1023,19 @@ async function measureSwitch(
         }),
       );
     }
+    // TASK-523: the three moments whose committed and used heaps the coordinator compares (3D
+    // steady before the switch, 4 s into 2D, 3D steady after the return), marked for the sidecar.
+    await phase('3D steady before to 2D');
+    const snapshotBefore2d = option('snapshot-before-2d');
+    if (snapshotBefore2d)
+      result.snapshotBefore2d = await heapSnapshot(snapshotBefore2d, 'before to 2D');
+    const snapshot2d4s = option('snapshot-2d-4s');
     await toggle.click();
+    const plus4 = page.waitForTimeout(4000).then(async () => {
+      await phase('to 2D +4 s');
+      if (snapshot2d4s) result.snapshot2d4s = await heapSnapshot(snapshot2d4s, 'to 2D +4 s');
+    });
+    if (snapshot2d4s) await plus4;
     const earlyShot = fillShots
       ? page
           .waitForTimeout(500)
@@ -1217,7 +1258,9 @@ async function measureSwitch(
       // segment (15 s each, delivered at its end) covers the rebuild before the browser closes.
       result.returnBuildMs = await answer(rebuilt, 180).catch(() => null);
       await page.waitForTimeout(20_000);
+      await phase('3D steady after the return');
     }
+    await plus4;
     const end = await metrics();
     result.endH = +(end.timeS / 3600).toFixed(3);
     result.drivingAtEnd = end.driving;
