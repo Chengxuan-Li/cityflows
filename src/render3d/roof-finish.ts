@@ -1,5 +1,6 @@
 import { Color } from 'three';
 import type { City, RoofShape } from '../schema';
+import { industrialKinds, isBigBox } from './facade-style';
 
 // TASK-541: what the model city's roofs are covered with. A roof's finish (clay tile, slate,
 // concrete tile, standing-seam metal, asphalt shingle, copper; gravel, bitumen, membrane or a green
@@ -53,6 +54,7 @@ export const finishes = {
   glass: 11,
   solar: 12,
   plain: 13,
+  ribbed: 14,
 } as const;
 export type FinishName = keyof typeof finishes;
 
@@ -71,6 +73,7 @@ const palette: Record<Exclude<FinishName, 'plain'>, readonly number[]> = {
   green: [0x6f7b5a, 0x7a8462],
   glass: [0x2c3640],
   solar: [0x1f2a3a, 0x252c38],
+  ribbed: [0x9aa0a5, 0x8a9096, 0xb3b6b8, 0x6f7a82, 0x7d8a80, 0xa8a49a],
 };
 /** In the British Isles, plain clay tiles weather browner than central Europe's. */
 const slateRegionTile = [0x8a5242, 0x7a4b3d, 0x94604b];
@@ -175,17 +178,53 @@ export interface RoofFinish {
   tone: number;
 }
 
-/** A roof's finish: the mapped material and colour where there are, else a pick by `seed`. */
+/** TASK-543: sheds' and retail boxes' roofs, unless the map says: trapezoidal metal sheet on
+ * most, a membrane or standing seams on the rest. */
+const shedWeights: Weights = { ribbed: 0.75, membrane: 0.15, bitumen: 0.1 };
+const boxWeights: Weights = { ribbed: 0.55, membrane: 0.35, gravel: 0.1 };
+const shedPitchedWeights: Weights = { ribbed: 0.6, metal: 0.3, concrete: 0.1 };
+
+/** The direction of a ring's longest edge, as a fraction of a half turn in [0, 1). */
+function longAxis(ring: readonly { x: number; y: number }[]) {
+  let best = 0,
+    angle = 0;
+  for (let i = 0; i < ring.length; i++) {
+    const a = ring[i]!,
+      b = ring[(i + 1) % ring.length]!;
+    const l = Math.hypot(b.x - a.x, b.y - a.y);
+    if (l > best) [best, angle] = [l, Math.atan2(b.y - a.y, b.x - a.x)];
+  }
+  const t = angle / Math.PI;
+  return t - Math.floor(t);
+}
+
+/** A roof's finish: the mapped material and colour where there are, else a pick by `seed`.
+ * TASK-543: a shed's or a retail box's (facade-style.ts) roof is mostly ribbed metal; a ribbed
+ * flat roof's tone carries the direction of its ribs, along the building's long side. */
 export function roofFinish(
-  piece: Pick<Area, 'roof'>,
+  piece: Pick<Area, 'roof'> & Partial<Pick<Area, 'sub' | 'rings' | 'heightM' | 'levels'>>,
   shape: RoofShape,
   region: RoofRegion,
   seed: number,
 ): RoofFinish {
   const pitched = shape !== 'flat';
   const mapped = piece.roof?.material ? mappedFinish(piece.roof.material, pitched) : undefined;
+  const ring = piece.rings?.[0];
+  const shed = industrialKinds.has(piece.sub ?? '');
+  const box =
+    !shed &&
+    !pitched &&
+    !!ring &&
+    isBigBox(
+      piece.sub,
+      ringArea(ring),
+      piece.heightM ?? (piece.levels === undefined ? 10 : piece.levels * 3),
+    );
   const finish =
     mapped ??
+    (shed || box
+      ? pick(pitched ? shedPitchedWeights : shed ? shedWeights : boxWeights, roofHash(seed, 1))
+      : undefined) ??
     pick(
       !pitched
         ? flatWeights[region]
@@ -203,7 +242,21 @@ export function roofFinish(
   const colour =
     (piece.roof?.colour ? mutedMapped(piece.roof.colour) : undefined) ??
     colours[Math.floor(roofHash(seed, 2) * colours.length)]!;
-  return { finish, colour, tone: roofHash(seed, 3) };
+  return {
+    finish,
+    colour,
+    tone: finish === 'ribbed' && !pitched && ring ? longAxis(ring) : roofHash(seed, 3),
+  };
+}
+
+function ringArea(ring: readonly { x: number; y: number }[]) {
+  let area = 0;
+  for (let i = 0; i < ring.length; i++) {
+    const a = ring[i]!,
+      b = ring[(i + 1) % ring.length]!;
+    area += a.x * b.y - b.x * a.y;
+  }
+  return Math.abs(area) / 2;
 }
 
 /** The `facade` attribute's four values on a roof surface: the facade kind, the finish, the colour

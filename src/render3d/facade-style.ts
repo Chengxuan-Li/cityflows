@@ -35,6 +35,8 @@ export const styleBits = {
   house: 4096,
   /** The finish is the map's (`building:material` or `building:colour`). */
   mappedFinish: 8192,
+  /** A shed or works: cladding, loading doors, a high strip of windows. */
+  industrial: 512,
 } as const;
 
 /** The street storey: none (as the storeys above), shopfronts under a fascia, or a darker stone
@@ -75,6 +77,9 @@ const colours = {
   panel: [0xb5b2aa, 0xa9a7a1, 0xc4c0b6, 0x8e8f8d],
   siding: [0xe9e6de, 0xb9c2c6, 0xd8cfae, 0x8a9a9e, 0xc9d3cf, 0xa9a28f],
   metal: [0xb8bcbf, 0x9aa3a8, 0x7d8a93],
+  /** Sheds' cladding: grey and silver, and the makers' blue-grey, sage, cream and oxide red. */
+  shedMetal: [0xb8bcbf, 0x9aa3a8, 0x7d8a93, 0x6f8a9a, 0xc9c3b0, 0x8a9a7a, 0x9b5a45, 0xd3d1ca],
+  shedPanel: [0xc4c0b6, 0xb5b2aa, 0xd6d3ca],
   glass: [0x2f3742, 0x3a4652],
 } satisfies Record<string, number[]>;
 type Palette = keyof typeof colours;
@@ -107,6 +112,8 @@ const materialOf: Record<Palette, WallMaterial> = {
   panel: 'panel',
   siding: 'siding',
   metal: 'metal',
+  shedMetal: 'metal',
+  shedPanel: 'panel',
   glass: 'glass',
 };
 
@@ -235,11 +242,16 @@ export function wallFinish(
   const mapped = piece.material ? mappedMaterial(piece.material) : undefined;
   const house = houseKinds.has(outline.sub ?? '');
   const panels = !house && age !== 'none' && age !== 'old' && facadeHash(outline.seed, 6) < 0.35;
+  const shed = industrialKinds.has(outline.sub ?? '');
   const palette = mapped
     ? mappedPalette(mapped, region)
-    : panels
-      ? 'panel'
-      : pick(house ? houses[region] : blocks[region], facadeHash(outline.seed, 2));
+    : shed
+      ? facadeHash(outline.seed, 8) < 0.7
+        ? 'shedMetal'
+        : 'shedPanel'
+      : panels
+        ? 'panel'
+        : pick(house ? houses[region] : blocks[region], facadeHash(outline.seed, 2));
   const list = colours[palette];
   const colour =
     (piece.colour ? mutedMapped(piece.colour) : undefined) ??
@@ -289,6 +301,21 @@ const houseKinds = new Set([
   'bungalow',
   'farm',
 ]);
+/** Sheds and works: clad walls, loading doors, metal roofs (roof-finish.ts), sawtooth roofs on
+ * some (guessed-roofs.ts). */
+export const industrialKinds = new Set([
+  'industrial',
+  'warehouse',
+  'manufacture',
+  'factory',
+  'hangar',
+  'storage',
+]);
+
+/** A retail box: a big low shop hall, flat-roofed in metal with plant on it. */
+export const isBigBox = (sub: string | undefined, areaM2: number, heightM: number) =>
+  shopKinds.has(sub ?? '') && areaM2 >= 2500 && heightM <= 15;
+
 const bareKinds = new Set([
   'roof',
   'garage',
@@ -341,6 +368,7 @@ export function wallStyle(
   if (piece.levels !== undefined) code += styleBits.mappedLevels;
   if (houseKinds.has(outline.sub ?? '')) code += styleBits.house;
   if (hasShutters(outline, age, region)) code += styleBits.shutters;
+  if (industrialKinds.has(outline.sub ?? '')) code += styleBits.industrial;
   return [colour, code];
 }
 

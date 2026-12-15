@@ -449,6 +449,55 @@ const modelWallTexture = `
         base *= mix(0.95, 1.0 - 0.14 * (1.0 - smoothstep(0.0, 0.35, fract(lu))), 1.0 - smoothstep(0.25, 0.6, el));
       }`;
 
+/** TASK-543: a shed's or works' wall (facade-style.ts industrial), in the window block of
+ * `modelBuilding`, over its cladding: a concrete plinth, a flashing along the top, a high strip of
+ * windows on runs long enough, and loading doors (roller shutters) along some runs with a door for
+ * people beside the first. Sets the pane and its light. */
+const modelIndustrialWall = `
+      float runU = wq.x - vFacade.z, runL = max(vFacade.w, 0.01), wallH = vFacade.y;
+      float ax = max(fwidth(wq.x), 1e-4), ay = max(fwidth(wq.y), 1e-4);
+      float far = smoothstep(0.08, 0.25, max(ax, ay));
+      float rh = cfHash2(vec2(floor(vFacade.z * 0.37), sh));
+      // The plinth and the flashing.
+      float plinth = 1.0 - smoothstep(0.6 - ay, 0.6 + ay, wq.y);
+      float flash = smoothstep(wallH - 0.35 - ay, wallH - 0.35 + ay, wq.y);
+      base = mix(base, ${vec(0x9b9892)}, plinth);
+      base = mix(base, base * 1.12 + 0.03, flash);
+      // A strip of windows high up, in panes of 1.5 m, on runs over 8 m of walls over 5 m.
+      float sTop = wallH - 0.9, sBot = wallH - 1.8;
+      float inRun = smoothstep(1.0 - ax, 1.0 + ax, runU) * (1.0 - smoothstep(runL - 1.0 - ax, runL - 1.0 + ax, runU));
+      float strip = step(8.0, runL) * step(5.0, wallH) * inRun
+        * smoothstep(sBot - ay, sBot + ay, wq.y) * (1.0 - smoothstep(sTop - ay, sTop + ay, wq.y));
+      float pu = fract((runU - 1.0) / 1.5);
+      float mull = 1.0 - smoothstep(0.03, 0.03 + ax / 1.5 * 1.5, min(pu, 1.0 - pu));
+      pane = strip * mix(1.0 - mull, 0.9, far);
+      base = mix(base, ${vec(0x5e6368)}, strip * mull * (1.0 - far));
+      // Loading doors: 4 m wide, up to 4.5 m tall, every 12 m along a run over 14 m long, on two
+      // runs in five; a door for people to the side of the first.
+      float dh = min(4.5, wallH - 1.2);
+      float doors = step(14.0, runL) * step(rh, 0.4) * step(3.5, wallH);
+      float nd = max(floor((runL - 4.0) / 12.0), 1.0);
+      float dp = (runL - (nd - 1.0) * 12.0) * 0.5;
+      float dk = clamp(floor((runU - dp) / 12.0 + 0.5), 0.0, nd - 1.0);
+      float dx = runU - dp - dk * 12.0;
+      float door = doors * (1.0 - smoothstep(2.0 - ax, 2.0 + ax, abs(dx))) * (1.0 - smoothstep(dh - ay, dh + ay, wq.y));
+      float dFrame = doors * (1.0 - smoothstep(2.18 - ax, 2.18 + ax, abs(dx))) * (1.0 - smoothstep(dh + 0.18 - ay, dh + 0.18 + ay, wq.y)) - door;
+      float slats = 0.92 + 0.08 * smoothstep(0.3, 0.7, fract(wq.y / 0.12));
+      vec3 shutter = (rh < 0.15 ? ${vec(0x5f7589)} : rh < 0.25 ? ${vec(0xb9b4a6)} : ${vec(0x8d939a)}) * mix(slats, 0.96, far);
+      base = mix(base, shutter, door);
+      base = mix(base, ${vec(0x3b4046)}, max(dFrame, 0.0) * (1.0 - far));
+      // A bumper strip under each door, the dock's.
+      base = mix(base, ${vec(0x26282b)}, doors * (1.0 - smoothstep(2.0, 2.0 + ax, abs(dx))) * (1.0 - smoothstep(0.25, 0.25 + ay, wq.y)) * (1.0 - far));
+      float px = dx + 3.4;
+      float person = doors * (1.0 - step(0.5, dk)) * (1.0 - smoothstep(0.5 - ax, 0.5 + ax, abs(px))) * (1.0 - smoothstep(2.1 - ay, 2.1 + ay, wq.y));
+      base = mix(base, ${vec(0x4a5560)}, person);
+      run = floor((runU - 1.0) / 1.5) + vFacade.z * 1.618;
+      float cell = fract(sin(dot(vec2(run, sh * 37.0), vec2(12.9898, 78.233))) * 43758.5453);
+      float share = mix(0.0, 0.45, smoothstep(0.0, 0.6, styleNight));
+      litw = mix(step(cell, share), share, far);
+      litCol = mix(${vec(0xe4ecf2)}, ${vec(0xffd9a0)}, step(0.7, cell)) * (0.8 + 0.3 * cell);
+      winCol = mix(${vec(0x2b333b)}, ${vec(0x6f8496)}, 0.3);`;
+
 /** TASK-543: the model city's storeys at a real height, in the window block of `modelBuilding`.
  * The wall (vFacade.y tall) has a street storey `streetH` tall (none yet) and over it `storeys`
  * storeys `pz` apart, 2.8 to 4.2 m, and a band under the eaves for what is left. Mapped levels set
@@ -879,7 +928,9 @@ const modelRoofFinish = `vec3 rc = vec3(floor(vFacade.z / 65536.0), mod(floor(vF
     } else if (fin < 11.5) {
       // A roof window: dark glass catching the sky, in a light frame (its own frame, 0 to 1).
       float e = max(fwidth(fa), fwidth(fd));
-      float frame = 1.0 - smoothstep(0.08, 0.08 + 1.5 * e, min(min(fa, 1.0 - fa) * 0.78, min(fd, 1.0 - fd) * 1.18) / 0.78);
+      // (TASK-543: a sawtooth's glazing counts its panes along it.)
+      float pa = fract(fa);
+      float frame = 1.0 - smoothstep(0.08, 0.08 + 1.5 * e, min(min(pa, 1.0 - pa) * 0.78, min(fd, 1.0 - fd) * 1.18) / 0.78);
       vec3 glass = mix(rc, ${vec(0x6f8496)}, 0.25 * smoothstep(0.3, 1.0, sw.y));
       base = mix(glass, ${vec(0xc9c6bf)}, frame * (1.0 - smoothstep(0.3, 0.6, e)));
     } else if (fin < 12.5) {
@@ -892,6 +943,22 @@ const modelRoofFinish = `vec3 rc = vec3(floor(vFacade.z / 65536.0), mod(floor(vF
       base = rc * (1.0 + 0.5 * grid * (1.0 - smoothstep(0.2, 0.5, ec)));
       base = mix(base, ${vec(0xa9adb2)}, pf * (1.0 - smoothstep(0.3, 0.6, e)) + 0.1 * smoothstep(0.3, 0.6, e));
       base = mix(base, ${vec(0x4f6a86)}, 0.2 * smoothstep(0.4, 1.0, sw.y));
+    } else if (fin > 13.5) {
+      // TASK-543: trapezoidal metal sheet, ribs every 0.3 m: down the fall line on a slope; on a
+      // flat roof along the building's long side (the tone, a fraction of a half turn). Each rib's
+      // crown catches the light, its flank in shade; the sheets' end laps every 6 m.
+      float ra = rt * 3.14159265;
+      vec2 along = sw.y > 0.97 ? vec2(cos(ra), sin(ra)) : down;
+      float ru = dot(wp.xz, vec2(-along.y, along.x)) / 0.3, rv = dot(wp.xz, along) / 6.0;
+      float er = fwidth(ru);
+      float near = 1.0 - smoothstep(0.2, 0.5, er);
+      float f = fract(ru);
+      float crown = 1.0 - smoothstep(0.08, 0.08 + 1.5 * er, abs(f - 0.5) * 2.0 - 0.75);
+      float flank = smoothstep(0.62, 0.7 + er, f) * (1.0 - smoothstep(0.78, 0.86 + er, f));
+      float lap = 1.0 - (1.0 - smoothstep(0.004, 0.004 + 1.5 * fwidth(rv), fract(rv))) * 0.25;
+      float sheet = cfHash2(vec2(floor(rv), floor(ru / 3.5)) + rt * 41.0);
+      base *= mix(0.98, (0.94 + 0.08 * crown - 0.14 * flank) * lap * (0.97 + 0.06 * sheet), near);
+      base *= 0.94 + 0.1 * wpatch;
     }`;
 
 /** The model city's buildings (docs/decisions/2026-12-09-model-city-style.md): brick in several
@@ -931,7 +998,8 @@ const modelBuilding: Code = (_p, { windowed }) => `vec3 sv = vColor.rgb;
   ${windowed ? modelWallColour : ''}
   // TASK-541: a roof's finish (roof-finish.ts) where its surface carries one.
   float fin = 0.0;
-  ${windowed ? 'if (vWindowInfo.z <= 0.0) fin = floor(vFacade.y + 0.5);' : ''}
+  // (TASK-543: a styled wall without windows carries its height there, not a finish.)
+  ${windowed ? 'if (vWindowInfo.z <= 0.0 && vStyle.y < 0.5) fin = floor(vFacade.y + 0.5);' : ''}
   if (fin > 0.5) {
     ${modelRoofFinish}
   } else if (sw.y > 0.97) {
@@ -985,7 +1053,10 @@ const modelBuilding: Code = (_p, { windowed }) => `vec3 sv = vColor.rgb;
     } else if (!g) {
       base *= 1.0 + 0.04 * (cfNoise(wq * 0.8) - 0.5);
     }
-    if (vWindowInfo.z > 0.0) {
+    if (mod(floor(sCode / 512.0), 2.0) > 0.5) {
+      float storey = 0.0, run = 0.0;
+      ${modelIndustrialWall}
+    } else if (vWindowInfo.z > 0.0) {
     ${modelStoreys}
     float lv = (vWindowInfo.y - streetH) / pz, al = vWindowInfo.x / (g ? 1.6 : 2.8);
     float fl = fract(lv), fa = fract(al);

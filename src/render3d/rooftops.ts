@@ -13,6 +13,8 @@ import {
   Vector3,
   type BufferGeometry,
 } from 'three';
+import { industrialKinds, isBigBox } from './facade-style';
+import { accessoryRadiusM } from './guessed-roofs';
 import type { RoofRegion } from './roof-finish';
 import { buildingPieces } from './roofs';
 import type { City } from '../schema';
@@ -63,6 +65,15 @@ function edgeDistance(ring: readonly P[], p: P) {
     best = Math.min(best, Math.hypot(p.x - a.x - t * dx, p.y - a.y - t * dy));
   }
   return best;
+}
+function ringArea(ring: readonly P[]) {
+  let area = 0;
+  for (let i = 0; i < ring.length; i++) {
+    const a = ring[i]!,
+      b = ring[(i + 1) % ring.length]!;
+    area += a.x * b.y - b.x * a.y;
+  }
+  return area / 2;
 }
 function closed(ring: readonly P[]) {
   const a = ring[0]!,
@@ -295,7 +306,15 @@ export function rooftopProps(
       if (['roof', 'garage', 'garages', 'shed'].includes(piece.sub ?? '')) continue;
       if (piece.roof?.shape && piece.roof.shape !== 'flat') continue;
       const heightM = piece.heightM ?? (piece.levels === undefined ? 10 : piece.levels * 3);
-      if (heightM < 6) continue;
+      // TASK-543: in the model city, a shed's or a retail box's roof from 4 m, within the
+      // accessories' reach, carries the industrial kit.
+      const sub = piece.sub ?? feature.sub;
+      const shed = !!model && industrialKinds.has(sub ?? '');
+      const kit =
+        !!model &&
+        Math.hypot(c.x - focus.x, c.y - focus.y) <= accessoryRadiusM &&
+        (shed || isBigBox(sub, Math.abs(ringArea(piece.rings[0]!)), heightM));
+      if (heightM < (kit ? 4 : 6)) continue;
       const ring = closed(piece.rings[0]!);
       // Courtyards and light wells: the roof's holes.
       const holes = piece.rings.slice(1).map(closed);
@@ -472,6 +491,79 @@ export function rooftopProps(
         }
       }
 
+      if (kit) {
+        // TASK-543: the industrial kit. Rooflights in strips along the long side every 8 to 12 m,
+        // broken every 12 m or so; air handlers with their fans on top; vent pipes and cowls.
+        const along = { x: Math.cos(-axis), y: Math.sin(-axis) },
+          across = { x: -along.y, y: along.x };
+        let a0 = Infinity,
+          a1 = -Infinity,
+          b0 = Infinity,
+          b1 = -Infinity;
+        for (const p of ring) {
+          const pa = p.x * along.x + p.y * along.y,
+            pb = p.x * across.x + p.y * across.y;
+          [a0, a1, b0, b1] = [
+            Math.min(a0, pa),
+            Math.max(a1, pa),
+            Math.min(b0, pb),
+            Math.max(b1, pb),
+          ];
+        }
+        const gap = 8 + rand() * 4,
+          rows = Math.floor((b1 - b0 - 6) / gap);
+        const at = (pa: number, pb: number) => ({
+          x: along.x * pa + across.x * pb,
+          y: along.y * pa + across.y * pb,
+        });
+        for (let r = 0; r < rows; r++) {
+          const pb = b0 + 3 + (b1 - b0 - 6 - (rows - 1) * gap) / 2 + r * gap;
+          for (let pa = a0 + 4; pa + 6 <= a1 - 4; pa += 15) {
+            const len = Math.min(12, a1 - 4 - pa);
+            const centre = at(pa + len / 2, pb);
+            if (![at(pa, pb), at(pa + len, pb), centre].every((p) => fits(p, 1.2))) continue;
+            blocks.add(up(centre.x, roofY, centre.y), axis, up(len, 0.35, 1.8), 0xb7b4ad);
+            blocks.add(
+              up(centre.x, roofY + 0.35, centre.y),
+              axis,
+              up(len - 0.1, 0.12, 1.5),
+              0x55687a,
+            );
+            onRoof(centre, axis, len, 1.8, 0.25);
+          }
+        }
+        for (
+          let n = 2 + Math.floor(Math.min(6, area / 1500) * rand()), tries = 0;
+          n > 0 && tries < 12;
+          tries++
+        ) {
+          const w = 2.2 + rand() * 1.6,
+            d = 1.5 + rand() * 0.8,
+            h = 1.1 + rand() * 0.6;
+          const p = spot(Math.hypot(w, d) / 2 + 1);
+          if (!p || !away(p, Math.hypot(w, d) / 2 + 0.6)) continue;
+          blocks.add(up(p.x, roofY, p.y), axis, up(w, h, d), UNIT[Math.floor(rand() * 3)]);
+          for (const f of [-0.25, 0.25])
+            tanks.add(
+              up(p.x + along.x * f * w, roofY + h, p.y + along.y * f * w),
+              0,
+              up(Math.min(0.45, d * 0.3), 0.06, Math.min(0.45, d * 0.3)),
+              0x2e3134,
+            );
+          onRoof(p, axis, w, d, 0.25);
+          n--;
+        }
+        for (let n = 3 + Math.floor(rand() * 6), tries = 0; n > 0 && tries < 14; tries++) {
+          const p = spot(1.2);
+          if (!p || !away(p, 0.6)) continue;
+          const r = 0.12 + rand() * 0.12,
+            h = 0.6 + rand() * 0.8;
+          tanks.add(up(p.x, roofY, p.y), 0, up(r, h, r), 0x8d9196);
+          caps.add(up(p.x, roofY + h, p.y), 0, up(r * 1.8, 0.25, r * 1.8), 0x777b80);
+          n--;
+        }
+      }
+
       if (
         !glass &&
         heightM > 14 &&
@@ -502,7 +594,7 @@ export function rooftopProps(
       }
 
       // Awnings over the street storey, on pieces that stand on the ground.
-      if (!glass && (piece.minHeightM ?? 0) < 1 && heightM < 90) {
+      if (!glass && !shed && (piece.minHeightM ?? 0) < 1 && heightM < 90) {
         const colour = AWNING[Math.floor(rand() * AWNING.length)]!;
         for (let i = 1; i < ring.length; i++) {
           const a = ring[i - 1]!,

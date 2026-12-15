@@ -3,6 +3,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { buildingSeed } from '../render/lighting';
 import type { City, RoofShape } from '../schema';
 import type { RoofSource } from './context';
+import { industrialKinds } from './facade-style';
 import { Parts, roofAccessories } from './roof-accessories';
 import { finishFacade, roofFinish, type RoofRegion } from './roof-finish';
 import { buildRoof } from './roofs';
@@ -237,6 +238,110 @@ export function modelRoof(
   return guessed;
 }
 
+/** TASK-543: a sawtooth roof over a works or shed (facade-style.ts industrialKinds) whose map
+ * gives no roof shape: a near-rectangular single outline (filling 97 % of its bounding rectangle),
+ * at least 1,200 m² and 20 m each way, 5 to 20 m tall; one in three such. Its teeth repeat along
+ * the rectangle's side nearer north-south, every 7 to 9 m, the glazing facing away from the sun.
+ * Undefined for any other piece. */
+export function sawtoothOf(piece: Area, sun: 1 | -1 = 1) {
+  if (piece.roof?.shape && piece.roof.shape !== 'flat') return;
+  if (piece.rings.length !== 1 || !industrialKinds.has(piece.sub ?? '')) return;
+  const heightM = piece.heightM ?? (piece.levels === undefined ? 10 : piece.levels * 3);
+  if (heightM < 5 || heightM > 20) return;
+  const ring = piece.rings[0]!;
+  let area = 0,
+    longest = 0,
+    angle = 0;
+  for (let i = 0; i < ring.length; i++) {
+    const a = ring[i]!,
+      b = ring[(i + 1) % ring.length]!;
+    area += a.x * b.y - b.x * a.y;
+    const l = Math.hypot(b.x - a.x, b.y - a.y);
+    if (l > longest) [longest, angle] = [l, Math.atan2(b.y - a.y, b.x - a.x)];
+  }
+  area = Math.abs(area) / 2;
+  if (area < 1200) return;
+  const seed = buildingSeed(ring);
+  if (hash(seed * 0.071 + 0.2) > 0.34) return;
+  const u = { x: Math.cos(angle), y: Math.sin(angle) },
+    v = { x: -u.y, y: u.x };
+  let u0 = Infinity,
+    u1 = -Infinity,
+    v0 = Infinity,
+    v1 = -Infinity;
+  for (const p of ring) {
+    const pu = p.x * u.x + p.y * u.y,
+      pv = p.x * v.x + p.y * v.y;
+    [u0, u1, v0, v1] = [Math.min(u0, pu), Math.max(u1, pu), Math.min(v0, pv), Math.max(v1, pv)];
+  }
+  if (area / ((u1 - u0) * (v1 - v0)) < 0.97 || u1 - u0 < 20 || v1 - v0 < 20) return;
+  // Poleward: the scene's -z where the sun stands to the south (roof-accessories.ts).
+  const pole = { x: 0, y: -sun };
+  const alongU = Math.abs(u.y * pole.y) >= Math.abs(v.y * pole.y);
+  let s = alongU ? u : v;
+  const t = alongU ? v : u;
+  let [s0, s1] = alongU ? [u0, u1] : [v0, v1];
+  const [t0, t1] = alongU ? [v0, v1] : [u0, u1];
+  if (s.x * pole.x + s.y * pole.y < 0) {
+    s = { x: -s.x, y: -s.y };
+    [s0, s1] = [-s1, -s0];
+  }
+  const inset = 0.6;
+  const length = s1 - s0 - 2 * inset;
+  const teeth = Math.max(2, Math.round(length / 8));
+  // Across: so that (across, along the teeth, up) winds the faces outward.
+  const keep = t.y * s.x - t.x * s.y > 0;
+  return {
+    seed,
+    heightM,
+    s,
+    t: keep ? t : { x: -t.x, y: -t.y },
+    s0: s0 + inset,
+    pitch: length / teeth,
+    teeth,
+    t0: (keep ? t0 : -t1) + inset,
+    t1: (keep ? t1 : -t0) - inset,
+    riseM: Math.min(2.6, (length / teeth) * 0.33),
+  };
+}
+
+/** The sawtooth's surfaces on the roof at `y`: the sloping metal (rising toward the pole), the
+ * upright glazing at each tooth's top edge, and the triangular ends. */
+function sawtoothGeometry(saw: NonNullable<ReturnType<typeof sawtoothOf>>, y: number) {
+  const { s, t, s0, pitch, teeth, t0, t1, riseM } = saw;
+  const at = (ss: number, tt: number, h: number) => [
+    s.x * ss + t.x * tt,
+    y + h,
+    s.y * ss + t.y * tt,
+  ];
+  const metal: number[] = [],
+    glass: number[] = [],
+    panes: number[] = [];
+  const quad = (out: number[], a: number[], b: number[], c: number[], d: number[]) =>
+    out.push(...a, ...b, ...c, ...a, ...c, ...d);
+  for (let i = 0; i < teeth; i++) {
+    const a = s0 + i * pitch,
+      b = a + pitch;
+    // Wound so that their faces look up and poleward, and out at the ends.
+    quad(metal, at(a, t0, 0), at(a, t1, 0), at(b, t1, riseM), at(b, t0, riseM));
+    quad(glass, at(b, t0, riseM), at(b, t1, riseM), at(b, t1, 0), at(b, t0, 0));
+    for (const [tt, h] of [
+      [t0, riseM],
+      [t1, riseM],
+      [t1, 0],
+      [t0, riseM],
+      [t1, 0],
+      [t0, 0],
+    ] as const)
+      panes.push((tt - t0) / 1.6, h / riseM, -1);
+    metal.push(...at(a, t0, 0), ...at(b, t0, riseM), ...at(b, t0, 0));
+    metal.push(...at(a, t1, 0), ...at(b, t1, 0), ...at(b, t1, riseM));
+  }
+  const geometry = (positions: number[]) =>
+    new BufferGeometry().setAttribute('position', new Float32BufferAttribute(positions, 3));
+  return { metal: geometry(metal), glass: geometry(glass), panes };
+}
+
 function attributes(
   geometry: BufferGeometry,
   seed: number,
@@ -312,6 +417,26 @@ export function guessedRoofs(
   for (const source of sources) {
     const c = source.outline.rings[0]![0]!;
     if (Math.hypot(c.x - focus.x, c.y - focus.y) > radiusM) continue;
+    const saw = sawtoothOf(source.piece, sun);
+    if (saw) {
+      // TASK-543: a sawtooth on the shed's flat roof, its slopes in the shed roof's finish (the
+      // ribs down the slope), its glazing in panes.
+      const { metal, glass, panes } = sawtoothGeometry(saw, source.base + source.topM);
+      const finish = finishOf(source, 'skillion', region);
+      geometries.push(
+        attributes(metal, saw.seed, finishFacade(0, { ...finish, finish: 'ribbed' })),
+      );
+      const glazing = attributes(
+        glass,
+        saw.seed,
+        finishFacade(0, { finish: 'glass', colour: 0x2c3640, tone: 0 }),
+      );
+      glazing.setAttribute('windowInfo', new Float32BufferAttribute(panes, 3));
+      geometries.push(glazing);
+      roofed.add(source.outline);
+      count++;
+      continue;
+    }
     const roof = modelRoof(source, region, sun, accessories, focus);
     if (!roof) continue;
     const { built, guess } = roof;
