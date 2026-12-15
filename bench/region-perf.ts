@@ -461,6 +461,33 @@ async function measureBrowser(
  * to 07:30, plays at `speed` (0: the fastest) to `toH`, switches to 3D while playing, moves the
  * camera, switches back to 2D and again to 3D. A page that stops answering for 60 s has crashed
  * (a V8 out-of-memory fires no crash event). */
+/** The run's playback speeds: the speed menu's (TASK-531's run bar), else the old select's. */
+async function speedOptions(page: Page): Promise<number[]> {
+  const select = page.locator('label.ov-speed select').first();
+  if (await select.count())
+    return select
+      .locator('option')
+      .evaluateAll((options) => options.map((o) => Number((o as HTMLOptionElement).value)));
+  return page
+    .getByRole('group', { name: 'Playback speed', includeHidden: true })
+    .getByRole('button', { includeHidden: true })
+    .evaluateAll((buttons) => buttons.map((b) => Number(b.textContent!.replace('×', ''))));
+}
+
+/** Chooses a playback speed: in the speed menu (opened for it), else the old select. */
+async function chooseSpeed(page: Page, speed: number | string) {
+  const select = page.locator('label.ov-speed select').first();
+  if (await select.count()) return void (await select.selectOption(String(speed)));
+  await page
+    .getByRole('group', { name: 'Playback speed', includeHidden: true })
+    .getByRole('button', { name: `×${speed}`, exact: true, includeHidden: true })
+    .evaluate((button) => {
+      const menu = button.closest<HTMLElement>('[popover]');
+      if (menu && !menu.matches(':popover-open')) menu.showPopover();
+      (button as HTMLButtonElement).click();
+    });
+}
+
 async function measureSwitch(
   page: Page,
   url: string,
@@ -601,12 +628,9 @@ async function measureSwitch(
       Math.min(3000, Math.round(startH * 3600 - timeS) * 10),
     );
   }
-  const select = page.locator('label.ov-speed select').first();
-  const speeds = await select
-    .locator('option')
-    .evaluateAll((options) => options.map((o) => Number((o as HTMLOptionElement).value)));
+  const speeds = await speedOptions(page);
   const chosen = speed || Math.max(...speeds);
-  await select.selectOption(String(chosen));
+  await chooseSpeed(page, chosen);
   await page.getByRole('button', { name: 'Play', exact: true }).click();
   while ((await metrics()).timeS < toH * 3600) await page.waitForTimeout(2000);
   await allocations('2d');
@@ -1843,9 +1867,7 @@ async function measureBrowserSim(
     console.info(id, 'browser-sim', label, JSON.stringify(result));
     return result;
   };
-  const speeds = await page
-    .locator('label.ov-speed select option')
-    .evaluateAll((options) => options.map((o) => Number((o as HTMLOptionElement).value)));
+  const speeds = await speedOptions(page);
   const fastest = Math.max(...speeds);
   await page.getByRole('button', { name: 'Play', exact: true }).click();
   // TASK-523 (sim speed): --browser-sim-speeds 5,20 plays each of these in 2D in turn, and stops.
@@ -1855,7 +1877,7 @@ async function measureBrowserSim(
     // --worker-profile <prefix>: the worker's CPU profile while each speed plays.
     const prefix = option('worker-profile');
     for (const speed of only.split(',')) {
-      await page.locator('label.ov-speed select').first().selectOption(speed);
+      await chooseSpeed(page, speed);
       const profiled = prefix ? await workerProfiler(page) : undefined;
       played[`x${speed}`] = await play(`x${speed} 2d`);
       if (profiled) {
@@ -1913,7 +1935,7 @@ async function measureBrowserSim(
         console.info(id, 'far shot zoom', JSON.stringify((await zoom()).pxPerM));
         await page.waitForTimeout(1500);
         await frame('road-paused');
-        await page.locator('label.ov-speed select').first().selectOption('1');
+        await chooseSpeed(page, 1);
         await page.getByRole('button', { name: 'Play', exact: true }).click();
         await page.waitForTimeout(3000);
         await frame('road-3s');
@@ -1925,7 +1947,7 @@ async function measureBrowserSim(
     return { browserSim: { dtS, stepped, played }, browserSimErrors: errors };
   }
   const x1 = await play('x1 2d');
-  await page.locator('label.ov-speed select').first().selectOption(String(fastest));
+  await chooseSpeed(page, fastest);
   const fast2d = await play(`x${fastest} 2d`);
   // The switch to 3D with the clock running: the tab's heap every 2 s, and a crash ends the run.
   const switchMs = performance.now();
@@ -1963,7 +1985,7 @@ async function measureBrowserSim(
     };
   }
   const fast3d = await play(`x${fastest} 3d`);
-  await page.locator('label.ov-speed select').first().selectOption('1');
+  await chooseSpeed(page, 1);
   const x13d = await play('x1 3d');
   await page.getByRole('button', { name: 'Pause', exact: true }).click();
   return {
