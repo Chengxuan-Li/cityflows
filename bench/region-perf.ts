@@ -516,7 +516,8 @@ async function measureSwitch(
       text.startsWith('[3d-step]') ||
       text.startsWith('[longtask]') ||
       text.startsWith('[phase]') ||
-      text.startsWith('[clearance]')
+      text.startsWith('[clearance]') ||
+      text.startsWith('[raster]')
     )
       console.info(id, new Date().toISOString().slice(11, 23), text);
   };

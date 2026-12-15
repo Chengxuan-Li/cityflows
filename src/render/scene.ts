@@ -105,7 +105,7 @@ import type {
 } from './types';
 import { defaultLayers, type LayerVisibility } from './types';
 import { slimGraphics } from './slim-graphics';
-import { TerrainRaster } from './terrain-raster';
+import { rasterStamp as stampOf, TerrainRaster } from './terrain-raster';
 import { drawnSize, TiledGraphics, type ViewBox } from './tiled-graphics';
 
 /** TASK-523: maps larger than this build their tiled layers near the view only. */
@@ -545,7 +545,9 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
    * theme) and the screen's pixel ratio. The night tint is the map's, applied over the rasters
    * as over the tiles, so a raster holds none. */
   let paletteStamp = 0;
-  const rasterStamp = () => `${paletteStamp}:${window.devicePixelRatio}`;
+  const rasterStamp = () => stampOf(paletteStamp, window.devicePixelRatio);
+  /** Test builds: whether rasters were being drawn at the last frame (a burst's end is logged). */
+  let wasRastering = false;
   function dropRasters() {
     for (const raster of rasters.values()) raster.destroy();
     rasters.clear();
@@ -598,6 +600,27 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
       if (step.changed) changed = true;
       if (step.pending) rastering = true;
       for (const layer of raster.layers) rastered.add(layer);
+    }
+    if (import.meta.env.MODE === 'test' && wasRastering !== rastering) {
+      wasRastering = rastering;
+      const all = [...rasters.values()];
+      const sum = (key: keyof TerrainRaster['stats']) =>
+        all.reduce((n, raster) => n + raster.stats[key], 0);
+      const checks = sum('checks');
+      console.debug(
+        '[raster]',
+        rastering ? 'drawing' : 'drawn',
+        JSON.stringify({
+          cells: sum('drawn'),
+          stale: sum('stale'),
+          staleCells: sum('staleCells'),
+          mb: Math.round(all.reduce((n, raster) => n + raster.bytes, 0) / 1e6),
+          resolution,
+          checks,
+          checkMs: checks ? +(sum('checkMs') / checks).toFixed(2) : 0,
+          checkMaxMs: +Math.max(0, ...all.map((raster) => raster.stats.checkMaxMs)).toFixed(2),
+        }),
+      );
     }
     // Round the layers, so no layer waits behind another's tiles every frame.
     firstTiled = (firstTiled + 1) % Math.max(1, tiledLayers.length);
