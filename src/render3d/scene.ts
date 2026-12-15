@@ -1114,6 +1114,13 @@ export class Scene3D {
     this.addGround(geometry, false, wideGround, farWater);
     stage('ground');
     yield;
+    // TASK-523 (Phase E): most of the scene is in, in its light: its programs compile in the
+    // background (KHR_parallel_shader_compile) while the far layer, the water and the labels are
+    // built, so the first frame does not wait on them.
+    this.lightKey = '';
+    this.applyLight();
+    this.compileInBackground('build');
+    yield;
     if (this.focus) yield* this.addFarSteps(city, renderedSource, geometry);
     // Until the second part, the far lamps light all but the near street lamps' square.
     if (near) this.far?.lamps.setHole(near);
@@ -1262,12 +1269,16 @@ export class Scene3D {
     stage('complete focus');
     yield;
     this.completionPart = 'walk';
+    // A link's shape at a time, none kept: the walk's obstacles go with the last of them.
     const walk = yield* buildWalkSteps(
       city,
       renderedSource,
       geometry.heights,
       this.tunnels?.rings ?? [],
+      undefined,
+      true,
     );
+    forgetWalkGeometry(city);
     yield;
     this.completionPart = 'swap walk';
     this.swapWalk(walk);
@@ -1596,6 +1607,26 @@ export class Scene3D {
     const asphalt = this.addFocusMesh(geometry.surfaces, style.asphalt, !terrain.grid);
     asphalt.material.map = surfaceTexture('asphalt');
     asphalt.renderOrder = flatOrder.road;
+  }
+
+  /** TASK-523 (Phase E): compiles the scene's programs in the background; test builds log how
+   * many it made and when they were ready. */
+  private compileInBackground(label: string) {
+    const start = performance.now();
+    const before = this.renderer.info.programs?.length ?? 0;
+    const compiling = this.renderer.compileAsync(this.scene, this.camera);
+    if (import.meta.env.MODE !== 'test') return;
+    const issued = performance.now() - start;
+    void compiling.then(() =>
+      console.debug(
+        '[3d-programs]',
+        'background ' + label,
+        Math.round(issued),
+        Math.round(performance.now() - start),
+        before,
+        this.renderer.info.programs?.length ?? 0,
+      ),
+    );
   }
 
   /** Phase E (TASK-523): requests the programs of parts about to join the drawn scene, a part a

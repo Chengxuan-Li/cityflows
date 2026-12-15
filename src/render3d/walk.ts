@@ -3,7 +3,13 @@ import { BufferGeometry, Float32BufferAttribute } from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { drape } from './terrain';
 import { heightAt, once, roadSurfaceAt, type cityHeights } from './heights';
-import { walkGeometrySteps, walkShapesOfSteps, WALK_PAVING_REACH_M } from '../render/walk-geometry';
+import {
+  walkGeometrySteps,
+  walkShapesEachSteps,
+  walkShapesOfSteps,
+  WALK_PAVING_REACH_M,
+  type WalkShape,
+} from '../render/walk-geometry';
 import { finish } from './steps';
 import type { CompiledCity, CWalkLink } from '../network';
 import type { CityGeometry } from '../render/types';
@@ -329,6 +335,9 @@ export function* buildWalkSteps(
   /** TASK-523: only these links' paving (the 3D build's first frame draws the walk near the
    * camera; the whole walk follows). */
   only?: readonly CWalkLink[],
+  /** TASK-523 (Phase E): the whole walk made a link at a time, its shapes neither kept nor cached
+   * (`walkShapesEachSteps`): the walk built beside a finished scene. */
+  stream = false,
 ) {
   const outside = outsideTrench(trench);
   // TASK-523: typed arrays, outside the JS heap (`Floats`).
@@ -340,12 +349,7 @@ export function* buildWalkSteps(
     landSteps = new Floats();
   const levels = walkLevels(city);
   let roads: Flatbush | undefined;
-  let done = 0;
-  const shapes = only
-    ? yield* walkShapesOfSteps(city, source, only)
-    : yield* walkGeometrySteps(city, source);
-  for (const shape of shapes) {
-    if (++done % 64 === 0) yield;
+  const add = (shape: WalkShape) => {
     const l = shape.link;
     const roadHeight = l.road === undefined ? undefined : heights.roads[l.road];
     const fromGrade = levels[l.from]!,
@@ -355,7 +359,7 @@ export function* buildWalkSteps(
       : undefined;
     if (ends && Math.abs(ends[1]! - ends[0]!) >= 0.3) {
       stairFlight(footways, steps, l.line, l.widthM, ends[0]!, ends[1]!);
-      continue;
+      return;
     }
     // A stair is level once its ends are: its own `layer` only says it passes over or under.
     const deck = ends ? fromGrade : l.layer;
@@ -451,6 +455,21 @@ export function* buildWalkSteps(
         { x: a!.x - x, y: a!.y - y },
       ])
         hatchTarget.push(p.x, z(p) + 0.01, p.y);
+    }
+  };
+  if (only) {
+    let done = 0;
+    for (const shape of yield* walkShapesOfSteps(city, source, only)) {
+      if (++done % 64 === 0) yield;
+      add(shape);
+    }
+  } else if (stream) {
+    yield* walkShapesEachSteps(city, source, add);
+  } else {
+    let done = 0;
+    for (const shape of yield* walkGeometrySteps(city, source)) {
+      if (++done % 64 === 0) yield;
+      add(shape);
     }
   }
   const buffer = (data: Floats) => {

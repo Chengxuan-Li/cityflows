@@ -107,6 +107,25 @@ export function* walkShapesOfSteps(
   return yield* buildWalkGeometry(city, source, new Set(links));
 }
 
+/** TASK-523 (Phase E): the whole walk's shapes, each to `visit` as it is made and none kept, in
+ * `walkGeometrySteps`' order (the cached ones when they are made already): the 3D's whole walk,
+ * built beside a finished scene, holds one link's shape at a time instead of all of them. */
+export function* walkShapesEachSteps(
+  city: CompiledCity,
+  source: CityGeometry | undefined,
+  visit: (shape: WalkShape) => void,
+): Generator<undefined, void, unknown> {
+  const cached = cachedWalkGeometry(city, source);
+  if (cached) {
+    for (const [i, shape] of cached.entries()) {
+      if (i % 64 === 63) yield;
+      visit(shape);
+    }
+    return;
+  }
+  yield* buildWalkGeometry(city, source, undefined, visit);
+}
+
 /** TASK-523: drops a city's cached walk shapes (a large map's 2D keeps them only as drawn). */
 export function forgetWalkGeometry(city: CompiledCity): void {
   walkShapes.delete(city);
@@ -222,6 +241,8 @@ function* buildWalkGeometry(
   source?: CityGeometry,
   /** TASK-523: only these links (`walkShapesOfSteps`). */
   only?: ReadonlySet<CWalkLink>,
+  /** TASK-523: each shape as it is made, instead of in the list returned (`walkShapesEachSteps`). */
+  visit?: (shape: WalkShape) => void,
 ): Generator<undefined, WalkShape[], unknown> {
   const { obstacles, tree, clipData } = yield* walkObstaclesSteps(city, source);
   let done = 0;
@@ -344,7 +365,9 @@ function* buildWalkGeometry(
         }
       }
     }
-    shapes.push({ link, layer: link.layer, sidewalk, polygons, hatches });
+    const shape = { link, layer: link.layer, sidewalk, polygons, hatches };
+    if (visit) visit(shape);
+    else shapes.push(shape);
   }
   return shapes;
 }

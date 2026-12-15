@@ -276,3 +276,26 @@ test(
   },
   limit(120_000),
 );
+
+// TASK-523 (Phase E): the whole walk built beside the finished scene takes the shapes a link at a
+// time, none kept (`walkShapesEachSteps`): the same buffers as from the cached list.
+test(
+  'the streamed whole walk is the whole walk',
+  async () => {
+    const { city, source } = await open('freiburg');
+    const heights = cityHeights(city, source);
+    forgetWalkGeometry(city);
+    const listed = buildWalk(city, source, heights);
+    forgetWalkGeometry(city);
+    const streamed = buildWalk(city, source, heights, [], undefined, true);
+    forgetWalkGeometry(city);
+    for (const key of ['sidewalks', 'footways', 'steps'] as const) {
+      const a = listed[key].getAttribute('position').array;
+      const b = streamed[key].getAttribute('position').array;
+      expect(b.length).toBe(a.length);
+      expect(b.length).toBeGreaterThan(0);
+      expect(Array.from(b)).toEqual(Array.from(a));
+    }
+  },
+  limit(120_000),
+);
