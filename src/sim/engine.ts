@@ -186,6 +186,10 @@ function createRun({
     );
   }
   const reservationAcceleration = new Float64Array(vehicles.count);
+  // TASK-523 (hard braking, `driver.anticipation`): the cars braking only for their ungranted
+  // line, and the acceleration each would take without it, should the junction grant it now.
+  const lineBound: number[] = [];
+  const unboundAcceleration = new Float64Array(vehicles.count);
   let tick = 0;
   const time = () => scenario.startS + tick * dtS;
   const parking = createParking(compiled, trips, scenario, params, vehicles, debugSkips);
@@ -1006,8 +1010,51 @@ function createRun({
     return leader;
   }
 
+  /** TASK-523 (hard braking, `driver.anticipation`): the braking a car plans for a red signal at
+   * the end of the next lane, for the movement its route takes from there, from within its
+   * comfortable braking distance and the decision distance, on the movement into that lane or
+   * granted towards it. It binds only while a stop at the comfortable deceleration (half as much
+   * again at most) still suffices, so planning never brakes harder than the car would at the
+   * line; Infinity where nothing binds. (A lower limit ahead and a blocked exit planned ahead
+   * were tried and left out: with the same-step grant, either let the town gridlock.) */
+  function anticipation(
+    id: number,
+    lane: CLane | undefined,
+    path: CMovement | null,
+    movement: CMovement | undefined,
+    granted: boolean,
+    position: number,
+  ) {
+    const onward = path ?? (granted ? movement : undefined);
+    const speed = vehicles.speed[id]!;
+    if (!onward || speed <= 0 || intersections.groupPaths[id]) return Infinity;
+    const b = profile(id).idm.bMps2;
+    const nextLane = compiled.lanes[onward.toLane]!;
+    const toLine =
+      (path ? path.lengthM - position : lane!.lengthM - position + onward.lengthM) +
+      nextLane.stopM -
+      idm.minGapM;
+    if (
+      toLine <= 0 ||
+      toLine > (speed * speed) / (2 * b) + params.intersection.decisionDistanceM ||
+      (speed * speed) / (2 * toLine) > 1.5 * b
+    )
+      return Infinity;
+    const after =
+      compiled.movements[vehicles.route[id]?.movements[vehicles.routeStep[id]! + 1] ?? -1];
+    if (
+      after?.fromLane !== nextLane.idx ||
+      intersections.continuations[after.idx] ||
+      !intersections.red(after.idx)
+    )
+      return Infinity;
+    return stopAcceleration(speed, toLine, b, dtS);
+  }
+
   function prepareTravel(timeS: number) {
     orderCount = 0;
+    lineBound.length = 0;
+    const anticipate = params.driver.anticipation;
     const { occupied } = vehicles;
     for (let i = 0; i < occupied.length; i++) {
       const segment = occupied[i]!;
@@ -1121,6 +1168,16 @@ function createRun({
           obstacle = stopAt;
           leaderSpeed = 0;
         }
+        // The stop is the ungranted line alone; `beyond` takes the nearest other standing stop.
+        const lineOnly =
+          anticipate &&
+          !!lane &&
+          !!movement &&
+          !granted &&
+          stopAt === lane.stopM &&
+          !laneChanges.holding[id] &&
+          !waitingForLane[id];
+        let beyond = Infinity;
         // TASK-157: so is the span a merging lot car crosses, on its lane or the next one.
         const crossingStop = lane
           ? Math.min(
@@ -1131,6 +1188,7 @@ function createRun({
             )
           : path!.lengthM + parking.crossingStop(path!.toLane, 0);
         if (crossingStop < Infinity) {
+          beyond = Math.min(beyond, crossingStop);
           if (crossingStop < obstacle) {
             obstacle = crossingStop;
             leaderSpeed = 0;
@@ -1140,6 +1198,7 @@ function createRun({
         // TASK-111: a held crossing's near edge is a standing obstacle, clamped like a stop line.
         const walkerStop = walkers?.blocking ? walkers.hold(id, lane, path) : Infinity;
         if (walkerStop < Infinity) {
+          beyond = Math.min(beyond, walkerStop);
           if (walkerStop < obstacle) {
             obstacle = walkerStop;
             leaderSpeed = 0;
@@ -1149,6 +1208,7 @@ function createRun({
         const railStop = railCrossings?.hold(id, field) ?? Infinity;
         railCrossings?.binding(id, railStop + idm.minGapM <= obstacle + 1e-6);
         if (railStop < Infinity) {
+          beyond = Math.min(beyond, railStop + idm.minGapM);
           if (railStop + idm.minGapM < obstacle) {
             obstacle = railStop + idm.minGapM;
             leaderSpeed = 0;
@@ -1158,6 +1218,7 @@ function createRun({
         // TASK-298: a crossing an aircraft occupies or approaches is a stop, as a rail one.
         const airsideStop = giveWay ? giveWay.hold(id, lane, path) : Infinity;
         if (airsideStop < Infinity) {
+          beyond = Math.min(beyond, airsideStop + idm.minGapM);
           if (airsideStop + idm.minGapM < obstacle) {
             obstacle = airsideStop + idm.minGapM;
             leaderSpeed = 0;
@@ -1333,6 +1394,28 @@ function createRun({
           );
         }
 
+        const plan = anticipate
+          ? anticipation(id, lane, path, movement, !!granted, position)
+          : Infinity;
+        if (
+          lineOnly &&
+          obstacle === stopAt &&
+          !keepClearHeld[id] &&
+          acceleration[id] === followingAcceleration
+        ) {
+          unboundAcceleration[id] = Math.min(
+            plan,
+            idmAcceleration(
+              driving.idm,
+              vehicles.speed[id]!,
+              desiredSpeed,
+              rear <= beyond && leader !== -1 ? vehicles.speed[leader]! : 0,
+              Math.min(rear, beyond) - position,
+            ),
+          );
+          lineBound.push(id);
+        }
+        if (plan < acceleration[id]!) acceleration[id] = plan;
         // Ask for entry before the ungranted stop line would force braking, and as soon as the
         // car ahead on this lane may enter, so a platoon flows through a green or continuation.
         const speed = vehicles.speed[id]!;
@@ -1376,6 +1459,15 @@ function createRun({
     busYield?.update(buses!.asking(), timeS);
     prepareTravel(timeS);
     intersections.resolve();
+    // TASK-523 (hard braking): a car the junction has just let in does not brake for its line.
+    for (const id of lineBound) {
+      const movement = vehicles.movement[id]!;
+      if (
+        intersections.grants[id] !== -1 ||
+        (movement !== -1 && intersections.continuations[movement])
+      )
+        acceleration[id] = unboundAcceleration[id]!;
+    }
   }
 
   function detourHeads() {

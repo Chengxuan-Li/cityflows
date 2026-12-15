@@ -41,6 +41,7 @@ test.each([
         driver: {
           stopLineBraking: false,
           signalLineBraking: false,
+          anticipation: false,
           waitingHeadKeepsClaim: false,
           letWaitingHeadIn: false,
         },
@@ -103,6 +104,7 @@ test('T443, T445 and T490 defaults, also where a saved scenario names no option'
   expect(simParamsSchema.parse({ driver: {} }).driver).toEqual({
     stopLineBraking: true,
     signalLineBraking: true,
+    anticipation: false,
     waitingHeadKeepsClaim: false,
     letWaitingHeadIn: true,
   });
