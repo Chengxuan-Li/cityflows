@@ -9,7 +9,7 @@ import {
 } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
 import process from 'node:process';
-import { chromium, type CDPSession, type Page } from '@playwright/test';
+import { chromium, type Browser, type CDPSession, type Page } from '@playwright/test';
 import { lonLatToLocal } from '../src/geo/projection';
 import type { Vec2 } from '../src/geo/vec2';
 import type { Project } from '../src/project/types';
@@ -1644,30 +1644,40 @@ async function main() {
       }
     }
   }
-  const browser = browserWanted
-    ? await chromium.launch({
-        ...(option('channel') ? { channel: option('channel') } : {}),
-        // --headed: a visible window, as the owner's Chrome runs (the acceptance runs are headed).
-        headless: !args.includes('--headed'),
-        args: [
-          '--use-angle=d3d11',
-          '--enable-gpu',
-          '--ignore-gpu-blocklist',
-          '--disable-gpu-vsync',
-          '--disable-frame-rate-limit',
-          '--enable-precise-memory-info',
-          // --cdp-port: an outside DevTools client can read the worker's heap too.
-          ...(option('cdp-port') ? [`--remote-debugging-port=${option('cdp-port')}`] : []),
-          // --trace-gc: every collection of every isolate, sizes before and after, on Chrome's
-          // stdout (run with DEBUG=pw:browser to see it).
-          ...(args.includes('--trace-gc') ? ['--js-flags=--trace-gc'] : []),
-          // --chrome-log <file>: Chrome's own log, where a V8 out-of-memory is named.
-          ...(option('chrome-log')
-            ? ['--enable-logging', '--v=0', `--log-file=${option('chrome-log')}`]
-            : []),
-        ],
-      })
-    : undefined;
+  const launch = () =>
+    chromium.launch({
+      ...(option('channel') ? { channel: option('channel') } : {}),
+      // --headed: a visible window, as the owner's Chrome runs (the acceptance runs are headed).
+      headless: !args.includes('--headed'),
+      args: [
+        '--use-angle=d3d11',
+        '--enable-gpu',
+        '--ignore-gpu-blocklist',
+        '--disable-gpu-vsync',
+        '--disable-frame-rate-limit',
+        '--enable-precise-memory-info',
+        // --cdp-port: an outside DevTools client can read the worker's heap too.
+        ...(option('cdp-port') ? [`--remote-debugging-port=${option('cdp-port')}`] : []),
+        // --trace-gc: every collection of every isolate, sizes before and after, on Chrome's
+        // stdout (run with DEBUG=pw:browser to see it).
+        ...(args.includes('--trace-gc') ? ['--js-flags=--trace-gc'] : []),
+        // --chrome-log <file>: Chrome's own log, where a V8 out-of-memory is named.
+        ...(option('chrome-log')
+          ? ['--enable-logging', '--v=0', `--log-file=${option('chrome-log')}`]
+          : []),
+      ],
+    });
+  // TASK-523: when the browser goes, when and how (its stderr and exit code are on DEBUG=pw:browser).
+  const watched = (launched: Browser) => {
+    const at = performance.now();
+    launched.on('disconnected', () =>
+      console.info(
+        `browser disconnected ${((performance.now() - at) / 1000).toFixed(1)} s after launch`,
+      ),
+    );
+    return launched;
+  };
+  let browser = browserWanted ? watched(await launch()) : undefined;
   try {
     for (const id of places) {
       const entry: Record<string, unknown> = {
@@ -1749,7 +1759,12 @@ async function main() {
       const switchH = option('switch-test');
       if (browser && switchH) {
         const opens: Record<string, unknown>[] = [];
+        // TASK-523: one new try when the page or browser closes within 30 s of the open (hold P,
+        // 15 Dec: the browser closed 5 s after its launch, with nothing to say why).
+        let retried = false;
         for (let k = 0; k < Number(option('opens') ?? 1); k++) {
+          if (!browser.isConnected()) browser = watched(await launch());
+          const opened = performance.now();
           const context = await browser.newContext({
             viewport: { width: 1920, height: 1080 },
             deviceScaleFactor: 1,
@@ -1765,6 +1780,16 @@ async function main() {
             );
           const page = await context.newPage();
           page.setDefaultTimeout(3_600_000);
+          page.on('close', () =>
+            console.info(
+              `page closed ${((performance.now() - opened) / 1000).toFixed(1)} s after the open`,
+            ),
+          );
+          page.on('crash', () =>
+            console.info(
+              `page crashed ${((performance.now() - opened) / 1000).toFixed(1)} s after the open`,
+            ),
+          );
           try {
             opens.push(
               await measureSwitch(
@@ -1781,6 +1806,16 @@ async function main() {
               ),
             );
           } catch (error) {
+            const s = (performance.now() - opened) / 1000;
+            if (!retried && s < 30 && /closed|crash/i.test(String(error))) {
+              retried = true;
+              console.info(
+                `open ${k + 1} ended after ${s.toFixed(1)} s (${String(error)}); browser connected: ${browser.isConnected()}; once more`,
+              );
+              await context.close().catch(() => {});
+              k--;
+              continue;
+            }
             opens.push({ error: String(error) });
           }
           await context.close().catch(() => {});
