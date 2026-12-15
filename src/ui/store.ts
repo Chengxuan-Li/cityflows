@@ -227,7 +227,9 @@ interface AppState {
   loadProject: (project: Project) => Promise<void>;
   save: () => Promise<void>;
   exportData: (format: ExportFormat) => Promise<void>;
-  control: (command: RunCommand, steps?: number) => Promise<void>;
+  /** `wait`: run once the store's action under way has ended, not dropped while it runs (the 3D
+   * switch's heap guard, TASK-523). */
+  control: (command: RunCommand, steps?: number, wait?: boolean) => Promise<void>;
   commit: (command: Command) => Promise<void>;
   undo: () => Promise<void>;
   redo: () => Promise<void>;
@@ -239,7 +241,7 @@ interface AppState {
   setTestWalkers: (walkers: TestWalkers) => Promise<void>;
 }
 
-export const useAppStore = create<AppState>((set, get) => {
+export const useAppStore = create<AppState>((set, get, store) => {
   const signalEpochs = new Map<string, number>();
   let comparisonWorker: EngineClient | null = null;
   function cancelComparison() {
@@ -247,8 +249,23 @@ export const useAppStore = create<AppState>((set, get) => {
     comparisonWorker = null;
     set({ comparisonProgress: null });
   }
-  async function perform(action: () => Promise<void>) {
-    if (get().busy) return;
+  /** Resolves once no action is under way. */
+  function idle() {
+    return new Promise<void>((resolve) => {
+      const stop = store.subscribe(({ busy }) => {
+        if (busy) return;
+        stop();
+        resolve();
+      });
+    });
+  }
+  /** Runs `action` as the store's one action at a time: dropped while another runs, or with
+   * `wait` run after it (and after any others waiting first). */
+  async function perform(action: () => Promise<void>, wait = false) {
+    while (get().busy) {
+      if (!wait) return;
+      await idle();
+    }
     set({ busy: true, error: null });
     try {
       await action();
@@ -1043,7 +1060,7 @@ export const useAppStore = create<AppState>((set, get) => {
         link.click();
         setTimeout(() => URL.revokeObjectURL(url), 0);
       }),
-    control: (command, steps = 1) =>
+    control: (command, steps = 1, wait = false) =>
       perform(async () => {
         const { session, run } = get();
         if (!session || !run) return;
@@ -1124,7 +1141,7 @@ export const useAppStore = create<AppState>((set, get) => {
         const { timeS, trips: counts } = await engine.metrics();
         const status = get().run?.status === 'finished' ? 'finished' : 'paused';
         set({ run: { ...run, status, timeS, counts, achieved: 0 } });
-      }),
+      }, wait),
     setSpeed: (speed) =>
       perform(async () => {
         const { session, run } = get();

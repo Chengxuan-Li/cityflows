@@ -105,7 +105,7 @@ import type {
 } from './types';
 import { defaultLayers, type LayerVisibility } from './types';
 import { slimGraphics } from './slim-graphics';
-import { rasterStamp as stampOf, TerrainRaster, tiledLayersOf } from './terrain-raster';
+import { rasterStamp as stampOf, rasterStep, TerrainRaster, tiledLayersOf } from './terrain-raster';
 import { drawnSize, TiledGraphics, type ViewBox } from './tiled-graphics';
 
 /** TASK-523: maps larger than this build their tiled layers near the view only. */
@@ -126,9 +126,13 @@ const CONNECTOR_ZOOM = 0.7,
  * from rasters (`TerrainRaster`), at the power of two at or above the zoom's: on the Lübeck
  * region's 2 km cells at most 500 texture pixels a side. */
 const RASTER_MAX_DEVICE_ZOOM = 0.25;
-/** TASK-523: the GPU bytes the terrain rasters hold at most: past it, cells drawn finer fall back
- * to the fitted view's resolution. */
+/** TASK-523: the GPU bytes the terrain rasters hold at most (all grades): past it, detail cells
+ * away from the view go, the longest unseen first, and the cells beyond the view are not
+ * prefetched. The view's own cells are always drawn. */
 const RASTER_BUDGET_BYTES = 96e6;
+/** TASK-523: how long the zoom rests before the rasters' detail is drawn at its step (a wheel
+ * gesture's steps come up to some 1.5 s apart). */
+const RASTER_SETTLE_MS = 2000;
 const everywhere: ViewBox = { minX: -Infinity, minY: -Infinity, maxX: Infinity, maxY: Infinity };
 const grown = (box: ViewBox, by: number): ViewBox => ({
   minX: box.minX - by,
@@ -536,11 +540,33 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
   let tilesAttachedAt = -Infinity;
   /** TASK-523: by grade, its terrain's overview rasters (streamed maps only). */
   const rasters = new Map<ReturnType<typeof createGrade>, TerrainRaster>();
-  /** The texture pixels a metre the terrain's rasters want at this zoom, or 0 for none. */
-  function rasterResolution(): number {
+  /** TASK-523: the rasters' resolutions for this frame. `resolution` is the zoom's quarter-octave
+   * step (0 past the raster zooms: the rasters hide at once, the vector tiles take over), counted
+   * from the first zoom the rasters were wanted at (the fitted view's: `rasterStep`), the base's
+   * resolution. `detail` is the zoom itself once it has rested RASTER_SETTLE_MS, drawn for the
+   * cells in view texel for pixel (coordinator, 15 Dec: only 1:1 is as sharp as the vector map); a
+   * zoom gesture draws nothing for the zooms it passes through, and shows the cells drawn already. */
+  let rasterZoom = NaN;
+  let rasterZoomAt = -Infinity;
+  let settledZoom = 0;
+  let rasterAnchor = 0;
+  function rasterResolution(now: number): {
+    resolution: number;
+    detail: number;
+    rested: boolean;
+  } {
     const device = camera.zoom * window.devicePixelRatio;
-    if (!(device > 0) || device > RASTER_MAX_DEVICE_ZOOM) return 0;
-    return 2 ** Math.ceil(Math.log2(device));
+    const inRange = device > 0 && device <= RASTER_MAX_DEVICE_ZOOM;
+    if (inRange && !rasterAnchor) rasterAnchor = device;
+    const resolution = inRange ? rasterStep(device, rasterAnchor) : 0;
+    if (camera.zoom !== rasterZoom) {
+      rasterZoom = camera.zoom;
+      rasterZoomAt = now;
+    }
+    const rested = now - rasterZoomAt >= RASTER_SETTLE_MS;
+    if (!resolution) settledZoom = 0;
+    else if (rested) settledZoom = device;
+    return { resolution, detail: settledZoom, rested };
   }
   /** The visual inputs of the rasters beyond the terrain's drawing: the map's palette (its
    * theme) and the screen's pixel ratio. The night tint is the map's, applied over the rasters
@@ -552,21 +578,23 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
   /** Every tiled layer of the map, those of a terrain waiting off the stage behind its raster
    * (`TerrainRaster.show`) too. */
   const mapTiled = () => tiledLayersOf(map, rasters.values());
-  /** The lowest resolution the rasters were asked for (the fitted view's): cells over the budget
-   * fall back to it. */
+  /** The overview's resolution: the lowest step the rasters were asked for (the fitted view's).
+   * Every cell is kept at it through the zooms above. */
   let floorResolution = Infinity;
   function dropRasters() {
     for (const raster of rasters.values()) raster.destroy();
     rasters.clear();
     floorResolution = Infinity;
+    rasterAnchor = 0;
   }
   function updateTiledLayers(): boolean {
     let near: ViewBox | null = null;
     let keep: ViewBox | null = null;
+    let view: ViewBox | null = null;
     if (streamTiles) {
       const a = camera.screenToWorld({ x: 0, y: 0 }),
         b = camera.screenToWorld({ x: app.screen.width, y: app.screen.height });
-      const view = {
+      view = {
         minX: Math.min(a.x, b.x),
         minY: Math.min(a.y, b.y),
         maxX: Math.max(a.x, b.x),
@@ -582,7 +610,12 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
     // for its tiles, which are left to them.
     const rastered = new Set<TiledGraphics>();
     let rastering = false;
-    const resolution = streamTiles && near ? rasterResolution() : 0;
+    const { resolution, detail, rested } =
+      streamTiles && near ? rasterResolution(start) : { resolution: 0, detail: 0, rested: true };
+    // The base follows a zoom out past it once the zoom rests (the first at once: the overview).
+    if (resolution && (rested || floorResolution === Infinity))
+      floorResolution = Math.min(floorResolution, resolution);
+    const base = Math.min(floorResolution, resolution || Infinity);
     for (const grade of visibleGrades) {
       let raster = rasters.get(grade);
       if (!resolution) {
@@ -598,10 +631,20 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
         changed = true;
       }
       const spent = performance.now() - start;
+      // The textures stay within RASTER_BUDGET_BYTES, all grades' together.
+      let others = 0;
+      for (const other of rasters.values()) if (other !== raster) others += other.bytes;
       const step = raster.step(
         app.renderer,
-        near!,
-        resolution,
+        {
+          view: view!,
+          near: near!,
+          base: floorResolution,
+          detail: Math.max(detail, floorResolution),
+          drawDetail: rested,
+          budgetBytes: RASTER_BUDGET_BYTES - others,
+          device: camera.zoom * window.devicePixelRatio,
+        },
         Math.max(0, TILE_BUDGET_MS - spent),
         rasterStamp(),
       );
@@ -609,19 +652,9 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
       if (step.pending) rastering = true;
       for (const layer of raster.layers) rastered.add(layer);
     }
-    // The rasters' textures stay within RASTER_BUDGET_BYTES: cells drawn finer than the fitted
-    // view's resolution, longest out of view first, fall back to it (panning at 0.2 px/m across
-    // the full square would hold some hundreds of megabytes).
-    if (resolution) {
-      floorResolution = Math.min(floorResolution, resolution);
-      let excess = [...rasters.values()].reduce((n, r) => n + r.bytes, 0) - RASTER_BUDGET_BYTES;
-      for (const raster of rasters.values()) {
-        if (excess <= 0) break;
-        const freed = raster.shed(app.renderer, excess, floorResolution, near!);
-        if (freed) changed = true;
-        excess -= freed;
-      }
-    }
+    // A zoom above the base still resting keeps frames coming, so its detail is drawn once it
+    // has rested.
+    if (resolution && !rested && camera.zoom * window.devicePixelRatio > base) rastering = true;
     if (import.meta.env.MODE === 'test' && wasRastering !== rastering) {
       wasRastering = rastering;
       const all = [...rasters.values()];
@@ -633,11 +666,14 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
         rastering ? 'drawing' : 'drawn',
         JSON.stringify({
           cells: sum('drawn'),
+          base: sum('drawnBase'),
+          detail: sum('drawnDetail'),
           stale: sum('stale'),
           staleCells: sum('staleCells'),
           shed: sum('shed'),
           mb: Math.round(all.reduce((n, raster) => n + raster.bytes, 0) / 1e6),
           resolution,
+          detailStep: detail,
           checks,
           checkMs: checks ? +(sum('checkMs') / checks).toFixed(2) : 0,
           checkMaxMs: +Math.max(0, ...all.map((raster) => raster.stats.checkMaxMs)).toFixed(2),
@@ -687,6 +723,7 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
         built: counts.reduce((n, c) => n + c.built, 0),
         recordedMB: Math.round(tiledLayers.reduce((n, layer) => n + layer.recordedBytes, 0) / 1e6),
         rasterMB: Math.round([...rasters.values()].reduce((n, r) => n + r.bytes, 0) / 1e6),
+        rasterDrawn: [...rasters.values()].reduce((n, r) => n + r.stats.drawn, 0),
         rastered: resolution,
         waiting: tilesWaiting,
       });

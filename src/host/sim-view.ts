@@ -4,8 +4,8 @@ import { packLines } from '../network/walk-lines';
 
 /**
  * TASK-523: the compiled city as the engine's worker gets it: without the geometry only the map
- * draws or the compiler reads (road surfaces, corridor surfaces and reference lines, junction
- * outlines, lane normals, parking strip polygons, stall corners, the car parks' outlines,
+ * draws or the compiler reads (road surfaces and corridor surfaces, junction outlines, lane
+ * normals, parking strip polygons, stall corners, the car parks' outlines,
  * connectors, footprint exclusions and mapped strip areas). Posting a
  * city copies it into the worker, so this is what the worker holds; the main thread keeps the
  * whole city for drawing and editing. The engine never reads these parts
@@ -15,13 +15,15 @@ export function simView(compiled: CompiledCity): CompiledCity {
   return {
     ...compiled,
     walk: simWalk(compiled.walk),
+    // The engine's heights read a road's reference line (`roadStation`: a parking space's or a
+    // manoeuvre's level on a ramp or deck) and whether a junction has an outline (`buildProfiles`),
+    // so the reference stays, and an outline its first point (T523-sim-view-heights).
     roads: compiled.roads.map((road) => ({
       ...road,
       surface: [],
       corridorSurface: [],
-      reference: [],
     })),
-    nodes: compiled.nodes.map((node) => ({ ...node, outline: [] })),
+    nodes: compiled.nodes.map((node) => ({ ...node, outline: node.outline.slice(0, 1) })),
     lanes: compiled.lanes.map((lane) => ({ ...lane, normals: [] })),
     // TASK-523: the engine reads a facility's provenance and mapped portals, not its outline,
     // connectors (compiled apart), exclusions or mapped strip area (42 MB on the Lübeck region).

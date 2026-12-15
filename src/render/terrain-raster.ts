@@ -10,7 +10,7 @@ import {
 import { TiledGraphics, type ViewBox } from './tiled-graphics';
 
 /** One raster cell: its sprite, the texture pixels it holds a metre, and when it was last near
- * the view (`shed` lowers the longest unseen first). */
+ * the view (the budget drops the longest unseen detail first). */
 interface Cell {
   readonly column: number;
   readonly row: number;
@@ -20,11 +20,46 @@ interface Cell {
   seen: number;
 }
 
+/** What `step` draws toward. `base` is the overview's resolution (its fitted view's step): every
+ * cell near the view has one at it, kept through every zoom. Above it the cells in `view` are drawn
+ * at `detail` (the settled zoom itself, texel for pixel) only with `drawDetail` (a zoom at rest: a
+ * zoom gesture tessellates nothing for the zooms it passes through). Cells away from the view get
+ * no detail drawn; detail drawn earlier stays (within the budget) and fills any cell whose detail
+ * is shown at most a quarter octave smaller than drawn (`showable`), the base the others.
+ * Resolutions are texture pixels a metre. */
+export interface RasterRequest {
+  readonly view: ViewBox;
+  readonly near: ViewBox;
+  readonly base: number;
+  readonly detail: number;
+  readonly drawDetail: boolean;
+  readonly budgetBytes: number;
+  /** Screen pixels a metre now: a cell drawn at it is shown texel for pixel, snapped to the
+   * pixels (no bilinear blend between two texels). */
+  readonly device: number;
+}
+
 /** How often `step` looks for a change to the terrain's drawing. */
 const SIGNATURE_MS = 250;
 const everywhere: ViewBox = { minX: -Infinity, minY: -Infinity, maxX: Infinity, maxY: Infinity };
+/** Resolutions come in quarter octaves: a texture shown at most 2^(1/4) times smaller than drawn,
+ * with plain bilinear filtering (no mipmaps, whose trilinear blend washed the thin roads out). */
+const STEPS_AN_OCTAVE = 4;
 
 const cellKey = (column: number, row: number) => (column + 32768) * 65536 + (row + 32768);
+
+/** The raster resolution for `device` screen pixels a metre: the quarter-octave step at or above,
+ * steps counted from `anchor` (the overview's zoom, so the fitted view is drawn texel for pixel). */
+export function rasterStep(device: number, anchor = 1): number {
+  return (
+    anchor * 2 ** (Math.ceil(Math.log2(device / anchor) * STEPS_AN_OCTAVE - 1e-9) / STEPS_AN_OCTAVE)
+  );
+}
+
+/** The step below `resolution`. */
+export function coarserStep(resolution: number): number {
+  return resolution / 2 ** (1 / STEPS_AN_OCTAVE);
+}
 
 /**
  * TASK-523: a grade's static terrain (the tiled map layers, the context, lots and hillshade under
@@ -35,6 +70,10 @@ const cellKey = (column: number, row: number) => (column + 32768) * 65536 + (row
  * in 10 s, the page's heap at its limit twice). Above the raster zooms the terrain draws from its
  * tiles as before. A change to the terrain's drawing or to what of it shows makes the rasters
  * stale (`step`'s signature); cars, walkers and markers stay vector above it.
+ *
+ * Two tiers: the base cells at the overview's resolution, and above it detail cells at the zoom's
+ * step; a cell shows its detail when that is drawn at the step or the one below, its base
+ * otherwise.
  */
 export class TerrainRaster {
   /** What the stage shows for the terrain while the raster does: a sprite a cell. */
@@ -42,7 +81,10 @@ export class TerrainRaster {
   /** The terrain's parent while the raster shows, off the stage. Rendering a container makes it a
    * render group, so the raster renders this, never the terrain itself. */
   private readonly root = new Container();
-  private readonly cells = new Map<number, Cell>();
+  private readonly baseCells = new Map<number, Cell>();
+  private readonly detailCells = new Map<number, Cell>();
+  private readonly baseLayer = new Container();
+  private readonly detailLayer = new Container();
   private signature = '';
   private checkedAt = -Infinity;
   private extent: ViewBox | null = null;
@@ -50,10 +92,16 @@ export class TerrainRaster {
   /** Whether tiles of the terrain may be built that no cell still to draw needs. */
   private loose = false;
   private group: Container | null = null;
-  /** Counts for the benchmarks: cells drawn, rasters gone stale (and the cells they held), and
-   * the signature's checks and their milliseconds. */
+  /** The detail step the cells show at (`step`'s request). */
+  private showing = NaN;
+  /** The screen pixels a metre the cells were last snapped for. */
+  private snappedAt = 0;
+  /** Counts for the benchmarks: cells drawn (base and detail), rasters gone stale (and the cells
+   * they held), detail cells dropped for the budget, and the signature's checks. */
   readonly stats = {
     drawn: 0,
+    drawnBase: 0,
+    drawnDetail: 0,
     stale: 0,
     staleCells: 0,
     shed: 0,
@@ -68,6 +116,7 @@ export class TerrainRaster {
   ) {
     this.container.eventMode = 'none';
     this.container.label = 'terrain raster';
+    this.container.addChild(this.baseLayer, this.detailLayer);
   }
 
   /** Whether the raster stands in for the terrain on the stage. */
@@ -75,11 +124,17 @@ export class TerrainRaster {
     return this.shown;
   }
 
-  /** The texture bytes held (RGBA, with mipmaps). */
+  /** The texture bytes held (RGBA). */
   get bytes() {
     let bytes = 0;
-    for (const cell of this.cells.values()) bytes += cell.bytes;
+    for (const cells of [this.baseCells, this.detailCells])
+      for (const cell of cells.values()) bytes += cell.bytes;
     return bytes;
+  }
+
+  /** Cells held, base and detail. */
+  get cellCount() {
+    return this.baseCells.size + this.detailCells.size;
   }
 
   /** The tiled layers the raster draws from (none to update elsewhere while it shows). */
@@ -111,14 +166,14 @@ export class TerrainRaster {
   }
 
   /**
-   * Draws the missing cells reaching into `near` (nearest its center first, until `budgetMs` is
-   * spent, one at least) at `resolution` texture pixels a metre; cells drawn at a lower one are
-   * drawn again. Returns whether the stage changed, and whether cells near are still missing.
+   * Draws the cells `request` wants and lacks (the view's first, nearest its center first, until
+   * `budgetMs` is spent, one at least), drops detail over the budget, and shows each cell's best
+   * texture for the request. Returns whether the stage changed, and whether wanted cells are
+   * still missing.
    */
   step(
     renderer: Renderer,
-    near: ViewBox,
-    resolution: number,
+    request: RasterRequest,
     budgetMs: number,
     stamp = '',
   ): { changed: boolean; pending: boolean } {
@@ -136,38 +191,73 @@ export class TerrainRaster {
       if (signature !== this.signature) {
         this.signature = signature;
         this.extent = drawnExtent(this.terrain);
-        if (this.cells.size) {
+        if (this.cellCount) {
           this.stats.stale++;
-          this.stats.staleCells += this.cells.size;
+          this.stats.staleCells += this.cellCount;
           this.clearCells();
           changed = true;
         }
       }
     }
+    const { view, near, base, detail } = request;
+    // Base cells of another overview resolution go (a view zoomed out past the fitted one).
+    for (const [key, cell] of this.baseCells)
+      if (cell.resolution !== base) {
+        this.drop(this.baseCells, key);
+        changed = true;
+      }
     const extent = this.extent;
-    if (!extent) return { changed, pending: false };
-    const box = {
-      minX: Math.max(near.minX, extent.minX),
-      minY: Math.max(near.minY, extent.minY),
-      maxX: Math.min(near.maxX, extent.maxX),
-      maxY: Math.min(near.maxY, extent.maxY),
+    type Want = {
+      column: number;
+      row: number;
+      distance: number;
+      resolution: number;
+      base: boolean;
     };
-    const wanted: { column: number; row: number; distance: number }[] = [];
-    if (box.minX < box.maxX && box.minY < box.maxY) {
-      const cx = (near.minX + near.maxX) / 2,
-        cy = (near.minY + near.maxY) / 2;
-      for (let column = Math.floor(box.minX / this.cellM); column * this.cellM < box.maxX; column++)
-        for (let row = Math.floor(box.minY / this.cellM); row * this.cellM < box.maxY; row++) {
-          const cell = this.cells.get(cellKey(column, row));
-          if (cell) cell.seen = now;
-          if (cell && cell.resolution >= resolution) continue;
-          wanted.push({
-            column,
-            row,
-            distance: Math.hypot((column + 0.5) * this.cellM - cx, (row + 0.5) * this.cellM - cy),
-          });
-        }
+    const first: Want[] = [];
+    const later: Want[] = [];
+    if (extent) {
+      const box = intersect(near, extent);
+      const cx = (view.minX + view.maxX) / 2,
+        cy = (view.minY + view.maxY) / 2;
+      if (box)
+        for (
+          let column = Math.floor(box.minX / this.cellM);
+          column * this.cellM < box.maxX;
+          column++
+        )
+          for (let row = Math.floor(box.minY / this.cellM); row * this.cellM < box.maxY; row++) {
+            const key = cellKey(column, row);
+            const inView = overlaps(view, this.cellBox(column, row));
+            const distance = Math.hypot(
+              (column + 0.5) * this.cellM - cx,
+              (row + 0.5) * this.cellM - cy,
+            );
+            const baseCell = this.baseCells.get(key);
+            const detailCell = this.detailCells.get(key);
+            if (baseCell) baseCell.seen = now;
+            if (detailCell) detailCell.seen = now;
+            // Every cell near has its base; the view's first.
+            if (!baseCell)
+              (inView ? first : later).push({
+                column,
+                row,
+                distance,
+                resolution: base,
+                base: true,
+              });
+            if (detail > base && request.drawDetail && inView && detailCell?.resolution !== detail)
+              first.push({ column, row, distance, resolution: detail, base: false });
+          }
     }
+    first.sort((a, b) => a.distance - b.distance || a.resolution - b.resolution);
+    later.sort((a, b) => a.distance - b.distance || a.resolution - b.resolution);
+    // Over the budget, detail goes: first what the request shows nowhere, then the longest unseen
+    // away from the view.
+    const dropped = this.overBudget(request, view);
+    const wanted = [...first, ...later];
+    if (this.showFor(request, changed || dropped)) changed = true;
+    this.snap(request.device);
     if (!wanted.length) {
       // Tiles built before `show` (at the vector zooms) or for cells now drawn go: the terrain
       // is off the stage, and the cells hold what it draws.
@@ -175,99 +265,129 @@ export class TerrainRaster {
       this.loose = false;
       return { changed, pending: false };
     }
-    wanted.sort((a, b) => a.distance - b.distance);
     const layers = this.layers;
     const start = performance.now();
     let drawn = 0;
-    for (const { column, row } of wanted) {
-      const frame = new Rectangle(column * this.cellM, row * this.cellM, this.cellM, this.cellM);
-      const cellBox = {
-        minX: frame.x,
-        minY: frame.y,
-        maxX: frame.x + frame.width,
-        maxY: frame.y + frame.height,
-      };
+    for (const { column, row, resolution, base: isBase } of wanted) {
+      // A whole number of texels at exactly `resolution`: the frame reaches under a texel past the
+      // cell (into its neighbor, which draws the same there).
+      const side = this.cellSide(resolution) / resolution;
+      const frame = new Rectangle(column * this.cellM, row * this.cellM, side, side);
       // The terrain waits off the stage (`show`): its tiles are built for the cell, whatever the
       // view, and those built for an earlier cell stay.
-      for (const layer of layers) layer.update(cellBox, everywhere, Infinity, true);
-      this.put(column, row, this.render(renderer, frame, resolution), resolution);
+      for (const layer of layers)
+        layer.update(this.cellBox(column, row), everywhere, Infinity, true);
+      const texture = this.render(renderer, frame, resolution);
+      if (isBase) {
+        this.put(this.baseCells, this.baseLayer, column, row, texture, resolution);
+        this.stats.drawnBase++;
+      } else {
+        this.put(this.detailCells, this.detailLayer, column, row, texture, resolution);
+        this.stats.drawnDetail++;
+      }
       drawn++;
       this.stats.drawn++;
       if (performance.now() - start > budgetMs) break;
     }
+    this.overBudget(request, view);
+    this.showFor(request, true);
+    this.snap(request.device, true);
     // A tile stays built while a cell it reaches is still to be drawn: a large shape (a lake, a
     // forest) reaching many cells is tessellated once, not once a cell.
-    const left = wanted.slice(drawn).map(({ column, row }) => ({
-      minX: column * this.cellM,
-      minY: row * this.cellM,
-      maxX: (column + 1) * this.cellM,
-      maxY: (row + 1) * this.cellM,
-    }));
+    const left = wanted.slice(drawn).map(({ column, row }) => this.cellBox(column, row));
     for (const layer of layers)
       layer.releaseWhere((bounds) => left.some((c) => overlaps(bounds, c)));
     this.loose = left.length > 0;
     return { changed: true, pending: left.length > 0 };
   }
 
-  /**
-   * Lowers cells drawn above `floor` texture pixels a metre to it, the longest unseen first and
-   * none reaching into `near`, until `excess` bytes are freed; the bytes freed. A cell is lowered
-   * on the GPU from its own texture (its mipmaps), not drawn again from the tiles: the overview
-   * keeps every cell, at its fitted view's resolution at least.
-   */
-  shed(renderer: Renderer, excess: number, floor: number, near: ViewBox): number {
-    const candidates = [...this.cells.values()]
-      .filter(
-        (cell) =>
-          cell.resolution > floor &&
-          !overlaps(near, {
-            minX: cell.column * this.cellM,
-            minY: cell.row * this.cellM,
-            maxX: (cell.column + 1) * this.cellM,
-            maxY: (cell.row + 1) * this.cellM,
-          }),
-      )
-      .sort((a, b) => a.seen - b.seen);
-    let freed = 0;
-    for (const cell of candidates) {
-      if (freed >= excess) break;
-      const texture = RenderTexture.create({
-        width: this.cellM,
-        height: this.cellM,
-        resolution: floor,
-        antialias: false,
-        autoGenerateMipmaps: true,
-        scaleMode: 'linear',
-      });
-      const copy = new Sprite(cell.sprite.texture);
-      renderer.render({ container: copy, target: texture, clear: true });
-      texture.source.updateMipmaps();
-      copy.destroy();
-      const before = cell.bytes;
-      this.put(cell.column, cell.row, texture, floor).seen = cell.seen;
-      freed += before - this.cells.get(cellKey(cell.column, cell.row))!.bytes;
-      this.stats.shed++;
-    }
-    return freed;
-  }
-
   /** Every cell goes (the drawing changed); `step` draws them again. */
   clearCells() {
-    for (const cell of this.cells.values())
-      cell.sprite.destroy({ texture: true, textureSource: true });
-    this.cells.clear();
+    for (const cells of [this.baseCells, this.detailCells])
+      for (const key of [...cells.keys()]) this.drop(cells, key);
   }
 
   destroy() {
     this.hide();
     this.clearCells();
-    this.container.destroy();
+    this.container.destroy({ children: true });
     this.root.destroy();
+  }
+
+  /** Drops detail cells while the textures exceed the budget: those the request shows nowhere,
+   * then the longest unseen of those away from `view`. Whether any went. */
+  private overBudget(request: RasterRequest, view: ViewBox): boolean {
+    let excess = this.bytes - request.budgetBytes;
+    if (excess <= 0) return false;
+    const useless = (cell: Cell) => !showable(cell, request);
+    const candidates = [...this.detailCells.entries()]
+      .filter(([, cell]) => !overlaps(view, this.cellBox(cell.column, cell.row)) || useless(cell))
+      .sort(([, a], [, b]) => Number(useless(b)) - Number(useless(a)) || a.seen - b.seen);
+    let dropped = false;
+    for (const [key, cell] of candidates) {
+      if (excess <= 0) break;
+      excess -= cell.bytes;
+      this.drop(this.detailCells, key);
+      this.stats.shed++;
+      dropped = true;
+    }
+    return dropped;
+  }
+
+  /** Shows each cell's detail where `showable` at the screen's zoom, its base otherwise. Whether
+   * anything changed. */
+  private showFor(request: RasterRequest, force = false): boolean {
+    if (!force && request.device === this.showing) return false;
+    this.showing = request.device;
+    for (const [key, cell] of this.detailCells) {
+      const use = showable(cell, request);
+      cell.sprite.visible = use;
+      const baseCell = this.baseCells.get(key);
+      if (baseCell) baseCell.sprite.visible = !use;
+    }
+    for (const [key, cell] of this.baseCells)
+      if (!this.detailCells.has(key)) cell.sprite.visible = true;
+    return true;
+  }
+
+  private cellBox(column: number, row: number): ViewBox {
+    return {
+      minX: column * this.cellM,
+      minY: row * this.cellM,
+      maxX: (column + 1) * this.cellM,
+      maxY: (row + 1) * this.cellM,
+    };
+  }
+
+  /** Texels a side of a cell drawn at `resolution`. */
+  private cellSide(resolution: number) {
+    return Math.ceil(this.cellM * resolution - 1e-6);
+  }
+
+  private cellBytes(resolution: number) {
+    const side = this.cellSide(resolution);
+    return side * side * 4;
+  }
+
+  /** Snaps the cells drawn at `device` to the screen's pixels, the others not (snapped while
+   * scaled they would shimmer). */
+  private snap(device: number, force = false) {
+    if (!force && device === this.snappedAt) return;
+    this.snappedAt = device;
+    for (const cells of [this.baseCells, this.detailCells])
+      for (const cell of cells.values())
+        cell.sprite.roundPixels = Math.abs(cell.resolution / device - 1) < 1e-6;
+  }
+
+  private drop(cells: Map<number, Cell>, key: number) {
+    cells.get(key)?.sprite.destroy({ texture: true, textureSource: true });
+    cells.delete(key);
   }
 
   private render(renderer: Renderer, frame: Rectangle, resolution: number): Texture {
     // Drawn with antialiasing, then copied into a plain texture: a multisampled target keeps its
-    // multisample buffer (four times the texture) for as long as it lives.
+    // multisample buffer (four times the texture) for as long as it lives. No mipmaps: a cell is
+    // shown at most a quarter octave smaller than drawn, with bilinear filtering.
     const sampled = renderer.generateTexture({
       target: this.root,
       frame,
@@ -279,36 +399,61 @@ export class TerrainRaster {
       height: frame.height,
       resolution,
       antialias: false,
-      autoGenerateMipmaps: true,
+      autoGenerateMipmaps: false,
       scaleMode: 'linear',
     });
     const copy = new Sprite(sampled);
     renderer.render({ container: copy, target: plain, clear: true });
-    plain.source.updateMipmaps();
     copy.destroy();
     sampled.destroy(true);
     return plain;
   }
 
-  private put(column: number, row: number, texture: Texture, resolution: number): Cell {
+  private put(
+    cells: Map<number, Cell>,
+    layer: Container,
+    column: number,
+    row: number,
+    texture: Texture,
+    resolution: number,
+  ): Cell {
     const key = cellKey(column, row);
-    this.cells.get(key)?.sprite.destroy({ texture: true, textureSource: true });
+    this.drop(cells, key);
     const sprite = new Sprite(texture);
     sprite.position.set(column * this.cellM, row * this.cellM);
     sprite.eventMode = 'none';
-    this.container.addChild(sprite);
-    const side = this.cellM * resolution;
+    layer.addChild(sprite);
     const cell: Cell = {
       column,
       row,
       sprite,
       resolution,
-      bytes: Math.round((side * side * 4 * 4) / 3),
+      bytes: this.cellBytes(resolution),
       seen: performance.now(),
     };
-    this.cells.set(key, cell);
+    cells.set(key, cell);
     return cell;
   }
+}
+
+/** Whether a detail cell shows at the screen's zoom: finer than the base, and shown at most a
+ * quarter octave smaller than drawn (bilinear, no mipmaps) and not larger (a blur). */
+function showable(cell: Cell, request: RasterRequest) {
+  return (
+    cell.resolution > request.base &&
+    cell.resolution >= request.device * (1 - 1e-6) &&
+    cell.resolution <= request.device * 2 ** (1 / STEPS_AN_OCTAVE) * (1 + 1e-6)
+  );
+}
+
+function intersect(a: ViewBox, b: ViewBox): ViewBox | null {
+  const box = {
+    minX: Math.max(a.minX, b.minX),
+    minY: Math.max(a.minY, b.minY),
+    maxX: Math.min(a.maxX, b.maxX),
+    maxY: Math.min(a.maxY, b.maxY),
+  };
+  return box.minX < box.maxX && box.minY < box.maxY ? box : null;
 }
 
 function overlaps(a: ViewBox, b: ViewBox) {
@@ -366,7 +511,6 @@ function signatureOf(node: Container): string {
   return parts.join(' ');
 }
 
-/** The extent of what the terrain draws (its tiled layers' records, built or not). */
 /** What `terrain` draws, its tiled layers' records included, built or not: Pixi's bounds count
  * only the tiles built (none on a grade drawn only in tiled layers, whose raster then drew no
  * cell: the roads and rails of the Lübeck region's overview went missing). */
