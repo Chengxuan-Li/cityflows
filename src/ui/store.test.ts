@@ -11,12 +11,14 @@ class FakeWorker extends EventTarget {
   static created: FakeWorker[] = [];
   hold = false;
   held: HostReply[] = [];
+  sent: HostWireRequest['type'][] = [];
   terminated = false;
   constructor() {
     super();
     FakeWorker.created.push(this);
   }
   postMessage(request: HostWireRequest) {
+    this.sent.push(request.type);
     const result =
       request.type === 'metrics'
         ? { timeS: FakeWorker.created.indexOf(this), trips: {} }
@@ -71,6 +73,40 @@ it('answers a query sent to the replaced engine while another project opens (TAS
   await expect(query).resolves.toMatchObject({ timeS: 0 });
   expect(first!.terminated).toBe(true);
   expect(FakeWorker.created[1]!.terminated).toBe(false);
+});
+
+it('queues a waiting clock command behind the action under way, and drops one that does not wait (TASK-523)', async () => {
+  vi.stubGlobal('Worker', FakeWorker);
+  vi.stubGlobal('window', { matchMedia: () => ({ matches: false }) });
+  const { useAppStore } = await import('./store');
+  useAppStore.setState({ viewMode: '3d' });
+  const result = await bundledProject('signalApproach');
+  if (!result.ok) throw new Error(result.error);
+  const state = useAppStore.getState;
+  await state().loadProject(result.project);
+  await state().control('play');
+  expect(state().run!.status).toBe('playing');
+  const worker = FakeWorker.created.at(-1)!;
+
+  // A step under way keeps the store busy until the worker answers.
+  worker.hold = true;
+  const step = state().control('step');
+  expect(state().busy).toBe(true);
+  const sent = worker.sent.length;
+  // The 3D switch's heap guard: a plain pause would be dropped, so the build would run beside a
+  // running clock; a waiting one lands once the step has.
+  await state().control('pause');
+  expect(worker.sent.slice(sent)).toEqual([]);
+  const pause = state().control('pause', 1, true);
+  await Promise.resolve();
+  expect(worker.sent.slice(sent)).toEqual([]);
+  worker.hold = false;
+  worker.release();
+  await step;
+  await pause;
+  expect(worker.sent.slice(sent)).toContain('pause');
+  expect(state().run!.status).toBe('paused');
+  expect(state().busy).toBe(false);
 });
 
 it('marks the run stale when bus lines are generated, and when they are taken back (TASK-453)', async () => {

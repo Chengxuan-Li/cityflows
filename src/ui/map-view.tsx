@@ -523,7 +523,8 @@ export function MapView() {
       const resume3D = () => {
         const paused = pause3D === 'paused';
         pause3D = 'none';
-        if (paused && getState().run?.status === 'paused') void getState().control('play');
+        // Queued behind an action under way, not dropped (TASK-523).
+        if (paused && getState().run?.status === 'paused') void getState().control('play', 1, true);
       };
       const canvas3D = canvas3DRef.current!;
       async function load3D() {
@@ -916,10 +917,16 @@ export function MapView() {
           drawn3D?.compiled !== session.compiled
         ) {
           pause3D = 'pausing';
+          // Queued behind an action under way (an edit, a walk-detail move): a pause dropped
+          // while the store was busy left the build beside a running clock (TASK-523).
           void getState()
-            .control('pause')
+            .control('pause', 1, true)
             .finally(() => {
-              if (pause3D !== 'pausing') return;
+              if (pause3D !== 'pausing') {
+                // Back to 2D before the pause landed: the clock plays on as it did.
+                if (getState().run?.status === 'paused') void getState().control('play', 1, true);
+                return;
+              }
               pause3D = 'paused';
               // A large place's engine gives its rebuildable caches back to the tab's heap while
               // the 3D view is built; they refill after the clock plays on.
