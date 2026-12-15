@@ -652,17 +652,19 @@ export class StylePass {
         );
       const windowed = shader.fragmentShader.includes('varying vec3 vWindowInfo');
       if (windowed && look.seeded) {
-        // The building's seed, for its finish and its lit-window pattern by day as by night; and
-        // its facade kind (context.ts `windowInfo`), for the model city's offices and churches.
+        // The building's seed, for its finish and its lit-window pattern by day as by night; its
+        // facade kind (context.ts `windowInfo`), for the model city's offices and churches; and
+        // (TASK-543) its walls' style in their uv (facade-style.ts).
         shader.vertexShader =
           '#ifndef LIT_WINDOWS\nattribute float windowSeed;\n#endif\nflat varying float vDioramaSeed;\n' +
-          'attribute vec4 facade;\nflat varying vec4 vFacade;\n' +
+          'attribute vec4 facade;\nflat varying vec4 vFacade;\nflat varying vec2 vStyle;\n' +
           shader.vertexShader.replace(
             '#include <begin_vertex>',
-            '#include <begin_vertex>\nvDioramaSeed = windowSeed;\nvFacade = facade;',
+            '#include <begin_vertex>\nvDioramaSeed = windowSeed;\nvFacade = facade;\nvStyle = uv;',
           );
         shader.fragmentShader =
-          'flat varying float vDioramaSeed;\nflat varying vec4 vFacade;\n' + shader.fragmentShader;
+          'flat varying float vDioramaSeed;\nflat varying vec4 vFacade;\nflat varying vec2 vStyle;\n' +
+          shader.fragmentShader;
       }
       if (windowed && look.smoothFacades)
         shader.vertexShader =

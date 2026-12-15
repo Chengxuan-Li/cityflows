@@ -2,7 +2,7 @@ import type { BufferGeometry } from 'three';
 import { expect, it } from 'vitest';
 import type { Vec2 } from '../geo/vec2';
 import type { ContextFeature } from '../schema';
-import { buildContext, facadeKind, facadeKinds } from './context';
+import { buildContext, facadeKind, facadeKinds, wallRuns } from './context';
 
 const rectangle = (x: number, y: number, width = 10, depth = 10): Vec2[] => [
   { x, y },
@@ -166,4 +166,39 @@ it('sorts buildings into facade kinds and fits each wall segment its bays', () =
   context.buildings.dispose();
   context.detailedBuildings.dispose();
   context.ground.dispose();
+});
+
+it('groups wall segments into runs at shallow corners (TASK-543)', () => {
+  // A rectangle: four runs, one per side.
+  expect(wallRuns(rectangle(0, 0, 20, 10))).toEqual([
+    [0, 20],
+    [20, 10],
+    [30, 20],
+    [50, 10],
+  ]);
+  // A curved front of six facets turning 15 degrees each, then three straight sides: one run
+  // for the curve, whatever the facets.
+  const curve: Vec2[] = [];
+  for (let k = 0; k <= 6; k++) {
+    const a = (k * 15 * Math.PI) / 180;
+    curve.push({ x: 20 * Math.sin(a), y: 20 - 20 * Math.cos(a) });
+  }
+  const end = curve[6]!;
+  const ring = [...curve, { x: end.x + 10, y: end.y }, { x: end.x + 10, y: -10 }, { x: 0, y: -10 }];
+  ring.push(ring[0]!);
+  const runs = wallRuns(ring);
+  const facet = Math.hypot(curve[1]!.x, curve[1]!.y);
+  for (let i = 0; i < 6; i++) expect(runs[i]![1]).toBeCloseTo(6 * facet);
+  // A ring that starts part way along a straight wall: that wall is one run through its start.
+  const shifted: Vec2[] = [
+    { x: 5, y: 0 },
+    { x: 10, y: 0 },
+    { x: 10, y: 10 },
+    { x: 0, y: 10 },
+    { x: 0, y: 0 },
+    { x: 5, y: 0 },
+  ];
+  const wrapped = wallRuns(shifted);
+  expect(wrapped[0]).toEqual([-5, 10]);
+  expect(wrapped[4]).toEqual([35, 10]);
 });

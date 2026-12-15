@@ -34,6 +34,7 @@ import {
   type Terrain,
 } from './terrain';
 import { finishFacade, roofFinish, type RoofRegion } from './roof-finish';
+import { wallStyle } from './facade-style';
 import { buildingPieces, buildRoof } from './roofs';
 import {
   elevatorLandings,
@@ -96,10 +97,21 @@ export function facadeKind(
 }
 
 /** `facade`: the kind with the building's variant (kind + 0.9 × variant), the wall's height, and
- * where its wall segment starts along the facade (`windowInfo.x`) and how long it is, so the
- * model city fits a whole number of bays to each wall. Roofs and gables carry the kind alone. */
-function windowInfo(geometry: BufferGeometry, values?: number[], seed = 0, facade?: number[]) {
+ * where its wall run starts along the facade (`windowInfo.x`) and how long it is, so the model
+ * city fits a whole number of bays to each run. Roofs and gables carry the kind alone. TASK-543:
+ * `style`, the Model city's wall style (facade-style.ts) in `uv`, on walls and gables; every other
+ * surface's `uv` is zero (no style's material maps a texture on the buildings). */
+function windowInfo(
+  geometry: BufferGeometry,
+  values?: number[],
+  seed = 0,
+  facade?: number[],
+  style?: readonly [number, number],
+) {
   const count = geometry.getAttribute('position').count;
+  const uv = new Float32Array(count * 2);
+  if (style) for (let i = 0; i < count; i++) uv.set(style, i * 2);
+  geometry.setAttribute('uv', new Float32BufferAttribute(uv, 2));
   geometry.setAttribute(
     'windowInfo',
     new Float32BufferAttribute(values ?? new Float32Array(count * 3), 3),
@@ -124,7 +136,65 @@ function windowInfo(geometry: BufferGeometry, values?: number[], seed = 0, facad
 
 const variantOf = (seed: number) => (Math.imul(seed, 0x9e3779b1) >>> 0) / 4294967296;
 
-function facade(feature: Building, low: number, high: number, kind = 0) {
+/** TASK-543: the runs of a closed ring's walls: segments meeting at a corner shallower than 30
+ * degrees share one, so the model city fits its bays to a whole curved or faceted wall rather than
+ * to each facet. Per segment, the run's start in the ring's distance coordinate (`windowInfo.x`;
+ * negative for a run through the ring's first vertex) and its length. */
+export function wallRuns(ring: readonly Vec2[]) {
+  const n = ring.length - 1;
+  const lengths: number[] = [],
+    starts: number[] = [];
+  let total = 0;
+  for (let i = 0; i < n; i++) {
+    starts.push(total);
+    lengths.push(Math.hypot(ring[i + 1]!.x - ring[i]!.x, ring[i + 1]!.y - ring[i]!.y));
+    total += lengths[i]!;
+  }
+  const crease = Math.cos((30 * Math.PI) / 180);
+  // A corner before segment i: against the last segment with any length.
+  const corner = (i: number) => {
+    if (!(lengths[i]! > 1e-6)) return false;
+    for (let k = 1; k < n; k++) {
+      const j = (i - k + n) % n;
+      if (!(lengths[j]! > 1e-6)) continue;
+      const dot =
+        (ring[i + 1]!.x - ring[i]!.x) * (ring[j + 1]!.x - ring[j]!.x) +
+        (ring[i + 1]!.y - ring[i]!.y) * (ring[j + 1]!.y - ring[j]!.y);
+      return dot < crease * lengths[i]! * lengths[j]!;
+    }
+    return false;
+  };
+  const breaks = Array.from({ length: n }, (_, i) => i).filter(corner);
+  const runs: [number, number][] = [];
+  if (!breaks.length) {
+    for (let i = 0; i < n; i++) runs.push([0, total]);
+    return runs;
+  }
+  const first = breaks[0]!,
+    last = breaks[breaks.length - 1]!;
+  for (let i = 0; i < n; i++) {
+    // The run this segment belongs to: from the last corner at or before it.
+    let b = -1;
+    for (const k of breaks) if (k <= i) b = k;
+    if (b < 0 || b === last) {
+      // The run through the ring's first vertex, from the last corner round to the first.
+      const length = total - starts[last]! + starts[first]!;
+      runs.push([b < 0 ? starts[last]! - total : starts[last]!, length]);
+    } else {
+      const next = breaks[breaks.indexOf(b) + 1]!;
+      runs.push([starts[b]!, starts[next]! - starts[b]!]);
+    }
+  }
+  return runs;
+}
+
+function facade(
+  feature: Building,
+  low: number,
+  high: number,
+  kind = 0,
+  style?: readonly [number, number],
+) {
   const positions: number[] = [],
     bands: number[] = [],
     walls: number[] = [];
@@ -136,8 +206,10 @@ function facade(feature: Building, low: number, high: number, kind = 0) {
   for (let r = 0; r < feature.rings.length; r++) {
     const source = feature.rings[r]!;
     const ring = areaD(source) > 0 === (r === 0) ? source : [...source].reverse();
+    const runs = wallRuns(ring);
     let distance = 0;
     for (let i = 1; i < ring.length; i++) {
+      const [runStart, runLength] = runs[i - 1]!;
       const a = ring[i - 1]!,
         b = ring[i]!;
       const length = Math.hypot(b.x - a.x, b.y - a.y);
@@ -151,7 +223,7 @@ function facade(feature: Building, low: number, high: number, kind = 0) {
       ] as const) {
         positions.push(p.x, h, p.y);
         bands.push(u, h - low, pitch);
-        walls.push(kind, high - low, distance, length);
+        walls.push(kind, high - low, runStart, runLength);
       }
       distance += length;
     }
@@ -161,11 +233,7 @@ function facade(feature: Building, low: number, high: number, kind = 0) {
     new Float32BufferAttribute(positions, 3),
   );
   computeVertexNormals(geometry);
-  geometry.setAttribute(
-    'uv',
-    new Float32BufferAttribute(new Float32Array((positions.length / 3) * 2), 2),
-  );
-  return windowInfo(geometry, bands, buildingSeed(feature.rings[0]!), walls);
+  return windowInfo(geometry, bands, buildingSeed(feature.rings[0]!), walls, style);
 }
 
 /** The building's facade kind and variant as `facade.x` carries them (`windowInfo`). */
@@ -571,12 +639,19 @@ export function buildContext(
             : finishFacade(kind, roofFinish(piece, roof.shape, region, seed));
         const parts = [windowInfo(paint(roof.roof, roofColour), undefined, 0, finish)];
         const walls: BufferGeometry[] = [];
+        // TASK-543: the walls' style; a part standing on another (raised off the ground) has no
+        // street storey.
+        const style = wallStyle(piece, piece !== feature && minimum > 1);
         if (canopy) roof.infill.dispose();
         else
           parts.push(
-            windowInfo(paint(roof.infill, wallColour), undefined, buildingSeed(piece.rings[0]!), [
-              kind,
-            ]),
+            windowInfo(
+              paint(roof.infill, wallColour),
+              undefined,
+              buildingSeed(piece.rings[0]!),
+              [kind],
+              style,
+            ),
           );
         if (canopy) {
           // A thin slab, with a visible underside and no facade down to the ground.
@@ -590,7 +665,7 @@ export function buildContext(
             .translate(0, roof.wallHeightM - 0.2, 0);
           parts.push(windowInfo(paint(slab, roofColour), undefined, 0, [kind]));
         } else if (roof.wallHeightM > minimum)
-          walls.push(paint(facade(piece, minimum, roof.wallHeightM, kind), wallColour));
+          walls.push(paint(facade(piece, minimum, roof.wallHeightM, kind, style), wallColour));
         for (const part of parts) detailed.push(part.translate(0, base, 0));
         for (const wall of walls) detailed.push(wall.translate(0, base, 0));
         roofs.push({ outline: feature, piece, roof: roofFeature, base, topM: total });

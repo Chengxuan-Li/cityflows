@@ -249,6 +249,8 @@ function attributes(geometry: BufferGeometry, seed: number, facade: number[]) {
   g.setAttribute('windowInfo', new Float32BufferAttribute(new Float32Array(count * 3), 3));
   g.setAttribute('windowSeed', new Float32BufferAttribute(new Float32Array(count).fill(seed), 1));
   g.setAttribute('facade', new Float32BufferAttribute(facades, 4));
+  // TASK-543: no wall style (facade-style.ts) on these surfaces.
+  g.setAttribute('uv', new Float32BufferAttribute(new Float32Array(count * 2), 2));
   return colour(g);
 }
 
@@ -276,6 +278,10 @@ function partsGeometry(parts: Parts) {
   g.setAttribute('windowInfo', new Float32BufferAttribute(parts.windowInfo, 3));
   g.setAttribute('windowSeed', new Float32BufferAttribute(parts.windowSeed, 1));
   g.setAttribute('facade', new Float32BufferAttribute(parts.facade, 4));
+  g.setAttribute(
+    'uv',
+    new Float32BufferAttribute(new Float32Array(parts.windowSeed.length * 2), 2),
+  );
   return colour(g);
 }
 

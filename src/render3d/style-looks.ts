@@ -399,6 +399,52 @@ const dioramaBuilding: Code = (_p, { windowed }) => `vec3 sv = vColor.rgb;
       : ''
   }`;
 
+/** TASK-543: the model city's storeys at a real height, in the window block of `modelBuilding`.
+ * The wall (vFacade.y tall) has a street storey `streetH` tall (none yet) and over it `storeys`
+ * storeys `pz` apart, 2.8 to 4.2 m, and a band under the eaves for what is left. Mapped levels set
+ * the count where they fit that range; where they would stretch the storeys there are more of them,
+ * where they would squash them fewer. Unmapped walls take the building's own pitch. A wall without
+ * a style (vStyle) keeps its mapped pitch, as before. */
+const modelStoreys = `
+    float sCode = vStyle.y;
+    bool styled = sCode > 0.5;
+    float pz = vWindowInfo.z, streetH = 0.0, storeys = 1e4;
+    if (styled && fk < 3.5) {
+      bool mapped = mod(floor(sCode / 2048.0), 2.0) > 0.5;
+      float avail = max(vFacade.y - streetH - 0.3, 0.0);
+      float target = mapped ? avail / max(1.0, floor(vFacade.y / vWindowInfo.z + 0.5)) : fk > 0.5 ? 3.8 : 3.0 + 0.5 * fh;
+      float kMin = ceil(avail / 4.2 - 0.01), kMax = floor(avail / 2.8 + 0.01);
+      storeys = kMin <= kMax ? clamp(floor(avail / target + 0.5), kMin, kMax) : kMax;
+      pz = storeys > 0.5 ? min(avail / storeys, 4.2) : 4.2;
+    }`;
+
+/** TASK-543: a plain facade's bays, in the window block of `modelBuilding`: windows of a fixed
+ * size in metres, a whole number of bays to each wall run (vFacade.z, .w; context.ts wallRuns),
+ * evenly spaced, the first and last bay's window inset from the run's ends, so none is cut at a
+ * corner; none in the band under the eaves. Sets the pane, its frame and the bay (`run`). */
+const modelBays = `
+      float runU = vWindowInfo.x - vFacade.z, runL = max(vFacade.w, 0.01);
+      float ww = 1.4, bay = 2.8;
+      float nb = g ? max(floor(runL / 1.6 + 0.5), 1.0) : min(floor(runL / bay + 0.5), floor(runL / (ww + 0.7)));
+      float bw = runL / max(nb, 1.0);
+      if (g) ww = bw - 0.1;
+      float bu = runU / bw, bx = (fract(bu) - 0.5) * bw;
+      float sy = (lv - storey) * pz;
+      float sill = g ? 0.1 : 0.85, head = g ? pz - 0.12 : pz - 0.6;
+      float ax = max(fwidth(runU), 1e-4), ay = max(fwidth(vWindowInfo.y), 1e-4);
+      float bpx = ax / bw;
+      far = smoothstep(0.18, 0.42, max(ay / pz, bpx));
+      float live = step(0.5, nb) * (1.0 - step(storeys - 0.001, storey));
+      float inCol = 1.0 - smoothstep(0.5 * ww - ax, 0.5 * ww + ax, abs(bx));
+      float inRow = smoothstep(sill - ay, sill + ay, sy) * (1.0 - smoothstep(head - ay, head + ay, sy));
+      float fw = g ? 0.04 : 0.1;
+      float outCol = 1.0 - smoothstep(0.5 * ww + fw - ax, 0.5 * ww + fw + ax, abs(bx));
+      float outRow = smoothstep(sill - fw - ay, sill - fw + ay, sy) * (1.0 - smoothstep(head + fw - ay, head + fw + ay, sy));
+      pane = mix(inRow * inCol, (head - sill) / pz * ww / bw, far) * live;
+      float frameMask = max(outRow * outCol * live - pane, 0.0) * (1.0 - far) * (g ? 0.4 : 1.0);
+      base = mix(base, ${vec(0xefeae0)}, frameMask);
+      run = floor(bu) + vFacade.z * 1.618;`;
+
 /** The model city's offices and churches, in the window block of `modelBuilding` (lv, fl, er,
  * far and the rest are its). Bays are fitted to each wall segment (vFacade.z, .w): a whole number
  * of them, so a pier or mullion stands at every corner. Fine detail fades to its average where
@@ -411,8 +457,10 @@ const modelFacadeKinds = `
     // Offices: storeys from the facade's pitch; bays of about 1.35 m (ribbon), 1.5 m (curtain
     // wall) or 2.7 m (stone).
     float bayW = fk < 1.5 ? 1.35 : fk < 2.5 ? 1.5 : 2.7;
-    float nb = max(1.0, floor(segL / bayW + 0.5));
-    float bu = segU / segL * nb, bf = fract(bu), bw = segL / nb;
+    // TASK-543: a stone office's windows are 1.6 m wide (2.2 m in its street storey) whatever the
+    // bay, and a run too short for one keeps none.
+    float nb = fk > 2.5 ? min(floor(segL / bayW + 0.5), floor(segL / 2.3)) : max(1.0, floor(segL / bayW + 0.5));
+    float bu = segU / segL * max(nb, 1.0), bf = fract(bu), bw = segL / max(nb, 1.0);
     float bpx = fwidth(bu), eb = clamp(bpx, 0.01, 0.25);
     float farB = smoothstep(0.18, 0.42, max(rowPx, bpx));
     float cell = cfHash2(vec2(storey + 0.37, floor(bu) + vFacade.z * 1.618) + fv * 57.0);
@@ -421,7 +469,7 @@ const modelFacadeKinds = `
     if (fk < 1.5) {
       // Ribbon windows: a band of glass in every storey, between solid spandrels; the street
       // storey glazed nearly full height.
-      vec2 gb = storey < 0.5 && vWindowInfo.z > 3.2 ? vec2(0.05, 0.86) : vec2(0.36, 0.9);
+      vec2 gb = storey < 0.5 && pz > 3.2 ? vec2(0.05, 0.86) : vec2(0.36, 0.9);
       float rows = smoothstep(gb.x - er, gb.x + er, fl) * (1.0 - smoothstep(gb.y - er, gb.y + er, fl));
       float mw = 0.035 / bw;
       float cols = smoothstep(mw - 0.5 * eb, mw + 0.5 * eb, min(bf, 1.0 - bf));
@@ -438,7 +486,7 @@ const modelFacadeKinds = `
       // Curtain wall: a transom at each floor slab and one over the spandrel glass, mullions
       // every bay; each pane a slightly different tone, some catching the sky.
       float split = 0.24;
-      float tw = 0.06 / vWindowInfo.z, tw2 = 0.025 / vWindowInfo.z, mw = 0.03 / bw;
+      float tw = 0.06 / pz, tw2 = 0.025 / pz, mw = 0.03 / bw;
       float tr = max(1.0 - smoothstep(tw - 0.5 * er, tw + 0.5 * er, min(fl, 1.0 - fl)),
                      1.0 - smoothstep(tw2 - 0.5 * er, tw2 + 0.5 * er, abs(fl - split)));
       float ml = 1.0 - smoothstep(mw - 0.5 * eb, mw + 0.5 * eb, min(bf, 1.0 - bf));
@@ -457,11 +505,12 @@ const modelFacadeKinds = `
       // Stone office: large punched windows in a stone face, set back in a reveal (the head
       // and a jamb in shadow), a light sill under each; stone courses 0.6 m; a darker ground
       // storey with taller openings.
-      bool ground = storey < 0.5 && vWindowInfo.z > 3.2;
-      vec2 rb = ground ? vec2(0.1, 0.86) : vec2(0.24, 0.84), cb = ground ? vec2(0.1, 0.9) : vec2(0.2, 0.8);
+      bool ground = storey < 0.5 && pz > 3.2;
+      vec2 rb = ground ? vec2(0.1, 0.86) : vec2(0.24, 0.84);
+      vec2 cb = 0.5 + vec2(-1.0, 1.0) * min(ground ? 1.1 : 0.8, 0.4 * bw) / bw;
       float rows = smoothstep(rb.x - er, rb.x + er, fl) * (1.0 - smoothstep(rb.y - er, rb.y + er, fl));
       float cols = smoothstep(cb.x - eb, cb.x + eb, bf) * (1.0 - smoothstep(cb.y - eb, cb.y + eb, bf));
-      pane = mix(rows, rb.y - rb.x, far) * mix(cols, cb.y - cb.x, farB);
+      pane = mix(rows, rb.y - rb.x, far) * mix(cols, cb.y - cb.x, farB) * step(0.5, nb);
       float reveal = max(smoothstep(rb.y - 0.1, rb.y, fl), 1.0 - smoothstep(cb.x, cb.x + 0.05, bf));
       winCol = mix(${vec(0x26303a)}, ${vec(0x7a91a3)}, 0.18 + 0.3 * ptone + 0.2 * smoothstep(3.0, 30.0, y));
       winCol *= 1.0 - 0.45 * reveal * (1.0 - farB);
@@ -681,7 +730,8 @@ const modelBuilding: Code = (_p, { windowed }) => `vec3 sv = vColor.rgb;
     windowed
       ? `if (vWindowInfo.z > 0.0 && abs(sw.y) < 0.12) {
     bool g = glassy > 0.5;
-    float lv = vWindowInfo.y / vWindowInfo.z, al = vWindowInfo.x / (g ? 1.6 : 2.8);
+    ${modelStoreys}
+    float lv = (vWindowInfo.y - streetH) / pz, al = vWindowInfo.x / (g ? 1.6 : 2.8);
     float fl = fract(lv), fa = fract(al);
     float rowPx = fwidth(lv), colPx = fwidth(al);
     float er = clamp(rowPx, 0.02, 0.2), ec = clamp(colPx, 0.02, 0.2);
@@ -705,6 +755,11 @@ const modelBuilding: Code = (_p, { windowed }) => `vec3 sv = vColor.rgb;
       base *= 1.0 + 0.04 * (cfNoise(vec2(vWindowInfo.x, vWindowInfo.y) * 0.8) - 0.5);
     }
     if (fk < 0.5) {
+    float storey = floor(lv);
+    float run;
+    if (styled) {
+      ${modelBays}
+    } else {
     vec2 ro = g ? vec2(0.04, 0.92) : vec2(0.27, 0.8), ri = g ? vec2(0.06, 0.9) : vec2(0.31, 0.76);
     vec2 co = g ? vec2(0.05, 0.95) : vec2(0.2, 0.8), ci = g ? vec2(0.07, 0.93) : vec2(0.25, 0.75);
     float outer = smoothstep(ro.x - er, ro.x + er, fl) * (1.0 - smoothstep(ro.y - er, ro.y + er, fl))
@@ -716,8 +771,8 @@ const modelBuilding: Code = (_p, { windowed }) => `vec3 sv = vColor.rgb;
     pane = rows * cols;
     float frameMask = max(outer - pane, 0.0) * (1.0 - far) * (g ? 0.4 : 1.0);
     base = mix(base, ${vec(0xefeae0)}, frameMask);
-    float storey = floor(lv);
-    float run = g ? floor(al / 2.0) : floor(al);
+    run = g ? floor(al / 2.0) : floor(al);
+    }
     float cell = fract(sin(dot(vec3(storey, run, sh * 37.0), vec3(12.9898, 78.233, 37.719))) * 43758.5453);
     float busy = 0.55 + 1.1 * fract(sin(storey * 91.7 + sh * 13.1) * 43758.5453);
     float tone = fract(cell * 97.13);
@@ -726,7 +781,7 @@ const modelBuilding: Code = (_p, { windowed }) => `vec3 sv = vColor.rgb;
     litCol = mix(${vec(0xffc27a)}, ${vec(0xe4ecf2)}, step(0.86, tone)) * (0.75 + 0.35 * tone);
     // The glass: dark, catching more of the sky higher up and on curtain walls.
     winCol = mix(${vec(0x232b35)}, ${vec(0x6f8496)}, (g ? 0.35 : 0.18) + 0.25 * smoothstep(3.0, 30.0, vWindowInfo.y) * tone);
-    if (storey < 0.5 && vWindowInfo.y < 5.5 && !g && vWindowInfo.z > 3.2) {
+    if (storey < 0.5 && vWindowInfo.y < 5.5 && !g && pz > 3.2 && streetH < 0.5) {
       // The street storey: shopfronts with a fascia over some, lit warm after dark.
       float sa = vWindowInfo.x / 6.0, sf = fract(sa), es = clamp(fwidth(sa), 0.02, 0.2);
       float shop = fract(sin(floor(sa) * 17.3 + sh * 5.7) * 43758.5453);
