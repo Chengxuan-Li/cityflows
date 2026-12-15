@@ -1,4 +1,4 @@
-import { Matrix4, type BufferGeometry, type InstancedMesh, type Mesh } from 'three';
+import { Matrix4, type BufferGeometry, type InstancedMesh } from 'three';
 import { expect, test } from 'vitest';
 import { openBundled } from '../../bench/bundled-cities';
 import { openFreiburg } from '../../bench/freiburg';
@@ -17,7 +17,6 @@ import { placeDetails } from '../../src/render/street';
 import { forgetWalkGeometry } from '../../src/render/walk-geometry';
 import { cityHeights } from '../../src/render3d/heights';
 import { buildGeometry } from '../../src/render3d/geometry';
-import { buildRail, railStructuresSteps } from '../../src/render3d/rail';
 import { buildStreet } from '../../src/render3d/street';
 import { buildWalk, walkLinksIn } from '../../src/render3d/walk';
 import { limit } from '../timeouts';
@@ -299,75 +298,4 @@ test(
     }
   },
   limit(120_000),
-);
-
-/** A geometry's triangles, each its corners' positions and colours as a key. */
-const coloured = (g: BufferGeometry) => {
-  const p = g.getAttribute('position').array;
-  const c = g.getAttribute('color').array;
-  const out: string[] = [];
-  for (let i = 0; i + 9 <= p.length; i += 9)
-    out.push(
-      `${Array.from(p.slice(i, i + 9)).join(',')}|${Array.from(c.slice(i, i + 9)).join(',')}`,
-    );
-  return out;
-};
-
-// TASK-523 (Phase E): the first frame draws the rail's structures meeting the first focus, and the
-// whole rail's replace them after (`railStructuresSteps`). Within that square they are the whole
-// rail's: every whole triangle there is drawn, and nothing the whole rail does not draw.
-// (Freiburg's: Lübeck and Sindelfingen have no rail structures.)
-test(
-  'freiburg: the near rail structures are the whole structures near the camera',
-  async () => {
-    const { city, source, raw } = await open('freiburg');
-    const heights = cityHeights(city, raw);
-    const whole = buildRail(city, source, heights);
-    // Round the middle corner of the structures, so the square has some and leaves some out.
-    const solid = (whole.group.getObjectByName('rail-structures') as Mesh).geometry;
-    const corners = solid.getAttribute('position');
-    const middle = corners.count >> 1;
-    const near = focusAround({ x: corners.getX(middle), y: corners.getZ(middle) }, 600);
-    const part = buildRail(city, source, heights, near);
-    const later = railStructuresSteps(city, source, heights);
-    let step = later.next();
-    while (!step.done) step = later.next();
-    // Whether a triangle's box meets the square (so may cover a pixel of it).
-    const inside = (key: string) => {
-      const v = key.split('|')[0]!.split(',').map(Number);
-      const xs = [v[0]!, v[3]!, v[6]!],
-        zs = [v[2]!, v[5]!, v[8]!];
-      return (
-        Math.max(...xs) >= near.minX &&
-        Math.min(...xs) <= near.maxX &&
-        Math.max(...zs) >= near.minY &&
-        Math.min(...zs) <= near.maxY
-      );
-    };
-    let kept = 0,
-      all = 0;
-    for (const name of ['rail-structures', 'rail-tubes']) {
-      const of = (rail: typeof whole) =>
-        coloured((rail.group.getObjectByName(name) as Mesh).geometry);
-      const wholeSet = new Set(of(whole));
-      const drawn = of(part);
-      const nearSet = new Set(drawn);
-      expect(
-        drawn.filter((t) => !wholeSet.has(t)),
-        name,
-      ).toEqual([]);
-      expect(
-        [...wholeSet].filter((t) => inside(t) && !nearSet.has(t)),
-        name,
-      ).toEqual([]);
-      // The rail made after is the whole rail's, triangle for triangle.
-      const after = coloured(name === 'rail-structures' ? step.value!.solid : step.value!.tube);
-      expect(after, name).toEqual(of(whole));
-      kept += drawn.length;
-      all += wholeSet.size;
-    }
-    expect(kept).toBeGreaterThan(0);
-    expect(kept).toBeLessThan(all);
-  },
-  limit(240_000),
 );

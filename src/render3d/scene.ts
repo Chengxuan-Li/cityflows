@@ -141,7 +141,7 @@ import { Parking3D } from './parking';
 import { ParkedCars3D } from './parked-cars';
 import { buildWalkSteps, walkLinksIn } from './walk';
 import { buildFootbridgesSteps } from './footbridges';
-import { buildRail, buildRailSteps, pickRail3D, railStructuresSteps } from './rail';
+import { buildRail, buildRailSteps, pickRail3D } from './rail';
 import { buildTunnels, buildTunnelsSteps, markTrench, skipTrench } from './tunnels';
 import { fadePaint, TrackDetail3D } from './track-detail';
 import { trackRise } from './track-rise';
@@ -959,10 +959,9 @@ export class Scene3D {
     yield;
     const terrain = geometry.heights.terrain;
     this.platformPools = [];
-    // Its parts' heap and time too, as the geometry's. TASK-523 (Phase E): a place built round the
-    // camera, its structures within the first focus only; the rest follow (`completionSteps`).
+    // Its parts' heap and time too, as the geometry's.
     this.rail = yield* stagedSteps(
-      buildRailSteps(city, renderedSource, geometry.heights, near ? this.focus : undefined),
+      buildRailSteps(city, renderedSource, geometry.heights),
       (label) => stage(`rail ${label}`),
     );
     yield;
@@ -1357,17 +1356,6 @@ export class Scene3D {
     whole: Focus,
     stage: (name: string) => void,
   ): Steps<void> {
-    // The rail's structures beyond the first focus first: the far view shows them.
-    this.completionPart = 'rail';
-    const rail = this.rail;
-    const structures = rail && (yield* railStructuresSteps(city, renderedSource, geometry.heights));
-    if (structures) {
-      yield* this.uploadSteps([structures.solid, structures.tube]);
-      if (this.rail === rail && this.geometry === geometry) this.swapRailStructures(structures);
-      else for (const g of Object.values(structures)) g.dispose();
-    }
-    stage('complete rail');
-    yield;
     this.completionPart = 'focus';
     const parts = yield* this.focusSteps(city, source, renderedSource, whole, geometry.heights);
     // A refocus meanwhile has drawn its own.
@@ -1423,25 +1411,6 @@ export class Scene3D {
   }
 
   /** TASK-523 (Phase E): the whole walk for the walk near the camera, in the same meshes. */
-  /** TASK-523 (Phase E): the whole rail's structures in place of those within the first focus. */
-  private swapRailStructures(whole: { solid: BufferGeometry; tube: BufferGeometry }) {
-    for (const [name, geometry] of [
-      ['rail-structures', whole.solid],
-      ['rail-tubes', whole.tube],
-    ] as const) {
-      const mesh = this.rail?.group.getObjectByName(name) as Mesh | undefined;
-      if (!mesh) {
-        geometry.dispose();
-        continue;
-      }
-      const old = mesh.geometry;
-      this.disposeLater(() => old.dispose());
-      mesh.geometry = geometry;
-    }
-    this.shadowView = '';
-    this.invalidate();
-  }
-
   private swapWalk(walk: {
     sidewalks: BufferGeometry;
     footways: BufferGeometry;
