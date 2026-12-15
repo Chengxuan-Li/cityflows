@@ -139,7 +139,7 @@ import { pileGround, SnowPiles } from './snow-banks';
 import { RoofSnow } from './roof-snow';
 import { looks, type Element } from './style-looks';
 import { crownTwins, type CrownTwins } from './crowns';
-import { guessedRoofs } from './guessed-roofs';
+import { accessoryRadiusM, guessedRoofs } from './guessed-roofs';
 import { roofRegion } from './roof-finish';
 import { grassPalette, setGrass } from './grass';
 import { groundCoverParts, groveDensity, modelShrub, type groundCover } from './ground-cover';
@@ -160,6 +160,7 @@ import { fallsAt, weatherLight, weatherOf } from './weather';
 import { Clouds } from './clouds';
 import { Precipitation } from './precipitation';
 import { rooftopProps } from './rooftops';
+import { balconies } from './balconies';
 import { greeneryParts, type greenery } from './greenery';
 import { detailRanges, projector3D, sceneHeights } from './debug-scene';
 
@@ -395,6 +396,8 @@ export class Scene3D {
         plants: ReturnType<typeof greenery>;
         guessed: ReturnType<typeof guessedRoofs> | undefined;
         pitches: ReturnType<typeof pitchMarkings> | undefined;
+        /** TASK-544: the model city's balconies. */
+        balconies: ReturnType<typeof balconies> | undefined;
         cover: (ReturnType<typeof groundCover> & { centre: Vec2 }) | undefined;
         /** The model city's groves: their trees and puffy crowns (groves.ts). */
         groves:
@@ -1222,7 +1225,13 @@ export class Scene3D {
         centre,
         1500,
         !!extras?.signs,
-        extras?.guessedRoofs ? { region: this.roofRegion(), sun: this.roofSun() } : undefined,
+        extras?.guessedRoofs
+          ? {
+              region: this.roofRegion(),
+              sun: this.roofSun(),
+              ...(guessed && { roofs: guessed.roofInfo }),
+            }
+          : undefined,
       );
       const clear = this.vegetationClear();
       // The model city's shrubs take its seasonal colours and gather where the groves' noise
@@ -1236,6 +1245,18 @@ export class Scene3D {
       });
       const group = new Group().add(roofs.group, plants.group);
       if (guessed) group.add(guessed.group);
+      // TASK-544: balconies on the model city's residential facades, as near as the roofs'
+      // accessories.
+      const balconyParts = extras?.guessedRoofs
+        ? balconies(
+            this.geometry.context.roofs,
+            centre,
+            accessoryRadiusM,
+            this.roofRegion(),
+            this.roofSun(),
+          )
+        : undefined;
+      if (balconyParts) group.add(balconyParts.group);
       let groves: NonNullable<typeof this.styleExtras>['groves'];
       if (extras?.groves && this.trees) {
         const look = this.currentTreeLook();
@@ -1264,6 +1285,7 @@ export class Scene3D {
         plants,
         guessed,
         pitches,
+        balconies: balconyParts,
         cover: undefined,
         groves,
         centre,
@@ -1334,6 +1356,7 @@ export class Scene3D {
     this.styleExtras.plants.dispose();
     this.styleExtras.guessed?.dispose();
     this.styleExtras.pitches?.dispose();
+    this.styleExtras.balconies?.dispose();
     this.styleExtras = undefined;
   }
 

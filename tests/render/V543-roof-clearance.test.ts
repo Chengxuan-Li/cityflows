@@ -64,6 +64,8 @@ describe('TASK-543 roof clearance', () => {
       const props = rooftopProps(kept.kept, () => 0, centre, accessoryRadiusM, false, {
         region,
         sun: 1,
+        // TASK-544: with the penthouses, PV fields and roof gardens.
+        roofs: kept.roofInfo,
       });
       let roofs = 0,
         pairs = 0;
