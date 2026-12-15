@@ -1,11 +1,18 @@
+import { MeshBasicMaterial } from 'three';
 import { buildingSeed } from '../../src/render/lighting';
+import { balconyPlan } from '../../src/render3d/balconies';
 import type { RoofSource } from '../../src/render3d/context';
-import { guessRoof, modelRoof, sawtoothOf } from '../../src/render3d/guessed-roofs';
+import { guessedRoofs, guessRoof, modelRoof, sawtoothOf } from '../../src/render3d/guessed-roofs';
 import { Parts } from '../../src/render3d/roof-accessories';
-import { roofFinish, type FinishName } from '../../src/render3d/roof-finish';
+import { roofFinish, solarShare, type FinishName } from '../../src/render3d/roof-finish';
 import { buildRoof } from '../../src/render3d/roofs';
-import { roofPlanKey, rooftopProps } from '../../src/render3d/rooftops';
-import { wallStyle } from '../../src/render3d/facade-style';
+import {
+  largePlantOf,
+  roofPlanKey,
+  rooftopProps,
+  type ModelRoofInfo,
+} from '../../src/render3d/rooftops';
+import { penthouseOf, wallStyle } from '../../src/render3d/facade-style';
 import type { City, ContextAreaFeature } from '../../src/schema';
 import { buildingFacts, regionOf, type Facts } from './rules';
 import { plotFeatures, specimenColumns, specimenLayout, specimenRows } from './specimen';
@@ -17,6 +24,25 @@ import { plotFeatures, specimenColumns, specimenLayout, specimenRows } from './s
 type Area = ContextAreaFeature;
 
 const heightOf = (f: Area) => f.heightM ?? (f.levels === undefined ? 10 : f.levels * 3);
+const sunOf = (city: City) => ((city.geo?.origin.lat ?? 1) < 0 ? -1 : 1);
+
+/** A building's roof source as context.ts makes it for the Model city's roofs and balconies. */
+function sourceOf(feature: Area, facts: Facts): RoofSource {
+  const built = buildRoof(feature);
+  built.roof.dispose();
+  built.infill.dispose();
+  return {
+    outline: feature,
+    piece: feature,
+    roof: feature,
+    base: 0,
+    topM: heightOf(feature),
+    style: wallStyle(facts.outline, feature, false, facts.region, facts.office),
+    ...(facts.flats && { flats: facts.flats }),
+    wallM: built.wallHeightM,
+    office: facts.office,
+  };
+}
 
 /** What stands on a pitched roof, by the footprints `roofAccessories` returns: their sides along
  * and down the slope tell a vent (16 cm square), a roof window (78 by 118 cm), a solar array
@@ -45,6 +71,12 @@ export interface RoofFacts {
   accessories: Record<string, number>;
   /** On a flat roof: the props (plant, skylights, panels, the industrial kit). */
   props: number;
+  /** TASK-544: a flat roof's greening, its penthouse (sides, m), the big plant `largePlantOf`
+   * puts on it, and the chance of solar on it (`solarShare`) with whether rows were drawn. */
+  green?: 'extensive' | 'intensive';
+  penthouse?: { w: number; d: number };
+  plant?: { plantRoom: boolean; handlers: number; towers: number };
+  solar?: { share: number; drawn: boolean };
 }
 
 /** The roof the Model city draws on `feature`, and what stands on it, as guessed-roofs.ts and
@@ -54,26 +86,21 @@ function roofFacts(
   feature: Area,
   facts: Facts,
   centre: { x: number; y: number },
-  flatProps: (feature: Area) => number,
+  flat: FlatRoofs,
 ): RoofFacts {
   const region = facts.region;
-  const sun = (city.geo?.origin.lat ?? 1) < 0 ? -1 : 1;
+  const sun = sunOf(city);
   const seed = buildingSeed(feature.rings[0]!);
   const mapped = buildRoof(feature);
   mapped.roof.dispose();
   mapped.infill.dispose();
   const saw = sawtoothOf(feature, sun);
-  const source: RoofSource = {
-    outline: feature,
-    piece: feature,
-    roof: feature,
-    base: 0,
-    topM: heightOf(feature),
-    style: wallStyle(facts.outline, feature, false, region),
-  };
+  const source = sourceOf(feature, facts);
+  const penthouse = saw ? undefined : penthouseOf(feature.rings, source.topM, source.flats);
   const parts = new Parts();
   const placed: { x: number; z: number }[][][] = [];
-  const guessed = saw ? undefined : modelRoof(source, region, sun, parts, centre, placed);
+  const guessed =
+    saw || penthouse ? undefined : modelRoof(source, region, sun, parts, centre, placed);
   guessed?.built.roof.dispose();
   guessed?.built.infill.dispose();
   const shape = saw ? 'sawtooth' : (guessed?.built.shape ?? mapped.shape);
@@ -82,12 +109,21 @@ function roofFacts(
     saw ? 'skillion' : (guessed?.built.shape ?? mapped.shape),
     region,
     seed,
+    facts.age,
   );
   const accessories: Record<string, number> = {};
   for (const corners of placed[0] ?? []) {
     const kind = accessoryKind(corners);
     accessories[kind] = (accessories[kind] ?? 0) + 1;
   }
+  const flatRoof = !saw && !guessed && shape === 'flat';
+  const key = roofPlanKey(feature.rings[0]!, heightOf(feature));
+  const info = flat.info.get(key);
+  const items = flatRoof ? (flat.plans.get(key)?.items ?? []) : [];
+  const plant =
+    flatRoof && !info?.green
+      ? largePlantOf(feature.sub, facts.outline.areaM2, heightOf(feature))
+      : undefined;
   return {
     shape,
     source: saw || guessed ? 'guessed' : feature.roof?.shape ? 'mapped' : 'default',
@@ -96,8 +132,52 @@ function roofFacts(
     finish: saw ? 'ribbed' : finish.finish,
     colour: finish.colour,
     accessories,
-    props: saw || guessed || shape !== 'flat' ? 0 : flatProps(feature),
+    // The penthouse stands among the roof's items; it is no prop.
+    props: items.length - (info?.penthouse ? 1 : 0),
+    ...(info?.green && { green: info.green }),
+    ...(penthouse && { penthouse: { w: Math.round(penthouse.w), d: Math.round(penthouse.d) } }),
+    ...(plant && { plant }),
+    ...(flatRoof && {
+      solar: {
+        share:
+          Math.round(
+            100 *
+              solarShare(region, {
+                pitched: false,
+                sub: feature.sub,
+                finish: info?.finish ?? finish.finish,
+                areaM2: facts.outline.areaM2,
+                newer: info?.newer ?? facts.age === 'modern',
+              }),
+          ) / 100,
+        // rooftops.ts lays the panel rows as 1.7 m deep items, square to the axes, no gap.
+        drawn: items.some((o) => o.d === 1.7 && o.angle === 0 && o.gapM === 0),
+      },
+    }),
   };
+}
+
+/** The flat roofs' plans and TASK-544 info, as the scene makes them: the guessed roofs first
+ * (their `roofInfo`), then the roof props on the buildings they left. */
+interface FlatRoofs {
+  info: ReadonlyMap<string, ModelRoofInfo>;
+  plans: ReturnType<typeof rooftopProps>['plans'];
+}
+
+/** A building's balconies, as balconies.ts lays them. */
+function balconyFacts(city: City, feature: Area, facts: Facts) {
+  if (!facts.balcony) return undefined;
+  const source = sourceOf(feature, facts);
+  const plan = balconyPlan(
+    feature.rings,
+    source.wallM! - (feature.minHeightM ?? 0),
+    feature.levels,
+    source.style!,
+    facts.balcony,
+    facts.outline.seed,
+    sunOf(city),
+  );
+  return { ...facts.balcony, count: plan.length };
 }
 
 export interface SpecimenLabel {
@@ -105,6 +185,10 @@ export interface SpecimenLabel {
   column: string;
   facts: Facts;
   roof: RoofFacts;
+  /** TASK-544: the balconies drawn, by kind. */
+  balconies?: { kind: string; railing: string; staggered: boolean; count: number };
+  /** A row of cells: the cell's name. */
+  cell?: string;
   inputs: {
     sub: string;
     areaM2: number;
@@ -127,16 +211,29 @@ export function specimenReport(city: City) {
   const features = plotFeatures(city);
   const centre = { x: 0, y: 0 };
   const facts = features.map((f) => buildingFacts(city, f));
-  // The flat roofs' props, placed once for the whole town, as the scene places them.
-  const sun = (city.geo?.origin.lat ?? 1) < 0 ? -1 : 1;
-  const props = rooftopProps(city.context?.features ?? [], () => 0, centre, 1500, false, {
+  // The flat roofs, placed once for the whole town as the scene places them: the guessed roofs
+  // (and their roof info), then the props on the buildings they left.
+  const sun = sunOf(city);
+  const material = new MeshBasicMaterial();
+  const all = city.context?.features ?? [];
+  const guessed = guessedRoofs(
+    features.map((f, i) => sourceOf(f, facts[i]!)),
+    all,
+    centre,
+    1500,
+    material,
     region,
     sun,
+  );
+  const props = rooftopProps(guessed.kept, () => 0, centre, 1500, false, {
+    region,
+    sun,
+    roofs: guessed.roofInfo,
   });
-  const flatProps = (f: Area) =>
-    props.plans.get(roofPlanKey(f.rings[0]!, heightOf(f)))?.items.length ?? 0;
+  const flat: FlatRoofs = { info: guessed.roofInfo, plans: props.plans };
   const labels: SpecimenLabel[] = plots.map((plot, i) => {
     const feature = features[i]!;
+    const balconies = balconyFacts(city, feature, facts[i]!);
     const xs = feature.rings[0]!.map((p) => p.x),
       ys = feature.rings[0]!.map((p) => p.y);
     const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
@@ -144,7 +241,9 @@ export function specimenReport(city: City) {
       row: plot.row.id,
       column: plot.column.id,
       facts: facts[i]!,
-      roof: roofFacts(city, feature, facts[i]!, centre, flatProps),
+      roof: roofFacts(city, feature, facts[i]!, centre, flat),
+      ...(balconies && { balconies }),
+      ...(plot.cell && { cell: plot.cell.name }),
       inputs: {
         sub: feature.sub ?? 'yes',
         areaM2: Math.round(facts[i]!.outline.areaM2),
@@ -167,6 +266,8 @@ export function specimenReport(city: City) {
     };
   });
   props.dispose();
+  guessed.dispose();
+  material.dispose();
   return {
     region,
     name: city.name,
@@ -181,7 +282,7 @@ export function specimenReport(city: City) {
 
 const count = (table: Record<string, number>, key: string) => (table[key] = (table[key] ?? 0) + 1);
 
-/** For each row's base specimen (its `old` plot, no roof tags), what the rules choose across
+/** For each row's base specimen (its first plot with no roof tags), what the rules choose across
  * `n` seeds: the plot moved in 10 cm steps within 2 m, every outcome counted by age band. Wall
  * and roof colours are kept per finish. */
 export function specimenRelations(city: City, n = 400) {
@@ -209,6 +310,14 @@ export function specimenRelations(city: City, n = 400) {
           roofShape: Record<string, number>;
           roofFinish: Record<string, number>;
           roofColours: Record<string, number[]>;
+          /** TASK-544: new flats' facades, penthouses wanted, green roofs, balconies, and the
+           * flat roofs' solar shares summed. */
+          flats: Record<string, number>;
+          penthouse: number;
+          green: Record<string, number>;
+          balcony: Record<string, number>;
+          solar: number;
+          flatRoofs: number;
         }
       > = {};
       for (const [dx, dy] of steps) {
@@ -228,6 +337,12 @@ export function specimenRelations(city: City, n = 400) {
           roofShape: {},
           roofFinish: {},
           roofColours: {},
+          flats: {},
+          penthouse: 0,
+          green: {},
+          balcony: {},
+          solar: 0,
+          flatRoofs: 0,
         });
         cell.n++;
         count(cell.wall, facts.wall.material);
@@ -238,10 +353,30 @@ export function specimenRelations(city: City, n = 400) {
         const saw = sawtoothOf(feature);
         const shape = saw ? 'skillion' : (guessRoof(feature, region)?.shape ?? 'flat');
         count(cell.roofShape, saw ? 'sawtooth' : shape);
-        const finish = roofFinish(feature, shape, region, buildingSeed(feature.rings[0]!));
+        const finish = roofFinish(
+          feature,
+          shape,
+          region,
+          buildingSeed(feature.rings[0]!),
+          facts.age,
+        );
         const name = saw ? 'ribbed' : finish.finish;
         count(cell.roofFinish, name);
         (cell.roofColours[name] ??= []).push(finish.colour);
+        count(cell.flats, facts.flats?.variant ?? 'none');
+        if (facts.flats?.penthouse) cell.penthouse++;
+        count(cell.balcony, facts.balcony ? facts.balcony.kind : 'none');
+        if (!saw && shape === 'flat') {
+          count(cell.green, facts.green ?? 'none');
+          cell.flatRoofs++;
+          cell.solar += solarShare(region, {
+            pitched: false,
+            sub: feature.sub,
+            finish: finish.finish,
+            areaM2: facts.outline.areaM2,
+            newer: facts.age === 'modern',
+          });
+        }
       }
       return {
         row: row.id,

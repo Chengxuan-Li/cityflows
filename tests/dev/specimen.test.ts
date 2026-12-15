@@ -8,7 +8,8 @@ import {
 } from '../../dev/specimen/specimen';
 
 // TASK-545: the specimen towns are the same on every run, lie in their roofing region, and reach
-// the age bands their columns name wherever the rules allow.
+// the age bands their columns name wherever the rules allow; the new-flats cells (TASK-544) show
+// the look they name.
 describe('specimen city', () => {
   it('is deterministic', () => {
     expect(specimenXml('tile')).toBe(specimenXml('tile'));
@@ -37,7 +38,19 @@ describe('specimen city', () => {
           expect(facts.age).toBe(plot.column.age);
           bands.add(facts.age);
         }
+        const want = plot.cell?.want;
+        if (want && !unreached.includes(plot)) {
+          if (want.age) expect(facts.age).toBe(want.age);
+          if (want.variant) expect(facts.flats?.variant).toBe(want.variant);
+          if (want.penthouse) expect(facts.flats?.penthouse).toBe(true);
+          if (want.allTall) expect(facts.flats?.allTall).toBe(true);
+          if (want.green) expect(facts.green).toBeDefined();
+          if (want.balcony) expect(facts.balcony?.kind).toBe(want.balcony);
+          if (want.staggered) expect(facts.balcony?.staggered).toBe(true);
+        }
       });
       expect([...bands].sort()).toEqual(['modern', 'old', 'postwar']);
+      // Every new-flats cell is reached.
+      expect(unreached.filter((p) => p.cell)).toEqual([]);
     });
 });

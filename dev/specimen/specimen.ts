@@ -1,6 +1,7 @@
 import { localToLonLat } from '../../src/geo/projection';
 import { importOsm } from '../../src/importers/osm';
-import type { Age, Ground } from '../../src/render3d/facade-style';
+import type { BalconyKind } from '../../src/render3d/balconies';
+import type { Age, ApartmentVariant, Ground } from '../../src/render3d/facade-style';
 import type { RoofRegion } from '../../src/render3d/roof-finish';
 import type { City, RoofShape } from '../../src/schema';
 import { buildingFacts, type Facts } from './rules';
@@ -14,7 +15,8 @@ import { buildingFacts, type Facts } from './rules';
 // Age is not in the data: `ageOf` guesses it from the building's type, size, mapped roof and
 // material, and the neighbourhood, then its seed (a hash of its outline) picks. The age columns
 // move each building by at most a metre, in 10 cm steps, until the rules give the column's band;
-// a band no step reaches is reported as unreached.
+// a band no step reaches is reported as unreached. Rows with their own cells (TASK-544's new
+// flats) are nudged the same way until each cell's look comes up.
 
 type Tags = [string, string][];
 
@@ -45,6 +47,29 @@ export interface SpecimenRow {
   mapped: Tags;
   /** Every plot of the row is nudged until `groundOf` gives this. */
   ground?: Ground;
+  /** A row of its own cells in place of the columns: each plot the row's shape, no roof tags,
+   * nudged until the rules give the cell's look. */
+  cells?: SpecimenCell[];
+}
+
+/** What a plot is nudged toward: the rules' outputs it must show. */
+export interface Want {
+  age?: Exclude<Age, 'none'>;
+  /** TASK-544's new flats (`apartmentStyleOf`). */
+  variant?: ApartmentVariant;
+  penthouse?: boolean;
+  allTall?: boolean;
+  /** A green flat roof (`greenRoofOf`). */
+  green?: boolean;
+  /** Balconies (`balconyStyleOf`). */
+  balcony?: BalconyKind;
+  staggered?: boolean;
+}
+
+export interface SpecimenCell {
+  name: string;
+  note: string;
+  want: Want;
 }
 
 export const specimenRows: SpecimenRow[] = [
@@ -121,6 +146,47 @@ export const specimenRows: SpecimenRow[] = [
     mapped: [['building:material', 'concrete']],
   },
   {
+    id: 'flats',
+    name: 'New apartment blocks (TASK-544)',
+    building: 'apartments',
+    w: 34,
+    d: 15,
+    levels: 6,
+    landuse: 'residential',
+    shape: 'gabled',
+    mapped: [],
+    cells: [
+      {
+        name: 'Recessed bays',
+        note: 'variant recessed',
+        want: { age: 'modern', variant: 'recessed' },
+      },
+      {
+        name: 'Projecting frames',
+        note: 'variant projecting',
+        want: { age: 'modern', variant: 'projecting' },
+      },
+      {
+        name: 'Coloured panels',
+        note: 'variant panels',
+        want: { age: 'modern', variant: 'panels' },
+      },
+      { name: 'Floor bands', note: 'variant banded', want: { age: 'modern', variant: 'banded' } },
+      { name: 'Penthouse', note: 'penthouse wanted', want: { age: 'modern', penthouse: true } },
+      {
+        name: 'Tall windows throughout',
+        note: 'allTall',
+        want: { age: 'modern', allTall: true },
+      },
+      { name: 'Green roof', note: 'greenRoofOf', want: { age: 'modern', green: true } },
+      {
+        name: 'Staggered balconies',
+        note: 'deep, staggered',
+        want: { age: 'modern', balcony: 'deep', staggered: true },
+      },
+    ],
+  },
+  {
     id: 'mixed',
     name: 'Mixed use with shops',
     building: 'yes',
@@ -149,6 +215,20 @@ export const specimenRows: SpecimenRow[] = [
     mapped: [
       ['building:material', 'glass'],
       ['roof:material', 'gravel'],
+    ],
+  },
+  {
+    id: 'bigoffice',
+    name: 'Large office (rooftop plant)',
+    building: 'office',
+    w: 60,
+    d: 56,
+    levels: 7,
+    landuse: 'commercial',
+    shape: 'hipped',
+    mapped: [
+      ['building:material', 'concrete'],
+      ['roof:material', 'grass'],
     ],
   },
   {
@@ -266,6 +346,8 @@ export interface Plot {
   levels: number;
   heightM: number | undefined;
   tags: Tags;
+  /** The row's own cell in this column, if it has cells. */
+  cell?: SpecimenCell;
 }
 
 /** The plots and streets, in local metres (x east, y south) about the town's centre. */
@@ -274,7 +356,7 @@ export function specimenLayout() {
   const streets: number[] = [];
   const rowSpans: { row: SpecimenRow; north: number; south: number }[] = [];
   const largest = (row: SpecimenRow) =>
-    Math.max(...specimenColumns.map((c) => row.d * (c.scale ?? 1)));
+    row.cells ? row.d : Math.max(...specimenColumns.map((c) => row.d * (c.scale ?? 1)));
   const depth = specimenRows.reduce(
     (sum, row) => sum + labelRoomM + largest(row) + setbackM + 2 * streetGapM,
     0,
@@ -286,7 +368,12 @@ export function specimenLayout() {
     const south = front + setbackM + streetGapM;
     streets.push(y);
     rowSpans.push({ row, north, south: front + setbackM });
-    specimenColumns.forEach((column, j) => {
+    specimenColumns.forEach((plain, j) => {
+      const cell = row.cells?.[j];
+      // A row of cells keeps its shape in every column.
+      const column: SpecimenColumn = cell
+        ? { id: plain.id, name: cell.name, note: cell.note }
+        : plain;
       const scale = column.scale ?? 1;
       const d = Math.round(row.d * scale * 10) / 10;
       const w = Math.round(row.w * scale * 10) / 10;
@@ -315,6 +402,7 @@ export function specimenLayout() {
         levels,
         heightM,
         tags,
+        ...(cell && { cell }),
       });
     });
     y = south;
@@ -432,10 +520,21 @@ function importXml(xml: string, region: RoofRegion): City {
   };
 }
 
-/** Whether a plot's facts meet its column's age and its row's street storey. */
-const meets = (plot: Plot, facts: Pick<Facts, 'age' | 'ground'>) =>
-  (!plot.column.age || facts.age === plot.column.age) &&
-  (!plot.row.ground || facts.ground === plot.row.ground);
+/** Whether a plot's facts meet its column's age (or its cell's look) and its row's street
+ * storey. */
+const meets = (plot: Plot, facts: Facts) => {
+  const want: Want = plot.cell?.want ?? (plot.column.age ? { age: plot.column.age } : {});
+  return (
+    (!want.age || facts.age === want.age) &&
+    (!plot.row.ground || facts.ground === plot.row.ground) &&
+    (!want.variant || facts.flats?.variant === want.variant) &&
+    (!want.penthouse || facts.flats?.penthouse === true) &&
+    (!want.allTall || facts.flats?.allTall === true) &&
+    (!want.green || !!facts.green) &&
+    (!want.balcony || facts.balcony?.kind === want.balcony) &&
+    (!want.staggered || facts.balcony?.staggered === true)
+  );
+};
 
 /** The plot each building of the city stands on, by its footprint's centre. */
 export function plotFeatures(city: City) {

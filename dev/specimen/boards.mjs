@@ -160,12 +160,40 @@ const style = `
   .sw { display: inline-block; width: 10px; height: 10px; border: 1px solid #0006; vertical-align: -1px; margin-right: 2px; }
   .muted { color: #59636b; }
   .miss { color: #a1260d; font-weight: bold; }
+  .new { color: #0b5d4b; }
 `;
 
 function accessoryText(accessories, props) {
   const parts = Object.entries(accessories).map(([k, n]) => (n > 1 ? `${n} ${k}s` : k));
   if (props) parts.push(`${props} roof props`);
   return parts.length ? parts.join(', ') : 'nothing on the roof';
+}
+
+/** TASK-544's outputs on a building: new flats' facade and penthouse, balconies, a green roof,
+ * solar on a flat roof, the big rooftop plant. */
+function newText(l) {
+  const f = l.facts,
+    r = l.roof,
+    parts = [];
+  if (f.flats)
+    parts.push(
+      `flats <b>${f.flats.variant}</b> accent ${f.flats.accent}${f.flats.allTall ? ', tall windows throughout' : ''}`,
+    );
+  if (r.penthouse) parts.push(`penthouse ${r.penthouse.w}×${r.penthouse.d} m`);
+  else if (f.flats?.penthouse) parts.push('penthouse does not fit');
+  if (l.balconies)
+    parts.push(
+      `${l.balconies.count} ${l.balconies.kind} balconies${l.balconies.staggered ? ' staggered' : ''} (${l.balconies.railing})`,
+    );
+  else if (f.balcony) parts.push(`${f.balcony.kind} balconies: no bay fits`);
+  if (r.green) parts.push(`<b>green roof</b> ${r.green}`);
+  if (r.plant)
+    parts.push(
+      `plant: ${[r.plant.plantRoom && 'plant room', `${r.plant.handlers} air handlers`, r.plant.towers && `${r.plant.towers} cooling towers`].filter(Boolean).join(', ')}`,
+    );
+  if (r.solar)
+    parts.push(`PV ${Math.round(r.solar.share * 100)}%${r.solar.drawn ? ': drawn' : ''}`);
+  return parts.length ? `<span class="new">${parts.join(' · ')}</span>` : '';
 }
 
 /** A building's label: the rules' outputs, then the inputs that differ by plot. */
@@ -177,10 +205,12 @@ function label(l, unreached, short = false) {
       ? `<span class="miss">${ageWords[f.age]} (${ageWords[unreached].toLowerCase()} not reached)</span>`
       : `<b>${ageWords[f.age]}</b>`;
   const lines = [
-    `${age} · ${f.ground === 'none' ? 'no street storey' : f.ground}${f.shutters ? ' · shutters' : ''}${f.industrial ? ' · industrial' : ''}`,
+    `${l.cell ? `<u>${esc(l.cell)}</u>: ` : ''}${age} · ${f.ground === 'none' ? 'no street storey' : f.ground}${f.shutters ? ' · shutters' : ''}${f.industrial ? ' · industrial' : ''}`,
     `walls <i class="sw" style="background:${hex(f.wall.colour)}"></i>${f.wall.material}${f.wall.mapped ? ' (mapped)' : ''} · windows ${f.kind}`,
     `roof ${r.shape} <span class="muted">${r.source}</span> · <i class="sw" style="background:${hex(r.colour)}"></i>${r.finish}${r.fallback ? ` <span class="miss">(${esc(r.fallback)})</span>` : ''}`,
   ];
+  const added = newText(l);
+  if (added) lines.push(added);
   if (!short) {
     lines.push(accessoryText(r.accessories, r.props));
     const tags = l.inputs.tags.map(([k, v]) => `${k}=${v}`).join(' ');
@@ -195,7 +225,7 @@ function label(l, unreached, short = false) {
 /** The board: the canvas, its headings and a label at every building's street front. */
 async function board(region, night) {
   const width = 3600,
-    height = 3400;
+    height = 4300;
   const town = await openTown(region, { width, height });
   const { page, canvas } = town;
   await page.evaluate(
@@ -234,9 +264,8 @@ async function board(region, night) {
     ]),
   );
   const rowOf = Object.fromEntries(report.rows.map((r) => [r.id, r]));
-  const misses = report.labels.filter(
-    (l) => columnAge[l.column] && l.facts.age !== columnAge[l.column],
-  );
+  const ageOf = (l) => (l.cell ? undefined : columnAge[l.column]);
+  const misses = report.labels.filter((l) => ageOf(l) && l.facts.age !== ageOf(l));
   const html = `<!doctype html><style>${style}
     .wrap { position: relative; width: ${width}px; height: ${height}px; }
     .wrap > img { position: absolute; inset: 0; }
@@ -259,18 +288,18 @@ async function board(region, night) {
   ${report.rowSpans
     .map(
       (s, i) =>
-        `<div class="row" style="left:${rowsAt[i].x - 10}px; top:${rowsAt[i].y}px"><b>${esc(rowOf[s.row].name)}</b><br><span class="muted">building=${esc(rowOf[s.row].building)}</span></div>`,
+        `<div class="row" style="left:${rowsAt[i].x - 10}px; top:${rowsAt[i].y}px"><b>${esc(rowOf[s.row].name)}</b><br><span class="muted">building=${esc(rowOf[s.row].building)}${rowOf[s.row].cells ? '<br>own columns, named on each label' : ''}</span></div>`,
     )
     .join('')}
   ${report.labels
     .map(
       (l, i) =>
-        `<div class="lab" style="left:${fronts[i].x}px; top:${fronts[i].y}px">${label(l, columnAge[l.column])}</div>`,
+        `<div class="lab" style="left:${fronts[i].x}px; top:${fronts[i].y}px">${label(l, ageOf(l))}</div>`,
     )
     .join('')}
   <div class="legend">
-    <b>Reading a label.</b> Line 1: age band (ageOf) · street storey (groundOf) · shutters (hasShutters). Line 2: wall material and colour (wallFinish, as wallStyle packs them for the shader; "mapped" where building:material or building:colour won) · facade kind (facadeKind: plain, ribbon, curtain, stone). Line 3: roof as drawn (mapped roof:shape, a guess by guessRoof or sawtoothOf, else the default flat) · finish and colour (roofFinish). Line 4: roof accessories (roofAccessories) or flat-roof props (rooftopProps). Then the inputs: footprint, height, mapped storeys, built share round the plot (builtShare; 0.4 counts as a dense centre), commercial land, and the plot's tags.
-    <br><b>Age is not in the data.</b> ageOf guesses it from the building type, a mapped glass or concrete finish, a mapped pitched roof, footprint, height and built share, then the building's seed (a hash of its outline) picks. The Old, Post-war and Modern columns move each building by at most 1 m in 10 cm steps until ageOf gives the column's band.
+    <b>Reading a label.</b> Line 1: age band (ageOf) · street storey (groundOf) · shutters (hasShutters). Line 2: wall material and colour (wallFinish, as wallStyle packs them for the shader; "mapped" where building:material or building:colour won) · facade kind (facadeKind: plain, ribbon, curtain, stone). Line 3: roof as drawn (mapped roof:shape, a guess by guessRoof or sawtoothOf, else the default flat) · finish and colour (roofFinish). <span class="new">Green line (TASK-544):</span> a new block's facade (apartmentStyleOf) and penthouse (penthouseOf), balconies (balconyStyleOf, balconyPlan), a green roof (greenRoofOf), the big rooftop plant (largePlantOf), solar on a flat roof (solarShare: the chance; "drawn" where rooftopProps laid panel rows). Next line: roof accessories (roofAccessories; solar there is drawn arrays) or flat-roof props (rooftopProps). Then the inputs: footprint, height, mapped storeys, built share round the plot (builtShare; 0.4 counts as a dense centre), commercial land, and the plot's tags.
+    <br><b>Age is not in the data.</b> ageOf guesses it from the building type, a mapped glass or concrete finish, a mapped pitched roof, footprint, height and built share, then the building's seed (a hash of its outline) picks. The Old, Post-war and Modern columns move each building by at most 1 m in 10 cm steps until ageOf gives the column's band; the new apartment row moves each until the rules give its cell's look.
     ${misses.length ? `<br><span class="miss">Not reached by any step:</span> ${misses.map((l) => `${esc(rowOf[l.row].name)} × ${l.column}`).join('; ')}.` : ''}
   </div></div>`;
   await compose(join(out, `board-${region}${night ? '-night' : ''}.png`), html, width);
@@ -323,9 +352,9 @@ async function rows(region) {
           },
         })
       ).toString('base64');
-      const age = ['old', 'postwar', 'modern'].includes(l.column) ? l.column : undefined;
+      const age = !l.cell && ['old', 'postwar', 'modern'].includes(l.column) ? l.column : undefined;
       cells.push(
-        `<figure><img src="data:image/png;base64,${image}"><figcaption><b>${esc(name[l.column])}</b><br>${label(l, age, true)}</figcaption></figure>`,
+        `<figure><img src="data:image/png;base64,${image}"><figcaption><b>${esc(l.cell ?? name[l.column])}</b><br>${label({ ...l, cell: undefined }, age, true)}</figcaption></figure>`,
       );
     }
     strips.push(
@@ -375,7 +404,10 @@ async function relations(region) {
          <div class="k">windows</div>${bar(c.kind, c.n, null, tones)}
          <div class="k">street storey</div>${bar(c.ground, c.n, null, tones)}${c.shutters ? `<div class="muted">shutters on ${Math.round((100 * c.shutters) / c.n)}%</div>` : ''}
          <div class="k">roof shape</div>${bar(c.roofShape, c.n, null, tones)}
-         <div class="k">roof finish</div>${bar(c.roofFinish, c.n, c.roofColours, tones)}`
+         <div class="k">roof finish</div>${bar(c.roofFinish, c.n, c.roofColours, tones)}
+         ${c.flats ? `<div class="k">new flats' facade</div>${bar(c.flats, c.n, null, tones)}${c.penthouse ? `<div class="muted">penthouse wanted on ${Math.round((100 * c.penthouse) / c.n)}%</div>` : ''}` : ''}
+         ${c.balcony ? `<div class="k">balconies</div>${bar(c.balcony, c.n, null, tones)}` : ''}
+         ${c.flatRoofs ? `<div class="k">flat roofs: green</div>${bar(c.green, c.flatRoofs, null, tones)}<div class="muted">solar chance on a flat roof ${Math.round((100 * c.solar) / c.flatRoofs)}%</div>` : ''}`
       : '<div class="muted none">never</div>';
   const html = `<!doctype html><style>${style}
     body { padding: 24px; width: 2100px; }
@@ -388,7 +420,7 @@ async function relations(region) {
     .chips { margin-right: 6px; }
     .none { padding-top: 30px; text-align: center; }
   </style><h1>Use × age → what the rules choose: ${esc(region)} region</h1>
-  <p>Each row's base specimen (its Old column plot, no roof tags) moved in 10 cm steps to ${data.rows[0].n} positions, so its seed varies; every outcome is a call to the rule functions (ageOf, groundOf, hasShutters, wallFinish via wallStyle, facadeKind, guessRoof, sawtoothOf, roofFinish), counted by the age band ageOf gave. Swatches: the colours drawn. Windows: the facade kind (plain windows follow the age band: tall narrow windows in surrounds when old, ribbon windows post-war, storey-high glazing when modern).</p>
+  <p>Each row's base specimen (its Old column plot, no roof tags) moved in 10 cm steps to ${data.rows[0].n} positions, so its seed varies; every outcome is a call to the rule functions (ageOf, groundOf, hasShutters, wallFinish via wallStyle, facadeKind, guessRoof, sawtoothOf, roofFinish; with TASK-544 apartmentStyleOf, balconyStyleOf, greenRoofOf, solarShare), counted by the age band ageOf gave. Swatches: the colours drawn. Windows: the facade kind (plain windows follow the age band: tall narrow windows in surrounds when old, ribbon windows post-war, storey-high glazing when modern).</p>
   <table><colgroup><col style="width:190px"><col style="width:190px">${bands.map(() => '<col>').join('')}</colgroup>
   <tr><th>Use</th><th>Age band share</th>${bands.map((b) => `<th>${ageWords[b]}</th>`).join('')}</tr>
   ${data.rows
