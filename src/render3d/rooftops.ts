@@ -254,6 +254,29 @@ export interface RoofItem {
   d: number;
   gapM: number;
 }
+/** TASK-543: the clearance the model city keeps round each prop on a flat roof, in metres. */
+export const roofClearanceM = 0.6;
+
+/** Whether two props' footprints (rectangles `w` along `angle` by `d`, as the props are turned
+ * about the vertical) come within `gap` of each other: the separating-axis test on their four
+ * edge directions. */
+export function itemsOverlap(a: RoofItem, b: RoofItem, gap: number) {
+  const axes = [a.angle, b.angle].flatMap((t) => [
+    { x: Math.cos(t), y: -Math.sin(t) },
+    { x: Math.sin(t), y: Math.cos(t) },
+  ]);
+  const reach = (o: RoofItem, n: P) => {
+    const u = { x: Math.cos(o.angle), y: -Math.sin(o.angle) },
+      v = { x: Math.sin(o.angle), y: Math.cos(o.angle) };
+    return (
+      (Math.abs(u.x * n.x + u.y * n.y) * o.w) / 2 + (Math.abs(v.x * n.x + v.y * n.y) * o.d) / 2
+    );
+  };
+  return axes.every(
+    (n) => Math.abs((b.x - a.x) * n.x + (b.y - a.y) * n.y) < reach(a, n) + reach(b, n) + gap - 1e-9,
+  );
+}
+
 /** The key of a building piece's roof plan: its outline's first corner, its corners and its height. */
 export const roofPlanKey = (ring: readonly P[], heightM: number) =>
   `${ring[0]!.x.toFixed(2)},${ring[0]!.y.toFixed(2)},${ring.length},${heightM}`;
@@ -339,6 +362,11 @@ export function rooftopProps(
       // against).
       const onRoof = (p: P, angle: number, w: number, d: number, gapM: number) =>
         plan.items.push({ x: p.x, y: p.y, angle, w, d, gapM });
+      // TASK-543: in the model city each prop keeps its footprint and a clearance round it from
+      // every prop placed before it (the diorama's props stand as they always have).
+      const roomFor = (p: P, angle: number, w: number, d: number, gap = roofClearanceM) =>
+        !model ||
+        plan.items.every((o) => !itemsOverlap({ x: p.x, y: p.y, angle, w, d, gapM: 0 }, o, gap));
       const busy = 0.3 + 1.4 * commercial(c.x, c.y);
       let k = seed * 101 + heightM;
       const rand = () => hash(k++);
@@ -429,6 +457,7 @@ export function rooftopProps(
         }
         if (!p) continue;
         const angle = square(p) + (rand() < 0.5 ? 0 : Math.PI / 2);
+        if (!roomFor(p, angle, w, d)) continue;
         blocks.add(up(p.x, roofY, p.y), angle, up(w, h, d), UNIT[Math.floor(rand() * UNIT.length)]);
         onRoof(p, angle, w, d, 0.25);
       }
@@ -436,8 +465,10 @@ export function rooftopProps(
         const p = spot(4.5);
         if (p) {
           const size = up(3 + rand() * 2.5, 2.8 + rand() * 0.8, 3 + rand() * 1.5);
-          blocks.add(up(p.x, roofY, p.y), square(p), size, glass ? 0x2f3237 : 0xc9c5bc);
-          onRoof(p, square(p), size.x, size.z, 0);
+          if (roomFor(p, square(p), size.x, size.z)) {
+            blocks.add(up(p.x, roofY, p.y), square(p), size, glass ? 0x2f3237 : 0xc9c5bc);
+            onRoof(p, square(p), size.x, size.z, 0);
+          }
         }
       }
       // On the model city's roofs: skylights over the stair and the rooms under the roof, and
@@ -450,7 +481,7 @@ export function rooftopProps(
           const w = 1.2 + rand() * 1.2,
             d = 1.2 + rand() * 1.8;
           const p = spot(Math.hypot(w, d) / 2 + 0.8);
-          if (!p || !away(p, Math.hypot(w, d) / 2 + 0.4)) continue;
+          if (!p || !away(p, Math.hypot(w, d) / 2 + 0.4) || !roomFor(p, square(p), w, d)) continue;
           const angle = square(p);
           blocks.add(up(p.x, roofY, p.y), angle, up(w, 0.35, d), 0xc9c5bc);
           blocks.add(up(p.x, roofY + 0.35, p.y), angle, up(w - 0.12, 0.08, d - 0.12), 0x3b4652);
@@ -471,7 +502,7 @@ export function rooftopProps(
           const ends = [-1, 1].flatMap((e) =>
             [-0.9, 0.9].map((dz) => ({ x: c.x + (e * w) / 2, y: c.y + dz })),
           );
-          if (!ends.every((p) => fits(p, 0.6) && away(p, 0.4))) continue;
+          if (!ends.every((p) => fits(p, 0.6) && away(p, 0.4)) || !roomFor(c, 0, w, 1.7)) continue;
           const rise = Math.sin(tilt) * 0.85;
           blocks.add(
             up(c.x, roofY + 0.25 + rise, c.y),
@@ -522,6 +553,7 @@ export function rooftopProps(
             const len = Math.min(12, a1 - 4 - pa);
             const centre = at(pa + len / 2, pb);
             if (![at(pa, pb), at(pa + len, pb), centre].every((p) => fits(p, 1.2))) continue;
+            if (!roomFor(centre, axis, len, 1.8)) continue;
             blocks.add(up(centre.x, roofY, centre.y), axis, up(len, 0.35, 1.8), 0xb7b4ad);
             blocks.add(
               up(centre.x, roofY + 0.35, centre.y),
@@ -541,7 +573,7 @@ export function rooftopProps(
             d = 1.5 + rand() * 0.8,
             h = 1.1 + rand() * 0.6;
           const p = spot(Math.hypot(w, d) / 2 + 1);
-          if (!p || !away(p, Math.hypot(w, d) / 2 + 0.6)) continue;
+          if (!p || !away(p, Math.hypot(w, d) / 2 + 0.6) || !roomFor(p, axis, w, d)) continue;
           blocks.add(up(p.x, roofY, p.y), axis, up(w, h, d), UNIT[Math.floor(rand() * 3)]);
           for (const f of [-0.25, 0.25])
             tanks.add(
@@ -558,8 +590,11 @@ export function rooftopProps(
           if (!p || !away(p, 0.6)) continue;
           const r = 0.12 + rand() * 0.12,
             h = 0.6 + rand() * 0.8;
+          // Its cowl, 1.8 times the pipe, is its footprint.
+          if (!roomFor(p, 0, r * 3.6, r * 3.6)) continue;
           tanks.add(up(p.x, roofY, p.y), 0, up(r, h, r), 0x8d9196);
           caps.add(up(p.x, roofY + h, p.y), 0, up(r * 1.8, 0.25, r * 1.8), 0x777b80);
+          onRoof(p, 0, r * 3.6, r * 3.6, 0);
           n--;
         }
       }
@@ -572,10 +607,12 @@ export function rooftopProps(
         rand() < 0.28
       ) {
         const p = spot(3.5);
-        if (p) {
-          const r = 1.5 + rand() * 0.8,
-            h = 2.6 + rand() * 1.2,
-            legs = 1.8;
+        const r = p ? 1.5 + rand() * 0.8 : 0,
+          h = p ? 2.6 + rand() * 1.2 : 0,
+          legs = 1.8;
+        // Its legs stand 0.6 r out from its centre: the drum, 2 r across, is its footprint.
+        if (p && roomFor(p, 0, 2 * r, 2 * r)) {
+          if (model) onRoof(p, 0, 2 * r, 2 * r, 0);
           for (const [dx, dz] of [
             [-1, -1],
             [1, -1],

@@ -189,13 +189,14 @@ export const accessoryRadiusM = 800;
 
 /** The model city's roof over `source` (TASK-541): its guessed roof where it gets one, returned;
  * and, within `accessoryRadiusM` of `centre`, the accessories on that or on its mapped pitched
- * roof, into `parts`. */
+ * roof, into `parts` (TASK-543: and their footprints, one list per roof, into `footprints`). */
 export function modelRoof(
   source: RoofSource,
   region: RoofRegion,
   sun: 1 | -1,
   parts: Parts,
   centre: { x: number; y: number },
+  footprints?: { x: number; z: number }[][][],
 ) {
   const guessed = guessedRoof(source, region);
   const { piece, outline } = source;
@@ -221,7 +222,7 @@ export function modelRoof(
   }
   if (triangles && shape) {
     parts.seed = buildingSeed(piece.rings[0]!);
-    roofAccessories(
+    const placed = roofAccessories(
       {
         triangles,
         shape,
@@ -234,6 +235,7 @@ export function modelRoof(
       region,
       parts,
     );
+    footprints?.push(placed);
   }
   return guessed;
 }
