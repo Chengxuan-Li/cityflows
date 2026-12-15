@@ -139,7 +139,7 @@ import { pileGround, SnowPiles } from './snow-banks';
 import { RoofSnow } from './roof-snow';
 import { looks, type Element } from './style-looks';
 import { crownTwins, type CrownTwins } from './crowns';
-import { accessoryRadiusM, guessedRoofs } from './guessed-roofs';
+import { guessedRoofs } from './guessed-roofs';
 import { roofRegion } from './roof-finish';
 import { grassPalette, setGrass } from './grass';
 import { groundCoverParts, groveDensity, modelShrub, type groundCover } from './ground-cover';
@@ -160,7 +160,7 @@ import { fallsAt, weatherLight, weatherOf } from './weather';
 import { Clouds } from './clouds';
 import { Precipitation } from './precipitation';
 import { rooftopProps } from './rooftops';
-import { balconies } from './balconies';
+import { balconies, balconyRadiusM } from './balconies';
 import { greeneryParts, type greenery } from './greenery';
 import { detailRanges, projector3D, sceneHeights } from './debug-scene';
 
@@ -1245,13 +1245,12 @@ export class Scene3D {
       });
       const group = new Group().add(roofs.group, plants.group);
       if (guessed) group.add(guessed.group);
-      // TASK-544: balconies on the model city's residential facades, as near as the roofs'
-      // accessories.
+      // TASK-544: balconies on the model city's residential facades, near the camera.
       const balconyParts = extras?.guessedRoofs
         ? balconies(
             this.geometry.context.roofs,
             centre,
-            accessoryRadiusM,
+            balconyRadiusM,
             this.roofRegion(),
             this.roofSun(),
           )
