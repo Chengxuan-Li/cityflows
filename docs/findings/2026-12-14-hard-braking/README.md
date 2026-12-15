@@ -54,6 +54,9 @@ the line, `reservationAcceleration`), so the car brakes for a line its junction 
   (no other override lowered its acceleration) and keeps its acceleration without the line: the
   same obstacles less the line. After `intersections.resolve()`, a marked car now granted (or on
   a continuation) takes that acceleration. No path is walked; only marked cars are revisited.
+  The other stops it keeps include the virtual rears a car brakes for at its line: a yielded-to
+  car's, a leaving bus's and an origin's courtesy gap. Without them a car granted in the step
+  drove into the space it had just left a bus (T452's let-out, 45.9 s against at most 20 s).
 - A red light ahead. On a movement, or granted towards one, a car whose route takes a movement
   from the next lane that shows red (`intersections.red`) brakes for that lane's line with
   `stopAcceleration` (TASK-443), from within its comfortable braking distance plus the decision
@@ -88,6 +91,10 @@ before the line; and the limit drops with a test that separates chaos from cause
   overlap, no more speed changes harder than -9 m/s², at least 95 % of the completed trips, no more
   failed trips or respawns; off equals the default.
 - T443's defaults test names the new option.
+- T22's zone clamp, also with anticipation: with the same-step grant the turning car enters its
+  movement a step earlier, so the through car departs a step earlier (100 s, not 104 s) to meet
+  it there; the clamp holds it at the zone (one zone stop), both trips complete, and the zones are
+  sampled for 20 steps. The flag-off case is as it was.
 - `npm run check`: exit 0 (453 test files passed, 1 skipped; 3,179 tests passed, 5 skipped).
 
 ## 5. A let-out held up by grants that cannot be used (flag off too)

@@ -1194,7 +1194,8 @@ function createRun({
           obstacle = stopAt;
           leaderSpeed = 0;
         }
-        // The stop is the ungranted line alone; `beyond` takes the nearest other standing stop.
+        // The stop is the ungranted line alone; `beyond` takes the nearest other standing stop or
+        // virtual rear (a yielded-to car's, a leaving bus's, an origin's courtesy gap).
         const lineOnly =
           anticipate &&
           !!lane &&
@@ -1358,6 +1359,7 @@ function createRun({
             busRear < Infinity ? busRear : Infinity,
           );
           limit[id] = Math.min(limit[id]!, Math.max(position, virtualRear - idm.minGapM));
+          beyond = Math.min(beyond, virtualRear);
           acceleration[id] = Math.min(
             acceleration[id]!,
             Math.max(
@@ -1375,6 +1377,7 @@ function createRun({
         const courtesy = lane ? originCourtesy.hold(id) : null;
         if (courtesy) {
           limit[id] = Math.min(limit[id]!, courtesy.frontM);
+          beyond = Math.min(beyond, courtesy.frontM + idm.minGapM);
           acceleration[id] = Math.min(
             acceleration[id]!,
             Math.max(
