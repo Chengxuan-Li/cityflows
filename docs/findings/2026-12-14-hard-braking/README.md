@@ -8,8 +8,8 @@ produces them, and have cars plan those stops without overlapping.
 
 ## Where it stands
 
-Behind `simParams.driver.anticipation` (off by default; off, the engine hashes as before), on a 3 km
-window of the region (w3-3), 07:00 to 07:30:
+Behind `simParams.driver.anticipation` (on by default since 2026-12-15; off, the engine hashes as
+before), on a 3 km window of the region (w3-3), 07:00 to 07:30:
 
 | | off | on |
 |---|---|---|
@@ -124,3 +124,44 @@ failure (38.4 s) without the fix.
 Checks: the six hash places hash as before the fix, flag off (the reference) and flag on, with no
 failed or gridlocked trip and no overlap; type checks, lint and format clean; the unit suite: 3,181
 tests passed, 5 skipped; the build.
+
+## 6. On by default
+
+At the six hash places (15 sim minutes each), anticipation off -> on, with the let-out fix and the
+virtual rears in:
+
+| place | completed | speed changes harder than -6 m/s² | hardest (m/s²) |
+|---|---|---|---|
+| luebeck | 109 -> 111 | 1,587 -> 265 | -162 -> -151 |
+| luebeck-region-w1-2 | 91 -> 91 | 448 -> 303 | -183 -> -88 |
+| luebeck-region-w3-3 | 359 -> 387 | 8,755 -> 2,373 | -161 -> -155 |
+| munich | 133 -> 133 | 928 -> 336 | -174 -> -167 |
+| sindelfingen | 26 -> 26 | 43 -> 7 | -76 -> -13 |
+| zurich-airport | 162 -> 166 | 2,358 -> 1,017 | -309 -> -248 |
+
+No failed or gridlocked trip, no respawn and no overlap anywhere, either way. Off hashes as the
+reference; the new default's hashes are in the commit that made it.
+
+When this branch meets others, the pins (T46, T67, the six places) are recomputed on the merged tree,
+not taken from either side. The traffic agent's simView heights fix (509ab89e, ramps and bridges)
+may move the engine hashes in luebeck, w3-3, munich and sindelfingen on its own.
+
+T12's claim that a second ring lane carries more when saturated held at 240 trips a pair only
+because 240 saturated the one-lane ring. With anticipation it flows there, and ties the two-lane
+ring. Mean delay (s) on T12's grid, off -> on:
+
+| per pair | signal | one-lane ring | two-lane ring |
+|---|---|---|---|
+| 40 | 32.3 -> 32.3 | 15.2 -> 14.0 | 15.5 -> 14.0 |
+| 240 | 50.2 -> 50.6 | 60.9 -> 25.2 | 27.8 -> 25.4 |
+| 320 | 52.0 -> 55.0 | 283.8 -> 124.6 | 29.8 -> 25.1 |
+| 400 | 52.1 -> 48.9 | 118.6 -> 157.8 | 48.8 -> 27.9 |
+
+T12 now checks the saturated claim at 320 a pair, for both settings. The signal at 320 (52.0 ->
+55.0) and the one-lane ring at 400 (118.6 -> 157.8) are single runs; the saturated one-lane ring
+swings widely flag off as well (283.8 at 320, 118.6 at 400), and both read as within noise unless
+repeats say otherwise. No trip failed or gridlocked in any of them.
+
+Re-pinned for the default: T46's town (207 trips; mean travel time 138.36 -> 137.86 s), T67's
+hashes. priority-heads' "option off equals the run before it" turns anticipation off with the other
+options it predates.

@@ -35,10 +35,11 @@ const before = {
     // Phase 3's downstream lane choice saves 0.5 vehicle-seconds across the same 207 trips.
     // TASK-165: exit storage beyond the exit crosswalk costs 0.06 s per trip on the town.
     // TASK-204: changes off the planned lane that prepare for a later turn add 0.008 s per trip.
+    // TASK-523: anticipation (on by default) saves 0.5 s per trip.
     completed: 207,
-    meanTravelTimeS: 138.36038647343,
-    meanDelayS: 45.340135944364185,
-    hash: 2840132711,
+    meanTravelTimeS: 137.86135265700491,
+    meanDelayS: 44.8411021279391,
+    hash: 2581233588,
     trips: 414,
   },
 };

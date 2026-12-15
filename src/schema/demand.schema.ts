@@ -124,7 +124,7 @@ export const simParamsSchema = z
     driver: z.object({
       stopLineBraking: z.boolean().default(true),
       signalLineBraking: z.boolean().default(true),
-      anticipation: z.boolean().default(false),
+      anticipation: z.boolean().default(true),
       waitingHeadKeepsClaim: z.boolean().default(false),
       letWaitingHeadIn: z.boolean().default(true),
     }),

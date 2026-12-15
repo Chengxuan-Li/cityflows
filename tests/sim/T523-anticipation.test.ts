@@ -6,10 +6,10 @@ import { createVehicleProfiles } from '../../src/sim/vehicle';
 import { limit } from '../timeouts';
 import { setup } from './fixtures';
 
-// TASK-523 (hard braking): with `driver.anticipation` a car plans its stops. It drives on as
-// granted when the junction lets it in during the step it braked for its line, brakes ahead for a
-// red light past a short lane, a blocked exit and a lower limit, and so brakes harder than 9 m/s²
-// less often than without, while no car overlaps the one ahead and no trip is lost.
+// TASK-523 (hard braking): with `driver.anticipation` (on by default) a car plans its stops. It
+// drives on as granted when the junction lets it in during the step it braked for its line and
+// brakes ahead for a red light past a short lane, and so brakes harder than 9 m/s² less often than
+// without, while no car overlaps the one ahead and no trip is lost.
 
 const profiles = createVehicleProfiles(DEFAULT_SIM_PARAMS);
 
@@ -77,7 +77,7 @@ test.each(['grid5x5', 'town'] as const)(
   limit(300_000),
 );
 
-test('T523 anticipation off is the engine as before', () => {
+test('T523 anticipation is on by default', () => {
   const { city, scenario, trips } = workload('town');
   const hash = (params: object) => {
     const engine = createEngine();
@@ -85,5 +85,5 @@ test('T523 anticipation off is the engine as before', () => {
     engine.step(6000);
     return engine.stateHash();
   };
-  expect(hash({ driver: { ...DEFAULT_SIM_PARAMS.driver, anticipation: false } })).toBe(hash({}));
+  expect(hash({ driver: { ...DEFAULT_SIM_PARAMS.driver, anticipation: true } })).toBe(hash({}));
 });

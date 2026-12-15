@@ -128,7 +128,13 @@ test('T12 the grid drains cross traffic round a one-lane and a two-lane central 
   expect(editor.apply({ kind: 'editRoundabout', nodeId: 'n:13', ringLanes: 2 }).ok).toBe(true);
   const two = editor.city;
   const delays: Record<string, number> = {};
-  for (const perPair of [40, 240])
+  // TASK-523: 320 trips a pair saturate the one-lane ring; 240 did until anticipation (on by
+  // default) let it flow. Mean delay (s), anticipation off -> on:
+  //   per pair   signal        one lane        two lanes
+  //   40         32.3 -> 32.3  15.2 -> 14.0    15.5 -> 14.0
+  //   240        50.2 -> 50.6  60.9 -> 25.2    27.8 -> 25.4
+  //   320        52.0 -> 55.0  283.8 -> 124.6  29.8 -> 25.1
+  for (const perPair of [40, 320])
     for (const [name, city] of [
       ['plain', plain],
       ['one', one],
@@ -147,5 +153,5 @@ test('T12 the grid drains cross traffic round a one-lane and a two-lane central 
     }
   // At low demand the roundabout beats the signal; when saturated, its second lane carries more.
   expect(delays.one40).toBeLessThan(delays.plain40!);
-  expect(delays.two240).toBeLessThan(delays.one240!);
+  expect(delays.two320).toBeLessThan(delays.one320!);
 });
