@@ -501,6 +501,8 @@ export function buildFootbridges(...args: Parameters<typeof buildFootbridgesStep
  * place (TASK-523). */
 export function* buildFootbridgesSteps(city: CompiledCity, source: CityGeometry, heights: Heights) {
   const m = yield* modelSteps(city, source, heights);
+  // TASK-523 (Phase E): the parts named, for test builds' stage log.
+  yield 'model';
   let done = 0;
   const size = footbridgeSize;
   const ground = (p: Vec2) => heights.terrain.groundAt(p.x, p.y);
@@ -799,6 +801,7 @@ export function* buildFootbridgesSteps(city: CompiledCity, source: CityGeometry,
     });
     if (handrail?.includes('center')) centreRail(way);
   }
+  yield 'bridges';
   // TASK-275: stair flights off the decks carry their mapped handrails on the sides it names.
   for (const way of m.flights) {
     if (++done % 32 === 0) yield;
@@ -824,6 +827,7 @@ export function* buildFootbridgesSteps(city: CompiledCity, source: CityGeometry,
   // link in 1 m steps, a step is open when its centre line and both edges (0.1 m in) are; the
   // paving is cut square to the link where open runs begin and end.
   const top = size.canopyM + size.lightCanopyDepthM;
+  yield 'flights';
   for (const way of [...m.bridges.filter((w) => w.covered), ...m.coveredGround]) {
     if (++done % 32 === 0) yield;
     const { shape, z } = way;

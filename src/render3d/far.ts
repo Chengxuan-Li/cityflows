@@ -348,6 +348,8 @@ export function* buildFarLayerSteps(
       buildings.facing(c[1], c[2], r1, fx, 0.01, fz);
     }
   }
+  // TASK-523 (Phase E): the parts named, for test builds' stage log.
+  yield 'buildings';
   const roads = new Batch(false);
   colour.setHex(style.asphalt);
   for (const road of city.roads) {
@@ -359,9 +361,9 @@ export function* buildFarLayerSteps(
     for (const p of ring) roads.vertex(p.x, terrain.groundAt(p.x, p.y) - 0.012, p.y, mid, colour);
     for (const [a, b, c] of cap(ring)) roads.facing(first + a!, first + b!, first + c!, 0, 1, 0);
   }
-  yield;
+  yield 'roads';
   const buildingGeometry = buildings.geometry();
-  yield;
+  yield 'geometry';
   return {
     buildings: buildingGeometry,
     roads: roads.geometry(),

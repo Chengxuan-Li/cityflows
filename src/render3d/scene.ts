@@ -1131,7 +1131,11 @@ export class Scene3D {
     // TASK-523 (Phase E): what is in the scene so far uploaded now, a share a step, so the GPU
     // process takes it in while the rest is built rather than in the first frame.
     yield* this.uploadBuiltSteps();
-    const footbridges = yield* buildFootbridgesSteps(city, renderedSource, geometry.heights);
+    stage('uploads');
+    const footbridges = yield* stagedSteps(
+      buildFootbridgesSteps(city, renderedSource, geometry.heights),
+      (label) => stage(`footbridges ${label}`),
+    );
     this.footbridges = footbridges.group;
     this.bankCuts = footbridges.opensGround;
     this.inBankCut = footbridges.inCut;
@@ -1174,10 +1178,12 @@ export class Scene3D {
     yield;
     const wide = this.wideSurroundings();
     const wideGround = wide ? yield* this.wideGroundSteps() : undefined;
+    stage('wide ground');
     yield 'wide ground';
     const farWater = wide
       ? yield* buildFarWaterSteps(renderedSource.context?.features ?? [], this.palette)
       : undefined;
+    stage('far water');
     yield 'far water';
     this.addGround(geometry, false, wideGround, farWater);
     stage('ground');
@@ -1198,7 +1204,7 @@ export class Scene3D {
       styled.push(this.styles.prepare(this.scene, this.scene, drawnAtGround, this.styleParts()));
     const atGround = new Set([...this.scene.children, ...this.content.children]);
     yield;
-    if (this.focus) yield* this.addFarSteps(city, renderedSource, geometry);
+    if (this.focus) yield* this.addFarSteps(city, renderedSource, geometry, stage);
     // Until the second part, the far lamps light all but the near street lamps' square.
     if (near) this.far?.lamps.setHole(near);
     stage('far');
@@ -2022,14 +2028,20 @@ export class Scene3D {
     city: CompiledCity,
     renderedSource: CityGeometry,
     geometry: NonNullable<Scene3D['geometry']>,
+    /** Test builds' stage log (`citySteps`). */
+    stage: (name: string) => void = () => {},
   ) {
     const start = performance.now();
-    const far = yield* buildFarLayerSteps(
-      city,
-      renderedSource.context?.features ?? [],
-      geometry.heights.terrain,
-      this.palette,
+    const far = yield* stagedSteps(
+      buildFarLayerSteps(
+        city,
+        renderedSource.context?.features ?? [],
+        geometry.heights.terrain,
+        this.palette,
+      ),
+      (label) => stage(`far ${label}`),
     );
+    stage('far layer');
     setFarFocus(far, this.focus!, FOCUS_FADE_M);
     setFarWaterFocus(this.focus!);
     const buildings = new Mesh(
