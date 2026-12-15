@@ -22,6 +22,10 @@ import { Batch } from './rooftops';
 // central-European blocks, long bands or loggias on post-war ones, deep glass-railed balconies on
 // new ones, stacked in columns or staggered. Instanced boxes near the camera, casting shadows.
 
+/** How far from the centre of the model city's extras balconies are built: beyond it they are a
+ * pixel or two, and the frame budget holds (some 3,500 round central Munich). */
+export const balconyRadiusM = 400;
+
 /** Residential kinds; untagged blocks count from 9 m. */
 const homeKinds = new Set(['apartments', 'residential', 'dormitory']);
 

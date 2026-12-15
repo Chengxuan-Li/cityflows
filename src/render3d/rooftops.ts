@@ -298,6 +298,9 @@ export const roofClearanceM = 0.6;
  * about the vertical) come within `gap` of each other: the separating-axis test on their four
  * edge directions. */
 export function itemsOverlap(a: RoofItem, b: RoofItem, gap: number) {
+  // Far apart: their bounding circles do not meet (most pairs on a large roof).
+  if (Math.hypot(b.x - a.x, b.y - a.y) > (Math.hypot(a.w, a.d) + Math.hypot(b.w, b.d)) / 2 + gap)
+    return false;
   const axes = [a.angle, b.angle].flatMap((t) => [
     { x: Math.cos(t), y: -Math.sin(t) },
     { x: Math.sin(t), y: Math.cos(t) },
