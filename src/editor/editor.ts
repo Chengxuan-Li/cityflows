@@ -66,7 +66,12 @@ export function createEditor(initialCity: City, precompiled?: CompileResult): Ed
   addImplicitGarages(materialized);
   const changed = materialized.nextId !== initialCity.nextId;
   if (changed) initialCity = materialized;
-  const initial = precompiled && !changed ? precompiled : compile(initialCity);
+  // TASK-523: a city compiled by detail (a large place) is compiled again with the same detail.
+  const detail = precompiled?.ok ? precompiled.compiled.detail : undefined;
+  const initial =
+    precompiled && !changed
+      ? precompiled
+      : compile(initialCity, undefined, detail ? { detail } : {});
   if (!initial.ok) {
     throw new Error(
       `Cannot edit invalid city: ${initial.diagnostics.map(({ message }) => message).join('; ')}`,
