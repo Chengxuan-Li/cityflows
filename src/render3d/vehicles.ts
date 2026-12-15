@@ -102,6 +102,8 @@ export class Vehicles3D {
   /** TASK-523: the pose each vehicle is read into, one object for the frame. */
   private readonly pose = { x: 0, y: 0, heading: 0 };
   private readonly color = new Color();
+  /** TASK-523 (street): each colour as `Color.setHex` makes it (r, g, b), by its hex. */
+  private readonly hexColours = new Map<number, readonly [number, number, number]>();
   private colourByClass = false;
 
   constructor() {
@@ -223,18 +225,31 @@ export class Vehicles3D {
   private recolour() {
     const snapshot = this.poses.snapshot;
     if (!snapshot) return;
+    const colours = this.colours;
     for (let i = 0; i < snapshot.count; i++) {
-      this.color.setHex(
-        this.colourByClass
-          ? style.vehicleClasses[vehicleClasses[snapshot.vclass[i]!]!].color
-          : (snapshot.vehicleHues?.[snapshot.id[i]! - 1] ?? style.driving),
-      );
-      this.color.toArray(this.colours, 3 * i);
+      const hex = this.colourByClass
+        ? style.vehicleClasses[vehicleClasses[snapshot.vclass[i]!]!].color
+        : (snapshot.vehicleHues?.[snapshot.id[i]! - 1] ?? style.driving);
+      let rgb = this.hexColours.get(hex);
+      if (!rgb) {
+        this.color.setHex(hex);
+        this.hexColours.set(hex, (rgb = [this.color.r, this.color.g, this.color.b]));
+      }
+      colours[3 * i] = rgb[0];
+      colours[3 * i + 1] = rgb[1];
+      colours[3 * i + 2] = rgb[2];
     }
     // Every instance a frame may use (its car's colour stays with it while it draws the same car).
-    for (let k = 0; k < snapshot.count; k++)
-      this.mesh.setColorAt(k, this.color.fromArray(this.colours, 3 * this.order[k]!));
-    if (this.mesh.instanceColor) this.mesh.instanceColor.needsUpdate = true;
+    if (!snapshot.count) return;
+    if (!this.mesh.instanceColor) this.mesh.setColorAt(0, this.color);
+    const instances = this.mesh.instanceColor!.array as Float32Array;
+    for (let k = 0; k < snapshot.count; k++) {
+      const from = 3 * this.order[k]!;
+      instances[3 * k] = colours[from]!;
+      instances[3 * k + 1] = colours[from + 1]!;
+      instances[3 * k + 2] = colours[from + 2]!;
+    }
+    this.mesh.instanceColor!.needsUpdate = true;
   }
 
   /** The camera's six frustum planes (normal x, y, z, constant), or none without a camera. */
