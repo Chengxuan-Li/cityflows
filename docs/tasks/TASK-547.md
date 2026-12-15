@@ -58,5 +58,11 @@ carries; the panel calls the rule functions on the imported buildings, so it is 
 - Screenshots (not committed) in `D:/cityflows-wt/547-shots`.
 - Timing: a single building imports in about 70 ms and its facts take 10 ms; a 144-building stock imports in 330 ms
   (in the worker) and its facts take 50 ms. A rebuild, debounce to drawn, takes about 2 s.
-- Bundle (production build): the app's eager JavaScript (`main` and its static imports) 2,006,487 bytes before and
-  2,007,7xx after; the lab chunk 270 kB (69 kB gzip of it the real outlines). See the PR for the exact figures.
+- Bundle (production build): the app's eager JavaScript (`main` and the chunks it imports statically) 2,006,487 bytes
+  (644,538 gzip) before and 2,007,671 bytes (645,681 gzip) after, +1.2 kB: the lazy-import stub and the chunk links.
+  Rolldown now keeps the modules the app shares with the lab in a chunk of their own (`controls`, 169 kB), so `main`
+  itself shrinks from 1,286,935 to 1,118,751 bytes; the app loads both at start, as before. The lab chunk is 270 kB
+  (the real outlines 237 kB of it) and its CSS 3.6 kB; the rule modules it shares with the 3D scene split from the
+  scene's chunk into one the scene loads with it (1,423,680 bytes before, 1,426,825 in two chunks after). A first
+  version called the importer on the main thread and grew the eager chunks by 11 kB (the importer's share of the bus-
+  stop and junction-group modules); the lab now reads its town in the import wizard's worker.
