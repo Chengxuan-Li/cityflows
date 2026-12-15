@@ -73,4 +73,8 @@ export interface SimParams {
    * the roads between their first and last as point queues (`sim/meso.ts`) instead of lane by
    * lane. Places without a walk detail are always micro. */
   farField: 'micro' | 'meso';
+  /** TASK-523 (plan Task 8, option 5b, a prototype): `'core'` steps the cars on the far field's
+   * roads round the opening walk detail every second step, 0.2 s at a time; `'off'`, every car
+   * every step. Places without a walk detail are always `'off'`. */
+  multiRate: 'off' | 'core';
 }

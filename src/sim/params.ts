@@ -44,4 +44,5 @@ export const DEFAULT_SIM_PARAMS: SimParams = {
   crossingClearM: 1,
   trains: 'timetable',
   farField: 'micro',
+  multiRate: 'off',
 };

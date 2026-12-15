@@ -21,6 +21,11 @@ by default; the camera focus, the hand-over and the airside rule are in, behind 
 page, the play loop's dropped steps capped x5 near x4 (fixed by the lead, 572dd29e); saturated, the
 page reaches 85 % of node's speed.
 
+Two step rates (`multiRate: 'core'`, section 7, off by default) step the far roads every second
+step: 17 to 21 % less CPU from 07:30 to 08:05 (x4.07 to x4.34 at 08:00 against x3.30 to x3.39),
+within the far field's accuracy gates. The region's showcase gate runs as the app opens it, in a
+fast tier to 07:45 and the whole morning nightly (section 6).
+
 ## Harness
 
 `bench/sim-speed.ts` opens the bundled archive as the app does (the walk detail round the middle),
@@ -278,3 +283,207 @@ place; cars change over at their road's end. Over three panning runs on the 5 x 
 focus jumping every sim second (sometimes to none), 11,710 changes between lanes and queues lost
 or doubled no car and no trip (`tests/sim/T523-handover.test.ts`). Roads within 300 m of an
 airport's airside stay in the lanes.
+
+## 5. Further exact changes (2026-12-14)
+
+From the 08:00 profile on 3726b7d1 (x3.5 at 08:00): routing self time 33.3 % of the CPU, of it
+planLane's reachability checks 10.3 %, the parking choice's routes 8.0 %, reroutes 5.2 %, the mode
+choice's car routes 4.3 %; the landmark bound 9.4 %; prepareTravel's own time 12.3 %.
+
+| commit | what | evidence |
+|---|---|---|
+| 9bddd474 | planLane keeps its fallback candidates and checks reachability only when it takes the fallback (the alternate won 124,849 times to 08:03, the fallback 11,671) | planLane's reachability 10.3 % -> 0.9 % of the CPU |
+| 401093b0 | the landmark distances in one array a direction, laid out by road (`r * count + i`), so a bound reads two short runs instead of 16 arrays | routing micro-bench (1,000 region car requests, 5 rounds interleaved, warm-up excluded): median per request 2,160.6 -> 1,943.0 us (-10.1 %), every round's candidate below every round's base; the landmark bound 9.4 % -> 4.0 % of the CPU |
+
+Both give the same state to the bit (the six hash places, and the region's hashes to 08:05).
+
+End to end the machine's run-to-run spread (about 10 %, and up to 20 % between lock holds) is as
+large as one change's gain, so the speed runs below are base and candidate interleaved and report
+the step's process CPU time per simulated second next to the wall-clock speed. At 08:00 on
+401093b0: about x4.0 to x4.5 (230 to 250 ms of step CPU a simulated second); x5 needs at most
+about 200 ms.
+
+Not kept, measured or reasoned:
+
+- The parking choice's capacity checks (item 2): 25,027 choices to 08:03 tried 3.27 M facilities,
+  99 % of them failing cheaply; nothing to gain.
+- Reusing planLane's lane plans across steps (item 3): no reuse is exact.
+- A memo of `tailPast(lane, 0)` within a step (item 4): 0.4 % of 100.6 M calls hit.
+- The tail search on flat typed arrays (option 2): two interleaved pairs, CPU per simulated second
+  summed over 07:30 to 08:05, base 1,407.5 / candidate 1,502.7 and base 1,767.1 / candidate 1,707.9:
+  a wash, below what the machine resolves end to end. A static walk tree per lane (option 1) adds
+  nothing to it: with `rearM` 0 the search almost never goes past the first lane.
+
+### Where the 08:00 step goes now (401093b0)
+
+Of the CPU profile (8.3 % of it the profiler's own): prepareTravel and what it calls 34.5 % (the
+tail search under `leaderOf` 6.9 %), routing 22.6 % (the parking choice at departure 7.5,
+reroutes 4.9, the mode choice's car routes 4.0, walk routes 1.7, resuming a parking route 1.5),
+lane changes 9.5 %, commit 6.0 %, signals 2.9 %, parking advance 2.2 %, walkers 1.8 %.
+
+### Route prefetch on spare cores (costed, parked)
+
+Routes for departures computed ahead in a helper worker against the link costs' version (which
+changes every 60 simulated seconds), taken only if the version and the request match: exact by
+construction. Results are posted, not shared, so the page needs no cross-origin isolation.
+
+Hit rates, counted 07:00 to 08:15 (401093b0's state, hashes identical):
+
+| routes | calls | in their departure's cost epoch | in an epoch's first second | estimated hit |
+|---|---|---|---|---|
+| mode choice, car (cache misses) | 25,552 | 96.5 % | 5.0 % (departures bunch on the minute) | about 90 % |
+| walk (cache misses) | 28,514 | do not depend on cost | - | about 100 % |
+| a release at an origin | 28,579 releases, 3.25 M route calls | 31 % (91 % leave the queue over 0.5 s late) | 1.6 % of the calls | - |
+
+A release averages 113 route calls: 89 % take one, and a few parking choices route to very many
+candidates, which ones depending on the lots' state at the release, so they cannot be prefetched
+exactly; queued departures would need routing again at every cost update. Estimated gain at 08:00:
+about 7 to 11 % of the step (the mode choice 3.6, walks 1.7, releases 2 to 6, less 0.5 to 1 for
+the transfer).
+
+A routing-only helper's state for the region, after a full GC (the fields routing reads, the same
+1,000 routes run, results identical to the full city's):
+
+| | V8 heap | ArrayBuffers |
+|---|---|---|
+| as read: the subset of the compiled city plus the class graph, landmarks and caches | 231 MB | 15 MB |
+| of it the parking facilities' whole source objects (routing reads only `mappedPortals`) | 112 MB | |
+| connectors (209,353) | 35 MB | |
+| `index` (routing reads only `index.road`) | 26 MB | |
+| roads, lanes, movements, nodes | 43 MB | |
+| trimmed to what is read (estimate) | about 95 MB | 15 MB |
+| on a typed-array graph posted once (estimate) | about 15 MB | 25 to 35 MB |
+
+In the page every worker's heap counts against the tab's one pointer cage, whose margin on the
+street-zoom path was close to nothing, and the gain straddles the 8 % bar: parked (lead,
+2026-12-14). The way back to it is the typed-array graph (routing reading typed arrays instead of
+the compiled city's objects, about ten files, bit-exact), then the mode choice's and walk routes
+first (about 5 %, no queue logic), and releases only after timing how much of their routing is in
+the multi-candidate choices.
+
+## 6. The region's showcase gate (TASK-258), split in two tiers
+
+The showcase gate runs each panel place 07:00 to 10:00 at 0.15 persons a counted resident and
+asserts the drain: at most 3 gridlocked, no stalled head, no unroutable trip, no visit adds
+1,800 s (seven assertions in `tests/showcase-gate.ts`). For the region that made 125,768 persons
+over the whole square. The archive the app opens holds 45,238 (0.054 a resident since
+2026-12-12), so the gate tested a demand 2.8 times what anyone sees, could not pass its own first
+assertion, and was killed at 31.7 min, past the city tier's 15.
+
+Decision (lead, 2026-12-14, option c): the region's gate runs the place as the app opens it.
+`showcaseMorning(id, { asOpened: true })` opens the archive with the walk graph on the opening
+detail, takes `project.scenarios[0]` and `project.population` (passed to `probeMorning` as its new
+`demand`), so the gate follows any later change to the region's demand. Only the region uses it;
+the other places keep the 0.15 rule. The observer reads `TrafficEngine.waitingS(id)`, which gives
+`inspect(id)?.waitingS` without building the detail; it had been the gate's bottleneck and is now
+about 0.5 % of the run.
+
+The whole morning, timed once under the lock (`gate-time2.ts`, as opened):
+
+| sim | wall | driving | aircraft movements |
+|---|---|---|---|
+| opened and compiled | 60.5 s | | |
+| 07:15 | 166 s | 1,942 | 0 |
+| 07:30 | 275 s | 3,517 | 0 |
+| 07:45 | 468 s (7.8 min) | 6,305 | 0 |
+| 08:00 | 774 s (12.9 min) | 9,656 | 0 |
+| 08:30 | 1,713 s | 12,979 | 3 |
+| 09:00 | 2,427 s | 8,511 | 6 |
+| 09:30 | 2,695 s | 2,599 | 11 |
+| 10:00 | 2,750 s (45.9 min) | 549 | 12 |
+
+At 10:00: 45,238 persons, 40,516 completed, none failed, the seven assertions pass. Small window
+runs (about 2 core-minutes) overlapped it from 20:00 to 20:11Z, so the walls may be a little high.
+The timing script counted train runs from the transit list, which holds only the runs that carry
+riders (and buses): the region's two lines are mainline runs with no stops, never on it, so it
+read 0. The gate counts the runs on the rail network instead (`snapshot.rail.trains`; 20 runs in
+six minutes on a window). The timetable runs both lines every 6 min from 00:00:38 and 00:03:41.
+EDHL's generated day (seed 1) has its first movement after 07:00 at 08:01:04, an arrival, after
+four departures before 07:00: so the fast window sees no aircraft by construction.
+
+In this tree (on 401093b0), test:city's freshness tests for the region's windows fail (`luebeck-region-w0-0`
+and others are stale: their rebuilt `city.json` differs). That is pre-existing, not this change's,
+and fixed in 06802734 (fresh windows, only the context layer changed). The showcase test reads
+the region's own archive, not the windows.
+
+| tier | where | window | checks | wall here |
+|---|---|---|---|---|
+| fast | test:city (`bundled-cities.city.test.ts`) | 07:00 to 07:45 | the seven, trains run | 7.8 min |
+| long | test:traffic:region (nightly Full, after test:traffic) | 07:00 to 10:00 | the seven at the drain, aircraft move | 45.9 min |
+
+The fast window is the latest quarter hour that ran in at most 8 min here (CI's four cores are
+slower, against a 10-min aim). The Full workflow's step has `timeout-minutes: 90`, at least 1.5 times the
+measured whole morning (68.8 min). No bus check: the gate runs no road buses.
+
+## 7. Two step rates: the far roads at 0.2 s (option 5b, `multiRate: 'core'`, off by default)
+
+Behind `simParams.multiRate: 'core'` (off by default; off, the engine hashes as before), the
+roads the walk detail's far set holds (`farRoads`: outside the detail and its one-road margin,
+its junction groups and the airside) step every second step, 0.2 s at a time; the rest steps
+every step. On a coarse segment `prepareTravel` and `proposeLaneChanges` skip the odd steps; a
+car steps 0.2 s only if it last stepped exactly two steps before (`lastStep`), so a car new on a
+coarse road, or back from a fine one, takes 0.1 s first: without that rule, cars arriving on a
+coarse road changed speed up to 2.96 m/s² (the grid test's limit is micro's 1.5). A movement is
+coarse only when both its roads are. The coarse set follows `patch` (a walk detail move).
+
+CPU a simulated second, the region from the opening, interleaved under the lock (base: the same
+tree, flag off; its hashes are the reference's):
+
+| pair | 07:30 | 07:45 | 08:00 | 08:05 | sum 07:30-08:05 (8 marks) |
+|---|---|---|---|---|---|
+| 1, base then core | 89.7 / 76.0 | 171.8 / 152.7 | 289.4 / 213.3 | 293.8 / 210.1 | 1,569.6 / 1,236.9 (-21 %) |
+| 2, core then base | 117.3 / 98.2 | 204.4 / 171.2 | 295.2 / 236.0 | 304.0 / 250.3 | 1,735.4 / 1,439.5 (-17 %) |
+
+Base / core in each cell. At 08:00 that is x3.39 against x4.34 (pair 1) and x3.30 against x4.07
+(pair 2). Completed to 08:05: 11,638 against 11,563 (-0.6 %). Core's hashes repeat exactly from
+run to run (pair 1, pair 2 and the accuracy run agree).
+
+Accuracy against micro (the cached 07:00-09:00 reference, `bench/far-field-accuracy.ts`), the
+gates the far field failed (section 4):
+
+| | bar | core |
+|---|---|---|
+| mean travel time, 32,916 trips both completed | within 10 % | +0.4 % (by free-flow band -0.1, +1.5, +0.2, -0.4 %) |
+| GEH < 5, roads with 50+ veh/h, 07-08 | 85 % | 99.8 % of 6,654 (R² 0.993) |
+| GEH < 5, roads with 50+ veh/h, 08-09 | 85 % | 92.8 % of 9,084 (R² 0.968) |
+| completed to 09:00 | | within 0.3 %, but trips over 20 min free flow -2.2 % (2,890 against 2,954) |
+
+The long trips' -2.2 % is the 09:00 cut-off, not slower long trips: 420 complete in micro only
+and 356 in core only (net -64), nearly all departing in both runs between 07:45 and 08:30 and
+arriving within 8 to 9 min of 09:00. Of the long trips both completed, those departing before
+08:00 are about 2 % faster in core and those after about 2 % slower (a set biased to the quicker
+ones), well inside the 10 % gate. The lead skipped a run to 09:30 to settle it.
+
+Boundary checks. The grid test (`tests/sim/T523-multi-rate.test.ts`, the middle cell fine, the
+rest coarse, 1,300 trips): trip counts conserved and snapshot ids unique every step; no overlap
+(0 m both); worst acceleration 1.5 m/s² both, worst braking -97 against micro's -139 m/s²;
+1,088 completed both. On the region, every step from 07:55 to 08:05 (4,799 steps; fine / coarse):
+
+| check | micro | core |
+|---|---|---|
+| driving, queued and failed against the run's accounting | exact | exact |
+| duplicate ids, driving cars off a lane | 0, 0 | 0, 0 |
+| overlapping pairs | 0 / 0 | 0 / 0 |
+| worst braking (m/s²) | -401 / -378 | -399 / -184 |
+| speed changes harder than -9 m/s² | 33,083 / 22,312 | 33,826 / 18,053 |
+| worst acceleration (m/s²) | 1.5 / 1.5 | 2.67 / 3.0 |
+| speed changes over +2 m/s² | 0 / 0 | 3 / 513 |
+
+Micro's hashes there equal the reference run's, so the checks do not touch the engine. The
+acceleration was a defect: every one was a car put back on a coarse road from outside its own step
+(out of a lot or a connector) whose last step on it, before it left, lay exactly two steps back,
+so its first step took 0.2 s for time it was not there. A coarse car now takes 0.2 s only if it
+stands where its own last step left it (`stepPos`). On a 3 x 3-cell window that reproduced it in
+14 s, worst acceleration is 1.5 / 1.5 again with none over 2 m/s²; the region rerun from 07:55 has none over 2 m/s² either, worst 1.5 / 1.5 (fine / coarse), with counts exact, no overlap and 11,564 trips completed as before.
+Braking: micro's -400 m/s² is its own (cars that first see an ungranted line on a short link, and exits found blocked at the line; the brake-lookahead branch takes it up), and
+core brakes no harder.
+
+Snapshot cost. In the timed pairs, which called `snapshot()` ten times in 5 simulated minutes,
+core's vehicle loop took about twice micro's (8.65 against 3.14 ms at one mark). Called every step,
+as the page calls it every frame (the boundary runs), core equals micro: at 08:00 a median of 7.49
+against 7.52 ms, fastest 5.71 against 5.82, vehicle loop 4.12 against 3.70; at 08:05 the vehicle
+loop 3.07 against 4.01. Profiles of 60 vehicle-only snapshots have the same shape in both (the loop
+itself about 61 %, `pointAtDistance` about 20 %, `headingAtDistance` 4 to 7 %), and no per-car cache
+keyed on the current step lies in the path. The pairs' doubling is most likely the JIT state of a
+rarely called function, not core's work; that is not proven. The default stays off (lead) until
+the snapshot is equal or better, which it is in the regime the page uses.

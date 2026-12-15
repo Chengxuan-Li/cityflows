@@ -81,6 +81,10 @@ jobs:
           key: city-imports-${{ hashFiles('src/**', 'fixtures/osm/**', 'package-lock.json') }}
       - run: npm run test:city
       - run: npm run test:traffic
+      # TASK-523: Lübeck and surroundings' whole morning, after the other traffic tests, never beside them.
+      - run: npm run test:traffic:region
+        # A hang must not take the job's 6 h default; over 32 min on the development machine.
+        timeout-minutes: 90
 
   e2e:
     needs: changes
