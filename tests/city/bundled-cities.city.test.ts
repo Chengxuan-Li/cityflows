@@ -10,11 +10,10 @@ import {
   realPlaceBuilds,
   regionWindowBuilds,
 } from '../../bench/bundled-cities';
-import { probeMorning } from '../../bench/import-probe';
-import { compile } from '../../src/network';
 import type { Manifest } from '../../src/project/manifest';
 import { bundledRegionFocus, bundledRegionWindows, windowFor } from '../../src/project/windows';
 import { realPlaces } from '../../src/ui/bundled-projects';
+import { expectShowcaseGate, showcaseMorning } from '../showcase-gate';
 import { limit } from '../timeouts';
 
 // TASK-258: the real places of the New city panel, as bundled (fixtures/projects/<id>.cityflows.json).
@@ -181,9 +180,22 @@ test('the windows of the region are committed', () => {
 // morning is to be measured and improved in parallel.
 // TASK-391: Boston drains after the building demand repair and joins the panel.
 // TASK-523: Lübeck and surroundings joined the panel at its coarse build (people in the Altstadt
-// only), which passed. At full detail (125,768 persons over the whole square) every person's
-// morning, all simulated in detail, outlasts the gate's 15 min (still running after 40, 2026-12-11);
-// it is skipped until the simulation by level of detail (plan Task 8) and checked again then.
+// only), which passed. At full detail its gate runs as the app opens it (`asOpened`): the walk
+// graph on the opening detail, the place's own scenario and its archived population (45,238
+// persons, 0.054 a counted resident since 2026-12-12), not the 0.15 a resident the other places
+// take, which for the whole square made 125,768 persons, 2.8 times what anyone sees, and a gate the
+// place could not pass by construction (lead, 2026-12-14). Its 07:00 to 10:00 took 45.9 min on the
+// development machine, past the city tier's 15, and the far field (meso, plan Task 8) failed its
+// accuracy against micro. So its gate is split (docs/findings/2026-12-13-sim-speed): here a fast
+// tier, 07:00 to `REGION_FAST_UNTIL_S`, the latest quarter hour that ran in at most 8 min on the
+// development machine (CI's four cores are slower): 07:15 at 2.8 min, 07:30 at 4.6, 07:45 at 7.8
+// and 08:00 at 12.9 (opening and compiling 1.0 of them; the observer reads `waitingS`, about 0.5 %
+// of it). It keeps the same seven assertions (the worst visit is a weak one in that window) and
+// adds that trains run (the first aircraft movement, an arrival at 08:01, falls after the window,
+// so the aircraft check is the long tier's; no bus: the gate runs no road buses, so its transit has
+// no bus lines). The whole morning, with the drain the assertions judge at 10:00, runs in the
+// nightly Full run on its own (test:traffic:region, tests/traffic/luebeck-region-showcase.test.ts).
+const REGION_FAST_UNTIL_S = 7.75 * 3600;
 describe.for([
   'munich',
   'sindelfingen',
@@ -195,67 +207,18 @@ describe.for([
   'boston-logan',
   'luebeck-region',
 ])('%s at the showcase demand', (id) => {
-  (id in heldOutOfPanel ? test.fails : id === 'luebeck-region' ? test.skip : test)(
-    'drains: at most 3 gridlocked, no stalled head, no unroutable trip, no visit adds 1,800 s',
+  const region = id === 'luebeck-region';
+  (id in heldOutOfPanel ? test.fails : test)(
+    region
+      ? 'to the fast window: at most 3 gridlocked, no stalled head, no unroutable trip, trains run'
+      : 'drains: at most 3 gridlocked, no stalled head, no unroutable trip, no visit adds 1,800 s',
     async () => {
-      const project = await openBundled(id);
-      const { city } = project;
-      const result = compile(city);
-      if (!result.ok) throw new Error(JSON.stringify(result.diagnostics.slice(0, 3)));
-      const { compiled } = result;
-      // The most wait any single visit to one road added (TASK-154's drain criterion, generalised
-      // to every road as TASK-197 measured it), sampled every simulated second, and where.
-      const worstVisit = { addedS: 0, road: '' };
-      const visits = new Map<number, { road: number; waitS: number }>();
-      let tick = 0;
-      const morning = probeMorning(city, compiled, 0.15, {
-        observe(engine) {
-          if (++tick % 10) return;
-          const snapshot = engine.snapshot();
-          const active = new Set(snapshot.id);
-          for (const vehicle of visits.keys()) if (!active.has(vehicle)) visits.delete(vehicle);
-          for (const [i, vehicle] of snapshot.id.entries()) {
-            const segment = snapshot.lane[i]!;
-            if (segment === -2147483648) {
-              visits.delete(vehicle);
-              continue;
-            }
-            const lane = segment < 0 ? compiled.movements[-segment - 1]!.fromLane : segment;
-            const road = compiled.lanes[lane]!.road;
-            const visit = visits.get(vehicle);
-            const waitS = engine.inspect(vehicle)!.waitingS;
-            if (visit?.road !== road) visits.set(vehicle, { road, waitS });
-            else if (waitS - visit.waitS > worstVisit.addedS)
-              Object.assign(worstVisit, {
-                addedS: waitS - visit.waitS,
-                road: compiled.roads[road]!.id,
-              });
-          }
-        },
-      });
-      console.info(`${city.name} morning at 0.15, mode choice on`, {
-        persons: morning.persons,
-        completed: morning.completed,
-        failed: morning.failed,
-        failedByReason: morning.failedByReason,
-        stalledHeads: morning.stalledHeads,
-        localArrivals: morning.localArrivals,
-        meanDelayS: morning.meanDelayS,
-        worstVisit,
-        stateHash: morning.stateHash,
-      });
-      // The archive's population is the one the morning generated from the same demand.
-      expect(project.population).toHaveLength(morning.persons);
-      // At most 3 gridlocked trips and 1,800 s a visit (owner, 2026-11-30).
-      expect(morning.failedByReason.gridlocked).toBeLessThanOrEqual(3);
-      expect(morning.stalledHeads).toBe(0);
-      expect(morning.failedByReason.no_route).toBe(0);
-      // Every other failure is a counted parking failure, under 2% of local arrivals.
-      expect(morning.failed - morning.failedByReason.gridlocked).toBe(
-        morning.failedByReason.no_parking,
+      const gate = await showcaseMorning(
+        id,
+        region ? { untilS: REGION_FAST_UNTIL_S, asOpened: true } : {},
       );
-      expect(morning.failedByReason.no_parking).toBeLessThan(0.02 * morning.localArrivals);
-      expect(worstVisit.addedS, worstVisit.road).toBeLessThan(1800);
+      expectShowcaseGate(gate);
+      if (region) expect(gate.trainRuns).toBeGreaterThan(0);
     },
     // Zurich's morning takes about 22 min on a CI runner (Full 45833844542), the others under 15.
     limit(id === 'zurich-airport' ? 1_800_000 : 900_000),

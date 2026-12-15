@@ -11,6 +11,9 @@ const tiered = globSync('tests/**/*.test.ts')
   .map((file) => file.replaceAll('\\', '/'))
   .filter((file) => /from '\.\.\/tier'/.test(readFileSync(file, 'utf8')));
 
+// TASK-523: the long tier of Lübeck and surroundings' showcase gate, outside `test:traffic`.
+const regionMorning = 'tests/traffic/luebeck-region-showcase.test.ts';
+
 // The per-test limit; tests/timeouts.ts scales every limit written in a test file by the same ratio.
 const timeoutMs = Number(process.env.CITYFLOWS_TEST_TIMEOUT_MS ?? 60_000);
 
@@ -63,6 +66,18 @@ export default defineConfig({
           name: 'traffic',
           globalSetup: 'tests/warm-cache.ts',
           include: ['tests/traffic/**/*.test.ts'],
+          exclude: [regionMorning],
+        },
+      },
+      {
+        extends: true,
+        test: {
+          // TASK-523: Lübeck and surroundings' whole morning, about 8 GB of heap: on its own, so
+          // it never runs beside Munich's full demand on a 16 GB runner (test:traffic:region).
+          name: 'traffic-region',
+          execArgv: ['--max-old-space-size=16384'],
+          globalSetup: 'tests/warm-cache.ts',
+          include: [regionMorning],
         },
       },
     ],

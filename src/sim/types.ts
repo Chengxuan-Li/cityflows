@@ -72,6 +72,8 @@ export interface TrafficEngine {
   snapshot(debug?: DebugRequest, options?: SnapshotOptions): VehicleSnapshot;
   metrics(): Metrics;
   inspect(vehicleId: number): VehicleDetail | null;
+  /** TASK-523: `inspect(vehicleId)?.waitingS ?? null`, without building the detail. */
+  waitingS(vehicleId: number): number | null;
   /** TASK-111: a test pedestrian, by its snapshot id. */
   inspectWalker(walkerId: number): WalkerDetail | null;
   inspectPerson(personId: string): PersonDetail | null;

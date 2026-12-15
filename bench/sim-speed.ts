@@ -51,6 +51,8 @@ const outlierMs = Number(option('outlier-ms') ?? 300);
 // The far field (`simParams.farField`), and a file for the accuracy check: each road's passes
 // every whole hour and every trip's times at the end (bench/far-field-accuracy.ts compares two).
 const farField = option('far-field') as 'micro' | 'meso' | undefined;
+// --multi-rate core: `simParams.multiRate` (TASK-523, option 5b).
+const multiRate = option('multi-rate') as 'off' | 'core' | undefined;
 const accuracyOut = option('accuracy');
 // --capacity-from <micro accuracy file>: each far road discharges at least at its busiest 5-minute
 // flow a lane in that micro run (`farFieldCapacity`), from the file's `passedBy5Min`; with
@@ -146,7 +148,17 @@ const detail = openingDetail(Object.values(opened.project.city.nodes).map(({ pos
 const { city, validation } = compileOpened(opened.project.city, undefined, detail && { detail });
 if (!validation.ok) throw new Error(JSON.stringify(validation.diagnostics.slice(0, 3)));
 const opening = opened.project.scenarios[0]!;
-const scenario = farField ? { ...opening, simParams: { ...opening.simParams, farField } } : opening;
+const scenario =
+  farField || multiRate
+    ? {
+        ...opening,
+        simParams: {
+          ...opening.simParams,
+          ...(farField && { farField }),
+          ...(multiRate && { multiRate }),
+        },
+      }
+    : opening;
 const population = opened.project.population ?? generatePopulation(city, scenario.demand);
 const trips = scheduleTrips(city, population, scenario, validation.compiled);
 const compiled = simView(validation.compiled);
@@ -219,7 +231,12 @@ interface Bin {
   observeMean: number;
   metricsMean: number;
   snapshotMs: number;
+  /** The fastest full snapshot of the nine, and the vehicle loop alone (median), ms. */
+  snapDetail: string;
   simPerWall: number;
+  /** TASK-523: the process's user CPU time over the steps, ms a simulated second (less
+   * sensitive than wall time to other load on the machine; GC threads included). */
+  cpuMsPerSimS: number;
   hash?: string;
 }
 const bins: Bin[] = [];
@@ -231,6 +248,7 @@ let observeSum = 0,
   metricsSum = 0,
   metricsCalls = 0,
   k = 0,
+  stepCpuUs = 0,
   wallStart = performance.now(),
   nextHashS = engine.timeS + hashEveryS,
   stepCount = 0;
@@ -363,7 +381,9 @@ while (engine.timeS + 1e-8 < untilS) {
   }
   phaseMs.fill(0);
   const s0 = performance.now();
+  const c0 = process.cpuUsage();
   engine.step(1);
+  stepCpuUs += process.cpuUsage(c0).user;
   const s1 = performance.now();
   recorder.observe();
   const s2 = performance.now();
@@ -435,6 +455,15 @@ while (engine.timeS + 1e-8 < untilS) {
       parked = snap.parkedCars?.revision ?? parked;
     }
     const snapshotMs = quantile(snapTimes, 0.5);
+    // Where the snapshot's time goes: its fastest of the nine, and the vehicle loop alone
+    // (`vehiclesOnly`, median of nine). Outside the step's CPU time.
+    const vehTimes: number[] = [];
+    for (let i = 0; i < 9; i++) {
+      const sv0 = performance.now();
+      engine.snapshot(undefined, { vehiclesOnly: true });
+      vehTimes.push(performance.now() - sv0);
+    }
+    const snapDetail = `${Math.min(...snapTimes).toFixed(2)}/${quantile(vehTimes, 0.5).toFixed(2)}`;
     let inDetail = 0;
     for (let i = 0; i < snap.count; i++)
       if (inFocus?.({ x: snap.x[i]!, y: snap.y[i]! }) ?? true) inDetail++;
@@ -450,7 +479,9 @@ while (engine.timeS + 1e-8 < untilS) {
       observeMean: +(observeSum / k).toFixed(3),
       metricsMean: +(metricsSum / Math.max(1, metricsCalls)).toFixed(2),
       snapshotMs: +snapshotMs.toFixed(2),
+      snapDetail,
       simPerWall: +((k * dtS) / wallS).toFixed(2),
+      cpuMsPerSimS: +(stepCpuUs / 1000 / (k * dtS)).toFixed(1),
     };
     if (Object.keys(routeCounts).length) {
       log(`routes ${JSON.stringify(routeCounts)}`);
@@ -471,11 +502,11 @@ while (engine.timeS + 1e-8 < untilS) {
       nextHourS += 3600;
     }
     log(
-      `${bin.untilH.toFixed(3)} h  driving ${bin.driving} (${bin.inDetail} in focus)  step p50 ${bin.stepP50} p95 ${bin.stepP95} ms  worker p50 ${bin.workerP50} p95 ${bin.workerP95}  observe ${bin.observeMean}  metrics ${bin.metricsMean}  snapshot ${bin.snapshotMs}  x${bin.simPerWall}${bin.hash ? '  hash ' + bin.hash : ''}`,
+      `${bin.untilH.toFixed(3)} h  driving ${bin.driving} (${bin.inDetail} in focus)  step p50 ${bin.stepP50} p95 ${bin.stepP95} ms  worker p50 ${bin.workerP50} p95 ${bin.workerP95}  observe ${bin.observeMean}  metrics ${bin.metricsMean}  snapshot ${bin.snapshotMs} (min/veh ${bin.snapDetail})  x${bin.simPerWall}  cpu ${bin.cpuMsPerSimS} ms/sim-s${bin.hash ? '  hash ' + bin.hash : ''}`,
     );
     await new Promise((resolve) => setImmediate(resolve));
     settleOutliers();
-    k = 0;
+    k = stepCpuUs = 0;
     observeSum = metricsSum = metricsCalls = 0;
     wallStart = performance.now();
   }
@@ -495,6 +526,7 @@ if (accuracyOut)
       },
       hashes,
       farField: scenario.simParams.farField ?? 'micro',
+      multiRate: scenario.simParams.multiRate ?? 'off',
       startH: opening.startS / 3600,
       untilH,
       passedByHour,

@@ -19,7 +19,7 @@ import type { RunRecord } from '../transit/ledger';
 import { createBuses, withBusPoints, type BusRecord } from './bus';
 import { adoptRoadBasis, keepRoads, roadBasis } from '../network/road-basis';
 import { createConnectors } from './connectors';
-import { createFarField } from './far-field';
+import { createFarField, farRoads } from './far-field';
 import { focusArea, type Bounds } from './focus';
 import { stateHash } from './hash';
 import { idmAcceleration, stopAcceleration } from './idm';
@@ -395,6 +395,24 @@ function createRun({
       ? createFarField(compiled, vehicles.count, focus, farFieldCapacity)
       : null;
   let farField = createFar();
+  // TASK-523 (plan Task 8, option 5b): with `multiRate: 'core'`, the far field's roads round the
+  // place's opening walk detail (`farRoads`, fixed: never the camera's focus) decide and move every
+  // second step, 0.2 s at a time, and their cars stand on the steps between. A movement is coarse
+  // only between two coarse roads, so a car changes its rate as it enters a lane. Lanes first,
+  // then movements, as `vehicles.occupied` numbers its segments.
+  const coarseFor = (city: CompiledCity) => {
+    if (params.multiRate !== 'core' || !city.detail) return null;
+    const far = farRoads(city, city.detail);
+    const coarse = new Uint8Array(city.lanes.length + city.movements.length);
+    for (const lane of city.lanes) coarse[lane.idx] = far[lane.road]!;
+    for (const m of city.movements)
+      coarse[city.lanes.length + m.idx] =
+        far[city.lanes[m.fromLane]!.road]! & far[city.lanes[m.toLane]!.road]!;
+    return coarse;
+  };
+  let coarseSegments = coarseFor(compiled);
+  /** Whether segment `segment` (`vehicles.occupied`'s numbering) stands this step. */
+  const standsNow = (segment: number) => (tick & 1) === 1 && coarseSegments?.[segment] === 1;
   /** Changes between the lanes and the far field's queues, both ways (`farFieldCounts`). */
   let handovers = 0;
   const order = new Uint32Array(vehicles.count);
@@ -402,6 +420,13 @@ function createRun({
   const limit = new Float64Array(vehicles.count);
   const respawning: number[] = [];
   let orderCount = 0;
+  /** The step each car in `order` takes this time: `dtS`, or twice it on a coarse segment. */
+  const stepDt = new Float64Array(vehicles.count);
+  /** The step in which each car last stepped (with `multiRate`). */
+  const lastStep = new Int32Array(vehicles.count);
+  /** Where each car stood after its own last step (with `multiRate`): a car moved since by
+   * something else (out of a lot, a connector, a respawn) steps 0.1 s, not the time it was away. */
+  const stepPos = new Float64Array(vehicles.count);
   // TASK-452: null without the bus service, and then no hook below does anything.
   const buses = busPlan
     ? createBuses(compiled, busPlan, firstBus, vehicles, params, scenario, provider, {
@@ -932,7 +957,7 @@ function createRun({
     laneChanges.startProposals();
     for (let i = 0; i < occupied.length && occupied[i]! < compiled.lanes.length; i++) {
       const lane = compiled.lanes[occupied[i]!]!;
-      if (lane.left === -1 && lane.right === -1) continue;
+      if ((lane.left === -1 && lane.right === -1) || standsNow(lane.idx)) continue;
       for (let id = vehicles.first(lane.idx); id !== -1; id = vehicles.next[id]!) {
         if (
           vehicles.state[id] !== DRIVING ||
@@ -1016,6 +1041,8 @@ function createRun({
     const { occupied } = vehicles;
     for (let i = 0; i < occupied.length; i++) {
       const segment = occupied[i]!;
+      if (standsNow(segment)) continue;
+      const coarse = coarseSegments?.[segment] === 1;
       const head = vehicles.head[segment]!;
       const lane = compiled.lanes[segment];
       const path = lane ? null : compiled.movements[segment - compiled.lanes.length]!;
@@ -1029,6 +1056,15 @@ function createRun({
       let ahead = -1;
       for (let id = head; id !== -1; id = vehicles.next[id]!) {
         order[orderCount++] = id;
+        // A coarse car steps the time since it last stepped: 0.2 s, and 0.1 s just after it came
+        // from a fine segment or onto the road (no time lost or counted twice as it changes rate),
+        // or after anything but its own step moved it.
+        const dt =
+          coarse && tick - lastStep[id]! === 2 && vehicles.position[id] === stepPos[id]
+            ? 2 * dtS
+            : dtS;
+        lastStep[id] = tick;
+        stepDt[id] = dt;
         if (ahead !== -1 || !lane) vehicles.headDetourS[id] = 0;
         if (debugSkips && !parking.moving[id] !== !parking.motion(id))
           throw new Error(`Vehicle ${id}: motion flag differs`);
@@ -1045,7 +1081,7 @@ function createRun({
           lane &&
           id < firstBus &&
           !intersections.groupPaths[id] &&
-          (tick + id) % parkingCheckSteps === 0 &&
+          (tick + id) % parkingCheckSteps <= (coarse ? 1 : 0) &&
           intersections.grants[id] === -1 &&
           parking.needsChoice(id)
         ) {
@@ -1239,7 +1275,7 @@ function createRun({
           intersections.stopSign(movement)
         )
           acceleration[id] = Math.min(
-            stopAcceleration(ownSpeed, obstacle - idm.minGapM - position, driving.idm.bMps2, dtS),
+            stopAcceleration(ownSpeed, obstacle - idm.minGapM - position, driving.idm.bMps2, dt),
             idmAcceleration(
               driving.idm,
               ownSpeed,
@@ -1795,13 +1831,14 @@ function createRun({
         continue;
       }
       const field = vehicles.lane[id]!;
+      const dt = stepDt[id]!;
       const previousPosition = vehicles.position[id]!;
       const previousSpeed = vehicles.speed[id]!;
-      let speed = Math.max(0, previousSpeed + acceleration[id]! * dtS);
+      let speed = Math.max(0, previousSpeed + acceleration[id]! * dt);
       if (field >= 0 && laneChanges.creeping[id]) {
         speed = Math.min(speed, params.intersection.creepSpeedMps);
       }
-      let position = Math.min(previousPosition + speed * dtS, limit[id]!);
+      let position = Math.min(previousPosition + speed * dt, limit[id]!);
       if (field < 0) {
         const path = compiled.movements[-field - 1]!;
         // A competing movement may have entered this lane earlier in the same commit.
@@ -1823,7 +1860,7 @@ function createRun({
         // TASK-523 (sim speed): a far road's full queue holds the car at the movement's end.
         if (position >= path.lengthM && queueFull(id, path.idx))
           position = Math.max(previousPosition, path.lengthM - 1e-3);
-        vehicles.speed[id] = (position - previousPosition) / dtS;
+        vehicles.speed[id] = (position - previousPosition) / dt;
         if (position >= path.lengthM && !railCrossings?.blocksExit(id, path.lengthM))
           enterLane(id, path.toLane, position - path.lengthM, timeS);
         else vehicles.position[id] = position;
@@ -1851,7 +1888,7 @@ function createRun({
           Math.max(previousPosition, lane.stopM - idm.minGapM, movedUp),
         );
         if (remaining <= params.intersection.decisionDistanceM) {
-          vehicles.junctionWaiting[id] = vehicles.junctionWaiting[id]! + dtS;
+          vehicles.junctionWaiting[id] = vehicles.junctionWaiting[id]! + dt;
         }
         // IDM approaches a standstill asymptotically. Settle before accumulating time at the stop line.
         if (remaining <= idm.minGapM + 0.1 && speed <= 0.1) position = previousPosition;
@@ -1872,14 +1909,14 @@ function createRun({
             ),
           );
       }
-      speed = (position - previousPosition) / dtS;
+      speed = (position - previousPosition) / dt;
       vehicles.position[id] = position;
       vehicles.speed[id] = speed;
       vehicles.stopped[id] =
         previousSpeed === 0 && speed === 0 && remaining <= idm.minGapM + 0.1
-          ? vehicles.stopped[id]! + dtS
+          ? vehicles.stopped[id]! + dt
           : 0;
-      if (speed === 0) vehicles.waiting[id] = vehicles.waiting[id]! + dtS;
+      if (speed === 0) vehicles.waiting[id] = vehicles.waiting[id]! + dt;
 
       if (
         destination &&
@@ -1909,7 +1946,7 @@ function createRun({
           if (entry > zoneStart) {
             entry = Math.max(0, zoneStart);
             position = lane.lengthM + entry;
-            vehicles.speed[id] = (position - previousPosition) / dtS;
+            vehicles.speed[id] = (position - previousPosition) / dt;
             accounting.zoneStop();
           }
           leaveRoad(id, timeS, lane.lengthM);
@@ -1987,7 +2024,9 @@ function createRun({
       const id = order[i]!;
       if (vehicles.state[id] === QUEUED_DESTINATION && id < firstBus) {
         vehicles.jamS[id] =
-          parking.moving[id] || connectors.placeHolds(id, timeS) ? 0 : vehicles.jamS[id]! + dtS;
+          parking.moving[id] || connectors.placeHolds(id, timeS)
+            ? 0
+            : vehicles.jamS[id]! + stepDt[id]!;
         if (vehicles.jamS[id]! >= respawnS - 1e-9) respawning.push(id);
         continue;
       }
@@ -2007,7 +2046,7 @@ function createRun({
         vehicles.jamS[id] = 0;
         continue;
       }
-      vehicles.jamS[id] = vehicles.jamS[id]! + dtS;
+      vehicles.jamS[id] = vehicles.jamS[id]! + stepDt[id]!;
       if (vehicles.jamS[id]! >= respawnS - 1e-9 && !buses?.spare(id, timeS)) respawning.push(id);
     }
     for (const [id, motion] of parking.motions) {
@@ -2262,6 +2301,17 @@ function createRun({
     return snapshot;
   }
 
+  /** TASK-523: `inspect(vehicleId)?.waitingS`, without building the detail (its route's copies
+   * among it). The showcase gate reads it for every vehicle every simulated second. */
+  function waitingS(vehicleId: number): number | null {
+    const id = vehicleId - 1;
+    const state = vehicles.state[id];
+    if (!(trips[id] || buses?.detail(id)) || state === undefined || state === PENDING) return null;
+    return state === QUEUED_ORIGIN
+      ? Math.max(0, time() - connectors.queuedSince(id))
+      : vehicles.waiting[id]!;
+  }
+
   function inspect(vehicleId: number): VehicleDetail | null {
     const id = vehicleId - 1;
     const trip: TripRequest | undefined = trips[id];
@@ -2414,6 +2464,7 @@ function createRun({
     });
     laneChanges = createLaneChanges(next, vehicles, params, hasGrant, landingBlocked, debugSkips);
     keepClear = keepClearZones(next, true);
+    coarseSegments = coarseFor(next);
     connectorLanes = Int32Array.from(next.connectors, (c) => c.lane);
     allowedLanes = vehicleClasses.map((name) =>
       next.lanes.map((lane) => lane.allowed.includes(name)),
@@ -2641,6 +2692,7 @@ function createRun({
     },
     snapshot,
     inspect,
+    waitingS,
     metrics: () => {
       // Assign rather than spread: `tripOutcomes` stays a lazy getter.
       const metrics = accounting.metrics(time());
@@ -2724,6 +2776,8 @@ function createRun({
         detourHeads();
         tick++;
         commit(time());
+        if (coarseSegments)
+          for (let i = 0; i < orderCount; i++) stepPos[order[i]!] = vehicles.position[order[i]!]!;
         if (farField) stepQueues(time());
         buses?.step(time());
         parking.advance(time(), {
@@ -2836,6 +2890,7 @@ export function createEngine() {
     flightBoard: () => loaded().flightBoard(),
     setAirportWind: (wind: AirportWind) => loaded().setAirportWind(wind),
     inspect: (id) => loaded().inspect(id),
+    waitingS: (id) => loaded().waitingS(id),
     inspectWalker: (id) => loaded().inspectWalker(id),
     inspectPerson: (id) => loaded().inspectPerson(id),
     signalTiming: () => loaded().signalTiming(),

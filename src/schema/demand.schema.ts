@@ -163,6 +163,7 @@ export const simParamsSchema = z
     crossingClearM: z.number().nonnegative(),
     trains: z.enum(['timetable', 'stateful']),
     farField: z.enum(['micro', 'meso']),
+    multiRate: z.enum(['off', 'core']),
   })
   .partial() satisfies z.ZodType<Partial<SimParams>>;
 
