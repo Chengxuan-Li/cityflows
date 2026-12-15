@@ -392,7 +392,7 @@ function* loggedSteps<T>(steps: Steps<T>, part: () => string): Steps<T> {
     const ms = performance.now() - start;
     if (ms > 50) console.debug('[3d-step]', part(), String(step.value ?? ''), Math.round(ms));
     if (step.done) return step.value;
-    yield;
+    yield step.value;
   }
 }
 
@@ -883,20 +883,31 @@ export class Scene3D {
    * (`undefined`) within a part; the caller spreads it over frames. Nothing else may be asked of
    * the view between its yields. `precompile`: it ends once the programs the first draw takes are
    * compiled (`programsReady`, for up to `PROGRAMS_WAIT_MS`). As with `setCityInSlices`, the rest
-   * of a focus is built after, a few milliseconds a frame (`advanceCompletion`). */
+   * of a focus is built after, a few milliseconds a frame (`advanceCompletion`).
+   *
+   * TASK-523 (Phase E): a number is a rest, the milliseconds the caller leaves the thread idle
+   * before asking for more: `setCityInSlices`'s rests after its parts (`restsAfter`), so the
+   * collector can take each part's garbage, and 0 (the frame's slice ends) while it waits for the
+   * programs, which compile off the thread. */
   *buildCity(
     city: CompiledCity,
     source: CityGeometry,
     terrainEnabled = this.terrainEnabled,
     precompile = false,
-  ): Generator<string | undefined> {
+  ): Generator<string | number | undefined> {
     let part = -1;
     const begin = (index: number | undefined) => {
       if (index === undefined || index <= part) return undefined;
       part = index;
       return cityParts[index];
     };
-    const steps = this.citySteps(city, source, terrainEnabled);
+    const steps =
+      import.meta.env.MODE === 'test'
+        ? loggedSteps(this.citySteps(city, source, terrainEnabled), () => this.buildStage)
+        : this.citySteps(city, source, terrainEnabled);
+    const idleMs = buildIdleMs();
+    let rested = 0,
+      stage = this.buildStage;
     for (;;) {
       const step = steps.next();
       if (step.done) break;
@@ -906,6 +917,17 @@ export class Scene3D {
           CITY_PART_AFTER[this.buildStage] ?? -1,
         ),
       );
+      if (
+        this.buildStage !== stage &&
+        restsAfter(this.buildStage) &&
+        idleMs > 0 &&
+        rested < BUILD_IDLE_TOTAL_MS
+      ) {
+        const ms = Math.min(idleMs, BUILD_IDLE_TOTAL_MS - rested);
+        rested += ms;
+        yield ms;
+      }
+      stage = this.buildStage;
     }
     const ready = this.programsReady;
     this.programsReady = undefined;
@@ -916,7 +938,7 @@ export class Scene3D {
       done,
       done,
     );
-    while (!compiled) yield;
+    while (!compiled) yield 0;
   }
 
   /** TASK-523 (Phase E): the programs requested at the build's end (`citySteps`). */

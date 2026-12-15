@@ -536,8 +536,10 @@ export function MapView() {
       /** TASK-529: a session's first 3D view, built a few parts per frame (`Scene3D.buildCity`). */
       let building: {
         session: Session;
-        parts: Generator<string | undefined>;
+        parts: Generator<string | number | undefined>;
         part: string;
+        /** TASK-523: until when the build rests (a number it yields), the thread left idle. */
+        restUntil: number;
       } | null = null;
       let parts: readonly string[] = [];
       let failed3D: Session['editor'] | null = null;
@@ -1072,17 +1074,22 @@ export function MapView() {
               session,
               parts: three.buildCity(session.compiled, session.project.city, layers.terrain, true),
               part: parts[0]!,
+              restUntil: 0,
             };
           }
           // Shown in 3D while it builds: its stage (on its own after an open in 2D).
           if (want3D) getState().beginView3D();
           // As the 2D build's, leaving the map's own frame its time.
           const deadline = Math.max(now + 40, performance.now() + 25);
-          let next: IteratorResult<string | undefined> | undefined;
+          let next: IteratorResult<string | number | undefined> | undefined;
           try {
-            for (;;) {
+            while (performance.now() >= building.restUntil) {
               next = building.parts.next();
-              if (!next.done && next.value) building.part = next.value;
+              if (!next.done && typeof next.value === 'number') {
+                building.restUntil = performance.now() + next.value;
+                break;
+              }
+              if (!next.done && typeof next.value === 'string') building.part = next.value;
               if (next.done || performance.now() >= deadline) break;
             }
           } catch (error) {
