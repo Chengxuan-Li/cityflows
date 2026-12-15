@@ -9,11 +9,15 @@ import {
 } from 'pixi.js';
 import { TiledGraphics, type ViewBox } from './tiled-graphics';
 
-/** One raster cell: its sprite and the texture pixels it holds a metre. */
+/** One raster cell: its sprite, the texture pixels it holds a metre, and when it was last near
+ * the view (`shed` lowers the longest unseen first). */
 interface Cell {
+  readonly column: number;
+  readonly row: number;
   readonly sprite: Sprite;
   readonly resolution: number;
   readonly bytes: number;
+  seen: number;
 }
 
 /** How often `step` looks for a change to the terrain's drawing. */
@@ -43,10 +47,20 @@ export class TerrainRaster {
   private checkedAt = -Infinity;
   private extent: ViewBox | null = null;
   private shown = false;
+  /** Whether tiles of the terrain may be built that no cell still to draw needs. */
+  private loose = false;
   private group: Container | null = null;
   /** Counts for the benchmarks: cells drawn, rasters gone stale (and the cells they held), and
    * the signature's checks and their milliseconds. */
-  readonly stats = { drawn: 0, stale: 0, staleCells: 0, checks: 0, checkMs: 0, checkMaxMs: 0 };
+  readonly stats = {
+    drawn: 0,
+    stale: 0,
+    staleCells: 0,
+    shed: 0,
+    checks: 0,
+    checkMs: 0,
+    checkMaxMs: 0,
+  };
 
   constructor(
     readonly terrain: Container,
@@ -82,6 +96,7 @@ export class TerrainRaster {
     group.addChildAt(this.container, group.getChildIndex(this.terrain));
     this.root.addChild(this.terrain);
     this.shown = true;
+    this.loose = true;
     this.checkedAt = -Infinity;
   }
 
@@ -91,7 +106,6 @@ export class TerrainRaster {
     const group = this.group!;
     group.addChildAt(this.terrain, group.getChildIndex(this.container));
     this.container.removeFromParent();
-    for (const layer of this.layers) layer.releaseWhere(() => true);
     this.shown = false;
     this.group = null;
   }
@@ -145,6 +159,7 @@ export class TerrainRaster {
       for (let column = Math.floor(box.minX / this.cellM); column * this.cellM < box.maxX; column++)
         for (let row = Math.floor(box.minY / this.cellM); row * this.cellM < box.maxY; row++) {
           const cell = this.cells.get(cellKey(column, row));
+          if (cell) cell.seen = now;
           if (cell && cell.resolution >= resolution) continue;
           wanted.push({
             column,
@@ -153,7 +168,13 @@ export class TerrainRaster {
           });
         }
     }
-    if (!wanted.length) return { changed, pending: false };
+    if (!wanted.length) {
+      // Tiles built before `show` (at the vector zooms) or for cells now drawn go: the terrain
+      // is off the stage, and the cells hold what it draws.
+      if (this.loose) for (const layer of this.layers) layer.releaseWhere(() => false);
+      this.loose = false;
+      return { changed, pending: false };
+    }
     wanted.sort((a, b) => a.distance - b.distance);
     const layers = this.layers;
     const start = performance.now();
@@ -184,7 +205,50 @@ export class TerrainRaster {
     }));
     for (const layer of layers)
       layer.releaseWhere((bounds) => left.some((c) => overlaps(bounds, c)));
+    this.loose = left.length > 0;
     return { changed: true, pending: left.length > 0 };
+  }
+
+  /**
+   * Lowers cells drawn above `floor` texture pixels a metre to it, the longest unseen first and
+   * none reaching into `near`, until `excess` bytes are freed; the bytes freed. A cell is lowered
+   * on the GPU from its own texture (its mipmaps), not drawn again from the tiles: the overview
+   * keeps every cell, at its fitted view's resolution at least.
+   */
+  shed(renderer: Renderer, excess: number, floor: number, near: ViewBox): number {
+    const candidates = [...this.cells.values()]
+      .filter(
+        (cell) =>
+          cell.resolution > floor &&
+          !overlaps(near, {
+            minX: cell.column * this.cellM,
+            minY: cell.row * this.cellM,
+            maxX: (cell.column + 1) * this.cellM,
+            maxY: (cell.row + 1) * this.cellM,
+          }),
+      )
+      .sort((a, b) => a.seen - b.seen);
+    let freed = 0;
+    for (const cell of candidates) {
+      if (freed >= excess) break;
+      const texture = RenderTexture.create({
+        width: this.cellM,
+        height: this.cellM,
+        resolution: floor,
+        antialias: false,
+        autoGenerateMipmaps: true,
+        scaleMode: 'linear',
+      });
+      const copy = new Sprite(cell.sprite.texture);
+      renderer.render({ container: copy, target: texture, clear: true });
+      texture.source.updateMipmaps();
+      copy.destroy();
+      const before = cell.bytes;
+      this.put(cell.column, cell.row, texture, floor).seen = cell.seen;
+      freed += before - this.cells.get(cellKey(cell.column, cell.row))!.bytes;
+      this.stats.shed++;
+    }
+    return freed;
   }
 
   /** Every cell goes (the drawing changed); `step` draws them again. */
@@ -226,7 +290,7 @@ export class TerrainRaster {
     return plain;
   }
 
-  private put(column: number, row: number, texture: Texture, resolution: number) {
+  private put(column: number, row: number, texture: Texture, resolution: number): Cell {
     const key = cellKey(column, row);
     this.cells.get(key)?.sprite.destroy({ texture: true, textureSource: true });
     const sprite = new Sprite(texture);
@@ -234,7 +298,16 @@ export class TerrainRaster {
     sprite.eventMode = 'none';
     this.container.addChild(sprite);
     const side = this.cellM * resolution;
-    this.cells.set(key, { sprite, resolution, bytes: Math.round((side * side * 4 * 4) / 3) });
+    const cell: Cell = {
+      column,
+      row,
+      sprite,
+      resolution,
+      bytes: Math.round((side * side * 4 * 4) / 3),
+      seen: performance.now(),
+    };
+    this.cells.set(key, cell);
+    return cell;
   }
 }
 
@@ -244,6 +317,15 @@ function overlaps(a: ViewBox, b: ViewBox) {
 
 function tiledIn(node: Container): TiledGraphics[] {
   return node instanceof TiledGraphics ? [node] : node.children.flatMap(tiledIn);
+}
+
+/** Every tiled layer under `stage`, and those of the terrains waiting off it behind their rasters
+ * (`TerrainRaster.show`): the layers the scene builds tiles for. A parked terrain left out of the
+ * list never builds a tile again once its raster hides (a blank map above the raster zooms). */
+export function tiledLayersOf(stage: Container, rasters: Iterable<TerrainRaster>): TiledGraphics[] {
+  const layers = tiledIn(stage);
+  for (const raster of rasters) if (raster.active) layers.push(...raster.layers);
+  return layers;
 }
 
 /** What a raster of `terrain` depends on: `stamp` (the visual inputs from outside it, the palette
@@ -285,8 +367,22 @@ function signatureOf(node: Container): string {
 }
 
 /** The extent of what the terrain draws (its tiled layers' records, built or not). */
-function drawnExtent(terrain: Container): ViewBox | null {
+/** What `terrain` draws, its tiled layers' records included, built or not: Pixi's bounds count
+ * only the tiles built (none on a grade drawn only in tiled layers, whose raster then drew no
+ * cell: the roads and rails of the Lübeck region's overview went missing). */
+export function drawnExtent(terrain: Container): ViewBox | null {
   const bounds = terrain.getLocalBounds();
-  if (!(bounds.maxX > bounds.minX && bounds.maxY > bounds.minY)) return null;
-  return { minX: bounds.minX, minY: bounds.minY, maxX: bounds.maxX, maxY: bounds.maxY };
+  const box =
+    bounds.maxX > bounds.minX && bounds.maxY > bounds.minY
+      ? { minX: bounds.minX, minY: bounds.minY, maxX: bounds.maxX, maxY: bounds.maxY }
+      : { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity };
+  for (const layer of tiledIn(terrain)) {
+    const recorded = layer.recordedBounds;
+    if (!recorded) continue;
+    box.minX = Math.min(box.minX, recorded.minX);
+    box.minY = Math.min(box.minY, recorded.minY);
+    box.maxX = Math.max(box.maxX, recorded.maxX);
+    box.maxY = Math.max(box.maxY, recorded.maxY);
+  }
+  return box.maxX > box.minX && box.maxY > box.minY ? box : null;
 }
