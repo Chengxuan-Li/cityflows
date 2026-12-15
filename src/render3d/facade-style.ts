@@ -25,6 +25,8 @@ export const styleBits = {
   /** An `Age` from bit 4. */
   age: 16,
   ground: 64,
+  /** Shutters beside the windows. */
+  shutters: 256,
   /** The wall stands on a lower part, not the street: no street storey. */
   elevated: 1024,
   /** The storeys come from mapped `building:levels`, not a guess. */
@@ -245,6 +247,16 @@ export function wallFinish(
   return { material: materialOf[palette], colour };
 }
 
+/** Shutters, a central European habit: on most homes and on some older blocks that are not
+ * shops or offices. */
+export function hasShutters(outline: Outline, age: Age, region: RoofRegion) {
+  if (region !== 'tile') return false;
+  const sub = outline.sub ?? '';
+  const u = facadeHash(outline.seed, 7);
+  if (houseKinds.has(sub)) return u < 0.65;
+  return age === 'old' && mixedKinds.has(sub) && outline.heightM < 20 && u < 0.4;
+}
+
 /** What the rules read about a building outline. */
 export interface Outline {
   sub: string | undefined;
@@ -328,6 +340,7 @@ export function wallStyle(
   else code += styleBits.ground * grounds[groundOf(outline)];
   if (piece.levels !== undefined) code += styleBits.mappedLevels;
   if (houseKinds.has(outline.sub ?? '')) code += styleBits.house;
+  if (hasShutters(outline, age, region)) code += styleBits.shutters;
   return [colour, code];
 }
 

@@ -460,6 +460,8 @@ const modelStoreys = `
     float pz = vWindowInfo.z, streetH = 0.0, storeys = 1e4;
     // The street storey (facade-style.ts grounds): 1 shopfronts, 2 a stone base with doors.
     float gnd = styled && fk < 0.5 ? mod(floor(sCode / 64.0), 4.0) : 0.0;
+    // How much of the window a blind covers (modelWindowDetails).
+    float blind = 0.0;
     // Its age (facade-style.ts ages): 1 older, 2 post-war, 3 new.
     float age0 = styled && fk < 0.5 && !g ? mod(floor(sCode / 16.0), 4.0) : 0.0;
     if (styled && fk < 3.5) {
@@ -477,6 +479,51 @@ const modelStoreys = `
       storeys = kMin <= kMax ? clamp(floor(avail / target + 0.5), kMin, kMax) : kMax;
       pz = storeys > 0.5 ? min(avail / storeys, 4.2) : 4.2;
     }`;
+
+/** TASK-543: the windows' details close up, in `modelBays` (whose bay, storey and window it reads):
+ * a blind drawn down to its own height in some windows, a stone sill under the older and plain
+ * ones with a planter on a few, and shutters beside them where the style says (central Europe's
+ * homes and older blocks), a few closed. All fade into the wall's mean as the windows get small. */
+const modelWindowDetails = `
+      float nearD = (1.0 - smoothstep(0.05, 0.12, max(ax, ay))) * live;
+      float wh = cfHash2(vec2(run, storey) + sh), wh2 = fract(wh * 53.7), wh3 = fract(wh * 91.3);
+      // Blinds: none in half the windows, the rest down 10 to 60 % of the glazing.
+      float drop = wh2 < 0.5 ? 0.0 : 0.1 + 0.5 * (wh2 - 0.5) / 0.5;
+      float bTop = head - drop * (head - sill);
+      blind = mix(smoothstep(bTop - ay, bTop + ay, sy) * step(0.001, drop), 0.15 * drop, far) * pane;
+      if (!g && age < 1.5 && nearD > 0.001) {
+        float wide = 0.5 * ww + fw;
+        // A sill: a pale ledge under the window, its shadow on the wall below.
+        float sx = 1.0 - smoothstep(wide + 0.06 - ax, wide + 0.06 + ax, abs(bx));
+        float ledge = sx * smoothstep(sill - fw - 0.09 - ay, sill - fw - 0.09 + ay, sy) * (1.0 - smoothstep(sill - fw - ay, sill - fw + ay, sy));
+        float under = sx * smoothstep(sill - fw - 0.2, sill - fw - 0.09 - ay, sy) * (1.0 - smoothstep(sill - fw - 0.09 - ay, sill - fw - 0.09, sy));
+        base = mix(base, ${vec(0xe4ddcd)}, ledge * nearD);
+        base *= 1.0 - 0.2 * under * nearD;
+        // A planter on one window in ten above the street: a box, flowers along its top.
+        if (wh3 < 0.1 && storey > 0.5) {
+          float px = 1.0 - smoothstep(0.5 * ww - 0.08 - ax, 0.5 * ww - 0.08 + ax, abs(bx));
+          float box = px * smoothstep(sill - ay, sill + ay, sy) * (1.0 - smoothstep(sill + 0.18 - ay, sill + 0.18 + ay, sy));
+          float leaves = px * smoothstep(sill + 0.18 - ay, sill + 0.18 + ay, sy) * (1.0 - smoothstep(sill + 0.34 - ay, sill + 0.34 + ay, sy));
+          float bloom = step(0.55, cfNoise(vec2(bx, sy) * 14.0 + wh * 9.0));
+          vec3 flower = wh < 0.03 ? ${vec(0xc8323a)} : wh < 0.06 ? ${vec(0xe07aa0)} : ${vec(0xe8e2d0)};
+          base = mix(base, wh2 < 0.5 ? ${vec(0x9a5236)} : ${vec(0x3e4a40)}, box * nearD);
+          base = mix(base, mix(${vec(0x40662f)}, flower, bloom), leaves * nearD);
+          pane *= 1.0 - leaves * nearD;
+        }
+        // Shutters: a leaf each side as wide as half the window, slatted; one window in twelve shut.
+        if (mod(floor(sCode / 256.0), 2.0) > 0.5) {
+          vec3 sc = fh < 0.3 ? ${vec(0x4f6b4a)} : fh < 0.55 ? ${vec(0x5c6f7d)} : fh < 0.8 ? ${vec(0x6b4a33)} : ${vec(0xd6d0c2)};
+          float shut = step(wh3, 0.18) * step(0.1, wh3);
+          float leafX = shut > 0.5 ? 1.0 - smoothstep(0.5 * ww - ax, 0.5 * ww + ax, abs(bx))
+            : smoothstep(wide - ax, wide + ax, abs(bx)) * (1.0 - smoothstep(wide + 0.5 * ww - ax, wide + 0.5 * ww + ax, abs(bx)));
+          float leaf = leafX * smoothstep(sill - ay, sill + ay, sy) * (1.0 - smoothstep(head - ay, head + ay, sy));
+          float slat = 0.85 + 0.15 * smoothstep(0.3, 0.6, fract(sy / 0.07));
+          sc *= mix(1.0, slat, 1.0 - smoothstep(0.012, 0.03, ay));
+          base = mix(base, sc, leaf * nearD);
+          pane *= 1.0 - leaf * nearD * shut;
+          blind *= 1.0 - leaf * nearD * shut;
+        }
+      }`;
 
 /** TASK-543: a plain facade's bays, in the window block of `modelBuilding`: windows of a fixed
  * size in metres, a whole number of bays to each wall run (vFacade.z, .w; context.ts wallRuns),
@@ -551,7 +598,8 @@ const modelBays = `
         frameMask = 0.0;
       }
       base = mix(base, ${vec(0xefeae0)}, frameMask);
-      run = floor(bu) + vFacade.z * 1.618;`;
+      run = floor(bu) + vFacade.z * 1.618;
+      ${modelWindowDetails}`;
 
 /** TASK-543: a shop's street storey, in the window block of `modelBuilding` (after `modelStoreys`).
  * Shop units of about 6.5 m to each wall run, a pier at each end; in each a stall riser, the
@@ -978,6 +1026,9 @@ const modelBuilding: Code = (_p, { windowed }) => `vec3 sv = vColor.rgb;
     litCol = mix(${vec(0xffc27a)}, ${vec(0xe4ecf2)}, step(0.86, tone)) * (0.75 + 0.35 * tone);
     // The glass: dark, catching more of the sky higher up and on curtain walls.
     winCol = mix(${vec(0x232b35)}, ${vec(0x6f8496)}, (g || age0 > 2.5 ? 0.35 : 0.18) + 0.25 * smoothstep(3.0, 30.0, vWindowInfo.y) * tone);
+    // TASK-543: a blind drawn down part of the window, pale by day, glowing softer at night.
+    winCol = mix(winCol, ${vec(0xb3aa98)} * (0.92 + 0.08 * step(0.5, fract(vWindowInfo.y / 0.05))), 0.85 * blind);
+    litCol *= 1.0 - 0.35 * blind;
     }
     if (!styled && storey < 0.5 && vWindowInfo.y < 5.5 && !g && vWindowInfo.z > 3.2) {
       // The street storey: shopfronts with a fascia over some, lit warm after dark.

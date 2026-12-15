@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ageOf, builtShare, groundOf, wallFinish, type Outline } from './facade-style';
+import { ageOf, builtShare, groundOf, hasShutters, wallFinish, type Outline } from './facade-style';
 
 const outline = (over: Partial<Outline>): Outline => ({
   sub: 'yes',
@@ -75,5 +75,18 @@ describe('facade style (TASK-543)', () => {
     expect(share({ sub: 'garage' }, 'none')).toBe(1);
     expect(ageOf(outline({}), { material: 'glass' })).toBe('modern');
     expect(ageOf(outline({}), { material: 'concrete' })).toBe('postwar');
+  });
+
+  it('puts shutters on central European homes and some older blocks only', () => {
+    const share = (region: 'tile' | 'slate', sub: string, age: 'old' | 'postwar') => {
+      let n = 0;
+      for (let seed = 0; seed < 600; seed++)
+        if (hasShutters(outline({ sub, seed: seed * 7727 }), age, region)) n++;
+      return n / 600;
+    };
+    expect(share('tile', 'house', 'old')).toBeGreaterThan(0.5);
+    expect(share('tile', 'apartments', 'old')).toBeGreaterThan(0.25);
+    expect(share('tile', 'apartments', 'postwar')).toBe(0);
+    expect(share('slate', 'house', 'old')).toBe(0);
   });
 });
