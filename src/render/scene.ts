@@ -130,8 +130,9 @@ const RASTER_MAX_DEVICE_ZOOM = 0.25;
  * away from the view go, the longest unseen first, and the cells beyond the view are not
  * prefetched. The view's own cells are always drawn. */
 const RASTER_BUDGET_BYTES = 96e6;
-/** TASK-523: how long the zoom rests before the rasters are drawn at its step. */
-const RASTER_SETTLE_MS = 300;
+/** TASK-523: how long the zoom rests before the rasters' detail is drawn at its step (a wheel
+ * gesture's steps come up to some 1.5 s apart). */
+const RASTER_SETTLE_MS = 2000;
 const everywhere: ViewBox = { minX: -Infinity, minY: -Infinity, maxX: Infinity, maxY: Infinity };
 const grown = (box: ViewBox, by: number): ViewBox => ({
   minX: box.minX - by,
@@ -539,30 +540,36 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
   let tilesAttachedAt = -Infinity;
   /** TASK-523: by grade, its terrain's overview rasters (streamed maps only). */
   const rasters = new Map<ReturnType<typeof createGrade>, TerrainRaster>();
-  /** The texture pixels a metre the terrain's rasters are drawn at for the settled zoom, or 0 for
-   * none: the zoom's quarter-octave step (`rasterStep`, counted from the first zoom the rasters
-   * were wanted at, the fitted view's, which is drawn texel for pixel), changed only once the zoom
-   * has rested RASTER_SETTLE_MS (a zoom drawn again at each step it passes would tessellate the
-   * tiles again and again). The first, and the one after the rasters hide, apply at once. Test
-   * builds draw at the zoom itself with `?rasterExact` (a comparison of the steps). */
+  /** TASK-523: the rasters' resolutions for this frame. `resolution` is the zoom's own step (0
+   * past the raster zooms: the rasters hide at once, the vector tiles take over); `detail` the
+   * step of the last zoom that rested RASTER_SETTLE_MS, drawn for the cells in view only once it
+   * has (a zoom gesture tessellates nothing for the steps it passes through, and shows the cells
+   * already drawn, scaled). Steps count from the first zoom the rasters were wanted at, the
+   * fitted view's, drawn texel for pixel (`rasterStep`). Test builds draw at the zoom itself with
+   * `?rasterExact` (a comparison of the steps). */
   let rasterZoom = NaN;
   let rasterZoomAt = -Infinity;
   let settledStep = 0;
   let rasterAnchor = 0;
   const rasterExact =
     import.meta.env.MODE === 'test' && new URLSearchParams(location.search).has('rasterExact');
-  function rasterResolution(now: number): { resolution: number; settling: boolean } {
+  function rasterResolution(now: number): {
+    resolution: number;
+    detail: number;
+    rested: boolean;
+  } {
     const device = camera.zoom * window.devicePixelRatio;
     const inRange = device > 0 && device <= RASTER_MAX_DEVICE_ZOOM;
     if (inRange && !rasterAnchor) rasterAnchor = device;
-    const wanted = !inRange ? 0 : rasterExact ? device : rasterStep(device, rasterAnchor);
+    const resolution = !inRange ? 0 : rasterExact ? device : rasterStep(device, rasterAnchor);
     if (camera.zoom !== rasterZoom) {
       rasterZoom = camera.zoom;
       rasterZoomAt = now;
     }
-    const settling = now - rasterZoomAt < RASTER_SETTLE_MS;
-    if (!wanted || !settledStep || !settling) settledStep = wanted;
-    return { resolution: settledStep, settling: settling && settledStep !== wanted };
+    const rested = now - rasterZoomAt >= RASTER_SETTLE_MS;
+    if (!resolution) settledStep = 0;
+    else if (rested) settledStep = resolution;
+    return { resolution, detail: settledStep, rested };
   }
   /** The visual inputs of the rasters beyond the terrain's drawing: the map's palette (its
    * theme) and the screen's pixel ratio. The night tint is the map's, applied over the rasters
@@ -606,9 +613,12 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
     // for its tiles, which are left to them.
     const rastered = new Set<TiledGraphics>();
     let rastering = false;
-    const { resolution, settling } =
-      streamTiles && near ? rasterResolution(start) : { resolution: 0, settling: false };
-    if (resolution) floorResolution = Math.min(floorResolution, resolution);
+    const { resolution, detail, rested } =
+      streamTiles && near ? rasterResolution(start) : { resolution: 0, detail: 0, rested: true };
+    // The base follows a zoom out past it once the zoom rests (the first at once: the overview).
+    if (resolution && (rested || floorResolution === Infinity))
+      floorResolution = Math.min(floorResolution, resolution);
+    const base = Math.min(floorResolution, resolution || Infinity);
     for (const grade of visibleGrades) {
       let raster = rasters.get(grade);
       if (!resolution) {
@@ -633,7 +643,8 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
           view: view!,
           near: near!,
           base: floorResolution,
-          detail: resolution,
+          detail: Math.max(detail, floorResolution),
+          drawDetail: rested,
           budgetBytes: RASTER_BUDGET_BYTES - others,
           device: camera.zoom * window.devicePixelRatio,
         },
@@ -644,8 +655,9 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
       if (step.pending) rastering = true;
       for (const layer of raster.layers) rastered.add(layer);
     }
-    // A zoom still settling keeps frames coming, so its step is drawn once it rests.
-    if (settling) rastering = true;
+    // A zoom still resting toward a new step keeps frames coming, so its detail is drawn once it
+    // has rested.
+    if (resolution && !rested && resolution !== detail && resolution > base) rastering = true;
     if (import.meta.env.MODE === 'test' && wasRastering !== rastering) {
       wasRastering = rastering;
       const all = [...rasters.values()];
@@ -664,6 +676,7 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
           shed: sum('shed'),
           mb: Math.round(all.reduce((n, raster) => n + raster.bytes, 0) / 1e6),
           resolution,
+          detailStep: detail,
           checks,
           checkMs: checks ? +(sum('checkMs') / checks).toFixed(2) : 0,
           checkMaxMs: +Math.max(0, ...all.map((raster) => raster.stats.checkMaxMs)).toFixed(2),

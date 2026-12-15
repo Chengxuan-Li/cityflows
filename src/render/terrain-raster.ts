@@ -21,14 +21,16 @@ interface Cell {
 }
 
 /** What `step` draws toward. `base` is the overview's resolution (its fitted view's step): every
- * cell near the view has one at it, kept through every zoom. Above it the cells in `view` are drawn
- * at `detail`, those only `near` at the step below (prefetch, while the textures stay within
- * `budgetBytes`). Resolutions are texture pixels a metre, `rasterStep`s. */
+ * cell near the view has one at it, kept through every zoom. Above it the cells in `view` show at
+ * `detail` where drawn there, and are drawn there only with `drawDetail` (a zoom at rest: a zoom
+ * gesture shows the base cells scaled, and tessellates nothing for steps it passes through).
+ * Cells away from the view get no detail. Resolutions are texture pixels a metre, `rasterStep`s. */
 export interface RasterRequest {
   readonly view: ViewBox;
   readonly near: ViewBox;
   readonly base: number;
   readonly detail: number;
+  readonly drawDetail: boolean;
   readonly budgetBytes: number;
   /** Screen pixels a metre now: a cell drawn at it is shown texel for pixel, snapped to the
    * pixels (no bilinear blend between two texels). */
@@ -202,7 +204,6 @@ export class TerrainRaster {
         this.drop(this.baseCells, key);
         changed = true;
       }
-    const prefetch = coarserStep(detail);
     const extent = this.extent;
     type Want = {
       column: number;
@@ -243,24 +244,16 @@ export class TerrainRaster {
                 resolution: base,
                 base: true,
               });
-            if (detail <= base) continue;
-            if (inView) {
-              if (detailCell?.resolution !== detail)
-                first.push({ column, row, distance, resolution: detail, base: false });
-            } else if (prefetch > base && !detailCell) {
-              later.push({ column, row, distance, resolution: prefetch, base: false });
-            }
+            if (detail > base && request.drawDetail && inView && detailCell?.resolution !== detail)
+              first.push({ column, row, distance, resolution: detail, base: false });
           }
     }
     first.sort((a, b) => a.distance - b.distance || a.resolution - b.resolution);
     later.sort((a, b) => a.distance - b.distance || a.resolution - b.resolution);
     // Over the budget, detail goes: first what the request shows nowhere, then the longest unseen
-    // away from the view. Prefetch is drawn only within it.
+    // away from the view.
     const dropped = this.overBudget(request, view);
-    const wanted = [...first];
-    for (const want of later)
-      if (want.base || this.bytes + this.cellBytes(want.resolution) <= request.budgetBytes)
-        wanted.push(want);
+    const wanted = [...first, ...later];
     if (this.showFor(detail, base, changed || dropped)) changed = true;
     this.snap(request.device);
     if (!wanted.length) {
@@ -324,10 +317,8 @@ export class TerrainRaster {
   private overBudget(request: RasterRequest, view: ViewBox): boolean {
     let excess = this.bytes - request.budgetBytes;
     if (excess <= 0) return false;
-    const prefetch = coarserStep(request.detail);
     const useless = (cell: Cell) =>
-      request.detail <= request.base ||
-      (cell.resolution !== request.detail && cell.resolution !== prefetch);
+      request.detail <= request.base || cell.resolution !== request.detail;
     const candidates = [...this.detailCells.entries()]
       .filter(([, cell]) => !overlaps(view, this.cellBox(cell.column, cell.row)) || useless(cell))
       .sort(([, a], [, b]) => Number(useless(b)) - Number(useless(a)) || a.seen - b.seen);
@@ -342,14 +333,13 @@ export class TerrainRaster {
     return dropped;
   }
 
-  /** Shows a cell's detail where it is drawn at `detail` or the step below (above the base), its
-   * base otherwise. Whether anything changed. */
+  /** Shows a cell's detail where it is drawn at `detail` (above the base), its base otherwise.
+   * Whether anything changed. */
   private showFor(detail: number, base: number, force = false): boolean {
     if (!force && detail === this.showing) return false;
     this.showing = detail;
-    const prefetch = coarserStep(detail);
     for (const [key, cell] of this.detailCells) {
-      const use = detail > base && (cell.resolution === detail || cell.resolution === prefetch);
+      const use = detail > base && cell.resolution === detail;
       cell.sprite.visible = use;
       const baseCell = this.baseCells.get(key);
       if (baseCell) baseCell.sprite.visible = !use;
