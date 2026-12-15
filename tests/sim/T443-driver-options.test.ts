@@ -41,6 +41,7 @@ test.each([
         driver: {
           stopLineBraking: false,
           signalLineBraking: false,
+          anticipation: false,
           waitingHeadKeepsClaim: false,
           letWaitingHeadIn: false,
         },
@@ -52,7 +53,8 @@ test.each([
   limit(60_000),
 );
 
-// TASK-445: the defaults are the branch point (62c41234, TASK-444) to the bit, since with TASK-460's rules.
+// TASK-445: the defaults are the branch point (62c41234, TASK-444) to the bit, since with TASK-460's
+// rules; TASK-523's anticipation, on by default since, is off here.
 test.each([
   ['grid5x5', () => workload('grid5x5'), 736189372],
   ['town', () => workload('town'), 95365827],
@@ -62,7 +64,8 @@ test.each([
   (_, build, pin) => {
     const { city, scenario, trips } = build();
     const engine = createEngine();
-    engine.load({ compiled: setup(city), scenario, trips });
+    const driver = { ...DEFAULT_SIM_PARAMS.driver, anticipation: false };
+    engine.load({ compiled: setup(city), scenario, trips, params: { driver } });
     engine.step(36_000);
     expect(engine.stateHash()).toBe(pin);
   },
@@ -103,6 +106,7 @@ test('T443, T445 and T490 defaults, also where a saved scenario names no option'
   expect(simParamsSchema.parse({ driver: {} }).driver).toEqual({
     stopLineBraking: true,
     signalLineBraking: true,
+    anticipation: true,
     waitingHeadKeepsClaim: false,
     letWaitingHeadIn: true,
   });

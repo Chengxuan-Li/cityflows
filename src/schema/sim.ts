@@ -28,6 +28,11 @@ export interface SimParams {
   driver: {
     stopLineBraking: boolean;
     signalLineBraking: boolean;
+    /** TASK-523 (hard braking): a car plans its stops instead of braking at whatever it takes once
+     * a stop is in front of it. A car braking only for its ungranted line that the junction grants
+     * in the same step drives on as granted; on a movement or granted towards one, a car brakes
+     * ahead for a red light at the end of a short next lane. On by default. */
+    anticipation: boolean;
     /** TASK-445: a car does not go before a waiting one that outranks it and, in a jam, streams
      * take turns at junctions without a signal. Off by default. */
     waitingHeadKeepsClaim: boolean;
