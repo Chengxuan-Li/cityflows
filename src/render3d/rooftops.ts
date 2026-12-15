@@ -13,6 +13,8 @@ import {
   Vector3,
   type BufferGeometry,
 } from 'three';
+import { industrialKinds, isBigBox } from './facade-style';
+import { accessoryRadiusM } from './guessed-roofs';
 import type { RoofRegion } from './roof-finish';
 import { buildingPieces } from './roofs';
 import type { City } from '../schema';
@@ -63,6 +65,15 @@ function edgeDistance(ring: readonly P[], p: P) {
     best = Math.min(best, Math.hypot(p.x - a.x - t * dx, p.y - a.y - t * dy));
   }
   return best;
+}
+function ringArea(ring: readonly P[]) {
+  let area = 0;
+  for (let i = 0; i < ring.length; i++) {
+    const a = ring[i]!,
+      b = ring[(i + 1) % ring.length]!;
+    area += a.x * b.y - b.x * a.y;
+  }
+  return area / 2;
 }
 function closed(ring: readonly P[]) {
   const a = ring[0]!,
@@ -243,6 +254,29 @@ export interface RoofItem {
   d: number;
   gapM: number;
 }
+/** TASK-543: the clearance the model city keeps round each prop on a flat roof, in metres. */
+export const roofClearanceM = 0.6;
+
+/** Whether two props' footprints (rectangles `w` along `angle` by `d`, as the props are turned
+ * about the vertical) come within `gap` of each other: the separating-axis test on their four
+ * edge directions. */
+export function itemsOverlap(a: RoofItem, b: RoofItem, gap: number) {
+  const axes = [a.angle, b.angle].flatMap((t) => [
+    { x: Math.cos(t), y: -Math.sin(t) },
+    { x: Math.sin(t), y: Math.cos(t) },
+  ]);
+  const reach = (o: RoofItem, n: P) => {
+    const u = { x: Math.cos(o.angle), y: -Math.sin(o.angle) },
+      v = { x: Math.sin(o.angle), y: Math.cos(o.angle) };
+    return (
+      (Math.abs(u.x * n.x + u.y * n.y) * o.w) / 2 + (Math.abs(v.x * n.x + v.y * n.y) * o.d) / 2
+    );
+  };
+  return axes.every(
+    (n) => Math.abs((b.x - a.x) * n.x + (b.y - a.y) * n.y) < reach(a, n) + reach(b, n) + gap - 1e-9,
+  );
+}
+
 /** The key of a building piece's roof plan: its outline's first corner, its corners and its height. */
 export const roofPlanKey = (ring: readonly P[], heightM: number) =>
   `${ring[0]!.x.toFixed(2)},${ring[0]!.y.toFixed(2)},${ring.length},${heightM}`;
@@ -295,7 +329,15 @@ export function rooftopProps(
       if (['roof', 'garage', 'garages', 'shed'].includes(piece.sub ?? '')) continue;
       if (piece.roof?.shape && piece.roof.shape !== 'flat') continue;
       const heightM = piece.heightM ?? (piece.levels === undefined ? 10 : piece.levels * 3);
-      if (heightM < 6) continue;
+      // TASK-543: in the model city, a shed's or a retail box's roof from 4 m, within the
+      // accessories' reach, carries the industrial kit.
+      const sub = piece.sub ?? feature.sub;
+      const shed = !!model && industrialKinds.has(sub ?? '');
+      const kit =
+        !!model &&
+        Math.hypot(c.x - focus.x, c.y - focus.y) <= accessoryRadiusM &&
+        (shed || isBigBox(sub, Math.abs(ringArea(piece.rings[0]!)), heightM));
+      if (heightM < (kit ? 4 : 6)) continue;
       const ring = closed(piece.rings[0]!);
       // Courtyards and light wells: the roof's holes.
       const holes = piece.rings.slice(1).map(closed);
@@ -320,6 +362,11 @@ export function rooftopProps(
       // against).
       const onRoof = (p: P, angle: number, w: number, d: number, gapM: number) =>
         plan.items.push({ x: p.x, y: p.y, angle, w, d, gapM });
+      // TASK-543: in the model city each prop keeps its footprint and a clearance round it from
+      // every prop placed before it (the diorama's props stand as they always have).
+      const roomFor = (p: P, angle: number, w: number, d: number, gap = roofClearanceM) =>
+        !model ||
+        plan.items.every((o) => !itemsOverlap({ x: p.x, y: p.y, angle, w, d, gapM: 0 }, o, gap));
       const busy = 0.3 + 1.4 * commercial(c.x, c.y);
       let k = seed * 101 + heightM;
       const rand = () => hash(k++);
@@ -410,6 +457,7 @@ export function rooftopProps(
         }
         if (!p) continue;
         const angle = square(p) + (rand() < 0.5 ? 0 : Math.PI / 2);
+        if (!roomFor(p, angle, w, d)) continue;
         blocks.add(up(p.x, roofY, p.y), angle, up(w, h, d), UNIT[Math.floor(rand() * UNIT.length)]);
         onRoof(p, angle, w, d, 0.25);
       }
@@ -417,8 +465,10 @@ export function rooftopProps(
         const p = spot(4.5);
         if (p) {
           const size = up(3 + rand() * 2.5, 2.8 + rand() * 0.8, 3 + rand() * 1.5);
-          blocks.add(up(p.x, roofY, p.y), square(p), size, glass ? 0x2f3237 : 0xc9c5bc);
-          onRoof(p, square(p), size.x, size.z, 0);
+          if (roomFor(p, square(p), size.x, size.z)) {
+            blocks.add(up(p.x, roofY, p.y), square(p), size, glass ? 0x2f3237 : 0xc9c5bc);
+            onRoof(p, square(p), size.x, size.z, 0);
+          }
         }
       }
       // On the model city's roofs: skylights over the stair and the rooms under the roof, and
@@ -431,7 +481,7 @@ export function rooftopProps(
           const w = 1.2 + rand() * 1.2,
             d = 1.2 + rand() * 1.8;
           const p = spot(Math.hypot(w, d) / 2 + 0.8);
-          if (!p || !away(p, Math.hypot(w, d) / 2 + 0.4)) continue;
+          if (!p || !away(p, Math.hypot(w, d) / 2 + 0.4) || !roomFor(p, square(p), w, d)) continue;
           const angle = square(p);
           blocks.add(up(p.x, roofY, p.y), angle, up(w, 0.35, d), 0xc9c5bc);
           blocks.add(up(p.x, roofY + 0.35, p.y), angle, up(w - 0.12, 0.08, d - 0.12), 0x3b4652);
@@ -452,7 +502,7 @@ export function rooftopProps(
           const ends = [-1, 1].flatMap((e) =>
             [-0.9, 0.9].map((dz) => ({ x: c.x + (e * w) / 2, y: c.y + dz })),
           );
-          if (!ends.every((p) => fits(p, 0.6) && away(p, 0.4))) continue;
+          if (!ends.every((p) => fits(p, 0.6) && away(p, 0.4)) || !roomFor(c, 0, w, 1.7)) continue;
           const rise = Math.sin(tilt) * 0.85;
           blocks.add(
             up(c.x, roofY + 0.25 + rise, c.y),
@@ -472,6 +522,83 @@ export function rooftopProps(
         }
       }
 
+      if (kit) {
+        // TASK-543: the industrial kit. Rooflights in strips along the long side every 8 to 12 m,
+        // broken every 12 m or so; air handlers with their fans on top; vent pipes and cowls.
+        const along = { x: Math.cos(-axis), y: Math.sin(-axis) },
+          across = { x: -along.y, y: along.x };
+        let a0 = Infinity,
+          a1 = -Infinity,
+          b0 = Infinity,
+          b1 = -Infinity;
+        for (const p of ring) {
+          const pa = p.x * along.x + p.y * along.y,
+            pb = p.x * across.x + p.y * across.y;
+          [a0, a1, b0, b1] = [
+            Math.min(a0, pa),
+            Math.max(a1, pa),
+            Math.min(b0, pb),
+            Math.max(b1, pb),
+          ];
+        }
+        const gap = 8 + rand() * 4,
+          rows = Math.floor((b1 - b0 - 6) / gap);
+        const at = (pa: number, pb: number) => ({
+          x: along.x * pa + across.x * pb,
+          y: along.y * pa + across.y * pb,
+        });
+        for (let r = 0; r < rows; r++) {
+          const pb = b0 + 3 + (b1 - b0 - 6 - (rows - 1) * gap) / 2 + r * gap;
+          for (let pa = a0 + 4; pa + 6 <= a1 - 4; pa += 15) {
+            const len = Math.min(12, a1 - 4 - pa);
+            const centre = at(pa + len / 2, pb);
+            if (![at(pa, pb), at(pa + len, pb), centre].every((p) => fits(p, 1.2))) continue;
+            if (!roomFor(centre, axis, len, 1.8)) continue;
+            blocks.add(up(centre.x, roofY, centre.y), axis, up(len, 0.35, 1.8), 0xb7b4ad);
+            blocks.add(
+              up(centre.x, roofY + 0.35, centre.y),
+              axis,
+              up(len - 0.1, 0.12, 1.5),
+              0x55687a,
+            );
+            onRoof(centre, axis, len, 1.8, 0.25);
+          }
+        }
+        for (
+          let n = 2 + Math.floor(Math.min(6, area / 1500) * rand()), tries = 0;
+          n > 0 && tries < 12;
+          tries++
+        ) {
+          const w = 2.2 + rand() * 1.6,
+            d = 1.5 + rand() * 0.8,
+            h = 1.1 + rand() * 0.6;
+          const p = spot(Math.hypot(w, d) / 2 + 1);
+          if (!p || !away(p, Math.hypot(w, d) / 2 + 0.6) || !roomFor(p, axis, w, d)) continue;
+          blocks.add(up(p.x, roofY, p.y), axis, up(w, h, d), UNIT[Math.floor(rand() * 3)]);
+          for (const f of [-0.25, 0.25])
+            tanks.add(
+              up(p.x + along.x * f * w, roofY + h, p.y + along.y * f * w),
+              0,
+              up(Math.min(0.45, d * 0.3), 0.06, Math.min(0.45, d * 0.3)),
+              0x2e3134,
+            );
+          onRoof(p, axis, w, d, 0.25);
+          n--;
+        }
+        for (let n = 3 + Math.floor(rand() * 6), tries = 0; n > 0 && tries < 14; tries++) {
+          const p = spot(1.2);
+          if (!p || !away(p, 0.6)) continue;
+          const r = 0.12 + rand() * 0.12,
+            h = 0.6 + rand() * 0.8;
+          // Its cowl, 1.8 times the pipe, is its footprint.
+          if (!roomFor(p, 0, r * 3.6, r * 3.6)) continue;
+          tanks.add(up(p.x, roofY, p.y), 0, up(r, h, r), 0x8d9196);
+          caps.add(up(p.x, roofY + h, p.y), 0, up(r * 1.8, 0.25, r * 1.8), 0x777b80);
+          onRoof(p, 0, r * 3.6, r * 3.6, 0);
+          n--;
+        }
+      }
+
       if (
         !glass &&
         heightM > 14 &&
@@ -480,10 +607,12 @@ export function rooftopProps(
         rand() < 0.28
       ) {
         const p = spot(3.5);
-        if (p) {
-          const r = 1.5 + rand() * 0.8,
-            h = 2.6 + rand() * 1.2,
-            legs = 1.8;
+        const r = p ? 1.5 + rand() * 0.8 : 0,
+          h = p ? 2.6 + rand() * 1.2 : 0,
+          legs = 1.8;
+        // Its legs stand 0.6 r out from its centre: the drum, 2 r across, is its footprint.
+        if (p && roomFor(p, 0, 2 * r, 2 * r)) {
+          if (model) onRoof(p, 0, 2 * r, 2 * r, 0);
           for (const [dx, dz] of [
             [-1, -1],
             [1, -1],
@@ -502,7 +631,7 @@ export function rooftopProps(
       }
 
       // Awnings over the street storey, on pieces that stand on the ground.
-      if (!glass && (piece.minHeightM ?? 0) < 1 && heightM < 90) {
+      if (!glass && !shed && (piece.minHeightM ?? 0) < 1 && heightM < 90) {
         const colour = AWNING[Math.floor(rand() * AWNING.length)]!;
         for (let i = 1; i < ring.length; i++) {
           const a = ring[i - 1]!,

@@ -342,20 +342,25 @@ export interface AccessoryRoof {
   density: number;
 }
 
-/** Chimneys, dormers, roof windows, solar panels and vents on one roof, into `out`. */
+/** Chimneys, dormers, roof windows, solar panels and vents on one roof, into `out`. TASK-543:
+ * returns each one's footprint on the plan (its corners, x and z); no two come within
+ * `accessoryClearanceM` of each other. */
 export function roofAccessories(roof: AccessoryRoof, region: RoofRegion, out: Parts) {
-  if (roof.density <= 0) return;
+  const placed: { x: number; z: number }[][] = [];
+  if (roof.density <= 0) return placed;
   const all = faces(roof.triangles);
-  if (!all.length) return;
+  if (!all.length) return placed;
   let k = roof.seed * 0.37 + roof.triangles.length * 0.011;
   const rand = () => roofHash(roof.seed, k++);
   const home = !notHomes.has(roof.sub ?? '');
   const taken: { x: number; z: number; r: number }[] = [];
   const free = (x: number, z: number, r: number) =>
-    taken.every((o) => Math.hypot(o.x - x, o.z - z) > o.r + r);
-  const take = (f: Face, s0: number, s1: number, t0: number, t1: number) => {
+    taken.every((o) => Math.hypot(o.x - x, o.z - z) > o.r + r + accessoryClearanceM);
+  // `pad`: the reach kept clear round it besides (a chimney's flashing, a vent's).
+  const take = (f: Face, s0: number, s1: number, t0: number, t1: number, pad = 0) => {
     const c = toXZ(f, (s0 + s1) / 2, (t0 + t1) / 2);
-    taken.push({ x: c.x, z: c.z, r: Math.hypot(s1 - s0, t1 - t0) / 2 });
+    taken.push({ x: c.x, z: c.z, r: Math.hypot(s1 - s0 + 2 * pad, t1 - t0 + 2 * pad) / 2 });
+    placed.push([toXZ(f, s0, t0), toXZ(f, s1, t0), toXZ(f, s1, t1), toXZ(f, s0, t1)]);
   };
   const clear = (f: Face, s0: number, s1: number, t0: number, t1: number, margin: number) => {
     const c = toXZ(f, (s0 + s1) / 2, (t0 + t1) / 2);
@@ -393,7 +398,7 @@ export function roofAccessories(roof: AccessoryRoof, region: RoofRegion, out: Pa
         toXZ(f, s0 - 0.05, t1 + 0.05),
       ];
       out.box(cap, y1, y1 + 0.1, [0, finishes.plain, 0x8a8681, 0]);
-      take(f, s0 - 0.3, s1 + 0.3, t0 - 0.3, t1 + 0.3);
+      take(f, s0, s1, t0, t1, 0.3);
       c++;
     }
   }
@@ -484,10 +489,14 @@ export function roofAccessories(roof: AccessoryRoof, region: RoofRegion, out: Pa
         0x4b4d50,
         0,
       ]);
-      take(f, s0 - 0.3, s1 + 0.3, t0 - 0.3, t1 + 0.3);
+      take(f, s0, s1, t0, t1, 0.3);
       i++;
     }
+  return placed;
 }
+
+/** TASK-543: the clearance between accessories on a pitched roof, in metres. */
+export const accessoryClearanceM = 0.2;
 
 /** A gabled dormer whose front stands at `tf` down the face, `w` wide, its eaves `hw` over the
  * roof there and its ridge `rise` over them. Its cheeks and roof run back into the slope, their

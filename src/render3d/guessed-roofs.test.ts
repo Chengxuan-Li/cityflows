@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { MeshLambertMaterial } from 'three';
 import { buildContext } from './context';
-import { guessRoof, guessedRoofs, modelRoof } from './guessed-roofs';
+import { guessRoof, guessedRoofs, modelRoof, sawtoothOf } from './guessed-roofs';
 import { Parts } from './roof-accessories';
 import { finishes, roofFinish, roofRegion, type RoofRegion } from './roof-finish';
 import { buildRoof } from './roofs';
+import { rooftopProps } from './rooftops';
 
 const box = (x: number, w: number, d: number) => [
   { x, y: 0 },
@@ -243,5 +244,123 @@ describe('TASK-541 roof accessories', () => {
       roof.roof.dispose();
       roof.infill.dispose();
     }
+  });
+});
+
+describe('TASK-543 sheds', () => {
+  /** Works halls of 60 by 40 m, 8 m tall, in a row. */
+  const sheds = Array.from({ length: 30 }, (_, i) =>
+    building(i * 80, 60, 40, { sub: 'industrial', levels: undefined, heightM: 8 }),
+  );
+
+  it('roof a third of the big rectangular sheds in sawtooth, the glazing away from the sun', () => {
+    const saws = sheds.map((s) => sawtoothOf(s, 1)).filter((s) => !!s);
+    expect(saws.length).toBeGreaterThan(4);
+    expect(saws.length).toBeLessThan(18);
+    for (const saw of saws) {
+      // Poleward is -y where the sun is to the south (+y in the scene's z).
+      expect(saw.s.y).toBeCloseTo(-1);
+      expect(saw.pitch).toBeGreaterThan(6.5);
+      expect(saw.pitch).toBeLessThan(10);
+      expect(saw.t0).toBeLessThan(saw.t1);
+    }
+    expect(sawtoothOf(sheds[0]!, 1)).toEqual(sawtoothOf(sheds[0]!, 1));
+    // Not on a house, a mapped pitched roof, a small or an L-shaped shed.
+    expect(sawtoothOf(building(0, 60, 40, { heightM: 8 }))).toBeUndefined();
+    expect(
+      sheds.every(
+        (s) =>
+          !sawtoothOf({ ...(s as object), roof: { shape: 'gabled' } } as never) &&
+          !sawtoothOf({ ...(s as object), rings: [box(0, 20, 20)] } as never),
+      ),
+    ).toBe(true);
+  });
+
+  it('faces the sawtooth outward: slopes up and toward the sun, glazing toward the pole', () => {
+    const context = buildContext(sheds);
+    const roofs = guessedRoofs(
+      context.roofs,
+      sheds,
+      { x: 0, y: 0 },
+      5000,
+      new MeshLambertMaterial(),
+    );
+    const mesh = roofs.group.children[0] as import('three').Mesh;
+    const normal = mesh.geometry.getAttribute('normal');
+    const facade = mesh.geometry.getAttribute('facade');
+    let up = 0,
+      glass = 0;
+    for (let i = 0; i < normal.count; i++) {
+      if (facade.getY(i) === finishes.ribbed && normal.getY(i) > 0.5) {
+        up++;
+        expect(normal.getZ(i)).toBeGreaterThan(0);
+      }
+      if (facade.getY(i) === finishes.glass) {
+        glass++;
+        expect(normal.getZ(i)).toBeLessThan(-0.9);
+      }
+    }
+    expect(up).toBeGreaterThan(0);
+    expect(glass).toBeGreaterThan(0);
+    expect(roofs.kept.length + roofs.count).toBe(sheds.length);
+    roofs.dispose();
+  });
+
+  it('roofs sheds and retail boxes in ribbed metal mostly, the ribs along the long side', () => {
+    const shed = (seed: number) =>
+      roofFinish({ sub: 'warehouse', rings: [box(0, 60, 20)] }, 'flat', 'tile', seed);
+    const ribbed = Array.from({ length: 400 }, (_, i) => shed(i * 13.7)).filter(
+      (f) => f.finish === 'ribbed',
+    );
+    expect(ribbed.length / 400).toBeGreaterThan(0.6);
+    // The long side runs along x: a tone of 0 (or 1), a half turn's fraction.
+    for (const f of ribbed) expect(Math.min(f.tone, 1 - f.tone)).toBeLessThan(0.01);
+    const boxRoof = (seed: number) =>
+      roofFinish({ sub: 'retail', rings: [box(0, 80, 50)], heightM: 8 }, 'flat', 'tile', seed);
+    expect(
+      Array.from({ length: 400 }, (_, i) => boxRoof(i * 13.7)).filter((f) => f.finish === 'ribbed')
+        .length / 400,
+    ).toBeGreaterThan(0.4);
+    // Mapped material wins; a small shop keeps the region's flat roofs.
+    expect(
+      roofFinish(
+        { sub: 'warehouse', roof: { shape: 'flat', material: 'gravel' } },
+        'flat',
+        'tile',
+        3,
+      ).finish,
+    ).toBe('gravel');
+    expect(
+      Array.from({ length: 200 }, (_, i) =>
+        roofFinish({ sub: 'retail', rings: [box(0, 10, 10)] }, 'flat', 'tile', i * 13.7),
+      ).some((f) => f.finish === 'ribbed'),
+    ).toBe(false);
+  });
+
+  it('puts rooflights, air handlers and vents on sheds in the model city only, near the centre', () => {
+    // The sign textures draw on a canvas: a stand-in that draws nothing (no DOM here).
+    const pen = new Proxy({}, { get: () => () => undefined, set: () => true });
+    (globalThis as { document?: unknown }).document ??= {
+      createElement: () => ({ getContext: () => pen }),
+    };
+    const count = (model: boolean, focus = { x: 1000, y: 20 }) => {
+      const props = rooftopProps(
+        sheds,
+        () => 0,
+        focus,
+        5000,
+        false,
+        model ? { region: 'tile', sun: 1 } : undefined,
+      );
+      let n = 0;
+      props.group.traverse((o) => {
+        if ((o as import('three').InstancedMesh).isInstancedMesh)
+          n += (o as import('three').InstancedMesh).count;
+      });
+      props.dispose();
+      return n;
+    };
+    expect(count(true)).toBeGreaterThan(count(false) + 60);
+    expect(count(true, { x: 1e5, y: 0 })).toBe(count(false, { x: 1e5, y: 0 }));
   });
 });
