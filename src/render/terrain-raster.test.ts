@@ -1,6 +1,12 @@
 import { Container, Graphics } from 'pixi.js';
 import { describe, expect, it } from 'vitest';
-import { rasterSignature, rasterStamp, TerrainRaster, tiledLayersOf } from './terrain-raster';
+import {
+  drawnExtent,
+  rasterSignature,
+  rasterStamp,
+  TerrainRaster,
+  tiledLayersOf,
+} from './terrain-raster';
 import { TiledGraphics } from './tiled-graphics';
 
 // TASK-523: what makes a terrain's overview rasters stale (coordinator, 15 Dec).
@@ -105,5 +111,34 @@ describe('a terrain behind its raster', () => {
     raster.hide();
     expect(tiledLayersOf(map, [raster]).filter((layer) => layer === surfaces)).toHaveLength(1);
     raster.destroy();
+  });
+});
+
+// TASK-523 (bug, 15 Dec): a grade's terrain drawn only in tiled layers (the roads, rails and
+// junctions of grade 0 on the Lübeck region) had no extent while none of its tiles was built, so
+// its raster drew no cell and the overview lost its roads.
+describe('drawnExtent', () => {
+  it('counts tiled layers by their records, none of their tiles built', () => {
+    const terrain = new Container();
+    const roads = new TiledGraphics();
+    roads.poly([1000, 2000, 5000, 2000, 5000, 2100], true).fill(0x808080);
+    terrain.addChild(roads);
+    expect(roads.counts.built).toBe(0);
+    expect(drawnExtent(terrain)).toEqual({ minX: 1000, minY: 2000, maxX: 5000, maxY: 2100 });
+  });
+
+  it('joins what is drawn otherwise and the records', () => {
+    const terrain = new Container();
+    terrain.addChild(new Graphics().rect(-500, -500, 100, 100).fill(0xffffff));
+    const roads = new TiledGraphics();
+    roads.poly([1000, 2000, 5000, 2000, 5000, 2100], true).fill(0x808080);
+    terrain.addChild(roads);
+    expect(drawnExtent(terrain)).toEqual({ minX: -500, minY: -500, maxX: 5000, maxY: 2100 });
+  });
+
+  it('is null for a terrain drawing nothing', () => {
+    const terrain = new Container();
+    terrain.addChild(new TiledGraphics());
+    expect(drawnExtent(terrain)).toBeNull();
   });
 });

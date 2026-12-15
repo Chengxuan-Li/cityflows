@@ -106,7 +106,6 @@ export class TerrainRaster {
     const group = this.group!;
     group.addChildAt(this.terrain, group.getChildIndex(this.container));
     this.container.removeFromParent();
-    for (const layer of this.layers) layer.releaseWhere(() => true);
     this.shown = false;
     this.group = null;
   }
@@ -172,7 +171,7 @@ export class TerrainRaster {
     if (!wanted.length) {
       // Tiles built before `show` (at the vector zooms) or for cells now drawn go: the terrain
       // is off the stage, and the cells hold what it draws.
-      if (this.loose) for (const layer of this.layers) layer.releaseWhere(() => true);
+      if (this.loose) for (const layer of this.layers) layer.releaseWhere(() => false);
       this.loose = false;
       return { changed, pending: false };
     }
@@ -368,8 +367,22 @@ function signatureOf(node: Container): string {
 }
 
 /** The extent of what the terrain draws (its tiled layers' records, built or not). */
-function drawnExtent(terrain: Container): ViewBox | null {
+/** What `terrain` draws, its tiled layers' records included, built or not: Pixi's bounds count
+ * only the tiles built (none on a grade drawn only in tiled layers, whose raster then drew no
+ * cell: the roads and rails of the Lübeck region's overview went missing). */
+export function drawnExtent(terrain: Container): ViewBox | null {
   const bounds = terrain.getLocalBounds();
-  if (!(bounds.maxX > bounds.minX && bounds.maxY > bounds.minY)) return null;
-  return { minX: bounds.minX, minY: bounds.minY, maxX: bounds.maxX, maxY: bounds.maxY };
+  const box =
+    bounds.maxX > bounds.minX && bounds.maxY > bounds.minY
+      ? { minX: bounds.minX, minY: bounds.minY, maxX: bounds.maxX, maxY: bounds.maxY }
+      : { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity };
+  for (const layer of tiledIn(terrain)) {
+    const recorded = layer.recordedBounds;
+    if (!recorded) continue;
+    box.minX = Math.min(box.minX, recorded.minX);
+    box.minY = Math.min(box.minY, recorded.minY);
+    box.maxX = Math.max(box.maxX, recorded.maxX);
+    box.maxY = Math.max(box.maxY, recorded.maxY);
+  }
+  return box.maxX > box.minX && box.maxY > box.minY ? box : null;
 }
