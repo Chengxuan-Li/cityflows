@@ -50,7 +50,7 @@ import { bundledRegionFocus, bundledRegionWindows, windowFor } from '../src/proj
 //   node --experimental-strip-types --import ./bench/register.ts bench/region-perf.ts <out-dir>
 //     --place <id>[,<id>...] [--rounds N] [--frames N] [--import] [--no-browser] [--no-sim]
 //     [--sim-until 9] [--url http://localhost:5199/] [--window full|<window id>] [--shots <dir>]
-//     [--headed] [--channel chrome] [--browser-sim <hour> [--browser-sim-s 120] [--browser-sim-speeds 5,20 [--worker-profile <prefix>]]] [--no-frames] [--cdp-port N] [--chrome-log <file>] [--trace-gc]
+//     [--headed] [--channel chrome] [--browser-sim <hour> [--far-field meso] [--browser-sim-s 120] [--browser-sim-speeds 5,20 [--worker-profile <prefix>] [--far-shot <png>] [--readable-build]]] [--no-frames] [--cdp-port N] [--chrome-log <file>] [--trace-gc]
 //     [--switch-test <hour> [--switch-speed 0] [--opens 1] [--camera-s 180] [--alloc-profile <prefix>] [--live-profile <prefix>] [--cpu-profile <file>] [--camera-cpu-profile <file>] [--round-trips N] [--back-profile <file>] [--trips-cpu-profile <file>] [--camera-mode continuous] [--pan-out-m <m>] [--return-profile <file>] [--detail-move [--move-cpu-profile <file>] [--move-alloc-profile <file>]] [--low-camera <m>] [--snapshot-2d <file>] [--live-profile-2d <prefix> [--live-profile-moved]] [--collect-before-switch <opens>] [--build-idle-ms <ms>]]
 // --channel chrome: the installed stock Chrome instead of Playwright's Chromium (the owner's browser,
 // whose V8 heap limit is lower: 3760 MB against 4396 MB on this machine), same flags.
@@ -1464,10 +1464,64 @@ async function measureBrowserSim(
     const button = page.getByRole('button', { name, exact: true });
     if (await button.isVisible()) await button.click();
   }
+  // --far-field meso (TASK-523, Phase E): the scenario's far field, set before the run restarts.
+  const farField = option('far-field');
+  if (farField) {
+    const applied = await page.evaluate(
+      (value) => window.cityflows!.setSimParams!({ farField: value as 'micro' | 'meso' }),
+      farField,
+    );
+    const { farField: field } = await page.evaluate(() => window.cityflows!.metrics());
+    console.info(
+      id,
+      'far field',
+      JSON.stringify({
+        busyAtCall: applied.busyAtCall,
+        farField: applied.simParams.farField,
+        queues: field ?? null,
+      }),
+    );
+    // The view may send the camera's focus after the restart: the far field 2 s on.
+    await page.waitForTimeout(2000);
+    const { farField: later } = await page.evaluate(() => window.cityflows!.metrics());
+    // Whether the page draws frames: the view sends the camera's focus from its frame loop, and
+    // Chrome stops the frames of a window that other windows cover.
+    const frames = await page.evaluate(
+      () =>
+        new Promise<string>((done) => {
+          const timeout = setTimeout(() => done('no frame in 2 s'), 2000);
+          requestAnimationFrame(() => {
+            clearTimeout(timeout);
+            done('drawing');
+          });
+        }),
+    );
+    const trace = await page.evaluate(() => window.cityflows!.focusTrace?.() ?? null);
+    console.info(
+      id,
+      'far field 2 s on',
+      JSON.stringify({ ...(later ?? {}), frames, focusTrace: trace?.slice(-4) ?? null }),
+    );
+    // Phase E: a focus over the cap (4 km and the cell the snap adds, a side) measures something
+    // else than the page's far field: stop here.
+    if ((later?.focusCells ?? 0) > 25)
+      throw new Error(`far field focus over the cap: ${later?.focusCells} cells`);
+  }
   const metrics = () =>
     page.evaluate(async () => {
-      const { timeS, trips } = await window.cityflows!.metrics();
-      return { timeS, trips };
+      const { timeS, trips, farField } = await window.cityflows!.metrics();
+      return {
+        timeS,
+        trips,
+        queuedFar: farField?.queued ?? null,
+        farRoads: farField?.farRoads ?? null,
+        focusCells: farField?.focusCells ?? null,
+        drawnOverlaps: farField?.drawnOverlaps ?? null,
+        fullLanes: farField?.fullLanes ?? null,
+        joinedFull: farField?.joinedFull ?? null,
+        drawnTooClose: farField?.drawnTooClose ?? null,
+        busiest: farField?.busiest ?? null,
+      };
     });
   const tabHeapMB = () =>
     page.evaluate(
@@ -1480,7 +1534,18 @@ async function measureBrowserSim(
   await step(1);
   const dtS = (await metrics()).timeS - before.timeS;
   // Flat out: 5 sim minutes a call, each call's wall time.
-  const stepped: { untilH: number; speed: number; driving: number; queuedOrigin: number }[] = [];
+  const stepped: {
+    untilH: number;
+    speed: number;
+    driving: number;
+    queuedOrigin: number;
+    queuedFar: number | null;
+    farRoads: number | null;
+    drawnOverlaps: number | null;
+    fullLanes: number | null;
+    joinedFull: { forced: number; late: number } | null;
+    drawnTooClose: number | null;
+  }[] = [];
   for (;;) {
     const { timeS } = await metrics();
     const left = Math.round((untilH * 3600 - timeS) / dtS);
@@ -1495,6 +1560,12 @@ async function measureBrowserSim(
       speed: +((steps * dtS) / wallS).toFixed(2),
       driving: now.trips.driving,
       queuedOrigin: now.trips.queuedOrigin,
+      queuedFar: now.queuedFar,
+      farRoads: now.farRoads,
+      drawnOverlaps: now.drawnOverlaps,
+      fullLanes: now.fullLanes,
+      joinedFull: now.joinedFull,
+      drawnTooClose: now.drawnTooClose,
     });
     console.info(id, 'browser-sim step', JSON.stringify(stepped.at(-1)));
   }
@@ -1509,6 +1580,11 @@ async function measureBrowserSim(
       fromH: +(start.timeS / 3600).toFixed(3),
       toH: +(end.timeS / 3600).toFixed(3),
       driving: end.trips.driving,
+      queuedFar: end.queuedFar,
+      drawnOverlaps: end.drawnOverlaps,
+      fullLanes: end.fullLanes,
+      joinedFull: end.joinedFull,
+      drawnTooClose: end.drawnTooClose,
       tabHeapMB: Math.round(await tabHeapMB()),
     };
     console.info(id, 'browser-sim', label, JSON.stringify(result));
@@ -1536,6 +1612,63 @@ async function measureBrowserSim(
       }
     }
     await page.getByRole('button', { name: 'Pause', exact: true }).click();
+    // --far-shot <png> (Phase E): the far road with the most queued cars, in frames: the region
+    // zoomed out (queued cars drawn as the far field), then zoomed to that road paused, after 3 s
+    // and after 30 s playing at x1 (the camera's focus moves there, once a second, and a queued
+    // car on a road now near finishes it as a queue and joins the lanes at its end).
+    const farShot = option('far-shot');
+    if (farShot) {
+      const base = farShot.replace(/\.png$/, '');
+      const frame = async (name: string) => {
+        const path = `${base}-${name}.png`;
+        await page.screenshot({ path });
+        const { focusCells, queuedFar, drawnOverlaps, timeS } = await metrics();
+        const trace = await page.evaluate(() => window.cityflows!.focusTrace?.().at(-1) ?? null);
+        console.info(
+          id,
+          'far shot',
+          JSON.stringify({
+            frame: name,
+            atH: +(timeS / 3600).toFixed(4),
+            focusCells,
+            queuedFar,
+            drawnOverlaps,
+            focus: trace,
+            path,
+          }),
+        );
+      };
+      const { busiest } = await metrics();
+      console.info(id, 'far shot road', JSON.stringify(busiest));
+      await frame('region');
+      if (busiest) {
+        // In until a metre is 3 px (cars draw as bodies from `style.detailZoom`, 1.45), keeping
+        // the road under the pointer.
+        const zoom = () =>
+          page.evaluate((p) => {
+            const a = window.cityflows!.worldToScreen!(p);
+            const b = window.cityflows!.worldToScreen!({ x: p.x + 100, y: p.y });
+            return { at: a, pxPerM: Math.hypot(b.x - a.x, b.y - a.y) / 100 };
+          }, busiest);
+        for (let i = 0; i < 40; i++) {
+          const { at, pxPerM } = await zoom();
+          if (pxPerM >= 3) break;
+          await page.mouse.move(at.x, at.y);
+          await page.mouse.wheel(0, -500);
+          await page.waitForTimeout(250);
+        }
+        console.info(id, 'far shot zoom', JSON.stringify((await zoom()).pxPerM));
+        await page.waitForTimeout(1500);
+        await frame('road-paused');
+        await page.locator('label.ov-speed select').first().selectOption('1');
+        await page.getByRole('button', { name: 'Play', exact: true }).click();
+        await page.waitForTimeout(3000);
+        await frame('road-3s');
+        await page.waitForTimeout(27_000);
+        await frame('road-30s');
+        await page.getByRole('button', { name: 'Pause', exact: true }).click();
+      }
+    }
     return { browserSim: { dtS, stepped, played }, browserSimErrors: errors };
   }
   const x1 = await play('x1 2d');
@@ -1614,7 +1747,17 @@ async function main() {
     const vite = resolve('node_modules/vite/bin/vite.js');
     const built = spawnSync(
       process.execPath,
-      [vite, 'build', '--mode', 'test', '--outDir', outDir],
+      // --readable-build (Phase E): unminified, with source maps, so a worker profile names the
+      // engine's own functions. Bench only.
+      [
+        vite,
+        'build',
+        '--mode',
+        'test',
+        '--outDir',
+        outDir,
+        ...(args.includes('--readable-build') ? ['--minify', 'false', '--sourcemap'] : []),
+      ],
       {
         stdio: 'inherit',
       },
@@ -1656,6 +1799,11 @@ async function main() {
         '--disable-gpu-vsync',
         '--disable-frame-rate-limit',
         '--enable-precise-memory-info',
+        // A headed window keeps drawing frames when other windows cover it (Chrome on Windows
+        // stops them otherwise), as the owner's window in front does.
+        '--disable-features=CalculateNativeWinOcclusion',
+        '--disable-backgrounding-occluded-windows',
+        '--disable-renderer-backgrounding',
         // --cdp-port: an outside DevTools client can read the worker's heap too.
         ...(option('cdp-port') ? [`--remote-debugging-port=${option('cdp-port')}`] : []),
         // --trace-gc: every collection of every isolate, sizes before and after, on Chrome's

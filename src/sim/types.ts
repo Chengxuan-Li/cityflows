@@ -217,6 +217,19 @@ export interface Metrics {
   meanDelayS: number;
   roadSpeedRatio: Float32Array;
   stepsPerSecond: number;
+  /** TASK-523 (sim speed): the far field's queued cars and hand-overs (the worker's metrics
+   * only); null without one. */
+  farField?: {
+    queued: number;
+    handovers: number;
+    farRoads: number;
+    focusCells: number | null;
+    drawnOverlaps: number;
+    drawnTooClose: number;
+    fullLanes: number;
+    joinedFull: { forced: number; late: number };
+    busiest: { x: number; y: number; queued: number } | null;
+  } | null;
   /** Committed displacements clamped at occupied conflict-zone starts. */
   zoneStops: number;
   /** TASK-454: the stateful trains that have stood 1,800 s or more, outside the map included. */

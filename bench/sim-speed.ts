@@ -10,10 +10,11 @@ import { gunzipSync } from 'node:zlib';
 import { generatePopulation, scheduleTrips } from '../src/demand';
 import { createExportRecorder, tripRecords } from '../src/host/export-data';
 import { simView } from '../src/host/sim-view';
-import { detailTest, openingDetail } from '../src/network/detail';
+import { detailCentre, detailTest, openingDetail } from '../src/network/detail';
 import { compileOpened } from '../src/project/fit-connectors';
 import { openProject } from '../src/project/open';
 import { createEngine } from '../src/sim/engine';
+import { focusArea, nextFocus } from '../src/sim/focus';
 
 // Sim speed on a bundled place as the app's worker runs it (TASK-523 sim speed): the archive
 // opened and compiled as the app does (walk detail round the middle), the place's own scenario
@@ -29,6 +30,7 @@ import { createEngine } from '../src/sim/engine';
 //   node --max-old-space-size=16000 --experimental-strip-types --import ./bench/register.ts \
 //     bench/sim-speed.ts [--place luebeck-region] [--until 8.25] [--out result.json]
 //     [--metrics-every 5] [--hash-every 15] [--profile <dir>] [--alloc <dir>] [--profile-at 7.5,8]
+//     [--capped-focus]
 
 const args = process.argv.slice(2);
 const option = (name: string) => {
@@ -205,6 +207,19 @@ engine.load({
   population,
   ...(farFieldCapacity && { farFieldCapacity }),
 });
+// --capped-focus (Phase E): the far field's focus as the page gives a zoomed-out view (capped at
+// `FOCUS_MAX_M` a side, `nextFocus`) round the walk detail's middle, not the whole walk detail.
+const capped =
+  args.includes('--capped-focus') && detail
+    ? (({ x, y }) =>
+        nextFocus({ minX: x - 5000, minY: y - 5000, maxX: x + 5000, maxY: y + 5000 }, null))(
+        detailCentre(detail),
+      )
+    : undefined;
+if (capped) {
+  engine.setFocus(capped);
+  log(`capped focus ${JSON.stringify(capped)}: ${focusArea(capped).cells.length} cells`);
+}
 const recorder = createExportRecorder(engine, compiled);
 const inFocus = detail && detailTest(detail);
 const loadS = (performance.now() - t0) / 1000;
