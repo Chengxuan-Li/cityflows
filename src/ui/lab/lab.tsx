@@ -35,7 +35,18 @@ import {
   type StockSettings,
   type SweepParam,
 } from './settings';
-import { importTown, labTown, nudgeOf, sweepName, townFeatures, type LabTown } from './town';
+import type { ImportMessage } from '../../importers/worker';
+import type { City } from '../../schema';
+import {
+  labCity,
+  labTown,
+  nudgeOf,
+  sweepName,
+  townFeatures,
+  townImport,
+  townXml,
+  type LabTown,
+} from './town';
 import './lab.css';
 
 // TASK-547: the Building lab (`?lab=buildings`): footprints from the generators or real cities,
@@ -84,6 +95,29 @@ function ThemeButton() {
       <Icon name={current === 'dark' ? 'sun' : 'moon'} />
     </button>
   );
+}
+
+/** The town read by the app's OSM importer in its worker, as the import wizard reads an extract. */
+function readTown(town: LabTown) {
+  return new Promise<City>((resolve, reject) => {
+    const worker = new Worker(new URL('../../importers/worker.ts', import.meta.url), {
+      type: 'module',
+    });
+    worker.onerror = () => {
+      worker.terminate();
+      reject(new Error('The import worker failed.'));
+    };
+    worker.onmessage = (event: MessageEvent<ImportMessage>) => {
+      if (event.data.type !== 'result') return;
+      worker.terminate();
+      try {
+        resolve(labCity(town, event.data.result));
+      } catch (error) {
+        reject(error);
+      }
+    };
+    worker.postMessage({ xml: townXml(town), options: townImport });
+  });
 }
 
 type Preset = 'overview' | 'street' | 'top';
@@ -164,7 +198,8 @@ export default function BuildingLab() {
       void (async () => {
         try {
           const town = labTown(settings);
-          const city = importTown(town);
+          const city = await readTown(town);
+          if (id !== generation.current) return;
           const facts = labFacts(city, townFeatures(city, town));
           while (useAppStore.getState().busy) await new Promise((r) => setTimeout(r, 30));
           if (id !== generation.current) return;

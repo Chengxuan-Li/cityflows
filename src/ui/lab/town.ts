@@ -1,7 +1,7 @@
 import { createGeoReference, localToLonLat } from '../../geo/projection';
 import { createRandom, type Random } from '../../geo/random';
 import type { Vec2 } from '../../geo/vec2';
-import { importOsm } from '../../importers/osm';
+import type { ImportResult } from '../../importers/types';
 import type { City, ContextAreaFeature } from '../../schema';
 import { specimenPlaces } from '../../../dev/specimen/specimen';
 import {
@@ -520,9 +520,12 @@ export function townXml(town: LabTown) {
   ].join('\n');
 }
 
-/** The town read by the app's OSM importer. */
-export function importTown(town: LabTown): City {
-  const result = importOsm(townXml(town), { importerVersion: '1', context: true, terrain: false });
+/** How the lab has the app's OSM importer read its town's XML (`townXml`). */
+export const townImport = { importerVersion: '1', context: true, terrain: false } as const;
+
+/** The town as the app's OSM importer read it: the importer's city, named for the lab. The lab
+ *  reads it in the importer's worker (lab.tsx), the tests in place (./import.ts). */
+export function labCity(town: LabTown, result: ImportResult): City {
   if (!result.ok) throw new Error(result.diagnostics.map((d) => d.message).join('\n'));
   const { city } = result;
   const real = town.buildings.some((b) => b.real);

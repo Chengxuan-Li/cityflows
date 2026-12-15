@@ -19,7 +19,8 @@ import {
   settingsQuery,
   type LabSettings,
 } from '../../src/ui/lab/settings';
-import { importTown, labTown, townFeatures, townXml } from '../../src/ui/lab/town';
+import { importTown } from '../../src/ui/lab/import';
+import { labTown, townFeatures, townXml } from '../../src/ui/lab/town';
 
 // The rooftop signs draw on a canvas: a stand-in that draws nothing (no DOM here).
 const pen = new Proxy({}, { get: () => () => undefined, set: () => true });
