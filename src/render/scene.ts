@@ -105,6 +105,7 @@ import type {
 } from './types';
 import { defaultLayers, type LayerVisibility } from './types';
 import { slimGraphics } from './slim-graphics';
+import { TerrainRaster } from './terrain-raster';
 import { drawnSize, TiledGraphics, type ViewBox } from './tiled-graphics';
 
 /** TASK-523: maps larger than this build their tiled layers near the view only. */
@@ -116,16 +117,15 @@ const WALK_MOVE_MS = 6;
 /** TASK-523: streamed tiles join the stage at most this often (the first at once); see
  * `TiledGraphics.update`. */
 const TILE_ATTACH_MS = 250;
-/** TASK-523: the recorded floats a frame builds of a streamed map's tiles, at most (with
- * TILE_BUDGET_MS; one tile at least). Pixi tessellates a tile when it is first drawn, in about
- * 100 bytes of garbage a float: the full square's switch back to 2D built 66 million in a few
- * seconds and ran the page's heap to its limit twice; built at this rate the collector keeps up. */
-const TILE_FLOATS = 30_000;
 /** TASK-523: the zooms (pixels a metre) below which a streamed map draws, builds and tessellates
  * none of a layer whose parts are under a pixel across there: the place connectors' dots (1.4 m),
  * and the sidewalk and footway paving (about 2.5 m). Smaller maps draw them at every zoom. */
 const CONNECTOR_ZOOM = 0.7,
   PAVING_ZOOM = 0.4;
+/** TASK-523: the screen pixels a metre (device pixels) up to which a streamed map's terrain draws
+ * from rasters (`TerrainRaster`), at the power of two at or above the zoom's: on the Lübeck
+ * region's 2 km cells at most 500 texture pixels a side. */
+const RASTER_MAX_DEVICE_ZOOM = 0.25;
 const everywhere: ViewBox = { minX: -Infinity, minY: -Infinity, maxX: Infinity, maxY: Infinity };
 const grown = (box: ViewBox, by: number): ViewBox => ({
   minX: box.minX - by,
@@ -533,6 +533,23 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
   let tilesAttachedAt = -Infinity;
   const tiledIn = (node: Container): TiledGraphics[] =>
     node instanceof TiledGraphics ? [node] : node.children.flatMap(tiledIn);
+  /** TASK-523: by grade, its terrain's overview rasters (streamed maps only). */
+  const rasters = new Map<ReturnType<typeof createGrade>, TerrainRaster>();
+  /** The texture pixels a metre the terrain's rasters want at this zoom, or 0 for none. */
+  function rasterResolution(): number {
+    const device = camera.zoom * window.devicePixelRatio;
+    if (!(device > 0) || device > RASTER_MAX_DEVICE_ZOOM) return 0;
+    return 2 ** Math.ceil(Math.log2(device));
+  }
+  /** The visual inputs of the rasters beyond the terrain's drawing: the map's palette (its
+   * theme) and the screen's pixel ratio. The night tint is the map's, applied over the rasters
+   * as over the tiles, so a raster holds none. */
+  let paletteStamp = 0;
+  const rasterStamp = () => `${paletteStamp}:${window.devicePixelRatio}`;
+  function dropRasters() {
+    for (const raster of rasters.values()) raster.destroy();
+    rasters.clear();
+  }
   function updateTiledLayers(): boolean {
     let near: ViewBox | null = null;
     let keep: ViewBox | null = null;
@@ -550,15 +567,45 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
       keep = grown(view, side);
     }
     const start = performance.now();
-    let changed = false,
-      floats = 0;
+    let changed = false;
+    // A streamed map's terrain at overview zoom: its rasters, built a few cells a frame, stand in
+    // for its tiles, which are left to them.
+    const rastered = new Set<TiledGraphics>();
+    let rastering = false;
+    const resolution = streamTiles && near ? rasterResolution() : 0;
+    for (const grade of visibleGrades) {
+      let raster = rasters.get(grade);
+      if (!resolution) {
+        if (raster?.active) {
+          raster.hide();
+          changed = true;
+        }
+        continue;
+      }
+      if (!raster) rasters.set(grade, (raster = new TerrainRaster(grade.terrain)));
+      if (!raster.active) {
+        raster.show();
+        changed = true;
+      }
+      const spent = performance.now() - start;
+      const step = raster.step(
+        app.renderer,
+        near!,
+        resolution,
+        Math.max(0, TILE_BUDGET_MS - spent),
+        rasterStamp(),
+      );
+      if (step.changed) changed = true;
+      if (step.pending) rastering = true;
+      for (const layer of raster.layers) rastered.add(layer);
+    }
     // Round the layers, so no layer waits behind another's tiles every frame.
     firstTiled = (firstTiled + 1) % Math.max(1, tiledLayers.length);
     for (let i = 0; i < tiledLayers.length; i++) {
       const layer = tiledLayers[(firstTiled + i) % tiledLayers.length]!;
+      if (rastered.has(layer)) continue;
       const spent = performance.now() - start;
-      const building = !streamTiles || (spent < TILE_BUDGET_MS && floats < TILE_FLOATS);
-      const before = layer.floats;
+      const building = !streamTiles || spent < TILE_BUDGET_MS;
       // Not streaming, every tile stays: a null `keep` would release them all each frame.
       if (
         layer.update(
@@ -566,13 +613,14 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
           keep ?? everywhere,
           TILE_BUDGET_MS - spent,
           !streamTiles,
-          streamTiles ? TILE_FLOATS - floats : Infinity,
         )
       )
         changed = true;
-      floats += layer.floats - before;
     }
-    const building = streamTiles && tiledLayers.some((layer) => layer.pendingNear(near!));
+    const building =
+      rastering ||
+      (streamTiles &&
+        tiledLayers.some((layer) => !rastered.has(layer) && layer.pendingNear(near!)));
     // Streamed tiles join in batches: the first after a pause at once (the view's center, built
     // first), then every TILE_ATTACH_MS, and the last when none is left to build.
     if (streamTiles && (!building || start - tilesAttachedAt >= TILE_ATTACH_MS)) {
@@ -593,6 +641,8 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
         tiles: counts.reduce((n, c) => n + c.tiles, 0),
         built: counts.reduce((n, c) => n + c.built, 0),
         recordedMB: Math.round(tiledLayers.reduce((n, layer) => n + layer.recordedBytes, 0) / 1e6),
+        rasterMB: Math.round([...rasters.values()].reduce((n, r) => n + r.bytes, 0) / 1e6),
+        rastered: resolution,
         waiting: tilesWaiting,
       });
     }
@@ -1115,6 +1165,7 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
       gradeShadows = [];
       hillshade?.destroy({ texture: true, textureSource: true });
       hillshade = undefined;
+      dropRasters();
       for (const child of map.removeChildren()) child.destroy({ children: true, context: true });
       updateSignals = [];
 
@@ -1810,6 +1861,7 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
     setMapPalette(next) {
       if (next === palette) return;
       palette = next;
+      paletteStamp++;
       invalidate();
       canvas.dataset.mapPalette = palette === mapPalettes.dark ? 'dark' : 'light';
       labels.setColours(palette.label);
