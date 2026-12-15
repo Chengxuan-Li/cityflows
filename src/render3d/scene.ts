@@ -1172,6 +1172,13 @@ export class Scene3D {
     this.applyLight();
     this.standardHaze();
     void this.compileInBackground('build');
+    // A drawn style's variants of what is made so far, compiled while the rest is built; those of
+    // what joins later at the build's end.
+    const drawnAtGround = this.styles.style;
+    const styled: Promise<unknown>[] = [];
+    if (drawnAtGround !== 'standard')
+      styled.push(this.styles.prepare(this.scene, this.scene, drawnAtGround, this.styleParts()));
+    const atGround = new Set([...this.scene.children, ...this.content.children]);
     yield;
     if (this.focus) yield* this.addFarSteps(city, renderedSource, geometry);
     // Until the second part, the far lamps light all but the near street lamps' square.
@@ -1282,9 +1289,19 @@ export class Scene3D {
     // A drawn style's own variants too (a new viewer's first is the model city's): the draw asked
     // for them all at once.
     const drawn = this.styles.style;
+    if (drawn !== 'standard') {
+      // The style changed meanwhile: all of it; else what joined since the ground.
+      const later =
+        drawn === drawnAtGround
+          ? [...this.scene.children, ...this.content.children].filter((o) => !atGround.has(o))
+          : [this.scene];
+      const parts = this.styleParts();
+      for (const object of later)
+        styled.push(this.styles.prepare(object, this.scene, drawn, parts));
+    }
     this.programsReady = Promise.all([
       this.compileInBackground('end', this.waterLook.scene),
-      drawn !== 'standard' && this.styles.prepare(this.scene, this.scene, drawn, this.styleParts()),
+      ...styled,
     ]);
     this.compilePending = true;
     stage('end');
