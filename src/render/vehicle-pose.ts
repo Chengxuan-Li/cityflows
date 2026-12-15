@@ -201,14 +201,20 @@ export class VehiclePoses {
   private placedSegment: Segment | null = null;
   private placedAlong = 0;
   private placedSpeed = 0;
-  private driven = new Map<number, Segment[]>();
-  private current = new Map<number, Segment>();
+  /** By id: the segment each car is on in the latest snapshot, and those it drove before it (up
+   * to three), where `stamp` is `generation` (TASK-523, street: two maps made anew for every
+   * snapshot's cars, and an array for each, were a third of a snapshot's handling). */
+  private currentById: (Segment | undefined)[] = [];
+  private drivenById: (readonly Segment[] | undefined)[] = [];
+  private stamp = new Uint32Array(0);
+  private generation = 1;
+  /** The segments car `id` drove before its latest snapshot's. */
+  private drivenFor(id: number): readonly Segment[] {
+    return (this.stamp[id] === this.generation && this.drivenById[id]) || none;
+  }
 
   setGeometry(city: CompiledCity, durationS = this.durationS) {
-    if (city !== this.city) {
-      this.driven.clear();
-      this.current.clear();
-    }
+    if (city !== this.city) this.generation += 2;
     this.city = city;
     this.durationS = durationS;
   }
@@ -229,13 +235,17 @@ export class VehiclePoses {
 
   /** The segments driven before `segment`, from those before `last`, as one id's snapshots show
    * them: none after a lane change or a jump the city's links do not explain. */
-  private drivenBefore(last: Segment | undefined, segment: Segment, before: Segment[]) {
+  private drivenBefore(
+    last: Segment | undefined,
+    segment: Segment,
+    before: readonly Segment[],
+  ): readonly Segment[] {
     if (!last || last === segment) return before;
     const lanes = this.city!.lanes;
-    if (isMovement(segment)) return lanes[segment.fromLane] === last ? [last, ...before] : [];
-    if (isMovement(last)) return lanes[last.toLane] === segment ? [last, ...before] : [];
+    if (isMovement(segment)) return lanes[segment.fromLane] === last ? [last, ...before] : none;
+    if (isMovement(last)) return lanes[last.toLane] === segment ? [last, ...before] : none;
     const movement = last.out.find((m) => this.city!.movements[m]!.toLane === segment.idx);
-    return movement === undefined ? [] : [this.city!.movements[movement]!, last, ...before];
+    return movement === undefined ? none : [this.city!.movements[movement]!, last, ...before];
   }
 
   update(snapshot: PresentationSnapshot) {
@@ -250,8 +260,7 @@ export class VehiclePoses {
       this.distances = new Float64Array(snapshot.count);
       this.widths = new Float32Array(snapshot.count);
     }
-    const driven = new Map<number, Segment[]>();
-    const current = new Map<number, Segment>();
+    const generation = this.generation + 1;
     for (let i = 0; i < snapshot.count; i++) {
       if ((snapshot.poseLane?.[i] ?? -1) >= 0) {
         this.widths[i] = 0;
@@ -260,11 +269,16 @@ export class VehiclePoses {
       const lane = snapshot.motionLane?.[i] ?? snapshot.lane[i]!;
       const segment = lane >= 0 ? this.city!.lanes[lane]! : this.city!.movements[-lane - 1]!;
       const id = snapshot.id[i]!;
-      driven.set(
-        id,
-        this.drivenBefore(this.current.get(id), segment, this.driven.get(id) ?? []).slice(0, 3),
+      const had = this.stamp[id] === this.generation;
+      const driven = this.drivenBefore(
+        had ? this.currentById[id] : undefined,
+        segment,
+        (had && this.drivenById[id]) || none,
       );
-      current.set(id, segment);
+      // The arrays are never changed once made: one of three or fewer is kept as it is.
+      this.drivenById[id] = driven.length > 3 ? driven.slice(0, 3) : driven;
+      this.currentById[id] = segment;
+      this.stamp[id] = generation;
       this.segments[i] = segment;
       this.distances[i] = distanceAlong(segment, snapshot.x[i]!, snapshot.y[i]!);
       this.widths[i] = 0;
@@ -276,8 +290,7 @@ export class VehiclePoses {
       }
     }
     this.segments.length = snapshot.count;
-    this.driven = driven;
-    this.current = current;
+    this.generation = generation;
     this.snapshot = snapshot;
     // The moment last drawn, against this snapshot (before its time while the page shows the run
     // behind its newest snapshot).
@@ -303,6 +316,7 @@ export class VehiclePoses {
     this.drawnAlong = grow(this.drawnAlong, new Float64Array(size));
     this.drawnSpeed = grow(this.drawnSpeed, new Float32Array(size));
     this.drawnFrame = grow(this.drawnFrame, new Uint32Array(size));
+    this.stamp = grow(this.stamp, new Uint32Array(size));
   }
 
   private planMotion(snapshot: PresentationSnapshot, carried: boolean) {
@@ -574,7 +588,7 @@ export class VehiclePoses {
     else {
       const start = this.path[first]!;
       const to = this.segments[i]!;
-      const driven = this.driven.get(this.snapshot!.id[i]!) ?? none;
+      const driven = this.drivenFor(this.snapshot!.id[i]!);
       const after = start === to ? 0 : driven.indexOf(start) + 1;
       behindInto(
         this.city!,
@@ -646,7 +660,7 @@ export class VehiclePoses {
       segment,
       position,
       rearAxles[snapshot.vclass[i]!]!,
-      this.driven.get(snapshot.id[i]!) ?? none,
+      this.drivenFor(snapshot.id[i]!),
       0,
       this.rear,
     );
