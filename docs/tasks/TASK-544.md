@@ -82,8 +82,22 @@ diorama, the other drawn styles and 2D pixel-identical, the same frame and build
   central Europe (12 to 30 % elsewhere) small with metal railings; post-war 75 % (30 to 55 %) bands or loggias; new
   90 % (65 to 80 %) deep with glass railings, 30 % staggered. `balconyPlan` puts them on whole bays inside one wall
   segment (0.3 m from its ends, not the end bays of runs of four or more), above the street storey; bands, loggias and
-  deep ones on walls facing the sun or a courtyard. Instanced boxes within 800 m (the roof accessories' reach),
-  casting shadows: some 14,000 balconies round central Munich.
+  deep ones on walls facing the sun or a courtyard. Instanced boxes casting shadows within 400 m of the camera
+  (`balconyRadiusM`): within the roof accessories' 800 m, Munich's 14,000 balconies cost 0.5 ms a frame; within 400 m
+  nothing measurable.
+- Timings, this machine, against main `ab42f617` (TASK-543). GPU time per frame (bench/model-city-fx.ts, 1920 x 1080,
+  five rounds, Model city at Balanced): Freiburg 1.99 to 2.04 ms, Munich 1.73 to 1.76 ms; at night Freiburg 1.71 to
+  1.80 ms, Munich 1.49 to 1.55 ms (within 0.1 ms). `buildContext` (interleaved medians of 11): Freiburg 386 to 377 ms,
+  Munich 128 to 132, Lübeck 438 to 435, Philadelphia 168 to 165, Sindelfingen 12 to 12 (noise). The Model city's
+  extras (guessed roofs, roof props, balconies; medians of 9): Freiburg 260 to 272 ms, Munich 99 to 124, Lübeck 620 to
+  562, Philadelphia 272 to 301, Sindelfingen 230 to 133 (roof items' far pairs skip the exact overlap test now).
+- Checks (after merging main `ab42f617`): `npm run check` exit 0 (430 files passed, 1 skipped; 3,140 tests passed, 5
+  skipped; build OK); `test:city` 105 files, 500 passed, 8 skipped; `test:traffic:light` 5 passed, 1 expected fail;
+  `test:e2e:light` 86 passed.
+- Known limits: the penthouse stands on the mapped height (as the guessed roofs do), not inside it, so a block with a
+  penthouse reads a storey taller in the Model city; a loggia is a frame on the wall, not a recess; balconies take no
+  door in the window behind them; `generator:source` and `roof:solar` are not imported, so no mapped PV beyond
+  `roof:material`; untagged blocks get balconies on a guess (half as often as tagged residential ones).
 - Other styles: Standard, diorama, line, low-poly and cartoon pixel-identical before and after (15 views).
 - Screenshots (local): `D:/cityflows-wt/544-shots/a1-apartments.png`, `a2-pv.png`, `a3-green-roofs.png`,
   `a4-rooftop-plant.png`, `a5-balconies.png`, `overview.png`.
