@@ -301,12 +301,13 @@ const FOCUS_FADE_M = 500;
 const NEAR_HALF_M = 600;
 /** TASK-523 (Phase E): how long a frame builds the build's second part (`advanceCompletion`): while
  * the camera moves (or did within `CAMERA_STILL_MS`), a little, so the moving view keeps its
- * frame rate; while it stands, what the frame's own work leaves until the display's next refresh
- * (a 20 ms frame shown at 33 ms takes 13 ms more without showing later), within these bounds. */
+ * frame rate; while it stands, what the last frame's own work left idle of its interval, less
+ * `COMPLETE_SPARE_MS` (a frame the GPU holds to 33 ms whose own work is 14 ms leaves the page 19 ms
+ * that delay it no further), within these bounds. */
 const COMPLETE_MOVING_MS = 2,
   COMPLETE_STILL_MS = { least: 2, most: 8 },
-  CAMERA_STILL_MS = 300,
-  FRAME_MS = 1000 / 60;
+  COMPLETE_SPARE_MS = 2,
+  CAMERA_STILL_MS = 300;
 
 /** `steps`, calling `stage` with each named part as the next begins (the build's heap readings,
  * TASK-523). A part runs from its label's first yield to the next label's, so a label names the
@@ -863,7 +864,7 @@ export class Scene3D {
           COMPLETE_STILL_MS.most,
           Math.max(
             COMPLETE_STILL_MS.least,
-            Math.max(1, Math.ceil(this.frameWorkMs / FRAME_MS)) * FRAME_MS - this.frameWorkMs,
+            this.frameIntervalMs - this.frameWorkMs - COMPLETE_SPARE_MS,
           ),
         );
     if (advance(completion, budget) && this.completion === completion) this.completion = undefined;
@@ -876,6 +877,9 @@ export class Scene3D {
   private cameraMovedMs = -Infinity;
   private cameraPose = '';
   private frameWorkMs = 0;
+  /** From the last frame's start to this one's. */
+  private frameIntervalMs = 0;
+  private lastFrameStartMs = -Infinity;
   private completionMs = 0;
 
   /** Notes the moment the camera moved, if it did since the last frame. */
@@ -3718,6 +3722,8 @@ export class Scene3D {
     const renderStart = performance.now();
     this.controls.update();
     this.noteCameraMove(renderStart);
+    this.frameIntervalMs = renderStart - this.lastFrameStartMs;
+    this.lastFrameStartMs = renderStart;
     this.followFocus();
     this.advanceCompletion(performance.now());
     const afterSwap = this.swappedAt !== undefined && this.swappedAt < renderStart;
