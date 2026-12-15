@@ -51,7 +51,7 @@ import { bundledRegionFocus, bundledRegionWindows, windowFor } from '../src/proj
 //     --place <id>[,<id>...] [--rounds N] [--frames N] [--import] [--no-browser] [--no-sim]
 //     [--sim-until 9] [--url http://localhost:5199/] [--window full|<window id>] [--shots <dir>]
 //     [--headed] [--channel chrome] [--browser-sim <hour> [--browser-sim-s 120] [--browser-sim-speeds 5,20 [--worker-profile <prefix>]]] [--no-frames] [--cdp-port N] [--chrome-log <file>] [--trace-gc]
-//     [--switch-test <hour> [--switch-speed 0] [--opens 1] [--camera-s 180] [--alloc-profile <prefix>] [--live-profile <prefix>] [--cpu-profile <file>] [--camera-cpu-profile <file>] [--round-trips N] [--back-profile <file>] [--trips-cpu-profile <file>] [--camera-mode continuous] [--pan-out-m <m>] [--return-profile <file>] [--detail-move] [--low-camera <m>] [--snapshot-2d <file>] [--live-profile-2d <prefix> [--live-profile-moved]] [--collect-before-switch <opens>] [--build-idle-ms <ms>] [--phase2-orbit]]
+//     [--switch-test <hour> [--switch-speed 0] [--opens 1] [--camera-s 180] [--alloc-profile <prefix>] [--live-profile <prefix>] [--cpu-profile <file>] [--camera-cpu-profile <file>] [--round-trips N] [--back-profile <file>] [--trips-cpu-profile <file>] [--camera-mode continuous] [--pan-out-m <m>] [--return-profile <file>] [--detail-move] [--low-camera <m>] [--snapshot-2d <file>] [--live-profile-2d <prefix> [--live-profile-moved]] [--collect-before-switch <opens>] [--build-idle-ms <ms>] [--phase2-orbit [--street-trace <file>]]]
 // --channel chrome: the installed stock Chrome instead of Playwright's Chromium (the owner's browser,
 // whose V8 heap limit is lower: 3760 MB against 4396 MB on this machine), same flags.
 // --shots saves a screenshot of each camera path (the flyover's at its end) to <dir>.
@@ -693,6 +693,13 @@ async function measureSwitch(
       result.collectedBeforeSwitchMB = Math.round(usedSize / 1e6);
       await gc.detach();
     }
+    // TASK-523 (Phase E): the page heap the switch starts from, uncollected (a run starting above
+    // about 4 GB is its own class: the 2D view's garbage, which users meet too).
+    {
+      const { usedSize, totalSize } = await switchHeap.send('Runtime.getHeapUsage');
+      result.switchStartHeapMB = Math.round(usedSize / 1e6);
+      result.switchStartCommittedMB = Math.round(totalSize / 1e6);
+    }
     result.clickedAt = new Date().toISOString();
     await toggle.click();
     try {
@@ -911,6 +918,32 @@ async function measureSwitch(
             )) === focusBefore,
           view: await answer(page.evaluate(() => window.cityflows!.view3D!())),
         };
+        // --street-trace <file>: a Chrome trace of the standing 10 s (frames, GC, scripts, GPU), to
+        // find what runs in its long frames: 10 s more standing, apart from the frames above.
+        const streetTrace = option('street-trace');
+        const browser = page.context().browser();
+        if (streetTrace && browser)
+          await browser.startTracing(page, {
+            path: streetTrace,
+            categories: [
+              'devtools.timeline',
+              'disabled-by-default-devtools.timeline',
+              'disabled-by-default-devtools.timeline.frame',
+              'v8',
+              'v8.execute',
+              'disabled-by-default-v8.gc',
+              'disabled-by-default-v8.cpu_profiler',
+              'blink.user_timing',
+              'gpu',
+              'viz',
+            ],
+          });
+        if (streetTrace && browser) {
+          await page.waitForTimeout(2000);
+          const traced = await answer(frames(10_000), 60);
+          await answer(browser.stopTracing(), 120);
+          (result.streetFrames as Record<string, unknown>).traced = quantiles(traced);
+        }
       }
       const after = switchHeaps.filter(([ms]) => ms >= firstFrameMs).map(([, mb]) => mb);
       result.completeHeapPeakMB = after.length ? Math.max(...after) : null;
