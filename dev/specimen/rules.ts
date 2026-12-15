@@ -3,7 +3,7 @@ import { facadeKinds, footprint, outlineFacts, type FacadeKind } from '../../src
 import { balconyStyleOf, type BalconyStyle } from '../../src/render3d/balconies';
 import {
   ages,
-  apartmentStyleOf,
+  buildingVerdict,
   builtShare,
   grounds,
   styleBits,
@@ -12,6 +12,7 @@ import {
   wallStyle,
   type Age,
   type ApartmentStyle,
+  type BuildingVerdict,
   type Ground,
   type Outline,
   type WallMaterial,
@@ -46,6 +47,10 @@ export interface Facts {
   green?: 'extensive' | 'intensive';
   /** TASK-544: its balconies' kind (`balconyStyleOf`). */
   balcony?: BalconyStyle;
+  /** TASK-546: the verdict its walls and its guessed roof share (`buildingVerdict`). */
+  verdict: BuildingVerdict;
+  /** TASK-546: a retail box's walls (`isBigBox`): cladding, a fascia band, one entrance. */
+  bigBox: boolean;
 }
 
 const contexts = new WeakMap<City, { commercial: Area[]; built: ReturnType<typeof builtShare> }>();
@@ -80,11 +85,12 @@ export function buildingFacts(city: City, feature: Area): Facts {
   const { kind, outline } = outlineFacts(feature, buildingPieces(feature), commercial, built);
   const facade = Math.floor(kind);
   const office = facade >= facadeKinds.ribbon && facade <= facadeKinds.stone;
-  const [, code] = wallStyle(outline, feature, false, region, office);
+  const verdict = buildingVerdict(outline, feature, region);
+  const [, code] = wallStyle(outline, feature, false, region, office, verdict);
   const field = (bit: number, size: number) => Math.floor(code / bit) % size;
   const material = nameOf(wallMaterials, field(styleBits.material, 8)) ?? 'none';
   const age = nameOf(ages, field(styleBits.age, 4))!;
-  const flats = apartmentStyleOf(outline, age);
+  const flats = verdict.flats;
   // The shader gets the colour packed with the storey classes; the rule gives it whole.
   const { colour } = wallFinish(outline, feature, region, age, !!flats);
   const flat = !feature.roof?.shape || feature.roof.shape === 'flat';
@@ -114,6 +120,8 @@ export function buildingFacts(city: City, feature: Area): Facts {
     ...(flats && { flats }),
     ...(green && { green }),
     ...(balcony && { balcony }),
+    verdict,
+    bigBox: field(styleBits.bigBox, 2) === 1,
   };
 }
 

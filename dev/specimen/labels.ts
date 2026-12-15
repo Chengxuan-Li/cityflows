@@ -2,17 +2,29 @@ import { MeshBasicMaterial } from 'three';
 import { buildingSeed } from '../../src/render/lighting';
 import { balconyPlan } from '../../src/render3d/balconies';
 import type { RoofSource } from '../../src/render3d/context';
-import { guessedRoofs, guessRoof, modelRoof, sawtoothOf } from '../../src/render3d/guessed-roofs';
+import {
+  finishOf,
+  guessedRoofs,
+  guessRoof,
+  modelRoof,
+  sawtoothOf,
+} from '../../src/render3d/guessed-roofs';
 import { Parts } from '../../src/render3d/roof-accessories';
-import { roofFinish, solarShare, type FinishName } from '../../src/render3d/roof-finish';
+import {
+  roofFinish,
+  sawtoothFinish,
+  solarShare,
+  type FinishName,
+} from '../../src/render3d/roof-finish';
 import { buildRoof } from '../../src/render3d/roofs';
 import {
   largePlantOf,
+  penthousePlanKey,
   roofPlanKey,
   rooftopProps,
   type ModelRoofInfo,
 } from '../../src/render3d/rooftops';
-import { penthouseOf, wallStyle } from '../../src/render3d/facade-style';
+import { mappedRoofShape, penthouseOf, wallStyle } from '../../src/render3d/facade-style';
 import type { City, ContextAreaFeature } from '../../src/schema';
 import { buildingFacts, regionOf, type Facts } from './rules';
 import { plotFeatures, specimenColumns, specimenLayout, specimenRows } from './specimen';
@@ -37,10 +49,11 @@ function sourceOf(feature: Area, facts: Facts): RoofSource {
     roof: feature,
     base: 0,
     topM: heightOf(feature),
-    style: wallStyle(facts.outline, feature, false, facts.region, facts.office),
+    style: wallStyle(facts.outline, feature, false, facts.region, facts.office, facts.verdict),
     ...(facts.flats && { flats: facts.flats }),
     wallM: built.wallHeightM,
     office: facts.office,
+    verdict: facts.verdict,
   };
 }
 
@@ -74,7 +87,8 @@ export interface RoofFacts {
   /** TASK-544: a flat roof's greening, its penthouse (sides, m), the big plant `largePlantOf`
    * puts on it, and the chance of solar on it (`solarShare`) with whether rows were drawn. */
   green?: 'extensive' | 'intensive';
-  penthouse?: { w: number; d: number };
+  /** TASK-546: with its own roof's finish and the items on it (rooftops.ts). */
+  penthouse?: { w: number; d: number; roof?: FinishName; items?: number };
   plant?: { plantRoom: boolean; handlers: number; towers: number };
   solar?: { share: number; drawn: boolean };
 }
@@ -94,7 +108,7 @@ function roofFacts(
   const mapped = buildRoof(feature);
   mapped.roof.dispose();
   mapped.infill.dispose();
-  const saw = sawtoothOf(feature, sun);
+  const saw = sawtoothOf(feature, sun, facts.age);
   const source = sourceOf(feature, facts);
   const penthouse = saw ? undefined : penthouseOf(feature.rings, source.topM, source.flats);
   const parts = new Parts();
@@ -104,13 +118,11 @@ function roofFacts(
   guessed?.built.roof.dispose();
   guessed?.built.infill.dispose();
   const shape = saw ? 'sawtooth' : (guessed?.built.shape ?? mapped.shape);
-  const finish = roofFinish(
-    feature,
-    saw ? 'skillion' : (guessed?.built.shape ?? mapped.shape),
-    region,
-    seed,
-    facts.age,
-  );
+  // TASK-546: a penthouse's block has a roof terrace (`finishOf`); a sawtooth's slopes take a
+  // mapped roof:material.
+  const finish = saw
+    ? sawtoothFinish(feature, region, seed)
+    : finishOf(source, guessed?.built.shape ?? mapped.shape, region);
   const accessories: Record<string, number> = {};
   for (const corners of placed[0] ?? []) {
     const kind = accessoryKind(corners);
@@ -130,14 +142,24 @@ function roofFacts(
     shape,
     source: saw || guessed ? 'guessed' : feature.roof?.shape ? 'mapped' : 'default',
     ...(mapped.fallbackReason && { fallback: `${feature.roof?.shape}: ${mapped.fallbackReason}` }),
-    // A sawtooth's slopes are ribbed metal in its roof's colour (guessed-roofs.ts).
-    finish: saw ? 'ribbed' : finish.finish,
+    // A sawtooth's slopes are ribbed metal in its roof's colour, or the mapped material
+    // (guessed-roofs.ts).
+    finish: finish.finish,
     colour: finish.colour,
     accessories,
     // The penthouse stands among the roof's items; it is no prop.
     props: items.length - (info?.penthouse ? 1 : 0),
     ...(info?.green && { green: info.green }),
-    ...(penthouse && { penthouse: { w: Math.round(penthouse.w), d: Math.round(penthouse.d) } }),
+    ...(penthouse && {
+      penthouse: {
+        w: Math.round(penthouse.w),
+        d: Math.round(penthouse.d),
+        ...(info?.penthouseRoof && { roof: info.penthouseRoof }),
+        ...(flat.plans.has(penthousePlanKey(penthouse, heightOf(feature))) && {
+          items: flat.plans.get(penthousePlanKey(penthouse, heightOf(feature)))!.items.length,
+        }),
+      },
+    }),
     ...(plant && { plant }),
     ...(planned && {
       solar: {
@@ -352,17 +374,17 @@ export function specimenRelations(city: City, n = 400) {
         count(cell.kind, facts.kind);
         count(cell.ground, facts.ground);
         if (facts.shutters) cell.shutters++;
-        const saw = sawtoothOf(feature);
-        const shape = saw ? 'skillion' : (guessRoof(feature, region)?.shape ?? 'flat');
+        const saw = sawtoothOf(feature, 1, facts.age);
+        const shape = saw
+          ? 'skillion'
+          : (mappedRoofShape(feature.roof) ??
+            guessRoof(feature, region, facts.verdict)?.shape ??
+            'flat');
         count(cell.roofShape, saw ? 'sawtooth' : shape);
-        const finish = roofFinish(
-          feature,
-          shape,
-          region,
-          buildingSeed(feature.rings[0]!),
-          facts.age,
-        );
-        const name = saw ? 'ribbed' : finish.finish;
+        const finish = saw
+          ? sawtoothFinish(feature, region, buildingSeed(feature.rings[0]!))
+          : roofFinish(feature, shape, region, buildingSeed(feature.rings[0]!), facts.age);
+        const name = finish.finish;
         count(cell.roofFinish, name);
         (cell.roofColours[name] ??= []).push(finish.colour);
         count(cell.flats, facts.flats?.variant ?? 'none');
