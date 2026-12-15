@@ -266,9 +266,20 @@ export function buildingPrisms(
   terrain: ReturnType<typeof cityHeights>['terrain'],
   walk?: WalkGraph,
 ): Prism[] {
+  return finish(buildingPrismsSteps(features, terrain, walk));
+}
+
+/** `buildingPrisms` a share at a time (TASK-523, Phase E). */
+function* buildingPrismsSteps(
+  features: readonly ContextFeature[],
+  terrain: ReturnType<typeof cityHeights>['terrain'],
+  walk?: WalkGraph,
+): Steps<Prism[]> {
   const prisms: Prism[] = [];
   const { towers } = elevatorPoints(features, walk);
-  for (const f of features) {
+  yield;
+  for (const [i, f] of features.entries()) {
+    if (i % 1024 === 1023) yield;
     if (f.kind !== 'area' || f.class !== 'building') continue;
     const base = terrain.grid ? lowestGround(f.rings, terrain, true) : 0;
     for (const piece of buildingPieces(f)) {
@@ -1230,7 +1241,15 @@ export class Labels3D {
     if (city !== this.city || source !== this.source || focus !== this.focus) {
       if (city !== this.city || source !== this.source) all = labelCandidates(city, source);
       yield 'candidates';
-      candidates = focus ? all.filter((c) => inFocus(focus, 'line' in c ? c.line : [c.pos])) : all;
+      if (focus) {
+        // TASK-523 (Phase E): a share at a time, as the whole focus is built while the view draws.
+        const kept: LabelCandidate[] = [];
+        for (const [i, c] of all.entries()) {
+          if (i % 2048 === 2047) yield 'focused';
+          if (inFocus(focus, 'line' in c ? c.line : [c.pos])) kept.push(c);
+        }
+        candidates = kept;
+      } else candidates = all;
       yield 'focused';
       areas = yield* pointAreasSteps(city, focused, candidates);
       yield 'areas';
@@ -1258,10 +1277,14 @@ export class Labels3D {
     const pointHeight = (p: Vec2) => heights.terrain.groundAt(p.x, p.y);
     const lines = sampleLines(candidates, (p) => surface.get(p) ?? pointHeight(p));
     yield 'lines';
-    const buildings = new Occluders(
-      buildingPrisms(focused.context?.features ?? [], heights.terrain, city.walk),
+    const prisms = yield* buildingPrismsSteps(
+      focused.context?.features ?? [],
+      heights.terrain,
+      city.walk,
     );
     yield 'buildings';
+    const buildings = new Occluders(prisms);
+    yield 'occluders';
     const decks = new Occluders(deckPrisms(city, heights));
     return { city, source, focus, all, candidates, areas, pointHeight, lines, buildings, decks };
   }

@@ -1280,6 +1280,7 @@ export class Scene3D {
     );
     forgetWalkGeometry(city);
     yield;
+    yield* this.uploadSteps(Object.values(walk));
     this.completionPart = 'swap walk';
     this.swapWalk(walk);
     stage('complete walk');
@@ -1429,6 +1430,26 @@ export class Scene3D {
       longest,
     );
     const made = yield* timedSteps('made', this.detailPartsSteps(geometry, details), longest);
+    // Phase E: uploaded before the swap, which then puts them in without a long frame.
+    yield* timedSteps(
+      'uploads',
+      this.uploadSteps([
+        geometry.surfaces,
+        geometry.slabs,
+        geometry.markings,
+        geometry.crossings,
+        geometry.places,
+        this.buildingDetails ? geometry.context.detailedBuildings : geometry.context.buildings,
+        ...(geometry.airside ?? []).map((a) => a.geometry),
+        water?.body,
+        water?.footprint,
+        water?.surface,
+        details.street.group,
+        made.trees.vegetation.group,
+        ...Object.values(made.night ?? {}),
+      ]),
+      longest,
+    );
     this.canvas.dataset.refocusSteps = JSON.stringify(longest);
     return { geometry, palette, water, labels, details, made };
   }
@@ -1607,6 +1628,75 @@ export class Scene3D {
     const asphalt = this.addFocusMesh(geometry.surfaces, style.asphalt, !terrain.grid);
     asphalt.material.map = surfaceTexture('asphalt');
     asphalt.renderOrder = flatOrder.road;
+  }
+
+  /** TASK-523 (Phase E): geometry made beside the drawn scene, to be uploaded to the GPU a share
+   * a frame before it joins the scene (`uploadSteps`): uploaded in the frame that first drew it,
+   * a whole focus held that frame 150 ms or more on the region. */
+  private uploads: (BufferGeometry | InstancedMesh)[] = [];
+  private uploadScene: Scene | undefined;
+
+  /** Queues `parts`' geometry for upload and waits, a frame a step, until it is all uploaded. */
+  private *uploadSteps(
+    parts: readonly (Object3D | BufferGeometry | undefined)[],
+  ): Generator<string, void, unknown> {
+    const queue = new Set<BufferGeometry | InstancedMesh>();
+    const take = (item: BufferGeometry | InstancedMesh) => {
+      if (queue.has(item)) return;
+      queue.add(item);
+      // One disposed of meanwhile (a refocus dropped this focus) is not uploaded again.
+      const geometry = item instanceof InstancedMesh ? item.geometry : item;
+      geometry.addEventListener('dispose', () => {
+        const at = this.uploads.indexOf(item);
+        if (at >= 0) this.uploads.splice(at, 1);
+      });
+    };
+    for (const part of parts) {
+      if (!part) continue;
+      if (part instanceof BufferGeometry) take(part);
+      else
+        part.traverse((o) => {
+          if (o instanceof InstancedMesh) take(o);
+          else if ((o as Mesh).geometry instanceof BufferGeometry) take((o as Mesh).geometry);
+        });
+    }
+    this.uploads.push(...queue);
+    while (queue.size && [...queue].some((item) => this.uploads.includes(item))) yield 'uploads';
+  }
+
+  /** Draws the next share of `uploads` with nothing written (no colour, no depth), so three
+   * uploads their buffers now; up to 8 MB a frame. */
+  private uploadSome() {
+    const scene = (this.uploadScene ??= new Scene());
+    scene.overrideMaterial ??= new MeshBasicMaterial({
+      colorWrite: false,
+      depthWrite: false,
+      depthTest: false,
+    });
+    let bytes = 0;
+    while (this.uploads.length && bytes < 8e6) {
+      const item = this.uploads.shift()!;
+      const geometry = item instanceof InstancedMesh ? item.geometry : item;
+      let proxy: Mesh;
+      if (item instanceof InstancedMesh) {
+        const instanced = new InstancedMesh(geometry, undefined, item.count);
+        instanced.instanceMatrix = item.instanceMatrix;
+        instanced.instanceColor = item.instanceColor;
+        proxy = instanced;
+      } else proxy = new Mesh(geometry);
+      proxy.frustumCulled = false;
+      scene.add(proxy);
+      for (const attribute of [
+        ...Object.values(geometry.attributes),
+        ...(geometry.index ? [geometry.index] : []),
+      ])
+        bytes += (attribute.array as ArrayLike<number> & { byteLength?: number }).byteLength ?? 0;
+    }
+    const autoClear = this.renderer.autoClear;
+    this.renderer.autoClear = false;
+    this.renderer.render(scene, this.camera);
+    this.renderer.autoClear = autoClear;
+    scene.clear();
   }
 
   /** TASK-523 (Phase E): compiles the scene's programs in the background; test builds log how
@@ -3806,6 +3896,7 @@ export class Scene3D {
       this.canvas.dataset.triangles = String(this.renderer.info.render.triangles);
       this.canvas.dataset.drawCalls = String(this.renderer.info.render.calls);
     }
+    if (this.uploads.length) this.uploadSome();
     if (afterSwap) {
       // TASK-523: the first frame to draw a new focus (its uploads and programs).
       this.canvas.dataset.afterSwapMs = (performance.now() - renderStart).toFixed(1);
