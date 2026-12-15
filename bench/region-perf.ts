@@ -863,6 +863,54 @@ async function measureSwitch(
             page.evaluate(() => (window as unknown as { steadyMoving: number[] }).steadyMoving),
           ),
         );
+        // And at street level (Phase E's 60 fps bar): the camera 50 m up at the flattest pitch
+        // over where the view opened (its focus unchanged), 10 s standing and 10 s orbiting.
+        const frames = (ms: number) =>
+          page.evaluate(
+            (ms) =>
+              new Promise<number[]>((done) => {
+                const out: number[] = [];
+                const start = performance.now();
+                let last = start;
+                const tick = (t: number) => {
+                  if (t > last) out.push(t - last);
+                  last = t;
+                  if (t - start < ms) requestAnimationFrame(tick);
+                  else done(out);
+                };
+                requestAnimationFrame(tick);
+              }),
+            ms,
+          );
+        const focusBefore = await answer(
+          page.evaluate(() => {
+            const canvas = document.querySelector<HTMLCanvasElement>('canvas[data-view="3d"]')!;
+            const opened = window.cityflows!.view3D!()!.centre;
+            const pitch = 10;
+            const distanceM = 50 / Math.sin((pitch * Math.PI) / 180);
+            const zoom = canvas.clientHeight / (2 * Math.tan((45 * Math.PI) / 360) * distanceM);
+            window.cityflows!.setView3D!(opened, zoom, pitch, -90);
+            return canvas.dataset.focus ?? '';
+          }),
+        );
+        await page.waitForTimeout(2000);
+        const standing = await answer(frames(10_000), 60);
+        const orbiting = frames(10_600);
+        await orbit(10_000);
+        const turning = await answer(orbiting, 60);
+        result.streetFrames = {
+          still: quantiles(standing),
+          moving: quantiles(turning),
+          focusKept:
+            (await answer(
+              page.evaluate(
+                () =>
+                  document.querySelector<HTMLCanvasElement>('canvas[data-view="3d"]')!.dataset
+                    .focus ?? '',
+              ),
+            )) === focusBefore,
+          view: await answer(page.evaluate(() => window.cityflows!.view3D!())),
+        };
       }
       const after = switchHeaps.filter(([ms]) => ms >= firstFrameMs).map(([, mb]) => mb);
       result.completeHeapPeakMB = after.length ? Math.max(...after) : null;
