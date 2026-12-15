@@ -2,7 +2,13 @@ import Flatbush from 'flatbush';
 import { focusSource, inFocus, type Focus } from '../render/focus';
 import { BufferGeometry, Color, Float32BufferAttribute, ShapeUtils, Vector2 } from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { computeVertexNormals, Floats, mergeVertices, type Sink, valuesOf } from './buffers';
+import {
+  computeVertexNormalsSteps,
+  Floats,
+  mergeVerticesSteps,
+  type Sink,
+  valuesOf,
+} from './buffers';
 import { areaD, differenceD, FillRule, unionD } from 'clipper2-ts';
 import { pointInPolygon } from '../geo/polyline';
 import type { Vec2 } from '../geo/vec2';
@@ -67,10 +73,16 @@ function quad(target: Sink, a: Vertex, b: Vertex, c: Vertex, d: Vertex) {
 }
 
 export function buffer(positions: number[] | Floats, smooth = false) {
+  return finish(bufferSteps(positions, smooth));
+}
+
+/** `buffer` a share at a time (TASK-523, Phase E: a whole focus's road surfaces without terrain,
+ * 60 ms in one step). */
+function* bufferSteps(positions: number[] | Floats, smooth = false) {
   let geometry = new BufferGeometry();
   geometry.setAttribute('position', new Float32BufferAttribute(valuesOf(positions), 3));
-  if (smooth) geometry = mergeVertices(geometry);
-  computeVertexNormals(geometry);
+  if (smooth) geometry = yield* mergeVerticesSteps(geometry);
+  yield* computeVertexNormalsSteps(geometry);
   return geometry;
 }
 
@@ -276,7 +288,7 @@ export function* buildGeometrySteps(
     smooth: boolean,
     areas: Vec2[][],
   ): Generator<string | undefined, BufferGeometry, unknown> {
-    if (!source.terrain) return buffer(flat, smooth);
+    if (!source.terrain) return yield* bufferSteps(flat, smooth);
     const a = buffer(flat);
     yield 'surfaces flat';
     const landGeometry = buffer(land);
