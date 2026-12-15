@@ -15,7 +15,7 @@ import {
 } from 'three';
 import { industrialKinds, isBigBox } from './facade-style';
 import { accessoryRadiusM } from './guessed-roofs';
-import type { RoofRegion } from './roof-finish';
+import { solarShare, type FinishName, type RoofRegion } from './roof-finish';
 import { buildingPieces } from './roofs';
 import type { City } from '../schema';
 
@@ -254,6 +254,14 @@ export interface RoofItem {
   d: number;
   gapM: number;
 }
+/** TASK-544: what the model city knows of a flat roof beyond its outline: its finish, its
+ * greening (roof-finish.ts `greenRoofOf`), whether the building is new, and its penthouse. */
+export interface ModelRoofInfo {
+  finish: FinishName;
+  green: 'extensive' | 'intensive' | undefined;
+  newer: boolean;
+  penthouse?: { x: number; y: number; angle: number; w: number; d: number };
+}
 /** TASK-543: the clearance the model city keeps round each prop on a flat roof, in metres. */
 export const roofClearanceM = 0.6;
 
@@ -294,8 +302,9 @@ export function rooftopProps(
   model?: {
     region: RoofRegion;
     sun: 1 | -1;
-    /** TASK-544: what already stands on a building's roof (a penthouse), by its outline. */
-    reserved?: ReadonlyMap<object, Omit<RoofItem, 'gapM'>>;
+    /** TASK-544: the flat roofs' finishes, greening and penthouses (guessed-roofs.ts), by
+     * `roofPlanKey`. */
+    roofs?: ReadonlyMap<string, ModelRoofInfo>;
   },
 ) {
   const box = new BoxGeometry(1, 1, 1).translate(0, 0.5, 0);
@@ -362,8 +371,9 @@ export function rooftopProps(
       if (area < 40) continue;
       const glass = piece.material === 'glass' || hash(seed * 5.1) < 0.12;
       const plan: RoofPlan = { ring, holes, parapetM: 0.4, items: [] };
-      const reserved = model?.reserved?.get(feature);
-      if (reserved) plan.items.push({ ...reserved, gapM: 0 });
+      const info = model?.roofs?.get(roofPlanKey(piece.rings[0]!, heightM));
+      // TASK-544: a penthouse stands on the roof already; the props keep clear of it.
+      if (info?.penthouse) plan.items.push({ ...info.penthouse, gapM: 0 });
       plans.set(roofPlanKey(piece.rings[0]!, heightM), plan);
       // On the roof, with the snow's gap round it (warm plant melts it back; the rest it drifts
       // against).
@@ -405,6 +415,14 @@ export function rooftopProps(
             up(l + 0.4, glass ? 1.1 : 0.9, 0.4),
             parapetColour,
           );
+          // TASK-544: a green roof's gravel margin inside the parapet.
+          if (info?.green && l > 1.4)
+            blocks.add(
+              up((a.x + b.x) / 2 + nx * side * 0.7, roofY, (a.y + b.y) / 2 + ny * side * 0.7),
+              angleOf(a, b),
+              up(l - 0.8, 0.05, 0.6),
+              0xb4b0a8,
+            );
         }
       }
 
@@ -449,7 +467,11 @@ export function rooftopProps(
         return angle;
       };
       // Plant gathers in a few clusters, as it does on real roofs, rather than an even scatter.
-      const units = Math.min(30, Math.round((area / 150) * (glass ? 0.5 : 1)));
+      // TASK-544: a green roof keeps its plant to a few units.
+      const units = Math.min(
+        30,
+        Math.round((area / 150) * (glass ? 0.5 : 1) * (info?.green ? 0.35 : 1)),
+      );
       const hubs = [spot(5), spot(5)].filter((p): p is P => !!p);
       for (let u = 0; u < units; u++) {
         const w = 1.4 + rand() * 3.2,
@@ -468,6 +490,35 @@ export function rooftopProps(
         blocks.add(up(p.x, roofY, p.y), angle, up(w, h, d), UNIT[Math.floor(rand() * UNIT.length)]);
         onRoof(p, angle, w, d, 0.25);
       }
+      // TASK-544: an intensive green roof: shrubs in raised beds, clear of the plant.
+      if (info?.green === 'intensive')
+        for (
+          let n = 3 + Math.floor((area / 120) * rand()), tries = 0;
+          n > 0 && tries < 24;
+          tries++
+        ) {
+          const w = 1.6 + rand() * 2.4,
+            d = 1.2 + rand() * 1.2;
+          const p = spot(Math.hypot(w, d) / 2 + 1);
+          if (!p) continue;
+          const angle = square(p);
+          if (!roomFor(p, angle, w, d)) continue;
+          blocks.add(up(p.x, roofY, p.y), angle, up(w, 0.45, d), 0x9a948a);
+          blocks.add(up(p.x, roofY + 0.45, p.y), angle, up(w - 0.2, 0.04, d - 0.2), 0x5b6b45);
+          const along = { x: Math.cos(-angle), y: Math.sin(-angle) };
+          for (let i = 0, m = Math.max(1, Math.floor(w / 0.9)); i < m; i++) {
+            const t = (i + 0.5) / m - 0.5;
+            const r = 0.35 + rand() * 0.25;
+            caps.add(
+              up(p.x + along.x * t * (w - 0.4), roofY + 0.45, p.y + along.y * t * (w - 0.4)),
+              0,
+              up(r, 0.7 + rand() * 0.8, r),
+              rand() < 0.5 ? 0x4f6a40 : 0x667a4a,
+            );
+          }
+          onRoof(p, angle, w, d, 0.25);
+          n--;
+        }
       if (heightM > 14 && area > 180) {
         const p = spot(4.5);
         if (p) {
@@ -495,13 +546,23 @@ export function rooftopProps(
           onRoof(p, angle, w, d, 0.25);
           n--;
         }
+      // TASK-544: how likely by region, roof and building (roof-finish.ts `solarShare`); the
+      // sheds' fields go between their rooflights below. Larger arrays on larger roofs.
       const share = model
-        ? { tile: 0.22, slate: 0.12, shingle: 0.12, neutral: 0.15 }[model.region]
+        ? solarShare(model.region, {
+            pitched: false,
+            sub,
+            finish: info?.finish,
+            areaM2: area,
+            newer: info?.newer,
+          })
         : 0;
-      if (model && area > 150 && rand() < share) {
+      const solarRoof = model && rand() < share;
+      if (model && !kit && solarRoof) {
+        const large = area > 600;
         const centre = spot(4);
-        const rows = 2 + Math.floor(rand() * 3),
-          w = 3 + rand() * 5,
+        const rows = 2 + Math.floor(rand() * (large ? 6 : 3)),
+          w = 3 + rand() * (large ? 10 : 5),
           tilt = (25 * Math.PI) / 180;
         // Rows run east to west, the panels' upper edge away from the sun.
         for (let r = 0; centre && r < rows; r++) {
@@ -570,6 +631,37 @@ export function rooftopProps(
             );
             onRoof(centre, axis, len, 1.8, 0.25);
           }
+        }
+        // TASK-544: PV fields on the shed between its rooflight strips, low on the roof in rows of
+        // panels along it.
+        if (solarRoof) {
+          const bands =
+            rows >= 2
+              ? Array.from(
+                  { length: rows - 1 },
+                  (_, r) => b0 + 3 + (b1 - b0 - 6 - (rows - 1) * gap) / 2 + (r + 0.5) * gap,
+                )
+              : [(b0 + b1) / 2];
+          const width = Math.min(rows >= 2 ? gap - 3.4 : b1 - b0 - 8, 7);
+          for (const pb of bands)
+            for (let pa = a0 + 4; width >= 2.2 && pa + 6 <= a1 - 4; pa += 22) {
+              const len = Math.min(20, a1 - 4 - pa);
+              const centre = at(pa + len / 2, pb);
+              const corners = [-1, 1].flatMap((e) =>
+                [-1, 1].map((f) => at(pa + len / 2 + (e * len) / 2, pb + (f * width) / 2)),
+              );
+              if (!corners.every((p) => fits(p, 0.8)) || !roomFor(centre, axis, len, width))
+                continue;
+              const panels = Math.floor((width + 0.3) / 1.4);
+              for (let i = 0; i < panels; i++) {
+                const q = at(
+                  pa + len / 2,
+                  pb - width / 2 + 0.55 + i * 1.4 + (width - panels * 1.4 + 0.3) / 2,
+                );
+                blocks.add(up(q.x, roofY + 0.12, q.y), axis, up(len, 0.06, 1.1), 0x24303f);
+              }
+              onRoof(centre, axis, len, width, 0);
+            }
         }
         for (
           let n = 2 + Math.floor(Math.min(6, area / 1500) * rand()), tries = 0;

@@ -214,6 +214,9 @@ function pick(mix: Mix, u: number): Palette {
  * fins); none on sheds, garages and the like. */
 export const ages = { none: 0, old: 1, postwar: 2, modern: 3 } as const;
 export type Age = keyof typeof ages;
+/** TASK-544: the age a walls' style code carries (`wallStyle`). */
+export const ageOfStyle = (code: number) =>
+  (Object.keys(ages) as Age[])[Math.floor(code / styleBits.age) % 4]!;
 
 /** The age guessed from what the map gives (it has no construction dates): a mapped concrete or
  * glass finish; a pitched roof, a dense centre and a small footprint for older; a tall or big

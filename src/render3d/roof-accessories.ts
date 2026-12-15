@@ -1,5 +1,6 @@
 import type { RoofShape } from '../schema';
-import { finishes, roofHash, type RoofRegion } from './roof-finish';
+import { industrialKinds } from './facade-style';
+import { finishes, finishNames, roofHash, solarShare, type RoofRegion } from './roof-finish';
 
 // TASK-541: what stands on the model city's pitched roofs: chimneys (the most common), dormers on
 // the larger roofs and along a mansard's lower slopes, roof windows, solar panels on slopes facing
@@ -324,7 +325,6 @@ const notHomes = new Set([
 const share = {
   chimney: { tile: 0.65, slate: 0.85, shingle: 0.45, neutral: 0.55 },
   dormer: { tile: 0.3, slate: 0.2, shingle: 0.3, neutral: 0.22 },
-  solar: { tile: 0.22, slate: 0.12, shingle: 0.12, neutral: 0.14 },
   window: { tile: 0.35, slate: 0.18, shingle: 0.12, neutral: 0.22 },
 } satisfies Record<string, Record<RoofRegion, number>>;
 
@@ -431,14 +431,26 @@ export function roofAccessories(roof: AccessoryRoof, region: RoofRegion, out: Pa
     }
   }
 
-  // Solar panels: an array of 1 by 1.75 m panels low on a face toward the sun.
-  if (!['church', 'cathedral', 'chapel'].includes(roof.sub ?? '') && chance(share.solar[region])) {
-    const f = byArea.find(
-      (f) => f.down.z * roof.sun > 0.45 && f.area >= 12 && f.slope >= 0.2 && f.slope <= 1.4,
-    );
+  // Solar panels: an array of 1 by 1.75 m panels low on a face toward the sun. TASK-544: how
+  // likely by region, roof and how squarely the face turns to the sun (roof-finish.ts
+  // `solarShare`); bigger arrays on sheds and barns.
+  const sunny = byArea.find(
+    (f) => f.down.z * roof.sun > 0.45 && f.area >= 12 && f.slope >= 0.2 && f.slope <= 1.4,
+  );
+  const big =
+    industrialKinds.has(roof.sub ?? '') || ['barn', 'farm_auxiliary'].includes(roof.sub ?? '');
+  const solar = solarShare(region, {
+    pitched: true,
+    sub: roof.sub,
+    finish: finishNames[roof.finish[1] ?? 0],
+    areaM2: sunny?.area ?? 0,
+    facing: sunny ? sunny.down.z * roof.sun : 0,
+  });
+  if (rand() < Math.min(1, solar * roof.density)) {
+    const f = sunny;
     if (f)
-      for (let fitted = false, rows = 3; rows >= 1 && !fitted; rows--)
-        for (let cols = 8; cols >= 2 && !fitted; cols--) {
+      for (let fitted = false, rows = big ? 5 : 3; rows >= 1 && !fitted; rows--)
+        for (let cols = big ? 16 : 8; cols >= 2 && !fitted; cols--) {
           const sw = cols * 1.05,
             tw = rows * 1.75;
           const s = (f.minS + f.maxS) / 2,

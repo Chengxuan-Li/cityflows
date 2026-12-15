@@ -9,6 +9,7 @@ import {
   penthouseOf,
   type Outline,
 } from '../../src/render3d/facade-style';
+import { greenRoofOf, roofFinish, solarShare } from '../../src/render3d/roof-finish';
 
 // TASK-544: the Model city's new apartment blocks, their penthouses, PV, green roofs, plant and
 // balconies, checked as rules on real cities.
@@ -91,5 +92,62 @@ describe('TASK-544 modern apartments', () => {
       }
     }
     expect(found).toBeGreaterThan(10);
+  });
+});
+
+describe('TASK-544 PV by region', () => {
+  it('puts more panels on central-European roofs than British or North American ones', () => {
+    const pitched = { pitched: true, areaM2: 40, facing: 0.95 };
+    expect(solarShare('tile', pitched)).toBeGreaterThan(solarShare('slate', pitched) * 2);
+    expect(solarShare('tile', pitched)).toBeGreaterThan(solarShare('shingle', pitched) * 2);
+    // South-facing beats south-east; a north-facing roof gets none.
+    expect(solarShare('tile', pitched)).toBeGreaterThan(
+      solarShare('tile', { ...pitched, facing: 0.6 }),
+    );
+    expect(solarShare('tile', { ...pitched, facing: 0.2 })).toBe(0);
+    // Sheds and barns most.
+    expect(solarShare('tile', { ...pitched, sub: 'barn' })).toBeGreaterThan(
+      solarShare('tile', pitched),
+    );
+    const flat = { pitched: false, areaM2: 3000 };
+    expect(solarShare('tile', { ...flat, sub: 'industrial' })).toBeGreaterThan(
+      solarShare('tile', { ...flat, sub: 'apartments' }),
+    );
+    expect(solarShare('tile', { ...flat, areaM2: 100 })).toBe(0);
+  });
+
+  it('lets mapped roofs win', () => {
+    for (const finish of ['glass', 'green', 'solar'] as const)
+      expect(solarShare('tile', { pitched: false, areaM2: 3000, finish })).toBe(0);
+    expect(solarShare('tile', { pitched: true, areaM2: 40, facing: 1, sub: 'church' })).toBe(0);
+  });
+});
+
+describe('TASK-544 green roofs', () => {
+  const count = (age: 'modern' | 'postwar' | 'old', region: 'tile' | 'slate') => {
+    let n = 0;
+    for (let seed = 0; seed < 2000; seed++)
+      if (greenRoofOf({ sub: 'apartments' }, 400, age, region, seed * 7.31)) n++;
+    return n / 2000;
+  };
+  it('greens newer flat roofs most, and central Europe more than Britain', () => {
+    expect(count('modern', 'tile')).toBeGreaterThan(0.25);
+    expect(count('modern', 'tile')).toBeGreaterThan(count('postwar', 'tile') * 3);
+    expect(count('postwar', 'tile')).toBeGreaterThan(count('old', 'tile'));
+    expect(count('modern', 'tile')).toBeGreaterThan(count('modern', 'slate') * 1.5);
+  });
+
+  it('follows a mapped roof material', () => {
+    expect(greenRoofOf({ roof: { material: 'grass' } }, 400, 'old', 'slate', 1)).toBeDefined();
+    expect(greenRoofOf({ roof: { material: 'gravel' } }, 400, 'modern', 'tile', 1)).toBeUndefined();
+    const ring = [
+      { x: 0, y: 0 },
+      { x: 20, y: 0 },
+      { x: 20, y: 20 },
+      { x: 0, y: 20 },
+    ];
+    expect(
+      roofFinish({ roof: { material: 'plants' }, rings: [ring] }, 'flat', 'tile', 3, 'old').finish,
+    ).toBe('green');
   });
 });

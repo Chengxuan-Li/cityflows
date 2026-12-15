@@ -678,10 +678,12 @@ export function buildContext(
         // TASK-541: the roof's finish for the model city (roof-finish.ts), by the outline's seed;
         // churches and canopies keep the style's own roofs. Gables take the walls' seed.
         const seed = buildingSeed(feature.rings[0]!);
+        // TASK-544: its age guess, for a flat roof's greening and a new block's look.
+        const age = ageOf(outline, piece, region);
         const finish =
           canopy || Math.floor(kind) >= facadeKinds.church
             ? [kind]
-            : finishFacade(kind, roofFinish(piece, roof.shape, region, seed));
+            : finishFacade(kind, roofFinish(piece, roof.shape, region, seed, age));
         const parts = [windowInfo(paint(roof.roof, roofColour), undefined, 0, finish)];
         const walls: BufferGeometry[] = [];
         // TASK-543: the walls' style; a part standing on another (raised off the ground) has no
@@ -720,7 +722,7 @@ export function buildContext(
           walls.push(paint(facade(piece, minimum, roof.wallHeightM, kind, style), wallColour));
         for (const part of parts) detailed.push(part.translate(0, base, 0));
         for (const wall of walls) detailed.push(wall.translate(0, base, 0));
-        const flats = apartmentStyleOf(outline, ageOf(outline, piece, region));
+        const flats = apartmentStyleOf(outline, age);
         roofs.push({
           outline: feature,
           piece,

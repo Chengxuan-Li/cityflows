@@ -3,9 +3,10 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { buildingSeed } from '../render/lighting';
 import type { City, RoofShape } from '../schema';
 import type { RoofSource } from './context';
-import { boxCorners, industrialKinds, penthouseOf, styleBits } from './facade-style';
+import { ageOfStyle, boxCorners, industrialKinds, penthouseOf, styleBits } from './facade-style';
 import { Parts, roofAccessories } from './roof-accessories';
-import { finishFacade, roofFinish, type RoofRegion } from './roof-finish';
+import { finishFacade, greenRoofOf, roofFinish, type RoofRegion } from './roof-finish';
+import { roofPlanKey, type ModelRoofInfo } from './rooftops';
 import { buildRoof } from './roofs';
 
 // The model city's guessed roofs (docs/decisions/2026-12-09-model-city-style.md). Most small
@@ -162,7 +163,13 @@ export function guessedRoof(source: RoofSource, region: RoofRegion) {
 /** The finish of the roof over `source` in the model city: by its outline's seed, so a building's
  * parts share one. */
 export const finishOf = (source: RoofSource, shape: RoofShape, region: RoofRegion) =>
-  roofFinish(source.piece, shape, region, buildingSeed(source.outline.rings[0]!));
+  roofFinish(
+    source.piece,
+    shape,
+    region,
+    buildingSeed(source.outline.rings[0]!),
+    source.style ? ageOfStyle(source.style[1]) : undefined,
+  );
 
 const pitchedShapes = new Set<RoofShape>([
   'gabled',
@@ -522,11 +529,29 @@ export function guessedRoofs(
   const geometries: BufferGeometry[] = [];
   const accessories = new Parts();
   const roofed = new Set<object>();
-  const penthouses = new Map<object, NonNullable<ReturnType<typeof penthouseOf>>>();
+  const roofInfo = new Map<string, ModelRoofInfo>();
   let count = 0;
   for (const source of sources) {
     const c = source.outline.rings[0]![0]!;
     if (Math.hypot(c.x - focus.x, c.y - focus.y) > radiusM) continue;
+    // TASK-544: what the roof props need to know of a flat roof (rooftops.ts).
+    const flat = !source.piece.roof?.shape || source.piece.roof.shape === 'flat';
+    const info: ModelRoofInfo | undefined = flat
+      ? {
+          finish: finishOf(source, 'flat', region).finish,
+          green: source.style
+            ? greenRoofOf(
+                source.piece,
+                ringArea(source.piece.rings[0]!),
+                ageOfStyle(source.style[1]),
+                region,
+                buildingSeed(source.outline.rings[0]!),
+              )
+            : undefined,
+          newer: !!source.style && ageOfStyle(source.style[1]) === 'modern',
+        }
+      : undefined;
+    if (info) roofInfo.set(roofPlanKey(source.piece.rings[0]!, source.topM), info);
     const saw = sawtoothOf(source.piece, sun);
     if (saw) {
       // TASK-543: a sawtooth on the shed's flat roof, its slopes in the shed roof's finish (the
@@ -563,7 +588,7 @@ export function guessedRoofs(
           buildingSeed(source.outline.rings[0]!),
         ),
       );
-      penthouses.set(source.outline, penthouse);
+      if (info) info.penthouse = penthouse;
       continue;
     }
     const roof = modelRoof(source, region, sun, accessories, focus);
@@ -592,8 +617,8 @@ export function guessedRoofs(
     group,
     /** The features without a guessed roof: the roof props go on these. */
     kept: features.filter((f) => !roofed.has(f)),
-    /** TASK-544: the penthouses on the kept features' roofs, by outline. */
-    penthouses,
+    /** TASK-544: the flat roofs' finishes, greening and penthouses, by `roofPlanKey`. */
+    roofInfo,
     count,
     /** Accessories' triangles. */
     accessories: accessories.position.length / 9,
@@ -602,4 +627,14 @@ export function guessedRoofs(
       group.removeFromParent();
     },
   };
+}
+
+function ringArea(ring: readonly { x: number; y: number }[]) {
+  let area = 0;
+  for (let i = 0; i < ring.length; i++) {
+    const a = ring[i]!,
+      b = ring[(i + 1) % ring.length]!;
+    area += a.x * b.y - b.x * a.y;
+  }
+  return Math.abs(area) / 2;
 }

@@ -1226,7 +1226,7 @@ export class Scene3D {
           ? {
               region: this.roofRegion(),
               sun: this.roofSun(),
-              ...(guessed && { reserved: guessed.penthouses }),
+              ...(guessed && { roofs: guessed.roofInfo }),
             }
           : undefined,
       );

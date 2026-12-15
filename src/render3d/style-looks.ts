@@ -1001,8 +1001,13 @@ const modelRoofFinish = `vec3 rc = vec3(floor(vFacade.z / 65536.0), mod(floor(vF
       else if (fin < 8.5) base *= mix(1.0, 0.94 + 0.12 * g, near) * (0.9 + 0.2 * cfNoise(wp.xz * 0.4 + rt * 7.0));
       else if (fin < 9.5) base *= 0.96 + 0.08 * cfNoise(wp.xz * 0.3 + rt * 3.0);
       else {
+        // TASK-544: sedum: a muted green mat, olive and drier patches, the odd rust-red clump
+        // where the sedum turns, mottled close up.
         float m = smoothstep(0.4, 0.75, cfNoise(wp.xz * 0.7 + rt * 13.0));
-        base = mix(rc, rc * vec3(1.08, 1.0, 0.86), m) * mix(1.0, 0.85 + 0.3 * g, near);
+        float rust = smoothstep(0.68, 0.86, cfNoise(wp.xz * 1.9 + rt * 29.0));
+        vec3 sedum = mix(rc, rc * vec3(1.04, 1.06, 0.86), m);
+        sedum = mix(sedum, rc * vec3(1.45, 0.92, 0.82), rust * 0.55);
+        base = sedum * mix(1.0, 0.8 + 0.4 * g, near);
       }
     } else if (fin < 11.5) {
       // A roof window: dark glass catching the sky, in a light frame (its own frame, 0 to 1).
