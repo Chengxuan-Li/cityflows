@@ -89,3 +89,31 @@ before the line; and the limit drops with a test that separates chaos from cause
   failed trips or respawns; off equals the default.
 - T443's defaults test names the new option.
 - `npm run check`: exit 0 (453 test files passed, 1 skipped; 3,179 tests passed, 5 skipped).
+
+## 5. A let-out held up by grants that cannot be used (flag off too)
+
+With anticipation as the default, T452's let-out at a junction whose last 14 m are a lane of their
+own failed: the bus stood 45.9 s in its bay (at most 20 s). It is not anticipation's doing. Asked
+1 s after the bus signals instead of 3 s (`cooperativeYieldS`), the flag-off engine fails the same
+way (38.4 s); with anticipation the traffic only stops leaving the bus a natural gap within 3 s, so
+it has to ask, which flag off it never did in that test.
+
+The bus stays in its bay on the spawn check that no movement into its lane is occupied. The
+occupant is a car standing 6 m behind the line with a grant: the car ahead of it, at the line,
+lost its grant when commit found its exit blocked (the bus's lane) and yields to the bus, while
+the cars behind it keep theirs. A grant held by a car that cannot reach the movement before the car
+ahead of it keeps every let-out on that lane waiting until the yielder's patience
+(`missedTurnAfterS`) runs out, then the next one does the same.
+
+Fix (`movementOccupied`): a grant holder standing behind an ungranted car on the movement's own
+approach lane does not count as the movement's occupancy in the spawn check, for every let-out
+that uses it (buses, origins, parking exits). Grants themselves are untouched. Dropping the
+followers' grants with the leader's (tried first) also fixed T452, but put T12's one-lane
+roundabout at low demand behind the signal (mean delay 38.4 s against 25.5 s): commit drops grants
+for a full queue often at a ring's entries.
+`T452 a bus that asks early is let out past grants standing behind the yielder` reproduces the
+failure (38.4 s) without the fix.
+
+Checks: the six hash places hash as before the fix, flag off (the reference) and flag on, with no
+failed or gridlocked trip and no overlap; type checks, lint and format clean; the unit suite: 3,181
+tests passed, 5 skipped; the build.

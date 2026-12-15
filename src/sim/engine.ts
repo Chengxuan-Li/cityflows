@@ -734,6 +734,32 @@ function createRun({
     );
   }
 
+  /** Whether a car holds `idx` that may reach it before a vehicle joining its exit lane does. A
+   * holder standing behind an ungranted car on the movement's own approach lane cannot (TASK-452,
+   * TASK-523: a car whose grant commit dropped at the line, for a blocked exit or a full queue,
+   * keeps those behind it standing with theirs), so a let-out does not wait for it. */
+  function movementOccupied(idx: number) {
+    let holders = intersections.occupancy[idx]!;
+    if (holders <= 0) return false;
+    let blocked = false;
+    for (
+      let id = vehicles.first(compiled.movements[idx]!.fromLane);
+      id !== -1 && holders > 0;
+      id = vehicles.next[id]!
+    ) {
+      const grant = intersections.grants[id]!;
+      if (grant === idx) {
+        if (blocked && vehicles.speed[id]! < 0.1) holders--;
+      } else if (
+        grant === -1 &&
+        vehicles.movement[id] !== -1 &&
+        !intersections.continuations[vehicles.movement[id]!]
+      )
+        blocked = true;
+    }
+    return holders > 0;
+  }
+
   /** `lengthM`: the span behind `positionM` to keep clear, the vehicle's length by default
    * (TASK-157: a lot car's crossing span on a lane its merge crosses). */
   function hasSpawnGap(
@@ -771,7 +797,7 @@ function createRun({
           yieldedZoneM[follower] !== zone.fromM));
     if (positionM < spacing) {
       for (const idx of compiled.lanes[lane]!.in) {
-        if (intersections.occupancy[idx]! > 0) return false;
+        if (movementOccupied(idx)) return false;
         if (!intersections.continuations[idx]) continue;
         // Continuations have no reservations; protect the spawn gap across their boundary.
         const movement = compiled.movements[idx]!;
