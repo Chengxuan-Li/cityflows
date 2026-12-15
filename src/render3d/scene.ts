@@ -956,9 +956,16 @@ export class Scene3D {
     yield;
     const terrain = geometry.heights.terrain;
     this.platformPools = [];
-    this.rail = yield* buildRailSteps(city, renderedSource, geometry.heights);
+    // Its parts' heap and time too, as the geometry's.
+    this.rail = yield* stagedSteps(
+      buildRailSteps(city, renderedSource, geometry.heights),
+      (label) => stage(`rail ${label}`),
+    );
     yield;
-    this.tunnels = yield* buildTunnelsSteps(city, geometry.heights, this.rail.heights);
+    this.tunnels = yield* stagedSteps(
+      buildTunnelsSteps(city, geometry.heights, this.rail.heights),
+      (label) => stage(`tunnels ${label}`),
+    );
     const cutting = this.rail.group.getObjectByName('rail cutting footprint');
     if (cutting) markTrench(cutting as Mesh);
     this.opensGround = this.tunnels.opensGround || this.rail.opensGround;
