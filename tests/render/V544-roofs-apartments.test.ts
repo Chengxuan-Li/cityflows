@@ -10,6 +10,7 @@ import {
   type Outline,
 } from '../../src/render3d/facade-style';
 import { greenRoofOf, roofFinish, solarShare } from '../../src/render3d/roof-finish';
+import { largePlantOf } from '../../src/render3d/rooftops';
 
 // TASK-544: the Model city's new apartment blocks, their penthouses, PV, green roofs, plant and
 // balconies, checked as rules on real cities.
@@ -138,8 +139,12 @@ describe('TASK-544 green roofs', () => {
   });
 
   it('follows a mapped roof material', () => {
-    expect(greenRoofOf({ roof: { material: 'grass' } }, 400, 'old', 'slate', 1)).toBeDefined();
-    expect(greenRoofOf({ roof: { material: 'gravel' } }, 400, 'modern', 'tile', 1)).toBeUndefined();
+    expect(
+      greenRoofOf({ roof: { shape: 'flat', material: 'grass' } }, 400, 'old', 'slate', 1),
+    ).toBeDefined();
+    expect(
+      greenRoofOf({ roof: { shape: 'flat', material: 'gravel' } }, 400, 'modern', 'tile', 1),
+    ).toBeUndefined();
     const ring = [
       { x: 0, y: 0 },
       { x: 20, y: 0 },
@@ -147,7 +152,27 @@ describe('TASK-544 green roofs', () => {
       { x: 0, y: 20 },
     ];
     expect(
-      roofFinish({ roof: { material: 'plants' }, rings: [ring] }, 'flat', 'tile', 3, 'old').finish,
+      roofFinish(
+        { roof: { shape: 'flat', material: 'plants' }, rings: [ring] },
+        'flat',
+        'tile',
+        3,
+        'old',
+      ).finish,
     ).toBe('green');
+  });
+});
+
+describe('TASK-544 large rooftop plant', () => {
+  it('puts big plant on large roofs of offices, shops and sheds, sized to them', () => {
+    expect(largePlantOf('apartments', 8000, 20)).toBeUndefined();
+    expect(largePlantOf('office', 800, 20)).toBeUndefined();
+    expect(largePlantOf('yes', 2000, 20)).toBeUndefined();
+    const office = largePlantOf('office', 3000, 25)!;
+    expect(office.plantRoom).toBe(true);
+    expect(office.towers).toBeGreaterThan(0);
+    expect(largePlantOf('office', 9000, 25)!.handlers).toBeGreaterThan(office.handlers);
+    expect(largePlantOf('industrial', 1500, 8)!.plantRoom).toBe(false);
+    expect(largePlantOf('industrial', 1500, 8)!.towers).toBe(0);
   });
 });

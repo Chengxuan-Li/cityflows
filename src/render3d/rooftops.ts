@@ -262,6 +262,34 @@ export interface ModelRoofInfo {
   newer: boolean;
   penthouse?: { x: number; y: number; angle: number; w: number; d: number };
 }
+/** TASK-544: the big plant on a large flat roof in the model city: offices, shops and sheds of
+ * 1,200 m² or more, other non-residential roofs of 3,000 m² or more. A plant room on most, one
+ * air-handling unit per 2,500 m² (up to four), a pair of cooling towers per 6,000 m² on offices,
+ * malls and the larger sheds. Undefined for any other roof. */
+const plantKinds = new Set(['office', 'retail', 'commercial', 'mall', 'supermarket', 'hospital']);
+const homeKinds = new Set([
+  'apartments',
+  'residential',
+  'house',
+  'detached',
+  'semidetached_house',
+  'terrace',
+  'dormitory',
+]);
+export function largePlantOf(sub: string | undefined, areaM2: number, heightM: number) {
+  const kind = sub ?? 'yes';
+  const works = plantKinds.has(kind) || industrialKinds.has(kind);
+  if (homeKinds.has(kind) || heightM < 4) return undefined;
+  if (areaM2 < (works ? 1200 : 3000)) return undefined;
+  return {
+    plantRoom: !industrialKinds.has(kind) || areaM2 > 5000,
+    handlers: Math.min(4, 1 + Math.floor(areaM2 / 2500)),
+    towers:
+      (plantKinds.has(kind) || areaM2 > 6000) && kind !== 'supermarket'
+        ? Math.min(2, Math.floor(areaM2 / 6000) + (plantKinds.has(kind) ? 1 : 0))
+        : 0,
+  };
+}
 /** TASK-543: the clearance the model city keeps round each prop on a flat roof, in metres. */
 export const roofClearanceM = 0.6;
 
@@ -466,6 +494,78 @@ export function rooftopProps(
           }
         return angle;
       };
+      // TASK-544: on a large flat roof of offices, shops and sheds, the big plant first, sized to
+      // the roof (`largePlantOf`): a plant room, air-handling units with their fans and a duct
+      // out of one end, cooling towers in pairs.
+      const big = model && !info?.green ? largePlantOf(sub, area, heightM) : undefined;
+      if (big) {
+        const side = Math.sqrt(area);
+        if (big.plantRoom) {
+          const w = Math.min(16, Math.max(6, side * 0.16)),
+            d = w * (0.6 + rand() * 0.2),
+            h = 2.8 + rand() * 0.6;
+          const p = spot(Math.hypot(w, d) / 2 + 1.5);
+          const angle = p ? square(p) : 0;
+          if (p && roomFor(p, angle, w, d)) {
+            blocks.add(up(p.x, roofY, p.y), angle, up(w, h, d), 0xbab6ae);
+            blocks.add(up(p.x, roofY + h, p.y), angle, up(w + 0.3, 0.2, d + 0.3), 0x8f8c86);
+            onRoof(p, angle, w + 0.3, d + 0.3, 0.25);
+          }
+        }
+        for (let n = big.handlers, tries = 0; n > 0 && tries < 4 * big.handlers + 4; tries++) {
+          const len = Math.min(12, Math.max(5, side * 0.1)) * (0.8 + rand() * 0.4),
+            w = 2.2 + rand() * 0.8,
+            h = 1.8 + rand() * 0.7,
+            duct = 2.5 + rand() * 4;
+          const p = spot((len + duct) / 2 + 1.2);
+          if (!p) continue;
+          const angle = square(p) + (rand() < 0.5 ? 0 : Math.PI / 2);
+          // The unit and its duct as one footprint, the duct out of the unit's far end.
+          const along = { x: Math.cos(angle), y: -Math.sin(angle) };
+          const whole = len + duct;
+          if (!roomFor(p, angle, whole, w)) continue;
+          const at = (t: number) => ({ x: p.x + along.x * t, y: p.y + along.y * t });
+          const unit = at(-duct / 2),
+            pipe = at(len / 2);
+          blocks.add(
+            up(unit.x, roofY, unit.y),
+            angle,
+            up(len, h, w),
+            rand() < 0.6 ? 0xc6c3bb : 0xa9acab,
+          );
+          for (let f = 0, m = Math.max(2, Math.floor(len / 2.6)); f < m; f++) {
+            const q = at(-duct / 2 - len / 2 + (f + 0.5) * (len / m));
+            tanks.add(
+              up(q.x, roofY + h, q.y),
+              0,
+              up(Math.min(0.8, w * 0.32), 0.12, Math.min(0.8, w * 0.32)),
+              0x34373a,
+            );
+          }
+          blocks.add(up(pipe.x, roofY + 0.4, pipe.y), angle, up(duct, 0.9, 0.9), 0x9ea2a4);
+          onRoof(p, angle, whole, w, 0.25);
+          n--;
+        }
+        for (let n = big.towers, tries = 0; n > 0 && tries < 8; tries++) {
+          const w = 3 + rand() * 1.2;
+          const p = spot(w + 1.5);
+          if (!p) continue;
+          const angle = square(p);
+          if (!roomFor(p, angle, 2 * w + 0.4, w)) continue;
+          const along = { x: Math.cos(angle), y: -Math.sin(angle) };
+          for (const e of [-1, 1]) {
+            const q = {
+              x: p.x + along.x * e * (w / 2 + 0.2),
+              y: p.y + along.y * e * (w / 2 + 0.2),
+            };
+            blocks.add(up(q.x, roofY, q.y), angle, up(w, 2.6, w), 0x8e9295);
+            tanks.add(up(q.x, roofY + 2.6, q.y), 0, up(w * 0.42, 0.9, w * 0.42), 0x6b6f72);
+            tanks.add(up(q.x, roofY + 3.45, q.y), 0, up(w * 0.3, 0.06, w * 0.3), 0x2b2e31);
+          }
+          onRoof(p, angle, 2 * w + 0.4, w, 0.25);
+          n--;
+        }
+      }
       // Plant gathers in a few clusters, as it does on real roofs, rather than an even scatter.
       // TASK-544: a green roof keeps its plant to a few units.
       const units = Math.min(
