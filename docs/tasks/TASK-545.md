@@ -54,3 +54,25 @@ inputs, so the legend is always true to the code.
 3. The specimen changes no bundled city's hash (`npm run test:city`); `npm run check` and `test:e2e:light` pass.
 4. After TASK-544 lands, its dimensions (apartment kinds, PV share, green roofs, rooftop plant, balconies) are added
    to the grid and labels and the boards rendered again into `boards/v2/`.
+
+## Results
+
+Boards (not committed; in the worktree's `boards/`): `boards/` from the TASK-543 rules; `boards/v2/` with TASK-544
+merged at `380bd9e6` (a new-flats row with eight cells and a large office row). Each has `board-<region>.png`,
+`rows-<region>.png`, `relations-<region>.png` for tile, slate, shingle, neutral, and `board-tile-night.png`.
+
+What the rules cannot produce, as the specimens show:
+
+- Houses and terraces are never new (`ageOf`: 60 % old, 40 % post-war unless mapped glass); sheds and warehouses
+  have no age band.
+- A one-storey building (under 4 m) never gets a guessed roof; a small one-storey box keeps a bare flat roof.
+- `roof:material` or `roof:colour` without `roof:shape` imports as a flat roof, so the building gets no guessed roof
+  and counts as flat-roofed for its age.
+- Sawtooth slopes are ribbed metal even under a mapped `roof:material`.
+- Apartments, offices and retail never get guessed pitched roofs; `building=residential` does, and with TASK-544 a
+  new `residential` block can get the new-flats facade under a guessed gabled roof (the facade rule does not know the
+  guess; a penthouse wins over the guessed roof).
+- Courtyard blocks never get a guessed roof or a penthouse.
+- Retail gets the office facade kinds (ribbon, stone).
+- Flat roofs under 6 m (4 m for sheds and big boxes) get no props, plant or PV.
+- The specimen plots are spread out (built share under 0.4), so the dense-centre effects do not show.
