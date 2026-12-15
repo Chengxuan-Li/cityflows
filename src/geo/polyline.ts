@@ -57,6 +57,30 @@ export function headingAtDistance(
   return Math.atan2(b.y - a.y, b.x - a.x);
 }
 
+/** TASK-523 (Phase E): `pointAtDistance` and `headingAtDistance` at once, the same values with one
+ * search and no object made, into `out`. */
+export function poseAtDistance(
+  points: readonly Vec2[],
+  lengths: Float64Array,
+  position: number,
+  out: { x: number; y: number; heading: number },
+): typeof out {
+  const i = segmentAtDistance(lengths, Math.max(0, position));
+  const a = points[i]!;
+  const b = points[i + 1]!;
+  out.heading = Math.atan2(b.y - a.y, b.x - a.x);
+  if (position <= 0 || position >= lengths.at(-1)!) {
+    const end = position <= 0 ? points[0]! : points.at(-1)!;
+    out.x = end.x;
+    out.y = end.y;
+  } else {
+    const fraction = (position - lengths[i]!) / (lengths[i + 1]! - lengths[i]!);
+    out.x = a.x + (b.x - a.x) * fraction;
+    out.y = a.y + (b.y - a.y) * fraction;
+  }
+  return out;
+}
+
 export function offsetPolyline(points: readonly Vec2[], offset: number): Vec2[] {
   const line = points.filter((point, i) => i === 0 || distance(point, points[i - 1]!) > 0);
   if (offset === 0 || line.length < 2) return line;

@@ -2,6 +2,7 @@ import { expect, it } from 'vitest';
 import {
   offsetPolyline,
   pointAtDistance,
+  poseAtDistance,
   headingAtDistance,
   cumulativeLengths,
   segmentsIntersect,
@@ -163,3 +164,24 @@ function pointInPolygonPlain(point: { x: number; y: number }, ring: { x: number;
   }
   return contains;
 }
+
+it('poseAtDistance gives pointAtDistance and headingAtDistance to the bit', () => {
+  // TASK-523 (Phase E): the snapshot's one search for both; zero-length segments and both ends.
+  const points = [
+    { x: 0, y: 0 },
+    { x: 0, y: 0 },
+    { x: 3, y: 4 },
+    { x: 3, y: 4 },
+    { x: 10.25, y: -2.5 },
+    { x: 11, y: 7 },
+  ];
+  const lengths = cumulativeLengths(points);
+  const out = { x: 0, y: 0, heading: 0 };
+  const end = lengths.at(-1)!;
+  for (const position of [-1, 0, 1e-9, 2.5, 5, 5 + 1e-12, 9.3, end - 1e-9, end, end + 2]) {
+    poseAtDistance(points, lengths, position, out);
+    expect(Object.is(out.x, pointAtDistance(points, lengths, position).x)).toBe(true);
+    expect(Object.is(out.y, pointAtDistance(points, lengths, position).y)).toBe(true);
+    expect(Object.is(out.heading, headingAtDistance(points, lengths, position))).toBe(true);
+  }
+});

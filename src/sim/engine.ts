@@ -1,4 +1,4 @@
-import { headingAtDistance, pointAtDistance } from '../geo/polyline';
+import { poseAtDistance } from '../geo/polyline';
 import type { CConnector, CLane, CMovement, CompiledCity } from '../network';
 import type { DetailArea } from '../network/detail';
 import {
@@ -1725,7 +1725,11 @@ function createRun({
   // (`queueRoom`): a full lane holds the cars before it (spillback), so a queued car is always on
   // its own exit lane. Only the gridlock rule's forced move can put one on another's tail.
   const QUEUE_GAP_M = 2;
-  const queueLimit = new Map<number, number>();
+  /** Per exit lane, how far the next queued car may stand (`stepQueues`): valid where
+   * `queueLimitAt` holds the current road's stamp. */
+  let queueLimitM = new Float64Array(0);
+  let queueLimitAt = new Float64Array(0);
+  let queueStamp = 0;
   /** Cars that joined a queue with no room at their exit lane's start (`queueRoom`): moved on
    * by the gridlock rule, or already past their line when the lane filled. */
   const joinedFull = { forced: 0, late: 0 };
@@ -1814,26 +1818,33 @@ function createRun({
     // Each queued car moves on towards where its queue has it, no faster than it drives, never
     // back, short of its exit lane's last car and a car length plus `QUEUE_GAP_M` behind the
     // car before it in the queue on the same exit lane.
+    if (queueLimitM.length < compiled.lanes.length) {
+      queueLimitM = new Float64Array(compiled.lanes.length);
+      queueLimitAt = new Float64Array(compiled.lanes.length);
+    }
     for (const road of ff.queues.active) {
       const cars = ff.queues.cars(road);
-      queueLimit.clear();
+      queueStamp++;
       for (let rank = 0; rank < cars.length; rank++) {
         const id = cars[rank]!;
         const previous = vehicles.position[id]!;
-        const target = Math.min(ff.queues.positionM(id, timeS, rank), queueCap(id));
-        const speed = Math.max(
-          0.1,
-          Math.min(
-            compiled.roads[road]!.speedLimitMps * vehicles.speedFactor[id]!,
-            profile(id).maxSpeedMps,
-          ),
-        );
         const exit = exitLane(id);
-        const positionM = Math.max(
-          previous,
-          Math.min(target, previous + speed * dtS, queueLimit.get(exit) ?? Infinity),
-        );
-        queueLimit.set(exit, positionM - profile(id).lengthM - QUEUE_GAP_M);
+        const limit = queueLimitAt[exit] === queueStamp ? queueLimitM[exit]! : Infinity;
+        // A car held at or behind its limit stays where it is, whatever its queue has for it.
+        let positionM = previous;
+        if (limit > previous) {
+          const target = Math.min(ff.queues.positionM(id, timeS, rank), queueCap(id));
+          const speed = Math.max(
+            0.1,
+            Math.min(
+              compiled.roads[road]!.speedLimitMps * vehicles.speedFactor[id]!,
+              profile(id).maxSpeedMps,
+            ),
+          );
+          positionM = Math.max(previous, Math.min(target, previous + speed * dtS, limit));
+        }
+        queueLimitAt[exit] = queueStamp;
+        queueLimitM[exit] = positionM - profile(id).lengthM - QUEUE_GAP_M;
         vehicles.position[id] = positionM;
         vehicles.speed[id] = (positionM - previous) / dtS;
       }
@@ -2326,6 +2337,8 @@ function createRun({
   // TASK-523 (sim speed): whether the city has signals, once per compiled city.
   let signalsOf: CompiledCity | undefined;
   let hasSignals = false;
+  /** A car's pose along its lane or movement (`snapshot`), reused from car to car. */
+  const pose = { x: 0, y: 0, heading: 0 };
   function snapshot(debug?: DebugRequest, options: SnapshotOptions = {}): VehicleSnapshot {
     const { respawnS, fadeS } = params.gridlock;
     const count =
@@ -2379,12 +2392,11 @@ function createRun({
           : compiled.lanes[field]!;
       const position = queued?.positionM ?? vehicles.position[id]!;
       const point =
-        motion?.pose ?? pointAtDistance(segment!.polyline, segment!.cumulative, position);
+        motion?.pose ?? poseAtDistance(segment!.polyline, segment!.cumulative, position, pose);
       snapshot.id[i] = id + 1;
       snapshot.x[i] = point.x;
       snapshot.y[i] = point.y;
-      snapshot.heading[i] =
-        motion?.pose.heading ?? headingAtDistance(segment!.polyline, segment!.cumulative, position);
+      snapshot.heading[i] = point.heading;
       snapshot.speed[i] = motion?.speed ?? vehicles.speed[id]!;
       snapshot.lateralM[i] = motion
         ? 0

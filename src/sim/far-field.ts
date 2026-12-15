@@ -166,8 +166,16 @@ export function createFarField(
       const a = compiled.lanes[from]!;
       const b = compiled.lanes[to]!;
       if (a.road !== b.road || a.lane === b.lane) return 0;
-      const lanes = compiled.roads[a.road]!.lanes.map((idx) => compiled.lanes[idx]!);
-      const width = (n: number) => lanes.find((lane) => lane.lane === n)?.widthM ?? 3.25;
+      // TASK-523 (Phase E): the road's lanes looked up in place (the snapshot asks this for every
+      // queued car): the same widths, summed in the same order.
+      const lanes = compiled.roads[a.road]!.lanes;
+      const width = (n: number) => {
+        for (const idx of lanes) {
+          const lane = compiled.lanes[idx]!;
+          if (lane.lane === n) return lane.widthM ?? 3.25;
+        }
+        return 3.25;
+      };
       const step = Math.sign(a.lane - b.lane);
       let offset = 0;
       for (let n = b.lane; n !== a.lane; n += step) offset += (width(n) + width(n + step)) / 2;
