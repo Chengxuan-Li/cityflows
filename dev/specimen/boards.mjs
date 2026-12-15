@@ -41,7 +41,7 @@ const browser = await chromium.launch({
   args: ['--use-angle=d3d11', '--enable-gpu', '--ignore-gpu-blocklist'],
 });
 
-async function openTown(region, viewport, hide = ['Labels']) {
+async function openTown(region, viewport) {
   const context = await browser.newContext({
     viewport,
     deviceScaleFactor: 1,
@@ -58,7 +58,7 @@ async function openTown(region, viewport, hide = ['Labels']) {
   await page.goto(address.href);
   const button = (name) => page.getByRole('button', { name, exact: true });
   await button('Play').click({ trial: true });
-  // Map labels off: the board's own labels name everything. The rows hide the trees as well.
+  // Map labels off: the board's own labels name everything.
   const show = page
     .getByRole('navigation', { name: 'Panels' })
     .getByRole('button', { name: 'Show', exact: true });
@@ -66,7 +66,7 @@ async function openTown(region, viewport, hide = ['Labels']) {
   const layers = page.getByRole('region', { name: 'Map layers' });
   const closed = layers.locator('.disclosure-header[aria-expanded="false"]');
   while ((await closed.count()) > 0) await closed.first().click();
-  for (const name of hide) await layers.getByLabel(name, { exact: true }).uncheck();
+  await layers.getByLabel('Labels', { exact: true }).uncheck();
   await show.click();
   for (const name of ['Hide sidebar', 'Hide inspector'])
     if (await button(name).isVisible()) await button(name).click();
@@ -199,7 +199,8 @@ async function board(region, night) {
   const town = await openTown(region, { width, height });
   const { page, canvas } = town;
   await page.evaluate(
-    (mode) => window.cityflows.setVisual({ style: 'model', mode, weather: 'clear' }),
+    (mode) =>
+      window.cityflows.setVisual({ style: 'model', mode, weather: 'clear', date: '2026-06-15' }),
     night ? 'night' : 'day',
   );
   const report = await page.evaluate(() => window.cityflowsSpecimen.report());
@@ -245,7 +246,7 @@ async function board(region, night) {
     .col { position: absolute; transform: translate(-50%, -100%); width: 220px; text-align: center; font-size: 14px; padding: 3px 6px; margin-top: -8px; background: #fffffff0; border-radius: 3px; }
     .title { position: absolute; left: 30px; top: 20px; width: ${width - 60}px; }
     .legend { position: absolute; left: 30px; bottom: 20px; width: ${width - 60}px; font-size: 13px; }
-    ${night ? '.title, .legend { color: #f2f2f2; } .title .muted, .legend .muted { color: #bbb; }' : ''}
+    .title, .legend { background: #fffffff0; padding: 8px 12px; border-radius: 4px; }
   </style><div class="wrap"><img src="data:image/png;base64,${image}">
   <div class="title"><h1>${esc(report.name)}${night ? ' at night' : ''}</h1>
     <div>Model city style. roofRegion gives <b>${region}</b> for this location. One specimen per plot; each label lists what the rules chose (src/render3d: facade-style.ts, roof-finish.ts, guessed-roofs.ts, roof-accessories.ts, rooftops.ts), read in the page from the building as the app imported it.</div></div>
@@ -283,10 +284,15 @@ async function rows(region) {
   const width = 1800,
     height = 1100,
     shot = { w: 430, h: 400 };
-  const town = await openTown(region, { width, height }, ['Labels', 'Trees', 'Street trees']);
+  const town = await openTown(region, { width, height });
   const { page } = town;
   await page.evaluate(() =>
-    window.cityflows.setVisual({ style: 'model', mode: 'day', weather: 'clear' }),
+    window.cityflows.setVisual({
+      style: 'model',
+      mode: 'day',
+      weather: 'clear',
+      date: '2026-06-15',
+    }),
   );
   const report = await page.evaluate(() => window.cityflowsSpecimen.report());
   const box = await page.getByLabel('3D city view', { exact: true }).boundingBox();
@@ -333,7 +339,7 @@ async function rows(region) {
     figure img { display: block; }
     figcaption { font-size: 11px; padding: 3px 2px; line-height: 1.25; }
   </style><h1>${esc(report.name)}: each row closer</h1>
-  <p>Model city style, day, from the street side (south) at 32°, trees hidden. Every building of a row at the same scale. Caption: the column, then age · street storey · shutters, walls and windows, roof as drawn and its finish.</p>
+  <p>Model city style, day, from the street side (south) at 32°. Every building of a row at the same scale. Caption: the column, then age · street storey · shutters, walls and windows, roof as drawn and its finish.</p>
   ${strips.join('')}`;
   await compose(join(out, `rows-${region}.png`), html, 8 * (shot.w + 8) + 40);
   if (town.errors.length) console.error(region, town.errors.slice(0, 5));
