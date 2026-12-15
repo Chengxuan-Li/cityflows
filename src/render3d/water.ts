@@ -791,8 +791,11 @@ export function* buildWaterSteps(
           .lerp(bank === 'beach' ? wetSand : wetEarth, (waterM + DAMP_M - y) / DAMP_M);
       return bank === 'beach' ? sunkSand : mud;
     };
-    pieces.forEach((piece, i) => {
-      if (piece.bank === 'open') return;
+    for (let i = 0; i < pieces.length; i++) {
+      const piece = pieces[i]!;
+      // TASK-523 (Phase E): a long river's banks, some pieces a step.
+      if (i % 200 === 199) yield 'banks';
+      if (piece.bank === 'open') continue;
       const from = profiles[i]!,
         to = profiles[(i + 1) % pieces.length]!;
       const facing = [piece.n.x, 0.3, piece.n.y] as const;
@@ -830,7 +833,7 @@ export function* buildWaterSteps(
           [ca, waterM + CONTACT_M],
         ] as const)
           contact.push(x, y, z);
-        return;
+        continue;
       }
       const tones = (p: typeof from) =>
         p.points.map((point, r) => slopeTone(piece.bank, piece.land, slopeS[r]!, point[1]));
@@ -863,7 +866,7 @@ export function* buildWaterSteps(
           [tones[0], tones[2], tones[3]],
         );
       }
-    });
+    }
   }
   // The land the rounding gave back (water in the OSM outline, land beside the rounded edge), at
   // the ground's level in the colour of the land beside the nearest piece.

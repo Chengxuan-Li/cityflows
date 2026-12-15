@@ -108,7 +108,13 @@ import {
 import type { LonLat } from '../geo/projection';
 import { buildHalos, buildPools, type LightPoint } from './lights';
 import { tramStopSize } from '../render/tram-stops';
-import { buildVegetation, surfaceTexture, treeDetailM, type TreeLook } from './vegetation';
+import {
+  buildVegetation,
+  buildVegetationSteps,
+  surfaceTexture,
+  treeDetailM,
+  type TreeLook,
+} from './vegetation';
 import {
   vegetationClearance,
   vegetationClearanceSteps,
@@ -1320,12 +1326,16 @@ export class Scene3D {
   ): Steps<DetailParts> {
     const look = this.currentTreeLook();
     const terrain = geometry.heights.terrain;
-    const vegetation = buildVegetation(prepared.trees, (p) => terrain.groundAt(p.x, p.y), look);
-    yield;
+    const vegetation = yield* buildVegetationSteps(
+      prepared.trees,
+      (p) => terrain.groundAt(p.x, p.y),
+      look,
+    );
+    yield 'vegetation';
     const crowns = crownTwins(vegetation.group, look.season === 'winter');
-    yield;
-    const night = this.makeNight(geometry, prepared.street);
-    yield;
+    yield 'crowns';
+    const night = yield* this.makeNightSteps(geometry, prepared.street);
+    yield 'night';
     yield* this.warmProgramsSteps('focus details', [
       prepared.street.group,
       vegetation.group,
@@ -1883,10 +1893,24 @@ export class Scene3D {
     geometry: NonNullable<Scene3D['geometry']>,
     street: { lampLights: readonly { pool: LightPoint; halo: LightPoint }[] },
   ) {
+    return finish(this.makeNightSteps(geometry, street));
+  }
+
+  /** `makeNight` a kind of light a step (TASK-523, Phase E). */
+  private *makeNightSteps(
+    geometry: NonNullable<Scene3D['geometry']>,
+    street: { lampLights: readonly { pool: LightPoint; halo: LightPoint }[] },
+  ) {
+    const lampPools = buildPools(street.lampLights.map((l) => l.pool));
+    yield 'lamp pools';
+    const lampHalos = buildHalos(street.lampLights.map((l) => l.halo));
+    yield 'lamp halos';
+    const platformPools = buildPools(this.platformPools);
+    yield 'platform pools';
     return {
-      lampPools: buildPools(street.lampLights.map((l) => l.pool)),
-      lampHalos: buildHalos(street.lampLights.map((l) => l.halo)),
-      platformPools: buildPools(this.platformPools),
+      lampPools,
+      lampHalos,
+      platformPools,
       signalHalos: buildHalos(
         geometry.heads.map((head) => ({
           x: head.x,

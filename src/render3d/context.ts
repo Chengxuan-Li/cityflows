@@ -649,7 +649,7 @@ export function* buildContextSteps(
   yield 'cover edges';
   for (const feature of ordered) {
     // TASK-523 (Phase E): a few at a time, as the whole focus is built while the view draws.
-    if (++built % 6 === 0) yield 'context';
+    if (++built % 3 === 0) yield 'context';
     if (feature.kind === 'point' || feature.class === 'tree_row') continue;
     if (feature.class === 'city_wall' || feature.class === 'city_gate') {
       const ring = strip(feature.line, -1, 1);

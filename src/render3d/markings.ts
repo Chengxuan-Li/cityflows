@@ -291,7 +291,7 @@ export function* buildMarkingsSteps(
   for (const road of city.roads) {
     if (++seen % 1024 === 0) yield 'markings';
     if (!inFocus(focus, road.surface)) continue;
-    if (++done % 4 === 0) yield 'markings';
+    if (++done % 2 === 0) yield 'markings';
     const geometry = roadMarkingGeometry(city, road, source, markingTheme);
     const profile = heights.roads[road.idx]!;
     target = terrain && profile.crossfall ? land : raised;
@@ -309,7 +309,7 @@ export function* buildMarkingsSteps(
   for (const node of city.nodes) {
     if (++seen % 1024 === 0) yield 'markings';
     if (!inFocus(focus, [node.pos])) continue;
-    if (++done % 4 === 0) yield 'markings';
+    if (++done % 2 === 0) yield 'markings';
     const z = heights.nodes[node.idx]!;
     const followsGround = terrain && source.nodes[node.id]?.layer === 0;
     const ground = followsGround ? terrain.groundAt(node.pos.x, node.pos.y) : 0;
@@ -328,7 +328,13 @@ export function* buildMarkingsSteps(
     // Between TASK-295's runway surface (-10 mm) and ground-level service roads.
     airside = true;
     target = terrain ? land : raised;
-    add(airsideMarkings(source.airport), () => -0.027, true);
+    // TASK-523 (Phase E): some shapes a step (an airport's paint held a whole focus's step).
+    const shapes = airsideMarkings(source.airport);
+    yield 'airside';
+    for (let i = 0; i < shapes.length; i += 64) {
+      add(shapes.slice(i, i + 64), () => -0.027, true);
+      yield 'airside';
+    }
   }
   const buffer = ({ positions, colors, lines }: typeof raised) => {
     const geometry = new BufferGeometry();

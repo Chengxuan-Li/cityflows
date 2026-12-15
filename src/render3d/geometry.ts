@@ -26,7 +26,7 @@ import { paintedGores } from '../render/marking-geometry';
 import { buildContextSteps } from './context';
 import { finish } from './steps';
 import { liftCanopiesSteps } from './footbridges';
-import { drape, indexTerrain, terrainAreas } from './terrain';
+import { drape, drapeSteps, indexTerrain, indexTerrainSteps, terrainAreas } from './terrain';
 import { paintedCity } from '../render/road-paint';
 import { airsideAreas } from '../render/airside-geometry';
 import { style } from '../render/style';
@@ -163,7 +163,7 @@ export function* buildGeometrySteps(
     if (++seen % 1024 === 0) yield 'roads';
     if (!inFocus(focus, road.surface)) continue;
     // TASK-523 (Phase E): a few at a time, as the whole focus is built while the view draws.
-    if (++done % 4 === 0) yield 'roads';
+    if (++done % 2 === 0) yield 'roads';
     const height = heights.roads[road.idx]!;
     const surfaceTarget = height.crossfall ? landSurfaces : surfaces;
     const crossingTarget = height.crossfall ? landCrossings : crossings;
@@ -275,20 +275,22 @@ export function* buildGeometrySteps(
     land: Floats,
     smooth: boolean,
     areas: Vec2[][],
-  ): Generator<string, BufferGeometry, unknown> {
+  ): Generator<string | undefined, BufferGeometry, unknown> {
     if (!source.terrain) return buffer(flat, smooth);
     const a = buffer(flat);
-    yield 'surfaces';
-    const b = drape(buffer(land), heights.terrain, 0, true);
-    yield 'surfaces';
+    yield 'surfaces flat';
+    const landGeometry = buffer(land);
+    yield 'surfaces land';
+    const b = yield* drapeSteps(landGeometry, heights.terrain, 0, true);
+    yield 'surfaces drape';
     const c = terrainAreas(areas, heights.terrain);
-    yield 'surfaces';
+    yield 'surfaces areas';
     const result = mergeGeometries([a, b, c])!;
     a.dispose();
     b.dispose();
     c.dispose();
-    yield 'surfaces';
-    return indexTerrain(result);
+    yield 'surfaces merge';
+    return yield* indexTerrainSteps(result);
   }
   const context = yield* buildMapContextSteps(
     city,
@@ -300,13 +302,13 @@ export function* buildGeometrySteps(
   );
   yield 'context-end';
   const surfaceGeometry = yield* terrainBufferSteps(surfaces, landSurfaces, true, flatAreas);
-  yield 'surfaces';
+  yield 'surfaces normals';
   const positions = surfaceGeometry.getAttribute('position');
   const uv = new Float32BufferAttribute(new Float32Array(positions.count * 2), 2);
   for (let i = 0; i < positions.count; i++)
     uv.setXY(i, positions.getX(i) / 2.56, positions.getZ(i) / 2.56);
   surfaceGeometry.setAttribute('uv', uv);
-  yield 'surfaces';
+  yield 'surfaces uv';
   // In the order the object these went into made them (the geometries' ids).
   const slabGeometry = buffer(slabs);
   const markings = yield* buildMarkingsSteps(city, source, heights, focus);
