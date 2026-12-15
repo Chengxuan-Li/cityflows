@@ -17,6 +17,7 @@ import {
   DoubleSide,
   Float32BufferAttribute,
   Group,
+  type Material,
   Mesh,
   MeshBasicMaterial,
   MeshLambertMaterial,
@@ -930,8 +931,33 @@ function* buildStructuresSteps(
   passages: ReturnType<typeof railPassages> | undefined,
   deckRaised: Sample[],
   lifted: boolean,
+  /** TASK-523 (Phase E): only the pieces meeting this square, each whole (the cuttings all, which
+   * the ground's footprint takes): `railStructuresSteps` makes the rest. */
+  within?: Within,
 ) {
   let done = 0;
+  // Whether a piece's corners' box, grown by `marginM`, meets `within`.
+  const meets = (points: readonly (Vec2 | number[])[], marginM = 0) => {
+    if (!within) return true;
+    let x0 = Infinity,
+      y0 = Infinity,
+      x1 = -Infinity,
+      y1 = -Infinity;
+    for (const p of points) {
+      const x = Array.isArray(p) ? p[0]! : (p as Vec2).x,
+        y = Array.isArray(p) ? p[2]! : (p as Vec2).y;
+      if (x < x0) x0 = x;
+      if (y < y0) y0 = y;
+      if (x > x1) x1 = x;
+      if (y > y1) y1 = y;
+    }
+    return (
+      x1 + marginM >= within.minX &&
+      x0 - marginM <= within.maxX &&
+      y1 + marginM >= within.minY &&
+      y0 - marginM <= within.maxY
+    );
+  };
   const graph = city.rail!;
   const ground = (p: Vec2) => heights.terrain.groundAt(p.x, p.y);
   const solid = new Builder(),
@@ -946,7 +972,7 @@ function* buildStructuresSteps(
     for (let i = 0; i < ring.length; i++) {
       const a = ring[i]!,
         b = ring[(i + 1) % ring.length]!;
-      if (isCap(a, b, tubes.nearest)) continue;
+      if (isCap(a, b, tubes.nearest) || !meets([a, b])) continue;
       const za = ground(a) + tubes.nearest(a).h,
         zb = ground(b) + tubes.nearest(b).h;
       tube.wall(
@@ -961,6 +987,7 @@ function* buildStructuresSteps(
     }
   for (const triangle of fill(tubes.rings)) {
     if (++done % 16 === 0) yield;
+    if (!meets(triangle)) continue;
     const [a, b, c] = triangle.map((p) => [
       p.x,
       ground(p) + tubes.nearest(p).h + structure.tubeHeightM,
@@ -1051,8 +1078,10 @@ function* buildStructuresSteps(
   for (const portal of rail.portals.filter((p) => p.kind === 'tunnel')) {
     if (++done % 16 === 0) yield;
     const t = graph.tracks[portal.track]!,
-      p = graph.nodes[portal.node]!.pos,
-      s = portal.atEnd ? t.lengthM : 0;
+      p = graph.nodes[portal.node]!.pos;
+    // A portal stands within 30 m of its node.
+    if (!meets([p], 30)) continue;
+    const s = portal.atEnd ? t.lengthM : 0;
     const h = railHeightAt(rail, t, s),
       g = ground(p);
     const heading = headingAtDistance(t.line, t.cumulative, s) + (portal.atEnd ? Math.PI : 0);
@@ -1107,6 +1136,7 @@ function* buildStructuresSteps(
     onBank = alongRings(banks.rings);
   for (const [a, b, c] of deckTriangles) {
     if (++done % 16 === 0) yield;
+    if (!meets([a!, b!, c!])) continue;
     const [za, zb, zc] = [deckTop(a!), deckTop(b!), deckTop(c!)],
       depth = structure.deckDepthM;
     solid.triangle([a!.x, za, a!.y], [b!.x, zb, b!.y], [c!.x, zc, c!.y], deck);
@@ -1124,7 +1154,7 @@ function* buildStructuresSteps(
       const a = ring[i]!,
         b = ring[(i + 1) % ring.length]!;
       // The embankment's wall closes the deck's side where the two meet.
-      if (onBank(a, b)) continue;
+      if (!meets([a, b]) || onBank(a, b)) continue;
       const za = deckTop(a),
         zb = deckTop(b);
       solid.wall(a, b, za - structure.deckDepthM, za, zb - structure.deckDepthM, zb, concrete);
@@ -1149,6 +1179,7 @@ function* buildStructuresSteps(
         x: p.x + half * (x! * u.x - y! * u.y),
         y: p.y + half * (x! * u.y + y! * u.x),
       }));
+      if (!meets(foot)) continue;
       const base = ground(p);
       const obstructs = passages?.overlaps(foot, t).some(({ surface, points }) =>
         points.some((q) => {
@@ -1171,6 +1202,7 @@ function* buildStructuresSteps(
   yield 'bank cells';
   for (const [i, [a, b, c]] of bankTriangles.entries()) {
     if (i % 2048 === 2047) yield 'banks';
+    if (!meets([a!, b!, c!])) continue;
     solid.triangle([a!.x, top(a!), a!.y], [b!.x, top(b!), b!.y], [c!.x, top(c!), c!.y], bank);
   }
   yield 'banks';
@@ -1185,6 +1217,9 @@ function* buildStructuresSteps(
   const bankReach = (p: Vec2) => structure.slope * Math.max(0, sheet(p));
   for (const ring of banks.rings) {
     if (++done % 16 === 0) yield;
+    // A ring's walls and slopes whole (its walls' choice reads its neighbours), its slopes' feet
+    // within 30 m of it.
+    if (!meets(ring, 30)) continue;
     const n = ring.length;
     const normal = (a: Vec2, b: Vec2) => {
       const d = distance(a, b) || 1;
@@ -1273,18 +1308,16 @@ function upNormals(count: number) {
   return normals;
 }
 
-export function buildRail(...args: Parameters<typeof buildRailSteps>) {
-  return finish(buildRailSteps(...args));
-}
+/** A square the build keeps to (`buildRailSteps`' `within`). */
+export type Within = { minX: number; minY: number; maxX: number; maxY: number };
 
-/** `buildRail` a part at a time (steps.ts): 1.6 s of the 3D build in one task on a large place
- * (TASK-523). */
-export function* buildRailSteps(
+/** The rail's heights, bridge deck and road passages, and the profiles raised to clear them: what
+ * the paint and the structures stand on. */
+function* railModelSteps(
   city: CompiledCity,
   source: CityGeometry,
   heights: ReturnType<typeof cityHeights>,
 ) {
-  const group = new Group();
   const { roadGrades, nodeGrades } = cityGrades(city);
   const base = city.rail ? railHeights(city, roadGrades, nodeGrades) : undefined;
   yield 'rail heights';
@@ -1312,6 +1345,53 @@ export function* buildRailSteps(
     rail = raiseRailProfiles(city.rail!, rail, floors, sharedRoadDecks, passages.atPavement);
   }
   yield 'raised';
+  return { base, rail, bridge, passages, deckRaised };
+}
+
+/** TASK-523 (Phase E): the whole rail's structures, made beside a rail built `within` a square
+ * (`buildRailSteps`), to replace its structures' geometry: the solid's and the tubes'. */
+export function* railStructuresSteps(
+  city: CompiledCity,
+  source: CityGeometry,
+  heights: ReturnType<typeof cityHeights>,
+) {
+  const { base, rail, bridge, passages, deckRaised } = yield* railModelSteps(city, source, heights);
+  if (!rail || !bridge) return undefined;
+  const built = yield* buildStructuresSteps(
+    city,
+    source,
+    rail,
+    heights,
+    bridge,
+    passages,
+    deckRaised,
+    rail !== base,
+  );
+  // Only the geometry is taken: the cutting footprint is the one the rail built within has.
+  for (const mesh of [built.solidMesh, built.tubeMesh]) (mesh.material as Material).dispose();
+  built.footprint?.geometry.dispose();
+  const footprintMaterial = built.footprint?.material;
+  for (const m of Array.isArray(footprintMaterial) ? footprintMaterial : [footprintMaterial])
+    m?.dispose();
+  return { solid: built.solidMesh.geometry, tube: built.tubeMesh.geometry };
+}
+
+export function buildRail(...args: Parameters<typeof buildRailSteps>) {
+  return finish(buildRailSteps(...args));
+}
+
+/** `buildRail` a part at a time (steps.ts): 1.6 s of the 3D build in one task on a large place
+ * (TASK-523). */
+export function* buildRailSteps(
+  city: CompiledCity,
+  source: CityGeometry,
+  heights: ReturnType<typeof cityHeights>,
+  /** TASK-523 (Phase E): only the structures meeting this square (`buildStructuresSteps`); the rest
+   * follow (`railStructuresSteps`). */
+  within?: Within,
+) {
+  const group = new Group();
+  const { base, rail, bridge, passages, deckRaised } = yield* railModelSteps(city, source, heights);
   // Tracks above ground in one batch; tunnel track in another shown with "See below ground";
   // tram grass beds above ground in a third, lit, that a style can recolor on its own.
   // TASK-523: typed arrays, outside the JS heap (`Floats`).
@@ -1449,6 +1529,7 @@ export function* buildRailSteps(
       passages,
       deckRaised,
       rail !== base,
+      within,
     ));
   yield 'structures';
   if (structures) group.add(structures.solidMesh, structures.tubeMesh);
