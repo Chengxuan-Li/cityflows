@@ -301,7 +301,8 @@ const FOCUS_FADE_M = 500;
 const NEAR_HALF_M = 600;
 /** TASK-523 (Phase E): how long a frame builds the build's second part (`advanceCompletion`): while
  * the camera moves (or did within `CAMERA_STILL_MS`), a little, so the moving view keeps its
- * frame rate; while it stands, what a 60 fps frame leaves of its time, within these bounds. */
+ * frame rate; while it stands, what the frame's own work leaves until the display's next refresh
+ * (a 20 ms frame shown at 33 ms takes 13 ms more without showing later), within these bounds. */
 const COMPLETE_MOVING_MS = 2,
   COMPLETE_STILL_MS = { least: 2, most: 8 },
   CAMERA_STILL_MS = 300,
@@ -860,7 +861,10 @@ export class Scene3D {
       ? COMPLETE_MOVING_MS
       : Math.min(
           COMPLETE_STILL_MS.most,
-          Math.max(COMPLETE_STILL_MS.least, FRAME_MS - this.frameWorkMs),
+          Math.max(
+            COMPLETE_STILL_MS.least,
+            Math.max(1, Math.ceil(this.frameWorkMs / FRAME_MS)) * FRAME_MS - this.frameWorkMs,
+          ),
         );
     if (advance(completion, budget) && this.completion === completion) this.completion = undefined;
     this.completionMs = performance.now() - now;
