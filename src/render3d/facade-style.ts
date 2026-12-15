@@ -22,6 +22,8 @@ export const styleBits = {
   valid: 1,
   /** A `WallMaterial` from bit 1; 0 keeps the shader's own finishes. */
   material: 2,
+  /** An `Age` from bit 4. */
+  age: 16,
   ground: 64,
   /** The wall stands on a lower part, not the street: no street storey. */
   elevated: 1024,
@@ -29,6 +31,8 @@ export const styleBits = {
   mappedLevels: 2048,
   /** A house: one front door, no shop. */
   house: 4096,
+  /** The finish is the map's (`building:material` or `building:colour`). */
+  mappedFinish: 8192,
 } as const;
 
 /** The street storey: none (as the storeys above), shopfronts under a fascia, or a darker stone
@@ -185,20 +189,55 @@ function pick(mix: Mix, u: number): Palette {
   return entries[entries.length - 1]![0];
 }
 
+/** A building's age as its facade shows it: older (narrow tall windows in surrounds, string
+ * courses, a cornice), post-war (ribbon windows, panel joints) or new (storey-high glazing between
+ * fins); none on sheds, garages and the like. */
+export const ages = { none: 0, old: 1, postwar: 2, modern: 3 } as const;
+export type Age = keyof typeof ages;
+
+/** The age guessed from what the map gives (it has no construction dates): a mapped concrete or
+ * glass finish; a pitched roof, a dense centre and a small footprint for older; a tall or big
+ * flat-roofed block for new; post-war the rest. */
+export function ageOf(outline: Outline, piece: Pick<Area, 'material'>): Age {
+  const sub = outline.sub ?? '';
+  if (bareKinds.has(sub)) return 'none';
+  const mapped = piece.material ? mappedMaterial(piece.material) : undefined;
+  if (mapped === 'glass') return 'modern';
+  if (mapped === 'panel') return 'postwar';
+  const u = facadeHash(outline.seed, 5);
+  if (houseKinds.has(sub)) return u < 0.6 ? 'old' : 'postwar';
+  let old = outline.pitched === true ? 0.65 : outline.pitched === false ? 0.15 : 0.4;
+  if (outline.built >= 0.4) old += 0.15;
+  if (outline.areaM2 > 2000) old *= 0.4;
+  if (outline.heightM > 25 && outline.pitched !== true) old = 0.05;
+  if (mapped === 'brick' || mapped === 'stone') old = Math.max(old, 0.5);
+  const modern =
+    outline.pitched === true || outline.areaM2 < 400
+      ? 0.03
+      : outline.heightM >= 30
+        ? 0.45
+        : outline.areaM2 > 1500
+          ? 0.3
+          : 0.12;
+  return u < old ? 'old' : u < old + modern ? 'modern' : 'postwar';
+}
+
 /** A building's wall finish and colour: the mapped material and colour where there are, else a
- * pick by its seed from the region's mix. */
+ * pick by its seed from the region's mix; concrete panels on some post-war and new blocks. */
 export function wallFinish(
   outline: Outline,
   piece: Pick<Area, 'colour' | 'material'>,
   region: RoofRegion,
+  age: Age = 'none',
 ): { material: WallMaterial; colour: number } {
   const mapped = piece.material ? mappedMaterial(piece.material) : undefined;
+  const house = houseKinds.has(outline.sub ?? '');
+  const panels = !house && age !== 'none' && age !== 'old' && facadeHash(outline.seed, 6) < 0.35;
   const palette = mapped
     ? mappedPalette(mapped, region)
-    : pick(
-        houseKinds.has(outline.sub ?? '') ? houses[region] : blocks[region],
-        facadeHash(outline.seed, 2),
-      );
+    : panels
+      ? 'panel'
+      : pick(house ? houses[region] : blocks[region], facadeHash(outline.seed, 2));
   const list = colours[palette];
   const colour =
     (piece.colour ? mutedMapped(piece.colour) : undefined) ??
@@ -211,6 +250,9 @@ export interface Outline {
   sub: string | undefined;
   heightM: number;
   areaM2: number;
+  /** A mapped roof of it or its parts is pitched (true), else flat (false); undefined where the
+   * map gives no shape. */
+  pitched?: boolean;
   /** It stands on commercial or retail land. */
   commercialLand: boolean;
   /** The share of the ground within some 50 m that is built on (`builtShare`). */
@@ -276,8 +318,12 @@ export function wallStyle(
   elevated: boolean,
   region: RoofRegion,
 ): [number, number] {
-  const { material, colour } = wallFinish(outline, piece, region);
-  let code = styleBits.valid + styleBits.material * wallMaterials[material];
+  const age = ageOf(outline, piece);
+  const { material, colour } = wallFinish(outline, piece, region, age);
+  let code =
+    styleBits.valid + styleBits.material * wallMaterials[material] + styleBits.age * ages[age];
+  if (piece.colour || (piece.material && mappedMaterial(piece.material)))
+    code += styleBits.mappedFinish;
   if (elevated) code += styleBits.elevated;
   else code += styleBits.ground * grounds[groundOf(outline)];
   if (piece.levels !== undefined) code += styleBits.mappedLevels;

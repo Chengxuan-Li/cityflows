@@ -274,6 +274,11 @@ function outlineFacts(
       sub: feature.sub,
       heightM,
       areaM2,
+      pitched: pieces.some((p) => p.roof?.shape !== undefined && p.roof.shape !== 'flat')
+        ? true
+        : pieces.some((p) => p.roof?.shape === 'flat')
+          ? false
+          : undefined,
       commercialLand: land,
       built: built(centre),
       seed,

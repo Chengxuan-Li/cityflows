@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { builtShare, groundOf, wallFinish, type Outline } from './facade-style';
+import { ageOf, builtShare, groundOf, wallFinish, type Outline } from './facade-style';
 
 const outline = (over: Partial<Outline>): Outline => ({
   sub: 'yes',
@@ -60,5 +60,20 @@ describe('facade style (TASK-543)', () => {
     const { colour } = wallFinish(outline({}), { colour: '#ff0000' }, 'tile');
     expect(colour >> 16).toBeGreaterThan((colour >> 8) & 0xff);
     expect(colour >> 16).toBeLessThan(0xe0);
+  });
+
+  it('guesses an age from the roof, the density, the size and the height', () => {
+    const share = (over: Partial<Outline>, age: string) => {
+      let n = 0;
+      for (let seed = 0; seed < 600; seed++)
+        if (ageOf(outline({ ...over, seed: seed * 15485863 }), {}) === age) n++;
+      return n / 600;
+    };
+    expect(share({ pitched: true, built: 0.5 }, 'old')).toBeGreaterThan(0.7);
+    expect(share({ pitched: true, heightM: 40, areaM2: 200 }, 'modern')).toBeLessThan(0.06);
+    expect(share({ pitched: false, heightM: 40, areaM2: 3000 }, 'modern')).toBeGreaterThan(0.35);
+    expect(share({ sub: 'garage' }, 'none')).toBe(1);
+    expect(ageOf(outline({}), { material: 'glass' })).toBe('modern');
+    expect(ageOf(outline({}), { material: 'concrete' })).toBe('postwar');
   });
 });

@@ -410,7 +410,9 @@ const modelWallColour = `
       wc = mix(wc / 12.92, pow((wc + 0.055) / 1.055, vec3(2.4)), step(0.04045, wc));
       base = wc * (0.96 + 0.08 * sh3);
       brick = 1.0 - step(1.5, wallMat);
-      glassy = step(6.5, wallMat);
+      // The glass towers stay glass unless the map gives the walls a finish.
+      glassy = mod(floor(sCode / 8192.0), 2.0) > 0.5 ? step(6.5, wallMat) : max(glassy, step(6.5, wallMat));
+      if (glassy > 0.5) { base = ${vec(0x2f3742)} * (0.94 + 0.12 * sh3); brick = 0.0; }
     }
   }`;
 
@@ -458,6 +460,8 @@ const modelStoreys = `
     float pz = vWindowInfo.z, streetH = 0.0, storeys = 1e4;
     // The street storey (facade-style.ts grounds): 1 shopfronts, 2 a stone base with doors.
     float gnd = styled && fk < 0.5 ? mod(floor(sCode / 64.0), 4.0) : 0.0;
+    // Its age (facade-style.ts ages): 1 older, 2 post-war, 3 new.
+    float age0 = styled && fk < 0.5 && !g ? mod(floor(sCode / 16.0), 4.0) : 0.0;
     if (styled && fk < 3.5) {
       bool mapped = mod(floor(sCode / 2048.0), 2.0) > 0.5;
       // Shops take a taller street storey, 3.8 to 5 m; a building too low for a storey over it is
@@ -467,7 +471,8 @@ const modelStoreys = `
         if (vFacade.y - streetH < 3.1) streetH = max(vFacade.y - 0.4, 0.0);
       }
       float avail = max(vFacade.y - streetH - 0.3, 0.0);
-      float target = mapped ? avail / max(1.0, floor(vFacade.y / vWindowInfo.z + 0.5) - step(0.5, streetH)) : fk > 0.5 ? 3.8 : 3.0 + 0.5 * fh;
+      float target = mapped ? avail / max(1.0, floor(vFacade.y / vWindowInfo.z + 0.5) - step(0.5, streetH))
+        : fk > 0.5 ? 3.8 : age0 < 0.5 ? 3.0 + 0.5 * fh : age0 < 1.5 ? 3.6 + 0.4 * fh : age0 < 2.5 ? 2.8 + 0.2 * fh : 3.2 + 0.3 * fh;
       float kMin = ceil(avail / 4.2 - 0.01), kMax = floor(avail / 2.8 + 0.01);
       storeys = kMin <= kMax ? clamp(floor(avail / target + 0.5), kMin, kMax) : kMax;
       pz = storeys > 0.5 ? min(avail / storeys, 4.2) : 4.2;
@@ -476,27 +481,75 @@ const modelStoreys = `
 /** TASK-543: a plain facade's bays, in the window block of `modelBuilding`: windows of a fixed
  * size in metres, a whole number of bays to each wall run (vFacade.z, .w; context.ts wallRuns),
  * evenly spaced, the first and last bay's window inset from the run's ends, so none is cut at a
- * corner; none in the band under the eaves. Sets the pane, its frame and the bay (`run`). */
+ * corner; none in the band under the eaves. The building's age (facade-style.ts ages) sets the
+ * windows: 1 older, narrow and tall in a stone surround under a cap, string courses at the floors
+ * and a cornice; 2 post-war, ribbon windows with panel joints; 3 new, storey-high glazing between
+ * fins. Sets the pane, its frame and the bay (`run`). */
 const modelBays = `
+      float age = g ? 0.0 : mod(floor(sCode / 16.0), 4.0);
       float runU = vWindowInfo.x - vFacade.z, runL = max(vFacade.w, 0.01);
-      float ww = 1.4, bay = 2.8;
+      float ww = age < 0.5 ? 1.4 : age < 1.5 ? 1.1 : 1.4, bay = age < 1.5 ? 2.8 - 0.2 * age : age < 2.5 ? 1.45 : 1.8;
       float nb = g ? max(floor(runL / 1.6 + 0.5), 1.0) : min(floor(runL / bay + 0.5), floor(runL / (ww + 0.7)));
+      if (age > 1.5) nb = floor((runL - 1.0) / bay + 0.5);
       float bw = runL / max(nb, 1.0);
       if (g) ww = bw - 0.1;
+      if (age > 1.5) ww = bw - (age < 2.5 ? 0.08 : 0.3);
       float bu = runU / bw, bx = (fract(bu) - 0.5) * bw;
+      if (age > 1.5) {
+        // Ribbons and fins: bays over the run less half a metre at each end.
+        bu = (runU - 0.5) / ((runL - 1.0) / max(nb, 1.0));
+        bw = (runL - 1.0) / max(nb, 1.0);
+        bx = (fract(bu) - 0.5) * bw;
+      }
       float sy = (lv - storey) * pz;
-      float sill = g ? 0.1 : 0.85, head = g ? pz - 0.12 : pz - 0.6;
+      float sill = g ? 0.1 : age < 0.5 ? 0.85 : age < 1.5 ? 0.8 : age < 2.5 ? 1.0 : 0.15;
+      float head = g ? pz - 0.12 : age < 0.5 ? pz - 0.6 : age < 1.5 ? pz - 0.45 : age < 2.5 ? pz - 0.55 : pz - 0.3;
       float ax = max(fwidth(runU), 1e-4), ay = max(fwidth(vWindowInfo.y), 1e-4);
       float bpx = ax / bw;
       far = smoothstep(0.18, 0.42, max(ay / pz, bpx));
       float live = step(0.5, nb) * (1.0 - step(storeys - 0.001, storey));
+      if (age > 1.5) live *= step(0.5, runU) * step(runU, runL - 0.5) * step(1.5, runL);
       float inCol = 1.0 - smoothstep(0.5 * ww - ax, 0.5 * ww + ax, abs(bx));
       float inRow = smoothstep(sill - ay, sill + ay, sy) * (1.0 - smoothstep(head - ay, head + ay, sy));
-      float fw = g ? 0.04 : 0.1;
+      float fw = g ? 0.04 : age < 0.5 ? 0.1 : age < 1.5 ? 0.17 : 0.05;
       float outCol = 1.0 - smoothstep(0.5 * ww + fw - ax, 0.5 * ww + fw + ax, abs(bx));
       float outRow = smoothstep(sill - fw - ay, sill - fw + ay, sy) * (1.0 - smoothstep(head + fw - ay, head + fw + ay, sy));
       pane = mix(inRow * inCol, (head - sill) / pz * ww / bw, far) * live;
       float frameMask = max(outRow * outCol * live - pane, 0.0) * (1.0 - far) * (g ? 0.4 : 1.0);
+      float detail = 1.0 - far;
+      if (age > 0.5 && age < 1.5) {
+        // A stone surround and a cap over each window; a string course at each floor; a cornice.
+        vec3 stone = mix(base, ${vec(0xe9e1cf)}, 0.7);
+        float cap = (1.0 - smoothstep(0.5 * ww + 0.25 - ax, 0.5 * ww + 0.25 + ax, abs(bx)))
+          * smoothstep(head + fw - ay, head + fw + ay, sy) * (1.0 - smoothstep(head + 0.4 - ay, head + 0.4 + ay, sy)) * live;
+        float course = (1.0 - smoothstep(0.16 - ay, 0.16 + ay, sy)) * step(0.5, storey);
+        float shadow = smoothstep(0.16 + ay, 0.2 + ay, sy) * (1.0 - smoothstep(0.24, 0.24 + ay, sy)) * step(0.5, storey);
+        float dTop = vFacade.y - vWindowInfo.y;
+        float cornice = 1.0 - smoothstep(0.55 - ay, 0.55 + ay, dTop);
+        float under = smoothstep(0.55 + ay, 0.6, dTop) * (1.0 - smoothstep(0.72, 0.72 + ay, dTop));
+        base = mix(base, stone, max(max(frameMask, cap * detail), max(course, cornice) * mix(1.0, 0.6, far)));
+        base *= 1.0 - 0.18 * max(shadow, under) * detail - 0.06 * cornice * step(0.3, dTop);
+        frameMask = 0.0;
+      } else if (age > 1.5 && age < 2.5) {
+        // Post-war: aluminium frames; the spandrels in panels, a joint at each floor and each bay.
+        float spandrel = 1.0 - inRow;
+        float jh = 1.0 - smoothstep(0.02, 0.02 + ay, min(abs(sy - 0.02), abs(sy - (sill - fw - 0.06))));
+        float jv = (1.0 - smoothstep(0.015, 0.015 + ax, abs(abs(bx) - 0.5 * bw))) * spandrel;
+        base = mix(base, base * 0.7, max(jh, jv) * detail * 0.8);
+        base = mix(base, ${vec(0x8d9196)}, frameMask);
+        frameMask = 0.0;
+      } else if (age > 2.5) {
+        // New: a fin at each bay's edge, lit on one face, its shadow on the wall beside it; dark
+        // glass spandrels between the storeys.
+        float edge = abs(bx) - 0.5 * ww;
+        float fin = 1.0 - smoothstep(0.12 - ax, 0.12 + ax, abs(abs(bx) - 0.5 * bw));
+        float side = sign(bx) * sign(sw.x + sw.z + 1e-4);
+        base = mix(base, ${vec(0x4a525b)}, (1.0 - inRow) * outCol * live * 0.85 * detail);
+        base = mix(base, mix(${vec(0xdcdfe0)}, ${vec(0xa4a9ad)}, step(0.0, side)), fin * live * detail);
+        base *= 1.0 - 0.2 * step(0.0, edge) * (1.0 - fin) * step(0.0, side) * live * detail;
+        base = mix(base, ${vec(0x3b4046)}, frameMask);
+        frameMask = 0.0;
+      }
       base = mix(base, ${vec(0xefeae0)}, frameMask);
       run = floor(bu) + vFacade.z * 1.618;`;
 
@@ -924,7 +977,7 @@ const modelBuilding: Code = (_p, { windowed }) => `vec3 sv = vColor.rgb;
     litw = mix(step(cell, share), share, far);
     litCol = mix(${vec(0xffc27a)}, ${vec(0xe4ecf2)}, step(0.86, tone)) * (0.75 + 0.35 * tone);
     // The glass: dark, catching more of the sky higher up and on curtain walls.
-    winCol = mix(${vec(0x232b35)}, ${vec(0x6f8496)}, (g ? 0.35 : 0.18) + 0.25 * smoothstep(3.0, 30.0, vWindowInfo.y) * tone);
+    winCol = mix(${vec(0x232b35)}, ${vec(0x6f8496)}, (g || age0 > 2.5 ? 0.35 : 0.18) + 0.25 * smoothstep(3.0, 30.0, vWindowInfo.y) * tone);
     }
     if (!styled && storey < 0.5 && vWindowInfo.y < 5.5 && !g && vWindowInfo.z > 3.2) {
       // The street storey: shopfronts with a fascia over some, lit warm after dark.
