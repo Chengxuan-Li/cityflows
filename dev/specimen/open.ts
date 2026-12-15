@@ -13,6 +13,9 @@ declare global {
       open(region: RoofRegion): Promise<void>;
       report(): ReturnType<typeof specimenReport>;
       relations(): ReturnType<typeof specimenRelations>;
+      /** The trees off or on: the Model city's groves follow the Trees layer, which the Show
+       * panel offers only where the map has trees. */
+      trees(on: boolean): void;
     };
   }
 }
@@ -36,6 +39,7 @@ export async function openSpecimen(region: string) {
     open: openSpecimen,
     report: () => specimenReport(city()),
     relations: () => specimenRelations(city()),
+    trees: (on) => useAppStore.getState().setLayers({ trees: on, streetTrees: on }),
   };
   await useAppStore.getState().loadProject({ city: town.city, scenarios: [scenario] });
 }

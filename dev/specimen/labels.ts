@@ -119,9 +119,11 @@ function roofFacts(
   const flatRoof = !saw && !guessed && shape === 'flat';
   const key = roofPlanKey(feature.rings[0]!, heightOf(feature));
   const info = flat.info.get(key);
-  const items = flatRoof ? (flat.plans.get(key)?.items ?? []) : [];
+  // rooftops.ts plans the flat roofs it puts anything on (from 6 m; sheds and boxes from 4 m).
+  const planned = flatRoof && flat.plans.has(key);
+  const items = planned ? flat.plans.get(key)!.items : [];
   const plant =
-    flatRoof && !info?.green
+    planned && !info?.green
       ? largePlantOf(feature.sub, facts.outline.areaM2, heightOf(feature))
       : undefined;
   return {
@@ -137,7 +139,7 @@ function roofFacts(
     ...(info?.green && { green: info.green }),
     ...(penthouse && { penthouse: { w: Math.round(penthouse.w), d: Math.round(penthouse.d) } }),
     ...(plant && { plant }),
-    ...(flatRoof && {
+    ...(planned && {
       solar: {
         share:
           Math.round(

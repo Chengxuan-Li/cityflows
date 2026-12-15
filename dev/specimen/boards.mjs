@@ -323,6 +323,11 @@ async function rows(region) {
       date: '2026-06-15',
     }),
   );
+  // The groves stand in front of the facades this close.
+  const treesOff = await page.evaluate(() => {
+    window.cityflowsSpecimen.trees?.(false);
+    return !!window.cityflowsSpecimen.trees;
+  });
   const report = await page.evaluate(() => window.cityflowsSpecimen.report());
   const box = await page.getByLabel('3D city view', { exact: true }).boundingBox();
   const name = Object.fromEntries(report.columns.map((c) => [c.id, c.name]));
@@ -368,7 +373,7 @@ async function rows(region) {
     figure img { display: block; }
     figcaption { font-size: 11px; padding: 3px 2px; line-height: 1.25; }
   </style><h1>${esc(report.name)}: each row closer</h1>
-  <p>Model city style, day, from the street side (south) at 32°. Every building of a row at the same scale. Caption: the column, then age · street storey · shutters, walls and windows, roof as drawn and its finish.</p>
+  <p>Model city style, day, from the street side (south) at 32°${treesOff ? ', trees off' : ''}. Every building of a row at the same scale. Caption: the column, then age · street storey · shutters, walls and windows, roof as drawn and its finish.</p>
   ${strips.join('')}`;
   await compose(join(out, `rows-${region}.png`), html, 8 * (shot.w + 8) + 40);
   if (town.errors.length) console.error(region, town.errors.slice(0, 5));

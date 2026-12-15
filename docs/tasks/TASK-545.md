@@ -1,7 +1,7 @@
 # TASK-545 — Specimen city: the Model city's visual language
 
 Status: in progress 2026-12-15 on `task/545-specimen`, branched from `task/543-facades` (Claude subagent for the
-lead); owner request of 2026-12-15 (a "visual language" map of how the Model city style turns a building's inputs into
+lead; `origin/main` merged in after PR 155, `task/544-roof-and-apartments` merged in at `380bd9e6`); owner request of 2026-12-15 (a "visual language" map of how the Model city style turns a building's inputs into
 its look). Runs beside TASK-543 (facades, PR 155) and TASK-544 (apartments, PV, green roofs, rooftop plant,
 balconies), and takes up their rules as they land.
 
@@ -20,19 +20,24 @@ inputs, so the legend is always true to the code.
   `roof:shape=flat`; mapped `building:material`, `building:colour`, `roof:material`, `roof:colour`). Written as OSM XML
   at a real location per region and read by the app's own importer (`importOsm`), so the specimen carries only what
   the city data carries. The age columns move a building by at most 1 m, in 10 cm steps, until `ageOf` gives the
-  column's band; a band no step reaches is reported, not forced.
+  column's band; a band no step reaches is reported, not forced. With TASK-544: a row of new apartment blocks whose
+  plots are nudged until each shows its cell's look (the four facades, a penthouse, tall windows throughout, a green
+  roof, staggered deep balconies), and a large office row for the rooftop plant.
 - `dev/specimen/rules.ts`, `dev/specimen/labels.ts` (new): each specimen's facts from `outlineFacts`, `wallStyle`
   (read back as the shader gets it), `roofRegion`, `guessRoof`, `sawtoothOf`, `modelRoof`, `roofFinish`,
-  `roofAccessories` and `rooftopProps`; the relation data (each row's base specimen over 400 seeds).
+  `roofAccessories` and `rooftopProps`, and TASK-544's `apartmentStyleOf`, `penthouseOf`, `balconyStyleOf`,
+  `balconyPlan`, `greenRoofOf`, `largePlantOf`, `solarShare` and `guessedRoofs`' roof info; the relation data (each
+  row's base specimen over 400 seeds).
 - `dev/specimen/open.ts` (new) and `src/main.tsx`: `?city=specimen-<region>` (tile, slate, shingle, neutral) in dev
-  and test builds only, and `window.cityflowsSpecimen` for the board renderer. Not in the city list, the landing page,
+  and test builds only, and `window.cityflowsSpecimen` for the board renderer (its labels, relations, and the trees
+  off for the close row views). Not in the city list, the landing page,
   or a production build.
 - `src/render3d/context.ts`: `outlineFacts` and `footprint` exported (no change in behaviour), so the labels read a
   building exactly as the scene does.
 - `dev/specimen/boards.mjs` (new): the board renderer (Playwright against a test build): `board-<region>.png`,
   `rows-<region>.png`, `relations-<region>.png`, and `board-tile-night.png`.
 - `tests/dev/specimen.test.ts` (new): the generator is deterministic; each town resolves to its region; the age
-  columns reach their bands wherever the rules allow.
+  columns reach their bands wherever the rules allow; every new-flats cell is reached and shows its look.
 
 ## Out of scope
 
