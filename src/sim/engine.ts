@@ -390,6 +390,12 @@ function createRun({
   // detail; null otherwise, and then no hook below does anything. The focus is the place's
   // opening detail (or the headless run's fixed one) until the camera sets one (`setFocus`).
   let focus: DetailArea | undefined = farFieldFocus ?? compiled.detail;
+  // Whether the camera has set the focus (`setFocus`, null included): till then a patch that
+  // brings the walk detail (the page loads without one) gives the far field its focus.
+  let focusSet = false;
+  // The camera's last focus (`setFocus`): kept while the place has no walk detail yet, and
+  // applied when a patch brings it (the page loads the region without one).
+  let focusBounds: Bounds | null = null;
   const createFar = () =>
     params.farField === 'meso' && focus
       ? createFarField(compiled, vehicles.count, focus, farFieldCapacity)
@@ -1623,14 +1629,24 @@ function createRun({
   }
 
   /** Whether movement `movement` takes a car at its route's step onto a far road whose queue
-   * is full: it waits at its line (or the movement's end) until the queue has room. */
+   * is full, or whose queue on the car's exit lane there reaches back to the lane's start: it
+   * waits at its line (or the movement's end) until there is room. */
   function queueFull(id: number, movement: number) {
     if (!farField) return false;
     const route = vehicles.route[id];
     const step = vehicles.routeStep[id]!;
     if (!route || route.movements[step] !== movement) return false;
     const road = route.roads[step + 1]!;
-    return drivesQueued(id, road, step + 1) && !farField.queues.hasRoom(road);
+    return drivesQueued(id, road, step + 1) && !queueRoom(id, road, step + 1);
+  }
+
+  /** TASK-523 (Phase E): whether a car can join `road`'s queue at its route's step `step`: the
+   * queue has room, and the car's exit lane there has room at its start behind the last queued
+   * car (spillback: a full lane holds the cars before it where they are). */
+  function queueRoom(id: number, road: number, step: number) {
+    if (!farField!.queues.hasRoom(road)) return false;
+    const exit = compiled.movements[vehicles.route[id]!.movements[step]!]!.fromLane;
+    return queueTailM(road, exit, id) >= 0;
   }
 
   /** The car's queue on its road, from `positionM` of `lane` to its handover point, in the
@@ -1668,7 +1684,9 @@ function createRun({
     );
     ff.entryLane[id] = lane;
     vehicles.lane[id] = OFF_LANE;
-    vehicles.position[id] = fromM;
+    const tailM = queueTailM(road, exitLane(id), id);
+    if (tailM < 0) joinedFull[joiningForced ? 'forced' : 'late']++;
+    vehicles.position[id] = Math.max(0, Math.min(fromM, tailM));
     vehicles.speed[id] = speed;
     vehicles.movement[id] = -1;
     arrival[id] = -1;
@@ -1692,12 +1710,84 @@ function createRun({
     const lane = exitLane(id);
     const positionM = vehicles.position[id]!;
     const span = ff.queues.toM[id]! - ff.queues.fromM[id]!;
-    const across = span > 0 ? Math.min(1, (positionM - ff.queues.fromM[id]!) / span) : 1;
+    const across =
+      span > 0 ? Math.min(1, Math.max(0, (positionM - ff.queues.fromM[id]!) / span)) : 1;
     return {
       lane,
       positionM,
       lateralM: ff.lateralM(ff.entryLane[id]!, lane) * (1 - across),
     };
+  }
+
+  // TASK-523 (Phase E): queued cars on one exit lane keep, in queue order, at least a car length
+  // plus `QUEUE_GAP_M` apart. This is the queue's own position: drawn there and handed back to
+  // the lanes there. A car joins a queue only when its exit lane has room at its start
+  // (`queueRoom`): a full lane holds the cars before it (spillback), so a queued car is always on
+  // its own exit lane. Only the gridlock rule's forced move can put one on another's tail.
+  const QUEUE_GAP_M = 2;
+  const queueLimit = new Map<number, number>();
+  /** Cars that joined a queue with no room at their exit lane's start (`queueRoom`): moved on
+   * by the gridlock rule, or already past their line when the lane filled. */
+  const joinedFull = { forced: 0, late: 0 };
+  let joiningForced = false;
+  /** Where a car joining `road`'s queue for `exit` may stand: behind the last such car. */
+  function queueTailM(road: number, exit: number, id: number) {
+    const cars = farField!.queues.cars(road);
+    for (let k = cars.length - 1; k >= 0; k--) {
+      const other = cars[k]!;
+      if (other === id || exitLane(other) !== exit) continue;
+      return vehicles.position[other]! - profile(other).lengthM - QUEUE_GAP_M;
+    }
+    return Infinity;
+  }
+
+  /** Queued cars drawn overlapping one another (pairs on one exit lane closer than the front
+   * car's length), and closer than the queue's spacing (its length plus `QUEUE_GAP_M`). */
+  function drawnQueueGaps() {
+    const ff = farField;
+    if (!ff) return { overlaps: 0, tooClose: 0 };
+    const drawn: number[] = [];
+    for (const road of ff.queues.active) for (const id of ff.queues.cars(road)) drawn.push(id);
+    const lane = drawn.map(exitLane);
+    const at = drawn.map((id) => vehicles.position[id]!);
+    const order = drawn.map((_, i) => i);
+    order.sort((a, b) => lane[a]! - lane[b]! || at[a]! - at[b]!);
+    let overlaps = 0;
+    let tooClose = 0;
+    for (let i = 1; i < order.length; i++) {
+      const back = order[i - 1]!,
+        front = order[i]!;
+      if (lane[back] !== lane[front]) continue;
+      const gap = at[front]! - at[back]! - profile(drawn[front]!).lengthM;
+      if (gap < 0) overlaps++;
+      if (gap < QUEUE_GAP_M - 1e-6) tooClose++;
+    }
+    return { overlaps, tooClose };
+  }
+
+  /** Exit lanes whose queue reaches back to the lane's start (`queueRoom`: no car joins them). */
+  function fullQueueLanes() {
+    const ff = farField;
+    if (!ff) return 0;
+    const tail = new Map<number, number>();
+    for (const road of ff.queues.active)
+      for (const id of ff.queues.cars(road))
+        tail.set(exitLane(id), vehicles.position[id]! - profile(id).lengthM - QUEUE_GAP_M);
+    let full = 0;
+    for (const limit of tail.values()) if (limit < 0) full++;
+    return full;
+  }
+
+  /** The far road with the most queued cars, at its middle (the bench's close-up). */
+  function busiestQueue() {
+    const ff = farField!;
+    let best = -1;
+    for (const road of ff.queues.active)
+      if (best === -1 || ff.queues.count(road) > ff.queues.count(best)) best = road;
+    if (best === -1) return null;
+    const lane = compiled.lanes[compiled.roads[best]!.lanes[0]!]!;
+    const middle = lane.polyline[Math.floor(lane.polyline.length / 2)]!;
+    return { x: middle.x, y: middle.y, queued: ff.queues.count(best) };
   }
 
   /** A queued car joins its exit lane where it is drawn (`queuedPose`), with a plan there. */
@@ -1721,10 +1811,12 @@ function createRun({
    * head blocked longer than the gridlock time goes on anyway, so no queue waits for ever. */
   function stepQueues(timeS: number) {
     const ff = farField!;
-    // Each queued car is drawn moving on towards where its queue has it, no faster than it
-    // drives, never back, and short of its exit lane's last car.
+    // Each queued car moves on towards where its queue has it, no faster than it drives, never
+    // back, short of its exit lane's last car and a car length plus `QUEUE_GAP_M` behind the
+    // car before it in the queue on the same exit lane.
     for (const road of ff.queues.active) {
       const cars = ff.queues.cars(road);
+      queueLimit.clear();
       for (let rank = 0; rank < cars.length; rank++) {
         const id = cars[rank]!;
         const previous = vehicles.position[id]!;
@@ -1736,7 +1828,12 @@ function createRun({
             profile(id).maxSpeedMps,
           ),
         );
-        const positionM = Math.max(previous, Math.min(target, previous + speed * dtS));
+        const exit = exitLane(id);
+        const positionM = Math.max(
+          previous,
+          Math.min(target, previous + speed * dtS, queueLimit.get(exit) ?? Infinity),
+        );
+        queueLimit.set(exit, positionM - profile(id).lengthM - QUEUE_GAP_M);
         vehicles.position[id] = positionM;
         vehicles.speed[id] = (positionM - previous) / dtS;
       }
@@ -1748,13 +1845,16 @@ function createRun({
       const next = route.roads[step + 1]!;
       const forced = timeS - ff.queues.readyS[id]! >= params.gridlock.respawnS;
       if (drivesQueued(id, next, step + 1)) {
-        if (!forced && !ff.queues.hasRoom(next)) return false;
+        const room = queueRoom(id, next, step + 1);
+        if (!forced && !room) return false;
+        joiningForced = !room;
         observedCosts.record(road, timeS - roadEnteredS[id]!, ff.queues.toM[id]!);
         (visited[id] ??= new Set()).add(next);
         vehicles.routeStep[id] = step + 1;
         roadEnteredS[id] = timeS;
         roadEnteredM[id] = 0;
         enterQueue(id, movement.toLane, 0, timeS);
+        joiningForced = false;
         return true;
       }
       // Back to the lanes where it is drawn, once there and with room behind the lane's last car.
@@ -2267,7 +2367,8 @@ function createRun({
     for (let id = 0; id < vehicles.count; id++) {
       const state = vehicles.state[id]!;
       if (state !== DRIVING && state !== QUEUED_DESTINATION && state !== IN_LOT) continue;
-      // TASK-523 (sim speed): a queued car is drawn on its exit lane (`queuedPose`).
+      // TASK-523 (sim speed): a queued car is drawn on its exit lane (`queuedPose`), at its
+      // queue's spaced position (`stepQueues`).
       const queued = farField && farField.queues.road[id] !== -1 ? queuedPose(id) : null;
       const field = queued?.lane ?? vehicles.lane[id]!;
       const motion = parking.motion(id) ?? buses?.pose(id);
@@ -2658,6 +2759,12 @@ function createRun({
     );
     giveWay = airsideGiveWay(next);
     buses?.patched((road) => changes.roads[road] ?? -1, time());
+    if (!focus && compiled.detail)
+      focus = !focusSet
+        ? (farFieldFocus ?? compiled.detail)
+        : focusBounds
+          ? focusArea(focusBounds, compiled.detail.cellM)
+          : undefined;
     farField = createFar();
     return result;
   }
@@ -2670,9 +2777,12 @@ function createRun({
      * `bounds` and one road beyond; null: all of them. The roads are marked again in place: a
      * queued car on a road now near finishes its road as a queue and joins the lanes at its end, a
      * car in the lanes on a road now far drives it out and queues from its next one. Only a place
-     * with a walk detail has a focus. */
+     * with a walk detail has a focus; one set before the detail comes waits for it (`patch`). */
     setFocus(bounds: Bounds | null) {
-      if (params.farField !== 'meso' || !compiled.detail) return;
+      if (params.farField !== 'meso') return;
+      focusSet = true;
+      focusBounds = bounds;
+      if (!compiled.detail) return;
       focus = bounds ? focusArea(bounds, compiled.detail.cellM) : undefined;
       if (farField) farField.refocus(focus);
       else farField = createFar();
@@ -2682,6 +2792,14 @@ function createRun({
         ? {
             queued: farField.queues.active.reduce((n, road) => n + farField!.queues.count(road), 0),
             handovers,
+            farRoads: farField.far.reduce((n, f) => n + f, 0),
+            focusCells: focus?.cells.length ?? null,
+            ...(({ overlaps, tooClose }) => ({ drawnOverlaps: overlaps, drawnTooClose: tooClose }))(
+              drawnQueueGaps(),
+            ),
+            fullLanes: fullQueueLanes(),
+            joinedFull: { ...joinedFull },
+            busiest: busiestQueue(),
           }
         : null,
     flightBoard: () => operations?.board?.(time()) ?? null,
@@ -2904,6 +3022,16 @@ export function createEngine() {
     setAirportWind(wind: AirportWind): void;
     releaseCaches(): void;
     setFocus(bounds: Bounds | null): void;
-    farFieldCounts(): { queued: number; handovers: number } | null;
+    farFieldCounts(): {
+      queued: number;
+      handovers: number;
+      farRoads: number;
+      focusCells: number | null;
+      drawnOverlaps: number;
+      drawnTooClose: number;
+      fullLanes: number;
+      joinedFull: { forced: number; late: number };
+      busiest: { x: number; y: number; queued: number } | null;
+    } | null;
   };
 }

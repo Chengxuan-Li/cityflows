@@ -237,6 +237,22 @@ interface AppState {
   setModeChoice: (change: Partial<ModeChoiceConfig>) => Promise<void>;
   /** TASK-111: replace the scenario's test pedestrians (undoable; restart to apply). */
   setTestWalkers: (walkers: TestWalkers) => Promise<void>;
+  /** TASK-523 (sim speed): change the scenario's simulation parameters (restart to apply). */
+  setSimParams: (change: Partial<Scenario['simParams']>) => Promise<void>;
+}
+
+/** TASK-523 (Phase E): the last calls of `setSimFocus` and what came of each, for the bench
+ * (`window.cityflows.focusTrace`). */
+export interface FocusTraceEntry {
+  atMs: number;
+  view: Bounds;
+  outcome: 'no detail or run' | 'unchanged' | 'sent';
+  bounds?: Bounds;
+}
+export const focusTrace: FocusTraceEntry[] = [];
+function traceFocus(entry: FocusTraceEntry) {
+  focusTrace.push(entry);
+  if (focusTrace.length > 20) focusTrace.shift();
 }
 
 export const useAppStore = create<AppState>((set, get) => {
@@ -552,10 +568,18 @@ export const useAppStore = create<AppState>((set, get) => {
     buildings: true,
     setSimFocus: (view) => {
       const { session, run } = get();
-      if (!session?.compiled.detail || !run) return;
+      const atMs = performance.now();
+      if (!session?.compiled.detail || !run) {
+        traceFocus({ atMs, view, outcome: 'no detail or run' });
+        return;
+      }
       const current = simFocus?.engine === session.engine ? simFocus.bounds : null;
       const bounds = nextFocus(view, current);
-      if (sameBounds(bounds, current)) return;
+      if (sameBounds(bounds, current)) {
+        traceFocus({ atMs, view, outcome: 'unchanged', bounds });
+        return;
+      }
+      traceFocus({ atMs, view, outcome: 'sent', bounds });
       simFocus = { engine: session.engine, bounds };
       void session.engine.setFocus(bounds).catch((error) => get().reportError(error));
     },
@@ -990,6 +1014,23 @@ export const useAppStore = create<AppState>((set, get) => {
           run: { ...run, status: 'paused', stale: true, achieved: 0, timeS, counts },
         });
       }),
+    setSimParams: (change) =>
+      perform(async () => {
+        const { session, run } = get();
+        if (!session || !run) return;
+        const { project, engine } = session;
+        const current = project.scenarios[0]!;
+        const scenario: Scenario = { ...current, simParams: { ...current.simParams, ...change } };
+        await engine.pause();
+        const { timeS, trips: counts } = await engine.metrics();
+        set({
+          session: {
+            ...session,
+            project: { ...project, scenarios: [scenario, ...project.scenarios.slice(1)] },
+          },
+          run: { ...run, status: 'paused', stale: true, achieved: 0, timeS, counts },
+        });
+      }),
     exportData: (format) =>
       perform(async () => {
         const { session, run } = get();
@@ -1076,6 +1117,8 @@ export const useAppStore = create<AppState>((set, get) => {
               : generatePopulation(editor.city, scenario.demand);
           const trips = scheduleTrips(editor.city, population, scenario, compiled);
           await engine.load({ compiled, trips, scenario, population });
+          // TASK-523: the worker forgets the camera's focus on a load; the next frame sends it.
+          simFocus = null;
           signalEpochs.clear();
           const { timeS, trips: counts } = await engine.metrics();
           const signalTiming = await engine.signalTiming();
@@ -1162,8 +1205,17 @@ declare global {
       setVisual?: (next: Partial<VisualSettings>) => void;
       /** TASK-111: set the test pedestrians and restart the run with them. */
       setWalkers?: (walkers: TestWalkers) => Promise<void>;
+      /** TASK-523 (sim speed): set simulation parameters and restart the run with them; what was
+       * busy when it was called (a busy store drops a change), and the run's parameters after. */
+      setSimParams?: (change: Partial<Scenario['simParams']>) => Promise<{
+        busyAtCall: boolean;
+        simParams: Scenario['simParams'];
+        stale: boolean;
+      }>;
       inspectWalker?: EngineClient['inspectWalker'];
       inspectPerson?: EngineClient['inspectPerson'];
+      /** TASK-523 (Phase E): the last calls of the simulation focus (`focusTrace`). */
+      focusTrace?: () => FocusTraceEntry[];
       movementId(index: number): string;
       resetHints?: () => void;
       /** TASK-461: SHA-256 of a generated plan's XML, of its imported `City`, and of the `City`

@@ -151,7 +151,11 @@ function handle(request: Exclude<HostWireRequest, { type: 'snapshot' }>) {
       if (!inputs) throw new Error('Load a scenario before using the traffic engine');
       return load(inputs);
     case 'metrics':
-      return { ...engine.metrics(), stepsPerSecond: loadedLoop().stepsPerSecond };
+      return {
+        ...engine.metrics(),
+        stepsPerSecond: loadedLoop().stepsPerSecond,
+        farField: engine.farFieldCounts(),
+      };
     case 'flightBoard':
       return engine.flightBoard();
     case 'setWind':

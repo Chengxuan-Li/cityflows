@@ -487,3 +487,109 @@ itself about 61 %, `pointAtDistance` about 20 %, `headingAtDistance` 4 to 7 %), 
 keyed on the current step lies in the path. The pairs' doubling is most likely the JIT state of a
 rarely called function, not core's work; that is not proven. The default stays off (lead) until
 the snapshot is equal or better, which it is in the regime the page uses.
+
+## 8. Phase E: the page's baseline, and a far field that did not start
+
+M2 (region-perf, headed, region to 08:00, `--far-field meso`) measured micro, not meso: in 122 s of
+the worker's profile the far field's hand-overs took 5 ms, and no queue function ran. Two ways the far
+field can fail to start in the page are now covered (below), but neither was the cause. M2b applied
+the change (`busyAtCall` false, `farField: 'meso'`) and still queued no car.
+
+- **The store drops the change.** `perform` in `src/ui/store.ts` returns without a word when the
+  store is `busy`. Most likely the bench's `setSimParams` came in while the page was busy and the
+  scenario kept `farField: 'micro'` (M2b logs `busyAtCall` to confirm it). The bench hook now waits
+  for a free store and throws unless the parameters were applied.
+- **The walk detail comes later.** The engine took its far-field focus at load only; a walk detail
+  patched in after a load without one left the far field off for good. A patch now gives it the focus
+  when neither the load nor the camera has set one (`tests/sim/far-field.test.ts`).
+
+`perform` dropping actions while busy is a bug beyond the bench (a separate small fix). The actions it
+can drop: edits (commit, undo, redo) and test-walker changes, `generateLines`, `open`, `loadProject`,
+`save`, `regenerateDemand`, `setModeChoice`, `setSimParams`, `exportData`, `control` (play, pause,
+step, restart) and `setSpeed`. The controls a person uses are disabled while busy (the commands and
+shortcuts check `!busy`; the toolbox, export menu and sidebar too), so a click is lost only when it
+races the flag within a frame. The callers that do not check are code:
+
+- **The 3D switch.** `map-view.tsx` pauses a running clock before the 3D build (TASK-523, the heap
+  guard) and plays it after. While the store is busy the pause is dropped, but `.finally` marks the
+  clock paused anyway. The build then runs beside a running simulation, which is what the guard exists
+  to prevent, and the play afterwards can be dropped too, leaving the clock stopped.
+- **The test and bench hooks** on `window.cityflows` (`setWalkers`, `setSimParams`, `commit`).
+
+### The cause: the whole region in view made the whole region near
+
+A trace in the page (region-perf, `--far-field meso`, logging `farFieldCounts`) showed:
+
+| moment | far roads | focus cells | queued |
+| --- | --- | --- | --- |
+| right after the restart | 0 | 1400 | 0 |
+| 2 s on | 0 | 1400 | 0 |
+| 07:05 and 07:06 | 0 | 1400 | 0 |
+
+The page sets the focus from the camera (`setSimFocus` → `nextFocus`): the view plus 2 km. The bench
+opens on the whole region, so the focus covered all 1400 cells and no road was far.
+
+**The rule now** (`src/sim/focus.ts`; per axis):
+- The focus is the view plus a margin: (4 km − view side) / 2, held between 0.5 km and 2 km, then
+  widened to whole 1 km cells.
+- A view wider than 3 km is cut to a 4 km focus around its center.
+
+So a street-level view keeps at least 0.5 km of lanes past each edge, and no queued car is ever on
+screen. Only a zoomed-out view shows queued cars, drawn on their exit lanes. The hysteresis band (the
+keep zone) is 1 km past the view, or the margin when that is smaller. Tests in
+`tests/sim/focus.test.ts`:
+- a whole-region view leaves far roads;
+- street-level views of 300 m to 3 km keep the margin, and no far road reaches into the view.
+
+### Queued cars keep apart
+
+Queued cars on one exit lane used to stand on top of one another: the queue spread them by rank over
+all of a road's lanes, not per exit lane. Now each car, in queue order, stays at least a car length
+plus 2 m behind the car before it on the same exit lane. This is the queue's own position, not only
+the drawing: a car leaves for the lanes exactly where it was drawn.
+
+**Spillback.** A car joins a far road's queue only when two things hold: the queue has room, and its
+exit lane there has room at the start, so the last queued car stands at least its own length plus 2 m
+in. Otherwise the car waits where it is: at its line or the movement's end (from the lanes), or in its
+previous queue (a hop from queue to queue). A full lane thus holds the cars before it, as real
+spillback does, and a queued car always stands on its own exit lane.
+
+The gridlock rule still moves a waiting queue head on after `gridlock.respawnS`, room or not, so a
+ring of full queues drains. Such a forced join can put a car on another's tail. Those overlaps are
+accepted: queued cars are on screen only in a zoomed-out view, where every car is a dot.
+
+Tests (`tests/sim/far-field.test.ts`):
+- a full far lane: no overlaps, no pair closer than the spacing, first in first out on each far lane,
+  and cars change between queue and lanes within a metre plus a step at their speed;
+- a ring of four full queues still drains;
+- the existing hand-over test passes unchanged.
+
+The far field's counts (`farFieldCounts`, logged by `bench/region-perf.ts` per bin): `drawnOverlaps`,
+`drawnTooClose` (closer than the spacing), `fullLanes`, and `joinedFull` (joins without room, forced
+or late).
+
+With meso off nothing changes: the six hash places are identical to the branch base. Meso-on runs do
+change, because queued cars now leave later and from other positions.
+
+### The camera's focus in the page
+
+Three more ways the camera's focus failed to reach the engine (M2c and M2d ran at the walk detail's
+7 x 7 cells; their numbers are labeled "focus 7 x 7"):
+- **Before the walk detail.** `setFocus` returned when the place had no walk detail yet. The page loads
+  the region without one, so a focus sent at the load was dropped, and the engine took the walk
+  detail when the patch brought it. The focus is now kept and applied when the detail comes.
+- **Hysteresis over the cap.** `nextFocus` could keep a current focus wider than the cap. A focus over
+  `FOCUS_MAX_M` plus the one cell the snap adds is never kept now (`tests/sim/focus.test.ts`).
+- **A load in the same worker.** The bench turns the far field on, which makes the scenario stale,
+  and its restart loads the engine again. The worker drops the camera's focus on a load, but the
+  store still had it as sent, so every frame found it `unchanged` (M2e: frames drawn, focus 4 x 4 in
+  the store, 49 cells in the engine). The store now forgets the focus it sent after that load, and
+  the next frame sends it (`tests/sim/focus-store.test.ts`). An edit and restart in the app lost the
+  focus the same way.
+
+The page sends the focus from its frame loop. Chrome on Windows stops the frames of a window that
+other windows cover, so a headed bench window behind others never refocuses. `bench/region-perf.ts`
+now launches without that (`--disable-features=CalculateNativeWinOcclusion`), reports whether frames
+are drawn, logs the store's last focus calls (`window.cityflows.focusTrace`), and stops when the focus
+is over the cap. A hidden tab does not refocus either; its first frame when shown sends the focus.
+
