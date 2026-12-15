@@ -237,7 +237,12 @@ export function modelRoof(
   return guessed;
 }
 
-function attributes(geometry: BufferGeometry, seed: number, facade: number[]) {
+function attributes(
+  geometry: BufferGeometry,
+  seed: number,
+  facade: number[],
+  style?: readonly [number, number],
+) {
   const g = geometry.index ? geometry.toNonIndexed() : geometry;
   if (g !== geometry) geometry.dispose();
   for (const name of Object.keys(g.attributes))
@@ -249,8 +254,10 @@ function attributes(geometry: BufferGeometry, seed: number, facade: number[]) {
   g.setAttribute('windowInfo', new Float32BufferAttribute(new Float32Array(count * 3), 3));
   g.setAttribute('windowSeed', new Float32BufferAttribute(new Float32Array(count).fill(seed), 1));
   g.setAttribute('facade', new Float32BufferAttribute(facades, 4));
-  // TASK-543: no wall style (facade-style.ts) on these surfaces.
-  g.setAttribute('uv', new Float32BufferAttribute(new Float32Array(count * 2), 2));
+  // TASK-543: the gables take their walls' style (facade-style.ts); the roof none.
+  const uv = new Float32Array(count * 2);
+  if (style) for (let i = 0; i < count; i++) uv.set(style, i * 2);
+  g.setAttribute('uv', new Float32BufferAttribute(uv, 2));
   return colour(g);
 }
 
@@ -312,7 +319,7 @@ export function guessedRoofs(
     count++;
     const finish = finishFacade(0, finishOf(source, built.shape, region));
     geometries.push(attributes(built.roof, guess.seed, finish));
-    geometries.push(attributes(built.infill, guess.seed, [0, 0, 0, 0]));
+    geometries.push(attributes(built.infill, guess.seed, [0, 0, 0, 0], source.style));
   }
   if (accessories.position.length) geometries.push(partsGeometry(accessories));
   const group = new Group();

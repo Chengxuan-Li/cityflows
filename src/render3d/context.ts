@@ -512,6 +512,8 @@ export interface RoofSource {
   roof: Building;
   base: number;
   topM: number;
+  /** TASK-543: its walls' style in the model city (facade-style.ts), for a guessed roof's gables. */
+  style?: readonly [number, number];
 }
 
 function merged(geometries: BufferGeometry[]) {
@@ -669,7 +671,7 @@ export function buildContext(
         const walls: BufferGeometry[] = [];
         // TASK-543: the walls' style; a part standing on another (raised off the ground) has no
         // street storey.
-        const style = wallStyle(outline, piece, piece !== feature && minimum > 1);
+        const style = wallStyle(outline, piece, piece !== feature && minimum > 1, region);
         if (canopy) roof.infill.dispose();
         else
           parts.push(
@@ -696,7 +698,7 @@ export function buildContext(
           walls.push(paint(facade(piece, minimum, roof.wallHeightM, kind, style), wallColour));
         for (const part of parts) detailed.push(part.translate(0, base, 0));
         for (const wall of walls) detailed.push(wall.translate(0, base, 0));
-        roofs.push({ outline: feature, piece, roof: roofFeature, base, topM: total });
+        roofs.push({ outline: feature, piece, roof: roofFeature, base, topM: total, style });
         roofStats.shapes[roof.shape] = (roofStats.shapes[roof.shape] ?? 0) + 1;
         if (roof.fallbackReason)
           roofStats.fallbacks[roof.fallbackReason] =

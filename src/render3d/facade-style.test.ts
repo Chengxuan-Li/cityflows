@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { builtShare, groundOf, type Outline } from './facade-style';
+import { builtShare, groundOf, wallFinish, type Outline } from './facade-style';
 
 const outline = (over: Partial<Outline>): Outline => ({
   sub: 'yes',
@@ -39,5 +39,26 @@ describe('facade style (TASK-543)', () => {
     ]);
     expect(share({ x: 40, y: 40 })).toBeCloseTo(0.5);
     expect(share({ x: 300, y: 300 })).toBe(0);
+  });
+
+  it('faces walls by region, the mapped material and colour first', () => {
+    const shares = (region: 'tile' | 'slate' | 'shingle' | 'neutral', sub = 'yes') => {
+      const count: Record<string, number> = {};
+      for (let seed = 0; seed < 600; seed++) {
+        const { material } = wallFinish(outline({ sub, seed: seed * 104729 }), {}, region);
+        count[material] = (count[material] ?? 0) + 1 / 600;
+      }
+      return count;
+    };
+    expect(shares('tile').render).toBeGreaterThan(0.6);
+    expect(shares('slate').brick).toBeGreaterThan(0.6);
+    expect(shares('shingle').brick).toBeGreaterThan(0.5);
+    expect(shares('shingle', 'house').siding).toBeGreaterThan(0.5);
+    expect(wallFinish(outline({}), { material: 'brick' }, 'tile').material).toBe('brick');
+    expect(wallFinish(outline({}), { material: 'sandstone' }, 'slate').material).toBe('stone');
+    // A mapped colour keeps its hue, muted: a pure red reads as a brick red.
+    const { colour } = wallFinish(outline({}), { colour: '#ff0000' }, 'tile');
+    expect(colour >> 16).toBeGreaterThan((colour >> 8) & 0xff);
+    expect(colour >> 16).toBeLessThan(0xe0);
   });
 });

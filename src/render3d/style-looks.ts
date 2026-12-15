@@ -399,6 +399,54 @@ const dioramaBuilding: Code = (_p, { windowed }) => `vec3 sv = vColor.rgb;
       : ''
   }`;
 
+/** TASK-543: a styled plain wall's colour (vStyle.x, sRGB packed) and material, in `modelBuilding`
+ * after the facade kinds: brick keeps its bond, glass is drawn as the glass buildings are. */
+const modelWallColour = `
+  sCode = vStyle.y;
+  if (sCode > 0.5 && fk < 0.5) {
+    wallMat = mod(floor(sCode / 2.0), 8.0);
+    if (wallMat > 0.5) {
+      vec3 wc = vec3(floor(vStyle.x / 65536.0), mod(floor(vStyle.x / 256.0), 256.0), mod(vStyle.x, 256.0)) / 255.0;
+      wc = mix(wc / 12.92, pow((wc + 0.055) / 1.055, vec3(2.4)), step(0.04045, wc));
+      base = wc * (0.96 + 0.08 * sh3);
+      brick = 1.0 - step(1.5, wallMat);
+      glassy = step(6.5, wallMat);
+    }
+  }`;
+
+/** TASK-543: stone, concrete panels, metal and siding (wallMat 3 to 6) at the wall's point `wq`
+ * (metres along and up), each joint fading to the mean where it would be finer than a pixel. */
+const modelWallTexture = `
+      if (wallMat < 3.5) {
+        // Ashlar: courses 0.55 m, blocks 1.1 m, each course half a block over; each block a shade
+        // off, the joints a little darker.
+        float cv = wq.y / 0.55, cu = wq.x / 1.1 + 0.5 * mod(floor(cv), 2.0);
+        float ej = max(fwidth(cv), fwidth(cu));
+        float joint = 1.0 - smoothstep(0.02, 0.02 + 1.5 * ej, min(min(fract(cv), 1.0 - fract(cv)) * 0.55, min(fract(cu), 1.0 - fract(cu)) * 1.1) / 0.55);
+        float block = cfHash2(vec2(floor(cu), floor(cv)) + sh);
+        base *= mix(1.0, (0.95 + 0.08 * block) * (1.0 - 0.14 * joint), 1.0 - smoothstep(0.25, 0.6, ej));
+      } else if (wallMat < 4.5) {
+        // Concrete panels, 2.4 by 1.5 m, with dark joints, each panel a shade apart and stained.
+        float pu = wq.x / 2.4, pv = wq.y / 1.5;
+        float ej = max(fwidth(pu), fwidth(pv));
+        float joint = max(1.0 - smoothstep(0.008, 0.008 + 1.5 * ej, min(fract(pu), 1.0 - fract(pu))),
+                          1.0 - smoothstep(0.012, 0.012 + 1.5 * ej, min(fract(pv), 1.0 - fract(pv))));
+        float panel = cfHash2(vec2(floor(pu), floor(pv)) + sh * 3.0);
+        base *= mix(1.0, (0.95 + 0.07 * panel) * (1.0 - 0.25 * joint), 1.0 - smoothstep(0.2, 0.5, ej));
+        base *= 0.96 + 0.08 * cfNoise(wq * vec2(0.6, 0.25));
+      } else if (wallMat < 5.5) {
+        // Profiled metal: ribs every 0.2 m, a lit and a shaded flank.
+        float ru = wq.x / 0.2;
+        float er = fwidth(ru);
+        float rib = smoothstep(0.0, 0.5, abs(fract(ru) - 0.5));
+        base *= mix(1.0, 0.9 + 0.16 * rib, 1.0 - smoothstep(0.25, 0.6, er));
+      } else {
+        // Siding: laps every 0.2 m, a shadow under each.
+        float lu = wq.y / 0.2;
+        float el = fwidth(lu);
+        base *= mix(0.95, 1.0 - 0.14 * (1.0 - smoothstep(0.0, 0.35, fract(lu))), 1.0 - smoothstep(0.25, 0.6, el));
+      }`;
+
 /** TASK-543: the model city's storeys at a real height, in the window block of `modelBuilding`.
  * The wall (vFacade.y tall) has a street storey `streetH` tall (none yet) and over it `storeys`
  * storeys `pz` apart, 2.8 to 4.2 m, and a band under the eaves for what is left. Mapped levels set
@@ -406,7 +454,6 @@ const dioramaBuilding: Code = (_p, { windowed }) => `vec3 sv = vColor.rgb;
  * where they would squash them fewer. Unmapped walls take the building's own pitch. A wall without
  * a style (vStyle) keeps its mapped pitch, as before. */
 const modelStoreys = `
-    float sCode = vStyle.y;
     bool styled = sCode > 0.5;
     float pz = vWindowInfo.z, streetH = 0.0, storeys = 1e4;
     // The street storey (facade-style.ts grounds): 1 shopfronts, 2 a stone base with doors.
@@ -776,6 +823,11 @@ const modelBuilding: Code = (_p, { windowed }) => `vec3 sv = vColor.rgb;
       : fk < 3.5 ? (fh < 0.45 ? ${vec(0xd6cdbb)} : fh < 0.75 ? ${vec(0xbab5ab)} : ${vec(0xc9ad88)})
       : (fh < 0.45 ? ${vec(0xa4553b)} : fh < 0.78 ? ${vec(0x925038)} : ${vec(0xb06644)});
   }
+  // TASK-543: a plain building's walls and gables in their own finish and colour where their style
+  // gives one (facade-style.ts): 1 brick, 2 render, 3 stone, 4 concrete panels, 5 metal, 6 siding,
+  // 7 glass.
+  float sCode = 0.0, wallMat = 0.0;
+  ${windowed ? modelWallColour : ''}
   // TASK-541: a roof's finish (roof-finish.ts) where its surface carries one.
   float fin = 0.0;
   ${windowed ? 'if (vWindowInfo.z <= 0.0) fin = floor(vFacade.y + 0.5);' : ''}
@@ -809,20 +861,15 @@ const modelBuilding: Code = (_p, { windowed }) => `vec3 sv = vColor.rgb;
   }
   ${
     windowed
-      ? `if (vWindowInfo.z > 0.0 && abs(sw.y) < 0.12) {
+      ? `if ((vWindowInfo.z > 0.0 || sCode > 0.5) && abs(sw.y) < 0.12) {
     bool g = glassy > 0.5;
-    ${modelStoreys}
-    float lv = (vWindowInfo.y - streetH) / pz, al = vWindowInfo.x / (g ? 1.6 : 2.8);
-    float fl = fract(lv), fa = fract(al);
-    float rowPx = fwidth(lv), colPx = fwidth(al);
-    float er = clamp(rowPx, 0.02, 0.2), ec = clamp(colPx, 0.02, 0.2);
-    float far = smoothstep(0.18, 0.42, max(rowPx, colPx));
-    float near = 1.0 - smoothstep(0.15, 0.4, max(rowPx, colPx));
+    // Where along and up the wall (a gable, which carries no facade, by its own position).
+    vec2 wq = vFacade.y > 0.0 ? vWindowInfo.xy : vec2(q.x, wp.y);
     if (brick > 0.5) {
       // Running bond: courses 7.5 cm, bricks 22 cm, light mortar, each brick a shade off. A
       // church's medieval bricks are bigger: 9.5 by 29 cm.
       vec2 bs = fk > 3.5 ? vec2(0.29, 0.095) : vec2(0.22, 0.075);
-      float bv = vWindowInfo.y / bs.y, bu = vWindowInfo.x / bs.x + 0.5 * mod(floor(bv), 2.0);
+      float bv = wq.y / bs.y, bu = wq.x / bs.x + 0.5 * mod(floor(bv), 2.0);
       float eb = max(fwidth(bv), fwidth(bu));
       float jv = 1.0 - smoothstep(0.07, 0.07 + 1.5 * eb, min(fract(bv), 1.0 - fract(bv)));
       float ju = 1.0 - smoothstep(0.04, 0.04 + 1.5 * eb, min(fract(bu), 1.0 - fract(bu)));
@@ -831,10 +878,20 @@ const modelBuilding: Code = (_p, { windowed }) => `vec3 sv = vColor.rgb;
       vec3 bricked = mix(base * (0.86 + 0.28 * tone), base * 1.25 + 0.06, max(jv, ju) * 0.7);
       base = mix(base * 1.03, bricked, detail);
       // Weathering: a little darker toward the ground, patchy over a few metres.
-      base *= 0.93 + 0.07 * smoothstep(0.0, 4.0, vWindowInfo.y) + 0.05 * (cfNoise(vec2(vWindowInfo.x, vWindowInfo.y) * 0.4) - 0.5);
+      base *= 0.93 + 0.07 * smoothstep(0.0, 4.0, wq.y) + 0.05 * (cfNoise(wq * 0.4) - 0.5);
+    } else if (wallMat > 2.5 && wallMat < 6.5) {
+      ${modelWallTexture}
     } else if (!g) {
-      base *= 1.0 + 0.04 * (cfNoise(vec2(vWindowInfo.x, vWindowInfo.y) * 0.8) - 0.5);
+      base *= 1.0 + 0.04 * (cfNoise(wq * 0.8) - 0.5);
     }
+    if (vWindowInfo.z > 0.0) {
+    ${modelStoreys}
+    float lv = (vWindowInfo.y - streetH) / pz, al = vWindowInfo.x / (g ? 1.6 : 2.8);
+    float fl = fract(lv), fa = fract(al);
+    float rowPx = fwidth(lv), colPx = fwidth(al);
+    float er = clamp(rowPx, 0.02, 0.2), ec = clamp(colPx, 0.02, 0.2);
+    float far = smoothstep(0.18, 0.42, max(rowPx, colPx));
+    float near = 1.0 - smoothstep(0.15, 0.4, max(rowPx, colPx));
     if (fk < 0.5) {
     float storey = floor(lv);
     float run;
@@ -884,6 +941,7 @@ const modelBuilding: Code = (_p, { windowed }) => `vec3 sv = vColor.rgb;
     }
     } else {
       ${modelFacadeKinds}
+    }
     }
   }`
       : ''
