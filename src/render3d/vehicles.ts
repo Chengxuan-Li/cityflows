@@ -9,7 +9,6 @@ import {
   Matrix4,
   MeshBasicMaterial,
   MeshLambertMaterial,
-  Object3D,
   PlaneGeometry,
   type Camera,
 } from 'three';
@@ -98,7 +97,8 @@ export class Vehicles3D {
   private readonly projection = new Matrix4();
   private readonly frustum = new Frustum();
   private region: VehicleRegion = 'eu';
-  private readonly transform = new Object3D();
+  /** A drawn car's matrix (TASK-523, street: written out, not through an Object3D's quaternion). */
+  private readonly matrix = new Matrix4();
   /** TASK-523: the pose each vehicle is read into, one object for the frame. */
   private readonly pose = { x: 0, y: 0, heading: 0 };
   private readonly color = new Color();
@@ -307,18 +307,33 @@ export class Vehicles3D {
         slope = heightSlopeAt(height, station);
       }
       if (terrain) z += terrainVehicleOffset(city, heights, lane, pose, station);
-      this.transform.position.set(pose.x, z, pose.y);
-      this.transform.rotation.set(0, -pose.heading, Math.atan(slope), 'YXZ');
       const dimensions = style.vehicleClasses[vehicleClasses[snapshot.vclass[i]!]!];
       const fade = snapshot.fade[i]!;
-      this.transform.scale.set(
-        dimensions.lengthM * fade,
-        vehicleModelHeights[this.model[i]!]! * fade,
-        dimensions.widthM * fade,
-      );
-      this.transform.updateMatrix();
       const instance = drawn++;
-      this.mesh.setMatrixAt(instance, this.transform.matrix);
+      // Turned to the heading about y, then tilted to the slope about z (Euler YXZ of (0,
+      // -heading, atan(slope))), scaled, at (x, z, y): as Object3D.updateMatrix makes it.
+      const sx = dimensions.lengthM * fade,
+        sy = vehicleModelHeights[this.model[i]!]! * fade,
+        sz = dimensions.widthM * fade;
+      const c = Math.cos(pose.heading),
+        s = -Math.sin(pose.heading),
+        cp = 1 / Math.sqrt(1 + slope * slope),
+        sp = slope * cp;
+      const e = this.matrix.elements;
+      e[0] = c * cp * sx;
+      e[1] = sp * sx;
+      e[2] = -s * cp * sx;
+      e[4] = -c * sp * sy;
+      e[5] = cp * sy;
+      e[6] = s * sp * sy;
+      e[8] = s * sz;
+      e[9] = 0;
+      e[10] = c * sz;
+      e[12] = pose.x;
+      e[13] = z;
+      e[14] = pose.y;
+      const matrices = this.mesh.instanceMatrix.array as Float32Array;
+      for (let k = 0, at = 16 * instance; k < 16; k++) matrices[at + k] = e[k]!;
       this.slot[i] = instance;
       // The instances hold the drawn cars in order: a car's colour moves with its instance.
       if (this.order[instance] !== i) {
@@ -331,13 +346,7 @@ export class Vehicles3D {
         reordered = true;
       }
       if (view.active)
-        this.detail.append(
-          view,
-          instance,
-          this.transform.matrix,
-          this.model[i]!,
-          this.mesh.instanceColor!,
-        );
+        this.detail.append(view, instance, this.matrix, this.model[i]!, this.mesh.instanceColor!);
     }
     this.mesh.count = this.beams.count = drawn;
     if (reordered && this.mesh.instanceColor) this.mesh.instanceColor.needsUpdate = true;
