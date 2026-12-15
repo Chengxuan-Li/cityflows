@@ -3,14 +3,15 @@ import { defaultScenario } from '../../fixtures/scenarios';
 import { parseVisual, restyle } from '../../render/lighting';
 import type { RoofRegion } from '../../render3d/roof-finish';
 import { specimenPlaces } from '../../../dev/specimen/specimen';
+import { themeLabel } from '../../site/theme';
 import { useAppearance } from '../appearance-store';
 import { PanelDisclosure, SegmentedControl, Slider, Stepper, Switch } from '../controls';
 import { useVisual } from '../lighting-store';
 import { LoadingScreen } from '../loading-screen';
+import { Icon } from '../icons';
 import { MapView } from '../map-view';
 import { view3D } from '../view3d';
 import { useAppStore } from '../store';
-import { ThemeButton } from '../top-bar';
 import { labFacts, stockSummary, type LabFacts, type Tally } from './facts';
 import { shapeKinds, shapeNames, shapeRanges, type Outline, type ShapeParams } from './footprints';
 import { drawReal, drawSize, realCities, realLabel, realMatches, realOutline } from './real';
@@ -67,6 +68,24 @@ function setLight(light: LabSettings['light']) {
   useVisual.setState({ visual: parseVisual({ ...model, style: 'model', mode: light }) });
 }
 
+/** The top bar's light and dark switch (src/ui/top-bar.tsx), not imported from there: the top bar
+ *  would bring the whole of the app's chrome into the chunk the lab shares with the app. */
+function ThemeButton() {
+  const { theme, systemDark, setTheme } = useAppearance();
+  const current = theme ?? (systemDark ? 'dark' : 'light');
+  const label = themeLabel(current);
+  return (
+    <button
+      className="toolbar-button ui-theme"
+      aria-label={label}
+      title={label}
+      onClick={() => setTheme(current === 'dark' ? 'light' : 'dark')}
+    >
+      <Icon name={current === 'dark' ? 'sun' : 'moon'} />
+    </button>
+  );
+}
+
 type Preset = 'overview' | 'street' | 'top';
 
 /** Frames the lab's own buildings (or, at street level, the single one or the middle of the
@@ -81,11 +100,12 @@ function aim(preset: Preset, town: LabTown | null) {
     const row = own.filter((b) => b.cell?.row === south);
     points = row[Math.floor(row.length / 2)]!.outline.outer;
   }
-  // A margin round them: a quarter of their extent, 8 m at least.
+  // A margin round them, 8 m; at street level, where the frame fits the ground and not the walls,
+  // half their extent, 12 m at least.
   const xs = points.map((p) => p.x),
     ys = points.map((p) => p.y);
   const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
-  const m = Math.max(8, 0.25 * Math.max(x1 - x0, y1 - y0));
+  const m = preset === 'street' ? Math.max(12, 0.5 * Math.max(x1 - x0, y1 - y0)) : 8;
   const box = [
     { x: x0 - m, y: y0 - m },
     { x: x1 + m, y: y0 - m },
