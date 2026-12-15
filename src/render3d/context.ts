@@ -34,7 +34,14 @@ import {
   type Terrain,
 } from './terrain';
 import { finishFacade, roofFinish, type RoofRegion } from './roof-finish';
-import { builtShare, wallStyle, type Outline } from './facade-style';
+import {
+  ageOf,
+  apartmentStyleOf,
+  builtShare,
+  wallStyle,
+  type ApartmentStyle,
+  type Outline,
+} from './facade-style';
 import { buildingPieces, buildRoof } from './roofs';
 import {
   elevatorLandings,
@@ -519,6 +526,13 @@ export interface RoofSource {
   topM: number;
   /** TASK-543: its walls' style in the model city (facade-style.ts), for a guessed roof's gables. */
   style?: readonly [number, number];
+  /** TASK-544: a new apartment block's look (facade-style.ts `apartmentStyleOf`), for its
+   * penthouse in the model city. */
+  flats?: ApartmentStyle;
+  /** TASK-544: where its walls stop (over the ground under it) and whether its facade is an
+   * office's (context.ts facadeKind), for its balconies. */
+  wallM?: number;
+  office?: boolean;
 }
 
 function merged(geometries: BufferGeometry[]) {
@@ -668,15 +682,24 @@ export function buildContext(
         // TASK-541: the roof's finish for the model city (roof-finish.ts), by the outline's seed;
         // churches and canopies keep the style's own roofs. Gables take the walls' seed.
         const seed = buildingSeed(feature.rings[0]!);
+        // TASK-544: its age guess, for a flat roof's greening and a new block's look.
+        const age = ageOf(outline, piece, region);
         const finish =
           canopy || Math.floor(kind) >= facadeKinds.church
             ? [kind]
-            : finishFacade(kind, roofFinish(piece, roof.shape, region, seed));
+            : finishFacade(kind, roofFinish(piece, roof.shape, region, seed, age));
         const parts = [windowInfo(paint(roof.roof, roofColour), undefined, 0, finish)];
         const walls: BufferGeometry[] = [];
         // TASK-543: the walls' style; a part standing on another (raised off the ground) has no
         // street storey.
-        const style = wallStyle(outline, piece, piece !== feature && minimum > 1, region);
+        const fk = Math.floor(kind);
+        const style = wallStyle(
+          outline,
+          piece,
+          piece !== feature && minimum > 1,
+          region,
+          fk >= facadeKinds.ribbon && fk <= facadeKinds.stone,
+        );
         if (canopy) roof.infill.dispose();
         else
           parts.push(
@@ -703,7 +726,18 @@ export function buildContext(
           walls.push(paint(facade(piece, minimum, roof.wallHeightM, kind, style), wallColour));
         for (const part of parts) detailed.push(part.translate(0, base, 0));
         for (const wall of walls) detailed.push(wall.translate(0, base, 0));
-        roofs.push({ outline: feature, piece, roof: roofFeature, base, topM: total, style });
+        const flats = apartmentStyleOf(outline, age);
+        roofs.push({
+          outline: feature,
+          piece,
+          roof: roofFeature,
+          base,
+          topM: total,
+          style,
+          ...(flats && { flats }),
+          wallM: roof.wallHeightM,
+          office: fk >= facadeKinds.ribbon && fk <= facadeKinds.stone,
+        });
         roofStats.shapes[roof.shape] = (roofStats.shapes[roof.shape] ?? 0) + 1;
         if (roof.fallbackReason)
           roofStats.fallbacks[roof.fallbackReason] =

@@ -1,6 +1,6 @@
 import { Color } from 'three';
 import type { City, RoofShape } from '../schema';
-import { industrialKinds, isBigBox } from './facade-style';
+import { industrialKinds, isBigBox, type Age } from './facade-style';
 
 // TASK-541: what the model city's roofs are covered with. A roof's finish (clay tile, slate,
 // concrete tile, standing-seam metal, asphalt shingle, copper; gravel, bitumen, membrane or a green
@@ -57,6 +57,10 @@ export const finishes = {
   ribbed: 14,
 } as const;
 export type FinishName = keyof typeof finishes;
+/** TASK-544: a finish's name by its code. */
+export const finishNames = Object.fromEntries(
+  Object.entries(finishes).map(([name, code]) => [code, name]),
+) as Partial<Record<number, FinishName>>;
 
 /** Colours per finish (sRGB). Muted, as a painted model's: the model city's building saturation
  * and tone curve take them down a little further. */
@@ -70,7 +74,7 @@ const palette: Record<Exclude<FinishName, 'plain'>, readonly number[]> = {
   gravel: [0xa9a6a0, 0xb8b4ac, 0xc6c2ba],
   bitumen: [0x5d5e61, 0x6a6a6b],
   membrane: [0xcfcbc3, 0xbfc0bd],
-  green: [0x6f7b5a, 0x7a8462],
+  green: [0x66785a, 0x6f7f5e, 0x748262],
   glass: [0x2c3640],
   solar: [0x1f2a3a, 0x252c38],
   ribbed: [0x9aa0a5, 0x8a9096, 0xb3b6b8, 0x6f7a82, 0x7d8a80, 0xa8a49a],
@@ -91,6 +95,13 @@ const flatWeights: Record<RoofRegion, Weights> = {
   shingle: { gravel: 0.3, bitumen: 0.3, membrane: 0.35, green: 0.05 },
   neutral: { gravel: 0.51, bitumen: 0.29, membrane: 0.15, green: 0.05 },
 };
+/** TASK-544: the flat roofs not greened (`greenRoofOf` decides that). */
+const bareFlatWeights = Object.fromEntries(
+  Object.entries(flatWeights).map(([r, w]) => [
+    r,
+    Object.fromEntries(Object.entries(w).filter(([name]) => name !== 'green')),
+  ]),
+) as Record<RoofRegion, Weights>;
 /** Mansards are slate or zinc; lean-tos, sheds' metal or felt. */
 const mansardWeights: Weights = { slate: 0.55, metal: 0.3, tile: 0.15 };
 const skillionWeights: Weights = { metal: 0.45, bitumen: 0.2, concrete: 0.15, tile: 0.2 };
@@ -198,6 +209,80 @@ function longAxis(ring: readonly { x: number; y: number }[]) {
   return t - Math.floor(t);
 }
 
+/** TASK-544: the flat roofs greened, as a share of those the age guess (facade-style.ts) makes
+ * new, post-war or older: most often on new buildings in central Europe, where codes ask for
+ * them, rarer in Britain and North America; seldom on sheds and retail boxes. */
+const greenShare: Record<Age, number> = { modern: 0.38, postwar: 0.07, old: 0.03, none: 0.03 };
+const greenRegion: Record<RoofRegion, number> = {
+  tile: 1,
+  slate: 0.45,
+  shingle: 0.4,
+  neutral: 0.6,
+};
+
+/** TASK-544: a flat roof's greening: extensive sedum (a thin mat, gravel round the edge) or, on
+ * the odd large one, an intensive roof garden with shrubs; undefined for a bare roof. By region,
+ * age guess, type and size, by `seed`; the map's `roof:material` wins (`grass`, `plants` or
+ * `vegetation` green it, any other keeps it bare). */
+export function greenRoofOf(
+  piece: Pick<Area, 'roof'> & Partial<Pick<Area, 'sub'>>,
+  areaM2: number,
+  age: Age,
+  region: RoofRegion,
+  seed: number,
+): 'extensive' | 'intensive' | undefined {
+  const material = piece.roof?.material;
+  const shed = industrialKinds.has(piece.sub ?? '') || isBigBox(piece.sub, areaM2, 10);
+  if (material) {
+    if (mappedFinish(material, false) !== 'green') return undefined;
+  } else if (
+    areaM2 < 60 ||
+    roofHash(seed, 7) >= (shed ? 0.04 : greenShare[age]) * greenRegion[region]
+  )
+    return undefined;
+  return !shed && areaM2 >= 250 && age !== 'old' && roofHash(seed, 8) < 0.15
+    ? 'intensive'
+    : 'extensive';
+}
+
+/** TASK-544: the chance a roof carries solar panels: high in central Europe (tile), lower in the
+ * British Isles and North America (slate, shingle). On a pitched roof by how squarely its best
+ * face turns to the sun (`facing`, the cosine from the sun's side; none under 0.45), on a flat
+ * roof by its size; sheds, barns and retail boxes most, new blocks more. Mapped glass, green or
+ * solar roofs and churches get none (a mapped solar roof is panels all over already). */
+const solarRegion: Record<RoofRegion, number> = {
+  tile: 0.24,
+  slate: 0.09,
+  shingle: 0.07,
+  neutral: 0.13,
+};
+export function solarShare(
+  region: RoofRegion,
+  roof: {
+    pitched: boolean;
+    sub?: string | undefined;
+    finish?: FinishName;
+    areaM2: number;
+    facing?: number;
+    newer?: boolean;
+  },
+) {
+  if (roof.finish === 'glass' || roof.finish === 'green' || roof.finish === 'solar') return 0;
+  const sub = roof.sub ?? '';
+  if (['church', 'cathedral', 'chapel'].includes(sub)) return 0;
+  const big =
+    industrialKinds.has(sub) ||
+    ['barn', 'farm_auxiliary'].includes(sub) ||
+    isBigBox(sub, roof.areaM2, 10);
+  let share = solarRegion[region] * (big ? 1.9 : roof.newer ? 1.3 : 1);
+  if (roof.pitched) {
+    const facing = roof.facing ?? 0;
+    if (facing < 0.45) return 0;
+    share *= facing > 0.85 ? 1.35 : 0.8;
+  } else if (roof.areaM2 < 150) return 0;
+  return Math.min(share, 0.75);
+}
+
 /** A roof's finish: the mapped material and colour where there are, else a pick by `seed`.
  * TASK-543: a shed's or a retail box's (facade-style.ts) roof is mostly ribbed metal; a ribbed
  * flat roof's tone carries the direction of its ribs, along the building's long side. */
@@ -206,6 +291,7 @@ export function roofFinish(
   shape: RoofShape,
   region: RoofRegion,
   seed: number,
+  age?: Age,
 ): RoofFinish {
   const pitched = shape !== 'flat';
   const mapped = piece.roof?.material ? mappedFinish(piece.roof.material, pitched) : undefined;
@@ -220,14 +306,22 @@ export function roofFinish(
       ringArea(ring),
       piece.heightM ?? (piece.levels === undefined ? 10 : piece.levels * 3),
     );
+  // TASK-544: with the building's age, a flat roof's greening follows `greenRoofOf`.
+  const green =
+    !pitched && age !== undefined && !!ring
+      ? greenRoofOf(piece, ringArea(ring), age, region, seed)
+      : undefined;
   const finish =
     mapped ??
+    (green ? 'green' : undefined) ??
     (shed || box
       ? pick(pitched ? shedPitchedWeights : shed ? shedWeights : boxWeights, roofHash(seed, 1))
       : undefined) ??
     pick(
       !pitched
-        ? flatWeights[region]
+        ? age !== undefined
+          ? bareFlatWeights[region]
+          : flatWeights[region]
         : shape === 'mansard'
           ? mansardWeights
           : shape === 'skillion'
