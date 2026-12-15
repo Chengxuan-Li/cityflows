@@ -461,26 +461,25 @@ export function* buildWalkSteps(
     computeVertexNormals(g);
     return g;
   };
-  const surface = (raised: Floats, land: Floats, offset: number) => {
-    const a = buffer(raised),
-      flat = buffer(land);
+  // TASK-523 (Phase E): a step each, as the whole walk is built while the 3D view draws.
+  function* surface(raised: Floats, land: Floats, offset: number) {
+    yield;
+    const a = buffer(raised);
+    yield;
+    const flat = buffer(land);
+    yield;
     const b = source.terrain ? drape(flat, heights.terrain, offset, false, true) : flat;
+    yield;
     const result = mergeGeometries([a, b])!;
     a.dispose();
     b.dispose();
     if (b !== flat) flat.dispose();
     return result;
-  };
-  yield;
-  const sidewalkSurface = surface(sidewalks, landSidewalks, paving);
-  yield;
-  const footwaySurface = surface(footways, landFootways, paving);
-  yield;
-  return {
-    sidewalks: sidewalkSurface,
-    footways: footwaySurface,
-    steps: surface(steps, landSteps, 0.15),
-  };
+  }
+  const sidewalkSurface = yield* surface(sidewalks, landSidewalks, paving);
+  const footwaySurface = yield* surface(footways, landFootways, paving);
+  const stepSurface = yield* surface(steps, landSteps, 0.15);
+  return { sidewalks: sidewalkSurface, footways: footwaySurface, steps: stepSurface };
 }
 
 /** TASK-523: the walk links whose paving may meet `box` (`WALK_PAVING_REACH_M`). */

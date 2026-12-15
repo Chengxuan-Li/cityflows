@@ -709,6 +709,8 @@ export function placeLabels3D(
   measure: Measure,
   hidden: Occluders[] = [],
   areas: ReadonlyMap<LabelCandidate, readonly Vec2[]> = new Map(),
+  /** TASK-523: labels placed for this camera that stay; the rest are placed round them. */
+  kept: readonly Placed3D[] = [],
 ): Placed3D[] {
   const p = new Projector(view);
   const runs = new Map<readonly Vec2[], Run[]>();
@@ -840,35 +842,41 @@ export function placeLabels3D(
   }
   for (const list of later.values()) order.push(...list);
 
-  const placed = placeLabels(order, 1, measure, (c) => {
-    const ready = framed.get(c);
-    if (ready) return ready;
-    if (c.kind !== 'street') {
-      let pos = c.pos;
-      let h = pointHeight(pos);
-      if (!p.project(pos.x, pos.y, h)) return null;
-      if (hidden.some((o) => o.blocked(p.eye, pos.x, pos.y, h, true))) {
-        const area = areas.get(c);
-        const zoom = p.focal / p.depth;
-        // Out of its zoom range it would not be placed anyway.
-        const spot =
-          area && zoom >= c.minZoom && zoom < c.maxZoom
-            ? visibleSpot(area, pos, p, hidden, pointHeight)
-            : null;
-        if (!spot) return null;
-        pos = { x: spot.x, y: spot.y };
-        h = spot.h;
-        p.project(pos.x, pos.y, h);
+  const placed = placeLabels(
+    order,
+    1,
+    measure,
+    (c) => {
+      const ready = framed.get(c);
+      if (ready) return ready;
+      if (c.kind !== 'street') {
+        let pos = c.pos;
+        let h = pointHeight(pos);
+        if (!p.project(pos.x, pos.y, h)) return null;
+        if (hidden.some((o) => o.blocked(p.eye, pos.x, pos.y, h, true))) {
+          const area = areas.get(c);
+          const zoom = p.focal / p.depth;
+          // Out of its zoom range it would not be placed anyway.
+          const spot =
+            area && zoom >= c.minZoom && zoom < c.maxZoom
+              ? visibleSpot(area, pos, p, hidden, pointHeight)
+              : null;
+          if (!spot) return null;
+          pos = { x: spot.x, y: spot.y };
+          h = spot.h;
+          p.project(pos.x, pos.y, h);
+        }
+        const framedPoint = { ...c, pos: { x: p.sx, y: p.sy } };
+        points.set(framedPoint, pos);
+        return { candidate: framedPoint, zoom: p.focal / p.depth };
       }
-      const framedPoint = { ...c, pos: { x: p.sx, y: p.sy } };
-      points.set(framedPoint, pos);
-      return { candidate: framedPoint, zoom: p.focal / p.depth };
-    }
-    const run = runsOf(c.line).find((r) => c.anchorM >= r.s[0]! && c.anchorM <= r.s.at(-1)!);
-    if (!run) return null;
-    const anchor = at(run, c.anchorM);
-    return onRun(c, run, anchor.along, anchor.zoom);
-  });
+      const run = runsOf(c.line).find((r) => c.anchorM >= r.s[0]! && c.anchorM <= r.s.at(-1)!);
+      if (!run) return null;
+      const anchor = at(run, c.anchorM);
+      return onRun(c, run, anchor.along, anchor.zoom);
+    },
+    kept.map((k) => k.label),
+  );
   const result = placed.map((label): Placed3D => {
     const c = label.candidate;
     let anchor: Spot;
@@ -914,12 +922,15 @@ export function placeLabels3D(
   });
   // Between tested samples a sliver of a stretch may be hidden: a glyph on one is dropped with its
   // label, so no placed glyph is hidden.
-  return result.filter(
-    ({ along }) =>
-      !along?.placed.some(({ at }) =>
-        hidden.some((o) => o.blocked(p.eye, at.x, at.y, at.h + clearM)),
-      ),
-  );
+  return [
+    ...kept,
+    ...result.filter(
+      ({ along }) =>
+        !along?.placed.some(({ at }) =>
+          hidden.some((o) => o.blocked(p.eye, at.x, at.y, at.h + clearM)),
+        ),
+    ),
+  ];
 }
 
 /** A glyph for a camera: its world point, screen position, rotation and size factor (0 where it
@@ -1143,6 +1154,9 @@ export class Labels3D {
   private movedAt = 0;
   private stillFrames = 0;
   private placed: Placed3D[] = [];
+  /** TASK-523 (Phase E): labels kept where they were across a focus swap (`apply`), until the
+   * next placement for the same camera places the others round them. */
+  private kept: Placed3D[] | undefined;
   /** What hides labels: the buildings (while their layer shows) and the road decks. */
   private buildings = new Occluders([]);
   private decks = new Occluders([]);
@@ -1269,9 +1283,13 @@ export class Labels3D {
     this.fill();
   }
 
-  apply(prepared: PreparedLabels) {
+  /** The labels of a new focus; with `keep` (TASK-523, Phase E: the whole focus swapped in for
+   * the first frame's), those placed in that square stay as they are while the camera does not
+   * move, and the rest show again at once, until the next placement. */
+  apply(prepared: PreparedLabels, keep?: Focus) {
     Object.assign(this, prepared);
-    this.placed = [];
+    this.kept = keep && this.placed.filter((l) => inFocus(keep, [l.anchor]));
+    if (!keep) this.placed = [];
     this.placedCurrent = false;
     this.fill();
   }
@@ -1320,6 +1338,7 @@ export class Labels3D {
       this.viewKey[i] = value;
     }
     if (moved) {
+      this.kept = undefined;
       this.movedAt = now;
       this.stillFrames = 0;
       this.placedCurrent = false;
@@ -1340,7 +1359,9 @@ export class Labels3D {
       this.atlas.measure,
       this.buildingsShown ? [this.buildings, this.decks] : [this.decks],
       this.areas,
+      this.kept,
     );
+    this.kept = undefined;
     this.fill(view);
     return true;
   }

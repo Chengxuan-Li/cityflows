@@ -735,6 +735,16 @@ async function measureSwitch(
         300,
       );
       result.completeS = +((performance.now() - clicked) / 1000).toFixed(1);
+      // A focus swapped in as the scene completes: its build's longest steps and the swap's parts.
+      Object.assign(
+        result,
+        await answer(
+          page.evaluate(() => {
+            const d = document.querySelector<HTMLCanvasElement>('canvas[data-view="3d"]')!.dataset;
+            return { refocus: d.refocus, refocusSteps: d.refocusSteps, swapStages: d.swapStages };
+          }),
+        ),
+      );
       const frames = (
         await answer(
           page.evaluate(() => (window as unknown as { phase2Frames: number[] }).phase2Frames),
