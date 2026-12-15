@@ -21,10 +21,12 @@ interface Cell {
 }
 
 /** What `step` draws toward. `base` is the overview's resolution (its fitted view's step): every
- * cell near the view has one at it, kept through every zoom. Above it the cells in `view` show at
- * `detail` where drawn there, and are drawn there only with `drawDetail` (a zoom at rest: a zoom
- * gesture shows the base cells scaled, and tessellates nothing for steps it passes through).
- * Cells away from the view get no detail. Resolutions are texture pixels a metre, `rasterStep`s. */
+ * cell near the view has one at it, kept through every zoom. Above it the cells in `view` are drawn
+ * at `detail` (the settled zoom itself, texel for pixel) only with `drawDetail` (a zoom at rest: a
+ * zoom gesture tessellates nothing for the zooms it passes through). Cells away from the view get
+ * no detail drawn; detail drawn earlier stays (within the budget) and fills any cell whose detail
+ * is shown at most a quarter octave smaller than drawn (`showable`), the base the others.
+ * Resolutions are texture pixels a metre. */
 export interface RasterRequest {
   readonly view: ViewBox;
   readonly near: ViewBox;
@@ -91,7 +93,7 @@ export class TerrainRaster {
   private loose = false;
   private group: Container | null = null;
   /** The detail step the cells show at (`step`'s request). */
-  private showing = 0;
+  private showing = NaN;
   /** The screen pixels a metre the cells were last snapped for. */
   private snappedAt = 0;
   /** Counts for the benchmarks: cells drawn (base and detail), rasters gone stale (and the cells
@@ -254,7 +256,7 @@ export class TerrainRaster {
     // away from the view.
     const dropped = this.overBudget(request, view);
     const wanted = [...first, ...later];
-    if (this.showFor(detail, base, changed || dropped)) changed = true;
+    if (this.showFor(request, changed || dropped)) changed = true;
     this.snap(request.device);
     if (!wanted.length) {
       // Tiles built before `show` (at the vector zooms) or for cells now drawn go: the terrain
@@ -288,7 +290,7 @@ export class TerrainRaster {
       if (performance.now() - start > budgetMs) break;
     }
     this.overBudget(request, view);
-    this.showFor(detail, base, true);
+    this.showFor(request, true);
     this.snap(request.device, true);
     // A tile stays built while a cell it reaches is still to be drawn: a large shape (a lake, a
     // forest) reaching many cells is tessellated once, not once a cell.
@@ -317,8 +319,7 @@ export class TerrainRaster {
   private overBudget(request: RasterRequest, view: ViewBox): boolean {
     let excess = this.bytes - request.budgetBytes;
     if (excess <= 0) return false;
-    const useless = (cell: Cell) =>
-      request.detail <= request.base || cell.resolution !== request.detail;
+    const useless = (cell: Cell) => !showable(cell, request);
     const candidates = [...this.detailCells.entries()]
       .filter(([, cell]) => !overlaps(view, this.cellBox(cell.column, cell.row)) || useless(cell))
       .sort(([, a], [, b]) => Number(useless(b)) - Number(useless(a)) || a.seen - b.seen);
@@ -333,13 +334,13 @@ export class TerrainRaster {
     return dropped;
   }
 
-  /** Shows a cell's detail where it is drawn at `detail` (above the base), its base otherwise.
-   * Whether anything changed. */
-  private showFor(detail: number, base: number, force = false): boolean {
-    if (!force && detail === this.showing) return false;
-    this.showing = detail;
+  /** Shows each cell's detail where `showable` at the screen's zoom, its base otherwise. Whether
+   * anything changed. */
+  private showFor(request: RasterRequest, force = false): boolean {
+    if (!force && request.device === this.showing) return false;
+    this.showing = request.device;
     for (const [key, cell] of this.detailCells) {
-      const use = detail > base && cell.resolution === detail;
+      const use = showable(cell, request);
       cell.sprite.visible = use;
       const baseCell = this.baseCells.get(key);
       if (baseCell) baseCell.sprite.visible = !use;
@@ -433,6 +434,16 @@ export class TerrainRaster {
     cells.set(key, cell);
     return cell;
   }
+}
+
+/** Whether a detail cell shows at the screen's zoom: finer than the base, and shown at most a
+ * quarter octave smaller than drawn (bilinear, no mipmaps) and not larger (a blur). */
+function showable(cell: Cell, request: RasterRequest) {
+  return (
+    cell.resolution > request.base &&
+    cell.resolution >= request.device * (1 - 1e-6) &&
+    cell.resolution <= request.device * 2 ** (1 / STEPS_AN_OCTAVE) * (1 + 1e-6)
+  );
 }
 
 function intersect(a: ViewBox, b: ViewBox): ViewBox | null {

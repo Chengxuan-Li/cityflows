@@ -540,19 +540,16 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
   let tilesAttachedAt = -Infinity;
   /** TASK-523: by grade, its terrain's overview rasters (streamed maps only). */
   const rasters = new Map<ReturnType<typeof createGrade>, TerrainRaster>();
-  /** TASK-523: the rasters' resolutions for this frame. `resolution` is the zoom's own step (0
-   * past the raster zooms: the rasters hide at once, the vector tiles take over); `detail` the
-   * step of the last zoom that rested RASTER_SETTLE_MS, drawn for the cells in view only once it
-   * has (a zoom gesture tessellates nothing for the steps it passes through, and shows the cells
-   * already drawn, scaled). Steps count from the first zoom the rasters were wanted at, the
-   * fitted view's, drawn texel for pixel (`rasterStep`). Test builds draw at the zoom itself with
-   * `?rasterExact` (a comparison of the steps). */
+  /** TASK-523: the rasters' resolutions for this frame. `resolution` is the zoom's quarter-octave
+   * step (0 past the raster zooms: the rasters hide at once, the vector tiles take over), counted
+   * from the first zoom the rasters were wanted at (the fitted view's: `rasterStep`), the base's
+   * resolution. `detail` is the zoom itself once it has rested RASTER_SETTLE_MS, drawn for the
+   * cells in view texel for pixel (coordinator, 15 Dec: only 1:1 is as sharp as the vector map); a
+   * zoom gesture draws nothing for the zooms it passes through, and shows the cells drawn already. */
   let rasterZoom = NaN;
   let rasterZoomAt = -Infinity;
-  let settledStep = 0;
+  let settledZoom = 0;
   let rasterAnchor = 0;
-  const rasterExact =
-    import.meta.env.MODE === 'test' && new URLSearchParams(location.search).has('rasterExact');
   function rasterResolution(now: number): {
     resolution: number;
     detail: number;
@@ -561,15 +558,15 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
     const device = camera.zoom * window.devicePixelRatio;
     const inRange = device > 0 && device <= RASTER_MAX_DEVICE_ZOOM;
     if (inRange && !rasterAnchor) rasterAnchor = device;
-    const resolution = !inRange ? 0 : rasterExact ? device : rasterStep(device, rasterAnchor);
+    const resolution = inRange ? rasterStep(device, rasterAnchor) : 0;
     if (camera.zoom !== rasterZoom) {
       rasterZoom = camera.zoom;
       rasterZoomAt = now;
     }
     const rested = now - rasterZoomAt >= RASTER_SETTLE_MS;
-    if (!resolution) settledStep = 0;
-    else if (rested) settledStep = resolution;
-    return { resolution, detail: settledStep, rested };
+    if (!resolution) settledZoom = 0;
+    else if (rested) settledZoom = device;
+    return { resolution, detail: settledZoom, rested };
   }
   /** The visual inputs of the rasters beyond the terrain's drawing: the map's palette (its
    * theme) and the screen's pixel ratio. The night tint is the map's, applied over the rasters
@@ -655,9 +652,9 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
       if (step.pending) rastering = true;
       for (const layer of raster.layers) rastered.add(layer);
     }
-    // A zoom still resting toward a new step keeps frames coming, so its detail is drawn once it
+    // A zoom above the base still resting keeps frames coming, so its detail is drawn once it
     // has rested.
-    if (resolution && !rested && resolution !== detail && resolution > base) rastering = true;
+    if (resolution && !rested && camera.zoom * window.devicePixelRatio > base) rastering = true;
     if (import.meta.env.MODE === 'test' && wasRastering !== rastering) {
       wasRastering = rastering;
       const all = [...rasters.values()];
