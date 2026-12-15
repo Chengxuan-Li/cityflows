@@ -752,10 +752,12 @@ async function measureSwitch(
         });
         await page.mouse.down({ button: 'right' });
         const start = performance.now();
-        for (let k = 0; performance.now() - start < ms; k++) {
-          // Back and forth across 240 px, so the view keeps to the same place.
+        // Out 120 px and back, each way, whole rounds only: the pointer ends where it went down, so
+        // the camera ends each orbit as it began (the steady view is the one the build opened on).
+        for (let k = 1; k % 60 !== 1 || k === 1 || performance.now() - start < ms; k++) {
           const u = (k % 60) / 60;
-          await page.mouse.move(ox + 240 * (u < 0.5 ? u : 1 - u) - 60, oy);
+          const offset = u < 0.25 ? u * 4 : u < 0.75 ? 2 - u * 4 : u * 4 - 4;
+          await page.mouse.move(ox + 120 * offset, oy);
           await page.waitForTimeout(16);
         }
         await page.mouse.up({ button: 'right' });
