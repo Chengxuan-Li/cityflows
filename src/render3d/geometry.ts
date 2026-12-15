@@ -322,7 +322,9 @@ export function* buildGeometrySteps(
   surfaceGeometry.setAttribute('uv', uv);
   yield 'surfaces uv';
   // In the order the object these went into made them (the geometries' ids).
-  const slabGeometry = buffer(slabs);
+  // TASK-523 (Phase E): its normals in shares (a whole focus's slabs: 90 ms in one step).
+  const slabGeometry = yield* bufferSteps(slabs);
+  yield 'slabs';
   const markings = yield* buildMarkingsSteps(city, source, heights, focus);
   yield 'markings-end';
   const crossingGeometry = terrainBuffer(crossings, landCrossings);
