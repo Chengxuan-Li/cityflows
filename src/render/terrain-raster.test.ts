@@ -1,9 +1,11 @@
 import { Container, Graphics } from 'pixi.js';
 import { describe, expect, it } from 'vitest';
 import {
+  coarserStep,
   drawnExtent,
   rasterSignature,
   rasterStamp,
+  rasterStep,
   TerrainRaster,
   tiledLayersOf,
 } from './terrain-raster';
@@ -140,5 +142,32 @@ describe('drawnExtent', () => {
     const terrain = new Container();
     terrain.addChild(new TiledGraphics());
     expect(drawnExtent(terrain)).toBeNull();
+  });
+});
+
+// TASK-523 (coordinator, 15 Dec): resolutions in quarter octaves, the step at or above the device
+// zoom, so a cell shows at most 2^(1/4) smaller than drawn, with no mipmaps.
+describe('rasterStep', () => {
+  it('is the quarter-octave step at or above the zoom', () => {
+    expect(rasterStep(0.25)).toBeCloseTo(0.25, 12);
+    expect(rasterStep(0.2)).toBeCloseTo(2 ** -2.25, 12);
+    expect(rasterStep(0.035)).toBeCloseTo(2 ** -4.75, 12);
+    for (const zoom of [0.011, 0.035, 0.07, 0.12, 0.2, 0.249]) {
+      expect(rasterStep(zoom)).toBeGreaterThanOrEqual(zoom);
+      expect(rasterStep(zoom) / zoom).toBeLessThanOrEqual(2 ** 0.25 + 1e-9);
+    }
+  });
+
+  it('counts the steps from an anchor, which is a step itself', () => {
+    const fit = 0.0351;
+    expect(rasterStep(fit, fit)).toBeCloseTo(fit, 15);
+    expect(rasterStep(fit * 1.1, fit)).toBeCloseTo(fit * 2 ** 0.25, 15);
+    expect(rasterStep(fit * 0.9, fit)).toBeCloseTo(fit, 15);
+    expect(rasterStep(fit * 0.8, fit)).toBeCloseTo(fit * 2 ** -0.25, 15);
+  });
+
+  it('steps down a quarter octave', () => {
+    expect(coarserStep(0.25)).toBeCloseTo(2 ** -2.25, 12);
+    expect(rasterStep(coarserStep(rasterStep(0.2)))).toBeCloseTo(coarserStep(rasterStep(0.2)), 12);
   });
 });
