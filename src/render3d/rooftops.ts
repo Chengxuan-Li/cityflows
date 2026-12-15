@@ -193,7 +193,8 @@ function signTexture(design: number, wide: boolean) {
   return texture;
 }
 
-class Batch {
+/** Instanced boxes (or any one geometry), each with its own place, size and colour. */
+export class Batch {
   readonly matrices: Matrix4[] = [];
   readonly colours: Color[] = [];
   constructor(

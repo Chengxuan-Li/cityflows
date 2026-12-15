@@ -11,6 +11,9 @@ import {
 } from '../../src/render3d/facade-style';
 import { greenRoofOf, roofFinish, solarShare } from '../../src/render3d/roof-finish';
 import { largePlantOf } from '../../src/render3d/rooftops';
+import { balconies, balconyPlan, balconyStyleOf } from '../../src/render3d/balconies';
+import { ageOfStyle, facadeHash as hash } from '../../src/render3d/facade-style';
+import { buildingSeed } from '../../src/render/lighting';
 
 // TASK-544: the Model city's new apartment blocks, their penthouses, PV, green roofs, plant and
 // balconies, checked as rules on real cities.
@@ -174,5 +177,104 @@ describe('TASK-544 large rooftop plant', () => {
     expect(largePlantOf('office', 9000, 25)!.handlers).toBeGreaterThan(office.handlers);
     expect(largePlantOf('industrial', 1500, 8)!.plantRoom).toBe(false);
     expect(largePlantOf('industrial', 1500, 8)!.towers).toBe(0);
+  });
+});
+
+describe('TASK-544 balconies', () => {
+  it('picks kinds by age and region, more in central Europe', () => {
+    const share = (age: 'old' | 'postwar' | 'modern', region: 'tile' | 'slate') => {
+      let n = 0;
+      for (let seed = 0; seed < 1000; seed++)
+        if (balconyStyleOf({ sub: 'apartments', heightM: 15, seed: seed * 3.7 }, age, region)) n++;
+      return n / 1000;
+    };
+    expect(share('old', 'tile')).toBeGreaterThan(share('old', 'slate') * 2);
+    expect(share('modern', 'tile')).toBeGreaterThan(share('old', 'tile'));
+    const kinds = (age: 'old' | 'postwar' | 'modern') =>
+      new Set(
+        Array.from({ length: 200 }, (_, s) =>
+          balconyStyleOf({ sub: 'apartments', heightM: 15, seed: s }, age, 'tile'),
+        ).flatMap((b) => (b ? [b.kind] : [])),
+      );
+    expect([...kinds('old')]).toEqual(['small']);
+    expect(kinds('postwar')).toEqual(new Set(['band', 'loggia']));
+    expect([...kinds('modern')]).toEqual(['deep']);
+    expect(
+      balconyStyleOf({ sub: 'house', heightM: 15, seed: 1 }, 'modern', 'tile'),
+    ).toBeUndefined();
+    expect(
+      balconyStyleOf({ sub: 'office', heightM: 15, seed: 1 }, 'modern', 'tile'),
+    ).toBeUndefined();
+    expect(
+      balconyStyleOf({ sub: 'apartments', heightM: 15, seed: 1 }, 'modern', 'tile', {
+        office: true,
+      }),
+    ).toBeUndefined();
+  });
+
+  it('stands on whole bays inside one wall, above the street storey, in real cities', () => {
+    let placed = 0;
+    for (const city of ['freiburg', 'munich']) {
+      const context = buildContext(
+        load(city),
+        undefined,
+        false,
+        undefined,
+        undefined,
+        false,
+        'tile',
+      );
+      for (const source of context.roofs) {
+        if (!source.style || source.wallM === undefined) continue;
+        const seed = buildingSeed(source.outline.rings[0]!);
+        const style = balconyStyleOf(
+          { sub: source.outline.sub, heightM: source.topM, seed },
+          ageOfStyle(source.style[1]),
+          'tile',
+          { office: source.office },
+        );
+        if (!style) continue;
+        const low = source.piece.minHeightM ?? 0;
+        const plan = balconyPlan(
+          source.piece.rings,
+          source.wallM - low,
+          source.piece.levels,
+          source.style,
+          style,
+          seed,
+          1,
+        );
+        const shop = Math.floor(source.style[1] / 64) % 4 === 1;
+        for (const b of plan) {
+          placed++;
+          const length = Math.hypot(b.b.x - b.a.x, b.b.y - b.a.y);
+          expect(b.u0).toBeGreaterThanOrEqual(0.3 - 1e-6);
+          expect(b.u1).toBeLessThanOrEqual(length - 0.3 + 1e-6);
+          expect(b.u1 - b.u0).toBeGreaterThan(1);
+          expect(b.y).toBeGreaterThanOrEqual(shop ? 3.9 : 2.4);
+          expect(b.y).toBeLessThan(source.wallM - low);
+        }
+      }
+    }
+    expect(placed).toBeGreaterThan(500);
+    expect(hash(1, 2)).toBe(hash(1, 2));
+  });
+
+  it('builds them as instanced boxes casting shadows near the camera', () => {
+    const context = buildContext(
+      load('munich'),
+      undefined,
+      false,
+      undefined,
+      undefined,
+      false,
+      'tile',
+    );
+    const built = balconies(context.roofs, { x: 300, y: -600 }, 800, 'tile', 1);
+    expect(built.count).toBeGreaterThan(50);
+    const mesh = built.group.children[0] as import('three').InstancedMesh;
+    expect(mesh.castShadow).toBe(true);
+    expect(mesh.count).toBeGreaterThan(built.count * 3);
+    built.dispose();
   });
 });

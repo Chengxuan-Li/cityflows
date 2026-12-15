@@ -529,6 +529,10 @@ export interface RoofSource {
   /** TASK-544: a new apartment block's look (facade-style.ts `apartmentStyleOf`), for its
    * penthouse in the model city. */
   flats?: ApartmentStyle;
+  /** TASK-544: where its walls stop (over the ground under it) and whether its facade is an
+   * office's (context.ts facadeKind), for its balconies. */
+  wallM?: number;
+  office?: boolean;
 }
 
 function merged(geometries: BufferGeometry[]) {
@@ -731,6 +735,8 @@ export function buildContext(
           topM: total,
           style,
           ...(flats && { flats }),
+          wallM: roof.wallHeightM,
+          office: fk >= facadeKinds.ribbon && fk <= facadeKinds.stone,
         });
         roofStats.shapes[roof.shape] = (roofStats.shapes[roof.shape] ?? 0) + 1;
         if (roof.fallbackReason)
