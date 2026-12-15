@@ -1,0 +1,258 @@
+import { buildingSeed } from '../../src/render/lighting';
+import type { RoofSource } from '../../src/render3d/context';
+import { guessRoof, modelRoof, sawtoothOf } from '../../src/render3d/guessed-roofs';
+import { Parts } from '../../src/render3d/roof-accessories';
+import { roofFinish, type FinishName } from '../../src/render3d/roof-finish';
+import { buildRoof } from '../../src/render3d/roofs';
+import { roofPlanKey, rooftopProps } from '../../src/render3d/rooftops';
+import { wallStyle } from '../../src/render3d/facade-style';
+import type { City, ContextAreaFeature } from '../../src/schema';
+import { buildingFacts, regionOf, type Facts } from './rules';
+import { plotFeatures, specimenColumns, specimenLayout, specimenRows } from './specimen';
+
+// TASK-545: the labels of the specimen boards and the relation charts, from the rule functions
+// the Model city draws with (src/render3d). Run in the app's page (dev and test builds), on the
+// city it has open.
+
+type Area = ContextAreaFeature;
+
+const heightOf = (f: Area) => f.heightM ?? (f.levels === undefined ? 10 : f.levels * 3);
+
+/** What stands on a pitched roof, by the footprints `roofAccessories` returns: their sides along
+ * and down the slope tell a vent (16 cm square), a roof window (78 by 118 cm), a solar array
+ * (whole 1.05 by 1.75 m panels), a dormer (1.3 m wide or more) and a chimney (the rest). */
+function accessoryKind(corners: { x: number; z: number }[]) {
+  const side = (a: number, b: number) =>
+    Math.hypot(corners[b]!.x - corners[a]!.x, corners[b]!.z - corners[a]!.z);
+  const across = side(0, 1),
+    down = side(1, 2);
+  const whole = (v: number, unit: number) => Math.abs(v / unit - Math.round(v / unit)) < 0.01;
+  if (across < 0.3) return 'vent';
+  if (Math.abs(across - 0.78) < 0.01 && Math.abs(down - 1.18) < 0.01) return 'roof window';
+  if (across >= 2 && whole(across, 1.05) && whole(down, 1.75)) return 'solar';
+  return across >= 1.3 ? 'dormer' : 'chimney';
+}
+
+export interface RoofFacts {
+  /** The roof as drawn: a mapped shape, a guessed one, a sawtooth or flat. */
+  shape: string;
+  source: 'mapped' | 'guessed' | 'default';
+  /** A mapped shape the roof code could not build (it draws flat). */
+  fallback?: string;
+  finish: FinishName;
+  colour: number;
+  /** On a pitched roof: chimneys, dormers, roof windows, solar arrays, vents. */
+  accessories: Record<string, number>;
+  /** On a flat roof: the props (plant, skylights, panels, the industrial kit). */
+  props: number;
+}
+
+/** The roof the Model city draws on `feature`, and what stands on it, as guessed-roofs.ts and
+ * rooftops.ts place them round `centre`. */
+function roofFacts(
+  city: City,
+  feature: Area,
+  facts: Facts,
+  centre: { x: number; y: number },
+  flatProps: (feature: Area) => number,
+): RoofFacts {
+  const region = facts.region;
+  const sun = (city.geo?.origin.lat ?? 1) < 0 ? -1 : 1;
+  const seed = buildingSeed(feature.rings[0]!);
+  const mapped = buildRoof(feature);
+  mapped.roof.dispose();
+  mapped.infill.dispose();
+  const saw = sawtoothOf(feature, sun);
+  const source: RoofSource = {
+    outline: feature,
+    piece: feature,
+    roof: feature,
+    base: 0,
+    topM: heightOf(feature),
+    style: wallStyle(facts.outline, feature, false, region),
+  };
+  const parts = new Parts();
+  const placed: { x: number; z: number }[][][] = [];
+  const guessed = saw ? undefined : modelRoof(source, region, sun, parts, centre, placed);
+  guessed?.built.roof.dispose();
+  guessed?.built.infill.dispose();
+  const shape = saw ? 'sawtooth' : (guessed?.built.shape ?? mapped.shape);
+  const finish = roofFinish(
+    feature,
+    saw ? 'skillion' : (guessed?.built.shape ?? mapped.shape),
+    region,
+    seed,
+  );
+  const accessories: Record<string, number> = {};
+  for (const corners of placed[0] ?? []) {
+    const kind = accessoryKind(corners);
+    accessories[kind] = (accessories[kind] ?? 0) + 1;
+  }
+  return {
+    shape,
+    source: saw || guessed ? 'guessed' : feature.roof?.shape ? 'mapped' : 'default',
+    ...(mapped.fallbackReason && { fallback: `${feature.roof?.shape}: ${mapped.fallbackReason}` }),
+    // A sawtooth's slopes are ribbed metal in its roof's colour (guessed-roofs.ts).
+    finish: saw ? 'ribbed' : finish.finish,
+    colour: finish.colour,
+    accessories,
+    props: saw || guessed || shape !== 'flat' ? 0 : flatProps(feature),
+  };
+}
+
+export interface SpecimenLabel {
+  row: string;
+  column: string;
+  facts: Facts;
+  roof: RoofFacts;
+  inputs: {
+    sub: string;
+    areaM2: number;
+    heightM: number;
+    levels?: number;
+    tags: [string, string][];
+    built: number;
+    commercialLand: boolean;
+    seed: number;
+  };
+  /** Ground points for the overlay: the plot's street front and its footprint's corners. */
+  front: { x: number; y: number };
+  corners: { x: number; y: number }[];
+}
+
+/** Every specimen's label, and the board's layout, for the city open in the app. */
+export function specimenReport(city: City) {
+  const region = regionOf(city);
+  const { plots, streets, rowSpans, halfWidth } = specimenLayout();
+  const features = plotFeatures(city);
+  const centre = { x: 0, y: 0 };
+  const facts = features.map((f) => buildingFacts(city, f));
+  // The flat roofs' props, placed once for the whole town, as the scene places them.
+  const sun = (city.geo?.origin.lat ?? 1) < 0 ? -1 : 1;
+  const props = rooftopProps(city.context?.features ?? [], () => 0, centre, 1500, false, {
+    region,
+    sun,
+  });
+  const flatProps = (f: Area) =>
+    props.plans.get(roofPlanKey(f.rings[0]!, heightOf(f)))?.items.length ?? 0;
+  const labels: SpecimenLabel[] = plots.map((plot, i) => {
+    const feature = features[i]!;
+    const xs = feature.rings[0]!.map((p) => p.x),
+      ys = feature.rings[0]!.map((p) => p.y);
+    const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+    return {
+      row: plot.row.id,
+      column: plot.column.id,
+      facts: facts[i]!,
+      roof: roofFacts(city, feature, facts[i]!, centre, flatProps),
+      inputs: {
+        sub: feature.sub ?? 'yes',
+        areaM2: Math.round(facts[i]!.outline.areaM2),
+        heightM: facts[i]!.outline.heightM,
+        ...(feature.levels !== undefined && { levels: feature.levels }),
+        tags: plot.tags.filter(
+          ([k]) => k !== 'building' && k !== 'building:levels' && k !== 'height',
+        ),
+        built: Math.round(facts[i]!.outline.built * 100) / 100,
+        commercialLand: facts[i]!.outline.commercialLand,
+        seed: facts[i]!.outline.seed,
+      },
+      front: { x: (x0 + x1) / 2, y: y1 + 3 },
+      corners: [
+        { x: x0, y: y0 },
+        { x: x1, y: y0 },
+        { x: x1, y: y1 },
+        { x: x0, y: y1 },
+      ],
+    };
+  });
+  props.dispose();
+  return {
+    region,
+    name: city.name,
+    rows: specimenRows.map((row) => ({ id: row.id, name: row.name, building: row.building })),
+    columns: specimenColumns.map(({ id, name, note }) => ({ id, name, note })),
+    streets,
+    rowSpans: rowSpans.map(({ row, north, south }) => ({ row: row.id, north, south })),
+    halfWidth,
+    labels,
+  };
+}
+
+const count = (table: Record<string, number>, key: string) => (table[key] = (table[key] ?? 0) + 1);
+
+/** For each row's base specimen (its `old` plot, no roof tags), what the rules choose across
+ * `n` seeds: the plot moved in 10 cm steps within 2 m, every outcome counted by age band. Wall
+ * and roof colours are kept per finish. */
+export function specimenRelations(city: City, n = 400) {
+  const region = regionOf(city);
+  const { plots } = specimenLayout();
+  const features = plotFeatures(city);
+  const steps: [number, number][] = [];
+  for (let i = -20; i <= 20 && steps.length < n; i++)
+    for (let j = -20; j <= 20 && steps.length < n; j++) steps.push([i * 0.1 + 0.05, j * 0.1]);
+  return {
+    region,
+    rows: specimenRows.map((row) => {
+      const index = plots.findIndex((p) => p.row === row && p.column.id === 'old');
+      const base = features[index]!;
+      const ages: Record<string, number> = {};
+      const byAge: Record<
+        string,
+        {
+          n: number;
+          wall: Record<string, number>;
+          wallColours: Record<string, number[]>;
+          kind: Record<string, number>;
+          ground: Record<string, number>;
+          shutters: number;
+          roofShape: Record<string, number>;
+          roofFinish: Record<string, number>;
+          roofColours: Record<string, number[]>;
+        }
+      > = {};
+      for (const [dx, dy] of steps) {
+        const feature: Area = {
+          ...base,
+          rings: base.rings.map((r) => r.map((p) => ({ x: p.x + dx, y: p.y + dy }))),
+        };
+        const facts = buildingFacts(city, feature);
+        count(ages, facts.age);
+        const cell = (byAge[facts.age] ??= {
+          n: 0,
+          wall: {},
+          wallColours: {},
+          kind: {},
+          ground: {},
+          shutters: 0,
+          roofShape: {},
+          roofFinish: {},
+          roofColours: {},
+        });
+        cell.n++;
+        count(cell.wall, facts.wall.material);
+        (cell.wallColours[facts.wall.material] ??= []).push(facts.wall.colour);
+        count(cell.kind, facts.kind);
+        count(cell.ground, facts.ground);
+        if (facts.shutters) cell.shutters++;
+        const saw = sawtoothOf(feature);
+        const shape = saw ? 'skillion' : (guessRoof(feature, region)?.shape ?? 'flat');
+        count(cell.roofShape, saw ? 'sawtooth' : shape);
+        const finish = roofFinish(feature, shape, region, buildingSeed(feature.rings[0]!));
+        const name = saw ? 'ribbed' : finish.finish;
+        count(cell.roofFinish, name);
+        (cell.roofColours[name] ??= []).push(finish.colour);
+      }
+      return {
+        row: row.id,
+        name: row.name,
+        building: row.building,
+        areaM2: Math.round(buildingFacts(city, base).outline.areaM2),
+        heightM: buildingFacts(city, base).outline.heightM,
+        n: steps.length,
+        ages,
+        byAge,
+      };
+    }),
+  };
+}

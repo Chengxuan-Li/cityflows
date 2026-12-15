@@ -237,7 +237,7 @@ function facade(
 }
 
 /** A building outline's centre (the mean of its corners) and area. */
-function footprint(ring: readonly Vec2[]) {
+export function footprint(ring: readonly Vec2[]) {
   let area = 0,
     x = 0,
     y = 0;
@@ -253,7 +253,7 @@ function footprint(ring: readonly Vec2[]) {
 
 /** The building's facade kind and variant as `facade.x` carries them (`windowInfo`), and what
  * TASK-543's facade style reads about it (facade-style.ts). */
-function outlineFacts(
+export function outlineFacts(
   feature: Building,
   pieces: Building[],
   commercial: Building[],

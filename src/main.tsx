@@ -60,7 +60,13 @@ if (import.meta.env.DEV || import.meta.env.MODE === 'test') {
 // a build without test layouts opens Freiburg for one of them.
 const city = new URLSearchParams(location.search).get('city') ?? undefined;
 const hidden = !featureEnabled('testLayouts') && scenarios.some(({ id }) => id === city);
-void useAppStore.getState().open(hidden ? undefined : city);
+// TASK-545: dev and test builds open a specimen town of the Model city's rules,
+// `?city=specimen-<region>` (dev/specimen); no other build carries it.
+if ((import.meta.env.DEV || import.meta.env.MODE === 'test') && city?.startsWith('specimen-'))
+  void import('../dev/specimen/open')
+    .then(({ openSpecimen }) => openSpecimen(city.slice('specimen-'.length)))
+    .catch((error: unknown) => useAppStore.getState().reportError(error));
+else void useAppStore.getState().open(hidden ? undefined : city);
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <App />
