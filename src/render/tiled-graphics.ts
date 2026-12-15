@@ -109,8 +109,8 @@ export class TiledGraphics extends Container implements Pen {
   private fillStyle = -1;
   private strokeStyle = -1;
   private built = 0;
-  /** The recorded floats of every tile built so far (`update`'s `budgetFloats`). */
-  private floatsBuilt = 0;
+  /** TASK-523: counts every change to what is recorded (a raster of it is stale after one). */
+  private changes = 0;
   /** Built tiles' graphics not yet on the stage (`update` with `attach` false, `attach`). */
   private unattached: { phase: number; graphics: Graphics }[] = [];
   private nextObjectId = 0;
@@ -128,9 +128,21 @@ export class TiledGraphics extends Container implements Pen {
     return { tiles: this.tiles.size, built: this.built };
   }
 
-  /** The recorded floats of every tile built so far. */
-  get floats() {
-    return this.floatsBuilt;
+  /** Changes so far to what is recorded: equal counts, the same drawing. */
+  get version() {
+    return this.changes;
+  }
+
+  /** Destroys the built tiles whose drawing `keep` does not want (`update` destroys those out of
+   * a box); whether any went. */
+  releaseWhere(keep: (bounds: ViewBox) => boolean): boolean {
+    let changed = false;
+    for (const tile of this.tiles.values())
+      if (tile.graphics && !keep(tile.bounds)) {
+        this.release(tile);
+        changed = true;
+      }
+    return changed;
   }
 
   /** The records' bytes. */
@@ -282,6 +294,7 @@ export class TiledGraphics extends Container implements Pen {
   }
 
   clear(): this {
+    this.changes++;
     for (const tile of this.tiles.values()) this.release(tile);
     this.tiles.clear();
     for (const layer of this.phaseLayers.splice(1)) layer.destroy({ children: true });
@@ -300,16 +313,13 @@ export class TiledGraphics extends Container implements Pen {
    * `keep`. Returns whether anything on the stage changed. With `attach` false the tiles built
    * wait off the stage for `attach` (TASK-523: each child added rebuilds Pixi's instructions for
    * the whole stage, so tiles streamed in a few a frame across a large map made gigabytes of
-   * garbage in seconds; they join in batches instead). `budgetFloats` caps the recorded floats
-   * built in the call the same way (TASK-523: Pixi tessellates a tile when it is first drawn, in
-   * garbage of about 100 bytes a recorded float, so the floats built bound the garbage made).
+   * garbage in seconds; they join in batches instead).
    */
   update(
     near: ViewBox | null,
     keep: ViewBox | null = near,
     budgetMs = Infinity,
     attach = true,
-    budgetFloats = Infinity,
   ): boolean {
     let changed = false;
     for (const tile of this.tiles.values())
@@ -330,13 +340,11 @@ export class TiledGraphics extends Container implements Pen {
       wanted.push(tile);
     }
     wanted.sort((a, b) => a.distance - b.distance);
-    const start = performance.now(),
-      floatsStart = this.floatsBuilt;
+    const start = performance.now();
     // At least one tile a call, so the view fills in however slow a tile is to build.
     for (const tile of wanted) {
       this.build(tile);
-      if (performance.now() - start > budgetMs || this.floatsBuilt - floatsStart > budgetFloats)
-        break;
+      if (performance.now() - start > budgetMs) break;
     }
     if (attach && this.attach()) changed = true;
     return changed;
@@ -385,7 +393,6 @@ export class TiledGraphics extends Container implements Pen {
       replayable.add(graphics.context);
       this.unattached.push({ phase, graphics });
       tile.graphics.push(graphics);
-      this.floatsBuilt += ops.length;
     }
     this.built++;
   }
@@ -452,6 +459,7 @@ export class TiledGraphics extends Container implements Pen {
     style: number,
     box: ViewBox | null,
   ) {
+    this.changes++;
     let ops = tile.phases.get(this.phaseIndex);
     if (!ops) tile.phases.set(this.phaseIndex, (ops = new Floats()));
     for (const [from, to] of ranges) for (let i = from; i < to; i++) ops.push(this.pending[i]!);
