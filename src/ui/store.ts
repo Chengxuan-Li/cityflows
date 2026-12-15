@@ -683,8 +683,13 @@ export const useAppStore = create<AppState>((set, get, store) => {
       }
       const scenario = project!.scenarios[0]!;
       const { population } = project!;
+      // TASK-523: the load's last stages, measured apart: posting the compiled city to the worker
+      // (its structured clone, on the page) and the worker's load.
+      const postStarted = performance.now();
+      const loading = engine.load({ compiled: editor!.compiled, trips, scenario, population });
+      performance.measure('cityflows:load-post', { start: postStarted, end: performance.now() });
       const engineStarted = performance.now();
-      await engine.load({ compiled: editor!.compiled, trips, scenario, population });
+      await loading;
       performance.measure('cityflows:load-engine', {
         start: engineStarted,
         end: performance.now(),
