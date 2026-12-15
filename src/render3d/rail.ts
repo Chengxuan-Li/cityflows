@@ -57,6 +57,7 @@ import {
   segmentIntersection,
 } from '../geo/polyline';
 import { walkHeight } from './walk';
+import { flatOrder } from './ground-depth';
 import { groundFootprint } from './water';
 import { finish } from './steps';
 
@@ -1423,6 +1424,8 @@ export function* buildRailSteps(
         ? new MeshLambertMaterial({ vertexColors: true, side: DoubleSide })
         : new MeshBasicMaterial({ vertexColors: true, side: DoubleSide }),
     );
+    // TASK-523: the paint over the road paint where they meet at one depth (ground-depth.ts).
+    mesh.renderOrder = i === 2 ? flatOrder.grassBed : flatOrder.railPaint;
     group.add(mesh);
     return mesh;
   });
@@ -1469,6 +1472,7 @@ export function* buildRailSteps(
       }),
     );
     mesh.name = 'tram-paving';
+    mesh.renderOrder = flatOrder.tramPaving;
     mesh.receiveShadow = true;
     group.add(mesh);
   }

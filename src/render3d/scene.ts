@@ -129,7 +129,7 @@ import { lotGeometry } from './stalls';
 import { stripGeometry } from './strips';
 import { VehicleDetailView, vehicleShadowLayer } from './vehicle-detail';
 import { buildTerrainGround } from './context';
-import { groundTier, setGroundTier } from './ground-depth';
+import { flatOrder, groundTier, setGroundTier } from './ground-depth';
 import { Parking3D } from './parking';
 import { ParkedCars3D } from './parked-cars';
 import { buildWalkSteps, walkLinksIn } from './walk';
@@ -1059,6 +1059,8 @@ export class Scene3D {
       footways: add(walk.footways, this.palette.walk.footway, false),
       steps: add(walk.steps, this.palette.walk.steps, false),
     };
+    this.walk.sidewalks.renderOrder = this.walk.footways.renderOrder = flatOrder.walk;
+    this.walk.steps.renderOrder = flatOrder.walkSteps;
     stage('walk');
     yield;
     const footbridges = yield* buildFootbridgesSteps(city, renderedSource, geometry.heights);
@@ -1086,11 +1088,14 @@ export class Scene3D {
     const lots = lotGeometry(city, renderedSource, terrain);
     yield;
     this.lotSurface = add(lots.surface, this.palette.context.parking, false);
+    setGroundTier(this.lotSurface.material, groundTier.lots);
     if (this.opensGround) skipTrench(this.lotSurface.material);
     const strips = stripGeometry(city, renderedSource, geometry.heights);
     this.stripSurface = add(strips.surface, style.context.parking, false);
-    add(strips.paint, style.stall, false);
+    this.stripSurface.renderOrder = flatOrder.strip;
+    add(strips.paint, style.stall, false).renderOrder = flatOrder.stripPaint;
     this.parkingStalls = add(lots.paint, style.stall, false);
+    this.parkingStalls.renderOrder = flatOrder.stallPaint;
     this.parkingStalls.visible = this.parkingStallsVisible;
     this.canvas.dataset.parkingStalls = String(
       this.parkingStallsVisible
@@ -1561,7 +1566,9 @@ export class Scene3D {
     const terrain = geometry.heights.terrain;
     // Large airfields share the same opaque asphalt texture across road surfaces. Drawing
     // an untextured copy underneath repeats the entire road and its shadow pass.
-    if (!city.airside) this.addFocusMesh(geometry.surfaces, style.asphalt, !terrain.grid);
+    if (!city.airside)
+      this.addFocusMesh(geometry.surfaces, style.asphalt, !terrain.grid).renderOrder =
+        flatOrder.road;
     if (terrain.grid) {
       // Ground asphalt cannot cast a useful shadow onto itself. Only decks and
       // raised approaches enter the shadow pass; their visible mesh is unchanged.
@@ -1588,6 +1595,7 @@ export class Scene3D {
     }
     const asphalt = this.addFocusMesh(geometry.surfaces, style.asphalt, !terrain.grid);
     asphalt.material.map = surfaceTexture('asphalt');
+    asphalt.renderOrder = flatOrder.road;
   }
 
   /** Phase E (TASK-523): requests the programs of parts about to join the drawn scene, a part a
@@ -1671,14 +1679,14 @@ export class Scene3D {
     const paint = this.addFocusMesh(geometry.markings, 0xffffff, false);
     paint.material.vertexColors = true;
     thinPaint(paint.material);
-    this.paint = [
-      paint,
-      this.addFocusMesh(
-        geometry.crossings,
-        markingThemes[cityMarkingTheme(source)].colors.stop,
-        false,
-      ),
-    ];
+    paint.renderOrder = flatOrder.markings;
+    const crossings = this.addFocusMesh(
+      geometry.crossings,
+      markingThemes[cityMarkingTheme(source)].colors.stop,
+      false,
+    );
+    crossings.renderOrder = flatOrder.crossings;
+    this.paint = [paint, crossings];
   }
 
   /** The trees, street furniture and night lights of `addDetails`. */
