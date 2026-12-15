@@ -1,7 +1,10 @@
+import { execFileSync } from 'node:child_process';
 import { globSync, readFileSync } from 'node:fs';
 import { availableParallelism } from 'node:os';
 import react from '@vitejs/plugin-react';
+import type { Plugin } from 'vite';
 import { defineConfig } from 'vitest/config';
+import { cards, siteName } from './src/site/pages';
 
 // Test tiers (TASK-090): `npm test` (unit) runs the unit tests, the synthetic cities and
 // Sindelfingen; `test:city` Munich's geometry and import; `test:traffic` the Munich mornings.
@@ -25,10 +28,46 @@ const workers = Number(
   process.env.CITYFLOWS_TEST_WORKERS ?? Math.min(8, Math.max(1, availableParallelism() - 1)),
 );
 
+// TASK-530: the static pages (index.html, which is also the app's page, and docs.html) get the
+// site's name, version, date and channel and the front page's city cards at build time, so the
+// front page needs no script to show them. The date is the built commit's: a public build is
+// rebuilt from its release on every deploy (TASK-528). The channel reads as TASK-527's does.
+function sitePages(): Plugin {
+  const version = (JSON.parse(readFileSync('package.json', 'utf8')) as { version: string }).version;
+  let day = new Date().toISOString().slice(0, 10);
+  try {
+    day = execFileSync('git', ['log', '-1', '--format=%cs'], { encoding: 'utf8' }).trim();
+  } catch {
+    // Not a git checkout: the build's own date.
+  }
+  const values: Record<string, string> = {
+    '%SITE_NAME%': siteName,
+    '%SITE_VERSION%': version,
+    '%SITE_DATE%': new Date(`${day}T12:00:00Z`).toLocaleDateString('en-GB', {
+      day: 'numeric',
+      month: 'long',
+      year: 'numeric',
+      timeZone: 'UTC',
+    }),
+    '%SITE_CHANNEL%': process.env.VITE_CITYFLOWS_CHANNEL === 'public' ? 'public' : 'preview',
+    '<!-- cards:city -->': cards('city'),
+    '<!-- cards:airport -->': cards('airport'),
+  };
+  return {
+    name: 'cityflows-site-pages',
+    transformIndexHtml: {
+      order: 'pre',
+      handler: (html) =>
+        html.replace(/%SITE_[A-Z]+%|<!-- cards:\w+ -->/g, (key) => values[key] ?? key),
+    },
+  };
+}
+
 export default defineConfig({
   base: process.env.CITYFLOWS_BASE_PATH ?? '/',
-  plugins: [react()],
+  plugins: [react(), sitePages()],
   worker: { format: 'es' },
+  build: { rolldownOptions: { input: ['index.html', 'docs.html'] } },
   test: {
     environment: 'node',
     // Real-city imports (corridors, relaxation, junction polygons) take 5 to 25 s per test on

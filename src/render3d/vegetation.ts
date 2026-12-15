@@ -23,6 +23,7 @@ import type { Vec2 } from '../geo/vec2';
 import { mix32, treeKits, type FoliageColour, type Season, type TreeKit } from '../render/lighting';
 import { style } from '../render/style';
 import { surfaceGrain, type Surface, type Tree } from '../render/vegetation';
+import { finish } from './steps';
 
 /** TASK-105's groundAt is wired here at merge; every tree base uses this one adapter. */
 export const groundHeight: (point: Vec2) => number = () => 0;
@@ -266,11 +267,18 @@ function treeTones(look: TreeLook) {
 /** Trees are drawn as kit models while the camera is nearer its target than this, else as blobs. */
 export const treeDetailM = 1200;
 
-export function buildVegetation(
+export function buildVegetation(...args: Parameters<typeof buildVegetationSteps>) {
+  return finish(buildVegetationSteps(...args));
+}
+
+/** `buildVegetation` some thousands of trees a step (steps.ts; TASK-523, a whole focus's trees
+ * made while the view draws). */
+export function* buildVegetationSteps(
   trees: readonly Tree[],
   groundAt: (p: Vec2) => number = groundHeight,
   look: TreeLook = mapLook,
 ) {
+  const TREES_A_STEP = 2048;
   const group = new Group(),
     natural = new Group(),
     street = new Group();
@@ -280,6 +288,8 @@ export function buildVegetation(
   const details: Group[] = [],
     blobs: Group[] = [],
     meshes: InstancedMesh[] = [];
+  // Each kit's trees, counted as they are picked (the two groups take every tree once).
+  const counts = Object.fromEntries(treeKits.map(({ kit }) => [kit, 0])) as Record<TreeKit, number>;
   for (const [parent, generated] of [
     [natural, false],
     [street, true],
@@ -291,6 +301,8 @@ export function buildVegetation(
     blobs.push(far);
     const selected = trees.filter((tree) => (tree.source === 'street') === generated);
     const kits = selected.map((tree) => treeKit(tree, look.weights));
+    for (const kit of kits) counts[kit]++;
+    yield 'kits';
     const blob = new InstancedMesh(
       new SphereGeometry(1, 6, 3),
       new MeshLambertMaterial(),
@@ -298,14 +310,16 @@ export function buildVegetation(
     );
     far.add(blob);
     meshes.push(blob);
-    selected.forEach((tree, i) => {
+    for (let i = 0; i < selected.length; i++) {
+      const tree = selected[i]!;
       const ground = groundAt(tree.pos);
       transform.position.set(tree.pos.x, ground + tree.heightM * 0.68, tree.pos.y);
       transform.scale.set(tree.crownM / 2, tree.heightM * 0.32, tree.crownM / 2);
       transform.updateMatrix();
       blob.setMatrixAt(i, transform.matrix);
       blob.setColorAt(i, toneOf(tree, kits[i]!, i));
-    });
+      if (i % TREES_A_STEP === TREES_A_STEP - 1) yield 'blobs';
+    }
     for (const { kit } of treeKits) {
       const crowns = selected.filter((_, i) => kits[i] === kit);
       // The map's two meshes are always built, as before TASK-341; the other kits only when used.
@@ -315,14 +329,16 @@ export function buildVegetation(
         new MeshLambertMaterial({ vertexColors: true }),
         crowns.length,
       );
-      crowns.forEach((tree, i) => {
+      for (let i = 0; i < crowns.length; i++) {
+        const tree = crowns[i]!;
         transform.position.set(tree.pos.x, groundAt(tree.pos), tree.pos.y);
         transform.scale.set(tree.crownM / 2, tree.heightM, tree.crownM / 2);
         transform.rotation.y = tree.heightM;
         transform.updateMatrix();
         mesh.setMatrixAt(i, transform.matrix);
         mesh.setColorAt(i, toneOf(tree, kit, i));
-      });
+        if (i % TREES_A_STEP === TREES_A_STEP - 1) yield 'kits';
+      }
       mesh.computeBoundingSphere();
       mesh.name = `tree-${kit}`;
       near.add(mesh);
@@ -337,12 +353,6 @@ export function buildVegetation(
     for (const far of blobs) far.visible = distance >= treeDetailM;
   };
   update(0);
-  const counts = Object.fromEntries(
-    treeKits.map(({ kit }) => [
-      kit,
-      trees.filter((tree) => treeKit(tree, look.weights) === kit).length,
-    ]),
-  ) as Record<TreeKit, number>;
   return {
     group,
     natural,

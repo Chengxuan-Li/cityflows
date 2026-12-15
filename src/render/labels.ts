@@ -121,6 +121,8 @@ export interface PlacedLabel {
   scale: number;
   /** World bounds of the label, for culling. */
   bounds: { minX: number; minY: number; maxX: number; maxY: number };
+  /** The boxes it took in the layout's coordinates (`placeLabels`'s `reserved`). */
+  boxes?: number[][];
 }
 
 export const labelRules = {
@@ -508,9 +510,18 @@ export function placeLabels(
   zoom: number,
   measure: Measure,
   frame?: LabelFrame,
+  /** TASK-523: labels already placed that stay as they are; the others are laid out round them
+   * (a 3D focus swap keeps the labels near the camera where they were). Not returned. */
+  reserved: readonly PlacedLabel[] = [],
 ): PlacedLabel[] {
   const occupied = new Occupancy();
   const seen = new Map<string, Vec2[]>();
+  for (const r of reserved) {
+    for (const box of r.boxes ?? []) occupied.add(box);
+    const centre = r.glyphs[Math.floor(r.glyphs.length / 2)]!;
+    const key = `${r.candidate.kind}/${r.candidate.text}`;
+    seen.set(key, [...(seen.get(key) ?? []), { x: centre.x, y: centre.y }]);
+  }
   const pad = labelRules.paddingPx;
   const placed: PlacedLabel[] = [];
   // `g` scales the layout's coordinates to screen pixels; `z` is the zoom the rules read. On the
@@ -601,7 +612,7 @@ export function placeLabels(
       }),
       { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity },
     );
-    placed.push({ candidate: c, glyphs, alpha, scale, bounds });
+    placed.push({ candidate: c, glyphs, alpha, scale, bounds, boxes });
   }
   return placed;
 }

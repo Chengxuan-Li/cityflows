@@ -144,6 +144,11 @@ test('QA phone brings a street into view in 3D too', async ({ page }) => {
   expect((await page.evaluate(() => window.cityflows!.view3D!()))!.zoom).toBeCloseTo(zoom, 5);
   await button(page, 'Close inspector').click();
   await expect(sheet(page)).toBeHidden();
+  // TASK-534: the closed sheet gives its part of the map back; the view's centre moves to the
+  // map's middle in the next frame.
+  await page.evaluate(
+    () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+  );
 
   // Back to a view with the upper street in plain sight: the camera stays put.
   await page.evaluate(() => window.cityflows!.setView3D!({ x: 240, y: 240 }, 0.5));
@@ -240,4 +245,91 @@ test.describe('tablet width', () => {
       expectSame([await centre(page, mode)], [before]);
     });
   }
+});
+
+// TASK-534: the panel's page is a sheet too. While the camera is where the fit left it, a sheet
+// that opens or closes frames the city again in the part above it; after the viewer has moved the
+// map, the view's centre moves to that part's middle instead, without a zoom.
+test.describe('panel sheet', () => {
+  const panelSheet = (page: Page) => page.locator('#side-panel');
+  /** The grid's corners on screen, and the map's part above the panel sheet. */
+  const grid = (page: Page) =>
+    page.evaluate(() => {
+      const api = window.cityflows!;
+      const map = document.querySelector('.map-view')!.getBoundingClientRect();
+      const panel = document.querySelector('#side-panel')?.getBoundingClientRect();
+      const corners = [api.worldToScreen!({ x: 0, y: 0 }), api.worldToScreen!({ x: 480, y: 480 })];
+      return { corners, above: panel ? panel.top - map.top : map.height, width: map.width };
+    });
+
+  for (const mode of ['2d', '3d'] as const)
+    test(`QA phone frames the city above the panel sheet in ${mode}`, async ({ page }) => {
+      test.setTimeout(120_000);
+      const errors = pageErrors(page);
+      if (mode === '3d') await to3D(page);
+      const tab = page.getByRole('navigation', { name: 'Panels' });
+      await tab.getByRole('button', { name: 'Show', exact: true }).click();
+      await expect(panelSheet(page)).toHaveAttribute('data-sheet', 'panel');
+      await expect
+        .poll(async () => {
+          const { corners, above, width } = await grid(page);
+          return corners.every((p) => p.x >= 0 && p.x <= width && p.y >= 0 && p.y <= above);
+        })
+        .toBe(true);
+      expect(errors).toEqual([]);
+    });
+
+  test('QA phone gives the city its room back when the panel sheet closes', async ({ page }) => {
+    const errors = pageErrors(page);
+    const fitted = await grid(page);
+    const tab = page.getByRole('navigation', { name: 'Panels' });
+    await tab.getByRole('button', { name: 'Show', exact: true }).click();
+    await expect.poll(async () => (await grid(page)).corners[1]!.y).toBeLessThan(fitted.above / 2);
+    await tab.getByRole('button', { name: 'Show', exact: true }).click();
+    await expect(panelSheet(page)).toBeHidden();
+    await expect
+      .poll(async () => {
+        const { corners } = await grid(page);
+        return corners.flatMap((p, i) => [
+          Math.abs(p.x - fitted.corners[i]!.x) < 0.5,
+          Math.abs(p.y - fitted.corners[i]!.y) < 0.5,
+        ]);
+      })
+      .toEqual([true, true, true, true]);
+    expect(errors).toEqual([]);
+  });
+
+  test('QA phone keeps a moved view centred above the panel sheet', async ({ page }) => {
+    const errors = pageErrors(page);
+    // The viewer moves the map: the camera is no longer the fitted one.
+    const map = (await page.locator('.map-view').boundingBox())!;
+    await page.mouse.move(map.x + map.width / 2, map.y + 200);
+    await page.mouse.down();
+    await page.mouse.move(map.x + map.width / 2 + 40, map.y + 230, { steps: 6 });
+    await page.mouse.up();
+    await page.waitForTimeout(800);
+    const before = await view(page);
+    const middle = await page.evaluate(
+      ({ width, height }) => {
+        const api = window.cityflows!;
+        const a = api.worldToScreen!({ x: 0, y: 0 });
+        const b = api.worldToScreen!({ x: 100, y: 0 });
+        const scale = (b.x - a.x) / 100;
+        return { x: (width / 2 - a.x) / scale, y: (height / 2 - a.y) / scale };
+      },
+      { width: before.width, height: before.above },
+    );
+    const tab = page.getByRole('navigation', { name: 'Panels' });
+    await tab.getByRole('button', { name: 'Show', exact: true }).click();
+    await expect(panelSheet(page)).toHaveAttribute('data-sheet', 'panel');
+    await expect
+      .poll(async () => {
+        const { above, width } = await grid(page);
+        const p = await at(page, middle);
+        return [Math.abs(p.x - width / 2) < 1, Math.abs(p.y - above / 2) < 1];
+      })
+      .toEqual([true, true]);
+    expect((await view(page)).scale).toBeCloseTo(before.scale, 5);
+    expect(errors).toEqual([]);
+  });
 });

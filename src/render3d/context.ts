@@ -48,6 +48,7 @@ import {
   triangulate,
   type Terrain,
 } from './terrain';
+import { finishFacade, roofFinish, type RoofRegion } from './roof-finish';
 import { buildingPieces, buildRoof } from './roofs';
 import {
   elevatorLandings,
@@ -125,9 +126,10 @@ function windowInfo(geometry: BufferGeometry, values?: number[], seed = 0, facad
     new Float32BufferAttribute(new Float32Array(count).fill(seed), 1),
   );
   let walls = facade;
-  if (facade && facade.length === 1) {
+  // One to four values: the same on every vertex, the rest zero.
+  if (facade && facade.length <= 4) {
     walls = new Array<number>(count * 4).fill(0);
-    for (let i = 0; i < count; i++) walls[i * 4] = facade[0]!;
+    for (let i = 0; i < count; i++) facade.forEach((value, k) => (walls![i * 4 + k] = value));
   }
   geometry.setAttribute(
     'facade',
@@ -279,6 +281,11 @@ export const farStandsGlsl = `{
   float stands = 1.0 - smoothstep(0.0, farFadeM, edge);
   if (stands < 0.001) transformed.y -= 1000.0;
   else transformed.y *= stands;
+  // TASK-523: in the fade a sinking building's points near its ground (\`farCentre.w\`, far.ts) go
+  // well under it, so no roof or wall lies within a depth step of the focus's roads and lots there
+  // (a fight between them decided by fractions of a metre).
+  float farBase = farCentre.w > 5.0e4 ? farCentre.w - 1.0e5 : farCentre.w;
+  if (stands < 1.0 && transformed.y < farBase + 0.5) transformed.y = min(transformed.y, farBase - 5.0);
 }`;
 
 /** TASK-523: on a place built round the camera (render/focus.ts), its buildings sink into flat
@@ -326,7 +333,7 @@ export function buildingMaterial(windowColour = style.buildings.window as number
       #ifdef CF_FAR
       ${farStandsGlsl}
       vFarWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;
-      vFarWindows = farCentre.w;
+      vFarWindows = farCentre.w > 5.0e4 ? 1.0 : 0.0;
       #endif`,
     );
     shader.vertexShader =
@@ -610,6 +617,7 @@ export function* buildContextSteps(
   /** The land cover's soft edges (cover-edges.ts); a place's far ground, where they would be
    * finer than a pixel, goes without. */
   coverBands = true,
+  region: RoofRegion = 'neutral',
 ) {
   const start = performance.now();
   let built = 0;
@@ -648,7 +656,8 @@ export function* buildContextSteps(
     groundMeshes && coverBands && !terrain?.grid ? yield* coverEdgesSteps(ordered) : undefined;
   yield 'cover edges';
   for (const feature of ordered) {
-    if (++built % 16 === 0) yield 'context';
+    // TASK-523 (Phase E): a few at a time, as the whole focus is built while the view draws.
+    if (++built % 3 === 0) yield 'context';
     if (feature.kind === 'point' || feature.class === 'tree_row') continue;
     if (feature.class === 'city_wall' || feature.class === 'city_gate') {
       const ring = strip(feature.line, -1, 1);
@@ -717,10 +726,22 @@ export function* buildContextSteps(
           : Object.hasOwn(palette.buildings.roofs, piece.roof?.material ?? '')
             ? palette.buildings.roofs[piece.roof!.material!]!
             : defaultRoof;
-        const parts = [windowInfo(paint(roof.roof, roofColour), undefined, 0, [kind])];
+        // TASK-541: the roof's finish for the model city (roof-finish.ts), by the outline's seed;
+        // churches and canopies keep the style's own roofs. Gables take the walls' seed.
+        const seed = buildingSeed(feature.rings[0]!);
+        const finish =
+          canopy || Math.floor(kind) >= facadeKinds.church
+            ? [kind]
+            : finishFacade(kind, roofFinish(piece, roof.shape, region, seed));
+        const parts = [windowInfo(paint(roof.roof, roofColour), undefined, 0, finish)];
         const walls: BufferGeometry[] = [];
         if (canopy) roof.infill.dispose();
-        else parts.push(windowInfo(paint(roof.infill, wallColour), undefined, 0, [kind]));
+        else
+          parts.push(
+            windowInfo(paint(roof.infill, wallColour), undefined, buildingSeed(piece.rings[0]!), [
+              kind,
+            ]),
+          );
         if (canopy) {
           // A thin slab, with a visible underside and no facade down to the ground.
           const slab = new ExtrudeGeometry(shape(piece.rings), {

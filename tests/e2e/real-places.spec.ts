@@ -95,8 +95,10 @@ for (const [width, height] of [
 
 for (const { id, name } of realPlaces.filter((place) => place.id !== 'freiburg'))
   test(`${name} renders in 2D and 3D while its morning plays`, async ({ page }, info) => {
-    // Heathrow's 3D scene on a CI runner's software GPU outlasts 4 min (Full 45836124508).
-    test.setTimeout(id === 'heathrow' && process.env.CI ? 480_000 : 240_000);
+    // Heathrow's 3D scene on a CI runner's software GPU outlasts 4 min (Full 45836124508). Slow
+    // runners take every test about 1.4 times as long, and Heathrow then needs over 8 min: it ran
+    // out of 480 s before the model city merge (Full 48408814485) and after it (TASK-532).
+    test.setTimeout(id === 'heathrow' && process.env.CI ? 720_000 : 240_000);
     const sample = process.env.CI ? { frames: 12, warm: 2 } : { frames: 180, warm: 30 };
     const p95 = (values: number[]) =>
       [...values].sort((a, b) => a - b)[

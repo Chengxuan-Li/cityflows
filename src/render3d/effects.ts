@@ -351,7 +351,8 @@ void main() {
   // Averaged in a perceptual space (square roots of the linear light), as the screen's own
   // multisampling averages its encoded colours: a dark wire thinner than a pixel keeps its weight.
   // Signed, for a colour past the gamut (the model city's crop flowers, style-looks.ts), which the
-  // tone curve brings back.
+  // tone curve brings back; a plain root of a negative channel is NaN, which the gather would
+  // spread (TASK-536).
   vec3 sum = rootOf(texture2D(tColour, centre).rgb);
   // The gather reaches as far as this pixel's own circle, or the horizon's where that is smaller,
   // so the near field's wider circles spread at least that far over what lies behind them. Ten

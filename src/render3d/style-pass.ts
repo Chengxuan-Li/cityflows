@@ -595,6 +595,26 @@ export class StylePass {
     return this.lens;
   }
 
+  /** TASK-529: requests the programs of `scene` and of the selected style's variants, as `draw`
+   * draws them into the frame target, compiled in parallel; resolves once the GPU has them, so the
+   * first frame of a rebuilt scene does not wait to link them one at a time. */
+  compileAsync(scene: Scene, parts: StyleParts): Promise<unknown> {
+    const plain = this.renderer.compileAsync(scene, this.camera);
+    const style = this.wanted;
+    if (style === 'standard') return plain;
+    const frame = this.fitFrame();
+    const swapped = this.swap(scene, style, parts);
+    let styled: Promise<unknown> = Promise.resolve();
+    scene.add(frame.sky);
+    try {
+      this.into(frame.target, () => (styled = this.renderer.compileAsync(scene, this.camera)));
+    } finally {
+      scene.remove(frame.sky);
+      this.restore(swapped);
+    }
+    return Promise.all([plain, styled]);
+  }
+
   /** Compiles the shown style's variants, after the scene was rebuilt. */
   compile(scene: Scene, parts: StyleParts) {
     if (this.shown === 'standard') return;

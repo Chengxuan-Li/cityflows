@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { button, pageErrors, sidebarSection, stateHash } from './helpers';
+import { button, chooseLook, expectQuality, pageErrors, stateHash } from './helpers';
 
 // TASK-524: wet and snowy surfaces while rain or snow falls. Low leaves them off; from Balanced
 // rain wets the ground and fills the gutters, and snow lies on it in piles beside the cleared walks
@@ -13,7 +13,8 @@ test('V524 rain wets the ground and snow lies on it, from Balanced, and clear st
   test.setTimeout(240_000);
   const errors = pageErrors(page);
   // A viewer who chose Low before the wet surfaces existed (and after ambient occlusion moved to
-  // Balanced, so the stored Low has it off).
+  // Balanced, so the stored Low has it off), kept in Standard: stored at TASK-538's version, so it
+  // does not move to the model city.
   await page.addInitScript(() => {
     if (!sessionStorage.getItem('v524'))
       localStorage.setItem(
@@ -23,6 +24,7 @@ test('V524 rain wets the ground and snow lies on it, from Balanced, and clear st
           shadowResolution: 1024,
           ambientOcclusion: false,
           style: 'standard',
+          version: 1,
         }),
       );
     sessionStorage.setItem('v524', '1');
@@ -54,16 +56,13 @@ test('V524 rain wets the ground and snow lies on it, from Balanced, and clear st
   const set = (next: Record<string, unknown>) =>
     page.evaluate((v) => window.cityflows!.setVisual!(v), next);
 
-  await (await sidebarSection(page, 'Visual quality')).click();
-  const panel = page.getByRole('region', { name: 'Visual quality' });
-  const preset = panel.getByLabel('Preset', { exact: true });
-  await expect(preset).toHaveValue('low');
+  await expectQuality(page, 'Low');
   // At Low rain leaves the ground as it was (in tests the surfaces settle at once).
   await set({ weather: 'rain' });
   await expect.poll(surfaces).toMatchObject({ on: false, wet: 1, puddles: 1 });
   await set({ weather: 'clear' });
 
-  await preset.selectOption('balanced');
+  await chooseLook(page, 'Quality', 'Balanced');
   await expect.poll(surfaces).toMatchObject({ on: false, wet: 0, snow: 0 });
   const clear = await frame(page);
   await set({ surfaceWeather: false });

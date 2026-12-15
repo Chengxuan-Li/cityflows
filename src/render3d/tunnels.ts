@@ -205,13 +205,9 @@ function cells(rings: Vec2[][], cellM = 2) {
   for (const ring of rings) {
     const xs = ring.map((p) => p.x),
       ys = ring.map((p) => p.y);
-    for (let i = Math.floor(Math.min(...xs) / cellM); i <= Math.floor(Math.max(...xs) / cellM); i++)
-      for (
-        let j = Math.floor(Math.min(...ys) / cellM);
-        j <= Math.floor(Math.max(...ys) / cellM);
-        j++
-      )
-        keys.add(`${i},${j}`);
+    const [i0, i1] = [Math.floor(Math.min(...xs) / cellM), Math.floor(Math.max(...xs) / cellM)];
+    const [j0, j1] = [Math.floor(Math.min(...ys) / cellM), Math.floor(Math.max(...ys) / cellM)];
+    for (let i = i0; i <= i1; i++) for (let j = j0; j <= j1; j++) keys.add(`${i},${j}`);
   }
   for (const key of keys) {
     const [i, j] = key.split(',').map(Number) as [number, number];
@@ -751,7 +747,10 @@ export function outsideTrench(rings: Vec2[][]) {
       ys = t.map((p) => p.y);
     const near = index.search(Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys));
     if (!near.length) return [t];
-    const rest = booleanOpD(ClipType.Difference, [t], rings, FillRule.NonZero, 3);
+    // Only the rings whose box meets the triangle's: clipping each walk triangle by every trench
+    // doubled Heathrow's 3D build (TASK-532).
+    const clip = near.map((i) => rings[i]!);
+    const rest = booleanOpD(ClipType.Difference, [t], clip, FillRule.NonZero, 3);
     const sign = Math.sign(signedArea(t));
     return fill(rest).map((piece) =>
       Math.sign(signedArea(piece)) === sign ? piece : piece.reverse(),

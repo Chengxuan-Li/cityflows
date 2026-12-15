@@ -31,7 +31,12 @@ import {
   type cityHeights,
 } from './heights';
 import { VehicleDetailBatches, vehicleShadowLayer, type VehicleDetailView } from './vehicle-detail';
-import { buildVehicleModel, vehicleModelIndex, vehicleModelNames } from './vehicle-models';
+import {
+  VehicleModelSet,
+  vehicleModelHeights,
+  vehicleModelIndex,
+  type VehicleRegion,
+} from './vehicle-models';
 
 /** TASK-163: head- and tail-lamps painted on each body's front and rear faces, in the unit box
  * (front face at x = 0, rear at x = -1, z across, y up) before the instance's scale. */
@@ -70,14 +75,14 @@ export class Vehicles3D {
   private readonly kerbSide = { value: 1 };
   private readonly geometry = new BoxGeometry(1, 1, 1).translate(-0.5, 0.5, 0);
   private readonly material = vehicleMaterial(this.lights);
-  readonly modelGeometries = vehicleModelNames.map((_, i) => buildVehicleModel(i));
+  readonly models = new VehicleModelSet();
   mesh = this.createMesh(1024);
   /** Headlight beams on the road ahead, drawn from the bodies' own instance matrices. */
   readonly beams = this.createBeams();
   readonly group = new Group();
   private readonly detail = new VehicleDetailBatches(
     this.mesh,
-    this.modelGeometries,
+    this.models,
     false,
     this.kerbSide,
     this.lights,
@@ -92,6 +97,7 @@ export class Vehicles3D {
   private readonly planes = new Float64Array(24);
   private readonly projection = new Matrix4();
   private readonly frustum = new Frustum();
+  private region: VehicleRegion = 'eu';
   private readonly transform = new Object3D();
   /** TASK-523: the pose each vehicle is read into, one object for the frame. */
   private readonly pose = { x: 0, y: 0, heading: 0 };
@@ -159,6 +165,21 @@ export class Vehicles3D {
     this.detail.clear();
   }
 
+  /** TASK-533: the city's vehicle region, for the model mix (vehicle-models.ts). */
+  setRegion(region: VehicleRegion) {
+    if (region === this.region) return;
+    this.region = region;
+    if (this.poses.snapshot) this.classify(this.poses.snapshot);
+  }
+
+  private classify(snapshot: PresentationSnapshot) {
+    this.detail.reserve(snapshot.count, (i) => {
+      const model = vehicleModelIndex(snapshot.vclass[i]!, snapshot.id[i]!, this.region);
+      this.model[i] = model;
+      return model;
+    });
+  }
+
   setSnapshot(snapshot: PresentationSnapshot) {
     this.poses.update(snapshot);
     if (snapshot.count > this.mesh.instanceMatrix.count) {
@@ -174,11 +195,7 @@ export class Vehicles3D {
       this.slot = new Int32Array(capacity);
       this.colours = new Float32Array(3 * capacity);
     }
-    this.detail.reserve(snapshot.count, (i) => {
-      const model = vehicleModelIndex(snapshot.vclass[i]!, snapshot.id[i]!);
-      this.model[i] = model;
-      return model;
-    });
+    this.classify(snapshot);
     // Each car its own instance until a frame culls: the matrices are the last frame's, as before.
     for (let i = 0; i < snapshot.count; i++) this.order[i] = this.slot[i] = i;
     this.mesh.count = this.beams.count = snapshot.count;
@@ -296,7 +313,7 @@ export class Vehicles3D {
       const fade = snapshot.fade[i]!;
       this.transform.scale.set(
         dimensions.lengthM * fade,
-        dimensions.heightM * fade,
+        vehicleModelHeights[this.model[i]!]! * fade,
         dimensions.widthM * fade,
       );
       this.transform.updateMatrix();
@@ -330,7 +347,7 @@ export class Vehicles3D {
 
   destroy() {
     this.detail.dispose();
-    for (const geometry of this.modelGeometries) geometry.dispose();
+    this.models.dispose();
     this.geometry.dispose();
     this.material.dispose();
     this.mesh.dispose();

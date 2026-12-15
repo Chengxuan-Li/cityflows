@@ -35,11 +35,13 @@ const before = {
     // Phase 3's downstream lane choice saves 0.5 vehicle-seconds across the same 207 trips.
     // TASK-165: exit storage beyond the exit crosswalk costs 0.06 s per trip on the town.
     // TASK-204: changes off the planned lane that prepare for a later turn add 0.008 s per trip.
-    // TASK-523: anticipation (on by default) saves 0.5 s per trip.
+    // TASK-540: a car granted in a step drives on in it, walk calls hold, red past the line clears,
+    // and improved IDM's free-road term: 0.56 s less per trip. TASK-523's anticipation (on by
+    // default) changes nothing here once TASK-540's same-step grant is in.
     completed: 207,
-    meanTravelTimeS: 137.86135265700491,
-    meanDelayS: 44.8411021279391,
-    hash: 2581233588,
+    meanTravelTimeS: 137.80338164251222,
+    meanDelayS: 44.7831311134464,
+    hash: 1465855510,
     trips: 414,
   },
 };

@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { button, importOsm, pageErrors } from './helpers';
+import { button, importOsm, pageErrors, toggleLayers } from './helpers';
 
 const frames = (canvas: Locator) => canvas.getAttribute('data-frames').then(Number);
 
@@ -33,10 +33,10 @@ for (const mode of ['2d', '3d'])
     await page.goto('/?city=grid5x5');
     await expect(button(page, 'Play')).toBeEnabled();
     await importOsm(page, 'fixtures/osm/munich-donnersberger.osm');
-    await button(page, 'Layers').click();
+    await toggleLayers(page);
     const layers = page.getByRole('region', { name: 'Map layers' });
     await layers.getByLabel('Basemap', { exact: true }).uncheck();
-    await button(page, 'Layers').click();
+    await toggleLayers(page);
     const map = page.getByLabel('City map', { exact: true });
     if (mode === '2d') {
       await idle(page, map);
@@ -76,11 +76,14 @@ for (const mode of ['2d', '3d'])
     await idle(page, canvas);
 
     before = await frames(canvas);
-    await button(page, 'Layers').click();
-    await layers.getByLabel('Places', { exact: true }).uncheck();
+    await toggleLayers(page);
+    // A layer switch redraws either way; Places starts off since the model city merge (TASK-532).
+    const places = layers.getByLabel('Places', { exact: true });
+    const shown = await places.isChecked();
+    await places.setChecked(!shown);
     await expect.poll(() => frames(canvas)).toBeGreaterThan(before);
-    await layers.getByLabel('Places', { exact: true }).check();
-    await button(page, 'Layers').click();
+    await places.setChecked(shown);
+    await toggleLayers(page);
     // Paused vehicles must also stop drawing; playing resumes every animation frame.
     await page.evaluate(() => window.cityflows!.step(6000));
     await idle(page, canvas);
@@ -109,7 +112,7 @@ for (const mode of ['2d', '3d'])
     await idle(page, canvas);
     if (mode === '3d') {
       expect(await frames(map)).toBe(hidden2DFrames);
-      await button(page, '3D').click();
+      await button(page, '2D').click();
       await idle(page, map);
     }
     expect(errors).toEqual([]);

@@ -1,15 +1,19 @@
-import { BufferGeometry, Float32BufferAttribute, Group, Mesh, type Material } from 'three';
+import { BufferGeometry, Color, Float32BufferAttribute, Group, Mesh, type Material } from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { buildingSeed } from '../render/lighting';
-import type { City } from '../schema';
-import { buildingPieces, buildRoof } from './roofs';
-import { finish } from './steps';
+import type { City, RoofShape } from '../schema';
+import type { RoofSource } from './context';
+import { Parts, roofAccessories } from './roof-accessories';
+import { finishFacade, roofFinish, type RoofRegion } from './roof-finish';
+import { buildRoof } from './roofs';
+import { finish as finishSteps } from './steps';
 
 // The model city's guessed roofs (docs/decisions/2026-12-09-model-city-style.md). Most small
 // buildings in the map carry no roof shape, so they draw flat; in an old town that reads as a
 // field of grey slabs where the eye expects tiled gables. Near the camera, the model city puts a
-// gabled or hipped roof on a share of the small untagged buildings, on top of their flat roof,
-// built by the app's own roof code. Display only: the city data is not touched.
+// pitched roof on a share of the small untagged buildings, on top of their flat roof, built by the
+// app's own roof code, in the finish roof-finish.ts picks (TASK-541). Display only: the city data
+// is not touched.
 
 type Features = NonNullable<City['context']>['features'];
 type Area = Extract<Features[number], { kind: 'area' }>;
@@ -51,10 +55,39 @@ const flatKinds = new Set([
   'apartments',
 ]);
 
-/** The roof a piece is given, or undefined to keep it flat: one outline, 30 to 450 m², at most
+type Shape = 'gabled' | 'hipped' | 'half-hipped' | 'gambrel' | 'pyramidal' | 'mansard' | 'skillion';
+
+/** TASK-541: the houses' roof shapes by region (central Europe's half-hipped gables, Britain's
+ * hips, North America's gambrels), and the share of the tall, deep ones that take a mansard. */
+const regionShapes: Record<RoofRegion, Partial<Record<Shape, number>>> = {
+  tile: { gabled: 0.62, hipped: 0.16, 'half-hipped': 0.18, gambrel: 0.04 },
+  slate: { gabled: 0.55, hipped: 0.38, 'half-hipped': 0.04, gambrel: 0.03 },
+  shingle: { gabled: 0.5, hipped: 0.32, gambrel: 0.14, 'half-hipped': 0.04 },
+  neutral: { gabled: 0.6, hipped: 0.27, 'half-hipped': 0.09, gambrel: 0.04 },
+};
+const mansardShare: Record<RoofRegion, number> = {
+  tile: 0.2,
+  slate: 0.16,
+  shingle: 0.06,
+  neutral: 0.15,
+};
+/** The rise over the depth of a pitched roof: steep tiles, lower shingles. */
+const regionPitch: Record<RoofRegion, number> = {
+  tile: 0.46,
+  slate: 0.4,
+  shingle: 0.3,
+  neutral: 0.42,
+};
+
+/** The roof a piece is given, or undefined to keep it flat: one outline, 30 to 450 m�, at most
  * 20 m tall, no roof shape in the map, not a hall or civic building; 85% of those, by the
- * outline's own hash so the choice holds across rebuilds. */
-export function guessRoof(piece: Area) {
+ * outline's own hash so the choice holds across rebuilds.
+ *
+ * TASK-541: the shape follows the footprint, the height and the region: a lean-to on a narrow low
+ * annex, a pyramid on a small square-ish one, a mansard on some of the tall deep ones, and the
+ * region's mix of gabled, hipped, half-hipped and gambrel roofs on the rest. The pitch follows the
+ * depth, as before, at the region's slope. */
+export function guessRoof(piece: Area, region: RoofRegion = 'neutral') {
   if (piece.roof?.shape || piece.rings.length !== 1 || flatKinds.has(piece.sub ?? '')) return;
   const ring = piece.rings[0]!;
   const heightM = piece.heightM ?? (piece.levels === undefined ? 10 : piece.levels * 3);
@@ -72,86 +105,223 @@ export function guessRoof(piece: Area) {
   const seed = buildingSeed(ring);
   const pick = hash(seed * 0.013);
   if (pick > 0.85) return;
-  // A 40° pitch over the short side, roughly: the depth is the area over the longest edge.
+  // The depth is the area over the longest edge, roughly; the aspect, the longest edge over it.
   const depth = Math.min(area / longest, longest);
-  const roofM = Math.min(6, Math.max(2, depth * 0.42));
-  return { shape: pick < 0.22 ? ('hipped' as const) : ('gabled' as const), roofM, heightM, seed };
+  const aspect = longest / depth;
+  const u = hash(seed * 0.029 + 0.5);
+  const shape: Shape =
+    area < 90 && heightM <= 7 && aspect >= 1.6 && u < 0.55
+      ? 'skillion'
+      : aspect < 1.3 && area < 160 && u < 0.45
+        ? 'pyramidal'
+        : heightM >= 12 && area >= 150 && u < mansardShare[region]
+          ? 'mansard'
+          : weighted(regionShapes[region], hash(seed * 0.041 + 0.3));
+  const slope = regionPitch[region] * (0.9 + 0.2 * hash(seed * 0.057 + 0.7));
+  // A lean-to at some 15 degrees over the whole depth; a mansard about a storey and a half; a
+  // gambrel's steep lower slopes a little taller than a gable over the same depth.
+  const roofM =
+    shape === 'skillion'
+      ? Math.min(2.5, Math.max(0.6, depth * 0.27))
+      : shape === 'mansard'
+        ? Math.min(4.5, Math.max(2.8, depth * 0.33))
+        : Math.min(
+            shape === 'gambrel' ? 6.5 : 6,
+            Math.max(2, depth * slope * (shape === 'gambrel' ? 1.1 : 1)),
+          );
+  return { shape, roofM, heightM, seed };
 }
 
-function attributes(geometry: BufferGeometry, colour: [number, number, number], seed: number) {
+function weighted<T extends string>(weights: Partial<Record<T, number>>, u: number): T {
+  const entries = Object.entries(weights) as [T, number][];
+  let at = u * entries.reduce((sum, [, w]) => sum + w, 0);
+  for (const [name, w] of entries) if ((at -= w) < 0) return name;
+  return entries[entries.length - 1]![0];
+}
+
+/** The guessed roof over `source`'s piece, as the model city draws it (and lays snow on it), on
+ * the piece's base: its roof and gable walls, or undefined where the piece keeps its flat roof. */
+export function guessedRoof(source: RoofSource, region: RoofRegion) {
+  const guess = guessRoof(source.piece, region);
+  if (!guess) return undefined;
+  const built = buildRoof({
+    ...source.piece,
+    heightM: guess.heightM + guess.roofM,
+    roof: { ...source.piece.roof, shape: guess.shape, heightM: guess.roofM },
+  });
+  if (built.shape === 'flat' || built.fallbackReason) {
+    built.roof.dispose();
+    built.infill.dispose();
+    return undefined;
+  }
+  built.roof.translate(0, source.base, 0);
+  built.infill.translate(0, source.base, 0);
+  return { built, guess };
+}
+
+/** The finish of the roof over `source` in the model city: by its outline's seed, so a building's
+ * parts share one. */
+export const finishOf = (source: RoofSource, shape: RoofShape, region: RoofRegion) =>
+  roofFinish(source.piece, shape, region, buildingSeed(source.outline.rings[0]!));
+
+const pitchedShapes = new Set<RoofShape>([
+  'gabled',
+  'hipped',
+  'half-hipped',
+  'pyramidal',
+  'skillion',
+  'mansard',
+  'gambrel',
+]);
+const worship = new Set([
+  'church',
+  'cathedral',
+  'chapel',
+  'basilica',
+  'mosque',
+  'temple',
+  'synagogue',
+]);
+
+/** How far from the centre of the model city's extras its roofs carry accessories: a chimney
+ * is under a pixel beyond. */
+export const accessoryRadiusM = 800;
+
+/** The model city's roof over `source` (TASK-541): its guessed roof where it gets one, returned;
+ * and, within `accessoryRadiusM` of `centre`, the accessories on that or on its mapped pitched
+ * roof, into `parts`. */
+export function modelRoof(
+  source: RoofSource,
+  region: RoofRegion,
+  sun: 1 | -1,
+  parts: Parts,
+  centre: { x: number; y: number },
+) {
+  const guessed = guessedRoof(source, region);
+  const { piece, outline } = source;
+  const sub = piece.sub ?? outline.sub;
+  const corner = outline.rings[0]![0]!;
+  if (
+    worship.has(sub ?? '') ||
+    Math.hypot(corner.x - centre.x, corner.y - centre.y) > accessoryRadiusM
+  )
+    return guessed;
+  let triangles: ArrayLike<number> | undefined, shape: RoofShape | undefined;
+  if (guessed) {
+    triangles = guessed.built.roof.getAttribute('position').array;
+    shape = guessed.built.shape;
+  } else if (piece.roof && pitchedShapes.has(piece.roof.shape) && piece.sub !== 'roof') {
+    const built = buildRoof(source.roof);
+    built.infill.dispose();
+    if (built.shape !== 'flat' && !built.fallbackReason) {
+      triangles = built.roof.translate(0, source.base, 0).getAttribute('position').array;
+      shape = built.shape;
+    }
+    built.roof.dispose();
+  }
+  if (triangles && shape) {
+    parts.seed = buildingSeed(piece.rings[0]!);
+    roofAccessories(
+      {
+        triangles,
+        shape,
+        sub,
+        seed: parts.seed,
+        finish: finishFacade(0, finishOf(source, shape, region)),
+        sun,
+        density: 1,
+      },
+      region,
+      parts,
+    );
+  }
+  return guessed;
+}
+
+function attributes(geometry: BufferGeometry, seed: number, facade: number[]) {
   const g = geometry.index ? geometry.toNonIndexed() : geometry;
   if (g !== geometry) geometry.dispose();
   for (const name of Object.keys(g.attributes))
     if (name !== 'position' && name !== 'normal') g.deleteAttribute(name);
   if (!g.getAttribute('normal')) g.computeVertexNormals();
   const count = g.getAttribute('position').count;
-  const colours = new Float32Array(count * 3);
-  for (let i = 0; i < count; i++) colours.set(colour, i * 3);
-  g.setAttribute('color', new Float32BufferAttribute(colours, 3));
+  const facades = new Float32Array(count * 4);
+  for (let i = 0; i < count; i++) facades.set(facade, i * 4);
   g.setAttribute('windowInfo', new Float32BufferAttribute(new Float32Array(count * 3), 3));
   g.setAttribute('windowSeed', new Float32BufferAttribute(new Float32Array(count).fill(seed), 1));
-  g.setAttribute('facade', new Float32BufferAttribute(new Float32Array(count * 4), 4));
+  g.setAttribute('facade', new Float32BufferAttribute(facades, 4));
+  return colour(g);
+}
+
+/** The vertex colour other styles would draw: a finish's own colour, else a pale stone. */
+function colour(g: BufferGeometry) {
+  const facade = g.getAttribute('facade');
+  const colours = new Float32Array(facade.count * 3);
+  const linear = new Map<number, number[]>();
+  for (let i = 0; i < facade.count; i++) {
+    const hex = facade.getY(i) ? facade.getZ(i) : 0xb3ada5;
+    let c = linear.get(hex);
+    if (!c) linear.set(hex, (c = new Color(hex).toArray()));
+    colours.set(c, i * 3);
+  }
+  g.setAttribute('color', new Float32BufferAttribute(colours, 3));
   g.clearGroups();
   return g;
 }
 
-/** Guessed roofs on the buildings within `radiusM` of `focus`, drawn with `material` (the
- * scene's building material, so every style's building code reaches them). `features` keeps
- * the buildings that got none, for the roof props. */
+/** The accessories as one geometry with the building material's attributes. */
+function partsGeometry(parts: Parts) {
+  const g = new BufferGeometry();
+  g.setAttribute('position', new Float32BufferAttribute(parts.position, 3));
+  g.setAttribute('normal', new Float32BufferAttribute(parts.normal, 3));
+  g.setAttribute('windowInfo', new Float32BufferAttribute(parts.windowInfo, 3));
+  g.setAttribute('windowSeed', new Float32BufferAttribute(parts.windowSeed, 1));
+  g.setAttribute('facade', new Float32BufferAttribute(parts.facade, 4));
+  return colour(g);
+}
+
+/** Guessed roofs on the building pieces (the context's roof sources) within `radiusM` of `focus`,
+ * with the accessories on them and on the mapped pitched roofs there, drawn with `material` (the
+ * scene's building material, so every style's building code reaches them). `kept`: the buildings
+ * among `features` that got none, for the roof props. */
 export function guessedRoofs(...args: Parameters<typeof guessedRoofsSteps>) {
-  return finish(guessedRoofsSteps(...args));
+  return finishSteps(guessedRoofsSteps(...args));
 }
 
 /** `guessedRoofs` a building at a time (steps.ts). */
 export function* guessedRoofsSteps(
+  sources: readonly RoofSource[],
   features: Features,
-  groundAt: (x: number, z: number) => number,
   focus: { x: number; y: number },
   radiusM: number,
   material: Material,
+  region: RoofRegion = 'neutral',
+  sun: 1 | -1 = 1,
 ) {
-  const parts: BufferGeometry[] = [];
-  const kept: Features = [];
-  for (const feature of features) {
-    if (feature.kind !== 'area' || feature.class !== 'building' || !feature.rings[0]) {
-      kept.push(feature);
-      continue;
-    }
-    const c = feature.rings[0][0]!;
-    if (Math.hypot(c.x - focus.x, c.y - focus.y) > radiusM) {
-      kept.push(feature);
-      continue;
-    }
+  const geometries: BufferGeometry[] = [];
+  const accessories = new Parts();
+  const roofed = new Set<object>();
+  let count = 0;
+  for (const source of sources) {
+    const c = source.outline.rings[0]![0]!;
+    if (Math.hypot(c.x - focus.x, c.y - focus.y) > radiusM) continue;
     yield;
-    let base = Infinity;
-    for (const p of feature.rings[0]) base = Math.min(base, groundAt(p.x, p.y));
-    if (!Number.isFinite(base)) base = 0;
-    let guessed = false;
-    for (const piece of buildingPieces(feature as Area)) {
-      const guess = guessRoof(piece);
-      if (!guess) continue;
-      const roof = buildRoof({
-        ...piece,
-        heightM: guess.heightM + guess.roofM,
-        roof: { ...piece.roof, shape: guess.shape, heightM: guess.roofM },
-      });
-      if (roof.shape === 'flat' || roof.fallbackReason) {
-        roof.roof.dispose();
-        roof.infill.dispose();
-        continue;
-      }
-      guessed = true;
-      parts.push(attributes(roof.roof.translate(0, base, 0), [0.6, 0.6, 0.6], guess.seed));
-      parts.push(attributes(roof.infill.translate(0, base, 0), [0.7, 0.66, 0.62], guess.seed));
-    }
-    if (!guessed) kept.push(feature);
+    const roof = modelRoof(source, region, sun, accessories, focus);
+    if (!roof) continue;
+    const { built, guess } = roof;
+    roofed.add(source.outline);
+    count++;
+    const finish = finishFacade(0, finishOf(source, built.shape, region));
+    geometries.push(attributes(built.roof, guess.seed, finish));
+    geometries.push(attributes(built.infill, guess.seed, [0, 0, 0, 0]));
   }
+  if (accessories.position.length) geometries.push(partsGeometry(accessories));
   const group = new Group();
   group.name = 'guessed-roofs';
   let mesh: Mesh | undefined;
-  if (parts.length) {
-    const merged = mergeGeometries(parts, false);
-    for (const p of parts) p.dispose();
+  if (geometries.length) {
+    const merged = mergeGeometries(geometries, false);
+    for (const g of geometries) g.dispose();
     if (merged) {
       mesh = new Mesh(merged, material);
       mesh.castShadow = mesh.receiveShadow = true;
@@ -161,8 +331,10 @@ export function* guessedRoofsSteps(
   return {
     group,
     /** The features without a guessed roof: the roof props go on these. */
-    kept,
-    count: parts.length / 2,
+    kept: features.filter((f) => !roofed.has(f)),
+    count,
+    /** Accessories' triangles. */
+    accessories: accessories.position.length / 9,
     dispose() {
       mesh?.geometry.dispose();
       group.removeFromParent();

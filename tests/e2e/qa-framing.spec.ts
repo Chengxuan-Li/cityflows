@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { lonLatToLocal } from '../../src/geo/projection';
 import type { Vec2 } from '../../src/geo/vec2';
-import { button, pageErrors } from './helpers';
+import { button, pageErrors, toolbarAction } from './helpers';
 
 // TASK-203: opening a city and Fit city frame its boundary in the part of the map the sidebar,
 // inspector and phone sheet leave visible, in 2D and 3D; a showcase camera keeps its pitch and
@@ -20,13 +20,14 @@ async function boundary(page: Page) {
   return geo.boundary!.map(([lon, lat]) => lonLatToLocal(geo, { lon, lat }));
 }
 
-/** The map area left visible (in map pixels: under 900 px the sidebar and inspector float over
- *  its sides, under 600 px the inspector sheet covers its lower part) and where the ring shows. */
+/** The map area left visible (in map pixels: the floating panel and the details panel lie over
+ *  its sides, TASK-531; under 600 px the details sheet covers its lower part) and where the ring
+ *  shows. */
 function framing(page: Page, ring: Vec2[]) {
   return page.evaluate((ring) => {
     const map = document.querySelector('.map-view')!.getBoundingClientRect();
     const area = { left: 0, top: 0, right: map.width, bottom: map.height };
-    for (const panel of document.querySelectorAll('#sidebar, #inspector-column')) {
+    for (const panel of document.querySelectorAll('#side-panel, #inspector-column')) {
       const box = panel.getBoundingClientRect();
       if (Math.min(box.right, map.right) - Math.max(box.left, map.left) < 1) continue;
       if (Math.min(box.bottom, map.bottom) - Math.max(box.top, map.top) < 1) continue;
@@ -112,7 +113,7 @@ async function to3D(page: Page) {
 
 async function open(page: Page) {
   await page.route('https://**/*', (route) => route.abort());
-  await page.goto('/');
+  await page.goto('/?city=freiburg');
   await expect(
     page.getByRole('heading', { name: 'Freiburg im Breisgau', exact: true }),
   ).toBeVisible();
@@ -130,7 +131,6 @@ for (const viewport of [
     const errors = pageErrors(page);
     await page.setViewportSize(viewport);
     await open(page);
-    await expect(page.locator('#inspector-column')).toBeVisible();
     const ring = await boundary(page);
     const middle = {
       x: ring.reduce((sum, p) => sum + p.x, 0) / ring.length,
@@ -147,8 +147,8 @@ for (const viewport of [
     await fit(page);
     await expectFramed(page, ring, true);
 
-    // The sidebar and inspector open and close without moving the city.
-    for (const key of ['s', 'i']) {
+    // The panel's pages open and close without moving the city (TASK-531: S for Show, L for Look).
+    for (const key of ['s', 'l']) {
       const before = await inWindow(page, middle);
       await page.keyboard.press(key);
       await expectStill(page, middle, before);
@@ -183,7 +183,7 @@ for (const viewport of [
     await expectStill(page, fitted.centre, before);
 
     // A city opened in 3D is framed in 3D.
-    await button(page, 'New').click();
+    await (await toolbarAction(page, 'New')).click();
     await page
       .getByRole('dialog', { name: 'New city', exact: true })
       .getByRole('button', { name: 'Freiburg im Breisgau', exact: true })
@@ -194,7 +194,7 @@ for (const viewport of [
   });
 }
 
-test('QA framing Freiburg between the floating sidebar and inspector at 800 px', async ({
+test('QA framing Freiburg between the floating panel and the details at 800 px', async ({
   page,
 }) => {
   const errors = pageErrors(page);
@@ -202,12 +202,13 @@ test('QA framing Freiburg between the floating sidebar and inspector at 800 px',
   await open(page);
   const ring = await boundary(page);
   await page.keyboard.press('s');
-  await expect(page.locator('#sidebar')).toBeVisible();
+  await expect(page.locator('#side-panel')).toBeVisible();
   await fit(page);
   await expectFramed(page, ring, true);
   const map = page.getByLabel('City map', { exact: true });
   await expect(async () => {
-    await map.click({ position: { x: 400 + 200 * Math.random(), y: 300 } });
+    // Left of the floating panel (from x 438 at this width).
+    await map.click({ position: { x: 250 + 150 * Math.random(), y: 300 } });
     await expect(page.locator('#inspector-column .inspector')).toBeVisible({ timeout: 2000 });
   }).toPass();
   await fit(page);

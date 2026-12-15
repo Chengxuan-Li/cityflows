@@ -29,6 +29,7 @@ import {
   Vector2,
   Vector3,
   WebGLRenderer,
+  WebGLRenderTarget,
 } from 'three';
 import { groundFootprint } from './footprint';
 import { MapControls } from 'three/addons/controls/MapControls.js';
@@ -107,7 +108,13 @@ import {
 import type { LonLat } from '../geo/projection';
 import { buildHalos, buildPools, type LightPoint } from './lights';
 import { tramStopSize } from '../render/tram-stops';
-import { buildVegetation, surfaceTexture, treeDetailM, type TreeLook } from './vegetation';
+import {
+  buildVegetation,
+  buildVegetationSteps,
+  surfaceTexture,
+  treeDetailM,
+  type TreeLook,
+} from './vegetation';
 import {
   vegetationClearance,
   vegetationClearanceSteps,
@@ -123,16 +130,17 @@ import {
 import { forgetWalkGeometry } from '../render/walk-geometry';
 import { buildStreet, buildStreetSteps } from './street';
 import { Vehicles3D } from './vehicles';
+import { vehicleRegion } from './vehicle-models';
 import { buildWalkSignals, Walkers3D } from './walkers';
 import { clipGround, groundMesh } from './terrain';
 import { lotGeometry } from './stalls';
 import { stripGeometry } from './strips';
 import { VehicleDetailView, vehicleShadowLayer } from './vehicle-detail';
 import { buildTerrainGround } from './context';
-import { groundTier, setGroundTier } from './ground-depth';
+import { flatOrder, groundTier, setGroundTier } from './ground-depth';
 import { Parking3D } from './parking';
 import { ParkedCars3D } from './parked-cars';
-import { buildWalkSteps } from './walk';
+import { buildWalkSteps, walkLinksIn } from './walk';
 import { buildFootbridgesSteps } from './footbridges';
 import { buildRail, buildRailSteps, pickRail3D } from './rail';
 import { buildTunnels, buildTunnelsSteps, markTrench, skipTrench } from './tunnels';
@@ -188,6 +196,7 @@ import { RoofSnow } from './roof-snow';
 import { looks, type Element } from './style-looks';
 import { crownTwins, type CrownTwins } from './crowns';
 import { guessedRoofsSteps, type guessedRoofs } from './guessed-roofs';
+import { roofRegion } from './roof-finish';
 import { grassPalette, setGrass } from './grass';
 import { groundCoverSteps, groveDensity, modelShrub, type GroundCover } from './ground-cover';
 import { groveTreesSteps } from './groves';
@@ -287,9 +296,24 @@ function disposeObject(root: Object3D) {
 const REFOCUS_BUDGET_MS = 8;
 /** TASK-523: how far in from the focus's edge its buildings start to sink (`fadeToFocus`). */
 const FOCUS_FADE_M = 500;
+/** TASK-523 (Phase E): a place built round the camera draws its first frame from what lies within
+ * this far of the focus's centre (its focus the square out to here and the buildings' fade beyond,
+ * its walk, trees and street furniture this square), the far layer and the ground; the rest of
+ * the focus follows (`completionSteps`). */
+const NEAR_HALF_M = 600;
+/** TASK-523 (Phase E): how long a frame builds the build's second part (`advanceCompletion`): while
+ * the camera moves (or did within `CAMERA_STILL_MS`), a little, so the moving view keeps its
+ * frame rate; while it stands, what the last frame's own work left idle of its interval, less
+ * `COMPLETE_SPARE_MS` (a frame the GPU holds to 33 ms whose own work is 14 ms leaves the page 19 ms
+ * that delay it no further), within these bounds. */
+const COMPLETE_MOVING_MS = 2,
+  COMPLETE_STILL_MS = { least: 2, most: 8 },
+  COMPLETE_SPARE_MS = 2,
+  CAMERA_STILL_MS = 300;
 
 /** `steps`, calling `stage` with each named part as the next begins (the build's heap readings,
- * TASK-523). */
+ * TASK-523). A part runs from its label's first yield to the next label's, so a label names the
+ * work after it: one yielded at a part's end names the next part's time. */
 function* stagedSteps<T>(steps: Steps<T>, stage: (label: string) => void): Steps<T> {
   let last: unknown;
   for (;;) {
@@ -306,6 +330,8 @@ function* stagedSteps<T>(steps: Steps<T>, stage: (label: string) => void): Steps
 /** TASK-523: the longest a slice of a sliced build (`setCityInSlices`) runs before the page gets
  * the thread back. */
 const BUILD_SLICE_MS = 50;
+/** TASK-523 (Phase E): the longest a sliced build waits for its first draw's programs. */
+const PROGRAMS_WAIT_MS = 4000;
 
 /** TASK-523: after each major part of a sliced build, this long with the thread idle, so the
  * collector's incremental and concurrent marking can finish and collect the part's garbage: on
@@ -325,13 +351,36 @@ const restsAfter = (stage: string) =>
   !stage.startsWith('geometry ') ||
   stage === 'geometry context' ||
   stage === 'geometry markings' ||
-  stage === 'geometry signals';
+  stage === 'geometry canopies';
 
 /** The next task: `scheduler.yield` where the browser has it (the slice keeps its place ahead of
  * other queued work), else a zero timeout. */
 const nextTask = () => {
   const scheduler = (globalThis as { scheduler?: { yield?: () => Promise<void> } }).scheduler;
   return scheduler?.yield ? scheduler.yield() : new Promise<void>((done) => setTimeout(done, 0));
+};
+
+/** Unlit surfaces (rail paint, wires, sign faces, pedestrians) under `root` take the light a flat
+ * surface receives, so they darken with the rest of the scene instead of glowing. */
+function tintUnlit(root: Object3D, [r, g, b]: readonly [number, number, number]) {
+  root.traverse((object) => {
+    const material = (object as Partial<Mesh>).material;
+    if (!material) return;
+    for (const m of [material].flat())
+      if ((m instanceof MeshBasicMaterial || m instanceof LineBasicMaterial) && !m.userData.lit) {
+        const base = (m.userData.baseColor ??= m.color.clone()) as Color;
+        m.color.setRGB(base.r * r, base.g * g, base.b * b);
+      }
+  });
+}
+
+/** What makes a tree look differ (casting a shadow is set on the trees as they are). */
+const treeLookKey = (look: TreeLook) => JSON.stringify({ ...look, castShadow: undefined });
+
+/** TASK-523 (Phase E): trees and night light points made before they join the scene. */
+type DetailParts = {
+  trees: { look: TreeLook; vegetation: ReturnType<typeof buildVegetation>; crowns: CrownTwins };
+  night: Scene3D['night'];
 };
 
 /** TASK-523 (test builds): `steps`, logging each step over 50 ms with the build's part under way
@@ -343,7 +392,7 @@ function* loggedSteps<T>(steps: Steps<T>, part: () => string): Steps<T> {
     const ms = performance.now() - start;
     if (ms > 50) console.debug('[3d-step]', part(), String(step.value ?? ''), Math.round(ms));
     if (step.done) return step.value;
-    yield;
+    yield step.value;
   }
 }
 
@@ -375,6 +424,43 @@ type FocusParts = {
     placementMs: number;
     streetMs: number;
   };
+  /** Phase E: made before the swap, so the swap only puts them in. */
+  made: DetailParts;
+};
+
+/** TASK-529: the parts of a 3D city build (`Scene3D.buildCity`), in order. */
+export const cityParts = [
+  'roads',
+  'rail',
+  'stations',
+  'bus stops and airfield',
+  'overhead lines and parking',
+  'footpaths',
+  'trees',
+  'street furniture',
+  'buildings',
+  'signals',
+  'the ground',
+  'labels',
+];
+/** TASK-529: the part of `cityParts` that begins at a label the build yields (`citySteps`)... */
+const CITY_PART_AT: Record<string, number> = {
+  released: 0,
+  'track detail': 2,
+  'bus stop places': 3,
+  airside: 4,
+  'walk signals': 9,
+};
+/** ...and the one that begins once a stage of the build has ended (`citySteps`'s `stage`). */
+const CITY_PART_AFTER: Record<string, number> = {
+  start: 0,
+  geometry: 1,
+  rail: 2,
+  'transit, airside, parking': 5,
+  footbridges: 6,
+  details: 8,
+  water: 10,
+  labels: 11,
 };
 
 export class Scene3D {
@@ -467,6 +553,9 @@ export class Scene3D {
   private renderedSource: CityGeometry | undefined;
   /** When the last focus swap ended: the frame after it is timed (`afterSwapMs`). */
   private swappedAt: number | undefined;
+  /** TASK-523 (Phase E): the rest of the walk, the trees and the street furniture, built after the
+   * first frame (`completionSteps`). */
+  private completion: Steps<void> | undefined;
   private refocus:
     | {
         focus: Focus;
@@ -737,6 +826,11 @@ export class Scene3D {
 
   setCity(city: CompiledCity, source: CityGeometry, terrainEnabled = this.terrainEnabled) {
     finish(this.citySteps(city, source, terrainEnabled));
+    const completion = this.completion;
+    if (completion) {
+      finish(completion);
+      if (this.completion === completion) this.completion = undefined;
+    }
   }
 
   /** TASK-523: `setCity` a slice at a time, `sliceMs` a task, yielding to the page between: on the
@@ -759,7 +853,17 @@ export class Scene3D {
       stage = this.buildStage;
     for (;;) {
       if (cancelled()) return false;
-      if (advance(steps, sliceMs)) return true;
+      if (advance(steps, sliceMs)) {
+        // The programs the first draw takes, for up to `PROGRAMS_WAIT_MS` (`citySteps`).
+        const ready = this.programsReady;
+        this.programsReady = undefined;
+        if (ready)
+          await Promise.race([
+            ready,
+            new Promise<void>((done) => setTimeout(done, PROGRAMS_WAIT_MS)),
+          ]);
+        return !cancelled();
+      }
       if (
         this.buildStage !== stage &&
         restsAfter(this.buildStage) &&
@@ -774,8 +878,117 @@ export class Scene3D {
     }
   }
 
+  /** TASK-529: `setCity` a part at a time, for the loading screen. It yields the name of each part
+   * in `cityParts` as that part begins (read off the build's own stages, `citySteps`), and nothing
+   * (`undefined`) within a part; the caller spreads it over frames. Nothing else may be asked of
+   * the view between its yields. `precompile`: it ends once the programs the first draw takes are
+   * compiled (`programsReady`, for up to `PROGRAMS_WAIT_MS`). As with `setCityInSlices`, the rest
+   * of a focus is built after, a few milliseconds a frame (`advanceCompletion`).
+   *
+   * TASK-523 (Phase E): a number is a rest, the milliseconds the caller leaves the thread idle
+   * before asking for more: `setCityInSlices`'s rests after its parts (`restsAfter`), so the
+   * collector can take each part's garbage, and 0 (the frame's slice ends) while it waits for the
+   * programs, which compile off the thread. */
+  *buildCity(
+    city: CompiledCity,
+    source: CityGeometry,
+    terrainEnabled = this.terrainEnabled,
+    precompile = false,
+  ): Generator<string | number | undefined> {
+    let part = -1;
+    const begin = (index: number | undefined) => {
+      if (index === undefined || index <= part) return undefined;
+      part = index;
+      return cityParts[index];
+    };
+    const steps =
+      import.meta.env.MODE === 'test'
+        ? loggedSteps(this.citySteps(city, source, terrainEnabled), () => this.buildStage)
+        : this.citySteps(city, source, terrainEnabled);
+    const idleMs = buildIdleMs();
+    let rested = 0,
+      stage = this.buildStage;
+    for (;;) {
+      const step = steps.next();
+      if (step.done) break;
+      yield begin(
+        Math.max(
+          typeof step.value === 'string' ? (CITY_PART_AT[step.value] ?? -1) : -1,
+          CITY_PART_AFTER[this.buildStage] ?? -1,
+        ),
+      );
+      if (
+        this.buildStage !== stage &&
+        restsAfter(this.buildStage) &&
+        idleMs > 0 &&
+        rested < BUILD_IDLE_TOTAL_MS
+      ) {
+        const ms = Math.min(idleMs, BUILD_IDLE_TOTAL_MS - rested);
+        rested += ms;
+        yield ms;
+      }
+      stage = this.buildStage;
+    }
+    const ready = this.programsReady;
+    this.programsReady = undefined;
+    if (!precompile || !ready) return;
+    let compiled = false;
+    const done = () => (compiled = true);
+    void Promise.race([ready, new Promise<void>((end) => setTimeout(end, PROGRAMS_WAIT_MS))]).then(
+      done,
+      done,
+    );
+    while (!compiled) yield 0;
+  }
+
+  /** TASK-523 (Phase E): the programs requested at the build's end (`citySteps`). */
+  private programsReady: Promise<unknown> | undefined;
+
   /** The part of the build under way (`setCityInSlices`), for the page's progress line. */
   buildStage = '';
+  /** TASK-523 (Phase E): the part of the completion under way, for test builds' step log. */
+  private completionPart = '';
+
+  /** TASK-523 (Phase E): the build's second part (`completionSteps`), a few milliseconds a frame
+   * (`COMPLETE_MOVING_MS`, `COMPLETE_STILL_MS`) while the 3D view draws (so not in 2D), after any refocus under way; dropped if another build
+   * starts. */
+  private advanceCompletion(now: number) {
+    this.completionMs = 0;
+    const completion = this.completion;
+    // Not in the frame that compiles (the build's first): that frame is the first one seen.
+    if (!completion || this.refocus || this.compilePending) return;
+    const moving = now - this.cameraMovedMs < CAMERA_STILL_MS;
+    const budget = moving
+      ? COMPLETE_MOVING_MS
+      : Math.min(
+          COMPLETE_STILL_MS.most,
+          Math.max(
+            COMPLETE_STILL_MS.least,
+            this.frameIntervalMs - this.frameWorkMs - COMPLETE_SPARE_MS,
+          ),
+        );
+    if (advance(completion, budget) && this.completion === completion) this.completion = undefined;
+    this.completionMs = performance.now() - now;
+    this.invalidate();
+  }
+
+  /** TASK-523 (Phase E): when the camera last moved, and the last frame's own work (without the
+   * completion's), for the completion's budget. */
+  private cameraMovedMs = -Infinity;
+  private cameraPose = '';
+  private frameWorkMs = 0;
+  /** From the last frame's start to this one's. */
+  private frameIntervalMs = 0;
+  private lastFrameStartMs = -Infinity;
+  private completionMs = 0;
+
+  /** Notes the moment the camera moved, if it did since the last frame. */
+  private noteCameraMove(now: number) {
+    const { position: p, quaternion: q } = this.camera;
+    const pose = `${p.x},${p.y},${p.z},${q.x},${q.y},${q.z},${q.w}`;
+    if (pose !== this.cameraPose) this.cameraMovedMs = now;
+    this.cameraPose = pose;
+  }
 
   private *citySteps(
     city: CompiledCity,
@@ -824,9 +1037,13 @@ export class Scene3D {
     yield 'released';
     this.city = city;
     // TASK-523: a place compiled by detail is built round the camera (render/focus.ts).
-    this.focus = city.detail ? focusAround(this.focusAim()) : undefined;
+    const whole = city.detail ? focusAround(this.focusAim()) : undefined;
+    // TASK-523 (Phase E): what lies near the camera first (`NEAR_HALF_M`); the whole focus after.
+    this.focus = whole && focusAround(whole.centre, NEAR_HALF_M + FOCUS_FADE_M);
     if (this.focus)
       this.canvas.dataset.focus = `${this.focus.centre.x.toFixed(0)},${this.focus.centre.y.toFixed(0)}`;
+    const near = whole && focusAround(whole.centre, NEAR_HALF_M);
+    this.canvas.dataset.complete = String(!near);
     const renderedSource = withRoundaboutIslands(
       this.terrainEnabled ? source : { ...source, terrain: undefined },
     );
@@ -846,9 +1063,16 @@ export class Scene3D {
     yield;
     const terrain = geometry.heights.terrain;
     this.platformPools = [];
-    this.rail = yield* buildRailSteps(city, renderedSource, geometry.heights);
+    // Its parts' heap and time too, as the geometry's.
+    this.rail = yield* stagedSteps(
+      buildRailSteps(city, renderedSource, geometry.heights),
+      (label) => stage(`rail ${label}`),
+    );
     yield;
-    this.tunnels = yield* buildTunnelsSteps(city, geometry.heights, this.rail.heights);
+    this.tunnels = yield* stagedSteps(
+      buildTunnelsSteps(city, geometry.heights, this.rail.heights),
+      (label) => stage(`tunnels ${label}`),
+    );
     const cutting = this.rail.group.getObjectByName('rail cutting footprint');
     if (cutting) markTrench(cutting as Mesh);
     this.opensGround = this.tunnels.opensGround || this.rail.opensGround;
@@ -956,10 +1180,13 @@ export class Scene3D {
     this.parking.setCounts(this.parkingCounts);
     this.content.add(this.parking.group);
     yield 'parking';
+    const region = vehicleRegion(source);
+    this.vehicles.setRegion(region);
     this.parkedCars = new ParkedCars3D(
       city,
       geometry.heights,
-      this.vehicles.modelGeometries,
+      this.vehicles.models,
+      region,
       this.focus,
     );
     this.parkedCars.group.visible = this.parkedVisible;
@@ -988,15 +1215,30 @@ export class Scene3D {
     stage('transit, airside, parking');
     yield;
     this.addSurfaces(city, geometry);
-    const walk = yield* buildWalkSteps(city, renderedSource, geometry.heights, this.tunnels.rings);
+    const walk = yield* buildWalkSteps(
+      city,
+      renderedSource,
+      geometry.heights,
+      this.tunnels.rings,
+      near && walkLinksIn(city, near),
+    );
     this.walk = {
       sidewalks: add(walk.sidewalks, this.palette.walk.sidewalk, false),
       footways: add(walk.footways, this.palette.walk.footway, false),
       steps: add(walk.steps, this.palette.walk.steps, false),
     };
+    this.walk.sidewalks.renderOrder = this.walk.footways.renderOrder = flatOrder.walk;
+    this.walk.steps.renderOrder = flatOrder.walkSteps;
     stage('walk');
     yield;
-    const footbridges = yield* buildFootbridgesSteps(city, renderedSource, geometry.heights);
+    // TASK-523 (Phase E): what is in the scene so far uploaded now, a share a step, so the GPU
+    // process takes it in while the rest is built rather than in the first frame.
+    yield* this.uploadBuiltSteps();
+    stage('uploads');
+    const footbridges = yield* stagedSteps(
+      buildFootbridgesSteps(city, renderedSource, geometry.heights),
+      (label) => stage(`footbridges ${label}`),
+    );
     this.footbridges = footbridges.group;
     this.bankCuts = footbridges.opensGround;
     this.inBankCut = footbridges.inCut;
@@ -1013,18 +1255,22 @@ export class Scene3D {
       source,
       renderedSource,
       geometry,
-      yield* this.detailSteps(city, source, renderedSource, geometry, this.focus),
+      // Placed in the whole focus, as it will be (placement caps its counts), and kept near.
+      yield* this.detailSteps(city, source, renderedSource, geometry, whole, near),
     );
     stage('details');
     yield;
     const lots = lotGeometry(city, renderedSource, terrain);
     yield;
     this.lotSurface = add(lots.surface, this.palette.context.parking, false);
+    setGroundTier(this.lotSurface.material, groundTier.lots);
     if (this.opensGround) skipTrench(this.lotSurface.material);
     const strips = stripGeometry(city, renderedSource, geometry.heights);
     this.stripSurface = add(strips.surface, style.context.parking, false);
-    add(strips.paint, style.stall, false);
+    this.stripSurface.renderOrder = flatOrder.strip;
+    add(strips.paint, style.stall, false).renderOrder = flatOrder.stripPaint;
     this.parkingStalls = add(lots.paint, style.stall, false);
+    this.parkingStalls.renderOrder = flatOrder.stallPaint;
     this.parkingStalls.visible = this.parkingStallsVisible;
     this.canvas.dataset.parkingStalls = String(
       this.parkingStallsVisible
@@ -1035,15 +1281,35 @@ export class Scene3D {
     yield;
     const wide = this.wideSurroundings();
     const wideGround = wide ? yield* this.wideGroundSteps() : undefined;
+    stage('wide ground');
     yield 'wide ground';
     const farWater = wide
       ? yield* buildFarWaterSteps(renderedSource.context?.features ?? [], this.palette)
       : undefined;
+    stage('far water');
     yield 'far water';
     this.addGround(geometry, false, wideGround, farWater);
     stage('ground');
     yield;
-    if (this.focus) yield* this.addFarSteps(city, renderedSource, geometry);
+    yield* this.uploadBuiltSteps();
+    // TASK-523 (Phase E): most of the scene is in, in its light: its programs compile in the
+    // background (KHR_parallel_shader_compile) while the far layer, the water and the labels are
+    // built, so the first frame does not wait on them.
+    this.lightKey = '';
+    this.applyLight();
+    this.standardHaze();
+    void this.compileInBackground('build');
+    // A drawn style's variants of what is made so far, compiled while the rest is built; those of
+    // what joins later at the build's end.
+    const drawnAtGround = this.styles.style;
+    const styled: Promise<unknown>[] = [];
+    if (drawnAtGround !== 'standard')
+      styled.push(this.styles.prepare(this.scene, this.scene, drawnAtGround, this.styleParts()));
+    const atGround = new Set([...this.scene.children, ...this.content.children]);
+    yield;
+    if (this.focus) yield* this.addFarSteps(city, renderedSource, geometry, stage);
+    // Until the second part, the far lamps light all but the near street lamps' square.
+    if (near) this.far?.lamps.setHole(near);
     stage('far');
     yield;
     this.walkSignals = buildWalkSignals(city, geometry.heights);
@@ -1127,6 +1393,7 @@ export class Scene3D {
     this.updateLabelDataset();
     stage('labels');
     yield;
+    yield* this.uploadBuiltSteps();
     this.signalCity = city;
     this.lastSignalKey = '';
     this.setSignals(0);
@@ -1141,10 +1408,149 @@ export class Scene3D {
     this.applyCasters();
     this.lightKey = '';
     this.applyLight();
+    // TASK-523 (Phase E): every program the first draw takes, its own and the water reflection's,
+    // in the view's haze, compiled in parallel before it (`setCityInSlices` waits for them): the
+    // draw alone compiled them one at a time, 0.4 s on the region.
+    // The water's look as the draw sets it: the reflection's programs only where it draws one.
+    this.camera.updateMatrixWorld();
+    this.updateWater(this.standardHaze().plain, performance.now());
+    // A drawn style's own variants too (a new viewer's first is the model city's): the draw asked
+    // for them all at once.
+    const drawn = this.styles.style;
+    if (drawn !== 'standard') {
+      // The style changed meanwhile: all of it; else what joined since the ground.
+      const later =
+        drawn === drawnAtGround
+          ? [...this.scene.children, ...this.content.children].filter((o) => !atGround.has(o))
+          : [this.scene];
+      const parts = this.styleParts();
+      for (const object of later)
+        styled.push(this.styles.prepare(object, this.scene, drawn, parts));
+    }
+    this.programsReady = Promise.all([
+      this.compileInBackground('end', this.waterLook.scene),
+      ...styled,
+    ]);
     this.compilePending = true;
     stage('end');
     if (stages.length) this.canvas.dataset.buildStages = JSON.stringify(stages);
     this.built = true;
+    if (near && whole && this.focus) {
+      const completion = this.completionSteps(
+        city,
+        source,
+        renderedSource,
+        geometry,
+        this.focus,
+        whole,
+        (name) => {
+          stage(name);
+          this.canvas.dataset.buildStages = JSON.stringify(stages);
+        },
+      );
+      // Test builds log its steps over 50 ms, as the first part's (`loggedSteps`).
+      this.completion =
+        import.meta.env.MODE === 'test'
+          ? loggedSteps(completion, () => 'completion ' + this.completionPart)
+          : completion;
+    }
+  }
+
+  /** TASK-523 (Phase E): what the first frame left out, built after it and swapped in, nearest
+   * first: the whole focus (as a refocus builds it: geometry, water, labels, trees and street
+   * furniture), then the whole walk. Near the camera each is what was drawn (`NEAR_HALF_M`); beyond,
+   * it appears. */
+  private *completionSteps(
+    city: CompiledCity,
+    source: CityGeometry,
+    renderedSource: CityGeometry,
+    geometry: NonNullable<Scene3D['geometry']>,
+    first: Focus,
+    whole: Focus,
+    stage: (name: string) => void,
+  ): Steps<void> {
+    this.completionPart = 'focus';
+    const parts = yield* this.focusSteps(city, source, renderedSource, whole, geometry.heights);
+    // A refocus meanwhile has drawn its own.
+    if (this.focus === first && this.geometry === geometry) {
+      this.completionPart = 'swap focus';
+      this.swapFocus(whole, parts, focusAround(whole.centre, NEAR_HALF_M));
+    }
+    stage('complete focus');
+    yield;
+    this.completionPart = 'walk';
+    // A link's shape at a time, none kept: the walk's obstacles go with the last of them.
+    const walk = yield* buildWalkSteps(
+      city,
+      renderedSource,
+      geometry.heights,
+      this.tunnels?.rings ?? [],
+      undefined,
+      true,
+    );
+    forgetWalkGeometry(city);
+    yield;
+    yield* this.uploadSteps(Object.values(walk));
+    this.completionPart = 'swap walk';
+    this.swapWalk(walk);
+    stage('complete walk');
+    this.canvas.dataset.complete = 'true';
+  }
+
+  /** TASK-523 (Phase E): a focus's trees and night light points, made a step each beside the scene,
+   * and their programs requested, so its swap (`swapFocus`) only puts them in. */
+  private *detailPartsSteps(
+    geometry: NonNullable<Scene3D['geometry']>,
+    prepared: ReturnType<Scene3D['detailSteps']> extends Steps<infer T> ? T : never,
+  ): Steps<DetailParts> {
+    const look = this.currentTreeLook();
+    const terrain = geometry.heights.terrain;
+    const vegetation = yield* buildVegetationSteps(
+      prepared.trees,
+      (p) => terrain.groundAt(p.x, p.y),
+      look,
+    );
+    yield 'vegetation';
+    const crowns = crownTwins(vegetation.group, look.season === 'winter');
+    yield 'crowns';
+    const night = yield* this.makeNightSteps(geometry, prepared.street);
+    yield 'night';
+    yield* this.warmProgramsSteps('focus details', [
+      prepared.street.group,
+      vegetation.group,
+      ...Object.values(night),
+    ]);
+    return { trees: { look, vegetation, crowns }, night };
+  }
+
+  /** TASK-523 (Phase E): the whole walk for the walk near the camera, in the same meshes. */
+  private swapWalk(walk: {
+    sidewalks: BufferGeometry;
+    footways: BufferGeometry;
+    steps: BufferGeometry;
+  }) {
+    if (!this.walk) {
+      for (const g of Object.values(walk)) g.dispose();
+      return;
+    }
+    // The old disposed after the next draw, which no longer has them.
+    for (const key of ['sidewalks', 'footways', 'steps'] as const) {
+      const old = this.walk[key].geometry;
+      this.disposeLater(() => old.dispose());
+      this.walk[key].geometry = walk[key];
+    }
+    // What is made from the walk's paving is made again.
+    const banks = this.snowBanks;
+    if (banks) {
+      banks.group.removeFromParent();
+      this.disposeLater(() => banks.dispose());
+      this.snowBanks = undefined;
+    }
+    this.drain?.reset();
+    this.drainFrom = undefined;
+    this.shadowView = '';
+    this.surfacesMarkedMs = -Infinity;
+    this.invalidate();
   }
 
   /** TASK-523: once the camera's target is `FOCUS_MOVE_M` from the focus, builds the geometry
@@ -1237,11 +1643,33 @@ export class Scene3D {
       this.detailSteps(city, source, rendered, geometry, focus),
       longest,
     );
+    const made = yield* timedSteps('made', this.detailPartsSteps(geometry, details), longest);
+    // Phase E: uploaded before the swap, which then puts them in without a long frame.
+    yield* timedSteps(
+      'uploads',
+      this.uploadSteps([
+        geometry.surfaces,
+        geometry.slabs,
+        geometry.markings,
+        geometry.crossings,
+        geometry.places,
+        this.buildingDetails ? geometry.context.detailedBuildings : geometry.context.buildings,
+        ...(geometry.airside ?? []).map((a) => a.geometry),
+        water?.body,
+        water?.footprint,
+        water?.surface,
+        details.street.group,
+        made.trees.vegetation.group,
+        ...Object.values(made.night ?? {}),
+      ]),
+      longest,
+    );
     this.canvas.dataset.refocusSteps = JSON.stringify(longest);
-    return { geometry, palette, water, labels, details };
+    return { geometry, palette, water, labels, details, made };
   }
 
-  private swapFocus(focus: Focus, parts: FocusParts) {
+  /** With `keep` (Phase E's completion), the labels placed in that square stay where they are. */
+  private swapFocus(focus: Focus, parts: FocusParts, keep?: Focus) {
     const { geometry } = parts;
     const start = performance.now();
     // Where the swap's time goes (bench/region-perf.ts reads `swapStages`).
@@ -1267,7 +1695,7 @@ export class Scene3D {
     this.updateParkedDataset();
     this.addSurfaces(city, geometry);
     lap('surfaces');
-    this.addDetails(city, source, renderedSource, geometry, parts.details);
+    this.addDetails(city, source, renderedSource, geometry, parts.details, parts.made);
     lap('details');
     this.addGround(geometry, true);
     lap('ground');
@@ -1283,16 +1711,24 @@ export class Scene3D {
     this.applyWater();
     lap('water');
     this.setBelowGround(this.belowGround);
-    this.labels.apply(parts.labels);
+    this.labels.apply(parts.labels, keep);
     this.updateLabelDataset();
     lap('labels');
     this.lastSignalKey = '';
     this.collectFurniture();
     this.applyCasters();
-    this.lightKey = '';
-    this.applyLight();
+    // TASK-523 (Phase E): the light as `applyLight` sets it, on the new parts alone; the rest of
+    // the scene has it already. Their programs were requested as they were made (`focusSteps`),
+    // so the next frame compiles none of the scene's again.
+    const light = this.light;
+    for (const object of this.focused) tintUnlit(object, light.ambient);
+    if (this.water)
+      for (const mesh of [this.water.body, this.water.footprint, this.water.surface])
+        tintUnlit(mesh, light.ambient);
+    if (this.buildings) setBuildingLights(this.buildings.material, light.windows, light.windowGlow);
+    this.lightStreet(light);
+    if (this.night) this.far?.lamps.setLevel(light.lamps, this.streetLightsVisible);
     lap('light');
-    this.compilePending = true;
     this.shadowView = '';
     this.invalidate();
     this.canvas.dataset.swapMs = (performance.now() - start).toFixed(1);
@@ -1300,25 +1736,32 @@ export class Scene3D {
     this.swappedAt = performance.now();
   }
 
-  /** Drops the focus's objects (`swapFocus`). */
+  /** Drops the focus's objects (`swapFocus`): out of the scene now, disposed of once the next
+   * frame is drawn (TASK-523, Phase E: the swap's own time). */
   private disposeFocused() {
     this.disposeStyleExtras();
     this.disposeCrops();
+    const later: (() => void)[] = [];
     if (this.geometry && this.buildings) {
       const context = this.geometry.context;
-      (this.buildings.geometry === context.buildings
-        ? context.detailedBuildings
-        : context.buildings
-      ).dispose();
+      const other =
+        this.buildings.geometry === context.buildings
+          ? context.detailedBuildings
+          : context.buildings;
+      later.push(() => other.dispose());
     }
     for (const object of this.focused.splice(0)) {
       object.removeFromParent();
-      disposeObject(object);
+      later.push(() => disposeObject(object));
     }
-    this.removeWater();
+    this.removeWater(later);
+    this.disposeLater(() => {
+      for (const dispose of later) dispose();
+    });
   }
 
-  private removeWater() {
+  /** Takes the water out; its disposal into `later` when given. */
+  private removeWater(later?: (() => void)[]) {
     if (!this.water) return;
     for (const mesh of [
       this.water.body,
@@ -1327,8 +1770,12 @@ export class Scene3D {
       ...(this.water.surface.children as Mesh<BufferGeometry, MeshLambertMaterial>[]),
     ]) {
       mesh.removeFromParent();
-      mesh.geometry.dispose();
-      mesh.material.dispose();
+      const dispose = () => {
+        mesh.geometry.dispose();
+        mesh.material.dispose();
+      };
+      if (later) later.push(dispose);
+      else dispose();
     }
     this.water = undefined;
   }
@@ -1365,7 +1812,9 @@ export class Scene3D {
     const terrain = geometry.heights.terrain;
     // Large airfields share the same opaque asphalt texture across road surfaces. Drawing
     // an untextured copy underneath repeats the entire road and its shadow pass.
-    if (!city.airside) this.addFocusMesh(geometry.surfaces, style.asphalt, !terrain.grid);
+    if (!city.airside)
+      this.addFocusMesh(geometry.surfaces, style.asphalt, !terrain.grid).renderOrder =
+        flatOrder.road;
     if (terrain.grid) {
       // Ground asphalt cannot cast a useful shadow onto itself. Only decks and
       // raised approaches enter the shadow pass; their visible mesh is unchanged.
@@ -1392,6 +1841,154 @@ export class Scene3D {
     }
     const asphalt = this.addFocusMesh(geometry.surfaces, style.asphalt, !terrain.grid);
     asphalt.material.map = surfaceTexture('asphalt');
+    asphalt.renderOrder = flatOrder.road;
+  }
+
+  /** TASK-523 (Phase E): geometry made beside the drawn scene, to be uploaded to the GPU a share
+   * a frame before it joins the scene (`uploadSteps`): uploaded in the frame that first drew it,
+   * a whole focus held that frame 150 ms or more on the region. */
+  private uploads: (BufferGeometry | InstancedMesh)[] = [];
+  private uploadScene: Scene | undefined;
+
+  /** TASK-523 (Phase E): the scene's geometry not uploaded yet, uploaded a share a step during the
+   * build (which draws no frame meanwhile). */
+  private *uploadBuiltSteps() {
+    const parts: (BufferGeometry | InstancedMesh)[] = [];
+    this.content.traverse((o) => {
+      const item =
+        o instanceof InstancedMesh
+          ? o
+          : (o as Mesh).geometry instanceof BufferGeometry
+            ? (o as Mesh).geometry
+            : undefined;
+      if (!item || this.builtUploads.has(item)) return;
+      this.builtUploads.add(item);
+      parts.push(item);
+    });
+    this.uploads.push(...parts);
+    // Nothing else queues uploads during the build (a refocus waits for it).
+    while (this.uploads.length) {
+      this.uploadSome();
+      yield 'uploads';
+    }
+  }
+  private builtUploads = new WeakSet<BufferGeometry | InstancedMesh>();
+
+  /** Queues `parts`' geometry for upload and waits, a frame a step, until it is all uploaded. */
+  private *uploadSteps(
+    parts: readonly (Object3D | BufferGeometry | undefined)[],
+  ): Generator<string, void, unknown> {
+    const queue = new Set<BufferGeometry | InstancedMesh>();
+    const take = (item: BufferGeometry | InstancedMesh) => {
+      if (queue.has(item)) return;
+      queue.add(item);
+      // One disposed of meanwhile (a refocus dropped this focus) is not uploaded again.
+      const geometry = item instanceof InstancedMesh ? item.geometry : item;
+      geometry.addEventListener('dispose', () => {
+        const at = this.uploads.indexOf(item);
+        if (at >= 0) this.uploads.splice(at, 1);
+      });
+    };
+    for (const part of parts) {
+      if (!part) continue;
+      if (part instanceof BufferGeometry) take(part);
+      else
+        part.traverse((o) => {
+          if (o instanceof InstancedMesh) take(o);
+          else if ((o as Mesh).geometry instanceof BufferGeometry) take((o as Mesh).geometry);
+        });
+    }
+    this.uploads.push(...queue);
+    while (queue.size && [...queue].some((item) => this.uploads.includes(item))) yield 'uploads';
+  }
+
+  /** Draws the next share of `uploads` with nothing written (no colour, no depth), so three
+   * uploads their buffers now; up to 8 MB a frame. */
+  private uploadSome() {
+    const scene = (this.uploadScene ??= new Scene());
+    scene.overrideMaterial ??= new MeshBasicMaterial({
+      colorWrite: false,
+      depthWrite: false,
+      depthTest: false,
+    });
+    let bytes = 0;
+    while (this.uploads.length && bytes < 8e6) {
+      const item = this.uploads.shift()!;
+      const geometry = item instanceof InstancedMesh ? item.geometry : item;
+      let proxy: Mesh;
+      if (item instanceof InstancedMesh) {
+        const instanced = new InstancedMesh(geometry, undefined, item.count);
+        instanced.instanceMatrix = item.instanceMatrix;
+        instanced.instanceColor = item.instanceColor;
+        proxy = instanced;
+      } else proxy = new Mesh(geometry);
+      proxy.frustumCulled = false;
+      scene.add(proxy);
+      for (const attribute of [
+        ...Object.values(geometry.attributes),
+        ...(geometry.index ? [geometry.index] : []),
+      ])
+        bytes += (attribute.array as ArrayLike<number> & { byteLength?: number }).byteLength ?? 0;
+    }
+    const autoClear = this.renderer.autoClear;
+    this.renderer.autoClear = false;
+    this.renderer.render(scene, this.camera);
+    this.renderer.autoClear = autoClear;
+    scene.clear();
+  }
+
+  /** TASK-523 (Phase E): compiles the scene's programs in the background, and with `reflected`
+   * those it draws into a render target (the water's reflection: linear colour, no tone curve);
+   * resolves once they are ready. Test builds log how many it made and when. */
+  private compileInBackground(label: string, reflected = false): Promise<unknown> {
+    const start = performance.now();
+    const before = this.renderer.info.programs?.length ?? 0;
+    const programs = [this.renderer.compileAsync(this.scene, this.camera)];
+    if (reflected) {
+      // The programs are made as the compile is asked for (its waiting alone is deferred).
+      const target = new WebGLRenderTarget(1, 1);
+      const previous = this.renderer.getRenderTarget();
+      this.renderer.setRenderTarget(target);
+      programs.push(this.renderer.compileAsync(this.scene, this.camera));
+      this.renderer.setRenderTarget(previous);
+      target.dispose();
+    }
+    const compiling = Promise.all(programs);
+    if (import.meta.env.MODE !== 'test') return compiling;
+    const issued = performance.now() - start;
+    void compiling.then(() =>
+      console.debug(
+        '[3d-programs]',
+        'background ' + label,
+        Math.round(issued),
+        Math.round(performance.now() - start),
+        before,
+        this.renderer.info.programs?.length ?? 0,
+      ),
+    );
+    return compiling;
+  }
+
+  /** Phase E (TASK-523): requests the programs of parts about to join the drawn scene, a part a
+   * step, so that the frame they join does not compile them. */
+  private *warmProgramsSteps(label: string, parts: readonly Object3D[]) {
+    let busy = 0;
+    const before = this.renderer.info.programs?.length ?? 0;
+    for (const part of parts) {
+      if (!part.visible) continue;
+      const start = performance.now();
+      this.renderer.compile(part, this.camera, this.scene);
+      busy += performance.now() - start;
+      yield;
+    }
+    if (import.meta.env.MODE === 'test')
+      console.debug(
+        '[3d-programs]',
+        label,
+        Math.round(busy),
+        before,
+        this.renderer.info.programs?.length ?? 0,
+      );
   }
 
   /** Trees, street furniture, night lights, slabs and paint. */
@@ -1403,6 +2000,8 @@ export class Scene3D {
     renderedSource: CityGeometry,
     geometry: NonNullable<Scene3D['geometry']>,
     focus: Focus | undefined,
+    /** TASK-523 (Phase E): only those within this part of `focus`, placed as for `focus`. */
+    keep: Focus | undefined = focus,
   ) {
     const placementStart = performance.now();
     // TASK-523: the 2D view's placement covers its detail area; a focus reaching beyond it places
@@ -1419,7 +2018,7 @@ export class Scene3D {
       within
         ? yield* placeDetailsSteps(city, source, detail)
         : yield* placeDetailsInSteps(city, source, focus),
-      focus,
+      keep,
     );
     yield 'placed';
     // TASK-509: none in a rail cutting, where the ground is open; none reaching a track bed.
@@ -1444,6 +2043,28 @@ export class Scene3D {
     renderedSource: CityGeometry,
     geometry: NonNullable<Scene3D['geometry']>,
     prepared = finish(this.detailSteps(city, source, renderedSource, geometry, this.focus)),
+    made?: DetailParts,
+  ) {
+    this.addDetailParts(geometry, prepared, made);
+    reflect(this.addFocusMesh(geometry.slabs, 0x899b99));
+    const paint = this.addFocusMesh(geometry.markings, 0xffffff, false);
+    paint.material.vertexColors = true;
+    thinPaint(paint.material);
+    paint.renderOrder = flatOrder.markings;
+    const crossings = this.addFocusMesh(
+      geometry.crossings,
+      markingThemes[cityMarkingTheme(source)].colors.stop,
+      false,
+    );
+    crossings.renderOrder = flatOrder.crossings;
+    this.paint = [paint, crossings];
+  }
+
+  /** The trees, street furniture and night lights of `addDetails`. */
+  private addDetailParts(
+    geometry: NonNullable<Scene3D['geometry']>,
+    prepared: ReturnType<Scene3D['detailSteps']> extends Steps<infer T> ? T : never,
+    made?: DetailParts,
   ) {
     const terrain = geometry.heights.terrain;
     const { details, trees, street } = prepared;
@@ -1454,16 +2075,45 @@ export class Scene3D {
     this.canvas.dataset.treeCap = String(placed.capped);
     this.trees = { trees, groundAt: (p) => terrain.groundAt(p.x, p.y) };
     this.treeLook = '';
-    this.buildTrees();
+    if (made) this.attachTrees(made.trees);
+    else this.buildTrees();
     this.streetCounts = details.street.counts;
     this.canvas.dataset.streetCounts = JSON.stringify(details.street.counts);
     this.canvas.dataset.streetPlacementMs = String(prepared.streetMs);
     this.street = street;
     this.addFocused(street.group);
-    this.night = {
-      lampPools: buildPools(street.lampLights.map((l) => l.pool)),
-      lampHalos: buildHalos(street.lampLights.map((l) => l.halo)),
-      platformPools: buildPools(this.platformPools),
+    this.night = made?.night ?? this.makeNight(geometry, street);
+    for (const mesh of Object.values(this.night)) this.addFocused(mesh);
+    // The drawn styles' water draws the street lamps out into streaks after dark.
+    reflectInStyles(street.heads, this.night.lampHalos);
+    this.canvas.dataset.nightLights = JSON.stringify(
+      Object.fromEntries(Object.entries(this.night).map(([key, mesh]) => [key, mesh.count])),
+    );
+  }
+
+  /** The night's light points: the focus's lamps, platforms and signals. */
+  private makeNight(
+    geometry: NonNullable<Scene3D['geometry']>,
+    street: { lampLights: readonly { pool: LightPoint; halo: LightPoint }[] },
+  ) {
+    return finish(this.makeNightSteps(geometry, street));
+  }
+
+  /** `makeNight` a kind of light a step (TASK-523, Phase E). */
+  private *makeNightSteps(
+    geometry: NonNullable<Scene3D['geometry']>,
+    street: { lampLights: readonly { pool: LightPoint; halo: LightPoint }[] },
+  ) {
+    const lampPools = buildPools(street.lampLights.map((l) => l.pool));
+    yield 'lamp pools';
+    const lampHalos = buildHalos(street.lampLights.map((l) => l.halo));
+    yield 'lamp halos';
+    const platformPools = buildPools(this.platformPools);
+    yield 'platform pools';
+    return {
+      lampPools,
+      lampHalos,
+      platformPools,
       signalHalos: buildHalos(
         geometry.heads.map((head) => ({
           x: head.x,
@@ -1474,24 +2124,6 @@ export class Scene3D {
         })),
       ),
     };
-    for (const mesh of Object.values(this.night)) this.addFocused(mesh);
-    // The drawn styles' water draws the street lamps out into streaks after dark.
-    reflectInStyles(street.heads, this.night.lampHalos);
-    this.canvas.dataset.nightLights = JSON.stringify(
-      Object.fromEntries(Object.entries(this.night).map(([key, mesh]) => [key, mesh.count])),
-    );
-    reflect(this.addFocusMesh(geometry.slabs, 0x899b99));
-    const paint = this.addFocusMesh(geometry.markings, 0xffffff, false);
-    paint.material.vertexColors = true;
-    thinPaint(paint.material);
-    this.paint = [
-      paint,
-      this.addFocusMesh(
-        geometry.crossings,
-        markingThemes[cityMarkingTheme(source)].colors.stop,
-        false,
-      ),
-    ];
   }
 
   /** TASK-523: the far layer of a place built round the camera (far.ts), made once a city. */
@@ -1499,14 +2131,20 @@ export class Scene3D {
     city: CompiledCity,
     renderedSource: CityGeometry,
     geometry: NonNullable<Scene3D['geometry']>,
+    /** Test builds' stage log (`citySteps`). */
+    stage: (name: string) => void = () => {},
   ) {
     const start = performance.now();
-    const far = yield* buildFarLayerSteps(
-      city,
-      renderedSource.context?.features ?? [],
-      geometry.heights.terrain,
-      this.palette,
+    const far = yield* stagedSteps(
+      buildFarLayerSteps(
+        city,
+        renderedSource.context?.features ?? [],
+        geometry.heights.terrain,
+        this.palette,
+      ),
+      (label) => stage(`far ${label}`),
     );
+    stage('far layer');
     setFarFocus(far, this.focus!, FOCUS_FADE_M);
     setFarWaterFocus(this.focus!);
     const buildings = new Mesh(
@@ -1787,38 +2425,77 @@ export class Scene3D {
   private buildTrees() {
     if (!this.trees) return;
     const look = this.currentTreeLook();
-    const key = JSON.stringify({ ...look, castShadow: undefined });
-    if (key === this.treeLook) return;
-    this.treeLook = key;
+    if (treeLookKey(look) === this.treeLook) return;
+    const visible = this.treesVisible();
+    // The old go first, before the new are made.
+    if (this.vegetation && this.crowns) {
+      this.vegetation.group.removeFromParent();
+      this.disposeTrees({ vegetation: this.vegetation, crowns: this.crowns });
+      this.vegetation = this.crowns = undefined;
+    }
+    const vegetation = buildVegetation(this.trees.trees, this.trees.groundAt, look);
+    this.attachTrees(
+      { look, vegetation, crowns: crownTwins(vegetation.group, look.season === 'winter') },
+      visible,
+    );
+  }
+
+  private treesVisible() {
+    return (
+      this.vegetation && {
+        natural: this.vegetation.natural.visible,
+        street: this.vegetation.street.visible,
+      }
+    );
+  }
+
+  /** Puts trees made for a look in the scene, for those before; the look now asked for if it has
+   * changed since they were made. */
+  private attachTrees(made: DetailParts['trees'], visible = this.treesVisible()) {
+    if (treeLookKey(made.look) !== treeLookKey(this.currentTreeLook())) {
+      this.disposeTrees(made);
+      this.treeLook = '';
+      this.buildTrees();
+      return;
+    }
+    this.treeLook = treeLookKey(made.look);
     this.invalidate();
     this.shadowView = '';
-    const visible = this.vegetation && {
-      natural: this.vegetation.natural.visible,
-      street: this.vegetation.street.visible,
-    };
-    this.crowns?.dispose();
-    this.crowns = undefined;
-    if (this.vegetation) {
-      this.vegetation.group.traverse((object) => {
-        if (object instanceof InstancedMesh) {
-          object.geometry.dispose();
-          (object.material as MeshLambertMaterial).dispose();
-          object.dispose();
-        }
-      });
-      this.vegetation.group.removeFromParent();
+    if (this.vegetation && this.crowns) {
+      const old = { vegetation: this.vegetation, crowns: this.crowns };
+      old.vegetation.group.removeFromParent();
+      // After the next draw, which no longer has them.
+      this.disposeLater(() => this.disposeTrees(old));
     }
-    this.vegetation = buildVegetation(this.trees.trees, this.trees.groundAt, look);
+    const { look, vegetation, crowns } = made;
+    this.vegetation = vegetation;
+    this.crowns = crowns;
     if (visible) {
       this.vegetation.natural.visible = visible.natural;
       this.vegetation.street.visible = visible.street;
     }
     this.content.add(this.vegetation.group);
-    this.crowns = crownTwins(this.vegetation.group, look.season === 'winter');
     // TASK-512: the trees show in the water too.
     reflect(this.vegetation.group);
     this.canvas.dataset.treeKits = JSON.stringify(this.vegetation.counts);
     this.canvas.dataset.treeLook = JSON.stringify({ season: look.season, seasonal: look.seasonal });
+  }
+
+  private disposeTrees({
+    vegetation,
+    crowns,
+  }: {
+    vegetation: DetailParts['trees']['vegetation'];
+    crowns: CrownTwins;
+  }) {
+    crowns.dispose();
+    vegetation.group.traverse((object) => {
+      if (object instanceof InstancedMesh) {
+        object.geometry.dispose();
+        (object.material as MeshLambertMaterial).dispose();
+        object.dispose();
+      }
+    });
   }
 
   /** TASK-341: each caster class on or off in the sun's shadow. */
@@ -1951,6 +2628,16 @@ export class Scene3D {
     return { roots, airside: this.geometry?.airside?.map((part) => part.geometry) };
   }
 
+  /** TASK-541: the roofing region the model city's roofs follow (roof-finish.ts). */
+  private roofRegion() {
+    return roofRegion(this.source?.country, this.source?.geo?.origin);
+  }
+
+  /** Where the sun stands at noon, for the solar panels: south of the city, or north of it. */
+  private roofSun() {
+    return (this.source?.geo?.origin.lat ?? 1) < 0 ? -1 : 1;
+  }
+
   /** A drawn style's extras within 1.5 km of the camera's target, built again once the target has
    * moved 500 m or the season changed. Seeded by each outline, so a rebuild moves nothing. */
   private updateStyleExtras(visible: boolean) {
@@ -2050,6 +2737,7 @@ export class Scene3D {
       this.canvas.dataset.styleExtrasMs = build.ms.toFixed(1);
       this.canvas.dataset.styleExtras = JSON.stringify({
         roofs: extras.guessed?.count ?? 0,
+        roofParts: extras.guessed?.accessories ?? 0,
         pitches: extras.pitches?.count ?? 0,
         groves: extras.groves?.count ?? 0,
       });
@@ -2076,7 +2764,15 @@ export class Scene3D {
     const extras = style === 'standard' ? undefined : looks[style].extras;
     const guessed =
       extras?.guessedRoofs && this.buildings
-        ? yield* guessedRoofsSteps(features, groundAt, centre, 1500, this.buildings.material)
+        ? yield* guessedRoofsSteps(
+            this.geometry!.context.roofs,
+            features,
+            centre,
+            1500,
+            this.buildings.material,
+            this.roofRegion(),
+            this.roofSun(),
+          )
         : undefined;
     const roofs = yield* rooftopPropsSteps(
       guessed?.kept ?? features,
@@ -2084,6 +2780,7 @@ export class Scene3D {
       centre,
       1500,
       !!extras?.signs,
+      extras?.guessedRoofs ? { region: this.roofRegion(), sun: this.roofSun() } : undefined,
     );
     const clear = yield* this.vegetationClearSteps();
     // The model city's shrubs take its seasonal colours and gather where the groves' noise
@@ -2287,6 +2984,12 @@ export class Scene3D {
     this.cover = undefined;
   }
 
+  /** TASK-523 (Phase E): disposes once the frame after this one is drawn, so a swap's frame does
+   * not also pay for what it replaced. */
+  private disposeLater(dispose: () => void) {
+    this.retired.push(() => this.retired.push(dispose));
+  }
+
   /** Takes `part` out of the scene now and disposes of it once this frame is drawn. */
   private retire(part: { group: Object3D; dispose(): void } | undefined) {
     if (!part) return;
@@ -2476,18 +3179,7 @@ export class Scene3D {
     setSky(light, this.weather);
     this.clouds.setWeather(this.weather, light);
     this.precipitation.setWeather(this.weather, light);
-    // Unlit surfaces (rail paint, wires, sign faces, pedestrians) take the light a flat surface
-    // receives, so they darken with the rest of the scene instead of glowing.
-    const [r, g, b] = light.ambient;
-    this.scene.traverse((object) => {
-      const material = (object as Partial<Mesh>).material;
-      if (!material) return;
-      for (const m of [material].flat())
-        if ((m instanceof MeshBasicMaterial || m instanceof LineBasicMaterial) && !m.userData.lit) {
-          const base = (m.userData.baseColor ??= m.color.clone()) as Color;
-          m.color.setRGB(base.r * r, base.g * g, base.b * b);
-        }
-    });
+    tintUnlit(this.scene, light.ambient);
     // TASK-341: each source at its own level.
     const on = light.artificial,
       { lamps, railLights, airfieldLights } = light;
@@ -2500,7 +3192,6 @@ export class Scene3D {
     this.airfieldLights?.setLight(airfieldLights);
     if (this.airfieldLights)
       this.canvas.dataset.airfieldLights = JSON.stringify(this.airfieldLights.counts());
-    if (this.street) (this.street.heads.material as MeshLambertMaterial).emissiveIntensity = lamps;
     if (this.buildings) setBuildingLights(this.buildings.material, light.windows, light.windowGlow);
     if (this.far)
       setBuildingLights(
@@ -2508,23 +3199,29 @@ export class Scene3D {
         light.windows,
         light.windowGlow,
       );
-    if (this.night) {
-      const { lampPools, lampHalos, platformPools, signalHalos } = this.night;
-      lampPools.visible = lampHalos.visible = lamps > 0 && this.streetLightsVisible;
-      this.far?.lamps.setLevel(lamps, this.streetLightsVisible);
-      platformPools.visible = railLights > 0 && this.railVisible;
-      signalHalos.visible = railLights > 0;
-      (lampPools.material as MeshBasicMaterial).opacity = Math.min(1, 0.42 * lamps);
-      (platformPools.material as MeshBasicMaterial).opacity = Math.min(1, 0.32 * railLights);
-      (lampHalos.material as ShaderMaterial).uniforms.intensity!.value = 0.9 * lamps;
-      (signalHalos.material as ShaderMaterial).uniforms.intensity!.value = 0.8 * railLights;
-    }
+    this.lightStreet(light);
+    if (this.night) this.far?.lamps.setLevel(lamps, this.streetLightsVisible);
     this.canvas.dataset.lighting = JSON.stringify({
       mode: this.visual.mode,
       artificial: Number(on.toFixed(3)),
       windows: Number(light.windows.toFixed(3)),
       shadows: this.sun.castShadow,
     });
+  }
+
+  /** The street lamps' heads and the night's light points at the light's levels. */
+  private lightStreet(light: Scene3D['light']) {
+    const { lamps, railLights } = light;
+    if (this.street) (this.street.heads.material as MeshLambertMaterial).emissiveIntensity = lamps;
+    if (!this.night) return;
+    const { lampPools, lampHalos, platformPools, signalHalos } = this.night;
+    lampPools.visible = lampHalos.visible = lamps > 0 && this.streetLightsVisible;
+    platformPools.visible = railLights > 0 && this.railVisible;
+    signalHalos.visible = railLights > 0;
+    (lampPools.material as MeshBasicMaterial).opacity = Math.min(1, 0.42 * lamps);
+    (platformPools.material as MeshBasicMaterial).opacity = Math.min(1, 0.32 * railLights);
+    (lampHalos.material as ShaderMaterial).uniforms.intensity!.value = 0.9 * lamps;
+    (signalHalos.material as ShaderMaterial).uniforms.intensity!.value = 0.8 * railLights;
   }
 
   setVehicleGeometry(city: CompiledCity, durationS: number) {
@@ -3174,7 +3871,11 @@ export class Scene3D {
   render(elapsedS: number, timeS: number, playing: boolean, motionTimeS = timeS) {
     const renderStart = performance.now();
     this.controls.update();
+    this.noteCameraMove(renderStart);
+    this.frameIntervalMs = renderStart - this.lastFrameStartMs;
+    this.lastFrameStartMs = renderStart;
     this.followFocus();
+    this.advanceCompletion(performance.now());
     const afterSwap = this.swappedAt !== undefined && this.swappedAt < renderStart;
     this.setSignals(timeS);
     // Timetabled trains at the shown moment, so they glide between the clock's ticks.
@@ -3254,7 +3955,16 @@ export class Scene3D {
     // TASK-524: water and snow build up and fade at up to 10 frames a second.
     if (this.surfacesMoving && now - this.surfaceMs >= 100) this.invalidate();
     if (!this.demand.consume(renderContinuously())) return;
-    if (this.railVisible && this.trackDetail?.update(this.camera)) this.invalidate();
+    // As the labels: a test capture's two frames could straddle the chunks built under the frame
+    // budget, so a capture builds every chunk in range at once (TASK-532).
+    if (
+      this.railVisible &&
+      this.trackDetail?.update(
+        this.camera,
+        import.meta.env.MODE === 'test' && this.capture !== null ? Infinity : undefined,
+      )
+    )
+      this.invalidate();
     if (import.meta.env.MODE === 'test' && this.trackDetail) {
       const counts = JSON.stringify(this.trackDetail.counts());
       if (this.canvas.dataset.trackDetail !== counts) this.canvas.dataset.trackDetail = counts;
@@ -3398,19 +4108,7 @@ export class Scene3D {
     }
     // TASK-510: Standard's effects. Each changes the programs once, when it turns on or off.
     const v = this.visual;
-    const plain = this.plainStandard();
-    const framed = plain && v.focalBlur;
-    // The sky dome; with the dome off but a tone curve on, the flat background, so the curve reaches
-    // the background as it reaches the haze that meets it.
-    this.skyDome.mesh.visible = plain && (v.sky || v.toneMapping !== 'off');
-    this.skyDome.dome = v.sky;
-    const hazy = plain && v.haze;
-    if (hazy !== !!this.scene.fog) this.compilePending = true;
-    // The haze starts at the orbit target, so the subject stays clear.
-    const focus = this.camera.position.distanceTo(this.controls.target);
-    this.scene.fog = hazy
-      ? hazeFog(this.scene.fog as Fog | null, focus, this.weather, !framed)
-      : null;
+    const { plain, framed, hazy, focus } = this.standardHaze();
     // TASK-511: the cloud layer, and the rain or snow round the camera.
     this.cloudTimeS = timeS;
     const cloudsShown = this.clouds.group.visible,
@@ -3444,11 +4142,13 @@ export class Scene3D {
     this.renderer.getDrawingBufferSize(paintUniforms.paintViewport.value);
     this.updateSurfaces(now);
     // The cached rail paint is drawn to the screen as it is, past the tone curve, the haze and the
-    // frame.
+    // frame. Nor where the 3D track stands: the cache tests one depth a pixel, which loses the
+    // paint's edges under the ballast's toes (TASK-532), where the mesh tests each sample.
     const cachedRail = this.rail?.paintCache.update(
       this.renderer,
       this.camera,
       this.railVisible &&
+        !this.trackDetail?.shown &&
         !this.belowGround &&
         !this.geometry?.heights.terrain.grid &&
         !framed &&
@@ -3460,18 +4160,42 @@ export class Scene3D {
     // TASK-206: a rebuilt scene's programs are all requested before the draw, so the GPU process
     // compiles them in parallel; the draw alone compiles and waits for them one at a time (Freiburg's
     // first 3D frame: 0.33 s instead of 0.53 s).
+    // Test builds log the programs a compile made, its time and the draw's after it.
+    // Test builds log a frame's compile and draw where it made programs (or was asked to compile).
+    const compiled =
+      import.meta.env.MODE === 'test'
+        ? {
+            asked: this.compilePending,
+            start: performance.now(),
+            before: this.renderer.info.programs?.length ?? 0,
+            ms: 0,
+          }
+        : undefined;
     if (this.compilePending) {
       if (framed) this.styles.compileFrame(this.scene);
       else this.renderer.compile(this.scene, this.camera);
       this.styles.compile(this.scene, this.styleParts());
     }
     this.compilePending = false;
+    if (compiled) compiled.ms = performance.now() - compiled.start;
     const draw = () => {
       this.clouds.draw(this.renderer, this.camera);
       this.drawScene();
     };
     if (import.meta.env.MODE === 'test') this.timeGpu(draw);
     else draw();
+    if (
+      compiled &&
+      (compiled.asked || (this.renderer.info.programs?.length ?? 0) > compiled.before)
+    )
+      console.debug(
+        '[3d-programs]',
+        (compiled.asked ? '' : 'unasked ') + (framed ? 'draw framed' : 'draw'),
+        Math.round(compiled.ms),
+        Math.round(performance.now() - compiled.start - compiled.ms),
+        compiled.before,
+        this.renderer.info.programs?.length ?? 0,
+      );
     for (const dispose of this.retired.splice(0)) dispose();
     if (import.meta.env.MODE === 'test') {
       this.canvas.dataset.railPaint = cachedRail ? 'cached' : 'mesh';
@@ -3479,6 +4203,8 @@ export class Scene3D {
       this.canvas.dataset.triangles = String(this.renderer.info.render.triangles);
       this.canvas.dataset.drawCalls = String(this.renderer.info.render.calls);
     }
+    if (this.uploads.length) this.uploadSome();
+    this.frameWorkMs = performance.now() - renderStart - this.completionMs;
     if (afterSwap) {
       // TASK-523: the first frame to draw a new focus (its uploads and programs).
       this.canvas.dataset.afterSwapMs = (performance.now() - renderStart).toFixed(1);
@@ -3827,14 +4553,19 @@ export class Scene3D {
       this.roofSnow = new RoofSnow(geometry.context.roofs);
       this.content.add(this.roofSnow.group);
     }
-    const terrain = geometry.heights.terrain;
     const extras = styleExtras(this.styles.style) ? this.styleExtras : undefined;
     this.roofSnow.setLook({
       blocks: !this.buildingDetails,
       // The guessed roofs' reach round the extras' centre (updateStyleExtras).
-      ...(extras?.guessed && { guessed: { centre: extras.centre, radiusM: 1500 } }),
+      ...(extras?.guessed && {
+        guessed: {
+          centre: extras.centre,
+          radiusM: 1500,
+          region: this.roofRegion(),
+          sun: this.roofSun(),
+        },
+      }),
       ...(extras && { plans: extras.roofs.plans }),
-      groundAt: (x, z) => terrain.groundAt(x, z),
     });
     this.roofSnow.group.visible = true;
     const { built, pending } = this.roofSnow.update(this.camera.position);
@@ -3934,6 +4665,26 @@ export class Scene3D {
 
   /** TASK-510: whether Standard draws as the viewer sees it, with its effects; the drawn styles
    * keep their own sky and grade, and the debug views draw as before the effects. */
+  /** TASK-510: Standard's sky dome and haze, as the view's settings have them (`render`; and before
+   * a build's programs are requested, TASK-523). */
+  private standardHaze() {
+    const v = this.visual;
+    const plain = this.plainStandard();
+    const framed = plain && v.focalBlur;
+    // The sky dome; with the dome off but a tone curve on, the flat background, so the curve reaches
+    // the background as it reaches the haze that meets it.
+    this.skyDome.mesh.visible = plain && (v.sky || v.toneMapping !== 'off');
+    this.skyDome.dome = v.sky;
+    const hazy = plain && v.haze;
+    if (hazy !== !!this.scene.fog) this.compilePending = true;
+    // The haze starts at the orbit target, so the subject stays clear.
+    const focus = this.camera.position.distanceTo(this.controls.target);
+    this.scene.fog = hazy
+      ? hazeFog(this.scene.fog as Fog | null, focus, this.weather, !framed)
+      : null;
+    return { plain, framed, hazy, focus };
+  }
+
   private plainStandard() {
     return this.styles.style === 'standard' && this.asSeen();
   }
@@ -4151,8 +4902,10 @@ export class Scene3D {
   }
 
   private releaseCity() {
+    this.completion = undefined;
     this.disposeContent();
-    for (const dispose of this.retired.splice(0)) dispose();
+    // All of it, what a disposal defers to the next frame (`disposeLater`) too.
+    while (this.retired.length) for (const dispose of this.retired.splice(0)) dispose();
     this.crowns?.dispose();
     this.crowns = undefined;
     this.vegetation = undefined;
@@ -4219,7 +4972,8 @@ export class Scene3D {
     this.controls.dispose();
     this.basemap?.destroy();
     this.disposeContent();
-    for (const dispose of this.retired.splice(0)) dispose();
+    // All of it, what a disposal defers to the next frame (`disposeLater`) too.
+    while (this.retired.length) for (const dispose of this.retired.splice(0)) dispose();
     this.vehicles.destroy();
     this.walkers.destroy();
     this.labels.destroy();

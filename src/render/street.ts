@@ -192,7 +192,8 @@ export function placeDetails(...args: Parameters<typeof placeDetailsSteps>) {
   }
 }
 
-/** `placeDetails` a piece at a time, so a view can place over several frames (TASK-523). */
+/** `placeDetails` a piece at a time, so a view can place over several frames (TASK-523; TASK-529's
+ * open spreads a city's build over frames with it, as `placeDetailsParts`). */
 export function* placeDetailsSteps(city: CompiledCity, source: CityGeometry, focus?: Focus) {
   city = paintedCity(city);
   let bySource = placements.get(city);
@@ -206,6 +207,10 @@ export function* placeDetailsSteps(city: CompiledCity, source: CityGeometry, foc
   }
   return placed;
 }
+
+/** TASK-529's name for `placeDetailsSteps` over the whole city. */
+export const placeDetailsParts = (city: CompiledCity, source: CityGeometry) =>
+  placeDetailsSteps(city, source);
 
 /** `placeDetails` without its cache: the 3D view's focus beyond the 2D view's detail area
  * (TASK-523) places its own, and leaves the 2D view's placement in the cache. */
@@ -341,7 +346,8 @@ export function placeStreet(...args: Parameters<typeof placeStreetSteps>) {
   }
 }
 
-/** `placeStreet` a piece at a time (render3d/steps.ts, TASK-523): the same furniture. */
+/** `placeStreet` a piece at a time (render3d/steps.ts, TASK-523): the same furniture, yielding every
+ * 50 lamps and every 20 roads (TASK-529). */
 export function* placeStreetSteps(
   city: CompiledCity,
   source: CityGeometry,
@@ -379,7 +385,7 @@ export function* placeStreetSteps(
   roadIndex.finish();
   let done = 0;
   for (const lamp of lamps) {
-    if (++done % 4096 === 0) yield;
+    if (++done % 50 === 0) yield;
     let best = 2.5;
     const reach = 2.6;
     const near = roadIndex
@@ -531,7 +537,7 @@ export function* placeStreetSteps(
   const signCounts = { no: 0, destination: 0, delivery: 0, private: 0 };
   let labels = 0;
   for (const road of city.roads) {
-    if (road.idx % 256 === 255) yield;
+    if (road.idx % 20 === 19) yield;
     if (!inFocus(focus, road.surface)) continue;
     labels += busLabels(city, road, source).length;
     const rules: SignRule[] = [];

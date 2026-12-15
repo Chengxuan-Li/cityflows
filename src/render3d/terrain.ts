@@ -1,6 +1,6 @@
 import { BufferGeometry, Float32BufferAttribute, ShapeUtils, Vector2 } from 'three';
 import { booleanOpD, ClipType, FillRule, areaD, simplifyPathD } from 'clipper2-ts';
-import { computeVertexNormals, mergeVertices } from './buffers';
+import { computeVertexNormals, computeVertexNormalsSteps, mergeVerticesSteps } from './buffers';
 import { finish } from './steps';
 import Flatbush from 'flatbush';
 import { pointInPolygon, preparePolygon } from '../geo/polyline';
@@ -121,10 +121,16 @@ function segmentTouches(s: Float64Array, at: number, p: Vec2, q: Vec2, r: Vec2) 
 
 /** Share vertices before GPU upload; the clipped triangles otherwise repeat every corner. */
 export function indexTerrain(geometry: BufferGeometry) {
+  return finish(indexTerrainSteps(geometry));
+}
+
+/** `indexTerrain` a run of vertices a step (TASK-523, Phase E: a whole focus's road surfaces). */
+export function* indexTerrainSteps(geometry: BufferGeometry) {
   geometry.deleteAttribute('normal');
-  const indexed = mergeVertices(geometry);
+  const indexed = yield* mergeVerticesSteps(geometry);
   geometry.dispose();
-  computeVertexNormals(indexed);
+  yield 'terrain index';
+  yield* computeVertexNormalsSteps(indexed);
   return indexed;
 }
 

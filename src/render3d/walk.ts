@@ -3,7 +3,13 @@ import { BufferGeometry, Float32BufferAttribute } from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { drape } from './terrain';
 import { heightAt, once, roadSurfaceAt, type cityHeights } from './heights';
-import { walkGeometrySteps } from '../render/walk-geometry';
+import {
+  walkGeometrySteps,
+  walkShapesEachSteps,
+  walkShapesOfSteps,
+  WALK_PAVING_REACH_M,
+  type WalkShape,
+} from '../render/walk-geometry';
 import { finish } from './steps';
 import type { CompiledCity, CWalkLink } from '../network';
 import type { CityGeometry } from '../render/types';
@@ -326,6 +332,12 @@ export function* buildWalkSteps(
   source: CityGeometry,
   heights: Heights,
   trench: Vec2[][] = [],
+  /** TASK-523: only these links' paving (the 3D build's first frame draws the walk near the
+   * camera; the whole walk follows). */
+  only?: readonly CWalkLink[],
+  /** TASK-523 (Phase E): the whole walk made a link at a time, its shapes neither kept nor cached
+   * (`walkShapesEachSteps`): the walk built beside a finished scene. */
+  stream = false,
 ) {
   const outside = outsideTrench(trench);
   // TASK-523: typed arrays, outside the JS heap (`Floats`).
@@ -337,9 +349,7 @@ export function* buildWalkSteps(
     landSteps = new Floats();
   const levels = walkLevels(city);
   let roads: Flatbush | undefined;
-  let done = 0;
-  for (const shape of yield* walkGeometrySteps(city, source)) {
-    if (++done % 64 === 0) yield;
+  const add = (shape: WalkShape) => {
     const l = shape.link;
     const roadHeight = l.road === undefined ? undefined : heights.roads[l.road];
     const fromGrade = levels[l.from]!,
@@ -349,7 +359,7 @@ export function* buildWalkSteps(
       : undefined;
     if (ends && Math.abs(ends[1]! - ends[0]!) >= 0.3) {
       stairFlight(footways, steps, l.line, l.widthM, ends[0]!, ends[1]!);
-      continue;
+      return;
     }
     // A stair is level once its ends are: its own `layer` only says it passes over or under.
     const deck = ends ? fromGrade : l.layer;
@@ -446,6 +456,21 @@ export function* buildWalkSteps(
       ])
         hatchTarget.push(p.x, z(p) + 0.01, p.y);
     }
+  };
+  if (only) {
+    let done = 0;
+    for (const shape of yield* walkShapesOfSteps(city, source, only)) {
+      if (++done % 64 === 0) yield;
+      add(shape);
+    }
+  } else if (stream) {
+    yield* walkShapesEachSteps(city, source, add);
+  } else {
+    let done = 0;
+    for (const shape of yield* walkGeometrySteps(city, source)) {
+      if (++done % 64 === 0) yield;
+      add(shape);
+    }
   }
   const buffer = (data: Floats) => {
     const g = new BufferGeometry().setAttribute(
@@ -455,24 +480,49 @@ export function* buildWalkSteps(
     computeVertexNormals(g);
     return g;
   };
-  const surface = (raised: Floats, land: Floats, offset: number) => {
-    const a = buffer(raised),
-      flat = buffer(land);
+  // TASK-523 (Phase E): a step each, as the whole walk is built while the 3D view draws.
+  function* surface(raised: Floats, land: Floats, offset: number) {
+    yield;
+    const a = buffer(raised);
+    yield;
+    const flat = buffer(land);
+    yield;
     const b = source.terrain ? drape(flat, heights.terrain, offset, false, true) : flat;
+    yield;
     const result = mergeGeometries([a, b])!;
     a.dispose();
     b.dispose();
     if (b !== flat) flat.dispose();
     return result;
-  };
-  yield;
-  const sidewalkSurface = surface(sidewalks, landSidewalks, paving);
-  yield;
-  const footwaySurface = surface(footways, landFootways, paving);
-  yield;
-  return {
-    sidewalks: sidewalkSurface,
-    footways: footwaySurface,
-    steps: surface(steps, landSteps, 0.15),
-  };
+  }
+  const sidewalkSurface = yield* surface(sidewalks, landSidewalks, paving);
+  const footwaySurface = yield* surface(footways, landFootways, paving);
+  const stepSurface = yield* surface(steps, landSteps, 0.15);
+  return { sidewalks: sidewalkSurface, footways: footwaySurface, steps: stepSurface };
+}
+
+/** TASK-523: the walk links whose paving may meet `box` (`WALK_PAVING_REACH_M`). */
+export function walkLinksIn(
+  city: CompiledCity,
+  box: { minX: number; minY: number; maxX: number; maxY: number },
+): CWalkLink[] {
+  const reach = WALK_PAVING_REACH_M;
+  return city.walk.links.filter((link) => {
+    let minX = Infinity,
+      minY = Infinity,
+      maxX = -Infinity,
+      maxY = -Infinity;
+    for (const p of link.line) {
+      if (p.x < minX) minX = p.x;
+      if (p.x > maxX) maxX = p.x;
+      if (p.y < minY) minY = p.y;
+      if (p.y > maxY) maxY = p.y;
+    }
+    return (
+      minX - reach <= box.maxX &&
+      maxX + reach >= box.minX &&
+      minY - reach <= box.maxY &&
+      maxY + reach >= box.minY
+    );
+  });
 }

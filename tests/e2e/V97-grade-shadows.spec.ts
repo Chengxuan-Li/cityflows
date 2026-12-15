@@ -7,7 +7,16 @@ import { cityGrades } from '../../src/render/grades';
 import { DeckCoverage } from '../../src/render/layers/shadows';
 import { signalHeads } from '../../src/render/layers/signals';
 import { defaultScenario } from '../../src/fixtures/scenarios';
-import { button, city, clockTimeS, importOsm, metrics, pageErrors, stateHash } from './helpers';
+import {
+  button,
+  city,
+  clockTimeS,
+  importOsm,
+  metrics,
+  pageErrors,
+  stateHash,
+  toggleLayers,
+} from './helpers';
 
 test('V97 shadows expose changing under-deck signals and remove all effects when off @smoke', async ({
   page,
@@ -78,13 +87,14 @@ test('V97 shadows expose changing under-deck signals and remove all effects when
     buffer: Buffer.from(JSON.stringify({ manifest, ...project })),
   });
   await expect(button(page, 'Play')).toBeEnabled();
-  await button(page, 'Layers').click();
+  await toggleLayers(page);
   const layers = page.getByRole('region', { name: 'Map layers' });
-  const shadows = layers.getByLabel('Shadows', { exact: true });
+  // TASK-531: the layer once named Shadows reads Grade shading.
+  const shadows = layers.getByLabel('Grade shading', { exact: true });
   await expect(shadows).toBeChecked();
   for (const label of ['Basemap', 'Places', 'Entrances and exits'])
     await layers.getByLabel(label, { exact: true }).uncheck();
-  await button(page, 'Layers').click();
+  await toggleLayers(page);
   await placeCamera(page, [head.x, head.y], 10);
   const canvas = page.getByLabel('City map', { exact: true });
   await expect
@@ -104,14 +114,14 @@ test('V97 shadows expose changing under-deck signals and remove all effects when
   const green = await page.screenshot({ clip, path: info.outputPath('under-deck-green-head.png') });
   await canvas.screenshot({ path: info.outputPath('under-deck-green.png') });
   const hash = await stateHash(page);
-  await button(page, 'Layers').click();
+  await toggleLayers(page);
   await shadows.uncheck();
   await expect(canvas).toHaveAttribute(
     'data-grade-effects',
     JSON.stringify({ graphics: 0, ghosts: 0, tunnels: 0 }),
   );
   expect(await stateHash(page)).toBe(hash);
-  await button(page, 'Layers').click();
+  await toggleLayers(page);
   const covered = await page.screenshot({ clip });
   expect(covered.equals(green)).toBe(false);
   await page.evaluate(() => window.cityflows!.step(300));
@@ -120,20 +130,20 @@ test('V97 shadows expose changing under-deck signals and remove all effects when
     .toBe((await metrics(page)).timeS);
   // With the ghost removed the signal's state cannot change the opaque deck pixels.
   expect((await page.screenshot({ clip })).equals(covered)).toBe(true);
-  await button(page, 'Layers').click();
+  await toggleLayers(page);
   await shadows.check();
-  await button(page, 'Layers').click();
+  await toggleLayers(page);
   const red = await page.screenshot({ clip, path: info.outputPath('under-deck-red-head.png') });
   expect(red.equals(green)).toBe(false);
   expect(red.equals(covered)).toBe(false);
   await canvas.screenshot({ path: info.outputPath('under-deck-red.png') });
-  await button(page, 'Layers').click();
+  await toggleLayers(page);
   await layers.getByLabel('Signals', { exact: true }).uncheck();
-  await button(page, 'Layers').click();
+  await toggleLayers(page);
   expect((await page.screenshot({ clip })).equals(covered)).toBe(true);
-  await button(page, 'Layers').click();
+  await toggleLayers(page);
   await layers.getByLabel('Signals', { exact: true }).check();
-  await button(page, 'Layers').click();
+  await toggleLayers(page);
   // Keep the same ghost objects alive through another phase change.
   await page.evaluate(() => window.cityflows!.step(720));
   await expect

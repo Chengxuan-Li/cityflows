@@ -541,6 +541,8 @@ export function* buildWaterSteps(
   // What makes an edge built whatever grows beside it: a building, a road's carriageway or a
   // paved walk at the edge.
   const paved = walks.flatMap((w) => (PAVED.has(w.kind) ? ringSegments(w.line, false) : []));
+  // TASK-523 (Phase E): an index a step, as the whole focus is built while the view draws.
+  yield 'indexes';
   const hard = segmentIndex(
     [...roadSegments.map((r) => r.s), ...buildings, ...paved],
     [
@@ -555,10 +557,13 @@ export function* buildWaterSteps(
         f.kind === 'area' && keep(f) ? f.rings.flatMap((ring) => ringSegments(ring, false)) : [],
       ),
     );
+  yield 'indexes';
   const piers = areaEdges((f) => f.class === 'landuse' && f.sub === 'pier'),
     beaches = areaEdges((f) => overWater(f) && f.sub !== 'pier'),
-    harbours = areaEdges((f) => f.class === 'water' && HARBOUR.has(f.sub ?? '')),
-    greens = areaEdges((f) => f.class === 'green');
+    harbours = areaEdges((f) => f.class === 'water' && HARBOUR.has(f.sub ?? ''));
+  yield 'indexes';
+  const greens = areaEdges((f) => f.class === 'green');
+  yield 'indexes';
   const canalLines = features.flatMap((f) =>
     f.kind === 'line' && f.class === 'waterway' && f.sub === 'canal'
       ? ringSegments(f.line, false).map((s) => ({ s, half: waterwayWidthM(f) / 2 }))
@@ -569,6 +574,7 @@ export function* buildWaterSteps(
     canalLines.map((c) => c.s),
     canalLines.map((c) => c.half),
   );
+  yield 'indexes';
   const land = landAt(features, palette);
   yield 'indexes';
 
@@ -785,8 +791,11 @@ export function* buildWaterSteps(
           .lerp(bank === 'beach' ? wetSand : wetEarth, (waterM + DAMP_M - y) / DAMP_M);
       return bank === 'beach' ? sunkSand : mud;
     };
-    pieces.forEach((piece, i) => {
-      if (piece.bank === 'open') return;
+    for (let i = 0; i < pieces.length; i++) {
+      const piece = pieces[i]!;
+      // TASK-523 (Phase E): a long river's banks, some pieces a step.
+      if (i % 200 === 199) yield 'banks';
+      if (piece.bank === 'open') continue;
       const from = profiles[i]!,
         to = profiles[(i + 1) % pieces.length]!;
       const facing = [piece.n.x, 0.3, piece.n.y] as const;
@@ -824,7 +833,7 @@ export function* buildWaterSteps(
           [ca, waterM + CONTACT_M],
         ] as const)
           contact.push(x, y, z);
-        return;
+        continue;
       }
       const tones = (p: typeof from) =>
         p.points.map((point, r) => slopeTone(piece.bank, piece.land, slopeS[r]!, point[1]));
@@ -857,7 +866,7 @@ export function* buildWaterSteps(
           [tones[0], tones[2], tones[3]],
         );
       }
-    });
+    }
   }
   // The land the rounding gave back (water in the OSM outline, land beside the rounded edge), at
   // the ground's level in the colour of the land beside the nearest piece.

@@ -2,7 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import type { City, Scenario } from '../../src/schema';
-import { departVehicle, driveEveryone } from './helpers';
+import { departVehicle, driveEveryone, toolbarAction } from './helpers';
 
 const fixtureUrl = new URL('../../fixtures/projects/grid5x5.cityflows.json', import.meta.url);
 
@@ -61,14 +61,14 @@ test('T17 applies an edit while playing and keeps its vehicles inspectable @smok
   await expect(page.getByText(/^Edit applied ·/)).toBeVisible();
   await expect(stale(page)).toBeHidden();
   await expect(button(page, 'Pause')).toBeEnabled();
-  await expect(button(page, 'Play')).toBeDisabled();
+  await expect(button(page, 'Play')).toBeHidden();
   const liveTime = (await metrics(page)).timeS;
   const vehicle = await page.evaluate(() => window.cityflows!.inspect(1));
   expect(vehicle?.state).toBe('driving');
   await page.screenshot({ path: testInfo.outputPath('live-edit-status.png') });
   await expect.poll(async () => (await metrics(page)).timeS).toBeGreaterThan(liveTime);
   expect((await page.evaluate(() => window.cityflows!.inspect(1)))?.id).toBe(vehicle?.id);
-  await button(page, 'Restart').click();
+  await (await toolbarAction(page, 'Restart')).click();
   await expect(stale(page)).toBeHidden();
   await expect(button(page, 'Play')).toBeEnabled();
   await expect.poll(async () => (await metrics(page)).trips.driving).toBe(0);
@@ -143,7 +143,7 @@ test('a five-second phase changes the queue at the same simulation time', async 
   await button(page, 'Apply signal program').click();
   await expect(page.getByText(/^Edit applied ·/)).toBeVisible();
   await expect(stale(page)).toBeHidden();
-  await button(page, 'Restart').click();
+  await (await toolbarAction(page, 'Restart')).click();
   await expect(stale(page)).toBeHidden();
   await step();
   const edited = await metrics(page);

@@ -374,7 +374,10 @@ test('Freiburg passes its own gate at the showcase demand', () => {
   // bays beside them, vans in bays with room (1,529 to 1,528 completed, 60.7 to 62.9 s).
   // TASK-503 merged with TASK-497: both changes together.
   // TASK-502 merged with TASK-497 and TASK-503: lanes of one road part or fold (20 Freiburg nodes) on 497's side room and 503's bays.
-  expect(morning.stateHash).toBe(1829893180);
+  // TASK-540: same-step grants, held walk calls at actuated crossings, group entry claims, red past
+  // the line, grants only behind a car that may go on, improved IDM's free-road term (1,528 to
+  // 1,535 completed, 61.9 to 35.9 s).
+  expect(morning.stateHash).toBe(3348548679);
   expect(morning.failedByReason.gridlocked).toBe(0);
   expect(morning.stalledHeads).toBe(0);
   expect(morning.failedByReason.no_route).toBe(0);

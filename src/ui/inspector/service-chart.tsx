@@ -1,6 +1,7 @@
 import { useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { SERVICE_DAY_S, type Service, type ServiceWindow } from '../../schema';
 import { CloseButton } from '../controls';
+import { featureEnabled } from '../features';
 import {
   clockOf,
   secondsOf,
@@ -197,18 +198,22 @@ export function ServiceChart({
                     step={1}
                     onCommit={(every) => change(index, { headwayS: every! * 60 })}
                   />
-                  <CloseButton
-                    type="button"
-                    label={`Remove ${name.toLowerCase()}`}
-                    onClick={() => commit(saved.toSpliced(index, 1))}
-                  />
+                  {featureEnabled('editing') && (
+                    <CloseButton
+                      type="button"
+                      label={`Remove ${name.toLowerCase()}`}
+                      onClick={() => commit(saved.toSpliced(index, 1))}
+                    />
+                  )}
                 </div>
               );
             })}
           </fieldset>
-          <button type="button" disabled={disabled || !more} onClick={() => more && commit(more)}>
-            Add window
-          </button>
+          {featureEnabled('editing') && (
+            <button type="button" disabled={disabled || !more} onClick={() => more && commit(more)}>
+              Add window
+            </button>
+          )}
         </>
       )}
     </div>

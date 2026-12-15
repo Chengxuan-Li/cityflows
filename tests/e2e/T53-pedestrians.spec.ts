@@ -1,5 +1,13 @@
 import { expect, test } from '@playwright/test';
-import { button, city, metrics, pageErrors } from './helpers';
+import {
+  button,
+  city,
+  metrics,
+  pageErrors,
+  sidebarSection,
+  toggleLayers,
+  toolbarAction,
+} from './helpers';
 
 // TASK-111: test pedestrians from the demand sheet with undo, walkers drawn in 2D and 3D, and a
 // phase's walk group edited in the signal inspector.
@@ -12,7 +20,7 @@ test('@smoke T53 test pedestrians walk, wait and cross; walk groups edit with un
   await page.goto('/?city=grid5x5');
   await expect(button(page, 'Play')).toBeEnabled();
 
-  await button(page, 'Demand').click();
+  await (await sidebarSection(page, 'Demand')).click();
   const sheet = page.getByRole('region', { name: 'Demand' });
   await sheet.getByRole('combobox', { name: 'From', exact: true }).selectOption({ label: 'Homes' });
   await sheet.getByRole('combobox', { name: 'To', exact: true }).selectOption({ label: 'Offices' });
@@ -30,7 +38,7 @@ test('@smoke T53 test pedestrians walk, wait and cross; walk groups edit with un
   ).toHaveValue('600');
   await page.keyboard.press('Escape');
 
-  await button(page, 'Restart').click();
+  await (await toolbarAction(page, 'Restart')).click();
   await expect(button(page, 'Play')).toBeEnabled();
   await page.evaluate(() => window.cityflows!.step(3000));
   const walkers = (await metrics(page)).walkers!;
@@ -38,12 +46,12 @@ test('@smoke T53 test pedestrians walk, wait and cross; walk groups edit with un
   expect(walkers.crossings.zebra + walkers.crossings.signal).toBeGreaterThan(0);
   const map = page.getByLabel('City map', { exact: true });
   await expect(map).not.toHaveAttribute('data-walkers', '0');
-  await button(page, 'Layers').click();
+  await toggleLayers(page);
   const pedestrians = page
     .getByRole('region', { name: 'Map layers' })
     .getByLabel('Pedestrians', { exact: true });
   await expect(pedestrians).toBeChecked();
-  await button(page, 'Layers').click();
+  await toggleLayers(page);
 
   // A walker opens its inspector.
   const snapshot = await page.evaluate(() => window.cityflows!.drawnSnapshot!()!.walkers!);

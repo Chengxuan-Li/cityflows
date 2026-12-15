@@ -11,7 +11,7 @@ import { FrameDemand, renderContinuously } from './frame-demand';
 import type { DebugProjector } from './debug-canvas';
 import { drawVegetation } from './layers/vegetation';
 import type { placeTrees } from './vegetation';
-import { placeDetails, placeDetailsSteps, type placeStreet } from './street';
+import { placeDetailsSteps, type placeStreet } from './street';
 import { drawStreet } from './layers/street';
 import { drawContext } from './layers/context';
 import { maskPlaceShape, maskRoundaboutIslands, roundaboutDiscs } from './islands';
@@ -506,11 +506,15 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
   let drawnWalk: CompiledCity['walk'] | undefined;
   /** A walk detail moved while the map was hidden (3D shown): drawn when it is shown again. */
   let hiddenWalkMove: CompiledCity | undefined;
-  let pendingDetails: (() => void) | undefined;
-  function drawDetails() {
+  let pendingDetails: (() => Generator) | undefined;
+  /** TASK-529: the details (trees, street furniture, the walk) drawn in parts. */
+  function* buildDetails() {
     const details = pendingDetails;
     pendingDetails = undefined;
-    details?.();
+    if (details) yield* details();
+  }
+  function drawDetails() {
+    for (const part of buildDetails()) void part;
   }
   let layerVisibility: LayerVisibility = defaultLayers;
   let visibleGrades: ReturnType<typeof createGrade>[] = [];
@@ -1166,6 +1170,9 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
       if (active) invalidate();
     },
     setCity(compiled, source, deferDetails = false) {
+      for (const part of this.buildCity(compiled, source, deferDetails)) void part;
+    },
+    *buildCity(compiled, source, deferDetails = false) {
       // TASK-523: the same city with its walk detail moved draws its walk again, and only that.
       if (
         city?.version === compiled.version &&
@@ -1278,6 +1285,7 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
       map.addChild(surroundings.container);
       if (import.meta.env.MODE === 'test')
         canvas.dataset.contextRebuildMs = String(performance.now() - started);
+      yield;
       const { nodeGrades, roadGrades } = cityGrades(city);
       labels.setCandidates(labelCandidates(compiled, source ?? { nodes: {}, places: {} }));
       visibleGrades = orderedLayers([
@@ -1305,6 +1313,7 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
       } else {
         delete canvas.dataset.airsideMarkings;
       }
+      yield;
       stations = undefined;
       tramStops = compiled.rail ? drawTramStops(tramPlacements) : undefined;
       for (const [layer, { container }] of tramStops?.grades ?? []) {
@@ -1348,6 +1357,7 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
         const over = shape.tram === 'rail' || shape.tram === 'street' || shape.over;
         drawRail(over ? grade.tram : shape.detail ? grade.railDetail : grade.rail, shape);
       }
+      yield;
       walkerLayers = new Map(visibleGrades.map((grade) => [grade.layer, grade.walkers]));
       drawnWalkers = false;
       let walkDrawn = false;
@@ -1475,8 +1485,10 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
           : null;
       };
 
+      yield;
       const sideBySide = sideBySideEdges(compiled, source);
-      redrawTerrain = () => {
+      // TASK-529: in parts of 10 roads or junctions while the city is built.
+      const drawTerrain = function* () {
         for (const grade of visibleGrades) {
           grade.terrain.cacheAsTexture(false);
           grade.cacheResolution = 0;
@@ -1490,6 +1502,7 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
             graphics.clear();
         }
         for (const road of compiled.roads) {
+          if (road.idx % 10 === 9) yield;
           const grade = grades.get(roadGrades[road.idx]!)!;
           drawRoad(
             grade.surfaces,
@@ -1519,6 +1532,7 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
           grade.nodes.phase();
         }
         for (const node of compiled.nodes) {
+          if (node.idx % 10 === 9) yield;
           const grade = grades.get(nodeGrades[node.idx]!)!;
           drawJunction(grade.surfaces, grade.nodes, compiled, node, layerVisibility.roadClasses);
         }
@@ -1540,7 +1554,11 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
         }
         updateTerrainCache();
       };
-      redrawTerrain();
+      redrawTerrain = () => {
+        for (const part of drawTerrain()) void part;
+      };
+      yield* drawTerrain();
+      yield;
       canvas.dataset.markingTheme = markingTheme.id;
       for (const node of city.nodes) {
         const grade = grades.get(nodeGrades[node.idx]!)!;
@@ -1573,6 +1591,7 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
       }
       updateTerrainCache();
       for (const update of updateSignals) update(0);
+      yield;
       vehicles.setLayers(
         visibleGrades.map((grade) => grade.vehicles),
         city.lanes.map(({ road }) => grades.get(roadGrades[road]!)!.vehicles),
@@ -1588,6 +1607,7 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
         visibleGrades.map((grade) => grade.parkedCars),
         city.lanes.map(({ road }) => grades.get(roadGrades[road]!)!.parkedCars),
       );
+      yield;
       rebuildShadows = () => {
         for (const effect of gradeShadows) {
           effect.shadow.removeFromParent();
@@ -1647,16 +1667,18 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
         performance.clearMeasures('cityflows:rebuild');
       }
       /** Places trees and street furniture (in the detail area of a place compiled by detail) and
-       * draws the trees and lamp light; the furniture is drawn by the caller. */
-      const placeAndDraw = (focusOf: CompiledCity) => {
+       * draws the trees and lamp light; the furniture is drawn by the caller. In parts (TASK-529);
+       * `placeAndDraw` at once. */
+      const placeAndDrawSteps = function* (focusOf: CompiledCity) {
         const context = source ?? { nodes: {}, places: {} };
         const placementStart = performance.now();
-        const details = placeDetails(compiled, context, detailFocus(focusOf));
+        const details = yield* placeDetailsSteps(compiled, context, detailFocus(focusOf));
         const placed = details.trees;
         treeCounts = placed.counts;
         canvas.dataset.treePlacementMs = String(performance.now() - placementStart);
         canvas.dataset.treeCounts = JSON.stringify(placed.counts);
         canvas.dataset.treeCap = String(placed.capped);
+        yield;
         const streetStart = performance.now();
         const street = details.street;
         night.setPoints(
@@ -1684,12 +1706,21 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
         canvas.dataset.vegetationRebuildMs = String(performance.now() - vegetationStart);
         return street;
       };
-      const details = () => {
+      const placeAndDraw = (focusOf: CompiledCity) => {
+        const steps = placeAndDrawSteps(focusOf);
+        for (;;) {
+          const step = steps.next();
+          if (step.done) return step.value;
+        }
+      };
+      const details = function* () {
         if (destroyed || city !== compiled) return;
         const context = source ?? { nodes: {}, places: {} };
-        const street = placeAndDraw(compiled);
+        const street = yield* placeAndDrawSteps(compiled);
         walkDrawn = true;
+        yield;
         redrawWalk();
+        yield;
         // Guide lines do not depend on road-class tones; like the markings, they are hidden at
         // the overview zoom a city opens on.
         // Stations place their entrances on walk nodes; walk signals mark signalised crossings.
@@ -1710,6 +1741,7 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
           grade.group.addChildAt(container, grade.group.getChildIndex(after) + 1);
         }
         updateStations();
+        yield;
         drawWalkLights();
         for (const node of compiled.nodes)
           drawJunctionMarkings(
@@ -1718,6 +1750,7 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
             node,
             markingTheme,
           );
+        yield;
         furniture = drawStreet(street, roadGrades);
         for (const layer of furniture) grades.get(layer.grade)!.group.addChild(layer.container);
         drawnLight = '';
@@ -1731,9 +1764,10 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
         invalidate();
       };
       pendingDetails = details;
-      if (!deferDetails) drawDetails();
+      if (!deferDetails) yield* buildDetails();
     },
     drawDetails,
+    buildDetails,
     setStatefulTrains(stateful) {
       statefulTrains = stateful;
     },

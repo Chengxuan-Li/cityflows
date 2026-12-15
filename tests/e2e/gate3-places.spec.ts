@@ -9,8 +9,11 @@ import {
   fitted,
   gridPoint,
   metrics,
+  runAction,
   sampleQueues,
   setRange,
+  sidebarSection,
+  toolbarAction,
   tripsByHour,
 } from './helpers';
 
@@ -33,7 +36,7 @@ test('demo A: 2 000 residents set in the inspector give a morning peak in the de
   await expect(page.getByLabel('Place demand')).toContainText('2000 residents');
   await expect(page.getByText('Restart to apply changes', { exact: true })).toBeVisible();
 
-  await button(page, 'Demand').click();
+  await (await sidebarSection(page, 'Demand')).click();
   const panel = page.getByRole('region', { name: 'Demand' });
   await expect(panel).toContainText('1,088 persons');
   await panel.getByLabel('Demand seed').fill('1');
@@ -52,8 +55,8 @@ test('demo A: 2 000 residents set in the inspector give a morning peak in the de
   for (const hour of [0, 3, 6, 10, 12, 21, 23]) expect(trips[hour]).toBeLessThan(trips[peak]! / 4);
   await page.screenshot({ path: info.outputPath('demand-panel.png') });
 
-  await button(page, 'Restart').click();
-  await expect(button(page, 'Step')).toBeEnabled();
+  await (await toolbarAction(page, 'Restart')).click();
+  await expect(runAction(page, 'Step')).toBeEnabled();
   await page.evaluate(() => window.cityflows!.step(36000));
   const at8 = await metrics(page);
   expect(at8.timeS).toBeCloseTo(8 * 3600, 3);
@@ -79,7 +82,7 @@ test('demo B: the 08:05 train queues cars at the Station; a second arrival conne
   test.setTimeout(180_000);
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));
-  await button(page, 'New').click();
+  await (await toolbarAction(page, 'New')).click();
   await page.getByRole('dialog').getByRole('button', { name: 'Station', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Station', level: 1 })).toBeVisible();
   await expect(button(page, 'Play')).toBeEnabled();
@@ -98,8 +101,8 @@ test('demo B: the 08:05 train queues cars at the Station; a second arrival conne
   await expect(page.getByLabel('Cars arriving')).toHaveValue('80');
   await page.screenshot({ path: info.outputPath('event-list.png') });
 
-  await button(page, 'Restart').click();
-  await expect(button(page, 'Step')).toBeEnabled();
+  await (await toolbarAction(page, 'Restart')).click();
+  await expect(runAction(page, 'Step')).toBeEnabled();
   const first = await sampleQueues(page, 8);
   const before = (samples: typeof first) =>
     Math.max(
@@ -148,8 +151,8 @@ test('demo B: the 08:05 train queues cars at the Station; a second arrival conne
   connectors = (await city(page)).places[place.id]!.connectors;
   expect(connectors[2]!.direction).toBe('in');
   await page.screenshot({ path: info.outputPath('station-connectors.png') });
-  await button(page, 'Restart').click();
-  await expect(button(page, 'Step')).toBeEnabled();
+  await (await toolbarAction(page, 'Restart')).click();
+  await expect(runAction(page, 'Step')).toBeEnabled();
   const second = await sampleQueues(page, 20);
   expect(before(second)).toBeLessThanOrEqual(2);
   expect(peak(second)).toBeLessThan(peak(first));
@@ -186,11 +189,11 @@ test('profile and event editors commit through the inspector and move trips', as
   await expect(bar).toHaveAttribute('aria-valuenow', '9');
   expect((await city(page)).places['p:104']!.profile!.arrivals[17]).toBe(9);
   await page.screenshot({ path: info.outputPath('profile-editor.png') });
-  await button(page, 'Demand').click();
+  await (await sidebarSection(page, 'Demand')).click();
   await expect(page.getByRole('region', { name: 'Demand' })).toBeVisible();
   expect((await tripsByHour(page))[12]).toBe(0);
-  await button(page, 'Restart').click();
-  await expect(button(page, 'Step')).toBeEnabled();
+  await (await toolbarAction(page, 'Restart')).click();
+  await expect(runAction(page, 'Step')).toBeEnabled();
   const weighted = await tripsByHour(page);
   expect(weighted[12]).toBeGreaterThan(100);
   await button(page, 'Use default timing').click();
@@ -198,7 +201,7 @@ test('profile and event editors commit through the inspector and move trips', as
   await button(page, 'Undo').click();
   expect((await city(page)).places['p:104']!.profile!.arrivals[17]).toBe(9);
 
-  await button(page, 'Demand').click();
+  await (await sidebarSection(page, 'Demand')).click();
   const offices = await gridPoint(page, 465, 495);
   await page.mouse.click(offices.x, offices.y);
   await expect(page.getByRole('heading', { name: 'Offices' })).toBeVisible();
@@ -232,13 +235,13 @@ test('profile and event editors commit through the inspector and move trips', as
     departures: 0,
   });
   await page.screenshot({ path: info.outputPath('event-list-grid.png') });
-  await button(page, 'Demand').click();
+  await (await sidebarSection(page, 'Demand')).click();
   const ending = page
     .getByRole('region', { name: 'Demand' })
     .getByRole('row', { name: /^Offices/ });
   await expect(ending).toContainText('1,088');
-  await button(page, 'Restart').click();
-  await expect(button(page, 'Step')).toBeEnabled();
+  await (await toolbarAction(page, 'Restart')).click();
+  await expect(runAction(page, 'Step')).toBeEnabled();
   await expect(ending).toContainText('1,128');
   expect((await tripsByHour(page))[12]).toBe(weighted[12]! + 40);
   await button(page, 'Remove event').click();
@@ -266,9 +269,9 @@ for (const viewport of [
     await inspector.getByText('Events', { exact: true }).click();
     await button(page, 'Add event').click();
     await inspector.getByText('Connectors', { exact: true }).click();
-    await expect(button(page, 'Restart')).toBeEnabled();
+    await expect(runAction(page, 'Restart')).toBeEnabled();
 
-    await button(page, 'Demand').click();
+    await (await sidebarSection(page, 'Demand')).click();
     await expect(page.getByRole('region', { name: 'Demand' })).toBeVisible();
     await expect(button(page, 'Use default timing')).toBeEnabled();
     await expect(button(page, 'Remove event')).toBeEnabled();

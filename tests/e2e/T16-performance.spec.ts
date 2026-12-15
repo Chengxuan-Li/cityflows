@@ -1,4 +1,5 @@
 import { expect, test, type CDPSession } from '@playwright/test';
+import { button, setSpeed, toolbarAction } from './helpers';
 import { readFile, writeFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { cpus } from 'node:os';
@@ -33,7 +34,10 @@ function distribution(samples: number[]) {
 
 // A page's JS heap excludes the simulation worker. Query both isolates over CDP.
 function workerHeap(cdp: CDPSession) {
-  let workerSession: string | undefined;
+  // Short-lived workers come and go besides the engine's: TASK-529's open worker parses and
+  // compiles each city, then terminates. The engine is the newest worker still attached once the
+  // city has opened (a replaced engine terminates when its last reply arrives).
+  const workers: string[] = [];
   let nextId = 0;
   const pending = new Map<
     number,
@@ -43,10 +47,11 @@ function workerHeap(cdp: CDPSession) {
     }
   >();
   cdp.on('Target.attachedToTarget', ({ sessionId, targetInfo }) => {
-    if (targetInfo.type === 'worker') workerSession = sessionId;
+    if (targetInfo.type === 'worker') workers.push(sessionId);
   });
   cdp.on('Target.detachedFromTarget', ({ sessionId }) => {
-    if (sessionId === workerSession) workerSession = undefined;
+    const index = workers.indexOf(sessionId);
+    if (index >= 0) workers.splice(index, 1);
   });
   cdp.on('Target.receivedMessageFromTarget', ({ message }) => {
     const reply = JSON.parse(message);
@@ -57,6 +62,7 @@ function workerHeap(cdp: CDPSession) {
     else call.resolve(reply.result);
   });
   async function send(method: string) {
+    const workerSession = workers.at(-1);
     if (!workerSession) throw new Error('Simulation worker is not attached');
     const id = ++nextId;
     const result = new Promise<{ usedSize: number; backingStorageSize: number }>(
@@ -136,7 +142,7 @@ for (const name of ['grid5x5', 'grid5x5-stress', 'town'] satisfies WorkloadName[
       };
     });
     await page.goto('/?city=grid5x5');
-    await expect(page.getByRole('button', { name: 'Play', exact: true })).toBeEnabled();
+    await expect(button(page, 'Play')).toBeEnabled();
     const input = workload(name);
     // Distinguish the uploaded grid from the identically named initial project.
     input.city.name = `Performance: ${input.city.name}`;
@@ -163,7 +169,7 @@ for (const name of ['grid5x5', 'grid5x5-stress', 'town'] satisfies WorkloadName[
       buffer: Buffer.from(json),
     });
     await expect(page.getByRole('heading', { name: input.city.name, exact: true })).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Play', exact: true })).toBeEnabled();
+    await expect(button(page, 'Play')).toBeEnabled();
     await expect
       .poll(() => page.evaluate(() => window.cityflows!.metrics().then((m) => m.timeS)))
       .toBe(input.scenario.startS);
@@ -181,8 +187,8 @@ for (const name of ['grid5x5', 'grid5x5-stress', 'town'] satisfies WorkloadName[
       (steps) => window.cityflows!.step(steps),
       (sampleTimeS - input.scenario.startS) * 10,
     );
-    await page.getByRole('combobox', { name: 'Speed', exact: true }).selectOption('10');
-    await page.getByRole('button', { name: 'Play', exact: true }).click();
+    await setSpeed(page, 10);
+    await button(page, 'Play').click();
     await page.waitForTimeout(1000);
     const start = await page.evaluate(async () => {
       const metrics = await window.cityflows!.metrics();
@@ -206,7 +212,7 @@ for (const name of ['grid5x5', 'grid5x5-stress', 'town'] satisfies WorkloadName[
         samples: window.performanceSamples,
       };
     });
-    await page.getByRole('button', { name: 'Pause', exact: true }).click();
+    await button(page, 'Pause').click();
     await page.evaluate(async () => {
       const { timeS } = await window.cityflows!.metrics();
       await window.cityflows!.step(Math.round((10 * 3600 - timeS) * 10));
@@ -229,7 +235,7 @@ for (const name of ['grid5x5', 'grid5x5-stress', 'town'] satisfies WorkloadName[
     // history from a leak. The first cycle warms GPU geometry, JIT and particle pools.
     const retained = [afterPeak];
     for (let cycle = 0; cycle < 3; cycle++) {
-      await page.getByRole('button', { name: 'Restart', exact: true }).click();
+      await (await toolbarAction(page, 'Restart')).click();
       await expect
         .poll(() => page.evaluate(() => window.cityflows!.metrics().then((m) => m.timeS)))
         .toBe(input.scenario.startS);

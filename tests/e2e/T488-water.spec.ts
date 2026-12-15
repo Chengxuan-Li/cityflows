@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { button, pageErrors } from './helpers';
+import { button, pageErrors, toggleLayers, seeBelowGround } from './helpers';
 
 // TASK-488 phase 2: a generated river in 3D lies below the land behind its banks; it follows the
 // Surroundings switch and is translucent below ground, as the ground is.
@@ -19,16 +19,16 @@ test('T488 a generated river in 3D: banks, the Surroundings switch and below gro
   expect(stats.rings).toBe(1);
   expect(stats.wallM).toBeGreaterThan(0);
   expect(stats.slopeM).toBeGreaterThan(1000);
-  await button(page, 'Layers').click();
+  await toggleLayers(page);
   const layers = page.getByRole('region', { name: 'Map layers' });
   await layers.getByLabel('Surroundings', { exact: true }).uncheck();
   await expect(map3D).toHaveAttribute('data-water-shown', 'false');
   await layers.getByLabel('Surroundings', { exact: true }).check();
   await expect(map3D).toHaveAttribute('data-water-shown', 'true');
-  await button(page, 'Layers').click();
-  await page.getByLabel('See below ground', { exact: true }).check();
+  await toggleLayers(page);
+  await seeBelowGround(page);
   await expect(map3D).toHaveAttribute('data-water-opacity', '0.4');
-  await page.getByLabel('See below ground', { exact: true }).uncheck();
+  await seeBelowGround(page, false);
   await expect(map3D).toHaveAttribute('data-water-opacity', '1');
   expect(errors).toEqual([]);
 });

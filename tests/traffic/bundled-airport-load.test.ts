@@ -101,25 +101,28 @@ import { limit } from '../timeouts';
 // TASK-503, re-pins the four graphs and the bus lines over London City's, Boston's and Heathrow's (their routes'
 // movement paths); London City's and Heathrow's first ten minutes move. Loaded states and flight boards unchanged
 // (airside days identical to the references).
+// TASK-540 (granted cars drive on past their line, group claims, walkers keep calling, gentler IDM above the desired
+// speed) re-pins the first ten minutes at all four; graphs, loaded states, boards and transit unchanged. TASK-542
+// re-pins them after the nightly Full of a83526b5 (49336699961), whose light tier had not run this file.
 const pins = [
   {
     id: 'london-city-airport',
     compiled: 'b27dc033732052505db082d63b914e0617945da9067eff5424672b2870cfa181',
-    state: [3258227307, 1732013345],
+    state: [3258227307, 2105867414],
     board: 'b1c98cc15570f53d5c02f8cf2828b09879337d4d04325b68fcb4eebfe15f180c',
     transit: '24b7ec6bf670ab2063a567af931486542bdfe7c392e9bcc018a39cc49563e5a3',
   },
   {
     id: 'zurich-airport',
     compiled: 'e6f0858397b37a7a446e967f8f4b8b5361f8254aa6897ad1a7e9d0d12108d674',
-    state: [766010091, 1788049746],
+    state: [766010091, 2632448582],
     board: 'f0b7bc5b71b5e04b1cad6b1849863054b40c4b809fc960a0d72f7b80f1204ffe',
     transit: '3676092536f62d20fae257a5a4a8648b5f173de84a718274c40e01c7f74b635f',
   },
   {
     id: 'boston-logan',
     compiled: '3f2c680f51c271c02b09f7b71d731a0f222faedc58c29c5bd0b50c70855d75dd',
-    state: [4107794890, 1789520875],
+    state: [4107794890, 1169113537],
     board: 'fd7da6fa26993fa5da7501a6aab4159f8acf350f63799f2d24aeeb1644d461fb',
     transit: '23280c8d20044f6de0a3a795fae08fa134ff534ed4576d9efb64ed1a249976ec',
   },
@@ -134,7 +137,7 @@ const pins = [
     // TASK-503 merged with TASK-498: the van-bay rules on the arm rules' archive move the startup state.
     // TASK-506: taxi routes no longer take two sides of a taxi triangle, so the routes of the aircraft
     // taxiing at load move, and the board with them; the graph does not.
-    state: [2256643079, 3163990872],
+    state: [2256643079, 411388770],
     board: '94ba0b67bcc85f8c163040a02278f7ecc009f4f2060a68d19030386d55966ad6',
     transit: '40484f811ee2827f8dee0254cd4052820860bf8e2ad7f5e8e6923ebe53ddbbdc',
   },

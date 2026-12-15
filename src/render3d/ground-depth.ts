@@ -22,8 +22,35 @@ export const groundTier = {
   places: 4,
   apron: 3,
   taxiway: 2,
-  farRoad: 2,
+  // TASK-523: 12 mm down, over the taxiway (13 mm) and under the runway (10 mm); the airside is
+  // the whole airport's, and the far roads lie under it outside the focus.
+  farRoad: 1.5,
   runway: 1,
+  // TASK-523: the parking lots, 10 mm down: under the aisles and service roads that run in them.
+  lots: 0.5,
+} as const;
+
+/**
+ * TASK-523: what lies on the road surfaces and over them (paint, the parking strips, tram paving,
+ * rail paint, the walk) is not pushed back: an offset toward the camera would grow with distance
+ * and show it through the curbs. Where two of them meet at one depth (a tie: two at one height,
+ * or a few millimetres apart beyond a kilometre or two), the one drawn later shows; so they draw
+ * in the order of their heights, lowest first, rather than in the order they were made (three
+ * draws by material id, and a refocus makes some of them anew). The order is below 1, before the
+ * ground layers that draw after the scene (`renderOrder` 1 to 3).
+ */
+export const flatOrder = {
+  road: 0.1,
+  strip: 0.2,
+  stallPaint: 0.3,
+  tramPaving: 0.4,
+  crossings: 0.5,
+  markings: 0.6,
+  stripPaint: 0.7,
+  railPaint: 0.8,
+  grassBed: 0.85,
+  walk: 0.9,
+  walkSteps: 0.95,
 } as const;
 
 /** Pushes `material`'s fragments back by `tier` of the ground's layers. */

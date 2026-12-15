@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import type { Vec2 } from '../../src/geo/vec2';
-import { button, city, clickWorld, pageErrors } from './helpers';
+import { button, city, clickWorld, pageErrors, runAction, toolbarAction } from './helpers';
 
 // TASK-305: airport editing in the app. Structure only; screenshots are evidence.
 
@@ -56,8 +56,8 @@ test('London City: a remote stand added with the Airside tool takes an arrival a
   await expect.poll(async () => (await city(page)).airport!.stands[id]!.maxCode).toBe('B');
   await page.screenshot({ path: info.outputPath('lcy-stand-added.png') });
 
-  await button(page, 'Restart').click();
-  await expect(button(page, 'Step')).toBeEnabled();
+  await (await toolbarAction(page, 'Restart')).click();
+  await expect(runAction(page, 'Step')).toBeEnabled();
   let used: { timeS: number; typeId: string; registration: string } | null = null;
   for (let minute = 0; minute < 120 && !used; minute++) {
     await page.evaluate(() => window.cityflows!.step(600));
@@ -73,10 +73,16 @@ test('London City: a remote stand added with the Airside tool takes an arrival a
   console.info({ used });
   await page.keyboard.press('Escape');
   await expect(page.getByRole('table', { name: 'Arrivals' })).toContainText('29');
-  // The parked aircraft is picked over its stand: its inspector names the stand.
-  await clickWorld(page, stand.pos);
+  // The parked aircraft is picked over its stand: its inspector names the stand. TASK-537: the
+  // map picks from the poses it last drew, which on CI's software GPU can trail the stepped
+  // snapshot, so the click is repeated until the drawn aircraft is there.
   const aircraft = page.getByRole('region', { name: 'Aircraft inspector' });
-  await expect(aircraft.getByRole('heading', { name: used!.registration })).toBeVisible();
+  await expect(async () => {
+    await clickWorld(page, stand.pos);
+    await expect(aircraft.getByRole('heading', { name: used!.registration })).toBeVisible({
+      timeout: 3_000,
+    });
+  }).toPass({ timeout: 60_000 });
   await expect(aircraft).toContainText('29');
   await page.screenshot({ path: info.outputPath('lcy-stand-in-use.png') });
   expect(errors).toEqual([]);

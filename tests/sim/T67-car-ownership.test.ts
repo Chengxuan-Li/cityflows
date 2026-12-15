@@ -268,6 +268,8 @@ test('T67 homes of one person replay main: same trips and simulation hashes', ()
   expect(trips).toHaveLength(1614);
   // TASK-169 re-pinned (keep clear at crossings and garage mouths); TASK-204 re-pinned (changes
   // off the planned lane that prepare for a later turn); TASK-444 (tails in the mouth of a fork); TASK-460
-  // (the way ahead); TASK-523 (anticipation, on by default).
-  expect(hashes).toEqual([614928011, 2367384216, 1835229551]);
+  // (the way ahead); TASK-540 (smooth stops at junctions: same-step grants, held walk calls, red
+  // past the line, improved IDM's free-road term); TASK-523's anticipation (on by default) changes
+  // nothing here once TASK-540's same-step grant is in.
+  expect(hashes).toEqual([1902970759, 3150275103, 2688700249]);
 });

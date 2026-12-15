@@ -25,7 +25,11 @@ import type { CompiledCity, CRoad } from '../network';
 import { railHeightAt, railHeights, type RailGraph, type RailHeights } from '../network/rail';
 import { cityGrades } from '../render/grades';
 import { bedWidthM, railGeometry, type RailShape } from '../render/rail-geometry';
-import { walkGeometrySteps } from '../render/walk-geometry';
+import {
+  cachedWalkGeometry,
+  walkShapesOfSteps,
+  WALK_PAVING_REACH_M,
+} from '../render/walk-geometry';
 import type { CityGeometry, Pick } from '../render/types';
 import { style, waterwayWidthM } from '../render/style';
 import { Floats } from './buffers';
@@ -53,6 +57,7 @@ import {
   segmentIntersection,
 } from '../geo/polyline';
 import { walkHeight } from './walk';
+import { flatOrder } from './ground-depth';
 import { groundFootprint } from './water';
 import { finish } from './steps';
 
@@ -672,6 +677,44 @@ function preparePassage(ring: Vec2[]) {
   };
 }
 
+/** TASK-523: the walk links whose paving may meet a passage query (`railPassagesSteps`): those
+ * within a track's reach. The queries are at track samples, on deck cells (a bed's half width,
+ * the deck and the closing of neighbouring decks out from a track: closing stays within its
+ * radius of the band it closes), at pier feet and across embedded tram beds; a link's paving
+ * stays within `WALK_PAVING_REACH_M` of its line. */
+function* trackWalkLinksSteps(city: CompiledCity) {
+  const tracks = city.rail?.tracks ?? [];
+  let n = 0;
+  for (const t of tracks) n += Math.max(0, t.line.length - 1);
+  if (!n) return [];
+  const index = new Flatbush(n);
+  for (const t of tracks) {
+    const m = bedWidthM(t) / 2 + structure.deckM + structure.closeM + 2;
+    for (let i = 1; i < t.line.length; i++) {
+      const a = t.line[i - 1]!,
+        b = t.line[i]!;
+      index.add(
+        Math.min(a.x, b.x) - m,
+        Math.min(a.y, b.y) - m,
+        Math.max(a.x, b.x) + m,
+        Math.max(a.y, b.y) + m,
+      );
+    }
+  }
+  index.finish();
+  yield;
+  const reach = WALK_PAVING_REACH_M;
+  const links: CompiledCity['walk']['links'] = [];
+  let done = 0;
+  for (const link of city.walk.links) {
+    if (++done % 2048 === 0) yield;
+    const box = boxOf(link.line);
+    if (index.search(box.minX - reach, box.minY - reach, box.maxX + reach, box.maxY + reach).length)
+      links.push(link);
+  }
+  return links;
+}
+
 /** Paved footprints and surface heights, indexed once for the deck cells and pier feet. */
 export function railPassages(...args: Parameters<typeof railPassagesSteps>) {
   return finish(railPassagesSteps(...args));
@@ -717,7 +760,11 @@ export function* railPassagesSteps(
             ? heights.terrain.surfaceAt(p.x, p.y) - heights.terrain.groundAt(n.pos.x, n.pos.y)
             : 0),
       });
-  const shapes = yield* walkGeometrySteps(city, source);
+  // TASK-523: every query below lies within a track's deck reach, so only the walk near the
+  // tracks counts; the whole walk's shapes come after the first frame.
+  const shapes =
+    cachedWalkGeometry(city, source) ??
+    (yield* walkShapesOfSteps(city, source, yield* trackWalkLinksSteps(city)));
   yield;
   for (const { link, layer, polygons } of shapes) {
     if (++done % 32 === 0) yield;
@@ -1377,6 +1424,8 @@ export function* buildRailSteps(
         ? new MeshLambertMaterial({ vertexColors: true, side: DoubleSide })
         : new MeshBasicMaterial({ vertexColors: true, side: DoubleSide }),
     );
+    // TASK-523: the paint over the road paint where they meet at one depth (ground-depth.ts).
+    mesh.renderOrder = i === 2 ? flatOrder.grassBed : flatOrder.railPaint;
     group.add(mesh);
     return mesh;
   });
@@ -1423,6 +1472,7 @@ export function* buildRailSteps(
       }),
     );
     mesh.name = 'tram-paving';
+    mesh.renderOrder = flatOrder.tramPaving;
     mesh.receiveShadow = true;
     group.add(mesh);
   }

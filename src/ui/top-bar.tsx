@@ -1,12 +1,28 @@
 import { lazy, Suspense, useLayoutEffect, useRef } from 'react';
 import { scenarios } from '../fixtures/scenarios';
-import { MenuItem, PopoverButton, Sheet, ToolbarButton, type ToolbarAction } from './controls';
-import { realPlaces } from './bundled-projects';
-import { byId, closeSheet, useEnabled } from './commands';
+import {
+  MenuButton,
+  MenuItem,
+  PopoverButton,
+  Sheet,
+  ToolbarButton,
+  type ToolbarAction,
+} from './controls';
+import { themeLabel } from '../site/theme';
+import { siteName } from '../site/pages';
+import { useAppearance } from './appearance-store';
+import { Icon, type IconName } from './icons';
+import { ShowTourItem } from './onboarding';
+import { usePhone } from './phone';
+import { withShortcut } from './shortcuts';
+import { previewPlaces, realPlaces } from './bundled-projects';
+import { byId, closeSheet, pageTitles, useEnabled } from './commands';
 import { ExportMenu } from './export-menu';
+import { featureEnabled, hasDevelop, isPreview } from './features';
 import { GenerateCity } from './new-city/form';
-import { RunControls } from './run-bar';
-import { useAppStore } from './store';
+import { RunControls, ViewSwitch } from './run-bar';
+import type { CommandId } from './shortcuts';
+import { useAppStore, type PanelPage } from './store';
 import { Toolbox } from './toolbox';
 
 const ImportWizard = lazy(() => import('./import/wizard'));
@@ -47,20 +63,118 @@ function ReplaceQuestion() {
   );
 }
 
-/** The unified toolbar: file actions, history, tools, run controls and the sidebar toggles. */
+/** The road-curve mark beside the city's name (TASK-526; the front page draws the same). */
+function BrandMark() {
+  return (
+    <svg className="brand-mark" viewBox="0 0 18 18" aria-hidden="true">
+      <rect className="block" width="18" height="18" />
+      <path className="road" d="M3 13.5C7 13.5 8.5 4.5 15 4.5" fill="none" strokeWidth="2.2" />
+      <rect className="car" x="9.6" y="4.6" width="3.2" height="3.2" />
+    </svg>
+  );
+}
+
+const pageIcons: Record<PanelPage, IconName> = {
+  look: 'look',
+  show: 'show',
+  data: 'data',
+  develop: 'develop',
+  advanced: 'dots',
+};
+
+/** TASK-531: Look, Show, Data (Develop on a preview build) and Advanced open the one floating
+ *  panel; the open page's button is pressed, and pressed again closes it. On a phone they are the
+ *  tab bar at the foot of the screen. */
+function PanelTabs() {
+  const panel = useAppStore((state) => state.panel);
+  const pages: PanelPage[] = [
+    'look',
+    'show',
+    'data',
+    ...(hasDevelop() ? (['develop'] as const) : []),
+    'advanced',
+  ];
+  return (
+    <nav className="panel-tabs" aria-label="Panels">
+      {pages.map((page) => (
+        <button
+          key={page}
+          className={`tab tab-${page}`}
+          aria-pressed={panel === page}
+          aria-controls={panel === page ? 'side-panel' : undefined}
+          aria-label={pageTitles[page]}
+          title={withShortcut(pageTitles[page], page)}
+          onClick={() => useAppStore.getState().togglePanel(page)}
+        >
+          <Icon name={pageIcons[page]} />
+          <span>{page === 'advanced' ? 'More' : pageTitles[page]}</span>
+        </button>
+      ))}
+    </nav>
+  );
+}
+
+/** The interface's light/dark switch (never the city's): the moon in light, the sun in dark. */
+function ThemeButton() {
+  const { theme, systemDark, setTheme } = useAppearance();
+  const current = theme ?? (systemDark ? 'dark' : 'light');
+  const label = themeLabel(current);
+  return (
+    <button
+      className="toolbar-button ui-theme"
+      aria-label={label}
+      title={label}
+      onClick={() => setTheme(current === 'dark' ? 'light' : 'dark')}
+    >
+      <Icon name={current === 'dark' ? 'sun' : 'moon'} />
+    </button>
+  );
+}
+
+/** Help: the tour, the keyboard shortcuts, the command menu and the docs page. */
+function HelpMenu() {
+  const run = (id: CommandId) => () => void byId[id]!.run();
+  // TASK-534/535: a phone has no keyboard to take shortcuts or type into the command menu.
+  const phone = usePhone();
+  return (
+    <MenuButton label="Help" icon="help" tooltip="Help" className="help-button" align="end">
+      <ShowTourItem />
+      {!phone && (
+        <MenuItem
+          icon="more"
+          label="Keyboard shortcuts"
+          command="shortcuts"
+          onClick={run('shortcuts')}
+        />
+      )}
+      {/* The command menu is a typed search; on a phone the sheet's pages hold every command. */}
+      {!phone && (
+        <MenuItem
+          icon="more"
+          label="Command menu"
+          command="commandMenu"
+          onClick={run('commandMenu')}
+        />
+      )}
+      <a className="menu-item" href={`${import.meta.env.BASE_URL}docs.html`}>
+        <Icon name="data" />
+        How it works
+      </a>
+    </MenuButton>
+  );
+}
+
+/** The top bar: back to the cities, the city and the product, the run controls, 2D or 3D, the
+ *  panel's pages, the interface switch and Help. A preview build adds the project, history and
+ *  tools (TASK-527); where they do not fit, the file actions and history move into » . */
 export function TopBar() {
   const sheet = useAppStore((state) => state.sheet);
   const session = useAppStore((state) => state.session);
   const can = useEnabled();
-  const sidebarOpen = useAppStore((state) => state.sidebarOpen);
-  const inspectorOpen = useAppStore((state) => state.inspectorOpen);
-  // A selection made while the inspector is hidden marks its toggle instead of reopening it.
-  const waiting = useAppStore((state) => !state.inspectorOpen && state.selection !== null);
-  const { open, confirmReplace, showSheet, toggleSidebar, toggleInspector } =
-    useAppStore.getState();
+  const { open, confirmReplace, showSheet } = useAppStore.getState();
   const city = session?.project.city;
   // The actions are plain objects shared by the toolbar and its overflow menu.
-  const run = (id: keyof typeof byId) => () => void byId[id].run();
+  const run = (id: CommandId) => () => void byId[id]!.run();
   const fileActions: ToolbarAction[] = [
     {
       icon: 'new',
@@ -75,6 +189,7 @@ export function TopBar() {
       icon: 'import',
       label: 'Import',
       tooltip: 'Import a city from OpenStreetMap',
+      command: 'import',
       'aria-haspopup': 'dialog',
       disabled: !can.import,
       onClick: run('import'),
@@ -95,15 +210,6 @@ export function TopBar() {
       disabled: !can.save,
       onClick: run('save'),
     },
-    {
-      icon: 'export',
-      label: 'Export',
-      tooltip: 'Export data files',
-      command: 'export',
-      'aria-haspopup': 'dialog',
-      disabled: !can.export,
-      onClick: run('export'),
-    },
   ];
   const historyActions: ToolbarAction[] = [
     {
@@ -123,81 +229,96 @@ export function TopBar() {
       onClick: run('redo'),
     },
   ];
+  // TASK-527: a command this build hides has no button. TASK-531: the public site's way to another
+  // city is the Cities link; New stays a preview button (and the N key everywhere).
+  const shownFileActions = isPreview
+    ? fileActions.filter(({ command }) => !command || command in byId)
+    : [];
+  const overflow = shownFileActions.length > 0 || featureEnabled('undo');
 
   return (
     <header className="toolbar">
-      <ToolbarButton
-        icon="sidebarLeft"
-        className="sidebar-toggle"
-        label={sidebarOpen ? 'Hide sidebar' : 'Show sidebar'}
-        command="sidebar"
-        aria-expanded={sidebarOpen}
-        aria-controls="sidebar"
-        onClick={toggleSidebar}
-      />
-      <div className="toolbar-title">
-        <h1>{city?.name ?? 'CityFlows'}</h1>
-        {city && <small>CityFlows</small>}
-      </div>
-      <div className="toolbar-group ov-file" role="group" aria-label="Project">
-        {fileActions.map((action) => (
-          <ToolbarButton key={action.label} {...action} />
-        ))}
-      </div>
-      <div className="toolbar-group ov-history" role="group" aria-label="Edit history">
-        {historyActions.map((action) => (
-          <ToolbarButton key={action.label} {...action} />
-        ))}
-      </div>
-      <Toolbox />
-      <RunControls />
-      <ToolbarButton
-        icon="sidebarRight"
-        className={`sidebar-toggle${waiting ? ' waiting' : ''}`}
-        label={
-          inspectorOpen ? 'Hide inspector' : `Show inspector${waiting ? ', item selected' : ''}`
-        }
-        tooltip={waiting ? 'An item is selected' : undefined}
-        command="inspector"
-        aria-expanded={inspectorOpen}
-        aria-controls="inspector-column"
-        onClick={toggleInspector}
-      />
-      <PopoverButton
-        label="More toolbar items"
-        icon="more"
-        className="more-button"
-        title="More toolbar items"
-      >
-        <div className="overflow-menu">
-          <div className="menu-group ov-file">
-            {fileActions.map((action) => (
-              <MenuItem key={action.label} {...action} />
-            ))}
-          </div>
-          <div className="menu-group ov-history">
-            {historyActions.map((action) => (
-              <MenuItem key={action.label} {...action} />
-            ))}
-          </div>
-          <RunControls inMenu />
+      <a className="back-link" href={import.meta.env.BASE_URL} title="All cities">
+        <Icon name="back" />
+        <span className={isPreview ? 'visually-hidden' : undefined}>Cities</span>
+      </a>
+      <div className="brand">
+        <BrandMark />
+        <div className="toolbar-title">
+          <h1>{city?.name ?? siteName}</h1>
+          {city && <small>{siteName}</small>}
         </div>
-      </PopoverButton>
-      <input
-        id="open-project"
-        type="file"
-        accept=".cityflows,.zip,.json,application/zip,application/json"
-        aria-label="Open project"
-        hidden
-        onChange={(event) => {
-          const file = event.currentTarget.files?.[0];
-          event.currentTarget.value = '';
-          if (file)
-            void confirmReplace().then((replace) => {
-              if (replace) void open(file);
-            });
-        }}
-      />
+      </div>
+      {isPreview && (
+        <span className="preview-badge" title="Latest main: unfinished features shown">
+          Preview
+        </span>
+      )}
+      {shownFileActions.length > 0 && (
+        <div className="toolbar-group ov-file" role="group" aria-label="Project">
+          {shownFileActions.map((action) => (
+            <ToolbarButton key={action.label} {...action} className="boxed" />
+          ))}
+        </div>
+      )}
+      {featureEnabled('undo') && (
+        <div className="toolbar-group ov-history" role="group" aria-label="Edit history">
+          {historyActions.map((action) => (
+            <ToolbarButton key={action.label} {...action} className="boxed" />
+          ))}
+        </div>
+      )}
+      {featureEnabled('editing') && <Toolbox />}
+      <div className="toolbar-spacer" />
+      <div className="runbar">
+        <RunControls />
+        <div className="toolbar-spacer" />
+        <ViewSwitch />
+      </div>
+      <span className="toolbar-divider" />
+      <PanelTabs />
+      <ThemeButton />
+      <HelpMenu />
+      {overflow && (
+        <PopoverButton
+          label="More toolbar items"
+          icon="more"
+          className="more-button"
+          title="More toolbar items"
+        >
+          <div className="overflow-menu">
+            <div className="menu-group ov-file">
+              {shownFileActions.map((action) => (
+                <MenuItem key={action.label} {...action} />
+              ))}
+            </div>
+            {featureEnabled('undo') && (
+              <div className="menu-group ov-history">
+                {historyActions.map((action) => (
+                  <MenuItem key={action.label} {...action} />
+                ))}
+              </div>
+            )}
+          </div>
+        </PopoverButton>
+      )}
+      {featureEnabled('openSave') && (
+        <input
+          id="open-project"
+          type="file"
+          accept=".cityflows,.zip,.json,application/zip,application/json"
+          aria-label="Open project"
+          hidden
+          onChange={(event) => {
+            const file = event.currentTarget.files?.[0];
+            event.currentTarget.value = '';
+            if (file)
+              void confirmReplace().then((replace) => {
+                if (replace) void open(file);
+              });
+          }}
+        />
+      )}
       {sheet === 'import' && (
         <Suspense fallback={<p role="status">Loading import…</p>}>
           <ImportWizard onClose={() => closeSheet('import')} />
@@ -212,26 +333,34 @@ export function TopBar() {
         onClose={() => closeSheet('new')}
         className="new-picker"
       >
-        <section aria-labelledby="new-generate">
-          <h3 id="new-generate">Generated</h3>
-          <ul className="scenario-list">
-            <li>
-              <button
-                aria-labelledby="new-generate-city"
-                aria-describedby="new-generate-note"
-                onClick={() => showSheet('generate')}
-              >
-                <span id="new-generate-city">Generate a city…</span>
-                <small id="new-generate-note">
-                  Streets of an invented city from a size and a seed
-                </small>
-              </button>
-            </li>
-          </ul>
-        </section>
+        {featureEnabled('generate') && (
+          <section aria-labelledby="new-generate">
+            <h3 id="new-generate">Generated</h3>
+            <ul className="scenario-list">
+              <li>
+                <button
+                  aria-labelledby="new-generate-city"
+                  aria-describedby="new-generate-note"
+                  onClick={() => showSheet('generate')}
+                >
+                  <span id="new-generate-city">Generate a city…</span>
+                  <small id="new-generate-note">
+                    Streets of an invented city from a size and a seed
+                  </small>
+                </button>
+              </li>
+            </ul>
+          </section>
+        )}
         {[
-          { key: 'real', title: 'Real places', entries: realPlaces },
-          { key: 'test', title: 'Test layouts', entries: scenarios },
+          {
+            key: 'real',
+            title: 'Real places',
+            entries: isPreview ? [...realPlaces, ...previewPlaces] : realPlaces,
+          },
+          ...(featureEnabled('testLayouts')
+            ? [{ key: 'test', title: 'Test layouts', entries: scenarios }]
+            : []),
         ].map(({ key, title, entries }) => (
           <section key={key} aria-labelledby={`new-${key}`}>
             <h3 id={`new-${key}`}>{title}</h3>
@@ -266,7 +395,7 @@ export function TopBar() {
           <GenerateCity onBack={() => showSheet('new')} onClose={() => closeSheet('generate')} />
         )}
       </Sheet>
-      <ReplaceQuestion />
+      {featureEnabled('editing') && <ReplaceQuestion />}
     </header>
   );
 }

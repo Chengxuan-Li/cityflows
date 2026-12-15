@@ -20,6 +20,9 @@ function screen(page: Page, point: Vec2) {
 
 /** Pans the map so `point` is centred and zooms to `pxPerM`. */
 async function frame(page: Page, point: Vec2, pxPerM = 5) {
+  // TASK-531: the details panel floats over the map's left side; a drag must start on the map.
+  const close = button(page, 'Close inspector');
+  if (await close.isVisible()) await close.click();
   const box = (await page.getByLabel('City map').boundingBox())!;
   const mid = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
   const inside = (p: Vec2) =>
