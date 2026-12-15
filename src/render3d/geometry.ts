@@ -2,7 +2,13 @@ import Flatbush from 'flatbush';
 import { focusSource, inFocus, type Focus } from '../render/focus';
 import { BufferGeometry, Color, Float32BufferAttribute, ShapeUtils, Vector2 } from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { computeVertexNormals, Floats, mergeVertices, type Sink, valuesOf } from './buffers';
+import {
+  computeVertexNormalsSteps,
+  Floats,
+  mergeVerticesSteps,
+  type Sink,
+  valuesOf,
+} from './buffers';
 import { areaD, differenceD, FillRule, unionD } from 'clipper2-ts';
 import { pointInPolygon } from '../geo/polyline';
 import type { Vec2 } from '../geo/vec2';
@@ -26,7 +32,7 @@ import { paintedGores } from '../render/marking-geometry';
 import { buildContextSteps } from './context';
 import { finish } from './steps';
 import { liftCanopiesSteps } from './footbridges';
-import { drape, indexTerrain, terrainAreas } from './terrain';
+import { drape, drapeSteps, indexTerrain, indexTerrainSteps, terrainAreas } from './terrain';
 import { paintedCity } from '../render/road-paint';
 import { airsideAreas } from '../render/airside-geometry';
 import { style } from '../render/style';
@@ -67,10 +73,16 @@ function quad(target: Sink, a: Vertex, b: Vertex, c: Vertex, d: Vertex) {
 }
 
 export function buffer(positions: number[] | Floats, smooth = false) {
+  return finish(bufferSteps(positions, smooth));
+}
+
+/** `buffer` a share at a time (TASK-523, Phase E: a whole focus's road surfaces without terrain,
+ * 60 ms in one step). */
+function* bufferSteps(positions: number[] | Floats, smooth = false) {
   let geometry = new BufferGeometry();
   geometry.setAttribute('position', new Float32BufferAttribute(valuesOf(positions), 3));
-  if (smooth) geometry = mergeVertices(geometry);
-  computeVertexNormals(geometry);
+  if (smooth) geometry = yield* mergeVerticesSteps(geometry);
+  yield* computeVertexNormalsSteps(geometry);
   return geometry;
 }
 
@@ -162,7 +174,8 @@ export function* buildGeometrySteps(
     // TASK-523: on a large place most lie outside the focus; looking them over takes time too.
     if (++seen % 1024 === 0) yield 'roads';
     if (!inFocus(focus, road.surface)) continue;
-    if (++done % 16 === 0) yield 'roads';
+    // TASK-523 (Phase E): a few at a time, as the whole focus is built while the view draws.
+    if (++done % 2 === 0) yield 'roads';
     const height = heights.roads[road.idx]!;
     const surfaceTarget = height.crossfall ? landSurfaces : surfaces;
     const crossingTarget = height.crossfall ? landCrossings : crossings;
@@ -268,6 +281,29 @@ export function* buildGeometrySteps(
     parts[2]?.dispose();
     return indexTerrain(result);
   };
+  // TASK-523 (Phase E): `terrainBuffer` a part a step, for the road surfaces of a whole focus.
+  function* terrainBufferSteps(
+    flat: Floats,
+    land: Floats,
+    smooth: boolean,
+    areas: Vec2[][],
+  ): Generator<string | undefined, BufferGeometry, unknown> {
+    if (!source.terrain) return yield* bufferSteps(flat, smooth);
+    const a = buffer(flat);
+    yield 'surfaces flat';
+    const landGeometry = buffer(land);
+    yield 'surfaces land';
+    const b = yield* drapeSteps(landGeometry, heights.terrain, 0, true);
+    yield 'surfaces drape';
+    const c = terrainAreas(areas, heights.terrain);
+    yield 'surfaces areas';
+    const result = mergeGeometries([a, b, c])!;
+    a.dispose();
+    b.dispose();
+    c.dispose();
+    yield 'surfaces merge';
+    return yield* indexTerrainSteps(result);
+  }
   const context = yield* buildMapContextSteps(
     city,
     source,
@@ -277,15 +313,18 @@ export function* buildGeometrySteps(
     whole,
   );
   yield 'context-end';
-  const surfaceGeometry = terrainBuffer(surfaces, landSurfaces, true, flatAreas);
+  const surfaceGeometry = yield* terrainBufferSteps(surfaces, landSurfaces, true, flatAreas);
+  yield 'surfaces normals';
   const positions = surfaceGeometry.getAttribute('position');
   const uv = new Float32BufferAttribute(new Float32Array(positions.count * 2), 2);
   for (let i = 0; i < positions.count; i++)
     uv.setXY(i, positions.getX(i) / 2.56, positions.getZ(i) / 2.56);
   surfaceGeometry.setAttribute('uv', uv);
-  yield 'surfaces';
+  yield 'surfaces uv';
   // In the order the object these went into made them (the geometries' ids).
-  const slabGeometry = buffer(slabs);
+  // TASK-523 (Phase E): its normals in shares (a whole focus's slabs: 90 ms in one step).
+  const slabGeometry = yield* bufferSteps(slabs);
+  yield 'slabs';
   const markings = yield* buildMarkingsSteps(city, source, heights, focus);
   yield 'markings-end';
   const crossingGeometry = terrainBuffer(crossings, landCrossings);
@@ -522,9 +561,10 @@ function* buildMapContextSteps(
    * made and cached on it, not on each focus's. */
   whole = source,
 ) {
+  // A stage is named by its first label (scene.ts `stagedSteps`): this one, before the work.
+  yield 'canopies';
   const lifted = yield* liftCanopiesSteps(city, whole, heights, source.context?.features ?? []);
   const features = lifted.filter((f) => !city.rail || (f.class !== 'rail' && f.class !== 'tram'));
-  yield 'canopies';
   const context = yield* buildContextSteps(
     features,
     heights.terrain,
