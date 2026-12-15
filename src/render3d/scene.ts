@@ -862,7 +862,6 @@ export class Scene3D {
           COMPLETE_STILL_MS.most,
           Math.max(COMPLETE_STILL_MS.least, FRAME_MS - this.frameWorkMs),
         );
-    if (import.meta.env.MODE === 'test') this.canvas.dataset.cameraMoving = String(moving);
     if (advance(completion, budget) && this.completion === completion) this.completion = undefined;
     this.completionMs = performance.now() - now;
     this.invalidate();

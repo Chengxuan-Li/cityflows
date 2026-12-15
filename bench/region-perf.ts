@@ -710,17 +710,22 @@ async function measureSwitch(
       // furniture after the first frame; its heap until then, sampled the same way.
       const firstFrameMs = performance.now() - clicked;
       // The frames meanwhile: their intervals, the view drawing as the second part builds.
-      // With each, whether the camera moved then (test builds' `cameraMoving`, render3d/scene.ts).
+      // With each, whether the camera moved then or within 300 ms (the orbit below notes when it
+      // ends: `orbitEnded`, Infinity while it lasts).
       await answer(
         page.evaluate(() => {
-          const held = window as unknown as { phase2Frames: number[]; phase2Moving: boolean[] };
+          const held = window as unknown as {
+            phase2Frames: number[];
+            phase2Moving: boolean[];
+            orbitEnded?: number;
+          };
           held.phase2Frames = [];
           held.phase2Moving = [];
           let last = performance.now();
           const tick = (t: number) => {
             const canvas = document.querySelector<HTMLCanvasElement>('canvas[data-view="3d"]');
             held.phase2Frames.push(t - last);
-            held.phase2Moving.push(canvas?.dataset.cameraMoving === 'true');
+            held.phase2Moving.push(t - (held.orbitEnded ?? -Infinity) < 300);
             last = t;
             if (canvas?.dataset.complete === 'false') requestAnimationFrame(tick);
           };
@@ -742,6 +747,9 @@ async function measureSwitch(
         const ox = orbitBox.x + orbitBox.width / 2,
           oy = orbitBox.y + orbitBox.height / 2;
         await page.mouse.move(ox, oy);
+        await page.evaluate(() => {
+          (window as unknown as { orbitEnded: number }).orbitEnded = Infinity;
+        });
         await page.mouse.down({ button: 'right' });
         const start = performance.now();
         for (let k = 0; performance.now() - start < ms; k++) {
@@ -751,6 +759,9 @@ async function measureSwitch(
           await page.waitForTimeout(16);
         }
         await page.mouse.up({ button: 'right' });
+        await page.evaluate(() => {
+          (window as unknown as { orbitEnded: number }).orbitEnded = performance.now();
+        });
       };
       const orbiting = args.includes('--phase2-orbit');
       if (orbiting)
