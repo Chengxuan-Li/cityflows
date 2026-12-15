@@ -1251,7 +1251,13 @@ export class Scene3D {
     // The water's look as the draw sets it: the reflection's programs only where it draws one.
     this.camera.updateMatrixWorld();
     this.updateWater(this.standardHaze().plain, performance.now());
-    this.programsReady = this.compileInBackground('end', this.waterLook.scene);
+    // A drawn style's own variants too (a new viewer's first is the model city's): the draw asked
+    // for them all at once.
+    const drawn = this.styles.style;
+    this.programsReady = Promise.all([
+      this.compileInBackground('end', this.waterLook.scene),
+      drawn !== 'standard' && this.styles.prepare(this.scene, this.scene, drawn, this.styleParts()),
+    ]);
     this.compilePending = true;
     stage('end');
     if (stages.length) this.canvas.dataset.buildStages = JSON.stringify(stages);
