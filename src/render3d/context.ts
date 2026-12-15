@@ -34,7 +34,7 @@ import {
   type Terrain,
 } from './terrain';
 import { finishFacade, roofFinish, type RoofRegion } from './roof-finish';
-import { wallStyle } from './facade-style';
+import { builtShare, wallStyle, type Outline } from './facade-style';
 import { buildingPieces, buildRoof } from './roofs';
 import {
   elevatorLandings,
@@ -236,9 +236,8 @@ function facade(
   return windowInfo(geometry, bands, buildingSeed(feature.rings[0]!), walls, style);
 }
 
-/** The building's facade kind and variant as `facade.x` carries them (`windowInfo`). */
-function packedFacadeKind(feature: Building, pieces: Building[], commercial: Building[]) {
-  const ring = feature.rings[0]!;
+/** A building outline's centre (the mean of its corners) and area. */
+function footprint(ring: readonly Vec2[]) {
   let area = 0,
     x = 0,
     y = 0;
@@ -249,14 +248,37 @@ function packedFacadeKind(feature: Building, pieces: Building[], commercial: Bui
     x += a.x;
     y += a.y;
   }
-  const centre = { x: x / ring.length, y: y / ring.length };
+  return { centre: { x: x / ring.length, y: y / ring.length }, areaM2: Math.abs(area) / 2 };
+}
+
+/** The building's facade kind and variant as `facade.x` carries them (`windowInfo`), and what
+ * TASK-543's facade style reads about it (facade-style.ts). */
+function outlineFacts(
+  feature: Building,
+  pieces: Building[],
+  commercial: Building[],
+  built: (p: Vec2) => number,
+): { kind: number; outline: Outline } {
+  const ring = feature.rings[0]!;
+  const { centre, areaM2 } = footprint(ring);
   const heightM = Math.max(
     ...pieces.map((p) => p.heightM ?? (p.levels === undefined ? 10 : p.levels * 3)),
   );
   const land = commercial.some((f) => pointInPolygon(centre, f.rings[0]!));
-  const variant = variantOf(buildingSeed(ring));
-  const kind = facadeKind(feature.sub, heightM, Math.abs(area) / 2, land, variant);
-  return facadeKinds[kind] + 0.9 * variant;
+  const seed = buildingSeed(ring);
+  const variant = variantOf(seed);
+  const kind = facadeKind(feature.sub, heightM, areaM2, land, variant);
+  return {
+    kind: facadeKinds[kind] + 0.9 * variant,
+    outline: {
+      sub: feature.sub,
+      heightM,
+      areaM2,
+      commercialLand: land,
+      built: built(centre),
+      seed,
+    },
+  };
 }
 
 function buildingColour(feature: Building, palette: MapPalette, ring = feature.rings[0]!) {
@@ -546,6 +568,12 @@ export function buildContext(
     (f): f is Building =>
       f.kind === 'area' && f.class === 'landuse' && ['commercial', 'retail'].includes(f.sub ?? ''),
   );
+  // TASK-543: how built up each building's neighbourhood is, for its street storey.
+  const built = builtShare(
+    features.flatMap((f) =>
+      f.kind === 'area' && f.class === 'building' && f.rings[0] ? [footprint(f.rings[0])] : [],
+    ),
+  );
   for (const shaft of shafts) {
     const base = terrain?.grid ? lowestGround(shaft.rings, terrain, true) : 0;
     const block = new ExtrudeGeometry(shape(shaft.rings), {
@@ -577,7 +605,7 @@ export function buildContext(
       buildingCount++;
       const base = terrain?.grid ? lowestGround(feature.rings, terrain, true) : 0;
       const pieces = buildingPieces(feature);
-      const kind = packedFacadeKind(feature, pieces, commercial);
+      const { kind, outline } = outlineFacts(feature, pieces, commercial, built);
       for (const piece of pieces) {
         const canopy = piece.sub === 'roof';
         const minimum = piece.minHeightM ?? (canopy ? 3 : 0);
@@ -641,7 +669,7 @@ export function buildContext(
         const walls: BufferGeometry[] = [];
         // TASK-543: the walls' style; a part standing on another (raised off the ground) has no
         // street storey.
-        const style = wallStyle(piece, piece !== feature && minimum > 1);
+        const style = wallStyle(outline, piece, piece !== feature && minimum > 1);
         if (canopy) roof.infill.dispose();
         else
           parts.push(
