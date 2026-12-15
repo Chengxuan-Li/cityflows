@@ -44,6 +44,9 @@ export class TerrainRaster {
   private extent: ViewBox | null = null;
   private shown = false;
   private group: Container | null = null;
+  /** Counts for the benchmarks: cells drawn, rasters gone stale (and the cells they held), and
+   * the signature's checks and their milliseconds. */
+  readonly stats = { drawn: 0, stale: 0, staleCells: 0, checks: 0, checkMs: 0, checkMaxMs: 0 };
 
   constructor(
     readonly terrain: Container,
@@ -111,11 +114,17 @@ export class TerrainRaster {
     const now = performance.now();
     if (now - this.checkedAt >= SIGNATURE_MS) {
       this.checkedAt = now;
-      const signature = `${stamp} ${signatureOf(this.terrain)}`;
+      const signature = rasterSignature(this.terrain, stamp);
+      const ms = performance.now() - now;
+      this.stats.checks++;
+      this.stats.checkMs += ms;
+      this.stats.checkMaxMs = Math.max(this.stats.checkMaxMs, ms);
       if (signature !== this.signature) {
         this.signature = signature;
         this.extent = drawnExtent(this.terrain);
         if (this.cells.size) {
+          this.stats.stale++;
+          this.stats.staleCells += this.cells.size;
           this.clearCells();
           changed = true;
         }
@@ -162,6 +171,7 @@ export class TerrainRaster {
       for (const layer of layers) layer.update(cellBox, everywhere, Infinity, true);
       this.put(column, row, this.render(renderer, frame, resolution), resolution);
       drawn++;
+      this.stats.drawn++;
       if (performance.now() - start > budgetMs) break;
     }
     // A tile stays built while a cell it reaches is still to be drawn: a large shape (a lake, a
@@ -234,6 +244,19 @@ function overlaps(a: ViewBox, b: ViewBox) {
 
 function tiledIn(node: Container): TiledGraphics[] {
   return node instanceof TiledGraphics ? [node] : node.children.flatMap(tiledIn);
+}
+
+/** What a raster of `terrain` depends on: `stamp` (the visual inputs from outside it, the palette
+ * and the pixel ratio), and what the terrain draws and shows (`signatureOf`). A tint over the
+ * terrain is not in it: a tint applies to the raster as it applies to the tiles. */
+export function rasterSignature(terrain: Container, stamp: string): string {
+  return `${stamp} ${signatureOf(terrain)}`;
+}
+
+/** The visual inputs of a raster from outside its terrain: the palette's (the theme's) stamp and
+ * the screen's pixel ratio. */
+export function rasterStamp(palette: number, pixelRatio: number): string {
+  return `${palette}:${pixelRatio}`;
 }
 
 /** What the terrain draws and shows: its tiled layers' records, its other parts, which show and how
