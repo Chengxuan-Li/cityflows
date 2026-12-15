@@ -317,6 +317,11 @@ export class VehiclePoses {
     this.drawnSpeed = grow(this.drawnSpeed, new Float32Array(size));
     this.drawnFrame = grow(this.drawnFrame, new Uint32Array(size));
     this.stamp = grow(this.stamp, new Uint32Array(size));
+    // The arrays by id of objects, filled in order (TASK-523, street: written at scattered ids
+    // past their end, they were holey, or sparse, and slow).
+    for (let id = this.drawnSegment.length; id < size; id++) this.drawnSegment.push(null);
+    for (let id = this.currentById.length; id < size; id++) this.currentById.push(undefined);
+    for (let id = this.drivenById.length; id < size; id++) this.drivenById.push(undefined);
   }
 
   private planMotion(snapshot: PresentationSnapshot, carried: boolean) {
