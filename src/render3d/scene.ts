@@ -29,6 +29,7 @@ import {
   Vector2,
   Vector3,
   WebGLRenderer,
+  WebGLRenderTarget,
 } from 'three';
 import { groundFootprint } from './footprint';
 import { MapControls } from 'three/addons/controls/MapControls.js';
@@ -315,6 +316,8 @@ function* stagedSteps<T>(steps: Steps<T>, stage: (label: string) => void): Steps
 /** TASK-523: the longest a slice of a sliced build (`setCityInSlices`) runs before the page gets
  * the thread back. */
 const BUILD_SLICE_MS = 50;
+/** TASK-523 (Phase E): the longest a sliced build waits for its first draw's programs. */
+const PROGRAMS_WAIT_MS = 4000;
 
 /** TASK-523: after each major part of a sliced build, this long with the thread idle, so the
  * collector's incremental and concurrent marking can finish and collect the part's garbage: on
@@ -801,7 +804,17 @@ export class Scene3D {
       stage = this.buildStage;
     for (;;) {
       if (cancelled()) return false;
-      if (advance(steps, sliceMs)) return true;
+      if (advance(steps, sliceMs)) {
+        // The programs the first draw takes, for up to `PROGRAMS_WAIT_MS` (`citySteps`).
+        const ready = this.programsReady;
+        this.programsReady = undefined;
+        if (ready)
+          await Promise.race([
+            ready,
+            new Promise<void>((done) => setTimeout(done, PROGRAMS_WAIT_MS)),
+          ]);
+        return !cancelled();
+      }
       if (
         this.buildStage !== stage &&
         restsAfter(this.buildStage) &&
@@ -816,6 +829,9 @@ export class Scene3D {
     }
   }
 
+  /** TASK-523 (Phase E): the programs requested at the build's end (`citySteps`). */
+  private programsReady: Promise<unknown> | undefined;
+
   /** The part of the build under way (`setCityInSlices`), for the page's progress line. */
   buildStage = '';
   /** TASK-523 (Phase E): the part of the completion under way, for test builds' step log. */
@@ -826,7 +842,8 @@ export class Scene3D {
    * starts. */
   private advanceCompletion() {
     const completion = this.completion;
-    if (!completion || this.refocus) return;
+    // Not in the frame that compiles (the build's first): that frame is the first one seen.
+    if (!completion || this.refocus || this.compilePending) return;
     if (advance(completion, COMPLETE_BUDGET_MS) && this.completion === completion)
       this.completion = undefined;
     this.invalidate();
@@ -1119,7 +1136,8 @@ export class Scene3D {
     // built, so the first frame does not wait on them.
     this.lightKey = '';
     this.applyLight();
-    this.compileInBackground('build');
+    this.standardHaze();
+    void this.compileInBackground('build');
     yield;
     if (this.focus) yield* this.addFarSteps(city, renderedSource, geometry);
     // Until the second part, the far lamps light all but the near street lamps' square.
@@ -1221,6 +1239,13 @@ export class Scene3D {
     this.applyCasters();
     this.lightKey = '';
     this.applyLight();
+    // TASK-523 (Phase E): every program the first draw takes, its own and the water reflection's,
+    // in the view's haze, compiled in parallel before it (`setCityInSlices` waits for them): the
+    // draw alone compiled them one at a time, 0.4 s on the region.
+    // The water's look as the draw sets it: the reflection's programs only where it draws one.
+    this.camera.updateMatrixWorld();
+    this.updateWater(this.standardHaze().plain, performance.now());
+    this.programsReady = this.compileInBackground('end', this.waterLook.scene);
     this.compilePending = true;
     stage('end');
     if (stages.length) this.canvas.dataset.buildStages = JSON.stringify(stages);
@@ -1699,13 +1724,24 @@ export class Scene3D {
     scene.clear();
   }
 
-  /** TASK-523 (Phase E): compiles the scene's programs in the background; test builds log how
-   * many it made and when they were ready. */
-  private compileInBackground(label: string) {
+  /** TASK-523 (Phase E): compiles the scene's programs in the background, and with `reflected`
+   * those it draws into a render target (the water's reflection: linear colour, no tone curve);
+   * resolves once they are ready. Test builds log how many it made and when. */
+  private compileInBackground(label: string, reflected = false): Promise<unknown> {
     const start = performance.now();
     const before = this.renderer.info.programs?.length ?? 0;
-    const compiling = this.renderer.compileAsync(this.scene, this.camera);
-    if (import.meta.env.MODE !== 'test') return;
+    const programs = [this.renderer.compileAsync(this.scene, this.camera)];
+    if (reflected) {
+      // The programs are made as the compile is asked for (its waiting alone is deferred).
+      const target = new WebGLRenderTarget(1, 1);
+      const previous = this.renderer.getRenderTarget();
+      this.renderer.setRenderTarget(target);
+      programs.push(this.renderer.compileAsync(this.scene, this.camera));
+      this.renderer.setRenderTarget(previous);
+      target.dispose();
+    }
+    const compiling = Promise.all(programs);
+    if (import.meta.env.MODE !== 'test') return compiling;
     const issued = performance.now() - start;
     void compiling.then(() =>
       console.debug(
@@ -1717,6 +1753,7 @@ export class Scene3D {
         this.renderer.info.programs?.length ?? 0,
       ),
     );
+    return compiling;
   }
 
   /** Phase E (TASK-523): requests the programs of parts about to join the drawn scene, a part a
@@ -3791,19 +3828,7 @@ export class Scene3D {
     }
     // TASK-510: Standard's effects. Each changes the programs once, when it turns on or off.
     const v = this.visual;
-    const plain = this.plainStandard();
-    const framed = plain && v.focalBlur;
-    // The sky dome; with the dome off but a tone curve on, the flat background, so the curve reaches
-    // the background as it reaches the haze that meets it.
-    this.skyDome.mesh.visible = plain && (v.sky || v.toneMapping !== 'off');
-    this.skyDome.dome = v.sky;
-    const hazy = plain && v.haze;
-    if (hazy !== !!this.scene.fog) this.compilePending = true;
-    // The haze starts at the orbit target, so the subject stays clear.
-    const focus = this.camera.position.distanceTo(this.controls.target);
-    this.scene.fog = hazy
-      ? hazeFog(this.scene.fog as Fog | null, focus, this.weather, !framed)
-      : null;
+    const { plain, framed, hazy, focus } = this.standardHaze();
     // TASK-511: the cloud layer, and the rain or snow round the camera.
     this.cloudTimeS = timeS;
     const cloudsShown = this.clouds.group.visible,
@@ -4352,6 +4377,26 @@ export class Scene3D {
 
   /** TASK-510: whether Standard draws as the viewer sees it, with its effects; the drawn styles
    * keep their own sky and grade, and the debug views draw as before the effects. */
+  /** TASK-510: Standard's sky dome and haze, as the view's settings have them (`render`; and before
+   * a build's programs are requested, TASK-523). */
+  private standardHaze() {
+    const v = this.visual;
+    const plain = this.plainStandard();
+    const framed = plain && v.focalBlur;
+    // The sky dome; with the dome off but a tone curve on, the flat background, so the curve reaches
+    // the background as it reaches the haze that meets it.
+    this.skyDome.mesh.visible = plain && (v.sky || v.toneMapping !== 'off');
+    this.skyDome.dome = v.sky;
+    const hazy = plain && v.haze;
+    if (hazy !== !!this.scene.fog) this.compilePending = true;
+    // The haze starts at the orbit target, so the subject stays clear.
+    const focus = this.camera.position.distanceTo(this.controls.target);
+    this.scene.fog = hazy
+      ? hazeFog(this.scene.fog as Fog | null, focus, this.weather, !framed)
+      : null;
+    return { plain, framed, hazy, focus };
+  }
+
   private plainStandard() {
     return this.styles.style === 'standard' && this.asSeen();
   }

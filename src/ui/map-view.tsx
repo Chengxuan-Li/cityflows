@@ -1010,6 +1010,9 @@ export function MapView() {
           if (session.compiled.detail) {
             // TASK-523: a large place builds a slice a task, the page answering in between.
             const job = { session };
+            // TASK-523 (Phase E): the view's look before the build, which is not given it while it
+            // runs: the programs the build requests are then the ones its first frame draws with.
+            three!.setVisual(lighting, getState().run?.timeS ?? 0, origin);
             build3D = job;
             building3D.hidden = false;
             void three!
