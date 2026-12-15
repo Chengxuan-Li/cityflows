@@ -1,6 +1,6 @@
 import { BufferGeometry, Float32BufferAttribute, ShapeUtils, Vector2 } from 'three';
 import { booleanOpD, ClipType, FillRule, areaD, simplifyPathD } from 'clipper2-ts';
-import { computeVertexNormals, mergeVerticesSteps } from './buffers';
+import { computeVertexNormals, computeVertexNormalsSteps, mergeVerticesSteps } from './buffers';
 import { finish } from './steps';
 import Flatbush from 'flatbush';
 import { pointInPolygon, preparePolygon } from '../geo/polyline';
@@ -130,7 +130,7 @@ export function* indexTerrainSteps(geometry: BufferGeometry) {
   const indexed = yield* mergeVerticesSteps(geometry);
   geometry.dispose();
   yield 'terrain index';
-  computeVertexNormals(indexed);
+  yield* computeVertexNormalsSteps(indexed);
   return indexed;
 }
 
