@@ -1222,7 +1222,13 @@ export class Scene3D {
         centre,
         1500,
         !!extras?.signs,
-        extras?.guessedRoofs ? { region: this.roofRegion(), sun: this.roofSun() } : undefined,
+        extras?.guessedRoofs
+          ? {
+              region: this.roofRegion(),
+              sun: this.roofSun(),
+              ...(guessed && { reserved: guessed.penthouses }),
+            }
+          : undefined,
       );
       const clear = this.vegetationClear();
       // The model city's shrubs take its seasonal colours and gather where the groves' noise

@@ -3,7 +3,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { buildingSeed } from '../render/lighting';
 import type { City, RoofShape } from '../schema';
 import type { RoofSource } from './context';
-import { industrialKinds } from './facade-style';
+import { boxCorners, industrialKinds, penthouseOf, styleBits } from './facade-style';
 import { Parts, roofAccessories } from './roof-accessories';
 import { finishFacade, roofFinish, type RoofRegion } from './roof-finish';
 import { buildRoof } from './roofs';
@@ -384,6 +384,113 @@ function colour(g: BufferGeometry) {
   return g;
 }
 
+/** TASK-544: a new block's penthouse (facade-style.ts `penthouseOf`) on its roof at `y`: four
+ * walls, each its own run of bays, in the block's style with the penthouse bit (glazed nearly all
+ * along, no street storey), under a flat roof slab that overhangs them by 0.35 m. */
+function penthouseGeometry(
+  box: NonNullable<ReturnType<typeof penthouseOf>>,
+  y: number,
+  style: readonly [number, number],
+  finish: number[],
+  seed: number,
+) {
+  const code = style[1];
+  const bit = (b: number, n = 1) => Math.floor(code / b) % 2 ** n;
+  const walled =
+    code -
+    styleBits.ground * bit(styleBits.ground, 2) -
+    styleBits.mappedLevels * bit(styleBits.mappedLevels) +
+    styleBits.elevated * (1 - bit(styleBits.elevated)) +
+    styleBits.penthouse;
+  const h = box.heightM - 0.25;
+  const corners = boxCorners(box);
+  const positions: number[] = [],
+    bands: number[] = [],
+    walls: number[] = [];
+  let distance = 0;
+  for (let i = 0; i < 4; i++) {
+    const a = corners[i]!,
+      b = corners[(i + 1) % 4]!;
+    const length = Math.hypot(b.x - a.x, b.y - a.y);
+    for (const [p, z, u] of [
+      [a, 0, distance],
+      [a, h, distance],
+      [b, h, distance + length],
+      [a, 0, distance],
+      [b, h, distance + length],
+      [b, 0, distance + length],
+    ] as const) {
+      positions.push(p.x, y + z, p.y);
+      bands.push(u, z, h);
+      walls.push(0, h, distance, length);
+    }
+    distance += length;
+  }
+  const wallGeometry = new BufferGeometry().setAttribute(
+    'position',
+    new Float32BufferAttribute(positions, 3),
+  );
+  wallGeometry.computeVertexNormals();
+  const count = positions.length / 3;
+  wallGeometry.setAttribute('windowInfo', new Float32BufferAttribute(bands, 3));
+  wallGeometry.setAttribute(
+    'windowSeed',
+    new Float32BufferAttribute(new Float32Array(count).fill(seed), 1),
+  );
+  wallGeometry.setAttribute('facade', new Float32BufferAttribute(walls, 4));
+  const uv = new Float32Array(count * 2);
+  for (let i = 0; i < count; i++) uv.set([style[0], walled], i * 2);
+  wallGeometry.setAttribute('uv', new Float32BufferAttribute(uv, 2));
+  // The slab: its top in the roof's finish, its edges a pale render.
+  const slab = { ...box, w: box.w + 0.7, d: box.d + 0.7 };
+  const top = boxCorners(slab);
+  const y0 = y + h,
+    y1 = y + box.heightM;
+  const roofPositions = [top[0]!, top[3]!, top[2]!, top[0]!, top[2]!, top[1]!].flatMap((p) => [
+    p.x,
+    y1,
+    p.y,
+  ]);
+  const edgePositions: number[] = [];
+  for (let i = 0; i < 4; i++) {
+    const a = top[i]!,
+      b = top[(i + 1) % 4]!;
+    edgePositions.push(
+      ...[a.x, y0, a.y, a.x, y1, a.y, b.x, y1, b.y, a.x, y0, a.y, b.x, y1, b.y, b.x, y0, b.y],
+    );
+  }
+  const under = [top[0]!, top[1]!, top[2]!, top[0]!, top[2]!, top[3]!].flatMap((p) => [
+    p.x,
+    y0,
+    p.y,
+  ]);
+  const plain = (positions: number[]) =>
+    new BufferGeometry().setAttribute('position', new Float32BufferAttribute(positions, 3));
+  const render = styleBits.valid + styleBits.material * 2 + styleBits.elevated;
+  return [
+    colourOf(wallGeometry, style[0]),
+    attributes(plain(roofPositions), seed, finish),
+    attributes(plain([...edgePositions, ...under]), seed, [0, 0, 0, 0], [packedPale, render]),
+  ];
+}
+/** A pale render for the slab's edges, packed as the walls' style carries colours. */
+const packedPale = (((0xe6 >> 3) & 31) << 11) + (((0xe3 >> 2) & 63) << 5) + ((0xdc >> 3) & 31);
+
+/** The vertex colour other styles would draw for walls in `packed` (5, 6 and 5 bits). */
+function colourOf(g: BufferGeometry, packed: number) {
+  const c16 = packed % 65536;
+  const c = new Color(
+    (Math.floor(c16 / 2048) * 8) / 255,
+    ((Math.floor(c16 / 32) % 64) * 4) / 255,
+    ((c16 % 32) * 8) / 255,
+  );
+  const count = g.getAttribute('position').count;
+  const colours = new Float32Array(count * 3);
+  for (let i = 0; i < count; i++) colours.set([c.r, c.g, c.b], i * 3);
+  g.setAttribute('color', new Float32BufferAttribute(colours, 3));
+  return g;
+}
+
 /** The accessories as one geometry with the building material's attributes. */
 function partsGeometry(parts: Parts) {
   const g = new BufferGeometry();
@@ -415,6 +522,7 @@ export function guessedRoofs(
   const geometries: BufferGeometry[] = [];
   const accessories = new Parts();
   const roofed = new Set<object>();
+  const penthouses = new Map<object, NonNullable<ReturnType<typeof penthouseOf>>>();
   let count = 0;
   for (const source of sources) {
     const c = source.outline.rings[0]![0]!;
@@ -437,6 +545,25 @@ export function guessedRoofs(
       geometries.push(glazing);
       roofed.add(source.outline);
       count++;
+      continue;
+    }
+    // TASK-544: a penthouse on a new block's flat roof; the roof props keep clear of it.
+    const penthouse =
+      source.piece === source.outline && source.style
+        ? penthouseOf(source.piece.rings, source.topM, source.flats)
+        : undefined;
+    if (penthouse) {
+      const finish = finishFacade(0, finishOf(source, 'flat', region));
+      geometries.push(
+        ...penthouseGeometry(
+          penthouse,
+          source.base + source.topM,
+          source.style!,
+          finish,
+          buildingSeed(source.outline.rings[0]!),
+        ),
+      );
+      penthouses.set(source.outline, penthouse);
       continue;
     }
     const roof = modelRoof(source, region, sun, accessories, focus);
@@ -465,6 +592,8 @@ export function guessedRoofs(
     group,
     /** The features without a guessed roof: the roof props go on these. */
     kept: features.filter((f) => !roofed.has(f)),
+    /** TASK-544: the penthouses on the kept features' roofs, by outline. */
+    penthouses,
     count,
     /** Accessories' triangles. */
     accessories: accessories.position.length / 9,

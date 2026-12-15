@@ -291,7 +291,12 @@ export function rooftopProps(
   focus: P,
   radiusM: number,
   signs = true,
-  model?: { region: RoofRegion; sun: 1 | -1 },
+  model?: {
+    region: RoofRegion;
+    sun: 1 | -1;
+    /** TASK-544: what already stands on a building's roof (a penthouse), by its outline. */
+    reserved?: ReadonlyMap<object, Omit<RoofItem, 'gapM'>>;
+  },
 ) {
   const box = new BoxGeometry(1, 1, 1).translate(0, 0.5, 0);
   const plain = new MeshLambertMaterial({ color: 0xffffff });
@@ -357,6 +362,8 @@ export function rooftopProps(
       if (area < 40) continue;
       const glass = piece.material === 'glass' || hash(seed * 5.1) < 0.12;
       const plan: RoofPlan = { ring, holes, parapetM: 0.4, items: [] };
+      const reserved = model?.reserved?.get(feature);
+      if (reserved) plan.items.push({ ...reserved, gapM: 0 });
       plans.set(roofPlanKey(piece.rings[0]!, heightM), plan);
       // On the roof, with the snow's gap round it (warm plant melts it back; the rest it drifts
       // against).

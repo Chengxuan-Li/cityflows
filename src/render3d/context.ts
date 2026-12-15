@@ -34,7 +34,14 @@ import {
   type Terrain,
 } from './terrain';
 import { finishFacade, roofFinish, type RoofRegion } from './roof-finish';
-import { builtShare, wallStyle, type Outline } from './facade-style';
+import {
+  ageOf,
+  apartmentStyleOf,
+  builtShare,
+  wallStyle,
+  type ApartmentStyle,
+  type Outline,
+} from './facade-style';
 import { buildingPieces, buildRoof } from './roofs';
 import {
   elevatorLandings,
@@ -519,6 +526,9 @@ export interface RoofSource {
   topM: number;
   /** TASK-543: its walls' style in the model city (facade-style.ts), for a guessed roof's gables. */
   style?: readonly [number, number];
+  /** TASK-544: a new apartment block's look (facade-style.ts `apartmentStyleOf`), for its
+   * penthouse in the model city. */
+  flats?: ApartmentStyle;
 }
 
 function merged(geometries: BufferGeometry[]) {
@@ -676,7 +686,14 @@ export function buildContext(
         const walls: BufferGeometry[] = [];
         // TASK-543: the walls' style; a part standing on another (raised off the ground) has no
         // street storey.
-        const style = wallStyle(outline, piece, piece !== feature && minimum > 1, region);
+        const fk = Math.floor(kind);
+        const style = wallStyle(
+          outline,
+          piece,
+          piece !== feature && minimum > 1,
+          region,
+          fk >= facadeKinds.ribbon && fk <= facadeKinds.stone,
+        );
         if (canopy) roof.infill.dispose();
         else
           parts.push(
@@ -703,7 +720,16 @@ export function buildContext(
           walls.push(paint(facade(piece, minimum, roof.wallHeightM, kind, style), wallColour));
         for (const part of parts) detailed.push(part.translate(0, base, 0));
         for (const wall of walls) detailed.push(wall.translate(0, base, 0));
-        roofs.push({ outline: feature, piece, roof: roofFeature, base, topM: total, style });
+        const flats = apartmentStyleOf(outline, ageOf(outline, piece, region));
+        roofs.push({
+          outline: feature,
+          piece,
+          roof: roofFeature,
+          base,
+          topM: total,
+          style,
+          ...(flats && { flats }),
+        });
         roofStats.shapes[roof.shape] = (roofStats.shapes[roof.shape] ?? 0) + 1;
         if (roof.fallbackReason)
           roofStats.fallbacks[roof.fallbackReason] =
