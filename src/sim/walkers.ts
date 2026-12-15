@@ -493,12 +493,17 @@ export function createWalkers(
       if (link(legs[i]!.link).crossing!.control === 'signal')
         green = Math.min(green, walkGreen(legs[i]!.link, timeS));
     if (green >= needS - GREEN_EPS_S) return true;
+    call(id);
+    return false;
+  }
+  function call(id: number) {
+    const legs = route[id]!.legs;
+    const needS = runLength[id]! / params.walkSpeedMps + params.walkClearanceS;
     for (let i = leg[id]!; i < runEnd[id]!; i++) {
       const index = legs[i]!.link;
       if (link(index).crossing!.control === 'signal')
         calls.set(index, Math.max(calls.get(index) ?? 0, needS));
     }
-    return false;
   }
 
   // Whether each waiting walker has enough walk green (or its gap) this step (set in `step`).
@@ -795,6 +800,10 @@ export function createWalkers(
           } else {
             waitS[id] = waitS[id]! + dtS;
             currentWaitS[id] = currentWaitS[id]! + dtS;
+            // TASK-540: one with its green that waits for the traffic to stop keeps calling. An
+            // actuated green extended once ran a step short of the run's need at the next step:
+            // its walker took and lost its green, and held the traffic, every other step.
+            if (green[id] && runKind[id] === SIGNAL) call(id);
           }
         } else if (state[id] === CROSSING) cross(id, timeS);
       }

@@ -71,6 +71,8 @@ export function MenuItem({
     <button
       {...props}
       className={`menu-item${className ? ` ${className}` : ''}`}
+      // The name is the label alone, also where hidden text counts (a closed menu's items).
+      aria-label={label}
       title={tooltip}
       onClick={(event) => {
         event.currentTarget.closest<HTMLElement>('[popover]')?.hidePopover();
@@ -91,9 +93,11 @@ export function SegmentedControl<T extends string>({
   value,
   onChange,
   disabled,
+  className,
   as: Element = 'div',
 }: {
   label: string;
+  className?: string;
   options: { value: T; label: string; tooltip?: string }[];
   value: T;
   onChange: (value: T) => void;
@@ -103,7 +107,7 @@ export function SegmentedControl<T extends string>({
   const id = useId();
   return (
     <Element
-      className="segmented"
+      className={`segmented${className ? ` ${className}` : ''}`}
       role={Element === 'div' ? 'group' : undefined}
       aria-label={label}
     >
@@ -303,6 +307,55 @@ export function DisclosureGroup({
   );
 }
 
+/** TASK-531: a disclosure of the floating panel: a header button with the chevron, an optional
+ *  note (a count, a summary) and a control at its end (a group's switch), and, while closed, an
+ *  optional line naming what it holds. */
+export function PanelDisclosure({
+  title,
+  note,
+  sub,
+  trailing,
+  open,
+  onToggle,
+  disabled,
+  children,
+}: {
+  title: string;
+  note?: ReactNode;
+  sub?: string;
+  trailing?: ReactNode;
+  open: boolean;
+  onToggle: () => void;
+  disabled?: boolean;
+  children: ReactNode;
+}) {
+  const body = useId();
+  return (
+    <section className="panel-group">
+      <div className="panel-group-head">
+        <button
+          className="disclosure-header"
+          aria-expanded={open}
+          aria-controls={open ? body : undefined}
+          disabled={disabled}
+          onClick={onToggle}
+        >
+          {title}
+        </button>
+        {note !== undefined && <span className="count">{note}</span>}
+        {trailing}
+      </div>
+      {open ? (
+        <div className="panel-group-body" id={body}>
+          {children}
+        </div>
+      ) : (
+        sub && <p className="group-sub">{sub}</p>
+      )}
+    </section>
+  );
+}
+
 /** A pull-down button whose popover (top layer, light dismiss, Escape) sits under it with an
  *  arrow, kept inside the window. For an edit that belongs to one item of the inspector. */
 export function PopoverButton({
@@ -365,6 +418,82 @@ export function PopoverButton({
           setOpen(event.newState === 'open');
           if (event.newState === 'open') onOpen?.();
         }}
+      >
+        <div className="popover-body">{children}</div>
+      </section>
+    </>
+  );
+}
+
+/** TASK-531: a button that opens a menu of actions under it (the run controls' speed menu, Help).
+ *  The menu's buttons stay in the page while it is closed, so their state can be read; a menu item
+ *  closes the menu when it acts (`MenuItem` does). */
+export function MenuButton({
+  label,
+  text,
+  icon,
+  tooltip,
+  className,
+  disabled,
+  width = 220,
+  align = 'center',
+  children,
+}: {
+  label: string;
+  /** The button's visible text; an icon button shows `icon` instead. */
+  text?: ReactNode;
+  icon?: IconName;
+  tooltip?: string;
+  className?: string;
+  disabled?: boolean;
+  width?: number;
+  align?: 'center' | 'end';
+  children: ReactNode;
+}) {
+  const id = useId();
+  const button = useRef<HTMLButtonElement>(null);
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <button
+        ref={button}
+        className={`menu-button${icon ? ' toolbar-button' : ''}${className ? ` ${className}` : ''}`}
+        popoverTarget={id}
+        aria-haspopup="true"
+        aria-expanded={open}
+        aria-controls={id}
+        aria-label={label}
+        title={tooltip}
+        disabled={disabled}
+      >
+        {icon ? <Icon name={icon} /> : text}
+      </button>
+      <section
+        id={id}
+        popover="auto"
+        className="popover anchored menu-popover"
+        aria-label={label}
+        style={{ width }}
+        onBeforeToggle={(event) => {
+          if (event.newState !== 'open') return;
+          const anchor = button.current!.getBoundingClientRect();
+          const panel = event.currentTarget;
+          const left =
+            align === 'end'
+              ? Math.max(8, anchor.right - width)
+              : Math.max(
+                  8,
+                  Math.min(innerWidth - 8 - width, anchor.left + anchor.width / 2 - width / 2),
+                );
+          panel.style.left = `${left}px`;
+          const below = innerHeight - anchor.bottom - 16;
+          const down = below >= 200 || below >= anchor.top;
+          panel.dataset.placement = down ? 'below' : 'above';
+          panel.style.top = down ? `${anchor.bottom + 6}px` : '';
+          panel.style.bottom = down ? '' : `${innerHeight - anchor.top + 6}px`;
+          panel.style.setProperty('--room', `${(down ? below : anchor.top - 16) - 12}px`);
+        }}
+        onToggle={(event) => setOpen(event.newState === 'open')}
       >
         <div className="popover-body">{children}</div>
       </section>
@@ -438,59 +567,5 @@ export function Sheet({
       </div>
       {children}
     </dialog>
-  );
-}
-
-/** The draggable inner edge of a sidebar, as in a Mac split view: drag or arrow keys resize it,
- *  a double click restores its default width. `edge` is the side of the column it sits on. */
-export function ResizeHandle({
-  label,
-  edge,
-  value,
-  min,
-  max,
-  onChange,
-  onReset,
-  className,
-}: {
-  label: string;
-  edge: 'start' | 'end';
-  value: number;
-  min: number;
-  max: number;
-  onChange: (value: number) => void;
-  onReset: () => void;
-  className: string;
-}) {
-  const sign = edge === 'end' ? 1 : -1;
-  const clamp = (next: number) => Math.round(Math.min(max, Math.max(min, next)));
-  return (
-    <div
-      role="separator"
-      aria-orientation="vertical"
-      aria-label={label}
-      aria-valuenow={value}
-      aria-valuemin={min}
-      aria-valuemax={max}
-      tabIndex={0}
-      className={`resize-handle ${className}`}
-      onPointerDown={(event) => {
-        const handle = event.currentTarget;
-        const start = event.clientX;
-        handle.setPointerCapture(event.pointerId);
-        const move = (next: PointerEvent) => onChange(clamp(value + sign * (next.clientX - start)));
-        handle.addEventListener('pointermove', move);
-        handle.addEventListener('lostpointercapture', () =>
-          handle.removeEventListener('pointermove', move),
-        );
-      }}
-      onDoubleClick={onReset}
-      onKeyDown={(event) => {
-        const step = { ArrowRight: 16, ArrowLeft: -16 }[event.key];
-        if (step === undefined) return;
-        event.preventDefault();
-        onChange(clamp(value + sign * step));
-      }}
-    />
   );
 }

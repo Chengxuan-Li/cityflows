@@ -53,17 +53,17 @@ const waterway = (line: Vec2[], sub: string): ContextFeature => ({
 const look = (v: VisualSettings) => ({ water: v.water, waterScene: v.waterScene });
 
 describe('V512 water settings', () => {
-  test('Low keeps the flat water; Balanced and up are reflective, without the reflected scene', () => {
+  test('Low keeps the flat water; Balanced and up are reflective, with the reflected scene', () => {
     expect(look({ ...defaultVisual, ...qualityPresets.low })).toEqual({
       water: 'flat',
       waterScene: false,
     });
-    // The reflected scene costs 12.1% at London City while the camera moves, so it is off in every
-    // preset (owner 2026-12-11: the branch's presets win over TASK-516's reflected scene from High).
+    // The reflected scene costs 12.1% at London City while the camera moves; it is on from Balanced
+    // all the same (owner 2026-12-14, TASK-538; it was off in every preset since 2026-12-11).
     for (const name of ['balanced', 'high', 'ultra', 'cinematic'] as const)
       expect(look({ ...defaultVisual, ...qualityPresets[name] })).toEqual({
         water: 'reflective',
-        waterScene: false,
+        waterScene: true,
       });
     expect(currentPreset(defaultVisual)).toBe('balanced');
     expect(look(defaultVisual)).toEqual(look({ ...defaultVisual, ...qualityPresets.balanced }));

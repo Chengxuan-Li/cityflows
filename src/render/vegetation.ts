@@ -65,6 +65,30 @@ function ringTests() {
   };
 }
 const closed = (ring: Vec2[]) => [...ring, ring[0]!];
+/** `nearestOnPolyline(points, p).away < reach`, to the bit, measuring only the segments whose box
+ * `p` lies within `reach` of (with a millimetre against rounding): a road surface's or a water
+ * body's whole outline is not walked for each plant near its box. */
+function near(points: readonly Vec2[], p: Vec2, reach: number) {
+  const r = reach + 1e-3;
+  for (let i = 1; i < points.length; i++) {
+    const a = points[i - 1]!,
+      b = points[i]!;
+    if (
+      p.x < Math.min(a.x, b.x) - r ||
+      p.x > Math.max(a.x, b.x) + r ||
+      p.y < Math.min(a.y, b.y) - r ||
+      p.y > Math.max(a.y, b.y) + r
+    )
+      continue;
+    const dx = b.x - a.x,
+      dy = b.y - a.y;
+    const length = Math.hypot(dx, dy);
+    if (length === 0) continue;
+    const t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / length ** 2));
+    if (distance(p, { x: a.x + t * dx, y: a.y + t * dy }) < reach) return true;
+  }
+  return false;
+}
 const ringArea = (ring: Vec2[]) =>
   Math.abs(
     ring.reduce((sum, p, i) => {
@@ -166,7 +190,10 @@ export function* vegetationClearanceSteps(
   }
   yield;
   const index = new Flatbush(Math.max(1, obstacles.length));
-  for (const obstacle of obstacles) {
+  // Each obstacle's outer box without padding: off an area's box (by more than `pointInPolygon`'s
+  // 1 µm) a plant is not inside it (TASK-532).
+  const boxes = new Float64Array(obstacles.length * 4);
+  for (const [k, obstacle] of obstacles.entries()) {
     if (++done % 4096 === 0) yield;
     const points =
       'rings' in obstacle
@@ -187,26 +214,39 @@ export function* vegetationClearanceSteps(
       y1 = Math.max(y1, p.y);
     }
     index.add(x0 - padding, y0 - padding, x1 + padding, y1 + padding);
+    boxes.set([x0 - 1e-3, y0 - 1e-3, x1 + 1e-3, y1 + 1e-3], k * 4);
   }
   if (!obstacles.length) index.add(0, 0, 0, 0);
   index.finish();
   yield;
   const { inside, away } = ringTests();
+  // TASK-532: an area's rings are tested only once a plant comes into its box; TASK-523: a ring of
+  // 16 points or more prepared on its first test (`ringTests`). The same answers either way.
+  const inArea = (p: Vec2, i: number, rings: Vec2[][]) =>
+    !(
+      p.x < boxes[i * 4]! ||
+      p.y < boxes[i * 4 + 1]! ||
+      p.x > boxes[i * 4 + 2]! ||
+      p.y > boxes[i * 4 + 3]!
+    ) && inside(p, rings);
+  // TASK-532: a short line's segments measured only near `p`; TASK-523: a long one by its index.
+  const within = (line: readonly Vec2[], p: Vec2, reach: number) =>
+    line.length < 16 ? near(line, p, reach) : away(line, p) < reach;
   const clear = (p: Vec2, radius: number, mapped: boolean) => {
     for (const i of index.search(p.x - radius, p.y - radius, p.x + radius, p.y + radius)) {
       const obstacle = obstacles[i];
       if (!obstacle) continue;
       if ('rings' in obstacle && obstacle.parkingBand) {
-        if (!mapped && inside(p, obstacle.rings)) return false;
+        if (!mapped && inArea(p, i, obstacle.rings)) return false;
         continue;
       }
       if ('pos' in obstacle) {
         if (distance(p, obstacle.pos) < obstacle.radius + radius) return false;
       } else if ('line' in obstacle) {
-        if (away(obstacle.line, p) < obstacle.width / 2 + radius) return false;
+        if (within(obstacle.line, p, obstacle.width / 2 + radius)) return false;
       } else if (
-        inside(p, obstacle.rings) ||
-        (radius > 0 && obstacle.rings.some((r) => away(r, p) < radius))
+        inArea(p, i, obstacle.rings) ||
+        (radius > 0 && obstacle.rings.some((r) => within(r, p, radius)))
       )
         return false;
     }
@@ -225,8 +265,9 @@ export function placeTrees(...args: Parameters<typeof placeTreesSteps>) {
 }
 
 /** `placeTrees` a piece at a time (render3d/steps.ts): the 3D view's focus beyond the 2D view's
- * detail area places its own while the last focus draws (TASK-523). The same trees in the same
- * order. */
+ * detail area places its own while the last focus draws (TASK-523), and a city's build is spread
+ * over frames while it opens (TASK-529: every 200 points, every row, every 20 roads and every area).
+ * The same trees in the same order. */
 export function* placeTreesSteps(
   city: CompiledCity,
   source: CityGeometry,
@@ -310,7 +351,7 @@ export function* placeTreesSteps(
         : 'broadleaved',
   });
   for (let i = 0; i < features.length; i++) {
-    if (i % 4096 === 4095) yield;
+    if (i % 200 === 199) yield;
     const feature = features[i]!;
     if (feature.kind === 'point') add(make(feature.pos, 'osm', root.derive(`point:${i}`), feature));
   }
@@ -324,10 +365,11 @@ export function* placeTreesSteps(
     0,
   );
   const hedgeStep = Math.max(2, hedgeM / hedgeBudget);
+  yield;
   for (let i = 0; i < features.length; i++) {
-    if (i % 4096 === 4095) yield;
     const feature = features[i]!;
     if (feature.kind !== 'line' || feature.class !== 'tree_row') continue;
+    yield;
     const lengths = cumulativeLengths(feature.line),
       rng = root.derive(`row:${i}`);
     const hedge = feature.sub === 'hedge';
@@ -356,7 +398,7 @@ export function* placeTreesSteps(
   const { nodeGrades, roadGrades } = cityGrades(city);
   let roads = 0;
   for (const road of [...city.roads].sort((a, b) => a.id.localeCompare(b.id))) {
-    if (++roads % 256 === 0) yield;
+    if (++roads % 20 === 0) yield;
     if (!['residential', 'tertiary', 'secondary', 'primary'].includes(road.roadClass)) continue;
     if (!inFocus(focus, road.surface)) continue;
     if (roadGrades[road.idx] || nodeGrades[road.from] || nodeGrades[road.to]) continue;

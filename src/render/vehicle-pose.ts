@@ -1,5 +1,7 @@
 import { headingAtDistance, pointAtDistance, segmentAtDistance } from '../geo/polyline';
 import type { CLane, CMovement, CompiledCity } from '../network';
+import { vehicleClasses } from '../schema/city';
+import { style } from './style';
 import type { VehicleSnapshot } from './types';
 
 export type Segment = CLane | CMovement;
@@ -35,6 +37,68 @@ export function advanceAlong(segment: Segment, distance: number, speed: number, 
     ...pointAtDistance(segment.polyline, segment.cumulative, position),
     heading: headingAtDistance(segment.polyline, segment.cumulative, position),
   };
+}
+
+const isMovement = (segment: Segment): segment is CMovement => 'fromLane' in segment;
+const rearAxles = vehicleClasses.map((name) => style.vehicleClasses[name].rearAxleM);
+
+const none: readonly Segment[] = [];
+
+/** The point `at` metres along `segment`, into `out` (`pointAtDistance` without an object made). */
+function pointInto(segment: Segment, at: number, out: { x: number; y: number }) {
+  const { polyline, cumulative } = segment;
+  // Indexed, not `at(-1)`: on a typed array that boxes its number (TASK-523).
+  if (at <= 0) ({ x: out.x, y: out.y } = polyline[0]!);
+  else if (at >= cumulative[cumulative.length - 1]!)
+    ({ x: out.x, y: out.y } = polyline[polyline.length - 1]!);
+  else {
+    const k = segmentAtDistance(cumulative, at);
+    const fraction = (at - cumulative[k]!) / (cumulative[k + 1]! - cumulative[k]!);
+    const a = polyline[k]!,
+      b = polyline[k + 1]!;
+    out.x = a.x + (b.x - a.x) * fraction;
+    out.y = a.y + (b.y - a.y) * fraction;
+  }
+  return out;
+}
+
+/** `pointBehind` into `out`, over `driven` from its `first` on (TASK-523: none made in a frame). */
+function behindInto(
+  city: CompiledCity,
+  segment: Segment,
+  frontM: number,
+  back: number,
+  driven: readonly Segment[],
+  first: number,
+  out: { x: number; y: number },
+) {
+  let at = frontM - back;
+  for (let k = first; at < 0; k++) {
+    const previous = driven[k] ?? (isMovement(segment) ? city.lanes[segment.fromLane] : undefined);
+    if (!previous) {
+      const start = segment.polyline[0]!;
+      const heading = headingAtDistance(segment.polyline, segment.cumulative, 0);
+      out.x = start.x + Math.cos(heading) * at;
+      out.y = start.y + Math.sin(heading) * at;
+      return out;
+    }
+    segment = previous;
+    at += segment.lengthM;
+  }
+  return pointInto(segment, at, out);
+}
+
+/** TASK-540: the point `back` metres behind `frontM` on `segment`, along the segments driven before
+ * it (the latest first; a movement's own approach lane when none is known), and straight on back
+ * from the first segment's start beyond them. */
+export function pointBehind(
+  city: CompiledCity,
+  segment: Segment,
+  frontM: number,
+  back: number,
+  driven: readonly Segment[],
+) {
+  return behindInto(city, segment, frontM, back, driven, 0, { x: 0, y: 0 });
 }
 
 export function laneChangePose(
@@ -81,7 +145,14 @@ const smoothstep = (k: number) => k * k * (3 - 2 * k);
  * A renderer starts each frame with `beginFrame` and reads with `at` only the cars it draws (it
  * may cull those far from its view): `at` records where each was drawn, and only the cars drawn
  * in the latest frame glide on the next snapshot; the rest start at their snapshot pose, as a car
- * new to the run does. */
+ * new to the run does.
+ *
+ * TASK-540: a vehicle's position is its front bumper on the lane or movement it drives. Its body
+ * points from its rear axle, a class's `rearAxleM` back along the path it has driven, to that front:
+ * it turns about its rear axle as a car does, the rear wheels tracking inside the front ones. With
+ * the path's heading at the front the body turned about its nose and swept its rear out of the turn
+ * (a bus by some 2 m). The segments each vehicle drove before its present one are kept by id from
+ * snapshot to snapshot, up to the three a bus's 8.65 m reach back over a short lane needs. */
 export class VehiclePoses {
   snapshot: PresentationSnapshot | null = null;
   private segments: Segment[] = [];
@@ -130,8 +201,14 @@ export class VehiclePoses {
   private placedSegment: Segment | null = null;
   private placedAlong = 0;
   private placedSpeed = 0;
+  private driven = new Map<number, Segment[]>();
+  private current = new Map<number, Segment>();
 
   setGeometry(city: CompiledCity, durationS = this.durationS) {
+    if (city !== this.city) {
+      this.driven.clear();
+      this.current.clear();
+    }
     this.city = city;
     this.durationS = durationS;
   }
@@ -150,6 +227,17 @@ export class VehiclePoses {
     this.lastElapsedS = elapsedS;
   }
 
+  /** The segments driven before `segment`, from those before `last`, as one id's snapshots show
+   * them: none after a lane change or a jump the city's links do not explain. */
+  private drivenBefore(last: Segment | undefined, segment: Segment, before: Segment[]) {
+    if (!last || last === segment) return before;
+    const lanes = this.city!.lanes;
+    if (isMovement(segment)) return lanes[segment.fromLane] === last ? [last, ...before] : [];
+    if (isMovement(last)) return lanes[last.toLane] === segment ? [last, ...before] : [];
+    const movement = last.out.find((m) => this.city!.movements[m]!.toLane === segment.idx);
+    return movement === undefined ? [] : [this.city!.movements[movement]!, last, ...before];
+  }
+
   update(snapshot: PresentationSnapshot) {
     const previous = this.snapshot;
     const carried = !!previous?.count && !!this.city;
@@ -162,6 +250,8 @@ export class VehiclePoses {
       this.distances = new Float64Array(snapshot.count);
       this.widths = new Float32Array(snapshot.count);
     }
+    const driven = new Map<number, Segment[]>();
+    const current = new Map<number, Segment>();
     for (let i = 0; i < snapshot.count; i++) {
       if ((snapshot.poseLane?.[i] ?? -1) >= 0) {
         this.widths[i] = 0;
@@ -169,6 +259,12 @@ export class VehiclePoses {
       }
       const lane = snapshot.motionLane?.[i] ?? snapshot.lane[i]!;
       const segment = lane >= 0 ? this.city!.lanes[lane]! : this.city!.movements[-lane - 1]!;
+      const id = snapshot.id[i]!;
+      driven.set(
+        id,
+        this.drivenBefore(this.current.get(id), segment, this.driven.get(id) ?? []).slice(0, 3),
+      );
+      current.set(id, segment);
       this.segments[i] = segment;
       this.distances[i] = distanceAlong(segment, snapshot.x[i]!, snapshot.y[i]!);
       this.widths[i] = 0;
@@ -180,6 +276,8 @@ export class VehiclePoses {
       }
     }
     this.segments.length = snapshot.count;
+    this.driven = driven;
+    this.current = current;
     this.snapshot = snapshot;
     // The moment last drawn, against this snapshot (before its time while the page shows the run
     // behind its newest snapshot).
@@ -388,8 +486,8 @@ export class VehiclePoses {
 
   /** The pose of vehicle `i` `elapsedS` after the snapshot (before it, while the page shows the
    * run behind its newest snapshot), into `out` (TASK-523: one object for a frame's vehicles,
-   * not four per vehicle; past the snapshot, the same arithmetic as `advanceAlong` and
-   * `laneChangePose`, to the bit). */
+   * not four per vehicle; past the snapshot, the place of `advanceAlong` and the lane change of
+   * `laneChangePose`, to the bit, with TASK-540's heading from the rear axle). */
   at(i: number, elapsedS: number, out: Pose = { x: 0, y: 0, heading: 0 }): Pose {
     // Once a frame (its first car, or a new moment): how much of the last correction is shown.
     if (i === 0 || elapsedS !== this.lastElapsedS) this.blendWeight = this.weight();
@@ -465,7 +563,30 @@ export class VehiclePoses {
       x = a.x + (b.x - a.x) * fraction;
       y = a.y + (b.y - a.y) * fraction;
     }
-    const heading = headingAtDistance(polyline, cumulative, along);
+    // TASK-540: the body points from its rear axle, back along the way of the glide and then the
+    // segments driven before it, to its front.
+    const rear = this.rear;
+    const axleM = rearAxles[this.snapshot!.vclass[i]!]!;
+    let back = along - axleM,
+      j = k;
+    while (back < 0 && j > first) back += this.path[--j]!.lengthM;
+    if (back >= 0) pointInto(this.path[j]!, back, rear);
+    else {
+      const start = this.path[first]!;
+      const to = this.segments[i]!;
+      const driven = this.driven.get(this.snapshot!.id[i]!) ?? none;
+      const after = start === to ? 0 : driven.indexOf(start) + 1;
+      behindInto(
+        this.city!,
+        start,
+        0,
+        -back,
+        after > 0 || start === to ? driven : none,
+        after,
+        rear,
+      );
+    }
+    const heading = Math.atan2(y - rear.y, x - rear.x);
     // A lane change runs on the snapshot's lane, back in time.
     let lateral = 0,
       yaw = 0;
@@ -480,6 +601,7 @@ export class VehiclePoses {
     return out;
   }
 
+  private readonly rear = { x: 0, y: 0 };
   private readonly lane = { lateral: 0, yaw: 0 };
   private laneChange(i: number, elapsedS: number) {
     const snapshot = this.snapshot!;
@@ -510,32 +632,25 @@ export class VehiclePoses {
       out.heading = snapshot.heading[i]!;
       return out;
     }
-    let x: number, y: number, heading: number;
-    if (elapsedS !== 0) {
-      const segment = this.segments[i]!;
-      const { polyline, cumulative } = segment;
-      const position = Math.min(
-        segment.lengthM,
-        this.distances[i]! + snapshot.speed[i]! * elapsedS,
-      );
-      // Indexed, not `at(-1)`: on a typed array that boxes its number (117 MB in 20 s, TASK-523).
-      if (position <= 0) ({ x, y } = polyline[0]!);
-      else if (position >= cumulative[cumulative.length - 1]!)
-        ({ x, y } = polyline[polyline.length - 1]!);
-      else {
-        const k = segmentAtDistance(cumulative, position);
-        const fraction = (position - cumulative[k]!) / (cumulative[k + 1]! - cumulative[k]!);
-        const a = polyline[k]!,
-          b = polyline[k + 1]!;
-        x = a.x + (b.x - a.x) * fraction;
-        y = a.y + (b.y - a.y) * fraction;
-      }
-      heading = headingAtDistance(polyline, cumulative, position);
-    } else {
+    // TASK-540: the front carried on along its segment, the body pointing to it from its rear axle.
+    const segment = this.segments[i]!;
+    const position = Math.min(segment.lengthM, this.distances[i]! + snapshot.speed[i]! * elapsedS);
+    let x: number, y: number;
+    if (elapsedS !== 0) ({ x, y } = pointInto(segment, position, this.rear));
+    else {
       x = snapshot.x[i]!;
       y = snapshot.y[i]!;
-      heading = snapshot.heading[i]!;
     }
+    const rear = behindInto(
+      this.city!,
+      segment,
+      position,
+      rearAxles[snapshot.vclass[i]!]!,
+      this.driven.get(snapshot.id[i]!) ?? none,
+      0,
+      this.rear,
+    );
+    const heading = Math.atan2(y - rear.y, x - rear.x);
     const { lateral, yaw } = this.laneChange(i, elapsedS);
     out.x = x - Math.sin(heading) * lateral;
     out.y = y + Math.cos(heading) * lateral;

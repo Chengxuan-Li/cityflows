@@ -1,5 +1,13 @@
 import { expect, test, type Page } from '@playwright/test';
-import { button, pageErrors, sidebarSection, stateHash } from './helpers';
+import {
+  button,
+  chooseLook,
+  expectQuality,
+  look,
+  openPage,
+  pageErrors,
+  stateHash,
+} from './helpers';
 
 // TASK-512: the water in the Visual quality panel. Low draws the flat water as before; reflective
 // water and the reflected scene each change the view; the waves move while the view draws and hold
@@ -13,12 +21,13 @@ test('V512 reflective water, the reflected scene and moving waves, and Low stays
 }) => {
   test.setTimeout(240_000);
   const errors = pageErrors(page);
-  // A viewer who chose Low before the water existed.
+  // A viewer who chose Low before the water existed, kept in Standard: stored at TASK-538's version,
+  // so it does not move to the model city.
   await page.addInitScript(() => {
     if (!sessionStorage.getItem('v512'))
       localStorage.setItem(
         'cityflows.visual',
-        JSON.stringify({ shadows: false, shadowResolution: 1024, style: 'standard' }),
+        JSON.stringify({ shadows: false, shadowResolution: 1024, style: 'standard', version: 1 }),
       );
     sessionStorage.setItem('v512', '1');
   });
@@ -51,14 +60,14 @@ test('V512 reflective water, the reflected scene and moving waves, and Low stays
     };
   });
   await page.evaluate(({ at, bearing }) => window.cityflows!.setView3D!(at, 6, 20, bearing), river);
-  await (await sidebarSection(page, 'Visual quality')).click();
-  const panel = page.getByRole('region', { name: 'Visual quality' });
-  const preset = panel.getByLabel('Preset', { exact: true });
-  await expect(preset).toHaveValue('low');
+  await look(page);
+  // TASK-531: the water is a quality setting, on Advanced.
+  const panel = page.locator('#side-panel');
+  await expectQuality(page, 'Low');
   await expect(view).toHaveAttribute('data-water-look', /"reflective":false/);
   const low = await frame(page);
 
-  await panel.getByRole('button', { name: 'Effects', exact: true }).click();
+  await openPage(page, 'Advanced');
   const water = panel.getByLabel('Water', { exact: true });
   const scene = panel.getByRole('switch', { name: 'Reflected scene', exact: true });
   await expect(water).toHaveValue('flat');
@@ -66,7 +75,7 @@ test('V512 reflective water, the reflected scene and moving waves, and Low stays
 
   await water.selectOption('reflective');
   await expect(view).toHaveAttribute('data-water-look', /"reflective":true,"scene":false/);
-  await expect(preset).toHaveValue('custom');
+  await expect(panel.getByText('Set by quality: Low, modified', { exact: true })).toBeVisible();
   const reflective = await frame(page);
   expect(reflective).not.toBe(low);
   // In tests the waves hold still unless the view draws continuously, so pictures repeat.
@@ -97,28 +106,30 @@ test('V512 reflective water, the reflected scene and moving waves, and Low stays
 
   // The line style keeps its own flat water (the other drawn styles draw their own reflective
   // water since claude/model-city-style, merged 2026-12-11).
-  await panel.getByLabel('Style', { exact: true }).selectOption('line');
+  await chooseLook(page, 'Style', 'Linework');
   await expect(view).toHaveAttribute('data-style', 'line');
+  await openPage(page, 'Advanced');
   await expect(water).toBeDisabled();
   await expect(view).toHaveAttribute('data-water-look', /"reflective":false/);
-  await panel.getByLabel('Style', { exact: true }).selectOption('standard');
+  await chooseLook(page, 'Style', 'Standard');
   await expect(view).toHaveAttribute('data-style', 'standard');
 
   // Back to Low: the same picture as before.
-  await preset.selectOption('low');
+  await chooseLook(page, 'Quality', 'Low');
   await expect(view).toHaveAttribute('data-water-look', /"reflective":false/);
   expect(await frame(page)).toBe(low);
 
-  // Balanced turns reflective water on.
-  await preset.selectOption('balanced');
-  await expect(view).toHaveAttribute('data-water-look', /"reflective":true,"scene":false/);
-  await expect(scene).not.toBeChecked();
+  // Balanced turns reflective water on, with the reflected scene (owner 2026-12-14, TASK-538; it
+  // was off in every preset from 2026-12-11).
+  await chooseLook(page, 'Quality', 'Balanced');
+  await expect(view).toHaveAttribute('data-water-look', /"reflective":true,"scene":true/);
+  await openPage(page, 'Advanced');
+  await expect(scene).toBeChecked();
   expect(await frame(page)).not.toBe(low);
-  // High keeps the reflected scene off too: it is off in every preset (owner 2026-12-11: the
-  // branch's presets win over TASK-516's reflected scene from High).
-  await preset.selectOption('high');
-  await expect(view).toHaveAttribute('data-water-look', /"reflective":true,"scene":false/);
-  await expect(scene).not.toBeChecked();
+  await chooseLook(page, 'Quality', 'High');
+  await expect(view).toHaveAttribute('data-water-look', /"reflective":true,"scene":true/);
+  await openPage(page, 'Advanced');
+  await expect(scene).toBeChecked();
 
   expect(await stateHash(page)).toBe(hash);
   expect(errors).toEqual([]);

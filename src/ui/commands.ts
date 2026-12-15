@@ -1,7 +1,8 @@
 import { useShallow } from 'zustand/react/shallow';
 import type { City, Command as Edit, RoadId } from '../schema';
+import { featureEnabled, hasDevelop, type Feature } from './features';
 import { bound, isTyping, pressesOnSpace, type CommandId } from './shortcuts';
-import { speeds, useAppStore, type SheetName } from './store';
+import { speeds, useAppStore, type PanelPage, type SheetName } from './store';
 
 type State = ReturnType<typeof useAppStore.getState>;
 
@@ -16,6 +17,8 @@ export interface AppCommand {
   run: () => void | Promise<void>;
   /** Still works while the command menu or the shortcut sheet is open: their own toggles. */
   insideSheet?: boolean;
+  /** TASK-527: the feature it belongs to; a build that hides it has no such command. */
+  feature?: Feature;
 }
 
 const store = useAppStore.getState;
@@ -106,14 +109,13 @@ const tool = (
   id,
   group: 'Tools',
   name: `${name} tool`,
+  feature: 'editing',
   enabled: id === 'airside' ? (s) => editing(s) && !!s.session?.project.city.airport : editing,
   run: () => store().setTool(id),
 });
 
-type Section = 'layers' | 'chart' | 'demand' | 'busLines' | 'compare' | 'validation';
+type Section = 'demand' | 'busLines' | 'compare' | 'validation';
 const sections = {
-  layers: ['Layers', 'layersOpen', 'toggleLayers', (s: State) => s.run !== null],
-  chart: ['Chart', 'metricsOpen', 'toggleMetrics', running],
   demand: ['Demand', 'demandOpen', 'toggleDemand', running],
   busLines: ['Bus lines', 'transitOpen', 'toggleTransit', running],
   compare: ['Compare', 'compareOpen', 'toggleCompare', (s: State) => s.run !== null],
@@ -125,56 +127,67 @@ const sections = {
   ],
 } as const;
 
+/** A section of the Develop page (TASK-531; preview builds): opens the page with the section. */
 const section = (id: Section): AppCommand => {
   const [title, open, toggle, enabled] = sections[id];
   return {
     id,
     group: 'View',
     name: `Show or hide ${title}`,
-    label: (s) => `${s.sidebarOpen && s[open] ? 'Hide' : 'Show'} ${title}`,
+    feature: id,
+    label: (s) => `${s.panel === 'develop' && s[open] ? 'Hide' : 'Show'} ${title}`,
     enabled,
-    // A hidden sidebar opens first, so the section is seen.
     run: () => {
       const s = store();
-      if (!s.sidebarOpen) {
-        s.toggleSidebar();
+      if (s.panel !== 'develop') {
+        s.togglePanel('develop');
         if (!s[open]) s[toggle]();
       } else s[toggle]();
     },
   };
 };
 
-const toggle = (id: 'sidebar' | 'inspector', title: string): AppCommand => ({
+/** TASK-531: the floating panel's pages, each its top bar button's toggle. */
+export const pageTitles: Record<PanelPage, string> = {
+  look: 'Look',
+  show: 'Show',
+  data: 'Data',
+  advanced: 'Advanced',
+  develop: 'Develop',
+};
+const page = (id: PanelPage): AppCommand => ({
   id,
   group: 'View',
-  name: `Show or hide ${title}`,
-  label: (s) =>
-    `${(id === 'sidebar' ? s.sidebarOpen : s.inspectorOpen) ? 'Hide' : 'Show'} ${title}`,
+  name: `Open or close ${pageTitles[id]}`,
+  label: (s) => `${s.panel === id ? 'Close' : 'Open'} ${pageTitles[id]}`,
   enabled: () => true,
-  run: () => (id === 'sidebar' ? store().toggleSidebar() : store().toggleInspector()),
+  run: () => store().togglePanel(id),
 });
 
 const sheet = (
   id: 'new' | 'generate' | 'import' | 'export',
   name: string,
   enabled: AppCommand['enabled'],
+  feature?: Feature,
 ): AppCommand => ({
   id,
   group: 'File',
   name,
   enabled,
+  ...(feature && { feature }),
   run: () => store().showSheet(id),
 });
 
 /** Every command, in the order the command menu and the shortcut sheet list them. */
-export const commands: AppCommand[] = [
+const all: AppCommand[] = [
   sheet('new', 'New city', idle),
-  sheet('generate', 'Generate a city', idle),
-  sheet('import', 'Import city', idle),
+  sheet('generate', 'Generate a city', idle, 'generate'),
+  sheet('import', 'Import city', idle, 'import'),
   {
     id: 'open',
     group: 'File',
     name: 'Open project',
+    feature: 'openSave',
     enabled: idle,
     run: () => document.querySelector<HTMLInputElement>('#open-project')!.click(),
   },
@@ -182,16 +195,32 @@ export const commands: AppCommand[] = [
     id: 'save',
     group: 'File',
     name: 'Save project',
+    feature: 'openSave',
     enabled: withSession,
     run: () => store().save(),
   },
   sheet('export', 'Export data', withSession),
-  { id: 'undo', group: 'Edit', name: 'Undo', enabled: canUndo, run: () => store().undo() },
-  { id: 'redo', group: 'Edit', name: 'Redo', enabled: canRedo, run: () => store().redo() },
+  {
+    id: 'undo',
+    group: 'Edit',
+    name: 'Undo',
+    feature: 'undo',
+    enabled: canUndo,
+    run: () => store().undo(),
+  },
+  {
+    id: 'redo',
+    group: 'Edit',
+    name: 'Redo',
+    feature: 'undo',
+    enabled: canRedo,
+    run: () => store().redo(),
+  },
   {
     id: 'deleteSelection',
     group: 'Edit',
     name: 'Delete selection',
+    feature: 'editing',
     enabled: (s) => idle(s) && deletion(s) !== null,
     run: () => {
       const edit = deletion(store());
@@ -246,8 +275,7 @@ export const commands: AppCommand[] = [
   tool('roundabout', 'Roundabout'),
   tool('airside', 'Airside'),
   tool('transit', 'Transit'),
-  toggle('sidebar', 'sidebar'),
-  toggle('inspector', 'inspector'),
+  ...(['look', 'show', 'data', 'advanced', 'develop'] as const).map(page),
   {
     id: 'view3d',
     group: 'View',
@@ -282,9 +310,14 @@ export const commands: AppCommand[] = [
   },
 ];
 
-export const byId = Object.fromEntries(commands.map((c) => [c.id, c])) as Record<
-  CommandId,
-  AppCommand
+/** The commands of this build (TASK-527: a channel's hidden features have none). */
+export const commands = all.filter(
+  (c) => (!c.feature || featureEnabled(c.feature)) && (c.id !== 'develop' || hasDevelop()),
+);
+
+/** The commands by id; one this build hides is missing. */
+export const byId = Object.fromEntries(commands.map((c) => [c.id, c])) as Partial<
+  Record<CommandId, AppCommand>
 >;
 
 /** Which commands can run now, by id. */
@@ -320,6 +353,7 @@ export function installShortcuts() {
     const id = bound(event);
     if (!id) return;
     const command = byId[id];
+    if (!command) return;
     // A sheet takes the keys, except that the command menu and the shortcut sheet toggle each other.
     // The store, not the DOM, says which: the dialog opens in an effect after the store changes,
     // and a key pressed in between must already go to the sheet.

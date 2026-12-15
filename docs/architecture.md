@@ -15,7 +15,7 @@ requirements R1 to R8 and tests T01 to T18 are binding and referenced below by I
 | 1 | Engine foundation | Original TypeScript headless core in a Web Worker, behind the interfaces in this doc. Selective reuse: TRIZHAX (MIT) is mined for IDM/MOBIL and signal logic after TASK-000's audit; CityFlow's roadnet and osm2streets are schema and geometry references. | Forking TRIZHAX: single-commit project, no undo, no project format, graph model would need retrofitting. Native backend now: doubles the stack; the brief says to do this only when a browser benchmark forces it. |
 | 2 | Renderer | PixiJS 8 drawing the world in local meters, optional raster tile backdrop aligned by one affine. MapLibre only inside the import wizard for choosing a bounding box. | MapLibre + deck.gl: custom WebGL layers in Mercator space, Terra Draw for editing, heaviest dependency in the app. Canvas 2D: hits a wall around a few thousand vehicles; rewrite later. |
 | 3 | Repository shape | One Vite package; modules under `src/` with the ESLint layer rule. | pnpm workspace with ten packages: config overhead with no current benefit. |
-| 4 | License | GPL-3.0-or-later. Permissive and GPL-compatible sources may be adapted with a `NOTICE` entry. PolyForm Noncommercial sources are study-only. | MIT: would forbid adapting traffic-simulation.de (GPL). |
+| 4 | License | GPL-2.0-or-later (relicensed from GPL-3.0-or-later, 2026-11-22). Permissive and GPL-compatible sources may be adapted with a `NOTICE` entry. PolyForm Noncommercial sources are study-only. | MIT: would forbid adapting traffic-simulation.de (GPL). |
 | 5 | OSM data access | Bundled attributed fixtures, upload of `.osm` XML or GeoJSON, and small-bbox Overpass queries with an IndexedDB cache and a swappable endpoint. No PBF parsing in the browser. | Upload only: the "pick a city" step becomes a chore. Local import service: not needed for first-release map sizes. |
 | 6 | Workflow | GitHub remote, branch per task, PR, GitHub Actions CI, lead review of semantic compatibility. | Local-only merging. |
 | 7 | Upstream audit | Bounded, read-only, parallel to scaffolding (TASK-000). | Full Gate 0 with running every reference first: days of agent time before product code. |
@@ -52,10 +52,14 @@ requirements R1 to R8 and tests T01 to T18 are binding and referenced below by I
 cities. Both go through the same compile and validation as hand edits. The layer rule in
 `AGENTS.md` is enforced by ESLint.
 
-Deployment (TASK-067): the app is a static site. CI builds it on every push to `main` (docs-only
-pushes excepted) and
-publishes it to GitHub Pages with the repository's base path; pull requests build but do not
-publish. Test hooks stay out of the production build (`MODE` is neither `development` nor
+Deployment (TASK-067, TASK-528): the app is a static site on one GitHub Pages site with two
+builds. The site root is the public site, built from the newest `release-*` tag; `/preview/` is the
+head of `main`, marked `noindex`. CI redeploys both after every push to `main` (docs-only pushes
+excepted), so the preview follows `main` while the root changes only when the owner runs the
+Release workflow, which tags a commit CI passed (`.github/workflows/pages.yml`, `release.yml`).
+Each build sets `CITYFLOWS_BASE_PATH` to its path and `VITE_CITYFLOWS_CHANNEL` to `public` or
+`preview`; both share one origin, and so one `localStorage` and IndexedDB. Pull requests build but
+do not publish. Test hooks stay out of the production build (`MODE` is neither `development` nor
 `test`). The raster tile URL and the Overpass endpoint come from build-time variables
 (`VITE_TILE_URL`, `VITE_OVERPASS_URL`) defaulting to today's values, so a public deploy can
 point at a provider whose usage policy fits; OpenStreetMap attribution is shown wherever

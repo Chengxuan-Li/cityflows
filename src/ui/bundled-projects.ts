@@ -9,13 +9,17 @@ import { signalApproach } from '../fixtures/signal-approach';
 import { station } from '../fixtures/station';
 import { syntheticAirport, syntheticAirportBacktrack } from '../fixtures/synthetic-airport';
 import { openProject } from '../project/open';
-import type { OpenResult } from '../project/types';
+import type { OpenResult, Project } from '../project/types';
 import { bundledRegionWindows, windowFor } from '../project/windows';
+import { withAirportDay } from './open-city';
 import type { City } from '../schema';
 
+/** TASK-529: each archive is a file of its own, fetched where it is opened (the open worker), so
+ * its download can report its progress. */
 const archives = import.meta.glob<string>('../../fixtures/projects/*.cityflows.json', {
-  query: '?raw',
+  query: '?url',
   import: 'default',
+  eager: true,
 });
 /** TASK-523: a sharded place's core and 2 km tiles of context, gzipped, served as assets. */
 const shards = import.meta.glob<string>('../../fixtures/projects/*/**/*.json.gz', {
@@ -46,64 +50,15 @@ const generators: Record<string, (seed: number) => City> = {
   landCoverSampler,
 };
 
-/** TASK-258: the real places of the New city panel, each a bundled archive built by
- * `bench/bundled-cities.ts` from its committed extract; `?city=<id>` opens one, as it opens the
- * archives the builder holds out of the panel (TASK-284: York). */
-export const realPlaces = [
-  {
-    id: 'freiburg',
-    name: 'Freiburg im Breisgau',
-    note: 'Altstadt and Hauptbahnhof: trams, S-Bahn, Dreisam bridges',
-  },
-  {
-    id: 'munich',
-    name: 'Munich Donnersbergerbrücke',
-    note: 'Mittlerer Ring over the main line, S-Bahn and trams',
-  },
-  {
-    id: 'sindelfingen',
-    name: 'Sindelfingen A81',
-    note: 'A81 junction with roundabouts by the Mercedes-Benz plant',
-  },
-  {
-    id: 'philadelphia',
-    name: 'Philadelphia Center City',
-    note: 'One-way grid around City Hall: right on red, trains below',
-  },
-  {
-    id: 'luebeck',
-    name: 'Lübeck Altstadt',
-    note: 'Altstadt island and Hauptbahnhof: Holstentor, Trave bridges',
-  },
+export { realPlaces } from './real-places';
+
+/** TASK-523: places the preview build's New city panel lists after the real places; the front page
+ * (TASK-530), which lists every real place with its picture, leaves them out. */
+export const previewPlaces = [
   {
     id: 'luebeck-region',
     name: 'Lübeck and surroundings',
     note: 'A 22 km square around the Altstadt: the Trave, A1 and A20, a plain beyond',
-  },
-  {
-    id: 'york',
-    name: 'York city centre',
-    note: 'City walls and station: left-hand traffic, mini-roundabouts',
-  },
-  {
-    id: 'london-city-airport',
-    name: 'London City Airport',
-    note: 'One runway between the docks: taxiways, stands, the DLR',
-  },
-  {
-    id: 'heathrow',
-    name: 'London Heathrow Airport',
-    note: 'Two runways, five terminals, the Piccadilly line: about 1,300 movements a day',
-  },
-  {
-    id: 'zurich-airport',
-    name: 'Zurich Airport',
-    note: 'Three runways, Dock E, the rail station under the terminal, Kloten',
-  },
-  {
-    id: 'boston-logan',
-    name: 'Boston Logan Airport',
-    note: 'Six runways, four terminals and the Ted Williams Tunnel',
   },
 ];
 
@@ -126,34 +81,43 @@ function windowOf(id: string): string {
   )!.id;
 }
 
-async function readBundle(place: string): Promise<OpenResult> {
-  const id = windowOf(place);
-  const archive = archives[`../../fixtures/projects/${id}.cityflows.json`];
-  if (archive) return openProject(await archive());
-  const dir = `../../fixtures/projects/${id}/`;
+/** The URL of a bundled archive, or undefined for a city generated in the browser or a sharded
+ * place (`shardedBundle`). */
+export const archiveUrl = (id: string): string | undefined =>
+  archives[`../../fixtures/projects/${windowOf(id)}.cityflows.json`];
+
+/** TASK-523: the reader of a sharded place (its core, and its tiles as they are asked for), read on
+ * the page; undefined for any other place. */
+export function shardedBundle(place: string): (() => Promise<Project>) | undefined {
+  const dir = `../../fixtures/projects/${windowOf(place)}/`;
   const core = shards[`${dir}core.cityflows.json.gz`];
-  if (core)
-    return openProject(await gunzipped(await core()), {
+  if (!core) return undefined;
+  return async () => {
+    const result = await openProject(await gunzipped(await core()), {
       tile: async (file) => {
         const tile = shards[`${dir}${file}.gz`];
         if (!tile) throw new Error(`Missing tile ${file}`);
         return gunzipped(await tile());
       },
     });
+    if (!result.ok) throw new Error(`${result.file} — ${result.error}`);
+    return result.project;
+  };
+}
+
+/** A bundled city made by its generator (`archiveUrl` is undefined for it). */
+export function generatedBundle(id: string): Project {
   const scenario = scenarios.find((entry) => entry.id === id);
   const generate = generators[id];
   if (!scenario || !generate) throw new Error(`Missing bundled project ${id}`);
-  return { ok: true, project: { city: generate(scenario.seed), scenarios: [scenario] } };
+  return { city: generate(scenario.seed), scenarios: [scenario] };
 }
 
 export async function bundledProject(id: string): Promise<OpenResult> {
-  const result = await readBundle(id);
-  if (!result.ok || !result.project.city.airport) return result;
-  const [scenario, ...others] = result.project.scenarios;
-  if (!scenario) return result;
-  const midnight = (Math.floor(scenario.startS / 86_400) + 1) * 86_400;
-  return {
-    ok: true,
-    project: { ...result.project, scenarios: [{ ...scenario, endS: midnight }, ...others] },
-  };
+  const url = archiveUrl(id);
+  const sharded = url ? undefined : shardedBundle(id);
+  const result: OpenResult = url
+    ? await openProject(await (await fetch(url)).text())
+    : { ok: true, project: sharded ? await sharded() : generatedBundle(id) };
+  return result.ok ? { ok: true, project: withAirportDay(result.project) } : result;
 }

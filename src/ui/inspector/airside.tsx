@@ -2,6 +2,7 @@ import { nearestOnPolyline, polylineLength } from '../../geo/polyline';
 import { aircraftCodes, type AircraftCode } from '../../schema/aircraft';
 import { standKinds, type StandKind } from '../../schema/airport';
 import { useFlightBoard } from '../flight-board-data';
+import { featureEnabled } from '../features';
 import { useAppStore } from '../store';
 import { standKindLabels } from '../tools/airside';
 import { NumberField } from './number-field';
@@ -82,39 +83,43 @@ export function StandInspector({ index }: { index: number }) {
                 : '—')}
         </dd>
       </dl>
-      <fieldset className="edit-fields" disabled={disabled}>
-        <TextField
-          label="Stand"
-          value={stand.ref ?? ''}
-          required={false}
-          onCommit={(ref) => set({ ref: ref.trim() || null })}
-        />
-        <label className="edit-field">
-          Kind
-          <select
-            value={stand.kind}
-            onChange={(event) => set({ standKind: event.currentTarget.value as StandKind })}
+      {featureEnabled('editing') && (
+        <>
+          <fieldset className="edit-fields" disabled={disabled}>
+            <TextField
+              label="Stand"
+              value={stand.ref ?? ''}
+              required={false}
+              onCommit={(ref) => set({ ref: ref.trim() || null })}
+            />
+            <label className="edit-field">
+              Kind
+              <select
+                value={stand.kind}
+                onChange={(event) => set({ standKind: event.currentTarget.value as StandKind })}
+              >
+                {standKinds.map((kind) => (
+                  <option key={kind} value={kind}>
+                    {standKindLabels[kind]}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <CodeField
+              code={stand.maxCode}
+              inferred={stand.provenance.inferred?.includes('maxCode') ?? false}
+              onChange={(maxCode) => set({ maxCode })}
+            />
+          </fieldset>
+          <button
+            disabled={disabled}
+            onClick={() => void commit({ kind: 'deleteStand', standId: stand.id })}
           >
-            {standKinds.map((kind) => (
-              <option key={kind} value={kind}>
-                {standKindLabels[kind]}
-              </option>
-            ))}
-          </select>
-        </label>
-        <CodeField
-          code={stand.maxCode}
-          inferred={stand.provenance.inferred?.includes('maxCode') ?? false}
-          onChange={(maxCode) => set({ maxCode })}
-        />
-      </fieldset>
-      <button
-        disabled={disabled}
-        onClick={() => void commit({ kind: 'deleteStand', standId: stand.id })}
-      >
-        Delete stand
-      </button>
-      <p className="muted">{in3D ? 'Edit stands in 2D.' : 'Drag the stand to move it.'}</p>
+            Delete stand
+          </button>
+          <p className="muted">{in3D ? 'Edit stands in 2D.' : 'Drag the stand to move it.'}</p>
+        </>
+      )}
     </section>
   );
 }
@@ -145,56 +150,60 @@ export function TaxiwayInspector({ index }: { index: number }) {
         <dt>Length</dt>
         <dd>{Math.round(lengthM)} m</dd>
       </dl>
-      <fieldset className="edit-fields" disabled={disabled}>
-        <TextField
-          label="Name"
-          value={edge.ref ?? ''}
-          required={false}
-          onCommit={(ref) => set({ ref: ref.trim() || null })}
-        />
-        <label className="edit-field">
-          Kind
-          <select
-            value={edge.kind}
-            onChange={(event) =>
-              set({ edgeKind: event.currentTarget.value as 'taxiway' | 'taxilane' })
-            }
-          >
-            <option value="taxiway">Taxiway</option>
-            <option value="taxilane">Taxilane</option>
-          </select>
-        </label>
-        <NumberField
-          label="Width (m)"
-          value={widthInferred ? null : edge.widthM}
-          nullable
-          placeholder={`By code (${edge.widthM})`}
-          min={3}
-          max={80}
-          step={0.5}
-          onCommit={(widthM) => set({ widthM })}
-        />
-        <CodeField
-          code={edge.maxCode}
-          inferred={edge.provenance.inferred?.includes('maxCode') ?? false}
-          onChange={(maxCode) => set({ maxCode })}
-        />
-      </fieldset>
-      <div className="controls">
-        <button
-          disabled={disabled || splitAt < 1 || splitAt > lengthM - 1}
-          onClick={() => void commit({ kind: 'splitTaxiway', edgeId: edge.id, atM: splitAt })}
-        >
-          Split here
-        </button>
-        <button
-          disabled={disabled}
-          onClick={() => void commit({ kind: 'deleteTaxiway', edgeId: edge.id })}
-        >
-          Delete {name.toLowerCase()}
-        </button>
-      </div>
-      {in3D && <p className="muted">Edit taxiways in 2D.</p>}
+      {featureEnabled('editing') && (
+        <>
+          <fieldset className="edit-fields" disabled={disabled}>
+            <TextField
+              label="Name"
+              value={edge.ref ?? ''}
+              required={false}
+              onCommit={(ref) => set({ ref: ref.trim() || null })}
+            />
+            <label className="edit-field">
+              Kind
+              <select
+                value={edge.kind}
+                onChange={(event) =>
+                  set({ edgeKind: event.currentTarget.value as 'taxiway' | 'taxilane' })
+                }
+              >
+                <option value="taxiway">Taxiway</option>
+                <option value="taxilane">Taxilane</option>
+              </select>
+            </label>
+            <NumberField
+              label="Width (m)"
+              value={widthInferred ? null : edge.widthM}
+              nullable
+              placeholder={`By code (${edge.widthM})`}
+              min={3}
+              max={80}
+              step={0.5}
+              onCommit={(widthM) => set({ widthM })}
+            />
+            <CodeField
+              code={edge.maxCode}
+              inferred={edge.provenance.inferred?.includes('maxCode') ?? false}
+              onChange={(maxCode) => set({ maxCode })}
+            />
+          </fieldset>
+          <div className="controls">
+            <button
+              disabled={disabled || splitAt < 1 || splitAt > lengthM - 1}
+              onClick={() => void commit({ kind: 'splitTaxiway', edgeId: edge.id, atM: splitAt })}
+            >
+              Split here
+            </button>
+            <button
+              disabled={disabled}
+              onClick={() => void commit({ kind: 'deleteTaxiway', edgeId: edge.id })}
+            >
+              Delete {name.toLowerCase()}
+            </button>
+          </div>
+          {in3D && <p className="muted">Edit taxiways in 2D.</p>}
+        </>
+      )}
     </section>
   );
 }
@@ -220,45 +229,49 @@ export function HoldInspector({ index }: { index: number }) {
           </>
         )}
       </dl>
-      <fieldset className="edit-fields" disabled={disabled}>
-        <TextField
-          label="Name"
-          value={hold.ref ?? ''}
-          required={false}
-          onCommit={(ref) =>
-            void commit({ kind: 'setHold', holdId: hold.id, ref: ref.trim() || null })
-          }
-        />
-        <label className="edit-field">
-          Protects
-          <select
-            value={hold.runway ?? ''}
-            onChange={(event) =>
-              void commit({
-                kind: 'setHold',
-                holdId: hold.id,
-                runway: event.currentTarget.value || null,
-              })
-            }
+      {featureEnabled('editing') && (
+        <>
+          <fieldset className="edit-fields" disabled={disabled}>
+            <TextField
+              label="Name"
+              value={hold.ref ?? ''}
+              required={false}
+              onCommit={(ref) =>
+                void commit({ kind: 'setHold', holdId: hold.id, ref: ref.trim() || null })
+              }
+            />
+            <label className="edit-field">
+              Protects
+              <select
+                value={hold.runway ?? ''}
+                onChange={(event) =>
+                  void commit({
+                    kind: 'setHold',
+                    holdId: hold.id,
+                    runway: event.currentTarget.value || null,
+                  })
+                }
+              >
+                {runways.map((runway) => (
+                  <option key={runway.id} value={runway.id}>
+                    Runway {runway.ref}
+                  </option>
+                ))}
+                <option value="">No runway</option>
+              </select>
+            </label>
+          </fieldset>
+          <button
+            disabled={disabled}
+            onClick={() => void commit({ kind: 'deleteHold', holdId: hold.id })}
           >
-            {runways.map((runway) => (
-              <option key={runway.id} value={runway.id}>
-                Runway {runway.ref}
-              </option>
-            ))}
-            <option value="">No runway</option>
-          </select>
-        </label>
-      </fieldset>
-      <button
-        disabled={disabled}
-        onClick={() => void commit({ kind: 'deleteHold', holdId: hold.id })}
-      >
-        Delete holding position
-      </button>
-      <p className="muted">
-        {in3D ? 'Edit holding positions in 2D.' : 'Drag it along the taxiway to move it.'}
-      </p>
+            Delete holding position
+          </button>
+          <p className="muted">
+            {in3D ? 'Edit holding positions in 2D.' : 'Drag it along the taxiway to move it.'}
+          </p>
+        </>
+      )}
     </section>
   );
 }

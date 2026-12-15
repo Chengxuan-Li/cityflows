@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import type { Command, Depot, Line, Pattern, Service, VehicleType } from '../../schema';
 import { busTimes, planOperations } from '../../transit/blocks';
 import { CloseButton } from '../controls';
+import { featureEnabled } from '../features';
 import { GeneratedNotice } from '../panels/transit';
 import { useAppStore, type Session } from '../store';
 import { changedStops } from '../tools/transit-plan';
@@ -141,6 +142,7 @@ function Stops({ line, pattern, disabled }: { line: Line; pattern: Pattern; disa
   const session = useAppStore((state) => state.session!);
   const { commit, select, reportError } = useAppStore.getState();
   const bus = line.mode === 'bus';
+  const editing = featureEnabled('editing');
   return (
     <>
       <ol className="line-stops" aria-label="Stops">
@@ -155,7 +157,7 @@ function Stops({ line, pattern, disabled }: { line: Line; pattern: Pattern; disa
             >
               {stopName(session, stop)}
             </button>
-            {bus && pattern.stops.length > 2 && (
+            {editing && bus && pattern.stops.length > 2 && (
               <CloseButton
                 type="button"
                 disabled={disabled}
@@ -172,7 +174,7 @@ function Stops({ line, pattern, disabled }: { line: Line; pattern: Pattern; disa
           </li>
         ))}
       </ol>
-      {bus && (
+      {editing && bus && (
         <button type="button" disabled={disabled} onClick={() => changeLine(line.id, pattern.id)}>
           Change stops on the map
         </button>
@@ -199,6 +201,8 @@ export function LineInspector({ index }: { index: number }) {
   if (!session || !transit || !operations || !line) return null;
   const { commit } = useAppStore.getState();
   const disabled = viewMode === '3d' || busy;
+  // TASK-527: a build without editing shows the line, its service and stops, without the edits.
+  const editing = featureEnabled('editing');
   const bus = line.mode === 'bus';
   const direction = Math.min(shown, line.patterns.length - 1);
   const pattern = line.patterns[direction];
@@ -254,47 +258,49 @@ export function LineInspector({ index }: { index: number }) {
           </>
         )}
       </dl>
-      <fieldset className="edit-fields line-fields" disabled={disabled}>
-        <TextField
-          label="Name"
-          value={line.name}
-          onCommit={(name) => void commit({ kind: 'setLine', lineId: line.id, name })}
-        />
-        <label className="edit-field">
-          Colour
-          <input
-            key={line.color ?? ''}
-            type="color"
-            defaultValue={line.color ?? '#1f5fa8'}
-            onBlur={(event) => {
-              const color = event.currentTarget.value;
-              if (color !== (line.color ?? '#1f5fa8'))
-                void commit({ kind: 'setLine', lineId: line.id, color });
-            }}
+      {editing && (
+        <fieldset className="edit-fields line-fields" disabled={disabled}>
+          <TextField
+            label="Name"
+            value={line.name}
+            onCommit={(name) => void commit({ kind: 'setLine', lineId: line.id, name })}
           />
-        </label>
-        <label className="edit-field wide-choice">
-          Vehicle type
-          <select
-            value={line.vehicleType}
-            onChange={(event) =>
-              void commit({
-                kind: 'setLine',
-                lineId: line.id,
-                vehicleType: event.currentTarget.value,
-              })
-            }
-          >
-            {types.map(({ id, lengthM, places }) => (
-              <option key={id} value={id}>
-                {Math.round(lengthM)} m, {places} places
-              </option>
-            ))}
-          </select>
-        </label>
-        {bus && <DepotFields line={line} disabled={disabled} />}
-      </fieldset>
-      {type && (
+          <label className="edit-field">
+            Colour
+            <input
+              key={line.color ?? ''}
+              type="color"
+              defaultValue={line.color ?? '#1f5fa8'}
+              onBlur={(event) => {
+                const color = event.currentTarget.value;
+                if (color !== (line.color ?? '#1f5fa8'))
+                  void commit({ kind: 'setLine', lineId: line.id, color });
+              }}
+            />
+          </label>
+          <label className="edit-field wide-choice">
+            Vehicle type
+            <select
+              value={line.vehicleType}
+              onChange={(event) =>
+                void commit({
+                  kind: 'setLine',
+                  lineId: line.id,
+                  vehicleType: event.currentTarget.value,
+                })
+              }
+            >
+              {types.map(({ id, lengthM, places }) => (
+                <option key={id} value={id}>
+                  {Math.round(lengthM)} m, {places} places
+                </option>
+              ))}
+            </select>
+          </label>
+          {bus && <DepotFields line={line} disabled={disabled} />}
+        </fieldset>
+      )}
+      {editing && type && (
         <details className="disclosure">
           <summary>Vehicle type</summary>
           <VehicleTypeFields type={type} disabled={disabled} />
@@ -342,43 +348,49 @@ export function LineInspector({ index }: { index: number }) {
                   ))}
                 </select>
               </label>
-              <label className="check-row">
-                <input
-                  type="checkbox"
-                  checked={all}
-                  disabled={disabled}
-                  onChange={(event) => {
-                    setApart(!event.currentTarget.checked);
-                    if (event.currentTarget.checked && !same)
-                      setService(
-                        line.patterns.filter((other) => other !== pattern),
-                        pattern.service,
-                      );
-                  }}
-                />
-                Same service in every direction
-              </label>
+              {editing && (
+                <label className="check-row">
+                  <input
+                    type="checkbox"
+                    checked={all}
+                    disabled={disabled}
+                    onChange={(event) => {
+                      setApart(!event.currentTarget.checked);
+                      if (event.currentTarget.checked && !same)
+                        setService(
+                          line.patterns.filter((other) => other !== pattern),
+                          pattern.service,
+                        );
+                    }}
+                  />
+                  Same service in every direction
+                </label>
+              )}
             </div>
           )}
           <ServiceChart
             service={pattern.service}
-            disabled={disabled}
+            disabled={disabled || !editing}
             onCommit={(service) => setService(all ? line.patterns : [pattern], service)}
           />
           <h3>Stops</h3>
           <Stops line={line} pattern={pattern} disabled={disabled} />
         </>
       )}
-      <div className="controls line-actions">
-        <button
-          type="button"
-          disabled={disabled}
-          onClick={() => void commit({ kind: 'deleteLine', lineId: line.id })}
-        >
-          Delete line
-        </button>
-      </div>
-      {viewMode === '3d' && <p className="muted">Edit lines in 2D.</p>}
+      {editing && (
+        <>
+          <div className="controls line-actions">
+            <button
+              type="button"
+              disabled={disabled}
+              onClick={() => void commit({ kind: 'deleteLine', lineId: line.id })}
+            >
+              Delete line
+            </button>
+          </div>
+          {viewMode === '3d' && <p className="muted">Edit lines in 2D.</p>}
+        </>
+      )}
     </section>
   );
 }

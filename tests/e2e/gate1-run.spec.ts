@@ -3,7 +3,20 @@ import { readFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { pointAtDistance } from '../../src/geo/polyline';
 import { compile } from '../../src/network';
-import { clickClearMapPoint, clickVehicle, departVehicle, driveEveryone } from './helpers';
+import {
+  button,
+  clickClearMapPoint,
+  clickVehicle,
+  closeSidebarOverlay,
+  data,
+  departVehicle,
+  driveEveryone,
+  openPage,
+  runAction,
+  setSpeed,
+  sidebarSection,
+  toolbarAction,
+} from './helpers';
 
 async function metrics(page: Page) {
   return page.evaluate(() => window.cityflows!.metrics());
@@ -19,7 +32,7 @@ test.beforeEach(async ({ page }) => {
   });
   await page.goto('/?city=grid5x5');
   await expect(page.getByRole('heading', { name: '5 × 5 grid' })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Play', exact: true })).toBeEnabled();
+  await expect(button(page, 'Play')).toBeEnabled();
 });
 
 test.afterEach(() => expect(errors).toEqual([]));
@@ -27,7 +40,7 @@ test.afterEach(() => expect(errors).toEqual([]));
 test('the grid has no validation issues and lists its 15 lane drops under Notes @smoke', async ({
   page,
 }) => {
-  await page.getByRole('button', { name: 'Validation (0)', exact: true }).click();
+  await (await sidebarSection(page, 'Validation (0)')).click();
   const validation = page.getByRole('region', { name: 'Validation', exact: true });
   await expect(validation).toContainText('No network issues found.');
   const notes = validation.getByRole('region', { name: 'Notes', exact: true });
@@ -42,16 +55,17 @@ test('runs, pauses, replays the same steps, and inspects the map @smoke', async 
   // TASK-113: car traffic as before mode choice (every driver drives).
   await driveEveryone(page);
   const start = await metrics(page);
-  await page.getByRole('combobox', { name: 'Speed', exact: true }).selectOption('20');
-  await page.getByRole('button', { name: 'Play', exact: true }).click();
+  await setSpeed(page, 20);
+  await button(page, 'Play').click();
   // The first worker tick must finish without relying on slow map redraws during the click.
   await expect.poll(async () => (await metrics(page)).trips.driving).toBeGreaterThan(0);
-  await page.getByRole('button', { name: 'Pause', exact: true }).click();
+  await button(page, 'Pause').click();
   const paused = await metrics(page);
   const hash = await page.evaluate(() => window.cityflows!.hash());
-  await expect(page.getByRole('button', { name: 'Step', exact: true })).toBeEnabled();
-  await expect(page.getByRole('button', { name: 'Pause', exact: true })).toBeDisabled();
-  const restart = page.getByRole('button', { name: 'Restart', exact: true });
+  await expect(runAction(page, 'Step')).toBeEnabled();
+  await expect(button(page, 'Pause')).toBeHidden();
+  // TASK-531: Restart the day sits in the Speed menu.
+  const restart = { click: async () => (await toolbarAction(page, 'Restart')).click() };
 
   await restart.click();
   await expect.poll(async () => (await metrics(page)).timeS).toBe(start.timeS);
@@ -62,12 +76,14 @@ test('runs, pauses, replays the same steps, and inspects the map @smoke', async 
   await expect.poll(() => page.evaluate(() => window.cityflows!.hash())).toBe(hash);
 
   const inspector = page.getByRole('complementary', { name: 'Inspector' });
-  // Validation is a sidebar section (TASK-160); its header opens and closes it.
+  // Validation is a Develop section (TASK-160, TASK-531); its header opens and closes it.
+  await openPage(page, 'Develop');
   await page.getByRole('button', { name: /^Validation/ }).click();
   const validation = page.getByRole('region', { name: 'Validation', exact: true });
   await expect(validation.getByText(String(hash), { exact: true })).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath('diagnostics-open.png') });
   await page.getByRole('button', { name: /^Validation/ }).click();
+  await closeSidebarOverlay(page);
 
   // TASK-112: the first owner reaches their car before this repeatable vehicle click.
   await restart.click();
@@ -108,14 +124,17 @@ test('runs, pauses, replays the same steps, and inspects the map @smoke', async 
   await expect(inspector.getByRole('heading', { name: 'Offices' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Select', exact: true })).toBeVisible();
 
-  await page.getByRole('combobox', { name: 'Speed', exact: true }).selectOption('20');
-  await page.getByRole('button', { name: 'Play', exact: true }).click();
+  await setSpeed(page, 20);
+  await button(page, 'Play').click();
   await expect.poll(async () => (await metrics(page)).stepsPerSecond).toBeGreaterThan(50);
+  // TASK-531: the trip counts are a group of the Data page.
+  await data(page);
   await page.getByText('Trip counts', { exact: true }).click();
   await expect(page.getByText(/achieved ×[1-9]\d\./)).toBeVisible();
   await page.getByText('Trip counts', { exact: true }).click();
+  await data(page);
   await expect.poll(async () => (await metrics(page)).timeS).toBeGreaterThan(paused.timeS + 8);
-  await page.getByRole('button', { name: 'Pause', exact: true }).click();
+  await button(page, 'Pause').click();
   const stoppedHash = await page.evaluate(() => window.cityflows!.hash());
   await page.keyboard.press('Escape');
   await page.screenshot({ path: testInfo.outputPath('overview.png') });
@@ -124,7 +143,7 @@ test('runs, pauses, replays the same steps, and inspects the map @smoke', async 
   await expect
     .poll(() => page.evaluate(() => window.cityflows!.metrics().then((m) => m.stepsPerSecond)))
     .toBe(0);
-  await expect(page.getByRole('button', { name: 'Step', exact: true })).toBeEnabled();
+  await expect(runAction(page, 'Step')).toBeEnabled();
   expect(await page.evaluate(() => window.cityflows!.hash())).toBe(stoppedHash);
 });
 

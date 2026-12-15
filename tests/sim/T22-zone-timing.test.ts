@@ -167,9 +167,10 @@ test.each([false, true])(
   },
 );
 
-// TASK-523: with `driver.anticipation` a car granted at its line in the step it stopped there drives
-// on in that step, so the turning car is on its movement a step earlier and the through car must
-// come a step earlier (100 s) to meet it there.
+// TASK-540: a car granted in a step drives on in that step, so the turn departs a step later than it
+// did to be on the movement, short of the contact, when the through car enters. TASK-523: the case
+// runs with `driver.anticipation` off and on (its same-step grant takes over from TASK-540's here, to
+// the same timing); the zones are then sampled for 20 steps and both trips complete.
 test.each([false, true])(
   'T22: an approach grant cannot bypass the zone clamp during movement entry (anticipation %s)',
   (anticipation) => {
@@ -183,8 +184,8 @@ test.each([false, true])(
     for (const road of Object.values(city.roads)) road.crossings = { start: false, end: false };
     const all = movementTrips(city);
     const requests = [
-      all.find((trip) => trip.id === `${left.id}:0`)!,
-      { ...all.find((trip) => trip.id === `${through.id}:0`)!, departS: anticipation ? 100 : 104 },
+      { ...all.find((trip) => trip.id === `${left.id}:0`)!, departS: 106 },
+      { ...all.find((trip) => trip.id === `${through.id}:0`)!, departS: 108 },
     ];
     const compiled = setup(city);
     for (const path of [left, through]) {
@@ -211,16 +212,11 @@ test.each([false, true])(
         driver: { ...DEFAULT_SIM_PARAMS.driver, anticipation },
       },
     });
-    if (!anticipation) {
-      engine.step(2);
-      expect(engine.inspect(1)!.lane).toBe(-left.idx - 1);
-      expect(engine.inspect(2)!.lane).toBe(through.fromLane);
-      expect(engine.metrics().zoneStops).toBe(0);
-    }
+    engine.step(2);
+    expect(engine.inspect(2)?.lane ?? through.fromLane).toBe(through.fromLane);
+    expect(engine.metrics().zoneStops).toBe(0);
     engine.step();
-    // With anticipation the turning car, granted at its line, is already late on its movement.
-    if (anticipation)
-      expect(engine.inspect(1)).toMatchObject({ lane: -left.idx - 1, positionM: 22 });
+    expect(engine.inspect(1)!.lane).toBe(-left.idx - 1);
     expect(engine.inspect(2)).toMatchObject({ lane: -through.idx - 1, positionM: 0 });
     expect(engine.metrics().zoneStops).toBe(1);
     for (let i = 0; i < 20; i++) {
@@ -329,7 +325,14 @@ test.each([0.001, 6.5])(
     const requests = [left, other].map((m) => all.find((trip) => trip.id === `${m.id}:0`)!);
     const compiled = setup(city);
     const engine = createEngine();
-    engine.load({ compiled, trips: requests, scenario: scenario() });
+    // TASK-540: above its desired speed a driver slows at no more than its comfortable
+    // deceleration (improved IDM); a firm one lets both slow to the patched limit on their paths.
+    engine.load({
+      compiled,
+      trips: requests,
+      scenario: scenario(),
+      params: { idm: { ...DEFAULT_SIM_PARAMS.idm, bMps2: 9 } },
+    });
     let checked = false;
     let slowed = false;
     for (let step = 0; step < 2000; step++) {

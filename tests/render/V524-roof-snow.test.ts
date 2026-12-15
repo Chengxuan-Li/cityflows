@@ -203,7 +203,7 @@ describe('V524 roof snow', () => {
       expect(r.topM).toBe(12);
     }
     // Plain blocks have a flat top at their height; their mapped roofs a hip on some.
-    const look = { blocks: false, groundAt: () => 0 };
+    const look = { blocks: false };
     const hip = new SnowMesh();
     roofSnow(context.roofs[1]!, look, hip);
     expect(topAt(hip, 6, 104.5)!).toBeGreaterThan(12);

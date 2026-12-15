@@ -1,85 +1,153 @@
-import { Matrix4, PerspectiveCamera, Vector3 } from 'three';
+import { Box3, Matrix4, PerspectiveCamera, Vector3, type BufferGeometry } from 'three';
 import { describe, expect, it } from 'vitest';
 import { style } from '../../src/render/style';
 import { VehicleDetailView } from '../../src/render3d/vehicle-detail';
+import { paint } from '../../src/render3d/vehicle-kit';
 import {
-  buildVehicleModel,
+  VehicleModelSet,
+  vehicleModelClasses,
+  vehicleModelHeights,
   vehicleModelIndex,
   vehicleModelNames,
+  vehicleRegion,
+  type VehicleRegion,
 } from '../../src/render3d/vehicle-models';
 
-describe('TASK-335 road vehicle models', () => {
+const models = new VehicleModelSet();
+const budgets = {
+  near: { car: 2000, van: 2000, truck: 2000, bus: 2800 },
+  mid: { car: 700, van: 700, truck: 900, bus: 1100 },
+} as const;
+
+/** The body's extent in metres: the triangles before the mirrors, scaled by the drawn size. */
+function bodySize(geometry: BufferGeometry, i: number) {
+  const { lengthM, widthM } = style.vehicleClasses[vehicleModelClasses[i]!];
+  const position = geometry.getAttribute('position');
+  const box = new Box3();
+  const v = new Vector3();
+  for (let k = 0; k < geometry.userData.bodyTriangles * 3; k++)
+    box.expandByPoint(v.fromBufferAttribute(position, k));
+  return {
+    box,
+    size: box
+      .getSize(new Vector3())
+      .multiply(new Vector3(lengthM, vehicleModelHeights[i]!, widthM)),
+  };
+}
+
+/** Degrees from horizontal of the glass facing forward (windscreen) or back (rear window). */
+function glassRake(geometry: BufferGeometry, facing: 1 | -1) {
+  const position = geometry.getAttribute('position');
+  const normal = geometry.getAttribute('normal');
+  const kind = geometry.getAttribute('paint');
+  const angles: number[] = [];
+  for (let k = 0; k < position.count; k += 3) {
+    if (kind.getX(k) !== paint.glass || Math.abs(normal.getZ(k)) > 0.2) continue;
+    // Back to metres before measuring the angle.
+    const nx = normal.getX(k) / 4.5,
+      ny = normal.getY(k) / 1.5;
+    if (nx * facing <= 0 || ny <= 0) continue;
+    angles.push((Math.atan2(Math.abs(nx), ny) * 180) / Math.PI);
+  }
+  angles.sort((a, b) => a - b);
+  return angles[Math.floor(angles.length / 2)]!;
+}
+
+describe('TASK-533 road vehicle models', () => {
   it.each(vehicleModelNames.map((name, i) => ({ name, i })))(
-    '$name fits its class and triangle budget',
+    '$name fits its drawn size and triangle budgets at both levels',
     ({ i }) => {
-      const dimensions =
-        style.vehicleClasses[(['car', 'car', 'car', 'van', 'truck', 'bus'] as const)[i]!];
-      const model = buildVehicleModel(i).scale(
-        dimensions.lengthM,
-        dimensions.heightM,
-        dimensions.widthM,
+      const vclass = vehicleModelClasses[i]!;
+      const { lengthM, widthM, heightM } = style.vehicleClasses[vclass];
+      expect(vehicleModelHeights[i]).toBeCloseTo(
+        vehicleModelNames[i] === 'double-decker' ? 4.3 : heightM,
+        5,
       );
-      model.computeBoundingBox();
-      const bounds = model.boundingBox!;
-      const size = bounds.getSize(new Vector3());
-      for (const [actual, expected] of [
-        [size.x, dimensions.lengthM],
-        [size.y, dimensions.heightM],
-        [size.z, dimensions.widthM],
-      ] as const) {
-        expect(Math.abs(actual / expected - 1)).toBeLessThanOrEqual(0.02);
+      for (const level of ['near', 'mid'] as const) {
+        const geometry = models[level][i]!;
+        const { box, size } = bodySize(geometry, i);
+        for (const [actual, expected] of [
+          [size.x, lengthM],
+          [size.y, vehicleModelHeights[i]!],
+          [size.z, widthM],
+        ] as const)
+          expect(Math.abs(actual / expected - 1)).toBeLessThanOrEqual(0.02);
+        expect(Math.abs(box.max.x)).toBeLessThan(0.002);
+        expect(box.min.y).toBeGreaterThanOrEqual(0);
+        expect(box.min.y).toBeLessThan(0.01);
+        const triangles = geometry.getAttribute('position').count / 3;
+        expect(triangles).toBeLessThanOrEqual(budgets[level][vclass]);
+        const normals = geometry.getAttribute('normal');
+        for (let j = 0; j < normals.count; j++)
+          expect(Math.hypot(normals.getX(j), normals.getY(j), normals.getZ(j))).toBeCloseTo(1, 4);
       }
-      expect(bounds.max.x).toBe(0);
-      expect(bounds.min.y).toBe(0);
-      const triangles = model.getAttribute('position').count / 3;
-      expect(triangles).toBeGreaterThanOrEqual(150);
-      expect(triangles).toBeLessThanOrEqual(400);
-      const normals = model.getAttribute('normal');
-      for (let j = 0; j < normals.count; j += 3)
-        expect(Math.hypot(normals.getX(j), normals.getY(j), normals.getZ(j))).toBeCloseTo(1);
+      expect(models.mid[i]!.getAttribute('position').count).toBeLessThan(
+        models.near[i]!.getAttribute('position').count / 2,
+      );
     },
   );
 
-  it('selects the same car across presentation order and preserves the other classes', () => {
-    const ids = Array.from({ length: 100 }, (_, i) => i + 1);
-    const models = ids.map((id) => vehicleModelIndex(0, id));
-    expect(new Set(models)).toEqual(new Set([0, 1, 2]));
-    const reversed = ids.reverse().map((id) => vehicleModelIndex(0, id));
-    expect(reversed).toEqual([...models].reverse());
-    for (const id of [1, 42, 65537, 0xffff_ffff])
-      expect([1, 2, 3].map((vclass) => vehicleModelIndex(vclass, id))).toEqual([3, 4, 5]);
+  it('picks a stable model per id from the region mix of its class', () => {
+    const ids = Array.from({ length: 2000 }, (_, i) => i + 1);
+    const seen = (region: VehicleRegion, vclass: number) =>
+      new Set(ids.map((id) => vehicleModelNames[vehicleModelIndex(vclass, id, region)]));
+    expect(seen('eu', 0)).toEqual(new Set(['sedan', 'hatchback', 'estate', 'suv']));
+    expect(seen('na', 0)).toEqual(new Set(['sedan', 'hatchback', 'suv', 'pickup']));
+    expect(seen('eu', 2)).toEqual(new Set(['truck-box', 'truck-curtain']));
+    expect(seen('na', 2)).toEqual(new Set(['truck-conventional']));
+    expect(seen('eu', 3)).toEqual(new Set(['bus']));
+    expect(seen('uk', 3)).toEqual(new Set(['bus', 'double-decker']));
+    for (const region of ['eu', 'uk', 'na'] as const) {
+      const models = ids.map((id) => vehicleModelIndex(0, id, region));
+      expect([...ids].reverse().map((id) => vehicleModelIndex(0, id, region))).toEqual(
+        [...models].reverse(),
+      );
+      for (const vclass of [0, 1, 2, 3])
+        for (const id of ids.slice(0, 50))
+          expect(vehicleModelClasses[vehicleModelIndex(vclass, id, region)]).toBe(
+            ['car', 'van', 'truck', 'bus'][vclass],
+          );
+    }
+    const doubleDeck = ids.filter(
+      (id) => vehicleModelNames[vehicleModelIndex(3, id, 'uk')] === 'double-decker',
+    );
+    expect(doubleDeck.length / ids.length).toBeCloseTo(0.65, 1);
   });
 
-  it('gives the sedan a boot, the hatchback a steep short tail and the SUV upright pillars', () => {
-    const rearGlass = (model: number) => {
-      const geometry = buildVehicleModel(model).scale(4.5, 1.5, 1.8);
-      const position = geometry.getAttribute('position');
-      const normal = geometry.getAttribute('normal');
-      for (let i = 0; i < position.count; i += 3) {
-        const ys = [position.getY(i), position.getY(i + 1), position.getY(i + 2)];
-        if (normal.getX(i) < -0.4 && Math.max(...ys) === 1.5 && Math.min(...ys) < 1.4) {
-          const xs = [position.getX(i), position.getX(i + 1), position.getX(i + 2)];
-          geometry.dispose();
-          return {
-            angle: (Math.atan2(-normal.getX(i), Math.abs(normal.getY(i))) * 180) / Math.PI,
-            deck: Math.min(...xs) + 4.5,
-            roofSetback: Math.max(...xs) + 4.5,
-          };
-        }
-      }
-      throw new Error('Missing rear glass face');
-    };
-    const sedan = rearGlass(0);
-    const hatchback = rearGlass(1);
-    const suv = rearGlass(2);
-    expect(sedan.deck).toBeGreaterThan(1.05);
-    expect(hatchback.angle).toBeGreaterThan(57);
-    expect(hatchback.angle).toBeLessThan(63);
-    expect(hatchback.roofSetback).toBeGreaterThan(0.75);
-    expect(suv.angle).toBeGreaterThan(78);
+  it('reads the region from the marking theme, which follows the place', () => {
+    const geo = (lon: number, lat: number) =>
+      ({ bbox: [lon - 0.01, lat - 0.01, lon + 0.01, lat + 0.01] }) as never;
+    expect(vehicleRegion({ geo: geo(11.57, 48.14) })).toBe('eu');
+    expect(vehicleRegion({ geo: geo(-1.08, 53.96) })).toBe('uk');
+    expect(vehicleRegion({ geo: geo(-75.16, 39.95) })).toBe('na');
+    expect(vehicleRegion({ markingTheme: 'uk' })).toBe('uk');
+    expect(vehicleRegion({})).toBe('eu');
   });
 
-  it('uses models at street depth, boxes farther away and culls off-camera bodies', () => {
+  it('rakes the cars as their body styles: sedans and hatchbacks apart at the back', () => {
+    const rake = (name: string, facing: 1 | -1) =>
+      glassRake(models.near[vehicleModelNames.indexOf(name)]!, facing);
+    for (const name of ['sedan', 'hatchback', 'estate', 'suv']) {
+      expect(rake(name, 1)).toBeGreaterThan(25);
+      expect(rake(name, 1)).toBeLessThan(40);
+    }
+    expect(rake('sedan', -1)).toBeLessThan(40);
+    expect(rake('hatchback', -1)).toBeGreaterThan(55);
+    expect(rake('hatchback', -1)).toBeLessThan(65);
+    expect(rake('estate', -1)).toBeGreaterThan(65);
+    expect(rake('suv', -1)).toBeGreaterThan(65);
+  });
+
+  it('puts bus doors and the van sliding door on both kerbs, to be drawn on one', () => {
+    for (const name of ['bus', 'double-decker', 'van']) {
+      const kerb = models.near[vehicleModelNames.indexOf(name)]!.getAttribute('paint');
+      const sides = new Set<number>();
+      for (let k = 0; k < kerb.count; k++) sides.add(kerb.getY(k));
+      expect(sides).toEqual(new Set([0, 1, -1]));
+    }
+  });
+
+  it('draws near models close, mid models at street depth, boxes beyond and culls off-camera', () => {
     const camera = new PerspectiveCamera(45, 1, 0.2, 5000);
     const view = new VehicleDetailView();
     const pose = new Matrix4().makeScale(4.5, 1.5, 1.8);
@@ -87,6 +155,7 @@ describe('TASK-335 road vehicle models', () => {
     view.update(camera, 2, 60);
     expect(view.active).toBe(false);
     expect(view.update(camera, 8, 60)).toBe(true);
+    expect(view.level(pose.setPosition(0, 0, -20), false)).toBe(2);
     expect(view.level(pose.setPosition(0, 0, -60), false)).toBe(1);
     expect(view.level(pose.setPosition(0, 0, -100), true)).toBe(0);
     expect(view.level(pose.setPosition(500, 0, -60), false)).toBe(-1);

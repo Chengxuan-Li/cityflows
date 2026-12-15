@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { writeFile } from 'node:fs/promises';
-import { button, city, importOsm, pageErrors } from './helpers';
+import { button, city, importOsm, pageErrors, toggleLayers } from './helpers';
 import { placeCamera } from '../../bench/geometry-shots';
 
 async function timing(page: Page) {
@@ -51,7 +51,7 @@ test('@smoke V106 tree layers share placement in both views and stay within the 
   const imported = await city(page);
   const map = page.getByLabel('City map', { exact: true }),
     three = page.getByLabel('3D city view', { exact: true });
-  await button(page, 'Layers').click();
+  await toggleLayers(page);
   const layers = page.getByRole('region', { name: 'Map layers' });
   for (const label of ['Basemap', 'Places', 'Entrances and exits'])
     await layers.getByLabel(label, { exact: true }).uncheck();

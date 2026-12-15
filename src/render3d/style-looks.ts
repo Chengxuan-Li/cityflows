@@ -556,6 +556,85 @@ const modelFacadeKinds = `
     litCol = ${vec(0xd99a55)} * (1.0 - 0.6 * lead);
   }`;
 
+/** TASK-541: the model city's roof finishes (roof-finish.ts), in the building variant: the colour
+ * packed in facade.z (sRGB), a tone in facade.w. Sloped finishes run their courses and seams in the
+ * slope's own frame (along the fall line, in metres on the roof); roof windows and panels carry
+ * their own (windowInfo.xy, windowInfo.z < 0). Detail finer than a pixel or two fades to its
+ * average, so it never shimmers far away. */
+const modelRoofFinish = `vec3 rc = vec3(floor(vFacade.z / 65536.0), mod(floor(vFacade.z / 256.0), 256.0), mod(vFacade.z, 256.0)) / 255.0;
+    rc = mix(rc / 12.92, pow((rc + 0.055) / 1.055, vec3(2.4)), step(0.04045, rc));
+    float rt = vFacade.w;
+    vec2 down = normalize(sw.xz + 1e-5), across = vec2(-down.y, down.x);
+    float fa = dot(wp.xz, across), fd = dot(wp.xz, down) / max(sw.y, 0.3);
+    bool own = vWindowInfo.z < -0.5;
+    if (own) { fa = vWindowInfo.x; fd = vWindowInfo.y; }
+    base = rc;
+    // Weathering, patchy over several metres.
+    float wpatch = cfNoise(wp.xz * 0.15 + rt * 17.0);
+    if (fin < 3.5 || (fin > 4.5 && fin < 5.5)) {
+      // Courses: clay tile, slate, concrete tile, shingle. Rows across the fall line, each half a
+      // unit off the one below, the lower edge of each row in its own shadow. k: the unit across,
+      // the row, the units' spread of tone, the lap's shadow.
+      vec4 k = fin < 1.5 ? vec4(0.27, 0.32, 0.22, 0.18) : fin < 2.5 ? vec4(0.3, 0.22, 0.12, 0.12)
+        : fin < 3.5 ? vec4(0.33, 0.34, 0.1, 0.22) : vec4(0.33, 0.14, 0.18, 0.24);
+      float tv = fd / k.y, tu = fa / k.x + 0.5 * mod(floor(tv), 2.0);
+      float et = max(fwidth(tv), fwidth(tu));
+      float near = 1.0 - smoothstep(0.25, 0.6, et);
+      float unit = cfHash2(vec2(floor(tu), floor(tv)) + rt * 91.0);
+      float lap = 1.0 - k.w + k.w * smoothstep(0.0, 0.75, fract(tv));
+      float joint = 1.0 - smoothstep(0.03, 0.03 + 1.5 * et, min(fract(tu), 1.0 - fract(tu)));
+      float seam = 1.0 - joint * (fin > 1.5 && fin < 2.5 ? 0.45 : 0.3);
+      // Asphalt shingles: mineral grain over each tab.
+      float grain = fin > 4.5 ? 0.9 + 0.2 * cfNoise(vec2(fa, fd) * 11.0) : 1.0;
+      base *= mix((1.0 - 0.375 * k.w) * 0.98, (1.0 - 0.5 * k.z + k.z * unit) * lap * seam * grain, near);
+      // Clay tiles: a few weathered darker, browner.
+      if (fin < 1.5) base = mix(base, base * vec3(0.8, 0.76, 0.74), step(0.86, fract(unit * 13.7)) * near);
+      base *= 0.93 + 0.14 * wpatch;
+    } else if (fin < 6.5) {
+      // Standing seams down the fall line every half metre: a bright upstand, a shadow beside it,
+      // each tray a shade off. Copper patina, mottled and streaked down the fall line.
+      float su = fa / 0.5;
+      float es = fwidth(su);
+      float near = 1.0 - smoothstep(0.2, 0.5, es);
+      float f = fract(su);
+      float upstand = 1.0 - smoothstep(0.02, 0.02 + 1.5 * es, min(f, 1.0 - f));
+      float lee = smoothstep(0.02, 0.05 + es, f) * (1.0 - smoothstep(0.08, 0.16 + es, f));
+      float tray = cfHash2(vec2(floor(su), rt * 37.0));
+      base *= mix(1.0, (0.96 + 0.08 * tray) * (1.0 + 0.2 * upstand - 0.1 * lee), near);
+      if (fin > 5.5) {
+        float streak = cfNoise(vec2(fa * 2.0, fd * 0.25) + rt * 5.0);
+        base = mix(base, base * vec3(0.72, 0.86, 0.9), smoothstep(0.35, 0.75, 0.6 * wpatch + 0.4 * streak));
+      } else base *= 0.96 + 0.08 * wpatch;
+    } else if (fin < 10.5) {
+      // Flat: gravel (a fine grain), bitumen (patched sheets), a pale membrane, sedum in two
+      // greens with ochre patches.
+      float g = cfNoise(wp.xz * 3.1) * 0.6 + cfNoise(wp.xz * 0.37 + rt) * 0.4;
+      float near = 1.0 - smoothstep(0.08, 0.3, fwidth(wp.x * 3.1));
+      if (fin < 7.5) base *= mix(1.0, 0.9 + 0.2 * g, near) * (0.95 + 0.1 * cfNoise(wp.xz * 0.21));
+      else if (fin < 8.5) base *= mix(1.0, 0.94 + 0.12 * g, near) * (0.9 + 0.2 * cfNoise(wp.xz * 0.4 + rt * 7.0));
+      else if (fin < 9.5) base *= 0.96 + 0.08 * cfNoise(wp.xz * 0.3 + rt * 3.0);
+      else {
+        float m = smoothstep(0.4, 0.75, cfNoise(wp.xz * 0.7 + rt * 13.0));
+        base = mix(rc, rc * vec3(1.08, 1.0, 0.86), m) * mix(1.0, 0.85 + 0.3 * g, near);
+      }
+    } else if (fin < 11.5) {
+      // A roof window: dark glass catching the sky, in a light frame (its own frame, 0 to 1).
+      float e = max(fwidth(fa), fwidth(fd));
+      float frame = 1.0 - smoothstep(0.08, 0.08 + 1.5 * e, min(min(fa, 1.0 - fa) * 0.78, min(fd, 1.0 - fd) * 1.18) / 0.78);
+      vec3 glass = mix(rc, ${vec(0x6f8496)}, 0.25 * smoothstep(0.3, 1.0, sw.y));
+      base = mix(glass, ${vec(0xc9c6bf)}, frame * (1.0 - smoothstep(0.3, 0.6, e)));
+    } else if (fin < 12.5) {
+      // Solar panels (their frame counts panels): a silver frame round each, cells in a fine grid.
+      float e = max(fwidth(fa), fwidth(fd));
+      float pf = 1.0 - smoothstep(0.02, 0.02 + 1.5 * e, min(min(fract(fa), 1.0 - fract(fa)), min(fract(fd), 1.0 - fract(fd)) * 1.7));
+      vec2 cell = vec2(fa * 6.0, fd * 10.0);
+      float ec = max(fwidth(cell.x), fwidth(cell.y));
+      float grid = 1.0 - smoothstep(0.04, 0.04 + 1.5 * ec, min(min(fract(cell.x), 1.0 - fract(cell.x)), min(fract(cell.y), 1.0 - fract(cell.y))));
+      base = rc * (1.0 + 0.5 * grid * (1.0 - smoothstep(0.2, 0.5, ec)));
+      base = mix(base, ${vec(0xa9adb2)}, pf * (1.0 - smoothstep(0.3, 0.6, e)) + 0.1 * smoothstep(0.3, 0.6, e));
+      base = mix(base, ${vec(0x4f6a86)}, 0.2 * smoothstep(0.4, 1.0, sw.y));
+    }`;
+
 /** The model city's buildings (docs/decisions/2026-12-09-model-city-style.md): brick in several
  * shades for most, buff brick, white render and grey concrete for the rest, by the building's
  * seed. Brick courses and tiles are drawn while they are a few pixels wide and fade to their
@@ -586,7 +665,12 @@ const modelBuilding: Code = (_p, { windowed }) => `vec3 sv = vColor.rgb;
       : fk < 3.5 ? (fh < 0.45 ? ${vec(0xd6cdbb)} : fh < 0.75 ? ${vec(0xbab5ab)} : ${vec(0xc9ad88)})
       : (fh < 0.45 ? ${vec(0xa4553b)} : fh < 0.78 ? ${vec(0x925038)} : ${vec(0xb06644)});
   }
-  if (sw.y > 0.97) {
+  // TASK-541: a roof's finish (roof-finish.ts) where its surface carries one.
+  float fin = 0.0;
+  ${windowed ? 'if (vWindowInfo.z <= 0.0) fin = floor(vFacade.y + 0.5);' : ''}
+  if (fin > 0.5) {
+    ${modelRoofFinish}
+  } else if (sw.y > 0.97) {
     // Flat roofs: grey gravel and bitumen, a fine grain near, an even tone far.
     float g = cfNoise(wp.xz * 3.1) * 0.6 + cfNoise(wp.xz * 0.37 + sh) * 0.4;
     float near = 1.0 - smoothstep(0.08, 0.3, fwidth(wp.x * 3.1));
@@ -1439,7 +1523,11 @@ export function fragmentTail(style: DrawnStyle, part: Part) {
     ${weather?.after ?? ''}`
     }
     if (any(isnan(col)) || any(isinf(col))) col = base;
-    gl_FragColor = vec4(col, max(styleCoverage, ${(element[e] / 16).toFixed(4)}));
+    // Light is never negative (TASK-536). The saturation the vehicles and the model city's crowns
+    // take (a mix past 1) pushes a vivid colour's weakest channel below zero, and the focal blur
+    // and tilt-shift average square roots (effects.ts): a negative channel there was NaN, spread
+    // over the gather, which drew vehicles near the camera black.
+    gl_FragColor = vec4(max(col, 0.0), max(styleCoverage, ${(element[e] / 16).toFixed(4)}));
   }
 }`;
 }

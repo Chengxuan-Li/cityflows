@@ -31,6 +31,7 @@ import { buildMarkingsSteps, goreTriangles, triangleHeight } from './markings';
 import { paintedGores } from '../render/marking-geometry';
 import { buildContextSteps } from './context';
 import { finish } from './steps';
+import { roofRegion } from './roof-finish';
 import { liftCanopiesSteps } from './footbridges';
 import { drape, drapeSteps, indexTerrain, indexTerrainSteps, terrainAreas } from './terrain';
 import { paintedCity } from '../render/road-paint';
@@ -572,6 +573,8 @@ function* buildMapContextSteps(
     palette,
     city.walk,
     !!source.airport,
+    true,
+    roofRegion(source.country, source.geo?.origin),
   );
   if (source.terrain) context.ground = indexTerrain(context.ground);
   return context;

@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { writeFile } from 'node:fs/promises';
-import { button, city, pageErrors } from './helpers';
+import { button, city, pageErrors, toggleLayers } from './helpers';
 
 async function importCity(page: Page, file: string, surroundings: boolean) {
   await button(page, 'Import').click();
@@ -74,7 +74,7 @@ test('@smoke T44 imports, toggles and measures surroundings without changing the
       expect(context).toBeDefined();
       munichNetwork = JSON.stringify(network);
     }
-    await button(page, 'Layers').click();
+    await toggleLayers(page);
     const layers = page.getByRole('region', { name: 'Map layers' });
     const toggle = layers.getByLabel('Surroundings', { exact: true });
     const basemap = layers.getByLabel('Basemap', { exact: true });
@@ -132,14 +132,14 @@ test('@smoke T44 imports, toggles and measures surroundings without changing the
       offFrameMs,
     });
     expect(await city(page)).toEqual(imported);
-    await button(page, 'Layers').click();
+    await toggleLayers(page);
   }
   await importCity(page, 'munich-donnersberger', false);
   const without = await city(page);
   expect(without).not.toHaveProperty('context');
   expect(JSON.stringify(without)).toBe(munichNetwork);
   await expect(canvas).toHaveAttribute('data-context-features', '0');
-  await button(page, 'Layers').click();
+  await toggleLayers(page);
   await expect(page.getByLabel('Surroundings', { exact: true })).toHaveCount(0);
   expect(errors).toEqual([]);
   const measurement = {

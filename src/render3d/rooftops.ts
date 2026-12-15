@@ -13,6 +13,7 @@ import {
   Vector3,
   type BufferGeometry,
 } from 'three';
+import type { RoofRegion } from './roof-finish';
 import { buildingPieces } from './roofs';
 import { finish } from './steps';
 import type { City } from '../schema';
@@ -189,14 +190,11 @@ class Batch {
     readonly geometry: BufferGeometry,
     readonly material: MeshLambertMaterial,
   ) {}
-  add(at: Vector3, angle: number, size: Vector3, colour?: number) {
-    this.matrices.push(
-      new Matrix4().compose(
-        at,
-        new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), angle),
-        size,
-      ),
-    );
+  /** `tilt` turns it about its own x axis after `angle` turns it about the vertical. */
+  add(at: Vector3, angle: number, size: Vector3, colour?: number, tilt = 0) {
+    const turn = new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), angle);
+    if (tilt) turn.multiply(new Quaternion().setFromAxisAngle(new Vector3(1, 0, 0), tilt));
+    this.matrices.push(new Matrix4().compose(at, turn, size));
     this.colours.push(new Color(colour ?? 0xffffff));
   }
   mesh() {
@@ -251,7 +249,9 @@ export const roofPlanKey = (ring: readonly P[], heightM: number) =>
   `${ring[0]!.x.toFixed(2)},${ring[0]!.y.toFixed(2)},${ring.length},${heightM}`;
 
 /** Roof props and signs for the buildings within `radiusM` of `focus`: the group, `setNight`
- * (0 day, 1 night) to light the signs, its disposer, and the plans of the roofs with props. */
+ * (0 day, 1 night) to light the signs, its disposer, and the plans of the roofs with props.
+ * TASK-541: `model`, the model city's kit: skylights and the odd solar array as well, and water
+ * tanks only in North America (its roofing region; the panels face the sun at noon). */
 export function rooftopProps(...args: Parameters<typeof rooftopPropsSteps>) {
   return finish(rooftopPropsSteps(...args));
 }
@@ -263,6 +263,7 @@ export function* rooftopPropsSteps(
   focus: P,
   radiusM: number,
   signs = true,
+  model?: { region: RoofRegion; sun: 1 | -1 },
 ) {
   const box = new BoxGeometry(1, 1, 1).translate(0, 0.5, 0);
   const plain = new MeshLambertMaterial({ color: 0xffffff });
@@ -427,7 +428,64 @@ export function* rooftopPropsSteps(
           onRoof(p, square(p), size.x, size.z, 0);
         }
       }
-      if (!glass && heightM > 14 && heightM < 70 && rand() < 0.28) {
+      // On the model city's roofs: skylights over the stair and the rooms under the roof, and
+      // now and then rows of solar panels on low racks, tilted to the sun. Each keeps clear of the
+      // plant already placed.
+      const away = (p: P, r: number) =>
+        plan.items.every((o) => Math.hypot(o.x - p.x, o.y - p.y) > Math.hypot(o.w, o.d) / 2 + r);
+      if (model && area > 120 && rand() < 0.35)
+        for (let n = 1 + Math.floor(rand() * 3), tries = 0; n > 0 && tries < 8; tries++) {
+          const w = 1.2 + rand() * 1.2,
+            d = 1.2 + rand() * 1.8;
+          const p = spot(Math.hypot(w, d) / 2 + 0.8);
+          if (!p || !away(p, Math.hypot(w, d) / 2 + 0.4)) continue;
+          const angle = square(p);
+          blocks.add(up(p.x, roofY, p.y), angle, up(w, 0.35, d), 0xc9c5bc);
+          blocks.add(up(p.x, roofY + 0.35, p.y), angle, up(w - 0.12, 0.08, d - 0.12), 0x3b4652);
+          onRoof(p, angle, w, d, 0.25);
+          n--;
+        }
+      const share = model
+        ? { tile: 0.22, slate: 0.12, shingle: 0.12, neutral: 0.15 }[model.region]
+        : 0;
+      if (model && area > 150 && rand() < share) {
+        const centre = spot(4);
+        const rows = 2 + Math.floor(rand() * 3),
+          w = 3 + rand() * 5,
+          tilt = (25 * Math.PI) / 180;
+        // Rows run east to west, the panels' upper edge away from the sun.
+        for (let r = 0; centre && r < rows; r++) {
+          const c = { x: centre.x, y: centre.y + (r - (rows - 1) / 2) * 2.8 };
+          const ends = [-1, 1].flatMap((e) =>
+            [-0.9, 0.9].map((dz) => ({ x: c.x + (e * w) / 2, y: c.y + dz })),
+          );
+          if (!ends.every((p) => fits(p, 0.6) && away(p, 0.4))) continue;
+          const rise = Math.sin(tilt) * 0.85;
+          blocks.add(
+            up(c.x, roofY + 0.25 + rise, c.y),
+            0,
+            up(w, 0.05, 1.7),
+            0x24303f,
+            tilt * model.sun,
+          );
+          for (const side of [-1, 1])
+            blocks.add(
+              up(c.x, roofY, c.y + side * 0.75),
+              0,
+              up(w, 0.25 + rise - side * model.sun * rise, 0.08),
+              0x8d9196,
+            );
+          onRoof(c, 0, w, 1.7, 0);
+        }
+      }
+
+      if (
+        !glass &&
+        heightM > 14 &&
+        heightM < 70 &&
+        (!model || model.region === 'shingle') &&
+        rand() < 0.28
+      ) {
         const p = spot(3.5);
         if (p) {
           const r = 1.5 + rand() * 0.8,

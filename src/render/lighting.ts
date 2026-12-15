@@ -258,7 +258,7 @@ export const defaultVisual: VisualSettings = {
   focalBlur: false,
   blurStrength: 1,
   water: 'reflective',
-  waterScene: false,
+  waterScene: true,
   weather: 'clear',
   clouds: false,
   precipitation: true,
@@ -267,7 +267,7 @@ export const defaultVisual: VisualSettings = {
   developerTools: false,
 };
 
-type PresetFields = Pick<
+export type PresetFields = Pick<
   VisualSettings,
   | 'shadows'
   | 'shadowRange'
@@ -310,12 +310,15 @@ const noEffects = {
 // TASK-512: reflective water costs the GPU at most 1.4% at either place; the reflected scene costs
 // about 1% while the camera stands (it is cached) but 12.1% at London City while it moves, after four
 // attempts (docs/findings/2026-12-09-512-water).
+// TASK-538 (owner 2026-12-14): the reflected scene is on from Balanced up all the same, past the 10%
+// rule; the model city measured +26% frame while turning over the Trave at Balanced
+// (docs/decisions/2026-12-09-model-city-style.md).
 // TASK-511 (docs/findings/2026-12-09-511-weather): the rain and snow cost the GPU at most 6%, so
 // they are on from Balanced. The cloud layer costs up to 9.5% in three presets but 14% with rain at
 // London City (its camera inside the nimbostratus), after two attempts, so it is off in every
-// preset, like the focal blur, and so is the reflected scene. Neither draws in the default clear
-// weather. (Owner 2026-12-11: the model-city-style branch's presets win over main's TASK-516, which
-// had the cloud layer on from Balanced and the reflected scene from High.)
+// preset, like the focal blur. It does not draw in the default clear weather. (Owner 2026-12-11:
+// the model-city-style branch's presets win over main's TASK-516, which had the cloud layer on from
+// Balanced.)
 // TASK-524 (docs/findings/2026-12-10-524-wet-snow): wet and snowy surfaces (with round 2's drainage
 // map, grains, roof lift and snow banks) cost the GPU at most 0.07 ms (6.4% of the Balanced frame)
 // and the frame at most 6% at London City and Munich, so they are on from Balanced; they draw
@@ -331,7 +334,7 @@ const effects = {
   // thin lines (wires, rails) step and break; the owner agreed ("Keep it off", 2026-12-10).
   focalBlur: false,
   water: 'reflective',
-  waterScene: false,
+  waterScene: true,
   clouds: false,
   precipitation: true,
   // TASK-513 (docs/findings/2026-12-09-513-season): the seasonal trees cost the GPU at most 2.1%
@@ -367,7 +370,9 @@ const effectsOf = ({
   surfaceWeather,
 });
 /** Quality presets move the settings whose cost or look is a matter of quality. Balanced is the
- * look before TASK-341; the light itself (mode, date, sources) is the viewer's and stays. */
+ * look before TASK-341; the light itself (mode, date, sources) is the viewer's and stays. These are
+ * the presets of Standard and of every style whose look sets none of these fields; `presetFor`
+ * gives a style's. */
 export const qualityPresets: Record<QualityPreset, PresetFields> = {
   low: {
     shadows: false,
@@ -440,9 +445,9 @@ export const qualityPresets: Record<QualityPreset, PresetFields> = {
 /** The look each style sets when it is chosen (owner request, 2026-12-09): the viewer can change
  * any of it afterwards, and choosing a style again sets it again. The model city brings the light
  * and effects its look was tuned with (docs/decisions/2026-12-09-model-city-style.md); the other
- * styles put the light back to neutral. Quality (resolution, range, casters, render scale) stays
- * the viewer's, except that the model city turns on the shadows, soft edges and occlusion its
- * look rests on. The time of day and the place stay the viewer's in every style. */
+ * styles put the light back to neutral. Quality (shadows, occlusion, resolution, range, casters,
+ * render scale) is the quality preset's (TASK-538: before, the model city turned its shadows and
+ * occlusion on). The time of day and the place stay the viewer's in every style. */
 const neutralLook = {
   exposure: 1,
   sunIntensity: 1,
@@ -470,10 +475,8 @@ export const styleLooks: Record<MapStyle, Partial<VisualSettings>> = {
     sunIntensity: 1.1,
     sunKelvin: 4500,
     skyIntensity: 0.9,
-    shadows: true,
     shadowSoft: true,
     shadowSoftness: 1.6,
-    ambientOcclusion: true,
     occlusionStrength: 0.4,
     bloom: false,
     // AgX: the model city lights in high dynamic range under a filmic curve (style-looks.ts).
@@ -516,16 +519,63 @@ export function mapVisual(settings: VisualSettings): VisualSettings {
   };
 }
 
-/** The preset the settings match, or 'custom' once any of its settings changed. */
+export const presetNames = Object.keys(qualityPresets) as QualityPreset[];
+export const presetKeys = Object.keys(qualityPresets.low) as (keyof PresetFields)[];
+
+/** TASK-538 (owner 2026-12-14): a quality preset adjusts quality within a style and never changes
+ * its look. A style's preset is the quality preset with the style's look winning on every field the
+ * look sets. Only the model city's look sets preset fields: its tone curve (AgX), sky, haze, soft
+ * edges, no bloom, no focal blur and natural foliage, at every preset, Low included. They are cheap
+ * (tone curve, sky and haze at most 6% of the GPU frame, TASK-510; AgX against Highlights within
+ * noise; soft edges inside the model city's Balanced, which measured no more than the diorama's;
+ * bloom off is cheaper), and Low without them was the hybrid the owner saw. Shadows, occlusion, the
+ * shadow range and resolution, casters, render scale, water, clouds, rain and snow, wet surfaces
+ * and seasonal trees are the preset's in every style. */
+export function presetFor(style: MapStyle, preset: QualityPreset): PresetFields {
+  const look = styleLooks[style];
+  return {
+    ...qualityPresets[preset],
+    ...Object.fromEntries(presetKeys.filter((key) => key in look).map((key) => [key, look[key]])),
+  };
+}
+
+/** Whether a preset field holds a value (the casters compared one by one). */
+export const samePresetValue = (a: unknown, b: unknown) =>
+  typeof a === 'object' && a && b
+    ? casters.every((c) => (a as Record<Caster, boolean>)[c] === (b as Record<Caster, boolean>)[c])
+    : a === b;
+
+/** The preset whose style-adjusted fields the settings match, or 'custom' once any of them changed. */
 export function currentPreset(settings: VisualSettings): QualityPreset | 'custom' {
-  const match = Object.entries(qualityPresets).find(([, preset]) =>
-    Object.entries(preset).every(([key, value]) =>
-      key === 'casters'
-        ? casters.every((c) => settings.casters[c] === (value as Record<Caster, boolean>)[c])
-        : settings[key as keyof PresetFields] === value,
-    ),
+  return (
+    presetNames.find((name) => {
+      const preset = presetFor(settings.style, name);
+      return presetKeys.every((key) => samePresetValue(settings[key], preset[key]));
+    }) ?? 'custom'
   );
-  return match ? (match[0] as QualityPreset) : 'custom';
+}
+
+/** The settings in another style (TASK-538): the style's look, and the viewer's quality preset
+ * (the one the settings match, else the one chosen last) for the new style. A preset field the
+ * viewer changed from the preset keeps its value, unless the new style's look sets it. */
+export function restyle(
+  settings: VisualSettings,
+  style: MapStyle,
+  chosen: QualityPreset | null,
+): VisualSettings {
+  const exact = currentPreset(settings);
+  const preset = exact === 'custom' ? chosen : exact;
+  const before = preset && presetFor(settings.style, preset);
+  const after = preset && presetFor(style, preset);
+  const unchanged =
+    before && after
+      ? Object.fromEntries(
+          presetKeys
+            .filter((key) => samePresetValue(settings[key], before[key]))
+            .map((key) => [key, after[key]]),
+        )
+      : {};
+  return { ...settings, ...styleLooks[style], ...unchanged, style };
 }
 
 /** Shipping category of a value (TASK-341): 3 experimental, lowers the frame rate; 4 offline
@@ -702,10 +752,10 @@ export function parseVisual(value: unknown): VisualSettings {
   // Settings stored before TASK-510 (or TASK-511's, TASK-513's and TASK-524's switches, or the model
   // city's ambient occlusion and bloom) take the effects of the preset they match, so Low stays as
   // it was; custom settings take Balanced's.
-  const e =
-    Object.entries(qualityPresets).find(
-      ([name, preset]) => currentPreset({ ...parsed, ...effectsOf(preset) }) === name,
-    )?.[1] ?? d;
+  const matched = presetNames.find(
+    (name) => currentPreset({ ...parsed, ...effectsOf(presetFor(parsed.style, name)) }) === name,
+  );
+  const e = matched ? presetFor(parsed.style, matched) : d;
   const flag = (
     key:
       | 'ambientOcclusion'

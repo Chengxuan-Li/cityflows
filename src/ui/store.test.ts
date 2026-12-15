@@ -5,19 +5,34 @@ import { defaultScenario } from '../fixtures/scenarios';
 import type { HostReply, HostWireRequest } from '../host/protocol';
 import { generate } from '../transit/generate';
 import { bundledProject } from './bundled-projects';
+import { prepareCity, type OpenMessage, type OpenRequest } from './open-city';
 
-/** A traffic worker that answers the store's load sequence; `hold` keeps its replies back. */
+/** A traffic worker that answers the store's load sequence; `hold` keeps its replies back. The
+ * open worker (TASK-529) runs `prepareCity` here; it is not counted in `created`. */
 class FakeWorker extends EventTarget {
   static created: FakeWorker[] = [];
   hold = false;
   held: HostReply[] = [];
   sent: HostWireRequest['type'][] = [];
   terminated = false;
-  constructor() {
+  readonly opens: boolean;
+  constructor(url: URL | string) {
     super();
-    FakeWorker.created.push(this);
+    this.opens = String(url).includes('open-worker');
+    if (!this.opens) FakeWorker.created.push(this);
   }
-  postMessage(request: HostWireRequest) {
+  postMessage(request: HostWireRequest | OpenRequest) {
+    if (this.opens) {
+      const post = (message: OpenMessage) => {
+        const data = structuredClone(message);
+        queueMicrotask(() => this.reply(data as never));
+      };
+      prepareCity(request as OpenRequest, post).catch((error: Error) =>
+        post({ type: 'error', message: error.message }),
+      );
+      return;
+    }
+    request = request as HostWireRequest;
     this.sent.push(request.type);
     const result =
       request.type === 'metrics'
@@ -34,6 +49,7 @@ class FakeWorker extends EventTarget {
     else queueMicrotask(() => this.reply(reply));
   }
   reply(data: HostReply) {
+    if (this.terminated && this.opens) return;
     this.dispatchEvent(new MessageEvent('message', { data }));
   }
   release() {

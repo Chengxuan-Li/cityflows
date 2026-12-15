@@ -184,6 +184,7 @@ export function* groundCoverSteps(
   // Shrubs and flowers: a coarser grid, by the noise maps.
   const coarse = 2.4;
   for (const { f, ring, minX, minY, maxX, maxY } of areas) {
+    yield;
     const holes = f.rings.slice(1);
     const meadow = f.sub === 'meadow' || f.sub === 'grassland' ? 1 : 0;
     const within = (p: P) =>

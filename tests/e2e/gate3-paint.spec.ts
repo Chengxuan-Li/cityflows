@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { runAction, sidebarSection, toolbarAction } from './helpers';
 import { readFile } from 'node:fs/promises';
 import { strFromU8, unzipSync } from 'fflate';
 import type { City, Person, Scenario } from '../../src/schema';
@@ -52,7 +53,7 @@ test('painted work attracts inspected vehicles and same-seed regeneration replay
   expect(created.jobs).toBeGreaterThan(100);
   await page.getByText('Connectors', { exact: true }).click();
   await page.screenshot({ path: info.outputPath('02-place-controls.png') });
-  await button(page, 'Demand').click();
+  await (await sidebarSection(page, 'Demand')).click();
   const seed = page.getByLabel('Demand seed');
   await expect(seed).toHaveValue('1');
   await seed.fill('23');
@@ -63,9 +64,9 @@ test('painted work attracts inspected vehicles and same-seed regeneration replay
   expect(generated.scenarios[0]!.demand.seed).toBe(23);
   expect(generated.population.some((p) => p.workPlaceId === created.id)).toBe(true);
   await expect(page.getByLabel('Place demand')).toContainText(/\b[1-9]\d* attracted/);
-  await button(page, 'Restart').click();
-  await expect(button(page, 'Step')).toBeEnabled();
-  await button(page, 'Step').click();
+  await (await toolbarAction(page, 'Restart')).click();
+  await expect(runAction(page, 'Step')).toBeEnabled();
+  await (await toolbarAction(page, 'Step')).click();
   // Include the access walks before looking for drivers attracted to the painted work.
   await page.evaluate(() => window.cityflows!.step(5999));
   const firstHash = await page.evaluate(() => window.cityflows!.hash());
@@ -84,18 +85,18 @@ test('painted work attracts inspected vehicles and same-seed regeneration replay
   expect(vehicle?.destinationPlace).toBe(created.id);
   await button(page, 'Regenerate demand').click();
   expect((await saved(page)).population).toEqual(generated.population);
-  await button(page, 'Restart').click();
-  await expect(button(page, 'Step')).toBeEnabled();
+  await (await toolbarAction(page, 'Restart')).click();
+  await expect(runAction(page, 'Step')).toBeEnabled();
   await page.evaluate(() => window.cityflows!.step(6000));
   expect(await page.evaluate(() => window.cityflows!.hash())).toBe(firstHash);
   await page.evaluate(() => window.cityflows!.step(4000));
   expect(
     (await page.evaluate((id) => window.cityflows!.inspect(id), vehicle!.id))!.arrivedS,
   ).not.toBeNull();
-  await button(page, 'Demand').click();
+  await (await sidebarSection(page, 'Demand')).click();
   await button(page, 'Add connector').click();
-  await button(page, 'Restart').click();
-  await expect(button(page, 'Step')).toBeEnabled();
+  await (await toolbarAction(page, 'Restart')).click();
+  await expect(runAction(page, 'Step')).toBeEnabled();
   expect((await saved(page)).population).toEqual(generated.population);
   expect(errors).toEqual([]);
 });

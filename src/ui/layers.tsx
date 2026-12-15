@@ -1,52 +1,82 @@
-import { cityMarkingTheme } from '../schema/marking-theme';
-import type { MarkingThemeId } from '../schema/city';
 import { useMemo } from 'react';
 import { placeTrees } from '../render/vegetation';
 import { treeContext } from '../render/street';
 import type { LayerVisibility } from '../render/types';
 import { useAppStore } from './store';
-import { AppearanceControls } from './appearance';
+import { useVisual } from './lighting-store';
+import { PanelDisclosure } from './controls';
+import { featureEnabled } from './features';
 
-const labels: [keyof LayerVisibility, string][] = [
-  ['basemap', 'Basemap'],
-  ['terrain', 'Terrain'],
-  ['context', 'Surroundings'],
-  ['labels', 'Labels'],
-  ['rail', 'Rail'],
-  ['busStops', 'Bus stops'],
-  ['busLines', 'Bus lines'],
-  ['overheadLines', 'Overhead lines'],
-  ['buildingDetails', 'Building details'],
-  ['parkingStalls', 'Parking stalls'],
-  ['parkedCars', 'Parked cars'],
-  ['sidewalks', 'Sidewalks'],
-  ['footways', 'Footways'],
-  ['pedestrians', 'Pedestrians'],
-  ['trees', 'Trees'],
-  ['streetTrees', 'Street trees'],
-  ['streetLights', 'Street lights'],
-  ['signs', 'Signs'],
-  ['curbs', 'Curbs'],
-  ['markings', 'Lane markings'],
-  ['roadClasses', 'Road classes'],
-  ['vehicleClasses', 'Colour vehicles by class'],
-  ['shadows', 'Shadows'],
-  ['difference', 'Comparison road usage'],
-  ['heat', 'Road speeds'],
-  ['queues', 'Queues'],
-  ['parkingOccupancy', 'Parking occupancy'],
-  ['places', 'Places'],
-  ['connectors', 'Entrances and exits'],
-  ['signals', 'Signals'],
-  ['routes', 'Selected vehicle route'],
-  ['disconnected', 'Disconnected roads'],
+type Layer = keyof LayerVisibility;
+
+const lower = (text: string) => text[0]!.toLowerCase() + text.slice(1);
+
+const labels: Partial<Record<Layer, string>> = {
+  basemap: 'Basemap',
+  terrain: 'Terrain',
+  context: 'Surroundings',
+  labels: 'Labels',
+  rail: 'Rail',
+  busStops: 'Bus stops',
+  busLines: 'Bus lines',
+  overheadLines: 'Overhead lines',
+  buildingDetails: 'Building details',
+  parkingStalls: 'Parking stalls',
+  parkedCars: 'Parked cars',
+  sidewalks: 'Sidewalks',
+  footways: 'Footways',
+  pedestrians: 'Pedestrians',
+  trees: 'Trees',
+  streetTrees: 'Street trees',
+  streetLights: 'Street lights',
+  signs: 'Signs',
+  curbs: 'Curbs',
+  markings: 'Lane markings',
+  roadClasses: 'Road classes',
+  vehicleClasses: 'Colour vehicles by class',
+  shadows: 'Grade shading',
+  places: 'Places',
+  connectors: 'Entrances and exits',
+  signals: 'Signals',
+  routes: 'Selected vehicle route',
+};
+
+/** TASK-531 (TASK-526 inventory): the Show page's six groups, most used first. Road speeds, queues
+ *  and parking occupancy are data views (Data); comparison road usage and disconnected roads sit
+ *  with Compare and Validation (Develop). */
+const groups: { key: string; title: string; layers: Layer[] }[] = [
+  {
+    key: 'traffic',
+    title: 'Traffic',
+    layers: ['signals', 'parkedCars', 'vehicleClasses', 'routes'],
+  },
+  { key: 'people', title: 'People', layers: ['pedestrians', 'sidewalks', 'footways'] },
+  { key: 'transit', title: 'Transit', layers: ['rail', 'overheadLines', 'busStops', 'busLines'] },
+  {
+    key: 'nature',
+    title: 'Buildings and nature',
+    layers: ['context', 'buildingDetails', 'terrain', 'trees', 'streetTrees', 'basemap'],
+  },
+  { key: 'labels', title: 'Labels and places', layers: ['labels', 'connectors', 'places'] },
+  {
+    key: 'roads',
+    title: 'Road details',
+    layers: [
+      'markings',
+      'curbs',
+      'signs',
+      'streetLights',
+      'parkingStalls',
+      'roadClasses',
+      'shadows',
+    ],
+  },
 ];
 
-export function Layers() {
-  const layers = useAppStore((state) => state.layers);
+/** Which layers this city and view offer. */
+function useAvailable(): (layer: Layer) => boolean {
   const view3d = useAppStore((state) => state.viewMode === '3d');
-  const hasGeo = useAppStore((state) => Boolean(state.session?.project.city.geo));
-  const hasContext = useAppStore((state) => Boolean(state.session?.project.city.context));
+  const session = useAppStore((state) => state.session);
   const showBuildingDetails = useAppStore(
     (state) =>
       state.viewMode === '3d' &&
@@ -54,95 +84,185 @@ export function Layers() {
       state.layers.context &&
       state.session?.project.city.context?.features.some((f) => f.class === 'building'),
   );
-  const session = useAppStore((state) => state.session);
   const treeCounts = useMemo(
     () =>
       session ? placeTrees(session.compiled, treeContext(session.project.city)).counts : undefined,
     [session],
   );
+  const city = session?.project.city;
   const hasTrees =
     treeCounts &&
     treeCounts.osm + treeCounts.row + treeCounts.wood + treeCounts.scrub + treeCounts.park > 0;
-  const hasStreetTrees = Boolean(treeCounts?.street);
-  const hasBusLines = session?.compiled.transit?.lines.some(({ mode }) => mode === 'bus');
-  const hasTerrain = useAppStore((state) => Boolean(state.session?.project.city.terrain));
-  const hasWalkers = useAppStore((state) =>
-    Boolean(
-      state.session?.project.population.length ||
-      state.session?.project.scenarios[0]!.walkers?.length ||
-      Object.values(state.session?.project.city.places ?? {}).some(({ events }) =>
-        events.some(({ arrivals, departures }) => arrivals > 0 || departures > 0),
-      ),
+  const hasWalkers = Boolean(
+    session?.project.population.length ||
+    session?.project.scenarios[0]!.walkers?.length ||
+    Object.values(city?.places ?? {}).some(({ events }) =>
+      events.some(({ arrivals, departures }) => arrivals > 0 || departures > 0),
     ),
   );
-  const { toggleLayer } = useAppStore.getState();
+  const hasBusLines = session?.compiled.transit?.lines.some(({ mode }) => mode === 'bus');
+  return (key) =>
+    (key !== 'basemap' || Boolean(city?.geo)) &&
+    (key !== 'context' || Boolean(city?.context)) &&
+    (key !== 'rail' || Boolean(city?.rail)) &&
+    (key !== 'busStops' || Boolean(session?.compiled.transit)) &&
+    // TASK-534: the bus lines belong to the Bus lines feature, which the public site hides.
+    (key !== 'busLines' || (featureEnabled('busLines') && !view3d && Boolean(hasBusLines))) &&
+    (key !== 'overheadLines' || Boolean(city?.rail)) &&
+    (key !== 'buildingDetails' || Boolean(showBuildingDetails)) &&
+    (key !== 'trees' || Boolean(hasTrees)) &&
+    (key !== 'streetTrees' || Boolean(treeCounts?.street)) &&
+    (key !== 'terrain' || Boolean(city?.terrain)) &&
+    (key !== 'pedestrians' || hasWalkers) &&
+    (key !== 'curbs' || view3d) &&
+    // TASK-341: 3D sun shadows are a rendering setting (Advanced); this is the 2D grade shading.
+    (key !== 'shadows' || !view3d);
+}
+
+/** A layer's checkbox. */
+export function LayerCheck({ layer, label }: { layer: Layer; label?: string }) {
+  const on = useAppStore((state) => state.layers[layer]);
+  const disabled = useAppStore((state) => layer === 'overheadLines' && !state.layers.rail);
   return (
-    <section id="layers" className="panel layers-panel" aria-label="Map layers">
-      {session && (
-        <label>
-          Marking style
-          <select
-            aria-label="Marking style"
-            value={cityMarkingTheme(session.project.city)}
-            onChange={(event) =>
-              void useAppStore
-                .getState()
-                .commit({ kind: 'setMarkingTheme', theme: event.target.value as MarkingThemeId })
+    <label className="check-row">
+      <input
+        type="checkbox"
+        checked={on}
+        disabled={disabled}
+        onChange={() => useAppStore.getState().toggleLayer(layer)}
+      />
+      {label ?? labels[layer]}
+    </label>
+  );
+}
+
+/** The Show page: what the map draws, in six groups, each with a switch for all of its layers. */
+export function ShowPage() {
+  const layers = useAppStore((state) => state.layers);
+  const expanded = useAppStore((state) => state.expanded);
+  const view3d = useAppStore((state) => state.viewMode === '3d');
+  const belowGround = useAppStore((state) => state.belowGround);
+  const buildings = useAppStore((state) => state.buildings);
+  const hasBuildings = useAppStore((state) =>
+    state.session?.project.city.context?.features.some((f) => f.class === 'building'),
+  );
+  const hasAirside = useAppStore((state) => Boolean(state.session?.compiled.airside));
+  const { visual, setVisual } = useVisual();
+  const available = useAvailable();
+  const { setLayers, toggleBelowGround, toggleBuildings, toggleExpanded } = useAppStore.getState();
+  return (
+    <section id="layers" className="show-page" aria-label="Map layers">
+      {groups.map(({ key, title, layers: all }) => {
+        const shown = all.filter(available);
+        // See below ground stays reachable in 3D when a city has no transit layer.
+        const extra = view3d && (key === 'transit' || (key === 'nature' && hasBuildings));
+        if (!shown.length && !extra) return null;
+        const on = shown.filter((layer) => layers[layer]).length;
+        return (
+          <PanelDisclosure
+            key={key}
+            open={Boolean(expanded[`show.${key}`])}
+            onToggle={() => toggleExpanded(`show.${key}`)}
+            title={title}
+            note={shown.length ? `${on} of ${shown.length}` : undefined}
+            sub={
+              shown.length
+                ? shown
+                    .map((layer, index) => (index ? lower(labels[layer]!) : labels[layer]))
+                    .join(', ')
+                : '3D view'
+            }
+            trailing={
+              shown.length > 0 && (
+                <input
+                  type="checkbox"
+                  role="switch"
+                  aria-label={`All ${title.toLowerCase()} layers`}
+                  checked={on > 0}
+                  onChange={() =>
+                    setLayers(Object.fromEntries(shown.map((layer) => [layer, on === 0])))
+                  }
+                />
+              )
             }
           >
-            <option value="de">Germany</option>
-            <option value="us">United States</option>
-            <option value="uk">United Kingdom</option>
-          </select>
-        </label>
-      )}
-      <AppearanceControls />
-      {labels
-        .filter(
-          ([key]) =>
-            (key !== 'basemap' || hasGeo) &&
-            (key !== 'context' || hasContext) &&
-            (key !== 'rail' || Boolean(session?.project.city.rail)) &&
-            (key !== 'busStops' || Boolean(session?.compiled.transit)) &&
-            (key !== 'busLines' || (!view3d && hasBusLines)) &&
-            (key !== 'overheadLines' || Boolean(session?.project.city.rail)) &&
-            (key !== 'buildingDetails' || showBuildingDetails) &&
-            (key !== 'trees' || hasTrees) &&
-            (key !== 'streetTrees' || hasStreetTrees) &&
-            (key !== 'terrain' || hasTerrain) &&
-            (key !== 'pedestrians' || hasWalkers) &&
-            (key !== 'curbs' || view3d) &&
-            // TASK-341: 3D sun shadows sit in Visual quality; here Shadows is the 2D grade shading.
-            (key !== 'shadows' || !view3d),
-        )
-        .map(([key, label]) => (
-          <label key={key}>
+            {shown.map((layer) => (
+              <LayerCheck key={layer} layer={layer} />
+            ))}
+            {key === 'traffic' && view3d && hasAirside && (
+              <label className="check-row">
+                <input
+                  type="checkbox"
+                  checked={visual.dropLines}
+                  onChange={(event) => setVisual({ dropLines: event.currentTarget.checked })}
+                />
+                Aircraft drop lines
+              </label>
+            )}
+            {key === 'transit' && view3d && (
+              <label className="check-row">
+                <input
+                  type="checkbox"
+                  aria-label="See below ground"
+                  checked={belowGround}
+                  onChange={toggleBelowGround}
+                />
+                See below ground
+                <small>Tunnels, stations</small>
+              </label>
+            )}
+            {key === 'nature' && view3d && hasBuildings && (
+              <label className="check-row">
+                <input
+                  type="checkbox"
+                  checked={buildings}
+                  disabled={!layers.context}
+                  onChange={toggleBuildings}
+                />
+                Buildings
+              </label>
+            )}
+          </PanelDisclosure>
+        );
+      })}
+      <p className="panel-hint">Road speeds, queues and parking occupancy are in Data.</p>
+    </section>
+  );
+}
+
+/** Data › On the map: the data views, each with its key under it while it is on. */
+export function DataLayers() {
+  const layers = useAppStore((state) => state.layers);
+  const { toggleLayer } = useAppStore.getState();
+  const views: [Layer, string, string][] = [
+    ['heat', 'Road speeds', 'Darker roads are slower'],
+    ['queues', 'Queues', 'Larger dots mean more stopped cars near a lane end'],
+    ['parkingOccupancy', 'Parking occupancy', 'Green has room · amber is busy · red is full'],
+  ];
+  return (
+    <section className="data-layers" aria-label="On the map">
+      <div className="section-label">
+        <span>On the map</span>
+      </div>
+      {views.map(([layer, label, key]) => (
+        <div key={layer}>
+          <label className="switch">
             <input
               type="checkbox"
-              checked={layers[key]}
-              disabled={key === 'overheadLines' && !layers.rail}
-              onChange={() => toggleLayer(key)}
+              role="switch"
+              checked={layers[layer]}
+              onChange={() => toggleLayer(layer)}
             />
             {label}
           </label>
-        ))}
-      {layers.heat && (
-        <p className="heat-key">
-          <span /> Darker roads are slower
-        </p>
-      )}
-      {layers.difference && (
-        <p className="difference-key">
-          <span className="usage-up">More vehicles</span> ·{' '}
-          <span className="usage-down">Fewer vehicles</span>
-        </p>
-      )}
-      {layers.queues && (
-        <p className="muted">Larger dots mean more stopped cars near a lane end.</p>
-      )}
-      {layers.parkingOccupancy && (
-        <p className="muted">Green has room · amber is busy · red is full</p>
-      )}
+          {layers[layer] && (
+            <p className={layer === 'heat' ? 'heat-key' : 'panel-hint'}>
+              {layer === 'heat' && <span />}
+              {key}
+            </p>
+          )}
+        </div>
+      ))}
     </section>
   );
 }

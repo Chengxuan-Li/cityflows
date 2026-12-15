@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { button, city, importOsm, pageErrors } from './helpers';
+import { button, city, importOsm, pageErrors, toggleLayers } from './helpers';
 
 test('@smoke V110 sidewalks and footways toggle independently in 2D and 3D', async ({
   page,
@@ -13,7 +13,7 @@ test('@smoke V110 sidewalks and footways toggle independently in 2D and 3D', asy
   await importOsm(page, 'fixtures/osm/munich-donnersberger.osm');
   const original = await city(page);
   expect(Object.keys(original.walk!.links).length).toBeGreaterThan(1000);
-  await button(page, 'Layers').click();
+  await toggleLayers(page);
   const layers = page.getByRole('region', { name: 'Map layers' });
   for (const name of ['Basemap', 'Places', 'Entrances and exits'])
     await layers.getByLabel(name, { exact: true }).uncheck();

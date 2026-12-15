@@ -109,8 +109,8 @@ describe('matches', () => {
     expect(bound(press('z', { ctrlKey: true }), false)).toBe('undo');
     expect(bound(press('2'), false)).toBe('road');
     expect(bound(press('2', { ctrlKey: true }), false)).toBeUndefined();
-    expect(bound(press('i'), false)).toBe('inspector');
-    expect(bound(press('i', { ctrlKey: true }), false)).toBeUndefined();
+    expect(bound(press('s'), false)).toBe('show');
+    expect(bound(press('s', { ctrlKey: true }), false)).toBe('save');
     expect(bound(press('S', { metaKey: true, shiftKey: true }), true)).toBe('export');
     expect(bound(press('s', { metaKey: true }), true)).toBe('save');
   });

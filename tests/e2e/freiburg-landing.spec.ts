@@ -26,9 +26,13 @@ const p95 = (values: number[]) =>
 test('the app opens on Freiburg, paused, and renders it within its frame budget in 2D and 3D', async ({
   page,
 }, info) => {
+  // The limit of real-places' render checks, which take the same steps for the other places: the
+  // 60 s default left 16 s on CI's software GPU (43.6 s in Full 48835298374) and ran out on a
+  // runner 1.4 to 1.6 times slower (Full 48996315676; TASK-532).
+  test.setTimeout(240_000);
   const errors = pageErrors(page);
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto('/');
+  await page.goto('/?city=freiburg');
   await expect(
     page.getByRole('heading', { name: 'Freiburg im Breisgau', exact: true }),
   ).toBeVisible();

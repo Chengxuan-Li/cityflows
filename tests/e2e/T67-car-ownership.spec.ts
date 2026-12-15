@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { generatePopulation, scheduleTrips } from '../../src/demand';
 import { defaultScenario } from '../../src/fixtures/scenarios';
 import { town } from '../../src/fixtures/town';
-import { button, clickVehicle, pageErrors } from './helpers';
+import { button, clickVehicle, pageErrors, sidebarSection } from './helpers';
 
 test('T67 a household shows who drives which car, who borrows it and who has none', async ({
   page,
@@ -79,14 +79,14 @@ test('T67 a household shows who drives which car, who borrows it and who has non
   });
   await expect(page.getByRole('heading', { name: 'Households', exact: true })).toBeVisible();
   await expect(button(page, 'Play')).toBeEnabled();
-  await button(page, 'Demand').click();
+  await (await sidebarSection(page, 'Demand')).click();
   await expect(page.getByRole('region', { name: 'Demand', exact: true })).toContainText(
     `${population.length.toLocaleString('en')} persons`,
   );
   await expect(page.getByRole('region', { name: 'Demand', exact: true })).toContainText(
     `${new Set(population.map((p) => p.householdId)).size.toLocaleString('en')} households`,
   );
-  await button(page, 'Demand').click();
+  await (await sidebarSection(page, 'Demand')).click();
 
   // Run until the owner has walked to the car and drives it.
   const vehicle = await page.evaluate(async (owner) => {

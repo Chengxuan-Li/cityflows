@@ -130,6 +130,7 @@ import {
 import { forgetWalkGeometry } from '../render/walk-geometry';
 import { buildStreet, buildStreetSteps } from './street';
 import { Vehicles3D } from './vehicles';
+import { vehicleRegion } from './vehicle-models';
 import { buildWalkSignals, Walkers3D } from './walkers';
 import { clipGround, groundMesh } from './terrain';
 import { lotGeometry } from './stalls';
@@ -195,6 +196,7 @@ import { RoofSnow } from './roof-snow';
 import { looks, type Element } from './style-looks';
 import { crownTwins, type CrownTwins } from './crowns';
 import { guessedRoofsSteps, type guessedRoofs } from './guessed-roofs';
+import { roofRegion } from './roof-finish';
 import { grassPalette, setGrass } from './grass';
 import { groundCoverSteps, groveDensity, modelShrub, type GroundCover } from './ground-cover';
 import { groveTreesSteps } from './groves';
@@ -424,6 +426,41 @@ type FocusParts = {
   };
   /** Phase E: made before the swap, so the swap only puts them in. */
   made: DetailParts;
+};
+
+/** TASK-529: the parts of a 3D city build (`Scene3D.buildCity`), in order. */
+export const cityParts = [
+  'roads',
+  'rail',
+  'stations',
+  'bus stops and airfield',
+  'overhead lines and parking',
+  'footpaths',
+  'trees',
+  'street furniture',
+  'buildings',
+  'signals',
+  'the ground',
+  'labels',
+];
+/** TASK-529: the part of `cityParts` that begins at a label the build yields (`citySteps`)... */
+const CITY_PART_AT: Record<string, number> = {
+  released: 0,
+  'track detail': 2,
+  'bus stop places': 3,
+  airside: 4,
+  'walk signals': 9,
+};
+/** ...and the one that begins once a stage of the build has ended (`citySteps`'s `stage`). */
+const CITY_PART_AFTER: Record<string, number> = {
+  start: 0,
+  geometry: 1,
+  rail: 2,
+  'transit, airside, parking': 5,
+  footbridges: 6,
+  details: 8,
+  water: 10,
+  labels: 11,
 };
 
 export class Scene3D {
@@ -841,6 +878,47 @@ export class Scene3D {
     }
   }
 
+  /** TASK-529: `setCity` a part at a time, for the loading screen. It yields the name of each part
+   * in `cityParts` as that part begins (read off the build's own stages, `citySteps`), and nothing
+   * (`undefined`) within a part; the caller spreads it over frames. Nothing else may be asked of
+   * the view between its yields. `precompile`: it ends once the programs the first draw takes are
+   * compiled (`programsReady`, for up to `PROGRAMS_WAIT_MS`). As with `setCityInSlices`, the rest
+   * of a focus is built after, a few milliseconds a frame (`advanceCompletion`). */
+  *buildCity(
+    city: CompiledCity,
+    source: CityGeometry,
+    terrainEnabled = this.terrainEnabled,
+    precompile = false,
+  ): Generator<string | undefined> {
+    let part = -1;
+    const begin = (index: number | undefined) => {
+      if (index === undefined || index <= part) return undefined;
+      part = index;
+      return cityParts[index];
+    };
+    const steps = this.citySteps(city, source, terrainEnabled);
+    for (;;) {
+      const step = steps.next();
+      if (step.done) break;
+      yield begin(
+        Math.max(
+          typeof step.value === 'string' ? (CITY_PART_AT[step.value] ?? -1) : -1,
+          CITY_PART_AFTER[this.buildStage] ?? -1,
+        ),
+      );
+    }
+    const ready = this.programsReady;
+    this.programsReady = undefined;
+    if (!precompile || !ready) return;
+    let compiled = false;
+    const done = () => (compiled = true);
+    void Promise.race([ready, new Promise<void>((end) => setTimeout(end, PROGRAMS_WAIT_MS))]).then(
+      done,
+      done,
+    );
+    while (!compiled) yield;
+  }
+
   /** TASK-523 (Phase E): the programs requested at the build's end (`citySteps`). */
   private programsReady: Promise<unknown> | undefined;
 
@@ -1080,10 +1158,13 @@ export class Scene3D {
     this.parking.setCounts(this.parkingCounts);
     this.content.add(this.parking.group);
     yield 'parking';
+    const region = vehicleRegion(source);
+    this.vehicles.setRegion(region);
     this.parkedCars = new ParkedCars3D(
       city,
       geometry.heights,
-      this.vehicles.modelGeometries,
+      this.vehicles.models,
+      region,
       this.focus,
     );
     this.parkedCars.group.visible = this.parkedVisible;
@@ -2525,6 +2606,16 @@ export class Scene3D {
     return { roots, airside: this.geometry?.airside?.map((part) => part.geometry) };
   }
 
+  /** TASK-541: the roofing region the model city's roofs follow (roof-finish.ts). */
+  private roofRegion() {
+    return roofRegion(this.source?.country, this.source?.geo?.origin);
+  }
+
+  /** Where the sun stands at noon, for the solar panels: south of the city, or north of it. */
+  private roofSun() {
+    return (this.source?.geo?.origin.lat ?? 1) < 0 ? -1 : 1;
+  }
+
   /** A drawn style's extras within 1.5 km of the camera's target, built again once the target has
    * moved 500 m or the season changed. Seeded by each outline, so a rebuild moves nothing. */
   private updateStyleExtras(visible: boolean) {
@@ -2624,6 +2715,7 @@ export class Scene3D {
       this.canvas.dataset.styleExtrasMs = build.ms.toFixed(1);
       this.canvas.dataset.styleExtras = JSON.stringify({
         roofs: extras.guessed?.count ?? 0,
+        roofParts: extras.guessed?.accessories ?? 0,
         pitches: extras.pitches?.count ?? 0,
         groves: extras.groves?.count ?? 0,
       });
@@ -2650,7 +2742,15 @@ export class Scene3D {
     const extras = style === 'standard' ? undefined : looks[style].extras;
     const guessed =
       extras?.guessedRoofs && this.buildings
-        ? yield* guessedRoofsSteps(features, groundAt, centre, 1500, this.buildings.material)
+        ? yield* guessedRoofsSteps(
+            this.geometry!.context.roofs,
+            features,
+            centre,
+            1500,
+            this.buildings.material,
+            this.roofRegion(),
+            this.roofSun(),
+          )
         : undefined;
     const roofs = yield* rooftopPropsSteps(
       guessed?.kept ?? features,
@@ -2658,6 +2758,7 @@ export class Scene3D {
       centre,
       1500,
       !!extras?.signs,
+      extras?.guessedRoofs ? { region: this.roofRegion(), sun: this.roofSun() } : undefined,
     );
     const clear = yield* this.vegetationClearSteps();
     // The model city's shrubs take its seasonal colours and gather where the groves' noise
@@ -3832,7 +3933,16 @@ export class Scene3D {
     // TASK-524: water and snow build up and fade at up to 10 frames a second.
     if (this.surfacesMoving && now - this.surfaceMs >= 100) this.invalidate();
     if (!this.demand.consume(renderContinuously())) return;
-    if (this.railVisible && this.trackDetail?.update(this.camera)) this.invalidate();
+    // As the labels: a test capture's two frames could straddle the chunks built under the frame
+    // budget, so a capture builds every chunk in range at once (TASK-532).
+    if (
+      this.railVisible &&
+      this.trackDetail?.update(
+        this.camera,
+        import.meta.env.MODE === 'test' && this.capture !== null ? Infinity : undefined,
+      )
+    )
+      this.invalidate();
     if (import.meta.env.MODE === 'test' && this.trackDetail) {
       const counts = JSON.stringify(this.trackDetail.counts());
       if (this.canvas.dataset.trackDetail !== counts) this.canvas.dataset.trackDetail = counts;
@@ -4010,11 +4120,13 @@ export class Scene3D {
     this.renderer.getDrawingBufferSize(paintUniforms.paintViewport.value);
     this.updateSurfaces(now);
     // The cached rail paint is drawn to the screen as it is, past the tone curve, the haze and the
-    // frame.
+    // frame. Nor where the 3D track stands: the cache tests one depth a pixel, which loses the
+    // paint's edges under the ballast's toes (TASK-532), where the mesh tests each sample.
     const cachedRail = this.rail?.paintCache.update(
       this.renderer,
       this.camera,
       this.railVisible &&
+        !this.trackDetail?.shown &&
         !this.belowGround &&
         !this.geometry?.heights.terrain.grid &&
         !framed &&
@@ -4419,14 +4531,19 @@ export class Scene3D {
       this.roofSnow = new RoofSnow(geometry.context.roofs);
       this.content.add(this.roofSnow.group);
     }
-    const terrain = geometry.heights.terrain;
     const extras = styleExtras(this.styles.style) ? this.styleExtras : undefined;
     this.roofSnow.setLook({
       blocks: !this.buildingDetails,
       // The guessed roofs' reach round the extras' centre (updateStyleExtras).
-      ...(extras?.guessed && { guessed: { centre: extras.centre, radiusM: 1500 } }),
+      ...(extras?.guessed && {
+        guessed: {
+          centre: extras.centre,
+          radiusM: 1500,
+          region: this.roofRegion(),
+          sun: this.roofSun(),
+        },
+      }),
       ...(extras && { plans: extras.roofs.plans }),
-      groundAt: (x, z) => terrain.groundAt(x, z),
     });
     this.roofSnow.group.visible = true;
     const { built, pending } = this.roofSnow.update(this.camera.position);
