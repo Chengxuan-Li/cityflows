@@ -1114,6 +1114,9 @@ export class Scene3D {
     this.walk.steps.renderOrder = flatOrder.walkSteps;
     stage('walk');
     yield;
+    // TASK-523 (Phase E): what is in the scene so far uploaded now, a share a step, so the GPU
+    // process takes it in while the rest is built rather than in the first frame.
+    yield* this.uploadBuiltSteps();
     const footbridges = yield* buildFootbridgesSteps(city, renderedSource, geometry.heights);
     this.footbridges = footbridges.group;
     this.bankCuts = footbridges.opensGround;
@@ -1165,6 +1168,7 @@ export class Scene3D {
     this.addGround(geometry, false, wideGround, farWater);
     stage('ground');
     yield;
+    yield* this.uploadBuiltSteps();
     // TASK-523 (Phase E): most of the scene is in, in its light: its programs compile in the
     // background (KHR_parallel_shader_compile) while the far layer, the water and the labels are
     // built, so the first frame does not wait on them.
@@ -1266,6 +1270,7 @@ export class Scene3D {
     this.updateLabelDataset();
     stage('labels');
     yield;
+    yield* this.uploadBuiltSteps();
     this.signalCity = city;
     this.lastSignalKey = '';
     this.setSignals(0);
@@ -1721,6 +1726,30 @@ export class Scene3D {
    * a whole focus held that frame 150 ms or more on the region. */
   private uploads: (BufferGeometry | InstancedMesh)[] = [];
   private uploadScene: Scene | undefined;
+
+  /** TASK-523 (Phase E): the scene's geometry not uploaded yet, uploaded a share a step during the
+   * build (which draws no frame meanwhile). */
+  private *uploadBuiltSteps() {
+    const parts: (BufferGeometry | InstancedMesh)[] = [];
+    this.content.traverse((o) => {
+      const item =
+        o instanceof InstancedMesh
+          ? o
+          : (o as Mesh).geometry instanceof BufferGeometry
+            ? (o as Mesh).geometry
+            : undefined;
+      if (!item || this.builtUploads.has(item)) return;
+      this.builtUploads.add(item);
+      parts.push(item);
+    });
+    this.uploads.push(...parts);
+    // Nothing else queues uploads during the build (a refocus waits for it).
+    while (this.uploads.length) {
+      this.uploadSome();
+      yield 'uploads';
+    }
+  }
+  private builtUploads = new WeakSet<BufferGeometry | InstancedMesh>();
 
   /** Queues `parts`' geometry for upload and waits, a frame a step, until it is all uploaded. */
   private *uploadSteps(
