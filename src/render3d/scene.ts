@@ -299,9 +299,13 @@ const FOCUS_FADE_M = 500;
  * its walk, trees and street furniture this square), the far layer and the ground; the rest of
  * the focus follows (`completionSteps`). */
 const NEAR_HALF_M = 600;
-/** TASK-523 (Phase E): how long a frame builds the build's second part (`advanceCompletion`), as a
- * refocus (`REFOCUS_BUDGET_MS`). */
-const COMPLETE_BUDGET_MS = REFOCUS_BUDGET_MS;
+/** TASK-523 (Phase E): how long a frame builds the build's second part (`advanceCompletion`): while
+ * the camera moves (or did within `CAMERA_STILL_MS`), a little, so the moving view keeps its
+ * frame rate; while it stands, what a 60 fps frame leaves of its time, within these bounds. */
+const COMPLETE_MOVING_MS = 2,
+  COMPLETE_STILL_MS = { least: 2, most: 8 },
+  CAMERA_STILL_MS = 300,
+  FRAME_MS = 1000 / 60;
 
 /** `steps`, calling `stage` with each named part as the next begins (the build's heap readings,
  * TASK-523). A part runs from its label's first yield to the next label's, so a label names the
@@ -843,16 +847,40 @@ export class Scene3D {
   /** TASK-523 (Phase E): the part of the completion under way, for test builds' step log. */
   private completionPart = '';
 
-  /** TASK-523 (Phase E): the build's second part (`completionSteps`), `COMPLETE_BUDGET_MS` a frame
-   * while the 3D view draws (so not in 2D), after any refocus under way; dropped if another build
+  /** TASK-523 (Phase E): the build's second part (`completionSteps`), a few milliseconds a frame
+   * (`COMPLETE_MOVING_MS`, `COMPLETE_STILL_MS`) while the 3D view draws (so not in 2D), after any refocus under way; dropped if another build
    * starts. */
-  private advanceCompletion() {
+  private advanceCompletion(now: number) {
+    this.completionMs = 0;
     const completion = this.completion;
     // Not in the frame that compiles (the build's first): that frame is the first one seen.
     if (!completion || this.refocus || this.compilePending) return;
-    if (advance(completion, COMPLETE_BUDGET_MS) && this.completion === completion)
-      this.completion = undefined;
+    const moving = now - this.cameraMovedMs < CAMERA_STILL_MS;
+    const budget = moving
+      ? COMPLETE_MOVING_MS
+      : Math.min(
+          COMPLETE_STILL_MS.most,
+          Math.max(COMPLETE_STILL_MS.least, FRAME_MS - this.frameWorkMs),
+        );
+    if (import.meta.env.MODE === 'test') this.canvas.dataset.cameraMoving = String(moving);
+    if (advance(completion, budget) && this.completion === completion) this.completion = undefined;
+    this.completionMs = performance.now() - now;
     this.invalidate();
+  }
+
+  /** TASK-523 (Phase E): when the camera last moved, and the last frame's own work (without the
+   * completion's), for the completion's budget. */
+  private cameraMovedMs = -Infinity;
+  private cameraPose = '';
+  private frameWorkMs = 0;
+  private completionMs = 0;
+
+  /** Notes the moment the camera moved, if it did since the last frame. */
+  private noteCameraMove(now: number) {
+    const { position: p, quaternion: q } = this.camera;
+    const pose = `${p.x},${p.y},${p.z},${q.x},${q.y},${q.z},${q.w}`;
+    if (pose !== this.cameraPose) this.cameraMovedMs = now;
+    this.cameraPose = pose;
   }
 
   private *citySteps(
@@ -3633,8 +3661,9 @@ export class Scene3D {
   render(elapsedS: number, timeS: number, playing: boolean, motionTimeS = timeS) {
     const renderStart = performance.now();
     this.controls.update();
+    this.noteCameraMove(renderStart);
     this.followFocus();
-    this.advanceCompletion();
+    this.advanceCompletion(performance.now());
     const afterSwap = this.swappedAt !== undefined && this.swappedAt < renderStart;
     this.setSignals(timeS);
     // Timetabled trains at the shown moment, so they glide between the clock's ticks.
@@ -3952,6 +3981,7 @@ export class Scene3D {
       this.canvas.dataset.drawCalls = String(this.renderer.info.render.calls);
     }
     if (this.uploads.length) this.uploadSome();
+    this.frameWorkMs = performance.now() - renderStart - this.completionMs;
     if (afterSwap) {
       // TASK-523: the first frame to draw a new focus (its uploads and programs).
       this.canvas.dataset.afterSwapMs = (performance.now() - renderStart).toFixed(1);

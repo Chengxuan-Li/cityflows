@@ -51,7 +51,7 @@ import { bundledRegionFocus, bundledRegionWindows, windowFor } from '../src/proj
 //     --place <id>[,<id>...] [--rounds N] [--frames N] [--import] [--no-browser] [--no-sim]
 //     [--sim-until 9] [--url http://localhost:5199/] [--window full|<window id>] [--shots <dir>]
 //     [--headed] [--channel chrome] [--browser-sim <hour> [--browser-sim-s 120] [--browser-sim-speeds 5,20 [--worker-profile <prefix>]]] [--no-frames] [--cdp-port N] [--chrome-log <file>] [--trace-gc]
-//     [--switch-test <hour> [--switch-speed 0] [--opens 1] [--camera-s 180] [--alloc-profile <prefix>] [--live-profile <prefix>] [--cpu-profile <file>] [--camera-cpu-profile <file>] [--round-trips N] [--back-profile <file>] [--trips-cpu-profile <file>] [--camera-mode continuous] [--pan-out-m <m>] [--return-profile <file>] [--detail-move] [--low-camera <m>] [--snapshot-2d <file>] [--live-profile-2d <prefix> [--live-profile-moved]] [--collect-before-switch <opens>] [--build-idle-ms <ms>]]
+//     [--switch-test <hour> [--switch-speed 0] [--opens 1] [--camera-s 180] [--alloc-profile <prefix>] [--live-profile <prefix>] [--cpu-profile <file>] [--camera-cpu-profile <file>] [--round-trips N] [--back-profile <file>] [--trips-cpu-profile <file>] [--camera-mode continuous] [--pan-out-m <m>] [--return-profile <file>] [--detail-move] [--low-camera <m>] [--snapshot-2d <file>] [--live-profile-2d <prefix> [--live-profile-moved]] [--collect-before-switch <opens>] [--build-idle-ms <ms>] [--phase2-orbit]]
 // --channel chrome: the installed stock Chrome instead of Playwright's Chromium (the owner's browser,
 // whose V8 heap limit is lower: 3760 MB against 4396 MB on this machine), same flags.
 // --shots saves a screenshot of each camera path (the flyover's at its end) to <dir>.
@@ -710,20 +710,54 @@ async function measureSwitch(
       // furniture after the first frame; its heap until then, sampled the same way.
       const firstFrameMs = performance.now() - clicked;
       // The frames meanwhile: their intervals, the view drawing as the second part builds.
+      // With each, whether the camera moved then (test builds' `cameraMoving`, render3d/scene.ts).
       await answer(
         page.evaluate(() => {
-          const held = window as unknown as { phase2Frames: number[] };
+          const held = window as unknown as { phase2Frames: number[]; phase2Moving: boolean[] };
           held.phase2Frames = [];
+          held.phase2Moving = [];
           let last = performance.now();
           const tick = (t: number) => {
-            held.phase2Frames.push(t - last);
-            last = t;
             const canvas = document.querySelector<HTMLCanvasElement>('canvas[data-view="3d"]');
+            held.phase2Frames.push(t - last);
+            held.phase2Moving.push(canvas?.dataset.cameraMoving === 'true');
+            last = t;
             if (canvas?.dataset.complete === 'false') requestAnimationFrame(tick);
           };
           requestAnimationFrame(tick);
         }),
       );
+      const complete = () =>
+        answer(
+          page.evaluate(
+            () =>
+              document.querySelector<HTMLCanvasElement>('canvas[data-view="3d"]')?.dataset
+                .complete !== 'false',
+          ),
+        );
+      // --phase2-orbit: the camera orbits its target (right button) for 3 s, then stands 3 s, until
+      // the second part is in, and orbits so 5 s once it is: moving frames against moving frames.
+      const orbitBox = (await page.locator('canvas[data-view="3d"]').boundingBox())!;
+      const orbit = async (ms: number) => {
+        const ox = orbitBox.x + orbitBox.width / 2,
+          oy = orbitBox.y + orbitBox.height / 2;
+        await page.mouse.move(ox, oy);
+        await page.mouse.down({ button: 'right' });
+        const start = performance.now();
+        for (let k = 0; performance.now() - start < ms; k++) {
+          // Back and forth across 240 px, so the view keeps to the same place.
+          const u = (k % 60) / 60;
+          await page.mouse.move(ox + 240 * (u < 0.5 ? u : 1 - u) - 60, oy);
+          await page.waitForTimeout(16);
+        }
+        await page.mouse.up({ button: 'right' });
+      };
+      const orbiting = args.includes('--phase2-orbit');
+      if (orbiting)
+        while (!(await complete())) {
+          await orbit(3000);
+          for (let w = 0; w < 12 && !(await complete()); w++) await page.waitForTimeout(250);
+        }
       await answer(
         page.waitForFunction(
           () =>
@@ -745,11 +779,23 @@ async function measureSwitch(
           }),
         ),
       );
-      const frames = (
-        await answer(
-          page.evaluate(() => (window as unknown as { phase2Frames: number[] }).phase2Frames),
-        )
-      ).sort((x, y) => x - y);
+      const held = await answer(
+        page.evaluate(() => {
+          const w = window as unknown as { phase2Frames: number[]; phase2Moving: boolean[] };
+          return { frames: w.phase2Frames, moving: w.phase2Moving };
+        }),
+      );
+      const frames = [...held.frames].sort((x, y) => x - y);
+      // The moving and the standing frames apart (Phase E's rule: moving against moving, standing
+      // under 33 ms).
+      const quantiles = (list: number[]) => {
+        const sorted = [...list].sort((x, y) => x - y);
+        const q = (p: number) =>
+          +(sorted[Math.min(sorted.length - 1, Math.floor(p * sorted.length))] ?? 0).toFixed(1);
+        return { count: sorted.length, p50Ms: q(0.5), p95Ms: q(0.95), maxMs: q(1) };
+      };
+      result.completeMovingFrames = quantiles(held.frames.filter((_, i) => held.moving[i]));
+      result.completeStillFrames = quantiles(held.frames.filter((_, i) => !held.moving[i]));
       const at = (q: number) =>
         +(frames[Math.min(frames.length - 1, Math.floor(q * frames.length))] ?? 0).toFixed(1);
       result.completeFrames = {
@@ -781,6 +827,30 @@ async function measureSwitch(
       const steadyAt = (q: number) =>
         +(steady[Math.min(steady.length - 1, Math.floor(q * steady.length))] ?? 0).toFixed(1);
       result.steadyFrames = { count: steady.length, p50Ms: steadyAt(0.5), p95Ms: steadyAt(0.95) };
+      if (orbiting) {
+        // The same orbit once complete: the moving frames without the second part.
+        await answer(
+          page.evaluate(() => {
+            const w = window as unknown as { steadyMoving: number[] };
+            w.steadyMoving = [];
+            const start = performance.now();
+            let last = start;
+            const tick = (t: number) => {
+              if (t > last) w.steadyMoving.push(t - last);
+              last = t;
+              if (t - start < 5500) requestAnimationFrame(tick);
+            };
+            requestAnimationFrame(tick);
+          }),
+        );
+        await orbit(5000);
+        await page.waitForTimeout(600);
+        result.steadyMovingFrames = quantiles(
+          await answer(
+            page.evaluate(() => (window as unknown as { steadyMoving: number[] }).steadyMoving),
+          ),
+        );
+      }
       const after = switchHeaps.filter(([ms]) => ms >= firstFrameMs).map(([, mb]) => mb);
       result.completeHeapPeakMB = after.length ? Math.max(...after) : null;
       const committed = (from: number, to: number) => {
