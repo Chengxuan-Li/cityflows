@@ -289,6 +289,10 @@ export function createParking(
    * driver of a long vehicle looks for two bays. Two cars are not checked: the bays and their
    * manoeuvres are laid out for them. */
   const bayPathCache = new Map<number, MotionPath[]>();
+  /** TASK-523: the manoeuvre paths kept, the latest asked; the rest are worked out again (the
+   * same paths: the hits they gave are kept). Stocking Lübeck and surroundings' 223,000 bays
+   * kept 700 MB of paths. */
+  const BAY_PATHS_KEPT = 4096;
   const bayHits = new Map<number, boolean>();
   const pullIns = new Map<string, { drive: MotionPath; park: MotionPath }>();
   const bodyOf = (van: boolean) => params.vehicleClasses[van ? 'van' : 'car'];
@@ -339,6 +343,7 @@ export function createParking(
     ];
     if (kept.length === 1) kept.push(kept[0]!);
     pullIns.set(key, (plan = { drive: cutM > 0 ? motionPath(kept) : route, park: path }));
+    if (pullIns.size > BAY_PATHS_KEPT) pullIns.delete(pullIns.keys().next().value!);
     return plan;
   }
   /** Every manoeuvre a car (`van`: a van) makes into and out of a bay, from and to each pose it
@@ -384,6 +389,7 @@ export function createParking(
       .map(({ pose, leaving }) => bayManoeuvre(compiled, s, pose, leaving, lengthM, widthM))
       .concat(ins);
     bayPathCache.set(key, paths);
+    if (bayPathCache.size > BAY_PATHS_KEPT) bayPathCache.delete(bayPathCache.keys().next().value!);
     return paths;
   }
   /** Whether a car (`van`) manoeuvring at bay `s` meets the body parked in bay `t`. */
