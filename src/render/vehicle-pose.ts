@@ -11,10 +11,69 @@ export interface Pose {
   heading: number;
 }
 
-export function distanceAlong(segment: Segment, x: number, y: number): number {
+/** TASK-523 (street): a long segment's pieces in runs of `runPieces`, each run's bounding box
+ * (min x, min y, max x, max y), made once per segment. */
+const runPieces = 8;
+const runBoxes = new WeakMap<Segment, Float64Array>();
+function runBoxesOf(segment: Segment) {
+  let boxes = runBoxes.get(segment);
+  if (boxes) return boxes;
+  const { polyline } = segment;
+  const runs = Math.ceil((polyline.length - 1) / runPieces);
+  boxes = new Float64Array(4 * runs);
+  for (let r = 0; r < runs; r++) {
+    let x0 = Infinity,
+      y0 = Infinity,
+      x1 = -Infinity,
+      y1 = -Infinity;
+    for (let i = r * runPieces; i <= Math.min(polyline.length - 1, (r + 1) * runPieces); i++) {
+      const p = polyline[i]!;
+      x0 = Math.min(x0, p.x);
+      y0 = Math.min(y0, p.y);
+      x1 = Math.max(x1, p.x);
+      y1 = Math.max(y1, p.y);
+    }
+    boxes.set([x0, y0, x1, y1], 4 * r);
+  }
+  runBoxes.set(segment, boxes);
+  return boxes;
+}
+
+/** The squared distance from (x, y) to run `r`'s box: no piece of the run is nearer. */
+function boxDistance(boxes: Float64Array, r: number, x: number, y: number) {
+  const dx = Math.max(boxes[4 * r]! - x, 0, x - boxes[4 * r + 2]!),
+    dy = Math.max(boxes[4 * r + 1]! - y, 0, y - boxes[4 * r + 3]!);
+  return dx * dx + dy * dy;
+}
+
+const found = { nearest: Infinity, distance: 0, piece: -1 };
+
+/** Pieces `from` to `to` (each from point i - 1 to i) into `found`: a nearer one, or as near
+ * and earlier, replaces it. */
+function nearestPiece(segment: Segment, from: number, to: number, x: number, y: number) {
+  const { polyline, cumulative } = segment;
+  for (let i = from; i <= to; i++) {
+    const a = polyline[i - 1]!;
+    const b = polyline[i]!;
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    const squared = dx * dx + dy * dy;
+    if (!squared) continue;
+    const t = Math.max(0, Math.min(1, ((x - a.x) * dx + (y - a.y) * dy) / squared));
+    const error = (x - a.x - t * dx) ** 2 + (y - a.y - t * dy) ** 2;
+    if (error < found.nearest || (error === found.nearest && i < found.piece)) {
+      found.nearest = error;
+      found.piece = i;
+      found.distance = cumulative[i - 1]! + t * Math.sqrt(squared);
+    }
+  }
+}
+
+/** `distanceAlong` over every piece in turn. */
+function distanceAlongPieces(segment: Segment, pieces: number, x: number, y: number) {
   let nearest = Infinity;
   let distance = 0;
-  for (let i = 1; i < segment.polyline.length; i++) {
+  for (let i = 1; i <= pieces; i++) {
     const a = segment.polyline[i - 1]!;
     const b = segment.polyline[i]!;
     const dx = b.x - a.x;
@@ -29,6 +88,35 @@ export function distanceAlong(segment: Segment, x: number, y: number): number {
     }
   }
   return distance;
+}
+
+/** How far along `segment` the point nearest (x, y) lies (the first of equally near pieces). A
+ * long segment (TASK-523, street) starts from the run whose box is nearest and skips the runs whose
+ * boxes lie further than the nearest piece found (with a margin for rounding): the same answer as
+ * every piece in turn. */
+export function distanceAlong(segment: Segment, x: number, y: number): number {
+  const pieces = segment.polyline.length - 1;
+  if (pieces <= 4 * runPieces) return distanceAlongPieces(segment, pieces, x, y);
+  found.nearest = Infinity;
+  found.distance = 0;
+  found.piece = -1;
+  const boxes = runBoxesOf(segment);
+  const runs = boxes.length / 4;
+  let first = 0,
+    firstDistance = Infinity;
+  for (let r = 0; r < runs; r++) {
+    const d = boxDistance(boxes, r, x, y);
+    if (d < firstDistance) {
+      firstDistance = d;
+      first = r;
+    }
+  }
+  nearestPiece(segment, first * runPieces + 1, Math.min(pieces, (first + 1) * runPieces), x, y);
+  for (let r = 0; r < runs; r++) {
+    if (r === first || boxDistance(boxes, r, x, y) > found.nearest * (1 + 1e-9) + 1e-9) continue;
+    nearestPiece(segment, r * runPieces + 1, Math.min(pieces, (r + 1) * runPieces), x, y);
+  }
+  return found.distance;
 }
 
 export function advanceAlong(segment: Segment, distance: number, speed: number, elapsedS: number) {

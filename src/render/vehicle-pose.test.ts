@@ -267,3 +267,50 @@ it('TASK-540: reaches back over the approach lane, and straight on behind the fi
   const start = approach.polyline[0]!;
   expect(Math.hypot(back.x - start.x, back.y - start.y)).toBeCloseTo(rear - 1, 6);
 });
+
+it('finds the same place along a long segment as every piece in turn (TASK-523)', () => {
+  // Every piece in turn: the first of the nearest.
+  const linear = (segment: CLane, x: number, y: number) => {
+    let nearest = Infinity,
+      distance = 0;
+    for (let i = 1; i < segment.polyline.length; i++) {
+      const a = segment.polyline[i - 1]!,
+        b = segment.polyline[i]!;
+      const dx = b.x - a.x,
+        dy = b.y - a.y,
+        squared = dx * dx + dy * dy;
+      if (!squared) continue;
+      const t = Math.max(0, Math.min(1, ((x - a.x) * dx + (y - a.y) * dy) / squared));
+      const error = (x - a.x - t * dx) ** 2 + (y - a.y - t * dy) ** 2;
+      if (error < nearest) {
+        nearest = error;
+        distance = segment.cumulative[i - 1]! + t * Math.sqrt(squared);
+      }
+    }
+    return distance;
+  };
+  let seed = 7;
+  const random = () => ((seed = (seed * 16807) % 2147483647) - 1) / 2147483646;
+  for (let k = 0; k < 200; k++) {
+    // A winding line (it doubles back on itself now and then), with repeated points.
+    const polyline = [{ x: 0, y: 0 }];
+    const cumulative = [0];
+    let heading = random() * 6.3;
+    for (let i = 1; i < 10 + Math.floor(random() * 300); i++) {
+      heading += (random() - 0.5) * (k % 4 === 0 ? 3 : 0.6);
+      const step = i % 17 === 0 ? 0 : 2 + random() * 20;
+      const p = polyline[i - 1]!;
+      polyline.push({ x: p.x + step * Math.cos(heading), y: p.y + step * Math.sin(heading) });
+      cumulative.push(cumulative[i - 1]! + step);
+    }
+    const segment = { polyline, cumulative, lengthM: cumulative.at(-1)! } as unknown as CLane;
+    for (let q = 0; q < 50; q++) {
+      const p = polyline[Math.floor(random() * polyline.length)]!;
+      // On the line, beside it, and far off.
+      const spread = q % 3 === 0 ? 0 : q % 3 === 1 ? 5 : 500;
+      const x = p.x + (random() - 0.5) * spread,
+        y = p.y + (random() - 0.5) * spread;
+      expect(distanceAlong(segment, x, y)).toBe(linear(segment, x, y));
+    }
+  }
+});
