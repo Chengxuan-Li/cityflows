@@ -644,6 +644,29 @@ export function MapView() {
       view.setLayerVisibility(drawnLayers);
       view.setTiles(drawnLayers.basemap);
 
+      /** TASK-523: per compiled city, its parking spaces' indices and each one's hue when empty
+       * (its owner place's, else the driving colour): every parked-car snapshot re-hues every
+       * space, and on the region hashing each owner's id for it held the page. */
+      const spaceHues = new WeakMap<
+        Session['loadedCompiled'],
+        { index: Uint32Array; empty: Uint32Array }
+      >();
+      const spaceHuesOf = (compiled: Session['loadedCompiled']) => {
+        let hues = spaceHues.get(compiled);
+        if (!hues) {
+          const spaces = compiled.parkingSpaces ?? [];
+          const index = new Uint32Array(spaces.length),
+            empty = new Uint32Array(spaces.length);
+          spaces.forEach((space, k) => {
+            const owner = compiled.parking[space.parking]!.place;
+            index[k] = space.idx;
+            empty[k] = owner >= 0 ? placeHue(compiled.places[owner]!.id) : style.driving;
+          });
+          spaceHues.set(compiled, (hues = { index, empty }));
+        }
+        return hues;
+      };
+
       async function pull(session: Session) {
         const snapshot = await session.engine.snapshot(debug.request(active3D));
         const current = getState();
@@ -651,18 +674,16 @@ export function MapView() {
         latestSnapshot = snapshot;
         if (snapshot.parkedCars) {
           const stock = snapshot.parkedCars;
-          for (const space of session.loadedCompiled.parkingSpaces ?? []) {
-            const id = stock.id[space.idx]!;
-            const owner = session.loadedCompiled.parking[space.parking]!.place;
-            stock.hues[space.idx] = id
-              ? (session.vehicleHues[id - 1] ?? style.driving)
-              : owner >= 0
-                ? placeHue(session.loadedCompiled.places[owner]!.id)
-                : style.driving;
+          const { index, empty } = spaceHuesOf(session.loadedCompiled);
+          for (let k = 0; k < index.length; k++) {
+            const space = index[k]!,
+              id = stock.id[space]!;
+            stock.hues[space] = id ? (session.vehicleHues[id - 1] ?? style.driving) : empty[k]!;
           }
           setState({ parkedCars: stock });
           const displayed = remapParkedCars(stock, session.loadedCompiled, session.compiled);
-          view.setParkedCars(displayed);
+          // TASK-523: the 2D map's only while it shows; it takes the latest on the way back.
+          if (!active3D) view.setParkedCars(displayed);
           three?.setParkedCars(displayed);
         }
         if (snapshot.parkingOccupancy) {
@@ -1041,6 +1062,10 @@ export function MapView() {
           if (want3D && aimed !== session.editor) aim3D(session);
           aimed = null;
           if (!want3D) {
+            // The parked cars snapshots brought while 3D showed (`pull`).
+            view.setParkedCars(
+              remapParkedCars(getState().parkedCars, session.loadedCompiled, session.compiled),
+            );
             const { centre, zoom } = three!.getView();
             view.camera.zoomAt(middle, zoom / view.camera.zoom);
             const current = view.camera.screenToWorld(middle);
