@@ -26,7 +26,7 @@ import {
 import { accessoryRadiusM } from './guessed-roofs';
 import { buildingSeed } from '../render/lighting';
 import { solarShare, type FinishName, type RoofRegion } from './roof-finish';
-import { buildingPieces } from './roofs';
+import { buildingPieces, tagTopM } from './roofs';
 import type { City } from '../schema';
 
 // The diorama style's scene extras (docs/decisions/2026-12-08-map-styles.md): what a flat roof
@@ -557,7 +557,7 @@ export function rooftopProps(
       const outhouse = ['garage', 'garages', 'shed'].includes(piece.sub ?? '');
       if (piece.sub === 'roof' || (outhouse && !model)) continue;
       if (piece.roof?.shape && piece.roof.shape !== 'flat') continue;
-      const heightM = piece.heightM ?? (piece.levels === undefined ? 10 : piece.levels * 3);
+      const heightM = tagTopM(piece);
       // TASK-543: in the model city, a shed's or a retail box's roof from 4 m, within the
       // accessories' reach, carries the industrial kit.
       const sub = piece.sub ?? feature.sub;

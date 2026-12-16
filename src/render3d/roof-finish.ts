@@ -1,6 +1,7 @@
 import { Color } from 'three';
 import type { City, RoofShape } from '../schema';
 import { industrialKinds, isBigBox, type Age } from './facade-style';
+import { tagTopM } from './roofs';
 
 // TASK-541: what the model city's roofs are covered with. A roof's finish (clay tile, slate,
 // concrete tile, standing-seam metal, asphalt shingle, copper; gravel, bitumen, membrane or a green
@@ -362,15 +363,7 @@ export function roofFinish(
   const mapped = piece.roof?.material ? mappedFinish(piece.roof.material, pitched) : undefined;
   const ring = piece.rings?.[0];
   const shed = industrialKinds.has(piece.sub ?? '');
-  const box =
-    !shed &&
-    !pitched &&
-    !!ring &&
-    isBigBox(
-      piece.sub,
-      ringArea(ring),
-      piece.heightM ?? (piece.levels === undefined ? 10 : piece.levels * 3),
-    );
+  const box = !shed && !pitched && !!ring && isBigBox(piece.sub, ringArea(ring), tagTopM(piece));
   // TASK-544: with the building's age, a flat roof's greening follows `greenRoofOf`.
   const green =
     !pitched && age !== undefined && !!ring

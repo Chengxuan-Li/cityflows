@@ -16,7 +16,7 @@ import {
   solarShare,
   type FinishName,
 } from '../../src/render3d/roof-finish';
-import { buildRoof } from '../../src/render3d/roofs';
+import { buildRoof, tagTopM } from '../../src/render3d/roofs';
 import {
   largePlantOf,
   penthousePlanKey,
@@ -37,7 +37,6 @@ import { plotFeatures, specimenColumns, specimenLayout, specimenRows } from './s
 
 type Area = ContextAreaFeature;
 
-const heightOf = (f: Area) => f.heightM ?? (f.levels === undefined ? 10 : f.levels * 3);
 const sunOf = (city: City) => ((city.geo?.origin.lat ?? 1) < 0 ? -1 : 1);
 
 /** A building's roof source as context.ts makes it for the Model city's roofs and balconies. */
@@ -50,7 +49,7 @@ export function sourceOf(feature: Area, facts: Facts): RoofSource {
     piece: feature,
     roof: feature,
     base: 0,
-    topM: heightOf(feature),
+    topM: built.wallHeightM + built.roofHeightM,
     style: wallStyle(facts.outline, feature, false, facts.region, facts.office, facts.verdict),
     ...(facts.flats && { flats: facts.flats }),
     wallM: built.wallHeightM,
@@ -131,14 +130,14 @@ export function roofFacts(
     accessories[kind] = (accessories[kind] ?? 0) + 1;
   }
   const flatRoof = !saw && !guessed && shape === 'flat';
-  const key = roofPlanKey(feature.rings[0]!, heightOf(feature));
+  const key = roofPlanKey(feature.rings[0]!, tagTopM(feature));
   const info = flat.info.get(key);
   // rooftops.ts plans the flat roofs it puts anything on (from 6 m; sheds and boxes from 4 m).
   const planned = flatRoof && flat.plans.has(key);
   const items = planned ? flat.plans.get(key)!.items : [];
   const plant =
     planned && !info?.green
-      ? largePlantOf(feature.sub, facts.outline.areaM2, heightOf(feature))
+      ? largePlantOf(feature.sub, facts.outline.areaM2, tagTopM(feature))
       : undefined;
   return {
     shape,
@@ -157,8 +156,8 @@ export function roofFacts(
         w: Math.round(penthouse.w),
         d: Math.round(penthouse.d),
         ...(info?.penthouseRoof && { roof: info.penthouseRoof }),
-        ...(flat.plans.has(penthousePlanKey(penthouse, heightOf(feature))) && {
-          items: flat.plans.get(penthousePlanKey(penthouse, heightOf(feature)))!.items.length,
+        ...(flat.plans.has(penthousePlanKey(penthouse, tagTopM(feature))) && {
+          items: flat.plans.get(penthousePlanKey(penthouse, tagTopM(feature)))!.items.length,
         }),
       },
     }),

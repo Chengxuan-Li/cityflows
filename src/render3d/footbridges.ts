@@ -23,6 +23,7 @@ import type { CityGeometry } from '../render/types';
 import { walkGeometry, type WalkShape } from '../render/walk-geometry';
 import type { ContextAreaFeature, ContextFeature, HandrailSide } from '../schema';
 import { roadSurfaceAt, type cityHeights } from './heights';
+import { buildingHeights } from './roofs';
 import { walkHeight } from './walk';
 import { groundFootprint } from './water';
 
@@ -232,7 +233,7 @@ function model(city: CompiledCity, source: CityGeometry, heights: Heights): Mode
       continue;
     }
     const ring = closed(f.rings[0]!);
-    const top = f.heightM ?? (f.levels === undefined ? 10 : f.levels * 3);
+    const top = buildingHeights(f).topM;
     floors.push({
       box: bounds(ring),
       inside: within(ring),

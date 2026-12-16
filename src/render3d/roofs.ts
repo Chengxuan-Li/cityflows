@@ -590,9 +590,41 @@ export function buildingPieces(feature: Area): Area[] {
   return pieces;
 }
 
-/** Display-only building roof; x/east, z/south, y/up, with the building base at zero. */
-export function buildRoof(feature: Area): RoofGeometry {
-  const total = feature.heightM ?? (feature.levels === undefined ? 10 : feature.levels * 3);
+/** TASK-554: a storey, as the 3D view counts `building:levels`. */
+export const storeyM = 3;
+/** TASK-554: pieces with no walls by nature: canopies (`building=roof`) and carports. */
+const unwalled = new Set(['roof', 'carport', 'canopy']);
+/** TASK-554: the lowest wall top of a piece with walls: a storey above its own base. */
+const floorOf = (piece: Pick<Area, 'sub' | 'minHeightM'>) =>
+  (piece.minHeightM ?? 0) + (unwalled.has(piece.sub ?? '') ? 0 : storeyM);
+
+/** TASK-554: a piece's height from its tags alone, its roof aside: the mapped height, else its
+ * levels' storeys, else 10 m; a piece with walls at least a storey above its min_height. The
+ * walls' top under a flat roof; the height the style rules (facade kinds, flat-roof kits, guessed
+ * roofs) read. */
+export function tagTopM(piece: Pick<Area, 'sub' | 'minHeightM' | 'heightM' | 'levels'>) {
+  const tagged = piece.heightM ?? (piece.levels === undefined ? 10 : piece.levels * storeyM);
+  return unwalled.has(piece.sub ?? '') ? tagged : Math.max(tagged, floorOf(piece));
+}
+
+/** TASK-554: the walls' and roof's heights `buildRoof` builds `feature` to, without its geometry:
+ * `topM`, the ridge or flat top above the building's base. */
+export function buildingHeights(feature: Area) {
+  const { wallHeightM, roofHeightM } = roofPlan(feature);
+  return { wallM: wallHeightM, roofM: roofHeightM, topM: wallHeightM + roofHeightM };
+}
+
+/** The roof's shape, frame and heights (`buildRoof`).
+ *
+ * TASK-554: OSM's `height` includes the roof and `building:levels` counts the storeys under it.
+ * With a height (or neither tag: 10 m) the roof fits under it; with levels alone it sits on the
+ * levels' walls. A piece with walls keeps a storey of them above its min_height: under a height
+ * the roof gives way (to none: a flat top), and a height or levels too low for a storey are
+ * raised to one. Canopies and carports (`unwalled`) keep their heights. */
+function roofPlan(feature: Area) {
+  const floor = floorOf(feature);
+  const onTop = feature.heightM === undefined && feature.levels !== undefined;
+  const height = tagTopM(feature);
   const requested = feature.roof?.shape ?? 'flat';
   const rings = feature.rings.map(openRing);
   const box = rectangle(rings[0]!);
@@ -624,12 +656,12 @@ export function buildRoof(feature: Area): RoofGeometry {
   }
   // TASK-236: a vault runs along a ridge between standing ends; with no wing end to stand (a
   // triangle, a ring of wings round a courtyard) the round roof is hipped.
-  const shape = fallbackReason
+  const fitted = fallbackReason
     ? 'flat'
     : requested === 'round' && built && !built.walls.length
       ? 'hipped'
       : requested;
-  const section = shape === 'hipped' ? pitch : style?.section;
+  const section = fitted === 'hipped' ? pitch : style?.section;
   let u = box.u,
     v = box.v;
   if (feature.roof?.directionDeg !== undefined) {
@@ -655,22 +687,66 @@ export function buildRoof(feature: Area): RoofGeometry {
   // A semicircular barrel, a hemisphere, an onion three radii tall, a 35 degree pitch (on the
   // skeleton, from its widest wing).
   const natural = skeleton
-    ? Math.min(8, peak * (shape === 'round' ? 1 : Math.tan((35 * Math.PI) / 180)))
-    : shape === 'dome'
+    ? Math.min(8, peak * (fitted === 'round' ? 1 : Math.tan((35 * Math.PI) / 180)))
+    : fitted === 'dome'
       ? radius
-      : shape === 'onion'
+      : fitted === 'onion'
         ? 3 * radius
-        : Math.min(8, Math.min(a, b) * (shape === 'round' ? 1 : Math.tan((35 * Math.PI) / 180)));
+        : Math.min(8, Math.min(a, b) * (fitted === 'round' ? 1 : Math.tan((35 * Math.PI) / 180)));
   // TASK-210: roof:levels=0 says the roof holds no storey, not that it has no height.
-  const roofHeightM =
-    shape === 'flat'
+  const asked =
+    fitted === 'flat'
       ? 0
-      : Math.min(
-          Math.max(0, total - (feature.minHeightM ?? 0)),
-          feature.roof?.heightM ??
-            (feature.roof?.levels ? feature.roof.levels * 3 : Math.min(total / 2, natural)),
-        );
-  const wallHeightM = total - roofHeightM;
+      : (feature.roof?.heightM ??
+        (feature.roof?.levels
+          ? feature.roof.levels * storeyM
+          : onTop
+            ? natural
+            : Math.min(height / 2, natural)));
+  const roofHeightM = onTop ? asked : Math.min(asked, Math.max(0, height - floor));
+  const wallHeightM = onTop ? height : height - roofHeightM;
+  // A roof with no height left is a flat top, not a pitched shape lying in it.
+  const shape: RoofShape = roofHeightM > 0 ? fitted : 'flat';
+  return {
+    rings,
+    fill,
+    fallbackReason,
+    built,
+    section,
+    peak,
+    shape,
+    u,
+    v,
+    centerU,
+    centerV,
+    a,
+    b,
+    radius,
+    wallHeightM,
+    roofHeightM,
+  };
+}
+
+/** Display-only building roof; x/east, z/south, y/up, with the building base at zero. */
+export function buildRoof(feature: Area): RoofGeometry {
+  const {
+    rings,
+    fill,
+    fallbackReason,
+    built,
+    section,
+    peak,
+    shape,
+    u,
+    v,
+    centerU,
+    centerV,
+    a,
+    b,
+    radius,
+    wallHeightM,
+    roofHeightM,
+  } = roofPlan(feature);
   const local = rings.map((ring) =>
     ring.map((p) => new Vector2(p.x * u.x + p.y * u.y - centerU, p.x * v.x + p.y * v.y - centerV)),
   );
