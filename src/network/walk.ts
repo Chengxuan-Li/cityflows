@@ -29,6 +29,7 @@ import {
 import { junctionCorners } from './junctions';
 import { curbJoin, walkComponents, walkRoots, uncoveredCurb } from './walk-joins';
 import type { CompiledCity, CRoad } from './types';
+import type { PackedLines } from './walk-lines';
 import { stripsOn } from './strips';
 
 export interface CWalkNode {
@@ -86,6 +87,9 @@ export interface WalkGraph {
   parking: Map<string, number[]>;
   connectors: Map<string, number>;
   sourceNodes: Map<string, number>;
+  /** TASK-523: in the engine's worker (`simView`), the links' lines, which the links there come
+   * without (`walkLine`). */
+  packedLines?: PackedLines;
 }
 type Raw = Omit<CWalkLink, 'idx' | 'from' | 'to' | 'cumulative' | 'lengthM'> & {
   cuts: number[];

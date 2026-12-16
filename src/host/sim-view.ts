@@ -1,4 +1,6 @@
 import type { CompiledCity } from '../network';
+import type { WalkGraph } from '../network/walk';
+import { packLines } from '../network/walk-lines';
 
 /**
  * TASK-523: the compiled city as the engine's worker gets it: without the geometry only the map
@@ -12,6 +14,7 @@ import type { CompiledCity } from '../network';
 export function simView(compiled: CompiledCity): CompiledCity {
   return {
     ...compiled,
+    walk: simWalk(compiled.walk),
     roads: compiled.roads.map((road) => ({
       ...road,
       surface: [],
@@ -40,5 +43,15 @@ export function simView(compiled: CompiledCity): CompiledCity {
     ...(compiled.strips && {
       strips: compiled.strips.map((strip) => ({ ...strip, polygon: [] })),
     }),
+  };
+}
+
+/** TASK-523: the walk graph as the worker gets it: its links' lines packed into typed arrays
+ * (`walkLine` reads them there), 172 MB of the worker's heap on the Lübeck region otherwise. */
+export function simWalk(walk: WalkGraph): WalkGraph {
+  return {
+    ...walk,
+    links: walk.links.map((link) => ({ ...link, line: [] })),
+    packedLines: packLines(walk.links.map((link) => link.line)),
   };
 }

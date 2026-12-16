@@ -22,6 +22,7 @@ import type { Transit } from './transit';
 import type { FailReason } from './types';
 import { COMPLETED, FAILED, type Vehicles } from './vehicle';
 import type { Walkers } from './walkers';
+import { walkLine } from '../network/walk-lines';
 
 type State = 'pending' | 'active' | 'completed' | 'failed';
 export interface PersonLegDetail {
@@ -216,9 +217,10 @@ export function createPersons(
   let accessCache = new Map<string, WalkPosition[]>();
   const buildSpatial = () => {
     const tree = new Flatbush(Math.max(1, city.walk.links.length));
-    for (const link of city.walk.links) {
-      const xs = link.line.map((p) => p.x),
-        ys = link.line.map((p) => p.y);
+    for (let i = 0; i < city.walk.links.length; i++) {
+      const line = walkLine(city.walk, i);
+      const xs = line.map((p) => p.x),
+        ys = line.map((p) => p.y);
       tree.add(Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys));
     }
     if (!city.walk.links.length) tree.add(0, 0, 0, 0);
@@ -281,7 +283,7 @@ export function createPersons(
         if (!result.ok) return null;
         const { link, fromM } = result.route.legs[0]!;
         const line = city.walk.links[link]!;
-        return pointAtDistance(line.line, line.cumulative, fromM);
+        return pointAtDistance(walkLine(city.walk, link), line.cumulative, fromM);
       };
       const off = (timeS: number) => {
         coming.delete(id);
@@ -687,7 +689,7 @@ export function createPersons(
           .sort((a, b) => a - b)) {
           const link = city.walk.links[index];
           if (!link || (grade !== undefined && link.layer !== grade)) continue;
-          const near = nearestOnPolyline(link.line, point);
+          const near = nearestOnPolyline(walkLine(city.walk, index), point);
           if (near.away < best) {
             best = near.away;
             bestLink = index;
