@@ -684,6 +684,7 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
       canvas.dataset.differenceRoads = String(layerVisibility.difference ? differenceCount : 0);
     heat.roads.visible = layerVisibility.heat;
     heat.queues.visible = layerVisibility.queues;
+    heat.refresh();
     parking.visible = layerVisibility.parkingOccupancy;
     canvas.dataset.parkingFacilities = String(
       layerVisibility.parkingOccupancy ? (city?.parking.length ?? 0) : 0,
