@@ -309,7 +309,15 @@ export class Scene3D {
   private signalCity: CompiledCity | null = null;
   /** TASK-170: the snapshot's signal states, in the displayed city's order. */
   private signalStates: SignalStates | undefined;
-  private lastSignalKey = '';
+  /** TASK-523 (street): the signal states last coloured, node by node in the heads' order
+   * (`signalCount` of them; none after a reset), and each head's node index in the loaded city
+   * (-1: none), kept per loaded city and heads. */
+  private signalCount = 0;
+  private readonly signalNodes: number[] = [];
+  private readonly signalPhases: number[] = [];
+  private readonly signalStages: string[] = [];
+  private readonly signalNexts: number[] = [];
+  private signalIndex: { loaded: CompiledCity; heads: unknown; index: Int32Array } | null = null;
   private capture: { images: string[]; resolve: (images: string[]) => void } | null = null;
   /** TASK-510, tests only: the GPU time of each frame's draw, where the timer query exists. */
   private gpuTimer:
@@ -953,7 +961,7 @@ export class Scene3D {
     this.labels.setCity(city, source, geometry.heights);
     this.updateLabelDataset();
     this.signalCity = city;
-    this.lastSignalKey = '';
+    this.signalCount = 0;
     this.setSignals(0);
     this.canvas.dataset.markingTheme = cityMarkingTheme(source);
     this.canvas.dataset.buildMs = (performance.now() - start).toFixed(1);
@@ -1691,17 +1699,52 @@ export class Scene3D {
   setSignals(timeS: number, loaded: CompiledCity | null = this.signalCity) {
     this.signalCity = loaded;
     if (!this.geometry || !this.lamps || !this.city) return;
-    const states = new Map<number, ReturnType<typeof signalLight>>();
-    for (const head of this.geometry.heads) {
-      const index = loaded?.index.node.get(this.city.nodes[head.node]!.id);
-      const signal = index === undefined ? null : loaded!.nodes[index]!.signal;
-      if (signal && !states.has(head.node))
-        states.set(head.node, signalLight(signal, head.node, timeS, this.signalStates));
+    const { heads } = this.geometry;
+    // Each head's node in the loaded city, looked up by id once per loaded city and heads.
+    let index: Int32Array | null = null;
+    if (loaded) {
+      if (this.signalIndex?.loaded !== loaded || this.signalIndex.heads !== heads)
+        this.signalIndex = {
+          loaded,
+          heads,
+          index: Int32Array.from(
+            heads,
+            (head) => loaded.index.node.get(this.city!.nodes[head.node]!.id) ?? -1,
+          ),
+        };
+      index = this.signalIndex.index;
     }
+    // The states node by node (each node once, in the heads' order), against those last coloured.
+    const same = (a: number, b: number) => a === b || (a !== a && b !== b);
+    const states = new Map<number, ReturnType<typeof signalLight>>();
+    let count = 0,
+      changed = false;
+    for (let h = 0; h < heads.length; h++) {
+      const head = heads[h]!;
+      const at = index ? index[h]! : -1;
+      const signal = at < 0 ? null : loaded!.nodes[at]!.signal;
+      if (!signal || states.has(head.node)) continue;
+      const light = signalLight(signal, head.node, timeS, this.signalStates);
+      states.set(head.node, light);
+      if (
+        !changed &&
+        (count >= this.signalCount ||
+          this.signalNodes[count] !== head.node ||
+          !same(this.signalPhases[count]!, light.phase) ||
+          this.signalStages[count] !== `${light.state}` ||
+          !same(this.signalNexts[count]!, light.next))
+      )
+        changed = true;
+      this.signalNodes[count] = head.node;
+      this.signalPhases[count] = light.phase;
+      this.signalStages[count] = `${light.state}`;
+      this.signalNexts[count] = light.next;
+      count++;
+    }
+    if (count !== this.signalCount) changed = true;
+    this.signalCount = count;
     if (this.walkSignals?.update(timeS, loaded, this.signalStates)) this.invalidate();
-    const key = [...states].map(([n, s]) => `${n}:${s.phase}:${s.state}:${s.next}`).join('|');
-    if (key === this.lastSignalKey) return;
-    this.lastSignalKey = key;
+    if (!changed) return;
     this.invalidate();
     const color = new Color();
     this.geometry.heads.forEach((head, i) => {
