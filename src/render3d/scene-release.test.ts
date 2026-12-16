@@ -13,6 +13,8 @@ const proto = Scene3D.prototype as unknown as {
   citySteps(this: object, city: unknown, source: unknown, terrain: boolean): Generator3D;
   releaseCity(this: object): void;
   releaseRefocusCaches(this: object): void;
+  dropTiles(this: object): void;
+  dropTileBuilds(this: object): void;
   vegetationClearSteps(this: object): Generator<unknown, ClearTest, unknown>;
   clearanceOf(this: object, city: unknown, source: unknown): ClearTest;
 };
@@ -88,6 +90,17 @@ describe('Scene3D rebuild', () => {
       crowns: { dispose: () => disposed.push('crowns') },
       shore: { grid: { texture: { dispose: () => disposed.push('shore') } } },
       labels: { clear: () => disposed.push('labels') },
+      // TASK-523 (tiles): the tiles and their builds under way go too.
+      dropTiles: proto.dropTiles,
+      dropTileBuilds: proto.dropTileBuilds,
+      builtTiles: new Map([['0,0', part()]]),
+      tileJob: { key: '0,1', workMs: 0, steps: { return: () => disposed.push('tile build') } },
+      parkedTiles: [
+        { key: '0,2', workMs: 0, steps: { return: () => disposed.push('parked tile') } },
+      ],
+      tileCounts: { built: 1, dropped: 0, removed: 0 },
+      tileOrigin: { x: 0, y: 0 },
+      pools: part(),
     };
     const parts = [
       'city',
@@ -135,7 +148,20 @@ describe('Scene3D rebuild', () => {
       self[name] = [part()];
     self.signalCity = part();
     proto.releaseCity.call(self);
-    expect(disposed.sort()).toEqual(['content', 'crowns', 'labels', 'retired', 'shore']);
+    expect(disposed.sort()).toEqual([
+      'content',
+      'crowns',
+      'labels',
+      'parked tile',
+      'retired',
+      'shore',
+      'tile build',
+    ]);
+    expect((self.builtTiles as Map<string, unknown>).size).toBe(0);
+    expect(self.tileJob).toBeUndefined();
+    expect(self.parkedTiles).toEqual([]);
+    expect(self.tileOrigin).toBeUndefined();
+    expect(self.pools).toBeUndefined();
     for (const name of parts) expect(self[name], name).toBeUndefined();
     for (const name of ['platformPools', 'paint', 'furniture', 'signalPosts', 'pierSpots'])
       expect(self[name], name).toEqual([]);

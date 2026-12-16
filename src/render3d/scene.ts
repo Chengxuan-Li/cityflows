@@ -334,6 +334,10 @@ const NEAR_BUDGET_MS = { moving: 12, still: 20 };
 /** TASK-523: while only the near square is drawn, how far the aim may move from its centre before
  * the near square is built again round it (its trees reach `NEAR_HALF_M`). */
 const NEAR_MOVE_M = 400;
+/** TASK-523 (close-up first): once the camera stands, how far the aim may lie from the near
+ * square's centre (built round where a move was led to, `aimLead`) before it is built again
+ * round the aim. */
+const NEAR_SETTLE_M = 150;
 /** TASK-523: how far ahead of a moving aim the next near square is built, at most: where the
  * camera will be once it is in, at the speed it moves. Within `NEAR_MOVE_M`, so a camera that
  * stops meanwhile still stands in it. */
@@ -1920,7 +1924,9 @@ export class Scene3D {
         this.dropJob(this.nearJob);
       const drawn = this.detailFocus;
       const whole = !!drawn && drawn.maxX - drawn.minX >= 2 * FOCUS_HALF_M;
-      if (!this.nearJob && (!drawn || off(drawn.centre) > (whole ? FOCUS_MOVE_M : NEAR_MOVE_M)))
+      const still = now - this.cameraMovedMs >= CAMERA_STILL_MS;
+      const move = whole ? FOCUS_MOVE_M : still ? NEAR_SETTLE_M : NEAR_MOVE_M;
+      if (!this.nearJob && (!drawn || off(drawn.centre) > move))
         this.startJob(true, lead, this.focus);
       if (!this.nearJob && !this.wholeJob && !sameBox(this.detailTarget, this.focus))
         this.startJob(false, this.focus.centre, this.focus);
