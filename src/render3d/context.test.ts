@@ -2,7 +2,8 @@ import type { BufferGeometry } from 'three';
 import { expect, it } from 'vitest';
 import type { Vec2 } from '../geo/vec2';
 import type { ContextFeature } from '../schema';
-import { buildContext, facadeKind, facadeKinds } from './context';
+import { buildContext, facadeKind, facadeKinds, hasWindows } from './context';
+import { bareWall, fragmentTail } from './style-looks';
 
 const rectangle = (x: number, y: number, width = 10, depth = 10): Vec2[] => [
   { x, y },
@@ -166,4 +167,130 @@ it('sorts buildings into facade kinds and fits each wall segment its bays', () =
   context.buildings.dispose();
   context.detailedBuildings.dispose();
   context.ground.dispose();
+});
+
+it('gives walls without windows no roof finish', () => {
+  // TASK-523: on a surface without windows, `facade.y` is the model city's roof finish
+  // (roof-finish.ts). A windowless wall carrying its height there read as one: a 10 m shed's
+  // walls drew as a green roof in a colour decoded from the wall's distance along the
+  // facade, near black.
+  const context = buildContext(
+    [
+      { kind: 'area', class: 'building', sub: 'shed', rings: [rectangle(0, 0, 6, 5)] },
+      { kind: 'area', class: 'building', sub: 'garage', rings: [rectangle(20, 0)], levels: 1 },
+      { kind: 'area', class: 'building', sub: 'industrial', rings: [rectangle(40, 0, 30, 20)] },
+      { kind: 'area', class: 'building', sub: 'house', rings: [rectangle(80, 0)], levels: 2 },
+    ],
+    undefined,
+    true,
+    undefined,
+    undefined,
+    false,
+    true,
+    'tile',
+  );
+  const geometry = context.detailedBuildings;
+  const facade = geometry.getAttribute('facade');
+  const info = geometry.getAttribute('windowInfo');
+  const normal = geometry.getAttribute('normal');
+  let windowless = 0,
+    windowed = 0;
+  for (let i = 0; i < facade.count; i++) {
+    if (Math.abs(normal.getY(i)) > 0.01) continue;
+    if (info.getZ(i) > 0) windowed++;
+    else {
+      windowless++;
+      expect(facade.getY(i)).toBe(0);
+    }
+  }
+  // The shed's, garage's and hall's walls have no windows; the house's have.
+  expect(windowless).toBe(6 * (4 + 4 + 4));
+  expect(windowed).toBe(6 * 4);
+  geometry.dispose();
+  context.buildings.dispose();
+  context.ground.dispose();
+});
+
+it('draws no windows on garages, sheds and the other single-storey outbuildings', () => {
+  const building = (sub: string, levels?: number): Extract<ContextFeature, { kind: 'area' }> => ({
+    kind: 'area',
+    class: 'building',
+    sub,
+    rings: [rectangle(0, 0)],
+    ...(levels !== undefined && { levels }),
+  });
+  for (const sub of [
+    'garage',
+    'garages',
+    'shed',
+    'carport',
+    'container',
+    'greenhouse',
+    'shelter',
+    'gazebo',
+    'pavilion',
+    'toilets',
+    'static_caravan',
+  ])
+    expect(hasWindows(building(sub), 3), sub).toBe(false);
+  for (const sub of ['hut', 'cabin', 'allotment_house', 'kiosk', 'outbuilding', 'conservatory'])
+    expect(hasWindows(building(sub), 3), sub).toBe(true);
+  expect(hasWindows(building('house'), 10)).toBe(true);
+  // A hall: windowless with no storeys mapped and walls over 3 m.
+  expect(hasWindows(building('industrial'), 10)).toBe(false);
+  expect(hasWindows(building('industrial'), 3)).toBe(true);
+  expect(hasWindows(building('industrial', 2), 6)).toBe(true);
+});
+
+it('marks the walls without windows apart from gables and roofs, for the seeded styles', () => {
+  // TASK-523: the model city's and the diorama's glass-clad shades are their window grids; a wall
+  // without windows takes grey concrete instead (style-looks.ts bareWall). It knows such a wall
+  // by no pitch and a segment length: a gable or a roof has neither.
+  const context = buildContext(
+    [
+      { kind: 'area', class: 'building', sub: 'garage', rings: [rectangle(0, 0, 6, 5)] },
+      {
+        kind: 'area',
+        class: 'building',
+        sub: 'shed',
+        rings: [rectangle(20, 0, 8, 5)],
+        roof: { shape: 'gabled' },
+      },
+    ],
+    undefined,
+    true,
+    undefined,
+    undefined,
+    false,
+    true,
+    'tile',
+  );
+  const geometry = context.detailedBuildings;
+  const facade = geometry.getAttribute('facade');
+  const info = geometry.getAttribute('windowInfo');
+  const normal = geometry.getAttribute('normal');
+  let bare = 0,
+    other = 0;
+  for (let i = 0; i < facade.count; i++) {
+    expect(info.getZ(i)).toBe(0);
+    if (facade.getW(i) > 0 && Math.abs(normal.getY(i)) < 0.12) bare++;
+    else other++;
+  }
+  // Four walls each, six points a wall; the rest (roofs, the shed's gables) carry no length.
+  expect(bare).toBe(6 * 8);
+  expect(other).toBeGreaterThan(0);
+  for (let i = 0; i < facade.count; i++)
+    if (facade.getW(i) > 0 && !(Math.abs(normal.getY(i)) < 0.12))
+      expect(facade.getY(i)).toBeGreaterThan(0); // a roof: its finish's tone in .w
+  geometry.dispose();
+  context.buildings.dispose();
+  context.ground.dispose();
+  const part = { e: 'building', lambert: true, coloured: true } as const;
+  for (const [look, concrete] of [
+    ['model', 0xaba79f],
+    ['diorama', 0xa9abaa],
+  ] as const) {
+    expect(fragmentTail(look, { ...part, windowed: true })).toContain(bareWall(concrete));
+    expect(fragmentTail(look, { ...part, windowed: false })).not.toContain('bareWall');
+  }
 });

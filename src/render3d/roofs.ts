@@ -14,6 +14,7 @@ import { BufferGeometry, Float32BufferAttribute, ShapeUtils, Vector2 } from 'thr
 import { straightSkeleton, type StraightSkeleton } from '../geo/straight-skeleton';
 import type { Vec2 } from '../geo/vec2';
 import type { ContextFeature, RoofShape } from '../schema';
+import { buildingHeightM, mappedHeightM } from '../render/building-height';
 
 type Area = Extract<ContextFeature, { kind: 'area' }>;
 type Vertex = Vec2 & { h: number };
@@ -502,8 +503,7 @@ function skeletonRoof({ nodes, faces, arcs }: StraightSkeleton, ends: Ends) {
   return { triangles, walls };
 }
 
-const top = (piece: { heightM?: number; levels?: number }) =>
-  piece.heightM ?? (piece.levels === undefined ? undefined : piece.levels * 3);
+const top = mappedHeightM;
 const positive = (ring: Vec2[]) => {
   const open = openRing(ring).map(({ x, y }) => ({ x, y }));
   return area(open) < 0 ? open.reverse() : open;
@@ -593,7 +593,7 @@ export function buildingPieces(feature: Area): Area[] {
 
 /** Display-only building roof; x/east, z/south, y/up, with the building base at zero. */
 export function buildRoof(feature: Area): RoofGeometry {
-  const total = feature.heightM ?? (feature.levels === undefined ? 10 : feature.levels * 3);
+  const total = buildingHeightM(feature);
   const requested = feature.roof?.shape ?? 'flat';
   const rings = feature.rings.map(openRing);
   const box = rectangle(rings[0]!);

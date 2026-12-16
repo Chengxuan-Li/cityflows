@@ -11,6 +11,7 @@ import {
 import type { Vec2 } from '../geo/vec2';
 import type { CompiledCity } from '../network';
 import type { Focus } from '../render/focus';
+import { buildingHeightM } from '../render/building-height';
 import { buildingSeed } from '../render/lighting';
 import { style, type MapPalette } from '../render/style';
 import type { ContextFeature } from '../schema';
@@ -278,7 +279,7 @@ export function* buildFarLayerSteps(
       const base = terrain.groundAt(centre.x, centre.y);
       // As the near buildings (context.ts): an outline from the ground, a part from its own
       // minimum height, up to its height or its storeys'.
-      const total = piece.heightM ?? (piece.levels === undefined ? 10 : piece.levels * 3);
+      const total = buildingHeightM(piece);
       const low = piece === feature ? 0 : Math.min(piece.minHeightM ?? 0, total);
       const ridge = ridgeOf(piece, ring, total);
       const eave = ridge && !ridge.guessed ? total - ridge.roofM : total;

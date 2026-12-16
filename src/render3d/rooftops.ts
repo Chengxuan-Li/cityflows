@@ -17,6 +17,7 @@ import type { RoofRegion } from './roof-finish';
 import { buildingPieces } from './roofs';
 import { finish } from './steps';
 import type { City } from '../schema';
+import { buildingHeightM } from '../render/building-height';
 
 // The diorama style's scene extras (docs/decisions/2026-12-08-map-styles.md): what a flat roof
 // carries, and the signs on a dense street. Parapets along each flat roof's edge, plant boxes,
@@ -301,7 +302,7 @@ export function* rooftopPropsSteps(
     for (const piece of buildingPieces(feature as Area)) {
       if (['roof', 'garage', 'garages', 'shed'].includes(piece.sub ?? '')) continue;
       if (piece.roof?.shape && piece.roof.shape !== 'flat') continue;
-      const heightM = piece.heightM ?? (piece.levels === undefined ? 10 : piece.levels * 3);
+      const heightM = buildingHeightM(piece);
       if (heightM < 6) continue;
       const ring = closed(piece.rings[0]!);
       // Courtyards and light wells: the roof's holes.

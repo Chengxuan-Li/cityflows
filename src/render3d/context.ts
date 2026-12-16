@@ -25,6 +25,7 @@ import { parallelOffset } from '../geo/polyline';
 import { BoxGrid, insideRing } from '../geo/box-grid';
 import type { Vec2 } from '../geo/vec2';
 import type { ContextFeature } from '../schema';
+import { buildingHeightM } from '../render/building-height';
 import { groundSurface, surfaceGrain, type Surface } from '../render/vegetation';
 import { grassGlsl, grassUniforms } from './grass';
 import { COVER_SURFACE, coverGlsl, coverUniforms } from './land-cover';
@@ -111,9 +112,10 @@ export function facadeKind(
   return variant < 0.42 ? 'ribbon' : variant < 0.62 ? 'curtain' : 'stone';
 }
 
-/** `facade`: the kind with the building's variant (kind + 0.9 × variant), the wall's height, and
- * where its wall segment starts along the facade (`windowInfo.x`) and how long it is, so the
- * model city fits a whole number of bays to each wall. Roofs and gables carry the kind alone. */
+/** `facade`: the kind with the building's variant (kind + 0.9 × variant), the wall's height (0
+ * on a wall without windows, where `facade.y` is a roof finish's place), and where its wall
+ * segment starts along the facade (`windowInfo.x`) and how long it is, so the model city fits a
+ * whole number of bays to each wall. Roofs and gables carry the kind alone. */
 function windowInfo(geometry: BufferGeometry, values?: number[], seed = 0, facade?: number[]) {
   const count = geometry.getAttribute('position').count;
   geometry.setAttribute(
@@ -140,10 +142,27 @@ function windowInfo(geometry: BufferGeometry, values?: number[], seed = 0, facad
 
 const variantOf = (seed: number) => (Math.imul(seed, 0x9e3779b1) >>> 0) / 4294967296;
 
-/** Whether a building's walls `wallM` tall have windows: not a shed, a garage, a roof, nor a hall
+/** Kinds whose walls have no windows: canopies, garages, sheds and the like, carports, containers,
+ * greenhouses (all glass), shelters, gazebos, pavilions, toilets and caravans (TASK-523). */
+const windowless = new Set([
+  'roof',
+  'garage',
+  'garages',
+  'shed',
+  'carport',
+  'container',
+  'greenhouse',
+  'shelter',
+  'gazebo',
+  'pavilion',
+  'toilets',
+  'static_caravan',
+]);
+
+/** Whether a building's walls `wallM` tall have windows: not one of the kinds above, nor a hall
  * with no storeys mapped. */
 export const hasWindows = (feature: Building, wallM: number) =>
-  !['roof', 'garage', 'garages', 'shed'].includes(feature.sub ?? '') &&
+  !windowless.has(feature.sub ?? '') &&
   !(feature.sub === 'industrial' && feature.levels === undefined && wallM > 3);
 
 function facade(feature: Building, low: number, high: number, kind = 0) {
@@ -153,6 +172,10 @@ function facade(feature: Building, low: number, high: number, kind = 0) {
   const windows = hasWindows(feature, high - low);
   const levels = feature.levels ?? Math.max(1, Math.floor((high - low) / 3));
   const pitch = windows ? (high - low) / levels : 0;
+  // TASK-523: on a surface without windows `facade.y` is the model city's roof finish
+  // (roof-finish.ts), so a wall without windows carries no height there; read as a finish, it
+  // drew the wall in a colour decoded from `facade.z`, near black.
+  const wallM = windows ? high - low : 0;
   for (let r = 0; r < feature.rings.length; r++) {
     const source = feature.rings[r]!;
     const ring = areaD(source) > 0 === (r === 0) ? source : [...source].reverse();
@@ -171,7 +194,7 @@ function facade(feature: Building, low: number, high: number, kind = 0) {
       ] as const) {
         positions.push(p.x, h, p.y);
         bands.push(u, h - low, pitch);
-        walls.push(kind, high - low, distance, length);
+        walls.push(kind, wallM, distance, length);
       }
       distance += length;
     }
@@ -248,8 +271,7 @@ export function packedFacadeKind(
     y += a.y;
   }
   let heightM = -Infinity;
-  for (const p of pieces)
-    heightM = Math.max(heightM, p.heightM ?? (p.levels === undefined ? 10 : p.levels * 3));
+  for (const p of pieces) heightM = Math.max(heightM, buildingHeightM(p));
   const land = onCommercialLand(x / ring.length, y / ring.length);
   const variant = variantOf(buildingSeed(ring));
   const kind = facadeKind(feature.sub, heightM, Math.abs(area) / 2, land, variant);
@@ -679,9 +701,7 @@ export function* buildContextSteps(
         const minimum = piece.minHeightM ?? (canopy ? 3 : 0);
         const landings =
           isElevator(piece) || towers.has(piece) ? elevatorLandings(piece.rings, walk) : undefined;
-        const total = landings
-          ? elevatorTopM(piece, landings)
-          : (piece.heightM ?? (piece.levels === undefined ? 10 : piece.levels * 3));
+        const total = landings ? elevatorTopM(piece, landings) : buildingHeightM(piece);
         // An outline extrudes from the ground; a part from its own minimum height.
         const low = piece === feature ? 0 : Math.min(minimum, total);
         const geometry = new ExtrudeGeometry(shape(piece.rings), {
