@@ -1,6 +1,6 @@
 import { Color } from 'three';
 import type { Vec2 } from '../geo/vec2';
-import type { City } from '../schema';
+import type { City, RoofShape } from '../schema';
 import type { RoofRegion } from './roof-finish';
 
 // TASK-543: what the Model city's walls are. A building's wall finish and colour, its age and its
@@ -46,6 +46,9 @@ export const styleBits = {
   accent: 131072,
   /** A set-back top storey (`penthouseOf`): its walls glazed floor to ceiling. */
   penthouse: 1048576,
+  /** TASK-546: a retail box (`isBigBox`): cladding, a fascia band in its brand's colour (`accent`,
+   * `bigBoxBrand`), a glazed entrance on its first wall run. */
+  bigBox: 2097152,
 } as const;
 
 /** The street storey: none (as the storeys above), shopfronts under a fascia, or a darker stone
@@ -91,6 +94,13 @@ const colours = {
   shedPanel: [0xc4c0b6, 0xb5b2aa, 0xd6d3ca],
   glass: [0x2f3742, 0x3a4652],
   flatsBase: [0xe9e7e1, 0xdedbd3, 0xd2d0cb, 0xc8c3b8, 0xe4ddd0],
+  /** TASK-546: new houses: white or anthracite render, timber boards, fibre-cement panels. */
+  houseRender: [0xf1efea, 0xe9e7e2, 0xdcdad5, 0x55585b],
+  houseTimber: [0x9c7a55, 0x8a6a4a, 0xb08d68, 0x6e5a48],
+  houseCement: [0x5f6366, 0x7d8285, 0xa3a7a8],
+  /** TASK-546: new sheds' sandwich panels and retail boxes' cladding: pale greys, the odd colour. */
+  shedNew: [0xd6d7d5, 0xc9ccce, 0xe4e3df, 0xb3b8bb, 0x9aa2a8, 0x6f7b84],
+  boxClad: [0xdedcd6, 0xcfd0cf, 0xe8e5de, 0xbfc2c3, 0xa7adb1],
 } satisfies Record<string, number[]>;
 type Palette = keyof typeof colours;
 
@@ -126,6 +136,11 @@ const materialOf: Record<Palette, WallMaterial> = {
   shedMetal: 'metal',
   shedPanel: 'panel',
   glass: 'glass',
+  houseRender: 'render',
+  houseTimber: 'siding',
+  houseCement: 'panel',
+  shedNew: 'metal',
+  boxClad: 'metal',
 };
 
 /** OSM `building:material` values, by the finish they draw as. */
@@ -220,19 +235,30 @@ export const ageOfStyle = (code: number) =>
 
 /** The age guessed from what the map gives (it has no construction dates): a mapped concrete or
  * glass finish; a pitched roof, a dense centre and a small footprint for older; a tall or big
- * flat-roofed block for new; post-war the rest. */
+ * flat-roofed block for new; post-war the rest.
+ *
+ * TASK-546: houses and terraces are new in `newHouseShare` of cases, half of them where the map
+ * gives them a flat roof; sheds and works get a band too (`shedAge`). The city data carries no
+ * `start_date` (the importer keeps no dates), so no date can push a building either way. */
 export function ageOf(
   outline: Outline,
   piece: Pick<Area, 'material'>,
   region: RoofRegion = 'neutral',
 ): Age {
   const sub = outline.sub ?? '';
-  if (bareKinds.has(sub)) return 'none';
+  const shed = industrialKinds.has(sub);
+  if (bareKinds.has(sub) && !shed) return 'none';
   const mapped = piece.material ? mappedMaterial(piece.material) : undefined;
   if (mapped === 'glass') return 'modern';
   if (mapped === 'panel') return 'postwar';
   const u = facadeHash(outline.seed, 5);
-  if (houseKinds.has(sub)) return u < 0.6 ? 'old' : 'postwar';
+  if (shed) return shedAge(outline, mapped, u);
+  if (houseKinds.has(sub)) {
+    const flat = outline.pitched === false;
+    const modern = flat ? 0.5 : outline.pitched === true ? 0.05 : newHouseShare;
+    const old = flat ? (mapped === 'brick' || mapped === 'stone' ? 0.3 : 0.15) : 0.6;
+    return u < old ? 'old' : u < old + modern ? 'modern' : 'postwar';
+  }
   let old = outline.pitched === true ? 0.65 : outline.pitched === false ? 0.15 : 0.4;
   if (outline.built >= 0.4) old += 0.15;
   if (outline.areaM2 > 2000) old *= 0.4;
@@ -252,8 +278,30 @@ export function ageOf(
   return u < old ? 'old' : u < old + modern ? 'modern' : 'postwar';
 }
 
+/** TASK-546: the share of houses and terraces that are new where the map says nothing of their
+ * roof: about one in eight, as a city's housing stock built since 2000 runs. */
+export const newHouseShare = 0.12;
+
+/** TASK-546: a shed's or works' age: older brick halls (more in a dense town, under a mapped
+ * pitched roof or brick walls), post-war concrete and sheet, new sandwich-panel halls (more on the
+ * biggest footprints, the logistics sheds of the last decades). */
+function shedAge(outline: Outline, mapped: WallMaterial | undefined, u: number): Age {
+  let old = outline.pitched === true ? 0.45 : 0.22,
+    modern = outline.pitched === true ? 0.15 : 0.33;
+  if (outline.built >= 0.4) old += 0.15;
+  if (outline.areaM2 > 5000) {
+    old *= 0.5;
+    modern += 0.2;
+  }
+  if (mapped === 'brick' || mapped === 'stone') [old, modern] = [Math.max(old, 0.7), 0.1];
+  if (mapped === 'metal') old = Math.min(old, 0.08);
+  return u < old ? 'old' : u < old + modern ? 'modern' : 'postwar';
+}
+
 /** A building's wall finish and colour: the mapped material and colour where there are, else a
- * pick by its seed from the region's mix; concrete panels on some post-war and new blocks. */
+ * pick by its seed from the region's mix; concrete panels on some post-war and new blocks.
+ * TASK-546: sheds by their age (brick, concrete or sheet, sandwich panels), retail boxes clad, new
+ * houses in render, timber or fibre cement. */
 export function wallFinish(
   outline: Outline,
   piece: Pick<Area, 'colour' | 'material'>,
@@ -266,17 +314,32 @@ export function wallFinish(
   // TASK-544: new flats in pale render or fibre-cement under their accent panels.
   const panels = !house && age !== 'none' && age !== 'old' && facadeHash(outline.seed, 6) < 0.35;
   const shed = industrialKinds.has(outline.sub ?? '');
-  const palette = mapped
+  const v = facadeHash(outline.seed, 8);
+  const palette: Palette = mapped
     ? mappedPalette(mapped, region)
     : shed
-      ? facadeHash(outline.seed, 8) < 0.7
-        ? 'shedMetal'
-        : 'shedPanel'
-      : flats
-        ? 'flatsBase'
-        : panels
-          ? 'panel'
-          : pick(house ? houses[region] : blocks[region], facadeHash(outline.seed, 2));
+      ? age === 'old'
+        ? region === 'slate'
+          ? v < 0.5
+            ? 'brickStock'
+            : 'brickRed'
+          : region === 'shingle'
+            ? 'brickUs'
+            : 'brickRed'
+        : age === 'modern'
+          ? 'shedNew'
+          : v < 0.55
+            ? 'shedMetal'
+            : 'shedPanel'
+      : isBigBox(outline.sub, outline.areaM2, outline.heightM)
+        ? 'boxClad'
+        : flats
+          ? 'flatsBase'
+          : house && age === 'modern'
+            ? pick({ houseRender: 0.5, houseTimber: 0.3, houseCement: 0.2 }, v)
+            : panels
+              ? 'panel'
+              : pick(house ? houses[region] : blocks[region], facadeHash(outline.seed, 2));
   const list = colours[palette];
   const colour =
     (piece.colour ? mutedMapped(piece.colour) : undefined) ??
@@ -290,7 +353,7 @@ export function hasShutters(outline: Outline, age: Age, region: RoofRegion) {
   if (region !== 'tile') return false;
   const sub = outline.sub ?? '';
   const u = facadeHash(outline.seed, 7);
-  if (houseKinds.has(sub)) return u < 0.65;
+  if (houseKinds.has(sub)) return age !== 'modern' && u < 0.65;
   return age === 'old' && mixedKinds.has(sub) && outline.heightM < 20 && u < 0.4;
 }
 
@@ -597,9 +660,33 @@ export const industrialKinds = new Set([
   'storage',
 ]);
 
-/** A retail box: a big low shop hall, flat-roofed in metal with plant on it. */
+/** A retail box: a big low shop hall, flat-roofed in metal with plant on it. TASK-546: a store or
+ * supermarket of 1,000 m² up to 9 m tall is one too (the discount supermarkets of 1,000 to
+ * 1,800 m²); other shops and commercial halls from 2,500 m², as before. */
+const boxKinds = new Set(['retail', 'supermarket', 'mall']);
 export const isBigBox = (sub: string | undefined, areaM2: number, heightM: number) =>
-  shopKinds.has(sub ?? '') && areaM2 >= 2500 && heightM <= 15;
+  (boxKinds.has(sub ?? '') && areaM2 >= 1000 && heightM <= 9) ||
+  (shopKinds.has(sub ?? '') && areaM2 >= 2500 && heightM <= 15);
+
+/** TASK-546: a retail box's entrance on its wall run (`runL` long, the wall `wallH` tall): glazing
+ * `widthM` wide and `heightM` tall in the run's middle under a fascia band `bandM` deep along the
+ * top of every wall. The shader (style-looks.ts) draws them by the same numbers, and rooftops.ts
+ * the canopy over the glazing and the sign over that. */
+export const bigBoxEntrance = (wallH: number, runL: number) => {
+  const bandM = Math.min(1.8, Math.max(1, 0.2 * wallH));
+  return {
+    widthM: Math.min(12, 0.4 * runL),
+    heightM: Math.max(2.4, Math.min(4.2, wallH - bandM - 0.8)),
+    bandM,
+  };
+};
+
+/** TASK-546: a retail box's brand colour, 0 to 7 (red, blue, green, orange, yellow, purple,
+ * teal, charcoal): its fascia band (the shader) and the sign over its entrance (rooftops.ts). */
+export const bigBoxBrand = (seed: number) => Math.floor(facadeHash(seed, 26) * 8);
+export const brandColours = [
+  0xa8382f, 0x2d4f7a, 0x3f6e45, 0xc77a2e, 0xd2a93a, 0x5a3f6b, 0x2f6f6c, 0x3a3d42,
+] as const;
 
 const bareKinds = new Set([
   'roof',
@@ -627,6 +714,8 @@ const bareKinds = new Set([
 export function groundOf(outline: Outline): Ground {
   const sub = outline.sub ?? 'yes';
   if (bareKinds.has(sub)) return 'none';
+  // TASK-546: a retail box draws its own entrance and fascia.
+  if (isBigBox(sub, outline.areaM2, outline.heightM)) return 'none';
   if (shopKinds.has(sub)) return 'shop';
   if (mixedKinds.has(sub) && outline.heightM >= 8) {
     const u = facadeHash(outline.seed, 1);
@@ -635,16 +724,79 @@ export function groundOf(outline: Outline): Ground {
   return 'base';
 }
 
-/** A wall's `uv` in the Model city: its colour and its bits. */
+/** TASK-546: what the Model city's roof guess (guessed-roofs.ts `guessRoof`) may put on a piece:
+ * `mapped` the map gives its shape; `flat` it stays flat (a new block's facade, and its penthouse,
+ * stand on a flat roof); `modern` a new house: flat or mono-pitch mostly; `pitched` the region's
+ * pitched roofs wherever the guess's own kind and size rules allow. */
+export type RoofCall = 'mapped' | 'flat' | 'modern' | 'pitched';
+/** TASK-546: one decision the walls and the roof both read, so they cannot disagree: the age, a
+ * new block's look and the roof call. A mapped pitched roof keeps its roof and the walls never
+ * take the new-flats facade under it (`apartmentStyleOf` sees the mapped roof); where the walls
+ * take that facade the guess keeps the roof flat. */
+export interface BuildingVerdict {
+  age: Age;
+  flats: ApartmentStyle | undefined;
+  roof: RoofCall;
+}
+export function buildingVerdict(
+  outline: Outline,
+  piece: Pick<Area, 'material'> & { roof?: Area['roof'] },
+  region: RoofRegion,
+): BuildingVerdict {
+  const age = ageOf(outline, piece, region);
+  const flats = apartmentStyleOf(outline, age);
+  const roof: RoofCall = mappedRoofShape(piece.roof)
+    ? 'mapped'
+    : flats
+      ? 'flat'
+      : age === 'modern' && houseKinds.has(outline.sub ?? '')
+        ? 'modern'
+        : 'pitched';
+  return { age, flats, roof };
+}
+
+/** TASK-546: the roof shape the map gives, or undefined. The importer files a roof's tags under a
+ * shape even where the map gives none (`flat`, with `roof:material`, `roof:colour`, `roof:height`
+ * or `roof:levels` but no `roof:shape`), and the city data cannot tell that from a mapped flat
+ * roof (a schema change would). What it can tell: a flat roof never carries tiles, slates or
+ * shingles, nor storeys or a height of its own; such a roof is unmapped and its shape is guessed.
+ * A roof with only a colour stays a mapped flat roof. */
+export function mappedRoofShape(roof: Area['roof'] | undefined): RoofShape | undefined {
+  if (!roof?.shape) return undefined;
+  if (
+    roof.shape === 'flat' &&
+    ((roof.material !== undefined && pitchedMaterials.has(roof.material)) ||
+      (roof.levels ?? 0) > 0 ||
+      (roof.heightM ?? 0) > 0.5)
+  )
+    return undefined;
+  return roof.shape;
+}
+const pitchedMaterials = new Set([
+  'roof_tiles',
+  'tile',
+  'tiles',
+  'clay',
+  'ceramic',
+  'slate',
+  'asphalt_shingle',
+  'wood_shingle',
+  'wood',
+  'shingle',
+  'shingles',
+]);
+
+/** A wall's `uv` in the Model city: its colour and its bits. TASK-546: `verdict`, the building's
+ * shared verdict (context.ts gives it; computed here otherwise). */
 export function wallStyle(
   outline: Outline,
-  piece: Pick<Area, 'levels' | 'colour' | 'material'>,
+  piece: Pick<Area, 'levels' | 'colour' | 'material'> & { roof?: Area['roof'] },
   elevated: boolean,
   region: RoofRegion,
   office = false,
+  verdict: BuildingVerdict = buildingVerdict(outline, piece, region),
 ): [number, number] {
-  const age = ageOf(outline, piece, region);
-  const flats = apartmentStyleOf(outline, age);
+  const { age, flats } = verdict;
   const { material, colour } = wallFinish(outline, piece, region, age, !!flats);
   let code =
     styleBits.valid + styleBits.material * wallMaterials[material] + styleBits.age * ages[age];
@@ -662,6 +814,8 @@ export function wallStyle(
       styleBits.apartment +
       styleBits.apartmentVariant * apartmentVariants.indexOf(flats.variant) +
       styleBits.accent * flats.accent;
+  else if (isBigBox(outline.sub, outline.areaM2, outline.heightM))
+    code += styleBits.bigBox + styleBits.accent * bigBoxBrand(outline.seed);
   const x = packStyleX(colour, storeyClass(outline, office, age, !!flats), streetClass(outline));
   return [x + 65536 * 32 * (flats ? flats.tallParity + 2 * +flats.allTall : 0), code];
 }

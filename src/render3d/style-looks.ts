@@ -413,8 +413,9 @@ const modelWallColour = `
       base = wc * (0.96 + 0.08 * sh3);
       brick = 1.0 - step(1.5, wallMat);
       // The glass towers stay glass unless the map gives the walls a finish or they are new flats
-      // (TASK-544).
+      // (TASK-544), nor a retail box's cladding (TASK-546).
       glassy = mod(floor(sCode / 8192.0), 2.0) > 0.5 || mod(floor(sCode / 16384.0), 2.0) > 0.5
+        || mod(floor(sCode / 2097152.0), 2.0) > 0.5
         ? step(6.5, wallMat) : max(glassy, step(6.5, wallMat));
       if (glassy > 0.5) { base = ${vec(0x2f3742)} * (0.94 + 0.12 * sh3); brick = 0.0; }
     }
@@ -441,11 +442,30 @@ const modelWallTexture = `
         base *= mix(1.0, (0.95 + 0.07 * panel) * (1.0 - 0.25 * joint), 1.0 - smoothstep(0.2, 0.5, ej));
         base *= 0.96 + 0.08 * cfNoise(wq * vec2(0.6, 0.25));
       } else if (wallMat < 5.5) {
+        float wAge = mod(floor(sCode / 16.0), 4.0);
+        if (mod(floor(sCode / 2097152.0), 2.0) > 0.5 || (mod(floor(sCode / 512.0), 2.0) > 0.5 && wAge > 2.5)) {
+          // TASK-546: sandwich panels (retail boxes, new sheds): a joint every metre up, a fainter
+          // one every 6 m along, a fine profile in each panel.
+          float pv = wq.y, pu = wq.x / 6.0;
+          float ev = fwidth(pv), eu = fwidth(pu);
+          float joint = max(1.0 - smoothstep(0.012, 0.012 + 1.5 * ev, min(fract(pv), 1.0 - fract(pv))),
+                            0.5 * (1.0 - smoothstep(0.002, 0.002 + 1.5 * eu, min(fract(pu), 1.0 - fract(pu)))));
+          float micro = 0.98 + 0.03 * smoothstep(0.3, 0.7, fract(wq.y / 0.125));
+          base *= mix(1.0, (1.0 - 0.24 * joint) * micro, 1.0 - smoothstep(0.2, 0.5, max(ev, eu * 6.0)));
+        } else {
         // Profiled metal: ribs every 0.2 m, a lit and a shaded flank.
         float ru = wq.x / 0.2;
         float er = fwidth(ru);
         float rib = smoothstep(0.0, 0.5, abs(fract(ru) - 0.5));
         base *= mix(1.0, 0.9 + 0.16 * rib, 1.0 - smoothstep(0.25, 0.6, er));
+        }
+      } else if (mod(floor(sCode / 16.0), 4.0) > 2.5) {
+        // TASK-546: a new house's timber: upright boards 0.14 m wide, each a shade off, dark joints.
+        float lu = wq.x / 0.14;
+        float el = fwidth(lu);
+        float board = cfHash2(vec2(floor(lu), sh));
+        float joint = 1.0 - smoothstep(0.04, 0.04 + 1.5 * el, min(fract(lu), 1.0 - fract(lu)));
+        base *= mix(0.97, (0.9 + 0.16 * board) * (1.0 - 0.3 * joint) * (0.96 + 0.08 * cfNoise(wq * vec2(2.0, 0.3))), 1.0 - smoothstep(0.25, 0.6, el));
       } else {
         // Siding: laps every 0.2 m, a shadow under each.
         float lu = wq.y / 0.2;
@@ -462,25 +482,62 @@ const modelIndustrialWall = `
       float ax = max(fwidth(wq.x), 1e-4), ay = max(fwidth(wq.y), 1e-4);
       float far = smoothstep(0.08, 0.25, max(ax, ay));
       float rh = cfHash2(vec2(floor(vFacade.z * 0.37), sh));
-      // The plinth and the flashing.
+      // TASK-546: its age (facade-style.ts shedAge): 1 an older brick works, 2 post-war concrete
+      // or sheet, 3 a new hall in sandwich panels.
+      float ia = mod(floor(sCode / 16.0), 4.0);
+      bool oldW = ia > 0.5 && ia < 1.5, newW = ia > 2.5;
+      // The plinth (a blue-brick course on older works) and the flashing.
       float plinth = 1.0 - smoothstep(0.6 - ay, 0.6 + ay, wq.y);
-      float flash = smoothstep(wallH - 0.35 - ay, wallH - 0.35 + ay, wq.y);
-      base = mix(base, ${vec(0x9b9892)}, plinth);
+      float flash = smoothstep(wallH - 0.35 - ay, wallH - 0.35 + ay, wq.y) * (oldW ? 0.0 : 1.0);
+      base = mix(base, oldW ? ${vec(0x5a4f49)} : ${vec(0x9b9892)}, plinth);
       base = mix(base, base * 1.12 + 0.03, flash);
-      // A strip of windows high up, in panes of 1.5 m, on runs over 8 m of walls over 5 m.
-      float sTop = wallH - 0.9, sBot = wallH - 1.8;
-      float inRun = smoothstep(1.0 - ax, 1.0 + ax, runU) * (1.0 - smoothstep(runL - 1.0 - ax, runL - 1.0 + ax, runU));
-      float strip = step(8.0, runL) * step(5.0, wallH) * inRun
-        * smoothstep(sBot - ay, sBot + ay, wq.y) * (1.0 - smoothstep(sTop - ay, sTop + ay, wq.y));
-      float pu = fract((runU - 1.0) / 1.5);
-      float mull = 1.0 - smoothstep(0.03, 0.03 + ax / 1.5 * 1.5, min(pu, 1.0 - pu));
-      pane = strip * mix(1.0 - mull, 0.9, far);
-      base = mix(base, ${vec(0x5e6368)}, strip * mull * (1.0 - far));
+      float dTop = 4.5;
+      if (oldW) {
+        // Tall windows of small panes in bays of about 4.5 m, iron glazing bars, a darker brick
+        // arch over each and a stone sill under it.
+        float nb = max(floor(runL / 4.5 + 0.5), 1.0), bw = runL / nb;
+        float bx = (fract(runU / bw) - 0.5) * bw;
+        float ww = min(1.9, bw - 1.2), wb = 1.1, wt = min(wallH - 1.0, 4.6);
+        float inW = step(4.0, runL) * step(2.8, wallH) * step(0.6, ww)
+          * (1.0 - smoothstep(0.5 * ww - ax, 0.5 * ww + ax, abs(bx)))
+          * smoothstep(wb - ay, wb + ay, wq.y) * (1.0 - smoothstep(wt - ay, wt + ay, wq.y));
+        float cols = max(floor(ww / 0.32 + 0.5), 1.0);
+        float gx = fract((bx + 0.5 * ww) / ww * cols), gy = fract((wq.y - wb) / 0.42);
+        float bars = max(1.0 - smoothstep(0.05, 0.05 + 1.5 * ax * cols / ww, min(gx, 1.0 - gx)),
+                         1.0 - smoothstep(0.05, 0.05 + 1.5 * ay / 0.42, min(gy, 1.0 - gy))) * (1.0 - far);
+        pane = inW * mix(1.0 - bars, 0.7, far);
+        base = mix(base, ${vec(0x3f4448)}, inW * bars);
+        float around = step(4.0, runL) * step(0.6, ww) * (1.0 - smoothstep(0.5 * ww + 0.12 - ax, 0.5 * ww + 0.12 + ax, abs(bx)));
+        float arch = around * smoothstep(wt - ay, wt + ay, wq.y) * (1.0 - smoothstep(wt + 0.38 - ay, wt + 0.38 + ay, wq.y));
+        float sillW = around * smoothstep(wb - 0.14 - ay, wb - 0.14 + ay, wq.y) * (1.0 - smoothstep(wb - ay, wb + ay, wq.y));
+        base = mix(base, base * 0.72, arch * (1.0 - far));
+        base = mix(base, ${vec(0xd8d0c0)}, sillW * (1.0 - far));
+        dTop = min(4.0, wb - 0.2 + 3.0);
+      } else {
+        // A strip of windows: high up on post-war walls (panes of 1.5 m); on new ones under the
+        // coloured band along the top, its colour by the wall's seed.
+        float bandH = newW ? min(1.4, max(0.8, 0.12 * wallH)) : 0.0;
+        float bTop = wallH - 0.35, bBot = bTop - bandH;
+        float band = newW ? smoothstep(bBot - ay, bBot + ay, wq.y) * (1.0 - smoothstep(bTop - ay, bTop + ay, wq.y)) : 0.0;
+        float bc = fract(sh * 5.3);
+        base = mix(base, bc < 0.2 ? ${vec(0x2d4f7a)} : bc < 0.4 ? ${vec(0xa8382f)} : bc < 0.55 ? ${vec(0x3f6e45)}
+          : bc < 0.7 ? ${vec(0xc77a2e)} : bc < 0.85 ? ${vec(0x3a3d42)} : ${vec(0x2f6f6c)}, band);
+        float sTop = newW ? bBot - 0.5 : wallH - 0.9, sBot = sTop - (newW ? 1.0 : 0.9);
+        float inRun = smoothstep(1.0 - ax, 1.0 + ax, runU) * (1.0 - smoothstep(runL - 1.0 - ax, runL - 1.0 + ax, runU));
+        float strip = step(8.0, runL) * step(newW ? 6.0 : 5.0, wallH) * inRun
+          * smoothstep(sBot - ay, sBot + ay, wq.y) * (1.0 - smoothstep(sTop - ay, sTop + ay, wq.y));
+        float pu = fract((runU - 1.0) / 1.5);
+        float mull = 1.0 - smoothstep(0.03, 0.03 + ax / 1.5 * 1.5, min(pu, 1.0 - pu));
+        pane = strip * mix(1.0 - mull, 0.9, far);
+        base = mix(base, newW ? ${vec(0x3b4046)} : ${vec(0x5e6368)}, strip * mull * (1.0 - far));
+        dTop = newW ? sBot - 0.4 : 4.5;
+      }
       // Loading doors: 4 m wide, up to 4.5 m tall, every 12 m along a run over 14 m long, on two
-      // runs in five; a door for people to the side of the first.
-      float dh = min(4.5, wallH - 1.2);
-      float doors = step(14.0, runL) * step(rh, 0.4) * step(3.5, wallH);
-      float nd = max(floor((runL - 4.0) / 12.0), 1.0);
+      // runs in five (one door on one older run in four); a door for people to the side of the
+      // first.
+      float dh = min(dTop, wallH - 1.2);
+      float doors = step(14.0, runL) * step(rh, oldW ? 0.25 : 0.4) * step(3.5, wallH);
+      float nd = oldW ? 1.0 : max(floor((runL - 4.0) / 12.0), 1.0);
       float dp = (runL - (nd - 1.0) * 12.0) * 0.5;
       float dk = clamp(floor((runU - dp) / 12.0 + 0.5), 0.0, nd - 1.0);
       float dx = runU - dp - dk * 12.0;
@@ -488,19 +545,64 @@ const modelIndustrialWall = `
       float dFrame = doors * (1.0 - smoothstep(2.18 - ax, 2.18 + ax, abs(dx))) * (1.0 - smoothstep(dh + 0.18 - ay, dh + 0.18 + ay, wq.y)) - door;
       float slats = 0.92 + 0.08 * smoothstep(0.3, 0.7, fract(wq.y / 0.12));
       vec3 shutter = (rh < 0.15 ? ${vec(0x5f7589)} : rh < 0.25 ? ${vec(0xb9b4a6)} : ${vec(0x8d939a)}) * mix(slats, 0.96, far);
+      // An older works' doors: two timber leaves, painted.
+      if (oldW) shutter = (rh < 0.12 ? ${vec(0x2f4a3a)} : ${vec(0x5a3a2a)}) * mix(0.9 + 0.1 * smoothstep(0.4, 0.6, fract(dx / 0.15)), 0.95, far)
+        * (1.0 - 0.5 * (1.0 - smoothstep(0.03, 0.05 + ax, abs(dx))) * (1.0 - far));
       base = mix(base, shutter, door);
+      pane *= 1.0 - door;
       base = mix(base, ${vec(0x3b4046)}, max(dFrame, 0.0) * (1.0 - far));
       // A bumper strip under each door, the dock's.
-      base = mix(base, ${vec(0x26282b)}, doors * (1.0 - smoothstep(2.0, 2.0 + ax, abs(dx))) * (1.0 - smoothstep(0.25, 0.25 + ay, wq.y)) * (1.0 - far));
+      base = mix(base, ${vec(0x26282b)}, (oldW ? 0.0 : 1.0) * doors * (1.0 - smoothstep(2.0, 2.0 + ax, abs(dx))) * (1.0 - smoothstep(0.25, 0.25 + ay, wq.y)) * (1.0 - far));
       float px = dx + 3.4;
       float person = doors * (1.0 - step(0.5, dk)) * (1.0 - smoothstep(0.5 - ax, 0.5 + ax, abs(px))) * (1.0 - smoothstep(2.1 - ay, 2.1 + ay, wq.y));
       base = mix(base, ${vec(0x4a5560)}, person);
+      pane *= 1.0 - person;
       run = floor((runU - 1.0) / 1.5) + vFacade.z * 1.618;
       float cell = fract(sin(dot(vec2(run, sh * 37.0), vec2(12.9898, 78.233))) * 43758.5453);
       float share = mix(0.0, 0.45, smoothstep(0.0, 0.6, styleNight));
       litw = mix(step(cell, share), share, far);
       litCol = mix(${vec(0xe4ecf2)}, ${vec(0xffd9a0)}, step(0.7, cell)) * (0.8 + 0.3 * cell);
       winCol = mix(${vec(0x2b333b)}, ${vec(0x6f8496)}, 0.3);`;
+
+/** TASK-546: a retail box's wall (facade-style.ts bigBox), in the window block of `modelBuilding`,
+ * over its sandwich cladding: a dark plinth, a fascia band in the brand's colour along the top under
+ * a light coping, no windows but the entrance: glazing in the middle of the outline's first wall
+ * run (`bigBoxEntrance`, the same numbers), mullions every 1.5 m, a transom, a pair of sliding
+ * doors. rooftops.ts stands the canopy and the sign over it. Sets the pane and its light. */
+const modelBigBox = `
+      float runU = wq.x - vFacade.z, runL = max(vFacade.w, 0.01), wallH = vFacade.y;
+      float ax = max(fwidth(wq.x), 1e-4), ay = max(fwidth(wq.y), 1e-4);
+      float far = smoothstep(0.08, 0.25, max(ax, ay));
+      float bandM = min(1.8, max(1.0, 0.2 * wallH));
+      float eW = min(12.0, 0.4 * runL), eH = max(2.4, min(4.2, wallH - bandM - 0.8));
+      float brand = mod(floor(sCode / 131072.0), 8.0);
+      vec3 bc = brand < 0.5 ? ${vec(0xa8382f)} : brand < 1.5 ? ${vec(0x2d4f7a)} : brand < 2.5 ? ${vec(0x3f6e45)}
+        : brand < 3.5 ? ${vec(0xc77a2e)} : brand < 4.5 ? ${vec(0xd2a93a)} : brand < 5.5 ? ${vec(0x5a3f6b)}
+        : brand < 6.5 ? ${vec(0x2f6f6c)} : ${vec(0x3a3d42)};
+      float plinth = 1.0 - smoothstep(0.5 - ay, 0.5 + ay, wq.y);
+      base = mix(base, ${vec(0x7d7b77)}, plinth);
+      float cTop = wallH - 0.2;
+      float band = smoothstep(cTop - bandM - ay, cTop - bandM + ay, wq.y) * (1.0 - smoothstep(cTop - ay, cTop + ay, wq.y));
+      base = mix(base, bc, band);
+      base = mix(base, ${vec(0xc9cbcc)}, smoothstep(cTop - ay, cTop + ay, wq.y));
+      float ex = runU - 0.5 * runL;
+      float ent = step(abs(vFacade.z), 0.01) * step(eW + 1.0, runL)
+        * (1.0 - smoothstep(0.5 * eW - ax, 0.5 * eW + ax, abs(ex))) * (1.0 - smoothstep(eH - ay, eH + ay, wq.y));
+      float surround = step(abs(vFacade.z), 0.01) * step(eW + 1.0, runL)
+        * (1.0 - smoothstep(0.5 * eW + 0.25 - ax, 0.5 * eW + 0.25 + ax, abs(ex))) * (1.0 - smoothstep(eH + 0.25 - ay, eH + 0.25 + ay, wq.y)) - ent;
+      float mu = fract((ex + 0.5 * eW) / 1.5);
+      float mull = 1.0 - smoothstep(0.035, 0.035 + 1.5 * ax / 1.5, min(mu, 1.0 - mu));
+      float transom = 1.0 - smoothstep(0.03, 0.03 + ay, abs(wq.y - 2.5));
+      float doors = (1.0 - smoothstep(1.2 - ax, 1.2 + ax, abs(ex))) * (1.0 - step(2.5, wq.y));
+      float meet = (1.0 - smoothstep(0.02, 0.02 + ax, abs(ex))) * doors;
+      float frame = max(max(mull * (1.0 - doors), transom), meet) * (1.0 - far);
+      pane = ent * mix(1.0 - frame, 0.85, far);
+      base = mix(base, ${vec(0x3b4046)}, ent * frame);
+      base = mix(base, ${vec(0x4f5357)}, max(surround, 0.0) * (1.0 - far));
+      run = floor(ex / 1.5);
+      litw = ent * mix(0.05, 0.95, smoothstep(0.1, 0.6, styleNight));
+      litCol = ${vec(0xf6ecda)};
+      winCol = mix(${vec(0x29313a)}, ${vec(0x4d5862)}, 0.35 + 0.2 * smoothstep(0.5, 3.0, wq.y));`;
 
 /** TASK-543: the model city's storeys at a real height, in the window block of `modelBuilding`.
  * The wall (vFacade.y tall) has a street storey `streetH` tall (none yet) and over it `storeys`
@@ -604,9 +706,20 @@ const modelBays = `
         bw = (runL - 1.0) / max(nb, 1.0);
         bx = (fract(bu) - 0.5) * bw;
       }
+      // TASK-546: a new house: wide windows about 3 m apart, two in five floor to ceiling, in thin
+      // dark frames, no fins.
+      bool mhouse = age > 2.5 && mod(floor(sCode / 4096.0), 2.0) > 0.5;
+      if (mhouse) {
+        nb = runL >= 2.0 ? max(floor((runL - 1.0) / 3.0 + 0.5), 1.0) : 0.0;
+        bw = (runL - 1.0) / max(nb, 1.0);
+        bu = (runU - 0.5) / bw;
+        bx = (fract(bu) - 0.5) * bw;
+        ww = min(2.4, bw - 0.8);
+      }
       float sy = (lv - storey) * pz;
       float sill = g ? 0.1 : age < 0.5 ? 0.85 : age < 1.5 ? 0.8 : age < 2.5 ? 1.0 : 0.15;
       float head = g ? pz - 0.12 : age < 0.5 ? pz - 0.6 : age < 1.5 ? pz - 0.45 : age < 2.5 ? pz - 0.55 : pz - 0.3;
+      if (mhouse) sill = cfHash2(vec2(floor(bu), storey) + sh) < 0.4 ? 0.08 : 0.7;
       float ax = max(fwidth(runU), 1e-4), ay = max(fwidth(vWindowInfo.y), 1e-4);
       float bpx = ax / bw;
       far = smoothstep(0.18, 0.42, max(ay / pz, bpx));
@@ -614,7 +727,7 @@ const modelBays = `
       if (age > 1.5) live *= step(0.5, runU) * step(runU, runL - 0.5) * step(1.5, runL);
       float inCol = 1.0 - smoothstep(0.5 * ww - ax, 0.5 * ww + ax, abs(bx));
       float inRow = smoothstep(sill - ay, sill + ay, sy) * (1.0 - smoothstep(head - ay, head + ay, sy));
-      float fw = g ? 0.04 : age < 0.5 ? 0.1 : age < 1.5 ? 0.17 : 0.05;
+      float fw = g ? 0.04 : mhouse ? 0.05 : age < 0.5 ? 0.1 : age < 1.5 ? 0.17 : 0.05;
       float outCol = 1.0 - smoothstep(0.5 * ww + fw - ax, 0.5 * ww + fw + ax, abs(bx));
       float outRow = smoothstep(sill - fw - ay, sill - fw + ay, sy) * (1.0 - smoothstep(head + fw - ay, head + fw + ay, sy));
       pane = mix(inRow * inCol, (head - sill) / pz * ww / bw, far) * live;
@@ -640,6 +753,9 @@ const modelBays = `
         float jv = (1.0 - smoothstep(0.015, 0.015 + ax, abs(abs(bx) - 0.5 * bw))) * spandrel;
         base = mix(base, base * 0.7, max(jh, jv) * detail * 0.8);
         base = mix(base, ${vec(0x8d9196)}, frameMask);
+        frameMask = 0.0;
+      } else if (mhouse) {
+        base = mix(base, ${vec(0x2f3236)}, frameMask);
         frameMask = 0.0;
       } else if (age > 2.5) {
         // New: a fin at each bay's edge, lit on one face, its shadow on the wall beside it; dark
@@ -785,7 +901,8 @@ const modelBase = `
       bool house = mod(floor(sCode / 4096.0), 2.0) > 0.5;
       // A door on most runs of 4.5 m or more, and one in every six bays of a long one.
       bool door = runL > 4.5 && (house ? dh < 0.55 : dh < 0.8) && (bi == doorBay || (!house && runL > 30.0 && mod(bi - doorBay + 60.0, 6.0) < 0.5));
-      float stoneAll = step(0.4, fh);
+      // (TASK-546: a new house has none.)
+      float stoneAll = step(0.4, fh) * (age > 2.5 && house ? 0.0 : 1.0);
       float plinth = 1.0 - smoothstep(0.55 - ay, 0.55 + ay, sy);
       vec3 stone = mix(${vec(0x8d867b)}, ${vec(0xa39a8b)}, fract(fh * 7.7));
       base = mix(base, stone * (0.95 + 0.1 * cfNoise(vec2(runU, sy) * 0.7)), stoneAll * (1.0 - pane));
@@ -1027,6 +1144,29 @@ const modelRoofFinish = `vec3 rc = vec3(floor(vFacade.z / 65536.0), mod(floor(vF
       base = rc * (1.0 + 0.5 * grid * (1.0 - smoothstep(0.2, 0.5, ec)));
       base = mix(base, ${vec(0xa9adb2)}, pf * (1.0 - smoothstep(0.3, 0.6, e)) + 0.1 * smoothstep(0.3, 0.6, e));
       base = mix(base, ${vec(0x4f6a86)}, 0.2 * smoothstep(0.4, 1.0, sw.y));
+    } else if (fin > 14.5) {
+      // TASK-546: a roof terrace: concrete pavers 0.6 m square, each a shade off, with dark joints;
+      // or timber decking, boards 0.145 m wide along the building (the tone) with gaps between.
+      if (fin < 15.5) {
+        vec2 pq = wp.xz / 0.6;
+        float ep = max(fwidth(pq.x), fwidth(pq.y));
+        float near = 1.0 - smoothstep(0.15, 0.4, ep);
+        vec2 f2 = min(fract(pq), 1.0 - fract(pq));
+        float joint = 1.0 - smoothstep(0.015, 0.015 + 1.5 * ep, min(f2.x, f2.y));
+        float slabT = cfHash2(floor(pq) + rt * 53.0);
+        base *= mix(0.97, (0.93 + 0.12 * slabT) * (1.0 - 0.3 * joint), near);
+        base *= 0.95 + 0.1 * wpatch;
+      } else {
+        float ra = rt * 3.14159265;
+        vec2 along = vec2(cos(ra), sin(ra));
+        float bu = dot(wp.xz, vec2(-along.y, along.x)) / 0.145, bv = dot(wp.xz, along) / 2.4;
+        float eb = fwidth(bu);
+        float near = 1.0 - smoothstep(0.2, 0.5, eb);
+        float gap = 1.0 - smoothstep(0.06, 0.06 + 1.5 * eb, min(fract(bu), 1.0 - fract(bu)));
+        float boardT = cfHash2(vec2(floor(bu), floor(bv + 0.5 * mod(floor(bu), 2.0))) + rt * 29.0);
+        float grain = 0.95 + 0.1 * cfNoise(vec2(bu * 0.5, bv * 8.0));
+        base *= mix(0.92, (0.88 + 0.2 * boardT) * grain * (1.0 - 0.45 * gap), near);
+      }
     } else if (fin > 13.5) {
       // TASK-543: trapezoidal metal sheet, ribs every 0.3 m: down the fall line on a slope; on a
       // flat roof along the building's long side (the tone, a fraction of a half turn). Each rib's
@@ -1137,7 +1277,10 @@ const modelBuilding: Code = (_p, { windowed }) => `vec3 sv = vColor.rgb;
     } else if (!g) {
       base *= 1.0 + 0.04 * (cfNoise(wq * 0.8) - 0.5);
     }
-    if (mod(floor(sCode / 512.0), 2.0) > 0.5) {
+    if (mod(floor(sCode / 2097152.0), 2.0) > 0.5) {
+      float storey = 0.0, run = 0.0;
+      ${modelBigBox}
+    } else if (mod(floor(sCode / 512.0), 2.0) > 0.5) {
       float storey = 0.0, run = 0.0;
       ${modelIndustrialWall}
     } else if (vWindowInfo.z > 0.0) {

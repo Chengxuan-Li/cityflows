@@ -3,9 +3,26 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { buildingSeed } from '../render/lighting';
 import type { City, RoofShape } from '../schema';
 import type { RoofSource } from './context';
-import { ageOfStyle, boxCorners, industrialKinds, penthouseOf, styleBits } from './facade-style';
+import {
+  ageOfStyle,
+  boxCorners,
+  industrialKinds,
+  mappedRoofShape,
+  penthouseOf,
+  styleBits,
+  type Age,
+  type BuildingVerdict,
+} from './facade-style';
 import { Parts, roofAccessories } from './roof-accessories';
-import { finishFacade, greenRoofOf, roofFinish, type RoofRegion } from './roof-finish';
+import {
+  finishFacade,
+  greenRoofOf,
+  penthouseRoofFinish,
+  roofFinish,
+  sawtoothFinish,
+  terraceFinish,
+  type RoofRegion,
+} from './roof-finish';
 import { roofPlanKey, type ModelRoofInfo } from './rooftops';
 import { buildRoof } from './roofs';
 
@@ -80,19 +97,32 @@ const regionPitch: Record<RoofRegion, number> = {
   neutral: 0.42,
 };
 
-/** The roof a piece is given, or undefined to keep it flat: one outline, 30 to 450 m�, at most
+/** The roof a piece is given, or undefined to keep it flat: one outline, 30 to 450 m², at most
  * 20 m tall, no roof shape in the map, not a hall or civic building; 85% of those, by the
  * outline's own hash so the choice holds across rebuilds.
  *
  * TASK-541: the shape follows the footprint, the height and the region: a lean-to on a narrow low
  * annex, a pyramid on a small square-ish one, a mansard on some of the tall deep ones, and the
  * region's mix of gabled, hipped, half-hipped and gambrel roofs on the rest. The pitch follows the
- * depth, as before, at the region's slope. */
-export function guessRoof(piece: Area, region: RoofRegion = 'neutral') {
-  if (piece.roof?.shape || piece.rings.length !== 1 || flatKinds.has(piece.sub ?? '')) return;
-  const ring = piece.rings[0]!;
+ * depth, as before, at the region's slope.
+ *
+ * TASK-546: `verdict`, the building's shared verdict (facade-style.ts `buildingVerdict`): a piece
+ * whose walls are new flats keeps its roof flat; a new house is mostly flat or mono-pitch; older
+ * apartment blocks in tile and slate regions take pitched roofs as `residential` ones do, and older
+ * courtyard blocks a ring roof (`courtyardRoof`); older sheds a low gable. One-storey buildings
+ * under 4 m take low roofs (`lowRoof`). A mapped `roof:material` or `roof:colour` without a
+ * mapped shape no longer counts as a flat roof where the city data can tell (`mappedRoofShape`). */
+export function guessRoof(
+  piece: Area,
+  region: RoofRegion = 'neutral',
+  verdict?: Pick<BuildingVerdict, 'age' | 'roof'>,
+) {
+  if (mappedRoofShape(piece.roof) || verdict?.roof === 'flat' || verdict?.roof === 'mapped') return;
+  const sub = piece.sub ?? '';
   const heightM = piece.heightM ?? (piece.levels === undefined ? 10 : piece.levels * 3);
-  if (heightM > 20 || heightM < 4) return;
+  if (piece.rings.length !== 1)
+    return verdict ? courtyardRoof(piece, region, verdict.age, heightM) : undefined;
+  const ring = piece.rings[0]!;
   let area = 0,
     longest = 0;
   for (let i = 0; i < ring.length; i++) {
@@ -102,23 +132,41 @@ export function guessRoof(piece: Area, region: RoofRegion = 'neutral') {
     longest = Math.max(longest, Math.hypot(b.x - a.x, b.y - a.y));
   }
   area = Math.abs(area) / 2;
-  if (area < 30 || area > 450 || longest < 4) return;
   const seed = buildingSeed(ring);
+  if (heightM < 4 && !houseLike(sub, area))
+    return lowRoof(sub, area, longest, heightM, region, seed);
+  // Older blocks of flats in the tile and slate regions, as `residential` ones; older sheds.
+  const oldBlock =
+    blockKinds.has(sub) && verdict?.age === 'old' && (region === 'tile' || region === 'slate');
+  const oldShed = industrialKinds.has(sub) && verdict?.age === 'old';
+  if (flatKinds.has(sub) && !oldBlock && !oldShed) return;
+  if (heightM > (oldBlock ? 25 : oldShed ? 15 : 20) || heightM < 2.4) return;
+  if (area < 30 || area > (oldBlock ? 1500 : oldShed ? 3000 : 450) || longest < 4) return;
   const pick = hash(seed * 0.013);
-  if (pick > 0.85) return;
+  if (pick > (oldBlock ? 0.7 : oldShed ? 0.75 : 0.85)) return;
   // The depth is the area over the longest edge, roughly; the aspect, the longest edge over it.
   const depth = Math.min(area / longest, longest);
+  if (oldShed && depth > 30) return;
   const aspect = longest / depth;
   const u = hash(seed * 0.029 + 0.5);
-  const shape: Shape =
-    area < 90 && heightM <= 7 && aspect >= 1.6 && u < 0.55
-      ? 'skillion'
-      : aspect < 1.3 && area < 160 && u < 0.45
-        ? 'pyramidal'
-        : heightM >= 12 && area >= 150 && u < mansardShare[region]
-          ? 'mansard'
-          : weighted(regionShapes[region], hash(seed * 0.041 + 0.3));
-  const slope = regionPitch[region] * (0.9 + 0.2 * hash(seed * 0.057 + 0.7));
+  // A new house: flat on two in five (kept), a lean-to on a third, a low gable on the rest.
+  const modern = verdict?.roof === 'modern';
+  if (modern && u < 0.4) return;
+  const shape: Shape = oldShed
+    ? 'gabled'
+    : modern
+      ? u < 0.75
+        ? 'skillion'
+        : 'gabled'
+      : area < 90 && heightM <= 7 && aspect >= 1.6 && u < 0.55
+        ? 'skillion'
+        : aspect < 1.3 && area < 160 && u < 0.45
+          ? 'pyramidal'
+          : heightM >= 12 && area >= 150 && u < mansardShare[region]
+            ? 'mansard'
+            : weighted(regionShapes[region], hash(seed * 0.041 + 0.3));
+  const slope =
+    regionPitch[region] * (0.9 + 0.2 * hash(seed * 0.057 + 0.7)) * (modern || oldShed ? 0.6 : 1);
   // A lean-to at some 15 degrees over the whole depth; a mansard about a storey and a half; a
   // gambrel's steep lower slopes a little taller than a gable over the same depth.
   const roofM =
@@ -128,8 +176,107 @@ export function guessRoof(piece: Area, region: RoofRegion = 'neutral') {
         ? Math.min(4.5, Math.max(2.8, depth * 0.33))
         : Math.min(
             shape === 'gambrel' ? 6.5 : 6,
-            Math.max(2, depth * slope * (shape === 'gambrel' ? 1.1 : 1)),
+            Math.max(oldShed ? 1.5 : 2, depth * slope * (shape === 'gambrel' ? 1.1 : 1)),
           );
+  return { shape, roofM, heightM, seed };
+}
+
+/** TASK-546: residential blocks, for the older ones' pitched and ring roofs. */
+const blockKinds = new Set(['apartments', 'residential']);
+/** TASK-546: one-storey buildings that take a house's roof: houses, bungalows, farm buildings, and
+ * untagged ones of 60 m² or more; the rest (garages, sheds, huts, kiosks) take `lowRoof`. */
+const houseLike = (sub: string, area: number) =>
+  [
+    'house',
+    'detached',
+    'semidetached_house',
+    'terrace',
+    'bungalow',
+    'farm',
+    'residential',
+  ].includes(sub) ||
+  (['yes', ''].includes(sub) && area >= 60);
+const lowKinds = new Set([
+  'garage',
+  'garages',
+  'shed',
+  'hut',
+  'cabin',
+  'kiosk',
+  'allotment_house',
+  'service',
+  'toilets',
+  'yes',
+  '',
+]);
+/** TASK-546: the low roofs on garages, sheds, huts and kiosks by region (flat, a low gable, a
+ * lean-to): North America's sheds are mostly gabled, the neutral region's small boxes mostly flat
+ * (it holds the flat-roofed south and east), central Europe and Britain between. */
+const lowShares: Record<RoofRegion, { flat: number; gabled: number }> = {
+  tile: { flat: 0.45, gabled: 0.3 },
+  slate: { flat: 0.5, gabled: 0.25 },
+  shingle: { flat: 0.2, gabled: 0.6 },
+  neutral: { flat: 0.75, gabled: 0.1 },
+};
+function lowRoof(
+  sub: string,
+  area: number,
+  longest: number,
+  heightM: number,
+  region: RoofRegion,
+  seed: number,
+) {
+  if (!lowKinds.has(sub) || area < 8 || area > 120 || heightM < 2) return;
+  const u = hash(seed * 0.067 + 0.1);
+  const { flat, gabled } = lowShares[region];
+  if (u < flat) return;
+  const depth = Math.min(area / longest, longest);
+  // A row of garages takes a lean-to, never a gable; a kiosk a low hip.
+  const shape: Shape =
+    u < flat + gabled && sub !== 'garages' ? (sub === 'kiosk' ? 'hipped' : 'gabled') : 'skillion';
+  const roofM =
+    shape === 'skillion'
+      ? Math.min(0.9, Math.max(0.3, depth * 0.15))
+      : Math.min(1.6, Math.max(0.6, depth * 0.25));
+  return { shape, roofM, heightM, seed };
+}
+
+/** TASK-546: a ring roof over a courtyard block (an outline with holes): hipped along the ring
+ * (the straight skeleton of roofs.ts), or a mansard in the slate region where the wings are 8 m
+ * deep or more and the block 12 m tall. Residential and untagged blocks of 6 to 25 m and up to
+ * 12,000 m²; older ones on four in five, post-war ones on two in five, half as often outside the
+ * tile and slate regions; none where the verdict makes the walls new. */
+function courtyardRoof(piece: Area, region: RoofRegion, age: Age, heightM: number) {
+  if (!['apartments', 'residential', 'yes', ''].includes(piece.sub ?? '')) return;
+  if (heightM < 6 || heightM > 25 || (age !== 'old' && age !== 'postwar')) return;
+  let area = 0,
+    perimeter = 0;
+  piece.rings.forEach((ring, r) => {
+    let a = 0;
+    for (let i = 0; i < ring.length; i++) {
+      const p = ring[i]!,
+        q = ring[(i + 1) % ring.length]!;
+      a += p.x * q.y - q.x * p.y;
+      perimeter += Math.hypot(q.x - p.x, q.y - p.y);
+    }
+    area += (r === 0 ? 1 : -1) * Math.abs(a / 2);
+  });
+  if (area < 200 || area > 12000) return;
+  const seed = buildingSeed(piece.rings[0]!);
+  const share = (age === 'old' ? 0.8 : 0.4) * (region === 'tile' || region === 'slate' ? 1 : 0.5);
+  if (hash(seed * 0.013) >= share) return;
+  // The wings' depth: the area over half the outer and inner walls together.
+  const depth = (2 * area) / perimeter;
+  if (depth < 6) return;
+  const shape: Shape =
+    region === 'slate' && depth >= 8 && heightM >= 12 && hash(seed * 0.029 + 0.5) < 0.45
+      ? 'mansard'
+      : 'hipped';
+  const slope = regionPitch[region] * (0.9 + 0.2 * hash(seed * 0.057 + 0.7));
+  const roofM =
+    shape === 'mansard'
+      ? Math.min(4.5, Math.max(2.8, depth * 0.33))
+      : Math.min(5.5, Math.max(2.5, depth * slope));
   return { shape, roofM, heightM, seed };
 }
 
@@ -143,7 +290,7 @@ function weighted<T extends string>(weights: Partial<Record<T, number>>, u: numb
 /** The guessed roof over `source`'s piece, as the model city draws it (and lays snow on it), on
  * the piece's base: its roof and gable walls, or undefined where the piece keeps its flat roof. */
 export function guessedRoof(source: RoofSource, region: RoofRegion) {
-  const guess = guessRoof(source.piece, region);
+  const guess = guessRoof(source.piece, region, source.verdict);
   if (!guess) return undefined;
   const built = buildRoof({
     ...source.piece,
@@ -163,13 +310,23 @@ export function guessedRoof(source: RoofSource, region: RoofRegion) {
 /** The finish of the roof over `source` in the model city: by its outline's seed, so a building's
  * parts share one. */
 export const finishOf = (source: RoofSource, shape: RoofShape, region: RoofRegion) =>
-  roofFinish(
-    source.piece,
-    shape,
-    region,
-    buildingSeed(source.outline.rings[0]!),
-    source.style ? ageOfStyle(source.style[1]) : undefined,
-  );
+  // TASK-546: a penthouse's block has a roof terrace round it (as context.ts draws it).
+  shape === 'flat' && penthouseAt(source)
+    ? terraceFinish(source.piece.rings[0]!, buildingSeed(source.outline.rings[0]!))
+    : roofFinish(
+        source.piece,
+        shape,
+        region,
+        buildingSeed(source.outline.rings[0]!),
+        source.style ? ageOfStyle(source.style[1]) : undefined,
+      );
+
+/** TASK-544: the penthouse on `source`'s roof (facade-style.ts `penthouseOf`), if it has one: a
+ * whole outline, not a part, with a new block's style. */
+export const penthouseAt = (source: RoofSource) =>
+  source.piece === source.outline && source.style
+    ? penthouseOf(source.piece.rings, source.topM, source.flats)
+    : undefined;
 
 const pitchedShapes = new Set<RoofShape>([
   'gabled',
@@ -219,6 +376,7 @@ export function modelRoof(
     triangles = guessed.built.roof.getAttribute('position').array;
     shape = guessed.built.shape;
   } else if (piece.roof && pitchedShapes.has(piece.roof.shape) && piece.sub !== 'roof') {
+    // (A mapped pitched shape: mappedRoofShape keeps every pitched one.)
     const built = buildRoof(source.roof);
     built.infill.dispose();
     if (built.shape !== 'flat' && !built.fallbackReason) {
@@ -229,6 +387,8 @@ export function modelRoof(
   }
   if (triangles && shape) {
     parts.seed = buildingSeed(piece.rings[0]!);
+    // TASK-546: nothing on the low roofs of huts and garages under 40 m².
+    const small = !!guessed && guessed.guess.heightM < 4 && ringArea(piece.rings[0]!) < 40;
     const placed = roofAccessories(
       {
         triangles,
@@ -237,7 +397,7 @@ export function modelRoof(
         seed: parts.seed,
         finish: finishFacade(0, finishOf(source, shape, region)),
         sun,
-        density: 1,
+        density: small ? 0 : 1,
       },
       region,
       parts,
@@ -251,9 +411,10 @@ export function modelRoof(
  * gives no roof shape: a near-rectangular single outline (filling 97 % of its bounding rectangle),
  * at least 1,200 m² and 20 m each way, 5 to 20 m tall; one in three such. Its teeth repeat along
  * the rectangle's side nearer north-south, every 7 to 9 m, the glazing facing away from the sun.
- * Undefined for any other piece. */
-export function sawtoothOf(piece: Area, sun: 1 | -1 = 1) {
-  if (piece.roof?.shape && piece.roof.shape !== 'flat') return;
+ * Undefined for any other piece. TASK-546: by the shed's `age` where it is known: half the older
+ * works, a third of the post-war ones, one new shed in twelve. */
+export function sawtoothOf(piece: Area, sun: 1 | -1 = 1, age?: Age) {
+  if ((mappedRoofShape(piece.roof) ?? 'flat') !== 'flat') return;
   if (piece.rings.length !== 1 || !industrialKinds.has(piece.sub ?? '')) return;
   const heightM = piece.heightM ?? (piece.levels === undefined ? 10 : piece.levels * 3);
   if (heightM < 5 || heightM > 20) return;
@@ -271,7 +432,7 @@ export function sawtoothOf(piece: Area, sun: 1 | -1 = 1) {
   area = Math.abs(area) / 2;
   if (area < 1200) return;
   const seed = buildingSeed(ring);
-  if (hash(seed * 0.071 + 0.2) > 0.34) return;
+  if (hash(seed * 0.071 + 0.2) > (age === 'old' ? 0.5 : age === 'modern' ? 0.08 : 0.34)) return;
   const u = { x: Math.cos(angle), y: Math.sin(angle) },
     v = { x: -u.y, y: u.x };
   let u0 = Infinity,
@@ -354,7 +515,7 @@ function sawtoothGeometry(saw: NonNullable<ReturnType<typeof sawtoothOf>>, y: nu
 function attributes(
   geometry: BufferGeometry,
   seed: number,
-  facade: number[],
+  facade: readonly number[],
   style?: readonly [number, number],
 ) {
   const g = geometry.index ? geometry.toNonIndexed() : geometry;
@@ -398,7 +559,7 @@ function penthouseGeometry(
   box: NonNullable<ReturnType<typeof penthouseOf>>,
   y: number,
   style: readonly [number, number],
-  finish: number[],
+  finish: readonly number[],
   seed: number,
 ) {
   const code = style[1];
@@ -448,7 +609,8 @@ function penthouseGeometry(
   const uv = new Float32Array(count * 2);
   for (let i = 0; i < count; i++) uv.set([style[0], walled], i * 2);
   wallGeometry.setAttribute('uv', new Float32BufferAttribute(uv, 2));
-  // The slab: its top in the roof's finish, its edges a pale render.
+  // The slab: its top in its own roof's finish (TASK-546: `penthouseRoofFinish`), its edge a dark
+  // metal fascia under the coping (rooftops.ts stands the upstand on it).
   const slab = { ...box, w: box.w + 0.7, d: box.d + 0.7 };
   const top = boxCorners(slab);
   const y0 = y + h,
@@ -477,11 +639,12 @@ function penthouseGeometry(
   return [
     colourOf(wallGeometry, style[0]),
     attributes(plain(roofPositions), seed, finish),
-    attributes(plain([...edgePositions, ...under]), seed, [0, 0, 0, 0], [packedPale, render]),
+    attributes(plain([...edgePositions, ...under]), seed, [0, 0, 0, 0], [packedFascia, render]),
   ];
 }
-/** A pale render for the slab's edges, packed as the walls' style carries colours. */
-const packedPale = (((0xe6 >> 3) & 31) << 11) + (((0xe3 >> 2) & 63) << 5) + ((0xdc >> 3) & 31);
+/** TASK-546: an anthracite metal fascia for the slab's edges (it was a pale render), packed as the
+ * walls' style carries colours. */
+const packedFascia = (((0x4f >> 3) & 31) << 11) + (((0x53 >> 2) & 63) << 5) + ((0x57 >> 3) & 31);
 
 /** The vertex colour other styles would draw for walls in `packed` (5, 6 and 5 bits). */
 function colourOf(g: BufferGeometry, packed: number) {
@@ -536,31 +699,34 @@ export function guessedRoofs(
     if (Math.hypot(c.x - focus.x, c.y - focus.y) > radiusM) continue;
     // TASK-544: what the roof props need to know of a flat roof (rooftops.ts).
     const flat = !source.piece.roof?.shape || source.piece.roof.shape === 'flat';
+    // TASK-544: a penthouse on a new block's flat roof; the roof props keep clear of it. TASK-546:
+    // the roof round it is a terrace, never green.
+    const penthouse = flat ? penthouseAt(source) : undefined;
     const info: ModelRoofInfo | undefined = flat
       ? {
           finish: finishOf(source, 'flat', region).finish,
-          green: source.style
-            ? greenRoofOf(
-                source.piece,
-                ringArea(source.piece.rings[0]!),
-                ageOfStyle(source.style[1]),
-                region,
-                buildingSeed(source.outline.rings[0]!),
-              )
-            : undefined,
+          green:
+            source.style && !penthouse
+              ? greenRoofOf(
+                  source.piece,
+                  ringArea(source.piece.rings[0]!),
+                  ageOfStyle(source.style[1]),
+                  region,
+                  buildingSeed(source.outline.rings[0]!),
+                )
+              : undefined,
           newer: !!source.style && ageOfStyle(source.style[1]) === 'modern',
         }
       : undefined;
     if (info) roofInfo.set(roofPlanKey(source.piece.rings[0]!, source.topM), info);
-    const saw = sawtoothOf(source.piece, sun);
+    const saw = sawtoothOf(source.piece, sun, source.verdict?.age);
     if (saw) {
       // TASK-543: a sawtooth on the shed's flat roof, its slopes in the shed roof's finish (the
       // ribs down the slope), its glazing in panes.
       const { metal, glass, panes } = sawtoothGeometry(saw, source.base + source.topM);
-      const finish = finishOf(source, 'skillion', region);
-      geometries.push(
-        attributes(metal, saw.seed, finishFacade(0, { ...finish, finish: 'ribbed' })),
-      );
+      // TASK-546: a mapped roof:material is the slopes' finish; ribbed metal otherwise.
+      const finish = sawtoothFinish(source.piece, region, buildingSeed(source.outline.rings[0]!));
+      geometries.push(attributes(metal, saw.seed, finishFacade(0, finish)));
       const glazing = attributes(
         glass,
         saw.seed,
@@ -572,13 +738,13 @@ export function guessedRoofs(
       count++;
       continue;
     }
-    // TASK-544: a penthouse on a new block's flat roof; the roof props keep clear of it.
-    const penthouse =
-      source.piece === source.outline && source.style
-        ? penthouseOf(source.piece.rings, source.topM, source.flats)
-        : undefined;
     if (penthouse) {
-      const finish = finishFacade(0, finishOf(source, 'flat', region));
+      const top = penthouseRoofFinish(
+        region,
+        buildingSeed(source.outline.rings[0]!),
+        (penthouse.w + 0.7) * (penthouse.d + 0.7),
+      );
+      const finish = finishFacade(0, top);
       geometries.push(
         ...penthouseGeometry(
           penthouse,
@@ -588,7 +754,10 @@ export function guessedRoofs(
           buildingSeed(source.outline.rings[0]!),
         ),
       );
-      if (info) info.penthouse = penthouse;
+      if (info) {
+        info.penthouse = penthouse;
+        info.penthouseRoof = top.finish;
+      }
       continue;
     }
     const roof = modelRoof(source, region, sun, accessories, focus);

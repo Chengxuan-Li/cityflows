@@ -13,8 +13,18 @@ import {
   Vector3,
   type BufferGeometry,
 } from 'three';
-import { industrialKinds, isBigBox } from './facade-style';
+import { wallRuns } from './context';
+import {
+  bigBoxBrand,
+  bigBoxEntrance,
+  boxCorners,
+  brandColours,
+  industrialKinds,
+  isBigBox,
+  penthouseM,
+} from './facade-style';
 import { accessoryRadiusM } from './guessed-roofs';
+import { buildingSeed } from '../render/lighting';
 import { solarShare, type FinishName, type RoofRegion } from './roof-finish';
 import { buildingPieces } from './roofs';
 import type { City } from '../schema';
@@ -262,6 +272,8 @@ export interface ModelRoofInfo {
   green: 'extensive' | 'intensive' | undefined;
   newer: boolean;
   penthouse?: { x: number; y: number; angle: number; w: number; d: number };
+  /** TASK-546: the penthouse's own roof's finish (roof-finish.ts `penthouseRoofFinish`). */
+  penthouseRoof?: FinishName;
 }
 /** TASK-544: the big plant on a large flat roof in the model city: offices, shops and sheds of
  * 1,200 m² or more, other non-residential roofs of 3,000 m² or more. A plant room on most, one
@@ -321,6 +333,15 @@ export function itemsOverlap(a: RoofItem, b: RoofItem, gap: number) {
 export const roofPlanKey = (ring: readonly P[], heightM: number) =>
   `${ring[0]!.x.toFixed(2)},${ring[0]!.y.toFixed(2)},${ring.length},${heightM}`;
 
+/** TASK-546: a penthouse's slab (its walls and a 0.35 m overhang all round, as guessed-roofs.ts
+ * builds it) as a closed ring, and the key of its own roof's plan, on a block `heightM` tall. */
+export const penthouseSlab = (box: { x: number; y: number; angle: number; w: number; d: number }) =>
+  closed(boxCorners({ ...box, w: box.w + 0.7, d: box.d + 0.7 }));
+export const penthousePlanKey = (
+  box: { x: number; y: number; angle: number; w: number; d: number },
+  heightM: number,
+) => roofPlanKey(penthouseSlab(box), heightM + penthouseM);
+
 /** Roof props and signs for the buildings within `radiusM` of `focus`: the group, `setNight`
  * (0 day, 1 night) to light the signs, its disposer, and the plans of the roofs with props.
  * TASK-541: `model`, the model city's kit: skylights and the odd solar array as well, and water
@@ -362,6 +383,166 @@ export function rooftopProps(
   const up = (x: number, y: number, z: number) => new Vector3(x, y, z);
   const plans = new Map<string, RoofPlan>();
 
+  /** TASK-546: a penthouse's own roof (guessed-roofs.ts builds it on the terrace, `info`): a dark
+   * metal coping upstand round its slab, a lift overrun where the slab is big enough, a small air
+   * conditioner or two and vent pipes, and solar rows by the block's share (`solarShare`) unless
+   * the roof is green; a plan of its own, inside the clearance rule. */
+  const penthouseRoof = (
+    info: ModelRoofInfo,
+    heightM: number,
+    roofY: number,
+    blockArea: number,
+    sub: string | undefined,
+  ) => {
+    const box = info.penthouse!;
+    const slab = { ...box, w: box.w + 0.7, d: box.d + 0.7 };
+    const ring = penthouseSlab(box);
+    const corners = ring.slice(0, 4);
+    const y = roofY + penthouseM;
+    const plan: RoofPlan = { ring, holes: [], parapetM: 0.3, items: [] };
+    plans.set(penthousePlanKey(box, heightM), plan);
+    let k = box.x * 0.37 + box.y * 0.73 + heightM;
+    const rand = () => hash(k++);
+    for (let i = 0; i < 4; i++) {
+      const a = corners[i]!,
+        b = corners[(i + 1) % 4]!;
+      const l = Math.hypot(b.x - a.x, b.y - a.y);
+      const n = { x: (box.x - (a.x + b.x) / 2) / l, y: (box.y - (a.y + b.y) / 2) / l };
+      const m = Math.hypot(n.x, n.y) || 1;
+      blocks.add(
+        up((a.x + b.x) / 2 + (n.x / m) * 0.12, y, (a.y + b.y) / 2 + (n.y / m) * 0.12),
+        -Math.atan2(b.y - a.y, b.x - a.x),
+        up(l, 0.3, 0.24),
+        0x4f5357,
+      );
+    }
+    const ux = Math.cos(box.angle),
+      uy = -Math.sin(box.angle);
+    const vx = Math.sin(box.angle),
+      vy = Math.cos(box.angle);
+    // A spot on the slab, `clear` in from its edges: along and across the penthouse.
+    const spot = (clear: number) => {
+      const s = (rand() - 0.5) * Math.max(0, slab.w - 2 * clear),
+        t = (rand() - 0.5) * Math.max(0, slab.d - 2 * clear);
+      return slab.w > 2 * clear && slab.d > 2 * clear
+        ? { x: box.x + ux * s + vx * t, y: box.y + uy * s + vy * t }
+        : undefined;
+    };
+    const room = (p: P, w: number, d: number) =>
+      plan.items.every(
+        (o) =>
+          !itemsOverlap({ x: p.x, y: p.y, angle: box.angle, w, d, gapM: 0 }, o, roofClearanceM),
+      );
+    const put = (p: P, w: number, d: number, gapM: number) =>
+      plan.items.push({ x: p.x, y: p.y, angle: box.angle, w, d, gapM });
+    if (slab.w * slab.d >= 35 && rand() < 0.7) {
+      const w = 2.2,
+        d = 2.4;
+      const p = spot(Math.max(w, d) / 2 + 0.5);
+      if (p && room(p, w, d)) {
+        blocks.add(up(p.x, y, p.y), box.angle, up(w, 1.3, d), 0xd9d6cf);
+        blocks.add(up(p.x, y + 1.3, p.y), box.angle, up(w + 0.1, 0.08, d + 0.1), 0x4f5357);
+        put(p, w + 0.1, d + 0.1, 0);
+      }
+    }
+    const green = info.penthouseRoof === 'green';
+    for (let n = green ? 1 : 1 + Math.floor(rand() * 2), tries = 0; n > 0 && tries < 8; tries++) {
+      const w = 1.0,
+        d = 0.7;
+      const p = spot(0.9);
+      if (!p || !room(p, w, d)) continue;
+      blocks.add(up(p.x, y, p.y), box.angle, up(w, 0.75, d), UNIT[Math.floor(rand() * 3)]);
+      tanks.add(up(p.x, y + 0.75, p.y), 0, up(0.25, 0.05, 0.25), 0x2e3134);
+      put(p, w, d, 0.25);
+      n--;
+    }
+    for (let n = 2 + Math.floor(rand() * 2), tries = 0; n > 0 && tries < 8; tries++) {
+      const p = spot(0.5);
+      const r = 0.07 + rand() * 0.04;
+      if (!p || !room(p, r * 3.6, r * 3.6)) continue;
+      tanks.add(up(p.x, y, p.y), 0, up(r, 0.5, r), 0x8d9196);
+      caps.add(up(p.x, y + 0.5, p.y), 0, up(r * 1.8, 0.18, r * 1.8), 0x777b80);
+      put(p, r * 3.6, r * 3.6, 0);
+      n--;
+    }
+    const share = solarShare(model!.region, {
+      pitched: false,
+      sub,
+      ...(info.penthouseRoof && { finish: info.penthouseRoof }),
+      areaM2: blockArea,
+      newer: true,
+    });
+    if (!green && rand() < share) {
+      // Rows along the penthouse, tilted to the sun's side of it.
+      const w = Math.min(6, slab.w - 1.6),
+        tilt = (12 * Math.PI) / 180;
+      const face = Math.sign(vy * model!.sun) || 1;
+      for (let r = 0, rows = Math.floor((slab.d - 1.4) / 2); w >= 1.6 && r < rows; r++) {
+        const t = -slab.d / 2 + 0.9 + r * 2 + 0.8;
+        const c = { x: box.x + vx * t, y: box.y + vy * t };
+        if (!room(c, w, 1.5)) continue;
+        const rise = Math.sin(tilt) * 0.75;
+        blocks.add(
+          up(c.x, y + 0.15 + rise, c.y),
+          box.angle,
+          up(w, 0.05, 1.5),
+          0x24303f,
+          tilt * face,
+        );
+        put(c, w, 1.5, 0);
+      }
+    }
+  };
+
+  /** TASK-546: a retail box's entrance (facade-style.ts `bigBoxEntrance`, which its walls glaze):
+   * a canopy over it on two posts, and the brand's sign on the wall above it. In the middle of the
+   * first wall run of its outline, as the facade orients it (context.ts). */
+  const boxEntrance = (outline: readonly P[], heightM: number, base: number, seed: number) => {
+    const ring = ringArea(outline) > 0 ? [...outline] : [...outline].reverse();
+    const runs = wallRuns(ring);
+    let total = 0;
+    const starts = ring.slice(1).map((b, i) => {
+      const start = total;
+      total += Math.hypot(b.x - ring[i]!.x, b.y - ring[i]!.y);
+      return start;
+    });
+    const [runStart, runLength] = runs[0]!;
+    const entrance = bigBoxEntrance(heightM, runLength);
+    let at = runStart + runLength / 2;
+    if (at < 0) at += total;
+    let i = 0;
+    while (i + 1 < starts.length && starts[i + 1]! <= at) i++;
+    const a = ring[i]!,
+      b = ring[i + 1]!;
+    const l = Math.hypot(b.x - a.x, b.y - a.y);
+    if (l < entrance.widthM) return;
+    const along = { x: (b.x - a.x) / l, y: (b.y - a.y) / l },
+      out = { x: along.y, y: -along.x };
+    const t = Math.min(Math.max(at - starts[i]!, entrance.widthM / 2), l - entrance.widthM / 2);
+    const p = (u: number, o: number) => ({
+      x: a.x + along.x * (t + u) + out.x * o,
+      y: a.y + along.y * (t + u) + out.y * o,
+    });
+    const angle = -Math.atan2(along.y, along.x);
+    const w = entrance.widthM + 2.4,
+      depth = 3;
+    const top = base + entrance.heightM + 0.15;
+    const c = p(0, depth / 2);
+    blocks.add(up(c.x, top, c.y), angle, up(w, 0.35, depth), 0xe2e0da);
+    blocks.add(up(c.x, top + 0.35, c.y), angle, up(w + 0.06, 0.06, depth + 0.06), 0x8f9296);
+    for (const e of [-1, 1]) {
+      const q = p((e * (w - 0.6)) / 2, depth - 0.3);
+      blocks.add(up(q.x, base, q.y), angle, up(0.2, top - base, 0.2), 0x4a4e52);
+    }
+    const sign = p(0, 0.15);
+    blocks.add(
+      up(sign.x, top + 0.6, sign.y),
+      angle,
+      up(Math.min(entrance.widthM, 9), 1.3, 0.25),
+      brandColours[bigBoxBrand(seed)]!,
+    );
+  };
+
   for (const feature of features) {
     if (feature.kind !== 'area' || feature.class !== 'building' || !feature.rings[0]) continue;
     const outline = feature.rings[0];
@@ -372,18 +553,22 @@ export function rooftopProps(
     if (!Number.isFinite(base)) base = 0;
     const seed = seedOf(outline);
     for (const piece of buildingPieces(feature as Area)) {
-      if (['roof', 'garage', 'garages', 'shed'].includes(piece.sub ?? '')) continue;
+      // TASK-546: in the model city, garages' and sheds' roofs carry the low roofs' kit.
+      const outhouse = ['garage', 'garages', 'shed'].includes(piece.sub ?? '');
+      if (piece.sub === 'roof' || (outhouse && !model)) continue;
       if (piece.roof?.shape && piece.roof.shape !== 'flat') continue;
       const heightM = piece.heightM ?? (piece.levels === undefined ? 10 : piece.levels * 3);
       // TASK-543: in the model city, a shed's or a retail box's roof from 4 m, within the
       // accessories' reach, carries the industrial kit.
       const sub = piece.sub ?? feature.sub;
       const shed = !!model && industrialKinds.has(sub ?? '');
+      const near = Math.hypot(c.x - focus.x, c.y - focus.y) <= accessoryRadiusM;
       const kit =
-        !!model &&
-        Math.hypot(c.x - focus.x, c.y - focus.y) <= accessoryRadiusM &&
-        (shed || isBigBox(sub, Math.abs(ringArea(piece.rings[0]!)), heightM));
-      if (heightM < (kit ? 4 : 6)) continue;
+        !!model && near && (shed || isBigBox(sub, Math.abs(ringArea(piece.rings[0]!)), heightM));
+      // TASK-546: in the model city, a flat roof under 6 m (4 m for the kit) within the
+      // accessories' reach carries a scaled-down set (`lowRoofKit`).
+      const low = outhouse || heightM < (kit ? 4 : 6);
+      if (low && (!model || !near || heightM < 2)) continue;
       const ring = closed(piece.rings[0]!);
       // Courtyards and light wells: the roof's holes.
       const holes = piece.rings.slice(1).map(closed);
@@ -400,9 +585,9 @@ export function rooftopProps(
       }
       const sign = area > 0 ? 1 : -1;
       area = Math.abs(area) / 2;
-      if (area < 40) continue;
+      if (area < (low ? 12 : 40)) continue;
       const glass = piece.material === 'glass' || hash(seed * 5.1) < 0.12;
-      const plan: RoofPlan = { ring, holes, parapetM: 0.4, items: [] };
+      const plan: RoofPlan = { ring, holes, parapetM: low ? 0.2 : 0.4, items: [] };
       const info = model?.roofs?.get(roofPlanKey(piece.rings[0]!, heightM));
       // TASK-544: a penthouse stands on the roof already; the props keep clear of it.
       if (info?.penthouse) plan.items.push({ ...info.penthouse, gapM: 0 });
@@ -426,6 +611,8 @@ export function rooftopProps(
       };
       const angleOf = (a: P, b: P) => -Math.atan2(b.y - a.y, b.x - a.x);
 
+      // TASK-546: a penthouse's roof terrace.
+      const terrace = !!info?.penthouse;
       // Parapet: a low wall on the roof side of every edge, the courtyards' included.
       const parapetColour = glass ? 0x74777c : rand() < 0.5 ? 0xbcb8af : 0xa4a19a;
       for (const [r, edge] of [ring, ...holes].entries()) {
@@ -441,14 +628,28 @@ export function rooftopProps(
           if (l < 0.5) continue;
           const nx = (b.y - a.y) / l,
             ny = -(b.x - a.x) / l;
-          blocks.add(
-            up((a.x + b.x) / 2 + nx * side * 0.2, roofY, (a.y + b.y) / 2 + ny * side * 0.2),
-            angleOf(a, b),
-            up(l + 0.4, glass ? 1.1 : 0.9, 0.4),
-            parapetColour,
+          const mid = up(
+            (a.x + b.x) / 2 + nx * side * 0.2,
+            roofY,
+            (a.y + b.y) / 2 + ny * side * 0.2,
           );
+          if (low)
+            // TASK-546: a low roof's coping, flush with the wall.
+            blocks.add(
+              up((a.x + b.x) / 2 + nx * side * 0.12, roofY, (a.y + b.y) / 2 + ny * side * 0.12),
+              angleOf(a, b),
+              up(l + 0.24, 0.15, 0.24),
+              0x9a9893,
+            );
+          else if (terrace) {
+            // A terrace's edge: a low upstand, a glass railing on it and a handrail.
+            blocks.add(mid, angleOf(a, b), up(l + 0.4, 0.35, 0.4), parapetColour);
+            const rail = up(mid.x, roofY + 0.35, mid.z);
+            blocks.add(rail, angleOf(a, b), up(l, 0.72, 0.04), 0x9fb1b8);
+            blocks.add(up(mid.x, roofY + 1.07, mid.z), angleOf(a, b), up(l, 0.05, 0.08), 0x5d6266);
+          } else blocks.add(mid, angleOf(a, b), up(l + 0.4, glass ? 1.1 : 0.9, 0.4), parapetColour);
           // TASK-544: a green roof's gravel margin inside the parapet.
-          if (info?.green && l > 1.4)
+          if (info?.green && !low && l > 1.4)
             blocks.add(
               up((a.x + b.x) / 2 + nx * side * 0.7, roofY, (a.y + b.y) / 2 + ny * side * 0.7),
               angleOf(a, b),
@@ -498,6 +699,82 @@ export function rooftopProps(
           }
         return angle;
       };
+      // TASK-546: a low flat roof (a garage, a shed, a one- or two-storey building) carries a
+      // scaled-down set: a few vent pipes, a small air-conditioning unit on the buildings people
+      // use, and solar rows by the region's share (roof-finish.ts `solarShare`, which takes a
+      // garage's or a supermarket's roof at any size). Each inside the clearance rule.
+      if (low) {
+        const vent = () => {
+          const p = spot(0.5);
+          if (!p) return;
+          const r = 0.06 + rand() * 0.05,
+            h = 0.35 + rand() * 0.35;
+          if (!roomFor(p, 0, r * 3.6, r * 3.6)) return;
+          tanks.add(up(p.x, roofY, p.y), 0, up(r, h, r), 0x8d9196);
+          caps.add(up(p.x, roofY + h, p.y), 0, up(r * 1.8, 0.18, r * 1.8), 0x777b80);
+          onRoof(p, 0, r * 3.6, r * 3.6, 0);
+        };
+        for (let n = 1 + Math.floor(rand() * Math.min(3, area / 30)); n > 0; n--) vent();
+        const units =
+          outhouse || info?.green
+            ? 0
+            : Math.min(6, Math.max(rand() < 0.55 ? 1 : 0, Math.floor(area / 250)));
+        for (let n = units, tries = 0; n > 0 && tries < 3 * units + 2; tries++) {
+          const w = 0.9 + rand() * 0.5,
+            d = 0.6 + rand() * 0.25,
+            h = 0.6 + rand() * 0.3;
+          const p = spot(Math.hypot(w, d) / 2 + 0.4);
+          if (!p) continue;
+          const angle = square(p);
+          if (!roomFor(p, angle, w, d)) continue;
+          blocks.add(up(p.x, roofY, p.y), angle, up(w, h, d), UNIT[Math.floor(rand() * 3)]);
+          tanks.add(
+            up(p.x, roofY + h, p.y),
+            0,
+            up(Math.min(0.3, d * 0.4), 0.05, Math.min(0.3, d * 0.4)),
+            0x2e3134,
+          );
+          onRoof(p, angle, w, d, 0.25);
+          n--;
+        }
+        const share = solarShare(model!.region, {
+          pitched: false,
+          sub,
+          finish: info?.finish,
+          areaM2: area,
+          newer: info?.newer,
+        });
+        if (rand() < share && maxX - minX > 3.2) {
+          const w = Math.min(12, maxX - minX - 1.6),
+            rows = Math.max(1, Math.min(4, Math.floor((area / longest - 1.2) / 2.2))),
+            tilt = (15 * Math.PI) / 180;
+          const centre = spot(1);
+          for (let r = 0; centre && r < rows; r++) {
+            const c = { x: centre.x, y: centre.y + (r - (rows - 1) / 2) * 2.2 };
+            const ends = [-1, 1].flatMap((e) =>
+              [-0.8, 0.8].map((dz) => ({ x: c.x + (e * w) / 2, y: c.y + dz })),
+            );
+            if (!ends.every((p) => fits(p, 0.3)) || !roomFor(c, 0, w, 1.6)) continue;
+            const rise = Math.sin(tilt) * 0.8;
+            blocks.add(
+              up(c.x, roofY + 0.18 + rise, c.y),
+              0,
+              up(w, 0.05, 1.6),
+              0x24303f,
+              tilt * model!.sun,
+            );
+            for (const side of [-1, 1])
+              blocks.add(
+                up(c.x, roofY, c.y + side * 0.7),
+                0,
+                up(w, 0.18 + rise - side * model!.sun * rise, 0.06),
+                0x8d9196,
+              );
+            onRoof(c, 0, w, 1.6, 0);
+          }
+        }
+        continue;
+      }
       // TASK-544: on a large flat roof of offices, shops and sheds, the big plant first, sized to
       // the roof (`largePlantOf`): a plant room, air-handling units with their fans and a duct
       // out of one end, cooling towers in pairs.
@@ -572,10 +849,10 @@ export function rooftopProps(
       }
       // Plant gathers in a few clusters, as it does on real roofs, rather than an even scatter.
       // TASK-544: a green roof keeps its plant to a few units.
-      const units = Math.min(
-        30,
-        Math.round((area / 150) * (glass ? 0.5 : 1) * (info?.green ? 0.35 : 1)),
-      );
+      // TASK-546: a roof terrace keeps none: the penthouse's roof carries the plant.
+      const units = terrace
+        ? 0
+        : Math.min(30, Math.round((area / 150) * (glass ? 0.5 : 1) * (info?.green ? 0.35 : 1)));
       const hubs = [spot(5), spot(5)].filter((p): p is P => !!p);
       for (let u = 0; u < units; u++) {
         const w = 1.4 + rand() * 3.2,
@@ -623,7 +900,7 @@ export function rooftopProps(
           onRoof(p, angle, w, d, 0.25);
           n--;
         }
-      if (heightM > 14 && area > 180) {
+      if (heightM > 14 && area > 180 && !terrace) {
         const p = spot(4.5);
         if (p) {
           const size = up(3 + rand() * 2.5, 2.8 + rand() * 0.8, 3 + rand() * 1.5);
@@ -638,7 +915,7 @@ export function rooftopProps(
       // plant already placed.
       const away = (p: P, r: number) =>
         plan.items.every((o) => Math.hypot(o.x - p.x, o.y - p.y) > Math.hypot(o.w, o.d) / 2 + r);
-      if (model && area > 120 && rand() < 0.35)
+      if (model && !terrace && area > 120 && rand() < 0.35)
         for (let n = 1 + Math.floor(rand() * 3), tries = 0; n > 0 && tries < 8; tries++) {
           const w = 1.2 + rand() * 1.2,
             d = 1.2 + rand() * 1.8;
@@ -692,6 +969,34 @@ export function rooftopProps(
             );
           onRoof(c, 0, w, 1.7, 0);
         }
+      }
+
+      if (terrace) {
+        // TASK-546: planters on the terrace, a shrub or two in each; then the penthouse's roof.
+        for (let n = 3 + Math.floor(rand() * 4), tries = 0; n > 0 && tries < 20; tries++) {
+          const w = 1.2 + rand() * 0.8,
+            d = 0.5;
+          const p = spot(Math.hypot(w, d) / 2 + 0.7);
+          if (!p) continue;
+          const angle = square(p);
+          if (!roomFor(p, angle, w, d)) continue;
+          blocks.add(up(p.x, roofY, p.y), angle, up(w, 0.5, d), rand() < 0.5 ? 0x8d8a84 : 0x6a5446);
+          blocks.add(up(p.x, roofY + 0.5, p.y), angle, up(w - 0.08, 0.03, d - 0.08), 0x4f5a3c);
+          const along = { x: Math.cos(-angle), y: Math.sin(-angle) };
+          for (let i = 0, m = Math.max(1, Math.round(w / 0.7)); i < m; i++) {
+            const t = (i + 0.5) / m - 0.5;
+            const r = 0.22 + rand() * 0.12;
+            caps.add(
+              up(p.x + along.x * t * (w - 0.3), roofY + 0.5, p.y + along.y * t * (w - 0.3)),
+              0,
+              up(r, 0.5 + rand() * 0.6, r),
+              rand() < 0.5 ? 0x4f6a40 : 0x667a4a,
+            );
+          }
+          onRoof(p, angle, w, d, 0.25);
+          n--;
+        }
+        penthouseRoof(info!, heightM, roofY, area, sub);
       }
 
       if (kit) {
@@ -833,8 +1138,12 @@ export function rooftopProps(
         }
       }
 
+      // TASK-546: a retail box's entrance: a canopy over the glazing its walls draw, its sign.
+      if (kit && !shed && piece === feature)
+        boxEntrance(ring, heightM, base, buildingSeed(feature.rings[0]));
+
       // Awnings over the street storey, on pieces that stand on the ground.
-      if (!glass && !shed && (piece.minHeightM ?? 0) < 1 && heightM < 90) {
+      if (!glass && !shed && !kit && (piece.minHeightM ?? 0) < 1 && heightM < 90) {
         const colour = AWNING[Math.floor(rand() * AWNING.length)]!;
         for (let i = 1; i < ring.length; i++) {
           const a = ring[i - 1]!,

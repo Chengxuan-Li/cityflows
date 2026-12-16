@@ -33,13 +33,15 @@ import {
   triangulate,
   type Terrain,
 } from './terrain';
-import { finishFacade, roofFinish, type RoofRegion } from './roof-finish';
+import { finishFacade, roofFinish, terraceFinish, type RoofRegion } from './roof-finish';
 import {
-  ageOf,
-  apartmentStyleOf,
+  buildingVerdict,
   builtShare,
+  mappedRoofShape,
+  penthouseOf,
   wallStyle,
   type ApartmentStyle,
+  type BuildingVerdict,
   type Outline,
 } from './facade-style';
 import { buildingPieces, buildRoof } from './roofs';
@@ -68,14 +70,9 @@ export const facadeKinds = {
 export type FacadeKind = keyof typeof facadeKinds;
 
 const churchKinds = new Set(['church', 'cathedral', 'basilica', 'chapel']);
-const officeKinds = new Set([
-  'office',
-  'commercial',
-  'retail',
-  'supermarket',
-  'government',
-  'bank',
-]);
+/** TASK-546: retail and supermarkets left the office kinds: a retail box has its own walls and a
+ * small shop its shopfronts (facade-style.ts). */
+const officeKinds = new Set(['office', 'commercial', 'government', 'bank']);
 const untagged = new Set(['yes', 'building']);
 
 /** A building's facade kind from its OSM `building` value, its height and footprint, and whether
@@ -281,9 +278,10 @@ export function outlineFacts(
       sub: feature.sub,
       heightM,
       areaM2,
-      pitched: pieces.some((p) => p.roof?.shape !== undefined && p.roof.shape !== 'flat')
+      // TASK-546: as the map gives them (facade-style.ts mappedRoofShape).
+      pitched: pieces.some((p) => (mappedRoofShape(p.roof) ?? 'flat') !== 'flat')
         ? true
-        : pieces.some((p) => p.roof?.shape === 'flat')
+        : pieces.some((p) => mappedRoofShape(p.roof) === 'flat')
           ? false
           : undefined,
       commercialLand: land,
@@ -533,6 +531,9 @@ export interface RoofSource {
    * office's (context.ts facadeKind), for its balconies. */
   wallM?: number;
   office?: boolean;
+  /** TASK-546: the verdict its walls were drawn by (facade-style.ts `buildingVerdict`), which its
+   * guessed roof reads too. */
+  verdict?: BuildingVerdict;
 }
 
 function merged(geometries: BufferGeometry[]) {
@@ -682,12 +683,22 @@ export function buildContext(
         // TASK-541: the roof's finish for the model city (roof-finish.ts), by the outline's seed;
         // churches and canopies keep the style's own roofs. Gables take the walls' seed.
         const seed = buildingSeed(feature.rings[0]!);
-        // TASK-544: its age guess, for a flat roof's greening and a new block's look.
-        const age = ageOf(outline, piece, region);
+        // TASK-544: its age guess, for a flat roof's greening and a new block's look. TASK-546: the
+        // verdict the walls and the guessed roof share; a penthouse's roof terrace.
+        const verdict = buildingVerdict(outline, piece, region);
+        const terrace =
+          piece === feature &&
+          roof.shape === 'flat' &&
+          penthouseOf(piece.rings, total, verdict.flats);
         const finish =
           canopy || Math.floor(kind) >= facadeKinds.church
             ? [kind]
-            : finishFacade(kind, roofFinish(piece, roof.shape, region, seed, age));
+            : finishFacade(
+                kind,
+                terrace
+                  ? terraceFinish(piece.rings[0]!, seed)
+                  : roofFinish(piece, roof.shape, region, seed, verdict.age),
+              );
         const parts = [windowInfo(paint(roof.roof, roofColour), undefined, 0, finish)];
         const walls: BufferGeometry[] = [];
         // TASK-543: the walls' style; a part standing on another (raised off the ground) has no
@@ -699,6 +710,7 @@ export function buildContext(
           piece !== feature && minimum > 1,
           region,
           fk >= facadeKinds.ribbon && fk <= facadeKinds.stone,
+          verdict,
         );
         if (canopy) roof.infill.dispose();
         else
@@ -726,7 +738,7 @@ export function buildContext(
           walls.push(paint(facade(piece, minimum, roof.wallHeightM, kind, style), wallColour));
         for (const part of parts) detailed.push(part.translate(0, base, 0));
         for (const wall of walls) detailed.push(wall.translate(0, base, 0));
-        const flats = apartmentStyleOf(outline, age);
+        const flats = verdict.flats;
         roofs.push({
           outline: feature,
           piece,
@@ -737,6 +749,7 @@ export function buildContext(
           ...(flats && { flats }),
           wallM: roof.wallHeightM,
           office: fk >= facadeKinds.ribbon && fk <= facadeKinds.stone,
+          verdict,
         });
         roofStats.shapes[roof.shape] = (roofStats.shapes[roof.shape] ?? 0) + 1;
         if (roof.fallbackReason)
