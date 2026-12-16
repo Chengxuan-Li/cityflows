@@ -587,6 +587,8 @@ function createRun({
     );
   }
 
+  /** `planLane`'s fallback candidates: movement, then its penalty. */
+  const fallbackCandidates: number[] = [];
   function planLane(id: number, lane: number, positionM: number) {
     headRoutes.delete(id);
     intersections.invalidatePlan(id);
@@ -630,9 +632,13 @@ function createRun({
         compiled,
         vehicleRouteRequest(vehicles, params, id, lane, positionM),
       );
-      let penalty = Infinity;
       let routePenalty = Infinity;
       let alternate = -1;
+      // TASK-523 (sim speed): the fallback, the cheapest movement whose lane still reaches the
+      // destination, is wanted only without an alternate; each reachability check is a route
+      // search (a tenth of the region's simulation time at 08:00). Its candidates are kept in
+      // the lane's order and checked below, as they were in this loop.
+      fallbackCandidates.length = 0;
       for (const idx of compiled.lanes[lane]!.out) {
         const movement = compiled.movements[idx]!;
         if (
@@ -642,14 +648,7 @@ function createRun({
         )
           continue;
         const cost = movementPenaltyS(compiled, movement);
-        if (
-          !vehicles.attemptedFallbacks[id]?.has(idx) &&
-          (cost < penalty || (cost === penalty && idx < vehicles.movement[id]!)) &&
-          reachableFrom(id, movement.toLane)
-        ) {
-          penalty = cost;
-          vehicles.movement[id] = idx;
-        }
+        fallbackCandidates.push(idx, cost);
         const next = compiled.lanes[movement.toLane]!;
         if (
           next.road !== route.roads[step + 1] ||
@@ -680,8 +679,24 @@ function createRun({
         }
       }
       // TASK-076: a car that gave its held change up takes the fallback and reroutes.
-      if (alternate !== -1 && !laneChanges.gaveUp[id]) vehicles.movement[id] = alternate;
-      else if (vehicles.movement[id] !== -1) fallback[id] = 1;
+      if (alternate !== -1 && !laneChanges.gaveUp[id]) {
+        vehicles.movement[id] = alternate;
+        return;
+      }
+      let penalty = Infinity;
+      for (let i = 0; i < fallbackCandidates.length; i += 2) {
+        const idx = fallbackCandidates[i]!;
+        const cost = fallbackCandidates[i + 1]!;
+        if (
+          !vehicles.attemptedFallbacks[id]?.has(idx) &&
+          (cost < penalty || (cost === penalty && idx < vehicles.movement[id]!)) &&
+          reachableFrom(id, compiled.movements[idx]!.toLane)
+        ) {
+          penalty = cost;
+          vehicles.movement[id] = idx;
+        }
+      }
+      if (vehicles.movement[id] !== -1) fallback[id] = 1;
       else waitingForLane[id] = Number(!route.targetLanes[step]?.includes(lane));
     }
   }
