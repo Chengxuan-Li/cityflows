@@ -25,6 +25,8 @@ import {
   type ModelRoofInfo,
 } from '../../src/render3d/rooftops';
 import { mappedRoofShape, penthouseOf, wallStyle } from '../../src/render3d/facade-style';
+import { garageDoorPlan } from '../../src/render3d/garage-doors';
+import { segmentDistance } from '../../src/geo/polyline';
 import type { City, ContextAreaFeature } from '../../src/schema';
 import { buildingFacts, regionOf, type Facts } from './rules';
 import { plotFeatures, specimenColumns, specimenLayout, specimenRows } from './specimen';
@@ -213,6 +215,8 @@ export interface SpecimenLabel {
   balconies?: { kind: string; railing: string; staggered: boolean; count: number };
   /** A row of cells: the cell's name. */
   cell?: string;
+  /** TASK-552: a garage's doors (garage-doors.ts), facing the nearest street. */
+  doors?: { kind: string; count: number; widthM: number };
   inputs: {
     sub: string;
     areaM2: number;
@@ -255,9 +259,21 @@ export function specimenReport(city: City) {
     roofs: guessed.roofInfo,
   });
   const flat: FlatRoofs = { info: guessed.roofInfo, plans: props.plans };
+  // TASK-552: the streets' segments, which garages' doors face.
+  const roads = Object.values(city.roads).flatMap((r) =>
+    r.centerline.slice(1).map((b, k) => ({ a: r.centerline[k]!, b })),
+  );
   const labels: SpecimenLabel[] = plots.map((plot, i) => {
     const feature = features[i]!;
     const balconies = balconyFacts(city, feature, facts[i]!);
+    const doors = garageDoorPlan(
+      feature.rings[0]!,
+      feature.sub,
+      sourceOf(feature, facts[i]!).wallM!,
+      region,
+      facts[i]!.outline.seed,
+      (p) => Math.min(...roads.map((r) => segmentDistance(p, r.a, r.b))),
+    );
     const xs = feature.rings[0]!.map((p) => p.x),
       ys = feature.rings[0]!.map((p) => p.y);
     const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
@@ -267,6 +283,13 @@ export function specimenReport(city: City) {
       facts: facts[i]!,
       roof: roofFacts(city, feature, facts[i]!, centre, flat),
       ...(balconies && { balconies }),
+      ...(doors.length && {
+        doors: {
+          kind: doors[0]!.kind,
+          count: doors.length,
+          widthM: Math.round(doors[0]!.widthM * 10) / 10,
+        },
+      }),
       ...(plot.cell && { cell: plot.cell.name }),
       inputs: {
         sub: feature.sub ?? 'yes',

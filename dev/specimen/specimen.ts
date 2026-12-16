@@ -70,6 +70,8 @@ export interface SpecimenCell {
   name: string;
   note: string;
   want: Want;
+  /** TASK-552: its own footprint (m), `building` value and height, in place of the row's. */
+  size?: { w: number; d: number; building?: string; heightM?: number };
 }
 
 export const specimenRows: SpecimenRow[] = [
@@ -133,6 +135,43 @@ export const specimenRows: SpecimenRow[] = [
     mapped: [
       ['building:material', 'brick'],
       ['roof:material', 'metal'],
+    ],
+  },
+  {
+    id: 'garages',
+    name: 'Garages and their doors (TASK-552)',
+    building: 'garage',
+    w: 3,
+    d: 6,
+    levels: 1,
+    heightM: 2.6,
+    landuse: 'residential',
+    shape: 'gabled',
+    mapped: [],
+    cells: [
+      { name: 'Single 3 × 6 m', note: 'one door', want: {}, size: { w: 3, d: 6 } },
+      { name: 'Single 3.4 × 5.6 m', note: 'one door', want: {}, size: { w: 3.4, d: 5.6 } },
+      { name: 'Double 6 × 6 m', note: 'a double bay', want: {}, size: { w: 6, d: 6 } },
+      { name: 'Double 6.4 × 6.6 m', note: 'a double bay', want: {}, size: { w: 6.4, d: 6.6 } },
+      {
+        name: 'Row of garages 18 × 6 m',
+        note: 'building=garages',
+        want: {},
+        size: { w: 18, d: 6, building: 'garages' },
+      },
+      {
+        name: 'Back-to-back row 15 × 12 m',
+        note: 'building=garages, two deep',
+        want: {},
+        size: { w: 15, d: 12, building: 'garages' },
+      },
+      { name: 'Too shallow 3.6 × 3.6 m', note: 'no door', want: {}, size: { w: 3.6, d: 3.6 } },
+      {
+        name: 'Too low, 2.2 m',
+        note: 'no door',
+        want: {},
+        size: { w: 3, d: 6, heightM: 2.2 },
+      },
     ],
   },
   {
@@ -402,7 +441,9 @@ export function specimenLayout() {
   const streets: number[] = [];
   const rowSpans: { row: SpecimenRow; north: number; south: number }[] = [];
   const largest = (row: SpecimenRow) =>
-    row.cells ? row.d : Math.max(...specimenColumns.map((c) => row.d * (c.scale ?? 1)));
+    row.cells
+      ? Math.max(...row.cells.map((c) => c.size?.d ?? row.d))
+      : Math.max(...specimenColumns.map((c) => row.d * (c.scale ?? 1)));
   const depth = specimenRows.reduce(
     (sum, row) => sum + labelRoomM + largest(row) + setbackM + 2 * streetGapM,
     0,
@@ -421,13 +462,14 @@ export function specimenLayout() {
         ? { id: plain.id, name: cell.name, note: cell.note }
         : plain;
       const scale = column.scale ?? 1;
-      const d = Math.round(row.d * scale * 10) / 10;
-      const w = Math.round(row.w * scale * 10) / 10;
+      const d = cell?.size?.d ?? Math.round(row.d * scale * 10) / 10;
+      const w = cell?.size?.w ?? Math.round(row.w * scale * 10) / 10;
       const levels = Math.max(1, Math.round(row.levels * (column.storeys ?? 1)));
       const heightM =
-        row.heightM === undefined ? undefined : Math.round(row.heightM * (column.storeys ?? 1));
+        cell?.size?.heightM ??
+        (row.heightM === undefined ? undefined : Math.round(row.heightM * (column.storeys ?? 1)));
       const tags: Tags = [
-        ['building', row.building],
+        ['building', cell?.size?.building ?? row.building],
         ['building:levels', String(levels)],
         ...(heightM === undefined ? [] : ([['height', String(heightM)]] as Tags)),
         ...(column.roof === 'pitched'

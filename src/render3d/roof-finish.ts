@@ -313,11 +313,14 @@ export function terraceFinish(ring: readonly { x: number; y: number }[], seed: n
 
 /** TASK-546: a penthouse's own flat roof, as other new flat roofs: green by `greenRoofOf`'s share
  * for a new block (its own draw), else gravel, bitumen or a dark membrane in mid and dark tones,
- * never the pale membrane. */
+ * never the pale membrane. TASK-552: in the colours they read in, not only as named: a flat roof
+ * faces the sun squarely, and the Model city's high-range sun and warm grade lift a mid grey on
+ * it to a light tan (0x7f7b75 drew as #9e8774 in sunshine, as light as the pavement). Dark basalt
+ * chippings and cool dark greys read mid and dark grey there; bitumen stays the darkest. */
 const penthouseRoofs: Partial<Record<FinishName, readonly number[]>> = {
-  gravel: [0x7f7b75, 0x87837c, 0x75726c],
-  bitumen: [0x4f5053, 0x58595c],
-  membrane: [0x63666a, 0x5a5d61],
+  gravel: [0x5d6064, 0x63666a, 0x585b5f],
+  bitumen: [0x44474b, 0x4a4d51],
+  membrane: [0x50555b, 0x4b5056],
 };
 export function penthouseRoofFinish(region: RoofRegion, seed: number, areaM2: number): RoofFinish {
   const green = greenRoofOf({ roof: undefined }, Math.max(areaM2, 60), 'modern', region, seed + 7);
