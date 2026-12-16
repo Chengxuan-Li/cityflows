@@ -1,7 +1,8 @@
-import { StrictMode } from 'react';
+import { StrictMode, Suspense } from 'react';
 import { createRoot } from 'react-dom/client';
 import { scenarios } from './fixtures/scenarios';
 import { App } from './ui/App';
+import { BuildingLab } from './ui/lab/route';
 import { featureEnabled } from './ui/features';
 import { useAppStore } from './ui/store';
 import './ui/app.css';
@@ -58,7 +59,10 @@ if (import.meta.env.DEV || import.meta.env.MODE === 'test') {
 
 // TASK-198: Freiburg opens by default; `?city=<id>` opens another bundled city by its id. TASK-527:
 // a build without test layouts opens Freiburg for one of them.
-const city = new URLSearchParams(location.search).get('city') ?? undefined;
+const query = new URLSearchParams(location.search);
+const city = query.get('city') ?? undefined;
+// TASK-547: `?lab=buildings` is the Building lab, a lazy chunk of every build, linked from nowhere.
+const lab = query.get('lab') === 'buildings';
 const hidden = !featureEnabled('testLayouts') && scenarios.some(({ id }) => id === city);
 // TASK-545: dev and test builds open a specimen town of the Model city's rules,
 // `?city=specimen-<region>` (dev/specimen); no other build carries it.
@@ -66,9 +70,16 @@ if ((import.meta.env.DEV || import.meta.env.MODE === 'test') && city?.startsWith
   void import('../dev/specimen/open')
     .then(({ openSpecimen }) => openSpecimen(city.slice('specimen-'.length)))
     .catch((error: unknown) => useAppStore.getState().reportError(error));
-else void useAppStore.getState().open(hidden ? undefined : city);
+// The lab opens its own town.
+else if (!lab) void useAppStore.getState().open(hidden ? undefined : city);
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <App />
+    {lab ? (
+      <Suspense>
+        <BuildingLab />
+      </Suspense>
+    ) : (
+      <App />
+    )}
   </StrictMode>,
 );

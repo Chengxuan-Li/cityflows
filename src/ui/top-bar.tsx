@@ -115,7 +115,7 @@ function PanelTabs() {
 }
 
 /** The interface's light/dark switch (never the city's): the moon in light, the sun in dark. */
-function ThemeButton() {
+export function ThemeButton() {
   const { theme, systemDark, setTheme } = useAppearance();
   const current = theme ?? (systemDark ? 'dark' : 'light');
   const label = themeLabel(current);

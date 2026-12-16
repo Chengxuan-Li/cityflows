@@ -39,7 +39,7 @@ const heightOf = (f: Area) => f.heightM ?? (f.levels === undefined ? 10 : f.leve
 const sunOf = (city: City) => ((city.geo?.origin.lat ?? 1) < 0 ? -1 : 1);
 
 /** A building's roof source as context.ts makes it for the Model city's roofs and balconies. */
-function sourceOf(feature: Area, facts: Facts): RoofSource {
+export function sourceOf(feature: Area, facts: Facts): RoofSource {
   const built = buildRoof(feature);
   built.roof.dispose();
   built.infill.dispose();
@@ -95,7 +95,7 @@ export interface RoofFacts {
 
 /** The roof the Model city draws on `feature`, and what stands on it, as guessed-roofs.ts and
  * rooftops.ts place them round `centre`. */
-function roofFacts(
+export function roofFacts(
   city: City,
   feature: Area,
   facts: Facts,
@@ -183,13 +183,13 @@ function roofFacts(
 
 /** The flat roofs' plans and TASK-544 info, as the scene makes them: the guessed roofs first
  * (their `roofInfo`), then the roof props on the buildings they left. */
-interface FlatRoofs {
+export interface FlatRoofs {
   info: ReadonlyMap<string, ModelRoofInfo>;
   plans: ReturnType<typeof rooftopProps>['plans'];
 }
 
 /** A building's balconies, as balconies.ts lays them. */
-function balconyFacts(city: City, feature: Area, facts: Facts) {
+export function balconyFacts(city: City, feature: Area, facts: Facts) {
   if (!facts.balcony) return undefined;
   const source = sourceOf(feature, facts);
   const plan = balconyPlan(
