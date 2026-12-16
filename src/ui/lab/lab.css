@@ -273,3 +273,31 @@
 .lab-bar output {
   text-align: right;
 }
+
+.lab-results[aria-busy='true'] {
+  opacity: 0.6;
+}
+
+.lab-failed {
+  display: grid;
+  align-content: center;
+  justify-items: start;
+  gap: 8px;
+  height: 100%;
+  max-width: 560px;
+  margin: 0 auto;
+  padding: 24px;
+  color: var(--ui-text-primary);
+}
+
+.lab-failed h1 {
+  margin: 0;
+  font-size: 15px;
+}
+
+.lab-failed p {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  white-space: pre-wrap;
+}

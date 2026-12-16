@@ -11,6 +11,7 @@ import {
   Group,
   HemisphereLight,
   InstancedMesh,
+  Line,
   LineBasicMaterial,
   Fog,
   Matrix4,
@@ -3051,8 +3052,9 @@ export class Scene3D {
     this.terrainGround = undefined;
     this.parkedCars?.destroy();
     this.parkedCars = undefined;
+    // TASK-548: lines too (the overhead wires): their geometry and material outlived every build.
     this.content.traverse((object) => {
-      if (object instanceof Mesh) {
+      if (object instanceof Mesh || object instanceof Line) {
         object.geometry.dispose();
         const materials = Array.isArray(object.material) ? object.material : [object.material];
         for (const material of materials) {
