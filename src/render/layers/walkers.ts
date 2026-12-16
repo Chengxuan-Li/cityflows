@@ -14,7 +14,7 @@ import type { SignalStates, WalkerSnapshot } from '../types';
  * of one crossing (its compiled links share an id before `/`), each with the link that ends there. */
 export function walkSignalMarks(city: CompiledCity, node: CNode) {
   const crossings = new Map<string, CWalkLink[]>();
-  for (const link of city.walk.links)
+  for (const link of signalCrossings(city.walk.links).get(node.idx) ?? [])
     if (link.crossing?.control === 'signal' && link.crossing.node === node.idx) {
       const key = link.id.slice(0, link.id.lastIndexOf('/'));
       crossings.set(key, [...(crossings.get(key) ?? []), link]);
@@ -32,6 +32,25 @@ export function walkSignalMarks(city: CompiledCity, node: CNode) {
       { link: last.idx, pos: inset(last.line.at(-1)!, last.line.at(-2)!, last.lengthM) },
     ];
   });
+}
+
+/** The signal-controlled crossing links by the node they serve, in link order, once per walk
+ * graph: a search of every link per node took a third of a second on the Lübeck region
+ * (TASK-523). */
+const signalCrossingCache = new WeakMap<readonly CWalkLink[], Map<number, CWalkLink[]>>();
+function signalCrossings(links: readonly CWalkLink[]) {
+  let byNode = signalCrossingCache.get(links);
+  if (!byNode) {
+    byNode = new Map();
+    for (const link of links)
+      if (link.crossing?.control === 'signal') {
+        const list = byNode.get(link.crossing.node);
+        if (list) list.push(link);
+        else byNode.set(link.crossing.node, [link]);
+      }
+    signalCrossingCache.set(links, byNode);
+  }
+  return byNode;
 }
 
 /** TASK-252: a walk light from the program alone (before the run's first snapshot): 1 green,
