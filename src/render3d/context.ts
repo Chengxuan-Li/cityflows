@@ -103,7 +103,8 @@ export function facadeKind(
   return variant < 0.42 ? 'ribbon' : variant < 0.62 ? 'curtain' : 'stone';
 }
 
-/** `facade`: the kind with the building's variant (kind + 0.9 × variant), the wall's height, and
+/** `facade`: the kind with the building's variant (kind + 0.9 × variant), the wall's height (0
+ * on a wall without windows, where `facade.y` is a roof finish's place), and
  * where its wall run starts along the facade (`windowInfo.x`) and how long it is, so the model
  * city fits a whole number of bays to each run. Roofs and gables carry the kind alone. TASK-543:
  * `style`, the Model city's wall style (facade-style.ts) in `uv`, on walls and gables; every other
@@ -210,6 +211,10 @@ function facade(
     !(feature.sub === 'industrial' && feature.levels === undefined && high - low > 3);
   const levels = feature.levels ?? Math.max(1, Math.floor((high - low) / 3));
   const pitch = windows ? (high - low) / levels : 0;
+  // TASK-523: on a surface without windows `facade.y` is the model city's roof finish
+  // (roof-finish.ts), so a wall without windows carries no height there; read as a finish, it
+  // drew the wall in a colour decoded from `facade.z`, near black.
+  const wallM = windows ? high - low : 0;
   for (let r = 0; r < feature.rings.length; r++) {
     const source = feature.rings[r]!;
     const ring = areaD(source) > 0 === (r === 0) ? source : [...source].reverse();
@@ -230,7 +235,7 @@ function facade(
       ] as const) {
         positions.push(p.x, h, p.y);
         bands.push(u, h - low, pitch);
-        walls.push(kind, high - low, runStart, runLength);
+        walls.push(kind, wallM, runStart, runLength);
       }
       distance += length;
     }
