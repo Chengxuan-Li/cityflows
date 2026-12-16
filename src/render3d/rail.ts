@@ -829,6 +829,32 @@ function clearanceFloors(
   return floors;
 }
 
+/** Whether a point lies in the open footprint, where nothing stands on the ground (trees). Made
+ * apart from `buildStructures` (TASK-523): a closure made there would keep every array its
+ * closures share alive with the scene. */
+function cuttingTest(open: boolean, mask: Float64Array) {
+  const openTriangles = mask.length / 9;
+  const openIndex = new Flatbush(Math.max(1, openTriangles));
+  const corner = (t: number, k: number) => ({
+    x: mask[t * 9 + k * 3]!,
+    y: mask[t * 9 + k * 3 + 2]!,
+  });
+  for (let t = 0; t < openTriangles; t++)
+    openIndex.add(...bounds([0, 1, 2].map((k) => corner(t, k))));
+  if (!openTriangles) openIndex.add(0, 0, 0, 0);
+  openIndex.finish();
+  return (p: Vec2) =>
+    open &&
+    openIndex.search(p.x, p.y, p.x, p.y).some(
+      (t) =>
+        t < openTriangles &&
+        inside(
+          p,
+          [0, 1, 2].map((k) => corner(t, k)),
+        ),
+    );
+}
+
 /**
  * TASK-132: tunnel tubes, portals and cutting walls, bridge decks with parapets and piers, and
  * embankments under raised ground track. The translucent tube shows, with the tunnel's track and
@@ -1131,27 +1157,7 @@ function buildStructures(
         )
       : undefined;
   if (footprint) footprint.name = 'rail cutting footprint';
-  // Whether a point lies in the open footprint, where nothing stands on the ground (trees).
-  const openTriangles = mask.length / 9;
-  const openIndex = new Flatbush(Math.max(1, openTriangles));
-  const corner = (t: number, k: number) => ({
-    x: mask[t * 9 + k * 3]!,
-    y: mask[t * 9 + k * 3 + 2]!,
-  });
-  for (let t = 0; t < openTriangles; t++)
-    openIndex.add(...bounds([0, 1, 2].map((k) => corner(t, k))));
-  if (!openTriangles) openIndex.add(0, 0, 0, 0);
-  openIndex.finish();
-  const inCutting = (p: Vec2) =>
-    !!footprint &&
-    openIndex.search(p.x, p.y, p.x, p.y).some(
-      (t) =>
-        t < openTriangles &&
-        inside(
-          p,
-          [0, 1, 2].map((k) => corner(t, k)),
-        ),
-    );
+  const inCutting = cuttingTest(!!footprint, Float64Array.from(mask));
   return {
     solidMesh,
     tubeMesh,
@@ -1358,23 +1364,13 @@ export function buildRail(
     material.depthWrite = false;
     structures.tubeMesh.renderOrder = 4;
   }
-  const setBelowGround = (enabled: boolean) => {
-    below.visible = enabled;
-    if (structures) structures.tubeMesh.visible = enabled;
-  };
+  const setBelowGround = belowGroundToggle(below, structures?.tubeMesh);
   setBelowGround(false);
-  const select = (pick: Pick | null) => {
-    const accent = new Color(style.selection);
-    batches.forEach(({ colors, spans }, i) => {
-      const attribute = meshes[i]!.geometry.getAttribute('color');
-      (attribute.array as Float32Array).set(colors);
-      for (const span of spans)
-        if (pick && JSON.stringify(span.pick) === JSON.stringify(pick))
-          for (let k = span.from; k < span.to; k += 3)
-            attribute.setXYZ(k / 3, accent.r, accent.g, accent.b);
-      attribute.needsUpdate = true;
-    });
-  };
+  const select = railSelect(
+    meshes,
+    batches.map(({ colors, spans }) => ({ colors: Float32Array.from(colors), spans })),
+  );
+  const inCutting = structures?.inCutting;
   return {
     group,
     select,
@@ -1388,7 +1384,37 @@ export function buildRail(
     structures: structures?.counts,
     /** TASK-509: the ground leaves the cuttings open, where nothing stands on it. */
     opensGround: !!structures?.footprint,
-    inCutting: (p: Vec2) => !!structures?.inCutting(p),
+    inCutting: (p: Vec2) => !!inCutting?.(p),
+  };
+}
+
+// TASK-523: what `buildRail` returns holds no closure made in it, which would keep its working
+// arrays (the batches' plain arrays, the passages) alive with the scene: these are made here.
+function belowGroundToggle(below: Mesh, tubes: Mesh | undefined) {
+  return (enabled: boolean) => {
+    below.visible = enabled;
+    if (tubes) tubes.visible = enabled;
+  };
+}
+
+function railSelect(
+  meshes: readonly Mesh[],
+  batches: readonly {
+    colors: Float32Array;
+    spans: readonly { pick: Pick | undefined; from: number; to: number }[];
+  }[],
+) {
+  return (pick: Pick | null) => {
+    const accent = new Color(style.selection);
+    batches.forEach(({ colors, spans }, i) => {
+      const attribute = meshes[i]!.geometry.getAttribute('color');
+      (attribute.array as Float32Array).set(colors);
+      for (const span of spans)
+        if (pick && JSON.stringify(span.pick) === JSON.stringify(pick))
+          for (let k = span.from; k < span.to; k += 3)
+            attribute.setXYZ(k / 3, accent.r, accent.g, accent.b);
+      attribute.needsUpdate = true;
+    });
   };
 }
 
