@@ -173,7 +173,6 @@ export default function BuildingLab() {
   useEffect(() => {
     document.title = 'Building lab · CityFlows';
     useAppStore.setState({ viewMode: '3d' });
-    void document.fonts.load('13px Arimo');
   }, []);
   useEffect(() => setLight(settings.light), [settings.light]);
   useEffect(

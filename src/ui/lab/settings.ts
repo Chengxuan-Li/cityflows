@@ -97,17 +97,46 @@ export const realGroups = {
   all: { name: 'Any', values: [] },
   house: {
     name: 'Houses',
-    values: ['house', 'detached', 'semidetached_house', 'terrace', 'bungalow'],
+    values: ['house', 'detached', 'semidetached_house', 'terrace', 'bungalow', 'dwelling_house'],
   },
-  flats: { name: 'Apartments', values: ['apartments', 'residential'] },
-  work: { name: 'Offices, shops', values: ['office', 'commercial', 'retail', 'supermarket'] },
-  industry: { name: 'Industry', values: ['industrial', 'warehouse', 'manufacture'] },
-  small: {
-    name: 'Sheds, garages',
-    values: ['shed', 'garage', 'garages', 'hut', 'roof', 'carport'],
+  flats: { name: 'Apartments', values: ['apartments', 'residential', 'dormitory'] },
+  work: {
+    name: 'Offices, shops',
+    values: ['office', 'commercial', 'retail', 'supermarket', 'kiosk'],
   },
+  industry: { name: 'Industry', values: ['industrial', 'warehouse', 'manufacture', 'service'] },
+  small: { name: 'Sheds, garages', values: ['shed', 'garage', 'garages', 'hut', 'container'] },
   yes: { name: 'Untagged (yes)', values: ['yes'] },
+  // Every other `building` value: churches, schools, hotels, stations, public buildings.
+  other: { name: 'Other (churches, schools…)', values: [] },
 } as const;
+
+/** `building` values that are not buildings with walls: canopies, carports, ships, bridges, ruins.
+ *  The real footprints leave them out (dev/lab/real-footprints.ts). */
+export const notWalled = new Set([
+  'roof',
+  'carport',
+  'canopy',
+  'ship',
+  'boat',
+  'bridge',
+  'construction',
+  'ruins',
+  'demolished',
+  'collapsed',
+  'no',
+]);
+
+/** The real-footprint class of a `building` value. */
+export function realGroupOf(building: string): Exclude<RealGroup, 'all'> {
+  for (const [group, { values }] of Object.entries(realGroups) as [
+    RealGroup,
+    { values: readonly string[] },
+  ][])
+    if (group !== 'all' && group !== 'other' && values.includes(building)) return group;
+  return 'other';
+}
+
 export type RealGroup = keyof typeof realGroups;
 
 export type StockShape = ShapeKind | 'real';

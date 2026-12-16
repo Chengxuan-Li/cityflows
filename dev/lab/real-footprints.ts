@@ -3,12 +3,14 @@ import { createGeoReference, lonLatToLocal } from '../../src/geo/projection';
 import { polygonSources } from '../../src/importers/osm/buildings';
 import { parseOsm } from '../../src/importers/osm/parse';
 import { cleanOutline, outlineProblem } from '../../src/ui/lab/footprints';
+import { notWalled, realGroupOf } from '../../src/ui/lab/settings';
 
 // TASK-547: the Building lab's real footprints, sampled from the bundled OSM extracts
 // (fixtures/osm, ODbL, © OpenStreetMap contributors) into fixtures/lab/real-footprints.json:
 // building outlines (ways and multipolygons, with their courtyards) in metres about their own
-// centre, with their city, OSM id, `building` value and area; only valid outlines (`outlineProblem`
-// after `cleanOutline`). Per city, at most `perStratum` from
+// centre, with their city, OSM id, `building` value and area; only buildings with walls (not
+// `notWalled`: no canopies, carports or ships) and only valid outlines (`outlineProblem` after
+// `cleanOutline`). Per city, at most `perStratum` from
 // each building group and area band, the lowest hashes of their ids first, so a rerun picks the
 // same set.
 //
@@ -22,15 +24,6 @@ const cities = [
   { id: 'philadelphia', name: 'Philadelphia', file: 'philadelphia-center-city.osm' },
 ];
 const perStratum = 9;
-const groups: Record<string, string[]> = {
-  house: ['house', 'detached', 'semidetached_house', 'terrace', 'bungalow'],
-  flats: ['apartments', 'residential'],
-  work: ['office', 'commercial', 'retail', 'supermarket'],
-  industry: ['industrial', 'warehouse', 'manufacture'],
-  small: ['shed', 'garage', 'garages', 'hut', 'roof', 'carport'],
-  yes: ['yes'],
-};
-const groupOf = (b: string) => Object.keys(groups).find((g) => groups[g]!.includes(b)) ?? 'other';
 const bands = [0, 60, 150, 400, 1000, 3000, Infinity];
 
 const hash = (s: string) => {
@@ -51,7 +44,10 @@ for (const city of cities) {
   const nodes = new Map(data.node.map((n) => [n.id, n]));
   const relations = new Set(data.relation.map((r) => r.id));
   const strata = new Map<string, { h: number; entry: Record<string, unknown> }[]>();
-  for (const source of polygonSources(data, (tag) => !!tag.building && tag.building !== 'no')) {
+  for (const source of polygonSources(
+    data,
+    (tag) => !!tag.building && !notWalled.has(tag.building),
+  )) {
     const rings = source.rings.map(({ role, ids }) => ({
       role,
       lonLat: ids.slice(0, -1).map((id) => nodes.get(id)),
@@ -89,7 +85,7 @@ for (const city of cities) {
     if (outlineProblem(cleanOutline(rounded))) continue;
     const building = source.tag.building!;
     const band = bands.findIndex((b, i) => m2 >= b && m2 < bands[i + 1]!);
-    const key = `${groupOf(building)}:${band}`;
+    const key = `${realGroupOf(building)}:${band}`;
     const id = `${relations.has(source.id) && source.rings.length > 1 ? 'relation' : 'way'}/${source.id}`;
     const levels = Number(source.tag['building:levels']);
     const height = Number.parseFloat(source.tag.height ?? '');

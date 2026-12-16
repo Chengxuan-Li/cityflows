@@ -11,13 +11,17 @@ import {
 import { createRandom } from '../../src/geo/random';
 import { buildingFacts } from '../../dev/specimen/rules';
 import { labFacts, stockSummary, facadeOf } from '../../src/ui/lab/facts';
-import { realFootprints, realOutline } from '../../src/ui/lab/real';
+import { realFootprints, realMatches, realOutline } from '../../src/ui/lab/real';
 import {
   defaultSettings,
+  notWalled,
   parseSettings,
+  realGroupOf,
+  realGroups,
   settingsFromQuery,
   settingsQuery,
   type LabSettings,
+  type RealGroup,
 } from '../../src/ui/lab/settings';
 import { importTown } from '../../src/ui/lab/import';
 import { labTown, townFeatures, townXml } from '../../src/ui/lab/town';
@@ -100,8 +104,16 @@ const stock = (change: Partial<LabSettings['stock']>): LabSettings => ({
 });
 
 describe('building lab towns', () => {
-  it('real footprints are valid outlines', () => {
+  it('real footprints are valid outlines of buildings with walls, in every class', () => {
     for (const f of realFootprints) expect(outlineProblem(realOutline(f)), f.id).toBeUndefined();
+    expect(realFootprints.filter((f) => notWalled.has(f.building))).toEqual([]);
+    for (const group of Object.keys(realGroups) as RealGroup[])
+      expect(
+        realMatches({ city: 'all', group, minM2: 20, maxM2: 6000 }).length,
+        group,
+      ).toBeGreaterThan(9);
+    expect(realGroupOf('church')).toBe('other');
+    expect(realGroupOf('garages')).toBe('small');
   });
 
   it('imports every building of every shape, the same for the same settings', () => {
