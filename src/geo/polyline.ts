@@ -538,7 +538,15 @@ function nearBoundary(p: Vec2, ring: readonly Vec2[], margin: number): boolean {
 /** The point of a polyline nearest to `p`, its distance along the polyline, and the direction
  * of the segment it lies on (at a vertex, the segment ending there). */
 export function nearestOnPolyline(points: readonly Vec2[], p: Vec2) {
-  let best = { point: points[0]!, along: 0, away: Infinity, direction: { x: 1, y: 0 } };
+  // TASK-523: the best so far in plain numbers, its objects made once at the end (a walk-detail
+  // move asks this some millions of times); the same arithmetic as a point object per segment.
+  let found = false,
+    bestX = 0,
+    bestY = 0,
+    bestAlong = 0,
+    bestAway = Infinity,
+    bestDx = 1,
+    bestDy = 0;
   let run = 0;
   for (let i = 1; i < points.length; i++) {
     const a = points[i - 1]!,
@@ -550,18 +558,27 @@ export function nearestOnPolyline(points: readonly Vec2[], p: Vec2) {
       length === 0
         ? 0
         : Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / length ** 2));
-    const point = { x: a.x + t * dx, y: a.y + t * dy };
-    const away = distance(p, point);
-    if (away < best.away && length > 0)
-      best = {
-        point,
-        along: run + t * length,
-        away,
-        direction: { x: dx / length, y: dy / length },
-      };
+    const x = a.x + t * dx,
+      y = a.y + t * dy;
+    const away = Math.hypot(x - p.x, y - p.y);
+    if (away < bestAway && length > 0) {
+      found = true;
+      bestX = x;
+      bestY = y;
+      bestAlong = run + t * length;
+      bestAway = away;
+      bestDx = dx / length;
+      bestDy = dy / length;
+    }
     run += length;
   }
-  return best;
+  if (!found) return { point: points[0]!, along: 0, away: Infinity, direction: { x: 1, y: 0 } };
+  return {
+    point: { x: bestX, y: bestY },
+    along: bestAlong,
+    away: bestAway,
+    direction: { x: bestDx, y: bestDy },
+  };
 }
 
 /** TASK-523: `nearestOnPolyline(points, p).along`, the same arithmetic with `Math.hypot` written
