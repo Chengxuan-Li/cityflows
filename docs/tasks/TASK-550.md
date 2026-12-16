@@ -84,7 +84,7 @@ Budgets and timeouts are not loosened as the fix.
 - Full run 49726434435 on the branch: e2e (e) green with T64's case in 2.5 min (6.0 to 6.7 min when it passed
   before), e2e (a) green with V106 in 4.3 min; e2e (b) red on V105 (the wizard terrain spec's last `settlesTo`, a
   pixel comparison after re-import, both attempts), which passed in the four Full runs before on the same app code;
-  this branch changes no source and not V105, so it is left for its own task.
+  this branch changes no source and not V105, so it is left for its own task. City and the other shards green; run result: failure (V105 only).
 - Checks: `npm run check` exit 0 (431 files passed, 1 skipped; 3,145 tests passed, 5 skipped; build OK);
   `test:city` 105 files, 500 passed, 8 skipped; `test:traffic:light` 5 passed, 1 expected fail; `test:e2e:light`
   86 passed, 1 skipped.
