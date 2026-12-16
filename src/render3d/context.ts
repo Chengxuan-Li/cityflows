@@ -197,6 +197,29 @@ export function wallRuns(ring: readonly Vec2[]) {
   return runs;
 }
 
+/** Kinds whose walls have no windows: canopies, garages, sheds and the like, carports, containers,
+ * greenhouses (all glass), shelters, gazebos, pavilions, toilets and caravans (TASK-523). */
+const windowless = new Set([
+  'roof',
+  'garage',
+  'garages',
+  'shed',
+  'carport',
+  'container',
+  'greenhouse',
+  'shelter',
+  'gazebo',
+  'pavilion',
+  'toilets',
+  'static_caravan',
+]);
+
+/** Whether a building's walls `wallM` tall have windows: not one of the kinds above, nor a hall
+ * with no storeys mapped. */
+export const hasWindows = (feature: Building, wallM: number) =>
+  !windowless.has(feature.sub ?? '') &&
+  !(feature.sub === 'industrial' && feature.levels === undefined && wallM > 3);
+
 function facade(
   feature: Building,
   low: number,
@@ -207,9 +230,7 @@ function facade(
   const positions: number[] = [],
     bands: number[] = [],
     walls: number[] = [];
-  const windows =
-    !['roof', 'garage', 'garages', 'shed'].includes(feature.sub ?? '') &&
-    !(feature.sub === 'industrial' && feature.levels === undefined && high - low > 3);
+  const windows = hasWindows(feature, high - low);
   const levels = feature.levels ?? Math.max(1, Math.floor((high - low) / 3));
   const pitch = windows ? (high - low) / levels : 0;
   // TASK-523: on a surface without windows `facade.y` is the model city's roof finish

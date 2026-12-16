@@ -2,7 +2,7 @@ import type { BufferGeometry } from 'three';
 import { expect, it } from 'vitest';
 import type { Vec2 } from '../geo/vec2';
 import type { ContextFeature } from '../schema';
-import { buildContext, facadeKind, facadeKinds, wallRuns } from './context';
+import { buildContext, facadeKind, facadeKinds, hasWindows, wallRuns } from './context';
 
 const rectangle = (x: number, y: number, width = 10, depth = 10): Vec2[] => [
   { x, y },
@@ -243,4 +243,35 @@ it('gives walls without windows no roof finish', () => {
   geometry.dispose();
   context.buildings.dispose();
   context.ground.dispose();
+});
+
+it('draws no windows on garages, sheds and the other single-storey outbuildings', () => {
+  const building = (sub: string, levels?: number): Extract<ContextFeature, { kind: 'area' }> => ({
+    kind: 'area',
+    class: 'building',
+    sub,
+    rings: [rectangle(0, 0)],
+    ...(levels !== undefined && { levels }),
+  });
+  for (const sub of [
+    'garage',
+    'garages',
+    'shed',
+    'carport',
+    'container',
+    'greenhouse',
+    'shelter',
+    'gazebo',
+    'pavilion',
+    'toilets',
+    'static_caravan',
+  ])
+    expect(hasWindows(building(sub), 3), sub).toBe(false);
+  for (const sub of ['hut', 'cabin', 'allotment_house', 'kiosk', 'outbuilding', 'conservatory'])
+    expect(hasWindows(building(sub), 3), sub).toBe(true);
+  expect(hasWindows(building('house'), 10)).toBe(true);
+  // A hall: windowless with no storeys mapped and walls over 3 m.
+  expect(hasWindows(building('industrial'), 10)).toBe(false);
+  expect(hasWindows(building('industrial'), 3)).toBe(true);
+  expect(hasWindows(building('industrial', 2), 6)).toBe(true);
 });
