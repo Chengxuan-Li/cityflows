@@ -1,6 +1,7 @@
+import Flatbush from 'flatbush';
 import { nearestOnPolyline, pointInPolygon, segmentsIntersect } from '../../geo/polyline';
 import type { Vec2 } from '../../geo/vec2';
-import { compile, type CompiledCity, type Diagnostic } from '../../network';
+import { compileWithoutWalk, type CompiledCity, type Diagnostic } from '../../network';
 import { allocateId, type City, type Connector, type ParkingFacility } from '../../schema';
 import { clip, polygonSources } from './buildings';
 import { contains, type Bounds } from './clip';
@@ -261,6 +262,20 @@ export function addParkingEntranceConnectors(
   }
 }
 
+function boxOf(points: readonly Vec2[]) {
+  let minX = Infinity,
+    minY = Infinity,
+    maxX = -Infinity,
+    maxY = -Infinity;
+  for (const p of points) {
+    minX = Math.min(minX, p.x);
+    minY = Math.min(minY, p.y);
+    maxX = Math.max(maxX, p.x);
+    maxY = Math.max(maxY, p.y);
+  }
+  return { minX, minY, maxX, maxY };
+}
+
 function touches(a: Vec2[], b: Vec2[]): boolean {
   return (
     a.some((p) => pointInPolygon(p, closed(b))) ||
@@ -275,7 +290,7 @@ function touches(a: Vec2[], b: Vec2[]): boolean {
  * reported by id and OSM id, and the city compiled again, so that one facility the importer could
  * not place never fails the import. Other errors still fail it. */
 export function compileDroppingParking(city: City, diagnostics: Diagnostic[]) {
-  const result = compile(city);
+  const result = compileWithoutWalk(city);
   if (result.ok) return result;
   const rejected = new Map<string, string[]>();
   for (const d of result.diagnostics)
@@ -302,7 +317,7 @@ export function compileDroppingParking(city: City, diagnostics: Diagnostic[]) {
         !rule.provenance.inferred?.includes('lotTurnaround') ||
         (aisles.has(rule.from) && aisles.has(rule.to)),
     );
-  return compile(city);
+  return compileWithoutWalk(city);
 }
 
 export function addOsmGarages(
@@ -327,10 +342,20 @@ export function addOsmGarages(
         return ring.every((p): p is Vec2 => p !== undefined) ? [{ id, ring }] : [];
       }),
   );
+  // TASK-523: shapes, owners and parking places looked up by id and box, not scanned per garage.
+  const shapesById = new Map<number, number[]>();
+  shapes.forEach((shape, i) => {
+    const list = shapesById.get(shape.id);
+    if (list) list.push(i);
+    else shapesById.set(shape.id, [i]);
+  });
   const owners = Object.values(city.places)
     .filter((p) => p.kind !== 'gateway' && p.kind !== 'parking')
     .flatMap((place) => {
-      const footprints = shapes.filter((shape) => place.provenance.osmIds?.includes(shape.id));
+      const footprints = [...new Set(place.provenance.osmIds ?? [])]
+        .flatMap((id) => shapesById.get(id) ?? [])
+        .sort((a, b) => a - b)
+        .map((i) => shapes[i]!);
       const rings = footprints.length
         ? footprints.map((p) => p.ring)
         : place.shape.kind === 'polygon'
@@ -339,6 +364,24 @@ export function addOsmGarages(
       return rings.map((ring) => ({ place, ring, area: area(ring) }));
     })
     .sort((a, b) => a.area - b.area || a.place.id.localeCompare(b.place.id));
+  const ownerIndex = new Flatbush(Math.max(1, owners.length));
+  for (const { ring } of owners) {
+    const box = boxOf(ring);
+    ownerIndex.add(box.minX, box.minY, box.maxX, box.maxY);
+  }
+  if (!owners.length) ownerIndex.add(Infinity, Infinity, Infinity, Infinity);
+  ownerIndex.finish();
+  /** The owners whose box meets `box`, in their order. */
+  const ownersNear = (box: { minX: number; minY: number; maxX: number; maxY: number }) =>
+    ownerIndex
+      .search(box.minX, box.minY, box.maxX, box.maxY)
+      .sort((a, b) => a - b)
+      .map((i) => owners[i]!);
+  const parkingPlaces = new Map<number, (typeof city.places)[string]>();
+  for (const place of Object.values(city.places))
+    if (place.kind === 'parking')
+      for (const osmId of place.provenance.osmIds ?? [])
+        if (!parkingPlaces.has(osmId)) parkingPlaces.set(osmId, place);
   const entrances = data.node.filter((node) => node.tag.entrance === 'garage');
 
   function add(
@@ -370,14 +413,16 @@ export function addOsmGarages(
           : tag.access === undefined && tag.amenity === 'parking'
             ? 'public'
             : 'private';
-    const owner = owners.find(({ ring }) =>
+    const owner = ownersNear(
+      footprints.length
+        ? boxOf(footprints.flat())
+        : { minX: point.x, minY: point.y, maxX: point.x, maxY: point.y },
+    ).find(({ ring }) =>
       footprints.length
         ? footprints.some((footprint) => touches(footprint, ring))
         : pointInPolygon(point, closed(ring)),
     )?.place;
-    const parkingPlace = Object.values(city.places).find(
-      (p) => p.kind === 'parking' && p.provenance.osmIds?.includes(id),
-    );
+    const parkingPlace = parkingPlaces.get(id);
     const entryPoints = footprints.length
       ? entrances
           .filter((node) =>

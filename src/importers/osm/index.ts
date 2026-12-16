@@ -1,6 +1,6 @@
 import { polylineLength } from '../../geo/polyline';
 import { lonLatToLocal } from '../../geo/projection';
-import { compile, type Diagnostic } from '../../network';
+import { compileWithoutWalk, type Diagnostic } from '../../network';
 import { groupAngle, groupExits } from '../../network/groups';
 import { MINI_ROUNDABOUT, STOP_POSITION, STOP_POSITION_CROSSING } from '../../network/junctions';
 import { addImplicitGarages } from '../../network/parking';
@@ -440,10 +440,10 @@ export function importOsm(xml: string, options: ImportOptions): ImportResult {
   );
   const groupedSignals = new Set(signalGroups.flatMap((g) => g.nodes));
   const nodeSignals = signalIds.filter((id) => !groupedSignals.has(id));
-  let base = compile(city);
+  let base = compileWithoutWalk(city);
   if (!base.ok) return { ok: false, diagnostics: [...diagnostics, ...base.diagnostics] };
   if (assignSignalLanes(city, [...nodeSignals, ...groupedSignals], base.compiled))
-    base = compile(city);
+    base = compileWithoutWalk(city);
   if (!base.ok) return { ok: false, diagnostics: [...diagnostics, ...base.diagnostics] };
   // Signal control changes junction geometry. Fix it before choosing compatible greens.
   const placeholder = () => ({
@@ -464,7 +464,7 @@ export function importOsm(xml: string, options: ImportOptions): ImportResult {
     }
     group.signal = placeholder();
   }
-  base = compile(city);
+  base = compileWithoutWalk(city);
   if (!base.ok) return { ok: false, diagnostics: [...diagnostics, ...base.diagnostics] };
   for (const group of signalGroups)
     addGroupSignal(city, group.id, base.compiled, diagnostics, data);
@@ -479,7 +479,7 @@ export function importOsm(xml: string, options: ImportOptions): ImportResult {
     );
   }
   // Connector access must use the real programs, never the geometry-only signal pass.
-  base = compile(city);
+  base = compileWithoutWalk(city);
   if (!base.ok) return { ok: false, diagnostics: [...diagnostics, ...base.diagnostics] };
   addGateways(city, roads, base.compiled);
   addOsmPlaces(city, data, positions, bounds, base.compiled);

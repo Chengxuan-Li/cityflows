@@ -1,3 +1,4 @@
+import Flatbush from 'flatbush';
 import type { Vec2 } from '../../geo/vec2';
 import {
   nearestOnPolyline,
@@ -458,13 +459,35 @@ function layoutSnap(
       distance: Math.hypot(point.x - a.x - t * dx, point.y - a.y - t * dy),
     };
   }
+  // TASK-523: the nearest segment from a box index, not a scan of every lane: a few nearest boxes
+  // bound the distance, then every segment within it is measured; ties keep the first, as before.
+  const index = new Flatbush(Math.max(1, segments.length));
+  for (const { a, b } of segments)
+    index.add(Math.min(a.x, b.x), Math.min(a.y, b.y), Math.max(a.x, b.x), Math.max(a.y, b.y));
+  if (!segments.length) index.add(0, 0, 0, 0);
+  index.finish();
   return (point: Vec2) => {
     if (!segments.length) return;
-    let best = snap(0, point);
-    for (let i = 1; i < segments.length; i++) {
+    let reach = Infinity;
+    for (const i of index.neighbors(point.x, point.y, 8))
+      reach = Math.min(reach, snap(i, point).distance);
+    let best: ReturnType<typeof snap> | undefined,
+      bestIndex = Infinity;
+    for (const i of index.search(
+      point.x - reach,
+      point.y - reach,
+      point.x + reach,
+      point.y + reach,
+    )) {
       const candidate = snap(i, point);
-      if (candidate.distance < best.distance) best = candidate;
+      if (
+        !best ||
+        candidate.distance < best.distance ||
+        (candidate.distance === best.distance && i < bestIndex)
+      )
+        [best, bestIndex] = [candidate, i];
     }
+    if (!best) return;
     const inset = Math.min(10, best.lane.lengthM / 2);
     return {
       distanceM: best.distance,

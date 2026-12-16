@@ -184,12 +184,35 @@ export function drivenReachM(
   return reach;
 }
 
-/** One directed carriageway owns each outside curb of a paired street. */
+/** TASK-523: the roads with a reverse partner in their street group, found once for a loop that
+ * asks `curbLane` of many roads (each call scanned every road). */
+export function pairedRoads(city: City): ReadonlySet<string> {
+  const directed = new Map<string, string[]>();
+  for (const road of Object.values(city.roads))
+    if (road.streetGroupId) {
+      const key = `${road.streetGroupId}|${road.from}|${road.to}`;
+      const list = directed.get(key);
+      if (list) list.push(road.id);
+      else directed.set(key, [road.id]);
+    }
+  const paired = new Set<string>();
+  for (const road of Object.values(city.roads))
+    if (
+      road.streetGroupId &&
+      directed.get(`${road.streetGroupId}|${road.to}|${road.from}`)?.some((id) => id !== road.id)
+    )
+      paired.add(road.id);
+  return paired;
+}
+
+/** One directed carriageway owns each outside curb of a paired street. `paired`, from
+ * `pairedRoads` of the same city, saves the scan for a reverse partner. */
 export function curbLane(
   city: City,
   compiled: CompiledCity,
   roadId: string,
   side: 'left' | 'right',
+  paired?: ReadonlySet<string>,
 ) {
   const road = city.roads[roadId];
   const r = compiled.roads[compiled.index.road.get(roadId)!];
@@ -197,13 +220,15 @@ export function curbLane(
   if (
     road.streetGroupId &&
     side !== (city.drivingSide === 'right' ? 'right' : 'left') &&
-    Object.values(city.roads).some(
-      (other) =>
-        other.id !== roadId &&
-        other.streetGroupId === road.streetGroupId &&
-        other.from === road.to &&
-        other.to === road.from,
-    )
+    (paired
+      ? paired.has(roadId)
+      : Object.values(city.roads).some(
+          (other) =>
+            other.id !== roadId &&
+            other.streetGroupId === road.streetGroupId &&
+            other.from === road.to &&
+            other.to === road.from,
+        ))
   )
     return undefined;
   const lane = compiled.lanes[r.lanes[side === 'left' ? 0 : r.lanes.length - 1]!]!;
@@ -223,8 +248,9 @@ export function safeStripRuns(
   exclusions: readonly Vec2[][] = city.context?.features.flatMap((f) =>
     f.kind === 'area' && f.class === 'building' ? [f.rings[0]!] : [],
   ) ?? [],
+  paired?: ReadonlySet<string>,
 ): { fromM: number; toM: number; capacity: number }[] {
-  const lane = curbLane(city, compiled, roadId, side);
+  const lane = curbLane(city, compiled, roadId, side, paired);
   if (!lane) return [];
   const source = city.roads[roadId]!;
   const road = compiled.roads[lane.road]!;
@@ -320,9 +346,14 @@ export function safeStripRuns(
   return clear;
 }
 
-export function compileStrip(city: City, compiled: CompiledCity, facility: CParking): void {
+export function compileStrip(
+  city: City,
+  compiled: CompiledCity,
+  facility: CParking,
+  paired?: ReadonlySet<string>,
+): void {
   const source = facility.source.strip!;
-  const lane = curbLane(city, compiled, source.roadId, source.side);
+  const lane = curbLane(city, compiled, source.roadId, source.side, paired);
   if (!lane) {
     facility.capacity = 0;
     return;

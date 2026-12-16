@@ -9,7 +9,7 @@ import {
   type TripRequest,
 } from '../schema';
 import type { CompiledCity, CParking, Diagnostic } from './types';
-import { compileStrip } from './strips';
+import { compileStrip, pairedRoads } from './strips';
 import { parkingEgress } from './parking-egress';
 import { STALL_LINK_M } from './lot-paths';
 import { isLaneDrop } from './lane-drop';
@@ -83,9 +83,13 @@ export function compileVisibleParking(
   compiled: CompiledCity,
   centroid: (shape: Place['shape']) => Vec2 | null,
 ): void {
+  // TASK-523: looked up once, not per facility.
+  const paired = pairedRoads(city);
+  const lots = new Map<string, NonNullable<CompiledCity['lots']>[number]>();
+  for (const lot of compiled.lots ?? []) if (!lots.has(lot.id)) lots.set(lot.id, lot);
   for (const source of Object.values(city.parking ?? {}).sort((a, b) => a.id.localeCompare(b.id))) {
     if (source.kind === 'garage') continue;
-    const lot = compiled.lots?.find((l) => l.id === source.id);
+    const lot = lots.get(source.id);
     const strip = source.strip;
     const road = strip && compiled.roads[compiled.index.road.get(strip.roadId)!];
     const firstLane = road && compiled.lanes[road.lanes[0]!]!;
@@ -135,7 +139,7 @@ export function compileVisibleParking(
       return idx;
     };
     if (source.kind === 'roadside' && strip) {
-      compileStrip(city, compiled, facility);
+      compileStrip(city, compiled, facility, paired);
       for (const [localIdx, idx] of facility.spaces!.entries()) {
         const space = compiled.parkingSpaces![idx]!;
         space.connector = connector(space.lane, space.positionM, `c:${source.id}:${localIdx}`);
