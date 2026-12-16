@@ -1,4 +1,5 @@
 import { areaD, booleanOpD, ClipType, FillRule } from 'clipper2-ts';
+import Flatbush from 'flatbush';
 import {
   nearestOnPolyline,
   pointInPolygon,
@@ -106,6 +107,35 @@ export function addLotTurnarounds(city: City, data: OsmData, net: CompiledCity):
 }
 
 /** Append after the public-road and place import so their IDs and inferred attributes stay stable. */
+type Box = { minX: number; minY: number; maxX: number; maxY: number };
+const boxOfPoints = (points: readonly Vec2[]): Box => {
+  let minX = Infinity,
+    minY = Infinity,
+    maxX = -Infinity,
+    maxY = -Infinity;
+  for (const p of points) {
+    if (p.x < minX) minX = p.x;
+    if (p.y < minY) minY = p.y;
+    if (p.x > maxX) maxX = p.x;
+    if (p.y > maxY) maxY = p.y;
+  }
+  return { minX, minY, maxX, maxY };
+};
+/** TASK-523: the indices of `boxes` meeting a box (bounds included), ascending, so a filter
+ * over them keeps a scan's order. */
+function boxIndex(boxes: readonly Box[]) {
+  const index = new Flatbush(Math.max(1, boxes.length));
+  for (const b of boxes) index.add(b.minX, b.minY, b.maxX, b.maxY);
+  if (!boxes.length) index.add(Infinity, Infinity, Infinity, Infinity);
+  index.finish();
+  return (b: Box, padM = 0): number[] =>
+    boxes.length
+      ? index
+          .search(b.minX - padM, b.minY - padM, b.maxX + padM, b.maxY + padM)
+          .sort((x, y) => x - y)
+      : [];
+}
+
 export function addLots(
   city: City,
   data: OsmData,
@@ -153,6 +183,20 @@ export function addLots(
         return ring.every((p): p is Vec2 => !!p) ? [ring] : [];
       }),
   );
+  // TASK-523: places and buildings a lot may touch, found by box; places by name too.
+  const placeList = Object.values(city.places);
+  const polygonPlaces = placeList.flatMap((place, i) =>
+    place.shape.kind === 'polygon' ? [{ i, box: boxOfPoints(close(place.shape.ring)) }] : [],
+  );
+  const placesNear = boxIndex(polygonPlaces.map((p) => p.box));
+  const placesNamed = new Map<string, number[]>();
+  placeList.forEach((place, i) => {
+    const key = place.name.toLocaleLowerCase();
+    const list = placesNamed.get(key);
+    if (list) list.push(i);
+    else placesNamed.set(key, [i]);
+  });
+  const buildingsNear = boxIndex(buildings.map((b) => boxOfPoints(close(b))));
   const lots = shapes.map(({ id: osmId, tag, ring, holes }) => {
     const id = allocateId(city, 'pk');
     const capacity = /^\d+$/.test(tag.capacity ?? '') ? Number(tag.capacity) : undefined;
@@ -169,11 +213,18 @@ export function addLots(
         polylineCrossings(boundary, otherBoundary).length > 0
       );
     };
-    const matches = Object.values(city.places).filter(
-      (place) =>
-        (tag.name && place.name.toLocaleLowerCase() === tag.name.toLocaleLowerCase()) ||
-        (place.shape.kind === 'polygon' && touches(place.shape.ring)),
-    );
+    const nearby = new Set([
+      ...(tag.name ? (placesNamed.get(tag.name.toLocaleLowerCase()) ?? []) : []),
+      ...placesNear(prepared.box).map((k) => polygonPlaces[k]!.i),
+    ]);
+    const matches = [...nearby]
+      .sort((a, b) => a - b)
+      .map((i) => placeList[i]!)
+      .filter(
+        (place) =>
+          (tag.name && place.name.toLocaleLowerCase() === tag.name.toLocaleLowerCase()) ||
+          (place.shape.kind === 'polygon' && touches(place.shape.ring)),
+      );
     const parkingPlace = matches.find(
       (place) => place.kind === 'parking' && place.provenance.osmIds?.includes(osmId),
     );
@@ -193,7 +244,12 @@ export function addLots(
       connectors: [],
       aisles: [],
       entries: [],
-      exclusions: [...holes, ...buildings.filter(touches)],
+      exclusions: [
+        ...holes,
+        ...buildingsNear(prepared.box)
+          .map((i) => buildings[i]!)
+          .filter(touches),
+      ],
       provenance: {
         source: 'osm',
         osmIds: [osmId],
@@ -208,6 +264,11 @@ export function addLots(
     garageFootprints &&
     matchParkingEntrances(city, data, positions, bounds, footprints, diagnostics);
   if (!lots.length) return { entrances };
+  const lotsNear = boxIndex(
+    lots.map((lot) => boxOfPoints(lot.shape?.kind === 'polygon' ? close(lot.shape.ring) : [])),
+  );
+  /** The lots whose box meets the line's, in order: the only ones `touchesLot` can accept. */
+  const lotsBy = (line: Vec2[]) => lotsNear(boxOfPoints(line)).map((i) => lots[i]!);
   const touchesLot = (line: Vec2[], lot: ParkingFacility) =>
     lot.shape?.kind === 'polygon' &&
     (line.some((p) =>
@@ -220,11 +281,8 @@ export function addLots(
       way.tag.highway === 'service' &&
       way.tag.service === 'parking_aisle' &&
       way.nd.every((id) => positions.has(id)) &&
-      lots.some((lot) =>
-        touchesLot(
-          way.nd.map((id) => positions.get(id)!),
-          lot,
-        ),
+      ((line) => lotsBy(line).some((lot) => touchesLot(line, lot)))(
+        way.nd.map((id) => positions.get(id)!),
       ),
   );
   const publicRoads = Object.values(city.roads);
@@ -265,12 +323,8 @@ export function addLots(
       for (const part of clipPart(points, bounds, `aisle/${way.id}/${segment}`, new Set())) {
         // TASK-198: an aisle the polygon ring cuts would end inside the lot; it is not kept.
         if (bounds.ring && (part.cutStart || part.cutEnd)) continue;
-        const owners = lots.filter((lot) =>
-          touchesLot(
-            part.points.map((p) => p.pos),
-            lot,
-          ),
-        );
+        const line = part.points.map((p) => p.pos);
+        const owners = lotsBy(line).filter((lot) => touchesLot(line, lot));
         if (!owners.length) continue;
         const first = part.points[0]!,
           last = part.points.at(-1)!;
@@ -354,37 +408,50 @@ export function addLots(
   if (!withAisles.ok) return { entrances };
   const unreachable: ParkingFacility[] = [];
   let snapEntrance: ReturnType<typeof parkingEntranceConnector> | undefined;
+  // TASK-523: the public roads at each node, the drivable aisles leaving each node, and the
+  // compiled lanes by box, found once rather than per lot.
+  const publicAt = new Map<string, typeof publicRoads>();
+  for (const road of publicRoads)
+    for (const id of road.from === road.to ? [road.from] : [road.from, road.to]) {
+      const list = publicAt.get(id);
+      if (list) list.push(road);
+      else publicAt.set(id, [road]);
+    }
+  const aislesFrom = new Map<string, string[]>();
+  for (const id of aisleIds) {
+    const road = city.roads[id]!;
+    if (['no', 'delivery'].includes(road.access?.car ?? road.access?.all ?? 'yes')) continue;
+    const list = aislesFrom.get(road.from);
+    if (list) list.push(id);
+    else aislesFrom.set(road.from, [id]);
+  }
+  const laneBoxes = withAisles.compiled.lanes.map((lane) => boxOfPoints(lane.polyline));
+  const lanesNear = boxIndex(laneBoxes);
   for (const lot of lots) {
     const aisleNodes = new Set(
       lot.aisles!.flatMap((id) => [city.roads[id]!.from, city.roads[id]!.to]),
     );
     lot.entries = [...aisleNodes]
       .filter((id) =>
-        publicRoads.some(
-          (road) =>
-            (road.from === id || road.to === id) &&
-            !['no', 'private', 'delivery'].includes(road.access?.all ?? 'yes'),
+        (publicAt.get(id) ?? []).some(
+          (road) => !['no', 'private', 'delivery'].includes(road.access?.all ?? 'yes'),
         ),
       )
       .sort();
+    // The drivable aisles reached from the entries, one-way direction included (the closure a
+    // repeated sweep over every aisle found).
     const reachable = new Set(lot.entries);
     const traversed = new Set<string>();
-    for (let changed = true; changed;) {
-      changed = false;
-      for (const id of aisleIds) {
-        const road = city.roads[id]!;
-        if (
-          reachable.has(road.from) &&
-          !['no', 'delivery'].includes(road.access?.car ?? road.access?.all ?? 'yes')
-        ) {
-          traversed.add(id);
-          if (!reachable.has(road.to)) {
-            reachable.add(road.to);
-            changed = true;
-          }
+    const queue = [...lot.entries];
+    while (queue.length)
+      for (const id of aislesFrom.get(queue.pop()!) ?? []) {
+        traversed.add(id);
+        const to = city.roads[id]!.to;
+        if (!reachable.has(to)) {
+          reachable.add(to);
+          queue.push(to);
         }
       }
-    }
     if (!lot.aisles!.some((id) => traversed.has(id))) {
       const ring = lot.shape!.kind === 'polygon' ? close(lot.shape!.ring) : [];
       const box = (points: Vec2[]) => ({
@@ -394,13 +461,17 @@ export function addLots(
         maxY: Math.max(...points.map((p) => p.y)),
       });
       const near = box(ring);
-      const candidates = withAisles.compiled.lanes
+      const candidates = (
+        ring.length
+          ? lanesNear(near, 30).map((i) => withAisles.compiled.lanes[i]!)
+          : withAisles.compiled.lanes
+      )
         .flatMap((lane) => {
           const road = city.roads[withAisles.compiled.roads[lane.road]!.id]!;
           // Every candidate measure below is a distance between the ring and the lane, so a lane
           // whose box lies over 30 m from the ring's box cannot come within 30 m.
           if (ring.length) {
-            const own = box(lane.polyline);
+            const own = laneBoxes[lane.idx]!;
             if (
               own.minX > near.maxX + 30 ||
               own.maxX < near.minX - 30 ||
