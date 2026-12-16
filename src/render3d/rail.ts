@@ -28,6 +28,7 @@ import { bedWidthM, railGeometry, type RailShape } from '../render/rail-geometry
 import { walkGeometry } from '../render/walk-geometry';
 import type { CityGeometry, Pick } from '../render/types';
 import { style, waterwayWidthM } from '../render/style';
+import { Floats } from './buffers';
 import { surfaceTexture } from './vegetation';
 import type { Vec2 } from '../geo/vec2';
 import {
@@ -1178,6 +1179,13 @@ function buildStructures(
   };
 }
 
+/** Normals pointing up, for `count` vertices. */
+function upNormals(count: number) {
+  const normals = new Float32Array(count * 3);
+  for (let i = 1; i < normals.length; i += 3) normals[i] = 1;
+  return normals;
+}
+
 export function buildRail(
   city: CompiledCity,
   source: CityGeometry,
@@ -1209,15 +1217,16 @@ export function buildRail(
   }
   // Tracks above ground in one batch; tunnel track in another shown with "See below ground";
   // tram grass beds above ground in a third, lit, that a style can recolor on its own.
+  // TASK-523: typed arrays, outside the JS heap (`Floats`).
   const batches = [0, 1, 2].map(() => ({
-    positions: [] as number[],
-    colors: [] as number[],
+    positions: new Floats(),
+    colors: new Floats(),
     /** Per vertex: 1 where the 3D track replaces the paint near the camera (`track-detail.ts`). */
-    replaced: [] as number[],
+    replaced: new Floats(),
     spans: [] as { pick: Pick | undefined; from: number; to: number }[],
   }));
   // TASK-220: embedded track's street paving, lit and grained as the road asphalt it continues.
-  const paving = { positions: [] as number[], colors: [] as number[], uvs: [] as number[] };
+  const paving = { positions: new Floats(), colors: new Floats(), uvs: new Floats() };
   const color = new Color();
   const side = new Color();
   for (const shape of railGeometry(city, source)) {
@@ -1306,9 +1315,9 @@ export function buildRail(
   }
   const meshes = batches.map(({ positions, colors, replaced }, i) => {
     const geometry = new BufferGeometry()
-      .setAttribute('position', new Float32BufferAttribute(positions, 3))
-      .setAttribute('color', new Float32BufferAttribute(colors, 3))
-      .setAttribute('replaced', new Float32BufferAttribute(replaced, 1));
+      .setAttribute('position', new Float32BufferAttribute(positions.array(), 3))
+      .setAttribute('color', new Float32BufferAttribute(colors.array(), 3))
+      .setAttribute('replaced', new Float32BufferAttribute(replaced.array(), 1));
     if (i === 2) geometry.computeVertexNormals();
     const mesh = new Mesh(
       geometry,
@@ -1337,15 +1346,12 @@ export function buildRail(
   if (paving.positions.length) {
     const mesh = new Mesh(
       new BufferGeometry()
-        .setAttribute('position', new Float32BufferAttribute(paving.positions, 3))
-        .setAttribute('color', new Float32BufferAttribute(paving.colors, 3))
-        .setAttribute('uv', new Float32BufferAttribute(paving.uvs, 2))
+        .setAttribute('position', new Float32BufferAttribute(paving.positions.array(), 3))
+        .setAttribute('color', new Float32BufferAttribute(paving.colors.array(), 3))
+        .setAttribute('uv', new Float32BufferAttribute(paving.uvs.array(), 2))
         .setAttribute(
           'normal',
-          new Float32BufferAttribute(
-            Array.from({ length: paving.positions.length / 3 }, () => [0, 1, 0]).flat(),
-            3,
-          ),
+          new Float32BufferAttribute(upNormals(paving.positions.length / 3), 3),
         ),
       new MeshLambertMaterial({
         vertexColors: true,
@@ -1368,7 +1374,7 @@ export function buildRail(
   setBelowGround(false);
   const select = railSelect(
     meshes,
-    batches.map(({ colors, spans }) => ({ colors: Float32Array.from(colors), spans })),
+    batches.map(({ colors, spans }) => ({ colors: colors.array(), spans })),
   );
   const inCutting = structures?.inCutting;
   return {
