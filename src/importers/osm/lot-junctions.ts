@@ -186,6 +186,81 @@ export function joinLotAisles(
   publicGeometry: CompiledCity,
   late = false,
 ): { compiled: CompiledCity; nodes: string[]; cut: string[] } | undefined {
+  // TASK-523: a split that leaves the network invalid (first met in Lübeck's region) no longer
+  // fails the import. The city goes back as it was, the joins at the nodes the errors name are
+  // left out, and the rest are tried again; if no join can be blamed, none is made. Reported.
+  const saved = {
+    roads: structuredClone(city.roads),
+    nodes: structuredClone(city.nodes),
+    parking: structuredClone(city.parking),
+    nextId: city.nextId,
+    publicRoads: publicRoads.length,
+    diagnostics: diagnostics.length,
+  };
+  const restore = () => {
+    const back = <T extends object>(live: Record<string, T>, kept: Record<string, T>) => {
+      for (const id of Object.keys(live)) if (!(id in kept)) delete live[id];
+      for (const [id, value] of Object.entries(kept)) {
+        const current = live[id];
+        if (!current) live[id] = value;
+        else {
+          for (const key of Object.keys(current)) delete (current as Record<string, unknown>)[key];
+          Object.assign(current, value);
+        }
+      }
+    };
+    back(city.roads, saved.roads);
+    back(city.nodes, saved.nodes);
+    if (city.parking && saved.parking) back(city.parking, saved.parking);
+    city.nextId = saved.nextId;
+    publicRoads.length = saved.publicRoads;
+    diagnostics.length = saved.diagnostics;
+  };
+  const left = new Set<number>();
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const result = joinLotAislesOnce(
+      city,
+      data,
+      positions,
+      publicRoads,
+      aisles,
+      diagnostics,
+      publicGeometry,
+      late,
+      left,
+    );
+    if (!result || !('blame' in result)) return result;
+    restore();
+    const fresh = [...result.blame].filter((source) => !left.has(source));
+    if (attempt < 3 && fresh.length) {
+      for (const source of fresh) left.add(source);
+      continue;
+    }
+    diagnostics.push({
+      severity: 'warning',
+      code: 'parking_join_invalid',
+      refs: result.errors.flatMap((d) => d.refs).slice(0, 20),
+      message: `Joining car-park aisles to streets left the network invalid (${[...new Set(result.errors.map((d) => d.code))].join(', ')}); no join made in this pass`,
+    });
+    return undefined;
+  }
+  return undefined;
+}
+
+function joinLotAislesOnce(
+  city: City,
+  data: OsmData,
+  positions: Map<number, Vec2>,
+  publicRoads: Road[],
+  aisles: { id: string; holes: Vec2[][] }[],
+  diagnostics: Diagnostic[],
+  publicGeometry: CompiledCity,
+  late: boolean,
+  left: ReadonlySet<number>,
+):
+  | { compiled: CompiledCity; nodes: string[]; cut: string[] }
+  | { blame: Set<number>; errors: Diagnostic[] }
+  | undefined {
   const ways = new Map(data.way.map((way) => [way.id, way]));
   const grouped = new Set(Object.values(city.junctionGroups ?? {}).flatMap((g) => g.nodes));
   const nodes = new Set(
@@ -255,7 +330,7 @@ export function joinLotAisles(
   const candidates = [...nodes].flatMap((id) => {
     const node = city.nodes[id]!;
     const source = node.provenance.osmIds?.[0];
-    if (source === undefined) return [];
+    if (source === undefined || left.has(source)) return [];
     if (publicEnds.has(id)) return [];
     const mapped = mappedAt(source);
     if (!mapped.length) return [];
@@ -299,7 +374,7 @@ export function joinLotAisles(
     late ? aisleRoads.flatMap((road) => ways.get(road.provenance.osmIds?.[0] ?? -1)?.nd ?? []) : [],
   )) {
     const pos = positions.get(source);
-    if (!pos || known.has(source)) continue;
+    if (!pos || known.has(source) || left.has(source)) continue;
     const crossing = aisleRoads.filter((road) => vertexAt(road, pos));
     const roads = crossing.length ? through(mappedAt(source), pos) : [];
     if (!roads.length) continue;
@@ -425,7 +500,26 @@ export function joinLotAisles(
       ]),
     ),
   });
-  if (!geometry.ok) throw new Error('Mapped lot junction split produced invalid geometry');
+  if (!geometry.ok) {
+    const errors = geometry.diagnostics.filter((d) => d.severity === 'error');
+    const named = new Set(errors.flatMap((d) => d.refs));
+    for (const ref of [...named]) {
+      const road = city.roads[ref];
+      if (road) named.add(road.from).add(road.to);
+    }
+    for (const [original, ids] of replacements)
+      if (ids.some((id) => named.has(id))) {
+        named.add(original);
+        for (const id of ids) {
+          const road = city.roads[id];
+          if (road) named.add(road.from).add(road.to);
+        }
+      }
+    const blame = new Set(
+      candidates.filter(({ node }) => named.has(node.id)).map(({ source }) => source),
+    );
+    return { blame, errors };
+  }
   const joined = new Set(candidates.map(({ node }) => node.id));
   const affected = new Set(
     Object.values(city.roads)

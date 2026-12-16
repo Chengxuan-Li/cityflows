@@ -8,7 +8,7 @@ import {
   pointInPolygon,
   prepareRing,
 } from '../geo/polyline';
-import type { City, ParkingLayout, Road } from '../schema';
+import type { City, ParkingLayout, Road, WalkLink } from '../schema';
 import type { Vec2 } from '../geo/vec2';
 import { areaD, booleanOpD, ClipType, FillRule } from 'clipper2-ts';
 import Flatbush from 'flatbush';
@@ -239,6 +239,48 @@ export function curbLane(
 }
 
 /** Canonical centreline stations; no parking is inferred by compile or opening a project. */
+type Box = { minX: number; minY: number; maxX: number; maxY: number };
+function boxOfLine(line: readonly Vec2[]): Box {
+  let minX = Infinity,
+    minY = Infinity,
+    maxX = -Infinity,
+    maxY = -Infinity;
+  for (const p of line) {
+    if (p.x < minX) minX = p.x;
+    if (p.y < minY) minY = p.y;
+    if (p.x > maxX) maxX = p.x;
+    if (p.y > maxY) maxY = p.y;
+  }
+  return { minX, minY, maxX, maxY };
+}
+const padBox = (b: Box, m: number): Box => ({
+  minX: b.minX - m,
+  minY: b.minY - m,
+  maxX: b.maxX + m,
+  maxY: b.maxY + m,
+});
+
+/** TASK-523: the city's walk crossing links by box, for `safeStripRuns` over many roads; a link
+ * that can block a curb (crossing its centerline or within the curb's reach of it) meets the box
+ * of the centerline padded by that reach. Hits come in the links' order. */
+export function walkCrossingIndex(city: City) {
+  const links = Object.values(city.walk?.links ?? {}).filter((l) => l.kind === 'crossing');
+  const index = new Flatbush(Math.max(1, links.length));
+  for (const link of links) {
+    const b = boxOfLine(link.line);
+    index.add(b.minX, b.minY, b.maxX, b.maxY);
+  }
+  if (!links.length) index.add(Infinity, Infinity, Infinity, Infinity);
+  index.finish();
+  return (b: Box): WalkLink[] =>
+    links.length
+      ? index
+          .search(b.minX, b.minY, b.maxX, b.maxY)
+          .sort((x, y) => x - y)
+          .map((i) => links[i]!)
+      : [];
+}
+
 export function safeStripRuns(
   city: City,
   compiled: CompiledCity,
@@ -249,6 +291,9 @@ export function safeStripRuns(
     f.kind === 'area' && f.class === 'building' ? [f.rings[0]!] : [],
   ) ?? [],
   paired?: ReadonlySet<string>,
+  /** TASK-523: the walk crossings near a box, in their order (`walkCrossingIndex`); without it
+   * every crossing link is tested. */
+  crossingsNear?: (box: { minX: number; minY: number; maxX: number; maxY: number }) => WalkLink[],
 ): { fromM: number; toM: number; capacity: number }[] {
   const lane = curbLane(city, compiled, roadId, side, paired);
   if (!lane) return [];
@@ -277,7 +322,11 @@ export function safeStripRuns(
       blocked.push([s - 3, s + 3]);
     }
   // Mapped midblock crossings are display-only walk links, but still keep the curb clear.
-  for (const link of Object.values(city.walk?.links ?? {})) {
+  const curbReachM = source.lanes.reduce((sum, l) => sum + l.widthM, 0) + 4;
+  const nearLinks = crossingsNear
+    ? crossingsNear(padBox(boxOfLine(source.centerline), curbReachM))
+    : Object.values(city.walk?.links ?? {});
+  for (const link of nearLinks) {
     if (link.kind !== 'crossing') continue;
     for (const hit of polylineCrossings(source.centerline, link.line))
       blocked.push([
@@ -286,7 +335,7 @@ export function safeStripRuns(
       ]);
     for (const p of link.line) {
       const hit = nearestOnPolyline(source.centerline, p);
-      if (hit.away <= source.lanes.reduce((sum, l) => sum + l.widthM, 0) + 4)
+      if (hit.away <= curbReachM)
         blocked.push([
           hit.along - 5 - (link.widthM ?? 2.5) / 2,
           hit.along + (link.widthM ?? 2.5) / 2,
