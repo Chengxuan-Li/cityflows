@@ -132,3 +132,36 @@ describe('Scene3D leads a moving aim', () => {
     ).toBe(1500);
   });
 });
+
+describe('the 3D view build progress', () => {
+  const progress = (Scene3D.prototype as unknown as { buildProgress(this: object): unknown })
+    .buildProgress;
+  it('counts on from the near square to the whole focus and the walk, not from nought again', () => {
+    const near = { near: true, part: 2 },
+      whole = { near: false, part: 1 };
+    expect(progress.call({ nearJob: near, wholeJob: whole, completion: {} })).toEqual({
+      phase: 'near',
+      now: 'trees and street furniture',
+      done: 2,
+      total: 9,
+    });
+    expect(progress.call({ wholeJob: whole, completion: {} })).toEqual({
+      phase: 'whole',
+      now: 'water and labels',
+      done: 5,
+      total: 9,
+    });
+    expect(progress.call({ completion: {} })).toEqual({
+      phase: 'walk',
+      now: 'footpaths',
+      done: 8,
+      total: 9,
+    });
+    // After a move once all is in: the two focus builds alone.
+    expect(progress.call({ nearJob: { near: true, part: 0 } })).toMatchObject({
+      done: 0,
+      total: 8,
+    });
+    expect(progress.call({})).toBeUndefined();
+  });
+});

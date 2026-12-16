@@ -547,20 +547,17 @@ export function MapView() {
             : progress.phase === 'whole'
               ? 'Loading detail farther out'
               : 'Laying out footpaths farther out';
-        const line =
-          progress && progress.phase !== 'walk'
-            ? `${progress.part} of ${progress.parts.length} parts built; now ${progress.parts[progress.part]}`
-            : '';
+        const line = progress
+          ? `${progress.done} of ${progress.total} parts built; now ${progress.now}`
+          : '';
         if (title + line === detailText) return;
         detailText = title + line;
         detail3D.hidden = !progress;
         if (!progress) return;
         label.textContent = title;
         detail.textContent = line;
-        detail.hidden = !line;
-        bar.classList.toggle('loading-busy', progress.phase === 'walk');
         (bar.firstElementChild as HTMLElement).style.width =
-          progress.phase === 'walk' ? '30%' : `${(progress.part / progress.parts.length) * 100}%`;
+          `${(progress.done / progress.total) * 100}%`;
       };
       const resume3D = () => {
         const paused = pause3D === 'paused';
