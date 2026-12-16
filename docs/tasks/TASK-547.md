@@ -16,9 +16,11 @@ carries; the panel calls the rule functions on the imported buildings, so it is 
   and angle jitter, seed); stepped row (units with jittered widths and depths); curved block (an arc). Shared: width,
   depth, rotation, free angles (0 keeps right angles), notch or chamfer. Every outline is checked: no crossings, outer
   ring anticlockwise, holes clockwise and inside.
-- `src/ui/lab/real.ts`, `dev/lab/real-footprints.ts` and `fixtures/lab/real-footprints.json` (new): 1,228 real outlines
+- `src/ui/lab/real.ts`, `dev/lab/real-footprints.ts` and `fixtures/lab/real-footprints.json` (new): 1,215 real outlines
   sampled from the bundled extracts (Freiburg, Munich, Lübeck, York, Philadelphia) by building type and area band,
-  each with its city and OSM id, mapped levels, height and roof shape.
+  each with its city and OSM id, mapped levels, height and roof shape. Only buildings with walls: canopies
+  (`building=roof`), carports, ships, bridges and ruins are left out; churches, schools, hotels, stations and other
+  special buildings form the class Other (lead, 2026-12-15).
 - `src/ui/lab/settings.ts` (new): the settings, their defaults and ranges, and the address (`?lab=buildings&s=`, the
   difference from the defaults as base64url JSON; every field checked on the way in).
 - `src/ui/lab/town.ts`, `src/ui/lab/import.ts` (new): the town (a single building on an open plot or among dense
@@ -66,3 +68,9 @@ carries; the panel calls the rule functions on the imported buildings, so it is 
   scene's chunk into one the scene loads with it (1,423,680 bytes before, 1,426,825 in two chunks after). A first
   version called the importer on the main thread and grew the eager chunks by 11 kB (the importer's share of the bus-
   stop and junction-group modules); the lab now reads its town in the import wizard's worker.
+- Dev server: two `403 Forbidden` responses (the Arimo `woff2` files under `/@fs/D:/cityflows/node_modules/`) and
+  `Uncaught (in promise) NetworkError` from the `document.fonts.load` calls that wait for them. The worktree's
+  `node_modules` is a junction to `D:/cityflows/node_modules`, outside the root Vite serves files from, so Vite refuses
+  the fonts. The app at `?city=grid5x5` and `?city=freiburg` shows the same four errors on the same server; test and
+  production builds bundle the fonts and show none. The lab's own font warm-up is gone; the lab now shows the two
+  from the 2D and 3D label layers.
