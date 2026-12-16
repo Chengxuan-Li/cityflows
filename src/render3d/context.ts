@@ -111,9 +111,10 @@ export function facadeKind(
   return variant < 0.42 ? 'ribbon' : variant < 0.62 ? 'curtain' : 'stone';
 }
 
-/** `facade`: the kind with the building's variant (kind + 0.9 × variant), the wall's height, and
- * where its wall segment starts along the facade (`windowInfo.x`) and how long it is, so the
- * model city fits a whole number of bays to each wall. Roofs and gables carry the kind alone. */
+/** `facade`: the kind with the building's variant (kind + 0.9 × variant), the wall's height (0
+ * on a wall without windows, where `facade.y` is a roof finish's place), and where its wall
+ * segment starts along the facade (`windowInfo.x`) and how long it is, so the model city fits a
+ * whole number of bays to each wall. Roofs and gables carry the kind alone. */
 function windowInfo(geometry: BufferGeometry, values?: number[], seed = 0, facade?: number[]) {
   const count = geometry.getAttribute('position').count;
   geometry.setAttribute(
@@ -153,6 +154,10 @@ function facade(feature: Building, low: number, high: number, kind = 0) {
   const windows = hasWindows(feature, high - low);
   const levels = feature.levels ?? Math.max(1, Math.floor((high - low) / 3));
   const pitch = windows ? (high - low) / levels : 0;
+  // TASK-523: on a surface without windows `facade.y` is the model city's roof finish
+  // (roof-finish.ts), so a wall without windows carries no height there; read as a finish, it
+  // drew the wall in a colour decoded from `facade.z`, near black.
+  const wallM = windows ? high - low : 0;
   for (let r = 0; r < feature.rings.length; r++) {
     const source = feature.rings[r]!;
     const ring = areaD(source) > 0 === (r === 0) ? source : [...source].reverse();
@@ -171,7 +176,7 @@ function facade(feature: Building, low: number, high: number, kind = 0) {
       ] as const) {
         positions.push(p.x, h, p.y);
         bands.push(u, h - low, pitch);
-        walls.push(kind, high - low, distance, length);
+        walls.push(kind, wallM, distance, length);
       }
       distance += length;
     }

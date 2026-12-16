@@ -167,3 +167,45 @@ it('sorts buildings into facade kinds and fits each wall segment its bays', () =
   context.detailedBuildings.dispose();
   context.ground.dispose();
 });
+
+it('gives walls without windows no roof finish', () => {
+  // TASK-523: on a surface without windows, `facade.y` is the model city's roof finish
+  // (roof-finish.ts). A windowless wall carrying its height there read as one: a 10 m shed's
+  // walls drew as a green roof in a colour decoded from the wall's distance along the
+  // facade, near black.
+  const context = buildContext(
+    [
+      { kind: 'area', class: 'building', sub: 'shed', rings: [rectangle(0, 0, 6, 5)] },
+      { kind: 'area', class: 'building', sub: 'garage', rings: [rectangle(20, 0)], levels: 1 },
+      { kind: 'area', class: 'building', sub: 'industrial', rings: [rectangle(40, 0, 30, 20)] },
+      { kind: 'area', class: 'building', sub: 'house', rings: [rectangle(80, 0)], levels: 2 },
+    ],
+    undefined,
+    true,
+    undefined,
+    undefined,
+    false,
+    true,
+    'tile',
+  );
+  const geometry = context.detailedBuildings;
+  const facade = geometry.getAttribute('facade');
+  const info = geometry.getAttribute('windowInfo');
+  const normal = geometry.getAttribute('normal');
+  let windowless = 0,
+    windowed = 0;
+  for (let i = 0; i < facade.count; i++) {
+    if (Math.abs(normal.getY(i)) > 0.01) continue;
+    if (info.getZ(i) > 0) windowed++;
+    else {
+      windowless++;
+      expect(facade.getY(i)).toBe(0);
+    }
+  }
+  // The shed's, garage's and hall's walls have no windows; the house's have.
+  expect(windowless).toBe(6 * (4 + 4 + 4));
+  expect(windowed).toBe(6 * 4);
+  geometry.dispose();
+  context.buildings.dispose();
+  context.ground.dispose();
+});
