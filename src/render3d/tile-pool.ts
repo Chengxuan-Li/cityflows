@@ -14,6 +14,10 @@ interface Held {
 
 type ArrayType = { new (length: number): TypedArray };
 
+/** A pool made again holds this much over what is in: room for the tiles a move adds (a column of
+ * eight of the focus's 64 is an eighth) without the arrays twice what is drawn. */
+const SLACK = 1.3;
+
 /** TASK-523 (tiles): one geometry shared by the focus's tiles, so a kind of thing (the road
  * surfaces, the buildings) stays one draw however many tiles are in. Each tile's part takes a run
  * of the pool's arrays and only that run is uploaded; a dropped tile's run is folded to a point
@@ -140,6 +144,9 @@ export class TilePool {
       position.needsUpdate = true;
     }
     this.give(this.freeVertices, held.vertices, 'vertex');
+    // The bounds of the parts still in.
+    this.box.makeEmpty();
+    for (const other of this.held.values()) this.box.union(other.box);
     this.drawRange();
   }
 
@@ -191,8 +198,8 @@ export class TilePool {
     free.sort((a, b) => a.start - b.start);
   }
 
-  /** Makes the pool again, its parts end to end, with room for twice what is in and `vertices`
-   * (and `indices`) more. */
+  /** Makes the pool again, its parts end to end, with room for what is in and `vertices` (and
+   * `indices`) more, and a share over (`SLACK`) for the parts to come. */
   private remake(vertices: number, indices: number) {
     const old = this.geometry;
     let live = vertices,
@@ -201,8 +208,8 @@ export class TilePool {
       live += held.vertices.count;
       liveIndices += held.indices?.count ?? 0;
     }
-    this.vertexCapacity = Math.max(1 << 14, live * 2);
-    this.indexCapacity = this.indexed ? Math.max(1 << 15, liveIndices * 2) : 0;
+    this.vertexCapacity = Math.max(1 << 14, Math.ceil(live * SLACK));
+    this.indexCapacity = this.indexed ? Math.max(1 << 15, Math.ceil(liveIndices * SLACK)) : 0;
     const next = new BufferGeometry();
     for (const [name, { itemSize, type, normalized }] of this.layout)
       next.setAttribute(

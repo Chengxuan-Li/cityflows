@@ -53,6 +53,7 @@ describe('TilePool', () => {
       expect(drawn(pool)).toEqual([200]);
       expect(pool.vertices).toBe(3);
       const box = pool.geometry.boundingBox!;
-      expect(box.min.x).toBe(0);
+      // The bounds are those of the parts still in.
+      expect(box.min.x).toBe(200);
     });
 });

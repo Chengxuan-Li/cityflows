@@ -192,8 +192,14 @@ export function* groundCoverSteps(
       inside(ring, p) &&
       !holes.some((h) => inside(h, p));
     const on = (p: P, r: number) => within(p) && clear(p, r);
+    // The grid as laid over the whole area (each point at the sum that reaches it, so the same
+    // jitter), but no point made where none can fall within `radiusM`: a large field's grid is
+    // millions of points (TASK-523: most of a pan's memory churn).
+    const far = (g: number, at: number, cell: number) => Math.abs(g - at) > radiusM + cell;
     for (let gx = Math.floor(minX / step) * step; gx < maxX; gx += step) {
+      if (far(gx, focus.x, step)) continue;
       for (let gy = Math.floor(minY / step) * step; gy < maxY; gy += step) {
+        if (far(gy, focus.y, step)) continue;
         const p = { x: gx + hash2(gx, gy) * step, y: gy + hash2(gy + 7, gx - 3) * step };
         if (within(p))
           tuftSpots.push({ ...p, d: Math.hypot(p.x - focus.x, p.y - focus.y), meadow });
@@ -201,7 +207,9 @@ export function* groundCoverSteps(
       yield;
     }
     for (let gx = Math.floor(minX / coarse) * coarse; gx < maxX; gx += coarse) {
+      if (far(gx, focus.x, coarse)) continue;
       for (let gy = Math.floor(minY / coarse) * coarse; gy < maxY; gy += coarse) {
+        if (far(gy, focus.y, coarse)) continue;
         const p = { x: gx + hash2(gx + 1, gy) * coarse, y: gy + hash2(gy - 5, gx + 2) * coarse };
         const r = hash2(p.x * 3.7, p.y * 1.9);
         const g = groveDensity(p.x, p.y);
