@@ -10,7 +10,9 @@ const frame = async (page: Page) => (await page.evaluate(() => window.cityflows!
 test('V524 rain wets the ground and snow lies on it, from Balanced, and clear stays as it was', async ({
   page,
 }) => {
-  test.setTimeout(240_000);
+  // TASK-549: the Model city facades and roofs (TASK-543, 544) made its frames slower on CI's software
+  // renderer; the test took 3.0 min before them and runs past 4 min after.
+  test.setTimeout(420_000);
   const errors = pageErrors(page);
   // A viewer who chose Low before the wet surfaces existed (and after ambient occlusion moved to
   // Balanced, so the stored Low has it off), kept in Standard: stored at TASK-538's version, so it
