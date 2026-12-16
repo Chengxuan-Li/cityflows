@@ -55,6 +55,9 @@ export const finishes = {
   solar: 12,
   plain: 13,
   ribbed: 14,
+  /** TASK-546: a roof terrace round a penthouse: concrete pavers or timber decking. */
+  pavers: 15,
+  deck: 16,
 } as const;
 export type FinishName = keyof typeof finishes;
 /** TASK-544: a finish's name by its code. */
@@ -78,6 +81,8 @@ const palette: Record<Exclude<FinishName, 'plain'>, readonly number[]> = {
   glass: [0x2c3640],
   solar: [0x1f2a3a, 0x252c38],
   ribbed: [0x9aa0a5, 0x8a9096, 0xb3b6b8, 0x6f7a82, 0x7d8a80, 0xa8a49a],
+  pavers: [0xb9b4aa, 0xa8a39a, 0xc4beb2, 0x9e9a93],
+  deck: [0x8a6a4c, 0x7a5f45, 0x9b7a58, 0x6f6458],
 };
 /** In the British Isles, plain clay tiles weather browner than central Europe's. */
 const slateRegionTile = [0x8a5242, 0x7a4b3d, 0x94604b];
@@ -194,6 +199,14 @@ export interface RoofFinish {
 const shedWeights: Weights = { ribbed: 0.75, membrane: 0.15, bitumen: 0.1 };
 const boxWeights: Weights = { ribbed: 0.55, membrane: 0.35, gravel: 0.1 };
 const shedPitchedWeights: Weights = { ribbed: 0.6, metal: 0.3, concrete: 0.1 };
+/** TASK-546: an older shed's pitched roof (facade-style.ts ages it): the region's tile or slate on
+ * most, sheet on the rest. */
+const oldShedPitchedWeights: Record<RoofRegion, Weights> = {
+  tile: { tile: 0.55, concrete: 0.2, ribbed: 0.25 },
+  slate: { slate: 0.6, tile: 0.15, ribbed: 0.25 },
+  shingle: { shingle: 0.3, metal: 0.35, ribbed: 0.35 },
+  neutral: { tile: 0.4, concrete: 0.2, ribbed: 0.4 },
+};
 
 /** The direction of a ring's longest edge, as a fraction of a half turn in [0, 1). */
 function longAxis(ring: readonly { x: number; y: number }[]) {
@@ -267,7 +280,7 @@ export function solarShare(
     newer?: boolean;
   },
 ) {
-  if (roof.finish === 'glass' || roof.finish === 'green' || roof.finish === 'solar') return 0;
+  if (['glass', 'green', 'solar', 'pavers', 'deck'].includes(roof.finish ?? '')) return 0;
   const sub = roof.sub ?? '';
   if (['church', 'cathedral', 'chapel'].includes(sub)) return 0;
   const big =
@@ -279,8 +292,57 @@ export function solarShare(
     const facing = roof.facing ?? 0;
     if (facing < 0.45) return 0;
     share *= facing > 0.85 ? 1.35 : 0.8;
-  } else if (roof.areaM2 < 150) return 0;
+    // TASK-546: a garage's or a supermarket's flat roof takes panels whatever its size.
+  } else if (roof.areaM2 < (smallSolarKinds.has(sub) ? 12 : 150)) return 0;
   return Math.min(share, 0.75);
+}
+
+const smallSolarKinds = new Set(['garage', 'garages', 'carport', 'supermarket']);
+
+/** TASK-546: a roof terrace round a penthouse: concrete pavers on three in five, timber decking on
+ * the rest; the boards run along the building (the tone, as a ribbed roof's). */
+export function terraceFinish(ring: readonly { x: number; y: number }[], seed: number): RoofFinish {
+  const finish = roofHash(seed, 9) < 0.6 ? 'pavers' : 'deck';
+  const colours = palette[finish];
+  return {
+    finish,
+    colour: colours[Math.floor(roofHash(seed, 10) * colours.length)]!,
+    tone: finish === 'deck' ? longAxis(ring) : roofHash(seed, 3),
+  };
+}
+
+/** TASK-546: a penthouse's own flat roof, as other new flat roofs: green by `greenRoofOf`'s share
+ * for a new block (its own draw), else gravel, bitumen or a dark membrane in mid and dark tones,
+ * never the pale membrane. */
+const penthouseRoofs: Partial<Record<FinishName, readonly number[]>> = {
+  gravel: [0x7f7b75, 0x87837c, 0x75726c],
+  bitumen: [0x4f5053, 0x58595c],
+  membrane: [0x63666a, 0x5a5d61],
+};
+export function penthouseRoofFinish(region: RoofRegion, seed: number, areaM2: number): RoofFinish {
+  const green = greenRoofOf({ roof: undefined }, Math.max(areaM2, 60), 'modern', region, seed + 7);
+  const finish: FinishName = green
+    ? 'green'
+    : pick({ gravel: 0.45, bitumen: 0.35, membrane: 0.2 }, roofHash(seed, 11));
+  const colours = green ? palette.green : penthouseRoofs[finish]!;
+  return {
+    finish,
+    colour: colours[Math.floor(roofHash(seed, 12) * colours.length)]!,
+    tone: roofHash(seed, 13),
+  };
+}
+
+/** TASK-546: a sawtooth's slopes (guessed-roofs.ts): the mapped `roof:material` where it names a
+ * finish, else ribbed metal; the colour mapped or picked as `roofFinish` gives it. Not by the
+ * shed's age: an older shed's tiles are for a gabled roof, not the teeth. */
+export function sawtoothFinish(
+  piece: Pick<Area, 'roof'> & Partial<Pick<Area, 'sub' | 'rings' | 'heightM' | 'levels'>>,
+  region: RoofRegion,
+  seed: number,
+): RoofFinish {
+  const finish = roofFinish(piece, 'skillion', region, seed);
+  const mapped = piece.roof?.material ? mappedFinish(piece.roof.material, true) : undefined;
+  return mapped ? finish : { ...finish, finish: 'ribbed' };
 }
 
 /** A roof's finish: the mapped material and colour where there are, else a pick by `seed`.
@@ -315,7 +377,16 @@ export function roofFinish(
     mapped ??
     (green ? 'green' : undefined) ??
     (shed || box
-      ? pick(pitched ? shedPitchedWeights : shed ? shedWeights : boxWeights, roofHash(seed, 1))
+      ? pick(
+          pitched
+            ? shed && age === 'old'
+              ? oldShedPitchedWeights[region]
+              : shedPitchedWeights
+            : shed
+              ? shedWeights
+              : boxWeights,
+          roofHash(seed, 1),
+        )
       : undefined) ??
     pick(
       !pitched

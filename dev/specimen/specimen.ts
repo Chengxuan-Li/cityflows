@@ -98,10 +98,41 @@ export const specimenRows: SpecimenRow[] = [
     levels: 2,
     landuse: 'residential',
     shape: 'half-hipped',
+    // TASK-546: a roof:material with no roof:shape; the shape is guessed, the slate kept.
     mapped: [
       ['building:material', 'stone'],
       ['roof:material', 'slate'],
-      ['roof:shape', 'gabled'],
+    ],
+  },
+  {
+    id: 'newhouse',
+    name: 'New houses (TASK-546)',
+    building: 'house',
+    w: 12,
+    d: 10,
+    levels: 2,
+    landuse: 'residential',
+    shape: 'gabled',
+    mapped: [],
+    cells: Array.from({ length: 8 }, (_, i) => ({
+      name: `New house ${i + 1}`,
+      note: 'ageOf = modern, no roof tags',
+      want: { age: 'modern' as const },
+    })),
+  },
+  {
+    id: 'outbuilding',
+    name: 'Garage, one storey under 4 m (TASK-546)',
+    building: 'garage',
+    w: 6,
+    d: 6,
+    levels: 1,
+    heightM: 3,
+    landuse: 'residential',
+    shape: 'gabled',
+    mapped: [
+      ['building:material', 'brick'],
+      ['roof:material', 'metal'],
     ],
   },
   {
@@ -244,6 +275,21 @@ export const specimenRows: SpecimenRow[] = [
     mapped: [
       ['building:material', 'metal'],
       ['roof:material', 'metal'],
+    ],
+  },
+  {
+    id: 'shop',
+    name: 'Small retail (TASK-546)',
+    building: 'retail',
+    w: 14,
+    d: 12,
+    levels: 1,
+    heightM: 5,
+    landuse: 'retail',
+    shape: 'gabled',
+    mapped: [
+      ['building:material', 'brick'],
+      ['roof:material', 'roof_tiles'],
     ],
   },
   {
