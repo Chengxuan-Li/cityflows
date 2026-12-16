@@ -17,6 +17,7 @@ import { Camera, type Bounds } from '../render/camera';
 import { Tiles } from '../render/layers/tiles';
 import { groundMesh, type Terrain } from './terrain';
 import { skipWater } from './water';
+import { groundTier, setGroundTier } from './ground-depth';
 
 /** Intersect the finite camera frustum with the ground, including its far plane
  * where low-pitch views cross the horizon. MapControls always looks at the ground. */
@@ -106,6 +107,7 @@ export class Basemap3D {
         // Tiles precede the translucent fallback ground and write depth, so each
         // ground pixel blends once at 40% rather than two layers accumulating 64%.
         mesh.renderOrder = 1;
+        setGroundTier(mesh.material, groundTier.tiles);
         if (!this.terrain?.grid) {
           mesh.rotation.x = -Math.PI / 2;
           mesh.position.set(sprite.x + sprite.width / 2, -0.03, sprite.y + sprite.height / 2);

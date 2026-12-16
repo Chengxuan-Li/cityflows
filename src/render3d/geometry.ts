@@ -320,7 +320,9 @@ export function buildPlaces(
     : geometry;
 }
 
-/** TASK-295: the airside's paving (`airsideAreas`) over the place tints, under the roads. */
+/** TASK-295: the airside's paving (`airsideAreas`) over the place tints, under the roads: a
+ * geometry for each kind that has any, drawn as a mesh of its own (each on its own ground tier,
+ * ground-depth.ts). */
 export function buildAirside(source: CityGeometry, heights: Heights) {
   // Overlapping kinds a few millimetres apart, so a runway never fights its taxiways for depth.
   const lift = { apron: -0.016, taxiway: -0.013, runway: -0.01 };
@@ -344,12 +346,16 @@ export function buildAirside(source: CityGeometry, heights: Heights) {
       colors[i + 2] = b;
     }
     geometry.setAttribute('color', new Float32BufferAttribute(colors, 3));
-    return source.terrain ? drape(geometry, heights.terrain, lift[kind], false, true) : geometry;
+    return {
+      kind,
+      geometry: source.terrain
+        ? indexTerrain(drape(geometry, heights.terrain, lift[kind], false, true))
+        : geometry,
+    };
   });
-  const drawn = parts.filter((part) => part.getAttribute('position').count);
-  const geometry = drawn.length ? mergeGeometries(drawn)! : parts[0]!.clone();
-  for (const part of parts) part.dispose();
-  return source.terrain ? indexTerrain(geometry) : geometry;
+  for (const part of parts)
+    if (!part.geometry.getAttribute('position').count) part.geometry.dispose();
+  return parts.filter((part) => part.geometry.getAttribute('position').count);
 }
 
 /** Buildings and the context ground (land use, water, green), in the map palette. */

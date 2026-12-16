@@ -95,6 +95,7 @@ import { VehicleDetailView, vehicleShadowLayer } from './vehicle-detail';
 import { buildTerrainGround } from './context';
 import { Parking3D } from './parking';
 import { ParkedCars3D } from './parked-cars';
+import { groundTier, setGroundTier } from './ground-depth';
 import { buildWalkParts } from './walk';
 import { buildFootbridges } from './footbridges';
 import { buildRail, pickRail3D } from './rail';
@@ -784,7 +785,11 @@ export class Scene3D {
     places.name = 'places';
     if (opensGround) skipTrench(places.material);
     places.visible = this.placesVisible;
-    if (geometry.airside) add(geometry.airside, 0xffffff, false).material.vertexColors = true;
+    for (const { kind, geometry: shape } of geometry.airside ?? []) {
+      const airside = add(shape, 0xffffff, false);
+      airside.material.vertexColors = true;
+      setGroundTier(airside.material, groundTier[kind]);
+    }
     this.buildings = add(
       this.buildingDetails ? geometry.context.detailedBuildings : geometry.context.buildings,
       0xffffff,
@@ -809,6 +814,7 @@ export class Scene3D {
     this.setSurroundings(this.surroundingsVisible, this.buildingsVisible);
     yield cityParts[9]!;
     const transform = new Object3D();
+    setGroundTier(places.material, groundTier.places);
     const piers = new InstancedMesh(
       new BoxGeometry(1.2, 1, 1.2),
       new MeshLambertMaterial({ color: PIER_COLOUR }),
@@ -916,6 +922,7 @@ export class Scene3D {
       new MeshLambertMaterial({ color: this.palette.background }),
     );
     this.ground.renderOrder = 2;
+    setGroundTier(this.ground.material, groundTier.base);
     // TASK-488: water below the land behind its banks, on flat ground (on terrain it stays flat).
     this.water = renderedSource.terrain ? undefined : this.addWater(renderedSource, this.palette);
     this.applyWater();
@@ -1156,7 +1163,7 @@ export class Scene3D {
     put(this.water?.surface, 'water');
     for (const child of this.water?.surface.children ?? [])
       put(child, child.name === 'pier feet' ? 'deck' : 'other');
-    return { roots, airside: this.geometry?.airside };
+    return { roots, airside: this.geometry?.airside?.map((part) => part.geometry) };
   }
 
   /** TASK-541: the roofing region the model city's roofs follow (roof-finish.ts). */
