@@ -453,8 +453,23 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
     );
   };
   let parkingCounts: ArrayLike<number> | null = null;
-  /** Counts changed while the 3D view showed (TASK-523): drawn when the map shows again. */
+  /** The parking changed while it did not show (the 3D view, or the layer off; TASK-523): drawn
+   * when it shows again. */
   let parkingStale = false;
+  /** The zoom the parking was last drawn at (its squares and outlines keep a screen size). */
+  let parkingZoom = NaN;
+  /** TASK-523: every lot drawn again only where it shows: in the active 2D view with the layer on
+   * (off by default); otherwise drawn when it next shows. A pan keeps the drawing. */
+  const redrawParking = () => {
+    if (!city) return;
+    if (!active || !parking.visible) {
+      parkingStale = true;
+      return;
+    }
+    parkingStale = false;
+    parkingZoom = camera.zoom;
+    drawParking(parking, city, parkingCounts, camera.zoom);
+  };
   let tiles: Tiles | undefined;
   let tilesEnabled = defaultLayers.basemap;
   let sourceGeometry: CityGeometry | undefined;
@@ -688,6 +703,7 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
     heat.queues.visible = layerVisibility.queues;
     heat.refresh();
     parking.visible = layerVisibility.parkingOccupancy;
+    if (parking.visible && parkingStale) redrawParking();
     canvas.dataset.parkingFacilities = String(
       layerVisibility.parkingOccupancy ? (city?.parking.length ?? 0) : 0,
     );
@@ -813,7 +829,7 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
     drawEditOverlay(editOverlay, editPreview, camera.zoom);
     updatePlaces?.(camera.zoom);
     updateStations();
-    if (city) drawParking(parking, city, parkingCounts, camera.zoom);
+    if (city && (parkingStale || camera.zoom !== parkingZoom)) redrawParking();
     updateLabels();
     if (city) drawSelected(city);
     redrawWalkers();
@@ -897,10 +913,7 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
     setActive(next) {
       active = next;
       if (import.meta.env.MODE === 'test') canvas.dataset.active = String(active);
-      if (active && parkingStale && city) {
-        parkingStale = false;
-        drawParking(parking, city, parkingCounts, camera.zoom);
-      }
+      if (active && parkingStale) redrawParking();
       if (active) invalidate();
     },
     setCity(compiled, source, deferDetails = false) {
@@ -938,7 +951,7 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
       aircraftTracks.clear();
       airfieldLights.setCity(compiled.airside, source?.airport?.approachAids);
       parkingCounts = null;
-      drawParking(parking, city, parkingCounts, camera.zoom);
+      redrawParking();
       vehicles.setLights(null);
       vehicles.setGeometry(compiled);
       if (sourceGeometry?.geo !== source?.geo) {
@@ -1553,9 +1566,8 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
       if (same) return;
       invalidate();
       // TASK-523: behind the 3D view, redrawing every lot for each snapshot was 15 MB/s of
-      // garbage on the full region.
-      if (city && !active) parkingStale = true;
-      else if (city) drawParking(parking, city, counts, camera.zoom);
+      // garbage on the full region (`redrawParking` waits until it shows).
+      redrawParking();
     },
     setDifference(roads) {
       invalidate();
