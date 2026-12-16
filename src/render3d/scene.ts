@@ -548,7 +548,7 @@ export class Scene3D {
     const rise = this.rail.heights ? trackRise(city, this.rail.heights) : undefined;
     this.trackDetail = rise && new TrackDetail3D(city, geometry.heights, this.rail.heights!, rise);
     if (this.trackDetail) {
-      this.rail.group.add(this.trackDetail.group);
+      this.rail.group.add(this.trackDetail.group, this.trackDetail.samples);
       fadePaint(this.rail.paint.material, this.trackDetail.radius);
     }
     yield cityParts[2]!;

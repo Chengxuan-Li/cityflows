@@ -562,13 +562,7 @@ export class StylePass {
       this.shown = style;
       return (this.ready = Promise.resolve());
     }
-    const swapped = this.swap(scene, style, parts);
-    let compiling: Promise<unknown>;
-    try {
-      compiling = this.renderer.compileAsync(scene, this.camera);
-    } finally {
-      this.restore(swapped);
-    }
+    const compiling = this.compileStyled(scene, scene, style, parts, true)!;
     return (this.ready = compiling.then(() => {
       if (this.wanted === style) this.shown = style;
     }));
@@ -621,9 +615,27 @@ export class StylePass {
   /** Compiles the shown style's variants, after the scene was rebuilt. */
   compile(scene: Scene, parts: StyleParts) {
     if (this.shown === 'standard') return;
-    const swapped = this.swap(scene, this.shown, parts);
+    this.compileStyled(scene, scene, this.shown, parts, false);
+  }
+
+  /** Compiles `object`'s variants in `style` as the style draws them: into the frame target (whose
+   * color space and tone mapping the programs depend on), and its hidden parts too, which a
+   * level of detail or a zoom shows later. */
+  private compileStyled(
+    object: Object3D,
+    scene: Scene,
+    style: DrawnStyle,
+    parts: StyleParts,
+    background: boolean,
+  ) {
+    const swapped = this.swap(object, style, parts, true);
     try {
-      this.renderer.compile(scene, this.camera);
+      let compiling: Promise<unknown> | undefined;
+      this.into(this.fitFrame().target, () => {
+        if (background) compiling = this.renderer.compileAsync(object, this.camera, scene);
+        else this.renderer.compile(object, this.camera, scene);
+      });
+      return compiling;
     } finally {
       this.restore(swapped);
     }
@@ -761,11 +773,12 @@ export class StylePass {
     target.removeEventListener('dispose', this.forget);
   };
 
-  /** Puts every drawn mesh's variant in place; returns what to put back. */
-  private swap(scene: Scene, style: DrawnStyle, parts: StyleParts) {
+  /** Puts every drawn mesh's variant in place (with `hidden`, the hidden ones' too); returns what
+   * to put back. */
+  private swap(scene: Object3D, style: DrawnStyle, parts: StyleParts, hidden = false) {
     const swapped: [Mesh, Material][] = [];
     const blended: [Material, Blend][] = [];
-    scene.traverseVisible((o) => {
+    scene[hidden ? 'traverse' : 'traverseVisible']((o) => {
       const mesh = o as Mesh;
       if (!mesh.isMesh || !mesh.material || Array.isArray(mesh.material)) return;
       const source = mesh.material;
