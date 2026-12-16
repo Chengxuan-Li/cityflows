@@ -254,6 +254,12 @@ test('T64 Sindelfingen terminal train occupies level crossing in 2D and 3D', asy
   expect(errors).toEqual([]);
 });
 
+/** TASK-550: pauses with the Play/Pause key, one key event however long a frame takes. */
+async function pause(page: Page) {
+  await page.keyboard.press('Space');
+  await expect(button(page, 'Play')).toBeVisible();
+}
+
 test('T64 Munich moving-train frame budget in both views, two runs', async ({ page }, info) => {
   test.setTimeout(600_000);
   page.setDefaultTimeout(15_000);
@@ -293,16 +299,23 @@ test('T64 Munich moving-train frame budget in both views, two runs', async ({ pa
         .poll(async () => Number(await canvas.getAttribute('data-trains')))
         .toBeGreaterThan(0);
       const on = await frameTiming(page, view === '2d' ? 'cityflows:render' : 'cityflows:render3d');
+      // TASK-550: the layer clicks happen paused. While the simulation plays the view draws every
+      // frame, and a click waits on about 11 of them (its checks and events each wait for one). CI's
+      // software GPU draws this Standard 3D view in 1.0 to 1.45 s by runner, so the Show tab's click
+      // took 11 to 16 s against the 15 s limit, before the Model city work too (1bc63c09). Space is one
+      // key event, and a paused view draws only when something changes.
+      await pause(page);
       await toggleLayers(page);
       await toggle.uncheck();
       await toggleLayers(page);
       await expect(canvas).toHaveAttribute('data-trains', '0');
       await expect(canvas).toHaveAttribute('data-rail-tracks', '0');
+      await button(page, 'Play').click();
       const off = await frameTiming(
         page,
         view === '2d' ? 'cityflows:render' : 'cityflows:render3d',
       );
-      await button(page, 'Pause').click();
+      await pause(page);
       expect(
         await page.evaluate(async () => (await window.cityflows!.metrics()).timeS),
       ).toBeGreaterThan(before);
