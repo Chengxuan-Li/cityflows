@@ -17,6 +17,7 @@ import {
   Vector2,
   type Material,
 } from 'three';
+import { Floats } from './buffers';
 import {
   areaD,
   booleanOpD,
@@ -497,7 +498,7 @@ export function buildWater(
   const positions = triples(),
     normals = triples(),
     colours = triples(),
-    contact: number[] = [];
+    contact = new Floats();
   const c = (hex: number) => new Color(hex);
   const wall = c(palette.context.waterWall),
     copingTop = c(palette.context.waterCoping),
@@ -747,7 +748,8 @@ export function buildWater(
   for (const { at } of sides) nearest.add(at.x, at.y, at.x, at.y);
   if (!sides.length) nearest.add(0, 0, 0, 0);
   nearest.finish();
-  const mask: number[] = [];
+  // TASK-523: typed arrays, outside the JS heap (`Floats`).
+  const mask = new Floats();
   for (const t of apron) {
     const centre = { x: (t[0]!.x + t[1]!.x + t[2]!.x) / 3, y: (t[0]!.y + t[1]!.y + t[2]!.y) / 3 };
     const colour = sides[nearest.neighbors(centre.x, centre.y, 1)[0]!]?.colour ?? c(0);
@@ -766,12 +768,12 @@ export function buildWater(
   const wallVertices = positions.length / 3;
   // The surface and the footprint: one triangulation, at the water's level and at the banks' top
   // (the ground plane's level, so the footprint's edge and the banks' meet on screen).
-  const surface: number[] = [];
+  const surface = new Floats();
   // TASK-512: the reflective surface's current, boil size and fetch at each vertex, and each water
   // body's level and extent, for the mirror plane.
   const currentAt = waterCurrents(features);
-  const flow: number[] = [],
-    fetch: number[] = [];
+  const flow = new Floats(),
+    fetch = new Floats();
   const levels: WaterLevel[] = [];
   for (const outer of rings.filter((r) => areaD(r.points) > 0)) {
     const holes = rings.filter(
@@ -816,12 +818,12 @@ export function buildWater(
   const bodyGeometry = new BufferGeometry();
   const all = new Float32Array(positions.length + surface.length);
   all.set(positions.data);
-  all.set(surface, positions.length);
+  all.set(surface.array(), positions.length);
   bodyGeometry.setAttribute('position', new Float32BufferAttribute(all, 3));
   bodyGeometry.setAttribute('normal', new Float32BufferAttribute(normals.data, 3));
   bodyGeometry.setAttribute('color', new Float32BufferAttribute(colours.data, 3));
   const maskGeometry = new BufferGeometry();
-  maskGeometry.setAttribute('position', new Float32BufferAttribute(mask, 3));
+  maskGeometry.setAttribute('position', new Float32BufferAttribute(mask.array(), 3));
   const body = new Mesh(
     bodyGeometry,
     new MeshLambertMaterial({ vertexColors: true, side: DoubleSide }),
@@ -833,10 +835,10 @@ export function buildWater(
   // TASK-512: the same surface again, for the reflective look; shown instead of the body's own
   // (`setReflective`).
   const surfaceGeometry = new BufferGeometry();
-  surfaceGeometry.setAttribute('position', new Float32BufferAttribute(surface, 3));
-  surfaceGeometry.setAttribute('flow', new Float32BufferAttribute(flow, 3));
+  surfaceGeometry.setAttribute('position', new Float32BufferAttribute(surface.array(), 3));
+  surfaceGeometry.setAttribute('flow', new Float32BufferAttribute(flow.array(), 3));
   surfaceGeometry.setAttribute('wave', new Float32BufferAttribute(fetch.length * 2, 2));
-  surfaceGeometry.userData.fetch = new Float32Array(fetch);
+  surfaceGeometry.userData.fetch = fetch.array();
   surfaceGeometry.computeVertexNormals();
   surfaceGeometry.computeBoundingBox();
   const reflective = new Mesh(surfaceGeometry, waterMaterial(palette.context.water));
@@ -846,7 +848,7 @@ export function buildWater(
   reflective.visible = false;
   // The wet line shows with the reflective surface (a child, so it hides with it).
   const contactGeometry = new BufferGeometry();
-  contactGeometry.setAttribute('position', new Float32BufferAttribute(contact, 3));
+  contactGeometry.setAttribute('position', new Float32BufferAttribute(contact.array(), 3));
   contactGeometry.computeVertexNormals();
   const wet = new Mesh(
     contactGeometry,
