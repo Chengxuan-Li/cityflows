@@ -293,12 +293,11 @@ function disposeObject(root: Object3D) {
   });
 }
 
-/** TASK-523: how long a frame builds the whole focus after a move (steps.ts). */
-const REFOCUS_BUDGET_MS = 8;
 /** TASK-523: how long a frame builds the near square round a new aim (steps.ts, `followFocus`):
  * until it is in, the view near the camera lacks its windows, trees and street furniture, so it
- * takes more of the frame than the rest of the focus does (`backgroundBudget`). */
-const NEAR_BUDGET_MS = 12;
+ * takes more of the frame than the rest of the focus does (`backgroundBudget`), and more still
+ * while the camera stands (a moving view keeps more of its frame rate). */
+const NEAR_BUDGET_MS = { moving: 12, still: 20 };
 /** TASK-523: while only the near square is drawn, how far the aim may move from its centre before
  * the near square is built again round it (its trees reach `NEAR_HALF_M`). */
 const NEAR_MOVE_M = 400;
@@ -320,13 +319,14 @@ const FOCUS_FADE_M = 500;
  * its walk, trees and street furniture this square), the far layer and the ground; the rest of
  * the focus follows (`completionSteps`). */
 const NEAR_HALF_M = 600;
-/** TASK-523 (Phase E): how long a frame builds the build's second part (`advanceCompletion`): while
- * the camera moves (or did within `CAMERA_STILL_MS`), a little, so the moving view keeps its
- * frame rate; while it stands, what the last frame's own work left idle of its interval, less
- * `COMPLETE_SPARE_MS` (a frame the GPU holds to 33 ms whose own work is 14 ms leaves the page 19 ms
- * that delay it no further), within these bounds. */
-const COMPLETE_MOVING_MS = 2,
-  COMPLETE_STILL_MS = { least: 2, most: 8 },
+/** TASK-523 (Phase E): how long a frame builds the whole focus and the rest of the walk
+ * (`backgroundBudget`): while the camera moves (or did within `CAMERA_STILL_MS`), some, so the
+ * moving view keeps most of its frame rate while the place still loads; while it stands, what the
+ * last frame's own work left idle of its interval, less `COMPLETE_SPARE_MS` (a frame the GPU holds
+ * to 33 ms whose own work is 14 ms leaves the page 19 ms that delay it no further), within these
+ * bounds. Once all is in, a frame builds nothing. */
+const COMPLETE_MOVING_MS = 6,
+  COMPLETE_STILL_MS = { least: 6, most: 12 },
   COMPLETE_SPARE_MS = 2,
   CAMERA_STILL_MS = 300;
 
@@ -858,6 +858,9 @@ export class Scene3D {
     | undefined;
   /** A drawn style's roof props, signs and greenery, around `centre` in `season`. */
   private styleExtras: StyleExtras | undefined;
+  /** TASK-523: the focus swapped since `styleExtras` were built (`swapFocus`): they are built again
+   * round it, the last showing until they are in. */
+  private extrasStale = false;
   private debugHeightsOf:
     { city: CompiledCity; geometry: unknown; heights: DebugHeights } | undefined;
   private readonly restoreContext = () => {
@@ -994,7 +997,7 @@ export class Scene3D {
    * (`undefined`) within a part; the caller spreads it over frames. Nothing else may be asked of
    * the view between its yields. `precompile`: it ends once the programs the first draw takes are
    * compiled (`programsReady`, for up to `PROGRAMS_WAIT_MS`). As with `setCityInSlices`, the rest
-   * of a focus is built after, a few milliseconds a frame (`advanceCompletion`).
+   * of a focus is built after, a few milliseconds a frame (`advanceBuilds`).
    *
    * TASK-523 (Phase E): a number is a rest, the milliseconds the caller leaves the thread idle
    * before asking for more: `setCityInSlices`'s rests after its parts (`restsAfter`), so the
@@ -1062,10 +1065,10 @@ export class Scene3D {
 
   /** TASK-523: what a place built round the camera builds beside its frames while the 3D view
    * draws (so not in 2D), nearest first: the near square round a new aim (`NEAR_BUDGET_MS` a
-   * frame), then the whole focus round it (`REFOCUS_BUDGET_MS`, or in the first build's second
-   * part `backgroundBudget`), then the rest of the walk (`backgroundBudget`). A move keeps what
-   * is done: the walk goes on after, and a whole focus that still holds the aim after its near
-   * square is built. */
+   * frame), then the whole focus round it, then the rest of the walk (`backgroundBudget`). Each
+   * focus build swaps its streets and buildings in first, then its trees and street furniture
+   * (`focusSteps`). A move keeps what is done: the walk goes on after, and a whole focus that
+   * still holds the aim after its near square is built. */
   private advanceBuilds(now: number) {
     this.completionMs = 0;
     // Not in the frame that compiles (the build's first): that frame is the first one seen.
@@ -1074,14 +1077,14 @@ export class Scene3D {
     const job = this.nearJob ?? this.wholeJob;
     if (job) {
       const start = performance.now();
-      // The whole focus of the first build as the rest of its second part; one after a move as
-      // the refocus it is.
-      const budget = job.near
-        ? NEAR_BUDGET_MS
-        : this.canvas.dataset.complete === 'true'
-          ? REFOCUS_BUDGET_MS
-          : this.backgroundBudget(now);
-      const built = advance(job.steps, budget);
+      const built = advance(
+        job.steps,
+        !job.near
+          ? this.backgroundBudget(now)
+          : now - this.cameraMovedMs < CAMERA_STILL_MS
+            ? NEAR_BUDGET_MS.moving
+            : NEAR_BUDGET_MS.still,
+      );
       const sliceMs = performance.now() - start;
       job.workMs += sliceMs;
       job.sliceMs = Math.max(job.sliceMs, sliceMs);
@@ -1128,12 +1131,22 @@ export class Scene3D {
   }
 
   /** TASK-523: what the view builds beside its frames (`advanceBuilds`), for its progress line:
-   * the phase, and the part of `focusParts` under way (or, for the walk, none). */
+   * the phase, what of it is under way, and the parts built of all still to come in order (the
+   * near square's `focusParts`, the whole focus's after them, then the walk), so the count goes
+   * on from the near square to the whole focus rather than starting again. */
   buildProgress():
-    { phase: 'near' | 'whole' | 'walk'; part: number; parts: readonly string[] } | undefined {
+    { phase: 'near' | 'whole' | 'walk'; now: string; done: number; total: number } | undefined {
+    const walk = this.completion ? 1 : 0;
     const job = this.nearJob ?? this.wholeJob;
-    if (job) return { phase: job.near ? 'near' : 'whole', part: job.part, parts: focusParts };
-    if (this.completion) return { phase: 'walk', part: 0, parts: [] };
+    const total = 2 * focusParts.length + walk;
+    if (job)
+      return {
+        phase: job.near ? 'near' : 'whole',
+        now: focusParts[job.part]!,
+        done: (job.near ? 0 : focusParts.length) + job.part,
+        total,
+      };
+    if (walk) return { phase: 'walk', now: 'footpaths', done: total - 1, total };
     return undefined;
   }
 
@@ -1789,18 +1802,14 @@ export class Scene3D {
   private endJob(job: FocusJob, parts: Partial<FocusParts>) {
     if (this.nearJob === job) this.nearJob = undefined;
     if (this.wholeJob === job) this.wholeJob = undefined;
-    const drawn = this.focus;
-    const keep =
-      !job.near && drawn && this.focusHalf() < FOCUS_HALF_M
-        ? focusAround(drawn.centre, NEAR_HALF_M)
-        : undefined;
     const swapStart = performance.now();
+    // Its geometry is in already (`focusSteps`).
     this.swapFocus(
       job.focus,
       parts,
-      keep,
+      undefined,
       job.near ? focusAround(job.focus.centre, NEAR_HALF_M) : job.focus,
-      job.near ? 'details' : undefined,
+      'details',
     );
     const swapMs = Math.round(performance.now() - swapStart);
     if (import.meta.env.MODE === 'test' && swapMs > 50)
@@ -1879,14 +1888,23 @@ export class Scene3D {
       job,
       timing,
     );
-    if (job?.near) {
+    if (job) {
       const swapStart = performance.now();
-      this.swapFocus(focus, shapes, undefined, undefined, 'geometry');
+      // A whole focus round a near square drawn alone keeps that square's labels where they are.
+      const keep =
+        !job.near && this.focus && this.focusHalf() < FOCUS_HALF_M
+          ? focusAround(this.focus.centre, NEAR_HALF_M)
+          : undefined;
+      this.swapFocus(focus, shapes, keep, undefined, 'geometry');
       // In the scene now: a drop after frees the rest alone.
       job.made = {};
       job.geometryAt = performance.now();
       if (import.meta.env.MODE === 'test' && performance.now() - swapStart > 50)
-        console.debug('[3d-step] near geometry swap', Math.round(performance.now() - swapStart));
+        console.debug(
+          '[3d-step] geometry swap',
+          job.near ? 'near' : 'whole',
+          Math.round(performance.now() - swapStart),
+        );
     }
     const details = yield* this.focusDetailSteps(
       city,
@@ -1903,7 +1921,7 @@ export class Scene3D {
         phase: job ? (job.near ? 'near' : 'whole') : 'focus',
         ...Object.fromEntries(Object.entries(totals).map(([k, v]) => [k, Math.round(v)])),
       });
-    return job?.near ? details : { ...shapes, ...details };
+    return job ? details : { ...shapes, ...details };
   }
 
   /** `focusSteps`'s geometry, water and labels, uploaded. */
@@ -1996,8 +2014,8 @@ export class Scene3D {
   }
 
   /** With `keep` (Phase E's completion), the labels placed in that square stay where they are.
-   * The far lamps light all but `lampHole`, where the focus's own street lamps stand. A near
-   * square's build swaps in its geometry (`only` 'geometry': streets, buildings, water, labels)
+   * The far lamps light all but `lampHole`, where the focus's own street lamps stand. A focus
+   * build swaps in its geometry (`only` 'geometry': streets, buildings, water, labels)
    * as soon as it is built, the street furniture, trees and night lights drawn meanwhile staying,
    * and its own of those after ('details'). */
   private swapFocus(
@@ -2032,7 +2050,15 @@ export class Scene3D {
       this.geometry = geometry;
       this.parkedCars?.setFocus(focus);
       this.updateParkedDataset();
+      const material = this.buildings?.material;
       this.addSurfaces(city, geometry);
+      // The guessed roofs drawn meanwhile take the new buildings' material (theirs goes with them).
+      const guessed = this.styleExtras?.guessed?.group;
+      if (material && this.buildings)
+        guessed?.traverse((object) => {
+          if (object instanceof Mesh && object.material === material)
+            object.material = this.buildings!.material;
+        });
       lap('surfaces');
     }
     if (only === undefined)
@@ -2092,8 +2118,14 @@ export class Scene3D {
    * night lights): out of the scene now, disposed of once the next frame is drawn (TASK-523,
    * Phase E: the swap's own time). */
   private disposeFocused(only?: 'geometry' | 'details') {
-    this.disposeStyleExtras();
-    this.disposeCrops();
+    // TASK-523: the style's extras (guessed roofs, roof props, groves) are built again round the
+    // new focus while the last show; its streets and buildings alone, with its trees to follow,
+    // keep them as they are (`swapFocus` gives their roofs the new buildings' material). A build of
+    // them under way read the focus swapped out. The crops and ground cover do not depend on it.
+    if (only !== 'geometry' || this.extrasBuild) {
+      this.dropExtrasBuild();
+      this.extrasStale = true;
+    }
     const later: (() => void)[] = [];
     if (this.geometry && this.buildings && only !== 'details') {
       const context = this.geometry.context;
@@ -3086,9 +3118,11 @@ export class Scene3D {
       latest.season !== season ||
       latest.style !== style ||
       latest.treeLook !== this.treeLook ||
+      (this.extrasStale && !this.extrasBuild) ||
       Math.hypot(centre.x - latest.centre.x, centre.y - latest.centre.y) > 500
     ) {
       this.dropExtrasBuild();
+      this.extrasStale = false;
       this.extrasBuild = {
         steps: this.styleExtrasSteps(features, centre, season, style),
         centre,
@@ -3099,7 +3133,8 @@ export class Scene3D {
       };
     }
     const build = this.extrasBuild;
-    if (build && !build.built) {
+    // TASK-523: not while the near square round a new aim builds (the last extras show).
+    if (build && !build.built && !(this.nearJob && this.styleExtras)) {
       const start = performance.now();
       const built = advance(build.steps, 4);
       build.ms += performance.now() - start;
