@@ -32,6 +32,15 @@ export function transitionAt(city: CompiledCity, road: CRoad, atEnd: boolean): T
     byRoad = new Map();
     transitions.set(city, byRoad);
     const widths = (r: CRoad) => r.lanes.reduce((sum, i) => sum + city.lanes[i]!.widthM, 0);
+    // The roads ending at (and starting from) each node, found once rather than per road.
+    const into = new Map<number, CRoad[]>();
+    const outOf = new Map<number, CRoad[]>();
+    for (const r of city.roads) {
+      if (!into.has(r.to)) into.set(r.to, []);
+      if (!outOf.has(r.from)) outOf.set(r.from, []);
+      into.get(r.to)!.push(r);
+      outOf.get(r.from)!.push(r);
+    }
     for (const narrow of city.roads) {
       const half = narrow.surface.length / 2;
       if (half !== narrow.stations.length) continue;
@@ -45,8 +54,8 @@ export function transitionAt(city: CompiledCity, road: CRoad, atEnd: boolean): T
       for (const atStart of [false, true]) {
         const node = atStart ? narrow.from : narrow.to;
         if (city.nodes[node]!.setbacks.some((s) => s > 0)) continue;
-        const wide = city.roads.filter((r) =>
-          atStart ? r.to === node && r.from !== narrow.to : r.from === node && r.to !== narrow.from,
+        const wide = ((atStart ? into : outOf).get(node) ?? []).filter((r) =>
+          atStart ? r.from !== narrow.to : r.to !== narrow.from,
         );
         if (wide.length !== 1) continue;
         // TASK-497: a lane the wider road opens to only further on (`opensAt`) is not taken on

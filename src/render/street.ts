@@ -22,6 +22,7 @@ import { busLabels } from './marking-geometry';
 import type { CityGeometry } from './types';
 import { placeTreesParts, type placeTrees, type Tree } from './vegetation';
 import { paintedCity } from './road-paint';
+import { stripsOn } from './strip-geometry';
 
 export interface StreetLamp {
   road?: number;
@@ -273,9 +274,7 @@ export function parkingBandEdge(
   side: 'left' | 'right',
   edge: Vec2[],
 ) {
-  const strips = (city.strips ?? []).filter(
-    (strip) => strip.road === road.idx && strip.side === side,
-  );
+  const strips = stripsOn(city, road.idx, side);
   if (!strips.length) return edge;
   const lengths = cumulativeLengths(edge),
     referenceLengths = cumulativeLengths(road.reference);
@@ -340,12 +339,27 @@ export function* placeStreetParts(
   );
   // OSM lamps have no road ID. Associate nearby carriageway edges for display grade/height.
   // TASK-206: a road whose surface box is beyond the best distance so far cannot be nearer.
+  // TASK-523: the roads near a lamp come from an index of their boxes (the same roads, in index
+  // order, that the box test below keeps), not from a scan of every road per lamp.
   const surfaceBoxes = city.roads.map((road) => boundsOf(road.surface));
+  const boxed = city.roads.filter((road) => roadGrades[road.idx]! >= 0 && road.surface.length > 0);
+  const roadIndex = new Flatbush(Math.max(1, boxed.length));
+  for (const road of boxed) {
+    const box = surfaceBoxes[road.idx]!;
+    roadIndex.add(box.minX, box.minY, box.maxX, box.maxY);
+  }
+  if (!boxed.length) roadIndex.add(Infinity, Infinity, Infinity, Infinity);
+  roadIndex.finish();
   for (const [i, lamp] of lamps.entries()) {
     if (i % 50 === 49) yield;
     let best = 2.5;
-    for (const road of city.roads) {
-      if (roadGrades[road.idx]! < 0) continue;
+    const reach = 2.6;
+    const near = roadIndex
+      .search(lamp.pos.x - reach, lamp.pos.y - reach, lamp.pos.x + reach, lamp.pos.y + reach)
+      .filter((i) => i < boxed.length)
+      .map((i) => boxed[i]!)
+      .sort((a, b) => a.idx - b.idx);
+    for (const road of near) {
       const box = surfaceBoxes[road.idx]!,
         { x, y } = lamp.pos;
       if (

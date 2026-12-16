@@ -1,6 +1,7 @@
 import { cumulativeLengths, preparePolygon } from '../geo/polyline';
 import type { Vec2 } from '../geo/vec2';
 import type { CLane, CNode, CompiledCity, CRoad } from '../network';
+import { nodeRoads } from '../network/crossings';
 
 // TASK-432 (drawing only; the compiled lanes, entries and surfaces stay as the simulation reads
 // them). A lot aisle with a mapped portal (TASK-149) ends on the centre line of a street it is not
@@ -61,20 +62,29 @@ export function lotMouths(city: CompiledCity): LotMouths {
 
 function build(city: CompiledCity): LotMouths {
   const result: LotMouths = { outlines: new Map(), cuts: new Map() };
+  // Each street group's roads in index order, found once rather than per portal.
+  let groups: Map<string, CRoad[]> | undefined;
+  const group = (id: string) => {
+    if (!groups) {
+      groups = new Map();
+      for (const r of city.roads)
+        if (r.streetGroupId !== null) {
+          if (!groups.has(r.streetGroupId)) groups.set(r.streetGroupId, []);
+          groups.get(r.streetGroupId)!.push(r);
+        }
+    }
+    return groups.get(id)!;
+  };
   for (const { source } of city.parking)
     for (const portal of source.mappedPortals ?? []) {
       const at = city.index.node.get(portal.nodeId);
       const connector = city.index.connector.get(portal.connectorId);
       if (at === undefined || connector === undefined || result.outlines.has(at)) continue;
       const street = city.roads[city.lanes[city.connectors[connector]!.lane]!.road]!;
-      const arms = city.roads.filter((r) => r.from === at || r.to === at);
+      const arms = [...nodeRoads(city, city.nodes[at]!)];
       const far = new Set(arms.map((r) => (r.from === at ? r.to : r.from)));
       if (far.size !== 1 || far.has(at) || arms.includes(street)) continue;
-      const streets = city.roads.filter(
-        (r) =>
-          r === street ||
-          (street.streetGroupId !== null && r.streetGroupId === street.streetGroupId),
-      );
+      const streets = street.streetGroupId === null ? [street] : [...group(street.streetGroupId)];
       addMouth(result, city, at, arms, streets);
     }
   return result;
