@@ -3,7 +3,7 @@ import { expect, it } from 'vitest';
 import type { Vec2 } from '../geo/vec2';
 import type { ContextFeature } from '../schema';
 import { buildContext, facadeKind, facadeKinds, hasWindows, wallRuns } from './context';
-import { fragmentTail, modelBareWall } from './style-looks';
+import { bareWall, fragmentTail } from './style-looks';
 
 const rectangle = (x: number, y: number, width = 10, depth = 10): Vec2[] => [
   { x, y },
@@ -277,10 +277,10 @@ it('draws no windows on garages, sheds and the other single-storey outbuildings'
   expect(hasWindows(building('industrial', 2), 6)).toBe(true);
 });
 
-it('marks the walls without windows apart from gables and roofs, for the model city', () => {
-  // TASK-523: the model city's glass-clad shade is its window grid; a wall without windows takes
-  // grey concrete instead (style-looks.ts modelBareWall). It knows such a wall by no pitch and a
-  // segment length: a gable or a roof has neither.
+it('marks the walls without windows apart from gables and roofs, for the seeded styles', () => {
+  // TASK-523: the model city's and the diorama's glass-clad shades are their window grids; a wall
+  // without windows takes grey concrete instead (style-looks.ts bareWall). It knows such a wall
+  // by no pitch and a segment length: a gable or a roof has neither.
   const context = buildContext(
     [
       { kind: 'area', class: 'building', sub: 'garage', rings: [rectangle(0, 0, 6, 5)] },
@@ -320,6 +320,11 @@ it('marks the walls without windows apart from gables and roofs, for the model c
   context.buildings.dispose();
   context.ground.dispose();
   const part = { e: 'building', lambert: true, coloured: true } as const;
-  expect(fragmentTail('model', { ...part, windowed: true })).toContain(modelBareWall);
-  expect(fragmentTail('model', { ...part, windowed: false })).not.toContain(modelBareWall);
+  for (const [look, concrete] of [
+    ['model', 0xaba79f],
+    ['diorama', 0xa9abaa],
+  ] as const) {
+    expect(fragmentTail(look, { ...part, windowed: true })).toContain(bareWall(concrete));
+    expect(fragmentTail(look, { ...part, windowed: false })).not.toContain('bareWall');
+  }
 });
