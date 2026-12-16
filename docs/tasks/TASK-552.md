@@ -96,14 +96,18 @@ doors toward the street; back to back 15 × 12 m five and five; 3.6 × 3.6 m and
   door toward the road on either side, on rotated footprints; double bays; a row's doors along its long wall and
   back to back; doors within their walls; none on small, narrow, low garages or sheds; a blocked wall moves the door;
   deterministic; the scene builder's instances on the wall face; only the Model city has the extras.
-- `npm run check`, `test:city`, `test:traffic:light`, `test:e2e:light`: CHECKS
+- `npm run check` green (433 files, 3,179 tests; again after merging `main`); `test:city` 105 files, 500 passed,
+  8 skipped; `test:traffic:light` 5 passed, 1 expected fail; `test:e2e:light` 85 passed, 1 skipped, 1 failed:
+  gate1-save, the known flake (TASK-540: fails on `main` about two runs in five; a 2D editor save, no changed file in
+  its path), 2 of 3 on its rerun.
 
 **Evidence** (`D:/cityflows-wt/552-shots`): `before-/after-penthouse-{gravel-close,gravel-street,bitumen-close,
 membrane-close,gravel-close-slate}.png`; specimen garages `after-garage-{single-close,single-street,double-close,
 double-close-2,row-close,row-street,back-to-back,too-shallow,too-low,row-slate,double-shingle}.png`; outbuildings
 `before-/after-outbuilding-{double-close,double-flat}.png`; real towns `before-/after-{munich-garage-row-close,
 munich-garage-row-street,munich-garage-double-close,munich-garage-double-street,york-garage-court-north,
-york-garage-court-south}.png`; identity views `identity/`.
+york-garage-court-south}.png` (test-mode builds of `f61a863c` and this branch, taken before the sectional anthracite
+was lightened from `0x41464b` to `0x565b60`: on a shaded wall it read as an opening); identity views `identity/`.
 
 **Known limits, parked.**
 
