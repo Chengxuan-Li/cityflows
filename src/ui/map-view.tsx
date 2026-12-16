@@ -692,7 +692,7 @@ export function MapView() {
         if (snapshot.timeS !== snapshotTime) {
           const presentation = snapshotForMap(snapshot, session);
           const playbackSpeed = current.run?.status === 'playing' ? current.run.speed : 0;
-          if (active3D) three!.setSnapshot(presentation, playbackSpeed);
+          if (active3D && !building) three!.setSnapshot(presentation, playbackSpeed);
           else view.setSnapshot(presentation, playbackSpeed);
           if (window.cityflows) {
             drawnSnapshot = pausedSnapshot(
@@ -900,7 +900,7 @@ export function MapView() {
             fitCity(view, area(), session);
             fitted['2d'] = cameraKey();
             fittedZoom = view.camera.zoom;
-            if (active3D) {
+            if (active3D && !session.keepView) {
               three!.frame(cityOutline(session), area(), 55, 0);
               markFitted();
             }
@@ -958,7 +958,8 @@ export function MapView() {
             // The style and the view first: the build ends by building the style's extras around
             // the view and compiling the style's programs.
             three.setVisual(lighting, getState().run?.timeS ?? 0, origin);
-            if (want3D) {
+            // A city that replaces another in place (TASK-548) keeps the camera.
+            if (want3D && !session.keepView) {
               aim3D(session);
               aimed = session.editor;
             }
@@ -969,8 +970,9 @@ export function MapView() {
               part: parts[0]!,
             };
           }
-          // Shown in 3D while it builds: its stage (on its own after an open in 2D).
-          if (want3D) getState().beginView3D();
+          // Shown in 3D while it builds: its stage (on its own after an open in 2D). A city that
+          // replaces another in the 3D view (TASK-548) builds behind the city before instead.
+          if (want3D && !active3D) getState().beginView3D();
           // As the 2D build's, leaving the map's own frame its time.
           const deadline = Math.max(now + 40, performance.now() + 25);
           let next: IteratorResult<string | undefined> | undefined;
@@ -993,6 +995,7 @@ export function MapView() {
               remapParkedCars(getState().parkedCars, session.loadedCompiled, session.compiled),
             );
             drawn3D = session;
+            view3D.drawn = session.editor;
             snapshotTime = NaN;
             getState().finishStage('view3d');
           } else if (building) {
@@ -1024,14 +1027,21 @@ export function MapView() {
           view.setActive(!active3D);
           snapshotTime = NaN;
         }
-        if (active3D) three!.setMapPalette(palette);
+        // TASK-548: while a session's 3D view builds, nothing else is asked of it and it draws
+        // nothing: the canvas keeps the last frame (the city before) until the build is done. A
+        // session that came in while the 3D view was up (an open no frame saw the 2D preview of,
+        // or `replaceProject`) is drawn by its build alone: drawing it at once as well left the
+        // build, and the open waiting for it, unfinished.
+        const shown3D = active3D && !building;
+        if (shown3D) three!.setMapPalette(palette);
         if (
-          active3D &&
+          shown3D &&
           (drawn3D?.compiled !== session.compiled ||
             drawn3D?.project.city.markingTheme !== session.project.city.markingTheme)
         ) {
           three!.statefulTrains = session.project.scenarios[0]!.simParams.trains === 'stateful';
           three!.setCity(session.compiled, session.project.city, layers.terrain);
+          view3D.drawn = session.editor;
           if (!drawn3D) requestAnimationFrame(() => performance.mark('cityflows:first-frame-3d'));
           three!.setParkingOccupancy(parkingCounts);
           three!.setParkedCars(
@@ -1046,7 +1056,7 @@ export function MapView() {
           session.project.scenarios[0]!.simParams.laneChangeDurationS ??
             DEFAULT_SIM_PARAMS.laneChangeDurationS,
         );
-        if (active3D) {
+        if (shown3D) {
           three!.setTerrain(layers.terrain);
           three!.setParkingStalls(layers.parkingStalls);
           three!.setParkedCarsVisible(layers.parkedCars);
@@ -1077,8 +1087,8 @@ export function MapView() {
           );
         }
         // TASK-163, TASK-341: view-only lighting and quality, from their own per-viewer store.
-        if (active3D) three!.setVisual(lighting, getState().run?.timeS ?? 0, origin);
-        else view.setLighting(lighting, getState().run?.timeS ?? 0, origin);
+        if (shown3D) three!.setVisual(lighting, getState().run?.timeS ?? 0, origin);
+        else if (!active3D) view.setLighting(lighting, getState().run?.timeS ?? 0, origin);
         if (selection !== drawnSelection) {
           view.setSelection(selection);
           drawnSelection = selection;
@@ -1116,11 +1126,11 @@ export function MapView() {
           selection.id === followAircraft
             ? followAircraft
             : null;
-        if (active3D) three!.follow(followed);
+        if (shown3D) three!.follow(followed);
         const playing = run?.status === 'playing';
-        debug.prepare(view, three, active3D);
-        if (active3D) three!.render(snapshotAgeS, run?.timeS ?? 0, playing);
-        else {
+        if (shown3D || !active3D) debug.prepare(view, three, active3D);
+        if (shown3D) three!.render(snapshotAgeS, run?.timeS ?? 0, playing);
+        else if (!active3D) {
           view.animateVehicles(snapshotAgeS, playing);
           if (followed !== null) {
             const pose = view.aircraftPosition(followed);
@@ -1144,7 +1154,8 @@ export function MapView() {
               pulling = false;
             });
         }
-        debug.draw(view, three, active3D, session, latestSnapshot, selection, now);
+        if (shown3D || !active3D)
+          debug.draw(view, three, active3D, session, latestSnapshot, selection, now);
       }
 
       const tools = {
@@ -1248,7 +1259,10 @@ export function MapView() {
       cancelAnimationFrame(animation);
       scene?.destroy();
       three?.destroy();
-      if (view3D.scene === three) view3D.scene = null;
+      if (view3D.scene === three) {
+        view3D.scene = null;
+        view3D.drawn = null;
+      }
     };
   }, []);
 

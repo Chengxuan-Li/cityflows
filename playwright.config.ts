@@ -90,6 +90,8 @@ const light = [
   'qa-phone-sheet',
   'qa-phone-recentre',
   'T530-landing',
+  // TASK-548: the Building lab's single building, changed in place; one small 3D town.
+  'T548-lab-live',
 ];
 const group =
   process.env.CITYFLOWS_E2E_GROUP ??
