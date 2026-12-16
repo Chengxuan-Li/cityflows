@@ -635,6 +635,21 @@ const modelRoofFinish = `vec3 rc = vec3(floor(vFacade.z / 65536.0), mod(floor(vF
       base = mix(base, ${vec(0x4f6a86)}, 0.2 * smoothstep(0.4, 1.0, sw.y));
     }`;
 
+/** TASK-523: the glass-clad finish (the last of the model city's shades) is its window grid: on a
+ * wall without windows (a garage's, a shed's) it drew a dark slab. Such a wall takes the grey
+ * concrete of the shade below instead. Near, a wall without windows has no pitch
+ * (`vWindowInfo.z`) and a segment length (`vFacade.w`), which gables and roofs lack; far, its
+ * building has no windows (`vFarWindows`). */
+export const modelBareWall = `#ifdef CF_FAR
+  bool bareWall = abs(sw.y) < 0.12 && vFarWindows < 0.5;
+  #else
+  bool bareWall = abs(sw.y) < 0.12 && vWindowInfo.z == 0.0 && vFacade.w > 0.0;
+  #endif
+  if (glassy > 0.5 && bareWall) {
+    glassy = 0.0;
+    base = ${vec(0xaba79f)};
+  }`;
+
 /** The model city's buildings (docs/decisions/2026-12-09-model-city-style.md): brick in several
  * shades for most, buff brick, white render and grey concrete for the rest, by the building's
  * seed. Brick courses and tiles are drawn while they are a few pixels wide and fade to their
@@ -651,6 +666,7 @@ const modelBuilding: Code = (_p, { windowed }) => `vec3 sv = vColor.rgb;
   base = sh < 1.3 ? ${vec(0x9c4a33)} : sh < 2.5 ? ${vec(0xa95a3d)} : sh < 3.4 ? ${vec(0x8b4231)}
     : sh < 4.3 ? ${vec(0xb76a4c)} : sh < 5.2 ? ${vec(0x7f4734)} : sh < 6.4 ? ${vec(0x5f3c2d)}
     : sh < 7.6 ? ${vec(0xc6a27a)} : sh < 8.7 ? ${vec(0xe8e1d2)} : sh < 9.55 ? ${vec(0xaba79f)} : ${vec(0x2f3742)};
+  ${windowed ? modelBareWall : ''}
   base *= 0.94 + 0.12 * sh3;
   // The facade kind (context.ts facadeKind): 0 the finishes above, 1 ribbon windows, 2 curtain
   // wall, 3 stone office, 4 church, 5 chapel; and the building's variant, 0 to 1.

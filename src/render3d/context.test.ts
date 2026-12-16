@@ -3,6 +3,7 @@ import { expect, it } from 'vitest';
 import type { Vec2 } from '../geo/vec2';
 import type { ContextFeature } from '../schema';
 import { buildContext, facadeKind, facadeKinds, hasWindows } from './context';
+import { fragmentTail, modelBareWall } from './style-looks';
 
 const rectangle = (x: number, y: number, width = 10, depth = 10): Vec2[] => [
   { x, y },
@@ -239,4 +240,52 @@ it('draws no windows on garages, sheds and the other single-storey outbuildings'
   expect(hasWindows(building('industrial'), 10)).toBe(false);
   expect(hasWindows(building('industrial'), 3)).toBe(true);
   expect(hasWindows(building('industrial', 2), 6)).toBe(true);
+});
+
+it('marks the walls without windows apart from gables and roofs, for the model city', () => {
+  // TASK-523: the model city's glass-clad shade is its window grid; a wall without windows takes
+  // grey concrete instead (style-looks.ts modelBareWall). It knows such a wall by no pitch and a
+  // segment length: a gable or a roof has neither.
+  const context = buildContext(
+    [
+      { kind: 'area', class: 'building', sub: 'garage', rings: [rectangle(0, 0, 6, 5)] },
+      {
+        kind: 'area',
+        class: 'building',
+        sub: 'shed',
+        rings: [rectangle(20, 0, 8, 5)],
+        roof: { shape: 'gabled' },
+      },
+    ],
+    undefined,
+    true,
+    undefined,
+    undefined,
+    false,
+    true,
+    'tile',
+  );
+  const geometry = context.detailedBuildings;
+  const facade = geometry.getAttribute('facade');
+  const info = geometry.getAttribute('windowInfo');
+  const normal = geometry.getAttribute('normal');
+  let bare = 0,
+    other = 0;
+  for (let i = 0; i < facade.count; i++) {
+    expect(info.getZ(i)).toBe(0);
+    if (facade.getW(i) > 0 && Math.abs(normal.getY(i)) < 0.12) bare++;
+    else other++;
+  }
+  // Four walls each, six points a wall; the rest (roofs, the shed's gables) carry no length.
+  expect(bare).toBe(6 * 8);
+  expect(other).toBeGreaterThan(0);
+  for (let i = 0; i < facade.count; i++)
+    if (facade.getW(i) > 0 && !(Math.abs(normal.getY(i)) < 0.12))
+      expect(facade.getY(i)).toBeGreaterThan(0); // a roof: its finish's tone in .w
+  geometry.dispose();
+  context.buildings.dispose();
+  context.ground.dispose();
+  const part = { e: 'building', lambert: true, coloured: true } as const;
+  expect(fragmentTail('model', { ...part, windowed: true })).toContain(modelBareWall);
+  expect(fragmentTail('model', { ...part, windowed: false })).not.toContain(modelBareWall);
 });
