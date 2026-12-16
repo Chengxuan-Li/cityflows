@@ -42,6 +42,13 @@ test('@smoke V105 wizard terrain drapes 3D, shades 2D and toggles back to the pl
     await button(page, 'Continue').click();
     await button(page, 'Accept city').click();
     await expect(dialog).toBeHidden({ timeout: 120_000 });
+    await opened();
+  }
+  /** TASK-551: since TASK-529 the wizard closes once the city's traffic is loaded, while the map
+   * is still drawn and, in 3D, the 3D view built behind the "Opening" strip; the build starts by
+   * aiming the 3D camera at the new city, over any view the test set before. */
+  async function opened() {
+    await expect(page.locator('[aria-label^="Opening "]')).toHaveCount(0, { timeout: 120_000 });
   }
   await importCity(true);
   const imported = await city(page);
@@ -71,6 +78,8 @@ test('@smoke V105 wizard terrain drapes 3D, shades 2D and toggles back to the pl
   // A cold software WebGL context can outlast the ordinary 20 s assertion budget.
   await expect(three).toHaveAttribute('data-view', '3d', { timeout: 120_000 });
   await expect(three).toHaveAttribute('data-terrain', 'false');
+  // The build that set data-terrain began this view's opening stage; it ends with the build.
+  await opened();
   await page.evaluate(() => window.cityflows!.setView3D!({ x: 66, y: 203 }, 3, 35, 55));
   const flat = await windowFrames();
   await toggleLayers(page);
