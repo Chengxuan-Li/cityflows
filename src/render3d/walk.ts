@@ -21,7 +21,7 @@ import {
   pointInPolygon,
 } from '../geo/polyline';
 import type { Vec2 } from '../geo/vec2';
-import { computeVertexNormals, Floats, type Sink } from './buffers';
+import { computeVertexNormals, computeVertexNormalsSteps, Floats, type Sink } from './buffers';
 import { outsideTrench } from './tunnels';
 
 type Heights = ReturnType<typeof cityHeights>;
@@ -483,6 +483,19 @@ export function* buildWalkSteps(
   // TASK-523 (Phase E): a step each, as the whole walk is built while the 3D view draws.
   function* surface(raised: Floats, land: Floats, offset: number) {
     yield;
+    if (!source.terrain) {
+      // Flat ground: the two end to end, as their merge would be, the normals a share a step
+      // (the whole place's sidewalks held a frame 0.4 s).
+      const a = raised.array(),
+        b = land.array();
+      const both = new Float32Array(a.length + b.length);
+      both.set(a);
+      both.set(b, a.length);
+      yield;
+      const g = new BufferGeometry().setAttribute('position', new Float32BufferAttribute(both, 3));
+      yield* computeVertexNormalsSteps(g);
+      return g;
+    }
     const a = buffer(raised);
     yield;
     const flat = buffer(land);

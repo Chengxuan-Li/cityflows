@@ -96,13 +96,14 @@ describe('Scene3D follows the camera nearest first', () => {
 
 describe('Scene3D follows the camera a tile at a time', () => {
   // TASK-523 (tiles): the focus moves with the aim a tile at a time (the tiles it keeps stay); its
-  // water, labels, trees and street furniture are built for it whole, one under way kept while it
-  // still holds the aim.
+  // water, labels, trees and street furniture follow as for a focus built whole: the near square's
+  // round an aim that left them, then the focus's, one under way kept while it still holds the aim.
   function tiled(aim: Vec, detail?: ReturnType<typeof focusAround>) {
     const self = stand({ centre: { x: 0, y: 0 }, half: FOCUS_HALF_M }, aim);
     const tiles = Object.assign(self, {
       tileOrigin: { x: -2000, y: -2000 },
       detailTarget: detail,
+      detailFocus: detail,
       retargeted: [] as string[],
       retarget(at: Vec) {
         tiles.retargeted.push(`${at.x},${at.y}`);
@@ -135,7 +136,14 @@ describe('Scene3D follows the camera a tile at a time', () => {
     far.wholeJob = { near: false, focus: focusAround({ x: 0, y: 0 }) };
     proto.followFocus.call(far, 0);
     expect(far.dropped).toEqual(['whole']);
-    expect(far.started).toEqual(['whole 1500,0']);
+    expect(far.started).toEqual(['near 1500,0']);
+  });
+
+  it('builds the whole focus its trees and water round a near square drawn alone', () => {
+    const self = tiled({ x: 1500, y: 0 }, focusAround({ x: 0, y: 0 }));
+    self.detailFocus = focusAround({ x: 1500, y: 0 }, 1100);
+    proto.followFocus.call(self, 0);
+    expect(self.started).toEqual(['whole 1500,0']);
   });
 });
 

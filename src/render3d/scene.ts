@@ -704,6 +704,8 @@ export class Scene3D {
   private pools: Record<PooledKind, TilePool> | undefined;
   /** The focus whose water, labels, trees and street furniture are in (`wholeJob` builds them). */
   private detailTarget: Focus | undefined;
+  /** The square whose trees and street furniture are drawn (the near square's, or the focus's). */
+  private detailFocus: Focus | undefined;
   /** The focus the water and labels drawn were built for (the far water gives way inside it). */
   private waterFocus: Focus | undefined;
   /** Where the far lamps give way to the focus's own street lamps (`setHole`). */
@@ -1140,11 +1142,11 @@ export class Scene3D {
     // Not in the frame that compiles (the build's first): that frame is the first one seen.
     if (this.compilePending) return;
     this.followFocus(now);
-    const job = this.nearJob ?? this.wholeJob;
     const aim = this.tileOrigin && this.tileAim;
     const moving = now - this.cameraMovedMs < CAMERA_STILL_MS;
-    // TASK-523 (tiles): the tiles near the aim first, then the focus's water, labels, trees and
-    // street furniture, then the rest of its tiles, then the walk.
+    // TASK-523 (tiles): the tiles near the aim first, then the near square's water, labels, trees
+    // and street furniture, then the rest of the tiles, then the whole focus's, then the walk.
+    const job = this.nearJob ?? (aim && this.nextTile(aim, false) ? undefined : this.wholeJob);
     if (
       aim &&
       this.advanceTiles(aim, true, moving ? NEAR_BUDGET_MS.moving : NEAR_BUDGET_MS.still)
@@ -1319,6 +1321,7 @@ export class Scene3D {
     this.focus = whole;
     const first = whole && focusAround(whole.centre, NEAR_HALF_M + FOCUS_FADE_M);
     this.waterFocus = first;
+    this.detailFocus = first;
     if (whole) {
       this.canvas.dataset.focusHalf = String(FOCUS_HALF_M);
       this.canvas.dataset.focus = `${whole.centre.x.toFixed(0)},${whole.centre.y.toFixed(0)}`;
@@ -1839,9 +1842,17 @@ export class Scene3D {
       const { centre } = this.focus;
       if (Math.max(Math.abs(aim.x - centre.x), Math.abs(aim.y - centre.y)) >= TILE_M)
         this.retarget(aim);
+      // As a focus built whole: the trees and street furniture of the near square round a new
+      // aim first, then the whole focus's.
       if (this.wholeJob && off(this.wholeJob.focus.centre) > FOCUS_MOVE_M)
         this.dropJob(this.wholeJob);
-      if (!this.wholeJob && !sameBox(this.detailTarget, this.focus))
+      if (this.nearJob && off(this.nearJob.focus.centre) > NEAR_HALF_M + FOCUS_FADE_M)
+        this.dropJob(this.nearJob);
+      const drawn = this.detailFocus;
+      const whole = !!drawn && drawn.maxX - drawn.minX >= 2 * FOCUS_HALF_M;
+      if (!this.nearJob && (!drawn || off(drawn.centre) > (whole ? FOCUS_MOVE_M : NEAR_MOVE_M)))
+        this.startJob(true, lead, this.focus);
+      if (!this.nearJob && !this.wholeJob && !sameBox(this.detailTarget, this.focus))
         this.startJob(false, this.focus.centre, this.focus);
       return;
     }
@@ -1930,7 +1941,8 @@ export class Scene3D {
     );
     if (this.tileOrigin) {
       // TASK-523 (tiles): its trees, street furniture and parked cars are in.
-      this.detailTarget = job.focus;
+      if (!job.near) this.detailTarget = job.focus;
+      this.detailFocus = job.focus;
       this.parkedCars?.setFocus(job.focus);
       this.updateParkedDataset();
     }
