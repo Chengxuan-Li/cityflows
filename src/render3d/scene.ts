@@ -51,7 +51,7 @@ import { Basemap3D } from './basemap';
 import { buildGeometry, buildGeometryParts, buildMapContext, buildPlaces } from './geometry';
 import { pickLane3D, pickVehicle3D, vehicleScreenPoint } from './picking';
 import { signalMountM, signalRotationY } from './signals';
-import { buildBeacons } from './markings';
+import { buildBeacons, paintUniforms, thinPaint } from './markings';
 import { buildingMaterial, groundMaterial, setBuildingLights } from './context';
 import {
   buildWater,
@@ -763,6 +763,7 @@ export class Scene3D {
     reflect(add(geometry.slabs, 0x899b99));
     const paint = add(geometry.markings, 0xffffff, false);
     paint.material.vertexColors = true;
+    thinPaint(paint.material);
     this.paint = [
       paint,
       add(geometry.crossings, markingThemes[cityMarkingTheme(source)].colors.stop, false),
@@ -2467,6 +2468,7 @@ export class Scene3D {
     });
     if (this.canvas.dataset.weather !== weatherState) this.canvas.dataset.weather = weatherState;
     this.updateWater(plain, now);
+    this.renderer.getDrawingBufferSize(paintUniforms.paintViewport.value);
     this.updateSurfaces(now);
     // The cached rail paint is drawn to the screen as it is, past the tone curve, the haze and the
     // frame. Nor where the 3D track stands: the cache tests one depth a pixel, which loses the
