@@ -706,6 +706,36 @@ export function MapView() {
         return indices;
       };
       let occupancySet: Record<string, number> | null = null;
+      /** The compiled city `occupancySet` names its facilities from. */
+      let occupancyCompiled: Session['compiled'] | null = null;
+      let occupancyPending: Session | null = null;
+      /** The store's occupancy, by facility id, from the latest counts; when the store holds the
+       * one last set here, for the same city, the counts changed since and so does the record
+       * (no comparison). */
+      function setOccupancy(session: Session | null) {
+        occupancyPending = null;
+        if (!session || signal.aborted || getState().session !== session || !parkingCounts) return;
+        if (parkingCounts === drawnParkingCounts && getState().parkingOccupancy === occupancySet)
+          return;
+        const counts = parkingCounts;
+        const ours =
+          getState().parkingOccupancy === occupancySet &&
+          occupancyCompiled === session.compiled &&
+          drawnParkingCounts !== null;
+        drawnParkingCounts = counts;
+        const occupancy: Record<string, number> = {};
+        for (const facility of session.compiled.parking)
+          occupancy[facility.id] = counts[facility.idx]!;
+        const previous = getState().parkingOccupancy;
+        if (
+          ours ||
+          Object.keys(previous).length !== Object.keys(occupancy).length ||
+          Object.entries(occupancy).some(([id, count]) => previous[id] !== count)
+        )
+          setState({ parkingOccupancy: occupancy });
+        occupancySet = getState().parkingOccupancy;
+        occupancyCompiled = session.compiled;
+      }
 
       let parkedPending: { session: Session; stock: ParkedCarsSnapshot } | null = null;
       function showParked(pending: typeof parkedPending) {
@@ -751,24 +781,14 @@ export function MapView() {
             three?.setParkingOccupancy(parkingCounts);
           }
         }
+        // TASK-523 (street): the store's occupancy after the next frame, as the parked cars.
         if (
           snapshot.parkingOccupancy &&
           (parkingCounts !== drawnParkingCounts || getState().parkingOccupancy !== occupancySet)
         ) {
-          drawnParkingCounts = parkingCounts;
-          const occupancy = Object.fromEntries(
-            session.compiled.parking.map((facility) => [
-              facility.id,
-              parkingCounts![facility.idx]!,
-            ]),
-          );
-          const previous = getState().parkingOccupancy;
-          if (
-            Object.keys(previous).length !== Object.keys(occupancy).length ||
-            Object.entries(occupancy).some(([id, count]) => previous[id] !== count)
-          )
-            setState({ parkingOccupancy: occupancy });
-          occupancySet = getState().parkingOccupancy;
+          if (!occupancyPending)
+            requestAnimationFrame(() => setTimeout(() => setOccupancy(occupancyPending)));
+          occupancyPending = session;
         }
         if (snapshot.timeS !== snapshotTime && snapshot.roadSpeedRatio) {
           const ratios = snapshot.roadSpeedRatio;
