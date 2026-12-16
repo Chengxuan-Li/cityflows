@@ -166,6 +166,7 @@ import { plannedTrains, railTimetable } from '../network/trams';
 import { paintedCity } from '../render/road-paint';
 import {
   detailFocus,
+  FOCUS_HALF_M,
   focusAround,
   focusCentre,
   focusDetailsSteps,
@@ -292,8 +293,26 @@ function disposeObject(root: Object3D) {
   });
 }
 
-/** TASK-523: how long a frame builds the next focus (steps.ts). */
+/** TASK-523: how long a frame builds the whole focus after a move (steps.ts). */
 const REFOCUS_BUDGET_MS = 8;
+/** TASK-523: how long a frame builds the near square round a new aim (steps.ts, `followFocus`):
+ * until it is in, the view near the camera lacks its windows, trees and street furniture, so it
+ * takes more of the frame than the rest of the focus does (`backgroundBudget`). */
+const NEAR_BUDGET_MS = 12;
+/** TASK-523: while only the near square is drawn, how far the aim may move from its centre before
+ * the near square is built again round it (its trees reach `NEAR_HALF_M`). */
+const NEAR_MOVE_M = 400;
+/** TASK-523: how far ahead of a moving aim the next near square is built, at most: where the
+ * camera will be once it is in, at the speed it moves. Within `NEAR_MOVE_M`, so a camera that
+ * stops meanwhile still stands in it. */
+const NEAR_LEAD_M = 300;
+/** TASK-523: the parts of a focus build (`focusSteps`), for the view's progress line. */
+export const focusParts = [
+  'streets and buildings',
+  'water and labels',
+  'trees and street furniture',
+  'tree and light models',
+];
 /** TASK-523: how far in from the focus's edge its buildings start to sink (`fadeToFocus`). */
 const FOCUS_FADE_M = 500;
 /** TASK-523 (Phase E): a place built round the camera draws its first frame from what lies within
@@ -397,13 +416,21 @@ function* loggedSteps<T>(steps: Steps<T>, part: () => string): Steps<T> {
 }
 
 /** `steps`, keeping in `longest[name]` the longest of their steps (ms). */
-function* timedSteps<T>(name: string, steps: Steps<T>, longest: Record<string, number>): Steps<T> {
+function* timedSteps<T>(
+  name: string,
+  steps: Steps<T>,
+  longest: Record<string, number>,
+  /** With it, the steps' whole time too (ms). */
+  totals?: Record<string, number>,
+): Steps<T> {
   for (;;) {
     const start = performance.now();
     const step = steps.next();
     const key = step.done ? `${name}:end` : `${name}:${String(step.value ?? '')}`;
-    const ms = Math.round(performance.now() - start);
+    const spent = performance.now() - start;
+    const ms = Math.round(spent);
     longest[key] = Math.max(longest[key] ?? 0, ms);
+    if (totals) totals[name] = (totals[name] ?? 0) + spent;
     // TASK-523 (test builds): the refocus steps that hold a frame, for bench/region-perf.ts.
     if (import.meta.env.MODE === 'test' && ms > 50) console.debug('[3d-step] refocus', key, ms);
     if (step.done) return step.value;
@@ -427,6 +454,69 @@ type FocusParts = {
   /** Phase E: made before the swap, so the swap only puts them in. */
   made: DetailParts;
 };
+
+/** TASK-523: a focus build under way (`Scene3D.followFocus`): the near square round a new aim,
+ * built first and swapped in as soon as it is ready, or the whole focus after it. */
+type FocusJob = {
+  near: boolean;
+  focus: Focus;
+  /** The whole focus its trees and street furniture are placed in (placement caps its counts), so
+   * those near the camera stay as they are when the whole focus follows. */
+  placedIn: Focus;
+  startMs: number;
+  workMs: number;
+  /** The longest slice: what the old focus's frames carry at most. */
+  sliceMs: number;
+  steps: Steps<Partial<FocusParts>>;
+  /** A near square: when its geometry was swapped in (`focusSteps`). */
+  geometryAt?: number;
+  /** What it has made so far, freed if it is dropped (`disposeFocusParts`). */
+  made: Partial<FocusParts>;
+  /** The part of `focusParts` under way. */
+  part: number;
+};
+
+/** Frees what a focus build made that never joined the scene (a build dropped as the camera moved
+ * on: what it had queued for upload goes from the queue with it). */
+function disposeFocusParts(parts: Partial<FocusParts>) {
+  const g = parts.geometry;
+  if (g)
+    for (const shape of [
+      g.surfaces,
+      g.slabs,
+      g.markings,
+      g.crossings,
+      g.places,
+      g.context.buildings,
+      g.context.detailedBuildings,
+      g.context.ground,
+      ...(g.airside ?? []).map((a) => a.geometry),
+    ])
+      shape?.dispose();
+  // As the scene frees its own (`removeWater`, `disposeFocused`, `disposeTrees`).
+  if (parts.water)
+    for (const mesh of [
+      parts.water.body,
+      parts.water.footprint,
+      parts.water.surface,
+      ...(parts.water.surface.children as Mesh<BufferGeometry, MeshLambertMaterial>[]),
+    ]) {
+      mesh.geometry.dispose();
+      mesh.material.dispose();
+    }
+  if (parts.details) disposeObject(parts.details.street.group);
+  if (parts.made) {
+    parts.made.trees.crowns.dispose();
+    parts.made.trees.vegetation.group.traverse((object) => {
+      if (object instanceof InstancedMesh) {
+        object.geometry.dispose();
+        (object.material as MeshLambertMaterial).dispose();
+        object.dispose();
+      }
+    });
+    for (const mesh of Object.values(parts.made.night ?? {})) disposeObject(mesh);
+  }
+}
 
 /** TASK-529: the parts of a 3D city build (`Scene3D.buildCity`), in order. */
 export const cityParts = [
@@ -553,19 +643,23 @@ export class Scene3D {
   private renderedSource: CityGeometry | undefined;
   /** When the last focus swap ended: the frame after it is timed (`afterSwapMs`). */
   private swappedAt: number | undefined;
-  /** TASK-523 (Phase E): the rest of the walk, the trees and the street furniture, built after the
-   * first frame (`completionSteps`). */
+  /** TASK-523 (Phase E): the rest of the walk, built after the first frame (`completionSteps`). */
   private completion: Steps<void> | undefined;
-  private refocus:
-    | {
-        focus: Focus;
-        startMs: number;
-        workMs: number;
-        /** The longest slice: what the old focus's frames carry at most. */
-        sliceMs: number;
-        steps: Steps<FocusParts>;
-      }
-    | undefined;
+  /** TASK-523: the focus builds under way (`followFocus`): the near square round a new aim, and
+   * the whole focus that follows it (set aside while a near square is built). */
+  private nearJob: FocusJob | undefined;
+  private wholeJob: FocusJob | undefined;
+  /** The trees and street furniture last placed in a whole focus beyond the 2D view's detail area
+   * (`detailSteps`): a near square placed in it, and the whole focus after, place them once. */
+  private placedFor: { key: string; details: ReturnType<typeof placeDetailsIn> } | undefined;
+  /** Test builds: where a focus build's time goes (`focusSteps`, `detailSteps`). */
+  private detailTotals: Record<string, number> | undefined;
+  /** The focus aim of the last frames, for its speed (`aimLead`). */
+  private aims: { x: number; y: number; t: number }[] = [];
+  /** How long a near square's build takes from its start to its geometry's swap (a running mean). */
+  private nearWallMs = 2000;
+  /** Test builds' stage log for the build's second part (`citySteps`). */
+  private completionStage: ((name: string) => void) | undefined;
   /** TASK-523: the far layer of a place built round the camera (far.ts). */
   private far:
     | {
@@ -581,6 +675,8 @@ export class Scene3D {
   private opensGround = false;
   /** TASK-523: the objects made from the focus's geometry, which a refocus replaces. */
   private focused: Object3D[] = [];
+  /** TASK-523: the focus's street furniture and night lights (`addFocusedDetail`). */
+  private focusedDetails: Object3D[] = [];
   /** Lights over rail and tram platforms (a refocus draws the night lights again). */
   private platformPools: LightPoint[] = [];
   /** Signal poles, arms and boxes, which cast shadows with the furniture. */
@@ -834,11 +930,18 @@ export class Scene3D {
 
   setCity(city: CompiledCity, source: CityGeometry, terrainEnabled = this.terrainEnabled) {
     finish(this.citySteps(city, source, terrainEnabled));
+    // The whole focus of a place built round the camera, at once (`followFocus` builds it a
+    // slice a frame).
+    if (this.focus && this.focusHalf() < FOCUS_HALF_M) {
+      const job = this.startJob(false, this.focus.centre);
+      if (job) this.endJob(job, finish(job.steps));
+    }
     const completion = this.completion;
     if (completion) {
       finish(completion);
       if (this.completion === completion) this.completion = undefined;
     }
+    this.markComplete();
   }
 
   /** TASK-523: `setCity` a slice at a time, `sliceMs` a task, yielding to the page between: on the
@@ -957,27 +1060,81 @@ export class Scene3D {
   /** TASK-523 (Phase E): the part of the completion under way, for test builds' step log. */
   private completionPart = '';
 
-  /** TASK-523 (Phase E): the build's second part (`completionSteps`), a few milliseconds a frame
-   * (`COMPLETE_MOVING_MS`, `COMPLETE_STILL_MS`) while the 3D view draws (so not in 2D), after any refocus under way; dropped if another build
-   * starts. */
-  private advanceCompletion(now: number) {
+  /** TASK-523: what a place built round the camera builds beside its frames while the 3D view
+   * draws (so not in 2D), nearest first: the near square round a new aim (`NEAR_BUDGET_MS` a
+   * frame), then the whole focus round it (`REFOCUS_BUDGET_MS`, or in the first build's second
+   * part `backgroundBudget`), then the rest of the walk (`backgroundBudget`). A move keeps what
+   * is done: the walk goes on after, and a whole focus that still holds the aim after its near
+   * square is built. */
+  private advanceBuilds(now: number) {
     this.completionMs = 0;
-    const completion = this.completion;
     // Not in the frame that compiles (the build's first): that frame is the first one seen.
-    if (!completion || this.refocus || this.compilePending) return;
-    const moving = now - this.cameraMovedMs < CAMERA_STILL_MS;
-    const budget = moving
-      ? COMPLETE_MOVING_MS
-      : Math.min(
-          COMPLETE_STILL_MS.most,
-          Math.max(
-            COMPLETE_STILL_MS.least,
-            this.frameIntervalMs - this.frameWorkMs - COMPLETE_SPARE_MS,
-          ),
-        );
-    if (advance(completion, budget) && this.completion === completion) this.completion = undefined;
+    if (this.compilePending) return;
+    this.followFocus(now);
+    const job = this.nearJob ?? this.wholeJob;
+    if (job) {
+      const start = performance.now();
+      // The whole focus of the first build as the rest of its second part; one after a move as
+      // the refocus it is.
+      const budget = job.near
+        ? NEAR_BUDGET_MS
+        : this.canvas.dataset.complete === 'true'
+          ? REFOCUS_BUDGET_MS
+          : this.backgroundBudget(now);
+      const built = advance(job.steps, budget);
+      const sliceMs = performance.now() - start;
+      job.workMs += sliceMs;
+      job.sliceMs = Math.max(job.sliceMs, sliceMs);
+      if (built) this.endJob(job, built.value);
+    } else if (this.completion) {
+      const completion = this.completion;
+      if (advance(completion, this.backgroundBudget(now)) && this.completion === completion) {
+        this.completion = undefined;
+        this.markComplete();
+      }
+    } else return;
     this.completionMs = performance.now() - now;
     this.invalidate();
+  }
+
+  /** TASK-523 (Phase E): how long a frame builds what is not urgent: while the camera moves (or
+   * did within `CAMERA_STILL_MS`), `COMPLETE_MOVING_MS`, so the moving view keeps its frame rate;
+   * while it stands, what the last frame's own work left idle of its interval, less
+   * `COMPLETE_SPARE_MS`, within `COMPLETE_STILL_MS`. */
+  private backgroundBudget(now: number) {
+    if (now - this.cameraMovedMs < CAMERA_STILL_MS) return COMPLETE_MOVING_MS;
+    return Math.min(
+      COMPLETE_STILL_MS.most,
+      Math.max(
+        COMPLETE_STILL_MS.least,
+        this.frameIntervalMs - this.frameWorkMs - COMPLETE_SPARE_MS,
+      ),
+    );
+  }
+
+  /** TASK-523: the build's second part is done once the whole focus round the aim and the whole
+   * walk are in (`data-complete`; it stays so while later moves build their focus). */
+  private markComplete() {
+    if (this.nearJob || this.wholeJob || this.completion) return;
+    if (this.focus && this.focusHalf() < FOCUS_HALF_M) return;
+    this.canvas.dataset.complete = 'true';
+    this.completionStage?.('complete');
+    this.completionStage = undefined;
+  }
+
+  /** Half the side of the square drawn in detail. */
+  private focusHalf() {
+    return this.focus ? (this.focus.maxX - this.focus.minX) / 2 : 0;
+  }
+
+  /** TASK-523: what the view builds beside its frames (`advanceBuilds`), for its progress line:
+   * the phase, and the part of `focusParts` under way (or, for the walk, none). */
+  buildProgress():
+    { phase: 'near' | 'whole' | 'walk'; part: number; parts: readonly string[] } | undefined {
+    const job = this.nearJob ?? this.wholeJob;
+    if (job) return { phase: job.near ? 'near' : 'whole', part: job.part, parts: focusParts };
+    if (this.completion) return { phase: 'walk', part: 0, parts: [] };
+    return undefined;
   }
 
   /** TASK-523 (Phase E): when the camera last moved, and the last frame's own work (without the
@@ -1048,8 +1205,11 @@ export class Scene3D {
     const whole = city.detail ? focusAround(this.focusAim()) : undefined;
     // TASK-523 (Phase E): what lies near the camera first (`NEAR_HALF_M`); the whole focus after.
     this.focus = whole && focusAround(whole.centre, NEAR_HALF_M + FOCUS_FADE_M);
-    if (this.focus)
+    if (this.focus) {
+      this.canvas.dataset.focusHalf = String(NEAR_HALF_M + FOCUS_FADE_M);
       this.canvas.dataset.focus = `${this.focus.centre.x.toFixed(0)},${this.focus.centre.y.toFixed(0)}`;
+      this.canvas.dataset.detailFocus = `${this.canvas.dataset.focus},${NEAR_HALF_M + FOCUS_FADE_M}`;
+    }
     const near = whole && focusAround(whole.centre, NEAR_HALF_M);
     this.canvas.dataset.complete = String(!near);
     const renderedSource = withRoundaboutIslands(
@@ -1220,6 +1380,7 @@ export class Scene3D {
     const add = (shape: BufferGeometry, color: number, shadow = true) =>
       this.addMesh(shape, color, shadow);
     this.focused = [];
+    this.focusedDetails = [];
     stage('transit, airside, parking');
     yield;
     this.addSurfaces(city, geometry);
@@ -1444,18 +1605,13 @@ export class Scene3D {
     if (stages.length) this.canvas.dataset.buildStages = JSON.stringify(stages);
     this.built = true;
     if (near && whole && this.focus) {
-      const completion = this.completionSteps(
-        city,
-        source,
-        renderedSource,
-        geometry,
-        this.focus,
-        whole,
-        (name) => {
-          stage(name);
-          this.canvas.dataset.buildStages = JSON.stringify(stages);
-        },
-      );
+      // TASK-523: the whole focus follows (`followFocus`), then the rest of the walk.
+      const record = (name: string) => {
+        stage(name);
+        this.canvas.dataset.buildStages = JSON.stringify(stages);
+      };
+      this.completionStage = record;
+      const completion = this.completionSteps(city, renderedSource, geometry, record);
       // Test builds log its steps over 50 ms, as the first part's (`loggedSteps`).
       this.completion =
         import.meta.env.MODE === 'test'
@@ -1464,28 +1620,16 @@ export class Scene3D {
     }
   }
 
-  /** TASK-523 (Phase E): what the first frame left out, built after it and swapped in, nearest
-   * first: the whole focus (as a refocus builds it: geometry, water, labels, trees and street
-   * furniture), then the whole walk. Near the camera each is what was drawn (`NEAR_HALF_M`); beyond,
-   * it appears. */
+  /** TASK-523 (Phase E): the walk the first frame left out, built after it and swapped in (the
+   * whole focus comes first, as a refocus builds it, `followFocus`). Near the camera it is what was
+   * drawn (`NEAR_HALF_M`); beyond, it appears. A move meanwhile changes nothing of it: the walk is
+   * the whole place's. */
   private *completionSteps(
     city: CompiledCity,
-    source: CityGeometry,
     renderedSource: CityGeometry,
     geometry: NonNullable<Scene3D['geometry']>,
-    first: Focus,
-    whole: Focus,
     stage: (name: string) => void,
   ): Steps<void> {
-    this.completionPart = 'focus';
-    const parts = yield* this.focusSteps(city, source, renderedSource, whole, geometry.heights);
-    // A refocus meanwhile has drawn its own.
-    if (this.focus === first && this.geometry === geometry) {
-      this.completionPart = 'swap focus';
-      this.swapFocus(whole, parts, focusAround(whole.centre, NEAR_HALF_M));
-    }
-    stage('complete focus');
-    yield;
     this.completionPart = 'walk';
     // A link's shape at a time, none kept: the walk's obstacles go with the last of them.
     const walk = yield* buildWalkSteps(
@@ -1502,7 +1646,6 @@ export class Scene3D {
     this.completionPart = 'swap walk';
     this.swapWalk(walk);
     stage('complete walk');
-    this.canvas.dataset.complete = 'true';
   }
 
   /** TASK-523 (Phase E): a focus's trees and night light points, made a step each beside the scene,
@@ -1561,51 +1704,137 @@ export class Scene3D {
     this.invalidate();
   }
 
-  /** TASK-523: once the camera's target is `FOCUS_MOVE_M` from the focus, builds the geometry
-   * round it a few milliseconds a frame (steps.ts) while the old focus draws, then swaps. A build
-   * runs to its end; a target that has moved on by then starts the next. */
-  private followFocus() {
+  /** TASK-523: keeps the detail round the camera's aim, nearest first (`advanceBuilds` builds it).
+   * Once the aim has moved `FOCUS_MOVE_M` from the whole focus drawn (or `NEAR_MOVE_M` from a near
+   * square drawn alone), the near square round it is built first, a little ahead of a moving aim
+   * (`aimLead`), and swapped in as soon as it is ready; then the whole focus round it. A whole focus
+   * under way that still holds the aim is kept (set aside while the near square is built, so the
+   * work done stays); one the aim has left, or a near square it has left, is dropped. */
+  private followFocus(now: number) {
     if (!this.focus || !this.city || !this.source || !this.geometry) return;
     const aim = this.focusAim();
-    if (
-      !this.refocus &&
-      Math.hypot(aim.x - this.focus.centre.x, aim.y - this.focus.centre.y) > FOCUS_MOVE_M
-    ) {
-      const focus = focusAround(aim);
-      const source = this.source;
-      const rendered = this.renderedSource!;
-      this.refocus = {
-        focus,
-        startMs: performance.now(),
-        workMs: 0,
-        sliceMs: 0,
-        steps: this.focusSteps(this.city, source, rendered, focus, this.geometry.heights),
-      };
-    }
-    if (!this.refocus) return;
-    const sliceStart = performance.now();
-    const built = advance(this.refocus.steps, REFOCUS_BUDGET_MS);
-    const refocus = this.refocus;
-    const sliceMs = performance.now() - sliceStart;
-    refocus.workMs += sliceMs;
-    refocus.sliceMs = Math.max(refocus.sliceMs, sliceMs);
-    if (!built) {
-      this.invalidate();
-      return;
-    }
-    this.refocus = undefined;
+    const lead = this.aimLead(aim, now);
+    const off = (centre: Vec2) => Math.hypot(aim.x - centre.x, aim.y - centre.y);
+    if (this.wholeJob && off(this.wholeJob.focus.centre) > FOCUS_MOVE_M)
+      this.dropJob(this.wholeJob);
+    if (this.nearJob && off(this.nearJob.focus.centre) > NEAR_HALF_M + FOCUS_FADE_M)
+      this.dropJob(this.nearJob);
+    const whole = this.focusHalf() >= FOCUS_HALF_M;
+    if (!this.nearJob && off(this.focus.centre) > (whole ? FOCUS_MOVE_M : NEAR_MOVE_M))
+      this.startJob(true, lead);
+    // After the near square, the whole focus round it.
+    if (!this.nearJob && !this.wholeJob && !whole) this.startJob(false, this.focus.centre);
+  }
+
+  /** TASK-523: where the next near square is built: the aim, moved on by its speed over the last
+   * near square's build time, at most `NEAR_LEAD_M` (a jump moves it on by nothing). */
+  private aimLead(aim: Vec2, now: number): Vec2 {
+    const aims = this.aims;
+    aims.push({ ...aim, t: now });
+    while (aims.length > 2 && now - aims[0]!.t > 300) aims.shift();
+    const first = aims[0]!;
+    const dt = (now - first.t) / 1000;
+    if (aims.length < 3 || dt < 0.1) return aim;
+    for (let i = 1; i < aims.length; i++)
+      if (Math.hypot(aims[i]!.x - aims[i - 1]!.x, aims[i]!.y - aims[i - 1]!.y) > 150) return aim;
+    const vx = (aim.x - first.x) / dt,
+      vy = (aim.y - first.y) / dt;
+    const leadS = this.nearWallMs / 1000;
+    const d = Math.hypot(vx, vy) * leadS;
+    if (d < 1) return aim;
+    const k = Math.min(d, NEAR_LEAD_M) / d;
+    return { x: aim.x + vx * leadS * k, y: aim.y + vy * leadS * k };
+  }
+
+  /** TASK-523: starts building the near square round `centre` (placed as the whole focus under
+   * way, or the whole focus round it, will place it) or the whole focus round it. */
+  private startJob(near: boolean, centre: Vec2) {
+    if (!this.city || !this.source || !this.renderedSource || !this.geometry) return undefined;
+    const whole = focusAround(centre);
+    const focus = near ? focusAround(centre, NEAR_HALF_M + FOCUS_FADE_M) : whole;
+    const placedIn = near && this.wholeJob ? this.wholeJob.focus : whole;
+    const job: FocusJob = {
+      near,
+      focus,
+      placedIn,
+      startMs: performance.now(),
+      workMs: 0,
+      sliceMs: 0,
+      steps: undefined as unknown as Steps<Partial<FocusParts>>,
+      made: {},
+      part: 0,
+    };
+    const steps = this.focusSteps(
+      this.city,
+      this.source,
+      this.renderedSource,
+      focus,
+      this.geometry.heights,
+      job,
+      near ? focusAround(centre, NEAR_HALF_M) : focus,
+    );
+    // Test builds log its steps over 50 ms, as the build's (`loggedSteps`).
+    job.steps =
+      import.meta.env.MODE === 'test'
+        ? loggedSteps(steps, () => `${near ? 'near' : 'whole'} ${focusParts[job.part]}`)
+        : steps;
+    if (near) this.nearJob = job;
+    else this.wholeJob = job;
+    return job;
+  }
+
+  /** TASK-523: swaps in what `job` built (a near square: its trees, street furniture and night
+   * lights, its geometry being in already). A near square lights all but its own street lamps'
+   * square with the far lamps; the whole focus after it keeps the labels placed in it. */
+  private endJob(job: FocusJob, parts: Partial<FocusParts>) {
+    if (this.nearJob === job) this.nearJob = undefined;
+    if (this.wholeJob === job) this.wholeJob = undefined;
+    const drawn = this.focus;
+    const keep =
+      !job.near && drawn && this.focusHalf() < FOCUS_HALF_M
+        ? focusAround(drawn.centre, NEAR_HALF_M)
+        : undefined;
     const swapStart = performance.now();
-    this.swapFocus(refocus.focus, built.value);
+    this.swapFocus(
+      job.focus,
+      parts,
+      keep,
+      job.near ? focusAround(job.focus.centre, NEAR_HALF_M) : job.focus,
+      job.near ? 'details' : undefined,
+    );
     const swapMs = Math.round(performance.now() - swapStart);
     if (import.meta.env.MODE === 'test' && swapMs > 50)
       console.debug('[3d-step] refocus swap', swapMs);
+    const wallMs = performance.now() - job.startMs;
+    // How long until a near square shows (its geometry): how far ahead the next is built.
+    if (job.near)
+      this.nearWallMs = (this.nearWallMs + (job.geometryAt ?? performance.now()) - job.startMs) / 2;
     // The build's own time and the time from its start to the swap (bench/region-perf.ts).
     this.canvas.dataset.refocus = JSON.stringify({
-      workMs: Math.round(refocus.workMs),
-      wallMs: Math.round(performance.now() - refocus.startMs),
-      sliceMs: Math.round(refocus.sliceMs),
+      phase: job.near ? 'near' : 'whole',
+      workMs: Math.round(job.workMs),
+      wallMs: Math.round(wallMs),
+      ...(job.geometryAt && { geometryMs: Math.round(job.geometryAt - job.startMs) }),
+      sliceMs: Math.round(job.sliceMs),
       swapMs: Number(this.canvas.dataset.swapMs),
     });
+    if (!job.near) this.completionStage?.('complete focus');
+    this.markComplete();
+  }
+
+  /** TASK-523: drops a focus build the aim has left, and frees what it made. */
+  private dropJob(job: FocusJob) {
+    if (this.nearJob === job) this.nearJob = undefined;
+    if (this.wholeJob === job) this.wholeJob = undefined;
+    job.steps.return({});
+    disposeFocusParts(job.made);
+    if (import.meta.env.MODE === 'test')
+      console.debug(
+        '[3d-step] dropped',
+        job.near ? 'near' : 'whole',
+        focusParts[job.part],
+        Math.round(job.workMs),
+      );
   }
 
   /** TASK-523: where the focus is built round: the camera's ground point, moved toward its target
@@ -1620,38 +1849,93 @@ export class Scene3D {
     );
   }
 
-  /** TASK-523: the focus's objects made again from `geometry`, built round `focus`. */
   /** TASK-523: everything a new focus draws, built a part at a time while the old one draws:
-   * the geometry, the water, the labels and the trees and street furniture. */
+   * the geometry, the water and the labels (`focusGeometrySteps`), then the trees and street
+   * furniture (`focusDetailSteps`). With `job`, what it has made so far is kept on it (freed if it
+   * is dropped) with the part under way, and its trees and street furniture are placed in
+   * `job.placedIn` and kept within `keep`. A near square (`job.near`) swaps in its geometry as
+   * soon as it is built, and returns its trees and street furniture alone. */
   private *focusSteps(
     city: CompiledCity,
     source: CityGeometry,
     rendered: CityGeometry,
     focus: Focus,
     heights: NonNullable<Scene3D['geometry']>['heights'],
+    job?: FocusJob,
+    keep: Focus = focus,
+  ): Steps<Partial<FocusParts>> {
+    // The longest step of each part (bench/region-perf.ts reads `refocusSteps`), and in test
+    // builds each part's whole time (`refocusParts`).
+    const longest: Record<string, number> = {};
+    const totals: Record<string, number> = {};
+    if (import.meta.env.MODE === 'test') this.detailTotals = totals;
+    const timing = { longest, totals };
+    const shapes = yield* this.focusGeometrySteps(
+      city,
+      source,
+      rendered,
+      focus,
+      heights,
+      job,
+      timing,
+    );
+    if (job?.near) {
+      const swapStart = performance.now();
+      this.swapFocus(focus, shapes, undefined, undefined, 'geometry');
+      // In the scene now: a drop after frees the rest alone.
+      job.made = {};
+      job.geometryAt = performance.now();
+      if (import.meta.env.MODE === 'test' && performance.now() - swapStart > 50)
+        console.debug('[3d-step] near geometry swap', Math.round(performance.now() - swapStart));
+    }
+    const details = yield* this.focusDetailSteps(
+      city,
+      source,
+      rendered,
+      shapes.geometry,
+      job,
+      keep,
+      timing,
+    );
+    this.canvas.dataset.refocusSteps = JSON.stringify(longest);
+    if (import.meta.env.MODE === 'test')
+      this.canvas.dataset.refocusParts = JSON.stringify({
+        phase: job ? (job.near ? 'near' : 'whole') : 'focus',
+        ...Object.fromEntries(Object.entries(totals).map(([k, v]) => [k, Math.round(v)])),
+      });
+    return job?.near ? details : { ...shapes, ...details };
+  }
+
+  /** `focusSteps`'s geometry, water and labels, uploaded. */
+  private *focusGeometrySteps(
+    city: CompiledCity,
+    source: CityGeometry,
+    rendered: CityGeometry,
+    focus: Focus,
+    heights: NonNullable<Scene3D['geometry']>['heights'],
+    job: FocusJob | undefined,
+    { longest, totals }: { longest: Record<string, number>; totals: Record<string, number> },
   ) {
     const palette = this.palette;
-    // The longest step of each part (bench/region-perf.ts reads `refocusSteps`).
-    const longest: Record<string, number> = {};
-    const geometry = yield* timedSteps(
+    const made: Partial<FocusParts> = job?.made ?? {};
+    made.palette = palette;
+    if (job) job.part = 0;
+    const geometry = (made.geometry = yield* timedSteps(
       'geometry',
       buildGeometrySteps(city, rendered, true, palette, focus, heights),
       longest,
-    );
-    const water = rendered.terrain
+      totals,
+    ));
+    if (job) job.part = 1;
+    const water = (made.water = rendered.terrain
       ? undefined
-      : yield* timedSteps('water', this.waterSteps(rendered, palette, focus), longest);
-    const labels = yield* timedSteps(
+      : yield* timedSteps('water', this.waterSteps(rendered, palette, focus), longest, totals));
+    const labels = (made.labels = yield* timedSteps(
       'labels',
       this.labels.prepare(city, source, geometry.heights, focus),
       longest,
-    );
-    const details = yield* timedSteps(
-      'details',
-      this.detailSteps(city, source, rendered, geometry, focus),
-      longest,
-    );
-    const made = yield* timedSteps('made', this.detailPartsSteps(geometry, details), longest);
+      totals,
+    ));
     // Phase E: uploaded before the swap, which then puts them in without a long frame.
     yield* timedSteps(
       'uploads',
@@ -1666,19 +1950,64 @@ export class Scene3D {
         water?.body,
         water?.footprint,
         water?.surface,
-        details.street.group,
-        made.trees.vegetation.group,
-        ...Object.values(made.night ?? {}),
       ]),
       longest,
+      totals,
     );
-    this.canvas.dataset.refocusSteps = JSON.stringify(longest);
-    return { geometry, palette, water, labels, details, made };
+    return { geometry, palette, water, labels };
   }
 
-  /** With `keep` (Phase E's completion), the labels placed in that square stay where they are. */
-  private swapFocus(focus: Focus, parts: FocusParts, keep?: Focus) {
-    const { geometry } = parts;
+  /** `focusSteps`'s trees, street furniture and night lights, made and uploaded. */
+  private *focusDetailSteps(
+    city: CompiledCity,
+    source: CityGeometry,
+    rendered: CityGeometry,
+    geometry: NonNullable<Scene3D['geometry']>,
+    job: FocusJob | undefined,
+    keep: Focus,
+    { longest, totals }: { longest: Record<string, number>; totals: Record<string, number> },
+  ) {
+    const made: Partial<FocusParts> = job?.made ?? {};
+    if (job) job.part = 2;
+    const details = (made.details = yield* timedSteps(
+      'details',
+      this.detailSteps(city, source, rendered, geometry, job?.placedIn ?? keep, keep),
+      longest,
+      totals,
+    ));
+    if (job) job.part = 3;
+    const models = (made.made = yield* timedSteps(
+      'made',
+      this.detailPartsSteps(geometry, details),
+      longest,
+      totals,
+    ));
+    yield* timedSteps(
+      'uploads',
+      this.uploadSteps([
+        details.street.group,
+        models.trees.vegetation.group,
+        ...Object.values(models.night ?? {}),
+      ]),
+      longest,
+      totals,
+    );
+    return { details, made: models };
+  }
+
+  /** With `keep` (Phase E's completion), the labels placed in that square stay where they are.
+   * The far lamps light all but `lampHole`, where the focus's own street lamps stand. A near
+   * square's build swaps in its geometry (`only` 'geometry': streets, buildings, water, labels)
+   * as soon as it is built, the street furniture, trees and night lights drawn meanwhile staying,
+   * and its own of those after ('details'). */
+  private swapFocus(
+    focus: Focus,
+    parts: Partial<FocusParts>,
+    keep?: Focus,
+    lampHole: Focus = focus,
+    only?: 'geometry' | 'details',
+  ) {
+    const geometry = only === 'details' ? this.geometry! : parts.geometry!;
     const start = performance.now();
     // Where the swap's time goes (bench/region-perf.ts reads `swapStages`).
     const stages: Record<string, number> = {};
@@ -1691,46 +2020,61 @@ export class Scene3D {
     const city = this.city!,
       source = this.source!,
       renderedSource = this.renderedSource!;
-    this.disposeFocused();
+    this.disposeFocused(only);
     lap('dispose');
-    this.focus = focus;
-    if (this.far) setFarFocus(this.far.layer, focus, FOCUS_FADE_M);
-    this.far?.lamps.setHole(focus);
-    setFarWaterFocus(focus);
-    this.canvas.dataset.focus = `${focus.centre.x.toFixed(0)},${focus.centre.y.toFixed(0)}`;
-    this.geometry = geometry;
-    this.parkedCars?.setFocus(focus);
-    this.updateParkedDataset();
-    this.addSurfaces(city, geometry);
-    lap('surfaces');
-    this.addDetails(city, source, renderedSource, geometry, parts.details, parts.made);
+    if (only !== 'geometry') this.far?.lamps.setHole(lampHole);
+    if (only !== 'details') {
+      this.focus = focus;
+      if (this.far) setFarFocus(this.far.layer, focus, FOCUS_FADE_M);
+      setFarWaterFocus(focus);
+      this.canvas.dataset.focusHalf = String((focus.maxX - focus.minX) / 2);
+      this.canvas.dataset.focus = `${focus.centre.x.toFixed(0)},${focus.centre.y.toFixed(0)}`;
+      this.geometry = geometry;
+      this.parkedCars?.setFocus(focus);
+      this.updateParkedDataset();
+      this.addSurfaces(city, geometry);
+      lap('surfaces');
+    }
+    if (only === undefined)
+      this.addDetails(city, source, renderedSource, geometry, parts.details, parts.made);
+    else if (only === 'details') this.addDetailParts(geometry, parts.details!, parts.made);
+    else this.addPaint(source, geometry);
+    if (only !== 'geometry')
+      this.canvas.dataset.detailFocus = `${focus.centre.x.toFixed(0)},${focus.centre.y.toFixed(0)},${(focus.maxX - focus.minX) / 2}`;
     lap('details');
-    this.addGround(geometry, true);
-    lap('ground');
-    // The water was built in the old palette if it changed meanwhile: built again in this one.
-    if (parts.water && parts.palette !== this.palette)
-      for (const mesh of [parts.water.body, parts.water.footprint, parts.water.surface])
-        disposeObject(mesh);
-    this.water = renderedSource.terrain
-      ? undefined
-      : parts.water && parts.palette === this.palette
-        ? this.attachWater(parts.water)
-        : this.addWater(renderedSource, this.palette);
-    this.applyWater();
-    lap('water');
-    this.setBelowGround(this.belowGround);
-    this.labels.apply(parts.labels, keep);
-    this.updateLabelDataset();
-    lap('labels');
-    this.signalCount = 0;
+    if (only !== 'details') {
+      this.addGround(geometry, true);
+      lap('ground');
+      // The water was built in the old palette if it changed meanwhile: built again in this one.
+      if (parts.water && parts.palette !== this.palette)
+        for (const mesh of [parts.water.body, parts.water.footprint, parts.water.surface])
+          disposeObject(mesh);
+      this.water = renderedSource.terrain
+        ? undefined
+        : parts.water && parts.palette === this.palette
+          ? this.attachWater(parts.water)
+          : this.addWater(renderedSource, this.palette);
+      this.applyWater();
+      lap('water');
+      this.setBelowGround(this.belowGround);
+      this.labels.apply(parts.labels!, keep);
+      this.updateLabelDataset();
+      lap('labels');
+      this.signalCount = 0;
+    }
     this.collectFurniture();
     this.applyCasters();
     // TASK-523 (Phase E): the light as `applyLight` sets it, on the new parts alone; the rest of
     // the scene has it already. Their programs were requested as they were made (`focusSteps`),
     // so the next frame compiles none of the scene's again.
     const light = this.light;
-    for (const object of this.focused) tintUnlit(object, light.ambient);
-    if (this.water)
+    // The lists `disposeFocused` emptied hold only the new parts.
+    for (const object of [
+      ...(only !== 'details' ? this.focused : []),
+      ...(only !== 'geometry' ? this.focusedDetails : []),
+    ])
+      tintUnlit(object, light.ambient);
+    if (this.water && only !== 'details')
       for (const mesh of [this.water.body, this.water.footprint, this.water.surface])
         tintUnlit(mesh, light.ambient);
     if (this.buildings) setBuildingLights(this.buildings.material, light.windows, light.windowGlow);
@@ -1744,13 +2088,14 @@ export class Scene3D {
     this.swappedAt = performance.now();
   }
 
-  /** Drops the focus's objects (`swapFocus`): out of the scene now, disposed of once the next
-   * frame is drawn (TASK-523, Phase E: the swap's own time). */
-  private disposeFocused() {
+  /** Drops the focus's objects (`swapFocus`; with `only`, its geometry or its street furniture and
+   * night lights): out of the scene now, disposed of once the next frame is drawn (TASK-523,
+   * Phase E: the swap's own time). */
+  private disposeFocused(only?: 'geometry' | 'details') {
     this.disposeStyleExtras();
     this.disposeCrops();
     const later: (() => void)[] = [];
-    if (this.geometry && this.buildings) {
+    if (this.geometry && this.buildings && only !== 'details') {
       const context = this.geometry.context;
       const other =
         this.buildings.geometry === context.buildings
@@ -1758,11 +2103,15 @@ export class Scene3D {
           : context.buildings;
       later.push(() => other.dispose());
     }
-    for (const object of this.focused.splice(0)) {
+    const dropped = [
+      ...(only !== 'details' ? this.focused.splice(0) : []),
+      ...(only !== 'geometry' ? this.focusedDetails.splice(0) : []),
+    ];
+    for (const object of dropped) {
       object.removeFromParent();
       later.push(() => disposeObject(object));
     }
-    this.removeWater(later);
+    if (only !== 'details') this.removeWater(later);
     this.disposeLater(() => {
       for (const dispose of later) dispose();
     });
@@ -1809,6 +2158,13 @@ export class Scene3D {
   private addFocused<T extends Object3D>(object: T): T {
     this.content.add(object);
     this.focused.push(object);
+    return object;
+  }
+  /** TASK-523: the focus's street furniture and night lights, which a near square's build
+   * replaces apart from its geometry (`swapFocus`). */
+  private addFocusedDetail<T extends Object3D>(object: T): T {
+    this.content.add(object);
+    this.focusedDetails.push(object);
     return object;
   }
   private addFocusMesh(shape: BufferGeometry, color: number, shadow = true) {
@@ -2022,15 +2378,19 @@ export class Scene3D {
         focus.maxX <= detail.maxX &&
         focus.minY >= detail.minY &&
         focus.maxY <= detail.maxY);
-    const details = yield* focusDetailsSteps(
-      within
-        ? yield* placeDetailsSteps(city, source, detail)
-        : yield* placeDetailsInSteps(city, source, focus),
-      keep,
+    // Test builds: each part's time (`refocusParts`).
+    const totals = this.detailTotals,
+      longest = {};
+    const placed = yield* timedSteps(
+      'placing',
+      within ? placeDetailsSteps(city, source, detail) : this.placedInSteps(city, source, focus!),
+      longest,
+      totals,
     );
+    const details = yield* timedSteps('keeping', focusDetailsSteps(placed, keep), longest, totals);
     yield 'placed';
     // TASK-509: none in a rail cutting, where the ground is open; none reaching a track bed.
-    const clear = yield* this.vegetationClearSteps();
+    const clear = yield* timedSteps('clearance', this.vegetationClearSteps(), longest, totals);
     const trees: Tree[] = [];
     for (const [i, t] of details.trees.trees.entries()) {
       if (i % 500 === 499) yield 'clearing';
@@ -2039,10 +2399,25 @@ export class Scene3D {
     const placementMs = performance.now() - placementStart;
     yield 'cleared';
     const streetStart = performance.now();
-    const street = yield* buildStreetSteps(details.street, city, geometry.heights);
+    const street = yield* timedSteps(
+      'furniture',
+      buildStreetSteps(details.street, city, geometry.heights),
+      longest,
+      totals,
+    );
     yield 'street';
     street.signs.add(buildBeacons(city, renderedSource, geometry.heights));
     return { details, trees, street, placementMs, streetMs: performance.now() - streetStart };
+  }
+
+  /** TASK-523: the trees and street furniture placed in `focus` beyond the 2D view's detail area,
+   * kept for the next build placed in the same focus (`placedFor`). */
+  private *placedInSteps(city: CompiledCity, source: CityGeometry, focus: Focus) {
+    const key = `${focus.minX},${focus.minY},${focus.maxX},${focus.maxY}`;
+    if (this.placedFor?.key === key) return this.placedFor.details;
+    const details = yield* placeDetailsInSteps(city, source, focus);
+    this.placedFor = { key, details };
+    return details;
   }
 
   private addDetails(
@@ -2054,6 +2429,11 @@ export class Scene3D {
     made?: DetailParts,
   ) {
     this.addDetailParts(geometry, prepared, made);
+    this.addPaint(source, geometry);
+  }
+
+  /** The road slabs and paint of `addDetails`. */
+  private addPaint(source: CityGeometry, geometry: NonNullable<Scene3D['geometry']>) {
     reflect(this.addFocusMesh(geometry.slabs, 0x899b99));
     const paint = this.addFocusMesh(geometry.markings, 0xffffff, false);
     paint.material.vertexColors = true;
@@ -2089,9 +2469,9 @@ export class Scene3D {
     this.canvas.dataset.streetCounts = JSON.stringify(details.street.counts);
     this.canvas.dataset.streetPlacementMs = String(prepared.streetMs);
     this.street = street;
-    this.addFocused(street.group);
+    this.addFocusedDetail(street.group);
     this.night = made?.night ?? this.makeNight(geometry, street);
-    for (const mesh of Object.values(this.night)) this.addFocused(mesh);
+    for (const mesh of Object.values(this.night)) this.addFocusedDetail(mesh);
     // The drawn styles' water draws the street lamps out into streaks after dark.
     reflectInStyles(street.heads, this.night.lampHalos);
     this.canvas.dataset.nightLights = JSON.stringify(
@@ -3917,8 +4297,7 @@ export class Scene3D {
     this.noteCameraMove(renderStart);
     this.frameIntervalMs = renderStart - this.lastFrameStartMs;
     this.lastFrameStartMs = renderStart;
-    this.followFocus();
-    this.advanceCompletion(performance.now());
+    this.advanceBuilds(performance.now());
     const afterSwap = this.swappedAt !== undefined && this.swappedAt < renderStart;
     this.setSignals(timeS);
     // Timetabled trains at the shown moment, so they glide between the clock's ticks.
@@ -4930,6 +5309,7 @@ export class Scene3D {
     this.content.clear();
     this.far = undefined;
     this.focused = [];
+    this.focusedDetails = [];
     this.water = undefined;
     this.farWater = undefined;
   }
@@ -4941,6 +5321,7 @@ export class Scene3D {
    * the place areas): the 3D view keeps its scene for a quick return, not these. */
   releaseRefocusCaches() {
     this.clearance = undefined;
+    this.placedFor = undefined;
     if (this.renderedSource) forgetPlaceAreas(this.renderedSource);
   }
 
@@ -4958,7 +5339,12 @@ export class Scene3D {
     this.shore = undefined;
     this.labels.clear();
     this.shadowView = '';
-    this.refocus = undefined;
+    // What the focus builds under way had made, which never joined the scene.
+    for (const job of [this.nearJob, this.wholeJob]) if (job) disposeFocusParts(job.made);
+    this.nearJob = this.wholeJob = undefined;
+    this.placedFor = undefined;
+    this.completionStage = undefined;
+    this.aims = [];
     this.swappedAt = undefined;
     this.city = undefined;
     this.renderedSource = undefined;

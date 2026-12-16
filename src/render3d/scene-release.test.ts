@@ -122,11 +122,15 @@ describe('Scene3D rebuild', () => {
       'clearance',
       'density',
       'lightGrid',
-      'refocus',
+      'nearJob',
+      'wholeJob',
+      'placedFor',
       'focus',
       'renderedSource',
     ];
     for (const name of parts) self[name] = part();
+    // A focus build under way: what it made so far, none of it in the scene (nothing yet here).
+    self.nearJob = self.wholeJob = { made: {} };
     for (const name of ['platformPools', 'paint', 'furniture', 'signalPosts', 'pierSpots'])
       self[name] = [part()];
     self.signalCity = part();
