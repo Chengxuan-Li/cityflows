@@ -1,4 +1,4 @@
-import { headingAtDistance, pointAtDistance } from '../geo/polyline';
+import { poseAtDistance } from '../geo/polyline';
 import type { CConnector, CLane, CMovement, CompiledCity } from '../network';
 import {
   createRouteProvider,
@@ -2052,6 +2052,8 @@ function createRun({
   // TASK-523 (sim speed): whether the city has signals, once per compiled city.
   let signalsOf: CompiledCity | undefined;
   let hasSignals = false;
+  /** A car's pose along its lane or movement (`snapshot`), reused from car to car. */
+  const pose = { x: 0, y: 0, heading: 0 };
   function snapshot(debug?: DebugRequest, options: SnapshotOptions = {}): VehicleSnapshot {
     const { respawnS, fadeS } = params.gridlock;
     const count =
@@ -2102,12 +2104,11 @@ function createRun({
           : compiled.lanes[field]!;
       const position = vehicles.position[id]!;
       const point =
-        motion?.pose ?? pointAtDistance(segment!.polyline, segment!.cumulative, position);
+        motion?.pose ?? poseAtDistance(segment!.polyline, segment!.cumulative, position, pose);
       snapshot.id[i] = id + 1;
       snapshot.x[i] = point.x;
       snapshot.y[i] = point.y;
-      snapshot.heading[i] =
-        motion?.pose.heading ?? headingAtDistance(segment!.polyline, segment!.cumulative, position);
+      snapshot.heading[i] = point.heading;
       snapshot.speed[i] = motion?.speed ?? vehicles.speed[id]!;
       snapshot.lateralM[i] = motion
         ? 0
