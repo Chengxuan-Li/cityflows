@@ -78,6 +78,18 @@ Budgets and timeouts are not loosened as the fix.
   168 to 441, Freiburg 258 to 670), each about 1.7 ms under SwiftShader, so the overviews got no faster (and slower
   with all cores); on this machine's GPU it cut GPU time at street level by 10 % and raised CPU time per frame by up
   to 70 % in the Freiburg overview. As the red cases never drew the Model city, the change is not in this branch.
+- Local runs as CI runs them (`CI=1`, SwiftShader, the browser and its GPU process pinned): T64's frame-budget case
+  on the branch 4.2 min (2 cores) and 2.4 min (4 cores), merged with TASK-546 5.2 and 2.4 min; V106 on the branch
+  7.0 and 3.9 min, merged with TASK-546 6.9 and 3.9 min; all passed.
+- Full run 49726434435 on the branch: e2e (e) green with T64's case in 2.5 min (6.0 to 6.7 min when it passed
+  before), e2e (a) green with V106 in 4.3 min; e2e (b) red on V105 (the wizard terrain spec's last `settlesTo`, a
+  pixel comparison after re-import, both attempts), which passed in the four Full runs before on the same app code;
+  this branch changes no source and not V105, so it is left for its own task.
+- Checks: `npm run check` exit 0 (431 files passed, 1 skipped; 3,145 tests passed, 5 skipped; build OK);
+  `test:city` 105 files, 500 passed, 8 skipped; `test:traffic:light` 5 passed, 1 expected fail; `test:e2e:light`
+  86 passed, 1 skipped.
+- Screenshots (local, this machine's GPU, Balanced, Model city; overview and street for Munich and Freiburg):
+  `D:/cityflows-wt/550-shots/before-1bc63c09/`, `after-main/` (the branch draws as `main`), `after-main546/`.
 - Other styles: no source change; Standard and the other styles are untouched (the branch changes two specs).
 - Known limits: CI's 4-vCPU runners could not be reproduced exactly (pinning the browser's processes is the nearest);
   the Model city at T64's camera still takes about 2 s a frame under SwiftShader, so a spec that starts in it while
