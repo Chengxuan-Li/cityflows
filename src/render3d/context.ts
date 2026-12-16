@@ -142,10 +142,27 @@ function windowInfo(geometry: BufferGeometry, values?: number[], seed = 0, facad
 
 const variantOf = (seed: number) => (Math.imul(seed, 0x9e3779b1) >>> 0) / 4294967296;
 
-/** Whether a building's walls `wallM` tall have windows: not a shed, a garage, a roof, nor a hall
+/** Kinds whose walls have no windows: canopies, garages, sheds and the like, carports, containers,
+ * greenhouses (all glass), shelters, gazebos, pavilions, toilets and caravans (TASK-523). */
+const windowless = new Set([
+  'roof',
+  'garage',
+  'garages',
+  'shed',
+  'carport',
+  'container',
+  'greenhouse',
+  'shelter',
+  'gazebo',
+  'pavilion',
+  'toilets',
+  'static_caravan',
+]);
+
+/** Whether a building's walls `wallM` tall have windows: not one of the kinds above, nor a hall
  * with no storeys mapped. */
 export const hasWindows = (feature: Building, wallM: number) =>
-  !['roof', 'garage', 'garages', 'shed'].includes(feature.sub ?? '') &&
+  !windowless.has(feature.sub ?? '') &&
   !(feature.sub === 'industrial' && feature.levels === undefined && wallM > 3);
 
 function facade(feature: Building, low: number, high: number, kind = 0) {
