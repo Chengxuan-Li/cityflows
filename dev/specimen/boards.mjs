@@ -186,6 +186,12 @@ function newText(l) {
       `${l.balconies.count} ${l.balconies.kind} balconies${l.balconies.staggered ? ' staggered' : ''} (${l.balconies.railing})`,
     );
   else if (f.balcony) parts.push(`${f.balcony.kind} balconies: no bay fits`);
+  if (l.doors)
+    parts.push(
+      `${l.doors.count} garage door${l.doors.count > 1 ? 's' : ''} (${l.doors.kind}, ${l.doors.widthM} m)`,
+    );
+  else if (['garage', 'garages'].includes(l.inputs.sub))
+    parts.push('no garage door: too small or too low');
   if (r.green) parts.push(`<b>green roof</b> ${r.green}`);
   if (r.plant)
     parts.push(
