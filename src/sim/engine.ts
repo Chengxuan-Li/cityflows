@@ -435,6 +435,12 @@ function createRun({
     return provider.route(compiled, costs, request);
   }
 
+  /** Whether `routeFrom(id, lane, 0)` finds a route (TASK-523: the provider may know). */
+  function reachableFrom(id: number, lane: number) {
+    if (id >= firstBus || !provider.reachable) return routeFrom(id, lane, 0).ok;
+    return provider.reachable(compiled, costs, vehicleRouteRequest(vehicles, params, id, lane, 0));
+  }
+
   /** TASK-193: the route of a car that missed its turn or took a head detour, from `lane`. The
    * plain route stands unless it comes back over roads the trip has already driven (`left`, the
    * road being left, among them); then a route over fewer of them wins when one exists. Munich's
@@ -638,7 +644,7 @@ function createRun({
         if (
           !vehicles.attemptedFallbacks[id]?.has(idx) &&
           (cost < penalty || (cost === penalty && idx < vehicles.movement[id]!)) &&
-          routeFrom(id, movement.toLane, 0).ok
+          reachableFrom(id, movement.toLane)
         ) {
           penalty = cost;
           vehicles.movement[id] = idx;
