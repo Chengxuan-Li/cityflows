@@ -143,6 +143,27 @@ export function elementOf(o: Object3D, style: DrawnStyle, parts: StyleParts): El
   return byColour.get(m.color?.getHex()) ?? 'other';
 }
 
+/** Whether `a` and `b` have the same keys in the same order (TASK-523, street: as their joined
+ * keys compared, without making the lists each frame for every drawn mesh). */
+function sameKeys(a: object, b: object) {
+  let keys = keyLists.get(b);
+  if (!keys) keyLists.set(b, (keys = Object.keys(b)));
+  // A list made before `b` changed: made again.
+  else if (keys.length !== countKeys(b)) keyLists.set(b, (keys = Object.keys(b)));
+  let i = 0;
+  for (const key in a) {
+    if (!Object.hasOwn(a, key)) continue;
+    if (key !== keys[i++]) return false;
+  }
+  return i === keys.length;
+}
+const keyLists = new WeakMap<object, string[]>();
+function countKeys(o: object) {
+  let n = 0;
+  for (const key in o) if (Object.hasOwn(o, key)) n++;
+  return n;
+}
+
 type Synced = Material & {
   color?: Color;
   emissive?: Color;
@@ -793,7 +814,7 @@ export class StylePass {
     to.polygonOffsetFactor = from.polygonOffsetFactor;
     to.polygonOffsetUnits = from.polygonOffsetUnits;
     const defines = from.defines ?? {};
-    if (Object.keys(defines).join() !== Object.keys(to.defines ?? {}).join()) {
+    if (!sameKeys(defines, to.defines ?? {})) {
       to.defines = { ...defines };
       to.needsUpdate = true;
     }
@@ -1136,12 +1157,21 @@ export class StylePass {
     reflect?: () => void,
   ) {
     const swapped = this.swap(scene, style, parts);
+    const autoUpdate = scene.matrixWorldAutoUpdate;
     try {
       // The water's reflection, in the style's variants (`reflected`), before the frame samples it.
+      const renders = this.renderer.info.render.frame;
       reflect?.();
       scene.add(frame.sky);
+      // TASK-523 (street): when the reflection was drawn, its draw brought the scene's matrices
+      // up to date, and nothing moves before this one: only the sky's.
+      if (this.renderer.info.render.frame !== renders && autoUpdate) {
+        frame.sky.updateMatrixWorld();
+        scene.matrixWorldAutoUpdate = false;
+      }
       this.into(frame.target, () => this.renderer.render(scene, this.camera));
     } finally {
+      scene.matrixWorldAutoUpdate = autoUpdate;
       scene.remove(frame.sky);
       this.restore(swapped);
       sun.shadow.radius = radius;
