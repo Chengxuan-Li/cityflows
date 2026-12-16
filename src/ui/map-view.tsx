@@ -465,6 +465,7 @@ export function MapView() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const canvas3DRef = useRef<HTMLCanvasElement>(null);
   const building3DRef = useRef<HTMLParagraphElement>(null);
+  const detail3DRef = useRef<HTMLDivElement>(null);
   // TASK-529: the 2D map shows while a city opens, also one opening in 3D (or its 3D view builds).
   const mode = useAppStore((state) => (state.opening ? '2d' : state.viewMode));
   const tool = useAppStore((state) => state.tool);
@@ -527,6 +528,40 @@ export function MapView() {
        * builds. Until it ends the 3D view is not drawn or changed. */
       let build3D: { session: Session } | undefined;
       const building3D = building3DRef.current!;
+      /** TASK-523: what the 3D view of a place built round the camera still builds beside its
+       * frames (`Scene3D.buildProgress`), as it goes: the near square round a new aim, the whole
+       * focus round it, the rest of the walk. Read a few times a second. */
+      const detail3D = detail3DRef.current!;
+      let detailShownMs = -Infinity;
+      let detailText = '';
+      const showBuildProgress = (progress: ReturnType<Scene3D['buildProgress']>) => {
+        const [label, bar, detail] = detail3D.children as unknown as [
+          HTMLElement,
+          HTMLElement,
+          HTMLElement,
+        ];
+        const title = !progress
+          ? ''
+          : progress.phase === 'near'
+            ? 'Loading detail near the view'
+            : progress.phase === 'whole'
+              ? 'Loading detail farther out'
+              : 'Laying out footpaths farther out';
+        const line =
+          progress && progress.phase !== 'walk'
+            ? `${progress.part} of ${progress.parts.length} parts built; now ${progress.parts[progress.part]}`
+            : '';
+        if (title + line === detailText) return;
+        detailText = title + line;
+        detail3D.hidden = !progress;
+        if (!progress) return;
+        label.textContent = title;
+        detail.textContent = line;
+        detail.hidden = !line;
+        bar.classList.toggle('loading-busy', progress.phase === 'walk');
+        (bar.firstElementChild as HTMLElement).style.width =
+          progress.phase === 'walk' ? '30%' : `${(progress.part / progress.parts.length) * 100}%`;
+      };
       const resume3D = () => {
         const paused = pause3D === 'paused';
         pause3D = 'none';
@@ -1240,6 +1275,7 @@ export function MapView() {
             );
           }
           active3D = want3D;
+          if (!active3D) showBuildProgress(undefined);
           revealCheck = true;
           view.setActive(!active3D);
           snapshotTime = NaN;
@@ -1413,6 +1449,10 @@ export function MapView() {
         debug.prepare(view, three, active3D);
         if (active3D) {
           if (!build3D) three!.render(snapshotAgeS, run?.timeS ?? 0, playing, motionTimeS);
+          if (now - detailShownMs > 200) {
+            detailShownMs = now;
+            showBuildProgress(!build3D && !building ? three!.buildProgress() : undefined);
+          }
         } else {
           view.animateVehicles(snapshotAgeS, playing, motionTimeS);
           if (followed !== null) {
@@ -1570,6 +1610,13 @@ export function MapView() {
       <p ref={building3DRef} className="building-3d" role="status" hidden>
         Building the 3D view…
       </p>
+      <div ref={detail3DRef} className="building-3d detail-3d" role="status" hidden>
+        <span />
+        <div className="loading-bar">
+          <i />
+        </div>
+        <span className="loading-mono" />
+      </div>
     </>
   );
 }

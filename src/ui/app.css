@@ -4312,3 +4312,19 @@ h4.section-label {
     }
   }
 }
+
+/* TASK-523: what the 3D view still builds round the camera, as it goes (map-view.tsx): below the
+   view's middle, out of the way of the pointer. */
+.detail-3d {
+  top: auto;
+  bottom: 56px;
+  display: grid;
+  gap: 6px;
+  min-width: 260px;
+  transform: translateX(-50%);
+  font-size: var(--text-small);
+}
+
+.detail-3d[hidden] {
+  display: none;
+}
