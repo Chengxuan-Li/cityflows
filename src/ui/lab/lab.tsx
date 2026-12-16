@@ -1,4 +1,12 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import {
+  Component,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
 import { defaultScenario } from '../../fixtures/scenarios';
 import { parseVisual, restyle } from '../../render/lighting';
 import type { RoofRegion } from '../../render3d/roof-finish';
@@ -35,6 +43,7 @@ import {
   type StockSettings,
   type SweepParam,
 } from './settings';
+import type { ImportResult } from '../../importers/types';
 import type { ImportMessage } from '../../importers/worker';
 import type { City } from '../../schema';
 import {
@@ -97,27 +106,75 @@ function ThemeButton() {
   );
 }
 
-/** The town read by the app's OSM importer in its worker, as the import wizard reads an extract. */
-function readTown(town: LabTown) {
-  return new Promise<City>((resolve, reject) => {
-    const worker = new Worker(new URL('../../importers/worker.ts', import.meta.url), {
-      type: 'module',
-    });
-    worker.onerror = () => {
-      worker.terminate();
-      reject(new Error('The import worker failed.'));
-    };
-    worker.onmessage = (event: MessageEvent<ImportMessage>) => {
-      if (event.data.type !== 'result') return;
-      worker.terminate();
-      try {
-        resolve(labCity(town, event.data.result));
-      } catch (error) {
-        reject(error);
+/** The app's OSM importer in its worker, as the import wizard reads an extract; one worker for the
+ *  visit (TASK-548), which reads the towns one at a time, in order. */
+function townReader() {
+  let worker: Worker | null = null;
+  const waiting: { resolve: (result: ImportResult) => void; reject: (error: Error) => void }[] = [];
+  return {
+    read(town: LabTown) {
+      if (!worker) {
+        const started = new Worker(new URL('../../importers/worker.ts', import.meta.url), {
+          type: 'module',
+        });
+        started.onmessage = (event: MessageEvent<ImportMessage>) => {
+          if (event.data.type === 'result') waiting.shift()!.resolve(event.data.result);
+        };
+        started.onerror = (event) => {
+          started.terminate();
+          worker = null;
+          const error = new Error(event.message || 'The import worker failed.');
+          for (const { reject } of waiting.splice(0)) reject(error);
+        };
+        worker = started;
       }
-    };
-    worker.postMessage({ xml: townXml(town), options: townImport });
-  });
+      const reading = new Promise<ImportResult>((resolve, reject) =>
+        waiting.push({ resolve, reject }),
+      );
+      worker.postMessage({ xml: townXml(town), options: townImport });
+      return reading.then((result) => labCity(town, result));
+    },
+    terminate() {
+      worker?.terminate();
+      worker = null;
+    },
+  };
+}
+
+const frame = () => new Promise((resolve) => requestAnimationFrame(resolve));
+
+/** Opens the lab's city in the app: the first behind the loading screen, every later one in place
+ *  of the one before (`replaceProject`), drawn behind it; resolves once the 3D view draws it. */
+async function openTown(city: City, town: LabTown) {
+  const store = useAppStore;
+  while (store.getState().busy) await new Promise((r) => setTimeout(r, 30));
+  const scenario = defaultScenario('grid5x5');
+  scenario.id = 'building-lab';
+  scenario.name = city.name;
+  // No residents: the streets stay empty.
+  scenario.demand.personsPerResident = 0;
+  const project = { city, scenarios: [scenario] };
+  const error = store.getState().error;
+  if (!store.getState().session) {
+    await store.getState().loadProject(project);
+    for (;;) {
+      const { opening } = store.getState();
+      if (opening?.failed) throw new Error(opening.failed.message);
+      if (!opening) break;
+      await frame();
+    }
+    await frame();
+    aim('overview', town);
+    return;
+  }
+  const before = store.getState().session;
+  await store.getState().replaceProject(project);
+  const { session } = store.getState();
+  if (session === before) throw new Error(store.getState().error ?? 'The town did not open.');
+  while (view3D.drawn !== session!.editor) {
+    if (store.getState().error !== error) throw new Error(store.getState().error ?? '');
+    await frame();
+  }
 }
 
 type Preset = 'overview' | 'street' | 'top';
@@ -157,22 +214,66 @@ interface Result {
   facts: LabFacts[];
 }
 
-export default function BuildingLab() {
+/** TASK-548: a render error shows itself instead of a white page. */
+class LabBoundary extends Component<{ children: ReactNode }, { error: Error | null }> {
+  state = { error: null as Error | null };
+  static getDerivedStateFromError(error: Error) {
+    return { error };
+  }
+  render() {
+    const { error } = this.state;
+    if (!error) return this.props.children;
+    return (
+      <div className="lab-failed" role="alert">
+        <h1>The Building lab stopped</h1>
+        <p>{error.message}</p>
+        <div className="lab-row">
+          <button onClick={() => location.reload()}>Reload</button>
+          <a href={`${import.meta.env.BASE_URL}?lab=buildings`}>Open with the defaults</a>
+        </div>
+      </div>
+    );
+  }
+}
+
+export default function BuildingLabPage() {
+  return (
+    <LabBoundary>
+      <BuildingLab />
+    </LabBoundary>
+  );
+}
+
+interface Job {
+  key: string;
+  settings: LabSettings;
+}
+
+function BuildingLab() {
   const [settings, setSettings] = useState(() => settingsFromQuery(location.search));
   const [result, setResult] = useState<Result | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
-  // While the app opens the town it shows the 2D map; a cover keeps it from flashing up between
-  // two 3D views.
+  // While the app opens the first town it shows the 2D map; a cover keeps it from flashing up
+  // before the 3D view.
   const opening = useAppStore((state) => state.opening !== null);
-  const generation = useRef(0);
-  const opened = useRef(false);
+  const reader = useRef<ReturnType<typeof townReader> | null>(null);
+  /** The town wanted (the settings as they are now, once their debounce is over), the one being
+   *  built and the last one built: one is built at a time, and a town superseded while it is read
+   *  is not opened (TASK-548). */
+  const wanted = useRef<Job | null>(null);
+  const building = useRef(false);
+  const built = useRef<string | null>(null);
+  const [builtKey, setBuiltKey] = useState<string | null>(null);
   useInterfaceAppearance();
   const patch: Patch = (change) => setSettings((s) => change(s));
 
   useEffect(() => {
     document.title = 'Building lab · CityFlows';
     useAppStore.setState({ viewMode: '3d' });
+    const own = townReader();
+    reader.current = own;
+    return () => own.terminate();
   }, []);
   useEffect(() => setLight(settings.light), [settings.light]);
   useEffect(
@@ -186,52 +287,46 @@ export default function BuildingLab() {
     history.replaceState(null, '', settingsQuery(settings));
   }, [settings]);
 
-  // Everything but the light and the trees makes a new town: generated, imported and opened,
-  // debounced. It is pending until the town of the settings as they are now is open.
-  const townKey = JSON.stringify({ ...settings, light: undefined, trees: undefined });
-  const [openKey, setOpenKey] = useState<string | null>(null);
-  const pending = openKey !== townKey;
-  useEffect(() => {
-    const id = ++generation.current;
-    const timer = setTimeout(() => {
-      void (async () => {
+  async function build() {
+    if (building.current) return;
+    building.current = true;
+    try {
+      for (let job = wanted.current; job && job.key !== built.current; job = wanted.current) {
         try {
-          const town = labTown(settings);
-          const city = await readTown(town);
-          if (id !== generation.current) return;
+          const town = labTown(job.settings);
+          const city = await reader.current!.read(town);
+          if (wanted.current !== job) continue;
           const facts = labFacts(city, townFeatures(city, town));
-          while (useAppStore.getState().busy) await new Promise((r) => setTimeout(r, 30));
-          if (id !== generation.current) return;
-          const keep = opened.current ? view3D.scene?.getView() : undefined;
-          const scenario = defaultScenario('grid5x5');
-          scenario.id = 'building-lab';
-          scenario.name = city.name;
-          // No residents: the streets stay empty.
-          scenario.demand.personsPerResident = 0;
-          await useAppStore.getState().loadProject({ city, scenarios: [scenario] });
-          await new Promise<void>((resolve) => {
-            const done = () => !useAppStore.getState().opening;
-            if (done()) return resolve();
-            const stop = useAppStore.subscribe(() => {
-              if (!done()) return;
-              stop();
-              resolve();
-            });
-          });
-          await new Promise((r) => requestAnimationFrame(r));
-          if (keep) view3D.scene?.setView(keep.centre, keep.zoom, keep.pitch, keep.bearing);
-          else aim('overview', town);
-          opened.current = true;
-          if (id !== generation.current) return;
-          setResult({ mode: settings.mode, town, facts });
+          await openTown(city, town);
+          setResult({ mode: job.settings.mode, town, facts });
           setError(null);
         } catch (e) {
-          if (id === generation.current) setError(e instanceof Error ? e.message : String(e));
-        } finally {
-          if (id === generation.current) setOpenKey(townKey);
+          if (wanted.current === job) setError(e instanceof Error ? e.message : String(e));
         }
-      })();
-    }, 300);
+        built.current = job.key;
+        setBuiltKey(job.key);
+      }
+    } finally {
+      building.current = false;
+    }
+  }
+
+  // Everything but the light and the trees makes a new town: generated, imported and opened. A
+  // slider or a field waits until it rests for 250 ms; a menu, switch or button builds at once.
+  // It is pending until the town of the settings as they are now is drawn.
+  const townKey = JSON.stringify({ ...settings, light: undefined, trees: undefined });
+  const pending = builtKey !== townKey;
+  useEffect(() => {
+    const active = document.activeElement;
+    const resting =
+      builtKey !== null && active instanceof HTMLInputElement && active.type !== 'checkbox';
+    const timer = setTimeout(
+      () => {
+        wanted.current = { key: townKey, settings };
+        void build();
+      },
+      resting ? 250 : 0,
+    );
     return () => clearTimeout(timer);
     // The town depends on the settings through townKey alone.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -288,7 +383,11 @@ export default function BuildingLab() {
         <Switch
           label="Trees"
           checked={settings.trees}
-          onChange={(e) => patch((s) => ({ ...s, trees: e.currentTarget.checked }))}
+          onChange={(e) => {
+            // Read now: the event's target is gone by the time the update runs (TASK-548).
+            const trees = e.currentTarget.checked;
+            patch((s) => ({ ...s, trees }));
+          }}
         />
         <button className="lab-copy" onClick={copy} title="Copy a link to these settings">
           {copied ? 'Copied' : 'Copy link'}
@@ -314,14 +413,14 @@ export default function BuildingLab() {
           <MapView />
           <LoadingScreen />
           {opening && <div className="lab-cover" />}
-          {pending && <div className="lab-pending">Building</div>}
+          {pending && <div className="lab-pending">Updating</div>}
           {error && (
             <div className="map-error" role="alert">
               {error}
             </div>
           )}
         </main>
-        <aside className="lab-results" aria-label="What the rules chose">
+        <aside className="lab-results" aria-label="What the rules chose" aria-busy={pending}>
           {result &&
             (result.mode === 'single' ? (
               <SingleReport result={result} />

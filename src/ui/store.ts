@@ -99,6 +99,8 @@ export interface Session {
   demandSummary: DemandSummary;
   /** TASK-170: the loaded run's demand-split phase greens, by junction group or node id. */
   signalTiming: Record<string, number[]>;
+  /** TASK-548: opened by `replaceProject`: the map keeps its camera. */
+  keepView?: true;
 }
 
 interface Run {
@@ -246,6 +248,10 @@ interface AppState {
    *  empty, else the user's answer. */
   confirmReplace: () => Promise<boolean>;
   loadProject: (project: Project) => Promise<void>;
+  /** TASK-548: opens `project` in place of the open one, for the Building lab: no loading screen
+   *  and no 2D map in between; the map keeps its camera and shows the city before until the new
+   *  one is drawn. Resolves once the new session is set. */
+  replaceProject: (project: Project) => Promise<void>;
   save: () => Promise<void>;
   exportData: (format: ExportFormat) => Promise<void>;
   control: (command: RunCommand, steps?: number) => Promise<void>;
@@ -474,7 +480,7 @@ export const useAppStore = create<AppState>((set, get) => {
     autoplay = false;
   }
 
-  async function loadSession(request: OpenRequest, transfer?: Transferable[]) {
+  async function loadSession(request: OpenRequest, transfer?: Transferable[], quiet = false) {
     // The engine's worker loads its code while the city compiles (TASK-198).
     const engine = createEngineClient(
       new Worker(new URL('../host/worker.ts', import.meta.url), { type: 'module' }),
@@ -518,7 +524,7 @@ export const useAppStore = create<AppState>((set, get) => {
           // they load (behind the loading screen; a city opening in 3D builds its 3D view after).
           endStage('roads');
           startStage('map');
-          set({ preview: { project, compiled: editor.compiled, editor } });
+          if (!quiet) set({ preview: { project, compiled: editor.compiled, editor } });
         } else if (message.type === 'walk') {
           receiveWalk(editor!.compiled, message);
           // The walk graph is compiled: the map draws the city's details while the engine loads.
@@ -569,6 +575,7 @@ export const useAppStore = create<AppState>((set, get) => {
             placeHue(destinationPlaceId),
           ),
           vehicleCars: trips.map(({ carId }) => carId ?? null),
+          ...(quiet && { keepView: true as const }),
         },
         run: {
           status: 'paused',
@@ -1030,6 +1037,8 @@ export const useAppStore = create<AppState>((set, get) => {
       get().busy
         ? Promise.resolve()
         : openCity({ kind: 'project', project }, { name: project.city.name, play: false }),
+    replaceProject: (project) =>
+      perform(() => loadSession({ kind: 'project', project }, undefined, true)),
     save: () =>
       perform(async () => {
         const { session } = get();

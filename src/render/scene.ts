@@ -1,6 +1,13 @@
 import { cityMarkingTheme } from '../schema/marking-theme';
 import { markingThemes } from './style';
-import { Application, Container, Graphics, Polygon } from 'pixi.js';
+import {
+  Application,
+  Container,
+  Graphics,
+  Polygon,
+  updateRenderGroupTransforms,
+  type RenderGroup,
+} from 'pixi.js';
 import type { Vec2 } from '../geo/vec2';
 import type { CompiledCity } from '../network';
 import type { ContextFeature, Place } from '../schema';
@@ -207,6 +214,20 @@ export function createGrade(layer: number) {
     terrainSize: 0,
     cacheResolution: 0,
   };
+}
+
+/** TASK-548: what a draw does to a render group's update lists, for the map while it is hidden
+ *  (the 3D view shows). Pixi keeps every object added since its last draw in them, so a hidden
+ *  map whose city kept being replaced (the Building lab) kept every city before; a change of
+ *  structure has the next draw rebuild its instructions, which is when Pixi drops the list of
+ *  changed views too. */
+function settleHidden(group: RenderGroup) {
+  if (group.structureDidChange) {
+    group.childrenRenderablesToUpdate.list.length = 0;
+    group.childrenRenderablesToUpdate.index = 0;
+  }
+  updateRenderGroupTransforms(group);
+  for (const child of group.renderGroupChildren) settleHidden(child);
 }
 
 export function createScene(canvas: HTMLCanvasElement): Scene & {
@@ -744,7 +765,10 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
         // Preserve the ticker's fade delta cap on slow frames.
         const deltaMS = Math.min(1000 / app.ticker.minFPS, Math.max(0, now - lastFrame));
         lastFrame = now;
-        if (!active) return;
+        if (!active) {
+          if (app.stage.renderGroup) settleHidden(app.stage.renderGroup);
+          return;
+        }
         if (tilesEnabled && tiles && (demand.pending || tiles.needsUpdate)) {
           const { width, height } = app.screen;
           if (tiles.update(camera, width, height, deltaMS)) invalidate();
