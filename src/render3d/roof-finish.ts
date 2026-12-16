@@ -1,4 +1,5 @@
 import { Color } from 'three';
+import { buildingHeightM } from '../render/building-height';
 import type { City, RoofShape } from '../schema';
 import { industrialKinds, isBigBox, type Age } from './facade-style';
 
@@ -363,14 +364,7 @@ export function roofFinish(
   const ring = piece.rings?.[0];
   const shed = industrialKinds.has(piece.sub ?? '');
   const box =
-    !shed &&
-    !pitched &&
-    !!ring &&
-    isBigBox(
-      piece.sub,
-      ringArea(ring),
-      piece.heightM ?? (piece.levels === undefined ? 10 : piece.levels * 3),
-    );
+    !shed && !pitched && !!ring && isBigBox(piece.sub, ringArea(ring), buildingHeightM(piece));
   // TASK-544: with the building's age, a flat roof's greening follows `greenRoofOf`.
   const green =
     !pitched && age !== undefined && !!ring

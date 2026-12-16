@@ -1,4 +1,5 @@
 import { BufferGeometry, Color, Float32BufferAttribute, Group, Mesh, type Material } from 'three';
+import { buildingHeightM } from '../render/building-height';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { buildingSeed } from '../render/lighting';
 import type { City, RoofShape } from '../schema';
@@ -119,7 +120,7 @@ export function guessRoof(
 ) {
   if (mappedRoofShape(piece.roof) || verdict?.roof === 'flat' || verdict?.roof === 'mapped') return;
   const sub = piece.sub ?? '';
-  const heightM = piece.heightM ?? (piece.levels === undefined ? 10 : piece.levels * 3);
+  const heightM = buildingHeightM(piece);
   if (piece.rings.length !== 1)
     return verdict ? courtyardRoof(piece, region, verdict.age, heightM) : undefined;
   const ring = piece.rings[0]!;
@@ -416,7 +417,7 @@ export function modelRoof(
 export function sawtoothOf(piece: Area, sun: 1 | -1 = 1, age?: Age) {
   if ((mappedRoofShape(piece.roof) ?? 'flat') !== 'flat') return;
   if (piece.rings.length !== 1 || !industrialKinds.has(piece.sub ?? '')) return;
-  const heightM = piece.heightM ?? (piece.levels === undefined ? 10 : piece.levels * 3);
+  const heightM = buildingHeightM(piece);
   if (heightM < 5 || heightM > 20) return;
   const ring = piece.rings[0]!;
   let area = 0,

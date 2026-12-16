@@ -17,6 +17,7 @@ import {
   Vector2,
 } from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { buildingHeightM } from '../render/building-height';
 import { computeVertexNormals, mergeVertices } from './buffers';
 import { areaD, booleanOpD, ClipType, FillRule } from 'clipper2-ts';
 import { parallelOffset, pointInPolygon } from '../geo/polyline';
@@ -273,9 +274,7 @@ export function outlineFacts(
 ): { kind: number; outline: Outline } {
   const ring = feature.rings[0]!;
   const { centre, areaM2 } = footprint(ring);
-  const heightM = Math.max(
-    ...pieces.map((p) => p.heightM ?? (p.levels === undefined ? 10 : p.levels * 3)),
-  );
+  const heightM = Math.max(...pieces.map((p) => buildingHeightM(p)));
   const land = commercial.some((f) => pointInPolygon(centre, f.rings[0]!));
   const seed = buildingSeed(ring);
   const variant = variantOf(seed);
@@ -641,9 +640,7 @@ export function buildContext(
         const minimum = piece.minHeightM ?? (canopy ? 3 : 0);
         const landings =
           isElevator(piece) || towers.has(piece) ? elevatorLandings(piece.rings, walk) : undefined;
-        const total = landings
-          ? elevatorTopM(piece, landings)
-          : (piece.heightM ?? (piece.levels === undefined ? 10 : piece.levels * 3));
+        const total = landings ? elevatorTopM(piece, landings) : buildingHeightM(piece);
         // An outline extrudes from the ground; a part from its own minimum height.
         const low = piece === feature ? 0 : Math.min(minimum, total);
         const geometry = new ExtrudeGeometry(shape(piece.rings), {

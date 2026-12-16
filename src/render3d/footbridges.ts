@@ -1,4 +1,5 @@
 import Flatbush from 'flatbush';
+import { buildingHeightM } from '../render/building-height';
 import {
   BoxGeometry,
   BufferGeometry,
@@ -233,7 +234,7 @@ function model(city: CompiledCity, source: CityGeometry, heights: Heights): Mode
       continue;
     }
     const ring = closed(f.rings[0]!);
-    const top = f.heightM ?? (f.levels === undefined ? 10 : f.levels * 3);
+    const top = buildingHeightM(f);
     floors.push({
       box: bounds(ring),
       inside: within(ring),

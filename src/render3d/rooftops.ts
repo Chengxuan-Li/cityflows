@@ -14,6 +14,7 @@ import {
   type BufferGeometry,
 } from 'three';
 import { wallRuns } from './context';
+import { buildingHeightM } from '../render/building-height';
 import {
   bigBoxBrand,
   bigBoxEntrance,
@@ -557,7 +558,7 @@ export function rooftopProps(
       const outhouse = ['garage', 'garages', 'shed'].includes(piece.sub ?? '');
       if (piece.sub === 'roof' || (outhouse && !model)) continue;
       if (piece.roof?.shape && piece.roof.shape !== 'flat') continue;
-      const heightM = piece.heightM ?? (piece.levels === undefined ? 10 : piece.levels * 3);
+      const heightM = buildingHeightM(piece);
       // TASK-543: in the model city, a shed's or a retail box's roof from 4 m, within the
       // accessories' reach, carries the industrial kit.
       const sub = piece.sub ?? feature.sub;
