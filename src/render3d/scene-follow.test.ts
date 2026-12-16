@@ -94,6 +94,51 @@ describe('Scene3D follows the camera nearest first', () => {
   });
 });
 
+describe('Scene3D follows the camera a tile at a time', () => {
+  // TASK-523 (tiles): the focus moves with the aim a tile at a time (the tiles it keeps stay); its
+  // water, labels, trees and street furniture are built for it whole, one under way kept while it
+  // still holds the aim.
+  function tiled(aim: Vec, detail?: ReturnType<typeof focusAround>) {
+    const self = stand({ centre: { x: 0, y: 0 }, half: FOCUS_HALF_M }, aim);
+    const tiles = Object.assign(self, {
+      tileOrigin: { x: -2000, y: -2000 },
+      detailTarget: detail,
+      retargeted: [] as string[],
+      retarget(at: Vec) {
+        tiles.retargeted.push(`${at.x},${at.y}`);
+        self.focus = focusAround({ x: Math.round(at.x / 500) * 500, y: 0 });
+      },
+    });
+    return tiles;
+  }
+
+  it('keeps its tiles while the aim stays within a tile of its centre', () => {
+    const self = tiled({ x: 400, y: 0 }, focusAround({ x: 0, y: 0 }));
+    proto.followFocus.call(self, 0);
+    expect(self.retargeted).toEqual([]);
+    expect(self.started).toEqual([]);
+  });
+
+  it('moves on a tile, and builds the new focus its trees and water', () => {
+    const self = tiled({ x: 600, y: 0 }, focusAround({ x: 0, y: 0 }));
+    proto.followFocus.call(self, 0);
+    expect(self.retargeted).toEqual(['600,0']);
+    expect(self.started).toEqual(['whole 500,0']);
+  });
+
+  it('keeps those under way while the aim stays near them, and drops them beyond', () => {
+    const near = tiled({ x: 600, y: 0 }, focusAround({ x: 0, y: 0 }));
+    near.wholeJob = { near: false, focus: focusAround({ x: 0, y: 0 }) };
+    proto.followFocus.call(near, 0);
+    expect(near.dropped).toEqual([]);
+    const far = tiled({ x: 1500, y: 0 }, focusAround({ x: 0, y: 0 }));
+    far.wholeJob = { near: false, focus: focusAround({ x: 0, y: 0 }) };
+    proto.followFocus.call(far, 0);
+    expect(far.dropped).toEqual(['whole']);
+    expect(far.started).toEqual(['whole 1500,0']);
+  });
+});
+
 describe('Scene3D leads a moving aim', () => {
   const lead = (path: [number, number][]) => {
     const self = { aims: [] as unknown[], nearWallMs: 3000 };

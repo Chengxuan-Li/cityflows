@@ -24,6 +24,7 @@ import { areaD, booleanOpD, ClipType, FillRule } from 'clipper2-ts';
 import { parallelOffset } from '../geo/polyline';
 import { BoxGrid, insideRing } from '../geo/box-grid';
 import type { Vec2 } from '../geo/vec2';
+import { focusTilesGlsl } from './focus-tiles';
 import type { ContextFeature } from '../schema';
 import { buildingHeightM } from '../render/building-height';
 import { groundSurface, surfaceGrain, type Surface } from '../render/vegetation';
@@ -295,12 +296,14 @@ function mutedColour(colour: string, base: number) {
 /** TASK-523: a far building's vertex (far.ts): a ridge's rise (a guessed one's only where the style
  * guesses roofs), then the building sinks as a whole, by its middle, where the focus draws it. */
 export const farHeadGlsl =
-  'uniform vec4 farFocus; uniform float farFadeM, farGuess; attribute vec4 farCentre;\n';
+  'uniform vec4 farFocus; uniform float farFadeM, farGuess; attribute vec4 farCentre;\n' +
+  focusTilesGlsl;
 export const farStandsGlsl = `{
   transformed.y += farCentre.z > 0.0 ? farCentre.z : -farCentre.z * farGuess;
   float edge = min(min(farCentre.x - farFocus.x, farFocus.z - farCentre.x),
     min(farCentre.y - farFocus.y, farFocus.w - farCentre.y));
-  float stands = 1.0 - smoothstep(0.0, farFadeM, edge);
+  // TASK-523 (tiles): only where its tile is built (focus-tiles.ts).
+  float stands = 1.0 - cfTileIn(farCentre.xy) * smoothstep(0.0, farFadeM, edge);
   if (stands < 0.001) transformed.y -= 1000.0;
   else transformed.y *= stands;
   // TASK-523: in the fade a sinking building's points near its ground (\`farCentre.w\`, far.ts) go
@@ -640,6 +643,10 @@ export function* buildContextSteps(
    * finer than a pixel, goes without. */
   coverBands = true,
   region: RoofRegion = 'neutral',
+  /** TASK-523 (tiles): whether the build draws the building, wall or shaft round these points
+   * (a tile's own, render/focus.ts `ownsFeature`); the rest of `features` is what they are built
+   * beside. All, without it. */
+  owns: (points: readonly Vec2[]) => boolean = () => true,
 ) {
   const start = performance.now();
   let built = 0;
@@ -658,6 +665,7 @@ export function* buildContextSteps(
   const { towers, shafts } = elevatorPoints(features, walk);
   const commercial = commercialLand(features);
   for (const shaft of shafts) {
+    if (!owns(shaft.rings[0]!)) continue;
     const base = terrain?.grid ? lowestGround(shaft.rings, terrain, true) : 0;
     const block = new ExtrudeGeometry(shape(shaft.rings), {
       depth: shaft.topM,
@@ -682,6 +690,7 @@ export function* buildContextSteps(
     if (++built % 3 === 0) yield 'context';
     if (feature.kind === 'point' || feature.class === 'tree_row') continue;
     if (feature.class === 'city_wall' || feature.class === 'city_gate') {
+      if (!owns(feature.line)) continue;
       const ring = strip(feature.line, -1, 1);
       const base = terrain?.grid ? lowestGround([ring], terrain, true) : 0;
       for (const piece of wallPieces(feature, palette)) {
@@ -692,6 +701,7 @@ export function* buildContextSteps(
       continue;
     }
     if (feature.kind === 'area' && feature.class === 'building') {
+      if (!owns(feature.rings[0]!)) continue;
       buildingCount++;
       const base = terrain?.grid ? lowestGround(feature.rings, terrain, true) : 0;
       const pieces = buildingPieces(feature);

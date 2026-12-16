@@ -39,7 +39,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { heightAt, levelRoad, once, roadStation, roadSurfaceAt, type cityHeights } from './heights';
 import { drapeSteps } from './terrain';
 import { finish, type Steps } from './steps';
-import { inFocus, type Focus } from '../render/focus';
+import { inFocus, nodesNear, roadsNear, type Focus } from '../render/focus';
 import { computeVertexNormals, Floats } from './buffers';
 
 export function goreHeight(
@@ -288,7 +288,7 @@ export function* buildMarkingsSteps(
   };
   // TASK-523: on a large place most lie outside the focus; looking them over takes time too.
   let seen = 0;
-  for (const road of city.roads) {
+  for (const road of roadsNear(city, focus)) {
     if (++seen % 1024 === 0) yield 'markings';
     if (!inFocus(focus, road.surface)) continue;
     if (++done % 2 === 0) yield 'markings';
@@ -306,7 +306,7 @@ export function* buildMarkingsSteps(
       !terrain && profile.fromM === profile.toM && profile.fromM === profile.deckM,
     );
   }
-  for (const node of city.nodes) {
+  for (const node of nodesNear(city, focus)) {
     if (++seen % 1024 === 0) yield 'markings';
     if (!inFocus(focus, [node.pos])) continue;
     if (++done % 2 === 0) yield 'markings';

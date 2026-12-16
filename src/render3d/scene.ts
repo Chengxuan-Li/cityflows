@@ -28,6 +28,7 @@ import {
   ShapeGeometry,
   Vector2,
   Vector3,
+  Vector4,
   WebGLRenderer,
   WebGLRenderTarget,
 } from 'three';
@@ -173,8 +174,14 @@ import {
   focusSource,
   FOCUS_MOVE_M,
   inFocus,
+  tileFocus,
+  tilesIn,
+  TILE_M,
   type Focus,
 } from '../render/focus';
+import { TilePool } from './tile-pool';
+import { smoothFacadeNormals } from './facade-normals';
+import { clearFocusTiles, setFocusTiles } from './focus-tiles';
 import { Labels3D, loadLabelAtlas, type PreparedLabels } from './labels';
 import type { DebugSettings } from '../render/debug-settings';
 import { flatHeights, type DebugHeights, type DebugPalette } from '../render/debug-geometry';
@@ -312,6 +319,40 @@ export const focusParts = [
   'trees and street furniture',
   'tree and light models',
 ];
+/** TASK-523 (tiles): the kinds of the focus's geometry its tiles share one mesh each of
+ * (`TilePool`), and where each is in the scene's geometry. */
+const pooledKinds = [
+  'surfaces',
+  'slabs',
+  'markings',
+  'crossings',
+  'buildings',
+  'detailedBuildings',
+] as const;
+type PooledKind = (typeof pooledKinds)[number];
+
+/** TASK-523 (tiles): a tile of the focus whose streets and buildings are in (`addTile`). */
+type BuiltTile = {
+  i: number;
+  j: number;
+  piers: NonNullable<Scene3D['geometry']>['piers'];
+  roofs: NonNullable<Scene3D['geometry']>['context']['roofs'];
+};
+
+/** TASK-523 (tiles): a tile's build under way (`advanceBuilds`). */
+type TileJob = {
+  i: number;
+  j: number;
+  key: string;
+  steps: Steps<NonNullable<Scene3D['geometry']>>;
+  startMs: number;
+  workMs: number;
+};
+
+const tileKey = (i: number, j: number) => `${i},${j}`;
+const sameBox = (a: Focus | undefined, b: Focus | undefined) =>
+  !!a && !!b && a.minX === b.minX && a.minY === b.minY && a.maxX === b.maxX && a.maxY === b.maxY;
+
 /** TASK-523: how far in from the focus's edge its buildings start to sink (`fadeToFocus`). */
 const FOCUS_FADE_M = 500;
 /** TASK-523 (Phase E): a place built round the camera draws its first frame from what lies within
@@ -649,6 +690,26 @@ export class Scene3D {
    * the whole focus that follows it (set aside while a near square is built). */
   private nearJob: FocusJob | undefined;
   private wholeJob: FocusJob | undefined;
+  /** TASK-523 (tiles): the corner of the focus's tile grid (`render/focus.ts` `TILE_M`), set by the
+   * build round the first aim; undefined for a place built whole. */
+  private tileOrigin: Vec2 | undefined;
+  /** The tiles of the focus (`this.focus`, their box), nearest to the aim first as they are built. */
+  private targetTiles: { i: number; j: number; key: string }[] = [];
+  /** The tiles whose streets and buildings are in, and the one under way. */
+  private builtTiles = new Map<string, BuiltTile>();
+  private tileJob: TileJob | undefined;
+  /** Where the tiles are built round: the aim, led on while it moves (`aimLead`). */
+  private tileAim: Vec2 | undefined;
+  /** One geometry each kind (`TilePool`), shared by the tiles; the scene's geometry draws them. */
+  private pools: Record<PooledKind, TilePool> | undefined;
+  /** The focus whose water, labels, trees and street furniture are in (`wholeJob` builds them). */
+  private detailTarget: Focus | undefined;
+  /** The focus the water and labels drawn were built for (the far water gives way inside it). */
+  private waterFocus: Focus | undefined;
+  /** Where the far lamps give way to the focus's own street lamps (`setHole`). */
+  private lampHole: Focus | undefined;
+  /** Test builds: how many tiles were built, and dropped before they were in. */
+  private tileCounts = { built: 0, dropped: 0, removed: 0 };
   /** The trees and street furniture last placed in a whole focus beyond the 2D view's detail area
    * (`detailSteps`): a near square placed in it, and the whole focus after, place them once. */
   private placedFor: { key: string; details: ReturnType<typeof placeDetailsIn> } | undefined;
@@ -935,7 +996,12 @@ export class Scene3D {
     finish(this.citySteps(city, source, terrainEnabled));
     // The whole focus of a place built round the camera, at once (`followFocus` builds it a
     // slice a frame).
-    if (this.focus && this.focusHalf() < FOCUS_HALF_M) {
+    if (this.tileOrigin && this.focus) {
+      // TASK-523 (tiles): all its tiles, then its water, labels, trees and street furniture.
+      this.finishTiles();
+      const job = this.startJob(false, this.focus.centre, this.focus);
+      if (job) this.endJob(job, finish(job.steps));
+    } else if (this.focus && this.focusHalf() < FOCUS_HALF_M) {
       const job = this.startJob(false, this.focus.centre);
       if (job) this.endJob(job, finish(job.steps));
     }
@@ -1075,7 +1141,16 @@ export class Scene3D {
     if (this.compilePending) return;
     this.followFocus(now);
     const job = this.nearJob ?? this.wholeJob;
-    if (job) {
+    const aim = this.tileOrigin && this.tileAim;
+    const moving = now - this.cameraMovedMs < CAMERA_STILL_MS;
+    // TASK-523 (tiles): the tiles near the aim first, then the focus's water, labels, trees and
+    // street furniture, then the rest of its tiles, then the walk.
+    if (
+      aim &&
+      this.advanceTiles(aim, true, moving ? NEAR_BUDGET_MS.moving : NEAR_BUDGET_MS.still)
+    ) {
+      this.markComplete();
+    } else if (job) {
       const start = performance.now();
       const built = advance(
         job.steps,
@@ -1089,6 +1164,8 @@ export class Scene3D {
       job.workMs += sliceMs;
       job.sliceMs = Math.max(job.sliceMs, sliceMs);
       if (built) this.endJob(job, built.value);
+    } else if (aim && this.advanceTiles(aim, false, this.backgroundBudget(now))) {
+      this.markComplete();
     } else if (this.completion) {
       const completion = this.completion;
       if (advance(completion, this.backgroundBudget(now)) && this.completion === completion) {
@@ -1119,7 +1196,10 @@ export class Scene3D {
    * walk are in (`data-complete`; it stays so while later moves build their focus). */
   private markComplete() {
     if (this.nearJob || this.wholeJob || this.completion) return;
-    if (this.focus && this.focusHalf() < FOCUS_HALF_M) return;
+    if (this.tileOrigin) {
+      if (this.tileJob || this.builtTiles.size < this.targetTiles.length) return;
+      if (!sameBox(this.detailTarget, this.focus)) return;
+    } else if (this.focus && this.focusHalf() < FOCUS_HALF_M) return;
     this.canvas.dataset.complete = 'true';
     this.completionStage?.('complete');
     this.completionStage = undefined;
@@ -1138,6 +1218,21 @@ export class Scene3D {
     { phase: 'near' | 'whole' | 'walk'; now: string; done: number; total: number } | undefined {
     const walk = this.completion ? 1 : 0;
     const job = this.nearJob ?? this.wholeJob;
+    if (this.tileOrigin) {
+      // TASK-523 (tiles): the focus's tiles, then its water, labels, trees and street furniture.
+      const tiles = this.targetTiles.length;
+      const built = this.targetTiles.filter((t) => this.builtTiles.has(t.key)).length;
+      const set = job ? job.part : sameBox(this.detailTarget, this.focus) ? focusParts.length : 0;
+      const total = tiles + focusParts.length + walk;
+      const done = built + set;
+      if (done === tiles + focusParts.length && !walk) return undefined;
+      const aim = this.tileAim ?? this.focus!.centre;
+      const near = !!this.nextTile(aim, true);
+      if (built < tiles && (near || !job))
+        return { phase: near ? 'near' : 'whole', now: focusParts[0]!, done, total };
+      if (job) return { phase: 'whole', now: focusParts[job.part]!, done, total };
+      return { phase: 'walk', now: 'footpaths', done, total };
+    }
     const total = 2 * focusParts.length + walk;
     if (job)
       return {
@@ -1216,11 +1311,17 @@ export class Scene3D {
     this.city = city;
     // TASK-523: a place compiled by detail is built round the camera (render/focus.ts).
     const whole = city.detail ? focusAround(this.focusAim()) : undefined;
-    // TASK-523 (Phase E): what lies near the camera first (`NEAR_HALF_M`); the whole focus after.
-    this.focus = whole && focusAround(whole.centre, NEAR_HALF_M + FOCUS_FADE_M);
-    if (this.focus) {
-      this.canvas.dataset.focusHalf = String(NEAR_HALF_M + FOCUS_FADE_M);
-      this.canvas.dataset.focus = `${this.focus.centre.x.toFixed(0)},${this.focus.centre.y.toFixed(0)}`;
+    // TASK-523 (tiles): the focus is built a tile at a time on a grid laid from its first corner;
+    // the first frame draws the tiles round its centre, the water, labels, trees and street
+    // furniture of the square `first` (`NEAR_HALF_M`); the rest follow nearest first.
+    this.dropTiles();
+    this.tileOrigin = whole && { x: whole.minX, y: whole.minY };
+    this.focus = whole;
+    const first = whole && focusAround(whole.centre, NEAR_HALF_M + FOCUS_FADE_M);
+    this.waterFocus = first;
+    if (whole) {
+      this.canvas.dataset.focusHalf = String(FOCUS_HALF_M);
+      this.canvas.dataset.focus = `${whole.centre.x.toFixed(0)},${whole.centre.y.toFixed(0)}`;
       this.canvas.dataset.detailFocus = `${this.canvas.dataset.focus},${NEAR_HALF_M + FOCUS_FADE_M}`;
     }
     const near = whole && focusAround(whole.centre, NEAR_HALF_M);
@@ -1231,13 +1332,15 @@ export class Scene3D {
     this.renderedSource = renderedSource;
     this.builtPalette = this.palette;
     const geometry = (this.geometry = yield* stagedSteps(
-      buildGeometrySteps(
-        city,
-        renderedSource,
-        Boolean(renderedSource.terrain) || Boolean(this.focus),
-        this.palette,
-        this.focus,
-      ),
+      whole
+        ? this.tiledGeometrySteps(city, renderedSource, focusAround(whole.centre, TILE_M * 2 - 1))
+        : buildGeometrySteps(
+            city,
+            renderedSource,
+            Boolean(renderedSource.terrain),
+            this.palette,
+            undefined,
+          ),
       (label) => stage(`geometry ${label}`),
     ));
     stage('geometry');
@@ -1368,7 +1471,7 @@ export class Scene3D {
       geometry.heights,
       this.vehicles.models,
       region,
-      this.focus,
+      first ?? this.focus,
     );
     this.parkedCars.group.visible = this.parkedVisible;
     this.parkedCars.setStyle(this.getView().zoom, this.colourByClass);
@@ -1491,7 +1594,7 @@ export class Scene3D {
     yield;
     if (this.focus) yield* this.addFarSteps(city, renderedSource, geometry, stage);
     // Until the second part, the far lamps light all but the near street lamps' square.
-    if (near) this.far?.lamps.setHole(near);
+    if (near) this.far?.lamps.setHole((this.lampHole = near));
     stage('far');
     yield;
     this.walkSignals = buildWalkSignals(city, geometry.heights);
@@ -1546,7 +1649,7 @@ export class Scene3D {
     // TASK-488: water below the land behind its banks, on flat ground (on terrain it stays flat).
     this.water = renderedSource.terrain
       ? undefined
-      : this.attachWater(yield* this.waterSteps(renderedSource, this.palette, this.focus));
+      : this.attachWater(yield* this.waterSteps(renderedSource, this.palette, this.waterFocus));
     this.applyWater();
     stage('water');
     yield;
@@ -1571,7 +1674,7 @@ export class Scene3D {
       this.updateTerrainBackdrop();
     }
     this.setBelowGround(this.belowGround);
-    this.labels.apply(yield* this.labels.prepare(city, source, geometry.heights, this.focus));
+    this.labels.apply(yield* this.labels.prepare(city, source, geometry.heights, this.waterFocus));
     this.updateLabelDataset();
     stage('labels');
     yield;
@@ -1728,6 +1831,20 @@ export class Scene3D {
     const aim = this.focusAim();
     const lead = this.aimLead(aim, now);
     const off = (centre: Vec2) => Math.hypot(aim.x - centre.x, aim.y - centre.y);
+    if (this.tileOrigin) {
+      // TASK-523 (tiles): the focus follows the aim a tile at a time; its water, labels, trees and
+      // street furniture are built for it whole (`wholeJob`), one under way kept while it still
+      // holds the aim.
+      this.tileAim = lead;
+      const { centre } = this.focus;
+      if (Math.max(Math.abs(aim.x - centre.x), Math.abs(aim.y - centre.y)) >= TILE_M)
+        this.retarget(aim);
+      if (this.wholeJob && off(this.wholeJob.focus.centre) > FOCUS_MOVE_M)
+        this.dropJob(this.wholeJob);
+      if (!this.wholeJob && !sameBox(this.detailTarget, this.focus))
+        this.startJob(false, this.focus.centre, this.focus);
+      return;
+    }
     if (this.wholeJob && off(this.wholeJob.focus.centre) > FOCUS_MOVE_M)
       this.dropJob(this.wholeJob);
     if (this.nearJob && off(this.nearJob.focus.centre) > NEAR_HALF_M + FOCUS_FADE_M)
@@ -1761,9 +1878,9 @@ export class Scene3D {
 
   /** TASK-523: starts building the near square round `centre` (placed as the whole focus under
    * way, or the whole focus round it, will place it) or the whole focus round it. */
-  private startJob(near: boolean, centre: Vec2) {
+  private startJob(near: boolean, centre: Vec2, target?: Focus) {
     if (!this.city || !this.source || !this.renderedSource || !this.geometry) return undefined;
-    const whole = focusAround(centre);
+    const whole = target ?? focusAround(centre);
     const focus = near ? focusAround(centre, NEAR_HALF_M + FOCUS_FADE_M) : whole;
     const placedIn = near && this.wholeJob ? this.wholeJob.focus : whole;
     const job: FocusJob = {
@@ -1811,6 +1928,12 @@ export class Scene3D {
       job.near ? focusAround(job.focus.centre, NEAR_HALF_M) : job.focus,
       'details',
     );
+    if (this.tileOrigin) {
+      // TASK-523 (tiles): its trees, street furniture and parked cars are in.
+      this.detailTarget = job.focus;
+      this.parkedCars?.setFocus(job.focus);
+      this.updateParkedDataset();
+    }
     const swapMs = Math.round(performance.now() - swapStart);
     if (import.meta.env.MODE === 'test' && swapMs > 50)
       console.debug('[3d-step] refocus swap', swapMs);
@@ -1829,6 +1952,332 @@ export class Scene3D {
     });
     if (!job.near) this.completionStage?.('complete focus');
     this.markComplete();
+  }
+
+  /** TASK-523 (tiles): the focus's geometry for the build's first frame: the whole place's parts
+   * (place tints, airside, signals), then the tiles of the square `first` covers, a tile at a
+   * time. The rest of the focus's tiles follow, nearest first (`advanceTiles`). */
+  private *tiledGeometrySteps(
+    city: CompiledCity,
+    rendered: CityGeometry,
+    first: Focus,
+  ): Steps<NonNullable<Scene3D['geometry']>> {
+    const origin = this.tileOrigin!;
+    // Nowhere: none of the place's streets or buildings, its tints, airside and signals alone.
+    const far = { x: origin.x + 1e9, y: origin.y + 1e9 };
+    const nowhere: Focus = {
+      ...focusAround(far, 1),
+      own: focusAround(far, 1),
+    };
+    const global = yield* buildGeometrySteps(city, rendered, true, this.palette, nowhere);
+    const pools = (this.pools = Object.fromEntries(
+      pooledKinds.map((kind) => [kind, new TilePool()]),
+    ) as Record<PooledKind, TilePool>);
+    const geometry: NonNullable<Scene3D['geometry']> = {
+      ...global,
+      piers: [],
+      context: { ...global.context, roofs: [] },
+    };
+    for (const kind of pooledKinds) {
+      const part =
+        kind === 'buildings' || kind === 'detailedBuildings' ? global.context[kind] : global[kind];
+      pools[kind].add('global', part);
+      part.dispose();
+      this.setPooled(geometry, kind, pools[kind].geometry);
+      pools[kind].onReplace = (old, next) => this.replacePooled(kind, old, next);
+    }
+    global.context.ground.dispose();
+    geometry.context.ground = new BufferGeometry();
+    this.geometry = geometry;
+    this.targetTiles = this.orderTiles(tilesIn(origin, this.focus!), first.centre);
+    for (const { i, j, key } of this.targetTiles) {
+      const box = tileFocus(origin, i, j).own!;
+      if (
+        box.maxX <= first.minX ||
+        box.minX >= first.maxX ||
+        box.maxY <= first.minY ||
+        box.minY >= first.maxY
+      )
+        continue;
+      const built = yield* buildGeometrySteps(
+        city,
+        rendered,
+        true,
+        this.palette,
+        tileFocus(origin, i, j),
+        geometry.heights,
+        true,
+      );
+      this.addTile(i, j, key, built, false);
+      yield 'tile';
+    }
+    this.tilesChanged(false);
+    return geometry;
+  }
+
+  /** Points the scene's geometry at a pool's geometry. */
+  private setPooled(
+    geometry: NonNullable<Scene3D['geometry']>,
+    kind: PooledKind,
+    pooled: BufferGeometry,
+  ) {
+    if (kind === 'buildings' || kind === 'detailedBuildings') geometry.context[kind] = pooled;
+    else geometry[kind] = pooled;
+  }
+
+  /** A pool made again larger: its meshes draw the new geometry, the old freed after the frame. */
+  private replacePooled(kind: PooledKind, old: BufferGeometry, next: BufferGeometry) {
+    if (this.geometry) this.setPooled(this.geometry, kind, next);
+    for (const object of this.focused)
+      object.traverse((o) => {
+        if ((o as Mesh).isMesh && (o as Mesh).geometry === old) (o as Mesh).geometry = next;
+      });
+    this.disposeLater(() => old.dispose());
+  }
+
+  /** `tiles` nearest to `aim` first (by the distance to the tile's square). */
+  private orderTiles(tiles: { i: number; j: number }[], aim: Vec2) {
+    const origin = this.tileOrigin!;
+    const distance = ({ i, j }: { i: number; j: number }) => {
+      const x0 = origin.x + i * TILE_M,
+        y0 = origin.y + j * TILE_M;
+      const dx = Math.max(x0 - aim.x, 0, aim.x - (x0 + TILE_M)),
+        dy = Math.max(y0 - aim.y, 0, aim.y - (y0 + TILE_M));
+      return Math.hypot(dx, dy);
+    };
+    return tiles
+      .map((t) => ({ ...t, key: tileKey(t.i, t.j), d: distance(t) }))
+      .sort((a, b) => a.d - b.d)
+      .map(({ i, j, key }) => ({ i, j, key }));
+  }
+
+  /** Puts a built tile's streets, paint, buildings and piers in (`live`: the scene drawn, so its
+   * meshes follow now; else the build's own meshes are made after). */
+  private addTile(
+    i: number,
+    j: number,
+    key: string,
+    built: NonNullable<Scene3D['geometry']>,
+    live = true,
+  ) {
+    const pools = this.pools!;
+    for (const kind of pooledKinds) {
+      const part =
+        kind === 'buildings' || kind === 'detailedBuildings' ? built.context[kind] : built[kind];
+      // The model city's smoothed facade normals, made per tile: on the pool they would be made
+      // once, for what it held then (`smoothFacadeNormals`).
+      if (part.getAttribute('windowInfo') && part.getAttribute('normal')) smoothFacadeNormals(part);
+      pools[kind].add(key, part);
+      part.dispose();
+    }
+    built.context.ground.dispose();
+    built.places.dispose();
+    this.builtTiles.set(key, { i, j, piers: built.piers, roofs: built.context.roofs });
+    this.tileCounts.built++;
+    if (!live) return;
+    this.tilesChanged(true);
+    // The style's extras round the aim (guessed roofs, roof props) take its roofs.
+    const aim = this.tileAim ?? this.focus!.centre;
+    const own = tileFocus(this.tileOrigin!, i, j).own!;
+    if (
+      Math.hypot(
+        Math.max(own.minX - aim.x, 0, aim.x - own.maxX),
+        Math.max(own.minY - aim.y, 0, aim.y - own.maxY),
+      ) <= 1500
+    )
+      this.extrasStale = true;
+  }
+
+  /** Takes a tile the focus has left out. */
+  private removeTile(key: string) {
+    if (!this.builtTiles.delete(key)) return;
+    for (const pool of Object.values(this.pools!)) pool.remove(key);
+    this.tileCounts.removed++;
+  }
+
+  /** After tiles came or went: the piers and roofs of those in, the far layer's holes, and what
+   * is drawn from the streets (the drain map, the shadows). */
+  private tilesChanged(live: boolean) {
+    const geometry = this.geometry!;
+    const tiles = [...this.builtTiles.values()];
+    geometry.piers = tiles.flatMap((t) => t.piers);
+    geometry.context.roofs = tiles.flatMap((t) => t.roofs);
+    const focus = this.focus!;
+    const origin = this.tileOrigin!;
+    const i0 = Math.round((focus.minX - origin.x) / TILE_M),
+      j0 = Math.round((focus.minY - origin.y) / TILE_M);
+    const columns = Math.round((focus.maxX - focus.minX) / TILE_M),
+      rows = Math.round((focus.maxY - focus.minY) / TILE_M);
+    setFocusTiles(focus, columns, rows, (i, j) => this.builtTiles.has(tileKey(i0 + i, j0 + j)));
+    this.markTiles();
+    if (!live) return;
+    const old = this.piers;
+    if (old) {
+      old.removeFromParent();
+      const at = this.focused.indexOf(old);
+      if (at >= 0) this.focused.splice(at, 1);
+      this.disposeLater(() => disposeObject(old));
+    }
+    this.addPiers(geometry.piers);
+    this.applyCasters();
+    this.drain?.reset();
+    this.drainFrom = undefined;
+    this.shadowView = '';
+    this.surfacesMarkedMs = -Infinity;
+    this.invalidate();
+  }
+
+  /** Test builds: the square round the focus's centre whose tiles are all in (`data-focus-cover`:
+   * its centre and half side, 0 for none). */
+  private markTiles() {
+    const focus = this.focus!;
+    const { x, y } = focus.centre;
+    let half = 0;
+    for (let r = TILE_M; r <= (focus.maxX - focus.minX) / 2; r += TILE_M) {
+      const all = this.targetTiles.every(({ i, j }) => {
+        const box = tileFocus(this.tileOrigin!, i, j).own!;
+        const meets = box.maxX > x - r && box.minX < x + r && box.maxY > y - r && box.minY < y + r;
+        return !meets || this.builtTiles.has(tileKey(i, j));
+      });
+      if (!all) break;
+      half = r;
+    }
+    this.canvas.dataset.focusCover = `${x.toFixed(0)},${y.toFixed(0)},${half}`;
+    if (import.meta.env.MODE === 'test')
+      this.canvas.dataset.focusTiles = JSON.stringify({
+        in: this.builtTiles.size,
+        of: this.targetTiles.length,
+        ...this.tileCounts,
+      });
+  }
+
+  /** TASK-523 (tiles): the focus round `aim`: its tiles, those it left taken out and a build of
+   * one under way dropped; those it keeps stay as they are. */
+  private retarget(aim: Vec2) {
+    const origin = this.tileOrigin!;
+    const tiles = tilesIn(origin, focusAround(aim));
+    const keys = new Set(tiles.map((t) => tileKey(t.i, t.j)));
+    const xs = tiles.map((t) => t.i),
+      ys = tiles.map((t) => t.j);
+    const box = {
+      minX: origin.x + Math.min(...xs) * TILE_M,
+      minY: origin.y + Math.min(...ys) * TILE_M,
+      maxX: origin.x + (Math.max(...xs) + 1) * TILE_M,
+      maxY: origin.y + (Math.max(...ys) + 1) * TILE_M,
+    };
+    const focus: Focus = {
+      ...box,
+      centre: { x: (box.minX + box.maxX) / 2, y: (box.minY + box.maxY) / 2 },
+    };
+    for (const key of [...this.builtTiles.keys()]) if (!keys.has(key)) this.removeTile(key);
+    const job = this.tileJob;
+    if (job && !keys.has(job.key)) {
+      job.steps.return(undefined as never);
+      this.tileJob = undefined;
+      this.tileCounts.dropped++;
+      if (import.meta.env.MODE === 'test')
+        console.debug('[3d-step] dropped tile', job.key, Math.round(job.workMs));
+    }
+    this.focus = focus;
+    this.targetTiles = this.orderTiles(tiles, aim);
+    if (this.far) setFarFocus(this.far.layer, focus, FOCUS_FADE_M);
+    this.fadeBuildings();
+    this.canvas.dataset.focusHalf = String((focus.maxX - focus.minX) / 2);
+    this.canvas.dataset.focus = `${focus.centre.x.toFixed(0)},${focus.centre.y.toFixed(0)}`;
+    this.tilesChanged(true);
+  }
+
+  /** TASK-523 (tiles): the next tile to build: the nearest to `aim` not in yet (`near`: within
+   * `NEAR_HALF_M` of it only). */
+  private nextTile(aim: Vec2, near: boolean) {
+    const origin = this.tileOrigin!;
+    let best: { i: number; j: number; key: string } | undefined,
+      bestD = Infinity;
+    for (const tile of this.targetTiles) {
+      if (this.builtTiles.has(tile.key)) continue;
+      const x0 = origin.x + tile.i * TILE_M,
+        y0 = origin.y + tile.j * TILE_M;
+      const d = Math.hypot(
+        Math.max(x0 - aim.x, 0, aim.x - (x0 + TILE_M)),
+        Math.max(y0 - aim.y, 0, aim.y - (y0 + TILE_M)),
+      );
+      if (d < bestD) [best, bestD] = [tile, d];
+    }
+    return best && (!near || bestD <= NEAR_HALF_M) ? best : undefined;
+  }
+
+  /** TASK-523 (tiles): builds tiles for up to `budgetMs`, one after another, nearest to the aim
+   * first (`near`: those within `NEAR_HALF_M` of it only); whether any was under way. */
+  private advanceTiles(aim: Vec2, near: boolean, budgetMs: number) {
+    const end = performance.now() + budgetMs;
+    let worked = false;
+    while (performance.now() < end) {
+      let job = this.tileJob;
+      if (!job) {
+        const tile = this.nextTile(aim, near);
+        if (!tile) break;
+        const steps = buildGeometrySteps(
+          this.city!,
+          this.renderedSource!,
+          true,
+          this.palette,
+          tileFocus(this.tileOrigin!, tile.i, tile.j),
+          this.geometry!.heights,
+          true,
+        );
+        job = this.tileJob = {
+          ...tile,
+          steps:
+            import.meta.env.MODE === 'test' ? loggedSteps(steps, () => `tile ${tile.key}`) : steps,
+          startMs: performance.now(),
+          workMs: 0,
+        };
+      }
+      worked = true;
+      const start = performance.now();
+      const built = advance(job.steps, Math.max(0, end - start));
+      job.workMs += performance.now() - start;
+      if (!built) break;
+      this.tileJob = undefined;
+      this.addTile(job.i, job.j, job.key, built.value);
+    }
+    return worked;
+  }
+
+  /** TASK-523 (tiles): the focus's tiles, built whole at once (`setCity`). */
+  private finishTiles() {
+    if (!this.tileOrigin) return;
+    while (this.advanceTiles(this.focus!.centre, false, Infinity));
+  }
+
+  /** TASK-523 (tiles): whether a tile within `withinM` of `aim` is still to be built (the style's
+   * extras round the aim wait for them). */
+  private tilesMissingNear(aim: Vec2, withinM = 1500) {
+    if (!this.tileOrigin) return false;
+    const origin = this.tileOrigin;
+    return this.targetTiles.some(({ i, j, key }) => {
+      if (this.builtTiles.has(key)) return false;
+      const x0 = origin.x + i * TILE_M,
+        y0 = origin.y + j * TILE_M;
+      return (
+        Math.hypot(
+          Math.max(x0 - aim.x, 0, aim.x - (x0 + TILE_M)),
+          Math.max(y0 - aim.y, 0, aim.y - (y0 + TILE_M)),
+        ) <= withinM
+      );
+    });
+  }
+
+  /** TASK-523 (tiles): the tiles and their pools let go (the next city, or a palette change). */
+  private dropTiles() {
+    if (this.tileJob) this.tileJob.steps.return(undefined as never);
+    this.tileJob = undefined;
+    this.builtTiles.clear();
+    this.targetTiles = [];
+    this.tileOrigin = undefined;
+    this.detailTarget = undefined;
+    this.pools = undefined;
+    clearFocusTiles();
   }
 
   /** TASK-523: drops a focus build the aim has left, and frees what it made. */
@@ -1895,7 +2344,8 @@ export class Scene3D {
         !job.near && this.focus && this.focusHalf() < FOCUS_HALF_M
           ? focusAround(this.focus.centre, NEAR_HALF_M)
           : undefined;
-      this.swapFocus(focus, shapes, keep, undefined, 'geometry');
+      if (this.tileOrigin) this.swapWater(focus, shapes);
+      else this.swapFocus(focus, shapes, keep, undefined, 'geometry');
       // In the scene now: a drop after frees the rest alone.
       job.made = {};
       job.geometryAt = performance.now();
@@ -1938,12 +2388,15 @@ export class Scene3D {
     const made: Partial<FocusParts> = job?.made ?? {};
     made.palette = palette;
     if (job) job.part = 0;
-    const geometry = (made.geometry = yield* timedSteps(
-      'geometry',
-      buildGeometrySteps(city, rendered, true, palette, focus, heights),
-      longest,
-      totals,
-    ));
+    // TASK-523 (tiles): the streets and buildings are the tiles' (`advanceTiles`).
+    const geometry = this.tileOrigin
+      ? this.geometry!
+      : (made.geometry = yield* timedSteps(
+          'geometry',
+          buildGeometrySteps(city, rendered, true, palette, focus, heights),
+          longest,
+          totals,
+        ));
     if (job) job.part = 1;
     const water = (made.water = rendered.terrain
       ? undefined
@@ -1958,13 +2411,19 @@ export class Scene3D {
     yield* timedSteps(
       'uploads',
       this.uploadSteps([
-        geometry.surfaces,
-        geometry.slabs,
-        geometry.markings,
-        geometry.crossings,
-        geometry.places,
-        this.buildingDetails ? geometry.context.detailedBuildings : geometry.context.buildings,
-        ...(geometry.airside ?? []).map((a) => a.geometry),
+        ...(this.tileOrigin
+          ? []
+          : [
+              geometry.surfaces,
+              geometry.slabs,
+              geometry.markings,
+              geometry.crossings,
+              geometry.places,
+              this.buildingDetails
+                ? geometry.context.detailedBuildings
+                : geometry.context.buildings,
+              ...(geometry.airside ?? []).map((a) => a.geometry),
+            ]),
         water?.body,
         water?.footprint,
         water?.surface,
@@ -2013,6 +2472,39 @@ export class Scene3D {
     return { details, made: models };
   }
 
+  /** TASK-523 (tiles): the focus's water and labels, built for `focus` while the last show (the
+   * tiles bring its streets and buildings). */
+  private swapWater(focus: Focus, parts: Partial<FocusParts>) {
+    const start = performance.now();
+    const later: (() => void)[] = [];
+    this.removeWater(later);
+    this.disposeLater(() => {
+      for (const dispose of later) dispose();
+    });
+    const renderedSource = this.renderedSource!;
+    if (parts.water && parts.palette !== this.palette)
+      for (const mesh of [parts.water.body, parts.water.footprint, parts.water.surface])
+        disposeObject(mesh);
+    this.water = renderedSource.terrain
+      ? undefined
+      : parts.water && parts.palette === this.palette
+        ? this.attachWater(parts.water)
+        : this.addWater(renderedSource, this.palette);
+    this.waterFocus = focus;
+    setFarWaterFocus(focus);
+    this.applyWater();
+    this.setBelowGround(this.belowGround);
+    this.labels.apply(parts.labels!);
+    this.updateLabelDataset();
+    const light = this.light;
+    if (this.water)
+      for (const mesh of [this.water.body, this.water.footprint, this.water.surface])
+        tintUnlit(mesh, light.ambient);
+    this.shadowView = '';
+    this.invalidate();
+    this.canvas.dataset.swapMs = (performance.now() - start).toFixed(1);
+  }
+
   /** With `keep` (Phase E's completion), the labels placed in that square stay where they are.
    * The far lamps light all but `lampHole`, where the focus's own street lamps stand. A focus
    * build swaps in its geometry (`only` 'geometry': streets, buildings, water, labels)
@@ -2040,7 +2532,7 @@ export class Scene3D {
       renderedSource = this.renderedSource!;
     this.disposeFocused(only);
     lap('dispose');
-    if (only !== 'geometry') this.far?.lamps.setHole(lampHole);
+    if (only !== 'geometry') this.far?.lamps.setHole((this.lampHole = lampHole));
     if (only !== 'details') {
       this.focus = focus;
       if (this.far) setFarFocus(this.far.layer, focus, FOCUS_FADE_M);
@@ -2111,6 +2603,17 @@ export class Scene3D {
     this.invalidate();
     this.canvas.dataset.swapMs = (performance.now() - start).toFixed(1);
     this.canvas.dataset.swapStages = JSON.stringify(stages);
+    if (import.meta.env.MODE === 'test') {
+      // Test builds: the focus's drawn meshes, by kind (TASK-523 tiles: the draw calls it adds).
+      const kinds: Record<string, number> = {};
+      for (const root of [...this.focused, ...this.focusedDetails])
+        root.traverse((o) => {
+          if (!(o as Mesh).isMesh) return;
+          const k = (o as InstancedMesh).isInstancedMesh ? 'instanced' : 'mesh';
+          kinds[k] = (kinds[k] ?? 0) + 1;
+        });
+      this.canvas.dataset.focusMeshes = JSON.stringify(kinds);
+    }
     this.swappedAt = performance.now();
   }
 
@@ -2566,7 +3069,7 @@ export class Scene3D {
     );
     stage('far layer');
     setFarFocus(far, this.focus!, FOCUS_FADE_M);
-    setFarWaterFocus(this.focus!);
+    setFarWaterFocus(this.waterFocus ?? this.focus!);
     const buildings = new Mesh(
       far.buildings,
       farBuildingMaterial(far, this.palette.buildings.window),
@@ -2593,7 +3096,7 @@ export class Scene3D {
       geometry.heights.terrain,
     );
     const lamps = buildFarLamps(lampPoints, () => this.night);
-    lamps.setHole(this.focus);
+    lamps.setHole((this.lampHole = this.focus));
     this.content.add(buildings, roads, lamps.mesh);
     this.far = { layer: far, buildings, roads, lamps, lampPoints };
     this.canvas.dataset.far = JSON.stringify({
@@ -2608,9 +3111,40 @@ export class Scene3D {
   /** TASK-523: a place built round the camera thins its buildings out toward the focus's edge
    * (`fadeToFocus`), on flat ground. */
   private fadeBuildings() {
-    if (this.focus && this.buildings && !(this.terrainEnabled && this.source?.terrain))
-      fadeToFocus(this.buildings.material, this.focus, FOCUS_FADE_M);
+    if (!this.focus || !this.buildings || (this.terrainEnabled && this.source?.terrain)) return;
+    // TASK-523 (tiles): a material that has it already takes the new box (its program keeps the
+    // uniforms it was compiled with).
+    const fade = this.buildings.material.userData.focusFade as
+      { focusBox: { value: Vector4 } } | undefined;
+    if (fade)
+      fade.focusBox.value.set(this.focus.minX, this.focus.minY, this.focus.maxX, this.focus.maxY);
+    else fadeToFocus(this.buildings.material, this.focus, FOCUS_FADE_M);
   }
+
+  /** The bridge piers, one instanced mesh (TASK-523 tiles: made again as tiles come and go). */
+  private addPiers(spots: NonNullable<Scene3D['geometry']>['piers']) {
+    const transform = new Object3D();
+    const piers = new InstancedMesh(
+      new BoxGeometry(1.2, 1, 1.2),
+      new MeshLambertMaterial({ color: PIER_COLOUR }),
+      spots.length,
+    );
+    this.pierSpots = spots;
+    spots.forEach((pier, i) => {
+      transform.position.set(pier.x, pier.base + pier.height / 2, pier.y);
+      transform.scale.set(1, pier.height, 1);
+      transform.updateMatrix();
+      piers.setMatrixAt(i, transform.matrix);
+    });
+    piers.castShadow = piers.receiveShadow = true;
+    piers.name = 'piers';
+    this.addFocused(piers);
+    // TASK-512: they show in the water.
+    reflect(piers);
+    this.piers = piers;
+    return piers;
+  }
+  private piers: InstancedMesh | undefined;
 
   /** The context's open ground: one ordered mesh (`groundMaterial`). */
   private addSurroundings(
@@ -2726,28 +3260,10 @@ export class Scene3D {
       geometry.context.ground.dispose();
       this.setSurroundings(this.surroundingsVisible, this.buildingsVisible);
     } else this.addSurroundings(geometry, wideGround, farWater);
+    this.addPiers(geometry.piers);
     const transform = new Object3D();
-    const piers = new InstancedMesh(
-      new BoxGeometry(1.2, 1, 1.2),
-      new MeshLambertMaterial({ color: PIER_COLOUR }),
-      geometry.piers.length,
-    );
-    this.pierSpots = geometry.piers;
-    geometry.piers.forEach((pier, i) => {
-      transform.position.set(pier.x, pier.base + pier.height / 2, pier.y);
-      transform.scale.set(1, pier.height, 1);
-      transform.updateMatrix();
-      piers.setMatrixAt(i, transform.matrix);
-    });
-    piers.castShadow = piers.receiveShadow = true;
-    this.addFocused(piers);
     // TASK-512: bridges, their piers and the buildings show in the water.
-    reflect(
-      piers,
-      this.buildings,
-      this.footbridges,
-      this.rail?.group.getObjectByName('rail-structures'),
-    );
+    reflect(this.buildings, this.footbridges, this.rail?.group.getObjectByName('rail-structures'));
     const poles = new InstancedMesh(
       new BoxGeometry(0.15, 6, 0.15),
       new MeshLambertMaterial({ color: 0x637773 }),
@@ -3086,7 +3602,7 @@ export class Scene3D {
         looks.model.lamps?.poolScale,
         undefined,
         undefined,
-        far && { points: far, hole: this.focus },
+        far && { points: far, hole: this.lampHole ?? this.focus },
       ] as const;
       let made: { value: LightGrid | undefined } | undefined;
       if (!this.focus) made = { value: lightGrid(...args) };
@@ -3118,7 +3634,7 @@ export class Scene3D {
       latest.season !== season ||
       latest.style !== style ||
       latest.treeLook !== this.treeLook ||
-      (this.extrasStale && !this.extrasBuild) ||
+      (this.extrasStale && !this.extrasBuild && !this.tilesMissingNear(centre)) ||
       Math.hypot(centre.x - latest.centre.x, centre.y - latest.centre.y) > 500
     ) {
       this.dropExtrasBuild();
@@ -3134,7 +3650,11 @@ export class Scene3D {
     }
     const build = this.extrasBuild;
     // TASK-523: not while the near square round a new aim builds (the last extras show).
-    if (build && !build.built && !(this.nearJob && this.styleExtras)) {
+    if (
+      build &&
+      !build.built &&
+      !((this.nearJob || this.tilesMissingNear(centre, NEAR_HALF_M)) && this.styleExtras)
+    ) {
       const start = performance.now();
       const built = advance(build.steps, 4);
       build.ms += performance.now() - start;
@@ -3512,19 +4032,30 @@ export class Scene3D {
     places.geometry.dispose();
     places.geometry = geometry.places = buildPlaces(city, rendered, geometry.heights, palette);
     // TASK-523: a place built round the camera draws its surroundings there only.
-    const focused = focusSource(rendered, this.focus);
     const previous = geometry.context;
-    previous.buildings.dispose();
-    previous.detailedBuildings.dispose();
-    const context = (geometry.context = buildMapContext(
-      city,
-      focused,
-      geometry.heights,
-      Boolean(rendered.terrain) || Boolean(this.focus),
-      palette,
-    ));
+    let context = previous;
+    if (this.tileOrigin) {
+      // TASK-523 (tiles): the tiles are built again in the new palette, nearest first.
+      for (const key of [...this.builtTiles.keys()]) this.removeTile(key);
+      if (this.tileJob) this.tileJob.steps.return(undefined as never);
+      this.tileJob = undefined;
+      this.tilesChanged(true);
+      this.canvas.dataset.complete = 'false';
+    } else {
+      const focused = focusSource(rendered, this.focus);
+      previous.buildings.dispose();
+      previous.detailedBuildings.dispose();
+      context = geometry.context = buildMapContext(
+        city,
+        focused,
+        geometry.heights,
+        Boolean(rendered.terrain) || Boolean(this.focus),
+        palette,
+      );
+    }
     const buildings = this.buildings!;
-    buildings.geometry = this.buildingDetails ? context.detailedBuildings : context.buildings;
+    if (!this.tileOrigin)
+      buildings.geometry = this.buildingDetails ? context.detailedBuildings : context.buildings;
     buildings.material.dispose();
     buildings.material = buildingMaterial(palette.buildings.window);
     buildings.material.side = DoubleSide;
@@ -3945,7 +4476,9 @@ export class Scene3D {
   }
   /** TASK-488: build the lowered water, add it and cut the ground's footprint. */
   private addWater(source: CityGeometry, palette: MapPalette) {
-    return this.attachWater(finish(this.waterSteps(source, palette, this.focus)));
+    return this.attachWater(
+      finish(this.waterSteps(source, palette, this.waterFocus ?? this.focus)),
+    );
   }
 
   /** The water of `source`, built a ring at a time (a refocus builds it while the old focus
@@ -5383,6 +5916,10 @@ export class Scene3D {
     this.swappedAt = undefined;
     this.city = undefined;
     this.renderedSource = undefined;
+    // TASK-523 (tiles): the pools' geometry went with the meshes that drew it.
+    this.dropTiles();
+    this.piers = undefined;
+    this.waterFocus = undefined;
     this.focus = undefined;
     this.geometry = undefined;
     this.rail = undefined;

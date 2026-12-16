@@ -1,5 +1,5 @@
 import Flatbush from 'flatbush';
-import { focusSource, inFocus, type Focus } from '../render/focus';
+import { focusSource, inFocus, nodesNear, roadsNear, type Focus } from '../render/focus';
 import { BufferGeometry, Color, Float32BufferAttribute, ShapeUtils, Vector2 } from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import {
@@ -156,6 +156,9 @@ export function* buildGeometrySteps(
   palette: MapPalette = mapPalettes.light,
   focus?: Focus,
   built?: ReturnType<typeof cityHeights>,
+  /** TASK-523 (tiles): a tile's build (`focus.own`) makes its streets, paint, buildings and piers
+   * alone; the place tints, airside and signals, the whole place's, are made once. */
+  tile = false,
 ) {
   city = paintedCity(city);
   let done = 0,
@@ -171,7 +174,7 @@ export function* buildGeometrySteps(
     landCrossings = new Floats();
   const flatAreas: Vec2[][] = [];
   const piers: { x: number; y: number; height: number; base: number }[] = [];
-  for (const road of city.roads) {
+  for (const road of roadsNear(city, focus)) {
     // TASK-523: on a large place most lie outside the focus; looking them over takes time too.
     if (++seen % 1024 === 0) yield 'roads';
     if (!inFocus(focus, road.surface)) continue;
@@ -215,7 +218,7 @@ export function* buildGeometrySteps(
   }
   const followsGround = (node: number) =>
     !!source.terrain && source.nodes[city.nodes[node]!.id]!.layer === 0;
-  for (const node of city.nodes) {
+  for (const node of nodesNear(city, focus)) {
     if (++seen % 1024 === 0) yield 'nodes';
     if (!inFocus(focus, [node.pos])) continue;
     if (++done % 16 === 0) yield 'nodes';
@@ -255,9 +258,11 @@ export function* buildGeometrySteps(
           quad(slabs, vertex(a, za), vertex(b, zb), vertex(b, zb - 0.8), vertex(a, za - 0.8));
         }
   }
-  const placeGeometry = yield* buildPlacesSteps(city, source, heights, palette);
+  const placeGeometry = tile
+    ? new BufferGeometry()
+    : yield* buildPlacesSteps(city, source, heights, palette);
   yield 'places-end';
-  const { heads, supports } = signalLayout(city, heights);
+  const { heads, supports } = tile ? { heads: [], supports: [] } : signalLayout(city, heights);
   yield 'signals';
   if (source.terrain)
     for (const part of [...heads, ...supports]) {
@@ -312,6 +317,7 @@ export function* buildGeometrySteps(
     omitContextGround,
     palette,
     whole,
+    focus?.own && ((points) => inFocus(focus, points)),
   );
   yield 'context-end';
   const surfaceGeometry = yield* terrainBufferSteps(surfaces, landSurfaces, true, flatAreas);
@@ -326,10 +332,15 @@ export function* buildGeometrySteps(
   // TASK-523 (Phase E): its normals in shares (a whole focus's slabs: 90 ms in one step).
   const slabGeometry = yield* bufferSteps(slabs);
   yield 'slabs';
-  const markings = yield* buildMarkingsSteps(city, source, heights, focus);
+  const markings = yield* buildMarkingsSteps(
+    city,
+    tile ? { ...source, airport: undefined } : source,
+    heights,
+    focus,
+  );
   yield 'markings-end';
   const crossingGeometry = terrainBuffer(crossings, landCrossings);
-  const airside = source.airport ? buildAirside(source, heights) : undefined;
+  const airside = source.airport && !tile ? buildAirside(source, heights) : undefined;
   return {
     context,
     surfaces: surfaceGeometry,
@@ -561,6 +572,7 @@ function* buildMapContextSteps(
   /** TASK-523: the place's whole source, round the camera: the footbridge model (canopies) is
    * made and cached on it, not on each focus's. */
   whole = source,
+  owns?: (points: readonly Vec2[]) => boolean,
 ) {
   // A stage is named by its first label (scene.ts `stagedSteps`): this one, before the work.
   yield 'canopies';
@@ -575,6 +587,7 @@ function* buildMapContextSteps(
     !!source.airport,
     true,
     roofRegion(source.country, source.geo?.origin),
+    owns,
   );
   if (source.terrain) context.ground = indexTerrain(context.ground);
   return context;

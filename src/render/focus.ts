@@ -1,3 +1,4 @@
+import Flatbush from 'flatbush';
 import type { Vec2 } from '../geo/vec2';
 import { detailBounds, type CompiledCity } from '../network';
 import type { ContextFeature } from '../schema';
@@ -12,12 +13,66 @@ import type { CityGeometry } from './types';
 export const FOCUS_HALF_M = 2000;
 export const FOCUS_MOVE_M = 1000;
 
-export interface Focus {
+export interface Box {
   minX: number;
   minY: number;
   maxX: number;
   maxY: number;
+}
+
+export interface Focus extends Box {
   centre: Vec2;
+  /** TASK-523 (tiles): a tile's own square. With it, `inFocus` keeps what this tile alone draws,
+   * the things whose box's middle lies in it (`owns`), while `focusSource` keeps all that meet
+   * the focus's wider box, which its things are built beside. */
+  own?: Box;
+}
+
+/** TASK-523 (tiles): the side of a tile of the focus. The focus is built a tile at a time, the
+ * nearest first; a move builds only the tiles it has not built (scene.ts). */
+export const TILE_M = 500;
+/** How far beyond its tile a tile's build looks at what its own things are built beside. */
+export const TILE_MARGIN_M = 250;
+
+/** Whether a thing whose box runs from (minX, minY) to (maxX, maxY) is `own`'s: its middle lies
+ * in it, its lower edges included and its upper not, so each thing is one tile's. */
+export function ownsBox(own: Box, minX: number, minY: number, maxX: number, maxY: number) {
+  const x = (minX + maxX) / 2,
+    y = (minY + maxY) / 2;
+  return x >= own.minX && x < own.maxX && y >= own.minY && y < own.maxY;
+}
+
+/** Tile (i, j) of the grid laid from `origin`. */
+export function tileBox(origin: Vec2, i: number, j: number): Box {
+  return {
+    minX: origin.x + i * TILE_M,
+    minY: origin.y + j * TILE_M,
+    maxX: origin.x + (i + 1) * TILE_M,
+    maxY: origin.y + (j + 1) * TILE_M,
+  };
+}
+
+/** The tiles whose middles lie in `box`: those of a focus round its centre. */
+export function tilesIn(origin: Vec2, box: Box): { i: number; j: number }[] {
+  const tiles: { i: number; j: number }[] = [];
+  const from = (v: number, o: number) => Math.ceil((v - o) / TILE_M - 0.5) || 0;
+  const to = (v: number, o: number) => Math.floor((v - o) / TILE_M - 0.5);
+  for (let j = from(box.minY, origin.y); j <= to(box.maxY, origin.y); j++)
+    for (let i = from(box.minX, origin.x); i <= to(box.maxX, origin.x); i++) tiles.push({ i, j });
+  return tiles;
+}
+
+/** The focus a tile is built in: its own square, and round it what its things are built beside. */
+export function tileFocus(origin: Vec2, i: number, j: number): Focus {
+  const own = tileBox(origin, i, j);
+  return {
+    minX: own.minX - TILE_MARGIN_M,
+    minY: own.minY - TILE_MARGIN_M,
+    maxX: own.maxX + TILE_MARGIN_M,
+    maxY: own.maxY + TILE_MARGIN_M,
+    centre: { x: (own.minX + own.maxX) / 2, y: (own.minY + own.maxY) / 2 },
+    own,
+  };
 }
 
 /** Where the focus is built round: for a low camera, its ground point moved toward its target by
@@ -57,9 +112,23 @@ export function detailFocus(city: CompiledCity): Focus | undefined {
   return { ...box, centre: { x: (box.minX + box.maxX) / 2, y: (box.minY + box.maxY) / 2 } };
 }
 
-/** Whether the box of `points` meets `focus` (always, without a focus; never, without points). */
+/** Whether the box of `points` meets `focus` (always, without a focus; never, without points);
+ * in a tile's (`Focus.own`), whether its middle lies in the tile. */
 export function inFocus(focus: Focus | undefined, points: Iterable<Vec2>): boolean {
   if (!focus) return true;
+  if (focus.own) {
+    let minX = Infinity,
+      minY = Infinity,
+      maxX = -Infinity,
+      maxY = -Infinity;
+    for (const p of points) {
+      if (p.x < minX) minX = p.x;
+      if (p.x > maxX) maxX = p.x;
+      if (p.y < minY) minY = p.y;
+      if (p.y > maxY) maxY = p.y;
+    }
+    return ownsBox(focus.own, minX, minY, maxX, maxY);
+  }
   let minX = Infinity,
     minY = Infinity,
     maxX = -Infinity,
@@ -100,23 +169,91 @@ function boxesOf(features: readonly ContextFeature[]) {
   return boxes;
 }
 
-/** `source` with only the context features that meet `focus` (as `inFocus` tests each). */
+/** An index of boxes (min x, min y, max x, max y each), made once per list. */
+function boxIndex(boxes: Float64Array) {
+  const count = boxes.length / 4;
+  const index = new Flatbush(Math.max(1, count));
+  for (let i = 0; i < count; i++)
+    index.add(boxes[i * 4]!, boxes[i * 4 + 1]!, boxes[i * 4 + 2]!, boxes[i * 4 + 3]!);
+  if (!count) index.add(0, 0, 0, 0);
+  index.finish();
+  return index;
+}
+
+/** The indices, in order, of the boxes that meet `box` (TASK-523 tiles: a tile's build looks at
+ * the few near it, not the whole place's). */
+function boxesMeeting(boxes: Float64Array, index: Flatbush, box: Box) {
+  const count = boxes.length / 4;
+  return index
+    .search(box.minX, box.minY, box.maxX, box.maxY)
+    .filter((i) => i < count)
+    .sort((a, b) => a - b);
+}
+
+const featureIndices = new WeakMap<readonly ContextFeature[], Flatbush>();
+
+/** `source` with only the context features that meet `focus` (as `inFocus` tests each, but for
+ * a tile's: all that meet its wider box), in their order. */
 export function focusSource(source: CityGeometry, focus: Focus | undefined): CityGeometry {
   if (!focus || !source.context) return source;
-  const boxes = boxesOf(source.context.features);
+  const features = source.context.features;
+  const boxes = boxesOf(features);
+  let index = featureIndices.get(features);
+  if (!index) featureIndices.set(features, (index = boxIndex(boxes)));
   return {
     ...source,
     context: {
       ...source.context,
-      features: source.context.features.filter(
-        (_, i) =>
-          boxes[i * 4]! <= focus.maxX &&
-          boxes[i * 4 + 2]! >= focus.minX &&
-          boxes[i * 4 + 1]! <= focus.maxY &&
-          boxes[i * 4 + 3]! >= focus.minY,
-      ),
+      features: boxesMeeting(boxes, index, focus).map((i) => features[i]!),
     },
   };
+}
+
+/** Whether a tile's focus draws `feature` (its middle in the tile; always, outside a tile's). */
+export function ownsFeature(focus: Focus | undefined, feature: ContextFeature) {
+  return !focus?.own || inFocus(focus, featurePoints(feature));
+}
+
+const roadIndices = new WeakMap<CompiledCity['roads'], { boxes: Float64Array; index: Flatbush }>();
+const nodeIndices = new WeakMap<CompiledCity['nodes'], { boxes: Float64Array; index: Flatbush }>();
+
+/** The city's roads whose surface meets `focus` (all, without one), in order: a tile's build
+ * looks at those near it only (`inFocus` decides which it draws). */
+export function roadsNear(city: CompiledCity, focus: Focus | undefined) {
+  if (!focus) return city.roads;
+  let entry = roadIndices.get(city.roads);
+  if (!entry) {
+    const boxes = new Float64Array(city.roads.length * 4);
+    city.roads.forEach((road, i) => {
+      let minX = Infinity,
+        minY = Infinity,
+        maxX = -Infinity,
+        maxY = -Infinity;
+      for (const p of road.surface) {
+        if (p.x < minX) minX = p.x;
+        if (p.x > maxX) maxX = p.x;
+        if (p.y < minY) minY = p.y;
+        if (p.y > maxY) maxY = p.y;
+      }
+      boxes.set([minX, minY, maxX, maxY], i * 4);
+    });
+    roadIndices.set(city.roads, (entry = { boxes, index: boxIndex(boxes) }));
+  }
+  return boxesMeeting(entry.boxes, entry.index, focus).map((i) => city.roads[i]!);
+}
+
+/** The city's nodes in `focus` (all, without one), in order. */
+export function nodesNear(city: CompiledCity, focus: Focus | undefined) {
+  if (!focus) return city.nodes;
+  let entry = nodeIndices.get(city.nodes);
+  if (!entry) {
+    const boxes = new Float64Array(city.nodes.length * 4);
+    city.nodes.forEach((node, i) =>
+      boxes.set([node.pos.x, node.pos.y, node.pos.x, node.pos.y], i * 4),
+    );
+    nodeIndices.set(city.nodes, (entry = { boxes, index: boxIndex(boxes) }));
+  }
+  return boxesMeeting(entry.boxes, entry.index, focus).map((i) => city.nodes[i]!);
 }
 
 /** The trees and street furniture of `placeDetails` that stand in `focus`. */

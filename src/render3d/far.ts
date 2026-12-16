@@ -29,6 +29,7 @@ import { buildingPieces, openRing, rectangle } from './roofs';
 import type { Terrain } from './terrain';
 import { groundTier, setGroundTier } from './ground-depth';
 import { finish, type Steps } from './steps';
+import { focusTilesGlsl, focusTilesUniforms } from './focus-tiles';
 
 /**
  * TASK-523: the far layer of a place built round the camera (render/focus.ts). Beyond the focus,
@@ -73,7 +74,7 @@ export interface FarLayer {
     farGuess: { value: number };
     farFlatRoof: { value: Color };
     farPitchedRoof: { value: Color };
-  };
+  } & typeof focusTilesUniforms;
   /** Buildings, of which with a ridge (guessed ones apart). */
   counts: { buildings: number; ridges: number; guessed: number };
 }
@@ -374,6 +375,7 @@ export function* buildFarLayerSteps(
       farGuess: { value: 0 },
       farFlatRoof: { value: new Color(palette.buildings.flatRoof) },
       farPitchedRoof: { value: new Color(palette.buildings.pitchedRoof) },
+      ...focusTilesUniforms,
     },
     counts,
   };
@@ -429,10 +431,12 @@ export function farRoadMaterial(far: FarLayer) {
       );
     shader.fragmentShader =
       'uniform vec4 farFocus; varying vec2 vFarGround;\n' +
+      focusTilesGlsl +
       shader.fragmentShader.replace(
         '#include <clipping_planes_fragment>',
         `#include <clipping_planes_fragment>
-          if (all(greaterThan(vFarGround, farFocus.xy)) && all(lessThan(vFarGround, farFocus.zw)))
+          if (all(greaterThan(vFarGround, farFocus.xy)) && all(lessThan(vFarGround, farFocus.zw)) &&
+            cfTileIn(vFarGround) > 0.5)
             discard;`,
       );
   };
