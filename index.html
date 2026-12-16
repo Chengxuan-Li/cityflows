@@ -10,7 +10,8 @@
     />
     <script>
       // TASK-530: the front page, or the app when the address opens a city (`?city=`; `?debug` and
-      // `?hints` open the app too, as before). src/site/entry.ts reads `data-app`.
+      // `?hints` open the app too, as before, and TASK-547's `?lab=`). src/site/entry.ts reads
+      // `data-app`.
       {
         const query = new URLSearchParams(location.search);
         // The remembered light/dark choice (src/site/theme.ts), before the first paint.
@@ -21,7 +22,7 @@
           // Storage blocked: follow the system.
         }
         if (theme !== 'light' && theme !== 'dark') theme = null;
-        if (['city', 'debug', 'hints'].some((name) => query.has(name))) {
+        if (['city', 'debug', 'hints', 'lab'].some((name) => query.has(name))) {
           document.documentElement.dataset.app = '';
           document.title = 'CityFlows';
           // TASK-531: the app's interface follows the same switch (src/ui/appearance-store.ts).

@@ -11,6 +11,7 @@ import type { Route } from '../routing';
 import type { LaneId } from '../schema';
 import { DEFAULT_SIM_PARAMS } from '../sim/params';
 import { useAppStore, type Session } from './store';
+import { view3D } from './view3d';
 import { createDrawRoadTool } from './tools/draw-road';
 import { createAirsideTool } from './tools/airside';
 import { createTransitTool } from './tools/transit';
@@ -528,7 +529,11 @@ export function MapView() {
           const scene3D = await import('../render3d/scene');
           parts = scene3D.cityParts;
           // The frame loop passes the terrain layer with the first setCity (TASK-115).
-          if (!signal.aborted) three = new scene3D.Scene3D(canvas3D);
+          if (!signal.aborted) {
+            three = new scene3D.Scene3D(canvas3D);
+            view3D.scene = three;
+            view3D.area = area;
+          }
         } catch (error) {
           if (!signal.aborted) {
             failed3D = getState().session?.editor ?? null;
@@ -1243,6 +1248,7 @@ export function MapView() {
       cancelAnimationFrame(animation);
       scene?.destroy();
       three?.destroy();
+      if (view3D.scene === three) view3D.scene = null;
     };
   }, []);
 
