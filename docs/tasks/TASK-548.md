@@ -73,3 +73,7 @@ full-screen loading screen; a reload reloads; the trees switch draws trees; noth
 - Dev servers in other worktrees share `node_modules/.vite` through the `node_modules` junction and re-optimise it
   whenever their root differs ("Re-optimizing dependencies because vite config has changed"); the probes here ran
   with a cache of their own. A page from another server kept working through it, F5 included.
+- Tiers (2026-12-15, this machine): `npm run check` green (unit 432 files, 3,167 tests); `test:city` 105 files, 500
+  tests; `test:traffic:light` 5 tests and 1 expected fail; `test:e2e:light` 86 passed, 1 skipped, 1 failed:
+  `gate1-save` (phase green 25 s after reopen, 5 s expected), which fails the same way on TASK-547's code here and
+  passes on its CI run.
