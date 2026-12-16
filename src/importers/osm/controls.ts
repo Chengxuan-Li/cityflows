@@ -7,7 +7,25 @@ import { generateGroupSignalProgram, generateSignalProgram } from '../../network
 import type { OsmData } from './parse';
 
 export function isControlJunction(id: string, roads: Road[]): boolean {
-  const incident = roads.filter((r) => r.from === id || r.to === id);
+  return controlJunctionAt(
+    id,
+    roads.filter((r) => r.from === id || r.to === id),
+  );
+}
+
+/** TASK-523: the control junctions among `ids`, with the roads at each node found once. */
+export function controlJunctions(ids: readonly string[], roads: readonly Road[]): Set<string> {
+  const at = new Map<string, Road[]>();
+  for (const road of roads)
+    for (const id of road.from === road.to ? [road.from] : [road.from, road.to]) {
+      const list = at.get(id);
+      if (list) list.push(road);
+      else at.set(id, [road]);
+    }
+  return new Set(ids.filter((id) => controlJunctionAt(id, at.get(id) ?? [])));
+}
+
+function controlJunctionAt(id: string, incident: Road[]): boolean {
   const degree = new Set(incident.map((r) => (r.from === id ? r.to : r.from))).size;
   return (
     degree >= 3 ||
@@ -32,7 +50,7 @@ export function captureControls(city: City, roads: Road[], signals: string[]) {
       osmIds: [...n.provenance.osmIds!],
       control: signalIds.has(n.id) ? ('signal' as const) : n.control,
     }));
-  const junctions = new Set(Object.keys(city.nodes).filter((id) => isControlJunction(id, roads)));
+  const junctions = controlJunctions(Object.keys(city.nodes), roads);
   for (const source of sources) {
     if (junctions.has(source.id)) continue;
     city.nodes[source.id]!.control = 'uncontrolled';
@@ -58,7 +76,7 @@ export function relocateControls(
   representatives: Map<string, string>,
 ): string[] {
   const roads = Object.values(city.roads);
-  const junctions = new Set(Object.keys(city.nodes).filter((id) => isControlJunction(id, roads)));
+  const junctions = controlJunctions(Object.keys(city.nodes), roads);
   const representative = (id: string) => representatives.get(id) ?? id;
   const signals = new Set<string>();
   const priority = ['uncontrolled', 'yield', 'stop', 'signal'];
@@ -205,7 +223,16 @@ export function addGroupSignal(
   group.provenance.inferred!.push('signal');
 }
 
+/** TASK-523: read once per extract (every signal asked, scanning every element each time). */
+const turnOnRedOf = new WeakMap<OsmData, { value: boolean | undefined }>();
 function turnOnRed(data?: OsmData): boolean | undefined {
+  if (!data) return readTurnOnRed(data);
+  let found = turnOnRedOf.get(data);
+  if (!found) turnOnRedOf.set(data, (found = { value: readTurnOnRed(data) }));
+  return found.value;
+}
+
+function readTurnOnRed(data?: OsmData): boolean | undefined {
   const countries = new Set(
     [...(data?.node ?? []), ...(data?.way ?? []), ...(data?.relation ?? [])].flatMap(({ tag }) => {
       const country =
@@ -236,11 +263,16 @@ export function markRoundaboutEntries(city: City, data: OsmData): void {
       .filter((r) => ring.has(r.id))
       .map((r) => r.to),
   );
+  const into = new Map<string, string[]>();
+  for (const r of Object.values(city.roads))
+    if (entries.has(r.to) && !ring.has(r.id)) {
+      const list = into.get(r.to);
+      if (list) list.push(r.id);
+      else into.set(r.to, [r.id]);
+    }
   for (const id of entries) {
     const node = city.nodes[id]!;
-    const minor = Object.values(city.roads)
-      .filter((r) => r.to === id && !ring.has(r.id))
-      .map((r) => r.id);
+    const minor = into.get(id) ?? [];
     if (!minor.length || node.control === 'signal') continue;
     node.control = 'yield';
     node.minorRoads = minor;
@@ -252,11 +284,15 @@ export function markRoundaboutEntries(city: City, data: OsmData): void {
  * and to cars arriving together from the side the circulating traffic comes from,
  * `CNode.miniRoundabout`). A signal keeps its program. */
 export function markMiniRoundabouts(city: City): void {
+  const into = new Map<string, string[]>();
+  for (const r of Object.values(city.roads)) {
+    const list = into.get(r.to);
+    if (list) list.push(r.id);
+    else into.set(r.to, [r.id]);
+  }
   for (const node of Object.values(city.nodes)) {
     if (!node.provenance.inferred?.includes(MINI_ROUNDABOUT) || node.control === 'signal') continue;
-    const entries = Object.values(city.roads)
-      .filter((r) => r.to === node.id)
-      .map((r) => r.id);
+    const entries = into.get(node.id) ?? [];
     if (!entries.length) continue;
     node.control = 'yield';
     node.minorRoads = entries;

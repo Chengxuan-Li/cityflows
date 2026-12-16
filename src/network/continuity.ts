@@ -184,6 +184,24 @@ export function defaultSlice(
 /** TASK-348: the most a one-way road may turn into the two-way street it continues. */
 const ONE_WAY_TURN = Math.PI / 18;
 
+/** TASK-523: the roads from or to each node, in road order, found once per road list (the compiled
+ * roads' ends do not change), not by a scan of every road per node. */
+const incidence = new WeakMap<readonly CRoad[], Map<number, CRoad[]>>();
+function incidentAt(roads: readonly CRoad[], node: number): CRoad[] {
+  let byNode = incidence.get(roads);
+  if (!byNode) {
+    byNode = new Map();
+    for (const road of roads)
+      for (const n of road.from === road.to ? [road.from] : [road.from, road.to]) {
+        const list = byNode.get(n);
+        if (list) list.push(road);
+        else byNode.set(n, [road]);
+      }
+    incidence.set(roads, byNode);
+  }
+  return [...(byNode.get(node) ?? [])];
+}
+
 /** Movement topology determines eligibility; road geometry orders physical branch slices. */
 export function continuationLayout(
   nodes: CNode[],
@@ -212,7 +230,7 @@ export function continuationLayout(
       legal.some((m) => !['through', 'merge', 'diverge'].includes(m.turn))
     )
       continue;
-    const incident = roads.filter((r) => r.from === node.idx || r.to === node.idx);
+    const incident = incidentAt(roads, node.idx);
     const remaining = new Set(incident.map((r) => r.idx));
     const components: CRoad[][] = [];
     while (remaining.size) {
@@ -559,7 +577,7 @@ export function continuationLayout(
 }
 
 function cutAt(node: CNode, roads: CRoad[], road: CRoad): number {
-  const incident = roads.filter((r) => r.from === node.idx || r.to === node.idx);
+  const incident = incidentAt(roads, node.idx);
   return node.setbacks[incident.indexOf(road)]!;
 }
 
@@ -684,7 +702,7 @@ function plainChain(
     const start = chain.starts.at(-1)!;
     if (ends[last.idx]![downstream ? 'end' : 'start'] && !plain.has(far.idx))
       return { chain, room: start + lengthOf(last) / 2 };
-    const incident = roads.filter((r) => r.from === far.idx || r.to === far.idx);
+    const incident = incidentAt(roads, far.idx);
     const next = incident.find((r) => r !== last);
     const source = next && sources[next.idx]!;
     if (
@@ -1110,8 +1128,12 @@ function sideBySide(
   side: 'left' | 'right',
 ) {
   if (node.control !== 'uncontrolled') return;
-  const incoming = roads.filter((r) => r.to === node.idx && r.from !== node.idx);
-  const outgoing = roads.filter((r) => r.from === node.idx && r.to !== node.idx);
+  const incoming = incidentAt(roads, node.idx).filter(
+    (r) => r.to === node.idx && r.from !== node.idx,
+  );
+  const outgoing = incidentAt(roads, node.idx).filter(
+    (r) => r.from === node.idx && r.to !== node.idx,
+  );
   const split = incoming.length === 1 && outgoing.length > 1;
   if (!split && !(outgoing.length === 1 && incoming.length > 1)) return;
   const trunk = (split ? incoming : outgoing)[0]!;
@@ -1143,7 +1165,7 @@ function sideBySide(
     for (;;) {
       const last = chain.roads.at(-1)!;
       const far = nodes[split ? last.to : last.from]!;
-      const incident = roads.filter((r) => r.from === far.idx || r.to === far.idx);
+      const incident = incidentAt(roads, far.idx);
       chain.junction = !pairs.has(far.idx) && cutAt(far, roads, last) > 0;
       const farEnd = ends[last.idx]![split ? 'end' : 'start'];
       if (farEnd) {
