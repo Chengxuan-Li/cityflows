@@ -158,3 +158,30 @@ it('says why a city without stops has no bus lines (TASK-453)', async () => {
   expect(state().session!.project.city).toBe(city);
   expect(state().run!.stale).toBe(false);
 });
+
+it('replaces a project in place: no loading screen, no preview, the old engine ends (TASK-548)', async () => {
+  vi.stubGlobal('Worker', FakeWorker);
+  vi.stubGlobal('window', { matchMedia: () => ({ matches: false }) });
+  const { useAppStore } = await import('./store');
+  useAppStore.setState({ viewMode: '3d' });
+  const result = await bundledProject('signalApproach');
+  if (!result.ok) throw new Error(result.error);
+  await useAppStore.getState().loadProject(result.project);
+  // No map here to draw it: the first open ends as it does once the 3D view draws.
+  useAppStore.getState().dismissOpening();
+  const before = useAppStore.getState().session!;
+  const created = FakeWorker.created.length;
+  const seen: unknown[] = [];
+  const stop = useAppStore.subscribe((state) => {
+    if (state.opening || state.preview) seen.push(state.opening ?? state.preview);
+  });
+  await useAppStore.getState().replaceProject(result.project);
+  stop();
+  const after = useAppStore.getState().session!;
+  expect(seen).toEqual([]);
+  expect(after).not.toBe(before);
+  expect(after.keepView).toBe(true);
+  expect(FakeWorker.created).toHaveLength(created + 1);
+  expect(FakeWorker.created.at(-2)!.terminated).toBe(true);
+  expect(FakeWorker.created.at(-1)!.terminated).toBe(false);
+});
