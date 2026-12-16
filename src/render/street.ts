@@ -22,7 +22,7 @@ import { busLabels } from './marking-geometry';
 import type { CityGeometry } from './types';
 import { placeTreesParts, type placeTrees, type Tree } from './vegetation';
 import { paintedCity } from './road-paint';
-import { stripsOn } from './strip-geometry';
+import { stripsOn } from '../network/strips';
 
 export interface StreetLamp {
   road?: number;

@@ -16,6 +16,28 @@ import { crossingSpan } from './crossings';
 import { gradeProfiles, laneHeightAt, levelClearanceM } from './heights';
 import type { CLane, CompiledCity, CParking, CParkingSpace, CStrip } from './types';
 
+const stripsByRoad = new WeakMap<
+  CompiledCity,
+  { strips: readonly CStrip[]; count: number; byRoad: Map<string, CStrip[]> }
+>();
+/** TASK-523: a road's parking strips on one side, in the city's order: indexed once per city
+ * (again if strips were added since) rather than filtered from every strip per road. Callers
+ * never change the list. */
+export function stripsOn(city: CompiledCity, road: number, side: 'left' | 'right'): CStrip[] {
+  const strips = city.strips ?? [];
+  let found = stripsByRoad.get(city);
+  if (!found || found.strips !== strips || found.count !== strips.length) {
+    const byRoad = new Map<string, CStrip[]>();
+    for (const strip of strips) {
+      const key = `${strip.road}:${strip.side}`;
+      if (!byRoad.has(key)) byRoad.set(key, []);
+      byRoad.get(key)!.push(strip);
+    }
+    stripsByRoad.set(city, (found = { strips, count: strips.length, byRoad }));
+  }
+  return found.byRoad.get(`${road}:${side}`) ?? [];
+}
+
 export const stripPitch = (layout: ParkingLayout) =>
   layout === 'parallel' ? 5.5 : layout === 'angled' ? 2.8 : 2.5;
 export const stripWidth = (layout: ParkingLayout) =>

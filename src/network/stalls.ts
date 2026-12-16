@@ -324,15 +324,30 @@ export function generateStalls(city: City, compiled: CompiledCity): CLot[] {
               box.minX <= maxX && box.maxX >= minX && box.minY <= maxY && box.maxY >= minY,
           ),
       ];
-      const junctions = compiled.nodes.filter(
-        (node) =>
-          (lot.entries ?? []).includes(node.id) ||
-          new Set(
-            (lot.aisles ?? [])
-              .filter((r) => city.roads[r]?.from === node.id || city.roads[r]?.to === node.id)
-              .map((r) => city.roads[r]!.streetGroupId ?? r),
-          ).size > 1,
-      );
+      // TASK-523: only the lot's entries and its aisles' ends can qualify; those nodes, in index
+      // order, not every node of the city per lot.
+      const ends = new Set<number>();
+      for (const id of [
+        ...(lot.entries ?? []),
+        ...(lot.aisles ?? []).flatMap((r) =>
+          city.roads[r] ? [city.roads[r].from, city.roads[r].to] : [],
+        ),
+      ]) {
+        const at = compiled.index.node.get(id);
+        if (at !== undefined) ends.add(at);
+      }
+      const junctions = [...ends]
+        .sort((a, b) => a - b)
+        .map((i) => compiled.nodes[i]!)
+        .filter(
+          (node) =>
+            (lot.entries ?? []).includes(node.id) ||
+            new Set(
+              (lot.aisles ?? [])
+                .filter((r) => city.roads[r]?.from === node.id || city.roads[r]?.to === node.id)
+                .map((r) => city.roads[r]!.streetGroupId ?? r),
+            ).size > 1,
+        );
       // TASK-432: a junction inside the lot is one of its own aisles (or its drive): its outline,
       // with the aisle's small curb (`LOT_CURB_RADIUS_M`), is the clearance, and bays stand up to
       // its corners. An aisle cut at a private drive's kerb inside the lot has no outline there;

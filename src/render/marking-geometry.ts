@@ -68,7 +68,7 @@ import {
   transitionLanes,
   transitionAt,
 } from './road-paint';
-import { stripsOn } from './strip-geometry';
+import { stripsOn } from '../network/strips';
 import type { CityGeometry } from './types';
 
 export type MarkingSource = CrossingSource & Pick<CityGeometry, 'country'>;
@@ -2201,12 +2201,7 @@ export function junctionGuides(
       lines.push({ kind: 'centre', line });
   // The junction outline may stop short of a capped road end (TASK-074); keep only the parts
   // of each dash that lie on the junction or on one of its roads.
-  const rings = [
-    node.outline,
-    ...city.roads
-      .filter((road) => road.from === node.idx || road.to === node.idx)
-      .map((road) => road.surface),
-  ]
+  const rings = [node.outline, ...nodeRoads(city, node).map((road) => road.surface)]
     .filter((ring) => ring.length > 2)
     .map((ring) => [...ring, ring[0]!]);
   const inside = (p: Vec2) => rings.some((ring) => pointInPolygon(p, ring, 0.05));
