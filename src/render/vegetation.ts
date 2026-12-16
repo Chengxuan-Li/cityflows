@@ -446,7 +446,7 @@ export function* placeTreesSteps(
       !feature.rings.some((r) => rings.away(r, tree.pos) < tree.crownM / 2);
     if (type.cover) {
       const before = generated;
-      placeCover(feature.rings, type.cover, rng, fits, (tree, spacing, floor) => {
+      yield* placeCoverSteps(feature.rings, type.cover, rng, fits, (tree, spacing, floor) => {
         if (generated >= 60000) {
           capped = true;
           return 'stop';
@@ -508,13 +508,20 @@ export function plantAt(pos: Vec2, plant: Plant, rng: ReturnType<typeof createRa
 
 /** Plants of `cover` over `rings` (land-cover.ts `Cover`): candidates are drawn by `rng`, kept where
  * `fits`, and handed to `add` with their spacing until it says `stop`. */
-export function placeCover(
+export function placeCover(...args: Parameters<typeof placeCoverSteps>) {
+  const steps = placeCoverSteps(...args);
+  while (!steps.next().done);
+}
+
+/** `placeCover` a piece at a time (a wood's thousands of candidates take some hundred
+ * milliseconds), yielding every `coverStep` candidates: the same plants in the same order. */
+export function* placeCoverSteps(
   rings: Vec2[][],
   cover: Cover,
   rng: ReturnType<typeof createRandom>,
   fits: (tree: Tree) => boolean,
   add: (tree: Tree, spacing: number, floor: number) => boolean | 'stop',
-) {
+): Generator<undefined, void> {
   const outer = rings[0]!;
   const area = ringArea(outer) - rings.slice(1).reduce((sum, r) => sum + ringArea(r), 0);
   if (cover.kind === 'rows') {
@@ -535,8 +542,10 @@ export function placeCover(
       v1 = Math.max(v1, b);
     }
     const spacing = Math.min(cover.rowM, cover.alongM) * 0.6;
+    let cells = 0;
     for (let b = v0 + cover.rowM / 2; b < v1; b += cover.rowM)
       for (let a = u0 + cover.alongM / 2; a < u1; a += cover.alongM) {
+        if (++cells % coverStep === 0) yield;
         // Gaps: a plant missing now and then, a few in a run where the noise is low.
         const missing = rng.next() < cover.gaps;
         const ja = rng.uniform(-cover.jitterM, cover.jitterM),
@@ -563,6 +572,7 @@ export function placeCover(
   const spacing = cover.kind === 'scatter' ? Math.sqrt(cover.m2) * 0.7 : cover.spacingM;
   let placed = 0;
   for (let attempt = 0; placed < target && attempt < Math.min(target, 60000) * 40; attempt++) {
+    if (attempt % coverStep === coverStep - 1) yield;
     const pos = { x: rng.uniform(x0, x1), y: rng.uniform(y0, y1) };
     // Clusters: kept where two octaves of noise are high, so thickets with clearings between.
     if (cover.kind === 'clusters') {
@@ -579,6 +589,9 @@ export function placeCover(
     if (added) placed++;
   }
 }
+
+/** How many candidates `placeCover` tries between its yields. */
+const coverStep = 2000;
 
 export type Surface = 'grass' | 'meadow' | 'forest' | 'pavement' | 'asphalt';
 export function groundSurface(feature: Area): Surface | undefined {

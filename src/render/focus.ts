@@ -76,14 +76,45 @@ export function inFocus(focus: Focus | undefined, points: Iterable<Vec2>): boole
 const featurePoints = (f: ContextFeature): Iterable<Vec2> =>
   f.kind === 'area' ? f.rings[0]! : f.kind === 'line' ? f.line : [f.pos];
 
-/** `source` with only the context features that meet `focus`. */
+/** Each feature's box (min x, min y, max x, max y), once per feature list: a refocus filters a
+ * region's features several times (TASK-523), and walking every point of each was half a second. */
+const featureBoxes = new WeakMap<readonly ContextFeature[], Float64Array>();
+function boxesOf(features: readonly ContextFeature[]) {
+  let boxes = featureBoxes.get(features);
+  if (boxes) return boxes;
+  boxes = new Float64Array(features.length * 4);
+  for (let i = 0; i < features.length; i++) {
+    let minX = Infinity,
+      minY = Infinity,
+      maxX = -Infinity,
+      maxY = -Infinity;
+    for (const p of featurePoints(features[i]!)) {
+      if (p.x < minX) minX = p.x;
+      if (p.x > maxX) maxX = p.x;
+      if (p.y < minY) minY = p.y;
+      if (p.y > maxY) maxY = p.y;
+    }
+    boxes.set([minX, minY, maxX, maxY], i * 4);
+  }
+  featureBoxes.set(features, boxes);
+  return boxes;
+}
+
+/** `source` with only the context features that meet `focus` (as `inFocus` tests each). */
 export function focusSource(source: CityGeometry, focus: Focus | undefined): CityGeometry {
   if (!focus || !source.context) return source;
+  const boxes = boxesOf(source.context.features);
   return {
     ...source,
     context: {
       ...source.context,
-      features: source.context.features.filter((f) => inFocus(focus, featurePoints(f))),
+      features: source.context.features.filter(
+        (_, i) =>
+          boxes[i * 4]! <= focus.maxX &&
+          boxes[i * 4 + 2]! >= focus.minX &&
+          boxes[i * 4 + 1]! <= focus.maxY &&
+          boxes[i * 4 + 3]! >= focus.minY,
+      ),
     },
   };
 }
