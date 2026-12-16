@@ -167,17 +167,25 @@ function derive(city: CompiledCity) {
       : [lanes(city.places[place]!.connectorsOut)];
   };
   // TASK-523: what a car reaches from public lanes (zone -1) is the same from every lane of one
-  // strongly connected part of them: `leaves` and `reachable` search once a part, not once a
-  // facility or lane (the Lübeck region searched its 200,000 lanes for each of 30,000 facilities).
-  const publicPart = strongParts(forward, (lane) => zone[lane] === -1);
-  const fromPart = new Map<number, Uint8Array>();
-  const reachForward = (seeds: number[]) => {
-    const part = seeds.length ? publicPart[seeds[0]!]! : -1;
-    if (part < 0 || seeds.some((lane) => publicPart[lane] !== part)) return reach(seeds, forward);
-    let reached = fromPart.get(part);
-    if (!reached) fromPart.set(part, (reached = reach(seeds, forward)));
-    return reached;
+  // strongly connected part of them: a search from lanes all in one part runs once a part, not
+  // once a place, facility or lane (the Lübeck region searched its 39,000 lanes for each of
+  // 30,000 facilities, and again for each trip's origin). A graph and its reverse have the same
+  // parts, so the arrivals' search (`routedBack`) shares the routes' parts.
+  const isPublic = (lane: number) => zone[lane] === -1;
+  const shared = (edges: number[][], part: Int32Array) => {
+    const fromPart = new Map<number, Uint8Array>();
+    return (seeds: number[]) => {
+      const first = seeds.length ? part[seeds[0]!]! : -1;
+      if (first < 0 || seeds.some((lane) => part[lane] !== first)) return reach(seeds, edges);
+      let reached = fromPart.get(first);
+      if (!reached) fromPart.set(first, (reached = reach(seeds, edges)));
+      return reached;
+    };
   };
+  const routedPart = strongParts(routed, isPublic);
+  const reachForward = shared(forward, strongParts(forward, isPublic)),
+    reachRouted = shared(routed, routedPart),
+    reachRoutedBack = shared(routedBack, routedPart);
   const departures = new Map<number, Uint8Array>(),
     arrivals = new Map<number, Uint8Array>(),
     onward = new Map<string, Uint8Array>(),
@@ -193,7 +201,7 @@ function derive(city: CompiledCity) {
      * stands. */
     served(from: number, to: number, fromHome = false) {
       if (gateway(city.places[from]!)) {
-        const reached = memo(departures, from, () => reach(exitLanes(city.places[from]!), routed));
+        const reached = memo(departures, from, () => reachRouted(exitLanes(city.places[from]!)));
         return touches(city.places[to]!, 'connectorsIn', reached);
       }
       // TASK-351: when the public network splits inside the map (Zurich: Kloten and the airport
@@ -203,14 +211,14 @@ function derive(city: CompiledCity) {
       if (!gateway(city.places[to]!)) {
         const reaches = (lanes: () => number[], key: string) => {
           let reached = onward.get(key);
-          if (!reached) onward.set(key, (reached = reach(lanes(), routed)));
+          if (!reached) onward.set(key, (reached = reachRouted(lanes())));
           return touches(city.places[to]!, 'connectorsIn', reached);
         };
         if (fromHome)
           return homeStands(from).every((stand, i) => reaches(() => stand, `${from}:${i}`));
         return reaches(() => exitLanes(city.places[from]!), `${from}`);
       }
-      const reached = memo(arrivals, to, () => reach(entryLanes(city.places[to]!), routedBack));
+      const reached = memo(arrivals, to, () => reachRoutedBack(entryLanes(city.places[to]!)));
       if (fromHome) return homeStands(from).every((stand) => stand.some((lane) => reached[lane]));
       return touches(city.places[from]!, 'connectorsOut', reached);
     },
@@ -234,7 +242,7 @@ function derive(city: CompiledCity) {
     },
     /** Whether a car on any of `lanes` can reach a facility the place's cars could park at. */
     reachesParking(lanes: number[], place: number) {
-      const reached = reach(lanes, forward);
+      const reached = reachForward(lanes);
       return facilitySets(city.places[place]!).some((list) =>
         list.some((f) => f.connectorsIn.some((c) => reached[city.connectors[c]!.lane])),
       );
