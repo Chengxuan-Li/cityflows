@@ -2,8 +2,7 @@ import type { CompiledCity } from '../network';
 import { createGraphCache } from '../routing/graph';
 import { vehicleClasses, type VehicleClass } from '../schema';
 import { parkingConnectorPermitted } from '../network/parking';
-import { circulationCore } from '../network/parking-egress';
-import { zoneReach } from '../network/zones';
+import { zoneThresholds } from '../network/parking-egress';
 
 const graphFor = createGraphCache();
 const cache = new WeakMap<CompiledCity, Map<string, ReturnType<typeof derive>>>();
@@ -38,55 +37,16 @@ function derive(
   const incoming = city.lanes.map((): number[] => []);
   for (let from = 0; from < outgoing.length; from++)
     for (const to of outgoing[from]!) incoming[to]!.push(from);
-  const coreFor = (allowed: boolean[]) => circulationCore(city, outgoing, incoming, allowed);
-
-  const byZone = new Map<number, Float64Array>();
-  function latest(zone: number) {
-    let result = byZone.get(zone);
-    if (result) return result;
-    const near = zoneReach(city, kind)[zone] ?? [];
-    const allowed = city.lanes.map((lane) => {
-      if (!lane.allowed.includes(vehicleClass)) return false;
-      const road = city.roads[lane.road]!,
-        access = road.access[kind];
-      return (
-        access === 'yes' ||
-        (access === 'delivery' && delivery) ||
-        ((access === 'private' || access === 'destination') && near.includes(road.zone[kind]!))
-      );
-    });
-    // Classes/zones with identical permissions have the same movement graph and thresholds.
-    const key = `${changeDistanceM}:${allowed.map(Number).join('')}`;
-    const cached = shared!.get(key);
-    if (cached) {
-      byZone.set(zone, cached);
-      return cached;
-    }
-    const core = coreFor(allowed);
-    result = new Float64Array(city.lanes.length).fill(-Infinity);
-    const queue = core.slice();
-    for (const lane of core) result[lane] = city.lanes[lane]!.lengthM;
-    const extend = (from: number, station: number) => {
-      if (station >= 0 && station > result![from]! && allowed[from]) {
-        result![from] = station;
-        queue.push(from);
-      }
-    };
-    for (let head = 0; head < queue.length; head++) {
-      const to = queue[head]!,
-        lane = city.lanes[to]!;
-      for (const from of incoming[to]!) extend(from, city.lanes[from]!.lengthM);
-      for (const from of [lane.left, lane.right])
-        if (from !== -1)
-          extend(
-            from,
-            Math.min(result[to]!, lane.lengthM, city.lanes[from]!.lengthM) - changeDistanceM,
-          );
-    }
-    byZone.set(zone, result);
-    shared!.set(key, result);
-    return result;
-  }
+  // TASK-523: each zone's thresholds grow from the base's (`zoneThresholds`), not afresh.
+  const { latest } = zoneThresholds(
+    city,
+    outgoing,
+    incoming,
+    vehicleClass,
+    delivery,
+    changeDistanceM,
+    shared,
+  );
   const connectors = Uint8Array.from(city.connectors, (c) => {
     const road = city.roads[city.lanes[c.lane]!.road]!;
     return Number(
