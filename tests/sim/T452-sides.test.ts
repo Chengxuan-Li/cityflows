@@ -215,7 +215,7 @@ test('T452 a bus that slides into a bay and out of it is drawn on its way there'
       const snapshot = engine.snapshot();
       poses.update(snapshot);
       if (snapshot.count && snapshot.lateralM[0] !== 0)
-        offsets.push(poses.at(0, 0).y - snapshot.y[0]!);
+        offsets.push(poses.snapshotPose(0, 0, { x: 0, y: 0, heading: 0 }).y - snapshot.y[0]!);
     }
     const far = side === 'right' ? Math.max(...offsets) : Math.min(...offsets);
     expect(Math.abs(far)).toBeGreaterThan(2.5);

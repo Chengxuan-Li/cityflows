@@ -197,6 +197,7 @@ export class Scene3D {
   private readonly demand = new FrameDemand();
   private readonly invalidate = this.demand.invalidate;
   private vehicleAgeS = 0;
+  private roadVehicleAgeS = 0;
   private colourByClass = false;
   private readonly renderer: WebGLRenderer;
   private readonly camera = new PerspectiveCamera(45, 1, 0.2, 50000);
@@ -2058,8 +2059,8 @@ export class Scene3D {
     };
   }
   vehicleToScreen(id: number) {
-    const index =
-      this.vehicles.poses.snapshot?.id.subarray(0, this.vehicles.mesh.count).indexOf(id) ?? -1;
+    // TASK-523: null for a car the last frame did not draw (far outside the view).
+    const index = this.vehicles.instanceOf(id);
     return index < 0
       ? null
       : vehicleScreenPoint(
@@ -2098,7 +2099,7 @@ export class Scene3D {
       this.canvas.clientWidth,
       this.canvas.clientHeight,
     );
-    if (index !== null) return { kind: 'vehicle', id: this.vehicles.poses.snapshot!.id[index]! };
+    if (index !== null) return { kind: 'vehicle', id: this.vehicles.idAt(index) };
     const walker =
       this.pedestrians && this.walkers.mesh.count
         ? pickVehicle3D(
@@ -2209,24 +2210,32 @@ export class Scene3D {
     this.followFrom = at.clone();
   }
 
-  render(elapsedS: number, timeS: number, playing: boolean) {
+  /** `motionTimeS` (TASK-523): the moment the moving things are shown at, between snapshots. */
+  render(elapsedS: number, timeS: number, playing: boolean, motionTimeS = timeS) {
     const renderStart = performance.now();
     this.controls.update();
     this.setSignals(timeS);
-    if (this.city?.rail && this.trains && this.railVisible && this.trainTimeS !== timeS) {
+    // Timetabled trains at the shown moment, so they glide between the clock's ticks.
+    const trainTimeS = playing ? motionTimeS : timeS;
+    if (this.city?.rail && this.trains && this.railVisible && this.trainTimeS !== trainTimeS) {
       const snapshot = this.vehicles.poses.snapshot;
-      const poses = snapshot?.rail?.trains ?? plannedTrains(this.city.rail, timeS).poses();
+      const poses = snapshot?.rail?.trains ?? plannedTrains(this.city.rail, trainTimeS).poses();
       this.trains.update(poses, this.belowGround, this.selectedTrain);
-      this.stations?.update(timeS, displaySource(snapshot?.rail, this.statefulTrains));
+      this.stations?.update(trainTimeS, displaySource(snapshot?.rail, this.statefulTrains));
       this.canvas.dataset.trains = String(poses.length);
       this.canvas.dataset.trams = String(poses.filter((p) => p.kind === 'tram').length);
-      this.trainTimeS = timeS;
+      this.trainTimeS = trainTimeS;
       this.invalidate();
     }
     if (import.meta.env.MODE === 'test') this.stations?.report(this.canvas, this.railVisible);
     const advancing = this.vehicleAgeS !== elapsedS;
-    if (advancing && this.vehicles.mesh.count) this.invalidate();
+    // Road vehicles at the shown moment (TASK-523: behind the newest snapshot while playing).
+    const shown = this.vehicles.poses.snapshot;
+    const vehicleAgeS = playing && shown ? motionTimeS - shown.timeS : elapsedS;
+    if ((advancing || vehicleAgeS !== this.roadVehicleAgeS) && this.vehicles.mesh.count)
+      this.invalidate();
     this.vehicleAgeS = elapsedS;
+    this.roadVehicleAgeS = vehicleAgeS;
     if (this.aircraft) this.animateAircraft(elapsedS, advancing, playing);
     if (this.apron?.animate(elapsedS) || (advancing && this.apron?.moving)) this.invalidate();
     // Keep centimetre-separated ground/paint resolvable at city-scale camera distances.
@@ -2318,13 +2327,15 @@ export class Scene3D {
     this.parkedCars?.setStyle(zoom, this.colourByClass);
     this.parkedCars?.setDetail(this.vehicleDetail, vehicleViewChanged);
     if (this.city && this.geometry)
-      this.vehicles.animate(elapsedS, this.city, this.geometry.heights, this.vehicleDetail);
-    const index =
-      this.selectedId === null
-        ? -1
-        : (this.vehicles.poses.snapshot?.id
-            .subarray(0, this.vehicles.mesh.count)
-            .indexOf(this.selectedId) ?? -1);
+      // TASK-523: only the cars that can be in view are posed and drawn.
+      this.vehicles.animate(
+        vehicleAgeS,
+        this.city,
+        this.geometry.heights,
+        this.vehicleDetail,
+        this.camera,
+      );
+    const index = this.selectedId === null ? -1 : this.vehicles.instanceOf(this.selectedId);
     this.selection.visible = index >= 0;
     if (index >= 0) {
       this.vehicles.mesh.getMatrixAt(index, this.selection.matrix);
