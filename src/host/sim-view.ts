@@ -3,8 +3,8 @@ import type { CompiledCity } from '../network';
 /**
  * TASK-523: the compiled city as the engine's worker gets it: without the geometry only the map
  * draws or the compiler reads (road surfaces, corridor surfaces and reference lines, junction
- * outlines, lane normals, parking strip polygons, stall corners, the car parks' footprint
- * exclusions). Posting a
+ * outlines, lane normals, parking strip polygons, stall corners, the car parks' outlines,
+ * connectors, footprint exclusions and mapped strip areas). Posting a
  * city copies it into the worker, so this is what the worker holds; the main thread keeps the
  * whole city for drawing and editing. The engine never reads these parts
  * (`tests/city/T523-sim-view.city.test.ts` runs both and compares the state).
@@ -20,9 +20,15 @@ export function simView(compiled: CompiledCity): CompiledCity {
     })),
     nodes: compiled.nodes.map((node) => ({ ...node, outline: [] })),
     lanes: compiled.lanes.map((lane) => ({ ...lane, normals: [] })),
+    // TASK-523: the engine reads a facility's provenance and mapped portals, not its outline,
+    // connectors (compiled apart), exclusions or mapped strip area (42 MB on the Lübeck region).
     parking: compiled.parking.map((facility) => {
-      const source = { ...facility.source };
+      const source = { ...facility.source, shape: null, connectors: [] };
       delete source.exclusions;
+      if (source.strip) {
+        source.strip = { ...source.strip };
+        delete source.strip.ring;
+      }
       return { ...facility, source };
     }),
     ...(compiled.lots && {
