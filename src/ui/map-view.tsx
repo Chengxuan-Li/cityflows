@@ -559,6 +559,8 @@ export function MapView() {
       let snapshotTime = NaN;
       let drawnSnapshot: VehicleSnapshot | null = null;
       let parkingCounts: number[] | null = null;
+      /** The counts the store's occupancy was last built from (`pull`). */
+      let drawnParkingCounts: number[] | null = null;
       if (window.cityflows) {
         window.cityflows.drawnSnapshot = () => drawnSnapshot;
         window.cityflows.parkedCars = () => getState().parkedCars;
@@ -667,6 +669,23 @@ export function MapView() {
         return hues;
       };
 
+      /** TASK-523 (street): per compiled city, each facility's index in the loaded city's counts
+       * (-1: none), and the store's occupancy last set from a snapshot: a snapshot whose counts
+       * match the drawn ones leaves the views and the store as they are. */
+      const parkingIndices = new WeakMap<Session['compiled'], Int32Array>();
+      const parkingIndicesOf = (session: Session) => {
+        let indices = parkingIndices.get(session.compiled);
+        if (!indices) {
+          indices = Int32Array.from(
+            session.compiled.parking,
+            ({ id }) => session.loadedCompiled.index.parking.get(id) ?? -1,
+          );
+          parkingIndices.set(session.compiled, indices);
+        }
+        return indices;
+      };
+      let occupancySet: Record<string, number> | null = null;
+
       async function pull(session: Session) {
         const snapshot = await session.engine.snapshot(debug.request(active3D));
         const current = getState();
@@ -688,12 +707,22 @@ export function MapView() {
         }
         if (snapshot.parkingOccupancy) {
           const counts = snapshot.parkingOccupancy;
-          parkingCounts = session.compiled.parking.map(({ id }) => {
-            const index = session.loadedCompiled.index.parking.get(id);
-            return index === undefined ? 0 : counts[index]!;
-          });
-          view.setParkingOccupancy(parkingCounts);
-          three?.setParkingOccupancy(parkingCounts);
+          const indices = parkingIndicesOf(session);
+          const drawnCounts = parkingCounts;
+          let changed = drawnCounts?.length !== indices.length;
+          for (let k = 0; k < indices.length && !changed; k++)
+            changed = drawnCounts![k] !== (indices[k]! < 0 ? 0 : counts[indices[k]!]!);
+          if (changed) {
+            parkingCounts = Array.from(indices, (index) => (index < 0 ? 0 : counts[index]!));
+            view.setParkingOccupancy(parkingCounts);
+            three?.setParkingOccupancy(parkingCounts);
+          }
+        }
+        if (
+          snapshot.parkingOccupancy &&
+          (parkingCounts !== drawnParkingCounts || getState().parkingOccupancy !== occupancySet)
+        ) {
+          drawnParkingCounts = parkingCounts;
           const occupancy = Object.fromEntries(
             session.compiled.parking.map((facility) => [
               facility.id,
@@ -706,6 +735,7 @@ export function MapView() {
             Object.entries(occupancy).some(([id, count]) => previous[id] !== count)
           )
             setState({ parkingOccupancy: occupancy });
+          occupancySet = getState().parkingOccupancy;
         }
         if (snapshot.timeS !== snapshotTime && snapshot.roadSpeedRatio) {
           const ratios = snapshot.roadSpeedRatio;

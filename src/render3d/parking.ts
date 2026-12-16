@@ -25,6 +25,9 @@ export class Parking3D {
   /** TASK-523: the markers' radius as last laid out, and each facility's height, read once. */
   private lastRadius = NaN;
   private heights: Float64Array | undefined;
+  /** TASK-523 (street): each facility's count as last coloured (NaN: none yet); a snapshot
+   * recolours only the facilities whose count changed. */
+  private coloured: Float64Array;
 
   constructor(
     private readonly city: CompiledCity,
@@ -35,6 +38,7 @@ export class Parking3D {
       new MeshBasicMaterial({ depthTest: false, depthWrite: false }),
       city.parking.length,
     );
+    this.coloured = new Float64Array(city.parking.length).fill(NaN);
     this.mesh.renderOrder = 8;
     this.ring.renderOrder = 9;
     // TASK-163: map overlays keep their colours after dark.
@@ -47,12 +51,15 @@ export class Parking3D {
 
   setCounts(counts: ArrayLike<number> | null) {
     const color = new Color();
-    for (const facility of this.city.parking)
-      this.mesh.setColorAt(
-        facility.idx,
-        color.setHex(parkingColor(counts?.[facility.idx] ?? 0, facility.capacity)),
-      );
-    if (this.mesh.instanceColor) this.mesh.instanceColor.needsUpdate = true;
+    let changed = false;
+    for (const facility of this.city.parking) {
+      const count = counts?.[facility.idx] ?? 0;
+      if (count === this.coloured[facility.idx]) continue;
+      this.coloured[facility.idx] = count;
+      this.mesh.setColorAt(facility.idx, color.setHex(parkingColor(count, facility.capacity)));
+      changed = true;
+    }
+    if (changed && this.mesh.instanceColor) this.mesh.instanceColor.needsUpdate = true;
   }
 
   update(zoom: number, selected: number | null) {
