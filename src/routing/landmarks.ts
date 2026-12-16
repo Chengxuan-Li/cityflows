@@ -227,15 +227,27 @@ export function createLandmarks() {
       ty = y[target]!;
     const straight = entry.scale * k;
     const { from, to } = entry;
+    // TASK-523: `Math.hypot` written out (the builtin allocates its arguments; this runs for
+    // every road a search relaxes): the larger magnitude times the root of the sum of the squared
+    // ratios, V8's own two-term algorithm, so the bound is the same to the bit (`hypot2`).
+    const gap = (road: number) => {
+      const dx = Math.abs(x[road]! - tx),
+        dy = Math.abs(y[road]! - ty),
+        max = dx > dy ? dx : dy;
+      if (!(max > 0 && max < Infinity)) return Math.hypot(dx, dy);
+      const f = dx / max,
+        g = dy / max;
+      return Math.sqrt(f * f + g * g) * max;
+    };
     if (!from || !to) {
       if (!(straight > 0)) return undefined;
-      return (road) => Math.max(0, straight * Math.hypot(x[road]! - tx, y[road]! - ty) - 1e-6);
+      return (road) => Math.max(0, straight * gap(road) - 1e-6);
     }
     const n = from.length;
     const fromTarget = Float64Array.from(from, (d) => d[target]!);
     const toTarget = Float64Array.from(to, (d) => d[target]!);
     return (road) => {
-      let best = straight * Math.hypot(x[road]! - tx, y[road]! - ty);
+      let best = straight * gap(road);
       for (let i = 0; i < n; i++) {
         const lt = fromTarget[i]!,
           lv = from[i]![road]!;

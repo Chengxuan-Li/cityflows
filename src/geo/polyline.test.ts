@@ -7,6 +7,14 @@ import {
   segmentsIntersect,
   nearestOnPolyline,
   polylineNearest,
+  polylineAlong,
+  polylineAway,
+  polylineCrosser,
+  polylineCrossings,
+  alongOnPolyline,
+  awayOnPolyline,
+  pointInPolygon,
+  hypot2,
 } from './polyline';
 import { createRandom } from './random';
 
@@ -62,6 +70,25 @@ it('finds the nearest point of a polyline as nearestOnPolyline does, on random l
       expect(find(p)).toStrictEqual(nearestOnPolyline(points, p));
     }
     for (const p of points) expect(find(p)).toStrictEqual(nearestOnPolyline(points, p));
+    const along = polylineAlong(points);
+    for (let q = 0; q < 50; q++) {
+      const p = { x: random.uniform(-300, 300), y: random.uniform(-300, 300) };
+      expect(along(p)).toBe(nearestOnPolyline(points, p).along);
+    }
+  }
+});
+
+it('TASK-523: hypot2 is Math.hypot to the bit', () => {
+  const random = createRandom(523);
+  const special = [0, -0, 5e-324, 1e-160, 3, 4, 1e160, 1e308, -1e308, Infinity, -Infinity, NaN];
+  for (const a of special) for (const b of special) expect(hypot2(a, b)).toBe(Math.hypot(a, b));
+  for (let i = 0; i < 100_000; i++) {
+    const a = random.uniform(-1, 1) * 10 ** Math.floor(random.uniform(-6, 7)),
+      b =
+        i % 3
+          ? random.uniform(-1, 1) * 10 ** Math.floor(random.uniform(-6, 7))
+          : a * (1 + random.uniform(0, 1e-9));
+    expect(hypot2(a, b)).toBe(Math.hypot(a, b));
   }
 });
 
@@ -82,3 +109,57 @@ it('gives a tie to the lower segment when a later run of segments is searched fi
   expect(nearestOnPolyline(points, origin)).toMatchObject({ along: 1, away: 1 });
   expect(polylineNearest(points)(origin)).toStrictEqual(nearestOnPolyline(points, origin));
 });
+
+it('TASK-523: the allocation-free searches give the plain ones to the bit', () => {
+  const random = createRandom(5231);
+  for (let k = 0; k < 40; k++) {
+    const n = 2 + Math.floor(random.uniform(0, 30));
+    const line = Array.from({ length: n }, () => ({
+      x: random.uniform(-200, 200),
+      y: random.uniform(-200, 200),
+    }));
+    if (k % 5 === 0) line.splice(1, 0, { ...line[0]! }); // a zero-length segment
+    const ring = Array.from({ length: 3 + Math.floor(random.uniform(0, 20)) }, () => ({
+      x: random.uniform(-150, 150),
+      y: random.uniform(-150, 150),
+    }));
+    const closed = [...ring, ring[0]!];
+    const away = polylineAway(line),
+      crosses = polylineCrosser(closed);
+    expect(crosses(line)).toBe(polylineCrossings(line, closed).length > 0);
+    const far = line.map((p) => ({ x: p.x + 1000, y: p.y }));
+    expect(crosses(far)).toBe(polylineCrossings(far, closed).length > 0);
+    for (let q = 0; q < 40; q++) {
+      const p = { x: random.uniform(-300, 300), y: random.uniform(-300, 300) };
+      const plain = nearestOnPolyline(line, p);
+      expect(Object.is(away(p), plain.away)).toBe(true);
+      expect(Object.is(alongOnPolyline(line, p), plain.along)).toBe(true);
+      expect(Object.is(awayOnPolyline(line, p), plain.away)).toBe(true);
+    }
+    for (const p of [...line, ...ring]) {
+      expect(Object.is(alongOnPolyline(line, p), nearestOnPolyline(line, p).along)).toBe(true);
+      expect(Object.is(awayOnPolyline(line, p), nearestOnPolyline(line, p).away)).toBe(true);
+      expect(pointInPolygon(p, closed)).toBe(pointInPolygonPlain(p, closed));
+    }
+  }
+});
+
+// `pointInPolygon` as it was, with `Math.hypot`.
+function pointInPolygonPlain(point: { x: number; y: number }, ring: { x: number; y: number }[]) {
+  let contains = false;
+  for (let i = 1; i < ring.length; i++) {
+    const a = ring[i - 1]!,
+      b = ring[i]!;
+    const dx = b.x - a.x,
+      dy = b.y - a.y;
+    const length2 = dx * dx + dy * dy;
+    const t =
+      length2 === 0
+        ? 0
+        : Math.max(0, Math.min(1, ((point.x - a.x) * dx + (point.y - a.y) * dy) / length2));
+    if (Math.hypot(point.x - a.x - t * dx, point.y - a.y - t * dy) <= 1e-6) return true;
+    if (a.y > point.y !== b.y > point.y && point.x < a.x + (dx * (point.y - a.y)) / dy)
+      contains = !contains;
+  }
+  return contains;
+}

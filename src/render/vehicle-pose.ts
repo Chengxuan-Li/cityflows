@@ -5,6 +5,11 @@ import { style } from './style';
 import type { VehicleSnapshot } from './types';
 
 export type Segment = CLane | CMovement;
+export interface Pose {
+  x: number;
+  y: number;
+  heading: number;
+}
 
 export function distanceAlong(segment: Segment, x: number, y: number): number {
   let nearest = Infinity;
@@ -155,10 +160,16 @@ export class VehiclePoses {
     this.current = current;
   }
 
-  at(i: number, elapsedS: number) {
+  /** The pose of vehicle `i` `elapsedS` after the snapshot, into `out` (TASK-523: one object
+   * for a frame's vehicles). */
+  at(i: number, elapsedS: number, out: Pose = { x: 0, y: 0, heading: 0 }): Pose {
     const snapshot = this.snapshot!;
-    if ((snapshot.poseLane?.[i] ?? -1) >= 0)
-      return { x: snapshot.x[i]!, y: snapshot.y[i]!, heading: snapshot.heading[i]! };
+    if ((snapshot.poseLane?.[i] ?? -1) >= 0) {
+      out.x = snapshot.x[i]!;
+      out.y = snapshot.y[i]!;
+      out.heading = snapshot.heading[i]!;
+      return out;
+    }
     const segment = this.segments[i]!;
     const frontM = Math.min(segment.lengthM, this.distances[i]! + snapshot.speed[i]! * elapsedS);
     const front =
@@ -179,10 +190,9 @@ export class VehiclePoses {
       this.durationS,
       elapsedS,
     );
-    return {
-      x: pose.x - Math.sin(pose.heading) * lateral,
-      y: pose.y + Math.cos(pose.heading) * lateral,
-      heading: pose.heading + yaw,
-    };
+    out.x = pose.x - Math.sin(pose.heading) * lateral;
+    out.y = pose.y + Math.cos(pose.heading) * lateral;
+    out.heading = pose.heading + yaw;
+    return out;
   }
 }

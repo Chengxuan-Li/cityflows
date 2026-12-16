@@ -91,6 +91,8 @@ export class Vehicles {
   private dot = false;
   private zoom = 1;
   private readonly poses = new VehiclePoses();
+  /** TASK-523: the pose each vehicle is read into, one object for the frame. */
+  private readonly pose = { x: 0, y: 0, heading: 0 };
   private particles: Particle[] = [];
   /** TASK-163: head- and tail-light sprites, one per vehicle, while the night layer draws.
    * TASK-184: `containers` runs parallel to `layers`, so a deck above covers the lights below;
@@ -250,8 +252,9 @@ export class Vehicles {
   animate(elapsedS: number): void {
     const snapshot = this.snapshot;
     if (!snapshot) return;
+    const pose = this.pose;
     for (let i = 0; i < snapshot.count; i++) {
-      const pose = this.poses.at(i, elapsedS);
+      this.poses.at(i, elapsedS, pose);
       const particle = this.particles[i]!;
       particle.x = this.x[i] = pose.x;
       particle.y = this.y[i] = pose.y;
