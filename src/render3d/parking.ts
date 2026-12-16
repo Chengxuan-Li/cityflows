@@ -22,6 +22,9 @@ export class Parking3D {
   );
   private lastZoom = NaN;
   private lastSelected: number | null = null;
+  /** TASK-523: the markers' radius as last laid out, and each facility's height, read once. */
+  private lastRadius = NaN;
+  private heights: Float64Array | undefined;
 
   constructor(
     private readonly city: CompiledCity,
@@ -57,16 +60,27 @@ export class Parking3D {
     this.lastZoom = zoom;
     this.lastSelected = selected;
     const radius = Math.max(parkingRadiusM, 7 / zoom);
-    const transform = new Object3D();
-    for (const facility of this.city.parking) {
-      const p = facility.centroid;
-      transform.position.set(p.x, this.heightAt(p) + 1, p.y);
-      transform.scale.set(radius, 1, radius);
-      transform.updateMatrix();
-      this.mesh.setMatrixAt(facility.idx, transform.matrix);
+    // TASK-523: zoom changes all the while the 3D camera moves; the markers are laid out (every
+    // facility of a region, and uploaded whole) only when their radius does.
+    if (radius !== this.lastRadius) {
+      this.lastRadius = radius;
+      let heights = this.heights;
+      if (!heights) {
+        heights = this.heights = new Float64Array(this.mesh.count);
+        for (const facility of this.city.parking)
+          heights[facility.idx] = this.heightAt(facility.centroid) + 1;
+      }
+      const transform = new Object3D();
+      for (const facility of this.city.parking) {
+        const p = facility.centroid;
+        transform.position.set(p.x, heights[facility.idx]!, p.y);
+        transform.scale.set(radius, 1, radius);
+        transform.updateMatrix();
+        this.mesh.setMatrixAt(facility.idx, transform.matrix);
+      }
+      this.mesh.instanceMatrix.needsUpdate = true;
+      this.mesh.computeBoundingSphere();
     }
-    this.mesh.instanceMatrix.needsUpdate = true;
-    this.mesh.computeBoundingSphere();
     const facility = selected === null ? undefined : this.city.parking[selected];
     this.ring.visible = Boolean(facility);
     if (facility) {
