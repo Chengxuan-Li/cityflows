@@ -88,6 +88,11 @@ interface DrivenSegments {
 }
 const drivenSegments = new WeakMap<CompiledCity, DrivenSegments>();
 
+/** TASK-523: drops the segments `drivenReachM` kept for `compiled` (80 MB on the Lübeck region). */
+export function forgetDrivenSegments(compiled: CompiledCity): void {
+  drivenSegments.delete(compiled);
+}
+
 function segmentsOf(compiled: CompiledCity): DrivenSegments {
   const cached = drivenSegments.get(compiled);
   if (cached) return cached;

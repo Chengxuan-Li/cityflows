@@ -44,6 +44,8 @@ import { buildLaneSpatial } from './spatial';
 import { compileWalk, emptyWalkGraph } from './walk';
 import { populateStops } from './stops';
 import { compileBayDepartures, compileParking, compileVisibleParking } from './parking';
+import { forgetParkingEgress } from './parking-egress';
+import { forgetDrivenSegments } from './strips';
 import { generateStalls } from './stalls';
 import { compileLotPaths } from './lot-paths';
 import { assignPocketZones } from './zones';
@@ -816,6 +818,9 @@ export function compile(city: City, deferWalk?: (finish: () => void) => void): C
     const transit = compileTransit(city, city.transit, compiled, diagnostics);
     if (transit) compiled.transit = transit;
   }
+  // TASK-523: what the parking steps derived is not read again for this city.
+  forgetParkingEgress(compiled);
+  forgetDrivenSegments(compiled);
   if (deferWalk)
     // Filled in place: views made of the compiled city before (paintedCity) share the graph.
     deferWalk(() => {

@@ -12,6 +12,14 @@ const baseIds = new WeakMap<CompiledCity, Map<string, number>>();
 const cache = new WeakMap<CompiledCity, Map<string, ReturnType<typeof derive>>>();
 const reachability = new WeakMap<CompiledCity, Map<string, Float64Array>>();
 
+/** TASK-523: drops what `parkingEgress` keeps for `city` (240 MB of lane arrays on the Lübeck
+ * region); a later call derives it again, the same. */
+export function forgetParkingEgress(city: CompiledCity): void {
+  cache.delete(city);
+  reachability.delete(city);
+  baseIds.delete(city);
+}
+
 /**
  * The circulation core a car must reach to leave, or come from to arrive: the largest strongly
  * connected part of the `allowed` lanes, by movements (a lane needing a change is not itself a
