@@ -44,7 +44,7 @@ import {
   type BuildingVerdict,
   type Outline,
 } from './facade-style';
-import { buildingPieces, buildRoof } from './roofs';
+import { buildingPieces, buildRoof, tagTopM } from './roofs';
 import {
   elevatorLandings,
   elevatorPoints,
@@ -205,7 +205,8 @@ function facade(
   const windows =
     !['roof', 'garage', 'garages', 'shed'].includes(feature.sub ?? '') &&
     !(feature.sub === 'industrial' && feature.levels === undefined && high - low > 3);
-  const levels = feature.levels ?? Math.max(1, Math.floor((high - low) / 3));
+  // TASK-554: building:levels=0 under a storey of wall (roofs.ts roofPlan) is one storey.
+  const levels = Math.max(1, feature.levels ?? Math.floor((high - low) / 3));
   const pitch = windows ? (high - low) / levels : 0;
   for (let r = 0; r < feature.rings.length; r++) {
     const source = feature.rings[r]!;
@@ -265,9 +266,7 @@ export function outlineFacts(
 ): { kind: number; outline: Outline } {
   const ring = feature.rings[0]!;
   const { centre, areaM2 } = footprint(ring);
-  const heightM = Math.max(
-    ...pieces.map((p) => p.heightM ?? (p.levels === undefined ? 10 : p.levels * 3)),
-  );
+  const heightM = Math.max(...pieces.map(tagTopM));
   const land = commercial.some((f) => pointInPolygon(centre, f.rings[0]!));
   const seed = buildingSeed(ring);
   const variant = variantOf(seed);
@@ -633,26 +632,6 @@ export function buildContext(
         const minimum = piece.minHeightM ?? (canopy ? 3 : 0);
         const landings =
           isElevator(piece) || towers.has(piece) ? elevatorLandings(piece.rings, walk) : undefined;
-        const total = landings
-          ? elevatorTopM(piece, landings)
-          : (piece.heightM ?? (piece.levels === undefined ? 10 : piece.levels * 3));
-        // An outline extrudes from the ground; a part from its own minimum height.
-        const low = piece === feature ? 0 : Math.min(minimum, total);
-        const geometry = new ExtrudeGeometry(shape(piece.rings), {
-          depth: total - low || 0.2,
-          bevelEnabled: false,
-          steps: 1,
-          curveSegments: 1,
-        }).rotateX(-Math.PI / 2);
-        if (terrain?.grid || low) geometry.translate(0, base + low, 0);
-        buildings.push(paint(geometry, palette.context.building, palette.context.buildingEdge));
-        if (landings) {
-          detailed.push(
-            elevatorShaft(piece.rings, low, total, landings, palette).translate(0, base, 0),
-          );
-          roofStats.shapes.flat = (roofStats.shapes.flat ?? 0) + 1;
-          continue;
-        }
         const roofFeature = canopy
           ? {
               ...piece,
@@ -671,7 +650,31 @@ export function buildContext(
               ),
             }
           : piece;
-        const roof = buildRoof(roofFeature);
+        const roof = landings ? undefined : buildRoof(roofFeature);
+        // TASK-554: a building's top is its roof's, the roof on its walls (roofs.ts roofPlan);
+        // a canopy's block and an elevator's shaft keep their tagged tops.
+        const total = !roof
+          ? elevatorTopM(piece, landings!)
+          : canopy
+            ? tagTopM(piece)
+            : roof.wallHeightM + roof.roofHeightM;
+        // An outline extrudes from the ground; a part from its own minimum height.
+        const low = piece === feature ? 0 : Math.min(minimum, total);
+        const geometry = new ExtrudeGeometry(shape(piece.rings), {
+          depth: total - low || 0.2,
+          bevelEnabled: false,
+          steps: 1,
+          curveSegments: 1,
+        }).rotateX(-Math.PI / 2);
+        if (terrain?.grid || low) geometry.translate(0, base + low, 0);
+        buildings.push(paint(geometry, palette.context.building, palette.context.buildingEdge));
+        if (!roof) {
+          detailed.push(
+            elevatorShaft(piece.rings, low, total, landings!, palette).translate(0, base, 0),
+          );
+          roofStats.shapes.flat = (roofStats.shapes.flat ?? 0) + 1;
+          continue;
+        }
         const wallColour = buildingColour(piece, palette, feature.rings[0]);
         const defaultRoof =
           roof.shape === 'flat' ? palette.buildings.flatRoof : palette.buildings.pitchedRoof;

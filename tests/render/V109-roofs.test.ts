@@ -198,7 +198,8 @@ test('V109 roofs use height and level precedence, capped defaults, and leave unt
   const levels = buildRoof(
     building('gabled', { heightM: undefined, levels: 5, roof: { shape: 'gabled', levels: 2 } }),
   );
-  expect(levels.wallHeightM).toBe(9);
+  // TASK-554: building:levels counts the storeys under the roof, so the roof sits on them.
+  expect(levels.wallHeightM).toBe(15);
   expect(levels.roofHeightM).toBe(6);
   const defaults = buildRoof(building('gabled', { heightM: undefined, roof: { shape: 'gabled' } }));
   expect(defaults.roofHeightM).toBeGreaterThan(0);
