@@ -5,6 +5,7 @@ import {
   polylineLength,
 } from '../../geo/polyline';
 import type { Vec2 } from '../../geo/vec2';
+import Flatbush from 'flatbush';
 import type { Diagnostic } from '../../network';
 import { cemtClearanceM } from '../../network/navigation';
 import type {
@@ -444,12 +445,18 @@ export function importContext(
     .filter((f): f is ContextAreaFeature => f.kind === 'area' && f.class === 'building')
     .map((feature) => ({ feature, area: area(feature.rings[0]!) }))
     .sort((a, b) => a.area - b.area);
+  // TASK-523: the outlines by box; the smallest around a centre is the first in that order whose
+  // box holds it (Lübeck's region tested every outline for each part).
+  const buildingBoxes = ringBoxIndex(buildings.map(({ feature }) => feature.rings[0]!));
   let orphans = 0;
   for (const source of polygonSources(data, buildingPart))
     for (const rings of areas(source)) {
       const centre = polygonCenter(rings[0]!);
       const owner =
-        centre && buildings.find(({ feature }) => pointInPolygon(centre, feature.rings[0]!));
+        centre &&
+        buildingBoxes(centre, centre)
+          .map((i) => buildings[i]!)
+          .find(({ feature }) => pointInPolygon(centre, feature.rings[0]!));
       if (!owner) {
         orphans++;
         continue;
@@ -478,6 +485,7 @@ export function importContext(
       f.class === 'green' &&
       ['wood', 'forest', 'scrub', 'park'].includes(f.sub ?? ''),
   );
+  const woodedBoxes = ringBoxIndex(wooded.map((area) => area.rings[0]!));
   for (const way of data.way) {
     if (isJetBridge(way)) continue;
     const kind = lineClass(way.tag);
@@ -499,6 +507,19 @@ export function importContext(
         new Set(),
       )) {
         const line = round(part.points.map((point) => point.pos));
+        const woodedNear = (points: Vec2[]) => {
+          let minX = Infinity,
+            minY = Infinity,
+            maxX = -Infinity,
+            maxY = -Infinity;
+          for (const p of points) {
+            minX = Math.min(minX, p.x);
+            minY = Math.min(minY, p.y);
+            maxX = Math.max(maxX, p.x);
+            maxY = Math.max(maxY, p.y);
+          }
+          return woodedBoxes({ x: minX, y: minY }, { x: maxX, y: maxY }).map((i) => wooded[i]!);
+        };
         if (line.length < 2 || polylineLength(line) < 2) continue;
         const widthM = measurement(way.tag.width);
         if (pier) {
@@ -520,7 +541,7 @@ export function importContext(
         }
         if (path) {
           if (
-            !wooded.some(
+            !woodedNear(line).some(
               (area) =>
                 line.some((p) => pointInPolygon(p, area.rings[0]!)) ||
                 polylineCrossings(line, area.rings[0]!).length > 0,
@@ -655,4 +676,26 @@ function gateArches(
     });
   }
   return arches;
+}
+
+/** TASK-523: rings by box; the indices of those whose box meets the box from `min` to `max`,
+ * ascending. */
+function ringBoxIndex(rings: readonly (readonly Vec2[])[]) {
+  if (!rings.length) return (): number[] => [];
+  const index = new Flatbush(rings.length);
+  for (const ring of rings) {
+    let minX = Infinity,
+      minY = Infinity,
+      maxX = -Infinity,
+      maxY = -Infinity;
+    for (const p of ring) {
+      minX = Math.min(minX, p.x);
+      minY = Math.min(minY, p.y);
+      maxX = Math.max(maxX, p.x);
+      maxY = Math.max(maxY, p.y);
+    }
+    index.add(minX, minY, maxX, maxY);
+  }
+  index.finish();
+  return (min: Vec2, max: Vec2) => index.search(min.x, min.y, max.x, max.y).sort((a, b) => a - b);
 }

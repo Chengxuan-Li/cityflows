@@ -130,7 +130,7 @@ export function walkComponents(
       }
     sizes.push(queue.length);
   }
-  return { labels, sizes, core: sizes.indexOf(Math.max(0, ...sizes)) };
+  return { labels, sizes, core: sizes.indexOf(sizes.reduce((a, b) => Math.max(a, b), 0)) };
 }
 
 /** Follow the outside of the existing junction curb, including driveway mouths and caps.

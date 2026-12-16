@@ -62,7 +62,7 @@ export function circulationCore(
     }
     components.push(component);
   }
-  const largest = Math.max(0, ...components.map((c) => c.length));
+  const largest = components.reduce((a, c) => Math.max(a, c.length), 0);
   const exits: number[] = [],
     entries: number[] = [];
   for (const place of city.places)

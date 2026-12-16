@@ -4,6 +4,7 @@ import {
   allocateId,
   vehicleClasses,
   type City,
+  type ParkingFacility,
   type Place,
   type VehicleClass,
   type TripRequest,
@@ -240,6 +241,18 @@ export function compileParking(
 ): void {
   const inferred = { ...city, parking: { ...city.parking } };
   addImplicitGarages(inferred);
+  // TASK-523: the facilities by owner, read once (each implicit garage scanned them all).
+  let owned: Map<string | null, ParkingFacility[]> | undefined;
+  const byPlace = () => {
+    if (owned) return owned;
+    owned = new Map();
+    for (const f of Object.values(inferred.parking ?? {})) {
+      const list = owned.get(f.placeId);
+      if (list) list.push(f);
+      else owned.set(f.placeId, [f]);
+    }
+    return owned;
+  };
   for (const source of Object.values(inferred.parking ?? {}).sort((a, b) =>
     a.id.localeCompare(b.id),
   )) {
@@ -346,8 +359,8 @@ export function compileParking(
                 city.places[source.placeId!]!.population,
                 city.places[source.placeId!]!.jobs,
               ) -
-                Object.values(inferred.parking)
-                  .filter((f) => f.placeId === source.placeId && f.id !== source.id)
+                (byPlace().get(source.placeId!) ?? [])
+                  .filter((f) => f.id !== source.id)
                   .reduce((sum, f) => sum + f.capacity, 0),
             )
           : source.capacity,
