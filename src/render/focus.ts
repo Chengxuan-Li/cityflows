@@ -209,6 +209,44 @@ export function focusSource(source: CityGeometry, focus: Focus | undefined): Cit
   };
 }
 
+/** TASK-523 (close-up first): `focusSource(source, focus)` with only the context features that
+ * also meet `near`, in their order, and each one's index in the former's list (`wholeIndex`), so
+ * a placement round `near` alone draws for each as the whole focus's does (render/street.ts
+ * `placeDetailsNearSteps`). The whole focus's list is kept for the next call with it. */
+export function focusSourceNear(source: CityGeometry, focus: Focus, near: Box) {
+  const features = source.context?.features ?? [];
+  const boxes = boxesOf(features);
+  let index = featureIndices.get(features);
+  if (!index) featureIndices.set(features, (index = boxIndex(boxes)));
+  const key = `${focus.minX},${focus.minY},${focus.maxX},${focus.maxY}`;
+  let whole = wholeLists.get(features);
+  if (whole?.key !== key) wholeLists.set(features, (whole = { key, list: [] }));
+  if (!whole.list.length) whole.list = boxesMeeting(boxes, index, focus);
+  const list = whole.list;
+  const kept: ContextFeature[] = [],
+    wholeIndex: number[] = [];
+  for (const i of boxesMeeting(boxes, index, near)) {
+    // The list is in order: where `i` stands in it, if it is there.
+    let lo = 0,
+      hi = list.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (list[mid]! < i) lo = mid + 1;
+      else hi = mid;
+    }
+    if (list[lo] !== i) continue;
+    kept.push(features[i]!);
+    wholeIndex.push(lo);
+  }
+  return {
+    source: source.context ? { ...source, context: { ...source.context, features: kept } } : source,
+    wholeIndex,
+    /** The whole focus's features, in order. */
+    whole: () => list.map((i) => features[i]!),
+  };
+}
+const wholeLists = new WeakMap<readonly ContextFeature[], { key: string; list: number[] }>();
+
 /** Whether a tile's focus draws `feature` (its middle in the tile; always, outside a tile's). */
 export function ownsFeature(focus: Focus | undefined, feature: ContextFeature) {
   return !focus?.own || inFocus(focus, featurePoints(feature));

@@ -1,6 +1,7 @@
 import { withRoundaboutIslands } from '../render/islands';
 import { cityMarkingTheme } from '../schema/marking-theme';
 import {
+  Box3,
   BoxGeometry,
   BufferGeometry,
   Color,
@@ -125,6 +126,7 @@ import {
 import {
   placeDetailsSteps,
   placeDetailsInSteps,
+  placeDetailsNearSteps,
   type placeDetailsIn,
   type placeStreet,
 } from '../render/street';
@@ -174,9 +176,11 @@ import {
   focusSource,
   FOCUS_MOVE_M,
   inFocus,
+  tileBox,
   tileFocus,
   tilesIn,
   TILE_M,
+  type Box,
   type Focus,
 } from '../render/focus';
 import { TilePool } from './tile-pool';
@@ -252,11 +256,33 @@ interface StyleExtras {
     | { vegetation: ReturnType<typeof buildVegetation>; crowns: CrownTwins; count: number }
     | undefined;
   centre: Vec2;
+  /** TASK-523 (close-up first): built for the close ring alone, those within `r` of `at`: as the
+   * whole set round `centre` would have them there (`styleExtrasSteps`). */
+  near?: { at: Vec2; r: number };
   season: string;
   style: MapStyle;
   /** The tree look the groves were built in. */
   treeLook: string;
 }
+
+/** How far from the focus's aim the style's extras are built (`styleExtrasSteps`). */
+const EXTRAS_M = 1500;
+
+/** The style extras being built to replace those drawn, a few milliseconds a frame (the close
+ * ring's at the close budget). */
+type ExtrasBuild = {
+  steps: Steps<StyleExtras>;
+  centre: Vec2;
+  near?: { at: Vec2; r: number };
+  season: string;
+  style: MapStyle;
+  treeLook: string;
+  /** The time spent on it so far. */
+  ms: number;
+  /** Built, and its programs compiling (`ready` once they are). */
+  built?: StyleExtras;
+  ready?: boolean;
+};
 
 function disposeExtras(extras: StyleExtras) {
   extras.group.removeFromParent();
@@ -312,6 +338,20 @@ const NEAR_MOVE_M = 400;
  * camera will be once it is in, at the speed it moves. Within `NEAR_MOVE_M`, so a camera that
  * stops meanwhile still stands in it. */
 const NEAR_LEAD_M = 300;
+/** TASK-523 (close-up first): how far from the camera's ground point the close ring reaches. A
+ * view from street level shows what lies within it large, so its tiles in view (their facades and
+ * windows), its trees and street furniture, and the style's roofs and roof props there come before
+ * anything farther (`advanceBuilds`). */
+const CLOSE_M = 300;
+/** TASK-523 (close-up first): how long a frame builds the close ring: as the near square while the
+ * camera moves, more while it stands. */
+const CLOSE_BUDGET_MS = { moving: 12, still: 24 };
+/** The distance from `p` to `box` (0 inside it). */
+const boxDistance = (box: Box, p: Vec2) =>
+  Math.hypot(
+    Math.max(box.minX - p.x, 0, p.x - box.maxX),
+    Math.max(box.minY - p.y, 0, p.y - box.maxY),
+  );
 /** TASK-523: the parts of a focus build (`focusSteps`), for the view's progress line. */
 export const focusParts = [
   'streets and buildings',
@@ -349,7 +389,12 @@ type TileJob = {
   workMs: number;
 };
 
+/** TASK-523 (close-up first): which tiles a frame builds (`advanceBuilds`): those of the close
+ * ring in view, of the near square round the aim, or any of the focus. */
+type TilePhase = 'close' | 'near' | 'all';
+
 const tileKey = (i: number, j: number) => `${i},${j}`;
+const focusKey = (focus: Box) => `${focus.minX},${focus.minY},${focus.maxX},${focus.maxY}`;
 const sameBox = (a: Focus | undefined, b: Focus | undefined) =>
   !!a && !!b && a.minX === b.minX && a.minY === b.minY && a.maxX === b.maxX && a.maxY === b.maxY;
 
@@ -515,6 +560,11 @@ type FocusJob = {
   made: Partial<FocusParts>;
   /** The part of `focusParts` under way. */
   part: number;
+  /** TASK-523 (close-up first): a near square's first part where the trees drawn miss the close
+   * ring in view: the trees and street furniture of this square round the camera's ground point,
+   * swapped in before the rest (`focusSteps`); `closeDone` once they are. */
+  close?: Focus;
+  closeDone?: boolean;
 };
 
 /** Frees what a focus build made that never joined the scene (a build dropped as the camera moved
@@ -698,6 +748,8 @@ export class Scene3D {
   /** The tiles whose streets and buildings are in, and the one under way. */
   private builtTiles = new Map<string, BuiltTile>();
   private tileJob: TileJob | undefined;
+  /** Tile builds set aside for nearer ones (`advanceTiles`). */
+  private parkedTiles: TileJob[] = [];
   /** Where the tiles are built round: the aim, led on while it moves (`aimLead`). */
   private tileAim: Vec2 | undefined;
   /** One geometry each kind (`TilePool`), shared by the tiles; the scene's geometry draws them. */
@@ -712,6 +764,19 @@ export class Scene3D {
   private lampHole: Focus | undefined;
   /** Test builds: how many tiles were built, and dropped before they were in. */
   private tileCounts = { built: 0, dropped: 0, removed: 0 };
+  /** TASK-523 (close-up first): the camera's ground point and view this frame (`noteClose`). */
+  private readonly closeView = {
+    at: { x: 0, y: 0 },
+    ground: 0,
+    frustum: new Frustum(),
+    matrix: new Matrix4(),
+    box: new Box3(),
+    point: new Vector3(),
+    points: [] as Vec2[],
+  };
+  /** The square whose trees and street furniture are drawn (the near square's 600 m, its close
+   * ring's, the whole focus's). */
+  private treesKeep: Box | undefined;
   /** The trees and street furniture last placed in a whole focus beyond the 2D view's detail area
    * (`detailSteps`): a near square placed in it, and the whole focus after, place them once. */
   private placedFor: { key: string; details: ReturnType<typeof placeDetailsIn> } | undefined;
@@ -905,20 +970,7 @@ export class Scene3D {
    * replacements' materials then share its programs instead of compiling them again. */
   private retired: (() => void)[] = [];
   /** The style extras being built to replace `styleExtras`, a few milliseconds a frame. */
-  private extrasBuild:
-    | {
-        steps: Steps<StyleExtras>;
-        centre: Vec2;
-        season: string;
-        style: MapStyle;
-        treeLook: string;
-        /** The time spent on it so far. */
-        ms: number;
-        /** Built, and its programs compiling (`ready` once they are). */
-        built?: StyleExtras;
-        ready?: boolean;
-      }
-    | undefined;
+  private extrasBuild: ExtrasBuild | undefined;
   /** A drawn style's roof props, signs and greenery, around `centre` in `season`. */
   private styleExtras: StyleExtras | undefined;
   /** TASK-523: the focus swapped since `styleExtras` were built (`swapFocus`): they are built again
@@ -1141,32 +1193,32 @@ export class Scene3D {
     this.completionMs = 0;
     // Not in the frame that compiles (the build's first): that frame is the first one seen.
     if (this.compilePending) return;
+    if (this.tileOrigin) {
+      this.noteClose();
+      if (import.meta.env.MODE === 'test') this.markClose();
+    }
     this.followFocus(now);
     const aim = this.tileOrigin && this.tileAim;
     const moving = now - this.cameraMovedMs < CAMERA_STILL_MS;
-    // TASK-523 (tiles): the tiles near the aim first, then the near square's water, labels, trees
-    // and street furniture, then the rest of the tiles, then the whole focus's, then the walk.
-    const job = this.nearJob ?? (aim && this.nextTile(aim, false) ? undefined : this.wholeJob);
-    if (
-      aim &&
-      this.advanceTiles(aim, true, moving ? NEAR_BUDGET_MS.moving : NEAR_BUDGET_MS.still)
-    ) {
+    const nearMs = moving ? NEAR_BUDGET_MS.moving : NEAR_BUDGET_MS.still;
+    // TASK-523 (close-up first): the close ring in view first, its tiles, then its trees and
+    // street furniture (the near square's build begins with them), then the style's roofs and
+    // props there (`updateStyleExtras` builds them in this frame). TASK-523 (tiles): then the
+    // tiles near the aim, the near square's water, labels, trees and street furniture, the rest of
+    // the tiles, the whole focus's, and the walk.
+    const close = this.nearJob?.close && !this.nearJob.closeDone ? this.nearJob : undefined;
+    const job = this.nearJob ?? (aim && this.nextTile(aim, 'all') ? undefined : this.wholeJob);
+    if (aim && this.advanceTiles(aim, 'close', this.closeBudget())) {
+      this.markComplete();
+    } else if (close) {
+      this.advanceJob(close, this.closeBudget());
+    } else if (aim && this.extrasBuild?.near && !this.extrasBuild.built) {
+      // The frame's building time is the close ring's roofs and props'.
+    } else if (aim && this.advanceTiles(aim, 'near', nearMs)) {
       this.markComplete();
     } else if (job) {
-      const start = performance.now();
-      const built = advance(
-        job.steps,
-        !job.near
-          ? this.backgroundBudget(now)
-          : now - this.cameraMovedMs < CAMERA_STILL_MS
-            ? NEAR_BUDGET_MS.moving
-            : NEAR_BUDGET_MS.still,
-      );
-      const sliceMs = performance.now() - start;
-      job.workMs += sliceMs;
-      job.sliceMs = Math.max(job.sliceMs, sliceMs);
-      if (built) this.endJob(job, built.value);
-    } else if (aim && this.advanceTiles(aim, false, this.backgroundBudget(now))) {
+      this.advanceJob(job, job.near ? nearMs : this.backgroundBudget(now));
+    } else if (aim && this.advanceTiles(aim, 'all', this.backgroundBudget(now))) {
       this.markComplete();
     } else if (this.completion) {
       const completion = this.completion;
@@ -1177,6 +1229,23 @@ export class Scene3D {
     } else return;
     this.completionMs = performance.now() - now;
     this.invalidate();
+  }
+
+  /** Builds `job` for up to `budgetMs`, and swaps it in once it is done. */
+  private advanceJob(job: FocusJob, budgetMs: number) {
+    const start = performance.now();
+    const built = advance(job.steps, budgetMs);
+    const sliceMs = performance.now() - start;
+    job.workMs += sliceMs;
+    job.sliceMs = Math.max(job.sliceMs, sliceMs);
+    if (built) this.endJob(job, built.value);
+  }
+
+  /** TASK-523 (close-up first): how long a frame builds the close ring (`CLOSE_BUDGET_MS`). */
+  private closeBudget() {
+    return performance.now() - this.cameraMovedMs < CAMERA_STILL_MS
+      ? CLOSE_BUDGET_MS.moving
+      : CLOSE_BUDGET_MS.still;
   }
 
   /** TASK-523 (Phase E): how long a frame builds what is not urgent: while the camera moves (or
@@ -1229,7 +1298,7 @@ export class Scene3D {
       const done = built + set;
       if (done === tiles + focusParts.length && !walk) return undefined;
       const aim = this.tileAim ?? this.focus!.centre;
-      const near = !!this.nextTile(aim, true);
+      const near = !!this.nextTile(aim, 'near');
       if (built < tiles && (near || !job))
         return { phase: near ? 'near' : 'whole', now: focusParts[0]!, done, total };
       if (job) return { phase: 'whole', now: focusParts[job.part]!, done, total };
@@ -1546,6 +1615,7 @@ export class Scene3D {
       // Placed in the whole focus, as it will be (placement caps its counts), and kept near.
       yield* this.detailSteps(city, source, renderedSource, geometry, whole, near),
     );
+    this.treesKeep = near;
     stage('details');
     yield;
     const lots = lotGeometry(city, renderedSource, terrain);
@@ -1894,6 +1964,13 @@ export class Scene3D {
     const whole = target ?? focusAround(centre);
     const focus = near ? focusAround(centre, NEAR_HALF_M + FOCUS_FADE_M) : whole;
     const placedIn = near && this.wholeJob ? this.wholeJob.focus : whole;
+    // TASK-523 (close-up first): round the camera's ground point, led on as the aim is.
+    const aim = this.focusAim(),
+      { at } = this.closeView;
+    const close =
+      near && this.tileOrigin && !this.closeWithin(this.treesKeep)
+        ? focusAround({ x: at.x + centre.x - aim.x, y: at.y + centre.y - aim.y }, CLOSE_M)
+        : undefined;
     const job: FocusJob = {
       near,
       focus,
@@ -1904,6 +1981,7 @@ export class Scene3D {
       steps: undefined as unknown as Steps<Partial<FocusParts>>,
       made: {},
       part: 0,
+      ...(close && { close }),
     };
     const steps = this.focusSteps(
       this.city,
@@ -1939,6 +2017,7 @@ export class Scene3D {
       job.near ? focusAround(job.focus.centre, NEAR_HALF_M) : job.focus,
       'details',
     );
+    this.treesKeep = job.near ? focusAround(job.focus.centre, NEAR_HALF_M) : job.focus;
     if (this.tileOrigin) {
       // TASK-523 (tiles): its trees, street furniture and parked cars are in.
       if (!job.near) this.detailTarget = job.focus;
@@ -2182,14 +2261,7 @@ export class Scene3D {
       centre: { x: (box.minX + box.maxX) / 2, y: (box.minY + box.maxY) / 2 },
     };
     for (const key of [...this.builtTiles.keys()]) if (!keys.has(key)) this.removeTile(key);
-    const job = this.tileJob;
-    if (job && !keys.has(job.key)) {
-      job.steps.return(undefined as never);
-      this.tileJob = undefined;
-      this.tileCounts.dropped++;
-      if (import.meta.env.MODE === 'test')
-        console.debug('[3d-step] dropped tile', job.key, Math.round(job.workMs));
-    }
+    this.dropTileBuilds((job) => !keys.has(job.key));
     this.focus = focus;
     this.targetTiles = this.orderTiles(tiles, aim);
     if (this.far) setFarFocus(this.far.layer, focus, FOCUS_FADE_M);
@@ -2199,35 +2271,152 @@ export class Scene3D {
     this.tilesChanged(true);
   }
 
-  /** TASK-523 (tiles): the next tile to build: the nearest to `aim` not in yet (`near`: within
-   * `NEAR_HALF_M` of it only). */
-  private nextTile(aim: Vec2, near: boolean) {
-    const origin = this.tileOrigin!;
-    let best: { i: number; j: number; key: string } | undefined,
-      bestD = Infinity;
-    for (const tile of this.targetTiles) {
-      if (this.builtTiles.has(tile.key)) continue;
-      const x0 = origin.x + tile.i * TILE_M,
-        y0 = origin.y + tile.j * TILE_M;
-      const d = Math.hypot(
-        Math.max(x0 - aim.x, 0, aim.x - (x0 + TILE_M)),
-        Math.max(y0 - aim.y, 0, aim.y - (y0 + TILE_M)),
-      );
-      if (d < bestD) [best, bestD] = [tile, d];
-    }
-    return best && (!near || bestD <= NEAR_HALF_M) ? best : undefined;
+  /** TASK-523 (close-up first): the camera's ground point and its view this frame (`closeView`),
+   * and the points of the close ring's ground in view. */
+  private noteClose() {
+    const view = this.closeView;
+    this.camera.updateMatrixWorld();
+    view.matrix.multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse);
+    view.frustum.setFromProjectionMatrix(view.matrix);
+    const at = (view.at = { x: this.camera.position.x, y: this.camera.position.z });
+    view.ground = this.controls.target.y;
+    const point = view.point;
+    view.points = [];
+    for (let r = 25; r <= CLOSE_M; r += 25)
+      for (let a = 0; a < 360; a += 10) {
+        const p = {
+          x: at.x + r * Math.cos((a * Math.PI) / 180),
+          y: at.y + r * Math.sin((a * Math.PI) / 180),
+        };
+        if (view.frustum.containsPoint(point.set(p.x, view.ground, p.y))) view.points.push(p);
+      }
   }
 
-  /** TASK-523 (tiles): builds tiles for up to `budgetMs`, one after another, nearest to the aim
-   * first (`near`: those within `NEAR_HALF_M` of it only); whether any was under way. */
-  private advanceTiles(aim: Vec2, near: boolean, budgetMs: number) {
+  /** Whether `extras` (as the style, season and tree look now want them) hold the roofs and props
+   * of the close ring in view: within their reach of where they were built round. */
+  private extrasCover(extras: StyleExtras | ExtrasBuild | undefined) {
+    if (
+      !extras ||
+      extras.style !== this.styles.selected ||
+      extras.season !== foliageSeason(this.visual, this.lightOrigin) ||
+      extras.treeLook !== this.treeLook
+    )
+      return false;
+    const { at, r } = extras.near ?? { at: extras.centre, r: EXTRAS_M };
+    // A building's roof is built where its outline's first corner lies within reach.
+    return this.closeView.points.every((p) => Math.hypot(p.x - at.x, p.y - at.y) <= r - 50);
+  }
+
+  /** TASK-523 (close-up first): what of the close ring in view is still to come: its tiles (their
+   * facades and windows), its trees and street furniture, and the style's guessed roofs and roof
+   * props. */
+  private closeMissing() {
+    return {
+      tiles: !!this.tileOrigin && !!this.tileAim && !!this.nextTile(this.tileAim, 'close'),
+      trees: !this.closeWithin(this.treesKeep),
+      extras: styleExtras(this.styles.selected) && !this.extrasCover(this.styleExtras),
+    };
+  }
+
+  /** Test builds: what of the close ring in view is in (`data-close-up`: the camera's ground
+   * point, and 1 or 0 for its tiles, trees and the style's extras), as it changes. */
+  private markClose() {
+    const missing = this.closeMissing();
+    const { at } = this.closeView;
+    const mark = {
+      x: Math.round(at.x / 10) * 10,
+      y: Math.round(at.y / 10) * 10,
+      tiles: missing.tiles ? 0 : 1,
+      trees: missing.trees ? 0 : 1,
+      extras: missing.extras ? 0 : 1,
+    };
+    const text = JSON.stringify(mark);
+    if (this.canvas.dataset.closeUp !== text) this.canvas.dataset.closeUp = text;
+  }
+
+  /** Whether every point of the close ring in view lies in `box`. */
+  private closeWithin(box: Box | undefined) {
+    return (
+      !!box &&
+      this.closeView.points.every(
+        (p) => p.x >= box.minX && p.x <= box.maxX && p.y >= box.minY && p.y <= box.maxY,
+      )
+    );
+  }
+
+  /** Whether the ground in `box`, or what stands on it, is in view. */
+  private inView(box: Box) {
+    const { frustum, box: b, ground } = this.closeView;
+    b.min.set(box.minX, ground - 100, box.minY);
+    b.max.set(box.maxX, ground + 200, box.maxY);
+    return frustum.intersectsBox(b);
+  }
+
+  /** Whether `box` meets the close ring round the camera's ground point where it is in view. */
+  private closeInView(box: Box) {
+    const { at } = this.closeView;
+    if (boxDistance(box, at) > CLOSE_M) return false;
+    return this.inView({
+      minX: Math.max(box.minX, at.x - CLOSE_M),
+      minY: Math.max(box.minY, at.y - CLOSE_M),
+      maxX: Math.min(box.maxX, at.x + CLOSE_M),
+      maxY: Math.min(box.maxY, at.y + CLOSE_M),
+    });
+  }
+
+  /** TASK-523 (close-up first): whether `phase` builds the tile: 'close', one meeting the close
+   * ring in view; 'near', one within `NEAR_HALF_M` of `aim`; 'all', any. */
+  private tileIn(tile: { i: number; j: number }, aim: Vec2, phase: TilePhase) {
+    const box = tileBox(this.tileOrigin!, tile.i, tile.j);
+    return phase === 'close'
+      ? this.closeInView(box)
+      : phase === 'near'
+        ? boxDistance(box, aim) <= NEAR_HALF_M
+        : true;
+  }
+
+  /** TASK-523 (tiles): the next tile `phase` builds (`tileIn`), not in yet: the nearest to the
+   * camera's ground point, those in view first (in 'all', as if 1 km nearer). */
+  private nextTile(aim: Vec2, phase: TilePhase) {
+    const origin = this.tileOrigin!;
+    const { at } = this.closeView;
+    let best: { i: number; j: number; key: string } | undefined,
+      bestScore = Infinity;
+    for (const tile of this.targetTiles) {
+      if (this.builtTiles.has(tile.key) || !this.tileIn(tile, aim, phase)) continue;
+      const box = tileBox(origin, tile.i, tile.j);
+      const score =
+        boxDistance(box, at) +
+        (phase === 'close' || this.inView(box) ? 0 : phase === 'near' ? 1e6 : 1000);
+      if (score < bestScore) [best, bestScore] = [tile, score];
+    }
+    return best;
+  }
+
+  /** TASK-523 (tiles): builds tiles for up to `budgetMs`, one after another, as `nextTile` orders
+   * them for `phase`; whether any was under way. A tile under way that `phase` does not build is
+   * set aside (`parkedTiles`) for the one it does, and taken up again in its turn. */
+  private advanceTiles(aim: Vec2, phase: TilePhase, budgetMs: number) {
     const end = performance.now() + budgetMs;
     let worked = false;
     while (performance.now() < end) {
       let job = this.tileJob;
-      if (!job) {
-        const tile = this.nextTile(aim, near);
+      if (job && !this.tileIn(job, aim, phase)) {
+        const tile = this.nextTile(aim, phase);
         if (!tile) break;
+        this.parkedTiles.push(job);
+        // At most a few set aside: the oldest goes (its tile is built again in its turn).
+        if (this.parkedTiles.length > 2) this.parkedTiles.shift()!.steps.return(undefined as never);
+        job = this.tileJob = undefined;
+      }
+      if (!job) {
+        const tile = this.nextTile(aim, phase);
+        if (!tile) break;
+        const parked = this.parkedTiles.findIndex((p) => p.key === tile.key);
+        if (parked >= 0) {
+          this.tileJob = this.parkedTiles.splice(parked, 1)[0]!;
+          continue;
+        }
         const steps = buildGeometrySteps(
           this.city!,
           this.renderedSource!,
@@ -2259,7 +2448,7 @@ export class Scene3D {
   /** TASK-523 (tiles): the focus's tiles, built whole at once (`setCity`). */
   private finishTiles() {
     if (!this.tileOrigin) return;
-    while (this.advanceTiles(this.focus!.centre, false, Infinity));
+    while (this.advanceTiles(this.focus!.centre, 'all', Infinity));
   }
 
   /** TASK-523 (tiles): whether a tile within `withinM` of `aim` is still to be built (the style's
@@ -2280,10 +2469,28 @@ export class Scene3D {
     });
   }
 
+  /** TASK-523 (tiles): stops the tile builds under way or set aside (those `which` names). */
+  private dropTileBuilds(which: (job: TileJob) => boolean = () => true) {
+    const drop = (job: TileJob) => {
+      job.steps.return(undefined as never);
+      this.tileCounts.dropped++;
+      if (import.meta.env.MODE === 'test')
+        console.debug('[3d-step] dropped tile', job.key, Math.round(job.workMs));
+    };
+    if (this.tileJob && which(this.tileJob)) {
+      drop(this.tileJob);
+      this.tileJob = undefined;
+    }
+    this.parkedTiles = this.parkedTiles.filter((job) => {
+      if (!which(job)) return true;
+      drop(job);
+      return false;
+    });
+  }
+
   /** TASK-523 (tiles): the tiles and their pools let go (the next city, or a palette change). */
   private dropTiles() {
-    if (this.tileJob) this.tileJob.steps.return(undefined as never);
-    this.tileJob = undefined;
+    this.dropTileBuilds();
     this.builtTiles.clear();
     this.targetTiles = [];
     this.tileOrigin = undefined;
@@ -2340,6 +2547,28 @@ export class Scene3D {
     const totals: Record<string, number> = {};
     if (import.meta.env.MODE === 'test') this.detailTotals = totals;
     const timing = { longest, totals };
+    if (job?.close) {
+      // TASK-523 (close-up first): the close ring's trees and street furniture first, placed
+      // there alone (`detailSteps`'s `near`).
+      const parts = yield* this.focusDetailSteps(
+        city,
+        source,
+        rendered,
+        this.geometry!,
+        job,
+        job.close,
+        timing,
+        true,
+      );
+      this.swapFocus(job.close, parts, undefined, job.close, 'details');
+      this.treesKeep = job.close;
+      job.made = {};
+      job.part = 0;
+      job.closeDone = true;
+      if (import.meta.env.MODE === 'test')
+        console.debug('[3d-step] close trees', Math.round(performance.now() - job.startMs));
+      yield 'close';
+    }
     const shapes = yield* this.focusGeometrySteps(
       city,
       source,
@@ -2368,6 +2597,7 @@ export class Scene3D {
           Math.round(performance.now() - swapStart),
         );
     }
+    // TASK-523 (close-up first): a near square's placed round it alone, the whole focus's after.
     const details = yield* this.focusDetailSteps(
       city,
       source,
@@ -2376,6 +2606,7 @@ export class Scene3D {
       job,
       keep,
       timing,
+      !!job?.near && !!this.tileOrigin,
     );
     this.canvas.dataset.refocusSteps = JSON.stringify(longest);
     if (import.meta.env.MODE === 'test')
@@ -2455,12 +2686,13 @@ export class Scene3D {
     job: FocusJob | undefined,
     keep: Focus,
     { longest, totals }: { longest: Record<string, number>; totals: Record<string, number> },
+    near = false,
   ) {
     const made: Partial<FocusParts> = job?.made ?? {};
     if (job) job.part = 2;
     const details = (made.details = yield* timedSteps(
       'details',
-      this.detailSteps(city, source, rendered, geometry, job?.placedIn ?? keep, keep),
+      this.detailSteps(city, source, rendered, geometry, job?.placedIn ?? keep, keep, near),
       longest,
       totals,
     ));
@@ -2913,6 +3145,9 @@ export class Scene3D {
     focus: Focus | undefined,
     /** TASK-523 (Phase E): only those within this part of `focus`, placed as for `focus`. */
     keep: Focus | undefined = focus,
+    /** TASK-523 (close-up first): placed round `keep` alone, as `focus` places them there
+     * (`placeDetailsNearSteps`), unless `focus`'s placement is at hand. */
+    near = false,
   ) {
     const placementStart = performance.now();
     // TASK-523: the 2D view's placement covers its detail area; a focus reaching beyond it places
@@ -2930,7 +3165,11 @@ export class Scene3D {
       longest = {};
     const placed = yield* timedSteps(
       'placing',
-      within ? placeDetailsSteps(city, source, detail) : this.placedInSteps(city, source, focus!),
+      within
+        ? placeDetailsSteps(city, source, detail)
+        : near && keep && this.placedFor?.key !== focusKey(focus!)
+          ? placeDetailsNearSteps(city, source, focus!, keep)
+          : this.placedInSteps(city, source, focus!),
       longest,
       totals,
     );
@@ -2960,7 +3199,7 @@ export class Scene3D {
   /** TASK-523: the trees and street furniture placed in `focus` beyond the 2D view's detail area,
    * kept for the next build placed in the same focus (`placedFor`). */
   private *placedInSteps(city: CompiledCity, source: CityGeometry, focus: Focus) {
-    const key = `${focus.minX},${focus.minY},${focus.maxX},${focus.maxY}`;
+    const key = focusKey(focus);
     if (this.placedFor?.key === key) return this.placedFor.details;
     const details = yield* placeDetailsInSteps(city, source, focus);
     this.placedFor = { key, details };
@@ -3641,12 +3880,36 @@ export class Scene3D {
     const season = foliageSeason(this.visual, this.lightOrigin);
     const style = this.styles.selected;
     const latest = this.extrasBuild ?? this.styleExtras;
+    // TASK-523 (close-up first): where those drawn miss the close ring in view, its own are built
+    // first, once its tiles (their roofs) and trees are in, at the close budget; the whole set
+    // follows as before.
+    const missing = this.tileOrigin && this.closeMissing();
+    const building = this.extrasBuild;
     if (
+      missing &&
+      missing.extras &&
+      !missing.tiles &&
+      !(this.nearJob?.close && !this.nearJob.closeDone) &&
+      !(building && this.extrasCover(building) && (building.near || building.built))
+    ) {
+      this.dropExtrasBuild();
+      const near = { at: this.closeView.at, r: CLOSE_M + 150 };
+      this.extrasBuild = {
+        steps: this.styleExtrasSteps(features, centre, season, style, near),
+        centre,
+        near,
+        season,
+        style,
+        treeLook: this.treeLook,
+        ms: 0,
+      };
+    } else if (
       !latest ||
       latest.season !== season ||
       latest.style !== style ||
       latest.treeLook !== this.treeLook ||
       (this.extrasStale && !this.extrasBuild && !this.tilesMissingNear(centre)) ||
+      (latest.near && latest === this.styleExtras) ||
       Math.hypot(centre.x - latest.centre.x, centre.y - latest.centre.y) > 500
     ) {
       this.dropExtrasBuild();
@@ -3661,14 +3924,16 @@ export class Scene3D {
       };
     }
     const build = this.extrasBuild;
-    // TASK-523: not while the near square round a new aim builds (the last extras show).
+    // TASK-523: not while the near square round a new aim builds (the last extras show); the close
+    // ring's at once.
     if (
       build &&
       !build.built &&
-      !((this.nearJob || this.tilesMissingNear(centre, NEAR_HALF_M)) && this.styleExtras)
+      (build.near ||
+        !((this.nearJob || this.tilesMissingNear(centre, NEAR_HALF_M)) && this.styleExtras))
     ) {
       const start = performance.now();
-      const built = advance(build.steps, 4);
+      const built = advance(build.steps, build.near ? this.closeBudget() : 4);
       build.ms += performance.now() - start;
       if (built) {
         build.built = built.value;
@@ -3690,6 +3955,12 @@ export class Scene3D {
       this.shadowView = '';
       this.surfacesMarkedMs = -Infinity;
       this.canvas.dataset.styleExtrasMs = build.ms.toFixed(1);
+      if (import.meta.env.MODE === 'test')
+        this.canvas.dataset.styleExtrasAt = JSON.stringify(
+          extras.near
+            ? { x: Math.round(extras.near.at.x), y: Math.round(extras.near.at.y), r: extras.near.r }
+            : { x: Math.round(extras.centre.x), y: Math.round(extras.centre.y), r: EXTRAS_M },
+        );
       this.canvas.dataset.styleExtras = JSON.stringify({
         roofs: extras.guessed?.count ?? 0,
         roofParts: extras.guessed?.accessories ?? 0,
@@ -3713,17 +3984,28 @@ export class Scene3D {
     centre: Vec2,
     season: Season,
     style: MapStyle,
+    near?: { at: Vec2; r: number },
   ): Steps<StyleExtras> {
     const terrain = this.geometry!.heights.terrain;
     const groundAt = (x: number, z: number) => terrain.groundAt(x, z);
     const extras = style === 'standard' ? undefined : looks[style].extras;
+    // TASK-523 (close-up first): the close ring's alone, those near `near.at` of what the whole set
+    // round `centre` builds, each as that builds it.
+    let roofSources = this.geometry!.context.roofs;
+    if (near) {
+      features = focusSource(this.source!, focusAround(near.at, near.r)).context!.features;
+      roofSources = roofSources.filter(({ outline }) => {
+        const c = outline.rings[0]![0]!;
+        return Math.hypot(c.x - near.at.x, c.y - near.at.y) <= near.r;
+      });
+    }
     const guessed =
       extras?.guessedRoofs && this.buildings
         ? yield* guessedRoofsSteps(
-            this.geometry!.context.roofs,
+            roofSources,
             features,
             centre,
-            1500,
+            EXTRAS_M,
             this.buildings.material,
             this.roofRegion(),
             this.roofSun(),
@@ -3733,14 +4015,14 @@ export class Scene3D {
       guessed?.kept ?? features,
       groundAt,
       centre,
-      1500,
+      EXTRAS_M,
       !!extras?.signs,
       extras?.guessedRoofs ? { region: this.roofRegion(), sun: this.roofSun() } : undefined,
     );
     const clear = yield* this.vegetationClearSteps();
     // The model city's shrubs take its seasonal colours and gather where the groves' noise
     // puts thickets (ground-cover.ts).
-    const plants = yield* greenerySteps(features, groundAt, centre, 1500, season, {
+    const plants = yield* greenerySteps(features, groundAt, centre, EXTRAS_M, season, {
       clear,
       ...(extras?.groves && {
         shrub: (u: number) => modelShrub(season, u),
@@ -3754,7 +4036,7 @@ export class Scene3D {
       const trees = yield* groveTreesSteps(
         features,
         centre,
-        1500,
+        EXTRAS_M,
         clear,
         this.density?.built?.at,
         this.trees.trees,
@@ -3768,7 +4050,9 @@ export class Scene3D {
       groves = { vegetation, crowns, count: trees.length };
     }
     yield;
-    const pitches = extras?.pitches ? pitchMarkings(features, groundAt, centre, 1500) : undefined;
+    const pitches = extras?.pitches
+      ? pitchMarkings(features, groundAt, centre, EXTRAS_M)
+      : undefined;
     if (pitches) group.add(pitches.group);
     // The guessed roofs, groves, props and plants show in the drawn styles' water.
     reflect(group);
@@ -3780,6 +4064,7 @@ export class Scene3D {
       pitches,
       groves,
       centre,
+      ...(near && { near }),
       season,
       style,
       treeLook: this.treeLook,
@@ -4049,8 +4334,7 @@ export class Scene3D {
     if (this.tileOrigin) {
       // TASK-523 (tiles): the tiles are built again in the new palette, nearest first.
       for (const key of [...this.builtTiles.keys()]) this.removeTile(key);
-      if (this.tileJob) this.tileJob.steps.return(undefined as never);
-      this.tileJob = undefined;
+      this.dropTileBuilds();
       this.tilesChanged(true);
       this.canvas.dataset.complete = 'false';
     } else {

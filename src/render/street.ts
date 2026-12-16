@@ -20,11 +20,11 @@ import { boundsOf } from './camera';
 import { cityGrades } from './grades';
 import { busLabels } from './marking-geometry';
 import type { CityGeometry } from './types';
-import { placeTrees, placeTreesSteps, type Tree } from './vegetation';
+import { hedgeStepOf, placeTrees, placeTreesSteps, type Tree } from './vegetation';
 import { builtUpTest } from './built-up';
 import { paintedCity } from './road-paint';
 import { stripsOn } from '../network/strips';
-import { focusSource, inFocus, type Focus } from './focus';
+import { focusSource, focusSourceNear, inFocus, nodesNear, roadsNear, type Focus } from './focus';
 
 export interface StreetLamp {
   road?: number;
@@ -231,15 +231,83 @@ export function* placeDetailsInSteps(city: CompiledCity, source: CityGeometry, f
   return { trees, street: yield* placeStreetSteps(city, focused, trees.trees, focus) };
 }
 
-/** The context trees are placed from: no lamps or (TASK-274) elevators among the tree points. */
-export function treeContext(source: CityGeometry): CityGeometry {
-  const other = (f: ContextFeature) => f.kind === 'point' && f.class !== 'tree';
-  if (!source.context?.features.some(other)) return source;
+/** TASK-523 (close-up first): how far beyond the square kept a placement round it alone places
+ * (`placeDetailsNearSteps`): a plant's neighbours and what it keeps clear of lie within it. */
+const NEAR_MARGIN_M = 100;
+
+/** The tree features' index and hedge spacing of a whole focus's placement (`treeContext` of its
+ * features), kept for the next near placement in it. */
+const wholeTrees = new WeakMap<
+  CityGeometry,
+  { key: string; rank: Int32Array; others: boolean; hedgeStep: number }
+>();
+
+/** TASK-523 (close-up first): the trees and street furniture `placeDetailsInSteps(city, source,
+ * focus)` places in the square `near`, placed round it alone, so the view near the camera has
+ * them long before the whole focus is placed. Each feature's plants draw as there (by its index in
+ * the whole focus's list; the hedges spaced by all of the focus's), only those within
+ * `NEAR_MARGIN_M` of `near` are placed, and they keep clear of what stands there. They are the
+ * same in `near` but for a plant whose neighbour beyond the margin kept it out, the plants of an
+ * area beyond the whole focus's count or cap, and a lamp the built-up test places by what lies
+ * beyond the margin; the whole focus's placement replaces them (render3d/scene.ts). */
+export function* placeDetailsNearSteps(
+  city: CompiledCity,
+  source: CityGeometry,
+  focus: Focus,
+  near: Box,
+) {
+  city = paintedCity(city);
+  const within = {
+    minX: near.minX - NEAR_MARGIN_M,
+    minY: near.minY - NEAR_MARGIN_M,
+    maxX: near.maxX + NEAR_MARGIN_M,
+    maxY: near.maxY + NEAR_MARGIN_M,
+  };
+  const picked = focusSourceNear(source, focus, within);
+  yield;
+  const key = `${focus.minX},${focus.minY},${focus.maxX},${focus.maxY}`;
+  let whole = wholeTrees.get(source);
+  if (whole?.key !== key) {
+    // As `treeContext` of the whole focus's: its points that are not trees left out, if any.
+    const features = picked.whole();
+    const others = features.some(notTree);
+    const rank = new Int32Array(features.length);
+    const kept: ContextFeature[] = [];
+    for (const [i, f] of features.entries()) {
+      rank[i] = kept.length;
+      if (!others || !notTree(f)) kept.push(f);
+    }
+    wholeTrees.set(source, (whole = { key, rank, others, hedgeStep: hedgeStepOf(kept) }));
+    yield;
+  }
+  const treeFeatures: ContextFeature[] = [],
+    index: number[] = [];
+  for (const [k, f] of (picked.source.context?.features ?? []).entries()) {
+    if (whole.others && notTree(f)) continue;
+    treeFeatures.push(f);
+    index.push(whole.rank[picked.wholeIndex[k]!]!);
+  }
+  const trees = yield* placeTreesSteps(
+    city,
+    { ...picked.source, context: { features: treeFeatures } },
+    focus,
+    { index, hedgeStep: whole.hedgeStep, within },
+  );
   return {
-    ...source,
-    context: { features: source.context.features.filter((f) => !other(f)) },
+    trees,
+    street: yield* placeStreetSteps(city, picked.source, trees.trees, focus, within),
   };
 }
+
+/** The context trees are placed from: no lamps or (TASK-274) elevators among the tree points. */
+export function treeContext(source: CityGeometry): CityGeometry {
+  if (!source.context?.features.some(notTree)) return source;
+  return {
+    ...source,
+    context: { features: source.context.features.filter((f) => !notTree(f)) },
+  };
+}
+const notTree = (f: ContextFeature) => f.kind === 'point' && f.class !== 'tree';
 
 type Obstacle = { rings: Vec2[][]; road?: number; grade?: number };
 const closed = (ring: Vec2[]) => [...ring, ring[0]!];
@@ -353,10 +421,23 @@ export function* placeStreetSteps(
   source: CityGeometry,
   trees: readonly Tree[],
   focus?: Focus,
+  /** TASK-523 (close-up first): placed round this box alone (`placeDetailsNearSteps`): the roads
+   * that meet it, against the roads and junctions near it. */
+  area?: Box,
 ) {
   city = paintedCity(city);
   const features = source.context?.features ?? [];
   const { roadGrades, nodeGrades } = cityGrades(city);
+  const grown = (margin: number) =>
+    area && {
+      minX: area.minX - margin,
+      minY: area.minY - margin,
+      maxX: area.maxX + margin,
+      maxY: area.maxY + margin,
+      centre: { x: 0, y: 0 },
+    };
+  const roads = area ? roadsNear(city, grown(30)) : city.roads;
+  const nodes = area ? nodesNear(city, grown(100)) : city.nodes;
   const lamps: StreetLamp[] = features.flatMap((f) =>
     f.kind === 'point' && f.class === 'street_lamp'
       ? [
@@ -374,8 +455,9 @@ export function* placeStreetSteps(
   // TASK-206: a road whose surface box is beyond the best distance so far cannot be nearer.
   // TASK-523: the roads near a lamp come from an index of their boxes (the same roads, in index
   // order, that the box test below keeps), not from a scan of every road per lamp.
-  const surfaceBoxes = city.roads.map((road) => boundsOf(road.surface));
-  const boxed = city.roads.filter((road) => roadGrades[road.idx]! >= 0 && road.surface.length > 0);
+  const surfaceBoxes: ReturnType<typeof boundsOf>[] = [];
+  for (const road of roads) surfaceBoxes[road.idx] = boundsOf(road.surface);
+  const boxed = roads.filter((road) => roadGrades[road.idx]! >= 0 && road.surface.length > 0);
   const roadIndex = new Flatbush(Math.max(1, boxed.length));
   for (const road of boxed) {
     const box = surfaceBoxes[road.idx]!;
@@ -444,14 +526,14 @@ export function* placeStreetSteps(
   const signs: AccessSign[] = [],
     curbs: Curb[] = [];
   const obstacles: Obstacle[] = [];
-  for (const road of city.roads)
+  for (const road of roads)
     if (road.surface.length)
       obstacles.push({
         rings: [closed(road.surface)],
         road: road.idx,
         grade: roadGrades[road.idx]!,
       });
-  for (const node of city.nodes)
+  for (const node of nodes)
     if (node.outline.length)
       obstacles.push({ rings: [closed(node.outline)], grade: nodeGrades[node.idx]! });
   for (const f of features)
@@ -511,12 +593,12 @@ export function* placeStreetSteps(
       else groups.set(road.streetGroupId, [road]);
     }
   }
-  const nodeIndex = new Flatbush(Math.max(1, city.nodes.length));
+  const nodeIndex = new Flatbush(Math.max(1, nodes.length));
   for (const {
     pos: { x, y },
-  } of city.nodes)
+  } of nodes)
     nodeIndex.add(x, y, x, y);
-  if (!city.nodes.length) nodeIndex.add(Infinity, Infinity, Infinity, Infinity);
+  if (!nodes.length) nodeIndex.add(Infinity, Infinity, Infinity, Infinity);
   nodeIndex.finish();
 
   // The access points on a road or its street group, in order (TASK-287: grouped once, not
@@ -536,7 +618,7 @@ export function* placeStreetSteps(
   yield;
   const signCounts = { no: 0, destination: 0, delivery: 0, private: 0 };
   let labels = 0;
-  for (const road of city.roads) {
+  for (const road of area ? roadsNear(city, grown(0)) : city.roads) {
     if (road.idx % 20 === 19) yield;
     if (!inFocus(focus, road.surface)) continue;
     labels += busLabels(city, road, source).length;
@@ -677,7 +759,7 @@ export function* placeStreetSteps(
           !clear(p, 0.15) ||
           nodeIndex
             .search(p.x - 12, p.y - 12, p.x + 12, p.y + 12)
-            .some((i) => distance(city.nodes[i]!.pos, p) < 12) ||
+            .some((i) => !!nodes[i] && distance(nodes[i]!.pos, p) < 12) ||
           inGap(nearestOnPolyline(edge, p).along, 3) ||
           connectors.some((q) => distance(p, q) < width + 4)
         )
