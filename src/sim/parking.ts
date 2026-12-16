@@ -529,6 +529,8 @@ export function createParking(
   let claimedBy = new Int32Array(spaces.length).fill(-1);
   const claimSince = new Float64Array(trips.length).fill(NaN);
   let clockS = scenario.startS;
+  /** Held times of released strip claims, ascending (TASK-523: kept sorted, not sorted per
+   * metrics call; the metrics read them in order). */
   const heldTimes: number[] = [];
   const longestClaims: { vehicleId: number; facility: string; space: number; heldS: number }[] = [];
   const entryRejections = new Map<
@@ -540,7 +542,7 @@ export function createParking(
     if (slot !== -1) {
       const heldS = Math.max(0, timeS - claimSince[id]!);
       if (compiled.parking[heading[id]!]!.kind === 'roadside') {
-        heldTimes.push(heldS);
+        insertSorted(heldTimes, heldS);
         longestClaims.push({
           vehicleId: id + 1,
           facility: compiled.parking[heading[id]!]!.id,
@@ -1751,7 +1753,7 @@ export function createParking(
     if (!Number.isNaN(searchStart[id])) searchTime[id] = timeS - searchStart[id]!;
     if (goingHome[id]) {
       const distanceM = distance(id, f);
-      homeDistances.push(distanceM);
+      insertSorted(homeDistances, distanceM);
       if (distanceM > params.homeParkingRadiusM && !soft(compiled.parking[f]!))
         beyondRadius.push({
           tripId: trips[id]!.id,
@@ -2468,12 +2470,12 @@ export function createParking(
         : base;
     },
     metrics(failed: number, timeS = scenario.startS): Metrics['parking'] {
-      const held = heldTimes.slice();
+      const current: number[] = [];
       const longest = longestClaims.slice();
       for (let id = 0; id < trips.length; id++)
         if (claimedSpaces[id] !== -1 && compiled.parking[heading[id]!]!.kind === 'roadside') {
           const heldS = Math.max(0, timeS - claimSince[id]!);
-          held.push(heldS);
+          current.push(heldS);
           longest.push({
             vehicleId: id + 1,
             facility: compiled.parking[heading[id]!]!.id,
@@ -2481,10 +2483,11 @@ export function createParking(
             heldS,
           });
         }
-      held.sort((a, b) => a - b);
+      current.sort((a, b) => a - b);
+      const held = mergeSorted(heldTimes, current);
       longest.sort((a, b) => b.heldS - a.heldS || a.vehicleId - b.vehicleId);
       const percentile = (p: number) => (held.length ? held[Math.ceil(p * held.length) - 1]! : 0);
-      const home = homeDistances.slice().sort((a, b) => a - b);
+      const home = homeDistances;
       const homePercentile = (p: number) =>
         home.length ? home[Math.ceil(p * home.length) - 1]! : 0;
       return {
@@ -2709,4 +2712,28 @@ export function createParking(
       markCrossings();
     },
   };
+}
+
+/** Inserts `value` into the ascending `values` (TASK-523: the same order a numeric sort gives). */
+function insertSorted(values: number[], value: number) {
+  let low = 0,
+    high = values.length;
+  while (low < high) {
+    const mid = (low + high) >>> 1;
+    if (values[mid]! <= value) low = mid + 1;
+    else high = mid;
+  }
+  values.splice(low, 0, value);
+}
+
+/** The ascending merge of two ascending lists. */
+function mergeSorted(a: readonly number[], b: readonly number[]) {
+  const out = new Array<number>(a.length + b.length);
+  let i = 0,
+    j = 0,
+    k = 0;
+  while (i < a.length && j < b.length) out[k++] = a[i]! <= b[j]! ? a[i++]! : b[j++]!;
+  while (i < a.length) out[k++] = a[i++]!;
+  while (j < b.length) out[k++] = b[j++]!;
+  return out;
 }

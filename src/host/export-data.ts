@@ -63,7 +63,7 @@ export function createExportRecorder(engine: TrafficEngine, compiled: CompiledCi
         return stats[old]!;
       });
       // Projection during an edit is not an observed traversal of the old road.
-      const snapshot = engine.snapshot();
+      const snapshot = engine.snapshot(undefined, { vehiclesOnly: true });
       previousRoads = new Map(
         Array.from(snapshot.id, (id, i) => [id, next.lanes[snapshot.lane[i]!]?.road ?? -1]),
       );
@@ -76,7 +76,7 @@ export function createExportRecorder(engine: TrafficEngine, compiled: CompiledCi
       const record = enabled && engine.timeS + 1e-8 >= nextSampleS;
       // Road statistics are sampled every tenth step; trajectories at their own deadlines.
       if (!record && ++step % 10 !== 0) return;
-      const snapshot = engine.snapshot();
+      const snapshot = engine.snapshot(undefined, { vehiclesOnly: true });
       const roads = new Map<number, number>();
       const queues = new Uint32Array(stats.length);
       for (let i = 0; i < snapshot.count; i++) {

@@ -65,6 +65,7 @@ import type {
   VehicleState,
   WalkerDetail,
   WalkerSnapshot,
+  SnapshotOptions,
 } from './types';
 import {
   createVehicles,
@@ -2033,10 +2034,20 @@ function createRun({
     return debug;
   }
 
-  function snapshot(debug?: DebugRequest): VehicleSnapshot {
+  // TASK-523 (sim speed): whether the city has signals, once per compiled city.
+  let signalsOf: CompiledCity | undefined;
+  let hasSignals = false;
+  function snapshot(debug?: DebugRequest, options: SnapshotOptions = {}): VehicleSnapshot {
     const { respawnS, fadeS } = params.gridlock;
     const count =
       accounting.trips.driving + accounting.trips.queuedDestination + (buses?.onRoad ?? 0);
+    if (signalsOf !== compiled) {
+      signalsOf = compiled;
+      hasSignals = compiled.nodes.some((node) => node.signal);
+    }
+    const vehiclesOnly = !!options.vehiclesOnly;
+    const parkedChanged =
+      options.parkedRevision === undefined || options.parkedRevision !== parking.revision;
     const snapshot: VehicleSnapshot = {
       timeS: time(),
       count,
@@ -2049,19 +2060,19 @@ function createRun({
       lane: new Int32Array(count),
       state: new Uint8Array(count),
       vclass: new Uint8Array(count),
-      parkingOccupancy: parking.snapshot(),
-      parkingClaims: parking.claimSnapshot(),
-      parkedCars: parking.stockSnapshot(),
       fade: new Float32Array(count),
       poseLane: new Int32Array(count).fill(-1),
-      ...(walkers && { walkers: withRiders(walkers.snapshot()) }),
-      ...(compiled.nodes.some((node) => node.signal) && {
-        signals: signalControl.snapshot(time()),
+      ...(!vehiclesOnly && {
+        parkingOccupancy: parking.snapshot(),
+        parkingClaims: parking.claimSnapshot(),
+        ...(parkedChanged && { parkedCars: parking.stockSnapshot() }),
+        ...(walkers && { walkers: withRiders(walkers.snapshot()) }),
+        ...(hasSignals && { signals: signalControl.snapshot(time()) }),
+        ...(railCrossings && { rail: railCrossings.snapshot() }),
+        ...(transit && { transit: { vehicles: transit.snapshot(time()).vehicles } }),
+        ...(fleet && { aircraft: fleet.snapshot(), airfield: fleet.airfield() }),
+        ...(ground?.network && { groundVehicles: ground.snapshot() }),
       }),
-      ...(railCrossings && { rail: railCrossings.snapshot() }),
-      ...(transit && { transit: { vehicles: transit.snapshot(time()).vehicles } }),
-      ...(fleet && { aircraft: fleet.snapshot(), airfield: fleet.airfield() }),
-      ...(ground?.network && { groundVehicles: ground.snapshot() }),
     };
     let i = 0;
     for (let id = 0; id < vehicles.count; id++) {
@@ -2622,7 +2633,8 @@ export function createEngine() {
     step(n = 1) {
       loaded().step(n);
     },
-    snapshot: (debug?: DebugRequest) => loaded().snapshot(debug),
+    snapshot: (debug?: DebugRequest, options?: SnapshotOptions) =>
+      loaded().snapshot(debug, options),
     metrics: () => loaded().metrics(),
     flightBoard: () => loaded().flightBoard(),
     setAirportWind: (wind: AirportWind) => loaded().setAirportWind(wind),

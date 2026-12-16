@@ -550,6 +550,12 @@ export function createSignalControl(
   const served = new Uint8Array(city.walk.links.length);
   for (const signal of signals)
     for (const phase of signal?.phases ?? []) for (const link of phase.walk) served[link] = 1;
+  // TASK-523 (sim speed): the snapshot's signals and signal crossings, listed once (the page asks
+  // a snapshot after each step; the region has some 60,000 nodes and its walk links).
+  const signalled = signals.flatMap((signal, n) => (signal ? [n] : []));
+  const signalCrossings = city.walk.links.flatMap((link) =>
+    link.crossing?.control === 'signal' && signals[link.crossing.node] ? [link.idx] : [],
+  );
 
   return {
     /** The movement colours at `timeS`, advancing actuated controllers to it. */
@@ -583,13 +589,10 @@ export function createSignalControl(
       const state = new Uint8Array(city.nodes.length);
       const next = new Int16Array(city.nodes.length).fill(-1);
       const walk = new Uint8Array(city.walk.links.length);
-      signals.forEach((signal, n) => {
-        if (!signal) return;
+      for (const n of signalled)
         ({ phase: phase[n], state: state[n], next: next[n] } = stateOf(n, timeS));
-      });
-      for (const link of city.walk.links)
-        if (link.crossing?.control === 'signal' && signals[link.crossing.node])
-          walk[link.idx] = served[link.idx] ? Number(walkGreen(link.idx, timeS) > 0) : 2;
+      for (const link of signalCrossings)
+        walk[link] = served[link] ? Number(walkGreen(link, timeS) > 0) : 2;
       return { phase, state, next, walk };
     },
     /** The phase greens of each demand-split controller, by group or node id. */

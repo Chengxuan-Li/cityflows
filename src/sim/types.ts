@@ -60,7 +60,7 @@ export interface TrafficEngine {
   step(n?: number): void;
   readonly timeS: number;
   /** `debug` (TASK-400): add the debug views' sim state; it changes nothing in the run. */
-  snapshot(debug?: DebugRequest): VehicleSnapshot;
+  snapshot(debug?: DebugRequest, options?: SnapshotOptions): VehicleSnapshot;
   metrics(): Metrics;
   inspect(vehicleId: number): VehicleDetail | null;
   /** TASK-111: a test pedestrian, by its snapshot id. */
@@ -70,6 +70,14 @@ export interface TrafficEngine {
    * junction group or node id. */
   signalTiming(): Record<string, number[]>;
   stateHash(): number;
+}
+
+/** TASK-523 (sim speed): what a snapshot may leave out. */
+export interface SnapshotOptions {
+  /** Only the road vehicles' arrays (the export recorder's view). */
+  vehiclesOnly?: boolean;
+  /** The parked cars' revision the caller already holds: they are left out while unchanged. */
+  parkedRevision?: number;
 }
 
 export interface PatchResult {
