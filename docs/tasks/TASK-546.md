@@ -106,6 +106,20 @@ Each fix, its decision and its numbers (lead defaults; each share with its reaso
     low upstand with a glass railing and a handrail at the edge; three to six planters with shrubs; no plant, units or
     skylights on the terrace. Both plans keep the clearance rule.
 
+Checks, this machine, against main `34699e02`:
+
+- Other styles pixel-identical: the 15 views TASK-544 used (Standard, diorama, line, low-poly, cartoon × Munich
+  industrial, Freiburg homes, Philadelphia close) are byte-identical before and after. No importer change, so no
+  bundled city's hash changes.
+- GPU time per frame (bench/model-city-fx.ts, 1920 × 1080, five rounds, Model city at Balanced): Freiburg 1.83 to
+  1.87 ms, Munich 1.63 to 1.64 ms; at night Freiburg 1.61 to 1.60 ms, Munich 1.42 to 1.40 ms (within 0.1 ms; measured
+  while the city tier ran on the CPU).
+- `npm run check` green (unit: 432 files, 3,167 tests); `test:city` 105 files, 500 passed; `test:traffic:light` 5
+  passed, 1 expected fail; `test:e2e:light` 85 passed, 1 skipped, `gate1-save` failed once on a signal-phase value
+  and passed on its own (no render code in it; CI's e2e green).
+- Evidence (not committed): after boards in `D:/cityflows-wt/546-shots/boards` (before: `545-boards/v2`); close-ups
+  `fix-<n>-<what>.png` and street views `street-*.png` in `D:/cityflows-wt/546-shots`.
+
 Exports added (TASK-547 imports these files; nothing removed, no signature broken; new parameters are optional):
 `facade-style.ts` `newHouseShare`, `bigBoxEntrance`, `bigBoxBrand`, `brandColours`, `buildingVerdict`,
 `BuildingVerdict`, `RoofCall`, `mappedRoofShape`, `styleBits.bigBox`, `wallStyle(..., verdict?)`;
