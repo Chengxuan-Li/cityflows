@@ -128,7 +128,8 @@ it('sorts buildings into facade kinds and fits each wall segment its bays', () =
   expect(facadeKind('chapel', 8, 400, false, 0.3)).toBe('chapel');
   expect(facadeKind('office', 40, 900, false, 0.2)).toBe('curtain');
   expect(facadeKind('office', 40, 900, false, 0.7)).toBe('ribbon');
-  expect(facadeKind('retail', 6, 900, false, 0.7)).toBe('stone');
+  // TASK-546: retail has its own walls (a box's or a shop's), on the plain facade.
+  expect(facadeKind('retail', 6, 900, false, 0.7)).toBe('plain');
   // Untagged: tall, or big, or big enough on commercial land; houses and flats never.
   expect(facadeKind('yes', 32, 400, false, 0.3)).not.toBe('plain');
   expect(facadeKind(undefined, 15, 2000, false, 0.3)).not.toBe('plain');
