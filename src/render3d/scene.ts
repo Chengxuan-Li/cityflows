@@ -171,6 +171,8 @@ function styleExtras(style: MapStyle) {
   return !!extras && (extras.roofs || extras.plants);
 }
 const PIER_COLOUR = 0x95a29c;
+/** The controls' lowest view: 10° above the horizon (TASK-553: the lab's street view lowers it). */
+const maxPolarAngle = (80 * Math.PI) / 180;
 
 /** TASK-529: the parts of a 3D city build (`Scene3D.buildCity`), in order. */
 export const cityParts = [
@@ -197,6 +199,8 @@ export class Scene3D {
   private readonly renderer: WebGLRenderer;
   private readonly camera = new PerspectiveCamera(45, 1, 0.2, 50000);
   private readonly controls: MapControls;
+  /** TASK-553: the camera target's height above the ground; 0 but in the lab's street view. */
+  private targetLiftM = 0;
   private readonly observer: ResizeObserver;
   private readonly sun = new DirectionalLight(0xffffff, 0.95);
   // TASK-162: more sky, less sun: lighter, softer shadows for the flat Sonoma look.
@@ -458,7 +462,7 @@ export class Scene3D {
     this.controls = new MapControls(this.camera, canvas);
     this.controls.addEventListener('change', this.invalidate);
     this.controls.minPolarAngle = (5 * Math.PI) / 180;
-    this.controls.maxPolarAngle = (80 * Math.PI) / 180;
+    this.controls.maxPolarAngle = maxPolarAngle;
     this.controls.minDistance = 10;
     this.controls.maxDistance = 40000;
     this.controls.zoomToCursor = true;
@@ -942,7 +946,9 @@ export class Scene3D {
     this.canvas.dataset.markingTheme = cityMarkingTheme(source);
     this.canvas.dataset.buildMs = (performance.now() - start).toFixed(1);
     this.canvas.dataset.terrain = String(Boolean(renderedSource.terrain));
-    const groundHeight = terrain.groundAt(this.controls.target.x, this.controls.target.z);
+    // The target on the ground (or, after the lab's street view, as high above it as it was set).
+    const groundHeight =
+      terrain.groundAt(this.controls.target.x, this.controls.target.z) + this.targetLiftM;
     this.camera.position.y += groundHeight - this.controls.target.y;
     this.controls.target.y = groundHeight;
     this.canvas.dataset.meshes = String(this.content.children.length + 1);
@@ -1909,6 +1915,8 @@ export class Scene3D {
   }
 
   setView(centre: Vec2, zoom: number, pitch = 55, bearing = 0) {
+    this.controls.maxPolarAngle = maxPolarAngle;
+    this.targetLiftM = 0;
     // Consume and clear the previous gesture before installing the next view.
     const damping = this.controls.enableDamping;
     this.controls.enableDamping = false;
@@ -1925,6 +1933,24 @@ export class Scene3D {
       ground + distance * Math.sin(angle),
       centre.y + distance * Math.cos(angle) * Math.cos(azimuth),
     );
+    this.controls.update();
+  }
+  /** TASK-553: the Building lab's street view: the eye `eyeHeightM` above the ground at `eye`,
+   *  looking at the point `targetHeightM` above the ground at `target`, up or down. The controls
+   *  may tilt as far as this view, and a new city keeps the target that high above its ground,
+   *  until the next `setView`. */
+  lookFrom(eye: Vec2, eyeHeightM: number, target: Vec2, targetHeightM: number) {
+    const damping = this.controls.enableDamping;
+    this.controls.enableDamping = false;
+    this.controls.update();
+    this.controls.enableDamping = damping;
+    const groundAt = (p: Vec2) => this.geometry?.heights.terrain.groundAt(p.x, p.y) ?? 0;
+    this.targetLiftM = targetHeightM;
+    this.controls.target.set(target.x, groundAt(target) + targetHeightM, target.y);
+    this.camera.position.set(eye.x, groundAt(eye) + eyeHeightM, eye.y);
+    const offset = this.camera.position.clone().sub(this.controls.target);
+    const polar = Math.acos(Math.max(-1, Math.min(1, offset.y / offset.length())));
+    this.controls.maxPolarAngle = Math.max(maxPolarAngle, polar + 1e-4);
     this.controls.update();
   }
   captureFrames(): Promise<string[]> {

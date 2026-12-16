@@ -20,6 +20,7 @@ import { Icon } from '../icons';
 import { MapView } from '../map-view';
 import { view3D } from '../view3d';
 import { useAppStore } from '../store';
+import { streetView } from './camera';
 import { labFacts, stockSummary, type LabFacts, type Tally } from './facts';
 import { shapeKinds, shapeNames, shapeRanges, type Outline, type ShapeParams } from './footprints';
 import { drawReal, drawSize, realCities, realLabel, realMatches, realOutline } from './real';
@@ -179,33 +180,33 @@ async function openTown(city: City, town: LabTown) {
 
 type Preset = 'overview' | 'street' | 'top';
 
-/** Frames the lab's own buildings (or, at street level, the single one or the middle of the
- * southern row) at the preset's pitch. */
+/** Frames the lab's own buildings from above (overview, top), or shows them from the street
+ *  (TASK-553, ./camera.ts). */
 function aim(preset: Preset, town: LabTown | null) {
   const scene = view3D.scene;
   if (!scene || !town) return;
-  const own = town.buildings.filter((b) => !b.neighbour);
-  let points = own.flatMap((b) => b.outline.outer);
-  if (preset === 'street' && own.length > 1) {
-    const south = Math.max(...own.map((b) => b.cell?.row ?? 0));
-    const row = own.filter((b) => b.cell?.row === south);
-    points = row[Math.floor(row.length / 2)]!.outline.outer;
+  const area = view3D.area();
+  if (preset === 'street') {
+    const aspect = (area.maxX - area.minX) / Math.max(1, area.maxY - area.minY);
+    const view = streetView(town, aspect);
+    scene.lookFrom(view.eye, view.eyeHeightM, view.target, view.targetHeightM);
+    return;
   }
-  // A margin round them, 8 m; at street level, where the frame fits the ground and not the walls,
-  // half their extent, 12 m at least.
+  const own = town.buildings.filter((b) => !b.neighbour);
+  const points = own.flatMap((b) => b.outline.outer);
+  // A margin round them, 8 m.
   const xs = points.map((p) => p.x),
     ys = points.map((p) => p.y);
   const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
-  const m = preset === 'street' ? Math.max(12, 0.5 * Math.max(x1 - x0, y1 - y0)) : 8;
+  const m = 8;
   const box = [
     { x: x0 - m, y: y0 - m },
     { x: x1 + m, y: y0 - m },
     { x: x1 + m, y: y1 + m },
     { x: x0 - m, y: y1 + m },
   ];
-  const [pitch, bearing] =
-    preset === 'overview' ? [38, 32] : preset === 'street' ? [11, 8] : [85, 0];
-  scene.frame(box, view3D.area(), pitch, bearing);
+  const [pitch, bearing] = preset === 'overview' ? [38, 32] : [85, 0];
+  scene.frame(box, area, pitch, bearing);
 }
 
 interface Result {

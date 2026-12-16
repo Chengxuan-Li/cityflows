@@ -24,7 +24,8 @@ import {
   type RealGroup,
 } from '../../src/ui/lab/settings';
 import { importTown } from '../../src/ui/lab/import';
-import { labTown, townFeatures, townXml } from '../../src/ui/lab/town';
+import { labTown, townFeatures, townXml, type LabTown } from '../../src/ui/lab/town';
+import { eyeHeightM, heightsM, streetView, viewFovDeg } from '../../src/ui/lab/camera';
 
 // The rooftop signs draw on a canvas: a stand-in that draws nothing (no DOM here).
 const pen = new Proxy({}, { get: () => () => undefined, set: () => true });
@@ -234,5 +235,157 @@ describe('building lab stock summary', () => {
     expect(Object.fromEntries(summary.roof)).toEqual(count(list.map((l) => l.roof.shape)));
     expect(summary.roof.reduce((s, [, n]) => s + n, 0)).toBe(30);
     expect(summary.dense).toBe(direct.filter((f) => f.outline.built >= 0.4).length);
+  });
+});
+
+// TASK-553: the Street camera stands a pedestrian on the far side of the street, looking along it
+// at the building (Single) or at a stretch of a row (Stock), as near as still shows them whole.
+describe('building lab street camera', () => {
+  type P = { x: number; y: number; h: number };
+  /** Where `p` shows on a frame of `aspect` from `eye` looking at `target`: -1 to 1 across. */
+  const screen = (eye: P, target: P, aspect: number) => {
+    const v = (p: P) => [p.x - eye.x, p.y - eye.y, p.h - eye.h];
+    const norm = (a: number[]) => a.map((c) => c / Math.hypot(...a));
+    const cross = (a: number[], b: number[]) => [
+      a[1]! * b[2]! - a[2]! * b[1]!,
+      a[2]! * b[0]! - a[0]! * b[2]!,
+      a[0]! * b[1]! - a[1]! * b[0]!,
+    ];
+    const dot = (a: number[], b: number[]) => a.reduce((s, c, i) => s + c * b[i]!, 0);
+    const forward = norm(v(target));
+    const side = norm(cross(forward, [0, 0, 1]));
+    const up = cross(side, forward);
+    const t = Math.tan((viewFovDeg * Math.PI) / 360);
+    return (p: P) => {
+      const d = v(p),
+        z = dot(d, forward);
+      return { x: dot(d, side) / (z * t * aspect), y: dot(d, up) / (z * t), z };
+    };
+  };
+  const aspect = 1.04;
+  const look = (town: LabTown) => {
+    const view = streetView(town, aspect);
+    const eye = { ...view.eye, h: view.eyeHeightM };
+    const at = screen(eye, { ...view.target, h: view.targetHeightM }, aspect);
+    const inFrame = (p: P) => {
+      const s = at(p);
+      return s.z > 0 && Math.abs(s.x) <= 1 && Math.abs(s.y) <= 1;
+    };
+    return { view, at, inFrame };
+  };
+  const box = (points: { x: number; y: number }[]) => ({
+    minX: Math.min(...points.map((p) => p.x)),
+    maxX: Math.max(...points.map((p) => p.x)),
+    minY: Math.min(...points.map((p) => p.y)),
+    maxY: Math.max(...points.map((p) => p.y)),
+  });
+  /** The corners of the street front (the box's south face) at the ground and the wall top. */
+  const front = (b: LabTown['buildings'][number]) => {
+    const r = box(b.outline.outer),
+      walls = heightsM(b).walls;
+    return [r.minX, r.maxX].flatMap((x) => [0, walls].map((h) => ({ x, y: r.maxY, h })));
+  };
+  const single = (change: Partial<LabSettings>, shape: Partial<LabSettings['shape']> = {}) =>
+    labTown({ ...defaultSettings, ...change, shape: { ...defaultSettings.shape, ...shape } });
+
+  it('single: from eye height across the street, the whole front, along the street', () => {
+    const towns = [
+      single({ surround: 'open' }),
+      single({ surround: 'dense' }),
+      single({ surround: 'dense' }, { shape: 'rect' }),
+      single({ surround: 'dense' }, { shape: 'irregular', rotation: 25 }),
+      single({ surround: 'open' }, { shape: 'courtyard', w: 60, d: 50 }),
+      single({ surround: 'dense', inputs: { ...defaultSettings.inputs, levels: 9 } }),
+    ];
+    for (const town of towns) {
+      const { view, inFrame } = look(town);
+      const own = town.buildings.find((b) => !b.neighbour)!;
+      const street = town.roads[0]![0]!.y;
+      const far = street + (street - own.plot.maxY);
+      expect(view.eyeHeightM).toBe(eyeHeightM);
+      expect(view.framed).toEqual([own]);
+      // Across the street from the building, short of the plots on the far side.
+      expect(view.eye.y).toBeGreaterThan(street);
+      expect(view.eye.y).toBeLessThan(far);
+      // Along the street rather than at the building: 40° to the street at most.
+      const toward = { x: view.aim.x - view.eye.x, y: view.eye.y - view.aim.y };
+      expect(toward.x).toBeGreaterThan(0);
+      expect(Math.atan2(toward.y, toward.x)).toBeLessThanOrEqual((40 * Math.PI) / 180 + 1e-9);
+      for (const p of front(own)) expect(inFrame(p), JSON.stringify(p)).toBe(true);
+    }
+  });
+
+  it('single: the frame follows the building, not fixed distances', () => {
+    const back = (town: LabTown) => {
+      const { view } = look(town);
+      return Math.hypot(view.aim.x - view.eye.x, view.aim.y - view.eye.y);
+    };
+    const levels = (n: number) =>
+      single({ surround: 'dense', inputs: { ...defaultSettings.inputs, levels: n } });
+    expect(back(levels(9))).toBeGreaterThan(back(levels(5)) + 5);
+    expect(back(single({}, { shape: 'rect', w: 80 }))).toBeGreaterThan(
+      back(single({}, { shape: 'rect', w: 30 })) + 5,
+    );
+    // As near as the front fits: a step nearer along the street, it would not.
+    const town = levels(6);
+    const { view } = look(town);
+    const own = town.buildings.find((b) => !b.neighbour)!;
+    const nearer = { ...view.eye, x: view.eye.x + 3, h: eyeHeightM };
+    const at = screen(
+      nearer,
+      { ...view.target, x: view.target.x + 3, h: view.targetHeightM },
+      1.04,
+    );
+    expect(front(own).some((p) => Math.abs(at(p).y) > 0.9 || Math.abs(at(p).x) > 0.9)).toBe(true);
+  });
+
+  it('single, dense: the neighbours along the street are in the frame', () => {
+    const town = single({ surround: 'dense' }, { shape: 'rect' });
+    const { view, inFrame } = look(town);
+    const beside = town.buildings.filter(
+      (b) => b.neighbour && box(b.outline.outer).maxY > view.aim.y - 1 && b.plot.maxY < view.eye.y,
+    );
+    const shown = beside.filter((b) => front(b).some(inFrame));
+    expect(shown.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('stock: a stretch of a street with buildings on both sides', () => {
+    const town = labTown(stock({ rows: 6, cols: 6, sweepX: 'height' }));
+    const { view, inFrame, at } = look(town);
+    const own = town.buildings;
+    expect(view.framed).toHaveLength(3);
+    const [row] = new Set(view.framed.map((b) => b.cell!.row));
+    expect(view.framed.every((b) => b.cell!.row === row)).toBe(true);
+    expect(view.framed.map((b) => b.cell!.col)).toEqual([1, 2, 3]);
+    // An inner street: a row on each side of it.
+    expect(own.some((b) => b.plot.maxY <= view.streetY && b.plot.maxY > view.streetY - 10)).toBe(
+      true,
+    );
+    expect(own.some((b) => b.plot.minY >= view.streetY && b.plot.minY < view.streetY + 10)).toBe(
+      true,
+    );
+    expect(view.eye.y).toBeGreaterThan(view.streetY);
+    for (const b of view.framed) for (const p of front(b)) expect(inFrame(p)).toBe(true);
+    // More of the row shows beyond them, down the street.
+    const more = own.filter(
+      (b) => b.cell!.row === row && !view.framed.includes(b) && front(b).some(inFrame),
+    );
+    expect(more.length).toBeGreaterThanOrEqual(1);
+    expect(at({ ...view.aim, h: 0 }).z).toBeGreaterThan(0);
+  });
+
+  it('keeps the near street in view: the target no farther than ten times the clip depth', () => {
+    for (const town of [single({ surround: 'dense' }), labTown(stock({}))]) {
+      const { view } = look(town);
+      const eye = { ...view.eye, h: view.eyeHeightM };
+      const target = { ...view.target, h: view.targetHeightM };
+      const distance = Math.hypot(target.x - eye.x, target.y - eye.y, target.h - eye.h);
+      const elevation = Math.asin((target.h - eye.h) / distance);
+      const half = (viewFovDeg * Math.PI) / 360;
+      if (half - elevation <= 0) continue;
+      // The frame's lower edge meets the ground this deep along the look.
+      const depth = (eyeHeightM / Math.sin(half - elevation)) * Math.cos(half);
+      expect(distance / 10).toBeLessThan(depth);
+    }
   });
 });
