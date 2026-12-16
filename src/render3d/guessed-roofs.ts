@@ -1,6 +1,7 @@
 import { BufferGeometry, Color, Float32BufferAttribute, Group, Mesh, type Material } from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { buildingSeed } from '../render/lighting';
+import { buildingHeightM } from '../render/building-height';
 import type { City, RoofShape } from '../schema';
 import type { RoofSource } from './context';
 import { Parts, roofAccessories } from './roof-accessories';
@@ -90,7 +91,7 @@ const regionPitch: Record<RoofRegion, number> = {
 export function guessRoof(piece: Area, region: RoofRegion = 'neutral') {
   if (piece.roof?.shape || piece.rings.length !== 1 || flatKinds.has(piece.sub ?? '')) return;
   const ring = piece.rings[0]!;
-  const heightM = piece.heightM ?? (piece.levels === undefined ? 10 : piece.levels * 3);
+  const heightM = buildingHeightM(piece);
   if (heightM > 20 || heightM < 4) return;
   let area = 0,
     longest = 0;

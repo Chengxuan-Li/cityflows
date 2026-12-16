@@ -1,4 +1,5 @@
 import { focusSource, inFocus, type Focus } from '../render/focus';
+import { buildingHeightM } from '../render/building-height';
 import { finish, type Steps } from './steps';
 import {
   CanvasTexture,
@@ -289,7 +290,7 @@ function* buildingPrismsSteps(
           ? Math.max(piece.heightM ?? 0, minimum + 0.2)
           : isElevator(piece) || towers.has(piece)
             ? elevatorTopM(piece, elevatorLandings(piece.rings, walk))
-            : (piece.heightM ?? (piece.levels === undefined ? 10 : piece.levels * 3));
+            : buildingHeightM(piece);
       prisms.push({ rings: piece.rings, bottom: base + minimum, top: base + height });
     }
   }

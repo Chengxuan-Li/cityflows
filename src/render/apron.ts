@@ -12,6 +12,7 @@ import type { Airport } from '../schema/airport';
 import type { City } from '../schema/city';
 import { aircraftLayout, boardingDoor, boardingDoors, bridgeable } from './aircraft-outline';
 import { FLOOD_AHEAD_M, placeAirfieldLights, type AirfieldLight } from './airfield-lights';
+import { mappedHeightM } from './building-height';
 import type { AircraftPose } from './types';
 
 // TASK-315: jet bridges and apron furniture by rule, shared by the 2D and 3D views.
@@ -139,7 +140,7 @@ const BUILDING_NEAR_M = 3;
 function heightsAt(context: City['context']) {
   const buildings = (context?.features ?? []).flatMap((f) => {
     if (f.kind !== 'area' || f.class !== 'building') return [];
-    const heightM = f.heightM ?? (f.levels === undefined ? undefined : f.levels * 3);
+    const heightM = mappedHeightM(f);
     if (heightM === undefined) return [];
     const ring = closed(f.rings[0]!);
     return [{ ring, box: boxOf(ring), heightM }];

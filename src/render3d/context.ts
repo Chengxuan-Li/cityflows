@@ -25,6 +25,7 @@ import { parallelOffset } from '../geo/polyline';
 import { BoxGrid, insideRing } from '../geo/box-grid';
 import type { Vec2 } from '../geo/vec2';
 import type { ContextFeature } from '../schema';
+import { buildingHeightM } from '../render/building-height';
 import { groundSurface, surfaceGrain, type Surface } from '../render/vegetation';
 import { grassGlsl, grassUniforms } from './grass';
 import { COVER_SURFACE, coverGlsl, coverUniforms } from './land-cover';
@@ -253,8 +254,7 @@ export function packedFacadeKind(
     y += a.y;
   }
   let heightM = -Infinity;
-  for (const p of pieces)
-    heightM = Math.max(heightM, p.heightM ?? (p.levels === undefined ? 10 : p.levels * 3));
+  for (const p of pieces) heightM = Math.max(heightM, buildingHeightM(p));
   const land = onCommercialLand(x / ring.length, y / ring.length);
   const variant = variantOf(buildingSeed(ring));
   const kind = facadeKind(feature.sub, heightM, Math.abs(area) / 2, land, variant);
@@ -684,9 +684,7 @@ export function* buildContextSteps(
         const minimum = piece.minHeightM ?? (canopy ? 3 : 0);
         const landings =
           isElevator(piece) || towers.has(piece) ? elevatorLandings(piece.rings, walk) : undefined;
-        const total = landings
-          ? elevatorTopM(piece, landings)
-          : (piece.heightM ?? (piece.levels === undefined ? 10 : piece.levels * 3));
+        const total = landings ? elevatorTopM(piece, landings) : buildingHeightM(piece);
         // An outline extrudes from the ground; a part from its own minimum height.
         const low = piece === feature ? 0 : Math.min(minimum, total);
         const geometry = new ExtrudeGeometry(shape(piece.rings), {

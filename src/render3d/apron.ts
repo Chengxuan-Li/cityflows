@@ -24,6 +24,7 @@ import {
   type JetBridge,
 } from '../render/apron';
 import type { AircraftPose } from '../render/types';
+import { buildingHeightM } from '../render/building-height';
 import type { Airport } from '../schema/airport';
 import type { City } from '../schema/city';
 
@@ -85,7 +86,7 @@ export function terminalGlazing(
       ).length >=
       ring.length * 0.8;
     if (!terminals.some(within)) continue;
-    const heightM = feature.heightM ?? (feature.levels === undefined ? 10 : feature.levels * 3);
+    const heightM = buildingHeightM(feature);
     if (heightM < 4) continue;
     const base = Math.min(...ring.map((p) => groundAt(p.x, p.y)));
     // Panes a storey high between floor slabs, mullions about every 2.2 m: the wall shows between.
