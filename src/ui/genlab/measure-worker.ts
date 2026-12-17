@@ -1,12 +1,10 @@
 /// <reference lib="webworker" />
-import { generate, generatedXml } from '../../citygen/morphology/generate';
 import type { GenerateOptions } from '../../citygen/morphology/types';
-import { planLonLat } from '../../citygen/xml';
-import { fingerprintXml, type Fingerprint } from '../../importers/reference/fingerprint';
+import type { Fingerprint } from '../../importers/reference/fingerprint';
+import { measureTown } from './measure';
 
 // TASK-564: the Generation lab's fingerprint of a generated town, off the main thread: the town
-// generated again from its options, written as OSM and measured over its square, as the
-// calibration gate (dev/reference/gate.ts) measures it.
+// generated again from its options, written as OSM and measured over its square.
 
 export interface MeasureRequest {
   id: number;
@@ -15,15 +13,6 @@ export interface MeasureRequest {
 
 export type MeasureReply =
   { id: number; ok: true; fingerprint: Fingerprint } | { id: number; ok: false; message: string };
-
-/** A town's fingerprint over its plan's square. */
-export function measureTown(options: GenerateOptions): Fingerprint {
-  const plan = generate(options);
-  const half = plan.options.sizeM / 2;
-  const sw = planLonLat(plan.country, { x: -half, y: -half });
-  const ne = planLonLat(plan.country, { x: half, y: half });
-  return fingerprintXml(generatedXml(plan), [sw.lon, sw.lat, ne.lon, ne.lat]);
-}
 
 self.onmessage = (event: MessageEvent<MeasureRequest>) => {
   const { id, options } = event.data;

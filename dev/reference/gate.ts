@@ -1,10 +1,9 @@
 import { readFileSync, writeFileSync } from 'node:fs';
-import { generate, generatedXml, morphologyOf } from '../../src/citygen/morphology/generate';
+import { morphologyOf } from '../../src/citygen/morphology/generate';
 import type { MorphologyId } from '../../src/citygen/morphology/types';
-import { planLonLat } from '../../src/citygen/xml';
-import { fingerprintXml } from '../../src/importers/reference/fingerprint';
 import { compareFingerprint, type Targets } from '../../src/importers/reference/targets';
 import { CORE_METRICS, gatePasses } from '../../src/ui/genlab/gate';
+import { measureTown } from '../../src/ui/genlab/measure';
 
 // TASK-564: the calibration gate. Each morphology (and preset) at its references' side, seeds
 // 1 and 2 by default, fingerprinted over the study square and checked against
@@ -39,17 +38,13 @@ for (const run of runs) {
   const sizeM = Number(opt('size') ?? 0) || ref.sizeM;
   for (const seed of seeds) {
     const started = performance.now();
-    const plan = generate({
+    const fp = measureTown({
       morphology: id,
       seed,
       styleSeed: seed,
       sizeM,
       params: preset ? m.presets?.[preset] : undefined,
     });
-    const half = plan.options.sizeM / 2;
-    const sw = planLonLat(plan.country, { x: -half, y: -half });
-    const ne = planLonLat(plan.country, { x: half, y: half });
-    const fp = fingerprintXml(generatedXml(plan), [sw.lon, sw.lat, ne.lon, ne.lat]);
     const check = compareFingerprint(fp, targets[id]!);
     const core = check.metrics.filter((x) => CORE_METRICS.includes(x.key));
     const ok = gatePasses(check);
