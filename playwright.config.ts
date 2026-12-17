@@ -94,6 +94,8 @@ const light = [
   'T548-lab-live',
   // TASK-556: the Generation lab: one generated town, another morphology, a style reroll.
   'T556-genlab',
+  // TASK-564: the Generation lab's Reference mode: a reference area and the fingerprint.
+  'T564-genlab-reference',
 ];
 const group =
   process.env.CITYFLOWS_E2E_GROUP ??

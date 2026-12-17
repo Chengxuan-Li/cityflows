@@ -81,3 +81,73 @@
   padding-left: 16px;
   color: var(--ui-text-primary);
 }
+
+/* TASK-564: the fingerprint against the references, and a reference area's attribution. */
+.genlab-fingerprint {
+  display: grid;
+  gap: 6px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--ui-border-subtle);
+}
+
+.genlab-verdict {
+  margin: 0;
+  font-weight: 600;
+  font-size: 12px;
+}
+
+.genlab-verdict.is-pass {
+  color: rgb(30 130 70);
+}
+
+.genlab-verdict.is-fail {
+  color: rgb(190 60 40);
+}
+
+.genlab-metrics {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.genlab-metrics th,
+.genlab-metrics td {
+  padding: 2px 4px;
+  border-bottom: 1px solid var(--ui-border-subtle);
+  text-align: right;
+  vertical-align: top;
+}
+
+.genlab-metrics th[scope='row'],
+.genlab-metrics thead th:first-child {
+  text-align: left;
+  font-weight: 500;
+}
+
+.genlab-metrics thead th {
+  color: var(--ui-text-muted);
+  font-weight: 600;
+}
+
+.genlab-metrics tr.is-fail td {
+  color: rgb(190 60 40);
+}
+
+.genlab-metrics abbr {
+  margin-left: 2px;
+  text-decoration: none;
+}
+
+.genlab-attribution {
+  position: absolute;
+  right: var(--inset);
+  bottom: var(--inset);
+  z-index: 2;
+  padding: 4px 8px;
+  border: 1px solid var(--ui-border-subtle);
+  color: var(--ui-text-primary);
+  background: var(--ui-scrim);
+  font: 500 11px var(--font-mono);
+  pointer-events: none;
+}
