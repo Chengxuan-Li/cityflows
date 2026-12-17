@@ -576,6 +576,18 @@ export function MapView() {
         window.cityflows.view3D = () => three?.getView() ?? null;
         window.cityflows.setView3D = (centre, zoom, pitch, bearing) =>
           three?.setView(centre, zoom, pitch, bearing);
+        // TASK-562: the reference capture's fixed cameras: the 2D map at `zoom` pixels a metre
+        // about `centre`, and the 3D view from an eye in the street.
+        window.cityflows.setView2D = (centre, zoom) => {
+          const w = canvas.clientWidth / 2 / zoom,
+            h = canvas.clientHeight / 2 / zoom;
+          view.camera.fitToBounds(
+            { minX: centre.x - w, minY: centre.y - h, maxX: centre.x + w, maxY: centre.y + h },
+            { minX: 0, minY: 0, maxX: canvas.clientWidth, maxY: canvas.clientHeight },
+          );
+        };
+        window.cityflows.lookFrom3D = (eye, eyeHeightM, target, targetHeightM) =>
+          three?.lookFrom(eye, eyeHeightM, target, targetHeightM);
       }
       let snapshotAgeS = 0;
       /** TASK-523: the simulated seconds a wall second brings, as the snapshots arrive: below
