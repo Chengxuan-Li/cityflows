@@ -61,6 +61,10 @@ Chinese xiaoqu (walled, gated, shops along the street, slabs facing south with s
   each gate, slabs facing south 1.0 × height apart (GB 50180-2018), 13 m fire spacing, round a central garden or
   in rows.
 
+Parking: both morphologies take TASK-560's `PARKING_PRESETS.superblock` and `.gated` (switched on at the merge
+of main; the gate is unchanged, parking area share 0.075 superilla, 0.007 microdistrict, 0.098 HDB precinct, all
+in range). The HDB precinct's own multi-storey car park stays a footprint of the precinct.
+
 ## Gate (fingerprints, seeds 1 and 2, 800 m; core: block area, junctions, plot area, footprint, ground
 coverage, attached share)
 
