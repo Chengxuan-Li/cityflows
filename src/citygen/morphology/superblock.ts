@@ -1,9 +1,12 @@
 import { PARKING_PRESETS } from './parking-presets';
-import { attached, type Draft } from './footprints';
+import { attached, MIN_BUILDING_WIDTH_M, type Draft } from './footprints';
 import {
   add,
   boxOf,
   cleanRing,
+  clipConvex,
+  dist,
+  signedArea,
   left,
   dot,
   meet,
@@ -313,7 +316,55 @@ const interiorBuilt = (ctx: Context, block: Block) =>
   (block.lot?.length ?? 0) <= 8 &&
   ctx.random(`interior:${block.id}`).next() < ctx.params.interiorBuilt!;
 
+/** The ends of the dead-end passatges inside a block: the tip of each spike in its face (the
+ * street runs in and back out), with the passatge's direction into it. */
+function deadEnds(block: Block): { end: Point; u: Point }[] {
+  const f = block.face;
+  const out: { end: Point; u: Point }[] = [];
+  for (let k = 0; k < f.length; k++) {
+    const prev = f[(k - 1 + f.length) % f.length]!,
+      next = f[(k + 1) % f.length]!;
+    if (dist(prev, next) < 1e-6 && dist(prev, f[k]!) > 1)
+      out.push({ end: f[k]!, u: unit(sub(f[k]!, prev)) });
+  }
+  return out;
+}
+
+/**
+ * A dead-end passatge is a straight cul-de-sac: its houses line both sides in straight rows and
+ * stop at its end line; nothing is built round the street's end (the plots facing it stay yards).
+ */
+function stopAtDeadEnds(drafts: Draft[], plot: Plot, block: Block): Draft[] {
+  if (plot.frontRole !== PASSATGE) return drafts;
+  const ends = deadEnds(block);
+  if (!ends.length) return drafts;
+  const B = 1e4;
+  const out: Draft[] = [];
+  for (const d of drafts) {
+    let ring: Point[] = d.ring;
+    for (const { end, u } of ends) {
+      const n = left(u);
+      const at = (a: number, b: number) => add(add(end, u, a), n, b);
+      // The half-plane short of the end line, as a large counter-clockwise square.
+      ring = ring.length >= 3 ? clipConvex(ring, [at(-B, -B), at(0, -B), at(0, B), at(-B, B)]) : [];
+    }
+    if (ring.length < 3) continue;
+    if (ring.length === d.ring.length && ring.every((q, i) => dist(q, d.ring[i]!) < 1e-6)) {
+      out.push(d);
+      continue;
+    }
+    if (Math.abs(signedArea(ring)) < 40 || orientedBox(ring).width < MIN_BUILDING_WIDTH_M + 1)
+      continue;
+    out.push({ ...d, ring, rules: [...d.rules, "Stops at the dead-end passatge's end line"] });
+  }
+  return out;
+}
+
 function superillaFootprints(ctx: Context, plot: Plot, block: Block): Draft[] {
+  return stopAtDeadEnds(superillaDrafts(ctx, plot, block), plot, block);
+}
+
+function superillaDrafts(ctx: Context, plot: Plot, block: Block): Draft[] {
   const p = ctx.params;
   // On a calmed street the facade keeps the 20 m street's building line, measured from the
   // centreline (the lot line can stand further back where a passatge leaves the junction).

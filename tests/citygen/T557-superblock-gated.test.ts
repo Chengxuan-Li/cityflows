@@ -156,6 +156,52 @@ describe('the superilla', () => {
     expect(onLine.length).toBe(houses.length);
   });
 
+  test.each([1, 2, 3, 4, 5, 6])(
+    'seed %i: dead-end passatges are straight; no building wraps round a street end',
+    (seed) => {
+      const g = run('superblock', seed);
+      // No footprint bends like a U: its hull hardly larger than itself, its inward turns at most
+      // an L's (corner houses).
+      for (const b of g.buildings) {
+        expect(hullArea(b.ring) / Math.abs(signedArea(b.ring))).toBeLessThan(1.3);
+        expect(reflexTurn(b.ring)).toBeLessThanOrEqual(120);
+      }
+      // Each dead end: the passatge's last piece is straight, and no building stands beyond its end
+      // line within the reach of the houses on either side.
+      const degree = new Map<number, number>();
+      for (const s of g.network.streets)
+        for (const [k, id] of s.nodes.entries())
+          degree.set(id, (degree.get(id) ?? 0) + (k === 0 || k === s.nodes.length - 1 ? 1 : 2));
+      let ends = 0;
+      for (const s of g.network.streets.filter((x) => x.role === 'street')) {
+        const first = s.nodes[0]!,
+          last = s.nodes[s.nodes.length - 1]!;
+        if (degree.get(first) !== 1 && degree.get(last) !== 1) continue;
+        const [from, end] = (degree.get(last) === 1 ? [first, last] : [last, first]).map(
+          (id) => g.network.points[id]!,
+        );
+        // Straight: every node on the line from its mouth to its end.
+        for (const id of s.nodes) {
+          const q = g.network.points[id]!;
+          expect(pointSegment(q, from!, end!)).toBeLessThan(0.01);
+        }
+        ends++;
+        const L = Math.hypot(end!.x - from!.x, end!.y - from!.y);
+        const u = { x: (end!.x - from!.x) / L, y: (end!.y - from!.y) / L };
+        // The houses fronting it (on its building line, 6.5 m from the centreline) stop at its end
+        // line: none turns round the end.
+        const fronting = g.buildings.filter((b) =>
+          b.ring.some((q) => pointSegment(q, from!, end!) < 6.5 + 0.5),
+        );
+        expect(fronting.length).toBeGreaterThan(0);
+        for (const b of fronting)
+          for (const q of b.ring)
+            expect((q.x - end!.x) * u.x + (q.y - end!.y) * u.y).toBeLessThan(0.01);
+      }
+      expect(ends).toBeGreaterThan(0);
+    },
+  );
+
   test('corners are chamfered; open blocks keep a courtyard, built-over ones a light well', () => {
     const g = run('superblock', 3);
     expect(g.buildings.some((b) => b.rules.some((r) => r.includes('chamfer')))).toBe(true);
@@ -165,6 +211,38 @@ describe('the superilla', () => {
     for (const b of workshops) expect(b.attached).toBe(true);
   });
 });
+
+/** The area of a ring's convex hull. */
+function hullArea(ring: Point[]): number {
+  const pts = [...ring].sort((a, b) => a.x - b.x || a.y - b.y);
+  const turn = (o: Point, a: Point, b: Point) =>
+    (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x);
+  const half = (list: Point[]) => {
+    const h: Point[] = [];
+    for (const p of list) {
+      while (h.length >= 2 && turn(h[h.length - 2]!, h[h.length - 1]!, p) <= 0) h.pop();
+      h.push(p);
+    }
+    return h.slice(0, -1);
+  };
+  return Math.abs(signedArea([...half(pts), ...half([...pts].reverse())]));
+}
+
+/** The turning a ring makes at its reflex corners, degrees. */
+function reflexTurn(ring: Point[]): number {
+  const sign = Math.sign(signedArea(ring));
+  let total = 0;
+  for (let i = 0; i < ring.length; i++) {
+    const p = ring[(i - 1 + ring.length) % ring.length]!,
+      q = ring[i]!,
+      r = ring[(i + 1) % ring.length]!;
+    const v = { x: q.x - p.x, y: q.y - p.y },
+      w = { x: r.x - q.x, y: r.y - q.y };
+    const angle = (Math.atan2(v.x * w.y - v.y * w.x, v.x * w.x + v.y * w.y) * 180) / Math.PI;
+    if (angle * sign < 0) total += Math.abs(angle);
+  }
+  return total;
+}
 
 /** Pairs of residential buildings one north of the other (overlapping east-west), and their gap. */
 function northSouthGaps(rings: Point[][]): number[] {

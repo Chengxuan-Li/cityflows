@@ -11,7 +11,7 @@ import type { MorphologyId, ParkingForm, ParkingRules } from './types';
  * | --- | --- | --- |
  * | medieval | Regensburg 0.8 % (surface 76 %, kerb 20 %), Siena 0.9 % (surface) | small lots on vacant plots; no kerb parking in the narrow streets and lanes |
  * | grid | Portland 6.5 % (surface 93 %, multistorey 7 %), Manhattan 0.2 % (multistorey), Philadelphia 0.2 % | shop lots, basements under flats, kerb parking on arterials and collectors |
- * | superblock | Sant Antoni 0.2 % (multistorey), Cheryomushki 3.1 % (surface, garages, multistorey), Poblenou 0.5 % (underground) | basements; car parks and garage courts on sites; no parking inside the superblock |
+ * | superblock | Sant Antoni 0.2 % (multistorey), Cheryomushki 3.1 % (surface, garages, multistorey), Poblenou 0.5 % (underground) | a few mapped basements and kerb parking on the through streets (TASK-557); none inside the superilla; the microdistrict's garage rows are its footprints |
  * | haussmann | Paris 8e 0.1 %, 17e 0 % (kerb parking tagged on 7-16 % of streets) | kerb parking everywhere, basements (public car parks under the avenues) |
  * | uk-terrace | Harehills 7.4 % (surface), Walthamstow 1.4 % (surface, garages; kerbs tagged on 24 %) | kerb parking on every street; lots and garages on vacant plots |
  * | uk-postwar | Thamesmead 2.3 % (surface, garages), Aylesbury 0.7 % (surface) | garage courts and lots on sites |
@@ -42,13 +42,13 @@ export const PARKING_PRESETS: Record<
     },
   },
   superblock: {
-    parking: ['underground', 'multistorey', 'garage', 'surface-lot', 'on-street'],
+    // TASK-557: Barcelona parks under its blocks and at the kerb of the through streets; few of its
+    // basements are mapped (Sant Antoni 0.2 %, Poblenou 0.5 % of the ground), so few are drawn.
+    // The microdistrict's garages are its own footprints.
+    parking: ['underground', 'on-street'],
     parkingRules: {
       onStreet: { local: 'none', street: 'none', lane: 'none', alley: 'none' },
-      sites: { multistorey: 1, garage: 1, 'surface-lot': 1 },
-      vacant: 0.3,
-      underground: 0.5,
-      storeys: [3, 5],
+      underground: 0.02,
     },
   },
   haussmann: {
