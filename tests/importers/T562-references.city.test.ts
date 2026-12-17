@@ -7,6 +7,7 @@ import {
   TARGET_METRICS,
   targetKeyOf,
   targetRanges,
+  UNRELIABLE_METRICS,
   type Targets,
 } from '../../src/importers/reference/targets';
 
@@ -92,7 +93,8 @@ describe('T562 reference library', () => {
         manifest.areas.filter((a) => targetKeyOf(a) === m).map((a) => [a.id, fingerprints[a.id]!]),
       );
       expect(Object.keys(refs).length).toBeGreaterThan(0);
-      expect(targets[m]).toEqual(targetRanges(refs));
+      // With the measures marked unreliable for the morphology (TASK-564).
+      expect(targets[m]).toEqual(targetRanges(refs, UNRELIABLE_METRICS[m]));
       // Every measure has a target but storeys, which needs mapped levels or heights.
       const missing = TARGET_METRICS.filter((t) => !targets[m]![t.key]).map((t) => t.key);
       expect(missing.filter((k) => k !== 'building.storeys.p50')).toEqual([]);

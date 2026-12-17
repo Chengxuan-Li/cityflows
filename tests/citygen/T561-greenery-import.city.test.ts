@@ -95,7 +95,9 @@ const TARGETS = JSON.parse(readFileSync('fixtures/reference/targets.json', 'utf8
   string,
   Record<string, { lo: number; hi: number }>
 >;
-const TREES_HELD = new Set(['grid', 'medieval']);
+// TASK-564 (lead's decision): the calibrated medieval core leaves 22 trees a km² against
+// Regensburg's and Siena's 56-264, with these forms or its own; its one measure out of range, not held.
+const TREES_HELD = new Set(['grid']);
 const REFERENCE_SIZE: Record<string, number> = { grid: 600, medieval: 600, sprawl: 1000 };
 
 test.each(builtMorphologies().map((m) => m.id))(

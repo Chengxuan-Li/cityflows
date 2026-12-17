@@ -1,13 +1,16 @@
-import { GREEN_FORMS } from './greenery-species';
-import { attached, centred } from './footprints';
+import { attached, attachedWing, centred, type Draft } from './footprints';
 import {
   add,
+  centroid,
+  contains,
   dist,
   dot,
   inside,
   left,
   len,
+  lerp,
   pointPolyline,
+  scale,
   sub,
   unit,
   type Point,
@@ -30,6 +33,8 @@ import { PARKING_PRESETS } from './parking-presets';
  */
 
 const FRONTING: StreetRole[] = ['street', 'lane'];
+/** How far past the area's side a core town's edge streets run. */
+const CORE_MARGIN_M = 30;
 
 /** The oval: a rational parametrisation of the circle (no angle), counter-clockwise. */
 function oval(rx: number, ry: number, steps: number): Point[] {
@@ -44,11 +49,38 @@ function oval(rx: number, ry: number, steps: number): Point[] {
   return [...right, ...leftHalf].map((p) => ({ x: p.x * rx, y: p.y * ry }));
 }
 
+/** A square tower against the middle of the church's first short end, outside it. */
+function towerAt(church: Point[], plot: number): Draft | null {
+  let k = 0;
+  for (let i = 1; i < church.length; i++)
+    if (
+      dist(church[i]!, church[(i + 1) % church.length]!) <
+      dist(church[k]!, church[(k + 1) % church.length]!)
+    )
+      k = i;
+  const a = church[k]!,
+    b = church[(k + 1) % church.length]!;
+  const side = Math.min(11, dist(a, b) * 0.6);
+  const u = unit(sub(b, a));
+  const out = { x: u.y, y: -u.x };
+  const m = lerp(a, b, 0.5);
+  const a1 = add(m, u, -side / 2),
+    b1 = add(m, u, side / 2);
+  return {
+    plot,
+    ring: [b1, a1, add(a1, out, side), add(b1, out, side)],
+    role: 'tower',
+    attached: true,
+    rules: ['The church tower at its west end, its spire well above the roofs'],
+  };
+}
+
 export const medieval: Morphology = {
   id: 'medieval',
   name: 'Medieval town',
   country: 'de',
-  sizeM: 500,
+  sizeM: 600,
+  sharedNodes: true,
   reference: {
     blockM: 'Irregular, 50-150',
     streetsM: 'Market street 15-30 between the house fronts; lanes 3-8',
@@ -62,34 +94,66 @@ export const medieval: Morphology = {
     greenery: 'Few street trees; rear gardens; 5-15 % open',
   },
   params: [
+    { key: 'core', label: 'Town fills the area', min: 0, max: 1, step: 1, toggle: true },
     { key: 'blockSize', label: 'Street spacing', min: 40, max: 140, step: 1, unit: ' m' },
+    { key: 'elongation', label: 'Block elongation', min: 1, max: 3, step: 0.1 },
     { key: 'irregularity', label: 'Irregularity', min: 0, max: 1, step: 0.05 },
+    { key: 'bend', label: 'Street curvature', min: 0, max: 1, step: 0.05 },
+    { key: 'deadEnds', label: 'Blind lanes', min: 0, max: 0.4, step: 0.01 },
+    {
+      key: 'streetWidth',
+      label: 'Main street between fronts',
+      min: 6,
+      max: 24,
+      step: 0.5,
+      unit: ' m',
+    },
+    { key: 'laneWidth', label: 'Lane between fronts', min: 3, max: 10, step: 0.5, unit: ' m' },
     { key: 'gates', label: 'Gates', min: 2, max: 6, step: 1 },
     { key: 'wall', label: 'Town wall', min: 0, max: 1, step: 1, toggle: true },
     { key: 'church', label: 'Church on the square', min: 0, max: 1, step: 1, toggle: true },
+    { key: 'squares', label: 'Other squares', min: 0, max: 4, step: 1 },
     { key: 'frontageMin', label: 'Plot frontage from', min: 3.5, max: 20, step: 0.5, unit: ' m' },
     { key: 'frontageMax', label: 'Plot frontage to', min: 4, max: 30, step: 0.5, unit: ' m' },
+    { key: 'joinedShare', label: 'Joined plots', min: 0, max: 0.5, step: 0.01 },
     { key: 'plotDepth', label: 'Plot depth', min: 10, max: 60, step: 1, unit: ' m' },
     { key: 'depthMin', label: 'House depth from', min: 6, max: 25, step: 0.5, unit: ' m' },
     { key: 'depthMax', label: 'House depth to', min: 6, max: 30, step: 0.5, unit: ' m' },
+    { key: 'wingShare', label: 'Rear wings', min: 0, max: 1, step: 0.05 },
     { key: 'rearShare', label: 'Rear houses', min: 0, max: 1, step: 0.05 },
     { key: 'minLevels', label: 'Storeys from', min: 1, max: 8, step: 1 },
     { key: 'maxLevels', label: 'Storeys to', min: 1, max: 8, step: 1 },
   ],
+  // TASK-564: calibrated on Regensburg's Altstadt and Siena's centro (fixtures/reference): a
+  // core filling the study square; long blocks (compactness 0.64), junctions 280-470 a km² with
+  // 15-18 % dead ends; lanes of 5 m and main streets of 10 m between fronts (footprints 1.9-3.1 m
+  // from a centreline); buildings of 17-19 m frontage and 12-15 m depth (footprints 200-280 m²,
+  // OSM maps neighbouring houses as one), rear wings, ground coverage 0.53-0.55; 3-5 storeys.
+  // Houses 15-22 m deep from the front, as the street wall now steps back (below): plots stay
+  // over 0.57 covered (the references 0.67-0.75).
   defaults: {
-    blockSize: 72,
-    irregularity: 0.7,
+    core: 1,
+    blockSize: 70,
+    elongation: 2.4,
+    irregularity: 0.6,
+    bend: 0.6,
+    deadEnds: 0.15,
+    streetWidth: 10,
+    laneWidth: 5,
     gates: 4,
     wall: 1,
     church: 1,
-    frontageMin: 5,
-    frontageMax: 9,
-    plotDepth: 30,
-    depthMin: 10,
-    depthMax: 15,
-    rearShare: 0.3,
-    minLevels: 2,
-    maxLevels: 4,
+    squares: 1,
+    frontageMin: 12,
+    frontageMax: 26,
+    joinedShare: 0.1,
+    plotDepth: 26,
+    depthMin: 15,
+    depthMax: 22,
+    wingShare: 0.7,
+    rearShare: 0.4,
+    minLevels: 3,
+    maxLevels: 5,
   },
   styles: {
     townhouse: {
@@ -120,8 +184,35 @@ export const medieval: Morphology = {
         'building:material': { stone: 1 },
         'building:colour': { '#b5a48a': 2, '#9e7a62': 1, '#c9bfae': 1 },
       },
-      levels: [4, 5],
+      levels: [6, 8],
       built: [1200, 1400],
+    },
+    // The church's west tower and its spire, well above the roofline.
+    tower: {
+      tags: {
+        building: { church: 1 },
+        'roof:shape': { pyramidal: 1 },
+        'roof:material': { slate: 2, copper: 1 },
+        'roof:colour': { '#4e5357': 2, '#5f8a74': 1 },
+        'building:material': { stone: 1 },
+        'building:colour': { '#b5a48a': 2, '#9e7a62': 1, '#c9bfae': 1 },
+      },
+      levels: [14, 18],
+      built: [1250, 1450],
+      fixed: [['roof:height', '24']],
+    },
+    // Joined plots: a later hall, school or store over two or three old plots, flat-roofed.
+    shop: {
+      tags: {
+        building: { commercial: 3, public: 2, school: 1, retail: 2 },
+        'roof:shape': { flat: 6, hipped: 3, gabled: 1 },
+        'roof:material': { '-': 4, roof_tiles: 3, gravel: 2 },
+        'roof:colour': { '-': 4, '#7d3b28': 2, '#5a5a5a': 2 },
+        'building:material': { plaster: 5, stone: 3, brick: 2 },
+        'building:colour': { '#e9dcc0': 3, '#d9cfc0': 3, '#c9b8a0': 2, '#f0ead8': 2 },
+      },
+      levels: [3, 5],
+      built: [1600, 1960],
     },
   },
   build: {
@@ -131,26 +222,72 @@ export const medieval: Morphology = {
       const name = namer(ctx.random('names'));
       const spacing = p.blockSize!;
       const irregularity = p.irregularity!;
-      const r = ctx.sizeM * 0.44;
-      const aspect = random.uniform(0.75, 1);
-      const [rx, ry] = random.next() < 0.5 ? [r, r * aspect] : [r * aspect, r];
-      const boundary = oval(rx, ry, 16);
-      const ghosts = oval(rx * 2.2, ry * 2.2, 8);
-      // Sites on a jittered hexagonal lattice inside the oval.
+      const core = p.core === 1;
+      let boundary: Point[], ghosts: Point[];
+      let rx = 0,
+        ry = 0;
+      let dir: Point = { x: 1, y: 0 },
+        stretch = 1;
       let sites: Point[] = [];
-      const rowStep = spacing * 0.866;
-      for (let j = 0, y = -ry; y <= ry; j++, y += rowStep)
-        for (let x = -rx + (j % 2) * (spacing / 2); x <= rx; x += spacing) {
-          const q = {
-            x: x + random.uniform(-0.5, 0.5) * irregularity * spacing,
-            y: y + random.uniform(-0.5, 0.5) * irregularity * spacing,
-          };
-          const m = spacing * 0.3;
-          const e = (q.x * q.x) / ((rx - m) * (rx - m)) + (q.y * q.y) / ((ry - m) * (ry - m));
-          if (e < 1) sites.push(q);
-        }
-      sites = relax(sites, boundary, ghosts, irregularity < 0.5 ? 2 : 1);
-      const cells = voronoiCells(sites, boundary, ghosts);
+      if (core) {
+        // The town's core filling the area: a square a little past the area's side, its edge
+        // streets inside the plan's bounds (`generate.ts`).
+        const b = ctx.sizeM / 2 + CORE_MARGIN_M;
+        boundary = [
+          { x: -b, y: -b },
+          { x: b, y: -b },
+          { x: b, y: b },
+          { x: -b, y: b },
+        ];
+        ghosts = oval(b * 2.2, b * 2.2, 8);
+        // Sites on a hexagonal lattice stretched along a seeded direction: long blocks between
+        // long streets, as the references' street-parallel blocks of 25-55 by 80-200 m.
+        dir = unit({ x: random.uniform(-1, 1), y: random.uniform(0.2, 1) });
+        const d = dir,
+          nd = left(d);
+        stretch = p.elongation!;
+        const along = spacing * Math.sqrt(stretch),
+          across = (spacing / Math.sqrt(stretch)) * 0.866;
+        const reach = b * 1.5;
+        for (let j = 0, t = -reach; t <= reach; j++, t += across)
+          for (let a = -reach + (j % 2) * (along / 2); a <= reach; a += along) {
+            const q = add(
+              add({ x: 0, y: 0 }, d, a + random.uniform(-0.5, 0.5) * irregularity * along),
+              nd,
+              t + random.uniform(-0.5, 0.5) * irregularity * across,
+            );
+            const m = across * 0.3;
+            if (Math.abs(q.x) < b - m && Math.abs(q.y) < b - m) sites.push(q);
+          }
+      } else {
+        const r = ctx.sizeM * 0.44;
+        const aspect = random.uniform(0.75, 1);
+        [rx, ry] = random.next() < 0.5 ? [r, r * aspect] : [r * aspect, r];
+        boundary = oval(rx, ry, 16);
+        ghosts = oval(rx * 2.2, ry * 2.2, 8);
+        // Sites on a jittered hexagonal lattice inside the oval.
+        const rowStep = spacing * 0.866;
+        for (let j = 0, y = -ry; y <= ry; j++, y += rowStep)
+          for (let x = -rx + (j % 2) * (spacing / 2); x <= rx; x += spacing) {
+            const q = {
+              x: x + random.uniform(-0.5, 0.5) * irregularity * spacing,
+              y: y + random.uniform(-0.5, 0.5) * irregularity * spacing,
+            };
+            const m = spacing * 0.3;
+            const e = (q.x * q.x) / ((rx - m) * (rx - m)) + (q.y * q.y) / ((ry - m) * (ry - m));
+            if (e < 1) sites.push(q);
+          }
+      }
+      // A core town's cells are drawn where the stretch is undone (an isotropic lattice) and
+      // stretched back: long hexagons meeting at T-junctions (a lattice's own Voronoi cells are
+      // never longer than wide). A linear map keeps every street straight and the graph planar.
+      const to = (q: Point) =>
+        core ? add(scale(dir, dot(q, dir) / stretch), left(dir), dot(q, left(dir))) : q;
+      const back = (q: Point) =>
+        core ? add(scale(dir, dot(q, dir) * stretch), left(dir), dot(q, left(dir))) : q;
+      sites = relax(sites.map(to), boundary.map(to), ghosts.map(to), irregularity < 0.5 ? 2 : 1);
+      const cells = voronoiCells(sites, boundary.map(to), ghosts.map(to)).map((c) => c.map(back));
+      sites = sites.map(back);
 
       // The graph of the cells' edges, their corners merged by position.
       const points: Point[] = [];
@@ -209,9 +346,36 @@ export const medieval: Morphology = {
       // The market square: the cell of the site nearest the middle.
       let market = 0;
       for (let i = 1; i < sites.length; i++) if (len(sites[i]!) < len(sites[market]!)) market = i;
-      const squareCell = cells[market]!.map((q) => find(vertex(q))).filter(
-        (v, k, list) => v !== list[(k + list.length - 1) % list.length],
-      );
+      const cellOf = (i: number) =>
+        cells[i]!.map((q) => find(vertex(q))).filter(
+          (v, k, list) => v !== list[(k + list.length - 1) % list.length],
+        );
+      const squareCell = cellOf(market);
+      // A core town's market is two cells: the middle one and the neighbour across its longest
+      // side, that side taken away (room for the church and its tower).
+      const squareCells = [squareCell];
+      if (core) {
+        let best: { cell: number[]; key: string; l: number } | null = null;
+        const own = new Set(
+          squareCell.map((a, k) => String([a, squareCell[(k + 1) % squareCell.length]!].sort())),
+        );
+        for (let i = 0; i < cells.length; i++) {
+          if (i === market) continue;
+          const cell = cellOf(i);
+          for (let k = 0; k < cell.length; k++) {
+            const a = cell[k]!,
+              b = cell[(k + 1) % cell.length]!;
+            const key = String([a, b].sort());
+            const l = dist(points[a]!, points[b]!);
+            if (own.has(key) && !onBoundary(a) && !onBoundary(b) && (!best || l > best.l))
+              best = { cell, key, l };
+          }
+        }
+        if (best) {
+          edges = edges.filter((e) => String([...e].sort()) !== best.key);
+          squareCells.push(best.cell);
+        }
+      }
       const adjacency = new Map<number, number[]>();
       for (const [a, b] of edges) {
         adjacency.set(a, [...(adjacency.get(a) ?? []), b]);
@@ -239,7 +403,7 @@ export const medieval: Morphology = {
       }
       // Main streets: shortest paths from each gate to the square.
       const main = new Set<string>();
-      const square = new Set(squareCell);
+      const square = new Set(squareCells.flat());
       for (const gate of gates) {
         const distance = new Map<number, number>([[gate, 0]]);
         const from = new Map<number, number>();
@@ -266,17 +430,49 @@ export const medieval: Morphology = {
         for (let v = reached; v >= 0 && from.has(v); v = from.get(v)!)
           main.add(String([Math.min(v, from.get(v)!), Math.max(v, from.get(v)!)]));
       }
-      for (let k = 0; k < squareCell.length; k++) {
-        const a = squareCell[k]!,
-          b = squareCell[(k + 1) % squareCell.length]!;
-        if (a !== b) main.add(String([Math.min(a, b), Math.max(a, b)]));
-      }
+      for (const cell of squareCells)
+        for (let k = 0; k < cell.length; k++) {
+          const a = cell[k]!,
+            b = cell[(k + 1) % cell.length]!;
+          if (a !== b) main.add(String([Math.min(a, b), Math.max(a, b)]));
+        }
       const roleOf = ([a, b]: [number, number]): StreetRole =>
         ring.has(String([a, b])) ||
         ring.has(String([b, a])) ||
         main.has(String([Math.min(a, b), Math.max(a, b)]))
           ? 'street'
           : 'lane';
+
+      // Blind lanes (TASK-564): a share of the inner lanes stops short of one end, its two
+      // blocks joined round it: the references' dead ends (5 to 28 % of street ends) and the
+      // broad blocks beside small ones.
+      if (core && p.deadEnds! > 0) {
+        const degree = (i: number) => adjacency.get(i)?.length ?? 0;
+        const touched = new Set<number>();
+        const lanes = edges.filter(
+          ([a, b]) =>
+            roleOf([a, b]) === 'lane' &&
+            !onBoundary(a) &&
+            !onBoundary(b) &&
+            !square.has(a) &&
+            !square.has(b) &&
+            degree(a) === 3 &&
+            degree(b) === 3,
+        );
+        const want = Math.round(p.deadEnds! * lanes.length);
+        let made = 0;
+        for (const edge of lanes) {
+          if (made >= want) break;
+          if (random.next() >= p.deadEnds! * 1.6) continue;
+          const [a, b] = random.next() < 0.5 ? edge : ([edge[1], edge[0]] as const);
+          if (touched.has(a) || touched.has(b)) continue;
+          touched.add(a).add(b);
+          const end = points.push(add(points[a]!, sub(points[b]!, points[a]!), 0.55)) - 1;
+          const k = edges.indexOf(edge);
+          edges[k] = [a, end];
+          made++;
+        }
+      }
 
       // Lanes bend a little: a middle point moved square to the edge.
       const polylines = edges.map(([a, b]) => {
@@ -294,6 +490,40 @@ export const medieval: Morphology = {
         }
         return { line, role };
       });
+
+      // A core town's streets curve (TASK-564): long edges get points every 25 m, and every
+      // point moves by a smooth field that vanishes on the boundary square, gentle enough that no
+      // street crosses another (its gradient stays well under one).
+      if (core && p.bend! > 0) {
+        for (const pl of polylines) {
+          const line: number[] = [pl.line[0]!];
+          for (let k = 1; k < pl.line.length; k++) {
+            const a = points[pl.line[k - 1]!]!,
+              b = points[pl.line[k]!]!;
+            const pieces = Math.floor(dist(a, b) / 25);
+            for (let j = 1; j < pieces; j++) line.push(points.push(lerp(a, b, j / pieces)) - 1);
+            line.push(pl.line[k]!);
+          }
+          pl.line = line;
+        }
+        const b = ctx.sizeM / 2 + CORE_MARGIN_M;
+        const amp = 0.08 * b * p.bend!;
+        const vec = () => ({
+          x: random.uniform(-1, 1) * amp,
+          y: random.uniform(-1, 1) * amp,
+        });
+        const [c0, cx, cy] = [vec(), vec(), vec()];
+        for (let i = 0; i < points.length; i++) {
+          const q = points[i]!;
+          const x = q.x / b,
+            y = q.y / b;
+          const f = Math.max(0, 1 - x * x) * Math.max(0, 1 - y * y);
+          points[i] = {
+            x: q.x + f * (c0.x + cx.x * x + cy.x * y),
+            y: q.y + f * (c0.y + cx.y * x + cy.y * y),
+          };
+        }
+      }
 
       // Streets: edges of one role chained through junctions where they run on nearly straight.
       const used = new Uint8Array(polylines.length);
@@ -331,10 +561,15 @@ export const medieval: Morphology = {
             if (nodes[0] === nodes.at(-1)) break;
           }
         }
-        streets.push({ role, nodes, name: name(role === 'street' ? 'strasse' : 'gasse') });
+        streets.push({
+          role,
+          nodes,
+          name: name(role === 'street' ? 'strasse' : 'gasse'),
+          ...(core && { clearance: (role === 'street' ? p.streetWidth! : p.laneWidth!) / 2 }),
+        });
       }
       // Gate roads out through the wall, past the area's bounds.
-      for (const gate of gates) {
+      for (const gate of core ? [] : gates) {
         const out = points.push(add(points[gate]!, unit(points[gate]!), ctx.sizeM * 0.5)) - 1;
         streets.push({
           role: 'street',
@@ -344,7 +579,7 @@ export const medieval: Morphology = {
         });
       }
       const walls: Point[][] = [];
-      if (p.wall === 1) {
+      if (!core && p.wall === 1) {
         const gap = 14;
         const wall = oval(rx + 12, ry + 12, 48);
         const gateLines = gates.map((g) => [points[g]!, add(points[g]!, unit(points[g]!), 40)]);
@@ -364,19 +599,45 @@ export const medieval: Morphology = {
     },
     zone(ctx, blocks) {
       const p = ctx.params;
+      const random = ctx.random('zone');
       const lo = Math.min(p.frontageMin!, p.frontageMax!),
         hi = Math.max(p.frontageMin!, p.frontageMax!);
-      // The square: the block round the middle, nearest it.
+      // The square: the block round the middle, nearest it; in a core town the largest block
+      // near the middle (room for the church and its tower).
       let square = -1;
-      for (const b of blocks) if (b.lot && inside({ x: 0, y: 0 }, b.face)) square = b.id;
+      if (p.core === 1)
+        for (const b of blocks)
+          if (b.lot && len(centroid(b.lot)) < ctx.sizeM * 0.2)
+            if (square < 0 || b.area > blocks[square]!.area) square = b.id;
+      if (square < 0)
+        for (const b of blocks) if (b.lot && inside({ x: 0, y: 0 }, b.face)) square = b.id;
       if (square < 0)
         for (const b of blocks)
           if (b.lot && (square < 0 || len(b.lot[0]!) < len(blocks[square]!.lot![0]!)))
             square = b.id;
+      // Other squares: smaller blocks well inside the area, apart from the market.
+      const squares = new Set<number>();
+      const inner = blocks.filter(
+        (b) =>
+          b.lot &&
+          b.id !== square &&
+          b.lot.every((q) => Math.abs(q.x) < ctx.sizeM * 0.4 && Math.abs(q.y) < ctx.sizeM * 0.4),
+      );
+      const median = [...inner.map((b) => b.area)].sort((a, b) => a - b)[inner.length >> 1] ?? 0;
+      for (let k = 0; k < 200 && squares.size < p.squares! && inner.length; k++) {
+        const b = inner[Math.floor(random.next() * inner.length)]!;
+        if (b.area > median) continue;
+        const c = b.lot![0]!;
+        const far = [square, ...squares].every(
+          (o) => o < 0 || blocks[o]!.lot!.every((q) => dist(q, c) > 120),
+        );
+        if (far) squares.add(b.id);
+      }
       return blocks.map((b): Zoning => {
         if (!b.lot) return { use: 'none', subdivision: { kind: 'none' } };
         if (b.id === square)
           return { use: 'square', subdivision: { kind: p.church === 1 ? 'whole' : 'none' } };
+        if (squares.has(b.id)) return { use: 'square', subdivision: { kind: 'none' } };
         return {
           use: 'perimeter',
           subdivision: {
@@ -384,6 +645,9 @@ export const medieval: Morphology = {
             depth: p.plotDepth!,
             frontage: [lo, hi],
             fronting: FRONTING,
+            capCorners: p.core === 1,
+            fullest: p.core === 1,
+            ...(p.joinedShare! > 0 && { joined: { share: p.joinedShare!, wide: [2, 3] as const } }),
           },
         };
       });
@@ -393,32 +657,75 @@ export const medieval: Morphology = {
       const random = ctx.random(`footprint:${plot.id}`);
       if (plot.use === 'square') {
         // A parish church of 56 x 22 m, smaller where the square is small; 8 m of square round
-        // it, else 5.
-        let church = null;
+        // it, else 5; its west tower on the square at one end (TASK-564: the references' spires
+        // stand far above the roofline).
         for (const margin of [8, 5])
-          for (const scale of [1, 0.85, 0.7, 0.55])
-            church ??= centred(plot, 56 * scale, 22 * scale, margin, 'church');
-        if (church) church.rules.unshift('The church, standing in the market square');
-        return church ? [church] : [];
+          for (const scale of [1, 0.85, 0.7, 0.55, 0.45]) {
+            const church = centred(plot, 56 * scale, 22 * scale, margin, 'church');
+            if (!church) continue;
+            church.rules.unshift('The church, standing in the market square');
+            if (p.core !== 1) return [church];
+            const tower = towerAt(church.ring, plot.id);
+            if (tower && contains(plot.ring, tower.ring)) return [church, tower];
+          }
+        return [];
       }
       const lo = Math.min(p.depthMin!, p.depthMax!),
         hi = Math.max(p.depthMin!, p.depthMax!);
-      const depth = Math.min(random.uniform(lo, hi), plot.depth - 2);
-      const front = attached(plot, 0, depth, 'townhouse');
+      // The street wall steps: in a core town three houses in ten stand 0.5-2 m back from the
+      // plot's front (TASK-564: the references' street distances spread 2.1-5.2 m between
+      // their quartiles, the judge saw one line in 8 of 12 runs). Its own random stream, so the
+      // rest of the town is drawn as before.
+      const steps = ctx.random(`step:${plot.id}`);
+      const step =
+        p.core === 1 && plot.kind === 'middle' && steps.next() < 0.3 ? steps.uniform(0.5, 2) : 0;
+      const depth = Math.min(random.uniform(lo, hi), plot.depth - 2 - step);
+      // Joined plots carry one deeper building (TASK-564: the references' flat-roofed complexes
+      // across several frontages).
+      const joined = p.core === 1 && plot.kind === 'middle' && plot.frontage > 1.6 * p.frontageMax!;
+      if (joined) {
+        const hall = attached(plot, 0, Math.min(plot.depth - 2, depth * 1.5), 'shop');
+        if (hall) {
+          hall.rules.unshift('Joined plots: one building across their frontages');
+          return [hall];
+        }
+      }
+      const wing =
+        p.core === 1 && random.next() < p.wingShare!
+          ? {
+              depth: Math.min(random.uniform(5, 14), plot.depth - step - depth - 1),
+              share: random.uniform(0.35, 0.6),
+              side: (random.next() < 0.5 ? 0 : 1) as 0 | 1,
+            }
+          : null;
+      const front = wing
+        ? attachedWing(plot, step, depth, wing, 'townhouse')
+        : attached(plot, step, depth, 'townhouse');
       if (!front) return [];
+      if (step > 0) front.rules.unshift(`Set ${step.toFixed(1)} m back from the street`);
       const out = [front];
-      const behind = plot.depth - depth;
-      if (plot.kind === 'middle' && behind > 16 && random.next() < p.rearShare!) {
-        const gap = 5;
-        const rear = attached(plot, depth + gap, Math.min(9, behind - gap - 3), 'townhouse');
+      const behind = plot.depth - step - depth - (wing && front.ring.length > 4 ? wing.depth : 0);
+      const minBehind = p.core === 1 ? 12 : 16;
+      if (plot.kind === 'middle' && behind > minBehind && random.next() < p.rearShare!) {
+        const gap = p.core === 1 ? 4 : 5;
+        const rear = attached(
+          plot,
+          plot.depth - behind + gap,
+          Math.min(9, behind - gap - (p.core === 1 ? 1.5 : 3)),
+          'townhouse',
+        );
         if (rear) {
           rear.rules.unshift(`Rear house, ${gap} m of yard behind the front house`);
+          // Free-standing in its yard (the yard's trees stand round it, `greenery.ts`).
+          if (p.core === 1) rear.attached = false;
           out.push(rear);
         }
       }
       return out;
     },
     ...PARKING_PRESETS.medieval,
-    greenery: GREEN_FORMS.medieval,
+    // TASK-564 (lead): TASK-561's medieval forms and these both give 22 trees a km² against the
+    // references' 56-264, so these stay; trees are medieval's one measure out of range.
+    greenery: ['garden', 'square', 'yard-trees'],
   },
 };

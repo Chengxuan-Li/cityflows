@@ -833,7 +833,12 @@
       "hi": 0.1307,
       "refs": { "plano-subdivision": 0.0307, "plano-west": 0.0247 }
     },
-    "tree.perKm2": { "lo": 0, "hi": 133.75, "refs": { "plano-subdivision": 107, "plano-west": 0 } },
+    "tree.perKm2": {
+      "lo": 0,
+      "hi": 133.75,
+      "refs": { "plano-subdivision": 107, "plano-west": 0 },
+      "unreliable": "references do not map garden trees"
+    },
     "green.areaShare": {
       "lo": 0,
       "hi": 0.2012,

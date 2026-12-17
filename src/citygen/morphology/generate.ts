@@ -170,6 +170,18 @@ export function generatedXml(g: Generated): string {
     if (green.ring) way(ring(green.ring), green.tags);
     for (const p of green.points ?? []) node(p, green.tags);
   }
-  for (const b of g.buildings) way(ring(b.ring), b.tags);
+  if (morphologyOf(g.options.morphology).sharedNodes) {
+    const at = new Map<string, number>();
+    const shared = (p: Point) => {
+      const key = `${Math.round(p.x * 1000)},${Math.round(p.y * 1000)}`;
+      let id = at.get(key);
+      if (id === undefined) at.set(key, (id = node(p)));
+      return id;
+    };
+    for (const b of g.buildings) {
+      const refs = b.ring.map(shared);
+      way([...refs, refs[0]!], b.tags);
+    }
+  } else for (const b of g.buildings) way(ring(b.ring), b.tags);
   return writeOsm({ nodes, ways, bounds: g.bounds, options: { country: g.country } });
 }

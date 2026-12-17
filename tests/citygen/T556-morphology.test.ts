@@ -13,7 +13,7 @@ import {
   segmentDistance,
   signedArea,
 } from '../../src/citygen/morphology/geometry';
-import { ROLES } from '../../src/citygen/morphology/network';
+import { clearanceOf } from '../../src/citygen/morphology/network';
 import { MIN_PLOT_WIDTH_M } from '../../src/citygen/morphology/parcels';
 import { MIN_BUILDING_WIDTH_M } from '../../src/citygen/morphology/footprints';
 import { builtMorphologies, morphologies } from '../../src/citygen/morphology/registry';
@@ -49,7 +49,7 @@ function problems(g: Generated): string[] {
     s.nodes.slice(1).map((b, k) => ({
       a: g.network.points[s.nodes[k]!]!,
       b: g.network.points[b]!,
-      clearance: ROLES[s.role].clearance,
+      clearance: clearanceOf(s),
       role: s.role,
     })),
   );

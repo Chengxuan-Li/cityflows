@@ -82,14 +82,27 @@ export interface Target {
   hi: number;
   /** Each reference's value, by its id. */
   refs: Record<string, number>;
+  /** Why the references cannot stand for the morphology on this measure: shown, never checked. */
+  unreliable?: string;
 }
 
 export type Targets = Record<string, Target>;
 
 const r = (v: number) => Math.round(v * 1e4) / 1e4;
 
-/** The target ranges from a morphology's references (`id` → fingerprint). */
-export function targetRanges(references: Record<string, Fingerprint>): Targets {
+/** Measures a morphology's references cannot stand for (TASK-564, lead's decision), by
+ *  morphology, with the reason: the range is still written and shown, but no run is checked on it. */
+export const UNRELIABLE_METRICS: Record<string, Record<string, string>> = {
+  // Plano's yards are full of trees; OSM maps the street trees only, rarely a garden's.
+  sprawl: { 'tree.perKm2': 'references do not map garden trees' },
+};
+
+/** The target ranges from a morphology's references (`id` → fingerprint); `unreliable` marks
+ *  measures as shown only (`UNRELIABLE_METRICS`). */
+export function targetRanges(
+  references: Record<string, Fingerprint>,
+  unreliable: Record<string, string> = {},
+): Targets {
   const out: Targets = {};
   for (const m of TARGET_METRICS) {
     const refs: Record<string, number> = {};
@@ -108,6 +121,7 @@ export function targetRanges(references: Record<string, Fingerprint>): Targets {
           refs,
         }
       : { lo: r(min / (1 + RATIO_TOLERANCE)), hi: r(max * (1 + RATIO_TOLERANCE)), refs };
+    if (unreliable[m.key]) out[m.key]!.unreliable = unreliable[m.key];
   }
   return out;
 }
@@ -116,20 +130,37 @@ export interface Comparison {
   passed: number;
   checked: number;
   pass: boolean;
-  metrics: { key: string; value: number | null; lo: number; hi: number; pass: boolean }[];
+  metrics: {
+    key: string;
+    value: number | null;
+    lo: number;
+    hi: number;
+    pass: boolean;
+    /** Shown, not checked: the reason (`Target.unreliable`). */
+    unreliable?: string;
+  }[];
 }
 
 /** A generated town's fingerprint against its morphology's targets: each measure in its range;
- *  a measure the town does not have (no plots, no mapped storeys) fails. */
+ *  a measure the town does not have (no plots, no mapped storeys) fails. Unreliable measures are
+ *  listed with their reason and left out of `passed` and `checked`. */
 export function compareFingerprint(fp: Fingerprint, targets: Targets): Comparison {
   const metrics = TARGET_METRICS.flatMap(({ key }) => {
     const t = targets[key];
     if (!t) return [];
     const value = readMetric(fp, key);
     return [
-      { key, value, lo: t.lo, hi: t.hi, pass: value !== null && value >= t.lo && value <= t.hi },
+      {
+        key,
+        value,
+        lo: t.lo,
+        hi: t.hi,
+        pass: value !== null && value >= t.lo && value <= t.hi,
+        ...(t.unreliable && { unreliable: t.unreliable }),
+      },
     ];
   });
-  const passed = metrics.filter((m) => m.pass).length;
-  return { passed, checked: metrics.length, pass: passed === metrics.length, metrics };
+  const checked = metrics.filter((m) => !m.unreliable);
+  const passed = checked.filter((m) => m.pass).length;
+  return { passed, checked: checked.length, pass: passed === checked.length, metrics };
 }
