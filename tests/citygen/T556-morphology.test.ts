@@ -88,6 +88,7 @@ test("the registry lists all nine morphologies, phase 1's three among those buil
     'gated',
     'japanese',
   ]);
+  // TASK-559 and its sibling packages add theirs; the list only grows.
   expect(BUILT).toEqual(expect.arrayContaining(['grid', 'medieval', 'sprawl']));
   for (const m of morphologies) {
     expect(m.reference.plotM, m.id).toBeTruthy();
