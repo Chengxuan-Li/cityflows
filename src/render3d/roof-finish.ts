@@ -319,9 +319,9 @@ export function terraceFinish(ring: readonly { x: number; y: number }[], seed: n
  * it to a light tan (0x7f7b75 drew as #9e8774 in sunshine, as light as the pavement). Dark basalt
  * chippings and cool dark greys read mid and dark grey there; bitumen stays the darkest. */
 const penthouseRoofs: Partial<Record<FinishName, readonly number[]>> = {
-  gravel: [0x5d6064, 0x63666a, 0x585b5f],
-  bitumen: [0x44474b, 0x4a4d51],
-  membrane: [0x50555b, 0x4b5056],
+  gravel: [0x344152, 0x384556, 0x313e4f],
+  bitumen: [0x252e3f, 0x293243],
+  membrane: [0x2e3b4d, 0x2b384a],
 };
 export function penthouseRoofFinish(region: RoofRegion, seed: number, areaM2: number): RoofFinish {
   const green = greenRoofOf({ roof: undefined }, Math.max(areaM2, 60), 'modern', region, seed + 7);

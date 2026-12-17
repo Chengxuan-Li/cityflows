@@ -70,8 +70,18 @@ export interface SpecimenCell {
   name: string;
   note: string;
   want: Want;
-  /** TASK-552: its own footprint (m), `building` value and height, in place of the row's. */
-  size?: { w: number; d: number; building?: string; heightM?: number };
+  /** TASK-552: its own footprint (m), `building` value and height, in place of the row's.
+   * TASK-555: its levels, a mapped roof shape, and an L (a wing 6 m deep along the north and
+   * one down the west side). */
+  size?: {
+    w: number;
+    d: number;
+    building?: string;
+    heightM?: number;
+    levels?: number;
+    roof?: string;
+    l?: boolean;
+  };
 }
 
 export const specimenRows: SpecimenRow[] = [
@@ -167,10 +177,51 @@ export const specimenRows: SpecimenRow[] = [
       },
       { name: 'Too shallow 3.6 × 3.6 m', note: 'no door', want: {}, size: { w: 3.6, d: 3.6 } },
       {
-        name: 'Too low, 2.2 m',
-        note: 'no door',
+        name: 'Low, 2.2 m',
+        note: 'a storey of wall (TASK-554): a door',
         want: {},
         size: { w: 3, d: 6, heightM: 2.2 },
+      },
+    ],
+  },
+  {
+    id: 'unlabelled',
+    name: 'Garages the map leaves unlabelled, an L-shaped row, a low gabled garage (TASK-555)',
+    building: 'yes',
+    w: 18,
+    d: 6,
+    levels: 1,
+    landuse: 'residential',
+    shape: 'gabled',
+    mapped: [],
+    cells: [
+      { name: 'Row 18 × 6 m', note: 'building=yes: garages', want: {}, size: { w: 18, d: 6 } },
+      {
+        name: 'Row 12 × 5.5 m',
+        note: 'building=yes: garages',
+        want: {},
+        size: { w: 12, d: 5.5 },
+      },
+      { name: 'Single 3 × 6 m', note: 'building=yes: a shed', want: {}, size: { w: 3, d: 6 } },
+      { name: 'Short 8 × 6 m', note: 'building=yes: three bays', want: {}, size: { w: 8, d: 6 } },
+      { name: 'Deep 15 × 8.5 m', note: 'building=yes: a house', want: {}, size: { w: 15, d: 8.5 } },
+      {
+        name: 'Row 18 × 6 m, two storeys',
+        note: 'building=yes, levels 2',
+        want: {},
+        size: { w: 18, d: 6, levels: 2 },
+      },
+      {
+        name: 'L-shaped row 18 × 15 m',
+        note: 'building=garages',
+        want: {},
+        size: { w: 18, d: 15, building: 'garages', l: true },
+      },
+      {
+        name: 'Gabled garage, 3 m',
+        note: 'building=garage, roof:shape=gabled',
+        want: {},
+        size: { w: 3, d: 6, building: 'garage', heightM: 3, roof: 'gabled' },
       },
     ],
   },
@@ -464,7 +515,8 @@ export function specimenLayout() {
       const scale = column.scale ?? 1;
       const d = cell?.size?.d ?? Math.round(row.d * scale * 10) / 10;
       const w = cell?.size?.w ?? Math.round(row.w * scale * 10) / 10;
-      const levels = Math.max(1, Math.round(row.levels * (column.storeys ?? 1)));
+      const levels =
+        cell?.size?.levels ?? Math.max(1, Math.round(row.levels * (column.storeys ?? 1)));
       const heightM =
         cell?.size?.heightM ??
         (row.heightM === undefined ? undefined : Math.round(row.heightM * (column.storeys ?? 1)));
@@ -472,6 +524,7 @@ export function specimenLayout() {
         ['building', cell?.size?.building ?? row.building],
         ['building:levels', String(levels)],
         ...(heightM === undefined ? [] : ([['height', String(heightM)]] as Tags)),
+        ...(cell?.size?.roof ? ([['roof:shape', cell.size.roof]] as Tags) : []),
         ...(column.roof === 'pitched'
           ? ([['roof:shape', row.shape]] as Tags)
           : column.roof === 'flat'
@@ -565,6 +618,19 @@ export function specimenXml(region: RoofRegion, moved: readonly number[] = []) {
     const [dx, dy] = nudges[moved[i] ?? 0]!;
     const x = plot.x + dx,
       y = plot.y + dy;
+    if (plot.cell?.size?.l) {
+      // TASK-555: an L, its wings 6 m deep: along the north side and down the west.
+      const [x0, y0, x1, y1] = [x - plot.w / 2, y - plot.d / 2, x + plot.w / 2, y + plot.d / 2];
+      const ids = [
+        node(x0, y0),
+        node(x1, y0),
+        node(x1, y0 + 6),
+        node(x0 + 6, y0 + 6),
+        node(x0 + 6, y1),
+        node(x0, y1),
+      ];
+      return way([...ids, ids[0]!], plot.tags);
+    }
     const outer = ring(x - plot.w / 2, y - plot.d / 2, x + plot.w / 2, y + plot.d / 2);
     if (!plot.row.courtyard) return way(outer, plot.tags);
     const c = (plot.row.courtyard * plot.w) / plot.row.w / 2;
