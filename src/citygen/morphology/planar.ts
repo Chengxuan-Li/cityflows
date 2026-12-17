@@ -1,5 +1,6 @@
-import { add, cross, dist, segmentDistance, sub, type Point } from './geometry';
-import type { Network, NetworkStreet, StreetRole } from './types';
+import { add, cross, dist, dot, segmentDistance, sub, type Point } from './geometry';
+import { blocksOf, ROLES } from './network';
+import type { Block, Network, NetworkStreet, StreetRole } from './types';
 
 /**
  * TASK-558: overlaid street lines made into a planar graph, for morphologies that cut one street
@@ -15,6 +16,8 @@ export interface Line {
   name: string;
   /** Kept as drawn: never removed or moved by a clean-up (boulevards, the frame). */
   fixed?: boolean;
+  /** A dead end by design: its open end is not cut back. */
+  deadEnd?: boolean;
 }
 
 export interface Edge {
@@ -130,12 +133,25 @@ export function fixedNodes(graph: Graph): Set<number> {
 export function collapseShort(graph: Graph, minM: number) {
   for (let guard = 0; guard < 1000; guard++) {
     const fixed = fixedNodes(graph);
+    // The fixed lines through each node: a node on one fixed line only may slide along it.
+    const lines = new Map<number, Set<number>>();
+    for (const e of graph.edges)
+      if (graph.lines[e.line]!.fixed)
+        for (const n of [e.a, e.b]) lines.set(n, (lines.get(n) ?? new Set()).add(e.line));
+    const slides = (n: number, e: Edge) => lines.get(n)!.size === 1 && lines.get(n)!.has(e.line);
     const short = graph.edges.find(
       (e) =>
-        dist(graph.points[e.a]!, graph.points[e.b]!) < minM && !(fixed.has(e.a) && fixed.has(e.b)),
+        dist(graph.points[e.a]!, graph.points[e.b]!) < minM &&
+        (!(fixed.has(e.a) && fixed.has(e.b)) || slides(e.a, e) || slides(e.b, e)),
     );
     if (!short) return;
-    const [keep, drop] = fixed.has(short.a) ? [short.a, short.b] : [short.b, short.a];
+    const [keep, drop] = !fixed.has(short.b)
+      ? [short.a, short.b]
+      : !fixed.has(short.a)
+        ? [short.b, short.a]
+        : slides(short.b, short)
+          ? [short.a, short.b]
+          : [short.b, short.a];
     // Where two edges come to join the same nodes, a fixed line's stays.
     const fixedFirst = [
       ...graph.edges.filter((e) => graph.lines[e.line]!.fixed),
@@ -158,7 +174,13 @@ export function pruneDangling(graph: Graph, keep: (node: number) => boolean = ()
   for (let guard = 0; guard < 10_000; guard++) {
     const at = incidence(graph);
     const end = graph.edges.find((e) =>
-      [e.a, e.b].some((n) => at.get(n)!.length === 1 && !keep(n) && !graph.lines[e.line]!.fixed),
+      [e.a, e.b].some(
+        (n) =>
+          at.get(n)!.length === 1 &&
+          !keep(n) &&
+          !graph.lines[e.line]!.fixed &&
+          !graph.lines[e.line]!.deadEnd,
+      ),
     );
     if (!end) return;
     graph.edges = graph.edges.filter((e) => e !== end);
@@ -240,4 +262,128 @@ export function toNetwork(graph: Graph): Network {
     flush();
   }
   return { points: graph.points, streets };
+}
+
+const key = (a: number, b: number) => (a < b ? `${a},${b}` : `${b},${a}`);
+/** A street this near another it does not meet grazes it. */
+const GRAZE_M = 10;
+
+/**
+ * Faces that make a poor block (`small`: no lot, a scrap beside a main road, a sliver) lose the
+ * longest street on them that is not fixed, merging them with a neighbour, until none can.
+ */
+export function mergeSmallFaces(graph: Graph, small: (block: Block) => boolean) {
+  for (let round = 0; round < 30; round++) {
+    const network = toNetwork(graph);
+    const index = new Map(graph.points.map((q, i) => [q, i]));
+    const byKey = new Map(graph.edges.map((e) => [key(e.a, e.b), e]));
+    const gone = new Set<Edge>();
+    for (const block of blocksOf(network, 400)) {
+      if (!small(block)) continue;
+      // A face with no lot for all its size has a street grazing it (`network.ts` clears none
+      // there): its own street nearest another goes. Otherwise its longest goes.
+      const grazed = !block.lot && block.area >= 400;
+      const score = (e: Edge) => {
+        const p = graph.points[e.a]!,
+          q = graph.points[e.b]!;
+        if (!grazed) return dist(p, q);
+        let near = Infinity;
+        for (const f of graph.edges)
+          if (f.a !== e.a && f.a !== e.b && f.b !== e.a && f.b !== e.b)
+            near = Math.min(near, segmentDistance(p, q, graph.points[f.a]!, graph.points[f.b]!));
+        return -near;
+      };
+      let worst: Edge | null = null,
+        best = -Infinity;
+      for (let k = 0; k < block.face.length; k++) {
+        const a = index.get(block.face[k]!)!,
+          b = index.get(block.face[(k + 1) % block.face.length]!)!;
+        const e = byKey.get(key(a, b));
+        if (!e || graph.lines[e.line]!.fixed || gone.has(e)) continue;
+        const v = score(e);
+        if (v > best) [worst, best] = [e, v];
+      }
+      // A grazing street elsewhere, not one of the face's own: none of them goes.
+      if (worst && (!grazed || best > -GRAZE_M)) gone.add(worst);
+    }
+    if (!gone.size) return;
+    graph.edges = graph.edges.filter((e) => !gone.has(e));
+    pruneDangling(graph);
+  }
+}
+
+/** The clean-up every overlay takes: short edges collapsed, crossings and dead ends removed,
+ * poor faces merged, kinks straightened. */
+export function cleanGraph(graph: Graph, minEdgeM: number, small: (block: Block) => boolean) {
+  collapseShort(graph, minEdgeM);
+  for (const [e] of crossings(graph)) graph.edges = graph.edges.filter((x) => x !== e);
+  pruneDangling(graph);
+  removeSlivers(graph);
+  mergeSmallFaces(graph, small);
+  straighten(graph);
+}
+
+/** Streets side by side for less than this make no strip. */
+const MIN_STRIP_M = 10;
+/** The sine of the narrowest angle two streets may meet at (20°). */
+const MIN_SINE = 0.34;
+
+/**
+ * Two streets leaving a node at a sliver angle leave a spike of a block no lot line fits: the one
+ * not fixed goes (the shorter, if neither is).
+ */
+export function removeSlivers(graph: Graph) {
+  for (let guard = 0; guard < 1000; guard++) {
+    const at = incidence(graph);
+    let gone: Edge | null = null;
+    search: for (const [node, list] of at) {
+      const o = graph.points[node]!;
+      for (let i = 0; i < list.length; i++)
+        for (let j = i + 1; j < list.length; j++) {
+          const e = list[i]!,
+            f = list[j]!;
+          const u = sub(graph.points[e.a === node ? e.b : e.a]!, o),
+            v = sub(graph.points[f.a === node ? f.b : f.a]!, o);
+          const lu = Math.sqrt(dot(u, u)),
+            lv = Math.sqrt(dot(v, v));
+          if (dot(u, v) <= 0 || Math.abs(cross(u, v)) >= MIN_SINE * lu * lv) continue;
+          const fe = graph.lines[e.line]!.fixed,
+            ff = graph.lines[f.line]!.fixed;
+          if (fe && ff) continue;
+          gone = fe ? f : ff ? e : lu < lv ? e : f;
+          break search;
+        }
+    }
+    // A street running alongside another, nearer than their clearances: a strip no lot fits.
+    if (!gone)
+      search2: for (const e of graph.edges) {
+        if (graph.lines[e.line]!.fixed) continue;
+        const pa = graph.points[e.a]!,
+          pb = graph.points[e.b]!;
+        const u = sub(pb, pa),
+          lu = Math.sqrt(dot(u, u));
+        for (const f of graph.edges) {
+          if (f.line === e.line || f.a === e.a || f.a === e.b || f.b === e.a || f.b === e.b)
+            continue;
+          const qa = graph.points[f.a]!,
+            qb = graph.points[f.b]!;
+          const v = sub(qb, qa),
+            lv = Math.sqrt(dot(v, v));
+          if (Math.abs(cross(u, v)) >= MIN_SINE * lu * lv) continue;
+          const gap =
+            ROLES[graph.lines[e.line]!.role].clearance + ROLES[graph.lines[f.line]!.role].clearance;
+          if (segmentDistance(pa, pb, qa, qb) >= gap) continue;
+          // Side by side for a stretch, not end to end.
+          const s0 = dot(sub(qa, pa), u) / lu,
+            s1 = dot(sub(qb, pa), u) / lu;
+          if (Math.min(lu, Math.max(s0, s1)) - Math.max(0, Math.min(s0, s1)) < MIN_STRIP_M)
+            continue;
+          gone = graph.lines[f.line]!.fixed || lu < lv ? e : f;
+          break search2;
+        }
+      }
+    if (!gone) return;
+    graph.edges = graph.edges.filter((x) => x !== gone);
+    pruneDangling(graph);
+  }
 }

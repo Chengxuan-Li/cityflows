@@ -1,47 +1,204 @@
 import { attached, type Draft } from './footprints';
-import { dist, dot, sub, unit, type Point } from './geometry';
+import {
+  add,
+  cross,
+  dist,
+  dot,
+  left,
+  lerp,
+  minWidth,
+  signedArea,
+  sub,
+  unit,
+  type Point,
+} from './geometry';
 import { namer, ROLES } from './network';
 import { across, behind, frameOf, outline } from './plot-frame';
-import type { Block, Context, Morphology, NetworkStreet, Plot, StreetRole, Zoning } from './types';
+import {
+  clipSegment,
+  direction,
+  fillPatch,
+  layout,
+  patches,
+  recoverLots,
+  type FabricRule,
+} from './patchwork';
+import { cleanGraph, planarize, toNetwork, type Line } from './planar';
+import type { Block, Context, Morphology, Network, Plot, StreetRole, Zoning } from './types';
 
 /**
- * TASK-558: Victorian and Edwardian by-law terraces. Long parallel terrace streets (36 ft by-law
- * streets, here 13 m between the lot lines), each lined on both sides by a row of narrow plots;
- * between two streets the rows stand back to back, with a back alley between their yards where
- * `alleys` is on. Cross streets close the rows every `terraceLength` metres; the one in the middle
- * is the high road, a collector. Only the terrace streets give plots a front, so the rows run to
- * the cross streets and the last house's side wall stands on them (the end of terrace).
+ * TASK-558: Victorian and Edwardian by-law terraces. One or two main roads cross the area and a
+ * few older lanes run off them; between them lie estates, each laid out on its own at its own
+ * angle (as Walthamstow's and Harehills' were, field by field): long parallel terrace streets (36
+ * ft by-law streets, here 13 m between the lot lines) lined on both sides by rows of narrow
+ * plots, back to back with a back alley between their yards where `alleys` is on, and cross
+ * streets every `terraceLength` metres, mostly staggered so that they meet the terrace streets in
+ * Ts. The frame street runs just outside the area, so that the area is a window on the fabric.
  *
- * Each house is two storeys on the street line or behind a small front garden (a share of the
- * streets has them), the main body two rooms deep across the plot's whole width, and a narrower
- * rear outrigger (the back kitchen and scullery) along one party wall, paired with the
- * neighbour's so that the two share a wall and their yards open beside them; the yard behind is
- * at least 10 ft deep as the by-laws asked. The end houses on the high road are corner shops or
- * pubs, and a share of those on the other cross streets.
+ * Each house is two storeys on the street line or behind a small front garden (most streets have
+ * them), the main body two rooms deep across the plot's whole width, and a narrower rear
+ * outrigger (the back kitchen and scullery) along one party wall, paired with the neighbour's so
+ * that the two share a wall and their yards open beside them; the yard behind is at least 10 ft
+ * deep as the by-laws asked. The main roads are shopping parades; the terraces' end houses on them
+ * are corner shops or pubs, and a share of those on the cross streets.
  */
 
-const FRONTING: StreetRole[] = ['street'];
+const FRONTING: StreetRole[] = ['street', 'local', 'collector'];
 /** The by-law rear yard: 10 ft deep at least. */
 const YARD_MIN_M = 3;
 
-/** Where the terrace streets, alleys and cross streets lie. */
-function layout(ctx: Context) {
+/** The area's frame runs this far outside it, so that the area is a window on the fabric. */
+const FRAME_MARGIN_M = 15;
+/** A face smaller than this, or narrower, is merged with a neighbour. */
+const MIN_LOT_M2 = 600;
+const MIN_LOT_WIDTH_M = 8;
+/** Street pieces shorter than this (a jog between staggered cross streets) collapse. */
+const MIN_EDGE_M = 16;
+
+/**
+ * The streets: one or two main roads (collectors) across the area, and between them and the
+ * area's frame, patches of terraces laid out estate by estate, each at its own angle: terrace
+ * streets `period` apart (two plots back to back, an alley between where `alleys` is on), cross
+ * streets every `terraceLength`, mostly staggered so that they meet the terrace streets in Ts, a
+ * few terrace streets stopping short of the patch's edge (dead ends).
+ */
+function streets(ctx: Context): Network {
   const p = ctx.params;
+  const random = ctx.random('estates');
+  const name = namer(ctx.random('names'));
+  const half = ctx.sizeM / 2 + FRAME_MARGIN_M;
+  const corners = [
+    { x: -half, y: -half },
+    { x: half, y: -half },
+    { x: half, y: half },
+    { x: -half, y: half },
+  ];
+  const fixed: Line[] = corners.map((c, k) => ({
+    points: [c, corners[(k + 1) % 4]!],
+    role: 'local',
+    name: name(' Street'),
+    fixed: true,
+  }));
+  // Main roads: through the middle third of the area, the second at a fair angle to the first.
+  if (p.highRoad === 1) {
+    const roads = random.next() < 0.6 ? 2 : 1;
+    const first = random.uniform(0, 4);
+    for (let k = 0; k < roads; k++) {
+      const u = direction(first + (k ? random.uniform(0.6, 1.4) : 0));
+      const through = {
+        x: random.uniform(-0.15, 0.15) * ctx.sizeM,
+        y: random.uniform(-0.15, 0.15) * ctx.sizeM,
+      };
+      const piece = clipSegment(
+        corners,
+        add(through, u, -2 * ctx.sizeM),
+        add(through, u, 2 * ctx.sizeM),
+      )[0];
+      if (piece) fixed.push({ points: piece, role: 'collector', name: name(' Road'), fixed: true });
+    }
+  }
+  // Estate boundaries: older lanes the estates were laid out between, local streets crossing
+  // the area, each ending where it meets the first street across its way (a T, as a lane meets a
+  // road), so that the estates are many and each its own shape.
+  for (let k = 0; k < p.estates!; k++) {
+    const u = direction(random.uniform(0, 4));
+    const from = {
+      x: random.uniform(-0.35, 0.35) * ctx.sizeM,
+      y: random.uniform(-0.35, 0.35) * ctx.sizeM,
+    };
+    for (const sign of [-1, 1]) {
+      const end = add(from, u, sign * 2 * ctx.sizeM);
+      // Where the half line first meets a line already there.
+      let t = 1;
+      for (const line of fixed)
+        for (let i = 1; i < line.points.length; i++) {
+          const x = meetSegments(from, end, line.points[i - 1]!, line.points[i]!);
+          if (x !== null && x > 1e-6) t = Math.min(t, x);
+        }
+      if (t < 1)
+        fixed.push({
+          points: [from, lerp(from, end, t)],
+          role: 'local',
+          name: name(' Lane'),
+          fixed: true,
+        });
+    }
+  }
   const alleys = p.alleys === 1;
-  const depth = p.plotDepth!;
-  // Street centre to street centre: two plots, the street's clearance on each side, the alley's.
-  const period = 2 * (ROLES.street.clearance + depth) + (alleys ? 2 * ROLES.alley.clearance : 0);
-  const rows = Math.max(2, Math.floor(ctx.sizeM / period));
-  const ys = Array.from({ length: rows + 1 }, (_, j) => (j - rows / 2) * period);
-  const spacing = p.terraceLength! + 2 * ROLES.local.clearance;
-  const cols = Math.max(2, Math.round(ctx.sizeM / spacing));
-  const random = ctx.random('cross');
-  const xs = Array.from({ length: cols + 1 }, (_, i) => {
-    const x = (i - cols / 2) * spacing;
-    return i === 0 || i === cols ? x : x + random.uniform(-0.12, 0.12) * spacing;
-  });
-  const high = p.highRoad === 1 ? Math.floor(cols / 2) : -1;
-  return { alleys, depth, period, ys, xs, high };
+  const period =
+    2 * (ROLES.street.clearance + p.plotDepth!) + (alleys ? 2 * ROLES.alley.clearance : 0);
+  const lines: Line[] = [...fixed];
+  for (const patch of patches(fixed)) {
+    // The estate's terrace streets: square to one of its sides (a main road's more often, the
+    // shops at their ends) or along it, each estate laid out on its own.
+    const n = patch.ring.length;
+    const weights = patch.ring.map(
+      (q, k) => dist(q, patch.ring[(k + 1) % n]!) * (patch.edges[k]!.role === 'collector' ? 3 : 1),
+    );
+    let pick = random.uniform(
+        0,
+        weights.reduce((x, y) => x + y, 0),
+      ),
+      side = 0;
+    while (side < n - 1 && pick > weights[side]!) pick -= weights[side++]!;
+    const along = unit(sub(patch.ring[(side + 1) % n]!, patch.ring[side]!));
+    const turn = random.uniform(-0.25, 0.25);
+    const u = unit(
+      random.next() < 0.65 ? add(left(along), along, turn) : add(along, left(along), turn),
+    );
+    const rule: FabricRule = {
+      u,
+      rowSpacing: period,
+      crossSpacing: p.terraceLength! + 2 * ROLES.local.clearance,
+      stagger: 0.85,
+      jitter: 0,
+      alley: alleys,
+      row: {
+        role: 'street',
+        name: () => name(random.pick([' Street', ' Terrace', ' Grove', ' Road'])),
+      },
+      cross: { role: 'local', name: () => name(' Street') },
+    };
+    const fabric = layout(
+      patch.ring,
+      rule,
+      random,
+      0,
+      add(patch.ring[0]!, left(u), random.uniform(0, period)),
+    );
+    for (const line of fillPatch(patch.ring, rule, fabric)) {
+      // A few terrace streets stop short of the patch's edge at one end.
+      if (line.role === 'street' && random.next() < p.deadEnds!) {
+        const [a, b] = line.points as [Point, Point];
+        const cut = ROLES.local.clearance + p.plotDepth! + ROLES.street.clearance;
+        if (dist(a, b) > 3 * cut) {
+          const d = unit(sub(b, a));
+          line.points = random.next() < 0.5 ? [a, add(b, d, -cut)] : [add(a, d, cut), b];
+          line.deadEnd = true;
+        }
+      }
+      lines.push(line);
+    }
+  }
+  const graph = planarize(lines, 0.5);
+  cleanGraph(
+    graph,
+    MIN_EDGE_M,
+    (block) =>
+      !block.lot || signedArea(block.lot) < MIN_LOT_M2 || minWidth(block.lot) < MIN_LOT_WIDTH_M,
+  );
+  return toNetwork(graph);
+}
+
+/** Where segment a→b meets segment c→d, as a share of a→b; null where they do not meet. */
+function meetSegments(a: Point, b: Point, c: Point, d: Point): number | null {
+  const r = sub(b, a),
+    q = sub(d, c);
+  const den = cross(r, q);
+  if (Math.abs(den) < 1e-12) return null;
+  const t = cross(sub(c, a), q) / den,
+    u = cross(sub(c, a), r) / den;
+  return t >= 0 && t <= 1 && u >= 0 && u <= 1 ? t : null;
 }
 
 /** The plot's end on a cross street, if it has one: that street's role. */
@@ -155,7 +312,9 @@ export const ukTerrace: Morphology = {
     { key: 'terraceLength', label: 'Terrace length', min: 50, max: 220, step: 1, unit: ' m' },
     { key: 'plotDepth', label: 'Plot depth', min: 14, max: 32, step: 0.5, unit: ' m' },
     { key: 'alleys', label: 'Back alleys', min: 0, max: 1, step: 1, toggle: true },
-    { key: 'highRoad', label: 'High road', min: 0, max: 1, step: 1, toggle: true },
+    { key: 'highRoad', label: 'Main roads', min: 0, max: 1, step: 1, toggle: true },
+    { key: 'deadEnds', label: 'Dead-end terraces', min: 0, max: 0.5, step: 0.05 },
+    { key: 'estates', label: 'Estate boundary lanes', min: 0, max: 6, step: 1 },
     { key: 'frontageMin', label: 'Plot frontage from', min: 4, max: 8, step: 0.1, unit: ' m' },
     { key: 'frontageMax', label: 'Plot frontage to', min: 4, max: 9, step: 0.1, unit: ' m' },
     { key: 'gardenShare', label: 'Streets with front gardens', min: 0, max: 1, step: 0.05 },
@@ -170,10 +329,12 @@ export const ukTerrace: Morphology = {
     plotDepth: 21,
     alleys: 1,
     highRoad: 1,
+    deadEnds: 0,
+    estates: 3,
     frontageMin: 4.6,
     frontageMax: 5.4,
-    gardenShare: 0.4,
-    gardenDepth: 1.8,
+    gardenShare: 0.75,
+    gardenDepth: 2.5,
     houseDepth: 8.5,
     outriggerDepth: 5.5,
     outriggerWidth: 2.9,
@@ -206,42 +367,10 @@ export const ukTerrace: Morphology = {
     },
   },
   build: {
-    streets(ctx) {
-      const name = namer(ctx.random('names'));
-      const { alleys, period, ys, xs, high } = layout(ctx);
-      const points: Point[] = [];
-      const index = new Map<string, number>();
-      const at = (x: number, y: number) => {
-        const key = `${x},${y}`;
-        let i = index.get(key);
-        if (i === undefined) {
-          i = points.push({ x, y }) - 1;
-          index.set(key, i);
-        }
-        return i;
-      };
-      const alleyYs = alleys ? ys.slice(1).map((y) => y - period / 2) : [];
-      const streets: NetworkStreet[] = [];
-      for (const [i, x] of xs.entries()) {
-        const stops = [...ys, ...alleyYs].sort((a, b) => a - b);
-        streets.push({
-          role: i === high ? 'collector' : 'local',
-          nodes: stops.map((y) => at(x, y)),
-          name: name(i === high ? ' Road' : ' Street'),
-        });
-      }
-      for (const y of ys)
-        streets.push({
-          role: 'street',
-          nodes: xs.map((x) => at(x, y)),
-          name: name(ctx.random(`suffix:${y}`).pick([' Street', ' Terrace', ' Grove', ' Road'])),
-        });
-      for (const y of alleyYs)
-        streets.push({ role: 'alley', nodes: xs.map((x) => at(x, y)), name: '' });
-      return { points, streets };
-    },
-    zone(ctx, blocks) {
+    streets,
+    zone(ctx, blocks, network) {
       const p = ctx.params;
+      recoverLots(blocks, network, (role) => ROLES[role].clearance, MIN_LOT_M2);
       const lo = Math.min(p.frontageMin!, p.frontageMax!),
         hi = Math.max(p.frontageMin!, p.frontageMax!);
       return blocks.map((b): Zoning => {
@@ -262,7 +391,10 @@ export const ukTerrace: Morphology = {
       const p = ctx.params;
       if (!plot.front) return [];
       const end = endRole(plot, block);
+      // The main roads are shopping parades; the terraces' ends on them corner shops and pubs.
+      const parade = plot.frontRole === 'collector';
       const shop =
+        parade ||
         end === 'collector' ||
         (end === 'local' && ctx.random(`corner:${plot.id}`).next() < p.cornerShops!);
       const street = frontStreet(plot, block);
@@ -270,7 +402,8 @@ export const ukTerrace: Morphology = {
         !shop && ctx.random(`garden:${street}`).next() < p.gardenShare! ? p.gardenDepth! : 0;
       const b = house(plot, garden, p, shop ? 'shop' : 'townhouse');
       if (!b) return [];
-      if (shop) b.rules.unshift('Corner shop or pub at the end of the terrace');
+      if (parade) b.rules.unshift('A shop in the parade on the main road');
+      else if (shop) b.rules.unshift('Corner shop or pub at the end of the terrace');
       else if (end) b.rules.unshift('End of terrace: its side wall on the cross street');
       return [b];
     },

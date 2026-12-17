@@ -6,6 +6,7 @@ import {
   contains,
   dist,
   inside,
+  left,
   minWidth,
   polylineLength,
   segmentDistance,
@@ -14,37 +15,42 @@ import {
   unit,
   type Point,
 } from './geometry';
-import { blocksOf, faces, lotLine, namer, ROLES } from './network';
+import { faces, lotLine, namer, ROLES } from './network';
 import {
-  collapseShort,
-  crossings,
-  planarize,
-  pruneDangling,
-  straighten,
-  toNetwork,
-  type Graph,
-  type Line,
-} from './planar';
+  clipSegment,
+  direction,
+  fillPatch,
+  layout,
+  patches,
+  recoverLots,
+  type FabricRule,
+  type Layout,
+} from './patchwork';
+import { cleanGraph, planarize, toNetwork, type Line } from './planar';
 import { subdivide } from './parcels';
 import { across, behind, frameOf, outline, widthBetween } from './plot-frame';
 import type { Context, Morphology, Network, Plot, StreetRole, Zoning } from './types';
 
 /**
- * TASK-558: Paris under Haussmann. An older fabric of streets (a jittered grid of narrow streets)
- * is cut by straight boulevards: arms radiating from a star (a round place, the ring round it a
- * boulevard too) and one more boulevard crossing the area elsewhere. Crossings become junctions;
- * fabric junctions a few metres off a boulevard move onto it; a fabric street that leaves a sliver
- * or a scrap of a block beside a boulevard is taken out, so the blocks are the wedges, triangles
- * and irregular ilots the boulevards leave. Boulevards are `boulevardWidth` from front to front
- * (the lot lines beside them pulled back from the arterial's own clearance).
+ * TASK-558: Paris under Haussmann. Straight boulevards (arms radiating from a star, a round place
+ * whose ring is a boulevard too, and one more boulevard crossing elsewhere) divide the area into
+ * patches; an older fabric fills each patch: long streets along the boulevard the patch lies along
+ * (the blocks the percements left run beside it), cross streets between them, square or leaning.
+ * Patches lying along the same boulevard share one fabric, so their cross streets run on across it
+ * (four-way crossings); elsewhere fabric meets boulevard in Ts. Short pieces collapse, slivers and
+ * strips too narrow for a lot go, scraps beside a boulevard merge with a neighbour, so the blocks
+ * are the long ilots, wedges and triangles of the references (Paris 8e and 17e). The frame street
+ * runs just outside the area, so that the area is a window on the fabric, as a reference area is.
+ * Boulevards are `boulevardWidth` from front to front.
  *
  * Plots are perimeter strips round each block, corners cut (pans coupés). Buildings stand on the
  * street line, their cornices at one height per street: six storeys on the boulevards (the 20 m
  * cornice of 1859 and 1884 on streets over 20 m), five on the narrower streets (18 m), each under
- * a zinc or slate mansard. A middle plot's building is a front body with wings back along its party
- * walls round a light court (a U, or an L on a narrow plot); a corner plot's turns the corner.
- * Ground floors on the boulevards are shops. The place in the middle of the star is a square with
- * trees; scraps too small for a building are small squares; boulevards carry tree rows.
+ * a zinc or slate mansard. A middle plot's building is a body on the street, a wing along one
+ * party wall and a rear body across the back round a light court that meets the neighbour's (the
+ * cour fermée), or on a shallow plot a U or an L open to the back; a corner plot's turns the
+ * corner. Ground floors on the boulevards are shops. The place is a square with trees; scraps too
+ * small for a building are small squares; boulevards carry tree rows.
  */
 
 const FRONTING: StreetRole[] = ['arterial', 'street'];
@@ -54,22 +60,16 @@ const MIN_LOT_M2 = 1500;
 const MAX_WHOLE_M2 = 3000;
 /** Fabric edges shorter than this, with an end off the boulevards, collapse. */
 const MIN_EDGE_M = 12;
+/** The frame street runs this far outside the area. */
+const FRAME_MARGIN_M = 15;
+/** The street body is never shallower than this to make room for a rear one. */
+const MIN_BODY_M = 8;
+/** A boulevard leaves no patch of fabric smaller than this between it and the others. */
+const MIN_PATCH_M2 = 4000;
+/** An arm meeting the area's edge this near a corner runs into the corner. */
+const CORNER_SNAP_M = 30;
 /** A light court no narrower than this (the 1884 rules' courts: 30 m², 4 m or more across). */
 const COURT_MIN_M = 4;
-
-/** A direction for a pseudo-angle (`streets.ts`, 0 to 4 a full turn), without trigonometry. */
-function direction(q: number): Point {
-  const r = ((q % 4) + 4) % 4;
-  const k = Math.floor(r),
-    f = r - k;
-  const d = [
-    { x: 1 - f, y: f },
-    { x: -f, y: 1 - f },
-    { x: -(1 - f), y: -f },
-    { x: f, y: -(1 - f) },
-  ][k]!;
-  return unit(d);
-}
 
 /** Unit directions blended from `a` to `b` in `steps` steps, ends excluded. */
 function blend(a: Point, b: Point, steps: number): Point[] {
@@ -98,36 +98,24 @@ function streets(ctx: Context): Network {
   const p = ctx.params;
   const random = ctx.random('fabric');
   const name = namer(ctx.random('names'));
-  const half = ctx.sizeM / 2;
-  const lines: Line[] = [];
+  // The frame: a street round the fabric, just outside the area, so that the area is a window on
+  // a fabric that runs on (as a reference area is) rather than a town with a ring road.
+  const half = ctx.sizeM / 2 + FRAME_MARGIN_M;
+  const fixed: Line[] = [];
 
-  // The older fabric: a grid jittered at its nodes; the frame's nodes move only along it.
-  const n = Math.max(3, Math.round(ctx.sizeM / p.fabricSpacing!));
-  const step = ctx.sizeM / n;
-  const jitter = p.irregularity! * step * 0.3;
-  const grid: Point[][] = [];
-  for (let i = 0; i <= n; i++) {
-    const column: Point[] = [];
-    for (let j = 0; j <= n; j++) {
-      const edgeX = i === 0 || i === n,
-        edgeY = j === 0 || j === n;
-      column.push({
-        x: -half + i * step + (edgeX ? 0 : random.uniform(-jitter, jitter)),
-        y: -half + j * step + (edgeY ? 0 : random.uniform(-jitter, jitter)),
-      });
-    }
-    grid.push(column);
-  }
-  for (let i = 0; i <= n; i++) {
-    const frame = i === 0 || i === n;
-    lines.push({ points: grid[i]!, role: 'street', name: `Rue ${name('')}`, fixed: frame });
-    lines.push({
-      points: grid.map((column) => column[i]!),
+  const corners = [
+    { x: -half, y: -half },
+    { x: half, y: -half },
+    { x: half, y: half },
+    { x: -half, y: half },
+  ];
+  for (let k = 0; k < 4; k++)
+    fixed.push({
+      points: [corners[k]!, corners[(k + 1) % 4]!],
       role: 'street',
       name: `Rue ${name('')}`,
-      fixed: frame,
+      fixed: true,
     });
-  }
 
   // The star: a ring round the place, its vertices at the arms and between them.
   const { centre, arms } = star(ctx);
@@ -137,62 +125,124 @@ function streets(ctx: Context): Network {
   for (let k = 0; k < order.length; k++) {
     const a = order[k]!,
       b = order[(k + 1) % order.length]!;
-    const ds = [a, ...blend(a, b, 4), b];
-    lines.push({
-      points: ds.map((d) => add(centre, d, r)),
+    fixed.push({
+      points: [a, ...blend(a, b, 4), b].map((d) => add(centre, d, r)),
       role: 'arterial',
       name: placeName,
       fixed: true,
     });
   }
   const far = ctx.sizeM * 2;
-  const boulevards: Line[] = [];
-  for (const d of arms)
-    boulevards.push({
-      points: [add(centre, d, r), add(centre, d, far)],
+  // An arm leaving the area a few metres from a corner leaves a sliver there: it runs into the
+  // corner instead.
+  const boulevards: Line[] = arms.map((d) => {
+    const from = add(centre, d, r);
+    const exit = clipSegment(corners, from, add(from, d, far)).at(-1)?.[1];
+    const corner = exit && corners.find((c) => dist(c, exit) < CORNER_SNAP_M);
+    const u = corner ? unit(sub(corner, from)) : d;
+    return {
+      points: [from, add(from, u, far)],
       role: 'arterial',
       name: `${random.next() < 0.5 ? 'Avenue' : 'Boulevard'} ${name('')}`,
       fixed: true,
-    });
-  // A boulevard crossing elsewhere: a straight line clear of the place.
+    };
+  });
+  const clipped = (line: Line) => {
+    const piece = clipSegment(corners, line.points[0]!, line.points[1]!)[0];
+    return piece ? [{ ...line, points: piece }] : [];
+  };
+  fixed.push(...boulevards.flatMap(clipped));
+  // A boulevard crossing elsewhere: a straight line clear of the place, drawn again while it
+  // would leave a scrap between it and another boulevard or the area's edge.
   if (p.crossBoulevard === 1) {
-    const u = direction(random.uniform(0, 4));
-    const normal = { x: -u.y, y: u.x };
-    const offset = (r + 70 + random.uniform(0, ctx.sizeM * 0.15)) * (random.next() < 0.5 ? 1 : -1);
-    const through = add(centre, normal, offset);
-    if (Math.abs(through.x) < half * 0.8 && Math.abs(through.y) < half * 0.8)
-      boulevards.push({
+    const title = `Boulevard ${name('')}`;
+    for (let attempt = 0; attempt < 8; attempt++) {
+      const u = direction(random.uniform(0, 4));
+      const offset =
+        (r + 70 + random.uniform(0, ctx.sizeM * 0.15)) * (random.next() < 0.5 ? 1 : -1);
+      const through = add(centre, left(u), offset);
+      if (Math.abs(through.x) > ctx.sizeM * 0.4 || Math.abs(through.y) > ctx.sizeM * 0.4) continue;
+      const line = clipped({
         points: [add(through, u, -far), add(through, u, far)],
         role: 'arterial',
-        name: `Boulevard ${name('')}`,
+        name: title,
         fixed: true,
       });
+      if (!patches([...fixed, ...line]).every((f) => Math.abs(signedArea(f.ring)) >= MIN_PATCH_M2))
+        continue;
+      fixed.push(...line);
+      break;
+    }
   }
-  lines.push(...boulevards);
+
+  // The older fabric, patch by patch: long streets along the patch's longest boulevard (the
+  // blocks the percements left run along them), cross streets between them. Patches that take
+  // the same boulevard for their rows share one fabric, so their cross streets run on across it.
+  const lines: Line[] = [...fixed];
+  const fabrics = new Map<number, Layout>();
+  const rule = (u: Point): FabricRule => ({
+    u,
+    rowSpacing: p.blockDepth!,
+    crossSpacing: p.blockLength!,
+    stagger: p.stagger!,
+    jitter: p.irregularity! * 0.15,
+    row: { role: 'street', name: () => `Rue ${name('')}` },
+    cross: { role: 'street', name: () => `Rue ${name('')}` },
+  });
+  for (const patch of patches(fixed)) {
+    if (inside(centre, patch.ring)) continue;
+    const n = patch.ring.length;
+    let longest = -1,
+      along = { x: 1, y: 0 },
+      through = { x: 0, y: 0 },
+      street = -1;
+    for (let k = 0; k < n; k++) {
+      const a = patch.ring[k]!,
+        b = patch.ring[(k + 1) % n]!;
+      const l = dist(a, b) * (patch.edges[k]!.role === 'arterial' ? 2 : 1);
+      if (l > longest)
+        [longest, along, through, street] = [l, unit(sub(b, a)), a, patch.edges[k]!.street];
+    }
+    let fabric = fabrics.get(street);
+    if (!fabric) {
+      // One way along the boulevard whichever side the patch is on.
+      const d =
+        along.x > 0 || (along.x === 0 && along.y > 0) ? along : { x: -along.x, y: -along.y };
+      fabric = layout(
+        corners,
+        rule(d),
+        random,
+        random.uniform(-0.7, 0.7) * p.irregularity!,
+        through,
+      );
+      fabrics.set(street, fabric);
+    }
+    lines.push(...fillPatch(patch.ring, rule(fabric.u), fabric));
+  }
 
   const graph = planarize(lines, 0.5);
-  const outside = (q: Point) => Math.abs(q.x) > half + 0.01 || Math.abs(q.y) > half + 0.01;
-  const mid = (e: Graph['edges'][number]) =>
-    add(graph.points[e.a]!, sub(graph.points[e.b]!, graph.points[e.a]!), 0.5);
+  // The place is open.
   graph.edges = graph.edges.filter((e) => {
-    const m = mid(e);
-    if (outside(m)) return false;
-    // The place is open: no fabric inside its ring.
-    return graph.lines[e.line]!.role !== 'street' || dist(m, centre) > r - 1;
+    const m = add(graph.points[e.a]!, sub(graph.points[e.b]!, graph.points[e.a]!), 0.5);
+    return graph.lines[e.line]!.fixed || dist(m, centre) > r - 1;
   });
-  collapseShort(graph, MIN_EDGE_M);
-  for (const [e] of crossings(graph)) graph.edges = graph.edges.filter((x) => x !== e);
-  pruneDangling(graph);
-  cleanFaces(graph);
-  straighten(graph);
+  cleanGraph(
+    graph,
+    MIN_EDGE_M,
+    (block) =>
+      !block.lot ||
+      (signedArea(block.lot) < MIN_LOT_M2 && block.edgeRoles.includes('arterial')) ||
+      minWidth(block.lot) < 12,
+  );
 
   const network = toNetwork(graph);
   // Each boulevard runs on past the area's edge, from where it meets the frame.
+  const outside = (q: Point) => Math.abs(q.x) > half + 0.01 || Math.abs(q.y) > half + 0.01;
   const onFrame = (q: Point) =>
     Math.abs(Math.abs(q.x) - half) < 0.01 || Math.abs(Math.abs(q.y) - half) < 0.01;
   for (const e of graph.edges) {
     const line = graph.lines[e.line]!;
-    if (!boulevards.includes(line)) continue;
+    if (line.role !== 'arterial' || line.name === placeName) continue;
     const u = unit(sub(line.points[1]!, line.points[0]!));
     for (const [at, sign] of [
       [e.a, -1],
@@ -215,39 +265,6 @@ function streets(ctx: Context): Network {
   return network;
 }
 
-/**
- * Faces left without a lot, or with one too small for buildings beside a boulevard: the longest
- * fabric street on them goes, merging them with a neighbour, until none can.
- */
-function cleanFaces(graph: Graph) {
-  for (let round = 0; round < 30; round++) {
-    const network = toNetwork(graph);
-    const index = new Map(graph.points.map((q, i) => [q, i]));
-    const byKey = new Map(graph.edges.map((e) => [key(e.a, e.b), e]));
-    const gone = new Set<Graph['edges'][number]>();
-    for (const block of blocksOf(network, 400)) {
-      const small =
-        !block.lot ||
-        (signedArea(block.lot) < MIN_LOT_M2 && block.edgeRoles.includes('arterial')) ||
-        minWidth(block.lot) < 12;
-      if (!small) continue;
-      let worst: Graph['edges'][number] | null = null;
-      for (let k = 0; k < block.face.length; k++) {
-        const a = index.get(block.face[k]!)!,
-          b = index.get(block.face[(k + 1) % block.face.length]!)!;
-        const e = byKey.get(key(a, b));
-        if (!e || graph.lines[e.line]!.fixed || gone.has(e)) continue;
-        const l = dist(graph.points[a]!, graph.points[b]!);
-        if (!worst || l > dist(graph.points[worst.a]!, graph.points[worst.b]!)) worst = e;
-      }
-      if (worst) gone.add(worst);
-    }
-    if (!gone.size) return;
-    graph.edges = graph.edges.filter((e) => !gone.has(e));
-    pruneDangling(graph);
-  }
-}
-
 /** A plot whose back has shrunk to under a quarter of its front: one of a fan inside a bend. */
 const fanned = (plot: Pick<Plot, 'kind' | 'front' | 'back'>) =>
   plot.kind === 'middle' &&
@@ -255,20 +272,54 @@ const fanned = (plot: Pick<Plot, 'kind' | 'front' | 'back'>) =>
   !!plot.back &&
   polylineLength(plot.back) < 0.25 * polylineLength(plot.front);
 
-const key = (a: number, b: number) => (a < b ? `${a},${b}` : `${b},${a}`);
-
-/** A building of the plot: a U round a light court, an L, or a band; null where none fits. */
+/**
+ * The building of a middle plot: a body on the street, a wing back along one party wall and, where
+ * the plot is deep enough, a rear body across its back (the bâtiment sur cour), round a light court
+ * open on the other party wall. Neighbours turn their wings away from each other, so that two
+ * courts meet across the party wall and close into one. On a plot too shallow for the rear body:
+ * wings along both party walls (a U) or one (an L), courts open to the back; else a band. Null
+ * where nothing fits.
+ */
 function courtBuilding(plot: Plot, role: 'apartments' | 'shop', p: Record<string, number>) {
   const frame = frameOf(plot);
-  const body = p.bodyDepth!;
   if (!frame) return null;
+  // On a shallow plot the court keeps its 4 m; the bodies round it give way, the rear one first.
+  const room = frame.depth - COURT_MIN_M;
+  const body = Math.min(p.bodyDepth!, Math.max(MIN_BODY_M, room - p.rearDepth!));
+  const rear = Math.min(p.rearDepth!, room - body);
+  const closed = rear >= MIN_BUILDING_WIDTH_M;
   const tb = behind(frame, body);
   const wing = across(frame, p.wingWidth!);
   const deep = frame.depth - body >= 6;
+  const tr = 1 - behind(frame, rear);
   const width = Math.min(frame.front, frame.back);
-  // The court: between the wings (a U), or beside one wing (an L, on the side away from the
-  // neighbour whose own wing is there, so that courts pair up across party walls).
+  const even = plot.id % 2 === 0;
   const shapes: { st: [number, number][]; rule: string }[] = [];
+  if (closed && width - p.wingWidth! >= COURT_MIN_M)
+    shapes.push({
+      st: even
+        ? [
+            [0, 0],
+            [1, 0],
+            [1, 1],
+            [0, 1],
+            [0, tr],
+            [1 - wing, tr],
+            [1 - wing, tb],
+            [0, tb],
+          ]
+        : [
+            [0, 0],
+            [1, 0],
+            [1, tb],
+            [wing, tb],
+            [wing, tr],
+            [1, tr],
+            [1, 1],
+            [0, 1],
+          ],
+      rule: `A wing along one party wall and a rear body round a light court ${fmt(widthBetween(frame, 0, 1 - wing))} across, shared with the neighbour`,
+    });
   if (deep && width - 2 * p.wingWidth! >= COURT_MIN_M)
     shapes.push({
       st: [
@@ -285,24 +336,23 @@ function courtBuilding(plot: Plot, role: 'apartments' | 'shop', p: Record<string
     });
   if (deep && width - p.wingWidth! >= COURT_MIN_M)
     shapes.push({
-      st:
-        plot.id % 2 === 0
-          ? [
-              [0, 0],
-              [1, 0],
-              [1, 1],
-              [1 - wing, 1],
-              [1 - wing, tb],
-              [0, tb],
-            ]
-          : [
-              [0, 0],
-              [1, 0],
-              [1, tb],
-              [wing, tb],
-              [wing, 1],
-              [0, 1],
-            ],
+      st: even
+        ? [
+            [0, 0],
+            [1, 0],
+            [1, 1],
+            [1 - wing, 1],
+            [1 - wing, tb],
+            [0, tb],
+          ]
+        : [
+            [0, 0],
+            [1, 0],
+            [1, tb],
+            [wing, tb],
+            [wing, 1],
+            [0, 1],
+          ],
       rule: `A wing along one party wall beside a light court ${fmt(widthBetween(frame, 0, 1 - wing))} across`,
     });
   shapes.push({
@@ -348,7 +398,9 @@ export const haussmann: Morphology = {
     greenery: 'Boulevard tree rows; squares; few courtyards planted',
   },
   params: [
-    { key: 'fabricSpacing', label: 'Old street spacing', min: 50, max: 140, step: 1, unit: ' m' },
+    { key: 'blockLength', label: 'Block length', min: 60, max: 300, step: 1, unit: ' m' },
+    { key: 'blockDepth', label: 'Block depth', min: 40, max: 140, step: 1, unit: ' m' },
+    { key: 'stagger', label: 'Staggered cross streets', min: 0, max: 1, step: 0.05 },
     { key: 'irregularity', label: 'Irregularity', min: 0, max: 1, step: 0.05 },
     { key: 'arms', label: 'Avenues from the star', min: 3, max: 8, step: 1 },
     { key: 'placeRadius', label: 'Place radius', min: 30, max: 90, step: 1, unit: ' m' },
@@ -360,10 +412,13 @@ export const haussmann: Morphology = {
     { key: 'plotDepth', label: 'Plot depth', min: 14, max: 40, step: 1, unit: ' m' },
     { key: 'bodyDepth', label: 'Street body depth', min: 8, max: 18, step: 0.5, unit: ' m' },
     { key: 'wingWidth', label: 'Court wing width', min: 3.5, max: 8, step: 0.5, unit: ' m' },
+    { key: 'rearDepth', label: 'Rear building depth', min: 5, max: 12, step: 0.5, unit: ' m' },
     { key: 'treeSpacing', label: 'Tree spacing', min: 5, max: 20, step: 1, unit: ' m' },
   ],
   defaults: {
-    fabricSpacing: 85,
+    blockLength: 170,
+    blockDepth: 68,
+    stagger: 0.1,
     irregularity: 0.5,
     arms: 6,
     placeRadius: 45,
@@ -375,6 +430,7 @@ export const haussmann: Morphology = {
     plotDepth: 26,
     bodyDepth: 12,
     wingWidth: 4.5,
+    rearDepth: 7,
     treeSpacing: 8,
   },
   styles: {
@@ -416,6 +472,8 @@ export const haussmann: Morphology = {
       // a lot is only ever replaced by one inside it, so it stays clear of every street.
       const wide = Math.max(ROLES.arterial.clearance, p.boulevardWidth! / 2);
       const all = faces(network);
+      const clearance = (role: StreetRole) => (role === 'arterial' ? wide : ROLES[role].clearance);
+      recoverLots(blocks, network, clearance, MIN_LOT_M2);
       for (const block of blocks) {
         if (!block.lot) continue;
         const face = all[block.id]!;
@@ -444,7 +502,7 @@ export const haussmann: Morphology = {
         // overlaps itself in a narrow wedge, or fans into a point inside a bend, where a
         // shallower one fits.
         let best = { depth: p.plotDepth!, area: -1, fans: 0 };
-        for (const share of [1, 0.8, 0.6]) {
+        for (const share of [1, 0.85, 0.7]) {
           const depth = p.plotDepth! * share;
           const rule = {
             kind: 'perimeter',
