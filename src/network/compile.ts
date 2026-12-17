@@ -8,7 +8,7 @@ import {
   pointInPolygon,
 } from '../geo/polyline';
 import type { Vec2 } from '../geo/vec2';
-import type { City, Place, RoadClass, SignalProgram } from '../schema';
+import type { City, Node, Place, Road, RoadClass, SignalProgram } from '../schema';
 import { vehicleClasses } from '../schema';
 import { populateConflicts } from './conflicts';
 import { validateCity, warnAboutConnectivity, warnAboutProvenance } from './diagnostics';
@@ -126,6 +126,26 @@ const signalPrograms = new WeakMap<
   Map<number, { program: SignalProgram; vehicles: boolean[] }>
 >();
 
+/** Traffic cells, phase 4: the signal programs a compiled city's walk phases come from, by node
+ * index, for an archive of the compiled city (`./cell-archive`)... */
+export const signalProgramsOf = (compiled: CompiledCity) => [...signalPrograms.get(compiled)!];
+
+/** ...and a compiled city read back from one: it takes them, and its walk graph is compiled
+ * (`compileWalkOf`) as `compile`'s deferred step does it. */
+export function adoptSignalPrograms(
+  compiled: CompiledCity,
+  programs: [number, { program: SignalProgram; vehicles: boolean[] }][],
+) {
+  signalPrograms.set(compiled, new Map(programs));
+}
+
+/** The pedestrian graph and the signals' walk phases of a compiled city whose walk graph is still
+ * empty, filled in place (`compile`'s `deferWalk` step). */
+export function compileWalkOf(city: City, compiled: CompiledCity) {
+  Object.assign(compiled.walk, compileWalk(city, compiled, compiled.detail));
+  compileSignalWalk(compiled, signalPrograms.get(compiled)!);
+}
+
 /** TASK-523: the compiled city with its walk detail on other cells: a new walk graph and signal
  * walk phases; the rest is shared (the signals are copied, as their walk phases change). */
 export function withWalkDetail(
@@ -172,15 +192,46 @@ export function compile(
   deferWalk?: (finish: () => void) => void,
   options: CompileOptions = {},
 ): CompileResult {
-  const diagnostics: Diagnostic[] = [];
-  const sourceNodes = sortedValues(city.nodes);
-  const sourceRoads = sortedValues(city.roads);
+  const network = compileNetwork(city, options);
+  return network.ok ? finishCompile(city, network, deferWalk, options) : network;
+}
+
+/** Traffic cells, phase 4: what `compileNetwork` gives `finishCompile`. Each node, road, lane and
+ * movement here is worked out from the node's or the road's neighbourhood alone, so a cell's
+ * compile with a halo round it gives its own the same (`./cell-compile`). */
+export interface CompiledNetwork {
+  ok: true;
+  diagnostics: Diagnostic[];
+  sourceNodes: Node[];
+  sourceRoads: Road[];
+  sourcePlaces: Place[];
+  nodes: CNode[];
+  roads: CRoad[];
+  lanes: CLane[];
+  movements: CMovement[];
+}
+
+/** The city's nodes and roads in compiled order: their dense indices. */
+export function compileOrder(city: City): { nodes: Node[]; roads: Road[] } {
+  const roads = sortedValues(city.roads);
   // Late imported split halves preserve the original dense indices and seeded road noise.
-  sourceRoads.sort(
+  roads.sort(
     (a, b) =>
       Number(a.provenance.inferred?.includes('lotJunction') ?? false) -
       Number(b.provenance.inferred?.includes('lotJunction') ?? false),
   );
+  return { nodes: sortedValues(city.nodes), roads };
+}
+
+/** Traffic cells, phase 4: the lane network: nodes, roads, lanes and movements with their
+ * junction shapes and conflicts, without what reads the city as a whole (zones, places, parking,
+ * groups, signals, stops, rail, airside, transit and the walk graph: `finishCompile`). */
+export function compileNetwork(
+  city: City,
+  options: CompileOptions = {},
+): CompiledNetwork | { ok: false; diagnostics: Diagnostic[] } {
+  const diagnostics: Diagnostic[] = [];
+  const { nodes: sourceNodes, roads: sourceRoads } = compileOrder(city);
   const sourcePlaces = sortedValues(city.places);
   validateCity(city, sourceNodes, sourceRoads, sourcePlaces, diagnostics);
   if (diagnostics.length) return { ok: false, diagnostics };
@@ -271,7 +322,6 @@ export function compile(
     outgoing[from]!.push(compiled);
     return compiled;
   });
-  const roadIndex = indices(roads);
   // TASK-348: a signalised crossing between junctions is laid out as a stop position is. A junction
   // group's member keeps its junction layout (lead, 2026-11-26: London City's n:1093 and Freiburg's
   // n:492 as plain members cost the showcase gate and the arrows through the Siegesdenkmal group).
@@ -291,35 +341,7 @@ export function compile(
       markSignalCrossing(node);
       stopPositions.add(node.idx);
     }
-  const incident = nodes.map((node) =>
-    [...incoming[node.idx]!, ...outgoing[node.idx]!].sort((a, b) => a.idx - b.idx),
-  );
-  // A lot grants local access only to its own endpoints, never to neighbouring private streets.
-  const lotByRoad = new Map<string, string>();
-  for (const lot of sortedValues(city.parking ?? {}))
-    if (lot.kind === 'lot')
-      for (const id of lot.aisles ?? []) if (!lotByRoad.has(id)) lotByRoad.set(id, lot.id);
-  for (let kind = 0; kind < vehicleClasses.length; kind++) {
-    let zone = 0;
-    const restricted = (road: CRoad) =>
-      road.access[kind] === 'destination' || road.access[kind] === 'private';
-    for (const road of roads) {
-      if (!restricted(road) || road.zone[kind] !== -1) continue;
-      const pending = [road];
-      road.zone[kind] = zone;
-      for (let i = 0; i < pending.length; i++) {
-        const current = pending[i]!;
-        for (const node of [current.from, current.to])
-          for (const next of incident[node]!) {
-            if (!restricted(next) || next.zone[kind] !== -1) continue;
-            if (lotByRoad.get(current.id) !== lotByRoad.get(next.id)) continue;
-            next.zone[kind] = zone;
-            pending.push(next);
-          }
-      }
-      zone++;
-    }
-  }
+  const incident = incidentRoads(nodes, roads);
   // A ramp ranks one below the road it joins: the roads leaving its end node, or, when it only
   // leads into another ramp, the roads entering its start node. Other ramps do not count.
   const joinedRank = (neighbors: CRoad[]) =>
@@ -700,7 +722,8 @@ export function compile(
     partPaths(node, movements, lanes);
     populateConflicts(node, movements, lanes);
   }
-  corridorSurfaces(roads);
+  // The corridors' surfaces a mini-roundabout reads (`finishCompile` makes the rest).
+  corridorSurfaces(atMiniRoundabouts(nodes, roads));
   // TASK-397: a mini-roundabout's movements go round its island, and their conflicts follow. The
   // junction polygon stays the one the straight paths gave, so the island it holds stays too.
   for (const node of nodes) {
@@ -726,6 +749,85 @@ export function compile(
         refs: [road.id],
         message: `${road.id} is eased up to ${jointDeviations[road.idx]!.toFixed(2)} m off its centerline where it joins the next road, so their lanes meet without a kink`,
       });
+  return {
+    ok: true,
+    diagnostics,
+    sourceNodes,
+    sourceRoads,
+    sourcePlaces,
+    nodes,
+    roads,
+    lanes,
+    movements,
+  };
+}
+
+/** The roads of the corridors that reach a mini-roundabout (`corridorSurfaces`' groups). */
+function atMiniRoundabouts(nodes: CNode[], roads: CRoad[]): CRoad[] {
+  const key = (road: CRoad) => road.corridorId ?? `#${road.idx}`;
+  const keys = new Set(
+    roads
+      .filter((road) => nodes[road.from]!.miniRoundabout || nodes[road.to]!.miniRoundabout)
+      .map(key),
+  );
+  return keys.size ? roads.filter((road) => keys.has(key(road))) : [];
+}
+
+/** Each node's roads, in and out, in compiled order. */
+export const incidentRoads = (nodes: CNode[], roads: CRoad[]): CRoad[][] => {
+  const incident = nodes.map((): CRoad[] => []);
+  for (const road of roads) {
+    incident[road.from]!.push(road);
+    incident[road.to]!.push(road);
+  }
+  return incident;
+};
+
+/** The rest of `compile` on a compiled lane network (`compileNetwork`, or the cells' compiles
+ * joined: `./cell-compile`): zones, places and connectors, parking, groups, signals, stops,
+ * rail, airside, transit and the walk graph. */
+export function finishCompile(
+  city: City,
+  network: CompiledNetwork,
+  deferWalk?: (finish: () => void) => void,
+  options: CompileOptions = {},
+): CompileResult {
+  const { diagnostics, sourceNodes, sourceRoads, sourcePlaces, nodes, roads, lanes, movements } =
+    network;
+  // TASK-523: a large place keeps a corridor's surface only where a mini-roundabout reads it.
+  corridorSurfaces(options.detail ? atMiniRoundabouts(nodes, roads) : roads);
+  const nodeIndex = indices(nodes);
+  const roadIndex = indices(roads);
+  const innerRoads = new Set<string>(
+    Object.values(city.junctionGroups ?? {}).flatMap((g) => g.innerRoads),
+  );
+  const incident = incidentRoads(nodes, roads);
+  // A lot grants local access only to its own endpoints, never to neighbouring private streets.
+  const lotByRoad = new Map<string, string>();
+  for (const lot of sortedValues(city.parking ?? {}))
+    if (lot.kind === 'lot')
+      for (const id of lot.aisles ?? []) if (!lotByRoad.has(id)) lotByRoad.set(id, lot.id);
+  for (let kind = 0; kind < vehicleClasses.length; kind++) {
+    let zone = 0;
+    const restricted = (road: CRoad) =>
+      road.access[kind] === 'destination' || road.access[kind] === 'private';
+    for (const road of roads) {
+      if (!restricted(road) || road.zone[kind] !== -1) continue;
+      const pending = [road];
+      road.zone[kind] = zone;
+      for (let i = 0; i < pending.length; i++) {
+        const current = pending[i]!;
+        for (const node of [current.from, current.to])
+          for (const next of incident[node]!) {
+            if (!restricted(next) || next.zone[kind] !== -1) continue;
+            if (lotByRoad.get(current.id) !== lotByRoad.get(next.id)) continue;
+            next.zone[kind] = zone;
+            pending.push(next);
+          }
+      }
+      zone++;
+    }
+  }
 
   const places: CPlace[] = [];
   const connectors: CConnector[] = [];

@@ -4,7 +4,7 @@ import { withHouseholds } from '../demand/households';
 import type { City, Person } from '../schema';
 import { migrateCity } from '../schema/migrate';
 import { sha256 } from './hash';
-import { manifestSchema, type ProjectFile } from './manifest';
+import { manifestSchema, type Manifest, type ProjectFile } from './manifest';
 import {
   historySchema,
   populationSchema,
@@ -28,6 +28,9 @@ function households(city: City, persons: z.infer<typeof populationSchema>, seed:
 export interface OpenOptions {
   /** TASK-523: reads a sharded place's tile member (`manifest.shards`) by name. */
   tile?: (file: string) => Promise<string>;
+  /** Traffic cells, phase 4: is given the manifest once read (a place's compiled cells name the
+   * `city.json` hash they were compiled from). */
+  manifest?: (manifest: Manifest) => void;
 }
 
 export async function openProject(
@@ -54,6 +57,7 @@ export async function openProject(
     const manifest = manifestSchema.parse(
       document ? document.manifest : JSON.parse(decoder.decode(files![file]!)),
     );
+    options.manifest?.(manifest);
 
     // Members outside the layout (archive metadata, future files) are ignored, not rejected.
     async function read<T>(name: ProjectFile, parse: (value: unknown) => T): Promise<T> {
