@@ -18,7 +18,7 @@ import {
 } from './geometry';
 import { namer } from './network';
 import { rectIn, Site } from './site';
-import { pointAlong, project, StreetDrafts, type DraftStreet } from './street-drafts';
+import { project, StreetDrafts, type DraftStreet } from './street-drafts';
 import type { Context, Morphology, Params, Plot, StreetRole, Zoning } from './types';
 
 /**
@@ -271,9 +271,9 @@ function laneMesh(ctx: Context) {
   const north = drafts.add('collector', [ne, nw], name(' Dori'));
   const west = drafts.add('collector', [nw, sw], name(' Dori'));
   let quads: Quad[] = [{ corners: [sw, se, ne, nw], sides: [south, east, north, west] }];
-  // A larger area takes a two-lane street each way across, a little off square, meeting at X:
-  // arterial superblocks of 300-600 m.
-  if (ctx.sizeM >= 700) {
+  // A street each way across, a little off square, meeting at X: superblocks of 200-400 m, each
+  // with lanes its own way (old field strips, one patch this way and the next that).
+  if (ctx.sizeM >= 300) {
     const xa = random.uniform(-0.2, 0.2) * h,
       xb = xa + random.uniform(-0.1, 0.1) * h;
     const ya = random.uniform(-0.2, 0.2) * h,
@@ -331,19 +331,22 @@ function crossing(a: Point, b: Point, line: Point[]): { p: Point; at: number } |
 
 /**
  * One superblock's streets. Lanes (the block streets, Japanese 4 m roads) run from one side to the
- * opposite along its longer way, `laneSpacing` apart, wobbling and slanting a little; cross lanes
+ * opposite along its longer way (a squarish one's either way), `laneSpacing` apart, wobbling and
+ * slanting a little; cross lanes
  * join neighbouring ones every `crossSpacing` or so at staggered places (T-junctions; one within
  * 15 m of another junction meets it there instead). Down the middle between two lanes runs an
  * alley (a service road, roji) where `alleyShare` says, crossed by the cross lanes; a cross lane
- * may stop at the alley (a dead end for cars), and a length of alley may end short of the next
- * cross lane (a dead-end roji).
+ * may stop short of the alley (a dead end). An alley runs through from lane to lane: one ending
+ * short leaves a face whose lot line `lotLine` cannot draw where a lane meets the alley.
  */
 function lanes(quad: Quad, p: Params, random: Random, drafts: StreetDrafts) {
   let [c0, c1, c2, c3] = quad.corners;
   let [b, r, t, l] = quad.sides;
   const along = (dist(c0, c1) + dist(c3, c2)) / 2,
     across = (dist(c0, c3) + dist(c1, c2)) / 2;
-  if (across > along) {
+  // Lanes along the longer way; a squarish superblock's either way.
+  const ratio = across / along;
+  if (ratio > 1.25 || (ratio > 0.8 && random.next() < 0.5)) {
     [c0, c1, c2, c3] = [c1, c2, c3, c0];
     [b, r, t, l] = [r, t, l, b];
   }
@@ -419,8 +422,12 @@ function lanes(quad: Quad, p: Params, random: Random, drafts: StreetDrafts) {
       taken[k]!.push(sa);
       if (x) meets.push(x);
       if (random.next() < p.deadEnds!) {
-        // A dead end for cars: the lane stops at the alley, or half way where there is none.
-        drafts.add('lane', [a, x ? x.p : lerp(a, z, 0.5)], '');
+        // A dead end: the lane stops a plot short of the alley, or half way where there is none.
+        // (Ending at the alley, a 4 m lane on a 3.5 m alley, leaves the face across the alley no
+        // lot line: `clearLot` raises its clearance there and the step comes too near.)
+        const stop = x ? Math.max(0.5, 1 - 8 / dist(a, x.p)) : 0.5;
+        if (x) meets.pop();
+        drafts.add('lane', [a, lerp(a, x ? x.p : z, stop)], '');
         continue;
       }
       drafts.add('lane', x ? [a, x.p, z] : [a, z], '');
@@ -428,7 +435,7 @@ function lanes(quad: Quad, p: Params, random: Random, drafts: StreetDrafts) {
       taken[k + 1]!.push(sb);
     }
     if (!alley) continue;
-    // The alley in lengths between the cross lanes; now and then a length ends short (a roji).
+    // The alley in lengths between the cross lanes.
     const total = polylineLength(alley.pts);
     const stops = [
       { p: alley.pts[0]!, at: 0 },
@@ -443,17 +450,10 @@ function lanes(quad: Quad, p: Params, random: Random, drafts: StreetDrafts) {
         const at = project(alley.pts, alley.pts[i]!).a;
         return at > from.at + 1 && at < to.at - 1;
       });
-      let piece = [from.p, ...inner, to.p];
-      const roji = random.next() < p.deadEnds!;
-      if (roji) {
-        // From one end, three fifths of the way.
-        const keep = from.at + 0.6 * (to.at - from.at);
-        const cut = pointAlong(alley.pts, keep).p;
-        piece = [from.p, ...inner.filter((q) => project(alley.pts, q).a < keep - 1), cut];
-      }
+      const piece = [from.p, ...inner, to.p];
       drafts.add('alley', piece, '');
       if (j === 0) drafts.join(l, from.p);
-      if (j + 2 === stops.length && !roji) drafts.join(r, to.p);
+      if (j + 2 === stops.length) drafts.join(r, to.p);
     }
   }
 }

@@ -83,6 +83,8 @@ const MIN_ESTATE_M2 = 2500;
 /** A superblock this large may be high-rise. */
 const MIN_HIGH_RISE_M2 = 20000;
 const SPINE = ' Drive';
+/** Square rows only along a straight stretch of road at least this long. */
+const MIN_SQUARE_RUN_M = 40;
 
 const fmt = (m: number) => `${Math.round(m * 10) / 10} m`;
 
@@ -164,7 +166,7 @@ export const ukPostwar: Morphology = {
       unit: ' m',
     },
     { key: 'houseFrontage', label: 'House frontage', min: 4.5, max: 7, step: 0.1, unit: ' m' },
-    { key: 'rowHouses', label: 'Houses a terrace up to', min: 3, max: 12, step: 1 },
+    { key: 'rowHouses', label: 'Houses a terrace up to', min: 3, max: 16, step: 1 },
     { key: 'frontShare', label: 'Rows facing the road', min: 0, max: 1, step: 0.05 },
     { key: 'frontGarden', label: 'Front garden', min: 1, max: 8, step: 0.5, unit: ' m' },
     { key: 'backGarden', label: 'Back garden', min: 6, max: 16, step: 0.5, unit: ' m' },
@@ -191,13 +193,13 @@ export const ukPostwar: Morphology = {
     slabLength: 70,
     highRiseSpacing: 30,
     houseFrontage: 5.4,
-    rowHouses: 8,
+    rowHouses: 12,
     frontShare: 0.7,
     frontGarden: 4,
     backGarden: 10,
     rowGap: 6,
-    rowSpacing: 24,
-    squarePiece: 4,
+    rowSpacing: 21,
+    squarePiece: 6,
     stagger: 1.5,
     maisonettes: 1,
     garageRow: 8,
@@ -717,7 +719,8 @@ function terraces(block: Block, p: Params, random: Random, site: Site<Kind>, put
   const rowLength = p.rowHouses! * fw;
   for (const { a, b, facing } of sides) {
     const f = frameAlong(a, b);
-    if (f.length < HOUSE_DEPTH_M + 8) continue;
+    // Square rows stand along a straight stretch of road, not fanned round a curve.
+    if (f.length < MIN_SQUARE_RUN_M) continue;
     const first = facing ? garden + stagger + HOUSE_DEPTH_M + p.backGarden! + 4 : 3;
     for (let tier = 0; tier < 8; tier++) {
       let any = false;
