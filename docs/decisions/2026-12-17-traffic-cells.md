@@ -256,3 +256,49 @@ never split. The Lübeck region (3,557 lane-km, 400 of them corridor), one core:
 Detached: a cell's roads that neither reach nor are reached from its largest strongly connected part
 without leaving the cell. Most cells are not strictly strongly connected only because of the stubs of
 cut streets. The bundled Munich has 71 lane-km: 6, 2 and 1 cells. Proposal for phase 2: 25 lane-km.
+
+## 11. Phase 1 result (2026-12-17)
+
+`src/routing/overlay.ts`: Customizable Route Planning, one level, on phase 0's cells at 25 lane-km, behind
+`simParams.router` (`'search'`, the default, or `'overlay'`; `createOverlayRouteProvider` in code). A road
+belongs to the cell of its downstream node. Corridor roads belong to no cell and every query searches them:
+the tables stay within streets, as phase 2's cell model does, and the query stays exact with no corridor
+tables. Each class graph (and the vans' delivery rule) has its own layout; a cell's tables hold the least cost
+from each entry to each exit (turn penalties included), the entries' trees for unpacking, and each road's
+cost to each exit. Destination-only and private roads are not in them. A query searches in full its start
+and end cells and the cells of the destination-only zones the trip may use (`tripZones`), and the overlay
+between: backward from the destination, as an A* towards the origin on the landmarks' bounds from it
+(`landmarks.ts`, now also reverse). The settled costs bound the lane search. Noise: per road in the searched
+cells, one factor per other cell crossed per request (from the request's seed); with no noise the cost is
+A*'s. A set of link costs gets tables after 16 requests (as landmarks); `provider.customize(compiled, costs)`
+recomputes only the cells whose roads' times changed. A second level was left out: the lane search's bound
+needs the exits of the level-0 cells on the way settled, which level-1 shortcuts skip.
+
+Lübeck region, one core (36,736 roads; 129 cells, 797 corridor roads, 763 entries and 1,000 exits for cars):
+
+| | |
+|---|---|
+| exactness, no noise | 10,000 random pairs: 9,999 equal, 1 within 1e-9; the six hash places, 1,000 each: all equal or within 1e-9 |
+| query, plain A* / overlay | p50 1.00 / 0.46 ms, p95 3.97 / 1.25 ms; pairs within 500 m: 0.028 / 0.026 ms |
+| preprocessing | partition 0.75 s, car layout 0.37 s |
+| customization | cars 22 ms (129 cells), one cell p50 0.17 ms, p95 0.49 ms; all five layouts 96 ms (645 cells) |
+| tables | cars 2.5 MB, all five layouts 12.5 MB |
+| diversity, 300 pairs x 20 seeds | distinct routes per pair mean 1.88 / 1.88, p90 3 / 4; one route 153 / 151; road volumes differ 2.0 % |
+
+Engine on the region, 07:00 to 08:00, seeds 1 to 3 each (search / overlay), sim seconds per wall second
+(steps of 0.1 s): 07:30 9.5 to 10.6 / 9.8 to 13.4; 08:00 3.4 to 4.4 / 4.9 to 5.2, except overlay seed 1
+(1.2): seven steps at 07:57 of 27 s each. There 7 to 14 cars re-choosing parking (`prepareTravel`, once a
+second when the target filled) asked 180,643 routes a step, 178,439 of them `lane_infeasible` (a road path,
+no lane path from the lane the car is on), each with a second lane search without access rules for the
+reason. The overlay answered them in 37 s, the plain search took 157 s for the same requests; the default
+router's own runs never met that state. An engine matter, not the router's: a car could stop asking once
+its lane has no way out.
+
+`bench/cells-pass.ts` (the pass rule, on `bench/sim-speed.ts --accuracy` files): against search seeds 1 to 3
+the overlay's seeds pass 77 to 78 % of the measures and fail one total each (vehicle-hours by under 0.1 %,
+travel time mean by 0.3 %); against seeds 1 to 4, 83 to 84 %, and every total passes. The default router's
+own seeds, each against the other three, pass 59.5 to 60.9 %, and two of the four fail all three totals (an
+overlay seed shares its trips with the search seed of the same number, so it sits closer to the band than a
+new seed). So the rule as written does not pass today's engine against itself: three or four seeds give too
+narrow a band for 76,000 five-minute flows on busy roads. Phase 2 needs five seeds or more, or the flows'
+pass share set against the reference's own leave-one-out share.
