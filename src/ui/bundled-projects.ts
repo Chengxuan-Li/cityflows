@@ -9,7 +9,9 @@ import { signalApproach } from '../fixtures/signal-approach';
 import { station } from '../fixtures/station';
 import { syntheticAirport, syntheticAirportBacktrack } from '../fixtures/synthetic-airport';
 import { openProject } from '../project/open';
+import type { Manifest } from '../project/manifest';
 import type { OpenResult, Project } from '../project/types';
+import { CELL_INDEX_FILE, cellFile } from '../network/cell-archive';
 import { bundledRegionWindows, windowFor } from '../project/windows';
 import { withAirportDay } from './open-city';
 import type { City } from '../schema';
@@ -88,12 +90,16 @@ export const archiveUrl = (id: string): string | undefined =>
 
 /** TASK-523: the reader of a sharded place (its core, and its tiles as they are asked for), read on
  * the page; undefined for any other place. */
-export function shardedBundle(place: string): (() => Promise<Project>) | undefined {
+export function shardedBundle(
+  place: string,
+  manifest?: (manifest: Manifest) => void,
+): (() => Promise<Project>) | undefined {
   const dir = `../../fixtures/projects/${windowOf(place)}/`;
   const core = shards[`${dir}core.cityflows.json.gz`];
   if (!core) return undefined;
   return async () => {
     const result = await openProject(await gunzipped(await core()), {
+      manifest,
       tile: async (file) => {
         const tile = shards[`${dir}${file}.gz`];
         if (!tile) throw new Error(`Missing tile ${file}`);
@@ -104,6 +110,39 @@ export function shardedBundle(place: string): (() => Promise<Project>) | undefin
     return result.project;
   };
 }
+
+/** Traffic cells, phase 4: a sharded place's compiled cells (`network/cell-archive.ts`): the
+ * reader of their index and of each cell, each downloaded once; undefined where the place has
+ * none. `prefetch` starts every download (beside the core's and the tiles'). */
+export function cellArchive(place: string) {
+  const dir = `../../fixtures/projects/${windowOf(place)}/`;
+  const indexUrl = shards[`${dir}${CELL_INDEX_FILE}.gz`];
+  if (!indexUrl) return undefined;
+  let index: Promise<string> | undefined;
+  const cells = new Map<number, Promise<string>>();
+  const cell = (n: number) => {
+    let text = cells.get(n);
+    if (!text) {
+      const url = shards[`${dir}${cellFile(n)}.gz`];
+      text = url ? url().then(gunzipped) : Promise.reject(new Error(`Missing cell ${n}`));
+      cells.set(n, text);
+    }
+    return text;
+  };
+  const count = Object.keys(shards).filter(
+    (key) => /\/cells\/\d+\.json\.gz$/.test(key) && key.startsWith(dir),
+  ).length;
+  return {
+    index: () => (index ??= indexUrl().then(gunzipped)),
+    cell,
+    prefetch() {
+      // Failures surface where the texts are read.
+      void (index ??= indexUrl().then(gunzipped)).catch(() => {});
+      for (let n = 0; n < count; n++) void cell(n).catch(() => {});
+    },
+  };
+}
+export type CellArchiveReader = NonNullable<ReturnType<typeof cellArchive>>;
 
 /** A bundled city made by its generator (`archiveUrl` is undefined for it). */
 export function generatedBundle(id: string): Project {

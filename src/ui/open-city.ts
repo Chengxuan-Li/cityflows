@@ -2,6 +2,9 @@ import Flatbush from 'flatbush';
 import { generatePopulation, scheduleTrips } from '../demand';
 import { createEditor } from '../editor';
 import type { CompiledCity, Diagnostic } from '../network';
+import { assembleCompiled, CellArrays, readCell, readCellIndex } from '../network/cell-archive';
+import { detailCentre } from '../network/detail';
+import type { CellArchiveReader } from './bundled-projects';
 import { nodeExtras, restoreNodeExtras, type NodeExtras } from '../network/junctions';
 import { compileOpened } from '../project/fit-connectors';
 import { openProject } from '../project/open';
@@ -157,4 +160,33 @@ export async function* openInWorker(
   } finally {
     worker.terminate();
   }
+}
+
+/** Traffic cells, phase 4: a place's compiled city read from its compiled cells
+ * (`network/cell-archive.ts`) instead of compiled on the page, its walk graph still empty
+ * (`compileWalkOf`). The cells download together and are read a task each, those nearest the walk
+ * detail's middle (where the view opens) first. Undefined where the cells were compiled from
+ * another city than `cityHash` (the archive's `city.json`). */
+export async function readCompiledCells(
+  reader: CellArchiveReader,
+  cityHash: string | undefined,
+  progress: (done: number, total: number) => void,
+): Promise<{ compiled: CompiledCity; diagnostics: Diagnostic[] } | undefined> {
+  const index = readCellIndex(await reader.index());
+  if (!cityHash || index.city !== cityHash) return undefined;
+  const arrays = new CellArrays(index);
+  const middle = index.compiled.detail ? detailCentre(index.compiled.detail) : { x: 0, y: 0 };
+  const away = ([x0, y0, x1, y1]: number[]) =>
+    Math.hypot((x0! + x1!) / 2 - middle.x, (y0! + y1!) / 2 - middle.y);
+  const order = index.boxes
+    .map((box, cell) => ({ cell, d: away(box) }))
+    .sort((a, b) => a.d - b.d || a.cell - b.cell)
+    .map(({ cell }) => cell);
+  const texts = order.map((cell) => reader.cell(cell));
+  for (let i = 0; i < order.length; i++) {
+    arrays.add(readCell(await texts[i]!));
+    progress(i + 1, order.length);
+    await new Promise((resolve) => setTimeout(resolve));
+  }
+  return { compiled: assembleCompiled(arrays), diagnostics: index.diagnostics };
 }

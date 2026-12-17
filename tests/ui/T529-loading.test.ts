@@ -28,6 +28,16 @@ describe('stageIds', () => {
     expect(stageIds(opening({ download: false }))[0]).toBe('roads');
     expect(stageIds(opening({ only3D: true }))).toEqual(['view3d']);
   });
+
+  it('has no map for a large place opening in 3D (traffic cells, phase 4)', () => {
+    expect(stageIds(opening({ unmapped: true }))).toEqual([
+      'download',
+      'roads',
+      'walk',
+      'trips',
+      'view3d',
+    ]);
+  });
 });
 
 describe('stageRows', () => {

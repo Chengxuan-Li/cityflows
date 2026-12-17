@@ -18,6 +18,7 @@ import {
   type Diagnostic,
 } from '../network';
 import { railPlatformWarnings } from '../network/trains';
+import { compileWalkOf } from '../network/compile';
 import { compileOpened } from '../project/fit-connectors';
 import { saveProject } from '../project/save';
 import type { Project } from '../project/types';
@@ -51,11 +52,14 @@ import {
   generatedBundle,
   previewPlaces,
   realPlaces,
+  cellArchive,
   shardedBundle,
+  type CellArchiveReader,
 } from './bundled-projects';
 import { dayFact, largeCities, type Opening, type StageId, type StageState } from './loading';
 import {
   openInWorker,
+  readCompiledCells,
   receiveCompiled,
   receiveWalk,
   withAirportDay,
@@ -222,7 +226,14 @@ interface AppState {
   session: Session | null;
   /** TASK-198: a city being opened, drawn before its demand and engine are ready (the landing
    *  view's first frame); null once its session is set or the open failed. */
-  preview: (Pick<Session, 'project' | 'compiled' | 'editor'> & { complete?: boolean }) | null;
+  preview:
+    | (Pick<Session, 'project' | 'compiled' | 'editor'> & {
+        complete?: boolean;
+        /** Traffic cells, phase 4: no map is drawn of it (a large place opening in 3D; the map
+         * is built when 2D is asked for). */
+        unmapped?: boolean;
+      })
+    | null;
   /** Called by the map once it has drawn `preview` and, its walk graph compiled, its details. */
   previewShown: () => void;
   /** TASK-529: the city being opened and its stages (the loading screen); null once it plays,
@@ -293,7 +304,15 @@ interface AppState {
 /** What a session opens: the open worker's requests (TASK-529), or (TASK-523) a sharded place read
  * on the page, its tiles as they are asked for, and opened there. */
 type SessionRequest =
-  OpenRequest | { kind: 'page'; read: () => Promise<Project>; airportDay?: boolean };
+  | OpenRequest
+  | {
+      kind: 'page';
+      read: () => Promise<Project>;
+      airportDay?: boolean;
+      /** Traffic cells, phase 4: the place's compiled cells, read instead of a compile when they
+       * were compiled from the `city.json` the read gave (`cityHash`). */
+      cells?: CellArchiveReader & { cityHash: () => string | undefined };
+    };
 
 /** TASK-523 (Phase E): the last calls of `setSimFocus` and what came of each, for the bench
  * (`window.cityflows.focusTrace`). */
@@ -583,6 +602,8 @@ export const useAppStore = create<AppState>((set, get, store) => {
             },
           });
       };
+      // Traffic cells, phase 4: a place's compiled cells download beside its core and tiles.
+      if (request.kind === 'page') request.cells?.prefetch();
       const onPage =
         request.kind === 'page'
           ? await request.read()
@@ -598,11 +619,16 @@ export const useAppStore = create<AppState>((set, get, store) => {
         let compileWalk = () => {};
         const detail = openingDetail(Object.values(source.city.nodes).map(({ pos }) => pos));
         const compileStarted = performance.now();
-        const { city, validation } = compileOpened(
-          source.city,
-          (finish) => (compileWalk = finish),
-          detail && { detail },
-        );
+        const cells =
+          request.kind === 'page' && request.cells
+            ? await readCompiledCells(request.cells, request.cells.cityHash(), (done, total) =>
+                updateStage('roads', { detail: `${done} of ${total} cells`, done, total }),
+              )
+            : undefined;
+        const { city, validation } = cells
+          ? { city: source.city, validation: { ok: true as const, ...cells } }
+          : compileOpened(source.city, (finish) => (compileWalk = finish), detail && { detail });
+        if (cells) compileWalk = () => compileWalkOf(city, cells.compiled);
         if (!validation.ok) {
           throw new Error(validation.diagnostics.map(({ message }) => message).join('\n'));
         }
@@ -622,9 +648,14 @@ export const useAppStore = create<AppState>((set, get, store) => {
         project = { ...source, city: editor.city, population };
         opened(editor.compiled);
         // Draw the city before the trips and the engine: the map shows it while they load.
+        // Traffic cells, phase 4: a large place opening in 3D draws none (the region's took 42 s
+        // of its 89 s); its map is built when 2D is asked for (`MapView`).
         endStage('roads');
-        startStage('map');
-        set({ preview: { project, compiled: editor.compiled, editor } });
+        const unmapped = get().viewMode === '3d' && !!detail;
+        const { opening } = get();
+        if (unmapped && opening) set({ opening: { ...opening, unmapped } });
+        else startStage('map');
+        set({ preview: { project, compiled: editor.compiled, editor, unmapped } });
         await new Promise<void>((resolve) => {
           // The 3D view draws no preview; a map that never draws it holds the load 2 s at most.
           if (get().viewMode !== '2d') return resolve();
@@ -1226,11 +1257,20 @@ export const useAppStore = create<AppState>((set, get, store) => {
       }
       const place = [...realPlaces, ...previewPlaces].find(({ id }) => id === source);
       const url = archiveUrl(source);
-      const sharded = url ? undefined : shardedBundle(source);
+      let cityHash: string | undefined;
+      const sharded = url
+        ? undefined
+        : shardedBundle(source, (manifest) => (cityHash = manifest.files['city.json']));
+      const cells = sharded && cellArchive(source);
       const request: SessionRequest = url
         ? { kind: 'url', url: new URL(url, location.href).href, airportDay: true }
         : sharded
-          ? { kind: 'page', read: sharded, airportDay: true }
+          ? {
+              kind: 'page',
+              read: sharded,
+              airportDay: true,
+              ...(cells && { cells: { ...cells, cityHash: () => cityHash } }),
+            }
           : { kind: 'project', project: generatedBundle(source), airportDay: true };
       const name = place?.name ?? (request.kind === 'project' ? request.project.city.name : source);
       return openCity(request, { name, note: place?.note, id: source, play: true });
