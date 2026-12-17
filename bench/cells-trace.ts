@@ -122,6 +122,19 @@ export function createCellsTrace(engine: Engine, compiled: CompiledCity) {
   return {
     cellCount,
     cell,
+    /** The cut roads: entered from a road of another cell (or of the corridor layer). */
+    cut: () => {
+      const out: number[] = [];
+      const marked = new Uint8Array(compiled.roads.length);
+      for (const m of compiled.movements) {
+        const to = compiled.lanes[m.toLane]!.road;
+        if (!marked[to] && cell[compiled.lanes[m.fromLane]!.road] !== cell[to]) {
+          marked[to] = 1;
+          out.push(to);
+        }
+      }
+      return out.sort((a, b) => a - b);
+    },
     observe() {
       const timeS = engine.timeS;
       const { state, route, routeStep, lane, position, speed } = probe;

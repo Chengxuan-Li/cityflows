@@ -611,6 +611,8 @@ if (accuracyOut)
       ...(trace && {
         cellCount: trace.cellCount,
         cellOfRoad: Array.from(trace.cell),
+        cut: trace.cut(),
+        ...(engine.cellCounts() && { cellTier: engine.cellCounts()!.cellTier }),
         passesBy5Min,
         accumulationBy5Min,
         throughBy5Min,
