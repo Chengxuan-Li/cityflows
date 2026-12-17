@@ -182,8 +182,9 @@ export class Vehicles3D {
     });
   }
 
-  setSnapshot(snapshot: PresentationSnapshot) {
-    this.poses.update(snapshot);
+  /** With `glide` (playing), the cars glide on to `snapshot`; paused, they are drawn there. */
+  setSnapshot(snapshot: PresentationSnapshot, glide = true) {
+    this.poses.update(snapshot, glide);
     if (snapshot.count > this.mesh.instanceMatrix.count) {
       const previous = this.mesh;
       this.mesh = this.createMesh(2 ** Math.ceil(Math.log2(snapshot.count)));

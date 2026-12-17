@@ -1449,7 +1449,9 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
       // Playing, the next frame places the trains at the shown moment (TASK-523: behind this
       // snapshot), not here.
       if (!(playbackSpeed > 0)) trainTimeS = snapshot.timeS;
-      vehicles.update(snapshot);
+      // Paused (a step, a seek), the cars are drawn where the snapshot has them: no frame moves
+      // them on from where they were.
+      vehicles.update(snapshot, playbackSpeed > 0);
       crossingStates = snapshot.rail?.crossings;
       levelCrossings?.setSnapshot(crossingStates, snapshot.timeS, snapshot.rail?.railReady);
       updateTrainPoses();

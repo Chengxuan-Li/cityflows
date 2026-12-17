@@ -187,6 +187,16 @@ it('TASK-523: only the cars drawn in the latest frame glide on; the rest start a
   // Car 5 (drawn a frame earlier) and car 6 (never drawn) start at their snapshot places.
   expect(along(poses.at(1, 0))).toBeCloseTo(153, 3);
   expect(along(poses.at(2, 0))).toBeCloseTo(253, 3);
+
+  // Paused, a step's snapshot (10 s on) draws every car where it has it, the drawn one too: no
+  // frame would move it on from where it was (a click on the map found nothing there).
+  poses.beginFrame(0);
+  poses.at(0, 0);
+  poses.update(three(10.5, 100), false);
+  expect(poses.drawnAgeS).toBe(0);
+  poses.beginFrame(0);
+  expect(along(poses.at(0, 0))).toBeCloseTo(150, 3);
+  expect(along(poses.at(1, 0))).toBeCloseTo(250, 3);
 });
 
 // TASK-540: a vehicle's body points from its rear axle, back along the path it drove, to its front

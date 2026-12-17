@@ -1618,7 +1618,7 @@ export class Scene3D {
     this.canvas.dataset.levelCrossingStates = JSON.stringify(
       this.railVisible ? Array.from(this.crossingStates ?? []) : [],
     );
-    this.vehicles.setSnapshot(snapshot);
+    this.vehicles.setSnapshot(snapshot, playbackSpeed > 0);
     this.aircraft?.update(snapshot.aircraft ?? [], snapshot.timeS, playbackSpeed);
     this.canvas.dataset.aircraft = String(this.aircraft?.count ?? 0);
     this.groundVehicles?.update(

@@ -208,8 +208,12 @@ export class Vehicles {
     if (this.snapshot) this.update(this.snapshot);
   }
 
-  update(snapshot: PresentationSnapshot): void {
-    this.poses.update(snapshot);
+  /** Whether the latest snapshot came while playing (`VehiclePoses.update`'s `glide`). */
+  private gliding = false;
+
+  update(snapshot: PresentationSnapshot, glide = this.gliding): void {
+    this.gliding = glide;
+    this.poses.update(snapshot, glide);
     const { count, id, lane, fade, vehicleHues, vclass } = snapshot;
     if (this.x.length < count) {
       this.x = new Float32Array(count);

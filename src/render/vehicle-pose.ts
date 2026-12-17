@@ -336,9 +336,11 @@ export class VehiclePoses {
     return movement === undefined ? none : [this.city!.movements[movement]!, last, ...before];
   }
 
-  update(snapshot: PresentationSnapshot) {
+  /** Takes `snapshot`; with `glide` (playing), the cars drawn in the latest frame glide on to
+   * it. Without (paused: a step, a seek), every car is drawn where the snapshot has it. */
+  update(snapshot: PresentationSnapshot, glide = true) {
     const previous = this.snapshot;
-    const carried = !!previous?.count && !!this.city;
+    const carried = glide && !!previous?.count && !!this.city;
     this.reserveDrawn(snapshot);
     const shownS = previous ? previous.timeS + this.lastElapsedS : snapshot.timeS;
     const intervalS = previous ? Math.min(3, Math.max(0, snapshot.timeS - previous.timeS)) : 0;
