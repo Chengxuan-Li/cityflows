@@ -1,7 +1,7 @@
 # TASK-556 — Generation lab: streets, plots, buildings, parking and greenery by urban morphology
 
 Status: phase 1 built 2026-12-17 on `task/556-genlab` from `main` at `72b21ad2` (Claude subagent for the lead);
-phase 2 runs in parallel from `origin/task/556-genlab` (five packages, below).
+its rules are drafts until TASK-562's references and TASK-563's judge recalibrate them (below).
 
 **Goal.** Owner request 2026-12-17: "we need another lab for generation. continuing previous city generation
 (mainly streets), we need building footprint generation (which may need the parcel / plot area division/
@@ -131,9 +131,11 @@ another: the lab's preset cuts 15 m along each side.
   `detached`, `alongBack`, `centred`, `longestEdge`; `geometry.ts` (`clipConvex`, `overlapArea`, `contains`,
   `orientedBox`, `minWidth`, `splitRing`, `triangulate`); `voronoiCells`, `relax`. Signatures stay; phase 2 adds.
 
-Phase 2 packages (lead, 2026-12-17): A superblock and gated; B Haussmann and UK row houses; C UK post-war and
-Japanese; D parking forms (`on-street`, `driveway`, `garage`, `underground`); E greenery depth. Each in its own
-files and tests, additive changes only to `types.ts` and `registry.ts`.
+Next (lead, 2026-12-17, owner-approved reference-first method): the phase-2 morphology packages (557-561) are
+stopped. TASK-562 builds a library of real OSM reference areas per morphology with measured fingerprints and a
+matched screenshot capture; TASK-563 a blind judge comparing reference and generated towns. The grid, medieval and
+sprawl rules here are drafts to be recalibrated against them; `generate(options)` and `generatedXml(generated)`
+keep their signatures for those tasks.
 
 ## Parked
 
