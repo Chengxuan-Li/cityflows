@@ -181,11 +181,10 @@ function streets(ctx: Context): Network {
     }
   }
   const graph = planarize(lines, 0.5);
-  cleanGraph(
-    graph,
-    MIN_EDGE_M,
-    (block) =>
-      !block.lot || signedArea(block.lot) < MIN_LOT_M2 || minWidth(block.lot) < MIN_LOT_WIDTH_M,
+  cleanGraph(graph, MIN_EDGE_M, (block) =>
+    block.lot
+      ? signedArea(block.lot) < MIN_LOT_M2 || minWidth(block.lot) < MIN_LOT_WIDTH_M
+      : block.area < 4 * MIN_LOT_M2,
   );
   return toNetwork(graph);
 }

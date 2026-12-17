@@ -71,7 +71,9 @@ function problems(g: Generated): string[] {
       }
   }
   // Streets meet only at their shared points.
-  const edges = g.network.streets.flatMap((s) => s.nodes.slice(1).map((b, k) => [s.nodes[k]!, b]));
+  const edges = g.network.streets.flatMap((s) =>
+    s.nodes.slice(1).map((b, k): [number, number] => [s.nodes[k]!, b]),
+  );
   for (let i = 0; i < edges.length; i++)
     for (let j = i + 1; j < edges.length; j++) {
       const [a, b] = edges[i]!,

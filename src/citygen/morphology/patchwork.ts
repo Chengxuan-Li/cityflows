@@ -8,6 +8,7 @@ import {
   left,
   lerp,
   segmentDistance,
+  signedArea,
   sub,
   unit,
   type Point,
@@ -207,13 +208,17 @@ export function recoverLots(
     if (block.lot || block.area < minAreaM2) continue;
     const face = all[block.id]!;
     for (const extra of [0, 2, 4, 6]) {
-      const line = lotLine(
-        face.ring,
-        face.edges,
-        0,
-        face.edges.map((e) => clearance(e.role) + extra),
-      );
-      if (!line || !isSimple(line.lot) || !clear(line.lot)) continue;
+      const clearances = face.edges.map((e) => clearance(e.role) + extra);
+      const line =
+        lotLine(face.ring, face.edges, 0, clearances) ?? mitred(face.ring, face.edges, clearances);
+      if (
+        !line ||
+        !isSimple(line.lot) ||
+        signedArea(line.lot) <= 0 ||
+        !line.lot.every((q) => inside(q, face.ring)) ||
+        !clear(line.lot)
+      )
+        continue;
       block.lot = line.lot;
       block.edgeRoles = line.roles;
       block.edgeStreets = line.streets;
@@ -221,4 +226,46 @@ export function recoverLots(
       break;
     }
   }
+}
+
+/**
+ * A lot line by plain mitres: each face edge moved in by its clearance, neighbours meeting where
+ * their lines cross; edges that turn over are dropped. For faces `lotLine` gives up on; the result
+ * is only used if it is simple and clear of every street.
+ */
+function mitred(ring: Point[], edges: { street: number; role: StreetRole }[], clear: number[]) {
+  let lines = ring.map((a, k) => {
+    const b = ring[(k + 1) % ring.length]!;
+    const u = unit(sub(b, a));
+    return { at: add(a, left(u), clear[k]!), u, k };
+  });
+  for (let guard = 0; guard < ring.length; guard++) {
+    const pts = lines.map((l, i) => {
+      const prev = lines[(i + lines.length - 1) % lines.length]!;
+      return meetLines(prev.at, prev.u, l.at, l.u) ?? l.at;
+    });
+    // An edge whose end comes before its start along it has turned over.
+    const over = lines.findIndex(
+      (l, i) => dot(sub(pts[(i + 1) % pts.length]!, pts[i]!), l.u) <= 0.01,
+    );
+    if (over < 0)
+      return pts.length >= 3
+        ? {
+            lot: pts,
+            roles: lines.map((l) => edges[l.k]!.role),
+            streets: lines.map((l) => edges[l.k]!.street),
+            chamfer: lines.map(() => false),
+          }
+        : null;
+    lines = lines.filter((_, i) => i !== over);
+    if (lines.length < 3) return null;
+  }
+  return null;
+}
+
+function meetLines(p: Point, u: Point, q: Point, v: Point): Point | null {
+  const den = cross(u, v);
+  if (Math.abs(den) < 1e-9) return null;
+  const t = cross(sub(q, p), v) / den;
+  return add(p, u, t);
 }
