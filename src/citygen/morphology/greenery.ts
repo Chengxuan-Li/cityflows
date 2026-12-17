@@ -25,7 +25,6 @@ import {
   JUNCTION_CLEAR_M,
   kerbM,
   less,
-  merged,
   openGround,
   PARKING_LANE_M,
   plotContents,
@@ -33,7 +32,15 @@ import {
   usable,
   type GardenBand,
 } from './greenery-ground';
-import { pickSpecies, profileOf, treeSize, treeTags, type GreenProfile, type Mix } from './greenery-species';
+import {
+  countBetween,
+  pickSpecies,
+  profileOf,
+  treeSize,
+  treeTags,
+  type GreenProfile,
+  type Mix,
+} from './greenery-species';
 import { faces, lotLine, ROLES } from './network';
 import type { BuildingRole, Context, Green, GreeneryForm, Layout, Plot } from './types';
 
@@ -116,6 +123,28 @@ function site(ctx: Context, layout: Layout): Site {
   for (const s of streets) for (const id of [s.nodes[0]!, s.nodes.at(-1)!]) nodes.push(points[id]!);
   for (const p of layout.parking ?? [])
     if (p.access) nodes.push(p.access.mouth, p.access.entry, p.access.end);
+  // A street through a wall: the importer makes a gate's node where they cross; and where a street
+  // leaves the plan's bounds (`generate`: the area and 40 m), it is cut, an end.
+  const b = ctx.sizeM / 2 + 40;
+  const edge = [
+    { x: -b, y: -b },
+    { x: b, y: -b },
+    { x: b, y: b },
+    { x: -b, y: b },
+    { x: -b, y: -b },
+  ];
+  for (const wall of [...(layout.network.walls ?? []), edge])
+    for (let i = 1; i < wall.length; i++)
+      for (const st of streets)
+        for (let k = 1; k < st.nodes.length; k++) {
+          const at = crossing(
+            wall[i - 1]!,
+            wall[i]!,
+            points[st.nodes[k - 1]!]!,
+            points[st.nodes[k]!]!,
+          );
+          if (at) nodes.push(at);
+        }
   for (const p of nodes) clearance.segment(p, p, JUNCTION_CLEAR_M + 0.5);
   for (const s of streets)
     for (let k = 1; k < s.nodes.length; k++)
@@ -124,7 +153,8 @@ function site(ctx: Context, layout: Layout): Site {
   for (const b of layout.blocks) if (b.lot) lots.add(b.lot, boxOf(b.lot));
   const driven = new Index<Point[]>();
   for (const b of layout.buildings) if (b.role === 'garage') driven.add(b.ring, boxOf(b.ring));
-  for (const p of layout.parking ?? []) if (p.form !== 'underground') driven.add(p.ring, boxOf(p.ring));
+  for (const p of layout.parking ?? [])
+    if (p.form !== 'underground') driven.add(p.ring, boxOf(p.ring));
   const s: Site = {
     profile: profileOf(ctx.options.morphology, ctx.params),
     clearance,
@@ -138,6 +168,18 @@ function site(ctx: Context, layout: Layout): Site {
   return s;
 }
 
+/** Where segments a–b and c–d cross; null if they do not. */
+function crossing(a: Point, b: Point, c: Point, d: Point): Point | null {
+  const r = sub(b, a),
+    q = sub(d, c);
+  const den = r.x * q.y - r.y * q.x;
+  if (Math.abs(den) < 1e-9) return null;
+  const w = sub(c, a);
+  const t = (w.x * q.y - w.y * q.x) / den,
+    u = (w.x * r.y - w.y * r.x) / den;
+  return t >= 0 && t <= 1 && u >= 0 && u <= 1 ? add(a, r, t) : null;
+}
+
 /** A tree off the street: in the area, its crown inside a lot and clear of everything placed. */
 function offStreet(s: Site, p: Point, r: number) {
   if (Math.abs(p.x) > s.half || Math.abs(p.y) > s.half) return false;
@@ -149,7 +191,10 @@ function offStreet(s: Site, p: Point, r: number) {
 /** Trees gathered by their tags, one green each. */
 class Planting {
   private groups = new Map<string, Green>();
-  constructor(private form: GreeneryForm) {}
+  private form: GreeneryForm;
+  constructor(form: GreeneryForm) {
+    this.form = form;
+  }
   add(p: Point, tags: Tags, block: number) {
     const key = `${block}|${JSON.stringify(tags)}`;
     let g = this.groups.get(key);
@@ -205,7 +250,8 @@ function spotIn(rings: Point[][], random: Random): () => Point | null {
 /** The least distance between two rings' outlines. */
 function ringsApart(a: Point[], b: Point[]) {
   let best = Infinity;
-  for (let i = 0; i < a.length; i++) best = Math.min(best, ringSegment(b, a[i]!, a[(i + 1) % a.length]!));
+  for (let i = 0; i < a.length; i++)
+    best = Math.min(best, ringSegment(b, a[i]!, a[(i + 1) % a.length]!));
   return best;
 }
 
@@ -225,11 +271,15 @@ function streetTrees(ctx: Context, layout: Layout): Green[] {
     const rMax = (clearance - kerb) / 2 - 0.25;
     if (rMax < 1.25) continue;
     const random = ctx.random(`street-trees:${i}`);
+    if (random.next() >= s.profile.street.share) continue;
     const id = pickSpecies(mix, random);
     const size = treeSize(id, random, 2 * rMax);
     const r = size.crownM / 2;
     // At the sidewalk edge of the parking lane, or out as far as the crown needs.
-    const d1 = Math.min(Math.max(kerb + PARKING_LANE_M + 0.5, kerb + r + 0.25), clearance - r - 0.25);
+    const d1 = Math.min(
+      Math.max(kerb + PARKING_LANE_M + 0.5, kerb + r + 0.25),
+      clearance - r - 0.25,
+    );
     const rows = [d1];
     const d2 = d1 + Math.max(2 * r + 0.5, 4);
     if (d2 <= clearance - r - 0.25) rows.push(d2);
@@ -250,7 +300,9 @@ function streetTrees(ctx: Context, layout: Layout): Green[] {
             const q = add(p, n, side * d);
             if (Math.abs(q.x) > s.half || Math.abs(q.y) > s.half) continue;
             // Outside every lot, the crown at most to the lot line.
-            const lot = s.lots.near(q, r).find((l) => inside(q, l) || ringSegment(l, q, q) < r - 0.05);
+            const lot = s.lots
+              .near(q, r)
+              .find((l) => inside(q, l) || ringSegment(l, q, q) < r - 0.05);
             if (lot) continue;
             // A drive crosses the sidewalk where a garage or a parking area lies behind it.
             const edge = add(p, n, side * clearance);
@@ -279,9 +331,19 @@ function medianTrees(ctx: Context, layout: Layout, s: Site): Green[] {
   const { mix, spacingM, roles } = s.profile.street;
   for (const [i, f] of faces(layout.network).entries()) {
     if (!f.edges.some((e) => roles.includes(e.role))) continue;
-    const lined = lotLine(f.ring, f.edges, 0, f.edges.map((e) => ROLES[e.role].clearance));
+    const lined = lotLine(
+      f.ring,
+      f.edges,
+      0,
+      f.edges.map((e) => ROLES[e.role].clearance),
+    );
     if (lined && signedArea(lined.lot) >= 400) continue;
-    const kerbs = lotLine(f.ring, f.edges, 0, f.edges.map((e) => kerbM(e.role)));
+    const kerbs = lotLine(
+      f.ring,
+      f.edges,
+      0,
+      f.edges.map((e) => kerbM(e.role)),
+    );
     const ground = usable(kerbs?.lot, 20, 2.5);
     if (!ground) continue;
     const box = orientedBox(ground);
@@ -291,7 +353,12 @@ function medianTrees(ctx: Context, layout: Layout, s: Site): Green[] {
     const id = pickSpecies(mix, random);
     const size = treeSize(id, random, 2 * rMax);
     const r = size.crownM / 2;
-    const green: Green = { form: 'street-trees', points: [], block: -1, tags: treeTags(id, size, 'avenue') };
+    const green: Green = {
+      form: 'street-trees',
+      points: [],
+      block: -1,
+      tags: treeTags(id, size, 'avenue'),
+    };
     for (let t = -box.length / 2 + spacingM / 2; t <= box.length / 2; t += spacingM) {
       const q = add(box.centre, box.u, t);
       if (Math.abs(q.x) > s.half || Math.abs(q.y) > s.half) continue;
@@ -347,14 +414,18 @@ function yardOf(layout: Layout, block: number): Point[][] {
 
 function gardens(ctx: Context, layout: Layout): Green[] {
   const s = site(ctx, layout);
-  const { tags, front, rear } = s.profile.garden;
+  const { tags, front, rear, share } = s.profile.garden;
   const out: Green[] = [];
+  // The share of gardens written as areas: the references map few (`greenery-species.ts`).
+  const mapped = (key: string) => ctx.random(`garden:${key}`).next() < share;
   for (const plot of housePlots(layout))
-    for (const b of bandsOf(s, layout, plot))
-      if (b.side === 'front' ? front : rear)
-        out.push({ form: 'garden', ring: b.ring, block: plot.block, tags });
+    if (mapped(`plot:${plot.id}`))
+      for (const b of bandsOf(s, layout, plot))
+        if (b.side === 'front' ? front : rear)
+          out.push({ form: 'garden', ring: b.ring, block: plot.block, tags });
   if (s.profile.yards === 'garden')
     for (const block of layout.blocks) {
+      if (!mapped(`yard:${block.id}`)) continue;
       for (const yard of yardOf(layout, block.id))
         out.push({ form: 'garden', ring: yard, block: block.id, tags });
     }
@@ -367,7 +438,7 @@ function yardTrees(ctx: Context, layout: Layout): Green[] {
   const planting = new Planting('yard-trees');
   for (const plot of housePlots(layout)) {
     const random = ctx.random(`yard-trees:${plot.id}`);
-    const want = perPlot[0] + Math.floor(random.next() * (perPlot[1] - perPlot[0] + 1));
+    const want = countBetween(perPlot, random);
     if (!want) continue;
     const bands = bandsOf(s, layout, plot);
     // Rear gardens first, where most garden trees stand; the front one when there is no rear.
@@ -382,7 +453,9 @@ function yardTrees(ctx: Context, layout: Layout): Green[] {
       if (!yards.length) continue;
       const random = ctx.random(`yard-trees:yard:${block.id}`);
       const spots = spotIn(yards, random);
-      const want = Math.floor(yards.reduce((sum, y) => sum + signedArea(y), 0) / 200);
+      const want = Math.floor(
+        yards.reduce((sum, y) => sum + signedArea(y), 0) / s.profile.gardenTrees.yardM2PerTree,
+      );
       for (let k = 0; k < want; k++) plantOne(s, planting, mix, random, spots, block.id, 15);
     }
   return planting.greens;
@@ -393,8 +466,7 @@ function yardTrees(ctx: Context, layout: Layout): Green[] {
 
 function courtyards(ctx: Context, layout: Layout): Green[] {
   const s = site(ctx, layout);
-  const kind = s.profile.yards;
-  if (kind === 'garden') return [];
+  if (s.profile.yards === 'garden') return [];
   const c = s.profile.courtyard;
   const out: Green[] = [];
   const planting = new Planting('courtyard');
@@ -406,7 +478,8 @@ function courtyards(ctx: Context, layout: Layout): Green[] {
       ? yards.reduce((p, q) => (signedArea(q) > signedArea(p) ? q : p))
       : null;
     const random = ctx.random(`courtyard:${block.id}`);
-    if (kind === 'paved') {
+    // Planted in the profile's share of blocks; paved in the rest.
+    if (random.next() >= c.share) {
       // A light court: paved; a tree in a few, near the middle.
       if (!yard || random.next() >= c.pavedTreeShare) continue;
       const m = centroid(yard);
@@ -423,10 +496,14 @@ function courtyards(ctx: Context, layout: Layout): Green[] {
       for (const b of bandsOf(s, layout, plot)) if (b.side !== 'front') rings.push(b.ring);
     }
     if (!rings.length) continue;
-    for (const ring of merged(rings))
-      out.push({ form: 'courtyard', ring, block: block.id, tags: c.tags });
+    for (const ring of rings) out.push({ form: 'courtyard', ring, block: block.id, tags: c.tags });
     if (yard && signedArea(yard) >= c.playgroundM2) {
-      const play = fitRect(yard, 16, 12, (r) => !layout.buildings.some((b) => overlapArea(r, b.ring) > 0));
+      const play = fitRect(
+        yard,
+        16,
+        12,
+        (r) => !layout.buildings.some((b) => overlapArea(r, b.ring) > 0),
+      );
       if (play) {
         s.clearance.ring(play, 0.3);
         out.push({ form: 'courtyard', ring: play, block: block.id, tags: PLAYGROUND });
@@ -454,7 +531,12 @@ function parks(ctx: Context, layout: Layout): Green[] {
     const area = signedArea(lot);
     if (area >= playgroundM2) {
       const w = Math.min(30, Math.sqrt(area) * 0.3);
-      const play = fitRect(lot, w, w * 0.7, (r) => !layout.buildings.some((b) => overlapArea(r, b.ring) > 0));
+      const play = fitRect(
+        lot,
+        w,
+        w * 0.7,
+        (r) => !layout.buildings.some((b) => overlapArea(r, b.ring) > 0),
+      );
       if (play) {
         s.clearance.ring(play, 0.3);
         out.push({ form: 'park', ring: play, block: block.id, tags: PLAYGROUND });
@@ -515,7 +597,10 @@ function squares(ctx: Context, layout: Layout): Green[] {
       const r = size.crownM / 2;
       for (let t = 0; t < 30; t++) {
         const reach = t * 0.5;
-        const q = add(box.centre, { x: random.uniform(-reach, reach), y: random.uniform(-reach, reach) });
+        const q = add(box.centre, {
+          x: random.uniform(-reach, reach),
+          y: random.uniform(-reach, reach),
+        });
         if (!offStreet(s, q, r)) continue;
         s.clearance.tree(q, r);
         planting.add(q, treeTags(id, size, 'landmark'), block.id);
@@ -534,7 +619,9 @@ function communal(ctx: Context, layout: Layout): Green[] {
   const c = s.profile.communal;
   const out: Green[] = [];
   const planting = new Planting('communal');
-  const apartments = new Set(layout.buildings.filter((b) => b.role === 'apartments').map((b) => b.plot));
+  const apartments = new Set(
+    layout.buildings.filter((b) => b.role === 'apartments').map((b) => b.plot),
+  );
   const grounds: { block: number; key: string; pieces: Point[][] }[] = [];
   for (const plot of layout.plots) {
     if (!apartments.has(plot.id) || plot.kind === 'corner' || plot.kind === 'middle') continue;
@@ -542,7 +629,11 @@ function communal(ctx: Context, layout: Layout): Green[] {
       ...(s.contents.buildings.get(plot.id) ?? []).map((ring) => ({ ring, apron: 2 })),
       ...(s.contents.paved.get(plot.id) ?? []).map((ring) => ({ ring, apron: 1 })),
     ];
-    grounds.push({ block: plot.block, key: `plot:${plot.id}`, pieces: openGround(plot.ring, holes) });
+    grounds.push({
+      block: plot.block,
+      key: `plot:${plot.id}`,
+      pieces: openGround(plot.ring, holes),
+    });
   }
   const planted = new Set(layout.plots.map((p) => p.block));
   for (const block of layout.blocks)
@@ -569,7 +660,12 @@ function communal(ctx: Context, layout: Layout): Green[] {
         .filter((p) => signedArea(p) >= w * h * 3)
         .sort((p, q) => signedArea(q) - signedArea(p));
       for (const ring of room.length ? room : [largest]) {
-        const rect = fitRect(ring, w, h, (r) => clearOfBuildings(r) && s.clearance.clear(centroid(r), 0));
+        const rect = fitRect(
+          ring,
+          w,
+          h,
+          (r) => clearOfBuildings(r) && s.clearance.clear(centroid(r), 0),
+        );
         if (!rect) continue;
         s.clearance.ring(rect, 0.3);
         out.push({ form: 'communal', ring: rect, block: g.block, tags });

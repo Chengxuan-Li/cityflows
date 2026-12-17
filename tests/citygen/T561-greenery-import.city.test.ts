@@ -1,6 +1,9 @@
+import { readFileSync } from 'node:fs';
 import { expect, test } from 'vitest';
 import { generate, generatedXml, morphologyOf } from '../../src/citygen/morphology/generate';
 import { builtMorphologies } from '../../src/citygen/morphology/registry';
+import { planLonLat } from '../../src/citygen/xml';
+import { fingerprintXml } from '../../src/importers/reference/fingerprint';
 import { importOsm } from '../../src/importers/osm';
 import { compile } from '../../src/network';
 import { distance, pointAtDistance, cumulativeLengths } from '../../src/geo/polyline';
@@ -15,7 +18,8 @@ import { limit } from '../timeouts';
 
 const OPTIONS = { importerVersion: '1', context: true, terrain: false } as const;
 /** Tags the importer reads as green areas (importers/osm/context.ts). */
-const GREEN = /^(leisure=(park|garden|pitch|playground)|landuse=(grass|meadow|forest|village_green))$/;
+const GREEN =
+  /^(leisure=(park|garden|pitch|playground)|landuse=(grass|meadow|forest|village_green))$/;
 
 test.each(builtMorphologies().map((m) => m.id))(
   '%s greenery imports and the renderer keeps it',
@@ -69,4 +73,45 @@ test.each(builtMorphologies().map((m) => m.id))(
     expect(placeTrees(city, treeContext(result.city)).counts.osm).toBe(trees.length - lost.length);
   },
   limit(120_000),
+);
+
+// TASK-561, reference-first: the generated town's green share falls in its morphology's target
+// range (fixtures/reference/targets.json, TASK-562), and so do its trees a km² where the
+// references map their trees (grid: Manhattan; medieval: Regensburg). Sprawl's references map
+// none of their garden trees (west Plano none at all), so its trees follow researched numbers
+// and are not held to that range (docs/tasks/TASK-561.md).
+const TARGETS = JSON.parse(readFileSync('fixtures/reference/targets.json', 'utf8')) as Record<
+  string,
+  Record<string, { lo: number; hi: number }>
+>;
+const TREES_HELD = new Set(['grid', 'medieval']);
+const REFERENCE_SIZE: Record<string, number> = { grid: 600, medieval: 600, sprawl: 1000 };
+
+test.each(builtMorphologies().map((m) => m.id))(
+  '%s green share (and trees where mapped) in the reference range',
+  (id) => {
+    const target = TARGETS[id]!;
+    for (const seed of [1, 2, 3]) {
+      const g = generate({
+        morphology: id,
+        seed,
+        styleSeed: seed,
+        sizeM: REFERENCE_SIZE[id] ?? 600,
+      });
+      const half = g.options.sizeM / 2;
+      const sw = planLonLat(g.country, { x: -half, y: -half });
+      const ne = planLonLat(g.country, { x: half, y: half });
+      const fp = fingerprintXml(generatedXml(g), [sw.lon, sw.lat, ne.lon, ne.lat]);
+      const green = fp.scalars['green.areaShare']!;
+      const range = target['green.areaShare']!;
+      expect(green, `seed ${seed} green share`).toBeGreaterThanOrEqual(range.lo);
+      expect(green, `seed ${seed} green share`).toBeLessThanOrEqual(range.hi);
+      if (TREES_HELD.has(id)) {
+        const trees = fp.scalars['tree.perKm2']!;
+        expect(trees, `seed ${seed} trees a km²`).toBeGreaterThanOrEqual(target['tree.perKm2']!.lo);
+        expect(trees, `seed ${seed} trees a km²`).toBeLessThanOrEqual(target['tree.perKm2']!.hi);
+      }
+    }
+  },
+  limit(180_000),
 );

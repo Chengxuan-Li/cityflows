@@ -124,9 +124,11 @@ export function greenProblems(layout: Layout, greenery: Green[]): string[] {
       if (inside(t.p, b.ring) || ringSegment(b.ring, t.p, t.p) < t.r - 1e-6)
         out.push(`${at}: crown on building ${b.id}`);
     for (const s of segments)
-      if (pointSegment(t.p, s.a, s.b) < s.kerb + t.r - 1e-6) out.push(`${at}: crown over a carriageway`);
+      if (pointSegment(t.p, s.a, s.b) < s.kerb + t.r - 1e-6)
+        out.push(`${at}: crown over a carriageway`);
     for (const n of nodes)
-      if (dist(t.p, n) < JUNCTION_CLEAR_M + t.r - 1e-6) out.push(`${at}: in a junction's clearance`);
+      if (dist(t.p, n) < JUNCTION_CLEAR_M + t.r - 1e-6)
+        out.push(`${at}: in a junction's clearance`);
     for (const p of parking)
       if (inside(t.p, p.ring) || ringSegment(p.ring, t.p, t.p) < t.r - 1e-6)
         out.push(`${at}: crown over a parking area`);
@@ -134,7 +136,8 @@ export function greenProblems(layout: Layout, greenery: Green[]): string[] {
     if (t.street) {
       if (lot) out.push(`${at}: a street tree inside a lot`);
       for (const b of layout.blocks)
-        if (b.lot && ringSegment(b.lot, t.p, t.p) < t.r - 0.06) out.push(`${at}: street crown into a lot`);
+        if (b.lot && ringSegment(b.lot, t.p, t.p) < t.r - 0.06)
+          out.push(`${at}: street crown into a lot`);
     } else if (!lot || ringSegment(lot, t.p, t.p) < t.r - 1e-6)
       out.push(`${at}: crown outside its lot`);
     for (let j = i + 1; j < trees.length; j++)
@@ -146,7 +149,15 @@ export function greenProblems(layout: Layout, greenery: Green[]): string[] {
 test('every morphology has a profile whose species exist', () => {
   for (const id of MORPHOLOGY_IDS) {
     const p = PROFILES[id];
-    for (const mix of [p.street.mix, p.gardenTrees.mix, p.courtyard.mix, p.park.mix, p.communal.mix, p.square.mix, p.lot.mix])
+    for (const mix of [
+      p.street.mix,
+      p.gardenTrees.mix,
+      p.courtyard.mix,
+      p.park.mix,
+      p.communal.mix,
+      p.square.mix,
+      p.lot.mix,
+    ])
       for (const s of Object.keys(mix)) expect(SPECIES).toHaveProperty(s);
   }
 });
@@ -157,7 +168,9 @@ describe.each(builtMorphologies().map((m) => m.id))('%s', (id) => {
     () => {
       for (const seed of SEEDS) {
         const g = generate({ morphology: id, seed, styleSeed: 1, sizeM: SWEEP_SIZE_M });
-        expect(greenProblems({ ...layoutOf(g), parking: [] }, g.greenery), `seed ${seed}`).toEqual([]);
+        expect(greenProblems({ ...layoutOf(g), parking: [] }, g.greenery), `seed ${seed}`).toEqual(
+          [],
+        );
       }
     },
     limit(120_000),
@@ -211,7 +224,8 @@ test('sprawl gardens: front and back lawns, one to three trees a lot, a tree off
   expect(count).toBeLessThanOrEqual(3 * houses);
   // The mall's car park gets a planted edge.
   const lotTrees = GREENERY['lot-trees'](ctx, layout);
-  if (g.parking.length) expect(lotTrees.reduce((s, x) => s + x.points!.length, 0)).toBeGreaterThan(0);
+  if (g.parking.length)
+    expect(lotTrees.reduce((s, x) => s + x.points!.length, 0)).toBeGreaterThan(0);
 });
 
 /** A square of local streets round one block, `side` metres a side. */
@@ -249,7 +263,7 @@ function contextFor(profile: MorphologyId, sizeM: number): Context {
 }
 
 test.each(['uk-postwar', 'gated'] as const)(
-  "%s: communal ground round the slabs, less the buildings and the car park, as clean rings",
+  '%s: communal ground round the slabs, less the buildings and the car park, as clean rings',
   (profile) => {
     const network = loop(220);
     const blocks = blocksOf(network, 400);

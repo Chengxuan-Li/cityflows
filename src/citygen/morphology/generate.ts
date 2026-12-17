@@ -82,6 +82,8 @@ export function generate(options: GenerateOptions): Generated {
     }
   const layout: Layout = { network, blocks, plots, buildings, yards };
   const parking = m.build.parking.flatMap((form) => PARKING[form](ctx, layout));
+  // TASK-561: greenery keeps its trees off the bays and drives, and plants round the lots.
+  layout.parking = parking;
   const greenery = m.build.greenery.flatMap((form) => GREENERY[form](ctx, layout));
   const styled: Footprint[] = buildings.map((b) => ({
     ...b,

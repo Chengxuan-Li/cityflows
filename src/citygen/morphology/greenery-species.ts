@@ -1,6 +1,6 @@
 import type { Random } from '../../geo/random';
 import type { Tags } from '../streets';
-import type { MorphologyId, Params, StreetRole } from './types';
+import type { GreeneryForm, MorphologyId, Params, StreetRole } from './types';
 
 /**
  * TASK-561: the trees the greenery stage plants, and what each morphology plants where.
@@ -240,7 +240,9 @@ export function treeSize(
   const s = SPECIES[id];
   const drawn = random.uniform(s.crownM[0], s.crownM[1]);
   const crownM = Math.max(1, Math.floor(Math.min(drawn, maxCrownM) * 2) / 2);
-  const heightM = Math.round(random.uniform(s.heightM[0], s.heightM[1]) * Math.min(1, crownM / drawn));
+  const heightM = Math.round(
+    random.uniform(s.heightM[0], s.heightM[1]) * Math.min(1, crownM / drawn),
+  );
   return { heightM: Math.max(3, heightM), crownM };
 }
 
@@ -265,23 +267,39 @@ export function treeTags(
 }
 
 /**
- * What one morphology plants. Each form of `greenery.ts` reads its part; a morphology's
- * parameters can override the numbers named in `PARAM_KEYS`.
+ * What one morphology plants, and how much of it. Each form of `greenery.ts` reads its part; a
+ * morphology's parameters can override the numbers named in `PARAM_KEYS`.
+ *
+ * The amounts are set from the reference areas (TASK-562, `fixtures/reference`): the green share
+ * counts what OSM maps (parks, playgrounds, grass, gardens), and the references map few private
+ * gardens and courtyards, so a profile writes as areas only the share of them its references map
+ * (`share`); the rest stays residential ground. Tree numbers follow the best-mapped reference of
+ * the morphology, and researched spacing where none maps its trees (docs/tasks/TASK-561.md).
  */
 export interface GreenProfile {
-  /** Street rows: the species (one per street, as an avenue is planted), the spacing and the
-   * roles that are lined. */
-  street: { mix: Mix; spacingM: number; roles: readonly StreetRole[] };
+  /** Street rows: the species (one per street, as an avenue is planted), the spacing, the roles
+   * that are lined and the share of those streets that have a row. */
+  street: { mix: Mix; spacingM: number; roles: readonly StreetRole[]; share: number };
   /** Who plants the yards perimeter blocks leave inside: the `garden` form (the plots' rear
-   * gardens running on), or the `courtyard` form, green or paved. */
-  yards: 'garden' | 'green' | 'paved';
-  /** Private gardens on house plots: the tags of their ground and which sides have one. */
-  garden: { tags: Tags; front: boolean; rear: boolean };
-  /** Trees in private gardens: how many per plot, least and most, and which. */
-  gardenTrees: { perPlot: readonly [number, number]; mix: Mix };
-  /** Courtyards: the tags of a green one, ground per tree, a playground from this size, and for a
-   * paved one the share that has a tree. */
-  courtyard: { tags: Tags; m2PerTree: number; mix: Mix; playgroundM2: number; pavedTreeShare: number };
+   * gardens running on), or the `courtyard` form. */
+  yards: 'garden' | 'courtyard';
+  /** Private gardens on house plots: the tags of their ground, which sides have one, and the
+   * share of plots (and of garden yards) written as areas. */
+  garden: { tags: Tags; front: boolean; rear: boolean; share: number };
+  /** Trees in private gardens: a plot's number drawn between the two (a fraction is a chance of
+   * one more), ground per tree in a garden yard, and which. */
+  gardenTrees: { perPlot: readonly [number, number]; yardM2PerTree: number; mix: Mix };
+  /** Courtyards: the share of blocks whose courtyard is planted (the rest paved), the tags of a
+   * planted one, ground per tree, a playground from this size, and the share of paved ones with a
+   * tree. */
+  courtyard: {
+    share: number;
+    tags: Tags;
+    m2PerTree: number;
+    mix: Mix;
+    playgroundM2: number;
+    pavedTreeShare: number;
+  };
   /** Parks: the species of the rows along their edges and a playground from this size. */
   park: { mix: Mix; rowSpacingM: number; playgroundM2: number };
   /** Ground round apartment blocks on their own plot. */
@@ -292,17 +310,28 @@ export interface GreenProfile {
   lot: { mix: Mix; spacingM: number };
 }
 
-const GARDEN: Tags = [['leisure', 'garden'], ['garden:type', 'residential'], ['access', 'private']];
-const LAWN: Tags = [['landuse', 'grass'], ['access', 'private']];
+const GARDEN: Tags = [
+  ['leisure', 'garden'],
+  ['garden:type', 'residential'],
+  ['access', 'private'],
+];
+const LAWN: Tags = [
+  ['landuse', 'grass'],
+  ['access', 'private'],
+];
 const ALL_STREETS: StreetRole[] = ['arterial', 'collector', 'local', 'cul-de-sac'];
 
 const BASE: GreenProfile = {
-  street: { mix: { lime: 2, maple: 1, plane: 1 }, spacingM: 10, roles: ALL_STREETS },
-  yards: 'green',
-  garden: { tags: GARDEN, front: true, rear: true },
-  gardenTrees: { perPlot: [0, 1], mix: { apple: 2, birch: 1, rowan: 1 } },
+  street: { mix: { lime: 2, maple: 1, plane: 1 }, spacingM: 10, roles: ALL_STREETS, share: 1 },
+  yards: 'courtyard',
+  garden: { tags: GARDEN, front: true, rear: true, share: 1 },
+  gardenTrees: { perPlot: [0, 1], yardM2PerTree: 200, mix: { apple: 2, birch: 1, rowan: 1 } },
   courtyard: {
-    tags: [['leisure', 'garden'], ['access', 'private']],
+    share: 1,
+    tags: [
+      ['leisure', 'garden'],
+      ['access', 'private'],
+    ],
     m2PerTree: 150,
     mix: { maple: 1, hornbeam: 1, birch: 1 },
     playgroundM2: 1500,
@@ -320,101 +349,137 @@ const BASE: GreenProfile = {
   lot: { mix: { maple: 1, hornbeam: 1 }, spacingM: 10 },
 };
 
-/**
- * Each morphology's planting, from its reference row (docs/tasks/TASK-556.md) and the sources in
- * docs/tasks/TASK-561.md.
- */
+/** Each morphology's planting; the reference values in its comment are green share, trees a km²
+ * and trees a street km (`fixtures/reference/fingerprints.json`). */
 export const PROFILES: Record<MorphologyId, GreenProfile> = {
-  // Few street trees, on the main streets only; rear gardens with a fruit tree; a lime on the
-  // market square.
+  // Regensburg 0.012, 212, 8.7; Siena 0.022, 70, 2.1: limes on the few wide streets, a fruit tree
+  // behind some houses, gardens mostly unmapped; a lime on the market square.
   medieval: {
     ...BASE,
-    street: { mix: { lime: 1 }, spacingM: 12, roles: ['arterial', 'collector'] },
+    street: {
+      mix: { lime: 1 },
+      spacingM: 14,
+      roles: ['arterial', 'collector', 'street'],
+      share: 0.4,
+    },
     yards: 'garden',
-    garden: { tags: GARDEN, front: false, rear: true },
-    gardenTrees: { perPlot: [0, 1], mix: { apple: 3, maple: 1 } },
+    garden: { tags: GARDEN, front: false, rear: true, share: 0.1 },
+    gardenTrees: { perPlot: [0, 0.15], yardM2PerTree: 1000, mix: { apple: 3, maple: 1, lime: 1 } },
     square: { mix: { lime: 1 } },
   },
-  // US grid and the Eixample: planes, honey locusts and nettle trees 8-10 m apart; green inner
-  // courtyards.
+  // Manhattan UWS 0.092, 737, 41.5 (the grid whose trees are mapped); Portland 0.022 and
+  // Philadelphia 0.021 map few: planes, honey locusts and nettle trees on most streets, rear yards
+  // planted in half the blocks, few of their trees mapped.
   grid: {
     ...BASE,
-    street: { mix: { plane: 3, locust: 2, hackberry: 2 }, spacingM: 9, roles: ALL_STREETS },
-    yards: 'green',
-    gardenTrees: { perPlot: [0, 2], mix: { redMaple: 1, locust: 1, apple: 1 } },
-    courtyard: { ...BASE.courtyard, mix: { hackberry: 1, plane: 1, locust: 1 }, m2PerTree: 120 },
-    park: { mix: { plane: 2, oak: 1, locust: 1 }, rowSpacingM: 10, playgroundM2: 2500 },
-  },
-  // Barcelona's superblocks: nettle trees and planes 8 m apart; the courtyards and the calmed
-  // streets green, a playground in each large courtyard.
-  superblock: {
-    ...BASE,
-    street: { mix: { hackberry: 3, plane: 2 }, spacingM: 8, roles: ALL_STREETS },
-    yards: 'green',
+    street: {
+      mix: { plane: 3, locust: 2, hackberry: 2 },
+      spacingM: 10,
+      roles: ALL_STREETS,
+      share: 0.8,
+    },
+    yards: 'courtyard',
+    gardenTrees: {
+      perPlot: [0, 1.5],
+      yardM2PerTree: 300,
+      mix: { redMaple: 1, locust: 1, apple: 1 },
+    },
     courtyard: {
       ...BASE.courtyard,
+      share: 0.45,
+      mix: { hackberry: 1, plane: 1, locust: 1 },
+      m2PerTree: 600,
+    },
+    park: { mix: { plane: 2, oak: 1, locust: 1 }, rowSpacingM: 10, playgroundM2: 2500 },
+  },
+  // Sant Antoni 0.023, 1,465, 71; Poblenou 0.053, 2,585, 117; Cheryomushki 0.16, 16, 1.9:
+  // nettle trees and planes 6-8 m apart on every street, a few courtyards public gardens.
+  superblock: {
+    ...BASE,
+    street: { mix: { hackberry: 3, plane: 2 }, spacingM: 7, roles: ALL_STREETS, share: 1 },
+    yards: 'courtyard',
+    courtyard: {
+      ...BASE.courtyard,
+      share: 0.3,
       mix: { hackberry: 1, plane: 1, lime: 1 },
-      m2PerTree: 100,
+      m2PerTree: 150,
       playgroundM2: 1000,
     },
     park: { mix: { plane: 1, hackberry: 1 }, rowSpacingM: 9, playgroundM2: 2000 },
   },
-  // Paris: planes and horse chestnuts in rows along the boulevards (double where the sidewalk
-  // allows), courtyards paved light wells, a tree in a few; chestnuts on the squares.
+  // Paris 8e 0.008, 1,018, 54; 17e 0.0, 1,085, 54: planes and horse chestnuts on every street
+  // wide enough, double where the sidewalk allows; courtyards paved light wells, a tree in a few.
   haussmann: {
     ...BASE,
-    street: { mix: { plane: 3, chestnut: 1 }, spacingM: 9, roles: ['arterial', 'collector'] },
-    yards: 'paved',
-    courtyard: { ...BASE.courtyard, mix: { maple: 1, hornbeam: 1 }, pavedTreeShare: 0.2 },
+    street: { mix: { plane: 3, chestnut: 1 }, spacingM: 8, roles: ALL_STREETS, share: 1 },
+    yards: 'courtyard',
+    courtyard: { ...BASE.courtyard, share: 0, mix: { maple: 1, hornbeam: 1 }, pavedTreeShare: 0.2 },
     park: { mix: { chestnut: 2, plane: 1, lime: 1 }, rowSpacingM: 9, playgroundM2: 2500 },
     square: { mix: { chestnut: 2, plane: 1 } },
   },
-  // Victorian terraces: planes, limes and cherries 12 m apart; a small front garden, a long rear
-  // garden, a tree in some.
+  // Leeds Harehills 0.241 (its gardens mapped), 0; Walthamstow 0.055, 76, 3.8: few street trees,
+  // small front gardens and long rear ones, half of them mapped; a tree in some.
   'uk-terrace': {
     ...BASE,
-    street: { mix: { plane: 2, lime: 2, cherry: 1 }, spacingM: 12, roles: ALL_STREETS },
+    street: { mix: { plane: 2, lime: 2, cherry: 1 }, spacingM: 12, roles: ALL_STREETS, share: 0.3 },
     yards: 'garden',
-    garden: { tags: GARDEN, front: true, rear: true },
-    gardenTrees: { perPlot: [0, 1], mix: { apple: 2, birch: 1, cherry: 1, rowan: 1 } },
+    garden: { tags: GARDEN, front: true, rear: true, share: 0.5 },
+    gardenTrees: {
+      perPlot: [0, 0.5],
+      yardM2PerTree: 300,
+      mix: { apple: 2, birch: 1, cherry: 1, rowan: 1 },
+    },
   },
-  // Towers in the park: mown amenity grass round the slabs, birches and planes in loose groups,
-  // a playground per estate.
+  // Thamesmead 0.228, 117, 6.5; Aylesbury 0.246, 2,519, 186: towers in the park: mown amenity
+  // grass round the slabs, birches and planes in loose groups, a playground per estate.
   'uk-postwar': {
     ...BASE,
-    street: { mix: { lime: 1, plane: 1, birch: 1 }, spacingM: 12, roles: ALL_STREETS },
-    yards: 'green',
+    street: { mix: { lime: 1, plane: 1, birch: 1 }, spacingM: 10, roles: ALL_STREETS, share: 0.8 },
+    yards: 'courtyard',
     courtyard: { ...BASE.courtyard, tags: [['landuse', 'grass']] },
     communal: {
       tags: [['landuse', 'grass']],
-      m2PerTree: 220,
+      m2PerTree: 200,
       mix: { birch: 3, plane: 1, rowan: 1, scotsPine: 1 },
       playground: true,
       pool: false,
     },
   },
-  // US suburbs: maples, oaks and honey locusts 12 m apart; front and back lawns, one to three
-  // trees a lot, a conifer among them now and then.
+  // Plano 0.101, 107, 9.8; west Plano 0, 0, 0: neither maps its garden trees, so the numbers are
+  // researched (one street tree a lot, 1-3 in each yard: Plano's landscape code and the US
+  // suburbs' canopy surveys); lawns are left unmapped, as in both references.
   sprawl: {
     ...BASE,
-    street: { mix: { redMaple: 2, oak: 1, locust: 1 }, spacingM: 12, roles: ALL_STREETS },
+    street: {
+      mix: { redMaple: 2, oak: 1, locust: 1 },
+      spacingM: 18,
+      roles: ALL_STREETS,
+      share: 0.6,
+    },
     yards: 'garden',
-    garden: { tags: LAWN, front: true, rear: true },
-    gardenTrees: { perPlot: [1, 3], mix: { redMaple: 3, oak: 2, spruce: 1, apple: 1 } },
+    garden: { tags: LAWN, front: true, rear: true, share: 1 },
+    gardenTrees: {
+      perPlot: [1, 3],
+      yardM2PerTree: 300,
+      mix: { redMaple: 3, oak: 2, spruce: 1, apple: 1 },
+    },
     park: { mix: { oak: 2, redMaple: 1, spruce: 1 }, rowSpacingM: 12, playgroundM2: 3000 },
     lot: { mix: { redMaple: 1, locust: 1 }, spacingM: 10 },
   },
-  // Singapore and Chinese estates: rain trees and yellow flames, landscaped grounds with a pool
-  // and a playground. Evergreen broadleaves: the renderer's seasonal looks bare every broadleaf
-  // in winter (TASK-561, owner question).
+  // Punggol 0.120, 12.5; Sengkang 0.072, 3.1: trees barely mapped (Singapore's are many), so
+  // researched: rain trees and yellow flames 10 m apart, landscaped grounds with a pool and a
+  // playground. Evergreen broadleaves: the renderer's seasonal looks bare every broadleaf in winter.
   gated: {
     ...BASE,
-    street: { mix: { rainTree: 2, flame: 1 }, spacingM: 10, roles: ALL_STREETS },
-    yards: 'green',
+    street: { mix: { rainTree: 2, flame: 1 }, spacingM: 10, roles: ALL_STREETS, share: 1 },
+    yards: 'courtyard',
     courtyard: { ...BASE.courtyard, mix: { flame: 1, rainTree: 1 } },
     communal: {
-      tags: [['leisure', 'garden'], ['access', 'private']],
-      m2PerTree: 120,
+      tags: [
+        ['leisure', 'garden'],
+        ['access', 'private'],
+      ],
+      m2PerTree: 150,
       mix: { rainTree: 1, flame: 2 },
       playground: true,
       pool: true,
@@ -422,16 +487,42 @@ export const PROFILES: Record<MorphologyId, GreenProfile> = {
     park: { mix: { rainTree: 2, flame: 1 }, rowSpacingM: 12, playgroundM2: 2000 },
     lot: { mix: { flame: 1 }, spacingM: 10 },
   },
-  // Japanese neighbourhoods: zelkovas, ginkgos and cherries on the wider streets only; narrow
-  // front strips with a small pine or maple where the street-facing plants stand in pots.
+  // Suginami 0.009, 0; Kyoto Nishijin 0.013, 164, 9.3: zelkovas, ginkgos and cherries on the wider
+  // streets only; narrow front strips with a small pine or maple (the street's pot plants stand in
+  // for none), gardens unmapped.
   japanese: {
     ...BASE,
-    street: { mix: { zelkova: 2, ginkgo: 2, cherry: 1 }, spacingM: 10, roles: ['arterial', 'collector'] },
+    street: {
+      mix: { zelkova: 2, ginkgo: 2, cherry: 1 },
+      spacingM: 10,
+      roles: ['arterial', 'collector'],
+      share: 1,
+    },
     yards: 'garden',
-    garden: { tags: GARDEN, front: true, rear: true },
-    gardenTrees: { perPlot: [0, 2], mix: { japaneseMaple: 2, blackPine: 2, cherry: 1 } },
+    garden: { tags: GARDEN, front: true, rear: true, share: 0.05 },
+    gardenTrees: {
+      perPlot: [0, 0.6],
+      yardM2PerTree: 300,
+      mix: { japaneseMaple: 2, blackPine: 2, cherry: 1 },
+    },
     park: { mix: { cherry: 2, zelkova: 1, ginkgo: 1 }, rowSpacingM: 8, playgroundM2: 1500 },
   },
+};
+
+/**
+ * The greenery forms each morphology lists by default (`MorphologyBuild.greenery`), in the order
+ * they run (an earlier form's trees are kept clear of by a later one).
+ */
+export const GREEN_FORMS: Record<MorphologyId, GreeneryForm[]> = {
+  medieval: ['square', 'park', 'street-trees', 'garden', 'yard-trees'],
+  grid: ['park', 'square', 'street-trees', 'courtyard'],
+  superblock: ['park', 'square', 'street-trees', 'courtyard', 'communal'],
+  haussmann: ['park', 'square', 'street-trees', 'courtyard'],
+  'uk-terrace': ['park', 'street-trees', 'garden', 'yard-trees'],
+  'uk-postwar': ['park', 'street-trees', 'communal', 'courtyard', 'lot-trees'],
+  sprawl: ['park', 'street-trees', 'lot-trees', 'yard-trees'],
+  gated: ['park', 'street-trees', 'communal', 'lot-trees'],
+  japanese: ['park', 'street-trees', 'garden', 'yard-trees'],
 };
 
 /** The parameters a morphology may set to override its profile's numbers (`ParamSpec.key`). */
@@ -460,4 +551,10 @@ export function profileOf(id: MorphologyId, params: Params): GreenProfile {
     courtyard: m2 && m2 >= 20 ? { ...p.courtyard, m2PerTree: m2 } : p.courtyard,
     communal: m2 && m2 >= 20 ? { ...p.communal, m2PerTree: m2 } : p.communal,
   };
+}
+
+/** A count drawn between `lo` and `hi`; the fraction of a draw is the chance of one more. */
+export function countBetween(range: readonly [number, number], random: Random): number {
+  const x = random.uniform(range[0], range[1]);
+  return Math.floor(x) + (random.next() < x - Math.floor(x) ? 1 : 0);
 }
