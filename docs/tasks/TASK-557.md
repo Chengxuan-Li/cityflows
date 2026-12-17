@@ -1,0 +1,98 @@
+# TASK-557 — Generation lab phase 2: superblock and Asian estate morphologies
+
+Status: built 2026-12-17 on `task/557-superblock-gated` (Claude subagent for the lead), on TASK-556 (PR 168),
+TASK-562 (references, `task/562-references`) and TASK-563 (judge). Calibrated reference-first: the fingerprints
+of seeds 1 and 2 are the gate, then the blind judge.
+
+## In scope
+
+`src/citygen/morphology/superblock.ts`, `gated.ts`, `estate.ts` (new, helpers for both), their tests
+`tests/citygen/T557-superblock-gated.test.ts` (unit) and `T557-import.city.test.ts` (city). Extra files:
+`types.ts` (roles `slab`, `school`, `clubhouse`, `gatehouse`, `workshop`, additive), `T556-morphology.test.ts`
+(phase 1's "only three built" check widened), and TASK-562's target tooling for the lead's split of the
+superblock targets (`fixtures/reference/manifest.json`, `targets.json`, `src/importers/reference/targets.ts`
+`targetKeyOf`, `dev/reference/measure.ts`, `dev/reference/capture.ts` presets, `T562-references.city.test.ts`,
+a note in `TASK-562.md`).
+
+## Superblock: the Barcelona superilla (default) and the microdistrict (preset)
+
+Lead decision: "superblock" is the Barcelona superilla (references Sant Antoni and Poblenou); Moscow's
+Cheryomushki becomes the `Microdistrict` preset with its own targets (`superblock/microdistrict`).
+
+**Superilla.** Cerdà's grid, 133.3 m street to street (113.3 m blocks, 20 m streets); 3 × 3 blocks a superilla,
+its inner streets calmed to living streets (`lane`), the ring kept as through streets (`collector`). Rules read
+from the references:
+
+- Passatges: `passatgeShare` (0.6) of the blocks get a narrow street (`street`, 13 m between facades) across
+  their middle, `deadEndShare` (0.35) of them ending halfway in. A block a through passatge halves is built back
+  to back (plots to its middle, no yard). This is what brings the median block, the junction density and the
+  dead ends into the references' range.
+- Plots 7-16 m frontage, 28 m deep, 3-9 storeys; houses 24 m deep on the building line of the 20 m street (10.5 m from its
+  centreline, also on a calmed street, measured from the centreline); chamfered corners (xamfrà, 15 m), the
+  corner divided into a corner house and houses on each arm.
+- `interiorBuilt` (0.6) of the whole blocks have their interior built over (one-storey `workshop`s from each
+  house's back to the plot's), round a 14 m light well; the others keep a courtyard.
+
+**Microdistrict.** Avenues 400 m apart, each two carriageways (`collector`) 28 m apart with the median open
+about every 110 m and where entrances face each other; inside each, a service-road loop; slabs (`slab`, 4-5
+storeys, 45-65 × 12 m) lining the avenues 15 m behind the lot line. Two service roads cross inside the loop and
+make four courts: one a park, one the school's (70 × 18 m in the middle, SNiP 2.07.01-89 gives 2-2.5 ha for
+1,176 pupils; a kindergarten in a corner), two of housing whose rows run east-west or north-south (drawn per
+court), rows 2 × the slab height apart (sun) and ends 18 m apart (fire), the last row's slab the tall one
+(9-14 storeys, `tallSlab`), a row of garages and a boiler house in the corners. The work-unit superblock (China)
+is a preset of the same.
+
+## Asian estate: the Singapore HDB precinct (default), condominium and xiaoqu (presets)
+
+References: Punggol and Sengkang (HDB new towns), so the default is the HDB precinct; the condominium and the
+Chinese xiaoqu (walled, gated, shops along the street, slabs facing south with sun spacing) are presets.
+
+- Precincts on a 200 m grid (2.5-3.5 ha, HDB); every second line a corridor: two carriageways 16 m apart,
+  slip roads (40 m legs, bowed) where corridors cross, the median open every ~80 m and at facing entrances; local
+  streets between.
+- A service road loops inside each precinct, entered south and north.
+- The ring: blocks 28-46 × 22 m in the strip outside the loop, 9 m behind the street's lot line (URA road buffer
+  7.5 m and up), turning the corners, half of them linked end to end (a shared lift core), their outlines
+  articulated with 6 × 2.5 m bays about every 12 m; inside the loop point blocks as four-winged crosses
+  (26 m ± 15 %, drawn per precinct), 20 m apart, beyond a multi-storey car park (60 × 32 m, 5-8 storeys) by the
+  north or south entrance (drawn per precinct). 12-18 storeys.
+- Condominium: towers 24-26 m, 30 m apart, 24-36 storeys, gated with guard houses, a clubhouse. Xiaoqu: arterials
+  280 m apart, a walled estate each, shops along the street (`mall` role, one or two storeys), a guard house at
+  each gate, slabs facing south 1.0 × height apart (GB 50180-2018), 13 m fire spacing, round a central garden or
+  in rows.
+
+## Gate (fingerprints, seeds 1 and 2, 800 m; core: block area, junctions, plot area, footprint, ground
+coverage, attached share)
+
+| Morphology / preset | Before (b5aa4153) | After |
+| --- | --- | --- |
+| Superilla vs Barcelona | 10/21, 10/21; core fails block area, junctions, plot area, footprint | 19/21, 21/21; core all pass (s1 fails: dead-end share 0.060 < 0.063, courtyard blocks 0.28 < 0.285) |
+| Microdistrict vs Moscow | 11/21, 11/21; core fails block area, junctions, footprint | 19/21, 19/21; core all pass (fails: four-way share 0.14, trees) |
+| Asian estate default vs Singapore | 9/21, 9/21 (xiaoqu default); every core measure failed (HDB preset 8/21) | 18/21, 18/21; core all pass (fails: orientation order 0.996 > 0.977, plot depth 36 < 41, trees) |
+
+The capture harness confirms these numbers through the app's importer (meta `check` of each series).
+
+## Judge
+
+JUDGE_PLACEHOLDER
+
+## Parked
+
+- Trees: the Moscow and Singapore references map 3-16 trees a km² (OSM mapping, not the streets); the generator
+  keeps its street trees, so trees fail there by design.
+- Orientation order (Asian estate): Singapore's roads curve; the generated grid is straight but for its slip
+  roads. A curved local street rule is the next step.
+- Microdistrict four-way share (0.13-0.14 < 0.22): the courts' crossing service roads do not count as block
+  streets; four-ways need streets crossing the avenues, which the dual carriageways' medians keep shut.
+
+## Interface needs (other owners)
+
+- Fences and walls round an estate (`barrier=fence`), pools and landscape decks (greenery forms), `access=private`
+  and `oneway` tags for estate roads and carriageways (`network.ts`), per-role storeys for non-main roles (a
+  microdistrict's slab levels come from its style, not the storeys sliders).
+
+## Acceptance
+
+1. Plots and footprints clean over many seeds, sizes and every preset; deterministic; every building imports.
+2. Seeds 1 and 2 of each morphology/preset in range on ≥ 85 % of the measures and all core ones.
+3. `npm run check`; `test:city`; `test:traffic:light`; `test:e2e:light`.
