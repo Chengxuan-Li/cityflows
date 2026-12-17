@@ -2991,6 +2991,18 @@ function createRun({
             busiest: busiestQueue(),
           }
         : null,
+    /** Traffic cells (phase 2): the vehicles' state for a bench's observer (read only; a car on
+     * a road of its route is at `route.roads[routeStep]`, whatever its tier). */
+    probe: () => ({
+      count: vehicles.count,
+      firstBus,
+      state: vehicles.state as Readonly<Uint8Array>,
+      lane: vehicles.lane as Readonly<Int32Array>,
+      position: vehicles.position as Readonly<Float64Array>,
+      speed: vehicles.speed as Readonly<Float64Array>,
+      route: vehicles.route as readonly (Route | null)[],
+      routeStep: vehicles.routeStep as Readonly<Uint32Array>,
+    }),
     flightBoard: () => operations?.board?.(time()) ?? null,
     /** TASK-300: the airport's wind, from the UI's wind control. */
     setAirportWind(wind: AirportWind) {
@@ -3185,6 +3197,7 @@ export function createEngine() {
     /** TASK-523 (plan Task 8): the far field's queued cars, and the changes between lanes and
      * queues so far (null without a far field). */
     farFieldCounts: () => loaded().farFieldCounts(),
+    probe: () => loaded().probe(),
     get timeS() {
       return loaded().time();
     },
@@ -3211,6 +3224,7 @@ export function createEngine() {
     setAirportWind(wind: AirportWind): void;
     releaseCaches(): void;
     setFocus(bounds: Bounds | null): void;
+    probe(): ReturnType<ReturnType<typeof createRun>['probe']>;
     farFieldCounts(): {
       queued: number;
       handovers: number;

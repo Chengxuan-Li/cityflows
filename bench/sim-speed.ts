@@ -15,6 +15,7 @@ import { compileOpened } from '../src/project/fit-connectors';
 import { openProject } from '../src/project/open';
 import { createEngine } from '../src/sim/engine';
 import { focusArea, nextFocus } from '../src/sim/focus';
+import { createCellsTrace } from './cells-trace';
 
 // Sim speed on a bundled place as the app's worker runs it (TASK-523 sim speed): the archive
 // opened and compiled as the app does (walk detail round the middle), the place's own scenario
@@ -60,6 +61,12 @@ const multiRate = option('multi-rate') as 'off' | 'core' | undefined;
 const router = option('router') as 'search' | 'overlay' | undefined;
 const seed = option('seed') === undefined ? undefined : Number(option('seed'));
 const accuracyOut = option('accuracy');
+// Traffic cells (phase 2): --demand f: the population made again at f times the scenario's persons
+// a resident (the reference's 50 and 130 %); --trace: the accuracy file also gets each road's
+// passes, each cell's accumulation and each road's queue per 5 minutes, and the cell crossings go
+// to <accuracy file>.crossings.f32 (bench/cells-trace.ts).
+const demandFactor = Number(option('demand') ?? 1);
+const traceOn = args.includes('--trace');
 // --capacity-from <micro accuracy file>: each far road discharges at least at its busiest 5-minute
 // flow a lane in that micro run (`farFieldCapacity`), from the file's `passedBy5Min`; with
 // --capacity-hourly, from its busiest hour times 1.25 instead (a 5-minute peak's rough estimate).
@@ -167,7 +174,13 @@ const scenario =
         },
       }
     : opening;
-const population = opened.project.population ?? generatePopulation(city, scenario.demand);
+const population =
+  demandFactor !== 1
+    ? generatePopulation(opened.project.city, {
+        ...scenario.demand,
+        personsPerResident: scenario.demand.personsPerResident * demandFactor,
+      })
+    : (opened.project.population ?? generatePopulation(city, scenario.demand));
 const trips = scheduleTrips(city, population, scenario, validation.compiled);
 const compiled = simView(validation.compiled);
 const openS = (performance.now() - t0) / 1000;
@@ -227,6 +240,10 @@ if (capped) {
   log(`capped focus ${JSON.stringify(capped)}: ${focusArea(capped).cells.length} cells`);
 }
 const recorder = createExportRecorder(engine, compiled);
+const trace = traceOn ? createCellsTrace(engine, compiled) : undefined;
+const passesBy5Min: Record<string, number[]> = {};
+const accumulationBy5Min: Record<string, number[]> = {};
+const queuesBy5Min: Record<string, Record<number, number>> = {};
 const inFocus = detail && detailTest(detail);
 const loadS = (performance.now() - t0) / 1000;
 const dtS = scenario.simParams.dtS ?? 0.1;
@@ -258,6 +275,8 @@ interface Bin {
   /** TASK-523: the process's user CPU time over the steps, ms a simulated second (less
    * sensitive than wall time to other load on the machine; GC threads included). */
   cpuMsPerSimS: number;
+  heapMB: number;
+  rssMB: number;
   hash?: string;
 }
 const bins: Bin[] = [];
@@ -407,6 +426,7 @@ while (engine.timeS + 1e-8 < untilS) {
   stepCpuUs += process.cpuUsage(c0).user;
   const s1 = performance.now();
   recorder.observe();
+  if (trace && stepCount % 10 === 9) trace.observe();
   const s2 = performance.now();
   let s3 = s2;
   if (++stepCount % metricsEvery === 0) {
@@ -503,7 +523,16 @@ while (engine.timeS + 1e-8 < untilS) {
       snapDetail,
       simPerWall: +((k * dtS) / wallS).toFixed(2),
       cpuMsPerSimS: +(stepCpuUs / 1000 / (k * dtS)).toFixed(1),
+      heapMB: Math.round(process.memoryUsage().heapUsed / 1e6),
+      rssMB: Math.round(process.memoryUsage().rss / 1e6),
     };
+    if (trace) {
+      const key = bin.untilH.toFixed(3);
+      passesBy5Min[key] = trace.passes();
+      const { meanAccumulation, queues } = trace.bin();
+      accumulationBy5Min[key] = meanAccumulation;
+      queuesBy5Min[key] = queues;
+    }
     if (Object.keys(routeCounts).length) {
       log(`routes ${JSON.stringify(routeCounts)}`);
       for (const key of Object.keys(routeCounts)) delete routeCounts[key];
@@ -523,7 +552,7 @@ while (engine.timeS + 1e-8 < untilS) {
       nextHourS += 3600;
     }
     log(
-      `${bin.untilH.toFixed(3)} h  driving ${bin.driving} (${bin.inDetail} in focus)  step p50 ${bin.stepP50} p95 ${bin.stepP95} ms  worker p50 ${bin.workerP50} p95 ${bin.workerP95}  observe ${bin.observeMean}  metrics ${bin.metricsMean}  snapshot ${bin.snapshotMs} (min/veh ${bin.snapDetail})  x${bin.simPerWall}  cpu ${bin.cpuMsPerSimS} ms/sim-s${bin.hash ? '  hash ' + bin.hash : ''}`,
+      `${bin.untilH.toFixed(3)} h  driving ${bin.driving} (${bin.inDetail} in focus)  step p50 ${bin.stepP50} p95 ${bin.stepP95} ms  worker p50 ${bin.workerP50} p95 ${bin.workerP95}  observe ${bin.observeMean}  metrics ${bin.metricsMean}  snapshot ${bin.snapshotMs} (min/veh ${bin.snapDetail})  x${bin.simPerWall}  cpu ${bin.cpuMsPerSimS} ms/sim-s  heap ${bin.heapMB} rss ${bin.rssMB} MB${bin.hash ? '  hash ' + bin.hash : ''}`,
     );
     await new Promise((resolve) => setImmediate(resolve));
     settleOutliers();
@@ -554,6 +583,14 @@ if (accuracyOut)
       untilH,
       passedByHour,
       passedBy5Min,
+      demandFactor,
+      ...(trace && {
+        cellCount: trace.cellCount,
+        cellOfRoad: Array.from(trace.cell),
+        passesBy5Min,
+        accumulationBy5Min,
+        queuesBy5Min,
+      }),
       trips: tripRecords(engine, trips).map((trip) => [
         trip.departure,
         trip.arrival,
@@ -561,6 +598,7 @@ if (accuracyOut)
       ]),
     }),
   );
+if (accuracyOut && trace) writeFileSync(`${accuracyOut}.crossings.f32`, trace.crossings());
 const stats = recorder.roadStats();
 const roadStatsHash = createHash('sha256').update(JSON.stringify(stats)).digest('hex').slice(0, 16);
 const final = engine.metrics();
