@@ -105,8 +105,8 @@ houses and garages beside them, large empty interiors.
   and the fullest depth step as medieval.
 
 Shared changes reach other morphologies only where they were failing: `clearLot` raises a street's whole run of
-face edges and finds a street drawn in pieces (it returned no lot there), and the two `untangle` fixes change plots only where a run's back line
-folded (at its end, or in line with its neighbour). Everything else is opt-in.
+face edges and finds a street drawn in pieces (it returned no lot there), and the two `untangle` fixes act only with `capCorners` (medieval
+and sprawl; TASK-558's terrace plots changed without that). Everything else is opt-in.
 
 **Eixample preset, loosely against Barcelona** (Sant Antoni, Poblenou; TASK-557's superblock references, not
 the grid's targets): its faces of 17,400 m² match Sant Antoni's full blocks (p75 17,450 m²; the median 13,900 m²

@@ -84,7 +84,8 @@ export type Subdivision =
       /** A share of plots drawn `wide` times wider (two to three old plots joined, TASK-564);
        * absent, none. */
       joined?: { share: number; wide: readonly [number, number] };
-      /** Acute corners get a short kite of a plot instead of a long wedge (TASK-564). */
+      /** Acute corners get a short kite of a plot instead of a long wedge, and a run's folded back
+       * line is repaired whole (`untangle`, TASK-564). */
       capCorners?: boolean;
       /** Of the depths tried, the one whose plots cover the most of the lot, not the first that
        * drops none (TASK-564). */

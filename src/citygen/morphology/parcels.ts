@@ -285,7 +285,7 @@ function perimeter(
     for (const share of [1, 0.75, 0.5, 0.35]) {
       const d = depth * share;
       const backs = [start.back, ...run.slice(1).map((i) => backAt(i, i - 1, i, d)), end.back];
-      if (untangle(front, backs, d) < 0) continue;
+      if (untangle(front, backs, d, capCorners) < 0) continue;
       const fans = front.some((f, j) => {
         if (j + 1 >= front.length) return false;
         const l = dist(f, front[j + 1]!);
@@ -321,7 +321,9 @@ function perimeter(
  * the plots there narrow to a point at the back. The number of folds; -1 where the run cannot
  * be folded.
  */
-function untangle(front: Point[], backs: Point[], depth: number): number {
+/** `repair` (with `capCorners`, TASK-564): end folds move every neighbour behind at once, and a
+ * reversed piece between neighbours in line closes at its middle; without it, as before. */
+function untangle(front: Point[], backs: Point[], depth: number, repair = false): number {
   const lineOf = (j: number) => {
     const u = unit(sub(front[j + 1]!, front[j]!));
     return { at: add(front[j]!, left(u), depth), u };
@@ -341,14 +343,22 @@ function untangle(front: Point[], backs: Point[], depth: number): number {
     const last = front.length - 1;
     if (j === 0) {
       let m = 1;
-      while (m + 1 < last && dot(sub(backs[m + 1]!, backs[0]!), sub(front[m + 1]!, front[m]!)) < 0)
+      while (
+        repair &&
+        m + 1 < last &&
+        dot(sub(backs[m + 1]!, backs[0]!), sub(front[m + 1]!, front[m]!)) < 0
+      )
         m++;
       for (let k = 1; k <= m; k++) backs[k] = backs[0]!;
       continue;
     }
     if (j + 2 >= front.length) {
       let m = j;
-      while (m - 1 > 0 && dot(sub(backs[last]!, backs[m - 1]!), sub(front[m]!, front[m - 1]!)) < 0)
+      while (
+        repair &&
+        m - 1 > 0 &&
+        dot(sub(backs[last]!, backs[m - 1]!), sub(front[m]!, front[m - 1]!)) < 0
+      )
         m--;
       for (let k = m; k < last; k++) backs[k] = backs[last]!;
       continue;
@@ -359,7 +369,7 @@ function untangle(front: Point[], backs: Point[], depth: number): number {
     // reversed piece closes up at its middle.
     const x =
       meet(a.at, a.u, b.at, b.u) ??
-      (Math.abs(cross(a.u, b.u)) < 1e-6 ? lerp(backs[j]!, backs[j + 1]!, 0.5) : null);
+      (repair && Math.abs(cross(a.u, b.u)) < 1e-6 ? lerp(backs[j]!, backs[j + 1]!, 0.5) : null);
     if (!x) return -1;
     backs[j] = x;
     backs[j + 1] = x;

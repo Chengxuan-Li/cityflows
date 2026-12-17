@@ -183,9 +183,9 @@ function site(ctx: Context, layout: Layout): Site {
   const lots = new Index<Point[]>();
   for (const b of layout.blocks) if (b.lot) lots.add(b.lot, boxOf(b.lot));
   const driven = new Index<Point[]>();
-  // TASK-558: a works or depot (its yard gate) is driven into as a garage is.
-  for (const b of layout.buildings)
-    if (b.role === 'garage' || b.role === 'works') driven.add(b.ring, boxOf(b.ring));
+  // Buildings driven into: a garage, and a works or depot through its yard gate (TASK-558).
+  const drivenInto = layout.buildings.filter((b) => b.role === 'garage' || b.role === 'works');
+  for (const b of drivenInto) driven.add(b.ring, boxOf(b.ring));
   for (const p of parking) {
     if (p.form !== 'underground' && !p.kerb) driven.add(p.ring, boxOf(p.ring));
     for (const st of p.structures ?? []) driven.add(st.ring, boxOf(st.ring));
@@ -219,12 +219,13 @@ function site(ctx: Context, layout: Layout): Site {
     if (p.drive) entrance(points[p.drive.mouth]!, p.drive.street);
     if (p.access) entrance(p.access.mouth, p.access.street);
   }
-  // A garage without a drive of its own: the importer joins it to the nearest street (TASK-102).
-  for (const b of layout.buildings)
-    if (b.role === 'garage') {
-      const hit = onStreet(centroid(b.ring));
-      if (hit) entrance(hit[0], hit[1]);
-    }
+  // One rule for every building driven into (`drivenInto`): besides the drive's strip before it
+  // (`driven`, in `streetTrees`), the clearance round its way onto the nearest street, as the
+  // importer joins a garage there (TASK-102) and the renderer clears round it.
+  for (const b of drivenInto) {
+    const hit = onStreet(centroid(b.ring));
+    if (hit) entrance(hit[0], hit[1]);
+  }
   // The homes and workplaces of a block: the importer gathers a block's buildings into one place
   // and joins it to the lane nearest their centre (importers/osm/buildings.ts, `buildingConnector`).
   const blockOf = new Map(layout.plots.map((p) => [p.id, p.block]));
