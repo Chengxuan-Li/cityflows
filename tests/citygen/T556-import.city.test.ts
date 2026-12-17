@@ -21,7 +21,7 @@ test.each(builtMorphologies().map((m) => m.id))(
       (f) => f.kind === 'area' && f.class === 'building',
     );
     expect(buildings.length).toBe(g.buildings.length);
-    expect(result.city.drivingSide).toBe('right');
+    expect(result.city.drivingSide).toBe(g.country === 'gb' ? 'left' : 'right');
     if (g.parking.some((p) => p.form === 'surface-lot'))
       expect(Object.keys(result.city.parking ?? {}).length).toBeGreaterThan(0);
   },
