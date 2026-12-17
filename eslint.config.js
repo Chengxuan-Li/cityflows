@@ -143,6 +143,24 @@ export default defineConfig([
     },
   },
   {
+    // TASK-556: the morphology generator, one folder down, keeps the same rule: citygen's own
+    // modules and geo/random only.
+    files: ['src/citygen/morphology/**/*.ts'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            {
+              regex: '^(?!\\./|\\.\\./[\\w-]+$|\\.\\./\\.\\./geo/random$)',
+              message: 'src/citygen depends on src/geo/random only.',
+            },
+          ],
+        },
+      ],
+    },
+  },
+  {
     files: ['src/render/**/*.ts'],
     rules: {
       'no-restricted-imports': [

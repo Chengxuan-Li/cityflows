@@ -18,6 +18,21 @@ const ORIGINS = {
   us: { lat: 390_000_000, lon: -730_000_000, lonUnitsPerM: 115.59157850288327 },
 } as const;
 
+/**
+ * TASK-556: where a plan point (x east, y north, metres) lies in degrees, as `writeOsm` writes it;
+ * for tools that draw the plan over the imported city.
+ */
+export function planLonLat(
+  country: keyof typeof ORIGINS,
+  p: { x: number; y: number },
+): { lon: number; lat: number } {
+  const origin = ORIGINS[country];
+  return {
+    lon: (origin.lon + Math.round(p.x * origin.lonUnitsPerM)) / 10_000_000,
+    lat: (origin.lat + Math.round(p.y * LAT_UNITS_PER_M)) / 10_000_000,
+  };
+}
+
 /** An integer of 1e-7 degrees as a decimal with seven places. */
 function degrees(units: number): string {
   const magnitude = Math.abs(units);
