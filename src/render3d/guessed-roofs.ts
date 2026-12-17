@@ -1,5 +1,4 @@
 import { BufferGeometry, Color, Float32BufferAttribute, Group, Mesh, type Material } from 'three';
-import { buildingHeightM } from '../render/building-height';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { buildingSeed } from '../render/lighting';
 import type { City, RoofShape } from '../schema';
@@ -25,7 +24,7 @@ import {
   type RoofRegion,
 } from './roof-finish';
 import { roofPlanKey, type ModelRoofInfo } from './rooftops';
-import { buildRoof } from './roofs';
+import { buildRoof, tagTopM } from './roofs';
 
 // The model city's guessed roofs (docs/decisions/2026-12-09-model-city-style.md). Most small
 // buildings in the map carry no roof shape, so they draw flat; in an old town that reads as a
@@ -120,7 +119,7 @@ export function guessRoof(
 ) {
   if (mappedRoofShape(piece.roof) || verdict?.roof === 'flat' || verdict?.roof === 'mapped') return;
   const sub = piece.sub ?? '';
-  const heightM = buildingHeightM(piece);
+  const heightM = tagTopM(piece);
   if (piece.rings.length !== 1)
     return verdict ? courtyardRoof(piece, region, verdict.age, heightM) : undefined;
   const ring = piece.rings[0]!;
@@ -417,7 +416,7 @@ export function modelRoof(
 export function sawtoothOf(piece: Area, sun: 1 | -1 = 1, age?: Age) {
   if ((mappedRoofShape(piece.roof) ?? 'flat') !== 'flat') return;
   if (piece.rings.length !== 1 || !industrialKinds.has(piece.sub ?? '')) return;
-  const heightM = buildingHeightM(piece);
+  const heightM = tagTopM(piece);
   if (heightM < 5 || heightM > 20) return;
   const ring = piece.rings[0]!;
   let area = 0,

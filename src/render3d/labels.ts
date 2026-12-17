@@ -15,7 +15,6 @@ import {
   type PerspectiveCamera,
 } from 'three';
 import { cumulativeLengths, nearestOnPolyline, preparePolygon } from '../geo/polyline';
-import { buildingHeightM } from '../render/building-height';
 import type { Vec2 } from '../geo/vec2';
 import type { CompiledCity, WalkGraph } from '../network';
 import {
@@ -39,7 +38,7 @@ import { style, type MapPalette } from '../render/style';
 import type { CityGeometry } from '../render/types';
 import type { ContextFeature } from '../schema';
 import { gradeAt, heightAt, type cityHeights } from './heights';
-import { buildingPieces } from './roofs';
+import { buildingHeights, buildingPieces } from './roofs';
 import { elevatorLandings, elevatorPoints, elevatorTopM, isElevator } from './elevators';
 import { lowestGround } from './terrain';
 
@@ -277,7 +276,7 @@ export function buildingPrisms(
           ? Math.max(piece.heightM ?? 0, minimum + 0.2)
           : isElevator(piece) || towers.has(piece)
             ? elevatorTopM(piece, elevatorLandings(piece.rings, walk))
-            : buildingHeightM(piece);
+            : buildingHeights(piece).topM;
       prisms.push({ rings: piece.rings, bottom: base + minimum, top: base + height });
     }
   }

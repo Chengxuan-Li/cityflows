@@ -1,5 +1,4 @@
 import Flatbush from 'flatbush';
-import { buildingHeightM } from '../render/building-height';
 import {
   BoxGeometry,
   BufferGeometry,
@@ -24,6 +23,7 @@ import type { CityGeometry } from '../render/types';
 import { walkGeometry, type WalkShape } from '../render/walk-geometry';
 import type { ContextAreaFeature, ContextFeature, HandrailSide } from '../schema';
 import { roadSurfaceAt, type cityHeights } from './heights';
+import { buildingHeights } from './roofs';
 import { walkHeight } from './walk';
 import { Floats } from './buffers';
 import { groundFootprint } from './water';
@@ -234,7 +234,7 @@ function model(city: CompiledCity, source: CityGeometry, heights: Heights): Mode
       continue;
     }
     const ring = closed(f.rings[0]!);
-    const top = buildingHeightM(f);
+    const top = buildingHeights(f).topM;
     floors.push({
       box: bounds(ring),
       inside: within(ring),
