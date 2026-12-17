@@ -115,7 +115,8 @@ export interface Plot {
 }
 
 /** A building's role: what its style table and the facts panel call it. TASK-557 adds a
- * microdistrict's slab block, a school, an estate's clubhouse and its gatehouse. */
+ * microdistrict's slab block, a school, an estate's clubhouse and its gatehouse, and a one-storey
+ * workshop over a block's interior. */
 export type BuildingRole =
   | 'house'
   | 'townhouse'
@@ -127,7 +128,8 @@ export type BuildingRole =
   | 'slab'
   | 'school'
   | 'clubhouse'
-  | 'gatehouse';
+  | 'gatehouse'
+  | 'workshop';
 
 export interface Footprint {
   id: number;

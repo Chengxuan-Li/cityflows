@@ -58,7 +58,12 @@ function problems(g: Generated): string[] {
       if (overlapArea(b.ring, other.ring) > TOLERANCE_M2)
         out.push(`buildings ${b.id} and ${other.id} overlap`);
     for (const s of segments)
-      if (b.ring.some((p, e) => segmentDistance(s.a, s.b, p, b.ring[(e + 1) % b.ring.length]!) < s.clearance - 0.5)) {
+      if (
+        b.ring.some(
+          (p, e) =>
+            segmentDistance(s.a, s.b, p, b.ring[(e + 1) % b.ring.length]!) < s.clearance - 0.5,
+        )
+      ) {
         out.push(`building ${b.id} within a street's clearance`);
         break;
       }
@@ -78,12 +83,12 @@ const run = (morphology: MorphologyId, seed: number, params: Params = {}, sizeM?
 const CASES: [MorphologyId, string][] = [
   ['superblock', 'Superilla (Barcelona)'],
   ['superblock', 'Eixample, not calmed'],
-  ['superblock', 'Microdistrict (Soviet)'],
+  ['superblock', 'Microdistrict'],
   ['superblock', 'Work-unit superblock (China)'],
+  ['gated', 'HDB precinct (Singapore)'],
+  ['gated', 'Singapore condominium'],
   ['gated', 'Chinese xiaoqu'],
   ['gated', 'Xiaoqu in rows'],
-  ['gated', 'Singapore condominium'],
-  ['gated', 'HDB-like estate'],
 ];
 
 describe.each(CASES)('%s: %s', (id, preset) => {
@@ -115,33 +120,49 @@ function nearestStreet(g: Generated, p: Point) {
 }
 
 describe('the superilla', () => {
-  test('inner streets are living streets, the ring keeps the traffic', () => {
+  test('inner streets are living streets, the ring keeps the traffic, passatges cut blocks', () => {
     const g = run('superblock', 1);
     const roles = new Set(g.network.streets.map((s) => s.role));
-    expect([...roles].toSorted()).toEqual(['collector', 'lane']);
-    // 800 m: two superillas each way; each calmed street runs on through the next superilla.
-    const calmed = g.network.streets.filter((s) => s.role === 'lane');
-    expect(calmed.length).toBe(8);
+    expect([...roles].toSorted()).toEqual(['collector', 'lane', 'street']);
     const xml = generatedXml(g);
     expect(xml).toContain('<tag k="highway" v="living_street"/>');
+    // Some passatges end inside their block: a node only one street reaches, inside the area.
+    const ends = new Map<number, number>();
+    for (const s of g.network.streets)
+      for (const [k, id] of s.nodes.entries())
+        ends.set(id, (ends.get(id) ?? 0) + (k === 0 || k === s.nodes.length - 1 ? 1 : 2));
+    const deadEnds = [...ends].filter(([, d]) => d === 1).map(([id]) => g.network.points[id]!);
+    expect(
+      deadEnds.filter((p) => Math.abs(p.x) < 390 && Math.abs(p.y) < 390).length,
+    ).toBeGreaterThan(0);
   });
 
-  test('every facade stands on the building line of a 20 m street', () => {
+  test("every facade stands on its street's building line", () => {
     const g = run('superblock', 2, {}, 400);
-    // Each apartment house's street side: its nearest corner to a street, 10.5 m from the
-    // centreline whether the street is calmed or not.
-    const fronts = g.buildings.map((b) => Math.min(...b.ring.map((p) => nearestStreet(g, p).d)));
-    expect(fronts.length).toBeGreaterThan(50);
-    for (const d of fronts) expect(d).toBeGreaterThan(10.5 - 0.05);
-    const onLine = fronts.filter((d) => d < 10.5 + 0.05);
-    expect(onLine.length).toBe(fronts.length);
+    // A house's street side: its nearest corner to a street, 10.5 m from the centreline of a
+    // 20 m street (calmed or not), 6.5 m from a passatge's.
+    const houses = g.buildings.filter((b) => b.role === 'apartments');
+    expect(houses.length).toBeGreaterThan(50);
+    for (const b of houses) {
+      const near = b.ring.map((p) => nearestStreet(g, p)).reduce((x, y) => (y.d < x.d ? y : x));
+      // Round a dead end's cap the lot line is a polygon inside the circle: 0.25 m of slack.
+      const line = near.role === 'street' ? 6.5 - 0.2 : 10.5;
+      expect(near.d).toBeGreaterThan(line - 0.05);
+    }
+    const onLine = houses.filter((b) => {
+      const near = b.ring.map((p) => nearestStreet(g, p)).reduce((x, y) => (y.d < x.d ? y : x));
+      return near.d < (near.role === 'street' ? 6.5 : 10.5) + 0.05;
+    });
+    expect(onLine.length).toBe(houses.length);
   });
 
-  test('corners are chamfered and each block keeps a courtyard', () => {
-    const g = run('superblock', 3, {}, 400);
+  test('corners are chamfered; open blocks keep a courtyard, built-over ones a light well', () => {
+    const g = run('superblock', 3);
     expect(g.buildings.some((b) => b.rules.some((r) => r.includes('chamfer')))).toBe(true);
-    const courtyards = g.greenery.filter((x) => x.form === 'courtyard');
-    expect(courtyards.length).toBe(9);
+    expect(g.greenery.filter((x) => x.form === 'courtyard').length).toBeGreaterThan(3);
+    const workshops = g.buildings.filter((b) => b.role === 'workshop');
+    expect(workshops.length).toBeGreaterThan(0);
+    for (const b of workshops) expect(b.attached).toBe(true);
   });
 });
 
@@ -178,19 +199,25 @@ describe('slabs, rows and spacings', () => {
     const slabs = g.buildings.filter((b) => b.role === 'slab').map((b) => b.ring);
     expect(slabs.length).toBeGreaterThan(20);
     expect(g.buildings.filter((b) => b.role === 'school').length).toBe(4);
-    // 1.5 × nine storeys of 3 m; ends 15 m apart.
-    for (const d of northSouthGaps(slabs)) expect(d).toBeGreaterThan(15 - 0.01);
+    // Ends 18 m apart; rows 2 × five storeys of 3 m.
+    for (const d of northSouthGaps(slabs)) expect(d).toBeGreaterThan(18 - 0.01);
     const inner = g.buildings.filter((b) => b.role === 'slab' && b.rules[0]!.includes('south'));
-    for (const d of northSouthGaps(inner.map((b) => b.ring))) expect(d).toBeGreaterThan(40.5 - 0.01);
+    for (const d of northSouthGaps(inner.map((b) => b.ring))) expect(d).toBeGreaterThan(30 - 0.01);
     for (const b of inner) {
       const box = boxOf(b.ring);
       expect(box.maxX - box.minX).toBeGreaterThan(box.maxY - box.minY);
     }
+    // The avenues: two carriageways each, their median left open.
+    expect(g.network.streets.filter((s) => s.role === 'collector').length).toBeGreaterThan(8);
+    expect(g.blocks.some((b) => b.use === 'none' && b.lot)).toBe(true);
   });
 
   test.each([1, 2, 3, 4, 5])('the xiaoqu, seed %i: slabs face south, the spacings held', (seed) => {
     for (const enclosed of [1, 0]) {
-      const g = run('gated', seed, { enclosed });
+      const g = run('gated', seed, {
+        ...morphologyOf('gated').presets!['Chinese xiaoqu'],
+        enclosed,
+      });
       const homes = g.buildings.filter((b) => b.role === 'apartments').map((b) => b.ring);
       expect(homes.length).toBeGreaterThan(20);
       for (const ring of homes) {
@@ -210,25 +237,41 @@ describe('slabs, rows and spacings', () => {
   });
 
   test('the enclosed xiaoqu keeps a garden in each estate', () => {
-    const g = run('gated', 1);
+    const g = run('gated', 1, morphologyOf('gated').presets!['Chinese xiaoqu']);
     expect(g.greenery.filter((x) => x.form === 'garden').length).toBe(4);
   });
 
   test('the estate road loops inside the arterials and leaves by two gates', () => {
-    const g = run('gated', 4, {}, 400);
-    const lanes = g.network.streets.filter((s) => s.role === 'lane');
-    expect(lanes.length).toBe(4);
+    const g = run('gated', 4, morphologyOf('gated').presets!['Chinese xiaoqu'], 400);
+    expect(g.network.streets.filter((s) => s.role === 'alley').length).toBe(4);
     expect(g.network.streets.filter((s) => s.role === 'arterial').length).toBe(4);
   });
 
-  test('condominium towers stand 30 m apart; the HDB estate has its car park and no gates', () => {
+  test('condominium towers stand 30 m apart', () => {
     const condo = run('gated', 2, morphologyOf('gated').presets!['Singapore condominium']);
     const towers = condo.buildings.filter((b) => b.role === 'apartments').map((b) => b.ring);
     expect(towers.length).toBeGreaterThan(8);
     for (const d of [...northSouthGaps(towers), ...eastWestGaps(towers)])
       expect(d).toBeGreaterThan(30 - 0.01);
-    const hdb = run('gated', 2, morphologyOf('gated').presets!['HDB-like estate']);
-    expect(hdb.buildings.filter((b) => b.role === 'gatehouse')).toEqual([]);
-    expect(hdb.buildings.filter((b) => b.role === 'garage').length).toBeGreaterThan(0);
   });
+
+  test.each([1, 2])(
+    'the HDB precinct, seed %i: a ring of blocks, point blocks, a car park',
+    (seed) => {
+      const g = run('gated', seed, {}, 800);
+      expect(g.buildings.filter((b) => b.role === 'gatehouse')).toEqual([]);
+      // 800 m at 200 m: sixteen precincts, a car park each.
+      expect(g.buildings.filter((b) => b.role === 'garage').length).toBe(16);
+      const ring = g.buildings.filter((b) => b.rules[0]!.includes('ring'));
+      const points = g.buildings.filter((b) => b.rules[0]!.includes('Point block'));
+      expect(ring.length).toBeGreaterThan(80);
+      expect(points.length).toBeGreaterThan(16);
+      expect(ring.filter((b) => b.attached).length).toBeGreaterThan(10);
+      // Corridors of two carriageways, slip roads bowed into the corners where they cross.
+      expect(
+        g.network.streets.filter((s) => s.role === 'collector' && s.nodes.length === 3).length,
+      ).toBe(4);
+      expect(g.network.streets.some((s) => s.role === 'local')).toBe(true);
+    },
+  );
 });

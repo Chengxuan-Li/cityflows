@@ -10,7 +10,6 @@ import {
   dot,
   isSimple,
   left,
-  meet,
   minWidth,
   pointSegment,
   scale,
@@ -20,7 +19,15 @@ import {
   type Point,
 } from './geometry';
 import { namer, ROLES } from './network';
-import type { Block, BuildingRole, Context, Network, NetworkStreet, Plot, StreetRole } from './types';
+import type {
+  Block,
+  BuildingRole,
+  Context,
+  Network,
+  NetworkStreet,
+  Plot,
+  StreetRole,
+} from './types';
 
 /**
  * TASK-557: helpers shared by the superblock and the gated estate (`superblock.ts`, `gated.ts`).
@@ -49,7 +56,14 @@ const fmt = (m: number) => `${Math.round(m * 10) / 10} m`;
 
 /** A rectangle in the frame (u, n): a0..a1 along u, b0..b1 along n; counter-clockwise for
  * n = left(u). */
-export const rect = (u: Point, n: Point, a0: number, a1: number, b0: number, b1: number): Point[] => [
+export const rect = (
+  u: Point,
+  n: Point,
+  a0: number,
+  a1: number,
+  b0: number,
+  b1: number,
+): Point[] => [
   add(scale(u, a0), n, b0),
   add(scale(u, a1), n, b0),
   add(scale(u, a1), n, b1),
@@ -243,6 +257,8 @@ export interface BandRule {
   endClear: number;
   role: BuildingRole;
   rules: string[];
+  /** Whether a band runs on to the corner where two carrying sides meet (else both stop short). */
+  turnCorners?: boolean;
 }
 
 /**
@@ -273,7 +289,12 @@ export function bandsAlong(plot: Plot, block: Block, rule: BandRule, random: Ran
     const endAt = (other: number, otherFrom: Point, otherTo: Point) => {
       const v = unit(sub(otherTo, otherFrom));
       const convex = cross(other === k - 1 ? v : u, other === k - 1 ? u : v) > 0;
-      if (carries(other) && convex) return rule.setback + rule.depth + rule.gap;
+      // A carrying neighbour round a convex corner: the band ending there takes the corner (to
+      // the neighbour's setback) where the rule turns corners; the other stops short of it.
+      if (carries(other) && convex)
+        return rule.turnCorners && other === k + 1
+          ? rule.setback
+          : rule.setback + rule.depth + rule.gap;
       if (!convex) return rule.setback + rule.depth;
       return rule.endClear;
     };
@@ -293,7 +314,10 @@ export function bandsAlong(plot: Plot, block: Block, rule: BandRule, random: Ran
         ring: r,
         role: rule.role,
         attached: false,
-        rules: [...rule.rules, `${fmt(l)} × ${fmt(rule.depth)}, ${fmt(rule.setback)} behind the lot line`],
+        rules: [
+          ...rule.rules,
+          `${fmt(l)} × ${fmt(rule.depth)}, ${fmt(rule.setback)} behind the lot line`,
+        ],
       });
     }
   }
@@ -301,68 +325,126 @@ export function bandsAlong(plot: Plot, block: Block, rule: BandRule, random: Ran
 }
 
 /* ---------------------------------------------------------------------------------------------- */
-/* Estates: a grid of arterials, an estate road inside each square. */
+/* Estates: a grid of streets, an estate road inside each square. */
 
 export interface EstateSpec {
-  /** Arterial spacing, centreline to centreline. */
+  /** Grid spacing, centreline to centreline: one estate a square. */
   pitch: number;
-  /** The outer strip's width: from the arterial's lot line to the estate road's. */
+  /** The outer strip's width: from the street's lot line to the estate road's. */
   strip: number;
   /** The estate road's role (its clearance and tags). */
   road: StreetRole;
+  /** Every how many grid lines a corridor runs (counted from the area's edge); the lines between
+   * are single `minor` streets. 1: every line a corridor. */
+  every: number;
+  /** A corridor's two carriageways, centreline to centreline; 0: one road. */
+  median: number;
+  /** Each carriageway's role (one road's, where `median` is 0). */
+  carriageway: StreetRole;
+  /** The single streets between corridors. */
+  minor: StreetRole;
+  /** A slip road's legs where two corridors cross; 0: none. */
+  slip: number;
+  /** About how far apart the median opens between crossings, beside the gates; 0: at gates only. */
+  openings: number;
 }
 
 export interface Estate {
   centre: Point;
   /** The estate road's loop: its centreline's west, south, east and north. */
   loop: { x0: number; y0: number; x1: number; y1: number };
-  /** Where the gates' spurs run, east of the centre (the main gate south, the service gate north). */
+  /** Where the gates' spurs run (the main gate south, the service gate north). */
   southGate: number;
   northGate: number;
+  /** Where the spurs leave the streets south and north: the near carriageway's centreline. */
+  southStreet: number;
+  northStreet: number;
 }
 
-/** The estate road's centreline distance from the arterial's, the strip kept within what leaves an
- * inner ground at least 40 m across. */
-export function loopInset(spec: EstateSpec): number {
-  const arterial = ROLES.arterial.clearance,
-    road = ROLES[spec.road].clearance;
-  const most = spec.pitch / 2 - 20 - 2 * road - arterial;
-  return arterial + Math.max(0, Math.min(spec.strip, most)) + road;
+/** A grid line: where it runs, whether it is a corridor, and its carriageways' offsets. */
+interface Line {
+  at: number;
+  corridor: boolean;
+  /** Offsets of its carriageways from `at` (one where it is a single road or the area's edge). */
+  tracks: number[];
+  role: StreetRole;
 }
 
-/** The estates of the area: whole squares, centred, at least one. */
-export function estates(ctx: Context, spec: EstateSpec): Estate[] {
+function linesOf(ctx: Context, spec: EstateSpec): Line[] {
   const n = Math.max(1, Math.floor(ctx.sizeM / spec.pitch + 1e-6));
+  return Array.from({ length: n + 1 }, (_, k): Line => {
+    const at = (k - n / 2) * spec.pitch;
+    const corridor = k % Math.max(1, Math.round(spec.every)) === 0;
+    const m = corridor ? spec.median / 2 : 0;
+    // At the area's edge only the inner carriageway is laid.
+    const tracks = m === 0 ? [0] : k === 0 ? [m] : k === n ? [-m] : [-m, m];
+    return { at, corridor, tracks, role: corridor ? spec.carriageway : spec.minor };
+  });
+}
+
+/** From a line's centre to its lot line on one side (+1: east or north; -1: west or south). */
+function reachOf(line: Line, side: 1 | -1): number {
+  const near = side > 0 ? Math.max(...line.tracks) : Math.min(...line.tracks);
+  return side * near + ROLES[line.role].clearance;
+}
+
+/** The estate road's centreline distance from a line's lot line, the strip kept within what
+ * leaves an inner ground at least 40 m across. */
+function insetOf(spec: EstateSpec, lot: number): number {
+  const road = ROLES[spec.road].clearance;
+  const most = spec.pitch / 2 - 20 - 2 * road - lot;
+  return Math.max(0, Math.min(spec.strip, most)) + road;
+}
+
+/** The estates of the area: whole squares, centred, at least one. The gate across a street from
+ * another estate's lies opposite it, so the two share a junction. */
+export function estates(ctx: Context, spec: EstateSpec): Estate[] {
+  const lines = linesOf(ctx, spec);
+  const n = lines.length - 1;
   const random = ctx.random('estates');
-  const g = loopInset(spec);
   const half = spec.pitch / 2;
-  // A gate keeps 25 m of the loop's side clear of each corner (the corner plots, a guard house).
-  const reach = Math.max(0, half - g - 25);
+  // The gate on each west-east line, for each column: 25 m of the loop's side clear of its corners.
+  const gates = lines.map(() => Array.from({ length: n }, () => random.uniform(-0.6, 0.6)));
   const out: Estate[] = [];
   for (let j = 0; j < n; j++)
     for (let i = 0; i < n; i++) {
       const centre = { x: (i + 0.5 - n / 2) * spec.pitch, y: (j + 0.5 - n / 2) * spec.pitch };
+      const west = lines[i]!,
+        east = lines[i + 1]!,
+        south = lines[j]!,
+        north = lines[j + 1]!;
+      const x0 = west.at + reachOf(west, 1),
+        x1 = east.at - reachOf(east, -1);
+      const loop = {
+        x0: x0 + insetOf(spec, reachOf(west, 1)),
+        y0: south.at + reachOf(south, 1) + insetOf(spec, reachOf(south, 1)),
+        x1: x1 - insetOf(spec, reachOf(east, -1)),
+        y1: north.at - reachOf(north, -1) - insetOf(spec, reachOf(north, -1)),
+      };
+      const reach = Math.max(0, (loop.x1 - loop.x0) / 2 - 25);
+      const mid = (loop.x0 + loop.x1) / 2;
       out.push({
         centre,
-        loop: {
-          x0: centre.x - half + g,
-          y0: centre.y - half + g,
-          x1: centre.x + half - g,
-          y1: centre.y + half - g,
-        },
-        southGate: centre.x + Math.round(random.uniform(-0.6, 0.6) * reach),
-        northGate: centre.x + Math.round(random.uniform(-0.6, 0.6) * reach),
+        loop,
+        southGate: Math.round(mid + gates[j]![i]! * reach),
+        northGate: Math.round(mid + gates[j + 1]![i]! * reach),
+        southStreet: south.at + Math.max(...south.tracks),
+        northStreet: north.at + Math.min(...north.tracks),
       });
     }
+  void half;
   return out;
 }
 
-/** The arterial grid and each estate's road: its loop in two halves between the gates, and the
- * two gates' spurs. */
+/**
+ * The street grid and each estate's road: its loop in two halves between the gates, and the two
+ * gates' spurs. A corridor is two carriageways `median` apart, joined across the median where the
+ * gates face each other and about every `openings` between; slip roads cut the corners where
+ * corridors cross.
+ */
 export function estateNetwork(ctx: Context, spec: EstateSpec, suffix: string): Network {
   const list = estates(ctx, spec);
-  const n = Math.max(1, Math.floor(ctx.sizeM / spec.pitch + 1e-6));
-  const lines = Array.from({ length: n + 1 }, (_, k) => (k - n / 2) * spec.pitch);
+  const lines = linesOf(ctx, spec);
   const name = namer(ctx.random('names'));
   const points: Point[] = [];
   const index = new Map<string, number>();
@@ -375,20 +457,29 @@ export function estateNetwork(ctx: Context, spec: EstateSpec, suffix: string): N
     }
     return i;
   };
+  // A carriageway: vertical (x fixed) or west-east (y fixed), the extra stops along it.
+  interface Track {
+    vertical: boolean;
+    c: number;
+    line: Line;
+    stops: number[];
+  }
+  const tracks: Track[] = [];
+  for (const vertical of [true, false])
+    for (const line of lines)
+      for (const o of line.tracks) tracks.push({ vertical, c: line.at + o, line, stops: [] });
+  const across = (vertical: boolean) =>
+    tracks.filter((t) => t.vertical !== vertical).map((t) => t.c);
+  const trackAt = (vertical: boolean, c: number) =>
+    tracks.find((t) => t.vertical === vertical && Math.abs(t.c - c) < 1e-6);
   const streets: NetworkStreet[] = [];
   const half = spec.pitch / 2;
-  for (const x of lines)
-    streets.push({ role: 'arterial', nodes: lines.map((y) => at(x, y)), name: name(suffix) });
-  for (const y of lines) {
-    // A west-east arterial: its crossings and the gates that leave it.
-    const stops = new Set(lines);
-    for (const e of list) {
-      if (Math.abs(e.centre.y - half - y) < 1e-6) stops.add(e.southGate);
-      if (Math.abs(e.centre.y + half - y) < 1e-6) stops.add(e.northGate);
-    }
-    const xs = [...stops].sort((a, b) => a - b);
-    streets.push({ role: 'arterial', nodes: xs.map((x) => at(x, y)), name: name(suffix) });
-  }
+  const lo = lines[0]!.at,
+    hi = lines.at(-1)!.at;
+
+  // Gates: a spur from the near carriageway to the loop; where gates face each other across a
+  // corridor, the median opens between them.
+  const opened = new Map<Track, number[]>();
   for (const e of list) {
     const { x0, y0, x1, y1 } = e.loop;
     const road = name(' Garden Road');
@@ -397,9 +488,84 @@ export function estateNetwork(ctx: Context, spec: EstateSpec, suffix: string): N
     streets.push(
       { role: spec.road, nodes: [s, at(x0, y0), at(x0, y1), nGate], name: road },
       { role: spec.road, nodes: [s, at(x1, y0), at(x1, y1), nGate], name: road },
-      { role: spec.road, nodes: [at(e.southGate, e.centre.y - half), s], name: '' },
-      { role: spec.road, nodes: [at(e.northGate, e.centre.y + half), nGate], name: '' },
+      { role: spec.road, nodes: [at(e.southGate, e.southStreet), s], name: '' },
+      { role: spec.road, nodes: [at(e.northGate, e.northStreet), nGate], name: '' },
     );
+    for (const [c, x] of [
+      [e.southStreet, e.southGate],
+      [e.northStreet, e.northGate],
+    ] as const) {
+      const t = trackAt(false, c)!;
+      t.stops.push(x);
+      if (t.line.tracks.length === 2) opened.set(t, [...(opened.get(t) ?? []), x]);
+    }
+  }
+  // Median openings: at gates, and about every `openings` along the rest.
+  for (const vertical of [true, false])
+    for (const line of lines) {
+      if (line.tracks.length !== 2) continue;
+      const [a, b] = line.tracks.map((o) => trackAt(vertical, line.at + o)!) as [Track, Track];
+      const xs = new Set<number>([...(opened.get(a) ?? []), ...(opened.get(b) ?? [])]);
+      if (spec.openings > 0) {
+        const crossings = [...new Set(lines.map((l) => l.at))];
+        for (let k = 1; k < crossings.length; k++) {
+          const from = crossings[k - 1]! + spec.median,
+            to = crossings[k]! - spec.median;
+          const count = Math.round((to - from) / spec.openings) - 1;
+          for (let q = 1; q <= count; q++) {
+            const x = Math.round(from + ((to - from) * q) / (count + 1));
+            if ([...xs].some((g) => Math.abs(g - x) < 40)) continue;
+            xs.add(x);
+          }
+        }
+      }
+      for (const x of xs) {
+        a.stops.push(x);
+        b.stops.push(x);
+        const p = (t: Track) => (vertical ? at(t.c, x) : at(x, t.c));
+        streets.push({ role: line.role, nodes: [p(a), p(b)], name: '' });
+      }
+    }
+  // Slip roads where corridors cross: one across each corner of the crossing, from `slip` along
+  // one carriageway to `slip` along the other, bowed toward the corner, on the side away from the
+  // median.
+  if (spec.slip > 0)
+    for (const v of lines)
+      for (const h of lines) {
+        if (!v.corridor || !h.corridor) continue;
+        for (const sx of [-1, 1] as const)
+          for (const sy of [-1, 1] as const) {
+            const ox = sx > 0 ? Math.max(...v.tracks) : Math.min(...v.tracks),
+              oy = sy > 0 ? Math.max(...h.tracks) : Math.min(...h.tracks);
+            // Only where two whole corridors cross, not on the area's edge.
+            if (v.tracks.length !== 2 || h.tracks.length !== 2) continue;
+            const x = v.at + ox,
+              y = h.at + oy;
+            const ax = x + sx * spec.slip,
+              by = y + sy * spec.slip;
+            if (ax < lo || ax > hi || by < lo || by > hi) continue;
+            if (Math.abs(ax - v.at) > half - 30 || Math.abs(by - h.at) > half - 30) continue;
+            trackAt(false, y)!.stops.push(ax);
+            trackAt(true, x)!.stops.push(by);
+            // Curved toward the corner: its middle 0.4 of the way from the chord to the corner.
+            const mx = (ax + x) / 2 + 0.4 * (x - (ax + x) / 2),
+              my = (y + by) / 2 + 0.4 * (y - (y + by) / 2);
+            streets.push({ role: v.role, nodes: [at(ax, y), at(mx, my), at(x, by)], name: '' });
+          }
+      }
+  // The carriageways, each from the first track across it to the last.
+  const named = new Map<string, string>();
+  for (const t of tracks) {
+    const key = `${t.vertical}:${t.line.at}`;
+    const others = across(t.vertical);
+    const ds = [...new Set([...others, ...t.stops])].sort((p, q) => p - q);
+    const from = Math.min(...others),
+      to = Math.max(...others);
+    const nodes = ds
+      .filter((d) => d >= from - 1e-6 && d <= to + 1e-6)
+      .map((d) => (t.vertical ? at(t.c, d) : at(d, t.c)));
+    if (!named.has(key)) named.set(key, name(suffix));
+    streets.push({ role: t.line.role, nodes, name: named.get(key)! });
   }
   return { points, streets };
 }

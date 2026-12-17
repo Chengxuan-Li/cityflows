@@ -4,7 +4,10 @@ import {
   boxOf,
   cleanRing,
   left,
+  dot,
   meet,
+  orientedBox,
+  ringSegment,
   sub,
   unit,
   type Point,
@@ -56,6 +59,10 @@ const THROUGH: StreetRole = 'collector';
 /** On a calmed street the building line stays where the 20 m street had it. */
 const CALMED_SETBACK_M = ROLES[THROUGH].clearance - ROLES[CALMED].clearance;
 const MICRO_ROAD: StreetRole = 'alley';
+/** The light well left in the middle of a block whose interior is built over. */
+const LIGHT_WELL_M = 14;
+/** A passatge: a narrow street, 13 m between facades, built to its line. */
+const PASSATGE: StreetRole = 'street';
 
 const fmt = (m: number) => `${Math.round(m * 10) / 10} m`;
 
@@ -63,9 +70,47 @@ const microSpec = (ctx: Context): EstateSpec => ({
   pitch: ctx.params.superblockSize!,
   strip: ctx.params.strip!,
   road: MICRO_ROAD,
+  every: 1,
+  median: ctx.params.median!,
+  carriageway: 'collector',
+  minor: 'local',
+  slip: 0,
+  openings: ctx.params.openings!,
 });
 
-/** The Cerdà grid, its superillas' inner streets calmed. */
+/** A block's passatge: a narrow street through its middle (or into it, a dead end). */
+interface Passatge {
+  /** The grid cell (column, row). */
+  i: number;
+  j: number;
+  /** Runs north-south (between the cell's south and north streets) or east-west. */
+  northSouth: boolean;
+  /** Where it crosses the cell, a share of the pitch from the west or south street. */
+  at: number;
+  /** A dead end: from the first street, `reach` of the way across. */
+  deadEnd: boolean;
+  reach: number;
+}
+
+/** Which blocks get a passatge: a share of them, each with its own draw. */
+function passatges(ctx: Context, n: number): Passatge[] {
+  const p = ctx.params;
+  const random = ctx.random('passatges');
+  const out: Passatge[] = [];
+  for (let j = 0; j < n; j++)
+    for (let i = 0; i < n; i++) {
+      const has = random.next() < p.passatgeShare!;
+      const northSouth = random.next() < 0.5;
+      const at = Math.round(random.uniform(0.45, 0.55) * 100) / 100;
+      const deadEnd = random.next() < p.deadEndShare!;
+      const reach = Math.round(random.uniform(0.45, 0.6) * 100) / 100;
+      if (has) out.push({ i, j, northSouth, at, deadEnd, reach });
+    }
+  return out;
+}
+
+/** The Cerdà grid, its superillas' inner streets calmed, a share of its blocks crossed by a
+ * passatge. */
 function superillaStreets(ctx: Context): Network {
   const p = ctx.params;
   const pitch = p.blockPitch!;
@@ -81,7 +126,7 @@ function superillaStreets(ctx: Context): Network {
   const points: Point[] = [];
   const index = new Map<string, number>();
   const at = (x: number, y: number) => {
-    const key = `${x},${y}`;
+    const key = `${x.toFixed(3)},${y.toFixed(3)}`;
     let i = index.get(key);
     if (i === undefined) {
       i = points.push({ x, y }) - 1;
@@ -89,47 +134,70 @@ function superillaStreets(ctx: Context): Network {
     }
     return i;
   };
+  const cuts = passatges(ctx, n);
+  // Where passatges leave each line: extra stops on it, by line (vertical lines by x index).
+  const stops = new Map<string, number[]>();
+  const addStop = (vertical: boolean, line: number, d: number) => {
+    const key = `${vertical ? 'v' : 'h'}${line}`;
+    stops.set(key, [...(stops.get(key) ?? []), d]);
+  };
   const streets: NetworkStreet[] = [];
+  for (const c of cuts) {
+    // A north-south passatge leaves the cell's south (and north) street, a horizontal line.
+    const along = c.northSouth ? coords[c.i]! + c.at * pitch : coords[c.j]! + c.at * pitch;
+    const from = c.northSouth ? coords[c.j]! : coords[c.i]!;
+    const to = from + (c.deadEnd ? c.reach : 1) * pitch;
+    addStop(!c.northSouth, c.northSouth ? c.j : c.i, along);
+    if (!c.deadEnd) addStop(!c.northSouth, (c.northSouth ? c.j : c.i) + 1, along);
+    const node = (d: number) => (c.northSouth ? at(along, d) : at(d, along));
+    streets.push({ role: PASSATGE, nodes: [node(from), node(to)], name: name(' Passatge') });
+  }
   for (const vertical of [true, false])
     for (const [i, c] of coords.entries()) {
       const title = name(' Carrer');
       // Pieces of the line between crossings, calmed inside a superilla.
-      const roleOf = (j: number): StreetRole =>
-        p.calmed === 1 && interior(i) && j >= offset && j < end ? CALMED : THROUGH;
-      let run: number[] = [];
-      let role = roleOf(0);
-      const flush = () => {
-        if (run.length > 1) streets.push({ role, nodes: run, name: title });
+      const roleOf = (d: number): StreetRole => {
+        const j = Math.min(n - 1, Math.floor((d - coords[0]!) / pitch + 1e-9));
+        return p.calmed === 1 && interior(i) && j >= offset && j < end ? CALMED : THROUGH;
       };
-      for (const [j, d] of coords.entries()) {
+      const ds = [
+        ...new Set([...coords, ...(stops.get(`${vertical ? 'v' : 'h'}${i}`) ?? [])]),
+      ].sort((a, b) => a - b);
+      let run: number[] = [];
+      let role = roleOf((ds[0]! + ds[1]!) / 2);
+      for (const [k, d] of ds.entries()) {
         const node = vertical ? at(c, d) : at(d, c);
-        if (j > 0 && j < n && roleOf(j) !== role) {
-          run.push(node);
-          flush();
-          run = [node];
-          role = roleOf(j);
-          continue;
-        }
         run.push(node);
+        if (k + 1 < ds.length) {
+          const next = roleOf((d + ds[k + 1]!) / 2);
+          if (next !== role) {
+            streets.push({ role, nodes: run, name: title });
+            run = [node];
+            role = next;
+          }
+        }
       }
-      flush();
+      if (run.length > 1) streets.push({ role, nodes: run, name: title });
     }
   return { points, streets };
 }
 
 /**
  * A corner plot's building: a band turning the corner, each arm behind its own street's setback,
- * its corner cut by `chamfer` along both building lines where the lot is chamfered.
+ * its corner cut by `chamfer` along both building lines where the lot is chamfered; divided into
+ * the corner house and a house on each arm where the arms are long enough.
  */
 function cornerBand(
   plot: Plot,
   block: Block,
-  setbackOf: (role: StreetRole) => number,
+  setbackOf: (role: StreetRole, a: Point, b: Point) => number,
   depth: number,
   chamfer: number,
-): Draft | null {
+  interior: boolean,
+  frontage: number,
+): Draft[] {
   const f = plot.front;
-  if (!f || f.length < 3) return null;
+  if (!f || f.length < 3) return [];
   const a = f[0]!,
     c = f.at(-1)!;
   const u0 = unit(sub(f[1]!, a)),
@@ -138,13 +206,13 @@ function cornerBand(
     n1 = left(u1);
   const r0 = sideRole(block, a, f[1]!) ?? THROUGH,
     r1 = sideRole(block, f.at(-2)!, c) ?? THROUGH;
-  const s0 = setbackOf(r0),
-    s1 = setbackOf(r1);
+  const s0 = setbackOf(r0, a, f[1]!),
+    s1 = setbackOf(r1, f.at(-2)!, c);
   const cut = f.length >= 4 ? chamfer : 0;
   for (const d of [depth, depth * 0.85, depth * 0.7]) {
     const near = meet(add(a, n0, s0), u0, add(c, n1, s1), u1);
     const far = meet(add(a, n0, s0 + d), u0, add(c, n1, s1 + d), u1);
-    if (!near || !far) return null;
+    if (!near || !far) return [];
     const corner = cut > 0 ? [add(near, u0, -cut), add(near, u1, cut)] : [near];
     const ring = cleanRing([
       add(a, n0, s0),
@@ -155,37 +223,130 @@ function cornerBand(
       add(a, n0, s0 + d),
     ]);
     if (!fits(ring, plot)) continue;
-    return {
+    const head = [
+      s0 > 0 || s1 > 0
+        ? `On the old building line: ${fmt(Math.max(s0, s1))} behind a calmed street's lot line`
+        : 'On the build-to line',
+    ];
+    const whole: Draft = {
       plot: plot.id,
       ring,
       role: 'apartments',
       attached: true,
       rules: [
-        s0 > 0 || s1 > 0
-          ? `On the old building line: ${fmt(Math.max(s0, s1))} behind a calmed street's lot line`
-          : 'On the build-to line',
+        ...head,
         cut > 0 ? `Corner cut by the ${fmt(cut)} chamfer (xamfrà)` : 'Square corner',
         `Attached, turning the corner, ${fmt(d)} deep`,
       ],
     };
+    // Arms longer than a narrow house: the corner house on the chamfer and a house on each arm,
+    // as the Eixample's corners are divided.
+    const a1 = add(a, n0, s0),
+      a2 = add(a, n0, s0 + d),
+      c1 = add(c, n1, s1),
+      c2 = add(c, n1, s1 + d);
+    const t0 = dot(sub(far, a2), u0),
+      t1 = dot(sub(c2, far), u1);
+    // Behind the band, the corner plot's back, where the block's interior is built over.
+    const back = plot.back?.[0];
+    const rear: Draft[] = [];
+    if (interior && back) {
+      const r = cleanRing([a2, far, c2, back]);
+      if (fits(r, plot))
+        rear.push({
+          plot: plot.id,
+          ring: r,
+          role: 'workshop',
+          attached: true,
+          rules: ["The block's interior built over: one storey behind the corner houses"],
+        });
+    }
+    if (t0 < 6 || t1 < 6) return [whole, ...rear];
+    const p0 = add(a1, u0, t0),
+      p1 = add(c1, u1, -t1);
+    // Each arm cut into houses of about the plots' frontage.
+    const arm = (from: Point, back: Point, u: Point, t: number) => {
+      const k = Math.max(1, Math.round(t / frontage));
+      return Array.from({ length: k }, (_, i) => ({
+        ring: [
+          add(from, u, (t * i) / k),
+          add(from, u, (t * (i + 1)) / k),
+          add(back, u, (t * (i + 1)) / k),
+          add(back, u, (t * i) / k),
+        ],
+        what: `House on the corner's arm, ${fmt(t / k)} wide`,
+      }));
+    };
+    const pieces = [
+      ...arm(a1, a2, u0, t0),
+      {
+        ring: [p0, ...corner, p1, far],
+        what: cut > 0 ? 'Corner house on the chamfer (xamfrà)' : 'Corner house',
+      },
+      ...arm(p1, far, u1, t1),
+    ].map(({ ring: r, what }) => ({ ring: cleanRing(r), what }));
+    if (!pieces.every((x) => fits(x.ring, plot))) return [whole, ...rear];
+    return [
+      ...pieces.map(({ ring: r, what }) => ({
+        plot: plot.id,
+        ring: r,
+        role: 'apartments' as const,
+        attached: true,
+        rules: [...head, what, `Attached, ${fmt(d)} deep`],
+      })),
+      ...rear,
+    ];
   }
-  return null;
+  return [];
 }
+
+/** Whether a whole block's interior is built over (workshops, stores, garages on the ground
+ * floor), its own draw; else its interior is an open garden. Half blocks beside a passatge are
+ * built back to back either way. */
+const interiorBuilt = (ctx: Context, block: Block) =>
+  // A whole block only: its lot the chamfered square, eight corners (not one a passatge ends in).
+  (block.lot?.length ?? 0) <= 8 &&
+  ctx.random(`interior:${block.id}`).next() < ctx.params.interiorBuilt!;
 
 function superillaFootprints(ctx: Context, plot: Plot, block: Block): Draft[] {
   const p = ctx.params;
-  const setbackOf = (role: StreetRole) => (role === CALMED ? CALMED_SETBACK_M : 0);
+  // On a calmed street the facade keeps the 20 m street's building line, measured from the
+  // centreline (the lot line can stand further back where a passatge leaves the junction).
+  const setbackOf = (role: StreetRole, a: Point, b: Point) => {
+    if (role !== CALMED) return 0;
+    const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+    return Math.max(0, ROLES[THROUGH].clearance - ringSegment(block.face, mid, mid));
+  };
   if (plot.kind === 'corner') {
-    const depth = Math.min(p.buildingDepth!, plot.depth - CALMED_SETBACK_M - 2);
-    const b = cornerBand(plot, block, setbackOf, depth, p.chamfer!);
-    return b ? [b] : [];
+    const full = plot.depth - CALMED_SETBACK_M <= p.buildingDepth! + 6;
+    const depth = full
+      ? plot.depth - CALMED_SETBACK_M
+      : Math.min(p.buildingDepth!, plot.depth - CALMED_SETBACK_M - 2);
+    return cornerBand(
+      plot,
+      block,
+      setbackOf,
+      depth,
+      p.chamfer!,
+      !full && interiorBuilt(ctx, block),
+      (p.frontageMin! + p.frontageMax!) / 2,
+    );
   }
-  const s = setbackOf(plot.frontRole ?? THROUGH);
-  const depth = Math.min(p.buildingDepth!, plot.depth - s - 2);
+  const f = plot.front ?? [];
+  const s = f.length >= 2 ? setbackOf(plot.frontRole ?? THROUGH, f[0]!, f[1]!) : 0;
+  // A plot hardly deeper than the building (back to back) is built to its back line.
+  const full = plot.depth - s <= p.buildingDepth! + 6;
+  const depth = full ? plot.depth - s : Math.min(p.buildingDepth!, plot.depth - s - 2);
   const b = attached(plot, s, depth, 'apartments');
   if (!b) return [];
   if (s > 0) b.rules[0] = `On the old building line: ${fmt(s)} behind the calmed street's lot line`;
-  return [b];
+  if (full) b.rules.push("Back to back: built to the plot's back line, no yard");
+  if (full || !interiorBuilt(ctx, block)) return [b];
+  // The block's interior built over: a one-storey workshop from the house's back to the plot's.
+  const rear = attached(plot, s + depth, plot.depth - s - depth, 'workshop');
+  if (!rear) return [b];
+  rear.rules = ["The block's interior built over: one storey from the house's back to the plot's"];
+  return [b, rear];
 }
 
 /** The tallest slab, metres: the height the rows' sun spacing is measured from. */
@@ -202,14 +363,14 @@ function microFootprints(ctx: Context, plot: Plot, block: Block): Draft[] {
       plot,
       block,
       {
-        roles: ['arterial'],
-        setback: 8,
+        roles: ['arterial', 'collector'],
+        setback: 15,
         depth: p.slabDepth!,
         length,
         gap: fire,
         endClear: 12,
         role: 'slab',
-        rules: ['Slab lining the arterial, 8 m behind its lot line', `Ends ${fmt(fire)} apart`],
+        rules: ['Slab lining the avenue, 15 m behind its lot line', `Ends ${fmt(fire)} apart`],
       },
       random,
     );
@@ -223,18 +384,28 @@ function microFootprints(ctx: Context, plot: Plot, block: Block): Draft[] {
   const mid = { x: (b.minX + b.maxX) / 2, y: (b.minY + b.maxY) / 2 };
   const out: Draft[] = [];
   const keepOut: Point[][] = [];
-  const school = box(mid.x - 30, mid.y - 8, mid.x + 30, mid.y + 8);
-  if (fits(school, plot) && b.maxX - b.minX > 140 && b.maxY - b.minY > 120) {
-    keepOut.push(box(mid.x - 50, mid.y - 30, mid.x + 50, mid.y + 30));
+  // Its site about 1.5 ha (SNiP 2.07.01-89: 2-2.5 ha for a school of 1,176 pupils, less in the
+  // 1960s plans), the yard and sports ground round the building.
+  const school = box(mid.x - 35, mid.y - 9, mid.x + 35, mid.y + 9);
+  const site = { x: Math.min(140, b.maxX - b.minX - 80), y: Math.min(110, b.maxY - b.minY - 80) };
+  if (fits(school, plot) && site.x >= 90 && site.y >= 50) {
+    keepOut.push(
+      box(mid.x - site.x / 2, mid.y - site.y / 2, mid.x + site.x / 2, mid.y + site.y / 2),
+    );
     out.push({
       plot: plot.id,
       ring: school,
       role: 'school',
       attached: false,
-      rules: ['The school in the middle of the microdistrict, its yard round it', '60 m × 16 m'],
+      rules: ['The school in the middle of the microdistrict, its grounds round it', '70 m × 18 m'],
     });
   }
-  for (const ring of packRows(ground, { length, depth: p.slabDepth!, rowGap: sun, endGap: fire }, random, keepOut))
+  for (const ring of packRows(
+    ground,
+    { length, depth: p.slabDepth!, rowGap: sun, endGap: fire },
+    random,
+    keepOut,
+  ))
     if (fits(ring, plot))
       out.push({
         plot: plot.id,
@@ -271,10 +442,20 @@ export const superblock: Morphology = {
       'Eixample courtyards; superilla plazas with planters; microdistrict lawns, a school in the middle',
   },
   params: [
-    { key: 'variant', label: 'Microdistrict (not the superilla)', min: 0, max: 1, step: 1, toggle: true },
+    {
+      key: 'variant',
+      label: 'Microdistrict (not the superilla)',
+      min: 0,
+      max: 1,
+      step: 1,
+      toggle: true,
+    },
     { key: 'blockPitch', label: 'Block pitch', min: 90, max: 200, step: 0.1, unit: ' m' },
     { key: 'blocksPerSuperilla', label: 'Blocks a superilla side', min: 2, max: 4, step: 1 },
     { key: 'calmed', label: 'Inner streets calmed', min: 0, max: 1, step: 1, toggle: true },
+    { key: 'passatgeShare', label: 'Blocks with a passatge', min: 0, max: 1, step: 0.05 },
+    { key: 'deadEndShare', label: 'Passatges ending inside', min: 0, max: 1, step: 0.05 },
+    { key: 'interiorBuilt', label: 'Block interiors built over', min: 0, max: 1, step: 0.05 },
     { key: 'chamfer', label: 'Corner chamfer', min: 0, max: 20, step: 0.5, unit: ' m' },
     { key: 'frontageMin', label: 'Plot frontage from', min: 6, max: 40, step: 0.5, unit: ' m' },
     { key: 'frontageMax', label: 'Plot frontage to', min: 6, max: 60, step: 0.5, unit: ' m' },
@@ -283,12 +464,70 @@ export const superblock: Morphology = {
     { key: 'minLevels', label: 'Storeys from (superilla)', min: 1, max: 20, step: 1 },
     { key: 'maxLevels', label: 'Storeys to (superilla)', min: 1, max: 20, step: 1 },
     { key: 'treeSpacing', label: 'Street trees every', min: 5, max: 30, step: 0.5, unit: ' m' },
-    { key: 'superblockSize', label: 'Microdistrict: arterial spacing', min: 250, max: 600, step: 10, unit: ' m' },
-    { key: 'strip', label: 'Microdistrict: strip along the arterials', min: 15, max: 80, step: 1, unit: ' m' },
-    { key: 'slabDepth', label: 'Microdistrict: slab depth', min: 10, max: 16, step: 0.5, unit: ' m' },
-    { key: 'slabMin', label: 'Microdistrict: slab length from', min: 24, max: 150, step: 1, unit: ' m' },
-    { key: 'slabMax', label: 'Microdistrict: slab length to', min: 24, max: 200, step: 1, unit: ' m' },
-    { key: 'blockGap', label: 'Microdistrict: gap between slab ends', min: 6, max: 40, step: 1, unit: ' m' },
+    {
+      key: 'superblockSize',
+      label: 'Microdistrict: arterial spacing',
+      min: 250,
+      max: 600,
+      step: 10,
+      unit: ' m',
+    },
+    {
+      key: 'median',
+      label: 'Microdistrict: carriageways apart',
+      min: 0,
+      max: 40,
+      step: 1,
+      unit: ' m',
+    },
+    {
+      key: 'openings',
+      label: 'Microdistrict: median openings every',
+      min: 0,
+      max: 400,
+      step: 10,
+      unit: ' m',
+    },
+    {
+      key: 'strip',
+      label: 'Microdistrict: strip along the arterials',
+      min: 15,
+      max: 80,
+      step: 1,
+      unit: ' m',
+    },
+    {
+      key: 'slabDepth',
+      label: 'Microdistrict: slab depth',
+      min: 10,
+      max: 16,
+      step: 0.5,
+      unit: ' m',
+    },
+    {
+      key: 'slabMin',
+      label: 'Microdistrict: slab length from',
+      min: 24,
+      max: 150,
+      step: 1,
+      unit: ' m',
+    },
+    {
+      key: 'slabMax',
+      label: 'Microdistrict: slab length to',
+      min: 24,
+      max: 200,
+      step: 1,
+      unit: ' m',
+    },
+    {
+      key: 'blockGap',
+      label: 'Microdistrict: gap between slab ends',
+      min: 6,
+      max: 40,
+      step: 1,
+      unit: ' m',
+    },
     { key: 'sunRatio', label: 'Microdistrict: row spacing (× height)', min: 0, max: 3, step: 0.05 },
   ],
   defaults: {
@@ -296,29 +535,35 @@ export const superblock: Morphology = {
     blockPitch: 133.3,
     blocksPerSuperilla: 3,
     calmed: 1,
+    passatgeShare: 0.6,
+    deadEndShare: 0.35,
+    interiorBuilt: 0.3,
     chamfer: 15,
-    frontageMin: 14,
-    frontageMax: 22,
-    plotDepth: 36,
+    frontageMin: 9,
+    frontageMax: 13,
+    plotDepth: 28,
     buildingDepth: 24,
     minLevels: 5,
     maxLevels: 8,
-    treeSpacing: 9,
+    treeSpacing: 5.5,
     superblockSize: 400,
+    median: 28,
+    openings: 110,
     strip: 40,
     slabDepth: 12,
-    slabMin: 60,
-    slabMax: 110,
-    blockGap: 15,
-    sunRatio: 1.5,
+    slabMin: 45,
+    slabMax: 65,
+    blockGap: 18,
+    sunRatio: 2,
   },
   presets: {
     'Superilla (Barcelona)': {},
     'Eixample, not calmed': { calmed: 0 },
-    'Microdistrict (Soviet)': { variant: 1 },
+    Microdistrict: { variant: 1 },
     'Work-unit superblock (China)': {
       variant: 1,
       superblockSize: 300,
+      median: 0,
       strip: 25,
       chamfer: 0,
       slabMin: 40,
@@ -347,6 +592,18 @@ export const superblock: Morphology = {
       levels: [5, 8],
       built: [1870, 1935],
     },
+    workshop: {
+      tags: {
+        building: { commercial: 3, retail: 2, industrial: 1, yes: 2 },
+        'roof:shape': { flat: 1 },
+        'roof:material': { '-': 3, gravel: 1, concrete: 1 },
+        'roof:colour': { '-': 3, '#8f8a82': 1 },
+        'building:material': { plaster: 3, brick: 2, concrete: 1 },
+        'building:colour': { '-': 3, '#d9c3a0': 1, '#c9b8a0': 1 },
+      },
+      levels: [1, 1],
+      built: [1890, 1970],
+    },
     slab: {
       tags: {
         building: { apartments: 9, residential: 1 },
@@ -356,7 +613,7 @@ export const superblock: Morphology = {
         'building:material': { concrete: 6, brick: 3, plaster: 1 },
         'building:colour': { '-': 2, '#c9c5bd': 3, '#d8d2c4': 3, '#b9b2a6': 2, '#e2dccd': 2 },
       },
-      levels: [5, 9],
+      levels: [4, 5],
       built: [1960, 1990],
     },
     school: {
@@ -384,14 +641,29 @@ export const superblock: Morphology = {
         hi = Math.max(p.frontageMin!, p.frontageMax!);
       return blocks.map((b): Zoning => {
         if (!b.lot) return { use: 'none', subdivision: { kind: 'none' } };
-        if (p.variant === 1) return { use: 'perimeter', subdivision: { kind: 'whole' } };
+        if (p.variant === 1)
+          // A corridor's median is planted, not built.
+          return orientedBox(b.lot).width < 20
+            ? { use: 'none', subdivision: { kind: 'none' } }
+            : { use: 'perimeter', subdivision: { kind: 'whole' } };
+        // A block too narrow for two plot depths and a yard (a half block beside a passatge) is
+        // built back to back: its plots meet in its middle.
+        // A whole block whose interior is built over has plots running nearly to its middle,
+        // round a light well (pati de llums) LIGHT_WELL_M across.
+        const width = orientedBox(b.lot).width;
+        const depth =
+          width < 2 * p.plotDepth! + 12
+            ? width / 2 - 0.05
+            : interiorBuilt(ctx, b)
+              ? (width - LIGHT_WELL_M) / 2
+              : p.plotDepth!;
         return {
           use: 'perimeter',
           subdivision: {
             kind: 'perimeter',
-            depth: p.plotDepth!,
+            depth,
             frontage: [lo, hi],
-            fronting: [THROUGH, CALMED],
+            fronting: [THROUGH, CALMED, PASSATGE],
           },
         };
       });

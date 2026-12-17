@@ -9,11 +9,11 @@ import { limit } from '../timeouts';
 
 const CASES: [MorphologyId, string][] = [
   ['superblock', 'Superilla (Barcelona)'],
-  ['superblock', 'Microdistrict (Soviet)'],
+  ['superblock', 'Microdistrict'],
   ['superblock', 'Work-unit superblock (China)'],
   ['gated', 'Chinese xiaoqu'],
   ['gated', 'Singapore condominium'],
-  ['gated', 'HDB-like estate'],
+  ['gated', 'HDB precinct (Singapore)'],
 ];
 
 test.each(CASES)(
