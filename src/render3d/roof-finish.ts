@@ -317,11 +317,15 @@ export function terraceFinish(ring: readonly { x: number; y: number }[], seed: n
  * never the pale membrane. TASK-552: in the colours they read in, not only as named: a flat roof
  * faces the sun squarely, and the Model city's high-range sun and warm grade lift a mid grey on
  * it to a light tan (0x7f7b75 drew as #9e8774 in sunshine, as light as the pavement). Dark basalt
- * chippings and cool dark greys read mid and dark grey there; bitumen stays the darkest. */
+ * chippings and cool dark greys read mid and dark grey there; bitumen stays the darkest. TASK-555:
+ * still warm grey to the owner (luma 90 to 110, red over blue); the grade and tone curve warm a
+ * grey by about 25 in red less blue, so the inputs lean blue and dark: they draw neutral cool
+ * dark grey (luma 55 to 67) and near black (bitumen 36 to 45), under the tiled and flat roofs
+ * around them (85 to 185) in every Model city preset. */
 const penthouseRoofs: Partial<Record<FinishName, readonly number[]>> = {
-  gravel: [0x5d6064, 0x63666a, 0x585b5f],
-  bitumen: [0x44474b, 0x4a4d51],
-  membrane: [0x50555b, 0x4b5056],
+  gravel: [0x344152, 0x384556, 0x313e4f],
+  bitumen: [0x252e3f, 0x293243],
+  membrane: [0x2e3b4d, 0x2b384a],
 };
 export function penthouseRoofFinish(region: RoofRegion, seed: number, areaM2: number): RoofFinish {
   const green = greenRoofOf({ roof: undefined }, Math.max(areaM2, 60), 'modern', region, seed + 7);
