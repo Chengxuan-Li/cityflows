@@ -55,6 +55,31 @@ if (import.meta.env.DEV || import.meta.env.MODE === 'test') {
       while (useAppStore.getState().busy) await new Promise((resolve) => setTimeout(resolve, 10));
       await useAppStore.getState().loadProject({ city: result.city, scenarios: [scenario] });
     },
+    openOsm: async (xml, bbox, name) => {
+      const [{ importOsm }, { defaultScenario }] = await Promise.all([
+        import('./importers/osm'),
+        import('./fixtures/scenarios'),
+      ]);
+      const result = importOsm(xml, { importerVersion: '1', bbox, context: true, terrain: false });
+      if (!result.ok) throw new Error(JSON.stringify(result.diagnostics.slice(-3)));
+      result.city.name = name;
+      const scenario = defaultScenario('grid5x5');
+      scenario.id = 'reference';
+      scenario.name = name;
+      scenario.demand.personsPerResident = 0;
+      while (useAppStore.getState().busy) await new Promise((resolve) => setTimeout(resolve, 10));
+      await useAppStore.getState().loadProject({ city: result.city, scenarios: [scenario] });
+      while (useAppStore.getState().opening)
+        await new Promise((resolve) => setTimeout(resolve, 30));
+    },
+    setModelStyle: (fields) =>
+      Promise.all([import('./ui/lighting-store'), import('./render/lighting')]).then(
+        ([{ useVisual }, { parseVisual, restyle }]) => {
+          const { visual, quality } = useVisual.getState();
+          const model = visual.style === 'model' ? visual : restyle(visual, 'model', quality);
+          useVisual.setState({ visual: parseVisual({ ...model, ...fields, style: 'model' }) });
+        },
+      ),
   };
 }
 
