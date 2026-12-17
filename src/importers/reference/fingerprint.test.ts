@@ -178,7 +178,6 @@ describe('tessellation and shapes (TASK-562)', () => {
 describe('targets (TASK-562)', () => {
   const fake = (coverage: number, area: number) => ({
     version: 1 as const,
-    bbox: [0, 0, 1, 1] as Bbox,
     areaKm2: 1,
     scalars: { 'building.groundCoverage': coverage },
     distributions: {

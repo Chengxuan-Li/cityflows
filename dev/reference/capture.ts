@@ -21,11 +21,13 @@ import { compareFingerprint, type Targets } from '../../src/importers/reference/
 //
 //   <out>/<series>/figure-ground.png  buildings black on white, plan view, 0.5 m a pixel
 //                  map2d.png          the app's 2D map, 1 m a pixel, the study square
-//                  oblique-a.png      the 3D view, Model city, pitch 40°, bearing 30°, 2 px/m
+//                  oblique-a.png      the 3D view, Model city, pitch 60°, bearing 30°, 7 px/m at
+//                                     the centre: the town's inside only, never its edge
 //                  oblique-b.png      the same from bearing 210°
 //                  street.png         the 3D view from 1.7 m on a typical street that runs on 60 m
 //                                     inside the square, the eye 10 m in from a vertex (clear of the
-//                                     junction), looking level along it
+//                                     junction), looking level along it, the line of sight inside
+//                                     the square for 150 m where any street allows
 //                  fingerprint.json   src/importers/reference/fingerprint.ts over the study square
 //                  meta.json          source, morphology, seed, bbox, cameras, light; a generated
 //                                     town's check against its morphology's targets
@@ -53,10 +55,15 @@ const sheet = args.includes('--sheet');
 
 export const FIGURE_GROUND_M_PER_PX = 0.5;
 export const MAP2D_M_PER_PX = 1;
-const OBLIQUE = { pitch: 40, zoom: 2, bearings: { a: 30, b: 210 } };
+// Steep and close enough that the frame's ground (about 110 m behind the centre to 135 m beyond it,
+// 165 m either side at the far edge) lies inside the smallest square (500 m): the frame shows the
+// town's inside only, never its edge or the field round a generated town (TASK-563's judge read the
+// edge as a giveaway). `edgeInFrame` in meta.json records a check of every series.
+const OBLIQUE = { pitch: 60, zoom: 7, bearings: { a: 30, b: 210 } };
 // The target is `lookM` ahead: the 3D view's near plane is a tenth of the distance to its target,
 // and the ground 4 m in front of the eye must stay in it.
-const STREET = { eyeHeightM: 1.7, backM: 10, aheadM: 60, lookM: 15 };
+// `sightM`: the eye's line of sight stays inside the square at least this far (else the longest).
+const STREET = { eyeHeightM: 1.7, backM: 10, aheadM: 60, lookM: 15, sightM: 150 };
 const LIGHT = {
   mode: 'fixed' as const,
   date: '2026-06-21',
@@ -220,7 +227,7 @@ function typicalStreet(data: OsmData, bbox: Bbox) {
             Math.hypot(w.points[i]!.x - w.points[i - 1]!.x, w.points[i]!.y - w.points[i - 1]!.y),
         );
   const cls = [...length].sort((a, b) => b[1] - a[1])[0]?.[0];
-  let best: { eye: Vec2; target: Vec2; d: number; cls: string } | null = null;
+  let best: { eye: Vec2; target: Vec2; d: number; sight: number; cls: string } | null = null;
   for (const w of ways) {
     if (w.cls !== cls) continue;
     for (const pts of [w.points, [...w.points].reverse()])
@@ -248,14 +255,24 @@ function typicalStreet(data: OsmData, bbox: Bbox) {
           k++;
         }
         if (!target || !within(target)) continue;
+        const from = along(pts.slice(i), STREET.backM),
+          to = along(pts.slice(i), STREET.backM + STREET.lookM);
+        // How far the line of sight runs inside the square.
+        const len = Math.hypot(to.x - from.x, to.y - from.y) || 1;
+        const ux = (to.x - from.x) / len,
+          uy = (to.y - from.y) / len;
+        let sight = 0;
+        while (
+          sight < STREET.sightM &&
+          within({ x: from.x + ux * (sight + 5), y: from.y + uy * (sight + 5) })
+        )
+          sight += 5;
         const d = Math.hypot(eye.x - centre.x, eye.y - centre.y);
-        if (!best || d < best.d)
-          best = {
-            eye: along(pts.slice(i), STREET.backM),
-            target: along(pts.slice(i), STREET.backM + STREET.lookM),
-            d,
-            cls: cls!,
-          };
+        const better =
+          !best ||
+          Math.min(sight, STREET.sightM) > Math.min(best.sight, STREET.sightM) ||
+          (Math.min(sight, STREET.sightM) === Math.min(best.sight, STREET.sightM) && d < best.d);
+        if (better) best = { eye: from, target: to, d, sight, cls: cls! };
       }
   }
   return best;
@@ -339,6 +356,7 @@ async function capture(browser: Browser, s: Series) {
   const fp = fingerprint(data, s.bbox);
   writeFileSync(join(dir, 'fingerprint.json'), JSON.stringify(fp, null, 2) + '\n');
   const { context, page, errors, button } = await openApp(browser);
+  const edgeInFrame: Record<string, boolean> = {};
   if (only.has('figure-ground'))
     await figureGround(
       page,
@@ -403,6 +421,16 @@ async function capture(browser: Browser, s: Series) {
         ((window as { cityflowsRenderContinuously?: boolean }).cityflowsRenderContinuously = true),
     );
     const canvas3D = page.getByLabel('3D city view', { exact: true });
+    // The square's outline every 10 m, to check that no part of it shows in an oblique frame.
+    const outline: Vec2[] = [];
+    for (let t = 0; t <= 1; t += 10 / (f.maxX - f.minX))
+      for (const [x, y] of [
+        [f.minX + t * (f.maxX - f.minX), f.minY],
+        [f.minX + t * (f.maxX - f.minX), f.maxY],
+        [f.minX, f.minY + t * (f.maxY - f.minY)],
+        [f.maxX, f.minY + t * (f.maxY - f.minY)],
+      ] as const)
+        outline.push({ x, y });
     if (only.has('oblique'))
       for (const [key, bearing] of Object.entries(OBLIQUE.bearings)) {
         await page.evaluate(
@@ -411,6 +439,15 @@ async function capture(browser: Browser, s: Series) {
         );
         await settle(page);
         await canvas3D.screenshot({ path: join(dir, `oblique-${key}.png`) });
+        edgeInFrame[key] = await page.evaluate(async (points) => {
+          await window.cityflows!.capture3D!();
+          const c = document.querySelector('canvas[data-view="3d"]')!;
+          return points.some((p) => {
+            const s = window.cityflows!.worldToScreen!(p);
+            return s.x >= 0 && s.y >= 0 && s.x <= c.clientWidth && s.y <= c.clientHeight;
+          });
+        }, outline);
+        if (edgeInFrame[key]) console.log(`  ${s.id}: the square's edge shows in oblique-${key}`);
       }
     if (only.has('street') && street) {
       await page.evaluate((v) => window.cityflows!.lookFrom3D!(v.eye, v.h, v.target, v.h), {
@@ -434,12 +471,13 @@ async function capture(browser: Browser, s: Series) {
     images: {
       'figure-ground': { metresPerPixel: FIGURE_GROUND_M_PER_PX },
       map2d: { metresPerPixel: MAP2D_M_PER_PX, labels: false },
-      oblique: { ...OBLIQUE, centre, style: 'model' },
+      oblique: { ...OBLIQUE, centre, style: 'model', edgeInFrame },
       street: street
         ? {
             eye: street.eye,
             target: street.target,
             eyeHeightM: STREET.eyeHeightM,
+            sightInsideM: Math.min(street.sight, STREET.sightM),
             streetClass: street.cls,
           }
         : null,

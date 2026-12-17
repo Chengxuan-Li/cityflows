@@ -35,9 +35,9 @@ export interface Distribution {
   q: [number, number, number, number, number];
 }
 
+/** Numbers only: the judge (TASK-563) reads it blind, so no place, bbox or source. */
 export interface Fingerprint {
   version: 1;
-  bbox: Bbox;
   areaKm2: number;
   scalars: Record<string, number>;
   distributions: Record<string, Distribution>;
@@ -504,10 +504,12 @@ export function fingerprint(data: OsmData, bbox: Bbox): Fingerprint {
     PRECISION,
   );
   const touchesEdge = (rings: PathsD) =>
-    rings[0]!.some(
-      (p) =>
-        p.x - rect.minX < 1 || rect.maxX - p.x < 1 || p.y - rect.minY < 1 || rect.maxY - p.y < 1,
-    );
+    rings
+      .flat()
+      .some(
+        (p) =>
+          p.x - rect.minX < 1 || rect.maxX - p.x < 1 || p.y - rect.minY < 1 || rect.maxY - p.y < 1,
+      );
   const blocks = polygonsOf(tree)
     .map((rings) => ({ rings, area: pathsArea(rings), interior: !touchesEdge(rings) }))
     .filter((b) => b.area >= MIN_BLOCK_M2);
@@ -714,7 +716,10 @@ export function fingerprint(data: OsmData, bbox: Bbox): Fingerprint {
   };
   for (const [k, block] of blocks.entries()) {
     const members = inBlock[k]!;
-    if (!block.interior) continue;
+    if (block.interior) blockMeasures(block, members);
+    plotMeasures(block, members);
+  }
+  function blockMeasures(block: (typeof blocks)[number], members: number[]) {
     const union = members.length
       ? booleanOpD(
           ClipType.Intersection,
@@ -731,7 +736,7 @@ export function fingerprint(data: OsmData, bbox: Bbox): Fingerprint {
         )
       : [];
     blockCoverage.push(pathsArea(union) / block.area);
-    if (!members.length) continue;
+    if (!members.length) return;
     builtBlocks++;
     // Courtyards: holes in the union of the block's buildings.
     const tree = new PolyTreeD();
@@ -751,7 +756,11 @@ export function fingerprint(data: OsmData, bbox: Bbox): Fingerprint {
       }
     if (courtyard > 0) courtyardBlocks++;
     courtyardShares.push(courtyard / block.area);
-    // Plots.
+  }
+  // Plots in every block, interior or not, but none cut by the area's edge: a large-grain area
+  // (a superblock, an estate) may have no interior block at all.
+  function plotMeasures(block: (typeof blocks)[number], members: number[]) {
+    if (!members.length) return;
     const seeds = members.filter(
       (i) =>
         buildings[i]!.area >= MIN_PLOT_SEED_M2 && !OUTBUILDINGS.has(buildings[i]!.tag.building!),
@@ -769,7 +778,7 @@ export function fingerprint(data: OsmData, bbox: Bbox): Fingerprint {
       }
     for (const [n, cell] of cells.entries()) {
       const area = pathsArea(cell);
-      if (area < 1) continue;
+      if (area < 1 || touchesEdge(cell)) continue;
       plots++;
       let frontage = 0;
       for (const ring of cell)
@@ -898,7 +907,6 @@ export function fingerprint(data: OsmData, bbox: Bbox): Fingerprint {
 
   return {
     version: FINGERPRINT_VERSION,
-    bbox,
     areaKm2: round(km2, 4),
     scalars,
     distributions,

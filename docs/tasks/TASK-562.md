@@ -57,8 +57,8 @@ Definitions used by several measures:
 - **Buildings**: ways and multipolygons tagged `building` (not `no`, `roof`, `carport`, `canopy`), at least
   10 m², whose centroid lies in the rectangle; holes are courtyards of the building itself.
 - **Plots**: OSM has no parcels. Morphological tessellation (Fleischmann et al. 2020, momepy's `Tessellation`):
-  each building of 30 m² or more (not a garage, shed, hut, kiosk) is shrunk by 0.4 m and sampled every 2 m; a
-  sample's cell is its Voronoi cell against other buildings' samples, a building's plot is the union of its cells
+  each building of 30 m² or more (not a garage, shed, hut, kiosk) is shrunk by 0.4 m and sampled every 3 m; a
+  sample's cell is its Voronoi cell against other buildings' samples, no farther than 100 m (momepy's usual limit), a building's plot is the union of its cells
   clipped to its block. A plot's **frontage** is its boundary within 1 m of the block's street edge (not the
   rectangle's edge); **depth** is area over frontage, for plots with 3 m of frontage or more.
 
@@ -116,14 +116,20 @@ town. TASK-563 reads exactly this layout:
 ```
 <out>/<series-id>/figure-ground.png   buildings black on white (streets and open ground white), plan view,
                                       north up, 0.5 m a pixel, the study square (a 600 m area is 1200 px)
-                  map2d.png           the app's 2D map, labels off, 1 m a pixel, the study square
-                  oblique-a.png       the 3D view, Model city, pitch 40°, bearing 30°, 2 px a metre at the
-                                      centre, 1600 × 1300 viewport, the panels hidden
+                  map2d.png           the app's own 2D map renderer (a scripted 2D camera,
+                                      `window.cityflows.setView2D`), labels off, 1 m a pixel, the study
+                                      square
+                  oblique-a.png       the 3D view, Model city, pitch 60°, bearing 30°, 7 px a metre at the
+                                      centre, 1600 × 1300 viewport, the panels hidden: the frame's ground
+                                      lies inside the square, so it shows the town's inside, never its edge
+                                      or the field round a generated town (meta `edgeInFrame` checks it)
                   oblique-b.png       the same from bearing 210°
                   street.png          the 3D view from 1.7 m: of the block streets' most common class, the
                                       point nearest the centre from which the street runs on 60 m inside
-                                      the square; the eye 10 m in, looking level 15 m along it
-                  fingerprint.json    the fingerprint over the study square
+                                      the square, preferring one whose line of sight stays inside the
+                                      square for 150 m; the eye 10 m in, looking level 15 m along it
+                  fingerprint.json    the fingerprint over the study square: numbers only (version,
+                                      areaKm2, scalars, distributions, quality), no place, bbox or seed
                   meta.json           series, kind (reference or generated), morphology, name, seed, bbox,
                                       sizeM, source (file, fetch and attribution; or the generator's
                                       options), images (scales, cameras, street eye and target, its class),

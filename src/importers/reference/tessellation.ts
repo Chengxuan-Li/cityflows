@@ -17,11 +17,14 @@ import type { Vec2 } from '../../geo/vec2';
  * nearest. Each outline is shrunk by `SHRINK_M` (so touching neighbours do not share points) and
  * sampled every `STEP_M`; a sample's cell is its Voronoi cell against the samples of the other
  * buildings only, so the union of a building's cells is the set of points nearer that building
- * than any other; the union is clipped to the block.
+ * than any other, within `REACH_M`; the union is clipped to the block.
  */
 
 const SHRINK_M = 0.4;
-const STEP_M = 2;
+const STEP_M = 3;
+/** No plot reaches farther than this from its building (momepy's usual 100 m limit): open ground
+ * beyond belongs to no plot, and a sparse block costs no more than a dense one. */
+const REACH_M = 100;
 const PRECISION = 2;
 
 /** Points along a ring's edges at most `step` apart, the corners included. */
@@ -105,6 +108,13 @@ export function tessellate(block: PathsD, buildings: PathsD[]): PathsD[] {
   for (const [s, p] of sites.entries()) {
     const others = (j: number) => owner[j] !== owner[s];
     let cell = frame;
+    for (const [nx, ny] of [
+      [1, 0],
+      [-1, 0],
+      [0, 1],
+      [0, -1],
+    ] as const)
+      cell = clipNearer(cell, p, { x: p.x + 2 * REACH_M * nx, y: p.y + 2 * REACH_M * ny });
     let k = 16;
     let done = 0;
     for (;;) {
