@@ -117,9 +117,19 @@ export interface Plot {
   frontRole?: StreetRole;
 }
 
-/** A building's role: what its style table and the facts panel call it. */
+/** A building's role: what its style table and the facts panel call it. TASK-559 adds the
+ * post-war tower and slab block (storeys of their own, apart from the houses') and the shrine. */
 export type BuildingRole =
-  'house' | 'townhouse' | 'apartments' | 'shop' | 'garage' | 'church' | 'mall';
+  | 'house'
+  | 'townhouse'
+  | 'apartments'
+  | 'shop'
+  | 'garage'
+  | 'church'
+  | 'mall'
+  | 'tower'
+  | 'slab'
+  | 'shrine';
 
 export interface Footprint {
   id: number;
