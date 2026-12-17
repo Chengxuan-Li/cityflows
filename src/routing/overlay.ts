@@ -222,11 +222,14 @@ export function createOverlay({ targetLaneKm = 25 }: OverlayOptions = {}) {
   let factors = new Float64Array(0);
   let stamp = 0;
   // The backward search: each road's cost to the destination and the next road towards it, valid
-  // for this search's stamp (reached), final once settled.
+  // for this search's stamp (reached), final once settled; and its bound from the origin (the
+  // A* potential), valid for the stamp (bounded).
   let toGo = new Float64Array(0);
   let nextRoad = new Int32Array(0);
   let reached = new Uint32Array(0);
   let settled = new Uint32Array(0);
+  let fromOrigin = new Float64Array(0);
+  let bounded = new Uint32Array(0);
   let searchStamp = 0;
 
   function cellsOf(compiled: CompiledCity) {
@@ -457,6 +460,9 @@ export function createOverlay({ targetLaneKm = 25 }: OverlayOptions = {}) {
     /**
      * The road search over the overlay, backward from `to` until it settles `from`: searched
      * roads by the edges into them, other cells by their tables' columns, then unpacked to roads.
+     * `bounds.from` bounds the cost from `from` to each road (consistent, as the landmarks'):
+     * the search is then an A* towards `from`; `bounds.to`, from each road to `to`, adds to
+     * the lane search's.
      * The path's cost is the road chain's under `weights`, summed in the plain search's order;
      * `aboveBound` when every path costs at least `boundS`; `estimate` bounds each road's
      * cost to `to` for the lane search.
@@ -469,6 +475,10 @@ export function createOverlay({ targetLaneKm = 25 }: OverlayOptions = {}) {
       weights: Weights,
       permits: (road: number) => boolean,
       boundS: number | undefined,
+      bounds: {
+        from: ((road: number) => number) | undefined;
+        to: ((road: number) => number) | undefined;
+      },
     ): {
       path: { nodes: number[]; costS: number } | null;
       aboveBound: boolean;
@@ -485,42 +495,59 @@ export function createOverlay({ targetLaneKm = 25 }: OverlayOptions = {}) {
         nextRoad = new Int32Array(count);
         reached = new Uint32Array(count);
         settled = new Uint32Array(count);
+        fromOrigin = new Float64Array(count);
+        bounded = new Uint32Array(count);
         searchStamp = 0;
       }
       if (searchStamp === 0xffffffff) {
         reached.fill(0);
         settled.fill(0);
+        bounded.fill(0);
         searchStamp = 0;
       }
       const current = ++searchStamp;
+      const potential = (r: number) => {
+        if (bounded[r] !== current) {
+          bounded[r] = current;
+          fromOrigin[r] = bounds.from ? bounds.from(r) : 0;
+        }
+        return fromOrigin[r]!;
+      };
       const limit = boundS === undefined ? Infinity : boundS - weights.originCost;
       let cost = 0;
       let road = to;
       const relax = (before: number, step: number) => {
         const total = cost + step;
         if (reached[before] === current && total >= toGo[before]!) return;
+        // A road the origin cannot reach is not on its way.
+        const bound = potential(before);
+        if (bound === Infinity) return;
         reached[before] = current;
         toGo[before] = total;
         nextRoad[before] = road;
-        heap.push(before, total);
+        heap.push(before, total + bound);
       };
       heap.clear();
       reached[to] = current;
       toGo[to] = 0;
       nextRoad[to] = -1;
-      heap.push(to, 0);
+      // `to` out of the origin's reach: no path.
+      if (potential(to) !== Infinity) heap.push(to, fromOrigin[to]!);
       let found = false;
       let aboveBound = false;
+      // The least cost from `from` through a road not settled when `from` is: at least this.
+      let least = 0;
       for (let r = heap.pop(); r !== undefined; r = heap.pop()) {
-        if (settled[r] === current || heap.cost > toGo[r]!) continue;
+        if (settled[r] === current || heap.cost > toGo[r]! + fromOrigin[r]!) continue;
         settled[r] = current;
-        cost = heap.cost;
+        cost = toGo[r]!;
         road = r;
+        least = heap.cost;
         if (r === from) {
           found = true;
           break;
         }
-        if (cost >= limit) {
+        if (least >= limit) {
           aboveBound = true;
           break;
         }
@@ -551,16 +578,25 @@ export function createOverlay({ targetLaneKm = 25 }: OverlayOptions = {}) {
             if (cell[before] !== c && permits(before)) relax(before, transition(r, inPenalty[i]!));
           }
       }
-      // Every road not settled costs at least the origin's to the destination (or the bound).
-      const floor = cost;
+      // Every road not settled costs at least the origin's cost to the destination less its bound
+      // from the origin (A*'s order; the bound is consistent, so is this).
+      const floor = (r: number) => least - potential(r);
+      // The larger of two consistent bounds is one.
+      const toward = bounds.to;
+      const atLeast = (r: number, value: number) => {
+        if (!toward) return value;
+        const bound = toward(r);
+        return bound > value ? bound : value;
+      };
       // A road's bound a little under its cost: the lane search sums the same weights in another
       // order (the landmarks keep the same margins).
       const under = (value: number) => Math.max(0, value * (1 - 1e-9) - 1e-6);
       const estimate = (r: number) => {
         const c = cell[r]!;
-        if (c < 0 || searched(c)) return under(settled[r] === current ? toGo[r]! : floor);
+        if (c < 0 || searched(c))
+          return settled[r] === current ? under(toGo[r]!) : atLeast(r, under(floor(r)));
         const v = local[r]!;
-        if (v < 0) return under(floor);
+        if (v < 0) return atLeast(r, under(floor(r)));
         const x0 = exitStart[c]!;
         const exitCount = exitStart[c + 1]! - x0;
         const row = layout.toExitStart[c]! + v * exitCount;
@@ -570,10 +606,10 @@ export function createOverlay({ targetLaneKm = 25 }: OverlayOptions = {}) {
           const t = toExit[row + j]!;
           if (t === Infinity) continue;
           const x = exits[x0 + j]!;
-          const total = t * f + (settled[x] === current ? toGo[x]! : floor);
+          const total = t * f + (settled[x] === current ? toGo[x]! : floor(x));
           if (total < best) best = total;
         }
-        return best === Infinity ? Infinity : under(best);
+        return best === Infinity ? Infinity : atLeast(r, under(best));
       };
       if (!found) return { path: null, aboveBound, estimate };
       const { roadStart, roads, treeStart } = layout;

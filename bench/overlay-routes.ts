@@ -17,7 +17,7 @@ import {
 } from '../src/routing';
 import { createGraphCache } from '../src/routing/graph';
 import { createOverlay } from '../src/routing/overlay';
-import type { VehicleClass, VehiclePurpose } from '../src/schema';
+import { vehicleClasses, type VehicleClass, type VehiclePurpose } from '../src/schema';
 import { openBundled } from './bundled-cities';
 
 // Traffic cells, phase 1: the overlay router against today's A* (src/routing/overlay.ts) on a
@@ -46,6 +46,9 @@ const pairCount = Number(option('pairs') ?? 10000);
 const diversityCount = Number(option('diversity') ?? 0);
 const seedCount = Number(option('seeds') ?? 20);
 const targetLaneKm = Number(option('target') ?? 25);
+// --near m: each pair's way in within m metres (straight) of its lane's start, as parking choice
+// asks (the engine's most frequent requests).
+const nearM = option('near') === undefined ? undefined : Number(option('near'));
 const noise = 0.1;
 const log = (line: string) => console.info(line);
 const ms = (t0: number) => performance.now() - t0;
@@ -72,7 +75,8 @@ const costs: LinkCosts = freeFlowLinkCosts(compiled);
 t0 = performance.now();
 const partition = partitionCells(compiled, { targetLaneKm });
 const partitionMs = ms(t0);
-const graph = createGraphCache()(compiled, 'car');
+const graphs = createGraphCache();
+const graph = graphs(compiled, 'car');
 const overlay = createOverlay({ targetLaneKm });
 t0 = performance.now();
 const layoutStats = overlay.stats(compiled, graph, false);
@@ -107,6 +111,29 @@ log(
 log(
   `car tables: full customization ${fullMs.toFixed(0)} ms (${fullCells} cells), one cell ${timing(cellMs)}; ${(tableStats.tableBytes / 1e6).toFixed(1)} MB`,
 );
+// Every class's tables, and the delivery tables (the vans'): what an engine using them all keeps.
+let allBytes = 0;
+const kindsMade: string[] = [];
+for (const vehicleClass of vehicleClasses)
+  for (const delivery of vehicleClass === 'van' ? [false, true] : [false]) {
+    overlay.layoutFor(compiled, graphs(compiled, vehicleClass), delivery);
+    kindsMade.push(vehicleClass + (delivery ? ' delivery' : ''));
+  }
+t0 = performance.now();
+const allCosts = freeFlowLinkCosts(compiled);
+const allCells = overlay.customize(compiled, allCosts, allCosts.roadTravelTimeS);
+const allMs = ms(t0);
+for (const vehicleClass of vehicleClasses)
+  for (const delivery of vehicleClass === 'van' ? [false, true] : [false])
+    allBytes += overlay.stats(
+      compiled,
+      graphs(compiled, vehicleClass),
+      delivery,
+      allCosts,
+    ).tableBytes;
+log(
+  `tables of ${kindsMade.join(', ')} (a set of costs worked out whole): ${allCells} cells in ${allMs.toFixed(0)} ms, ${(allBytes / 1e6).toFixed(1)} MB`,
+);
 
 // The pairs: a lane's start to a way in that the class may use, with a route.
 const plain = createRouteProvider();
@@ -124,6 +151,11 @@ for (let i = 0; pairs.length < pairCount; i++) {
   const [vehicleClass, purpose] = kinds[i % kinds.length]!;
   const lane = compiled.lanes[Math.floor(pick.next() * compiled.lanes.length)]!;
   const way = ways[Math.floor(pick.next() * ways.length)]!;
+  if (nearM !== undefined) {
+    const a = lane.polyline[0]!;
+    const b = compiled.lanes[way.lane]!.polyline[0]!;
+    if (Math.hypot(a.x - b.x, a.y - b.y) > nearM) continue;
+  }
   if (!lane.allowed.includes(vehicleClass)) continue;
   if (!parkingConnectorPermitted(compiled, way.idx, vehicleClass, purpose, 'in')) continue;
   const request: RouteRequest = {
@@ -236,6 +268,9 @@ if (out)
       fullMs,
       fullCells,
       cellMs,
+      allCells,
+      allMs,
+      allBytes,
       layoutStats,
       tableBytes: tableStats.tableBytes,
       pairs: pairs.length,

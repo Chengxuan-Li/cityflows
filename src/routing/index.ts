@@ -239,21 +239,19 @@ export function createRouteProvider({
       );
       const weights = routeCosts(compiled, linkCosts, request, noise, checkSkips, cells);
       const { edgeStart, edgeTo, edgePenalty } = graph;
-      // Traffic cells: the overlay's search, backward; it bounds the lane search too.
-      const overlaid = cells?.tables
-        ? overlay!.search(cells, graph, from, to, weights, permits, boundS)
-        : undefined;
       // TASK-523: A* towards `to` (landmarks.ts); a noise factor is never below 1 - |noise|.
-      const estimate =
-        overlaid?.estimate ??
-        boundsFor(
-          compiled,
-          graph,
-          costs,
-          linkCosts.roadTravelTimeS,
-          to,
-          1 - Math.abs(request.noise),
-        );
+      const least = 1 - Math.abs(request.noise);
+      const times = linkCosts.roadTravelTimeS;
+      const toward = boundsFor(compiled, graph, costs, times, to, least);
+      // Traffic cells: the overlay's search, backward and an A* towards `from` on the landmarks'
+      // bounds from it; it bounds the lane search too.
+      const overlaid = cells?.tables
+        ? overlay!.search(cells, graph, from, to, weights, permits, boundS, {
+            from: boundsFor(compiled, graph, costs, times, from, least, true),
+            to: toward,
+          })
+        : undefined;
+      const estimate = overlaid?.estimate ?? toward;
       const path = overlaid
         ? overlaid.path
         : shortestPath(

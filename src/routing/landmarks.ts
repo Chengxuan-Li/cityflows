@@ -177,7 +177,8 @@ export function createLandmarks() {
   const queue = new MinHeap();
   /**
    * The bound from every road to `target` for a request whose noise factors are at least
-   * `least`, under `times` (the link costs' travel times `costs` stands for).
+   * `least`, under `times` (the link costs' travel times `costs` stands for). `reverse`
+   * (traffic cells: the overlay's backward search): the bound from `target` to every road.
    */
   return (
     compiled: CompiledCity,
@@ -186,6 +187,7 @@ export function createLandmarks() {
     times: Float64Array,
     target: number,
     least: number,
+    reverse = false,
   ): ((road: number) => number) | undefined => {
     let held = shapes.get(graph);
     if (held?.version !== compiled.version) {
@@ -256,6 +258,27 @@ export function createLandmarks() {
     const n = entry.count;
     const fromTarget = from.slice(target * n, target * n + n);
     const toTarget = to.slice(target * n, target * n + n);
+    if (reverse)
+      return (road) => {
+        let best = straight * gap(road);
+        const row = road * n;
+        for (let i = 0; i < n; i++) {
+          const ls = fromTarget[i]!,
+            lv = from[row + i]!;
+          // d(L, v) <= d(L, s) + d(s, v); a road L cannot reach, s (reached by L) cannot either.
+          if (ls !== Infinity) {
+            if (lv === Infinity) return Infinity;
+            if ((lv - ls) * k > best) best = (lv - ls) * k;
+          }
+          const sl = toTarget[i]!,
+            vl = to[row + i]!;
+          // d(s, L) <= d(s, v) + d(v, L); s reaches no road that reaches L when it cannot reach L.
+          if (sl !== Infinity) {
+            if (vl !== Infinity && (sl - vl) * k > best) best = (sl - vl) * k;
+          } else if (vl !== Infinity) return Infinity;
+        }
+        return best > 1e-6 ? best - 1e-6 : 0;
+      };
     return (road) => {
       let best = straight * gap(road);
       const row = road * n;
