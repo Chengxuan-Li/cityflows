@@ -150,7 +150,9 @@ Parked (≥ 2 runs, not this task's geometry, or two attempts made):
   clears 15.5 m. Tried here: the calmed streets as `street` (sidewalks): no change (382 and 364 a km²), so
   kept as living streets. Fix for TASK-561's owner: plant living streets where the building line leaves room
   (from the facades, not the role's clearance), add `street` to the superblock profile's roles, and size the
-  crown to the lot line less the building margin.
+  crown to the lot line less the building margin. Re-measured after TASK-558's crown cap (main f81c119f):
+  unchanged (341 trees on the collectors; 381 and 358 a km²): the cap sizes crowns beside the kerb bays, but
+  the trees are refused by the building margin and the junction clearance, and the other streets get none.
 - `generate.ts` tags every dead end `highway=turning_circle`; a passatge ends plainly, so it should carry no tag
   (no importer reads it today, so nothing is drawn).
 
