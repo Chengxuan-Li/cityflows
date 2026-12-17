@@ -205,6 +205,24 @@ describe('TASK-555: low gabled garages, L-shaped rows, doors far off', () => {
     }
   });
 
+  it('never gives a thin irregular row doors on both sides, nor into its end bays', () => {
+    // 14 by 5.5 m with a 0.6 m step in its south wall, a road on each side.
+    const jog: P[] = [
+      { x: 0, y: 0 },
+      { x: 14, y: 0 },
+      { x: 14, y: 5.5 },
+      { x: 5, y: 5.5 },
+      { x: 5, y: 4.9 },
+      { x: 0, y: 4.9 },
+    ];
+    const both = (p: P) => Math.min(Math.abs(p.y + 8), Math.abs(p.y - 14), Math.abs(p.x - 30));
+    const doors = garageDoorPlan(jog, 'garages', 3, 'tile', 5, both);
+    expect(doors.length).toBeGreaterThanOrEqual(4);
+    const sides = new Set(doors.map((d) => Math.round(doorAt(d).out.y)));
+    expect(sides.size).toBe(1);
+    expect(doors.every((d) => Math.abs(doorAt(d).out.x) < 0.01)).toBe(true);
+  });
+
   it('keeps a rectangular row to its one wall (and back to back), as TASK-552 did', () => {
     const doors = garageDoorPlan(rect(0, 0, 18, 6), 'garages', 3, 'tile', 3, (p) =>
       Math.abs(p.y + 10),

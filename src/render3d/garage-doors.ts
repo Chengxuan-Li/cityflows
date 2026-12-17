@@ -162,12 +162,18 @@ export function garageDoorPlan(
   if (!walls.length) return [];
   const near = walls.map((w) => access(at(w, w.length / 2, 1)));
   // TASK-555: an L-shaped or irregular row (more than four walls) has doors along every wall that
-  // faces the access: its middle, a metre out, at least 1.5 m nearer the access than 3 m in.
+  // faces the access (its middle, a metre out, at least 1.5 m nearer the access than 3 m in),
+  // the longest first: a door whose garage (its width, 4 m deep) would cross one already placed is
+  // left out, so a thin row takes no doors on its far side and its ends none into its end bays.
   const facing =
     row && all.length > 4
-      ? walls.filter(
-          (w, i) => Number.isFinite(near[i]!) && near[i]! < access(at(w, w.length / 2, -3)) - 1.5,
-        )
+      ? walls
+          .map((w, i) => ({ w, near: near[i]! }))
+          .filter(
+            ({ w, near }) => Number.isFinite(near) && near < access(at(w, w.length / 2, -3)) - 1.5,
+          )
+          .sort((p, q) => q.w.bays - p.w.bays || p.near - q.near)
+          .map(({ w }) => w)
       : [];
   // Otherwise, a row: the wall with the most bays. Then the one nearest the access (within half a
   // metre is a tie), then the deeper, then the first.
@@ -193,19 +199,51 @@ export function garageDoorPlan(
     : undefined;
   if (opposite) chosen.push(opposite);
   const palette = colours[kind];
+  const garages: Vec2[][] = [];
+  const free = (w: Wall, u: number, widthM: number) => {
+    if (!facing.length) return true;
+    const h = widthM / 2 - 0.05;
+    const box = [
+      at(w, u - h, -0.05),
+      at(w, u + h, -0.05),
+      at(w, u + h, -garageDepthM),
+      at(w, u - h, -garageDepthM),
+    ];
+    if (garages.some((other) => overlap(box, other))) return false;
+    garages.push(box);
+    return true;
+  };
   return chosen.flatMap((w, j) =>
-    doorsOn(w).map(({ u, widthM }, k) => ({
-      a: w.a,
-      b: w.b,
-      u,
-      widthM,
-      heightM,
-      kind,
-      // A row's lock-ups each in their owner's colour; a garage's doors alike.
-      colour:
-        palette[Math.floor(facadeHash(row ? seed + 7.3 * k + 31 * j : seed, 41) * palette.length)]!,
-    })),
+    doorsOn(w)
+      .filter(({ u, widthM }) => free(w, u, widthM))
+      .map(({ u, widthM }, k) => ({
+        a: w.a,
+        b: w.b,
+        u,
+        widthM,
+        heightM,
+        kind,
+        // A row's lock-ups each in their owner's colour; a garage's doors alike.
+        colour:
+          palette[
+            Math.floor(facadeHash(row ? seed + 7.3 * k + 31 * j : seed, 41) * palette.length)
+          ]!,
+      })),
   );
+}
+
+/** Whether two convex quadrilaterals overlap (separating axes). */
+function overlap(a: readonly Vec2[], b: readonly Vec2[]) {
+  for (const poly of [a, b])
+    for (let i = 0; i < poly.length; i++) {
+      const p = poly[i]!,
+        q = poly[(i + 1) % poly.length]!;
+      const n = { x: q.y - p.y, y: p.x - q.x };
+      const span = (r: readonly Vec2[]) => r.map((v) => v.x * n.x + v.y * n.y);
+      const [sa, sb] = [span(a), span(b)];
+      if (Math.max(...sa) <= Math.min(...sb) || Math.max(...sb) <= Math.min(...sa)) return false;
+    }
+  return true;
 }
 
 type Area = Extract<ContextFeature, { kind: 'area' }>;
