@@ -24,8 +24,8 @@ import type { Context, Morphology, Params, Plot, StreetRole, Zoning } from './ty
 /**
  * TASK-559: a Japanese residential neighbourhood (a Tokyo ward or a suburb of the 1960s-90s).
  *
- * A grid of larger roads (arterials on two sides, collectors on the others, and a two-lane street
- * each way across with sidewalks) cuts the area into superblocks. Inside each, a fine mesh of
+ * A grid of larger roads (an arterial along the south side and one through the middle running
+ * north, collectors on the other sides, a two-lane street across) cuts the area into superblocks. Inside each, a fine mesh of
  * lanes without sidewalks (`lane`, a living street: Japanese 4 m roads): long lanes from side to
  * side about two plot depths apart, wobbling and slanting a little, and short cross lanes between
  * neighbouring ones at staggered places (T-junctions), with an occasional dead end. Every lane-block
@@ -99,13 +99,13 @@ export const japanese: Morphology = {
     crossSpacing: 110,
     alleyShare: 0.9,
     irregularity: 0.6,
-    deadEnds: 0.15,
+    deadEnds: 0.35,
     frontageMin: 6,
     frontageMax: 10.5,
     plotDepth: 16,
     setback: 0.8,
     coverage: 0.6,
-    carPads: 0.45,
+    carPads: 0.35,
     apartmentShare: 0.3,
     cornerShops: 0.15,
     vacantShare: 0.03,
@@ -113,7 +113,7 @@ export const japanese: Morphology = {
     shrine: 1,
     minLevels: 2,
     maxLevels: 3,
-    treeSpacing: 28,
+    treeSpacing: 32,
   },
   styles: {
     house: {
@@ -144,7 +144,7 @@ export const japanese: Morphology = {
         'building:material': { concrete: 3, plaster: 3, metal: 2 },
         'building:colour': { '#eeeae2': 3, '#d8cdb8': 2, '#b0aaa0': 2, '#9a8470': 1 },
       },
-      levels: [2, 4],
+      levels: [2, 5],
       built: [1975, 2020],
     },
     slab: {
@@ -156,7 +156,7 @@ export const japanese: Morphology = {
         'building:material': { concrete: 4, plaster: 2 },
         'building:colour': { '#d8cfc0': 3, '#c2b8a8': 2, '#e9e4da': 2, '#9b8f80': 1 },
       },
-      levels: [5, 9],
+      levels: [4, 10],
       built: [1975, 2015],
     },
     shop: {
@@ -267,7 +267,7 @@ function laneMesh(ctx: Context) {
     ne = { x: h, y: h },
     nw = { x: -h, y: h };
   const south = drafts.add('arterial', [sw, se], name(' Dori'));
-  const east = drafts.add('arterial', [se, ne], name(' Dori'));
+  const east = drafts.add('collector', [se, ne], name(' Dori'));
   const north = drafts.add('collector', [ne, nw], name(' Dori'));
   const west = drafts.add('collector', [nw, sw], name(' Dori'));
   let quads: Quad[] = [{ corners: [sw, se, ne, nw], sides: [south, east, north, west] }];
@@ -275,17 +275,18 @@ function laneMesh(ctx: Context) {
   // with lanes its own way (old field strips, one patch this way and the next that).
   if (ctx.sizeM >= 300) {
     const xa = random.uniform(-0.2, 0.2) * h,
-      xb = xa + random.uniform(-0.1, 0.1) * h;
+      xb = xa + random.uniform(-0.25, 0.25) * h;
     const ya = random.uniform(-0.2, 0.2) * h,
-      yb = ya + random.uniform(-0.1, 0.1) * h;
+      yb = ya + random.uniform(-0.25, 0.25) * h;
     const s0 = { x: xa, y: -h },
       n0 = { x: xb, y: h },
       w0 = { x: -h, y: ya },
       e0 = { x: h, y: yb };
     const X = meet(s0, unit(sub(n0, s0)), w0, unit(sub(e0, w0)))!;
-    // Each half its own street, so that a superblock's side is one straight line.
-    const nsS = drafts.add('street', [s0, X], name(' Street'));
-    const nsN = drafts.add('street', [X, n0], nsS.name);
+    // Each half its own street, so that a superblock's side is one straight line. The one
+    // running north is a main road through the neighbourhood (Suginami's Nakasugi-dori).
+    const nsS = drafts.add('arterial', [s0, X], name(' Dori'));
+    const nsN = drafts.add('arterial', [X, n0], nsS.name);
     const ewW = drafts.add('street', [w0, X], name(' Street'));
     const ewE = drafts.add('street', [X, e0], ewW.name);
     drafts.join(south, s0);
@@ -368,14 +369,14 @@ function lanes(quad: Quad, p: Params, random: Random, drafts: StreetDrafts) {
     return { draft: null, s, pts };
   };
   const ts: [number, number][] = [[0, 0]];
-  const jitter = 0.12 * irr;
+  const jitter = 0.3 * irr;
   for (let k = 1; k < m; k++)
     ts.push([(k + random.uniform(-jitter, jitter)) / m, (k + random.uniform(-jitter, jitter)) / m]);
   ts.push([1, 1]);
   const laneLines: Line[] = ts.map(([tL, tR], k) => {
     if (k === 0) return { draft: b, s: [0, 1], pts: [c0, c1] };
     if (k === ts.length - 1) return { draft: t, s: [0, 1], pts: [c3, c2] };
-    const line = lineAt(tL, tR, 3.5);
+    const line = lineAt(tL, tR, 6);
     line.draft = drafts.add('lane', line.pts, '');
     drafts.join(l, line.pts[0]!);
     drafts.join(r, line.pts.at(-1)!);
@@ -411,7 +412,7 @@ function lanes(quad: Quad, p: Params, random: Random, drafts: StreetDrafts) {
       const sa = snap(k, s);
       const sb = snap(
         k + 1,
-        Math.min(1 - margin, Math.max(margin, sa + (random.uniform(-8, 8) * irr) / L)),
+        Math.min(1 - margin, Math.max(margin, sa + (random.uniform(-15, 15) * irr) / L)),
       );
       const a = pointAt(lower, sa),
         z = pointAt(upper, sb);
@@ -650,12 +651,12 @@ function inFrame(
     if (!a || !b) return null;
     return [Math.max(a[0], b[0]) + SIDE_M, Math.min(a[1], b[1]) - SIDE_M] as const;
   };
-  // A car pad in front of the house where the plot is deep enough, else beside it where wide.
+  // A car pad beside the house where the plot is wide enough, else in front where it is deep.
   const wide = span(frontN + front, frontN + front + 7);
   let pad: 'side' | 'front' | null = null;
   if (use === 'house' && draw.pad < p.carPads!) {
-    if (backN - frontN - PAD_D_M - rear >= 7) pad = 'front';
-    else if (wide && wide[1] - wide[0] - PAD_W_M >= MIN_HOUSE_W_M + 1) pad = 'side';
+    if (wide && wide[1] - wide[0] - PAD_W_M >= MIN_HOUSE_W_M + 1) pad = 'side';
+    else if (backN - frontN - PAD_D_M - rear >= 7) pad = 'front';
   }
   const { padLeft, place } = draw;
   const setback = pad === 'front' ? PAD_D_M : front;

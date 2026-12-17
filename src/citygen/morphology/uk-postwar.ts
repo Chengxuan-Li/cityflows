@@ -62,10 +62,11 @@ type Kind = 'house' | 'garage' | 'tower' | 'slab' | 'maisonette' | 'shop' | 'gar
  * inside). */
 const BAY_M = 2.6;
 const BAY_DEPTH_M = 5.4;
-/** A terrace house's depth (two storeys, a through plan). */
-const HOUSE_DEPTH_M = 8.5;
+/** A terrace house's depth, from a shallow wide-frontage plan to a through plan. */
+const HOUSE_DEPTH_M: readonly [number, number] = [7.5, 9.5];
 const TOWER_M: readonly [number, number] = [18, 22];
-const SLAB_DEPTH_M = 12;
+/** Deck-access slabs about 10 m deep (Aylesbury's run 100-150 m long). */
+const SLAB_DEPTH_M = 10.5;
 const MAISONETTE_DEPTH_M = 11;
 const PARADE_DEPTH_M = 12;
 /** Ground kept open between an outline and the superblock's lot line. */
@@ -83,6 +84,8 @@ const MIN_ESTATE_M2 = 2500;
 /** A superblock this large may be high-rise. */
 const MIN_HIGH_RISE_M2 = 20000;
 const SPINE = ' Drive';
+/** A loop road's corner radius. */
+const LOOP_CORNER_M = 14;
 /** Square rows only along a straight stretch of road at least this long. */
 const MIN_SQUARE_RUN_M = 40;
 
@@ -155,8 +158,9 @@ export const ukPostwar: Morphology = {
     { key: 'closeGap', label: 'Gap between streets', min: 20, max: 60, step: 1, unit: ' m' },
     { key: 'closeSpacing', label: 'Close spacing', min: 40, max: 200, step: 5, unit: ' m' },
     { key: 'highRiseShare', label: 'High-rise superblocks', min: 0, max: 1, step: 0.05 },
+    { key: 'parkShare', label: 'Park', min: 0, max: 0.5, step: 0.05 },
     { key: 'towerShare', label: 'Towers among high-rise', min: 0, max: 1, step: 0.05 },
-    { key: 'slabLength', label: 'Slab length', min: 30, max: 120, step: 5, unit: ' m' },
+    { key: 'slabLength', label: 'Slab length', min: 30, max: 160, step: 5, unit: ' m' },
     {
       key: 'highRiseSpacing',
       label: 'High-rise spacing',
@@ -172,6 +176,8 @@ export const ukPostwar: Morphology = {
     { key: 'backGarden', label: 'Back garden', min: 6, max: 16, step: 0.5, unit: ' m' },
     { key: 'rowGap', label: 'Gap between facing rows', min: 2, max: 20, step: 0.5, unit: ' m' },
     { key: 'rowSpacing', label: 'Terrace spacing', min: 16, max: 36, step: 0.5, unit: ' m' },
+    { key: 'frontPiece', label: 'Houses between steps (facing rows)', min: 1, max: 8, step: 1 },
+    { key: 'gableGap', label: 'Gable end from the road', min: 0.5, max: 6, step: 0.5, unit: ' m' },
     { key: 'squarePiece', label: 'Houses between steps (square rows)', min: 1, max: 8, step: 1 },
     { key: 'stagger', label: 'Stagger', min: 0, max: 4, step: 0.25, unit: ' m' },
     { key: 'maisonettes', label: 'Maisonette blocks', min: 0, max: 1, step: 1, toggle: true },
@@ -188,24 +194,27 @@ export const ukPostwar: Morphology = {
     closeLength: 80,
     closeGap: 30,
     closeSpacing: 55,
-    highRiseShare: 0.3,
+    highRiseShare: 0.25,
+    parkShare: 0.15,
     towerShare: 0.4,
     slabLength: 70,
     highRiseSpacing: 30,
     houseFrontage: 5.4,
     rowHouses: 12,
     frontShare: 0.7,
-    frontGarden: 4,
+    frontGarden: 2.5,
     backGarden: 10,
     rowGap: 6,
     rowSpacing: 21,
+    frontPiece: 2,
+    gableGap: 1.5,
     squarePiece: 6,
     stagger: 1.5,
     maisonettes: 1,
     garageRow: 8,
     parade: 1,
     paradeLength: 60,
-    treeSpacing: 14,
+    treeSpacing: 9,
   },
   styles: {
     townhouse: {
@@ -223,7 +232,7 @@ export const ukPostwar: Morphology = {
           '-': 1,
         },
       },
-      levels: [2, 2],
+      levels: [2, 3],
       built: [1950, 1979],
     },
     apartments: {
@@ -235,7 +244,7 @@ export const ukPostwar: Morphology = {
         'building:material': { brick: 5, concrete: 3 },
         'building:colour': { '#a5674e': 2, '#c9b48a': 3, '#b8b2a6': 2, '-': 1 },
       },
-      levels: [3, 5],
+      levels: [3, 6],
       built: [1955, 1975],
     },
     slab: {
@@ -325,12 +334,26 @@ export const ukPostwar: Morphology = {
         if (gap < bestGap) [bestGap, bestSet] = [gap, set];
       }
       const high = new Set(pool.filter((_, k) => k < 10 && bestSet & (1 << k)));
+      // The estate's park: the large superblock left whose area comes nearest `parkShare` of the
+      // estate's, open grass with no building (the towers stand in their own grounds).
+      let park = -1,
+        parkGap = Infinity;
+      const parkTarget = p.parkShare! * estates.reduce((sum, id) => sum + areaOf(id), 0);
+      // A close into the park would lead nowhere: each counts as 20,000 m² off the target.
+      const closesOf = (id: number) =>
+        new Set(blocks[id]!.edgeStreets.filter((k) => network.streets[k]!.role === 'cul-de-sac'))
+          .size;
+      for (const id of pool) {
+        const miss = Math.abs(areaOf(id) - parkTarget) + 20000 * closesOf(id);
+        if (!high.has(id) && miss < parkGap) [park, parkGap] = [id, miss];
+      }
       PLANS.set(ctx, { network, spineFoot, high, parade });
       return blocks.map((b): Zoning => {
         if (!b.lot) return { use: 'none', subdivision: { kind: 'none' } };
         if (!estates.includes(b.id)) return { use: 'park', subdivision: { kind: 'none' } };
-        // Council land, one holding a superblock; the high-rise ones stand in communal green.
-        return { use: high.has(b.id) ? 'park' : 'perimeter', subdivision: { kind: 'whole' } };
+        if (b.id === park) return { use: 'park', subdivision: { kind: 'none' } };
+        // Council land, one holding a superblock.
+        return { use: 'perimeter', subdivision: { kind: 'whole' } };
       });
     },
     footprints(ctx, plot, block) {
@@ -342,6 +365,22 @@ export const ukPostwar: Morphology = {
     greenery: ['park', 'street-trees'],
   },
 };
+
+/** A polyline with its inner corners rounded to radius `r` (or less, where its legs are short). */
+function rounded(line: Point[], r: number): Point[] {
+  const out: Point[] = [line[0]!];
+  for (let k = 1; k + 1 < line.length; k++) {
+    const a = line[k - 1]!,
+      c = line[k]!,
+      b = line[k + 1]!;
+    const d = Math.min(r, dist(a, c) / 2, dist(c, b) / 2);
+    const p0 = add(c, unit(sub(a, c)), d),
+      p1 = add(c, unit(sub(b, c)), d);
+    out.push(...bezier(p0, lerp(p0, c, 0.55), lerp(p1, c, 0.55), p1, 3));
+  }
+  out.push(line.at(-1)!);
+  return out;
+}
 
 /** The estate's roads: the square of existing roads, the spine, two estate roads and the closes. */
 function estateStreets(ctx: Context): Network {
@@ -460,21 +499,28 @@ function estateStreets(ctx: Context): Network {
     const total = polylineLength(parent.line);
     for (const side of [1, -1]) {
       for (let s = 30 + random.uniform(0, 30); s < total - 40;) {
-        const width = p.loopWidth! * random.uniform(0.85, 1.15);
-        const depth = p.loopDepth! * random.uniform(0.85, 1.15);
+        const width = p.loopWidth! * random.uniform(0.7, 1.4);
+        const depth = p.loopDepth! * random.uniform(0.7, 1.3);
         if (random.next() >= p.loopShare! || s + width > total - 30) {
           s += 30;
           continue;
         }
         const { p: start, u } = pointAlong(parent.line, s);
         const { p: end, u: u2 } = pointAlong(parent.line, s + width);
-        const arch = bezier(
-          start,
-          add(start, scale(left(u), side), (4 / 3) * depth),
-          add(end, scale(left(u2), side), (4 / 3) * depth),
-          end,
-          15,
-        );
+        // A loop road: half of them square to the road (out, across and back, corners rounded),
+        // half a crescent bowed out from it.
+        const o0 = scale(left(u), side),
+          o1 = scale(left(u2), side);
+        const arch =
+          random.next() < 0.5
+            ? rounded([start, add(start, o0, depth), add(end, o1, depth), end], LOOP_CORNER_M)
+            : bezier(
+                start,
+                add(start, o0, (4 / 3) * depth),
+                add(end, o1, (4 / 3) * depth),
+                end,
+                15,
+              );
         if (!clear(arch, parent)) {
           s += 15;
           continue;
@@ -654,12 +700,14 @@ function straightRuns(lot: Point[], roles: StreetRole[], tol = 1.5) {
 function terraces(block: Block, p: Params, random: Random, site: Site<Kind>, put: Put) {
   const lot = block.lot!;
   const fw = p.houseFrontage!;
-  const pitch = Math.max(p.rowSpacing!, HOUSE_DEPTH_M + 6);
-  const stagger = Math.min(p.stagger!, HOUSE_DEPTH_M - 4);
+  const pitch = Math.max(p.rowSpacing!, HOUSE_DEPTH_M[1] + 6);
+  const stagger = Math.min(p.stagger!, HOUSE_DEPTH_M[0] - 4);
+  /** Each row its own depth: plans differ from one contract to the next. */
+  const depthOf = () => random.uniform(HOUSE_DEPTH_M[0], HOUSE_DEPTH_M[1]);
   const garden = p.frontGarden!;
   const ROWS: StreetRole[] = ['cul-de-sac', 'local', 'collector'];
   let group = 0;
-  const row = (pieces: Point[][], houses: number, rules: string[]) => {
+  const row = (pieces: Point[][], houses: number, hd: number, rules: string[]) => {
     const g = group;
     if (!pieces.every((r) => site.fits(r, MARGIN.house) && site.clear(r, 'house', g))) return false;
     group++;
@@ -669,7 +717,7 @@ function terraces(block: Block, p: Params, random: Random, site: Site<Kind>, put
         'house',
         'townhouse',
         [
-          `Terrace of ${houses} houses, ${fmt(fw)} frontage, ${fmt(HOUSE_DEPTH_M)} deep`,
+          `Terrace of ${houses} houses, ${fmt(fw)} frontage, ${fmt(hd)} deep`,
           ...rules,
           stagger > 0 ? `Stepped by ${fmt(stagger)} between pieces` : 'In a straight row',
         ],
@@ -685,16 +733,18 @@ function terraces(block: Block, p: Params, random: Random, site: Site<Kind>, put
     const f = frameAlong(a, b);
     for (let s = 2; s <= f.length - 3 * fw;) {
       let placed = false;
+      const hd = depthOf();
+      const per = p.frontPiece!;
       for (let houses = p.rowHouses!; houses >= 3 && !placed; houses--) {
         if (s + houses * fw > f.length - 2) continue;
         const pieces: Point[][] = [];
-        for (let j = 0; j * 2 < houses; j++) {
-          const width = Math.min(2, houses - 2 * j) * fw;
+        for (let j = 0; j * per < houses; j++) {
+          const width = Math.min(per, houses - per * j) * fw;
           const t = garden + (j % 2) * stagger;
-          pieces.push(f.rect(s + 2 * j * fw, s + 2 * j * fw + width, t, t + HOUSE_DEPTH_M));
+          pieces.push(f.rect(s + per * j * fw, s + per * j * fw + width, t, t + hd));
         }
         // Behind the row its back gardens, as deep as fit, at least 6 m.
-        const back = garden + stagger + HOUSE_DEPTH_M;
+        const back = garden + stagger + hd;
         let yard: Point[] | null = null;
         for (let d = p.backGarden!; d >= 6 && !yard; d -= 1) {
           const ring = f.rect(s, s + houses * fw, back, back + d);
@@ -706,7 +756,7 @@ function terraces(block: Block, p: Params, random: Random, site: Site<Kind>, put
           `Back gardens up to ${fmt(p.backGarden!)} deep`,
         ];
         const g = group;
-        if (row(pieces, houses, rules)) {
+        if (row(pieces, houses, hd, rules)) {
           site.place(yard, 'garden', g);
           placed = true;
           s += houses * fw + p.rowGap!;
@@ -721,11 +771,12 @@ function terraces(block: Block, p: Params, random: Random, site: Site<Kind>, put
     const f = frameAlong(a, b);
     // Square rows stand along a straight stretch of road, not fanned round a curve.
     if (f.length < MIN_SQUARE_RUN_M) continue;
-    const first = facing ? garden + stagger + HOUSE_DEPTH_M + p.backGarden! + 4 : 3;
+    const first = facing ? garden + stagger + HOUSE_DEPTH_M[1] + p.backGarden! + 4 : p.gableGap!;
     for (let tier = 0; tier < 8; tier++) {
       let any = false;
       let k = 0;
-      for (let s = 4; s + HOUSE_DEPTH_M + stagger <= f.length - 4; s += pitch, k++) {
+      for (let s = 4; s + HOUSE_DEPTH_M[1] + stagger <= f.length - 4; s += pitch, k++) {
+        const hd = depthOf();
         // Alternate rows step in from the road, so that the gable ends do not line up.
         const t0 = first + tier * (rowLength + 8) + (k % 2) * random.uniform(1, 3);
         for (let houses = p.rowHouses!; houses >= 3; houses--) {
@@ -735,14 +786,14 @@ function terraces(block: Block, p: Params, random: Random, site: Site<Kind>, put
             const shift = (j % 2) * stagger;
             const width = Math.min(per, houses - per * j) * fw;
             const ta = t0 + per * j * fw;
-            pieces.push(f.rect(s + shift, s + shift + HOUSE_DEPTH_M, ta, ta + width));
+            pieces.push(f.rect(s + shift, s + shift + hd, ta, ta + width));
           }
           const rules = [
             tier === 0 && !facing
               ? `Gable end ${fmt(t0)} from the road; rows ${fmt(pitch)} apart, fronts to footpaths`
               : `Rows ${fmt(pitch)} apart, square to the road, fronts to footpaths`,
           ];
-          if (row(pieces, houses, rules)) {
+          if (row(pieces, houses, hd, rules)) {
             any = true;
             break;
           }
@@ -819,9 +870,13 @@ function highRise(
     }
     return false;
   };
+  // Each cell tries its centre, then places a quarter of a cell off it (a block cut by closes).
+  const near = (c: Point) =>
+    [0, 0.25, -0.25].flatMap((a) => [0, 0.25, -0.25].map((b) => add(add(c, u, a * pu), v, b * pv)));
   for (const c of cells) {
-    if (high && random.next() < p.towerShare!) {
-      if (!tryTower(c)) trySlab(c);
-    } else if (!trySlab(c) && high) tryTower(c);
+    const tower = high && random.next() < p.towerShare!;
+    for (const q of near(c)) {
+      if (tower ? tryTower(q) || trySlab(q) : trySlab(q) || (high && tryTower(q))) break;
+    }
   }
 }
