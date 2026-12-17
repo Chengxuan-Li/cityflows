@@ -45,6 +45,10 @@ export const PARKING_LANE_M = 2;
 /** The renderer keeps every tree's crown this far from a junction's node
  * (`render/vegetation.ts`, `vegetationClearance`); the sight triangle needs about as much. */
 export const JUNCTION_CLEAR_M = 15;
+/** The renderer keeps every crown this far beyond the carriageway's width from an entrance the
+ * importer makes where a drive or a garage meets a street (`render/vegetation.ts`,
+ * `ENTRANCE_CLEAR_M`; src/citygen may not import the renderer, tests check the two agree). */
+export const ENTRANCE_CLEAR_M = 4;
 /** Overlaps up to this are rounding (the morphology tests' tolerance). */
 export const TOLERANCE_M2 = 0.05;
 

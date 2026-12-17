@@ -8,6 +8,8 @@ import {
 } from '../../src/importers/reference/targets';
 import { CORE_METRICS, gatePasses } from '../../src/ui/genlab/gate';
 import { measureTown } from '../../src/ui/genlab/measure';
+import { ENTRANCE_CLEAR_M } from '../../src/citygen/morphology/greenery-ground';
+import { ENTRANCE_CLEAR_M as RENDER_ENTRANCE_CLEAR_M } from '../../src/render/vegetation';
 import { referencesOf } from '../../src/ui/genlab/reference';
 import { parseSettings } from '../../src/ui/genlab/settings';
 
@@ -21,6 +23,10 @@ const targets = JSON.parse(readFileSync('fixtures/reference/targets.json', 'utf8
 >;
 
 describe('T564 calibration', () => {
+  it('keeps street trees off entrances as far as the renderer does', () => {
+    // src/citygen may not import the renderer: the generator's copy must stay the renderer's.
+    expect(ENTRANCE_CLEAR_M).toBe(RENDER_ENTRANCE_CLEAR_M);
+  });
   it('leaves the unreliable measures out of the count, with their reason', () => {
     // Lead's decision: Plano's references map no garden trees, so sprawl's trees are shown only.
     expect(targets.sprawl!['tree.perKm2']!.unreliable).toBe(
