@@ -26,6 +26,11 @@ export interface Focus extends Box {
    * the things whose box's middle lies in it (`owns`), while `focusSource` keeps all that meet
    * the focus's wider box, which its things are built beside. */
   own?: Box;
+  /** TASK-523 (tiles, rim): with `own`, the rim piece of an edge tile of the focus `rim`: the
+   * things that meet `rim` but whose middle lies outside it (no tile's), each the piece's whose
+   * tile holds its middle moved onto `rim` (`rimOwns`). A focus built whole draws them; its
+   * tiles and their rim pieces draw the same. */
+  rim?: Box;
 }
 
 /** TASK-523 (tiles): the side of a tile of the focus. The focus is built a tile at a time, the
@@ -40,6 +45,47 @@ export function ownsBox(own: Box, minX: number, minY: number, maxX: number, maxY
   const x = (minX + maxX) / 2,
     y = (minY + maxY) / 2;
   return x >= own.minX && x < own.maxX && y >= own.minY && y < own.maxY;
+}
+
+/** TASK-523 (tiles, rim): whether a thing whose box runs from (minX, minY) to (maxX, maxY) is
+ * the rim piece's of the tile `own` in the focus `rim`: it meets `rim`, its middle lies outside
+ * (no tile's), and that middle moved onto `rim`'s edge lies in `own` (an upper edge of `own`
+ * on `rim`'s counted in). */
+export function rimOwns(
+  own: Box,
+  rim: Box,
+  minX: number,
+  minY: number,
+  maxX: number,
+  maxY: number,
+) {
+  if (minX > rim.maxX || maxX < rim.minX || minY > rim.maxY || maxY < rim.minY) return false;
+  if (ownsBox(rim, minX, minY, maxX, maxY)) return false;
+  const x = Math.min(Math.max((minX + maxX) / 2, rim.minX), rim.maxX),
+    y = Math.min(Math.max((minY + maxY) / 2, rim.minY), rim.maxY);
+  const inX = x >= own.minX && (x < own.maxX || (own.maxX === rim.maxX && x === rim.maxX)),
+    inY = y >= own.minY && (y < own.maxY || (own.maxY === rim.maxY && y === rim.maxY));
+  return inX && inY;
+}
+
+/** TASK-523 (tiles, rim): the rim piece's focus of tile (i, j) in the focus `rim` (a box of
+ * whole tiles): as the tile's, its things those `rimOwns` gives it. */
+export function rimFocus(origin: Vec2, i: number, j: number, rim: Box): Focus {
+  const focus = tileFocus(origin, i, j);
+  return { ...focus, rim: { minX: rim.minX, minY: rim.minY, maxX: rim.maxX, maxY: rim.maxY } };
+}
+
+/** TASK-523 (tiles, rim): the sides of `rim` (a box of whole tiles) tile (i, j) lies on, as
+ * letters (west, south, east, north); none for an inner tile. A rim piece depends on these
+ * alone: its things meet `rim` across those sides only. */
+export function rimSides(origin: Vec2, i: number, j: number, rim: Box) {
+  const own = tileBox(origin, i, j);
+  return (
+    (own.minX === rim.minX ? 'w' : '') +
+    (own.minY === rim.minY ? 's' : '') +
+    (own.maxX === rim.maxX ? 'e' : '') +
+    (own.maxY === rim.maxY ? 'n' : '')
+  );
 }
 
 /** Tile (i, j) of the grid laid from `origin`. */
@@ -127,7 +173,9 @@ export function inFocus(focus: Focus | undefined, points: Iterable<Vec2>): boole
       if (p.y < minY) minY = p.y;
       if (p.y > maxY) maxY = p.y;
     }
-    return ownsBox(focus.own, minX, minY, maxX, maxY);
+    return focus.rim
+      ? rimOwns(focus.own, focus.rim, minX, minY, maxX, maxY)
+      : ownsBox(focus.own, minX, minY, maxX, maxY);
   }
   let minX = Infinity,
     minY = Infinity,

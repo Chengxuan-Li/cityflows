@@ -5,6 +5,10 @@ import { BufferAttribute, type BufferGeometry } from 'three';
  * attribute averages the wall normals that meet at a corner shallower than `creaseDeg`, so the light
  * rolls round the curve while real corners stay sharp. Added once per geometry; the geometry's
  * own normals are untouched, so the other styles keep their facets. */
+/** The vertical corner line a wall vertex at (x, z) stands on: a key per 5 cm cell. */
+export const facadeCell = (x: number, z: number) =>
+  Math.round(x * 20) * 4194304 + Math.round(z * 20);
+
 export function smoothFacadeNormals(geometry: BufferGeometry, creaseDeg = 32) {
   if (geometry.getAttribute('smoothNormal')) return;
   const normal = geometry.getAttribute('normal');
@@ -19,7 +23,7 @@ export function smoothFacadeNormals(geometry: BufferGeometry, creaseDeg = 32) {
   const corners = new Map<number, number[]>();
   for (let i = 0; i < normal.count; i++) {
     if (Math.abs(n[i * 3 + 1]!) > 0.3) continue;
-    const key = Math.round(p[i * 3]! * 20) * 4194304 + Math.round(p[i * 3 + 2]! * 20);
+    const key = facadeCell(p[i * 3]!, p[i * 3 + 2]!);
     const list = corners.get(key);
     if (list) list.push(i);
     else corners.set(key, [i]);

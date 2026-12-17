@@ -15,6 +15,7 @@ const proto = Scene3D.prototype as unknown as {
   releaseRefocusCaches(this: object): void;
   dropTiles(this: object): void;
   dropTileBuilds(this: object): void;
+  dropRim(this: object): void;
   vegetationClearSteps(this: object): Generator<unknown, ClearTest, unknown>;
   clearanceOf(this: object, city: unknown, source: unknown): ClearTest;
 };
@@ -93,6 +94,9 @@ describe('Scene3D rebuild', () => {
       // TASK-523 (tiles): the tiles and their builds under way go too.
       dropTiles: proto.dropTiles,
       dropTileBuilds: proto.dropTileBuilds,
+      dropRim: proto.dropRim,
+      rimPieces: new Map([['rim:0,0:ws', part()]]),
+      rimJob: { key: 'rim:0,1:w', workMs: 0, steps: { return: () => disposed.push('rim build') } },
       builtTiles: new Map([['0,0', part()]]),
       tileJob: { key: '0,1', workMs: 0, steps: { return: () => disposed.push('tile build') } },
       parkedTiles: [
@@ -154,6 +158,7 @@ describe('Scene3D rebuild', () => {
       'labels',
       'parked tile',
       'retired',
+      'rim build',
       'shore',
       'tile build',
     ]);
@@ -162,6 +167,8 @@ describe('Scene3D rebuild', () => {
     expect(self.parkedTiles).toEqual([]);
     expect(self.tileOrigin).toBeUndefined();
     expect(self.pools).toBeUndefined();
+    expect((self.rimPieces as Map<string, unknown>).size).toBe(0);
+    expect(self.rimJob).toBeUndefined();
     for (const name of parts) expect(self[name], name).toBeUndefined();
     for (const name of ['platformPools', 'paint', 'furniture', 'signalPosts', 'pierSpots'])
       expect(self[name], name).toEqual([]);

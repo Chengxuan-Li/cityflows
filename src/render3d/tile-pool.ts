@@ -45,6 +45,16 @@ export class TilePool {
     return this.held.has(key);
   }
 
+  /** Where `key`'s vertices lie in the pool's arrays (they move when the pool is made again). */
+  run(key: string): Readonly<Run> | undefined {
+    return this.held.get(key)?.vertices;
+  }
+
+  /** The keys of the parts in. */
+  keys() {
+    return this.held.keys();
+  }
+
   /** The vertices drawn (parts in, not the folded runs). */
   get vertices() {
     let count = 0;

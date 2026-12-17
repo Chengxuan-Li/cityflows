@@ -178,6 +178,9 @@ import {
   inFocus,
   tileBox,
   tileFocus,
+  ownsFeature,
+  rimFocus,
+  rimSides,
   tilesIn,
   TILE_M,
   type Box,
@@ -185,6 +188,7 @@ import {
 } from '../render/focus';
 import { TilePool } from './tile-pool';
 import { smoothFacadeNormals } from './facade-normals';
+import { FacadeSeams, seamCells } from './facade-seams';
 import { clearFocusTiles, setFocusTiles } from './focus-tiles';
 import { Labels3D, loadLabelAtlas, type PreparedLabels } from './labels';
 import type { DebugSettings } from '../render/debug-settings';
@@ -753,6 +757,12 @@ export class Scene3D {
   /** The tiles whose streets and buildings are in, and the one under way. */
   private builtTiles = new Map<string, BuiltTile>();
   private tileJob: TileJob | undefined;
+  /** TASK-523 (tiles, rim): the rim pieces in (render/focus.ts `rimFocus`), by `rimKeys`, and
+   * the one under way. */
+  private rimPieces = new Map<string, BuiltTile>();
+  private rimJob: (TileJob & { focus: Focus }) | undefined;
+  /** TASK-523 (tiles): the model city's facade normals smoothed across the parts of a pool. */
+  private seams: Partial<Record<PooledKind, FacadeSeams>> = {};
   /** Tile builds set aside for nearer ones (`advanceTiles`). */
   private parkedTiles: TileJob[] = [];
   /** Where the tiles are built round: the aim, led on while it moves (`aimLead`). */
@@ -1225,6 +1235,8 @@ export class Scene3D {
       this.advanceJob(job, job.near ? nearMs : this.backgroundBudget(now));
     } else if (aim && this.advanceTiles(aim, 'all', this.backgroundBudget(now))) {
       this.markComplete();
+    } else if (aim && this.advanceRim(this.backgroundBudget(now))) {
+      this.markComplete();
     } else if (this.completion) {
       const completion = this.completion;
       if (advance(completion, this.backgroundBudget(now)) && this.completion === completion) {
@@ -1274,6 +1286,7 @@ export class Scene3D {
     if (this.nearJob || this.wholeJob || this.completion) return;
     if (this.tileOrigin) {
       if (this.tileJob || this.builtTiles.size < this.targetTiles.length) return;
+      if (this.rimMissing()) return;
       if (!sameBox(this.detailTarget, this.focus)) return;
     } else if (this.focus && this.focusHalf() < FOCUS_HALF_M) return;
     this.canvas.dataset.complete = 'true';
@@ -2159,18 +2172,7 @@ export class Scene3D {
     built: NonNullable<Scene3D['geometry']>,
     live = true,
   ) {
-    const pools = this.pools!;
-    for (const kind of pooledKinds) {
-      const part =
-        kind === 'buildings' || kind === 'detailedBuildings' ? built.context[kind] : built[kind];
-      // The model city's smoothed facade normals, made per tile: on the pool they would be made
-      // once, for what it held then (`smoothFacadeNormals`).
-      if (part.getAttribute('windowInfo') && part.getAttribute('normal')) smoothFacadeNormals(part);
-      pools[kind].add(key, part);
-      part.dispose();
-    }
-    built.context.ground.dispose();
-    built.places.dispose();
+    this.poolPart(key, built, tileFocus(this.tileOrigin!, i, j));
     this.builtTiles.set(key, { i, j, piers: built.piers, roofs: built.context.roofs });
     this.tileCounts.built++;
     if (!live) return;
@@ -2187,18 +2189,134 @@ export class Scene3D {
       this.extrasStale = true;
   }
 
+  /** Puts a tile's or a rim piece's streets, paint and buildings (built in `focus`) in the pools.
+   * The model city's smoothed facade normals are made per part, and again across the parts where
+   * their walls meet (`FacadeSeams`: the corner lines of the things beside the part it does not
+   * draw), as for one geometry of the whole focus. */
+  private poolPart(key: string, built: NonNullable<Scene3D['geometry']>, focus: Focus) {
+    const pools = this.pools!;
+    let cells: Set<number> | undefined;
+    for (const kind of pooledKinds) {
+      const part =
+        kind === 'buildings' || kind === 'detailedBuildings' ? built.context[kind] : built[kind];
+      const smooth = !!part.getAttribute('windowInfo') && !!part.getAttribute('normal');
+      if (smooth) smoothFacadeNormals(part);
+      pools[kind].add(key, part);
+      part.dispose();
+      if (!smooth) continue;
+      cells ??= seamCells(focusSource(this.renderedSource!, focus).context?.features ?? [], (f) =>
+        ownsFeature(focus, f),
+      );
+      const seams = (this.seams[kind] ??= new FacadeSeams(pools[kind]));
+      seams.add(key, (cell) => cells!.has(cell));
+    }
+    built.context.ground.dispose();
+    built.places.dispose();
+  }
+
+  /** Takes a tile's or rim piece's part out of the pools. */
+  private unpoolPart(key: string) {
+    for (const kind of pooledKinds) {
+      this.seams[kind]?.remove(key);
+      this.pools![kind].remove(key);
+    }
+  }
+
   /** Takes a tile the focus has left out. */
   private removeTile(key: string) {
     if (!this.builtTiles.delete(key)) return;
-    for (const pool of Object.values(this.pools!)) pool.remove(key);
+    this.unpoolPart(key);
     this.tileCounts.removed++;
+  }
+
+  /** TASK-523 (tiles, rim): the rim pieces the focus draws: one for each of its edge tiles, by the
+   * tile and the sides of the focus it lies on (`rimSides`; a piece depends on these alone). */
+  private rimKeys() {
+    const keys = new Map<string, { i: number; j: number }>();
+    const focus = this.focus!;
+    for (const { i, j, key } of this.targetTiles) {
+      const sides = rimSides(this.tileOrigin!, i, j, focus);
+      if (sides) keys.set(`rim:${key}:${sides}`, { i, j });
+    }
+    return keys;
+  }
+
+  /** TASK-523 (tiles, rim): drops the rim pieces (and the build under way) the focus no longer
+   * draws; all of them without `keep`. */
+  private dropRim(keep?: Map<string, unknown>) {
+    for (const key of [...this.rimPieces.keys()])
+      if (!keep?.has(key)) {
+        this.rimPieces.delete(key);
+        if (this.pools) this.unpoolPart(key);
+      }
+    if (this.rimJob && !keep?.has(this.rimJob.key)) {
+      this.rimJob.steps.return(undefined as never);
+      this.rimJob = undefined;
+    }
+  }
+
+  /** TASK-523 (tiles, rim): once all the focus's tiles are in, builds its rim pieces (the things
+   * that meet the focus but whose middle no tile holds) for up to `budgetMs`; whether one was under
+   * way. */
+  private advanceRim(budgetMs: number) {
+    if (!this.tileOrigin || !this.focus || this.tileJob) return false;
+    if (this.targetTiles.some((t) => !this.builtTiles.has(t.key))) return false;
+    const end = performance.now() + budgetMs;
+    let worked = false;
+    while (performance.now() < end) {
+      let job = this.rimJob;
+      if (!job) {
+        const missing = [...this.rimKeys()].find(([key]) => !this.rimPieces.has(key));
+        if (!missing) break;
+        const [key, { i, j }] = missing;
+        const focus = rimFocus(this.tileOrigin, i, j, this.focus);
+        job = this.rimJob = {
+          i,
+          j,
+          key,
+          focus,
+          steps: buildGeometrySteps(
+            this.city!,
+            this.renderedSource!,
+            true,
+            this.palette,
+            focus,
+            this.geometry!.heights,
+            true,
+          ),
+          startMs: performance.now(),
+          workMs: 0,
+        };
+      }
+      worked = true;
+      const start = performance.now();
+      const built = advance(job.steps, Math.max(0, end - start));
+      job.workMs += performance.now() - start;
+      if (!built) break;
+      this.rimJob = undefined;
+      this.poolPart(job.key, built.value, job.focus);
+      this.rimPieces.set(job.key, {
+        i: job.i,
+        j: job.j,
+        piers: built.value.piers,
+        roofs: built.value.context.roofs,
+      });
+      this.tilesChanged(true);
+    }
+    return worked;
+  }
+
+  /** TASK-523 (tiles, rim): whether a rim piece of the focus is still to be built. */
+  private rimMissing() {
+    if (!this.tileOrigin || !this.focus) return false;
+    return !!this.rimJob || [...this.rimKeys().keys()].some((key) => !this.rimPieces.has(key));
   }
 
   /** After tiles came or went: the piers and roofs of those in, the far layer's holes, and what
    * is drawn from the streets (the drain map, the shadows). */
   private tilesChanged(live: boolean) {
     const geometry = this.geometry!;
-    const tiles = [...this.builtTiles.values()];
+    const tiles = [...this.builtTiles.values(), ...this.rimPieces.values()];
     geometry.piers = tiles.flatMap((t) => t.piers);
     geometry.context.roofs = tiles.flatMap((t) => t.roofs);
     const focus = this.focus!;
@@ -2246,6 +2364,7 @@ export class Scene3D {
       this.canvas.dataset.focusTiles = JSON.stringify({
         in: this.builtTiles.size,
         of: this.targetTiles.length,
+        rim: this.rimPieces.size,
         ...this.tileCounts,
       });
   }
@@ -2272,6 +2391,7 @@ export class Scene3D {
     this.dropTileBuilds((job) => !keys.has(job.key));
     this.focus = focus;
     this.targetTiles = this.orderTiles(tiles, aim);
+    this.dropRim(this.rimKeys());
     if (this.far) setFarFocus(this.far.layer, focus, FOCUS_FADE_M);
     this.fadeBuildings();
     this.canvas.dataset.focusHalf = String((focus.maxX - focus.minX) / 2);
@@ -2457,6 +2577,7 @@ export class Scene3D {
   private finishTiles() {
     if (!this.tileOrigin) return;
     while (this.advanceTiles(this.focus!.centre, 'all', Infinity));
+    while (this.advanceRim(Infinity));
   }
 
   /** TASK-523 (tiles): whether a tile within `withinM` of `aim` is still to be built (the style's
@@ -2504,6 +2625,9 @@ export class Scene3D {
     this.tileOrigin = undefined;
     this.detailTarget = undefined;
     this.pools = undefined;
+    // The rim pieces went with the pools.
+    this.dropRim();
+    this.seams = {};
     clearFocusTiles();
   }
 
@@ -4343,6 +4467,7 @@ export class Scene3D {
       // TASK-523 (tiles): the tiles are built again in the new palette, nearest first.
       for (const key of [...this.builtTiles.keys()]) this.removeTile(key);
       this.dropTileBuilds();
+      this.dropRim();
       this.tilesChanged(true);
       this.canvas.dataset.complete = 'false';
     } else {
