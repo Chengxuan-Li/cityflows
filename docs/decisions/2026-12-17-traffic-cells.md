@@ -187,6 +187,19 @@ from a cell with high demand.
   cars.
 - The reference runs take hours of CPU: one heavy run at a time under the bench lock, recorded once per
   engine version and reused.
+- **Reduced plan for phases 2 to 5 (owner, 2026-12-17).** The pass rule and the speed target stay as they are;
+  the amount of running is cut until a final check.
+  - **Phase 2:** seeds 1 to 3 at 100 % and at 130 % demand. While the model is being adjusted, short runs
+    (07:00 to 08:15, or the w3-3 window); one full 07:00 to 09:00 gate per demand level at the end. Report the
+    speed dip after 08:00 without chasing it.
+  - **Phase 3:** the region at 100 %, seeds 1 to 3, plus the exact conservation checks.
+  - **Phase 4:** no statistical bench. A per-cell compile must give the same engine state as the whole-region
+    compile, so its gate is bit-identical hashes.
+  - **Phase 5:** the propagation scenario at 100 %, seeds 1 to 3.
+  - **Final check before phase 6:**
+    - seeds 1 to 5 at 50, 100 and 130 % on the region, and Munich;
+    - one longer day;
+    - the x10 target across the whole peak, not only at 08:00.
 
 ## 6. Phases
 
@@ -199,7 +212,7 @@ ends with a report to the owner (numbers, pictures, what failed); the next phase
 | 1 | Overlay router as a second route provider | M | same least cost as A* on 10,000 random pairs without noise; faster per query; route diversity inside the band with noise |
 | 2 | Cell model, corridor layer, tiers, in the engine, headless | L | the pass rule on the region 07:00 to 09:00 at three demand levels; at least x10 at 08:00 in node |
 | 3 | Tier changes and opening at a later time | M | counts and trips conserved exactly; settling within 5 simulated minutes |
-| 4 | Per-cell compile, archive, the load path | L | the region opens to a 3D frame with moving cars in 15 s or less on the local server |
+| 4 | Per-cell compile, archive, the load path | L | per-cell compile gives bit-identical engine hashes to the whole compile; the region opens to a 3D frame with moving cars in 15 s or less on the local server (moving cars once phases 2 and 3 are merged in) |
 | 5 | Edits propagate | M | the propagation scenario passes |
 | 6 | Cells on by default | – | the owner's decision |
 
