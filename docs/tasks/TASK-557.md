@@ -153,6 +153,7 @@ Parked (≥ 2 runs, not this task's geometry, or two attempts made):
   crown to the lot line less the building margin. Re-measured after TASK-558's crown cap (main f81c119f):
   unchanged (341 trees on the collectors; 381 and 358 a km²): the cap sizes crowns beside the kerb bays, but
   the trees are refused by the building margin and the junction clearance, and the other streets get none.
+  After TASK-564's entrance rule (main 6d31f849): 377 and 353 a km², gate unchanged.
 - `generate.ts` tags every dead end `highway=turning_circle`; a passatge ends plainly, so it should carry no tag
   (no importer reads it today, so nothing is drawn).
 
