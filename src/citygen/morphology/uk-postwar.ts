@@ -1,6 +1,121 @@
-import type { Morphology } from './types';
+import type { Random } from '../../geo/random';
+import type { Draft } from './footprints';
+import {
+  add,
+  dist,
+  left,
+  orientedBox,
+  pointPolyline,
+  polylineLength,
+  scale,
+  signedArea,
+  sub,
+  unit,
+  type Point,
+} from './geometry';
+import { namer, ROLES } from './network';
+import { frameAlong, rectIn, Site } from './site';
+import { bezier, pointAlong, StreetDrafts, type DraftStreet } from './street-drafts';
+import type {
+  Block,
+  Context,
+  Morphology,
+  Network,
+  Params,
+  Plot,
+  StreetRole,
+  Zoning,
+} from './types';
 
-/** TASK-556: UK post-war housing, built in phase 2 (docs/tasks/TASK-556.md): its reference only. */
+/**
+ * TASK-559: UK post-war public housing, the council estate of the 1950s to the 1970s.
+ *
+ * A square of existing roads (a main road on the south) holds the estate. An estate distributor
+ * (the spine) crosses it from the main road to the north road in a gentle curve; two estate roads
+ * run in from the west and the east roads to the spine at staggered T-junctions, never a
+ * crossroads. From every road but the main one, short cul-de-sacs ("closes", the Radburn service
+ * roads) run in square to it, each ending in a turning head; houses take no access from the main
+ * road. The four or so superblocks are council land, one holding each (no private plots):
+ *
+ * - low-rise superblocks: terraces of two-storey houses in rows square to the closes and estate
+ *   roads, gable ends to the road and fronts to the footpaths between the rows, staggered in pairs;
+ *   deck-access maisonette blocks of three to five storeys on the ground left in the middle;
+ * - high-rise superblocks ("towers in the park"): point blocks and slab blocks on a lattice along
+ *   the superblock's long axis, set in communal green (the superblock is a park) and spaced by the
+ *   daylight rule;
+ * - every close ends in a garage court: rows of lock-up garages facing its turning head;
+ * - a parade of shops with flats above stands on the main road where the spine leaves it, behind a
+ *   forecourt.
+ *
+ * Roofs are flat on the towers, slabs, maisonettes, garages and shops; the terraces have shallow
+ * gables in concrete tile. Footpaths (the Radburn network apart from the roads) wait for a footway
+ * street role (docs/tasks/TASK-559.md).
+ */
+
+type Kind = 'house' | 'garage' | 'tower' | 'slab' | 'maisonette' | 'shop';
+
+/** Lock-up garage bay: 2.6 m wide, 5.4 m deep over its walls (council lock-ups 2.4-2.8 × 4.7-5.2
+ * inside). */
+const BAY_M = 2.6;
+const BAY_DEPTH_M = 5.4;
+/** A terrace house's depth (two storeys, a through plan). */
+const HOUSE_DEPTH_M = 8.5;
+const TOWER_M: readonly [number, number] = [18, 22];
+const SLAB_DEPTH_M = 12;
+const MAISONETTE_DEPTH_M = 11;
+const PARADE_DEPTH_M = 12;
+/** Ground kept open between an outline and the superblock's lot line. */
+const MARGIN: Record<Kind, number> = {
+  house: 2,
+  garage: 0.5,
+  tower: 12,
+  slab: 10,
+  maisonette: 6,
+  shop: 1,
+};
+/** Superblocks smaller than this are a green. */
+const MIN_ESTATE_M2 = 2500;
+const SPINE = ' Drive';
+
+const fmt = (m: number) => `${Math.round(m * 10) / 10} m`;
+
+/** What the zone stage leaves for the footprints of one run. */
+interface Plan {
+  network: Network;
+  spineFoot: Point | null;
+  high: Set<number>;
+  parade: number;
+}
+const PLANS = new WeakMap<Context, Plan>();
+
+/** Least distances between outlines, by kind: towers and slabs by the daylight spacing `S`
+ * (`highRiseSpacing`), the low-rise by privacy and access. */
+function spacingOf(p: Params) {
+  const S = p.highRiseSpacing!;
+  const high = new Set<Kind>(['tower', 'slab']);
+  return (a: Kind, b: Kind): number => {
+    if (high.has(a) && high.has(b)) return a === 'slab' && b === 'slab' ? 0.8 * S : S;
+    if (high.has(a) || high.has(b)) {
+      const other = high.has(a) ? b : a;
+      return other === 'garage' ? 10 : other === 'shop' ? 20 : 0.6 * S;
+    }
+    const pair = [a, b].sort().join('-');
+    const table: Record<string, number> = {
+      'house-house': 10,
+      'garage-house': 6,
+      'house-maisonette': 12,
+      'house-shop': 10,
+      'garage-garage': 6,
+      'garage-maisonette': 8,
+      'garage-shop': 6,
+      'maisonette-maisonette': 18,
+      'maisonette-shop': 12,
+      'shop-shop': 6,
+    };
+    return table[pair] ?? 10;
+  };
+}
+
 export const ukPostwar: Morphology = {
   id: 'uk-postwar',
   name: 'UK post-war housing',
@@ -9,15 +124,526 @@ export const ukPostwar: Morphology = {
   reference: {
     blockM: 'Estates of 5-20 ha; Radburn superblocks with cul-de-sacs',
     streetsM: 'Cul-de-sac service roads 5-6; separate footpaths',
-    plotM: 'Houses 5-7 frontage; slabs and towers on open ground',
+    plotM: 'Council land, one holding; terrace houses 5-6 frontage',
     setbackM: 'Houses 3-6 front gardens; slabs and towers 15-30 apart',
     coverage: '15-25 %; 50-100 homes a hectare',
-    storeys: 'Houses 2; deck-access maisonettes 4-6; slabs and towers 8-25',
+    storeys: 'Houses 2; deck-access maisonettes 3-5; slabs 6-12; point blocks 12-22',
     roofs: 'Towers flat; houses shallow-pitch concrete tile; precast panels, buff or red brick',
-    parking: 'About 1 a home: garage courts, undercrofts',
+    parking: 'Garage courts of lock-ups (about 2.6 × 5.2) at the closes; undercrofts',
     greenery: 'Amenity grass 30-50 %; Radburn parks about 15 % of the area',
   },
-  params: [],
-  defaults: {},
-  styles: {},
+  params: [
+    { key: 'curvature', label: 'Spine curvature', min: 0, max: 1, step: 0.05 },
+    { key: 'closeLength', label: 'Close length up to', min: 40, max: 160, step: 5, unit: ' m' },
+    { key: 'closeSpacing', label: 'Close spacing', min: 60, max: 200, step: 5, unit: ' m' },
+    { key: 'highRiseShare', label: 'High-rise superblocks', min: 0, max: 1, step: 0.05 },
+    { key: 'towerShare', label: 'Towers among high-rise', min: 0, max: 1, step: 0.05 },
+    { key: 'slabLength', label: 'Slab length', min: 30, max: 120, step: 5, unit: ' m' },
+    {
+      key: 'highRiseSpacing',
+      label: 'High-rise spacing',
+      min: 20,
+      max: 60,
+      step: 1,
+      unit: ' m',
+    },
+    { key: 'houseFrontage', label: 'House frontage', min: 4.5, max: 7, step: 0.1, unit: ' m' },
+    { key: 'rowHouses', label: 'Houses a terrace up to', min: 3, max: 12, step: 1 },
+    { key: 'rowSpacing', label: 'Terrace spacing', min: 16, max: 36, step: 0.5, unit: ' m' },
+    { key: 'stagger', label: 'Stagger', min: 0, max: 4, step: 0.25, unit: ' m' },
+    { key: 'maisonettes', label: 'Maisonette blocks', min: 0, max: 1, step: 1, toggle: true },
+    { key: 'garageRow', label: 'Lock-ups a row up to (0 none)', min: 0, max: 14, step: 1 },
+    { key: 'parade', label: 'Parade of shops', min: 0, max: 1, step: 1, toggle: true },
+    { key: 'paradeLength', label: 'Parade length', min: 30, max: 100, step: 5, unit: ' m' },
+    { key: 'treeSpacing', label: 'Street tree spacing', min: 6, max: 40, step: 1, unit: ' m' },
+  ],
+  defaults: {
+    curvature: 0.5,
+    closeLength: 95,
+    closeSpacing: 110,
+    highRiseShare: 0.5,
+    towerShare: 0.4,
+    slabLength: 70,
+    highRiseSpacing: 30,
+    houseFrontage: 5.4,
+    rowHouses: 8,
+    rowSpacing: 24,
+    stagger: 1.5,
+    maisonettes: 1,
+    garageRow: 8,
+    parade: 1,
+    paradeLength: 60,
+    treeSpacing: 14,
+  },
+  styles: {
+    townhouse: {
+      tags: {
+        building: { terrace: 1 },
+        'roof:shape': { gabled: 7, hipped: 1, flat: 2 },
+        'roof:material': { concrete: 5, roof_tiles: 3, '-': 2 },
+        'roof:colour': { '#5a524c': 3, '#6e4a3c': 2, '#4a4a4a': 2, '-': 1 },
+        'building:material': { brick: 7, plaster: 2, wood: 1 },
+        'building:colour': {
+          '#c9b48a': 3,
+          '#a5674e': 3,
+          '#c2a171': 2,
+          '#e8e4da': 1,
+          '-': 1,
+        },
+      },
+      levels: [2, 2],
+      built: [1950, 1979],
+    },
+    apartments: {
+      tags: {
+        building: { apartments: 1 },
+        'roof:shape': { flat: 1 },
+        'roof:material': { '-': 3, asphalt: 1 },
+        'roof:colour': { '-': 1 },
+        'building:material': { brick: 5, concrete: 3 },
+        'building:colour': { '#a5674e': 2, '#c9b48a': 3, '#b8b2a6': 2, '-': 1 },
+      },
+      levels: [3, 5],
+      built: [1955, 1975],
+    },
+    slab: {
+      tags: {
+        building: { apartments: 1 },
+        'roof:shape': { flat: 1 },
+        'roof:material': { '-': 3, asphalt: 1 },
+        'roof:colour': { '-': 1 },
+        'building:material': { concrete: 6, brick: 3 },
+        'building:colour': { '#b8b4aa': 3, '#cfc8b8': 2, '#9a958c': 1, '#c9b48a': 1, '-': 1 },
+      },
+      levels: [6, 12],
+      built: [1952, 1975],
+    },
+    tower: {
+      tags: {
+        building: { apartments: 1 },
+        'roof:shape': { flat: 1 },
+        'roof:material': { '-': 3, asphalt: 1 },
+        'roof:colour': { '-': 1 },
+        'building:material': { concrete: 8, brick: 1 },
+        'building:colour': { '#b8b4aa': 3, '#cfc8b8': 2, '#a9a59c': 2, '#d8d2c4': 1 },
+      },
+      levels: [12, 22],
+      built: [1958, 1975],
+    },
+    shop: {
+      tags: {
+        building: { retail: 3, commercial: 1 },
+        'roof:shape': { flat: 1 },
+        'roof:material': { '-': 2, asphalt: 1 },
+        'roof:colour': { '-': 1 },
+        'building:material': { brick: 5, concrete: 2 },
+        'building:colour': { '#a5674e': 2, '#c9b48a': 2, '-': 1 },
+      },
+      levels: [2, 3],
+      built: [1955, 1970],
+    },
+    garage: {
+      tags: {
+        building: { garages: 1 },
+        'roof:shape': { flat: 1 },
+        'roof:material': { '-': 2, metal: 1 },
+        'roof:colour': { '-': 1 },
+        'building:material': { brick: 3, concrete: 2 },
+        'building:colour': { '#a5674e': 1, '#b8b2a6': 1, '-': 1 },
+      },
+      levels: [1, 1],
+      built: [1955, 1975],
+    },
+  },
+  build: {
+    streets(ctx) {
+      return estateStreets(ctx);
+    },
+    zone(ctx, blocks, network) {
+      const p = ctx.params;
+      const random = ctx.random('zone');
+      const spine = network.streets.find((s) => s.name.endsWith(SPINE));
+      const spineFoot = spine ? network.points[spine.nodes[0]!]! : null;
+      const estates = blocks
+        .filter((b) => b.lot && signedArea(b.lot) >= MIN_ESTATE_M2)
+        .map((b) => b.id);
+      // The parade: the superblock on the main road nearest the spine's foot.
+      let parade = -1,
+        best = Infinity;
+      if (p.parade === 1 && spineFoot)
+        for (const id of estates) {
+          const b = blocks[id]!;
+          if (!b.edgeRoles.includes('arterial')) continue;
+          const d = Math.min(...b.lot!.map((q) => dist(q, spineFoot)));
+          if (d < best) [best, parade] = [d, id];
+        }
+      const pool = estates.filter((id) => id !== parade);
+      const high = new Set<number>();
+      for (let k = Math.round(p.highRiseShare! * estates.length); k > 0 && pool.length; k--)
+        high.add(pool.splice(Math.floor(random.next() * pool.length), 1)[0]!);
+      PLANS.set(ctx, { network, spineFoot, high, parade });
+      return blocks.map((b): Zoning => {
+        if (!b.lot) return { use: 'none', subdivision: { kind: 'none' } };
+        if (!estates.includes(b.id)) return { use: 'park', subdivision: { kind: 'none' } };
+        // Council land, one holding a superblock; the high-rise ones stand in communal green.
+        return { use: high.has(b.id) ? 'park' : 'perimeter', subdivision: { kind: 'whole' } };
+      });
+    },
+    footprints(ctx, plot, block) {
+      const plan = PLANS.get(ctx);
+      if (!plan) throw new Error('The estate was not zoned');
+      return estateLayout(ctx, plot, block, plan);
+    },
+    parking: [],
+    greenery: ['park', 'street-trees'],
+  },
 };
+
+/** The estate's roads: the square of existing roads, the spine, two estate roads and the closes. */
+function estateStreets(ctx: Context): Network {
+  const p = ctx.params;
+  const random = ctx.random('streets');
+  const name = namer(ctx.random('names'));
+  const h = ctx.sizeM / 2;
+  const drafts = new StreetDrafts();
+  const south = drafts.add(
+    'arterial',
+    [
+      { x: -h, y: -h },
+      { x: h, y: -h },
+    ],
+    name(' Road'),
+  );
+  const east = drafts.add(
+    'collector',
+    [
+      { x: h, y: -h },
+      { x: h, y: h },
+    ],
+    name(' Road'),
+  );
+  const north = drafts.add(
+    'local',
+    [
+      { x: h, y: h },
+      { x: -h, y: h },
+    ],
+    name(' Avenue'),
+  );
+  const west = drafts.add(
+    'collector',
+    [
+      { x: -h, y: h },
+      { x: -h, y: -h },
+    ],
+    name(' Lane'),
+  );
+
+  // The spine: north from the main road, a gentle S, into the north road.
+  const xs = random.uniform(-0.15, 0.15) * h,
+    xn = xs + random.uniform(-0.12, 0.12) * h;
+  const y0 = -h + Math.min(60, 0.25 * h),
+    y1 = h - Math.min(60, 0.25 * h);
+  const third = (y1 - y0) / 3;
+  const bend = random.uniform(-1, 1) * 0.3 * h * p.curvature!;
+  const body = bezier(
+    { x: xs, y: y0 },
+    { x: xs + bend, y: y0 + third },
+    { x: xn - bend, y: y1 - third },
+    { x: xn, y: y1 },
+    20,
+  );
+  const spine = drafts.add('local', [{ x: xs, y: -h }, ...body, { x: xn, y: h }], name(SPINE));
+  drafts.join(south, spine.line[0]!);
+  drafts.join(north, spine.line.at(-1)!);
+
+  // Two estate roads to the spine, their junctions staggered: T-junctions, never a crossroads.
+  const ends = spine.line.slice(2, -2);
+  const nearest = (y: number, not?: Point) =>
+    ends
+      .filter((q) => !not || Math.abs(q.y - not.y) > 0.25 * h)
+      .reduce<Point | null>((b, q) => (!b || Math.abs(q.y - y) < Math.abs(b.y - y) ? q : b), null);
+  const yw = random.uniform(-0.3, 0.3) * h;
+  const tw = nearest(yw);
+  const roadTo = (from: Point, target: Point, side: DraftStreet) => {
+    const run = target.x - from.x;
+    const line = bezier(
+      from,
+      { x: from.x + run / 3, y: from.y },
+      { x: target.x - run / 3, y: target.y + random.uniform(-0.15, 0.15) * Math.abs(run) },
+      target,
+      20,
+    );
+    drafts.add('local', line, name(' Way'));
+    drafts.join(side, from);
+  };
+  if (tw && tw.x + h > 120) roadTo({ x: -h, y: yw }, tw, west);
+  const ye = Math.max(-0.6 * h, Math.min(0.6 * h, yw + (random.next() < 0.5 ? -1 : 1) * 0.45 * h));
+  const te = nearest(ye, tw ?? undefined);
+  if (te && h - te.x > 120) roadTo({ x: h, y: ye }, te, east);
+
+  // Closes: square to a road (not the main road), as long as they keep `gap` from every other.
+  const gap = 36;
+  const parents = drafts.drafts.filter((d) => d.role !== 'arterial');
+  for (const parent of parents) {
+    const total = polylineLength(parent.line);
+    for (const side of [1, -1]) {
+      for (let s = 40; s < total - 40;) {
+        const { p: start, u } = pointAlong(parent.line, s);
+        const out = scale(left(u), side);
+        let accepted: Point[] | null = null;
+        for (let length = p.closeLength!; length >= 40 && !accepted; length -= 10) {
+          const end = add(start, out, length);
+          let ok = true;
+          for (let t = 0; t <= length && ok; t += 5) {
+            const q = add(start, out, t);
+            if (Math.abs(q.x) > h - 25 || Math.abs(q.y) > h - 25) ok = t < 1;
+            for (const d of drafts.drafts) {
+              if (!ok) break;
+              const e = pointPolyline(q, d.line);
+              if (d === parent ? e < 0.9 * Math.min(t, gap) - 1e-6 : e < gap) ok = false;
+            }
+          }
+          if (ok) accepted = [start, end];
+        }
+        if (!accepted) {
+          s += 10;
+          continue;
+        }
+        drafts.add('cul-de-sac', accepted, name(' Close'));
+        drafts.join(parent, accepted[0]!);
+        s += p.closeSpacing!;
+      }
+    }
+  }
+  return drafts.network();
+}
+
+/** The buildings of one superblock, all on its one plot. */
+function estateLayout(ctx: Context, plot: Plot, block: Block, plan: Plan): Draft[] {
+  const p = ctx.params;
+  const random = ctx.random(`estate:${block.id}`);
+  const site = new Site<Kind>(plot.ring, spacingOf(p));
+  const out: Draft[] = [];
+  const high = plan.high.has(block.id);
+  const put = (
+    ring: Point[],
+    kind: Kind,
+    role: Draft['role'],
+    rules: string[],
+    group = -1,
+    attached = false,
+  ) => {
+    site.place(ring, kind, group);
+    out.push({ plot: plot.id, ring, role, attached, rules });
+  };
+
+  if (block.id === plan.parade && plan.spineFoot) parade(block, plan.spineFoot, p, site, put);
+  if (p.garageRow! > 0) garageCourts(block, plan.network, p, site, put);
+  if (!high) terraces(block, p, random, site, put);
+  highRise(plot, high, p, random, site, put);
+  return out;
+}
+
+type Put = (
+  ring: Point[],
+  kind: Kind,
+  role: Draft['role'],
+  rules: string[],
+  group?: number,
+  attached?: boolean,
+) => void;
+
+/** The parade: shops with flats above, behind a forecourt on the main road, by the spine. */
+function parade(block: Block, foot: Point, p: Params, site: Site<Kind>, put: Put) {
+  const lot = block.lot!;
+  let edge: { a: Point; b: Point } | null = null;
+  for (let i = 0; i < lot.length; i++) {
+    if (block.edgeRoles[i] !== 'arterial') continue;
+    const a = lot[i]!,
+      b = lot[(i + 1) % lot.length]!;
+    if (!edge || dist(a, b) > dist(edge.a, edge.b)) edge = { a, b };
+  }
+  if (!edge) return;
+  const f = frameAlong(edge.a, edge.b);
+  const fromA = dist(edge.a, foot) < dist(edge.b, foot);
+  for (let length = p.paradeLength!; length >= 30; length -= 10)
+    for (let shift = 8; shift + length < f.length - 8; shift += 6) {
+      const s0 = fromA ? shift : f.length - shift - length;
+      const ring = f.rect(s0, s0 + length, 6, 6 + PARADE_DEPTH_M);
+      if (!site.fits(ring, 1) || !site.clear(ring, 'shop')) continue;
+      put(ring, 'shop', 'shop', [
+        `Parade of shops with flats above, ${fmt(length)} × ${fmt(PARADE_DEPTH_M)}`,
+        'Behind a 6 m forecourt on the main road, where the estate spine leaves it',
+      ]);
+      return;
+    }
+}
+
+/** Each close's garage court: rows of lock-ups facing its turning head, across its end and along
+ * both sides of its last stretch. */
+function garageCourts(block: Block, network: Network, p: Params, site: Site<Kind>, put: Put) {
+  const closes = [...new Set(block.edgeStreets)]
+    .map((i) => network.streets[i]!)
+    .filter((s) => s.role === 'cul-de-sac');
+  const clearance = ROLES['cul-de-sac'].clearance;
+  const front = clearance + 1;
+  for (const close of closes) {
+    const line = close.nodes.map((k) => network.points[k]!);
+    const end = line.at(-1)!;
+    const u = unit(sub(end, line.at(-2)!));
+    const n = left(u);
+    const length = polylineLength(line);
+    const rows: { ring: (g: number) => Point[]; max: number; where: string }[] = [
+      {
+        // Across the end, beyond the turning head.
+        ring: (g) =>
+          rectIn(u, n, front, front + BAY_DEPTH_M, (-g * BAY_M) / 2, (g * BAY_M) / 2, end),
+        max: p.garageRow!,
+        where: 'across the end of the close',
+      },
+      ...[1, -1].map((side) => ({
+        // Along a side of the last stretch, ending at the head.
+        ring: (g: number) => {
+          const t0 = side > 0 ? front : -front - BAY_DEPTH_M;
+          return rectIn(u, n, -2 - g * BAY_M, -2, t0, t0 + BAY_DEPTH_M, end);
+        },
+        max: Math.min(p.garageRow!, Math.floor((length - 30) / BAY_M)),
+        where: 'along the close',
+      })),
+    ];
+    for (const row of rows)
+      for (let g = row.max; g >= 3; g--) {
+        const ring = row.ring(g);
+        if (!site.fits(ring, MARGIN.garage) || !site.clear(ring, 'garage')) continue;
+        put(ring, 'garage', 'garage', [
+          `Garage court: ${g} lock-ups of ${fmt(BAY_M)} × ${fmt(BAY_DEPTH_M)} ${row.where}`,
+          'Doors to the turning head; cars back out onto it',
+        ]);
+        break;
+      }
+  }
+}
+
+/** Terraces square to the closes and estate roads: gable ends to the road, fronts to footpaths
+ * between the rows, staggered in pairs. */
+function terraces(block: Block, p: Params, random: Random, site: Site<Kind>, put: Put) {
+  const lot = block.lot!;
+  const fw = p.houseFrontage!;
+  const pitch = Math.max(p.rowSpacing!, HOUSE_DEPTH_M + 6);
+  const stagger = Math.min(p.stagger!, HOUSE_DEPTH_M - 4);
+  const ROWS: StreetRole[] = ['cul-de-sac', 'local', 'collector'];
+  let group = 0;
+  for (let i = 0; i < lot.length; i++) {
+    if (!ROWS.includes(block.edgeRoles[i]!)) continue;
+    const a = lot[i]!,
+      b = lot[(i + 1) % lot.length]!;
+    if (dist(a, b) < HOUSE_DEPTH_M + 8) continue;
+    const f = frameAlong(a, b);
+    let k = 0;
+    for (let s = 4; s + HOUSE_DEPTH_M + stagger <= f.length - 4; s += pitch, k++) {
+      // Alternate rows step in from the road, so that the gable ends do not line up.
+      const t0 = 3 + (k % 2) * random.uniform(1, 3);
+      for (let houses = p.rowHouses!; houses >= 3; houses--) {
+        const pieces: Point[][] = [];
+        for (let j = 0; j * 2 < houses; j++) {
+          const shift = (j % 2) * stagger;
+          const width = Math.min(2, houses - 2 * j) * fw;
+          const ta = t0 + 2 * j * fw;
+          pieces.push(f.rect(s + shift, s + shift + HOUSE_DEPTH_M, ta, ta + width));
+        }
+        const g = group;
+        const ok = pieces.every((r) => site.fits(r, MARGIN.house) && site.clear(r, 'house', g));
+        if (!ok) continue;
+        group++;
+        for (const r of pieces)
+          put(
+            r,
+            'house',
+            'townhouse',
+            [
+              `Terrace of ${houses} houses, ${fmt(fw)} frontage, ${fmt(HOUSE_DEPTH_M)} deep`,
+              `Gable end ${fmt(t0)} from the road; rows ${fmt(pitch)} apart, fronts to footpaths`,
+              stagger > 0 ? `Staggered in pairs by ${fmt(stagger)}` : 'In a straight row',
+            ],
+            g,
+            pieces.length > 1,
+          );
+        break;
+      }
+    }
+  }
+}
+
+/** Towers and slabs on a lattice along the superblock's long axis (or, in a low-rise superblock,
+ * maisonette blocks on the ground the terraces leave). */
+function highRise(
+  plot: Plot,
+  high: boolean,
+  p: Params,
+  random: Random,
+  site: Site<Kind>,
+  put: Put,
+) {
+  if (!high && p.maisonettes !== 1) return;
+  const box = orientedBox(plot.ring);
+  const S = p.highRiseSpacing!;
+  const length = high ? p.slabLength! : Math.min(p.slabLength!, 48);
+  const depth = high ? SLAB_DEPTH_M : MAISONETTE_DEPTH_M;
+  const pu = length + (high ? 0.8 * S : 18),
+    pv = depth + (high ? 0.8 * S : 18);
+  const ou = random.next() * pu,
+    ov = random.next() * pv;
+  const cells: Point[] = [];
+  for (let a = -box.length / 2 - ou; a < box.length / 2 + pu; a += pu)
+    for (let b = -box.width / 2 - ov; b < box.width / 2 + pv; b += pv)
+      cells.push(add(add(box.centre, box.u, a), box.v, b));
+  // A random order, so that the lattice fills from no one side.
+  for (let k = cells.length - 1; k > 0; k--) {
+    const r = Math.floor(random.next() * (k + 1));
+    [cells[k], cells[r]] = [cells[r]!, cells[k]!];
+  }
+  const u = box.u,
+    v = box.v;
+  const at = (c: Point, l: number, w: number) => rectIn(u, v, -l / 2, l / 2, -w / 2, w / 2, c);
+  const tryTower = (c: Point) => {
+    const side = random.uniform(TOWER_M[0], TOWER_M[1]);
+    const ring = at(c, side, side);
+    if (!site.fits(ring, MARGIN.tower) || !site.clear(ring, 'tower')) return false;
+    put(ring, 'tower', 'tower', [
+      `Point block, ${fmt(side)} square, flats round a central core`,
+      `At least ${fmt(S)} from other towers and slabs, ${fmt(MARGIN.tower)} of green to the roads`,
+    ]);
+    return true;
+  };
+  const trySlab = (c: Point) => {
+    const kind: Kind = high ? 'slab' : 'maisonette';
+    for (const share of [1, 0.8, 0.6]) {
+      const l = length * share;
+      if (l < 24) break;
+      const ring = at(c, l, depth);
+      if (!site.fits(ring, MARGIN[kind]) || !site.clear(ring, kind)) continue;
+      put(
+        ring,
+        kind,
+        high ? 'slab' : 'apartments',
+        high
+          ? [
+              `Slab block, ${fmt(l)} × ${fmt(depth)}, deck access`,
+              `Along the superblock's long axis, ${fmt(0.8 * S)} from other slabs`,
+            ]
+          : [
+              `Deck-access maisonettes, ${fmt(l)} × ${fmt(depth)}`,
+              'On the ground the terraces leave',
+            ],
+      );
+      return true;
+    }
+    return false;
+  };
+  for (const c of cells) {
+    if (high && random.next() < p.towerShare!) {
+      if (!tryTower(c)) trySlab(c);
+    } else if (!trySlab(c) && high) tryTower(c);
+  }
+}
