@@ -86,8 +86,13 @@
 .genlab-fingerprint {
   display: grid;
   gap: 6px;
-  padding-bottom: 10px;
+  padding-bottom: 12px;
   border-bottom: 1px solid var(--ui-border-subtle);
+}
+
+.genlab-fingerprint > :not(.panel-head) {
+  margin-right: 14px;
+  margin-left: 14px;
 }
 
 .genlab-verdict {
@@ -130,7 +135,8 @@
   font-weight: 600;
 }
 
-.genlab-metrics tr.is-fail td {
+.genlab-metrics tr.is-fail .genlab-town,
+.genlab-metrics tr.is-fail .genlab-mark {
   color: rgb(190 60 40);
 }
 

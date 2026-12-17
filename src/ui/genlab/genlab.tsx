@@ -821,12 +821,12 @@ function FingerprintPanel({
                   {m.label}
                   {isCore && <abbr title="Core: every core measure must be in range">*</abbr>}
                 </th>
-                <td>{row ? shown(m.key, row.value) : '…'}</td>
+                <td className="genlab-town">{row ? shown(m.key, row.value) : '…'}</td>
                 <td>
                   {shown(m.key, t.lo)} to {shown(m.key, t.hi)}
                 </td>
                 {refPrint && <td>{shown(m.key, readMetric(refPrint, m.key))}</td>}
-                <td>{row ? (row.pass ? '✓' : '✗') : ''}</td>
+                <td className="genlab-mark">{row ? (row.pass ? '✓' : '✗') : ''}</td>
               </tr>
             );
           })}

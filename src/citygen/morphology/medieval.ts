@@ -128,6 +128,8 @@ export const medieval: Morphology = {
   // 15-18 % dead ends; lanes of 5 m and main streets of 10 m between fronts (footprints 1.9-3.1 m
   // from a centreline); buildings of 17-19 m frontage and 12-15 m depth (footprints 200-280 m²,
   // OSM maps neighbouring houses as one), rear wings, ground coverage 0.53-0.55; 3-5 storeys.
+  // Houses 15-22 m deep from the front, as the street wall now steps back (below): plots stay
+  // over 0.57 covered (the references 0.67-0.75).
   defaults: {
     core: 1,
     blockSize: 70,
@@ -145,8 +147,8 @@ export const medieval: Morphology = {
     frontageMax: 26,
     joinedShare: 0.1,
     plotDepth: 26,
-    depthMin: 13,
-    depthMax: 20,
+    depthMin: 15,
+    depthMax: 22,
     wingShare: 0.7,
     rearShare: 0.4,
     minLevels: 3,
@@ -669,7 +671,14 @@ export const medieval: Morphology = {
       }
       const lo = Math.min(p.depthMin!, p.depthMax!),
         hi = Math.max(p.depthMin!, p.depthMax!);
-      const depth = Math.min(random.uniform(lo, hi), plot.depth - 2);
+      // The street wall steps: in a core town three houses in ten stand 0.5-2 m back from the
+      // plot's front (TASK-564: the references' street distances spread 2.1-5.2 m between
+      // their quartiles, the judge saw one line in 8 of 12 runs). Its own random stream, so the
+      // rest of the town is drawn as before.
+      const steps = ctx.random(`step:${plot.id}`);
+      const step =
+        p.core === 1 && plot.kind === 'middle' && steps.next() < 0.3 ? steps.uniform(0.5, 2) : 0;
+      const depth = Math.min(random.uniform(lo, hi), plot.depth - 2 - step);
       // Joined plots carry one deeper building (TASK-564: the references' flat-roofed complexes
       // across several frontages).
       const joined = p.core === 1 && plot.kind === 'middle' && plot.frontage > 1.6 * p.frontageMax!;
@@ -683,17 +692,18 @@ export const medieval: Morphology = {
       const wing =
         p.core === 1 && random.next() < p.wingShare!
           ? {
-              depth: Math.min(random.uniform(5, 14), plot.depth - depth - 1),
+              depth: Math.min(random.uniform(5, 14), plot.depth - step - depth - 1),
               share: random.uniform(0.35, 0.6),
               side: (random.next() < 0.5 ? 0 : 1) as 0 | 1,
             }
           : null;
       const front = wing
-        ? attachedWing(plot, 0, depth, wing, 'townhouse')
-        : attached(plot, 0, depth, 'townhouse');
+        ? attachedWing(plot, step, depth, wing, 'townhouse')
+        : attached(plot, step, depth, 'townhouse');
       if (!front) return [];
+      if (step > 0) front.rules.unshift(`Set ${step.toFixed(1)} m back from the street`);
       const out = [front];
-      const behind = plot.depth - depth - (wing && front.ring.length > 4 ? wing.depth : 0);
+      const behind = plot.depth - step - depth - (wing && front.ring.length > 4 ? wing.depth : 0);
       const minBehind = p.core === 1 ? 12 : 16;
       if (plot.kind === 'middle' && behind > minBehind && random.next() < p.rearShare!) {
         const gap = p.core === 1 ? 4 : 5;

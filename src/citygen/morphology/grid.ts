@@ -53,21 +53,23 @@ export const grid: Morphology = {
     { key: 'treeSpacing', label: 'Street tree spacing', min: 6, max: 60, step: 1, unit: ' m' },
   ],
   // TASK-564: calibrated on Portland's Pearl District, Manhattan's Upper West Side and
-  // Philadelphia's Point Breeze (fixtures/reference): faces of 6,100-11,600 m² (here 140 by 70
-  // with an alley), plots 20-38 m deep, attached rows on nine blocks in ten with a rear wing on
-  // most, ground coverage 0.38-0.45, street trees where mapped 47-740 a km².
+  // Philadelphia's Point Breeze (fixtures/reference): faces of 6,100-11,600 m² (here 140 by 70),
+  // plots 20-38 m deep, attached rows on four blocks in five with a rear wing on most, ground
+  // coverage 0.38-0.45, street trees where mapped 47-740 a km². No alleys by default: none of the
+  // three maps one, and a block without one is built round its ends too (the judge, TASK-563,
+  // saw the alleys and the open block ends in 13 and 8 of 18 runs); the Alleys switch adds them back (Chicago's).
   defaults: {
     blockLength: 140,
     blockWidth: 70,
     avenueEvery: 3,
-    alleys: 1,
+    alleys: 0,
     chamfer: 0,
     frontageMin: 6,
     frontageMax: 12,
     plotDepth: 24,
-    attachedShare: 0.9,
+    attachedShare: 0.8,
     setback: 0,
-    buildingDepth: 16,
+    buildingDepth: 18,
     wingShare: 0.6,
     coverage: 0.45,
     minLevels: 2,
