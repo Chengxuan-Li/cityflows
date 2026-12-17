@@ -1,0 +1,218 @@
+import { attached, detached } from './footprints';
+import { namer } from './network';
+import type { Point } from './geometry';
+import type { Morphology, Network, NetworkStreet, StreetRole, Zoning } from './types';
+
+/**
+ * TASK-556: the orthogonal grid. Straight streets a block length apart one way and a block width
+ * the other; every `avenueEvery`-th street across the long side is an avenue (an arterial); with
+ * `alleys`, a service alley runs down the middle of each block along its long side, and the plots
+ * back onto it. Plots are perimeter strips (`parcels.ts`) of the drawn frontage; a share of them
+ * carries attached buildings on the build-to line (row houses, apartment blocks, shops on the
+ * avenues), the rest detached houses behind a front yard. With `chamfer`, each block's corners are
+ * cut (Barcelona's Eixample, the preset). A share of the blocks are parks.
+ */
+
+const FRONTING: StreetRole[] = ['arterial', 'collector', 'local'];
+
+export const grid: Morphology = {
+  id: 'grid',
+  name: 'Grid',
+  country: 'us',
+  sizeM: 600,
+  reference: {
+    blockM:
+      'Manhattan 80 × 274; Chicago 100 × 200, alleys; Portland 61 × 61; Eixample 113 × 113 with 45° chamfers',
+    streetsM: 'Streets 18-20, avenues 30 (Manhattan) or 30-50 (Barcelona); alleys about 5',
+    plotM:
+      'US 7.6 × 30.5 (25 × 100 ft) or 7.6 × 38; Eixample about 15-20 frontage, 25-28 built depth',
+    setbackM: '0 (build-to) for rows and shops; 3-6 for houses',
+    coverage: '60-100 %; FAR 2-6 (US), 4-5 (Eixample)',
+    storeys: '2-6 (US rows and walk-ups), 6-8 (Eixample)',
+    roofs: 'Flat; brick, brownstone; Eixample stone and render',
+    parking: 'On-street; rear garages on alleys (Chicago); underground (Eixample)',
+    greenery: 'Street trees 8-10 apart; rear yards; inner courtyards (Eixample)',
+  },
+  params: [
+    { key: 'blockLength', label: 'Block length', min: 60, max: 280, step: 1, unit: ' m' },
+    { key: 'blockWidth', label: 'Block width', min: 50, max: 200, step: 1, unit: ' m' },
+    { key: 'avenueEvery', label: 'Avenue every n streets (0 none)', min: 0, max: 6, step: 1 },
+    { key: 'alleys', label: 'Alleys', min: 0, max: 1, step: 1, toggle: true },
+    { key: 'chamfer', label: 'Corner chamfer', min: 0, max: 20, step: 0.5, unit: ' m' },
+    { key: 'frontageMin', label: 'Plot frontage from', min: 4, max: 40, step: 0.5, unit: ' m' },
+    { key: 'frontageMax', label: 'Plot frontage to', min: 4, max: 60, step: 0.5, unit: ' m' },
+    { key: 'plotDepth', label: 'Plot depth', min: 10, max: 70, step: 1, unit: ' m' },
+    { key: 'attachedShare', label: 'Blocks of rows', min: 0, max: 1, step: 0.05 },
+    { key: 'setback', label: 'Front setback', min: 0, max: 10, step: 0.5, unit: ' m' },
+    { key: 'buildingDepth', label: 'Building depth', min: 6, max: 40, step: 0.5, unit: ' m' },
+    { key: 'coverage', label: 'Coverage (detached)', min: 0.1, max: 0.9, step: 0.05 },
+    { key: 'minLevels', label: 'Storeys from', min: 1, max: 20, step: 1 },
+    { key: 'maxLevels', label: 'Storeys to', min: 1, max: 30, step: 1 },
+    { key: 'parkShare', label: 'Park share', min: 0, max: 0.4, step: 0.01 },
+  ],
+  defaults: {
+    blockLength: 180,
+    blockWidth: 100,
+    avenueEvery: 3,
+    alleys: 1,
+    chamfer: 0,
+    frontageMin: 7.5,
+    frontageMax: 12,
+    plotDepth: 40,
+    attachedShare: 0.75,
+    setback: 0,
+    buildingDepth: 16,
+    coverage: 0.45,
+    minLevels: 2,
+    maxLevels: 5,
+    parkShare: 0.05,
+  },
+  presets: {
+    'US grid': {},
+    Eixample: {
+      blockLength: 133,
+      blockWidth: 133,
+      avenueEvery: 0,
+      alleys: 0,
+      chamfer: 15,
+      frontageMin: 14,
+      frontageMax: 22,
+      plotDepth: 28,
+      attachedShare: 1,
+      setback: 0,
+      buildingDepth: 22,
+      minLevels: 5,
+      maxLevels: 8,
+      parkShare: 0,
+    },
+  },
+  styles: {
+    apartments: {
+      tags: {
+        building: { apartments: 6, residential: 2, terrace: 2 },
+        'roof:shape': { flat: 9, '-': 1 },
+        'roof:material': { '-': 5, asphalt: 2, gravel: 2 },
+        'roof:colour': { '-': 6, '#5b5b5b': 2, '#7a6a5a': 1 },
+        'building:material': { brick: 6, plaster: 2, stone: 2 },
+        'building:colour': { '-': 4, '#8c4a3a': 2, '#a35d43': 2, '#6e5244': 1, '#d8c7a8': 1 },
+      },
+      levels: [3, 6],
+      built: [1885, 1935],
+    },
+    shop: {
+      tags: {
+        building: { yes: 4, retail: 3, commercial: 2 },
+        'roof:shape': { flat: 1 },
+        'roof:material': { '-': 3, asphalt: 1 },
+        'roof:colour': { '-': 1 },
+        'building:material': { brick: 5, concrete: 2, stone: 2 },
+        'building:colour': { '-': 4, '#b0a089': 2, '#8c4a3a': 2 },
+      },
+      levels: [2, 5],
+      built: [1895, 1960],
+    },
+    house: {
+      tags: {
+        building: { house: 8, detached: 2 },
+        'roof:shape': { gabled: 6, hipped: 3, flat: 1 },
+        'roof:material': { '-': 4, roof_tiles: 1, asphalt: 4 },
+        'roof:colour': { '-': 4, '#4a4a4a': 3, '#6b4f3a': 2 },
+        'building:material': { wood: 5, brick: 4, plaster: 1 },
+        'building:colour': { '-': 3, '#e8e2d0': 3, '#9bb0c4': 2, '#c9b38f': 2 },
+      },
+      levels: [1, 2],
+      built: [1900, 1950],
+    },
+  },
+  build: {
+    streets(ctx) {
+      const p = ctx.params;
+      const name = namer(ctx.random('names'));
+      // Whole blocks only, centred: at least two each way.
+      const nx = Math.max(2, Math.floor(ctx.sizeM / p.blockLength!));
+      const ny = Math.max(2, Math.floor(ctx.sizeM / p.blockWidth!));
+      const xs = Array.from({ length: nx + 1 }, (_, i) => (i - nx / 2) * p.blockLength!);
+      const ys = Array.from({ length: ny + 1 }, (_, j) => (j - ny / 2) * p.blockWidth!);
+      const alleys = p.alleys === 1 && p.blockWidth! >= 50;
+      const alleyY = alleys ? ys.slice(1).map((y, j) => (y + ys[j]!) / 2) : [];
+      const points: Point[] = [];
+      const index = new Map<string, number>();
+      const at = (x: number, y: number) => {
+        const key = `${x},${y}`;
+        let i = index.get(key);
+        if (i === undefined) {
+          i = points.push({ x, y }) - 1;
+          index.set(key, i);
+        }
+        return i;
+      };
+      const streets: NetworkStreet[] = [];
+      const every = p.avenueEvery!;
+      const mid = Math.round(nx / 2);
+      for (const [i, x] of xs.entries()) {
+        const avenue = every > 0 && i > 0 && i < nx && (i - mid) % every === 0;
+        const stops = [...ys, ...alleyY].sort((a, b) => a - b);
+        streets.push({
+          role: avenue ? 'arterial' : 'local',
+          nodes: stops.map((y) => at(x, y)),
+          name: name(avenue ? ' Avenue' : ' Street'),
+        });
+      }
+      for (const y of ys)
+        streets.push({ role: 'local', nodes: xs.map((x) => at(x, y)), name: name(' Street') });
+      for (const y of alleyY)
+        streets.push({ role: 'alley', nodes: xs.map((x) => at(x, y)), name: '' });
+      return { points, streets } satisfies Network;
+    },
+    zone(ctx, blocks) {
+      const p = ctx.params;
+      const random = ctx.random('zone');
+      const lo = Math.min(p.frontageMin!, p.frontageMax!),
+        hi = Math.max(p.frontageMin!, p.frontageMax!);
+      const usable = blocks.filter((b) => b.lot).map((b) => b.id);
+      const parks = new Set<number>();
+      for (let k = Math.round(p.parkShare! * usable.length); k > 0 && usable.length > 1; k--)
+        parks.add(usable.splice(Math.floor(random.next() * usable.length), 1)[0]!);
+      return blocks.map((b): Zoning => {
+        if (!b.lot) return { use: 'none', subdivision: { kind: 'none' } };
+        if (parks.has(b.id)) return { use: 'park', subdivision: { kind: 'none' } };
+        return {
+          use: 'perimeter',
+          subdivision: {
+            kind: 'perimeter',
+            depth: p.plotDepth!,
+            frontage: [lo, hi],
+            fronting: FRONTING,
+          },
+        };
+      });
+    },
+    footprints(ctx, plot) {
+      const p = ctx.params;
+      const random = ctx.random(`footprint:${plot.id}`);
+      const shop = plot.frontRole === 'arterial';
+      // A block is all rows or all houses, as a subdivision was built.
+      const rows = ctx.random(`block:${plot.block}`).next() < p.attachedShare!;
+      if (shop || rows) {
+        const depth = Math.min(p.buildingDepth!, plot.depth - p.setback! - (shop ? 2 : 4));
+        const b = attached(plot, shop ? 0 : p.setback!, depth, shop ? 'shop' : 'apartments');
+        return b ? [b] : [];
+      }
+      return detached(
+        plot,
+        {
+          front: Math.max(3, p.setback!),
+          side: 1.2,
+          rear: 6,
+          width: [6, 12],
+          depth: [9, Math.max(10, p.buildingDepth!)],
+          coverage: p.coverage!,
+          garage: 0,
+        },
+        random,
+      );
+    },
+    parking: [],
+    greenery: ['park', 'courtyard', 'street-trees'],
+  },
+};
