@@ -20,7 +20,9 @@ test.each(builtMorphologies().map((m) => m.id))(
     const buildings = (result.city.context?.features ?? []).filter(
       (f) => f.kind === 'area' && f.class === 'building',
     );
-    expect(buildings.length).toBe(g.buildings.length);
+    // TASK-560: and the car parks' own buildings (garage rows, multistorey car parks).
+    const structures = g.parking.reduce((n, p) => n + (p.structures?.length ?? 0), 0);
+    expect(buildings.length).toBe(g.buildings.length + structures);
     // TASK-559: a morphology placed in Britain (the Japanese one too: Japan drives on the left
     // and has no origin of its own) drives on the left.
     expect(result.city.drivingSide).toBe(morphologyOf(id).country === 'gb' ? 'left' : 'right');

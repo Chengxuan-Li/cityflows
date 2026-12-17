@@ -157,8 +157,11 @@ Findings reported by 2 or more runs, and what was done:
 4. **Street distance.** Lot lines keep each role's clearance: 8 m for a local road, 4 m for a lane. The
    fingerprint measures to block streets only, and alleys are not among them, so a house on an alley
    counts its distance to the nearest lane.
-5. **Parking.** The references' surface lots (Thamesmead and Nishijin) and coin parking need TASK-560's
-   forms. A plot the Japanese generator leaves vacant could be a coin lot.
+5. **Parking.** Both morphologies take TASK-560's presets (merged late): half the Japanese vacant
+   plots become coin lots and houses without a pad may get a driveway pad; UK estates have no unbuilt
+   plot, so their parking is the garage courts (1.3-1.5 % of the ground). The judge still asks for
+   surface lots behind slabs (Thamesmead, Aylesbury) and more coin lots (Nishijin 5.7 %); a site form
+   on the high-rise grounds is the next step.
 6. **Long bars against per-house plots.** Thamesmead maps each house and Aylesbury whole slabs. Pieces
    longer than 2 houses in facing rows double the tessellated plot area and fail the core target.
 7. **The judge's input.** TASK-562's capture writes `meta.json` with `kind` and a `source` object, while

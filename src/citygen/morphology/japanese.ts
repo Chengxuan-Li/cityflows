@@ -1,3 +1,4 @@
+import { PARKING_PRESETS } from './parking-presets';
 import type { Random } from '../../geo/random';
 import { centred, type Draft } from './footprints';
 import {
@@ -35,7 +36,7 @@ import type { Context, Morphology, Params, Plot, StreetRole, Zoning } from './ty
  *   art. 234), a metre or so behind the front, many with a one-car pad beside or in front;
  * - small apartment blocks (apaato, mansions) on the wider plots;
  * - corner shops; mid-rise mansions and shops along the arterials and collectors;
- * - now and then a vacant plot (a coin parking lot, once the parking stage draws one);
+ * - now and then a vacant plot (half of them coin parking lots, TASK-560's presets);
  * - a small shrine on a block of its own, and a pocket park or two.
  *
  * Roofs are gabled or hipped in dark tile or metal, some sloped one way or flat; walls are siding
@@ -243,7 +244,7 @@ export const japanese: Morphology = {
       if (plot.use !== 'perimeter') return [];
       return plotBuildings(ctx.params, plot, random);
     },
-    parking: [],
+    ...PARKING_PRESETS.japanese,
     greenery: ['park', 'street-trees'],
   },
 };

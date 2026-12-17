@@ -1,3 +1,4 @@
+import { PARKING_PRESETS } from './parking-presets';
 import type { Random } from '../../geo/random';
 import type { Draft } from './footprints';
 import {
@@ -361,7 +362,7 @@ export const ukPostwar: Morphology = {
       if (!plan) throw new Error('The estate was not zoned');
       return estateLayout(ctx, plot, block, plan);
     },
-    parking: [],
+    ...PARKING_PRESETS['uk-postwar'],
     greenery: ['park', 'street-trees'],
   },
 };
