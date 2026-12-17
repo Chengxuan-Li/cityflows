@@ -333,9 +333,13 @@ describe('slabs, rows and spacings', () => {
     }
   });
 
-  test('the enclosed xiaoqu keeps a garden in each estate', () => {
+  test('the enclosed xiaoqu plants the ground of each estate', () => {
     const g = run('gated', 1, morphologyOf('gated').presets!['Chinese xiaoqu']);
-    expect(g.greenery.filter((x) => x.form === 'garden').length).toBe(4);
+    // TASK-561's courtyard form: the yards inside the ring planted, each estate's among them.
+    const planted = new Set(
+      g.greenery.filter((x) => x.form === 'courtyard' && x.ring).map((x) => x.block),
+    );
+    expect(planted.size).toBeGreaterThanOrEqual(4);
   });
 
   test('the estate road loops inside the arterials and leaves by two gates', () => {

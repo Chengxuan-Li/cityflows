@@ -601,6 +601,6 @@ export const gated: Morphology = {
         : stripFootprints(ctx, plot, block);
     },
     ...PARKING_PRESETS.gated,
-    greenery: ['garden', 'street-trees', 'yard-trees'],
+    greenery: ['courtyard', 'street-trees', 'yard-trees'],
   },
 };
