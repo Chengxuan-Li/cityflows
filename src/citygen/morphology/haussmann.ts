@@ -1,3 +1,4 @@
+import { PARKING_PRESETS } from './parking-presets';
 import { pseudoAngle } from '../streets';
 import { attached, MIN_BUILDING_WIDTH_M, type Draft } from './footprints';
 import {
@@ -577,7 +578,7 @@ export const haussmann: Morphology = {
       if (role === 'shop') b.rules.push(shopRule);
       return [b];
     },
-    parking: ['on-street'],
+    ...PARKING_PRESETS.haussmann,
     greenery: ['street-trees', 'square'],
   },
 };

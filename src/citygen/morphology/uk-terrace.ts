@@ -1,3 +1,4 @@
+import { PARKING_PRESETS } from './parking-presets';
 import { attached, MIN_BUILDING_WIDTH_M, type Draft } from './footprints';
 import {
   add,
@@ -452,7 +453,7 @@ export const ukTerrace: Morphology = {
       else if (end) b.rules.unshift('End of terrace: its side wall on the cross street');
       return [b];
     },
-    parking: ['on-street'],
+    ...PARKING_PRESETS['uk-terrace'],
     greenery: [],
   },
 };
