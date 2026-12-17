@@ -315,7 +315,7 @@ const fmt = (m: number) => `${Math.round(m * 10) / 10} m`;
 
 /** Whether a house's outline is one: 30 m² or more and, in a row, `MIN_HOUSE_DEPTH_M` deep from
  * its front (a plot cut at a block's edge can leave less). */
-function aHouse(plot: Plot, ring: readonly Point[]): boolean {
+function aHouse(plot: Plot, ring: Point[]): boolean {
   if (signedArea(ring) < 30) return false;
   if (plot.kind !== 'middle' || !plot.front || plot.front.length < 2) return true;
   const f0 = plot.front[0]!,
