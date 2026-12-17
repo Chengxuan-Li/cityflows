@@ -12,6 +12,13 @@
   padding: 0 6px;
 }
 
+/* TASK-556: the link to the other lab. */
+.lab .toolbar .lab-switch {
+  padding: 0 8px;
+  color: var(--ui-text-secondary);
+  text-decoration: none;
+}
+
 .lab .toolbar-title {
   max-width: none;
   margin-right: 8px;

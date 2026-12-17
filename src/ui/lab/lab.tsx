@@ -91,7 +91,7 @@ function setLight(light: LabSettings['light']) {
 
 /** The top bar's light and dark switch (src/ui/top-bar.tsx), not imported from there: the top bar
  *  would bring the whole of the app's chrome into the chunk the lab shares with the app. */
-function ThemeButton() {
+export function ThemeButton() {
   const { theme, systemDark, setTheme } = useAppearance();
   const current = theme ?? (systemDark ? 'dark' : 'light');
   const label = themeLabel(current);
@@ -360,6 +360,12 @@ function BuildingLab() {
           ]}
           onChange={(mode) => patch((s) => ({ ...s, mode }))}
         />
+        <a
+          className="toolbar-button lab-switch"
+          href={`${import.meta.env.BASE_URL}?lab=generation`}
+        >
+          Generation lab
+        </a>
         <div className="toolbar-spacer" />
         <SegmentedControl
           label="Camera"
@@ -436,7 +442,7 @@ function BuildingLab() {
 
 // ---- Controls ---------------------------------------------------------------------------------
 
-function Group({
+export function Group({
   title,
   note,
   children,
@@ -455,7 +461,7 @@ function Group({
   );
 }
 
-function Range({
+export function Range({
   label,
   value,
   onChange,
@@ -507,7 +513,7 @@ function Range({
   );
 }
 
-function Choice<T extends string>({
+export function Choice<T extends string>({
   label,
   value,
   options,
@@ -930,7 +936,7 @@ function Region({ settings, patch }: { settings: LabSettings; patch: Patch }) {
   );
 }
 
-function Weights<K extends string>({
+export function Weights<K extends string>({
   weights,
   names,
   onChange,
@@ -1106,7 +1112,7 @@ const Swatch = ({ colour }: { colour: number }) => (
   <i className="lab-swatch" style={{ background: hex(colour) }} title={hex(colour)} />
 );
 
-function Row({ term, children }: { term: string; children: ReactNode }) {
+export function Row({ term, children }: { term: string; children: ReactNode }) {
   return (
     <>
       <dt>{term}</dt>

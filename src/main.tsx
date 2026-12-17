@@ -2,6 +2,7 @@ import { StrictMode, Suspense } from 'react';
 import { createRoot } from 'react-dom/client';
 import { scenarios } from './fixtures/scenarios';
 import { App } from './ui/App';
+import { GenerationLab } from './ui/genlab/route';
 import { BuildingLab } from './ui/lab/route';
 import { featureEnabled } from './ui/features';
 import { useAppStore } from './ui/store';
@@ -62,7 +63,9 @@ if (import.meta.env.DEV || import.meta.env.MODE === 'test') {
 const query = new URLSearchParams(location.search);
 const city = query.get('city') ?? undefined;
 // TASK-547: `?lab=buildings` is the Building lab, a lazy chunk of every build, linked from nowhere.
-const lab = query.get('lab') === 'buildings';
+// TASK-556: `?lab=generation` is the Generation lab, another, linked from the Building lab.
+const labName = query.get('lab');
+const lab = labName === 'buildings' || labName === 'generation';
 const hidden = !featureEnabled('testLayouts') && scenarios.some(({ id }) => id === city);
 // TASK-545: dev and test builds open a specimen town of the Model city's rules,
 // `?city=specimen-<region>` (dev/specimen); no other build carries it.
@@ -75,9 +78,7 @@ else if (!lab) void useAppStore.getState().open(hidden ? undefined : city);
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     {lab ? (
-      <Suspense>
-        <BuildingLab />
-      </Suspense>
+      <Suspense>{labName === 'generation' ? <GenerationLab /> : <BuildingLab />}</Suspense>
     ) : (
       <App />
     )}

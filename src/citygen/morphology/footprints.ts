@@ -167,7 +167,9 @@ export interface DetachedRule {
 export function detached(plot: Plot, rule: DetachedRule, random: Random): Draft[] {
   const { u, n, frontN, backN, u0, u1 } = frameOf(plot);
   const area = signedArea(plot.ring);
-  let w = random.uniform(rule.width[0], rule.width[1]);
+  // No wider than the plot's front less its side setbacks.
+  const span = u1 - u0 - 2 * rule.side - 0.1;
+  let w = Math.min(span, random.uniform(rule.width[0], rule.width[1]));
   let d = random.uniform(rule.depth[0], rule.depth[1]);
   const front = frontN + rule.front;
   d = Math.min(d, backN - rule.rear - front);
@@ -178,7 +180,7 @@ export function detached(plot: Plot, rule: DetachedRule, random: Random): Draft[
   const mid = (u0 + u1) / 2 + random.uniform(-0.1, 0.1) * (u1 - u0);
   const garageLeft = random.next() < 0.5;
   for (let attempt = 0; attempt < 8; attempt++) {
-    const garage = withGarage && attempt < 5;
+    const garage = withGarage && attempt < 5 && w + gw <= span;
     const total = w + (garage ? gw : 0);
     if (w * d + (garage ? gw * gd : 0) > rule.coverage * area) {
       w *= 0.9;
@@ -203,7 +205,7 @@ export function detached(plot: Plot, rule: DetachedRule, random: Random): Draft[
       (!garageRing || fitsWithMargin(garageRing, plot, rule.side));
     if (!ok) {
       w *= 0.88;
-      if (w < MIN_BUILDING_WIDTH_M + 3) return [];
+      if (w < MIN_BUILDING_WIDTH_M + 1) return [];
       continue;
     }
     const rules = [
