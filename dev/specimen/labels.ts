@@ -25,7 +25,7 @@ import {
   type ModelRoofInfo,
 } from '../../src/render3d/rooftops';
 import { mappedRoofShape, penthouseOf, wallStyle } from '../../src/render3d/facade-style';
-import { garageDoorPlan } from '../../src/render3d/garage-doors';
+import { garageDoorPlan, withUnlabelledGarages } from '../../src/render3d/garage-doors';
 import { segmentDistance } from '../../src/geo/polyline';
 import type { City, ContextAreaFeature } from '../../src/schema';
 import { buildingFacts, regionOf, type Facts } from './rules';
@@ -215,7 +215,9 @@ export interface SpecimenLabel {
   /** A row of cells: the cell's name. */
   cell?: string;
   /** TASK-552: a garage's doors (garage-doors.ts), facing the nearest street. */
-  doors?: { kind: string; count: number; widthM: number };
+  doors?: { kind: string; count: number; widthM: number; walls: number };
+  /** TASK-555: mapped `building=yes`, taken for a garage (`unlabelledGarages`). */
+  recognised?: string;
   inputs: {
     sub: string;
     areaM2: number;
@@ -232,10 +234,13 @@ export interface SpecimenLabel {
 }
 
 /** Every specimen's label, and the board's layout, for the city open in the app. */
-export function specimenReport(city: City) {
+export function specimenReport(mapped: City) {
+  // TASK-555: as the 3D view draws it, its unlabelled garages taken as garages.
+  const city = withUnlabelledGarages(mapped);
   const region = regionOf(city);
   const { plots, streets, rowSpans, halfWidth } = specimenLayout();
   const features = plotFeatures(city);
+  const mappedFeatures = plotFeatures(mapped);
   const centre = { x: 0, y: 0 };
   const facts = features.map((f) => buildingFacts(city, f));
   // The flat roofs, placed once for the whole town as the scene places them: the guessed roofs
@@ -287,8 +292,10 @@ export function specimenReport(city: City) {
           kind: doors[0]!.kind,
           count: doors.length,
           widthM: Math.round(doors[0]!.widthM * 10) / 10,
+          walls: new Set(doors.map((d) => `${d.a.x},${d.a.y}`)).size,
         },
       }),
+      ...(feature.sub !== mappedFeatures[i]!.sub && { recognised: feature.sub }),
       ...(plot.cell && { cell: plot.cell.name }),
       inputs: {
         sub: feature.sub ?? 'yes',

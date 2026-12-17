@@ -20,7 +20,9 @@ test.each(builtMorphologies().map((m) => m.id))(
     const buildings = (result.city.context?.features ?? []).filter(
       (f) => f.kind === 'area' && f.class === 'building',
     );
-    expect(buildings.length).toBe(g.buildings.length);
+    // TASK-560: and the car parks' own buildings (garage rows, multistorey car parks).
+    const structures = g.parking.reduce((n, p) => n + (p.structures?.length ?? 0), 0);
+    expect(buildings.length).toBe(g.buildings.length + structures);
     expect(result.city.drivingSide).toBe(g.country === 'gb' ? 'left' : 'right');
     if (g.parking.some((p) => p.form === 'surface-lot'))
       expect(Object.keys(result.city.parking ?? {}).length).toBeGreaterThan(0);
