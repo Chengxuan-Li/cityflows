@@ -92,6 +92,8 @@ const light = [
   'T530-landing',
   // TASK-548: the Building lab's single building, changed in place; one small 3D town.
   'T548-lab-live',
+  // TASK-556: the Generation lab: one generated town, another morphology, a style reroll.
+  'T556-genlab',
 ];
 const group =
   process.env.CITYFLOWS_E2E_GROUP ??
