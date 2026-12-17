@@ -154,13 +154,15 @@ function valid(ring: Point[], plot: Plot): boolean {
 }
 
 /** The plot's frame: `u` along its front, `n` into it, and the front line's depth along `n`. */
-function frameOf(plot: Plot) {
+function frameOf(plot: Plot, longestFront = false) {
   const front = plot.front ?? plot.ring;
   let u = unit(sub(front[1]!, front[0]!)),
-    longest = 0;
+    longest = 0,
+    along = [front[0]!, front[1]!];
   for (let i = 1; i < front.length; i++) {
     const l = dist(front[i]!, front[i - 1]!);
-    if (l > longest) [longest, u] = [l, unit(sub(front[i]!, front[i - 1]!))];
+    if (l > longest)
+      [longest, u, along] = [l, unit(sub(front[i]!, front[i - 1]!)), [front[i - 1]!, front[i]!]];
   }
   if (!plot.front) {
     const box = orientedBox(plot.ring);
@@ -169,7 +171,9 @@ function frameOf(plot: Plot) {
   const n = left(u);
   const ns = plot.ring.map((p) => dot(p, n));
   const us = plot.ring.map((p) => dot(p, u));
-  const frontN = plot.front ? Math.max(...plot.front.map((p) => dot(p, n))) : Math.min(...ns);
+  const frontN = plot.front
+    ? Math.max(...(longestFront ? along : plot.front).map((p) => dot(p, n)))
+    : Math.min(...ns);
   return { u, n, frontN, backN: Math.max(...ns), u0: Math.min(...us), u1: Math.max(...us) };
 }
 
@@ -205,11 +209,14 @@ export interface DetachedRule {
   /** The garage drawn in the house's own outline (one footprint, as most US houses are mapped),
    * not as a building beside it (TASK-564); absent, beside it. */
   joinGarage?: boolean;
+  /** The front setback taken from the plot's longest front side only: a corner plot's other
+   * front is a side (TASK-564); absent, from the deepest point of every front. */
+  longestFront?: boolean;
 }
 
 /** A detached house, and its garage, on the plot. */
 export function detached(plot: Plot, rule: DetachedRule, random: Random): Draft[] {
-  const { u, n, frontN, backN, u0, u1 } = frameOf(plot);
+  const { u, n, frontN, backN, u0, u1 } = frameOf(plot, rule.longestFront);
   const area = signedArea(plot.ring);
   // No wider than the plot's front less its side setbacks.
   const span = u1 - u0 - 2 * rule.side - 0.1;
@@ -224,6 +231,49 @@ export function detached(plot: Plot, rule: DetachedRule, random: Random): Draft[
   const mid = (u0 + u1) / 2 + random.uniform(-0.1, 0.1) * (u1 - u0);
   const garageLeft = random.next() < 0.5;
   for (let attempt = 0; attempt < 8; attempt++) {
+    // Joined, where the plot is too narrow for both side by side, the garage stands in front
+    // of one side of the house, 3 m forward of it: one outline, the house as wide as drawn.
+    if (withGarage && rule.joinGarage && attempt < 5 && w + gw > span && w >= gw + 4) {
+      const ahead = 3,
+        dd = Math.min(d, backN - rule.rear - front - ahead);
+      const a0 = mid - w / 2;
+      const [g0, g1] = garageLeft ? [a0, a0 + gw] : [a0 + w - gw, a0 + w];
+      const pt = (a: number, b: number) => add(scale(u, a), n, b);
+      const f = front + ahead;
+      const outline = garageLeft
+        ? [
+            pt(g0, front),
+            pt(g1, front),
+            pt(g1, f),
+            pt(a0 + w, f),
+            pt(a0 + w, f + dd),
+            pt(a0, f + dd),
+          ]
+        : [pt(a0, f), pt(g0, f), pt(g0, front), pt(g1, front), pt(g1, f + dd), pt(a0, f + dd)];
+      const box = rect(u, n, a0, a0 + w, front, f + dd);
+      if (
+        dd >= MIN_BUILDING_WIDTH_M + 2 &&
+        w * dd + gw * ahead <= rule.coverage * area &&
+        fitsWithMargin(box, plot, rule.side)
+      ) {
+        const ring = cleanRing(outline);
+        if (isSimple(ring) && signedArea(ring) > 0)
+          return [
+            {
+              plot: plot.id,
+              ring,
+              role: 'house',
+              attached: false,
+              rules: [
+                `Front setback ${fmt(rule.front)} to the garage, the house 3 m behind it`,
+                `Side setbacks ${fmt(rule.side)} or more`,
+                `Coverage at most ${Math.round(rule.coverage * 100)} %`,
+                `${fmt(w)} × ${fmt(dd)}, its two-car garage in front of one side`,
+              ],
+            },
+          ];
+      }
+    }
     const garage = withGarage && attempt < 5 && w + gw <= span;
     const total = w + (garage ? gw : 0);
     if (w * d + (garage ? gw * gd : 0) > rule.coverage * area) {
@@ -291,7 +341,7 @@ export function detached(plot: Plot, rule: DetachedRule, random: Random): Draft[
               `Front setback ${fmt(rule.front)} behind the deepest point of the front`,
               `Side setbacks ${fmt(rule.side)} or more`,
               `Coverage at most ${Math.round(rule.coverage * 100)} %`,
-              `${fmt(w)} � ${fmt(d)}, its two-car garage in the same outline`,
+              `${fmt(w)} × ${fmt(d)}, its two-car garage in the same outline`,
             ],
           },
         ];

@@ -2,7 +2,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { generate, generatedXml, morphologyOf } from '../../src/citygen/morphology/generate';
 import type { MorphologyId } from '../../src/citygen/morphology/types';
 import { planLonLat } from '../../src/citygen/xml';
-import { fingerprintXml, type Bbox } from '../../src/importers/reference/fingerprint';
+import { fingerprintXml } from '../../src/importers/reference/fingerprint';
 import { compareFingerprint, type Targets } from '../../src/importers/reference/targets';
 import { CORE_METRICS, gatePasses } from '../../src/ui/genlab/gate';
 
@@ -71,4 +71,3 @@ for (const run of runs) {
 console.log(rows.join('\n'));
 const file = opt('out');
 if (file) writeFileSync(file, JSON.stringify(out, null, 1));
-

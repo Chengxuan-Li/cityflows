@@ -52,7 +52,10 @@ function oval(rx: number, ry: number, steps: number): Point[] {
 function towerAt(church: Point[], plot: number): Draft | null {
   let k = 0;
   for (let i = 1; i < church.length; i++)
-    if (dist(church[i]!, church[(i + 1) % church.length]!) < dist(church[k]!, church[(k + 1) % church.length]!))
+    if (
+      dist(church[i]!, church[(i + 1) % church.length]!) <
+      dist(church[k]!, church[(k + 1) % church.length]!)
+    )
       k = i;
   const a = church[k]!,
     b = church[(k + 1) % church.length]!;
@@ -96,7 +99,14 @@ export const medieval: Morphology = {
     { key: 'irregularity', label: 'Irregularity', min: 0, max: 1, step: 0.05 },
     { key: 'bend', label: 'Street curvature', min: 0, max: 1, step: 0.05 },
     { key: 'deadEnds', label: 'Blind lanes', min: 0, max: 0.4, step: 0.01 },
-    { key: 'streetWidth', label: 'Main street between fronts', min: 6, max: 24, step: 0.5, unit: ' m' },
+    {
+      key: 'streetWidth',
+      label: 'Main street between fronts',
+      min: 6,
+      max: 24,
+      step: 0.5,
+      unit: ' m',
+    },
     { key: 'laneWidth', label: 'Lane between fronts', min: 3, max: 10, step: 0.5, unit: ' m' },
     { key: 'gates', label: 'Gates', min: 2, max: 6, step: 1 },
     { key: 'wall', label: 'Town wall', min: 0, max: 1, step: 1, toggle: true },
@@ -114,9 +124,9 @@ export const medieval: Morphology = {
     { key: 'maxLevels', label: 'Storeys to', min: 1, max: 8, step: 1 },
   ],
   // TASK-564: calibrated on Regensburg's Altstadt and Siena's centro (fixtures/reference): a
-  // core filling the study square; long blocks (compactness 0.64), junctions 280-470 a km² with
+  // core filling the study square; long blocks (compactness 0.64), junctions 280-470 a kmÂ² with
   // 15-18 % dead ends; lanes of 5 m and main streets of 10 m between fronts (footprints 1.9-3.1 m
-  // from a centreline); buildings of 17-19 m frontage and 12-15 m depth (footprints 200-280 m²,
+  // from a centreline); buildings of 17-19 m frontage and 12-15 m depth (footprints 200-280 mÂ²,
   // OSM maps neighbouring houses as one), rear wings, ground coverage 0.53-0.55; 3-5 storeys.
   defaults: {
     core: 1,

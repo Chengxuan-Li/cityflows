@@ -53,9 +53,9 @@ export const grid: Morphology = {
     { key: 'treeSpacing', label: 'Street tree spacing', min: 6, max: 60, step: 1, unit: ' m' },
   ],
   // TASK-564: calibrated on Portland's Pearl District, Manhattan's Upper West Side and
-  // Philadelphia's Point Breeze (fixtures/reference): faces of 6,100-11,600 m² (here 140 by 70
+  // Philadelphia's Point Breeze (fixtures/reference): faces of 6,100-11,600 mÂ² (here 140 by 70
   // with an alley), plots 20-38 m deep, attached rows on nine blocks in ten with a rear wing on
-  // most, ground coverage 0.38-0.45, street trees where mapped 47-740 a km².
+  // most, ground coverage 0.38-0.45, street trees where mapped 47-740 a kmÂ².
   defaults: {
     blockLength: 140,
     blockWidth: 70,

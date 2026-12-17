@@ -9,6 +9,7 @@ import {
   dot,
   isSimple,
   left,
+  lerp,
   meet,
   minWidth,
   orientedBox,
@@ -238,7 +239,8 @@ function perimeter(
     const reach = dot(sub(lot[i]!, inner), prev.u);
     if (capCorners && (!a || !c || reach > CAP * depth)) {
       const s = Math.min(CAP * depth, prev.length - 1, next.length - 1);
-      const x = s > 2 ? meet(add(lot[i]!, prev.u, -s), prev.n, add(lot[i]!, next.u, s), next.n) : null;
+      const x =
+        s > 2 ? meet(add(lot[i]!, prev.u, -s), prev.n, add(lot[i]!, next.u, s), next.n) : null;
       if (!x) continue;
       a = add(lot[i]!, prev.u, -s);
       c = add(lot[i]!, next.u, s);
@@ -333,18 +335,31 @@ function untangle(front: Point[], backs: Point[], depth: number): number {
         break;
       }
     if (j < 0) return folds;
-    // At an end of the run the end's back point stays and its neighbour comes to it.
+    // At an end of the run the end's back point stays and its neighbours come to it: all of
+    // those whose back lies behind it (TASK-564; one at a time, two ends can trade a reversal
+    // back and forth until the guard gives up).
+    const last = front.length - 1;
     if (j === 0) {
-      backs[1] = backs[0]!;
+      let m = 1;
+      while (m + 1 < last && dot(sub(backs[m + 1]!, backs[0]!), sub(front[m + 1]!, front[m]!)) < 0)
+        m++;
+      for (let k = 1; k <= m; k++) backs[k] = backs[0]!;
       continue;
     }
     if (j + 2 >= front.length) {
-      backs[j] = backs[j + 1]!;
+      let m = j;
+      while (m - 1 > 0 && dot(sub(backs[last]!, backs[m - 1]!), sub(front[m]!, front[m - 1]!)) < 0)
+        m--;
+      for (let k = m; k < last; k++) backs[k] = backs[last]!;
       continue;
     }
     const a = lineOf(j - 1),
       b = lineOf(j + 1);
-    const x = meet(a.at, a.u, b.at, b.u);
+    // Neighbours in line (a sliver of a side between two straight pieces, TASK-564): the
+    // reversed piece closes up at its middle.
+    const x =
+      meet(a.at, a.u, b.at, b.u) ??
+      (Math.abs(cross(a.u, b.u)) < 1e-6 ? lerp(backs[j]!, backs[j + 1]!, 0.5) : null);
     if (!x) return -1;
     backs[j] = x;
     backs[j + 1] = x;
