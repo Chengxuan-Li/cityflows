@@ -220,8 +220,17 @@ export interface ParkingArea {
   kerb?: { street: number; side: 'left' | 'right'; layout: Exclude<KerbLayout, 'none'> };
 }
 
+/** TASK-561: `communal` is the open ground round apartment blocks on their own plot; `lot-trees`
+ * the trees round and between surface car parks (`greenery.ts`). */
 export type GreeneryForm =
-  'park' | 'garden' | 'courtyard' | 'street-trees' | 'yard-trees' | 'square';
+  | 'park'
+  | 'garden'
+  | 'courtyard'
+  | 'street-trees'
+  | 'yard-trees'
+  | 'square'
+  | 'communal'
+  | 'lot-trees';
 
 export interface Green {
   form: GreeneryForm;
