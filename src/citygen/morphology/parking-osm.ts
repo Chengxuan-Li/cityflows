@@ -99,6 +99,12 @@ export function writeParking(g: Generated, out: OsmOut): void {
       );
     if (area.tags) out.way(ring(area.ring), area.tags);
     for (const s of area.structures ?? []) out.way(ring(s.ring), s.tags);
-    for (const t of area.trees ?? []) out.node(t, [['natural', 'tree']]);
+    // A young tree whose crown (2.4 m) fits its 2.5 m island: the renderer keeps a mapped
+    // tree's crown off a lot (`render/vegetation.ts`).
+    for (const t of area.trees ?? [])
+      out.node(t, [
+        ['natural', 'tree'],
+        ['diameter_crown', '2.4'],
+      ]);
   }
 }
