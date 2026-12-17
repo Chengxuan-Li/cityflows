@@ -2,7 +2,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import { format, resolveConfig } from 'prettier';
 import { fingerprintXml, type Fingerprint } from '../../src/importers/reference/fingerprint';
-import { targetRanges, type Targets } from '../../src/importers/reference/targets';
+import { targetKeyOf, targetRanges, type Targets } from '../../src/importers/reference/targets';
 
 // TASK-562: fingerprints every reference area (fixtures/reference/manifest.json) and writes
 // fixtures/reference/fingerprints.json (by area id), targets.json (by morphology), each area's
@@ -16,6 +16,7 @@ const manifest = JSON.parse(readFileSync(`${dir}/manifest.json`, 'utf8')) as {
   areas: {
     id: string;
     morphology: string;
+    targets?: string;
     place: string;
     bbox: [number, number, number, number];
     quality?: unknown;
@@ -39,12 +40,11 @@ for (const area of manifest.areas) {
   console.log(`${area.id}: ${Math.round(performance.now() - started)} ms`);
 }
 const targets: Record<string, Targets> = {};
-for (const morphology of [...new Set(manifest.areas.map((a) => a.morphology))])
-  targets[morphology] = targetRanges(
+// By morphology, or by a preset's own key (TASK-557, `targetKeyOf`).
+for (const key of [...new Set(manifest.areas.map(targetKeyOf))])
+  targets[key] = targetRanges(
     Object.fromEntries(
-      manifest.areas
-        .filter((a) => a.morphology === morphology)
-        .map((a) => [a.id, fingerprints[a.id]!]),
+      manifest.areas.filter((a) => targetKeyOf(a) === key).map((a) => [a.id, fingerprints[a.id]!]),
     ),
   );
 const options = { ...(await resolveConfig(`${dir}/manifest.json`)), parser: 'json' };

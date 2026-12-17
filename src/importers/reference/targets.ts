@@ -13,6 +13,15 @@ export const SHARE_TOLERANCE = 0.1;
 export const RATIO_TOLERANCE = 0.25;
 export const MIN_STOREYS_KNOWN = 0.3;
 
+/**
+ * TASK-557: the target ranges an area's fingerprint joins: its morphology's, or a preset's of its
+ * own where its fabric is another form of the morphology (`targets` in the manifest, as
+ * `<morphology>/<preset>`): Moscow's mikrorayon gives the superblock's microdistrict preset its
+ * ranges, apart from Barcelona's superillas, so that neither widens the other's.
+ */
+export const targetKeyOf = (area: { morphology: string; targets?: string }) =>
+  area.targets ?? area.morphology;
+
 export interface TargetMetric {
   key: string;
   label: string;

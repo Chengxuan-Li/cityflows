@@ -283,190 +283,169 @@
   },
   "superblock": {
     "block.areaM2.p50": {
-      "lo": 2471.2744,
+      "lo": 6799.4232,
       "hi": 17426.2213,
-      "refs": {
-        "barcelona-sant-antoni": 13940.977,
-        "moscow-cheryomushki": 3089.093,
-        "barcelona-poblenou": 8499.279
-      }
+      "refs": { "barcelona-sant-antoni": 13940.977, "barcelona-poblenou": 8499.279 }
     },
     "block.compactness.p50": {
-      "lo": 0.434,
+      "lo": 0.622,
       "hi": 0.847,
-      "refs": {
-        "barcelona-sant-antoni": 0.747,
-        "moscow-cheryomushki": 0.534,
-        "barcelona-poblenou": 0.722
-      }
+      "refs": { "barcelona-sant-antoni": 0.747, "barcelona-poblenou": 0.722 }
     },
     "street.blockLengthKmPerKm2": {
-      "lo": 6.592,
+      "lo": 16.4552,
       "hi": 27.69,
-      "refs": {
-        "barcelona-sant-antoni": 20.569,
-        "moscow-cheryomushki": 8.24,
-        "barcelona-poblenou": 22.152
-      }
+      "refs": { "barcelona-sant-antoni": 20.569, "barcelona-poblenou": 22.152 }
     },
     "junction.perKm2": {
-      "lo": 35.056,
+      "lo": 102.568,
       "hi": 197.4625,
-      "refs": {
-        "barcelona-sant-antoni": 128.21,
-        "moscow-cheryomushki": 43.82,
-        "barcelona-poblenou": 157.97
-      }
+      "refs": { "barcelona-sant-antoni": 128.21, "barcelona-poblenou": 157.97 }
     },
     "junction.deadEndShare": {
-      "lo": 0,
+      "lo": 0.0633,
       "hi": 0.3406,
-      "refs": {
-        "barcelona-sant-antoni": 0.1633,
-        "moscow-cheryomushki": 0,
-        "barcelona-poblenou": 0.2406
-      }
+      "refs": { "barcelona-sant-antoni": 0.1633, "barcelona-poblenou": 0.2406 }
     },
     "junction.fourWayShare": {
       "lo": 0.2069,
       "hi": 0.6244,
-      "refs": {
-        "barcelona-sant-antoni": 0.5244,
-        "moscow-cheryomushki": 0.3214,
-        "barcelona-poblenou": 0.3069
-      }
+      "refs": { "barcelona-sant-antoni": 0.5244, "barcelona-poblenou": 0.3069 }
     },
     "street.orientationOrder": {
       "lo": 0.7062,
       "hi": 1,
-      "refs": {
-        "barcelona-sant-antoni": 0.8062,
-        "moscow-cheryomushki": 0.903,
-        "barcelona-poblenou": 0.9203
-      }
+      "refs": { "barcelona-sant-antoni": 0.8062, "barcelona-poblenou": 0.9203 }
     },
     "plot.areaM2.p50": {
       "lo": 268.3952,
-      "hi": 7660.915,
-      "refs": {
-        "barcelona-sant-antoni": 427.745,
-        "moscow-cheryomushki": 6128.732,
-        "barcelona-poblenou": 335.494
-      }
+      "hi": 534.6813,
+      "refs": { "barcelona-sant-antoni": 427.745, "barcelona-poblenou": 335.494 }
     },
     "plot.frontageM.p50": {
       "lo": 9.4696,
-      "hi": 157.1087,
-      "refs": {
-        "barcelona-sant-antoni": 12.044,
-        "moscow-cheryomushki": 125.687,
-        "barcelona-poblenou": 11.837
-      }
+      "hi": 15.055,
+      "refs": { "barcelona-sant-antoni": 12.044, "barcelona-poblenou": 11.837 }
     },
     "plot.depthM.p50": {
       "lo": 21.468,
-      "hi": 69.635,
-      "refs": {
-        "barcelona-sant-antoni": 32.829,
-        "moscow-cheryomushki": 55.708,
-        "barcelona-poblenou": 26.835
-      }
+      "hi": 41.0363,
+      "refs": { "barcelona-sant-antoni": 32.829, "barcelona-poblenou": 26.835 }
     },
     "plot.coverage.p50": {
-      "lo": 0.042,
+      "lo": 0.505,
       "hi": 0.798,
-      "refs": {
-        "barcelona-sant-antoni": 0.698,
-        "moscow-cheryomushki": 0.142,
-        "barcelona-poblenou": 0.605
-      }
+      "refs": { "barcelona-sant-antoni": 0.698, "barcelona-poblenou": 0.605 }
     },
     "building.footprintM2.p50": {
       "lo": 146.024,
-      "hi": 827.1313,
-      "refs": {
-        "barcelona-sant-antoni": 272.261,
-        "moscow-cheryomushki": 661.705,
-        "barcelona-poblenou": 182.53
-      }
+      "hi": 340.3263,
+      "refs": { "barcelona-sant-antoni": 272.261, "barcelona-poblenou": 182.53 }
     },
     "building.shortSideM.p50": {
       "lo": 7.868,
-      "hi": 16.7325,
-      "refs": {
-        "barcelona-sant-antoni": 11.771,
-        "moscow-cheryomushki": 13.386,
-        "barcelona-poblenou": 9.835
-      }
+      "hi": 14.7138,
+      "refs": { "barcelona-sant-antoni": 11.771, "barcelona-poblenou": 9.835 }
     },
     "building.groundCoverage": {
-      "lo": 0.0418,
+      "lo": 0.3754,
       "hi": 0.6738,
-      "refs": {
-        "barcelona-sant-antoni": 0.5738,
-        "moscow-cheryomushki": 0.1418,
-        "barcelona-poblenou": 0.4754
-      }
+      "refs": { "barcelona-sant-antoni": 0.5738, "barcelona-poblenou": 0.4754 }
     },
     "building.attachedShare": {
-      "lo": 0,
+      "lo": 0.8634,
       "hi": 1,
-      "refs": {
-        "barcelona-sant-antoni": 0.9941,
-        "moscow-cheryomushki": 0.037,
-        "barcelona-poblenou": 0.9634
-      }
+      "refs": { "barcelona-sant-antoni": 0.9941, "barcelona-poblenou": 0.9634 }
     },
     "block.courtyardBlockShare": {
-      "lo": 0,
+      "lo": 0.2846,
       "hi": 0.8742,
-      "refs": {
-        "barcelona-sant-antoni": 0.3846,
-        "moscow-cheryomushki": 0,
-        "barcelona-poblenou": 0.7742
-      }
+      "refs": { "barcelona-sant-antoni": 0.3846, "barcelona-poblenou": 0.7742 }
     },
     "building.streetDistanceM.p50": {
       "lo": 7.1024,
-      "hi": 35.4213,
-      "refs": {
-        "barcelona-sant-antoni": 9.437,
-        "moscow-cheryomushki": 28.337,
-        "barcelona-poblenou": 8.878
-      }
+      "hi": 11.7962,
+      "refs": { "barcelona-sant-antoni": 9.437, "barcelona-poblenou": 8.878 }
     },
     "building.storeys.p50": {
       "lo": 3.2,
       "hi": 8.75,
-      "refs": { "barcelona-sant-antoni": 7, "moscow-cheryomushki": 4, "barcelona-poblenou": 4 }
+      "refs": { "barcelona-sant-antoni": 7, "barcelona-poblenou": 4 }
     },
     "parking.areaShare": {
       "lo": 0,
-      "hi": 0.131,
-      "refs": {
-        "barcelona-sant-antoni": 0.0022,
-        "moscow-cheryomushki": 0.031,
-        "barcelona-poblenou": 0.0048
-      }
+      "hi": 0.1048,
+      "refs": { "barcelona-sant-antoni": 0.0022, "barcelona-poblenou": 0.0048 }
     },
     "tree.perKm2": {
-      "lo": 12.48,
+      "lo": 1172,
       "hi": 3231.75,
-      "refs": {
-        "barcelona-sant-antoni": 1465,
-        "moscow-cheryomushki": 15.6,
-        "barcelona-poblenou": 2585.4
-      }
+      "refs": { "barcelona-sant-antoni": 1465, "barcelona-poblenou": 2585.4 }
     },
     "green.areaShare": {
       "lo": 0,
-      "hi": 0.26,
-      "refs": {
-        "barcelona-sant-antoni": 0.0228,
-        "moscow-cheryomushki": 0.16,
-        "barcelona-poblenou": 0.0525
-      }
+      "hi": 0.1525,
+      "refs": { "barcelona-sant-antoni": 0.0228, "barcelona-poblenou": 0.0525 }
     }
+  },
+  "superblock/microdistrict": {
+    "block.areaM2.p50": {
+      "lo": 2471.2744,
+      "hi": 3861.3663,
+      "refs": { "moscow-cheryomushki": 3089.093 }
+    },
+    "block.compactness.p50": { "lo": 0.434, "hi": 0.634, "refs": { "moscow-cheryomushki": 0.534 } },
+    "street.blockLengthKmPerKm2": {
+      "lo": 6.592,
+      "hi": 10.3,
+      "refs": { "moscow-cheryomushki": 8.24 }
+    },
+    "junction.perKm2": { "lo": 35.056, "hi": 54.775, "refs": { "moscow-cheryomushki": 43.82 } },
+    "junction.deadEndShare": { "lo": 0, "hi": 0.1, "refs": { "moscow-cheryomushki": 0 } },
+    "junction.fourWayShare": {
+      "lo": 0.2214,
+      "hi": 0.4214,
+      "refs": { "moscow-cheryomushki": 0.3214 }
+    },
+    "street.orientationOrder": { "lo": 0.803, "hi": 1, "refs": { "moscow-cheryomushki": 0.903 } },
+    "plot.areaM2.p50": {
+      "lo": 4902.9856,
+      "hi": 7660.915,
+      "refs": { "moscow-cheryomushki": 6128.732 }
+    },
+    "plot.frontageM.p50": {
+      "lo": 100.5496,
+      "hi": 157.1087,
+      "refs": { "moscow-cheryomushki": 125.687 }
+    },
+    "plot.depthM.p50": { "lo": 44.5664, "hi": 69.635, "refs": { "moscow-cheryomushki": 55.708 } },
+    "plot.coverage.p50": { "lo": 0.042, "hi": 0.242, "refs": { "moscow-cheryomushki": 0.142 } },
+    "building.footprintM2.p50": {
+      "lo": 529.364,
+      "hi": 827.1313,
+      "refs": { "moscow-cheryomushki": 661.705 }
+    },
+    "building.shortSideM.p50": {
+      "lo": 10.7088,
+      "hi": 16.7325,
+      "refs": { "moscow-cheryomushki": 13.386 }
+    },
+    "building.groundCoverage": {
+      "lo": 0.0418,
+      "hi": 0.2418,
+      "refs": { "moscow-cheryomushki": 0.1418 }
+    },
+    "building.attachedShare": { "lo": 0, "hi": 0.137, "refs": { "moscow-cheryomushki": 0.037 } },
+    "block.courtyardBlockShare": { "lo": 0, "hi": 0.1, "refs": { "moscow-cheryomushki": 0 } },
+    "building.streetDistanceM.p50": {
+      "lo": 22.6696,
+      "hi": 35.4213,
+      "refs": { "moscow-cheryomushki": 28.337 }
+    },
+    "building.storeys.p50": { "lo": 3.2, "hi": 5, "refs": { "moscow-cheryomushki": 4 } },
+    "parking.areaShare": { "lo": 0, "hi": 0.131, "refs": { "moscow-cheryomushki": 0.031 } },
+    "tree.perKm2": { "lo": 12.48, "hi": 19.5, "refs": { "moscow-cheryomushki": 15.6 } },
+    "green.areaShare": { "lo": 0.06, "hi": 0.26, "refs": { "moscow-cheryomushki": 0.16 } }
   },
   "haussmann": {
     "block.areaM2.p50": {

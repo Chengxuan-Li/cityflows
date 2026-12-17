@@ -13,7 +13,11 @@ import {
   streetClass,
   type Bbox,
 } from '../../src/importers/reference/fingerprint';
-import { compareFingerprint, type Targets } from '../../src/importers/reference/targets';
+import {
+  compareFingerprint,
+  targetKeyOf,
+  type Targets,
+} from '../../src/importers/reference/targets';
 
 // TASK-562: the matched capture series. For each reference area (fixtures/reference) or generated
 // town (TASK-556's generator, when this checkout has it) it writes, with one renderer and fixed
@@ -38,7 +42,7 @@ import { compareFingerprint, type Targets } from '../../src/importers/reference/
 //
 //   npm run build -- --mode test && npx vite preview --mode test --port 5762
 //   node --experimental-strip-types --import ./bench/register.ts dev/reference/capture.ts
-//        --url http://127.0.0.1:5762/ --out <dir> [--refs all|id,id] [--generated m:seed[:size],...]
+//        --url http://127.0.0.1:5762/ --out <dir> [--refs all|id,id] [--generated m:seed[:size[:preset]],...]
 //        [--only figure-ground,map2d,oblique,street] [--sheet]
 
 const args = process.argv.slice(2);
@@ -79,6 +83,8 @@ interface Series {
   id: string;
   kind: 'reference' | 'generated';
   morphology: string;
+  /** The targets it is checked against: its morphology's, or its preset's own (TASK-557). */
+  targetKey: string;
   name: string;
   xml: string;
   bbox: Bbox;
@@ -91,6 +97,7 @@ const manifest = JSON.parse(readFileSync('fixtures/reference/manifest.json', 'ut
   areas: {
     id: string;
     morphology: string;
+    targets?: string;
     place: string;
     sizeM: number;
     bbox: Bbox;
@@ -110,6 +117,7 @@ async function seriesList(): Promise<Series[]> {
       id: area.id,
       kind: 'reference',
       morphology: area.morphology,
+      targetKey: targetKeyOf(area),
       name: area.place,
       xml: gunzipSync(readFileSync(`fixtures/reference/${area.id}.osm.gz`)).toString('utf8'),
       bbox: area.bbox,
@@ -128,6 +136,7 @@ async function seriesList(): Promise<Series[]> {
   const xmlModule = '../../src/citygen/xml.ts';
   let gen: {
     generate(o: object): { country: string; options: { sizeM: number; params: object } };
+    morphologyOf(id: string): { presets?: Record<string, object> };
     generatedXml(g: object): string;
   };
   let planLonLat: (country: string, p: Vec2) => { lon: number; lat: number };
@@ -142,20 +151,41 @@ async function seriesList(): Promise<Series[]> {
     );
   }
   for (const spec of generated.split(',')) {
-    const [morphology, seedText, sizeText] = spec.split(':');
+    // TASK-557: a fourth field names a preset (its name in words joined by dashes); it is checked
+    // against the preset's own targets where its references have them.
+    const [morphology, seedText, sizeText, presetSlug] = spec.split(':');
     const seed = Number(seedText ?? 1);
-    const reference = manifest.areas.find((a) => a.morphology === morphology);
-    const sizeM = Number(sizeText ?? reference?.sizeM ?? 600);
-    const options = { morphology, seed, styleSeed: seed, sizeM };
+    const slug = (name: string) => name.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+    const presets = gen.morphologyOf(morphology!).presets ?? {};
+    const presetName = presetSlug
+      ? Object.keys(presets).find((name) => slug(name) === presetSlug)
+      : undefined;
+    if (presetSlug && !presetName) throw new Error(`No preset ${presetSlug} of ${morphology}`);
+    const targetKey =
+      presetSlug && targets[`${morphology}/${presetSlug}`]
+        ? `${morphology}/${presetSlug}`
+        : morphology!;
+    const reference =
+      manifest.areas.find((a) => targetKeyOf(a) === targetKey) ??
+      manifest.areas.find((a) => a.morphology === morphology);
+    const sizeM = Number(sizeText || reference?.sizeM || 600);
+    const options = {
+      morphology,
+      seed,
+      styleSeed: seed,
+      sizeM,
+      ...(presetName && { params: presets[presetName] }),
+    };
     const plan = gen.generate(options);
     const half = plan.options.sizeM / 2;
     const sw = planLonLat(plan.country, { x: -half, y: -half });
     const ne = planLonLat(plan.country, { x: half, y: half });
     list.push({
-      id: `gen-${morphology}-s${seed}-${plan.options.sizeM}`,
+      id: `gen-${morphology}${presetSlug ? `-${presetSlug}` : ''}-s${seed}-${plan.options.sizeM}`,
       kind: 'generated',
       morphology: morphology!,
-      name: `Generated ${morphology}, seed ${seed}`,
+      targetKey,
+      name: `Generated ${morphology}${presetName ? ` (${presetName})` : ''}, seed ${seed}`,
       xml: gen.generatedXml(plan),
       bbox: [
         Math.min(sw.lon, ne.lon),
@@ -484,8 +514,8 @@ async function capture(browser: Browser, s: Series) {
     },
     // A generated town against its morphology's targets (fixtures/reference/targets.json).
     check:
-      s.kind === 'generated' && targets[s.morphology]
-        ? compareFingerprint(fp, targets[s.morphology]!)
+      s.kind === 'generated' && targets[s.targetKey]
+        ? { targets: s.targetKey, ...compareFingerprint(fp, targets[s.targetKey]!) }
         : null,
     light: LIGHT,
     viewport: VIEWPORT,
