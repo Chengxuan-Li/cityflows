@@ -50,6 +50,7 @@ import {
   type DemandTrip,
 } from './signals';
 import { createRerouter, vehicleRouteRequest } from './reroute';
+import { remainingRouteCost } from '../routing/costs';
 import { createWalkers } from './walkers';
 import { longStanding } from '../network/trains';
 import { createRailCrossings } from './rail-crossings';
@@ -95,6 +96,8 @@ import {
  * the search returns over as few of them as it can (finite, so a route that must return is still
  * found). */
 const LAP_PENALTY_S = 1e6;
+/** Traffic cells: the facilities a parking choice may find without a route before it gives up. */
+const CELLS_PARKING_FAILURES = 8;
 
 type LoadInput = Parameters<TrafficEngine['load']>[0] & {
   routeProvider?: RouteProvider;
@@ -403,6 +406,14 @@ function createRun({
     { request: RouteRequest; results: Map<number, RouteResult> }
   >();
   let headRouteVersion = costs.version;
+  /** Traffic cells: a car's reroute check runs at one update in `rerouteShare` (a hash of the car
+   * and the update). */
+  const rerouteSample = (id: number, timeS: number) => {
+    let h = Math.imul(id + 1, 0x9e3779b1) ^ Math.floor(timeS / cellParams.updateS);
+    h = Math.imul(h ^ (h >>> 16), 0x85ebca6b);
+    h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35);
+    return ((h ^ (h >>> 16)) >>> 0) / 4294967296 < cellParams.rerouteShare;
+  };
   const rerouter = cellsOn
     ? createRerouter(
         compiled,
@@ -411,13 +422,7 @@ function createRun({
         provider,
         costs,
         debugSkips,
-        // Each car's check runs at one update in `rerouteShare` (a hash of the car and the update).
-        (id, timeS) => {
-          let h = Math.imul(id + 1, 0x9e3779b1) ^ Math.floor(timeS / cellParams.updateS);
-          h = Math.imul(h ^ (h >>> 16), 0x85ebca6b);
-          h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35);
-          return ((h ^ (h >>> 16)) >>> 0) / 4294967296 < cellParams.rerouteShare;
-        },
+        rerouteSample,
       )
     : createRerouter(compiled, vehicles, params, provider, costs, debugSkips);
   const roadEnteredS = new Float64Array(vehicles.count);
@@ -615,6 +620,7 @@ function createRun({
     positionM: number,
     timeS: number,
     atDeparture = false,
+    rechoosing = false,
   ) {
     // Traffic cells: a car bound for a cell-tier cell takes the first facility with room in the
     // parking's own order (nearest first), without a route to each; routed as below only when
@@ -631,14 +637,23 @@ function createRun({
       if (result.ok) return result;
     }
     const routes = new Map<number, RouteResult>();
+    // Traffic cells only, a guard (phase 1's stall at 07:57: a few cars re-choosing once a second
+    // asked 180,000 routes a step, nearly all without a lane path from the lane they were on):
+    // a re-choice en route gives up after `CELLS_PARKING_FAILURES` facilities without a route
+    // (the car keeps its target and asks again a second later).
+    let failures = 0;
     if (
       !parking.choose(
         id,
         timeS,
         (into) => {
+          if (cells && rechoosing && failures >= CELLS_PARKING_FAILURES) return false;
           vehicles.destination[id] = into;
           const result = routeFrom(id, lane, positionM);
-          if (!result.ok) return false;
+          if (!result.ok) {
+            failures++;
+            return false;
+          }
           routes.set(into, result);
           return result.route.costS;
         },
@@ -670,7 +685,7 @@ function createRun({
     keepCurrent = false,
   ) {
     const previousDestination = vehicles.destination[id]!;
-    const result = chooseParkingFrom(id, lane, positionM, timeS);
+    const result = chooseParkingFrom(id, lane, positionM, timeS, false, keepCurrent);
     if (!result?.ok) return false;
     if (keepCurrent && vehicles.destination[id] === previousDestination) return true;
     vehicles.route[id] = result.route;
@@ -1910,9 +1925,10 @@ function createRun({
     );
     // At least the free-flow time along the road; into a further far road, also the junction's
     // delay as the router counts it (a car handed back to the lanes drives the junction itself).
-    const junctionS = toMicro
-      ? 0
-      : movementPenaltyS(compiled, compiled.movements[route.movements[step]!]!);
+    const junctionS =
+      toMicro || (cells && !cellParams.queuePenalties)
+        ? 0
+        : movementPenaltyS(compiled, compiled.movements[route.movements[step]!]!);
     // Into a further far road the junction's discharge for the movement's class; back to the
     // lanes the road's own flow (the lanes then give the junction its capacity).
     ff.queues.enter(
@@ -2200,6 +2216,7 @@ function createRun({
   let nextCellClockS = scenario.startS;
   let cellEntries = 0;
   let cellHandovers = 0;
+  let cellReroutes = 0;
   /** Steps a record at its exit's front was held for room: by a cell, a queue, the lanes. */
   const cellBlocked = [0, 0, 0];
   const exitWaitS = new Float64Array(4096);
@@ -2214,11 +2231,52 @@ function createRun({
     }
     for (const id of model.due(timeS, dueRecords)) {
       advanceRecord(id, timeS, true);
+      if (rerouteSample(id, timeS)) reconsiderAtExit(id);
       const route = vehicles.route[id]!;
       const end = model.endStep[id]!;
-      model.wait(id, route.roads[end]!, farField!.dischargeS(route.movements[end]!));
+      const road = route.roads[end]!;
+      model.wait(
+        id,
+        road * compiled.roads.length + route.roads[end + 1]!,
+        farField!.dischargeS(route.movements[end]!),
+      );
     }
-    model.stepExits(dtS, (id, road) => leaveCell(id, road, timeS));
+    model.stepExits(dtS, (id) =>
+      leaveCell(id, vehicles.route[id]!.roads[model.endStep[id]!]!, timeS),
+    );
+  }
+
+  /** Traffic cells: a record due out of its cell (one in `rerouteShare`, as the cars on lanes at
+   * an update) takes the reroute check from the road after its exit: the way it leaves the cell
+   * stays, the rest of its route may change (with the rerouter's hysteresis, from the road's first
+   * lane its movement reaches). */
+  function reconsiderAtExit(id: number) {
+    const model = cells!;
+    const route = vehicles.route[id]!;
+    const end = model.endStep[id]!;
+    if (end + 2 >= route.roads.length) return;
+    const lane = compiled.movements[route.movements[end]!]!.toLane;
+    const request = vehicleRouteRequest(vehicles, params, id, lane, 0);
+    const boundS =
+      (1 - params.rerouteHysteresis) * remainingRouteCost(compiled, costs, request, route, end + 1);
+    const result = provider.route(compiled, costs, request, boundS);
+    if (!result.ok || result.route.costS >= boundS) return;
+    const next = result.route;
+    if (
+      next.roads.length === route.roads.length - end - 1 &&
+      next.roads.every((road, i) => road === route.roads[end + 1 + i])
+    )
+      return;
+    vehicles.route[id] = {
+      roads: [route.roads[end]!, ...next.roads],
+      movements: [route.movements[end]!, ...next.movements],
+      targetLanes: [route.targetLanes[end]!, ...next.targetLanes],
+      costS: next.costS,
+    };
+    vehicles.routeStep[id] = 0;
+    model.renumber(id, 0);
+    routeReasons[id] = 'congestion';
+    cellReroutes++;
   }
 
   /** A record at the front of its exit's FIFO goes on to its next road while that road has room:
@@ -3251,6 +3309,7 @@ function createRun({
             entries: cellEntries,
             handovers: cellHandovers,
             blocked: cellBlocked.slice(),
+            reroutes: cellReroutes,
             exitWaitS: Array.from(exitWaitS.subarray(0, cells.tiers.cellCount), Math.round),
             dueTimeS: Array.from(dueTimeS.subarray(0, cells.tiers.cellCount), Math.round),
             cellTier: Array.from(cells.tiers.cellTier),

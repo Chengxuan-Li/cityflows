@@ -19,6 +19,12 @@ export interface CellParams {
   clockS: number;
   /** Primary roads join the corridor layer (queues outside the focus). */
   arterials: boolean;
+  /** The corridor layer outside the focus drives as queues (false: in the lanes). */
+  corridorQueues: boolean;
+  /** A queue-tier car going on to a further queue or a cell waits the router's junction penalty
+   * on top of its free-flow time, as the far field's queues do (false: its free-flow time and
+   * the junction's discharge only). */
+  queuePenalties: boolean;
 }
 
 export interface SimParams {

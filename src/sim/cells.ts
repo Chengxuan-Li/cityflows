@@ -45,6 +45,8 @@ export const DEFAULT_CELL_PARAMS: CellParams = {
   jamShare: 0.3,
   clockS: 5,
   arterials: false,
+  corridorQueues: true,
+  queuePenalties: true,
 };
 
 /** `g` fitted per cell on reference runs (bench/cells-fit.ts): each cell's travel-time factor at
@@ -138,7 +140,8 @@ export function cellTiers(
   for (const road of compiled.roads) {
     const c = cellOfRoad[road.idx]!;
     if (c >= 0) laneM[c]! += road.lanes.length * road.lengthM;
-    if (c < 0 || cellTier[c] === QUEUE) tier[road.idx] = far[road.idx] ? QUEUE : MICRO;
+    if (c < 0 && !params.corridorQueues) tier[road.idx] = MICRO;
+    else if (c < 0 || cellTier[c] === QUEUE) tier[road.idx] = far[road.idx] ? QUEUE : MICRO;
     else if (cellTier[c] === CELL) tier[road.idx] = byAirside[road.idx] ? MICRO : CELL;
     else tier[road.idx] = MICRO;
   }
@@ -200,12 +203,14 @@ export function createCellModel(
   const records: number[] = [];
   /** Records due out in the current tick, by due time. */
   const heap = new MinHeap();
-  // The exits' FIFOs, by road; the roads with cars, ascending; each road's exit time in hand.
+  // The exits' FIFOs, by exit key (the engine's: a road and the road it leads to, so the ways off
+  // a road discharge side by side, as its lanes do); the keys with cars, ascending; each exit's
+  // time in hand.
   const exits = new Map<number, number[]>();
   const active: number[] = [];
-  const credit = new Float64Array(compiled.roads.length);
+  const credit = new Map<number, number>();
   const dischargeOf = new Float64Array(vehicleCount);
-  const waitRoad = new Int32Array(vehicleCount).fill(-1);
+  const waitRoad = new Float64Array(vehicleCount).fill(-1);
 
   function rank(value: number) {
     let low = 0;
@@ -272,6 +277,10 @@ export function createCellModel(
       clockAtS = timeS;
       for (let c = 0; c < cellCount; c++) schedule(c, timeS + params.clockS);
     },
+    /** A record's route was renumbered (a new route from its exit road): its exit is step `end`. */
+    renumber(id: number, end: number) {
+      endStep[id] = end;
+    },
     /** The free-flow time a record has gone along its roads by `timeS`. */
     gone: (id: number, timeS: number) =>
       Math.min(freeFlowS[id]!, progressAt(cell[id]!, timeS) - startProgress[id]!),
@@ -307,13 +316,13 @@ export function createCellModel(
       listed[id] = -1;
       if (waiting[id]) {
         waiting[id] = 0;
-        const road = waitRoad[id]!;
-        const queue = exits.get(road)!;
+        const key = waitRoad[id]!;
+        const queue = exits.get(key)!;
         queue.splice(queue.indexOf(id), 1);
         if (!queue.length) {
-          exits.delete(road);
-          active.splice(rank(road), 1);
-          credit[road] = 0;
+          exits.delete(key);
+          active.splice(rank(key), 1);
+          credit.delete(key);
         }
       }
     },
@@ -327,42 +336,44 @@ export function createCellModel(
       }
       return out;
     },
-    /** A due record joins the FIFO of `road` (its exit), taking `dischargeS` of it at the front. */
-    wait(id: number, road: number, dischargeS: number) {
-      let queue = exits.get(road);
+    /** A due record joins the FIFO of exit `key` (a non-negative integer), taking `dischargeS`
+     * of it at the front. */
+    wait(id: number, key: number, dischargeS: number) {
+      let queue = exits.get(key);
       if (!queue) {
-        exits.set(road, (queue = []));
-        active.splice(rank(road), 0, road);
+        exits.set(key, (queue = []));
+        active.splice(rank(key), 0, key);
         // An exit nobody waits at lets its first car straight on: the junction's own delay is in
         // `g` (fitted on whole crossings), so only a queue at the exit waits for its capacity.
-        credit[road] = dischargeS;
+        credit.set(key, dischargeS);
       }
       queue.push(id);
       waiting[id] = 1;
-      waitRoad[id] = road;
+      waitRoad[id] = key;
       dischargeOf[id] = dischargeS;
     },
-    /** Lets each exit's front records leave in road order while the road's capacity allows and
-     * `exit` takes them (false: the way on has no room, the FIFO waits). */
-    stepExits(dtS: number, exit: (id: number, road: number) => boolean) {
-      for (const road of active.slice()) {
-        const queue = exits.get(road)!;
-        credit[road] = Math.min(credit[road]! + dtS, dischargeOf[queue[0]!]!);
-        while (queue.length && credit[road]! >= dischargeOf[queue[0]!]! - 1e-9) {
+    /** Lets each exit's front records leave in key order while its capacity allows and `exit`
+     * takes them (false: the way on has no room, the FIFO waits). */
+    stepExits(dtS: number, exit: (id: number) => boolean) {
+      for (const key of active.slice()) {
+        const queue = exits.get(key)!;
+        let inHand = Math.min(credit.get(key)! + dtS, dischargeOf[queue[0]!]!);
+        while (inHand >= dischargeOf[queue[0]!]! - 1e-9) {
           const id = queue[0]!;
-          if (!exit(id, road)) break;
+          if (!exit(id)) break;
           // `exit` took it out of its cell (`leave`), which dropped it from the FIFO.
-          credit[road] = credit[road]! - dischargeOf[id]!;
-          if (!exits.has(road)) break;
+          inHand -= dischargeOf[id]!;
+          if (!exits.has(key)) break;
         }
+        if (exits.has(key)) credit.set(key, inHand);
       }
     },
     hash(hash: number) {
       let h = hash;
       for (let c = 0; c < cellCount; c++) h = word(h, count[c]!);
-      for (const road of active) {
-        h = word(h, road);
-        for (const id of exits.get(road)!) h = word(h, id + 1);
+      for (const key of active) {
+        h = word(h, key % 4294967296);
+        for (const id of exits.get(key)!) h = word(h, id + 1);
       }
       for (const id of records.slice().sort((a, b) => a - b)) {
         h = word(h, id + 1);

@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { Session } from 'node:inspector/promises';
 import os from 'node:os';
@@ -58,10 +58,15 @@ const farField = option('far-field') as 'micro' | 'meso' | 'cells' | undefined;
 // page gives it zoomed out over the walk detail's middle (`--capped-focus`'s), or with
 // --cells-focus detail the place's whole opening walk detail, or with --cells-focus x0,y0,x1,y1 that
 // box (a place without a walk detail, as a window); --cells <json> merges into
-// `simParams.cells`, --calibration <file> is the place's fit of g (`cellsCalibration`).
+// `simParams.cells`, --calibration <file> is the place's fit of g (`cellsCalibration`; by default the
+// place's own, fixtures/projects/<place>/cells-calibration.json, where it has one; none: the generic
+// curve).
 const cellsFocus = option('cells-focus') ?? 'capped';
 const cellParams = JSON.parse(option('cells') ?? '{}') as Record<string, unknown>;
-const calibrationFile = option('calibration');
+const placeCalibration = `fixtures/projects/${place}/cells-calibration.json`;
+const calibrationFile =
+  option('calibration') ??
+  (farField === 'cells' && existsSync(placeCalibration) ? placeCalibration : undefined);
 // --multi-rate core: `simParams.multiRate` (TASK-523, option 5b).
 const multiRate = option('multi-rate') as 'off' | 'core' | undefined;
 // --router overlay: `simParams.router` (traffic cells, phase 1); --seed n: the scenario's seed
