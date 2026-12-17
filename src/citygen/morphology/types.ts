@@ -143,8 +143,17 @@ export interface ParkingArea {
   rules: string[];
 }
 
+/** TASK-561: `communal` is the open ground round apartment blocks on their own plot; `lot-trees`
+ * the trees round and between surface car parks (`greenery.ts`). */
 export type GreeneryForm =
-  'park' | 'garden' | 'courtyard' | 'street-trees' | 'yard-trees' | 'square';
+  | 'park'
+  | 'garden'
+  | 'courtyard'
+  | 'street-trees'
+  | 'yard-trees'
+  | 'square'
+  | 'communal'
+  | 'lot-trees';
 
 export interface Green {
   form: GreeneryForm;
@@ -163,6 +172,9 @@ export interface Layout {
   buildings: Omit<Footprint, 'tags'>[];
   /** Each block's yard: the ground its perimeter plots leave inside. */
   yards: (Point[] | null)[];
+  /** TASK-561: the parking stage's areas, for the greenery stage (trees off bays and drives, round
+   * lots); set by `generate` once parking is placed. */
+  parking?: ParkingArea[];
 }
 
 /** One of a morphology's main parameters, as the lab shows it. */
