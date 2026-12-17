@@ -69,12 +69,16 @@ through streets, none inside the superilla; no lots or car park sites): parking 
 (Sant Antoni 0.2 %, Poblenou 0.5 %) and 0.3 % of the microdistrict (its garage rows are footprints); the HDB
 precinct keeps 9.8-10.5 % (range up to 14.4 %), its own multi-storey car park a footprint of the precinct.
 
+Greenery after TASK-561: the morphologies keep their own form lists (TASK-561's `GREEN_FORMS` rows put the
+microdistrict's and the estates' green share and trees past their ranges: 17-18/21 for the estate). The estates'
+ground inside the ring is TASK-561's planted `courtyard` (its `garden` form now draws house gardens only).
+
 ## Gate (fingerprints, seeds 1 and 2, 800 m; core: block area, junctions, plot area, footprint, ground
 coverage, attached share)
 
 | Morphology / preset | Before (b5aa4153) | After |
 | --- | --- | --- |
-| Superilla vs Barcelona | 10/21, 10/21; core fails block area, junctions, plot area, footprint | 19/21, 20/21; core all pass (fails: dead-end share 0.060 < 0.063 on s1, courtyard blocks 0.28 / 0.27 < 0.285: a dead-end block's courtyard opens onto its passatge) |
+| Superilla vs Barcelona | 10/21, 10/21; core fails block area, junctions, plot area, footprint | 19/21, 20/21 (18/21, 19/21 after TASK-561's street trees); core all pass (fails: dead-end share 0.060 < 0.063 on s1, courtyard blocks 0.28 / 0.27 < 0.285: a dead-end block's courtyard opens onto its passatge; trees after TASK-561) |
 | Microdistrict vs Moscow | 11/21, 11/21; core fails block area, junctions, footprint | 19/21, 19/21; core all pass (fails: four-way share 0.14, trees) |
 | Asian estate default vs Singapore | 9/21, 9/21 (xiaoqu default); every core measure failed (HDB preset 8/21) | 18/21, 18/21; core all pass (fails: orientation order 0.996 > 0.977, plot depth 36 < 41, trees) |
 
@@ -134,6 +138,10 @@ Parked (≥ 2 runs, not this task's geometry, or two attempts made):
 - Fences and walls round an estate (`barrier=fence`), pools and landscape decks (greenery forms), `access=private`
   and `oneway` tags for estate roads and carriageways (`network.ts`), per-role storeys for non-main roles (a
   microdistrict's slab levels come from its style, not the storeys sliders).
+- Street trees on the superilla's calmed streets (TASK-561): a calmed street keeps the lane's 4 m lot line while its
+  facades stand on the old 10.5 m building line, so the strip between is plot, not street, and TASK-561 plants
+  none there; superilla trees fell from about 1,240 to 360-380 a km² (target 1,172-3,232; seeds 1 and 2 still
+  18/21 and 19/21, core all pass). Fix: the calmed street keeps its old clearance as street ground.
 - `generate.ts` tags every dead end `highway=turning_circle`; a passatge ends plainly, so it should carry no tag
   (no importer reads it today, so nothing is drawn).
 
