@@ -1,3 +1,4 @@
+import { GREEN_FORMS } from './greenery-species';
 import { attached, centred } from './footprints';
 import {
   add,
@@ -418,6 +419,6 @@ export const medieval: Morphology = {
       return out;
     },
     ...PARKING_PRESETS.medieval,
-    greenery: ['garden', 'square'],
+    greenery: GREEN_FORMS.medieval,
   },
 };
