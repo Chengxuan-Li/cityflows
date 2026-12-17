@@ -140,8 +140,11 @@ Judge findings reported by two runs or more that were not fixed, with the reason
   Plot frontage now 9-20 m and heights vary per building; per-plot variety of the court shape (irregular courts,
   rear buildings, plots without frontage, 12 % in the references) is not built. Parked: it needs a second court
   form in the footprint rules.
-- **Haussmann parking** (16 % of street length in a reference) and **street trees in side streets**: on-street
-  parking and side-street trees belong to `parking.ts` and `greenery.ts` (not this task's files).
+- **Haussmann street trees in side streets**: side-street trees belong to `greenery.ts` (not this task's
+  files). Parking: both morphologies now take TASK-560's presets (merged from main): kerb parking and
+  basements in Paris (parking area share 2.5-5.3 %), kerb parking on terrace streets; the terraces' lots and
+  garages go on vacant plots, and the generated terraces leave none, so the judge's parking compounds and
+  rear-lane garages are still missing (parking area share 0).
 - **UK block size**: the references disagree (Harehills' back-to-back strips, median 4,020 m², against
   Walthamstow's 15,930 m²); the generated median (5,300-7,500 m²) lies between, inside the target range. Not
   changed.
