@@ -76,7 +76,7 @@ function problems(g: Generated): string[] {
   return out;
 }
 
-test('the registry lists all nine morphologies, three of them built', () => {
+test('the registry lists all nine morphologies, phase 1\'s three among the built', () => {
   expect(morphologies.map((m) => m.id)).toEqual([
     'medieval',
     'grid',
@@ -88,7 +88,8 @@ test('the registry lists all nine morphologies, three of them built', () => {
     'gated',
     'japanese',
   ]);
-  expect(BUILT.toSorted()).toEqual(['grid', 'medieval', 'sprawl']);
+  // TASK-557 and the other phase-2 packages add theirs.
+  expect(BUILT).toEqual(expect.arrayContaining(['grid', 'medieval', 'sprawl']));
   for (const m of morphologies) {
     expect(m.reference.plotM, m.id).toBeTruthy();
     for (const spec of m.params) {

@@ -15,7 +15,6 @@ import { ROLES } from '../../src/citygen/morphology/network';
 import { MIN_PLOT_WIDTH_M } from '../../src/citygen/morphology/parcels';
 import { MIN_BUILDING_WIDTH_M } from '../../src/citygen/morphology/footprints';
 import type { Generated, MorphologyId, Params } from '../../src/citygen/morphology/types';
-import { importOsm } from '../../src/importers/osm';
 import { limit } from '../timeouts';
 
 // TASK-557: the superblock (the Barcelona superilla and the microdistrict) and the Asian gated
@@ -23,7 +22,7 @@ import { limit } from '../timeouts';
 // seeds: plots and footprints clean as TASK-556 asks, and each morphology's own rules held: the
 // superilla's facades on the 20 m street's building line and its inner streets calmed; slabs
 // facing south, rows the sun spacing apart and ends the fire spacing apart; gates with guard
-// houses; and every plan imports with all its buildings.
+// houses. T557-import.city.test.ts imports every preset.
 
 const SEEDS = [1, 2, 3, 4, 5, 6];
 const TOLERANCE_M2 = 0.05;
@@ -101,26 +100,6 @@ describe.each(CASES)('%s: %s', (id, preset) => {
       expect(generatedXml(run(id, 9, params))).toBe(generatedXml(run(id, 9, params)));
     },
     limit(120_000),
-  );
-
-  test(
-    'imports with every building, on the right',
-    () => {
-      const g = run(id, 3, params);
-      const result = importOsm(generatedXml(g), {
-        importerVersion: '1',
-        context: true,
-        terrain: false,
-      });
-      expect(result.ok).toBe(true);
-      if (!result.ok) return;
-      const buildings = (result.city.context?.features ?? []).filter(
-        (f) => f.kind === 'area' && f.class === 'building',
-      );
-      expect(buildings.length).toBe(g.buildings.length);
-      expect(result.city.drivingSide).toBe('right');
-    },
-    limit(60_000),
   );
 });
 
