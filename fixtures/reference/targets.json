@@ -1,0 +1,1073 @@
+{
+  "medieval": {
+    "block.areaM2.p50": {
+      "lo": 1590.0392,
+      "hi": 5563.0413,
+      "refs": { "regensburg-altstadt": 4450.433, "siena-centro": 1987.549 }
+    },
+    "block.compactness.p50": {
+      "lo": 0.541,
+      "hi": 0.745,
+      "refs": { "regensburg-altstadt": 0.645, "siena-centro": 0.641 }
+    },
+    "street.blockLengthKmPerKm2": {
+      "lo": 19.3616,
+      "hi": 41.845,
+      "refs": { "regensburg-altstadt": 24.202, "siena-centro": 33.476 }
+    },
+    "junction.perKm2": {
+      "lo": 224.824,
+      "hi": 588.55,
+      "refs": { "regensburg-altstadt": 281.03, "siena-centro": 470.84 }
+    },
+    "junction.deadEndShare": {
+      "lo": 0.0513,
+      "hi": 0.2796,
+      "refs": { "regensburg-altstadt": 0.1513, "siena-centro": 0.1796 }
+    },
+    "junction.fourWayShare": {
+      "lo": 0,
+      "hi": 0.2657,
+      "refs": { "regensburg-altstadt": 0.099, "siena-centro": 0.1657 }
+    },
+    "street.orientationOrder": {
+      "lo": 0,
+      "hi": 0.6454,
+      "refs": { "regensburg-altstadt": 0.5454, "siena-centro": 0.0439 }
+    },
+    "plot.areaM2.p50": {
+      "lo": 256.4776,
+      "hi": 615.82,
+      "refs": { "regensburg-altstadt": 320.597, "siena-centro": 492.656 }
+    },
+    "plot.frontageM.p50": {
+      "lo": 15.1592,
+      "hi": 46.9638,
+      "refs": { "regensburg-altstadt": 18.949, "siena-centro": 37.571 }
+    },
+    "plot.depthM.p50": {
+      "lo": 10.0888,
+      "hi": 21.9213,
+      "refs": { "regensburg-altstadt": 17.537, "siena-centro": 12.611 }
+    },
+    "plot.coverage.p50": {
+      "lo": 0.574,
+      "hi": 0.852,
+      "refs": { "regensburg-altstadt": 0.674, "siena-centro": 0.752 }
+    },
+    "building.footprintM2.p50": {
+      "lo": 163.6112,
+      "hi": 352.1663,
+      "refs": { "regensburg-altstadt": 204.514, "siena-centro": 281.733 }
+    },
+    "building.shortSideM.p50": {
+      "lo": 9.6336,
+      "hi": 18.8525,
+      "refs": { "regensburg-altstadt": 12.042, "siena-centro": 15.082 }
+    },
+    "building.groundCoverage": {
+      "lo": 0.4329,
+      "hi": 0.6469,
+      "refs": { "regensburg-altstadt": 0.5469, "siena-centro": 0.5329 }
+    },
+    "building.attachedShare": {
+      "lo": 0.7076,
+      "hi": 1,
+      "refs": { "regensburg-altstadt": 0.9654, "siena-centro": 0.8076 }
+    },
+    "block.courtyardBlockShare": {
+      "lo": 0.0053,
+      "hi": 0.6517,
+      "refs": { "regensburg-altstadt": 0.5517, "siena-centro": 0.1053 }
+    },
+    "building.streetDistanceM.p50": {
+      "lo": 1.5176,
+      "hi": 3.8663,
+      "refs": { "regensburg-altstadt": 3.093, "siena-centro": 1.897 }
+    },
+    "building.storeys.p50": { "lo": 3.2, "hi": 5, "refs": { "regensburg-altstadt": 4 } },
+    "parking.areaShare": {
+      "lo": 0,
+      "hi": 0.1085,
+      "refs": { "regensburg-altstadt": 0.0084, "siena-centro": 0.0085 }
+    },
+    "tree.perKm2": {
+      "lo": 55.76,
+      "hi": 264.375,
+      "refs": { "regensburg-altstadt": 211.5, "siena-centro": 69.7 }
+    },
+    "green.areaShare": {
+      "lo": 0,
+      "hi": 0.1216,
+      "refs": { "regensburg-altstadt": 0.0116, "siena-centro": 0.0216 }
+    }
+  },
+  "grid": {
+    "block.areaM2.p50": {
+      "lo": 4860.5528,
+      "hi": 14480.9025,
+      "refs": {
+        "portland-pearl": 6075.691,
+        "manhattan-uws": 11584.722,
+        "philadelphia-point-breeze": 6319.446
+      }
+    },
+    "block.compactness.p50": {
+      "lo": 0.473,
+      "hi": 0.884,
+      "refs": {
+        "portland-pearl": 0.784,
+        "manhattan-uws": 0.573,
+        "philadelphia-point-breeze": 0.583
+      }
+    },
+    "street.blockLengthKmPerKm2": {
+      "lo": 14.2224,
+      "hi": 40.2438,
+      "refs": {
+        "portland-pearl": 32.195,
+        "manhattan-uws": 17.778,
+        "philadelphia-point-breeze": 28.786
+      }
+    },
+    "junction.perKm2": {
+      "lo": 62.32,
+      "hi": 257.75,
+      "refs": {
+        "portland-pearl": 197.42,
+        "manhattan-uws": 77.9,
+        "philadelphia-point-breeze": 206.2
+      }
+    },
+    "junction.deadEndShare": {
+      "lo": 0,
+      "hi": 0.1533,
+      "refs": { "portland-pearl": 0.0533, "manhattan-uws": 0, "philadelphia-point-breeze": 0 }
+    },
+    "junction.fourWayShare": {
+      "lo": 0.4135,
+      "hi": 0.9929,
+      "refs": {
+        "portland-pearl": 0.7746,
+        "manhattan-uws": 0.8929,
+        "philadelphia-point-breeze": 0.5135
+      }
+    },
+    "street.orientationOrder": {
+      "lo": 0.8916,
+      "hi": 1,
+      "refs": {
+        "portland-pearl": 0.9924,
+        "manhattan-uws": 0.9959,
+        "philadelphia-point-breeze": 0.9916
+      }
+    },
+    "plot.areaM2.p50": {
+      "lo": 90.0344,
+      "hi": 1274.3988,
+      "refs": {
+        "portland-pearl": 1019.519,
+        "manhattan-uws": 287.561,
+        "philadelphia-point-breeze": 112.543
+      }
+    },
+    "plot.frontageM.p50": {
+      "lo": 4.0312,
+      "hi": 80.5775,
+      "refs": {
+        "portland-pearl": 64.462,
+        "manhattan-uws": 7.749,
+        "philadelphia-point-breeze": 5.039
+      }
+    },
+    "plot.depthM.p50": {
+      "lo": 15.7736,
+      "hi": 48.0625,
+      "refs": {
+        "portland-pearl": 19.717,
+        "manhattan-uws": 38.45,
+        "philadelphia-point-breeze": 20.237
+      }
+    },
+    "plot.coverage.p50": {
+      "lo": 0.403,
+      "hi": 0.644,
+      "refs": {
+        "portland-pearl": 0.503,
+        "manhattan-uws": 0.519,
+        "philadelphia-point-breeze": 0.544
+      }
+    },
+    "building.footprintM2.p50": {
+      "lo": 46.8752,
+      "hi": 578.3,
+      "refs": {
+        "portland-pearl": 462.64,
+        "manhattan-uws": 153.635,
+        "philadelphia-point-breeze": 58.594
+      }
+    },
+    "building.shortSideM.p50": {
+      "lo": 3.6712,
+      "hi": 19.4675,
+      "refs": {
+        "portland-pearl": 15.574,
+        "manhattan-uws": 7.285,
+        "philadelphia-point-breeze": 4.589
+      }
+    },
+    "building.groundCoverage": {
+      "lo": 0.2832,
+      "hi": 0.5448,
+      "refs": {
+        "portland-pearl": 0.3832,
+        "manhattan-uws": 0.4448,
+        "philadelphia-point-breeze": 0.4352
+      }
+    },
+    "building.attachedShare": {
+      "lo": 0.6927,
+      "hi": 1,
+      "refs": {
+        "portland-pearl": 0.7927,
+        "manhattan-uws": 0.958,
+        "philadelphia-point-breeze": 0.9688
+      }
+    },
+    "block.courtyardBlockShare": {
+      "lo": 0,
+      "hi": 0.9182,
+      "refs": {
+        "portland-pearl": 0.0541,
+        "manhattan-uws": 0.8182,
+        "philadelphia-point-breeze": 0.025
+      }
+    },
+    "building.streetDistanceM.p50": {
+      "lo": 4.7672,
+      "hi": 13.015,
+      "refs": {
+        "portland-pearl": 8.94,
+        "manhattan-uws": 10.412,
+        "philadelphia-point-breeze": 5.959
+      }
+    },
+    "building.storeys.p50": {
+      "lo": 2,
+      "hi": 7.5,
+      "refs": { "portland-pearl": 2.5, "manhattan-uws": 6, "philadelphia-point-breeze": 3 }
+    },
+    "parking.areaShare": {
+      "lo": 0,
+      "hi": 0.1646,
+      "refs": {
+        "portland-pearl": 0.0646,
+        "manhattan-uws": 0.0022,
+        "philadelphia-point-breeze": 0.002
+      }
+    },
+    "tree.perKm2": {
+      "lo": 37.92,
+      "hi": 921.625,
+      "refs": { "portland-pearl": 52.8, "manhattan-uws": 737.3, "philadelphia-point-breeze": 47.4 }
+    },
+    "green.areaShare": {
+      "lo": 0,
+      "hi": 0.1916,
+      "refs": {
+        "portland-pearl": 0.0224,
+        "manhattan-uws": 0.0916,
+        "philadelphia-point-breeze": 0.0209
+      }
+    }
+  },
+  "superblock": {
+    "block.areaM2.p50": {
+      "lo": 2471.2744,
+      "hi": 17426.2213,
+      "refs": {
+        "barcelona-sant-antoni": 13940.977,
+        "moscow-cheryomushki": 3089.093,
+        "barcelona-poblenou": 8499.279
+      }
+    },
+    "block.compactness.p50": {
+      "lo": 0.434,
+      "hi": 0.847,
+      "refs": {
+        "barcelona-sant-antoni": 0.747,
+        "moscow-cheryomushki": 0.534,
+        "barcelona-poblenou": 0.722
+      }
+    },
+    "street.blockLengthKmPerKm2": {
+      "lo": 6.592,
+      "hi": 27.69,
+      "refs": {
+        "barcelona-sant-antoni": 20.569,
+        "moscow-cheryomushki": 8.24,
+        "barcelona-poblenou": 22.152
+      }
+    },
+    "junction.perKm2": {
+      "lo": 35.056,
+      "hi": 197.4625,
+      "refs": {
+        "barcelona-sant-antoni": 128.21,
+        "moscow-cheryomushki": 43.82,
+        "barcelona-poblenou": 157.97
+      }
+    },
+    "junction.deadEndShare": {
+      "lo": 0,
+      "hi": 0.3406,
+      "refs": {
+        "barcelona-sant-antoni": 0.1633,
+        "moscow-cheryomushki": 0,
+        "barcelona-poblenou": 0.2406
+      }
+    },
+    "junction.fourWayShare": {
+      "lo": 0.2069,
+      "hi": 0.6244,
+      "refs": {
+        "barcelona-sant-antoni": 0.5244,
+        "moscow-cheryomushki": 0.3214,
+        "barcelona-poblenou": 0.3069
+      }
+    },
+    "street.orientationOrder": {
+      "lo": 0.7062,
+      "hi": 1,
+      "refs": {
+        "barcelona-sant-antoni": 0.8062,
+        "moscow-cheryomushki": 0.903,
+        "barcelona-poblenou": 0.9203
+      }
+    },
+    "plot.areaM2.p50": {
+      "lo": 268.3952,
+      "hi": 7660.915,
+      "refs": {
+        "barcelona-sant-antoni": 427.745,
+        "moscow-cheryomushki": 6128.732,
+        "barcelona-poblenou": 335.494
+      }
+    },
+    "plot.frontageM.p50": {
+      "lo": 9.4696,
+      "hi": 157.1087,
+      "refs": {
+        "barcelona-sant-antoni": 12.044,
+        "moscow-cheryomushki": 125.687,
+        "barcelona-poblenou": 11.837
+      }
+    },
+    "plot.depthM.p50": {
+      "lo": 21.468,
+      "hi": 69.635,
+      "refs": {
+        "barcelona-sant-antoni": 32.829,
+        "moscow-cheryomushki": 55.708,
+        "barcelona-poblenou": 26.835
+      }
+    },
+    "plot.coverage.p50": {
+      "lo": 0.042,
+      "hi": 0.798,
+      "refs": {
+        "barcelona-sant-antoni": 0.698,
+        "moscow-cheryomushki": 0.142,
+        "barcelona-poblenou": 0.605
+      }
+    },
+    "building.footprintM2.p50": {
+      "lo": 146.024,
+      "hi": 827.1313,
+      "refs": {
+        "barcelona-sant-antoni": 272.261,
+        "moscow-cheryomushki": 661.705,
+        "barcelona-poblenou": 182.53
+      }
+    },
+    "building.shortSideM.p50": {
+      "lo": 7.868,
+      "hi": 16.7325,
+      "refs": {
+        "barcelona-sant-antoni": 11.771,
+        "moscow-cheryomushki": 13.386,
+        "barcelona-poblenou": 9.835
+      }
+    },
+    "building.groundCoverage": {
+      "lo": 0.0418,
+      "hi": 0.6738,
+      "refs": {
+        "barcelona-sant-antoni": 0.5738,
+        "moscow-cheryomushki": 0.1418,
+        "barcelona-poblenou": 0.4754
+      }
+    },
+    "building.attachedShare": {
+      "lo": 0,
+      "hi": 1,
+      "refs": {
+        "barcelona-sant-antoni": 0.9941,
+        "moscow-cheryomushki": 0.037,
+        "barcelona-poblenou": 0.9634
+      }
+    },
+    "block.courtyardBlockShare": {
+      "lo": 0,
+      "hi": 0.8742,
+      "refs": {
+        "barcelona-sant-antoni": 0.3846,
+        "moscow-cheryomushki": 0,
+        "barcelona-poblenou": 0.7742
+      }
+    },
+    "building.streetDistanceM.p50": {
+      "lo": 7.1024,
+      "hi": 35.4213,
+      "refs": {
+        "barcelona-sant-antoni": 9.437,
+        "moscow-cheryomushki": 28.337,
+        "barcelona-poblenou": 8.878
+      }
+    },
+    "building.storeys.p50": {
+      "lo": 3.2,
+      "hi": 8.75,
+      "refs": { "barcelona-sant-antoni": 7, "moscow-cheryomushki": 4, "barcelona-poblenou": 4 }
+    },
+    "parking.areaShare": {
+      "lo": 0,
+      "hi": 0.131,
+      "refs": {
+        "barcelona-sant-antoni": 0.0022,
+        "moscow-cheryomushki": 0.031,
+        "barcelona-poblenou": 0.0048
+      }
+    },
+    "tree.perKm2": {
+      "lo": 12.48,
+      "hi": 3231.75,
+      "refs": {
+        "barcelona-sant-antoni": 1465,
+        "moscow-cheryomushki": 15.6,
+        "barcelona-poblenou": 2585.4
+      }
+    },
+    "green.areaShare": {
+      "lo": 0,
+      "hi": 0.26,
+      "refs": {
+        "barcelona-sant-antoni": 0.0228,
+        "moscow-cheryomushki": 0.16,
+        "barcelona-poblenou": 0.0525
+      }
+    }
+  },
+  "haussmann": {
+    "block.areaM2.p50": {
+      "lo": 6689.4392,
+      "hi": 17024.645,
+      "refs": { "paris-8e": 8361.799, "paris-17e": 13619.716 }
+    },
+    "block.compactness.p50": {
+      "lo": 0.505,
+      "hi": 0.715,
+      "refs": { "paris-8e": 0.605, "paris-17e": 0.615 }
+    },
+    "street.blockLengthKmPerKm2": {
+      "lo": 15.052,
+      "hi": 25.145,
+      "refs": { "paris-8e": 18.815, "paris-17e": 20.116 }
+    },
+    "junction.perKm2": {
+      "lo": 109.04,
+      "hi": 173.825,
+      "refs": { "paris-8e": 139.06, "paris-17e": 136.3 }
+    },
+    "junction.deadEndShare": { "lo": 0, "hi": 0.12, "refs": { "paris-8e": 0, "paris-17e": 0.02 } },
+    "junction.fourWayShare": {
+      "lo": 0.14,
+      "hi": 0.3449,
+      "refs": { "paris-8e": 0.24, "paris-17e": 0.2449 }
+    },
+    "street.orientationOrder": {
+      "lo": 0.4332,
+      "hi": 0.6477,
+      "refs": { "paris-8e": 0.5477, "paris-17e": 0.5332 }
+    },
+    "plot.areaM2.p50": {
+      "lo": 351.972,
+      "hi": 738.6338,
+      "refs": { "paris-8e": 590.907, "paris-17e": 439.965 }
+    },
+    "plot.frontageM.p50": {
+      "lo": 12.164,
+      "hi": 25.9788,
+      "refs": { "paris-8e": 20.783, "paris-17e": 15.205 }
+    },
+    "plot.depthM.p50": {
+      "lo": 21.7064,
+      "hi": 34.3713,
+      "refs": { "paris-8e": 27.133, "paris-17e": 27.497 }
+    },
+    "plot.coverage.p50": {
+      "lo": 0.44,
+      "hi": 0.681,
+      "refs": { "paris-8e": 0.581, "paris-17e": 0.54 }
+    },
+    "building.footprintM2.p50": {
+      "lo": 180.8152,
+      "hi": 412.125,
+      "refs": { "paris-8e": 329.7, "paris-17e": 226.019 }
+    },
+    "building.shortSideM.p50": {
+      "lo": 11.0344,
+      "hi": 20.3213,
+      "refs": { "paris-8e": 16.257, "paris-17e": 13.793 }
+    },
+    "building.groundCoverage": {
+      "lo": 0.3847,
+      "hi": 0.6218,
+      "refs": { "paris-8e": 0.5218, "paris-17e": 0.4847 }
+    },
+    "building.attachedShare": {
+      "lo": 0.8741,
+      "hi": 1,
+      "refs": { "paris-8e": 0.9741, "paris-17e": 0.9761 }
+    },
+    "block.courtyardBlockShare": {
+      "lo": 0.7,
+      "hi": 1,
+      "refs": { "paris-8e": 0.8, "paris-17e": 1 }
+    },
+    "building.streetDistanceM.p50": {
+      "lo": 5.6784,
+      "hi": 11.5825,
+      "refs": { "paris-8e": 7.098, "paris-17e": 9.266 }
+    },
+    "building.storeys.p50": { "lo": 4.8, "hi": 8.75, "refs": { "paris-8e": 6, "paris-17e": 7 } },
+    "parking.areaShare": { "lo": 0, "hi": 0.1008, "refs": { "paris-8e": 0.0008, "paris-17e": 0 } },
+    "tree.perKm2": {
+      "lo": 814.32,
+      "hi": 1356,
+      "refs": { "paris-8e": 1017.9, "paris-17e": 1084.8 }
+    },
+    "green.areaShare": { "lo": 0, "hi": 0.1082, "refs": { "paris-8e": 0.0082, "paris-17e": 0 } }
+  },
+  "uk-terrace": {
+    "block.areaM2.p50": {
+      "lo": 3214.3456,
+      "hi": 19908.6213,
+      "refs": { "leeds-harehills": 4017.932, "london-walthamstow": 15926.897 }
+    },
+    "block.compactness.p50": {
+      "lo": 0.331,
+      "hi": 0.679,
+      "refs": { "leeds-harehills": 0.431, "london-walthamstow": 0.579 }
+    },
+    "street.blockLengthKmPerKm2": {
+      "lo": 15.8864,
+      "hi": 25.7075,
+      "refs": { "leeds-harehills": 20.566, "london-walthamstow": 19.858 }
+    },
+    "junction.perKm2": {
+      "lo": 102.32,
+      "hi": 239.7625,
+      "refs": { "leeds-harehills": 191.81, "london-walthamstow": 127.9 }
+    },
+    "junction.deadEndShare": {
+      "lo": 0.0351,
+      "hi": 0.3258,
+      "refs": { "leeds-harehills": 0.2258, "london-walthamstow": 0.1351 }
+    },
+    "junction.fourWayShare": {
+      "lo": 0,
+      "hi": 0.3708,
+      "refs": { "leeds-harehills": 0.2708, "london-walthamstow": 0.0938 }
+    },
+    "street.orientationOrder": {
+      "lo": 0.3923,
+      "hi": 0.7371,
+      "refs": { "leeds-harehills": 0.6371, "london-walthamstow": 0.4923 }
+    },
+    "plot.areaM2.p50": {
+      "lo": 135.9632,
+      "hi": 226.1088,
+      "refs": { "leeds-harehills": 169.954, "london-walthamstow": 180.887 }
+    },
+    "plot.frontageM.p50": {
+      "lo": 4.4088,
+      "hi": 14.885,
+      "refs": { "leeds-harehills": 11.908, "london-walthamstow": 5.511 }
+    },
+    "plot.depthM.p50": {
+      "lo": 11.336,
+      "hi": 35.5625,
+      "refs": { "leeds-harehills": 14.17, "london-walthamstow": 28.45 }
+    },
+    "plot.coverage.p50": {
+      "lo": 0.233,
+      "hi": 0.434,
+      "refs": { "leeds-harehills": 0.333, "london-walthamstow": 0.334 }
+    },
+    "building.footprintM2.p50": {
+      "lo": 34.4624,
+      "hi": 73.1413,
+      "refs": { "leeds-harehills": 43.078, "london-walthamstow": 58.513 }
+    },
+    "building.shortSideM.p50": {
+      "lo": 4.0424,
+      "hi": 6.5287,
+      "refs": { "leeds-harehills": 5.053, "london-walthamstow": 5.223 }
+    },
+    "building.groundCoverage": {
+      "lo": 0.097,
+      "hi": 0.374,
+      "refs": { "leeds-harehills": 0.197, "london-walthamstow": 0.274 }
+    },
+    "building.attachedShare": {
+      "lo": 0.7751,
+      "hi": 1,
+      "refs": { "leeds-harehills": 0.9641, "london-walthamstow": 0.8751 }
+    },
+    "block.courtyardBlockShare": {
+      "lo": 0,
+      "hi": 0.1,
+      "refs": { "leeds-harehills": 0, "london-walthamstow": 0 }
+    },
+    "building.streetDistanceM.p50": {
+      "lo": 7.16,
+      "hi": 11.3263,
+      "refs": { "leeds-harehills": 9.061, "london-walthamstow": 8.95 }
+    },
+    "parking.areaShare": {
+      "lo": 0,
+      "hi": 0.1736,
+      "refs": { "leeds-harehills": 0.0736, "london-walthamstow": 0.0137 }
+    },
+    "tree.perKm2": {
+      "lo": 0,
+      "hi": 94.875,
+      "refs": { "leeds-harehills": 0, "london-walthamstow": 75.9 }
+    },
+    "green.areaShare": {
+      "lo": 0,
+      "hi": 0.3413,
+      "refs": { "leeds-harehills": 0.2413, "london-walthamstow": 0.0548 }
+    }
+  },
+  "uk-postwar": {
+    "block.areaM2.p50": {
+      "lo": 3445.3032,
+      "hi": 9670.085,
+      "refs": { "london-thamesmead": 4306.629, "london-aylesbury": 7736.068 }
+    },
+    "block.compactness.p50": {
+      "lo": 0.29,
+      "hi": 0.755,
+      "refs": { "london-thamesmead": 0.39, "london-aylesbury": 0.655 }
+    },
+    "street.blockLengthKmPerKm2": {
+      "lo": 10.8584,
+      "hi": 22.475,
+      "refs": { "london-thamesmead": 17.98, "london-aylesbury": 13.573 }
+    },
+    "junction.perKm2": {
+      "lo": 88.264,
+      "hi": 137.95,
+      "refs": { "london-thamesmead": 110.36, "london-aylesbury": 110.33 }
+    },
+    "junction.deadEndShare": {
+      "lo": 0.1603,
+      "hi": 0.4793,
+      "refs": { "london-thamesmead": 0.3793, "london-aylesbury": 0.2603 }
+    },
+    "junction.fourWayShare": {
+      "lo": 0,
+      "hi": 0.1926,
+      "refs": { "london-thamesmead": 0.0185, "london-aylesbury": 0.0926 }
+    },
+    "street.orientationOrder": {
+      "lo": 0.5507,
+      "hi": 0.7718,
+      "refs": { "london-thamesmead": 0.6507, "london-aylesbury": 0.6718 }
+    },
+    "plot.areaM2.p50": {
+      "lo": 187.108,
+      "hi": 1086.7725,
+      "refs": { "london-thamesmead": 233.885, "london-aylesbury": 869.418 }
+    },
+    "plot.frontageM.p50": {
+      "lo": 10.9656,
+      "hi": 48.4738,
+      "refs": { "london-thamesmead": 13.707, "london-aylesbury": 38.779 }
+    },
+    "plot.depthM.p50": {
+      "lo": 18.5856,
+      "hi": 32.4963,
+      "refs": { "london-thamesmead": 25.997, "london-aylesbury": 23.232 }
+    },
+    "plot.coverage.p50": {
+      "lo": 0.135,
+      "hi": 0.364,
+      "refs": { "london-thamesmead": 0.235, "london-aylesbury": 0.264 }
+    },
+    "building.footprintM2.p50": {
+      "lo": 43.5616,
+      "hi": 274.0788,
+      "refs": { "london-thamesmead": 54.452, "london-aylesbury": 219.263 }
+    },
+    "building.shortSideM.p50": {
+      "lo": 5.3744,
+      "hi": 10.9737,
+      "refs": { "london-thamesmead": 6.718, "london-aylesbury": 8.779 }
+    },
+    "building.groundCoverage": {
+      "lo": 0.0249,
+      "hi": 0.2443,
+      "refs": { "london-thamesmead": 0.1249, "london-aylesbury": 0.1443 }
+    },
+    "building.attachedShare": {
+      "lo": 0.4026,
+      "hi": 0.9748,
+      "refs": { "london-thamesmead": 0.8748, "london-aylesbury": 0.5026 }
+    },
+    "block.courtyardBlockShare": {
+      "lo": 0,
+      "hi": 0.1,
+      "refs": { "london-thamesmead": 0, "london-aylesbury": 0 }
+    },
+    "building.streetDistanceM.p50": {
+      "lo": 5.6056,
+      "hi": 14.6038,
+      "refs": { "london-thamesmead": 11.683, "london-aylesbury": 7.007 }
+    },
+    "parking.areaShare": {
+      "lo": 0,
+      "hi": 0.1233,
+      "refs": { "london-thamesmead": 0.0233, "london-aylesbury": 0.0067 }
+    },
+    "tree.perKm2": {
+      "lo": 93.2,
+      "hi": 3149,
+      "refs": { "london-thamesmead": 116.5, "london-aylesbury": 2519.2 }
+    },
+    "green.areaShare": {
+      "lo": 0.1282,
+      "hi": 0.3462,
+      "refs": { "london-thamesmead": 0.2282, "london-aylesbury": 0.2462 }
+    }
+  },
+  "sprawl": {
+    "block.areaM2.p50": {
+      "lo": 6886.8376,
+      "hi": 27558.1325,
+      "refs": { "plano-subdivision": 22046.506, "plano-west": 8608.547 }
+    },
+    "block.compactness.p50": {
+      "lo": 0.315,
+      "hi": 0.742,
+      "refs": { "plano-subdivision": 0.642, "plano-west": 0.415 }
+    },
+    "street.blockLengthKmPerKm2": {
+      "lo": 8.7696,
+      "hi": 14.735,
+      "refs": { "plano-subdivision": 10.962, "plano-west": 11.788 }
+    },
+    "junction.perKm2": {
+      "lo": 33.6,
+      "hi": 68.775,
+      "refs": { "plano-subdivision": 42, "plano-west": 55.02 }
+    },
+    "junction.deadEndShare": {
+      "lo": 0.0667,
+      "hi": 0.3222,
+      "refs": { "plano-subdivision": 0.2222, "plano-west": 0.1667 }
+    },
+    "junction.fourWayShare": {
+      "lo": 0.1143,
+      "hi": 0.4455,
+      "refs": { "plano-subdivision": 0.2143, "plano-west": 0.3455 }
+    },
+    "street.orientationOrder": {
+      "lo": 0.3286,
+      "hi": 0.8653,
+      "refs": { "plano-subdivision": 0.4286, "plano-west": 0.7653 }
+    },
+    "plot.areaM2.p50": {
+      "lo": 918.9928,
+      "hi": 1581.0388,
+      "refs": { "plano-subdivision": 1264.831, "plano-west": 1148.741 }
+    },
+    "plot.frontageM.p50": {
+      "lo": 20.6272,
+      "hi": 33.55,
+      "refs": { "plano-subdivision": 26.84, "plano-west": 25.784 }
+    },
+    "plot.depthM.p50": {
+      "lo": 32.768,
+      "hi": 56.69,
+      "refs": { "plano-subdivision": 45.352, "plano-west": 40.96 }
+    },
+    "plot.coverage.p50": {
+      "lo": 0.135,
+      "hi": 0.39,
+      "refs": { "plano-subdivision": 0.235, "plano-west": 0.29 }
+    },
+    "building.footprintM2.p50": {
+      "lo": 244.6224,
+      "hi": 426.2425,
+      "refs": { "plano-subdivision": 305.778, "plano-west": 340.994 }
+    },
+    "building.shortSideM.p50": {
+      "lo": 13.8728,
+      "hi": 22.1988,
+      "refs": { "plano-subdivision": 17.759, "plano-west": 17.341 }
+    },
+    "building.groundCoverage": {
+      "lo": 0.0891,
+      "hi": 0.3335,
+      "refs": { "plano-subdivision": 0.1891, "plano-west": 0.2335 }
+    },
+    "building.attachedShare": {
+      "lo": 0,
+      "hi": 0.1,
+      "refs": { "plano-subdivision": 0, "plano-west": 0 }
+    },
+    "block.courtyardBlockShare": {
+      "lo": 0,
+      "hi": 0.1,
+      "refs": { "plano-subdivision": 0, "plano-west": 0 }
+    },
+    "building.streetDistanceM.p50": {
+      "lo": 12.8568,
+      "hi": 20.6663,
+      "refs": { "plano-subdivision": 16.533, "plano-west": 16.071 }
+    },
+    "parking.areaShare": {
+      "lo": 0,
+      "hi": 0.1307,
+      "refs": { "plano-subdivision": 0.0307, "plano-west": 0.0247 }
+    },
+    "tree.perKm2": { "lo": 0, "hi": 133.75, "refs": { "plano-subdivision": 107, "plano-west": 0 } },
+    "green.areaShare": {
+      "lo": 0,
+      "hi": 0.2012,
+      "refs": { "plano-subdivision": 0.1012, "plano-west": 0 }
+    }
+  },
+  "gated": {
+    "block.areaM2.p50": {
+      "lo": 581.7648,
+      "hi": 2722.5538,
+      "refs": { "singapore-punggol": 727.206, "singapore-sengkang": 2178.043 }
+    },
+    "block.compactness.p50": {
+      "lo": 0.122,
+      "hi": 0.471,
+      "refs": { "singapore-punggol": 0.371, "singapore-sengkang": 0.222 }
+    },
+    "street.blockLengthKmPerKm2": {
+      "lo": 10.3944,
+      "hi": 18.6575,
+      "refs": { "singapore-punggol": 12.993, "singapore-sengkang": 14.926 }
+    },
+    "junction.perKm2": {
+      "lo": 77.664,
+      "hi": 158.5375,
+      "refs": { "singapore-punggol": 97.08, "singapore-sengkang": 126.83 }
+    },
+    "junction.deadEndShare": {
+      "lo": 0,
+      "hi": 0.1,
+      "refs": { "singapore-punggol": 0, "singapore-sengkang": 0 }
+    },
+    "junction.fourWayShare": {
+      "lo": 0.1963,
+      "hi": 0.4226,
+      "refs": { "singapore-punggol": 0.3226, "singapore-sengkang": 0.2963 }
+    },
+    "street.orientationOrder": {
+      "lo": 0.5434,
+      "hi": 0.9774,
+      "refs": { "singapore-punggol": 0.6434, "singapore-sengkang": 0.8774 }
+    },
+    "plot.areaM2.p50": {
+      "lo": 2722.6616,
+      "hi": 4619.6175,
+      "refs": { "singapore-punggol": 3403.327, "singapore-sengkang": 3695.694 }
+    },
+    "plot.frontageM.p50": {
+      "lo": 51.1664,
+      "hi": 110.4625,
+      "refs": { "singapore-punggol": 63.958, "singapore-sengkang": 88.37 }
+    },
+    "plot.depthM.p50": {
+      "lo": 40.7016,
+      "hi": 75.495,
+      "refs": { "singapore-punggol": 60.396, "singapore-sengkang": 50.877 }
+    },
+    "plot.coverage.p50": {
+      "lo": 0.127,
+      "hi": 0.356,
+      "refs": { "singapore-punggol": 0.227, "singapore-sengkang": 0.256 }
+    },
+    "building.footprintM2.p50": {
+      "lo": 609.2776,
+      "hi": 1233.81,
+      "refs": { "singapore-punggol": 761.597, "singapore-sengkang": 987.048 }
+    },
+    "building.shortSideM.p50": {
+      "lo": 21.7744,
+      "hi": 43.76,
+      "refs": { "singapore-punggol": 27.218, "singapore-sengkang": 35.008 }
+    },
+    "building.groundCoverage": {
+      "lo": 0.0957,
+      "hi": 0.3348,
+      "refs": { "singapore-punggol": 0.1957, "singapore-sengkang": 0.2348 }
+    },
+    "building.attachedShare": {
+      "lo": 0.1602,
+      "hi": 0.414,
+      "refs": { "singapore-punggol": 0.2602, "singapore-sengkang": 0.314 }
+    },
+    "block.courtyardBlockShare": {
+      "lo": 0,
+      "hi": 0.1,
+      "refs": { "singapore-punggol": 0, "singapore-sengkang": 0 }
+    },
+    "building.streetDistanceM.p50": {
+      "lo": 17.9096,
+      "hi": 31.3788,
+      "refs": { "singapore-punggol": 25.103, "singapore-sengkang": 22.387 }
+    },
+    "building.storeys.p50": {
+      "lo": 12,
+      "hi": 20,
+      "refs": { "singapore-punggol": 16, "singapore-sengkang": 15 }
+    },
+    "parking.areaShare": {
+      "lo": 0,
+      "hi": 0.1445,
+      "refs": { "singapore-punggol": 0.0439, "singapore-sengkang": 0.0445 }
+    },
+    "tree.perKm2": {
+      "lo": 2.48,
+      "hi": 15.625,
+      "refs": { "singapore-punggol": 12.5, "singapore-sengkang": 3.1 }
+    },
+    "green.areaShare": {
+      "lo": 0,
+      "hi": 0.2199,
+      "refs": { "singapore-punggol": 0.1199, "singapore-sengkang": 0.0717 }
+    }
+  },
+  "japanese": {
+    "block.areaM2.p50": {
+      "lo": 2784.2184,
+      "hi": 12549.2713,
+      "refs": { "tokyo-suginami": 3480.273, "kyoto-nishijin": 10039.417 }
+    },
+    "block.compactness.p50": {
+      "lo": 0.429,
+      "hi": 0.776,
+      "refs": { "tokyo-suginami": 0.676, "kyoto-nishijin": 0.529 }
+    },
+    "street.blockLengthKmPerKm2": {
+      "lo": 14.0272,
+      "hi": 30.3363,
+      "refs": { "tokyo-suginami": 24.269, "kyoto-nishijin": 17.534 }
+    },
+    "junction.perKm2": {
+      "lo": 67.136,
+      "hi": 269.05,
+      "refs": { "tokyo-suginami": 215.24, "kyoto-nishijin": 83.92 }
+    },
+    "junction.deadEndShare": {
+      "lo": 0,
+      "hi": 0.2692,
+      "refs": { "tokyo-suginami": 0.1692, "kyoto-nishijin": 0.0455 }
+    },
+    "junction.fourWayShare": {
+      "lo": 0.0296,
+      "hi": 0.5762,
+      "refs": { "tokyo-suginami": 0.1296, "kyoto-nishijin": 0.4762 }
+    },
+    "street.orientationOrder": {
+      "lo": 0.1968,
+      "hi": 1,
+      "refs": { "tokyo-suginami": 0.2968, "kyoto-nishijin": 0.9564 }
+    },
+    "plot.areaM2.p50": {
+      "lo": 112.3256,
+      "hi": 220.2525,
+      "refs": { "tokyo-suginami": 176.202, "kyoto-nishijin": 140.407 }
+    },
+    "plot.frontageM.p50": {
+      "lo": 9.8488,
+      "hi": 18.4013,
+      "refs": { "tokyo-suginami": 14.721, "kyoto-nishijin": 12.311 }
+    },
+    "plot.depthM.p50": {
+      "lo": 10.4592,
+      "hi": 20.8263,
+      "refs": { "tokyo-suginami": 13.074, "kyoto-nishijin": 16.661 }
+    },
+    "plot.coverage.p50": {
+      "lo": 0.286,
+      "hi": 0.616,
+      "refs": { "tokyo-suginami": 0.386, "kyoto-nishijin": 0.516 }
+    },
+    "building.footprintM2.p50": {
+      "lo": 45.3008,
+      "hi": 71.2638,
+      "refs": { "tokyo-suginami": 57.011, "kyoto-nishijin": 56.626 }
+    },
+    "building.shortSideM.p50": {
+      "lo": 4.3744,
+      "hi": 7.9138,
+      "refs": { "tokyo-suginami": 6.331, "kyoto-nishijin": 5.468 }
+    },
+    "building.groundCoverage": {
+      "lo": 0.2808,
+      "hi": 0.5504,
+      "refs": { "tokyo-suginami": 0.3808, "kyoto-nishijin": 0.4504 }
+    },
+    "building.attachedShare": {
+      "lo": 0,
+      "hi": 0.5274,
+      "refs": { "tokyo-suginami": 0.0236, "kyoto-nishijin": 0.4274 }
+    },
+    "block.courtyardBlockShare": {
+      "lo": 0,
+      "hi": 0.1,
+      "refs": { "tokyo-suginami": 0, "kyoto-nishijin": 0 }
+    },
+    "building.streetDistanceM.p50": {
+      "lo": 6.264,
+      "hi": 16.1125,
+      "refs": { "tokyo-suginami": 7.83, "kyoto-nishijin": 12.89 }
+    },
+    "parking.areaShare": {
+      "lo": 0,
+      "hi": 0.1569,
+      "refs": { "tokyo-suginami": 0.0052, "kyoto-nishijin": 0.0569 }
+    },
+    "tree.perKm2": {
+      "lo": 0,
+      "hi": 204.75,
+      "refs": { "tokyo-suginami": 0, "kyoto-nishijin": 163.8 }
+    },
+    "green.areaShare": {
+      "lo": 0,
+      "hi": 0.1134,
+      "refs": { "tokyo-suginami": 0.0092, "kyoto-nishijin": 0.0134 }
+    }
+  }
+}
