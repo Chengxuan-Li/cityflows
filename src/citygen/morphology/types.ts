@@ -143,13 +143,7 @@ export interface Footprint {
  * vacant plot (Japan).
  */
 export type ParkingForm =
-  | 'surface-lot'
-  | 'on-street'
-  | 'driveway'
-  | 'garage'
-  | 'multistorey'
-  | 'underground'
-  | 'coin';
+  'surface-lot' | 'on-street' | 'driveway' | 'garage' | 'multistorey' | 'underground' | 'coin';
 
 /** The forms that take a site: a plot of a block zoned `parking`, or a plot left vacant. */
 export type SiteForm = 'surface-lot' | 'garage' | 'multistorey' | 'coin';

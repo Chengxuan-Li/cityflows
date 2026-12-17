@@ -97,7 +97,8 @@ function record(layout: Layout, areas: ParkingArea[]): ParkingArea[] {
 }
 
 const fmt = (v: number) => (Math.round(v * 10) / 10).toString();
-const buildingsOn = (layout: Layout, plot: number) => layout.buildings.filter((b) => b.plot === plot);
+const buildingsOn = (layout: Layout, plot: number) =>
+  layout.buildings.filter((b) => b.plot === plot);
 /** Everything a new car park keeps clear of: buildings, car parks, their buildings. */
 const obstacles = (layout: Layout) => [
   ...layout.buildings.map((b) => b.ring),
@@ -123,21 +124,34 @@ function bestLot(
         plan &&
         (!best ||
           plan.bays.length > best.bays.length ||
-          (plan.bays.length === best.bays.length && quiet(plan.drive.role) < quiet(best.drive.role)))
+          (plan.bays.length === best.bays.length &&
+            quiet(plan.drive.role) < quiet(best.drive.role)))
       )
         best = plan;
     }
   return best;
 }
 
-function lotArea(layout: Layout, plot: Plot, plan: LotPlan, form: ParkingForm, extra: Tags, rules: string[]): ParkingArea {
+function lotArea(
+  layout: Layout,
+  plot: Plot,
+  plan: LotPlan,
+  form: ParkingForm,
+  extra: Tags,
+  rules: string[],
+): ParkingArea {
   const mouth = openMouth(layout, plan.drive);
   return {
     form,
     ring: plan.ring,
     plot: plot.id,
     rules: [...rules, ...plan.rules],
-    tags: [['amenity', 'parking'], ['parking', 'surface'], ...extra, ['capacity', String(plan.bays.length)]],
+    tags: [
+      ['amenity', 'parking'],
+      ['parking', 'surface'],
+      ...extra,
+      ['capacity', String(plan.bays.length)],
+    ],
     bays: plan.bays,
     spaces: plan.bays.length,
     drive: { street: plan.drive.street, mouth, line: plan.line },
@@ -160,9 +174,14 @@ function shopLots(ctx: Context, layout: Layout): ParkingArea[] {
     if (!plan) continue;
     out.push(
       record(layout, [
-        lotArea(layout, plot, plan, 'surface-lot', [['access', 'customers']], [
-          "Customers' surface lot on the shop's plot, 3 m clear of the building",
-        ]),
+        lotArea(
+          layout,
+          plot,
+          plan,
+          'surface-lot',
+          [['access', 'customers']],
+          ["Customers' surface lot on the shop's plot, 3 m clear of the building"],
+        ),
       ])[0]!,
     );
   }
@@ -228,9 +247,14 @@ function siteLot(ctx: Context, layout: Layout, plot: Plot, junctions: Map<number
   const boxes = freeBoxes(plot.ring, obstacles(layout), f, 1, 2, bayEstimate);
   const plan = bestLot(layout, plot, boxes, f, junctions, bounds(ctx), rulesOf(ctx).treeEvery);
   return plan
-    ? lotArea(layout, plot, plan, 'surface-lot', [['access', 'yes']], [
-        'Public surface lot on its own site, a metre in from the plot line',
-      ])
+    ? lotArea(
+        layout,
+        plot,
+        plan,
+        'surface-lot',
+        [['access', 'yes']],
+        ['Public surface lot on its own site, a metre in from the plot line'],
+      )
     : null;
 }
 
@@ -319,7 +343,9 @@ function carPark(
 ): ParkingArea | null {
   const f = plotFrame(plot);
   const boxes = freeBoxes(plot.ring, obstacles(layout), f, 2, 3, (lu, ln) =>
-    Math.max(lu, ln) >= 30 && Math.min(lu, ln) >= lotDepth(1) ? Math.min(lu, 80) * Math.min(ln, 80) : 0,
+    Math.max(lu, ln) >= 30 && Math.min(lu, ln) >= lotDepth(1)
+      ? Math.min(lu, 80) * Math.min(ln, 80)
+      : 0,
   );
   const [lo, hi] = rulesOf(ctx).storeys;
   const levels = Math.round(lo + random.next() * (hi - lo));
@@ -347,7 +373,9 @@ function carPark(
       { from: ring[1]!, to: ring[2]!, out: f.u },
     ];
     for (const face of faces) {
-      const gate = gateOn(face, (g) => driveFrom(layout, plot, g, face.out, junctions, bounds(ctx)));
+      const gate = gateOn(face, (g) =>
+        driveFrom(layout, plot, g, face.out, junctions, bounds(ctx)),
+      );
       if (!gate) continue;
       const mouth = openMouth(layout, gate.drive);
       const spaces = Math.floor(bayEstimate(Math.max(a, b), Math.min(a, b)) * 0.85) * levels;
@@ -409,9 +437,17 @@ function coinLot(ctx: Context, layout: Layout, plot: Plot, junctions: Map<number
   const deep = freeBoxes(plot.ring, obstacles(layout), f, 0.5, 1, bayEstimate);
   const plan = bestLot(layout, plot, deep, f, junctions, bounds(ctx), 0);
   if (plan)
-    return lotArea(layout, plot, plan, 'coin', [['access', 'yes'], ['fee', 'yes']], [
-      'Coin lot on a vacant plot, with an aisle',
-    ]);
+    return lotArea(
+      layout,
+      plot,
+      plan,
+      'coin',
+      [
+        ['access', 'yes'],
+        ['fee', 'yes'],
+      ],
+      ['Coin lot on a vacant plot, with an aisle'],
+    );
   // A row along the front: the box must start at the plot's front line.
   const front = Math.min(...plot.ring.map((p) => dot(p, f.n)));
   const boxes = freeBoxes(plot.ring, obstacles(layout), f, 0.3, 1, (lu, ln) =>
@@ -424,14 +460,25 @@ function coinLot(ctx: Context, layout: Layout, plot: Plot, junctions: Map<number
     const ring = boxRing(f, { a0, a1: a0 + n * BAY_W, b0: box.b0, b1: box.b0 + BAY_L + 0.4 });
     if (!nearStreet(layout, ring)) continue;
     const bays = Array.from({ length: n }, (_, i) =>
-      boxRing(f, { a0: a0 + i * BAY_W, a1: a0 + (i + 1) * BAY_W, b0: box.b0 + 0.2, b1: box.b0 + 0.2 + BAY_L }),
+      boxRing(f, {
+        a0: a0 + i * BAY_W,
+        a1: a0 + (i + 1) * BAY_W,
+        b0: box.b0 + 0.2,
+        b1: box.b0 + 0.2 + BAY_L,
+      }),
     );
     return {
       form: 'coin',
       ring,
       plot: plot.id,
       rules: [`Coin lot on a vacant plot: ${n} bays straight off the street`],
-      tags: [['amenity', 'parking'], ['parking', 'surface'], ['access', 'yes'], ['fee', 'yes'], ['capacity', String(n)]],
+      tags: [
+        ['amenity', 'parking'],
+        ['parking', 'surface'],
+        ['access', 'yes'],
+        ['fee', 'yes'],
+        ['capacity', String(n)],
+      ],
       bays,
       spaces: n,
     } satisfies ParkingArea;
@@ -470,7 +517,9 @@ function driveways(ctx: Context, layout: Layout): ParkingArea[] {
     if (!garage && draw >= rules.driveways) continue;
     const f = plotFrame(plot);
     const others = obstacles(layout).filter((r) => r !== garage?.ring);
-    const pad = garage ? padBefore(plot, f, garage.ring, others) : padBeside(plot, f, house.ring, others);
+    const pad = garage
+      ? padBefore(plot, f, garage.ring, others)
+      : padBeside(plot, f, house.ring, others);
     if (!pad) continue;
     const n = Math.max(1, Math.floor((pad.a1 - pad.a0 + 0.3) / BAY_W));
     const ring = boxRing(f, pad);
@@ -487,7 +536,12 @@ function driveways(ctx: Context, layout: Layout): ParkingArea[] {
           ? `Driveway ${fmt(pad.a1 - pad.a0)} × ${fmt(pad.b1 - pad.b0)} m from the garage to the street`
           : `One-car pad ${fmt(pad.a1 - pad.a0)} × ${fmt(pad.b1 - pad.b0)} m beside the house`,
       ],
-      tags: [['amenity', 'parking'], ['parking', 'surface'], ['access', 'private'], ['capacity', String(n)]],
+      tags: [
+        ['amenity', 'parking'],
+        ['parking', 'surface'],
+        ['access', 'private'],
+        ['capacity', String(n)],
+      ],
       bays,
       spaces: n,
     });
@@ -496,7 +550,15 @@ function driveways(ctx: Context, layout: Layout): ParkingArea[] {
 }
 
 /** The deepest point of the plot's front under the a-range: the pad starts there. */
-function padFrom(plot: Plot, f: Frame, a0: number, a1: number, b1: number, others: Point[][], maxLen: number): Box | null {
+function padFrom(
+  plot: Plot,
+  f: Frame,
+  a0: number,
+  a1: number,
+  b1: number,
+  others: Point[][],
+  maxLen: number,
+): Box | null {
   for (let b0 = b1 - maxLen; b0 <= b1 - BAY_L + 1e-9; b0 += 0.25) {
     const box = { a0, a1, b0, b1 };
     const ring = boxRing(f, box);

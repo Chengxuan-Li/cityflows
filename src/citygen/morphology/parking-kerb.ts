@@ -1,14 +1,7 @@
 import type { Tags } from '../streets';
 import { add, dist, left, scale, sub, unit, type Point } from './geometry';
 import { ROLES } from './network';
-import type {
-  KerbLayout,
-  Layout,
-  Network,
-  ParkingArea,
-  ParkingRules,
-  StreetRole,
-} from './types';
+import type { KerbLayout, Layout, Network, ParkingArea, ParkingRules, StreetRole } from './types';
 
 /**
  * TASK-560: parking along the kerb. A morphology names a layout per street role
@@ -130,11 +123,22 @@ export function kerbBands(layout: Layout, rules: ParkingRules, bounds: number): 
         for (let j = 0; j < count; j++) {
           const x = inset + j * pitch;
           if (kind === 'parallel')
-            bays.push([P(x + 0.25, half), P(x + 5.25, half), P(x + 5.25, half + 2), P(x + 0.25, half + 2)]);
+            bays.push([
+              P(x + 0.25, half),
+              P(x + 5.25, half),
+              P(x + 5.25, half + 2),
+              P(x + 0.25, half + 2),
+            ]);
           else if (kind === 'perpendicular')
             bays.push([P(x, half), P(x + 2.5, half), P(x + 2.5, half + 5), P(x, half + 5)]);
           // 60 degrees: a parallelogram 2.8 along the kerb, its sides leaning 2.6 m forward.
-          else bays.push([P(x, half), P(x + pitch, half), P(x + pitch + 2.6, half + 4.5), P(x + 2.6, half + 4.5)]);
+          else
+            bays.push([
+              P(x, half),
+              P(x + pitch, half),
+              P(x + pitch + 2.6, half + 4.5),
+              P(x + 2.6, half + 4.5),
+            ]);
         }
         if (side === 'right') {
           ring.reverse();

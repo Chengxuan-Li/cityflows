@@ -1,13 +1,5 @@
 import { add, dist, dot, scale, sub, type Point } from './geometry';
-import {
-  at,
-  boxRing,
-  driveFrom,
-  quiet,
-  type Box,
-  type Drive,
-  type Frame,
-} from './parking-site';
+import { at, boxRing, driveFrom, quiet, type Box, type Drive, type Frame } from './parking-site';
 import type { Layout, Plot } from './types';
 
 /**
@@ -47,7 +39,8 @@ const SIDE_ENTRY_CLEAR = 9;
 /** Lot depth across k aisles. */
 export const lotDepth = (k: number) => 2 * FIRST + (k - 1) * PITCH;
 /** Aisles that fit across `w`. */
-export const aislesIn = (w: number) => (w < lotDepth(1) ? 0 : Math.floor((w - lotDepth(1)) / PITCH) + 1);
+export const aislesIn = (w: number) =>
+  w < lotDepth(1) ? 0 : Math.floor((w - lotDepth(1)) / PITCH) + 1;
 
 /** Bays a lot of `l` along its rows and `w` across holds, roughly (both orientations). */
 export function bayEstimate(l: number, w: number): number {
@@ -104,9 +97,7 @@ export function planLot(
   if (!k || L < 2 * DEAD_END + 4 * BAY_W) return null;
   const depth = lotDepth(k);
   // Rows along u keep the lot against the front (b0); rows along n centre it across.
-  const origin = alongU
-    ? at(f, box.a0, box.b0)
-    : at(f, (box.a0 + box.a1) / 2 - depth / 2, box.b0);
+  const origin = alongU ? at(f, box.a0, box.b0) : at(f, (box.a0 + box.a1) / 2 - depth / 2, box.b0);
   // ey must turn left of ex for a counter-clockwise ring; across u, n's left is -u.
   const flip = !alongU;
   const P = (x: number, y: number) => add(add(origin, ex, x), ey, flip ? depth - y : y);
@@ -143,15 +134,39 @@ export function planLot(
   const first = rows[0]!,
     last = rows.at(-1)!;
   for (const x of span(first.x0 + SIDE_ENTRY_CLEAR, first.x1 - SIDE_ENTRY_CLEAR)) {
-    entries.push({ gate: P(x, 0), out: outY0, join: P(x, first.y), x, y: first.y, end: false, side: -1 });
-    entries.push({ gate: P(x, depth), out: outYW, join: P(x, last.y), x, y: last.y, end: false, side: 1 });
+    entries.push({
+      gate: P(x, 0),
+      out: outY0,
+      join: P(x, first.y),
+      x,
+      y: first.y,
+      end: false,
+      side: -1,
+    });
+    entries.push({
+      gate: P(x, depth),
+      out: outYW,
+      join: P(x, last.y),
+      x,
+      y: last.y,
+      end: false,
+      side: 1,
+    });
   }
   // The ends: along the single aisle, or into a cross aisle (in line with a row, or between two).
   const ends = k === 1 ? [ys[0]!] : [...ys, ...ys.slice(1).map((y, i) => (y + ys[i]!) / 2)];
   for (const y of ends) {
     const x0 = k === 1 ? 1 : CROSS,
       x1 = k === 1 ? L - 1 : L - CROSS;
-    entries.push({ gate: P(0, y), out: scale(ex, -1), join: P(x0, y), x: x0, y, end: true, side: 0 });
+    entries.push({
+      gate: P(0, y),
+      out: scale(ex, -1),
+      join: P(x0, y),
+      x: x0,
+      y,
+      end: true,
+      side: 0,
+    });
     entries.push({ gate: P(L, y), out: ex, join: P(x1, y), x: x1, y, end: true, side: 0 });
   }
   let best: { e: Entry; d: Drive; score: number } | null = null;
@@ -203,7 +218,8 @@ export function planLot(
           x + BAY_W > driveX - AISLE_W / 2 - 0.5
         )
           continue;
-        if (e.end && k === 1 && dist(P(x + BAY_W / 2, r.y), e.join) < DEAD_END + BAY_W / 2) continue;
+        if (e.end && k === 1 && dist(P(x + BAY_W / 2, r.y), e.join) < DEAD_END + BAY_W / 2)
+          continue;
         n++;
         if (outer && treeEvery > 0 && n % (treeEvery + 1) === 0) {
           notches.push({ x0: x, x1: x + BAY_W, y0: Math.min(near, far), y1: Math.max(near, far) });

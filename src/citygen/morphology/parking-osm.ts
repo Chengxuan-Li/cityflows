@@ -85,7 +85,11 @@ export function writeParking(g: Generated, out: OsmOut): void {
     }
     if (area.drive) {
       const rest = area.drive.line.slice(1).map((p) => at(p));
-      out.way([out.point(area.drive.mouth), ...rest], [...DRIVE, ...speed, ['sidewalk', 'no']], 'aisle');
+      out.way(
+        [out.point(area.drive.mouth), ...rest],
+        [...DRIVE, ...speed, ['sidewalk', 'no']],
+        'aisle',
+      );
     }
     for (const aisle of area.aisles ?? [])
       out.way(

@@ -277,7 +277,11 @@ export function driveFrom(
   if (lot)
     for (let s = 0; s <= best.length; s += 1) {
       const p = add(gate, out, s);
-      if (inside(p, lot) && !inside(p, plot.ring) && pointPolyline(p, [...plot.ring, plot.ring[0]!]) > 0.5)
+      if (
+        inside(p, lot) &&
+        !inside(p, plot.ring) &&
+        pointPolyline(p, [...plot.ring, plot.ring[0]!]) > 0.5
+      )
         return null;
     }
   return best;
