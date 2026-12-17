@@ -247,14 +247,28 @@ function perimeter(
     };
     const front = [start.front, ...run.slice(1).map((i) => lot[i]!), end.front];
     const roles = [...run.map((i) => block.edgeRoles[i]!), block.edgeRoles[last]!];
-    // A run whose back line cannot be folded at this depth tries shallower ones, its ends kept.
+    // A run whose back line folds so that plots fan into a point (a front of more than one plot
+    // over a back of under a quarter of it) tries shallower ones, its ends kept; failing those,
+    // the first that untangles.
+    let chosen: Point[] | null = null,
+      fallback: Point[] | null = null;
     for (const share of [1, 0.75, 0.5, 0.35]) {
       const d = depth * share;
       const backs = [start.back, ...run.slice(1).map((i) => backAt(i, i - 1, i, d)), end.back];
-      if (!untangle(front, backs, d)) continue;
-      plots.push(...cutRun(front, backs, roles, depth, frontage, random));
-      break;
+      if (untangle(front, backs, d) < 0) continue;
+      const fans = front.some((f, j) => {
+        if (j + 1 >= front.length) return false;
+        const l = dist(f, front[j + 1]!);
+        return l > 1.5 * frontage[0] && dist(backs[j]!, backs[j + 1]!) < 0.25 * l;
+      });
+      if (!fans) {
+        chosen = backs;
+        break;
+      }
+      fallback ??= backs;
     }
+    const backs = chosen ?? fallback;
+    if (backs) plots.push(...cutRun(front, backs, roles, depth, frontage, random));
   }
 
   // The yard: the back points round the block, where every side fronts.
@@ -274,21 +288,23 @@ function perimeter(
 /**
  * A back line that turns over (the inside of a curve tighter than the depth, a short side) is
  * folded: the two ends of a reversed segment meet where the back lines of its neighbours do, so
- * the plots there narrow to a point at the back. False where the run cannot be folded.
+ * the plots there narrow to a point at the back. The number of folds; -1 where the run cannot
+ * be folded.
  */
-function untangle(front: Point[], backs: Point[], depth: number): boolean {
+function untangle(front: Point[], backs: Point[], depth: number): number {
   const lineOf = (j: number) => {
     const u = unit(sub(front[j + 1]!, front[j]!));
     return { at: add(front[j]!, left(u), depth), u };
   };
-  for (let guard = 0; guard < 4 * front.length; guard++) {
+  let folds = 0;
+  for (let guard = 0; guard < 4 * front.length; guard++, folds++) {
     let j = -1;
     for (let k = 0; k + 1 < front.length; k++)
       if (dot(sub(backs[k + 1]!, backs[k]!), sub(front[k + 1]!, front[k]!)) < -1e-6) {
         j = k;
         break;
       }
-    if (j < 0) return true;
+    if (j < 0) return folds;
     // At an end of the run the end's back point stays and its neighbour comes to it.
     if (j === 0) {
       backs[1] = backs[0]!;
@@ -301,11 +317,11 @@ function untangle(front: Point[], backs: Point[], depth: number): boolean {
     const a = lineOf(j - 1),
       b = lineOf(j + 1);
     const x = meet(a.at, a.u, b.at, b.u);
-    if (!x) return false;
+    if (!x) return -1;
     backs[j] = x;
     backs[j + 1] = x;
   }
-  return false;
+  return -1;
 }
 
 const scaleTo = (v: Point, l: number): Point => ({ x: v.x / l, y: v.y / l });

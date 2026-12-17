@@ -75,7 +75,7 @@ export const medieval: Morphology = {
     { key: 'maxLevels', label: 'Storeys to', min: 1, max: 8, step: 1 },
   ],
   defaults: {
-    blockSize: 62,
+    blockSize: 72,
     irregularity: 0.7,
     gates: 4,
     wall: 1,
@@ -390,7 +390,12 @@ export const medieval: Morphology = {
       const p = ctx.params;
       const random = ctx.random(`footprint:${plot.id}`);
       if (plot.use === 'square') {
-        const church = centred(plot, 56, 22, 10, 'church');
+        // A parish church of 56 x 22 m, smaller where the square is small; 8 m of square round it.
+        let church = null;
+        for (const scale of [1, 0.85, 0.7, 0.55]) {
+          church = centred(plot, 56 * scale, 22 * scale, 8, 'church');
+          if (church) break;
+        }
         if (church) church.rules.unshift('The church, standing in the market square');
         return church ? [church] : [];
       }
