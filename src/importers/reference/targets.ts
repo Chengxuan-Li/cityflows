@@ -41,7 +41,7 @@ export const TARGET_METRICS: TargetMetric[] = [
   metric('plot.depthM.p50', 'Plot depth, median', 'm'),
   metric('plot.coverage.p50', 'Plot coverage, median', 'share', true),
   metric('building.footprintM2.p50', 'Footprint area, median', 'm²'),
-  metric('building.depthM.p50', 'Building depth, median', 'm'),
+  metric('building.shortSideM.p50', 'Footprint short side, median', 'm'),
   metric('building.groundCoverage', 'Ground coverage', 'share', true),
   metric('building.attachedShare', 'Attached buildings', 'share', true),
   metric('block.courtyardBlockShare', 'Blocks with a courtyard', 'share', true),

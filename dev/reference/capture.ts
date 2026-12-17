@@ -1,6 +1,6 @@
 import { chromium, type Browser, type Page } from '@playwright/test';
 import { execSync } from 'node:child_process';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import { createGeoReference, lonLatToLocal } from '../../src/geo/projection';
@@ -13,6 +13,7 @@ import {
   streetClass,
   type Bbox,
 } from '../../src/importers/reference/fingerprint';
+import { compareFingerprint, type Targets } from '../../src/importers/reference/targets';
 
 // TASK-562: the matched capture series. For each reference area (fixtures/reference) or generated
 // town (TASK-556's generator, when this checkout has it) it writes, with one renderer and fixed
@@ -22,10 +23,12 @@ import {
 //                  map2d.png          the app's 2D map, 1 m a pixel, the study square
 //                  oblique-a.png      the 3D view, Model city, pitch 40°, bearing 30°, 2 px/m
 //                  oblique-b.png      the same from bearing 210°
-//                  street.png         the 3D view from 1.7 m on a typical street, looking 60 m on
-//                                     (the eye 10 m into the street from a vertex, clear of the junction)
+//                  street.png         the 3D view from 1.7 m on a typical street that runs on 60 m
+//                                     inside the square, the eye 10 m in from a vertex (clear of the
+//                                     junction), looking level along it
 //                  fingerprint.json   src/importers/reference/fingerprint.ts over the study square
-//                  meta.json          source, morphology, seed, bbox, cameras, light
+//                  meta.json          source, morphology, seed, bbox, cameras, light; a generated
+//                                     town's check against its morphology's targets
 //   <out>/contact-sheet.png           every reference's figure-ground at 1.5 m a pixel, labelled
 //
 // Light: Fixed, 21 June 15:00 at 48° N 10° E (Europe/Berlin), summer foliage, for every series
@@ -51,7 +54,9 @@ const sheet = args.includes('--sheet');
 export const FIGURE_GROUND_M_PER_PX = 0.5;
 export const MAP2D_M_PER_PX = 1;
 const OBLIQUE = { pitch: 40, zoom: 2, bearings: { a: 30, b: 210 } };
-const STREET = { eyeHeightM: 1.7, backM: 10, aheadM: 60 };
+// The target is `lookM` ahead: the 3D view's near plane is a tenth of the distance to its target,
+// and the ground 4 m in front of the eye must stay in it.
+const STREET = { eyeHeightM: 1.7, backM: 10, aheadM: 60, lookM: 15 };
 const LIGHT = {
   mode: 'fixed' as const,
   date: '2026-06-21',
@@ -85,6 +90,10 @@ const manifest = JSON.parse(readFileSync('fixtures/reference/manifest.json', 'ut
     fetch: Record<string, unknown>;
   }[];
 };
+
+const targets = existsSync('fixtures/reference/targets.json')
+  ? (JSON.parse(readFileSync('fixtures/reference/targets.json', 'utf8')) as Record<string, Targets>)
+  : {};
 
 async function seriesList(): Promise<Series[]> {
   const list: Series[] = [];
@@ -241,7 +250,12 @@ function typicalStreet(data: OsmData, bbox: Bbox) {
         if (!target || !within(target)) continue;
         const d = Math.hypot(eye.x - centre.x, eye.y - centre.y);
         if (!best || d < best.d)
-          best = { eye: along(pts.slice(i), STREET.backM), target, d, cls: cls! };
+          best = {
+            eye: along(pts.slice(i), STREET.backM),
+            target: along(pts.slice(i), STREET.backM + STREET.lookM),
+            d,
+            cls: cls!,
+          };
       }
   }
   return best;
@@ -430,6 +444,11 @@ async function capture(browser: Browser, s: Series) {
           }
         : null,
     },
+    // A generated town against its morphology's targets (fixtures/reference/targets.json).
+    check:
+      s.kind === 'generated' && targets[s.morphology]
+        ? compareFingerprint(fp, targets[s.morphology]!)
+        : null,
     light: LIGHT,
     viewport: VIEWPORT,
     app: execSync('git rev-parse HEAD').toString().trim(),

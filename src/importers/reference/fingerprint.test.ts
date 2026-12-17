@@ -104,7 +104,7 @@ describe('fingerprint (TASK-562)', () => {
     expect(fp.quality.buildings).toBe(2);
     expect(fp.quality.levelsKnownShare).toBe(1);
     expect(fp.distributions['building.footprintM2']!.q[2]).toBeCloseTo(200, 0);
-    expect(fp.distributions['building.depthM']!.q[2]).toBeCloseTo(10, 1);
+    expect(fp.distributions['building.shortSideM']!.q[2]).toBeCloseTo(10, 1);
     expect(fp.scalars['building.attachedShare']).toBe(1);
     // 20 m of shared wall over a 60 m perimeter.
     expect(fp.distributions['building.partyWallShare']!.q[2]).toBeCloseTo(1 / 3, 1);

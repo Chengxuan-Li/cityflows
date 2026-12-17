@@ -96,6 +96,8 @@ const NOT_WALLED = new Set(['roof', 'carport', 'canopy', 'no']);
 const OUTBUILDINGS = new Set(['garage', 'garages', 'shed', 'hut', 'kiosk', 'service', 'toilets']);
 /** Footprints under this are left out (mapping noise, bins, meters). */
 const MIN_BUILDING_M2 = 10;
+/** Faces under this are islands and slivers between carriageways, not blocks (TASK-556's MIN_BLOCK_M2). */
+const MIN_BLOCK_M2 = 400;
 /** Footprints under this have no plot of their own: sheds, garages, kiosks. */
 const MIN_PLOT_SEED_M2 = 30;
 /** Holes in a block's built union at least this large are courtyards. */
@@ -508,7 +510,7 @@ export function fingerprint(data: OsmData, bbox: Bbox): Fingerprint {
     );
   const blocks = polygonsOf(tree)
     .map((rings) => ({ rings, area: pathsArea(rings), interior: !touchesEdge(rings) }))
-    .filter((b) => b.area >= 100);
+    .filter((b) => b.area >= MIN_BLOCK_M2);
   const interior = blocks.filter((b) => b.interior);
   distributions['block.areaM2'] = distribution(interior.map((b) => b.area));
   distributions['block.perimeterM'] = distribution(interior.map((b) => perimeter(b.rings[0]!)));
@@ -564,7 +566,7 @@ export function fingerprint(data: OsmData, bbox: Bbox): Fingerprint {
   quality.heightKnownShare = round(buildings.length ? heightKnown / buildings.length : 0);
   quality.roofShapeKnownShare = round(buildings.length ? roofKnown / buildings.length : 0);
   distributions['building.footprintM2'] = distribution(buildings.map((b) => b.area));
-  distributions['building.depthM'] = distribution(
+  distributions['building.shortSideM'] = distribution(
     buildings.map((b) => minRectangle(b.outers.flat())[0]),
   );
   const storeys = buildings.flatMap((b) => (b.storeys !== null ? [b.storeys] : []));
