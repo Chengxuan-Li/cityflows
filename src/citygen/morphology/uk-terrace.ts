@@ -1,3 +1,4 @@
+import { GREEN_FORMS } from './greenery-species';
 import { PARKING_PRESETS } from './parking-presets';
 import { bodies } from './bodies';
 import { attached, MIN_BUILDING_WIDTH_M, type Draft } from './footprints';
@@ -358,6 +359,7 @@ export const ukTerrace: Morphology = {
     { key: 'outriggerWidth', label: 'Outrigger width', min: 2.5, max: 4.5, step: 0.1, unit: ' m' },
     { key: 'cornerShops', label: 'Corner shops on side streets', min: 0, max: 1, step: 0.05 },
     { key: 'works', label: 'Small blocks as works or schools', min: 0, max: 1, step: 0.05 },
+    { key: 'treeSpacing', label: 'Street tree spacing', min: 6, max: 40, step: 1, unit: ' m' },
   ],
   defaults: {
     terraceLength: 120,
@@ -375,6 +377,7 @@ export const ukTerrace: Morphology = {
     outriggerWidth: 2.9,
     cornerShops: 0.25,
     works: 0.3,
+    treeSpacing: 24,
   },
   styles: {
     townhouse: {
@@ -491,6 +494,8 @@ export const ukTerrace: Morphology = {
       return [b];
     },
     ...PARKING_PRESETS['uk-terrace'],
-    greenery: [],
+    // TASK-558: no trees in the yards and gardens: the references map next to none (Harehills 0,
+    // Walthamstow 76 a km², most of them street trees), and TASK-561's yard trees came to 250-900.
+    greenery: GREEN_FORMS['uk-terrace'].filter((form) => form !== 'yard-trees'),
   },
 };

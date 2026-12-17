@@ -175,7 +175,9 @@ function site(ctx: Context, layout: Layout): Site {
   const lots = new Index<Point[]>();
   for (const b of layout.blocks) if (b.lot) lots.add(b.lot, boxOf(b.lot));
   const driven = new Index<Point[]>();
-  for (const b of layout.buildings) if (b.role === 'garage') driven.add(b.ring, boxOf(b.ring));
+  // TASK-558: a works or depot (its yard gate) is driven into as a garage is.
+  for (const b of layout.buildings)
+    if (b.role === 'garage' || b.role === 'works') driven.add(b.ring, boxOf(b.ring));
   for (const p of parking) {
     if (p.form !== 'underground' && !p.kerb) driven.add(p.ring, boxOf(p.ring));
     for (const st of p.structures ?? []) driven.add(st.ring, boxOf(st.ring));
@@ -299,7 +301,15 @@ function streetTrees(ctx: Context, layout: Layout): Green[] {
     const random = ctx.random(`street-trees:${i}`);
     if (random.next() >= s.profile.street.share) continue;
     const id = pickSpecies(mix, random);
-    const size = treeSize(id, random, 2 * rMax);
+    // TASK-558: beyond a kerb band's bays the crown is the size that still clears the lot line
+    // (a boulevard's parking lane leaves less sidewalk); a side with no room for the smallest
+    // crown has no row, as before.
+    const rooms = [1, -1]
+      .map((side) => s.kerbOuter.get(`${i}|${side}`))
+      .filter((bays): bays is number => bays !== undefined)
+      .map((bays) => clearance - (bays + 0.75) - 0.25)
+      .filter((room) => room >= 1.25);
+    const size = treeSize(id, random, 2 * Math.min(rMax, ...rooms));
     const r = size.crownM / 2;
     // At the sidewalk edge of the parking lane, or out as far as the crown needs.
     const d1 = Math.min(
@@ -398,6 +408,9 @@ function medianTrees(ctx: Context, layout: Layout, s: Site): Green[] {
       const q = add(box.centre, box.u, t);
       if (Math.abs(q.x) > s.half || Math.abs(q.y) > s.half) continue;
       if (!inside(q, ground) || ringSegment(ground, q, q) < r) continue;
+      // TASK-558: a face the morphology gave a lot of its own (a lot line where the plain offset
+      // has none) is no median: no tree inside a lot, no crown into one.
+      if (s.lots.near(q, r).some((l) => inside(q, l) || ringSegment(l, q, q) < r - 0.05)) continue;
       if (!s.clearance.clear(q, r)) continue;
       s.clearance.tree(q, r);
       green.points!.push(q);

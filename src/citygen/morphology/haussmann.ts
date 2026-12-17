@@ -1,3 +1,4 @@
+import { GREEN_FORMS } from './greenery-species';
 import { PARKING_PRESETS } from './parking-presets';
 import { pseudoAngle } from '../streets';
 import { bodies, onEdge } from './bodies';
@@ -612,6 +613,6 @@ export const haussmann: Morphology = {
       return split(b);
     },
     ...PARKING_PRESETS.haussmann,
-    greenery: ['street-trees', 'square'],
+    greenery: GREEN_FORMS.haussmann,
   },
 };

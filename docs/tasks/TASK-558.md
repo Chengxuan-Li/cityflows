@@ -149,6 +149,16 @@ roofed body over 25 m wide, no row house under 7 m deep).
 
 Before and after crops: `D:/cityflows-wt/558-shots/review/`. The gate is unchanged (the table above).
 
+## After TASK-561 (greenery) merged
+
+Both morphologies take `GREEN_FORMS` (TASK-561), the terraces without `yard-trees` (the references map next to
+no garden trees: Harehills 0, Walthamstow 76 a km², most on streets; the yard trees came to 250-900 a km²) and
+with street trees every 24 m. Three small changes in `greenery.ts` (TASK-561's file): a street's crown is
+drawn no larger than the sidewalk beyond its kerb bays leaves (Haussmann's parked boulevards had lost every
+row: 28 trees a km² against 814-1,356); a median row skips ground inside a lot (faces whose lot
+`patchwork.ts` recovered); a works is driven into as a garage is (no street tree at its gate). The gate is
+unchanged.
+
 ## Parked
 
 Judge findings reported by two runs or more that were not fixed, with the reason:
