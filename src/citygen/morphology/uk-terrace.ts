@@ -1,4 +1,5 @@
 import { PARKING_PRESETS } from './parking-presets';
+import { bodies } from './bodies';
 import { attached, MIN_BUILDING_WIDTH_M, type Draft } from './footprints';
 import {
   add,
@@ -51,6 +52,11 @@ import type { Block, Context, Morphology, Network, Plot, StreetRole, Zoning } fr
 const FRONTING: StreetRole[] = ['street', 'local', 'collector'];
 /** The by-law rear yard: 10 ft deep at least. */
 const YARD_MIN_M = 3;
+/** No house shallower than this, front to back (two rooms of 3.5 m). */
+export const MIN_HOUSE_DEPTH_M = 7;
+/** A corner plot's frontage on its two streets, at most, for a house: the usual corner's two
+ * plot depths and the corner (56-73 m); past it the corner is sharp and the plot runs on. */
+const MAX_CORNER_FRONTAGE_M = 75;
 
 /** The area's frame runs this far outside it, so that the area is a window on the fabric. */
 const FRAME_MARGIN_M = 15;
@@ -62,6 +68,9 @@ const MIN_EDGE_M = 16;
 /** Blocks of this size (m²) may be a works or a school built over whole (the references'
  * large footprints among the terraces: 500 m² and more, 30-100 m long). */
 const WORKS_M2 = [600, 3000] as const;
+/** A works' sheds or a school's wings: one roof each (m², m). */
+const WORKS_BODY_M2 = 1200;
+const WORKS_BODY_WIDTH_M = 25;
 
 /**
  * The streets: one or two main roads (collectors) across the area, and between them and the
@@ -293,10 +302,28 @@ function house(
         };
     }
   }
-  return attached(plot, garden, Math.min(main, plot.depth - garden - YARD_MIN_M), role);
+  // A plain band where the outrigger does not fit: the garden goes before the house is made
+  // shallower than a house; a plot too shallow for one stays a yard.
+  for (const g of garden > 0 ? [garden, 0] : [0]) {
+    const depth = Math.min(main, plot.depth - g - YARD_MIN_M);
+    if (depth >= MIN_HOUSE_DEPTH_M) return attached(plot, g, depth, role);
+  }
+  return null;
 }
 
 const fmt = (m: number) => `${Math.round(m * 10) / 10} m`;
+
+/** Whether a house's outline is one: 30 m² or more and, in a row, `MIN_HOUSE_DEPTH_M` deep from
+ * its front (a plot cut at a block's edge can leave less). */
+function aHouse(plot: Plot, ring: readonly Point[]): boolean {
+  if (signedArea(ring) < 30) return false;
+  if (plot.kind !== 'middle' || !plot.front || plot.front.length < 2) return true;
+  const f0 = plot.front[0]!,
+    f1 = plot.front[plot.front.length - 1]!;
+  const n = left(unit(sub(f1, f0)));
+  const ds = ring.map((q) => dot(sub(q, f0), n));
+  return Math.max(...ds) - Math.min(...ds) >= MIN_HOUSE_DEPTH_M - 1e-6;
+}
 
 export const ukTerrace: Morphology = {
   id: 'uk-terrace',
@@ -425,17 +452,27 @@ export const ukTerrace: Morphology = {
       if (plot.kind === 'whole') {
         const ring = cleanRing(plot.ring);
         if (minWidth(ring) < MIN_BUILDING_WIDTH_M) return [];
-        return [
-          {
-            plot: plot.id,
-            ring,
-            role: 'works',
-            attached: false,
-            rules: ['A small block built over: a works, a depot or a board school'],
-          },
-        ];
+        // In sheds or wings no wider than one roof spans, wall to wall.
+        const parts = bodies(ring, {
+          maxArea: WORKS_BODY_M2,
+          maxWidth: WORKS_BODY_WIDTH_M,
+          minWidth: MIN_BUILDING_WIDTH_M,
+          minArea: 30,
+        });
+        return parts.map((body) => ({
+          plot: plot.id,
+          ring: body,
+          role: 'works' as const,
+          attached: parts.length > 1,
+          rules: [
+            'A small block built over: a works, a depot or a board school, in sheds or wings',
+          ],
+        }));
       }
       if (!plot.front) return [];
+      // A corner plot drawn far along both streets (a sharp corner) would take a house bent
+      // round the block's end like a hook; it stays a yard.
+      if (plot.kind === 'corner' && plot.frontage > MAX_CORNER_FRONTAGE_M) return [];
       const end = endRole(plot, block);
       // The main roads are shopping parades; the terraces' ends on them corner shops and pubs.
       const parade = plot.frontRole === 'collector';
@@ -447,7 +484,7 @@ export const ukTerrace: Morphology = {
       const garden =
         !shop && ctx.random(`garden:${street}`).next() < p.gardenShare! ? p.gardenDepth! : 0;
       const b = house(plot, garden, p, shop ? 'shop' : 'townhouse');
-      if (!b) return [];
+      if (!b || !aHouse(plot, b.ring)) return [];
       if (parade) b.rules.unshift('A shop in the parade on the main road');
       else if (shop) b.rules.unshift('Corner shop or pub at the end of the terrace');
       else if (end) b.rules.unshift('End of terrace: its side wall on the cross street');

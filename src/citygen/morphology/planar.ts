@@ -169,8 +169,14 @@ export function collapseShort(graph: Graph, minM: number) {
   }
 }
 
-/** Dead ends of lines that are not fixed are cut back to a junction. */
+/** A dead-end street shorter than this from its junction is cut back: a stub that pokes into a
+ * block lines no houses, only wraps the block round its turning head. */
+export const MIN_DEAD_END_M = 45;
+
+/** Dead ends of lines that are not fixed are cut back to a junction; a dead-end street's only
+ * where its last piece is shorter than `MIN_DEAD_END_M`. */
 export function pruneDangling(graph: Graph, keep: (node: number) => boolean = () => false) {
+  const p = graph.points;
   for (let guard = 0; guard < 10_000; guard++) {
     const at = incidence(graph);
     const end = graph.edges.find((e) =>
@@ -179,7 +185,7 @@ export function pruneDangling(graph: Graph, keep: (node: number) => boolean = ()
           at.get(n)!.length === 1 &&
           !keep(n) &&
           !graph.lines[e.line]!.fixed &&
-          !graph.lines[e.line]!.deadEnd,
+          (!graph.lines[e.line]!.deadEnd || dist(p[e.a]!, p[e.b]!) < MIN_DEAD_END_M),
       ),
     );
     if (!end) return;

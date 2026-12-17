@@ -7,6 +7,7 @@ import {
   isSimple,
   left,
   minWidth,
+  orientedBox,
   overlapArea,
   pointSegment,
   segmentDistance,
@@ -17,6 +18,9 @@ import {
 import { ROLES } from '../../src/citygen/morphology/network';
 import { MIN_PLOT_WIDTH_M } from '../../src/citygen/morphology/parcels';
 import { MIN_BUILDING_WIDTH_M } from '../../src/citygen/morphology/footprints';
+import { MAX_BODY_M2, MAX_ROOF_WIDTH_M } from '../../src/citygen/morphology/haussmann';
+import { MIN_DEAD_END_M } from '../../src/citygen/morphology/planar';
+import { MIN_HOUSE_DEPTH_M } from '../../src/citygen/morphology/uk-terrace';
 import type { Generated, Params } from '../../src/citygen/morphology/types';
 import { limit } from '../timeouts';
 
@@ -170,6 +174,24 @@ describe('Paris Haussmann', () => {
     expect(g.blocks.some((b) => b.chamfer.some(Boolean))).toBe(true);
   });
 
+  test('no building over a body size, no mansard rising to a point over a wide one', () => {
+    // MAX_BODY_M2 (1,200 m²): about 1.5 times the references' 90th footprint percentile (555 m²
+    // in the 17e, 818 m² in the 8e). A small ilot is built round its edge in bodies, its courts
+    // inside, not as one footprint (lead review of PR 176: a pyramid over a wedge at the place).
+    for (const seed of [1, 2, 3, 4, 5, 6]) {
+      const g = run(seed);
+      for (const b of g.buildings) {
+        expect(signedArea(b.ring), `seed ${seed} building ${b.id}`).toBeLessThanOrEqual(
+          MAX_BODY_M2 + 0.5,
+        );
+        if (isConvex(b.ring) && tag(b, 'roof:shape') !== 'flat')
+          expect(minWidth(b.ring), `seed ${seed} building ${b.id}`).toBeLessThanOrEqual(
+            MAX_ROOF_WIDTH_M + 0.01,
+          );
+      }
+    }
+  });
+
   test('boulevards are their width from front to front', () => {
     const g = run(3, { boulevardWidth: 32 });
     const boulevard = g.network.streets
@@ -246,6 +268,50 @@ describe('UK row houses', () => {
     const gardens = houses.filter((b) => b.rules.some((r) => r.startsWith('Front garden')));
     expect(gardens.length).toBeGreaterThan(0);
     expect(gardens.length).toBeLessThan(houses.length);
+  });
+
+  test('no house too shallow to be one, none bent round a block end, no stub dead ends', () => {
+    // Lead review of PR 176: a triangle's rim of 5 m deep bands and a hook round a dead end's
+    // head. Every house in a row is MIN_HOUSE_DEPTH_M (7 m) deep or more from its front; a house
+    // is no longer than 40 m (a corner's two arms, 37 m at most); works are cut into sheds no
+    // wider than one roof; a dead-end street runs MIN_DEAD_END_M or more from its junction.
+    for (const seed of [1, 2, 3, 4, 5, 6]) {
+      const g = run(seed, undefined, 500);
+      const plots = new Map(g.plots.map((p) => [p.id, p]));
+      for (const b of g.buildings) {
+        if (b.role === 'works') {
+          if (isConvex(b.ring)) expect(minWidth(b.ring)).toBeLessThanOrEqual(25.01);
+          continue;
+        }
+        expect(orientedBox(b.ring).length, `seed ${seed} building ${b.id}`).toBeLessThan(40);
+        const plot = plots.get(b.plot)!;
+        if (plot.kind !== 'middle') continue;
+        const f0 = plot.front![0]!,
+          f1 = plot.front!.at(-1)!;
+        const n = left(unit(sub(f1, f0)));
+        const ds = b.ring.map((p) => dot(sub(p, f0), n));
+        expect(Math.max(...ds) - Math.min(...ds), `seed ${seed} building ${b.id}`).toBeGreaterThan(
+          MIN_HOUSE_DEPTH_M - 1e-6,
+        );
+      }
+      const degree = new Map<number, number>();
+      for (const s of g.network.streets)
+        for (const [k, n] of s.nodes.entries())
+          if (k === 0 || k === s.nodes.length - 1) degree.set(n, (degree.get(n) ?? 0) + 1);
+          else degree.set(n, (degree.get(n) ?? 0) + 2);
+      for (const s of g.network.streets) {
+        if (s.role !== 'street') continue;
+        const p = g.network.points;
+        for (const [end, next] of [
+          [s.nodes[0]!, s.nodes[1]!],
+          [s.nodes.at(-1)!, s.nodes.at(-2)!],
+        ] as const)
+          if (degree.get(end) === 1)
+            expect(Math.hypot(p[end]!.x - p[next]!.x, p[end]!.y - p[next]!.y)).toBeGreaterThan(
+              MIN_DEAD_END_M - 0.5,
+            );
+      }
+    }
   });
 
   test('back alleys between the rows, estates at their own angles, corner shops', () => {

@@ -1,5 +1,6 @@
 import { PARKING_PRESETS } from './parking-presets';
 import { pseudoAngle } from '../streets';
+import { bodies, onEdge } from './bodies';
 import { attached, MIN_BUILDING_WIDTH_M, type Draft } from './footprints';
 import {
   add,
@@ -382,6 +383,31 @@ function courtBuilding(plot: Plot, role: 'apartments' | 'shop', p: Record<string
 
 const fmt = (m: number) => `${Math.round(m * 10) / 10} m`;
 
+/** No building over this (m²): the references' largest tenth starts at 555 (17e) and 818 m² (8e). */
+export const MAX_BODY_M2 = 1200;
+/** No roof wider than this (m) over a convex body: a mansard over a wider one rises to a point. */
+export const MAX_ROOF_WIDTH_M = 25;
+/** A small ilot's bodies: a house's size. */
+const ILOT_BODY_M2 = 450;
+const ILOT_BODY_WIDTH_M = 18;
+
+/** A building too large for one body cut into bodies along party walls. */
+function split(draft: Draft): Draft[] {
+  const parts = bodies(draft.ring, {
+    maxArea: MAX_BODY_M2,
+    maxWidth: MAX_ROOF_WIDTH_M,
+    minWidth: MIN_BUILDING_WIDTH_M,
+    minArea: 30,
+  });
+  if (parts.length === 1) return [draft];
+  return parts.map((ring) => ({
+    ...draft,
+    ring,
+    attached: true,
+    rules: [...draft.rules, `Cut into bodies of ${MAX_BODY_M2} m² or less along party walls`],
+  }));
+}
+
 export const haussmann: Morphology = {
   id: 'haussmann',
   name: 'Paris Haussmann',
@@ -541,22 +567,29 @@ export const haussmann: Morphology = {
       const role = plot.frontRole === 'arterial' ? 'shop' : 'apartments';
       const shopRule = 'Shops on the ground floor, on the boulevard';
       if (plot.kind === 'whole') {
+        // A small ilot is built round its edge in bodies of a house's size, wall to wall, the
+        // corners cut with the lot; bodies left standing inside the ilot give way to its courts.
         const ring = cleanRing(plot.ring);
         const ok = minWidth(ring) >= MIN_BUILDING_WIDTH_M && signedArea(ring) >= 15;
         if (!ok) return [];
         const onBoulevard = block.edgeRoles.includes('arterial');
-        return [
-          {
-            plot: plot.id,
-            ring,
-            role: onBoulevard ? 'shop' : 'apartments',
-            attached: false,
-            rules: [
-              'A small ilot built over whole, on every street line',
-              ...(onBoulevard ? [shopRule] : []),
-            ],
-          },
-        ];
+        const parts = bodies(ring, {
+          maxArea: ILOT_BODY_M2,
+          maxWidth: ILOT_BODY_WIDTH_M,
+          minWidth: MIN_BUILDING_WIDTH_M,
+          minArea: 30,
+        });
+        const edge = parts.length > 1 ? parts.filter((b) => onEdge(b, ring)) : parts;
+        return edge.map((body) => ({
+          plot: plot.id,
+          ring: body,
+          role: onBoulevard ? 'shop' : 'apartments',
+          attached: edge.length > 1,
+          rules: [
+            'A small ilot built round its edge, house by house, its courts inside',
+            ...(onBoulevard ? [shopRule] : []),
+          ],
+        }));
       }
       if (plot.kind === 'corner') {
         for (const depth of [p.bodyDepth! + 2, p.bodyDepth!, p.bodyDepth! * 0.7]) {
@@ -568,7 +601,7 @@ export const haussmann: Morphology = {
               : 'Corner building',
           );
           if (role === 'shop') b.rules.push(shopRule);
-          return [b];
+          return split(b);
         }
         return [];
       }
@@ -576,7 +609,7 @@ export const haussmann: Morphology = {
         courtBuilding(plot, role, p) ?? attached(plot, 0, Math.min(p.bodyDepth!, plot.depth), role);
       if (!b) return [];
       if (role === 'shop') b.rules.push(shopRule);
-      return [b];
+      return split(b);
     },
     ...PARKING_PRESETS.haussmann,
     greenery: ['street-trees', 'square'],
