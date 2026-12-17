@@ -26,7 +26,9 @@ from the references:
 - Passatges: `passatgeShare` (0.6) of the blocks get a narrow street (`street`, 13 m between facades) across
   their middle, `deadEndShare` (0.35) of them ending halfway in. A block a through passatge halves is built back
   to back (plots to its middle, no yard). This is what brings the median block, the junction density and the
-  dead ends into the references' range.
+  dead ends into the references' range. A dead-end passatge is a straight cul-de-sac with a plain end: its
+  houses line both sides in straight rows and stop at its end line, and the plots facing the street's end stay
+  yards, so no row wraps round it (lead review of PR 173).
 - Plots 7-16 m frontage, 28 m deep, 3-9 storeys; houses 24 m deep on the building line of the 20 m street (10.5 m from its
   centreline, also on a calmed street, measured from the centreline); chamfered corners (xamfrà, 15 m), the
   corner divided into a corner house and houses on each arm.
@@ -61,16 +63,18 @@ Chinese xiaoqu (walled, gated, shops along the street, slabs facing south with s
   each gate, slabs facing south 1.0 × height apart (GB 50180-2018), 13 m fire spacing, round a central garden or
   in rows.
 
-Parking: both morphologies take TASK-560's `PARKING_PRESETS.superblock` and `.gated` (switched on at the merge
-of main; the gate is unchanged, parking area share 0.075 superilla, 0.007 microdistrict, 0.098 HDB precinct, all
-in range). The HDB precinct's own multi-storey car park stays a footprint of the precinct.
+Parking: both morphologies take TASK-560's `PARKING_PRESETS.superblock` and `.gated`. After the lead's review the
+superblock row is underground plus kerb only (a basement under 2 % of the blocks of flats, kerb parking on the
+through streets, none inside the superilla; no lots or car park sites): parking covers 0.1-0.4 % of the superilla
+(Sant Antoni 0.2 %, Poblenou 0.5 %) and 0.3 % of the microdistrict (its garage rows are footprints); the HDB
+precinct keeps 9.8-10.5 % (range up to 14.4 %), its own multi-storey car park a footprint of the precinct.
 
 ## Gate (fingerprints, seeds 1 and 2, 800 m; core: block area, junctions, plot area, footprint, ground
 coverage, attached share)
 
 | Morphology / preset | Before (b5aa4153) | After |
 | --- | --- | --- |
-| Superilla vs Barcelona | 10/21, 10/21; core fails block area, junctions, plot area, footprint | 19/21, 21/21; core all pass (s1 fails: dead-end share 0.060 < 0.063, courtyard blocks 0.28 < 0.285) |
+| Superilla vs Barcelona | 10/21, 10/21; core fails block area, junctions, plot area, footprint | 19/21, 20/21; core all pass (fails: dead-end share 0.060 < 0.063 on s1, courtyard blocks 0.28 / 0.27 < 0.285: a dead-end block's courtyard opens onto its passatge) |
 | Microdistrict vs Moscow | 11/21, 11/21; core fails block area, junctions, footprint | 19/21, 19/21; core all pass (fails: four-way share 0.14, trees) |
 | Asian estate default vs Singapore | 9/21, 9/21 (xiaoqu default); every core measure failed (HDB preset 8/21) | 18/21, 18/21; core all pass (fails: orientation order 0.996 > 0.977, plot depth 36 < 41, trees) |
 
@@ -130,6 +134,8 @@ Parked (≥ 2 runs, not this task's geometry, or two attempts made):
 - Fences and walls round an estate (`barrier=fence`), pools and landscape decks (greenery forms), `access=private`
   and `oneway` tags for estate roads and carriageways (`network.ts`), per-role storeys for non-main roles (a
   microdistrict's slab levels come from its style, not the storeys sliders).
+- `generate.ts` tags every dead end `highway=turning_circle`; a passatge ends plainly, so it should carry no tag
+  (no importer reads it today, so nothing is drawn).
 
 ## Acceptance
 
