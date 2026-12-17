@@ -43,6 +43,9 @@ export interface NetworkStreet {
   name: string;
   /** Runs past the area's bounds (the importer clips it there). */
   stub?: boolean;
+  /** Metres from the centreline that buildings keep, where it differs from its role's
+   * (`ROLES`): a medieval lane narrower than a living street's usual section (TASK-564). */
+  clearance?: number;
 }
 
 /** A face of the street graph and the ground it leaves for plots. */
@@ -78,6 +81,15 @@ export type Subdivision =
       frontage: readonly [number, number];
       /** Roles that give a plot its frontage; other sides take none. */
       fronting: readonly StreetRole[];
+      /** A share of plots drawn `wide` times wider (two to three old plots joined, TASK-564);
+       * absent, none. */
+      joined?: { share: number; wide: readonly [number, number] };
+      /** Acute corners get a short kite of a plot instead of a long wedge, and a run's folded back
+       * line is repaired whole (`untangle`, TASK-564). */
+      capCorners?: boolean;
+      /** Of the depths tried, the one whose plots cover the most of the lot, not the first that
+       * drops none (TASK-564). */
+      fullest?: boolean;
     }
   | {
       /** Recursive cuts across the long side of each piece's oriented box until a piece is
@@ -322,6 +334,8 @@ export interface RoleStyle {
   levels: readonly [number, number];
   /** `start_date`, a year drawn between the two. */
   built: readonly [number, number];
+  /** Tags written as given on every building of the role (a spire's `roof:height`). */
+  fixed?: Tags;
 }
 export type StyleTable = Partial<Record<BuildingRole, RoleStyle>>;
 export type StyleOverrides = Partial<Record<BuildingRole, Partial<Record<StyleTag, Weights>>>>;
@@ -358,6 +372,9 @@ export interface Morphology {
   sizeM: number;
   styles: StyleTable;
   build?: MorphologyBuild;
+  /** Buildings write one node where their corners meet (party walls share their nodes, as in
+   * OSM), so that a closed row reads as one built ring round its yard (TASK-564). */
+  sharedNodes?: boolean;
 }
 
 export interface MorphologyBuild {

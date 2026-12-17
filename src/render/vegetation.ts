@@ -65,6 +65,11 @@ const ringArea = (ring: Vec2[]) =>
     }, 0) / 2,
   );
 
+/** Clear ground round an entrance (a connector to a garage, a drive or a lot), metres beyond the
+ * width of the road's carriageway: the importer's own entrances, which a generator cannot see,
+ * keep their trees too (src/citygen/morphology/greenery-ground.ts mirrors it, TASK-564). */
+export const ENTRANCE_CLEAR_M = 4;
+
 /** Where nothing grows: road and junction surfaces, crossings, stops, parking, buildings, water,
  * paths, piers, pitches, playgrounds and mapped lines; with `tracks`, also the beds of rail and
  * tram track at or above ground (the 3D view's vegetation). `clear(p, radius, mapped)` is false
@@ -104,7 +109,7 @@ export function vegetationClearance(
     const width = road.lanes.reduce((sum, i) => sum + city.lanes[i]!.widthM, 0);
     obstacles.push({
       pos: pointAtDistance(lane.polyline, lane.cumulative, connector.positionM),
-      radius: width + 4,
+      radius: width + ENTRANCE_CLEAR_M,
     });
   }
   for (const feature of features) {

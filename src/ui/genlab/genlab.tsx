@@ -23,6 +23,14 @@ import {
   type StyleTag,
 } from '../../citygen/morphology/types';
 import { defaultScenario } from '../../fixtures/scenarios';
+import { lonLatToLocal } from '../../geo/projection';
+import type { Fingerprint } from '../../importers/reference/fingerprint';
+import {
+  compareFingerprint,
+  readMetric,
+  TARGET_METRICS,
+  type Comparison,
+} from '../../importers/reference/targets';
 import { parseVisual, restyle } from '../../render/lighting';
 import { useAppearance } from '../appearance-store';
 import { useVisual } from '../lighting-store';
@@ -35,8 +43,19 @@ import { LoadingScreen } from '../loading-screen';
 import { MapView } from '../map-view';
 import { useAppStore } from '../store';
 import { view3D } from '../view3d';
+import { CORE_METRICS, gatePasses } from './gate';
+import type { MeasureReply, MeasureRequest } from './measure-worker';
 import { PlanOverlay } from './overlay';
 import { planShapes, type Picked } from './plan';
+import {
+  REFERENCE_ATTRIBUTION,
+  referenceFingerprint,
+  referencesOf,
+  referenceXml,
+  shortPlace,
+  targetsOf,
+  type ReferenceArea,
+} from './reference';
 import {
   builtIds,
   defaultSettings,
@@ -189,8 +208,29 @@ function aim(preset: Preset, plan: Generated | null, city: City | null) {
   scene.frame(box, view3D.area(), pitch, bearing);
 }
 
+/** Frames a reference area's square: oblique or from above. */
+function aimReference(preset: Preset, area: ReferenceArea, city: City) {
+  const scene = view3D.scene;
+  if (!scene || !city.geo) return;
+  const [w, s, e, n] = area.bbox;
+  const box = [
+    { lon: w, lat: s },
+    { lon: e, lat: s },
+    { lon: e, lat: n },
+    { lon: w, lat: n },
+  ].map((p) => lonLatToLocal(city.geo!, p));
+  const [pitch, bearing] = preset === 'overview' ? [45, 25] : [85, 0];
+  scene.frame(box, view3D.area(), pitch, bearing);
+}
+
 interface Result {
   plan: Generated;
+  city: City;
+}
+
+/** A reference area open in the view in place of the town. */
+interface Shown {
+  area: ReferenceArea;
   city: City;
 }
 
@@ -231,6 +271,7 @@ interface Job {
 function GenerationLab() {
   const [settings, setSettings] = useState(() => settingsFromQuery(location.search));
   const [result, setResult] = useState<Result | null>(null);
+  const [shown, setShown] = useState<Shown | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [picked, setPicked] = useState<Picked>(null);
   const [copied, setCopied] = useState(false);
@@ -238,6 +279,11 @@ function GenerationLab() {
   const reader = useRef<ReturnType<typeof planReader> | null>(null);
   const wanted = useRef<Job | null>(null);
   const building = useRef(false);
+  const shownRef = useRef<Shown | null>(null);
+  const show = (next: Shown | null) => {
+    shownRef.current = next;
+    setShown(next);
+  };
   const built = useRef<string | null>(null);
   const [builtKey, setBuiltKey] = useState<string | null>(null);
   useInterfaceAppearance();
@@ -268,6 +314,23 @@ function GenerationLab() {
     try {
       for (let job = wanted.current; job && job.key !== built.current; job = wanted.current) {
         try {
+          const area = referencesOf(job.settings.morphology).find(
+            (a) => a.id === job.settings.reference,
+          );
+          if (area) {
+            // TASK-564: a reference area, real OSM, read by the same importer into the same view.
+            const read = await reader.current!.read(await referenceXml(area.id));
+            if (wanted.current !== job) continue;
+            const city: City = { ...read, name: `Reference: ${shortPlace(area)}` };
+            await openCity(city);
+            show({ area, city });
+            requestAnimationFrame(() => aimReference('overview', area, city));
+            setPicked(null);
+            setError(null);
+            built.current = job.key;
+            setBuiltKey(job.key);
+            continue;
+          }
           const plan = generate(generateOptions(job.settings));
           const read = await reader.current!.read(generatedXml(plan));
           if (wanted.current !== job) continue;
@@ -281,10 +344,13 @@ function GenerationLab() {
             },
           };
           const first = await openCity(city);
+          const fromReference = shownRef.current !== null;
+          show(null);
           setResult((before) => {
             // A new morphology or size frames the town again; a reroll keeps the view.
             const reframe =
               first ||
+              fromReference ||
               before?.plan.options.morphology !== plan.options.morphology ||
               before?.plan.options.sizeM !== plan.options.sizeM;
             if (reframe) requestAnimationFrame(() => aim('overview', plan, city));
@@ -305,12 +371,15 @@ function GenerationLab() {
 
   // Everything but the light, the trees and the layers makes a new town. A slider waits until it
   // rests for 250 ms; a menu, switch or button builds at once.
-  const townKey = JSON.stringify({
-    ...settings,
-    light: undefined,
-    trees: undefined,
-    layers: undefined,
-  });
+  // A reference area in the view stays there while the parameters change (TASK-564).
+  const townKey = settings.reference
+    ? JSON.stringify({ reference: settings.reference })
+    : JSON.stringify({
+        ...settings,
+        light: undefined,
+        trees: undefined,
+        layers: undefined,
+      });
   const pending = builtKey !== townKey;
   useEffect(() => {
     const active = document.activeElement;
@@ -328,7 +397,11 @@ function GenerationLab() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [townKey]);
 
-  const shapes = useMemo(() => (result ? planShapes(result.plan, result.city) : null), [result]);
+  const shapes = useMemo(
+    () => (result && !shown ? planShapes(result.plan, result.city) : null),
+    [result, shown],
+  );
+  const measured = useMeasure(settings);
 
   const copy = () => {
     const url = `${location.origin}${location.pathname}${settingsQuery(settings)}`;
@@ -359,7 +432,11 @@ function GenerationLab() {
             { value: 'overview', label: 'Overview' },
             { value: 'top', label: 'Top' },
           ]}
-          onChange={(preset) => aim(preset, result?.plan ?? null, result?.city ?? null)}
+          onChange={(preset) =>
+            shown
+              ? aimReference(preset, shown.area, shown.city)
+              : aim(preset, result?.plan ?? null, result?.city ?? null)
+          }
         />
         <SegmentedControl
           label="Light"
@@ -403,7 +480,12 @@ function GenerationLab() {
             selected={picked}
             onPick={setPicked}
           />
-          <Legend layers={settings.layers} />
+          {!shown && <Legend layers={settings.layers} />}
+          {shown && (
+            <div className="genlab-attribution">
+              {shortPlace(shown.area)}: {REFERENCE_ATTRIBUTION}
+            </div>
+          )}
           <LoadingScreen />
           {opening && <div className="lab-cover" />}
           {pending && <div className="lab-pending">Updating</div>}
@@ -414,7 +496,16 @@ function GenerationLab() {
           )}
         </main>
         <aside className="lab-results" aria-label="What the rules made" aria-busy={pending}>
-          {result && <Report plan={result.plan} picked={picked} onClear={() => setPicked(null)} />}
+          <FingerprintPanel
+            morphology={settings.morphology}
+            measured={measured}
+            reference={shown?.area ?? null}
+          />
+          {shown ? (
+            <ReferenceNote area={shown.area} />
+          ) : (
+            result && <Report plan={result.plan} picked={picked} onClear={() => setPicked(null)} />
+          )}
         </aside>
       </div>
     </div>
@@ -491,6 +582,20 @@ function Controls({ settings, patch }: { settings: GenSettings; patch: Patch }) 
           step={50}
           unit=" m"
           onChange={(sizeM) => patch((s) => ({ ...s, sizeM }))}
+        />
+      </Group>
+      <Group title="Reference" note="Real OSM, the same view">
+        <Choice
+          label="Show"
+          value={settings.reference ?? ''}
+          options={[
+            { value: '', label: 'Generated town' },
+            ...referencesOf(settings.morphology).map((a) => ({
+              value: a.id,
+              label: shortPlace(a),
+            })),
+          ]}
+          onChange={(id) => patch((s) => ({ ...s, reference: id || null }))}
         />
       </Group>
       <Group title="Streets, plots and buildings">
@@ -597,6 +702,176 @@ function StyleControls({
         );
       })}
     </Group>
+  );
+}
+
+// ---- Fingerprint (TASK-564) -------------------------------------------------------------------
+
+interface Measured {
+  /** The generate options the fingerprint is of; it is current when they are the settings'. */
+  key: string;
+  fingerprint: Fingerprint | null;
+  error: string | null;
+  pending: boolean;
+}
+
+/** The town's fingerprint (TASK-562), measured in a worker once the settings rest for 400 ms:
+ *  the same town regenerated there, so a reference in the view does not stop it. */
+function useMeasure(settings: GenSettings): Measured {
+  const options = generateOptions(settings);
+  const key = JSON.stringify({ ...options, styleSeed: undefined, styleWeights: undefined });
+  const [done, setDone] = useState<Omit<Measured, 'pending'> | null>(null);
+  const worker = useRef<Worker | null>(null);
+  const asked = useRef<{ id: number; key: string } | null>(null);
+  useEffect(() => {
+    const started = new Worker(new URL('./measure-worker.ts', import.meta.url), {
+      type: 'module',
+    });
+    started.onmessage = (event: MessageEvent<MeasureReply>) => {
+      const reply = event.data;
+      if (reply.id !== asked.current?.id) return;
+      setDone({
+        key: asked.current.key,
+        fingerprint: reply.ok ? reply.fingerprint : null,
+        error: reply.ok ? null : reply.message,
+      });
+    };
+    worker.current = started;
+    return () => started.terminate();
+  }, []);
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      const id = (asked.current?.id ?? 0) + 1;
+      asked.current = { id, key };
+      const request: MeasureRequest = { id, options };
+      worker.current?.postMessage(request);
+    }, 400);
+    return () => clearTimeout(timer);
+    // The options matter through their key alone.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key]);
+  return {
+    key,
+    fingerprint: done?.fingerprint ?? null,
+    error: done?.error ?? null,
+    pending: done?.key !== key,
+  };
+}
+
+const METRIC_INFO = new Map(TARGET_METRICS.map((m) => [m.key, m]));
+
+/** A measure's value for the table: shares to two places, areas whole, the rest to one. */
+function shown(key: string, value: number | null): string {
+  if (value === null) return 'none';
+  const m = METRIC_INFO.get(key);
+  if (m?.share) return value.toFixed(2);
+  if (Math.abs(value) >= 100) return Math.round(value).toLocaleString('en');
+  return value.toFixed(1);
+}
+
+function FingerprintPanel({
+  morphology,
+  measured,
+  reference,
+}: {
+  morphology: Morphology['id'];
+  measured: Measured;
+  reference: ReferenceArea | null;
+}) {
+  const targets = targetsOf(morphology);
+  const check: Comparison | null = useMemo(
+    () =>
+      measured.fingerprint && targets ? compareFingerprint(measured.fingerprint, targets) : null,
+    [measured.fingerprint, targets],
+  );
+  const refPrint = reference ? referenceFingerprint(reference.id) : null;
+  if (!targets) return null;
+  const core = check?.metrics.filter((m) => CORE_METRICS.includes(m.key)) ?? [];
+  return (
+    <section className="genlab-fingerprint" aria-label="Fingerprint" aria-busy={measured.pending}>
+      <div className="panel-head">
+        <span className="ui-label">Against the references</span>
+        {measured.pending && <span className="genlab-muted">Measuring</span>}
+      </div>
+      {measured.error && <p className="genlab-muted">{measured.error}</p>}
+      {check && (
+        <p className={`genlab-verdict ${gatePasses(check) ? 'is-pass' : 'is-fail'}`}>
+          {check.passed} of {check.checked} in range, core {core.filter((m) => m.pass).length} of{' '}
+          {core.length}: {gatePasses(check) ? 'passes' : 'fails'} the gate
+        </p>
+      )}
+      <table className="genlab-metrics">
+        <thead>
+          <tr>
+            <th scope="col">Measure</th>
+            <th scope="col">Town</th>
+            <th scope="col">Range</th>
+            {refPrint && <th scope="col">{shortPlace(reference!).split(', ')[0]}</th>}
+            <th scope="col" aria-label="In range" />
+          </tr>
+        </thead>
+        <tbody>
+          {TARGET_METRICS.filter((m) => targets[m.key]).map((m) => {
+            const t = targets[m.key]!;
+            const row = check?.metrics.find((x) => x.key === m.key);
+            const isCore = CORE_METRICS.includes(m.key);
+            return (
+              <tr
+                key={m.key}
+                className={t.unreliable ? 'is-unchecked' : row && !row.pass ? 'is-fail' : undefined}
+              >
+                <th scope="row" title={`${m.key} (${m.unit})`}>
+                  {m.label}
+                  {isCore && <abbr title="Core: every core measure must be in range">*</abbr>}
+                </th>
+                <td className="genlab-town">{row ? shown(m.key, row.value) : '…'}</td>
+                <td>
+                  {shown(m.key, t.lo)} to {shown(m.key, t.hi)}
+                </td>
+                {refPrint && <td>{shown(m.key, readMetric(refPrint, m.key))}</td>}
+                <td className="genlab-mark">
+                  {t.unreliable ? (
+                    <abbr title={`Not checked: ${t.unreliable}`}>n/a</abbr>
+                  ) : row ? (
+                    row.pass ? (
+                      '✓'
+                    ) : (
+                      '✗'
+                    )
+                  ) : (
+                    ''
+                  )}
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+      <p className="genlab-muted">
+        Ranges: the references&apos; own values widened (TASK-562); the gate wants 85 % of them and
+        every starred one (TASK-564). Measured over the town&apos;s square, as
+        dev/reference/gate.ts.
+      </p>
+    </section>
+  );
+}
+
+function ReferenceNote({ area }: { area: ReferenceArea }) {
+  return (
+    <div className="lab-report">
+      <div className="panel-head">
+        <span className="ui-label">Reference area</span>
+      </div>
+      <div className="lab-report-body">
+        <h4 className="section-label">{shortPlace(area)}</h4>
+        <dl className="lab-facts">
+          <Row term="Place">{area.place}</Row>
+          <Row term="Square">{area.sizeM} m</Row>
+        </dl>
+        <p className="genlab-muted">{area.notes}</p>
+        <p className="genlab-muted">{REFERENCE_ATTRIBUTION}</p>
+      </div>
+    </div>
   );
 }
 

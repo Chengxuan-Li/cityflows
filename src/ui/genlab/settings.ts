@@ -7,6 +7,7 @@ import {
   type Params,
   type StyleOverrides,
 } from '../../citygen/morphology/types';
+import { referencesOf } from './reference';
 
 // TASK-556: the Generation lab's settings and their address, `?lab=generation&s=<base64url JSON>`
 // of what differs from the defaults, read back field by field against the defaults (an address
@@ -28,6 +29,8 @@ export interface GenSettings {
   layers: Record<Layer, boolean>;
   light: (typeof LIGHTS)[number];
   trees: boolean;
+  /** A reference area of the morphology shown in the view in place of the town (TASK-564). */
+  reference: string | null;
 }
 
 export const builtIds = builtMorphologies().map((m) => m.id);
@@ -49,11 +52,19 @@ export const defaultSettings: GenSettings = {
   },
   light: 'day',
   trees: true,
+  reference: null,
 };
 
 /** Settings for another morphology: its own size, defaults and styles; the rest kept. */
 export function withMorphology(s: GenSettings, morphology: MorphologyId): GenSettings {
-  return { ...s, morphology, sizeM: morphologyOf(morphology).sizeM, params: {}, styles: {} };
+  return {
+    ...s,
+    morphology,
+    sizeM: morphologyOf(morphology).sizeM,
+    params: {},
+    styles: {},
+    reference: null,
+  };
 }
 
 /** The options of `generate` for these settings. */
@@ -155,6 +166,9 @@ export function parseSettings(value: unknown): GenSettings {
       ? (v.light as GenSettings['light'])
       : base.light,
     trees: typeof v.trees === 'boolean' ? v.trees : base.trees,
+    reference: referencesOf(morphology).some((a) => a.id === v.reference)
+      ? (v.reference as string)
+      : null,
   };
 }
 

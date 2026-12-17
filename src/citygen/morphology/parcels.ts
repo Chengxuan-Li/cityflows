@@ -9,6 +9,7 @@ import {
   dot,
   isSimple,
   left,
+  lerp,
   meet,
   minWidth,
   orientedBox,
@@ -45,6 +46,8 @@ import type { Block, Plot, StreetRole, Subdivision } from './types';
 export const MIN_PLOT_WIDTH_M = 3.5;
 /** Overlap below this is rounding: plots share their sides. */
 const OVERLAP_M2 = 0.05;
+/** A capped corner plot's fronts, at most this share of the depth (`capCorners`). */
+const CAP = 0.6;
 /** Depths tried: the asked one, then smaller. */
 const DEPTH_STEPS = [1, 0.9, 0.8, 0.7, 0.6, 0.5];
 
@@ -74,14 +77,25 @@ export function subdivide(block: Block, rule: Subdivision, random: Random): Parc
   for (const step of DEPTH_STEPS) {
     const depth = rule.depth * step;
     const draw = random.derive(step);
-    const drafts = perimeter(block, depth, rule.frontage, rule.fronting, draw);
+    const drafts = perimeter(
+      block,
+      depth,
+      rule.frontage,
+      rule.fronting,
+      draw,
+      rule.joined,
+      rule.capCorners,
+    );
     if (!drafts) continue;
     const { kept, dropped } = keepClean(drafts.plots, tris);
     const area = kept.reduce((s, p) => s + signedArea(p.ring), 0);
-    if (!dropped) return { plots: kept, yard: drafts.yard, depth };
-    if (area > bestArea) {
+    // The first depth that drops no plot; with `fullest` (TASK-564), the depth whose kept plots
+    // cover the most of the lot, a dropped plot or two (a gap in the row) against a shallow
+    // block all round.
+    if (!dropped && !rule.fullest) return { plots: kept, yard: drafts.yard, depth };
+    if (area > bestArea + (rule.fullest ? 1 : 0)) {
       bestArea = area;
-      best = { plots: kept, yard: null, depth };
+      best = { plots: kept, yard: dropped ? null : drafts.yard, depth };
     }
   }
   return best ?? { plots: [], yard: null, depth: 0 };
@@ -142,6 +156,8 @@ function perimeter(
   frontage: readonly [number, number],
   fronting: readonly StreetRole[],
   random: Random,
+  joined?: Joined,
+  capCorners = false,
 ): { plots: PlotDraft[]; yard: Point[] | null } | null {
   const lot = block.lot!;
   const n = lot.length;
@@ -213,9 +229,23 @@ function perimeter(
     }
     if (next.chamfer || prev.chamfer) continue;
     if (!prev.front || !next.front || soft(i) || cross(prev.u, next.u) <= 0) continue;
-    const inner = back[i]!;
-    const a = foot(inner, prev),
+    let inner = back[i]!;
+    let a = foot(inner, prev),
       c = foot(inner, next);
+    // TASK-564: at an acute corner the back lines meet far inside, and the corner plot would
+    // be a long wedge narrowing to a point. Capped, its two fronts are at most `CAP` of the depth and
+    // its back is where the cuts square to them meet (on the corner's bisector): a short kite,
+    // the runs beside it deepening from there.
+    const reach = dot(sub(lot[i]!, inner), prev.u);
+    if (capCorners && (!a || !c || reach > CAP * depth)) {
+      const s = Math.min(CAP * depth, prev.length - 1, next.length - 1);
+      const x =
+        s > 2 ? meet(add(lot[i]!, prev.u, -s), prev.n, add(lot[i]!, next.u, s), next.n) : null;
+      if (!x) continue;
+      a = add(lot[i]!, prev.u, -s);
+      c = add(lot[i]!, next.u, s);
+      inner = x;
+    }
     if (!a || !c) continue;
     plots.push({
       ring: cleanRing([a, lot[i]!, c, inner]),
@@ -255,7 +285,7 @@ function perimeter(
     for (const share of [1, 0.75, 0.5, 0.35]) {
       const d = depth * share;
       const backs = [start.back, ...run.slice(1).map((i) => backAt(i, i - 1, i, d)), end.back];
-      if (untangle(front, backs, d) < 0) continue;
+      if (untangle(front, backs, d, capCorners) < 0) continue;
       const fans = front.some((f, j) => {
         if (j + 1 >= front.length) return false;
         const l = dist(f, front[j + 1]!);
@@ -268,7 +298,7 @@ function perimeter(
       fallback ??= backs;
     }
     const backs = chosen ?? fallback;
-    if (backs) plots.push(...cutRun(front, backs, roles, depth, frontage, random));
+    if (backs) plots.push(...cutRun(front, backs, roles, depth, frontage, random, joined));
   }
 
   // The yard: the back points round the block, where every side fronts.
@@ -291,7 +321,9 @@ function perimeter(
  * the plots there narrow to a point at the back. The number of folds; -1 where the run cannot
  * be folded.
  */
-function untangle(front: Point[], backs: Point[], depth: number): number {
+/** `repair` (with `capCorners`, TASK-564): end folds move every neighbour behind at once, and a
+ * reversed piece between neighbours in line closes at its middle; without it, as before. */
+function untangle(front: Point[], backs: Point[], depth: number, repair = false): number {
   const lineOf = (j: number) => {
     const u = unit(sub(front[j + 1]!, front[j]!));
     return { at: add(front[j]!, left(u), depth), u };
@@ -305,24 +337,47 @@ function untangle(front: Point[], backs: Point[], depth: number): number {
         break;
       }
     if (j < 0) return folds;
-    // At an end of the run the end's back point stays and its neighbour comes to it.
+    // At an end of the run the end's back point stays and its neighbours come to it: all of
+    // those whose back lies behind it (TASK-564; one at a time, two ends can trade a reversal
+    // back and forth until the guard gives up).
+    const last = front.length - 1;
     if (j === 0) {
-      backs[1] = backs[0]!;
+      let m = 1;
+      while (
+        repair &&
+        m + 1 < last &&
+        dot(sub(backs[m + 1]!, backs[0]!), sub(front[m + 1]!, front[m]!)) < 0
+      )
+        m++;
+      for (let k = 1; k <= m; k++) backs[k] = backs[0]!;
       continue;
     }
     if (j + 2 >= front.length) {
-      backs[j] = backs[j + 1]!;
+      let m = j;
+      while (
+        repair &&
+        m - 1 > 0 &&
+        dot(sub(backs[last]!, backs[m - 1]!), sub(front[m]!, front[m - 1]!)) < 0
+      )
+        m--;
+      for (let k = m; k < last; k++) backs[k] = backs[last]!;
       continue;
     }
     const a = lineOf(j - 1),
       b = lineOf(j + 1);
-    const x = meet(a.at, a.u, b.at, b.u);
+    // Neighbours in line (a sliver of a side between two straight pieces, TASK-564): the
+    // reversed piece closes up at its middle.
+    const x =
+      meet(a.at, a.u, b.at, b.u) ??
+      (repair && Math.abs(cross(a.u, b.u)) < 1e-6 ? lerp(backs[j]!, backs[j + 1]!, 0.5) : null);
     if (!x) return -1;
     backs[j] = x;
     backs[j + 1] = x;
   }
   return -1;
 }
+
+type Joined = Extract<Subdivision, { kind: 'perimeter' }>['joined'];
 
 const scaleTo = (v: Point, l: number): Point => ({ x: v.x / l, y: v.y / l });
 
@@ -334,6 +389,7 @@ function cutRun(
   depth: number,
   [fmin, fmax]: readonly [number, number],
   random: Random,
+  joined?: Joined,
 ): PlotDraft[] {
   const cum = [0];
   for (let j = 1; j < front.length; j++) cum.push(cum[j - 1]! + dist(front[j - 1]!, front[j]!));
@@ -343,6 +399,8 @@ function cutRun(
   let at = 0;
   while (total - at > fmax) {
     let w = random.uniform(fmin, fmax);
+    // Only a rule with joined plots draws for them, so that other rules' plots stay as they were.
+    if (joined && random.next() < joined.share) w *= random.uniform(joined.wide[0], joined.wide[1]);
     if (total - at - w < fmin) {
       if ((total - at) / 2 < fmin) break;
       w = (total - at) / 2;

@@ -3,7 +3,12 @@ import { existsSync, readFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
 import { fingerprintXml, type Fingerprint } from '../../src/importers/reference/fingerprint';
-import { TARGET_METRICS, targetRanges, type Targets } from '../../src/importers/reference/targets';
+import {
+  TARGET_METRICS,
+  targetRanges,
+  UNRELIABLE_METRICS,
+  type Targets,
+} from '../../src/importers/reference/targets';
 
 // TASK-562: the reference library (fixtures/reference): the manifest is whole, each file is the
 // one fetched, and the stored fingerprints, quality notes and target ranges are what the current
@@ -83,7 +88,8 @@ describe('T562 reference library', () => {
       const refs = Object.fromEntries(
         manifest.areas.filter((a) => a.morphology === m).map((a) => [a.id, fingerprints[a.id]!]),
       );
-      expect(targets[m]).toEqual(targetRanges(refs));
+      // With the measures marked unreliable for the morphology (TASK-564).
+      expect(targets[m]).toEqual(targetRanges(refs, UNRELIABLE_METRICS[m]));
       // Every measure has a target but storeys, which needs mapped levels or heights.
       const missing = TARGET_METRICS.filter((t) => !targets[m]![t.key]).map((t) => t.key);
       expect(missing.filter((k) => k !== 'building.storeys.p50')).toEqual([]);

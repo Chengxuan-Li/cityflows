@@ -20,6 +20,7 @@ import {
 import {
   Clearance,
   drives,
+  ENTRANCE_CLEAR_M,
   fitRect,
   gardenBands,
   Index,
@@ -102,7 +103,14 @@ interface Site {
   bands: Map<number, GardenBand[]>;
   /** TASK-560's kerb bands: the outer edge of each street side's bays from the centre line, by
    * `${street}|${side}` (1 left of the node order, -1 right). */
-  kerbOuter: Map<string, number>;
+  kerbOuter: Map<
+    string,
+    number
+  >; /** Where the importer will make an entrance (a drive's or a garage's way onto its street) and
+   * how far round it the renderer keeps crowns off: the carriageway's width and
+   * `ENTRANCE_CLEAR_M`, from the entrance on its lane, which may lie up to half the carriageway
+   * off the centre line (TASK-564). */
+  entrances: Index<{ at: Point; radius: number }>;
 }
 
 const sites = new WeakMap<Layout, Site>();
@@ -175,12 +183,63 @@ function site(ctx: Context, layout: Layout): Site {
   const lots = new Index<Point[]>();
   for (const b of layout.blocks) if (b.lot) lots.add(b.lot, boxOf(b.lot));
   const driven = new Index<Point[]>();
-  // TASK-558: a works or depot (its yard gate) is driven into as a garage is.
-  for (const b of layout.buildings)
-    if (b.role === 'garage' || b.role === 'works') driven.add(b.ring, boxOf(b.ring));
+  // Buildings driven into: a garage, and a works or depot through its yard gate (TASK-558).
+  const drivenInto = layout.buildings.filter((b) => b.role === 'garage' || b.role === 'works');
+  for (const b of drivenInto) driven.add(b.ring, boxOf(b.ring));
   for (const p of parking) {
     if (p.form !== 'underground' && !p.kerb) driven.add(p.ring, boxOf(p.ring));
     for (const st of p.structures ?? []) driven.add(st.ring, boxOf(st.ring));
+  }
+  const entrances = new Index<{ at: Point; radius: number }>();
+  const entrance = (at: Point, street: number) => {
+    const kerb = kerbM(streets[street]!.role);
+    const radius = kerb + 2 * kerb + ENTRANCE_CLEAR_M;
+    entrances.add({ at, radius }, { minX: at.x, minY: at.y, maxX: at.x, maxY: at.y });
+  };
+  // The street nearest a point, and the point on it.
+  const onStreet = (q: Point, within = 40): [Point, number] | null => {
+    let best: [Point, number] | null = null,
+      bestD = within;
+    for (const [i, st] of streets.entries())
+      for (let k = 1; k < st.nodes.length; k++) {
+        const a = points[st.nodes[k - 1]!]!,
+          b = points[st.nodes[k]!]!;
+        const ab = sub(b, a),
+          l2 = ab.x * ab.x + ab.y * ab.y;
+        if (l2 === 0) continue;
+        const t = Math.max(0, Math.min(1, ((q.x - a.x) * ab.x + (q.y - a.y) * ab.y) / l2));
+        const at = add(a, ab, t);
+        const d = dist(q, at);
+        if (d < bestD) [best, bestD] = [[at, i], d];
+      }
+    return best;
+  };
+  for (const p of parking) {
+    if (p.kerb) continue;
+    if (p.drive) entrance(points[p.drive.mouth]!, p.drive.street);
+    if (p.access) entrance(p.access.mouth, p.access.street);
+  }
+  // One rule for every building driven into (`drivenInto`): besides the drive's strip before it
+  // (`driven`, in `streetTrees`), the clearance round its way onto the nearest street, as the
+  // importer joins a garage there (TASK-102) and the renderer clears round it.
+  for (const b of drivenInto) {
+    const hit = onStreet(centroid(b.ring));
+    if (hit) entrance(hit[0], hit[1]);
+  }
+  // The homes and workplaces of a block: the importer gathers a block's buildings into one place
+  // and joins it to the lane nearest their centre (importers/osm/buildings.ts, `buildingConnector`).
+  const blockOf = new Map(layout.plots.map((p) => [p.id, p.block]));
+  const centres = new Map<number, { x: number; y: number; n: number }>();
+  for (const b of layout.buildings) {
+    const block = blockOf.get(b.plot);
+    if (block === undefined || b.role === 'garage') continue;
+    const c = centroid(b.ring),
+      acc = centres.get(block) ?? { x: 0, y: 0, n: 0 };
+    centres.set(block, { x: acc.x + c.x, y: acc.y + c.y, n: acc.n + 1 });
+  }
+  for (const { x, y, n } of centres.values()) {
+    const hit = onStreet({ x: x / n, y: y / n }, 400);
+    if (hit) entrance(hit[0], hit[1]);
   }
   const s: Site = {
     profile: profileOf(ctx.options.morphology, ctx.params),
@@ -191,6 +250,7 @@ function site(ctx: Context, layout: Layout): Site {
     half: ctx.sizeM / 2 + 30,
     bands: new Map(),
     kerbOuter,
+    entrances,
   };
   sites.set(layout, s);
   return s;
@@ -353,6 +413,8 @@ function streetTrees(ctx: Context, layout: Layout): Green[] {
             const edge = add(p, n, side * clearance);
             const behind = add(edge, n, side * 15);
             if (s.driven.near(edge, 16).some((g) => ringSegment(g, edge, behind) < r + 1)) continue;
+            // Nor where the renderer clears round an entrance (TASK-564).
+            if (s.entrances.near(q, 40).some((e) => dist(q, e.at) < e.radius + r)) continue;
             if (!s.clearance.clear(q, r)) continue;
             s.clearance.tree(q, r);
             green.points!.push(q);
