@@ -151,7 +151,7 @@ export const ukPostwar: Morphology = {
     { key: 'loopDepth', label: 'Crescent depth', min: 40, max: 120, step: 5, unit: ' m' },
     { key: 'closeLength', label: 'Close length up to', min: 40, max: 160, step: 5, unit: ' m' },
     { key: 'closeGap', label: 'Gap between streets', min: 20, max: 60, step: 1, unit: ' m' },
-    { key: 'closeSpacing', label: 'Close spacing', min: 60, max: 200, step: 5, unit: ' m' },
+    { key: 'closeSpacing', label: 'Close spacing', min: 40, max: 200, step: 5, unit: ' m' },
     { key: 'highRiseShare', label: 'High-rise superblocks', min: 0, max: 1, step: 0.05 },
     { key: 'towerShare', label: 'Towers among high-rise', min: 0, max: 1, step: 0.05 },
     { key: 'slabLength', label: 'Slab length', min: 30, max: 120, step: 5, unit: ' m' },

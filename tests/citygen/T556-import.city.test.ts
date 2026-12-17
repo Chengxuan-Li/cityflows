@@ -21,7 +21,9 @@ test.each(builtMorphologies().map((m) => m.id))(
       (f) => f.kind === 'area' && f.class === 'building',
     );
     expect(buildings.length).toBe(g.buildings.length);
-    expect(result.city.drivingSide).toBe('right');
+    // TASK-559: a morphology placed in Britain (the Japanese one too: Japan drives on the left
+    // and has no origin of its own) drives on the left.
+    expect(result.city.drivingSide).toBe(morphologyOf(id).country === 'gb' ? 'left' : 'right');
     if (g.parking.some((p) => p.form === 'surface-lot'))
       expect(Object.keys(result.city.parking ?? {}).length).toBeGreaterThan(0);
   },
