@@ -140,7 +140,8 @@ export type BuildingRole =
   | 'mall'
   | 'tower'
   | 'slab'
-  | 'shrine';
+  | 'shrine'
+  | 'works';
 
 export interface Footprint {
   id: number;
