@@ -1,3 +1,4 @@
+import { PARKING_PRESETS } from './parking-presets';
 import { attached, type Draft } from './footprints';
 import {
   add,
@@ -763,7 +764,7 @@ export const superblock: Morphology = {
         ? microFootprints(ctx, plot, block)
         : superillaFootprints(ctx, plot, block);
     },
-    parking: ['underground'],
+    ...PARKING_PRESETS.superblock,
     greenery: ['park', 'courtyard', 'street-trees', 'yard-trees'],
   },
 };

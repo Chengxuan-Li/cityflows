@@ -1,3 +1,4 @@
+import { PARKING_PRESETS } from './parking-presets';
 import type { Draft } from './footprints';
 import { dist, inside, orientedBox, type Point } from './geometry';
 import {
@@ -599,7 +600,7 @@ export const gated: Morphology = {
         ? innerFootprints(ctx, plot, block)
         : stripFootprints(ctx, plot, block);
     },
-    parking: ['underground'],
+    ...PARKING_PRESETS.gated,
     greenery: ['garden', 'street-trees', 'yard-trees'],
   },
 };

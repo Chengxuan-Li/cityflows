@@ -37,7 +37,9 @@ test.each(CASES)(
     const buildings = (result.city.context?.features ?? []).filter(
       (f) => f.kind === 'area' && f.class === 'building',
     );
-    expect(buildings.length).toBe(g.buildings.length);
+    // TASK-560: and the car parks' own buildings (garage rows, multistorey car parks).
+    const structures = g.parking.reduce((n, p) => n + (p.structures?.length ?? 0), 0);
+    expect(buildings.length).toBe(g.buildings.length + structures);
     expect(result.city.drivingSide).toBe('right');
   },
   limit(60_000),
