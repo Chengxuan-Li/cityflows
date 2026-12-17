@@ -78,7 +78,7 @@ coverage, attached share)
 
 | Morphology / preset | Before (b5aa4153) | After |
 | --- | --- | --- |
-| Superilla vs Barcelona | 10/21, 10/21; core fails block area, junctions, plot area, footprint | 19/21, 20/21 (18/21, 19/21 after TASK-561's street trees); core all pass (fails: dead-end share 0.060 < 0.063 on s1, courtyard blocks 0.28 / 0.27 < 0.285: a dead-end block's courtyard opens onto its passatge; trees after TASK-561) |
+| Superilla vs Barcelona | 10/21, 10/21; core fails block area, junctions, plot area, footprint | 18/21, 19/21 (19/21, 20/21 before TASK-561's street trees); core all pass (fails: dead-end share 0.060 < 0.063 on s1, courtyard blocks 0.28 / 0.27 < 0.285: a dead-end block's courtyard opens onto its passatge; trees 360-380 a km² after TASK-561, see Parked) |
 | Microdistrict vs Moscow | 11/21, 11/21; core fails block area, junctions, footprint | 19/21, 19/21; core all pass (fails: four-way share 0.14, trees) |
 | Asian estate default vs Singapore | 9/21, 9/21 (xiaoqu default); every core measure failed (HDB preset 8/21) | 18/21, 18/21; core all pass (fails: orientation order 0.996 > 0.977, plot depth 36 < 41, trees) |
 
@@ -138,10 +138,19 @@ Parked (≥ 2 runs, not this task's geometry, or two attempts made):
 - Fences and walls round an estate (`barrier=fence`), pools and landscape decks (greenery forms), `access=private`
   and `oneway` tags for estate roads and carriageways (`network.ts`), per-role storeys for non-main roles (a
   microdistrict's slab levels come from its style, not the storeys sliders).
-- Street trees on the superilla's calmed streets (TASK-561): a calmed street keeps the lane's 4 m lot line while its
-  facades stand on the old 10.5 m building line, so the strip between is plot, not street, and TASK-561 plants
-  none there; superilla trees fell from about 1,240 to 360-380 a km² (target 1,172-3,232; seeds 1 and 2 still
-  18/21 and 19/21, core all pass). Fix: the calmed street keeps its old clearance as street ground.
+- Street trees in the superilla after TASK-561 (lead asked for one attempt in `superblock.ts`; parked, the cause
+  is in TASK-561's files). Superilla trees fell from about 1,240 to 360-380 a km² (target 1,172-3,232; seeds 1
+  and 2 18/21 and 19/21, core all pass). Seed 1 counted by street: collectors 4.8 km, 341 trees planted and
+  1,399 refused by the clearance check; passatges (`street`, 2.2 km) and calmed streets (`lane`, 6.4 km) none.
+  Causes, all in `greenery.ts` / `greenery-species.ts`: the superblock profile's roles (`ALL_STREETS`) leave out
+  `street`, so passatges get none; `streetTrees` skips every role without a sidewalk (`lane`, living
+  streets) before it looks at the lot, so moving the calmed street's lot line back to 10.5 m would plant
+  nothing; on the collectors the crown is sized to reach the lot line (`rMax`) but the building margin (0.5 m)
+  then refuses it where facades stand on the lot line, as the Eixample's do, and each passatge mouth's node
+  clears 15.5 m. Tried here: the calmed streets as `street` (sidewalks): no change (382 and 364 a km²), so
+  kept as living streets. Fix for TASK-561's owner: plant living streets where the building line leaves room
+  (from the facades, not the role's clearance), add `street` to the superblock profile's roles, and size the
+  crown to the lot line less the building margin.
 - `generate.ts` tags every dead end `highway=turning_circle`; a passatge ends plainly, so it should carry no tag
   (no importer reads it today, so nothing is drawn).
 
