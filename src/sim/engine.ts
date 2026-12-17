@@ -164,6 +164,7 @@ function createRun({
     createRouteProvider({
       laneChangeDistanceM: params.laneChangeDistanceM,
       checkSkips: debugSkips,
+      ...(params.router === 'overlay' && { overlay: {} }),
     });
   const observedCosts = createLinkCosts(compiled, params, scenario.startS);
   const costs = linkCosts ?? observedCosts.costs;

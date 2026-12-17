@@ -38,6 +38,8 @@ export function createRerouter(
   costs: LinkCosts,
   debugSkips = false,
 ) {
+  // Traffic cells (phase 1): the overlay router weighs a route as its own routes are weighed.
+  const remaining = provider.remainingCost ?? remainingRouteCost;
   const replans = new Uint32Array(vehicles.count);
   const nextCheck = new Float64Array(vehicles.count).fill(Infinity);
   // Min-heap of pending checks keyed by (nextCheck, id). A vehicle holds at most one entry
@@ -138,8 +140,7 @@ export function createRerouter(
           !edit.invalid &&
           (sameRoads(result.route.roads, route, step) ||
             result.route.costS >=
-              (1 - params.rerouteHysteresis) *
-                remainingRouteCost(compiled, costs, request, route, step))
+              (1 - params.rerouteHysteresis) * remaining(compiled, costs, request, route, step))
         )
           continue;
         vehicles.route[id] = result.route;
@@ -189,8 +190,7 @@ export function createRerouter(
         // TASK-251: a route switches only below this cost, so the provider may stop after its
         // road search when that already costs as much.
         const boundS =
-          (1 - params.rerouteHysteresis) *
-          remainingRouteCost(compiled, costs, request, route, step);
+          (1 - params.rerouteHysteresis) * remaining(compiled, costs, request, route, step);
         const result = provider.route(compiled, costs, request, boundS);
         if (!result.ok) {
           if (debugSkips && result.reason === 'above_bound') {

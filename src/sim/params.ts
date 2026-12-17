@@ -46,4 +46,5 @@ export const DEFAULT_SIM_PARAMS: SimParams = {
   trains: 'timetable',
   farField: 'micro',
   multiRate: 'off',
+  router: 'search',
 };

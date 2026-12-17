@@ -82,4 +82,8 @@ export interface SimParams {
    * roads round the opening walk detail every second step, 0.2 s at a time; `'off'`, every car
    * every step. Places without a walk detail are always `'off'`. */
   multiRate: 'off' | 'core';
+  /** Traffic cells (phase 1): the road search of every route, A* over the road graph
+   * (`'search'`) or over the cells' tables (`'overlay'`, src/routing/overlay.ts), which finds
+   * routes of the same least cost without noise and draws one noise factor per cell it crosses. */
+  router: 'search' | 'overlay';
 }

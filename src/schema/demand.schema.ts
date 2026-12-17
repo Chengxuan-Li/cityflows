@@ -165,6 +165,7 @@ export const simParamsSchema = z
     trains: z.enum(['timetable', 'stateful']),
     farField: z.enum(['micro', 'meso']),
     multiRate: z.enum(['off', 'core']),
+    router: z.enum(['search', 'overlay']),
   })
   .partial() satisfies z.ZodType<Partial<SimParams>>;
 
