@@ -1257,6 +1257,10 @@ declare global {
       capture3D?: () => Promise<string[]>;
       view3D?: () => { centre: Vec2; zoom: number; pitch: number; bearing: number } | null;
       setView3D?: (centre: Vec2, zoom: number, pitch?: number, bearing?: number) => void;
+      /** TASK-562: the 2D map at `zoom` pixels a metre, centred on `centre`. */
+      setView2D?: (centre: Vec2, zoom: number) => void;
+      /** TASK-562: the 3D view from `eye`, `eyeHeightM` above the ground, at `target`. */
+      lookFrom3D?: (eye: Vec2, eyeHeightM: number, target: Vec2, targetHeightM: number) => void;
       worldToScreen?: (point: Vec2) => Vec2;
       selectionAnchor?: () => Vec2 | null;
       city?: () => Project['city'];
@@ -1276,6 +1280,11 @@ declare global {
       ): Promise<{ xml: string; city: string; cityRounded: string }>;
       /** TASK-461: generate, import and open a city, as the dialog (TASK-464) will. */
       openGenerated(options: GeneratedCityOptions): Promise<void>;
+      /** TASK-562: import OSM XML over `bbox` with its context, as the Generation lab does, and
+       * open it with no residents. */
+      openOsm(xml: string, bbox: [number, number, number, number], name: string): Promise<void>;
+      /** TASK-562: the Model city style with these visual settings. */
+      setModelStyle(fields: Partial<VisualSettings>): Promise<void>;
     };
   }
 }
