@@ -219,7 +219,10 @@ separate change).
 - **Order.** Traffic cells run next. Open decision A (car motion off the main thread, distant cars, ultrawide
   GPU) stays open and waits until cells reach phase 2's result.
 - **Authority.** Contract changes (`src/schema`, `docs/architecture.md`, the archive format) are allowed on
-  local branches. Nothing is pushed and no PR is opened. The owner reviews each phase before the next starts.
+  local branches. Nothing is pushed and no PR is opened. Later the same day the owner said "start 0 and work
+  until 6": phases 0 to 5 run one after another without waiting for review, each reported as it lands, and the
+  work stops before phase 6. The branch is based on `claude/lr-tiles` (7f4f5688), where the region's engine,
+  far field and benches live; `main` has none of them.
 - **Modes.** Cars and buses. A bus in a cell tier is a particle like a car, and its time across the cell adds
   the dwell at its stops in that cell (stop count x the stop's dwell, from the bus model). Its riders board and
   alight at those stops at the times the record implies. Walkers keep their own coarse mode; rail and airside
