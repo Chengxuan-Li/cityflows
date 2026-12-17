@@ -1,7 +1,9 @@
 import type { Draft } from './footprints';
 import { dist, inside, orientedBox, type Point } from './geometry';
 import {
+  articulated,
   bandsAlong,
+  cross4,
   estateNetwork,
   estateOf,
   estates,
@@ -88,8 +90,18 @@ function innerFootprints(ctx: Context, plot: Plot, block: Block): Draft[] {
   const estate = estateOf(estates(ctx, specOf(ctx)), block, p.pitch!);
   const reach = ROLES[ROAD].clearance + 10;
   const club = estate && p.ring !== 1 ? { x: estate.southGate, y: estate.loop.y0 + reach } : null;
+  // Each precinct draws its own: the car park by the north or the south entrance, the point
+  // blocks' size.
+  const own = ctx.random(`precinct:${estate ? `${estate.centre.x},${estate.centre.y}` : plot.id}`);
+  const parkSouth = p.ring === 1 && own.next() < 0.5;
+  const towerSize = Math.round(p.tower! * own.uniform(0.85, 1.15));
   const park =
-    estate && p.carPark === 1 ? { x: estate.northGate, y: estate.loop.y1 - reach } : null;
+    estate && p.carPark === 1
+      ? parkSouth
+        ? { x: estate.southGate, y: estate.loop.y0 + reach }
+        : { x: estate.northGate, y: estate.loop.y1 - reach }
+      : null;
+  estate && p.carPark === 1 ? { x: estate.northGate, y: estate.loop.y1 - reach } : null;
   const setback = p.roadSetback!;
   // Low buildings keep 5 m from the estate road and half the fire spacing.
   const lowGround = inset(
@@ -123,8 +135,8 @@ function innerFootprints(ctx: Context, plot: Plot, block: Block): Draft[] {
   const point = p.ring === 1;
   const rule = point
     ? {
-        length: [p.tower!, p.tower!] as const,
-        depth: p.tower!,
+        length: [towerSize, towerSize] as const,
+        depth: towerSize,
         rowGap: p.towerGap!,
         endGap: p.towerGap!,
       }
@@ -135,12 +147,13 @@ function innerFootprints(ctx: Context, plot: Plot, block: Block): Draft[] {
       .filter((ring) => fits(ring, plot))
       .map((ring) => ({
         plot: plot.id,
-        ring,
+        // A point block is a cross of four wings round its core.
+        ring: point ? cross4(ring, 0.6 * towerSize) : ring,
         role: 'apartments',
         attached: false,
         rules: point
           ? [
-              'Point block inside the ring',
+              'Point block inside the ring, a cross of four wings',
               `${fmt(p.towerGap!)} from the next point block`,
               `${fmt(setback)} from the service road`,
             ]
@@ -182,23 +195,27 @@ function innerFootprints(ctx: Context, plot: Plot, block: Block): Draft[] {
     plot.ring,
     plot.ring.map(() => (point ? 5 : setback)),
   );
-  // Point blocks fill the ground south of the car park, their spacing clear of it.
+  // Point blocks fill the ground beyond the car park, their spacing clear of it.
   if (point && ground)
     for (const d of out) {
-      const top = Math.min(...d.ring.map((q) => q.y)) - p.towerGap!;
-      ground = ground && clipBelow(ground, top);
+      const ys = d.ring.map((q) => q.y);
+      ground =
+        ground &&
+        (parkSouth
+          ? clipSide(ground, Math.max(...ys) + p.towerGap!, false)
+          : clipSide(ground, Math.min(...ys) - p.towerGap!, true));
     }
   // The rows keep their own spacing from the clubhouse and car park.
   return [...out, ...homes(ground, point ? [] : out.map((d) => d.ring))];
 }
 
-/** The part of a ground south of `y`. */
-function clipBelow(ground: Point[], y: number): Point[] | null {
+/** The part of a ground south of `y` (`south`), or north of it. */
+function clipSide(ground: Point[], y: number, south: boolean): Point[] | null {
   const out: Point[] = [];
   for (let k = 0; k < ground.length; k++) {
     const a = ground[k]!,
       b = ground[(k + 1) % ground.length]!;
-    if (a.y <= y) out.push(a);
+    if (south ? a.y <= y : a.y >= y) out.push(a);
     if (a.y < y !== b.y < y) {
       const t = (y - a.y) / (b.y - a.y);
       out.push({ x: a.x + t * (b.x - a.x), y });
@@ -257,7 +274,13 @@ function stripFootprints(ctx: Context, plot: Plot, block: Block): Draft[] {
       },
       random,
     );
-    out.push(...link(blocks, p.blockGap!, p.linked!, () => random.next()));
+    // Articulated as the blocks are: bays 6 m wide and 2.5 m deep about every 12 m.
+    out.push(
+      ...link(blocks, p.blockGap!, p.linked!, () => random.next()).map((d) => ({
+        ...d,
+        ring: articulated(d.ring, 6, 2.5, 12),
+      })),
+    );
   }
   const shopDepth = 12,
     shopSetback = 3;

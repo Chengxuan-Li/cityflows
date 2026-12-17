@@ -198,15 +198,34 @@ describe('slabs, rows and spacings', () => {
     const g = run('superblock', seed, { variant: 1 });
     const slabs = g.buildings.filter((b) => b.role === 'slab').map((b) => b.ring);
     expect(slabs.length).toBeGreaterThan(20);
-    expect(g.buildings.filter((b) => b.role === 'school').length).toBe(4);
-    // Ends 18 m apart; rows 2 × five storeys of 3 m.
+    // Four courts a microdistrict: one the school's, one a park, two of housing.
+    const schools = g.buildings.filter((b) => b.role === 'school');
+    expect(schools.filter((b) => b.rules[0]!.startsWith('The school')).length).toBe(4);
+    expect(g.blocks.filter((b) => b.use === 'park').length).toBe(4);
+    // Ends 18 m apart; rows 2 × five storeys of 3 m, east-west or north-south in each court.
     for (const d of northSouthGaps(slabs)) expect(d).toBeGreaterThan(18 - 0.01);
-    const inner = g.buildings.filter((b) => b.role === 'slab' && b.rules[0]!.includes('south'));
-    for (const d of northSouthGaps(inner.map((b) => b.ring))) expect(d).toBeGreaterThan(30 - 0.01);
-    for (const b of inner) {
+    const rows = g.buildings.filter((b) => b.rules[0]!.startsWith('Long side facing'));
+    const across = g.buildings.filter((b) => b.rules[0]!.startsWith('Long sides'));
+    for (const plot of new Set(rows.map((b) => b.plot))) {
+      const court = rows.filter((b) => b.plot === plot).map((b) => b.ring);
+      for (const d of northSouthGaps(court)) expect(d).toBeGreaterThan(30 - 0.01);
+    }
+    for (const plot of new Set(across.map((b) => b.plot))) {
+      const court = across.filter((b) => b.plot === plot).map((b) => b.ring);
+      for (const d of eastWestGaps(court)) expect(d).toBeGreaterThan(30 - 0.01);
+    }
+    for (const b of rows) {
       const box = boxOf(b.ring);
       expect(box.maxX - box.minX).toBeGreaterThan(box.maxY - box.minY);
     }
+    for (const b of across) {
+      const box = boxOf(b.ring);
+      expect(box.maxY - box.minY).toBeGreaterThan(box.maxX - box.minX);
+    }
+    // At most one tall slab a housing court, in its last row.
+    const tall = g.buildings.filter((b) => b.rules[1]?.startsWith('The tall slab'));
+    expect(tall.length).toBeGreaterThan(0);
+    expect(tall.length).toBeLessThanOrEqual(8);
     // The avenues: two carriageways each, their median left open.
     expect(g.network.streets.filter((s) => s.role === 'collector').length).toBeGreaterThan(8);
     expect(g.blocks.some((b) => b.use === 'none' && b.lot)).toBe(true);

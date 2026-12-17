@@ -70,6 +70,72 @@ export const rect = (
   add(scale(u, a0), n, b1),
 ];
 
+/**
+ * A `rect` outline articulated as a slab block is: bays `recess` deep and `bay` wide along both
+ * long sides, about `pitch` apart, one at each end (lift cores, stairs, the units' projections).
+ * The outline stays inside the rectangle; a ring that is not a four-corner `rect`, or too short
+ * for two bays, is returned as it is.
+ */
+export function articulated(
+  ring: readonly Point[],
+  bay: number,
+  recess: number,
+  pitch: number,
+): Point[] {
+  if (ring.length !== 4) return [...ring];
+  const o = ring[0]!;
+  const L = dist(o, ring[1]!),
+    D = dist(o, ring[3]!);
+  if (L < 2 * bay + 2 || D < 2 * recess + 6) return [...ring];
+  const u = unit(sub(ring[1]!, o)),
+    n = unit(sub(ring[3]!, o));
+  const m = Math.max(1, Math.round((L - bay) / pitch));
+  const step = (L - bay) / m;
+  const at = (s: number, t: number) => add(add(o, u, s), n, t);
+  const bottom: Point[] = [];
+  for (let k = 0; k <= m; k++) {
+    const s0 = k * step,
+      s1 = s0 + bay;
+    if (k > 0) bottom.push(at(s0, recess));
+    bottom.push(at(s0, 0), at(s1, 0));
+    if (k < m) bottom.push(at(s1, recess));
+  }
+  // The far side: the same bays, mirrored, walked back.
+  const top = bottom.map((q) => {
+    const s = dot(sub(q, o), u),
+      t = dot(sub(q, o), n);
+    return at(s, D - t);
+  });
+  return cleanRing([...bottom, ...top.reverse()]);
+}
+
+/** A square `rect` outline as a point block's cross: four arms `arm` wide meeting in the middle. */
+export function cross4(ring: readonly Point[], arm: number): Point[] {
+  if (ring.length !== 4) return [...ring];
+  const o = ring[0]!;
+  const T = Math.min(dist(o, ring[1]!), dist(o, ring[3]!));
+  if (arm >= T - 4) return [...ring];
+  const u = unit(sub(ring[1]!, o)),
+    n = unit(sub(ring[3]!, o));
+  const c0 = (T - arm) / 2,
+    c1 = c0 + arm;
+  const at = (s: number, t: number) => add(add(o, u, s), n, t);
+  return [
+    at(c0, 0),
+    at(c1, 0),
+    at(c1, c0),
+    at(T, c0),
+    at(T, c1),
+    at(c1, c1),
+    at(c1, T),
+    at(c0, T),
+    at(c0, c1),
+    at(0, c1),
+    at(0, c0),
+    at(c0, c0),
+  ];
+}
+
 /** An axis-aligned rectangle (east, north). */
 export const box = (x0: number, y0: number, x1: number, y1: number): Point[] =>
   rect(EAST, NORTH, x0, x1, y0, y1);
@@ -347,6 +413,8 @@ export interface EstateSpec {
   slip: number;
   /** About how far apart the median opens between crossings, beside the gates; 0: at gates only. */
   openings: number;
+  /** Two estate roads crossing inside the loop, from the middle of each side: four courts. */
+  cross?: boolean;
 }
 
 export interface Estate {
@@ -485,12 +553,33 @@ export function estateNetwork(ctx: Context, spec: EstateSpec, suffix: string): N
     const road = name(' Garden Road');
     const s = at(e.southGate, y0),
       nGate = at(e.northGate, y1);
+    // With the cross, the loop also stops where the cross meets it.
+    const cx = (x0 + x1) / 2,
+      cy = (y0 + y1) / 2;
+    const loopHalf = (x: number) => {
+      const between = (g: number) => spec.cross && (cx - g) * (x - cx) > 0;
+      return [
+        s,
+        ...(between(e.southGate) ? [at(cx, y0)] : []),
+        at(x, y0),
+        ...(spec.cross ? [at(x, cy)] : []),
+        at(x, y1),
+        ...(between(e.northGate) ? [at(cx, y1)] : []),
+        nGate,
+      ];
+    };
     streets.push(
-      { role: spec.road, nodes: [s, at(x0, y0), at(x0, y1), nGate], name: road },
-      { role: spec.road, nodes: [s, at(x1, y0), at(x1, y1), nGate], name: road },
+      { role: spec.road, nodes: loopHalf(x0), name: road },
+      { role: spec.road, nodes: loopHalf(x1), name: road },
       { role: spec.road, nodes: [at(e.southGate, e.southStreet), s], name: '' },
       { role: spec.road, nodes: [at(e.northGate, e.northStreet), nGate], name: '' },
     );
+    if (spec.cross) {
+      streets.push(
+        { role: spec.road, nodes: [at(cx, y0), at(cx, cy), at(cx, y1)], name: '' },
+        { role: spec.road, nodes: [at(x0, cy), at(cx, cy), at(x1, cy)], name: '' },
+      );
+    }
     for (const [c, x] of [
       [e.southStreet, e.southGate],
       [e.northStreet, e.northGate],

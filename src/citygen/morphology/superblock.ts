@@ -13,9 +13,12 @@ import {
   type Point,
 } from './geometry';
 import {
+  apart,
   bandsAlong,
   box,
   estateNetwork,
+  estateOf,
+  estates,
   fits,
   inset,
   isInner,
@@ -76,6 +79,7 @@ const microSpec = (ctx: Context): EstateSpec => ({
   minor: 'local',
   slip: 0,
   openings: ctx.params.openings!,
+  cross: true,
 });
 
 /** A block's passatge: a narrow street through its middle (or into it, a dead end). */
@@ -370,55 +374,118 @@ function microFootprints(ctx: Context, plot: Plot, block: Block): Draft[] {
         gap: fire,
         endClear: 12,
         role: 'slab',
+        turnCorners: true,
         rules: ['Slab lining the avenue, 15 m behind its lot line', `Ends ${fmt(fire)} apart`],
       },
       random,
     );
+  const court = courtOf(ctx, block);
+  if (court === 'park') return [];
   const ground = inset(
     plot.ring,
     plot.ring.map(() => 6),
   );
   if (!ground) return [];
-  // The school in the middle of the ground, its yard round it kept free of slabs.
   const b = boxOf(ground);
   const mid = { x: (b.minX + b.maxX) / 2, y: (b.minY + b.maxY) / 2 };
-  const out: Draft[] = [];
-  const keepOut: Point[][] = [];
-  // Its site about 1.5 ha (SNiP 2.07.01-89: 2-2.5 ha for a school of 1,176 pupils, less in the
-  // 1960s plans), the yard and sports ground round the building.
-  const school = box(mid.x - 35, mid.y - 9, mid.x + 35, mid.y + 9);
-  const site = { x: Math.min(140, b.maxX - b.minX - 80), y: Math.min(110, b.maxY - b.minY - 80) };
-  if (fits(school, plot) && site.x >= 90 && site.y >= 50) {
-    keepOut.push(
-      box(mid.x - site.x / 2, mid.y - site.y / 2, mid.x + site.x / 2, mid.y + site.y / 2),
-    );
-    out.push({
-      plot: plot.id,
-      ring: school,
-      role: 'school',
-      attached: false,
-      rules: ['The school in the middle of the microdistrict, its grounds round it', '70 m × 18 m'],
-    });
+  if (court === 'school') {
+    // The school in the middle of its court, the grounds round it (SNiP 2.07.01-89: 2-2.5 ha for
+    // 1,176 pupils, less in the 1960s plans); a kindergarten in a corner.
+    const out: Draft[] = [];
+    const school = box(mid.x - 35, mid.y - 9, mid.x + 35, mid.y + 9);
+    if (fits(school, plot))
+      out.push({
+        plot: plot.id,
+        ring: school,
+        role: 'school',
+        attached: false,
+        rules: ['The school in the middle of its court, its grounds round it', '70 m × 18 m'],
+      });
+    const kindergarten = box(b.minX, b.minY, b.minX + 36, b.minY + 24);
+    if (fits(kindergarten, plot) && apart(kindergarten, school, fire))
+      out.push({
+        plot: plot.id,
+        ring: kindergarten,
+        role: 'school',
+        attached: false,
+        rules: ['Kindergarten in a corner of the school court', '36 m × 24 m'],
+      });
+    return out;
   }
-  for (const ring of packRows(
-    ground,
+  // A housing court: slabs in rows, the rows east-west (long sides south) or north-south (sun on
+  // both long sides, morning and evening), each court its own; the northernmost (or westernmost)
+  // slab is the tall one, so it shades no row; a row of garages in a corner.
+  const northSouth = random.next() < 0.5;
+  // Swapping x and y mirrors a ring, so its winding turns too.
+  const flip = (ring: readonly Point[]): Point[] =>
+    northSouth ? ring.map((q) => ({ x: q.y, y: q.x })).reverse() : [...ring];
+  const garages = northSouth
+    ? box(b.maxX - 6, b.minY, b.maxX, b.minY + 36)
+    : box(b.minX, b.minY, b.minX + 36, b.minY + 6);
+  const keepOut = [flip(garages)];
+  const rows = packRows(
+    flip(ground),
     { length, depth: p.slabDepth!, rowGap: sun, endGap: fire },
     random,
     keepOut,
-  ))
-    if (fits(ring, plot))
-      out.push({
-        plot: plot.id,
-        ring,
-        role: 'slab',
-        attached: false,
-        rules: [
-          'Long side facing south',
-          `Rows ${fmt(sun)} apart: ${p.sunRatio} × the tallest slab's ${fmt(slabHeight())}`,
-          `Ends ${fmt(fire)} apart; 6 m from the service road`,
-        ],
-      });
+  ).map(flip);
+  const out: Draft[] = [];
+  const kept = rows.filter((ring) => fits(ring, plot));
+  // The tall slab: the last row (north, or east where the rows run north-south).
+  const last = Math.max(...kept.map((r) => (northSouth ? boxOf(r).maxX : boxOf(r).maxY)));
+  let tall = p.tallSlab === 1;
+  for (const ring of kept) {
+    const top = (northSouth ? boxOf(ring).maxX : boxOf(ring).maxY) === last;
+    const isTall = tall && top;
+    if (isTall) tall = false;
+    out.push({
+      plot: plot.id,
+      ring,
+      role: isTall ? 'apartments' : 'slab',
+      attached: false,
+      rules: [
+        northSouth ? 'Long sides facing east and west' : 'Long side facing south',
+        isTall
+          ? 'The tall slab, in the last row so it shades no other'
+          : `Rows ${fmt(sun)} apart: ${p.sunRatio} × the tallest slab's ${fmt(slabHeight())}`,
+        `Ends ${fmt(fire)} apart; 6 m from the service road`,
+      ],
+    });
+  }
+  if (fits(garages, plot) && out.every((d) => apart(d.ring, garages, 6)))
+    out.push({
+      plot: plot.id,
+      ring: garages,
+      role: 'garage',
+      attached: false,
+      rules: ['A row of garages in the corner of the court', '36 m × 6 m, one storey'],
+    });
+  // The court's boiler house (or substation) in the opposite corner.
+  const boiler = box(b.maxX - 12, b.maxY - 9, b.maxX, b.maxY);
+  if (fits(boiler, plot) && out.every((d) => apart(d.ring, boiler, 6)))
+    out.push({
+      plot: plot.id,
+      ring: boiler,
+      role: 'workshop',
+      attached: false,
+      rules: ["The court's boiler house or substation, in a corner", '12 m × 9 m, one storey'],
+    });
   return out;
+}
+
+/** What an inner court of a microdistrict holds: each microdistrict draws one court a park and
+ * one the school, the others housing. */
+function courtOf(ctx: Context, block: Block): 'park' | 'school' | 'housing' {
+  const spec = microSpec(ctx);
+  const estate = estateOf(estates(ctx, spec), block, spec.pitch);
+  if (!estate) return 'housing';
+  const c = boxOf(block.lot ?? block.face);
+  const q = (c.minX + c.maxX) / 2 > estate.centre.x ? 1 : 0;
+  const r = (c.minY + c.maxY) / 2 > estate.centre.y ? 2 : 0;
+  const random = ctx.random(`courts:${estate.centre.x},${estate.centre.y}`);
+  const park = Math.floor(random.next() * 4);
+  const school = (park + 1 + Math.floor(random.next() * 3)) % 4;
+  return q + r === park ? 'park' : q + r === school ? 'school' : 'housing';
 }
 
 export const superblock: Morphology = {
@@ -489,6 +556,14 @@ export const superblock: Morphology = {
       unit: ' m',
     },
     {
+      key: 'tallSlab',
+      label: 'Microdistrict: a tall slab a court',
+      min: 0,
+      max: 1,
+      step: 1,
+      toggle: true,
+    },
+    {
       key: 'strip',
       label: 'Microdistrict: strip along the arterials',
       min: 15,
@@ -549,6 +624,7 @@ export const superblock: Morphology = {
     superblockSize: 400,
     median: 28,
     openings: 110,
+    tallSlab: 1,
     strip: 40,
     slabDepth: 12,
     slabMin: 45,
@@ -559,7 +635,7 @@ export const superblock: Morphology = {
   presets: {
     'Superilla (Barcelona)': {},
     'Eixample, not calmed': { calmed: 0 },
-    Microdistrict: { variant: 1 },
+    Microdistrict: { variant: 1, minLevels: 9, maxLevels: 14 },
     'Work-unit superblock (China)': {
       variant: 1,
       superblockSize: 300,
@@ -616,6 +692,18 @@ export const superblock: Morphology = {
       levels: [4, 5],
       built: [1960, 1990],
     },
+    garage: {
+      tags: {
+        building: { garages: 1 },
+        'roof:shape': { flat: 1 },
+        'roof:material': { '-': 1 },
+        'roof:colour': { '-': 2, '#6f6f6f': 1 },
+        'building:material': { brick: 2, concrete: 2 },
+        'building:colour': { '-': 2, '#9c8f80': 1 },
+      },
+      levels: [1, 1],
+      built: [1960, 1990],
+    },
     school: {
       tags: {
         building: { school: 1 },
@@ -645,7 +733,9 @@ export const superblock: Morphology = {
           // A corridor's median is planted, not built.
           return orientedBox(b.lot).width < 20
             ? { use: 'none', subdivision: { kind: 'none' } }
-            : { use: 'perimeter', subdivision: { kind: 'whole' } };
+            : isInner(b, MICRO_ROAD) && courtOf(ctx, b) === 'park'
+              ? { use: 'park', subdivision: { kind: 'none' } }
+              : { use: 'perimeter', subdivision: { kind: 'whole' } };
         // A block too narrow for two plot depths and a yard (a half block beside a passatge) is
         // built back to back: its plots meet in its middle.
         // A whole block whose interior is built over has plots running nearly to its middle,
@@ -674,6 +764,6 @@ export const superblock: Morphology = {
         : superillaFootprints(ctx, plot, block);
     },
     parking: ['underground'],
-    greenery: ['courtyard', 'street-trees', 'yard-trees'],
+    greenery: ['park', 'courtyard', 'street-trees', 'yard-trees'],
   },
 };
