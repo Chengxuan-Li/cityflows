@@ -163,7 +163,7 @@ import { Clouds } from './clouds';
 import { Precipitation } from './precipitation';
 import { rooftopProps } from './rooftops';
 import { balconies, balconyRadiusM } from './balconies';
-import { garageDoors } from './garage-doors';
+import { garageDoorRadiusM, garageDoors, withUnlabelledGarages } from './garage-doors';
 import { greeneryParts, type greenery } from './greenery';
 import { detailRanges, projector3D, sceneHeights } from './debug-scene';
 
@@ -514,6 +514,8 @@ export class Scene3D {
     precompile = false,
   ): Generator<string | undefined> {
     city = paintedCity(city);
+    // TASK-555: garages the map leaves unlabelled are drawn as garages (garage-doors.ts).
+    source = withUnlabelledGarages(source);
     this.terrainEnabled = terrainEnabled;
     if (
       this.city === city &&
@@ -1283,13 +1285,21 @@ export class Scene3D {
           )
         : undefined;
       if (balconyParts) group.add(balconyParts.group);
-      // TASK-552: doors on the model city's garages, facing the nearest road, near the camera.
+      // TASK-552: doors on the model city's garages, facing the nearest road or car park (TASK-555),
+      // as far as the guessed roofs.
       const doorParts = extras?.guessedRoofs
         ? garageDoors(
             this.geometry.context.roofs,
-            Object.values(this.source?.roads ?? {}).map((road) => road.centerline),
+            [
+              ...Object.values(this.source?.roads ?? {}).map((road) => road.centerline),
+              ...features.flatMap((f) =>
+                f.kind === 'area' && f.class === 'parking'
+                  ? [[...f.rings[0]!, f.rings[0]![0]!]]
+                  : [],
+              ),
+            ],
             centre,
-            balconyRadiusM,
+            garageDoorRadiusM,
             this.roofRegion(),
           )
         : undefined;
