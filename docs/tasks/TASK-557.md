@@ -74,7 +74,43 @@ The capture harness confirms these numbers through the app's importer (meta `che
 
 ## Judge
 
-JUDGE_PLACEHOLDER
+TASK-563's judge (Codex), blind A/B with the order swapped run to run, on the capture harness's series
+(`D:/cityflows-wt/557-shots`). Before: 3 runs × seeds 1 and 2 against each reference (30 runs). After the fixes:
+3 runs on seed 1 against the first reference of each (9 runs). Similarity 1-5, mean over runs; the judge picked
+the reference in every run (confidence 99).
+
+| Pair | Before | After |
+| --- | --- | --- |
+| Superilla vs Sant Antoni (s1 / s2) | 3.33 / 3.33 | 3.67 (s1) |
+| Superilla vs Poblenou (s1 / s2) | 3.33 / 3.33 | not re-run |
+| Microdistrict vs Cheryomushki (s1 / s2) | 2.33 / 2.56 | 2.56 (s1) |
+| HDB precinct vs Punggol (s1 / s2) | 3.00 / 3.00 | 3.00 (s1) |
+| HDB precinct vs Sengkang (s1 / s2) | 2.78 / 2.78 | not re-run |
+
+Findings reported by two runs or more and fixed as geometry rules:
+
+- Superilla: the narrow range of footprints (10 runs) and storeys (6), the regular open courtyards (5): frontages
+  7-16 m, 3-9 storeys, `interiorBuilt` 0.6. After: coverage 3 → 4, the footprint finding gone.
+- Microdistrict: too little built ground (6 runs), one height (5), too few buildings (4), no parks (3): the
+  four courts above (park, school, two housing courts with their own row direction, a tall
+  slab, garages, boiler house). Gate 18 → 19/21 (green share now in range). After: grain 2 → 3, street wall
+  2 → 3, character 2 → 3.
+- HDB precinct: four-corner rectangles (8), the same arrangement in 16 precincts (3): articulated slabs, cross
+  point blocks, car park side and point size per precinct.
+
+Parked (≥ 2 runs, not this task's geometry, or two attempts made):
+
+- Oblique and curved streets, wider arterials, more lanes, roundabouts (all three, 6-10 runs): the street network
+  is a straight grid by design here; lanes and cross-sections are `network.ts`'s.
+- Continuous street-tree rows and grass verges (4-6 runs): `greenery.ts` (TASK-561) and the street sections.
+- The precinct's access loop repeated in 16 precincts (9 runs): the estate road loop is the estates' rule; an
+  isolated drive per precinct is a network variant for the next step.
+- HDB low broad buildings beside towers (12 runs): those are schools, malls and the car parks of the new town's
+  centre, an amenity layer the morphology does not have.
+- Superilla half blocks (4 runs): two attempts on `passatgeShare` (0.4: the median block grows past the core
+  range; 0.5 with more dead ends: the dead-end passatges are themselves a finding, 5 runs); kept at 0.6.
+- Microdistrict corner-turning slabs and 100-200 m linked complexes (3 runs): the avenue band ends at the
+  chamfered corners; a corner wing rule is the next step.
 
 ## Parked
 
