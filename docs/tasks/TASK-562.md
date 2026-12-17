@@ -28,7 +28,49 @@ harness that writes a matched series of images of either, for the blind judge (T
 
 ## Reference library
 
-REFERENCE_TABLE
+Twenty areas in `fixtures/reference` (`manifest.json`, `<id>.osm.gz`, `ATTRIBUTION.txt`), fetched 2026-12-17
+(OSM snapshots 15:28 to 15:58 UTC). Squares of 500 m (fine fabric: terraces, Japanese lanes), 600 m (medieval,
+grid, Haussmann), 700 m (UK postwar estates), 800 m (superblocks, gated estates) and 1000 m (sprawl), so that
+each holds several of its blocks. 2.94 MB gzipped in all (25.1 MB unzipped); with the fingerprints, targets and
+manifest the folder adds 3.09 MB to the repository.
+
+| Id | Morphology | Place | Side | Buildings | Levels or height known | Trees | Size (gz / raw) |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| regensburg-altstadt | medieval | Altstadt, Regensburg, Bavaria, Germany | 600 m | 664 | 34 % | 76 | 129 / 1018 kB |
+| siena-centro | medieval | Centro storico around the Campo, Siena, Tuscany, Italy | 600 m | 369 | 5 % | 25 | 228 / 1800 kB |
+| portland-pearl | grid | Pearl District and Northwest, Portland, Oregon, USA (200 ft blocks) | 600 m | 193 | 77 % | 19 | 83 / 704 kB |
+| manhattan-uws | grid | Upper West Side, Manhattan, New York, USA | 600 m | 524 | 99 % | 265 | 113 / 989 kB |
+| philadelphia-point-breeze | grid | Point Breeze rowhouse grid, South Philadelphia, Pennsylvania, USA | 600 m | 2,310 | 87 % | 17 | 222 / 2260 kB |
+| barcelona-sant-antoni | superblock | Sant Antoni superilla, Eixample, Barcelona, Spain | 800 m | 1,021 | 29 % | 937 | 295 / 2653 kB |
+| moscow-cheryomushki | superblock | Novye Cheryomushki mikrorayon (kvartal 9 and neighbours), Moscow, Russia | 800 m | 108 | 87 % | 10 | 92 / 673 kB |
+| barcelona-poblenou | superblock | Poblenou superilla, Sant Martí, Barcelona, Spain | 800 m | 956 | 97 % | 1,653 | 381 / 3543 kB |
+| paris-8e | haussmann | Quartier de l'Europe and Saint-Augustin, 8e, Paris, France | 600 m | 425 | 59 % | 366 | 170 / 1468 kB |
+| paris-17e | haussmann | Plaine Monceau, 17e, Paris, France | 600 m | 585 | 68 % | 390 | 185 / 1526 kB |
+| leeds-harehills | uk-terrace | Harehills back-to-backs, Leeds, England | 500 m | 641 | 0 % | 0 | 59 / 521 kB |
+| london-walthamstow | uk-terrace | Walthamstow terraces, Waltham Forest, London, England | 500 m | 913 | 6 % | 19 | 97 / 826 kB |
+| london-thamesmead | uk-postwar | Thamesmead around Southmere, Bexley and Greenwich, London, England | 700 m | 519 | 15 % | 57 | 93 / 752 kB |
+| london-aylesbury | uk-postwar | Aylesbury Estate, Walworth, Southwark, London, England | 700 m | 195 | 7 % | 1,233 | 94 / 878 kB |
+| plano-subdivision | sprawl | Subdivisions and an arterial strip, Plano, Texas, USA | 1000 m | 563 | 0 % | 107 | 94 / 742 kB |
+| plano-west | sprawl | Subdivisions off Preston Road, west Plano, Texas, USA | 1000 m | 564 | 0 % | 0 | 78 / 644 kB |
+| singapore-punggol | gated | Punggol HDB precincts and condominiums, Singapore | 800 m | 123 | 94 % | 8 | 152 / 1124 kB |
+| singapore-sengkang | gated | Sengkang HDB precincts and condominiums, Singapore | 800 m | 121 | 90 % | 2 | 142 / 1081 kB |
+| tokyo-suginami | japanese | Residential Asagaya, Suginami, Tokyo, Japan | 500 m | 1,314 | 2 % | 0 | 118 / 975 kB |
+| kyoto-nishijin | japanese | Nishijin machiya fabric, Kamigyo, Kyoto, Japan | 500 m | 1,130 | 10 % | 41 | 117 / 952 kB |
+
+"Levels or height known" is the larger of the shares of buildings with `building:levels` and with `height`. Each
+area's notes in the manifest say what is and is not mapped.
+
+Replaced candidates (the owner rule forbids fixing their data, so a thinly mapped area is swapped, not edited):
+
+- Beijing Fangzhuang (superblock): 103 buildings in 800 m, most without levels, storeys median 1.
+- Beijing Baiwanzhuang (superblock): 185 buildings; 138 of its 142 `building:levels` tags say 1, on five- and six-storey
+  danwei slabs; 4 trees. Moscow's Novye Cheryomushki mikrorayon stands in for the planned-estate
+  superblock, Barcelona Poblenou for a second superilla.
+- Shanghai Gubei (gated): 79 buildings in 800 m. Seoul Jamsil (gated, tried in its place): 603 buildings but
+  storeys on 22 %, a median footprint of 177 m² and buildings 3.9 m from the street, which describe the
+  shops and parts along its streets rather than the estate towers; no trees. Singapore Sengkang stands in.
+- Philadelphia Point Breeze is added to grid (lead note 2026-12-17: a residential grid rather than Center
+  City's high-rise downtown).
 
 Each file is the Overpass response as returned, gzipped (level 9): the app's own query (`buildQuery`,
 `src/importers/overpass.ts`, query version 14: roads, buildings and parts, land use, green, water, parking,
@@ -106,7 +148,37 @@ distance and storeys, and the scalars street length, junctions a km², dead-end 
 order, ground coverage, attached share, courtyard block share, parking share, trees a km² and green share.
 `fixtures/reference/targets.json` stores them by morphology (each target with its references' values).
 
-TARGET_TABLE
+Target ranges per morphology (from `targets.json`, rounded; "none" where no reference has storeys on 30 % of
+its buildings):
+
+| Measure (median or scalar) | medieval | grid | superblock | haussmann | uk-terrace | uk-postwar | sprawl | gated | japanese |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Block m² | 1,590–5,563 | 4,861–14,481 | 2,471–17,426 | 6,689–17,025 | 3,214–19,909 | 3,445–9,670 | 6,887–27,558 | 582–2,723 | 2,784–12,549 |
+| Block compact. | 0.54–0.74 | 0.47–0.88 | 0.43–0.85 | 0.51–0.71 | 0.33–0.68 | 0.29–0.76 | 0.32–0.74 | 0.12–0.47 | 0.43–0.78 |
+| Street km/km² | 19.4–41.8 | 14.2–40.2 | 6.59–27.7 | 15.1–25.1 | 15.9–25.7 | 10.9–22.5 | 8.77–14.7 | 10.4–18.7 | 14.0–30.3 |
+| Junct./km² | 225–589 | 62.3–258 | 35.1–197 | 109–174 | 102–240 | 88.3–138 | 33.6–68.8 | 77.7–159 | 67.1–269 |
+| Dead-end | 0.05–0.28 | 0.00–0.15 | 0.00–0.34 | 0.00–0.12 | 0.04–0.33 | 0.16–0.48 | 0.07–0.32 | 0.00–0.10 | 0.00–0.27 |
+| 4-way | 0.00–0.27 | 0.41–0.99 | 0.21–0.62 | 0.14–0.34 | 0.00–0.37 | 0.00–0.19 | 0.11–0.45 | 0.20–0.42 | 0.03–0.58 |
+| Orient. φ | 0.00–0.65 | 0.89–1.00 | 0.71–1.00 | 0.43–0.65 | 0.39–0.74 | 0.55–0.77 | 0.33–0.87 | 0.54–0.98 | 0.20–1.00 |
+| Plot m² | 256–616 | 90.0–1,274 | 268–7,661 | 352–739 | 136–226 | 187–1,087 | 919–1,581 | 2,723–4,620 | 112–220 |
+| Frontage m | 15.2–47.0 | 4.03–80.6 | 9.47–157 | 12.2–26.0 | 4.41–14.9 | 11.0–48.5 | 20.6–33.5 | 51.2–110 | 9.85–18.4 |
+| Plot depth m | 10.1–21.9 | 15.8–48.1 | 21.5–69.6 | 21.7–34.4 | 11.3–35.6 | 18.6–32.5 | 32.8–56.7 | 40.7–75.5 | 10.5–20.8 |
+| Plot cover | 0.57–0.85 | 0.40–0.64 | 0.04–0.80 | 0.44–0.68 | 0.23–0.43 | 0.14–0.36 | 0.14–0.39 | 0.13–0.36 | 0.29–0.62 |
+| Footprint m² | 164–352 | 46.9–578 | 146–827 | 181–412 | 34.5–73.1 | 43.6–274 | 245–426 | 609–1,234 | 45.3–71.3 |
+| Short side m | 9.63–18.9 | 3.67–19.5 | 7.87–16.7 | 11.0–20.3 | 4.04–6.53 | 5.37–11.0 | 13.9–22.2 | 21.8–43.8 | 4.37–7.91 |
+| Ground cover | 0.43–0.65 | 0.28–0.54 | 0.04–0.67 | 0.38–0.62 | 0.10–0.37 | 0.02–0.24 | 0.09–0.33 | 0.10–0.33 | 0.28–0.55 |
+| Attached | 0.71–1.00 | 0.69–1.00 | 0.00–1.00 | 0.87–1.00 | 0.78–1.00 | 0.40–0.97 | 0.00–0.10 | 0.16–0.41 | 0.00–0.53 |
+| Courtyard blocks | 0.01–0.65 | 0.00–0.92 | 0.00–0.87 | 0.70–1.00 | 0.00–0.10 | 0.00–0.10 | 0.00–0.10 | 0.00–0.10 | 0.00–0.10 |
+| To street m | 1.52–3.87 | 4.77–13.0 | 7.10–35.4 | 5.68–11.6 | 7.16–11.3 | 5.61–14.6 | 12.9–20.7 | 17.9–31.4 | 6.26–16.1 |
+| Storeys | 3.20–5.00 | 2.00–7.50 | 3.20–8.75 | 4.80–8.75 | none | none | none | 12.0–20.0 | none |
+| Parking | 0.00–0.11 | 0.00–0.16 | 0.00–0.13 | 0.00–0.10 | 0.00–0.17 | 0.00–0.12 | 0.00–0.13 | 0.00–0.14 | 0.00–0.16 |
+| Trees/km² | 55.8–264 | 37.9–922 | 12.5–3,232 | 814–1,356 | 0.00–94.9 | 93.2–3,149 | 0.00–134 | 2.48–15.6 | 0.00–205 |
+| Green | 0.00–0.12 | 0.00–0.19 | 0.00–0.26 | 0.00–0.11 | 0.00–0.34 | 0.13–0.35 | 0.00–0.20 | 0.00–0.22 | 0.00–0.11 |
+
+Wide ranges say the two references differ: superblock joins Barcelona's superillas (closed perimeter blocks in a
+grid) with Moscow's mikrorayon (slabs in open ground); grid joins Portland's small blocks with Philadelphia's
+row houses and Manhattan's long blocks. The judge (TASK-563) sees the images; these ranges only bound a
+generated town's numbers.
 
 ## Capture series
 
@@ -153,11 +225,42 @@ node --experimental-strip-types --import ./bench/register.ts dev/reference/captu
 Generated capture needs TASK-556's generator (`src/citygen/morphology/generate.ts`, `generatedXml`;
 `src/citygen/xml.ts` `planLonLat`) in the checkout; without it the harness stops with that message.
 
-EVIDENCE
+## Evidence (2026-12-17)
+
+Series under `D:/cityflows-wt/562-series` (220 MB, not in the repository), each with the five images,
+`fingerprint.json` and `meta.json`, no page errors, no square edge in any oblique frame, and a street sightline
+inside the square of 150 m:
+
+- References (20): regensburg-altstadt, siena-centro, portland-pearl, manhattan-uws, philadelphia-point-breeze,
+  barcelona-sant-antoni, moscow-cheryomushki, barcelona-poblenou, paris-8e, paris-17e, leeds-harehills,
+  london-walthamstow, london-thamesmead, london-aylesbury, plano-subdivision, plano-west, singapore-punggol,
+  singapore-sengkang, tokyo-suginami, kyoto-nishijin.
+- Generated (TASK-556 at 38e0e1c4, merged into a local scratch branch only; phase 1 builds three
+  morphologies): gen-medieval-s1-600 and -s2-600 pass 7 of 21 measures, gen-grid-s1-600 and -s2-600 16 of 21,
+  gen-sprawl-s1-1000 11 of 20 and -s2-1000 10 of 20. Medieval misses most on grain: footprints (median 77 m²
+  against 164-352), frontage (7.6 m against 15-47), ground coverage (0.20 against 0.43-0.65) and junction
+  density (142 a km² against 225-589). Grid misses block area (17,700 m² against 4,900-14,500) and trees.
+  Sprawl misses footprint (123 m² against 245-426), four-way junctions (none against 0.11-0.45), attached
+  share (0.29 against at most 0.10) and trees.
+- Contact sheet: `D:/cityflows-wt/562-series/contact-sheet.png` (every reference's figure-ground, a row a
+  morphology).
 
 ## Parked
 
-PARKED
+- Storeys: Siena, both UK terrace areas, both UK postwar estates, both Plano areas and both Japanese areas map
+  levels or heights on under 30 % of their buildings, so five morphologies have no storeys target. A rule for
+  storeys from other tags (roof, building type) would be a fingerprint change for all areas alike.
+- Trees: mapping varies by city far more than by fabric (Leeds, Tokyo and west Plano map none; Barcelona and
+  Aylesbury map every street tree), so tree targets are wide and say little.
+- Plots come from morphological tessellation, not cadastre. Open cadastre (Paris parcels, HM Land Registry
+  INSPIRE polygons, NYC MapPLUTO) would give real plots for some references; not fetched.
+- Aylesbury is under regeneration: its map mixes estate slabs and new blocks. A second estate (for example
+  Park Hill, Sheffield, or Byker, Newcastle) could replace it if the judge reads it as mixed.
+- Gated has two Singapore areas only: the Chinese and Korean candidates were too thinly mapped.
+- TASK-556 phase 1 builds medieval, grid and sprawl only, so generated series exist for those three; the other
+  six capture as soon as their `build` lands (the same command).
+- A Reference mode in the Generation lab (show a reference's series and fingerprint beside the generated town)
+  belongs to TASK-556's files.
 
 ## Acceptance
 
