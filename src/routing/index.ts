@@ -1,6 +1,6 @@
 import type { CompiledCity } from '../network';
 import { vehicleClasses, type VehicleClass, type VehiclePurpose } from '../schema';
-import { createCostCache, createNoiseMemo, routeCosts } from './costs';
+import { createCostCache, createNoiseMemo, remainingRouteCost, routeCosts } from './costs';
 import {
   ACCESS_DELIVERY,
   ACCESS_YES,
@@ -12,6 +12,7 @@ import { createLaneSearch } from './lane-search';
 import { resolveLanes } from './lanes';
 import { createPathSearch } from './search';
 import { createLandmarks } from './landmarks';
+import { createOverlay, type OverlayOptions } from './overlay';
 import { parkingConnectorPermitted } from '../network/parking';
 import { zoneReach } from '../network/zones';
 
@@ -58,6 +59,20 @@ export interface RouteProvider {
    * its lane (`fromPosM` 0). The answer is the lane graph's reach under the request's access
    * (every link cost is finite and positive), so a provider may keep it per graph. */
   reachable?(compiled: CompiledCity, costs: LinkCosts, req: RouteRequest): boolean;
+  /** Traffic cells (phase 1): the cost of `route` from `step` on, for `req` from where the car
+   * stands, under the weights this provider's routes for `req` cost (the rerouter's hysteresis);
+   * `remainingRouteCost` without it. */
+  remainingCost?(
+    compiled: CompiledCity,
+    costs: LinkCosts,
+    req: RouteRequest,
+    route: Route,
+    step: number,
+  ): number;
+  /** Traffic cells (phase 1, the overlay router): brings the cell tables worked out so far for
+   * `costs` to their version now, recomputing only the cells whose roads' times changed; returns
+   * the cells recomputed. Without it (or before a call) tables follow the costs as routes ask. */
+  customize?(compiled: CompiledCity, costs: LinkCosts): number;
 }
 
 export interface RoutingParams {
@@ -65,6 +80,9 @@ export interface RoutingParams {
   /** TASK-243: check each request's access filter and noise factors against their plain
    * computation and throw on a difference (the engine's `debugSkips`). */
   checkSkips?: boolean;
+  /** Traffic cells (phase 1, `simParams.router: 'overlay'`): the road search runs over the cells'
+   * tables (overlay.ts); routes cost the same as the plain search's without noise. */
+  overlay?: OverlayOptions;
 }
 
 export function roadAccessFilter(compiled: CompiledCity, request: RouteRequest) {
@@ -110,7 +128,9 @@ const MAX_UNREACHABLE = 1 << 20;
 export function createRouteProvider({
   laneChangeDistanceM = 30,
   checkSkips = false,
+  overlay: overlayOptions,
 }: RoutingParams = {}): RouteProvider {
+  const overlay = overlayOptions && createOverlay(overlayOptions);
   const graphFor = createGraphCache();
   const costsFor = createCostCache();
   const searchLanes = createLaneSearch(laneChangeDistanceM);
@@ -207,7 +227,17 @@ export function createRouteProvider({
       const toKey = to * 2 + (request.purpose === 'delivery' ? 1 : 0);
       if (unreachable.to.get(toKey)?.has(from)) return noRoadPath(compiled, from, to);
       const linkCosts = costsFor(costs);
-      const weights = routeCosts(compiled, linkCosts, request, noise, checkSkips);
+      const cells = overlay?.begin(
+        compiled,
+        graph,
+        request,
+        from,
+        to,
+        tripZones(graph.zoneReach, graph.zone[from]!, graph.zone[to]!),
+        costs,
+        linkCosts.roadTravelTimeS,
+      );
+      const weights = routeCosts(compiled, linkCosts, request, noise, checkSkips, cells);
       const { edgeStart, edgeTo, edgePenalty } = graph;
       // TASK-523: A* towards `to` (landmarks.ts); a noise factor is never below 1 - |noise|.
       const estimate = boundsFor(
@@ -218,22 +248,24 @@ export function createRouteProvider({
         to,
         1 - Math.abs(request.noise),
       );
-      const path = shortestPath(
-        compiled.roads.length,
-        from,
-        to,
-        weights.originCost,
-        (road, relax) => {
-          for (let edge = edgeStart[road]!, end = edgeStart[road + 1]!; edge < end; edge++) {
-            const next = edgeTo[edge]!;
-            if (permits(next)) relax(next, weights.transition(next, edgePenalty[edge]!));
-          }
-        },
-        estimate,
-        // A path at or above the caller's bound is not wanted (TASK-251): the search leaves
-        // those ways out, and says so when it finds none below.
-        boundS,
-      );
+      const path = cells?.tables
+        ? overlay!.search(cells, graph, shortestPath, from, to, weights, permits, estimate, boundS)
+        : shortestPath(
+            compiled.roads.length,
+            from,
+            to,
+            weights.originCost,
+            (road, relax) => {
+              for (let edge = edgeStart[road]!, end = edgeStart[road + 1]!; edge < end; edge++) {
+                const next = edgeTo[edge]!;
+                if (permits(next)) relax(next, weights.transition(next, edgePenalty[edge]!));
+              }
+            },
+            estimate,
+            // A path at or above the caller's bound is not wanted (TASK-251): the search leaves
+            // those ways out, and says so when it finds none below.
+            boundS,
+          );
       if (!path && shortestPath.pruned()) return { ok: false, reason: 'above_bound' };
       if (!path) {
         // A cache: emptied when large, it changes no answer.
@@ -288,6 +320,32 @@ export function createRouteProvider({
       return { ok: false, reason: withoutAccess ? 'class_forbidden' : 'lane_infeasible' };
     },
   };
+  if (overlay) {
+    provider.customize = (compiled, costs) =>
+      overlay.customize(compiled, costs, costsFor(costs).roadTravelTimeS);
+    provider.remainingCost = (compiled, costs, request, route, step) => {
+      const graph = graphFor(compiled, request.vehicleClass);
+      const from = compiled.lanes[request.fromLane]!.road;
+      const to = compiled.lanes[compiled.connectors[request.toConnector]!.lane]!.road;
+      const cells = overlay.begin(
+        compiled,
+        graph,
+        request,
+        from,
+        to,
+        tripZones(graph.zoneReach, graph.zone[from]!, graph.zone[to]!),
+        costs,
+        costsFor(costs).roadTravelTimeS,
+      );
+      const weights = routeCosts(compiled, costs, request, undefined, false, cells);
+      return remainingRouteCost(compiled, costs, request, route, step, weights);
+    };
+  }
   return provider;
+}
+
+/** Traffic cells (phase 1): the provider with the overlay router (`simParams.router: 'overlay'`). */
+export function createOverlayRouteProvider(params: RoutingParams = {}): RouteProvider {
+  return createRouteProvider({ ...params, overlay: params.overlay ?? {} });
 }
 export * from './walk';

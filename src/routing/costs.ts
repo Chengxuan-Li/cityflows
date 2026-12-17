@@ -53,8 +53,8 @@ export function remainingRouteCost(
   request: RouteRequest,
   route: Route,
   step: number,
+  weights = routeCosts(compiled, costs, request),
 ) {
-  const weights = routeCosts(compiled, costs, request);
   let costS = weights.originCost;
   let entry = compiled.lanes[request.fromLane]!;
   for (let i = step; i < route.movements.length; i++) {
@@ -113,6 +113,15 @@ export function createNoiseMemo(): NoiseMemo {
   return { factors: new Float64Array(0), stamps: new Uint32Array(0), stamp: 0 };
 }
 
+/** Traffic cells (overlay.ts): the roads of a cell the request does not search take the cell's
+ * noise factor instead of their own. */
+export interface CellNoise {
+  /** Each road's cell; -1 for none (a searched road). */
+  cell: Int32Array;
+  searched(cell: number): boolean;
+  factor(cell: number): number;
+}
+
 /**
  * The request's cost weights. With a memo, each road's noise factor is computed once for the
  * request (the memo serves one request at a time); without one it is computed at each use.
@@ -124,6 +133,7 @@ export function routeCosts(
   request: RouteRequest,
   memo?: NoiseMemo,
   check = false,
+  cells?: CellNoise,
 ) {
   const noise = request.noise;
   const prefix = noisePrefix(request.seed);
@@ -150,6 +160,10 @@ export function routeCosts(
   };
   const factor = (road: number) => {
     if (noise === 0) return 1;
+    if (cells) {
+      const cell = cells.cell[road]!;
+      if (cell >= 0 && !cells.searched(cell)) return cells.factor(cell);
+    }
     if (!memo) return draw(road);
     if (memo.stamps[road] !== stamp) {
       memo.stamps[road] = stamp;
