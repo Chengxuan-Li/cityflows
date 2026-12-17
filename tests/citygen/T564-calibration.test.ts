@@ -1,7 +1,11 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import type { MorphologyId } from '../../src/citygen/morphology/types';
-import { compareFingerprint, type Targets } from '../../src/importers/reference/targets';
+import {
+  compareFingerprint,
+  UNRELIABLE_METRICS,
+  type Targets,
+} from '../../src/importers/reference/targets';
 import { CORE_METRICS, gatePasses } from '../../src/ui/genlab/gate';
 import { measureTown } from '../../src/ui/genlab/measure';
 import { referencesOf } from '../../src/ui/genlab/reference';
@@ -17,6 +21,17 @@ const targets = JSON.parse(readFileSync('fixtures/reference/targets.json', 'utf8
 >;
 
 describe('T564 calibration', () => {
+  it('leaves the unreliable measures out of the count, with their reason', () => {
+    // Lead's decision: Plano's references map no garden trees, so sprawl's trees are shown only.
+    expect(targets.sprawl!['tree.perKm2']!.unreliable).toBe(
+      UNRELIABLE_METRICS.sprawl!['tree.perKm2'],
+    );
+    const fp = measureTown({ morphology: 'sprawl', seed: 1, styleSeed: 1, sizeM: 1000 });
+    const check = compareFingerprint(fp, targets.sprawl!);
+    const trees = check.metrics.find((m) => m.key === 'tree.perKm2')!;
+    expect(trees.unreliable).toBe('references do not map garden trees');
+    expect(check.checked).toBe(check.metrics.length - 1);
+  });
   for (const morphology of ['medieval', 'grid', 'sprawl'] as MorphologyId[]) {
     it(`${morphology}, seed 1, passes the gate`, () => {
       const sizeM = referencesOf(morphology)[0]!.sizeM;

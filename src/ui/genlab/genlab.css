@@ -135,6 +135,9 @@
   font-weight: 600;
 }
 
+.genlab-metrics tr.is-unchecked td {
+  color: var(--ui-text-muted);
+}
 .genlab-metrics tr.is-fail .genlab-town,
 .genlab-metrics tr.is-fail .genlab-mark {
   color: rgb(190 60 40);

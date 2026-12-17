@@ -816,7 +816,10 @@ function FingerprintPanel({
             const row = check?.metrics.find((x) => x.key === m.key);
             const isCore = CORE_METRICS.includes(m.key);
             return (
-              <tr key={m.key} className={row && !row.pass ? 'is-fail' : undefined}>
+              <tr
+                key={m.key}
+                className={t.unreliable ? 'is-unchecked' : row && !row.pass ? 'is-fail' : undefined}
+              >
                 <th scope="row" title={`${m.key} (${m.unit})`}>
                   {m.label}
                   {isCore && <abbr title="Core: every core measure must be in range">*</abbr>}
@@ -826,7 +829,19 @@ function FingerprintPanel({
                   {shown(m.key, t.lo)} to {shown(m.key, t.hi)}
                 </td>
                 {refPrint && <td>{shown(m.key, readMetric(refPrint, m.key))}</td>}
-                <td className="genlab-mark">{row ? (row.pass ? '✓' : '✗') : ''}</td>
+                <td className="genlab-mark">
+                  {t.unreliable ? (
+                    <abbr title={`Not checked: ${t.unreliable}`}>n/a</abbr>
+                  ) : row ? (
+                    row.pass ? (
+                      '✓'
+                    ) : (
+                      '✗'
+                    )
+                  ) : (
+                    ''
+                  )}
+                </td>
               </tr>
             );
           })}

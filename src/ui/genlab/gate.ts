@@ -17,6 +17,6 @@ export const CORE_METRICS = [
 export function gatePasses(check: Comparison): boolean {
   return (
     check.passed >= PASS_SHARE * check.checked &&
-    check.metrics.every((m) => m.pass || !CORE_METRICS.includes(m.key))
+    check.metrics.every((m) => m.pass || m.unreliable || !CORE_METRICS.includes(m.key))
   );
 }

@@ -8,7 +8,8 @@ import { measureTown } from '../../src/ui/genlab/measure';
 // TASK-564: the calibration gate. Each morphology (and preset) at its references' side, seeds
 // 1 and 2 by default, fingerprinted over the study square and checked against
 // fixtures/reference/targets.json: a run passes on 85 % of the checked measures and on every core
-// one (CORE_METRICS). Prints a table and writes the comparisons as JSON.
+// one (CORE_METRICS); a measure marked unreliable (`UNRELIABLE_METRICS`) is printed with '-' and
+// its reason, and not checked. Prints a table and writes the comparisons as JSON.
 //
 //   node --experimental-strip-types --import ./bench/register.ts dev/reference/gate.ts
 //        [--only grid,medieval:Eixample] [--seeds 1,2] [--out <file.json>]
@@ -57,7 +58,8 @@ for (const run of runs) {
       const label = x.key;
       const v = x.value === null ? 'none' : String(Math.round(x.value * 1000) / 1000);
       rows.push(
-        `  ${x.pass ? ' ' : 'x'} ${CORE_METRICS.includes(x.key) ? '*' : ' '} ${label.padEnd(32)} ${v.padStart(9)}  [${x.lo} – ${x.hi}]`,
+        `  ${x.unreliable ? '-' : x.pass ? ' ' : 'x'} ${CORE_METRICS.includes(x.key) ? '*' : ' '} ${label.padEnd(32)} ${v.padStart(9)}  [${x.lo} – ${x.hi}]` +
+          (x.unreliable ? `  not checked: ${x.unreliable}` : ''),
       );
     }
     out.push({ run, seed, sizeM, ok, ...check });

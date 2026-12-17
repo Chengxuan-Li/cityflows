@@ -2,7 +2,11 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import { format, resolveConfig } from 'prettier';
 import { fingerprintXml, type Fingerprint } from '../../src/importers/reference/fingerprint';
-import { targetRanges, type Targets } from '../../src/importers/reference/targets';
+import {
+  targetRanges,
+  UNRELIABLE_METRICS,
+  type Targets,
+} from '../../src/importers/reference/targets';
 
 // TASK-562: fingerprints every reference area (fixtures/reference/manifest.json) and writes
 // fixtures/reference/fingerprints.json (by area id), targets.json (by morphology), each area's
@@ -46,6 +50,7 @@ for (const morphology of [...new Set(manifest.areas.map((a) => a.morphology))])
         .filter((a) => a.morphology === morphology)
         .map((a) => [a.id, fingerprints[a.id]!]),
     ),
+    UNRELIABLE_METRICS[morphology],
   );
 const options = { ...(await resolveConfig(`${dir}/manifest.json`)), parser: 'json' };
 for (const [name, value] of [
