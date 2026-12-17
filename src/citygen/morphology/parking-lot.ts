@@ -36,6 +36,8 @@ const DEAD_END = 6;
 /** A side drive's junction stays this far from an aisle's ends. */
 const SIDE_ENTRY_CLEAR = 9;
 
+/** A lot of a single row, along one side of its aisle, its other edge 0.3 m past the aisle. */
+export const SINGLE = FIRST + AISLE_W / 2 + EDGE; // 11.8
 /** Lot depth across k aisles. */
 export const lotDepth = (k: number) => 2 * FIRST + (k - 1) * PITCH;
 /** Aisles that fit across `w`. */
@@ -46,7 +48,11 @@ export const aislesIn = (w: number) =>
 export function bayEstimate(l: number, w: number): number {
   const one = (along: number, across: number) => {
     const k = aislesIn(across);
-    if (!k) return 0;
+    // A single row along one aisle (`SINGLE`): half the bays.
+    if (!k)
+      return across >= SINGLE && along >= 2 * DEAD_END + 4 * BAY_W
+        ? Math.floor((along - 2 * DEAD_END) / BAY_W)
+        : 0;
     const run = k === 1 ? along - 2 * DEAD_END : along - 2 * (CROSS + AISLE_W / 2) - 1;
     return run < 4 * BAY_W ? 0 : 2 * k * Math.floor(run / BAY_W);
   };
@@ -93,9 +99,10 @@ export function planLot(
     ey = alongU ? f.n : f.u;
   const L = alongU ? box.a1 - box.a0 : box.b1 - box.b0;
   const W = alongU ? box.b1 - box.b0 : box.a1 - box.a0;
-  const k = aislesIn(W);
+  const single = !aislesIn(W) && W >= SINGLE;
+  const k = single ? 1 : aislesIn(W);
   if (!k || L < 2 * DEAD_END + 4 * BAY_W) return null;
-  const depth = lotDepth(k);
+  const depth = single ? SINGLE : lotDepth(k);
   // Rows along u keep the lot against the front (b0); rows along n centre it across.
   const origin = alongU ? at(f, box.a0, box.b0) : at(f, (box.a0 + box.a1) / 2 - depth / 2, box.b0);
   // ey must turn left of ex for a counter-clockwise ring; across u, n's left is -u.
@@ -203,7 +210,7 @@ export function planLot(
   for (const [ri, r] of rows.entries()) {
     const from = r.dead0 ? r.x0 + DEAD_END : r.x0 + AISLE_W / 2 + 0.5;
     const to = r.dead1 ? r.x1 - DEAD_END : r.x1 - AISLE_W / 2 - 0.5;
-    for (const side of [-1, 1]) {
+    for (const side of single ? [-1] : [-1, 1]) {
       const outer = (ri === 0 && side < 0) || (ri === rows.length - 1 && side > 0);
       const near = r.y + side * (AISLE_W / 2 + BAY_GAP),
         far = r.y + side * (AISLE_W / 2 + BAY_GAP + BAY_L);
@@ -243,7 +250,7 @@ export function planLot(
     bays,
     trees,
     rules: [
-      `${Math.round(L)} × ${Math.round(depth)} m, ${k} aisle${k > 1 ? 's' : ''} 6 m wide${k > 1 ? ', cross aisles at both ends' : ''}`,
+      `${Math.round(L)} × ${Math.round(depth)} m, ${k} aisle${k > 1 ? 's' : ''} 6 m wide${k > 1 ? ', cross aisles at both ends' : single ? ', bays along one side' : ''}`,
       `Bays 2.5 × 5 m at right angles, ${bays.length} laid out`,
       `Drive from ${d.role === 'cul-de-sac' ? 'a cul-de-sac' : `the ${d.role}`}, square to it, clear of its junctions`,
       ...(trees.length ? [`${trees.length} tree islands, one every ${treeEvery} bays`] : []),

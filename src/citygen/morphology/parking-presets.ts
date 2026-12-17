@@ -37,7 +37,7 @@ export const PARKING_PRESETS: Record<
       onStreet: { arterial: 'parallel', collector: 'parallel' },
       sites: { 'surface-lot': 3, multistorey: 1 },
       vacant: 0.5,
-      underground: 0.25,
+      underground: 0.15,
       storeys: [4, 7],
     },
   },

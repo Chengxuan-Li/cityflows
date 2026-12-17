@@ -430,60 +430,25 @@ function gateOn(
   return null;
 }
 
-/** A coin lot: bays straight off the street along the site's front (a lot with aisles where the
- * site is deep enough for one). */
+/** A coin lot: a small pay lot on a vacant plot, a single row along its aisle where the plot is
+ * shallow. (Bays straight off the street, with no aisle, have no path in the importer's lots.) */
 function coinLot(ctx: Context, layout: Layout, plot: Plot, junctions: Map<number, Point[]>) {
   const f = plotFrame(plot);
-  const deep = freeBoxes(plot.ring, obstacles(layout), f, 0.5, 1, bayEstimate);
-  const plan = bestLot(layout, plot, deep, f, junctions, bounds(ctx), 0);
-  if (plan)
-    return lotArea(
-      layout,
-      plot,
-      plan,
-      'coin',
-      [
-        ['access', 'yes'],
-        ['fee', 'yes'],
-      ],
-      ['Coin lot on a vacant plot, with an aisle'],
-    );
-  // A row along the front: the box must start at the plot's front line.
-  const front = Math.min(...plot.ring.map((p) => dot(p, f.n)));
-  const boxes = freeBoxes(plot.ring, obstacles(layout), f, 0.3, 1, (lu, ln) =>
-    ln >= BAY_L + 0.4 && lu >= 2 * BAY_W ? Math.floor(lu / BAY_W) : 0,
-  );
-  for (const box of boxes) {
-    if (box.b0 - front > 1.5 + 1e-9) continue;
-    const n = Math.floor((box.a1 - box.a0) / BAY_W);
-    const a0 = (box.a0 + box.a1) / 2 - (n * BAY_W) / 2;
-    const ring = boxRing(f, { a0, a1: a0 + n * BAY_W, b0: box.b0, b1: box.b0 + BAY_L + 0.4 });
-    if (!nearStreet(layout, ring)) continue;
-    const bays = Array.from({ length: n }, (_, i) =>
-      boxRing(f, {
-        a0: a0 + i * BAY_W,
-        a1: a0 + (i + 1) * BAY_W,
-        b0: box.b0 + 0.2,
-        b1: box.b0 + 0.2 + BAY_L,
-      }),
-    );
-    return {
-      form: 'coin',
-      ring,
-      plot: plot.id,
-      rules: [`Coin lot on a vacant plot: ${n} bays straight off the street`],
-      tags: [
-        ['amenity', 'parking'],
-        ['parking', 'surface'],
-        ['access', 'yes'],
-        ['fee', 'yes'],
-        ['capacity', String(n)],
-      ],
-      bays,
-      spaces: n,
-    } satisfies ParkingArea;
-  }
-  return null;
+  const boxes = freeBoxes(plot.ring, obstacles(layout), f, 0.5, 1, bayEstimate);
+  const plan = bestLot(layout, plot, boxes, f, junctions, bounds(ctx), 0);
+  return plan
+    ? lotArea(
+        layout,
+        plot,
+        plan,
+        'coin',
+        [
+          ['access', 'yes'],
+          ['fee', 'yes'],
+        ],
+        ['Coin lot on a vacant plot'],
+      )
+    : null;
 }
 
 /** Whether a ring lies within 20 m of a street's centreline (the importer's lots reach a lane
@@ -520,7 +485,8 @@ function driveways(ctx: Context, layout: Layout): ParkingArea[] {
     const pad = garage
       ? padBefore(plot, f, garage.ring, others)
       : padBeside(plot, f, house.ring, others);
-    if (!pad) continue;
+    // A pad the street does not reach (a garage facing a side or back line) is left out.
+    if (!pad || !nearStreet(layout, boxRing(f, pad))) continue;
     const n = Math.max(1, Math.floor((pad.a1 - pad.a0 + 0.3) / BAY_W));
     const ring = boxRing(f, pad);
     const w = (pad.a1 - pad.a0) / n;
@@ -536,9 +502,12 @@ function driveways(ctx: Context, layout: Layout): ParkingArea[] {
           ? `Driveway ${fmt(pad.a1 - pad.a0)} × ${fmt(pad.b1 - pad.b0)} m from the garage to the street`
           : `One-car pad ${fmt(pad.a1 - pad.a0)} × ${fmt(pad.b1 - pad.b0)} m beside the house`,
       ],
+      // Paved, drawn and counted as car space, but not a lot of its own (`parking=driveway`, not
+      // `surface`): the house's parking is its garage (`building=garage`), and a pad has no aisle
+      // for the importer's bay paths (as lots, a third of the pads' bays had none).
       tags: [
         ['amenity', 'parking'],
-        ['parking', 'surface'],
+        ['parking', 'driveway'],
         ['access', 'private'],
         ['capacity', String(n)],
       ],
